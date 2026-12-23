@@ -102,9 +102,6 @@ let handle_post ~sw ~clock state req reqd body =
            "paused-work operator action committed: keeper=%s projection_complete=%b"
            name
            (Operator.outcome_projection_complete outcome);
-         Server_dashboard_http_keeper_api_lifecycle_post.invalidate_keeper_execution_surfaces
-           ~config
-           ();
          Http.Response.json_value
            ~status:
              (if Operator.outcome_projection_complete outcome then `OK else `Accepted)

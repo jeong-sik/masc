@@ -2308,13 +2308,10 @@ let run_heartbeat_loop
                 ~keeper_name:m.name
                 ~now:(Time_compat.now ()))
         in
-        (* The cadence handshake stays offered while a path rests: it is also
-           how [Keeper_status_runtime.keeper_metric_producer_active] knows a
-           failing lane is in its legitimate sleep, and withholding it (#34670)
-           marked the keeper's metric source stale once a wait outlived the
-           freshness SLO. A cadence change taken during a wait is honoured
-           when the wait ends; the producer is told its signal was taken,
-           which is true, only later than the outcome vocabulary can say. *)
+        (* The cadence handshake stays offered while a path rests. A cadence
+           change taken during a wait is honoured when the wait ends; the
+           producer is told its signal was taken, which is true, only later
+           than the outcome vocabulary can say. *)
         let sleep_duration () =
           match turn_outcome.after_failure with
           | Some (Wait_for_path_release { release_at; waiting_on = _; basis = _ }) ->

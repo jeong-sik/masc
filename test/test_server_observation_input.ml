@@ -5,7 +5,6 @@ module Sse = Masc.Sse
 module Dataset = Masc.Workspace_dataset_event
 module Goals = Masc.Goal_projection_broadcast
 module Schedules = Masc.Schedule_invalidation_event
-module Slices = Masc.Dashboard_event_slices
 module Telemetry = Dashboard_agent_core_bridge
 
 let root = "/tmp/masc-observation-input"
@@ -70,31 +69,17 @@ let test_cancelled_run_row_is_an_input () =
     (Option.is_none (Input.of_event (event without_reason)))
 ;;
 
-let test_outputs_are_not_inputs () =
-  let outputs =
-    [ `Assoc ["type", `String "execution_snapshot"; "execution_invalidated", `Bool false]
-    ; `Assoc ["type", `String "operator_snapshot"]
-    ; `Assoc ["type", `String "operator_digest"]
-    ; `Assoc ["type", `String "project_snapshot"]
-    ; `Assoc ["type", `String "transport_health_snapshot"]
-    ; `Assoc ["type", `String Dataset.event_type;
-        "dataset", `String "dashboard_observation"; "topic", `String "health";
-        "scope", `String "workspace"]
-    ] in
-  List.iter (fun payload ->
-    check bool "a projection cannot wake its own producer" true
-      (Option.is_none (Input.of_event (event payload)))) outputs;
-  check bool "a real compact invalidation remains an input" true
-    (Input.of_event (event (`Assoc
-      ["type", `String Slices.execution_snapshot_type;
-       "ts_unix", `Float 1.0;
-       "payload", `Assoc ["execution_invalidated", `Bool true;
-         "execution_publication_epoch", `String "producer-epoch";
-         "execution_publication_generation", `Int 7]])) = Some Input.Execution_invalidated);
-  check bool "fixture-only root fields are not the production tombstone" true
-    (Option.is_none (Input.of_event (event (`Assoc ["type", `String Slices.execution_snapshot_type;
-      "execution_invalidated", `Bool true; "execution_publication_epoch", `String "fixture";
-      "execution_publication_generation", `Int 7]))))
+let test_an_observation_is_not_an_input () =
+  check bool "a projection cannot wake its own producer" true
+    (Option.is_none
+       (Input.of_event
+          (event
+             (`Assoc
+               [ "type", `String Dataset.event_type
+               ; "dataset", `String "dashboard_observation"
+               ; "topic", `String "shell"
+               ; "scope", `String "workspace"
+               ]))))
 ;;
 
 let test_notification_envelopes_are_exact () =
@@ -395,63 +380,10 @@ let test_source_to_change_worker_without_output_feedback () =
           (Eio_mock.Clock.try_advance clock)))
 ;;
 
-let test_transport_lifecycle_to_worker_without_delivery_feedback () =
-  Eio_mock.Backend.run (fun () ->
-    let clock = Eio_mock.Clock.make () in
-    let changes = Eio.Stream.create 1 and reads = Eio.Stream.create 4 in
-    let never, _ = Eio.Promise.create () in
-    let calls = ref 0 and source_inputs = ref 0 in
-    let module TM = Masc.Transport_metrics in
-    Eio.Fiber.first
-      (fun () -> Eio.Switch.run (fun sw ->
-        Input.subscribe ~sw ~base_path:root (fun input ->
-          if Server_observation_refresh.affects Server_observation_refresh.Transport_health input then (
-            if input = Input.Transport_state then incr source_inputs;
-            if Eio.Stream.is_empty changes then Eio.Stream.add changes ()));
-        Proactive_refresh.start_on_change_or_deadline ~sw
-          ~clock:(clock :> float Eio.Time.clock_ty Eio.Resource.t) ~changes
-          ~config:(Proactive_refresh.default_config ~label:"transport-source-to-reader" ~interval_s:30.0)
-          ~compute:(fun () -> incr calls; TM.transport_health_json ())
-          ~next_deadline:(fun _ -> None)
-          ~on_result:(fun json ->
-            Sse.sync_transport_snapshot ();
-            TM.observe_broadcast_duration 0.001;
-            Sse.broadcast_to_sse_observers ~about:Sse.About.Workspace
-              (`Assoc ["type", `String "transport_health_snapshot"; "payload", json]);
-            Eio.Stream.add reads json);
-        Eio.Promise.await never))
-      (fun () ->
-        let (_ : Yojson.Safe.t) = Eio.Stream.take reads in
-        Eio.Fiber.yield ();
-        check bool "healthy transport observation arms no timer" false (Eio_mock.Clock.try_advance clock);
-        let open Yojson.Safe.Util in
-        let accepted json = json |> member "http_listener" |> member "accepted_total" |> to_int in
-        TM.record_http_listener_started ~mode:TM.Mode_h1;
-        let started = Eio.Stream.take reads in
-        check string "an actual listener transition reaches the production input" "listening"
-          (started |> member "http_listener" |> member "status" |> to_string);
-        TM.record_http_accept ~mode:TM.Mode_h1;
-        Eio.Fiber.yield ();
-        check int "a connection on a listening listener does not wake the worker" 2 !calls;
-        Masc.Https_listener_metrics.record_started ();
-        let tls = Eio.Stream.take reads in
-        check string "HTTPS lifecycle reaches the same typed input" "listening"
-          (tls |> member "https_listener" |> member "status" |> to_string);
-        check int "the next source change carries the connection count" (accepted started + 1)
-          (accepted tls);
-        Eio.Fiber.yield ();
-        check int "computed snapshots and mirror updates do not feed back" 3 !calls;
-        check bool "the quiet worker has no periodic deadline" false (Eio_mock.Clock.try_advance clock));
-    let before = !source_inputs in
-    TM.record_http_listener_stopped ~mode:TM.Mode_h1;
-    Masc.Https_listener_metrics.record_stopped ();
-    check int "normal switch release unsubscribes both source leaves" before !source_inputs)
-;;
-
 let () =
   run "server observation inputs"
     [ "wire", [ test_case "exact scoped identities" `Quick test_exact_input_identities
-              ; test_case "outputs are excluded" `Quick test_outputs_are_not_inputs
+              ; test_case "an observation is not an input" `Quick test_an_observation_is_not_an_input
               ; test_case "a cancelled run row is an input" `Quick test_cancelled_run_row_is_an_input
               ; test_case "notification envelopes are exact" `Quick test_notification_envelopes_are_exact ]
     ; "execution sources", [ test_case "message identity and delivery are typed" `Quick test_message_input_is_typed
@@ -461,7 +393,6 @@ let () =
                      ; test_case "listener failure keeps receipt" `Quick test_listener_failure_cannot_replace_publication
                      ; test_case "actual caller cancellation remains" `Quick test_listener_preserves_the_callers_actual_cancellation
                      ; test_case "source to worker excludes feedback" `Quick test_source_to_change_worker_without_output_feedback
-                     ; test_case "transport lifecycle reaches worker without delivery feedback" `Quick test_transport_lifecycle_to_worker_without_delivery_feedback
                      ; test_case "real Board write wakes the scoped worker" `Quick test_real_board_writer_to_observation_worker
                      ; test_case "real MCP tool notification is decoded" `Quick test_real_tools_notification_is_an_input
                      ; test_case "real telemetry collector sample is decoded" `Quick test_real_telemetry_sample_is_an_input ] ]

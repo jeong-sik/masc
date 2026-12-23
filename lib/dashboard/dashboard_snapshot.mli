@@ -11,12 +11,6 @@ type tools_projection = private {
   encoded : Http_response_payload.prepared;
 }
 
-type prepared_json = private {
-  json : Yojson.Safe.t;
-  etag : string;
-  encoded : Http_response_payload.prepared;
-}
-
 type tools_result =
   | Tools_pending of Yojson.Safe.t
   | Tools_ready of Yojson.Safe.t
@@ -31,12 +25,10 @@ type t = private {
   shell : Yojson.Safe.t;
   shell_light : Yojson.Safe.t;
   tools : tools_projection;
-  telemetry_summary : Yojson.Safe.t;
 }
 
 type publisher
 type tools_update
-type telemetry_update
 
 val activate : config:Workspace.config -> is_current:(unit -> bool) -> publisher
 (** Install an empty publisher for one captured workspace epoch. The original
@@ -50,21 +42,15 @@ val publish_shell : publisher -> shell:Yojson.Safe.t -> shell_light:Yojson.Safe.
 val prepare_tools : publisher -> Yojson.Safe.t -> tools_update
 (** Prepare JSON, ETag and encodings on a worker, retaining the exact publisher. *)
 val publish_tools : tools_update -> unit
-val prepare_telemetry : publisher -> Yojson.Safe.t -> telemetry_update
-(** Prepare telemetry summary JSON, ETag and encodings on a worker. *)
-val publish_telemetry_prepared : telemetry_update -> unit
-val publish_telemetry : publisher -> Yojson.Safe.t -> unit
 (** Install successful immutable component values. The complete snapshot becomes
-    available after all three components have succeeded. Later component writes
-    retain the others. Publishing prepared Tools/Telemetry does no encoding or I/O.
+    available after both components have succeeded. A later component write
+    retains the other. Publishing prepared Tools does no encoding or I/O.
     A retired publisher can update only its own cell. *)
 
 val current : unit -> t option
 val current_for_config : Workspace.config -> t option
 val shell_for_config : Workspace.config -> (Yojson.Safe.t * Yojson.Safe.t) option
 val tools_for_config : Workspace.config -> tools_projection option
-val telemetry_for_config : Workspace.config -> Yojson.Safe.t option
-val telemetry_prepared_for_config : Workspace.config -> prepared_json option
 (** Constant-time atomic reads. [current_for_config] also requires the exact
     published base/workspace/MASC-root scope, without filesystem resolution.
     Component readers have the same scope check and become available after
@@ -83,8 +69,7 @@ val invalidate_public_activity_events : base_path:string -> unit
 val publish_for_test : t -> unit
 val make_for_test :
   config:Workspace.config -> shell:Yojson.Safe.t ->
-  ?shell_light:Yojson.Safe.t -> tools:Yojson.Safe.t ->
-  telemetry_summary:Yojson.Safe.t -> unit -> t
+  ?shell_light:Yojson.Safe.t -> tools:Yojson.Safe.t -> unit -> t
 val reset_for_test : unit -> unit
 
 module For_testing : sig

@@ -40,5 +40,3 @@ let json_with_read_diagnostics observation =
         :: List.remove_assoc "projection_diagnostics" fields)
   | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
       invalid_arg "Dashboard read must retain an object body"
-
-exception Incomplete_read of string

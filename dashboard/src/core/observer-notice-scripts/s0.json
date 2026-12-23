@@ -29,8 +29,7 @@
         {"kind": "notice", "topic": "ide_events"},
         {"kind": "notice", "topic": "activity"},
         {"kind": "notice", "topic": "telemetry"},
-        {"kind": "notice", "topic": "tools", "via": "tools"},
-        {"kind": "notice", "topic": "telemetry", "via": "telemetry"}
+        {"kind": "notice", "topic": "tools", "via": "tools"}
       ],
       "reads": {}
     },
@@ -42,8 +41,7 @@
       "inputs": [{"kind": "raw_event", "keeper": "k1", "event": {"type": "agent_core:tool_completed", "event_type": "tool_completed", "ts_unix": 1797000014, "agent_name": "agent_core-p1.m1", "tool_name": "Execute", "payload": {"agent_name": "agent_core-p1.m1", "tool_name": "Execute"}}}],
       "frames": [
         {"kind": "raw", "event": {"type": "agent_core:tool_completed", "event_type": "tool_completed", "ts_unix": 1797000014, "agent_name": "agent_core-p1.m1", "tool_name": "Execute", "payload": {"agent_name": "agent_core-p1.m1", "tool_name": "Execute"}}},
-        {"kind": "notice", "topic": "telemetry"},
-        {"kind": "notice", "topic": "telemetry", "via": "telemetry"}
+        {"kind": "notice", "topic": "telemetry"}
       ],
       "reads": {}
     },
@@ -55,8 +53,7 @@
       "inputs": [{"kind": "raw_event", "event": {"type": "agent_core_telemetry_sample", "provider_id": "p1", "model_id": "m1", "ts_unix": 1797000018, "payload": {"recorded_at": 1797000018, "sample": {"provider_id": "p1", "model_id": "m1", "ttfb_ms": 300, "total_duration_ms": 1200, "serialization_ms": 1, "usage_reported": false, "input_tokens": null, "output_tokens": null, "throughput_tokens_per_s": null, "cost_usd": null, "cache_hit": null, "status": {"kind": "success"}, "retry_count": 0}}}}],
       "frames": [
         {"kind": "notice", "topic": "telemetry"},
-        {"kind": "notice", "topic": "model_metrics"},
-        {"kind": "notice", "topic": "telemetry", "via": "telemetry"}
+        {"kind": "notice", "topic": "model_metrics"}
       ],
       "reads": {}
     },

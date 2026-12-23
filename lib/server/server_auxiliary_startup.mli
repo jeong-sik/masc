@@ -12,12 +12,7 @@ type component =
   | Imessage_gateway
   | Telegram_gateway
   | Startup_banner
-  | Execution_refresh
-  | Transport_health_refresh
-  | Execution_trust_refresh
-  | Operator_snapshot_refresh
-  | Operator_digest_refresh
-  | Shell_prewarm
+  | Task_history_prewarm
 
 type starts =
   { ready_notification : unit -> unit
@@ -29,12 +24,7 @@ type starts =
   ; imessage_gateway : unit -> unit
   ; telegram_gateway : unit -> unit
   ; startup_banner : unit -> unit
-  ; execution_refresh : unit -> unit
-  ; transport_health_refresh : unit -> unit
-  ; execution_trust_refresh : unit -> unit
-  ; operator_snapshot_refresh : unit -> unit
-  ; operator_digest_refresh : unit -> unit
-  ; shell_prewarm : unit -> unit
+  ; task_history_prewarm : unit -> unit
   }
 
 type failure = private

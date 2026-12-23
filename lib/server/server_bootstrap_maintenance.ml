@@ -423,12 +423,7 @@ let host_maintenance_loops ~multi_account =
 let start_background_maintenance ~sw ~clock ~net ~env (state : Mcp_server.server_state) =
   let config = Mcp_server.workspace_config state in
   Server_dashboard_snapshot_sources.install ~state ~sw ~clock
-    ~mono_clock:(Eio.Stdenv.mono_clock env)
-    ~on_shell_published:(fun ~scope ~shell ~shell_light ->
-      Server_dashboard_http_execution_surfaces.publish_shell_cache_success
-        ~state ~scope ~light:false shell;
-      Server_dashboard_http_execution_surfaces.publish_shell_cache_success
-        ~state ~scope ~light:true shell_light);
+    ~mono_clock:(Eio.Stdenv.mono_clock env);
   (* A3-2b (docs/design/multi-account-host-maintenance.md section 3): the two
      workspace/process scoped loops start on every host shape. The Keeper build
      maintenance stays single-account, because it reclaims per-Keeper build
@@ -582,9 +577,8 @@ let start_background_maintenance ~sw ~clock ~net ~env (state : Mcp_server.server
 
      It was process-memory only, so every restart re-counted every retained
      line of every dated store. Measured 2026-08-29: masc bootstrapped 24
-     times that day, and 23 of the 28 telemetry_summary "heavy refresh"
-     warnings landed within five minutes of a bootstrap -- worst 225.70s and
-     5,704MB, reading tool_calls 1.1GB + agent-core-events 935MB +
+     times that day, and the first counts after a bootstrap read up to
+     5,704MB in 225.70s: tool_calls 1.1GB + agent-core-events 935MB +
      trajectories 654MB.
 
      The file is a cache, not a fact: every restored entry is still checked
@@ -603,37 +597,11 @@ let start_background_maintenance ~sw ~clock ~net ~env (state : Mcp_server.server
      Log.Server.warn
        "dated-jsonl count cache load failed (counting from scratch): %s"
        detail);
-  (* The trajectories store has its own incremental table with the same
-     restart problem: 654MB re-read on every boot, and telemetry_summary's
-     first call after one was the heavy call every time. Same contract as
-     the count cache above -- rows are re-validated against file size on
-     use, so a missing or stale file costs a cold read and nothing else. *)
-  let trajectory_cache_path =
-    Filename.concat
-      (Workspace.masc_dir config)
-      Telemetry_unified.trajectory_summary_cache_filename
-  in
-  (match
-     Telemetry_unified.load_trajectory_summary_cache ~path:trajectory_cache_path
-   with
-   | Ok 0 -> ()
-   | Ok rows ->
-     Log.Server.info "trajectory summary cache restored: rows=%d" rows
-   | Error detail ->
-     Log.Server.warn
-       "trajectory summary cache load failed (reading from scratch): %s"
-       detail);
   let save_count_cache () =
-    (match Dated_jsonl.save_count_cache ~path:count_cache_path with
-     | Ok () -> ()
-     | Error detail ->
-       Log.Server.warn "dated-jsonl count cache save failed: %s" detail);
-    match
-      Telemetry_unified.save_trajectory_summary_cache ~path:trajectory_cache_path
-    with
+    match Dated_jsonl.save_count_cache ~path:count_cache_path with
     | Ok () -> ()
     | Error detail ->
-      Log.Server.warn "trajectory summary cache save failed: %s" detail
+      Log.Server.warn "dated-jsonl count cache save failed: %s" detail
   in
   fork_logged_fiber
     ~sw

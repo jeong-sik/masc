@@ -1,10 +1,3 @@
-(** Cache key + timeout + projection-diagnostics helpers for dashboard
-    HTTP core, extracted from server_dashboard_http_core.ml.
-
-    Pure helpers + a few atomic shell-warmup state cells.  Atomic state
-    is initialised once on sibling load — observably identical to the
-    pre-extraction top-level lets. *)
-
 let dashboard_request_timeout_s = 30.0
 
 (** Standard SWR cache TTL — 60 seconds. Used by most dashboard
@@ -18,14 +11,6 @@ let workspace_memory_inventory_cache_key ~base_path =
 let workspace_memory_ledger_cache_key ~base_path =
   "workspace_memory_ledger:" ^ base_path
 ;;
-
-(** Deep dashboard surface cache TTL — 2 minutes. Used for execution
-    surfaces that involve multi-step compute. *)
-let deep_surface_cache_ttl_s = 120.0
-
-(** Shell dashboard surface cache TTL — 60 seconds. Shell state
-    changes more frequently than deep surfaces. *)
-let shell_surface_cache_ttl_s = 60.0
 
 (** Keeper freshness SLO — 5 minutes. Data older than this is
     reported as stale in keeper tool-stats and tool-calls. *)
@@ -59,48 +44,6 @@ let board_projection_cache_prefixes =
 
 let invalidate_board_projections () =
   List.iter Dashboard_cache.invalidate_prefix board_projection_cache_prefixes
-;;
-
-(** Track whether shell cache has been populated at least once.
-    Atomic.t for cross-domain visibility: read from executor pool
-    worker domains via namespace-truth and warmup helpers. *)
-let shell_warmed : bool Atomic.t = Atomic.make false
-
-(** Track whether the startup shell pre-warm fiber is still building the
-    first payload. Cold HTTP requests use this to serve a bootstrap payload
-    instead of blocking on the same expensive shell projection. *)
-let shell_warming : bool Atomic.t = Atomic.make false
-
-(** Last-known-good shell result for graceful degradation on timeout. *)
-let last_good_shell : Yojson.Safe.t Atomic.t = Atomic.make (`Assoc [])
-
-(** Last-known-good light shell result for first-paint requests while
-    full shell pre-warm is still running. *)
-let last_good_shell_light : Yojson.Safe.t Atomic.t = Atomic.make (`Assoc [])
-
-(** Wrap a dashboard computation with a configurable timeout.
-    Returns a partial-response JSON on timeout instead of hanging; a
-    computation that finished as the timeout expired is the response. *)
-let with_dashboard_timeout ~clock compute =
-  match
-    Watched_work.run
-      ~watcher:(fun () ->
-        Eio.Time.sleep clock dashboard_request_timeout_s;
-        Error `Timeout)
-      (fun () -> Ok (compute ()))
-  with
-  | Ok v -> v
-  | Error `Timeout ->
-    `Assoc
-      [ "error", `String "timeout"
-      ; "partial", `Bool true
-      ; ( "message"
-        , `String
-            (Printf.sprintf
-               "Dashboard computation timed out after %.0fs."
-               dashboard_request_timeout_s) )
-      ; "generated_at", `String (Masc_domain.now_iso ())
-      ]
 ;;
 
 (* The directory the cached state actually lives in, so the cache is
@@ -176,52 +119,4 @@ let invalidate_scheduled_automation ~base_path =
     (fun active_only ->
        Dashboard_cache.invalidate (scheduled_automation_cache_key ~base_path ~active_only))
     [ false; true ]
-;;
-
-let unique_diagnostic_fields fields =
-  let rec collect seen reversed = function
-    | [] -> List.rev reversed
-    | ((key, _) as field) :: rest ->
-        if List.mem key seen then collect seen reversed rest
-        else collect (key :: seen) (field :: reversed) rest
-  in
-  collect [] [] fields
-;;
-
-let attach_projection_diagnostics json metadata =
-  match json with
-  | `Assoc fields ->
-      let original = match List.assoc_opt "projection_diagnostics" fields with
-        | Some (`Assoc original) -> original
-        | Some (`Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _) | None -> [] in
-      (* These fields are the producer's same-read outcome, including an
-         explicit null error on Complete. Performance metadata cannot stamp
-         or override that authority. *)
-      let metadata = List.filter (fun (key, _) ->
-        key <> "read_completeness" && key <> "read_error") metadata in
-      let diagnostics = `Assoc (unique_diagnostic_fields (metadata @ original)) in
-      `Assoc (("projection_diagnostics", diagnostics)
-        :: List.filter (fun (key, _) -> key <> "projection_diagnostics") fields)
-  | other -> other
-;;
-
-let projection_diagnostics_fields ~surface ~started_at ~extra json =
-  let build_ms = int_of_float ((Unix.gettimeofday () -. started_at) *. 1000.0) in
-  let payload_bytes =
-    let buffer = Buffer.create 256 in
-    Yojson.Safe.to_buffer buffer json;
-    Buffer.length buffer
-  in
-    ([ "surface", `String surface
-     ; "build_ms", `Int build_ms
-     ; "payload_bytes", `Int payload_bytes
-     ; "generated_at", `String (Masc_domain.now_iso ())
-     ]
-     @ extra)
-;;
-
-let with_projection_diagnostics ~surface ~started_at ~extra json =
-  attach_projection_diagnostics
-    json
-    (projection_diagnostics_fields ~surface ~started_at ~extra json)
 ;;

@@ -250,10 +250,8 @@ let source_of_input : Server_observation_input.t -> source option = function
   | Connector _
   | Board
   | Board_attention _
-  | Execution_invalidated
   | Agent_core _
   | Telemetry_sample
-  | Transport_state
   | Telemetry_gap _
   | Keeper_tool_call _
   | Keeper_approval_audit _

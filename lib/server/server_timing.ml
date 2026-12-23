@@ -2,18 +2,7 @@
 
 type phase =
   | Cache_lookup
-  | Cache_compute
-  | Projection_status
-  | Projection_agents
-  | Projection_tasks
-  | Projection_keepers
-  | Projection_configured_keepers
-  | Projection_config_resolution
-  | Projection_runtime_resolution
-  | Project_snapshot_runtime
   | Tools_compute
-  | Telemetry_query
-  | Telemetry_summary_aggregate
   | Health_build_identity
   | Health_paths
   | Health_dashboard_surface
@@ -37,18 +26,7 @@ let sanitize_token s =
 
 let phase_token = function
   | Cache_lookup -> "cache_lookup"
-  | Cache_compute -> "cache_compute"
-  | Projection_status -> "projection_status"
-  | Projection_agents -> "projection_agents"
-  | Projection_tasks -> "projection_tasks"
-  | Projection_keepers -> "projection_keepers"
-  | Projection_configured_keepers -> "projection_configured_keepers"
-  | Projection_config_resolution -> "projection_config_resolution"
-  | Projection_runtime_resolution -> "projection_runtime_resolution"
-  | Project_snapshot_runtime -> "project_snapshot_runtime"
   | Tools_compute -> "tools_compute"
-  | Telemetry_query -> "telemetry_query"
-  | Telemetry_summary_aggregate -> "telemetry_summary_aggregate"
   | Health_build_identity -> "health_build_identity"
   | Health_paths -> "health_paths"
   | Health_dashboard_surface -> "health_dashboard_surface"

@@ -392,7 +392,7 @@ let test_dns_rebinding_host_is_untrusted_before_origin () =
         [ "host", "attacker.example:8935"
         ; "origin", "http://attacker.example:8935"
         ]
-      "/api/v1/dashboard/shell"
+      "/api/v1/status"
   in
   check_classification
     `Untrusted
@@ -775,7 +775,7 @@ let test_auth_and_cors_consume_admitted_authority () =
     http1_request
       ~headers:
         [ "host", "localhost:8935"; "origin", "http://localhost:8935" ]
-      "/api/v1/dashboard/shell"
+      "/api/v1/status"
   in
   let request_authority =
     match
@@ -801,7 +801,7 @@ let test_auth_and_cors_consume_admitted_authority () =
         [ "host", "attacker.example"
         ; "origin", "http://attacker.example"
         ]
-      "/api/v1/dashboard/shell"
+      "/api/v1/status"
   in
   check
     (option string)
@@ -815,7 +815,7 @@ let test_auth_and_cors_consume_admitted_authority () =
       let request =
         http1_request
           ~headers:[ "host", "localhost:8935"; "origin", origin ]
-          "/api/v1/dashboard/shell"
+          "/api/v1/status"
       in
       check
         (option string)
@@ -956,7 +956,7 @@ let test_admitted_cors_headers_reject_foreign_origin () =
       (fun () ->
          let headers origin =
            Server_auth.admitted_cors_headers
-             (http1_request ~headers:[ "origin", origin ] "/api/v1/dashboard/shell")
+             (http1_request ~headers:[ "origin", origin ] "/api/v1/status")
          in
          let admitted = headers "http://localhost:8935" in
          check (option string) "admitted origin is reflected"

@@ -58,10 +58,9 @@ let observations = function
   | Store Skill_catalog -> workspace [`Skills; `Skill_usage; `Tools; `Tool_metrics]
   | Store (Tools | Lane_addon_exports) -> workspace [`Tools; `Tool_metrics]
   | Store Goals -> workspace [`Telemetry]
-  | Execution_invalidated -> workspace [`Verification_requests; `Ide_presence]
   | Workspace_agent_signal _ -> workspace [`Ide_presence]
   | Workspace_messages _ -> []
-  | Board_attention _ | Transport_state -> []
+  | Board_attention _ -> []
   | Board -> []
   | Agent_core { keeper = name; change =
       Started | Completed | Failed | Cancelled | Yielded | Input_required | Tool_called

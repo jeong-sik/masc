@@ -61,16 +61,11 @@ type t =
       (** An actual Candidate/Partition ledger publication attempt in this
           workspace, including uncertain outcomes. No candidate content or
           quarantine decision is retained. *)
-  | Execution_invalidated
   | Agent_core of { keeper : string option; change : agent_core_change }
   | Telemetry_sample
       (** A committed [Dashboard_agent_core_bridge] sample. The published
           entry, shared timestamp and matching provider/model identity are
           checked; metric rows and provider/model labels are not retained. *)
-  | Transport_state
-      (** Actual listener/session/connection/TLS lifecycle metadata.
-          Snapshot fanout, downstream delivery and mirrored metrics are not
-          source inputs. No listener errors, addresses or payloads retained. *)
   | Telemetry_gap of {
       source : Telemetry_unified_source.source option;
       keeper : string option;
@@ -94,9 +89,7 @@ type t =
 val of_event : Sse.external_event -> t option
 (** Validate exact wire names and input identities. Unknown or malformed
     input, whole snapshot output and [Dashboard_observation] are ignored.
-    [Execution_invalidated] is the producer's timestamped [execution_snapshot]
-    envelope whose [payload] is a compact true tombstone, never a computed
-    snapshot or a fixture-only flattened tombstone. Only exact JSON-RPC
+    Only exact JSON-RPC
     2.0 [notifications/board] and [notifications/tools/list_changed]
     notification envelopes are unwrapped; protocol replies, requests with an
     id and unrelated notification methods are not observation inputs.

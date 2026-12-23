@@ -20,9 +20,9 @@ status: reference
 - How each client gets its credential: [Signing in](guides/sign-in.md)
 
 ## Canonical Dashboard Read Models
-- `GET /api/v1/dashboard/shell`
+- `GET /graphql?query=...` (`Query.dashboardShell`)
   - overview and runtime shell metadata
-  - Each `groups` row includes `group`, `keeper_count`, and `keepers`. A null `group`
+  - Each `groups` row includes `group`, `keeperCount`, and `keepers`. A null `group`
     means no group is configured. All group names, including `General` and
     `ungrouped`, are kept as strings.
 - `GET /graphql?query=...` (`Query.keeperGroups`)
@@ -31,11 +31,6 @@ status: reference
     `configuredKeeperNames` includes every discovered Keeper name, including
     declarations whose group could not be read. A parsed group is shown even
     when the declaration still needs instructions before execution.
-- `GET /api/v1/dashboard/project-snapshot`
-  - journey / agents / shared project snapshot
-  - goal navigator runtime status
-- `GET /api/v1/dashboard/telemetry/summary`, `GET /api/v1/dashboard/telemetry?source=tool_call_io`
-  - Tool Monitor evidence-log lens and source freshness metadata
 - `GET /api/v1/gate/keepers`, `POST /api/v1/keepers/chat/stream`, `GET /api/v1/keepers/asks`
   - Keeper fleet inventory, live chat stream, and pending asks
 - `GET /api/v1/keepers/<name>/prompt-captures`, `GET /api/v1/keepers/<name>/prompt-capture`, `GET /api/v1/keepers/<name>/prompt-diff`
@@ -90,7 +85,6 @@ status: reference
   - log viewer snapshot and live stream
 
 ## Additional Dashboard Read Models
-- `GET /api/v1/dashboard/execution`
 - `GET /api/v1/dashboard/gate`
 - `GET /api/v1/dashboard/config`
 

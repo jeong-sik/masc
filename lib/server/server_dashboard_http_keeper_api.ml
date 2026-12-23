@@ -156,7 +156,7 @@ let cached_keeper_config_json config name =
      or another in-process writer commits, so this authority-bearing endpoint
      always reads the current bytes. *)
   Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-    Dashboard_http_keeper.keeper_config_json config name)
+    Dashboard_http_keeper_snapshot.keeper_config_json config name)
 ;;
 
 let offline_keeper_composite_json ~config name (m : Keeper_meta_contract.keeper_meta) =

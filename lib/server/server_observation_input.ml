@@ -27,10 +27,8 @@ type t =
       keeper : string;
       source : Keeper_board_attention_change.source;
     }
-  | Execution_invalidated
   | Agent_core of { keeper : string option; change : agent_core_change }
   | Telemetry_sample
-  | Transport_state
   | Telemetry_gap of {
       source : Telemetry_unified_source.source option;
       keeper : string option;
@@ -143,25 +141,6 @@ let telemetry_sample fields =
   then Some Telemetry_sample else None
 ;;
 
-let execution_invalidation fields =
-  let* payload = object_ fields "payload" in
-  let allowed = ["execution_invalidated"; "execution_publication_epoch";
-    "execution_publication_generation"; "observer_instance_id"] in
-  if not (timestamp fields && unique_fields payload
-      && List.for_all (fun (key, _) -> List.mem key allowed) payload)
-  then None
-  else
-    let instance_valid = match field payload "observer_instance_id" with
-      | None -> true
-      | Some (`String value) -> not (String.equal (String.trim value) "")
-      | Some (`Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `List _ | `Assoc _) -> false in
-    match field payload "execution_invalidated", text payload "execution_publication_epoch",
-          field payload "execution_publication_generation" with
-    | Some (`Bool true), Some _, Some (`Int generation) when generation >= 0 && instance_valid ->
-        Some Execution_invalidated
-    | _, _, _ -> None
-;;
-
 let of_fields fields =
   let* kind = text fields "type" in
   match kind with
@@ -212,8 +191,6 @@ let of_fields fields =
   | value when String.equal value Lane_addon_ask_broadcast.asks_changed_event ->
       Option.map (fun declaration -> Gate (Installation_asks declaration)) (text fields "declaration_id")
   | value when Sse_event.Board_event.is_board_kind value -> Some Board
-  | value when String.equal value Dashboard_event_slices.execution_snapshot_type ->
-      execution_invalidation fields
   | "agent_core:agent_started" ->
       agent_core fields "agent_started" Started (valid_payload Sse_event.Json.agent_started_payload_of_string)
   | "agent_core:agent_completed" ->
@@ -262,10 +239,6 @@ let subscribe ~sw ~base_path ?observer_instance_id notify =
     Fs_compat.realpath_lenient (Common.masc_dir_from_base_path ~base_path) in
   let unsubscribe = Sse.subscribe_publication_inputs
       ?observer_instance_id (fun event -> Option.iter notify (of_event event)) in
-  let unsubscribe_transport = Transport_metrics.subscribe_source_changed
-      (fun () -> notify Transport_state) in
-  let unsubscribe_https = Https_listener_metrics.subscribe_source_changed
-      (fun () -> notify Transport_state) in
   let unsubscribe_gaps = Telemetry_coverage_gap.subscribe_changed (fun change ->
     if String.equal canonical_masc_root change.canonical_masc_root then
       notify (Telemetry_gap {
@@ -284,7 +257,6 @@ let subscribe ~sw ~base_path ?observer_instance_id notify =
     if String.equal canonical_masc_root change.canonical_masc_root then
       notify (Board_attention {keeper = change.keeper_name; source = change.source})) in
   Eio.Switch.on_release sw (fun () ->
-    unsubscribe (); unsubscribe_transport (); unsubscribe_https ();
-    unsubscribe_gaps (); unsubscribe_tools (); unsubscribe_audits ();
+    unsubscribe (); unsubscribe_gaps (); unsubscribe_tools (); unsubscribe_audits ();
     unsubscribe_agents (); unsubscribe_board_attention ())
 ;;

@@ -16,7 +16,6 @@ let test_publish_then_current () =
     Dashboard_snapshot.make_for_test ~config
       ~shell:(`String "shell-value")
       ~tools:(`String "tools-value")
-      ~telemetry_summary:(`String "ts-value")
       ()
   in
   Dashboard_snapshot.publish_for_test snap;
@@ -26,16 +25,13 @@ let test_publish_then_current () =
     Alcotest.(check string) "shell roundtrip"
       "shell-value" (Yojson.Safe.Util.to_string t.shell);
     Alcotest.(check string) "tools roundtrip"
-      "tools-value" (Yojson.Safe.Util.to_string t.tools.json);
-    Alcotest.(check string) "telemetry_summary roundtrip"
-      "ts-value" (Yojson.Safe.Util.to_string t.telemetry_summary)
+      "tools-value" (Yojson.Safe.Util.to_string t.tools.json)
 ;;
 
 let test_reset_clears_slot () =
   let snap =
     Dashboard_snapshot.make_for_test ~config
-      ~shell:`Null ~tools:`Null
-      ~telemetry_summary:`Null ()
+      ~shell:`Null ~tools:`Null ()
   in
   Dashboard_snapshot.publish_for_test snap;
   Alcotest.(check bool) "populated before reset"
@@ -48,8 +44,7 @@ let test_reset_clears_slot () =
 let test_generated_at_recent () =
   let before = Unix.gettimeofday () in
   let s =
-    Dashboard_snapshot.make_for_test ~config ~shell:`Null ~tools:`Null
-      ~telemetry_summary:`Null ()
+    Dashboard_snapshot.make_for_test ~config ~shell:`Null ~tools:`Null ()
   in
   let after = Unix.gettimeofday () in
   Alcotest.(check bool) "generated_at >= before"
@@ -172,7 +167,6 @@ let ready_publisher ?(is_current = fun () -> true) config tools =
   let publisher = Dashboard_snapshot.activate ~config ~is_current in
   Dashboard_snapshot.publish_shell publisher ~shell:(`String "full") ~shell_light:(`String "light");
   Dashboard_snapshot.publish_tools (Dashboard_snapshot.prepare_tools publisher tools);
-  Dashboard_snapshot.publish_telemetry publisher (`String "telemetry");
   publisher
 ;;
 
@@ -228,22 +222,17 @@ let test_workspace_epoch_retires_its_own_publisher () =
     (Option.is_none (Dashboard_snapshot.shell_for_config config));
   Alcotest.(check bool) "scope replacement withdraws Tools before a successor is activated" true
     (Option.is_none (Dashboard_snapshot.tools_for_config config));
-  Alcotest.(check bool) "scope replacement withdraws telemetry before a successor is activated" true
-    (Option.is_none (Dashboard_snapshot.telemetry_for_config config));
   let successor = Dashboard_snapshot.activate ~config ~is_current:(fun () -> true) in
   Dashboard_snapshot.publish_tools (Dashboard_snapshot.prepare_tools old (`String "late old answer"));
   Dashboard_snapshot.retire old;
   Alcotest.(check bool) "a same-path successor starts without the prior epoch's data" true
     (Option.is_none (Dashboard_snapshot.current ()));
   Dashboard_snapshot.publish_shell successor ~shell:(`String "new full") ~shell_light:(`String "new light");
-  Dashboard_snapshot.publish_tools (Dashboard_snapshot.prepare_tools successor (`String "new tools"));
-  Alcotest.(check bool) "Tools success is readable while telemetry is still pending" true
-    (Option.is_some (Dashboard_snapshot.tools_for_config config));
-  Alcotest.(check bool) "Shell success is readable while telemetry is still pending" true
+  Alcotest.(check bool) "Shell success is readable while Tools is still pending" true
     (Option.is_some (Dashboard_snapshot.shell_for_config config));
   Alcotest.(check bool) "partial initialization stays distinguishable from a complete observation" true
     (Option.is_none (Dashboard_snapshot.current ()));
-  Dashboard_snapshot.publish_telemetry successor (`String "new telemetry");
+  Dashboard_snapshot.publish_tools (Dashboard_snapshot.prepare_tools successor (`String "new tools"));
   Dashboard_snapshot.publish_shell old ~shell:(`String "late full") ~shell_light:(`String "late light");
   Dashboard_snapshot.retire old;
   let current = require_snapshot config in

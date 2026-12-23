@@ -162,7 +162,6 @@ val observe_task_created_fn : (Workspace_utils_backend_setup.config ->
             task_id:string ->
             goal_id:string option -> unit)
            Atomic.t
-val on_task_mutation_fn : (unit -> unit) Atomic.t
 
 (** Called after what the Goal readers project changes: Goal rows or audit
     events commit, a verification ledger or measurement write, or the goal

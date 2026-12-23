@@ -156,7 +156,6 @@ type event =
   | Goal_projection_changed
   | Runtime_config_changed
   | Internal_agent_runs_changed of Sse_event.Internal_agent_runs.registry
-  | Transport_health_snapshot
   | Other of string
 
 type decoded =

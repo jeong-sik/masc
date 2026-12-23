@@ -401,7 +401,7 @@ let test_published_snapshot_fast_path_and_cache () =
     Dashboard_snapshot.make_for_test ~config
       ~shell:(make_published_shell_json ~config ~keepers_count:4)
       ~shell_light:(make_published_light_json ())
-      ~tools:(`Assoc []) ~telemetry_summary:(`Assoc []) ()
+      ~tools:(`Assoc []) ()
   in
   Dashboard_snapshot.publish_for_test snap1;
   Graphql_dashboard_shell.For_testing.reset_decode_cache ();
@@ -458,7 +458,7 @@ let test_published_snapshot_fast_path_and_cache () =
     Dashboard_snapshot.make_for_test ~config
       ~shell:(make_published_shell_json ~config ~keepers_count:7)
       ~shell_light:(make_published_light_json ())
-      ~tools:(`Assoc []) ~telemetry_summary:(`Assoc []) ()
+      ~tools:(`Assoc []) ()
   in
   Dashboard_snapshot.publish_for_test snap2;
   let r2 = exec_ok ~config "{ dashboardShell { counts { keepers } } }" in
@@ -489,7 +489,7 @@ let test_bootstrap_initializing_snapshot () =
   in
   let snap =
     Dashboard_snapshot.make_for_test ~config ~shell:bootstrap
-      ~shell_light:bootstrap ~tools:(`Assoc []) ~telemetry_summary:(`Assoc []) ()
+      ~shell_light:bootstrap ~tools:(`Assoc []) ()
   in
   Dashboard_snapshot.publish_for_test snap;
   let resp = exec_ok ~config full_shell_query in

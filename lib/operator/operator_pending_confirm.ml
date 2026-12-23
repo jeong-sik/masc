@@ -580,6 +580,3 @@ let pending_confirm_summary_json_of_scope scope =
       ("hidden_actors", `List hidden_actors);
       ("confirm_required_actions", `List confirm_required_actions);
     ]
-
-let pending_confirm_summary_json ?actor config =
-  pending_confirm_summary_json_of_scope (pending_confirm_scope ?actor config)

@@ -1649,8 +1649,6 @@ let apply_observer_event ~now (m : Model.t) = function
   | Wire_observer.Runtime_config_changed -> reread_runtime_config m
   | Wire_observer.Internal_agent_runs_changed registry ->
       apply_internal_agent_runs_changed m registry
-  | Wire_observer.Transport_health_snapshot ->
-      (m, [ get_cmd m.epoch Cmd.Get_dashboard_shell ])
   | Wire_observer.Other _ -> (m, [])
 
 let apply_sse_event ~now (m : Model.t) = function

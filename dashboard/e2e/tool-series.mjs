@@ -21,14 +21,6 @@ const OBSERVER_INSTANCE = observerHeaders['x-masc-sse-instance-id']
 const liveMetrics = recorded ?? toolSeriesStreamBody(SEOUL_OFFSET_MIN, 18, 30, 3)
 const requests = []
 
-const EXECUTION_SNAPSHOT = {
-  execution_publication_epoch: 'tool-series-e2e',
-  execution_publication_generation: 1,
-  status: { workspace_root: '/fixture/tool-series', project: 'tool-series-e2e' },
-  observer_instance_id: OBSERVER_INSTANCE,
-  projection_diagnostics: { read_completeness: 'complete', read_error: null },
-}
-
 const json = (route, body, status = 200) =>
   route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) })
 
@@ -120,9 +112,6 @@ try {
     account_mode: 'Multi_account',
     auth_methods: {},
   }))
-  await page.route(url => url.pathname === '/api/v1/dashboard/shell', route => json(route, {
-    auth: { enabled: true, require_token: true, token_valid: true, effective_role: 'worker', effective_admin: false },
-  }))
   await page.route(url => url.pathname === '/health/ready', route => json(route, { ready: true }))
   await page.route(url => url.pathname === '/auth/session', route => json(route, {
     user_id: 'fixture', csrf_token: 'fixture-only', workspace_id: 'fixture',
@@ -133,7 +122,6 @@ try {
   }))
   await page.route(url => url.pathname === '/graphql', answerGraphql)
   await page.route(url => url.pathname === '/api/v1/auth/events', toStreamServer)
-  await page.route(url => url.pathname === '/api/v1/dashboard/execution', route => json(route, EXECUTION_SNAPSHOT))
   await page.route(url => url.pathname === '/api/v1/tool-metrics/series/stream', toStreamServer)
 
   const toolsHash = '#/observability/tools'

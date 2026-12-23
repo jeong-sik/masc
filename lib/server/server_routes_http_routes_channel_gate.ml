@@ -298,8 +298,7 @@ type gate_keepers_stamp = {
   gk_meta_dir : gate_path_stamp option;
   gk_candle_ledger : gate_path_stamp option;
   gk_candle_config : gate_path_stamp option;
-  gk_snapshot_gen : int;
-  gk_registry_count : int;
+  gk_registered : (string * Keeper_state_machine.phase) list;
   gk_authz_head : int option;
 }
 
@@ -308,8 +307,10 @@ let equal_gate_keepers_stamp a b =
   && equal_opt_gate_stamp a.gk_meta_dir b.gk_meta_dir
   && equal_opt_gate_stamp a.gk_candle_ledger b.gk_candle_ledger
   && equal_opt_gate_stamp a.gk_candle_config b.gk_candle_config
-  && a.gk_snapshot_gen = b.gk_snapshot_gen
-  && a.gk_registry_count = b.gk_registry_count
+  && List.equal
+       (fun (name_a, (phase_a : Keeper_state_machine.phase)) (name_b, phase_b) ->
+          String.equal name_a name_b && phase_a = phase_b)
+       a.gk_registered b.gk_registered
   && Option.equal Int.equal a.gk_authz_head b.gk_authz_head
 
 let gate_keepers_stamp_settled ~now s =
@@ -326,8 +327,11 @@ let current_gate_keepers_stamp ~(config : Workspace.config) ~authz_head =
   ; gk_candle_ledger = stat_gate_path_opt (Candle_ledger.path ~base_path)
   ; gk_candle_config =
       stat_gate_path_opt (Config_dir_resolver.candle_toml_path_for_base_path ~base_path)
-  ; gk_snapshot_gen = Dashboard_projection_cache.snapshot_invalidation_generation ()
-  ; gk_registry_count = List.length (Keeper_registry.all ~base_path ())
+  ; gk_registered =
+      (* A phase that moves without a metadata write shows in no file. *)
+      Keeper_registry.all ~base_path ()
+      |> List.map (fun (entry : Keeper_registry.registry_entry) -> entry.name, entry.phase)
+      |> List.sort (fun (a, _) (b, _) -> String.compare a b)
   ; gk_authz_head = authz_head
   }
 
@@ -360,7 +364,7 @@ let keeper_list_max_limit = 200
     [limit]. A [name] that is not one Keeper name answers 400.
     Only a detailed roster without [name] accepts [offset]. Follow
     [next_offset] while [roster_revision] and the observer stay the same. *)
-let handle_gate_keepers ~read_candle ~sw ~clock state request reqd =
+let handle_gate_keepers ~read_candle state request reqd =
   let scope = Mcp_server.workspace_scope state in
   let config = scope.config in
   let instance = Server_observer_scope.instance_id scope in
@@ -441,15 +445,15 @@ let handle_gate_keepers ~read_candle ~sw ~clock state request reqd =
     | None -> false
   in
   let authz_state, authz_head, authz_cacheable = current_authz_snapshot () in
-  let read ~(config : Workspace.config) ~sw:_ =
+  let read () =
     (* One worker owns this observation. Failures, portraits, accounts and
        the decay basis must all describe the same ledger read. *)
     let candle = if is_admin then Some (lazy (read_candle ~base_path:config.base_path)) else None in
     let project roster =
       let roster = match candle with
         | None -> roster
-        | Some observed -> Dashboard_projection_cache.with_current_gate_keeper_observations
-            ~config ~candle:(Lazy.force observed) roster in
+        | Some observed ->
+          Gate_roster_observations.add ~candle:(Lazy.force observed) ~config roster in
       let roster = with_keeper_ownership authz_state roster in
       match roster with
       | `Assoc fields ->
@@ -460,11 +464,7 @@ let handle_gate_keepers ~read_candle ~sw ~clock state request reqd =
     gate_roster_result ~project
       (Keeper_tool_surface.observer_list ?candle ?offset ~instance ~config args)
   in
-  let compute () =
-    Server_dashboard_http_runtime_support.run_dashboard_compute
-      ~mode:Server_dashboard_http_runtime_support.Offloaded_readonly
-      ~sw ~clock ~config ~kind:Pool_work.Cpu ~name:__FUNCTION__ read
-  in
+  let compute () = Pool_work.submit (Pool_work.cpu ~name:__FUNCTION__ read) in
   if fresh || Option.is_some named || Option.is_some offset then
     respond_gate_roster request reqd (compute ())
   else
@@ -1447,9 +1447,9 @@ let handle_gate_connector_imessage_config state request reqd =
          respond_json_value_with_cors ~status request reqd response_json))
 
 (** Register all gate routes on the router. *)
-let add_gate_keeper_route ~read_candle ~sw ~clock =
+let add_gate_keeper_route ~read_candle =
   Server_route.get (Server_route.Tool { tool_name = "channel_gate" }) "/api/v1/gate/keepers"
-    (handle_gate_keepers ~read_candle ~sw ~clock)
+    (handle_gate_keepers ~read_candle)
 
 module Gate_roster_for_testing = struct
   let add_route = add_gate_keeper_route
@@ -1465,7 +1465,7 @@ let add_routes_with ~slack_app_token_check ~sw ~clock router =
          handle_gate_connector_status state request reqd
        )
 
-  |> add_gate_keeper_route ~read_candle:(Candle_observe.read ~now:Time_compat.now) ~sw ~clock
+  |> add_gate_keeper_route ~read_candle:(Candle_observe.read ~now:Time_compat.now)
 
   |> Server_route.get (Server_route.Token_permission Masc_domain.CanReadState) "/api/v1/gate/keeper-sandbox-logs" (fun state _agent_name request reqd ->
            handle_gate_keeper_sandbox_logs state request reqd)

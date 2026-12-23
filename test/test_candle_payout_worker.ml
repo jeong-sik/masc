@@ -764,7 +764,13 @@ let test_duplicate_payout_fields_retain_each_observation () =
 
 let test_goal_observation_reads_off_and_ledger_independently () =
   with_workspace @@ fun config ->
-  let read () = Candle_goal_observation_reader.read ~base_path:config.base_path ~goal_id:"goal-observed" in
+  let base_path = config.base_path in
+  let read () =
+    Candle_goal_observation_reader.project
+      ~config:(Candle_config.load ~base_path)
+      ~ledger:(Candle_ledger.read ~base_path)
+      ~goal_id:"goal-observed"
+  in
   (match read () with
    | {Candle_goal_observation.configuration=Off; ledger=Missing} -> ()
    | _ -> fail "absent ledger and off config should be independent observations");

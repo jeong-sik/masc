@@ -10,17 +10,11 @@ type keeper_quiet_reason =
 
 val agent_staleness_threshold_s : float
 (** How long after creation a Keeper with no recorded turn still reads as
-    [Starting_up] rather than [Never_started]. The dashboard's execution
-    snapshot takes that age as the next time a starting Keeper's row changes
-    ([Dashboard_execution_builders]). *)
+    [Starting_up] rather than [Never_started]. *)
 
 val keeper_quiet_reason_to_string : keeper_quiet_reason -> string
 (** Canonical wire form of the keeper diagnostic's [quiet_reason]. Pinned by
     exhaustive match in [test_keeper_status_bridge.ml]. *)
-
-val keeper_quiet_reason_of_string_opt : string -> keeper_quiet_reason option
-(** Strict inverse of the diagnostic vocabulary. Unknown input has no
-    invented quiet state or clock deadline. *)
 
 type keeper_next_action_path =
   | Recover
@@ -78,11 +72,6 @@ val keeper_turn_record_source_health :
     keeper's over-SLO age as a violation and dropped the whole payload
     (#28720). Live-turn progress and stall diagnosis stay on the turn
     observation surface. Incompatible stored rows remain fail-visible. *)
-val keeper_metric_producer_active : base_path:string -> bool
-(** [true] while a registered Keeper is inside a live turn, or while a failed
-    turn's lane is in its legitimate inter-cycle cadence sleep. These are the
-    two intervals in which the next metrics-ledger append is still owned by a
-    live producer even when the prior row exceeds its age-only SLO. *)
 val keepalive_running_of_phase : Keeper_state_machine.phase option -> bool
 (** Whether a keeper's keepalive is running, read from its registry phase:
     [true] exactly in the phase that may execute a turn (Running), [false]
@@ -122,24 +111,9 @@ type surface_status =
 
 val surface_status_to_string : surface_status -> string
 
-(** Parse a wire/display status string into {!surface_status}; [None] when the
-    value is outside the three labels (e.g. "paused" or drift). *)
-val surface_status_of_string_opt : string -> surface_status option
-
-(** The [status] field the operator snapshot publishes: a
-    {!surface_status}, or the pause override that replaces it. Producers render
-    through {!control_plane_status_to_string} and consumers parse through
-    {!control_plane_status_of_string_opt} so neither side carries the "paused"
-    literal, and a new member fails both ends at compile time. *)
-type control_plane_status =
-  | Cp_surface of surface_status
-  | Cp_paused
-
-val control_plane_status_to_string : control_plane_status -> string
-
-(** [None] when the value is outside the published vocabulary. Producer drift
-    stays a rejected parse rather than an accepted default. *)
-val control_plane_status_of_string_opt : string -> control_plane_status option
+val paused_status : string
+(** The [status] the operator snapshot gives a paused Keeper, in place of its
+    {!surface_status}. *)
 
 val keeper_health_to_string : keeper_health -> string
 (** Wire spelling of a health reading. *)

@@ -14,12 +14,7 @@ let starts run : Aux.starts =
   ; imessage_gateway = (fun () -> run Aux.Imessage_gateway)
   ; telegram_gateway = (fun () -> run Aux.Telegram_gateway)
   ; startup_banner = (fun () -> run Aux.Startup_banner)
-  ; execution_refresh = (fun () -> run Aux.Execution_refresh)
-  ; transport_health_refresh = (fun () -> run Aux.Transport_health_refresh)
-  ; execution_trust_refresh = (fun () -> run Aux.Execution_trust_refresh)
-  ; operator_snapshot_refresh = (fun () -> run Aux.Operator_snapshot_refresh)
-  ; operator_digest_refresh = (fun () -> run Aux.Operator_digest_refresh)
-  ; shell_prewarm = (fun () -> run Aux.Shell_prewarm)
+  ; task_history_prewarm = (fun () -> run Aux.Task_history_prewarm)
   }
 
 let with_peer run =
@@ -106,7 +101,7 @@ let test_inflight_and_multiple_failure_evidence () =
   let entered, signal_entered = Eio.Promise.create () in
   let release, signal_release = Eio.Promise.create () in
   let first = Failed_start Aux.Ready_notification in
-  let last = Failed_start Aux.Shell_prewarm in
+  let last = Failed_start Aux.Task_history_prewarm in
   let work = Eio.Fiber.fork_promise ~sw (fun () ->
     Aux.run_all registry (starts (function
       | Aux.Ready_notification -> raise first
@@ -114,17 +109,16 @@ let test_inflight_and_multiple_failure_evidence () =
           Eio.Promise.resolve signal_entered ();
           Eio.Promise.await release;
           probe ()
-      | Shell_prewarm -> raise last
+      | Task_history_prewarm -> raise last
       | Heap_roots | Owner_lanes | Discord_gateway | Slack_gateway | Imessage_gateway | Telegram_gateway | Startup_banner
-      | Execution_refresh | Transport_health_refresh | Execution_trust_refresh
-      | Operator_snapshot_refresh | Operator_digest_refresh -> probe ()))) in
+        -> probe ()))) in
   Eio.Promise.await entered;
   let observed = Aux.snapshot registry in
   (match List.assoc Aux.Scheduler_probe observed with
    | Aux.Starting -> ()
    | Not_attempted | Returned | Failed _ | Cancelled ->
        Alcotest.fail "an in-flight callback was presented as returned");
-  (match List.assoc Aux.Shell_prewarm observed with
+  (match List.assoc Aux.Task_history_prewarm observed with
    | Aux.Not_attempted -> ()
    | Starting | Returned | Failed _ | Cancelled ->
        Alcotest.fail "a later callback was presented as attempted");
@@ -137,7 +131,7 @@ let test_inflight_and_multiple_failure_evidence () =
        Alcotest.(check bool) "first failed component" true
          (first_component = Aux.Ready_notification);
        Alcotest.(check bool) "last failed component" true
-         (last_component = Aux.Shell_prewarm);
+         (last_component = Aux.Task_history_prewarm);
        Alcotest.(check bool) "first failure was not overwritten" true (earlier.cause == first);
        Alcotest.(check bool) "later failure also retained" true (later.cause == last)
    | [] | [ _ ] | _ :: _ :: _ :: _ -> Alcotest.fail "ordered failure evidence changed")
@@ -162,9 +156,7 @@ let test_actual_cancellation_preserves_provenance_and_stops_new_starts () =
                      inside := Some (exn, Printexc.raw_backtrace_to_string backtrace);
                      Printexc.raise_with_backtrace exn backtrace)
             | Heap_roots | Owner_lanes | Discord_gateway | Slack_gateway | Imessage_gateway | Telegram_gateway | Startup_banner
-            | Execution_refresh | Transport_health_refresh | Execution_trust_refresh
-            | Operator_snapshot_refresh | Operator_digest_refresh
-            | Shell_prewarm -> Alcotest.fail "cancelled sequence started later work"))));
+            | Task_history_prewarm -> Alcotest.fail "cancelled sequence started later work"))));
         None
       with
       | Eio.Cancel.Cancelled _ as exn ->
@@ -248,9 +240,7 @@ let test_public_health_projection_and_rollup () =
     | Aux.Discord_gateway -> failwith private_detail
     | Ready_notification | Scheduler_probe | Heap_roots
     | Owner_lanes | Slack_gateway | Imessage_gateway | Telegram_gateway | Startup_banner
-    | Execution_refresh | Transport_health_refresh | Execution_trust_refresh
-    | Operator_snapshot_refresh | Operator_digest_refresh
-    | Shell_prewarm -> ())) in
+    | Task_history_prewarm -> ())) in
   Alcotest.(check int) "one private failure" 1 (List.length failures);
   let observed = Aux.to_yojson registry in
   Alcotest.(check bool) "private exception stays out of public JSON" false

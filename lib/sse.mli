@@ -261,14 +261,6 @@ val broadcast_to_with_commit
     This callback is not a receipt for external subscribers. [Presence_only]
     is rejected because presence is not replayable. *)
 
-val broadcast_encoded_to_with_receipts :
-  about:About.t -> broadcast_target -> on_fanout:(int -> unit) -> on_committed:(int -> unit) ->
-  Sse_wire.encoded_json -> unit
-(** Send pre-encoded replayable data. [on_fanout] runs after replay insertion
-    and queue attempts, before failed sessions are unregistered. [on_committed]
-    has the stronger receipt documented by {!broadcast_to_with_commit}. Both
-    callbacks receive the event ID and must not yield. *)
-
 val broadcast_presence : about:About.t -> Yojson.Safe.t -> unit
 (** Deliver an ephemeral presence event to the presence sessions. It is not
     replay-buffered and does not reach external subscribers. *)

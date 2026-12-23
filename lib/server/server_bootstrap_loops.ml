@@ -766,8 +766,6 @@ module Projection_for_testing = struct
 end
 
 let fork_logged_fiber = Server_bootstrap_loops_fiber.fork_logged_fiber
-let log_dashboard_fiber_crash =
-  Server_bootstrap_loops_fiber.log_dashboard_fiber_crash
 let filteri_with_fair_yield =
   Server_bootstrap_loops_fiber.filteri_with_fair_yield
 type keeper_persistence_report =
@@ -1481,271 +1479,6 @@ let () =
     | _ -> None)
 ;;
 
-exception Keeper_lifecycle_surfaces_partly_dropped of string list
-
-let () =
-  Printexc.register_printer (function
-    | Keeper_lifecycle_surfaces_partly_dropped prefixes ->
-      Some
-        (Printf.sprintf
-           "keeper lifecycle refresh left these caches undropped: %s"
-           (String.concat ", " prefixes))
-    | _ -> None)
-;;
-
-(* A refresh that could not drop one of its prefixes leaves entries this event
-   was meant to remove, and it reports the prefixes rather than only warning.
-   It reaches the batch as the same failure a raising refresh does, so the
-   listener keeps one notion of "this refresh did not happen" and one recovery
-   for it: the whole keeper-dependent cache is invalidated instead of the
-   surface keeping a row the event already changed (#37175). *)
-let raise_if_surfaces_partly_dropped = function
-  | Server_dashboard_http_keeper_api_lifecycle_post.Surfaces_refreshed -> ()
-  | Server_dashboard_http_keeper_api_lifecycle_post.Surfaces_partly_dropped prefixes ->
-    raise (Keeper_lifecycle_surfaces_partly_dropped prefixes)
-;;
-
-let refresh_dashboard_for_keeper_lifecycle ~config ~keeper_name event =
-  raise_if_surfaces_partly_dropped
-    (Server_dashboard_http_keeper_api.refresh_keeper_execution_surfaces
-       ~config
-       ~name:keeper_name
-       event)
-;;
-
-(* What the lifecycle listener did with one event it took off its
-   subscription. *)
-type keeper_lifecycle_refresh =
-  | Lifecycle_refreshed
-  | Lifecycle_ignored
-  (** Not a lifecycle event. Nothing about a Keeper changed. *)
-  | Lifecycle_undecodable
-  (** A lifecycle event whose payload did not decode. Which Keeper changed is
-      unknown, so the caches cannot be patched precisely. *)
-  | Lifecycle_refresh_failed of
-      { keeper_name : string
-      ; event : Keeper_lifecycle_events.lifecycle_event
-      ; error : exn
-      }
-  | Lifecycle_handling_failed of exn
-  (** A raise outside the refresh itself — decoding the payload, the malformed
-      counter, a log call. What the event should have changed is unknown. *)
-
-let refresh_decoded_keeper_lifecycle ~refresh ~keeper_name event =
-  (* Lifecycle events also arrive from MCP and shutdown completion, not only
-     the dashboard POST handlers. Drop their source snapshot and parameterized
-     caches before patching the current execution row, so a purged Keeper
-     cannot be rebuilt from the five-second snapshot that still names its
-     removed meta. *)
-  match refresh ~keeper_name event with
-  | () -> Lifecycle_refreshed
-  | exception (Eio.Cancel.Cancelled _ as e) -> raise e
-  | exception error ->
-    let backtrace = Printexc.get_raw_backtrace () in
-    Log.Dashboard.error
-      "keeper lifecycle refresh failed keeper=%s event=%s: %s\n%s"
-      keeper_name
-      (Keeper_lifecycle_events.lifecycle_event_to_string event)
-      (Printexc.to_string error)
-      (Printexc.raw_backtrace_to_string backtrace);
-    Lifecycle_refresh_failed { keeper_name; event; error }
-;;
-
-let handle_keeper_lifecycle_event ~refresh (evt : Agent_core.Event_bus.event) =
-  match evt.payload with
-  | Agent_core.Event_bus.Custom ("masc.keeper.lifecycle", payload) ->
-    (match
-       ( Safe_ops.json_string_opt "event" payload
-       , Safe_ops.json_string_opt "keeper_name" payload )
-     with
-     | Some event, Some keeper_name ->
-       (match
-          Keeper_lifecycle_events.lifecycle_event_of_wire
-            ~event
-            ~phase:(Safe_ops.json_string_opt "phase" payload)
-        with
-        | Some event -> refresh_decoded_keeper_lifecycle ~refresh ~keeper_name event
-        | None ->
-          Otel_metric_store.inc_counter
-            Otel_metric_store.metric_keeper_lifecycle_malformed
-            ();
-          Lifecycle_undecodable)
-     | None, _ | Some _, None ->
-       (* A payload missing [event] or [keeper_name] bumps a counter, so a
-          systematic encoding bug that would lose every cache invalidation
-          shows up in [rate(...)] alerts. *)
-       Otel_metric_store.inc_counter
-         Otel_metric_store.metric_keeper_lifecycle_malformed
-         ();
-       Lifecycle_undecodable)
-  | Agent_core.Event_bus.Custom (_, _)
-  | Agent_core.Event_bus.AgentStarted _
-  | Agent_core.Event_bus.AgentCompleted _
-  | Agent_core.Event_bus.AgentYielded _
-  | Agent_core.Event_bus.AgentInputRequired _
-  | Agent_core.Event_bus.AgentFailed _
-  | Agent_core.Event_bus.AgentCancelled _
-  | Agent_core.Event_bus.ToolCalled _
-  | Agent_core.Event_bus.ToolCompleted _
-  | Agent_core.Event_bus.TurnStarted _
-  | Agent_core.Event_bus.TurnReady _
-  | Agent_core.Event_bus.TurnCompleted _
-  | Agent_core.Event_bus.HandoffRequested _
-  | Agent_core.Event_bus.HandoffCompleted _
-  | Agent_core.Event_bus.ElicitationCompleted _
-  | Agent_core.Event_bus.ToolApprovalCompleted _
-  | Agent_core.Event_bus.InferenceTelemetry _ ->
-    Log.Dashboard.debug "ignored non-lifecycle event";
-    Lifecycle_ignored
-;;
-
-(* Everything one event costs stays inside this guard, not just the refresh:
-   a raise while decoding the payload, bumping the malformed counter or
-   logging would otherwise end the batch and take the events after it.
-   The Cancelled arm speaks for the counter bump too only since #37349 — until
-   then the metric store caught every exception under [inc_counter], so its
-   catch-all stood between the malformed branch and this match. *)
-let refresh_keeper_lifecycle_event ~refresh evt =
-  match handle_keeper_lifecycle_event ~refresh evt with
-  | result -> result
-  | exception (Eio.Cancel.Cancelled _ as e) -> raise e
-  | exception error ->
-    let backtrace = Printexc.get_raw_backtrace () in
-    Log.Dashboard.error
-      "keeper lifecycle event handling failed: %s\n%s"
-      (Printexc.to_string error)
-      (Printexc.raw_backtrace_to_string backtrace);
-    Lifecycle_handling_failed error
-;;
-
-(* The recovery drops the same caches a refresh drops, so it can fail the same
-   way the refresh that called for it just did. Keep that failure inside the
-   batch: the caller still gets its results and still broadcasts, and the next
-   batch or the 60s execution refresh is what recovers. *)
-let invalidate_keeper_dependent_caches ~invalidate_all =
-  match invalidate_all () with
-  | () -> ()
-  | exception (Eio.Cancel.Cancelled _ as e) -> raise e
-  | exception error ->
-    let backtrace = Printexc.get_raw_backtrace () in
-    Log.Dashboard.error
-      "keeper lifecycle listener could not invalidate the keeper-dependent \
-       dashboard caches: %s\n%s"
-      (Printexc.to_string error)
-      (Printexc.raw_backtrace_to_string backtrace)
-;;
-
-(* One drained batch of the lifecycle listener. Each event is refreshed on
-   its own, so an event whose refresh raises costs only its own patch and
-   the events after it are still refreshed. A failed refresh leaves the
-   cached surfaces in an unknown state for that Keeper, an undecodable
-   payload does not name the Keeper it changed, and an overflow drop loses
-   events nobody can name. In each case [invalidate_all] drops every
-   Keeper-dependent dashboard cache once the batch is through, and the next
-   read rebuilds them from current state. Returns one result per event, in
-   order. *)
-let handle_keeper_lifecycle_batch
-      ~refresh
-      ~invalidate_all
-      (drained : Runtime_event_bus.batch)
-  =
-  (* [fold_left], not [List.map]: the stdlib leaves [map]'s application order
-     unspecified, and two events for one Keeper in one batch (Started, then
-     Stopped) patch the same cached row. *)
-  let results =
-    List.rev
-      (List.fold_left
-         (fun refreshed evt -> refresh_keeper_lifecycle_event ~refresh evt :: refreshed)
-         []
-         drained.Runtime_event_bus.events)
-  in
-  let undecodable, refresh_failures, handling_failures =
-    List.fold_left
-      (fun (undecodable, refresh_failures, handling_failures) -> function
-         | Lifecycle_refreshed | Lifecycle_ignored ->
-           undecodable, refresh_failures, handling_failures
-         | Lifecycle_undecodable ->
-           undecodable + 1, refresh_failures, handling_failures
-         | Lifecycle_refresh_failed _ ->
-           undecodable, refresh_failures + 1, handling_failures
-         | Lifecycle_handling_failed _ ->
-           undecodable, refresh_failures, handling_failures + 1)
-      (0, 0, 0)
-      results
-  in
-  (match results with
-   | [] -> ()
-   | _ :: _ ->
-     Log.Dashboard.info
-       "patched keeper-dependent dashboard caches (%d lifecycle event(s))"
-       (List.length results));
-  let dropped =
-    match drained.Runtime_event_bus.overflow_loss with
-    | Runtime_event_bus.Nothing_dropped -> 0
-    | Runtime_event_bus.Dropped count -> count
-  in
-  (match dropped, undecodable, refresh_failures, handling_failures with
-   | 0, 0, 0, 0 -> ()
-   | dropped, undecodable, refresh_failures, handling_failures ->
-     Log.Dashboard.warn
-       "keeper lifecycle listener lost updates: dropped=%d undecodable=%d \
-        refresh_failures=%d handling_failures=%d; invalidating every \
-        keeper-dependent dashboard cache"
-       dropped
-       undecodable
-       refresh_failures
-       handling_failures;
-     invalidate_keeper_dependent_caches ~invalidate_all);
-  results
-;;
-
-(* Refresh one batch and broadcast namespace truth if it carried events or
-   lost some. Both the nonblocking probe and the listener's wait use the same
-   processing boundary. *)
-let refresh_keeper_lifecycle_batch ~drained ~refresh ~invalidate_all ~broadcast =
-  let results = handle_keeper_lifecycle_batch ~refresh ~invalidate_all drained in
-  (match drained.Runtime_event_bus.events, drained.overflow_loss with
-   | [], Runtime_event_bus.Nothing_dropped -> ()
-   | _ :: _, (Runtime_event_bus.Nothing_dropped | Runtime_event_bus.Dropped _)
-   | [], Runtime_event_bus.Dropped _ -> broadcast ());
-  results
-;;
-
-let refresh_keeper_lifecycle_once ~subscription ~refresh ~invalidate_all ~broadcast =
-  let drained = Runtime_event_bus.drain_reporting_drops subscription in
-  refresh_keeper_lifecycle_batch ~drained ~refresh ~invalidate_all ~broadcast
-;;
-
-let await_keeper_lifecycle_once ~subscription ~refresh ~invalidate_all ~broadcast =
-  match Runtime_event_bus.await_reporting_drops subscription with
-  | Runtime_event_bus.Unsubscribed -> None
-  | Runtime_event_bus.Batch drained ->
-      Some (refresh_keeper_lifecycle_batch ~drained ~refresh ~invalidate_all ~broadcast)
-;;
-
-let run_keeper_lifecycle_listener ~clock ~subscription ~retry_interval_s
-    ~refresh ~invalidate_all ~broadcast =
-  let rec loop () =
-    let result =
-      try Ok (await_keeper_lifecycle_once ~subscription ~refresh ~invalidate_all ~broadcast)
-      with
-      | Eio.Cancel.Cancelled _ as e -> raise e
-      | exn -> Error exn
-    in
-    match result with
-    | Ok None -> ()
-    | Ok (Some _) -> loop ()
-    | Error exn ->
-        Log.Dashboard.error
-          "keeper lifecycle listener iteration failed: %s" (Printexc.to_string exn);
-        (* A failed iteration may retry; a healthy idle listener waits for a
-           publication instead of draining the subscription on a timer. *)
-        Eio.Time.sleep clock retry_interval_s;
-        loop ()
-  in
-  loop ()
-;;
-
 module Workspace_message_change = struct
   type t = {request_id : string; mention_delivery : Masc_domain.message_mention_delivery}
   let compare = Stdlib.compare
@@ -1842,16 +1575,6 @@ let start_keeper_loops_owned
   (* Telemetry feedback loop: observe Agent Core per-turn signals without
      deserializing provider/model-bearing payloads. *)
   Keeper_telemetry_consumer.spawn_subscriber ~sw ~clock ~bus:event_bus;
-  let keeper_lifecycle_sub =
-    Runtime_event_bus.subscribe
-      ~capacity:256
-      ~overflow:Agent_core.Event_bus.Drop_oldest
-      ~purpose:"lifecycle_listener"
-      ~filter:(Agent_core.Event_bus.filter_topic "masc.keeper.lifecycle")
-      masc_event_bus
-  in
-  Eio.Switch.on_release sw (fun () ->
-    Runtime_event_bus.unsubscribe masc_event_bus keeper_lifecycle_sub);
   (* Replay durable completion receipts only after the MASC event bus has its
      SSE/metrics subscribers and lifecycle hooks are installed. Otherwise a
      boot-time [Supervisor_cleaned] publish can return successfully while every
@@ -1905,21 +1628,6 @@ let start_keeper_loops_owned
                      (Keeper_shutdown_types.Operation_id.to_string operation.operation_id)
                      detail))
           restored.operations));
-  fork_logged_fiber
-    ~sw
-    ~on_error:(log_dashboard_fiber_crash "keeper lifecycle listener")
-    (fun () ->
-    let config = Mcp_server.workspace_config state in
-    let invalidate_keeper_execution_surfaces =
-      Server_dashboard_http_keeper_api_lifecycle_post.invalidate_keeper_execution_surfaces
-        ~config
-    in
-    run_keeper_lifecycle_listener
-      ~clock ~subscription:keeper_lifecycle_sub
-      ~retry_interval_s:(Env_config_keeper.KeeperBootstrap.keeper_listener_retry_interval_sec ())
-      ~refresh:(refresh_dashboard_for_keeper_lifecycle ~config)
-      ~invalidate_all:invalidate_keeper_execution_surfaces
-      ~broadcast:(fun () -> Server_dashboard_http.broadcast_namespace_truth_snapshot state));
   (* Inject Event_bus into keeper keepalive runtime for telemetry publishing *)
   Keeper_keepalive.set_bus event_bus;
   Board_dispatch.set_board_signal_hook (fun signal ->
@@ -2504,12 +2212,6 @@ module For_testing = struct
 
   let begin_keeper_loops_start = acquire_keeper_loops_start
   let finish_keeper_loops_start = finish_keeper_loops_start
-  let refresh_dashboard_for_keeper_lifecycle =
-    refresh_dashboard_for_keeper_lifecycle
-  let raise_if_surfaces_partly_dropped = raise_if_surfaces_partly_dropped
-  let handle_keeper_lifecycle_batch = handle_keeper_lifecycle_batch
-  let refresh_keeper_lifecycle_once = refresh_keeper_lifecycle_once
-  let run_keeper_lifecycle_listener = run_keeper_lifecycle_listener
 end
 
 

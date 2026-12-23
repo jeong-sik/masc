@@ -111,10 +111,15 @@ let item ~(config : Workspace.config) requested_name =
     | None -> None
   in
   let runtime_status = runtime_meta |> Option.map (status ~config) in
+  (* A profile that does not load declares no mode: [config_error] says why. *)
   let autoboot_enabled =
-    match runtime_meta with
-    | Some meta -> Some (Keeper_activation_mode.restore_owner meta.activation_mode)
-    | None -> Option.map Keeper_activation_mode.restore_owner defaults.activation_mode
+    match defaults_result with
+    | Error _ -> None
+    | Ok defaults ->
+      let stored = Option.map (fun (meta : keeper_meta) -> meta.activation_mode) runtime_meta in
+      Some
+        Keeper_activation_mode.(
+          restore_owner (effective ~declared:defaults.activation_mode ~stored))
   in
   let paused = runtime_meta |> Option.map (fun meta -> meta.paused) in
   let dormant_autoboot_disabled =

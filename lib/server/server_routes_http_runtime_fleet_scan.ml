@@ -32,22 +32,16 @@ let profile_defaults ?profile_snapshot config name =
   | None -> Keeper_types_profile.load_keeper_profile_defaults_result_for_base_path
       ~base_path:config.Workspace.base_path name
 
-let activation_mode ~default = function
-  (* DET-OK: a paused diagnostic reports its stored mode on profile failure. *)
-  | Error _ -> default
+(* The meta file does not hold the mode, so without a readable profile it is
+   not known. *)
+let activation_mode = function
+  | Error _ -> None
   | Ok (defaults : Keeper_types_profile.keeper_profile_defaults) ->
-    Option.value defaults.activation_mode ~default
+    Some (Keeper_activation_mode.effective ~declared:defaults.activation_mode ~stored:None)
 
-(* The paused detail asks whether a Keeper would boot if resumed. An
-   unreadable profile cannot enable autoboot, even if the stored mode
-   still makes sense as a diagnostic. *)
-let mode_allows_autoboot ~default profile =
-  Result.is_ok profile
-  && Keeper_activation_mode.restore_owner (activation_mode ~default profile)
-
-let effective_autoboot_enabled ?profile_snapshot config name meta =
-  mode_allows_autoboot ~default:meta.Keeper_meta_contract.activation_mode
-    (profile_defaults ?profile_snapshot config name)
+(* An unreadable profile cannot enable autoboot. *)
+let mode_allows_autoboot profile =
+  Option.fold ~none:false ~some:Keeper_activation_mode.restore_owner (activation_mode profile)
 
 type keeper_meta_read = {
   meta_name : string;
@@ -216,7 +210,7 @@ let paused_keeper_detail_json ~now ~name ~activation_mode
   let elapsed = pause_elapsed_sec now meta in
   `Assoc [
     ("name", `String name);
-    ("activation_mode", Keeper_activation_mode.to_yojson activation_mode);
+    ("activation_mode", Json_util.option_to_yojson Keeper_activation_mode.to_yojson activation_mode);
     ("pause_kind", `String (pause_kind_to_wire (pause_kind meta)));
     ("paused_elapsed_sec", Json_util.float_opt_to_json elapsed);
     ("missing_pause_root_cause", `Bool (Option.is_none meta.latched_reason));
@@ -332,8 +326,7 @@ let keeper_fleet_meta_scan ?(include_paused_details = true) reading =
            match meta_read with
            | Ok (Some meta) ->
              let profile = reading.profile_for name in
-             let default = meta.Keeper_meta_contract.activation_mode in
-             let autoboot_enabled = mode_allows_autoboot ~default profile in
+             let autoboot_enabled = mode_allows_autoboot profile in
              let acc =
                if
                  (not meta.paused)
@@ -365,7 +358,7 @@ let keeper_fleet_meta_scan ?(include_paused_details = true) reading =
                           paused_keeper_detail_json
                             ~now
                             ~name:meta.name
-                            ~activation_mode:(activation_mode ~default profile)
+                            ~activation_mode:(activation_mode profile)
                             meta
                           :: acc.paused_scan.details
                         else acc.paused_scan.details);
@@ -375,8 +368,7 @@ let keeper_fleet_meta_scan ?(include_paused_details = true) reading =
            | Ok None ->
              if
                should_count_autoboot_target name
-               && mode_allows_autoboot ~default:Keeper_activation_mode.Autonomous
-                    (reading.profile_for name)
+               && mode_allows_autoboot (reading.profile_for name)
              then add_autoboot acc name |> fun acc -> add_bootable acc name
              else acc
            | Error err ->

@@ -2214,13 +2214,17 @@ let native_result result = Result.map_error (fun error ->
    per instance. The host never removes them. *)
 let kept_files_dirname = "kept-files"
 let native_kept_root store = Filename.concat (Lane_addon_store.root store) kept_files_dirname
+type browser_cleanup = admission:Native_addon_lease.t -> directory:string -> kept_root:string ->
+  (Browser_addon_socket.cleanup_result, string) result
+let browser_cleanup_key : browser_cleanup Eio.Fiber.key = Eio.Fiber.create_key ()
 let native_settlement ~store claim =
+  let cleanup = Option.value ~default:Browser_addon_socket.cleanup (Eio.Fiber.get browser_cleanup_key) in
   let* status = offload (fun () -> Native_addon_lease.status claim) |> native_result in
   match status with
   | Native_addon_lease.Settled ->
       (match Native_addon_lease.directories claim with
        | directory::_ ->
-           let* result = offload (fun () -> Browser_addon_socket.cleanup ~admission:claim ~directory
+           let* result = offload (fun () -> cleanup ~admission:claim ~directory
                ~kept_root:(native_kept_root store))
              |> Result.map_error (fun detail -> Lifecycle.Cleanup_unconfirmed detail) in
            (match result with
@@ -6960,6 +6964,7 @@ module For_testing = struct
     tool_change_handler:=handler;
     Fun.protect ~finally:(fun () -> tool_change_handler:=previous) f
   let with_cleanup_writer writer f = Eio.Fiber.with_binding cleanup_writer_key writer f
+  let with_browser_cleanup cleanup f = Eio.Fiber.with_binding browser_cleanup_key cleanup f
   let with_declaration_writer writer f = Eio.Fiber.with_binding declaration_writer_key writer f
   type nonrec host_port = host_port = {
     list_requests : after:string option -> (Yojson.Safe.t, string) result;

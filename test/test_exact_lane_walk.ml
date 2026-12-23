@@ -63,32 +63,41 @@ let visit visited slot seat =
   | Stops -> Walk.Stop slot.id
 ;;
 
-let walk ?(now = Unix.gettimeofday) ?(on_advance = fun ~failed:_ ~next:_ -> Ok ()) ?(on_pass = fun _ -> ()) visited slots =
+let walk ?await_stop ?(now = Unix.gettimeofday) ?(on_failed = fun ~failed:_ -> Ok ())
+      ?(on_advance = fun ~failed:_ ~next:_ -> Ok ()) ?(on_pass = fun _ -> ()) visited slots =
   Walk.walk
+    ?await_stop
     ~now
     ~quota_scope_of:(fun slot -> slot.quota_scope)
     ~candidate_backpressure_of:(fun slot -> slot.backpressure)
     ~seats:(fun slot -> slot.seats)
     ~visit:(visit visited)
+    ~on_failed
     ~on_advance
     ~on_pass
     ~rests:(fun ((_ : string), rests) -> rests)
     slots
 ;;
 
+let ruled_out_name = function
+  | Walk.Held { slot; until = _ } -> "held " ^ slot.id
+  | Walk.Failed { slot; failure = _ } -> "failed " ^ slot.id
+;;
+
+let ruled_out_names passed = List.map ruled_out_name passed
+
 let passed_names passed =
   List.map
     (function
-      | Walk.Held { slot; until = _ } -> "held " ^ slot.id
-      | Walk.Seats_full slot -> "full " ^ slot.id
-      | Walk.Failed { slot; failure = _ } -> "failed " ^ slot.id)
+      | Walk.Ruled_out slot -> ruled_out_name slot
+      | Walk.Seats_full slot -> "full " ^ slot.id)
     passed
 ;;
 
 let answered = function
   | Walk.Answered { slot; value = _; passed } -> slot.id, passed_names passed
   | Walk.Exhausted { passed; standing = _ } ->
-    failf "the walk was exhausted: %s" (String.concat ", " (passed_names passed))
+    failf "the walk was exhausted: %s" (String.concat ", " (ruled_out_names passed))
   | Walk.Stopped { slot; stop = _; passed = _ } -> failf "the walk stopped at %s" slot.id
 ;;
 
@@ -111,9 +120,9 @@ let test_a_full_slot_is_passed_for_a_free_slot_of_the_other_kind () =
   check int "nothing waits on the full slot" 0 (queued busy)
 ;;
 
-(* A pass is heard when it happens: the full slot before the slot called in
-   its place is visited, the failed slot after its visit. Each pass is noted
-   with the number of visits made by then. *)
+(* A pass is heard when it happens: a failed slot after its visit, and the
+   full slot once the walk ended on the slot called in its place. Each pass
+   is noted with the number of visits made by then. *)
 let test_each_pass_is_heard_when_it_happens () =
   let busy = taken_elsewhere () in
   let visited = ref [] in
@@ -131,7 +140,7 @@ let test_each_pass_is_heard_when_it_happens () =
   in
   check string "the second free slot answered" "c2" called;
   check (list (pair string int)) "each pass when it happened"
-    [ "full h1", 0; "failed c1", 1 ] !heard;
+    [ "failed c1", 1; "full h1", 2 ] !heard;
   check (list string) "in the order of the passes" (List.map fst !heard) passed
 ;;
 
@@ -173,6 +182,48 @@ let test_a_refused_move_stops_before_the_next_slot_and_returns_its_seat () =
    | Walk.Answered _ | Walk.Exhausted _ -> fail "a refused move did not stop the walk");
   check visits "the next slot was not visited" [ "h1", true ] !visited;
   check int "its seat went back" 0 (active next_seats)
+;;
+
+let test_the_failure_that_leaves_no_slot_is_not_heard () =
+  let heard = ref [] in
+  let on_failed ~failed:(id, (_ : bool)) =
+    heard := !heard @ [ id ];
+    Ok ()
+  in
+  (match
+     walk ~on_failed (ref [])
+       [ make "h1" Walk.Http (seats_of (scheduler ())) (Fails { rests = false })
+       ; make "c1" Walk.Cli (seats_of (scheduler ())) (Fails { rests = false })
+       ]
+   with
+   | Walk.Exhausted { passed; standing = _ } ->
+     check (list string) "both failed" [ "failed h1"; "failed c1" ] (ruled_out_names passed)
+   | Walk.Answered _ | Walk.Stopped _ -> fail "the walk was meant to be exhausted");
+  check (list string) "only the first left a slot" [ "h1" ] !heard
+;;
+
+let test_a_refused_failure_stops_at_the_failed_slot () =
+  let busy = taken_elsewhere () and called = scheduler () and later = scheduler () in
+  let visited = ref [] in
+  (match
+     walk
+       ~on_failed:(fun ~failed:_ -> Error "the end of the call was not recorded")
+       ~on_advance:(fun ~failed:_ ~next:_ -> fail "the walk moved on")
+       visited
+       [ make "h1" Walk.Http (seats_of busy) Answers
+       ; make "c1" Walk.Cli (seats_of called) (Fails { rests = false })
+       ; make "c2" Walk.Cli (seats_of later) Answers
+       ]
+   with
+   | Walk.Stopped { slot; stop; passed } ->
+     check string "the walk stopped at the slot that failed" "c1" slot.id;
+     check string "with the refusal" "the end of the call was not recorded" stop;
+     check (list string) "the busy slot ahead of it is given up" [ "full h1" ] (passed_names passed)
+   | Walk.Answered _ | Walk.Exhausted _ -> fail "a refused failure did not stop the walk");
+  check visits "no later slot was visited" [ "c1", true ] !visited;
+  check int "its seat went back" 0 (active called);
+  check int "the next seat was not taken" 0 (active later);
+  check int "nothing waits on the busy slot" 0 (queued busy)
 ;;
 
 let test_a_stopping_visit_ends_the_walk () =
@@ -224,14 +275,16 @@ let rec await_queued scheduler =
 
 (* Release [scheduler]'s seat once the walk waits on it. A walk that ended
    without waiting is left alone, so its result says what it did. *)
-let rec release_when_queued scheduler ~ended =
+let rec release_when_queued ?(on_release = ignore) scheduler ~ended =
   if queued scheduler > 0
-  then Slot_scheduler.release scheduler
+  then (
+    on_release ();
+    Slot_scheduler.release scheduler)
   else if Option.is_some !ended
   then ()
   else (
     Eio.Fiber.yield ();
-    release_when_queued scheduler ~ended)
+    release_when_queued ~on_release scheduler ~ended)
 ;;
 
 (* A slot refused before its seat passes no busy slot ahead of it. That
@@ -263,6 +316,86 @@ let test_a_refused_slot_does_not_pass_a_busy_slot_as_full () =
     check int "the seat went back" 0 (active busy)
 ;;
 
+(* Walk [slots] while [busy]'s seat is taken outside the walk, and give the
+   seat back once the walk waits for it. *)
+let walk_while_busy busy visited slots =
+  let result = ref None in
+  Eio.Fiber.both
+    (fun () -> result := Some (walk visited slots))
+    (fun () -> release_when_queued busy ~ended:result);
+  match !result with
+  | None -> fail "the walk did not end"
+  | Some result -> result
+;;
+
+(* The healthy slot is busy with another request. The accounts behind it
+   refuse at once, so their seats are free and the walk calls them first. The
+   busy slot was asked nothing, so the walk then waits for its seat, and does
+   not turn to the free slot that MASC rests. *)
+let test_a_busy_slot_is_waited_for_after_the_free_ones_failed () =
+  Eio_main.run
+  @@ fun _env ->
+  let busy = taken_elsewhere () in
+  let visited = ref [] in
+  let called, passed =
+    answered
+      (walk_while_busy busy visited
+         [ make "h1" Walk.Http (seats_of busy) Answers
+         ; make "c1" Walk.Cli (seats_of (scheduler ())) (Fails { rests = true })
+         ; make "c2" Walk.Cli (seats_of (scheduler ())) (Fails { rests = false })
+         ; make
+             ~quota_scope:(spent_account "behind-a-busy-slot")
+             "r1"
+             Walk.Http
+             (seats_of (scheduler ()))
+             Answers
+         ])
+  in
+  check string "the busy slot answered once its seat freed" "h1" called;
+  check (list string) "only the slots that failed were passed" [ "failed c1"; "failed c2" ] passed;
+  check visits "each was called once, the busy slot last"
+    [ "c1", true; "c2", true; "h1", true ] !visited;
+  check int "its seat went back" 0 (active busy)
+;;
+
+(* The free slot fails while the busy one's seat is still taken, so the walk
+   waits. Its caller has heard by then that the call is over. The move is
+   recorded once the seat is there. *)
+let test_a_failure_is_heard_before_the_walk_waits () =
+  Eio_main.run
+  @@ fun _env ->
+  let busy = taken_elsewhere () in
+  let events = ref [] in
+  let note event = events := !events @ [ event ] in
+  let on_failed ~failed:(id, (_ : bool)) =
+    note (id ^ " failed");
+    Ok ()
+  in
+  let on_advance ~failed:(id, (_ : bool)) ~next =
+    note (id ^ " to " ^ next.id);
+    Ok ()
+  in
+  let result = ref None in
+  Eio.Fiber.both
+    (fun () ->
+       result
+       := Some
+            (walk ~on_failed ~on_advance (ref [])
+               [ make "h1" Walk.Http (seats_of busy) Answers
+               ; make "c1" Walk.Cli (seats_of (scheduler ())) (Fails { rests = false })
+               ]))
+    (fun () ->
+       release_when_queued busy ~ended:result ~on_release:(fun () -> note "the busy seat freed"));
+  match !result with
+  | None -> fail "the walk did not end"
+  | Some result ->
+    let called, passed = answered result in
+    check string "the busy slot answered once its seat freed" "h1" called;
+    check (list string) "after the slot that failed" [ "failed c1" ] passed;
+    check (list string) "the failure was heard before the wait, the move after it"
+      [ "c1 failed"; "the busy seat freed"; "c1 to h1" ] !events
+;;
+
 let test_when_every_slot_is_full_the_first_seat_to_free_is_called () =
   Eio_main.run
   @@ fun _env ->
@@ -292,6 +425,63 @@ let test_when_every_slot_is_full_the_first_seat_to_free_is_called () =
     check int "its seat went back" 0 (active cli);
     check int "the other wait was withdrawn" 0 (queued http);
     check int "the other seat is still held outside" 1 (active http)
+;;
+
+(* The lane's question ends while every slot is full. The walk leaves both
+   lines and calls nothing. *)
+let test_a_lane_ends_the_wait_for_a_seat () =
+  Eio_main.run
+  @@ fun _env ->
+  let http = taken_elsewhere () in
+  let cli = taken_elsewhere () in
+  let visited = ref [] in
+  let over, end_question = Eio.Promise.create () in
+  let result = ref None in
+  Eio.Fiber.both
+    (fun () ->
+       result
+       := Some
+            (walk
+               ~await_stop:(fun () ->
+                 Eio.Promise.await over;
+                 "answered elsewhere")
+               visited
+               [ make "h1" Walk.Http (seats_of http) Answers
+               ; make "c1" Walk.Cli (seats_of cli) Answers
+               ]))
+    (fun () ->
+       await_queued http;
+       await_queued cli;
+       Eio.Promise.resolve end_question ());
+  (match !result with
+   | Some (Walk.Stopped { slot; stop; passed }) ->
+     check string "it stopped at the first slot it waited for" "h1" slot.id;
+     check string "with the lane's reason" "answered elsewhere" stop;
+     check (list string) "it passed no slot" [] (passed_names passed)
+   | Some (Walk.Answered _ | Walk.Exhausted _) | None -> fail "the walk was meant to stop");
+  check visits "no slot was visited" [] !visited;
+  check int "the walk left the HTTP line" 0 (queued http);
+  check int "and the CLI line" 0 (queued cli)
+;;
+
+(* The lane has a reason to stop, and a seat is free all the same. The visit
+   says what its record holds, so the seat is used and given back. *)
+let test_a_free_seat_is_used_whatever_the_lane_awaits () =
+  Eio_main.run
+  @@ fun _env ->
+  let free = scheduler () in
+  let visited = ref [] in
+  let called, passed =
+    answered
+      (walk
+         ~await_stop:(fun () -> "answered elsewhere")
+         visited
+         [ make "c1" Walk.Cli (seats_of free) Answers ])
+  in
+  check string "the free slot answered" "c1" called;
+  check (list string) "nothing was passed" [] passed;
+  check visits "it was visited with its seat" [ "c1", true ] !visited;
+  check int "the seat went back" 0 (active free)
 ;;
 
 (* The rate limit is noted inside Eio, as the walks note it. *)
@@ -453,22 +643,27 @@ let test_a_lane_rests_only_when_every_slot_refused_for_its_standing () =
   check bool "a lane with no slot does not rest" false (is_resting (standing_after []))
 ;;
 
-(* A full slot was not asked anything, so passing it says nothing about the
-   request. A walk can pass a full slot only for a slot that gave a seat,
-   so the called slot's failure decides. *)
-let test_a_full_slot_counts_as_resting_for_the_lane () =
-  check bool "a full slot, then a refusal of the account's standing" true
-    (is_resting
-       (standing_after
-          [ make "h1" Walk.Http (seats_of (taken_elsewhere ())) Answers
-          ; make "c1" Walk.Cli (seats_of (scheduler ())) (Fails { rests = true })
-          ]));
-  check bool "a full slot, then a failure for another reason" false
-    (is_resting
-       (standing_after
-          [ make "h1" Walk.Http (seats_of (taken_elsewhere ())) Answers
-          ; make "c1" Walk.Cli (seats_of (scheduler ())) (Fails { rests = false })
-          ]))
+(* An exhausted walk called the busy slot too, so that slot counts for the lane
+   by its own failure. *)
+let test_a_busy_slot_counts_for_the_lane_by_its_own_failure () =
+  Eio_main.run
+  @@ fun _env ->
+  let rests_when_it fails =
+    let busy = taken_elsewhere () in
+    match
+      walk_while_busy busy (ref [])
+        [ make "h1" Walk.Http (seats_of busy) fails
+        ; make "c1" Walk.Cli (seats_of (scheduler ())) (Fails { rests = true })
+        ]
+    with
+    | Walk.Exhausted { passed; standing } ->
+      check (list string) "both slots failed, the busy one last" [ "failed c1"; "failed h1" ]
+        (ruled_out_names passed);
+      is_resting standing
+    | Walk.Answered _ | Walk.Stopped _ -> fail "the walk was meant to be exhausted"
+  in
+  check bool "it refused for its account's standing" true (rests_when_it (Fails { rests = true }));
+  check bool "it failed for another reason" false (rests_when_it (Fails { rests = false }))
 ;;
 
 (* An exhausted singleton is evidence for each position it visited,
@@ -534,7 +729,7 @@ let test_the_walk_follows_the_declared_order_whatever_the_kind () =
      | Walk.Exhausted { passed; standing = _ } ->
        check (list string) (label ^ ": passed in declared order")
          (List.map (fun (id, _) -> "failed " ^ id) declared)
-         (passed_names passed)
+         (ruled_out_names passed)
      | Walk.Answered _ | Walk.Stopped _ -> fail "the walk was meant to be exhausted");
     check visits (label ^ ": visited in declared order")
       (List.map (fun (id, _) -> id, true) declared)
@@ -583,12 +778,13 @@ let test_advance_keeps_surviving_positions () =
       ~candidate_backpressure_of:(fun slot -> slot.backpressure)
       ~seats:(fun slot -> slot.seats)
       ~visit:(visit visited)
+      ~on_failed:(fun ~failed:_ -> Ok ())
       ~on_advance:(fun ~failed:(id, _) ~next -> moves := (id, next.id) :: !moves; Ok ())
       ~on_pass:(fun event ->
         heard := event :: !heard;
         match event with
-        | Walk.Failed _ -> deferred := None
-        | Walk.Seats_full _ | Walk.Held _ -> ())
+        | Walk.Ruled_out (Failed _) -> deferred := None
+        | Walk.Ruled_out (Held _) | Walk.Seats_full _ -> ())
       ~rests:snd
       [ make "early" Walk.Cli seats (Fails { rests = false })
       ; make "busy" Walk.Http (seats_of busy) Answers
@@ -601,8 +797,8 @@ let test_advance_keeps_surviving_positions () =
   Slot_scheduler.release busy;
   check string "final answer" "last" called;
   check (list string) "each held, full or failed position has one receipt"
-    [ "held held"; "held held"; "full busy"; "failed first"; "failed early";
-      "failed again"; "failed again" ] passed;
+    [ "held held"; "held held"; "failed first"; "failed early";
+      "failed again"; "failed again"; "full busy" ] passed;
   check (list string) "observations are ordered" passed (passed_names (List.rev !heard));
   check visits "the previous rest can answer at its own position"
     [ "first", true; "early", true; "again", true; "again", true; "last", true ] !visited;
@@ -612,20 +808,21 @@ let test_advance_keeps_surviving_positions () =
   check int "released the visited seat" 0 (active free)
 ;;
 
-let test_a_failed_pass_callback_releases_the_seat () =
+let test_a_pass_callback_runs_without_a_seat () =
   let free = scheduler () and busy = taken_elsewhere () in
   let visited = ref [] in
   let on_pass = function
-    | Walk.Seats_full _ -> raise Exit
-    | Walk.Held _ | Walk.Failed _ -> fail "unexpected pass"
+    | Walk.Seats_full _ ->
+      check int "the visit returned its seat first" 0 (active free);
+      raise Exit
+    | Walk.Ruled_out _ -> fail "unexpected pass"
   in
   (match walk ~on_pass visited
      [ make "busy" Walk.Http (seats_of busy) Answers
      ; make "free" Walk.Cli (seats_of free) Answers ] with
    | exception Exit -> ()
-   | _ -> fail "a failed receipt must stop the visit");
-  check visits "no request sent" [] !visited;
-  check int "released the acquired seat" 0 (active free);
+   | _ -> fail "a failed receipt must reach the caller");
+  check visits "the visit had ended" [ "free", true ] !visited;
   check int "the other owner's permit remains" 1 (active busy);
   Slot_scheduler.release busy
 ;;
@@ -650,6 +847,7 @@ let test_only_needed_sources_are_resolved () =
           | `First -> check bool "first holds a permit" true (Option.is_some seat); Walk.Answer ()
           | `Refuse -> check bool "refusal needs no permit" true (Option.is_none seat); Walk.Stop ()
           | `Unused -> fail "visited an unused fallback")
+        ~on_failed:(fun ~failed:() -> fail "no failure")
         ~on_advance:(fun ~failed:() ~next:_ -> fail "no advance")
         ~on_pass:(fun _ -> fail "busy before a refusal stays eligible")
         ~rests:(fun () -> false) [ `First; `Refuse; `Unused ]
@@ -672,11 +870,12 @@ let test_cancellation_returns_the_selected_seat () =
   Eio_main.run @@ fun _ ->
   let race point =
     let earlier = taken_elsewhere () and chosen = scheduler () in
+    let heard = ref [] in
     let reached, signal = Eio.Promise.create () in
     let block () = Eio.Promise.resolve signal (); Eio.Fiber.await_cancel () in
     let slots = match point with
       | `Advance -> [ `Refused; `Chosen ]
-      | `Pass | `Visit -> [ `Busy; `Chosen ]
+      | `Visit -> [ `Busy; `Chosen ]
     in
     Eio.Fiber.first
       (fun () ->
@@ -687,9 +886,8 @@ let test_cancellation_returns_the_selected_seat () =
              | `Refused -> Walk.Refused_before_seat
              | `Busy -> seats_of earlier
              | `Chosen -> seats_of chosen)
-           ~on_pass:(function
-             | Walk.Seats_full _ when point = `Pass -> block ()
-             | Walk.Held _ | Walk.Failed _ | Walk.Seats_full _ -> ())
+           ~on_pass:(fun passed -> heard := !heard @ [ passed ])
+           ~on_failed:(fun ~failed:() -> Ok ())
            ~on_advance:(fun ~failed:() ~next:_ -> block ())
            ~visit:(fun slot _ ->
              match slot with
@@ -702,12 +900,44 @@ let test_cancellation_returns_the_selected_seat () =
       (fun () ->
          Eio.Promise.await reached;
          check int "the callback runs under its permit" 1 (active chosen));
+    check bool "a cut visit tells of the busy slot ahead of it" true
+      (!heard
+       = (match point with
+          | `Advance -> [ Walk.Ruled_out (Failed { slot = `Refused; failure = () }) ]
+          | `Visit -> [ Walk.Seats_full `Busy ]));
     check int "the selected permit was returned" 0 (active chosen);
     check int "no waiter after cancellation" 0 (queued chosen);
     check int "the other owner's permit remains" 1 (active earlier);
     Slot_scheduler.release earlier
   in
-  List.iter race [ `Pass; `Advance; `Visit ]
+  List.iter race [ `Advance; `Visit ]
+;;
+
+(* [await_stop] puts a race between the grant of a seat and the visit. The
+   walk is cut at each turn of the scheduler after the grant, so one of the
+   cuts lands between the two. *)
+let test_a_walk_cut_around_its_grant_returns_the_seat () =
+  Eio_main.run @@ fun _ ->
+  let cut_after turns =
+    let busy = taken_elsewhere () in
+    Eio.Fiber.first
+      (fun () ->
+         match
+           walk ~await_stop:Eio.Fiber.await_cancel (ref [])
+             [ make "busy" Walk.Http (seats_of busy) Answers ]
+         with
+         | Walk.Answered _ -> ()
+         | Walk.Exhausted _ | Walk.Stopped _ -> fail "the only slot answers")
+      (fun () ->
+         await_queued busy;
+         Slot_scheduler.release busy;
+         for _ = 1 to turns do
+           Eio.Fiber.yield ()
+         done);
+    check int "the granted seat was returned" 0 (active busy);
+    check int "no waiter is left" 0 (queued busy)
+  in
+  List.iter cut_after [ 0; 1; 2; 3; 4; 5 ]
 ;;
 
 let () =
@@ -729,9 +959,19 @@ let () =
             `Quick
             test_a_refused_slot_does_not_pass_a_busy_slot_as_full
         ; test_case
+            "a busy slot is waited for after the free ones failed"
+            `Quick
+            test_a_busy_slot_is_waited_for_after_the_free_ones_failed
+        ; test_case "a failure is heard before the walk waits" `Quick
+            test_a_failure_is_heard_before_the_walk_waits
+        ; test_case
             "when every slot is full the first seat to free is called"
             `Quick
             test_when_every_slot_is_full_the_first_seat_to_free_is_called
+        ; test_case "a lane ends the wait for a seat" `Quick
+            test_a_lane_ends_the_wait_for_a_seat
+        ; test_case "a free seat is used whatever the lane awaits" `Quick
+            test_a_free_seat_is_used_whatever_the_lane_awaits
         ] )
     ; ( "steps"
       , [ test_case
@@ -740,14 +980,20 @@ let () =
             test_a_failed_slot_moves_on_and_the_move_is_recorded
         ; test_case "advance retains surviving positions and rechecks rest" `Quick
             test_advance_keeps_surviving_positions
-        ; test_case "cancellation releases the seat during pass, advance and visit" `Quick
+        ; test_case "cancellation releases the seat during advance and visit" `Quick
             test_cancellation_returns_the_selected_seat
-        ; test_case "failed receipt callback releases the acquired seat" `Quick
-            test_a_failed_pass_callback_releases_the_seat
+        ; test_case "a walk cut around its grant gives the seat back" `Quick
+            test_a_walk_cut_around_its_grant_returns_the_seat
+        ; test_case "a pass callback runs without a seat" `Quick
+            test_a_pass_callback_runs_without_a_seat
         ; test_case
             "a refused move stops before the next slot and returns its seat"
             `Quick
             test_a_refused_move_stops_before_the_next_slot_and_returns_its_seat
+        ; test_case "the failure that leaves no slot is not heard" `Quick
+            test_the_failure_that_leaves_no_slot_is_not_heard
+        ; test_case "a refused failure stops at the failed slot" `Quick
+            test_a_refused_failure_stops_at_the_failed_slot
         ; test_case "a stopping visit ends the walk" `Quick test_a_stopping_visit_ends_the_walk
         ; test_case
             "each pass is heard when it happens"
@@ -774,9 +1020,9 @@ let () =
         ; test_case "a curator veto needs a separate account deadline" `Quick
             test_curator_singleton_and_account_deadline
         ; test_case
-            "a full slot counts as resting for the lane"
+            "a busy slot counts for the lane by its own failure"
             `Quick
-            test_a_full_slot_counts_as_resting_for_the_lane
+            test_a_busy_slot_counts_for_the_lane_by_its_own_failure
         ] )
     ; ( "resting"
       , [ test_case

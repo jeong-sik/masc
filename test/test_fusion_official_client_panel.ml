@@ -1339,6 +1339,62 @@ let test_claude_cause_priority_standing () =
     ~check_standing:(check_payment_refused "Oauth_org_not_allowed 403")
 ;;
 
+(* What Claude Code answers about its sign-in while nobody is signed in. *)
+let signed_out_claude_fixture = {|#!/bin/sh
+printf '%s\n' '{"loggedIn":false,"authMethod":"none","apiProvider":"firstParty"}'
+exit 1
+|}
+;;
+
+(* A signed-out client is found before any turn: Claude Code answers so, and
+   an ACP host's login file is not there. The account's standing learns it
+   from this call, as it does from a turn the provider refused. *)
+let test_a_signed_out_client_is_noted_on_its_account () =
+  let module F = Masc.Fusion_official_client in
+  let module Refusal = Runtime_credential_refusal in
+  let base_dir = Filename.temp_dir "signed-out-client-" "" |> Unix.realpath in
+  let snapshot = Runtime.For_testing.snapshot () in
+  let eio_state = Eio_context.snapshot_state () in
+  Fun.protect ~finally:(fun () ->
+    Runtime.For_testing.restore snapshot;
+    Eio_context.restore_state eio_state;
+    remove_tree base_dir) @@ fun () ->
+  let in_base name = Filename.concat base_dir name in
+  let check_noted ~runtime_id ~signed_out =
+    let runtime = match Runtime.get_runtime_by_id runtime_id with
+      | Some runtime -> runtime
+      | None -> failf "the signed-out fixture %s must resolve" runtime_id in
+    let scope = Runtime_instance.quota_scope_of_runtime runtime in
+    check bool (runtime_id ^ ": nothing was noted before the call") true
+      (Option.is_none (Refusal.refused ~scope));
+    (match in_eio_context (fun () ->
+       F.run_with_images ~caller:F.Operator ~images:[] ~base_dir ~runtime
+         ~system_prompt:"" ~prompt:"ping" ()) with
+     | Error failure when signed_out failure -> ()
+     | Error failure -> fail (F.failure_detail ~runtime_id failure)
+     | Ok _ -> failf "%s: a signed-out client answered" runtime_id);
+    match Refusal.refused ~scope with
+    | Some (Refusal.Credential_rejected, (_ : float)) -> ()
+    | Some ((Refusal.Refused_without_reason | Refusal.Every_request_refused), (_ : float))
+    | None -> failf "%s: the account's standing did not learn of the sign-in" runtime_id
+  in
+  write_file ~path:(in_base "claude") ~perm:0o700 signed_out_claude_fixture;
+  with_initialized_runtime ~claude_cli:(in_base "claude") (fun () ->
+    check_noted ~runtime_id:official_client_runtime ~signed_out:(function
+      | F.Claude_admission_failure (Runtime_claude_code.Subscription_required _) -> true
+      | _ -> false));
+  let config_path = in_base "runtime.toml" in
+  write_file ~path:config_path ~perm:0o600
+    (agy_fixture ~agy_cli:"/usr/bin/true" ~oauth_source:(in_base "no-login.json")
+       ~model:"gemini-fixture" ());
+  (match Runtime.init_default ~config_path with
+   | Ok () -> ()
+   | Error detail -> failf "the signed-out ACP fixture must initialize: %s" detail);
+  check_noted ~runtime_id:agy_runtime ~signed_out:(function
+    | F.Acp_failure Runtime_acp_client.Login_missing -> true
+    | _ -> false)
+;;
+
 let test_official_client_usage_preserves_vendor_cache_conventions () =
   let module Usage = Masc.Fusion_official_client.For_testing in
   let claude = Usage.claude_usage
@@ -1736,6 +1792,12 @@ let () =
             "Claude cause priority records Payment_refused on non-401 billing/oauth_org and Credential_refused on 401"
             `Quick
             test_claude_cause_priority_standing
+        ] )
+    ; ( "sign-in standing"
+      , [ test_case
+            "a signed-out client is noted on its account"
+            `Quick
+            test_a_signed_out_client_is_noted_on_its_account
         ] )
     ; ( "eio context diagnostics"
       , [ test_case

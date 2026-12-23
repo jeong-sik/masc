@@ -1008,6 +1008,7 @@ End Dated.
 Module Curator.
 Module N := CuratorNarrowingLaws.
 Module E := L.Exact.
+Module K := L.Walk.
 
 Section Lane.
 Context {Slot Key T R : Type}.
@@ -1072,15 +1073,11 @@ Proof.
     + now apply same.
 Qed.
 
-Context {P : Type}.
-Variable passed_slot : P -> Slot.
-Variable rests : P -> bool.
-
-Definition after_walk lane (passed : list P) :=
+Definition after_walk {P : Type} (rests : P -> bool) lane passed :=
   E.all_resting rests (rev passed) && N.lane_at_rest (eligible lane) held lane.
 
-Theorem rest_exact lane passed :
-  after_walk lane passed = true <->
+Theorem rest_exact {P : Type} (rests : P -> bool) lane passed :
+  after_walk rests lane passed = true <->
   passed <> [] /\ (forall p, In p passed -> rests p = true) /\
   lane <> [] /\ (forall s, In s lane -> known (key s) = true ->
     exists until, place s = E.Held until).
@@ -1099,29 +1096,36 @@ Proof.
     + left. now apply (eligible_iff lane s I).
 Qed.
 
-(** A complete exhausted walk accounts for each eligible position
-    once, possibly in a different order. A position that it did not
-    cover needs its own provider deadline. *)
-Theorem every_position lane passed :
-  Permutation (map passed_slot passed) (filter (eligible lane) lane) ->
-  after_walk lane passed = true ->
+(** The curator hands the walk its eligible positions and reads the list
+    that an exhausted walk returns. Each of them was then held or
+    refused for its account, and none was only busy. A position that the
+    request left out needs its own provider deadline. *)
+Theorem every_position {Value Failure Reason : Type} same_position
+    (refused : Failure -> bool) lane passed :
+  K.told_apart same_position (filter (eligible lane) lane) ->
+  @K.walk Slot T Value Failure Reason same_position
+    (filter (eligible lane) lane) [] (K.Exhausted passed) ->
+  after_walk (K.at_rest refused) lane passed = true ->
   forall s, In s lane ->
-    (exists p, In p passed /\ passed_slot p = s /\ rests p = true) \/
+    (exists until, In (K.Held s until) passed) \/
+    (exists failure, In (K.Failed s failure) passed /\ refused failure = true) \/
     (known (key s) = true /\ exists until, place s = E.Held until).
 Proof.
-  intros Covered Ended s I. apply rest_exact in Ended as [_ [All [_ Veto]]].
-  destruct (known (key s)) eqn:H.
-  - right. auto.
-  - left. assert (Seen : In s (map passed_slot passed)).
-    { apply (Permutation_in s (Permutation_sym Covered)).
-      apply filter_In. split; [assumption|]. now apply (eligible_iff lane s I). }
-    apply in_map_iff in Seen as [p [Equal Hit]]. exists p. auto.
+  intros Apart Walked Ended s I.
+  assert (Rests : E.all_resting (K.at_rest refused) passed = true).
+  { unfold after_walk in Ended. apply andb_true_iff in Ended as [Rests _].
+    now rewrite E.all_resting_rev in Rests. }
+  apply rest_exact in Ended as [_ [_ [_ Veto]]].
+  destruct (known (key s)) eqn:H; [right; right; auto|].
+  assert (Open : In s (filter (eligible lane) lane)).
+  { apply filter_In. split; [exact I|]. now apply (eligible_iff lane s I). }
+  destruct (K.resting_walk_rests_at_every_slot _ _ _ _ _ Apart Walked Rests Open); auto.
 Qed.
 
-Theorem veto_local lane passed s :
+Theorem veto_local {P : Type} (rests : P -> bool) lane passed s :
   In s lane -> known (key s) = true -> callable s ->
   ~ In (key s) (N.free_for_walk known (map key lane)) /\
-  after_walk lane passed = false.
+  after_walk rests lane passed = false.
 Proof.
   intros I Veto Ready. split; [now apply N.no_resend_of_refused|].
   apply callable_iff in Ready.

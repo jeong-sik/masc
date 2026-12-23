@@ -189,12 +189,13 @@ let test_domain_invalid_cli_answer_keeps_the_terminal () =
    | Ok _ -> fail "a domain-invalid cli answer must not be accepted"
    | Error error ->
      (match Runtime.For_testing.classified_error_passed error with
-      | Masc.Exact_lane_walk.Failed
-          { slot = _
-          ; failure =
-              Masc.Exact_lane_slots.Http_failed
-                { slot_id; error = Agent_core.Exact_output.Flow_execution_terminal _ }
-          }
+      | Masc.Exact_lane_walk.Ruled_out
+          (Failed
+             { slot = _
+             ; failure =
+                 Masc.Exact_lane_slots.Http_failed
+                   { slot_id; error = Agent_core.Exact_output.Flow_execution_terminal _ }
+             })
         :: _ ->
         check string "the catalog terminal survives the failed fallback"
           "librarian-cli-unreachable" slot_id
@@ -414,14 +415,16 @@ let test_a_failed_pass_names_the_last_slot_it_asked () =
   | Ok _ -> fail "a domain-invalid answer and a missing runtime must not succeed"
   | Error error ->
     (match Runtime.For_testing.classified_error_passed error with
-     | [ Masc.Exact_lane_walk.Failed
-           { slot = _; failure = Masc.Exact_lane_slots.Cli_rejected { runtime_id = asked; _ } }
-       ; Masc.Exact_lane_walk.Failed
-           { slot = _
-           ; failure =
-               Masc.Exact_lane_slots.Cli_failed
-                 { runtime_id = unknown; failure = Cli.Unknown_runtime _ }
-           }
+     | [ Masc.Exact_lane_walk.Ruled_out
+           (Failed
+              { slot = _; failure = Masc.Exact_lane_slots.Cli_rejected { runtime_id = asked; _ } })
+       ; Masc.Exact_lane_walk.Ruled_out
+           (Failed
+              { slot = _
+              ; failure =
+                  Masc.Exact_lane_slots.Cli_failed
+                    { runtime_id = unknown; failure = Cli.Unknown_runtime _ }
+              })
        ] ->
        check (list string) "the walk asks the client, then fails the missing runtime"
          [ Fixture.cli_primary_runtime; missing ] [ asked; unknown ]
@@ -486,8 +489,8 @@ let test_cli_prompt_drift_is_not_reported_as_no_cli_declaration () =
   | Error error ->
     check int "prompt drift does not call the CLI runner" 0 !calls;
     (match Runtime.For_testing.classified_error_passed error with
-     | [ Masc.Exact_lane_walk.Failed
-           { slot = _; failure = Masc.Exact_lane_slots.Cli_unfit { runtime_id } } ] ->
+     | [ Masc.Exact_lane_walk.Ruled_out
+           (Failed { slot = _; failure = Masc.Exact_lane_slots.Cli_unfit { runtime_id } }) ] ->
        check string "the declared CLI slot is passed as unfit, not missing"
          Fixture.cli_primary_runtime runtime_id
      | passed ->

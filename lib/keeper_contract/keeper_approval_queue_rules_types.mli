@@ -36,7 +36,9 @@ type exact_attempt_quarantine_cause =
 type exact_attempt_status =
   | Exact_dispatch_uncertain
   | Exact_released_before_dispatch
-  (** Durable no-dispatch proof created by a live flow before restart. *)
+  (** The call this identity names is over and none is in flight: the slot
+      failed, whether its provider was asked or not, and the judge goes on
+      with the slots that remain. *)
   | Exact_released_recovery_required
   (** Install-only nonterminal latch. Only explicit operator recovery may
       return this identity to [Exact_unbound]. *)
@@ -93,8 +95,9 @@ type summary_attempt_disposition =
       summary_attempt_pre_worker_unavailable
   | Summary_attempt_settled
 
-(** Closed HITL queue progression phase projected from disposition and summary.
-    Emitted as a typed single string on wire/SSE so clients do not guess it. *)
+(** Closed HITL queue progression phase projected from the disposition, the
+    exact attempt and the summary. Emitted as a typed single string on wire/SSE
+    so clients do not guess it. *)
 type approval_queue_phase =
   | Phase_queued
   | Phase_judging
@@ -108,10 +111,14 @@ val approval_queue_phase_to_yojson : approval_queue_phase -> Yojson.Safe.t
 val approval_queue_phase_of_yojson_with_error :
   Yojson.Safe.t -> (approval_queue_phase, string) result
 
-val phase_of_disposition_and_summary :
+val phase_of_summary_attempt :
   disposition:summary_attempt_disposition ->
+  exact_attempt:exact_attempt_state ->
   summary_status:summary_status ->
   approval_queue_phase
+(** An attempt in flight whose bound identity is released has no call in
+    flight. It reads as [Phase_blocked], as an attempt that has only reserved
+    its start does, until the next slot is bound. *)
 
 (** How the attempt to run a request boxed ended: the exit status
     the shim reported for a box it could not build. It is never the

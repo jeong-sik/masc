@@ -90,10 +90,11 @@ let oldest_json ~now = function
      the same row holding an orphaned or live start reservation — reports
      separately so the operator can tell an unclaimed ask from a claimed
      one.
-   - [Finalizable] — an exact attempt with provable completion or a
-     durable no-dispatch release over a non-ready summary attempt. The
-     active process finalizes these; a restart re-admits them through the
-     same proof. Working as designed, never an attention row.
+   - [Finalizable] — an exact attempt with provable completion, or one
+     whose call is over and released, over a non-ready summary attempt. The
+     active process finalizes these. A restart re-admits a completed one
+     through the same proof; a released one is then a [Residual] row.
+     Working as designed, never an attention row.
    - [Residual] — everything else. A restart leaves these behind (design
      B3's gap): an exact attempt bound without a completion or release
      proof, or a non-ready disposition over an unbound exact attempt.

@@ -82,8 +82,7 @@ let failure_names passed =
       | Walk.Failed { slot; failure = Slots.Http_unfit { slot_id = _; reason = _ } } ->
         "unfit"
       | Walk.Failed { slot; failure = _ } -> "other failure " ^ Slots.id slot
-      | Walk.Held { slot; until = _ } -> "held " ^ Slots.id slot
-      | Walk.Seats_full slot -> "full " ^ Slots.id slot)
+      | Walk.Held { slot; until = _ } -> "held " ^ Slots.id slot)
     passed
 ;;
 
@@ -112,6 +111,7 @@ let walk_counting ?cli_images env slots =
       ~validate_http:(fun (_ : Exact.flow_success) -> Exact.Reject_and_advance "unused")
       ~validate_cli:(fun (_ : Yojson.Safe.t) -> Ok ())
       ~before_cli_visit:(fun ~runtime_id:_ -> Ok ())
+      ~on_failed:(fun ~failed:_ -> Ok ())
       ~on_advance:(fun ~failed:_ ~next:_ -> Ok ())
       slots
   in
@@ -156,7 +156,7 @@ let test_a_run_capture_records_each_unknown_runtime_as_not_run () =
   Eio_main.run
   @@ fun env ->
   let capture = Exact_lane_slot_capture.create () in
-  let (_ : (_, _, _) Slots.walk_result * int) =
+  let (_ : (_, _, _, _) Slots.walk_result * int) =
     Exact_lane_slot_capture.with_capture capture (fun () ->
       walk_counting env [ unknown_runtime "ghost.a"; unknown_runtime "ghost.b" ])
   in
@@ -216,6 +216,7 @@ let test_a_slot_its_own_declaration_cannot_start_does_not_stop_the_walk () =
       ~validate_http:(fun (_ : Exact.flow_success) -> Exact.Reject_and_advance "unused")
       ~validate_cli:(fun (_ : Yojson.Safe.t) -> Ok ())
       ~before_cli_visit:(fun ~runtime_id:_ -> Ok ())
+      ~on_failed:(fun ~failed:_ -> Ok ())
       ~on_advance:(fun ~failed:_ ~next:_ -> Ok ())
       slots
   with

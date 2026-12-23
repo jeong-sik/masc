@@ -14,6 +14,9 @@ type slot_failure =
   ; detail : string
   }
 
+let failures_text failures =
+  String.concat "; " (List.map (fun { slot; detail; failure = _ } -> slot ^ ": " ^ detail) failures)
+
 let may_pass = function
   | Failure.Transient | Failure.Auth_refused | Failure.Configuration_refused -> true
   | Failure.Input_refused _ | Failure.Output_unusable | Failure.Output_limit -> false
@@ -36,9 +39,7 @@ let ending = function
     Addon.Call_refused
       (Addon.Provider_configuration_refused { detail = "no slot the request can use reported an outcome" })
   | failures ->
-    let detail =
-      String.concat "; " (List.map (fun { slot; detail; _ } -> slot ^ ": " ^ detail) failures)
-    in
+    let detail = failures_text failures in
     let has failure = List.exists (fun f -> f.failure = failure) failures in
     if List.exists (fun f -> may_pass f.failure) failures
     then
@@ -114,20 +115,25 @@ let slot_failures = function
    refused for its account's rest would (RFC-exact-lane-waits-for-a-stated-reset
    R5, RFC-exact-lane-walks-one-slot-list 3.7): it may pass once its time
    comes or its seat frees, so [ending] keeps the request open even if every
-   called slot refuses the input. *)
-let passed_failures = function
+   called slot refuses the input. An exhausted walk passes only held slots so;
+   a walk that stopped also passes the full ones ahead of the slot it stopped
+   at. *)
+let ruled_out_failures = function
   | Exact_lane_walk.Held { slot; until } ->
     [ { slot = Slots.id slot; failure = Failure.Transient
       ; detail = "not called: its provider stated it waits until "
                  ^ Standing.provider_hold_until_text until } ]
+  | Exact_lane_walk.Failed { slot = _; failure } -> slot_failures failure
+
+let passed_failures = function
+  | Exact_lane_walk.Ruled_out slot -> ruled_out_failures slot
   | Exact_lane_walk.Seats_full slot ->
     [ { slot = Slots.id slot; failure = Failure.Transient
       ; detail = "not called: every seat of its account was taken" } ]
-  | Exact_lane_walk.Failed { slot = _; failure } -> slot_failures failure
 
 (* A turn redirected after dispatch ends the guarded request on that
    client. Other stops keep the original flow or recording failure. *)
-let stopped_outcome ~slot ~passed stop =
+let stopped_outcome ~slot ~passed (stop : (_, _, Slots.no_wait_end) Slots.stop) =
   let finish last = ending (List.concat_map passed_failures passed @ last) in
   match stop with
   | Slots.Cli_rerouted _ -> Addon.Call_ended (Addon.Input_refused Addon.Guarded_turn_rerouted)
@@ -135,6 +141,7 @@ let stopped_outcome ~slot ~passed stop =
     finish [ { slot = slot_id; failure = Failure.Transient; detail = reason } ]
   | Slots.Http_stopped { slot_id; error } -> finish (flow_failures ~slot_id error)
   | Slots.Record_failed detail -> finish [ { slot = Slots.id slot; failure = Failure.Transient; detail } ]
+  | Slots.Wait_ended _ -> .
 
 (* The fingerprint a walk binds this slot's target under. *)
 let slot_target_fingerprint (slot : Registry.selected_slot) =
@@ -233,8 +240,8 @@ let provider_message message =
     in
     make_message ~role:User (text_block text :: List.map image images)
 
-let call ~before_dispatch ~admission_class ~cli_runner ~base_path ~slots ~size_refused ~schema ~input
-    (request : Addon.request) ~validate =
+let call ~before_dispatch ~after_failed_call ~admission_class ~cli_runner ~base_path ~slots ~size_refused
+    ~schema ~input (request : Addon.request) ~validate =
   let requirement = Exact.make_output_requirement ~schema ~minimum_guarantee:Exact.Json_syntax in
   let messages =
     Option.to_list
@@ -283,6 +290,7 @@ let call ~before_dispatch ~admission_class ~cli_runner ~base_path ~slots ~size_r
           | Error detail -> Exact.Reject_and_advance detail)
         ~validate_cli:validate
         ~before_cli_visit:(fun ~runtime_id:_ -> guard Addon.Generation)
+        ~on_failed:(fun ~failed -> after_failed_call (failures_text (slot_failures failed)); Ok ())
         ~on_advance:(fun ~failed:_ ~next:_ -> Eio.Fiber.check (); Ok ())
         walked
     in
@@ -307,10 +315,10 @@ let call ~before_dispatch ~admission_class ~cli_runner ~base_path ~slots ~size_r
             ~some:(fun guard ->
               List.for_all (fun slot -> Slots.selection_unavailable guard (Slots.id slot)) slots)
             cli_model_guard ->
-        (* A held account, a busy seat or a transient error leaves at least
-           one ID unaccounted for. Such requests retain their normal wait. *)
+        (* A held account or a transient error leaves at least one ID
+           unaccounted for. Such requests retain their normal wait. *)
         Addon.Call_ended (Addon.Input_refused Addon.Guarded_model_unavailable)
-      | Exact_lane_walk.Exhausted { passed; standing = _ } -> ending (List.concat_map passed_failures passed)
+      | Exact_lane_walk.Exhausted { passed; standing = _ } -> ending (List.concat_map ruled_out_failures passed)
       | Exact_lane_walk.Stopped { slot; stop; passed } -> stopped_outcome ~slot ~passed stop
     in
     { Addon.outcome; receipt }
@@ -352,7 +360,7 @@ let route_matches guard slots =
     List.equal String.equal guard.slots (List.map Slots.id slots) && List.for_all same_model slots
 
 let runner_with ~cli_runner ~base_path : Addon.runner =
-  fun ~before_dispatch ~admission_class ~lane_key ~schema ~size_refused request ->
+  fun ~before_dispatch ~after_failed_call ~admission_class ~lane_key ~schema ~size_refused request ->
   Result.bind (resolve ~lane_key) (fun resolved ->
     let slots = Slots.of_resolved_lane resolved in
     let open Result.Syntax in
@@ -361,8 +369,8 @@ let runner_with ~cli_runner ~base_path : Addon.runner =
     in
     let input = input_of_messages request.messages in
     let call ~validate =
-      call ~before_dispatch ~admission_class ~cli_runner ~base_path ~slots ~size_refused ~schema ~input request
-        ~validate
+      call ~before_dispatch ~after_failed_call ~admission_class ~cli_runner ~base_path ~slots ~size_refused
+        ~schema ~input request ~validate
     in
     match Eio_context.get_clock_opt () with
     (* [call] reports the missing execution context. *)

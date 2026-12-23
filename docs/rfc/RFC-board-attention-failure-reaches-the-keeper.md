@@ -188,7 +188,7 @@ related: ["exact-request-waits-only-for-a-seat", "one-slot-fault-judgment-for-ev
 
 | 갈래 | typed 값 | 후보 | 파티션 | Keeper 에게 |
 |---|---|---|---|---|
-| lane 사정 | `Exhausted { standing = Every_slot_resting }`. 지나친 slot 이 모두 쉼(`Exact_lane_slots.rests`)이거나 provider 가 말한 시각 전(`Held`)이다. 자리만 찬 slot 도 쉼이다. walker 는 #57728 로 이미 그렇다 | `Pending` | `Ready` (`Execution_deferred`) | 가지 않는다 |
+| lane 사정 | `Exhausted { standing = Every_slot_resting }`. 지나친 slot 이 모두 쉼(`Exact_lane_slots.rests`)이거나 provider 가 말한 시각 전(`Held`)이다. 자리만 찬 slot 도 쉼이다. walker 는 #57728 로 이미 그렇다. 2026-12-23 부터 걷기는 그 slot 의 자리를 기다려 부르므로, 이 갈래에 자리만 찬 slot 은 없다(`RFC-exact-lane-walks-one-slot-list` 3.6 규칙 2) | `Pending` | `Ready` (`Execution_deferred`) | 가지 않는다 |
 | 입력 탓일 수 있음 | `Exhausted { standing = Not_every_slot_resting }`. 쉬지 않는 slot 의 실패가 하나 이상 있다 | `Judgment_failed` → `Consumed` | `Failed` → `Settled` | 실패 사실이 한 번 간다(R4) |
 | masc 기록 고장 | `Stopped _`(방문 전 bind, 넘김 기록, flow id 실패)와 걷기 밖의 기록 실패(`Candidate_membership_conflict`, `Durable_partition_invariant`, `Exact_completion_failed`, `Unexpected_worker_failure`) | `Pending` | `Blocked` | 가지 않는다. 운영자가 본다(D6) |
 
@@ -576,7 +576,7 @@ type keeper_status =
 
 - `test_keeper_board_attention_worker`
   - 세 갈래(typed 결과마다 한 줄인 표 시험):
-    - 걷기가 `Exhausted { standing = Every_slot_resting }` 로 끝나면 파티션은 `Ready`, 후보는 `Pending` 이다. Keeper 큐는 비어 있다. 지나친 slot 이 쉼과 `Seats_full` 뿐인 걸음도 같다.
+    - 걷기가 `Exhausted { standing = Every_slot_resting }` 로 끝나면 파티션은 `Ready`, 후보는 `Pending` 이다. Keeper 큐는 비어 있다.
     - 쉬지 않는 slot 이 `Invalid_request` 로 거절한 걸음은 후보가 `Judgment_failed` 를 거쳐 `Consumed(Failed_and_delivered Failure_enqueued_to_keeper_lane)` 다. 파티션은 `Failed` 를 거쳐 `Settled` 다. 큐에 `admission = Judgment_failed` 사건이 후보 id 로 하나 있다.
     - 모든 slot 의 답이 도메인 검증에서 거절된 걸음도 같다.
     - `Stopped` 와 걷기 밖의 기록 고장 넷 각각: 파티션은 `Blocked`, 후보는 `Pending`, 큐는 비어 있다. 다음 drain 은 그 후보를 다시 걷지 않는다. 재시작 복구 뒤의 drain 은 한 번 더 걷는다. 멤버십 충돌이면 걷지 않고 다시 `Blocked` 다.

@@ -201,8 +201,8 @@ let flow_callback_rejection = function
 ;;
 
 (* The durable side of one visit of the walk: bind the identity before the
-   slot is called, release it when the walk moves past the slot. A failure
-   is masc's own record failure, which stops the walk. *)
+   slot is called, release it once the visit failed and slots remain. A
+   failure is masc's own record failure, which stops the walk. *)
 let bind_visit ~queue_ops (entry : pending_approval) identity =
   match bind_exact_attempt queue_ops entry identity with
   | Ok { write_outcome = Fsync_completed; _ } -> Ok ()
@@ -244,8 +244,8 @@ let exact_attempt_source_resolved (entry : pending_approval) = function
       | Exact_attempt_content_conflict _ ) -> false
 ;;
 
-(* A bind or release the queue refused because the approval is no longer
-   there: a person or another path resolved it while the walk ran. *)
+(* The approval is no longer in the queue: a person or another path resolved
+   it while the walk ran, so the queue refused a bind or a release for it. *)
 let flow_callback_source_resolved (entry : pending_approval) = function
   | Exact_bind_failed error | Exact_release_failed error ->
     exact_attempt_source_resolved entry error

@@ -47,6 +47,14 @@ let forallb f =
   | a :: l0 -> (&&) (f a) (forallb0 l0)
   in forallb0
 
+(** val filter : ('a1 -> bool) -> 'a1 list -> 'a1 list **)
+
+let filter f =
+  let rec filter0 = function
+  | [] -> []
+  | x :: l0 -> if f x then x :: (filter0 l0) else filter0 l0
+  in filter0
+
 (** val find : ('a1 -> bool) -> 'a1 list -> 'a1 option **)
 
 let find f =
@@ -674,6 +682,43 @@ module Exact =
   let all_resting rests passed = match passed with
   | [] -> false
   | _ :: _ -> forallb rests passed
+ end
+
+module Walk =
+ struct
+  (** val offer : 'a1 list -> 'a1 list -> 'a1 list **)
+
+  let offer ready resting =
+    match ready with
+    | [] -> resting
+    | _ :: _ -> ready
+
+  type ('value, 'failure, 'reason) visit_end =
+  | Answer of 'value
+  | Advance of 'failure
+  | Stop of 'reason
+
+  type ('slot, 'value, 'failure, 'reason) after =
+  | Answered of 'value * 'slot list
+  | Stopped of 'reason * 'slot list
+  | Goes_on of 'failure * 'slot list
+
+  (** val spent :
+      ('a1 -> 'a1 -> bool) -> ('a1 * 'a2) list -> 'a1 -> 'a1 -> bool **)
+
+  let spent same held called s =
+    (||) (same s called) (existsb (fun h -> same s (fst h)) held)
+
+  (** val after_visit :
+      ('a1 -> 'a1 -> bool) -> 'a1 list -> ('a1 * 'a2) list -> 'a1 -> 'a1 list
+      -> ('a3, 'a4, 'a5) visit_end -> ('a1, 'a3, 'a4, 'a5) after **)
+
+  let after_visit same remaining held called busy = function
+  | Answer value -> Answered (value, busy)
+  | Advance failure ->
+    Goes_on (failure,
+      (filter (fun s -> negb (spent same held called s)) remaining))
+  | Stop reason -> Stopped (reason, busy)
  end
 
 module ModelPool =

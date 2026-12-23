@@ -1406,7 +1406,7 @@ supports-image-input = true
           | None -> fail "fixture must publish both account limits" in
         let busy = seats second in
         let admission_class = Agent_core.Llm_provider.Admission_class.Standard in
-        let call = match runner ~before_dispatch:(fun _ -> Ok ()) ~admission_class
+        let call = match runner ~before_dispatch:(fun _ -> Ok ()) ~after_failed_call:ignore ~admission_class
           ~lane_key:lane_id ~schema ~size_refused:[] (request ~messages ~guard "busy-peer") with
           | Ok call -> call
           | Error _ -> fail "both clients must be admitted" in
@@ -1633,6 +1633,7 @@ let test_http_flow_preserves_host_admission_class ?(revoke_while_queued=false) a
     let call=match Server_lane_addon_exact.runner ~base_path
         ~before_dispatch:(fun dispatch -> guarded:=dispatch::!guarded;
           authorization.before_dispatch () |> Result.map_error Exact.dispatch_veto_detail)
+        ~after_failed_call:ignore
         ~admission_class:authorization.admission_class ~lane_key:lane_id ~schema ~size_refused:[] original with
       | Ok call -> call | Error _ -> fail "actual HTTP runner refused the fixture lane" in
     let validate raw=match Exact.validate_answer ~output:(List.hd package.exact_outputs) original raw with
@@ -1709,7 +1710,8 @@ let test_a_conversation_waits_for_its_http_seat_beside_a_free_cli_seat () =
         incr cli_calls; Ok (Yojson.Safe.to_string question) in
     let original=request ~messages:conversation "busy-http-seat" in
     let call=match Server_lane_addon_exact.For_testing.runner ~base_path ~cli_runner
-        ~before_dispatch:(fun _ -> Ok ()) ~admission_class:Provider.Admission_class.Standard
+        ~before_dispatch:(fun _ -> Ok ()) ~after_failed_call:ignore
+        ~admission_class:Provider.Admission_class.Standard
         ~lane_key:lane_id ~schema ~size_refused:[] original with
       | Ok call -> call | Error _ -> fail "the runner refused the busy-seat lane" in
     let validate=Exact.validate_answer ~output:(List.hd package.exact_outputs) original in
@@ -1731,6 +1733,48 @@ let test_a_conversation_waits_for_its_http_seat_beside_a_free_cli_seat () =
      | Call_refused _ -> fail "a conversation must wait for its HTTP seat");
     check int "one HTTP request" 1 (F.post_count server);
     check int "the CLI slot was never run" 0 !cli_calls)
+
+(* Runs [f] while every seat of [runtime_id]'s account is taken. *)
+let with_busy_account runtime_id f =
+  let module Scheduler = Agent_core.Llm_provider.Slot_scheduler in
+  let seats = match Exact_lane_slots.account_scheduler (fixture_runtime runtime_id) with
+    | Some seats -> seats
+    | None -> failf "the account of %s published no seats" runtime_id in
+  let count = (Scheduler.snapshot seats).max_slots in
+  for _ = 1 to count do
+    check bool "a free seat" true (Scheduler.try_acquire seats)
+  done;
+  Fun.protect
+    ~finally:(fun () -> for _ = 1 to count do Scheduler.release seats done)
+    (fun () -> f seats)
+
+(* The HTTP slot's answer does not match the schema and every seat of the
+   client account is taken, so the walk waits with nothing in flight. A host
+   that stops there leaves a request the next run asks again. *)
+let test_a_request_cut_while_its_walk_waits_is_asked_again () =
+  with_case (fun ~sw ~net ~clock ~base_path ~store ->
+    let module Scheduler = Agent_core.Llm_provider.Slot_scheduler in
+    let server = F.start_server ~sw ~net ~clock (F.Reply (F.openai_response (`Assoc [ "title", `String "x" ]))) in
+    publish ~base_path ~cli_slots:[ F.cli_primary_runtime ] [ { F.id = "http"; base_url = server.base_url } ];
+    let cli_calls, cli_runner = counted_cli_runner () in
+    let runner = Server_lane_addon_exact.For_testing.runner ~base_path ~cli_runner in
+    let run () = run_request ~runner ~base_path ~store "cut-while-waiting" in
+    with_busy_account F.cli_primary_runtime (fun seats ->
+      let rec until_the_walk_waits () =
+        if (Scheduler.snapshot seats).queue_length = 0 then (
+          Eio.Fiber.yield ();
+          until_the_walk_waits ()) in
+      Eio.Fiber.first
+        (fun () ->
+          ignore (run () : Exact.attempt);
+          fail "the walk ended while every seat of the client was taken")
+        until_the_walk_waits);
+    check int "the HTTP slot was called before the walk waited" 1 (F.post_count server);
+    check (list string) "the record holds no started attempt" [] (attempt_labels ~store "cut-while-waiting");
+    (match answered_by (run ()) with
+     | Some (_, slot, _) -> check string "the next run asks again" F.cli_primary_runtime slot
+     | None -> fail "a request cut while its walk waited must be asked again");
+    check int "the client ran once" 1 !cli_calls)
 
 let test_returned_answer_survives_dispatch_authority_change () =
   with_case (fun ~sw ~net ~clock ~base_path ~store ->
@@ -1824,7 +1868,8 @@ let unknown_runtime runtime_id = Exact_lane_walk.Failed {slot=cli_slot runtime_i
 let test_cli_stop_before_dispatch_receipt () =
   let module Receipt = Keeper_exact_walk_receipt in
   let stopped=Exact_lane_walk.Stopped {slot=cli_slot "stopped";
-    stop=Exact_lane_slots.Record_failed "explicit synthetic guard refusal";passed=[unknown_runtime "unresolved"]} in
+    stop=Exact_lane_slots.Record_failed "explicit synthetic guard refusal";
+    passed=[Exact_lane_walk.Ruled_out (unknown_runtime "unresolved")]} in
   (match synthetic_receipt ~declared:["unresolved";"stopped";"later"] stopped with
    | Error detail -> fail detail
    | Ok receipt ->
@@ -1869,7 +1914,7 @@ let test_terminal_cli_dispatch_receipt () =
       (Some id) (Receipt.last_dispatched_slot decoded)
   in
   old [id] (Walk.Exhausted {passed=[failed];standing=Walk.Not_every_slot_resting});
-  old [id;"peer"] (Walk.Stopped {slot=cli_slot "peer";passed=[failed];
+  old [id;"peer"] (Walk.Stopped {slot=cli_slot "peer";passed=[Walk.Ruled_out failed];
     stop=Exact_lane_slots.Record_failed "unavailable"});
   let stop failure = synthetic_receipt ~declared:[id;"peer"]
     (Walk.Stopped {slot;passed=[];stop=Exact_lane_slots.Cli_rerouted {runtime_id=id;failure}}) in
@@ -2053,6 +2098,8 @@ let () =
             test_a_conversation_refused_for_size_ends_beside_a_cli_slot
         ; test_case "a conversation waits for its HTTP seat beside a free CLI seat" `Quick
             test_a_conversation_waits_for_its_http_seat_beside_a_free_cli_seat
+        ; test_case "a request cut while its walk waits is asked again" `Quick
+            test_a_request_cut_while_its_walk_waits_is_asked_again
         ; test_case "request shape advances HTTP without replacing baseline" `Quick test_requested_shape_advances_http_without_replacing_baseline
         ; test_case "act object survives HTTP proof reopen and Browser delivery" `Quick
             (test_consumer_act_answer_survives_host_proof Object_action)

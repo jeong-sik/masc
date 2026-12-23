@@ -596,6 +596,22 @@ its own finished generation receipt on return. The official CLI owns
 publication for its client. A finish time establishes neither admission
 nor a successful semantic verdict.
 
+The exact walk asks `Walk.offer` which slots a step may call and
+`Walk.after_visit` what the visit leaves. A slot whose seats are all taken
+was asked nothing, so the failure of another slot leaves it in the walk
+(`busy_slot_stays_in_the_walk`). `exhausted_walk_left_no_slot_busy` counts
+every slot of an exhausted walk once, as held by its provider or as failed.
+`failure_leaves_fewer_slots` bounds the steps of a walk. It says nothing
+about how long one step waits for a seat. The host supplies the rests it
+read, the slot that gave a seat, the busy slots ahead of it and how the
+visit ended. That list of busy slots is tested and not proved: a host that
+always passed an empty one would satisfy the theorems. A lane may stop a walk
+that waits for a seat, as the Auto Judge does once its approval was answered.
+That walk stops at the first offered slot without calling it. That the lane
+hears of the answer is tested and not proved.
+`dropped_busy_slot_mutant` shows a request that ends with its busy slot
+never asked.
+
 `Visit.projection` identifies the candidate observations in every prefix
 of an interleaved walk, using the frozen identity of the cell as the key.
 For an initially clear candidate, `Visit.refused_then_interrupted` retains
@@ -860,11 +876,12 @@ The server also checks whether to stop preparing requests for the
 whole lane. `runtime_standing/Composition.v` connects `Curator.before_prepare`
 and `Curator.rest_exact` to the exact walk. The walk runs the extracted
 `Exact.all_resting` on passes in reverse order. Only an exhausted walk
-whose nonempty record consists of provider holds, busy seats or failures
-classified as resting can support a stop. Each position excluded from
-that request by a fact's veto must independently have a stated hold.
-`Curator.every_position` assumes the exhausted record covers the
-eligible positions up to permutation, including repeated IDs. Each
+whose nonempty record consists of provider holds or failures classified
+as resting can support a stop. Each position excluded from that request
+by a fact's veto must independently have a stated hold.
+`Curator.every_position` reads the record of the exact walk over the
+eligible positions, repeated IDs included, and
+`Walk.exhausted_walk_left_no_slot_busy` gives its coverage. Each
 observation has its own clock and store read. `Curator.veto_local`
 keeps a ready or softly resting sibling available for later work.
 

@@ -604,7 +604,11 @@ let run_with_images ?(on_usage = fun _ -> ()) ?(host_tools = No_host_tool) ?mode
          ~account
          config
      with
-     | Error error -> claude_failed ~admission:true error
+     | Error error ->
+       (* The probe ends before a turn that could report a protocol result, so
+          a missing sign-in enters the account's standing here. *)
+       claude_result (Error error);
+       claude_failed ~admission:true error
      | Ok admitted_subscription ->
        subscription_admitted := true;
        (match
@@ -774,7 +778,20 @@ let run_with_images ?(on_usage = fun _ -> ()) ?(host_tools = No_host_tool) ?mode
            ~grok_host_use:host.grok_host_use
            ()
        with
-       | Error err -> Error (Acp_failure err)
+       (* A missing login file ends the start before the client is spawned,
+          and the observer hears only a started client. *)
+       | Error (Runtime_acp_client.Login_missing as err) -> acp_failed err
+       | Error
+           (( Runtime_acp_client.Invalid_config _
+            | Runtime_acp_client.Spawn_refused _
+            | Runtime_acp_client.Protocol_error _
+            | Runtime_acp_client.Rpc_error _
+            | Runtime_acp_client.Timeout _
+            | Runtime_acp_client.Process_exited _
+            | Runtime_acp_client.Host_turn_failed _
+            | Runtime_acp_client.Client_closed
+            | Runtime_acp_client.Message_over_client_limit _ ) as err) ->
+         Error (Acp_failure err)
        | Ok client ->
          Fun.protect
            ~finally:(fun () -> Runtime_acp_client.close client)

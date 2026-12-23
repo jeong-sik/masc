@@ -185,10 +185,12 @@ let failed_step ~callback_error_to_string ~rejection_to_string = function
   | Exact_lane_slots.Cli_unfit {runtime_id} -> Cli_unfit runtime_id
   | Exact_lane_slots.Cli_seats_unpublished {runtime_id;provider_id} ->
     Cli_seats_unpublished {runtime_id;provider_id}
-let passed_step ~callback_error_to_string ~rejection_to_string = function
+let ruled_out_step ~callback_error_to_string ~rejection_to_string = function
   | Exact_lane_walk.Held {slot;until} -> Held {slot_id=Exact_lane_slots.id slot;until}
-  | Exact_lane_walk.Seats_full slot -> Seats_full (Exact_lane_slots.id slot)
   | Exact_lane_walk.Failed {slot=_;failure} -> failed_step ~callback_error_to_string ~rejection_to_string failure
+let passed_step ~callback_error_to_string ~rejection_to_string = function
+  | Exact_lane_walk.Ruled_out slot -> ruled_out_step ~callback_error_to_string ~rejection_to_string slot
+  | Exact_lane_walk.Seats_full slot -> Seats_full (Exact_lane_slots.id slot)
 
 type http_slot = { slot_id:string; target_fingerprint:string }
 type http_slot_answer = Input_size_refused | Other_answer
@@ -470,7 +472,8 @@ let of_walk ~callback_error_to_string ~rejection_to_string ~declared ~excluded r
           flow_step slot_id (http_success success ~rejection_to_string)
         | Exact_lane_slots.Cli_answered {runtime_id;accepted=_} -> Cli_answered runtime_id in
       passed before@[answer],Answered (Exact_lane_slots.id slot)
-    | Exact_lane_walk.Exhausted {passed=before;standing=_} -> passed before,Exhausted
+    | Exact_lane_walk.Exhausted {passed=before;standing=_} ->
+      List.map (ruled_out_step ~callback_error_to_string ~rejection_to_string) before,Exhausted
     | Exact_lane_walk.Stopped {slot;stop;passed=before} ->
       let stopped=match stop with
         | Exact_lane_slots.Cli_rerouted {runtime_id=_;failure} ->
@@ -479,9 +482,11 @@ let of_walk ~callback_error_to_string ~rejection_to_string ~declared ~excluded r
         | Exact_lane_slots.Http_stopped {slot_id;error} ->
           [flow_step slot_id (http_failure ~callback_error_to_string ~rejection_to_string error)]
         (* A record that failed before the visit or the move sent nothing to
-           the slot. The slot still ends the steps, so no later step can be
-           read as visited after the stop. *)
-        | Exact_lane_slots.Record_failed _ -> [Stopped_before_visit (Exact_lane_slots.id slot)] in
+           the slot, and neither did a wait that ended. The slot still ends
+           the steps, so no later step can be read as visited after the
+           stop. *)
+        | Exact_lane_slots.Record_failed _ | Exact_lane_slots.Wait_ended _ ->
+          [Stopped_before_visit (Exact_lane_slots.id slot)] in
       passed before@stopped,Stopped (Exact_lane_slots.id slot) in
   let receipt={version=receipt_version;declared=List.map declared_slot declared;excluded;steps;ending} in
   let* ()=validate receipt in

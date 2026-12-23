@@ -2,7 +2,8 @@
     [Keeper_approval_queue] share.
 
     [find_pending_entry_unchecked] reads a pending entry by id and returns
-    [None] once it is resolved. [summary_transition_rejection] says why a
+    [None] once it is resolved. [await_resolved] waits until that is so, and
+    returns at once when it already is. [summary_transition_rejection] says why a
     summary change is refused: the entry has a bound exact attempt.
     [persist_pending_entry_unlocked] writes the snapshot with one updated
     entry and replaces the pending map when the write lands.
@@ -22,6 +23,8 @@ open Keeper_approval_queue_result
 
 val find_pending_entry_unchecked :
   id:string -> Keeper_approval_queue_rules_types.pending_approval option
+
+val await_resolved : id:string -> unit
 
 val summary_transition_rejection :
   Keeper_approval_queue_rules_types.pending_approval ->

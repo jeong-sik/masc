@@ -145,8 +145,9 @@ let approval_queue_phase_of_yojson_with_error = function
          (Yojson.Safe.to_string other))
 ;;
 
-let phase_of_disposition_and_summary
+let phase_of_summary_attempt
     ~(disposition : summary_attempt_disposition)
+    ~(exact_attempt : exact_attempt_state)
     ~(summary_status : summary_status) : approval_queue_phase =
   match disposition with
   | Summary_attempt_identity_unbound
@@ -157,8 +158,23 @@ let phase_of_disposition_and_summary
     (match summary_status with
      | Summary_failed _ -> Phase_blocked
      | Summary_available { judgment = Require_human; _ } -> Phase_human_required
+     | Summary_pending ->
+       (match exact_attempt with
+        (* The call this identity names is over and no other slot is bound:
+           the judge may stand in the line for a seat, which has no limit. The
+           row reads as it does while only the judge's start is reserved. *)
+        | Exact_bound { status = Exact_released_before_dispatch; _ } -> Phase_blocked
+        | Exact_unbound
+        | Exact_bound
+            { status =
+                ( Exact_dispatch_uncertain
+                | Exact_released_recovery_required
+                | Exact_quarantined _
+                | Exact_restart_quarantined
+                | Exact_completed )
+            ; _
+            } -> Phase_judging)
      | Summary_not_requested
-     | Summary_pending
      | Summary_available { judgment = Approve | Deny; _ } -> Phase_judging)
   | Summary_attempt_ready ->
     (match summary_status with

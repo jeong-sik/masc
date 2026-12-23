@@ -33,9 +33,6 @@ type 'rejection cli =
   | Cli_failed of Keeper_lane_cli_oneshot.failure
   | Cli_answer_rejected of 'rejection
   (** The client gave one JSON value and the lane's check refused it. *)
-  | Cli_seats_full
-  (** Not called: every seat of the client's account was taken and a later
-      slot gave a seat first. *)
   | Cli_unservable
   (** Not called: the request cannot be one prompt, or the client's account
       published no seats. *)
@@ -72,14 +69,14 @@ val classify_unanswered
     {!classify_unanswered}. *)
 val classify : 'rejection bodies -> 'rejection t -> 'rejection Exact_lane_slot_outcome.t
 
-(** One slot a walk passed, with the id its lane declares it by: an HTTP
-    slot's id, or a CLI slot's runtime id. *)
+(** One slot an exhausted walk passed, with the id its lane declares it by:
+    an HTTP slot's id, or a CLI slot's runtime id. *)
 type 'rejection slot_visit =
   | Http_visit of (string * 'rejection http)
   | Cli_visit of (string * 'rejection cli)
 
-(** What {!Exact_lane_slots.walk} left at one slot it passed. Each HTTP slot
-    is a flow of one candidate, so its failure names that slot.
+(** What an exhausted {!Exact_lane_slots.walk} left at one slot it passed.
+    Each HTTP slot is a flow of one candidate, so its failure names that slot.
 
     [Error] is a flow that ended on masc's own failure: a replayed flow, an
     identity it could not allocate, or a callback of the lane. The walk
@@ -89,5 +86,5 @@ type 'rejection slot_visit =
 val of_passed
   :  ( Exact_lane_slots.t
        , ('rejection, 'record_error) Exact_lane_slots.failure )
-       Exact_lane_walk.passed
+       Exact_lane_walk.ruled_out
   -> ('rejection slot_visit, 'record_error Agent_core.Exact_output.flow_execution_error) result

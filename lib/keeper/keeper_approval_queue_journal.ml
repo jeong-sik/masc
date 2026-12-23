@@ -175,7 +175,7 @@ let journal_resolution ~expected_keeper ~origin ~base_path ~id ~decision ~rememb
        | Ok () ->
          Atomic.set next_sequences
            (SMap.add base_path (resolution_sequence + 1) (Atomic.get next_sequences));
-         Atomic.set pending updated_pending;
+         write_pending updated_pending;
          Atomic.set deliveries updated_deliveries;
          Ok (Newly_journaled delivery)))
 ;;

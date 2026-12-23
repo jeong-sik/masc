@@ -97,6 +97,14 @@ Print Assumptions Composition.Dated.extended_path.
 Print Assumptions Composition.Dated.bounded_reset_mutant.
 Print Assumptions Exact.all_resting_iff.
 Print Assumptions Exact.all_resting_rev.
+Print Assumptions Walk.failure_spends_only_called_and_held.
+Print Assumptions Walk.busy_slot_stays_in_the_walk.
+Print Assumptions Walk.failure_leaves_fewer_slots.
+Print Assumptions Walk.exhausted_walk_left_no_slot_busy.
+Print Assumptions Walk.busy_slot_only_beside_an_end.
+Print Assumptions Walk.resting_walk_rests_at_every_slot.
+Print Assumptions Walk.busy_slot_answers_witness.
+Print Assumptions Walk.dropped_busy_slot_mutant.
 Print Assumptions Composition.Curator.held_iff.
 Print Assumptions Composition.Curator.callable_iff.
 Print Assumptions Composition.Curator.before_prepare.

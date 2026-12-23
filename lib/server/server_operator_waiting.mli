@@ -27,7 +27,8 @@ type item =
       ; tool_name : string
       }
       (** A Gate row that {!Keeper_gate_person.waits_for_person}. A row the Auto
-          Judge takes is listed once the judge hands it over or stops on it. *)
+          Judge takes is listed once the judge hands it over or stops on it, and
+          while the judge has no call in flight. *)
   | Goal_confirmation of
       { goal_id : string
       ; title : string

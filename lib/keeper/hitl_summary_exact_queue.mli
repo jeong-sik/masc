@@ -78,10 +78,11 @@ val exact_identity_of_cli_visit :
 type walk_binding =
   | Nothing_bound  (** No visit of this walk has bound an identity. *)
   | Bound of exact_identity
-      (** The identity of the slot being visited, or of the last slot
-          visited when the walk ended on it. *)
+      (** The identity of the slot being visited, or of the slot whose visit
+          ended the walk. *)
   | Released of exact_identity
-      (** The walk moved past the last identity it bound. *)
+      (** The last identity bound. Its visit failed and slots remained, so no
+          call is in flight. *)
 
 val with_exact_identity :
   pending_approval ->
@@ -142,7 +143,7 @@ val release_visit :
   queue_ops:exact_queue_ops ->
   pending_approval ->
   exact_identity -> (unit, flow_callback_error) result
-(** Release the identity of a slot the walk moves past. Only an fsynced
+(** Release the identity of a slot whose visit failed. Only an fsynced
     release is [Ok]. *)
 
 val log_exact_error :
@@ -156,5 +157,6 @@ val exact_attempt_source_resolved :
 val flow_callback_source_resolved :
   pending_approval ->
   flow_callback_error -> bool
-(** The bind or release found no such approval: it was resolved while the
-    walk ran. That ends the run as a resolved source, not as a rejection. *)
+(** The approval was resolved while the walk ran: a bind or a release found
+    no such approval. That ends the run as a resolved source, not as a
+    rejection. *)

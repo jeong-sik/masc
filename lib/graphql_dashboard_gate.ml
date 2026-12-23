@@ -1675,8 +1675,9 @@ let make_fields (type ctx)
             ~typ:(Schema.non_null queue_phase_enum)
             ~args:Arg.[]
             ~resolve:(fun _ (p : pending_item) ->
-              Rules_types.phase_of_disposition_and_summary
+              Rules_types.phase_of_summary_attempt
                 ~disposition:p.entry.summary_attempt_disposition
+                ~exact_attempt:p.entry.exact_attempt
                 ~summary_status:p.entry.summary_status)
         ; Schema.field "waitsForPerson"
             ~typ:(Schema.non_null Schema.bool)

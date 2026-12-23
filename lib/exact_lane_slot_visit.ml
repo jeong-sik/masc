@@ -11,7 +11,6 @@ type 'rejection http =
 type 'rejection cli =
   | Cli_failed of Keeper_lane_cli_oneshot.failure
   | Cli_answer_rejected of 'rejection
-  | Cli_seats_full
   | Cli_unservable
 
 type 'rejection unanswered =
@@ -269,7 +268,6 @@ let classify_unanswered (bodies : 'rejection bodies) (visit : 'rejection unanswe
   | Http (Rejected_before_dispatch disposition) -> rejected disposition
   | Http (Execution_failed cause) -> execution bodies cause
   | Cli (Cli_failed failure) -> cli_failure bodies failure
-  | Cli Cli_seats_full -> Silent Not_called
   | Cli Cli_unservable -> Silent Unavailable
   | Http (Answer_rejected rejection) | Cli (Cli_answer_rejected rejection) ->
     Silent (Unusable rejection)
@@ -279,7 +277,7 @@ let classify (bodies : 'rejection bodies) (visit : 'rejection t) : 'rejection Ou
   | Answer_accepted -> Slot_answered
   | Unanswered visit -> Unanswered (classify_unanswered bodies visit)
 
-(* --- What a walk left at a slot it passed --- *)
+(* --- What an exhausted walk left at a slot it passed --- *)
 
 type 'rejection slot_visit =
   | Http_visit of (string * 'rejection http)
@@ -319,17 +317,13 @@ let last_visit
 let of_passed
   : ( Exact_lane_slots.t
       , ('rejection, 'record_error) Exact_lane_slots.failure )
-      Exact_lane_walk.passed
+      Exact_lane_walk.ruled_out
   -> ('rejection slot_visit, 'record_error Exact.flow_execution_error) result
   = function
   | Exact_lane_walk.Held { slot = Exact_lane_slots.Http_slot http; until = (_ : float) } ->
     Ok (Http_visit (http.slot_id, Held))
   | Exact_lane_walk.Held { slot = Exact_lane_slots.Cli_slot { runtime_id; runtime = _ }; until } ->
     Ok (Cli_visit (runtime_id, Cli_failed (Keeper_lane_cli_oneshot.Held { runtime_id; until })))
-  | Exact_lane_walk.Seats_full (Exact_lane_slots.Http_slot http) ->
-    Ok (Http_visit (http.slot_id, Rejected_before_dispatch Exact.Seats_full))
-  | Exact_lane_walk.Seats_full (Exact_lane_slots.Cli_slot { runtime_id; runtime = _ }) ->
-    Ok (Cli_visit (runtime_id, Cli_seats_full))
   | Exact_lane_walk.Failed
       { slot = _
       ; failure = Exact_lane_slots.Http_unfit { slot_id; reason = (_ : string) }

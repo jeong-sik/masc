@@ -1,5 +1,9 @@
 module Provider_admission = Llm_provider.Provider_admission
 
+(* Which slots a step may call and what its visit leaves are decided in
+   proofs/runtime_standing. *)
+module Law = Runtime_standing_laws.Walk
+
 type kind =
   | Http
   | Cli
@@ -8,21 +12,24 @@ type seats =
   | Seats_of of Provider_admission.seat_source
   | Refused_before_seat
 
-type ('value, 'failure, 'stop) visit_end =
+type ('value, 'failure, 'stop) visit_end = ('value, 'failure, 'stop) Law.visit_end =
   | Answer of 'value
   | Advance of 'failure
   | Stop of 'stop
 
-type ('slot, 'failure) passed =
+type ('slot, 'failure) ruled_out =
   | Held of
       { slot : 'slot
       ; until : float
       }
-  | Seats_full of 'slot
   | Failed of
       { slot : 'slot
       ; failure : 'failure
       }
+
+type ('slot, 'failure) passed =
+  | Ruled_out of ('slot, 'failure) ruled_out
+  | Seats_full of 'slot
 
 type standing =
   | Every_slot_resting
@@ -35,7 +42,7 @@ type ('slot, 'value, 'failure, 'stop) walk_result =
       ; passed : ('slot, 'failure) passed list
       }
   | Exhausted of
-      { passed : ('slot, 'failure) passed list
+      { passed : ('slot, 'failure) ruled_out list
       ; standing : standing
       }
   | Stopped of
@@ -59,8 +66,8 @@ let[@tail_mod_cons] rec ahead_of called = function
     if same_place placed called then [] else placed :: ahead_of called more
 ;;
 
-(* The slot this step calls, the slots passed ahead of it as full, and the
-   seat it holds. *)
+(* The slot this step calls, the slots ahead of it whose seats were all
+   taken, and the seat it holds. *)
 type 'slot choice =
   { called : 'slot placed
   ; full : 'slot placed list
@@ -86,34 +93,46 @@ let choose ~seats first rest =
     | Ok (called, seat) ->
       { called; full = ahead_of called (first :: rest); seat = Some seat }
     | Error placed ->
-      (* A pre-seat refusal sends nothing. Busy earlier slots remain
-         eligible for the next step. *)
+      (* A refusal takes no seat from the busy slots ahead of it, so a walk
+         that stops there has passed none of them. *)
       refused placed
 ;;
 
-(* Both the split and the search for a seat preserve declaration order.
-   Consume the two ordered subsequences once, by position. In particular,
-   when a refusal is visited before any seat opens, [full] is empty and
-   every earlier busy slot survives. Reuse the suffix after the last pass. *)
-let after_failure remaining choice held =
-  let[@tail_mod_cons] rec remove full held = function
-    | [] -> []
-    | placed :: rest as slots ->
-      match full, held with
-      | [], [] when placed.place > choice.called.place -> slots
-      | first :: more, _ when same_place placed first -> remove more held rest
-      | _, (first, _) :: more when same_place placed first -> remove full more rest
-      | _ when same_place placed choice.called -> remove full held rest
-      | _ -> placed :: remove full held rest
-  in
-  remove choice.full held remaining
+type ('slot, 'stop) next =
+  | Next_call of 'slot choice
+  | Next_stop of 'stop
+
+(* [choose] ends with a seat or a refused slot, and its wait has no limit.
+   [await_stop] runs beside it for a caller whose question can end first. A
+   seat that comes as the caller stops is still the walk's to give back, so
+   the choice wins over the stop. A cancellation between the grant and the
+   end of the race drops the choice, so its seat is given back here. *)
+let choose_or_stop ~seats ~await_stop first rest =
+  match await_stop with
+  | None -> Next_call (choose ~seats first rest)
+  | Some await_stop ->
+    let granted = ref None in
+    let call () =
+      let choice = choose ~seats first rest in
+      granted := choice.seat;
+      Next_call choice
+    in
+    let the_call earlier later =
+      match earlier, later with
+      | Next_call _, (Next_call _ | Next_stop _) | Next_stop _, Next_stop _ -> earlier
+      | Next_stop _, Next_call _ -> later
+    in
+    (match Eio.Fiber.first ~combine:the_call call (fun () -> Next_stop (await_stop ())) with
+     | next -> next
+     | exception raised ->
+       let backtrace = Printexc.get_raw_backtrace () in
+       Option.iter Provider_admission.release_seat !granted;
+       Printexc.raise_with_backtrace raised backtrace)
 ;;
 
-(* A full slot was not asked anything. Its account was busy, which says
-   nothing about the request, so it counts as a held slot does. *)
 let standing ~rests passed =
   let rests_on_standing = function
-    | Held { slot = _; until = _ } | Seats_full _ -> true
+    | Held { slot = _; until = _ } -> true
     | Failed { slot = _; failure } -> rests failure
   in
   if Runtime_standing_laws.Exact.all_resting rests_on_standing passed
@@ -121,17 +140,17 @@ let standing ~rests passed =
   else Not_every_slot_resting
 ;;
 
-(* [before] runs while the called slot's seat is held, so a raise there
-   returns the seat as a raise in the visit does. *)
-let visit_called ~visit ~on_advance ~last_failure ~before choice =
+(* The move to the called slot is recorded while its seat is held, so a
+   raise there returns the seat as a raise in the visit does. *)
+let visit_called ~visit ~on_advance ~last_failure choice =
+  let next = choice.called.slot in
   let run () =
-    before ();
     match last_failure with
-    | None -> Ok (visit choice.called.slot choice.seat)
+    | None -> visit next choice.seat
     | Some failed ->
-      Result.map
-        (fun () -> visit choice.called.slot choice.seat)
-        (on_advance ~failed ~next:choice.called.slot)
+      (match on_advance ~failed ~next with
+       | Ok () -> visit next choice.seat
+       | Error stop -> Stop stop)
   in
   match choice.seat with
   | None -> run ()
@@ -139,21 +158,22 @@ let visit_called ~visit ~on_advance ~last_failure ~before choice =
 ;;
 
 let walk
+      ?await_stop
       ~now
       ~quota_scope_of
       ~candidate_backpressure_of
       ~seats
       ~visit
+      ~on_failed
       ~on_advance
       ~on_pass
       ~rests
       slots
   =
-  (* [passed] is kept newest first. [on_pass] hears each entry in the order
-     of [passed]: a held or failed slot through [pass], the full slots of a
-     step just before its visit. *)
+  (* [passed] is kept newest first. [on_pass] hears each entry as it is
+     added. *)
   let pass passed entry =
-    on_pass entry;
+    on_pass (Ruled_out entry);
     entry :: passed
   in
   let rec step ~remaining ~last_failure ~passed =
@@ -170,30 +190,56 @@ let walk
         passed
         held
     in
-    (* A resting slot is chosen from only when no slot that is not resting
+    (* A resting slot is offered only when no slot that is not resting
        remains. Its account may refuse every request at once, which keeps
        its seat free, so choosing by free seat alone would call it ahead of
        a busy slot nothing rests. *)
-    match ready, resting with
-    | [], [] -> Exhausted { passed = List.rev passed; standing = standing ~rests passed }
-    | first :: rest, (_ : _ placed list) | [], first :: rest ->
-      let choice = choose ~seats first rest in
-      let full = List.map (fun placed -> Seats_full placed.slot) choice.full in
-      let passed = List.rev_append full passed in
+    match Law.offer ready resting with
+    | [] -> Exhausted { passed = List.rev passed; standing = standing ~rests passed }
+    | first :: rest ->
+      let choice, stopped =
+        match choose_or_stop ~seats ~await_stop first rest with
+        | Next_call choice -> choice, None
+        | Next_stop stop -> { called = first; full = []; seat = None }, Some stop
+      in
       let slot = choice.called.slot in
-      (match
-         visit_called
-           ~visit
-           ~on_advance
-           ~last_failure
-           ~before:(fun () -> List.iter on_pass full)
-           choice
-       with
-       | Error stop | Ok (Stop stop) -> Stopped { slot; stop; passed = List.rev passed }
-       | Ok (Answer value) -> Answered { slot; value; passed = List.rev passed }
-       | Ok (Advance failure) ->
+      let as_full busy = List.map (fun placed -> Seats_full placed.slot) busy in
+      let ended_past busy =
+        let full = as_full busy in
+        List.iter on_pass full;
+        List.rev_append (List.map (fun entry -> Ruled_out entry) passed) full
+      in
+      let after visit_end =
+        Law.after_visit same_place remaining held choice.called choice.full visit_end
+      in
+      let visit_end =
+        match stopped with
+        | Some stop -> Stop stop
+        | None ->
+          (match visit_called ~visit ~on_advance ~last_failure choice with
+           | visit_end -> visit_end
+           | exception raised ->
+             (* A visit that is cut ends the walk too. Nothing else tells the
+                lane's run why the walk had gone past the busy slots. *)
+             let backtrace = Printexc.get_raw_backtrace () in
+             List.iter on_pass (as_full choice.full);
+             Printexc.raise_with_backtrace raised backtrace)
+      in
+      let decided =
+        match after visit_end with
+        | Law.Goes_on (failure, _ :: _) as goes_on ->
+          (* The call is over and slots remain. The caller hears so here,
+             because the next step may wait for a seat without a limit. *)
+          (match on_failed ~failed:failure with
+           | Ok () -> goes_on
+           | Error stop -> after (Stop stop))
+        | (Law.Goes_on (_, []) | Law.Answered _ | Law.Stopped _) as ended -> ended
+      in
+      (match decided with
+       | Law.Answered (value, busy) -> Answered { slot; value; passed = ended_past busy }
+       | Law.Stopped (stop, busy) -> Stopped { slot; stop; passed = ended_past busy }
+       | Law.Goes_on (failure, remaining) ->
          let passed = pass passed (Failed { slot; failure }) in
-         let remaining = after_failure remaining choice held in
          step ~remaining ~last_failure:(Some failure) ~passed)
   in
   step

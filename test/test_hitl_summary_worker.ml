@@ -9,6 +9,7 @@ module Schema = Masc.Keeper_structured_output_schema
 module Worker = Masc.Hitl_summary_worker
 module Request = Masc.Hitl_summary_request
 module Original = Masc.Hitl_judge_original
+module Slot_scheduler = Llm_provider.Slot_scheduler
 
 let yojson = testable Yojson.Safe.pretty_print Yojson.Safe.equal
 
@@ -3503,6 +3504,160 @@ let test_held_cli_slots_settle_the_catalog_binding () =
           : string))
 ;;
 
+(* The client's answer is no judgment, and the account of the one slot left
+   starts to rest while that client runs. The walk releases the failed call
+   and then finds the last slot held, so the approval settles under the
+   released identity, with the cause of its own failure. *)
+let test_a_released_cli_identity_settles_with_its_own_cause () =
+  run_eio @@ fun ~sw:_ ~net ~clock ->
+  with_temp_dir "hitl-cli-released-cause" @@ fun base_path ->
+  Fun.protect
+    ~finally:(fun () ->
+      Q.For_testing.reset_runtime_state ();
+      Runtime_quota_window.reset_for_testing ())
+    (fun () ->
+       Runtime_quota_window.reset_for_testing ();
+       install_queue base_path;
+       Prompt_registry.set_markdown_dir
+         (Masc_test_deps.source_path "config/prompts");
+       with_cli_runtimes @@ fun () ->
+       let separate = "agy.gemini" in
+       publish_unreachable_lane_with_cli ~cli_only:true
+         ~official_clients:[ cli_primary; separate ]
+         ~source:"hitl-cli-released-cause" ();
+       let entry = pending_entry ~base_path () in
+       let runner ~runtime:{ Runtime_instance.id = runtime_id; _ }
+             ~system_prompt:_ ~output_schema:_ ~prompt:_ =
+         check string "only the first client runs" cli_primary runtime_id;
+         Runtime_quota_window.note_exhausted
+           ~source:Runtime_quota_window.Provider_quota_refused
+           ~scope:(Runtime_instance.quota_scope_of_runtime (runtime_exn separate))
+           ~resets_at:(Time_compat.now () +. 3600.0);
+         Ok "{}" (* valid JSON, invalid judgment domain *)
+       in
+       Worker.For_testing.execute_prepared_flow_with_queue_ops
+         ~queue_ops:(exact_queue_ops ())
+         ~cli_runner:runner
+         ~net
+         ~clock
+         ~on_summary:(fun _ -> fail "an invalid judgment delivered a summary")
+         (prepare_exn entry)
+       |> require_executed;
+       match Q.For_testing.get_pending_entry_unchecked ~id:entry.id with
+       | Some
+           { exact_attempt =
+               QT.Exact_bound
+                 { slot_id
+                 ; status = QT.Exact_quarantined QT.Exact_domain_invalid_output
+                 ; _
+                 }
+           ; summary_attempt_disposition = QT.Summary_attempt_settled
+           ; _
+           } ->
+         check string "the settled identity is the client that answered" cli_primary slot_id
+       | _ -> fail "the released identity did not settle with the cause of its failure")
+;;
+
+(* Take every seat of [runtime_id]'s client account while [f] runs. *)
+let with_busy_account runtime_id f =
+  let seats =
+    match Masc.Exact_lane_slots.account_scheduler (runtime_exn runtime_id) with
+    | Some seats -> seats
+    | None -> failf "the account of %s published no seats" runtime_id
+  in
+  let count = (Slot_scheduler.snapshot seats).Slot_scheduler.max_slots in
+  for _ = 1 to count do
+    check bool "a free seat" true (Slot_scheduler.try_acquire seats)
+  done;
+  Fun.protect
+    ~finally:(fun () ->
+      for _ = 1 to count do
+        Slot_scheduler.release seats
+      done)
+    (fun () -> f seats)
+;;
+
+(* The catalog slot failed and every seat of the client account is taken, so
+   the walk waits with no call in flight. The row waits for a person all that
+   time. The person's answer ends the wait while every seat is still taken:
+   the judge finishes without running the client, and its place is free for the
+   Keeper's next approval. *)
+let test_a_row_waits_for_a_person_while_its_walk_waits_for_a_seat () =
+  run_eio @@ fun ~sw ~net:_ ~clock ->
+  with_temp_dir "hitl-cli-busy-account" @@ fun base_path ->
+  Fun.protect
+    ~finally:Q.For_testing.reset_runtime_state
+    (fun () ->
+       install_queue base_path;
+       Prompt_registry.set_markdown_dir
+         (Masc_test_deps.source_path "config/prompts");
+       with_cli_runtimes @@ fun () ->
+       publish_unreachable_lane_with_cli
+         ~official_clients:[ cli_primary ]
+         ~source:"hitl-cli-busy-account" ();
+       let entry = pending_entry ~base_path () in
+       let ran = ref 0 in
+       let runner ~runtime:(_ : Runtime_instance.t) ~system_prompt:_ ~output_schema:_ ~prompt:_ =
+         incr ran;
+         Ok (Yojson.Safe.to_string (judgment_json "approve"))
+       in
+       let delivered = ref false in
+       let finish_outcome = ref None in
+       with_busy_account cli_primary (fun seats ->
+         (match
+            Worker.For_testing.spawn_with_queue_ops
+              ~queue_ops:(exact_queue_ops ())
+              ~cli_runner:runner
+              ~sw
+              ~entry
+              ~on_summary:(fun _ -> delivered := true)
+              ~on_finish:(fun outcome -> finish_outcome := Some outcome)
+              ()
+          with
+          | Ok Worker.Worker_forked -> ()
+          | Error detail -> fail detail);
+         await_condition
+           ~clock
+           ~failure:"the walk did not wait for the busy account"
+           (fun () -> (Slot_scheduler.snapshot seats).Slot_scheduler.queue_length > 0);
+         (match Q.For_testing.get_pending_entry_unchecked ~id:entry.id with
+          | Some row ->
+            check bool "the row waits for a person" true
+              (Masc.Keeper_gate_person.waits_for_person ~base_path row)
+          | None -> fail "the approval left the queue before anyone answered it");
+         match
+           Q.resolve_with_policy
+             ~base_path
+             ~id:entry.id
+             ~decision:(QT.Decision.Reject "answered while the walk waited")
+             ~source:QT.Human_operator
+             ()
+         with
+         | Ok _ ->
+           await_condition
+             ~clock
+             ~failure:"the judge of an answered approval went on waiting for a seat"
+             (fun () -> Option.is_some !finish_outcome);
+           check int "the walk left the account's line" 0
+             (Slot_scheduler.snapshot seats).Slot_scheduler.queue_length
+         | Error error -> fail (Q.resolve_error_to_string error));
+       check int "no client ran for an answered approval" 0 !ran;
+       check bool "no summary was delivered" false !delivered;
+       check bool
+         "an answered approval is conclusive for owner cleanup"
+         true
+         (match !finish_outcome with
+          | Some Worker.Conclusive_terminalization -> true
+          | Some Worker.Terminalization_persistence_uncertain
+          | Some Worker.Terminalization_identity_unbound
+          | Some Worker.Terminalization_rejected
+          | None -> false);
+       check bool
+         "the answered approval did not come back to the queue"
+         true
+         (Option.is_none (Q.For_testing.get_pending_entry_unchecked ~id:entry.id)))
+;;
+
 let test_a_held_http_lane_settles_without_a_request () =
   run_eio @@ fun ~sw ~net ~clock ->
   with_temp_dir "hitl-http-held" @@ fun base_path ->
@@ -3904,6 +4059,10 @@ let () =
             test_a_held_cli_slot_settles_without_a_call
         ; test_case "held cli slots settle the catalog binding" `Quick
             test_held_cli_slots_settle_the_catalog_binding
+        ; test_case "a released cli identity settles with its own cause" `Quick
+            test_a_released_cli_identity_settles_with_its_own_cause
+        ; test_case "a row waits for a person while its walk waits for a seat" `Quick
+            test_a_row_waits_for_a_person_while_its_walk_waits_for_a_seat
         ; test_case "a held HTTP lane settles without a request" `Quick
             test_a_held_http_lane_settles_without_a_request
         ] )

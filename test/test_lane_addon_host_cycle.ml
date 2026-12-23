@@ -79,7 +79,7 @@ type worker = {
 type runner_mode = Answer of Yojson.Safe.t | Off
 type runner_state = { mode : runner_mode ref; resolutions : int ref }
 
-let runner state : Exact.runner = fun ~before_dispatch:_ ~admission_class:_ ~lane_key:_ ~schema:_ ~size_refused:_ _ ->
+let runner state : Exact.runner = fun ~before_dispatch:_ ~after_failed_call:_ ~admission_class:_ ~lane_key:_ ~schema:_ ~size_refused:_ _ ->
   incr state.resolutions;
   match !(state.mode) with
   | Off -> Error Exact.Lane_off
@@ -447,7 +447,7 @@ let test_only_accepted_exact_results_wake_owner kind () =
 let test_retirement_cancels_exact_before_worker_cleanup_finishes () =
   let entered, enter = Eio.Promise.create () and finished, finish = Eio.Promise.create () in
   let cleaning, clean = Eio.Promise.create () and released, release = Eio.Promise.create () in
-  let make_runner state ~before_dispatch:_ ~admission_class:_ ~lane_key:_ ~schema:_ ~size_refused:_ _ =
+  let make_runner state ~before_dispatch:_ ~after_failed_call:_ ~admission_class:_ ~lane_key:_ ~schema:_ ~size_refused:_ _ =
     incr state.resolutions;
     Ok (fun ~validate:_ ->
       Fun.protect ~finally:(fun () -> Eio.Promise.resolve finish ()) (fun () ->
@@ -485,7 +485,7 @@ let side_by_side_declaration = "max_exact_in_flight=2\n" ^ declaration
 let test_retirement_cancels_every_exact_call_running_side_by_side () =
   let entered = ref 0 and causes = ref [] in
   let together, reached = Eio.Promise.create () and both_ended, ended = Eio.Promise.create () in
-  let make_runner state ~before_dispatch:_ ~admission_class:_ ~lane_key:_ ~schema:_ ~size_refused:_ _ =
+  let make_runner state ~before_dispatch:_ ~after_failed_call:_ ~admission_class:_ ~lane_key:_ ~schema:_ ~size_refused:_ _ =
     incr state.resolutions;
     Ok (fun ~validate:_ ->
       incr entered;
@@ -524,7 +524,7 @@ let test_retirement_cancels_every_exact_call_running_side_by_side () =
    reaches the worker that is already running. *)
 let test_a_declared_count_reaches_the_running_worker () =
   let blocking = ref false and entered = ref 0 in
-  let make_runner state ~before_dispatch:_ ~admission_class:_ ~lane_key:_ ~schema:_ ~size_refused:_ _ =
+  let make_runner state ~before_dispatch:_ ~after_failed_call:_ ~admission_class:_ ~lane_key:_ ~schema:_ ~size_refused:_ _ =
     incr state.resolutions;
     if not !blocking then Error Exact.Lane_off
     else Ok (fun ~validate:_ -> incr entered; Eio.Fiber.await_cancel ()) in
@@ -882,7 +882,7 @@ let test_schema_key_order_edit_preserves_original_export_and_worker () =
 let test_export_reading_retains_typed_provider_wait_without_dispatch () =
   let tool=Mcp_protocol.Mcp_types.tool_of_yojson (`Assoc ["name",`String "queue_question";
     "inputSchema",`Assoc ["type",`String "object"]]) |> unwrap in
-  let make_runner state : Exact.runner = fun ~before_dispatch:_ ~admission_class:_ ~lane_key:_ ~schema:_ ~size_refused:_ _ ->
+  let make_runner state : Exact.runner = fun ~before_dispatch:_ ~after_failed_call:_ ~admission_class:_ ~lane_key:_ ~schema:_ ~size_refused:_ _ ->
     incr state.resolutions;
     Ok (fun ~validate:_ -> executed
       (Exact.Call_refused (Exact.Provider_unavailable {detail="fixture provider is resting"}))) in
@@ -976,7 +976,7 @@ let answered ~validate =
   | Error detail -> executed (Exact.Call_ended (Exact.Invalid_output { detail }))
 
 (* Every request stays not final, so a cycle is one pass. *)
-let not_final state ~before_dispatch:_ ~admission_class:_ ~lane_key:_ ~schema:_ ~size_refused:_ _ =
+let not_final state ~before_dispatch:_ ~after_failed_call:_ ~admission_class:_ ~lane_key:_ ~schema:_ ~size_refused:_ _ =
   incr state.resolutions;
   Error Exact.Lane_off
 
@@ -1002,7 +1002,7 @@ let test_a_one_answer_worker_is_asked_without_a_cursor () =
 
 let test_a_waiting_request_does_not_take_the_turn_of_the_next_page () =
   (* The request of the first page is asked first and stays not final. *)
-  let make_runner state ~before_dispatch:_ ~admission_class:_ ~lane_key:_ ~schema:_ ~size_refused:_ _ =
+  let make_runner state ~before_dispatch:_ ~after_failed_call:_ ~admission_class:_ ~lane_key:_ ~schema:_ ~size_refused:_ _ =
     incr state.resolutions;
     if !(state.resolutions) = 1 then Error Exact.Lane_off else Ok answered in
   with_installation ~make_runner ~manifest:paged_manifest ~page:(pages_of 1)
@@ -1020,7 +1020,7 @@ let test_a_waiting_request_does_not_take_the_turn_of_the_next_page () =
 let test_requests_of_two_pages_run_side_by_side () =
   let entered = ref 0 in
   let together, reached = Eio.Promise.create () and released, release = Eio.Promise.create () in
-  let make_runner state ~before_dispatch:_ ~admission_class:_ ~lane_key:_ ~schema:_ ~size_refused:_ _ =
+  let make_runner state ~before_dispatch:_ ~after_failed_call:_ ~admission_class:_ ~lane_key:_ ~schema:_ ~size_refused:_ _ =
     incr state.resolutions;
     Ok (fun ~validate ->
       incr entered;
@@ -1042,7 +1042,7 @@ let held_pair ?third () =
   let first, release_first = Eio.Promise.create () in
   let second, release_second = Eio.Promise.create () in
   let entered = ref 0 in
-  let make_runner state ~before_dispatch:_ ~admission_class:_ ~lane_key:_ ~schema:_ ~size_refused:_ _ =
+  let make_runner state ~before_dispatch:_ ~after_failed_call:_ ~admission_class:_ ~lane_key:_ ~schema:_ ~size_refused:_ _ =
     incr state.resolutions;
     Ok (fun ~validate ->
       incr entered;
@@ -1412,7 +1412,7 @@ let test_a_page_that_does_not_rise_above_its_cursor_ends_the_cycle () =
   let released, release = Eio.Promise.create () in
   (* The call is still under way when the next page is read, so a walk that
      took the request from that page too would start it a second time. *)
-  let make_runner state ~before_dispatch:_ ~admission_class:_ ~lane_key:_ ~schema:_ ~size_refused:_ _ =
+  let make_runner state ~before_dispatch:_ ~after_failed_call:_ ~admission_class:_ ~lane_key:_ ~schema:_ ~size_refused:_ _ =
     incr state.resolutions;
     Eio.Promise.await released;
     Error Exact.Lane_off in
@@ -2331,7 +2331,7 @@ let test_an_answer_clears_an_open_ask_during_another_request () =
   let delivering, start_delivering = Eio.Promise.create () in
   let delivery_ready, finish_delivering = Eio.Promise.create () in
   let grade_delivered = ref false in
-  let make_runner state ~before_dispatch:_ ~admission_class:_ ~lane_key:_ ~schema:_ ~size_refused:_ _ =
+  let make_runner state ~before_dispatch:_ ~after_failed_call:_ ~admission_class:_ ~lane_key:_ ~schema:_ ~size_refused:_ _ =
     incr state.resolutions;
     Ok (fun ~validate ->
       Eio.Promise.resolve start_grading ();

@@ -9,7 +9,6 @@ type http = Librarian_answer.rejection http_of
 type 'rejection cli_of = 'rejection Exact_lane_slot_visit.cli =
   | Cli_failed of Keeper_lane_cli_oneshot.failure
   | Cli_answer_rejected of 'rejection
-  | Cli_seats_full
   | Cli_unservable
 
 type cli = Librarian_answer.rejection cli_of

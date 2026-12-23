@@ -36,7 +36,7 @@ type 'callback_error execution_error =
   | Lane_exhausted of
       { standing : Exact_lane_walk.standing
           (** The walk's own: [Every_slot_resting] when every slot it passed
-              was held, full, or refused for its account's standing. *)
+              was held or refused for its account's standing. *)
       ; detail : string
       }
       (** No slot answered. A rejected answer is the failure of its slot,

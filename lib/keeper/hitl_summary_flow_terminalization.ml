@@ -376,7 +376,6 @@ let earliest_held passed =
          (match earliest with
           | Some (_, earliest_until) when earliest_until <= until -> earliest
           | Some _ | None -> Some (Exact_lane_slots.id slot, until))
-       | Exact_lane_walk.Seats_full (_ : Exact_lane_slots.t)
        | Exact_lane_walk.Failed { slot = _; failure = (_ : walk_failure) } -> earliest)
     None
     passed
@@ -406,8 +405,11 @@ let cli_quarantine_cause = function
   | Keeper_lane_cli_oneshot.Held _ -> Exact_flow_execution_failed
 ;;
 
-(* The walk ended on a CLI slot. [Bound] is that slot's own identity: the
-   walk releases every identity before it calls the next slot. *)
+(* The walk ended on a CLI slot. When that slot ran its client, the identity
+   the walk holds is its own: [Bound] when no slot was left after it, and
+   [Released] when the slots left were all held. When it ran none, the
+   released identity is an earlier slot's, and [cause] is the failed execution
+   that slot settles with. *)
 let settle_cli_slot ~queue_ops (prepared : prepared_flow) ~binding ~standing ~passed ~runtime_id ~detail cause =
   let entry = prepared.entry in
   record_outcome Cli_slots_exhausted;
@@ -418,8 +420,8 @@ let settle_cli_slot ~queue_ops (prepared : prepared_flow) ~binding ~standing ~pa
     runtime_id
     detail;
   match binding with
-  | Bound identity -> quarantine_identity ~queue_ops entry identity cause
-  | Nothing_bound | Released _ ->
+  | Bound identity | Released identity -> quarantine_identity ~queue_ops entry identity cause
+  | Nothing_bound ->
     settle_without_own_identity ~queue_ops prepared ~binding ~standing ~passed (fun () ->
       settle_current_or_signal
         ~queue_ops
@@ -489,7 +491,7 @@ let settle_last_failure ~queue_ops prepared ~binding ~standing ~passed : walk_fa
 let rec last_failure = function
   | [] -> None
   | Exact_lane_walk.Failed { slot = (_ : Exact_lane_slots.t); failure } :: _ -> Some failure
-  | (Exact_lane_walk.Held _ | Exact_lane_walk.Seats_full _) :: earlier -> last_failure earlier
+  | Exact_lane_walk.Held _ :: earlier -> last_failure earlier
 ;;
 
 let handle_exhausted ~queue_ops prepared ~binding ~standing passed =
@@ -516,7 +518,7 @@ let handle_record_failure ~queue_ops prepared cause =
 ;;
 
 let handle_stopped ~queue_ops prepared
-  : (semantic_rejection, flow_callback_error) Exact_lane_slots.stop -> unit
+  : (semantic_rejection, flow_callback_error, unit) Exact_lane_slots.stop -> unit
   = function
   | Exact_lane_slots.Cli_rerouted _ ->
     record_outcome Execution_failed;
@@ -538,4 +540,5 @@ let handle_stopped ~queue_ops prepared
       ~reason:"HITL exact-output flow identity allocation failed"
       ~cause:Exact_flow_execution_failed
   | Exact_lane_slots.Record_failed cause -> handle_record_failure ~queue_ops prepared cause
+  | Exact_lane_slots.Wait_ended () -> record_outcome Source_resolved
 ;;

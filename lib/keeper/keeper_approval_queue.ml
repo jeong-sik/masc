@@ -43,7 +43,7 @@ module For_testing = struct
 
   let reset_runtime_state () =
     with_pending_store_lock (fun () ->
-      Atomic.set pending SMap.empty;
+      write_pending SMap.empty;
       Atomic.set deliveries SMap.empty;
       Atomic.set unavailable_stores SMap.empty;
       Atomic.set pending_read_errors SMap.empty;

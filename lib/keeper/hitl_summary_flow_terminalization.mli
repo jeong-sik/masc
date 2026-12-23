@@ -63,7 +63,7 @@ val handle_exhausted :
   prepared_flow ->
   binding:walk_binding ->
   standing:Exact_lane_walk.standing ->
-  (Exact_lane_slots.t, walk_failure) Exact_lane_walk.passed list ->
+  (Exact_lane_slots.t, walk_failure) Exact_lane_walk.ruled_out list ->
   unit
 (** Settle an entry no slot answered for, by the last slot the walk called
     (RFC exact-lane-walks-one-slot-list 3.4). That slot's own identity is
@@ -76,7 +76,7 @@ val handle_exhausted :
 val handle_stopped :
   queue_ops:exact_queue_ops ->
   prepared_flow ->
-  (semantic_rejection, flow_callback_error) Exact_lane_slots.stop ->
+  (semantic_rejection, flow_callback_error, unit) Exact_lane_slots.stop ->
   unit
 (** Settle an entry whose walk stopped on masc's own failure, for an HTTP
     visit and a CLI visit alike (RFC section 3.3 Q1). A bind or release that

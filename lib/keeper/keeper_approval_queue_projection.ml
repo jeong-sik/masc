@@ -55,8 +55,9 @@ let pending_entry_json_fields
             entry.summary_attempt_disposition )
       ; ( "phase"
         , approval_queue_phase_to_yojson
-            (phase_of_disposition_and_summary
+            (phase_of_summary_attempt
                ~disposition:entry.summary_attempt_disposition
+               ~exact_attempt:entry.exact_attempt
                ~summary_status:entry.summary_status) )
       ]
 ;;

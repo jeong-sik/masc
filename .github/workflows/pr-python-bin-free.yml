@@ -41,6 +41,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Compare the sandbox image's OCaml with masc.opam
+        run: bash scripts/check-sandbox-ocaml-version.sh
       - name: Run the binary-free python suites
         shell: bash
         run: |

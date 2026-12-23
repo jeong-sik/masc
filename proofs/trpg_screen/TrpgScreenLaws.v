@@ -114,7 +114,7 @@ Proof.
     { eexists. split; [reflexivity |]. unfold tail. destruct (had p log frames <? frames).
       - right. eexists. reflexivity.
       - left. reflexivity. }
-    destruct Tail as [t [T Shape]]. rewrite T.
+    destruct Tail as [t [T Shape]]. rewrite T. clear T.
     assert (Head : (head p log frames listed = [Table log frames listed]) \/
         (known = Some log /\
          (head p log frames listed = [] \/ head p log frames listed = [List_changed listed]))).

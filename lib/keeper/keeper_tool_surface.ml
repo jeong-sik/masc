@@ -270,20 +270,21 @@ type keeper_answer = {
   keeper_portrait : string -> Keeper_portrait_equipment.reading;
 }
 
-(* One Keeper's whole row, for [node(id:)]. The listed names hold each name
-   once, so the answer is one row or none. Like a named list read, it is
-   never cached. *)
-let observer_keeper ?candle ~config name =
+(* Whole rows by name, for [node(id:)] and the edges to a Keeper. The names
+   are listed once, here. The listed names hold each name once, so a name has
+   one row or none. Like a named list read, a row is never cached. *)
+let observer_keepers ?candle ~config () =
   Result.map
     (fun persisted_names ->
        let listed, declarations =
          listed_names ~config ~named:None ~with_declarations:true persisted_names
        in
-       Option.map
-         (fun keeper_row ->
-            { keeper_row; keeper_portrait = portrait_reader ?candle ~config () })
-         (Option.bind (List.find_opt (Keeper_id.Keeper_name.equal name) listed)
-            (whole_row ~config ~declarations)))
+       let keeper_portrait = portrait_reader ?candle ~config () in
+       fun name ->
+         Option.map
+           (fun keeper_row -> { keeper_row; keeper_portrait })
+           (Option.bind (List.find_opt (Keeper_id.Keeper_name.equal name) listed)
+              (whole_row ~config ~declarations)))
     (read_census config)
 
 let observer_list ?candle ?offset ~instance ~config args =

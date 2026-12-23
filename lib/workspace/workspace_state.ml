@@ -321,4 +321,3 @@ let next_seq config =
    Cannot re-export here — broadcast depends on next_seq, which would
    create a circular dep workspace_state <-> workspace_broadcast. *)
 
-let take = List.take

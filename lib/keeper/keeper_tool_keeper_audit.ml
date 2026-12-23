@@ -23,8 +23,6 @@ let dedupe_sorted_strings values =
   |> List.filter (fun value -> not (String.equal value ""))
   |> List.sort_uniq String.compare
 
-let take = List.take
-
 let requested_names ~(config : Workspace.config) args =
   let explicit_names =
     let names = get_string_list args "names" in
@@ -251,7 +249,7 @@ let handle ~(config : Workspace.config) args : tool_result =
   else
     let limit = get_int args "limit" 100 |> max 0 |> min 500 in
     let include_ok = get_bool args "include_ok" true in
-    let audited_items = names |> take limit |> List.map (item ~config) in
+    let audited_items = names |> List.take limit |> List.map (item ~config) in
     let returned_items =
       if include_ok then audited_items
       else

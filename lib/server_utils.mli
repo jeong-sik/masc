@@ -49,14 +49,6 @@ val evict_oldest_if_full :
     or more, otherwise a no-op. Call before inserting a new key to keep a cache
     keyed partly by client input bounded over process lifetime. *)
 
-val take : int -> 'a list -> 'a list
-(** [take n xs] is [List.take n xs] re-exported so callers using
-    [open Server_utils] do not need to also open Stdlib's [List]
-    aliases. *)
-
-val drop : int -> 'a list -> 'a list
-(** [drop n xs] is [List.drop n xs], symmetric with {!take}. *)
-
 (** {1 Board sort helpers} *)
 
 val board_sort_order_of_request :

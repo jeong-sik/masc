@@ -374,7 +374,7 @@ let list_newest_comments_unlocked store ?predicate ~limit () : comment list =
           (fun (a : comment) (b : comment) -> compare_comments_oldest_first b a)
           all
       in
-      take limit sorted
+      List.take limit sorted
     else begin
       (* Bounded min-heap of the [limit] newest matching comments so the root
          holds the oldest kept comment. Non-qualifying older rows perform a

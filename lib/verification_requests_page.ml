@@ -345,9 +345,6 @@ let sort_desc (requests : listed list) : listed list =
   List.sort (fun (a : listed) b ->
     Float.compare b.listed_created_at a.listed_created_at) requests
 
-let take = List.take
-
-
 (** What the awaiting view reports beside its rows, and what the join could
     not account for.
 
@@ -563,7 +560,7 @@ let read_page ~base_path ?task_id ?limit ?offset ?view () : (page, string) resul
   Result.map
     (fun { rows; read; awaiting } ->
   let sorted, total = sorted_for_page ~view rows task_id in
-  let shown = sorted |> List.drop offset |> take limit in
+  let shown = sorted |> List.drop offset |> List.take limit in
   { view = queue_view_requested view
   ; limit
   ; total

@@ -86,8 +86,6 @@ let dashboard_namespace_truth_focus_json ~initialized ~runtime_count ~top_queue 
           ("suggested_params", `Assoc []);
         ]
 
-let take_n = List.take
-
 let execution_top_queue execution_json =
   match Json_util.assoc_member_opt "execution_queue" execution_json with
   | Some (`List (head :: _)) -> head
@@ -442,7 +440,7 @@ let derive_readiness_and_attention ~execution_json ~execution_summary
                     ~recommended_action:"Inspect recent tool use or refresh the keeper snapshot"
                     ~provenance:"execution" ())
            | None -> None)
-    |> take_n 8
+    |> List.take 8
   in
   ( `Assoc
       [
@@ -451,7 +449,7 @@ let derive_readiness_and_attention ~execution_json ~execution_summary
         ("blocking_count", `Int blocking_count);
         ("pillars", `List pillars);
       ],
-    `List (take_n 10 (base_events @ keeper_events)) )
+    `List (List.take 10 (base_events @ keeper_events)) )
 
 let runtime_count_authority_json ~runtime_count ~shell_counts
     ~configured_keepers =

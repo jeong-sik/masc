@@ -365,14 +365,6 @@ let list_field name fields =
   | None -> Error ("missing field: " ^ name)
 ;;
 
-let collect_results parse rows =
-  let rec loop acc = function
-    | [] -> Ok (List.rev acc)
-    | row :: rest ->
-      let* value = parse row in
-      loop (value :: acc) rest
-  in
-  loop [] rows
 ;;
 
 module Schedule_id_map = Map.Make (String)
@@ -412,10 +404,10 @@ let state_of_yojson = function
     let* schedules_json = list_field "schedules" fields in
     let* wakes_json = list_field "wakes" fields in
     let* schedules =
-      collect_results Schedule_domain.schedule_request_of_yojson schedules_json
+      Masc_result_list.map Schedule_domain.schedule_request_of_yojson schedules_json
     in
     let* wakes =
-      collect_results Schedule_domain.wake_record_of_yojson wakes_json
+      Masc_result_list.map Schedule_domain.wake_record_of_yojson wakes_json
     in
     let* () =
       let rec unique seen = function

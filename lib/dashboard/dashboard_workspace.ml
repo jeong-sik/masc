@@ -2,8 +2,6 @@ let clamp_limit limit = Server_utils.clamp ~min_v:1 ~max_v:200 limit
 let workspace_id = "workspace"
 let workspace_name = "Workspace timeline"
 
-let take = List.take
-
 let unique_preserving_order xs =
   let rec loop seen acc = function
     | [] -> List.rev acc
@@ -147,7 +145,7 @@ let compute_json ~config ?me ~posted_only ~limit () =
   let timeline = List.rev recent_desc in
   let messages_json = List.map message_json timeline in
   let mentions_inbox =
-    recent_desc |> List.filter_map (mention_inbox_json ?me) |> take limit
+    recent_desc |> List.filter_map (mention_inbox_json ?me) |> List.take limit
   in
   `Assoc
     [ "generated_at", `String (Masc_domain.now_iso ())

@@ -51,7 +51,7 @@ let top_counts (map : int Count_map.t) : (string * int) list =
   |> List.sort (fun (name_a, count_a) (name_b, count_b) ->
     let by_count = Int.compare count_b count_a in
     if by_count <> 0 then by_count else String.compare name_a name_b)
-  |> Keeper_types_profile.take top_count_limit
+  |> List.take top_count_limit
 ;;
 
 type accumulator =

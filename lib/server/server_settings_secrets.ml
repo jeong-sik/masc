@@ -315,7 +315,7 @@ let judge ~(config : Workspace.config) ~contents secret =
   let judge_in_scope = judge_in_scope ~base_path ~contents in
   match secret with
   | Secrets.Env { scope; name; value } ->
-    judge_in_scope scope (fun contents ->
+    judge_in_scope scope (fun (contents : Store.scope_contents) ->
       let referenced =
         match Option.map Keeper_secret_ref.parse_refs_file contents.references with
         | Some (Ok refs) -> List.mem_assoc name refs
@@ -325,10 +325,10 @@ let judge ~(config : Workspace.config) ~contents secret =
       then Refused "a 1Password reference has this name here"
       else compared ~here:(List.assoc_opt name contents.env) value)
   | Secrets.File { scope; path; value } ->
-    judge_in_scope scope (fun contents ->
+    judge_in_scope scope (fun (contents : Store.scope_contents) ->
       compared ~here:(List.assoc_opt path contents.files) value)
   | Secrets.References { scope; text } ->
-    judge_in_scope scope (fun contents -> compared ~here:contents.references text)
+    judge_in_scope scope (fun (contents : Store.scope_contents) -> compared ~here:contents.references text)
   | Secrets.Provider_key { provider; key } -> judge_provider_key ~config ~provider ~key
   | Secrets.Discord_token token ->
     judge_bot_token

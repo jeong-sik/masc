@@ -1393,6 +1393,60 @@ let test_an_account_leaves () =
     (leaves "own" [ spare 1 ])
     [ Nobody_answers { place = Order "main"; step = Some 1 }
     ; Nobody_answers { place = Order "spare"; step = Some 1 }
+    ];
+  let left = (planned ~text:by_name (leaves "own" [ main 1; spare 1 ])).text in
+  check bool "and so does what a save said of the service in dotted keys" false
+    (String_util.contains_substring left "services.own")
+;;
+
+(* A person may write an account and its service without a header of their own. *)
+let test_an_account_written_otherwise_leaves () =
+  let file ~account ~service =
+    Printf.sprintf
+      {|[providers]
+%s
+
+[providers.codex]
+protocol = "codex-app-server"
+command = "codex"
+
+[runtime]
+default = "main"
+
+[runtime.services]
+%s
+
+[runtime.orders.main]
+steps = [
+  { service = "codex", model = "gpt-6.2-sol" },
+  { service = "own", model = "small" },
+]
+|}
+      account
+      service
+  in
+  let alone = [ step "codex" "gpt-6.2-sol" ] in
+  List.iter
+    (fun (how, account, service) ->
+       let left =
+         (planned
+            ~text:(file ~account ~service)
+            [ Disconnect_account { account = "own"; with_steps = [ Order "main", 1 ] } ])
+           .text
+       in
+       check (list step_testable) (how ^ ": its step goes") alone (steps_of left "main");
+       check bool (how ^ ": nothing else names it") false
+         (String_util.contains_substring left "own"))
+    [ ( "inline"
+      , {|own = { protocol = "openai-compatible-http", endpoint = "https://example.invalid/v1" }|}
+      , {|own = { start = "by_keeper", models = { small = { max-context = 32768, tools-support = true } } }|}
+      )
+    ; ( "dotted keys"
+      , {|own.protocol = "openai-compatible-http"
+own.endpoint = "https://example.invalid/v1"|}
+      , {|own.accounts = ["own"]
+own.models.small = { max-context = 32768, tools-support = true }|}
+      )
     ]
 ;;
 
@@ -2276,6 +2330,8 @@ let () =
             `Quick
             test_one_save_puts_new_accounts_in_place_of_the_first
         ; test_case "an account leaves" `Quick test_an_account_leaves
+        ; test_case "an account written otherwise leaves" `Quick
+            test_an_account_written_otherwise_leaves
         ; test_case
             "levels nothing carries are refused"
             `Quick

@@ -1099,21 +1099,59 @@ let connect_account { account; call } state =
       (both back (Some [ Disconnect_account { account = provider.id; with_steps = [] } ])) )
 ;;
 
-(* The table and every table under it, wherever each stands. *)
+(* The path of every key at or under this one. A table with nothing in it is a
+   key too. *)
+let rec key_paths path (value : Otoml.t) =
+  match value with
+  | TomlTable (_ :: _ as fields) | TomlInlineTable (_ :: _ as fields) ->
+    List.concat_map (fun (key, value) -> key_paths (path @ [ key ]) value) fields
+  | TomlTable []
+  | TomlInlineTable []
+  | TomlString _
+  | TomlInteger _
+  | TomlFloat _
+  | TomlBoolean _
+  | TomlOffsetDateTime _
+  | TomlLocalDateTime _
+  | TomlLocalDate _
+  | TomlLocalTime _
+  | TomlArray _
+  | TomlTableArray _ -> [ path ]
+;;
+
+(* The table and all under it, however the file writes them: with headers of
+   their own, as dotted keys of a table above, or inline. A save writes dotted
+   keys too, where a table has no header and one under it has. *)
 let without_tables text segments =
   let is_under = List_util.is_prefix ~equal:String.equal segments in
-  let rec without text =
+  let rec without_sections text =
     match List.find_opt is_under (Editor.table_paths text) with
     | None -> Ok text
     | Some path ->
       let* text = remove_section text ~path:(Editor.render_path path) in
-      without text
+      without_sections text
   in
-  let* text = without text in
-  let* toml = toml_of text in
-  if Option.is_none (Otoml.find_opt toml Fun.id segments)
-  then Ok text
-  else Error (no_section (Editor.render_path segments) "removed")
+  let removal path =
+    match List.rev path with
+    | [] -> None
+    | key :: table -> Some (List.rev table, key, None)
+  in
+  (* An inline table stays behind empty, and goes the next time round. *)
+  let rec without_keys text =
+    let* toml = toml_of text in
+    match Otoml.find_opt toml Fun.id segments with
+    | None -> Ok text
+    | Some value ->
+      let* text =
+        edit_values
+          ~path:(Editor.render_path segments)
+          (List.filter_map removal (key_paths segments value))
+          text
+      in
+      without_keys text
+  in
+  let* text = without_sections text in
+  without_keys text
 ;;
 
 (* The accounts that are on and answer the step. *)

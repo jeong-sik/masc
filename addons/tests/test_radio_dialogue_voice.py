@@ -221,7 +221,10 @@ dialect = "경남"
             patch.object(VoiceSynthesizer, "_synth_runtime_tts_sync", renderer),
             patch.object(VoiceSynthesizer, "_synth_macos_say_sync") as system,
         ):
-            self.assertIsNone((await self.voices.synthesize("guest-c", LINE))[0])
+            with self.assertLogs("radio.voice", "ERROR") as unvoiced:
+                self.assertIsNone((await self.voices.synthesize("guest-c", LINE))[0])
+            self.assertEqual(unvoiced.output, ["ERROR:radio.voice:No voice could read a line for guest-c"])
+            self.assertIsNotNone(self.voices.last_unvoiced_at)
             self.assertEqual(attempts, [
                 ("eleven_flash_v2_5", None, "guest-c", LINE),
                 ("runtime", None, "guest-c", LINE),

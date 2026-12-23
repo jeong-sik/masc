@@ -117,6 +117,23 @@ from voice_desk import VoiceDesk
 
 LOG = logging.getLogger("radio.worker")
 
+
+class HostLogFormatter(logging.Formatter):
+    """Begin every line with its syslog priority, as sd-daemon(3) does.
+
+    MASC reads this worker's stderr line by line and takes the level of each
+    entry from that prefix. A traceback is several lines, so each has its own.
+    """
+
+    def format(self, record: logging.LogRecord) -> str:
+        if record.levelno >= logging.ERROR:
+            priority = 3
+        elif record.levelno >= logging.WARNING:
+            priority = 4
+        else:
+            priority = 6 if record.levelno >= logging.INFO else 7
+        return "\n".join(f"<{priority}>{line}" for line in super().format(record).splitlines())
+
 NAME = "radio"
 STR = {"type": "string", "minLength": 1}
 BOOL = {"type": "boolean"}
@@ -1096,7 +1113,11 @@ class RadioWorker:
             "media_assets": media_sum["total"],
             "human_requests_pending": human_sum["pending"],
             "external_requests_pending": ext_sum["pending"],
+            "channels_quiet": self.air.quiet.reported,
         }
+        voices = self.air.dialogue_voice
+        if isinstance(voices, DialogueVoices) and voices.last_unvoiced_at is not None:
+            reading["last_unvoiced_line_at"] = int(voices.last_unvoiced_at)
         # Without a report period no tab reports, so the count is unknown, not zero.
         if (limits := st.listener_counts) is not None:
             heard = self.store.listeners.counts(now=now, period=limits.period)
@@ -4328,6 +4349,8 @@ def build_parser() -> argparse.ArgumentParser:
 
 if __name__ == "__main__":
     os.umask(0o077)
-    logging.basicConfig(format="%(asctime)s %(name)s %(message)s", level=logging.INFO)
+    host_log = logging.StreamHandler()
+    host_log.setFormatter(HostLogFormatter("%(asctime)s %(name)s %(message)s"))
+    logging.basicConfig(handlers=[host_log], level=logging.INFO)
     with contextlib.suppress(asyncio.CancelledError):
         asyncio.run(serve(build_parser().parse_args()))

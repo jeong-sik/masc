@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 from datetime import datetime
 import json
+import logging
 import os
 from pathlib import Path
 import shutil
@@ -45,7 +46,7 @@ from models import (
 )
 from search import TrackSearcher
 from store import MAX_SIGNAL_ATTEMPTS, RadioStore
-from worker import SIGNAL_POLL_SECONDS, RadioWorker, pump_signals_once, signal_loop
+from worker import SIGNAL_POLL_SECONDS, HostLogFormatter, RadioWorker, pump_signals_once, signal_loop
 
 try:
     from aiohttp.test_utils import TestClient, TestServer
@@ -221,6 +222,47 @@ class RadioRealtimeOpsTests(unittest.IsolatedAsyncioTestCase):
         self.clock.advance(90)
         await self.air.tick()
         self.assertTrue(self.store.open_standby_offers(channel="main"))
+
+    def _channels_quiet(self) -> int:
+        return self.worker.snapshot({"binding": {}, "sources": []})["rows"][0]["fields"]["channels_quiet"]
+
+    async def test_a_channel_with_nothing_on_the_air_is_reported_once_and_again_when_it_returns(self):
+        await self.air.tick()
+        with self.assertNoLogs("radio.air", "WARNING"):
+            self.clock.advance(59)
+            await self.air.tick()
+        self.assertEqual(self._channels_quiet(), 0)
+        with self.assertLogs("radio.air", "WARNING") as quiet:
+            for _ in range(2):
+                self.clock.advance(1)
+                await self.air.tick()
+        self.assertEqual([line for line in quiet.output if "Nothing on the air" in line],
+                         ["WARNING:radio.air:Nothing on the air on main for 60 s",
+                          "WARNING:radio.air:Nothing on the air on lounge for 60 s"])
+        self.assertEqual(self._channels_quiet(), 2)
+        with self.assertLogs("radio.air", "INFO") as back:
+            response = await self._keeper("host-a", "radio_play", {"channel": "main", "track_id": self.track["id"]})
+            self.assertFalse(response.get("isError"), response)
+            await self.air.tick()
+        self.assertTrue(any("On the air again on main" in line for line in back.output))
+        self.assertEqual(self._channels_quiet(), 1)
+
+    async def test_a_channel_with_no_programme_is_not_reported(self):
+        self.clock.now = datetime(2026, 12, 13, 3, 0, tzinfo=ZoneInfo("Asia/Seoul")).timestamp()
+        with self.assertNoLogs("radio.air", "WARNING"):
+            for _ in range(3):
+                await self.air.tick()
+                self.clock.advance(300)
+        self.assertEqual(self._channels_quiet(), 0)
+
+    def test_every_log_line_names_its_priority_for_the_host(self):
+        formatter = HostLogFormatter("%(name)s %(message)s")
+        lines = {level: formatter.format(logging.LogRecord("radio", level, "", 0, "one\ntwo", (), None))
+                 for level in (logging.DEBUG, logging.INFO, logging.WARNING, logging.ERROR)}
+        self.assertEqual(lines, {
+            logging.DEBUG: "<7>radio one\n<7>two", logging.INFO: "<6>radio one\n<6>two",
+            logging.WARNING: "<4>radio one\n<4>two", logging.ERROR: "<3>radio one\n<3>two",
+        })
 
     async def test_previous_stop_is_not_silence_attributed_to_the_new_presenter(self):
         self.clock.now = datetime(2026, 12, 13, 17, 57, tzinfo=ZoneInfo("Asia/Seoul")).timestamp()

@@ -1,5 +1,4 @@
-// @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { authSession, releaseAllViewStreams, resetAuthStateForTests, resetObserverStateForTests, resourceCache } from '../../core'
 import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
@@ -9,7 +8,10 @@ import { resetRouterForTests } from '../../routes/router'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { isLaneAddonsRelayUrl, laneAddonsRelayData } from '../../test-support/lane-addons-graphql'
 import { RoutedScreen } from '../../test-support/routed-screen'
+// The page loads this once it is asked for. Read here, that is no part of what a test waits for.
+import './addon-role-panel'
 import { Studio } from './addon-role-panel.test-fixture'
+import { modelsLine } from '../models/models-read'
 import { RuntimeWorkspace } from './index'
 
 beforeEach(() => {
@@ -21,6 +23,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup()
+  modelsLine.clear()
   releaseAllViewStreams()
   resourceCache.clearAll()
   resetRelayEnvironmentForTest()
@@ -35,10 +38,10 @@ function openSettings(studio: Studio, id: string) {
     const url = new URL(input, location.href)
     if (isLaneAddonsRelayUrl(url.href)) return Response.json(laneAddonsRelayData(studio.worker, { url: url.href, init }))
     const op = url.searchParams.get('operationName') ?? ''
-    if (['dashboardRuntimeConfigRawQuery', 'RuntimeResolvedQuery'].includes(op)
-      || url.pathname === '/api/v1/lane-addons/operator' || url.pathname.startsWith('/api/v1/runtime/config/raw')) {
+    const answer = studio.deliver(url.pathname, op, JSON.parse(String(init?.body ?? '{}')))
+    if (answer !== null) {
       privateReads.push(op || url.pathname)
-      return Response.json(studio.deliver(url.pathname, op, JSON.parse(String(init?.body ?? '{}'))))
+      return Response.json(answer)
     }
     return Response.json({})
   }))
@@ -47,18 +50,23 @@ function openSettings(studio: Studio, id: string) {
   return privateReads
 }
 
-it('opens reviewer selection on the addressed plugin settings page and saves only after confirmation', async () => {
+it('opens the reviewers on the addressed plugin settings page, and saves the ones that are chosen', async () => {
   const studio = new Studio()
   openSettings(studio, 'atlas')
-  fireEvent.click(await screen.findByRole('button', { name: '＋ 둘 다' }, { timeout: 8000 }))
+  const outline = within(await screen.findByRole('region', { name: '설계 검수' }, { timeout: 8000 }))
+  fireEvent.click(outline.getByRole('radio', { name: '2명 모두 통과' }))
+  fireEvent.click(outline.getByRole('button', { name: '「설계 검수」 2번 검수자 모델 고르기' }))
   expect(screen.getByRole('button', { name: /담당자 연결/ })).toBeTruthy()
-  fireEvent.click(screen.getByRole('button', { name: '변경 내용 확인' }))
-  const save = await screen.findByRole('button', { name: '배정 저장' })
+  const form = within(await screen.findByTestId('models-step-editor'))
+  fireEvent.click(form.getByRole('option', { name: /^claude-sonnet-5-6/ }))
   expect(studio.wrote).toEqual([])
-  fireEvent.click(save)
-  await screen.findByText(/배정을 저장하고 실행 설정을 확인/)
-  expect(studio.wrote).toEqual(['runtime', 'panel'])
-  expect(studio.plan.outline).toHaveLength(3)
+  fireEvent.click(form.getByRole('button', { name: /^저장/ }))
+  const assign = outline.getByRole('button', { name: '설계 검수 지금 모델로 배정' })
+  await waitFor(() => expect(assign.getAttribute('aria-disabled')).toBe('false'))
+  expect(studio.wrote).toEqual(['models'])
+  fireEvent.click(assign)
+  await waitFor(() => expect(studio.wrote).toEqual(['models', 'panel']))
+  expect(studio.plan.outline).toHaveLength(2)
 })
 
 it('never falls back to another active installation when the settings address is missing', async () => {

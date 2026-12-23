@@ -28,7 +28,7 @@ function serve(saved: Promise<void> = Promise.resolve()) {
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input)
     if (url.includes('RuntimeConfigRaw')) {
-      return Response.json({ data: { runtimeConfigRaw: { path, sourceRevision: file.revision, sourceText: file.text, matchesLoadedConfig: true } } })
+      return Response.json({ data: { runtimeConfigRaw: { path, sourceRevision: file.revision, sourceText: file.text } } })
     }
     if (url.endsWith('/raw/preview')) {
       const validation = { valid: true, schema_version: 1, current_schema_version: 1, forward_schema: false, issues: [] }

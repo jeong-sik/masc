@@ -1,7 +1,8 @@
-import { parse } from 'smol-toml'
-import { committedRuntimeTomlConfigFixture } from '../../lib/runtime-config-receipt.test-fixture'
 import { laneAddonsRelayData } from '../../test-support/lane-addons-graphql'
+import { makeAccount, makeCall, makeJob, makeOffer, makeService, makeSettings, makeStep } from '../../test-support/model-settings'
 import { runtimeResolvedGqlBody } from '../../test-support/runtime-resolved-graphql'
+import { stepBody, type Change } from '../models/changes'
+import { accountsFor, type ModelJob, type ModelSettings, type ModelStep } from '../models/model-types'
 import type { LaneAddonsPayload } from './types'
 
 export const roles = [
@@ -25,107 +26,123 @@ export const installed: LaneAddonsPayload = {
       exported_tools: [], contributions: ['observe'], refresh_policy: 'every_hint', model_access: 'disabled' },
   }],
 }
-const path = 'config/runtime.toml'
-const validation = { valid: true, schema_version: 1, current_schema_version: 1, forward_schema: false, issues: [] }
-export const demoSource = `[runtime]
-default = "other"
-[providers.agy]
-protocol = "acp"
-driver = "antigravity"
-[agy.configured]
-max-concurrent = 1
-[agy.neon]
-[agy.carbon]
-[agy.medium]
-[runtime.assignments]
-author = "author-lane"
-[runtime.addon_exact_lanes.atlas.outline]
-slots = ["a.opus","b.opus"]
-max_output_tokens = 32768
-[runtime.addon_exact_lanes.atlas.image]
-slots = ["c.opus"]
-max_output_tokens = 32768
-[runtime.addon_exact_lanes.atlas.check]
-slots = ["a.opus"]
-max_output_tokens = 32768
-`
 
-const make = (id: string, model: string, effort: string | null = null) => ({
-  id, model, provider_id: id.split('.')[0], provider: '연결 ' + id.split('.')[0]!.toUpperCase(),
-  binding_table_key: id.startsWith('agy.') ? id.slice(4) : null,
-  declared_reasoning_effort: effort, exact_slot_kind: id.startsWith('agy.') ? 'cli' : 'http',
-  credential_state: id.startsWith('agy.') ? 'client_managed' : 'configured',
-  exact_body_deadline_missing: id.startsWith('agy.'),
-  supports_image_input: true, effective_max_context: 400000, max_output_tokens: 128000,
-})
-export const machines = [
-  ...['a', 'b', 'c'].map(p => make(p + '.opus', 'claude-opus-5-6', 'max')),
-  make('a.high', 'claude-opus-5-6', 'high'), make('d.sonnet', 'claude-sonnet-5-6', 'high'),
-  make('agy.neon', 'gemini-4-neon-high'), make('agy.carbon', 'gemini-4-carbon-high'),
-  make('agy.medium', 'gemini-4-neon-medium'), make('agy.other', 'gemini-4-other'),
-  make('agy.configured', 'other-client'),
-  { ...make('x.no_deadline', 'no-deadline'), exact_body_deadline_missing: true },
-  { ...make('x.no_access', 'no-access'), credential_state: 'missing' },
-  { ...make('x.text', 'text-judge'), supports_image_input: false },
-  { ...make('x.small', 'small'), max_output_tokens: 4096 },
+export const jobOf = (seat: string): string => `atlas/${seat}`
+export const opus = makeStep('claude-code', 'claude-opus-5-6', { effort: 'high', ownAccounts: ['a', 'b'] })
+export const sonnet = makeStep('claude-code', 'claude-sonnet-5-6', { effort: 'high', ownAccounts: ['a'] })
+export const glm = makeStep('zai', 'glm-6', { ownAccounts: ['z'] })
+const offer = (model: string, over: Parameters<typeof makeOffer>[1] = {}) => makeOffer(model, { takesImages: true, ...over })
+
+/** Of the accounts, `off` is turned off. Nobody says whether `unsaid` takes images. */
+const services = [
+  makeService('claude-code', [makeAccount('a', 0, { maxConcurrent: 2 }), makeAccount('b', 1, { maxConcurrent: 2 }), makeAccount('off', 2, { enabled: false })], {
+    offers: [offer('claude-opus-5-6'), offer('claude-sonnet-5-6')],
+  }),
+  makeService('antigravity', [makeAccount('g', 0, { maxConcurrent: 1 })], {
+    offers: ['gemini-4-neon-high', 'gemini-4-neon-medium', 'gemini-4-carbon-high'].map((model) => offer(model, { efforts: [] })),
+  }),
+  makeService('zai', [makeAccount('z', 0)], {
+    kind: 'API', offers: [offer('glm-6', { efforts: [] }), offer('kimi-4', { efforts: [] }), offer('text-judge', { efforts: [], takesImages: false }), offer('unsaid', { efforts: [], takesImages: null })],
+  }),
 ]
 
+/** What the server keeps and answers for one plugin with three roles, each asked through one job until more are added. */
 export class Studio {
-  source = demoSource
-  revision = 'b'.repeat(64)
+  settings: ModelSettings = makeSettings({ services })
   approval = 'initial'
   supportsPin = false
-  singleMessageImages?: boolean
+  singleMessageImages?: boolean = false
   plan: Record<string, unknown> = {}
+  /** Which side was written, in order. */
   wrote: string[] = []
-  unavailable = false
-  rejectTeam = false
-  warning = false
-  loaded = true
-  catalog = machines
-  orderRuntimeIds: Record<string, string[]> = {}
+  sent: (readonly Change[])[] = []
+  /** A list that is sent arrives once this is over. */
+  gate?: Promise<void>
+  /** The settings the server goes by, while it has not taken in the last ones. */
+  inUse?: ModelSettings
+  /** Whether the plugin was started again, and answers at another address. */
+  isRestarted = false
+  /** Why it takes no list. */
+  refuses?: string
   worker = installed
   legacy = false
-  deliver(pathname: string, operation: string, body: Record<string, unknown>) {
-    if (operation === 'dashboardRuntimeConfigRawQuery') {
-      return { data: { runtimeConfigRaw: { path, sourceRevision: this.revision, sourceText: this.source, matchesLoadedConfig: this.loaded } } }
-    }
-    if (operation === 'RuntimeResolvedQuery') {
-      const doc = parse(this.unavailable ? demoSource : this.source) as unknown as {
-        runtime: {addon_exact_lanes: {atlas: Record<string, { slots?: string[]; enabled?: boolean }>}}}
-      const lanes = Object.entries(doc.runtime.addon_exact_lanes.atlas).filter(([, value]) => value.enabled !== false).map(([key, value]) =>
-        ({ id: 'atlas/' + key, runtime_ids: value.slots?.length ? value.slots : this.orderRuntimeIds[key] ?? [] }))
-      return runtimeResolvedGqlBody({ config_path: path, exact_lanes: { state: 'read', lanes }, runtimes: this.catalog })
-    }
-    if (operation === 'LaneAddonsRelayQuery') return laneAddonsRelayData(this.worker)
-    if (pathname === '/api/v1/lane-addons/operator') {
-      if (body.instance_id !== 'worker' || body.expected_incarnation !== 'one') throw new Error('wrong worker')
-      if (body.mode === 'describe') return { schema: this.legacy ? null : { properties: { tool: { type: 'string', enum: ['review_panel_v1'] } } } }
-      const cmd = body.arguments as { tool: string; arguments: Record<string, unknown> }
-      if (cmd.tool !== 'review_panel_v1') throw new Error('unexpected operator command')
-      if (cmd.arguments.operation === 'save') {
-        this.wrote.push('panel')
-        if (this.rejectTeam || cmd.arguments.expected_revision !== this.approval) {
-          return { status: 'failed_before_effect', result: { code: 'stale_settings' } }
-        }
-        this.approval += '1'
-        this.plan = cmd.arguments.plan as Record<string, unknown>
+
+  constructor() {
+    this.give('outline', [opus], { maxOutputTokens: 32_768 }).give('image', [glm], { maxOutputTokens: 32_768 }).give('check', [glm])
+  }
+
+  give(seat: string, steps: readonly ModelStep[], over: Partial<ModelJob> = {}): this {
+    const job = makeJob(jobOf(seat), steps.map((step) => ({
+      ...step, calls: accountsFor(this.settings, step.service, step.ownAccounts).map(({ name, standing }) => makeCall(name, standing)),
+    })), over)
+    this.settings = { ...this.settings, jobs: [...this.settings.jobs.filter(({ name }) => name !== job.name), job] }
+    return this
+  }
+
+  /** The calls the server makes for a seat, as the plugin has to write them down. */
+  slots(seat: string): string[] {
+    return this.calls(seat).map(({ id }) => id)
+  }
+
+  private calls(seat: string, settings = this.settings) {
+    const job = settings.jobs.find(({ name }) => name === jobOf(seat))
+    if (!job?.enabled) return []
+    return job.steps.flatMap(({ service, model, effort, ownAccounts }) =>
+      accountsFor(settings, service, ownAccounts).filter(({ enabled }) => enabled).map(({ name }) => ({
+        id: `${name}.${model}${effort ? `-${effort}` : ''}`, provider_id: name, provider: name, model, declared_reasoning_effort: effort,
+        exact_slot_kind: service === 'zai' ? 'http' : 'cli', exact_body_deadline_missing: service !== 'zai',
+      })))
+  }
+
+  private resolved() {
+    const seats = roles.flatMap((role) => role.seats)
+    const runtimes = new Map(seats.flatMap((seat) => this.calls(seat, this.inUse)).map((runtime) => [runtime.id, runtime]))
+    return runtimeResolvedGqlBody({
+      exact_lanes: { state: 'read', lanes: seats.map((seat) => ({ id: jobOf(seat), runtime_ids: this.calls(seat, this.inUse).map(({ id }) => id) })) },
+      runtimes: [...runtimes.values()],
+    })
+  }
+
+  private save(changes: readonly Change[]) {
+    this.wrote.push('models')
+    this.sent.push(changes)
+    const undo = changes.map((change) => {
+      if (change.change !== 'set_job') throw new Error(`unexpected change ${change.change}`)
+      const before = this.settings.jobs.find(({ name }) => name === change.job)
+      const steps = (change.steps ?? []).map(({ service, model, effort = null, accounts = null }) => makeStep(service, model, { effort, ownAccounts: accounts }))
+      const limit = change.max_output_tokens === undefined ? before?.maxOutputTokens ?? null : change.max_output_tokens
+      this.give(change.job.slice(change.job.indexOf('/') + 1), steps, { enabled: before?.enabled ?? true, maxOutputTokens: limit })
+      return { change: 'set_job', job: change.job, steps: before?.steps.map(stepBody) ?? null }
+    })
+    this.settings = { ...this.settings, revision: `${this.settings.revision}+` }
+    return { ok: true, revision: this.settings.revision, undo, warnings: [] }
+  }
+
+  private operate(body: Record<string, unknown>) {
+    if (this.isRestarted || body.instance_id !== 'worker' || body.expected_incarnation !== 'one') throw new Error('wrong worker')
+    if (body.mode === 'describe') return { schema: this.legacy ? null : { properties: { tool: { type: 'string', enum: ['review_panel_v1'] } } } }
+    const cmd = body.arguments as { tool: string; arguments: Record<string, unknown> }
+    if (cmd.tool !== 'review_panel_v1') throw new Error('unexpected operator command')
+    if (cmd.arguments.operation === 'save') {
+      this.wrote.push('panel')
+      if (this.refuses) return { status: 'failed_before_effect', result: { code: 'refused', message: this.refuses } }
+      if (cmd.arguments.expected_revision !== this.approval) {
+        return { status: 'failed_before_effect', result: { code: 'stale_settings', message: '그 사이에 명단이 바뀌었습니다.' } }
       }
-      const layout = roles.map(r => r.images ? { ...r, single_user_message: this.singleMessageImages } : r)
-      return { status: 'confirmed', result: { protocol: 'masc.lane.review-panel.v1',
-        roles: layout, ...(this.supportsPin ? { single_model_guard: true } : {}), outputs: { draft: '제작 시작', filed: '최종 승인' }, agreement: 'all', revision: this.approval, plan: this.plan } }
+      this.approval += '1'
+      this.plan = cmd.arguments.plan as Record<string, unknown>
     }
-    if (pathname === '/api/v1/runtime/config/raw/preview') {
-      return { ok: true, validation, can_save: true, runtime_validation: null, exact_output_warnings: this.warning ? ['incomplete'] : [] }
-    }
-    if (pathname === '/api/v1/runtime/config/raw') {
-      if (this.revision !== body.expected_source_revision || path !== body.expected_source_path) throw new Error('wrong revision')
-      this.wrote.push('runtime')
-      this.source = String(body.source_text)
-      const saved = committedRuntimeTomlConfigFixture({ ok: true, path, file_name: 'runtime.toml', source_text: this.source })
-      this.revision = saved.source_revision
-      return saved
-    }
-    throw new Error('unhandled test request ' + pathname + ' ' + operation)
+    const layout = roles.map(r => r.images ? { ...r, single_user_message: this.singleMessageImages } : r)
+    return { status: 'confirmed', result: { protocol: 'masc.lane.review-panel.v1',
+      roles: layout, ...(this.supportsPin ? { single_model_guard: true } : {}), outputs: { draft: '제작 시작', filed: '최종 승인' }, agreement: 'all', revision: this.approval, plan: this.plan } }
+  }
+
+  /** `null` for a request that is about something else. */
+  deliver(pathname: string, operation: string, body: Record<string, unknown>): unknown {
+    if (operation === 'modelsScreenQuery') return { data: { modelSettings: this.settings } }
+    if (operation === 'RuntimeResolvedQuery') return this.resolved()
+    if (operation === 'LaneAddonsRelayQuery') return laneAddonsRelayData(this.worker)
+    if (pathname === '/api/v1/runtime/models') return this.save(body.changes as readonly Change[])
+    return pathname === '/api/v1/lane-addons/operator' ? this.operate(body) : null
   }
 }

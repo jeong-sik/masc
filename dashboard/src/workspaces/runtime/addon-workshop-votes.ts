@@ -40,7 +40,7 @@ function byModel(votes: readonly Vote[]) {
 function Ballots({ votes, previous }: { votes: readonly Vote[]; previous: ReadonlyMap<Vote, Vote> }) {
   const first = votes[0]!
   const slots = [...new Set(votes.map(v => v.slot).filter((s): s is string => !!s))]
-  const name = first.model ? modelLabel({ model: first.model }) : '모델명 미기록'
+  const name = first.model ? modelLabel(first.model) : '모델명 미기록'
   return html`<li className="wc-model" aria-label=${roles[first.role] + ' · ' + name}>
     <div className="wc-line"><b>${name}</b><span>${first.model ? '배정 모델 · ' : ''}${roles[first.role]}</span></div>
     <ul className="wc-ballots">

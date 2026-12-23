@@ -32,7 +32,6 @@ const runtimeResolvedRuntimeFragment = graphql`
     providerId
     model
     modelTableId
-    bindingTableKey
     declaredReasoningEffort
     exactSlotKind
     exactBodyDeadlineMissing
@@ -397,7 +396,6 @@ function mapRuntimeResolution(
     provider_id: raw.providerId,
     model: raw.model,
     model_table_id: raw.modelTableId,
-    binding_table_key: raw.bindingTableKey,
     declared_reasoning_effort: raw.declaredReasoningEffort,
     exact_body_deadline_missing: raw.exactBodyDeadlineMissing,
     effective_max_context: requireFiniteNumber(raw.effectiveMaxContext, 'effectiveMaxContext'),

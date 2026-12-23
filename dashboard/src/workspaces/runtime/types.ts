@@ -196,9 +196,6 @@ export interface RuntimeResolution {
   /** The `[models.<id>]` table this runtime's model comes from, before
    *  `efforts` expand it. */
   readonly model_table_id: string
-  /** Explicit provider binding before effort expansion. An order can create
-   *  a runtime without an editable binding. Never derive this from the ID. */
-  readonly binding_table_key?: string | null
   readonly effective_max_context: number
   readonly max_context_source: string
   readonly api_max_concurrent?: number | null

@@ -1,17 +1,14 @@
-import {
-  fetchRuntimeTomlConfig, previewRuntimeTomlConfig, RuntimeTomlRevisionConflict,
-  RuntimeTomlSaveRejected, saveRuntimeTomlConfig,
-} from '../../api/dashboard-runtime'
-import { announceRuntimeTomlWriteUncertain, runtimeTomlSourceGeneration } from '../../lib/runtime-toml-source-generation'
+/** What a plugin wrote down of its reviewers, and what the server calls for each of them now. */
+
 import { isJsonRecord } from '../../lib/wire-decode'
-import { modulesOf, rackOf, type RackModule } from './addon-rack'
-import { fetchLaneAddonsRelay } from './lane-addons-relay'
-import { isServingWorker, loadRuntimeResolved, type RuntimeResolvedPayload } from './types'
-import { assignment, blockedReason, decodePanel, manualRoles, samePlan, type Distribution, type ReviewPanel, type ReviewPlan, type RoleRuntime } from './addon-role-plan'
-import { antigravityClients, clientsNeedingAccountLimit, missingLimits, readRoles, sameSlots, writeRoles, RoleError, type RoleRoute } from './addon-role-toml'
+import { say } from '../models/words'
 import { callOperator, currentAdmin } from './addon-operator'
+import type { RackModule } from './addon-rack'
+import { decodePanel, manualRoles, RoleError, samePlan, type Admitted, type ReviewPanel, type ReviewPlan, type Voter } from './addon-role-plan'
+import { isServingWorker, loadRuntimeResolved, type RuntimeResolvedPayload } from './types'
 
 export { currentAdmin }
+
 export function roleTarget(module: RackModule) {
   const { installationId, runId, instance, wiring } = module
   if (!module.declared || !module.enabled || !module.live || !installationId || !runId || module.workerHidden
@@ -23,199 +20,90 @@ export function roleTarget(module: RackModule) {
 }
 export type RoleTarget = NonNullable<ReturnType<typeof roleTarget>>
 
-export interface RoleSnapshot {
-  readonly path: string
-  readonly revision: string
-  readonly generation: number
-  readonly source: string
+/** The internal job that asks a seat. */
+export const jobOf = ({ installationId }: RoleTarget, seat: string): string => `${installationId}/${seat}`
+
+export interface RoleReading {
   readonly panel: ReviewPanel
-  readonly routes: ReadonlyMap<string, RoleRoute>
-  readonly catalog: readonly RoleRuntime[]
-  readonly admitted: ReadonlyMap<string, readonly string[]>
+  readonly admitted: Admitted
 }
 
-function stale(): never {
-  throw new RoleError('설정이나 플러그인이 바뀌었습니다. 다시 읽고 확인해 주세요.')
-}
+/** A plugin in one session. */
+export interface Owner { readonly target: RoleTarget; readonly epoch: number }
 
-export { RoleError }
+/**
+ * Nothing that is sent to a plugin is given up. When a request is cut off after the plugin has it, the server cannot say
+ * what became of it, and stops the plugin. Whoever does not wait for the answer any more leaves it unread.
+ */
+const untilAnswered = () => new AbortController().signal
 
-function assertActive(session: Session, generation?: number) {
-  if (session.signal.aborted || !currentAdmin(session.epoch)
-    || (generation !== undefined && generation !== runtimeTomlSourceGeneration.peek())) stale()
-}
-
-export interface Session { readonly target: RoleTarget; readonly epoch: number; readonly signal: AbortSignal }
-
-async function operator(session: Session, body: Record<string, unknown>) {
-  assertActive(session)
-  const result = await callOperator(session.epoch, session.signal, session.target.address, body)
-  assertActive(session)
-  if (!result) throw new RoleError('관리자 연결을 확인할 수 없습니다. 다시 읽어 주세요.')
+async function operator({ target, epoch }: Owner, body: Record<string, unknown>) {
+  const result = await callOperator(epoch, untilAnswered(), target.address, body)
+  if (!result) throw new RoleError(say('플러그인과 이어지지 않았습니다. 플러그인이 켜져 있는지 확인하세요.', 'The plugin did not answer. See whether it is running.'))
   return result
 }
 
-async function panelFor(session: Session, save?: { expected_revision: string; plan: ReviewPlan }): Promise<ReviewPanel> {
+async function panelFor(owner: Owner, save?: { expected_revision: string; plan: ReviewPlan }): Promise<ReviewPanel> {
   if (!save) {
-    const { schema } = await operator(session, { mode: 'describe' })
+    const { schema } = await operator(owner, { mode: 'describe' })
     const tool = isJsonRecord(schema) && isJsonRecord(schema.properties) ? schema.properties.tool : undefined
     if (!isJsonRecord(tool) || !Array.isArray(tool.enum) || !tool.enum.includes('review_panel_v1')) {
-      return manualRoles(session.target.outputs)
+      return manualRoles(owner.target.outputs)
     }
   }
-  const reply = await operator(session, { mode: 'invoke', arguments: {
+  const reply = await operator(owner, { mode: 'invoke', arguments: {
     tool: 'review_panel_v1', arguments: save ? { operation: 'save', ...save } : { operation: 'read' },
   } })
-  if (reply.status !== 'confirmed') throw new RoleError('플러그인에서 팀 구성을 확인하지 못했습니다. 다시 읽어 주세요.')
-  return decodePanel(reply.result, session.target.outputs)
-}
-
-/** Titles for Patchbay signals do not require the administrator's raw runtime file. */
-export async function loadOutputLabels(session: Session) {
-  return (await panelFor(session)).outputs
-}
-
-async function confirmInstallation(session: Session) {
-  const addons = await fetchLaneAddonsRelay({ signal: session.signal })
-  if (!addons.ok || !addons.value.configuration?.complete) stale()
-  const live = modulesOf(rackOf(addons.value, [])).find(m => m.installationId === session.target.installationId)
-  if (!live || roleTarget(live)?.key !== session.target.key) stale()
-}
-
-function admittedRoutes(target: RoleTarget, resolved: RuntimeResolvedPayload) {
-  if (resolved.exact_lanes.state !== 'read') throw new RoleError('현재 실행할 수 있는 모델 목록을 확인하지 못했습니다.')
-  const routes = new Map(resolved.exact_lanes.lanes.map(l => [l.id, l.runtime_ids]))
-  return new Map(target.outputs.map(k => [k, routes.get(target.installationId + '/' + k) ?? []]))
-}
-
-export async function loadRoles(session: Session): Promise<RoleSnapshot> {
-  const generation = runtimeTomlSourceGeneration.peek()
-  const check = () => assertActive(session, generation)
-  check()
-  const [source, resolved, panel] = await Promise.all([
-    fetchRuntimeTomlConfig({ signal: session.signal, beforeDispatch: check, checkLoaded: true }),
-    loadRuntimeResolved(session.signal), panelFor(session),
-  ])
-  check()
-  if (!source.ok || !source.path || !resolved.ok || source.path !== resolved.value.config_path) stale()
-  if (!source.matches_loaded_config) {
-    throw new RoleError('저장된 설정 파일과 서버가 쓰는 설정이 다릅니다. 모델 화면에서 바뀐 파일을 읽은 뒤 여기서 다시 읽으세요.')
+  if (reply.status !== 'confirmed') {
+    const why = isJsonRecord(reply.result) && typeof reply.result.message === 'string' ? ` ${reply.result.message}` : ''
+    throw new RoleError(save
+      ? say(`플러그인이 명단을 받지 않았습니다.${why}`, `The plugin did not take the list.${why}`)
+      : say('플러그인이 검수자 명단을 알려 주지 않았습니다.', 'The plugin did not give its reviewers.'))
   }
-  const agy = antigravityClients(source.source_text)
-  const needsLimit = clientsNeedingAccountLimit(source.source_text, resolved.value.runtimes)
-  const admitted = admittedRoutes(session.target, resolved.value)
-  return {
-    path: source.path, revision: source.source_revision, generation, source: source.source_text, panel,
-    routes: readRoles(source.source_text, session.target.installationId, session.target.outputs, admitted),
-    catalog: resolved.value.runtimes.map(rt => ({
-      ...rt, agy: agy.has(rt.provider_id), needsAccountLimit: needsLimit.has(rt.id),
-      // Match Runtime_acp_driver.resolve_effective_effort for an exact
-      // review, which has no per-turn override. Never edit the API model ID.
-      declared_reasoning_effort: rt.declared_reasoning_effort ?? agy.get(rt.provider_id) ?? null,
-    })),
-    admitted,
+  return decodePanel(reply.result, owner.target.outputs)
+}
+
+/** Titles for Patchbay signals do not require the model settings. */
+export async function loadOutputLabels(owner: Owner): Promise<ReadonlyMap<string, string>> {
+  return (await panelFor(owner)).outputs
+}
+
+function admittedIn(target: RoleTarget, { exact_lanes, runtimes }: RuntimeResolvedPayload): Admitted {
+  if (exact_lanes.state !== 'read') {
+    throw new RoleError(say('서버가 지금 부르는 모델을 읽지 못했습니다.', 'Could not read which models the server calls now.'))
   }
-}
-
-function validateDraft(base: RoleSnapshot, draft: Distribution, target: RoleTarget, reconcile: ReadonlySet<string>, pinChanges: ReadonlySet<string>) {
-  const choice = assignment(base.panel, base.routes, draft, base.catalog, reconcile, pinChanges)
-  if (!choice.changed || choice.problems.length) throw new RoleError(choice.problems[0] ?? '변경사항이 없습니다.')
-  const selected = choice.edits.flatMap(row => row.slots)
-  const limits = missingLimits(base.source, base.catalog.filter(rt => selected.includes(rt.id)), base.catalog)
-  return { ...choice, limits, source: writeRoles(base.source, target.installationId, target.outputs, choice.edits, limits) }
-}
-
-export async function previewRoles(session: Session, base: RoleSnapshot, draft: Distribution, reconcile: ReadonlySet<string>,
-  pinChanges: ReadonlySet<string> = new Set()) {
-  const proposed = validateDraft(base, draft, session.target, reconcile, pinChanges)
-  const check = () => assertActive(session, base.generation)
-  check()
-  const result = await previewRuntimeTomlConfig(proposed.source, { beforeDispatch: check })
-  check()
-  if (!result.ok || !result.can_save || !result.validation.valid || result.runtime_validation || result.exact_output_warnings.length) {
-    throw new RoleError('이 조합은 서버 설정 검사를 통과하지 못했습니다. 다른 연결이나 모델을 골라 주세요.')
+  const lanes = new Map(exact_lanes.lanes.map(({ id, runtime_ids }) => [id, runtime_ids]))
+  const models = new Map(runtimes.map(({ id, model }) => [id, model]))
+  const call = (id: string) => {
+    const model = models.get(id)
+    if (model === undefined) throw new RoleError(say('서버가 부르는 모델 하나를 알아보지 못했습니다.', 'One of the models the server calls is not known here.'))
+    return { id, model }
   }
-  return proposed
+  return new Map(target.outputs.map((seat) => [seat, (lanes.get(jobOf(target, seat)) ?? []).map(call)]))
 }
 
-export type RolePreview = Awaited<ReturnType<typeof previewRoles>>
-
-function sameChoices(base: RoleSnapshot, snapshot: RoleSnapshot, proposed: RolePreview) {
-  const identity = (rt: RoleRuntime) => [
-    rt.model, rt.provider_id, rt.binding_table_key, rt.declared_reasoning_effort, rt.exact_slot_kind, rt.supports_image_input,
-    rt.exact_body_deadline_missing, rt.credential_state, rt.max_output_tokens, rt.is_local, rt.agy,
-  ]
-  if (base.panel.singleModelGuard !== snapshot.panel.singleModelGuard) return false
-  return proposed.active.every(row => {
-    const role = snapshot.panel.roles.find(r => r.id === row.primary)
-    const initial = base.panel.roles.find(r => r.id === row.primary)
-    if (!role || !initial || role.images !== initial.images || !sameSlots(role.seats, initial.seats)) return false
-    const reserve = snapshot.routes.get(row.output)?.budget ?? snapshot.routes.get(row.primary)?.budget
-    return row.slots.every(id => {
-      const before = base.catalog.find(rt => rt.id === id)
-      const after = snapshot.catalog.find(rt => rt.id === id)
-      return !!before && !!after && !blockedReason(after, role, reserve, row.inUse)
-        && JSON.stringify(identity(before)) === JSON.stringify(identity(after))
-    })
-  })
+/** What the server calls for each seat now. */
+export async function loadAdmitted(target: RoleTarget): Promise<Admitted> {
+  const resolved = await loadRuntimeResolved(untilAnswered())
+  if (!resolved.ok) throw new RoleError(say('서버가 지금 부르는 모델을 읽지 못했습니다.', 'Could not read which models the server calls now.'))
+  return admittedIn(target, resolved.value)
 }
 
-function verifyBindings(base: RoleSnapshot, snapshot: RoleSnapshot, proposed: RolePreview) {
-  return base.path === snapshot.path && proposed.source === snapshot.source && sameChoices(base, snapshot, proposed)
-    && proposed.active.every(row => sameSlots(row.slots, snapshot.admitted.get(row.output) ?? []))
+export async function loadRoles(owner: Owner): Promise<RoleReading> {
+  const [admitted, panel] = await Promise.all([loadAdmitted(owner.target), panelFor(owner)])
+  return { panel, admitted }
 }
 
-/** One guarded write per owner. A runtime receipt never stands in for the
- * worker's independent consent to increase or decrease the number of voters. */
-export async function saveRoles(session: Session, base: RoleSnapshot, preview: RolePreview) {
-  let generation = base.generation
-  const check = () => assertActive(session, generation)
-  check()
-  const [, current] = await Promise.all([confirmInstallation(session), loadRoles(session)])
-  check()
-  if (current.revision !== base.revision || current.source !== base.source || current.path !== base.path
-    || current.panel.revision !== base.panel.revision || !samePlan(base.panel.plan, current.panel.plan)
-    || !sameChoices(base, current, preview)) stale()
-  let runtimeChanged = false
-  if (base.source !== preview.source) {
-    let dispatched = false
-    try {
-      const receipt = await saveRuntimeTomlConfig(preview.source, base.revision, {
-        expectedSourcePath: base.path, beforeDispatch: () => { check(); dispatched = true },
-        onCommitted: () => { generation = runtimeTomlSourceGeneration.peek() },
-      })
-      runtimeChanged = true
-      const registry = receipt.application.exact_output_registry
-      if (receipt.commit.durability === 'unconfirmed' || receipt.application.routing.requires_restart
-        || registry.status !== 'applied' || receipt.commit.warnings.length) {
-        throw new RoleError('설정은 저장됐지만 적용을 확인하지 못했습니다. 팀 구성을 바꾸지 않았습니다.')
-      }
-    } catch (error) {
-      if (!dispatched || error instanceof RuntimeTomlRevisionConflict) stale()
-      if (error instanceof RuntimeTomlSaveRejected) throw new RoleError('서버가 모델 변경을 거부했습니다. 설정을 다시 읽어 주세요.')
-      if (error instanceof RoleError) throw error
-      announceRuntimeTomlWriteUncertain()
-      throw new RoleError('모델 저장 여부가 불확실합니다. 다시 읽고 확인해 주세요.')
-    }
+/** Has the plugin write down who reviews in some roles, `null` for whoever the job calls. It refuses when somebody changed its lists meanwhile. */
+export async function saveVoters(owner: Owner, read: ReviewPanel, lists: ReadonlyMap<string, readonly Voter[] | null>): Promise<void> {
+  if (read.revision === null) throw new RoleError(say('이 플러그인은 검수자 명단을 두지 않습니다.', 'This plugin keeps no list of reviewers.'))
+  const plan: Record<string, readonly Voter[]> = { ...read.plan }
+  for (const [role, voters] of lists) {
+    if (voters) plan[role] = voters
+    else delete plan[role]
   }
-  try {
-    check()
-    let read = runtimeChanged ? await loadRoles(session) : current
-    if (!verifyBindings(base, read, preview) || read.panel.revision !== base.panel.revision) stale()
-    if (preview.changePanel) {
-      check()
-      if (!base.panel.revision) stale()
-      const saved = await panelFor(session, { expected_revision: base.panel.revision, plan: preview.plan })
-      if (!samePlan(saved.plan, preview.plan) || saved.revision === base.panel.revision) stale()
-      read = await loadRoles(session)
-      if (read.panel.revision !== saved.revision) stale()
-    }
-    check()
-    if (!samePlan(read.panel.plan, preview.plan) || !verifyBindings(base, read, preview)) stale()
-    return read
-  } catch {
-    throw new RoleError(runtimeChanged
-      ? '모델 경로는 저장됐지만 전체 배정을 확인하지 못했습니다. 다시 읽어 팀 구성을 확인해 주세요.'
-      : '팀 설정을 확인하지 못했습니다. 다시 읽어 저장 결과를 확인해 주세요.')
+  const panel = await panelFor(owner, { expected_revision: read.revision, plan })
+  if (!samePlan(panel.plan, plan)) {
+    throw new RoleError(say('플러그인이 다른 명단을 돌려줬습니다. 명단을 확인하세요.', 'The plugin gave back other reviewers. Check them.'))
   }
 }

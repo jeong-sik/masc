@@ -19,7 +19,6 @@ import type {
 
 export interface RuntimeTomlConfig {
   ok: boolean
-  matches_loaded_config?: boolean
   path: string | null
   file_name: string
   source_text: string
@@ -591,12 +590,11 @@ function normalizeRuntimeKeeperSettings(raw: unknown): RuntimeKeeperSetting[] | 
 }
 
 const dashboardRuntimeConfigRawQueryNode = graphql`
-  query dashboardRuntimeConfigRawQuery($checkLoaded: Boolean!) {
+  query dashboardRuntimeConfigRawQuery {
     runtimeConfigRaw {
       path
       sourceRevision
       sourceText
-      matchesLoadedConfig @include(if: $checkLoaded)
     }
   }
 `
@@ -610,12 +608,12 @@ function fileNameOfRuntimeConfigPath(path: string): string {
 export type RuntimeTomlRequestOptions = { beforeDispatch?: () => void; onCommitted?: () => void }
 
 export async function fetchRuntimeTomlConfig(
-  options: RuntimeTomlRequestOptions & AbortableRequestOptions & { checkLoaded?: boolean } = {},
+  options: RuntimeTomlRequestOptions & AbortableRequestOptions = {},
 ): Promise<RuntimeTomlConfig> {
   options.beforeDispatch?.()
   const res = await fetchRelayQuery<dashboardRuntimeConfigRawQuery>(
     dashboardRuntimeConfigRawQueryNode,
-    { checkLoaded: options.checkLoaded === true },
+    {},
     { signal: options.signal, timeoutMs: DEFAULT_GET_TIMEOUT_MS },
   )
   if (!res.ok) {
@@ -642,7 +640,6 @@ export async function fetchRuntimeTomlConfig(
     file_name: path ? fileNameOfRuntimeConfigPath(path) : 'runtime.toml',
     source_text: raw.sourceText,
     source_revision: raw.sourceRevision,
-    ...(options.checkLoaded ? { matches_loaded_config: raw.matchesLoadedConfig === true } : {}),
   }
 }
 

@@ -253,8 +253,8 @@ let audit_json ~action ~row ~actor_name ~previous_keeper =
      @ [ "unmentioned", `String (unmentioned_to_string row.stance.unmentioned) ])
 ;;
 
-let mutate store ~decide =
-  Store.mutate_document store ~decode ~empty:[] ~encode ~decide
+let mutate ?still store ~decide =
+  Store.mutate_document ?still store ~decode ~empty:[] ~encode ~decide
 
 let normalize_target target =
   let id = String.trim (target_id target) in
@@ -267,7 +267,7 @@ let normalize_target target =
        | Server _ -> Server id)
 ;;
 
-let bind store ~target ~keeper_name ~stance ~actor_name =
+let bind ?still store ~target ~keeper_name ~stance ~actor_name =
   let* target = normalize_target target in
   let reject detail = Store.Mutation_rejected detail in
   let* () = validate_bind_target target |> Result.map_error reject in
@@ -280,8 +280,13 @@ let bind store ~target ~keeper_name ~stance ~actor_name =
   let keeper_name = String.trim keeper_name in
   if String.equal keeper_name ""
   then Error (Store.Mutation_rejected "keeper_name is required")
-  else
-    mutate store ~decide:(fun rows ->
+  else (
+    let still =
+      Option.map
+        (fun still rows -> still (List.find_opt (fun row -> equal_target row.target target) rows))
+        still
+    in
+    mutate ?still store ~decide:(fun rows ->
       let same, others =
         List.partition (fun row -> equal_target row.target target) rows
       in
@@ -295,7 +300,7 @@ let bind store ~target ~keeper_name ~stance ~actor_name =
       in
       let row = { target; keeper_name; stance } in
       let audit = audit_json ~action:"bind" ~row ~actor_name ~previous_keeper in
-      Ok (row :: others, audit, ()))
+      Ok (row :: others, audit, ())))
 ;;
 
 let unbind store ?expected_keeper_name ~target ~actor_name () =

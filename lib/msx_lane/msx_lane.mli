@@ -176,6 +176,8 @@ type medium =
   | Cartridge of string  (** file name in the slot *)
   | Disk of string  (** file name in drive A *)
 
+val same_medium : medium -> medium -> bool
+
 type transition = {
   before : medium option;  (** what the machine ran when the load began *)
   after : medium option;  (** what the new machine runs *)

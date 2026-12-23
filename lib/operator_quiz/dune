@@ -9,4 +9,4 @@
 (library
  (name operator_quiz)
  (public_name masc.operator_quiz)
- (libraries masc.result_list digestif masc.addon_records masc.iana_zone masc.quiz_grade_laws yojson))
+ (libraries masc.result_list digestif masc.addon_records masc.iana_zone masc.quiz_course_laws masc.quiz_grade_laws yojson))

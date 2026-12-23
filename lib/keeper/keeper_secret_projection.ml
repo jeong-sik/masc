@@ -24,7 +24,7 @@ type loaded_secret_root =
   ; file_entries : (string * string) list
   }
 
-let base_secret_scope = "base"
+let shared_scope_dirname = "base"
 
 let secrets_dirname = "secrets"
 
@@ -42,7 +42,7 @@ let keeper_secret_dir keeper_name = Workspace_utils.safe_filename keeper_name
 
 let keeper_secret_purge_target ~base_path ~keeper_name =
   let keeper_dir = keeper_secret_dir keeper_name in
-  if String.equal keeper_dir base_secret_scope
+  if String.equal keeper_dir shared_scope_dirname
   then Shared_base_scope
   else Workspace_keeper_root (workspace_secret_root ~base_path ~keeper_dir)
 ;;
@@ -56,13 +56,13 @@ let secret_root ~base_path ~keeper_name =
 ;;
 
 let base_secret_root_info ~base_path =
-  secret_root_info_of_dir ~base_path ~keeper_dir:base_secret_scope
+  secret_root_info_of_dir ~base_path ~keeper_dir:shared_scope_dirname
 ;;
 
 let secret_roots ~base_path ~keeper_name =
   let keeper_dir = keeper_secret_dir keeper_name in
   let keeper_root = secret_root_info_of_dir ~base_path ~keeper_dir in
-  if String.equal keeper_dir base_secret_scope
+  if String.equal keeper_dir shared_scope_dirname
   then [ keeper_root ]
   else [ base_secret_root_info ~base_path; keeper_root ]
 ;;
@@ -379,6 +379,44 @@ let collect_file_entries files_root =
     | Ok entries -> Ok (List.rev entries)
 ;;
 
+type scope_contents =
+  { env : (string * string) list
+  ; files : (string * string) list
+  ; references : string option
+  }
+
+let scope_contents ~base_path ~keeper_name scope =
+  let ( let* ) = Result.bind in
+  let root = (secret_root_info_for_scope ~base_path ~keeper_name scope).root in
+  if not (path_exists root)
+  then Ok { env = []; files = []; references = None }
+  else
+    let* (_ : Unix.stats) = reject_symlink ~kind:File_source root in
+    let* env = load_env_entries (Filename.concat root "env") in
+    let* entries = collect_file_entries (Filename.concat root "files") in
+    let* files =
+      List.fold_right
+        (fun (host_path, container_path) rest ->
+          let* rest = rest in
+          match read_file host_path with
+          | value -> Ok ((container_path, value) :: rest)
+          | exception Sys_error reason -> Error reason
+          | exception End_of_file -> Error (host_path ^ " changed while it was read"))
+        entries
+        (Ok [])
+    in
+    let path = Filename.concat root Keeper_secret_ref.refs_file_name in
+    let* references =
+      Fs_compat.load_owned_regular_file ~ownership_root:root path
+      |> Result.map_error (fun error ->
+        Printf.sprintf
+          "keeper secret refs unreadable: %s: %s"
+          path
+          (Fs_compat.owned_regular_file_read_error_to_string error))
+    in
+    Ok { env; files; references }
+;;
+
 let load_secret_root info =
   let root = info.root in
   if not (path_exists root)
@@ -603,18 +641,30 @@ let reject_base_keeper_scope_mutation ~keeper_name ~scope =
   else Ok ()
 ;;
 
-let set_env_entry ~base_path ~keeper_name ~scope ~name ~value =
+let env_entry_as_stored ~name ~value =
+  let name = String.trim name in
+  if not (valid_env_name name)
+  then Error (Printf.sprintf "invalid keeper secret env name: %s" name)
+  else
+    validate_env_value ~path:name (strip_one_final_newline value)
+    |> Result.map (fun value -> name, value)
+;;
+
+let save_secret_file ~create_only path value =
+  if create_only
+  then
+    Fs_compat.create_file_atomic_staged path value
+    |> Result.map_error Fs_compat.atomic_replace_failure_to_string
+  else Fs_compat.save_file_atomic path value
+;;
+
+let write_env_entry ~create_only ~base_path ~keeper_name ~scope ~name ~value =
   match reject_base_keeper_scope_mutation ~keeper_name ~scope with
   | Error _ as err -> err
   | Ok () ->
-    let name = String.trim name in
-    if not (valid_env_name name)
-    then Error (Printf.sprintf "invalid keeper secret env name: %s" name)
-    else
-      let value = strip_one_final_newline value in
-      match validate_env_value ~path:name value with
+      match env_entry_as_stored ~name ~value with
       | Error _ as err -> err
-      | Ok value ->
+      | Ok (name, value) ->
         let info = secret_root_info_for_scope ~base_path ~keeper_name scope in
         let env_root = Filename.concat info.root "env" in
         (* A file beside a reference of the same name refuses every Keeper
@@ -644,7 +694,7 @@ let set_env_entry ~base_path ~keeper_name ~scope ~name ~value =
               (match validate_env_entry_target path with
                | Error _ as err -> err
                | Ok () ->
-                 (match Fs_compat.save_file_atomic path value with
+                 (match save_secret_file ~create_only path value with
                   | Error _ as err -> err
                   | Ok () ->
                     (try
@@ -653,6 +703,35 @@ let set_env_entry ~base_path ~keeper_name ~scope ~name ~value =
                      with
                      | Unix.Unix_error (err, fn, arg) ->
                        Error (unix_error_message err fn arg))))))
+;;
+
+let set_env_entry = write_env_entry ~create_only:false
+let create_env_entry = write_env_entry ~create_only:true
+
+let save_references ?(create_only = false) ~base_path ~keeper_name ~scope text =
+  let ( let* ) = Result.bind in
+  let* () = reject_base_keeper_scope_mutation ~keeper_name ~scope in
+  let root = (secret_root_info_for_scope ~base_path ~keeper_name scope).root in
+  let* refs = Keeper_secret_ref.parse_refs_file text in
+  let* files = load_env_entries (Filename.concat root "env") in
+  let* () =
+    match
+      List.find_opt
+        (fun (name, (_ : Keeper_secret_ref.One_password_ref.t)) ->
+          (not (valid_env_name name)) || List.mem_assoc name files)
+        refs
+    with
+    | Some (name, _) ->
+      Error (Printf.sprintf "%s is not a secret env name, or has a value in env already" name)
+    | None -> Ok ()
+  in
+  let* () = ensure_secret_directory ~label:"root" root in
+  let path = Filename.concat root Keeper_secret_ref.refs_file_name in
+  let* () = validate_env_entry_target path in
+  let* () = save_secret_file ~create_only path text in
+  match Unix.chmod path 0o600 with
+  | () -> Ok ()
+  | exception Unix.Unix_error (error, fn, arg) -> Error (unix_error_message error fn arg)
 ;;
 
 let delete_env_entry ~base_path ~keeper_name ~scope ~name =
@@ -797,14 +876,37 @@ let validate_file_entry_target path =
   | Unix.Unix_error (err, fn, arg) -> Error (unix_error_message err fn arg)
 ;;
 
-let set_file_entry ~base_path ~keeper_name ~scope ~container_path ~value =
+let file_entry_components ~container_path ~value =
+  if contains_char value '\000'
+  then Error "keeper secret file value must not contain NUL"
+  else file_rel_components_of_container_path container_path
+;;
+
+let file_entry_as_stored ~container_path ~value =
+  file_entry_components ~container_path ~value |> Result.map container_path_of_rel
+;;
+
+type entry =
+  | Env_entry of string
+  | File_entry of string
+
+(* The file system answers, not the listing: on one that ignores letter case
+   another spelling of a name is the same file. *)
+let holds_entry ~base_path ~keeper_name ~scope entry =
+  let root = (secret_root_info_for_scope ~base_path ~keeper_name scope).root in
+  match entry with
+  | Env_entry name -> Ok (path_exists (Filename.concat (Filename.concat root "env") name))
+  | File_entry container_path ->
+    file_rel_components_of_container_path container_path
+    |> Result.map (fun components ->
+      path_exists (path_of_components (Filename.concat root "files") components))
+;;
+
+let write_file_entry ~create_only ~base_path ~keeper_name ~scope ~container_path ~value =
   match reject_base_keeper_scope_mutation ~keeper_name ~scope with
   | Error _ as err -> err
   | Ok () ->
-    if contains_char value '\000'
-    then Error "keeper secret file value must not contain NUL"
-    else
-      match file_rel_components_of_container_path container_path with
+      match file_entry_components ~container_path ~value with
       | Error _ as err -> err
       | Ok components ->
         let info = secret_root_info_for_scope ~base_path ~keeper_name scope in
@@ -828,7 +930,7 @@ let set_file_entry ~base_path ~keeper_name ~scope ~container_path ~value =
                  (match validate_file_entry_target path with
                   | Error _ as err -> err
                   | Ok () ->
-                    (match Fs_compat.save_file_atomic path value with
+                    (match save_secret_file ~create_only path value with
                      | Error _ as err -> err
                      | Ok () ->
                        (try
@@ -838,6 +940,9 @@ let set_file_entry ~base_path ~keeper_name ~scope ~container_path ~value =
                         | Unix.Unix_error (err, fn, arg) ->
                           Error (unix_error_message err fn arg)))))))
 ;;
+
+let set_file_entry = write_file_entry ~create_only:false
+let create_file_entry = write_file_entry ~create_only:true
 
 let read_file_entry ~base_path ~keeper_name ~scope ~container_path =
   match file_rel_components_of_container_path container_path with

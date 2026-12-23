@@ -97,6 +97,19 @@ val set :
     because a failed write can change what readers see too.
 *)
 
+val set_if_current :
+  t ->
+  base_path:string ->
+  actor:string ->
+  keeper_name:string ->
+  expected:mode ->
+  mode ->
+  (set_outcome option, string) result
+(** {!set} when the store still holds [expected] for this keeper, [Auto] being
+    no row. [Ok None]: another stance is stored, and nothing changed. A store
+    that cannot be read is an [Error] and changes nothing in memory either. The
+    comparison and the change are under the lock {!set} takes. *)
+
 val bind : base_path:string -> t -> (unit, string) result
 (** Replay the persisted overrides into the registry; the server calls this
     once, synchronously, at boot. A missing file leaves an empty registry;

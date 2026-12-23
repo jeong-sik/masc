@@ -10,6 +10,8 @@ import { changedTracks, isSameState, stepsAfterSave, stepsOnTop, stepTo, takenIn
 
 const decode = (data) => Uint8Array.from(atob(data), (c) => c.charCodeAt(0))
 const clamp = (n, low, high) => Math.min(high, Math.max(low, n))
+// The metronome's own level is a quarter of the peaks of a full band.
+const clickVolume = 2
 const fields = ['tick', 'duration', 'pitch', 'velocity']
 function noteValues(note) {
   return Object.fromEntries(fields.map((k) => [k, note[k]]))
@@ -134,6 +136,8 @@ export function mountStudio(host, bridge) {
         <div class="ms-controls"><button data-el="stop" title="정지">정지</button><button data-el="play" title="재생 / 일시정지 · Space">재생</button></div>
         <output class="ms-position" data-el="time" aria-label="재생 위치 (마디.박)"></output>
         <span class="ms-tempo" data-el="meter"></span><input data-el="seek" type="range" aria-label="재생 위치" min="0">
+        <div class="ms-practice"><label>빠르기<select data-el="speed" aria-label="재생 빠르기"><option value="1">100%</option><option value=".9">90%</option><option value=".8">80%</option><option value=".7">70%</option><option value=".6">60%</option><option value=".5">50%</option></select></label>
+          <button data-el="metronome" aria-pressed="false">메트로놈</button><button data-el="countIn" aria-pressed="false" title="재생하기 전에 한 마디를 셉니다">한 마디 세기</button></div>
         <div class="ms-loop"><button data-el="loop" aria-pressed="false">구간 반복</button>
           <label>A<input data-el="loopA" type="number" min="0" step=".25" value="0" aria-label="반복 시작 (4분음표)"></label>
           <label>B<input data-el="loopB" type="number" min=".25" step=".25" value="4" aria-label="반복 끝 (4분음표)"></label><span>박</span></div>
@@ -424,9 +428,12 @@ export function mountStudio(host, bridge) {
     const { startTick, endTick } = played()
     synth.tickPosition = Math.min(Math.max(value, startTick), endTick - 1)
   }
+  // The player, as soon as it has a song.
+  const player = () => (mode === 'loading' ? null : transport)
   function seek(value) {
     entry = null
-    if (transport) standAt(transport, value)
+    const synth = player()
+    if (synth) standAt(synth, value)
     updateTime(value, true)
     if (!picked.length) drawRoll()
   }
@@ -455,12 +462,24 @@ export function mountStudio(host, bridge) {
       throw new Error('반복 범위는 곡 안에서 A보다 B가 뒤에 있어야 합니다.')
     return { startTick: a, endTick: b }
   }
+  const isOn = (button) => button.getAttribute('aria-pressed') === 'true'
+  // How the song is played. A player is told all of it with its song, and each when it changes.
+  const controls = {
+    speed: (synth) => { synth.playbackSpeed = Number(ui.speed.value) },
+    metronome: (synth) => { synth.metronomeVolume = isOn(ui.metronome) ? clickVolume : 0 },
+    countIn: (synth) => { synth.countInVolume = isOn(ui.countIn) ? clickVolume : 0 },
+    loop(synth) {
+      synth.playbackRange = loop
+      synth.isLooping = !!loop
+    },
+  }
+  function control(name) {
+    const synth = player()
+    if (synth) controls[name](synth)
+  }
   function setLoop(range) {
     loop = range
-    if (transport) {
-      transport.playbackRange = range
-      transport.isLooping = !!range
-    }
+    control('loop')
     ui.loop.setAttribute('aria-pressed', String(!!range))
     updateArrangement()
   }
@@ -518,7 +537,7 @@ export function mountStudio(host, bridge) {
       })
       synth.loadSoundFont(font, false)
       synth.loadMidiFile(midi)
-      setLoop(loop)
+      for (const tell of Object.values(controls)) tell(synth)
       standAt(synth, start)
       if (!synth.play()) throw new Error('현재 프로젝트를 재생할 수 없습니다.')
       if (version !== editVersion) refreshSound()
@@ -1655,6 +1674,13 @@ export function mountStudio(host, bridge) {
   listen(ui.stop, () => stop())
   ui.seek.oninput = () => seek(Number(ui.seek.value))
   listen(ui.loop, () => setLoop(loop ? null : bounds()))
+  ui.speed.onchange = () => control('speed')
+  for (const name of ['metronome', 'countIn']) {
+    listen(ui[name], () => {
+      ui[name].setAttribute('aria-pressed', String(!isOn(ui[name])))
+      control(name)
+    })
+  }
   for (const el of [ui.loopA, ui.loopB])
     el.onchange = () => {
       if (!loop) return

@@ -105,10 +105,10 @@ class TrpgCampaignsComparisonTest(unittest.TestCase):
         cls.addClassCleanup(temp.cleanup)
         build = Path(temp.name)
         sources = []
-        for suite in (ROOT / "proofs/trpg_rules", SUITE):
+        for laws in ("trpg_rules_laws", "trpg_campaigns_laws"):
             for suffix in ("mli", "ml"):
-                name = f"{suite.name}_laws.{suffix}"
-                shutil.copyfile(suite / name, build / name)
+                name = f"{laws}.{suffix}"
+                shutil.copyfile(ROOT / "lib" / laws / name, build / name)
                 sources.append(name)
         shutil.copyfile(SUITE / "campaigns_driver.ml", build / "campaigns_driver.ml")
         subprocess.run([compiler, *FLAGS, *sources, "campaigns_driver.ml", "-o", "driver"],

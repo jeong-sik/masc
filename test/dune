@@ -116,9 +116,24 @@
      -verbose)))))
 
 (test
- (name test_world_configuration)
- (modules test_world_configuration)
+ (name test_settings_bundle)
+ (modules test_settings_bundle)
  (libraries masc_test_deps))
+
+(test
+ (name test_settings_arrival)
+ (modules test_settings_arrival)
+ (libraries masc_test_deps masc.patchbay masc.patchbay_stage))
+
+(test
+ (name test_settings_secrets)
+ (modules test_settings_secrets)
+ (libraries masc_test_deps))
+
+(test
+ (name test_server_settings_transfer)
+ (modules test_server_settings_transfer)
+ (libraries masc_test_deps masc.patchbay masc.repo_manager masc_schedule))
 
 (test
  (name test_keeper_declaration_import)
@@ -5985,6 +6000,7 @@
 (include stanzas/test_masc_result_list.inc)
 (include stanzas/test_addon_records.inc)
 (include stanzas/test_operator_quiz_log.inc)
+(include stanzas/test_trpg_table_log.inc)
 (include stanzas/test_operator_quiz_projection.inc)
 (include stanzas/test_operator_quiz_golden.inc)
 (include stanzas/test_operator_quiz_flow.inc)

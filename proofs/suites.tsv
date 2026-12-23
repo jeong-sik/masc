@@ -49,13 +49,17 @@ proofs/outside_text	MascOutsideText	OutsideTextLaws.v	outside_text_laws	lib/outs
 proofs/lane_action	MascLaneAction	LaneActionLaws.v	lane_action_laws	lib/lane_action_laws	12
 proofs/lane_host_progress	MascLaneHostProgress	LaneHostProgressLaws.v	lane_host_progress_laws	lib/lane_host_progress_laws	18
 proofs/patchbay_addon_chain	MascPatchbayAddonChain	PatchbayAddonChainLaws.v	patchbay_addon_chain_laws	lib/patchbay_addon_chain_laws	24
-proofs/trpg_rules	MascTrpgRules	TrpgRulesLaws.v	trpg_rules_laws	proofs/trpg_rules	31
+proofs/trpg_rules	MascTrpgRules	TrpgRulesLaws.v	trpg_rules_laws	lib/trpg_rules_laws	31
 proofs/reasoning_replay	MascReasoningReplay	ReasoningReplayLaws.v	reasoning_replay_laws	lib/reasoning_replay_laws	28
-proofs/trpg_campaigns	MascTrpgCampaigns	TrpgCampaignsLaws.v	trpg_campaigns_laws	proofs/trpg_campaigns	19
+proofs/trpg_campaigns	MascTrpgCampaigns	TrpgCampaignsLaws.v	trpg_campaigns_laws	lib/trpg_campaigns_laws	19
+proofs/trpg_turns	MascTrpgTurns	TrpgTurnLaws.v	trpg_turn_laws	lib/trpg_turn_laws	8
+proofs/trpg_scenes	MascTrpgScenes	TrpgSceneLaws.v	trpg_scene_laws	lib/trpg_scene_laws	8
+proofs/trpg_answers	MascTrpgAnswers	TrpgAnswerLaws.v	trpg_answer_laws	lib/trpg_answer_laws	6
 proofs/keeper_fork_effects	MascKeeperForkEffects	KeeperForkEffectsLaws.v	keeper_fork_effects_laws	lib/keeper_scheduling_laws	53
 proofs/shadow_comparison	MascShadowComparison	ShadowComparisonLaws.v	shadow_comparison_laws	lib/radio_clock_laws	18
 proofs/record_reading	MascRecordReading	RecordReadingLaws.v	record_reading_laws	lib/record_reading_laws	4
 proofs/radio_recording	MascRadioRecording	RadioRecordingLaws.v	radio_recording_laws	lib/radio_recording_laws	47
+proofs/quiz_course	MascQuizCourse	QuizCourseLaws.v	quiz_course_laws	lib/quiz_course_laws	16
 proofs/slack_turn_admission	MascSlackTurnAdmission	SlackTurnAdmissionLaws.v	slack_turn_admission_laws	lib/keeper	12
 proofs/runtime_context	MascRuntimeContext	RuntimeContextLaws.v	runtime_context_laws	lib/runtime	23
 proofs/browser_input	MascBrowserInput	BrowserInputLaws.v	browser_input_laws	lib/browser_input_laws	8
@@ -66,4 +70,6 @@ proofs/quiz_grades	MascQuizGrades	QuizGradeLaws.v	quiz_grade_laws	lib/quiz_grade
 proofs/connector	MascConnector	ConnectorLaws.v	connector_laws	lib/core	125
 proofs/camera_preview	MascCameraPreview	CameraPreviewLaws.v	camera_preview_laws	lib/camera_worker	14
 proofs/machine_pad	MascMachinePad	MachinePadLaws.v	machine_pad_laws	lib/machine_pad_laws	16
+proofs/machine_saves	MascMachineSaves	MachineSavesLaws.v	machine_saves_laws	lib/machine_saves_laws	8
 proofs/dos_saves	MascDosSaves	DosSaveLaws.v	dos_save_laws	lib/dos_save_laws	10
+proofs/msx_play	MascMsxPlay	MsxPlayLaws.v	msx_play_laws	lib/msx_play_laws	7

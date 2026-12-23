@@ -4,8 +4,7 @@ type applied =
   ; curator_refresh : Server_workspace_memory_curator.refresh option
   }
 
-let apply ~base_path request =
-  let key = Server_prompt_override_request.key request in
+let saving ~base_path key save =
   let appraisal_prompt = List.mem key
     [Prompt_names.candle_appraiser_grade;Prompt_names.candle_appraiser_relation;
      Prompt_names.candle_appraiser_weights] in
@@ -30,25 +29,42 @@ let apply ~base_path request =
           Option.iter (fun directory -> Workspace_memory_changed.written ~directory)
             world_directory
         end in
-  Eio_guard.protect ~finally:notify_changed (fun () ->
-  let persisted = match request with
-    | Server_prompt_override_request.Clear _ ->
-      Prompt_registry.clear_prompt_override_persisted ~base_path key
-      |> Result.map (fun () -> "override cleared")
-      |> Result.map_error (fun message -> Persistence message)
-    | Server_prompt_override_request.Set { value; _ } ->
-      Prompt_registry.set_override_persisted ~base_path key value
-      |> Result.map (fun () -> "override set")
-      |> Result.map_error (function
-        | Prompt_registry.Validation_error message -> Validation message
-        | Prompt_registry.Persistence_error message -> Persistence message) in
-  Result.map (fun message ->
-    let curator_refresh =
-      if String.equal key Prompt_names.workspace_memory_curator
-         || String.equal key Prompt_names.workspace_memory_briefing
-      then Some (Server_workspace_memory_curator.request ~base_path)
-      else None in
-    { message; curator_refresh }) persisted)
+  Eio_guard.protect ~finally:notify_changed save
+
+let applied ~base_path ~key message =
+  let curator_refresh =
+    if String.equal key Prompt_names.workspace_memory_curator
+       || String.equal key Prompt_names.workspace_memory_briefing
+    then Some (Server_workspace_memory_curator.request ~base_path)
+    else None in
+  { message; curator_refresh }
+
+let error_of_registry = function
+  | Prompt_registry.Validation_error message -> Validation message
+  | Prompt_registry.Persistence_error message -> Persistence message
+
+let override_set = "override set"
+
+let apply ~base_path request =
+  let key = Server_prompt_override_request.key request in
+  saving ~base_path key (fun () ->
+    (match request with
+     | Server_prompt_override_request.Clear _ ->
+       Prompt_registry.clear_prompt_override_persisted ~base_path key
+       |> Result.map (fun () -> "override cleared")
+       |> Result.map_error (fun message -> Persistence message)
+     | Server_prompt_override_request.Set { value; _ } ->
+       Prompt_registry.set_override_persisted ~base_path key value
+       |> Result.map (fun () -> override_set)
+       |> Result.map_error error_of_registry)
+    |> Result.map (applied ~base_path ~key))
+
+let set_if_current ~base_path ~expected key value =
+  saving ~base_path key (fun () ->
+    Prompt_registry.set_override_persisted_if_current ~base_path ~expected key value
+    |> Result.map (fun written ->
+      if written then Some (applied ~base_path ~key override_set) else None)
+    |> Result.map_error error_of_registry)
 
 let refresh_json = function
   | None -> `Null

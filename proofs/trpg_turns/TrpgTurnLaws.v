@@ -397,8 +397,10 @@ Definition read (t : table seat decision) (one : event seat decision) : reading 
     | Some _ => Misread Over
     | None =>
       if number =? S (round t) then
-        Reads (Table number offers (party t) (whole t) [] false (counted t) Nothing_asked (question t) None
-          (end_told t) false)
+        if 1 <=? offers then
+          Reads (Table number offers (party t) (whole t) [] false (counted t) Nothing_asked (question t) None
+            (end_told t) false)
+        else Misread No_such_choice
       else Misread Another_round
     end
   | End_told number =>
@@ -492,10 +494,12 @@ Inductive act :=
   | The_operator_answers (says : bool) (picked : option nat)
   | The_game_master_closes (named : nat)
   | The_operator_sits (s : seat) (says : bool)
-  | The_host_told (offers : nat)
+  | The_host_told (others : nat)  (** A scene offers one choice and these others. *)
   | The_host_failed
   | The_operator_decided (again : bool)
-  | The_operator_ends.
+  | The_operator_ends
+  | No_answer_fits  (** An answer came that the log cannot hold, nor what stands for it
+                        (proofs/trpg_answers). The question may still be open. *).
 
 Definition written (t : table seat decision) (a : act) : answer :=
   match a with
@@ -508,6 +512,7 @@ Definition written (t : table seat decision) (a : act) : answer :=
   | The_host_failed => telling_failed t
   | The_operator_decided again => deciding t again
   | The_operator_ends => ending t
+  | No_answer_fits => if ended t then Refused Over else Write [Ends]
   end.
 
 Definition nobody (s : seat) : member seat := Member s false false.
@@ -520,8 +525,8 @@ Definition details_of (stand_in : seat) (t : table seat decision) (a : act)
     Details (nobody stand_in) (match operator_declaring t with Some (s, _) => s | None => stand_in end)
       (match operator_takes t says picked with Takes_choice c => Some c | Holds_back _ _ => None end) 0 comes
   | The_operator_sits s _ => Details (Member s true false) s None 0 comes
-  | The_host_told offers => Details (nobody stand_in) stand_in None offers comes
-  | The_game_master_closes _ | The_host_failed | The_operator_decided _ | The_operator_ends =>
+  | The_host_told others => Details (nobody stand_in) stand_in None (S others) comes
+  | The_game_master_closes _ | The_host_failed | The_operator_decided _ | The_operator_ends | No_answer_fits =>
     Details (nobody stand_in) stand_in None 0 comes
   end.
 
@@ -546,6 +551,7 @@ Record sound (t : table seat decision) : Prop := Sound {
   declarers_sit : forall s, In s (declared t) -> In s (map who (party t));
   not_told_badly : next t <> Told_badly;
   a_scene_is_played : next t = Nothing_asked -> round t <> 0;
+  a_scene_offers : next t = Nothing_asked -> choices t <> 0;
   nothing_is_decided : next t = Nothing_asked -> decided t = None;
   somebody_owes : next t = Nothing_asked -> round_done t = false;
   not_counted_yet : next t = Nothing_asked -> counted t < round t;
@@ -719,6 +725,7 @@ Record declared_well (t : table seat decision) : Prop := Declared_well {
   d_declarers : forall s, In s (declared t) -> In s (map who (party t));
   d_next : next t = Nothing_asked;
   d_scene : round t <> 0;
+  d_offers : choices t <> 0;
   d_decided : decided t = None;
   d_counted : counted t < round t;
   d_question : question t = true <-> exists m, In m (party t) /\ operators m = true /\ owes t m = true
@@ -1021,6 +1028,7 @@ Proof.
     constructor; cbn; auto; try (rewrite P; discriminate); try (rewrite P; intros Y; exfalso; apply Y; reflexivity).
     + rewrite (end_untold t H). reflexivity.
     + rewrite N. discriminate.
+    + exact (a_scene_offers t H).
     + intros _. unfold round_done. cbn. rewrite N.
       assert (Not_all : forall f, f new = false -> forallb f (party t ++ [new]) = false).
       { intros f E. rewrite forallb_app. cbn. rewrite E. cbn. apply andb_false_r. }
@@ -1040,9 +1048,10 @@ Proof.
     destruct H. constructor; cbn; auto; try (rewrite P; discriminate).
 Qed.
 
-Lemma the_host_told_well : forall t lines d, sound t -> telling_told t = Write lines -> leaves d t lines.
+Lemma the_host_told_well : forall t lines d, sound t -> offers_now d <> 0 -> telling_told t = Write lines ->
+  leaves d t lines.
 Proof.
-  intros t lines d H W. unfold telling_told in W. destruct (next t) eqn:P; try discriminate W.
+  intros t lines d H Offers W. unfold telling_told in W. destruct (next t) eqn:P; try discriminate W.
   assert (Y : next t <> Nothing_asked) by (rewrite P; discriminate).
   pose proof (still_open t H) as O. pose proof (no_question t H Y) as Q. pose proof (end_untold t H) as E.
   destruct (decided t) as [e |] eqn:D; injection W as W; subst lines.
@@ -1061,15 +1070,16 @@ Proof.
       rewrite U in X. discriminate X. }
     pose proof (counted_once t H Y) as Cn.
     assert (Counted : counted t < S (round t)) by lia.
+    assert (Offer : (1 <=? offers_now d) = true) by (apply Nat.leb_le; lia).
     destruct (operator_up t) as [m |] eqn:U.
     + destruct (operator_up_is t m U) as [I [Om Dm]].
-      cbn [read_all event_of]. unfold read at 1. rewrite O, D, Nat.eqb_refl. fold u.
+      cbn [read_all event_of]. unfold read at 1. rewrite O, D, Nat.eqb_refl, Offer. fold u.
       cbn [read_all event_of]. unfold read. cbn [ended u]. eexists. split; [reflexivity |].
       destruct H. constructor; cbn; auto; try discriminate; try (intros X; exfalso; apply X; reflexivity).
       * intros s [].
       * intros _. split; [intros _ | reflexivity]. exists m. split; [exact I | split; [exact Om |]].
         unfold owes, has_declared. cbn. rewrite Dm. reflexivity.
-    + cbn [read_all event_of]. unfold read. rewrite O, D, Nat.eqb_refl. fold u. exists u. split; [reflexivity |].
+    + cbn [read_all event_of]. unfold read. rewrite O, D, Nat.eqb_refl, Offer. fold u. exists u. split; [reflexivity |].
       destruct H. constructor; cbn; auto; try discriminate; try (intros X; exfalso; apply X; reflexivity).
       * intros s [].
       * intros _. rewrite Q. split; [discriminate |]. intros [n [In_n [On Wn]]]. exfalso.
@@ -1115,6 +1125,14 @@ Proof.
   rewrite E1. split; [reflexivity | right; split; [exact E2 | reflexivity]].
 Qed.
 
+Lemma an_end_instead_well : forall t lines d, sound t ->
+  (if ended t then Refused Over else Write [Ends]) = Write lines -> leaves d t lines.
+Proof.
+  intros t lines d H W. rewrite (still_open t H) in W. injection W as W. subst lines.
+  destruct (ending_goes_well d t (still_open t H)) as [final [E1 E2]]. exists final. cbn [read_all].
+  rewrite E1. split; [reflexivity | right; split; [exact E2 | reflexivity]].
+Qed.
+
 Lemma an_offered_choice : forall t says picked,
   match (match operator_takes t says picked with Takes_choice c => Some c | Holds_back _ _ => None end) with
   | Some c => offered t c = true
@@ -1134,7 +1152,7 @@ Theorem what_is_written_is_read_back : forall stand_in t a comes fits lines,
 Proof.
   intros stand_in t a comes fits lines H F W.
   assert (L : leaves (details_of stand_in t a comes) t lines).
-  { destruct a as [s named choice says | says picked | named | s says | offers | | again |]; cbn [written] in W.
+  { destruct a as [s named choice says | says picked | named | s says | others | | again | |]; cbn [written] in W.
     - apply leaves_sound. eapply a_keeper_declares_well; [exact H | exact F | exact W | | |]; reflexivity.
     - apply leaves_sound. destruct (operator_declaring t) as [[s found] |] eqn:E; [| discriminate W].
       injection W as W. subst found.
@@ -1145,11 +1163,12 @@ Proof.
     - apply leaves_sound. exact (the_game_master_closes_well t named lines
         (details_of stand_in t (The_game_master_closes named) comes) H F W).
     - apply leaves_sound. apply (the_operator_sits_well t s says lines _ H W). reflexivity.
-    - exact (the_host_told_well t lines _ H W).
+    - apply (the_host_told_well t lines _ H); [cbn [details_of offers_now]; discriminate | exact W].
     - exact (the_host_failed_well t lines _ H W).
     - exact (the_operator_decided_well t again lines
         (details_of stand_in t (The_operator_decided again) comes) H F W).
-    - exact (the_operator_ends_well t lines _ H W). }
+    - exact (the_operator_ends_well t lines _ H W).
+    - exact (an_end_instead_well t lines _ H W). }
   destruct (measured_well _ t lines fits L) as [after [R G]]. exists after. split; [exact R |]. split; [| exact G].
   unfold may_stop. destruct G as [G | G]; [rewrite G; apply orb_true_r | rewrite (end_untold after G); reflexivity].
 Qed.
@@ -1185,12 +1204,16 @@ Proof.
   destruct W as [W _]. apply negb_true_iff in W. exact W.
 Qed.
 
-(** A seat that is waited for has its turn, or it is the operator's and its
-    question is open. *)
+(** A seat that is waited for has a choice to take. It has its turn, or it is
+    the operator's and its question is open. *)
 Theorem whoever_is_waited_for_can_act : forall t s, sound t -> In s (waiting t) ->
-  turn_of t s = Takes false \/ (exists lines, operator_declaring t = Some (s, lines)).
+  offered t 1 = true /\
+  (turn_of t s = Takes false \/ (exists lines, operator_declaring t = Some (s, lines))).
 Proof.
   intros t s H I. destruct (waited_for t s I) as [Ov [N [P [m [Im [E [W C]]]]]]]. subst s.
+  split.
+  { unfold offered. apply andb_true_iff. split; [reflexivity |]. apply Nat.leb_le.
+    pose proof (a_scene_offers t H P) as Offers. lia. }
   destruct (operators m) eqn:O.
   - right. assert (Q : question t = true).
     { apply (the_operator_is_asked t H P). exists m. split; [exact Im | split; [exact O | exact W]]. }

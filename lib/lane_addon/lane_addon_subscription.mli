@@ -27,6 +27,8 @@ type operation = Inspect | Save | Read | Acknowledge
 val operation_of_args : Yojson.Safe.t -> (operation, string) result
 (** The [operation] field of a request: [inspect], [save], [read] or
     [acknowledge]. Any other value, or none, is an error. *)
+val filename : string
+(** The subscription file below the config root. *)
 val key : subscription -> string
 (** Deterministic SHA-256 identity derived strictly from the 4-tuple
     [(keeper_name, run_id, installation_id, output_id)]. Toggling [wake]
@@ -38,6 +40,12 @@ val dispatch : ?access:Lane_addon_sources.access -> ?keeper_caller:Keeper_access
   Yojson.Safe.t -> (Yojson.Safe.t, string) result
 (** [caller] selects a subscription; only explicit, verified [access] grants
     its private read or update authority. The default is unauthenticated. *)
+val add : access:Lane_addon_sources.access -> keeper_caller:Keeper_access.caller -> config:Workspace.config ->
+  caller:string -> replaces:subscription option -> subscription -> (bool, string) result
+(** {!dispatch} with [Save] of the rows [Inspect] shows this caller and this
+    one, in place of the row of the same {!key}. [Ok false]: that row is not
+    [replaces], and nothing was saved. A file that changes in between is a
+    revision conflict. *)
 val observe : config:Workspace.config -> keeper_name:string -> (Yojson.Safe.t, string) result
 val unread_wake_candidates : config:Workspace.config -> (wake_candidate list, string) result
 (** Unread observations for subscriptions with [wake = true], evaluated under

@@ -37,6 +37,15 @@ val update :
     and stamps a fresh [updated_at].
     Returns the persisted repository record. *)
 
+val update_if_current :
+  base_path:string ->
+  repository_id ->
+  matches:(repository -> bool) ->
+  repository ->
+  (repository option, string) result
+(** Match the existing row under the write lock, preserving its status.
+    Absence or a mismatch returns [Ok None] without writing. *)
+
 val list_branches :
   base_path:string -> repository_id -> (string list, string) result
 (** [list_branches ~base_path id] lists branch names for the repository.

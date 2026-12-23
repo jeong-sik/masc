@@ -628,6 +628,33 @@ let test_set_and_delete_env_entry_updates_projection () =
   Alcotest.(check bool) "shared file deleted" false (Sys.file_exists shared_path)
 ;;
 
+let test_create_keeps_what_is_there () =
+  let base = temp_dir () in
+  Fun.protect ~finally:(fun () -> cleanup_dir base) @@ fun () ->
+  let env value =
+    Keeper_secret_projection.create_env_entry
+      ~base_path:base
+      ~keeper_name:"acme-sandbox"
+      ~scope:Keeper_secret_projection.Keeper_secret
+      ~name:"SERVICE_TOKEN"
+      ~value
+  in
+  let file value =
+    Keeper_secret_projection.create_file_entry
+      ~base_path:base
+      ~keeper_name:"acme-sandbox"
+      ~scope:Keeper_secret_projection.Keeper_secret
+      ~container_path:"/run/key"
+      ~value
+  in
+  let root = secret_root_default ~base ~keeper_name:"acme-sandbox" in
+  List.iter
+    (fun (what, create, path) ->
+      Alcotest.(check bool) (what ^ " is created") true (Result.is_ok (create "first"));
+      Alcotest.(check bool) (what ^ " is not replaced") true (Result.is_error (create "second"));
+      Alcotest.(check string) (what ^ " stays") "first" (read_file (Filename.concat root path)))
+    [ "an env value", env, "env/SERVICE_TOKEN"; "a file", file, "files/run/key" ]
+
 let test_set_env_entry_rejects_invalid_inputs () =
   let base = temp_dir () in
   Fun.protect ~finally:(fun () -> cleanup_dir base) @@ fun () ->
@@ -928,6 +955,8 @@ let () =
             test_dashboard_status_reports_projection_error
         ; Alcotest.test_case "set/delete env entry updates projection" `Quick
             test_set_and_delete_env_entry_updates_projection
+        ; Alcotest.test_case "a created entry keeps what is there" `Quick
+            test_create_keeps_what_is_there
         ; Alcotest.test_case "set env entry rejects invalid inputs" `Quick
             test_set_env_entry_rejects_invalid_inputs
         ; Alcotest.test_case "set/delete file entry updates projection" `Quick

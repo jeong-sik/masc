@@ -58,6 +58,7 @@ depends: [
   "mirage-crypto-rng" {>= "2.4.1"}
   "mirage-crypto-pk" {>= "2.4.1"}
   "mirage-crypto-ec" {>= "2.4.1"}
+  "kdf" {>= "1.0.0"}
   "x509" {>= "1.2"}
   "jose" {>= "0.11.0" & < "0.12.0"}
   "integers" {>= "0.7"}

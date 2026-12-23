@@ -4,6 +4,7 @@ import { createRequire } from 'node:module'
 import * as alphaTab from '@coderline/alphatab'
 import { expect, it } from 'vitest'
 import { parseSmfBytes } from '../../components/common/alphatab-score'
+import { studioSynth } from './music-player'
 import { swapSong } from './music-song-swap'
 
 const soundFont = new Uint8Array(
@@ -18,18 +19,19 @@ const note = (tick: number, length: number, channel: number, key: number): Event
   [[tick, 0x90 | channel, key, 90], [tick + length, 0x80 | channel, key, 0]]
 const length = (value: number): number[] => (value < 128 ? [value] : [(value >> 7) | 128, value & 127])
 
-/** One track at 480 ticks a quarter and 120 quarters a minute. */
-function song(...events: Event[]): Uint8Array {
+/** One track at 480 ticks a quarter and 120 quarters a minute, that ends at a tick. */
+function songUntil(end: number, ...events: Event[]): Uint8Array {
   let tick = 0
   const bytes = [...events].sort((a, b) => a[0] - b[0]).flatMap(([at, ...event]) => {
     const delta = length(at - tick)
     tick = at
     return [...delta, ...event]
   })
-  bytes.push(...length(1920 * 2 - tick), 0xff, 0x2f, 0)
+  bytes.push(...length(end - tick), 0xff, 0x2f, 0)
   return Uint8Array.from([0x4d, 0x54, 0x68, 0x64, 0, 0, 0, 6, 0, 0, 0, 1, 480 >> 8, 480 & 255,
     0x4d, 0x54, 0x72, 0x6b, 0, 0, bytes.length >> 8, bytes.length & 255, ...bytes])
 }
+const song = (...events: Event[]) => songUntil(1920 * 2, ...events)
 
 /** A player over a sink for its samples. `run` plays some seconds of it, `ahead` renders some that are not played yet. */
 function player(bytes: Uint8Array) {
@@ -47,7 +49,7 @@ function player(bytes: Uint8Array) {
     open() { this.ready.trigger() }, activate() {}, play() {}, pause() {}, destroy() {}, resetSamples() { waiting = [] },
     addSamples(rendered: Float32Array) { waiting.push(...rendered) },
   }
-  const synth = new alphaTab.synth.AlphaSynth(output as unknown as alphaTab.synth.ISynthOutput, 320)
+  const synth = studioSynth(alphaTab, output as unknown as alphaTab.synth.ISynthOutput, 320)
   synth.loadSoundFont(soundFont, false)
   synth.loadMidiFile(parseSmfBytes(alphaTab, bytes).midiFile)
   synth.play()
@@ -58,8 +60,10 @@ function player(bytes: Uint8Array) {
       samples = []
       for (let played = 0; played < seconds * sampleRate; played += chunk) {
         output.sampleRequest.trigger()
-        samples.push(...waiting.splice(0, chunk * 2))
-        output.samplesPlayed.trigger(chunk)
+        const heard = waiting.splice(0, chunk * 2)
+        // With too little to play, the rest is silence.
+        samples.push(...heard, ...Array<number>(chunk * 2 - heard.length).fill(0))
+        output.samplesPlayed.trigger(heard.length / 2)
       }
       return samples
     },
@@ -184,4 +188,468 @@ it.each(['while it plays', 'in a pause'])('plays a note put exactly where the so
     return !heard
   })
   expect(missed).toEqual([])
+})
+
+/** When each sound begins, in seconds. */
+const onsets = (samples: readonly number[]) => {
+  const loud = samples.flatMap((sample, index) => Math.abs(sample) > 0.1 ? [index / 2 / sampleRate] : [])
+  return loud.filter((time, index) => index === 0 || time - loud[index - 1]! > 0.1)
+}
+const knocks = (...beats: number[]): Event[] => [[0, 0xc0, 115], ...beats.flatMap(beat => note(beat * 480, 40, 0, 76))]
+
+it('repeats a range without a break', () => {
+  const { synth, run } = player(song(...knocks(0, 1, 2, 3, 4, 5)))
+  synth.isLooping = true
+  synth.playbackRange = { startTick: 960, endTick: 1920 }
+  const heard = onsets(run(6))
+  expect(heard.slice(0, 12)).toEqual(Array.from({ length: 12 }, (_, beat) => expect.closeTo(heard[0]! + beat / 2, 2)))
+})
+
+const tempo = (tick: number, bpm: number): Event => {
+  const micros = 6e7 / bpm
+  return [tick, 0xff, 0x51, 3, micros >> 16, micros >> 8 & 255, micros & 255]
+}
+
+it('repeats a range in which the tempo changes', () => {
+  const tempos = [tempo(0, 100), tempo(720, 60), tempo(1920, 90)], meter: Event = [0, 0xff, 0x58, 4, 4, 2, 24, 8]
+  const { synth, run } = player(song(meter, ...tempos, [0, 0xc0, 115], ...[1440, 1900, 2160].flatMap(tick => note(tick, 20, 0, 76))))
+  synth.isLooping = true
+  synth.playbackRange = { startTick: 1440, endTick: 2400 }
+  const heard = onsets(run(3.2)), lap = [0, 23 / 24, 4 / 3]
+  expect(heard).toEqual([...lap, ...lap.map(time => time + 5 / 3)].map(time => expect.closeTo(heard[0]! + time, 2)))
+})
+
+it('shows the place in the range that is heard, not the one that is rendered', () => {
+  const { synth, run, ahead } = player(song(...knocks(0, 1, 2, 3, 4, 5)))
+  synth.isLooping = true
+  synth.playbackRange = { startTick: 960, endTick: 1920 }
+  ahead(0.3)
+  const shown: number[] = []
+  synth.positionChanged.on(({ currentTick }) => shown.push(currentTick))
+  // Six laps of a second and three quarters of another.
+  const played = run(6.75).length / 2 / sampleRate
+  expect(Math.min(...shown)).toBeGreaterThanOrEqual(960)
+  expect(Math.max(...shown)).toBeLessThanOrEqual(1921)
+  expect(Math.abs(shown.at(-1)! - 960 * (1 + played - 6))).toBeLessThan(3)
+  // The next lap waits already, and is dropped when the playhead moves.
+  synth.tickPosition = 1200
+  run(0.1)
+  expect(shown.at(-1)! - 1200).toBeGreaterThan(0)
+  expect(shown.at(-1)! - 1200).toBeLessThan(200)
+})
+
+it.each([[1, 0], [1, 0.3], [0.5, 0.3]])('has no end in a repeated range, at speed %s with %s seconds rendered ahead', (speed, seconds) => {
+  const startTick = 480
+  const { synth, run, ahead } = player(song([0, 0xc1, 19], ...note(startTick, 3000, 1, 60)))
+  synth.playbackSpeed = speed
+  synth.isLooping = true
+  // The seventh part that is played ends less than a tick before the range does.
+  const ticks = Math.ceil(7 * chunk / sampleRate * 960 * speed)
+  synth.playbackRange = { startTick, endTick: startTick + ticks }
+  ahead(seconds)
+  let played = 0
+  for (let part = 0; part < 30; part += 1) {
+    const heard = run(0.1)
+    played += heard.length / 2 / sampleRate
+    expect(largest(heard)).toBeGreaterThan(0.01)
+    expect(Math.abs(synth.timePosition * 0.96 * speed - startTick - played * 960 * speed % ticks)).toBeLessThan(0.01)
+  }
+})
+
+it.each([[479, 10], [480, 0]])('plays a note at tick %s of a range of 480 ticks %s times in 10 laps', (tick, times) => {
+  // The time of the note is a sum over the event before it, and that of the end is not.
+  const { synth, run } = player(song([0, 0xc0, 115], [2, 0xb1, 1, 0], ...note(tick, 40, 0, 76)))
+  synth.isLooping = true
+  synth.playbackRange = { startTick: 0, endTick: 480 }
+  const heard = onsets(run(5.1))
+  expect(heard).toEqual(Array.from({ length: times }, (_, lap) => expect.closeTo(heard[0]! + lap / 2, 2)))
+})
+
+it.each([
+  ['at its end', 0, 0, [0, 0.5, 1.5]],
+  ['after the lap that had begun to be rendered', 0.3, 1, [0, 0.5, 1, 1.5, 2.5]],
+])('goes on past a range that no longer repeats %s, without a break', (_, seconds, laps, wanted) => {
+  const { synth, run, ahead } = player(song(...organ, ...knocks(2, 3, 5)))
+  synth.isLooping = true
+  synth.playbackRange = { startTick: 960, endTick: 1920 }
+  ahead(seconds)
+  const before = run(0.8)
+  synth.playbackRange = null
+  synth.isLooping = false
+  const heard = before.concat(run(2)), struck = onsets(heard)
+  expect(struck).toEqual(wanted.map(time => expect.closeTo(struck[0]! + time, 2)))
+  expect(Math.abs(synth.tickPosition - 960 * (1 + heard.length / 2 / sampleRate - laps))).toBeLessThan(3)
+})
+
+it('cuts no note that sounds when a range no longer repeats', () => {
+  const { synth, run, ahead } = player(song(...organ, ...knocks(1)))
+  synth.isLooping = true
+  synth.playbackRange = { startTick: 0, endTick: 960 }
+  ahead(0.3)
+  run(0.8)
+  synth.playbackRange = null
+  synth.isLooping = false
+  const heard = run(1), part = sampleRate / 10 * 2
+  expect(Math.min(...Array.from({ length: 10 }, (_, index) => largest(heard.slice(index * part, (index + 1) * part))))).toBeGreaterThan(0.01)
+})
+
+it('ends a note that goes on past the end of a range', () => {
+  const { synth, run } = player(song([0, 0xc1, 19], ...note(1440, 960, 1, 60)))
+  synth.isLooping = true
+  synth.playbackRange = { startTick: 960, endTick: 1920 }
+  // The next one is half a second into the lap.
+  run(1.3)
+  expect(largest(run(0.05))).toBeLessThan(0.001)
+})
+
+it('lets a note at the end of a range fade over the start', () => {
+  const { synth, run } = player(song([0, 0xc1, 14], ...note(1440, 480, 1, 60)))
+  synth.isLooping = true
+  synth.playbackRange = { startTick: 960, endTick: 1920 }
+  const heard = run(1.2), end = sampleRate * 2
+  expect(largest(heard.slice(end - 2000, end))).toBeGreaterThan(0.01)
+  expect(largest(heard.slice(end + 2000, end + 6000))).toBeGreaterThan(0.001)
+})
+
+it('plays a note at the end of a range though the start is silent', () => {
+  const { synth, run } = player(song([0, 0xc0, 115], [0, 0xb0, 7, 0], [600, 0xb0, 7, 127], ...note(959, 40, 0, 76)))
+  synth.isLooping = true
+  synth.playbackRange = { startTick: 480, endTick: 960 }
+  const heard = onsets(run(5.1))
+  expect(heard).toEqual(Array.from({ length: 10 }, (_, lap) => expect.closeTo(heard[0]! + lap / 2, 2)))
+})
+
+it('leaves out a note that begins before a range in its first lap too', () => {
+  const { synth, run } = player(song([0, 0xc0, 115], ...note(719, 40, 0, 76)))
+  synth.isLooping = true
+  synth.playbackRange = { startTick: 720, endTick: 1200 }
+  expect(onsets(run(1.3))).toEqual([])
+})
+
+it('ends a note at a move to just after its end', () => {
+  const { synth, run } = player(song([0, 0xc1, 19], ...note(0, 1000, 1, 60)))
+  expect(largest(run(0.5))).toBeGreaterThan(0.01)
+  synth.tickPosition = 1001
+  run(0.6)
+  expect(largest(run(0.3))).toBeLessThan(1e-3)
+})
+
+it('goes on from a place with the levels that are set just before it', () => {
+  const ticks = Array.from({ length: 32 }, (_, step) => step * 100 + 101)
+  const { synth, run } = player(song([0, 0xc0, 115], ...ticks.flatMap((tick): Event[] =>
+    [[tick - 60, 0xb0, 7, 127], [tick - 1, 0xb0, 7, 0], ...note(tick, 30, 0, 76)])))
+  const loud = ticks.filter(tick => {
+    synth.tickPosition = tick
+    return onsets(run(0.03)).length > 0
+  })
+  expect(loud).toEqual([])
+})
+
+it('tunes every lap as its start is', () => {
+  // A value counts only after the parameter that it is for, which here comes later.
+  const higher: Event[] = [[100, 0xb0, 6, 76], [240, 0xb0, 101, 0], [240, 0xb0, 100, 2], [240, 0xb0, 6, 76]]
+  const { synth, run } = player(song([0, 0xc0, 19], ...note(0, 200, 0, 60), ...higher))
+  synth.isLooping = true
+  synth.playbackRange = { startTick: 0, endTick: 480 }
+  const heard = run(1.6).filter((_, index) => index % 2 === 0)
+  const waves = (lap: number) => heard.slice((lap / 2 + 0.05) * sampleRate, (lap / 2 + 0.2) * sampleRate)
+    .filter((sample, index, part) => index > 0 && sample > 0 !== part[index - 1]! > 0).length
+  expect(waves(0)).toBeGreaterThan(50)
+  expect([1, 2].map(waves)).toEqual([1, 2].map(() => expect.closeTo(waves(0), -1)))
+})
+
+it('begins every lap with the levels of its start', () => {
+  const quiet = [[0, 0xb0, 7, 127], [1440, 0xb0, 7, 5], ...knocks(2, 3)] as Event[]
+  const { synth, run } = player(song(...quiet))
+  synth.isLooping = true
+  synth.playbackRange = { startTick: 960, endTick: 1920 }
+  const heard = run(3.4), at = (seconds: number) => largest(heard.slice(seconds * sampleRate * 2, (seconds + 0.2) * sampleRate * 2))
+  expect([0, 1, 2, 3].map(at)).toEqual(Array.from({ length: 4 }, () => expect.closeTo(at(0), 2)))
+  expect(at(1.5)).toBeLessThan(at(1) / 10)
+})
+
+/** As `onsets`, for the metronome, which is quieter. */
+const clicks = (samples: readonly number[]) => onsets(samples.map(sample => sample * 5))
+/** The times of strikes, in beats of so many seconds after the first of them. */
+const inBeats = (beats: readonly number[], struck: readonly number[], seconds = 0.5) =>
+  beats.map(beat => expect.closeTo(struck[0]! + beat * seconds, 2))
+
+it.each([
+  ['a song', null, 0],
+  ['a repeated range', { startTick: 960, endTick: 1920 }, 960],
+])('counts a bar in, and goes straight on with %s', (_, range, startTick) => {
+  const { synth, run } = player(song(...knocks(0, 1, 2, 3, 4, 5)))
+  synth.pause()
+  synth.playbackRange = range
+  synth.isLooping = !!range
+  synth.tickPosition = startTick
+  synth.countInVolume = 1
+  synth.play()
+  const place = synth.tickPosition, count = run(1.9)
+  // The song stands still while it is counted in.
+  expect(synth.tickPosition).toBe(place)
+  const samples = count.concat(run(2.7)), heard = clicks(samples), lap = range ? 1 : Infinity
+  expect(heard).toEqual(inBeats([0, 1, 2, 3, 4, 5, 6, 7, 8, 9], heard))
+  // The bar takes two seconds, to the sample.
+  expect(synth.timePosition / 1000).toBeCloseTo(startTick / 960 + (samples.length / 2 / sampleRate - 2) % lap, 6)
+})
+
+it('counts in again after a pause, in time with the beat it stopped in', () => {
+  const { synth, run, ahead } = player(song(...knocks(0, 1, 2, 3, 4, 5)))
+  synth.countInVolume = 1
+  run(1.2)
+  ahead(0.3)
+  synth.pause()
+  const { tickPosition } = synth
+  synth.play()
+  // Four clicks, and then the knock of the third beat.
+  const heard = clicks(run(2.4))
+  expect(heard).toEqual(inBeats([0, 1, 2, 3, 4], heard))
+  expect(synth.tickPosition).toBeGreaterThan(tickPosition)
+})
+
+/** The player of a song while it is counted in at a place, before the second of four clicks. */
+function counted(events: Event[], tick = 0, range: alphaTab.synth.PlaybackRange | null = null) {
+  const playing = player(song(...events))
+  const { synth } = playing
+  synth.pause()
+  synth.playbackRange = range
+  synth.isLooping = !!range
+  synth.tickPosition = tick
+  synth.countInVolume = 1
+  synth.play()
+  return { ...playing, count: playing.run(0.3) }
+}
+
+it.each([
+  ['the song is edited', 0.5, ({ swap }: ReturnType<typeof counted>) => swap(song(...knocks(1, 2)))],
+  ['the metronome is switched', 0.5, ({ synth }: ReturnType<typeof counted>) => { synth.metronomeVolume = 1; synth.metronomeVolume = 0 }],
+  ['the speed changes', 1, ({ synth }: ReturnType<typeof counted>) => { synth.playbackSpeed = 0.5 }],
+  ['the place is given again', 0.5, ({ synth }: ReturnType<typeof counted>) => { synth.tickPosition = 0 }],
+  ['a range that begins there repeats, and its end moves', 0.5, ({ synth }: ReturnType<typeof counted>) => {
+    synth.isLooping = true
+    for (const endTick of [2400, 1920]) synth.playbackRange = { startTick: 0, endTick }
+  }],
+])('counts on when %s', (_, beat, act) => {
+  const playing = counted(knocks(1, 2)), { synth, run } = playing
+  act(playing)
+  const samples = run(beat * 2)
+  expect(synth.tickPosition).toBe(1)
+  // Three more clicks, a beat of silence and two knocks.
+  const heard = clicks(samples.concat(run(beat * 4)))
+  expect(heard).toEqual(inBeats([0, 1, 2, 4, 5], heard, beat))
+  expect(synth.tickPosition).toBeGreaterThan(960)
+})
+
+it('counts on at another speed when the place is given again', () => {
+  const { synth, run } = counted(knocks(1, 2), 480)
+  synth.playbackSpeed = 0.5
+  synth.tickPosition = 480
+  const heard = clicks(run(5.4))
+  // Three more clicks and two knocks.
+  expect(heard).toEqual(inBeats([0, 1, 2, 3, 4], heard, 1))
+})
+
+it('counts in from the same place at a speed that was chosen in a pause of the count', () => {
+  const { synth, run } = counted(knocks(1, 2), 480)
+  synth.pause()
+  synth.playbackSpeed = 0.5
+  synth.play()
+  expect(synth.tickPosition).toBeCloseTo(480, -1)
+  // Four clicks and two knocks.
+  const heard = clicks(run(5.4))
+  expect(heard).toEqual(inBeats([0, 1, 2, 3, 4, 5], heard, 1))
+})
+
+it('counts in again when the end of the range moves to before what is rendered', () => {
+  const { synth, run, ahead } = counted(knocks(0, 0.5, 1), 0, { startTick: 0, endTick: 1920 })
+  run(1.4)
+  ahead(0.9)
+  synth.playbackRange = { startTick: 0, endTick: 480 }
+  const heard = clicks(run(2.9))
+  expect(heard).toEqual(inBeats([0, 1, 2, 3, 4, 4.5, 5, 5.5], heard))
+})
+
+it('counts in again when the end of the range moves and a lap of the longer one is rendered', () => {
+  const { synth, run, ahead } = counted(knocks(0.375), 0, { startTick: 0, endTick: 240 })
+  run(1.4)
+  ahead(0.6)
+  synth.playbackRange = { startTick: 0, endTick: 120 }
+  const heard = clicks(run(3))
+  expect(heard).toEqual(inBeats([0, 1, 2, 3], heard))
+})
+
+it('ends when an edit leaves nothing after the place that is counted in', () => {
+  const { synth, run, ahead, swap } = counted(knocks(6), 2880)
+  ahead(0.4)
+  swap(songUntil(1920, ...knocks(0)))
+  run(1)
+  expect(synth.state).toBe(alphaTab.synth.PlayerState.Paused)
+})
+
+it('lets the last click sound on over the start of a song that is edited there', () => {
+  const [edited, left] = [0, 1].map(() => counted([tempo(0, 121), ...knocks(1)], 1)) as [ReturnType<typeof counted>, ReturnType<typeof counted>]
+  expect(difference(edited.run(1.2), left.run(1.2))).toBe(0)
+  edited.swap(song(tempo(0, 121), ...knocks(1)))
+  const [heard, wanted] = [edited, left].map(({ run }) => run(0.1)) as [number[], number[]]
+  expect(largest(wanted)).toBeGreaterThan(0.01)
+  expect(difference(heard, wanted)).toBe(0)
+})
+
+it('counts in again from the place it is moved to, and tells it', () => {
+  const { synth, run } = counted(knocks(2, 3), 960, { startTick: 960, endTick: 1920 })
+  const told: number[] = []
+  synth.positionChanged.on(({ currentTick }) => { told.push(currentTick) })
+  // The song goes on inside of the range.
+  synth.tickPosition = 0
+  const heard = clicks(run(2.8))
+  expect(heard).toEqual([0, 1, 2, 3, 4, 5].map(beat => expect.closeTo(beat / 2, 1)))
+  expect(told[5]).toBeGreaterThanOrEqual(960)
+  expect(told[5]).toBeLessThanOrEqual(961)
+  expect(synth.tickPosition).toBeGreaterThan(1440)
+})
+
+it.each(['switched off', 'stopped'])('leaves nothing of the count when it is %s', how => {
+  const { synth, run, ahead } = counted(knocks(0, 1, 2, 3))
+  ahead(0.3)
+  if (how === 'stopped') synth.stop()
+  synth.countInVolume = 0
+  synth.play()
+  expect(clicks(run(1.4))).toEqual([0, 1, 2].map(beat => expect.closeTo(beat / 2, 1)))
+})
+
+it('counts only before a song starts, and leaves one that plays alone', () => {
+  const { synth, run, ahead } = player(song(...organ, ...knocks(0, 1, 2, 3)))
+  synth.countInVolume = 1
+  run(0.7)
+  ahead(0.3)
+  synth.countInVolume = 0
+  const heard = run(0.5), part = sampleRate / 10 * 2
+  expect(Math.min(...Array.from({ length: 5 }, (_, index) => largest(heard.slice(index * part, (index + 1) * part))))).toBeGreaterThan(0.01)
+  synth.countInVolume = 1
+  synth.tickPosition = 960
+  expect(onsets(run(0.6))).toEqual([0, 0.5].map(time => expect.closeTo(time, 1)))
+  expect(synth.tickPosition).toBeGreaterThan(1440)
+})
+
+it('counts one bar only when repeat is switched off before the song is heard', () => {
+  const { synth, count, run, ahead } = counted(knocks(0, 1, 2), 0, { startTick: 0, endTick: 480 })
+  const before = count.concat(run(1.4))
+  // The song and its second lap are rendered.
+  ahead(0.9)
+  synth.playbackRange = null
+  synth.isLooping = false
+  const heard = clicks(before.concat(run(2.2)))
+  expect(heard).toEqual(inBeats([0, 1, 2, 3, 4, 5, 6, 7], heard))
+})
+
+it('clicks on the beats of a song that changes its tempo between two of them', () => {
+  const { synth, run } = player(song(tempo(0, 100), tempo(720, 60), [0, 0xc0, 115], ...note(240, 40, 0, 76), ...note(900, 40, 0, 76)))
+  synth.metronomeVolume = 1
+  // The second note comes just before the third beat.
+  const heard = clicks(run(3.5))
+  expect(heard).toEqual([0, 0.3, 0.6, 1.275, 1.4, 2.4, 3.4].map(time => expect.closeTo(heard[0]! + time, 2)))
+})
+
+it('clicks in a song of two ports only when it is switched on', () => {
+  const port = (number: number): Event => [0, 0xff, 0x21, 1, number]
+  const { synth, run } = player(song(port(0), ...knocks(0), port(1), ...note(0, 40, 0, 76)))
+  run(0.8)
+  expect(largest(run(0.6))).toBeLessThan(1e-3)
+  synth.metronomeVolume = 1
+  expect(clicks(run(1))).toHaveLength(2)
+})
+
+it('clicks on the beats of a meter that begins between two of the one before, and counts it in', () => {
+  const events: Event[] = [[720, 0xff, 0x58, 4, 3, 3, 24, 8], ...knocks(1.5)]
+  const { synth, run } = player(song(...events))
+  synth.metronomeVolume = 1
+  const heard = clicks(run(1.4))
+  expect(heard).toEqual(inBeats([0, 1, 1.5, 2, 2.5], heard))
+  const { count, run: go } = counted(events, 720), counting = clicks(count.concat(go(0.6)))
+  expect(counting).toEqual(inBeats([0, 1, 2, 3], counting, 0.25))
+})
+
+it('counts in at the tempo and meter of the place, where they change and after a lap that changed them', () => {
+  const waltz: Event = [1920, 0xff, 0x58, 4, 3, 2, 24, 8]
+  const { synth, run, ahead } = player(song(tempo(0, 120), tempo(1920, 60), waltz, ...knocks(3, 4)))
+  synth.countInVolume = 1
+  synth.pause()
+  synth.tickPosition = 1920
+  synth.play()
+  let heard = clicks(run(3.5))
+  expect(heard).toEqual(inBeats([0, 1, 2, 3], heard, 1))
+  synth.pause()
+  synth.countInVolume = 0
+  synth.isLooping = true
+  synth.playbackRange = { startTick: 480, endTick: 1960 }
+  synth.play()
+  // The next lap is rendered already, up to its start.
+  run(1.3)
+  ahead(0.3)
+  synth.pause()
+  synth.countInVolume = 1
+  synth.play()
+  heard = clicks(run(1.7))
+  expect(heard).toEqual(inBeats([0, 1, 2, 3], heard))
+})
+
+it('counts in at the tempo of the place when that changes in the rest of its beat', () => {
+  // From tick 600 it takes 0.125 seconds to tick 720, and 0.5 more to the third beat.
+  const { count, run } = counted([tempo(0, 120), tempo(720, 60), ...knocks(2)], 600)
+  const heard = clicks(count.concat(run(2.1)))
+  expect(heard).toEqual(inBeats([0, 1, 2, 3, 4.5], heard))
+})
+
+it('counts in at the tempo of MIDI before the first one that a song names', () => {
+  const { count, run } = counted([tempo(960, 60), ...knocks(0, 1, 2, 3)])
+  const heard = clicks(count.concat(run(3.9)))
+  expect(heard).toEqual(inBeats([0, 1, 2, 3, 4, 5, 6, 8], heard))
+})
+
+// A tick at 200 beats a minute is less than one step of the render.
+it.each([[10, 120], [1, 200]])('counts in the last beat of a song, %s ticks after it began at %s beats a minute, with four whole clicks', (ticks, bpm) => {
+  const range = { startTick: 3360, endTick: 3840 }
+  const { count, run } = counted([tempo(0, bpm), ...knocks(7)], range.startTick + ticks, range)
+  const samples = count.concat(run(60 / bpm * 5 - 0.1)), heard = clicks(samples)
+  expect(heard).toEqual(inBeats([0, 1, 2, 3, 4, 5], heard, 60 / bpm))
+  const ringing = (at: number) => largest(samples.slice(Math.round((at + 0.015) * sampleRate) * 2, Math.round((at + 0.03) * sampleRate) * 2))
+  expect(ringing(heard[3]!)).toBeGreaterThan(ringing(heard[2]!) / 2)
+})
+
+it('counts a bar in before the last tick of a song', () => {
+  const { synth, count, run } = counted([], 3839)
+  const heard = clicks(count.concat(run(1.5)))
+  expect(heard).toEqual(inBeats([0, 1, 2, 3], heard))
+  run(1)
+  expect(synth.state).toBe(alphaTab.synth.PlayerState.Paused)
+})
+
+/** The player of knocks and one long note after 0.4 seconds, with 0.3 more rendered, that is told to go at half the speed. */
+function slowed(act: (synth: alphaTab.synth.AlphaSynth) => void) {
+  const { synth, run, ahead } = player(song(...organ, ...knocks(1, 2, 3)))
+  const start = run(0.4).length / 2 / sampleRate
+  ahead(0.3)
+  act(synth)
+  expect(synth.timePosition * 0.5 / 1000).toBeCloseTo(start, 3)
+  return { synth, run, start, rendered: start + Math.ceil(0.3 * sampleRate / chunk) * chunk / sampleRate }
+}
+
+it('changes the speed after what is rendered, and cuts no note', () => {
+  const { synth, run, start, rendered } = slowed(playing => { playing.playbackSpeed = 0.5 })
+  const heard = run(2.6), part = sampleRate / 10 * 2
+  expect(Math.min(...Array.from({ length: 26 }, (_, index) => largest(heard.slice(index * part, (index + 1) * part))))).toBeGreaterThan(0.01)
+  expect(onsets(heard)).toEqual([0.5, rendered + (1 - rendered) * 2, rendered + (1.5 - rendered) * 2].map(time => expect.closeTo(time - start, 2)))
+  expect(synth.tickPosition / 960).toBeCloseTo(rendered + (start + heard.length / 2 / sampleRate - rendered) / 2, 2)
+})
+
+it('goes on at the speed that was chosen in a pause', () => {
+  const { synth, run, start } = slowed(playing => {
+    playing.pause()
+    playing.playbackSpeed = 0.5
+    playing.play()
+  })
+  const heard = run(2.4)
+  expect(onsets(heard)).toEqual([0.5, 1, 1.5].map(time => expect.closeTo((time - start) * 2, 1)))
+  expect(synth.tickPosition / 960).toBeCloseTo(start + heard.length / 2 / sampleRate / 2, 2)
 })

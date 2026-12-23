@@ -11,6 +11,13 @@ val accepts_api_key : Runtime_schema.provider -> bool
     key file of its own. The setup inventory reads the same answer. *)
 
 val save : secret:string -> unit -> (pending, error) result
+val moved_key_path : base_path:string -> provider_id:string -> string option
+(** Where the key of a provider that came from another server is kept here.
+    The path is this server's, whatever the other one called it, and there is
+    one per workspace and provider. [None] without a user configuration
+    directory. *)
+val save_moved : base_path:string -> provider_id:string -> secret:string -> (unit, error) result
+(** Writes {!moved_key_path}. The caller has seen that nothing is there. *)
 val reference_path : pending -> string
 val retain : pending -> unit
 val remove_uncommitted : pending -> unit

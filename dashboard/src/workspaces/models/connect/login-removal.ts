@@ -44,7 +44,7 @@ export function LoginRemoval({ found, id, onRemoved, onLook, onKeep }: {
   }
   return html`
     <div ref=${holder} className="mdl-ask" role="group" aria-label=${say('로그인 지우기', 'Remove the login')}>
-      <p>${say('이 컴퓨터에 남은 로그인을 지웁니다. 다시 쓰려면 새로 로그인해야 합니다.', 'Removes the login left on this computer. To use it again, you sign in anew.')}</p>
+      <p>${say(`이 컴퓨터에 남은 ${found.label} 로그인 폴더를 지웁니다. 되돌릴 수 없고, 다시 쓰려면 새로 로그인해야 합니다.`, `Removes the ${found.label} login folder left on this computer. This cannot be undone: to use the login again, you sign in anew.`)}</p>
       ${found.service === 'claude-code' && html`<p className="mdl-hint">${say(
         '폴더만 지웁니다. Claude Code가 키체인에 넣은 토큰은 남습니다.',
         'Only its folder goes. The token Claude Code put into the keychain stays.',

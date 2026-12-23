@@ -43,9 +43,10 @@ async function open(query = '') {
   await session.lookAgain()
   return render(html`<${Scene} session=${session} query=${query} />`)
 }
+const unfold = async () => { fireEvent.click(await screen.findByRole('button', { name: /^쓰지 않는 로그인 폴더 \d+개 보기$/ })) }
 const rows = () => screen.queryAllByTestId('connect-left').map((row) => row.textContent ?? '')
 
-it('lists the login folders the window does not offer, and removes one once it was asked', async () => {
+it('lists the login folders the window does not offer on demand, and removes one once it was asked', async () => {
   let folders = [folder('codex', 'k1', { state: 'read', email: 'ada@example.test', plan: [] }), folder('codex', 'k2', UNREAD), folder('claude', 'k3', { state: 'read', email: 'bo@example.test', plan: [] })]
   const removed: unknown[] = []
   vi.stubGlobal('fetch', vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
@@ -55,26 +56,31 @@ it('lists the login folders the window does not offer, and removes one once it w
     return json({ ok: true })
   }))
   await open()
-  await waitFor(() => { expect(rows()).toHaveLength(2) })
+  expect(await screen.findByRole('button', { name: '쓰지 않는 로그인 폴더 2개 보기' })).toBeTruthy()
+  expect(rows()).toEqual([])
+  await unfold()
+  expect(rows()).toHaveLength(2)
   expect(rows()[0]).toContain('로그인한 사람을 알 수 없습니다')
   expect(rows()[1]).toContain('bo@example.test')
 
   const [row] = screen.getAllByTestId('connect-left')
   if (!row) throw new Error('no folder')
   fireEvent.click(within(row).getByRole('button', { name: /^로그인 지우기/ }))
+  expect(row.textContent).toContain('이 컴퓨터에 남은 codex 로그인 폴더를 지웁니다.')
   expect(removed).toEqual([])
   fireEvent.click(within(row).getByRole('button', { name: /^지우기/ }))
   await waitFor(() => { expect(rows()).toHaveLength(1) })
   expect(removed).toEqual([{ service: 'codex', kept_login: 'k2' }])
 })
 
-it('says that the folders could not be read, and reads them again', async () => {
+it('says that the folders could not be read, reads them again, and shows nothing where every one is offered above', async () => {
   const answer = vi.fn(async () => json({ error: 'locked' }, 503))
   vi.stubGlobal('fetch', answer)
-  await open()
-  const again = within(await screen.findByRole('alert')).getByRole('button', { name: '다시 읽기' })
-  answer.mockImplementation(async () => json({ accounts: [folder('claude', 'k3', UNREAD)] }))
-  fireEvent.click(again)
-  await waitFor(() => { expect(rows()).toHaveLength(1) })
-  expect(screen.queryByRole('alert')).toBeNull()
+  const { container } = await open()
+  const again = async () => within(await screen.findByRole('alert')).getByRole('button', { name: '다시 읽기' })
+  await again()
+  answer.mockImplementation(async () => json({ accounts: [folder('codex', 'k1', { state: 'read', email: 'ada@example.test', plan: [] })] }))
+  fireEvent.click(await again())
+  await waitFor(() => { expect(screen.queryByRole('alert')).toBeNull() })
+  expect(container.textContent).toBe('')
 })

@@ -24,9 +24,23 @@ beforeEach(() => {
 })
 afterEach(() => { close?.(); close = undefined; document.body.replaceChildren(); vi.unstubAllGlobals() })
 
-/** The page with one opened song, and the pitches it played each time. */
+interface Performance {
+  ticks: number
+  notes: { id: string; port: number; channel: number; pitch: number }[]
+  events: { id?: string; kind: string; port: number; bytes: number[] }[]
+}
+
+/** Each note's pitch with the instrument and volume of its channel when it starts. */
+const sounds = ({ notes, events }: Performance) => notes.map(({ id, port, channel, pitch }) => {
+  const before = events.slice(0, events.findIndex(event => event.id === id))
+    .filter(event => event.kind === 'channel' && event.port === port && (event.bytes[0]! & 15) === channel).map(event => event.bytes)
+  return [pitch, before.filter(bytes => bytes[0]! >> 4 === 0xc).at(-1)?.[1],
+    before.filter(bytes => bytes[0]! >> 4 === 0xb && bytes[1] === 7).at(-1)?.[2]]
+})
+
+/** The page with one opened song, the songs it played and the pitches of each. */
 async function studio(song: { id: string }, firstTrack: string) {
-  const heard: number[][] = []
+  const heard: number[][] = [], files: Performance[] = [], previews: unknown[] = [], players: { tickPosition: number }[] = []
   let moved: (event: { currentTick: number }) => void = () => {}
   const host = document.createElement('main')
   document.body.append(host)
@@ -34,32 +48,38 @@ async function studio(song: { id: string }, firstTrack: string) {
     switch (request.op) {
       case 'list': return { projects: [song] }
       case 'open': return song
+      case 'save': return { ...song, revision: 'r2' }
       default: throw new Error('Unexpected command: ' + request.op)
     }
   })
-  const playing = 1
+  const paused = 0, playing = 1
   close = mountStudio(host, {
     command, recordDiagnostic: async () => {}, signal: new AbortController().signal, project: song.id,
     remember() {}, recall() {}, playingState: playing,
     loadSoundFont: async () => new Uint8Array(),
-    previewMidi: () => ({ notes: [] }),
+    previewMidi: (_channel: number, sound: unknown) => { previews.push(sound); return { notes: [] } },
     readSmf: (bytes: Uint8Array) => midiSourcePattern(importMidiSource(bytes)),
+    swapSong: (synth: { loadMidiFile(song: Performance): void }, song: Performance) => synth.loadMidiFile(song),
     createSynth() {
       let changed: (event: { state: number }) => void = () => {}
-      return {
+      const player = {
         positionChanged: { on(listener: typeof moved) { moved = listener } }, finished: { on() {} },
         stateChanged: { on(listener: typeof changed) { changed = listener } },
-        loadSoundFont() {}, stop() {}, destroy() {}, pause() {},
-        loadMidiFile(file: { notes: { pitch: number }[] }) {
-          if (file.notes.length) heard.push(file.notes.map(note => note.pitch))
+        tickPosition: 0, loadSoundFont() {}, stop() {}, destroy() {}, pause() { changed({ state: paused }) },
+        loadMidiFile(file: Performance) {
+          if (!file.notes.length) return
+          files.push(file)
+          heard.push(file.notes.map(note => note.pitch))
         },
         play() { changed({ state: playing }); return true },
       }
+      players.push(player)
+      return player
     },
   })
   const field = (id: string) => host.querySelector<HTMLInputElement>('[data-el=' + id + ']')!
   await vi.waitFor(() => expect(field('trackName').textContent).toBe(firstTrack))
-  return { host, field, heard, command, moveTo: (currentTick: number) => moved({ currentTick }) }
+  return { host, field, heard, files, previews, command, players, moveTo: (currentTick: number) => moved({ currentTick }) }
 }
 
 it('plays, mutes and edits an opened song without asking the host again', async () => {
@@ -83,12 +103,47 @@ it('plays, mutes and edits an opened song without asking the host again', async 
   expect(new Set(command.mock.calls.map(([request]) => request.op))).toEqual(new Set(['list', 'open']))
 })
 
-it('plays a new part before it is saved, and gives a phrase no second drum part', async () => {
+it('plays a track with the instrument and volume chosen for it, and saves them', async () => {
+  // Both tracks are on one channel, as many MIDI files have them, and the file sets its volume and pan.
+  const mix = [[7, 80], [10, 20]].map(([controller, value]) => ({ tick: 0, kind: 'channel', bytes: [0xb0, controller, value] }))
+  const midi = midiSourceFromTracks([[...mix, ...track(0, 'Bass', 40)], track(0, 'Keys', 72)], { ppq: 480 })
+  const { field, files, previews, command } = await studio({ id: 'song', title: 'Song', revision: 'r1', kind: 'midi', source: null, parts: [], midi,
+    ...describePerformance({ kind: 'midi' }, midi) }, 'Bass')
+  const choose = (id: string, value: string) => {
+    field(id).value = value
+    field(id).dispatchEvent(new Event('change'))
+  }
+  choose('program', '33')
+  await vi.waitFor(() => expect(previews.at(-1)).toEqual({ program: 33, level: 80, pan: 20 }))
+  // Each change is heard at once, also while a range repeats.
+  field('loopB').value = '2'
+  field('loop').click()
+  field('play').click()
+  await vi.waitFor(() => expect(sounds(files.at(-1)!)).toEqual([[40, 33, 80], [72, undefined, 80]]))
+  choose('level', '50')
+  await vi.waitFor(() => expect(sounds(files.at(-1)!)).toEqual([[40, 33, 40], [72, undefined, 80]]))
+  field('undo').click()
+  await vi.waitFor(() => expect(sounds(files.at(-1)!)).toEqual([[40, 33, 80], [72, undefined, 80]]))
+  expect(field('level').value).toBe('100')
+  field('save').click()
+  await vi.waitFor(() => expect(command).toHaveBeenCalledWith(expect.objectContaining({ op: 'save', sounds: { 'track-0-0': { program: 33 } } })))
+})
+
+it('plays a new part before it is saved, and gives a phrase file no second drum part', async () => {
   const kit = { id: 'kit', name: 'Kit', channel: 9, program: 0, level: 30, pan: 0, muted: false, solo: false,
     notes: [{ id: 'snare', pitch: 38, tick: 0, duration: 240, velocity: 90 }] }
   const midi = midiSourceFromTracks([[{ tick: 1920, kind: 'meta', type: 0x2f, data: [] }]], { ppq: 480 })
-  const { host, field, heard } = await studio({ id: 'phrase', title: 'Phrase', revision: 'r1', kind: 'phrase', source: null, midi,
-    ...describePerformance({ kind: 'midi' }, midi), tracks: [], parts: [kit] }, 'Kit')
+  const phrase = { title: 'Phrase', revision: 'r1', kind: 'phrase', source: null, midi,
+    ...describePerformance({ kind: 'midi' }, midi), tracks: [], parts: [kit] }
+  const song = await studio({ id: 'song', ...phrase }, 'Kit')
+  song.field('instrument').value = 'drums'
+  song.field('addTrack').click()
+  await vi.waitFor(() => expect(song.field('trackName').textContent).toBe('Drums'))
+  expect(song.host.querySelectorAll('[aria-label$="음소거"]')).toHaveLength(2)
+  close?.()
+  song.host.remove()
+
+  const { host, field, heard } = await studio({ id: 'native-phrase', ...phrase }, 'Kit')
   const add = (instrument: string) => {
     field('instrument').value = instrument
     field('addTrack').click()
@@ -103,6 +158,76 @@ it('plays a new part before it is saved, and gives a phrase no second drum part'
   field('insert').click()
   field('play').click()
   await vi.waitFor(() => expect(heard.at(-1)).toEqual([38, 40]))
+})
+
+it('repeats a range to its end when the notes before it stop earlier', async () => {
+  const notes = [0, 3360].map(tick => ({ id: 'at ' + tick, tick, pitch: 60, duration: 480, velocity: 90 }))
+  const midi = midiSourceFromTracks([[{ tick: 0, kind: 'meta', type: 0x2f, data: [] }]], { ppq: 480 })
+  const { field, files } = await studio({ id: 'song', title: 'Song', revision: 'r1', kind: 'phrase', source: null, midi,
+    ...describePerformance({ kind: 'midi' }, midi), tracks: [], parts: [{ id: 'bass', name: 'Bass', channel: 0, notes }] }, 'Bass')
+  const roll = field('roll').querySelector('canvas')!
+  vi.spyOn(roll, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 862, 333))
+  vi.spyOn(roll, 'getContext').mockReturnValue(null)
+  Object.defineProperty(roll, 'setPointerCapture', { value() {} })
+  field('zoom').value = '16'
+  field('zoom').dispatchEvent(new Event('change'))
+  field('loopB').value = '8'
+  field('loop').click()
+  field('play').click()
+  await vi.waitFor(() => expect(files.at(-1)?.notes).toHaveLength(2))
+  // Sixteen 50px beats after the keys, and C4 in the middle. The last note is on beat seven.
+  roll.dispatchEvent(new PointerEvent('pointerdown', { button: 0, pointerId: 1, clientX: 62 + 7.5 * 50, clientY: 150 }))
+  field('delete').click()
+  await vi.waitFor(() => expect(files.at(-1)?.notes).toHaveLength(1))
+  expect(files.at(-1)?.ticks).toBe(8 * 480)
+  // Played again, the range is still that of the song.
+  field('stop').click()
+  field('play').click()
+  await vi.waitFor(() => expect(files).toHaveLength(3))
+  expect(field('loop').getAttribute('aria-pressed')).toBe('true')
+})
+
+// The player finishes only by playing the last tick. Started after it, it waits in silence.
+it('starts where the page stands, and over again where nothing is left to play', async () => {
+  const midi = midiSourceFromTracks([track(0, 'Bass', 60)], { ppq: 480 })
+  const { field, players } = await studio({ id: 'song', title: 'Song', revision: 'r1', kind: 'midi', source: null, parts: [], midi,
+    ...describePerformance({ kind: 'midi' }, midi) }, 'Bass')
+  const goTo = (tick: string) => {
+    field('seek').value = tick
+    field('seek').dispatchEvent(new Event('input'))
+  }
+  goTo('1920')
+  field('play').click()
+  await vi.waitFor(() => expect(field('play').textContent).toBe('일시정지'))
+  expect(players[0]!.tickPosition).toBe(0)
+  goTo('1920')
+  expect(players[0]!.tickPosition).toBe(1919)
+
+  field('play').click()
+  field('loopA').value = '1'
+  field('loopB').value = '2'
+  field('loop').click()
+  goTo('1200')
+  field('play').click()
+  expect(field('play').textContent).toBe('일시정지')
+  expect(players[0]!.tickPosition).toBe(480)
+  // Placed before the range, the player would play it once and then nothing.
+  goTo('0')
+  expect(players[0]!.tickPosition).toBe(480)
+
+  // After the range in the pause, which is then taken off.
+  field('play').click()
+  goTo('1200')
+  expect(players[0]!.tickPosition).toBe(959)
+  field('loop').click()
+  field('play').click()
+  expect(players[0]!.tickPosition).toBe(1200)
+
+  field('stop').click()
+  field('play').click()
+  goTo('1920')
+  await vi.waitFor(() => expect(field('play').textContent).toBe('일시정지'))
+  expect(players[1]!.tickPosition).toBe(1919)
 })
 
 // Beside a band's score each of these has Chrome lay the page out again for 30 ms,

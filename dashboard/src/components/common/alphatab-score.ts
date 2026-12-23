@@ -400,11 +400,13 @@ function readVlq(data: Uint8Array, start: number, end: number): { value: number;
   return { value, next: pos }
 }
 
-export const GENERAL_MIDI_VOLUME = 100
+const GENERAL_MIDI_VOLUME = 100
 const FULL_EXPRESSION = 127
 const PITCH_BEND_CENTER = 8192
 const PERCUSSION_CHANNEL = 9
 const PORT_CHANNELS = 16
+// The drum kits of sonivox.sf2, which this page plays with.
+const DRUM_KITS: ReadonlySet<number> = new Set([0, 8, 32, 40])
 
 /**
  * Parse a Standard MIDI File (SMF Format 0 or 1) binary buffer into an
@@ -429,10 +431,15 @@ export function parseSmfBytes(
   const midiFile = new alphaTab.midi.MidiFile()
   midiFile.division = division
   const handler = new alphaTab.midi.AlphaSynthMidiFileHandler(midiFile)
-  // Each MIDI port has channels of its own. AlphaSynth takes them all in one row,
-  // but plays its drum kit on channel 9 only. The channel after a file's last is
-  // its metronome, which it keeps silent for files loaded later too, so every port
-  // is opened whole and leaves that place after it free.
+  // Each MIDI port has channels of its own. AlphaSynth takes them all in one row.
+  // The channel after a file's last is its metronome, which it keeps silent for
+  // files loaded later too, so every port is opened whole and leaves that place
+  // after it free.
+  //
+  // It plays drums on channel 9 by itself. The drum channel of a further port gets
+  // the bank of the kits, 128, and can be given only a kit the SoundFont has. Of
+  // the kits AlphaSynth loads only the keys channel 9 names, so the keys of a
+  // further port are named there with a press that makes no sound.
   //
   // AlphaSynth has no default instrument: a channel that plays before any Program
   // Change renders NaN samples, so nothing is heard. It also starts at full volume.
@@ -440,17 +447,24 @@ export function parseSmfBytes(
   // before the queued events, so a file's own event at the same tick follows them
   // and wins.
   const opened = new Set<number>()
+  const furtherKeys = new Set<number>()
   const synthChannel = (port: number, channel: number): number => {
     const first = port * (PORT_CHANNELS + 1)
     if (!opened.has(port)) {
       opened.add(port)
+      if (port > 0) {
+        handler.addControlChange(0, 0, first + PERCUSSION_CHANNEL, alphaTab.midi.ControllerType.BankSelectCoarse, 1)
+        handler.addControlChange(0, 0, first + PERCUSSION_CHANNEL, alphaTab.midi.ControllerType.BankSelectFine, 0)
+      }
       for (let each = first; each < first + PORT_CHANNELS; each += 1) {
         handler.addProgramChange(0, 0, each, 0)
         handler.addControlChange(0, 0, each, alphaTab.midi.ControllerType.VolumeCoarse, GENERAL_MIDI_VOLUME)
       }
     }
-    return channel === PERCUSSION_CHANNEL && port > 0 ? synthChannel(0, channel) : first + channel
+    return first + channel
   }
+  // A song that plays nothing yet gets its first notes while it plays.
+  synthChannel(0, 0)
   // MidiFile searches back through every later event when one is added out of
   // tick order, as each further track's events are. They wait here and are added
   // in tick order; events of one tick keep the file's order.
@@ -547,6 +561,8 @@ export function parseSmfBytes(
 
       const eventKind = status & 0xf0
       const channel = synthChannel(port, status & 0x0f)
+      const isDrums = (status & 0x0f) === PERCUSSION_CHANNEL
+      const isFurtherKit = port > 0 && isDrums
       const tick = absTick
 
       if (eventKind === 0x90 || eventKind === 0x80) {
@@ -556,14 +572,20 @@ export function parseSmfBytes(
         // Play the original events: releases may be on a different track,
         // and repeated attacks on the same key have no unique voice ID.
         const Event = eventKind === 0x90 && vel > 0 ? alphaTab.midi.NoteOnEvent : alphaTab.midi.NoteOffEvent
+        if (isFurtherKit && !furtherKeys.has(key)) {
+          furtherKeys.add(key)
+          midiFile.addEvent(new alphaTab.midi.NoteOnEvent(0, 0, PERCUSSION_CHANNEL, key, 0))
+        }
         const event = new Event(trackIdx, tick, channel, key, vel)
         queue(tick, () => midiFile.addEvent(event))
+        // The notation shows pitches, and the keys of drums are none.
+        if (isDrums) continue
         const noteKey = `${channel}:${key}`
         if (eventKind === 0x90 && vel > 0) {
           const prev = activeNotes.get(noteKey)
           if (prev) {
             const dur = Math.max(1, absTick - prev.start)
-            if (channel !== 9 && previewNotes.length < 96) {
+            if (previewNotes.length < 96) {
               previewNotes.push({ start: prev.start, duration: dur, key })
             }
           }
@@ -573,7 +595,7 @@ export function parseSmfBytes(
           if (started) {
             activeNotes.delete(noteKey)
             const dur = Math.max(1, absTick - started.start)
-            if (channel !== 9 && previewNotes.length < 96) {
+            if (previewNotes.length < 96) {
               previewNotes.push({ start: started.start, duration: dur, key })
             }
           }
@@ -590,12 +612,13 @@ export function parseSmfBytes(
             handler.addControlChange(trackIdx, tick, channel, ControllerType.ExpressionControllerCoarse, FULL_EXPRESSION)
             handler.addBend(trackIdx, tick, channel, PITCH_BEND_CENTER)
           })
-        } else {
+        } else if (!isFurtherKit || (controller !== ControllerType.BankSelectCoarse && controller !== ControllerType.BankSelectFine)) {
           queue(tick, () => handler.addControlChange(trackIdx, tick, channel, controller as AlphaTabNs.midi.ControllerType, value))
         }
       } else if (eventKind === 0xc0) {
         if (cur >= chunkEnd) break
-        const program = bytes[cur++]! & 0x7f
+        const named = bytes[cur++]! & 0x7f
+        const program = isFurtherKit && !DRUM_KITS.has(named) ? 0 : named
         queue(tick, () => handler.addProgramChange(trackIdx, tick, channel, program))
       } else if (eventKind === 0xe0) {
         if (cur + 1 >= chunkEnd) break
@@ -611,11 +634,9 @@ export function parseSmfBytes(
 
     // Estimate preview notation for an unpaired attack on this track.
     for (const [noteKey, started] of activeNotes) {
-      const [chStr, keyStr] = noteKey.split(':')
-      const channel = Number(chStr)
-      const key = Number(keyStr)
+      const key = Number(noteKey.split(':')[1])
       const dur = Math.max(division / 4, absTick - started.start)
-      if (channel !== 9 && previewNotes.length < 96) {
+      if (previewNotes.length < 96) {
         previewNotes.push({ start: started.start, duration: dur, key })
       }
     }

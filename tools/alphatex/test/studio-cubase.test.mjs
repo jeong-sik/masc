@@ -222,6 +222,57 @@ test('a part added in Studio survives a CPR that gained a track in Cubase', asyn
   assert.deepEqual([again.parts.map(p => [p.name, p.channel]), again.tracks.map(t => [t.name, t.channels])], [[['Bass', 14]], [['Keys', [15]], ['Pad', [13]]]])
 })
 
+test('the sound of a Cubase track stays with the track of its name when the CPR is put in again', async t => {
+  const root = await library(t)
+  const song = (...tracks) => cubaseProject(4, {}, w => {
+    w.a.put(uint(tracks.length))
+    for (const [name, firstNote = 0] of tracks) w.track('MInstrumentTrackEvent', name, [() => w.a.object('MMidiPartEvent', () => {
+      w.place(0, 7680); w.midiPart(name, [() => w.note(firstNote, 60, 100, 480)]) })])
+  }).toString('base64')
+  const made = await studioCommand(root, { op: 'import', name: 'song.cpr', data: song(['Keys'], ['Vox'], ['Vox']) })
+  const sounds = Object.fromEntries([4, 53, 54].map((program, index) => [made.tracks[index].id, { program }]))
+  const saved = await studioCommand(root, { op: 'save', id: made.id, revision: made.revision, sounds })
+  await studioCommand(root, { op: 'reimport', id: made.id, revision: saved.revision, name: 'song.cpr', data: song(['Vox', 960], ['Pad'], ['Vox', 480], ['Vox']) })
+  const again = await studioCommand(root, { op: 'open', id: made.id })
+  assert.deepEqual(again.tracks.toSorted((a, b) => a.index - b.index).map(track => [track.name, track.sound?.program]),
+    [['Vox', 53], ['Pad', undefined], ['Vox', 54], ['Vox', undefined]])
+})
+
+const held = [w => w.note(0, 60, 100, 480), w => w.note(240, 60, 100, 480)]
+
+test('notes that come to overlap in Cubase keep the sound of their track', async t => {
+  const root = await library(t), sound = { program: 4, level: 70 }
+  const song = notes => oneTrack(w => notes.map(note => () => note(w))).toString('base64')
+  const made = await studioCommand(root, { op: 'import', name: 'song.cpr', data: song(held.slice(0, 1)) })
+  let state = await studioCommand(root, { op: 'save', id: made.id, revision: made.revision, sounds: { [made.tracks[0].id]: sound } })
+  const reimport = async notes => {
+    state = await studioCommand(root, { op: 'reimport', id: made.id, revision: state.revision, name: 'song.cpr', data: song(notes) })
+    return state.tracks.map(track => [track.name, track.sound])
+  }
+  assert.deepEqual(await reimport(held), [['Keys', sound], ['Keys (2)', sound]])
+  // A layer that is already there keeps what was chosen for it, also nothing.
+  state = await studioCommand(root, { op: 'save', id: made.id, revision: state.revision, sounds: { [state.tracks[0].id]: sound } })
+  assert.deepEqual(await reimport(held), [['Keys', sound], ['Keys (2)', undefined]])
+})
+
+test('a track that is called like a layer keeps its sound when such a layer comes and goes', async t => {
+  const root = await library(t)
+  const song = keys => cubaseProject(4, {}, w => {
+    w.a.put(uint(2))
+    for (const [name, notes] of [['Keys', keys], ['Keys (2)', held.slice(0, 1)]]) w.track('MInstrumentTrackEvent', name, [() =>
+      w.a.object('MMidiPartEvent', () => { w.place(0, 7680); w.midiPart(name, notes.map(note => () => note(w))) })])
+  }).toString('base64')
+  const made = await studioCommand(root, { op: 'import', name: 'song.cpr', data: song(held.slice(0, 1)) })
+  const sounds = Object.fromEntries(made.tracks.map(track => [track.id, { program: track.name === 'Keys' ? 4 : 56 }]))
+  let state = await studioCommand(root, { op: 'save', id: made.id, revision: made.revision, sounds })
+  const programs = async keys => {
+    state = await studioCommand(root, { op: 'reimport', id: made.id, revision: state.revision, name: 'song.cpr', data: song(keys) })
+    return Object.fromEntries(state.tracks.map(track => [track.name, track.sound?.program]))
+  }
+  assert.deepEqual(await programs(held), { Keys: 4, 'Keys (2)': 56, 'Keys (3)': 4 })
+  assert.deepEqual(await programs(held.slice(0, 1)), { Keys: 4, 'Keys (2)': 56 })
+})
+
 test('a reimported revision shows the name and warnings of its own CPR', async t => {
   const root = await library(t)
   const overlapping = oneTrack(w => [() => w.note(0, 60, 100, 480), () => w.note(240, 60, 100, 480)])

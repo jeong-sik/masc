@@ -8,7 +8,7 @@ import { saveProject, projectMidi } from './sequencer-files.mjs'
 import { validateProject } from './sequencer-project.mjs'
 import { validateSound } from './project-sound.mjs'
 import { editMidiSourceMeters, editMidiSourceTempos, midiSourceFromEvents, midiSourceInfo } from './midi-source.mjs'
-import { applySourceEdits, describePerformance, normalizeParts, performanceMidi, validatePartRoutes } from './studio-performance.mjs'
+import { applySourceEdits, describeDraft, normalizeParts, normalizeSounds, performanceMidi, validatePartRoutes } from './studio-performance.mjs'
 
 const nativeId = name => 'native-' + Buffer.from(name).toString('base64url')
 function nativeName(id) {
@@ -94,13 +94,15 @@ export async function nativeCommand(root, request, { readOwned, fork, markSaveEf
     : request.parts === undefined ? doc : phraseWithParts(doc, parts)
   const title = kind === 'phrase' ? edited.title : edited.name
   const source = kind === 'midi' ? { name: basename(doc.name), data: doc.original } : null
-  const backing = kind === 'midi' ? describePerformance({ kind }, edited) : null
+  const sounds = normalizeSounds(request.sounds ?? {})
+  if (kind === 'phrase' && Object.keys(sounds).length) throw new Error('Set the sound of a phrase track on its part')
+  const backing = kind === 'midi' ? describeDraft({ kind }, doc, edited, sounds) : null
   if (backing) validatePartRoutes(parts, backing.tracks)
   if (request.op === 'export') {
     if (request.format === 'original' && source) return source
     if (request.format !== 'midi') throw new Error('Choose MIDI export')
     let data
-    if (kind === 'midi') data = Buffer.from(await performanceMidi({ kind }, edited, parts, request.audibleTracks))
+    if (kind === 'midi') data = Buffer.from(await performanceMidi({ kind }, edited, parts, request.audibleTracks, sounds))
     else {
       const audible = request.audibleTracks && new Set(request.audibleTracks)
       const playback = audible ? { ...edited, tracks: edited.tracks.map(track => ({
@@ -112,13 +114,15 @@ export async function nativeCommand(root, request, { readOwned, fork, markSaveEf
     return { name: title.replace(/[\\/]/gu, '-') + ext, data: data.toString('base64') }
   }
   if (request.op === 'save-as') {
-    if (kind === 'midi') return fork(playedMidi(edited), parts)
+    if (kind === 'midi') return fork(playedMidi(edited), parts, sounds)
     if (typeof request.title !== 'string' || !request.title.trim()) throw new Error('Name the new project')
     const filename = 'phrase-' + randomUUID() + '.json'
     await saveProject(join(root, filename), { ...edited, title: request.title.trim() }, null, markSaveEffect)
     return nativeCommand(root, { id: nativeId(filename), op: 'open' }, { readOwned, fork })
   }
-  if (request.op === 'save' && kind === 'midi' && parts.length) throw new Error('Save as a Studio project to retain added MIDI parts')
+  if (request.op === 'save' && kind === 'midi' && (parts.length || Object.keys(sounds).length)) {
+    throw new Error('Save as a Studio project to retain added MIDI parts and track sounds')
+  }
   let nextRevision = revision
   if (request.op === 'save') {
     try { nextRevision = await saveProject(path, edited, revision, markSaveEffect) }

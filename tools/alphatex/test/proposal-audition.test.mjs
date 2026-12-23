@@ -109,5 +109,7 @@ test('a released pedal-held key sounds at entry, yields to a retrigger and relea
     [50, 0, 2, 80], [50, 2, 2, 96], [55, 5, 5, 77],
   ])
   assert.deepEqual(clip.events.filter(e => e.bytes?.[0] === 0x80).map(e => e.bytes[2]), [79, 76])
-  await assert.rejects(auditionMidi(original, { startTick: 0, endTick: Number.MAX_SAFE_INTEGER }), /final bar/)
+  // A repeated range opens bars after the end of the song, which are silent.
+  const after = midiSourcePattern(importMidiSource(await auditionMidi(original, { startTick: 1920, endTick: 3840 })))
+  assert.deepEqual([after.notes, after.ticks], [[], 1920])
 })

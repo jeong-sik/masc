@@ -108,6 +108,23 @@ describe('parseSmfBytes playback', () => {
     expect(sameSound(render(smf(9, 38, port(1))), render(smf(9, 38)))).toBe(true)
   })
 
+  it('plays the drums of a further port with the kit and volume they have there', () => {
+    const port = (number: number) => [0x00, 0xff, 0x21, 0x01, number]
+    const quietFirst = [0x00, 0xb9, 7, 1, ...port(1)]
+    for (const kit of [0, 8, 16, 24, 25, 32, 40, 48, 56]) {
+      const named = [0x00, 0xb9, 0, 0, 0x00, 0xc9, kit]
+      expect(sameSound(render(smf(9, 38, [...quietFirst, ...named])), render(smf(9, 38, named)))).toBe(true)
+    }
+  })
+
+  it('draws the pitches of a file, and the drums of no port', () => {
+    const port = [0x00, 0xff, 0x21, 0x01, 1]
+    const drawn = (bytes: Uint8Array) => parseSmfBytes(alphaTab, bytes).notationAlphaTex
+    expect(drawn(smf(0, 69, port))).toContain('A4')
+    expect(drawn(smf(9, 38))).toBeNull()
+    expect(drawn(smf(9, 38, port))).toBeNull()
+  })
+
   it('plays the channels and ports an edited song adds while its player is open', () => {
     const before = smf(0, 69)
     expect(sameSound(render(smf(1, 69), before), render(smf(1, 69)))).toBe(true)

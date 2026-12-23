@@ -3,7 +3,7 @@ import { mkdtemp, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { tmpdir, homedir } from 'node:os'
 import { randomUUID } from 'node:crypto'
-import { normalizeParts, validatePartRoutes } from './studio-performance.mjs'
+import { lacksChannel, newPartSound, normalizeParts, validatePartRoutes } from './studio-performance.mjs'
 import { studioCommand } from './studio-command.mjs'
 import { saveStudioFromTui } from './studio-tui-commands.mjs'
 import { projectClock, playStudio, studioWorker } from './studio-tui-playback.mjs'
@@ -17,6 +17,8 @@ import { transmit, retire, place } from './terminal.mjs'
 import { barSpan, meterSegments } from './meter-bars.mjs'
 
 const targetPath = value => value.startsWith('~/') ? join(homedir(), value.slice(2)) : resolve(value)
+// What the song plays a track with: the instrument set for it, or the file's.
+const programOf = track => track.sound?.program ?? track.program
 const noteValues = ['1/1', '1/2', '1/4', '1/8', '1/16', '1/32', '1/64']
 const help = [
   't  focus track list · arrows select · Enter edit · f follows the playhead',
@@ -113,10 +115,8 @@ export async function viewStudio(project, options) {
     draft = next.draft; current = next.current; trackId = next.trackId
   }
   async function addPart(name, kind) {
-    const used = new Set(tracks().flatMap(t => t.channels ?? [t.channel]))
-    const channel = kind === 'drums' ? 9 : Array.from({ length: 16 }, (_, i) => i).find(i => i !== 9 && !used.has(i))
-    if (channel === undefined) throw new Error('All melodic MIDI channels are in use')
-    const part = { id: randomUUID(), name, channel, ...(kind === 'bass' ? { program: 33 } : {}), notes: [] }
+    const part = { id: randomUUID(), name, ...newPartSound(current, kind === 'drums', kind === 'bass' ? 33 : 0), notes: [] }
+    if (lacksChannel(current, current.parts, part)) throw new Error(kind === 'drums' ? 'This phrase file has a drum part already' : 'This phrase file has no MIDI channel left for another part')
     await edit({ ...draft, parts: [...draft.parts, part] })
     trackPitches.set(trackId, pitch); trackId = part.id; mode = 'piano'; trackFocus = false
     if (kind === 'drums') pitch = 36
@@ -215,7 +215,7 @@ export async function viewStudio(project, options) {
     const t = track()
     if (!t || isMuted(t)) return
     const clock = projectClock(current)
-    audition.note(t.channel, t.program ?? 0, n, clock.seconds(n.tick + n.duration) - clock.seconds(n.tick))
+    audition.note(t.channel, programOf(t) ?? 0, n, clock.seconds(n.tick + n.duration) - clock.seconds(n.tick))
   }
   async function save(asTitle) {
     if (!asTitle && !dirty()) return
@@ -359,7 +359,7 @@ export async function viewStudio(project, options) {
       tracks: trackList(all, t, trackFocus, isMuted, isSolo, view.body, view.sidebar && t ? [
         [['Inspector', [bold]]],
         current.parts.includes(t) ? 'MIDI part' : current.kind === 'gp' ? 'Guitar Pro track' : 'MIDI source',
-        `Ch ${(t.channels ?? [t.channel]).map(ch => ch + 1).join(', ')}${t.program === undefined ? '' : '   Program ' + (t.program + 1)}`,
+        `Ch ${(t.channels ?? [t.channel]).map(ch => ch + 1).join(', ')}${programOf(t) === undefined ? '' : '   Program ' + (programOf(t) + 1)}`,
         `${t.notes.length} notes`,
         [['m Mute ', [mutedInk]], [isMuted(t) ? 'on' : 'off', isMuted(t) ? [attention] : []],
           ['   o Solo ', [mutedInk]], [isSolo(t) ? 'on' : 'off', isSolo(t) ? [green] : []]],

@@ -215,7 +215,9 @@ val recover_for_process_start :
     generation: the judgment lane is a read-only model call and each claim
     starts a fresh walk, so a run a restart cut, or one whose record masc
     could not write, is dispatched again and spends tokens and nothing else.
-    The return value is the number of roots released.
+    The return value is the number of roots released. Each released [Blocked]
+    root leaves one log line with its reason and time, which the rewritten
+    ledger no longer holds.
     Old schema rows and non-tail malformed JSON are rejected without migration.
     A torn final append is truncated under the ledger lock. *)
 

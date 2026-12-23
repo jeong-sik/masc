@@ -2337,13 +2337,14 @@ let test_a_blocked_root_holds_its_candidate_until_a_restart () =
   ignore (roots ~base_path [ pending ] : P.t list);
   let owner = P.Worker_epoch.generate () in
   let claimed = claim ~base_path ~worker_epoch:owner ~now:2.0 in
+  let reason = P.Candidate_membership_conflict "candidate ledger lacks partition member" in
   let blocked =
     P.block
       ~now:3.0
       ~worker_epoch:owner
       ~base_path
       ~partition:claimed
-      (P.Candidate_membership_conflict "candidate ledger lacks partition member")
+      reason
     |> ok "block the root"
     |> fsynced "block the root"
   in
@@ -2357,6 +2358,7 @@ let test_a_blocked_root_holds_its_candidate_until_a_restart () =
   (match ok "load before the restart" (P.load ~base_path ~keeper_name:"alpha") with
    | [ only ] when only = blocked -> ()
    | _ -> Alcotest.fail "a settle or a replay moved the Blocked root");
+  let since_seq = (Log.Ring.bounds ()).total - 1 in
   Alcotest.(check int)
     "a restart releases the Blocked root"
     1
@@ -2371,6 +2373,20 @@ let test_a_blocked_root_holds_its_candidate_until_a_restart () =
        true
        (P.Generation.is_direct_successor ~previous:blocked.generation generation)
    | _ -> Alcotest.fail "a restart did not return the Blocked root to Ready");
+  Alcotest.(check (list string))
+    "one log line keeps the reason and time the ledger dropped"
+    [ Printf.sprintf
+        "board_attention_partition_released keeper=alpha candidate=%s partition=%s blocked_at=3.000 reason=%s"
+        blocked.candidate_id
+        blocked.partition_id
+        (Yojson.Safe.to_string (P.blocked_reason_to_yojson reason))
+    ]
+    (List.filter_map
+       (fun (entry : Log.Ring.entry) ->
+          if String.starts_with ~prefix:"board_attention_partition_released" entry.message
+          then Some entry.message
+          else None)
+       (Log.Ring.recent ~module_filter:"Keeper" ~since_seq ()));
   let again = claim ~base_path ~worker_epoch:(P.Worker_epoch.generate ()) ~now:6.0 in
   Alcotest.(check string)
     "the released root is claimed for the same candidate"

@@ -215,7 +215,7 @@ related: ["exact-request-waits-only-for-a-seat", "one-slot-fault-judgment-for-ev
   - 판단은 읽기만 하는 모델 호출이고, 새로 잡을 때마다 걸음을 처음부터 걷는다. 재시작이 끊은 걸음을 다시 걷는 까닭과 같다.
   - 전에는 원장이 계속 안 써지면 `Blocked` 도 못 써서 `Running` 으로 남았다가 재시작 때 돌아왔다. 한 번만 안 써진 글은 `Blocked` 로 적혀 영영 남았다. 12-22~23 에 원장 잠금이 한 번씩 겹쳐 13건이 그렇게 남았다.
   - reason 은 가르지 않는다. 두 원장이 아직 어긋나 있으면 다음에 잡을 때 모델을 부르지 않고 다시 `Blocked` 가 된다.
-  - 비용: 걸음 중의 기록 고장이 그대로면 작업자가 뜰 때마다 그 글을 한 번 더 판단한다. 끊긴 `Running` 도 전부터 그렇다. 재시작 뒤에는 D6 의 기록 고장 수가 준다. 언제 왜 멈췄는지는 `board_attention_partition_blocked` 로그 줄에 남는다.
+  - 비용: 걸음 중의 기록 고장이 그대로면 작업자가 뜰 때마다 그 글을 한 번 더 판단한다. 끊긴 `Running` 도 전부터 그렇다. 재시작 뒤에는 D6 의 기록 고장 수가 준다. 언제 왜 멈췄는지는 로그에 남는다. 멈출 때 `board_attention_partition_blocked`, 풀릴 때 `board_attention_partition_released` 줄이다.
 
 ## 4. 정할 것
 

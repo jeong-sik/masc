@@ -50,6 +50,3 @@ val read : keepers_dir:string -> keeper_id:string -> limit:int -> t
     stay in [notes], distinct from an empty history. *)
 
 val to_json : t -> Yojson.Safe.t
-val of_json : Yojson.Safe.t -> (t, string) result
-(** Shared HTTP codec. Unknown kinds, malformed references and invalid clocks
-    reject rather than becoming successful empty activity. *)

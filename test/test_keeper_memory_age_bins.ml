@@ -6,7 +6,8 @@ let day = Masc_time_constants.day
 
 (* A fact first seen at 0 under a clock at [age]: the age is exact, with no
    rounding from subtracting it off a large clock. *)
-let index_at age = Age_bins.index (Age_bins.classify ~now:age 0.0)
+let index bin = Option.get (List.find_index (( = ) bin) Age_bins.bins)
+let index_at age = index (Age_bins.classify ~now:age 0.0)
 
 (* The four exact edges, written out here rather than read from the module. *)
 let exact_edges =
@@ -20,13 +21,13 @@ let exact_edges =
 let test_an_age_on_an_edge_starts_the_next_bin () =
   Alcotest.(check int) "24 bins" 24 (List.length Age_bins.bins);
   Alcotest.(check (list int)) "the bins run newest first"
-    (List.init 24 Fun.id) (List.map Age_bins.index Age_bins.bins);
+    (List.init 24 Fun.id) (List.map index Age_bins.bins);
   Alcotest.(check int) "a first_seen ahead of now is in the newest bin" 0
-    (Age_bins.index (Age_bins.classify ~now (now +. 100.0)));
+    (index (Age_bins.classify ~now (now +. 100.0)));
   Alcotest.(check int) "a fact seen now is in the newest bin" 0 (index_at 0.0);
   List.iter
     (fun (label, edge, age, bin) ->
-      Alcotest.(check int) (label ^ " starts its bin") bin (Age_bins.index (Age_bins.edge_bin edge));
+      Alcotest.(check int) (label ^ " starts its bin") bin (index (Age_bins.edge_bin edge));
       Alcotest.(check int) ("an age of exactly " ^ label) bin (index_at age);
       Alcotest.(check int) ("one second under " ^ label) (bin - 1) (index_at (age -. 1.0)))
     exact_edges;
@@ -55,12 +56,14 @@ let test_the_bins_between_two_edges_are_equal_log_steps () =
 
 let test_the_edge_words_are_the_edges () =
   Alcotest.(check bool) "the edges, youngest first, in the units people read" true
-    (List.map Age_bins.edge_span Age_bins.edges
+    (List.map Age_bins.edge_span Age_bins.[ Hour; Day; Week; Month ]
      = Age_bins.[ Hours 1; Days 1; Days 7; Days 30 ])
 ;;
 
+let total bins = List.fold_left (fun sum bin -> sum + Age_bins.count bins bin) 0 Age_bins.bins
+
 let test_the_bins_add_up_to_the_facts () =
-  Alcotest.(check int) "no facts" 0 (Age_bins.total (Age_bins.of_first_seen ~now []));
+  Alcotest.(check int) "no facts" 0 (total (Age_bins.of_first_seen ~now []));
   let timestamps =
     [ now +. 10.0
     ; now -. 300.0
@@ -72,43 +75,18 @@ let test_the_bins_add_up_to_the_facts () =
     ]
   in
   let bins = Age_bins.of_first_seen ~now timestamps in
-  Alcotest.(check int) "every fact is counted once" (List.length timestamps) (Age_bins.total bins);
+  Alcotest.(check int) "every fact is counted once" (List.length timestamps) (total bins);
   Alcotest.(check int) "two facts under an hour" 2
     (Age_bins.count bins (List.hd Age_bins.bins));
   Alcotest.(check int) "one fact at 30 days or older" 1
-    (Age_bins.count bins (List.nth Age_bins.bins 23));
-  Alcotest.(check int) "adding two ladders adds their facts" (2 * List.length timestamps)
-    (Age_bins.total (Age_bins.add bins bins))
+    (Age_bins.count bins (List.nth Age_bins.bins 23))
 ;;
 
-let test_json_roundtrip () =
-  let bins = Age_bins.of_first_seen ~now [ now; now -. (3.0 *. hour); now -. (40.0 *. day) ] in
-  match Age_bins.of_json (Age_bins.to_json bins) with
-  | Error err -> Alcotest.fail err
-  | Ok decoded ->
-    List.iter
-      (fun bin ->
-        Alcotest.(check int) (Printf.sprintf "bin %d" (Age_bins.index bin))
-          (Age_bins.count bins bin) (Age_bins.count decoded bin))
-      Age_bins.bins
-;;
-
-let counts n value = `List (List.init n (fun _ -> `Int value))
-
-let test_json_rejects_every_other_shape () =
-  List.iter
-    (fun (label, json) ->
-      Alcotest.(check bool) label true (Result.is_error (Age_bins.of_json json)))
-    [ ( "the four-key object"
-      , `Assoc [ "under_hour", `Int 1; "under_day", `Int 2; "under_week", `Int 3; "older", `Int 4 ] )
-    ; "23 counts", counts 23 0
-    ; "25 counts", counts 25 0
-    ; "no counts", `List []
-    ; "a negative count", `List (`Int (-1) :: List.init 23 (fun _ -> `Int 0))
-    ; "a float count", `List (`Float 1.0 :: List.init 23 (fun _ -> `Int 0))
-    ; "null", `Null
-    ];
-  Alcotest.(check bool) "24 zero counts" true (Result.is_ok (Age_bins.of_json (counts 24 0)))
+let test_json_holds_the_counts_newest_first () =
+  let bins = Age_bins.of_first_seen ~now [ now; now -. (40.0 *. day) ] in
+  Alcotest.(check string) "24 counts"
+    ("[1," ^ String.concat "," (List.init 22 (fun _ -> "0")) ^ ",1]")
+    (Yojson.Safe.to_string (Age_bins.to_json bins))
 ;;
 
 let () =
@@ -121,9 +99,8 @@ let () =
             test_the_bins_between_two_edges_are_equal_log_steps
         ; Alcotest.test_case "the edge words are the edges" `Quick test_the_edge_words_are_the_edges
         ; Alcotest.test_case "the bins add up to the facts" `Quick test_the_bins_add_up_to_the_facts
-        ; Alcotest.test_case "json roundtrip" `Quick test_json_roundtrip
-        ; Alcotest.test_case "json rejects every other shape" `Quick
-            test_json_rejects_every_other_shape
+        ; Alcotest.test_case "json holds the counts, newest first" `Quick
+            test_json_holds_the_counts_newest_first
         ] )
     ]
 ;;

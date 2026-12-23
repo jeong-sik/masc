@@ -1488,6 +1488,123 @@ let install_workspace_message_mutation_invalidation ~sw =
     ignore (Atomic.compare_and_set Workspace_hooks.on_workspace_message_mutation_fn callback previous))
 ;;
 
+type autoboot_stop_reason =
+  | Boot_excluded of Keeper_runtime.autoboot_exclusion_reason
+  | Boot_meta_permanent of Keeper_runtime.boot_meta_failure_cause
+  | Boot_keepalive_permanent of Keeper_keepalive.start_keepalive_outcome
+  | Boot_workspace_superseded
+
+type autoboot_attempt_outcome =
+  | Boot_started
+  | Boot_retryable_failure
+  | Boot_permanent_stop of autoboot_stop_reason
+
+let autoboot_stop_reason_to_string = function
+  | Boot_excluded reason ->
+    "excluded:" ^ Keeper_runtime.autoboot_exclusion_reason_to_string reason
+  | Boot_meta_permanent cause ->
+    "boot_meta:" ^ Keeper_runtime.boot_meta_failure_cause_label cause
+  | Boot_keepalive_permanent outcome ->
+    "keepalive:" ^ Keeper_keepalive.start_keepalive_outcome_to_string outcome
+  | Boot_workspace_superseded -> "workspace_superseded"
+;;
+
+let classify_boot_meta_failure_cause
+      (cause : Keeper_runtime.boot_meta_failure_cause)
+  : autoboot_attempt_outcome
+  =
+  match cause with
+  | Keeper_runtime.Missing_meta
+  | Keeper_runtime.Config_invalid
+  | Keeper_runtime.Sandbox_profile_required
+  | Keeper_runtime.Sandbox_image_required
+  | Keeper_runtime.Sandbox_image_unresolved ->
+    Boot_permanent_stop (Boot_meta_permanent cause)
+  | Keeper_runtime.Meta_read_error
+  | Keeper_runtime.Materialization_failed ->
+    Boot_retryable_failure
+;;
+
+let classify_start_keepalive_outcome
+      (outcome : Keeper_keepalive.start_keepalive_outcome)
+  : autoboot_attempt_outcome
+  =
+  match outcome with
+  | Keeper_keepalive.Keepalive_started _
+  | Keeper_keepalive.Keepalive_already_registered _ ->
+    Boot_started
+  | Keeper_keepalive.Keepalive_lifecycle_denied _
+  | Keeper_keepalive.Keepalive_account_refused _ ->
+    Boot_permanent_stop (Boot_keepalive_permanent outcome)
+  | Keeper_keepalive.Keepalive_registration_rejected err ->
+    (match err with
+     | Keeper_registry.Registration_shutdown_reserved _
+     | Keeper_registry.Registration_intake_token_not_live
+     | Keeper_registry.Registration_event_queue_unavailable _
+     | Keeper_registry.Registration_turn_failure_streak_unavailable _ ->
+       Boot_permanent_stop (Boot_keepalive_permanent outcome)
+     | Keeper_registry.Registration_invalid health ->
+       (match health with
+        | Keeper_registry.Lifecycle_transaction_reserved _ ->
+          Boot_retryable_failure
+        | Keeper_registry.Healthy
+        | Keeper_registry.Meta_validation_failed _
+        | Keeper_registry.Required_field_missing _
+        | Keeper_registry.Base_path_mismatch _
+        | Keeper_registry.Name_mismatch _ ->
+          Boot_permanent_stop (Boot_keepalive_permanent outcome))
+     | Keeper_registry.Registration_lifecycle_reserved _ ->
+       Boot_retryable_failure)
+  | Keeper_keepalive.Keepalive_fiber_start_rejected err ->
+    (match err with
+     | Keeper_state_machine.Terminal_state _ ->
+       Boot_permanent_stop (Boot_keepalive_permanent outcome)
+     | Keeper_state_machine.Invalid_transition _
+     | Keeper_state_machine.Precondition_violation _ ->
+       Boot_retryable_failure)
+  | Keeper_keepalive.Keepalive_fork_rejected err ->
+    (match err with
+     | Keeper_lane.Server_root_switch_unavailable ->
+       Boot_permanent_stop (Boot_keepalive_permanent outcome)
+     | Keeper_lane.Already_started
+     | Keeper_lane.Already_exited
+     | Keeper_lane.Fork_failed _ ->
+       Boot_retryable_failure)
+  | Keeper_keepalive.Keepalive_launch_callback_failed _
+  | Keeper_keepalive.Keepalive_lane_ownership_lost ->
+    Boot_retryable_failure
+;;
+
+let run_autoboot_retry_loop
+      ~clock
+      ~retry_interval_s
+      ~is_registered
+      ~is_scope_current
+      ~attempt
+      ~on_stop
+      ~on_registered
+      ()
+  =
+  let rec retry_loop round =
+    if not (is_scope_current ())
+    then on_stop round Boot_workspace_superseded
+    else if is_registered ()
+    then on_registered (round - 1)
+    else (
+      Eio.Time.sleep clock retry_interval_s;
+      if not (is_scope_current ())
+      then on_stop round Boot_workspace_superseded
+      else if is_registered ()
+      then on_registered (round - 1)
+      else
+        match attempt round with
+        | Boot_started -> on_registered round
+        | Boot_permanent_stop reason -> on_stop round reason
+        | Boot_retryable_failure -> retry_loop (round + 1))
+  in
+  retry_loop 1
+;;
+
 let start_keeper_loops_owned
       ~claimed_persistence
       ~workspace_scope
@@ -1946,81 +2063,128 @@ let start_keeper_loops_owned
         stagger_window
         keepalive_interval
         (List.length names);
-      (* Attempt to boot a single keeper. Returns true if started. *)
-      let try_boot_one ?(log_prefix = "autoboot") _idx name =
+      let is_scope_current () =
+        Mcp_server.Workspace_scope_epoch.equal
+          workspace_scope.epoch
+          (Mcp_server.workspace_scope state).epoch
+      in
+      (* Attempt to boot a single keeper and classify permanent vs transient
+         outcomes via closed variants so permanently failed, deleted, paused,
+         excluded, or superseded keepers do not leak retry fibers. *)
+      let try_boot_one ?(log_prefix = "autoboot") _idx name : autoboot_attempt_outcome =
         try
-          Log.Keeper.info "%s: loading meta for %s" log_prefix name;
-          match Keeper_runtime.load_or_materialize_boot_meta keeper_boot_ctx name with
-          | Error e ->
-            Log.Keeper.error "%s: failed to load meta for %s: %s" log_prefix name e;
-            false
-          | Ok { meta = m; materialized } ->
-            if Keeper_registry.is_running ~base_path:config.base_path m.name
-            then (
+          if not (is_scope_current ())
+          then Boot_permanent_stop Boot_workspace_superseded
+          else if Keeper_registry.is_registered ~base_path:config.base_path name
+          then Boot_started
+          else (
+            match Keeper_runtime.autoboot_exclusion_reason config name with
+            | Some reason ->
               Log.Keeper.info
-                "%s: %s already running%s"
-                log_prefix
-                m.name
-                (if materialized then " (materialized from TOML)" else "");
-              true)
-            else (
-              let warmup =
-                autoboot_proactive_warmup_sec
-                  ~base_warmup
-                  ~stagger_window_sec:stagger_window
-                  ~keeper_name:name
-              in
-              Log.Keeper.info
-                "%s: calling start_keepalive for %s (warmup=%ds)"
+                "%s: skipping %s (excluded: %s)"
                 log_prefix
                 name
-                warmup;
-              let ctx : _ Keeper_types_profile.context =
-                { config
-                ; agent_name = m.name
-                ; sw
-                ; clock
-                ; proc_mgr = Some proc_mgr
-                ; net = state.net
-                ; publication_recovery_provider =
-                    Mcp_server.publication_recovery_availability_provider state
-                }
-              in
-              let launch_outcome =
-                Keeper_keepalive.start_keepalive
-                  ~proactive_warmup_sec:warmup
-                  ctx
-                  m
-              in
-              (match launch_outcome with
-               | Keeper_keepalive.Keepalive_started _
-               | Keeper_keepalive.Keepalive_already_registered _ -> ()
-               | (Keeper_keepalive.Keepalive_lane_ownership_lost | Keeper_keepalive.Keepalive_lifecycle_denied _ | Keeper_keepalive.Keepalive_registration_rejected _ | Keeper_keepalive.Keepalive_fiber_start_rejected _ | Keeper_keepalive.Keepalive_launch_callback_failed _ | Keeper_keepalive.Keepalive_fork_rejected _ | Keeper_keepalive.Keepalive_account_refused _) as outcome -> Log.Keeper.warn
-                   "%s: start_keepalive rejected %s: %s"
-                   log_prefix
-                   m.name
-                   (Keeper_keepalive.start_keepalive_outcome_to_string outcome));
-              (* start_keepalive registers the keeper synchronously via
-                 register_offline and then forks the keepalive fiber.  The
-                 fiber flips the registry to running asynchronously on the
-                 next Eio tick, so querying is_running here is a race that
-                 keepers with a larger proactive-warmup idx lose
-                 deterministically (keeper-a=165s / keeper-b=150s / keeper-c=135s
-                 produced the bulk of the false-positive "not in registry"
-                 WARNs).  Check the synchronous is_registered predicate
-                 instead — the running transition is observed later by the
-                 retry loop.  See #7889. *)
-              let registered =
-                Keeper_registry.is_registered ~base_path:config.base_path m.name
-              in
-              if registered
-              then Log.Keeper.info "%s: started keepalive for %s" log_prefix m.name
-              else
-                Log.Keeper.warn
-                  "%s: start_keepalive returned but %s not registered"
-                  log_prefix
-                  m.name;
-              registered)
+                (Keeper_runtime.autoboot_exclusion_reason_to_string reason);
+              Boot_permanent_stop (Boot_excluded reason)
+            | None ->
+              Log.Keeper.info "%s: loading meta for %s" log_prefix name;
+              (match Keeper_runtime.load_or_materialize_boot_meta keeper_boot_ctx name with
+               | Error e ->
+                 Log.Keeper.error "%s: failed to load meta for %s: %s" log_prefix name e;
+                 (match
+                    Keeper_runtime.boot_meta_failure_for
+                      ~base_path:config.base_path
+                      ~name
+                  with
+                  | Some failure ->
+                    classify_boot_meta_failure_cause failure.Keeper_runtime.cause
+                  | None ->
+                    if Keeper_registry.is_registered ~base_path:config.base_path name
+                    then Boot_started
+                    else Boot_retryable_failure)
+               | Ok { meta = m; materialized } ->
+                 if Keeper_registry.is_running ~base_path:config.base_path m.name
+                 then (
+                   Log.Keeper.info
+                     "%s: %s already running%s"
+                     log_prefix
+                     m.name
+                     (if materialized then " (materialized from TOML)" else "");
+                   Boot_started)
+                 else (
+                   let warmup =
+                     autoboot_proactive_warmup_sec
+                       ~base_warmup
+                       ~stagger_window_sec:stagger_window
+                       ~keeper_name:name
+                   in
+                   Log.Keeper.info
+                     "%s: calling start_keepalive for %s (warmup=%ds)"
+                     log_prefix
+                     name
+                     warmup;
+                   let ctx : _ Keeper_types_profile.context =
+                     { config
+                     ; agent_name = m.name
+                     ; sw
+                     ; clock
+                     ; proc_mgr = Some proc_mgr
+                     ; net = state.net
+                     ; publication_recovery_provider =
+                         Mcp_server.publication_recovery_availability_provider state
+                     }
+                   in
+                   let launch_outcome =
+                     Keeper_keepalive.start_keepalive
+                       ~proactive_warmup_sec:warmup
+                       ctx
+                       m
+                   in
+                   (match launch_outcome with
+                    | Keeper_keepalive.Keepalive_started _
+                    | Keeper_keepalive.Keepalive_already_registered _ -> ()
+                    | ( Keeper_keepalive.Keepalive_lane_ownership_lost
+                      | Keeper_keepalive.Keepalive_lifecycle_denied _
+                      | Keeper_keepalive.Keepalive_registration_rejected _
+                      | Keeper_keepalive.Keepalive_fiber_start_rejected _
+                      | Keeper_keepalive.Keepalive_launch_callback_failed _
+                      | Keeper_keepalive.Keepalive_fork_rejected _
+                      | Keeper_keepalive.Keepalive_account_refused _ ) as outcome ->
+                      Log.Keeper.warn
+                        "%s: start_keepalive rejected %s: %s"
+                        log_prefix
+                        m.name
+                        (Keeper_keepalive.start_keepalive_outcome_to_string outcome));
+                   match classify_start_keepalive_outcome launch_outcome with
+                   | Boot_permanent_stop _ as permanent -> permanent
+                   | Boot_retryable_failure ->
+                     if Keeper_registry.is_registered ~base_path:config.base_path m.name
+                     then Boot_started
+                     else Boot_retryable_failure
+                   | Boot_started ->
+                     (* start_keepalive registers the keeper synchronously via
+                        register_offline and then forks the keepalive fiber.  The
+                        fiber flips the registry to running asynchronously on the
+                        next Eio tick, so querying is_running here is a race that
+                        keepers with a larger proactive-warmup idx lose
+                        deterministically (keeper-a=165s / keeper-b=150s / keeper-c=135s
+                        produced the bulk of the false-positive "not in registry"
+                        WARNs).  Check the synchronous is_registered predicate
+                        instead — the running transition is observed later by the
+                        retry loop.  See #7889. *)
+                     let registered =
+                       Keeper_registry.is_registered ~base_path:config.base_path m.name
+                     in
+                     if registered
+                     then (
+                       Log.Keeper.info "%s: started keepalive for %s" log_prefix m.name;
+                       Boot_started)
+                     else (
+                       Log.Keeper.warn
+                         "%s: start_keepalive returned but %s not registered"
+                         log_prefix
+                         m.name;
+                       Boot_retryable_failure))))
         with
         | Eio.Cancel.Cancelled _ as e -> raise e
         | exn ->
@@ -2029,26 +2193,45 @@ let start_keeper_loops_owned
             log_prefix
             name
             (Printexc.to_string exn);
-          false
+          Boot_retryable_failure
       in
       (* Initial boot pass *)
+      let retryable_unbooted_rev = ref [] in
+      let permanent_stopped_count = ref 0 in
       let booted =
-        filteri_with_fair_yield (fun idx name -> try_boot_one idx name) names
+        filteri_with_fair_yield
+          (fun idx name ->
+             match try_boot_one idx name with
+             | Boot_started -> true
+             | Boot_retryable_failure ->
+               retryable_unbooted_rev := (idx, name) :: !retryable_unbooted_rev;
+               false
+             | Boot_permanent_stop reason ->
+               incr permanent_stopped_count;
+               Log.Keeper.warn
+                 "autoboot: not retrying %s after permanent boot refusal (%s)"
+                 name
+                 (autoboot_stop_reason_to_string reason);
+               false)
+          names
       in
       let booted_count = List.length booted in
+      let retryable_unbooted = List.rev !retryable_unbooted_rev in
       let total = List.length names in
-      Log.Keeper.info "autoboot: initial pass %d/%d keepers started" booted_count total;
-      (* Retry loop for keepers that failed initial boot *)
-      if booted_count < total
+      Log.Keeper.info
+        "autoboot: initial pass %d/%d keepers started (%d retryable, %d permanently stopped)"
+        booted_count
+        total
+        (List.length retryable_unbooted)
+        !permanent_stopped_count;
+      (* Retry loop for keepers that failed initial boot transiently *)
+      if retryable_unbooted <> []
       then (
         let retry_interval_s =
           Float.of_int (Keeper_config.keeper_bootstrap_retry_interval_sec ())
         in
-        let unbooted =
-          List.filter (fun name -> not (List.mem name booted)) names
-        in
-        List.iteri
-          (fun idx name ->
+        List.iter
+          (fun (idx, name) ->
              fork_logged_fiber
                ~sw
                ~on_error:(fun exn ->
@@ -2057,29 +2240,31 @@ let start_keeper_loops_owned
                    name
                    (Printexc.to_string exn))
                (fun () ->
-               let rec retry_loop round =
-                 if Keeper_registry.is_registered ~base_path:config.base_path name
-                 then
-                   Log.Keeper.info
-                     "autoboot: %s registered after %d retry round(s)"
-                     name
-                     (round - 1)
-                 else (
-                   Eio.Time.sleep clock retry_interval_s;
-                   Log.Keeper.info
-                     "autoboot: retry round %d for unbooted keeper %s"
-                     round
-                     name;
-                   if try_boot_one ~log_prefix:"autoboot-retry" idx name
-                   then
-                     Log.Keeper.info
-                       "autoboot: %s registered on retry round %d"
-                       name
-                       round
-                   else retry_loop (round + 1))
-               in
-               retry_loop 1))
-          unbooted);
+                  run_autoboot_retry_loop
+                    ~clock
+                    ~retry_interval_s
+                    ~is_registered:(fun () ->
+                      Keeper_registry.is_registered ~base_path:config.base_path name)
+                    ~is_scope_current
+                    ~attempt:(fun round ->
+                      Log.Keeper.info
+                        "autoboot: retry round %d for unbooted keeper %s"
+                        round
+                        name;
+                      try_boot_one ~log_prefix:"autoboot-retry" idx name)
+                    ~on_stop:(fun round reason ->
+                      Log.Keeper.warn
+                        "autoboot: stopping retry loop for %s on round %d (%s)"
+                        name
+                        round
+                        (autoboot_stop_reason_to_string reason))
+                    ~on_registered:(fun rounds ->
+                      Log.Keeper.info
+                        "autoboot: %s registered after %d retry round(s)"
+                        name
+                        rounds)
+                    ()))
+          retryable_unbooted);
       (* Keeper lifecycle startup has one owner: this subsystem boots the
          configured roster and then starts its supervisor. The sweep starts
          even for an empty roster; it is the recovery authority for keepers
@@ -2184,6 +2369,9 @@ module For_testing = struct
 
   let begin_keeper_loops_start = acquire_keeper_loops_start
   let finish_keeper_loops_start = finish_keeper_loops_start
+  let classify_boot_meta_failure_cause = classify_boot_meta_failure_cause
+  let classify_start_keepalive_outcome = classify_start_keepalive_outcome
+  let run_autoboot_retry_loop = run_autoboot_retry_loop
 end
 
 

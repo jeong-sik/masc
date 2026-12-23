@@ -1,7 +1,7 @@
 (** Server_routes_http_pages — static HTML / asset
     handlers + GraphQL playground.
 
-    Reached three different ways depending on the
+    Reached two different ways depending on the
     consumer:
     - [include Server_routes_http_pages] in
       {!Server_routes_http} — facade re-export consumed
@@ -10,14 +10,10 @@
       server_runtime_bootstrap, bin/main_eio).
     - [open Server_routes_http_pages] in
       {!Server_routes_http_routes_frontend} — reaches
-      the 5 handlers below unqualified.
-    - [module Pages = Server_routes_http_pages] aliases
-      in 4 sister routing modules + the test —
-      production sister aliases are unused leftovers
-      (cycle 223 unused-alias pattern).
+      the dashboard and GraphQL handlers below unqualified.
 
     External surface:
-    - {b Legacy dashboard handlers}
+    - {b Dashboard static asset handlers}
       ({!serve_dashboard_index},
       {!serve_dashboard_asset},
       {!serve_dashboard_static},
@@ -107,11 +103,11 @@ val dashboard_index_cache_control : string
 val favicon_svg : string
 (** Inline SVG bytes for the [/favicon.svg] response. *)
 
-(** {1 Legacy dashboard handlers} *)
+(** {1 Dashboard static asset handlers} *)
 
 val serve_dashboard_index :
   Httpun.Request.t -> Http_reqd.t -> unit
-(** Serves the legacy dashboard's [index.html]. *)
+(** Serves the dashboard's [index.html]. *)
 
 val serve_dashboard_asset :
   headers:(string * string) list ->

@@ -215,7 +215,7 @@ val run_github_login_stream :
   publish_chunk:(string -> unit) ->
   publish_done:
     (observation:
-       Masc_tui_protocol.Wire_keeper_context.github_identity_observation option ->
+       Masc_tui_protocol.Wire_keeper_oauth.github_identity_observation option ->
     error:string option ->
     unit) ->
   stream:(on_chunk:(string -> unit) -> (unit, Msg.http_error) result) ->

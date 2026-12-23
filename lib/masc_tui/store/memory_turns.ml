@@ -23,7 +23,7 @@ type captured_window = {
 type index = captured_window option
 
 let index ~keeper window = function
-  | Some (page : Wire_keeper_context.prompt_capture_index)
+  | Some (page : Wire_prompt_capture.prompt_capture_index)
     when String.equal keeper page.pci_keeper && page.pci_entries <> [] ->
       let size = limit window in
       let by_memory = Hashtbl.create size and by_ref = Hashtbl.create size in
@@ -38,7 +38,7 @@ let index ~keeper window = function
       let rec collect position = function
         | [] -> ()
         | _ when position = size -> ()
-        | (entry : Wire_keeper_context.prompt_index_entry) :: rest ->
+        | (entry : Wire_prompt_capture.prompt_index_entry) :: rest ->
             collect (position + 1) rest;
             let input = { turn_ref = entry.pie_turn_ref; number = entry.pie_absolute_turn;
                           at_unix = entry.pie_captured_at_unix; included = true; searches = 0 } in

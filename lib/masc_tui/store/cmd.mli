@@ -427,7 +427,7 @@ type post_request =
   | Post_oauth_identity_refresh of {
       keeper : string;
       provider : string;
-      account : string;  (** {!Wire_keeper_context.default_account} is sent as no account. *)
+      account : string;  (** {!Wire_keeper_oauth.default_account} is sent as no account. *)
     }
   | Post_oauth_identity_switch of {
       keeper : string;
@@ -517,7 +517,7 @@ type post_request =
     }
   | Post_keeper_directive of {
       keeper : string;
-      directive : Wire_keeper_context.keeper_directive;
+      directive : Wire_keeper_control.keeper_directive;
       expected_workspace : Wire_work.expected_workspace;
     }
   | Post_keeper_checkpoints of {

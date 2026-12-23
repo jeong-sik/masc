@@ -826,7 +826,7 @@ let render_facts_view ~grid ~(rect : Rect.t) ~(theme : Theme.t)
           let y = ref rect.y in
           let bottom = Rect.bottom rect in
           let captures = Observed.to_option capture_state in
-          let scoped = Option.fold ~none:false ~some:(fun (page : Wire_keeper_context.prompt_capture_index) -> page.pci_entries <> []) captures
+          let scoped = Option.fold ~none:false ~some:(fun (page : Wire_prompt_capture.prompt_capture_index) -> page.pci_entries <> []) captures
             && Memory_turns.measured_searches mf.search_history in
           let limit = Memory_turns.limit k.memory_turn_window in
           let sort = match k.memory_facts_sort with
@@ -853,7 +853,7 @@ let render_facts_view ~grid ~(rect : Rect.t) ~(theme : Theme.t)
           (match captures with
            | Some page ->
                let entries = List.take limit page.pci_entries in
-               let missing = List.exists (fun (e : Wire_keeper_context.prompt_index_entry) ->
+               let missing = List.exists (fun (e : Wire_prompt_capture.prompt_index_entry) ->
                  Option.is_none e.pie_ordinary_memory_ids) entries in
                if missing || page.pci_skipped_rows > 0 then notice (say lang ~ko:"일부 턴의 기억 포함 기록이 없습니다." ~en:"Memory inclusion is unrecorded for some turns.")
                else if entries = [] then notice (say lang ~ko:"보존된 턴 캡처 없음" ~en:"No retained turn captures.")

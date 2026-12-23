@@ -107,7 +107,7 @@ let ctl ~now (m : Model.t) ~(action : Slash.keeper_ctl_action) ~(target : string
                     Cmd.Post_keeper_directive
                       {
                         keeper;
-                        directive = Wire_keeper_context.Directive_pause;
+                        directive = Wire_keeper_control.Directive_pause;
                         expected_workspace;
                       };
                 };
@@ -129,7 +129,7 @@ let ctl ~now (m : Model.t) ~(action : Slash.keeper_ctl_action) ~(target : string
                     Cmd.Post_keeper_directive
                       {
                         keeper;
-                        directive = Wire_keeper_context.Directive_wakeup;
+                        directive = Wire_keeper_control.Directive_wakeup;
                         expected_workspace;
                       };
                 };
@@ -152,7 +152,7 @@ let ctl ~now (m : Model.t) ~(action : Slash.keeper_ctl_action) ~(target : string
                       {
                         keeper;
                         directive =
-                          Wire_keeper_context.Directive_resume
+                          Wire_keeper_control.Directive_resume
                             { operator_operation_id = Random_id.uuid_v7 () };
                         expected_workspace;
                       };

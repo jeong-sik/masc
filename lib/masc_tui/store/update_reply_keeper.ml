@@ -38,7 +38,7 @@ let checkpoint_purge ~now ~keeper result (m : Model.t) =
   | Error err ->
       let context = Say.make ~ko:"체크포인트 정리" ~en:"Checkpoint purge" in
       fail ~now ~keeper ~context matches err m
-  | Ok (res : Wire_keeper_context.checkpoint_purge_result) ->
+  | Ok (res : Wire_keeper_checkpoints.checkpoint_purge_result) ->
       let keeper_context =
         Keeper_context_store.apply_purge_result ~observed_at:now ~keeper res
           m.keeper_context
@@ -75,7 +75,7 @@ let checkpoint_delete ~now ~keeper result (m : Model.t) =
   | Error err ->
       let context = Say.make ~ko:"체크포인트 이력 삭제" ~en:"Checkpoint history delete" in
       fail ~now ~keeper ~context matches err m
-  | Ok (res : Wire_keeper_context.checkpoint_delete_result) ->
+  | Ok (res : Wire_keeper_checkpoints.checkpoint_delete_result) ->
       let keeper_context =
         match res.inventory with
         | Some inv ->

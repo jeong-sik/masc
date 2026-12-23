@@ -668,7 +668,7 @@ val selected_keeper_name : t -> string option
     falls back to [fleet.selected_keeper] during cold-start jumps before the
     roster snapshot lands. *)
 
-val memory_prompt_captures : keeper:string -> t -> Wire_keeper_context.prompt_capture_index Observed.t
+val memory_prompt_captures : keeper:string -> t -> Wire_prompt_capture.prompt_capture_index Observed.t
 
 val is_memory_explorer_surface : t -> bool
 (** [true] iff no overlay is open and the active body surface is Memory

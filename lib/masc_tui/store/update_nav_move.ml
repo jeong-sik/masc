@@ -1429,7 +1429,7 @@ let apply_move (m : Model.t) dir =
                                     + List.fold_left
                                         (fun acc
                                              (l :
-                                               Wire_keeper_context.transcript_line) ->
+                                               Wire_turn_records.transcript_line) ->
                                           acc
                                           + List.length
                                               (Chat_transcript.wrap_plain_lines
@@ -1452,7 +1452,7 @@ let apply_move (m : Model.t) dir =
                             else
                               let ev_tbl :
                                   ( string
-                                  , Wire_keeper_context.tool_call_entry )
+                                  , Wire_keeper_tool_calls.tool_call_entry )
                                   Hashtbl.t =
                                 Hashtbl.create 16
                               in
@@ -1463,7 +1463,7 @@ let apply_move (m : Model.t) dir =
                               | Some calls ->
                                   List.iter
                                     (fun (c :
-                                           Wire_keeper_context.tool_call_entry) ->
+                                           Wire_keeper_tool_calls.tool_call_entry) ->
                                       match c.execution_id with
                                       | Some eid -> Hashtbl.replace ev_tbl eid c
                                       | None -> ())

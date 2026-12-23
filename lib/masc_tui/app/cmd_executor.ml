@@ -2058,7 +2058,7 @@ let rec execute_get t ~epoch req =
                   keeper;
                   result =
                     fetch_and_decode_get t ~path
-                      ~decode:Wire_keeper_context.decode_turn_records;
+                      ~decode:Wire_turn_records.decode_turn_records;
                 }
             in
             Msg.Http_reply { epoch; reply }
@@ -2070,7 +2070,7 @@ let rec execute_get t ~epoch req =
                   turn_ref;
                   result =
                     fetch_and_decode_get t ~path
-                      ~decode:Wire_keeper_context.decode_provider_input_manifest;
+                      ~decode:Wire_turn_records.decode_provider_input_manifest;
                 }
             in
             Msg.Http_reply { epoch; reply }
@@ -2083,7 +2083,7 @@ let rec execute_get t ~epoch req =
                   index;
                   result =
                     fetch_and_decode_get t ~path
-                      ~decode:Wire_keeper_context.decode_provider_input_part;
+                      ~decode:Wire_turn_records.decode_provider_input_part;
                 }
             in
             Msg.Http_reply { epoch; reply }
@@ -2095,7 +2095,7 @@ let rec execute_get t ~epoch req =
                   turn_ref;
                   result =
                     fetch_and_decode_get t ~path
-                      ~decode:Wire_keeper_context.decode_cache_outcome;
+                      ~decode:Wire_turn_records.decode_cache_outcome;
                 }
             in
             Msg.Http_reply { epoch; reply }
@@ -2106,7 +2106,7 @@ let rec execute_get t ~epoch req =
                   keeper;
                   result =
                     fetch_and_decode_get t ~path
-                      ~decode:Wire_keeper_context.decode_next_request_forecast;
+                      ~decode:Wire_turn_forecast.decode_next_request_forecast;
                 }
             in
             Msg.Http_reply { epoch; reply }
@@ -2118,7 +2118,7 @@ let rec execute_get t ~epoch req =
                   result =
                     fetch_and_decode_get t ~path
                       ~decode:(fun json ->
-                        Result.bind (Wire_keeper_context.decode_prompt_capture_index json) (fun index ->
+                        Result.bind (Wire_prompt_capture.decode_prompt_capture_index json) (fun index ->
                           if String.equal index.pci_keeper keeper then Ok index
                           else Error "prompt capture index owner differs from request"));
                 }
@@ -2132,7 +2132,7 @@ let rec execute_get t ~epoch req =
                   turn_ref;
                   result =
                     fetch_and_decode_get t ~path
-                      ~decode:Wire_keeper_context.decode_prompt_capture;
+                      ~decode:Wire_prompt_capture.decode_prompt_capture;
                 }
             in
             Msg.Http_reply { epoch; reply }
@@ -2145,7 +2145,7 @@ let rec execute_get t ~epoch req =
                   to_ref;
                   result =
                     fetch_and_decode_get t ~path
-                      ~decode:Wire_keeper_context.decode_prompt_diff;
+                      ~decode:Wire_prompt_capture.decode_prompt_diff;
                 }
             in
             Msg.Http_reply { epoch; reply }
@@ -2158,7 +2158,7 @@ let rec execute_get t ~epoch req =
                   result =
                     fetch_and_decode_get t ~path
                       ~decode:(fun json ->
-                        Result.bind (Wire_keeper_context.decode_turn_transcript json) (fun tr ->
+                        Result.bind (Wire_turn_records.decode_turn_transcript json) (fun tr ->
                           if String.equal tr.keeper keeper && String.equal tr.turn_ref turn_ref then Ok tr
                           else Error "turn transcript response identity differs from request"));
                 }
@@ -2171,15 +2171,15 @@ let rec execute_get t ~epoch req =
                   keeper;
                   result =
                     fetch_and_decode_get t ~path
-                      ~decode:Wire_keeper_context.decode_keeper_tool_stats;
+                      ~decode:Wire_keeper_tool_calls.decode_keeper_tool_stats;
                 }
             in
             Msg.Http_reply { epoch; reply }
         | Cmd.Get_keeper_tool_calls { keeper; turn_ref; execution_ids; _ } ->
             let decode =
-              match Wire_keeper_context.tool_call_lookup_ids execution_ids with
-              | Some _ -> Wire_keeper_context.decode_keeper_tool_call_lookup ~keeper
-              | None -> Wire_keeper_context.decode_keeper_tool_calls
+              match Wire_keeper_tool_calls.tool_call_lookup_ids execution_ids with
+              | Some _ -> Wire_keeper_tool_calls.decode_keeper_tool_call_lookup ~keeper
+              | None -> Wire_keeper_tool_calls.decode_keeper_tool_calls
             in
             let reply =
               Msg.Reply_keeper_tool_calls
@@ -2198,7 +2198,7 @@ let rec execute_get t ~epoch req =
                   execution_id;
                   result =
                     fetch_and_decode_get t ~path
-                      ~decode:Wire_keeper_context.decode_tool_result;
+                      ~decode:Wire_keeper_tool_calls.decode_tool_result;
                 }
             in
             Msg.Http_reply { epoch; reply }
@@ -2482,7 +2482,7 @@ let rec execute_get t ~epoch req =
                   keeper;
                   result =
                     fetch_and_decode_get t ~path
-                      ~decode:Wire_keeper_context.decode_keeper_metrics;
+                      ~decode:Wire_keeper_metrics.decode_keeper_metrics;
                 }
             in
             Msg.Http_reply { epoch; reply }
@@ -2493,7 +2493,7 @@ let rec execute_get t ~epoch req =
                   keeper;
                   result =
                     fetch_and_decode_get t ~path
-                      ~decode:Wire_keeper_context.decode_keeper_sandbox_logs;
+                      ~decode:Wire_keeper_metrics.decode_keeper_sandbox_logs;
                 }
             in
             Msg.Http_reply { epoch; reply }
@@ -2663,7 +2663,7 @@ let rec execute_get t ~epoch req =
             let reply =
               Msg.Reply_oauth_providers
                 (fetch_and_decode_get t ~path
-                   ~decode:Wire_keeper_context.decode_oauth_providers)
+                   ~decode:Wire_keeper_oauth.decode_oauth_providers)
             in
             Msg.Http_reply { epoch; reply }
         | Cmd.Get_oauth_attached_tools { keeper } ->
@@ -2673,7 +2673,7 @@ let rec execute_get t ~epoch req =
                   keeper;
                   result =
                     fetch_and_decode_get t ~path
-                      ~decode:Wire_keeper_context.decode_oauth_attached_tools;
+                      ~decode:Wire_keeper_oauth.decode_oauth_attached_tools;
                 }
             in
             Msg.Http_reply { epoch; reply }
@@ -2684,7 +2684,7 @@ let rec execute_get t ~epoch req =
                   keeper; provider; attempt_id;
                   result =
                     fetch_and_decode_get t ~path
-                      ~decode:Wire_keeper_context.decode_oauth_attempt_status;
+                      ~decode:Wire_keeper_oauth.decode_oauth_attempt_status;
                 }
             in
             Msg.Http_reply { epoch; reply }
@@ -2701,7 +2701,7 @@ let rec execute_get t ~epoch req =
                   keeper;
                   result =
                     fetch_and_decode_get t ~path
-                      ~decode:Wire_keeper_context.decode_github_identity;
+                      ~decode:Wire_keeper_oauth.decode_github_identity;
                 }
             in
             Msg.Http_reply { epoch; reply }
@@ -2749,7 +2749,7 @@ let rec execute_get t ~epoch req =
                   result =
                     fetch_and_decode_get t ~path
                       ~decode:
-                        (Wire_keeper_context.decode_turn_flow ~keeper ~trace_id
+                        (Wire_turn_records.decode_turn_flow ~keeper ~trace_id
                            ~turn_id);
                 }
             in
@@ -2761,7 +2761,7 @@ let rec execute_get t ~epoch req =
                   keeper;
                   result =
                     fetch_and_decode_get t ~path
-                      ~decode:Wire_keeper_context.decode_keeper_checkpoints;
+                      ~decode:Wire_keeper_checkpoints.decode_keeper_checkpoints;
                 }
             in
             Msg.Http_reply { epoch; reply }
@@ -2774,7 +2774,7 @@ let rec execute_get t ~epoch req =
                   requested_at;
                   result =
                     fetch_and_decode_get t ~path
-                      ~decode:(Wire_keeper_context.decode_keeper_operator_note ~keeper);
+                      ~decode:(Wire_keeper_control.decode_keeper_operator_note ~keeper);
                 }
             in
             Msg.Http_reply { epoch; reply }
@@ -3573,12 +3573,12 @@ let execute_post t ~epoch req =
         | Cmd.Post_oauth_login { keeper; _ } ->
             let result =
               post_and_decode t ~path ~body
-                ~decode:Wire_keeper_context.decode_oauth_login_result
+                ~decode:Wire_keeper_oauth.decode_oauth_login_result
             in
             Some (Msg.Reply_oauth_login { keeper; result })
         | Cmd.Post_oauth_identity_refresh { keeper; provider; account } ->
             let result = post_ack t ~path ~body in
-            let target = Wire_keeper_context.account_scoped ~provider ~account in
+            let target = Wire_keeper_oauth.account_scoped ~provider ~account in
             Some
               (Msg.Reply_oauth_mutation
                  {
@@ -3601,7 +3601,7 @@ let execute_post t ~epoch req =
                  })
         | Cmd.Post_oauth_disconnect { keeper; provider; account } ->
             let result = post_ack t ~path ~body in
-            let target = Wire_keeper_context.account_scoped ~provider ~account in
+            let target = Wire_keeper_oauth.account_scoped ~provider ~account in
             Some
               (Msg.Reply_oauth_mutation
                  {
@@ -3614,7 +3614,7 @@ let execute_post t ~epoch req =
         | Cmd.Post_github_token { keeper; _ } ->
             let result =
               post_and_decode t ~path ~body
-                ~decode:Wire_keeper_context.decode_github_identity
+                ~decode:Wire_keeper_oauth.decode_github_identity
             in
             Some (Msg.Reply_github_token_save { keeper; result })
         | Cmd.Post_task_create _ ->
@@ -3754,13 +3754,13 @@ let execute_post t ~epoch req =
             let result = post_ack t ~path ~body in
             let label =
               match directive with
-              | Wire_keeper_context.Directive_pause ->
+              | Wire_keeper_control.Directive_pause ->
                   Say.make ~ko:("키퍼 일시 정지됨: " ^ keeper)
                     ~en:("Keeper paused: " ^ keeper)
-              | Wire_keeper_context.Directive_wakeup ->
+              | Wire_keeper_control.Directive_wakeup ->
                   Say.make ~ko:("키퍼 기상(wakeup) 전송됨: " ^ keeper)
                     ~en:("Keeper wakeup sent: " ^ keeper)
-              | Wire_keeper_context.Directive_resume _ ->
+              | Wire_keeper_control.Directive_resume _ ->
                   Say.make ~ko:("키퍼 재개(resume) 완료: " ^ keeper)
                     ~en:("Keeper resumed: " ^ keeper)
             in
@@ -3771,13 +3771,13 @@ let execute_post t ~epoch req =
           ->
             let result =
               post_and_decode t ~path ~body
-                ~decode:Wire_keeper_context.decode_checkpoint_purge_result
+                ~decode:Wire_keeper_checkpoints.decode_checkpoint_purge_result
             in
             Some (Msg.Reply_keeper_checkpoint_purge { keeper; result })
         | Cmd.Post_keeper_checkpoints { keeper; action = `Delete_history _ } ->
             let result =
               post_and_decode t ~path ~body
-                ~decode:Wire_keeper_context.decode_checkpoint_delete_result
+                ~decode:Wire_keeper_checkpoints.decode_checkpoint_delete_result
             in
             Some (Msg.Reply_keeper_checkpoint_delete { keeper; result })
         | Cmd.Post_discord_reply { request; workspace } ->
@@ -3786,7 +3786,7 @@ let execute_post t ~epoch req =
         | Cmd.Post_keeper_operator_note { keeper; modal_submission_id; _ } ->
             let result =
               post_and_decode t ~path ~body
-                ~decode:(Wire_keeper_context.decode_keeper_operator_note ~keeper)
+                ~decode:(Wire_keeper_control.decode_keeper_operator_note ~keeper)
             in
             Some
               (Msg.Reply_keeper_operator_note_saved
@@ -4375,7 +4375,7 @@ let run_github_login_stream ~publish_chunk ~publish_done ~stream =
                 | _ -> json
               in
               match
-                Wire_keeper_context.decode_github_identity obs_json
+                Wire_keeper_oauth.decode_github_identity obs_json
               with
               | Ok obs -> final_obs := Some obs
               | Error reason ->
@@ -4575,7 +4575,7 @@ let execute_post_stream t ~epoch req =
   | Cmd.Stream_github_login { keeper } ->
       fork_safe t (fun () ->
           let ep = Atomic.get t.endpoint in
-          let path = Wire_keeper_context.github_login_path ~keeper in
+          let path = Wire_keeper_oauth.github_login_path ~keeper in
           let on_response ~status:_ ~headers:_ = () in
           run_github_login_stream
             ~publish_chunk:(fun text ->

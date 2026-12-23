@@ -4115,7 +4115,7 @@ type keeper_identity_entry =
     }
   | Identity_oauth_account of {
       provider : string;
-      account : Wire_keeper_context.oauth_attached_account;
+      account : Wire_keeper_oauth.oauth_attached_account;
       enabled : bool option;
     }
   | Identity_github
@@ -4123,33 +4123,33 @@ type keeper_identity_entry =
 let keeper_identity_entries (m : Model.t) ~name : keeper_identity_entry list =
   let ks = Keeper_context_store.get_keeper ~keeper:name m.keeper_context in
   let attached_map :
-      (string, Wire_keeper_context.oauth_attached_provider) Hashtbl.t =
+      (string, Wire_keeper_oauth.oauth_attached_provider) Hashtbl.t =
     Hashtbl.create 8
   in
   (match Observed.to_option ks.oauth_attached with
   | Some snap ->
       List.iter
-        (fun (p : Wire_keeper_context.oauth_attached_provider) ->
+        (fun (p : Wire_keeper_oauth.oauth_attached_provider) ->
           Hashtbl.replace attached_map p.provider p)
         snap.providers
   | None -> ());
   let seen = Hashtbl.create 8 in
   let acc = ref [] in
   let push_service ~provider ~label ~attached ~enabled ~accounts =
-    let apart = Wire_keeper_context.accounts_apart accounts in
+    let apart = Wire_keeper_oauth.accounts_apart accounts in
     let accounts =
       match accounts, apart with
-      | Wire_keeper_context.Accounts_unlisted problem, _ -> Accounts_unlisted problem
-      | Wire_keeper_context.Accounts_listed _, [] -> Default_only
-      | Wire_keeper_context.Accounts_listed _, (_ :: _ as rows) ->
+      | Wire_keeper_oauth.Accounts_unlisted problem, _ -> Accounts_unlisted problem
+      | Wire_keeper_oauth.Accounts_listed _, [] -> Default_only
+      | Wire_keeper_oauth.Accounts_listed _, (_ :: _ as rows) ->
           Account_rows_follow
             {
               default_held =
                 List.exists
                   (fun account ->
                     String.equal
-                      (Wire_keeper_context.oauth_account_name account)
-                      Wire_keeper_context.default_account)
+                      (Wire_keeper_oauth.oauth_account_name account)
+                      Wire_keeper_oauth.default_account)
                   rows;
             }
     in
@@ -4161,7 +4161,7 @@ let keeper_identity_entries (m : Model.t) ~name : keeper_identity_entry list =
   (match Observed.to_option m.keeper_context.oauth_providers with
   | Some snap ->
       List.iter
-        (fun (p : Wire_keeper_context.oauth_provider_row) ->
+        (fun (p : Wire_keeper_oauth.oauth_provider_row) ->
           if not (Hashtbl.mem seen p.id) then (
             Hashtbl.add seen p.id ();
             let att = Hashtbl.find_opt attached_map p.id in
@@ -4172,7 +4172,7 @@ let keeper_identity_entries (m : Model.t) ~name : keeper_identity_entry list =
             let accounts =
               match att with
               | Some a -> a.accounts
-              | None -> Wire_keeper_context.Accounts_listed []
+              | None -> Wire_keeper_oauth.Accounts_listed []
             in
             push_service ~provider:p.id ~label:p.label ~attached ~enabled ~accounts))
         snap.providers
@@ -4180,7 +4180,7 @@ let keeper_identity_entries (m : Model.t) ~name : keeper_identity_entry list =
   (match Observed.to_option ks.oauth_attached with
   | Some snap ->
       List.iter
-        (fun (a : Wire_keeper_context.oauth_attached_provider) ->
+        (fun (a : Wire_keeper_oauth.oauth_attached_provider) ->
           if not (Hashtbl.mem seen a.provider) then (
             Hashtbl.add seen a.provider ();
             push_service ~provider:a.provider ~label:a.provider_label
@@ -4249,7 +4249,7 @@ let identity_row_of_entry = function
   | Identity_oauth { provider; _ } -> Keeper_context_store.Identity_row_service provider
   | Identity_oauth_account { provider; account; _ } ->
       Keeper_context_store.Identity_row_account
-        { provider; account = Wire_keeper_context.oauth_account_name account }
+        { provider; account = Wire_keeper_oauth.oauth_account_name account }
   | Identity_github -> Keeper_context_store.Identity_row_github
 
 let selected_identity_entry (m : Model.t) ~name =
@@ -6072,7 +6072,7 @@ let keeper_logs_lines ~width ~name (ks : Keeper_context_store.keeper_state) :
           push ~tone:Line_section
             (Printf.sprintf "Recent Points (%d)" (List.length snap.series));
           List.iter
-            (fun (pt : Wire_keeper_context.keeper_metrics_point) ->
+            (fun (pt : Wire_keeper_metrics.keeper_metrics_point) ->
               let cost_s =
                 match pt.cost_usd with
                 | Some c -> Printf.sprintf "$%.4f" c
@@ -6105,7 +6105,7 @@ let keeper_logs_lines ~width ~name (ks : Keeper_context_store.keeper_state) :
           if sl.instances = [] then push "  (no sandbox instances reported)"
           else
             List.iter
-              (fun (inst : Wire_keeper_context.sandbox_log_instance) ->
+              (fun (inst : Wire_keeper_metrics.sandbox_log_instance) ->
                 let run_s =
                   match inst.running with
                   | Some true -> "running"
@@ -6199,10 +6199,10 @@ let keeper_identity_lines ~width ~name (m : Model.t) : styled_line list =
                en)
       | Identity_oauth_account { account; _ } -> (
           match account with
-          | Wire_keeper_context.Account_held { account; tool_count } ->
+          | Wire_keeper_oauth.Account_held { account; tool_count } ->
               push ~tone
                 (Printf.sprintf "%s     └ %s · tools: %d" mark account tool_count)
-          | Wire_keeper_context.Account_unreadable { account; problem } ->
+          | Wire_keeper_oauth.Account_unreadable { account; problem } ->
               push
                 ~tone:(if is_sel then Line_selected else Line_warn)
                 (Printf.sprintf "%s     └ %s · ⚠ %s" mark account problem))
@@ -6227,13 +6227,13 @@ let keeper_identity_lines ~width ~name (m : Model.t) : styled_line list =
           push ~tone (Printf.sprintf "%s [GitHub] %s" mark gh_s))
     entries;
   (match ks.oauth_pending_login with
-  | Some { Keeper_context_store.login = Wire_keeper_context.Oauth_login_exchange ex; _ } ->
+  | Some { Keeper_context_store.login = Wire_keeper_oauth.Oauth_login_exchange ex; _ } ->
       push ~tone:Line_section
         (Printf.sprintf "OAuth Login Pending (%s · attempt=%s)"
            ex.provider_label ex.attempt_id);
       push_all (wrap_lines ~width:w ("  URL: " ^ ex.authorize_url));
       push "  Press [y] to copy URL · [L] to check attempt status"
-  | Some { Keeper_context_store.login = Wire_keeper_context.Oauth_login_direct d; _ } ->
+  | Some { Keeper_context_store.login = Wire_keeper_oauth.Oauth_login_direct d; _ } ->
       push
         (Printf.sprintf "  OAuth direct (%s): %d tools · %s" d.provider_label
            d.tool_count d.message)
@@ -6247,12 +6247,12 @@ let keeper_identity_lines ~width ~name (m : Model.t) : styled_line list =
   (match Observed.to_option ks.oauth_attached with
   | Some att ->
       List.iter
-        (fun (p : Wire_keeper_context.oauth_attached_provider) ->
+        (fun (p : Wire_keeper_oauth.oauth_attached_provider) ->
           (* [tools] are the default account's catalog. *)
           let owner =
-            match Wire_keeper_context.accounts_apart p.accounts with
+            match Wire_keeper_oauth.accounts_apart p.accounts with
             | [] -> p.provider
-            | _ :: _ -> p.provider ^ " · " ^ Wire_keeper_context.default_account
+            | _ :: _ -> p.provider ^ " · " ^ Wire_keeper_oauth.default_account
           in
           let push_problem ~label problem =
             push_all ~tone:Line_warn
@@ -6262,20 +6262,20 @@ let keeper_identity_lines ~width ~name (m : Model.t) : styled_line list =
              default's row does. *)
           Option.iter (push_problem ~label:owner) p.problem;
           (match p.accounts with
-          | Wire_keeper_context.Accounts_unlisted pr ->
+          | Wire_keeper_oauth.Accounts_unlisted pr ->
               push_problem ~label:(p.provider ^ " accounts") pr
-          | Wire_keeper_context.Accounts_listed accounts ->
+          | Wire_keeper_oauth.Accounts_listed accounts ->
               (* An account's row cuts its reason to the width; here it wraps
                  whole. *)
               List.iter
                 (function
-                  | Wire_keeper_context.Account_unreadable { account; problem }
-                    when not (String.equal account Wire_keeper_context.default_account) ->
+                  | Wire_keeper_oauth.Account_unreadable { account; problem }
+                    when not (String.equal account Wire_keeper_oauth.default_account) ->
                       push_problem
-                        ~label:(Wire_keeper_context.account_scoped ~provider:p.provider ~account)
+                        ~label:(Wire_keeper_oauth.account_scoped ~provider:p.provider ~account)
                         problem
-                  | Wire_keeper_context.Account_unreadable _
-                  | Wire_keeper_context.Account_held _ ->
+                  | Wire_keeper_oauth.Account_unreadable _
+                  | Wire_keeper_oauth.Account_held _ ->
                       ())
                 accounts);
           if p.tools <> [] then

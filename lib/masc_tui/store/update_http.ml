@@ -3861,7 +3861,7 @@ let apply_http_reply ~now (m : Model.t) reply =
   | Msg.Reply_oauth_attempt_status { keeper; provider; attempt_id; result } ->
       let ks = Keeper_context_store.get_keeper ~keeper m.keeper_context in
       (match ks.oauth_pending_login with
-      | Some { Keeper_context_store.login = Wire_keeper_context.Oauth_login_exchange ex; reads }
+      | Some { Keeper_context_store.login = Wire_keeper_oauth.Oauth_login_exchange ex; reads }
         when String.equal ex.provider provider && String.equal ex.attempt_id attempt_id ->
           let stop = Keeper_context_store.set_oauth_pending_login ~keeper None in
           (match result with
@@ -3869,7 +3869,7 @@ let apply_http_reply ~now (m : Model.t) reply =
               let settled = Keeper_context_store.is_oauth_attempt_settled status.kind in
               let changed =
                 not (Option.fold ~none:false
-                       ~some:(fun (prev : Wire_keeper_context.oauth_attempt_status) ->
+                       ~some:(fun (prev : Wire_keeper_oauth.oauth_attempt_status) ->
                          String.equal prev.kind status.kind)
                        ks.oauth_attempt_status)
               in
@@ -3896,13 +3896,13 @@ let apply_http_reply ~now (m : Model.t) reply =
               in
               let cmds =
                 match
-                  Wire_keeper_context.classify_oauth_attempt_kind status.kind
+                  Wire_keeper_oauth.classify_oauth_attempt_kind status.kind
                 with
-                | Wire_keeper_context.Oauth_completed ->
+                | Wire_keeper_oauth.Oauth_completed ->
                     [ Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_oauth_attached_tools { keeper } } ]
-                | Wire_keeper_context.Oauth_active
-                | Wire_keeper_context.Oauth_settled_other
-                | Wire_keeper_context.Oauth_other _ ->
+                | Wire_keeper_oauth.Oauth_active
+                | Wire_keeper_oauth.Oauth_settled_other
+                | Wire_keeper_oauth.Oauth_other _ ->
                     []
               in
               (next, cmds)
@@ -3933,7 +3933,7 @@ let apply_http_reply ~now (m : Model.t) reply =
                   ~source:Health.Source_client_http ~ko:"OAuth 로그인 상태 확인"
                   ~en:"OAuth attempt status" err in
                 (Model.with_toast ~now ~level:Model.Toast_warning (Msg.http_error_summary err) next, cmds))
-      | Some { Keeper_context_store.login = Wire_keeper_context.Oauth_login_exchange _ | Oauth_login_direct _; _ }
+      | Some { Keeper_context_store.login = Wire_keeper_oauth.Oauth_login_exchange _ | Oauth_login_direct _; _ }
       | None ->
           (m, []))
   | Msg.Reply_oauth_mutation { keeper; label; result = Ok () } ->
@@ -3970,15 +3970,15 @@ let apply_http_reply ~now (m : Model.t) reply =
       in
       let keeper_context =
         match res with
-        | Wire_keeper_context.Oauth_login_exchange { expires_in = Some after_s; _ } ->
+        | Wire_keeper_oauth.Oauth_login_exchange { expires_in = Some after_s; _ } ->
             Keeper_context_store.arm_oauth_window_end ~now ~keeper ~after_s keeper_context
-        | Wire_keeper_context.Oauth_login_exchange { expires_in = None; _ }
-        | Wire_keeper_context.Oauth_login_direct _ -> keeper_context
+        | Wire_keeper_oauth.Oauth_login_exchange { expires_in = None; _ }
+        | Wire_keeper_oauth.Oauth_login_direct _ -> keeper_context
       in
       let m1 = { m with keeper_context } in
       let toast, extra =
         match res with
-        | Wire_keeper_context.Oauth_login_exchange
+        | Wire_keeper_oauth.Oauth_login_exchange
             { authorize_url; provider_label; provider; attempt_id; _ } ->
             let open_cmds =
               if String.equal (String.trim authorize_url) "" then []
@@ -3998,7 +3998,7 @@ let apply_http_reply ~now (m : Model.t) reply =
                   (provider_label
                    ^ " opening browser auth · the result is read when it changes ([y] copy · [L] check now)")
             , open_cmds @ Rbac_policy.filter_cmds m.auth_session [ read_cmd ] )
-        | Wire_keeper_context.Oauth_login_direct { provider_label; message; _ } ->
+        | Wire_keeper_oauth.Oauth_login_direct { provider_label; message; _ } ->
             ( Say.make
                 ~ko:(provider_label ^ ": " ^ message)
                 ~en:(provider_label ^ ": " ^ message)

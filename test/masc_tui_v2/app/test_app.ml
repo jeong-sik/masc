@@ -5816,7 +5816,7 @@ let test_graphql_forbidden_code_maps_to_403_and_latches () =
   Alcotest.(check bool) "REST path is not graphql" false
     (Cmd_executor.is_graphql_path "/api/v1/keepers/alpha/checkpoints");
   let keeper = "unshared-alpha" in
-  let decode = Masc_tui_protocol.Wire_keeper_context.decode_keeper_checkpoints in
+  let decode = Masc_tui_protocol.Wire_keeper_checkpoints.decode_keeper_checkpoints in
   (* 2. GraphQL FORBIDDEN error (even with partial data) maps to HTTP 403 and
         triggers the checkpoints_auth_denied latch in Update.step. *)
   let forbidden_body =

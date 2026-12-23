@@ -6619,7 +6619,7 @@ let test_wave2_100pct_menu_reachability_matrix () =
   let big_fields =
     List.init 40 (fun i -> (Printf.sprintf "k%02d" i, `String "val"))
   in
-  let tc_page : Wire_keeper_context.keeper_tool_calls_page =
+  let tc_page : Wire_keeper_tool_calls.keeper_tool_calls_page =
     {
       keeper = "alpha";
       count = 1;
@@ -6634,7 +6634,7 @@ let test_wave2_100pct_menu_reachability_matrix () =
             tool_use_id = None;
             turn_kind = Some "direct";
             duration_ms = Some 12.0;
-            outcome = Wire_keeper_context.Succeeded;
+            outcome = Wire_keeper_tool_calls.Succeeded;
             failure_class = None;
             execution_mode = None;
             batch_index = None;
@@ -7961,7 +7961,7 @@ let test_wave3_surfaces_scroll_bounds_guards_and_secrets () =
   (* 7e. Reply_github_identity leaves open Github_token_form modal intact *)
   let gh_obs =
     match
-      Wire_keeper_context.decode_github_identity
+      Wire_keeper_oauth.decode_github_identity
         (Yojson.Safe.from_string
            {|{ "keeper": "alpha", "hostname": "github.com", "config_dir": "/tmp/gh", "projected_token_env_names": [], "stored": { "authenticated": false }, "effective": { "authenticated": false }, "effective_probe_scope": "host_process_credential_only", "checked_at_unix": 1795254000.0 }|})
     with
@@ -9070,7 +9070,7 @@ let test_part2_keymap_consistency_spatial_overlays_and_safe_space () =
      | None -> false);
 
   (* 5. Space ZERO-POST guarantee in Keeper_identity (Dive & Split) + explicit 'a'/'Enter' toggle *)
-  let sample_oauth_snap : Wire_keeper_context.oauth_attached_tools_snapshot =
+  let sample_oauth_snap : Wire_keeper_oauth.oauth_attached_tools_snapshot =
     {
       keeper = "alpha";
       providers =
@@ -9080,8 +9080,8 @@ let test_part2_keymap_consistency_spatial_overlays_and_safe_space () =
             provider_label = "OpenAI";
             attached = true;
             accounts =
-              Wire_keeper_context.Accounts_listed
-                [ Wire_keeper_context.Account_held { account = "default"; tool_count = 1 } ];
+              Wire_keeper_oauth.Accounts_listed
+                [ Wire_keeper_oauth.Account_held { account = "default"; tool_count = 1 } ];
             app_state_kind = "connected";
             enabled = Some true;
             switch_problem = None;
@@ -9203,7 +9203,7 @@ let test_part2_keymap_consistency_spatial_overlays_and_safe_space () =
         sample_oauth_snap with
         providers =
           List.map
-            (fun (p : Wire_keeper_context.oauth_attached_provider) -> { p with accounts })
+            (fun (p : Wire_keeper_oauth.oauth_attached_provider) -> { p with accounts })
             sample_oauth_snap.providers;
       }
     in
@@ -9214,7 +9214,7 @@ let test_part2_keymap_consistency_spatial_overlays_and_safe_space () =
           ~keeper:"alpha" snap base.keeper_context;
     }
   in
-  let held account tool_count = Wire_keeper_context.Account_held { account; tool_count } in
+  let held account tool_count = Wire_keeper_oauth.Account_held { account; tool_count } in
   let row_names (m : Model.t) =
     List.map
       (function
@@ -9228,12 +9228,12 @@ let test_part2_keymap_consistency_spatial_overlays_and_safe_space () =
         | Update_nav.Identity_oauth { accounts = Update_nav.Accounts_unlisted _; _ } ->
             "service:unlisted"
         | Update_nav.Identity_oauth_account { account; _ } ->
-            Wire_keeper_context.oauth_account_name account
+            Wire_keeper_oauth.oauth_account_name account
         | Update_nav.Identity_github -> "github")
       (Update_nav.keeper_identity_entries m ~name:"alpha")
   in
   let m_two =
-    with_accounts (Wire_keeper_context.Accounts_listed [ held "default" 1; held "work" 3 ])
+    with_accounts (Wire_keeper_oauth.Accounts_listed [ held "default" 1; held "work" 3 ])
   in
   Alcotest.(check (list string)) "each account of the service has a row"
     [ "service:per-account"; "default"; "work"; "github" ]
@@ -9306,8 +9306,8 @@ let test_part2_keymap_consistency_spatial_overlays_and_safe_space () =
      shows and it can be refreshed by name. *)
   let m_default_broken =
     with_accounts
-      (Wire_keeper_context.Accounts_listed
-         [ Wire_keeper_context.Account_unreadable { account = "default"; problem = "bad json" } ])
+      (Wire_keeper_oauth.Accounts_listed
+         [ Wire_keeper_oauth.Account_unreadable { account = "default"; problem = "bad json" } ])
   in
   Alcotest.(check (list string)) "an unreadable default has a row"
     [ "service:per-account"; "default"; "github" ]
@@ -9316,7 +9316,7 @@ let test_part2_keymap_consistency_spatial_overlays_and_safe_space () =
     (has_cmd (refreshes "default") (refresh (select "default" m_default_broken)));
   (* Unlisted accounts are not read as default alone: the service's row says
      so, and still reaches default, the account it names. *)
-  let m_unlisted = with_accounts (Wire_keeper_context.Accounts_unlisted "permission denied") in
+  let m_unlisted = with_accounts (Wire_keeper_oauth.Accounts_unlisted "permission denied") in
   Alcotest.(check (list string)) "an unlisted service keeps one row and says so"
     [ "service:unlisted"; "github" ]
     (row_names m_unlisted);
@@ -9331,12 +9331,12 @@ let test_part2_keymap_consistency_spatial_overlays_and_safe_space () =
      fixture has a service on each side of openai, so a selection that only
      slid would land on one of them. *)
   let service ?(accounts = [ held "default" 1 ]) provider :
-      Wire_keeper_context.oauth_attached_provider =
+      Wire_keeper_oauth.oauth_attached_provider =
     {
       (List.hd sample_oauth_snap.providers) with
       provider;
       provider_label = provider;
-      accounts = Wire_keeper_context.Accounts_listed accounts;
+      accounts = Wire_keeper_oauth.Accounts_listed accounts;
     }
   in
   let reply_with providers (m : Model.t) =
@@ -9360,7 +9360,7 @@ let test_part2_keymap_consistency_spatial_overlays_and_safe_space () =
       (function
         | Update_nav.Identity_oauth { provider; _ } -> provider
         | Update_nav.Identity_oauth_account { provider; account; _ } ->
-            provider ^ ":" ^ Wire_keeper_context.oauth_account_name account
+            provider ^ ":" ^ Wire_keeper_oauth.oauth_account_name account
         | Update_nav.Identity_github -> "github")
       (Update_nav.keeper_identity_entries m ~name:"alpha")
   in
@@ -9368,7 +9368,7 @@ let test_part2_keymap_consistency_spatial_overlays_and_safe_space () =
     match Update_nav.selected_identity_entry m ~name:"alpha" with
     | Some (Update_nav.Identity_oauth { provider; _ }) -> provider
     | Some (Update_nav.Identity_oauth_account { provider; account; _ }) ->
-        provider ^ ":" ^ Wire_keeper_context.oauth_account_name account
+        provider ^ ":" ^ Wire_keeper_oauth.oauth_account_name account
     | Some Update_nav.Identity_github -> "github"
     | None -> "none"
   in
@@ -9440,7 +9440,7 @@ let test_part2_keymap_consistency_spatial_overlays_and_safe_space () =
           (Keeper_context_store.Identity_row_service "anthropic") scrolled));
   Alcotest.(check (list string)) "a service held under work alone says default is not held"
     [ "service:per-account:no-default"; "work"; "github" ]
-    (row_names (with_accounts (Wire_keeper_context.Accounts_listed [ held "work" 2 ])));
+    (row_names (with_accounts (Wire_keeper_oauth.Accounts_listed [ held "work" 2 ])));
   (* [l] logs default in from its row; another account's login carries a
      name the pending login does not keep, so it sends nothing. *)
   let logs_in = function
@@ -10065,7 +10065,7 @@ let test_r2_pr6_styled_lines_zoom_and_dispatch () =
     |> Keeper_context_store.toggle_logs_subview ~keeper:"alpha"
     |> Keeper_context_store.apply_sandbox_logs ~observed_at:t0 ~keeper:"alpha"
          {
-           Wire_keeper_context.keeper = "alpha";
+           Wire_keeper_metrics.keeper = "alpha";
            backend = Some "ssh";
            state = "ok";
            reason = None;

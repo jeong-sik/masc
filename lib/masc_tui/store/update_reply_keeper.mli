@@ -7,13 +7,13 @@ open Masc_tui_protocol
 val checkpoint_purge :
   now:Clock.Mono.t ->
   keeper:string ->
-  (Wire_keeper_context.checkpoint_purge_result, Msg.http_error) result ->
+  (Wire_keeper_checkpoints.checkpoint_purge_result, Msg.http_error) result ->
   Model.t -> Model.t * Cmd.t list
 
 val checkpoint_delete :
   now:Clock.Mono.t ->
   keeper:string ->
-  (Wire_keeper_context.checkpoint_delete_result, Msg.http_error) result ->
+  (Wire_keeper_checkpoints.checkpoint_delete_result, Msg.http_error) result ->
   Model.t -> Model.t * Cmd.t list
 
 val control :

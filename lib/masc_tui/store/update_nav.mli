@@ -352,7 +352,7 @@ type keeper_identity_entry =
     }
   | Identity_oauth_account of {
       provider : string;
-      account : Masc_tui_protocol.Wire_keeper_context.oauth_attached_account;
+      account : Masc_tui_protocol.Wire_keeper_oauth.oauth_attached_account;
       enabled : bool option;
     }
   | Identity_github

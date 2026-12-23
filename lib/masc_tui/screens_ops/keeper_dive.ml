@@ -457,9 +457,9 @@ type history_layout = {
   cut_replies : string Fleet_store.String_map.t;
   retained_image_height : int;
   document_pages : int Fleet_store.String_map.t;
-  tool_result : (string * Wire_keeper_context.tool_result_response) Observed.t;
+  tool_result : (string * Wire_keeper_tool_calls.tool_result_response) Observed.t;
   tool_results :
-    Wire_keeper_context.tool_result_response Observed.t
+    Wire_keeper_tool_calls.tool_result_response Observed.t
     Keeper_context_store.String_map.t;
   tool_result_inflight : Keeper_context_store.String_set.t;
   tool_result_page_errors :

@@ -9417,14 +9417,14 @@ let test_memory_explorer_store_fetches_reading_and_sse () =
                { keeper = "alpha"; result = Ok facts_data };
          })
   in
-  let capture n ids : Wire_keeper_context.prompt_index_entry =
+  let capture n ids : Wire_prompt_capture.prompt_index_entry =
     { pie_turn_ref = "trace#" ^ string_of_int n; pie_trace_id = "trace";
       pie_absolute_turn = n; pie_captured_at_unix = Float.of_int n;
       pie_total_block_bytes = 0; pie_assembled_bytes = 0; pie_has_assembled = false;
       pie_system_prompt_bytes = 0; pie_has_system_prompt = false;
       pie_ordinary_memory_ids = ids; pie_blocks = [] } in
   let entries = List.init 11 (fun i -> capture (11 - i) (if i = 0 then Some ["f-hot"] else None)) in
-  let index : Wire_keeper_context.prompt_capture_index =
+  let index : Wire_prompt_capture.prompt_capture_index =
     {pci_keeper = "alpha"; pci_skipped_rows = 0; pci_entries = entries} in
   let searched trace turn count : Wire_keeper_memory.memory_search_turn =
     {search_turn_ref = Ids.Turn_ref.make ~trace_id:trace ~absolute_turn:turn;
@@ -9444,16 +9444,16 @@ let test_memory_explorer_store_fetches_reading_and_sse () =
      then changes the list order while the detail retains its own identity. *)
   let early, _ = enter m_scene in
   let index_for_both = {index with pci_entries =
-    List.map (fun (e : Wire_keeper_context.prompt_index_entry) -> if e.pie_absolute_turn = 8
+    List.map (fun (e : Wire_prompt_capture.prompt_index_entry) -> if e.pie_absolute_turn = 8
       then {e with pie_ordinary_memory_ids = Some ["f-rec"]} else e) index.pci_entries} in
   let captures model keeper idx = Update.step ~now:t0 model
     (Msg.Http_reply {epoch = model.Model.epoch; reply = Msg.Reply_keeper_prompt_captures {keeper; result = Ok idx}}) in
   let wrong, wrong_cmds = captures early "beta" {index_for_both with pci_keeper = "beta"} in
   Alcotest.(check bool) "another keeper's captures never start a transcript" false
-    (has_path (Wire_keeper_context.keeper_turn_transcript_path ~keeper:"alpha" ~turn_ref:"trace#8") (get_paths wrong_cmds));
+    (has_path (Wire_turn_records.keeper_turn_transcript_path ~keeper:"alpha" ~turn_ref:"trace#8") (get_paths wrong_cmds));
   let late_data, late_cmds = captures wrong "alpha" index_for_both in
   Alcotest.(check bool) "late captures request the opened fact's original turn" true
-    (has_path (Wire_keeper_context.keeper_turn_transcript_path ~keeper:"alpha" ~turn_ref:"trace#8") (get_paths late_cmds));
+    (has_path (Wire_turn_records.keeper_turn_transcript_path ~keeper:"alpha" ~turn_ref:"trace#8") (get_paths late_cmds));
   let diagram, _ = Update.step ~now:t0 late_data (Msg.Key_event (char_key ".")) in
   Alcotest.(check bool) "relationship dive stays on the open fact after the list reorders" true
     (match diagram.knowledge.memory_diagram with
@@ -9485,17 +9485,17 @@ let test_memory_explorer_store_fetches_reading_and_sse () =
   Alcotest.(check (list (triple string bool int))) "same turn number in another trace never joins"
     ["trace#11", true, 0; "trace#6", false, 2] (turns opened);
   Alcotest.(check bool) "opens exact most recent turn"
-    true (has_path (Wire_keeper_context.keeper_turn_transcript_path ~keeper:"alpha" ~turn_ref:"trace#11") (get_paths requests));
+    true (has_path (Wire_turn_records.keeper_turn_transcript_path ~keeper:"alpha" ~turn_ref:"trace#11") (get_paths requests));
   let later, requests = Update.step ~now:t0 opened (Msg.Key_event (char_key "t")) in
   Alcotest.(check bool) "cycling requests the search turn"
-    true (has_path (Wire_keeper_context.keeper_turn_transcript_path ~keeper:"alpha" ~turn_ref:"trace#6") (get_paths requests));
+    true (has_path (Wire_turn_records.keeper_turn_transcript_path ~keeper:"alpha" ~turn_ref:"trace#6") (get_paths requests));
   let retained, repeats = captures later "alpha" index_for_both in
   Alcotest.(check bool) "a refreshed list preserves the selected full turn reference" true
     (match Option.bind retained.knowledge.memory_reading Knowledge_store.reading_turn with
      | Some ("alpha", turn) -> String.equal turn.turn_ref "trace#6" | _ -> false);
   Alcotest.(check bool) "preserving a selected turn avoids a duplicate transcript request" false
-    (has_path (Wire_keeper_context.keeper_turn_transcript_path ~keeper:"alpha" ~turn_ref:"trace#6") (get_paths repeats));
-  let reply ref_ : Wire_keeper_context.turn_transcript =
+    (has_path (Wire_turn_records.keeper_turn_transcript_path ~keeper:"alpha" ~turn_ref:"trace#6") (get_paths repeats));
+  let reply ref_ : Wire_turn_records.turn_transcript =
     {keeper = "alpha"; turn_ref = ref_; found = true; user = [];
      assistant = [{role = "assistant"; ts_unix = 1.; content = "original answer"}]} in
   let receive model turn_ref =
@@ -23611,14 +23611,14 @@ let test_oauth_read_lifecycle () =
   in
   let start attempt_id m =
     fst (reply ~at:now m (Msg.Reply_oauth_login { keeper; result =
-      Ok (Wire_keeper_context.Oauth_login_exchange { provider; provider_label = "Linear";
+      Ok (Wire_keeper_oauth.Oauth_login_exchange { provider; provider_label = "Linear";
         authorize_url = "https://auth.example.org/approve"; attempt_id; expires_in = Some 5. }) }))
   in
   let answer ?(id = "one") ~at m result =
     reply ~at m (Msg.Reply_oauth_attempt_status { keeper; provider; attempt_id = id; result })
   in
   let status kind =
-    match Wire_keeper_context.decode_oauth_attempt_status (`Assoc [ "kind", `String kind ]) with
+    match Wire_keeper_oauth.decode_oauth_attempt_status (`Assoc [ "kind", `String kind ]) with
     | Ok st -> Ok st
     | Error reason -> Alcotest.fail reason
   in
@@ -23972,7 +23972,7 @@ let test_oauth_auto_open_input_and_event_reads () =
                  keeper = "keeper-a";
                  result =
                    Ok
-                     (Wire_keeper_context.Oauth_login_exchange
+                     (Wire_keeper_oauth.Oauth_login_exchange
                         {
                           provider = "github";
                           provider_label = "GitHub";
@@ -24922,7 +24922,7 @@ let test_layer2_pane_scroll_nav_wayfinding () =
   let big_fields =
     List.init 40 (fun i -> (Printf.sprintf "k%02d" i, `String "val"))
   in
-  let tc_page : Wire_keeper_context.keeper_tool_calls_page =
+  let tc_page : Wire_keeper_tool_calls.keeper_tool_calls_page =
     {
       keeper = "alpha";
       count = 1;
@@ -24937,7 +24937,7 @@ let test_layer2_pane_scroll_nav_wayfinding () =
             tool_use_id = None;
             turn_kind = Some "direct";
             duration_ms = Some 10.0;
-            outcome = Wire_keeper_context.Succeeded;
+            outcome = Wire_keeper_tool_calls.Succeeded;
             failure_class = None;
             execution_mode = None;
             batch_index = None;
@@ -31089,7 +31089,7 @@ let () =
                               {
                                 keeper = "alpha";
                                 directive =
-                                  Wire_keeper_context.Directive_resume
+                                  Wire_keeper_control.Directive_resume
                                     { operator_operation_id };
                                 expected_workspace;
                               };
@@ -31181,7 +31181,7 @@ let () =
                 Update.step ~now m (Msg.Http_reply { epoch = m.epoch; reply })
               in
               let receive m reply = fst (receive_at ~now:t0 m reply) in
-              let note : Wire_keeper_context.keeper_operator_note =
+              let note : Wire_keeper_control.keeper_operator_note =
                 {
                   keeper = "alpha";
                   pending = true;
@@ -31253,7 +31253,7 @@ let () =
               in
               let shared ~keeper (m : Model.t) =
                 let ks = Keeper_context_store.get_keeper ~keeper m.keeper_context in
-                Option.map (fun (n : Wire_keeper_context.keeper_operator_note) -> n.text)
+                Option.map (fun (n : Wire_keeper_control.keeper_operator_note) -> n.text)
                   (Observed.to_option ks.operator_note)
               in
               let rereads cmds =
@@ -31370,7 +31370,7 @@ let () =
               Alcotest.(check bool) "discarded draft GET still re-handshakes on mismatch" true
                 (not (Epoch.equal reset.epoch first.epoch) && has_get_health (Cmd.flatten cmds));
               let wrong_keeper =
-                Wire_keeper_context.decode_keeper_operator_note ~keeper:"alpha"
+                Wire_keeper_control.decode_keeper_operator_note ~keeper:"alpha"
                   (Yojson.Safe.from_string {|{"keeper":"beta","note":{"text":"foreign","created_at":1}}|})
                 |> Result.map_error (fun detail -> Msg.Decode_error detail)
               in
@@ -34309,7 +34309,7 @@ let () =
                              execution_id = "ex-8";
                              result =
                                Ok
-                                 (Wire_keeper_context.Tool_result_page
+                                 (Wire_keeper_tool_calls.Tool_result_page
                                     {
                                       keeper;
                                       execution_id = "ex-8";
@@ -34388,7 +34388,7 @@ let () =
                 "active_tool_call retains execution_id" (Some "ex-live-9")
                 (List.hd live_buf.tools).execution_id;
               (* 3. Multi-page pagination in Keeper_tool_calls via [Enter] + [Space] & 32-entry LRU *)
-              let call_entry : Wire_keeper_context.tool_call_entry =
+              let call_entry : Wire_keeper_tool_calls.tool_call_entry =
                 {
                   ts_unix = 1_700_000_050.0;
                   tool = "bash";
@@ -34396,7 +34396,7 @@ let () =
                   tool_use_id = Some "tu-big";
                   turn_kind = Some "direct";
                   duration_ms = Some 80.0;
-                  outcome = Wire_keeper_context.Succeeded;
+                  outcome = Wire_keeper_tool_calls.Succeeded;
                   failure_class = None;
                   execution_mode = None;
                   batch_index = None;
@@ -34454,7 +34454,7 @@ let () =
                              execution_id = "exec-big";
                              result =
                                Ok
-                                 (Wire_keeper_context.Tool_result_page
+                                 (Wire_keeper_tool_calls.Tool_result_page
                                     {
                                       keeper;
                                       execution_id = "exec-big";
@@ -34496,7 +34496,7 @@ let () =
                              execution_id = "exec-big";
                              result =
                                Ok
-                                 (Wire_keeper_context.Tool_result_page
+                                 (Wire_keeper_tool_calls.Tool_result_page
                                     {
                                       keeper;
                                       execution_id = "exec-big";
@@ -34527,7 +34527,7 @@ let () =
                              execution_id = "exec-big";
                              result =
                                Ok
-                                 (Wire_keeper_context.Tool_result_page
+                                 (Wire_keeper_tool_calls.Tool_result_page
                                     {
                                       keeper;
                                       execution_id = "exec-big";
@@ -34550,7 +34550,7 @@ let () =
               in
               (match Keeper_context_store.tool_result_for_selected_call ks_final with
               | Some
-                  (Wire_keeper_context.Tool_result_page
+                  (Wire_keeper_tool_calls.Tool_result_page
                      { offset = 0; next_offset = 40000; eof = true; content; _ }) ->
                   Alcotest.(check string) "multi-page content accumulated cleanly"
                     "PART0\nPART1\n" content
@@ -34562,7 +34562,7 @@ let () =
                      (fun acc eid ->
                        Keeper_context_store.apply_tool_result ~observed_at:t1
                          ~keeper ~execution_id:eid
-                         Wire_keeper_context.Tool_result_pending acc)
+                         Wire_keeper_tool_calls.Tool_result_pending acc)
                      Keeper_context_store.empty
               in
               let ks_lru = Keeper_context_store.get_keeper ~keeper kc_lru in
@@ -34602,7 +34602,7 @@ let () =
                      ~execution_id:"exec-orphan"
                 |> Keeper_context_store.apply_tool_result ~observed_at:t1 ~keeper
                      ~execution_id:"exec-orphan"
-                     (Wire_keeper_context.Tool_result_page
+                     (Wire_keeper_tool_calls.Tool_result_page
                         {
                           keeper;
                           execution_id = "exec-orphan";
@@ -34631,7 +34631,7 @@ let () =
                 Keeper_context_store.empty
                 |> Keeper_context_store.apply_tool_result ~observed_at:t1 ~keeper
                      ~execution_id:"exec-zp"
-                     (Wire_keeper_context.Tool_result_page
+                     (Wire_keeper_tool_calls.Tool_result_page
                         {
                           keeper;
                           execution_id = "exec-zp";
@@ -34648,7 +34648,7 @@ let () =
                         })
                 |> Keeper_context_store.apply_tool_result ~observed_at:t1 ~keeper
                      ~execution_id:"exec-zp"
-                     (Wire_keeper_context.Tool_result_page
+                     (Wire_keeper_tool_calls.Tool_result_page
                         {
                           keeper;
                           execution_id = "exec-zp";
@@ -34670,7 +34670,7 @@ let () =
                       ~execution_id:"exec-zp"
                       (Keeper_context_store.get_keeper ~keeper kc_zp0))
                with
-              | Some (Wire_keeper_context.Tool_result_page { content; eof; _ }) ->
+              | Some (Wire_keeper_tool_calls.Tool_result_page { content; eof; _ }) ->
                   Alcotest.(check string) "zero-progress keeps CHUNK0 without duplicating"
                     "CHUNK0" content;
                   Alcotest.(check bool) "zero-progress keeps eof=false" false eof
@@ -34681,7 +34681,7 @@ let () =
                 kc_zp0
                 |> Keeper_context_store.apply_tool_result ~observed_at:t1 ~keeper
                      ~execution_id:"exec-zp"
-                     (Wire_keeper_context.Tool_result_page
+                     (Wire_keeper_tool_calls.Tool_result_page
                         {
                           keeper;
                           execution_id = "exec-zp";
@@ -34704,7 +34704,7 @@ let () =
                       ~execution_id:"exec-zp" ks_mixed)
                with
               | Some
-                  (Wire_keeper_context.Tool_result_page
+                  (Wire_keeper_tool_calls.Tool_result_page
                      { content; eof; next_offset; encoding; _ }) ->
                   Alcotest.(check string)
                     "utf-8 -> base64 preserves utf-8 and appends binary marker"
@@ -34737,7 +34737,7 @@ let () =
                 Keeper_context_store.empty
                 |> Keeper_context_store.apply_tool_result ~observed_at:t1 ~keeper
                      ~execution_id:"exec-b64"
-                     (Wire_keeper_context.Tool_result_page
+                     (Wire_keeper_tool_calls.Tool_result_page
                         {
                           keeper;
                           execution_id = "exec-b64";
@@ -34759,7 +34759,7 @@ let () =
                    (Keeper_context_store.tool_result_for_execution
                       ~execution_id:"exec-b64" ks_b64)
                with
-              | Some (Wire_keeper_context.Tool_result_page { content; eof; _ }) ->
+              | Some (Wire_keeper_tool_calls.Tool_result_page { content; eof; _ }) ->
                   Alcotest.(check string) "offset=0 base64 displays marker"
                     "[binary/base64 · 32768B]" content;
                   Alcotest.(check bool)
@@ -34804,7 +34804,7 @@ let () =
                    ~execution_id:"exec-big" ks_503);
               (match Keeper_context_store.tool_result_for_selected_call ks_503 with
               | Some
-                  (Wire_keeper_context.Tool_result_page
+                  (Wire_keeper_tool_calls.Tool_result_page
                      { content = "PART0\n"; next_offset = 16384; eof = false; _ })
                 ->
                   ()
@@ -34860,7 +34860,7 @@ let () =
                              execution_id = "exec-big";
                              result =
                                Ok
-                                 (Wire_keeper_context.Tool_result_page
+                                 (Wire_keeper_tool_calls.Tool_result_page
                                     {
                                       keeper;
                                       execution_id = "exec-big";
@@ -34890,7 +34890,7 @@ let () =
               (match
                  Keeper_context_store.tool_result_for_selected_call ks_after_retry
                with
-              | Some (Wire_keeper_context.Tool_result_page { content; eof = true; _ }) ->
+              | Some (Wire_keeper_tool_calls.Tool_result_page { content; eof = true; _ }) ->
                   Alcotest.(check string) "recovered continuation appends cleanly"
                     "PART0\nPART1_RECOVERED\n" content
               | _ -> Alcotest.fail "expected recovered full Tool_result_page");
@@ -34972,7 +34972,7 @@ let () =
                    ~execution_id:"exec-big" ks_cont_404);
               (match Keeper_context_store.tool_result_for_selected_call ks_cont_404 with
               | Some
-                  (Wire_keeper_context.Tool_result_page
+                  (Wire_keeper_tool_calls.Tool_result_page
                      { content = "PART0\n"; next_offset = 16384; eof = false; _ })
                 ->
                   ()
@@ -35025,7 +35025,7 @@ let () =
                 (Keeper_context_store.is_tool_result_inflight
                    ~execution_id:"exec-big" ks_409);
               (match Keeper_context_store.tool_result_for_selected_call ks_409 with
-              | Some (Wire_keeper_context.Tool_result_page { content = "PART0\n"; _ }) ->
+              | Some (Wire_keeper_tool_calls.Tool_result_page { content = "PART0\n"; _ }) ->
                   ()
               | _ ->
                   Alcotest.fail
@@ -35155,7 +35155,7 @@ let () =
                 m_tc0.keeper_context
                 |> Keeper_context_store.apply_tool_result ~observed_at:t1 ~keeper
                      ~execution_id:"exec-big"
-                     Wire_keeper_context.Tool_result_pending
+                     Wire_keeper_tool_calls.Tool_result_pending
                 |> Keeper_context_store.mark_tool_result_absent ~keeper
                      ~execution_id:"exec-big"
               in
@@ -35169,7 +35169,7 @@ let () =
                 Keeper_context_store.empty
                 |> Keeper_context_store.apply_tool_result ~observed_at:t1 ~keeper
                      ~execution_id:"exec-pend"
-                     Wire_keeper_context.Tool_result_pending
+                     Wire_keeper_tool_calls.Tool_result_pending
                 |> Keeper_context_store.mark_tool_result_inflight ~keeper
                      ~execution_id:"exec-pend"
                 |> Keeper_context_store.get_keeper ~keeper

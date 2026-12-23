@@ -772,15 +772,15 @@ let render_queue_context_drawer grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
              | Some fc ->
                  let next_s =
                    match (fc.walk, fc.candidates) with
-                   | Wire_keeper_context.Walk_order _, c :: _ ->
+                   | Wire_turn_forecast.Walk_order _, c :: _ ->
                        say
                          ~ko:(Printf.sprintf "다음 요청: %s" c.runtime_id)
                          ~en:(Printf.sprintf "Next: %s" c.runtime_id)
-                   | Wire_keeper_context.Walk_order { lane_id; _ }, [] ->
+                   | Wire_turn_forecast.Walk_order { lane_id; _ }, [] ->
                        say
                          ~ko:(Printf.sprintf "다음 요청: %s (후보 없음)" lane_id)
                          ~en:(Printf.sprintf "Next: %s (no candidates)" lane_id)
-                   | Wire_keeper_context.Walk_refused reason, _ ->
+                   | Wire_turn_forecast.Walk_refused reason, _ ->
                        say
                          ~ko:("다음 요청 거부: " ^ reason)
                          ~en:("Next refused: " ^ reason)

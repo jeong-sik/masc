@@ -303,7 +303,7 @@ let with_advice name test =
   let window = Env_config_runtime.Dashboard.keeper_action_stale_sec () in
   let execution = Claims.observe_execution ~config ~keeper_name:name in
   let read ?(pending = []) ?(started = origin) ?(last = 0.)
-      ?(stop = false) ?reported conditions =
+      ?(stop = false) ?reported ?failure ?(now = origin +. window) conditions =
     let phase = Option.value reported ~default:(Keeper_state_machine.derive_phase conditions) in
     let meta = entry.meta in
     let runtime = meta.runtime in
@@ -316,11 +316,11 @@ let with_advice name test =
         Queue.empty pending
     in
     let entry =
-      { entry with meta; phase; conditions; started_at = started
+      { entry with meta; phase; conditions; started_at = started; last_failure_reason = failure
       ; fiber_stop = Atomic.make stop; event_queue = Atomic.make queue }
     in
-    let snapshot = Observer.observe ~now:(origin +. window) entry in
-    let attention = Claims.composite_runtime_attention ~entry ~snapshot ~execution in
+    let snapshot = Observer.observe ~now entry in
+    let attention = Claims.composite_runtime_attention ~config ~entry ~snapshot ~execution in
     let snapshot = Observer.snapshot_to_json snapshot in
     let actions =
       Server_dashboard_http_composite_recommendations.composite_recommended_actions_json
@@ -356,7 +356,8 @@ let test_recovery_evidence () =
   let probe = Catalog.to_string Keeper_probe in
   let _, _, crashed = read default_conditions in
   Alcotest.(check (list string)) "a confirmed crash permits controlled recovery"
-    [probe; Catalog.to_string Keeper_recover] crashed;
+    (List.sort String.compare [probe; Catalog.to_string Keeper_recover])
+    (List.sort String.compare crashed);
   List.iter (fun (_, _, actions) ->
     Alcotest.(check (list string)) "only request a fresh observation" [probe] actions)
     [ read ~stop:true default_conditions
@@ -364,12 +365,65 @@ let test_recovery_evidence () =
     ; read ~reported:Crashed {default_conditions with fiber_alive = true} ]
 ;;
 
+let test_retry_action () =
+  with_composite "retry-action" @@ fun trace append _ read ->
+  append (composite_failure ~trace ~turn:5 ~at:"2026-01-01T00:00:00Z" ~code:"api_error_rate_limited"
+    [ "operator_disposition", `String "retry_later"
+    ; "operator_disposition_reason", `String "transient_runtime_retry"
+    ; "error", `Assoc ["kind", `String "provider"] ]);
+  let open Yojson.Safe.Util in
+  let state = read () in
+  let attention = member "runtime_attention" state in
+  Alcotest.(check bool) "a valid retry is current" true
+    (member "execution_current" attention |> to_bool);
+  Alcotest.(check bool) "the raw error does not turn a retry into a human action" false
+    (member "blocked" attention |> to_bool);
+  Alcotest.(check bool) "retry without a new turn from an operator" true
+    (member "recommended_actions" state = `List [])
+;;
+
+let test_setup_probe () =
+  with_advice "setup-probe" @@ fun _ _ read ->
+  let module Catalog = Masc.Operator_action_catalog in
+  let failure = Masc.Keeper_registry.Turn_configuration_error
+    {code = "invalid"; field = None; detail = "configuration"} in
+  let open Keeper_state_machine in
+  let running = {default_conditions with fiber_alive = true} in
+  List.iter (fun conditions ->
+    let _, attention, actions = read ~failure conditions in
+    Alcotest.(check bool) "the setup problem stays visible" true
+      Yojson.Safe.Util.(member "blocked" attention |> to_bool);
+    Alcotest.(check (list string)) "do not start a turn to fix an invalid setup"
+      [Catalog.to_string Keeper_probe] actions)
+    [running; {running with operator_paused = true};
+     {default_conditions with stop_requested = true; drain_complete = true}]
+;;
+
+let test_recovery_blocker () =
+  with_advice "blocked-recovery" @@ fun _ _ read ->
+  let module Catalog = Masc.Operator_action_catalog in
+  let module Registry = Masc.Keeper_registry in
+  let open Keeper_state_machine in
+  List.iter (fun failure ->
+    let _, attention, actions = read ~failure default_conditions in
+    Alcotest.(check bool) "a human still owns this blocker" true
+      Yojson.Safe.Util.(member "blocked" attention |> to_bool);
+    Alcotest.(check (list string)) "no restart before cleanup" [Catalog.to_string Keeper_probe] actions)
+    Registry.[Fiber_unresolved Unexpected; Fiber_unresolved Cancelled_by_parent; Exception "unsettled"];
+  let _, quiet, actions = read ~failure:Registry.Operator_interrupt
+      {default_conditions with fiber_alive = true} in
+  Alcotest.(check bool) "a deliberate interrupt needs no repair" false
+    Yojson.Safe.Util.(member "blocked" quiet |> to_bool);
+  Alcotest.(check (list string)) "no extra turn" [] actions
+;;
+
 let test_pending_age () =
   with_advice "pending-age" @@ fun origin window read ->
   let module Catalog = Masc.Operator_action_catalog in
   let open Keeper_state_machine in
   let running = {default_conditions with fiber_alive = true} in
-  let recent = origin +. window /. 2. in
+  let boundary = origin +. window in
+  let recent = boundary in
   let pending = [origin; recent] in
   let snapshot, attention, actions = read ~pending ~last:origin running in
   Alcotest.(check (list string)) "at the configured boundary inspect without waking"
@@ -381,12 +435,17 @@ let test_pending_age () =
     (snapshot |> member "run_state" |> member "queue_head_arrived_at" |> to_float);
   Alcotest.(check (float 0.)) "runtime policy" window
     (member "stale_after_s" attention |> to_float);
-  List.iter (fun (_, _, actions) ->
-    Alcotest.(check (list string)) "no idle diagnosis without measured overdue work" [] actions)
-    [ read ~pending ~started:recent running
-    ; read ~pending ~last:recent running
-    ; read ~pending:[recent; origin] running
-    ; read ~pending:[origin +. window +. 1.] running
+  let check_clear (_, _, actions) =
+    Alcotest.(check (list string)) "no idle diagnosis without measured overdue work" [] actions
+  in
+  if window > 0. then
+    List.iter check_clear
+      [ read ~pending ~started:recent running
+      ; read ~pending ~last:recent running
+      ; read ~pending:[recent; origin] running
+      ; read ~pending ~now:(Float.pred boundary) running ];
+  List.iter check_clear
+    [ read ~pending:[Float.succ boundary] running
     ; read ~pending:[Float.nan] running
     ; read ~pending:[0.] running ]
 ;;
@@ -3154,6 +3213,9 @@ let () =
         ; Alcotest.test_case "composite rejects malformed claims" `Quick test_composite_refuses_malformed
         ; Alcotest.test_case "quiet lifecycle needs no recovery" `Quick test_normal_wait
         ; Alcotest.test_case "recover only a confirmed crash" `Quick test_recovery_evidence
+        ; Alcotest.test_case "verified transient retry" `Quick test_retry_action
+        ; Alcotest.test_case "configuration errors need an inspection" `Quick test_setup_probe
+        ; Alcotest.test_case "recovery respects human blockers" `Quick test_recovery_blocker
         ; Alcotest.test_case "observe the age of pending work" `Quick test_pending_age
         ; Alcotest.test_case "composite follows the stop request" `Quick test_composite_stop
         ; Alcotest.test_case "composite accepts matching turn" `Quick (test_composite_identity ~current:true)

@@ -2632,11 +2632,6 @@
 
 ; Executables (benchmarks, distributed tests, tools)
 
-(executable
- (name tool_call_quality_benchmark_cli)
- (modules tool_call_quality_benchmark_cli)
- (libraries masc_test_deps))
-
 (test
  (name test_masc_context_injector)
  (modules test_masc_context_injector)
@@ -3700,9 +3695,6 @@
   masc.tool_types
   unix))
 
-; Eval_tool_selector is an observational harness/benchmark matcher.  It
-; must not become a live keeper/runtime routing gate or tool policy surface.
-
 (test
  (name test_scheduler_lag)
  (modules test_scheduler_lag)
@@ -3712,11 +3704,6 @@
  (name test_file_version_cache)
  (modules test_file_version_cache)
  (libraries alcotest masc.masc_core unix))
-
-(test
- (name test_eval_tool_selector_boundary)
- (modules test_eval_tool_selector_boundary)
- (libraries alcotest masc_core yojson))
 
 (include stanzas/test_keeper_wire_capture_suppression.inc)
 
@@ -4081,21 +4068,6 @@
 (include stanzas/test_exact_lane_run_registry.inc)
 (include stanzas/test_exact_output_runtime_deadline.inc)
 (include stanzas/test_account_provider_catalog_row.inc)
-
-; The tool-call quality benchmark reads its case set and evidence fixture from
-; repo-root JSON (benchmarks/data, test/fixtures) rather than from sandbox
-; deps, so under the shared group stanza dune had no reason to re-run it when
-; those files changed — an edit that broke a case definition kept a cached
-; pass. Declaring the two files as deps puts them in the action hash, which is
-; what makes the registry coherence checks in this suite fire on case-set
-; edits (#26811).
-(test
- (name test_tool_call_quality_benchmark)
- (modules test_tool_call_quality_benchmark)
- (deps
-  %{workspace_root}/benchmarks/data/tool_call_quality_cases.json
-  %{workspace_root}/test/fixtures/tool_call_quality_benchmark/evidence_runs.json)
- (libraries alcotest masc_test_deps))
 
 (test
  (name test_keeper_tool_surface_schema)

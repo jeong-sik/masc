@@ -52,6 +52,5 @@ type pair_summary = private
   }
 
 val summarize_pairs : (t option * t option) list -> pair_summary
-val pair_summary_to_yojson : pair_summary -> Yojson.Safe.t
-(** Observed and unknown coverage, with a nullable rate whose denominator
-    contains only complete captured pairs. *)
+(** Counts complete captured pairs by model identity, and incomplete pairs by
+    which side is missing. *)

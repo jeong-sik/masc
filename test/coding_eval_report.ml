@@ -406,14 +406,7 @@ let rows_of_jsonl_file path =
 let scenario_of_case (case : Coding_eval_case.t) : Eval_harness.scenario =
   { id = case.id
   ; name = case.id
-  ; description = case.description
   ; category = "coding"
-  ; goal = case.prompt
-  ; setup_messages = []
-  ; expected_outcome = "verify exits 0 on the run workspace"
-  ; tool_expectations = []
-  ; graders = []
-  ; tags = [ Coding_eval_case.level_to_string case.level; case.lang ]
   }
 ;;
 
@@ -430,7 +423,6 @@ let eval_run_of_row (row : row) : Eval_harness.eval_run =
   { scenario_id = row.case_id
   ; run_index = row.run_index
   ; trace_id = row.run_id
-  ; scores = []
   ; weighted_score = (if row.passed then 1.0 else 0.0)
   ; passed = row.passed
   ; tool_calls_made = row.tool_calls

@@ -5193,6 +5193,94 @@ let test_harness_health_query () =
   Alcotest.(check int) "out-of-range window has 0 verdicts" 0
     (empty_window |> member "calibration" |> member "totalVerdicts" |> to_int)
 
+(* Two runtime names can serve one model, and one name can change its model, so
+   the pairs are compared by the response identities the ledger recorded. A
+   pair with a missing side stays unobserved and leaves the rate alone. *)
+let test_harness_health_model_identity_pairs () =
+  let open Yojson.Safe.Util in
+  with_workspace @@ fun ~base_path ~config ->
+  let module Review = Masc.Task.Anti_rationalization in
+  let identity ~actor ~runtime_id ~model_id suffix =
+    ok_or_fail "response identity"
+      (Runtime_response_identity.make ~execution_id:("execution-" ^ suffix)
+         ~actor ~runtime_id ~response_id:("response-" ^ suffix)
+         ~provider_id:"provider" ~model_id ~tool_use_id:("call-" ^ suffix)
+         ~provider_turn:1 ~source_tool_use_ordinal:0)
+  in
+  let producer =
+    identity ~actor:"producer-a" ~runtime_id:"producer-alias"
+      ~model_id:"model-a" "producer"
+  in
+  let same =
+    identity ~actor:"judge" ~runtime_id:"other-alias" ~model_id:"model-a" "same"
+  in
+  let changed =
+    identity ~actor:"judge" ~runtime_id:"producer-alias" ~model_id:"model-b"
+      "changed"
+  in
+  let fallback =
+    identity ~actor:"judge" ~runtime_id:"fallback-winner" ~model_id:"model-b"
+      "fallback"
+  in
+  let record task_id ?producer_execution ?evaluator_execution evaluator_runtime =
+    let req : Review.review_request =
+      { task_title = task_id
+      ; task_description = "desc"
+      ; task_id
+      ; completion_notes = "notes"
+      ; agent_name = "producer-a"
+      ; evidence_refs = []
+      ; evidence_images = []
+      }
+    in
+    let result : Review.review_result =
+      { verdict = Some (Review.Approve "")
+      ; evaluator_runtime
+      ; generator_runtime = None
+      ; evaluator_execution
+      ; gate = Review.Structured_tool
+      ; fallback_reason = None
+      ; retryable_runtimes = []
+      ; model_absent_runtimes = []
+      }
+    in
+    Masc.Eval_calibration.record_verdict ?producer_execution ~base_path ~task_id
+      ~req ~result ()
+  in
+  record "same-model-two-aliases" ~producer_execution:producer
+    ~evaluator_execution:same "other-alias";
+  record "same-alias-changed-model" ~producer_execution:producer
+    ~evaluator_execution:changed "producer-alias";
+  record "fallback-winner" ~producer_execution:producer
+    ~evaluator_execution:fallback "fallback-winner";
+  record "producer-missing" ~evaluator_execution:same "other-alias";
+  record "judge-missing" ~producer_execution:producer "other-alias";
+  record "both-missing" "other-alias";
+  Graphql_api.invalidate_harness_health_cache ~base_path ();
+  let observation =
+    exec_ok ~config ~allow_mutations:false
+      "{ harnessHealth { calibration { modelIdentityObservation { \
+       observedVerdictCount unobservedVerdictCount sameModelIdentityCount \
+       distinctModelIdentityCount distinctModelIdentityRate unobservedCauses { \
+       producer evaluator both } } } } }"
+    |> member "data" |> member "harnessHealth" |> member "calibration"
+    |> member "modelIdentityObservation"
+  in
+  let count name = observation |> member name |> to_int in
+  Alcotest.(check int) "complete pairs" 3 (count "observedVerdictCount");
+  Alcotest.(check int) "incomplete pairs" 3 (count "unobservedVerdictCount");
+  Alcotest.(check int) "one model behind two names" 1
+    (count "sameModelIdentityCount");
+  Alcotest.(check int) "a changed model and a fallback winner" 2
+    (count "distinctModelIdentityCount");
+  Alcotest.(check (float 1e-6)) "the rate is over complete pairs" (2. /. 3.)
+    (observation |> member "distinctModelIdentityRate" |> to_number);
+  List.iter
+    (fun side ->
+      Alcotest.(check int) (side ^ " missing") 1
+        (observation |> member "unobservedCauses" |> member side |> to_int))
+    [ "producer"; "evaluator"; "both" ]
+
 let test_verification_summary_query () =
   let open Yojson.Safe.Util in
   with_workspace @@ fun ~base_path:_ ~config ->
@@ -13811,6 +13899,8 @@ let () =
     ; ( "harnessHealth"
       , [ test_case "idle/healthy overview, calibration math, closed decision/reason, date window"
             `Quick test_harness_health_query
+        ; test_case "model identity pairs compare recorded responses, not runtime names"
+            `Quick test_harness_health_model_identity_pairs
         ; test_case "strict YYYY-MM-DD validation, one-sided bounds, TTL cache, observer invalidation"
             `Quick test_harness_health_validation_and_cache
         ; test_case "bounded 64-entry cache deterministically evicts oldest entry"

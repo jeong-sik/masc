@@ -272,7 +272,7 @@ turn, and latency values remain observations.
 
 ### 7.2 Eval Harness (`lib/eval_harness.ml`)
 
-시나리오 기반 행동 평가. `scenario`·grader·metric 타입과 pass@k 요약(`summarize_runs`)을 정의한다. grader(`Deterministic`, `ModelBased`)는 적용하지 않는다. 점수(`weighted_score`)와 `passed` 는 호출자가 만든 run 에 담겨 오고, `summarize_runs` 는 그 평균과 pass@k 를 낸다. 호출자는 `test/coding_eval_report.ml` 하나다. tool expectation 검사 함수는 정의돼 있고 부르는 곳이 없다.
+코딩 평가의 실행 기록 타입과 pass@k 요약(`summarize_runs`), 글 보고서(`report_to_string`)를 정의한다. 점수(`weighted_score`)와 `passed` 는 호출자가 만든 run 에 담겨 오고, `summarize_runs` 는 그 평균과 pass@k 를 낸다. 호출자는 `test/coding_eval_report.ml` 하나다.
 
 ### 7.3 Trajectory (`lib/trajectory/trajectory.ml`)
 

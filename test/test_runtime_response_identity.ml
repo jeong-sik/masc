@@ -54,13 +54,6 @@ let () =
   check "coverage retains each unknown cause"
     (summary.producer_unobserved_count = 1 && summary.evaluator_unobserved_count = 1
      && summary.both_unobserved_count = 1);
-  let observation = Identity.pair_summary_to_yojson summary in
-  let member name = Yojson.Safe.Util.member name observation in
-  check "only complete pairs count as observed" (member "observed_verdict_count" = `Int 2);
-  check "missing pairs are counted separately" (member "unobserved_verdict_count" = `Int 3);
-  check "unknown pairs cannot dilute the measured rate" (member "distinct_model_identity_rate" = `Float 0.5);
-  let unobserved = Identity.summarize_pairs [None, None]
-    |> Identity.pair_summary_to_yojson in
-  check "no pair yields an unavailable rate"
-    (Yojson.Safe.Util.member "distinct_model_identity_rate" unobserved = `Null);
+  check "only complete pairs are compared"
+    (summary.same_model_identity_count = 1 && summary.distinct_model_identity_count = 1);
   Printf.printf "runtime response identity: %d actual-source checks passed\n" !checked

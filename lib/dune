@@ -324,7 +324,6 @@
   masc.trajectory
   masc.host_config
   masc.sse_event
-  masc.tool_call_quality_benchmark
   masc.tool_catalog_surfaces
   masc.config_dir_resolver
   masc.skill_config

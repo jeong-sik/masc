@@ -1,8 +1,5 @@
 # shellcheck shell=bash
-# MCP tool-call helpers shared by the live harness scripts.
-#
-# Extracted from scripts/harness_tool_call_quality.sh so that
-# harness_coding_eval.sh does not carry a second copy. Depends on
+# MCP tool-call helpers for scripts/harness_coding_eval.sh. Depends on
 # call_tool / extract_result / extract_error and
 # CURL_TIMEOUT_SEC from scripts/harness/lib/test_framework.sh, which callers
 # source first.

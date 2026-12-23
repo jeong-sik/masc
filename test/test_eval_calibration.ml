@@ -72,14 +72,8 @@ let test_notes_hash_known_vector () =
 (* Record verdict tests                                              *)
 (* ================================================================ *)
 
-(* Both windowed readers capped their unfiltered branch and left the filtered
-   one on [Dated_jsonl.read_range], which carries no row bound — so supplying a
-   date, which narrows the request, removed the cap. [Dashboard_harness_health]
-   passes user-supplied dates straight into [calibration_stats].
-
-   The assertion is the invariant, not the constant: a date filter must not
-   widen the read. Pinning 5000 would break on any future tuning of the bound
-   and the test would stop being read. *)
+(* [Query.harnessHealth] passes user-supplied dates into [read_window]. A date
+   narrows the request, so it must not read more rows than the bound. *)
 let test_a_date_filter_does_not_remove_the_row_cap () =
   Eio_main.run @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
@@ -87,23 +81,22 @@ let test_a_date_filter_does_not_remove_the_row_cap () =
     Cal.record_verdict ~base_path:dir ~task_id:"cap-seed" ~req:(make_req ()) ~result:(make_result ()) ();
     (* Replicate the row the public API just wrote rather than hand-writing the
        record schema, so this test survives changes to that shape. *)
+    let store = Cal.store ~base_path:dir in
     let template =
-      match Dated_jsonl.read_recent (Cal.store ~base_path:dir) 1 with
-      | [ row ] -> Yojson.Safe.to_string row
+      match Dated_jsonl.read_recent store 1 with
+      | [ row ] -> row
       | _ -> fail "expected exactly one seeded record"
     in
-    let seeded = 6000 in
-    let store = Cal.store ~base_path:dir in
-    for _ = 1 to seeded do
-      Dated_jsonl.append store (Yojson.Safe.from_string template)
+    let max_rows = 10 in
+    for _ = 1 to 2 * max_rows do
+      Dated_jsonl.append store template
     done;
-    let total stats = Yojson.Safe.Util.(stats |> member "total_verdicts" |> to_int) in
-    let unfiltered = total (Cal.calibration_stats ~base_path:dir ()) in
-    let filtered = total (Cal.calibration_stats ~base_path:dir ~since:"2020-01-01" ()) in
-    check bool "the unfiltered read is capped below what was seeded" true
-      (unfiltered <= seeded);
-    check int "a date filter reads no more than an unfiltered read" unfiltered
-      filtered
+    let verdicts ?since () =
+      List.length (Cal.read_window ?since ~base_path:dir ~max_rows ()).verdicts
+    in
+    check int "an unfiltered read keeps the bound" max_rows (verdicts ());
+    check int "a date filter keeps the same bound" max_rows
+      (verdicts ~since:"2020-01-01" ())
 
 (* The store opens where the workspace keeps its state, under [.masc]. *)
 let test_verdicts_live_under_the_masc_directory () =
@@ -131,7 +124,7 @@ let test_two_workspaces_keep_separate_ledgers () =
     ~notes_hash:(Cal.notes_hash ~task_title:"Shared task" ~notes:"same notes")
     ~human_verdict:Cal.Reject_label ~labeler:"operator" ~reason:"other workspace";
   let total base_path =
-    Yojson.Safe.Util.(Cal.calibration_stats ~base_path () |> member "total_verdicts" |> to_int)
+    List.length (Cal.read_window ~base_path ~max_rows:10 ()).verdicts
   in
   check int "the first workspace holds its verdict" 1 (total first);
   check int "the second workspace holds no verdict" 0 (total second);
@@ -383,13 +376,6 @@ let test_rows_no_writer_produces_are_skipped_and_counted () =
   check int "only the written verdict is read" 1 (List.length window.verdicts);
   check int "no label is read" 0 (List.length window.labels);
   check int "the window counts the rows it passed over" foreign window.unreadable_rows;
-  let stats = Cal.calibration_stats ~base_path:dir () in
-  let stat name = Yojson.Safe.Util.(stats |> member name |> to_int) in
-  check int "statistics count the written verdict only" 1 (stat "total_verdicts");
-  check int "one approval" 1 (stat "approve_count");
-  check int "statistics report the passed-over rows" foreign (stat "unreadable_record_count");
-  check (list string) "only a current gate name is a distribution key" [ "structured_tool" ]
-    (Yojson.Safe.Util.(stats |> member "gate_distribution" |> keys));
   let scan = Cal.find_divergences ~base_path:dir () in
   check int "divergence analysis reports the passed-over rows" foreign scan.unreadable_rows
 
@@ -456,138 +442,6 @@ let test_format_few_shot_block_nonempty () =
   | _, None -> fail "the second example is missing from the block"
 
 (* ================================================================ *)
-(* Statistics tests                                                  *)
-(* ================================================================ *)
-
-let test_calibration_stats () =
-  Eio_main.run @@ fun env ->
-  Fs_compat.set_fs (Eio.Stdenv.fs env);
-  let dir = tmpdir () in
-  (* 2 approvals, 1 rejection *)
-  let req1 = make_req ~title:"t1" ~notes:"n1" () in
-  Cal.record_verdict ~base_path:dir ~task_id:"id1" ~req:req1
-    ~result:(make_result ~verdict:(AR.Approve "") ~gate:AR.Structured_tool ()) ();
-  let req2 = make_req ~title:"t2" ~notes:"n2" () in
-  Cal.record_verdict ~base_path:dir ~task_id:"id2" ~req:req2
-    ~result:(make_result ~verdict:(AR.Approve "") ~gate:AR.Structured_tool ()) ();
-  let req3 = make_req ~title:"t3" ~notes:"n3" () in
-  Cal.record_verdict ~base_path:dir ~task_id:"id3" ~req:req3
-    ~result:(make_result ~verdict:(AR.Reject { reason = "bad"; flaws = None }) ~gate:AR.Structured_tool ()) ();
-  let stats = Cal.calibration_stats ~base_path:dir () in
-  let total = Yojson.Safe.Util.(stats |> member "total_verdicts" |> to_int) in
-  let approves = Yojson.Safe.Util.(stats |> member "approve_count" |> to_int) in
-  let rejects = Yojson.Safe.Util.(stats |> member "reject_count" |> to_int) in
-  check int "total = 3" 3 total;
-  check int "approves = 2" 2 approves;
-  check int "rejects = 1" 1 rejects;
-  (* No producer runtime was recorded. Missing observations cannot be
-     presented as a measured zero rate. *)
-  let with_gen =
-    Yojson.Safe.Util.(stats |> member "verdicts_with_generator_runtime" |> to_int) in
-  let distinct_count =
-    Yojson.Safe.Util.(stats |> member "distinct_runtime_count" |> to_int) in
-  check int "verdicts_with_generator_runtime = 0 when not recorded" 0 with_gen;
-  check int "no distinct runtime pairs were observed" 0 distinct_count;
-  check bool "an unmeasured rate is null" true
-    Yojson.Safe.Util.((stats |> member "distinct_runtime_rate") = `Null);
-  let observation = Yojson.Safe.Util.member "model_identity_observation" stats in
-  check int "no complete model pair was observed" 0
-    Yojson.Safe.Util.(observation |> member "observed_verdict_count" |> to_int);
-  check int "all verdicts lack bound model identities" 3
-    Yojson.Safe.Util.(observation |> member "unobserved_verdict_count" |> to_int);
-  check bool "the misleading model-rate field is absent" false
-    (List.mem_assoc "cross_model_rate" (Yojson.Safe.Util.to_assoc stats))
-
-let test_calibration_stats_runtime_aliases_do_not_establish_model_independence () =
-  Eio_main.run @@ fun env ->
-  Fs_compat.set_fs (Eio.Stdenv.fs env);
-  let dir = tmpdir () in
-  (* Four verdicts:
-     - same runtime (generator = evaluator)
-     - distinct runtime (generator ≠ evaluator)
-     - distinct runtime
-     - no generator recorded                     → excluded from denominator
-     Runtime-only measurement: denominator=3, distinct=2, rate=2/3.
-     None of these aliases binds an actual model pair to the verdict. *)
-  let same_runtime =
-    make_result ~runtime:"verifier" ~gen_runtime:"verifier" () in
-  let cross_a =
-    make_result ~runtime:"verifier" ~gen_runtime:"default-runtime-fixture" () in
-  let cross_b =
-    make_result ~runtime:"evaluator_runtime" ~gen_runtime:"local_only" () in
-  let no_generator = make_result ~runtime:"verifier" () in
-  let req = make_req () in
-  Cal.record_verdict ~base_path:dir ~task_id:"cm1"
-    ~req:(make_req ~title:"a" ~notes:"na" ()) ~result:same_runtime ();
-  Cal.record_verdict ~base_path:dir ~task_id:"cm2"
-    ~req:(make_req ~title:"b" ~notes:"nb" ()) ~result:cross_a ();
-  Cal.record_verdict ~base_path:dir ~task_id:"cm3"
-    ~req:(make_req ~title:"c" ~notes:"nc" ()) ~result:cross_b ();
-  Cal.record_verdict ~base_path:dir ~task_id:"cm4" ~req ~result:no_generator ();
-  let stats = Cal.calibration_stats ~base_path:dir () in
-  let with_gen =
-    Yojson.Safe.Util.(stats |> member "verdicts_with_generator_runtime" |> to_int) in
-  let distinct_count =
-    Yojson.Safe.Util.(stats |> member "distinct_runtime_count" |> to_int) in
-  let distinct_rate =
-    Yojson.Safe.Util.(stats |> member "distinct_runtime_rate" |> to_number) in
-  check int "verdicts_with_generator_runtime = 3 (one was Null)" 3 with_gen;
-  check int "two runtime pairs use distinct aliases" 2 distinct_count;
-  check (float 1e-3) "the runtime-only rate is two thirds" (2.0 /. 3.0) distinct_rate;
-  let observation = Yojson.Safe.Util.member "model_identity_observation" stats in
-  check int "aliases prove no complete model pair" 0
-    Yojson.Safe.Util.(observation |> member "observed_verdict_count" |> to_int);
-  check int "all four verdicts lack model identity evidence" 4
-    Yojson.Safe.Util.(observation |> member "unobserved_verdict_count" |> to_int)
-
-let test_actual_response_pairs_and_unknown_coverage () =
-  Eio_main.run @@ fun env ->
-  Fs_compat.set_fs (Eio.Stdenv.fs env);
-  let dir = tmpdir () in
-  let identity ~actor ~runtime_id ~model_id suffix =
-    match Runtime_response_identity.make ~execution_id:("execution-" ^ suffix)
-      ~actor ~runtime_id ~response_id:("response-" ^ suffix) ~provider_id:"provider"
-      ~model_id ~tool_use_id:("call-" ^ suffix) ~provider_turn:1 ~source_tool_use_ordinal:0 with
-    | Ok identity -> identity
-    | Error detail -> fail detail in
-  let producer = identity ~actor:"alice" ~runtime_id:"producer-alias" ~model_id:"model-a" "producer" in
-  let same = identity ~actor:"judge" ~runtime_id:"other-alias" ~model_id:"model-a" "same" in
-  let changed = identity ~actor:"judge" ~runtime_id:"producer-alias" ~model_id:"model-b" "changed" in
-  let fallback = identity ~actor:"judge" ~runtime_id:"fallback-winner" ~model_id:"model-b" "fallback" in
-  let record id ?producer_execution ?evaluator_execution runtime =
-    Cal.record_verdict ~base_path:dir ?producer_execution ~task_id:id
-      ~req:(make_req ~title:id ())
-      ~result:(make_result ~runtime ?evaluator_execution ()) () in
-  record "same-model-two-aliases" ~producer_execution:producer ~evaluator_execution:same "other-alias";
-  record "same-alias-changed-model" ~producer_execution:producer ~evaluator_execution:changed "producer-alias";
-  record "actual-fallback-winner" ~producer_execution:producer ~evaluator_execution:fallback "fallback-winner";
-  record "producer-missing" ~evaluator_execution:same "other-alias";
-  record "judge-missing" ~producer_execution:producer "other-alias";
-  record "both-missing" "other-alias";
-  let observation = Yojson.Safe.Util.member "model_identity_observation" (Cal.calibration_stats ~base_path:dir ()) in
-  let number name = Yojson.Safe.Util.(observation |> member name |> to_int) in
-  check int "three pairs have actual response identities" 3 (number "observed_verdict_count");
-  check int "each unproven pair remains unknown" 3 (number "unobserved_verdict_count");
-  check int "different aliases still identify the same model" 1 (number "same_model_identity_count");
-  check int "actual changed model and fallback winner are distinct" 2 (number "distinct_model_identity_count");
-  check (float 1e-6) "only observed pairs enter the rate" (2. /. 3.)
-    Yojson.Safe.Util.(observation |> member "distinct_model_identity_rate" |> to_number);
-  let causes = Yojson.Safe.Util.member "unobserved_causes" observation in
-  List.iter (fun name -> check int (name ^ " capture gap") 1
-    Yojson.Safe.Util.(causes |> member name |> to_int)) ["producer"; "evaluator"; "both"];
-  let rows = Dated_jsonl.read_recent (Cal.store ~base_path:dir) 20 in
-  let original = List.find (fun row -> Yojson.Safe.Util.(row |> member "task_id" |> to_string) = "same-alias-changed-model") rows in
-  match Runtime_response_identity.of_yojson (Yojson.Safe.Util.member "producer_execution" original) with
-  | Ok identity -> check string "the ledger retains the original producer model" "model-a" identity.model_id
-  | Error detail -> fail detail
-
-(* ================================================================ *)
-(* AGENT_CORE Harness.verdict conversion tests (#3165)                      *)
-(* ================================================================ *)
-
-
-
-(* ================================================================ *)
 (* Test Suite                                                        *)
 (* ================================================================ *)
 
@@ -631,12 +485,5 @@ let () =
       test_case "empty" `Quick test_select_examples_empty;
       test_case "format empty" `Quick test_format_few_shot_block_empty;
       test_case "format nonempty" `Quick test_format_few_shot_block_nonempty;
-    ];
-    "stats", [
-      test_case "counts" `Quick test_calibration_stats;
-      test_case "runtime aliases do not establish model independence" `Quick
-        test_calibration_stats_runtime_aliases_do_not_establish_model_independence;
-      test_case "actual response pairs retain unknown coverage" `Quick
-        test_actual_response_pairs_and_unknown_coverage;
     ];
               ]

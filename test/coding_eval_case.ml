@@ -11,12 +11,6 @@ type level =
   | L2
   | L3
 
-let level_to_string = function
-  | L1 -> "L1"
-  | L2 -> "L2"
-  | L3 -> "L3"
-;;
-
 let level_of_string_opt = function
   | "L1" -> Some L1
   | "L2" -> Some L2

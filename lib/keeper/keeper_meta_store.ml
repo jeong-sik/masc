@@ -595,18 +595,17 @@ let declarative_autoboot_enabled_by_default config name =
   with
   | Error _ -> false
   | Ok defaults ->
-    (match defaults.activation_mode with
-     | Some Keeper_activation_mode.Manual -> false
-     | Some (On_demand | Autonomous) | None -> true)
+    Keeper_activation_mode.(
+      restore_owner (effective ~declared:defaults.activation_mode ~stored:None))
 ;;
 
 let autoboot_from_defaults defaults meta =
   match defaults with
   | Error _ -> false
   | Ok (defaults : keeper_profile_defaults) ->
-    (match defaults.activation_mode with
-     | Some mode -> Keeper_activation_mode.restore_owner mode
-     | None -> Keeper_activation_mode.restore_owner meta.activation_mode)
+    Keeper_activation_mode.(
+      restore_owner
+        (effective ~declared:defaults.activation_mode ~stored:(Some meta.activation_mode)))
 ;;
 
 let effective_autoboot_enabled config name meta =

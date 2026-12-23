@@ -36,7 +36,7 @@ let activation_mode ~default = function
   (* DET-OK: a paused diagnostic reports its stored mode on profile failure. *)
   | Error _ -> default
   | Ok (defaults : Keeper_types_profile.keeper_profile_defaults) ->
-    Option.value defaults.activation_mode ~default
+    Keeper_activation_mode.effective ~declared:defaults.activation_mode ~stored:(Some default)
 
 (* The paused detail asks whether a Keeper would boot if resumed. An
    unreadable profile cannot enable autoboot, even if the stored mode
@@ -375,7 +375,7 @@ let keeper_fleet_meta_scan ?(include_paused_details = true) reading =
            | Ok None ->
              if
                should_count_autoboot_target name
-               && mode_allows_autoboot ~default:Keeper_activation_mode.Autonomous
+               && mode_allows_autoboot ~default:Keeper_activation_mode.default
                     (reading.profile_for name)
              then add_autoboot acc name |> fun acc -> add_bootable acc name
              else acc

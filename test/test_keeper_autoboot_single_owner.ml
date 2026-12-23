@@ -195,6 +195,17 @@ let test_only_a_manual_keeper_that_is_down_awaits_an_operator_start () =
         "a paused keeper is resumed, not started"
         false
         (Keeper_runtime.awaits_operator_start config paused);
+      let audited =
+        Keeper_tool_keeper_audit.handle ~config (`Assoc [ "name", `String manual ])
+        |> Tool_result.data
+        |> Yojson.Safe.Util.member "items"
+        |> Yojson.Safe.Util.index 0
+      in
+      check
+        bool
+        "the audit reads the mode the keeper declares"
+        false
+        Yojson.Safe.Util.(member "autoboot_enabled" audited |> to_bool);
       ignore (Keeper_registry.For_testing.register ~base_path manual manual_meta);
       check
         bool

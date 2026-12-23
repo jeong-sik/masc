@@ -158,18 +158,16 @@ let autoboot_exclusion_reason_of_reads
   match meta, profile with
   | Some { paused = true; _ }, _ -> Some Paused
   | (Some _ | None), Error _ -> None
-  | Some meta, Ok defaults ->
-    (match defaults.activation_mode with
-     | Some (Keeper_activation_mode.On_demand | Autonomous) -> None
-     | Some Keeper_activation_mode.Manual -> Some Declarative_autoboot_disabled
-     | None ->
-       if Keeper_activation_mode.restore_owner meta.activation_mode
-       then None
-       else Some Autoboot_disabled)
-  | None, Ok defaults ->
-    (match defaults.activation_mode with
-     | Some Keeper_activation_mode.Manual -> Some Declarative_autoboot_disabled
-     | Some (Keeper_activation_mode.On_demand | Autonomous) | None -> None)
+  | (Some _ | None), Ok defaults ->
+    let declared = defaults.activation_mode in
+    let stored =
+      Option.map (fun (meta : Keeper_meta_contract.keeper_meta) -> meta.activation_mode) meta
+    in
+    if Keeper_activation_mode.(restore_owner (effective ~declared ~stored))
+    then None
+    else if Option.is_some declared
+    then Some Declarative_autoboot_disabled
+    else Some Autoboot_disabled
 ;;
 
 let autoboot_exclusion_reason ?profile_snapshot config name =

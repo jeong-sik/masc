@@ -1100,23 +1100,29 @@ let test_holder_edges_refuse_and_fail_as_the_roster_does () =
     Alcotest.(check bool) (label ^ ": the name stays") true
       (Yojson.Safe.Util.member "assigneeName" lifecycle = `String "alpha")
   in
-  (* [linkedKeepers] is a non-null list, so its error leaves no Goals at all:
-     a caller never reads a failed list as a Goal without Keepers. *)
   let linked_query =
-    "{ goals { ... on GoalsSnapshot { goals { linkedKeepers { name } } } } }"
+    {|{ tasks { __typename }
+        goals { ... on GoalsSnapshot { goals { id linkedKeeperNames linkedKeepers { name } } } } }|}
   in
-  let check_no_linked_keepers label code json =
+  let check_no_linked_keepers label code names json =
+    let open Yojson.Safe.Util in
     Alcotest.(check (list string)) (label ^ ": linkedKeepers error code") [ code ]
       (error_codes json);
-    Alcotest.(check bool) (label ^ ": no Goals") true
-      (match Yojson.Safe.Util.member "data" json with
-       | `Null -> true
-       | data -> Yojson.Safe.Util.member "goals" data = `Null)
+    let goal = the_goal json in
+    Alcotest.(check string) (label ^ ": goal stays")
+      (Graphql_node_ref.encode (Graphql_node_ref.Goal "goal-held"))
+      (goal |> member "id" |> to_string);
+    Alcotest.(check (list string)) (label ^ ": names from the goal projection") names
+      (goal |> member "linkedKeeperNames" |> to_list |> List.map to_string);
+    Alcotest.(check bool) (label ^ ": only the edge is null") true
+      (member "linkedKeepers" goal = `Null);
+    Alcotest.(check string) (label ^ ": independent tasks query stays") "TasksSnapshot"
+      (json |> member "data" |> member "tasks" |> member "__typename" |> to_string)
   in
   let refused = read_state_only_caller () in
   check_named_without_keeper "a caller the roster refuses" "FORBIDDEN"
     (exec_ok ~config ~caller:refused query);
-  check_no_linked_keepers "a caller the roster refuses" "FORBIDDEN"
+  check_no_linked_keepers "a caller the roster refuses" "FORBIDDEN" [ "alpha"; "beta" ]
     (exec_ok ~config ~caller:refused linked_query);
   let path = Workspace.keepers_runtime_dir config in
   let saved = path ^ ".fixture-retained" in
@@ -1130,7 +1136,7 @@ let test_holder_edges_refuse_and_fail_as_the_roster_does () =
         output_string out "not a directory");
       check_named_without_keeper "an unreadable roster" "KEEPER_ROSTER_UNAVAILABLE"
         (exec_ok ~config query);
-      check_no_linked_keepers "an unreadable roster" "KEEPER_ROSTER_UNAVAILABLE"
+      check_no_linked_keepers "an unreadable roster" "KEEPER_ROSTER_UNAVAILABLE" []
         (exec_ok ~config linked_query))
 
 let () =

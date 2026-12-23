@@ -1791,7 +1791,7 @@ type Goal implements Node {
   linkedTaskSummary: GoalLinkedTaskSummary!
   pendingApprovalCount: Int!
   linkedKeeperNames: [String!]!
-  linkedKeepers: [Keeper!]!
+  linkedKeepers: [Keeper!]
   activity: GoalActivity!
   tasks: [Task!]!
   tasksConnection(after: String, before: String, first: Int, last: Int): TaskConnection!

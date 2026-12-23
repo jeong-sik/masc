@@ -4536,10 +4536,8 @@ let entity_graph : entity_graph_types =
             ; Schema.io_field "linkedKeepers"
                 ~doc:
                   "The Keepers of linkedKeeperNames, in that order. A name the \
-                   roster no longer lists is left out."
-                ~typ:
-                  (Schema.non_null
-                     (Schema.list (Schema.non_null self.eg_keeper.typ)))
+                   roster no longer lists is left out. Null when the edge cannot be read."
+                ~typ:(Schema.list (Schema.non_null self.eg_keeper.typ))
                 ~args:Arg.[]
                 ~resolve:(fun info (g : Goal_store.goal) ->
                   match self.eg_keeper.authorize info.ctx with
@@ -4562,7 +4560,8 @@ let entity_graph : entity_graph_types =
                                 (List.length names))
                              (fun () ->
                                Graphql_node_ref.answer_each
-                                 (self.eg_keeper.load live) names)))
+                                 (self.eg_keeper.load live) names
+                               |> Result.map Option.some)))
             ; Schema.io_field "activity"
                 ~typ:(Schema.non_null goal_activity_typ)
                 ~args:Arg.[]

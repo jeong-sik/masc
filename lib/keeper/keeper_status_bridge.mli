@@ -142,8 +142,13 @@ val operator_actions :
   Keeper_execution_receipt.latest_observation ->
   Keeper_execution_receipt.operator_actions
 
+(** The class and explanation of a verified operator decision. *)
+val operator_blocker :
+  Keeper_execution_receipt.operator_disposition -> runtime_blocker_surface option
+
 type runtime_reading =
-  { blocker : runtime_blocker_observation option
+  { registry_entry : Keeper_registry.registry_entry option
+  ; blocker : runtime_blocker_observation option
   ; fault : runtime_blocker_surface option
   ; keepalive_running : bool
   ; receipt : Keeper_execution_receipt.latest_observation
@@ -158,6 +163,10 @@ val read_runtime :
   keeper_meta ->
   registry_entry:Keeper_registry.registry_entry option ->
   runtime_reading
+
+(** Sample the receipt before the registry. Share the resulting immutable
+    evidence between the status fields, runtime detail and trust timeline. *)
+val observe_runtime : Workspace_utils.config -> keeper_meta -> runtime_reading
 
 val attention_of_surface_reading :
   disposition:
@@ -203,6 +212,13 @@ val attention_fields_json :
 
 val attention_fields_with_runtime_trust :
   (string * Yojson.Safe.t) list -> Yojson.Safe.t -> (string * Yojson.Safe.t) list
+
+val runtime_surface_of_reading :
+  Workspace_utils.config ->
+  keeper_meta ->
+  runtime_reading ->
+  attention_fields:(string * Yojson.Safe.t) list ->
+  Yojson.Safe.t
 
 val runtime_surface_json :
   Workspace_utils.config -> keeper_meta -> Yojson.Safe.t

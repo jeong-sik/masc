@@ -947,7 +947,7 @@ let operator_actions ?turn ?failure_precedes_turn ~trace_id ~intervention observ
   in
   let report, effective =
     match intervention with
-    | Some _ when follows_report () -> Superseded_by_receipt, recorded
+    | (Some _ | None) when follows_report () -> Superseded_by_receipt, recorded
     | Some action -> Active_report action, Some (intervention_disposition action)
     | None -> Unreported, (if receipt_current then recorded else None)
   in

@@ -546,13 +546,12 @@ let approval_audit_rows_or_fail = function
 ;;
 
 type 'entries raw_observations =
-  { registry_entry : Keeper_registry.registry_entry option
+  { reading : Keeper_status_bridge.runtime_reading
   ; turn : Turn.t
   ; latest_decision : Yojson.Safe.t option
-  ; receipt_row : Keeper_execution_receipt.observed_row option
   ; latest_approval_audit : Yojson.Safe.t option
   ; pending_approval_projection : 'entries pending_approval_projection
-  ; runtime_blocker : Keeper_status_bridge.runtime_blocker_observation option
+  ; approvals : Keeper_status_bridge.approval_queue_attention
   ; attention : Keeper_attention_reason.t option
   ; observed_at_unix : float
   }
@@ -586,31 +585,26 @@ let collect_raw_observations ~read_pending ~read_approval_audit
   (* Finish unrelated reads before sampling the two turn records. They
      still advance independently, so [Turn.select] checks their identities. *)
   let latest_decision = latest_decision_json ~config ~keeper_name:meta.name in
-  let receipt = Keeper_execution_receipt.observe_latest config meta.name in
-  let registry_entry = Keeper_registry.get ~base_path:config.base_path meta.name in
-  let { Keeper_status_bridge.blocker = runtime_blocker; fault; keepalive_running; _ } =
-    Keeper_status_bridge.read_runtime ~receipt config meta ~registry_entry
-  in
+  let reading = Keeper_status_bridge.observe_runtime config meta in
   let turn =
     Turn.select ~trace_id:(Keeper_id.Trace_id.to_string meta.runtime.trace_id)
-      ~decision:latest_decision ~receipt:receipt.row
+      ~decision:latest_decision ~receipt:reading.receipt.row
+  in
+  let approvals =
+    approval_queue_attention_of_projection ~base_path:config.base_path pending_approval_projection
   in
   let attention =
     Keeper_status_bridge.attention_of_surface_reading
-      ~disposition:turn.disposition
-      ~keepalive_running ~meta fault
-      (approval_queue_attention_of_projection
-         ~base_path:config.base_path
-         pending_approval_projection)
+      ~disposition:reading.actions.effective
+      ~keepalive_running:reading.keepalive_running ~meta reading.fault approvals
   in
   let observed_at_unix = Time_compat.now () in
-  ( { registry_entry
+  ( { reading
     ; turn
     ; latest_decision
-    ; receipt_row = receipt.row
     ; latest_approval_audit
     ; pending_approval_projection
-    ; runtime_blocker
+    ; approvals
     ; attention
     ; observed_at_unix
     }
@@ -621,7 +615,7 @@ let collect_raw_observations ~read_pending ~read_approval_audit
    original rows for inspection, but never fill a field of one completed
    turn from a different one. Both public views use this projection. *)
 let project_turn ~meta (raw : _ raw_observations) =
-  let runtime_blocker = blocker_surface raw.runtime_blocker in
+  let runtime_blocker = blocker_surface raw.reading.blocker in
   let terminal, next_action, receipt_operator_disposition =
     match runtime_blocker with
     | Some blocker ->
@@ -649,7 +643,7 @@ let project_turn ~meta (raw : _ raw_observations) =
     trust_model_json_fields model
     @ [ "approval_queue_state", raw.pending_approval_projection.state
       ; "approval", approval
-      ; "execution", execution_summary_json ~meta ~turn:raw.turn ~receipt_row:raw.receipt_row
+      ; "execution", execution_summary_json ~meta ~turn:raw.turn ~receipt_row:raw.reading.receipt.row
       ; "turn_issue", Json_util.string_opt_to_json (Option.map Turn.issue_to_wire raw.turn.issue)
       ; "latest_terminal_reason", Option.fold ~none:`Null ~some:Keeper_turn_terminal.to_json terminal
       ; "latest_next_action", Json_util.string_opt_to_json next_action
@@ -672,7 +666,7 @@ let summary_json_of_raw ~latest_tool_call ~recent_tool_calls_unavailable ~(meta 
           ~meta ~turn:raw.turn
           ~latest_tool_call
           ~latest_approval_audit:raw.latest_approval_audit
-          ~runtime_blocker:raw.runtime_blocker
+          ~runtime_blocker:raw.reading.blocker
           ~next_human_action:trust_model.next_human_action
   in
   `Assoc (fields @ [ "latest_causal_event", latest_causal_event
@@ -893,7 +887,7 @@ let snapshot_json_of_raw ~(meta : keeper_meta) (raw : raw_snapshot) =
   let observations = raw.observations in
   let trust_model, fields = project_turn ~meta observations in
   let runtime_phase =
-    match observations.registry_entry with
+    match observations.reading.registry_entry with
     | Some entry -> `String (Keeper_state_machine.phase_to_string entry.phase)
     | None -> `Null
   in
@@ -906,7 +900,7 @@ let snapshot_json_of_raw ~(meta : keeper_meta) (raw : raw_snapshot) =
       ~recent_approval_audit_rows:raw.recent_approval_audit_rows
       ~recent_transition_rows:raw.recent_transition_rows ~meta
       ~turn:observations.turn
-      ~runtime_blocker:observations.runtime_blocker
+      ~runtime_blocker:observations.reading.blocker
       ~next_human_action:trust_model.next_human_action
       ~pending_approval_projection:observations.pending_approval_projection
   in
@@ -916,7 +910,7 @@ let snapshot_json_of_raw ~(meta : keeper_meta) (raw : raw_snapshot) =
         (runtime_blocker_timeline_event
            ~observed_at_unix:observations.observed_at_unix ~meta
            ~next_human_action:trust_model.next_human_action
-           observations.runtime_blocker)
+           observations.reading.blocker)
       causal_timeline
   in
   `Assoc
@@ -924,7 +918,7 @@ let snapshot_json_of_raw ~(meta : keeper_meta) (raw : raw_snapshot) =
      ; ( "turn_id"
        , match
            latest_turn_id ~trace_id:(Keeper_id.Trace_id.to_string meta.runtime.trace_id)
-             ~registry_entry:observations.registry_entry
+             ~registry_entry:observations.reading.registry_entry
              ~turn:observations.turn ~latest_tool_call
          with
          | Some turn_id -> `Int turn_id
@@ -938,7 +932,7 @@ let snapshot_json_of_raw ~(meta : keeper_meta) (raw : raw_snapshot) =
      ; ( "runtime_blockers"
        , `Assoc
            (Keeper_status_bridge.runtime_blocker_fields_json_of_surface
-              (blocker_surface observations.runtime_blocker)) )
+              (blocker_surface observations.reading.blocker)) )
      ; ("recent_tool_calls_unavailable", recent_tool_calls_unavailable)
      ]
      @ fields
@@ -955,26 +949,52 @@ let snapshot_json_of_raw ~(meta : keeper_meta) (raw : raw_snapshot) =
        ; ( "latest_tool_call"
          , Option.value ~default:`Null latest_tool_call )
        ; ( "latest_receipt"
-         , Option.fold ~none:`Null ~some:(fun row -> row.Keeper_execution_receipt.json) observations.receipt_row )
+         , Option.fold ~none:`Null ~some:(fun row -> row.Keeper_execution_receipt.json) observations.reading.receipt.row )
        ; ("latest_causal_event", latest_causal_event)
        ; ("causal_timeline", causal_timeline)
        ; ( "last_event_bus_correlation"
-         , match observations.registry_entry with
+         , match observations.reading.registry_entry with
            | Some entry ->
                Json_util.string_opt_to_json entry.last_event_bus_correlation
            | None -> `Null )
        ])
 ;;
 
-let read_snapshot ~read_pending ~(config : Workspace.config) ~(meta : keeper_meta) =
+type status_observation =
+  { reading : Keeper_status_bridge.runtime_reading
+  ; attention_fields : (string * Yojson.Safe.t) list
+  ; runtime : Yojson.Safe.t
+  ; trust : Yojson.Safe.t
+  }
+
+let collect_snapshot ~read_pending ~(config : Workspace.config) ~(meta : keeper_meta) =
   let meta = effective_meta_for_trust ~profile_snapshot:None ~config meta in
   let raw = collect_raw_snapshot_with_pending_reader ~read_pending ~config ~meta in
+  meta, raw, snapshot_json_of_raw ~meta raw
+;;
+
+let observe_status ~config ~meta =
+  let meta, raw, trust =
+    collect_snapshot ~config ~meta
+      ~read_pending:Keeper_approval_queue.list_pending_dashboard_json_for_workspace
+  in
+  let { reading; approvals; attention; _ } = raw.observations in
+  let attention_fields =
+    Keeper_status_bridge.attention_fields_json_of meta approvals attention
+    |> fun fields -> Keeper_status_bridge.attention_fields_with_runtime_trust fields trust
+  in
+  let runtime = Keeper_status_bridge.runtime_surface_of_reading config meta reading ~attention_fields in
+  { reading; attention_fields; runtime; trust }
+;;
+
+let read_snapshot ~read_pending ~(config : Workspace.config) ~(meta : keeper_meta) =
+  let _, raw, trust = collect_snapshot ~read_pending ~config ~meta in
   let complete =
     Option.is_none raw.calls.unavailable
     && Option.is_none raw.observations.turn.issue
     && Option.is_none raw.observations.pending_approval_projection.error
   in
-  snapshot_json_of_raw ~meta raw, complete
+  trust, complete
 ;;
 
 let snapshot_json ~(config : Workspace.config) ~(meta : keeper_meta) =

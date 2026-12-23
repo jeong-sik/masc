@@ -332,13 +332,14 @@ let test_composite_retired () =
     (state |> member "runtime_attention" |> member "blocked" |> to_bool)
 ;;
 
-let with_failure_turn name test =
+let with_failure_turn ?failure name test =
   with_turn_sources name @@ fun config trace append _ ->
   let module Registry = Masc.Keeper_registry in
   let base_path = config.base_path in
   let get () = Option.get (Registry.get ~base_path name) in
-  let failure = Registry.Turn_configuration_error
-    { code = "missing_env_var"; field = Some "FIELD"; detail = "fixture" }
+  let failure =
+    Option.value failure ~default:(Registry.Turn_configuration_error
+      { code = "missing_env_var"; field = Some "FIELD"; detail = "fixture" })
   in
   Registry.set_failure_reason ~base_path name (Some failure);
   let observation_token = Masc.Keeper_turn_observation_token.fresh () in
@@ -395,18 +396,100 @@ let test_failure_order_at_finish () =
   Registry.mark_turn_finished ~observation_token ~base_path name
 ;;
 
+let observed_roster config (entry : Masc.Keeper_registry.registry_entry) =
+  Masc.Keeper_tool_surface_ops.ready_row ~runtime_class:"keeper"
+    ~now:(Time_compat.now ()) config
+    ~name:(Result.get_ok (Keeper_id.Keeper_name.of_string entry.name)) entry.meta ~group:None
+;;
+
+let test_effect_after_failure_streak () =
+  let failure = Masc.Keeper_registry.Turn_consecutive_failures 1 in
+  with_failure_turn ~failure "supersede-streak" @@ fun config trace get append _ _ ->
+  append (effect_receipt ~trace ~turn:7 ~ended_at:"2026-01-01T00:00:00Z"
+    ~reason:"terminal_effect_failed" ~code:"opaque");
+  let entry = get () in
+  let trust = K.summary_json ~config ~meta:entry.meta in
+  let open Yojson.Safe.Util in
+  Alcotest.(check (option string)) "earlier streak cannot hide effect review"
+    (Some "review_effect_before_retry") (member "next_human_action" trust |> to_string_option);
+  Alcotest.(check bool) "the original registry observation stays in the registry" true
+    ((get ()).last_failure_reason = Some failure)
+;;
+
+let test_receipt_setup_attention () =
+  with_failure_turn "current-setup" @@ fun config trace get append _ _ ->
+  let module Bridge = Masc.Keeper_status_bridge in
+  let entry = get () in
+  List.iter (fun (wire, expected) ->
+    append (composite_failure ~trace ~turn:7 ~at:"2026-01-01T00:00:00Z" ~code:"opaque"
+      [ "operator_disposition", `String "operator_action_required"
+      ; "operator_disposition_reason", `String wire ]);
+    let reading = Bridge.read_runtime config entry.meta ~registry_entry:(Some (get ())) in
+    Alcotest.(check bool) ("current blocker for " ^ wire) true
+      (Option.exists (fun (fault : Bridge.runtime_blocker_surface) ->
+        fault.blocker_class = expected && Bridge.runtime_blocker_signature fault = None) reading.fault);
+    let runtime = Bridge.runtime_surface_json config entry.meta in
+    let open Yojson.Safe.Util in
+    Alcotest.(check (option string)) "snapshot and detailed status agree"
+      (Some (Bridge.runtime_blocker_class_to_string expected))
+      (member "runtime_blocker_class" runtime |> to_string_option))
+    Bridge.[ "config_invalid", Blocked_by_turn_configuration_error
+           ; "authorization_refused", Blocked_by_turn_configuration_error
+           ; "official_client_session_refused", Blocked_by_turn_failures
+           ; "provider_runtime_error", Blocked_by_provider_runtime_error
+           ; "transcript_corruption", Blocked_by_turn_failures ]
+;;
+
+let test_detail_keeps_one_observation () =
+  with_failure_turn "detail-order" @@ fun config trace get append _ repeat ->
+  let entry = get () in
+  let observe () = K.observe_status ~config ~meta:entry.meta in
+  let setup = observe () in
+  append (effect_receipt ~trace ~turn:7 ~ended_at:"2026-01-01T00:00:00Z"
+    ~reason:"terminal_effect_failed" ~code:"opaque");
+  let review = observe () in
+  repeat ();
+  let refresh = observe () in
+  let check (state : K.status_observation) blocker =
+    let open Yojson.Safe.Util in
+    let expected = Some (Masc.Keeper_status_bridge.runtime_blocker_class_to_string blocker) in
+    let check_class json =
+      Alcotest.(check (option string)) "one blocker"
+        expected (member "runtime_blocker_class" json |> to_string_option)
+    in
+    check_class state.runtime;
+    check_class (member "runtime_blockers" state.trust);
+    let action json = member "next_human_action" json |> to_string_option in
+    Alcotest.(check (option string)) "one next action"
+      (action (`Assoc state.attention_fields)) (action state.runtime);
+    Alcotest.(check bool) "review only the new effect"
+      (blocker = Masc.Keeper_status_bridge.Blocked_by_effect_review)
+      (action state.runtime = Some "review_effect_before_retry")
+  in
+  check setup Blocked_by_turn_configuration_error;
+  check review Blocked_by_effect_review;
+  check refresh Blocked_by_turn_configuration_error
+;;
+
+let test_receipt_keeps_heartbeat () =
+  with_failure_turn "also-heartbeat" @@ fun config trace get append _ _ ->
+  Alcotest.(check bool) "heartbeat failure recorded" true
+    (Masc.Keeper_registry.record_heartbeat_failure_exact (get ()) ~consecutive:1);
+  append (composite_failure ~trace ~turn:7 ~at:"2026-01-01T00:00:00Z" ~code:"success"
+    [ "operator_disposition", `String "pass"
+    ; "operator_disposition_reason", `String "healthy" ]);
+  let roster = observed_roster config (get ()) in
+  Alcotest.(check (option string)) "the heartbeat is independent of a turn outcome"
+    (Some "heartbeat") (Option.map (fun (f : Masc.Keeper_roster_row.last_failure) -> f.cause) roster.last_failure)
+;;
+
 let test_current_receipt_supersedes_prior_report () =
   with_failure_turn "out-of-order" @@ fun config trace get append finish repeat ->
   let open Yojson.Safe.Util in
   let read () =
     Server_dashboard_http_composite_enrich.dashboard_keeper_composite_json ~config (get ())
   in
-  let row () =
-    let entry = get () in
-    Masc.Keeper_tool_surface_ops.ready_row ~runtime_class:"keeper"
-      ~now:(Time_compat.now ()) config
-      ~name:(Result.get_ok (Keeper_id.Keeper_name.of_string entry.name)) entry.meta ~group:None
-  in
+  let row () = observed_roster config (get ()) in
   let source state = state |> member "runtime_attention" |> member "source" |> to_string in
   let review confirmed =
     let state = read () in
@@ -2583,6 +2666,10 @@ let () =
         ; Alcotest.test_case "composite rejects retired trace" `Quick test_composite_retired
         ; Alcotest.test_case "failure order follows turn starts and reassertion" `Quick test_failure_order
         ; Alcotest.test_case "old finish cannot restore a failure" `Quick test_failure_order_at_finish
+        ; Alcotest.test_case "effect review follows an earlier streak" `Quick test_effect_after_failure_streak
+        ; Alcotest.test_case "all current setup decisions retain a blocker" `Quick test_receipt_setup_attention
+        ; Alcotest.test_case "one observation for detail and runtime" `Quick test_detail_keeps_one_observation
+        ; Alcotest.test_case "a later receipt preserves independent heartbeat failure" `Quick test_receipt_keeps_heartbeat
         ; Alcotest.test_case "a turn acknowledges the older failure" `Quick test_current_receipt_supersedes_prior_report
         ; Alcotest.test_case "receipt identity after turn completion" `Quick test_composite_after_finish
         ; Alcotest.test_case "composite reads the live intervention" `Quick test_composite_live_intervention

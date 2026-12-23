@@ -28,7 +28,7 @@ let opened ?(at = 1.0) session_id =
   E.Session_opened { session_id; action_request_id = "act-" ^ session_id; questions = 2; grants; language = "ko"; opened_at = at }
 let posed ?(item_id = "i1") session_id question_id key =
   E.Posed { session_id; ask_id = "ask-" ^ session_id; question_id; item_id; topic = "t-" ^ item_id;
-    question = [ "question_id", str question_id; "header", str "H" ]; key; sources = [ source ("p-" ^ session_id) ] }
+    question = [ "question_id", str question_id; "header", str "H" ]; key; sources = [ source "p-1" ] }
 let answered ?(at = 2.0) session_id answers =
   E.Answer_received { ask_id = "ask-" ^ session_id; answers = List.map (fun (question_id, response) -> { P.Answer.question_id; response }) answers;
     responder = [ "surface", str "tui" ]; answered_at = at }

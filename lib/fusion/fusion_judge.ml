@@ -155,7 +155,6 @@ let judge_failure_of_official_failure
   | Fusion_types.Invalid_timeout_s s ->
     Fusion_types.Build_error (Printf.sprintf "invalid timeout_s %g" s)
   | Fusion_types.Unknown_route route -> Fusion_types.Unknown_route route
-  | Fusion_types.Route_unavailable detail -> Fusion_types.Route_unavailable detail
 
 let judge_failure_of_route_failure
   : Fusion_seat.route_failure -> Fusion_types.judge_failure

@@ -148,7 +148,7 @@ let ending_of_outcome :
           (( Fusion_types.Timeout | Fusion_types.Provider_error _
            | Fusion_types.Empty_response _ | Fusion_types.Empty_result
            | Fusion_types.Build_error _ | Fusion_types.Parse_error _
-           | Fusion_types.Unknown_route _ | Fusion_types.Route_unavailable _ )
+           | Fusion_types.Unknown_route _ )
            as failure) ->
           Degraded (ES.Judge_failed_terminal failure))
 

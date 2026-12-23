@@ -111,8 +111,7 @@ let test_actual_judge_parser_retains_original_failure_and_usage () = with_worksp
       check int "failed judge output usage survives" usage.output_tokens observed_usage.output_tokens;
       check bool "private parser and response text stay private" false (String.contains detail '~')
     | Error ((Timeout | Provider_error _ | Empty_response _ | Empty_result
-        | Build_error _ | Panels_unavailable _ | Unknown_route _
-        | Route_unavailable _), _)
+        | Build_error _ | Panels_unavailable _ | Unknown_route _), _)
     | Ok _ -> fail "invalid received output must remain a typed parse failure")
     ["~private-broken-json~"; "```json\n{\"~private-schema-key~\":true}\n```"];
   let rows = records base_path |> List.map snd in

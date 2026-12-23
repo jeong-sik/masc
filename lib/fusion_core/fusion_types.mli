@@ -49,11 +49,8 @@ type panel_failure =
           [build_agent] caller supplied one — fail loudly instead of dropping
           the deadline. *)
   | Unknown_route of string
-      (** 자리에 적힌 경로 이름이 lane 도 런타임도 아니다 ([Runtime.resolve_assignment]
-          가 [`Missing]). payload 는 적힌 이름이다. 후보를 하나도 시도하지 않았다. *)
-  | Route_unavailable of string
-      (** 경로가 가리키는 런타임의 카탈로그 행이 없다 ([`Unavailable]). payload 는
-          [Runtime.missing_catalog_model_to_string] 이다. *)
+      (** 자리에 적힌 이름의 순서가 없다. payload 는 적힌 이름이다. 후보를 하나도
+          시도하지 않았다. *)
 [@@deriving to_yojson, show, eq]
 
 val panel_failure_of_yojson : Yojson.Safe.t -> (panel_failure, string) result
@@ -317,10 +314,8 @@ type judge_failure =
       (** 패널 정족수 미달로 심판이 실행조차 되지 않음. 심판의 실패와 갈라 두어 증거와
           화면이 패널 실패를 패널 실패로 말한다. *)
   | Unknown_route of string
-      (** 심판 자리의 경로 이름이 lane 도 런타임도 아니다. {!panel_failure} 의 같은
-          갈래와 같은 뜻이다. *)
-  | Route_unavailable of string
-      (** 심판 자리의 경로가 가리키는 런타임의 카탈로그 행이 없다. *)
+      (** 심판 자리에 적힌 이름의 순서가 없다. {!panel_failure} 의 같은 갈래와 같은
+          뜻이다. *)
 [@@deriving yojson, show, eq]
 
 (** 로그와 증거 파일에 쓰는 사람-가독 문자열. *)

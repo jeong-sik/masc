@@ -55,6 +55,35 @@ let test_a_tool_result_goes_with_its_atom () =
     (sends_from history ~first_atom:2)
 ;;
 
+let test_the_place_names_the_turn_rows_left_out () =
+  let row key turn role body =
+    T.make_message
+      ~metadata:[ key, `String (Ids.Turn_ref.to_string (Ids.Turn_ref.make ~trace_id ~absolute_turn:turn)) ]
+      ~role
+      [ T.Text body ]
+  in
+  let clients = row Keeper_turn_ref_metadata.bridged_key in
+  let rows =
+    [ clients 3 T.User "ask 2"; clients 3 T.Assistant "answer 2"
+    ; clients 4 T.User "ask 3"; clients 4 T.Assistant "answer 3"
+    ]
+  in
+  let place messages ~first_atom =
+    let ({ message; rows_before } : Start.place) =
+      Start.place (Runtime_model_input_tail_window.openings messages) ~first_atom
+    in
+    ( message
+    , Option.map (fun ({ from; last_turn } : Keeper_turn_rows.run) -> from, last_turn) rows_before )
+  in
+  let places = pair int (option (pair int int)) in
+  check places "every row" (8, Some (4, 4)) (place (exchanges @ rows) ~first_atom:8);
+  check places "the first turn's rows" (6, Some (4, 3)) (place (exchanges @ rows) ~first_atom:6);
+  check places "no row" (4, None) (place (exchanges @ rows) ~first_atom:4);
+  let input = row Keeper_turn_ref_metadata.canonical_key 2 T.User "still open" in
+  check places "only the rows after another turn's input" (9, Some (5, 4))
+    (place (exchanges @ (input :: rows)) ~first_atom:9)
+;;
+
 let test_a_pinned_message_does_not_move_it () =
   let history =
     [ text T.User "ask 0"; text T.Assistant "answer 0"; text T.System "context"; text T.User "ask 1" ]
@@ -84,17 +113,24 @@ let view ?(offset = 0) ?trace ?(within = Librarian_log.Whole) ~line closed_messa
   }
 ;;
 
-let start ?(log_end = Start.Ended_at { turn_log = log_id; offset = 100 }) message : Start.t =
-  { trace_id; sends_from = Start.From_message message; log_end }
+let at ?rows_before message : Start.place = { message; rows_before }
+
+let start ?(log_end = Start.Ended_at { turn_log = log_id; offset = 100 }) ?rows_before message
+  : Start.t
+  =
+  { trace_id; sends_from = Start.From_message (at ?rows_before message); log_end }
+;;
+
+let compared_label ({ start = { message; rows_before = _ }; read_end; read_through = _ } : Start.compared) =
+  Printf.sprintf "sends from %d, read to %d" message read_end
+;;
 
 let standing_label = function
   | Start.Unknown_until_next_request -> "unknown until the next request"
   | Start.View_unavailable -> "no view"
   | Start.No_read_end -> "no read end"
-  | Start.Not_behind { sends_from; read_end } ->
-    Printf.sprintf "not behind: sends from %d, read to %d" sends_from read_end
-  | Start.Behind { sends_from; read_end } ->
-    Printf.sprintf "behind: sends from %d, read to %d" sends_from read_end
+  | Start.Not_behind compared -> "not behind: " ^ compared_label compared
+  | Start.Behind compared -> "behind: " ^ compared_label compared
   | Start.Not_comparable Start.Other_trace -> "not comparable: another trace"
   | Start.Not_comparable Start.Handoff_list -> "not comparable: a handoff list"
   | Start.Not_comparable (Start.Reset_between { offset }) ->
@@ -108,7 +144,7 @@ let lines_label ({ line; within; log_end; _ } : Start.lines) =
   Printf.sprintf "line %d, partial %b, request %d" line partial log_end
 ;;
 
-let no_reset (_ : Start.lines) = Point.No_reset
+let no_reset (_ : Start.lines) = Point.No_reset { read_through = None }
 
 (* The trace, the read end and the log end decide these before any line. *)
 let not_asked (lines : Start.lines) : Point.unread_lines =
@@ -142,6 +178,25 @@ let test_a_start_past_the_read_end_is_behind () =
     (compared (start 8) (view ~line:10 6))
 ;;
 
+(* No mark counts the rows of official-client turns. The start is past the
+   count, and the writer has read what the request leaves out all the same. *)
+let test_rows_left_out_are_compared_by_turn () =
+  let from_10 ~from ~read_through =
+    compared
+      ~lines_since:(fun (_ : Start.lines) -> Point.No_reset { read_through })
+      (start ~rows_before:{ from; last_turn = 9 } 10)
+      (view ~line:10 6)
+  in
+  check string "the writer read the rows' last turn" "not behind: sends from 10, read to 6"
+    (from_10 ~from:6 ~read_through:(Some 9));
+  check string "the writer has not read that turn" "behind: sends from 10, read to 6"
+    (from_10 ~from:6 ~read_through:(Some 8));
+  check string "a message that is no row lies past the read end" "behind: sends from 10, read to 6"
+    (from_10 ~from:7 ~read_through:(Some 9));
+  check string "the unit read last closed no turn" "behind: sends from 10, read to 6"
+    (from_10 ~from:6 ~read_through:None)
+;;
+
 let test_a_writer_that_read_nothing_has_no_read_end () =
   let nothing_read : Librarian_writer.view =
     { turn_log = log_id; turn_log_offset = 0; covers_through = Librarian_log.Before_first; covered = mark 0; working_state = None }
@@ -164,7 +219,7 @@ let test_the_lines_between_follow_which_came_first () =
   let asked = ref [] in
   let lines_since lines =
     asked := lines_label lines :: !asked;
-    Point.No_reset
+    Point.No_reset { read_through = None }
   in
   let ask line within =
     let (_ : string) = compared ~lines_since (start 6) (view ~within ~line 6) in
@@ -247,7 +302,7 @@ let turn_log lines =
 ;;
 
 let unread_label = function
-  | Point.No_reset -> "no reset"
+  | Point.No_reset { read_through = (_ : int option) } -> "no reset"
   | Point.Reset_at { offset } -> Printf.sprintf "reset at %d" offset
   | Point.Not_scanned { detail = (_ : string) } -> "not scanned"
 ;;
@@ -286,8 +341,11 @@ let with_workspace body =
 let test_the_log_end_is_where_the_turn_log_ends () =
   with_workspace
   @@ fun config ->
-  (match Start.of_request ~config ~keeper_name ~trace_id ~sends_from:(Start.From_message 3) with
-   | { log_end = Start.Before_start; sends_from = Start.From_message 3; trace_id = start_trace } ->
+  (match Start.of_request ~config ~keeper_name ~trace_id ~sends_from:(Start.From_message (at 3)) with
+   | { log_end = Start.Before_start
+     ; sends_from = Start.From_message { message = 3; rows_before = None }
+     ; trace_id = start_trace
+     } ->
      check string "the start names its trace" trace_id start_trace
    | { log_end = Start.Ended_at _ | Start.Before_start | Start.Unread; _ } ->
      fail "a Keeper without a turn log cannot supply an identity");
@@ -304,7 +362,7 @@ let test_the_log_end_is_where_the_turn_log_ends () =
     | Ok (Store.Written { rows_end; _ }) -> rows_end
     | Ok Store.Nothing_written | Error (_ : Store.read_error) -> fail "the fixture log has no line"
   in
-  match Start.of_request ~config ~keeper_name ~trace_id ~sends_from:(Start.From_message 3) with
+  match Start.of_request ~config ~keeper_name ~trace_id ~sends_from:(Start.From_message (at 3)) with
   | { log_end = Start.Ended_at { offset; _ }; _ } -> check int "past its last line" rows_end offset
   | { log_end = Start.Before_start | Start.Unread; _ } -> fail "a readable turn log was not read"
 ;;
@@ -315,7 +373,7 @@ let test_started_request_and_writer_use_the_same_turn_log () =
   let path = Store.path_for_keepers_dir
       ~keepers_dir:(Workspace.keepers_runtime_dir config) ~keeper_id:keeper_name in
   let initial = Result.get_ok (Store.append ~path ~at_end:0 (started, [])) in
-  let request = Start.of_request ~config ~keeper_name ~trace_id ~sends_from:(Start.From_message 4) in
+  let request = Start.of_request ~config ~keeper_name ~trace_id ~sends_from:(Start.From_message (at 4)) in
   Start.record ~config ~keeper_name request;
   let standing line = Start.standing ~config ~keeper_name
       (Some (view ~line ~offset:(Unix.stat path).st_size 2)) in
@@ -329,12 +387,12 @@ let test_started_request_and_writer_use_the_same_turn_log () =
   rejected initial.new_end;
   rejected (appended.last_at + 1);
   (match standing appended.last_at with
-   | Start.Behind { sends_from = 4; read_end = 2 } -> ()
+   | Start.Behind { start = { message = 4; rows_before = None }; read_end = 2; read_through = None } -> ()
    | outcome -> fail (standing_label outcome));
   Unix.truncate path appended.last_at;
   let _ = Result.get_ok (Store.append ~path ~at_end:appended.last_at
       (reset ~before:2 ~after:0, [])) in
-  let later = Start.of_request ~config ~keeper_name ~trace_id ~sends_from:(Start.From_message 4) in
+  let later = Start.of_request ~config ~keeper_name ~trace_id ~sends_from:(Start.From_message (at 4)) in
   Start.record ~config ~keeper_name later;
   (match Start.standing ~config ~keeper_name
            (Some (view ~line:appended.last_at ~offset:appended.new_end 2)) with
@@ -347,18 +405,18 @@ let test_started_request_and_writer_use_the_same_turn_log () =
       (replacement, [opened 0; closed ~turn:0 2])) in
   check int "same length" appended.new_end replaced.new_end;
   rejected appended.last_at;
-  let now = Start.of_request ~config ~keeper_name ~trace_id ~sends_from:(Start.From_message 4) in
+  let now = Start.of_request ~config ~keeper_name ~trace_id ~sends_from:(Start.From_message (at 4)) in
   (match Start.of_view ~lines_since:not_asked now (view ~line:appended.last_at 2) with
    | Start.Not_comparable Lines_unread -> ()
    | outcome -> fail (standing_label outcome));
   let append row = Out_channel.with_open_gen [ Open_wronly; Open_append; Open_binary ]
       0o600 path (fun oc -> output_string oc row) in
   append "bad";
-  (match (Start.of_request ~config ~keeper_name ~trace_id ~sends_from:(Start.From_message 4)).log_end with
+  (match (Start.of_request ~config ~keeper_name ~trace_id ~sends_from:(Start.From_message (at 4))).log_end with
    | Ended_at { offset; _ } -> check int "fragment excluded" replaced.new_end offset
    | _ -> fail "the preceding tail is still valid");
   append "\n";
-  (match (Start.of_request ~config ~keeper_name ~trace_id ~sends_from:(Start.From_message 4)).log_end with
+  (match (Start.of_request ~config ~keeper_name ~trace_id ~sends_from:(Start.From_message (at 4))).log_end with
    | Unread -> () | _ -> fail "an undecodable final row cannot establish a request boundary");
   Start.forget ~config ~keeper_name
 ;;
@@ -385,13 +443,18 @@ let test_standing_rechecks_the_same_log () =
   in
   Fun.protect ~finally:(fun () -> Start.forget ~config ~keeper_name)
   @@ fun () ->
-  let behind = Start.Behind { sends_from = 4; read_end = 2 } in
+  (* Both turns' [Opened] lines name turn 1. *)
+  let standing_of kind message read_end =
+    kind { Start.start = at message; read_end; read_through = Some 1 }
+  in
+  let not_behind = standing_of (fun compared -> Start.Not_behind compared) in
+  let behind = standing_of (fun compared -> Start.Behind compared) 4 2 in
   let new_request () =
-    let request = Start.of_request ~config ~keeper_name ~trace_id ~sends_from:(Start.From_message 4) in
+    let request = Start.of_request ~config ~keeper_name ~trace_id ~sends_from:(Start.From_message (at 4)) in
     let lines_since (lines : Start.lines) =
       check bool "the decode index follows the writer across requests" true
         (lines.turn_log == read_end.turn_log);
-      Point.No_reset
+      Point.No_reset { read_through = None }
     in
     check string "the request and writer still agree on the log" (standing_label behind)
       (compared ~lines_since request read_end);
@@ -405,12 +468,11 @@ let test_standing_rechecks_the_same_log () =
   (* A previously ordinary close is now the writer's named line. Check
      its full mark. The request must still fall at a row boundary. *)
   expect (Not_comparable Lines_unread) (view ~line:next.last_at ~offset:next.new_end 3);
-  expect (Not_behind { sends_from = 4; read_end = 4 })
-    (view ~line:next.last_at ~offset:next.new_end 4);
+  expect (not_behind 4 4) (view ~line:next.last_at ~offset:next.new_end 4);
   record 4 (unit.new_end + 1);
   expect (Not_comparable Lines_unread) read_end;
   record 2 next.new_end;
-  expect (Not_behind { sends_from = 2; read_end = 2 }) read_end;
+  expect (not_behind 2 2) read_end;
   let change byte =
     Out_channel.with_open_gen [ Open_wronly; Open_binary ] 0o600 path (fun oc ->
       Out_channel.seek oc (Int64.of_int unit.new_end);
@@ -420,7 +482,7 @@ let test_standing_rechecks_the_same_log () =
   check int "same log length" next.new_end (Unix.stat path).st_size;
   expect (Not_comparable Lines_unread) read_end;
   change '{';
-  expect (Not_behind { sends_from = 2; read_end = 2 }) read_end;
+  expect (not_behind 2 2) read_end;
   let (_ : Store.appended) = append next.new_end (reset ~before:4 ~after:0, []) in
   expect (Not_comparable (Reset_between { offset = next.new_end })) read_end;
   Unix.truncate path unit.new_end;
@@ -437,7 +499,7 @@ let test_the_latest_start_is_kept_until_the_next () =
   Start.record ~config ~keeper_name (start 4);
   Start.record ~config ~keeper_name (start 6);
   (match Start.latest ~config ~keeper_name with
-   | Some { sends_from = Start.From_message message; _ } ->
+   | Some { sends_from = Start.From_message { message; rows_before = _ }; _ } ->
      check int "the next request overwrites the start" 6 message
    | Some { sends_from = Start.From_handoff_list; _ } -> fail "the start is a place in the history"
    | None -> fail "the recorded start is gone");
@@ -455,12 +517,16 @@ let () =
             test_it_counts_the_messages_of_the_atoms_left_out
         ; test_case "a tool result goes with its atom" `Quick test_a_tool_result_goes_with_its_atom
         ; test_case "a pinned message does not move it" `Quick test_a_pinned_message_does_not_move_it
+        ; test_case "the place names the turn rows left out" `Quick
+            test_the_place_names_the_turn_rows_left_out
         ] )
     ; ( "against the read end"
       , [ test_case "a start at the read end is not behind" `Quick
             test_a_start_at_the_read_end_is_not_behind
         ; test_case "a start past the read end is behind" `Quick
             test_a_start_past_the_read_end_is_behind
+        ; test_case "rows left out are compared by turn" `Quick
+            test_rows_left_out_are_compared_by_turn
         ; test_case "a handoff list start is no place in the history" `Quick
             test_a_handoff_list_start_is_no_place_in_the_history
         ; test_case "a writer that read nothing has no read end" `Quick

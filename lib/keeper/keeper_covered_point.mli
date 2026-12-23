@@ -10,11 +10,21 @@
     The view counts closed messages. A [Reset] line of the Keeper's turn log
     starts that count again, so a view taken before one names no place until
     the writer has read it (§11.2). Each scan checks the start line and
-    reads forward from the earlier boundary of the comparison. *)
+    reads forward from the earlier boundary of the comparison.
+
+    A turn an official client answered closes no message, and the writer reads
+    it from the session's history files. A list in hand carries it as rows
+    after the stored history ({!Keeper_turn_rows}). The read end passes the
+    rows of every turn the writer has read. *)
 
 (** What the turn log holds after the view's position. *)
 type unread_lines =
-  | No_reset  (** No [Reset] line. *)
+  | No_reset of { read_through : int option }
+  (** No [Reset] line. The writer has read every turn numbered up to
+      [read_through] to its end: the turn the unit at the position closed, or
+      the one before it when that unit was read in part. [None] when the unit
+      closed no turn, as a [Reset]'s, or the turn's [Opened] line cannot be
+      read. *)
   | Reset_at of { offset : int }
   (** A [Reset] line at byte [offset] that the writer has not read to its
       end. *)
@@ -52,7 +62,9 @@ type place =
   | Covered of { end_atom : int }
   (** Memory holds what is before atom [end_atom] of the history. A count
       that ends inside an atom, on a tool result, gives that atom: the
-      request then repeats the atom's first messages and leaves none out. *)
+      request then repeats the atom's first messages and leaves none out.
+      The rows of read turns that follow the count are before it too
+      ({!Keeper_turn_rows.first_unread}). *)
   | Nothing_read
   (** The writer has read no unit of the turn log, so there is no read end. *)
   | Front_unresolved of unresolved

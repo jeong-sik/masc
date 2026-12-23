@@ -1504,10 +1504,13 @@ val view : Keeper_name.t -> (view, [ `Booting | `Stopped of store_stop | `No_wri
 runtime 다섯이 함수 하나를 쓴다. 날것 이력의 창은 아래 둘 가운데 뒤쪽에서 시작한다.
 RFC #53307(§3.3)이 이 규칙을 고친다. 운영자가 2026-11-19 에 그 RFC 의 D2 를 정했다. 읽은 곳의 끝이 앞으로 가도 창은 seed 에 두고, 그 RFC 의 신호가 올 때 읽은 곳의 끝으로 옮긴다. L8 은 그 RFC 가 정한 규칙으로 짓는다.
 
-- **읽은 곳의 끝.** `covered.trace` 에서 닫힌 메시지 `covered.closed_messages` 개 다음이다. 그 앞은 Memory 에 있다. official-client lane 에서는 `covered` 의 fragment offset 이다. `covers_through = Before_first` 면 없다.
+- **읽은 곳의 끝.** `covered.trace` 에서 닫힌 메시지 `covered.closed_messages` 개 다음이다. 그 앞은 Memory 에 있다. `covers_through = Before_first` 면 없다.
+  - official client 가 답한 턴은 메시지를 닫지 않아서 이 수에 들지 않는다. 손에 든 목록에는 그 턴이 저장된 이력 뒤에 행으로 붙는다(§11.8). 행은 `Keeper_turn_bridge` 가 세션의 이력 파일에서 만들고 자기 턴을 이름으로 단다. 쓰는 쪽도 그 턴을 같은 파일에서 읽는다(§5.3). 그래서 읽은 턴의 행도 읽은 곳의 끝 앞에 둔다. lane 은 가리지 않는다.
+  - 어디까지 읽었는지는 턴 번호로 안다. `covers_through` 의 줄이 닫은 턴이 마지막으로 읽은 턴이다. 그 단위를 일부만 읽었으면 그 앞 번호까지다. 번호는 trace 가 바뀌어도 커지기만 한다.
+  - 턴을 이름으로 다는 다른 메시지는 지나지 않는다. Agent Core 턴의 입력은 그 턴의 메시지가 아직 열려 있어도 이름을 단다. 입력만 저장하고 다음 턴에 일을 넘긴 턴이면, 이어받는 턴은 그 입력을 이력으로만 보낸다. 정식 턴 저장소에서 되돌린 행은 이력 파일에 없는 턴일 수 있다.
 - **seed.** 이 이력에서 provider 가 마지막으로 받아 준 범위의 시작이다. 지금의 `Keeper_carried_front` seed 이고, Keeper 쪽 코드라 그대로 둔다.
 
-메시지 수를 atom 번호로 바꾸는 일은 지금 있는 `first_atom_at_or_after` 가 한다. 읽은 곳의 끝과 아래 세 단계는 digest 를 견주지 않는다. purge 가 읽은 곳의 메시지를 고쳐 써도 번호는 그대로다(§5.6). seed 는 지금처럼 digest 를 견준다. purge 가 seed 의 atom 을 여는 메시지를 고쳐 쓰면 seed 가 버려지고 요청은 읽은 곳의 끝에서 열린다. 지금도 그렇다.
+메시지 수를 atom 번호로 바꾸는 일은 지금 있는 `first_atom_at_or_after` 가 하고, 그 뒤의 행은 `Keeper_turn_rows` 가 지난다. 읽은 곳의 끝과 아래 세 단계는 digest 를 견주지 않는다. purge 가 읽은 곳의 메시지를 고쳐 써도 번호는 그대로다(§5.6). seed 는 지금처럼 digest 를 견준다. purge 가 seed 의 atom 을 여는 메시지를 고쳐 쓰면 seed 가 버려지고 요청은 읽은 곳의 끝에서 열린다. 지금도 그렇다.
 
 seed 의 세대 경계도 턴 기록에서 읽는다(L3d).
 
@@ -1550,6 +1553,7 @@ provider 가 범위를 크다고 거절하면 Keeper 쪽에서 시작점을 당�
 Keeper 요청이 읽은 곳의 끝보다 뒤에서 시작하면, Memory 에도 없고 요청에도 없는 단위가 생긴다.
 builder 는 요청을 만들 때 자기 시작점을 메모리에 적어 둔다. 화면이 그것을 읽은 곳의 끝과 견준다.
 
+- 시작점은 메시지 번호와, 그 바로 앞에서 끝나는 턴 행의 구간이다. 구간은 시작하는 메시지 번호와 가장 큰 턴 번호로 적는다. 행은 닫힌 메시지 수에 들지 않으므로 턴 번호로 견준다. 구간 앞까지 읽었고 그 턴까지 읽었으면 요청이 뺀 것은 모두 Memory 에 있다.
 - 디스크에 쓰지 않는다. 턴 기록(turn record)에도 더하지 않는다. 다음 요청이 덮어쓴다.
 - 재시작 뒤 첫 요청 전에는 값이 없다. 그때는 「모름」(`Unknown_until_next_request`)으로 보인다. 「틈 없음」으로 보이지 않는다.
 - 쓰는 쪽은 이 일로 따로 깨어나지 않는다. 안 읽은 단위가 있으면 어차피 묻는다.
@@ -1718,7 +1722,7 @@ pulse 가 잠깐 만드는 `Asking` 은 답을 바꾸지 않는다. 함수가 �
 - `writer` 칸은 캐시된 Keeper 행에 두지 않는다. 응답을 쓸 때 쓰는 쪽이 가진 것에서 읽는다. `totals` 와 `alert_summary` 에는 들지 않는다.
 - 이 칸을 싣는 응답의 schema 이름은 `keeper.memory_os.current_health.v18` 이다.
 - 행의 `request` 는 가장 최근 요청의 시작을 읽은 곳의 끝과 견준 결과다. 생성자마다 `kind` 가 하나다. `unknown_until_next_request`, `view_unavailable`, `no_read_end`, `not_behind`, `behind`, `not_comparable` 이다.
-  - `not_behind` 와 `behind` 는 `sends_from` 과 `read_end` 를 싣는다.
+  - `not_behind` 와 `behind` 는 `sends_from` 과 `read_end` 를 싣는다. 메시지 수다. 시작점 바로 앞의 턴 행은 `rows_before`(`from`, `last_turn`), 쓰는 쪽이 끝까지 읽은 마지막 턴은 `read_through` 다. 없으면 `null` 이다.
   - `not_comparable` 은 `cause` 를 싣는다. 그 `kind` 는 `other_trace`, `handoff_list`, `reset_between`(`offset`), `log_end_unread`, `lines_unread` 가운데 하나다. `handoff_list` 는 ACP 새 세션이 이력이 아니라 인계 목록에서 시작한 것이다.
   - W2 는 `behind` 일 때만 켜진다.
 - 행은 이 값을 자기가 보이는 view 로 계산한다. 그래서 행을 읽어도 쓰는 쪽이 생기지 않고, W2 가 행의 읽은 자리와 어긋나지 않는다.

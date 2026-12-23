@@ -6,8 +6,19 @@ type log_end =
   | Ended_at of { turn_log : Keeper_turn_log.Log_id.t; offset : int }
   | Unread
 
+type place =
+  { message : int
+  ; rows_before : Keeper_turn_rows.run option
+  }
+
+let place openings ~first_atom =
+  { message = Runtime_model_input_tail_window.sends_from openings ~first_atom
+  ; rows_before = Keeper_turn_rows.run_before openings ~atom:first_atom
+  }
+;;
+
 type start =
-  | From_message of int
+  | From_message of place
   | From_handoff_list
 
 type t =
@@ -70,18 +81,18 @@ type unresolved =
   | Log_end_unread
   | Lines_unread
 
+type compared =
+  { start : place
+  ; read_end : int
+  ; read_through : int option
+  }
+
 type standing =
   | Unknown_until_next_request
   | View_unavailable
   | No_read_end
-  | Not_behind of
-      { sends_from : int
-      ; read_end : int
-      }
-  | Behind of
-      { sends_from : int
-      ; read_end : int
-      }
+  | Not_behind of compared
+  | Behind of compared
   | Not_comparable of unresolved
 
 type lines =
@@ -90,6 +101,18 @@ type lines =
   ; within : Librarian_log.within
   ; log_end : int
   }
+
+(* The rows before the start are no closed messages, so the count cannot pass
+   them. When nothing else lies between it and the start, their turns decide. *)
+let behind { start = { message; rows_before }; read_end; read_through } =
+  let past_rows =
+    match rows_before, read_through with
+    | Some { Keeper_turn_rows.from; last_turn }, Some read_through ->
+      last_turn <= read_through && not (Front.behind from read_end)
+    | None, (Some _ | None) | Some _, None -> false
+  in
+  Front.behind message read_end && not past_rows
+;;
 
 (* The trace and the turn log come first, as they do for the request's own
    start ([Keeper_covered_point.place_of]): two counts compare only on one
@@ -106,7 +129,7 @@ let of_view ~lines_since start (view : Librarian_writer.view) =
       | From_handoff_list, (Unread | Before_start | Ended_at _) -> Not_comparable Handoff_list
       | From_message _, Unread -> Not_comparable Log_end_unread
       | From_message _, Before_start -> Not_comparable Lines_unread
-      | From_message sends_from, Ended_at { turn_log; offset } ->
+      | From_message place, Ended_at { turn_log; offset } ->
         if not (Front.anchor Keeper_turn_log.Log_id.equal view.turn_log (Some turn_log))
         then Not_comparable Lines_unread
         else
@@ -116,11 +139,11 @@ let of_view ~lines_since start (view : Librarian_writer.view) =
           (match (lines_since lines : Keeper_covered_point.unread_lines) with
            | Reset_at { offset } -> Not_comparable (Reset_between { offset })
            | Not_scanned { detail = (_ : string) } -> Not_comparable Lines_unread
-           | No_reset ->
-             let read_end = view.covered.closed_messages in
-             if Front.behind sends_from read_end
-             then Behind { sends_from; read_end }
-             else Not_behind { sends_from; read_end }))
+           | No_reset { read_through } ->
+             let compared =
+               { start = place; read_end = view.covered.closed_messages; read_through }
+             in
+             if behind compared then Behind compared else Not_behind compared))
 ;;
 
 let standing_with_check ~check ~config ~keeper_name view =

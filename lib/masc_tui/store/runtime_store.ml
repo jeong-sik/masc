@@ -90,6 +90,14 @@ type prompts_presets_section =
   | Sec_params
   | Sec_async_requests
 
+type preset_restore =
+  | Restore_asked
+  | Restore_sent
+  | Restore_failed of string
+  | Restore_unknown of string
+  | Restore_unread of string
+  | Restore_done of Wire_runtime.preset_restore_report
+
 type tool_family_group = {
   family : string option;
   tools : Wire_runtime.tool_catalog_entry list;
@@ -214,6 +222,7 @@ type t = {
   presets_auth_denied : bool;
   pending_preset_select : string option;
   preset_detail : (string * Wire_runtime.preset_detail) Observed.t;
+  preset_restore : (string * preset_restore) option;
   runtime_params : Wire_runtime.runtime_params_snapshot Observed.t;
   runtime_params_absent : bool;
   pp_customized_only : bool;
@@ -377,6 +386,7 @@ let empty =
     presets_auth_denied = false;
     pending_preset_select = None;
     preset_detail = Observed.absent;
+    preset_restore = None;
     runtime_params = Observed.unreported;
     runtime_params_absent = false;
     pp_customized_only = true;
@@ -1195,7 +1205,17 @@ let apply_presets_listing ~observed_at listing t =
             pending_preset_select = None;
           }
       | None -> { base with pending_preset_select = None } |> clamp_pp_selection)
-  | None -> clamp_pp_selection base
+  | None -> (
+      match base.pp_section with
+      | Sec_presets ->
+          (* The first restore puts [_autosave] in the list, ahead of the preset
+             whose detail says how the restore went. *)
+          let name (p : Wire_runtime.preset_manifest) = p.name in
+          preserve_pp_selection_in
+            ~keys:(List.map name (filtered_presets base))
+            ~selected_key:(Option.map name (selected_preset_manifest t))
+            base
+      | Sec_prompts | Sec_params | Sec_async_requests -> clamp_pp_selection base)
 
 let apply_preset_detail ~observed_at ~name detail t =
   {
@@ -1208,6 +1228,16 @@ let preset_detail_for ~name t =
   match Observed.to_option t.preset_detail with
   | Some (n, d) when String.equal n name -> Some d
   | Some _ | None -> None
+
+let restore_out t =
+  match t.preset_restore with
+  | Some (name, Restore_sent) -> Some name
+  | Some
+      ( _
+      , ( Restore_asked | Restore_failed _ | Restore_unknown _ | Restore_unread _
+        | Restore_done _ ) )
+  | None ->
+      None
 
 let apply_runtime_params ~observed_at rp t =
   {

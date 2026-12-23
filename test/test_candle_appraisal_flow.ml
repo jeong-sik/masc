@@ -42,6 +42,10 @@ let () =
   Prompt_defaults.init ();
   Prompt_registry.set_markdown_dir "../config/prompts"
 let ok = function Ok value -> value | Error detail -> fail detail
+let restored (config : Workspace.config) name =
+  Prompt_preset.restore ~base_path:config.base_path name
+  |> Result.map_error Prompt_preset.restore_error_to_string
+  |> ok
 let at text = ok (Candle_time.of_rfc3339 text)
 let now () = 1_790_700_000.
 let passed_at = at "2026-09-28T06:32:00Z"
@@ -877,7 +881,7 @@ let test_prompt_mutation_retries_rejected_payout ?(preset=false) ~clear () =
         idle ();
         check int "clearing an already default appraisal prompt does not retry" 1 !refusals;
         if preset then (
-          ignore (ok (Prompt_preset.restore ~base_path:config.base_path "unchanged"));
+          ignore (restored config "unchanged");
           idle ();
           check int "identical preset restore does not retry" 1 !refusals);
         applied (Server_prompt_override_request.Clear {key=Prompt_names.keeper});
@@ -901,7 +905,7 @@ let test_prompt_mutation_retries_rejected_payout ?(preset=false) ~clear () =
           idle ();
           check int "failed persistence does not retry" 1 !refusals);
         if preset then (
-          let report = ok (Prompt_preset.restore ~base_path:config.base_path "repaired") in
+          let report = restored config "repaired" in
           check int "preset prompt repairs persist" 0 (List.length report.prompt_overrides_result.skipped))
         else applied repair;
         after_pass "same rejected payout after prompt repair" (fun () -> paid config waiting.goal_id <> []);

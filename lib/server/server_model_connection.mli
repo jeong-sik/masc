@@ -90,6 +90,9 @@ val connect :
     there is none without one. No model is called; an address is asked which
     models it has. *)
 
+val account_of_body : string -> (string, string) result
+(** The [account] whose models are asked for. *)
+
 val listed :
   base_path:string -> string -> (Runtime_model_discovery.model list, refusal) result
 (** The models the server of an account says it has. An official client has no

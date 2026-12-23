@@ -57,7 +57,7 @@ let find_owner ~unavailable ~no_session ~follow_port ~clock ~base_path ~port =
   | Ok Upgrade.Unowned -> Ok No_server
   | Error unread ->
     refused
-      (Printf.sprintf "The owner of %s could not be checked (%s). Nothing was saved." base_path
+      (Printf.sprintf "The owner of %s could not be checked (%s)." base_path
          (Server_startup_takeover.owner_capture_error_to_string unread))
   | Ok (Upgrade.Server_here owner) ->
     let origin = Host_address.loopback_origin ~port:(Upgrade.listener_port owner) in
@@ -76,9 +76,7 @@ let find_owner ~unavailable ~no_session ~follow_port ~clock ~base_path ~port =
                })
         | Error _ ->
           (match Upgrade.confirm owner with
-           | Error departure ->
-             refused
-               (Upgrade.departure_sentence owner departure ^ " Nothing was saved.")
+           | Error departure -> refused (Upgrade.departure_sentence owner departure)
            | Ok () ->
              (match Masc_cli_owner_upgrade.ensure_local_operator_session ~clock ~origin ~base_path with
               | Ok cookie ->
@@ -94,18 +92,20 @@ let find_owner ~unavailable ~no_session ~follow_port ~clock ~base_path ~port =
        refused
          (Printf.sprintf
             "The server of %s (pid %d) announces port %d and does not answer there. Run this again \
-             when it does. Nothing was saved."
+             when it does."
             base_path (Upgrade.listener_pid owner) (Upgrade.listener_port owner)))
   | Ok ((Upgrade.Server_elsewhere _ | Upgrade.Owner_unannounced _) as owner) ->
     refused
       (Upgrade.owner_sentence ~lease_dir:(Upgrade.lease_directory root ~base_path) ~base_path ~port
-         owner
-       ^ " Nothing was saved.")
+         owner)
 
 let find ~clock ~base_path ~port =
   find_owner ~unavailable:Fun.id
-    ~no_session:"The workspace server is running, and this command saves through it. No local operator session is available for this workspace."
+    ~no_session:"The workspace server is running, and this command goes through it. No local operator session is available for this workspace."
     ~follow_port:false ~clock ~base_path ~port
+
+let find_to_save ~clock ~base_path ~port =
+  find ~clock ~base_path ~port |> Result.map_error (fun why -> why ^ " Nothing was saved.")
 
 let find_voice_server ~clock ~base_path ~port =
   let open Result.Syntax in

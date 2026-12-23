@@ -94,13 +94,18 @@ let observe_with ~get ~post (connection : Discovery.connection) ~model ~load =
     | [served] when served.id = model ->
       let root = if String.ends_with ~suffix:"/v1" base_path then
         String.sub base_path 0 (String.length base_path - 3) else base_path in
-      let* props = get ~url:(Uri.to_string (Uri.with_path base (root ^ "/props"))) in
-      let* props = object_fields props in
-      let* context = match List.assoc_opt "default_generation_settings" props with
-        | None -> Ok None
-        | Some settings ->
-          let* settings = fields_of_object settings in
-          optional_context (List.assoc_opt "n_ctx" settings) in
+      let* context = match get ~url:(Uri.to_string (Uri.with_path base (root ^ "/props"))) with
+        (* Of the servers with this protocol, llama.cpp alone has the page. *)
+        | Error (Discovery.Http_error 404) -> Ok None
+        | Error (Discovery.(Http_error _ | Invalid_connection | Credential_unavailable | Request_failed
+                           | Invalid_response | Repeated_page) as error) -> Error error
+        | Ok props ->
+          let* props = object_fields props in
+          match List.assoc_opt "default_generation_settings" props with
+          | None -> Ok None
+          | Some settings ->
+            let* settings = fields_of_object settings in
+            optional_context (List.assoc_opt "n_ctx" settings) in
       Ok {model; context; source=(if context = None then Not_reported else Serving_endpoint); tools=None;
           supports_image_input=served.supports_image_input}
     | _ -> Ok {model; context=None; source=Not_reported; tools=None; supports_image_input=None}

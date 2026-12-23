@@ -331,6 +331,19 @@ function waitingFor(count: number, head: { readonly what: string; readonly next_
 }
 
 describe('buildLanesList: the Keepers that get a card, and the counts above them', () => {
+  it('names the order an operator Keeper goes by, and no id for the model of a personal one', () => {
+    const snap = buildLanesList({
+      keepers: [
+        makeKeeper('shared', { runtime_id: 'main', ownership: { kind: 'operator' }, active_turn: runningTurn({ taskId: null, tail: '' }) }),
+        makeKeeper('mine', { runtime_id: 'person_5f2c.sol', ownership: { kind: 'person', ownerAccountId: 'someone' }, active_turn: runningTurn({ taskId: null, tail: '' }) }),
+      ],
+      tasks: [], goals: [], rack: null,
+    })
+    const where = (name: string) => snap.keepers.find((keeper) => keeper.name === name)?.whereText
+    expect(where('shared')).toContain('「main」 순서')
+    expect(where('mine')).not.toContain('person_5f2c')
+  })
+
   it('gives a card to a Keeper that runs a turn or holds work, and none to one that only waits', () => {
     const snap = buildLanesList({
       keepers: [

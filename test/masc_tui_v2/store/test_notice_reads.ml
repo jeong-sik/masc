@@ -38,13 +38,8 @@ let reads_runtime_resolved cmds =
       | _ -> false)
     (Cmd.flatten cmds)
 
-(* Where the accounts are drawn: Pulse, and the account window over Runtime. *)
-let account_views ?auth_session () =
-  let runtime = on_workspace ?auth_session Nav.Runtime in
-  [
-    on_workspace ?auth_session Nav.Pulse;
-    { runtime with nav = { runtime.nav with overlay = Some Nav.Account } };
-  ]
+(* Where the accounts are drawn. *)
+let account_views ?auth_session () = [ on_workspace ?auth_session Nav.Pulse ]
 
 (* A usage report moves the account windows, not the runtime document. *)
 let test_provider_notices_read_runtime_resolved () =
@@ -1065,36 +1060,30 @@ let test_clients_notice_on_another_tab_waits () =
     (get_count is_mcp_clients (View_fetches.fetches_for_current_view opened) > 0)
 
 let empty_setup_inventory : Wire_runtime.setup_inventory =
-  { default_runtime_id = None; integrations = []; account_emails = [] }
+  { integrations = []; account_emails = [] }
 
 let with_fresh_setup_inventory (m : Model.t) =
   { m with runtime = { m.runtime with setup_inventory = fresh empty_setup_inventory } }
 
 let test_account_emails_notice_reads_where_they_are_drawn () =
-  let account_overlay =
-    let m = on_workspace Nav.Pulse in
-    { m with nav = { m.nav with overlay = Some Nav.Account } }
+  let next, cmds =
+    notice `Account_emails (with_fresh_setup_inventory (on_workspace Nav.Keepers))
   in
-  List.iter
-    (fun (label, m) ->
-      let next, cmds = notice `Account_emails (with_fresh_setup_inventory m) in
-      Alcotest.(check int) (label ^ " reads the setup inventory once") 1
-        (get_count is_setup_inventory cmds);
-      Alcotest.(check bool) (label ^ " leaves runtime/resolved alone") false
-        (reads_runtime_resolved cmds);
-      Alcotest.(check bool) (label ^ " marks the inventory stale") true
-        (Observed.is_stale next.runtime.setup_inventory))
-    [
-      ("the Account overlay", account_overlay);
-      ("Keepers", on_workspace Nav.Keepers);
-      ( "Models",
-        with_runtime_tab Nav.Runtime_models (on_workspace Nav.Runtime) );
-    ]
+  Alcotest.(check int) "Keepers reads the setup inventory once" 1
+    (get_count is_setup_inventory cmds);
+  Alcotest.(check bool) "Keepers leaves runtime/resolved alone" false
+    (reads_runtime_resolved cmds);
+  Alcotest.(check bool) "Keepers marks the inventory stale" true
+    (Observed.is_stale next.runtime.setup_inventory)
 
 let test_account_emails_notice_elsewhere_only_marks_stale () =
   let personal =
     let m = on_workspace Nav.Keepers in
     { m with fleet = { m.fleet with fleet_mode = Nav.Fleet_personal } }
+  in
+  let account_overlay =
+    let m = on_workspace Nav.Pulse in
+    { m with nav = { m.nav with overlay = Some Nav.Account } }
   in
   List.iter
     (fun (label, m) ->
@@ -1108,10 +1097,10 @@ let test_account_emails_notice_elsewhere_only_marks_stale () =
         with_runtime_tab Nav.Runtime_connectors (on_workspace Nav.Runtime) );
       ( "the job runs",
         with_runtime_tab Nav.Runtime_job_runs (on_workspace Nav.Runtime) );
+      ( "Models",
+        with_runtime_tab Nav.Runtime_models (on_workspace Nav.Runtime) );
+      ("the Account overlay", account_overlay);
       ("personal Keepers", personal);
-      ( "a worker session on Models",
-        with_runtime_tab Nav.Runtime_models
-          (on_workspace ~auth_session:Rbac.worker_session Nav.Runtime) );
     ]
 
 (* RFC a-notice-names-the-read-that-changed 3.7: the server sends

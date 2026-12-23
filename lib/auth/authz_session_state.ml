@@ -55,13 +55,6 @@ type refusal =
   | Not_a_human of Principal.t
   | Not_a_session_author of Author.t
 
-let author_label : Author.t -> string = function
-  | Author.Authenticated principal -> "the principal " ^ Principal.to_string principal
-  | Author.Local_operator -> "the local operator"
-  | Author.System_cron -> "the system cron"
-  | Author.System_maintenance -> "the system maintenance"
-;;
-
 let refusal_to_string = function
   | Already_issued id -> Printf.sprintf "the session %s was issued before" (Session_id.to_string id)
   | Issued_for_another { author; user_id } ->
@@ -81,7 +74,7 @@ let refusal_to_string = function
       (Session_id.to_string session_id)
   | Not_a_human principal ->
     Printf.sprintf "the principal %s is a service and has no browser session" (Principal.to_string principal)
-  | Not_a_session_author author -> author_label author ^ " writes no browser session"
+  | Not_a_session_author author -> Author.label author ^ " writes no browser session"
 ;;
 
 (* Ends an open session with [status]. *)

@@ -3488,6 +3488,10 @@ let task_claimed_typ =
           ~typ:(Schema.non_null Schema.string)
           ~args:Arg.[]
           ~resolve:(fun _ (v : task_claimed_view) -> v.tc_assignee)
+      ; Schema.field "assigneeName"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (v : task_claimed_view) -> v.tc_assignee)
       ; Schema.field "claimedAt"
           ~typ:(Schema.non_null Schema.string)
           ~args:Arg.[]
@@ -3501,6 +3505,10 @@ let task_in_progress_typ =
           ~typ:(Schema.non_null Schema.string)
           ~args:Arg.[]
           ~resolve:(fun _ (v : task_in_progress_view) -> v.tip_assignee)
+      ; Schema.field "assigneeName"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (v : task_in_progress_view) -> v.tip_assignee)
       ; Schema.field "startedAt"
           ~typ:(Schema.non_null Schema.string)
           ~args:Arg.[]
@@ -3511,6 +3519,10 @@ let task_done_typ =
   Schema.obj "TaskDone"
     ~fields:
       [ Schema.field "assignee"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (v : task_done_view) -> v.td_assignee)
+      ; Schema.field "assigneeName"
           ~typ:(Schema.non_null Schema.string)
           ~args:Arg.[]
           ~resolve:(fun _ (v : task_done_view) -> v.td_assignee)
@@ -3834,6 +3846,11 @@ let entity_graph : entity_graph_types =
       let task_awaiting_verification_typ =
         recurse.obj "TaskAwaitingVerification" ~fields:(fun self ->
             [ Schema.field "assignee"
+                ~typ:(Schema.non_null Schema.string)
+                ~args:Arg.[]
+                ~resolve:(fun _ (v : task_awaiting_verification_view) ->
+                  v.tav_assignee)
+            ; Schema.field "assigneeName"
                 ~typ:(Schema.non_null Schema.string)
                 ~args:Arg.[]
                 ~resolve:(fun _ (v : task_awaiting_verification_view) ->

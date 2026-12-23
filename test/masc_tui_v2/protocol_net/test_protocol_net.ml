@@ -3353,7 +3353,7 @@ let test_live_round1_wire_payloads () =
                 "goalId": "g-count",
                 "lifecycle": {
                   "__typename": "TaskInProgress",
-                  "assignee": "visual-polish-1",
+                  "assigneeName": "visual-polish-1",
                   "startedAt": "2026-11-22T04:00:00Z"
                 },
                 "unansweredRejection": null

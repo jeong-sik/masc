@@ -4358,16 +4358,16 @@ const keepersApiLinkedTasksQuery = graphql`
               todo
             }
             ... on TaskClaimed {
-              assignee
+              assigneeName
             }
             ... on TaskInProgress {
-              assignee
+              assigneeName
             }
             ... on TaskAwaitingVerification {
-              assignee
+              assigneeName
             }
             ... on TaskDone {
-              assignee
+              assigneeName
             }
             ... on TaskCancelled {
               cancelledBy
@@ -4396,13 +4396,13 @@ function mapLinkedTaskLifecycle(
     case 'TaskTodo':
       return ok({ status: 'Todo', assignee: null })
     case 'TaskClaimed':
-      return ok({ status: 'Claimed', assignee: asStr(lifecycle.assignee) })
+      return ok({ status: 'Claimed', assignee: asStr(lifecycle.assigneeName) })
     case 'TaskInProgress':
-      return ok({ status: 'InProgress', assignee: asStr(lifecycle.assignee) })
+      return ok({ status: 'InProgress', assignee: asStr(lifecycle.assigneeName) })
     case 'TaskAwaitingVerification':
-      return ok({ status: 'AwaitingVerification', assignee: asStr(lifecycle.assignee) })
+      return ok({ status: 'AwaitingVerification', assignee: asStr(lifecycle.assigneeName) })
     case 'TaskDone':
-      return ok({ status: 'Done', assignee: asStr(lifecycle.assignee) })
+      return ok({ status: 'Done', assignee: asStr(lifecycle.assigneeName) })
     case 'TaskCancelled':
       return ok({ status: 'Cancelled', assignee: null })
     default: {

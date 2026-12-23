@@ -8715,6 +8715,7 @@ type Task implements Node {
 
 type TaskAwaitingVerification {
   assignee: String!
+  assigneeName: String!
   startedAt: String!
   submittedAt: String!
   verificationId: String!
@@ -8738,6 +8739,7 @@ type TaskCancelled {
 
 type TaskClaimed {
   assignee: String!
+  assigneeName: String!
   claimedAt: String!
 }
 
@@ -8761,6 +8763,7 @@ enum TaskDeletionCleanupState {
 
 type TaskDone {
   assignee: String!
+  assigneeName: String!
   completedAt: String!
   notes: String
 }
@@ -8860,6 +8863,7 @@ type TaskHistoryUnavailable {
 
 type TaskInProgress {
   assignee: String!
+  assigneeName: String!
   startedAt: String!
 }
 

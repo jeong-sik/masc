@@ -344,7 +344,7 @@ let test_superseded_retained_input_checkpoint_recovers_on_next_turn () =
       |> Yojson.Safe.to_string
     | _ -> fail "expected checkpoint JSON object"
   in
-  let v13_sha = Keeper_checkpoint_ref.sha256_of_canonical_bytes v13_bytes in
+  let v13_sha = Agent_core_sha256.hex v13_bytes in
   let v13_ref =
     Keeper_checkpoint_ref.of_persisted
       ~trace_id:meta.runtime.trace_id

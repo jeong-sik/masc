@@ -15,7 +15,6 @@ type durability = Durable | Unconfirmed of string
 type receipt = { document : document; state : write_state; durability : durability }
 open Result.Syntax
 let reject ?current code message = Error {code;message;current}
-let digest text = Agent_core_sha256.(to_hex (digest_string text))
 let code = function Invalid_request -> "invalid_request" | Not_found -> "not_found"
   | Revision_conflict -> "revision_conflict" | Invalid_declaration -> "invalid_declaration" | Io_error -> "io_error"
 let webhook_port (hook : Lane_webhook_config.t) =
@@ -106,7 +105,7 @@ let describe ~packages ~workspace ~snapshot ~path source_text =
         (if collision then "another declaration has the same installation id" :: messages else messages) in
   let messages = if snapshot.complete then messages
     else "configuration inventory is incomplete" :: messages in
-  let file = {file_name=Filename.basename path;source_path=path;source_text;source_revision=digest source_text;
+  let file = {file_name=Filename.basename path;source_path=path;source_text;source_revision=Agent_core_sha256.hex source_text;
     desired_revision;messages;installation_id=None;enabled=None;run_id=None;binding=None;
     storage_private=false;webhooks=None} in
   match parsed with

@@ -791,7 +791,7 @@ let test_wiki_body_artifact_roundtrip_and_rejections () =
          | Some r -> r
          | None -> failf "%s not dispatched" name
        in
-       let sha256_hex s = Agent_core_sha256.(digest_string s |> to_hex) in
+       let sha256_hex s = Agent_core_sha256.hex s in
        let page_file = Lib.Tool_wiki.page_path ~base_path:dir "artifact-page" in
        let log_file = Filename.concat (Lib.Tool_wiki.wiki_root ~base_path:dir) "log.md" in
        (* Default dispatch denies body_artifact without leaking blob existence or mutating wiki. *)

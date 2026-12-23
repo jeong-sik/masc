@@ -225,7 +225,7 @@ let render_with ~before_retain ?(before_retire = fun () -> ())
       (* Which pockets are readable can change while the revision stays, so
          the revision alone does not say the index is current. It is current
          while it points at the bytes the readable pockets render to now. *)
-      let readable_sha256 = Agent_core_sha256.(digest_string body |> to_hex) in
+      let readable_sha256 = Agent_core_sha256.hex body in
       let names_readable_bytes (index : index) =
         Context.version current = (index.generation, index.revision)
         && String.equal index.artifact.sha256 readable_sha256

@@ -514,7 +514,7 @@ let rec provider_command root args =
       append (file "build-inputs") (`Assoc [
         "kind", `String kind;
         "bytes", `Int (String.length input);
-        "sha256", `String Agent_core_sha256.(digest_string input |> to_hex)]);
+        "sha256", `String (Agent_core_sha256.hex input)]);
       if kind = "link" && Sys.file_exists (file "retain-unconfirmed-build-link") then
         write (file "pending-build-link-input") input;
       if kind = "mkdir" && Sys.file_exists (file "release-pending-link-on-mkdir") then (

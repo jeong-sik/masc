@@ -54,7 +54,7 @@ let stub_of ~first text =
   Stub.encode
     ~first_tool_use_id:first
     ~bytes:(String.length text)
-    ~sha256:Agent_core_sha256.(digest_string text |> to_hex)
+    ~sha256:(Agent_core_sha256.hex text)
 ;;
 
 let apply messages = Stub.apply ~enabled:on ~min_bytes:floor messages

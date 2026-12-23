@@ -32,7 +32,7 @@ module Token_digest = struct
   let domain = "masc-authz-invite-token-v1\n"
 
   let of_token token =
-    Agent_core_sha256.to_hex (Agent_core_sha256.digest_string (domain ^ token))
+    Agent_core_sha256.hex (domain ^ token)
   ;;
 
   let is_lower_hex = function

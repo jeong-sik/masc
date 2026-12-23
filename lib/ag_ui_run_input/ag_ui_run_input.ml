@@ -216,6 +216,6 @@ let operation_id ~submitted_by ~keeper_name ~message_id =
   let key =
     Yojson.Safe.to_string (`List [ `String submitted_by; `String keeper_name; `String message_id ])
   in
-  let hex = Agent_core_sha256.(digest_string key |> to_hex) in
+  let hex = Agent_core_sha256.hex key in
   Keeper_operation_id.of_string (operation_id_prefix ^ String.sub hex 0 operation_id_digest_length)
 ;;

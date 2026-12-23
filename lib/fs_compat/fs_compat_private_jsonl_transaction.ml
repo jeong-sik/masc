@@ -48,7 +48,7 @@ module Private_jsonl_cursor = struct
         end_offset
   ;;
 
-  let fingerprint cursor = Agent_core_sha256.(digest_string (to_string cursor) |> to_hex)
+  let fingerprint cursor = Agent_core_sha256.hex (to_string cursor)
 
   let prefix_end_offset cursor ~device ~inode ~file_length =
     match cursor with

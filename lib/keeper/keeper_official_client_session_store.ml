@@ -198,7 +198,7 @@ let retained_filename ~client_kind ~runtime_id =
     Keeper_semantic_execution.official_client_kind_to_string client_kind
   in
   let digest =
-    Agent_core_sha256.(digest_string (kind_str ^ "\000" ^ runtime_id) |> to_hex)
+    Agent_core_sha256.hex (kind_str ^ "\000" ^ runtime_id)
   in
   Printf.sprintf "%s_%s.json" kind_str digest
 ;;

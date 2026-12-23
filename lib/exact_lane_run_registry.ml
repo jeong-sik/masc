@@ -586,7 +586,7 @@ let payload_path ~log_path ~run_id kind ~sha256 =
    the replay sweep. *)
 let write_payload ~log_path ~run_id kind value =
   let text = Yojson.Safe.to_string value in
-  let sha256 = Agent_core_sha256.(digest_string text |> to_hex) in
+  let sha256 = Agent_core_sha256.hex text in
   match
     Keeper_fs.save_bytes_durable_atomic (payload_path ~log_path ~run_id kind ~sha256) text
   with
@@ -1197,7 +1197,7 @@ let read_payload_file ~log_path ~run_id kind ~bytes ~sha256 ~missing =
     Error
       (Invalid_payload
          (Printf.sprintf "%s holds %d bytes; its row recorded %d" path (String.length text) bytes))
-  | text when not (String.equal (Agent_core_sha256.(digest_string text |> to_hex)) sha256) ->
+  | text when not (String.equal (Agent_core_sha256.hex text) sha256) ->
     Error (Invalid_payload (Printf.sprintf "%s does not match the SHA-256 its row recorded" path))
   | text ->
     (match Yojson.Safe.from_string text with

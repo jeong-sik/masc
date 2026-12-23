@@ -12,7 +12,7 @@ let addressed_reader = "direct-reader"
 let author = "direct-author"
 let tool_text = "tool-text-before-the-block"
 (* A stored queue names a retained tool result by its SHA-256. *)
-let receipt_id = Agent_core_sha256.(digest_string "background-run" |> to_hex)
+let receipt_id = Agent_core_sha256.hex "background-run"
 let has text needle = String_util.contains_substring text needle
 
 let with_workspace f =

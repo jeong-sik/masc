@@ -123,7 +123,7 @@ let content_address files =
         copies
     in
     match Deliverable.pack contents with
-    | Ok archive -> Ok Agent_core_sha256.(digest_string archive |> to_hex)
+    | Ok archive -> Ok (Agent_core_sha256.hex archive)
     | Error
         ( Deliverable.No_files
         | Deliverable.Duplicate_path _

@@ -176,7 +176,7 @@ let of_json json =
 let digest t =
   Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
     let* canonical = Lane_addon_action.canonical (to_json t) in
-    Ok (Lane_addon_store.digest (Yojson.Safe.to_string canonical)))
+    Ok (Agent_core_sha256.hex (Yojson.Safe.to_string canonical)))
 
 type successor_error =
   | Question_changed

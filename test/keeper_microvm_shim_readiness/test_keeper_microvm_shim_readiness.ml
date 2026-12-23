@@ -52,7 +52,7 @@ let install_built base bytes =
   mkdir (shim_dir base);
   write (binary base) bytes;
   Unix.chmod (binary base) 0o700;
-  let digest = Agent_core_sha256.(digest_string bytes |> to_hex) in
+  let digest = Agent_core_sha256.hex bytes in
   write (sidecar base) (digest ^ "  " ^ Shim.shim_binary_name ^ "\n")
 
 (* This test binary's source identity, which the server under test compares

@@ -678,7 +678,7 @@ let test_a_run_records_its_verdict () =
      check (list string) "the submitted paths, sorted, each once"
        [ "site/a.css"; "site/index.html" ] run.registration.artifacts;
      check string "the deliverable's address"
-       (Agent_core_sha256.(digest_string "DELIVERABLE-BYTES" |> to_hex))
+       (Agent_core_sha256.hex "DELIVERABLE-BYTES")
        run.registration.deliverable_sha256;
      check string "the definition's digest"
        (runnable_of passed_request.definition).definition_sha256

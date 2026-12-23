@@ -2951,7 +2951,7 @@ let test_keeper_stream_bridge_preserves_typed_media_source () =
   in
   let expected_ref =
     "/api/v1/attachments/att_"
-    ^ Agent_core_sha256.(digest_string raw_media |> to_hex)
+    ^ Agent_core_sha256.hex raw_media
   in
   match events with
   | [
@@ -3155,7 +3155,7 @@ let bridge_media_refs events =
 
 let persisted_png_ref raw =
   "/api/v1/attachments/att_"
-  ^ Agent_core_sha256.(digest_string raw |> to_hex)
+  ^ Agent_core_sha256.hex raw
 
 let test_keeper_stream_bridge_joins_many_media_chunks_in_order () =
   let open Agent_core.Types in

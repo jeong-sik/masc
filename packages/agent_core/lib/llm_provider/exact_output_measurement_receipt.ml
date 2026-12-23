@@ -96,7 +96,6 @@ let measurement_receipt_catalog_evidence_sha256 snapshot =
 
 let snapshot_format = "agent_core.exact-output.measurement-receipt"
 let snapshot_version = 1
-let sha256 value = Agent_core_sha256.(to_hex (digest_string value))
 
 let phase_to_string = function
   | Measurement_fence_committed -> "fence_committed"
@@ -169,7 +168,7 @@ let payload_fields snapshot =
 
 let measurement_receipt_snapshot_to_string snapshot =
   let fields = payload_fields snapshot in
-  let integrity_sha256 = `Assoc fields |> Yojson.Safe.to_string |> sha256 in
+  let integrity_sha256 = `Assoc fields |> Yojson.Safe.to_string |> Agent_core_sha256.hex in
   `Assoc (fields @ [ "integrity_sha256", `String integrity_sha256 ])
   |> Yojson.Safe.to_string
 ;;
@@ -326,7 +325,7 @@ let measurement_receipt_snapshot_of_string encoded =
         in
         let* () = if shape_is_valid snapshot then Ok () else invalid "receipt_state" in
         let expected_integrity =
-          `Assoc (payload_fields snapshot) |> Yojson.Safe.to_string |> sha256
+          `Assoc (payload_fields snapshot) |> Yojson.Safe.to_string |> Agent_core_sha256.hex
         in
         if String.equal expected_integrity integrity_sha256
         then Ok snapshot

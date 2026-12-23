@@ -38,7 +38,7 @@ let stored_error_to_string = function
 ;;
 
 let stored_of_raw raw =
-  { sha256 = Agent_core_sha256.to_hex (Agent_core_sha256.digest_string raw)
+  { sha256 = Agent_core_sha256.hex raw
   ; bytes = String.length raw
   }
 ;;

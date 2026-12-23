@@ -169,7 +169,7 @@ let handle ~descriptors ~capability_surface ~config ~keeper_name ~args =
                reference.Skill_reference.content_revision) )
       ; "source_sha256"
         , `String
-            Agent_core_sha256.(digest_string request.Update.source_text |> to_hex)
+            (Agent_core_sha256.hex request.Update.source_text)
       ]
     in
     let editing =

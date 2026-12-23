@@ -20,7 +20,7 @@ let png_bytes tag = "\x89PNG\r\n\x1a\n" ^ tag
 let mp3_bytes tag = "ID3\x03\x00\x00\x00" ^ tag
 
 let expected_token data =
-  Agent_core_sha256.(digest_string data |> to_hex)
+  Agent_core_sha256.hex data
 
 let expected_url data =
   "/api/v1/attachments/att_" ^ expected_token data

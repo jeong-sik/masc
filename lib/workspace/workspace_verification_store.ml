@@ -148,7 +148,7 @@ let payload_of_complete_bytes ~path content =
            { data = content
            ; bytes = String.length content
            ; format
-           ; sha256 = Agent_core_sha256.(digest_string content |> to_hex)
+           ; sha256 = Agent_core_sha256.hex content
            })
   | None ->
       (match scan_utf8 content with
@@ -407,7 +407,7 @@ let read_binary_body_at_limit ~max_bytes ~base_path (item : submitted_evidence_i
          { bytes = body.file_size; ceiling = max_bytes })
      | Ok (Some body) ->
        let actual_bytes = String.length body.content in
-       let actual_sha256 = Agent_core_sha256.(digest_string body.content |> to_hex) in
+       let actual_sha256 = Agent_core_sha256.hex body.content in
        if actual_bytes <> expected_bytes || not (String.equal actual_sha256 expected_sha256)
        then Error (Body_identity_mismatch
          { expected_bytes; actual_bytes; expected_sha256; actual_sha256 })

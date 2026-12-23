@@ -125,8 +125,6 @@ type sync_result =
   ; failed : (string * string) list
   }
 
-let sha256_hex content = Agent_core_sha256.(digest_string content |> to_hex)
-
 (* Where an edit that cannot become an override is kept: beside the managed
    file, named by the edit's digest. The name does not end in [.md], so the
    prompt registry never reads it as a prompt, and no manifest lists it, so
@@ -136,7 +134,7 @@ let preserved_edit_path dest current =
   Printf.sprintf
     "%s.operator-edit-%s"
     dest
-    (String.sub (sha256_hex current) 0 digest_prefix_length)
+    (String.sub (Agent_core_sha256.hex current) 0 digest_prefix_length)
 ;;
 
 let read_file_opt = Fs_compat.load_file_opt
@@ -379,7 +377,7 @@ let runtime_asset_paths ~domain ~dest_dir =
    the two cannot be told apart, and the file is treated as stale. *)
 let edited_since_recorded ~recorded ~runtime_rel current =
   match String_map.find_opt runtime_rel recorded with
-  | Some digest -> not (String.equal digest (sha256_hex current))
+  | Some digest -> not (String.equal digest (Agent_core_sha256.hex current))
   | None -> false
 ;;
 
@@ -429,7 +427,7 @@ let sync_current_asset
     | None -> fail acc "embedded asset unreadable"
     | Some content ->
       let dest = Filename.concat dest_dir runtime_rel in
-      let embedded_digest = sha256_hex content in
+      let embedded_digest = Agent_core_sha256.hex content in
       let placed acc = acc, record (Some embedded_digest), unplaced in
       (* [written] is the pass once the file holds the embedded copy;
          [unwritten] is what it reports when the write fails. *)

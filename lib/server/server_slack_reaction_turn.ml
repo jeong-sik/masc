@@ -10,7 +10,7 @@ let attention_key { channel_id; message_ts; user_id; emoji; event_ts } =
   Printf.sprintf "slack:reaction:%s:%s:%s:%s:%s" channel_id message_ts user_id event_ts emoji
 
 let operation_id reaction =
-  "slack-reaction-" ^ Agent_core_sha256.(digest_string (attention_key reaction) |> to_hex)
+  "slack-reaction-" ^ Agent_core_sha256.hex (attention_key reaction)
 
 let thread_root ~message_ts (page : Slack_rest_client.conversations_replies_ok) =
   let root_of (message : Slack_rest_client.history_message) =

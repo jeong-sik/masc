@@ -261,7 +261,7 @@ let prompt_segment_metrics_of_sanitized_text (text : string) : prompt_segment_me
     fingerprint =
       (if text = ""
        then None
-       else Some Agent_core_sha256.(digest_string text |> to_hex));
+       else Some (Agent_core_sha256.hex text));
   }
 
 let build_prompt_metrics_with_sanitizer ~sanitize
@@ -292,7 +292,7 @@ let build_prompt_metrics_with_sanitizer ~sanitize
     |> Yojson.Safe.to_string
   in
   {
-    fingerprint = Agent_core_sha256.(digest_string fingerprint_input |> to_hex);
+    fingerprint = Agent_core_sha256.hex fingerprint_input;
     total_bytes =
       (system_prompt_metrics.bytes
        + dynamic_context_metrics.bytes

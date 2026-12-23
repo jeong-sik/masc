@@ -217,7 +217,7 @@ let guest_registration trusted ~keeper grant =
           (`List [ `String "masc.slack.guest.v1"; `String owner
                  ; `String (Authz_types.Slack_guest_grant_id.to_string grant) ])
       in
-      Agent_core_sha256.(digest_string data |> to_hex))
+      Agent_core_sha256.hex data)
     (owner_registration trusted ~keeper)
 ;;
 

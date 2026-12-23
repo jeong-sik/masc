@@ -44,7 +44,7 @@ let execute_prepared_flow_with_queue_ops_current
     | None -> ()
   in
   let prompt = cli_prompt ~context_bundle:prepared.context_bundle in
-  let prompt_sha256 = Agent_core_sha256.(digest_string prompt |> to_hex) in
+  let prompt_sha256 = Agent_core_sha256.hex prompt in
   (* What the queue holds for this walk. A visit binds before its slot is
      called. A visit that failed while slots remain is released at once: the
      walk may then wait for a seat without a limit, and a row with no call in

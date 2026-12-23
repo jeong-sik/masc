@@ -34,7 +34,7 @@ let equipment observation ~keeper = match observation with
   | Ready { balance; _ } -> Ok (Candle_balance.equipment balance ~keeper)
 
 let disabled_account_revision reason =
-  Agent_core_sha256.(digest_string ("disabled\000" ^ reason) |> to_hex)
+  Agent_core_sha256.hex ("disabled\000" ^ reason)
 
 let event_may_affect_account_revision (event : Candle_event.t) =
   match event.body with
@@ -221,7 +221,7 @@ let ready_account_revision_reader ~events ~policy ~balance =
       let account =
         `List ([ half_life; `List facts; `List owned; `List catalog ] @ pricing_tail)
       in
-      Agent_core_sha256.(digest_string ("ready\000" ^ Yojson.Safe.to_string account) |> to_hex)
+      Agent_core_sha256.hex ("ready\000" ^ Yojson.Safe.to_string account)
     in
     let table =
       { rev_events = events

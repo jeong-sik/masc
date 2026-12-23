@@ -95,7 +95,7 @@ let read_world_phase ~base_path () =
   (* Digest jobs have their own cadence. Bind recall to the content read in
      this transaction, including changes between two digest publications. *)
   let ledger_sha256 =
-    Agent_core_sha256.(digest_string (Yojson.Safe.to_string (`List claims)) |> to_hex)
+    Agent_core_sha256.hex (Yojson.Safe.to_string (`List claims))
   in
   let summary =
     `Assoc

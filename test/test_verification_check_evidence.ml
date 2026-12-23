@@ -30,7 +30,7 @@ let site =
 
 let address files =
   match Deliverable.pack files with
-  | Ok archive -> Agent_core_sha256.(digest_string archive |> to_hex)
+  | Ok archive -> Agent_core_sha256.hex archive
   | Error error -> fail (Deliverable.error_to_string error)
 ;;
 

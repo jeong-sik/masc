@@ -810,7 +810,7 @@ let test_jev_advice_reaches_the_model_without_selecting_or_authorizing () =
     let metadata = Tool_result.metadata (Option.get !captured) |> Option.get in
     check int "metadata describes the actual returned body bytes" (String.length actual_body)
       (metadata |> member "bytes" |> to_int);
-    let actual_sha = Agent_core_sha256.(digest_string actual_body |> to_hex) in
+    let actual_sha = Agent_core_sha256.hex actual_body in
     check string "metadata describes the actual returned body digest" actual_sha
       (metadata |> member "sha256" |> to_string));
   ignore (invoke "applicable");

@@ -10,7 +10,7 @@ type t = {
 }
 
 let receipt context text : Store.held_context =
-  {context; sha256 = Agent_core_sha256.(digest_string text |> to_hex)}
+  {context; sha256 = Agent_core_sha256.hex text}
 
 let standing_blocks =
   Keeper_official_client_context_projection.standing_system_blocks

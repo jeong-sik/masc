@@ -940,7 +940,7 @@ let test_prepared_payload_preserves_reference_across_roots () =
     let payload = B.prepare_payload ~bytes in
     Alcotest.(check string) "prepared bytes are unchanged" bytes (B.prepared_bytes payload);
     Alcotest.(check string) "owner computed the exact digest"
-      Agent_core_sha256.(digest_string bytes |> to_hex) (B.prepared_sha256 payload);
+      (Agent_core_sha256.hex bytes) (B.prepared_sha256 payload);
     with_temp_dir (fun first -> with_temp_dir (fun second ->
       let first_store = B.create ~base_path:first and second_store = B.create ~base_path:second in
       let prepared = B.put_prepared_durable_reuse first_store ~payload ~mime:"text/plain" in
@@ -1356,7 +1356,7 @@ let test_maintenance_keeps_host_receipt_blob_addresses () =
       (fetch_ok store ~sha256:unnamed.sha256);
     List.iter (fun bytes ->
       Alcotest.(check (option string)) "receipt-named bytes survive" (Some bytes)
-        (fetch_ok store ~sha256:Agent_core_sha256.(digest_string bytes |> to_hex)))
+        (fetch_ok store ~sha256:(Agent_core_sha256.hex bytes)))
       [image; document; text])
 ;;
 
@@ -1406,7 +1406,7 @@ let test_maintenance_keeps_codex_receipt_blob_addresses () =
       (fetch_ok store ~sha256:unnamed.sha256);
     List.iter (fun bytes ->
       Alcotest.(check (option string)) "receipt-named bytes survive" (Some bytes)
-        (fetch_ok store ~sha256:Agent_core_sha256.(digest_string bytes |> to_hex)))
+        (fetch_ok store ~sha256:(Agent_core_sha256.hex bytes)))
       [image; text])
 ;;
 

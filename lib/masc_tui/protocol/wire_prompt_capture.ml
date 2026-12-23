@@ -224,7 +224,7 @@ let decode_prompt_captured_block json =
       (Printf.sprintf "prompt-capture block %s: bytes %d != text length %d"
          raw_id pcb_bytes (String.length pcb_text))
   else
-    let computed = Agent_core_sha256.(digest_string pcb_text |> to_hex) in
+    let computed = Agent_core_sha256.hex pcb_text in
     if not (String.equal pcb_sha256 computed) then
       Error
         (Printf.sprintf "prompt-capture block %s: sha256 mismatch" raw_id)

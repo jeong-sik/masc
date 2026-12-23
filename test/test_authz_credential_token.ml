@@ -13,7 +13,7 @@ let get = function
 let pat_of text = get (Pat_id.of_string text)
 let credential_of text = get (Service_credential_id.of_string text)
 let player_credential_of text = get (Player_credential_id.of_string text)
-let sha text = Agent_core_sha256.to_hex (Agent_core_sha256.digest_string text)
+let sha text = Agent_core_sha256.hex text
 let secret = String.make 64 'a'
 let other_secret = String.make 64 'b'
 

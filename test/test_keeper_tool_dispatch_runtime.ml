@@ -8070,7 +8070,7 @@ let test_workspace_memory_read_dispatch () =
       let module Ledger = Masc.Workspace_memory_ledger in
       let pending owner claim : Ledger.pending_fact =
         { fact = Ledger.Ordinary { keeper_id = owner;
-            claim_sha256 = Agent_core_sha256.(digest_string claim |> to_hex) }; claim } in
+            claim_sha256 = Agent_core_sha256.hex claim }; claim } in
       let writer = pending "writer" "PDF completed" in
       let reviewer = pending "reviewer" "PDF incomplete" in
       let selected = [writer; reviewer] in
@@ -9054,7 +9054,7 @@ let test_peer_artifact_materializes_exact_binary () =
     let reference = match Masc.Keeper_invocation_contract.artifacts request with
       | [reference] -> reference | _ -> fail "delegation lost reference" in
     check string "model-visible export names the complete binary"
-      Agent_core_sha256.(digest_string bytes |> to_hex) (reference :> string);
+      (Agent_core_sha256.hex bytes) (reference :> string);
     let write args = Masc.Keeper_tool_filesystem_runtime.handle_file_write_with_outcome
         ~turn_sandbox_factory:None ~config ~meta:peer ~publication_recovery:recovery ~args () in
     let invoke path = Masc.Keeper_peer_artifact.handle ~config ~meta:peer
@@ -9110,7 +9110,7 @@ let test_peer_artifact_materializes_exact_binary () =
     check bool "other Keeper's outgoing directory is independent" false
       (Sys.file_exists (Filename.concat (Filename.concat (room sender.name) "from-keeper") "answer.bin"));
     check bool "private file absent from peer blob store" true
-      (Tool_blob_store.fetch store ~sha256:Agent_core_sha256.(to_hex (digest_string secret)) = Ok None);
+      (Tool_blob_store.fetch store ~sha256:(Agent_core_sha256.hex secret) = Ok None);
     (* The same transfer tool reaches an operator-selected folder on the
        host. The Docker fixture above knows only the two sandbox trees. *)
     let shared = Filename.concat config.base_path "Shared" in
@@ -9149,7 +9149,7 @@ let test_peer_artifact_materializes_exact_binary () =
     check bool "reader cannot publish" true
       (Result.is_error (by_reader ["action", `String "to_storage"; "path", `String "shared.bin"]));
     check bool "no peer blob from shared folder" true
-      (Tool_blob_store.fetch store ~sha256:Agent_core_sha256.(to_hex (digest_string secret)) = Ok None);
+      (Tool_blob_store.fetch store ~sha256:(Agent_core_sha256.hex secret) = Ok None);
     let sha256 = (reference :> string) in
     let blob = Filename.concat (Filename.concat (Tool_blob_store.root_dir store) (String.sub sha256 0 2)) sha256 in
     Fs_compat.save_file blob "corrupted";

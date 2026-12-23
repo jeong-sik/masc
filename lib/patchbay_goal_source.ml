@@ -5,7 +5,7 @@ module Cursor = struct
     | Start_of_file
     | After_line of { position : int; line_sha256 : string }
 
-  let digest line = Agent_core_sha256.(digest_string line |> to_hex)
+  let digest line = Agent_core_sha256.hex line
 
   let after_line ~position line = After_line { position; line_sha256 = digest line }
 

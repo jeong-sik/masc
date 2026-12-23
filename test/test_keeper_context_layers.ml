@@ -50,7 +50,7 @@ let test_issued_partition_preserves_occurrences () =
     check int "contiguous actual source offset" !cursor offset;
     let actual = String.sub (L.text rendered) offset bytes in
     check string "actual slice hash" (member "sha256" span |> to_string)
-      Agent_core_sha256.(digest_string actual |> to_hex);
+      (Agent_core_sha256.hex actual);
     cursor := offset + bytes) spans;
   check int "all bytes accounted for" (String.length (L.text rendered)) !cursor
 
@@ -289,13 +289,13 @@ let test_fleet_context_in_selected_window () =
     (Fleet.matches_outside (Option.get proof) ~issued remaining);
   let original : Turn_record.prompt_block =
     { block = Dynamic_context; bytes = String.length issued
-    ; digest = Agent_core_sha256.(digest_string issued |> to_hex) }
+    ; digest = Agent_core_sha256.hex issued }
   in
   let blocks = Fleet.prompt_blocks (Option.get proof) [ original ] in
   check bool "only bytes of the pending section are attributed to this request" true
     (blocks =
        [ { original with bytes = String.length pending
-         ; digest = Agent_core_sha256.(digest_string pending |> to_hex) } ]);
+         ; digest = Agent_core_sha256.hex pending } ]);
   check bool "a narrower retry restores the list" true
     (fst (Fleet.project ~assembly [ fresh; host ]) = [ marked; host ]);
   let alone, only_fleet = fleet_fixture "[message a] fleet: same\n" in

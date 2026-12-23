@@ -606,7 +606,7 @@ let preserved_files prompts =
 
 let preserved_name file content =
   Printf.sprintf "%s.operator-edit-%s" file
-    (String.sub Agent_core_sha256.(digest_string content |> to_hex) 0 8)
+    (String.sub (Agent_core_sha256.hex content) 0 8)
 
 let curator_v3 =
   "---\ndescription: curator\ntemplate_variables: [memory]\n---\nKeep the newest \

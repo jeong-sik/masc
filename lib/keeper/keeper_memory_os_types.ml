@@ -798,7 +798,7 @@ let derived ~claim ~category ~now ~origin ~derivations =
 ;;
 
 let memory_id_of_claim claim =
-  memory_id_prefix ^ Agent_core_sha256.(digest_string claim |> to_hex)
+  memory_id_prefix ^ Agent_core_sha256.hex claim
 ;;
 
 let memory_id (f : fact) =
@@ -812,7 +812,7 @@ let memory_id (f : fact) =
     Buffer.add_string input "masc.memory.personal.v1\000";
     field (Yojson.Safe.to_string (Connector_memory_scope.to_json scope));
     field f.claim;
-    personal_id_prefix ^ Agent_core_sha256.(digest_string (Buffer.contents input) |> to_hex)
+    personal_id_prefix ^ Agent_core_sha256.hex (Buffer.contents input)
   | Observed (Transcript | Board _) | Derived _ -> memory_id_of_claim f.claim
 ;;
 

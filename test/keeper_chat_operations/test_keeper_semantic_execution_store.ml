@@ -12,7 +12,7 @@ let uuid n =
   match Uuidm.of_string (Printf.sprintf "00000000-0000-4000-8000-%012d" n) with
   | Some id -> id | None -> fail "invalid fixture UUID"
 let scope_id n = Scope.autonomous_admission (uuid n)
-let hash text = Agent_core_sha256.(digest_string text |> to_hex)
+let hash text = Agent_core_sha256.hex text
 let source ?(retentions = 0) n =
   Execution.source_member ~post_id:(Printf.sprintf "source-%d" n)
     ~admitted_revision:(Int64.of_int n) ~checkpoint_retentions:retentions
@@ -30,7 +30,7 @@ let get store id = match Keeper_chat_execution_record.semantic_get store id |> e
   | Some execution -> execution | None -> fail "durable execution disappeared"
 let checkpoint () =
   let trace_id = Keeper_id.Trace_id.of_string "semantic-test-trace" |> string_ok in
-  match Keeper_checkpoint_ref.of_persisted ~trace_id ~turn_count:3 ~sha256:(Keeper_checkpoint_ref.sha256_of_canonical_bytes "checkpoint bytes") with
+  match Keeper_checkpoint_ref.of_persisted ~trace_id ~turn_count:3 ~sha256:(Agent_core_sha256.hex "checkpoint bytes") with
   | Ok reference -> reference | Error _ -> fail "checkpoint fixture rejected"
 let rec remove_tree path =
   match Unix.lstat path with

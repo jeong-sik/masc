@@ -46,7 +46,6 @@ type receipt = { admission : admission; outcome : outcome option }
 open Result.Syntax
 let unavailable = "Discord reply receipt is unavailable"
 let invalid_receipt = Error unavailable
-let sha256 text = Agent_core_sha256.(digest_string text |> to_hex)
 
 let canonical_snowflake = Discord_rest_client.is_canonical_snowflake
 
@@ -106,14 +105,14 @@ let request_of_json json =
    digest, so it never equals a text reply's; an attachment id names its bytes. *)
 let request_digest (request : request) =
   match request.files with
-  | Keeper_surface_post.Text_only -> sha256 request.content
+  | Keeper_surface_post.Text_only -> Agent_core_sha256.hex request.content
   | Keeper_surface_post.Files _ | Keeper_surface_post.Voice_message _ ->
     let body =
       `Assoc
         (("content", `String request.content)
          :: Keeper_surface_post.discord_files_to_fields request.files)
     in
-    "files:" ^ sha256 (Yojson.Safe.to_string body)
+    "files:" ^ Agent_core_sha256.hex (Yojson.Safe.to_string body)
 
 let external_speaker = function
   | Some { Keeper_chat_store.speaker_authority = External; _ } -> true
@@ -235,7 +234,7 @@ let decode_receipt contents =
 
 let receipt_path ~root operation_id =
   Filename.concat (Filename.concat root "discord-operator-replies")
-    (sha256 (Keeper_operation_id.to_string operation_id) ^ ".jsonl")
+    (Agent_core_sha256.hex (Keeper_operation_id.to_string operation_id) ^ ".jsonl")
 
 let update ~root ~path decide =
   try

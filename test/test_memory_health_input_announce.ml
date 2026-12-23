@@ -268,7 +268,7 @@ let test_briefing_prompt_changes_invalidate_without_a_curator () =
     let claim = "The workspace has one saved claim" in
     let fact = Ledger.Ordinary {
       keeper_id = "fixture";
-      claim_sha256 = Agent_core_sha256.(digest_string claim |> to_hex);
+      claim_sha256 = Agent_core_sha256.hex claim;
     } in
     let ledger =
       Ledger.apply Ledger.empty ~selected:[{ Ledger.fact = fact; claim }]

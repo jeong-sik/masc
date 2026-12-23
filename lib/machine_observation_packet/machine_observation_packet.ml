@@ -144,10 +144,8 @@ module Sound_reference = struct
     | _ -> Error "machine sound must be an object"
 end
 
-let sha256_hex bytes = Agent_core_sha256.(to_hex (digest_string bytes))
-
 let reference_of bytes =
-  let digest = sha256_hex bytes in
+  let digest = Agent_core_sha256.hex bytes in
   digest, `Assoc ["uri", `String ("lane-evidence:" ^ digest); "sha256", `String digest]
 
 let artifact ~id ~mime_type bytes =
@@ -188,7 +186,7 @@ let with_sound ~row_id ~(sound : Sound.t) live =
        | Sound.Silent range -> Ok (carried (Sound_reference.Silent range), [], [])
        | Sound.Clip (range, wav) ->
            let id = "machine-sound/" ^ row_id in
-           let sha256 = sha256_hex wav in
+           let sha256 = Agent_core_sha256.hex wav in
            Ok (carried (Sound_reference.Clip (range, { Sound_reference.uri = Sound_reference.wav_uri sha256; sha256 })),
                [`Assoc ["artifact_id", `String id]],
                [artifact ~id ~mime_type:"audio/wav" wav]))

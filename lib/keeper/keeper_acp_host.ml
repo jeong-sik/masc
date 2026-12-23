@@ -44,7 +44,7 @@ let process_config_sha256
       @ effort)
     |> Yojson.Safe.to_string
   in
-  Agent_core_sha256.(digest_string payload |> to_hex)
+  Agent_core_sha256.hex payload
 ;;
 
 let tool_spec (tool : Host.dynamic_tool) : Yojson.Safe.t =

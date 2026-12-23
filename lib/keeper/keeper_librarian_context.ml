@@ -21,7 +21,6 @@ type input = { sources : source list; previous : snapshot option; unavailable : 
 let version (s : snapshot) = s.generation, s.revision
 let empty = { sources = []; previous = None; unavailable = []; withheld = []; execution_basis = None }
 open Result.Syntax
-let digest bytes = Agent_core_sha256.(digest_string bytes |> to_hex)
 (* A source can leave an existing context while another source continues that
    context through an explicit merge. Source-only IDs would then assign the
    old context's identity to the new group as well. Bind new identities to the
@@ -31,7 +30,7 @@ let fresh_id ?previous_version sources =
   let previous = match previous_version with
     | None -> `Null
     | Some (generation, revision) -> `List [`String generation; `Int revision] in
-  "context-" ^ digest (Yojson.Safe.to_string (`Assoc
+  "context-" ^ Agent_core_sha256.hex (Yojson.Safe.to_string (`Assoc
     ["previous_version", previous;
      "sources", Json_encode.string_list (List.sort String.compare sources)]))
 let event_reference_prefix = "event:"
@@ -70,7 +69,7 @@ let snapshot_json (s : snapshot) = `Assoc
 let public_snapshot_json (s : snapshot) =
   snapshot_json {s with sources = List.map public_source s.sources}
 let snapshot_bytes snapshot = Yojson.Safe.to_string (snapshot_json snapshot) ^ "\n"
-let snapshot_sha256 snapshot = digest (snapshot_bytes snapshot)
+let snapshot_sha256 snapshot = Agent_core_sha256.hex (snapshot_bytes snapshot)
 let closed_object = Json_decode_fields.object_fields ~context:"working context"
 let field key fields = List.assoc key fields
 let nonempty = function
@@ -157,7 +156,7 @@ let load_with_content file =
     let bytes = In_channel.with_open_bin file In_channel.input_all in
     let decoded = try decode (Yojson.Safe.from_string bytes) with Yojson.Json_error detail -> Error detail in
     match decoded with Ok snapshot -> Ok (Some (snapshot, bytes))
-      | Error detail -> Error (Invalid {hash = digest bytes; detail})
+      | Error detail -> Error (Invalid {hash = Agent_core_sha256.hex bytes; detail})
   with
   | Sys_error detail ->
     (try match Unix.lstat file with
@@ -168,7 +167,7 @@ let load file = load_with_content file |> Result.map (Option.map fst)
 let load_with_snapshot_sha256 file =
   load_with_content file
   |> Result.map
-       (Option.map (fun (snapshot, bytes) -> snapshot, digest bytes))
+       (Option.map (fun (snapshot, bytes) -> snapshot, Agent_core_sha256.hex bytes))
 let describe_error = function Unavailable detail -> detail | Invalid {detail; _} -> "invalid working context: " ^ detail
 let read ~keepers_dir ~keeper_id = load (path ~keepers_dir ~keeper_id) |> Result.map_error describe_error
 (* Bytes that do not decode are no committed snapshot: [read_for_update]

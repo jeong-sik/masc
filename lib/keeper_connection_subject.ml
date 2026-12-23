@@ -1,4 +1,4 @@
-let digest json = Agent_core_sha256.(to_hex (digest_string (Yojson.Safe.to_string (Yojson.Safe.sort json))))
+let digest json = Agent_core_sha256.hex (Yojson.Safe.to_string (Yojson.Safe.sort json))
 let operator_json keeper = `Assoc ["kind",`String "operator_keeper";"keeper",`String keeper]
 let person_json keeper owner keeper_id =
   `Assoc ["kind",`String "person_keeper";"keeper",`String keeper;

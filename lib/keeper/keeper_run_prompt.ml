@@ -227,7 +227,7 @@ let request_context ~checkpoint_owner ~(system : Keeper_turn_system.t) ~post_too
           (fun (block, text) ->
              { Turn_record.block
              ; bytes = String.length text
-             ; digest = Agent_core_sha256.(digest_string text |> to_hex)
+             ; digest = Agent_core_sha256.hex text
              })
           (keeper_instructions @ Keeper_context_assembly.logical_blocks assembly)
     ; captured =

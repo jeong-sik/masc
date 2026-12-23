@@ -12,7 +12,7 @@ let profile_address name =
   match FC.validate_slug name, Agent_core_sha256.consistent_of_hex_opt name with
   | Ok id, None -> Ok id
   | (Error _ | Ok _), Some _ | Error _, None ->
-      Agent_core_sha256.(digest_string ("patchbay-fusion-profile:" ^ name) |> to_hex)
+      Agent_core_sha256.hex ("patchbay-fusion-profile:" ^ name)
       |> FC.validate_slug
 
 let lookup_profile ~(policy : Fusion_policy.t) address =

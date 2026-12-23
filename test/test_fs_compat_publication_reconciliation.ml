@@ -1922,7 +1922,7 @@ let test_report_names_corrupt_record_without_its_contents () =
       canonical_json_byte_count;
     check string
       "validation payload SHA-256"
-      Agent_core_sha256.(digest_string canonical_payload |> to_hex)
+      (Agent_core_sha256.hex canonical_payload)
       canonical_json_sha256
   | Some _ -> fail "corrupt record row carries the wrong validation error"
 ;;

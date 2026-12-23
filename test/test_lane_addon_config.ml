@@ -772,7 +772,7 @@ let carried_digest_format () =
     List.iter (fun (f : C.file) ->
       Printf.bprintf raw "%s\000%d\000%s" f.path (String.length f.contents) f.contents)
       (C.package_files id);
-    let actual = Agent_core_sha256.(to_hex (digest_string (Buffer.contents raw))) in
+    let actual = Agent_core_sha256.hex (Buffer.contents raw) in
     check string (C.name id) actual (C.package_digest id)) C.all
 
 let a_changed_byte_names_another_folder () =

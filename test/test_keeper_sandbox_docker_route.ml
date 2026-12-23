@@ -2660,7 +2660,7 @@ let test_execute_rewrites_host_path_command_for_docker () =
 
 let test_binary_read_failure_keeps_only_metadata () =
   let binary = "private payload\000\255" in
-  let digest = Agent_core_sha256.(digest_string binary |> to_hex) in
+  let digest = Agent_core_sha256.hex binary in
   let error = Keeper_sandbox_exec_failure.docker_exec_error
       ~head_program:"cat" ~status:(Unix.WEXITED 7) ~output:(Read_bytes binary) in
   Alcotest.(check bool) "raw bytes withheld" false

@@ -1052,7 +1052,7 @@ let read_bytes_by_validated_sha256 t ~id sha256 =
   | Error err ->
     Error (Read_failed (Fs_compat.owned_regular_file_read_error_to_string err))
   | Ok (Some raw) ->
-    let actual = Agent_core_sha256.to_hex (Agent_core_sha256.digest_string raw) in
+    let actual = Agent_core_sha256.hex raw in
     if String.equal actual sha256
     then Ok (Some raw)
     else Error (Integrity_mismatch { id; expected = sha256; actual })
@@ -1903,7 +1903,7 @@ let put
       in
       let* sniffed = validate_mime ~declared_mime ~bytes ~sniffed in
       let kind = media_kind_of_mime sniffed in
-      let sha256 = Agent_core_sha256.to_hex (Agent_core_sha256.digest_string bytes) in
+      let sha256 = Agent_core_sha256.hex bytes in
       let width, height =
         match image_dimensions_of_mime sniffed bytes with
         | Some (w, h) -> Some w, Some h
@@ -1993,7 +1993,7 @@ let put_opaque
         else opaque_binary_mime, Document, (None, None)
       | None -> opaque_binary_mime, Document, (None, None)
     in
-    let sha256 = Agent_core_sha256.to_hex (Agent_core_sha256.digest_string bytes) in
+    let sha256 = Agent_core_sha256.hex bytes in
     persist_verified
       ~ephemeral_max_entries
       ~ephemeral_max_bytes

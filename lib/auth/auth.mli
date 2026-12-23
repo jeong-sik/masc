@@ -17,10 +17,6 @@ val is_generated_token_shape : string -> bool
 (** [is_generated_token_shape raw] checks the exact lexical shape produced by
     {!generate_token}. It does not establish token provenance or validity. *)
 
-val sha256_hash : string -> string
-(** Hash a token/secret with SHA-256 and return exactly 64 lowercase hex
-    characters. Secret comparisons use Eqaf on this fixed-width form. *)
-
 val save_private_text_file : string -> string -> unit
 (** [save_private_text_file path content] writes [content] to [path] with
     mode 0o600 using an fsynced sibling replacement. *)

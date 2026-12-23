@@ -127,7 +127,7 @@ let schedule_aliases base_path =
     Sys.remove canonical)
     [runtime; nested]
 
-let hash s = Agent_core_sha256.(digest_string s |> to_hex)
+let hash s = Agent_core_sha256.hex s
 
 let paused_path base_path name id =
   let root = Common.masc_dir_from_base_path ~base_path in

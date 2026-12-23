@@ -310,7 +310,7 @@ let test_refused_tools_close_the_trace () =
 ;;
 
 let scoped_observation : Masc.Keeper_agent_result.tool_call_detail =
-  let hash text = Agent_core_sha256.(digest_string text |> to_hex) in
+  let hash text = Agent_core_sha256.hex text in
   { tool_name = "effect"; provider = "fixture"; execution_outcome = Tool_result.Ok
   ; typed_outcome = None; latency_ms = 1.; task_id = None; route_evidence = None
   ; input_fingerprint = Some (hash "same-input")
@@ -4009,7 +4009,7 @@ let test_recent_actions_go_out_whole_when_the_session_holds_no_row () =
     [ { Keeper_official_client_session_store.context =
           Keeper_official_client_session_store.Context_section
             (Layers.Layer Layers.Own_recent_actions)
-      ; sha256 = Agent_core_sha256.(digest_string (Layers.text turn) |> to_hex)
+      ; sha256 = Agent_core_sha256.hex (Layers.text turn)
       } ]
   in
   let old_copy = resume ~held:as_one_text (world_state_turn (world_state_with_actions [ 2; 3; 4 ])) in

@@ -423,7 +423,7 @@ let keeper_path_store_paths config keeper_name store =
     [ Filename.concat (Filename.concat masc_dir Keeper_host_exchange.dirname) keeper_name ]
   | Volume_repairs_dir ->
     let masc_dir = Common.masc_dir_from_base_path ~base_path in
-    let digest = Agent_core_sha256.(digest_string keeper_name |> to_hex) in
+    let digest = Agent_core_sha256.hex keeper_name in
     [ Filename.concat
         (Filename.concat masc_dir Keeper_volume_repair.store_dirname)
         ("keeper-" ^ digest)

@@ -456,7 +456,7 @@ let test_missing_guidance_precedes_artifact_publication () =
   let index = Fs_compat.load_file index_path in
   let next = commit ~keepers_dir ~previous:(Some first) "unpublished context" in
   let body = Option.get (ok (Context.render {Context.empty with previous=Some next})) in
-  let sha256 = Agent_core_sha256.(digest_string body |> to_hex) in
+  let sha256 = Agent_core_sha256.hex body in
   let empty_dir = Filename.concat base_path "empty-prompts" in
   Unix.mkdir empty_dir 0o700;
   Prompt_registry.clear ();

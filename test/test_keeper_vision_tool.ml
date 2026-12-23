@@ -134,7 +134,7 @@ let store_image meta bytes =
   let store_dir =
     Vt.vision_store_dir ~keeper_name:meta.Masc.Keeper_meta_contract.name ()
   in
-  let handle = Agent_core_sha256.(digest_string bytes |> to_hex) in
+  let handle = Agent_core_sha256.hex bytes in
   Fs_compat.mkdir_p store_dir;
   match Fs_compat.save_file_atomic (Filename.concat store_dir handle) bytes with
   | Ok () -> handle

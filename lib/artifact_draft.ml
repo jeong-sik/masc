@@ -703,7 +703,7 @@ let save_fingerprint ~actor (save : save) =
         (match save.answering with None -> `Null | Some s -> `String s)
       ]
   in
-  Agent_core_sha256.(digest_string (Yojson.Safe.to_string payload) |> to_hex)
+  Agent_core_sha256.hex (Yojson.Safe.to_string payload)
 
 let structure_problem_to_string = function
   | Parent_not_toggle -> "parent_not_toggle"

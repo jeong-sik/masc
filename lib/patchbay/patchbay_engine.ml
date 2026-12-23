@@ -429,7 +429,7 @@ let addon_act_request_id ~patch_id ~cable_id ~subject_key ~event_id =
       Buffer.add_string buf part;
       Buffer.add_char buf ';')
     [ patch_id; cable_id; subject_key; event_id ];
-  "patchbay:" ^ Agent_core_sha256.(digest_string (Buffer.contents buf) |> to_hex)
+  "patchbay:" ^ Agent_core_sha256.hex (Buffer.contents buf)
 
 type group_candidates = {
   scan : string Roles.roster;

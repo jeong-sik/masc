@@ -33,7 +33,7 @@ let base root ~walk_id =
 ;;
 
 let throwaway_keeper_name kind walk_base =
-  let hex = Agent_core_sha256.(digest_string walk_base |> to_hex) in
+  let hex = Agent_core_sha256.hex walk_base in
   match kind with
   | Patch -> "patch-walk-" ^ String.sub hex 0 16
   | Fork ->

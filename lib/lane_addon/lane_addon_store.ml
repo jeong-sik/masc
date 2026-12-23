@@ -20,9 +20,6 @@ let root t = t.root
 let name_in_masc_dir = "lane-addons"
 let directory ~masc_dir = Filename.concat masc_dir name_in_masc_dir
 let of_config config = create ~root:(directory ~masc_dir:(Workspace.masc_dir config))
-(* Agent_core_sha256 feeds bounded slices, so hashing a large original request
-   answers stop-the-world requests between slices. *)
-let digest bytes = Agent_core_sha256.(to_hex (digest_string bytes))
 let protect f =
   try f () with
   | Sys_error message -> Error message
@@ -283,11 +280,11 @@ let canonical_blob_kind t format hash =
   resolve_or_promote_retained_path t (Blob format) hash
 let blob_reference_of_hash format hash =
   { uri = retained_uri (Blob format) hash; sha256 = Some hash }
-let blob_reference bytes = blob_reference_of_hash Json (digest bytes)
-let png_blob_reference bytes = blob_reference_of_hash Png (digest bytes)
-let wav_blob_reference bytes = blob_reference_of_hash Wav (digest bytes)
+let blob_reference bytes = blob_reference_of_hash Json (Agent_core_sha256.hex bytes)
+let png_blob_reference bytes = blob_reference_of_hash Png (Agent_core_sha256.hex bytes)
+let wav_blob_reference bytes = blob_reference_of_hash Wav (Agent_core_sha256.hex bytes)
 let write_blob_as format t bytes =
-  let hash = digest bytes in
+  let hash = Agent_core_sha256.hex bytes in
   let* () = write t (blob_path format hash) bytes in
   Ok (blob_reference_of_hash format hash)
 let write_blob = write_blob_as Json
@@ -302,7 +299,7 @@ let write_wav_blob t bytes =
 let recovery_blob_path format hash =
   Filename.concat "sampling-evidence" (hash ^ blob_extension format)
 let write_sampling_blob t bytes =
-  let hash = digest bytes in
+  let hash = Agent_core_sha256.hex bytes in
   match write t (blob_path Json hash) bytes with
   | Ok () -> Ok (blob_reference_of_hash Json hash)
   | Error detail -> protect (fun () ->
@@ -373,7 +370,7 @@ let read_blob_bounded ~budget t reference =
   let* kind, hash = retained_address reference |> Result.map_error (fun e -> Read_failed e) in
   let read relative =
     let* bytes = read_file_bounded ~budget ~ownership_root:t.root (Filename.concat t.root relative) in
-    if digest bytes = hash then Ok bytes else Error (Read_failed "evidence digest mismatch") in
+    if Agent_core_sha256.hex bytes = hash then Ok bytes else Error (Read_failed "evidence digest mismatch") in
   match kind with
   | Sequence ->
       let path = sequence_path hash in
@@ -493,7 +490,7 @@ let write_sequence_node t node =
     | Record node -> node.count, evidence_to_json node.previous, `String node.bytes in
   let bytes = Yojson.Safe.to_string (`Assoc ["schema", `String sequence_schema;
     "entry_count", `Int count; "previous", previous; "record", record]) in
-  let hash = digest bytes in
+  let hash = Agent_core_sha256.hex bytes in
   let reference = { uri = retained_uri Sequence hash; sha256 = Some hash } in
   let path = sequence_path hash in
   let* kind = resolve_or_promote_retained_path t Sequence hash in
@@ -571,7 +568,7 @@ let exact_requests_directory = "exact-requests"
 let tool_request_owners_directory = "tool-request-owners"
 let tool_request_bodies_directory = "tool-request-bodies"
 let binding_path_of_key key = Filename.concat bindings_directory (key ^ ".json")
-let binding_path instance_id = binding_path_of_key (digest instance_id)
+let binding_path instance_id = binding_path_of_key (Agent_core_sha256.hex instance_id)
 let save_binding t ~instance_id json = write t (binding_path instance_id) (Yojson.Safe.to_string json)
 type binding_write_error =
   | Binding_rejected of string
@@ -596,9 +593,9 @@ let remove_record_with ~sync_parent t relative = protect (fun () ->
 let remove_binding_with ~sync_parent t ~instance_id =
   remove_record_with ~sync_parent t (binding_path instance_id)
 let remove_binding = remove_binding_with ~sync_parent:sync_parent_directory
-let action_file request_id = digest request_id ^ ".json"
+let action_file request_id = Agent_core_sha256.hex request_id ^ ".json"
 let action_path ~instance_id ~request_id =
-  Filename.concat actions_directory (Filename.concat (digest instance_id) (action_file request_id))
+  Filename.concat actions_directory (Filename.concat (Agent_core_sha256.hex instance_id) (action_file request_id))
 (* One keyed JSON record, published with every directory below root synced. *)
 let save_record_with ~sync_parent t relative json = protect (fun () ->
   let path = Filename.concat t.root relative in
@@ -612,9 +609,9 @@ let remove_action t ~instance_id ~request_id =
 (* Keyed by the declaration id, not the instance id: an attach mints a new
    instance id, and a restarted worker must find what the host retained. *)
 let exact_request_directory ~declaration_id =
-  Filename.concat exact_requests_directory (digest declaration_id)
+  Filename.concat exact_requests_directory (Agent_core_sha256.hex declaration_id)
 let exact_request_path ~declaration_id ~request_id =
-  Filename.concat (exact_request_directory ~declaration_id) (digest request_id ^ ".json")
+  Filename.concat (exact_request_directory ~declaration_id) (Agent_core_sha256.hex request_id ^ ".json")
 type exact_entry_refusal = Not_a_json_name | Not_a_regular_file
 type exact_entry =
   | Exact_file of { size : int64 }
@@ -647,7 +644,7 @@ let exact_directory path =
 let save_exact_request t ~declaration_id ~request_id json =
   save_record_with ~sync_parent:sync_parent_directory t (exact_request_path ~declaration_id ~request_id) json
 let tool_request_owner_path ~scope ~request_id =
-  Filename.concat tool_request_owners_directory (Filename.concat (digest scope) (digest request_id ^ ".json"))
+  Filename.concat tool_request_owners_directory (Filename.concat (Agent_core_sha256.hex scope) (Agent_core_sha256.hex request_id ^ ".json"))
 let with_tool_request_owner_directory_serialization t ~directory_name work =
   (* The parent is the existing authority anchor, even before the store/scope
      exists. Resolve its aliases without creating missing authority. Store and
@@ -657,14 +654,14 @@ let with_tool_request_owner_directory_serialization t ~directory_name work =
     (Filename.concat tool_request_owners_directory directory_name)) in
   File_lock_eio.with_mutex key work
 let with_tool_request_owner_serialization t ~scope work =
-  with_tool_request_owner_directory_serialization t ~directory_name:(digest scope) work
+  with_tool_request_owner_directory_serialization t ~directory_name:(Agent_core_sha256.hex scope) work
 let save_tool_request_owner t ~scope ~request_id json =
   protect (fun () -> with_tool_request_owner_serialization t ~scope (fun () ->
     save_record_with ~sync_parent:sync_parent_directory t (tool_request_owner_path ~scope ~request_id) json))
 let broadcasts_directory = "broadcasts"
 
 let broadcast_path ~instance_id ~request_id =
-  Filename.concat broadcasts_directory (Filename.concat (digest instance_id) (digest request_id ^ ".json"))
+  Filename.concat broadcasts_directory (Filename.concat (Agent_core_sha256.hex instance_id) (Agent_core_sha256.hex request_id ^ ".json"))
 let save_broadcast t ~instance_id ~request_id json =
   write t (broadcast_path ~instance_id ~request_id) (Yojson.Safe.to_string json)
 let load_broadcast t ~instance_id ~request_id = protect (fun () ->
@@ -796,18 +793,18 @@ let binding_inventory_with ~sync_parent ~root =
         | Error detail -> (directory,detail)::issues in
       { records=List.rev records; issues=List.rev issues; complete=issues=[] }
 let binding_inventory = binding_inventory_with ~sync_parent:sync_parent_directory
-let sampling_directory instance_id = Filename.concat "sampling" (digest instance_id)
+let sampling_directory instance_id = Filename.concat "sampling" (Agent_core_sha256.hex instance_id)
 let save_sampling_request t ~instance_id ~request_id json =
-  write t (Filename.concat (sampling_directory instance_id) (digest request_id ^ ".json"))
+  write t (Filename.concat (sampling_directory instance_id) (Agent_core_sha256.hex request_id ^ ".json"))
     (Yojson.Safe.to_string json)
-let sampling_outcome_directory instance_id = Filename.concat "sampling-outcomes" (digest instance_id)
+let sampling_outcome_directory instance_id = Filename.concat "sampling-outcomes" (Agent_core_sha256.hex instance_id)
 let save_sampling_outcome t ~instance_id ~request_id json =
-  write t (Filename.concat (sampling_outcome_directory instance_id) (digest request_id ^ ".json"))
+  write t (Filename.concat (sampling_outcome_directory instance_id) (Agent_core_sha256.hex request_id ^ ".json"))
     (Yojson.Safe.to_string json)
 let observations_directory = "observations"
-let observation_dir instance_id = Filename.concat observations_directory (digest instance_id)
+let observation_dir instance_id = Filename.concat observations_directory (Agent_core_sha256.hex instance_id)
 type instance_folder = Observation_folder of string | Action_folder of string
-let instance_key = digest
+let instance_key = Agent_core_sha256.hex
 let instance_folder_key = function Observation_folder key | Action_folder key -> key
 let instance_folder_path = function
   | Observation_folder key -> Filename.concat observations_directory key
@@ -1002,7 +999,7 @@ let read_tool_request_scope ~namespace ~sync_parent t ~scope fn =
       let owner_uid = Unix.geteuid () in
       let parent = Fs_compat.owned_inventory_root_path anchor in
       let root = Filename.concat parent (Filename.basename t.root) in
-      let directory = Filename.concat root (Filename.concat namespace (digest scope)) in
+      let directory = Filename.concat root (Filename.concat namespace (Agent_core_sha256.hex scope)) in
       let* observed = Fs_compat.with_owned_directory_inventory_if_present ~owner_uid
         ~inventory_root:anchor ~sync_directory:sync_parent directory (fun held names ->
           let* value = fn ~owner_uid held names in
@@ -1044,7 +1041,7 @@ let read_owned_tool_request ?scratch ~sync_file ~sync_parent ~owner_uid held nam
   let* bytes = read_owned_tool_request_bytes ?scratch ~sync_file ~sync_parent ~owner_uid held name in
   protect (fun () -> Ok (Llm_provider.Compact_json.from_string bytes))
 let tool_request_owner_record t ~scope ~request_id =
-  let name = digest request_id ^ ".json" in
+  let name = Agent_core_sha256.hex request_id ^ ".json" in
   let* result = read_tool_request_scope ~namespace:tool_request_owners_directory ~sync_parent:Unix.fsync t ~scope
     (fun ~owner_uid held names ->
       if not (List.mem name names) then Ok None
@@ -1054,7 +1051,7 @@ let tool_request_owner_record t ~scope ~request_id =
 let load_tool_request_owner t ~scope ~request_id =
   serialized_tool_request_read t ~scope (fun () -> tool_request_owner_record t ~scope ~request_id)
 let tool_request_body_path ~scope ~request_digest =
-  Filename.concat tool_request_bodies_directory (Filename.concat (digest scope) (request_digest ^ ".json"))
+  Filename.concat tool_request_bodies_directory (Filename.concat (Agent_core_sha256.hex scope) (request_digest ^ ".json"))
 let tool_request_body t ~scope ~request_digest =
   let* () = if String_util.is_lowercase_sha256_hex request_digest then Ok ()
     else Error "a request body is named by a SHA-256 digest" in
@@ -1083,7 +1080,7 @@ let load_tool_request t ~scope ~request_id ~name_body =
 let save_tool_request_body t ~scope ~request_digest bytes =
   (* Hashing a body of megabytes is work for the CPU pool, not for the fiber. *)
   let named = Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
-    String.equal (digest bytes) request_digest) in
+    String.equal (Agent_core_sha256.hex bytes) request_digest) in
   let* () = if named then Ok ()
     else Error "a request body must be named by the digest of its bytes" in
   protect (fun () -> with_tool_request_owner_serialization t ~scope (fun () ->
@@ -1195,7 +1192,7 @@ let tool_request_scope_with_bodies t ~scope ~request_digest_of =
 let tool_request_chain_with_bodies t ~scope ~request_id_at ~request_digest_of =
   let choose names =
     let rec links number =
-      let name = digest (request_id_at number) ^ ".json" in
+      let name = Agent_core_sha256.hex (request_id_at number) ^ ".json" in
       if List.mem name names then name :: links (number + 1) else []
     in
     Ok (links 0)
@@ -1335,9 +1332,9 @@ let prune_empty_tool_request_body_scopes t =
       let* () = result in
       Ok !removed_count)
 
-let host_result_directory ~instance_id = Filename.concat "host-results" (digest instance_id)
+let host_result_directory ~instance_id = Filename.concat "host-results" (Agent_core_sha256.hex instance_id)
 let host_result_path ~instance_id ~request_id =
-  Filename.concat (host_result_directory ~instance_id) (digest request_id ^ ".json")
+  Filename.concat (host_result_directory ~instance_id) (Agent_core_sha256.hex request_id ^ ".json")
 let save_host_result t ~instance_id ~request_id json =
   write t (host_result_path ~instance_id ~request_id) (Yojson.Safe.to_string json)
 let load_host_result t ~instance_id ~request_id =
@@ -1392,7 +1389,7 @@ let sequence_of_row ~instance_id id =
          | _ -> Error "row identity has an invalid observation sequence")
 let load_sampling_request_bounded_with ~sync_file ~sync_parent ~budget t ~instance_id ~request_id = bounded_protect (fun () ->
   let path_in directory = Filename.concat t.root
-    (Filename.concat (directory instance_id) (digest request_id ^ ".json")) in
+    (Filename.concat (directory instance_id) (Agent_core_sha256.hex request_id ^ ".json")) in
   let outcome_path = path_in sampling_outcome_directory in
   let path = match Fs_compat.exact_path_kind outcome_path with
     | Fs_compat.Exact_missing -> path_in sampling_directory
@@ -1690,7 +1687,7 @@ let freeze t ~instance_id ~binding ~row_ids =
                 ~f:(fun () _ _ -> Ok ())) (Ok ()) references in
           let matching = List.filter (fun (row : row) -> Row_ids.mem row.id requested) output.rows in
           let found = List.fold_left (fun ids (row : row) -> Row_ids.add row.id ids) found matching in
-          let hash = digest bytes in
+          let hash = Agent_core_sha256.hex bytes in
           let retained = `Assoc ["sequence", `Int seq;
             "uri", `String (retained_uri (Blob Json) hash); "sha256", `String hash;
             "path", `String (Filename.concat t.root (blob_path Json hash))] in
@@ -1709,14 +1706,14 @@ let freeze t ~instance_id ~binding ~row_ids =
       let bytes = Yojson.Safe.to_string (base_bundle observations) in
       let* reference = write_blob t bytes in
       let* () = preserve t reference in
-      let path = Filename.concat t.root (blob_path Json (digest bytes)) in
+      let path = Filename.concat t.root (blob_path Json (Agent_core_sha256.hex bytes)) in
       Ok (`Assoc ["instance_id", `String instance_id;
         "row_ids", `List (List.map (fun id -> `String id) row_ids);
         "evidence", `Assoc ["uri", `String reference.uri;
-        "sha256", `String (digest bytes); "path", `String path];
+        "sha256", `String (Agent_core_sha256.hex bytes); "path", `String path];
         "row_count", `Int (Row_ids.cardinal found);
         "message", `String ("Optional Lane evidence: " ^ path
-          ^ "\nSHA-256: " ^ digest bytes
+          ^ "\nSHA-256: " ^ Agent_core_sha256.hex bytes
           ^ "\nThe observations list names retained record paths and SHA-256 digests. Read those records for original sources and output."
           ^ "\nUse, defer, or independently check this evidence as appropriate. Your current task continues.")])
 

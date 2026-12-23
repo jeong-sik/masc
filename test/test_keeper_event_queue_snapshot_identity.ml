@@ -87,7 +87,7 @@ let cancellation_projection () =
     | Current_receipt _ -> fail "expected the compact receipt"
   in
   let source_ref = S.source_snapshot_ref source in
-  let digest bytes = Agent_core_sha256.(digest_string bytes |> to_hex) in
+  let digest bytes = Agent_core_sha256.hex bytes in
   let transition_ref =
     `Assoc [ "schema", `String "keeper.event_queue.transition_ref.v1"
            ; "kind", `String "cancel"

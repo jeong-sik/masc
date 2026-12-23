@@ -14,7 +14,7 @@ module Secret_digest = struct
   let domain = "masc-authz-browser-session-secret-v1\n"
 
   let of_secret secret =
-    Agent_core_sha256.to_hex (Agent_core_sha256.digest_string (domain ^ secret))
+    Agent_core_sha256.hex (domain ^ secret)
   ;;
 
   let is_lower_hex = function

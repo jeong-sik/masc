@@ -22,7 +22,7 @@ let check_observed_request_metadata ~body events =
        List.iter2 (fun (_,value) (member : Http_request_observer.request_member) ->
          let json = Yojson.Safe.to_string value in
          check int "actual peer value bytes" (String.length json) member.value_json_bytes;
-         check string "actual peer value digest" Agent_core_sha256.(digest_string json |> to_hex)
+         check string "actual peer value digest" (Agent_core_sha256.hex json)
            member.value_json_sha256) fields members
    | _ -> fail "component observation was unavailable for an actual compact JSON request");
   match Yojson.Safe.Util.member "tools" (Yojson.Safe.from_string body),actual with
@@ -31,7 +31,7 @@ let check_observed_request_metadata ~body events =
     let json = Yojson.Safe.to_string tools in
     check int "actual wire entries, including provider wrappers" (List.length entries) wire_entries;
     check int "actual peer tool encoding bytes" (String.length json) json_bytes;
-    check string "actual peer tool encoding digest" Agent_core_sha256.(digest_string json |> to_hex) json_sha256
+    check string "actual peer tool encoding digest" (Agent_core_sha256.hex json) json_sha256
   | _ -> fail "observed inventory did not describe the actual received tools"
 ;;
 
@@ -566,7 +566,7 @@ let test_complete_request_wire_observer_sees_exact_sync_body () =
        check
          string
          "exact digest"
-         Agent_core_sha256.(to_hex (digest_string body))
+         (Agent_core_sha256.hex body)
          observation.body_sha256
      | None, _ -> fail "mock server did not capture the request body"
      | Some _, _ -> fail "request observer was not invoked exactly once");
@@ -1351,7 +1351,7 @@ let test_complete_cache_store_and_hit () =
        let body = match !received with Some body -> body
          | None -> fail "cache miss never reached peer" in
        check string "public miss describes actual peer body"
-         Agent_core_sha256.(digest_string body |> to_hex) sent.body_sha256
+         (Agent_core_sha256.hex body) sent.body_sha256
      | (Completion_outcome.Not_serialized | Completion_outcome.Cache_reused _
        | Completion_outcome.External_unobserved | Completion_outcome.Interrupted_unobserved), _
      | Completion_outcome.Serialized _, (Completion_outcome.Not_serialized
@@ -2538,7 +2538,7 @@ let test_complete_request_wire_observer_sees_exact_stream_body () =
        check
          string
          "exact digest"
-         Agent_core_sha256.(to_hex (digest_string body))
+         (Agent_core_sha256.hex body)
          observation.body_sha256
      | None, _ -> fail "SSE server did not capture the request body"
      | Some _, _ -> fail "stream request observer was not invoked exactly once");
@@ -5203,7 +5203,7 @@ let test_native_completion_outcome ?(public = false) ~via_transport () =
           | Completion_outcome.Serialized actual ->
             check int "actual peer body length" (String.length body) actual.body_bytes;
             check string "actual peer body digest"
-              Agent_core_sha256.(digest_string body |> to_hex) actual.body_sha256;
+              (Agent_core_sha256.hex body) actual.body_sha256;
             check (option int) "caller intent retained" (Some 200)
               (Types.output_token_receipt_requested actual.output_token_receipt);
             check (option int) "actual wire decision retained"
@@ -5271,7 +5271,7 @@ let test_request_digest_is_computed_once_for_observation_and_provenance () =
         | Completion_outcome.Serialized sealed ->
           let label = Printf.sprintf "stream=%b admitted=%b" stream admitted in
           check string (label ^ ": the digest is of the bytes the peer received")
-            Agent_core_sha256.(digest_string sent |> to_hex) sealed.body_sha256;
+            (Agent_core_sha256.hex sent) sealed.body_sha256;
           check int (label ^ ": the observation counts the bytes the peer received")
             (String.length sent) observed.body_bytes;
           check bool (label ^ ": observation and provenance hold one digest value") true
@@ -5520,7 +5520,7 @@ let test_prepared_work_timeout_retains_serialization () =
        let body = match !captured with Some body -> body
          | None -> fail "deadline moved before peer received the request" in
        check string "interruption preserves known peer body"
-         Agent_core_sha256.(digest_string body |> to_hex) request.body_sha256
+         (Agent_core_sha256.hex body) request.body_sha256
      | Completion_outcome.Not_serialized | Completion_outcome.Cache_reused _
      | Completion_outcome.External_unobserved | Completion_outcome.Interrupted_unobserved ->
        fail "work timeout discarded known prepared serialization");
@@ -5954,7 +5954,7 @@ let test_gemini_explicit_cache_lifecycle_and_tool_use_prompt_tokens () =
              (match outcome3.request_provenance, obs3 with
               | Completion_outcome.Serialized sealed, [ observed ] ->
                 check string (label ^ ": fallback provenance matches implicit retry body")
-                  Agent_core_sha256.(digest_string fallback_raw |> to_hex)
+                  (Agent_core_sha256.hex fallback_raw)
                   sealed.body_sha256;
                 check bool (label ^ ": fallback wire observation matches final provenance") true
                   (String.equal observed.body_sha256 sealed.body_sha256)

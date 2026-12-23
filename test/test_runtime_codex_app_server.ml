@@ -7180,7 +7180,7 @@ let test_keeper_context_lifecycle_three_settled_turns () =
         fail "unexpected non-issuer context in the fixture") frontier.held_context in
     check int "both issuer identities remain acknowledged" 2 (List.length acknowledged_blocks);
     let expected_blocks = List.map (fun (block,text) ->
-      Prompt_block_id.to_string block, Agent_core_sha256.(digest_string text |> to_hex)) issued.blocks in
+      Prompt_block_id.to_string block, Agent_core_sha256.hex text) issued.blocks in
     check (list (pair string string)) "settlement replaces changed block digest and preserves unchanged digest"
       (List.sort compare expected_blocks) (List.sort compare acknowledged_blocks);
     let records = match Agent_core.Raw_trace.read_all ~path:trace () with
@@ -7971,7 +7971,7 @@ let test_keeper_dynamic_context_stays_on_codex_instruction_wire () =
             (fun (held : Keeper_official_client_session_store.held_context) ->
                held.context = Codex_system_prompt) frontier.held_context in
           check string "settled receipt names the exact current standing prompt"
-            Agent_core_sha256.(digest_string resume_instructions |> to_hex) receipt.sha256
+            (Agent_core_sha256.hex resume_instructions) receipt.sha256
         | Ok _ -> fail "missing durable context frontier"
         | Error detail -> fail detail);
        check string "resume retains vendor thread"
@@ -8979,7 +8979,7 @@ let test_production_dynamic_context_reaches_codex_instruction_wire ~project () =
          (Yojson.Safe.to_string (`Assoc ["evidence",`String "production_hook_manifest_and_fake_cli_carrier";
            "partition",List.hd partitions;
            "captured_carrier_raw_bytes",`Int (String.length wire_text);
-           "captured_carrier_raw_sha256",`String Agent_core_sha256.(digest_string wire_text |> to_hex)]));
+           "captured_carrier_raw_sha256",`String (Agent_core_sha256.hex wire_text)]));
        (* Stable memory availability precedes dynamic instructions. Assert the
           complete instruction section survives exactly once, without assuming
           it is the first section of the assembled carrier. *)

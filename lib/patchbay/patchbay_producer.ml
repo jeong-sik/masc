@@ -575,7 +575,7 @@ let witness_events slug =
   in
   let* answer =
     Patch_walk_answer_store.answer_ref ~key
-      ~digest:(Patch_walk_key.sha256_hex witness)
+      ~digest:(Agent_core_sha256.hex witness)
   in
   let goals = Goals_linked [] in
   let output_ref =

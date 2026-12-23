@@ -357,7 +357,7 @@ let fact_id_of_claim ~scope ~claim =
   let payload =
     Yojson.Safe.to_string (`List [ `String (scope_to_string scope); `String (String.trim claim) ])
   in
-  let hex = Agent_core_sha256.(digest_string payload |> to_hex) in
+  let hex = Agent_core_sha256.hex payload in
   "wf-" ^ String.sub hex 0 24
 ;;
 
@@ -369,7 +369,7 @@ let fact_id_of_shared_claim ~scope ~claim_id =
   let payload =
     Yojson.Safe.to_string (`List [ `String "shared_claim"; `String (scope_to_string scope); `String claim_id ])
   in
-  let hex = Agent_core_sha256.(digest_string payload |> to_hex) in
+  let hex = Agent_core_sha256.hex payload in
   "wf-" ^ String.sub hex 0 24
 ;;
 

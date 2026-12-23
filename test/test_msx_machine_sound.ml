@@ -71,7 +71,7 @@ let clips_of moves =
   boot :: List.map (fun frames -> move frames; observe ()) moves
 
 let pcm clips = String.concat "" (List.map (fun (clip : Msx_lane.sound_clip) -> clip.pcm) clips)
-let sha256 bytes = Agent_core_sha256.(to_hex (digest_string bytes))
+let sha256 bytes = Agent_core_sha256.hex bytes
 
 (* Check 6: each clip starts where the one before it ended. *)
 let follow_on clips =

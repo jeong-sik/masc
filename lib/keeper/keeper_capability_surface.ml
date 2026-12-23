@@ -683,7 +683,7 @@ let digest surface =
     |> Yojson.Safe.sort
     |> Yojson.Safe.to_string
   in
-  Agent_core_sha256.(digest_string canonical |> to_hex)
+  Agent_core_sha256.hex canonical
 ;;
 
 (* The name the Keeper calls the Tool by, as [Keeper_tool_descriptor.keeper_model_names]

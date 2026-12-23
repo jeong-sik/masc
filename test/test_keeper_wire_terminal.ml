@@ -1023,7 +1023,7 @@ let open_native_call () =
   let seed_checkpoint =
     Keeper_checkpoint_ref.of_persisted
       ~trace_id:(Keeper_id.Trace_id.of_string "reopened-call" |> Result.get_ok)
-      ~turn_count:1 ~sha256:(Keeper_checkpoint_ref.sha256_of_canonical_bytes "seed")
+      ~turn_count:1 ~sha256:(Agent_core_sha256.hex "seed")
     |> Result.get_ok in
   let locator =
     Agent_core.Agent.execution_locator_of_yojson
@@ -1031,7 +1031,7 @@ let open_native_call () =
     |> Result.get_ok in
   Keeper_native_call.create ~call_id:"019a0010-1000-7000-8000-000000000040"
     ~runtime_id:"native.primary"
-    ~operation_digest:(Keeper_checkpoint_ref.sha256_of_canonical_bytes "input")
+    ~operation_digest:(Agent_core_sha256.hex "input")
     ~api:Keeper_native_call.Continue_from_checkpoint ~seed_checkpoint ~locator
   |> Result.get_ok
 

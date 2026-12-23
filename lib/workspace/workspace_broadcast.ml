@@ -387,9 +387,9 @@ let reconcile_persisted_mention config message =
     None
 
 let quarantine_outbox_source config ~name ~reason ~detail ~raw =
-  let raw_sha256 = Agent_core_sha256.(digest_string raw |> to_hex) in
+  let raw_sha256 = Agent_core_sha256.hex raw in
   let evidence_sha256 =
-    Agent_core_sha256.(digest_string (name ^ "\000" ^ raw) |> to_hex)
+    Agent_core_sha256.hex (name ^ "\000" ^ raw)
   in
   let quarantine_name = "q-" ^ evidence_sha256 ^ ".json" in
   let quarantine_path =

@@ -335,7 +335,7 @@ let test_claude_without_the_key_of_its_file () =
   check bool "the client is not started" false (Sys.file_exists started)
 
 let stored_frame ~root bytes =
-  let sha256 = Agent_core_sha256.(digest_string bytes |> to_hex) in
+  let sha256 = Agent_core_sha256.hex bytes in
   match Attachment_store.get_bytes_by_sha256 (Attachment_store.create ~base_path:root) ~sha256 with
   | Ok stored -> stored
   | Error err -> fail (Attachment_store.get_error_to_string err)
@@ -350,7 +350,7 @@ let test_frame_store_in_pool () =
     | Error detail -> fail detail
   in
   check string "the handle is the content hash"
-    Agent_core_sha256.(digest_string bytes |> to_hex)
+    (Agent_core_sha256.hex bytes)
     (Multimodal.Vision_artifact_store.to_string handle);
   check (option string)
     "frame stored in Attachment_store from Eio fiber through installed pool"

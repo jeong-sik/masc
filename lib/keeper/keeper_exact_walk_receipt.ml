@@ -98,7 +98,7 @@ let lifecycle = function
     Observed_status (match status with
       | Responses_status.Queued -> Queued | In_progress -> In_progress | Completed -> Completed
       | Failed -> Failed | Incomplete -> Incomplete | Cancelled -> Cancelled
-      | Other value -> Other_digest Agent_core_sha256.(to_hex (digest_string value)))
+      | Other value -> Other_digest (Agent_core_sha256.hex value))
 let capture evidence ~semantic ~terminal =
   let walk={flow_id=Exact.flow_id_to_string evidence.Exact.flow_id;
    declared=List.map binding evidence.declared_candidate_snapshot;

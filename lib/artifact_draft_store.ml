@@ -974,7 +974,7 @@ let publish_impl
                | Error msg -> Publish_invalid msg
                | Ok rendered_content ->
                  let rendered_sha256 =
-                   Agent_core_sha256.(digest_string rendered_content |> to_hex)
+                   Agent_core_sha256.hex rendered_content
                  in
                  let rec record_published_line
                      (snapshot : Fs_compat.private_jsonl_snapshot)

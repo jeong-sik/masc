@@ -23,7 +23,7 @@ type loaded = { body : string; body_sha256 : string }
 open Result.Syntax
 let sha256 body =
   Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
-    Agent_core_sha256.(digest_string body |> to_hex))
+    Agent_core_sha256.hex body)
 let hex length value =
   String.length value = length
   && String.for_all (function '0' .. '9' | 'a' .. 'f' -> true | _ -> false) value

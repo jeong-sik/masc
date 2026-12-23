@@ -39,7 +39,7 @@ let embedded id =
 let digest files =
   let parts = List.concat_map (fun file ->
     [file.path; "\000"; string_of_int (String.length file.contents); "\000"; file.contents]) files in
-  Agent_core_sha256.(to_hex (digest_string (String.concat "" parts)))
+  Agent_core_sha256.hex (String.concat "" parts)
 
 (* How many hex digits of {!package_digest} a folder name keeps. *)
 let folder_digest_length = 12

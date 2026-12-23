@@ -45,7 +45,7 @@ let compare_source_key (id1, h1) (id2, h2) =
   let c = String.compare id1 id2 in
   if c <> 0 then c else String.compare h1 h2
 let source_key source =
-  source.id, Agent_core_sha256.(digest_string (Yojson.Safe.to_string (source_json source)) |> to_hex)
+  source.id, Agent_core_sha256.hex (Yojson.Safe.to_string (source_json source))
 let entry source = { key = source_key source; source }
 let keys_of entries = List.map (fun entry -> entry.key) entries |> List.sort_uniq compare_source_key
 let source_keys sources = keys_of (List.map entry sources)

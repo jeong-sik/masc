@@ -137,7 +137,7 @@ let no_patch_rev = "no_patch"
 
 let wiring_rev = function
   | None -> no_patch_rev
-  | Some patch -> K.sha256_hex (Patchbay_toml.to_toml_string patch)
+  | Some patch -> Agent_core_sha256.hex (Patchbay_toml.to_toml_string patch)
 
 (* The text a Keeper is told with the event: the answer itself. A block and a
    failure say why in the event's own fact. *)

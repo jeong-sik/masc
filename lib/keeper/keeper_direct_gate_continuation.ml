@@ -310,7 +310,7 @@ let decision_input ~(obligation : Semantic.gate_obligation) ~decided content =
   let encoded = Yojson.Safe.to_string (`Assoc ["approval_id", `String obligation.approval_id;
     "tool_name", `String obligation.tool_name; "input_hash", `String obligation.input_hash;
     decided]) in
-  let evidence_fingerprint = Agent_core_sha256.(digest_string encoded |> to_hex) in
+  let evidence_fingerprint = Agent_core_sha256.hex encoded in
   let* identity = Keeper_approval_input_admission.identity
     ~approval_id:obligation.approval_id ~evidence_fingerprint
     |> Result.map_error Keeper_approval_input_admission.error_to_string in

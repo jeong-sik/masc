@@ -187,7 +187,7 @@ let load_and_verify_dashboard_blob
   | Ok (Some contents) ->
     after_exact_read ();
     let body = contents.content in
-    let actual_sha256 = Agent_core_sha256.(digest_string body |> to_hex) in
+    let actual_sha256 = Agent_core_sha256.hex body in
     if not (source_matches ())
     then Error (Asset_exact_read_failed "dashboard launch source root identity changed")
     else if not (root_matches ())
@@ -649,7 +649,7 @@ let surface_status_json_for_selection
      ; ( "index_sha256"
        , Json_encode.string_opt
            (match loaded_index with
-            | Ok body -> Some Agent_core_sha256.(digest_string body |> to_hex)
+            | Ok body -> Some (Agent_core_sha256.hex body)
             | Error _ -> None) )
      ; ( "asset_tree_sha256"
        , (match manifest_identity with

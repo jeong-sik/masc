@@ -60,7 +60,7 @@ let describe = function
       | Some (`String _) | None -> "<none>" in
     (match ciphertext with
      | Some value ->
-       let digest = Agent_core_sha256.(to_hex (digest_string value)) in
+       let digest = Agent_core_sha256.hex value in
        Printf.sprintf "opaque id=%s enc=%s/%d" id (String.sub digest 0 16) (String.length value)
      | None -> Printf.sprintf "opaque id=%s enc=<none>" id)
   | Plaintext _ -> "plaintext"

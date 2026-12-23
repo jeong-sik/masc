@@ -4,7 +4,7 @@
 
 let million_a = String.make 1_000_000 'a'
 
-let sha256_hex s = Agent_core_sha256.(to_hex (digest_string s))
+let sha256_hex s = Agent_core_sha256.hex s
 
 let hex_of_raw raw =
   String.concat "" (List.init (String.length raw) (fun i -> Printf.sprintf "%02x" (Char.code raw.[i])))

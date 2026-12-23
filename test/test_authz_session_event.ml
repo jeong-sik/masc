@@ -43,7 +43,7 @@ let to_body_exn t =
    secret alone. *)
 let the_digest_of_a_secret () =
   let label = "masc-authz-browser-session-secret-v1\n" in
-  let sha text = Agent_core_sha256.to_hex (Agent_core_sha256.digest_string text) in
+  let sha text = Agent_core_sha256.hex text in
   Alcotest.(check string) "labelled" (sha (label ^ "secret-1")) (D.to_hex digest);
   Alcotest.(check bool) "not the bare hash" false (String.equal (sha "secret-1") (D.to_hex digest));
   Alcotest.(check bool) "the same secret" true (D.equal digest (D.of_secret "secret-1"));

@@ -101,7 +101,7 @@ let policy_network_name ~keeper_name =
   else (
     let digest =
       String.sub
-        Agent_core_sha256.(digest_string keeper_name |> to_hex)
+        (Agent_core_sha256.hex keeper_name)
         0
         policy_network_digest_hex_length
     in

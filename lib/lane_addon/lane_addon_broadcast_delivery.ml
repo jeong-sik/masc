@@ -48,7 +48,7 @@ let validate (p : payload) =
   else if List.exists (fun name -> String.trim name="") p.recipients
     || List.length p.recipients <> List.length (List.sort_uniq String.compare p.recipients)
   then Error (Invalid_input "recipient snapshot must contain unique nonblank names") else Ok ()
-let identity caller operation_id = Lane_addon_store.digest (Yojson.Safe.to_string
+let identity caller operation_id = Agent_core_sha256.hex (Yojson.Safe.to_string
   (`List [`String caller;`String (Request_id.to_string operation_id)]))
 let path t caller operation_id = Filename.concat t.root (identity caller operation_id ^ ".jsonl")
 let request_id p = Request_id.of_string ("wmsg-" ^ String.sub (identity p.caller p.operation_id) 0 32)

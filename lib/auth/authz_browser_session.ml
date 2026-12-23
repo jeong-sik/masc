@@ -44,7 +44,7 @@ end
 let csrf_domain = "masc-authz-browser-session-csrf-v1\n"
 
 let csrf_token (cookie : Cookie.t) =
-  Agent_core_sha256.to_hex (Agent_core_sha256.digest_string (csrf_domain ^ cookie.Cookie.secret))
+  Agent_core_sha256.hex (csrf_domain ^ cookie.Cookie.secret)
 ;;
 
 let csrf_matches cookie token = Eqaf.equal (csrf_token cookie) token

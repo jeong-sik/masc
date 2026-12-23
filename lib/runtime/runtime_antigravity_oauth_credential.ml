@@ -258,5 +258,5 @@ let principal_sha256 email =
     Yojson.Safe.to_string
       (`List [ `String "id_token_email"; `String (Runtime_account_email_text.to_string email) ])
   in
-  Agent_core_sha256.(to_hex (digest_string canonical))
+  Agent_core_sha256.hex canonical
 ;;

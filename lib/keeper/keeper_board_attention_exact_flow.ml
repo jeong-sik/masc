@@ -699,7 +699,7 @@ let execute
         run_id
         (Exact_lane_run_registry.completion_error_to_string error)
   in
-  let prompt_sha256 = Agent_core_sha256.(digest_string prepared.prompt |> to_hex) in
+  let prompt_sha256 = Agent_core_sha256.hex prepared.prompt in
   let walk () =
     match
       Exact_lane_slots.walk

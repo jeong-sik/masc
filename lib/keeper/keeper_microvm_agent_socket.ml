@@ -15,7 +15,7 @@ let guest_path = "/run/masc-agent/sock"
 let socket_name_hex_length = 16
 
 let host_path ~base_path ~guest_name =
-  let digest = Agent_core_sha256.(digest_string guest_name |> to_hex) in
+  let digest = Agent_core_sha256.hex guest_name in
   Filename.concat
     (Config_dir_resolver.microvm_agent_socket_dir ~base_path)
     (String.sub digest 0 socket_name_hex_length ^ ".sock")

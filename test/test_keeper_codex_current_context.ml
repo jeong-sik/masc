@@ -310,7 +310,7 @@ let test_codex_runs_in_the_keepers_private_directory () =
   let config_dir = match Env_config_core.masc_config_dir_opt () with
     | Some dir -> dir
     | None -> fail "the fixture names no user config directory" in
-  let sha256 text = Agent_core_sha256.(to_hex (digest_string text)) in
+  let sha256 text = Agent_core_sha256.hex text in
   let expected =
     List.fold_left Filename.concat config_dir
       [ "official-clients"; sha256 root; "codex-workspaces"; sha256 "context-fixture" ] in
@@ -348,7 +348,7 @@ let test_codex_starts_with_the_keepers_own_home () =
   let config_dir = match Env_config_core.masc_config_dir_opt () with
     | Some dir -> dir
     | None -> fail "the fixture names no user config directory" in
-  let sha256 text = Agent_core_sha256.(to_hex (digest_string text)) in
+  let sha256 text = Agent_core_sha256.hex text in
   let keeper_folder folder =
     List.fold_left Filename.concat config_dir
       [ "official-clients"; sha256 root; folder; sha256 "context-fixture" ] in
@@ -764,7 +764,7 @@ let test_rejected_system_snapshot_is_not_settled () =
     | Ok plan -> plan
     | Error error -> fail (Agent_core.Error.to_string (Store.core_error_of_claim_error error)) in
   let held = Store.held_context_for_resume plan ~expected in
-  let unacked = Agent_core_sha256.(digest_string "UNACKED_SOURCE" |> to_hex) in
+  let unacked = Agent_core_sha256.hex "UNACKED_SOURCE" in
   check bool "unacknowledged source never becomes resume evidence" false
     (List.exists (fun (receipt : Store.held_context) ->
       receipt.context = Store.Context_block Prompt_block_id.Direct_input_source
@@ -1616,7 +1616,7 @@ let test_retained_receipts_go_by_address_after_a_codex_overflow () =
   let base_path = Filename.dirname capture and keeper_name = "context-fixture" in
   retain_overflow_receipts ~base_path ~keeper_name;
   let inline = inline_carrier ~base_path ~keeper_name in
-  let sha256 = Agent_core_sha256.(to_hex (digest_string inline)) in
+  let sha256 = Agent_core_sha256.hex inline in
   successful (run ~instructions:"Keeper instructions" ~world:"world" ());
   let rows = read_requests capture in
   check int "the refused Start and its retry each start a thread" 2
@@ -1650,7 +1650,7 @@ let test_codex_resume_overflow_restarts_with_the_address_form () =
   successful (run ~instructions:"Keeper instructions" ~world:"world" ());
   retain_overflow_receipts ~base_path ~keeper_name;
   let inline = inline_carrier ~base_path ~keeper_name in
-  let sha256 = Agent_core_sha256.(to_hex (digest_string inline)) in
+  let sha256 = Agent_core_sha256.hex inline in
   let before = List.length (read_requests capture) in
   successful (run ~instructions:"Keeper instructions" ~world:"world" ());
   let rows = read_requests capture |> List.filteri (fun index _ -> index >= before) in
@@ -1690,7 +1690,7 @@ let test_a_codex_start_superseding_a_size_refusal_carries_the_address_form () =
   let claimed =
     Store.claim ~base_path ~keeper_name ~expected:None ~client_kind:Store.Codex
       ~owner_epoch:(Store.process_epoch ()) ~runtime_id:"codex.context-fixture"
-      ~tool_surface_sha256:Agent_core_sha256.(to_hex (digest_string "fenced-surface"))
+      ~tool_surface_sha256:(Agent_core_sha256.hex "fenced-surface")
       ~updated_at:now
     |> require in
   let (_ : Store.t) =
@@ -1700,7 +1700,7 @@ let test_a_codex_start_superseding_a_size_refusal_carries_the_address_form () =
     |> require in
   retain_overflow_receipts ~base_path ~keeper_name;
   let inline = inline_carrier ~base_path ~keeper_name in
-  let sha256 = Agent_core_sha256.(to_hex (digest_string inline)) in
+  let sha256 = Agent_core_sha256.hex inline in
   successful (run ~instructions:"Keeper instructions" ~world:"world" ());
   let rows = read_requests capture in
   check int "the superseding Start is not refused" 1
@@ -1873,7 +1873,7 @@ let test_p1_7_endpoint_owned_rejects_symlinks_without_chmod () =
       rm_rf config_home)
     (fun () ->
        let keeper_name = "codex-symlink-keeper" in
-       let sha256 text = Agent_core_sha256.(to_hex (digest_string text)) in
+       let sha256 text = Agent_core_sha256.hex text in
        let identity = sha256 keeper_name in
        let workspaces_of base_path =
          List.fold_left Filename.concat config_dir

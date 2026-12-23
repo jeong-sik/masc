@@ -273,7 +273,7 @@ let handle ?turn_sandbox_factory ~config ~(meta : Keeper_meta_contract.keeper_me
       | Error (class_, code, detail) -> failed class_ code detail
       | Ok (bytes, media_type, dimensions, stored) ->
           let artifact = Store.to_string stored.Keeper_vision_tool.handle in
-          let sha256 = Agent_core_sha256.(digest_string bytes |> to_hex) in
+          let sha256 = Agent_core_sha256.hex bytes in
           let attachment_id = Attachment_store.id_prefix ^ sha256 in
           let url = Attachment_store.url_of_id attachment_id in
           let data = `Assoc

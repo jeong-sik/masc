@@ -21,7 +21,7 @@ type caller =
 let measurement_content_revision ~goal_id ~criterion_revision ~observed_value ~evidence =
   let content = `List (List.map (fun s -> `String s)
       [goal_id; criterion_revision; observed_value; evidence]) in
-  Agent_core_sha256.(digest_string (Yojson.Safe.to_string content) |> to_hex)
+  Agent_core_sha256.hex (Yojson.Safe.to_string content)
 
 (* Evidence the verification store can read: its reference classifier, plus
    the artifact path check its snapshotter applies (an [artifact:] path that

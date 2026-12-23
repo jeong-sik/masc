@@ -51,6 +51,9 @@ Print Assumptions private_owner_only.
 Print Assumptions stopped_app_cannot_post.
 Print Assumptions answer_authority.
 Print Assumptions writer_access_exact.
+Print Assumptions what_opens_a_read.
+Print Assumptions unread_accounts_withdraw_nothing.
+Print Assumptions bug_an_observed_message_judged_as_direct_never_reads.
 Print Assumptions isolated_authority.
 Print Assumptions prompt_authority.
 Print Assumptions no_authority_after_revocation.

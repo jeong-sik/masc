@@ -262,6 +262,42 @@ val outcome_draft : 'a1 outcome -> 'a1 option
 val connector_answer_outcome :
   'a1 option -> 'a2 -> ('a2 -> review_end) -> 'a2 outcome
 
+type writer_access =
+| Let_in
+| Let_out
+| Access_unread
+
+type ('c, 'w, 'b) answer_cable = { ac_id : 'c; ac_reviewer : 'w option;
+                                   ac_closed : 'b option }
+
+type 'b held_answer =
+| Held_closed of 'b
+| Held_blocked of block_reason
+| Held_failed of failure
+| Held_path_changed
+| Held_let_out
+| Held_access_unread
+
+type ('d, 'b) release_decision =
+| Goes_out of 'd
+| Stays of 'b held_answer
+
+val held_by_access : writer_access -> 'a1 held_answer option
+
+val held_before_review :
+  ('a1, 'a2, 'a3) answer_cable -> (unit -> writer_access) -> 'a3 held_answer
+  option
+
+val held_by_second_reading :
+  ('a1 -> 'a1 -> bool) -> ('a2 -> 'a2 -> bool) -> ('a1, 'a2, 'a3)
+  answer_cable -> 'a2 -> ('a1, 'a2, 'a3) answer_cable option -> 'a3
+  held_answer option
+
+val release :
+  ('a1 -> 'a1 -> bool) -> ('a2 -> 'a2 -> bool) -> ('a1, 'a2, 'a3)
+  answer_cable -> 'a4 outcome -> (unit -> ('a1, 'a2, 'a3) answer_cable
+  option) -> (unit -> writer_access) -> ('a4, 'a3) release_decision
+
 type recipient_status =
 | Recipient_pending
 | Recipient_accepted

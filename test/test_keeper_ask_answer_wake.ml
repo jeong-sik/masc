@@ -13,6 +13,9 @@
 open Masc
 open Alcotest
 
+(* No connector cable holds an answer in these cases. *)
+let no_answer_cable _ ~draft:_ = Ok ()
+
 (* The production peek, read back as the exact pending selection. *)
 let select_ready ~now ~ready state =
   Option.bind (Keeper_event_queue_state.peek_when ~now ~ready state) (fun source ->
@@ -322,6 +325,7 @@ let test_ask_producer_keeps_frozen_source_through_answer () =
   let publication_recovery : Keeper_publication_recovery_availability.turn_context =
     {provider=Keeper_publication_recovery_availability.non_runtime_provider;keeper_name="alpha"} in
   let handler = Keeper_tools_agent_core_handler.make_keeper_tool_handler ~principal:None
+      ~release_post:no_answer_cable
       ~capability_surface:(Masc_test_deps.keeper_capability_surface ())
       ~name:"masc_ask" ~input_schema:Tool_schemas_operator_surface.ask.Masc_domain.input_schema
       ~config ~meta ~publication_recovery
@@ -470,6 +474,7 @@ let ask_call_in_turn ~config ~keeper_name ?continuation_channel ?turn_kind
          { Keeper_tool_call_log_context.empty_turn_context with turn_kind = Some turn_kind })
       turn_kind in
   let handler = Keeper_tools_agent_core_handler.make_keeper_tool_handler ~principal:None
+      ~release_post:no_answer_cable
       ~capability_surface:(Masc_test_deps.keeper_capability_surface ())
       ~name:"masc_ask" ~input_schema:Tool_schemas_operator_surface.ask.Masc_domain.input_schema
       ~config ~meta ~publication_recovery
@@ -718,7 +723,7 @@ let test_slack_answer_waits_for_the_verified_app () =
     check bool "the answer keeps its registration" true
       (Keeper_continuation_channel.same_route channel origin);
     check bool "the owner can post to the recovered thread" true
-      (Keeper_chat_writer.takes_posts ~keeper_name (Some origin) = Ok ())
+      (Result.is_ok (Keeper_chat_writer.takes_posts ~keeper_name (Some origin)))
   | Ok None | Error `Verification_pending -> fail "the verified thread was lost"
 ;;
 

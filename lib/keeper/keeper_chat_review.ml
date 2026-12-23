@@ -7,6 +7,7 @@ type block =
 
 type part =
   | Block of block
+  | Layout of Yojson.Safe.t
   | Embed of
       { link : destination option
       ; image : destination option
@@ -124,6 +125,7 @@ let display_name name =
 
 let part ~redact = function
   | Block value -> block (map_block redact value)
+  | Layout value -> Secret_patterns.redact_json_with ~on_string:redact value
   | Embed { link; image; title; description; fields = values } ->
     let kind = match Option.is_some link, Option.is_some image with
       | false, false -> "embed"

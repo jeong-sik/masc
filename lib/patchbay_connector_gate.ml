@@ -177,106 +177,98 @@ let record_owner_mention ~(config : Workspace.config) ~keeper_name ~channel_id ~
     outcome;
   Workspace_dataset_event.announce Workspace_dataset_event.Patchbay
 
-type connector_answer_refusal =
-  | Review_blocked of Patch_walk_laws.block_reason
-  | Review_failed of Patch_walk_laws.failure
-  | Connector_review_changed
-  | Connector_not_receiving
-  | Connector_standing_unread
+let connector_answer_route ~config ~keeper_name ~required ~writer =
+  let route =
+    Patchbay_connector_path.answer_route ~required ~writer
+      ~authorized:(fun patch ->
+        Option.is_none (withheld_from_connector patch ~keeper_name))
+  in
+  (* A writer who always needs a cable gets the same route on every wiring
+     ([an_answer_that_needs_a_cable_never_goes_direct]), so theirs is read only
+     when the answer goes. *)
+  if required then Ok (route Patchbay_connector_path.Not_wired)
+  else Result.map route (read_connector_path ~config ~keeper_name ~writer `Answer)
 
 type connector_answer_held =
   | Connector_answer_path_shut of connector_path_shut
-  | Connector_answer_refused of connector_answer_refusal
+  | Connector_answer_stays of {
+      patch_id : string;
+      why : Patchbay_passage.not_delivered Patch_walk_laws.held_answer;
+    }
 
-type connector_standing = Connector_let_in | Connector_let_out | Connector_unread
-
-(* What the cable's passage line says of a refused answer, in the words the
+(* What the cable's passage line says of an answer that stays, in the words the
    log has for a walk's end. It holds nothing of the answer: the whole
    workspace reads the line. *)
-let connector_answer_refusal_ko = function
-  | Review_blocked reason -> "검토 차단: " ^ Patchbay_event_words.walk_block_reason_ko reason
-  | Review_failed failure -> "검토 실패: " ^ Patchbay_event_words.walk_failure_ko failure
-  | Connector_review_changed -> "검토 중 답장 경로가 바뀜"
-  | Connector_not_receiving -> "받는 사람의 권한이 바뀜"
-  | Connector_standing_unread -> "받는 사람의 권한을 읽지 못함"
+let held_answer_outcome why : Patchbay_passage.outcome =
+  let refused detail = Patchbay_passage.Refused { detail } in
+  match (why : Patchbay_passage.not_delivered Patch_walk_laws.held_answer) with
+  | Held_closed reason -> Patchbay_passage.Not_delivered reason
+  | Held_blocked reason -> refused ("검토 차단: " ^ Patchbay_event_words.walk_block_reason_ko reason)
+  | Held_failed failure -> refused ("검토 실패: " ^ Patchbay_event_words.walk_failure_ko failure)
+  | Held_path_changed -> refused "검토 중 답장 경로가 바뀜"
+  | Held_let_out -> refused "받는 사람의 권한이 바뀜"
+  | Held_access_unread -> refused "받는 사람의 권한을 읽지 못함"
 
-let guards_connector_answer ~config ~keeper_name ~writer =
-  read_connector_path ~config ~keeper_name ~writer `Answer
-  |> Result.map (fun path ->
-         match Patchbay_connector_path.choose ~required:false ~writer path, path with
-         | Test_gate, Carried { patch; cable } ->
-             Option.is_some cable.gate
-             || Option.is_some (Patchbay_first_class.connector_review cable.from_jack)
-             || Option.is_some (withheld_from_connector patch ~keeper_name)
-         | (Ordinary_route | Path_required), _
-         | Test_gate, (Not_wired | Turned_off _) -> false)
+(* The answer cable as one reading found it. A cable is its patch and its id,
+   since two patches may use one id. A reviewer the patch does not declare is
+   one that gives no verdict. *)
+let answer_cable ((patch : Patchbay_toml.patch_doc), (cable : Patchbay_signal.cable), withheld) =
+  {
+    Patch_walk_laws.ac_id = (patch.id, cable.id);
+    ac_reviewer =
+      (match Patchbay_connector_path.answer_reviewer patch cable with
+      | Ok Patchbay_walks.Not_reviewed -> None
+      | Ok (Patchbay_walks.Reviewed_by walk) -> Some (Ok walk)
+      | Error undeclared -> Some (Error undeclared));
+    ac_closed = withheld;
+  }
 
 let follow_connector_answer ~writer ~ground ~(config : Workspace.config) ~keeper_name
-    ~operation_id ~event ~draft ~standing =
+    ~operation_id ~event ~draft ~access =
   (* Once held, the draft needs a matching cable on release, including when
      this writer would ordinarily have streamed without one. *)
   let current () = selected_connector_path ~config ~keeper_name ~writer `Answer in
   match current () with
   | Error shut -> Error (Connector_answer_path_shut shut)
   | Ok None -> Error (Connector_answer_path_shut Connector_path_not_wired)
-  | Ok (Some (patch, cable, withheld)) ->
-      let settled outcome result =
-        Patchbay_keeper_delivery.record_passage ~config ~now:(Time_compat.now ()) ~patch_id:patch.id
-          ~cable_id:cable.id
-          ~ends:(Patchbay_signal.ends_of_cable cable)
-          ~envelope:(Patchbay_connector_path.answer_event ~writer ~keeper_name ~operation_id)
-          ~receiver:(Patchbay_passage.Connector_reply { keeper = keeper_name })
-          outcome;
-        Workspace_dataset_event.announce Workspace_dataset_event.Patchbay;
-        result
+  | Ok (Some ((patch, cable, (_ : Patchbay_passage.not_delivered option)) as reading)) ->
+      let first = answer_cable reading in
+      let review () =
+        let read_by reviewer =
+          Patchbay_walk_host.connector_answer ~ground ~config ~patch_id:patch.id
+            ~reviewer ~operation_id ~event ~draft
+        in
+        match first.Patch_walk_laws.ac_reviewer with
+        | None -> read_by Patchbay_walks.Not_reviewed
+        | Some (Ok walk) -> read_by (Patchbay_walks.Reviewed_by walk)
+        | Some (Error (_ : Patchbay_first_class.slug)) ->
+            Patch_walk_laws.Failed Patch_walk_laws.Review_error
       in
-      let refused refusal =
-        settled
-          (Patchbay_passage.Refused { detail = connector_answer_refusal_ko refusal })
-          (Error (Connector_answer_refused refusal))
+      (* A walk may suspend. Read the gate and reviewer again after it
+         returns. No earlier approval applies to a different walk. *)
+      let second () =
+        match current () with
+        | Ok reading -> Option.map answer_cable reading
+        | Error (_ : connector_path_shut) -> None
       in
-      let denied reason =
-        settled
-          (Patchbay_passage.Not_delivered reason)
-          (Error (Connector_answer_path_shut (not_vouched patch reason)))
+      let decision =
+        match Patch_walk_laws.held_before_review first access with
+        | Some why -> Patch_walk_laws.Stays why
+        | None -> Patch_walk_laws.release ( = ) ( = ) first (review ()) second access
       in
-      let admitted action =
-        match standing () with
-        | Connector_let_in -> action ()
-        | Connector_let_out -> refused Connector_not_receiving
-        | Connector_unread -> refused Connector_standing_unread
+      let outcome, answer =
+        match decision with
+        | Patch_walk_laws.Goes_out (_ : string) ->
+            (Patchbay_passage.Delivered { row_id = Some operation_id }, Ok ())
+        | Patch_walk_laws.Stays why ->
+            ( held_answer_outcome why,
+              Error (Connector_answer_stays { patch_id = patch.id; why }) )
       in
-      let release () =
-        admitted (fun () ->
-            settled
-              (Patchbay_passage.Delivered { row_id = Some operation_id })
-              (Ok ()))
-      in
-      let before_review reviewer action =
-        match reviewer with
-        | Patchbay_walks.Not_reviewed -> action ()
-        | Reviewed_by _ -> admitted action
-      in
-      match (withheld, Patchbay_connector_path.answer_reviewer patch cable) with
-      | Some reason, _ -> denied reason
-      | None, Error (_ : Patchbay_first_class.slug) ->
-          refused (Review_failed Patch_walk_laws.Review_error)
-      | None, Ok reviewer -> before_review reviewer (fun () ->
-          match
-            Patchbay_walk_host.connector_answer ~ground ~config ~patch_id:patch.id
-              ~reviewer ~operation_id ~event ~draft
-          with
-          | Patch_walk_laws.Blocked reason -> refused (Review_blocked reason)
-          | Patch_walk_laws.Failed failure -> refused (Review_failed failure)
-          | Patch_walk_laws.Answered (_ : string) -> release ()
-          | Patch_walk_laws.Answered_reviewed (_ : string) -> (
-              (* A walk may suspend. Read the gate and reviewer again after
-                 it returns. No earlier approval applies to a different walk. *)
-              match current () with
-              | Error _ | Ok None -> refused Connector_review_changed
-              | Ok (Some (_, _, Some reason)) -> denied reason
-              | Ok (Some (now, link, None)) ->
-                  if String.equal patch.id now.id && String.equal cable.id link.id
-                     && Patchbay_connector_path.answer_reviewer now link = Ok reviewer
-                  then release ()
-                  else refused Connector_review_changed))
+      Patchbay_keeper_delivery.record_passage ~config ~now:(Time_compat.now ()) ~patch_id:patch.id
+        ~cable_id:cable.id
+        ~ends:(Patchbay_signal.ends_of_cable cable)
+        ~envelope:(Patchbay_connector_path.answer_event ~writer ~keeper_name ~operation_id)
+        ~receiver:(Patchbay_passage.Connector_reply { keeper = keeper_name })
+        outcome;
+      Workspace_dataset_event.announce Workspace_dataset_event.Patchbay;
+      answer

@@ -1479,7 +1479,8 @@ module Media_replay_tests = struct
     match media_replayer with
     | None -> Replay.replay_approved_effect_with_receipt
         ~config:fixture.config ~meta:fixture.meta ~publication_recovery
-        ~turn_sandbox_factory:None ~grant:fixture.grant ~approval_id:fixture.approval_id ()
+        ~turn_sandbox_factory:None ~release_post:(fun _ ~draft:_ -> Ok ())
+        ~grant:fixture.grant ~approval_id:fixture.approval_id ()
     | Some media_replayer -> Replay.For_testing.replay_media_with_receipt ~media_replayer
         ~config:fixture.config ~meta:fixture.meta ~publication_recovery
         ~turn_sandbox_factory:None ~grant:fixture.grant ~approval_id:fixture.approval_id ()

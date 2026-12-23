@@ -270,6 +270,49 @@ let with_gate_execution
 
 let with_external_gate_execution = with_gate_execution ~intent:Keeper_tool_execute_typed_input.Auto
 
+(* An approval that was spent without a recorded outcome reads as an effect
+   that may have happened. So a call that brings its approval does its long work
+   first and spends the approval right before the effect: a stop or a restart
+   during that work leaves the approval for the next wake. Every other call asks
+   the Gate first, so one that has to wait for a person prepares nothing. *)
+let with_prepared_gate_execution
+      ~config
+      ~(meta : keeper_meta)
+      ?continuation_channel
+      ?gate_context
+      ?gate_grant
+      ~operation
+      ~input
+      ~call_summary
+      prepare
+  =
+  let gated =
+    with_external_gate_execution
+      ~config
+      ~meta
+      ?continuation_channel
+      ?gate_context
+      ?gate_grant
+      ~operation
+      ~input
+      ~call_summary
+  in
+  let approved =
+    Option.fold
+      ~none:false
+      ~some:
+        (Keeper_gate.cycle_grant_covers
+           ~base_path:config.Workspace.base_path
+           ~keeper_name:meta.name
+           ~operation
+           ~input)
+      gate_grant
+  in
+  if approved
+  then Result.fold ~ok:gated ~error:Fun.id (prepare ())
+  else gated (fun source -> Result.fold ~ok:(fun send -> send source) ~error:Fun.id (prepare ()))
+;;
+
 let network_read_gate_operation = Keeper_gate.network_read_gate_operation
 
 type network_read_replay =
@@ -581,6 +624,7 @@ include
 
 module Surface = Keeper_tool_surface_runtime.Make (struct
   let with_external_gate_execution = with_external_gate_execution
+  let with_prepared_gate_execution = with_prepared_gate_execution
 end)
 
 let handle_surface_read_with_outcome = Surface.handle_surface_read_with_outcome
@@ -707,12 +751,14 @@ let handle_masc_workspace_with_outcome ~(config : Workspace.config) ~(meta : kee
    Keeper_tool_in_process_runtime. *)
 (* The question goes out as any post of this Keeper does: the same binding
    check, the same Gate and the same chat row. *)
-let post_ask_to_slack ~config ~meta ?turn_ref ?gate_context ?gate_grant (ask : Keeper_ask.ask) =
+let post_ask_to_slack ~config ~meta ~release_post ?turn_ref ?gate_context ?gate_grant
+    (ask : Keeper_ask.ask) =
   Keeper_ask_slack_message.post_args ask
   |> Option.map (fun args ->
     surface_post_with_outcome
       ~config
       ~meta
+      ~release_post
       ~ask
       ?turn_ref
       ~continuation_channel:ask.continuation
@@ -726,13 +772,14 @@ let post_ask_to_slack ~config ~meta ?turn_ref ?gate_context ?gate_grant (ask : K
 (* masc posts the question, not the Keeper, through the same binding check,
    Gate and chat row as a Keeper's Discord post; the approval holds it in the
    question-post form. *)
-let post_ask_to_discord ~config ~meta ?turn_ref ?gate_context ?gate_grant
+let post_ask_to_discord ~config ~meta ~release_post ?turn_ref ?gate_context ?gate_grant
     (ask : Keeper_ask.ask) =
   Keeper_ask_discord_message.post_args ask
   |> Option.map (fun args ->
     surface_post_with_outcome
       ~config
       ~meta
+      ~release_post
       ?turn_ref
       ~continuation_channel:ask.continuation
       ?gate_context
@@ -746,6 +793,7 @@ let post_ask_to_discord ~config ~meta ?turn_ref ?gate_context ?gate_grant
 let handle_masc_misc_with_outcome ~(config : Workspace.config) ~(meta : keeper_meta)
     ~(source_context : Keeper_tool_call_log_context.turn_context option)
     ~(continuation_channel : Keeper_continuation_channel.t option)
+    ~release_post
     ?turn_ref ?gate_context ?gate_grant ~name ~args () =
   let start_time = Tool_timing.start () in
   let turn_caller = Keeper_access.caller_of_keeper_turn meta.name in
@@ -843,8 +891,10 @@ let handle_masc_misc_with_outcome ~(config : Workspace.config) ~(meta : keeper_m
    | (Some (Tool_schemas_misc.Misc_pull_requests), None) ->
      Tool_misc.dispatch ?ask_source_turn_ref ?ask_continuation_channel:continuation_channel
        ?ask_discord_origin
-       ~post_ask_to_slack:(post_ask_to_slack ~config ~meta ?turn_ref ?gate_context ?gate_grant)
-       ~post_ask_to_discord:(post_ask_to_discord ~config ~meta ?turn_ref ?gate_context ?gate_grant)
+       ~post_ask_to_slack:
+         (post_ask_to_slack ~config ~meta ~release_post ?turn_ref ?gate_context ?gate_grant)
+       ~post_ask_to_discord:
+         (post_ask_to_discord ~config ~meta ~release_post ?turn_ref ?gate_context ?gate_grant)
        ~lane_access
        ~browser_principal:(Lane_addon_call_context.Keeper meta.name)
        ~keeper_caller:turn_caller ?judged_keeper ctx ~name ~args

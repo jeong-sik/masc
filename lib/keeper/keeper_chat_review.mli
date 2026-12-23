@@ -14,6 +14,9 @@ type block =
 
 type part =
   | Block of block
+  | Layout of Yojson.Safe.t
+      (** A Slack block or a Discord component as it goes out, so that no text
+          in it, a link's label or a covered line, is left out. *)
   | Embed of
       { link : destination option
       ; image : destination option

@@ -28,6 +28,7 @@ type context =
        channel. [None] on non-connector turns and on callers without turn
        context (AGENT_CORE handler defaults, tests). *)
   ; principal : Outside_text_writer.principal option
+  ; release_post : Keeper_chat_writer.release_post
   ; gate_context : (unit -> Keeper_gate.causal_context) option
     (* Exact outer-turn evidence for contextual Gate judgment. Runtime handlers
        pass it through without inspecting the snapshot. *)
@@ -436,6 +437,7 @@ let handle_in_process ctx descriptor args =
       (Keeper_tool_in_process_runtime.handle_surface_post_with_outcome
          ~config:ctx.config
          ~meta:ctx.meta
+         ~release_post:ctx.release_post
          ?turn_ref:ctx.turn_ref
          ?continuation_channel:ctx.continuation_channel
          ?gate_context:ctx.gate_context
@@ -447,6 +449,7 @@ let handle_in_process ctx descriptor args =
       (Keeper_tool_in_process_runtime.handle_surface_start_thread_with_outcome
          ~config:ctx.config
          ~meta:ctx.meta
+         ~release_post:ctx.release_post
          ?continuation_channel:ctx.continuation_channel
          ?gate_context:ctx.gate_context
          ?gate_grant:ctx.gate_grant
@@ -467,6 +470,7 @@ let handle_in_process ctx descriptor args =
       (Keeper_tool_in_process_runtime.handle_surface_slack_session_with_outcome
          ~config:ctx.config
          ~meta:ctx.meta
+         ~release_post:ctx.release_post
          ?continuation_channel:ctx.continuation_channel
          ?gate_context:ctx.gate_context
          ?gate_grant:ctx.gate_grant
@@ -538,6 +542,7 @@ let handle_in_process ctx descriptor args =
       (Keeper_tool_in_process_runtime.handle_masc_misc_with_outcome
          ~source_context:ctx.source_context
          ~continuation_channel:ctx.continuation_channel
+         ~release_post:ctx.release_post
          ?turn_ref:ctx.turn_ref
          ?gate_context:ctx.gate_context
          ?gate_grant:ctx.gate_grant

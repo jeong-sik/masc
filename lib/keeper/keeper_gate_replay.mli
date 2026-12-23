@@ -224,6 +224,11 @@ val replayable_of_operation : string -> replayable option
     [gate_context] is the same causal-context provider the model-issued write
     path supplies. A re-derived input mismatch follows that producer's existing
     ordinary Gate semantics; replay adds no second authorization constraint.
+    [release_post] is the turn's too: an approved text that lands in the
+    conversation of [continuation_channel] still passes its answer cable, and
+    one the cable holds settles as {!Failed} with nothing sent. The cable is
+    asked before the approval is consumed: a review that a stop or a restart
+    ends leaves the approval, and the next wake asks again.
 
     The caller already runs in the Keeper Owner child.
     Replay does not add an approval claim or workspace-wide backpressure Gate.
@@ -247,6 +252,7 @@ val replay_approved_effect :
   meta:Keeper_meta_contract.keeper_meta ->
   publication_recovery:Keeper_publication_recovery_availability.turn_context ->
   turn_sandbox_factory:Keeper_sandbox_factory.t option ->
+  release_post:Keeper_chat_writer.release_post ->
   ?continuation_channel:Keeper_continuation_channel.t ->
   ?gate_context:(unit -> Keeper_gate.causal_context) ->
   grant:Keeper_gate.cycle_grant ->
@@ -259,6 +265,7 @@ val replay_approved_effect_with_receipt :
   meta:Keeper_meta_contract.keeper_meta ->
   publication_recovery:Keeper_publication_recovery_availability.turn_context ->
   turn_sandbox_factory:Keeper_sandbox_factory.t option ->
+  release_post:Keeper_chat_writer.release_post ->
   ?continuation_channel:Keeper_continuation_channel.t ->
   ?gate_context:(unit -> Keeper_gate.causal_context) ->
   ?identity_transports:Keeper_identity_tools.transports ->
@@ -281,6 +288,7 @@ val replay_resolution_inputs :
   meta:Keeper_meta_contract.keeper_meta ->
   publication_recovery:Keeper_publication_recovery_availability.turn_context ->
   turn_sandbox_factory:Keeper_sandbox_factory.t option ->
+  release_post:Keeper_chat_writer.release_post ->
   ?gate_context:(unit -> Keeper_gate.causal_context) ->
   Keeper_hitl_resolution_batch.t ->
   resolution_input list

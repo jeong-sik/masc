@@ -231,5 +231,5 @@ let prepare_document ~base_path ~channel_id ?reply_to_message_id document =
       Discord_rest_client.upload ~filename ~media_type bytes) in
   let* request =
     Discord_rest_client.prepare_document ~channel_id ?reply_to_message_id ~uploads document in
-  Ok (request, Discord_document.visible_uploads document uploads)
+  Ok (request, uploads)
 ;;

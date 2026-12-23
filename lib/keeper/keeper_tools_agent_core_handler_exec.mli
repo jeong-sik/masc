@@ -34,6 +34,7 @@ val execute_with_observers
   -> ?mcp_session_id:string
   -> ?continuation_channel:Keeper_continuation_channel.t
   -> principal:Outside_text_writer.principal option
+  -> release_post:Keeper_chat_writer.release_post
   -> ?gate_context:(unit -> Keeper_gate.causal_context)
   -> ?gate_grant:Keeper_gate.cycle_grant
   -> ?execution_scope:Keeper_execution_scope_id.t

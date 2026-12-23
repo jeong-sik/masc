@@ -3,9 +3,12 @@
 
 val channel :
   sw:Eio.Switch.t -> clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
-  base_path:string -> Keeper_fork_service.channel
+  config:Workspace.config -> Keeper_fork_service.channel
 (** [reply] reads the model's decision, removes secrets and refuses an answer
     that does not fit in one message, so one receipt names the whole answer.
+    An answer its conversation's cable holds is refused as well
+    ({!Keeper_connector_answer.release_post}), and the message goes back to the
+    Keeper's own turn.
     It uses the bot that an ordinary reply in the room uses. Every Slack
     attempt, including one after a rate limit, checks the reservation, the
     original writer's authority and the current app against that same token.
@@ -49,6 +52,7 @@ module For_testing : sig
 
   val reply :
     base_path:string ->
+    release:(Keeper_fork_store.row -> Keeper_chat_writer.release_post) ->
     send:(Keeper_fork_dialogue.address -> string -> (string, Keeper_fork_runner.effect_result) result) ->
     Keeper_fork_store.row -> Keeper_fork_dialogue.t -> Keeper_fork.draft ->
     (Keeper_fork.draft * (Keeper_fork_store.row -> Keeper_fork_runner.effect_result), string) result

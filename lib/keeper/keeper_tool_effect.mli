@@ -56,16 +56,26 @@ val with_destination :
 (** Resolve only calls whose effect depends on a destination. A caller can
     keep the destination with the effect for the whole human review. *)
 
+val landing :
+  continuation:Keeper_continuation_channel.t option ->
+  Keeper_surface_post.post_target ->
+  Outside_text_laws.landing
+(** Where a post lands, seen from the conversation the turn came from.
+    [In_the_conversation] for the same kind of channel, the same channel id and
+    the same thread. The user id and the workspace are not compared. A reply
+    built from the continuation itself ([To_native]) is that conversation.
+    [Beside_it] for another thread of its channel, or that channel itself. The
+    channel of another Discord thread is the one the gateway knows now: a
+    thread it does not know counts as a channel of its own. Anything else, or
+    a turn without a continuation, is [In_another_channel]. *)
+
 val post_effect :
   continuation:Keeper_continuation_channel.t option ->
   Keeper_surface_post.post_target ->
   Outside_text_laws.effect_kind
-(** [Answers_here] when the target is the conversation the turn came from:
-    the same kind of channel, the same channel id and the same thread. The
-    user id and the workspace are not compared. A reply built from the
-    continuation itself ([To_native]) is that conversation. Anything else,
-    or a turn without a continuation, is [Posts_elsewhere]. A reaction or a
-    Slack session change gives the target it resolved in the same form. *)
+(** [Answers_here] when the post lands in the conversation the turn came from
+    ({!landing}), else [Posts_elsewhere]. A reaction or a Slack session change
+    gives the target it resolved in the same form. *)
 
 val ask_effect :
   continuation:Keeper_continuation_channel.t option ->

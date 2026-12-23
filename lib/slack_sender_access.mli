@@ -283,6 +283,16 @@ val registered_owner
     their account may not act now, or when the app or the account is of another
     workspace than [app_workspace]. *)
 
+(** Whose the route of an observed channel message is, that the Keeper answers
+    with: the registered owner's, for their own post and for one that called
+    them, while the registration it was observed under is live. [None] for any
+    other route. *)
+val observation_writer
+  :  Runtime_account_access.keeper_access_environment
+  -> keeper:string
+  -> Keeper_continuation_channel.t
+  -> Authz_types.User_id.t option
+
 (** An autonomous observation can authorize a gated operator action and the
     Operator Keeper's own reads ({!with_verified_read}), never an ordinary
     reply, approval or question on somebody's behalf. *)
@@ -347,7 +357,13 @@ val authorize_reply
 (** Re-read the installation and the speaker's access before each attempt.
     Applies to progress marks, uploads and the reply itself. *)
 
-type read_refusal = Read_withdrawn | Read_verification_timed_out | Read_unavailable
+(** Why a Slack read was refused ({!Connector_laws.refuse_read}). *)
+type read_refusal =
+  | Read_withdrawn
+      (** The turn may not read any more, or the app is no longer the one that
+          received its message. *)
+  | Read_verification_timed_out
+  | Read_unavailable  (** The app or the accounts could not be read. *)
 
 val with_verified_read
   :  keeper:string

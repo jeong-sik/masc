@@ -386,7 +386,7 @@ let operation_executor ~state ~clock ~turn_reactions : Keeper_operation_runner.o
                   fork_adapter (fun () ->
                     let config = Mcp_server.workspace_config state in
                     let release_reply =
-                      Server_connector_path.release_draft
+                      Keeper_connector_answer.release_draft
                         ~ground:(fun () -> Patchbay_walk_host.live_ground ~config)
                         ~config ~keeper_name ~chat_writer ~operation_id
                         ~message:payload.Server_keeper_chat_request.message

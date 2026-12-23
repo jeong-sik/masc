@@ -20,6 +20,19 @@ type cycle_grant
 val cycle_grant_of_resolution :
   Keeper_event_queue.hitl_resolution -> cycle_grant option
 
+(** Whether [grant] holds an unspent approval of exactly this request. Only a
+    read: {!decide} matches the approval again when it spends it. A caller with
+    long work before its effect asks this first, does the work and spends the
+    approval last. An approval that cannot be read gives [false], and {!decide}
+    reports the failure. *)
+val cycle_grant_covers :
+  cycle_grant ->
+  base_path:string ->
+  keeper_name:string ->
+  operation:string ->
+  input:Yojson.Safe.t ->
+  bool
+
 type carried_grant_refusal =
   | Carried_grant_already_consumed
   | Carried_grant_not_matching

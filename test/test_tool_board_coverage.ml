@@ -3674,6 +3674,7 @@ let test_native_board_evidence_survives_lost_output ~cancelled () =
   let input = make_args [ "post_id", `String post_id
                         ; "content", `String "the write completed before output was lost" ] in
   let handler = Keeper_tools_agent_core_handler.make_keeper_tool_handler ~principal:None
+      ~release_post:(fun _ ~draft:_ -> Ok ())
       ~capability_surface:(Masc_test_deps.keeper_capability_surface ())
       ~name:descriptor.internal_name ~descriptor ~model_name:"masc_board_comment"
       ~input_schema:descriptor.input_schema ~config ~meta ~publication_recovery

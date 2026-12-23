@@ -56,6 +56,26 @@ module type GATE = sig
     call_summary:string option ->
     (Keeper_gate.authorization_source -> Keeper_tool_execution.t) ->
     Keeper_tool_execution.t
+
+  (** The same for an effect with long work before it: a review by a model,
+      files to read. The callback does that work and gives the effect, or gives
+      the refusal that stands in for it. A call that comes with the approval of
+      its request does the work first and spends the approval right before the
+      effect. A refusal then spends nothing. *)
+  val with_prepared_gate_execution :
+    config:Workspace.config ->
+    meta:keeper_meta ->
+    ?continuation_channel:Keeper_continuation_channel.t ->
+    ?gate_context:(unit -> Keeper_gate.causal_context) ->
+    ?gate_grant:Keeper_gate.cycle_grant ->
+    operation:string ->
+    input:Yojson.Safe.t ->
+    call_summary:string option ->
+    (unit ->
+     ( Keeper_gate.authorization_source -> Keeper_tool_execution.t
+     , Keeper_tool_execution.t )
+     result) ->
+    Keeper_tool_execution.t
 end
 
 module Make (_ : GATE) : sig
@@ -76,9 +96,17 @@ module Make (_ : GATE) : sig
 
   val discord_rest_error : Discord_rest_client.error -> Keeper_tool_execution.t
 
+  (** [release_post] is asked about every text for the conversation of
+      [continuation_channel]: a post, a question, the name of a new thread or a
+      session title. A Telegram or iMessage post goes out without it, since no
+      cable answers those channels. It is asked after the Gate, or, when the
+      call brings its approval, before that approval is spent. An [Error] sends
+      nothing and the Keeper reads why. *)
+
   val replay_connector_post_with_outcome :
     config:Workspace.config ->
     meta:keeper_meta ->
+    release_post:Keeper_chat_writer.release_post ->
     ?turn_ref:Ids.Turn_ref.t ->
     ?continuation_channel:Keeper_continuation_channel.t ->
     ?gate_context:(unit -> Keeper_gate.causal_context) ->
@@ -98,6 +126,7 @@ module Make (_ : GATE) : sig
   val replay_connector_thread_with_outcome :
     config:Workspace.config ->
     meta:keeper_meta ->
+    release_post:Keeper_chat_writer.release_post ->
     ?continuation_channel:Keeper_continuation_channel.t ->
     ?gate_context:(unit -> Keeper_gate.causal_context) ->
     ?gate_grant:Keeper_gate.cycle_grant ->
@@ -107,6 +136,7 @@ module Make (_ : GATE) : sig
   val replay_connector_slack_session_with_outcome :
     config:Workspace.config ->
     meta:keeper_meta ->
+    release_post:Keeper_chat_writer.release_post ->
     ?continuation_channel:Keeper_continuation_channel.t ->
     ?gate_context:(unit -> Keeper_gate.causal_context) ->
     ?gate_grant:Keeper_gate.cycle_grant ->
@@ -116,6 +146,7 @@ module Make (_ : GATE) : sig
   val handle_surface_slack_session_with_outcome
     :  config:Workspace.config
     -> meta:keeper_meta
+    -> release_post:Keeper_chat_writer.release_post
     -> ?continuation_channel:Keeper_continuation_channel.t
     -> ?gate_context:(unit -> Keeper_gate.causal_context)
     -> ?gate_grant:Keeper_gate.cycle_grant
@@ -126,6 +157,7 @@ module Make (_ : GATE) : sig
   val handle_surface_start_thread_with_outcome
     :  config:Workspace.config
     -> meta:keeper_meta
+    -> release_post:Keeper_chat_writer.release_post
     -> ?continuation_channel:Keeper_continuation_channel.t
     -> ?gate_context:(unit -> Keeper_gate.causal_context)
     -> ?gate_grant:Keeper_gate.cycle_grant
@@ -146,6 +178,7 @@ module Make (_ : GATE) : sig
   val surface_post_with_outcome
     :  config:Workspace.config
     -> meta:keeper_meta
+    -> release_post:Keeper_chat_writer.release_post
     -> ?turn_ref:Ids.Turn_ref.t
     -> ?continuation_channel:Keeper_continuation_channel.t
     -> ?gate_context:(unit -> Keeper_gate.causal_context)
@@ -158,6 +191,7 @@ module Make (_ : GATE) : sig
   val handle_surface_post_with_outcome
     :  config:Workspace.config
     -> meta:keeper_meta
+    -> release_post:Keeper_chat_writer.release_post
     -> ?turn_ref:Ids.Turn_ref.t
     -> ?continuation_channel:Keeper_continuation_channel.t
     -> ?gate_context:(unit -> Keeper_gate.causal_context)
@@ -192,6 +226,7 @@ module Make (_ : GATE) : sig
     val replay_connector_post_with_senders :
       config:Workspace.config ->
       meta:keeper_meta ->
+      ?release_post:Keeper_chat_writer.release_post ->
       ?turn_ref:Ids.Turn_ref.t ->
       ?continuation_channel:Keeper_continuation_channel.t ->
       ?gate_grant:Keeper_gate.cycle_grant ->
@@ -225,7 +260,8 @@ module Make (_ : GATE) : sig
       Keeper_tool_execution.t
     (** Discord senders report text chunks via [on_posted]. Only the final
         document request calls [on_file_post], following the attempt and
-        response callbacks of {!Discord_rest_client.post_document}. *)
+        response callbacks of {!Discord_rest_client.post_document}. Without
+        [release_post] no cable holds the text. *)
 
     val replay_connector_reaction_with_sender :
       config:Workspace.config ->
@@ -246,6 +282,7 @@ module Make (_ : GATE) : sig
     val replay_connector_slack_session_with_exec :
       config:Workspace.config ->
       meta:keeper_meta ->
+      ?release_post:Keeper_chat_writer.release_post ->
       ?continuation_channel:Keeper_continuation_channel.t ->
       exec:
         (token:string ->

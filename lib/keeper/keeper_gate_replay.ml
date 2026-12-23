@@ -520,9 +520,10 @@ let settle_replay_effect
   =
   (* A producer normally consumes the one-shot grant immediately before its
      exact effect. A proven pre-effect failure can return before that boundary
-     (for example, while creating its sandbox). Retire any such still-
-     unconsumed grant before publishing a terminal replay result so the same
-     failed operation is not attempted on every queued wake. *)
+     (for example, while creating its sandbox, or when the answer cable holds a
+     post). Retire any such still-unconsumed grant before publishing a terminal
+     replay result so the same failed operation is not attempted on every
+     queued wake. *)
   remember_pending_repair
     ~base_path
     ~approval_id
@@ -1162,6 +1163,7 @@ let replay_approved_effect_with_receipt_using
       ~(publication_recovery :
           Keeper_publication_recovery_availability.turn_context)
       ~(turn_sandbox_factory : Keeper_sandbox_factory.t option)
+      ~release_post
       ?continuation_channel
       ?gate_context
       ?identity_transports
@@ -1486,6 +1488,7 @@ let replay_approved_effect_with_receipt_using
             Keeper_tool_in_process_runtime.replay_connector_post_with_outcome
               ~config
               ~meta
+              ~release_post
               ?continuation_channel
               ?gate_context
               ~gate_grant:grant
@@ -1506,6 +1509,7 @@ let replay_approved_effect_with_receipt_using
             Keeper_tool_in_process_runtime.replay_connector_thread_with_outcome
               ~config
               ~meta
+              ~release_post
               ?continuation_channel
               ?gate_context
               ~gate_grant:grant
@@ -1516,6 +1520,7 @@ let replay_approved_effect_with_receipt_using
             Keeper_tool_in_process_runtime.replay_connector_slack_session_with_outcome
               ~config
               ~meta
+              ~release_post
               ?continuation_channel
               ?gate_context
               ~gate_grant:grant
@@ -1578,11 +1583,11 @@ let replay_approved_effect_with_receipt_using
 ;;
 
 let replay_approved_effect_with_receipt
-    ~config ~meta ~publication_recovery ~turn_sandbox_factory
+    ~config ~meta ~publication_recovery ~turn_sandbox_factory ~release_post
     ?continuation_channel ?gate_context ?identity_transports ~grant ~approval_id () =
   replay_approved_effect_with_receipt_using
     ~media_replayer:(Keeper_media_reading_producer.replay ~config ~meta ~turn_sandbox_factory)
-    ~config ~meta ~publication_recovery ~turn_sandbox_factory
+    ~config ~meta ~publication_recovery ~turn_sandbox_factory ~release_post
     ?continuation_channel ?gate_context ?identity_transports ~grant ~approval_id ()
 ;;
 
@@ -1591,6 +1596,7 @@ let replay_approved_effect
       ~meta
       ~publication_recovery
       ~turn_sandbox_factory
+      ~release_post
       ?continuation_channel
       ?gate_context
       ~grant
@@ -1602,6 +1608,7 @@ let replay_approved_effect
      ~meta
      ~publication_recovery
      ~turn_sandbox_factory
+     ~release_post
      ?continuation_channel
      ?gate_context
      ~grant
@@ -1611,7 +1618,7 @@ let replay_approved_effect
 ;;
 
 let replay_resolution_inputs ~config ~meta ~publication_recovery
-    ~turn_sandbox_factory ?gate_context batch =
+    ~turn_sandbox_factory ~release_post ?gate_context batch =
   let resolutions = Keeper_hitl_resolution_batch.resolutions batch in
   let multiple = match resolutions with [] | [ _ ] -> false | _ :: _ :: _ -> true in
   let check_nonterminal execution =
@@ -1636,7 +1643,7 @@ let replay_resolution_inputs ~config ~meta ~publication_recovery
           let execution = match Keeper_gate.cycle_grant_of_resolution resolution with
             | Some grant ->
               replay_approved_effect_with_receipt
-                ~config ~meta ~publication_recovery ~turn_sandbox_factory
+                ~config ~meta ~publication_recovery ~turn_sandbox_factory ~release_post
                 ~continuation_channel:resolution.channel ?gate_context
                 ~grant ~approval_id:resolution.approval_id ()
               |> check_nonterminal
@@ -1683,7 +1690,8 @@ module For_testing = struct
   let replay_media_with_receipt ~media_replayer ~config ~meta ~publication_recovery
       ~turn_sandbox_factory ~grant ~approval_id () =
     replay_approved_effect_with_receipt_using ~media_replayer ~config ~meta
-      ~publication_recovery ~turn_sandbox_factory ~grant ~approval_id ()
+      ~publication_recovery ~turn_sandbox_factory
+      ~release_post:(fun _ ~draft:_ -> Ok ()) ~grant ~approval_id ()
 
   let persist_replay_artifact = persist_replay_artifact
 

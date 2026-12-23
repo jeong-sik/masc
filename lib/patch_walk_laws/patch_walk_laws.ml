@@ -672,6 +672,94 @@ let connector_answer_outcome reviewer d review =
   | Some _ -> after_review d (review d)
   | None -> Answered d
 
+type writer_access =
+| Let_in
+| Let_out
+| Access_unread
+
+type ('c, 'w, 'b) answer_cable = { ac_id : 'c; ac_reviewer : 'w option;
+                                   ac_closed : 'b option }
+
+type 'b held_answer =
+| Held_closed of 'b
+| Held_blocked of block_reason
+| Held_failed of failure
+| Held_path_changed
+| Held_let_out
+| Held_access_unread
+
+type ('d, 'b) release_decision =
+| Goes_out of 'd
+| Stays of 'b held_answer
+
+(** val held_by_access : writer_access -> 'a1 held_answer option **)
+
+let held_by_access = function
+| Let_in -> None
+| Let_out -> Some Held_let_out
+| Access_unread -> Some Held_access_unread
+
+(** val held_before_review :
+    ('a1, 'a2, 'a3) answer_cable -> (unit -> writer_access) -> 'a3
+    held_answer option **)
+
+let held_before_review first now =
+  match first.ac_closed with
+  | Some why -> Some (Held_closed why)
+  | None ->
+    (match first.ac_reviewer with
+     | Some _ -> held_by_access (now ())
+     | None -> None)
+
+(** val held_by_second_reading :
+    ('a1 -> 'a1 -> bool) -> ('a2 -> 'a2 -> bool) -> ('a1, 'a2, 'a3)
+    answer_cable -> 'a2 -> ('a1, 'a2, 'a3) answer_cable option -> 'a3
+    held_answer option **)
+
+let held_by_second_reading same_cable same_reviewer first reviewer = function
+| Some again ->
+  (match again.ac_closed with
+   | Some why -> Some (Held_closed why)
+   | None ->
+     (match again.ac_reviewer with
+      | Some other ->
+        if (&&) (same_cable first.ac_id again.ac_id)
+             (same_reviewer reviewer other)
+        then None
+        else Some Held_path_changed
+      | None -> Some Held_path_changed))
+| None -> Some Held_path_changed
+
+(** val release :
+    ('a1 -> 'a1 -> bool) -> ('a2 -> 'a2 -> bool) -> ('a1, 'a2, 'a3)
+    answer_cable -> 'a4 outcome -> (unit -> ('a1, 'a2, 'a3) answer_cable
+    option) -> (unit -> writer_access) -> ('a4, 'a3) release_decision **)
+
+let release same_cable same_reviewer first o second now =
+  let to_the_writer = fun d ->
+    match held_by_access (now ()) with
+    | Some why -> Stays why
+    | None -> Goes_out d
+  in
+  (match first.ac_closed with
+   | Some why -> Stays (Held_closed why)
+   | None ->
+     (match o with
+      | Answered d ->
+        (match first.ac_reviewer with
+         | Some _ -> Stays (Held_failed Review_no_verdict)
+         | None -> to_the_writer d)
+      | Answered_reviewed d ->
+        (match first.ac_reviewer with
+         | Some reviewer ->
+           (match held_by_second_reading same_cable same_reviewer first
+                    reviewer (second ()) with
+            | Some why -> Stays why
+            | None -> to_the_writer d)
+         | None -> Stays Held_path_changed)
+      | Blocked r -> Stays (Held_blocked r)
+      | Failed f -> Stays (Held_failed f)))
+
 type recipient_status =
 | Recipient_pending
 | Recipient_accepted

@@ -34,8 +34,18 @@ type no_posts =
   | To_someone_unread  (** The zone could not be read. *)
 
 val takes_posts :
-  keeper_name:string -> Keeper_continuation_channel.t option -> (unit, no_posts) result
+  keeper_name:string -> Keeper_continuation_channel.t option -> (t, no_posts) result
 (** Whether a post the Keeper writes itself may go into the conversation of the
-    route. Direct requests require the current owner. An operator may
-    post after a channel observation only when its original registration
-    still holds. Missing authority and stale invitations refuse the post. *)
+    route, and to whom. Direct requests require the current owner. An operator
+    may post after a channel observation only when its original registration
+    still holds, and the writer is then that registered owner. Missing
+    authority and stale invitations refuse the post. *)
+
+type release_post =
+  Keeper_continuation_channel.t -> draft:string -> (unit, string) result
+(** Asked of a text the Keeper writes into the conversation of the route,
+    right before it goes. A text that is the turn's answer passes the
+    conversation's answer cable like a chat adapter's reply. [Ok ()] is the
+    only leave to send [draft], and [Error] says why it stays. A turn is given
+    one with its context ({!Keeper_connector_answer.release_post}), because the
+    cables are read above the tools. *)

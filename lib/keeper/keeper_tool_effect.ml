@@ -124,24 +124,30 @@ let with_destination ~fixed ~resolve descriptor input =
 
 let same_thread a b = Option.equal String.equal a b
 
-let post_effect ~continuation target =
-  let answers_here = function
-    | true -> L.Answers_here
-    | false -> L.Posts_elsewhere
-  in
+(* A Discord thread is in the channel it hangs from. *)
+let discord_channel_of place =
+  Option.value (Channel_gate_discord_state.parent_channel_of_thread ~channel_id:place)
+    ~default:place
+;;
+
+let landing ~continuation target =
   match target, (continuation : Channel.t option) with
   | Keeper_surface_post.To_native (_ : Keeper_native_origin_reply.t), (_ : Channel.t option) ->
-    L.Answers_here
+    L.In_the_conversation
   (* A dashboard post names no thread: whoever reads the dashboard thread the
      turn came from reads it. *)
   | Keeper_surface_post.To_dashboard, Some (Channel.Dashboard { thread_id = (_ : string) }) ->
-    L.Answers_here
+    L.In_the_conversation
   | ( Keeper_surface_post.To_slack
         { channel_id; thread_ts; blocks = (_ : Keeper_surface_post.rich_block list option) }
     , Some (Channel.Slack here) ) ->
-    answers_here (String.equal channel_id here.channel_id && same_thread thread_ts here.thread_ts)
+    let same_channel = String.equal channel_id here.channel_id in
+    L.landing_of (same_channel && same_thread thread_ts here.thread_ts) same_channel
   | Keeper_surface_post.To_discord { channel_id }, Some (Channel.Discord here) ->
-    answers_here (String.equal channel_id here.channel_id)
+    L.landing_of
+      (String.equal channel_id here.channel_id)
+      (String.equal (discord_channel_of channel_id)
+         (Option.value here.parent_channel_id ~default:(discord_channel_of here.channel_id)))
   | ( ( Keeper_surface_post.To_dashboard
       | Keeper_surface_post.To_slack _
       | Keeper_surface_post.To_discord _ )
@@ -149,8 +155,10 @@ let post_effect ~continuation target =
           ( Channel.Dashboard _ | Channel.Discord _ | Channel.Slack _ | Channel.Telegram _
           | Channel.Imessage _ | Channel.Gate _ | Channel.Keeper _ | Channel.Unrouted _ )
       | None ) ) ->
-    L.Posts_elsewhere
+    L.In_another_channel
 ;;
+
+let post_effect ~continuation target = L.landing_effect (landing ~continuation target)
 
 let ask_effect ~continuation ~asked =
   match continuation with

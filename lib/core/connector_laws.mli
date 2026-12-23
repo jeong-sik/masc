@@ -239,6 +239,17 @@ val permit_delivery : role -> bool -> delivery -> bool
 
 val permit_writer_access : role -> bool -> bool -> bool -> bool
 
+type read_basis =
+| Direct_writer of role * bool * bool
+| Observed_message of bool
+| Accounts_unread
+
+type read_refusal =
+| Read_withdrawn
+| Read_unavailable
+
+val refuse_read : bool -> read_basis -> read_refusal option
+
 type failed_reply =
 | Nothing_visible
 | Possibly_visible

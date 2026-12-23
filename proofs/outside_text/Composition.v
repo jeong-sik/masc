@@ -4,9 +4,11 @@
     before dispatch, even when dispatch later refuses it. *)
 From Stdlib Require Import List.
 From MascSandboxProfile Require SandboxProfileLaws.
+From MascPatchWalk Require PatchWalkLaws.
 From MascOutsideText Require OutsideTextLaws.
 Import ListNotations.
 Module B := SandboxProfileLaws.
+Module W := PatchWalkLaws.
 Module T := OutsideTextLaws.
 
 Section Command.
@@ -68,3 +70,128 @@ Section Command.
     apply T.entered_writers_are_recorded. exact entered.
   Qed.
 End Command.
+
+(** What a turn puts into the channel conversation it works in. A tool can post
+    there or show a question, and the chat adapter of a direct turn sends the
+    final reply. A woken turn has no adapter, so its posts are all it says.
+    Where a text lands decides whether it is asked about at all. One that is
+    asked for its route and passes the cable is asked for its release. Both of
+    these decisions read the reviewer that the answer cable names. *)
+Module Answers.
+Section Conversation.
+  Context {C R B D : Type}.
+  Variable same_cable : C -> C -> bool.
+  Variable same_reviewer : R -> R -> bool.
+  Variable required : bool.
+  Variable selection : T.connector_selection.
+  Variable writer : T.standing.
+
+  (** One text of the turn, and what the host knows of where it goes. *)
+  Record answer := {
+    draft : D;
+    same_address : bool;
+    same_channel : bool;
+    gated : bool;
+    authorized : bool;
+    cable : W.answer_cable C R B;
+    review : D -> W.review_end;
+    second : unit -> option (W.answer_cable C R B);
+    access : unit -> W.writer_access
+  }.
+
+  Definition reviewed (a : answer) : bool :=
+    match W.ac_reviewer (cable a) with Some _ => true | None => false end.
+
+  Definition heard (a : answer) : list D :=
+    if T.asks_answer_cable (T.landing_of (same_address a) (same_channel a)) then
+      match T.answer_route_of required selection writer (gated a) (reviewed a)
+              (authorized a) with
+      | T.Goes_direct => [draft a]
+      | T.Passes_cable =>
+          match W.release same_cable same_reviewer (cable a)
+                  (W.connector_answer_outcome (W.ac_reviewer (cable a)) (draft a) (review a))
+                  (second a) (access a) with
+          | W.Goes_out d => [d]
+          | W.Stays _ => []
+          end
+      end
+    else [draft a].
+
+  (** What is read at the conversation's address. *)
+  Definition conversation (answers : list answer) : list D :=
+    flat_map heard (filter same_address answers).
+
+  Hypothesis same_cable_exact : forall a b, same_cable a b = true <-> a = b.
+  Hypothesis same_reviewer_exact : forall a b, same_reviewer a b = true <-> a = b.
+
+  (** The cable is for this writer, and something holds each text that goes to
+      the conversation's address: the writer needs a cable, or the cable names
+      a gate or a reviewer, or its patch may not speak for the Keeper. Then the
+      conversation hears only drafts that an open cable let through to a writer
+      who may hear them, and that its reviewer passed when it names one. This
+      holds whatever [same_channel] says. *)
+  Theorem a_held_conversation_hears_only_what_was_released answers d :
+    T.choose_connector required selection writer <> T.Ordinary_route ->
+    (forall a, In a answers -> same_address a = true ->
+       required = true \/ gated a = true \/ reviewed a = true \/ authorized a = false) ->
+    In d (conversation answers) ->
+    exists a, In a answers /\ draft a = d /\
+      W.ac_closed (cable a) = None /\ access a tt = W.Let_in /\
+      (W.ac_reviewer (cable a) <> None ->
+         review a d = W.Review_verdicts [W.Pass] /\ second a tt = Some (cable a)).
+  Proof.
+    intros Selected Holds Heard. apply in_flat_map in Heard as [a [Member Said]].
+    apply filter_In in Member as [Member Here].
+    exists a. split; [exact Member|]. specialize (Holds a Member Here). unfold heard in Said.
+    rewrite Here in Said. cbn [T.landing_of T.asks_answer_cable] in Said.
+    destruct (T.answer_route_of _ _ _ _ _ _) eqn:Route.
+    - exfalso. apply T.an_answer_goes_direct_only_where_nothing_holds_it in Route
+        as [NotRequired [Ordinary | [_ [NoGate [NoReview Allowed]]]]].
+      + rewrite NotRequired in Selected. exact (Selected Ordinary).
+      + destruct Holds as [H | [H | [H | H]]]; congruence.
+    - destruct (W.release _ _ _ _ _ _) eqn:Released; [|contradiction Said].
+      destruct Said as [<- | []].
+      apply (W.what_goes_out_passed_every_check _ _ same_cable_exact same_reviewer_exact)
+        in Released as [-> [Open [Now Checked]]].
+      split; [reflexivity|]. split; [exact Open|]. split; [exact Now | exact Checked].
+  Qed.
+
+  (** A writer whom no cable is for hears every answer as the turn wrote it. *)
+  Theorem without_a_cable_every_answer_is_heard answers :
+    T.choose_connector required selection writer = T.Ordinary_route ->
+    conversation answers = map draft (filter same_address answers).
+  Proof.
+    intros Ordinary. unfold conversation.
+    induction (filter same_address answers) as [|a here IH]; [reflexivity|].
+    cbn. rewrite IH. unfold heard, T.answer_route_of. rewrite Ordinary.
+    destruct (T.asks_answer_cable _); reflexivity.
+  Qed.
+
+  (** Only the final reply is asked, and the posts of tools go as they are. *)
+  Definition conversation_asking_only_the_reply (posts reply : list answer) : list D :=
+    map draft posts ++ conversation reply.
+End Conversation.
+
+(** A text into the conversation's own thread while the gateway does not know
+    which channel that thread is in. *)
+Definition reviewed_answer (d : nat) (v : W.verdict) : @answer nat nat unit nat :=
+  let cable := {| W.ac_id := 0; W.ac_reviewer := Some 1; W.ac_closed := None |} in
+  {| draft := d; same_address := true; same_channel := false;
+     gated := false; authorized := true; cable := cable;
+     review := fun _ => W.Review_verdicts [v];
+     second := fun _ => Some cable; access := fun _ => W.Let_in |}.
+
+Definition for_strangers := T.Selected_writers [T.Guest; T.Stranger].
+
+Example a_woken_turns_post_is_heard_once_its_reviewer_passed_it :
+  conversation Nat.eqb Nat.eqb false for_strangers T.Stranger
+    [reviewed_answer 7 W.Pass] = [7].
+Proof. reflexivity. Qed.
+
+Theorem bug_a_post_goes_around_the_reviewer :
+  conversation_asking_only_the_reply Nat.eqb Nat.eqb false for_strangers T.Stranger
+    [reviewed_answer 7 (W.Block W.Secret)] [] = [7] /\
+  conversation Nat.eqb Nat.eqb false for_strangers T.Stranger
+    [reviewed_answer 7 (W.Block W.Secret)] = [].
+Proof. split; reflexivity. Qed.
+End Answers.

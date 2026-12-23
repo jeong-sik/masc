@@ -96,6 +96,24 @@ let with_turn_span ~(meta : keeper_meta) ~runtime_id ~max_context ~channel ~on_s
          (fun () -> f trace_link))
 ;;
 
+(* What the reviewer of this turn's posts reads as the request. The wake cue
+   quotes the schedules, answers and webhooks of the turn. The channel messages
+   that woke it are only in the observation. *)
+let request_of_wake ~user_message (observation : Keeper_world_observation.world_observation) =
+  let channel_message (event : Keeper_world_observation.pending_board_event) =
+    match event.event_kind with
+    | Keeper_world_observation.External_attention counterpart ->
+      Some counterpart.Keeper_counterpart_observation.content
+    | Keeper_world_observation.Board_post_created _ | Board_post_updated _
+    | Board_comment_added _ | Board_reaction_changed _ | Board_vote_cast _
+    | Delegate_completed _ | Ask_answered_row _ | Composition_completed | Fork_completed _
+    | Schedule_due _ | Completion_authority_rejected _ | Task_outcome _ | Task_cancelled _
+    | Work_event _ -> None
+  in
+  List.filter_map channel_message observation.pending_board_events @ [ user_message ]
+  |> String.concat "\n\n"
+;;
+
 (** [run] operates on the immutable [Keeper_unified_turn_types.turn_state]
     accumulator instead of casual [ref] cells. *)
 
@@ -267,6 +285,15 @@ let run (ctx : ctx)
                    (lazy
                      (Keeper_chat_writer.of_route ~keeper_name:meta.name
                         continuation_channel))
+                 (* No adapter carries this turn's answer into the
+                    conversation: what it posts there is the answer. *)
+                 ~release_post:
+                   (Keeper_connector_answer.release_post
+                      ~ground:(fun () -> Patchbay_walk_host.live_ground ~config)
+                      ~config
+                      ~keeper_name:meta.name
+                      ~operation_id:(Ids.Turn_ref.to_string turn_ref)
+                      ~message:(request_of_wake ~user_message observation))
                  ?hitl_resolutions
                  ?on_gate_inputs_prepared:(Option.map
                    Keeper_loop_tool_projection.bind_prepared_inputs tool_projection)

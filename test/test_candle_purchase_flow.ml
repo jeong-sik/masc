@@ -120,6 +120,7 @@ let call config name tool args =
   Keeper_tool_in_process_runtime.handle_masc_misc_with_outcome
     ~source_context:None
     ~continuation_channel:None
+    ~release_post:(fun _ ~draft:_ -> Ok ())
     ~config
     ~meta:(meta name)
     ~name:tool

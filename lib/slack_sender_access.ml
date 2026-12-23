@@ -413,23 +413,25 @@ let may_post_guest_reply environment ~keeper ~app_workspace route =
       Connector_laws.permit_delivery (role decision) current_app (Isolated_answer original))
 ;;
 
-type read_refusal = Read_withdrawn | Read_verification_timed_out | Read_unavailable
+(* The workspace that received an observed channel message, its author and the
+   registration it was observed under. The Keeper was not called with it, and
+   only the route of such a message names a channel and leaves out the
+   workspace of its author. *)
+let observed_message (route : Keeper_continuation_channel.t) =
+  match route with
+  | Slack { team_id = Some received; direct_messages_team_id = None
+          ; sender_team_id = None; user_id; registration; _ } ->
+    Some (received, user_id, registration)
+  | Slack _ | Dashboard _ | Discord _ | Telegram _ | Imessage _ | Gate _ | Keeper _ | Unrouted _ ->
+    None
+;;
 
 (* A file or a notice belongs to the original writer. Read the app, the
    writer's standing and the registration together, including on retries. *)
-let check_read environment ~keeper ~app_workspace route =
-  with_writer environment ~keeper ~app_workspace route ~otherwise:(Error Read_withdrawn)
-    (fun decision ~current_app ~same_team ~original ->
-      match decision with
-      | Zone_uncertain _ -> Error Read_unavailable
-      | No_access_environment | Linked_and_allowed _ | Linked_not_allowed _ | Guest _
-      | Guest_refused _ | Not_linked | Test_operator | Wrong_installation ->
-        if Connector_laws.permit_writer_access (role decision) current_app same_team original
-        then Ok () else Error Read_withdrawn)
-;;
-
 let may_reach_writer environment ~keeper ~app_workspace route =
-  Result.is_ok (check_read environment ~keeper ~app_workspace route)
+  with_writer environment ~keeper ~app_workspace route ~otherwise:false
+    (fun decision ~current_app ~same_team ~original ->
+      Connector_laws.permit_writer_access (role decision) current_app same_team original)
 ;;
 
 let may_post_notice = may_reach_writer
@@ -497,30 +499,25 @@ let current_guest_of_reviewer environment ~keeper ~app_workspace ~reviewer route
    Check the operator's ability to post without making the observation a
    direct request. Only the account in the current registration can qualify.
    The workspace of a Slack Connect author never comes from the envelope. *)
-let observation_current trusted ~keeper (route : Keeper_continuation_channel.t) =
-  match route with
-  | Slack { team_id = Some received; direct_messages_team_id = None
-          ; sender_team_id = None; user_id; registration; _ } ->
-    let ( let* ) = Option.bind in
-    let allowed =
-      let* workspace = installed_workspace trusted ~keeper in
-      let* engine = Result.to_option (Authz_types.Engine_name.of_string keeper) in
-      let state = (trusted :> Authz_zone.snapshot).state in
-      let* _, owner = Authz_state.slack_owner state engine in
-      let team = Authz_types.Slack_team_id.to_string owner.team_id in
-      let decision =
-        judge_link trusted ~keeper ~sender_team_id:(Some team) ~sender_user_id:user_id
-      in
-      Some
-        (String.equal workspace received && String.equal team workspace
-         && same_registration registration (owner_registration trusted ~keeper)
-         && Keeper_access.check ~state ~caller:Keeper_access.Operator_keeper_turn
-              ~scope:Keeper_access_scope.Private_mutate ~keeper
-         && Connector_laws.route_for (role decision) Observation = Owner_turn)
-    in
-    Option.value allowed ~default:false
-  | Slack _ | Dashboard _ | Discord _ | Telegram _ | Imessage _ | Gate _ | Keeper _ | Unrouted _ ->
-    false
+let observation_writer_in trusted ~keeper route =
+  let ( let* ) = Option.bind in
+  let* received, user_id, registration = observed_message route in
+  let* workspace = installed_workspace trusted ~keeper in
+  let* engine = Result.to_option (Authz_types.Engine_name.of_string keeper) in
+  let state = (trusted :> Authz_zone.snapshot).state in
+  let* _, owner = Authz_state.slack_owner state engine in
+  let team = Authz_types.Slack_team_id.to_string owner.team_id in
+  let decision =
+    judge_link trusted ~keeper ~sender_team_id:(Some team) ~sender_user_id:user_id
+  in
+  if
+    String.equal workspace received && String.equal team workspace
+    && same_registration registration (owner_registration trusted ~keeper)
+    && Keeper_access.check ~state ~caller:Keeper_access.Operator_keeper_turn
+         ~scope:Keeper_access_scope.Private_mutate ~keeper
+    && Connector_laws.route_for (role decision) Observation = Owner_turn
+  then Some owner.owner
+  else None
 ;;
 
 type registered_owner =
@@ -550,41 +547,60 @@ let registered_owner environment ~keeper ~app_workspace =
       else None)
 ;;
 
+let observation_current trusted ~keeper route =
+  Option.is_some (observation_writer_in trusted ~keeper route)
+;;
+
 (* [Error] when the accounts cannot be read now, which says nothing about the
    route. Each caller refuses on it. *)
-let observation_standing environment ~keeper route =
+let read_observation_writer environment ~keeper route =
   match environment with
   | Runtime_account_access.Multi_account_zone zone ->
     Authz_zone.read zone
-    |> Result.map (fun trusted -> observation_current trusted ~keeper route)
-  | No_keeper_access | Test_operator_access -> Ok false
+    |> Result.map (fun trusted -> observation_writer_in trusted ~keeper route)
+  | No_keeper_access | Test_operator_access -> Ok None
+;;
+
+let observation_writer environment ~keeper route =
+  Result.value ~default:None (read_observation_writer environment ~keeper route)
 ;;
 
 let may_post_observation environment ~keeper route =
-  Result.value ~default:false (observation_standing environment ~keeper route)
+  Option.is_some (observation_writer environment ~keeper route)
 ;;
 
-let may_act_from_turn environment ~keeper ~app_workspace route =
-  match (route : Keeper_continuation_channel.t), app_workspace with
-  | Slack { sender_team_id = None; team_id = Some received; _ }, Some workspace ->
-    String.equal received workspace && may_post_observation environment ~keeper route
-  | Slack _, (Some _ | None)
-  | (Dashboard _ | Discord _ | Telegram _ | Imessage _ | Gate _ | Keeper _ | Unrouted _), _ ->
-    may_post_reply environment ~keeper ~app_workspace route
-;;
+type read_refusal = Read_withdrawn | Read_verification_timed_out | Read_unavailable
 
-(* An observed channel message names no requester whose access could end, so a
-   turn it opened reads on the condition [may_act_from_turn] posts on. *)
 let check_turn_read environment ~keeper ~app_workspace route =
-  match (route : Keeper_continuation_channel.t), app_workspace with
-  | Slack { sender_team_id = None; team_id = Some received; _ }, Some workspace ->
-    (match observation_standing environment ~keeper route with
-     | Ok current when current && String.equal received workspace -> Ok ()
-     | Ok (_ : bool) -> Error Read_withdrawn
-     | Error (_ : Authz_zone.uncertain) -> Error Read_unavailable)
-  | Slack _, (Some _ | None)
-  | (Dashboard _ | Discord _ | Telegram _ | Imessage _ | Gate _ | Keeper _ | Unrouted _), _ ->
-    check_read environment ~keeper ~app_workspace route
+  let judge current_app basis =
+    match Connector_laws.refuse_read current_app basis with
+    | None -> Ok ()
+    | Some Connector_laws.Read_withdrawn -> Error Read_withdrawn
+    | Some Connector_laws.Read_unavailable -> Error Read_unavailable
+  in
+  match observed_message route with
+  | Some (received, _, _) ->
+    judge
+      (Option.equal String.equal app_workspace (Some received))
+      (match read_observation_writer environment ~keeper route with
+       | Ok writer -> Connector_laws.Observed_message (Option.is_some writer)
+       | Error (_ : Authz_zone.uncertain) -> Connector_laws.Accounts_unread)
+  | None ->
+    with_writer environment ~keeper ~app_workspace route ~otherwise:(Error Read_unavailable)
+      (fun decision ~current_app ~same_team ~original ->
+        judge current_app
+          (match decision with
+           | Zone_uncertain _ -> Connector_laws.Accounts_unread
+           | No_access_environment | Linked_and_allowed _ | Linked_not_allowed _ | Guest _
+           | Guest_refused _ | Not_linked | Test_operator | Wrong_installation ->
+             Connector_laws.Direct_writer (role decision, same_team, original)))
+;;
+
+(* A turn that an observed message opened posts on the condition it reads on. *)
+let may_act_from_turn environment ~keeper ~app_workspace route =
+  match observed_message route with
+  | Some _ -> Result.is_ok (check_turn_read environment ~keeper ~app_workspace route)
+  | None -> may_post_reply environment ~keeper ~app_workspace route
 ;;
 
 let authorize check ~keeper ~token route () =

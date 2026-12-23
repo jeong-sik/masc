@@ -1025,6 +1025,15 @@ let run_keeper_invocation_turn_admitted_inner
                                 ?event_bus
                                 ?continuation_channel
                                 ~chat_writer:(Lazy.from_val chat_writer)
+                                ~release_post:
+                                  (Keeper_connector_answer.release_post
+                                     ~ground:(fun () ->
+                                       Patchbay_walk_host.live_ground ~config:ctx.config)
+                                     ~config:ctx.config
+                                     ~keeper_name:meta.name
+                                     ~operation_id:
+                                       (Keeper_chat_operation.Operation_id.to_string operation_id)
+                                     ~message)
                                 ()))
 		            in
                 let run_result = settlement.Keeper_agent_run.result in

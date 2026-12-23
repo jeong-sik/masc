@@ -101,6 +101,7 @@ val connector_post_call_summary : connector_post_replay -> string option
 val replay_connector_post_with_outcome :
   config:Workspace.config ->
   meta:keeper_meta ->
+  release_post:Keeper_chat_writer.release_post ->
   ?turn_ref:Ids.Turn_ref.t ->
   ?continuation_channel:Keeper_continuation_channel.t ->
   ?gate_context:(unit -> Keeper_gate.causal_context) ->
@@ -109,7 +110,9 @@ val replay_connector_post_with_outcome :
   Keeper_tool_execution.t
 (** Spend the approved connector grant and send its exact durable request.
     This is the producer-owned continuation for connector posts; it does not
-    ask the model to copy a potentially large approved payload. *)
+    ask the model to copy a potentially large approved payload. The approval
+    does not stand in for the answer cable: [release_post] is asked before a
+    text goes into the conversation of [continuation_channel]. *)
 
 val handle_web_search_with_outcome
   :  config:Workspace.config
@@ -238,6 +241,7 @@ val replay_connector_reaction_with_outcome :
 val replay_connector_thread_with_outcome :
   config:Workspace.config ->
   meta:keeper_meta ->
+  release_post:Keeper_chat_writer.release_post ->
   ?continuation_channel:Keeper_continuation_channel.t ->
   ?gate_context:(unit -> Keeper_gate.causal_context) ->
   ?gate_grant:Keeper_gate.cycle_grant ->
@@ -249,6 +253,7 @@ val replay_connector_thread_with_outcome :
 val replay_connector_slack_session_with_outcome :
   config:Workspace.config ->
   meta:keeper_meta ->
+  release_post:Keeper_chat_writer.release_post ->
   ?continuation_channel:Keeper_continuation_channel.t ->
   ?gate_context:(unit -> Keeper_gate.causal_context) ->
   ?gate_grant:Keeper_gate.cycle_grant ->
@@ -260,6 +265,7 @@ val replay_connector_slack_session_with_outcome :
 val handle_surface_slack_session_with_outcome
   :  config:Workspace.config
   -> meta:keeper_meta
+  -> release_post:Keeper_chat_writer.release_post
   -> ?continuation_channel:Keeper_continuation_channel.t
   -> ?gate_context:(unit -> Keeper_gate.causal_context)
   -> ?gate_grant:Keeper_gate.cycle_grant
@@ -271,6 +277,7 @@ val handle_surface_slack_session_with_outcome
 val handle_surface_start_thread_with_outcome
   :  config:Workspace.config
   -> meta:keeper_meta
+  -> release_post:Keeper_chat_writer.release_post
   -> ?continuation_channel:Keeper_continuation_channel.t
   -> ?gate_context:(unit -> Keeper_gate.causal_context)
   -> ?gate_grant:Keeper_gate.cycle_grant
@@ -296,6 +303,7 @@ val handle_surface_react_with_outcome
 val handle_surface_post_with_outcome
   :  config:Workspace.config
   -> meta:keeper_meta
+  -> release_post:Keeper_chat_writer.release_post
   -> ?turn_ref:Ids.Turn_ref.t
   -> ?continuation_channel:Keeper_continuation_channel.t
   -> ?gate_context:(unit -> Keeper_gate.causal_context)
@@ -378,6 +386,7 @@ val handle_masc_misc_with_outcome
   : config:Workspace.config -> meta:keeper_meta
   -> source_context:Keeper_tool_call_log_context.turn_context option
   -> continuation_channel:Keeper_continuation_channel.t option
+  -> release_post:Keeper_chat_writer.release_post
   -> ?turn_ref:Ids.Turn_ref.t
   -> ?gate_context:(unit -> Keeper_gate.causal_context)
   -> ?gate_grant:Keeper_gate.cycle_grant
@@ -540,6 +549,7 @@ module For_testing : sig
   val replay_connector_post_with_senders :
     config:Workspace.config ->
     meta:keeper_meta ->
+    ?release_post:Keeper_chat_writer.release_post ->
     ?turn_ref:Ids.Turn_ref.t ->
     ?continuation_channel:Keeper_continuation_channel.t ->
     ?gate_grant:Keeper_gate.cycle_grant ->
@@ -573,7 +583,8 @@ module For_testing : sig
     Keeper_tool_execution.t
   (** Discord senders report text chunks via [on_posted]. Only the final
       document request calls [on_file_post], following the attempt and
-      response callbacks of {!Discord_rest_client.post_document}. *)
+      response callbacks of {!Discord_rest_client.post_document}. Without
+      [release_post] no cable holds the text. *)
 
   val replay_connector_reaction_with_sender :
     config:Workspace.config ->
@@ -594,6 +605,7 @@ module For_testing : sig
   val replay_connector_slack_session_with_exec :
     config:Workspace.config ->
     meta:keeper_meta ->
+    ?release_post:Keeper_chat_writer.release_post ->
     ?continuation_channel:Keeper_continuation_channel.t ->
     exec:
       (token:string ->

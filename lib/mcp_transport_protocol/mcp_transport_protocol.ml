@@ -682,10 +682,6 @@ let validate_protocol_version version =
          "Unsupported protocolVersion '%s' (supported: %s)" version
          (String.concat ", " supported_protocol_versions))
 
-let normalize_protocol_version version =
-  if is_supported_protocol_version version then version
-  else default_protocol_version
-
 let negotiate_initialize_version requested =
   if List.mem requested initialize_versions then requested else default_protocol_version
 

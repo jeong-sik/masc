@@ -15,12 +15,6 @@ type auth_failure = Server_mcp_transport_http_types.auth_failure =
   ; auth_error_code : string option
   }
 
-let auth_failure_data failure =
-  Option.map
-    (fun code -> `Assoc [ "auth_error_code", `String code ])
-    failure.auth_error_code
-;;
-
 type deps = Server_mcp_transport_http_types.deps = {
   get_origin : Httpun.Request.t -> string;
   cors_headers : string -> (string * string) list;

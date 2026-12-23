@@ -39,12 +39,6 @@ val of_runtime
   -> Authz_types.Runtime_id.t
   -> (Authz_types.Grant_id.t * Authz_records.Runtime_grant.t) list
 
-(** The grants one principal holds, in the order of their ids. *)
-val of_grantee
-  :  t
-  -> Authz_types.Principal.t
-  -> (Authz_types.Grant_id.t * Authz_records.Runtime_grant.t) list
-
 (** The grant one principal holds on one Runtime — the design's
     [(Principal.t * Runtime_id.t)] lookup (design 4.2-1). The state keeps the
     grants of a Runtime under that Runtime, so this answers without a scan over

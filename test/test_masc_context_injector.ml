@@ -154,7 +154,7 @@ let test_render_uses_fresh_now_not_stale () =
   (* 2023-11-14T22:13:20Z *)
   let session_start = stale_now -. 100.0 in
   Agent_core.Context.set ctx
-    MCI.key_wall_time (`String (MCI.iso8601_of_float stale_now));
+    MCI.key_wall_time (`String (Masc_domain.iso8601_of_unix_seconds stale_now));
   Agent_core.Context.set ctx
     MCI.key_session_start (`Float session_start);
   Agent_core.Context.set ctx
@@ -206,16 +206,6 @@ let test_render_omits_malformed_elapsed_context () =
     ("[Temporal] time=" ^ minute_iso_of_float now)
     (MCI.render_temporal_summary ~now ctx)
 
-(* ── ISO 8601 formatting ────────────────────────────── *)
-
-let test_iso8601_format () =
-  let result = MCI.iso8601_of_float 1712404800.0 in
-  check bool "ends with Z" true
-    (String.length result > 0 && result.[String.length result - 1] = 'Z');
-  check bool "contains T" true
-    (Astring.String.is_infix ~affix:"T" result);
-  check bool "length is 20" true (String.length result = 20)
-
 (* ── Runner ─────────────────────────────────────────── *)
 
 let () =
@@ -243,8 +233,5 @@ let () =
         test_render_rejects_retired_elapsed_without_session_start;
       test_case "malformed elapsed context omitted" `Quick
         test_render_omits_malformed_elapsed_context;
-    ];
-    "iso8601", [
-      test_case "format" `Quick test_iso8601_format;
     ];
   ]

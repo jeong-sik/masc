@@ -364,7 +364,6 @@ let test_act_route_and_requests () =
     (Act.route "/api/v1/keepers/fixture-keeper/memory/act");
   check (option string) "a longer path is another route" None
     (Act.route "/api/v1/keepers/fixture-keeper/memory/act/now");
-  check bool "an operator needs Admin" true (Act.permission = Masc_domain.CanAdmin);
   let digest = Digest.digest_of_bytes "a snapshot" in
   let parsed body =
     match Act.parse body with

@@ -115,7 +115,7 @@ let value_of_output text =
 
 (* The keychain path is the last operand: security(1) parses options with
    getopt, which stops at the first operand. *)
-let item_args ?(options = []) command path =
+let item_args ~options command path =
   (command :: "-s" :: service :: "-a" :: account :: options) @ [ path ]
 
 let read ~path =
@@ -128,13 +128,3 @@ let read ~path =
     | Exited (0, text) when String.trim (value_of_output text) <> "" -> Found (value_of_output text)
     | Exited (code, _) when code = item_not_found_exit -> Missing
     | Exited _ | Failed -> Unavailable
-
-let clear ~path =
-  match access_of_code (security_access path) with
-  | Absent | Not_macos -> Ok ()
-  | Inaccessible -> Error ()
-  | Readable ->
-    match run_security (item_args "delete-generic-password" path) with
-    | Exited (0, _) -> Ok ()
-    | Exited (code, _) when code = item_not_found_exit -> Ok ()
-    | Exited _ | Failed -> Error ()

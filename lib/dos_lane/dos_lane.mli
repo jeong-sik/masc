@@ -386,7 +386,7 @@ val capture_with_identity : unit -> (identified_capture, error) result
 
 (** {1 Spectating} — one read a watcher can repeat cheaply. *)
 
-type change_mark = {
+type change_mark = Machine_live_publication.change_mark = {
   count : int;
       (** The machine change counter. A completed run raises it even when
           the guest faults before [steps] moves. {!load} also raises it when

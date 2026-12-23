@@ -243,7 +243,7 @@ let state : machine option ref = ref None
 let lock = Mutex.create ()
 let locked f = Mutex.protect lock f
 
-type change_mark = { count : int; incarnation : string }
+type change_mark = Machine_live_publication.change_mark = { count : int; incarnation : string }
 
 (* The machine change counter a spectator compares against, one per process,
    written only while holding [lock]. It is not [steps]: a guest fault raises
@@ -254,34 +254,32 @@ type change_mark = { count : int; incarnation : string }
    the new machine, an eject marks when it drops it, and nothing resets the
    count, so one value never names two screens while the server runs.
 
-   [published] also records when a run holds the lock. A spectator may answer
+   [changes] also records when a run holds the lock. A spectator may answer
    unchanged from a Stable mark, but a Running mark must wait for the final
    frame even when its count matches [since]. *)
-let change_count = ref 0
 type 'mark publication = 'mark Machine_live_publication.t =
   | No_screen
   | Stable of 'mark
   | Running of 'mark
 type published_state = change_mark publication
-let published : published_state Atomic.t = Atomic.make No_screen
+let changes = Machine_live_publication.changes ()
 
-let publish make =
-  Atomic.set published
-    (match !state with
-     | None -> No_screen
-     | Some st -> make { count = !change_count; incarnation = st.incarnation })
+let installed () =
+  match !state with
+  | None -> None
+  | Some st -> Some st.incarnation
 ;;
 
-let publish_stable () = publish (fun mark -> Stable mark)
-let publish_running () = publish (fun mark -> Running mark)
-let mark_change () = incr change_count; publish_stable ()
-let current_publication () = Atomic.get published
+let publish_stable () = Machine_live_publication.publish_stable changes ~incarnation:(installed ())
+let publish_running () = Machine_live_publication.publish_running changes ~incarnation:(installed ())
+let mark_change () = Machine_live_publication.publish_change changes ~incarnation:(installed ())
+let current_publication () = Machine_live_publication.current changes
 
 (* A short spectator feed of what a Keeper did to this Lane -- one line per
    call -- not the replay ledger on [machine.entries], which only presses
    belong to and which a checkpoint replays for continuity.
 
-   Read lock-free, like [published]: [with_control]/[with_machine] hold
+   Read lock-free, like [current_publication]: [with_control]/[with_machine] hold
    [lock] for the emulation itself, not just a state swap -- up to
    [max_steps_per_call] (about 170ms, this file's own measurement) -- and the
    live HTTP route reads this from the fast path that answers without a
@@ -289,7 +287,7 @@ let current_publication () = Atomic.get published
    could stall on a press or step in flight; [Atomic.get] cannot.
 
    Written only from call sites that already hold [lock], same as
-   [published]'s writes, so the two are never torn relative to each other.
+   [changes]'s writes, so the two are never torn relative to each other.
    Capped by {!Machine_action_feed.push} rather than kept whole. It outlives an
    eject on purpose -- "who ejected it" is itself an answer a spectator
    watching the screen go blank wants -- and is never otherwise reset: a load
@@ -1298,7 +1296,7 @@ let prepare_load ~ledger_dir ~saves_dir ~checkpoint_dir ~previous_autosave ~prog
   let* () = require_activity () in
   (* Guest writes raise this counter. A load must not install a save overlay
      read across a concurrent run of the old machine. *)
-  let load_change_count = locked (fun () -> !change_count) in
+  let load_change_count = locked (fun () -> Machine_live_publication.count changes) in
   let* image = image_of_bytes ~program_name program_bytes in
   let* files = with_saves ~saves_dir files in
   match dos_name_collision files with
@@ -1326,7 +1324,7 @@ let commit_load ~who prepared ~announce =
   locked (fun () ->
     let* () = require_activity () in
     let* () = match !state with None -> Ok () | Some st -> refuse_other st ~who in
-    if !change_count <> prepared.load_change_count then
+    if Machine_live_publication.count changes <> prepared.load_change_count then
       Error (Invalid_request "DOS machine changed during load preparation; request the load again")
     else match !(prepared.load_machine) with
     | None -> Error (Invalid_request "DOS load preparation was already consumed")
@@ -1487,7 +1485,7 @@ let live ~since =
     match !state with
     | None -> Nothing_loaded
     | Some st ->
-      let mark = { count = !change_count; incarnation = st.incarnation } in
+      let mark = Machine_live_publication.mark changes ~incarnation:st.incarnation in
       (match since with
        | Some seen when seen.count = mark.count
                         && String.equal seen.incarnation mark.incarnation -> Unchanged mark
@@ -1504,7 +1502,7 @@ let live_with_sound () =
     match !state with
     | None -> None
     | Some st ->
-      let mark = { count = !change_count; incarnation = st.incarnation } in
+      let mark = Machine_live_publication.mark changes ~incarnation:st.incarnation in
       let width, height = Dos_machine.frame_dims st.m in
       Some (mark, { width; height; rgb = Dos_machine.frame_rgb st.m }, seal_sound st ~count:mark.count))
 ;;

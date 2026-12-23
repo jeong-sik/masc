@@ -55,6 +55,11 @@ describe('the Keeper status sentence', () => {
     expect(read({ operator_disposition: 'retry_later', operator_disposition_reason: 'transient_runtime_retry' }).next).toBeNull()
     expect(read({ operator_disposition: 'operator_action_required', operator_disposition_reason: 'authorization_refused' }))
       .toEqual({ tone: 'bad', says: '모델 제공자가 권한을 이유로 요청을 거절했습니다.', next: '「Keeper 설정」에서 다른 모델 순서를 고르세요.' })
+    // A personal Keeper goes by one model, and by no order.
+    expect(read({
+      ownership: { kind: 'person', ownerAccountId: 'someone' },
+      operator_disposition: 'operator_action_required', operator_disposition_reason: 'authorization_refused',
+    }).next).toBe('「이 Keeper의 모델」에서 다른 모델을 고르세요.')
     expect(read({ health: 'failing' })).toMatchObject({ tone: 'bad', next: '아래 디버깅용 세부 정보에서 최근 오류를 읽어 주세요.' })
     // The step names the lifecycle button only when this viewer has it.
     expect(read({ phase: 'stopped' }, { restartButton: 'boot' })).toEqual({ tone: 'warn', says: '꺼져 있습니다.', next: 'Boot를 눌러 다시 켜 주세요.' })

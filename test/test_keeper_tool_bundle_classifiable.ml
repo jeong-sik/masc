@@ -788,6 +788,7 @@ path = "/nowhere/no-such-key"
 image_generator = { service = "painter", model = "paint" }
 [runtime.services.painter.models.paint]
 max-context = 4096
+tools-support = false
 [runtime.services.painter.models.paint.capabilities]
 supports-image-output = true
 |} )

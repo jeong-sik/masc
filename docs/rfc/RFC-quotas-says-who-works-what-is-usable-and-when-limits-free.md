@@ -65,7 +65,7 @@ related: ["runtime-and-infra-screens-lead-with-counts-and-spend", "operator-quot
   9. **D9** RunPod Serverless 는 그대로 두고, 잔액·worker 수·lane 없음을 보인다.
   10. **D10** Pulse 의 런타임 카드는 지금 탭과 같은 정의의 요약 한 줄과 링크로 바꾼다.
   11. **D11** 시각은 모두 브라우저 시간대와 상대 시간으로 적고, 탭 머리에 읽은 시각을 둔다.
-  12. **D12** Librarian 같은 Exact lane 도 lane 으로 센다. 그 계정은 「lane에 안 넣은 계정」에 접지 않고, 확인된 계정이 없는 Exact lane 수를 Keeper 줄 아래에 적는다.
+  12. **D12** Librarian 같은 Exact lane 도 lane 으로 센다. 그 계정은 「순서에 없는 계정」에 접지 않고, 확인된 계정이 없는 Exact lane 수를 Keeper 줄 아래에 적는다.
   13. **D13** 지금 도는 Exact lane run 을 D2 의 턴 아래에 한 줄씩 적는다. 줄마다 lane, 요청자, 시작 시각이 있다.
 
 ## 1. 지금 무엇이 틀리나
@@ -145,7 +145,7 @@ related: ["runtime-and-infra-screens-lead-with-counts-and-spend", "operator-quot
 
 ### 1.8 Exact lane 이 보이지 않는다
 
-- 12-10 에 본 화면은 Keeper lane 만 셌다. Librarian·Verifier·큐레이터가 쓰는 Exact lane 은 resolved 문서의 `lanes` 에 없었다. 그 계정은 Librarian 이 계속 불러도 「lane에 안 넣은 계정」에 접혔다(D12).
+- 12-10 에 본 화면은 Keeper lane 만 셌다. Librarian·Verifier·큐레이터가 쓰는 Exact lane 은 resolved 문서의 `lanes` 에 없었다. 그 계정은 Librarian 이 계속 불러도 「순서에 없는 계정」에 접혔다(D12).
 - 지금 도는 Exact lane run 은 지금 탭이 읽는 응답 어디에도 없었다. Librarian 이 도는 동안에도 화면에는 아무 줄이 없었다(D13).
 
 ## 2. 근거
@@ -189,9 +189,9 @@ related: ["runtime-and-infra-screens-lead-with-counts-and-spend", "operator-quot
     <모델>
       <Keeper>   받는 중       HH:MM (n초 전)
       <Keeper>   도구 <이름>   HH:MM (n초 전)
-  런타임 고르기 전 · 턴 n
+  모델 고르기 전 · 턴 n
       <Keeper>   준비          HH:MM (n분 전)
-  런타임 모름 · 턴 n
+  모델 모름 · 턴 n
       <Keeper>   활동 모름     HH:MM (n분 전)
 Keeper       확인된 계정 없음 e
 ```
@@ -199,7 +199,7 @@ Keeper       확인된 계정 없음 e
 - 출처는 `GET /api/v1/keepers/turns` 와 SSE `keeper_turn_preview_changed` 다. 대시보드의 `fleet-turn-previews.ts` 가 이미 Keeper 마다 최신 미리보기를 쥔다. 이것을 다시 쓴다.
 - 줄 하나는 열린 턴 하나다.
   - 활동은 미리보기의 최신 활동이다. 도구면 열린 도구 이름(`open_activities` 의 `tool_name`)을 같이 적는다. 열린 도구를 읽지 못하면 미리보기의 `last_tool` 을 적는다. TUI Fleet 줄과 같은 규칙이다.
-  - 줄은 계정 아래, 그 안에서 모델 아래에 둔다(12-10, 운영자가 요청 위계로도 보고 싶다고 했다). 계정은 이름 순이고, 이름이 같은 두 계정은 키로 가려 따로 묶는다. 어느 쪽 읽기에도 없는 런타임은 「계정 모름」, 미리보기가 `runtime_id` 를 아직 싣지 않은 턴은 「런타임 고르기 전」, 미리보기를 읽지 못한 턴은 「런타임 모름」에 모은다. 한 모델 머리 밑에 런타임이 둘 이상이면 머리에 그 id 를 적는다.
+  - 줄은 계정 아래, 그 안에서 모델 아래에 둔다(12-10, 운영자가 요청 위계로도 보고 싶다고 했다). 계정은 이름 순이고, 이름이 같은 두 계정은 키로 가려 따로 묶는다. 어느 쪽 읽기에도 없는 런타임은 「계정 모름」, 미리보기가 `runtime_id` 를 아직 싣지 않은 턴은 「모델 고르기 전」, 미리보기를 읽지 못한 턴은 「모델 모름」에 모은다. 한 모델 머리 밑에 런타임이 둘 이상이면 머리에 그 id 를 적는다.
   - 계정과 모델은 미리보기의 `runtime_id` 로 찾는다. 모델은 resolved 문서에서 그 런타임의 `model`, 곧 MASC 가 요청한 모델이다. 계정은 accounts 의 `runtime_ids` 로 찾은 계정 이름이다. accounts 에서 찾지 못하면 런타임의 제공사 이름을 적는다. accounts 를 읽지 못하는 세션, 아직 읽는 중이거나 읽기에 실패한 때, 어느 계정에도 없는 런타임이 그렇다.
   - `runtime_id` 는 지금 미리보기 JSON 에 필드로 없고 `status_text` 문장 안에만 있다. 문장에서 읽지 않는다. A7 이 필드로 더한다.
   - `runtime_id` 는 턴이 마지막으로 고른 후보다. 보내기 전에 거절된 후보(admission 거절, 카탈로그에 없는 런타임)도 실패 기록을 거쳐 이름이 실린다. 그 턴은 「실패」로 보이고, 줄은 거절된 후보의 계정과 모델 아래에 놓인다.
@@ -231,7 +231,7 @@ Keeper       확인된 계정 없음 e
 | 순서 | 상태 | 조건 | 화면 |
 |---|---|---|---|
 | 1 | 막힘 (계정) | 그 계정의 사실이 모든 런타임을 막는다. `credential_state` 가 `missing`·`unconfigured`(키 없음), 인증이 거절됐다(quota scope 단위), 날짜 없는 결제·창 소진이 남아 있다(거절로 왔든 usage-read 로 왔든 같다), 또는 최소 요청까지 이유 없이 거절됐다(`Every_request_refused`, Q1). 그 scope 의 답이 오거나 날짜 있는 창이 적히면 지워진다. usage-read 가 말한 소진과 그 쉼이 끝나기 전의 거절은 뒤의 usage-read 가 여유를 찾아도 지워진다. 인증 거절은 운영자가 다시 로그인해도 지워진다 | 원인(키 없음·인증·결제·사용 창·모든 요청 거절)과 그 원인이 마지막으로 적힌 시각, 「다시 확인 HH:MM」(쉼이 남았을 때), 계정 설정 링크 |
-| 2 | 미룸 | 디스패처의 부류가 `Told_to_rest` 다. 제공사가 날짜를 밝힌 scope 의 쉼(사용 창·결제)이나 런타임의 429 쉼이 지금 남아 있다(`runtime_candidate_standing.ml:62-68`). 계정의 거절은 끝났는데 MASC 가 정한 쉼이 남은 scope 도 여기다 | 원인 갈래, 「HH:MM 까지 다른 후보 먼저」, 그 시각을 누가 정했는지 |
+| 2 | 미룸 | 디스패처의 부류가 `Told_to_rest` 다. 제공사가 날짜를 밝힌 scope 의 쉼(사용 창·결제)이나 런타임의 429 쉼이 지금 남아 있다(`runtime_candidate_standing.ml:62-68`). 계정의 거절은 끝났는데 MASC 가 정한 쉼이 남은 scope 도 여기다 | 원인 갈래, 「HH:MM 까지 다른 계정 먼저」, 그 시각을 누가 정했는지 |
 | 3 | 막힘 | 디스패처의 부류가 `Failed_without_rest` 다. 걸음이 남긴 실패 표시가 그대로 있다(아래 표의 「막힘」 원인) | 원인과 그 시각 |
 | 4 | 확인됨 | 마지막 성공이 있다 | 그 시각 |
 | 5 | 미확인 | 부류가 `Not_demoted` 이고 이 서버 프로세스가 본 성공이 없다 | 「성공 기록 없음」 |
@@ -380,7 +380,7 @@ Keeper       확인된 계정 없음 e
 ```
 <제공사 (계정)>      확인됨 HH:MM   사용 창 5시간  p% 남음    리셋 HH:MM (n시간 뒤)    관측 HH:MM
 <제공사 (계정)>      확인됨 HH:MM   사용 창 7일  p% 남음      리셋 HH:MM (n일 뒤)      관측 HH:MM · 요청 거절 HH:MM
-<제공사 (계정)>      뒤로 밀림      분당 · HH:MM (m분 뒤) 까지 다른 후보 먼저           관측 HH:MM
+<제공사 (계정)>      뒤로 밀림      분당 · HH:MM (m분 뒤) 까지 다른 계정 먼저           관측 HH:MM
 RunPod Serverless   성공 기록 없음  결제 잔액 $x              worker 대기 i · 실행 r   선언됨 · lane 없음
 ```
 
@@ -421,10 +421,10 @@ RunPod Serverless   성공 기록 없음  결제 잔액 $x              worker �
   <계정> · 턴 n
     <모델>
       <Keeper>   받는 중   HH:MM (n초 전)
-Exact lane run · 도는 것 r
-  <lane>   <요청자>   HH:MM 시작 (n분 전)
+내부 작업 · 도는 것 r
+  <작업>   <요청자>   HH:MM 시작 (n분 전)
 Keeper       확인된 계정 없음 e
-Exact lane   확인된 계정 없음 x
+내부 작업    확인된 계정 없음 x
 
 계정
   확인됨
@@ -433,11 +433,11 @@ Exact lane   확인된 계정 없음 x
     <제공사 (계정)>        인증 · HH:MM                     [계정 설정]
 ▸ 뒤로 밀림 n · 가장 빠른 끝 HH:MM (m분 뒤)
 ▸ 성공 기록 없음 u
-▸ lane에 안 넣은 계정 v
+▸ 순서에 없는 계정 v
 ```
 
 - 펼침: 지금 도는 것(D2), 지금 도는 Exact lane run(D13), 확인됨인 계정, 막힘인 계정.
-- 접힘: 뒤로 밀림(한 줄 요약과 가장 빠른 끝 시각), 성공 기록 없음, lane 에 안 넣은 계정. 한 묶음에 한 줄이다.
+- 접힘: 뒤로 밀림(한 줄 요약과 가장 빠른 끝 시각), 성공 기록 없음, 순서에 없는 계정. 한 묶음에 한 줄이다.
 - 일하는 계정은 계정 묶음에서 따로 펼치지 않는다. 지금 도는 것의 계정 머리가 그 계정을 적는다.
 
 ### D9 RunPod
@@ -481,7 +481,7 @@ Exact lane   확인된 계정 없음 x
   - HTTP slot 의 답은 `runtime_exact_lane_backpressure.ml` 이 적는다.
   - 그래서 런타임의 `standing` 에는 Librarian 의 호출 결과가 들어간다.
 - 화면은 Exact lane 을 모른다. resolved 문서의 `lanes` 는 `[runtime.lanes]` 와 Keeper 배정이 만든 lane 만 싣는다(`server_dashboard_runtime_resolved_json.ml` 의 `dispatchable_lanes`). 그래서 둘이 틀린다.
-  - Exact lane 만 쓰는 계정은 Librarian 이 계속 불러도 「lane에 안 넣은 계정」에 접힌다(D8).
+  - Exact lane 만 쓰는 계정은 Librarian 이 계속 불러도 「순서에 없는 계정」에 접힌다(D8).
   - D2 의 「확인된 계정 없음」은 Keeper 만 센다. Librarian lane 에 확인된 계정이 없어도 화면에 나오지 않는다.
 - 서버는 resolved 문서에 `exact_lanes` 를 더한다.
   - 값은 둘 중 하나다. `{ "state": "read", "lanes": [...] }` 이거나 `{ "state": "unavailable", "reason": "..." }` 이다.
@@ -489,17 +489,17 @@ Exact lane   확인된 계정 없음 x
   - `runtime_ids` 는 lane 이 걷는 순서다. 받아들인 HTTP slot 다음에 CLI slot 이 온다.
   - slot id 는 런타임 id 와 같다(`runtime.ml` `exact_output_targets` 의 `target_ref = rt.id`). target 은 런타임 binding 에서 만든다.
   - 꺼진 lane(`enabled = false`)과 표가 없는 lane 은 싣지 않는다. 새 일을 받지 않기 때문이다. 받아들인 slot 이 하나도 없는 lane 은 빈 `runtime_ids` 로 싣는다.
-  - 레지스트리를 읽지 못하면 `unavailable` 이다. 화면은 이것을 빈 목록으로 읽지 않는다. 「Exact lane 을 읽지 못했어요」와 이유를 적는다.
+  - 레지스트리를 읽지 못하면 `unavailable` 이다. 화면은 이것을 빈 목록으로 읽지 않는다. 「내부 작업」 줄에 「읽지 못했습니다」와 이유를 적는다.
   - standing 비교(`Standing_comparison`)에는 넣지 않는다. lane 구성은 standing 이 아니다. 교체 중인 레지스트리는 잠시 `unavailable` 로 읽혀 바뀌지 않은 standing 을 방송하게 된다. 설정이 바뀌면 화면은 `Runtime_config` 사건으로 이 문서를 다시 읽는다.
 - D8 의 「lane 에 든 계정」은 `lanes` 나 `exact_lanes` 의 `runtime_ids` 에 런타임이 하나라도 있는 계정이다. D6·D9 의 「lane 없음」 칩도 같은 정의를 쓴다.
 - D2 의 Keeper 줄 아래에 한 줄을 둔다.
 
 ```
-Exact lane  확인된 계정 없음 e
+내부 작업   확인된 계정 없음 e
 ```
 
 - e 는 `runtime_ids` 에 확인됨(D4) 계정의 런타임이 하나도 없는 Exact lane 수다. D2 의 Keeper 와 같은 정의다. 받아들인 slot 이 없는 lane 도 센다. 지금 부를 곳이 없기 때문이다.
-- 1 이상일 때만 적고, 누르면 그 lane id 가 나온다. accounts 를 읽어야 세므로 Admin 만 본다. Keeper 줄과 같은 규칙이다.
+- 1 이상일 때만 적고, 누르면 그 작업 이름이 나온다. accounts 를 읽어야 세므로 Admin 만 본다. Keeper 줄과 같은 규칙이다.
 - 대시보드가 `GET /api/v1/dashboard/standalone-lanes` 와 `GET /api/v1/lanes` 를 읽는 길은 받지 않는다.
   - 앞의 것은 built-in lane 만 싣고, 남은 run 을 모두 합쳐 읽는다. Add-on 의 Exact lane 은 뒤의 것에만 있다.
   - 지금 탭은 이미 여러 응답을 합친다(D11). lane 목록 하나를 위해 읽기를 둘 늘리면, 신선도 계산과 실패 처리도 같이 늘어난다.
@@ -511,11 +511,11 @@ Exact lane  확인된 계정 없음 e
 - D2 의 턴 목록 아래, Keeper·Exact lane 의 「확인된 계정 없음」 줄 위에 둔다. 펼쳐 둔다(D8).
 
 ```
-Exact lane run · 도는 것 r
-  더 오래된 run k
-  <lane>   <요청자>   HH:MM 시작 (n분 전)
-  런타임은 run 이 끝나면 적혀요
-  세지 않는 것: Librarian Memory, 큐레이터, Candle 밖의 Add-on Exact 출력
+내부 작업 · 도는 것 r
+  더 오래된 작업 k
+  <작업>   <요청자>   HH:MM 시작 (n분 전)
+  모델은 작업이 끝나면 적힙니다
+  세지 않는 것: 기억 정리, 함께 쓰는 기억 정리, Candle 밖의 Add-on 작업
 ```
 
 - 「도는 run」은 저장소에 등록됐고 아직 끝나지 않은 run 이다. 지금 모델을 부르고 있다는 뜻은 아니다.

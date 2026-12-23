@@ -681,7 +681,7 @@ export function serializePermissionSetDraft(draft: PermissionSetDraft): Permissi
     const cleaned = draft.runtimes.map((item) => item.trim()).filter((item) => item.length > 0)
     for (const id of cleaned) {
       if (id === '.' || id === '..' || !SAFE_AUTHZ_ID_RE.test(id)) {
-        throw new Error(`유효하지 않은 Runtime ID입니다: ${id}`)
+        throw new Error(`유효하지 않은 모델 ID입니다: ${id}`)
       }
     }
     runtimes = sortUniqueAscii(cleaned)

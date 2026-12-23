@@ -34,7 +34,6 @@ import {
   MUSIC_STUDIO_SEGMENT,
   musicStudioPath,
   parseQuotasView,
-  patchbayPath,
   quotasPath,
   ROUTE,
   settingsSectionPath,
@@ -60,10 +59,9 @@ export interface WorkspaceNavDef {
   readonly labelCopy?: BilingualCopy
   readonly shortLabel: string
   readonly shortLabelCopy?: BilingualCopy
-  readonly trunkKey?: '1' | '2' | '3' | '4' | '5'
+  readonly trunkKey?: '1' | '2' | '3' | '4' | '5' | '6'
   readonly shortcut?: string
-  /** `null` for a workspace that only its address opens: it is in no menu. */
-  readonly section: 'trunk' | 'footer' | null
+  readonly section: 'trunk' | 'footer'
   readonly defaultPath: string
   readonly access: RouteAccess
   readonly supportsTimeWindow?: boolean
@@ -175,10 +173,9 @@ export const OBSERVABILITY_SUBROUTES: readonly SubrouteMeta[] = Object.freeze([
   { id: 'pulse', label: 'Pulse', labelCopy: NAV_SUBTAB_COPY.pulse, path: ROUTE.pulse, access: 'member', supportsTimeWindow: true, defaultProvenance: 'LIVE SSE' },
   { id: 'quotas', label: '한도 · 실행', labelCopy: NAV_L2_SEGMENT_COPY.quotas, path: ROUTE.runtimeQuotas, access: 'member', supportsTimeWindow: true, defaultProvenance: 'SYNCED' },
   { id: 'efficiency', label: '비용 · 캐시', labelCopy: NAV_L2_SEGMENT_COPY.efficiency, path: ROUTE.runtimeEfficiency, access: 'member', supportsTimeWindow: true, defaultProvenance: 'LIVE SSE' },
-  { id: 'model-lanes', label: '모델 라우팅', labelCopy: NAV_L2_SEGMENT_COPY['model-lanes'], path: ROUTE.runtimeLanes, access: 'member', supportsTimeWindow: true, defaultProvenance: 'SYNCED' },
+  { id: 'job-runs', label: '내부 작업 기록', labelCopy: NAV_L2_SEGMENT_COPY['job-runs'], path: ROUTE.jobRuns, access: 'admin', defaultProvenance: 'SYNCED' },
   { id: 'tools', label: '도구', labelCopy: NAV_L2_SEGMENT_COPY.tools, path: ROUTE.runtimeTools, access: 'member', supportsTimeWindow: true, defaultProvenance: 'SYNCED' },
   { id: 'prompts', label: '프롬프트', labelCopy: NAV_L2_SEGMENT_COPY.prompts, path: ROUTE.runtimePrompts, access: 'member', defaultProvenance: 'SYNCED' },
-  { id: 'config', label: '설정 원문', labelCopy: NAV_L2_SEGMENT_COPY.config, path: ROUTE.runtimeConfig, access: 'admin', defaultProvenance: 'SYNCED' },
   { id: 'sandboxes', label: '샌드박스', labelCopy: NAV_L2_SEGMENT_COPY.sandboxes, path: ROUTE.infraSandboxes, access: 'admin', defaultProvenance: 'SYNCED' },
   { id: 'repos', label: '저장소', labelCopy: NAV_L2_SEGMENT_COPY.repos, path: ROUTE.infraRepos, access: 'member', defaultProvenance: 'SNAPSHOT' },
   { id: 'logs', label: '로그', labelCopy: NAV_L2_SEGMENT_COPY.logs, path: ROUTE.infraLogs, access: 'admin', defaultProvenance: 'LIVE SSE' },
@@ -219,7 +216,7 @@ export function resolveSubtabTargetPath(
 
 /**
  * Navigation Manifest:
- * 5 L0 Trunks (`1 Lanes`, `2 Work`, `3 Keepers`, `4 Knowledge`, `5 Observability`)
+ * 6 L0 Trunks (`1 Lanes`, `2 Work`, `3 Keepers`, `4 Knowledge`, `5 Observability`, `6 Models`)
  * + 2 Rail Footer Anchors (`Settings`, `Account`), each with grouped L1 sub-tabs.
  */
 export const WORKSPACE_NAV: readonly WorkspaceNavDef[] = Object.freeze([
@@ -308,8 +305,8 @@ export const WORKSPACE_NAV: readonly WorkspaceNavDef[] = Object.freeze([
     defaultProvenance: 'LIVE SSE',
     subtabs: [
       { id: 'pulse', label: 'Pulse', labelCopy: NAV_SUBTAB_COPY.pulse, path: ROUTE.pulse, access: 'member', activeSubroutes: ['pulse'], supportsTimeWindow: true, defaultProvenance: 'LIVE SSE' },
-      { id: 'quotas', label: '사용량 · 한도', labelCopy: NAV_SUBTAB_COPY.quotas, path: ROUTE.runtimeQuotas, access: 'member', activeSubroutes: ['quotas', 'efficiency'], supportsTimeWindow: true, defaultProvenance: 'SYNCED' },
-      { id: 'model-lanes', label: '런타임', labelCopy: NAV_SUBTAB_COPY['model-lanes'], path: ROUTE.runtimeLanes, access: 'member', activeSubroutes: ['model-lanes', 'tools', 'prompts', 'config'], supportsTimeWindow: true, defaultProvenance: 'SYNCED' },
+      { id: 'quotas', label: '사용량 · 한도', labelCopy: NAV_SUBTAB_COPY.quotas, path: ROUTE.runtimeQuotas, access: 'member', activeSubroutes: ['quotas', 'efficiency', 'job-runs'], supportsTimeWindow: true, defaultProvenance: 'SYNCED' },
+      { id: 'tools', label: '도구 · 프롬프트', labelCopy: NAV_SUBTAB_COPY.tools, path: ROUTE.runtimeTools, access: 'member', activeSubroutes: ['tools', 'prompts'], supportsTimeWindow: true, defaultProvenance: 'SYNCED' },
       { id: 'sandboxes', label: '인프라', labelCopy: NAV_SUBTAB_COPY.sandboxes, path: ROUTE.infraSandboxes, access: 'member', activeSubroutes: ['sandboxes', 'repos', 'logs'], defaultProvenance: 'SYNCED' },
     ],
   },
@@ -318,7 +315,10 @@ export const WORKSPACE_NAV: readonly WorkspaceNavDef[] = Object.freeze([
     label: 'Models',
     labelCopy: NAV_TRUNK_COPY.models,
     shortLabel: 'Models',
-    section: null,
+    shortLabelCopy: NAV_TRUNK_SHORT_COPY.models,
+    trunkKey: '6',
+    shortcut: '6',
+    section: 'trunk',
     defaultPath: ROUTE.models,
     access: 'admin',
     defaultProvenance: 'SYNCED',
@@ -385,13 +385,13 @@ export const ROUTE_MANIFEST: readonly APlusRouteEntry[] = Object.freeze([
   { id: 'obs-pulse', workspace: 'observability', subroute: 'pulse', path: ROUTE.pulse, label: 'Pulse', keywords: ['overview', 'pulse', 'kpi', 'heartbeat', '펄스', '관측', '개요'], access: 'member', supportsTimeWindow: true, defaultProvenance: 'LIVE SSE' },
   { id: 'obs-quotas', workspace: 'observability', subroute: 'quotas', path: ROUTE.runtimeQuotas, label: 'Quotas · 사용량과 한도', keywords: ['provider', 'quota', 'rate limit', '429', '프로바이더', '할당량', 'codex', 'claude', 'antigravity', 'glm', 'kimi', '한도', '제공자'], access: 'member', supportsTimeWindow: true, defaultProvenance: 'SYNCED' },
   { id: 'obs-efficiency', workspace: 'observability', subroute: 'efficiency', path: ROUTE.runtimeEfficiency, label: 'Efficiency · 비용과 캐시', keywords: ['cache', 'cost', 'spend', 'velocity', '캐시', '효율', 'prompt', 'token', '토큰', '비용'], access: 'member', supportsTimeWindow: true, defaultProvenance: 'LIVE SSE' },
-  { id: 'obs-model-lanes', workspace: 'observability', subroute: 'model-lanes', path: ROUTE.runtimeLanes, label: 'Model Routing · 페일오버', keywords: ['lane', 'model lane', 'routing', 'failover', 'exact', 'model', '모델 레인', 'provider', '라우팅', '레인', '모델', '장애 조치'], access: 'member', supportsTimeWindow: true, defaultProvenance: 'SYNCED' },
+  { id: 'obs-job-runs', workspace: 'observability', subroute: 'job-runs', path: ROUTE.jobRuns, label: '내부 작업 기록', keywords: ['job', 'run', 'history', 'exact', 'judge', 'verifier', 'librarian', '내부 작업', '기록', '이력', '검증', '심판'], access: 'admin', supportsTimeWindow: false, defaultProvenance: 'SYNCED' },
   { id: 'obs-tools', workspace: 'observability', subroute: 'tools', path: ROUTE.runtimeTools, label: 'Tools · 도구와 스킬', keywords: ['tool', 'skill', '도구', 'mcp', 'skills', '스킬', '호출', '실패율'], access: 'member', supportsTimeWindow: true, defaultProvenance: 'SYNCED' },
   { id: 'obs-prompts', workspace: 'observability', subroute: 'prompts', path: ROUTE.runtimePrompts, label: 'Prompts', keywords: ['prompt', 'world', 'worldview', 'preset', 'override', '프롬프트', '세계관', '프리셋', '공유'], access: 'member', supportsTimeWindow: false, defaultProvenance: 'SYNCED' },
-  { id: 'obs-config', workspace: 'observability', subroute: 'config', path: ROUTE.runtimeConfig, label: 'Config · 런타임 편집', keywords: ['provider', 'model', 'config', 'toml', '런타임', '설정', '실시간', 'parameters', 'runtime.toml', '실시간 파라미터'], access: 'admin', supportsTimeWindow: false, defaultProvenance: 'SYNCED' },
   { id: 'obs-sandboxes', workspace: 'observability', subroute: 'sandboxes', path: ROUTE.infraSandboxes, label: 'Sandboxes', keywords: ['sandbox', 'microvm', 'ssh', 'docker', '샌드박스'], access: 'admin', supportsTimeWindow: false, defaultProvenance: 'SYNCED' },
   { id: 'obs-repos', workspace: 'observability', subroute: 'repos', path: ROUTE.infraRepos, label: 'Repos', keywords: ['repo', 'git', 'diff', '저장소', 'repositories', '24h'], access: 'member', supportsTimeWindow: false, defaultProvenance: 'SNAPSHOT' },
   { id: 'obs-logs', workspace: 'observability', subroute: 'logs', path: ROUTE.infraLogs, label: 'Logs', keywords: ['log', 'logs', 'stream', '로그', 'live', 'sse', 'activity', '서버 로그', '활동 기록'], access: 'admin', supportsTimeWindow: false, defaultProvenance: 'LIVE SSE' },
+  { id: 'models', workspace: 'models', subroute: 'models', path: ROUTE.models, label: '모델 · 계정과 순서', keywords: ['model', 'models', 'account', 'order', 'login', 'subscription', 'api key', 'quota', '모델', '계정', '순서', '구독', '로그인', '한도', '추론 강도', 'claude', 'codex', 'lane', '레인', 'failover', '페일오버', 'routing', '라우팅', 'provider', '제공자', '프로바이더', 'runtime', '런타임'], access: 'admin', supportsTimeWindow: false, defaultProvenance: 'SYNCED' },
   { id: 'settings', workspace: 'settings', subroute: 'runtime', path: ROUTE.settings, label: '워크스페이스 설정', keywords: ['setting', 'config', 'toml', 'schema', '설정', 'diff', 'runtime.toml', 'patch'], access: 'admin', supportsTimeWindow: false, defaultProvenance: 'SYNCED' },
   SETTINGS_CONNECTORS,
   { id: 'shared-storage', workspace: 'settings', subroute: 'storage', path: ROUTE.sharedStorage, label: '공유 폴더', keywords: ['storage', 'shared folders', 'dropbox', 'google drive', 'icloud', '공유', '폴더', '드라이브', '저장소'], access: 'admin', supportsTimeWindow: false, defaultProvenance: 'SYNCED' },
@@ -420,8 +420,6 @@ const LEGACY_PATH_ALIASES: Readonly<Record<string, string>> = Object.freeze({
   '/runtime': ROUTE.runtimeQuotas,
   '/runtime/quotas': ROUTE.runtimeQuotas,
   '/runtime/efficiency': ROUTE.runtimeEfficiency,
-  '/runtime/lanes': ROUTE.runtimeLanes,
-  '/runtime/config': ROUTE.runtimeConfig,
   '/runtime/tools': ROUTE.runtimeTools,
   '/runtime/prompts': ROUTE.runtimePrompts,
   '/runtime/addons': ROUTE.lanesAddons,
@@ -516,10 +514,7 @@ export function parseKeeperEntityTab(value: string | undefined): KeeperEntityTab
 }
 
 export function resolveRoute(rawInput: string): ResolvedRoute {
-  const route = normalizeRawInput(rawInput)
-  const path = route.pathname.toLowerCase()
-  const legacyFusion = path === ROUTE.runtimeLanes && route.query.mode?.toLowerCase() === 'fusion'
-  const { pathname, query } = legacyFusion ? normalizeRawInput(patchbayPath()) : route
+  const { pathname, query } = normalizeRawInput(rawInput)
   const segments = pathname.split('/').filter(Boolean)
   const head = (segments[0] ?? 'lanes').toLowerCase()
 
@@ -767,22 +762,8 @@ export function isRouteLockedForSession(access: RouteAccess, session: AuthSessio
 
 // ── Reactive Hash Router ────────────────────────────────────────────────
 
-function readLocationRoute(canonicalize = false): ResolvedRoute {
-  if (typeof window === 'undefined') return resolveRoute('#/lanes')
-  const route = resolveRoute(window.location.hash || '#/lanes')
-  if (!window.location.search) return route
-
-  // Only old Model Routing bookmarks without an explicit tab need redirecting.
-  // Remove the page option even when the hash wins so it cannot affect later visits.
-  const url = new URL(window.location.href)
-  if (url.searchParams.get('mode')?.toLowerCase() !== 'fusion') return route
-  const redirect = route.path === ROUTE.runtimeLanes && route.query.mode === undefined
-  if (canonicalize) {
-    url.searchParams.delete('mode')
-    if (redirect) url.hash = patchbayPath()
-    window.history.replaceState(window.history.state, '', url)
-  }
-  return redirect ? resolveRoute(patchbayPath()) : route
+function readLocationRoute(): ResolvedRoute {
+  return resolveRoute(typeof window === 'undefined' ? '#/lanes' : window.location.hash || '#/lanes')
 }
 
 const currentRouteSignal = signal<ResolvedRoute>(readLocationRoute())
@@ -818,7 +799,7 @@ export function initAPlusRouter(): () => void {
   if (typeof window === 'undefined') return () => {}
 
   const syncFromLocation = () => {
-    currentRouteSignal.value = readLocationRoute(true)
+    currentRouteSignal.value = readLocationRoute()
   }
   syncFromLocation()
 

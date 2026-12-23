@@ -225,7 +225,7 @@ describe('Proposal A+ Shell components', () => {
     } finally { stopObserving() }
   })
 
-  it('NavRail renders 5 workspaces, the connector timeline and 2 footer anchors, toggles collapse, auto-collapses <=1440px on drawer open, and marks Admin locks for Workers', async () => {
+  it('NavRail renders 6 workspaces, the connector timeline and 2 footer anchors, toggles collapse, auto-collapses <=1440px on drawer open, and marks Admin locks for Workers', async () => {
     authSession.value = makeSignedInSession({
       accountId: 'u-worker-1',
       email: 'w@example.com',
@@ -242,12 +242,13 @@ describe('Proposal A+ Shell components', () => {
 
     const rail = container.querySelector('.ap-rail')
     expect(rail?.getAttribute('data-expanded')).toBe('true')
-    expect(container.querySelectorAll('.ap-rail-trunks .ap-rail-item')).toHaveLength(6)
+    expect(container.querySelectorAll('.ap-rail-trunks .ap-rail-item')).toHaveLength(7)
     expect(container.querySelector('[data-nav-id="keeper-connectors"]')?.getAttribute('href')).toBe('#/keepers?view=connectors')
     expect(container.querySelectorAll('.ap-rail-footer .ap-rail-item')).toHaveLength(2)
 
-    // Worker sees explicit RBAC lock signifier on Settings; member trunks stay unlocked
+    // Worker sees explicit RBAC lock signifier on Settings and Models; member trunks stay unlocked
     expect(container.querySelector('[data-nav-id="settings"]')?.getAttribute('data-rbac-locked')).toBe('true')
+    expect(container.querySelector('[data-nav-id="models"]')?.getAttribute('data-rbac-locked')).toBe('true')
     expect(container.querySelector('[data-nav-id="lanes"]')?.hasAttribute('data-rbac-locked')).toBe(false)
     expect(container.querySelector('[data-nav-id="observability"]')?.hasAttribute('data-rbac-locked')).toBe(false)
 
@@ -491,7 +492,8 @@ describe('Proposal A+ Shell components', () => {
       ['Fusion', '/lanes?view=patchbay'],
       ['퓨전', '/lanes?view=patchbay'],
       ['디스크', '/observability/sandboxes?section=storage'],
-      ['설정 페일오버', '/settings?section=routing'],
+      ...['lane', '레인', 'failover', '페일오버', 'routing', '라우팅', 'provider', '제공자', 'runtime', '런타임']
+        .map((word) => [word, '/models'] as const),
     ] as const) {
       const result = search.search(term).find(match => match.item.destination === path)
       expect(result?.item.locked).toBe(false)
@@ -1779,9 +1781,9 @@ describe('Proposal A+ Shell components', () => {
 
     const picker = container.querySelector<HTMLSelectElement>('[data-testid="mobile-subtabs"] select')!
     expect(picker.value).toBe('/observability/quotas')
-    fireEvent.change(picker, { target: { value: '/observability/model-lanes' } })
-    expect(currentRoute.value.path).toBe('/observability/model-lanes')
-    expect(picker.value).toBe('/observability/model-lanes')
+    fireEvent.change(picker, { target: { value: '/observability/tools' } })
+    expect(currentRoute.value.path).toBe('/observability/tools')
+    expect(picker.value).toBe('/observability/tools')
     // Non-Admin member sees Infra pointing to Repos in the mobile picker.
     authSession.value = makeSignedInSession({ role: 'worker', authMethods: AUTH_METHODS })
     await act(async () => { await Promise.resolve() })
@@ -2193,7 +2195,7 @@ describe('Proposal A+ Shell components', () => {
     expect(hitlSourceStatus.value.approvals.kind).toBe('failed')
   })
 
-  it('blocks admin-only palette actions and settings/infra keyboard shortcuts for non-admin workers while allowing workspace-read defaults', async () => {
+  it('blocks admin-only palette actions and settings/infra keyboard shortcuts for non-admin workers', async () => {
     authSession.value = makeSignedInSession({
       accountId: 'u-worker',
       email: 'worker@example.com',
@@ -2206,38 +2208,17 @@ describe('Proposal A+ Shell components', () => {
     const fetchSpy = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
       seenUrls.push(url)
-      if (url.startsWith('/graphql?') && url.includes('runtimeDefaults')) {
-        return hitlJson({
-          data: {
-            runtimeDefaults: {
-              generatedAt: '2026-12-07T00:00:00Z',
-              configPath: null,
-              defaultRuntimeId: 'claude-code',
-              defaultModel: null,
-              defaultMaxContext: null,
-              runtimes: [],
-              media: { visionReader: null, imageGenerator: null },
-            },
-          },
-        })
-      }
       return hitlJson({})
     })
     vi.stubGlobal('fetch', fetchSpy)
 
     const cmds = buildPaletteCommands(authSession.value)
     const digestCmd = cmds.find((c) => c.id === 'action:operator-snapshot-check')!
-    const defaultsCmd = cmds.find((c) => c.id === 'action:runtime-defaults-check')!
     expect(digestCmd.locked).toBe(true)
-    expect(Boolean(defaultsCmd.locked)).toBe(false)
 
     await digestCmd.run()
     expect(seenUrls.some((u) => u.includes('/api/v1/operator/digest'))).toBe(false)
     expect(shellToasts.value.some((t) => t.tone === 'info' && t.message.includes('관리자 전용'))).toBe(true)
-
-    await defaultsCmd.run()
-    expect(seenUrls.some((u) => u.startsWith('/graphql?') && u.includes('runtimeDefaults'))).toBe(true)
-    expect(shellToasts.value.some((t) => t.tone === 'success' && t.message.includes('Default runtime: claude-code (0 configured)'))).toBe(true)
 
     resetShellStateForTests()
     navigate('/work/inbox')
@@ -2272,7 +2253,7 @@ describe('Proposal A+ Shell components', () => {
     await adminDigestCmd.run()
     expect(seenUrls.filter((u) => u === '/api/v1/operator/digest')).toHaveLength(1)
 
-    // Player cannot access operator/digest, PATs, runtime-defaults, or refreshPendingHitl
+    // Player cannot access operator/digest, PATs, or refreshPendingHitl
     seenUrls.length = 0
     const playerSession = makePlayerSession()
     authSession.value = playerSession
@@ -2280,7 +2261,6 @@ describe('Proposal A+ Shell components', () => {
     expect(playerCmds.find((c) => c.id === 'action:operator-snapshot-check')!.locked).toBe(true)
     expect(playerCmds.find((c) => c.id === 'account:pats')!.locked).toBe(true)
     expect(playerCmds.find((c) => c.id === 'action:refresh-hitl')).toBeUndefined()
-    expect(playerCmds.find((c) => c.id === 'action:runtime-defaults-check')).toBeUndefined()
     await playerCmds.find((c) => c.id === 'action:operator-snapshot-check')!.run()
     await refreshPendingHitl(fetchSpy as unknown as typeof fetch)
     // The boot watch asks the public /health/ready when the stubbed session

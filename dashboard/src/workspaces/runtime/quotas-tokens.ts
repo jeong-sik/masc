@@ -248,7 +248,7 @@ function RuntimeRankRow(props: {
 
 function runtimeColumns(formatRuntimeName?: (runtimeId: string) => string): readonly DataTableColumn<RuntimeTokenRow>[] {
   return [
-    { id: 'runtime', header: '런타임', accessor: (row) => (formatRuntimeName !== undefined ? formatRuntimeName(row.runtimeId) : row.runtimeId), sortable: true },
+    { id: 'runtime', header: '모델 · 계정', accessor: (row) => (formatRuntimeName !== undefined ? formatRuntimeName(row.runtimeId) : row.runtimeId), sortable: true },
     { id: 'input', header: '입력', accessor: (row) => count(row.input), numeric: true, sortable: true, sortValue: (row) => row.input ?? -1 },
     { id: 'avg', header: '평균 입력/턴', accessor: (row) => count(row.avgInputPerTurn), numeric: true, sortable: true, sortValue: (row) => row.avgInputPerTurn ?? -1 },
     { id: 'cache', header: '캐시 히트', accessor: (row) => pct(row.cacheHitPct), numeric: true, sortable: true, sortValue: (row) => row.cacheHitPct ?? -1 },
@@ -324,7 +324,7 @@ function TokensBody(props: {
       `}
       ${undivided > 0 && html`<p className="qo-note">캐시 읽기가 입력보다 많다고 보고해 나누지 못한 기록 ${undivided}건은 나뉘지 않음에 넣었습니다.</p>`}
       ${hours.kind === 'hours' && hours.outside > 0 && html`<p className="qo-note">창 밖 시간의 기록 ${hours.outside}건은 그리지 않았습니다.</p>`}
-      ${props.metrics.unattributedEntries > 0 && html`<p className="qo-note">런타임을 확인할 수 없는 기록 ${props.metrics.unattributedEntries}건은 런타임별 목록에 없습니다.</p>`}
+      ${props.metrics.unattributedEntries > 0 && html`<p className="qo-note">모델을 확인할 수 없는 기록 ${props.metrics.unattributedEntries}건은 모델별 목록에 없습니다.</p>`}
       ${allRuntimes.length > 0 && html`
         <div className="qo-tokens-filter" data-testid="qo-tokens-filter">
           <input
@@ -332,8 +332,8 @@ function TokensBody(props: {
             className="ap-input qo-tokens-search"
             data-shortcut-search="true"
             data-testid="qo-tokens-search"
-            aria-label="런타임 토큰 검색"
-            placeholder="런타임 · 모델 · 제공자 검색…"
+            aria-label="모델 토큰 검색"
+            placeholder="모델 · 계정 · 제공자 검색…"
             value=${query}
             onChange=${(e: ReactChangeEvent<HTMLInputElement>) => setQuery(e.currentTarget.value)}
             onKeyDown=${handleSearchKeyDown}
@@ -353,13 +353,13 @@ function TokensBody(props: {
         ${isFiltering
           ? filteredRuntimes.length > 0
             ? html`
-                <div className="qo-ranks" role="list" aria-label="런타임별 입력">
+                <div className="qo-ranks" role="list" aria-label="모델별 입력">
                   ${filteredRuntimes.map((row) => html`<${RuntimeRankRow} key=${row.runtimeId} row=${row} max=${ranks.maxInput} formatRuntimeName=${props.formatRuntimeName} />`)}
                 </div>
               `
-            : html`<p className="qo-note" data-testid="qo-tokens-empty-filter">검색 조건에 맞는 런타임이 없습니다.</p>`
+            : html`<p className="qo-note" data-testid="qo-tokens-empty-filter">검색 조건에 맞는 모델이 없습니다.</p>`
           : html`
-              <div className="qo-ranks" role="list" aria-label="런타임별 입력">
+              <div className="qo-ranks" role="list" aria-label="모델별 입력">
                 ${ranks.top.map((row) => html`<${RuntimeRankRow} key=${row.runtimeId} row=${row} max=${ranks.maxInput} formatRuntimeName=${props.formatRuntimeName} />`)}
                 ${restOpen && ranks.rest.map((row) => html`<${RuntimeRankRow} key=${row.runtimeId} row=${row} max=${ranks.maxInput} formatRuntimeName=${props.formatRuntimeName} />`)}
               </div>
@@ -371,7 +371,7 @@ function TokensBody(props: {
       `}
       ${table && allRuntimes.length > 0 && html`
         <${DataTable}
-          caption="런타임별 토큰"
+          caption="모델별 토큰"
           data=${isFiltering ? filteredRuntimes : allRuntimes}
           getRowId=${(row: RuntimeTokenRow) => row.runtimeId}
           columns=${runtimeColumns(props.formatRuntimeName)}

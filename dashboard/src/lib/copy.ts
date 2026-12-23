@@ -92,6 +92,7 @@ export const NAV_TRUNK_SHORT_COPY = Object.freeze({
   keepers: { ko: '키퍼', en: 'Keepers' },
   knowledge: { ko: '지식', en: 'Knowledge' },
   observability: { ko: '관측', en: 'Obs' },
+  models: { ko: '모델', en: 'Models' },
   settings: { ko: '설정', en: 'Set' },
   account: { ko: '계정', en: 'Acct' },
 } as const satisfies Record<string, BilingualCopy>)
@@ -111,7 +112,7 @@ export const NAV_SUBTAB_COPY = Object.freeze({
   memory: { ko: '기억', en: 'Memory' },
   pulse: { ko: 'Pulse', en: 'Pulse' },
   quotas: { ko: '사용량 · 한도', en: 'Usage & Quotas' },
-  'model-lanes': { ko: '런타임', en: 'Runtime' },
+  tools: { ko: '도구 · 프롬프트', en: 'Tools & Prompts' },
   sandboxes: { ko: '인프라', en: 'Infra' },
   'account-profile': { ko: '내 계정', en: 'My Account' },
   'account-members': { ko: '접근 관리', en: 'Access Control' },
@@ -121,10 +122,9 @@ export const NAV_SUBTAB_COPY = Object.freeze({
 export const NAV_L2_SEGMENT_COPY = Object.freeze({
   quotas: { ko: '한도 · 실행', en: 'Limits & Live' },
   efficiency: { ko: '비용 · 캐시', en: 'Cost & Cache' },
-  'model-lanes': { ko: '모델 라우팅', en: 'Model Routing' },
+  'job-runs': { ko: '내부 작업 기록', en: 'Internal Job Runs' },
   tools: { ko: '도구', en: 'Tools' },
   prompts: { ko: '프롬프트', en: 'Prompts' },
-  config: { ko: '설정 원문', en: 'Runtime Config' },
   sandboxes: { ko: '샌드박스', en: 'Sandboxes' },
   repos: { ko: '저장소', en: 'Repos' },
   logs: { ko: '로그', en: 'Logs' },
@@ -154,7 +154,7 @@ export type KeeperGroupCopyKey = keyof typeof KEEPER_GROUP_COPY
 export const KEEPER_SEGMENT_COPY = Object.freeze({
   'work-sandbox': { ko: '작업 · 샌드박스', en: 'Work & Sandbox' },
   files: { ko: '파일', en: 'Files' },
-  config: { ko: '런타임 설정', en: 'Runtime Config' },
+  config: { ko: 'Keeper 설정', en: 'Keeper settings' },
   prompt: { ko: '프롬프트', en: 'Prompt' },
   connections: { ko: '외부 연결 · 시크릿', en: 'Connections & Secrets' },
 } as const satisfies Record<string, BilingualCopy>)
@@ -175,8 +175,6 @@ export const NAV_ACCESS_COPY = Object.freeze({
 
 export const SETTINGS_CATEGORY_COPY = Object.freeze({
   general: { ko: '일반 · 화면 · 관측', en: 'General, UI & Monitoring' },
-  providers: { ko: '프로바이더 · 모델', en: 'Providers & Models' },
-  routing: { ko: '라우팅 · 페일오버', en: 'Routing & Failover' },
   keepers: { ko: 'Keeper · 자율 실행', en: 'Keepers & Autonomy' },
   sandbox: { ko: '샌드박스 · SSH', en: 'Sandbox & SSH' },
   voice: { ko: '음성 · 미디어 · 연동', en: 'Voice, Media & Integrations' },

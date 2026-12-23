@@ -42,7 +42,7 @@ let () =
     in
     (* Some parts are empty or reach beyond the song, so some songs are refused. *)
     let from = max 0 (song_end - below 60) in
-    let upto = from + below 50 in
+    let upto = min longest (from + below 50) in
     let repeats = below 2 = 0 in
     let speed = below 102 in
     let start = max 0 (song_end - below 80) in

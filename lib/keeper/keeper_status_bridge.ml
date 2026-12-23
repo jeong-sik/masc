@@ -329,7 +329,9 @@ let read_runtime ?receipt (config : Workspace_utils.config) (meta : keeper_meta)
   in
   let trace_id = trace_of meta in
   let actions = operator_actions ~trace_id ~registry_entry receipt in
-  let latest_receipt () = Receipt.diagnosis_for_trace ~trace_id receipt in
+  let latest_receipt () =
+    Receipt.diagnosis_for_trace ?turn:actions.reference ~trace_id receipt
+  in
   let registry_entry = visible_entry actions registry_entry in
   let blocker = blocker_with_actions config meta ~registry_entry ~latest_receipt actions in
   let surface = Option.map (fun observation -> observation.surface) blocker in
@@ -458,7 +460,7 @@ let attention_of_surface
   let registry_entry = runtime_registry_entry config meta.name in
   let actions = operator_actions ~trace_id:(trace_of meta) ~registry_entry receipt in
   let latest_receipt () =
-    Keeper_execution_receipt.diagnosis_for_trace ~trace_id:(trace_of meta) receipt
+    Receipt.diagnosis_for_trace ?turn:actions.reference ~trace_id:(trace_of meta) receipt
   in
   let fault, keepalive_running = fault_and_keepalive ~registry_entry ~latest_receipt runtime_blocker in
   attention_of_surface_reading ~disposition:actions.effective

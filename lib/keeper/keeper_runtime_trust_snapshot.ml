@@ -264,23 +264,22 @@ let latest_activity ~config ~keeper_name =
   | Error _ -> None
 ;;
 
-let latest_turn_id ~trace_id ~(registry_entry : Keeper_registry.registry_entry option)
-    ~(turn : Turn.t) ~latest_tool_call =
-  match turn.decision, turn.receipt with
-  | Some _, _ | None, Some _ -> turn.turn_id
-  | None, None ->
-    let from_tool json =
-      if Keeper_row_facts.belongs_to_trace ~trace_id json
-      then Keeper_row_facts.turn_number "keeper_turn_id" json
-      else None
-    in
-    (match Option.bind latest_tool_call from_tool with
-     | Some _ as id -> id
-     | None ->
-       match registry_entry with
-       | Some { current_turn_observation = Some current; _ } -> Some current.turn_id
-       | Some { last_completed_turn = Some completed; _ } -> Some completed.ct_turn_id
-       | _ -> None)
+let latest_turn_id ~trace_id ~reference ~(turn : Turn.t) ~latest_tool_call =
+  let from_tool json =
+    if Keeper_row_facts.belongs_to_turn ~trace_id ~reference
+         ~number_key:"keeper_turn_id" ~observed_at:(json_float_opt_member "ts") json
+    then Keeper_row_facts.turn_number "keeper_turn_id" json
+    else None
+  in
+  let projected () =
+    match turn.decision, turn.receipt with
+    | Some _, _ | None, Some _ -> turn.turn_id
+    | None, None -> Option.bind latest_tool_call from_tool
+  in
+  match reference with
+  | Some (Keeper_row_facts.During { number; _ }) -> Some number
+  | Some (After { number; _ }) -> Some (Option.value ~default:number (projected ()))
+  | None -> projected ()
 ;;
 
 let pending_first_json = function
@@ -578,7 +577,7 @@ let collect_raw_observations ~read_pending ~read_approval_audit
   let reading = Keeper_status_bridge.observe_runtime config meta in
   let turn =
     Turn.select ~trace_id:(Keeper_id.Trace_id.to_string meta.runtime.trace_id)
-      ~decision:latest_decision ~receipt:reading.receipt.row
+      ~actions:reading.actions ~decision:latest_decision ~receipt:reading.receipt.row
   in
   let approvals =
     approval_queue_attention_of_projection ~base_path:config.base_path pending_approval_projection
@@ -903,7 +902,7 @@ let snapshot_json_of_raw ~(meta : keeper_meta) (raw : raw_snapshot) =
      ; ( "turn_id"
        , match
            latest_turn_id ~trace_id:(Keeper_id.Trace_id.to_string meta.runtime.trace_id)
-             ~registry_entry:observations.reading.registry_entry
+             ~reference:observations.reading.actions.reference
              ~turn:observations.turn ~latest_tool_call
          with
          | Some turn_id -> `Int turn_id

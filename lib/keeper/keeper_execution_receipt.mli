@@ -375,7 +375,7 @@ type latest_observation =
   ; diagnosis : latest_receipt_reading Lazy.t
   }
 
-type reference_turn =
+type reference_turn = Keeper_row_facts.reference_turn =
   | During of { number : int; started_at : float }
   | After of { number : int; ended_at : float }
 
@@ -387,6 +387,7 @@ type intervention_state =
 type operator_actions = private
   { recorded : operator_disposition option
   ; effective : operator_disposition option
+  ; reference : reference_turn option
   ; receipt_current : bool
   ; report : intervention_state
   }
@@ -400,7 +401,10 @@ val operator_actions :
     a turn an explicit mismatch beats wall-clock ordering. A missing or
     null turn number may still use timing, but never to replace a report. *)
 
-val diagnosis_for_trace : trace_id:string -> latest_observation -> latest_receipt_reading
+val recorded_at : Yojson.Safe.t -> float option
+
+val diagnosis_for_trace :
+  ?turn:reference_turn -> trace_id:string -> latest_observation -> latest_receipt_reading
 (** Ignore retired receipts when explaining a live failure. Report strict
     store errors even when a lenient row was available. *)
 

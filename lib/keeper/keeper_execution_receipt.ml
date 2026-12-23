@@ -878,7 +878,7 @@ type latest_observation =
   ; diagnosis : latest_receipt_reading Lazy.t
   }
 
-type reference_turn =
+type reference_turn = Keeper_row_facts.reference_turn =
   | During of { number : int; started_at : float }
   | After of { number : int; ended_at : float }
 
@@ -890,54 +890,26 @@ type intervention_state =
 type operator_actions =
   { recorded : operator_disposition option
   ; effective : operator_disposition option
+  ; reference : reference_turn option
   ; receipt_current : bool
   ; report : intervention_state
   }
 
-let applies_to_trace ~trace_id observation =
-  match observation.row with
-  | Some row -> Keeper_row_facts.belongs_to_trace ~trace_id row.json
-  | None -> false
+let recorded_at row =
+  match Keeper_row_facts.unique_member "recorded_at" row with
+  | Some (`String at) -> Masc_domain.parse_iso8601_opt at
+  | None | Some (`Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null) -> None
 ;;
 
-let receipt_matches_turn turn row =
-  let module Row = Keeper_row_facts in
-  let by_time () =
-    match turn with
-    | None -> true
-    | Some reference ->
-      let boundary = match reference with
-        | During { started_at; _ } -> started_at
-        | After { ended_at; _ } -> ended_at
-      in
-      match Row.unique_member "recorded_at" row with
-      | Some (`String at) -> Option.exists (fun ts -> ts >= boundary) (Masc_domain.parse_iso8601_opt at)
-      | None | Some (`Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null) -> false
-  in
-  match Row.turn_number "turn_count" row with
-  | Some n when Option.is_some (Row.trace_id row) ->
-    (match turn with
-     | Some (During { number; _ }) -> n = number
-     | Some (After { number; _ }) -> n >= number
-     | None -> true)
-  | Some _ -> by_time ()
-  | None ->
-    (* A repeated, negative or malformed number is never a legacy row. *)
-    let unnumbered =
-      match row with
-      | `Assoc fields ->
-        not (List.mem_assoc "turn_count" fields) || Row.unique_member "turn_count" row = Some `Null
-      | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null | `String _ -> false
-    in
-    unnumbered && by_time ()
+let applies_to_turn ~trace_id ~reference observation =
+  Option.exists (fun row ->
+    Keeper_row_facts.belongs_to_turn ~trace_id ~reference ~number_key:"turn_count"
+      ~observed_at:recorded_at row.json) observation.row
 ;;
 
 let operator_actions ?turn ?failure_precedes_turn ~trace_id ~intervention observation =
   let recorded = Option.bind observation.row (fun row -> Lazy.force row.decision) in
-  let receipt_current =
-    applies_to_trace ~trace_id observation
-    && Option.exists (fun row -> receipt_matches_turn turn row.json) observation.row
-  in
+  let receipt_current = applies_to_turn ~trace_id ~reference:turn observation in
   let follows_report () =
     match failure_precedes_turn, observation.row with
     | Some (trace, number), Some row when receipt_current && Option.is_some recorded ->
@@ -951,14 +923,14 @@ let operator_actions ?turn ?failure_precedes_turn ~trace_id ~intervention observ
     | Some action -> Active_report action, Some (intervention_disposition action)
     | None -> Unreported, (if receipt_current then recorded else None)
   in
-  { recorded; effective; receipt_current; report }
+  { recorded; effective; reference = turn; receipt_current; report }
 ;;
 
-let diagnosis_for_trace ~trace_id observation =
+let diagnosis_for_trace ?turn ~trace_id observation =
   match Lazy.force observation.diagnosis with
   | (Receipt_store_unreadable _ | No_receipt) as result -> result
   | (Latest_receipt _ | Latest_receipt_undecodable _) as result ->
-    if applies_to_trace ~trace_id observation then result else No_receipt
+    if applies_to_turn ~trace_id ~reference:turn observation then result else No_receipt
 ;;
 
 let observe_row json =

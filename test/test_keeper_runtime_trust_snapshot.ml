@@ -1053,12 +1053,15 @@ let test_ambiguous_receipt_turn () =
   let summary, full = observe () in
   let open Yojson.Safe.Util in
   List.iter (fun json ->
-    Alcotest.(check string) "an ambiguous number cannot hide the later alert" "Alert"
-      (json |> member "disposition" |> to_string)) [summary; full];
-  Alcotest.(check bool) "no invented current number" true (member "turn_id" full = `Null);
+    Alcotest.(check bool) "an ambiguous number cannot confer a current action" false
+      (member "next_human_action" json = `String "review_effect_before_retry")) [summary; full];
+  Alcotest.(check (option int)) "the independently verified decision keeps its turn"
+    (Some 7) (member "turn_id" full |> to_int_option);
+  Alcotest.(check string) "keep the alert in history" "effect_review_required"
+    (full |> member "latest_receipt" |> member "operator_disposition" |> to_string);
   full |> member "causal_timeline" |> to_list |> List.iter (fun event ->
     Alcotest.(check bool) "no ambiguous number in the timeline" true
-      (member "keeper_turn_id" event = `Null))
+      (Option.for_all (Int.equal 7) (member "keeper_turn_id" event |> to_int_option)))
 ;;
 
 let test_old_trace_is_history () =
@@ -1205,6 +1208,54 @@ let with_tool_rows f =
               ; "mcp_images", `List [ `String "not-in-model-status" ] ]))
   in
   f config name trace append receipt observe
+;;
+
+let test_prior_turn_is_history source () =
+  with_tool_rows @@ fun config name trace append receipt observe ->
+  let module Registry = Masc.Keeper_registry in
+  let observation_token = Masc.Keeper_turn_observation_token.fresh () in
+  let base_path = config.base_path in
+  Registry.mark_turn_started ~observation_token ~turn_id:8
+    ~base_path ~wake:Registry.Chat_request name;
+  Fun.protect
+    ~finally:(fun () -> Registry.mark_turn_finished ~observation_token ~base_path name)
+    (fun () ->
+       let record =
+         match source with
+         | `Receipt ->
+           receipt (effect_receipt ~trace ~turn:7 ~ended_at:"2026-06-01T00:00:07Z"
+             ~reason:"terminal_effect_failed" ~code:"opaque");
+           "latest_receipt"
+         | `Decision | `Duplicate ->
+           let terminal =
+             Masc.Keeper_turn_terminal.of_disposition ~source:"typed_error"
+               (Masc.Keeper_turn_disposition.Effect_review_required
+                  { reason = Tool_correction_lost; code = "opaque" })
+           in
+           let ids =
+             if source = `Decision then [ "turn_id", `Int 7 ]
+             else [ "turn_id", `Int 8; "turn_id", `Int 8 ]
+           in
+           Masc.Keeper_types_support.append_decision_record config name
+             (`Assoc (ids @ [ "event", `String "turn"; "ts_unix", `Float 2_000_000_000.
+                 ; "trace_id", `String trace
+                 ; "terminal_reason", Masc.Keeper_turn_terminal.to_json terminal ]));
+           "latest_decision"
+         | `Tool ->
+           append ~ids:[ "keeper_turn_id", `Int 7 ] name "old-call" 1_700_000_000.;
+           "latest_tool_call"
+       in
+       let summary, full = observe () in
+       let detail = K.observe_status ~config ~meta:(make_meta name) in
+       let open Yojson.Safe.Util in
+       List.iter (fun json ->
+         Alcotest.(check bool) "the previous effect does not direct the current turn" false
+           (member "next_human_action" json = `String "review_effect_before_retry"))
+         [summary; full; detail.runtime; detail.trust];
+       Alcotest.(check (option int)) "the live Keeper turn stays current" (Some 8)
+         (member "turn_id" full |> to_int_option);
+       Alcotest.(check bool) "the original row remains inspectable" true
+         (member record full <> `Null))
 ;;
 
 let test_tool_then_receipt () =
@@ -2811,6 +2862,10 @@ let () =
         ; Alcotest.test_case "invalid fields stay visible on a complete read" `Quick test_current_unreadable_turn
         ; Alcotest.test_case "the decision alone carries the review" `Quick test_decision_review_without_receipt
         ; Alcotest.test_case "clock precision on legacy rows" `Quick test_precision_of_legacy_clock
+        ; Alcotest.test_case "older receipt stays in history" `Quick (test_prior_turn_is_history `Receipt)
+        ; Alcotest.test_case "older decision stays in history" `Quick (test_prior_turn_is_history `Decision)
+        ; Alcotest.test_case "duplicate turn stays in history" `Quick (test_prior_turn_is_history `Duplicate)
+        ; Alcotest.test_case "older tool cannot label a live turn" `Quick (test_prior_turn_is_history `Tool)
         ; Alcotest.test_case "no decision from duplicate identity" `Quick test_ambiguous_receipt_turn
         ; Alcotest.test_case "a previous trace is history" `Quick test_old_trace_is_history
         ; Alcotest.test_case "ambiguous trace is not legacy" `Quick test_ambiguous_trace_does_not_replace_review

@@ -34,6 +34,7 @@ type t = private
 
 val select :
   trace_id:string ->
+  actions:Keeper_execution_receipt.operator_actions ->
   decision:Yojson.Safe.t option ->
   receipt:Keeper_execution_receipt.observed_row option ->
   t

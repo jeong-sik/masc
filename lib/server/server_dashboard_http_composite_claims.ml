@@ -134,16 +134,10 @@ let composite_execution_blocked receipt =
   requires_attention (Receipt.receipt_operator_disposition receipt) receipt
 ;;
 
-let receipt_time receipt =
-  match Keeper_row_facts.unique_member "recorded_at" receipt with
-  | Some (`String at) -> Masc_domain.parse_iso8601_opt at
-  | None | Some (`Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null) -> None
-;;
-
 let last_activity (snapshot : Observer.snapshot) receipt =
   [ Option.map (fun (turn : Observer.live_turn) -> turn.last_progress_at) snapshot.live_turn
   ; Option.map (fun (turn : Observer.last_outcome) -> turn.ended_at) snapshot.last_outcome
-  ; Option.bind receipt receipt_time ]
+  ; Option.bind receipt Receipt.recorded_at ]
   |> List.filter_map Fun.id
   |> function
   | [] -> None

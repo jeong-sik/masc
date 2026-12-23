@@ -2723,38 +2723,6 @@ let test_run_failure_message_keeps_mount_context () =
   Alcotest.(check bool) "mount path kept" true (contains message mount_path);
   Alcotest.(check int) "status stated once" 1 (occurrences message "status=exit=125")
 
-let test_docker_mount_failure_structured_details () =
-  let mount_path =
-    "/host_mnt/Users/worker/ws/.masc/playground/docker/repos/agent_core/.worktrees/"
-    ^ String.make 280 'b'
-  in
-  let output =
-    "OCI runtime create failed: runc create failed: error during container init: "
-    ^ "error mounting \""
-    ^ mount_path
-    ^ "\" to rootfs"
-  in
-  match
-    Keeper_sandbox_runtime.docker_mount_failure_details
-      ~base_path_hash:"hash456"
-      ~keeper_name:"nu"
-      ~image:"masc-keeper-sandbox:local"
-      ~status_label:"exit=125"
-      ~container_kind:Masc.Keeper_sandbox_runtime_classify.Turn_container
-      ~network_label:"none"
-      ~output
-      ()
-  with
-  | None -> Alcotest.fail "expected structured docker mount failure details"
-  | Some json ->
-    let field name = Json.member name json |> Json.to_string in
-    Alcotest.(check string) "event" "keeper_docker_mount_failure" (field "event");
-    Alcotest.(check string) "mount_path" mount_path (field "mount_path");
-    Alcotest.(check string) "base_path_hash" "hash456" (field "base_path_hash");
-    Alcotest.(check string) "keeper" "nu" (field "keeper");
-    Alcotest.(check string) "container_kind" "turn" (field "container_kind");
-    Alcotest.(check string) "network" "none" (field "network")
-
 let test_docker_mount_failure_path_is_bounded () =
   let mount_path = "/host_mnt/" ^ String.make 5000 'x' in
   let output =
@@ -2883,9 +2851,6 @@ let () =
           Alcotest.test_case
             "docker run failure keeps mount context"
             `Quick test_run_failure_message_keeps_mount_context;
-          Alcotest.test_case
-            "docker mount failure emits structured details"
-            `Quick test_docker_mount_failure_structured_details;
           Alcotest.test_case
             "docker mount failure path is bounded"
             `Quick test_docker_mount_failure_path_is_bounded;

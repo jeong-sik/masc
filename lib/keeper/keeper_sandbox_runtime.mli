@@ -162,19 +162,6 @@ val docker_mount_failure_context_suffix :
   string ->
   string
 
-(** Structured log payload for Docker mount failures.  Returns [None]
-    when [output] is not a mount failure. *)
-val docker_mount_failure_details :
-  ?image:string ->
-  ?status_label:string ->
-  ?container_kind:container_kind ->
-  ?network_label:string ->
-  base_path_hash:string ->
-  keeper_name:string ->
-  output:string ->
-  unit ->
-  Yojson.Safe.t option
-
 (** Docker network argv fragment and the MASC network label.  In
     particular, [Network_inherit] maps to [--network host] so the
     container shares the host network namespace. The MASC label remains

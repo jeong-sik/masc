@@ -49,36 +49,3 @@ let docker_mount_failure_context_suffix
     " " ^ String.concat " " fields
 ;;
 
-let optional_json_string_field key = function
-  | None -> []
-  | Some value when String.trim value = "" -> []
-  | Some value -> [ key, `String value ]
-;;
-
-let docker_mount_failure_details
-      ?image
-      ?status_label
-      ?container_kind
-      ?network_label
-      ~base_path_hash
-      ~keeper_name
-      ~output
-      ()
-  =
-  match docker_mount_failure_path output with
-  | None -> None
-  | Some mount_path ->
-    Some
-      (`Assoc
-        ([ "event", `String "keeper_docker_mount_failure"
-         ; "mount_path", `String mount_path
-         ; "base_path_hash", `String base_path_hash
-         ; "keeper", `String keeper_name
-         ; "output_excerpt", `String (docker_failure_output_for_log output)
-         ]
-         @ optional_json_string_field "image" image
-         @ optional_json_string_field "status" status_label
-         @ optional_json_string_field "container_kind"
-           (Option.map Keeper_sandbox_runtime_classify.container_kind_to_string container_kind)
-         @ optional_json_string_field "network" network_label))
-;;

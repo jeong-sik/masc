@@ -45,7 +45,9 @@ val http_error_retryable : http_error -> bool
 (** [true] for transport failures, HTTP 5xx and 429. A decode error or a 4xx
     fails the same way on the next poll. *)
 
-(** What became of a write whose reply is an error. *)
+(** What became of a write whose reply is an error. Not for a write whose answer
+    is only acknowledged: there a 2xx that says [ok: false] is a [Decode_error]
+    too, and it refuses the write. *)
 type write_outcome =
   | Write_refused  (** It was not done. *)
   | Write_applied  (** It was done, and its answer could not be read. *)

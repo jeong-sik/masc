@@ -181,14 +181,6 @@ let test_running_sweep_does_not_mutate_volumes () =
                  ~operation_runner:None config with
          | Ok count -> check int "all fixture owners installed" 3 count
          | Error error -> fail (Keeper_owner_registry.install_error_to_string error));
-        List.iter
-          (fun keeper ->
-             match Keeper_owner_registry.run_maintenance_if_idle ~defer_to_chat:true
-                     ~base_path:base ~keeper_name:keeper (fun () -> ()) with
-             | Ok (`Ran ()) -> ()
-             | Ok (`Busy _) -> fail "fixture owner is not idle"
-             | Error error -> fail (Keeper_owner_registry.command_error_to_string error))
-          fixture_keepers;
         let owners =
           List.map
             (fun keeper ->
@@ -211,6 +203,18 @@ let test_running_sweep_does_not_mutate_volumes () =
                  | None -> ())
               owners) ();
         Eio.Switch.on_release owners_sw (fun () -> Sse.unsubscribe_external subscriber);
+        List.iter
+          (fun keeper ->
+             match Keeper_owner_registry.run_maintenance_if_idle ~defer_to_chat:true
+                     ~base_path:base ~keeper_name:keeper (fun () -> ()) with
+             | Ok (`Ran ()) -> ()
+             | Ok (`Busy _) -> fail "fixture owner is not idle"
+             | Error error -> fail (Keeper_owner_registry.command_error_to_string error))
+          fixture_keepers;
+        check (list string) "the subscriber hears every maintenance lane"
+          (List.sort String.compare fixture_keepers)
+          (List.sort_uniq String.compare !maintenance_admissions);
+        maintenance_admissions := [];
         Eio.Switch.run (fun service_sw ->
           Sweep.start ~sw:service_sw ~clock:one_sweep_clock ~config);
         check (list string) "no Owner maintenance admitted during the sweep"

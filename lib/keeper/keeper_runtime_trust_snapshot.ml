@@ -347,7 +347,7 @@ let approval_state_json ~pending_approval_projection
       ("decision_source", Json_util.string_opt_to_json decision_source);
       ("latest_event_kind", Json_util.string_opt_to_json latest_event_kind);
       ( "latest_event_at",
-        match Option.bind latest_approval_audit (json_float_opt_member "ts") with
+        match Option.bind latest_approval_audit (Keeper_row_facts.unique_time "ts") with
         | Some ts -> `String (Masc_domain.iso8601_of_unix_seconds ts)
         | None -> `Null );
       ( "rule_id",
@@ -518,9 +518,10 @@ let latest_causal_event_of ~blocker_event timeline =
   | Some event -> event
   | None -> latest_causal_from_timeline timeline
 
-let turn_events (turn : Turn.t) =
+let turn_events ~observed_at_unix (turn : Turn.t) =
   [ turn.terminal_event
-  ; Option.bind turn.decision (decision_timeline_event ?next_human_action:turn.next_action)
+  ; Option.bind turn.decision
+      (decision_timeline_event ?next_human_action:turn.next_action ~observed_at_unix)
   ; Option.bind turn.receipt (fun row ->
       receipt_timeline_event ?next_human_action:turn.next_action row.json)
   ]
@@ -534,8 +535,9 @@ let latest_causal_event_summary ~observed_at_unix ~meta ~turn
     runtime_blocker_timeline_event ~observed_at_unix ~meta ~next_human_action
       runtime_blocker
   in
-  Option.to_list (Option.bind latest_approval_audit approval_event_timeline_event)
-  |> sort_timeline_events ~completed_turn:(turn_events turn)
+  Option.to_list
+    (Option.bind latest_approval_audit (approval_event_timeline_event ~observed_at_unix))
+  |> sort_timeline_events ~completed_turn:(turn_events ~observed_at_unix turn)
        ~tool_calls:(Option.to_list latest_tool_call)
   |> fun events -> latest_causal_event_of ~blocker_event (`List events)
 
@@ -841,10 +843,10 @@ let causal_timeline_json ~observed_at_unix ~tool_calls
     ~turn ~runtime_blocker ~next_human_action
     ~pending_approval_projection =
   let approval_events =
-    List.filter_map approval_event_timeline_event recent_approval_audit_rows
+    List.filter_map (approval_event_timeline_event ~observed_at_unix) recent_approval_audit_rows
   in
   let transition_events =
-    List.filter_map transition_timeline_event recent_transition_rows
+    List.map (transition_timeline_event ~observed_at_unix) recent_transition_rows
   in
   let blocker_events =
     runtime_blocker_timeline_event ~observed_at_unix ~meta ~next_human_action
@@ -856,8 +858,8 @@ let causal_timeline_json ~observed_at_unix ~tool_calls
     | Some entries ->
         (* The queue already put newest observations first. Later ones
            cannot enter the displayed prefix, even when timestamps tie. *)
-        entries |> List.to_seq |> Seq.filter_map live_pending_approval_timeline_event
-        |> Seq.take timeline_limit |> List.of_seq
+        take timeline_limit entries
+        |> List.map (live_pending_approval_timeline_event ~observed_at_unix)
     | None -> []
   in
   let approval_queue_state_events =
@@ -872,7 +874,7 @@ let causal_timeline_json ~observed_at_unix ~tool_calls
      fields, so the presentation is never an event identifier. *)
   approval_events @ transition_events
   @ blocker_events @ live_pending_events @ approval_queue_state_events
-  |> sort_timeline_events ~completed_turn:(turn_events turn) ~tool_calls
+  |> sort_timeline_events ~completed_turn:(turn_events ~observed_at_unix turn) ~tool_calls
   |> take timeline_limit
   |> fun items -> `List items
 

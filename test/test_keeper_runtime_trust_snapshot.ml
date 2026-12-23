@@ -2058,7 +2058,8 @@ let test_current_decision_events () =
         [ "event", `String "turn"; "outcome", `String wire
         ; "ts_unix", `Float 1_700_000_000.5; "trace_id", `String "trace"; "turn_id", `Int 7 ]
       in
-      let event = Option.get (Masc.Keeper_runtime_trust_timeline.decision_timeline_event row) in
+      let event = Option.get
+        (Masc.Keeper_runtime_trust_timeline.decision_timeline_event ~observed_at_unix:1_700_000_100. row) in
       let open Yojson.Safe.Util in
       Alcotest.(check string) wire expected_severity (member "severity" event |> to_string);
       Alcotest.(check int) "Keeper turn" 7 (member "keeper_turn_id" event |> to_int))
@@ -2067,28 +2068,65 @@ let test_current_decision_events () =
 
 let test_decision_event_requires_writer_evidence () =
   let module Timeline = Masc.Keeper_runtime_trust_timeline in
-  let missing label projected = Alcotest.(check bool) label true (Option.is_none projected) in
-  missing "pending approval with no valid time"
-    (Timeline.live_pending_approval_timeline_event (`Assoc [ "requested_at", `Float 1e18 ]));
-  missing "approval audit with no valid time"
-    (Timeline.approval_event_timeline_event (`Assoc [ "event", `String "pending"; "ts", `Float 1e18 ]));
-  missing "transition with no valid time"
-    (Timeline.transition_timeline_event (`Assoc [ "wall_clock_at_decision", `Int max_int ]));
+  let observed_at_unix = 1_700_000_100. in
+  let kept label event =
+    let open Yojson.Safe.Util in
+    Alcotest.(check (float 0.)) (label ^ " is dated by the observation") observed_at_unix
+      (member "ts_unix" event |> to_float);
+    Alcotest.(check bool) (label ^ " is only an observation") true
+      (member "observation_only" event |> to_bool);
+    Alcotest.(check bool) (label ^ " says its time was unreadable") true
+      (String.ends_with ~suffix:"recorded time unreadable" (member "summary" event |> to_string))
+  in
+  kept "a pending approval"
+    (Timeline.live_pending_approval_timeline_event ~observed_at_unix
+       (`Assoc [ "requested_at", `Float 1e18 ]));
+  kept "an approval audit row"
+    (Option.get (Timeline.approval_event_timeline_event ~observed_at_unix
+       (`Assoc [ "event", `String "pending"; "ts", `Float 1e18 ])));
+  kept "a transition"
+    (Timeline.transition_timeline_event ~observed_at_unix
+       (`Assoc [ "wall_clock_at_decision", `Int max_int ]));
   let event = "event", `String "turn" and turn = "turn_id", `Int 3 in
   let outcome = "outcome", `String (Keeper_decision_outcome.to_string Success) in
   let at = "ts_unix", `Float 1_700_000_000. and old = "wall_clock", `Float 1_700_000_000. in
+  let decision fields = Timeline.decision_timeline_event ~observed_at_unix (`Assoc fields) in
+  List.iter (fun clock -> kept "a decision" (Option.get (decision (event :: outcome :: turn :: clock))))
+    [ [old]; ["ts_unix", `Float 1e18]; ["ts_unix", `Int max_int]; [at; at] ];
   List.iter (fun fields ->
-    Alcotest.(check bool) "no inferred outcome" true
-      (Option.is_none (Timeline.decision_timeline_event (`Assoc fields))))
+    Alcotest.(check bool) "no inferred outcome" true (Option.is_none (decision fields)))
     [ [old; "turn_verdict", `String "run"; turn]
-    ; [event; outcome; turn; old]
-    ; [event; outcome; turn; "ts_unix", `Float 1e18]
-    ; [event; outcome; turn; "ts_unix", `Int max_int]
-    ; [event; outcome; turn; at; at]
     ; [event; outcome; at; turn; turn]
     ; [event; outcome; at; turn; outcome]
     ; ["event", `String "tool_call"; outcome; turn; at]
     ; [event; "outcome", `String "unmapped"; turn; at] ]
+;;
+
+let test_impossible_approval_clocks_stay_visible () =
+  let name = "impossible-approval-clocks" in
+  with_turn_sources name @@ fun config _ _ _ ->
+  let audit =
+    Dated_jsonl.open_store
+      Dated_jsonl.Store.(at (root_of_base_path ~base_path:config.base_path) Root.Audit_approvals)
+  in
+  Dated_jsonl.append audit
+    (`Assoc [ "event", `String "pending"; "ts", `Float 1e18; "keeper", `String name; "tool", `String "work" ]);
+  let request =
+    `Assoc [ "id", `String "a"; "requested_at", `Float 1e18
+           ; "keeper_name", `String name; "tool_name", `String "work" ]
+  in
+  let meta = make_meta name in
+  let full = K.For_testing.snapshot_json_inner_with_pending_reader ~config ~meta
+      ~read_pending:(fun ~base_path:_ -> Ok [ request ])
+  in
+  let open Yojson.Safe.Util in
+  let kinds = full |> member "causal_timeline" |> to_list |> List.map (fun e -> member "kind" e |> to_string) in
+  List.iter (fun kind -> Alcotest.(check bool) (kind ^ " stays on the timeline") true (List.mem kind kinds))
+    [ "approval_pending_live"; "approval_requested" ];
+  List.iter (fun json ->
+    Alcotest.(check bool) "an impossible audit time is not shown as a date" true
+      (json |> member "approval" |> member "latest_event_at" = `Null))
+    [ K.summary_json ~config ~meta; full ]
 ;;
 
 let test_terminal_event_wins_equal_times () =
@@ -3928,6 +3966,8 @@ let () =
         ; Alcotest.test_case "composite requires effect inspection" `Quick test_composite_effect
         ; Alcotest.test_case "action on equal timestamps" `Quick test_terminal_event_wins_equal_times
         ; Alcotest.test_case "same-second approval requests" `Quick test_parallel_approval_events
+        ; Alcotest.test_case "approvals with impossible clocks stay visible" `Quick
+            test_impossible_approval_clocks_stay_visible
         ; Alcotest.test_case "direct turn completion and fractional tool times" `Quick test_tool_then_receipt
         ; Alcotest.test_case "turn boundary at equal timestamps" `Quick (test_calls_tie_across_turns 0.)
         ; Alcotest.test_case "turn boundary at equal subsecond timestamps" `Quick (test_calls_tie_across_turns 0.125)

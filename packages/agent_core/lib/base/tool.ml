@@ -302,7 +302,7 @@ let wire_json_of_schema schema =
 ;;
 
 (* What one tool costs the request that carries it. Exported so a caller
-   measuring the surface cannot reach for [Types.tool_schema_to_yojson]
+   measuring the surface cannot reach for [Types.tool_schema_to_json]
    instead: that one also emits [parameters], the derived validation view no
    provider receives, which put masc's Execute at 10,396 bytes against the
    7,239 it sends. *)

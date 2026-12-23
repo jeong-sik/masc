@@ -237,7 +237,7 @@ val wire_bytes_of_schema : Types.tool_schema -> int
     publishing the same length; serialization runs outside the cache mutex.
 
     Named here so a caller measuring the tool surface has a right answer
-    within reach. Measuring {!Types.tool_schema_to_yojson} instead counts
+    within reach. Measuring {!Types.tool_schema_to_json} instead counts
     ["parameters"] too — the derived validation view that no provider
     receives — and reports a surface nobody is charged for. *)
 

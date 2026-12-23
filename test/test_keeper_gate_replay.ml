@@ -1351,7 +1351,7 @@ module Media_replay_tests = struct
   module Gate = Keeper_gate
   module Replay = Keeper_gate_replay
   module Remote = Keeper_sandbox_remote
-  module Sdk = Agent_core_protocol.Mcp_schema.Sdk_types
+  module Sdk = Agent_core_protocol.Mcp.Sdk_types
 
   let get show = function Ok value -> value | Error error -> Alcotest.fail (show error)
   let strings result = get Fun.id result

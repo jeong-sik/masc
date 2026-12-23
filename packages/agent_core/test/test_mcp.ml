@@ -1,12 +1,9 @@
 (** Unit tests for the MCP module.
     Tests pure functions only — no subprocess spawning.
 
-    After the SDK migration (mcp-protocol-sdk v0.10.0), JSON-RPC
-    encoding/decoding and MCP type parsing are handled by the SDK.
-    These tests cover the agent_core-specific bridge layer:
+    These tests cover:
     - JSON Schema -> agent-core tool_param conversion
-    - MCP tool -> SDK Tool.t bridge
-    - SDK Mcp_types.tool -> agent_core mcp_tool conversion *)
+    - text extraction from MCP tool results *)
 
 open Agent_core
 
@@ -33,6 +30,12 @@ let make_tool_result ?is_error ?structured_content content =
 
 let check_param_type = Alcotest.testable Types.pp_param_type (fun a b -> a = b)
 
+let json_schema_to_params schema =
+  match Types.json_schema_to_params_result schema with
+  | Ok params -> params
+  | Error detail -> Alcotest.failf "schema rejected: %s" detail
+;;
+
 let test_type_mapping () =
   let cases =
     [ "string", Types.String
@@ -45,16 +48,15 @@ let test_type_mapping () =
   in
   List.iter
     (fun (input, expected) ->
-       Alcotest.check
-         check_param_type
+       Alcotest.(check (result check_param_type string))
          input
-         expected
-         (Mcp.json_schema_type_to_param_type input))
+         (Ok expected)
+         (Types.json_schema_type_to_param_type_result input))
     cases
 ;;
 
 let test_type_mapping_unknown_fails () =
-  match Mcp.json_schema_type_to_param_type_result "unknown_type" with
+  match Types.json_schema_type_to_param_type_result "unknown_type" with
   | Error _ -> ()
   | Ok _ -> Alcotest.fail "expected unknown JSON Schema type to fail"
 ;;
@@ -72,7 +74,7 @@ let test_json_schema_to_params () =
     "required": ["city"]
   }|}
   in
-  let params = Mcp.json_schema_to_params schema in
+  let params = json_schema_to_params schema in
   Alcotest.(check int) "param count" 3 (List.length params);
   let city = List.hd params in
   Alcotest.(check string) "city name" "city" city.name;
@@ -87,7 +89,7 @@ let test_json_schema_to_params () =
 
 let test_json_schema_empty () =
   let schema = Yojson.Safe.from_string {|{"type": "object"}|} in
-  let params = Mcp.json_schema_to_params schema in
+  let params = json_schema_to_params schema in
   Alcotest.(check int) "empty params" 0 (List.length params)
 ;;
 
@@ -101,7 +103,7 @@ let test_json_schema_no_required () =
     }
   }|}
   in
-  let params = Mcp.json_schema_to_params schema in
+  let params = json_schema_to_params schema in
   Alcotest.(check int) "one param" 1 (List.length params);
   Alcotest.(check bool) "not required" false (List.hd params).required
 ;;
@@ -116,7 +118,7 @@ let test_json_schema_no_description () =
     }
   }|}
   in
-  let params = Mcp.json_schema_to_params schema in
+  let params = json_schema_to_params schema in
   Alcotest.(check string) "default desc" "" (List.hd params).description;
   Alcotest.check check_param_type "bool type" Types.Boolean (List.hd params).param_type
 ;;
@@ -131,7 +133,7 @@ let test_json_schema_missing_property_type_is_not_projected () =
     }
   }|}
   in
-  match Mcp.json_schema_to_params_result schema with
+  match Types.json_schema_to_params_result schema with
   | Error detail -> Alcotest.failf "valid untyped property rejected: %s" detail
   | Ok params ->
     Alcotest.(check int) "unprojectable property omitted" 0 (List.length params)
@@ -147,7 +149,7 @@ let test_json_schema_nullable_union_uses_concrete_type () =
     }
   }|}
   in
-  let params = Mcp.json_schema_to_params schema in
+  let params = json_schema_to_params schema in
   let label = List.hd params in
   Alcotest.(check string) "label name" "label" label.name;
   Alcotest.check check_param_type "nullable string" Types.String label.param_type
@@ -163,7 +165,7 @@ let test_json_schema_union_unknown_type_fails () =
     }
   }|}
   in
-  match Mcp.json_schema_to_params_result schema with
+  match Types.json_schema_to_params_result schema with
   | Error _ -> ()
   | Ok _ -> Alcotest.fail "expected unknown union type to fail"
 ;;
@@ -178,7 +180,7 @@ let test_json_schema_union_null_only_is_not_projected () =
     }
   }|}
   in
-  match Mcp.json_schema_to_params_result schema with
+  match Types.json_schema_to_params_result schema with
   | Error detail -> Alcotest.failf "valid null-only property rejected: %s" detail
   | Ok params -> Alcotest.(check int) "null-only property omitted" 0 (List.length params)
 ;;
@@ -193,7 +195,7 @@ let test_json_schema_union_multiple_concrete_types_is_not_projected () =
     }
   }|}
   in
-  match Mcp.json_schema_to_params_result schema with
+  match Types.json_schema_to_params_result schema with
   | Error detail -> Alcotest.failf "valid multi-type property rejected: %s" detail
   | Ok params -> Alcotest.(check int) "multi-type property omitted" 0 (List.length params)
 ;;
@@ -207,7 +209,7 @@ let test_json_schema_integer_number_union_uses_number () =
     "required": ["value"]
   }|}
   in
-  match Mcp.json_schema_to_params_result schema with
+  match Types.json_schema_to_params_result schema with
   | Error detail -> Alcotest.failf "representable numeric union rejected: %s" detail
   | Ok [ param ] ->
     Alcotest.check check_param_type "integer plus number" Types.Number param.param_type
@@ -230,7 +232,7 @@ let test_json_schema_mixed_numeric_enum_uses_number () =
     "required": ["ratio"]
   }|}
   in
-  match Mcp.json_schema_to_params_result schema with
+  match Types.json_schema_to_params_result schema with
   | Error detail -> Alcotest.failf "representable numeric enum rejected: %s" detail
   | Ok [ param ] ->
     Alcotest.check check_param_type "integer plus number" Types.Number param.param_type;
@@ -251,59 +253,12 @@ let test_json_schema_heterogeneous_enum_omits_property () =
     "properties": {"mixed": {"enum": [1, "a"]}}
   }|}
   in
-  match Mcp.json_schema_to_params_result schema with
+  match Types.json_schema_to_params_result schema with
   | Error detail -> Alcotest.failf "heterogeneous enum rejected: %s" detail
   | Ok params -> Alcotest.(check int) "heterogeneous enum omitted" 0 (List.length params)
 ;;
 
-(* ── agent-core tool -> agent_core mcp_tool conversion ─────────────────────────── *)
-
-let test_mcp_tool_of_agent_core_tool () =
-  let agent_core_tool : Mcp_protocol.Mcp_types.tool =
-    { name = "read_file"
-    ; description = Some "Read a file"
-    ; input_schema =
-        `Assoc
-          [ "type", `String "object"
-          ; ( "properties"
-            , `Assoc
-                [ ( "path"
-                  , `Assoc
-                      [ "type", `String "string"; "description", `String "File path" ] )
-                ] )
-          ; "required", `List [ `String "path" ]
-          ]
-    ; title = None
-    ; annotations = None
-    ; icon = None
-    ; output_schema = None
-    ; execution = None
-    }
-  in
-  let mcp_tool = Mcp.mcp_tool_of_agent_core_tool agent_core_tool in
-  Alcotest.(check string) "name" "read_file" mcp_tool.name;
-  Alcotest.(check string) "description" "Read a file" mcp_tool.description;
-  let params = Mcp.json_schema_to_params mcp_tool.input_schema in
-  Alcotest.(check int) "param count" 1 (List.length params);
-  Alcotest.(check string) "param name" "path" (List.hd params).name;
-  Alcotest.(check bool) "param required" true (List.hd params).required
-;;
-
-let test_mcp_tool_of_agent_core_tool_no_description () =
-  let agent_core_tool : Mcp_protocol.Mcp_types.tool =
-    { name = "bare"
-    ; description = None
-    ; input_schema = `Assoc [ "type", `String "object"; "properties", `Assoc [] ]
-    ; title = None
-    ; annotations = None
-    ; icon = None
-    ; output_schema = None
-    ; execution = None
-    }
-  in
-  let mcp_tool = Mcp.mcp_tool_of_agent_core_tool agent_core_tool in
-  Alcotest.(check string) "default desc" "" mcp_tool.description
-;;
+(* ── text_of_tool_result tests ──────────────────────────────── *)
 
 let test_text_of_tool_result () =
   let result : Mcp_protocol.Mcp_types.tool_result =
@@ -367,55 +322,6 @@ let test_text_of_tool_result_large_exact () =
   Alcotest.(check string) "large exact" text (Mcp.text_of_tool_result result)
 ;;
 
-(* ── mcp_tool_of_json tests ─────────────────────────────────── *)
-
-let test_mcp_tool_of_json_valid () =
-  let json =
-    `Assoc
-      [ "name", `String "my_tool"
-      ; "description", `String "Does things"
-      ; "inputSchema", `Assoc [ "type", `String "object" ]
-      ]
-  in
-  match Mcp.mcp_tool_of_json json with
-  | Some t ->
-    Alcotest.(check string) "name" "my_tool" t.name;
-    Alcotest.(check string) "desc" "Does things" t.description
-  | None -> Alcotest.fail "expected Some"
-;;
-
-let test_mcp_tool_of_json_input_schema_underscore () =
-  let json =
-    `Assoc [ "name", `String "t2"; "input_schema", `Assoc [ "type", `String "object" ] ]
-  in
-  match Mcp.mcp_tool_of_json json with
-  | Some t -> Alcotest.(check string) "name" "t2" t.name
-  | None -> Alcotest.fail "expected Some for input_schema"
-;;
-
-let test_mcp_tool_of_json_missing_name () =
-  (* After fix: tools without a name are skipped (returns None) *)
-  let json = `Assoc [ "description", `String "no name"; "inputSchema", `Assoc [] ] in
-  match Mcp.mcp_tool_of_json json with
-  | None -> ()
-  | Some _ -> Alcotest.fail "expected None for missing name"
-;;
-
-let test_mcp_tool_of_json_missing_schema () =
-  let json = `Assoc [ "name", `String "bare" ] in
-  match Mcp.mcp_tool_of_json json with
-  | Some t ->
-    (* Schema defaults to empty Assoc *)
-    Alcotest.(check string) "name" "bare" t.name
-  | None -> Alcotest.fail "expected Some"
-;;
-
-let test_mcp_tool_of_json_non_assoc () =
-  match Mcp.mcp_tool_of_json (`String "not an object") with
-  | None -> ()
-  | Some _ -> Alcotest.fail "expected None for non-assoc"
-;;
-
 (* ── Test runner ────────────────────────────────────────────────── *)
 
 let () =
@@ -462,13 +368,8 @@ let () =
             `Quick
             test_json_schema_heterogeneous_enum_omits_property
         ] )
-    ; ( "sdk_bridge"
-      , [ test_case "mcp_tool_of_agent_core_tool" `Quick test_mcp_tool_of_agent_core_tool
-        ; test_case
-            "agent_core_tool no description"
-            `Quick
-            test_mcp_tool_of_agent_core_tool_no_description
-        ; test_case "text_of_tool_result" `Quick test_text_of_tool_result
+    ; ( "text_of_tool_result"
+      , [ test_case "text_of_tool_result" `Quick test_text_of_tool_result
         ; test_case "text_of_tool_result empty" `Quick test_text_of_tool_result_empty
         ; test_case
             "text_of_tool_result non-text only"
@@ -482,16 +383,6 @@ let () =
             "text_of_tool_result large exact"
             `Quick
             test_text_of_tool_result_large_exact
-        ] )
-    ; ( "mcp_tool_of_json"
-      , [ test_case "valid" `Quick test_mcp_tool_of_json_valid
-        ; test_case
-            "input_schema underscore"
-            `Quick
-            test_mcp_tool_of_json_input_schema_underscore
-        ; test_case "missing name" `Quick test_mcp_tool_of_json_missing_name
-        ; test_case "missing schema" `Quick test_mcp_tool_of_json_missing_schema
-        ; test_case "non-assoc" `Quick test_mcp_tool_of_json_non_assoc
         ] )
     ]
 ;;

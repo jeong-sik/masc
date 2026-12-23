@@ -1,9 +1,8 @@
 (** Deep coverage tests for lib/protocol/mcp.ml.
 
     Targets the 116 uncovered lines (54.33% coverage).
-    Focuses on pure functions that do not require Eio context:
-    - text_of_tool_result: exact content block extraction
-    - mcp_tool_of_json: JSON tool definition parsing *)
+    Focuses on text_of_tool_result, which needs no Eio context: exact content
+    block extraction. *)
 
 open Agent_core
 module Sdk_types = Mcp_protocol.Mcp_types
@@ -78,69 +77,6 @@ let test_text_large_exact () =
   Alcotest.(check string) "large text exact" text (Mcp.text_of_tool_result result)
 ;;
 
-(* ── mcp_tool_of_json tests ──────────────────────────────────── *)
-
-let test_tool_json_complete () =
-  let json =
-    `Assoc
-      [ "name", `String "search"
-      ; "description", `String "Search things"
-      ; ( "inputSchema"
-        , `Assoc
-            [ "type", `String "object"
-            ; "properties", `Assoc [ "query", `Assoc [ "type", `String "string" ] ]
-            ] )
-      ]
-  in
-  match Mcp.mcp_tool_of_json json with
-  | Some t ->
-    Alcotest.(check string) "name" "search" t.name;
-    Alcotest.(check string) "desc" "Search things" t.description
-  | None -> Alcotest.fail "expected Some"
-;;
-
-let test_tool_json_no_name () =
-  let json = `Assoc [ "description", `String "orphan" ] in
-  Alcotest.(check bool) "None" true (Mcp.mcp_tool_of_json json = None)
-;;
-
-let test_tool_json_name_is_int () =
-  let json = `Assoc [ "name", `Int 42; "description", `String "bad name type" ] in
-  Alcotest.(check bool) "None for int name" true (Mcp.mcp_tool_of_json json = None)
-;;
-
-let test_tool_json_not_assoc () =
-  Alcotest.(check bool) "None for string" true (Mcp.mcp_tool_of_json (`String "hi") = None);
-  Alcotest.(check bool) "None for list" true (Mcp.mcp_tool_of_json (`List []) = None);
-  Alcotest.(check bool) "None for int" true (Mcp.mcp_tool_of_json (`Int 5) = None)
-;;
-
-let test_tool_json_no_description () =
-  let json = `Assoc [ "name", `String "bare_tool"; "inputSchema", `Assoc [] ] in
-  match Mcp.mcp_tool_of_json json with
-  | Some t -> Alcotest.(check string) "empty desc" "" t.description
-  | None -> Alcotest.fail "expected Some"
-;;
-
-let test_tool_json_input_schema_underscore () =
-  let json =
-    `Assoc [ "name", `String "t"; "input_schema", `Assoc [ "type", `String "object" ] ]
-  in
-  match Mcp.mcp_tool_of_json json with
-  | Some t -> Alcotest.(check string) "name" "t" t.name
-  | None -> Alcotest.fail "expected Some with input_schema"
-;;
-
-let test_tool_json_no_schema () =
-  let json = `Assoc [ "name", `String "minimal" ] in
-  match Mcp.mcp_tool_of_json json with
-  | Some t ->
-    Alcotest.(check string) "default schema" "minimal" t.name;
-    (* Schema should default to empty Assoc *)
-    Alcotest.(check bool) "schema is assoc" true (t.input_schema = `Assoc [])
-  | None -> Alcotest.fail "expected Some"
-;;
-
 (* ── Runner ───────────────────────────────────────────────────── *)
 
 let () =
@@ -152,18 +88,6 @@ let () =
         ; Alcotest.test_case "empty content" `Quick test_text_empty_content
         ; Alcotest.test_case "image only" `Quick test_text_image_only
         ; Alcotest.test_case "large exact" `Quick test_text_large_exact
-        ] )
-    ; ( "mcp_tool_of_json"
-      , [ Alcotest.test_case "complete" `Quick test_tool_json_complete
-        ; Alcotest.test_case "no name" `Quick test_tool_json_no_name
-        ; Alcotest.test_case "name is int" `Quick test_tool_json_name_is_int
-        ; Alcotest.test_case "not assoc" `Quick test_tool_json_not_assoc
-        ; Alcotest.test_case "no description" `Quick test_tool_json_no_description
-        ; Alcotest.test_case
-            "input_schema underscore"
-            `Quick
-            test_tool_json_input_schema_underscore
-        ; Alcotest.test_case "no schema" `Quick test_tool_json_no_schema
         ] )
     ]
 ;;

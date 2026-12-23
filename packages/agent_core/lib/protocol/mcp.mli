@@ -7,35 +7,7 @@
     @stability Internal
     @since 0.93.1 *)
 
-(** {1 Re-exported schema types} *)
-
-(** Re-exports from {!Mcp_schema}. *)
-
-type mcp_tool = Mcp_schema.mcp_tool =
-  { name : string
-  ; description : string
-  ; input_schema : Yojson.Safe.t
-  }
-
-val json_schema_type_to_param_type : string -> Types.param_type
-val json_schema_type_to_param_type_result : string -> (Types.param_type, string) result
-val json_schema_to_params : Yojson.Safe.t -> Types.tool_param list
-val json_schema_to_params_result : Yojson.Safe.t -> (Types.tool_param list, string) result
-val mcp_tool_of_agent_core_tool : Mcp_schema.Sdk_types.tool -> mcp_tool
-
-(** Re-export of {!Mcp_schema.tool_of_input_schema_result}: derives the
-    parameter view from [~input_schema] and keeps that schema as the
-    authoritative wire form, so the two can never disagree. *)
-val tool_of_input_schema_result
-  :  ?descriptor:Tool.descriptor
-  -> ?strict:bool
-  -> name:string
-  -> description:string
-  -> input_schema:Yojson.Safe.t
-  -> (Yojson.Safe.t -> Types.tool_result)
-  -> (Tool.t, string) result
-
-val mcp_tool_of_json : Yojson.Safe.t -> mcp_tool option
+module Sdk_types = Mcp_protocol.Mcp_types
 
 (** {1 Client handle} *)
 
@@ -76,10 +48,10 @@ module Channel : sig
       Response bounds and sampling behavior match [connect]. *)
 
   val initialize : ?client_name:string -> t -> client_version:string -> (unit, Error.t) result
-  val list_tools_full : t -> (Mcp_schema.Sdk_types.tool list, Error.t) result
+  val list_tools_full : t -> (Sdk_types.tool list, Error.t) result
   val call_tool_full :
     t -> name:string -> arguments:Yojson.Safe.t ->
-    (Mcp_schema.Sdk_types.tool_result, Error.t) result
+    (Sdk_types.tool_result, Error.t) result
   (** Preserve the full SDK result and [is_error]. An error does not establish
       that the request was unsent; callers must not infer replay permission. *)
 
@@ -132,10 +104,10 @@ val await_exit : t -> Eio.Process.exit_status
     reply IDs. Outgoing requests and notifications are not response-limited.
     Oversized responses use a neutral bounded error; if its ID alone prevents
     that error from fitting, the transport closes without writing it. *)
-val list_tools_full : t -> (Mcp_schema.Sdk_types.tool list, Error.t) result
+val list_tools_full : t -> (Sdk_types.tool list, Error.t) result
 val call_tool_full :
   t -> name:string -> arguments:Yojson.Safe.t ->
-  (Mcp_schema.Sdk_types.tool_result, Error.t) result
+  (Sdk_types.tool_result, Error.t) result
 
 (** {1 Tool results} *)
-val text_of_tool_result : Mcp_schema.Sdk_types.tool_result -> string
+val text_of_tool_result : Sdk_types.tool_result -> string

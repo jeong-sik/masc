@@ -8,7 +8,7 @@ val mime_type : string
     traversal, including arbitrary reference-shaped structured content. *)
 
 val capture_sdk_reply :
-  Agent_core_protocol.Mcp_schema.Sdk_types.tool_result -> (t, string) result
+  Agent_core_protocol.Mcp.Sdk_types.tool_result -> (t, string) result
 (** Serialize the actual returned SDK value with its official serializer, then
     canonicalize the complete JSON. Preserve all represented content, metadata
     and explicit [Some Null] fields. This cannot recover wire fields already

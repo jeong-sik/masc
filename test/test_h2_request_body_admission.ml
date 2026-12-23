@@ -604,9 +604,10 @@ let test_mcp_rbac_refusal_preserves_request_ids () =
   let non_public_tool = "masc_keeper_clear" in
   let audit_config = Masc.Workspace.default_config base_path in
   let matching_audit_entries () =
-    Masc.Audit_log.read_entries audit_config
-    |> List.filter (fun (entry : Masc.Audit_log.audit_entry) ->
-         entry.action = Masc.Audit_log.Custom "non_public_tool_call"
+    Masc_test_deps.Audit_rows.read audit_config
+    |> List.filter (fun (entry : Masc_test_deps.Audit_rows.row) ->
+         Masc_test_deps.Audit_rows.has_action
+           (Masc.Audit_log.Custom "non_public_tool_call") entry
          && Yojson.Safe.Util.member "tool_name" entry.details = `String non_public_tool)
   in
   check int "no prior non-public fixture audit" 0

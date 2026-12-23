@@ -16,7 +16,7 @@ Scope: current JSONL writer substrates and store inventory under `<base-path>/.m
 
 | Store family | Runtime path contract | Writer | Reader / projection | Current schema owner | Notes |
 | --- | --- | --- | --- | --- | --- |
-| Audit log | `.masc/audit/YYYY-MM/DD.jsonl` | `Dated_jsonl.append` (`Dated_jsonl.Store`) | `Dated_jsonl.read_recent` | `Audit_log.entry_to_json` / parser | Shared store per base dir; pruned by `[maintenance] jsonl_retention_days`. |
+| Audit log | `.masc/audit/YYYY-MM/DD.jsonl` | `Dated_jsonl.append_with_file_lock` (`Dated_jsonl.Store`) | None in the product; a person reads the day files | `Audit_log.entry_to_json` | Shared store per base dir; pruned by `[maintenance] jsonl_retention_days`. |
 | Telemetry | `.masc/telemetry/YYYY-MM/DD.jsonl` | `Dated_jsonl.append` (`Dated_jsonl.Store`) | `Dated_jsonl.read_recent`, parse/drop metrics | `Telemetry_eio.event_record_to_yojson` | Pruned by `[maintenance] jsonl_retention_days`. |
 | Tool usage | `.masc/tool_usage/YYYY-MM/DD.jsonl` | `Dated_jsonl.append` (`Dated_jsonl.Store`) | `Dated_jsonl.read_recent` and coverage-gap path on failures | `Tool_usage_log.record_to_json` | Pruned by `[maintenance] jsonl_retention_days`. |
 | Keeper tool calls | `.masc/tool_calls/YYYY-MM/DD.jsonl` | `Dated_jsonl.append` (`Dated_jsonl.Store`) after UTF-8 sanitization | Dashboard/tool-call readers | `Keeper_tool_call_log` record builders | Sanitizes tool output before append; pruned by `[maintenance] jsonl_retention_days`. |

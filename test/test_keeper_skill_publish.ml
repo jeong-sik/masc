@@ -132,6 +132,11 @@ let call config args =
 
 let string_field name data = Yojson.Safe.Util.(member name data |> to_string)
 
+let skill_audit_entries config =
+  Masc_test_deps.Audit_rows.read config
+  |> List.filter (Masc_test_deps.Audit_rows.has_action (Audit_log.Custom "skill_write"))
+;;
+
 let failed_with ~code ~class_ ~effect_disposition (result, data) =
   check bool "failure class" true
     (result.Keeper_tool_execution.disposition = Tool_result.Failed class_);
@@ -387,9 +392,7 @@ let test_editor_publishes_and_never_overwrites () =
        (Result.is_ok (Skill_catalog_snapshot.resolve_reference snapshot expected_reference))
    | None -> fail "no snapshot after publish");
   (match
-     Audit_log.read_entries config
-     |> List.filter (fun (entry : Audit_log.audit_entry) ->
-       entry.action = Audit_log.Custom "skill_write")
+     skill_audit_entries config
    with
    | [ entry ] ->
      check string "audit actor" keeper_name entry.agent_id;
@@ -410,12 +413,6 @@ let test_editor_publishes_and_never_overwrites () =
 let with_append_guard guard f =
   Dated_jsonl.set_append_guard guard;
   Fun.protect ~finally:(fun () -> Dated_jsonl.set_append_guard (fun append -> append ())) f
-;;
-
-let skill_audit_entries config =
-  Audit_log.read_entries config
-  |> List.filter (fun (entry : Audit_log.audit_entry) ->
-    entry.action = Audit_log.Custom "skill_write")
 ;;
 
 (* Exercise the real editor and audit boundary. A guard can fail either
@@ -562,9 +559,7 @@ let test_publish_behind_an_earlier_source_names_the_winner () =
   check string "the Keeper's SKILL.md is written" original
     (read_file (Filename.concat base_path ".agents/skills/shared/SKILL.md"));
   (match
-     Audit_log.read_entries config
-     |> List.filter (fun (entry : Audit_log.audit_entry) ->
-       entry.action = Audit_log.Custom "skill_write")
+     skill_audit_entries config
    with
    | [ entry ] ->
      check string "audit status" "created_but_shadowed" (string_field "status" entry.details)
@@ -696,7 +691,7 @@ let test_update_replaces_and_republishes () =
           check bool "audit row names the corrected reference" true
             (Yojson.Safe.Util.member "reference" update.details
              = Skill_reference.to_yojson expected);
-          check string "audit agent" keeper_name update.Audit_log.agent_id;
+          check string "audit agent" keeper_name update.agent_id;
           check string "audit row names the overwritten revision" (revision_of original)
             (string_field "previous_revision" update.details)
         | entries ->
@@ -771,7 +766,7 @@ let test_update_edits_a_skill_outside_the_selection () =
          (read_file (Filename.concat base_path previous_body_path));
        match skill_audit_entries config with
        | [ _publish; update ] ->
-         check string "audit agent" keeper_name update.Audit_log.agent_id
+         check string "audit agent" keeper_name update.agent_id
        | entries ->
          fail (Printf.sprintf "expected two skill_write rows, got %d" (List.length entries)))
 ;;

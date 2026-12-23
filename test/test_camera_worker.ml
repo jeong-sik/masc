@@ -655,6 +655,73 @@ let () = at_exit (fun () ->
   Printf.printf "== compared: %d kinds of step\n" (List.length rows);
   List.iter (fun (key, count) -> Printf.printf "== %8d  %s\n" count key) rows)
 
+
+module Old_gate = struct
+[@@@warning "-a"]
+let values headers name =
+  List.filter_map (fun (key, value) ->
+    if String.equal (String.lowercase_ascii key) name then Some value else None) headers
+
+let single headers name = match values headers name with [ value ] -> Some value | [] | _ :: _ -> None
+
+let allowed ~port ~write ~target headers =
+  let host = Printf.sprintf "127.0.0.1:%d" port in
+  let hosted = values headers "host" = [ host ] in
+  (* A clicked link can open the controls, never perform an action. *)
+  let navigation =
+    (not write) && String.equal target "/"
+    && single headers "sec-fetch-mode" = Some "navigate"
+    && single headers "sec-fetch-dest" = Some "document"
+    && single headers "sec-fetch-user" = Some "?1" in
+  if navigation then hosted
+  else
+    let origins = values headers "origin" in
+    let same_origin = match origins with
+      | [] -> not write
+      | [ origin ] -> String.equal origin ("http://" ^ host)
+      | _ :: _ :: _ -> false in
+    let site = match values headers "sec-fetch-site" with
+      | [] -> true
+      | [ site ] -> String.equal site "none" || String.equal site "same-origin"
+      | _ :: _ :: _ -> false in
+    hosted && same_origin && site
+
+end
+
+let the_same_requests_are_answered () =
+  let port = 19473 in
+  let own = "127.0.0.1:19473" in
+  let camera, _ = preview () in
+  let hosts = [ []; [ own ]; [ "localhost:19473" ]; [ "127.0.0.1" ]; [ own; own ]; [ "camera.example:19473" ]; [ "" ] ] in
+  let origins = [ []; [ "http://" ^ own ]; [ "https://" ^ own ]; [ "null" ]; [ "http://camera.example" ];
+                  [ "http://" ^ own; "http://" ^ own ]; [ "http://camera.example"; "http://" ^ own ] ] in
+  let sites = [ []; [ "none" ]; [ "same-origin" ]; [ "same-site" ]; [ "cross-site" ]; [ "none"; "none" ];
+                [ "same-origin"; "cross-site" ]; [ "None" ] ] in
+  let modes = [ []; [ "navigate" ]; [ "cors" ]; [ "navigate"; "navigate" ] ] in
+  let destinations = [ []; [ "document" ]; [ "iframe" ]; [ "document"; "document" ] ] in
+  let users = [ []; [ "?1" ]; [ "?0" ]; [ "?1"; "?1" ] ] in
+  let targets = [ "/"; "/state"; "/event"; "/camera.js"; "/?x"; "//"; "" ] in
+  let count = ref 0 and yes = ref 0 and links = ref 0 in
+  let ( let* ) list f = List.iter f list in
+  let* host = hosts in let* origin = origins in let* site = sites in let* mode = modes in
+  let* destination = destinations in let* user = users in let* target = targets in
+  let given name = List.map (fun value -> name, value) in
+  let headers = given "Host" host @ given "ORIGIN" origin @ given "Sec-Fetch-Site" site @ given "sec-fetch-mode" mode
+                @ given "Sec-Fetch-Dest" destination @ given "Sec-Fetch-User" user in
+  let* meth, write = [ Controls.Get, false; Controls.Post, true ] in
+  let was = Old_gate.allowed ~port ~write ~target headers in
+  let now = match Controls.step camera ~port ~meth ~target ~headers with
+    | Controls.Respond { status = 403; _ } -> false | Controls.Respond _ | Controls.Read_event _ -> true in
+  incr count;
+  if was then incr yes;
+  if was && site = [ "cross-site" ] then incr links;
+  if was <> now then
+    Alcotest.failf "%s to %S with %s: was %b, is %b" (if write then "a post" else "a read") target
+      (String.concat ", " (List.map (fun (name, value) -> name ^ ": " ^ value) headers)) was now;
+  Hashtbl.replace table "REQUESTS COMPARED" !count;
+  Hashtbl.replace table "REQUESTS ANSWERED" !yes;
+  Hashtbl.replace table "REQUESTS ANSWERED FROM ANOTHER SITE" !links
+
 let () =
   Alcotest.run "camera_worker"
     [ "preview",
@@ -665,7 +732,8 @@ let () =
         Alcotest.test_case "a disconnect waits for the page" `Quick
           disconnection_waits_for_the_tab_and_never_confirms_a_late_grant;
         Alcotest.test_case "no device data" `Quick no_device_metadata_or_camera_payload ];
-      "controls", [ Alcotest.test_case "only the local page" `Quick only_the_local_page_protocol_and_origin ];
+      "controls", [ Alcotest.test_case "the same requests are answered" `Quick the_same_requests_are_answered;
+        Alcotest.test_case "only the local page" `Quick only_the_local_page_protocol_and_origin ];
       "changes",
       [ Alcotest.test_case "the host's identifiers" `Quick identifiers_match_the_hosts_webhook_components;
         Alcotest.test_case "only a private key" `Quick only_a_private_key_file;

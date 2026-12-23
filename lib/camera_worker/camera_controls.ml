@@ -1,3 +1,5 @@
+module Laws = Camera_preview_laws
+
 type response = { status : int; body : string; mime : string }
 type step = Respond of response | Read_event of int
 type meth = Get | Post | Other
@@ -31,29 +33,11 @@ let values headers name =
   List.filter_map (fun (key, value) ->
     if String.equal (String.lowercase_ascii key) name then Some value else None) headers
 
-let single headers name = match values headers name with [ value ] -> Some value | [] | _ :: _ -> None
-
-let allowed ~port ~write ~target headers =
-  let host = Printf.sprintf "127.0.0.1:%d" port in
-  let hosted = values headers "host" = [ host ] in
-  (* A clicked link can open the controls, never perform an action. *)
-  let navigation =
-    (not write) && String.equal target "/"
-    && single headers "sec-fetch-mode" = Some "navigate"
-    && single headers "sec-fetch-dest" = Some "document"
-    && single headers "sec-fetch-user" = Some "?1" in
-  if navigation then hosted
-  else
-    let origins = values headers "origin" in
-    let same_origin = match origins with
-      | [] -> not write
-      | [ origin ] -> String.equal origin ("http://" ^ host)
-      | _ :: _ :: _ -> false in
-    let site = match values headers "sec-fetch-site" with
-      | [] -> true
-      | [ site ] -> String.equal site "none" || String.equal site "same-origin"
-      | _ :: _ :: _ -> false in
-    hosted && same_origin && site
+let answered ~port why ~target headers =
+  let given = values headers in
+  Laws.answered (Printf.sprintf "127.0.0.1:%d" port) why
+    { path = target; host = given "host"; origin = given "origin"; site = given "sec-fetch-site";
+      mode = given "sec-fetch-mode"; destination = given "sec-fetch-dest"; user = given "sec-fetch-user" }
 
 (* The media type of a Content-Type value, without its parameters. *)
 let media_type value =
@@ -63,7 +47,7 @@ let media_type value =
 let step preview ~port ~meth ~target ~headers =
   match meth with
   | Get ->
-    if not (allowed ~port ~write:false ~target headers) then Respond (empty 403)
+    if not (answered ~port Laws.Look ~target headers) then Respond (empty 403)
     else if String.equal target "/state" then
       Respond (json 200 (Camera_preview.snapshot_json (Camera_preview.snapshot preview)))
     else
@@ -74,7 +58,7 @@ let step preview ~port ~meth ~target ~headers =
           | Some body -> Respond { status = 200; body; mime }
           | None -> Respond (empty 404)))
   | Post ->
-    if not (allowed ~port ~write:true ~target headers) then Respond (empty 403)
+    if not (answered ~port Laws.Act ~target headers) then Respond (empty 403)
     else if not (String.equal target "/event") then Respond (empty 404)
     else
       (match values headers "content-type", values headers "transfer-encoding",

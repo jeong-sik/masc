@@ -127,7 +127,7 @@ let account settings name =
       in
       let tries = if account.enabled then [ try_out (Account name) ] else [] in
       let take_out =
-        on "d" ~ko:"빼기" ~en:"Take it out"
+        on "d" ~ko:"연결 끊기" ~en:"Disconnect"
           (show (Disconnect { account = name; cost = Not_asked }))
       in
       if has_to_get_in then again @ moves @ tries @ [ take_out ]
@@ -227,12 +227,14 @@ let bindings (store : Models_store.t) (settings : Wire_models.t) (row : Models_r
           (open_model settings (Add (In_job job)));
       ]
 
+let another_line = pair "↑↓" ~ko:"줄 고르기" ~en:"Choose" []
+
 let nothing_chosen =
   let letters =
     List.map (fun letter -> Letter letter) [ "+"; "<"; ">"; "d"; "e"; "l"; "t"; "x" ]
   in
   let says_so key = (key, tell Models_words.choose_again) in
   [
-    pair "↑↓" ~ko:"고르기" ~en:"Choose" [];
+    another_line;
     { hint = None; keys = List.map says_so (Enter :: letters) };
   ]

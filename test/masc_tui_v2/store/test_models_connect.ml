@@ -249,7 +249,10 @@ let test_a_service_that_is_called_by_name () =
   in
   let is_asked_where (panel : Models_panel.t) =
     match panel with
-    | Connect (Open { page = Placing _; _ }) -> true
+    | Connect (Open { page = Placing placing; connections }) ->
+        Alcotest.(check (option int)) "it is known how much the model reads" (Some 500_000)
+          (Models_connect.size_of connections placing);
+        true
     | _ -> false
   in
   let settings = Fixture.settings in
@@ -258,18 +261,57 @@ let test_a_service_that_is_called_by_name () =
   Alcotest.(check bool) "none does, so it is asked where to put the new one" true
     (is_asked_where (leads_to { settings with orders = List.map named settings.orders }))
 
-let test_only_a_login_is_renewed () =
-  let refused : Wire_runtime_standing.t =
-    { state = Blocked_account; cause = Some Cause_credential; until = None }
+let test_where_the_step_for_a_new_account_is () =
+  let number account (put : Models_save.put) orders =
+    Models_check_words.step_added Fixture.settings account ~put orders
   in
-  let wants kind billing =
+  let is says expected found = Alcotest.(check (option int)) says expected found in
+  is "it is the last one of the order" (Some 3)
+    (number "glm-home" (At_the_end_of "main") [ "main" ]);
+  is "nothing comes before the first one" None
+    (number "workshop" (At_the_end_of "spare") [ "spare" ]);
+  is "the first order was made with it" None (number "glm-home" Began [ "main" ]);
+  is "several orders call the account" None
+    (number "glm-home" (At_the_end_of "main") [ "main"; "reviewers" ])
+
+let test_only_a_login_is_renewed () =
+  let wants ?(cause = Wire_runtime_standing.Cause_credential) kind billing =
+    let refused : Wire_runtime_standing.t =
+      { state = Blocked_account; cause = Some cause; until = None }
+    in
     let service = List.hd Fixture.settings.services in
     let account = { (List.hd service.accounts) with billing; standing = Some refused } in
     Models_standing.wants { service with kind } account
   in
   Alcotest.(check bool) "a client that spends a key has nobody to sign in" true
     ([ wants Client Subscription; wants Client Api_key; wants Api Api_key ]
-    = Models_standing.[ Some New_login; Some Its_environment; Some New_key ])
+    = Models_standing.[ Some New_login; Some Its_environment; Some New_key ]);
+  Alcotest.(check bool) "and nobody gives it a key here either" true
+    ([ wants ~cause:Cause_key_missing Client Api_key; wants ~cause:Cause_key_missing Api Api_key ]
+    = Models_standing.[ Some Its_environment; Some New_key ])
+
+(* Neither can be given a key from here, and a person looks for something else. *)
+let test_no_key_is_not_a_refused_key () =
+  let service = List.hd Fixture.settings.services in
+  let said causes =
+    let account nth cause : account =
+      let refused : Wire_runtime_standing.t =
+        { state = Blocked_account; cause = Some cause; until = None }
+      in
+      let name = Printf.sprintf "key-%d" nth in
+      { (List.hd service.accounts) with name; billing = Api_key; standing = Some refused }
+    in
+    let service = { service with accounts = List.mapi account causes } in
+    Models_headline.everybody { Fixture.settings with services = [ service ] }
+  in
+  let missing = Wire_runtime_standing.Cause_key_missing in
+  let refused = Wire_runtime_standing.Cause_credential in
+  let count causes = List.length (said causes) in
+  Alcotest.(check int) "each is said on its own"
+    (count [ missing; missing ] + 1)
+    (count [ missing; refused ]);
+  Alcotest.(check bool) "and not in the same words" true
+    (said [ missing ] <> said [ refused ])
 
 (* Nothing is connected on this screen yet, and there are two Keepers. *)
 let test_the_first_account () =
@@ -341,7 +383,7 @@ let test_the_first_account () =
     sent;
   Alcotest.(check bool) "and the window says that there is an order now" true
     (match (checked store).since with
-     | Connected { began; _ } -> began
+     | Connected { put; _ } -> put = Models_save.Began
      | Asked_for | Got_into -> false)
 
 let test_a_key () =
@@ -432,6 +474,18 @@ let test_a_login () =
      | Connect (Open { page = Choosing _; _ }), Some { what = Account _; _ } -> true
      | _ -> false)
 
+let test_a_login_that_shows_a_code () =
+  let store = says (Begun { login = "l1" }) (fst (claude_login ())) in
+  Alcotest.(check bool) "what the client asks for can be written" true
+    (Models_store.types_text store);
+  let store = says (Page { address = Some page; code = Some "WXYZ-12345" }) store in
+  Alcotest.(check bool) "a code is written on its page, and nothing here" false
+    (Models_store.types_text store);
+  let _, sent = press [ enter ] store in
+  Alcotest.check requests "but the client still gets its Enter"
+    [ Write_to_login { attempt = 1; login = "l1"; input = Setup_login_key Login_key_enter } ]
+    sent
+
 let test_what_is_written_for_a_client () =
   let store = says (Begun { login = "l1" }) (fst (claude_login ())) in
   let code : Wire_runtime.setup_login_input = Setup_login_text "ab-1" in
@@ -516,8 +570,13 @@ let test_a_login_whose_end_is_lost () =
     (snd (press [ enter ] stopped));
   let unknown, sent = known (Error (Say.literal "it took too long")) in
   Alcotest.(check bool) "nor when the server does not say" true (is_over unknown);
-  Alcotest.check requests "but the login can be among those on this computer now"
-    [ Connections ] sent;
+  Alcotest.check requests
+    "it is stopped if it runs, and can be among those on this computer now"
+    [ Stop_login { attempt = 1; login = "l1" }; Connections ]
+    sent;
+  let stopped, sent = known (Ok Nobody_knows) in
+  Alcotest.(check bool) "nor for one that was stopped" true (is_over stopped);
+  Alcotest.check requests "and there is nothing to stop then" [ Connections ] sent;
   let store = told (Models_joining.connections (Ok Fixture.connections)) unknown in
   Alcotest.(check bool) "which are behind this window" true
     (open_now (fst (press [ escape ] store))
@@ -1056,6 +1115,7 @@ let () =
           case "one that is seen late" test_an_account_that_is_seen_late;
           case "a service no order calls" test_a_service_no_order_calls;
           case "a service that is called by name" test_a_service_that_is_called_by_name;
+          case "where its step is" test_where_the_step_for_a_new_account_is;
           case "the first one there is" test_the_first_account;
           case "a key" test_a_key;
           case "a key that is not taken" test_a_key_stays_until_it_is_taken;
@@ -1069,6 +1129,7 @@ let () =
           case "given up" test_a_login_that_is_given_up;
           case "nobody finished" test_a_login_nobody_finished;
           case "nobody heard the end" test_a_login_whose_end_is_lost;
+          case "a code to write on the page" test_a_login_that_shows_a_code;
           case "what is written for the client" test_what_is_written_for_a_client;
           case "what the client writes" test_what_a_client_writes;
         ] );
@@ -1082,6 +1143,7 @@ let () =
           case "an account that is another one by now"
             test_an_account_that_is_another_one_by_now;
           case "a login or a key" test_only_a_login_is_renewed;
+          case "no key or a refused one" test_no_key_is_not_a_refused_key;
         ] );
       ( "asking",
         [

@@ -158,6 +158,14 @@ let next settings connections from = function
           Page (Placing { from; known; model; chosen })
       | None -> get_in connections known None)
 
+let size_of connections { known; model; _ } =
+  let is_it (offer : offer) = String.equal offer.model model.model in
+  let offers (service : Connections.service) = service.offers in
+  service_of connections known
+  |> Option.fold ~none:[] ~some:offers
+  |> List.find_opt is_it
+  |> Fun.flip Option.bind (fun (offer : offer) -> offer.window)
+
 let models connections { known; model; _ } : Connections.suggestion list =
   let others =
     match service_of connections known with

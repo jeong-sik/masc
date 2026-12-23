@@ -599,6 +599,7 @@ let test_apply_folders_and_rows () =
       |> List.sort compare
     in
     let rows = plan () in
+    (* The add-on's package is found although no add-on folder is here yet. *)
     Alcotest.check
       named
       "a folder is one row"

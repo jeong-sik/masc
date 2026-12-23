@@ -19,23 +19,13 @@ type account_presence =
   | Account_holder_expired
   | Account_holder_absent
 
-let not_revoked (state : Authz_state.t) subject =
-  match Authz_state.revocation state subject with
-  | Authz_records.Revocation_state.Not_pending -> true
-  | Authz_records.Revocation_state.Pending -> false
-;;
-
-let active_person (state : Authz_state.t) user_id =
-  Authz_principal_state.is_active state.Authz_state.principals user_id
-  && not_revoked state (Authz_records.Subject.Principal (Authz_types.Principal.Human user_id))
-;;
-
 let active_player_credential (state : Authz_state.t) ~now_ms credential_id =
   match
     Authz_player_credential_state.find_active state.Authz_state.player_credentials
       credential_id ~now_ms
   with
-  | Ok credential when not_revoked state (Authz_records.Subject.Player_credential credential_id) ->
+  | Ok credential
+    when not (Authz_state.is_pending state (Authz_records.Subject.Player_credential credential_id)) ->
     Some credential
   | Ok (_ : Authz_player_credential_state.credential)
   | Error
@@ -59,7 +49,7 @@ let presence_in state ~now_ms holder =
   let person =
     match Authz_types.User_id.of_string holder with
     | Error (_ : Authz_id.error) -> None
-    | Ok user_id when active_person state user_id ->
+    | Ok user_id when Authz_state.person_acts state user_id ->
       Some
         (if Authz_principal_state.is_admin principals user_id
             || Authz_principal_state.is_player principals user_id
@@ -77,7 +67,7 @@ let presence_in state ~now_ms holder =
        let active =
          Authz_player_credential_state.active_for_name credentials ~now_ms player_name
          |> List.exists (fun (credential_id, (_ : Authz_player_credential_state.credential)) ->
-           not_revoked state (Authz_records.Subject.Player_credential credential_id))
+           not (Authz_state.is_pending state (Authz_records.Subject.Player_credential credential_id)))
        in
        let open_but_ended =
          Authz_player_credential_state.bindings credentials
@@ -107,7 +97,7 @@ let seats_in state ~now_ms =
   let people =
     Authz_principal_state.bindings state.Authz_state.principals
     |> List.filter_map (fun (user_id, (_ : Authz_principal_state.principal)) ->
-      if active_person state user_id then Some (Authz_types.User_id.to_string user_id) else None)
+      if Authz_state.person_acts state user_id then Some (Authz_types.User_id.to_string user_id) else None)
   in
   let guests =
     Authz_player_credential_state.bindings state.Authz_state.player_credentials

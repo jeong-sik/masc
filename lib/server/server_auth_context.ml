@@ -29,14 +29,10 @@ let is_local_operator_session ~state (caller : Auth_gate.authenticated) =
   with
   | Authz_types.Principal.Human caller_id, Some local_id ->
     Authz_types.User_id.equal caller_id local_id
-    &&
-    (match
-       Authz_state.revocation
-         state
-         (Authz_records.Subject.Principal (Authz_types.Principal.Human caller_id))
-     with
-     | Authz_records.Revocation_state.Not_pending -> true
-     | Authz_records.Revocation_state.Pending -> false)
+    && not
+         (Authz_state.is_pending
+            state
+            (Authz_records.Subject.Principal (Authz_types.Principal.Human caller_id)))
   | (Authz_types.Principal.Human _ | Authz_types.Principal.Service _), (Some _ | None) ->
     false
 ;;
@@ -104,12 +100,6 @@ type keeper_access_scope = Keeper_access_scope.t =
   | Private_mutate
   | Sandbox_or_stop
   | Operator_admin
-
-let not_revoked (state : Authz_state.t) subject =
-  match Authz_state.revocation state subject with
-  | Authz_records.Revocation_state.Not_pending -> true
-  | Authz_records.Revocation_state.Pending -> false
-;;
 
 (* An HTTP route judges the caller its gate authenticated. *)
 let check_keeper_access ~state ~caller ~scope ~keeper =
@@ -233,9 +223,10 @@ let multi_account_binding_active ~permission binding =
              | Auth.Permission_outside_role | Auth.Permission_outside_set _ -> false
            in
            permitted
-           && not_revoked
-                state
-                (Authz_records.Subject.Principal (Authz_types.Principal.Human user_id))
+           && not
+                (Authz_state.is_pending
+                   state
+                   (Authz_records.Subject.Principal (Authz_types.Principal.Human user_id)))
        in
        match binding with
        | Auth_gate.Player_credential cid ->
@@ -247,7 +238,7 @@ let multi_account_binding_active ~permission binding =
           with
           | Ok (_ : Authz_player_credential_state.credential) ->
             Masc_domain.has_permission Masc_domain.Player permission
-            && not_revoked state (Authz_records.Subject.Player_credential cid)
+            && not (Authz_state.is_pending state (Authz_records.Subject.Player_credential cid))
           | Error
               ( Authz_player_credential_state.Unknown
               | Authz_player_credential_state.Ended
@@ -255,7 +246,7 @@ let multi_account_binding_active ~permission binding =
        | Auth_gate.Session sid ->
          (match Authz_session_state.find_active state.Authz_state.sessions sid ~now_ms with
           | Ok session ->
-            not_revoked state (Authz_records.Subject.Session sid)
+            not (Authz_state.is_pending state (Authz_records.Subject.Session sid))
             && human_active ~as_pat:false session.Authz_session_state.user_id
           | Error
               ( Authz_session_state.Unknown
@@ -264,7 +255,7 @@ let multi_account_binding_active ~permission binding =
        | Auth_gate.Pat pid ->
          (match Authz_pat_state.find_active state.Authz_state.pats pid ~now_ms with
           | Ok pat ->
-            not_revoked state (Authz_records.Subject.Pat pid)
+            not (Authz_state.is_pending state (Authz_records.Subject.Pat pid))
             && Authz_types.Effect_scope.mem
                  Authz_types.Effect.Use_tool
                  pat.Authz_pat_state.scope.Authz_types.Authorization_scope.allowed_effects
@@ -281,7 +272,7 @@ let multi_account_binding_active ~permission binding =
           with
           | Ok (_ : Authz_service_credential_state.credential) ->
             Masc_domain.has_permission Masc_domain.Worker permission
-            && not_revoked state (Authz_records.Subject.Service_credential scid)
+            && not (Authz_state.is_pending state (Authz_records.Subject.Service_credential scid))
           | Error
               ( Authz_service_credential_state.Unknown
               | Authz_service_credential_state.Ended ) -> false))

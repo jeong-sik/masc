@@ -104,6 +104,16 @@ val closable : t -> Authz_external_store.Change.t -> Authz_record.Hash.t list
     [revocation_pending(subject)]). *)
 val revocation : t -> Authz_records.Subject.t -> Authz_records.Revocation_state.t
 
+(** Whether {!revocation} of the subject is [Pending]. *)
+val is_pending : t -> Authz_records.Subject.t -> bool
+
+(** Whether this person is active and not held by a reduction the store gave
+    up. A held person uses neither their session nor their PAT. *)
+val person_acts : t -> Authz_types.User_id.t -> bool
+
+(** Whether this person is an active Admin and not held. *)
+val admin_acts : t -> Authz_types.User_id.t -> bool
+
 (** What the records say of the removal of an account. *)
 type account_removal =
   | Removal_not_begun

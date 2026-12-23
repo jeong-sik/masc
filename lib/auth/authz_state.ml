@@ -69,6 +69,19 @@ let revocation state subject =
   else Authz_records.Revocation_state.Not_pending
 ;;
 
+(* A human whose revocation the store gave up (design 8.3). *)
+let held state user_id =
+  is_pending state (Authz_records.Subject.Principal (Authz_types.Principal.Human user_id))
+;;
+
+let person_acts state user_id =
+  Authz_principal_state.is_active state.principals user_id && not (held state user_id)
+;;
+
+let admin_acts state user_id =
+  Authz_principal_state.is_admin state.principals user_id && not (held state user_id)
+;;
+
 let provider_account_status state provider_account_id =
   Option.map
     (fun ({ owner; kind = _ } : Authz_provider_account_state.account) ->
@@ -131,8 +144,7 @@ let key_to_replace state ~user_id provider_account_id =
 
 let slack_manager state user engine =
   let open Authz_types in
-  Authz_principal_state.is_active state.principals user
-  && not (is_pending state (Authz_records.Subject.Principal (Principal.Human user)))
+  person_acts state user
   && match Authz_keeper_state.engine_owner state.keepers (Engine_name.to_string engine) with
      | None -> false
      | Some Authz_keeper_state.Operator -> Authz_principal_state.is_admin state.principals user
@@ -593,11 +605,6 @@ let admission state ~workspace_id (record : R.t) =
                         (Authz_types.Principal.Human event.Authz_admission_event.user_id)
                   })
          })
-;;
-
-(* A human whose revocation the store gave up (design 8.3). *)
-let held state user_id =
-  is_pending state (Authz_records.Subject.Principal (Authz_types.Principal.Human user_id))
 ;;
 
 (* An Admin assignment raises the role epoch of its principal when it is made

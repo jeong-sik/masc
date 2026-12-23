@@ -7,8 +7,8 @@ Replaces the current machine with the named checkpoint only after it reads; \
 you then hold the controller. Needs the controller free or yours, like \
 masc_dos_load. The key ledger continues from the checkpoint; the game's \
 saves folder is left as it is. No slot lists checkpoints, newest first, a \
-page at a time: when more remain the answer carries next_cursor; pass it as \
-cursor for the next page.
+page at a time, and needs no controller: when more remain the answer carries \
+next_cursor; pass it as cursor for the next page.
 
 Restoring a named slot starts a new machine: its first save copies the \
 autosave to autosave-prev, replacing what autosave-prev held. When both are \

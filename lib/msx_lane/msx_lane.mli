@@ -179,15 +179,15 @@ type medium =
 val same_medium : medium -> medium -> bool
 
 type transition = {
-  before : medium option;  (** what the machine ran when the load began *)
-  after : medium option;  (** what the new machine runs *)
+  before : medium option;  (** what the machine ran when the call began *)
+  after : medium option;  (** what the machine runs now *)
 }
-(** The medium a load replaced and the one it installed, both read inside
-    the critical section the load commits under. A medium is the disk when
-    one is in the drive (the slot is empty then), else the cartridge; [None]
-    with no machine or a bare machine. Two loads that serialise on the lane
-    see distinct transitions: the second one's [before] is the first one's
-    [after]. *)
+(** The medium a load or a {!restore} replaced and the one it installed, both
+    read inside the critical section the call commits under. A medium is the
+    disk when one is in the drive (the slot is empty then), else the
+    cartridge; [None] with no machine or a bare machine. Two calls that
+    serialise on the lane see distinct transitions: the second one's [before]
+    is the first one's [after]. *)
 
 type loaded = {
   observation : observation;
@@ -615,13 +615,24 @@ val checkpoint_info : path:string -> (checkpoint_info, error) result
     that is there and will not read is [Unreadable]; bytes that do not
     parse as a checkpoint envelope are [Invalid_request]. *)
 
+val disk_change_backup_slot : Machine_checkpoint.slot
+(** The slot {!change_disk}'s caller writes the outgoing machine to. *)
+
+val callers_own : Machine_checkpoint.slot -> Machine_checkpoint.slot option
+(** The slot, when a caller may save under it and delete it
+    ({!Machine_checkpoint.callers_own}). [None] for
+    {!disk_change_backup_slot}, in any letter case: the next disk change
+    replaces what is there. Everybody can still list and restore it. *)
+
 type checkpoint_effect = {
   observation : observation;
   mark : change_mark;
   checkpoint_sha256 : string;
+  transition : transition;
 }
-(** Evidence captured by the save/restore producer, with [observation] and
-    [mark] under the machine lock. The digest names the exact bytes saved or
+(** Evidence captured by the save/restore producer, with [observation],
+    [mark] and [transition] under the machine lock. A save leaves the medium
+    as it was. The digest names the exact bytes saved or
     decoded for restore, not a subsequent read of a possibly overwritten slot.
     A later live frame may be from later effects (including another incarnation);
     this mark describes this operation's completed effect, not current state.
@@ -633,8 +644,8 @@ val save : path:string -> cap:Machine_checkpoint.slot_cap -> (checkpoint_effect,
     Does not advance or eject the machine. A [path] that is not there takes
     room under [cap] among the files beside it that end with its extension,
     counted under the lane's lock: past it, or when they cannot be counted,
-    the save is {!No_room}. Every such file counts, the backup {!change_disk}
-    writes too: the count is what a delete can remove. *)
+    the save is {!No_room}. Only {!callers_own} slots count: they are what a
+    delete can remove. *)
 
 val delete :
   dir:string ->

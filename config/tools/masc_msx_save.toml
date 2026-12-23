@@ -3,7 +3,7 @@ domain = "play"
 description = """
 Checkpoint the MSX machine under a name.
 
-Save the complete workspace MSX machine to a named checkpoint without advancing it. Includes CPU, RAM, VRAM, cartridge SRAM, disk bytes and open file positions; survives server restart. Replaces the named slot.
+Save the complete workspace MSX machine to a named checkpoint without advancing it. Includes CPU, RAM, VRAM, cartridge SRAM, disk bytes and open file positions; survives server restart. Replaces the named slot. before-disk-change is written by masc_msx_change_disk itself, so a save to it is refused.
 
 The worker keeps a fixed number of slots. A save under a new name past it is refused and says how many are kept and how many to delete; nothing is removed to make room. Save over a name already kept, or delete with masc_msx_delete."""
 defer_loading = true
@@ -11,5 +11,5 @@ defer_loading = true
 [[params]]
 name = "slot"
 type = "string"
-description = "Checkpoint name: 1..64 letters, digits, underscores or hyphens. Default quick."
+description = "Checkpoint name: 1..64 letters, digits, underscores or hyphens, but not before-disk-change. Default quick."
 default = "quick"

@@ -864,16 +864,16 @@ let departure_notice holder = function
 
 (* The wire carries a boolean; the lane takes a variant, so every call site
    of [Dos_lane.load] and [Dos_lane.restore] states which of the two it means. *)
-let discard_previous_autosave_field = "discard_previous_autosave"
-
 let previous_autosave_consent args =
-  if get_bool args discard_previous_autosave_field false then Dos_lane.Discard_previous_autosave
+  if get_bool args Machine_controller_contract.discard_previous_autosave_field false
+  then Dos_lane.Discard_previous_autosave
   else Dos_lane.Keep_previous_autosave
 ;;
 
 let handle_load ~tool_name ~start_time ~base_path ~agent_name args =
-  match get_string_opt args "program" with
-  | None | Some "" ->
+  match Machine_controller_contract.program_to_load args with
+  | Error message -> reject ~tool_name ~start_time message
+  | Ok None ->
     (* No name: the inventory, so the next call can name a program. Named
        here too: this is the first call a caller makes with nothing loaded,
        and an autosave is worth resuming rather than starting over. *)
@@ -892,7 +892,7 @@ let handle_load ~tool_name ~start_time ~base_path ~agent_name args =
        Log.DosLog.warn "masc_dos_load: the program inventory cannot be listed: %s" reason;
        read_failed ~tool_name ~start_time ~data:(reject_data_of_fields autosave)
          "DOS inventory is unavailable")
-  | Some name ->
+  | Ok (Some name) ->
     let boot =
       match get_string_opt args "boot" with
       | None -> None
@@ -1308,13 +1308,6 @@ let handle_peek ~tool_name ~start_time ~base_path args =
 
 let default_slot = "quick"
 
-let slot_arg ?default args =
-  match get_string_opt args "slot", default with
-  | (None | Some ""), Some d -> Machine_checkpoint.slot_of_string d |> Result.map Option.some
-  | (None | Some ""), None -> Ok None
-  | Some s, _ -> Machine_checkpoint.slot_of_string s |> Result.map Option.some
-;;
-
 let slot_field slot = ("slot", `String (Machine_checkpoint.slot_to_string slot))
 
 (* What the save replaced, when it replaced something: the caller finds out
@@ -1327,11 +1320,10 @@ let replaced_fields = function
 ;;
 
 let handle_save ~tool_name ~start_time ~base_path ~slot_cap ~who args =
-  match slot_arg ~default:default_slot args with
+  match Machine_checkpoint.slot_of_arguments ~default:default_slot args with
   | Error message -> reject ~tool_name ~start_time message
-  | Ok None -> reject ~tool_name ~start_time "slot must name a checkpoint"
-  | Ok (Some slot) ->
-    (match Dos_save_laws.callers_own (Dos_lane.classify_slot slot) with
+  | Ok slot ->
+    (match Dos_lane.callers_own slot with
      | None ->
        reject ~tool_name ~start_time
          (Printf.sprintf
@@ -1363,7 +1355,7 @@ let handle_delete ~tool_name ~start_time ~base_path ~who args =
   match Machine_checkpoint.slot_to_remove_of_arguments args with
   | Error message -> reject ~tool_name ~start_time message
   | Ok slot ->
-    (match Dos_save_laws.callers_own (Dos_lane.classify_slot slot) with
+    (match Dos_lane.callers_own slot with
      | None ->
        reject ~tool_name ~start_time
          (Printf.sprintf
@@ -1421,10 +1413,7 @@ let next_cursor_field = function
    rather than dropped. *)
 let handle_restore ~tool_name ~start_time ~base_path ~agent_name args =
   let dir = checkpoints_dir ~base_path in
-  match
-    Machine_checkpoint.restore_call_of_arguments ~machine:Machine_checkpoint.Dos
-      ~restore_only:[ discard_previous_autosave_field ] args
-  with
+  match Machine_controller_contract.restore_call args with
   | Error message -> reject ~tool_name ~start_time message
   | Ok (Machine_checkpoint.List_slots listing) ->
     (match off_domain (fun () -> Dos_lane.checkpoints listing ~dir) with

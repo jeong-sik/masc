@@ -1,12 +1,13 @@
 (** The saves of a shared machine: which one a call names, whether a new one
-    fits, and which ones a page of the list shows.
+    fits, which ones are the machine's own, and which ones a page of the list
+    shows.
 
     The DOS machine and the MSX machine keep their saves under names that
     callers choose. Everybody at the machine uses the same names, so a save
     that goes without being named is somebody else's game. A save that the list
     leaves out is a game that nobody can go back to. *)
 
-From Stdlib Require Import List Bool Arith Lia Sorted.
+From Stdlib Require Import List Bool Arith Lia Sorted Permutation.
 Import ListNotations.
 
 (** ---- What a call asks for ---- *)
@@ -262,6 +263,70 @@ Proof.
   - split; [intros _; lia | reflexivity].
   - split; [discriminate | intros L; exfalso; lia].
 Qed.
+
+(** ---- Whose a save is ---- *)
+
+Section Owners.
+Context {name : Type}.
+(** Whether two names are one. *)
+Variable same : name -> name -> bool.
+
+(** A machine writes some saves by itself, under the names in [own]. Everybody
+    can list, read and restore them. No caller saves under such a name or
+    deletes it, and it does not count towards the limit. *)
+Definition callers_own (own : list name) (chosen : name) : option name :=
+  if existsb (same chosen) own then None else Some chosen.
+
+(** The saves that count. *)
+Definition counting (own files : list name) : list name :=
+  filter (fun one => match callers_own own one with Some _ => true | None => false end) files.
+
+Lemma counting_in_any_order :
+  forall own some others, Permutation some others -> length (counting own some) = length (counting own others).
+Proof.
+  intros own some others P. unfold counting.
+  induction P as [|one a b P IH|one other a|a b c P IH Q JH]; cbn [filter].
+  - reflexivity.
+  - destruct (callers_own own one); cbn [length]; rewrite IH; reflexivity.
+  - destruct (callers_own own one), (callers_own own other); reflexivity.
+  - rewrite IH. exact JH.
+Qed.
+
+(** Whoever hears that there is no room can make some. As many saves as the
+    refusal names are there that a caller may delete, and any that many are
+    enough. *)
+Theorem a_caller_can_always_make_room :
+  forall (reason : Type) own cap files kept to_free,
+    1 <= cap ->
+    room_for false cap (fun _ => @Counted reason (length (counting own files))) = Is_full kept to_free ->
+    to_free <= length (counting own files)
+    /\ forall gone left,
+         Permutation files (gone ++ left) ->
+         (forall one, In one gone -> callers_own own one <> None) ->
+         to_free <= length gone ->
+         room_for false cap (fun _ => @Counted reason (length (counting own left))) = Fits.
+Proof.
+  intros reason own cap files kept to_free C H. unfold room_for in H.
+  destruct (S (length (counting own files)) - cap) as [|more] eqn:E; [discriminate H|].
+  injection H as <- <-. split; [lia|]. intros gone left P G L.
+  assert (All : counting own gone = gone).
+  { clear - G. induction gone as [|one rest IH]; [reflexivity|]. unfold counting in *. cbn [filter].
+    destruct (callers_own own one) eqn:O.
+    - rewrite IH; [reflexivity|]. intros other I. apply G. right. exact I.
+    - exfalso. exact (G one (or_introl eq_refl) O). }
+  rewrite (counting_in_any_order own _ _ P) in E. unfold counting in E.
+  rewrite filter_app, length_app in E. fold (counting own gone) in E. fold (counting own left) in E.
+  rewrite All in E. unfold room_for.
+  destruct (S (length (counting own left)) - cap) eqn:D; [reflexivity | exfalso; lia].
+Qed.
+
+End Owners.
+
+(** A machine that counted a save of its own would tell a caller to delete one
+    where a caller may delete none. *)
+Example a_save_that_nobody_may_delete_does_not_count :
+  room_for false 1 (fun _ => @Counted unit (length [7])) = Is_full 1 1 /\ counting Nat.eqb [7] [7] = [].
+Proof. split; reflexivity. Qed.
 
 (** ---- Which saves a page of the list shows ---- *)
 

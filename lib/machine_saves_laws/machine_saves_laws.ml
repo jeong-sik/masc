@@ -11,6 +11,14 @@ let rec sub n m =
       m)
     n
 
+(** val existsb : ('a1 -> bool) -> 'a1 list -> bool **)
+
+let existsb f =
+  let rec existsb0 = function
+  | [] -> false
+  | a :: l0 -> (||) (f a) (existsb0 l0)
+  in existsb0
+
 (** val filter : ('a1 -> bool) -> 'a1 list -> 'a1 list **)
 
 let filter f =
@@ -200,6 +208,21 @@ let room_for there cap count =
              more)))
              (sub (Stdlib.Int.succ kept) cap))
         | Not_counted why -> Cannot_tell why)
+
+(** val callers_own :
+    ('a1 -> 'a1 -> bool) -> 'a1 list -> 'a1 -> 'a1 option **)
+
+let callers_own same own chosen =
+  if existsb (same chosen) own then None else Some chosen
+
+(** val counting :
+    ('a1 -> 'a1 -> bool) -> 'a1 list -> 'a1 list -> 'a1 list **)
+
+let counting same own files =
+  filter (fun one ->
+    match callers_own same own one with
+    | Some _ -> true
+    | None -> false) files
 
 (** val first_of :
     ('a1 -> 'a2) -> ('a2 -> 'a2 -> bool) -> 'a1 list -> 'a1 option **)

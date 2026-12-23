@@ -423,18 +423,19 @@ let autosave_prev_slot =
   | Error message -> failwith message
 ;;
 
+(* The slots the lane writes itself. *)
+let own_slots = [ autosave_slot; autosave_prev_slot ]
+
 (* A slot name is either one the lane writes itself or one a caller chose. A
-   manual save may only take the second kind: [masc_dos_save slot=autosave]
-   used to replace the file every load and restore offers back, with no
-   confirmation. Names are compared without case because a case-folding
-   filesystem maps "AUTOSAVE" onto autosave.ckpt. *)
+   manual save or delete takes only the second kind: every load and restore
+   offers back what the lane wrote. *)
 type named_slot = Machine_checkpoint.slot
 
+let callers_own slot : named_slot option = Machine_checkpoint.callers_own ~own:own_slots slot
+
 let classify_slot slot : named_slot Saves.slot =
-  let name = String.lowercase_ascii (Machine_checkpoint.slot_to_string slot) in
-  if String.equal name (Machine_checkpoint.slot_to_string autosave_slot) then Current_autosave
-  else if String.equal name (Machine_checkpoint.slot_to_string autosave_prev_slot) then
-    Previous_autosave
+  if Machine_checkpoint.same_slot slot autosave_slot then Current_autosave
+  else if Machine_checkpoint.same_slot slot autosave_prev_slot then Previous_autosave
   else Named slot
 ;;
 
@@ -1785,8 +1786,7 @@ let save ~who ~dir ~slot ~cap =
         | Replaced _ | Replaced_unreadable _ -> true
         | Fresh_slot -> false
       in
-      Machine_checkpoint.room cap ~there ~dir ~suffix:Machine_checkpoint.extension
-        ~counted:(fun slot -> Option.is_some (Saves.callers_own (classify_slot slot)))
+      Machine_checkpoint.room cap ~there ~dir ~suffix:Machine_checkpoint.extension ~own:own_slots
       |> Result.map_error (fun no_room -> No_room no_room)
     in
     let* () = room in

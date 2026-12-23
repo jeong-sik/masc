@@ -4,13 +4,6 @@ type 'name slot =
 | Current_autosave
 | Previous_autosave
 
-(** val callers_own : 'a1 slot -> 'a1 option **)
-
-let callers_own = function
-| Named chosen -> Some chosen
-| Current_autosave -> None
-| Previous_autosave -> None
-
 type consent =
 | Keep_previous_autosave
 | Discard_previous_autosave

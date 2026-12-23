@@ -10,4 +10,5 @@ Print Assumptions a_word_that_nobody_knows_stops_the_call.
 Print Assumptions saving_again_needs_no_room.
 Print Assumptions a_new_save_stays_under_the_limit.
 Print Assumptions deleting_that_many_makes_room.
+Print Assumptions a_caller_can_always_make_room.
 Print Assumptions reading_on_shows_every_save_once.

@@ -60,13 +60,31 @@ val dos_tool_name : dos_tool -> string
 val dos_tool_of_name : string -> dos_tool option
 (** The tool whose {!dos_tool_name} is the string; [None] for any other. *)
 
+val discard_previous_autosave_field : string
+(** The argument with which a load or a restore agrees that the previous
+    autosave goes. *)
+
+val restore_call : Yojson.Safe.t -> (Machine_checkpoint.restore_call, string) result
+(** What a [masc_dos_restore] call asks for
+    ({!Machine_checkpoint.restore_call_of_arguments}). *)
+
+val program_to_load : Yojson.Safe.t -> (string option, string) result
+(** The program a [masc_dos_load] call names. [None] when [program] is left
+    out or empty: the call lists the inventory. Anything but a string is an
+    [Error]. *)
+
 (** What a call does with the machine's controller. *)
 type controller_need =
   | Takes_controller  (** moves the machine, so it needs the controller *)
   | Hands_controller  (** [masc_dos_pass]: gives the controller to someone *)
   | No_controller  (** reads or saves the machine *)
 
-val controller_need : dos_tool -> controller_need
+val controller_need : dos_tool -> Yojson.Safe.t -> controller_need
+(** The need of the call with these arguments. The host asks before it admits
+    the call and the worker asks before it runs it, with the same arguments.
+    A load or a restore that only lists needs none: the holder keeps the
+    controller, and a caller without a name gets the list. One whose arguments
+    cannot be read counts as one that moves the machine. *)
 
 (** What a call leaves behind in the worker. *)
 type call_effect = Machine_pad_laws.call_effect =
@@ -78,10 +96,15 @@ type call_effect = Machine_pad_laws.call_effect =
           save leaves the machine where it was, but it writes a file and adds
           a line to the activity feed the observation carries. *)
 
-val call_effect : dos_tool -> call_effect
-(** The DOS worker derives its MCP [annotations.readOnlyHint], the observation
-    effect it declares to the host, and what it says of a call that raised
-    ({!Machine_pad_laws.ending_of}) from this one value. *)
+val tool_effect : dos_tool -> call_effect
+(** What the tool's calls can leave behind. The DOS worker derives its MCP
+    [annotations.readOnlyHint] and the observation effect it declares to the
+    host from this one value. *)
+
+val call_effect : dos_tool -> Yojson.Safe.t -> call_effect
+(** {!tool_effect} for the call with these arguments. A load or a restore that
+    only lists is [Reads_only]. The worker says from it what became of a call
+    that raised ({!Machine_pad_laws.ending_of}). *)
 
 (** {1 Screen errors}
 

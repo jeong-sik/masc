@@ -146,15 +146,16 @@ val misc_tool_name : misc_operation -> string
 val misc_operation_of_tool_name : string -> misc_operation option
 (** Parse a canonical misc wire name at the dispatch boundary. *)
 
-(** What a call does with the shared DOS machine's controller: the
-    {!Machine_controller_contract.controller_need} of the DOS tool the
-    operation runs, [No_controller] for an operation that runs none. *)
+(** What a call with these arguments does with the shared DOS machine's
+    controller: the {!Machine_controller_contract.controller_need} of the DOS
+    tool the operation runs, [No_controller] for an operation that runs
+    none. *)
 type dos_controller_need = Machine_controller_contract.controller_need =
   | Takes_controller
   | Hands_controller
   | No_controller
 
-val dos_controller_need : misc_operation -> dos_controller_need
+val dos_controller_need : misc_operation -> Yojson.Safe.t -> dos_controller_need
 
 val misc_registered_schema : misc_operation -> Masc_domain.tool_schema option
 (** The schema [Tool_misc] registers for an operation, or [None] for the two web

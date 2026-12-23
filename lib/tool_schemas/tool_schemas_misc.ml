@@ -231,9 +231,9 @@ type dos_controller_need = Machine_controller_contract.controller_need =
   | Hands_controller
   | No_controller
 
-let dos_controller_need operation =
+let dos_controller_need operation arguments =
   match dos_tool_of_operation operation with
-  | Some tool -> Machine_controller_contract.controller_need tool
+  | Some tool -> Machine_controller_contract.controller_need tool arguments
   | None -> No_controller
 
 let misc_tool_name = function

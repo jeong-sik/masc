@@ -12,7 +12,6 @@ Unset Extraction Optimize.
 Set Extraction Output Directory ".".
 Extraction Language OCaml.
 Extraction "dos_save_laws.ml"
-  callers_own
   would_lose
   restore_would_lose
   restore_objection

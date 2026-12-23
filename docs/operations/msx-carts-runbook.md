@@ -203,9 +203,8 @@ The worker keeps 100 slots (`--max-saved-slots` in the manifest command). A
 save under a new name past that is refused, says how many slots must go, and
 writes nothing; nothing is removed to make room. Save over a kept name, or
 remove a slot with `masc_msx_delete {"slot":"<name>"}`. The
-`before-disk-change` backup that `masc_msx_change_disk` writes counts like any
-other slot and can be deleted; the disk change itself does not wait for room,
-so after one the count can be one past the cap.
+`before-disk-change` backup that `masc_msx_change_disk` writes is the machine's
+own: it is not counted, and a save or a delete to that name is refused.
 
 These are emulator checkpoints, separate from a game's own disk-save menu.
 The presence of a checkpoint does not establish that every game command or
@@ -218,6 +217,8 @@ When the game requests another disk, Keepers use
 frame count; it does not reload or reboot the game.
 
 The outgoing machine is checkpointed as `before-disk-change` before replacement.
+It is listed and restored like any slot until the next disk change replaces it.
+To keep it longer, restore it and save under another name.
 Modified media remain in the session, indexed by the original image content:
 A → B → A reinserts the modified A, rather than rereading its original bytes.
 Named checkpoints retain all those disk versions, so restoring the campaign

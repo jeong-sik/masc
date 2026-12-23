@@ -1878,7 +1878,8 @@ status: reference
 : DOS Lane 기계의 시간을 움직일 수 있는 한 참가자의 차례. 참가자는 Keeper,
   운영자(`Admin`), 유효한 공유 DOS 플레이 초대(`Player`)의 이름으로 구분된다.
   쥔 참가자만 기계의 시간을 움직인다. 다른 참가자의 시간 이동 요청은 거절되지만
-  화면은 볼 수 있다. 누가 움직일 수 있는지와 누가 떠났는지는 Rocq 로 증명한
+  화면은 볼 수 있다. 저장 목록이나 프로그램 목록만 보는 호출도 조종권을 묻지 않는다.
+  누가 움직일 수 있는지와 누가 떠났는지는 Rocq 로 증명한
   [`machine_pad`](../../proofs/machine_pad/) 규칙이 정한다. 놀이 페이지의 버튼도
   같은 규칙의 답(`can_move`)대로 켜진다. 움직이다가 실패한 호출은 기계를 움직였을 수
   있으므로 조종권을 그 호출자에게 남긴다. 키 기록(`ledger.jsonl`)에 적지 못한 키는
@@ -1960,13 +1961,13 @@ status: reference
 : 기계 체크포인트에 붙이는 이름. 영문자·숫자·`_`·`-` 로 1~64자이고, 경로가 될 수
   없다. Keeper 끼리 같은 이름 공간을 쓴다. 같은 이름에 다시 저장하면 덮어쓰고, DOS Lane 은
   덮어쓴 체크포인트가 무엇이었는지(프로그램, 실행한 명령어 수, 저장한 사람, 시각)를
-  `masc_dos_save` 응답의 `replaced` 로 알려 준다. `autosave`·`autosave-prev` 는 Lane 이
-  직접 쓰는 이름이라 `masc_dos_save` 로는 저장할 수 없다(대소문자 구분 없이 거절한다).
+  `masc_dos_save` 응답의 `replaced` 로 알려 준다. DOS 의 `autosave`·`autosave-prev` 와 MSX 의
+  `before-disk-change` 는 Lane 이 직접 쓰는 이름이다. 목록에 나오고 되살릴 수 있지만, 그
+  이름으로 저장하거나 그것을 지울 수는 없다(대소문자 구분 없이 거절한다).
   기계마다 이름 붙인 슬롯을 정해진 수까지만 둔다. 그 수는 Add-on manifest 의 워커 인자
   `--max-saved-slots` 다. 다 찬 뒤 새 이름으로 저장하면 거절하고, 몇 개가 있는지 알려 준다.
   자리를 만들려고 아무것도 지우지 않는다. 이미 있는 이름에 덮어쓰거나
-  `masc_dos_delete`·`masc_msx_delete` 로 하나를 지운다. DOS 의 `autosave`·`autosave-prev` 는
-  세지 않고, 지울 수도 없다.
+  `masc_dos_delete`·`masc_msx_delete` 로 하나를 지운다. Lane 이 직접 쓰는 이름은 세지 않는다.
   → [Machine_checkpoint.slot_of_string](../../lib/machine_checkpoint/machine_checkpoint.mli)
 
 **자동 저장 (Autosave)**

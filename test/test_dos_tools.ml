@@ -2264,6 +2264,24 @@ let test_a_save_reports_what_it_replaced () =
     | None -> fail "the second save did not say what it replaced")
 ;;
 
+(* A save without a slot writes "quick". One with an empty name names nothing:
+   it is refused, and "quick" stays as it was. *)
+let test_a_save_with_an_empty_name_is_refused () =
+  with_workspace (fun base_path ->
+    install_program ~base_path "echo.com" echo_com;
+    boot ~base_path "echo.com";
+    check bool "no slot writes quick" true
+      (is_completed (dispatch ~base_path "masc_dos_save" []));
+    let quick =
+      Filename.concat (Filename.concat (Common.masc_dir_from_base_path ~base_path) "dos")
+        (Filename.concat "checkpoints" "quick.ckpt")
+    in
+    let before = Digest.file quick in
+    ignore (press_as ~base_path "dos-test" "a");
+    refused_before_any_effect "an empty name" (save_as ~base_path "");
+    check string "quick is as it was" before (Digest.file quick))
+;;
+
 (* ---------- autosave ---------- *)
 
 let autosave_field result =
@@ -3092,6 +3110,8 @@ let () =
         ; test_case "a save cannot take the autosave slot" `Quick
             test_a_save_cannot_take_the_autosave_slot
         ; test_case "a save reports what it replaced" `Quick test_a_save_reports_what_it_replaced
+        ; test_case "a save with an empty name is refused" `Quick
+            test_a_save_with_an_empty_name_is_refused
         ; test_case "a load keeps the previous incarnation's autosave in autosave-prev" `Quick
             test_a_load_keeps_the_previous_incarnations_autosave_in_autosave_prev
         ; test_case "a load that would discard the previous autosave is refused" `Quick

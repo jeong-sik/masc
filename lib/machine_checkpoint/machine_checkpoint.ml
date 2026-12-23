@@ -1,7 +1,7 @@
 (* Named machine checkpoints. See machine_checkpoint.mli. *)
 
-(* What a call asks for, whether a new save fits and what a page shows:
-   proofs/machine_saves/MachineSavesLaws.v. *)
+(* What a call asks for, whether a new save fits, which saves are the machine's
+   own and what a page shows: proofs/machine_saves/MachineSavesLaws.v. *)
 module Laws = Machine_saves_laws
 
 type machine = Dos | Msx
@@ -29,6 +29,12 @@ let slot_of_string s =
 ;;
 
 let slot_to_string s = s
+
+let same_slot one other =
+  String.equal (String.lowercase_ascii one) (String.lowercase_ascii other)
+;;
+
+let callers_own ~own slot = Laws.callers_own same_slot own slot
 let slot_field = "slot"
 let cursor_field = "cursor"
 let limit_field = "limit"
@@ -377,12 +383,13 @@ type no_room =
   | Full of full
   | Uncounted of string
 
-let room cap ~there ~dir ~suffix ~counted =
+let room cap ~there ~dir ~suffix ~own =
   let count () =
     match entries ~dir ~suffix with
     | Error message -> Laws.Not_counted message
     | Ok listed ->
-      Laws.Counted (List.length (List.filter (fun (e : entry) -> counted e.slot) listed))
+      let slots = List.map (fun (e : entry) -> e.slot) listed in
+      Laws.Counted (List.length (Laws.counting same_slot own slots))
   in
   match Laws.room_for there cap count with
   | Laws.Fits -> Ok ()

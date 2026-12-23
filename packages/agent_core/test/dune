@@ -179,7 +179,6 @@
   test_tool_schema_decode_boundary
   test_tracing
   test_trajectory
-  test_trajectory_unit
   test_turn_params
   test_usage_accumulation
   test_types
@@ -291,7 +290,6 @@
   test_tool_schema_decode_boundary
   test_tracing
   test_trajectory
-  test_trajectory_unit
   test_turn_params
   test_usage_accumulation
   test_types

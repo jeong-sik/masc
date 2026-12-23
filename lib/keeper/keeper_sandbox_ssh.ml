@@ -10,34 +10,17 @@ let resolve_path ~base_path path =
   if Filename.is_relative path then Filename.concat base_path path else path
 ;;
 
-let runtime_config_path ~base_path =
-  (* Resolver SSOT. The previous inline concat probed
-     <base>/.masc/runtime.toml — a path the live layout has never used
-     (runtime.toml lives under .masc/config/), so the probe always fell
-     through to [Runtime.config_path]. The resolver names the real file. *)
-  let workspace_path = Config_dir_resolver.runtime_toml_path_for_base_path ~base_path in
-  if Sys.file_exists workspace_path then Some workspace_path else Runtime.config_path ()
-;;
-
 let read_runtime_config ~base_path ~context =
   let* config_path =
-    runtime_config_path ~base_path
+    Keeper_sandbox_runtime_toml.path ~base_path
     |> Option.to_result
          ~none:
            (Printf.sprintf
               "remote_ssh_runtime_config_missing: %s cannot be resolved because runtime.toml is unavailable"
               context)
   in
-  Runtime_toml.parse_file config_path
-    |> Result.map_error (fun errors ->
-      let details =
-        errors
-        |> List.map Runtime_toml.show_parse_error
-        |> String.concat "; "
-      in
-      Printf.sprintf
-        "remote_ssh_runtime_config_invalid: %s: %s"
-        context details)
+  Keeper_sandbox_runtime_toml.read config_path
+  |> Result.map_error (Printf.sprintf "remote_ssh_runtime_config_invalid: %s: %s" context)
 ;;
 
 let configured_endpoints ~base_path =

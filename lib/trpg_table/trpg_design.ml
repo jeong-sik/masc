@@ -39,8 +39,8 @@ let line_of_json value =
   | A_proposal ->
     let* get = exact value [ "kind"; "campaign"; "order"; "by"; "at"; "premise"; "goal"; "ruleset"; "difficulty";
                              "reason" ] "design_proposed" in
-    let* for_campaign = whole (get "campaign") "campaign" in
-    let* place = whole (get "order") "order" in
+    let* for_campaign = counted (get "campaign") "campaign" in
+    let* place = counted (get "order") "order" in
     let* by = text (get "by") "by" in
     let* at = real (get "at") "at" in
     let* premise = text (get "premise") "premise" in

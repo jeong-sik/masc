@@ -13,7 +13,8 @@ type bounds = {
 
 type t = {
   bounds : bounds;
-  narration : Yojson.Safe.t;
+  scene : Yojson.Safe.t;
+  epilogue : Yojson.Safe.t;
   rulesets : Trpg_ruleset.catalog;
   themes : string list;
   default_theme : string;
@@ -49,10 +50,7 @@ let range_at value label low high =
   let range = { Laws.low; high } in
   if Laws.upright range then Ok range else refuse "%s ends before it starts" label
 
-let bounds_of narration =
-  let* branches = at [ "oneOf" ] narration schema in
-  let* branches = array branches (schema ^ ".oneOf") in
-  let* scene = titled "Scene" branches in
+let bounds_of scene =
   let* options = at [ "properties"; "options" ] scene schema in
   let* numbers = at [ "items"; "properties" ] options "options" in
   let number name =
@@ -93,7 +91,11 @@ let read files =
     | Ok value -> Ok value
     | Error problem -> refuse "%s is not JSON: %s" name problem in
   let* narration = parsed schema in
-  let* bounds = bounds_of narration in
+  let* branches = at [ "oneOf" ] narration schema in
+  let* branches = array branches (schema ^ ".oneOf") in
+  let* scene = titled "Scene" branches in
+  let* epilogue = titled "Epilogue" branches in
+  let* bounds = bounds_of scene in
   let* index_value = parsed index in
   let* default = at [ "default" ] index_value index in
   let* default = text default (index ^ ".default") in
@@ -105,7 +107,7 @@ let read files =
   let* themes = at [ "themes" ] themes_value themes_file in
   let* themes = obj themes (themes_file ^ ".themes") in
   let themes = List.map fst themes in
-  if List.exists (String.equal default_theme) themes then Ok { bounds; narration; rulesets; themes; default_theme }
+  if List.exists (String.equal default_theme) themes then Ok { bounds; scene; epilogue; rulesets; themes; default_theme }
   else refuse "the default theme must be one of %s, not %s" (String.concat ", " themes) default_theme
 
 let here =

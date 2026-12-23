@@ -25,7 +25,13 @@ val opens : current -> int
 (** The number of the campaign that opens next. *)
 
 val tallies : t -> current -> (Trpg_tally.t list, [> error ]) result
-(** The last {!Trpg_tally.shown} campaigns, newest first. *)
+(** Every campaign, newest first. *)
+
+val lines : t -> current -> Trpg_log.line list
+(** Of the last campaign, as {!current} read them. *)
+
+val ended_lines : t -> int -> (Trpg_log.line list, [> error ]) result
+(** Of a campaign below the last one. *)
 
 val confirm : ?writes:Addon_records.Writes.t -> t -> current -> (unit, [> error ]) result
 (** Syncs the log of the last campaign: see {!Trpg_log.confirm}. *)

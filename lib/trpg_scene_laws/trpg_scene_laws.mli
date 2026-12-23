@@ -98,6 +98,9 @@ val note_flaw : proposal list -> int -> proposal -> bool -> design_flaw option
 val opens_from :
   proposal list -> int -> proposal -> bool -> bool -> design_flaw option
 
+val waits_for_a_design :
+  bool -> proposal list -> int -> proposal option -> bool
+
 type 'request asked = { by_name : 'request; of_round : int }
 
 type 'request pictures = { waited_for : 'request asked list; last_round : int }

@@ -93,7 +93,7 @@ let refusal table = function
   | Turns.The_operator_has_a_seat -> "the operator takes one seat at most"
   | Turns.Is_down -> "the seat is down and cannot act"
   | Turns.Has_declared -> "the seat already declared this round"
-  | Turns.Says_nothing -> "it says nothing"
+  | Turns.Says_nothing -> "it needs words: what the character sets out to do, or a seat and a name"
   | Turns.Next_is_asked -> "the next scene is already being asked for"
   | Turns.The_operator_owes ->
     Printf.sprintf "round %d is closed: the operator's seat has not declared" table.turns.round

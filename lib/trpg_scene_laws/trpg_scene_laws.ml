@@ -286,6 +286,19 @@ let opens_from said opening one kept within =
        else Some For_another_campaign
   else Some Never_proposed
 
+(** val waits_for_a_design :
+    bool -> proposal list -> int -> proposal option -> bool **)
+
+let waits_for_a_design designed said opening noted =
+  if designed
+  then (match latest_for said opening with
+        | Some latest ->
+          (match noted with
+           | Some one -> same_proposal latest one
+           | None -> false)
+        | None -> true)
+  else false
+
 type 'request asked = { by_name : 'request; of_round : int }
 
 type 'request pictures = { waited_for : 'request asked list; last_round : int }

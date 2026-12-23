@@ -82,8 +82,8 @@ let back_to_default_json ({ job; on_now; lacks } : Prompt_preset.back_to_default
     ]
 ;;
 
-(* A client takes a 5xx for an outcome nobody knows, and a restore whose settings
-   are refused changed nothing. *)
+(* A client takes a 5xx for an outcome nobody knows, and a restore that ends in
+   one of these changed nothing. *)
 let not_restored (error : Prompt_preset.restore_error) =
   let message = Prompt_preset.restore_error_to_string error in
   match error with
@@ -91,8 +91,8 @@ let not_restored (error : Prompt_preset.restore_error) =
     Refusal.make Refusal.Code.Revision_conflict message
   | Settings_not_saved (Models_refused _ as refused) ->
     { (Server_model_answer.not_saved refused) with Refusal.status = `Code 422 }
-  | Settings_not_saved (Models_edit_failed _ as failed) -> Server_model_answer.not_saved failed
-  | Restore_failed _ -> Refusal.message_only ~status:`Internal_server_error message
+  | Settings_not_saved (Models_edit_failed _) | Restore_failed _ ->
+    Refusal.message_only ~status:`Bad_request message
 ;;
 
 let write_snapshot ~save state request reqd =

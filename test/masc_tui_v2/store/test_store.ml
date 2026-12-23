@@ -32563,6 +32563,30 @@ let () =
                 (true, true)
                 ( detail_says why m_failed
                 , detail_says why (fst (press "r" m_failed)) );
+              let m_no_such =
+                answered
+                  (fst (run_slash m_show_beta "/preset restore betta"))
+                  (Msg.Reply_preset_restore
+                     {
+                       name = "betta";
+                       result =
+                         Error
+                           (Msg.Http_error
+                              {
+                                status = 400;
+                                body =
+                                  {|{"ok":false,"error":"preset not found: betta"}|};
+                                api_error = None;
+                              });
+                     })
+              in
+              Alcotest.(check bool)
+                "a name the list does not hold has the reason in the toast" true
+                (match m_no_such.toast with
+                | Some { level = Model.Toast_error; message; _ } ->
+                    Text_util.contains_ci ~needle:"preset not found: betta"
+                      (Say.resolve Say.Lang_ko message)
+                | Some _ | None -> false);
               List.iter
                 (fun (label, error, says) ->
                   let m, cmds =
@@ -32625,6 +32649,23 @@ let () =
                   | Some { level = Model.Toast_warning; _ } -> true
                   | Some _ | None -> false)
                 , detail_says "bob: no keeper TOML" m_done );
+              let autosave =
+                {
+                  (List.hd presets_snap.presets) with
+                  name = "_autosave";
+                  description = "state before restoring beta";
+                }
+              in
+              Alcotest.(check bool)
+                "the first [_autosave] in the list leaves beta selected" true
+                (detail_says "bob: no keeper TOML"
+                   (answered m_done
+                      (Msg.Reply_presets
+                         (Ok
+                            {
+                              presets_snap with
+                              presets = autosave :: presets_snap.presets;
+                            }))));
               let m_p403, _ =
                 Update.step ~now:t0 m_pr
                   (Msg.Http_reply

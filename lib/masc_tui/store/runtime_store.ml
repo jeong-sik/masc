@@ -1205,7 +1205,17 @@ let apply_presets_listing ~observed_at listing t =
             pending_preset_select = None;
           }
       | None -> { base with pending_preset_select = None } |> clamp_pp_selection)
-  | None -> clamp_pp_selection base
+  | None -> (
+      match base.pp_section with
+      | Sec_presets ->
+          (* The first restore puts [_autosave] in the list, ahead of the preset
+             whose detail says how the restore went. *)
+          let name (p : Wire_runtime.preset_manifest) = p.name in
+          preserve_pp_selection_in
+            ~keys:(List.map name (filtered_presets base))
+            ~selected_key:(Option.map name (selected_preset_manifest t))
+            base
+      | Sec_prompts | Sec_params | Sec_async_requests -> clamp_pp_selection base)
 
 let apply_preset_detail ~observed_at ~name detail t =
   {

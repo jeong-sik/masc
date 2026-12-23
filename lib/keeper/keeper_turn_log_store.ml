@@ -138,18 +138,10 @@ let visit walk row =
      | None, (Not_yet | No_open_turn | Open_turn _) | Some _, Not_yet -> false)
 ;;
 
-let window path ~from ~previous_row_wanted =
-  match
-    Fs_compat.read_private_jsonl_window_locked_result path ~from ~max_rows:1 ~previous_row_wanted
-  with
-  | Fs_compat.Private_file_succeeded window
-  | Fs_compat.Private_file_succeeded_with_cleanup_failure { value = window; _ } -> Ok window
-  | Fs_compat.Private_file_failed error
-  | Fs_compat.Private_file_failed_with_cleanup_failure { error; _ } ->
-    Error (Read_failed { path; detail = Fs_compat.Private_jsonl_rows.error_to_string error })
+let first_window path =
+  Private_jsonl_tail.window path ~from:0 ~previous_row_wanted:No_previous_row
+  |> Result.map_error (fun detail -> Read_failed { path; detail })
 ;;
-
-let first_window path = window path ~from:0 ~previous_row_wanted:No_previous_row
 
 let read_tail_from path first =
   let open Result.Syntax in
@@ -224,7 +216,7 @@ let continuation ~trace_id tail unit_end =
   | Nothing_written, (Some _ | None) -> No_rolled_over_turn
 ;;
 
-type append_error =
+type append_error = Private_jsonl_tail.append_error =
   | End_moved of
       { expected : int
       ; actual : int
@@ -326,46 +318,6 @@ let append ~path ~at_end (first, rest) =
   let rows = List.map row (first :: rest) in
   let suffix = String.concat "" rows in
   let last_row_length = List.fold_left (fun (_ : int) row -> String.length row) 0 rows in
-  let dir = Filename.dirname path in
-  (* The offset-checked append does not create its directory. *)
-  match Fs_compat.mkdir_p dir with
-  | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
-  | exception exn -> Error (Directory_unavailable { path = dir; detail = Printexc.to_string exn })
-  | () ->
-    (match
-       Fs_compat.append_private_jsonl_durable_locked_at_end_offset_result path
-         ~expected_end_offset:at_end suffix
-     with
-     (* The lines are on disk. A cleanup failure is about the descriptor, and
-        calling it a write failure would invite a second append. *)
-     | Fs_compat.Private_file_succeeded new_end
-     | Fs_compat.Private_file_succeeded_with_cleanup_failure { value = new_end; _ } ->
-       Ok { new_end; last_at = new_end - last_row_length }
-     | Fs_compat.Private_file_failed (Fs_compat.End_offset_mismatch { expected; actual })
-     | Fs_compat.Private_file_failed_with_cleanup_failure
-         { error = Fs_compat.End_offset_mismatch { expected; actual }; _ } ->
-       Error (End_moved { expected; actual })
-     (* The helper says this when the offset it was given is the file's
-        length and the file ends in a fragment. The tail that was read ended
-        at a line break, so the file is not the one that was read. *)
-     | Fs_compat.Private_file_failed Fs_compat.Incomplete_jsonl_tail
-     | Fs_compat.Private_file_failed_with_cleanup_failure
-         { error = Fs_compat.Incomplete_jsonl_tail; _ } ->
-       Error (End_moved { expected = at_end; actual = at_end })
-     | Fs_compat.Private_file_failed
-         (( Fs_compat.Incomplete_jsonl_tail_truncate_failed _
-          | Fs_compat.Existing_jsonl_refused _
-          | Fs_compat.Invalid_jsonl_suffix
-          | Fs_compat.Negative_expected_end_offset _
-          | Fs_compat.Durable_jsonl_append_failed _ ) as error)
-     | Fs_compat.Private_file_failed_with_cleanup_failure
-         { error =
-             ( Fs_compat.Incomplete_jsonl_tail_truncate_failed _
-             | Fs_compat.Existing_jsonl_refused _
-             | Fs_compat.Invalid_jsonl_suffix
-             | Fs_compat.Negative_expected_end_offset _
-             | Fs_compat.Durable_jsonl_append_failed _ ) as error
-         ; _
-         } ->
-       Error (Write_failed { path; detail = Fs_compat.private_jsonl_append_error_to_string error }))
+  Private_jsonl_tail.append path ~at_end suffix
+  |> Result.map (fun new_end -> { new_end; last_at = new_end - last_row_length })
 ;;

@@ -1455,6 +1455,7 @@
   masc_test_deps
   test_operator_control_support
   dated_jsonl
+  masc.keeper_approval
   otel_metric_store
   eio.mock))
 

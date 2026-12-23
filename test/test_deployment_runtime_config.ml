@@ -144,6 +144,31 @@ let test_dev_origin_settings exe () = with_workspace (fun root ->
     ignore (passes "a valid development Origin list is accepted" (run_helper exe root [])))
     [" , http://localhost:4173, https://[::1]:5173, "; ""])
 
+(* Boot runs this file as it stands, with its models on no screen. *)
+let models_outside_orders_toml =
+  {|[runtime]
+default = "openai-responses.good"
+[runtime.lanes.main]
+candidates = ["openai-responses.good"]
+[providers.openai-responses]
+protocol = "openai-compatible-http"
+endpoint = "https://api.openai.com"
+[providers.openai-responses.credentials]
+type = "env"
+key = "OPENAI_API_KEY"
+[models.good]
+api-name = "gpt-5.6-luna"
+[openai-responses.good]
+|}
+
+let test_models_outside_orders_refused exe () = with_workspace (fun root ->
+  write_runtime_config root models_outside_orders_toml;
+  let output =
+    with_env [ "OPENAI_API_KEY", Some "synthetic-no-network" ] (fun () ->
+      refuses "models outside the orders are refused" (run_helper exe root []))
+  in
+  reports output "models in [models.*], [runtime.lanes.*], [openai-responses.*].")
+
 (* Boot keeps running a file whose runtime the model catalog does not carry,
    with that runtime off and the Keeper assigned to it unable to run. *)
 let degraded_runtime_toml =
@@ -426,6 +451,8 @@ let () =
         (test_unknown_keeper_setting_refused exe);
       test_case "development Origins are checked before deployment" `Quick
         (test_dev_origin_settings exe);
+      test_case "models outside the orders are refused" `Quick
+        (test_models_outside_orders_refused exe);
       test_case "a degraded boot is refused" `Quick (test_degraded_boot_refused exe);
       test_case "a step boot goes past is refused" `Quick (test_passed_over_step_refused exe);
       test_case "boot seeds a missing runtime.toml" `Quick

@@ -279,8 +279,10 @@
   masc.masc_core
   masc.config_dir_resolver
   masc.skill_config
+  masc.runtime_toml_namespace
   cmdliner
   mtime.clock
+  otoml
   unix
   yojson))
 

@@ -137,6 +137,11 @@ let failure
   }
 ;;
 
+let refused message =
+  failure ~class_:Tool_result.Policy_rejection
+    ~effect_disposition:Tool_result.Proven_pre_effect message
+;;
+
 let failure_data
       ~class_
       ?(effect_disposition = Tool_result.Effect_outcome_unknown)

@@ -91,6 +91,10 @@ val failure
   -> string
   -> t
 
+(** A call the caller cannot make as it stands, refused before it had any
+    effect: a [Policy_rejection] that is [Proven_pre_effect]. *)
+val refused : string -> t
+
 (** Typed failure with a separate opaque human-readable [message]. *)
 val failure_data
   :  class_:Tool_result.tool_failure_class

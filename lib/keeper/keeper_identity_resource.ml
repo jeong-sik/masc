@@ -68,12 +68,6 @@ let request (args : Yojson.Safe.t) : (call, string) result =
     Error "keeper_identity_resource takes an object"
 ;;
 
-(* A call this Keeper cannot make as it stands. Nothing was sent. *)
-let refused message =
-  Keeper_tool_execution.failure ~class_:Tool_result.Policy_rejection
-    ~effect_disposition:Tool_result.Proven_pre_effect message
-;;
-
 (* Why a failed read failed, in the classes a tool execution knows. The
    projection already said whether the same call can answer later. masc's own
    refusal is a policy rejection. What the service or the way to it did is a
@@ -141,7 +135,7 @@ let handle ~(config : Workspace.config) ~keeper_name ?transports ?clock ~inline_
     Ok (provider, account, transports, call.read)
   in
   match admitted with
-  | Error message -> refused message
+  | Error message -> Keeper_tool_execution.refused message
   | Ok (provider, account, transports, read) ->
     let retained = ref [] in
     let answer = Tools.run_read ~transports ~config ~keeper_name ~provider ~account read () in

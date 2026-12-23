@@ -26,7 +26,7 @@ it('takes the size of a model its service lists without one from the account tha
 
 it('tells an account whose models are left out of the list from one that has no other', () => {
   const plain = makeSettings({ services: [makeService('box', accounts, { kind: 'API', offers: [makeOffer('sol'), makeOffer('mute', { takesTools: false })] })] })
-  const says = (name: string) => groupsFor(plain, heard([model(name)]), '', ['order']).find((group) => group.id === '+a')?.note
+  const says = (name: string) => groupsFor(plain, 0, heard([model(name)]), '', ['order']).find((group) => group.id === '+a')?.note
   expect(says('sol')).toBeTruthy()
   expect(says('mute')).toBeTruthy()
   expect(says('mute')).not.toBe(says('sol'))

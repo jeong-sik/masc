@@ -54,15 +54,25 @@ let about_login { id; address; code; failed; _ } =
             calm ~ko:"로그인을 마치기를 기다립니다." ~en:"Waiting until you have signed in.";
           ])
 
-let about { way; _ } =
+let about { way; into } =
   match way with
   | Key { attempt = Some _; _ } ->
       [ calm ~ko:"키를 바꾸는 중입니다." ~en:"Replacing the key." ]
   | Key { attempt = None; _ } ->
-      [
-        calm ~ko:"MASC 서버가 파일에 보관합니다. 화면과 기록에는 남지 않습니다."
-          ~en:"The MASC server keeps it in a file. It is not shown or logged.";
-      ]
+      let replaces =
+        match into with
+        | New _ -> []
+        | Again _ ->
+            [
+              calm ~ko:"지금 쓰는 키를 이 키로 바꿉니다."
+                ~en:"This key replaces the one the account uses now.";
+            ]
+      in
+      replaces
+      @ [
+          calm ~ko:"MASC 서버가 파일에 보관합니다. 화면과 기록에는 남지 않습니다."
+            ~en:"The MASC server keeps it in a file. It is not shown or logged.";
+        ]
   | Command _ ->
       [
         calm

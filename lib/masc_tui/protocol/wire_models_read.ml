@@ -135,6 +135,7 @@ let account path (a : G.account) : (account, string) result =
       login = a.login;
       login_command = a.login_command;
       same_login_as = a.same_login_as;
+      scope_id = a.scope_id;
       standing;
       refused_at = a.account_fact_noted_at;
       usage;

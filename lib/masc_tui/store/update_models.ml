@@ -132,7 +132,11 @@ let take ~now ~ko ~en (step : ('a, Say.t) result -> Models_joining.step) result
   match result with
   | Ok answer -> act (step (Ok answer) m.runtime.models) m
   | Error err ->
-      let reason = Msg.http_error_reason err in
+      let reason =
+        if Msg.is_runtime_account_changed err then
+          Models_notice.account_changed m.runtime.models
+        else Msg.http_error_reason err
+      in
       let m, cmds = act (step (Error reason) m.runtime.models) m in
       let m, more = Update_reply_failure.err_reply ~now ~source ~ko ~en ~fail:Fun.id err m in
       (m, cmds @ more)

@@ -10,6 +10,7 @@ type since =
       suggested : Wire_model_connections.suggestion option;
       places : Wire_models_answer.places;
       put : Models_save.put;
+      saved_as : string;
     }
   | Got_into
 

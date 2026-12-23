@@ -4,7 +4,8 @@
 type into =
   | New_account of string
       (** Of this service. It is connected once somebody signed in. *)
-  | Account of string  (** One that is connected. *)
+  | Account of { account : string; scope_id : string option }
+      (** One that is connected, with its {!Wire_models.account.scope_id}. *)
 
 type start = { into : into; rows : int; columns : int }
 (** The client writes for a screen of this size. *)

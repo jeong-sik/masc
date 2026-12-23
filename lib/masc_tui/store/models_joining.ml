@@ -99,7 +99,8 @@ let login_told ~attempt told : step =
 let hung_up =
   Say.make ~ko:"서버와 연결이 끊겼습니다." ~en:"The connection to the server was cut."
 
-(* Somebody can have signed in although word of it never came. *)
+(* Somebody can have signed in although word of it never came. A login that never
+   began can have been refused because the settings are other ones by now. *)
 let login_ended ~attempt result : step =
  fun t ->
   match window ~attempt t with
@@ -108,7 +109,8 @@ let login_ended ~attempt result : step =
       (t, [ Models_request.Look_up_login { attempt; login } ])
   | Some (into, ({ id = None; _ } as login), behind) ->
       let why = match result with Ok () -> hung_up | Error why -> why in
-      put (into, nobody_in why login, behind) t
+      let t, _ = put (into, nobody_in why login, behind) t in
+      (t, [ Models_request.Settings Read ])
 
 let may_be_in =
   Say.make ~ko:"서버와 연결이 끊겼습니다. 로그인이 됐을 수도 있습니다."

@@ -64,6 +64,7 @@ let account ?place ?(enabled = true) ?(billing = Subscription) ?login_command ?r
     login = None;
     login_command;
     same_login_as = [];
+    scope_id = Some ("scope-of-" ^ name);
     standing = (if enabled then Some standing else None);
     refused_at;
     usage;

@@ -224,7 +224,12 @@ let sign_in into ~behind t =
   let into : Wire_model_login.into =
     match into with
     | New { service; _ } -> New_account service
-    | Again account -> Account account
+    | Again account ->
+        let scope_id =
+          Option.bind (Observed.to_option t.settings) (fun settings ->
+              Models_words.scope_of settings account)
+        in
+        Account { account; scope_id }
   in
   (show (Get_in { entry; behind }) t, [ Models_request.Sign_in { attempt; into } ])
 
@@ -268,9 +273,10 @@ let connected (save : Models_save.t) =
       {
         action = Connect { suggested; _ };
         joined = Some { account; places; put };
+        saved_as;
         _;
       } ->
-      Some { account; since = Connected { suggested; places; put } }
+      Some { account; since = Connected { suggested; places; put; saved_as } }
   | Settling { action = Connect _; joined = None; _ }
   | Settling { action = Change _ | Take_back | Read_file; _ }
   | Quiet | Sending _ | Rereading _ | Stopped _ ->

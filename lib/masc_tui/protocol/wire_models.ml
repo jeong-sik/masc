@@ -71,6 +71,7 @@ type account = {
   login : string option;
   login_command : string option;
   same_login_as : string list;
+  scope_id : string option;
   standing : Standing.t option;
   refused_at : float option;
   usage : usage list;

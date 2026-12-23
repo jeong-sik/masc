@@ -587,7 +587,16 @@ Six 1st-class sub-tabs (`[` / `]`, and Left Navigation Sidebar `b`):
    removes it.
 
    The screen reads `Query.modelSettings` and `Query.modelConnections`, and
-   writes under `/api/v1/runtime/models`, for operators only.
+   writes under `/api/v1/runtime/models`. A login goes to
+   `/api/v1/setup/host-accounts/login`, and another key for an account to
+   `/api/v1/setup/credential`. All of it is for operators only.
+
+   | Before | Now |
+   |---|---|
+   | Runtime → Quotas & Credits | **Accounts** on this screen |
+   | Runtime → Failover Lanes | **Orders** and **Internal jobs** on this screen, and **Internal job runs** for the runs |
+   | `/lane` | The keys above, for an order and for an internal job |
+   | Settings → Providers & Models, Routing & Failover | This screen. For anything it does not show `runtime.toml`: press `,` and then `Ctrl+E` |
 2. **Efficiency & Spend**: 4-KPI summary strip, 24h **Prompt Cache Hit Rate
    (%)** Braille chart, 24h dual-axis throughput/spend chart, and group/keeper
    cost efficiency table (live updates via view-scoped `models/metrics/stream`

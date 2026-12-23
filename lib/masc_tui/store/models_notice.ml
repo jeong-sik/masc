@@ -193,6 +193,27 @@ let left_to_say settings (store : Models_store.t) action = function
       Refused { refusals; on }
   | (Overtaken | File_changed | Obstacle _ | Not_saved _ | Unknown _) as why -> why
 
+let file_unread ~is_running =
+  if is_running then
+    Say.make
+      ~ko:"설정 파일이 화면 밖에서 바뀌었습니다. 바뀐 내용을 읽은 뒤에 고칠 수 있습니다."
+      ~en:
+        "The settings file was changed outside this screen. Read it in before you change \
+         anything."
+  else
+    Say.make ~ko:"서버가 아직 설정 파일을 읽지 않았습니다. 읽은 뒤에 고칠 수 있습니다."
+      ~en:
+        "The server has not read the settings file yet. Read it in before you change \
+         anything."
+
+let account_changed (store : Models_store.t) =
+  match Observed.to_option store.settings with
+  | Some { file = Unread { is_running; _ }; _ } -> file_unread ~is_running
+  | Some { file = Running | Rejected _; _ } | None ->
+      Say.make
+        ~ko:"그 사이에 다른 곳에서 여기를 바꿨습니다. 그래도 하려면 다시 누르세요."
+        ~en:"Somebody changed this meanwhile. Press again to do it anyway."
+
 let of_store ~clock (store : Models_store.t) : Models_sentence.t list =
   match Observed.to_option store.settings with
   | None -> []
@@ -210,23 +231,7 @@ let of_store ~clock (store : Models_store.t) : Models_sentence.t list =
           [ on_its_way action ]
       | None, Quiet -> (
           match settings.file with
-          | Unread { is_running = true; _ } ->
-              [
-                urgent
-                  ~ko:
-                    "설정 파일이 화면 밖에서 바뀌었습니다. 바뀐 내용을 읽은 뒤에 고칠 수 있습니다."
-                  ~en:
-                    "The settings file was changed outside this screen. Read it in before you \
-                     change anything.";
-              ]
-          | Unread { is_running = false; _ } ->
-              [
-                urgent
-                  ~ko:"서버가 아직 설정 파일을 읽지 않았습니다. 읽은 뒤에 고칠 수 있습니다."
-                  ~en:
-                    "The server has not read the settings file yet. Read it in before you \
-                     change anything.";
-              ]
+          | Unread { is_running; _ } -> [ { urgent = true; says = file_unread ~is_running } ]
           | Running | Rejected _ ->
               stale ~clock store @ List.concat_map saved (Option.to_list store.save.said)))
 

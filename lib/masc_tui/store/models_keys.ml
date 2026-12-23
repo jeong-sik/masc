@@ -17,12 +17,16 @@ let order_of (row : Models_rows.t option) =
       None
 
 (* While a person is asked whether the last save still goes back, only the answer
-   does it. *)
+   does it. Once it went back, another press does nothing until the settings are
+   read. *)
 let undo (store : Models_store.t) =
   match store.save.undo, store.save.progress with
-  | None, _ | Some _, Stopped { action = Take_back; _ } -> []
+  | None, _
+  | Some _, (Settling { action = Take_back; _ } | Stopped { action = Take_back; _ }) ->
+      []
   | ( Some { again; _ }
-    , ( Quiet | Sending _ | Rereading _ | Settling _
+    , ( Quiet | Sending _ | Rereading _
+      | Settling { action = Change _ | Connect _ | Read_file; _ }
       | Stopped { action = Change _ | Connect _ | Read_file; _ } ) ) ->
       let back = Models_store.ask Take_back in
       [

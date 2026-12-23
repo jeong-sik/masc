@@ -1,6 +1,9 @@
 open Json_decode_fields
 
-type into = New_account of string | Account of string
+type into =
+  | New_account of string
+  | Account of { account : string; scope_id : string option }
+
 type start = { into : into; rows : int; columns : int }
 
 type told =
@@ -21,8 +24,12 @@ let start_path = base_path ^ "?auth_hints=1"
 let start_body { into; rows; columns } =
   let into =
     match into with
-    | New_account service -> ("service", `String service)
-    | Account account -> ("integration_id", `String account)
+    | New_account service -> [ ("service", `String service) ]
+    | Account { account; scope_id } ->
+        ("integration_id", `String account)
+        :: List.map
+             (fun id -> ("expected_scope_id", `String id))
+             (Option.to_list scope_id)
   in
   let size =
     match Wire_runtime.clamp_setup_login_terminal_size ~rows ~columns with
@@ -30,7 +37,7 @@ let start_body { into; rows; columns } =
     | Some (rows, columns) ->
         [ ("terminal_size", `Assoc [ ("rows", `Int rows); ("columns", `Int columns) ]) ]
   in
-  `Assoc (into :: size)
+  `Assoc (into @ size)
 
 let decode ~event json =
   let login wrap =

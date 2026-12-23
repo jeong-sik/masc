@@ -344,6 +344,23 @@ def answered_by(running: Running, wanted: Mapping[str, Sequence[str]]) -> Verdic
                                  for keeper, calls in went.items()))
 
 
+def let_in(running: Running, want: Want, hand: Hand) -> Verdict:
+    """The account stands where it stood, the screen says that it answers, and a Keeper is answered by it.
+
+    A login leaves the settings as they were. A new key is another file, so the place of that is all that changes.
+    """
+    stored, before = file(running), tomllib.loads(running.untouched.decode())
+    if "key" in want:
+        for each in (stored, before):
+            del each["providers"][want["account"]]["credentials"]
+    in_file = Verdict(stored == before, "the settings are the same" if stored == before else
+                      f"the file differs:\n{difference(running)}")
+    said = {name: str(words) for name, words in hand.said.items()}
+    unsaid = [name for name, words in said.items() if "초 만에 답했습니다" not in words]
+    told = Verdict(bool(said) and not unsaid, f"no answer in: {', '.join(unsaid) or 'nothing'}; it said: {said}")
+    return both(both(in_file, told), answered_by(running, {want["keeper"]: want["answers"]}))
+
+
 NOT_ON_ONE = "순서를 쓰지 않아"
 GOES_ON = "Keeper는 지금 쓰는 모델을 그대로 씁니다"
 
@@ -448,6 +465,14 @@ TASKS: tuple[Task, ...] = (
     Task("paste-code", None, "다른 컴퓨터의 브라우저에서 로그인하고 받은 코드 붙여 넣기",
          {"service": "Claude Code", "name": "claude-code", "code": "stand-in-code#stand-in-state",
           "answers": "claude-new@example.com"}, connected),
+    # Both are let in where they stand, in the order of this Keeper: the key comes first there, and the login after it.
+    Task("sign-in-again", None, "로그인이 풀린 계정에 다시 로그인",
+         {"account": "codex-b", "keeper": "discord-host", "answers": ["codex-b@example.com", "gpt-6.2-sol"]}, let_in,
+         asked_first=("discord-host",), writes=False),
+    Task("replace-key", None, "거절된 키를 바꾸고 불러 보기",
+         {"account": "router-a", "key": "stand-in-key-router-new", "keeper": "discord-host",
+          "answers": ["router-new", "deepseek/deepseek-v4-flash"]}, let_in,
+         asked_first=("discord-host",), screens=("dashboard",)),
     # The dashboard counts the step before the press. The terminal asks the server, whose refusal names it.
     Task("disconnect", None, "계정 연결 끊기 (그 계정만 답하던 칸 하나)",
          {"account": "router-a", "service": "openrouter", "lost": {"quick": 1}, "saves": [[200], [400, 200]]}, disconnected),

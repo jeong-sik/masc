@@ -33,6 +33,7 @@ function start(first: ModelSettings, connects: readonly (() => ReturnType<typeof
   const waiting = [...connects]
   const server: FlowServer = {
     stored: settings.stored,
+    reread: settings.reread,
     save: settings.save,
     line,
     connect: vi.fn(async () => {
@@ -177,6 +178,35 @@ it.each([
 
   expect(row()).toMatchObject({ phase: { kind: 'idle' }, outcome })
   expect(server.check).toHaveBeenCalledTimes(asked)
+})
+
+it('sends a key once for each press, on the settings the screen shows', async () => {
+  const { settings, server, flow, row } = start(BEFORE, [], {
+    replaceKey: vi.fn(async (revision: string) => (revision === 'r1' ? { kind: 'turned_down', message: 'moved on' } as const : { kind: 'done', value: 'replaced' } as const)),
+  })
+  const sentOn = () => vi.mocked(server.replaceKey).mock.calls.map(([revision]) => revision)
+  settings.now = AFTER
+  expect(await flow.replaceKey(ROW, 'glm-1', KEY)).toBe(false)
+  expect(sentOn()).toEqual(['r1'])
+  expect(row()?.outcome).toMatchObject({ kind: 'undone', act: 'replace_key', why: { kind: 'overtaken' } })
+
+  expect(await flow.replaceKey(ROW, 'glm-1', KEY)).toBe(true)
+  expect(sentOn()).toEqual(['r1', 'r2'])
+})
+
+it('signs in to the login the screen shows', async () => {
+  const living = (revision: string, scopeId: string): ModelSettings =>
+    makeSettings({ revision, services: [makeService('claude-code', [makeAccount('claude', 0, { scopeId })])] })
+  const { settings, server, flow } = start(living('r1', 'first'), [], {
+    signIn: vi.fn(async (): Promise<SignInEnd> => ({ kind: 'failed', message: 'it is another one' })),
+  })
+  settings.now = living('r2', 'second')
+  await flow.signInAgain(ROW, 'claude')
+  // The settings were read again after that, so pressing it once more is for what they say now.
+  await flow.signInAgain(ROW, 'claude')
+  expect(vi.mocked(server.signIn).mock.calls.map(([who]) => who)).toEqual([
+    { account: 'claude', scopeId: 'first' }, { account: 'claude', scopeId: 'second' },
+  ])
 })
 
 it('asks the account when a login for it was cut off, and connects none by such a login', async () => {

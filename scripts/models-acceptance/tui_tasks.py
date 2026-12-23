@@ -31,6 +31,7 @@ MORE = "계정에서 더 찾기"
 LOST = re.compile(r"^ [ ▎]\s+「[^」]+」 (순서|작업) \d+번$")
 NO_ORDER = "순서를 쓰지 않는 Keeper"
 CONNECTED = "계정을 연결했습니다"
+SIGNED_IN = "계정에 로그인했습니다"
 ANSWERED = "답했습니다"
 # The letters somebody types to find a thing on a list: the part of its name that tells it from the ones around it.
 SEARCHED: Mapping[str, str] = {
@@ -285,11 +286,11 @@ def window(at: Models, want: Want) -> Mapping[str, object]:
     return {"size": rows[here].strip(), "note": " ".join(row.strip() for row in rows[keys - 3:keys])}
 
 
-def answered(at: Models) -> Mapping[str, object]:
-    """The new account is asked by itself, and the task ends with its answer on the screen."""
-    at.person.terminal.wait("the answer of the new account",
-                            lambda rows: any(CONNECTED in row for row in rows) and any(ANSWERED in row for row in rows), ANSWER_S)
-    return {"answer": " ".join(at.foot() + [row.strip() for row in at.rows() if CONNECTED in row or ANSWERED in row])}
+def answered(at: Models, done: str = CONNECTED) -> Mapping[str, object]:
+    """The account is asked by itself, and the task ends with its answer on the screen."""
+    at.person.terminal.wait("the answer of the account",
+                            lambda rows: any(done in row for row in rows) and any(ANSWERED in row for row in rows), ANSWER_S)
+    return {"answer": " ".join(at.foot() + [row.strip() for row in at.rows() if done in row or ANSWERED in row])}
 
 
 def sign_in(at: Models, want: Want) -> None:
@@ -311,6 +312,14 @@ def paste_code(at: Models, want: Want) -> Mapping[str, object]:
     at.person.paste(want["code"])
     at.person.press("enter")
     return answered(at)
+
+
+def sign_in_again(at: Models, want: Want) -> Mapping[str, object]:
+    at.person.press("tab")
+    label = at.world.labels[want["account"]]
+    at.person.go(label, line(rf"\d\s+{re.escape(label)}\s"))
+    at.person.press("l")
+    return answered(at, SIGNED_IN)
 
 
 def connect_key(at: Models, want: Want) -> Mapping[str, object]:
@@ -382,7 +391,7 @@ def fault_effort(at: Models, want: Want) -> Mapping[str, object]:
 
 
 TASKS: Mapping[str, Callable[[Models, Want], Mapping[str, object] | None]] = {
-    "connect-login": connect_login, "connect-key": connect_key, "paste-code": paste_code,
+    "connect-login": connect_login, "connect-key": connect_key, "paste-code": paste_code, "sign-in-again": sign_in_again,
     "sized-order": sized_order, "described-model": described_model,
     "everybody": everybody, "move-keeper": move_keeper, "why": why, "resting": resting, "replace": replace,
     "first-model": first_model, "listed-model": listed_model, "effort": effort, "account-order": account_order, "job": job,

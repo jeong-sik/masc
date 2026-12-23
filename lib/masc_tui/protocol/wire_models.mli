@@ -121,6 +121,9 @@ type account = {
           again. [None] when the server opens the login itself, and when the
           account has none: it spends a key, or is a server at an address. *)
   same_login_as : string list;
+  scope_id : string option;
+      (** Which login of a client it is, as an id. A login is sent with it, which the
+          server refuses when the account has another one by then. *)
   standing : Wire_runtime_standing.t option;
   refused_at : float option;
       (** When it last refused, while it refuses every call. [None] when only its

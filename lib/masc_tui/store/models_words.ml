@@ -150,6 +150,9 @@ let account_named (settings : Wire_models.t) name =
         (List.find_opt (fun (a : account) -> String.equal a.name name) s.accounts))
     settings.services
 
+let scope_of settings name =
+  Option.bind (account_named settings name) (fun (_, (account : account)) -> account.scope_id)
+
 let account settings name =
   Option.fold ~none:name ~some:(fun (_, (a : account)) -> a.label)
     (account_named settings name)

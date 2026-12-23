@@ -205,6 +205,13 @@ let is_authorization_zone_uncertain = function
       err.code = Wire_common.Authorization_zone_uncertain
   | Http_error _ | Transport _ | Workspace_mismatch _ | Decode_error _ -> false
 
+let is_runtime_account_changed = function
+  | Http_error { api_error = Some err; _ } ->
+      err.code = Wire_common.Runtime_account_changed
+  | Http_error { api_error = None; _ }
+  | Transport _ | Workspace_mismatch _ | Decode_error _ ->
+      false
+
 (* The reason an answer without a code gives. *)
 let error_text_of_body body =
   if String.length body > Wire_common.max_error_json_parse_bytes then None

@@ -237,7 +237,9 @@ def codex(args):
         print("2. Enter this one-time code (expires in 15 minutes)")
         print("   STND-INCOD", flush=True)
         time.sleep(SIGN_IN_SECONDS)
-        write_codex_login(home, json.loads((STATE_DIR / "next-codex-login.json").read_text()))
+        # Whoever was signed in to this folder signs in again. A new folder gets the next one.
+        write_codex_login(home, {**identity, "says": "answers"} if "email" in identity
+                          else json.loads((STATE_DIR / "next-codex-login.json").read_text()))
         print("Successfully logged in", flush=True)
         return 0
     if "app-server" not in args:

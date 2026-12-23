@@ -82,7 +82,7 @@ let shown : Models_request.t -> string = function
   | Connections -> "read what can be connected"
   | Ask { attempt; steps } ->
       Printf.sprintf "ask %d: %s" attempt (Yojson.Safe.to_string (steps_json steps))
-  | Sign_in { attempt; into = New_account name | Account name } ->
+  | Sign_in { attempt; into = New_account name | Account { account = name; _ } } ->
       Printf.sprintf "sign in %d: %s" attempt name
   | Hang_up -> "hang up"
   | Write_to_login { attempt; login; _ } -> Printf.sprintf "write to %d, %s" attempt login
@@ -164,6 +164,26 @@ let test_a_login_that_is_here () =
   Alcotest.check requests "one key takes the connection back"
     [ Hang_up; Settings (Write { expected_revision = "r2"; changes = Undo undo }) ]
     sent
+
+(* Something was changed while the account was on its way. *)
+let test_only_the_connection_goes_back () =
+  let cap = Set_context_cap { tokens = Some 100_000 } in
+  let connecting, _ = press [ escape ] (fst (pick "second@example")) in
+  let store, _ = Models_store.ask (Change (Set cap)) connecting in
+  let store, _ = connected ~service:"codex" "codex-2" ~orders:[ "main" ] store in
+  let goes_back store = snd (press (letters "u") store) in
+  let since = (checked store).since in
+  Alcotest.check requests "the change is not taken back while it is saved" []
+    (goes_back store);
+  let settings = Fixture.with_account ~service:"codex" "codex-2" Fixture.settings in
+  let changed = { settings with revision = "r3"; context_cap = Some 100_000 } in
+  let answer : Wire_models_answer.answer =
+    Saved { revision = "r3"; undo = Some undo; warnings = []; connected = None }
+  in
+  let store, _ = read changed (fst (Models_store.answered (Ok answer) store)) in
+  Alcotest.(check bool) "the same window is still open" true
+    ((checked store).since = since);
+  Alcotest.check requests "nor once it is" [] (goes_back store)
 
 (* The settings with the new account could not be read at first. *)
 let test_an_account_that_is_seen_late () =
@@ -606,7 +626,12 @@ let test_another_key () =
   Alcotest.check requests "it takes the place of the old one"
     [
       Replace_key
-        { attempt = 1; account = "openrouter-home"; key = "k-t2u"; revision = "r1" };
+        {
+          attempt = 1;
+          account = "openrouter-home";
+          key = "k-t2u";
+          revision = "r1";
+        };
     ]
     sent;
   let replaced = Models_joining.key_replaced ~attempt:1 in
@@ -621,6 +646,16 @@ let test_another_key () =
        ->
          true
      | _ -> false)
+
+let test_a_key_waits_for_a_file_nobody_read () =
+  let settings = Fixture.settings in
+  let settings = { settings with file = Unread { revision = "r5"; is_running = true } } in
+  let store, _ = key_field ~from:(opened settings) "openrouter-home" in
+  let store, sent = press [ enter ] (paste "k-1" store) in
+  Alcotest.check requests "it could go to another address than the one on the screen" []
+    sent;
+  Alcotest.(check (pair string bool)) "the key stays, and the reason is said" ("k-1", true)
+    (typed store, Option.is_some store.told)
 
 (* The answer about one key comes when another one is being written. *)
 let test_a_late_answer_about_a_key () =
@@ -639,6 +674,31 @@ let test_a_late_answer_about_a_key () =
   Alcotest.(check bool) "over the list it is said" true
     (Option.is_some (fst (late closed)).told)
 
+let signs_in ~attempt scope : Models_request.t list =
+  let into = Wire_model_login.Account { account = "claude-home"; scope_id = Some scope } in
+  [ Sign_in { attempt; into } ]
+
+(* The file has another login for the account than the one on the screen. *)
+let test_an_account_that_is_another_one_by_now () =
+  let settings = Fixture.settings in
+  let line = Models_rows.Account { service = "claude-code"; account = "claude-home" } in
+  let store, _ = press (letters "l") (Models_store.stand_on (Line line) (opened settings)) in
+  let refused = Error (Say.literal "it is another one") in
+  let store, sent = Models_joining.login_ended ~attempt:1 refused store in
+  Alcotest.check requests "the settings are read" [ Settings Read ] sent;
+  let moved (a : account) =
+    if String.equal a.name "claude-home" then { a with scope_id = Some "another" } else a
+  in
+  let services =
+    List.map
+      (fun (s : service) -> { s with accounts = List.map moved s.accounts })
+      settings.services
+  in
+  let store, _ = read { settings with revision = "r2"; services } store in
+  let _, sent = press [ enter ] store in
+  Alcotest.check requests "and the next one is for the login that is on the screen then"
+    (signs_in ~attempt:2 "another") sent
+
 let test_another_login () =
   let again ?(settings = Fixture.settings) row =
     press (letters "l") (Models_store.stand_on (Line row) (opened settings))
@@ -646,7 +706,7 @@ let test_another_login () =
   let home = account ~service:"claude-code" "claude-home" in
   let _, sent = again home in
   Alcotest.check requests "the server opens the one of this account"
-    [ Sign_in { attempt = 1; into = Account "claude-home" } ]
+    (signs_in ~attempt:1 "scope-of-claude-home")
     sent;
   let store, sent = again (account ~service:"muse_code" "muse-team-a") in
   Alcotest.check requests "or a person types what the server says" [] sent;
@@ -1108,6 +1168,7 @@ let () =
       ( "connecting",
         [
           case "a login that is here" test_a_login_that_is_here;
+          case "taken back, and nothing else" test_only_the_connection_goes_back;
           case "one that is seen late" test_an_account_that_is_seen_late;
           case "a service no order calls" test_a_service_no_order_calls;
           case "a service that is called by name" test_a_service_that_is_called_by_name;
@@ -1132,8 +1193,12 @@ let () =
       ( "getting in again",
         [
           case "another key" test_another_key;
+          case "a key waits for a file nobody read"
+            test_a_key_waits_for_a_file_nobody_read;
           case "a late answer about a key" test_a_late_answer_about_a_key;
           case "another login" test_another_login;
+          case "an account that is another one by now"
+            test_an_account_that_is_another_one_by_now;
           case "a login or a key" test_only_a_login_is_renewed;
           case "no key or a refused one" test_no_key_is_not_a_refused_key;
         ] );

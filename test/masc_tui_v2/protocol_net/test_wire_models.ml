@@ -33,7 +33,7 @@ let answer =
     "accounts": [{
       "name": "claude-talk", "label": "Talk", "place": null, "enabled": true,
       "billing": "SUBSCRIPTION", "login": null, "loginCommand": "claude auth login",
-      "sameLoginAs": [], "standing": null,
+      "sameLoginAs": [], "scopeId": "d41d8cd9", "standing": null,
       "accountFactNotedAt": null,
       "usage": [{ "window": "MINUTES", "minutes": 180, "label": null, "usedFraction": 0.5,
                   "remaining": null, "currency": null, "resetsAt": null,
@@ -333,9 +333,15 @@ let test_undo_is_not_read () =
                ("expected_revision", `String "r2");
                ("changes", Yojson.Safe.from_string changes);
              ]));
-      Alcotest.(check bool) "nothing to take back is not offered" true
-        (undo_of {|{"ok":true,"revision":"r2","undo":null,"warnings":[]}|} = None
-         && undo_of {|{"ok":true,"revision":"r2","undo":[],"warnings":[]}|} = None)
+      Alcotest.(check (list (option bool)))
+        "a save that cannot be taken back is not one that changed nothing"
+        [ None; Some true ]
+        (List.map
+           (fun text -> Option.map takes_nothing_back (undo_of text))
+           [
+             {|{"ok":true,"revision":"r2","undo":null,"warnings":[]}|};
+             {|{"ok":true,"revision":"r2","undo":[],"warnings":[]}|};
+           ])
 
 let () =
   Alcotest.run "wire models"

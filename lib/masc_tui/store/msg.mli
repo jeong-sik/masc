@@ -43,6 +43,10 @@ val server_starting_of_error : http_error -> Server_boot.step option option
 val is_authorization_zone_uncertain : http_error -> bool
 (** [true] for the typed 503 refusal from an unavailable account store. *)
 
+val is_runtime_account_changed : http_error -> bool
+(** The server refused a login because the file has another one for the account by
+    now. *)
+
 val http_error_detail : http_error -> string
 
 val http_error_retryable : http_error -> bool

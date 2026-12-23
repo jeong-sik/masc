@@ -18,6 +18,7 @@ type since =
       places : Wire_models_answer.places;
           (** What calls the new account, as the server said. *)
       put : Models_save.put;
+      saved_as : string;  (** The revision it left. *)
     }
   | Got_into  (** Somebody signed in to the account again, or replaced its key. *)
 

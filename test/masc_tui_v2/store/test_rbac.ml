@@ -548,6 +548,39 @@ let test_streams_and_d4_elevations () =
         (Rbac_policy.decide_post Rbac.admin_pat req))
     d4_admin_posts;
 
+  (* What the Models screen asks of an account is the operator's. *)
+  let epoch = Epoch.initial in
+  let post req = Cmd.Http_post { epoch; req } in
+  List.iter
+    (fun (what, cmd) ->
+      Alcotest.(check (pair bool bool)) (what ^ ": the operator, and not a worker")
+        (true, false)
+        ( Rbac_policy.is_cmd_allowed Rbac.admin_session cmd,
+          Rbac_policy.is_cmd_allowed Rbac.worker_session cmd ))
+    [
+      ("finding connections", Cmd.Http_get { epoch; req = Get_model_connections });
+      ( "a login",
+        Cmd.Http_post_stream
+          {
+            epoch;
+            req =
+              Stream_model_login
+                {
+                  attempt = 1;
+                  start = { into = New_account "claude-code"; rows = 24; columns = 80 };
+                };
+          } );
+      ( "an answer to a login",
+        post (Post_model_login { attempt = 1; login = "l"; request = Stop }) );
+      ( "a new key",
+        post
+          (Post_model_account_key
+             { attempt = 1; account = "a"; key = "k"; revision = "r" }) );
+      ( "removing a login",
+        post
+          (Post_model_login_removal { attempt = 1; service = "claude-code"; login = "l" }) );
+    ];
+
   (* D4 workspace read preservation (/api/v1/workspace/*, /api/v1/dashboard/shell) *)
   List.iter
     (fun req ->

@@ -84,6 +84,7 @@ type account = {
   login : string nullable;
   login_command <json name="loginCommand"> : string nullable;
   same_login_as <json name="sameLoginAs"> : string list;
+  scope_id <json name="scopeId"> : string nullable;
   standing : standing nullable;
   account_fact_noted_at <json name="accountFactNotedAt"> : float nullable;
   usage : usage list;

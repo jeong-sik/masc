@@ -54,6 +54,9 @@ val account : Wire_models.t -> string -> string
 val account_named : Wire_models.t -> string -> (service * account) option
 (** An account by its id, and the service it is of. *)
 
+val scope_of : Wire_models.t -> string -> string option
+(** {!Wire_models.account.scope_id} of the account with this id. *)
+
 val account_of : Wire_models.t -> string -> Say.t
 (** An account with its service, as it is said where neither stands beside it.
     A label that names the service already says enough. *)

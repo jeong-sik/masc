@@ -233,6 +233,14 @@ let renumber number refusal =
     | Not_a_model_server _ | Invalid _ ) as refusal ->
       refusal
 
+let undo json =
+  let* stated = required_member json "undo" in
+  match stated with
+  | `Null -> Ok None
+  | _ ->
+      let* changes = required_list_field json "undo" in
+      Ok (Some (undo_of_answer changes))
+
 let account json =
   let* account = required_string_field json "account" in
   let* places = places json in
@@ -252,13 +260,8 @@ let connected changes json =
 
 let decode_saved changes json =
   let* revision = required_string_field json "revision" in
-  let* undo = optional_list_field json "undo" in
+  let* undo = undo json in
   let* warnings = require_string_list json "warnings" in
-  let undo =
-    match undo with
-    | [] -> None
-    | _ :: _ as changes -> Some (undo_of_answer changes)
-  in
   let* connected = connected changes json in
   Ok (Saved { revision; undo; warnings; connected })
 

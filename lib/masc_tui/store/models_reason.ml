@@ -103,11 +103,10 @@ let then_spare settings ~own keeper next =
         calm
           ~ko:
             (Printf.sprintf
-               "모두 안 되면 「%s」 순서로 넘어가지만, 거기에도 지금 답할 계정이 없습니다." spare)
+               "모두 안 되면 「%s」 순서로 넘어가지만, 지금은 거기서도 답할 수 없습니다." spare)
           ~en:
             (Printf.sprintf
-               "If all of them fail, it goes on to “%s”, where no account can answer now \
-                either."
+               "If all of them fail, it goes on to “%s”, which cannot answer now either."
                spare);
       ]
 

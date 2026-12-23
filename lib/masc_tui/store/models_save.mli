@@ -10,17 +10,19 @@
       change was saved, and nothing is sent again until then.
     - A change that was not saved stays with its reason until the person sends
       it again, lets it go or does something else. What was asked for after it
-      is saved then. A job that leaves the default order does so without the
-      models that cannot do its work, and that is said once it is saved.
+      is saved then, in the order it was asked for. A job that leaves the default
+      order does so without the models that cannot do its work, and that is said
+      once it is saved.
     - An account writes over nothing, so nobody is asked before it is sent
       again: a file that changed is read first. When it is not connected the
       caller puts it down at once, because its window has all that was
       written, and a key with it.
+    - What is taken back is what was asked for last. Asking for that again before
+      it is done does nothing more, and once it is done makes the save again. When
+      the save itself did not happen, taking it back is dropped.
     - An order that reads less with a change, or with an account, is said with
       it once the settings that save left are read. When somebody saved after it
-      nothing is said: it could be their doing.
-    - Taking a save back twice is making it again. When the first did not
-      happen, those that were asked for with it are dropped. *)
+      nothing is said: it could be their doing. *)
 
 open Masc_tui_core
 open Masc_tui_protocol
@@ -147,7 +149,8 @@ val lost : reason:Say.t -> t -> t
 (** The connection the last request went out on is gone. *)
 
 val put_down : t -> t
-(** Gives up what stopped. What waits goes on when the settings are read. *)
+(** Gives up what stopped, with the wish to take it back. What waits goes on when the
+    settings are read. *)
 
 val resume : Wire_models.t -> t -> t * request list
 (** Goes on with what waits, unless something is on its way or stopped. *)
@@ -157,7 +160,7 @@ val go_on : Wire_models.t -> t -> t * request list
     whether it was saved. *)
 
 val let_go : Wire_models.t -> t -> t * request list
-(** Gives up what stopped, and goes on with what waits. *)
+(** {!put_down}, and goes on with what waits. *)
 
 val afresh : action -> action
 (** As the person asked for it: a change is {!Models_edit.afresh}. *)

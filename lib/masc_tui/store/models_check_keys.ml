@@ -59,17 +59,17 @@ let get_in settings check =
       Option.to_list (Option.bind (Models_check.account_of line) named)
   | Some _ | None -> []
 
-(* The window closes first, so that what is taken back is seen. *)
+(* What was saved or asked for since would go back instead of the connection. The
+   window closes first, so that what is taken back is seen. *)
 let take_back (store : Models_store.t) (check : Models_check.t) =
-  match check.since, store.save.undo with
-  | Connected _, Some { again = false; _ } ->
+  match check.since, store.save.undo, Models_save.unsaved store.save with
+  | Connected { saved_as; _ }, Some { again = false; left; _ }, []
+    when String.equal left saved_as ->
       [
         on "u" ~ko:"연결 되돌리기" ~en:"Undo connecting it" (fun t ->
             Models_store.ask Take_back (Models_store.close t));
       ]
-  | Connected _, (Some { again = true; _ } | None)
-  | (Asked_for | Got_into), (Some _ | None) ->
-      []
+  | (Connected _ | Asked_for | Got_into), (Some _ | None), ([] | _ :: _) -> []
 
 let once_more settings (check : Models_check.t) =
   match Models_check.specs settings check.since check.about with

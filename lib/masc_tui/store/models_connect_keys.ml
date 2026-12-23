@@ -210,14 +210,17 @@ let key (settings : Wire_models.t) (entry : Models_entry.t) ~behind ~text =
   | key, New fresh ->
       Models_store.ask_from (Some window)
         (Connect (Models_entry.joining fresh (Pasted_key key)))
-  | key, Again account ->
-      fun t ->
-        let attempt, t = Models_store.number t in
-        let entry = Models_entry.sent (Some attempt) entry in
-        (* The key goes into the file as it is there now, which is read in with it. *)
-        let revision = Option.value (Wire_models.unread settings) ~default:settings.revision in
-        ( Models_store.show (Get_in { entry; behind }) t
-        , [ Models_request.Replace_key { attempt; account; key; revision } ] )
+  | key, Again account -> (
+      match settings.file with
+      (* The account can have another address there, and the key would go to it. *)
+      | Unread { is_running; _ } -> tell (Models_notice.file_unread ~is_running)
+      | Running | Rejected _ ->
+          fun t ->
+            let attempt, t = Models_store.number t in
+            let entry = Models_entry.sent (Some attempt) entry in
+            let revision = settings.revision in
+            ( Models_store.show (Get_in { entry; behind }) t
+            , [ Models_request.Replace_key { attempt; account; key; revision } ] ))
 
 (* The person says so. Whether it is true shows when the account answers. *)
 let signed_in (entry : Models_entry.t) ~behind : act =

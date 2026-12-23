@@ -68,10 +68,9 @@ type failure = { reason : Say.t; may_be_saved : bool }
 
 let quiet = { progress = Quiet; waiting = []; undo = None; said = None }
 
-(* What did not happen is not taken back. A key that is held down asks for that
-   several times over. *)
-let rec without_take_back = function
-  | Take_back :: waiting -> without_take_back waiting
+(* What did not happen is not taken back. *)
+let without_take_back = function
+  | Take_back :: waiting -> waiting
   | ((Change _ | Connect _ | Read_file) :: _ | []) as waiting -> waiting
 
 let not_taken_back =
@@ -86,7 +85,7 @@ let stop action why t =
       stopped connects (without_take_back waiting)
   | Read_file, Take_back :: waiting ->
       let said = Some { what = not_taken_back; warnings = [] } in
-      { (stopped action (without_take_back waiting)) with said }
+      { (stopped action waiting) with said }
   | (Change _ | Connect _ | Take_back | Read_file), waiting ->
       stopped action (without_take_back waiting)
 
@@ -176,9 +175,19 @@ and next settings t =
   | [] -> ({ t with progress = Quiet }, [])
   | action :: waiting -> start settings action { t with waiting }
 
+(* A key that is held down asks several times over to take the last save back,
+   before the first answer is there. It goes back once. *)
+let after ~out action t =
+  let last = match List.rev t.waiting with last :: _ -> Some last | [] -> out in
+  match action, last with
+  | Take_back, Some Take_back -> t
+  | Take_back, (Some (Change _ | Connect _ | Read_file) | None)
+  | (Change _ | Connect _ | Read_file), _ ->
+      { t with waiting = t.waiting @ [ action ] }
+
 let put_down t =
   match t.progress with
-  | Stopped _ -> { t with progress = Quiet }
+  | Stopped _ -> { t with progress = Quiet; waiting = without_take_back t.waiting }
   | Quiet | Sending _ | Rereading _ | Settling _ -> t
 
 let resume settings t =
@@ -188,10 +197,12 @@ let resume settings t =
 
 let ask settings action t =
   match t.progress with
-  | Sending _ | Rereading _ | Settling _ | Stopped { why = Unknown { since = Not_read; _ }; _ }
-    ->
-      ({ t with waiting = t.waiting @ [ action ] }, [])
-  | Quiet -> resume settings { t with waiting = t.waiting @ [ action ] }
+  | Sending { action = out; _ }
+  | Rereading { action = out; _ }
+  | Settling { action = out; _ }
+  | Stopped { action = out; why = Unknown { since = Not_read; _ } } ->
+      (after ~out:(Some out) action t, [])
+  | Quiet
   | Stopped
       {
         why =
@@ -199,7 +210,7 @@ let ask settings action t =
           | Unknown { since = As_before | Moved_on; _ } );
         _;
       } ->
-      start settings action t
+      next settings (after ~out:None action t)
 
 (* The settings a save was made on can still arrive after it: a read that was
    already out answers first. *)
@@ -345,8 +356,12 @@ let answered settings answer t =
                 (match action, undo with
                  (* It changed nothing, so the save before it is still the last. *)
                  | Read_file, _ -> t.undo
-                 | Change _, Some undo when Wire_models_write.takes_nothing_back undo ->
+                 | (Change _ | Connect _), Some undo
+                   when Wire_models_write.takes_nothing_back undo ->
                      t.undo
+                 (* Somebody else had taken it back already. *)
+                 | Take_back, Some undo when Wire_models_write.takes_nothing_back undo ->
+                     None
                  | (Change _ | Connect _ | Take_back), _ ->
                      Option.map
                        (fun changes -> { changes; again = took_back; left = revision; did })

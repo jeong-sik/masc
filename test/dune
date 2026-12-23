@@ -128,7 +128,7 @@
 (test
  (name test_server_settings_transfer)
  (modules test_server_settings_transfer)
- (libraries masc_test_deps))
+ (libraries masc_test_deps masc.patchbay))
 
 (test
  (name test_keeper_declaration_import)

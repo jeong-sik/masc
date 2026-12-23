@@ -252,6 +252,15 @@ let write place item document =
   | Item.Schedules -> Refused "this release cannot import this item yet"
 ;;
 
+(* The rows were judged again a moment ago. What a document needs and only the
+   file has was left out, or was refused before it. *)
+let still_in_the_file = function
+  | Plan.Needs_group group -> Some (Printf.sprintf "its group %s is not here yet" group)
+  | Plan.Needs_services services ->
+    Some ("the services it requires are not here yet: " ^ String.concat ", " services)
+  | Plan.Allows_every_tool | Plan.Everyone_reads_transcripts | Plan.Approval_rules_off -> None
+;;
+
 let decide place ({ item; name; seen } : chosen) (judged : Plan.judged option) =
   match judged with
   | None -> Refused "the file has no such document"
@@ -264,7 +273,10 @@ let decide place ({ item; name; seen } : chosen) (judged : Plan.judged option) =
       | Plan.Same, _ -> Unchanged
       | Plan.Not_importable_yet, _ | (Plan.Add | Plan.Change _), None ->
         Refused "this release cannot import this item yet"
-      | (Plan.Add | Plan.Change _), Some text -> write place item { name; here; text })
+      | (Plan.Add | Plan.Change _), Some text ->
+        (match List.find_map still_in_the_file row.notes with
+         | Some reason -> Refused reason
+         | None -> write place item { name; here; text }))
 ;;
 
 let outcome_label = function

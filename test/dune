@@ -116,6 +116,11 @@
      -verbose)))))
 
 (test
+ (name test_settings_bundle)
+ (modules test_settings_bundle)
+ (libraries masc_test_deps))
+
+(test
  (name test_world_configuration)
  (modules test_world_configuration)
  (libraries masc_test_deps))

@@ -39,18 +39,6 @@ type provider_tool_call =
   ; adjacent_reasoning : adjacent_reasoning
   }
 
-type provider_tool_result =
-  { call_id : string (** Correlates with the originating tool call. *)
-  ; content : string (** Canonical string payload (mirror of [ToolResult.content]). *)
-  ; content_blocks : Types.content_block list option
-    (** Mirror of [ToolResult.content_blocks] (multi-block result). *)
-  ; structured_content : Yojson.Safe.t option
-    (** Projection of [ToolResult.json] (WP4 parsed payload), verbatim — not a
-        fresh parse, and not the request-level structured-output contract
-        (Agent Core contract D7). *)
-  ; outcome : Types.tool_result_outcome
-  }
-
 let provider_kind_of_response (response : Types.api_response) =
   match response.telemetry with
   | Some telemetry -> telemetry.provider_kind
@@ -155,25 +143,4 @@ let tool_calls_of_response (response : Types.api_response) : provider_tool_call 
   in
   let final_state = List.fold_left scan_tool_call initial response.content in
   List.rev final_state.tool_calls_rev
-;;
-
-let tool_result_of_block (block : Types.content_block) : provider_tool_result option =
-  match block with
-  | Types.ToolResult { tool_use_id; content; outcome; json; content_blocks; _ } ->
-    Some
-      { call_id = tool_use_id
-      ; content
-      ; content_blocks
-      ; structured_content = json
-      ; outcome
-      }
-  | Types.Text _
-  | Types.Thinking _
-  | Types.ReasoningDetails _
-  | Types.RedactedThinking _
-  | Types.ToolUse _
-  | Types.ToolReference _
-  | Types.Image _
-  | Types.Document _
-  | Types.Audio _ -> None
 ;;

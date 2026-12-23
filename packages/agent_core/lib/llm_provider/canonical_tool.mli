@@ -1,13 +1,11 @@
-(** Canonical tool projections (Agent Core contract, WP8 — Increments 1-2).
+(** Canonical tool projection (Agent Core contract, WP8).
 
-    Typed read-projections of the tool-call/tool-result dimensions of
-    {!Types.content_block}. These are {b not} a second in-memory SSOT:
+    Typed read-projection of the tool-call dimension of {!Types.content_block}. These are {b not} a second in-memory SSOT:
     [content_block] remains the canonical representation and every value here is
     derived from it at the provider boundary.
 
-    Scope (Agent Core contract §7): Increment 1 shipped [tool_result_of_block].
-    Increment 2 adds [provider_tool_call] and [tool_calls_of_response] as a
-    structural projection for downstream renderers/executors. Reasoning metadata
+    Scope (Agent Core contract §7): [provider_tool_call] and
+    [tool_calls_of_response] are a structural projection. Reasoning metadata
     is only linked when it is immediately adjacent in the canonical content
     order; this module never infers semantic ownership across Text/media/result
     boundaries and never exposes raw provider reasoning payloads.
@@ -82,22 +80,3 @@ val tool_call_of_block
     only; [provider_reasoning_block.order_index] remains the content-block
     position of the reasoning block. *)
 val tool_calls_of_response : Types.api_response -> provider_tool_call list
-
-(** A single tool result projected at the provider boundary. Lane A: [call_id]
-    is the originating tool-use id verbatim (native or synthesized upstream),
-    never re-synthesized here. *)
-type provider_tool_result =
-  { call_id : string (** Correlates with {!provider_tool_call.call_id} (Increment 2). *)
-  ; content : string (** Canonical string payload (mirror of [ToolResult.content]). *)
-  ; content_blocks : Types.content_block list option
-    (** Mirror of [ToolResult.content_blocks] (multi-block result). *)
-  ; structured_content : Yojson.Safe.t option
-    (** Projection of [ToolResult.json] (WP4 parsed payload), verbatim. Not a
-          fresh parse, and {b not} the request-level structured-output contract
-          (Agent Core contract D7). *)
-  ; outcome : Types.tool_result_outcome
-  }
-
-(** Project a single content block into a tool result. Returns [None] for any
-    block that is not a [ToolResult]. Pure and total. *)
-val tool_result_of_block : Types.content_block -> provider_tool_result option

@@ -150,7 +150,7 @@ function readPart(part: Part, settings: ModelSettings): unknown {
   }
 }
 
-type PlaceIn =
+export type PlaceIn =
   | { readonly kind: 'order' | 'job'; readonly name: string; readonly step: number }
   | { readonly kind: 'seat'; readonly seat: SeatName }
 

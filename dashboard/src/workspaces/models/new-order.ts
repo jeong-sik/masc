@@ -1,6 +1,6 @@
 /** Makes an order: press the models in the order they are called, and save. The name is filled in from the first one. */
 
-import { useId, useState, type SyntheticEvent } from 'react'
+import { useId, useState, type KeyboardEvent, type SyntheticEvent } from 'react'
 import { html } from '../../lib/html'
 import { landed } from './dragging'
 import type { Edit } from './edit'
@@ -119,7 +119,10 @@ export function NewOrder({ keeper, onBegun, onClose, onMade }: {
       : say(`Keeper ${count}명이 앞의 모델이 안 될 때 이 모델을 부릅니다.`, `Called for ${counted(count, 'Keeper')} when the ones before it fail.`)
   }
   return html`
-    <article ref=${card} className="mdl-card" data-testid="models-new-order" onClickCapture=${onBegun} onInputCapture=${onBegun}>
+    <article
+      ref=${card} className="mdl-card" data-testid="models-new-order"
+      onClickCapture=${onBegun} onInputCapture=${onBegun} onKeyDownCapture=${(event: KeyboardEvent) => { if (event.key === 'Enter') onBegun() }}
+    >
       <${StepEditor}
         label=${say('새 순서', 'New order')}
         first=${[]}

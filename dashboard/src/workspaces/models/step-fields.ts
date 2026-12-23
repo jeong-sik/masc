@@ -5,12 +5,12 @@ import { SegmentedControl } from '../../components/primitives/segmented-control'
 import { resolveCopy, type BilingualCopy } from '../../lib/copy'
 import { html } from '../../lib/html'
 import { ShellIcon } from '../../shell/icons'
-import { offerOf, serviceNamed, type Caller, type ModelOffer, type ModelService, type ModelSettings, type StepUse } from './model-types'
+import { offerOf, serviceNamed, type ModelService, type ModelSettings, type StepUse } from './model-types'
 import { useModels } from './models-view'
 import { accountWords, toneOf } from './standing-words'
 import { useAreHeld } from './saving'
-import { ALL_EFFORTS, alsoChanged, foundApart, howItThinks, isDescribedByHand, takesEffort, usesTools, type StepDraft, type Thinks } from './step-draft'
-import { callerWords, effortWords, listWords, NO_EFFORT, readTokens, say, tokenText } from './words'
+import { ALL_EFFORTS, foundApart, howItThinks, isDescribedByHand, takesEffort, usesTools, type StepDraft, type Thinks } from './step-draft'
+import { effortWords, NO_EFFORT, readTokens, say, tokenText } from './words'
 
 /** The segment that leaves a value to the service. No effort is an empty text. */
 const UP_TO_SERVICE = ''
@@ -184,26 +184,6 @@ export function DescribeField({ draft, uses, onChange }: FieldProps & { readonly
       `}
     </div>
   `
-}
-
-/** What of a model changes with what the person says of it. */
-function changedWords(offer: ModelOffer | undefined, { described }: StepDraft): BilingualCopy {
-  const isSize = described?.window !== offer?.window
-  const isTools = offer !== undefined && described?.tools !== offer.takesTools
-  if (isSize && isTools) return { ko: '컨텍스트 크기와 도구를 쓰는지는', en: 'How large its context is and whether it uses tools' }
-  return isTools ? { ko: '도구를 쓰는지는', en: 'Whether it uses tools' } : { ko: '컨텍스트 크기는', en: 'The size of its context' }
-}
-
-/** Says where else a model changes when the person describes it. `here` is where that is done. */
-export function AlsoChanged({ draft, here }: { readonly draft: StepDraft; readonly here: Caller | null }) {
-  const { stored } = useModels()
-  const callers = alsoChanged(stored, draft, here)
-  const names = listWords(callers.map((caller) => resolveCopy(callerWords(caller))))
-  const what = changedWords(offerOf(stored, draft.service, draft.model), draft)
-  return callers.length > 0 && html`<p className="mdl-reach" data-testid="models-also-changed">${say(
-    `${what.ko} 모델마다 하나라서, 같은 모델을 부르는 ${names}에도 들어갑니다.`,
-    `${what.en} is one for the whole model, so it also changes for ${names}.`,
-  )}</p>`
 }
 
 /** The accounts a model was found on, by the names a person gave them. */

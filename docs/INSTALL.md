@@ -226,7 +226,8 @@ choices; enter `1,3` to select multiple items, or `q` to cancel.
 |---|---|
 | First install on a terminal | Install the workspace, then run `masc setup` if setup did not open; configure model connections and sandbox before the first conversation |
 | Without a terminal, one login or key on the computer | Connects it and asks it one short question |
-| Without a terminal, no login or key, or several | Connects none and prints what it found; with `--wizard` the install ends in an error |
+| Without a terminal, several logins or keys, and Keepers call one of them already | Connects none and prints whom Keepers call. A new workspace calls Claude Code and Codex already |
+| Without a terminal, no login or key, or several that no Keeper calls | Connects none and prints what it found; with `--wizard` the install ends in an error |
 | `--provider <service>` | Connects that service without a screen. In a workspace whose Keepers already call models, it is called after them |
 | `--no-wizard` | Leaves the models alone; cannot be combined with `--provider` |
 | Regular upgrade with existing configuration | Keeps the existing settings. A workspace with a model as its default needs the order migration below before setup. |
@@ -247,7 +248,9 @@ bash /tmp/masc-install.sh --version "$TAG" \
 `deepseek`. A service that takes a key reads it from the variable its own tools
 use, such as `DEEPSEEK_API_KEY`. If it is not set, the install ends in an error
 once the files are in place; set it and run `masc setup --connect <service>`,
-which does this step alone. `--dry-run` says what would be connected, and
+which does this step alone. The same happens with an official client that is not
+installed, or whose login MASC can read and does not find; no other account
+leaves the order then. `--dry-run` says what would be connected, and
 `MASC_INSTALL_NO_PING=1` leaves out the question, for an install that reaches no
 model. `--sandbox` is used with `--team` to configure the new team's Keepers.
 

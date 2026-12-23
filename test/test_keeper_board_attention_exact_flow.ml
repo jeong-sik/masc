@@ -2252,9 +2252,15 @@ let test_worker_outlives_a_ledger_error_before_a_claim () =
         | Ok roots -> List.length roots
         | Error detail -> Alcotest.fail detail
       in
+      let pre_claim_prefix =
+        Worker.For_testing.drain_error_to_string
+          (Worker.For_testing.Pre_claim_ledger_failed "")
+      in
       let error_reported () =
         match Keeper_registry.get ~base_path keeper_name with
-        | Some (entry : Keeper_registry.registry_entry) -> Option.is_some entry.last_error
+        | Some { Keeper_registry.last_error = Some detail; _ } ->
+          String.starts_with ~prefix:pre_claim_prefix detail
+        | Some { Keeper_registry.last_error = None; _ } -> false
         | None -> Alcotest.fail "the Keeper is not registered"
       in
       let wake () =

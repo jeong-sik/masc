@@ -1236,6 +1236,45 @@ let test_claim_generation_change_discards_without_sibling_selection () =
   Alcotest.(check int) "all candidates remain present" 4 (List.length candidates)
 ;;
 
+(* Only a claim that wrote nothing may be repeated. A claim that may be
+   written keeps the plain detail, and the worker stops on it. *)
+let test_only_an_unwritten_claim_is_a_pre_claim_error () =
+  Eio_main.run @@ fun _env ->
+  with_temp_base "board-attention-worker-claim-error" @@ fun base_path ->
+  ignore
+    (record ~base_path (candidate ~id:"candidate-claim-error" ~recorded_at:1.0 ())
+     : A.candidate);
+  let step claim_error =
+    W.For_testing.process_next_with_claim_ready_exact
+      ~claim_ready_exact:(fun ~now:_ ~worker_epoch:_ ~base_path:_ ~keeper_name:_
+                            ~partition_id:_ ~generation:_ -> Error claim_error)
+      ~now:(fun () -> 10.0)
+      ~worker_epoch:(P.Worker_epoch.generate ())
+      ~base_path
+      ~keeper_name:"alpha"
+      ~prepare:(fun candidate -> Ok candidate)
+      ~execute:(fun ~before_visit:_ ~on_advance:_ _candidate ->
+        Alcotest.fail "a failed claim dispatched a judgment")
+  in
+  let check_error label expected claim_error =
+    match step claim_error with
+    | Ok _ -> Alcotest.failf "%s: the claim error was lost" label
+    | Error detail ->
+      Alcotest.(check string)
+        label
+        (W.For_testing.drain_error_to_string expected)
+        detail
+  in
+  check_error
+    "nothing was written"
+    (W.For_testing.Pre_claim_ledger_failed "refused")
+    (P.Claim_not_written "refused");
+  check_error
+    "the claim may be written"
+    (W.For_testing.Durable_drain_failed "unsettled")
+    (P.Claim_may_be_written "unsettled")
+;;
+
 let test_exact_claim_retry_exhaustion_has_no_self_wake () =
   Eio_main.run @@ fun _env ->
   Eio.Switch.run @@ fun sw ->
@@ -4435,6 +4474,10 @@ let () =
             "claim generation change discards without sibling selection"
             `Quick
             test_claim_generation_change_discards_without_sibling_selection
+        ; Alcotest.test_case
+            "only an unwritten claim is a pre-claim error"
+            `Quick
+            test_only_an_unwritten_claim_is_a_pre_claim_error
         ; Alcotest.test_case
             "exact claim retry exhaustion has no self wake"
             `Quick

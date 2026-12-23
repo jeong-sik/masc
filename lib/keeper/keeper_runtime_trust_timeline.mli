@@ -37,6 +37,10 @@ val live_pending_approval_timeline_event :
 
 val approval_event_timeline_event : Yojson.Safe.t -> Yojson.Safe.t option
 
+val decision_time : Yojson.Safe.t -> float option
+val receipt_time : Yojson.Safe.t -> float option
+
+
 val transition_timeline_event : Yojson.Safe.t -> Yojson.Safe.t option
 
 val receipt_timeline_event : Yojson.Safe.t -> Yojson.Safe.t option

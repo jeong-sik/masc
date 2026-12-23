@@ -1,12 +1,12 @@
 (** The facts of a Keeper's row that are kept in memory beside a file that is
     not a [Dated_jsonl] store (RFC "Keeper row facts are kept in memory by
-    their writers", section 3.2). There is one: the newest row of the
-    Keeper's decision record.
+    their writers", section 3.2). The same bounded read supplies the newest turn and
+    the last turn or tool activity in the Keeper's mixed event record.
 
     {1 The newest decision row}
 
     The value is what the record's reader answers from the file: the newest
-    row that is a JSON object within the record's last
+    turn decision within the record's last
     {!decision_window_lines} lines and {!decision_window_bytes} bytes, and
     [None] when there is none or no file.
 
@@ -27,23 +27,31 @@ val decision_window_bytes : int
 val decision_window_lines : int
 (** How many of the record's last lines its reader looks at. *)
 
-(** One line of the record, as its reader takes it. *)
-type decision_line =
-  | Decision_row of Yojson.Safe.t  (** A JSON object. *)
-  | Not_json of string  (** What the parser said. *)
-  | Not_an_object
+(** A missing or repeated field provides no identity, even if both
+    occurrences of the same key carry the same value. *)
+val unique_member : string -> Yojson.Safe.t -> Yojson.Safe.t option
+val turn_number : string -> Yojson.Safe.t -> int option
+val trace_id : Yojson.Safe.t -> string option
 
-val decision_line : string -> decision_line
-(** [decision_line line] reads a line without its newline. The reader and
-    the writer's step both read a line with this function. *)
+type observation = private
+  { turn : Yojson.Safe.t option
+  ; activity : (float * int option) option
+  }
+
+val empty : observation
+
+val observe_lines : on_invalid:(last:bool -> string option -> unit) -> string list -> observation
+(** Read the bounded tail in file order. The newest turn or tool call
+    with a recorded time supplies activity. Only a turn supplies an ID.
+    [on_invalid] receives the parser's diagnostic for malformed JSON
+    and [None] for a non-object. [last] marks the last line in the file. *)
 
 val newest_decision
   :  path:string
-  -> read:(unit -> (Yojson.Safe.t option, 'e) result)
-  -> (Yojson.Safe.t option, 'e) Fact_cell.filled
-(** The newest decision row of the record at [path]. [read] reads it from the
-    file and fails rather than answer [None] for a file it could not read: a
-    kept [None] would stand until the next row is written.
+  -> read:(unit -> (observation, 'e) result)
+  -> (observation, 'e) Fact_cell.filled
+(** The turn and activity of the record at [path]. A failed [read]
+    must return an error so the next read can retry.
 
     In a process that keeps facts the value is the cell's when the cell is
     filled, and [read]'s otherwise, kept when the cell did not change during
@@ -64,10 +72,11 @@ val appending_decision : path:string -> row:string -> (unit -> appended) -> unit
     around it. [row] is the text that goes to disk.
 
     The cell is seen before [append] runs and settled after it. A filled
-    cell takes the row when the row is a JSON object that, with its newline,
+    cell takes the row when the row is a turn decision that, with its newline,
     is at least one byte shorter than the reader's window: that is the
-    newest row a read then finds. For any other row the cell is forgotten and the next reader reads
-    the file. Blank rows and literal line breaks raise [Invalid_argument]
+    newest row a read then finds. If the turn lacks a clock and could evict
+    an earlier activity, or the row is not a turn, the next read fills
+    both observations from the file. Blank rows and literal line breaks raise [Invalid_argument]
     before [append] can rotate or change the file.
     The cell is also forgotten when another append of the record
     settled first, when the file came to exist under another name than the

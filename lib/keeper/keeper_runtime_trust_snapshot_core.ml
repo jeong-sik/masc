@@ -17,6 +17,7 @@ type disposition_reason =
   | Healthy
   | Approval_queue_unreadable
   | Pending_operator_decision
+  | Decision_effect_review
   | Runtime_blocker of Keeper_status_bridge_blocker.runtime_blocker_class
   | Keeper_dashboard_worker_exception
   | Receipt_reason of Keeper_execution_receipt.operator_disposition_reason
@@ -45,6 +46,7 @@ let disposition_reason_to_wire = function
   | Healthy -> "healthy"
   | Approval_queue_unreadable -> "approval_queue_unavailable"
   | Pending_operator_decision -> "pending_operator_decision"
+  | Decision_effect_review -> Keeper_turn_disposition.effect_review_kind
   | Runtime_blocker blocker_class -> runtime_blocker_reason_to_wire blocker_class
   | Keeper_dashboard_worker_exception -> "keeper_dashboard_worker_exception"
   | Receipt_reason reason -> Keeper_execution_receipt.operator_disposition_reason_to_string reason
@@ -81,6 +83,9 @@ let fallback_disposition raw =
   | Approval_queue_available _ ->
     (match raw.runtime_blocker_class with
      | Some blocker_class -> Keeper_trust_disposition.Alert, Runtime_blocker blocker_class
+     | None when Option.exists (String.equal Keeper_turn_disposition.effect_review_action)
+                   raw.terminal_next_human_action ->
+       Keeper_trust_disposition.Alert, Decision_effect_review
      | None -> Keeper_trust_disposition.Pass, Healthy)
 ;;
 

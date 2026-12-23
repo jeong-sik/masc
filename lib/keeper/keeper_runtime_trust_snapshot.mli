@@ -1,3 +1,8 @@
+val cache_identity :
+  config:Workspace.config -> meta:Keeper_meta_contract.keeper_meta -> string
+(** Shared identity of a Keeper's trace, turn and pause state. A caller
+    may add its own source revisions to this cache key. *)
+
 val snapshot_json :
   config:Workspace.config -> meta:Keeper_meta_contract.keeper_meta -> Yojson.Safe.t
 
@@ -21,16 +26,22 @@ val fleet_readers :
     share the first pending-store observation. Current rows also share the
     approval audit index. A new projection observes both stores anew. *)
 
+val latest_activity :
+  config:Workspace.config -> keeper_name:string -> (float * int option) option
+(** Time of the latest turn or tool call recorded by this Keeper.
+    Only a turn can supply a Keeper turn ID. Shares the read that supplies
+    {!latest_decision_json}. *)
+
 val latest_decision_result :
   config:Workspace.config -> keeper_name:string ->
   (Yojson.Safe.t option, Keeper_memory_recall_exn_class.t) result
-(** The newest JSON object row within the last
+(** The newest turn decision within the last
     [Keeper_row_facts.decision_window_lines] lines and
     [Keeper_row_facts.decision_window_bytes] bytes of the Keeper's decision
     record, read from the file. [Ok None] when the window holds no such row
     or there is no file ([ENOENT]); an [Error] when the file could not be
     read. A row passed over (not JSON, or not an object) is reported as a
-    read drop. *)
+    read drop. Other event kinds do not represent completed turns and are skipped. *)
 
 val latest_decision_json :
   config:Workspace.config -> keeper_name:string -> Yojson.Safe.t option

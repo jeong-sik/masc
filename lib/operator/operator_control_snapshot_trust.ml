@@ -10,11 +10,8 @@ let compact_runtime_trust_cache_key
       ~(config : Workspace.config)
       ~(meta : Keeper_meta_contract.keeper_meta)
   =
-  Printf.sprintf
-    "operator:keeper-runtime-trust:compact:v1:%s:%s:%b"
-    config.base_path
-    meta.name
-    meta.paused
+  "operator:keeper-runtime-trust:compact:v2:"
+  ^ Keeper_runtime_trust_snapshot.cache_identity ~config ~meta
 ;;
 
 let project_compact_runtime_trust runtime_trust =

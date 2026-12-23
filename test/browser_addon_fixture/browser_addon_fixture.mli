@@ -50,6 +50,11 @@ type attached = {
           ({!opened_space}), is gone from the scripted ego: the worker that
           serves it lists no connection. A worker started for the name
           afterwards makes it again and lists its connection. *)
+  drop_space : string -> unit;
+      (** The Space of this name is gone from the scripted ego while nobody
+          used it: the worker that serves it lists its connection until it is
+          asked for the Space's status, and none after that. A worker started
+          for the name afterwards makes it again. *)
   end_space : string -> unit;
       (** The worker that serves the Space of this name ends on its own, as
           one whose process died does. A worker started for the name

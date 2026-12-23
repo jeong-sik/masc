@@ -83,8 +83,11 @@ let rejections () =
     ["tabId",`Int 7;"action",`String "hover_at";"point",`Assoc ["x",`Float 0.5;"y",`Float 0.5]]));
   check bool "native input needs expected document" true (Result.is_error (decode "page.interact"
     ["tabId",`Int 7;"action",`String "type_text";"text",`String "hello"]));
-  check bool "idle cannot admit input" true (Result.is_error (W.of_json (W.to_json
-    {W.incarnation;command=W.Issue {route;verb=B.Page_act (B.Action.Open_tab "https://example.org");actor=None;timeout_sec=3.;only_if_idle=true}})))
+  let idle action={W.incarnation;command=W.Issue {route;verb=B.Page_act action;actor=None;timeout_sec=3.;only_if_idle=true}} in
+  check bool "idle cannot admit input" true
+    (Result.is_error (W.of_json (W.to_json (idle (B.Action.Open_tab "https://example.org")))));
+  let status=idle (B.Action.Control B.Action.Space_status) in
+  check bool "idle admits the status of a Space" true (W.of_json (W.to_json status)=Ok status)
 let results () =
   let payload = `Assoc ["ok",`Bool false;"effectPhase",`String "partial";
     "data",`Assoc ["created_tab_ids",`List [`Int 9]];"error",`String "partial failure"] in

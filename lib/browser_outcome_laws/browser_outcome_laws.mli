@@ -7,6 +7,7 @@ type run_end =
 | Never_started
 | Refused_before
 | Space_not_opened
+| Process_left
 | Cut_off
 | Not_readable
 | Threw
@@ -48,19 +49,35 @@ type stopped =
 
 val after_a_stop : bool -> bool -> stopped
 
-type finishing =
+type 'receipt finishing =
 | Working
 | End_not_known
-| Ended
+| Ended of bool * 'receipt
 
-val when_the_end_is_sent : finishing
+val when_the_end_is_sent : 'a1 finishing
 
-val after_the_end_failed : run_end -> finishing
+val after_the_end_failed : run_end -> 'a1 finishing
 
 type need =
 | Only_facts
 | The_page
 
-val still_admitted : finishing -> need -> bool
+val still_admitted : 'a1 finishing -> need -> bool
 
-val may_send_the_end : finishing -> bool
+val may_send_the_end : 'a1 finishing -> bool
+
+type sighting =
+| Listed_as_the_agents
+| Listed_as_the_operators
+| No_longer_listed
+| Not_learned
+
+val is_followed_by_a_look : run_end -> bool
+
+type fate =
+| Goes_on
+| Its_space_is_gone
+| Its_space_is_the_operators
+| Its_end_is_not_known
+
+val after_a_command : 'a1 finishing -> sighting -> fate

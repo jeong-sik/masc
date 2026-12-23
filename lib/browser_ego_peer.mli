@@ -8,7 +8,8 @@
     listed and refused before any read, unless explicitly adopted. *)
 
 (** Why a run gave no output to read. [Exited]: it ended with a non-zero
-    code; [output] is the end of what it wrote. [Signaled]: a signal ended
+    code, or the process left before it answered, with any code; [output] is
+    the end of what it wrote. [Signaled]: a signal ended
     it. [Timed_out]: it did not end within the runner's window and was
     stopped, so whatever it started in the browser may still be going on.
     [Output_exceeded]: it wrote more than {!output_limit_bytes} and was
@@ -45,7 +46,8 @@ type space_target = By_name of string | By_id of int
     establishes a conflict; an unreadable listing does not establish either
     presence or absence. *)
 type 'why look = 'why Browser_space_laws.look =
-  | No_user_owned_match
+  | None_listed
+  | Only_an_agents
   | User_owned_matches of int list
   | Listing_unavailable of 'why
 type ownership_observation = string look
@@ -127,8 +129,20 @@ val space_observation : t -> Browser_ego_space_observation.t option
 (** Last SDK metadata read, dated at receipt. Control-changing commands and
     failed refreshes invalidate it; reading this cache never calls the SDK. *)
 val space_presence : t -> Browser_ego_space_observation.presence
-(** Last native inventory observation for the original numeric Space. It is
-    separate from transport connectivity and ownership metadata. *)
+(** What the last native inventory that could be read said of the original
+    numeric Space: [space_status] and [list_spaces] read one, and so does a
+    step that could not open the Space or whose process left. One that could
+    not be read changes nothing here; its reason is in the command's answer. It
+    is separate from transport connectivity and ownership metadata. *)
+val fate : t -> Browser_outcome_laws.fate
+(** What becomes of this connection now that {!dispatch} has answered: the
+    proved rule, from how far the end of the task got and from who the last
+    inventory says has the Space. No I/O. Only while it [Goes_on] can a Page
+    be reached here; for any other fate the caller ends the connection and
+    says why. An owner that the inventory names takes nothing over and grants
+    nothing. {!dispatch} also refuses, by the same proved rules, Page work and a
+    second end once the end was sent. The worker has ended the connection by
+    then, so none of its callers gets those refusals. *)
 val input_status : t -> Browser_ego_input.status
 (** Where the last input-holding command stands; an observation, never admission. *)
 
@@ -274,9 +288,9 @@ val with_session_state
 
 (** Explicit completion with [keep: []], sharing dispatch's exactly-once state.
     Ego protects unknown-origin Pages and unmanaged tabs. Only a validated
-    native [closedSpace=true] receipt permits file cleanup. An uncertain finish
-    cannot be replayed and former Page work is refused. Never call on transport
-    retirement, startup failure, cancellation or error. *)
+    native [closedSpace=true] receipt permits file cleanup. An end that may have
+    reached ego is not sent again and former Page work is refused. Never call on
+    transport retirement, startup failure, cancellation or error. *)
 val finish : t -> (unit, string) result
 
 (** No I/O. [Ok ()] only after validated native Space closure and successful

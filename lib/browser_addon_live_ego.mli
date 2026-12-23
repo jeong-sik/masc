@@ -57,11 +57,19 @@ val end_session : session -> unit
     clientId-less take_over claims it. A Space declared by name or with
     [agent_space_id] that the operator owns fails the start: only
     [operator_space_id] says the operator lets the Keeper claim it. A
-    connection whose
-    bound Space ego no longer lists ends after that answer and is published as
-    missing; a clientId-less take_over then opens a Space declared by name
-    again, never one declared by number. A Space declared by number is not
-    opened when ego's listing cannot be read. One worker serves one Space
+    connection ends with the command after which no Page can be reached in it
+    ({!Browser_ego_peer.fate}): the finish of its task, or one that showed that
+    ego no longer lists its Space or lists it as the operator's. Its reason is
+    published and its answer given before it leaves the list. A clientId-less
+    take_over then goes by what ego lists at that moment: it claims the Space
+    declared with [operator_space_id] while the operator holds it, and opens
+    again a declared name of which the operator holds none and a declared
+    number that ego lists as the agent's. It is refused, with the reason, while
+    the operator holds a Space declared in another way, when ego no longer
+    lists the declared number, and when the listing cannot be read. When the
+    Space does not open again, the same reason is published again and the next
+    take_over looks again. A Space declared by number is not opened when ego's
+    listing cannot be read. One worker serves one Space
     (RFC-browser-ego-spaces §4.1).
     Screenshots pass through a private directory this run creates and
     removes. Downloads its agent pages start are saved under [downloads],
@@ -69,7 +77,7 @@ val end_session : session -> unit
 val run : ?on_lane_ended:(unit -> unit) -> env:Eio_unix.Stdenv.base -> owner:Browser_addon_owner.t ->
   downloads:string ->
   Browser_configuration.served_ego -> (unit -> unit) -> unit
-(** [on_lane_ended] runs when a recovery cycle fails after the run started:
-    the owner is already retired and the lane cannot re-serve, so the worker
-    host should stop. The worker binary passes its stop switch; an embedded
-    run decides how to end itself (the default does nothing). *)
+(** [on_lane_ended] runs when a connection breaks after the run started: the
+    owner is already retired and the lane cannot re-serve, so the worker host
+    should stop. The worker binary passes its stop switch; an embedded run
+    decides how to end itself (the default does nothing). *)

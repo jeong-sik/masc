@@ -146,6 +146,10 @@ let transport_policy () = Eio_main.run (fun env ->
                 (fun () -> Eio.Promise.await (fst !issue_entered);Eio.Time.sleep clock 0.3;`Waiting) with
                | `Waiting -> () | `Returned _ -> fail "observed Ego SDK operation lost its owner wait")
                 [click;goto;reload;open_tab];
+              (* A look at ego's list is a read: its caller does not wait for a
+                 worker whose ego does not answer. *)
+              bounded (Live_route (Some ego.client_id))
+                (Browser_lane.Page_act (Browser_lane.Action.Control Browser_lane.Action.Space_status));
               read [other;third];
               refused "replacement snapshot removes old client" (issue (Live_route (Some ego.client_id)) click);
               List.iter (fun reply ->

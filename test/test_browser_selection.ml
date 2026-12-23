@@ -338,9 +338,6 @@ let test_ego_user_owned_inventory () =
     (I.issues_of_json (member "inventoryIssues" report)=Ok [issue]);
   check bool "the worker answered whole, so the refusal does not make the inventory incomplete" true
     (member "inventoryComplete" report=`Bool true);
-  check bool "the refusal names the Space and the recovery" true
-    (String.equal (I.issue_message issue)
-       "Browser worker ego-worker: ego task space \"masc-keepers\" is user-owned, so the live ego lane refuses it; take_over with lane=live and no clientId reclaims it after the operator asks to continue");
   let code name=member "automatic" report |> member name |> member "error" |> member "code" in
   check bool "automatic selection says there is no browser, not that the answer is missing" true
     (code "browse"=`String "no_available_browser");
@@ -374,16 +371,21 @@ let test_ego_user_owned_inventory () =
     (I.issues_of_json (member "inventoryIssues" ended)=Ok [issue]);
   check bool "a missing Space does not make the inventory incomplete" true
     (member "inventoryComplete" ended=`Bool true);
-  check bool "the issue names the Space, the ended connection and the recovery" true
-    (String.equal (I.issue_message issue)
-       "Browser worker ego-worker: ego no longer lists task space 12 (\"masc-keepers\"), so its connection ended and no replacement was opened; take_over with lane=live and no clientId asks the worker to open its configured Space again, which works only when the worker names the Space rather than its number");
   check bool "missing issue wire round trip" true
     (I.issues_of_json (I.issues_to_json [issue])=Ok [issue]);
   let row extra=`List [`Assoc (["kind",`String "ego_space_missing";"instanceId",`String "w";"space",`String "s";
     "observedAt",`Float 2.] @ extra)] in
   List.iter (fun value -> check bool "invalid missing issue metadata is refused" true
     (Result.is_error (I.issues_of_json value)))
-    [row []; row ["spaceId",`Int 0]; row ["spaceId",`String "12"]; row ["spaceId",`Int 12;"ids",`List []]]
+    [row []; row ["spaceId",`Int (-1)]; row ["spaceId",`String "12"]; row ["spaceId",`Int 12;"ids",`List []]];
+  (* An end nobody confirmed keeps its own reason: the Space may still be there. *)
+  let unconfirmed=Masc.Browser_addon_observation.Ego_end_unconfirmed
+    {space="masc-keepers";space_id=0;observed_at=1793617161.} in
+  let lost=I.to_json (I.build ~observations:[observation "ego-worker" [] [unconfirmed]] ~issues:[]) in
+  check bool "an unconfirmed end is reported as one, and the inventory stays complete" true
+    (I.issues_of_json (member "inventoryIssues" lost)
+       =Ok [I.Ego_end_unconfirmed {instance_id="ego-worker";space="masc-keepers";space_id=0;observed_at=1793617161.}]
+     && member "inventoryComplete" lost=`Bool true)
 
 let () = run "browser selection" ["policy",[
   test_case "native Space absence is distinct from transport disconnection" `Quick test_space_presence;

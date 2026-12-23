@@ -85,3 +85,30 @@ val another_profile :
 val decide :
   ('a4 -> 'a4 -> bool) -> ('a5 -> 'a5 -> bool) -> 'a4 -> 'a5 option -> ('a1,
   'a2, 'a3, 'a4, 'a5) installation list -> ('a1, 'a3, 'a5) decision
+
+type 'connection listing =
+| One_connection of 'connection
+| No_connection
+| Several_connections
+| List_not_read
+
+type so_far =
+| Started_it
+| Found_it
+| Asked_its_worker
+
+type 'connection reply =
+| Give of 'connection
+| Ask_its_worker of 'connection
+| Have_it_replaced
+| Nothing_to_give
+| Several_to_choose_from
+
+val to_answer : so_far -> bool -> 'a1 listing -> 'a1 reply
+
+type 'worker asked_back =
+| Ask of 'worker
+| Nobody_reports
+| Several_report
+
+val to_ask_back : ('a1 -> bool) -> 'a1 list -> 'a1 asked_back

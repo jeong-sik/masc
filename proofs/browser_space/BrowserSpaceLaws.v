@@ -43,10 +43,12 @@ Inductive seen :=
   | Not_readable.  (** Its number or its owner cannot be read. *)
 
 Inductive look (why : Type) :=
-  | No_user_owned_match
+  | None_listed
+  | Only_an_agents  (** Every one that ego lists is the agent's. *)
   | User_owned_matches (ids : list nat)
   | Listing_unavailable (reason : why).
-Arguments No_user_owned_match {why}.
+Arguments None_listed {why}.
+Arguments Only_an_agents {why}.
 Arguments User_owned_matches {why} ids.
 Arguments Listing_unavailable {why} reason.
 
@@ -69,7 +71,9 @@ Fixpoint any_not_readable (rows : list seen) : bool :=
 Definition looked {why : Type} (not_readable : why) (rows : list seen) : look why :=
   match operators_among rows with
   | first :: rest => User_owned_matches (first :: rest)
-  | [] => if any_not_readable rows then Listing_unavailable not_readable else No_user_owned_match
+  | [] =>
+      if any_not_readable rows then Listing_unavailable not_readable
+      else match rows with [] => None_listed | _ :: _ => Only_an_agents end
   end.
 
 Inductive beginning (why : Type) :=
@@ -88,7 +92,8 @@ Arguments Owner_not_known {why} reason.
     once more, by [by_name]. *)
 Definition before_opening {why : Type} (declared : admission) (found : look why) : beginning why :=
   match found with
-  | No_user_owned_match => Go_on
+  | None_listed => Go_on
+  | Only_an_agents => Go_on
   | User_owned_matches ids =>
       match declared with
       | Claim_operator_space _ => Wait_for_a_claim ids
@@ -169,8 +174,9 @@ Definition where_it_lives (which : profiled) (profiles : list string) : home :=
   | _ :: _ :: _ => Listed_more_than_once
   end.
 
-(** ---- A Space the operator holds, asked back ---- *)
+(** ---- A Space that its worker is asked to take back ---- *)
 
+(** Whether a Space that the operator holds may be claimed. *)
 Inductive claiming :=
   | Claim (id : nat)
   | Not_declared  (** The declaration does not name this Space as the operator's. *)
@@ -199,17 +205,30 @@ Definition is_claimed (wanted id : nat) (whose : option space_owner) : bool :=
      | None => false
      end.
 
-(** ---- A Space that is gone ---- *)
+(** The reason that a worker gave when its connection ended is about that moment.
+    Since then the operator may have closed the Space, taken it or given it back.
+    So the worker looks once more, and what it finds then decides. *)
+Inductive taking_back (why : Type) :=
+  | The_operator_has_it (can : claiming)
+  | Open_it_again
+  | Its_number_is_gone (id : nat)
+  | Not_looked_up (reason : why).
+Arguments The_operator_has_it {why} can.
+Arguments Open_it_again {why}.
+Arguments Its_number_is_gone {why} id.
+Arguments Not_looked_up {why} reason.
 
-Inductive again :=
-  | By_its_name (called : string)
-  | Its_number_is_gone (id : nat).
-
-Definition open_again (declared : admission) : again :=
-  match declared with
-  | Profiled_space which => By_its_name (name which)
-  | Agent_space id => Its_number_is_gone id
-  | Claim_operator_space id => Its_number_is_gone id
+Definition to_take_back {why : Type} (declared : admission) (found : look why) : taking_back why :=
+  match found with
+  | None_listed =>
+      match declared with
+      | Profiled_space _ => Open_it_again
+      | Agent_space id => Its_number_is_gone id
+      | Claim_operator_space id => Its_number_is_gone id
+      end
+  | Only_an_agents => Open_it_again
+  | User_owned_matches ids => The_operator_has_it (to_claim declared ids)
+  | Listing_unavailable reason => Not_looked_up reason
   end.
 
 (** ---- One start of a worker, whatever ego answers ---- *)
@@ -264,14 +283,16 @@ Definition serves (declared : admission) (ego : answers) : bool :=
 (** A Space changes from the operator to the agent only when the installation
     named that very Space as the operator's. *)
 Theorem only_a_named_space_is_claimed :
-  forall declared ids id,
-    to_claim declared ids = Claim id -> declared = Claim_operator_space id /\ ids = [id].
+  forall (why : Type) declared (found : look why) id,
+    to_take_back declared found = The_operator_has_it (Claim id) ->
+    declared = Claim_operator_space id /\ found = User_owned_matches [id].
 Proof.
-  intros declared ids id. unfold to_claim.
-  destruct ids as [|one [|two rest]]; try discriminate.
-  destruct declared as [n|n|which]; try discriminate.
-  destruct (Nat.eqb n one) eqn:E; [|discriminate].
-  apply Nat.eqb_eq in E. subst n. intros H. injection H as ->. split; reflexivity.
+  intros why declared found id H. destruct found as [| |ids|reason]; cbn in H; try discriminate H;
+    [destruct declared; discriminate H|]. injection H as H. unfold to_claim in H.
+  destruct ids as [|one [|two rest]]; try discriminate H.
+  destruct declared as [n|n|which]; try discriminate H.
+  destruct (Nat.eqb n one) eqn:E; [|discriminate H].
+  apply Nat.eqb_eq in E. subst n. injection H as ->. split; reflexivity.
 Qed.
 
 Lemma operators_among_all : forall rows id, In (Operators_own id) rows -> In id (operators_among rows).
@@ -313,21 +334,35 @@ Proof.
     exists (first :: rest). split; [reflexivity | exact A].
   - intros (ids & E & H). apply operators_among_only.
     destruct (operators_among rows) as [|first rest].
-    + destruct (any_not_readable rows); discriminate E.
+    + destruct (any_not_readable rows); [discriminate E | destruct rows; discriminate E].
     + injection E as <-. exact H.
 Qed.
 
 (** A Space that the installation named as the operator's, and that ego lists as
-    such, can be claimed. *)
+    such, waits for the Keeper, and the Keeper can claim it. *)
 Theorem a_named_space_can_be_claimed :
   forall (why : Type) (not_readable : why) id,
-    exists ids,
-      before_opening (Claim_operator_space id) (looked not_readable [Operators_own id])
-        = Wait_for_a_claim ids
-      /\ to_claim (Claim_operator_space id) ids = Claim id.
+    let found := looked not_readable [Operators_own id] in
+    before_opening (Claim_operator_space id) found = Wait_for_a_claim [id]
+    /\ to_take_back (Claim_operator_space id) found = The_operator_has_it (Claim id).
 Proof.
-  intros why not_readable id. exists [id]. split; [reflexivity|].
-  unfold to_claim. rewrite Nat.eqb_refl. reflexivity.
+  intros why not_readable id. split; [reflexivity|]. cbn. rewrite Nat.eqb_refl. reflexivity.
+Qed.
+
+(** A Space that is declared by its name comes back as soon as the operator holds
+    none of that name, whatever the worker said when its connection ended. *)
+Theorem a_name_comes_back_once_the_operator_lets_it_go :
+  forall (why : Type) (not_readable : why) which rows,
+    any_not_readable rows = false ->
+    to_take_back (Profiled_space which) (looked not_readable rows) = Open_it_again
+    <-> forall id, ~ In (Operators_own id) rows.
+Proof.
+  intros why not_readable which rows Readable. unfold looked. rewrite Readable.
+  destruct (operators_among rows) as [|first rest] eqn:F; split.
+  - intros _ id I. pose proof (operators_among_all rows id I) as A. rewrite F in A. destruct A.
+  - intros _. destruct rows; reflexivity.
+  - intros H. discriminate H.
+  - intros None_held. exfalso. apply (None_held first). apply operators_among_only. rewrite F. left. reflexivity.
 Qed.
 
 (** The operator may take the name between the two looks. The second one
@@ -414,14 +449,17 @@ Proof.
     exists whose. split; [reflexivity|]. intros ->. discriminate Hown.
 Qed.
 
-(** A number that is gone is not looked for under another number or a name. *)
-Theorem only_a_name_is_opened_again :
-  forall declared called,
-    open_again declared = By_its_name called ->
-    exists which, declared = Profiled_space which /\ called = name which.
+(** What is opened again, a worker that starts would open too. A number that ego
+    does not list is not looked for under another number or a name. *)
+Theorem only_what_may_be_opened_is_opened_again :
+  forall (why : Type) declared (found : look why),
+    to_take_back declared found = Open_it_again ->
+    before_opening declared found = Go_on
+    /\ (found = None_listed -> exists which, declared = Profiled_space which).
 Proof.
-  intros declared called. destruct declared as [n|n|which]; cbn; intros H; try discriminate H.
-  injection H as <-. exists which. split; reflexivity.
+  intros why declared found H. destruct found as [| |ids|reason]; cbn in H; try discriminate H.
+  - destruct declared as [n|n|which]; try discriminate H. split; [reflexivity|]. intros _. exists which. reflexivity.
+  - split; [reflexivity|]. intros E. discriminate E.
 Qed.
 
 (** The rules are not so strict that nothing opens: a declared Space that is
@@ -430,7 +468,7 @@ Theorem a_space_that_is_there_is_served :
   forall which id whose,
     an_agents whose = true ->
     serves (Profiled_space which)
-      {| first_list := No_user_owned_match;
+      {| first_list := Only_an_agents;
          under_the_name :=
            Some [{| listed_id := id; listed_profile := profile_id which; listed_owner := whose |}];
          its_id := id; its_name := name which; its_owner := Some whose;

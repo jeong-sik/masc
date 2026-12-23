@@ -210,7 +210,8 @@ function issueText(issue: Issue): string {
     case 'unavailable': return '이 워커의 연결을 확인하지 못했습니다.'
     case 'unreadable': return '워커가 보낸 연결 정보를 읽을 수 없습니다.'
     case 'unready': return '이 워커는 아직 준비되지 않았습니다.'
-    case 'ego_space_missing': return `작업 공간 ${issue.space ?? ''}을 찾을 수 없습니다.`
+    case 'ego_space_missing': return `작업 공간 ${issue.space ?? ''}이 닫혔습니다.`
+    case 'ego_end_unconfirmed': return `작업 공간 ${issue.space ?? ''}이 닫혔는지 확인하지 못했습니다.`
     case 'ego_user_owned_space': return `작업 공간 ${issue.space ?? ''}은 사용자가 제어하고 있습니다.`
     case 'duplicate_client': return '여러 워커가 같은 브라우저 연결을 보고했습니다.'
     case 'duplicate_ego_space': return '여러 워커가 같은 작업 공간을 보고했습니다.'

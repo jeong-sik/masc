@@ -3,6 +3,7 @@ open Result.Syntax
 type unavailable =
   | Ego_user_owned_name of { space : string; ids : int list; observed_at : float }
   | Ego_space_missing of { space : string; space_id : int; observed_at : float }
+  | Ego_end_unconfirmed of { space : string; space_id : int; observed_at : float }
 let unavailable_to_json = function
   | Ego_user_owned_name {space; ids; observed_at} -> `Assoc ["backend",`String "ego";
       "reason",`String "user_owned_name";"space",`String space;
@@ -10,6 +11,9 @@ let unavailable_to_json = function
       "observedAt",`Float observed_at;"recheck",`String "take_over"]
   | Ego_space_missing {space; space_id; observed_at} -> `Assoc ["backend",`String "ego";
       "reason",`String "space_missing";"space",`String space;"spaceId",`Int space_id;
+      "observedAt",`Float observed_at;"recheck",`String "take_over"]
+  | Ego_end_unconfirmed {space; space_id; observed_at} -> `Assoc ["backend",`String "ego";
+      "reason",`String "end_unconfirmed";"space",`String space;"spaceId",`Int space_id;
       "observedAt",`Float observed_at;"recheck",`String "take_over"]
 
 let unavailable_of_json = function
@@ -21,6 +25,8 @@ let unavailable_of_json = function
       | Some (`Int value) -> Some (Float.of_int value)
       | Some _|None -> None in
     let invalid = Error "invalid unavailable browser backend" in
+    (* Space 0 is one like any other: the first that ego made. *)
+    let names_a_space id = Result.is_ok (Browser_configuration.validate_space_id id) in
     (match List.assoc_opt "backend" fields, List.assoc_opt "reason" fields,
            List.assoc_opt "space" fields, seconds (List.assoc_opt "observedAt" fields),
            List.assoc_opt "recheck" fields with
@@ -30,11 +36,13 @@ let unavailable_of_json = function
         | "user_owned_name", Some (`List rows), None ->
           let rec ids acc = function
             | [] -> Ok (List.rev acc)
-            | `Int id :: rest when id > 0 && not (List.mem id acc) -> ids (id :: acc) rest
+            | `Int id :: rest when names_a_space id && not (List.mem id acc) -> ids (id :: acc) rest
             | _ :: _ -> invalid in
           ids [] rows |> Result.map (fun ids -> Ego_user_owned_name {space; ids; observed_at})
-        | "space_missing", None, Some (`Int space_id) when space_id > 0 ->
+        | "space_missing", None, Some (`Int space_id) when names_a_space space_id ->
           Ok (Ego_space_missing {space; space_id; observed_at})
+        | "end_unconfirmed", None, Some (`Int space_id) when names_a_space space_id ->
+          Ok (Ego_end_unconfirmed {space; space_id; observed_at})
         | _, _, _ -> invalid)
      | _ -> invalid)
   | _ -> Error "invalid unavailable browser backend"

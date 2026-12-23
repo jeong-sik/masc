@@ -19,6 +19,7 @@ type run_end =
 | Never_started
 | Refused_before
 | Space_not_opened
+| Process_left
 | Cut_off
 | Not_readable
 | Threw
@@ -29,6 +30,7 @@ let nothing_ran = function
 | Never_started -> true
 | Refused_before -> true
 | Space_not_opened -> true
+| Process_left -> false
 | Cut_off -> false
 | Not_readable -> false
 | Threw -> false
@@ -110,17 +112,17 @@ let after_a_stop finished_one started_one =
   then After_an_effect
   else if started_one then In_an_effect else Before_any_effect
 
-type finishing =
+type 'receipt finishing =
 | Working
 | End_not_known
-| Ended
+| Ended of bool * 'receipt
 
-(** val when_the_end_is_sent : finishing **)
+(** val when_the_end_is_sent : 'a1 finishing **)
 
 let when_the_end_is_sent =
   End_not_known
 
-(** val after_the_end_failed : run_end -> finishing **)
+(** val after_the_end_failed : run_end -> 'a1 finishing **)
 
 let after_the_end_failed how =
   if nothing_ran how then Working else End_not_known
@@ -129,7 +131,7 @@ type need =
 | Only_facts
 | The_page
 
-(** val still_admitted : finishing -> need -> bool **)
+(** val still_admitted : 'a1 finishing -> need -> bool **)
 
 let still_admitted now wants =
   match now with
@@ -137,13 +139,55 @@ let still_admitted now wants =
   | End_not_known -> (match wants with
                       | Only_facts -> true
                       | The_page -> false)
-  | Ended -> (match wants with
-              | Only_facts -> true
-              | The_page -> false)
+  | Ended (_, _) -> (match wants with
+                     | Only_facts -> true
+                     | The_page -> false)
 
-(** val may_send_the_end : finishing -> bool **)
+(** val may_send_the_end : 'a1 finishing -> bool **)
 
 let may_send_the_end = function
 | Working -> true
 | End_not_known -> false
-| Ended -> false
+| Ended (_, _) -> false
+
+type sighting =
+| Listed_as_the_agents
+| Listed_as_the_operators
+| No_longer_listed
+| Not_learned
+
+(** val is_followed_by_a_look : run_end -> bool **)
+
+let is_followed_by_a_look = function
+| Never_started -> false
+| Refused_before -> false
+| Space_not_opened -> true
+| Process_left -> true
+| Cut_off -> false
+| Not_readable -> false
+| Threw -> false
+
+type fate =
+| Goes_on
+| Its_space_is_gone
+| Its_space_is_the_operators
+| Its_end_is_not_known
+
+(** val after_a_command : 'a1 finishing -> sighting -> fate **)
+
+let after_a_command now seen =
+  match now with
+  | Working ->
+    (match seen with
+     | Listed_as_the_agents -> Goes_on
+     | Listed_as_the_operators -> Its_space_is_the_operators
+     | No_longer_listed -> Its_space_is_gone
+     | Not_learned -> Goes_on)
+  | End_not_known ->
+    (match seen with
+     | Listed_as_the_agents -> Its_end_is_not_known
+     | Listed_as_the_operators -> Its_space_is_the_operators
+     | No_longer_listed -> Its_space_is_gone
+     | Not_learned -> Its_end_is_not_known)
+  | Ended (closed, _) ->
+    if closed then Its_space_is_gone else Its_space_is_the_operators

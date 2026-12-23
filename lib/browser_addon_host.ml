@@ -242,12 +242,24 @@ let open_space ~config ~access ~principal ~reserved ~name ~profile =
       | Error (R.Request_rejected reason|R.Policy_rejected reason|R.Runtime_failed reason) ->
           ". The installation a caller opened for it was not removed: " ^ reason in
     Error (Space_failed (Printf.sprintf "ego Space %s is not usable: %s%s" (quoted name) detail removal)) in
-  let rec confirm () =
+  (* A worker lists what it remembers. Asked for its Space's status it reads
+     ego's list, and ends the connection when ego dropped the Space or gave it
+     to the operator. A connection on which a caller waits for an answer is not
+     asked, and an ego that does not answer ends the look with a read's window.
+     The connections are read again whatever the worker answers, so its answer
+     decides nothing. *)
+  let ask_its_worker (client:Browser_lane.client_info)=
+    let command=Browser_addon_wire.Issue {route=Browser_lane.Live_route (Some client.client_id);
+      verb=Browser_lane.Page_act (Browser_lane.Action.Control Browser_lane.Action.Space_status);
+      actor=None;timeout_sec=Browser_lane.default_timeout_sec;only_if_idle=true} in
+    ignore (R.call_browser_service ~config ~access ~service:opened.ego_service ~command
+      : (Browser_addon_wire.reply,Browser_addon_client.error) result) in
+  let rec confirm so_far =
     R.await_ego_installations_settled ~config;
     let before=installations () in
     (* A reading that could not be answered while the installations changed
        under it says nothing about this Space. *)
-    let again failure=if installations ()<>before then confirm () else failure () in
+    let again failure=if installations ()<>before then confirm so_far else failure () in
     match connect ~config ~access ~principal ~reserved with
     | Error (R.Unavailable _|Outcome_unknown _|Host_refusal _) ->
         again (fun () -> dropped ~second_controller:false "the browser services could not be read after it opened")
@@ -266,9 +278,14 @@ let open_space ~config ~access ~principal ~reserved ~name ~profile =
         (* Another service that lists the same connection adds a second
            record of it; that is a conflict of the one connection, found
            below, not a second connection. *)
-        match List.sort_uniq (fun a b -> String.compare (id a) (id b))
+        let listed=match List.sort_uniq (fun a b -> String.compare (id a) (id b))
                 (List.filter (fun client -> List.mem (id client) mine) gathered.listed) with
-        | [client] ->
+          | [client] -> Browser_opening_laws.One_connection client
+          | [] -> if gathered.incomplete then List_not_read else No_connection
+          | _::_::_ -> Several_connections in
+        match Browser_opening_laws.to_answer so_far (Option.is_some replacing) listed with
+        | Ask_its_worker client -> ask_its_worker client;confirm Browser_opening_laws.Asked_its_worker
+        | Give client ->
             (match client_conflict gathered client.client_id with
              | Some conflict -> dropped ~second_controller:true
                  (Browser_addon_observation.conflict_message conflict
@@ -285,18 +302,30 @@ let open_space ~config ~access ~principal ~reserved ~name ~profile =
                      dropped ~second_controller:true (Printf.sprintf
                        "ego Space %d is declared by its number by another installation, and a Space has one controller; open a Space of another name" id)
                  | Some _|None -> Ok {client;already_open=not opened.attached;profile=opened.ego_profile})
-        (* A Space that was finished, or that is gone from ego, leaves its
-           installation serving no connection. The runtime replaces one a
-           caller opened; asked once, so a new one that lists nothing either
-           is an answer and not another round. *)
-        | [] when not opened.attached && Option.is_none replacing && not gathered.incomplete ->
-            attempt ~replacing:(Some opened.ego_service.instance_id)
-        | [] -> again (fun () -> dropped ~second_controller:false "the installation that declares it lists no connection")
-        | _::_::_ -> dropped ~second_controller:false "the installation that declares it lists more than one connection" in
+        (* A Space that ended leaves its installation serving no connection.
+           The runtime replaces one a caller opened, and the reason that its
+           worker published leaves the connection list with it. A Space the
+           operator has keeps its name, so that reason explains a name that
+           does not open again. *)
+        | Have_it_replaced ->
+            let instance_id=opened.ego_service.instance_id in
+            let the_operators=List.exists (fun ((served:served),(published:Browser_addon_observation.published)) ->
+              String.equal served.service.instance_id instance_id
+              && List.exists (function
+                | Browser_addon_observation.Ego_user_owned_name _ -> true
+                | Ego_space_missing _|Ego_end_unconfirmed _ -> false) published.unavailable) gathered.unavailable in
+            (match attempt ~replacing:(Some instance_id) with
+             | Error (Space_failed detail) when the_operators -> Error (Space_failed (detail
+                 ^ ". The installation that had the name before reported its Space as the operator's: a task that ends with Pages kept, or with tabs no agent opened, leaves the Space and its name to the operator. Choose another name, or ask again once the operator has closed that Space"))
+             | Ok _|Error (Space_refused _|Space_unavailable _|Space_failed _) as answer -> answer)
+        | Nothing_to_give ->
+            again (fun () -> dropped ~second_controller:false "the installation that declares it lists no connection")
+        | Several_to_choose_from ->
+            dropped ~second_controller:false "the installation that declares it lists more than one connection" in
   (* A caller that leaves before its connection is confirmed leaves an
      installation that may be a second controller of its Space. What this
      call attached is detached by the server. *)
-  match confirm () with
+  match confirm (if opened.attached then Browser_opening_laws.Started_it else Browser_opening_laws.Found_it) with
   | answer -> answer
   | exception exn ->
       let backtrace=Printexc.get_raw_backtrace () in
@@ -378,15 +407,22 @@ let stamp binding (result : Mcp_protocol.Mcp_types.tool_result) =
 let selection_detail ~clients error = `Assoc ["error",Browser_selection.error_to_json error;
   "clients",`List (List.map Browser_lane.client_json clients)]
 (* Which Page action may run on a route that names no client. take_over alone
-   may, on the live lane: the worker that published its Space as missing or
-   user-owned is then the target, and it reads its own state again before it
-   reopens or reclaims (see [resolve]). Every other control action names its
-   client, and so does open_tab on lane=live; open_tab without a lane lets the
-   host choose. The Keeper argument parser answers with this same rule. *)
+   may, on the live lane: the operator's worker that published its Space as
+   ended or user-owned is then the target, and it reads its own state again
+   before it reopens or reclaims (see [resolve]). Every other control action
+   names its client, and so does open_tab on lane=live; open_tab without a lane
+   lets the host choose. The Keeper argument parser answers with this same
+   rule. *)
 let explicit_client_required =
   "live creation, control and Page management actions require an explicit observed clientId; \
    open_tab may leave out both lane and clientId to let the host choose, and take_over may leave out \
-   clientId with lane=live to reopen or reclaim the Space its worker reported"
+   clientId with lane=live to reopen or reclaim the operator's own Space its worker reported"
+(* What a take_over without a client does not do: a Space that a caller opened
+   comes back by its name, and one that was handed over by its connection. *)
+let other_ways_back =
+  "A task space opened with open_space opens again with open_space and its name. One whose ownership is \
+   agentDelegatedToUser is taken back with its connection's clientId by the Keeper whose hand_off or \
+   permission prompt handed it over"
 let act_route preference (action : Browser_lane.Action.t) =
   match preference,action with
   | Browser_selection.Exact (Browser_lane.Live_route None),Browser_lane.Action.Control Browser_lane.Action.Take_over -> Ok ()
@@ -426,14 +462,15 @@ let resolve ?goal_space ~required_actions t ~preference verb ~start_time =
             | Page_capture _|Page_scene _|Page_snapshot _
             |Browser_lane.Page_native_workflow _|Page_interact _|Page_goto _|Page_elements _
             |Browser_lane.Page_context _ -> false) ->
-      (* The route names no client because the lane has none: the worker
-         that published the user-owned refusal or the missing Space is the
-         target, and it checks its own state again before it recovers the
-         Space. A worker that did
-         not answer its snapshot does not join this choice: the target is
-         the one refuser that did answer, and its own gate re-reads the
-         refusal, so an unobserved second refuser can only stay unclaimed
-         and visible, never be claimed by mistake. *)
+      (* The route names no client because the lane has none: the operator's
+         worker that published why its Space cannot be worked in is the target,
+         and it checks its own state again before it recovers the Space. A
+         Space a caller opened comes back through open_space and its name, so
+         its worker is never asked here. A worker that did not answer its
+         snapshot does not join this choice: the target is one that did
+         answer, and its own gate re-reads the refusal, so an unobserved
+         second refuser can only stay unclaimed and visible, never be claimed
+         by mistake. *)
       (match gather t ~reach:(fun (served:served) ->
          Browser_addon_observation.serves_live served.service.backend) with
        | Error (Snapshot_unavailable detail) ->
@@ -443,15 +480,19 @@ let resolve ?goal_space ~required_actions t ~preference verb ~start_time =
            fail ~class_:Tool_result.Runtime_failure ~effect_disposition:Tool_result.Proven_pre_effect
              ("browser snapshot is unreadable; no browser command was dispatched: " ^ detail)
        | Ok gathered ->
-         (match gathered.unavailable with
-          | [served,_] ->
+         (match Browser_opening_laws.to_ask_back
+             (fun ((served:served),(_:Browser_addon_observation.published)) -> served.service.caller_opened)
+             gathered.unavailable with
+          | Browser_opening_laws.Ask (served,_) ->
               Ok (Browser_binding.of_lane
                 {Browser_selection.route=Browser_lane.Live_route None;reason=Browser_selection.Explicit_browser},
                 served)
-          | [] ->
-              refuse "take_over with lane=live and no clientId recovers an ego task space a worker reports as user-owned or missing; no live worker reports one. A task space whose ownership is agentDelegatedToUser is taken back with its connection's clientId by the Keeper whose hand_off or permission prompt handed it over"
-          | _::_::_ ->
-              refuse "more than one live worker reports an unavailable ego task space; inspect the inventory issues"))
+          | Nobody_reports ->
+              refuse ("take_over with lane=live and no clientId recovers an ego task space the operator declared, once its worker reports it as user-owned or ended; none does. "
+                ^ other_ways_back)
+          | Several_report ->
+              refuse ("more than one ego task space the operator declared is reported as user-owned or ended, so none is chosen; inspect the inventory issues. "
+                ^ other_ways_back)))
     | (Automatic|Exact (Live_route _)),_ ->
       let reach=match preference with
         | Browser_selection.Automatic -> (fun _ -> true)

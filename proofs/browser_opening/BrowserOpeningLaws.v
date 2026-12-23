@@ -6,7 +6,13 @@
     run, may be on its way, may have ended, or may be one the caller cannot see.
 
     A Space with two controllers loses the work of one of them. An installation
-    that is stopped by mistake takes away a page that somebody uses. *)
+    that is stopped by mistake takes away a page that somebody uses.
+
+    An installation that is found lists what its worker remembers of the Space.
+    The part after the choice says when that connection is given to the caller.
+
+    A worker that lost its Space says so. The last part says which one is asked
+    to take its Space back when the caller names no connection. *)
 
 From Stdlib Require Import List Bool.
 Import ListNotations.
@@ -432,3 +438,138 @@ Proof.
 Qed.
 
 End Opening.
+
+(** ---- Before the connection of an installation is given ---- *)
+
+(** What the installation lists for its Space when the host reads it. *)
+Inductive listing (connection : Type) :=
+  | One_connection (its : connection)
+  | No_connection
+  | Several_connections
+  | List_not_read.  (** Nothing is listed, and some worker did not answer. *)
+Arguments One_connection {connection} its. Arguments No_connection {connection}.
+Arguments Several_connections {connection}. Arguments List_not_read {connection}.
+
+(** What this call did with the installation so far. *)
+Inductive so_far :=
+  | Started_it  (** Its worker has just opened the Space. *)
+  | Found_it
+  | Asked_its_worker.  (** It was found, and its worker was asked about the Space. *)
+
+Inductive reply (connection : Type) :=
+  | Give (its : connection)
+  | Ask_its_worker (its : connection)  (** Then the list is read again. *)
+  | Have_it_replaced
+  | Nothing_to_give
+  | Several_to_choose_from.
+Arguments Give {connection} its. Arguments Ask_its_worker {connection} its.
+Arguments Have_it_replaced {connection}. Arguments Nothing_to_give {connection}.
+Arguments Several_to_choose_from {connection}.
+
+(** The Space of a connection that nobody used for a while is often gone from
+    ego, and a person can end its task. The worker learns of either only when it
+    asks ego, so it is asked before the connection of an installation that was
+    found is given. [replaced]: this call had an installation replaced already. *)
+Definition to_answer {connection : Type} (before : so_far) (replaced : bool)
+    (its : listing connection) : reply connection :=
+  match its with
+  | One_connection one =>
+      match before with
+      | Found_it => Ask_its_worker one
+      | Started_it | Asked_its_worker => Give one
+      end
+  | No_connection =>
+      match before with
+      | Started_it => Nothing_to_give
+      | Found_it | Asked_its_worker => if replaced then Nothing_to_give else Have_it_replaced
+      end
+  | Several_connections => Several_to_choose_from
+  | List_not_read => Nothing_to_give
+  end.
+
+(** What a call can still do before it has to answer. *)
+Definition left_to_do (before : so_far) (replaced : bool) : nat :=
+  match before with
+  | Started_it => 0
+  | Found_it => if replaced then 1 else 3
+  | Asked_its_worker => if replaced then 0 else 2
+  end.
+
+(** A call does not go round. Less is left to do after it asked a worker, and
+    after it had an installation replaced, whatever it finds then. *)
+Theorem one_call_comes_to_an_end :
+  forall {connection : Type} before replaced (its : listing connection),
+    match to_answer before replaced its with
+    | Ask_its_worker _ => left_to_do Asked_its_worker replaced < left_to_do before replaced
+    | Have_it_replaced => forall later, left_to_do later true < left_to_do before replaced
+    | Give _ | Nothing_to_give | Several_to_choose_from => True
+    end.
+Proof.
+  intros connection before replaced its. destruct its as [one| | |], before, replaced; cbn; try exact I;
+    try (intros [| |]; cbn); repeat constructor.
+Qed.
+
+(** ---- A Space that its worker is asked to take back ---- *)
+
+(** Every Space of a caller that ended leaves its worker reporting until the name
+    is asked for again, and the name is its way back. A Space of the operator has
+    no other way back than this one. So only the operator's workers are asked. *)
+Inductive asked_back (worker : Type) :=
+  | Ask (which : worker)
+  | Nobody_reports  (** No worker of the operator does. *)
+  | Several_report.
+Arguments Ask {worker} which. Arguments Nobody_reports {worker}. Arguments Several_report {worker}.
+
+Definition to_ask_back {worker : Type} (a_callers : worker -> bool) (reporting : list worker)
+    : asked_back worker :=
+  match filter (fun one => negb (a_callers one)) reporting with
+  | [] => Nobody_reports
+  | [only] => Ask only
+  | _ :: _ :: _ => Several_report
+  end.
+
+Lemma the_only_one_left :
+  forall {worker : Type} (these : list worker) one,
+    NoDup these -> In one these -> (forall other, In other these -> other = one) -> these = [one].
+Proof.
+  intros worker these one Once I Only. destruct these as [|first [|second rest]]; [destruct I | |].
+  - rewrite (Only first (or_introl eq_refl)). reflexivity.
+  - exfalso. inversion Once as [|? ? Fresh _]. subst. apply Fresh. left.
+    rewrite (Only first (or_introl eq_refl)), (Only second (or_intror (or_introl eq_refl))). reflexivity.
+Qed.
+
+(** The one worker of the operator that reports is asked, however many Spaces of
+    callers have ended beside it. *)
+Theorem a_callers_ended_space_hides_nobody :
+  forall {worker : Type} (a_callers : worker -> bool) reporting one,
+    NoDup reporting -> In one reporting -> a_callers one = false ->
+    (forall other, In other reporting -> a_callers other = false -> other = one) ->
+    to_ask_back a_callers reporting = Ask one.
+Proof.
+  intros worker a_callers reporting one Once I Its Only. unfold to_ask_back.
+  rewrite (the_only_one_left (filter (fun other => negb (a_callers other)) reporting) one); [reflexivity | | |].
+  - apply NoDup_filter. exact Once.
+  - apply filter_In. split; [exact I | rewrite Its; reflexivity].
+  - intros other M. apply filter_In in M. destruct M as (M & T). apply Only; [exact M|].
+    destruct (a_callers other); [discriminate T | reflexivity].
+Qed.
+
+(** Whoever is asked serves the operator, and no other worker of the operator
+    reports. A call that names no connection never reaches the Space that some
+    caller finished. *)
+Theorem no_worker_is_asked_by_guess :
+  forall {worker : Type} (a_callers : worker -> bool) reporting one,
+    to_ask_back a_callers reporting = Ask one ->
+    In one reporting /\ a_callers one = false
+    /\ forall other, In other reporting -> a_callers other = false -> other = one.
+Proof.
+  intros worker a_callers reporting one. unfold to_ask_back.
+  destruct (filter (fun other => negb (a_callers other)) reporting) as [|only [|second rest]] eqn:F;
+    intros H; try discriminate H. injection H as ->.
+  assert (M : In one (filter (fun other => negb (a_callers other)) reporting)) by (rewrite F; left; reflexivity).
+  apply filter_In in M. destruct M as (I & T).
+  split; [exact I | split; [destruct (a_callers one); [discriminate T | reflexivity]|]].
+  intros other O C. assert (N : In other (filter (fun this => negb (a_callers this)) reporting))
+    by (apply filter_In; split; [exact O | rewrite C; reflexivity]).
+  rewrite F in N. destruct N as [-> | []]. reflexivity.
+Qed.

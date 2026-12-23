@@ -186,11 +186,11 @@ let installations ~config=
     @ List.map (fun (unready:Lane_addon_unready.t) -> unready.instance_id) reading.unready)
 (* The handle a case holds from before an installation attached no longer
    matches the services, so a connection is asked on one acquired now. *)
-let issue_on ~config client=
-  let host=match Browser_addon_host.connect ~config ~access:Lane_addon_sources.Operator_configuration
+let host_now ~config=match Browser_addon_host.connect ~config ~access:Lane_addon_sources.Operator_configuration
       ~principal:host_actor ~reserved:[] with
-    | Ok host -> host | Error _ -> fail "the browser services must connect" in
-  Browser_addon_host.issue host ~preference:(Browser_selection.Exact (live client)) B.Tabs_list
+    | Ok host -> host | Error _ -> fail "the browser services must connect"
+let issue_on ~config client=
+  Browser_addon_host.issue (host_now ~config) ~preference:(Browser_selection.Exact (live client)) B.Tabs_list
 let answers ~config client=match issue_on ~config client with
   | Ok _ -> ()
   | Error result -> fail ("the first connection must still answer: " ^ Tool_result.message result)
@@ -324,8 +324,9 @@ let a_space_whose_worker_ends_is_detached () =
         (again.client.client_id=mine.client_id && not again.already_open);
       answers ~config mine)
 
-(* finish_space leaves the installation serving no connection. *)
-let a_finished_space_opens_again_on_a_new_installation () =
+(* finish_space leaves the installation serving no connection. A Space that
+   ego dropped while nobody used it leaves one that its worker still lists. *)
+let a_space_that_is_gone_opens_again_on_a_new_installation (lose:F.attached -> string -> unit) () =
   let mine=opened_client 6 "Keeper space" in
   run_opening ~opened:[{F.name="Keeper space";profile="Profile 1";client=mine}] [one Ego [ego]]
     (fun ~config ~own ~attached ->
@@ -336,11 +337,31 @@ let a_finished_space_opens_again_on_a_new_installation () =
         | [installation] -> space,installation
         | []|_::_::_ -> fail "one installation serves the Space" in
       let _,first=opened () in
-      source.F.close_space "Keeper space";
+      lose source "Keeper space";
       let again,second=opened () in
       check bool "the Space is answered on a connection again" true (again.client.client_id=mine.client_id);
       check bool "by a new installation, attached by this call" true (first<>second && not again.already_open);
       answers ~config ego)
+
+(* The worker of a caller's Space that ended reports it until the name is
+   asked for again, and the name is its way back. A take_over that names no
+   connection never reaches such a worker, be it the only one that reports, and
+   finds the operator's one beside them. *)
+let a_reclaim_reaches_the_operators_worker_alone () =
+  let names=["First space";"Second space"] in
+  run_opening ~opened:(List.mapi (fun at name -> {F.name;profile="Default";client=opened_client (6+at) name}) names)
+    [one Ego [ego]] (fun ~config ~own:_ ~attached ->
+      let source=only_worker attached in
+      let verb=B.Page_act (B.Action.Control B.Action.Take_over) in
+      let take_over ()=Browser_addon_host.issue (host_now ~config)
+        ~preference:(Browser_selection.Exact (B.Live_route None)) verb in
+      List.iter (fun name ->
+        ignore (opened_or_fail (open_space ~config ~name ~profile:"Default"));
+        source.F.close_space name;
+        refuses_before_dispatch "a Space that a caller finished is not taken back without its name" attached
+          Tool_result.Workflow_rejection take_over) names;
+      source.F.set_snapshot (F.Snapshot_ego_refused {space="Operator space";ids=[36]});
+      reaches_instance "the operator's worker is asked beside them" attached source (B.Live_route None) verb take_over)
 
 (* An installation that names its Space by number is not known by name, so a
    name that opens the same Space is found only once both list it. *)
@@ -622,7 +643,12 @@ let () = run "browser backend routes" ["one worker per source",[
   test_case "two callers at once share one installation" `Slow two_callers_at_once_share_one_installation;
   test_case "two Spaces open at once" `Slow two_spaces_open_at_once;
   test_case "a Space whose worker ends is detached" `Slow a_space_whose_worker_ends_is_detached;
-  test_case "a finished Space opens again on a new installation" `Slow a_finished_space_opens_again_on_a_new_installation;
+  test_case "a finished Space opens again on a new installation" `Slow
+    (a_space_that_is_gone_opens_again_on_a_new_installation (fun (worker:F.attached) -> worker.close_space));
+  test_case "a Space that ego dropped unnoticed opens again in one call" `Slow
+    (a_space_that_is_gone_opens_again_on_a_new_installation (fun (worker:F.attached) -> worker.drop_space));
+  test_case "a reclaim reaches the operator's worker alone, beside finished Spaces" `Slow
+    a_reclaim_reaches_the_operators_worker_alone;
   test_case "a second controller of a Space is not kept" `Slow a_second_controller_of_a_space_is_not_kept;
   test_case "a Space whose observation fails is detached" `Slow a_space_whose_observation_fails_is_detached;
   test_case "a lost reply does not end the installation" `Slow a_lost_reply_does_not_end_the_installation;

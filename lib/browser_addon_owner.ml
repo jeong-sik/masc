@@ -61,25 +61,14 @@ let snapshot t = `Assoc ([
     Browser_addon_observation.publish_client client ~space_observation ~space_presence) (B.connected_clients ()))]
   @ (match t.unavailable with [] -> [] | items ->
       ["unavailable",`List (List.map Browser_addon_observation.unavailable_to_json items)]))
-let mark_ego_user_owned_name t ~space ~ids ~observed_at =
-  (* The published record must decode on the other side, so the producer
-     meets the same shape the decoders require: positive, distinct ids. *)
-  let readable_ids (id : int) = id > 0 in
+let mark_ego_unavailable t record =
+  (* What is published is what the other side reads, so a record it cannot
+     read is refused here. *)
+  let readable = Browser_addon_observation.(unavailable_of_json (unavailable_to_json record)) in
   Eio.Mutex.use_rw ~protect:true t.gate (fun () -> match t.phase, t.unavailable with
     | Retired,_ -> Error "browser owner is retired"
-    | Serving,_ when space = "" || ids = [] || not (List.for_all readable_ids ids)
-      || List.length (List.sort_uniq compare ids) <> List.length ids
-      || not (Float.is_finite observed_at) || observed_at < 0. ->
-      Error "invalid ego user-owned space observation"
-    | Serving,[] -> t.unavailable <- [Browser_addon_observation.Ego_user_owned_name {space; ids; observed_at}]; Ok ()
-    | Serving,_ :: _ -> Error "ego unavailability is already published")
-let mark_ego_space_missing t ~space ~space_id ~observed_at =
-  Eio.Mutex.use_rw ~protect:true t.gate (fun () -> match t.phase, t.unavailable with
-    | Retired,_ -> Error "browser owner is retired"
-    | Serving,_ when space = "" || space_id <= 0 || not (Float.is_finite observed_at) || observed_at < 0. ->
-      Error "invalid ego missing Space observation"
-    | Serving,[] -> t.unavailable <- [Browser_addon_observation.Ego_space_missing {space; space_id; observed_at}]; Ok ()
-    | Serving,_ :: _ -> Error "ego unavailability is already published")
+    | Serving,_ :: _ -> Error "ego unavailability is already published"
+    | Serving,[] -> Result.map (fun record -> t.unavailable <- [record]) readable)
 let clear_ego_unavailable t =
   Eio.Mutex.use_rw ~protect:true t.gate (fun () ->
     t.unavailable <- [])
@@ -212,8 +201,8 @@ let issue t ~incarnation ~upload_admission ~route ~verb ~actor ~timeout_sec ~onl
   match allowed with Error reply -> reply | Ok () ->
     (* take_over without a client recovers the ego Space this worker
        published as unavailable: one whose task ended while the operator
-       held it, or one ego no longer lists. Every other live execution
-       still names its client. *)
+       held it, one ego no longer lists, or one whose end is not confirmed.
+       Every other live execution still names its client. *)
     let reclaim = match route with
       | B.Live_route None ->
           (match verb with
@@ -237,7 +226,7 @@ let issue t ~incarnation ~upload_admission ~route ~verb ~actor ~timeout_sec ~onl
              Error (refusal "a task Space reclaim is already running on this worker")
          | Some recover,
            [(Browser_addon_observation.Ego_user_owned_name {ids=[_]; _}
-            | Browser_addon_observation.Ego_space_missing _) as published], false ->
+            | Ego_space_missing _ | Ego_end_unconfirmed _) as published], false ->
              (* The mark rides the same gate as the check, so a second
                 request cannot pass between reading and marking. *)
              t.ego_claim_active <- true;
@@ -247,7 +236,7 @@ let issue t ~incarnation ~upload_admission ~route ~verb ~actor ~timeout_sec ~onl
                "the refused task Space name %S matches %d Spaces, so one is not chosen for the operator"
                space (List.length ids)))
          | Some _, ([] | _ :: _ :: _), false ->
-             Error (refusal "the ego task space this worker published is not one user-owned or missing Space; inspect the lane's inventory")
+             Error (refusal "this worker published no ego task Space to take back; inspect the lane's inventory")
          | None, _, false -> Error (refusal "worker execution requires a selected clientId")) with
        | Error reply -> reply
        | Ok (recover, published) ->
@@ -277,10 +266,13 @@ let issue t ~incarnation ~upload_admission ~route ~verb ~actor ~timeout_sec ~onl
          W.Issue_result (if only_if_idle then
            match verb with
            | B.Page_document {tab_id} -> B.issue_document_if_idle ~target ~tab_id ~timeout_sec
+           | Page_act (B.Action.Control Space_status) ->
+             (match target with B.Live_client client -> B.issue_live ~only_if_idle:true client ~verb ~timeout_sec)
            | B.Tabs_list|Page_read _|Page_downloads _|Page_cookies _|Page_network _|Page_console _|Page_capture _|Page_scene _|Page_snapshot _|Page_interact _|Page_native_workflow _
-           | Page_goto _|Page_elements _|Page_act _
+           | Page_goto _|Page_elements _
+           | Page_act (Open_tab _|On_tab _|Control (Hand_off|Take_over|List_spaces|Finish_space _|Wait_for_control _|Adopt_tab _|Release_tab _))
            | Page_context _ ->
-             Ok (B.Rejected_before_effect "idle admission supports document reads only")
+             Ok (B.Rejected_before_effect "idle admission supports document reads and space_status only")
          else B.issue_for_actor ~actor ~target ~verb ~timeout_sec
          |> bind_downloads t ~actor ~route ~verb)))
 

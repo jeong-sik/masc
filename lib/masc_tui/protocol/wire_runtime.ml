@@ -3199,7 +3199,9 @@ let decode_browser_inventory_issue json =
         | "ego_user_owned_space", Some inst, Some sp, _, _ ->
             Printf.sprintf "%s: space %s is user-owned" inst sp
         | "ego_space_missing", Some inst, Some sp, Some sid, _ ->
-            Printf.sprintf "%s: space #%d (%s) missing" inst sid sp
+            Printf.sprintf "%s: space #%d (%s) is closed" inst sid sp
+        | "ego_end_unconfirmed", Some inst, Some sp, Some sid, _ ->
+            Printf.sprintf "%s: space #%d (%s) may be closed" inst sid sp
         | "duplicate_client", _, _, _, Some cid ->
             Printf.sprintf "duplicate client %s (%s)" cid
               (String.concat ", " instances_list)

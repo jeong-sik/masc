@@ -28,7 +28,8 @@ type seen =
 | Not_readable
 
 type 'why look =
-| No_user_owned_match
+| None_listed
+| Only_an_agents
 | User_owned_matches of int list
 | Listing_unavailable of 'why
 
@@ -59,7 +60,9 @@ let looked not_readable rows =
   | [] ->
     if any_not_readable rows
     then Listing_unavailable not_readable
-    else No_user_owned_match
+    else (match rows with
+          | [] -> None_listed
+          | _ :: _ -> Only_an_agents)
   | first :: rest -> User_owned_matches (first :: rest)
 
 type 'why beginning =
@@ -71,7 +74,8 @@ type 'why beginning =
 (** val before_opening : admission -> 'a1 look -> 'a1 beginning **)
 
 let before_opening declared = function
-| No_user_owned_match -> Go_on
+| None_listed -> Go_on
+| Only_an_agents -> Go_on
 | User_owned_matches ids ->
   (match declared with
    | Agent_space _ -> The_operators
@@ -189,13 +193,20 @@ let is_claimed wanted id whose =
         | Operator_owner -> false)
      | None -> false)
 
-type again =
-| By_its_name of string
+type 'why taking_back =
+| The_operator_has_it of claiming
+| Open_it_again
 | Its_number_is_gone of int
+| Not_looked_up of 'why
 
-(** val open_again : admission -> again **)
+(** val to_take_back : admission -> 'a1 look -> 'a1 taking_back **)
 
-let open_again = function
-| Agent_space id -> Its_number_is_gone id
-| Claim_operator_space id -> Its_number_is_gone id
-| Profiled_space which -> By_its_name which.name
+let to_take_back declared = function
+| None_listed ->
+  (match declared with
+   | Agent_space id -> Its_number_is_gone id
+   | Claim_operator_space id -> Its_number_is_gone id
+   | Profiled_space _ -> Open_it_again)
+| Only_an_agents -> Open_it_again
+| User_owned_matches ids -> The_operator_has_it (to_claim declared ids)
+| Listing_unavailable reason -> Not_looked_up reason

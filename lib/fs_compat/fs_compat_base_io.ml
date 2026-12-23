@@ -406,6 +406,10 @@ let load_lines_rev_locked_with ~before_read path =
       loop []))
 ;;
 
+let lstat_between_appends path =
+  plain_read_under_mutex ~label:"fs-compat-lstat-between-appends" path (fun () -> Unix.lstat path)
+;;
+
 let load_file_locked path = load_file_locked_with ~before_read:ignore path
 let load_lines_rev_locked path = load_lines_rev_locked_with ~before_read:ignore path
 

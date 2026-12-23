@@ -4,7 +4,7 @@ open Masc_tui_ui
 open Masc_tui_protocol
 open Masc_tui_store
 
-let json_of_verification (v : Wire_work.verification_request) : Yojson.Safe.t =
+let json_of_verification (v : Wire_verification.verification_request) : Yojson.Safe.t =
   let opt_s = function Some s -> `String s | None -> `Null in
   let obs_json =
     match v.review_observation with
@@ -26,7 +26,7 @@ let json_of_verification (v : Wire_work.verification_request) : Yojson.Safe.t =
       ("submitted_by", `String v.submitted_by);
       ("completion_contract", `List (List.map (fun s -> `String s) v.completion_contract));
       ("required_artifacts", `List (List.map (fun s -> `String s) v.required_artifacts));
-      ("submitted_evidence", Wire_work.submitted_evidence_json v.submitted_evidence);
+      ("submitted_evidence", Wire_verification.submitted_evidence_json v.submitted_evidence);
       ("evidence_projection_error", opt_s v.evidence_projection_error);
       ("review_observation", obs_json);
     ]
@@ -46,7 +46,7 @@ let render_verification_dive ~req_id ~(model : Model.t) ~cache ~(rect : Rect.t)
   | Rbac.Allowed ->
   let v_opt =
     List.find_opt
-      (fun (v : Wire_work.verification_request) ->
+      (fun (v : Wire_verification.verification_request) ->
         String.equal v.request_id req_id)
       (Work_store.verifications_list model.work)
   in
@@ -91,7 +91,7 @@ let render_verification_dive ~req_id ~(model : Model.t) ~cache ~(rect : Rect.t)
     let spec : Card.spec =
       {
         (Card.default_spec ~title) with
-        subtitle = Option.map (fun (v : Wire_work.verification_request) -> v.task_title) v_opt;
+        subtitle = Option.map (fun (v : Wire_verification.verification_request) -> v.task_title) v_opt;
         badge;
         hotkey =
           Some

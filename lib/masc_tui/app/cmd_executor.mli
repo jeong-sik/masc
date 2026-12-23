@@ -150,11 +150,11 @@ val fetch_planning_with_tasks :
   observed_at:Clock.Mono.t ->
   fetch_planning:
     (unit ->
-    (Masc_tui_protocol.Wire_work.planning_snapshot, Msg.http_error) result) ->
+    (Masc_tui_protocol.Wire_planning.planning_snapshot, Msg.http_error) result) ->
   fetch_tasks:
     (unit ->
-    (Masc_tui_protocol.Wire_work.task list, Msg.http_error) result) ->
-  (Masc_tui_protocol.Wire_work.planning_snapshot, Msg.planning_failure) result
+    (Masc_tui_protocol.Wire_tasks.task list, Msg.http_error) result) ->
+  (Masc_tui_protocol.Wire_planning.planning_snapshot, Msg.planning_failure) result
 (** Enrich the planning snapshot from Execution when it has no task rows.
     The error identifies the source that failed. *)
 

@@ -23,7 +23,7 @@ val draw_goal_pipeline_stepper :
   rect:Rect.t ->
   theme:Theme.t ->
   model:Model.t ->
-  Wire_work.goal_phase ->
+  Wire_goals.goal_phase ->
   int
 (** Paint the 5-stage Goal completion stepper ([Executing -> Verifying ->
     Awaiting Confirmation -> Completed -> Candle Mint]) inside [rect] and return
@@ -31,7 +31,7 @@ val draw_goal_pipeline_stepper :
 
 val build_rejection_diff_rows :
   model:Model.t ->
-  Wire_work.verification_request ->
+  Wire_verification.verification_request ->
   Diff.numbered list
 (** Build a structured rejection diff comparing expected contract/required
     artifacts against observed evidence and verifier critique. *)
@@ -69,15 +69,15 @@ val render_tasks :
   Cell_grid.t ->
   unit
 
-val json_of_goal : Wire_work.goal -> Yojson.Safe.t
-(** Project a [Wire_work.goal] onto the raw JSON card: id, title, phase,
+val json_of_goal : Wire_goals.goal -> Yojson.Safe.t
+(** Project a [Wire_goals.goal] onto the raw JSON card: id, title, phase,
     priority, due_date, measure, procedure, criterion_revision,
     criterion_verdict (pending/valid as plain strings, invalid/unavailable as
     single-key assocs carrying the reason) and last_review_note. Exported for
     the [test_work_views_pure] deterministic suite. *)
 
-val json_of_task : Wire_work.task -> Yojson.Safe.t
-(** Project a [Wire_work.task] onto the raw JSON card, including the full
+val json_of_task : Wire_tasks.task -> Yojson.Safe.t
+(** Project a [Wire_tasks.task] onto the raw JSON card, including the full
     [status] variant (state, assignee, timestamps, verification id, completion
     notes) and the goal link as [goal_id] (null when unlinked). Exported for
     the [test_work_views_pure] deterministic suite. *)

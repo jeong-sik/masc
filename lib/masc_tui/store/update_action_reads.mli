@@ -25,7 +25,7 @@ val latest_keeper_reply_text : Model.t -> (string * string) option
 
 val loaded_alphatex_sources : Model.t -> string list option
 
-val find_actionable_ask : Model.t -> Wire_work.ask_row option
+val find_actionable_ask : Model.t -> Wire_approvals.ask_row option
 
 val sync_settings_live_tui : Model.t -> Config_store.t -> Config_store.t
 

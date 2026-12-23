@@ -475,7 +475,7 @@ let test_streams_and_d4_elevations () =
   let schedule =
     Cmd.Post_schedule_create
       { keeper_name = "alpha"; message = "Scheduled wake"; first_due_in_sec = 60;
-        repeat = Wire_work.Repeat_once }
+        repeat = Wire_schedules.Repeat_once }
   in
   check_verdict "account Worker can create a Schedule on unified server" Rbac.Allowed
     (Rbac_policy.decide_post Rbac.worker_session schedule);

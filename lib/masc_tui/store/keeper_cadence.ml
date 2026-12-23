@@ -63,14 +63,14 @@ type next_due =
 
 let keeper_schedules ~name schedules =
   List.filter
-    (fun (sc : Wire_work.schedule_row) ->
+    (fun (sc : Wire_schedules.schedule_row) ->
       Option.equal String.equal sc.payload_keeper_name (Some name)
       || Option.equal String.equal sc.payload_target (Some name))
     schedules
 
 let by_next_due schedules =
   List.stable_sort
-    (fun (a : Wire_work.schedule_row) (b : Wire_work.schedule_row) ->
+    (fun (a : Wire_schedules.schedule_row) (b : Wire_schedules.schedule_row) ->
       match a.next_due_at_unix, b.next_due_at_unix with
       | Some x, Some y -> Float.compare x y
       | Some _, None -> -1
@@ -84,7 +84,7 @@ let next_due ~now_unix ~more_pages schedules =
   | _ :: _ -> (
       let earliest =
         List.fold_left
-          (fun acc (sc : Wire_work.schedule_row) ->
+          (fun acc (sc : Wire_schedules.schedule_row) ->
             match acc, sc.next_due_at_unix with
             | None, due -> due
             | Some a, Some b -> Some (Float.min a b)

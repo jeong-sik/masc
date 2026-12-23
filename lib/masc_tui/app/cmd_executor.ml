@@ -358,11 +358,11 @@ let is_safe_local_export_file path =
 let fetch_planning_with_tasks ~observed_at ~fetch_planning ~fetch_tasks =
   match fetch_planning () with
   | Error error -> Error (Msg.Planning_goals_failed error)
-  | Ok (snap : Wire_work.planning_snapshot) when snap.tasks <> [] -> Ok snap
+  | Ok (snap : Wire_planning.planning_snapshot) when snap.tasks <> [] -> Ok snap
   | Ok snap -> (
       match fetch_tasks () with
       | Ok tasks ->
-          Ok (Wire_work.enrich_planning_with_tasks ~observed_at snap tasks)
+          Ok (Wire_planning.enrich_planning_with_tasks ~observed_at snap tasks)
       | Error error ->
           Error (Msg.Planning_tasks_failed error))
 
@@ -423,10 +423,10 @@ type t = {
   mutable identity_health_epoch : Epoch.t;
   endpoint : Http_client.endpoint Atomic.t;
   mutable planning_task_cache :
-    (Epoch.t * Wire_work.task list Http_client.revalidation_slot) option;
+    (Epoch.t * Wire_tasks.task list Http_client.revalidation_slot) option;
   mutable planning_graphql_cache :
     (Epoch.t
-    * (Wire_work.planning_snapshot * Wire_work.task_backlog_counts)
+    * (Wire_planning.planning_snapshot * Wire_planning.task_backlog_counts)
       Http_client.revalidation_slot)
     option;
   (** The endpoint mutex detaches this slot on an identity or workspace change.
@@ -1006,8 +1006,8 @@ let artifact_read_result = function
 
 let candle_ledger_read_result = function
   | Error err -> Error err
-  | Ok (Wire_work.Candle_ledger_ready ledger) -> Ok ledger
-  | Ok (Wire_work.Candle_ledger_unavailable { reason }) ->
+  | Ok (Wire_candle.Candle_ledger_ready ledger) -> Ok ledger
+  | Ok (Wire_candle.Candle_ledger_unavailable { reason }) ->
       Error
         (Msg.Http_error
            {
@@ -1077,8 +1077,8 @@ let fetch_planning_graphql ~observed_at ~timeout_sec t ~epoch ~path =
         in
         (current_endpoint t, slot))
   in
-  let publish (snap : Wire_work.planning_snapshot)
-      (counts : Wire_work.task_backlog_counts) =
+  let publish (snap : Wire_planning.planning_snapshot)
+      (counts : Wire_planning.task_backlog_counts) =
     Ui_bus.publish_snapshot t.bus
       ~key:(Key_get (epoch, path ^ "#backlog"))
       (Msg.Http_reply { epoch; reply = Msg.Reply_planning_backlog counts });
@@ -1096,7 +1096,7 @@ let fetch_planning_graphql ~observed_at ~timeout_sec t ~epoch ~path =
   | Ok (Body (body, remember)) ->
       let decoded =
         decode_raw_json ~is_graphql:(is_graphql_path path) t body
-          ~decode:(Wire_work.decode_planning_graphql ~observed_at)
+          ~decode:(Wire_planning.decode_planning_graphql ~observed_at)
       in
       (match decoded with
       | Ok ((snap, counts) as pair) ->
@@ -1117,14 +1117,14 @@ let fetch_planning_tasks ~timeout_sec t ~epoch =
           t.planning_task_cache <- Some (epoch, slot);
         slot in
     current_endpoint t, slot) in
-  let path = Wire_work.execution_tasks_path in
+  let path = Wire_tasks.execution_tasks_path in
   match Http_client.get_revalidated ~io:t.io ~clock:t.clock ~timeout_sec ~slot ep ~path with
   | Error err -> Error (msg_error_of_http err)
   | Ok (Unchanged tasks) -> Ok tasks
   | Ok (Body (body, remember)) ->
     let decoded =
       decode_raw_json ~is_graphql:(is_graphql_path path) t body
-        ~decode:Wire_work.decode_tasks_graphql
+        ~decode:Wire_tasks.decode_tasks_graphql
     in
     remember (Result.to_option decoded);
     decoded
@@ -1797,41 +1797,41 @@ let rec execute_get t ~epoch req =
         | Cmd.Get_verifications { view; generation; _ } ->
             let result =
               fetch_and_decode_get t ~path
-                ~decode:Wire_work.decode_verification_snapshot
+                ~decode:Wire_verification.decode_verification_snapshot
             in
             Msg.Http_reply { epoch; reply = Msg.Reply_verifications { view; generation; result } }
         | Cmd.Get_schedules _ ->
             let reply =
               Msg.Reply_schedules
                 (fetch_and_decode_get t ~path
-                   ~decode:Wire_work.decode_schedules_snapshot)
+                   ~decode:Wire_schedules.decode_schedules_snapshot)
             in
             Msg.Http_reply { epoch; reply }
         | Cmd.Get_schedule_page query ->
-            let result = fetch_and_decode_get t ~path ~decode:Wire_work.decode_schedule_page in
+            let result = fetch_and_decode_get t ~path ~decode:Wire_schedules.decode_schedule_page in
             Msg.Http_reply { epoch; reply = Msg.Reply_schedule_page (query, result) }
         | Cmd.Get_schedule_history query ->
-            let result = fetch_and_decode_get t ~path ~decode:(Wire_work.decode_schedule_history query) in
+            let result = fetch_and_decode_get t ~path ~decode:(Wire_schedules.decode_schedule_history query) in
             Msg.Http_reply { epoch; reply = Msg.Reply_schedule_history (query, result) }
         | Cmd.Get_asks _ ->
             let reply =
               Msg.Reply_asks
                 (fetch_and_decode_get t ~path
-                   ~decode:Wire_work.decode_asks_snapshot)
+                   ~decode:Wire_approvals.decode_asks_snapshot)
             in
             Msg.Http_reply { epoch; reply }
         | Cmd.Get_tool_approvals ->
             let reply =
               Msg.Reply_tool_approvals
                 (fetch_and_decode_get t ~path
-                   ~decode:Wire_work.decode_tool_approvals)
+                   ~decode:Wire_approvals.decode_tool_approvals)
             in
             Msg.Http_reply { epoch; reply }
         | Cmd.Get_gate_pending ->
             let reply =
               Msg.Reply_gate_snapshot
                 (fetch_and_decode_get t ~path
-                   ~decode:Wire_work.decode_gate_snapshot)
+                   ~decode:Wire_gate.decode_gate_snapshot)
             in
             Msg.Http_reply { epoch; reply }
         | Cmd.Get_shop_receipts { target; generation; before_seq } ->
@@ -1865,7 +1865,7 @@ let rec execute_get t ~epoch req =
             let reply =
               Msg.Reply_candle_ledger
                 (fetch_and_decode_get t ~path
-                   ~decode:Wire_work.decode_candle_ledger_read
+                   ~decode:Wire_candle.decode_candle_ledger_read
                 |> candle_ledger_read_result)
             in
             Msg.Http_reply { epoch; reply }
@@ -2433,7 +2433,7 @@ let rec execute_get t ~epoch req =
             let reply =
               Msg.Reply_harness_health
                 (fetch_and_decode_get t ~path
-                   ~decode:Wire_work.decode_harness_health)
+                   ~decode:Wire_verification.decode_harness_health)
             in
             Msg.Http_reply { epoch; reply }
         | Cmd.Get_verification_evidence { verification_id; _ } ->
@@ -2443,7 +2443,7 @@ let rec execute_get t ~epoch req =
                   verification_id;
                   result =
                     fetch_and_decode_get t ~path
-                      ~decode:Wire_work.decode_verification_evidence;
+                      ~decode:Wire_verification.decode_verification_evidence;
                 }
             in
             Msg.Http_reply { epoch; reply }
@@ -2451,11 +2451,11 @@ let rec execute_get t ~epoch req =
             let reply =
               Msg.Reply_verification_summary
                 (fetch_and_decode_get t ~path
-                   ~decode:Wire_work.decode_verification_summary)
+                   ~decode:Wire_verification.decode_verification_summary)
             in
             Msg.Http_reply { epoch; reply }
         | Cmd.Get_verification_rocq { generation } ->
-            let result = fetch_and_decode_get t ~path ~decode:Wire_work.decode_verification_rocq in
+            let result = fetch_and_decode_get t ~path ~decode:Wire_verification.decode_verification_rocq in
             Msg.Http_reply { epoch; reply = Msg.Reply_verification_rocq { generation; result } }
         | Cmd.Get_activity_events _ ->
             let reply =
@@ -2782,14 +2782,14 @@ let rec execute_get t ~epoch req =
             let reply =
               Msg.Reply_tool_approval_modes
                 (fetch_and_decode_get t ~path
-                   ~decode:Wire_work.decode_tool_approval_modes)
+                   ~decode:Wire_gate.decode_tool_approval_modes)
             in
             Msg.Http_reply { epoch; reply }
         | Cmd.Get_late_approval_attempts ->
             let reply =
               Msg.Reply_late_approval_attempts
                 (fetch_and_decode_get t ~path
-                   ~decode:Wire_work.decode_late_approval_attempts)
+                   ~decode:Wire_gate.decode_late_approval_attempts)
             in
             Msg.Http_reply { epoch; reply }
         | Cmd.Get_tool_quality _ ->
@@ -2803,7 +2803,7 @@ let rec execute_get t ~epoch req =
             let reply =
               Msg.Reply_gate_tool_events
                 (fetch_and_decode_get t ~path
-                   ~decode:Wire_work.decode_gate_tool_events)
+                   ~decode:Wire_gate.decode_gate_tool_events)
             in
             Msg.Http_reply { epoch; reply }
         | Cmd.Get_keeper_waiting_inventory { keeper } ->
@@ -2915,7 +2915,7 @@ let rec execute_get t ~epoch req =
                   goal_id;
                   result =
                     fetch_and_decode_get t ~path
-                      ~decode:Wire_work.decode_goal_confirmation;
+                      ~decode:Wire_goals.decode_goal_confirmation;
                 }
             in
             Msg.Http_reply { epoch; reply }
@@ -3134,15 +3134,15 @@ let execute_post t ~epoch req =
   let post_mcp_ack tool_name ~label ~modal =
     let answer =
       post_mcp_and_decode t ~method_:"tools/call" ~tool_name:(Some tool_name)
-        ~path ~body ~decode:Wire_work.decode_mcp_tool_call_ack
+        ~path ~body ~decode:Wire_goals.decode_mcp_tool_call_ack
     in
     let acknowledged result =
       Msg.Reply_action_ack
         { label; ack_scope = Msg.Ack_close_modal_and_refresh; for_modal = Some modal; result }
     in
     Some (match answer with
-      | Ok Wire_work.Accepted -> acknowledged (Ok ())
-      | Ok (Wire_work.Refused reason) -> Msg.Reply_mcp_action_refused { modal; reason }
+      | Ok Wire_goals.Accepted -> acknowledged (Ok ())
+      | Ok (Wire_goals.Refused reason) -> Msg.Reply_mcp_action_refused { modal; reason }
       | Error err -> acknowledged (Error err))
   in
   fork_safe t (fun () ->
@@ -3163,7 +3163,7 @@ let execute_post t ~epoch req =
         | Cmd.Post_tool_approval { keeper; approval_id; decision; _ } ->
             let result =
               post_and_decode t ~path ~body
-                ~decode:Wire_work.decode_tool_approval_outcome
+                ~decode:Wire_approvals.decode_tool_approval_outcome
             in
             Some
               (Msg.Reply_tool_approval
@@ -3198,15 +3198,15 @@ let execute_post t ~epoch req =
             let result = post_ack t ~path ~body in
             let ack_scope, for_modal =
               match action with
-              | Wire_work.Drop ->
+              | Wire_goals.Drop ->
                   ( Msg.Ack_close_modal_and_refresh
                   , Some (Nav.Goal_drop goal_id) )
-              | Wire_work.Request_complete
-              | Wire_work.Pause
-              | Wire_work.Resume
-              | Wire_work.Block
-              | Wire_work.Unblock
-              | Wire_work.Reopen ->
+              | Wire_goals.Request_complete
+              | Wire_goals.Pause
+              | Wire_goals.Resume
+              | Wire_goals.Block
+              | Wire_goals.Unblock
+              | Wire_goals.Reopen ->
                   (Msg.Ack_refresh_view, None)
             in
             Some
@@ -3233,10 +3233,10 @@ let execute_post t ~epoch req =
             let result = post_ack t ~path ~body in
             let label, decision_kind =
               match verdict with
-              | Wire_work.Verdict_approve ->
+              | Wire_verification.Verdict_approve ->
                   ( Say.make ~ko:"검증 승인됨" ~en:"Verification approved"
                   , Work_store.Decision_verification_approved )
-              | Wire_work.Verdict_reject _ ->
+              | Wire_verification.Verdict_reject _ ->
                   ( Say.make ~ko:"검증 반려됨" ~en:"Verification rejected"
                   , Work_store.Decision_verification_rejected )
             in
@@ -3820,7 +3820,7 @@ let execute_post t ~epoch req =
                  })
         | Cmd.Post_gate_mode { external_lane; mode } ->
             let result = post_ack t ~path ~body in
-            let mode_s = Wire_work.gate_mode_to_string mode in
+            let mode_s = Wire_gate.gate_mode_to_string mode in
             let label =
               if external_lane then
                 Say.make
@@ -3868,7 +3868,7 @@ let execute_post t ~epoch req =
                  })
         | Cmd.Post_keeper_tool_approval_mode { keeper; mode } ->
             let result = post_ack t ~path ~body in
-            let mode_s = Wire_work.keeper_tool_approval_mode_to_string mode in
+            let mode_s = Wire_gate.keeper_tool_approval_mode_to_string mode in
             Some
               (Msg.Reply_gate_mutation
                  {

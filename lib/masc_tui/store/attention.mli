@@ -9,10 +9,10 @@ open Masc_tui_core
 open Masc_tui_protocol
 
 type payload =
-  | Payload_tool_approval of Wire_work.held_tool_approval
-  | Payload_gate of Wire_work.gate_pending
-  | Payload_ask of Wire_work.ask_row
-  | Payload_goal_confirmation of Wire_work.goal
+  | Payload_tool_approval of Wire_approvals.held_tool_approval
+  | Payload_gate of Wire_gate.gate_pending
+  | Payload_ask of Wire_approvals.ask_row
+  | Payload_goal_confirmation of Wire_goals.goal
 
 type entry = {
   id : string;
@@ -38,10 +38,10 @@ type t = {
 val empty : t
 
 val rebuild :
-  asks:Wire_work.ask_row list ->
-  tool_approvals:Wire_work.held_tool_approval list ->
-  gate_pending:Wire_work.gate_pending list ->
-  goals:Wire_work.goal list ->
+  asks:Wire_approvals.ask_row list ->
+  tool_approvals:Wire_approvals.held_tool_approval list ->
+  gate_pending:Wire_gate.gate_pending list ->
+  goals:Wire_goals.goal list ->
   t ->
   t
 (** Rebuild the sorted queue from authoritative server slices while preserving

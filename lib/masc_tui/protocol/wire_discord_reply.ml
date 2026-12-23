@@ -136,7 +136,7 @@ let body_wire_fields = function
 let encode ~workspace request =
   let target, operation_id = identity request in
   let fields =
-    [ "expected_workspace", Wire_work.encode_expected_workspace workspace
+    [ "expected_workspace", Wire_common.encode_expected_workspace workspace
     ; "operation_id", `String operation_id ]
   in
   `Assoc

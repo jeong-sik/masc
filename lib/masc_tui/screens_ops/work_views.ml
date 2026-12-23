@@ -11,34 +11,34 @@ let age_col_width = 7
 (* --- Shared Stepper & Rejection Diff Helpers --- *)
 
 let stage_index_of_goal_phase = function
-  | Wire_work.Executing -> (0, None)
-  | Wire_work.Verifying -> (1, None)
-  | Wire_work.Awaiting_confirmation -> (2, None)
-  | Wire_work.Completed -> (4, None)
-  | Wire_work.Dropped ->
+  | Wire_goals.Executing -> (0, None)
+  | Wire_goals.Verifying -> (1, None)
+  | Wire_goals.Awaiting_confirmation -> (2, None)
+  | Wire_goals.Completed -> (4, None)
+  | Wire_goals.Dropped ->
       ( 0
       , Some
           ( Glyph.Live_failing
           , Theme.Status_historical
           , Say.make ~ko:"중단됨" ~en:"Dropped" ) )
-  | Wire_work.Paused r ->
+  | Wire_goals.Paused r ->
       let idx =
         match r with
-        | Wire_work.Resume_executing -> 0
-        | Wire_work.Resume_verifying -> 1
-        | Wire_work.Resume_awaiting_confirmation -> 2
+        | Wire_goals.Resume_executing -> 0
+        | Wire_goals.Resume_verifying -> 1
+        | Wire_goals.Resume_awaiting_confirmation -> 2
       in
       ( idx
       , Some
           ( Glyph.Live_paused
           , Theme.Status_historical
           , Say.make ~ko:"보류됨" ~en:"Paused" ) )
-  | Wire_work.Blocked r ->
+  | Wire_goals.Blocked r ->
       let idx =
         match r with
-        | Wire_work.Resume_executing -> 0
-        | Wire_work.Resume_verifying -> 1
-        | Wire_work.Resume_awaiting_confirmation -> 2
+        | Wire_goals.Resume_executing -> 0
+        | Wire_goals.Resume_verifying -> 1
+        | Wire_goals.Resume_awaiting_confirmation -> 2
       in
       ( idx
       , Some
@@ -47,7 +47,7 @@ let stage_index_of_goal_phase = function
           , Say.make ~ko:"차단됨" ~en:"Blocked" ) )
 
 let draw_goal_pipeline_stepper grid ~(rect : Rect.t) ~(theme : Theme.t)
-    ~(model : Model.t) (phase : Wire_work.goal_phase) =
+    ~(model : Model.t) (phase : Wire_goals.goal_phase) =
   if Rect.is_empty rect then 0
   else
     let bg = Color.of_rgb theme.surface_1 in
@@ -159,24 +159,24 @@ let draw_goal_pipeline_stepper grid ~(rect : Rect.t) ~(theme : Theme.t)
     | Some _ | None -> 1
 
 let build_rejection_diff_rows ~(model : Model.t)
-    (v : Wire_work.verification_request) =
+    (v : Wire_verification.verification_request) =
   let before, after = Work_store.verification_diff_text ~lang:model.lang v in
   Diff.rows ~before ~after |> Diff.number ~old_start:1 ~new_start:(Some 1)
 
-let json_of_goal (g : Wire_work.goal) : Yojson.Safe.t =
+let json_of_goal (g : Wire_goals.goal) : Yojson.Safe.t =
   let opt_s = function Some s -> `String s | None -> `Null in
   let crit =
     match g.criterion_verdict with
-    | Wire_work.Criterion_pending -> `String "pending"
-    | Wire_work.Criterion_valid -> `String "valid"
-    | Wire_work.Criterion_invalid r -> `Assoc [ ("invalid", `String r) ]
-    | Wire_work.Criterion_unavailable r -> `Assoc [ ("unavailable", `String r) ]
+    | Wire_goals.Criterion_pending -> `String "pending"
+    | Wire_goals.Criterion_valid -> `String "valid"
+    | Wire_goals.Criterion_invalid r -> `Assoc [ ("invalid", `String r) ]
+    | Wire_goals.Criterion_unavailable r -> `Assoc [ ("unavailable", `String r) ]
   in
   `Assoc
     [
       ("id", `String g.id);
       ("title", `String g.title);
-      ("phase", `String (Wire_work.goal_phase_to_string g.phase));
+      ("phase", `String (Wire_goals.goal_phase_to_string g.phase));
       ("priority", `Int g.priority);
       ("due_date", opt_s g.due_date);
       ("measure", `String g.measure);
@@ -186,26 +186,26 @@ let json_of_goal (g : Wire_work.goal) : Yojson.Safe.t =
       ("last_review_note", opt_s g.last_review_note);
     ]
 
-let json_of_task (tk : Wire_work.task) : Yojson.Safe.t =
+let json_of_task (tk : Wire_tasks.task) : Yojson.Safe.t =
   let opt_s = function Some s -> `String s | None -> `Null in
   let st_json =
     match tk.status with
-    | Wire_work.Todo -> `Assoc [ ("state", `String "Todo") ]
-    | Wire_work.Claimed { assignee; claimed_at } ->
+    | Wire_tasks.Todo -> `Assoc [ ("state", `String "Todo") ]
+    | Wire_tasks.Claimed { assignee; claimed_at } ->
         `Assoc
           [
             ("state", `String "Claimed");
             ("assignee", `String assignee);
             ("claimed_at", `String claimed_at);
           ]
-    | Wire_work.InProgress { assignee; started_at } ->
+    | Wire_tasks.InProgress { assignee; started_at } ->
         `Assoc
           [
             ("state", `String "InProgress");
             ("assignee", `String assignee);
             ("started_at", `String started_at);
           ]
-    | Wire_work.AwaitingVerification
+    | Wire_tasks.AwaitingVerification
         { assignee; started_at; submitted_at; verification_id } ->
         `Assoc
           [
@@ -215,7 +215,7 @@ let json_of_task (tk : Wire_work.task) : Yojson.Safe.t =
             ("submitted_at", `String submitted_at);
             ("verification_id", `String verification_id);
           ]
-    | Wire_work.Done { assignee; completed_at; notes } ->
+    | Wire_tasks.Done { assignee; completed_at; notes } ->
         `Assoc
           [
             ("state", `String "Done");
@@ -223,7 +223,7 @@ let json_of_task (tk : Wire_work.task) : Yojson.Safe.t =
             ("completed_at", `String completed_at);
             ("notes", opt_s notes);
           ]
-    | Wire_work.Cancelled { cancelled_by; cancelled_at; reason } ->
+    | Wire_tasks.Cancelled { cancelled_by; cancelled_at; reason } ->
         `Assoc
           [
             ("state", `String "Cancelled");
@@ -234,8 +234,8 @@ let json_of_task (tk : Wire_work.task) : Yojson.Safe.t =
   in
   let gl_json =
     match tk.goal_link with
-    | Wire_work.Unlinked -> `Null
-    | Wire_work.Linked gid -> `String gid
+    | Wire_tasks.Unlinked -> `Null
+    | Wire_tasks.Linked gid -> `String gid
   in
   `Assoc
     [
@@ -293,7 +293,7 @@ let render_opt_in_json_tree grid ~(rect : Rect.t) ~(theme : Theme.t)
   end
 
 let draw_evidence_checklist ?(scroll = 0) grid ~(rect : Rect.t)
-    ~(theme : Theme.t) ~(model : Model.t) (v : Wire_work.verification_request) =
+    ~(theme : Theme.t) ~(model : Model.t) (v : Wire_verification.verification_request) =
   if Rect.is_empty rect then ()
   else
     let bg = Color.of_rgb theme.surface_1 in
@@ -372,18 +372,18 @@ let draw_evidence_checklist ?(scroll = 0) grid ~(rect : Rect.t)
       (Store_scroll.drop skip rows)
 
 let draw_task_stepper grid ~(rect : Rect.t) ~(theme : Theme.t)
-    ~(model : Model.t) (st : Wire_work.task_status) =
+    ~(model : Model.t) (st : Wire_tasks.task_status) =
   if Rect.is_empty rect then ()
   else
     let bg = Color.of_rgb theme.surface_1 in
     let cur =
       match st with
-      | Wire_work.Todo -> 0
-      | Wire_work.Claimed _ -> 1
-      | Wire_work.InProgress _ -> 2
-      | Wire_work.AwaitingVerification _ -> 3
-      | Wire_work.Done _ -> 4
-      | Wire_work.Cancelled _ -> -1
+      | Wire_tasks.Todo -> 0
+      | Wire_tasks.Claimed _ -> 1
+      | Wire_tasks.InProgress _ -> 2
+      | Wire_tasks.AwaitingVerification _ -> 3
+      | Wire_tasks.Done _ -> 4
+      | Wire_tasks.Cancelled _ -> -1
     in
     let steps =
       [
@@ -459,23 +459,23 @@ let verification_notice (model : Model.t) =
   List.nth_opt (Work_store.verification_read_notices model.work) 0
 
 let criterion_badge_text ~lang = function
-  | Wire_work.Criterion_valid ->
+  | Wire_goals.Criterion_valid ->
       ( Glyph.to_utf8 Glyph.Check_mark ^ " "
         ^ Say.resolve lang
             (Say.make ~ko:"실재·도달 가능 검증됨"
                ~en:"Validated (real & reachable)")
       , Theme.Status_ok )
-  | Wire_work.Criterion_pending ->
+  | Wire_goals.Criterion_pending ->
       ( Glyph.to_utf8 Glyph.Transport_reconnecting ^ " "
         ^ Say.resolve lang
             (Say.make ~ko:"기준 심사 대기" ~en:"Criterion review pending")
       , Theme.Status_active )
-  | Wire_work.Criterion_invalid reason ->
+  | Wire_goals.Criterion_invalid reason ->
       ( Glyph.to_utf8 Glyph.Live_failing ^ " "
         ^ Say.resolve lang
             (Say.make ~ko:("기준 부적합: " ^ reason) ~en:("Invalid: " ^ reason))
       , Theme.Status_critical )
-  | Wire_work.Criterion_unavailable reason ->
+  | Wire_goals.Criterion_unavailable reason ->
       ( Glyph.to_utf8 Glyph.Missing_unreported ^ " "
         ^ Say.resolve lang
             (Say.make ~ko:("심사 불가: " ^ reason) ~en:("Unavailable: " ^ reason))
@@ -493,7 +493,7 @@ let render_linked_tasks_card ?precomputed_linked ?precomputed_verifs grid
       | Some lk, Some vs -> (lk, vs)
       | _ -> (
           match sel_goal with
-          | Some (g : Wire_work.goal) ->
+          | Some (g : Wire_goals.goal) ->
               ( Work_store.goal_linked_tasks ~goal_id:g.id model.work
               , Work_store.goal_linked_verifications ~goal_id:g.id model.work )
           | None -> ([], []))
@@ -558,7 +558,7 @@ let render_linked_tasks_card ?precomputed_linked ?precomputed_verifs grid
       match List.filter_map Fun.id sources with
       | _ :: _ as notices -> Some (String.concat Typography.sep_dot notices)
       | [] when verif_focused -> None
-      | [] -> Option.map (fun (g : Wire_work.goal) -> g.id) sel_goal
+      | [] -> Option.map (fun (g : Wire_goals.goal) -> g.id) sel_goal
     in
     let card_badge =
       if not verif_focused then badge
@@ -643,7 +643,7 @@ let render_linked_tasks_card ?precomputed_linked ?precomputed_verifs grid
           let max_show = Int.min avail (Int.max 0 (total - start)) in
           for i = 0 to max_show - 1 do
             let idx = start + i in
-            let v : Wire_work.verification_request = arr.(idx) in
+            let v : Wire_verification.verification_request = arr.(idx) in
             let py = !y in
             let is_sel = verif_focused && Int.equal idx sel_v in
             let rbg =
@@ -748,11 +748,11 @@ let render_linked_tasks_card ?precomputed_linked ?precomputed_verifs grid
                 let rec take_active rem acc = function
                   | [] -> List.rev acc
                   | _ when rem <= 0 -> List.rev acc
-                  | (tk : Wire_work.task) :: rest -> (
+                  | (tk : Wire_tasks.task) :: rest -> (
                       match tk.goal_link with
-                      | Wire_work.Unlinked when Ops_common.task_is_active tk.status ->
+                      | Wire_tasks.Unlinked when Ops_common.task_is_active tk.status ->
                           take_active (rem - 1) (tk :: acc) rest
-                      | Wire_work.Unlinked | Wire_work.Linked _ ->
+                      | Wire_tasks.Unlinked | Wire_tasks.Linked _ ->
                           take_active rem acc rest)
                 in
                 take_active cand_cap [] (Work_store.tasks model.work)
@@ -767,7 +767,7 @@ let render_linked_tasks_card ?precomputed_linked ?precomputed_verifs grid
               let pri_st = Typography.primary ~bg theme in
               let whisper_st = Typography.whisper ~bg theme in
               List.iter
-                (fun (tk : Wire_work.task) ->
+                (fun (tk : Wire_tasks.task) ->
                   if !y < body_bot - verif_reserve then begin
                     let tg, ttok, _ = Ops_common.task_badge tk in
                     let who =
@@ -813,12 +813,12 @@ let render_linked_tasks_card ?precomputed_linked ?precomputed_verifs grid
             in
             let task_limit = Int.max 1 (body_bot - !y - verif_reserve) in
             List.iter
-              (fun (tk : Wire_work.task) ->
+              (fun (tk : Wire_tasks.task) ->
                 if !y < body_bot - verif_reserve then begin
                   let tg, ttok, tlbl = Ops_common.task_badge tk in
                   let v_opt =
                     List.find_opt
-                      (fun (v : Wire_work.verification_request) ->
+                      (fun (v : Wire_verification.verification_request) ->
                         String.equal v.task_id tk.id)
                       related_verifs
                   in
@@ -935,7 +935,7 @@ let render_goal_zoomed ~sel_goal ~(model : Model.t) ~cache ~(rect : Rect.t)
   if not (Rect.is_empty main_card_rect) then begin
     let title =
       match sel_goal with
-      | Some (g : Wire_work.goal) ->
+      | Some (g : Wire_goals.goal) ->
           Printf.sprintf "%s %s %s: %s"
             (Say.resolve model.lang (Nav.workspace_label Nav.Work))
             (Glyph.to_utf8 Glyph.Prompt_caret)
@@ -946,7 +946,7 @@ let render_goal_zoomed ~sel_goal ~(model : Model.t) ~cache ~(rect : Rect.t)
     in
     let badge =
       match sel_goal with
-      | Some (g : Wire_work.goal) ->
+      | Some (g : Wire_goals.goal) ->
           let pg, ptok, plbl = Ops_common.goal_phase_badge g.phase in
           Some
             {
@@ -967,29 +967,29 @@ let render_goal_zoomed ~sel_goal ~(model : Model.t) ~cache ~(rect : Rect.t)
       match sel_goal with
       | None ->
           Ops_common.say model ~ko:"[z/Esc] 목록으로" ~en:"[z/Esc] Back"
-      | Some (g : Wire_work.goal) -> (
+      | Some (g : Wire_goals.goal) -> (
           match g.phase with
-          | Wire_work.Awaiting_confirmation ->
+          | Wire_goals.Awaiting_confirmation ->
               Ops_common.say model
                 ~ko:"[a] 완료 확정 · [x] 일시정지 · [J/K] 본문 · [Space] JSON · [z/Esc] 뒤로"
                 ~en:"[a] Confirm · [x] Pause · [J/K] Measure · [Space] JSON · [z/Esc] Back"
-          | Wire_work.Paused _ ->
+          | Wire_goals.Paused _ ->
               Ops_common.say model
                 ~ko:"[a] 재개 · [x] 중단 · [J/K] 본문 · [Space] JSON · [z/Esc] 뒤로"
                 ~en:"[a] Resume · [x] Drop · [J/K] Measure · [Space] JSON · [z/Esc] Back"
-          | Wire_work.Blocked _ ->
+          | Wire_goals.Blocked _ ->
               Ops_common.say model
                 ~ko:"[a] 차단 해제 · [x] 일시정지 · [J/K] 본문 · [Space] JSON · [z/Esc] 뒤로"
                 ~en:"[a] Unblock · [x] Pause · [J/K] Measure · [Space] JSON · [z/Esc] Back"
-          | Wire_work.Executing ->
+          | Wire_goals.Executing ->
               Ops_common.say model
                 ~ko:"[a] 검증 요청 · [x] 일시정지 · [J/K] 본문 · [Space] JSON · [z/Esc] 뒤로"
                 ~en:"[a] Verify · [x] Pause · [J/K] Measure · [Space] JSON · [z/Esc] Back"
-          | Wire_work.Verifying ->
+          | Wire_goals.Verifying ->
               Ops_common.say model
                 ~ko:"[x] 일시정지 · [J/K] 본문 · [Space] JSON · [z/Esc] 뒤로"
                 ~en:"[x] Pause · [J/K] Measure · [Space] JSON · [z/Esc] Back"
-          | Wire_work.Completed | Wire_work.Dropped ->
+          | Wire_goals.Completed | Wire_goals.Dropped ->
               Ops_common.say model
                 ~ko:"[a] 다시 열기 · [J/K] 본문 · [Space] JSON · [z/Esc] 뒤로"
                 ~en:"[a] Reopen · [J/K] Measure · [Space] JSON · [z/Esc] Back")
@@ -997,7 +997,7 @@ let render_goal_zoomed ~sel_goal ~(model : Model.t) ~cache ~(rect : Rect.t)
     let spec : Card.spec =
       {
         (Card.default_spec ~title) with
-        subtitle = (match sel_goal with Some (g : Wire_work.goal) -> Some g.title | None -> None);
+        subtitle = (match sel_goal with Some (g : Wire_goals.goal) -> Some g.title | None -> None);
         badge;
         hotkey = Some header_hotkey;
         focused = main_focused;
@@ -1011,7 +1011,7 @@ let render_goal_zoomed ~sel_goal ~(model : Model.t) ~cache ~(rect : Rect.t)
             ~lang:model.lang (Work_store.goals_read model.work)
             ~empty_msg:
               (Say.make ~ko:"목표를 선택하세요" ~en:"Select a goal to inspect")
-      | Some (g : Wire_work.goal) ->
+      | Some (g : Wire_goals.goal) ->
           let bg = Color.of_rgb theme.surface_1 in
           let pad_x = Ops_common.pad_x_for ~model inner in
           let y = ref inner.y in
@@ -1142,7 +1142,7 @@ let render_goal_zoomed ~sel_goal ~(model : Model.t) ~cache ~(rect : Rect.t)
                               ~en:"No linked tasks in this read")
             else
               List.iteri
-                (fun idx (tk : Wire_work.task) ->
+                (fun idx (tk : Wire_tasks.task) ->
                   let py = t_body.y + idx in
                   if py < Rect.bottom t_body then begin
                     let abs_idx = t_skip + idx in
@@ -1279,7 +1279,7 @@ let render_goal_zoomed ~sel_goal ~(model : Model.t) ~cache ~(rect : Rect.t)
                       else s0
                   in
                   List.iteri
-                    (fun idx (vr : Wire_work.verification_request) ->
+                    (fun idx (vr : Wire_verification.verification_request) ->
                       let py = vlist_r.y + idx in
                       if py < Rect.bottom vlist_r then begin
                         let abs_idx = v_skip + idx in
@@ -1372,29 +1372,29 @@ let render_goal_zoomed ~sel_goal ~(model : Model.t) ~cache ~(rect : Rect.t)
           if action_h = 1 then
             let phase_keys =
               match g.phase with
-              | Wire_work.Awaiting_confirmation ->
+              | Wire_goals.Awaiting_confirmation ->
                   [
                     ("a", Ops_common.say model ~ko:"완료 확정" ~en:"Confirm");
                     ("x", Ops_common.say model ~ko:"일시정지" ~en:"Pause");
                   ]
-              | Wire_work.Paused _ ->
+              | Wire_goals.Paused _ ->
                   [
                     ("a", Ops_common.say model ~ko:"재개" ~en:"Resume");
                     ("x", Ops_common.say model ~ko:"중단" ~en:"Drop");
                   ]
-              | Wire_work.Blocked _ ->
+              | Wire_goals.Blocked _ ->
                   [
                     ("a", Ops_common.say model ~ko:"차단 해제" ~en:"Unblock");
                     ("x", Ops_common.say model ~ko:"일시정지" ~en:"Pause");
                   ]
-              | Wire_work.Executing ->
+              | Wire_goals.Executing ->
                   [
                     ("a", Ops_common.say model ~ko:"검증 요청" ~en:"Verify");
                     ("x", Ops_common.say model ~ko:"일시정지" ~en:"Pause");
                   ]
-              | Wire_work.Verifying ->
+              | Wire_goals.Verifying ->
                   [ ("x", Ops_common.say model ~ko:"일시정지" ~en:"Pause") ]
-              | Wire_work.Completed | Wire_work.Dropped ->
+              | Wire_goals.Completed | Wire_goals.Dropped ->
                   [ ("a", Ops_common.say model ~ko:"다시 열기" ~en:"Reopen") ]
             in
             let nav_keys =
@@ -1469,7 +1469,7 @@ let render_pipeline ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
     in
     (* Single pass over all tasks: total count, unlinked count, per-goal
        completion counts, and selected goal's linked tasks. *)
-    let sel_goal_id = Option.map (fun (g : Wire_work.goal) -> g.id) sel_goal in
+    let sel_goal_id = Option.map (fun (g : Wire_goals.goal) -> g.id) sel_goal in
     let goal_task_counts : (string, int ref * int ref) Hashtbl.t =
       Hashtbl.create 16
     in
@@ -1477,11 +1477,11 @@ let render_pipeline ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
     let unlinked_r = ref 0 in
     let sel_linked_rev = ref [] in
     List.iter
-      (fun (tk : Wire_work.task) ->
+      (fun (tk : Wire_tasks.task) ->
         incr total_tasks_r;
         match tk.goal_link with
-        | Wire_work.Unlinked -> incr unlinked_r
-        | Wire_work.Linked gid ->
+        | Wire_tasks.Unlinked -> incr unlinked_r
+        | Wire_tasks.Linked gid ->
             let d = if Ops_common.task_is_done tk.status then 1 else 0 in
             (match Hashtbl.find_opt goal_task_counts gid with
             | Some (done_r, tot_r) ->
@@ -1505,10 +1505,10 @@ let render_pipeline ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
           | verifs ->
               let id_tbl = Hashtbl.create (Int.max 8 (List.length linked)) in
               List.iter
-                (fun (tk : Wire_work.task) -> Hashtbl.replace id_tbl tk.id ())
+                (fun (tk : Wire_tasks.task) -> Hashtbl.replace id_tbl tk.id ())
                 linked;
               List.filter
-                (fun (v : Wire_work.verification_request) ->
+                (fun (v : Wire_verification.verification_request) ->
                   Hashtbl.mem id_tbl v.task_id)
                 verifs)
     in
@@ -1540,13 +1540,13 @@ let render_pipeline ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
       let acc = ref 0 in
       for i = 0 to n_goals - 1 do
         match (Array.unsafe_get goals_arr i).phase with
-        | Wire_work.Completed -> incr acc
-        | Wire_work.Executing
-        | Wire_work.Verifying
-        | Wire_work.Awaiting_confirmation
-        | Wire_work.Dropped
-        | Wire_work.Paused _
-        | Wire_work.Blocked _ ->
+        | Wire_goals.Completed -> incr acc
+        | Wire_goals.Executing
+        | Wire_goals.Verifying
+        | Wire_goals.Awaiting_confirmation
+        | Wire_goals.Dropped
+        | Wire_goals.Paused _
+        | Wire_goals.Blocked _ ->
             ()
       done;
       !acc
@@ -1821,7 +1821,7 @@ let render_pipeline ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
             let related_verifs = sel_related_verifs in
             let rejected_verif =
               List.find_opt
-                (fun v -> Wire_work.verification_outcome v = Verification_rejected)
+                (fun v -> Wire_verification.verification_outcome v = Verification_rejected)
                 related_verifs
             in
             let crit_txt, crit_tok =
@@ -2010,7 +2010,7 @@ let render_pipeline ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
                     incr y;
                     let lines, tone, glyph =
                       match v.submitted_evidence with
-                      | Wire_work.Submitted [] ->
+                      | Wire_verification.Submitted [] ->
                           ([Ops_common.say model ~ko:"제출된 증거 없음" ~en:"No evidence submitted"],
                            Theme.Status_historical, Glyph.Missing_unreported)
                       | Submitted lines -> (lines, Theme.Status_active, Glyph.Separator_dot)
@@ -2037,41 +2037,41 @@ let render_pipeline ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
                   ~y:(bottom - 2) ~theme;
               let stop_lbl =
                 match g.phase with
-                | Wire_work.Paused _ -> Ops_common.say model ~ko:"중단" ~en:"Drop"
-                | Wire_work.Executing
-                | Wire_work.Verifying
-                | Wire_work.Awaiting_confirmation
-                | Wire_work.Blocked _
-                | Wire_work.Completed
-                | Wire_work.Dropped ->
+                | Wire_goals.Paused _ -> Ops_common.say model ~ko:"중단" ~en:"Drop"
+                | Wire_goals.Executing
+                | Wire_goals.Verifying
+                | Wire_goals.Awaiting_confirmation
+                | Wire_goals.Blocked _
+                | Wire_goals.Completed
+                | Wire_goals.Dropped ->
                     Ops_common.say model ~ko:"일시정지" ~en:"Pause"
               in
               let keys =
                 match g.phase with
-                | Wire_work.Awaiting_confirmation ->
+                | Wire_goals.Awaiting_confirmation ->
                     [
                       ("a", Ops_common.say model ~ko:"완료 확정" ~en:"Confirm");
                       ("Enter/z", Ops_common.say model ~ko:"확대" ~en:"Zoom");
                       ("x", stop_lbl);
                     ]
-                | Wire_work.Paused _ ->
+                | Wire_goals.Paused _ ->
                     [
                       ("a", Ops_common.say model ~ko:"재개" ~en:"Resume");
                       ("Enter/z", Ops_common.say model ~ko:"확대" ~en:"Zoom");
                       ("x", stop_lbl);
                     ]
-                | Wire_work.Blocked _ ->
+                | Wire_goals.Blocked _ ->
                     [
                       ("a", Ops_common.say model ~ko:"차단 해제" ~en:"Unblock");
                       ("Enter/z", Ops_common.say model ~ko:"확대" ~en:"Zoom");
                       ("x", stop_lbl);
                     ]
-                | Wire_work.Completed | Wire_work.Dropped ->
+                | Wire_goals.Completed | Wire_goals.Dropped ->
                     [
                       ("a", Ops_common.say model ~ko:"다시 열기" ~en:"Reopen");
                       ("Enter/z", Ops_common.say model ~ko:"확대" ~en:"Zoom");
                     ]
-                | Wire_work.Executing | Wire_work.Verifying ->
+                | Wire_goals.Executing | Wire_goals.Verifying ->
                     [
                       ("Enter/z", Ops_common.say model ~ko:"확대" ~en:"Zoom");
                       ("c", Ops_common.say model ~ko:"검증 요청" ~en:"Verify");
@@ -2099,7 +2099,7 @@ let render_task_zoomed ~sel_task ~(model : Model.t) ~cache ~(rect : Rect.t)
   if not (Rect.is_empty main_card_rect) then begin
     let title =
       match sel_task with
-      | Some (tk : Wire_work.task) ->
+      | Some (tk : Wire_tasks.task) ->
           Printf.sprintf "%s %s %s: %s"
             (Say.resolve model.lang (Nav.workspace_label Nav.Work))
             (Glyph.to_utf8 Glyph.Prompt_caret)
@@ -2109,7 +2109,7 @@ let render_task_zoomed ~sel_task ~(model : Model.t) ~cache ~(rect : Rect.t)
     in
     let badge =
       match sel_task with
-      | Some (tk : Wire_work.task) ->
+      | Some (tk : Wire_tasks.task) ->
           let g, tok, lbl = Ops_common.task_badge tk in
           Some
             {
@@ -2129,26 +2129,26 @@ let render_task_zoomed ~sel_task ~(model : Model.t) ~cache ~(rect : Rect.t)
     let spec : Card.spec =
       {
         (Card.default_spec ~title) with
-        subtitle = (match sel_task with Some (tk : Wire_work.task) -> Some tk.title | None -> None);
+        subtitle = (match sel_task with Some (tk : Wire_tasks.task) -> Some tk.title | None -> None);
         badge;
         hotkey =
           Some
             (let can_link_goal =
                match sel_task with
-               | Some (tk : Wire_work.task) -> (
+               | Some (tk : Wire_tasks.task) -> (
                    match tk.status, tk.goal_link with
-                   | (Wire_work.Done _ | Wire_work.Cancelled _), _ -> false
-                   | ( Wire_work.Todo
-                     | Wire_work.Claimed _
-                     | Wire_work.InProgress _
-                     | Wire_work.AwaitingVerification _ ),
-                     Wire_work.Unlinked ->
+                   | (Wire_tasks.Done _ | Wire_tasks.Cancelled _), _ -> false
+                   | ( Wire_tasks.Todo
+                     | Wire_tasks.Claimed _
+                     | Wire_tasks.InProgress _
+                     | Wire_tasks.AwaitingVerification _ ),
+                     Wire_tasks.Unlinked ->
                        true
-                   | ( Wire_work.Todo
-                     | Wire_work.Claimed _
-                     | Wire_work.InProgress _
-                     | Wire_work.AwaitingVerification _ ),
-                     Wire_work.Linked _ ->
+                   | ( Wire_tasks.Todo
+                     | Wire_tasks.Claimed _
+                     | Wire_tasks.InProgress _
+                     | Wire_tasks.AwaitingVerification _ ),
+                     Wire_tasks.Linked _ ->
                        false)
                | None -> false
              in
@@ -2169,7 +2169,7 @@ let render_task_zoomed ~sel_task ~(model : Model.t) ~cache ~(rect : Rect.t)
           Ops_common.draw_observed_empty grid ~rect:inner ~theme
             ~lang:model.lang model.work.planning
             ~empty_msg:(Say.make ~ko:"작업을 선택하세요" ~en:"Select a task")
-      | Some (tk : Wire_work.task) ->
+      | Some (tk : Wire_tasks.task) ->
           let bg = Color.of_rgb theme.surface_1 in
           let pad_x = Ops_common.pad_x_for ~model inner in
           let content = Card.pad_inner ~pad_x inner in
@@ -2225,9 +2225,9 @@ let render_task_zoomed ~sel_task ~(model : Model.t) ~cache ~(rect : Rect.t)
           if !y < body_bot then begin
             let gl_s, gl_fg =
               match tk.goal_link with
-              | Wire_work.Linked gid ->
+              | Wire_tasks.Linked gid ->
                   (Glyph.to_utf8 Glyph.Check_mark ^ " " ^ gid, theme.status_ok)
-              | Wire_work.Unlinked ->
+              | Wire_tasks.Unlinked ->
                   ( Glyph.to_utf8 Glyph.Warning_triangle ^ " "
                     ^ Ops_common.say model ~ko:"미연결" ~en:"Unlinked"
                   , theme.status_attention )
@@ -2407,7 +2407,7 @@ let render_tasks ?(on_selected = fun _ -> ()) ~(model : Model.t) ~cache ~(rect :
     in
     let sel_task = Option.map (Array.unsafe_get tasks_arr) task_sel_opt in
     let report_selection () =
-      Option.iter (fun (task : Wire_work.task) -> on_selected task.id) sel_task
+      Option.iter (fun (task : Wire_tasks.task) -> on_selected task.id) sel_task
     in
     if zoomed then begin
       render_task_zoomed ~sel_task ~model ~cache ~rect ~theme grid;
@@ -2429,7 +2429,7 @@ let render_tasks ?(on_selected = fun _ -> ()) ~(model : Model.t) ~cache ~(rect :
       and unl = ref 0
       and dn = ref 0 in
       List.iter
-        (fun (tk : Wire_work.task) ->
+        (fun (tk : Wire_tasks.task) ->
           incr tot;
           if Work_store.task_matches_status Work_store.Status_active tk then
             incr act;
@@ -2451,9 +2451,9 @@ let render_tasks ?(on_selected = fun _ -> ()) ~(model : Model.t) ~cache ~(rect :
        the chip says both: the rows it would show, of the backlog's total. *)
     let done_text =
       match Work_store.effective_task_counts model.work with
-      | Some backlog when backlog.Wire_work.done_total > done_n ->
+      | Some backlog when backlog.Wire_planning.done_total > done_n ->
           Int.to_string done_n ^ "/"
-          ^ Int.to_string backlog.Wire_work.done_total
+          ^ Int.to_string backlog.Wire_planning.done_total
       | Some _ | None -> Int.to_string done_n
     in
     let pill_rect, body_rect = Rect.split_v rect ~top_h:1 in
@@ -2712,18 +2712,18 @@ let render_tasks ?(on_selected = fun _ -> ()) ~(model : Model.t) ~cache ~(rect :
             in
             let goal_cell =
               match tk.goal_link with
-              | Wire_work.Linked gid ->
+              | Wire_tasks.Linked gid ->
                   let label =
                     match
                       List.find_opt
-                        (fun (goal : Wire_work.goal) -> String.equal goal.id gid)
+                        (fun (goal : Wire_goals.goal) -> String.equal goal.id gid)
                         goals_list
                     with
                     | Some goal -> goal.title
                     | None -> gid
                   in
                   Table.text_cell ~fg:ok_fg label
-              | Wire_work.Unlinked -> unlinked_cell
+              | Wire_tasks.Unlinked -> unlinked_cell
             in
             let age_cells =
               if by_time_in_state then
@@ -2840,9 +2840,9 @@ let render_tasks ?(on_selected = fun _ -> ()) ~(model : Model.t) ~cache ~(rect :
               if !y < bot then begin
                 let gl_str, gl_fg =
                   match tk.goal_link with
-                  | Wire_work.Linked gid ->
+                  | Wire_tasks.Linked gid ->
                       (Glyph.to_utf8 Glyph.Check_mark ^ " " ^ gid, theme.status_ok)
-                  | Wire_work.Unlinked ->
+                  | Wire_tasks.Unlinked ->
                       ( Glyph.to_utf8 Glyph.Warning_triangle ^ " "
                         ^ Ops_common.say model ~ko:"미연결 (1회 연결 가능)"
                             ~en:"Unlinked (assignable once)"
@@ -2855,7 +2855,7 @@ let render_tasks ?(on_selected = fun _ -> ()) ~(model : Model.t) ~cache ~(rect :
                 incr y
               end;
               (match tk.status with
-              | Wire_work.AwaitingVerification
+              | Wire_tasks.AwaitingVerification
                   { verification_id; submitted_at; _ }
                 when !y < bot ->
                   Ops_common.draw_kv_row grid ~rect:content ~y:!y ~theme
@@ -2864,7 +2864,7 @@ let render_tasks ?(on_selected = fun _ -> ()) ~(model : Model.t) ~cache ~(rect :
                     ~value:(Printf.sprintf "%s · %s" verification_id submitted_at)
                     ~val_fg:theme.status_attention ();
                   incr y
-              | Wire_work.Done { completed_at; notes; _ } when !y < bot ->
+              | Wire_tasks.Done { completed_at; notes; _ } when !y < bot ->
                   let note_s =
                     match notes with Some n -> " · " ^ n | None -> ""
                   in
@@ -2874,30 +2874,30 @@ let render_tasks ?(on_selected = fun _ -> ()) ~(model : Model.t) ~cache ~(rect :
                     ~value:(completed_at ^ note_s) ~val_fg:theme.text_muted
                     ~val_attrs:Attr.italic ();
                   incr y
-              | Wire_work.Todo
-              | Wire_work.Claimed _
-              | Wire_work.InProgress _
-              | Wire_work.AwaitingVerification _
-              | Wire_work.Done _
-              | Wire_work.Cancelled _ ->
+              | Wire_tasks.Todo
+              | Wire_tasks.Claimed _
+              | Wire_tasks.InProgress _
+              | Wire_tasks.AwaitingVerification _
+              | Wire_tasks.Done _
+              | Wire_tasks.Cancelled _ ->
                   ());
               let matching_v = Work_store.verification_for_task ~task:tk model.work in
               let missing_notice =
                 match verification_notice model, matching_v with
                 | None, None ->
                     (match tk.status with
-                    | Wire_work.AwaitingVerification { verification_id; _ } ->
+                    | Wire_tasks.AwaitingVerification { verification_id; _ } ->
                         Some (Say.make ~ko:("검증 요청 미보고 · " ^ verification_id)
                                 ~en:("Verification request not reported · " ^ verification_id))
-                    | Wire_work.Todo | Wire_work.Claimed _ | Wire_work.InProgress _
-                    | Wire_work.Done _ | Wire_work.Cancelled _ -> None)
+                    | Wire_tasks.Todo | Wire_tasks.Claimed _ | Wire_tasks.InProgress _
+                    | Wire_tasks.Done _ | Wire_tasks.Cancelled _ -> None)
                 | notice, _ -> notice
               in
               (match (matching_v, missing_notice) with
               | Some v, notice_opt when !y < bot ->
                   let ev_str, ev_color =
                     match v.submitted_evidence with
-                    | Wire_work.Submitted [] ->
+                    | Wire_verification.Submitted [] ->
                         (Ops_common.say model ~ko:"제출된 증거 없음" ~en:"No evidence submitted",
                          theme.status_active)
                     | Submitted lines -> (String.concat ", " lines, theme.status_active)
@@ -2995,10 +2995,10 @@ let render_tasks ?(on_selected = fun _ -> ()) ~(model : Model.t) ~cache ~(rect :
                     incr y
                 | Some _ | None -> ());
                 (match tk.goal_link with
-                | Wire_work.Linked gid -> (
+                | Wire_tasks.Linked gid -> (
                     match
                       List.find_opt
-                        (fun (g : Wire_work.goal) -> String.equal g.id gid)
+                        (fun (g : Wire_goals.goal) -> String.equal g.id gid)
                         (Work_store.goals model.work)
                     with
                     | Some g when !y < bot ->
@@ -3018,7 +3018,7 @@ let render_tasks ?(on_selected = fun _ -> ()) ~(model : Model.t) ~cache ~(rect :
                           incr y
                         end
                     | Some _ | None -> ())
-                | Wire_work.Unlinked ->
+                | Wire_tasks.Unlinked ->
                     if !y < bot then begin
                       Card.draw_left_rail ~bg:card_bg ~tone:Theme.Status_attention
                         grid ~x:content.x ~y:!y ~h:1 ~theme;

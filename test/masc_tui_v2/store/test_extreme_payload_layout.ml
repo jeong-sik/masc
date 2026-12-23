@@ -144,7 +144,7 @@ let test_split_resize_across_all_6_workspaces_and_verification_json () =
       ()
   in
   let base = { base with nav = { base.nav with sidebar_open = Some false } } in
-  let sample_verif : Wire_work.verification_request =
+  let sample_verif : Wire_verification.verification_request =
     {
       request_id = "ver-split-1";
       task_id = "task-1";
@@ -153,7 +153,7 @@ let test_split_resize_across_all_6_workspaces_and_verification_json () =
       created_at_unix = Some 1700000000.0;
       completion_contract = [ "check" ];
       required_artifacts = [];
-      submitted_evidence = Wire_work.Submitted [];
+      submitted_evidence = Wire_verification.Submitted [];
       evidence_projection_error = None;
       review_observation = None;
     }

@@ -1,0 +1,111 @@
+(** Task wire codecs: the backlog, one Task, and its transitions. *)
+
+val execution_tasks_path : string
+val task_link_goal_path : task_id:string -> string
+
+(** {1 Tasks & Goal Link Checks} *)
+
+type task_status =
+  | Todo
+  | Claimed of { assignee : string; claimed_at : string }
+  | InProgress of { assignee : string; started_at : string }
+  | AwaitingVerification of {
+      assignee : string;
+      started_at : string;
+      submitted_at : string;
+      verification_id : string;
+    }
+  | Done of {
+      assignee : string;
+      completed_at : string;
+      notes : string option;
+    }
+  | Cancelled of {
+      cancelled_by : string;
+      cancelled_at : string;
+      reason : string option;
+    }
+
+type task_goal_link =
+  | Unlinked
+  | Linked of string
+
+type rejection_delivery = Shared_types.Completion_rejection_delivery.t =
+  | Awaiting_delivery
+  | Delivered
+(** The server's own words for the delivery: one definition writes them on
+    the row and reads them here. *)
+
+type unanswered_rejection = {
+  committed_at : string;
+  delivery : rejection_delivery;
+}
+(** A rejection nobody has answered. The server's backlog holds one from the
+    verdict until the Task is submitted again, completed, cancelled, deleted
+    or put back to Todo, and writes it on the Task's row. *)
+
+type task = {
+  id : string;
+  title : string;
+  description : string option;
+  priority : int;
+  status : task_status;
+  goal_link : task_goal_link;
+  created_at : string option;
+  updated_at : string option;
+  unanswered_rejection : unanswered_rejection option;
+      (** [None] for a Task whose latest verdict is not such a rejection. A
+          row whose field is neither null nor an object with a commit time
+          and a known delivery does not decode. *)
+}
+
+val decode_task : Yojson.Safe.t -> (task, string) result
+
+val check_goal_link_assignable : task -> (unit, string) result
+(** Per constitution [goal_link]: goalless tasks may be linked once; tasks
+    already carrying a [goal_id] are refused with [Already_assigned]. *)
+
+val encode_task_cancel :
+  task_id:string ->
+  reason:string option ->
+  expected_workspace:Wire_common.expected_workspace ->
+  Yojson.Safe.t
+(** Body for [POST /api/v1/dashboard/tasks/cancel]: [task_id], the trimmed
+    [reason] when it is not blank, and the required [expected_workspace]. *)
+
+type task_transition_action =
+  | Task_claim
+  | Task_start
+  | Task_release
+  | Task_submit_for_verification
+
+val task_transition_action_of_string : string -> task_transition_action option
+
+val encode_task_create :
+  title:string ->
+  priority:int ->
+  ?description:string ->
+  ?goal_id:string ->
+  ?expected_workspace:Wire_common.expected_workspace ->
+  unit ->
+  Yojson.Safe.t
+(** Arguments object for MCP [masc_add_task]. *)
+
+val encode_task_transition :
+  task_id:string ->
+  action:task_transition_action ->
+  ?notes:string ->
+  ?expected_workspace:Wire_common.expected_workspace ->
+  unit ->
+  Yojson.Safe.t
+(** Arguments object for MCP [masc_transition]. *)
+
+val encode_task_link_goal :
+  goal_id:string -> expected_workspace:Wire_common.expected_workspace -> Yojson.Safe.t
+(** Strict 2-field allowlist body for [POST /api/v1/tasks/:task_id/link-goal]. *)
+
+val decode_tasks_graphql : Yojson.Safe.t -> (task list, string) result
+(** Decode a [GET /graphql?query=...] response for {!Tasks_graphql_query.query}
+    via {!Planning_graphql_normalize} and the [atdgen] reader generated from
+    [tasks_graphql.atd], returning an explicit error on GraphQL errors or
+    [TasksBacklogUnavailable]. *)

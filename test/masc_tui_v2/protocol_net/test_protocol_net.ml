@@ -808,9 +808,9 @@ let verification_graphql_page
         ]
     ]
 
-(* 3. Wire_work: Goal phase, Task strict priority, Verification, Schedules, Asks, Approvals, 15 Candle events *)
+(* 3. Goal phase, Task strict priority, Verification, Schedules, Asks, Approvals, 15 Candle events *)
 let test_verification_outcome_and_evidence () =
-  let open Wire_work in
+  let open Wire_verification in
   let request ?evidence ?evidence_error ?aggregate state =
     match
       (expect_ok "verification snapshot"
@@ -874,11 +874,11 @@ let test_wire_work () =
   in
   let valid_snap, _ =
     expect_ok "valid goal via GraphQL"
-      (Wire_work.decode_planning_graphql ~observed_at:t0 valid_goal_graphql)
+      (Wire_planning.decode_planning_graphql ~observed_at:t0 valid_goal_graphql)
   in
   let g = List.hd valid_snap.goals in
   Alcotest.(check bool) "paused resume verifying" true
-    (g.phase = Wire_work.Paused Wire_work.Resume_verifying);
+    (g.phase = Wire_goals.Paused Wire_goals.Resume_verifying);
   (* Suspended PAUSED goal without resumePhase MUST be rejected *)
   (* Hand JSON kept: resumePhase is deliberately null, and the payload is in [__typename] wire shape. *)
   let bad_paused_graphql =
@@ -911,11 +911,11 @@ let test_wire_work () =
   in
   ignore
     (expect_err "reject paused goal missing resumePhase"
-       (Wire_work.decode_planning_graphql ~observed_at:t0 bad_paused_graphql)
+       (Wire_planning.decode_planning_graphql ~observed_at:t0 bad_paused_graphql)
       : string);
   (* POST /api/v1/goals/confirmation exact 7-key allowlist *)
   let confirm_json =
-    Wire_work.encode_goal_confirmation
+    Wire_goals.encode_goal_confirmation
       {
         goal_id = "goal-1";
         criterion_revision = "rev-3";
@@ -936,24 +936,24 @@ let test_wire_work () =
   (* Task missing priority MUST fail (zero silent default) *)
   ignore
     (expect_err "reject task missing priority"
-       (Wire_work.decode_task (parse_json {|{ "id": "t-1", "title": "No prio", "status": "todo" }|}))
+       (Wire_tasks.decode_task (parse_json {|{ "id": "t-1", "title": "No prio", "status": "todo" }|}))
       : string);
   let task_linked =
     expect_ok "linked task"
-      (Wire_work.decode_task
+      (Wire_tasks.decode_task
          (parse_json
             {|{
               "id": "task-10", "title": "Verify", "priority": 2, "goal_id": "goal-1",
               "status": "awaiting_verification", "assignee": "m2", "started_at": "2026-11-21T18:00:00Z", "submitted_at": "2026-11-21T18:30:00Z", "verification_id": "ver-99"
             }|}))
   in
-  ignore (expect_err "already linked refused" (Wire_work.check_goal_link_assignable task_linked) : string);
+  ignore (expect_err "already linked refused" (Wire_tasks.check_goal_link_assignable task_linked) : string);
   (* A row's unanswered rejection. Absent and null are none; the commit time
      and the delivery are read; any other shape does not decode. *)
   Alcotest.(check bool) "a row without the field carries no rejection" true
-    (Option.is_none task_linked.Wire_work.unanswered_rejection);
+    (Option.is_none task_linked.Wire_tasks.unanswered_rejection);
   let row_with rejection =
-    Wire_work.decode_task
+    Wire_tasks.decode_task
       (parse_json
          (Printf.sprintf
             {|{ "id": "task-11", "title": "Sent back", "priority": 2,
@@ -963,7 +963,7 @@ let test_wire_work () =
             rejection))
   in
   let rejection_of label rejection =
-    (expect_ok label (row_with rejection)).Wire_work.unanswered_rejection
+    (expect_ok label (row_with rejection)).Wire_tasks.unanswered_rejection
   in
   Alcotest.(check bool) "null is no rejection" true
     (Option.is_none (rejection_of "null rejection" "null"));
@@ -973,15 +973,15 @@ let test_wire_work () =
            "authority": { "kind": "system_llm_agent", "actor": "run-1" },
            "committed_at": "2026-11-22T00:00:00Z", "delivery": "delivered" }|}
      = Some
-         { Wire_work.committed_at = "2026-11-22T00:00:00Z"
-         ; delivery = Wire_work.Delivered
+         { Wire_tasks.committed_at = "2026-11-22T00:00:00Z"
+         ; delivery = Wire_tasks.Delivered
          });
   Alcotest.(check bool) "a rejection still to be delivered" true
     (rejection_of "waiting rejection"
        {|{ "committed_at": "2026-11-22T00:00:00Z", "delivery": "awaiting_delivery" }|}
      = Some
-         { Wire_work.committed_at = "2026-11-22T00:00:00Z"
-         ; delivery = Wire_work.Awaiting_delivery
+         { Wire_tasks.committed_at = "2026-11-22T00:00:00Z"
+         ; delivery = Wire_tasks.Awaiting_delivery
          });
   List.iter
     (fun (label, rejection) ->
@@ -996,7 +996,7 @@ let test_wire_work () =
   (* Verification requests with review state + strict verdict allowlist *)
   let ver_reqs =
     expect_ok "verification requests"
-      (Wire_work.decode_verification_snapshot
+      (Wire_verification.decode_verification_snapshot
          (verification_graphql_page
             ~requests:[ verification_graphql_row ~evidence:[ "test.log" ] "RUNNING" ]
             ()))
@@ -1006,20 +1006,20 @@ let test_wire_work () =
     ver_reqs.coverage.unreadable_total;
   let recovered =
     expect_ok "recovered verification backlog"
-      (Wire_work.decode_verification_snapshot
+      (Wire_verification.decode_verification_snapshot
          (verification_graphql_page ~backlog_recovery:"last durable backlog"
             ~awaiting_unresolved_total:7 ~unreadable_total:2 ~truncated:true ()))
   in
   Alcotest.(check bool) "recovery provenance" true
-    (recovered.coverage.backlog_issue = Some (Wire_work.Backlog_recovered "last durable backlog"));
+    (recovered.coverage.backlog_issue = Some (Wire_verification.Backlog_recovered "last durable backlog"));
   Alcotest.(check (option int)) "exact unresolved total outside the current page"
     (Some 7) recovered.coverage.awaiting_unresolved_total;
   Alcotest.(check (option int)) "unreadable records" (Some 2) recovered.coverage.unreadable_total;
   Alcotest.(check bool) "additional rows exist" true recovered.coverage.truncated;
   let verdict_json =
-    Wire_work.encode_verification_verdict ~task_id:"task-10"
+    Wire_verification.encode_verification_verdict ~task_id:"task-10"
       ~verification_id:"ver-99"
-      ~verdict:(Wire_work.Verdict_reject { reason = "missing test" })
+      ~verdict:(Wire_verification.Verdict_reject { reason = "missing test" })
       ~notes:(Some "please add")
   in
   Alcotest.(check (list string)) "verdict allowlist"
@@ -1030,7 +1030,7 @@ let test_wire_work () =
   (* Schedules via GraphQL Query.scheduledAutomation page *)
   let scheds, next_cur =
     expect_ok "schedules"
-      (Wire_work.decode_schedules_snapshot
+      (Wire_schedules.decode_schedules_snapshot
          (parse_json
             {|{
               "data": {
@@ -1108,21 +1108,21 @@ let test_wire_work () =
   in
   Alcotest.(check (list string)) "both schedule identities survive an opaque payload definition"
     [ "sched-daily"; "sched-no-preview" ]
-    (List.map (fun (row : Wire_work.schedule_row) -> row.schedule_id) scheds);
+    (List.map (fun (row : Wire_schedules.schedule_row) -> row.schedule_id) scheds);
   let previews =
     List.map
-      (fun (row : Wire_work.schedule_row) ->
+      (fun (row : Wire_schedules.schedule_row) ->
         Option.bind row.observation (fun observation -> observation.payload_text))
       scheds
   in
   Alcotest.(check bool) "only KeeperWakeDefinition payloads have a prompt preview" true
-    (previews = [ Some (Wire_work.Schedule_prompt "Run the daily standup"); None ]);
+    (previews = [ Some (Wire_schedules.Schedule_prompt "Run the daily standup"); None ]);
   Alcotest.(check (option string)) "next cursor" (Some "cur-2") next_cur;
   (* GraphQL ScheduledAutomationUnavailable is a failed read, not "no schedules". *)
   Alcotest.(check string) "unreadable schedule store is an error"
     "schedule store read failed: lock timeout"
     (expect_err "schedule store unavailable"
-       (Wire_work.decode_schedules_snapshot
+       (Wire_schedules.decode_schedules_snapshot
           (parse_json
              {|{
                "data": {
@@ -1134,17 +1134,17 @@ let test_wire_work () =
              }|})));
   let unreadable =
     expect_ok "unreadable backlog receipt"
-      (Wire_work.decode_verification_snapshot
+      (Wire_verification.decode_verification_snapshot
          (verification_graphql_page ~backlog_error:"backlog file corrupt"
             ~awaiting_unresolved_total:0 ~unreadable_total:2 ()))
   in
   Alcotest.(check bool) "unreadable backlog keeps the reason and independent scan count" true
-    (unreadable.coverage.backlog_issue = Some (Wire_work.Backlog_unreadable "backlog file corrupt")
+    (unreadable.coverage.backlog_issue = Some (Wire_verification.Backlog_unreadable "backlog file corrupt")
      && unreadable.coverage.unreadable_total = Some 2);
   (* Ask answer uses "name" and tagged response *)
   let ask_ans =
-    Wire_work.encode_ask_answer ~keeper:"wkbl-growth" ~ask_id:"ask-1"
-      ~answers:[ ("q1", Wire_work.Ask_chose [ "c1" ]); ("q2", Wire_work.Ask_wrote "yes") ]
+    Wire_approvals.encode_ask_answer ~keeper:"wkbl-growth" ~ask_id:"ask-1"
+      ~answers:[ ("q1", Wire_approvals.Ask_chose [ "c1" ]); ("q2", Wire_approvals.Ask_wrote "yes") ]
       ()
   in
   Alcotest.(check string) "ask answer name" "wkbl-growth"
@@ -1152,7 +1152,7 @@ let test_wire_work () =
   (* Tool approvals GET reads the GraphQL answer, POST uses name + tool_call_id + approval_id + decision *)
   let approvals =
     expect_ok "tool approvals"
-      (Wire_work.decode_tool_approvals
+      (Wire_approvals.decode_tool_approvals
          (parse_json
             {|{
               "data": { "keeperToolApprovals": [
@@ -1162,15 +1162,15 @@ let test_wire_work () =
   in
   Alcotest.(check int) "1 pending approval" 1 (List.length approvals);
   let ap_dec =
-    Wire_work.encode_tool_approval_decision ~keeper:"k1" ~tool_call_id:"tc-1"
-      ~approval_id:"ap-1" ~decision:Wire_work.Tool_deny ()
+    Wire_approvals.encode_tool_approval_decision ~keeper:"k1" ~tool_call_id:"tc-1"
+      ~approval_id:"ap-1" ~decision:Wire_approvals.Tool_deny ()
   in
   Alcotest.(check string) "decision deny" "deny"
     (expect_ok "decision" (Wire_common.required_nonblank_string ap_dec "decision"));
   (* The tool-approval answer, with the fields the route writes in
      server_routes_http_keeper_control.ml. *)
   let approval_answer ~settled ~remembered =
-    Wire_work.decode_tool_approval_outcome
+    Wire_approvals.decode_tool_approval_outcome
       (`Assoc
         [
           ("settled", `Bool settled);
@@ -1183,16 +1183,16 @@ let test_wire_work () =
     (match
        expect_ok "settled" (approval_answer ~settled:true ~remembered:false)
      with
-    | Wire_work.Tool_approval_settled -> true
-    | Wire_work.Tool_approval_remembered | Wire_work.Tool_approval_no_waiting_call
+    | Wire_approvals.Tool_approval_settled -> true
+    | Wire_approvals.Tool_approval_remembered | Wire_approvals.Tool_approval_no_waiting_call
       ->
         false);
   Alcotest.(check bool) "remembered answer" true
     (match
        expect_ok "remembered" (approval_answer ~settled:false ~remembered:true)
      with
-    | Wire_work.Tool_approval_remembered -> true
-    | Wire_work.Tool_approval_settled | Wire_work.Tool_approval_no_waiting_call
+    | Wire_approvals.Tool_approval_remembered -> true
+    | Wire_approvals.Tool_approval_settled | Wire_approvals.Tool_approval_no_waiting_call
       ->
         false);
   Alcotest.(check bool) "answer no call took" true
@@ -1200,14 +1200,14 @@ let test_wire_work () =
        expect_ok "no waiting call"
          (approval_answer ~settled:false ~remembered:false)
      with
-    | Wire_work.Tool_approval_no_waiting_call -> true
-    | Wire_work.Tool_approval_settled | Wire_work.Tool_approval_remembered ->
+    | Wire_approvals.Tool_approval_no_waiting_call -> true
+    | Wire_approvals.Tool_approval_settled | Wire_approvals.Tool_approval_remembered ->
         false);
   ignore
     (expect_err "settled and remembered"
        (approval_answer ~settled:true ~remembered:true));
   (* Real Candle Ledger (GraphQL Query.candleLedger): MISSING, nullable halfLifeSec, all 15 event kinds *)
-  let candle_path = Wire_work.candle_ledger_path ~limit:50 () in
+  let candle_path = Wire_candle.candle_ledger_path ~limit:50 () in
   Alcotest.(check bool) "candle_ledger_path uses GET /graphql" true
     (String.starts_with ~prefix:"/graphql?query=" candle_path);
   Alcotest.(check bool) "candle_ledger_path <= 7500B" true
@@ -1318,8 +1318,8 @@ let test_wire_work () =
          }|}
          candle_events_json)
   in
-  let cl = expect_ok "candle ledger 15 events" (Wire_work.decode_candle_ledger candle_json) in
-  Alcotest.(check bool) "ledger_state missing" true (cl.ledger_state = Wire_work.Ledger_missing);
+  let cl = expect_ok "candle ledger 15 events" (Wire_candle.decode_candle_ledger candle_json) in
+  Alcotest.(check bool) "ledger_state missing" true (cl.ledger_state = Wire_candle.Ledger_missing);
   Alcotest.(check (option (float 0.001))) "nullable half_life_sec" None cl.half_life_sec;
   Alcotest.(check int) "all 15 candle event kinds decoded" 15 (List.length cl.recent_events);
   let unavail_candle_json =
@@ -1328,11 +1328,11 @@ let test_wire_work () =
   in
   (match
      expect_ok "candle ledger unavailable union"
-       (Wire_work.decode_candle_ledger_read unavail_candle_json)
+       (Wire_candle.decode_candle_ledger_read unavail_candle_json)
    with
-   | Wire_work.Candle_ledger_unavailable { reason } ->
+   | Wire_candle.Candle_ledger_unavailable { reason } ->
        Alcotest.(check string) "unavailable reason" "ledger corrupt" reason
-   | Wire_work.Candle_ledger_ready _ ->
+   | Wire_candle.Candle_ledger_ready _ ->
        Alcotest.fail "expected Candle_ledger_unavailable")
 
 (* 4. Board, Wiki (all 5 endpoints), World Memory, Keeper+World Memory Diff, Act_skip_line *)
@@ -3308,7 +3308,7 @@ let test_live_round1_wire_payloads () =
   in
   let snap, live_counts =
     expect_ok "live planning snapshot via GraphQL"
-      (Wire_work.decode_planning_graphql ~observed_at:t0 live_planning_json)
+      (Wire_planning.decode_planning_graphql ~observed_at:t0 live_planning_json)
   in
   Alcotest.(check int) "live backlog done = 5" 5 live_counts.done_total;
   Alcotest.(check int) "3 live goals decoded" 3 (List.length snap.goals);
@@ -3319,20 +3319,20 @@ let test_live_round1_wire_payloads () =
   Alcotest.(check string) "quantity measure formatted" "<= 50 ms" g1.measure;
   Alcotest.(check string) "done_when measure formatted" "All 37 PNGs pass gate" g2.measure;
   (match g0.criterion_verdict with
-  | Wire_work.Criterion_valid -> ()
-  | Wire_work.Criterion_pending | Wire_work.Criterion_invalid _
-  | Wire_work.Criterion_unavailable _ ->
+  | Wire_goals.Criterion_valid -> ()
+  | Wire_goals.Criterion_pending | Wire_goals.Criterion_invalid _
+  | Wire_goals.Criterion_unavailable _ ->
       Alcotest.fail "expected state=viable -> Criterion_valid");
   (match g1.criterion_verdict with
-  | Wire_work.Criterion_pending -> ()
-  | Wire_work.Criterion_valid | Wire_work.Criterion_invalid _
-  | Wire_work.Criterion_unavailable _ ->
+  | Wire_goals.Criterion_pending -> ()
+  | Wire_goals.Criterion_valid | Wire_goals.Criterion_invalid _
+  | Wire_goals.Criterion_unavailable _ ->
       Alcotest.fail "expected state=unchecked -> Criterion_pending");
   (match g2.criterion_verdict with
-  | Wire_work.Criterion_invalid reason ->
+  | Wire_goals.Criterion_invalid reason ->
       Alcotest.(check string) "needs_revision reason" "Add exact viewport list" reason
-  | Wire_work.Criterion_pending | Wire_work.Criterion_valid
-  | Wire_work.Criterion_unavailable _ ->
+  | Wire_goals.Criterion_pending | Wire_goals.Criterion_valid
+  | Wire_goals.Criterion_unavailable _ ->
       Alcotest.fail "expected state=needs_revision -> Criterion_invalid");
 
   (* Live GraphQL Query.tasks + linked_task_count enrichment *)
@@ -3379,10 +3379,10 @@ let test_live_round1_wire_payloads () =
   in
   let tasks =
     expect_ok "live GraphQL tasks"
-      (Wire_work.decode_tasks_graphql live_tasks_graphql_json)
+      (Wire_tasks.decode_tasks_graphql live_tasks_graphql_json)
   in
   Alcotest.(check int) "2 live tasks decoded" 2 (List.length tasks);
-  let enriched = Wire_work.enrich_planning_with_tasks ~observed_at:t0 snap tasks in
+  let enriched = Wire_planning.enrich_planning_with_tasks ~observed_at:t0 snap tasks in
   Alcotest.(check int) "enriched has 2 tasks" 2 (List.length enriched.tasks);
   let g0_e = List.nth enriched.goals 0 in
   let g1_e = List.nth enriched.goals 1 in
@@ -3488,7 +3488,7 @@ let test_round2_wire_regressions () =
          default_gate_tail)
   in
   let live_gate =
-    expect_ok "live gate approval_queue" (Wire_work.decode_gate_snapshot live_gate_json)
+    expect_ok "live gate approval_queue" (Wire_gate.decode_gate_snapshot live_gate_json)
   in
   Alcotest.(check int) "1 live gate decoded" 1 (List.length live_gate.pending);
   let g0 = List.hd live_gate.pending in
@@ -3498,7 +3498,7 @@ let test_round2_wire_regressions () =
   Alcotest.(check string) "gate phase" "human_required" g0.phase;
   let empty_gate =
     expect_ok "live gate empty approval_queue"
-      (Wire_work.decode_gate_snapshot
+      (Wire_gate.decode_gate_snapshot
          (parse_json
             (Printf.sprintf
                {|{ "data": { "dashboardGate": {
@@ -3512,7 +3512,7 @@ let test_round2_wire_regressions () =
     None empty_gate.pending_error;
   let unreadable_gate =
     expect_ok "gate snapshot with an unavailable queue"
-      (Wire_work.decode_gate_snapshot
+      (Wire_gate.decode_gate_snapshot
          (parse_json
             (Printf.sprintf
                {|{ "data": { "dashboardGate": {
@@ -4312,7 +4312,7 @@ let test_v25_data_pipeline_decoders () =
   (* Hand JSON kept: atdgen writes unions as ["Tag", {...}], not the GraphQL [__typename] wire shape this decode normalizes. *)
   let _, backlog =
     expect_ok "decode_planning_graphql backlog counts"
-      (Wire_work.decode_planning_graphql ~observed_at:t0
+      (Wire_planning.decode_planning_graphql ~observed_at:t0
          (parse_json
             {|{ "data": { "planning": { "__typename": "PlanningSnapshot", "goals": [], "taskBacklog": { "todo": 5, "claimed": 2, "inProgress": 3, "awaitingVerification": 0, "done": 9, "cancelled": 1 } } } }|}))
   in
@@ -4320,14 +4320,14 @@ let test_v25_data_pipeline_decoders () =
   (* Hand JSON kept: atdgen writes unions as ["Tag", {...}], not the GraphQL [__typename] wire shape this decode normalizes. *)
   ignore
     (expect_err "GoalStoreUnavailable returns Error"
-       (Wire_work.decode_planning_graphql ~observed_at:t0
+       (Wire_planning.decode_planning_graphql ~observed_at:t0
           (parse_json
              {|{ "data": { "planning": { "__typename": "GoalStoreUnavailable", "reason": "NOT_JSON", "field": null, "file": "/tmp/goals.json", "mirror": { "status": "MIRROR_ABSENT", "goalCount": null }, "resetStep": "RESET_GOAL_STORE" } } }|}))
       : string);
   (* Hand JSON kept: [data] is null with an errors list, so there is no query_root to encode. *)
   ignore
     (expect_err "GraphQL errors envelope returns Error"
-       (Wire_work.decode_planning_graphql ~observed_at:t0
+       (Wire_planning.decode_planning_graphql ~observed_at:t0
           (parse_json {|{ "data": null, "errors": [ { "message": "boom" } ] }|}))
       : string);
   Alcotest.(check bool) "board_list_path sends excludeSystem=true via GraphQL variables" true
@@ -7387,13 +7387,13 @@ let test_wave3_live_wire_codecs () =
     "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
   in
   Alcotest.(check bool) "valid 64 lowercase hex" true
-    (Wire_work.is_valid_notes_hash valid_hash);
+    (Wire_verification.is_valid_notes_hash valid_hash);
   Alcotest.(check bool) "rejects uppercase hex" false
-    (Wire_work.is_valid_notes_hash (String.uppercase_ascii valid_hash));
+    (Wire_verification.is_valid_notes_hash (String.uppercase_ascii valid_hash));
   Alcotest.(check bool) "rejects 63-char hex" false
-    (Wire_work.is_valid_notes_hash (String.sub valid_hash 0 63));
+    (Wire_verification.is_valid_notes_hash (String.sub valid_hash 0 63));
   Alcotest.(check bool) "rejects non-hex" false
-    (Wire_work.is_valid_notes_hash (String.make 64 'z'));
+    (Wire_verification.is_valid_notes_hash (String.make 64 'z'));
   (* The TUI reads harnessHealth over GraphQL (#57836), so the reply is a
      typed [Harness_health_graphql_t.query_root] encoded with [atdgen] inside
      the GraphQL [data] envelope, as the test_app stub does (#57860). *)
@@ -7447,7 +7447,7 @@ let test_wave3_live_wire_codecs () =
   in
   let hh =
     expect_ok "decode_harness_health"
-      (Wire_work.decode_harness_health
+      (Wire_verification.decode_harness_health
          (`Assoc
             [
               ( "data",
@@ -7460,17 +7460,17 @@ let test_wave3_live_wire_codecs () =
     (List.hd hh.recent_verdicts).gate;
   Alcotest.(check bool) "harness decision approve" true
     (match (List.hd hh.recent_verdicts).decision with
-     | Wire_work.Harness_approve -> true
-     | Wire_work.Harness_reject -> false);
+     | Wire_verification.Harness_approve -> true
+     | Wire_verification.Harness_reject -> false);
   Alcotest.(check string) "harness reason empty" ""
     (List.hd hh.recent_verdicts).reason;
   Alcotest.(check string) "harness verdict" "approve"
-    (Wire_work.harness_verdict_label (List.hd hh.recent_verdicts));
+    (Wire_verification.harness_verdict_label (List.hd hh.recent_verdicts));
   Alcotest.(check string) "harness notes_hash exact" valid_hash
     (List.hd hh.recent_verdicts).notes_hash;
   let vev =
     expect_ok "decode_verification_evidence"
-      (Wire_work.decode_verification_evidence
+      (Wire_verification.decode_verification_evidence
          (parse_json
             {|{ "data": { "verificationEvidence": {
                 "taskId": "task-1",
@@ -7513,37 +7513,37 @@ let test_wave3_live_wire_codecs () =
      the word the server names the reason by, and an item with no parseable
      reference has none. *)
   (match vev.items with
-   | [ Wire_work.Verif_ev_note _
-     ; Wire_work.Verif_ev_artifact
+   | [ Wire_verification.Verif_ev_note _
+     ; Wire_verification.Verif_ev_artifact
          { reference = "report.md"; content = "# OK"; bytes = 4 }
-     ; Wire_work.Verif_ev_stored_body
+     ; Wire_verification.Verif_ev_stored_body
          { reference = "long.log"; bytes = 300000
          ; sha256 =
              "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef" }
-     ; Wire_work.Verif_ev_binary
+     ; Wire_verification.Verif_ev_binary
          { reference = "shot.png"; bytes = 9; sha256 = "ab"; format = "png"
          ; body = Some "/tmp/shot.png" }
-     ; Wire_work.Verif_ev_check
+     ; Wire_verification.Verif_ev_check
          { reference = "check:run-1"; run = {|{"run_id":"run-1"}|}
          ; files = "a file the run saw was left out or changed since" }
-     ; Wire_work.Verif_ev_check
+     ; Wire_verification.Verif_ev_check
          { reference = "check:run-3"; run = "{}"
          ; files = "the run saw these files, but not artifact:b.txt, artifact:c.txt" }
-     ; Wire_work.Verif_ev_check
+     ; Wire_verification.Verif_ev_check
          { reference = "check:run-2"; run = "{}"
          ; files = "not compared with these files: artifact:a.css: missing" }
-     ; Wire_work.Verif_ev_collab
+     ; Wire_verification.Verif_ev_collab
          { reference = "board:p1"; content = "thread"; sha256 = "cd" }
-     ; Wire_work.Verif_ev_unreadable { reference = Some "missing.bin"; code = "read_error"; detail = Some "deleted" }
-     ; Wire_work.Verif_ev_unreadable
+     ; Wire_verification.Verif_ev_unreadable { reference = Some "missing.bin"; code = "read_error"; detail = Some "deleted" }
+     ; Wire_verification.Verif_ev_unreadable
          { reference = Some "huge.log"; code = "too_large"
          ; detail = Some "at least 67108865 bytes, ceiling 67108864 bytes" }
-     ; Wire_work.Verif_ev_unreadable
+     ; Wire_verification.Verif_ev_unreadable
          { reference = None; code = "invalid_reference"; detail = None } ] -> ()
    | items -> Alcotest.failf "unexpected verification evidence items: %d" (List.length items));
   let vev_unavailable =
     expect_ok "decode_verification_evidence unavailable"
-      (Wire_work.decode_verification_evidence
+      (Wire_verification.decode_verification_evidence
          (parse_json
             {|{ "data": { "verificationEvidence": {
                 "taskId": "task-1", "verificationId": "verif-1", "producer": null,
@@ -7559,7 +7559,7 @@ let test_wave3_live_wire_codecs () =
     (List.length vev_unavailable.items);
   let vsum =
     expect_ok "decode_verification_summary"
-      (Wire_work.decode_verification_summary
+      (Wire_verification.decode_verification_summary
          (parse_json
             {|{ "data": { "verificationSummary": { "__typename": "VerificationSummary", "generatedAt": "2026-11-23T08:00:00Z", "total": 10, "unreadable": [ { "path": "vrf-a.json", "detail": "bad criteria" } ], "fdObservation": { "processExhaustionTotal": 1, "systemExhaustionTotal": 0, "lastExhaustionAt": 1700000000.5, "externalWarnTotal": 2, "externalCritTotal": 0, "lastExternalSignalAt": null, "lastExternalSignalReason": null } } } }|}))
   in
@@ -7571,7 +7571,7 @@ let test_wave3_live_wire_codecs () =
   Alcotest.(check (option string)) "verif summary unreported signal reason" None
     vsum.fd_observation.last_external_signal_reason;
   (match
-     Wire_work.decode_verification_summary
+     Wire_verification.decode_verification_summary
        (parse_json
           {|{ "data": { "verificationSummary": { "__typename": "VerificationSummaryUnavailable", "detail": "cannot list" } } }|})
    with
@@ -7581,7 +7581,7 @@ let test_wave3_live_wire_codecs () =
    | Ok _ -> Alcotest.fail "an unavailable summary must be an error");
   let observation =
     expect_ok "decode_verification_rocq"
-      (Wire_work.decode_verification_rocq
+      (Wire_verification.decode_verification_rocq
          (parse_json {|{ "data": { "verificationRocq": {
            "generatedAt": "2026-11-23T08:00:00Z", "status": "UNAVAILABLE",
            "problem": "NO_REGISTRY", "suites": [], "verifiedAt": null,
@@ -7589,7 +7589,7 @@ let test_wave3_live_wire_codecs () =
   in
   Alcotest.(check bool) "the source is unavailable" true
     (match observation.rocq with
-     | Wire_work.Rocq.Unavailable NO_REGISTRY -> true
+     | Wire_verification.Rocq.Unavailable NO_REGISTRY -> true
      | _ -> false);
   let act_events, next_seq =
     expect_ok "decode_activity_events_page"
@@ -7939,30 +7939,30 @@ let test_wave3_live_wire_codecs () =
   (* Negative malformed decoder Error paths *)
   ignore
     (expect_err "decode_verification_evidence missing evidence rejected"
-       (Wire_work.decode_verification_evidence
+       (Wire_verification.decode_verification_evidence
           (parse_json {|{ "data": { "verificationEvidence": null } }|}))
       : string);
   ignore
     (expect_err "decode_verification_evidence stored body without a digest rejected"
-       (Wire_work.decode_verification_evidence
+       (Wire_verification.decode_verification_evidence
           (parse_json
              {|{ "data": { "verificationEvidence": { "taskId": "t1", "verificationId": "v1", "producer": null, "authorityKind": "HUMAN_OPERATOR", "authorityActor": "admin", "access": { "__typename": "VerificationEvidenceAvailable", "items": [{ "__typename": "VerificationEvidenceStoredBody", "reference": "long.log", "bytes": 3 }] } } } }|}))
       : string);
   ignore
     (expect_err "decode_verification_evidence unknown item type rejected"
-       (Wire_work.decode_verification_evidence
+       (Wire_verification.decode_verification_evidence
           (parse_json
              {|{ "data": { "verificationEvidence": { "taskId": "t1", "verificationId": "v1", "producer": null, "authorityKind": "HUMAN_OPERATOR", "authorityActor": "admin", "access": { "__typename": "VerificationEvidenceAvailable", "items": [{ "__typename": "VerificationEvidenceMystery" }] } } } }|}))
       : string);
   ignore
     (expect_err "decode_verification_evidence GraphQL error surfaces"
-       (Wire_work.decode_verification_evidence
+       (Wire_verification.decode_verification_evidence
           (parse_json {|{ "errors": [{ "message": "forbidden" }], "data": null }|}))
       : string);
   (* Hand JSON kept: a non-object body is deliberately malformed; no atdgen value encodes it. *)
   ignore
     (expect_err "decode_harness_health malformed non-object rejected"
-       (Wire_work.decode_harness_health (parse_json "[]"))
+       (Wire_verification.decode_harness_health (parse_json "[]"))
       : string);
   ignore
     (expect_err "decode_workspace_file missing content rejected"
@@ -8990,7 +8990,7 @@ let test_wave4_layer1_wire_codecs () =
             }|}))
   in
   Alcotest.(check bool) "note pending" true note.pending;
-  let ws : Wire_work.expected_workspace =
+  let ws : Wire_common.expected_workspace =
     { base_path = "/tmp/ws"; masc_root = "/tmp/ws/.masc" }
   in
   let dir_json =
@@ -9614,7 +9614,7 @@ let test_wave4_layer2_wire_codecs () =
   (* 1. Full GraphQL Query.dashboardGate snapshot: pending + retry_meta + rules + recent_resolved + hitl *)
   let snap =
     expect_ok "decode_gate_snapshot full"
-      (Wire_work.decode_gate_snapshot
+      (Wire_gate.decode_gate_snapshot
          (parse_json
             {|{
               "data": {
@@ -9698,7 +9698,7 @@ let test_wave4_layer2_wire_codecs () =
   Alcotest.(check int) "gate recent_resolved count" 1 (List.length snap.recent_resolved);
   let partial =
     expect_ok "gate snapshot retains audit when the queue is unavailable"
-      (Wire_work.decode_gate_snapshot
+      (Wire_gate.decode_gate_snapshot
          (parse_json
             {|{
               "data": {
@@ -9747,11 +9747,11 @@ let test_wave4_layer2_wire_codecs () =
     partial.recent_resolved_partial;
   let rm = List.hd snap.retry_meta in
   Alcotest.(check (option string)) "summary_judgment" (Some "require_human") rm.summary_judgment;
-  let ws : Wire_work.expected_workspace =
+  let ws : Wire_common.expected_workspace =
     { base_path = "/tmp/ws"; masc_root = "/tmp/ws/.masc" }
   in
   let res_body =
-    Wire_work.encode_gate_resolution_with_policy ~id:"appr-1" ~approved:true
+    Wire_gate.encode_gate_resolution_with_policy ~id:"appr-1" ~approved:true
       ~reason:None ~remember_rule:true ~rule_expires_at:1800000000.0
       ~expected_workspace:ws ()
   in
@@ -9759,7 +9759,7 @@ let test_wave4_layer2_wire_codecs () =
     (Wire_common.has_field res_body "remember_rule"
      && Wire_common.has_field res_body "rule_expires_at"
      && Wire_common.has_field res_body "expected_workspace");
-  let retry_body = Wire_work.encode_gate_retry ~expected_workspace:ws rm in
+  let retry_body = Wire_gate.encode_gate_retry ~expected_workspace:ws rm in
   Alcotest.(check bool) "retry closed fields" true
     (Wire_common.has_field retry_body "input_hash"
      && Wire_common.has_field retry_body "sequence"
@@ -9768,65 +9768,65 @@ let test_wave4_layer2_wire_codecs () =
   (* 2. Tool approval modes + late approval attempts + ack_uncertain + gate tool events *)
   let modes =
     expect_ok "decode_tool_approval_modes"
-      (Wire_work.decode_tool_approval_modes
+      (Wire_gate.decode_tool_approval_modes
          (parse_json
             {|{"data":{"keeperToolApprovalModes":{"overrides":[{"keeper":"alpha","mode":"YOLO"}],"defaultMode":"AUTO","restoreError":null}}}|}))
   in
   Alcotest.(check int) "1 override" 1 (List.length modes.overrides);
   let attempts =
     expect_ok "decode_late_approval_attempts"
-      (Wire_work.decode_late_approval_attempts
+      (Wire_gate.decode_late_approval_attempts
          (parse_json
             {|{"data":{"keeperLateApprovalAttempts":{"__typename":"KeeperLateApprovalAttempts","attempts":[{"consumeId":"c-1","keeperName":"alpha","toolName":"Bash","argsFingerprint":"fp-1","consumedAt":1795250000.0}]}}}|}))
   in
   (match attempts with
-   | Wire_work.Late_approval_attempts rows ->
+   | Wire_gate.Late_approval_attempts rows ->
        Alcotest.(check int) "1 late attempt" 1 (List.length rows)
-   | Wire_work.Late_approval_journal_fault _ ->
+   | Wire_gate.Late_approval_journal_fault _ ->
        Alcotest.fail "expected the attempts member");
   (match
      expect_ok "decode_late_approval_attempts fenced journal"
-       (Wire_work.decode_late_approval_attempts
+       (Wire_gate.decode_late_approval_attempts
           (parse_json
              {|{"data":{"keeperLateApprovalAttempts":{"__typename":"KeeperLateApprovalUnavailable","reason":"CORRUPT_JOURNAL"}}}|}))
    with
-   | Wire_work.Late_approval_journal_fault Wire_work.Late_journal_corrupt -> ()
-   | Wire_work.Late_approval_attempts _
-   | Wire_work.Late_approval_journal_fault Wire_work.Late_journal_unavailable ->
+   | Wire_gate.Late_approval_journal_fault Wire_gate.Late_journal_corrupt -> ()
+   | Wire_gate.Late_approval_attempts _
+   | Wire_gate.Late_approval_journal_fault Wire_gate.Late_journal_unavailable ->
        Alcotest.fail "expected the corrupt-journal fault");
   let ack_body =
-    Wire_work.encode_hitl_ack_uncertain ~keeper_name:"alpha" ~consume_id:"c-1"
+    Wire_gate.encode_hitl_ack_uncertain ~keeper_name:"alpha" ~consume_id:"c-1"
   in
   (match ack_body with
    | `Assoc fields -> Alcotest.(check int) "ack_uncertain exact 3 fields" 3 (List.length fields)
    | _ -> Alcotest.fail "expected object");
   let gte =
     expect_ok "decode_gate_tool_events"
-      (Wire_work.decode_gate_tool_events
+      (Wire_gate.decode_gate_tool_events
          (parse_json
             {|{"data":{"gateToolEvents":{"generatedAt":1795597200.0,"windowMinutes":60,"toolRejections":[{"tool":"Bash","reason":"policy","count":4}],"approvalQueue":{"__typename":"GateApprovalQueue","depth":2,"p50WaitSec":3.5,"p95WaitSec":10.0,"oldestPendingSec":12.0}}}}|}))
   in
   Alcotest.(check int) "gate tool_rejections" 1 (List.length gte.tool_rejections);
   (match gte.queue with
-   | Wire_work.Gate_queue_ready q ->
+   | Wire_gate.Gate_queue_ready q ->
        Alcotest.(check int) "gate queue depth" 2 q.depth
-   | Wire_work.Gate_queue_unavailable _ -> Alcotest.fail "expected a readable queue");
+   | Wire_gate.Gate_queue_unavailable _ -> Alcotest.fail "expected a readable queue");
   let unavailable =
     expect_ok "decode_gate_tool_events unavailable"
-      (Wire_work.decode_gate_tool_events
+      (Wire_gate.decode_gate_tool_events
          (parse_json
             {|{"data":{"gateToolEvents":{"generatedAt":1795597200.0,"windowMinutes":60,"toolRejections":[],"approvalQueue":{"__typename":"GateApprovalQueueUnavailable","title":"Gate durable queue unavailable","operatorDetail":"/q: reset required"}}}}|}))
   in
   (match unavailable.queue with
-   | Wire_work.Gate_queue_unavailable msg ->
+   | Wire_gate.Gate_queue_unavailable msg ->
        Alcotest.(check string) "unavailable queue carries its reason"
          "Gate durable queue unavailable: /q: reset required" msg
-   | Wire_work.Gate_queue_ready _ ->
+   | Wire_gate.Gate_queue_ready _ ->
        Alcotest.fail "an unreadable queue must not decode as an empty one");
   Alcotest.(check bool) "gate path carries the window variable" true
     (String.ends_with
        ~suffix:"&variables=%7B%22windowMinutes%22%3A180%7D"
-       (Wire_work.gate_tool_events_path ~window_minutes:180 ()));
+       (Wire_gate.gate_tool_events_path ~window_minutes:180 ()));
   (* 3. Tool Quality + Keeper Waiting Inventory + Stateless MCP 2026-07-28 *)
   let tq_json sampling =
     Printf.sprintf
@@ -10388,18 +10388,18 @@ let test_wave4_layer4_wire_codecs () =
   in
   Alcotest.(check int) "addon asks count" 1 (List.length asks);
   Alcotest.(check bool) "addon ask resolution state" true
-    (match (List.hd asks).resolution with Wire_work.Ask_open -> true | _ -> false);
+    (match (List.hd asks).resolution with Wire_approvals.Ask_open -> true | _ -> false);
   let answers = parse_json
       {|[{"question_id":"q-1","response":{"kind":"chose","choice_ids":["yes"]}},
           {"question_id":"q-2","response":{"kind":"wrote","text":"note"}},
           {"question_id":"q-3","response":{"kind":"skipped"}}]|} in
-  let decoded = expect_ok "decode structured slash answers" (Wire_work.decode_ask_answers answers) in
+  let decoded = expect_ok "decode structured slash answers" (Wire_approvals.decode_ask_answers answers) in
   let answer_request = Wire_runtime.encode_lane_addon_ask_answer
       ~declaration_id:"decl-1" ~ask_id:"ask-1" ~answers:decoded () in
   Alcotest.(check string) "slash and modal use the same answer shape"
     (Yojson.Safe.to_string answers) (Yojson.Safe.to_string (member "answers" answer_request));
   Alcotest.(check bool) "answers reject unknown response kinds" true
-    (Result.is_error (Wire_work.decode_ask_answers
+    (Result.is_error (Wire_approvals.decode_ask_answers
         (parse_json {|[{"question_id":"q-1","response":{"kind":"choose"}}]|})));
   (* 4. Browser operator codecs *)
   let sc_req =
@@ -11880,7 +11880,7 @@ let test_discord_reply_body_wire () =
       kind = Wire_attachment.Kind_image; bytes = 8; width = None;
       height = None; filename = None; origin = None; retention = None }
   in
-  let workspace : Wire_work.expected_workspace =
+  let workspace : Wire_common.expected_workspace =
     { base_path = "/workspace"; masc_root = "/workspace/.masc" }
   in
   let target =
@@ -11913,7 +11913,7 @@ let test_discord_reply_body_wire () =
   let wire fields =
     Yojson.Safe.to_string
       (`Assoc
-         ([ ("expected_workspace", Wire_work.encode_expected_workspace workspace);
+         ([ ("expected_workspace", Wire_common.encode_expected_workspace workspace);
             ("operation_id", `String "op");
             ("keeper_name", `String "alpha");
             ("chat_id", `String "row") ]
@@ -12011,7 +12011,7 @@ let () =
             test_chat_history_speaker;
           Alcotest.test_case "wire_chat_journal refusals" `Quick
             test_wire_chat_journal_refusals;
-          Alcotest.test_case "wire_work" `Quick test_wire_work;
+          Alcotest.test_case "goal, task, approval and candle wires" `Quick test_wire_work;
           Alcotest.test_case "verification outcomes and evidence reads" `Quick
             test_verification_outcome_and_evidence;
           Alcotest.test_case "board, wiki and memory wires" `Quick test_wire_knowledge;

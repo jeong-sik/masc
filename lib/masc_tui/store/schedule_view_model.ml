@@ -1,7 +1,7 @@
 open Masc_tui_core
 open Masc_tui_protocol
 open Masc_tui_term
-open Wire_work
+open Wire_schedules
 
 type tone = Normal | Muted | Heading | Failure
 

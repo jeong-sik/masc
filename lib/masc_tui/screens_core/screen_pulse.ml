@@ -989,27 +989,27 @@ let render_attention_panel grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
       let now_unix = model.freshness.last_wall_unix in
       let overdue_or_failed_scheds =
         List.fold_left
-          (fun acc (sc : Wire_work.schedule_row) ->
+          (fun acc (sc : Wire_schedules.schedule_row) ->
             match sc.status with
-            | Wire_work.Sched_cancelled | Wire_work.Sched_expired -> acc
-            | Wire_work.Sched_failed | Wire_work.Sched_due -> acc + 1
-            | Wire_work.Sched_scheduled | Wire_work.Sched_running
-            | Wire_work.Sched_succeeded ->
+            | Wire_schedules.Sched_cancelled | Wire_schedules.Sched_expired -> acc
+            | Wire_schedules.Sched_failed | Wire_schedules.Sched_due -> acc + 1
+            | Wire_schedules.Sched_scheduled | Wire_schedules.Sched_running
+            | Wire_schedules.Sched_succeeded ->
                 let wake_failed =
                   match sc.last_disposition with
-                  | Wire_work.Wake_failed _ -> true
-                  | Wire_work.Wake_succeeded | Wire_work.Wake_running
-                  | Wire_work.Wake_never -> false
+                  | Wire_schedules.Wake_failed _ -> true
+                  | Wire_schedules.Wake_succeeded | Wire_schedules.Wake_running
+                  | Wire_schedules.Wake_never -> false
                 in
                 let due_ts =
                   Option.value sc.next_due_at_unix ~default:sc.due_at_unix
                 in
                 let overdue =
                   match sc.status with
-                  | Wire_work.Sched_scheduled -> now_unix > 0.0 && due_ts < now_unix
-                  | Wire_work.Sched_running | Wire_work.Sched_succeeded
-                  | Wire_work.Sched_failed | Wire_work.Sched_due
-                  | Wire_work.Sched_cancelled | Wire_work.Sched_expired -> false
+                  | Wire_schedules.Sched_scheduled -> now_unix > 0.0 && due_ts < now_unix
+                  | Wire_schedules.Sched_running | Wire_schedules.Sched_succeeded
+                  | Wire_schedules.Sched_failed | Wire_schedules.Sched_due
+                  | Wire_schedules.Sched_cancelled | Wire_schedules.Sched_expired -> false
                 in
                 if wake_failed || overdue then acc + 1 else acc)
           0 (Work_store.schedules_list model.work)
@@ -1021,8 +1021,8 @@ let render_attention_panel grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
             List.fold_left
               (fun acc (a : Wire_runtime.lane_addon_ask_row) ->
                 match a.resolution with
-                | Wire_work.Ask_open -> acc + 1
-                | Wire_work.Ask_answered _ | Wire_work.Ask_withdrawn _ -> acc)
+                | Wire_approvals.Ask_open -> acc + 1
+                | Wire_approvals.Ask_answered _ | Wire_approvals.Ask_withdrawn _ -> acc)
               0 xs
       in
       let fleet_action_required =
@@ -1369,16 +1369,16 @@ let company_infra_tag ~sandbox_sets (g : Wire_fleet.company_group) =
 let build_done_tasks_by_assignee (model : Model.t) =
   let tbl : (string, int) Hashtbl.t = Hashtbl.create 32 in
   List.iter
-    (fun (t : Wire_work.task) ->
+    (fun (t : Wire_tasks.task) ->
       match t.status with
-      | Wire_work.Done { assignee; _ } ->
+      | Wire_tasks.Done { assignee; _ } ->
           let prev = match Hashtbl.find_opt tbl assignee with Some n -> n | None -> 0 in
           Hashtbl.replace tbl assignee (prev + 1)
-      | Wire_work.Todo
-      | Wire_work.Claimed _
-      | Wire_work.InProgress _
-      | Wire_work.AwaitingVerification _
-      | Wire_work.Cancelled _ ->
+      | Wire_tasks.Todo
+      | Wire_tasks.Claimed _
+      | Wire_tasks.InProgress _
+      | Wire_tasks.AwaitingVerification _
+      | Wire_tasks.Cancelled _ ->
           ())
     (Work_store.tasks model.work);
   tbl
@@ -2044,21 +2044,21 @@ let render_goals_and_scorecard_panel grid ~cache ~(rect : Rect.t)
       let unlinked =
         let acc = ref 0 in
         List.iter
-          (fun (tk : Wire_work.task) ->
+          (fun (tk : Wire_tasks.task) ->
             match tk.goal_link with
-            | Wire_work.Unlinked -> incr acc
-            | Wire_work.Linked gid -> (
+            | Wire_tasks.Unlinked -> incr acc
+            | Wire_tasks.Linked gid -> (
                 match goal_completion_tbl with
                 | None -> ()
                 | Some tbl ->
                     let is_done =
                       match tk.status with
-                      | Wire_work.Done _ -> 1
-                      | Wire_work.Todo
-                      | Wire_work.Claimed _
-                      | Wire_work.InProgress _
-                      | Wire_work.AwaitingVerification _
-                      | Wire_work.Cancelled _ -> 0
+                      | Wire_tasks.Done _ -> 1
+                      | Wire_tasks.Todo
+                      | Wire_tasks.Claimed _
+                      | Wire_tasks.InProgress _
+                      | Wire_tasks.AwaitingVerification _
+                      | Wire_tasks.Cancelled _ -> 0
                     in
                     (match Hashtbl.find_opt tbl gid with
                      | Some (d, tot) ->
@@ -2187,14 +2187,14 @@ let render_goals_and_scorecard_panel grid ~cache ~(rect : Rect.t)
               let row_r = Rect.make ~x:content.x ~y:py ~w:content.w ~h:1 in
               let phase_g, phase_st =
                 match g.phase with
-                | Wire_work.Awaiting_confirmation ->
+                | Wire_goals.Awaiting_confirmation ->
                     (Glyph.Action_required, row_attn_st)
-                | Wire_work.Verifying -> (Glyph.Live_working, row_act_st)
-                | Wire_work.Executing
-                | Wire_work.Completed
-                | Wire_work.Dropped
-                | Wire_work.Paused _
-                | Wire_work.Blocked _ ->
+                | Wire_goals.Verifying -> (Glyph.Live_working, row_act_st)
+                | Wire_goals.Executing
+                | Wire_goals.Completed
+                | Wire_goals.Dropped
+                | Wire_goals.Paused _
+                | Wire_goals.Blocked _ ->
                     (Glyph.Live_healthy, row_ok_st)
               in
               let completion =
@@ -2213,12 +2213,12 @@ let render_goals_and_scorecard_panel grid ~cache ~(rect : Rect.t)
                         "표시 " ^ int_s done_count ^ "/" ^ int_s total
                     | Say.Lang_en ->
                         int_s done_count ^ "/" ^ int_s total ^ " shown")
-                | None, Wire_work.Awaiting_confirmation ->
+                | None, Wire_goals.Awaiting_confirmation ->
                     Say.resolve lang (Say.make ~ko:"확정 대기" ~en:"confirm")
-                | None, Wire_work.Verifying ->
+                | None, Wire_goals.Verifying ->
                     Say.resolve lang (Say.make ~ko:"검증 단계" ~en:"verification")
-                | None, (Wire_work.Executing | Wire_work.Completed | Wire_work.Dropped
-                        | Wire_work.Paused _ | Wire_work.Blocked _) ->
+                | None, (Wire_goals.Executing | Wire_goals.Completed | Wire_goals.Dropped
+                        | Wire_goals.Paused _ | Wire_goals.Blocked _) ->
                     Glyph.to_utf8 Glyph.Missing_absent
               in
               let cnt_w = Grapheme.display_width cnt_txt in
@@ -2241,13 +2241,13 @@ let render_goals_and_scorecard_panel grid ~cache ~(rect : Rect.t)
                        (if is_sel then row_anchor_st
                         else
                           match g.phase with
-                          | Wire_work.Awaiting_confirmation -> row_anchor_st
-                          | Wire_work.Executing
-                          | Wire_work.Verifying
-                          | Wire_work.Completed
-                          | Wire_work.Dropped
-                          | Wire_work.Paused _
-                          | Wire_work.Blocked _ ->
+                          | Wire_goals.Awaiting_confirmation -> row_anchor_st
+                          | Wire_goals.Executing
+                          | Wire_goals.Verifying
+                          | Wire_goals.Completed
+                          | Wire_goals.Dropped
+                          | Wire_goals.Paused _
+                          | Wire_goals.Blocked _ ->
                               row_pri_st)
                      (Grapheme.truncate_to_width ~max_width:title_w g.title));
               (match completion with

@@ -186,28 +186,28 @@ val open_global_settings :
 val select_settings_tab : Model.t -> Nav.settings_tab -> Model.t * Cmd.t list
 val open_inline_modal : Model.t -> Nav.inline_action_kind -> Model.t * Cmd.t list
 val open_harness_overrule_for_context :
-  verdict:Wire_work.harness_verdict_decision ->
+  verdict:Wire_verification.harness_verdict_decision ->
   now:Clock.Mono.t -> Model.t -> Model.t * Cmd.t list
 val open_schedule_form_populated : Model.t -> Model.t * Cmd.t list
 val check_verification_verdict_precondition :
-  Model.t -> Wire_work.verification_request -> (unit, Say.t) result
+  Model.t -> Wire_verification.verification_request -> (unit, Say.t) result
 val approve_verification_request :
   now:Clock.Mono.t ->
   Model.t ->
-  Wire_work.verification_request ->
+  Wire_verification.verification_request ->
   Model.t * Cmd.t list
 val reject_verification_request :
   now:Clock.Mono.t ->
   Model.t ->
-  Wire_work.verification_request ->
+  Wire_verification.verification_request ->
   Model.t * Cmd.t list
 val request_goal_complete_guarded :
-  now:Clock.Mono.t -> Model.t -> Wire_work.goal -> Model.t * Cmd.t list
-val task_dive_scroll_bounds : Model.t -> Wire_work.task -> int * int
+  now:Clock.Mono.t -> Model.t -> Wire_goals.goal -> Model.t * Cmd.t list
+val task_dive_scroll_bounds : Model.t -> Wire_tasks.task -> int * int
 val open_ask_modal :
   ?preselect_choice_1based:int ->
   Model.t ->
-  Wire_work.ask_row ->
+  Wire_approvals.ask_row ->
   Model.t * Cmd.t list
 val submit_ask_modal : now:Clock.Mono.t -> Model.t -> Model.t * Cmd.t list
 val open_palette : Model.t -> Model.palette_mode -> Model.t * Cmd.t list
@@ -287,7 +287,7 @@ val resolve_steer : keeper:string -> Model.t -> steer_resolution
     request another client sent is never a target. *)
 
 
-val expected_workspace_of : Model.t -> Wire_work.expected_workspace option
+val expected_workspace_of : Model.t -> Wire_common.expected_workspace option
 (** The workspace [/health] reported, as a write's [expected_workspace]
     precondition; [None] until a full health read named it. *)
 
@@ -303,7 +303,7 @@ val start_btw_query :
 
 val submit_ask_choice :
   now:Clock.Mono.t ->
-  Wire_work.ask_row ->
+  Wire_approvals.ask_row ->
   choice_1based:int ->
   Model.t ->
   Model.t * Cmd.t list
@@ -397,7 +397,7 @@ val keeper_logs_lines :
 val keeper_identity_lines :
   width:int -> name:string -> Model.t -> styled_line list
 val verification_dive_tab_lines :
-  width:int -> Model.t -> Wire_work.verification_request -> styled_line list
+  width:int -> Model.t -> Wire_verification.verification_request -> styled_line list
 val tool_inspector_lines :
   width:int -> theme:Theme.t -> Model.t -> tool_name:string -> styled_line list
 val skill_inspector_lines :
@@ -419,7 +419,7 @@ val extract_embedded_json : string -> (string option * Yojson.Safe.t) option
 
 val discord_reply_form :
   Model.t -> Nav.inline_action_kind ->
-  (Wire_discord_reply.target * Wire_work.expected_workspace) option
+  (Wire_discord_reply.target * Wire_common.expected_workspace) option
 (** The target and workspace of a reply form that names the workspace in view.
     *)
 

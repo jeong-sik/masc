@@ -197,3 +197,11 @@ val nonblank_text : string -> string option
 val int_or_0_kc : Yojson.Safe.t -> string -> int
 
 val float_or_0_kc : Yojson.Safe.t -> string -> float
+
+type expected_workspace = {
+  base_path : string;
+  masc_root : string;
+}
+
+val encode_expected_workspace : expected_workspace -> Yojson.Safe.t
+(** Encode [{"base_path": ..., "masc_root": ...}] for workspace precondition checks. *)

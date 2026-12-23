@@ -3,11 +3,11 @@
     Exercises the exact query generated from
     [lib/masc_tui/protocol/tasks_graphql.atd] against live
     [Masc.Graphql_api.handle_query] and decodes the server's JSON response
-    through [Masc_tui_protocol.Wire_work.decode_tasks_graphql]. *)
+    through [Masc_tui_protocol.Wire_tasks.decode_tasks_graphql]. *)
 
 module Graphql_api = Masc.Graphql_api
 module Workspace = Masc.Workspace
-module Wire_work = Masc_tui_protocol.Wire_work
+module Wire_tasks = Masc_tui_protocol.Wire_tasks
 module Tasks_query = Masc_tui_protocol.Tasks_graphql_query
 module Tasks_t = Masc_tui_protocol.Tasks_graphql_t
 module Tasks_j = Masc_tui_protocol.Tasks_graphql_j
@@ -88,10 +88,10 @@ let make_task ~id ~title ?(description = "") ?(priority = 2) ~created_at
 let test_generated_query_covers_atd_and_fits_get_budget () =
   Alcotest.(check bool)
     "execution_tasks_path uses GET /graphql?query=" true
-    (String.starts_with ~prefix:"/graphql?query=" Wire_work.execution_tasks_path);
+    (String.starts_with ~prefix:"/graphql?query=" Wire_tasks.execution_tasks_path);
   Alcotest.(check bool)
     "execution_tasks_path well under 7500-char GET limit" true
-    (String.length Wire_work.execution_tasks_path < 7500);
+    (String.length Wire_tasks.execution_tasks_path < 7500);
   Alcotest.(check string)
     "operation_name" "TuiTasksQuery" Tasks_query.operation_name;
   let atd =
@@ -248,27 +248,27 @@ let test_live_graphql_roundtrip_all_lifecycles_and_rejections () =
   in
   let decoded =
     ok_or_fail "decode_tasks_graphql"
-      (Wire_work.decode_tasks_graphql (run_query ()))
+      (Wire_tasks.decode_tasks_graphql (run_query ()))
   in
   Alcotest.(check (list string))
     "not ended in backlog order, then recently ended newest first"
     [ "t-todo"; "t-claim"; "t-prog"; "t-verify"; "t-cancel"; "t-done" ]
-    (List.map (fun (t : Wire_work.task) -> t.id) decoded);
+    (List.map (fun (t : Wire_tasks.task) -> t.id) decoded);
   let find tid =
-    List.find (fun (t : Wire_work.task) -> String.equal t.id tid) decoded
+    List.find (fun (t : Wire_tasks.task) -> String.equal t.id tid) decoded
   in
   let r_todo = find "t-todo" in
   Alcotest.(check (option string)) "blank description -> None" None
     r_todo.description;
   (match r_todo.goal_link with
-   | Wire_work.Linked gid ->
+   | Wire_tasks.Linked gid ->
        Alcotest.(check string) "t-todo goal link" "goal-tui-1" gid
-   | Wire_work.Unlinked -> Alcotest.fail "expected t-todo Linked");
+   | Wire_tasks.Unlinked -> Alcotest.fail "expected t-todo Linked");
   (match r_todo.status with
-   | Wire_work.Todo -> ()
-   | Wire_work.Claimed _ | Wire_work.InProgress _
-   | Wire_work.AwaitingVerification _ | Wire_work.Done _
-   | Wire_work.Cancelled _ ->
+   | Wire_tasks.Todo -> ()
+   | Wire_tasks.Claimed _ | Wire_tasks.InProgress _
+   | Wire_tasks.AwaitingVerification _ | Wire_tasks.Done _
+   | Wire_tasks.Cancelled _ ->
        Alcotest.fail "expected Todo");
   Alcotest.(check bool) "t-todo no unanswered_rejection" true
     (Option.is_none r_todo.unanswered_rejection);
@@ -276,30 +276,30 @@ let test_live_graphql_roundtrip_all_lifecycles_and_rejections () =
   Alcotest.(check (option string)) "nonblank description" (Some "Details here")
     r_claim.description;
   (match r_claim.goal_link with
-   | Wire_work.Unlinked -> ()
-   | Wire_work.Linked g -> Alcotest.failf "expected Unlinked, got %s" g);
+   | Wire_tasks.Unlinked -> ()
+   | Wire_tasks.Linked g -> Alcotest.failf "expected Unlinked, got %s" g);
   (match r_claim.status with
-   | Wire_work.Claimed { assignee; claimed_at } ->
+   | Wire_tasks.Claimed { assignee; claimed_at } ->
        Alcotest.(check string) "claim assignee" "keeper-c" assignee;
        Alcotest.(check string) "claimed_at" "2026-12-01T00:01:00Z" claimed_at
-   | Wire_work.Todo | Wire_work.InProgress _
-   | Wire_work.AwaitingVerification _ | Wire_work.Done _
-   | Wire_work.Cancelled _ ->
+   | Wire_tasks.Todo | Wire_tasks.InProgress _
+   | Wire_tasks.AwaitingVerification _ | Wire_tasks.Done _
+   | Wire_tasks.Cancelled _ ->
        Alcotest.fail "expected Claimed");
   (match r_claim.unanswered_rejection with
-   | Some { committed_at; delivery = Wire_work.Awaiting_delivery } ->
+   | Some { committed_at; delivery = Wire_tasks.Awaiting_delivery } ->
        Alcotest.(check string) "claim rej at" "2026-12-01T00:01:15Z" committed_at
-   | Some { delivery = Wire_work.Delivered; _ } | None ->
+   | Some { delivery = Wire_tasks.Delivered; _ } | None ->
        Alcotest.fail "expected Awaiting_delivery for t-claim");
   let r_prog = find "t-prog" in
   (match r_prog.unanswered_rejection with
-   | Some { committed_at; delivery = Wire_work.Delivered } ->
+   | Some { committed_at; delivery = Wire_tasks.Delivered } ->
        Alcotest.(check string) "delivered rej at"
          "2026-12-01T00:02:40Z" committed_at
-   | Some { delivery = Wire_work.Awaiting_delivery; _ } | None ->
+   | Some { delivery = Wire_tasks.Awaiting_delivery; _ } | None ->
        Alcotest.fail "expected Delivered for t-prog");
   (match (find "t-verify").status with
-   | Wire_work.AwaitingVerification
+   | Wire_tasks.AwaitingVerification
        { assignee; started_at; submitted_at; verification_id } ->
        Alcotest.(check string) "verify assignee" "keeper-v" assignee;
        Alcotest.(check string) "verify started_at" "2026-12-01T00:02:30Z"
@@ -307,31 +307,31 @@ let test_live_graphql_roundtrip_all_lifecycles_and_rejections () =
        Alcotest.(check string) "verify submitted_at" "2026-12-01T00:03:00Z"
          submitted_at;
        Alcotest.(check string) "verification_id" "vrf-99" verification_id
-   | Wire_work.Todo | Wire_work.Claimed _ | Wire_work.InProgress _
-   | Wire_work.Done _ | Wire_work.Cancelled _ ->
+   | Wire_tasks.Todo | Wire_tasks.Claimed _ | Wire_tasks.InProgress _
+   | Wire_tasks.Done _ | Wire_tasks.Cancelled _ ->
        Alcotest.fail "expected AwaitingVerification");
   (match (find "t-done").status with
-   | Wire_work.Done { assignee; completed_at; notes } ->
+   | Wire_tasks.Done { assignee; completed_at; notes } ->
        Alcotest.(check string) "done assignee" "keeper-d" assignee;
        Alcotest.(check string) "completed_at" done_at completed_at;
        Alcotest.(check (option string)) "notes" (Some "verified") notes
-   | Wire_work.Todo | Wire_work.Claimed _ | Wire_work.InProgress _
-   | Wire_work.AwaitingVerification _ | Wire_work.Cancelled _ ->
+   | Wire_tasks.Todo | Wire_tasks.Claimed _ | Wire_tasks.InProgress _
+   | Wire_tasks.AwaitingVerification _ | Wire_tasks.Cancelled _ ->
        Alcotest.fail "expected Done");
   (match (find "t-cancel").status with
-   | Wire_work.Cancelled { cancelled_by; cancelled_at = decoded_at; reason } ->
+   | Wire_tasks.Cancelled { cancelled_by; cancelled_at = decoded_at; reason } ->
        Alcotest.(check string) "cancelled_by" "operator" cancelled_by;
        Alcotest.(check string) "cancelled_at" cancelled_at decoded_at;
        Alcotest.(check (option string)) "reason" (Some "superseded") reason
-   | Wire_work.Todo | Wire_work.Claimed _ | Wire_work.InProgress _
-   | Wire_work.AwaitingVerification _ | Wire_work.Done _ ->
+   | Wire_tasks.Todo | Wire_tasks.Claimed _ | Wire_tasks.InProgress _
+   | Wire_tasks.AwaitingVerification _ | Wire_tasks.Done _ ->
        Alcotest.fail "expected Cancelled");
   (* Corrupt backlog -> TasksBacklogUnavailable fails closed *)
   let recovery_path = Workspace_backlog.backlog_recovery_path config in
   if Sys.file_exists recovery_path then Unix.unlink recovery_path;
   write_raw (Workspace_backlog.backlog_path config) "{corrupt";
   Workspace_backlog.invalidate_backlog_cache config;
-  match Wire_work.decode_tasks_graphql (run_query ()) with
+  match Wire_tasks.decode_tasks_graphql (run_query ()) with
   | Ok _ -> Alcotest.fail "expected Error on TasksBacklogUnavailable"
   | Error msg ->
       Alcotest.(check bool)
@@ -350,7 +350,7 @@ let test_atd_writer_denormalize_roundtrip () =
     |> Yojson.Safe.from_string
     |> Norm.wrap_graphql_data
   in
-  match Wire_work.decode_tasks_graphql envelope with
+  match Wire_tasks.decode_tasks_graphql envelope with
   | Ok _ -> Alcotest.fail "expected Error"
   | Error msg ->
       Alcotest.(check bool) "contains detail" true

@@ -2,9 +2,9 @@
     [Query.keeperAsks], and [Query.scheduledAutomation] (page + detail).
 
     Exercises the exact percent-encoded [GET /graphql?query=...] URLs built by
-    [Wire_fleet.dashboard_shell_path], [Wire_work.keeper_asks_path],
-    [Wire_work.schedules_path], [Wire_work.schedule_page_path], and
-    [Wire_work.schedule_history_path] against live [Masc.Graphql_api.handle_query]
+    [Wire_fleet.dashboard_shell_path], [Wire_approvals.keeper_asks_path],
+    [Wire_schedules.schedules_path], [Wire_schedules.schedule_page_path], and
+    [Wire_schedules.schedule_history_path] against live [Masc.Graphql_api.handle_query]
     and decodes the server's JSON responses through the TUI ATD decoders. *)
 
 open Masc_tui_core
@@ -16,7 +16,8 @@ module Keeper_ask_store = Masc.Keeper_ask_store
 module Surface_ref = Masc.Surface_ref
 module Schedule_dispatch_receipt = Masc.Schedule_dispatch_receipt
 module Wire_fleet = Masc_tui_protocol.Wire_fleet
-module Wire_work = Masc_tui_protocol.Wire_work
+module Wire_schedules = Masc_tui_protocol.Wire_schedules
+module Wire_approvals = Masc_tui_protocol.Wire_approvals
 module Shell_query = Masc_tui_protocol.Dashboard_shell_graphql_query
 module Asks_query = Masc_tui_protocol.Keeper_asks_graphql_query
 module Page_query = Masc_tui_protocol.Scheduled_automation_page_graphql_query
@@ -165,20 +166,20 @@ let test_generated_queries_and_get_paths () =
     (contains_name ~name:"scheduledAutomation" detail_atd);
   let paths =
     [ ("dashboard_shell_path", Wire_fleet.dashboard_shell_path)
-    ; ("keeper_asks_path fleet", Wire_work.keeper_asks_path ())
+    ; ("keeper_asks_path fleet", Wire_approvals.keeper_asks_path ())
     ; ( "keeper_asks_path single"
-      , Wire_work.keeper_asks_path ~keeper:"alpha" ~include_resolved:true () )
-    ; ("schedules_path", Wire_work.schedules_path ())
-    ; ("schedules_path cursor", Wire_work.schedules_path ~cursor:"cur-1" ())
+      , Wire_approvals.keeper_asks_path ~keeper:"alpha" ~include_resolved:true () )
+    ; ("schedules_path", Wire_schedules.schedules_path ())
+    ; ("schedules_path cursor", Wire_schedules.schedules_path ~cursor:"cur-1" ())
     ; ( "schedule_page_path"
-      , Wire_work.schedule_page_path
+      , Wire_schedules.schedule_page_path
           { active_only = false
           ; keeper = Some "alpha"
           ; cursor = Some "cur-1"
           ; generation = 1
           } )
     ; ( "schedule_history_path"
-      , Wire_work.schedule_history_path
+      , Wire_schedules.schedule_history_path
           { schedule_id = "sched-1"; instance_id = "si-1"; generation = 1 } )
     ]
   in
@@ -191,7 +192,7 @@ let test_generated_queries_and_get_paths () =
     paths;
   let page_uri =
     Uri.of_string
-      (Wire_work.schedule_page_path
+      (Wire_schedules.schedule_page_path
          { active_only = false
          ; keeper = Some "alpha"
          ; cursor = Some "cur-1"
@@ -396,64 +397,64 @@ let test_live_keeper_asks_roundtrip () =
        Alcotest.fail (Keeper_ask_store.withdraw_failure_to_string err));
   let fleet_open =
     ok_or_fail "decode fleet open asks"
-      (Wire_work.decode_asks_snapshot
+      (Wire_approvals.decode_asks_snapshot
          (exec_get_path ~config ~reads_keeper:(fun _ -> true)
-            (Wire_work.keeper_asks_path ~include_resolved:false ())))
+            (Wire_approvals.keeper_asks_path ~include_resolved:false ())))
   in
   Alcotest.(check (list string)) "fleet open ask IDs"
     [ "ask-open"; "ask-beta" ]
-    (List.map (fun (r : Wire_work.ask_row) -> r.ask_id) fleet_open);
+    (List.map (fun (r : Wire_approvals.ask_row) -> r.ask_id) fleet_open);
   Alcotest.(check (list string)) "each ask names the Keeper that asked"
     [ "alpha"; "beta" ]
-    (List.map (fun (r : Wire_work.ask_row) -> r.keeper) fleet_open);
+    (List.map (fun (r : Wire_approvals.ask_row) -> r.keeper) fleet_open);
   let open_row = List.hd fleet_open in
   Alcotest.(check (option string)) "context" (Some "needs rollout choice")
     open_row.context;
   let q0 = List.hd open_row.questions in
-  Alcotest.(check bool) "mode Ask_multi" true (q0.mode = Wire_work.Ask_multi);
+  Alcotest.(check bool) "mode Ask_multi" true (q0.mode = Wire_approvals.Ask_multi);
   Alcotest.(check bool) "allow_free_text" true q0.allow_free_text;
   Alcotest.(check (option string)) "free_text_hint" (Some "or describe")
     q0.free_text_hint;
   Alcotest.(check (list string)) "choice ids" [ "c1"; "c2" ]
-    (List.map (fun (c : Wire_work.ask_choice) -> c.choice_id) q0.choices);
+    (List.map (fun (c : Wire_approvals.ask_choice) -> c.choice_id) q0.choices);
   let alpha_all =
     ok_or_fail "decode alpha asks incl resolved"
-      (Wire_work.decode_asks_snapshot
+      (Wire_approvals.decode_asks_snapshot
          (exec_get_path ~config ~reads_keeper:(fun k -> String.equal k "alpha")
-            (Wire_work.keeper_asks_path ~keeper:"alpha" ~include_resolved:true
+            (Wire_approvals.keeper_asks_path ~keeper:"alpha" ~include_resolved:true
                ())))
   in
   Alcotest.(check int) "alpha has 3 asks" 3 (List.length alpha_all);
   let find_ask id =
     match
       List.find_opt
-        (fun (r : Wire_work.ask_row) -> String.equal r.ask_id id)
+        (fun (r : Wire_approvals.ask_row) -> String.equal r.ask_id id)
         alpha_all
     with
     | Some r -> r
     | None -> Alcotest.failf "missing ask %s" id
   in
   Alcotest.(check bool) "ask-open resolution" true
-    ((find_ask "ask-open").resolution = Wire_work.Ask_open);
+    ((find_ask "ask-open").resolution = Wire_approvals.Ask_open);
   (match (find_ask "ask-answered").resolution with
-   | Wire_work.Ask_answered { answered_at; question_ids } ->
+   | Wire_approvals.Ask_answered { answered_at; question_ids } ->
        Alcotest.(check (float 0.001)) "answered_at" 1015.0 answered_at;
        Alcotest.(check (list string)) "answered question_ids" [ "q2" ]
          question_ids
-   | Wire_work.Ask_open | Wire_work.Ask_withdrawn _ ->
+   | Wire_approvals.Ask_open | Wire_approvals.Ask_withdrawn _ ->
        Alcotest.fail "expected Ask_answered");
   (match (find_ask "ask-withdrawn").resolution with
-   | Wire_work.Ask_withdrawn { reason; withdrawn_at } ->
+   | Wire_approvals.Ask_withdrawn { reason; withdrawn_at } ->
        Alcotest.(check string) "withdrawn reason" "superseded" reason;
        Alcotest.(check (float 0.001)) "withdrawn_at" 1025.0 withdrawn_at
-   | Wire_work.Ask_open | Wire_work.Ask_answered _ ->
+   | Wire_approvals.Ask_open | Wire_approvals.Ask_answered _ ->
        Alcotest.fail "expected Ask_withdrawn");
   Alcotest.(check string) "unknown keeper returns NotFound error"
     "keeper has no recorded questions"
     (expect_err "ghost keeper"
-       (Wire_work.decode_asks_snapshot
+       (Wire_approvals.decode_asks_snapshot
           (exec_get_path ~config ~reads_keeper:(fun _ -> true)
-             (Wire_work.keeper_asks_path ~keeper:"ghost" ()))))
+             (Wire_approvals.keeper_asks_path ~keeper:"ghost" ()))))
 
 let human ?display_name id : Schedule_domain.actor =
   { id; kind = Schedule_domain.Human_operator; display_name }
@@ -562,21 +563,21 @@ let test_live_scheduled_automation_page_and_detail_roundtrip () =
          ~schedule_id:"sched-cancelled" ~cancellation
          ~withdraw_queued_wakes:(fun _ _ -> Ok ()))
   in
-  (* Active schedules snapshot via Wire_work.schedules_path *)
+  (* Active schedules snapshot via Wire_schedules.schedules_path *)
   let active_rows, next_cursor =
     ok_or_fail "decode active schedules"
-      (Wire_work.decode_schedules_snapshot
-         (exec_get_path ~config (Wire_work.schedules_path ())))
+      (Wire_schedules.decode_schedules_snapshot
+         (exec_get_path ~config (Wire_schedules.schedules_path ())))
   in
   Alcotest.(check (option string)) "no next cursor for 2 rows" None next_cursor;
   Alcotest.(check (list string)) "active schedules omit cancelled"
     [ "sched-keeper"; "sched-lane" ]
     (List.sort String.compare
-       (List.map (fun (r : Wire_work.schedule_row) -> r.schedule_id) active_rows));
+       (List.map (fun (r : Wire_schedules.schedule_row) -> r.schedule_id) active_rows));
   let find_row id =
     match
       List.find_opt
-        (fun (r : Wire_work.schedule_row) -> String.equal r.schedule_id id)
+        (fun (r : Wire_schedules.schedule_row) -> String.equal r.schedule_id id)
         active_rows
     with
     | Some r -> r
@@ -589,25 +590,25 @@ let test_live_scheduled_automation_page_and_detail_roundtrip () =
   (match
      Option.bind keeper_row.observation (fun obs -> obs.payload_text)
    with
-   | Some (Wire_work.Schedule_prompt msg) ->
+   | Some (Wire_schedules.Schedule_prompt msg) ->
        Alcotest.(check string) "keeper wake prompt" "check release CI" msg
-   | Some (Wire_work.Schedule_action _) | None ->
+   | Some (Wire_schedules.Schedule_action _) | None ->
        Alcotest.fail "expected Schedule_prompt");
   let lane_row = find_row "sched-lane" in
   Alcotest.(check bool) "lane last_disposition succeeded" true
-    (lane_row.last_disposition = Wire_work.Wake_succeeded);
+    (lane_row.last_disposition = Wire_schedules.Wake_succeeded);
   (match Option.bind lane_row.observation (fun obs -> obs.payload_text) with
-   | Some (Wire_work.Schedule_action pretty) ->
+   | Some (Wire_schedules.Schedule_action pretty) ->
        Alcotest.(check bool) "lane action JSON contains tick" true
          (contains_name ~name:"tick" pretty)
-   | Some (Wire_work.Schedule_prompt _) | None ->
+   | Some (Wire_schedules.Schedule_prompt _) | None ->
        Alcotest.fail "expected Schedule_action");
-  (* Filtered page via Wire_work.schedule_page_path *)
+  (* Filtered page via Wire_schedules.schedule_page_path *)
   let filtered =
     ok_or_fail "decode filtered page"
-      (Wire_work.decode_schedule_page
+      (Wire_schedules.decode_schedule_page
          (exec_get_path ~config
-            (Wire_work.schedule_page_path
+            (Wire_schedules.schedule_page_path
                { active_only = false
                ; keeper = Some "alpha"
                ; cursor = None
@@ -615,31 +616,31 @@ let test_live_scheduled_automation_page_and_detail_roundtrip () =
                })))
   in
   Alcotest.(check (list string)) "filtered rows" [ "sched-keeper" ]
-    (List.map (fun (r : Wire_work.schedule_row) -> r.schedule_id) filtered.rows);
+    (List.map (fun (r : Wire_schedules.schedule_row) -> r.schedule_id) filtered.rows);
   Alcotest.(check (option int)) "filtered total" (Some 1) filtered.total;
   Alcotest.(check (option int)) "filtered active" (Some 1) filtered.active;
   (* Invalid cursor returns structured Error *)
   let bad_cur_err =
     expect_err "invalid cursor"
-      (Wire_work.decode_schedule_page
+      (Wire_schedules.decode_schedule_page
          (exec_get_path ~config
-            (Wire_work.schedules_path ~cursor:"not-a-valid-cursor" ())))
+            (Wire_schedules.schedules_path ~cursor:"not-a-valid-cursor" ())))
   in
   Alcotest.(check bool) "invalid cursor prefixed" true
     (String.starts_with ~prefix:"schedule cursor rejected: " bad_cur_err);
-  (* Exact schedule detail via Wire_work.schedule_history_path *)
-  let detail_query : Wire_work.schedule_history_query =
+  (* Exact schedule detail via Wire_schedules.schedule_history_path *)
+  let detail_query : Wire_schedules.schedule_history_query =
     { schedule_id = "sched-lane"
     ; instance_id = lane_req.Schedule_domain.schedule_instance_id
     ; generation = 1
     }
   in
   let detail_json =
-    exec_get_path ~config (Wire_work.schedule_history_path detail_query)
+    exec_get_path ~config (Wire_schedules.schedule_history_path detail_query)
   in
   let history =
     ok_or_fail "decode schedule history"
-      (Wire_work.decode_schedule_history detail_query detail_json)
+      (Wire_schedules.decode_schedule_history detail_query detail_json)
   in
   Alcotest.(check string) "detail schedule_id" "sched-lane"
     history.request.schedule_id;
@@ -651,19 +652,19 @@ let test_live_scheduled_automation_page_and_detail_roundtrip () =
   Alcotest.(check string) "instance mismatch rejected"
     "schedule changed; refresh the schedule list"
     (expect_err "instance mismatch"
-       (Wire_work.decode_schedule_history
+       (Wire_schedules.decode_schedule_history
           { detail_query with instance_id = "wrong-instance" }
           detail_json));
   (* Missing schedule returns NotFound error *)
-  let missing_query : Wire_work.schedule_history_query =
+  let missing_query : Wire_schedules.schedule_history_query =
     { schedule_id = "no-such-schedule"; instance_id = "si-0"; generation = 1 }
   in
   Alcotest.(check string) "missing schedule error"
     "schedule is no longer in the ledger"
     (expect_err "missing schedule"
-       (Wire_work.decode_schedule_history missing_query
+       (Wire_schedules.decode_schedule_history missing_query
           (exec_get_path ~config
-             (Wire_work.schedule_history_path missing_query))))
+             (Wire_schedules.schedule_history_path missing_query))))
 
 let test_fail_closed_and_error_envelopes () =
   let gql_err =
@@ -673,33 +674,33 @@ let test_fail_closed_and_error_envelopes () =
   ignore (expect_err "shell gql error"
             (Wire_fleet.decode_dashboard_shell ~observed_at gql_err) : string);
   ignore (expect_err "asks gql error"
-            (Wire_work.decode_asks_snapshot gql_err) : string);
+            (Wire_approvals.decode_asks_snapshot gql_err) : string);
   ignore (expect_err "schedule page gql error"
-            (Wire_work.decode_schedule_page gql_err) : string);
-  let hq : Wire_work.schedule_history_query =
+            (Wire_schedules.decode_schedule_page gql_err) : string);
+  let hq : Wire_schedules.schedule_history_query =
     { schedule_id = "s1"; instance_id = "si-1"; generation = 1 }
   in
   ignore (expect_err "schedule detail gql error"
-            (Wire_work.decode_schedule_history hq gql_err) : string);
+            (Wire_schedules.decode_schedule_history hq gql_err) : string);
   Alcotest.(check string) "KeeperAsksUnavailable" "ask store down"
     (expect_err "asks unavailable"
-       (Wire_work.decode_asks_snapshot
+       (Wire_approvals.decode_asks_snapshot
           (Yojson.Safe.from_string
              {|{ "data": { "keeperAsks": { "__typename": "KeeperAsksUnavailable", "detail": "ask store down" } } }|})));
   Alcotest.(check string) "ScheduledAutomationInvalidId" "blank id"
     (expect_err "detail invalid id"
-       (Wire_work.decode_schedule_history hq
+       (Wire_schedules.decode_schedule_history hq
           (Yojson.Safe.from_string
              {|{ "data": { "scheduledAutomation": { "__typename": "ScheduledAutomationInvalidId", "detail": "blank id" } } }|})));
   ignore
     (expect_err "page decoder rejects ScheduledAutomationDetail"
-       (Wire_work.decode_schedule_page
+       (Wire_schedules.decode_schedule_page
           (Yojson.Safe.from_string
              {|{ "data": { "scheduledAutomation": { "__typename": "ScheduledAutomationDetail", "scheduleId": "s1" } } }|}))
       : string);
   ignore
     (expect_err "detail decoder rejects ScheduledAutomationPage"
-       (Wire_work.decode_schedule_history hq
+       (Wire_schedules.decode_schedule_history hq
           (Yojson.Safe.from_string
              {|{ "data": { "scheduledAutomation": { "__typename": "ScheduledAutomationPage", "requestCount": 0 } } }|}))
       : string)

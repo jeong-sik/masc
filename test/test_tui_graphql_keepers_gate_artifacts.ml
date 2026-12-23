@@ -3,7 +3,7 @@
     [Query.publishedArtifact].
 
     Exercises the exact percent-encoded [GET /graphql?query=...] URLs built by
-    [Wire_fleet.keepers_turns_path], [Wire_work.gate_path],
+    [Wire_fleet.keepers_turns_path], [Wire_gate.gate_path],
     [Wire_artifacts.published_artifacts_path], and
     [Wire_artifacts.published_artifact_detail_path] against live
     [Masc.Graphql_api.handle_query] and decodes the server's JSON responses
@@ -15,7 +15,7 @@ module Rules_types = Keeper_approval_queue_rules_types
 module A = Published_artifact
 module S = Published_artifact_store
 module Wire_fleet = Masc_tui_protocol.Wire_fleet
-module Wire_work = Masc_tui_protocol.Wire_work
+module Wire_gate = Masc_tui_protocol.Wire_gate
 module Wire_artifacts = Masc_tui_protocol.Wire_artifacts
 module Turns_query = Masc_tui_protocol.Keeper_turns_graphql_query
 module Gate_query = Masc_tui_protocol.Dashboard_gate_graphql_query
@@ -168,7 +168,7 @@ let test_generated_queries_and_get_paths () =
       Alcotest.(check bool) (label ^ " fits 7500B URL budget") true
         (String.length path <= 7500))
     [ ("keepers_turns_path", Wire_fleet.keepers_turns_path)
-    ; ("gate_path", Wire_work.gate_path)
+    ; ("gate_path", Wire_gate.gate_path)
     ; ("published_artifacts_path", Wire_artifacts.published_artifacts_path)
     ; ("published_artifact_detail_path (latest)", detail_latest)
     ; ("published_artifact_detail_path (rev 2)", detail_rev2)
@@ -281,8 +281,8 @@ let test_dashboard_gate_roundtrip () =
   ignore
     (ok_or_fail "set gate mode"
        (Keeper_gate_mode.set config ~actor:"op" Keeper_gate_mode.Auto_judge));
-  let json = exec_get_path ~config Wire_work.gate_path in
-  let snap = ok_or_fail "decode_gate_snapshot" (Wire_work.decode_gate_snapshot json) in
+  let json = exec_get_path ~config Wire_gate.gate_path in
+  let snap = ok_or_fail "decode_gate_snapshot" (Wire_gate.decode_gate_snapshot json) in
   Alcotest.(check (option string)) "no pending_error" None snap.pending_error;
   Alcotest.(check int) "1 pending item" 1 (List.length snap.pending);
   let p0 = List.hd snap.pending in
@@ -306,16 +306,16 @@ let test_dashboard_gate_roundtrip () =
   (match snap.hitl with
    | Some h ->
        Alcotest.(check bool) "gate_mode = Auto_judge" true
-         (h.gate_mode.mode = Wire_work.Gate_auto_judge);
+         (h.gate_mode.mode = Wire_gate.Gate_auto_judge);
        Alcotest.(check bool) "gate_mode configured" true h.gate_mode.configured;
        Alcotest.(check string) "auto judge without a lane is unavailable"
          "unavailable" h.gate_mode.state
    | None -> Alcotest.fail "expected hitl status in GraphQL dashboardGate");
   (* Player caller without CanReadState fails closed. *)
   let denied_json =
-    exec_get_path ~config ~caller:(player_caller ()) Wire_work.gate_path
+    exec_get_path ~config ~caller:(player_caller ()) Wire_gate.gate_path
   in
-  ignore (expect_err "player denied dashboardGate" (Wire_work.decode_gate_snapshot denied_json))
+  ignore (expect_err "player denied dashboardGate" (Wire_gate.decode_gate_snapshot denied_json))
 
 let publish_fixture ~base_path ?id ?expected_revision ~format ~title ~summary content =
   let update =

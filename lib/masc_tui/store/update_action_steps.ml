@@ -456,7 +456,7 @@ let step_settings_pane_lr ~now (m : Model.t) (dir : Keymap.move_dir) =
    operator saw. Until [/health] has named it there is nothing true to name,
    so the key posts nothing and says why. *)
 let request_goal_transition ~now (m : Model.t) ~level ~toast
-    (g : Wire_work.goal) action =
+    (g : Wire_goals.goal) action =
   match Update_nav.expected_workspace_of m with
   | Some expected_workspace ->
       ( Model.with_toast ~now ~level toast m
@@ -477,9 +477,9 @@ let request_goal_transition ~now (m : Model.t) ~level ~toast
           m
       , [] )
 
-let goal_action_on_approve ~now (m : Model.t) (g : Wire_work.goal) =
+let goal_action_on_approve ~now (m : Model.t) (g : Wire_goals.goal) =
   match g.phase with
-  | Wire_work.Awaiting_confirmation -> (
+  | Wire_goals.Awaiting_confirmation -> (
       let rev_opt =
         match g.criterion_revision with
         | Some r when not (String.equal (String.trim r) "") -> Some (String.trim r)
@@ -506,48 +506,48 @@ let goal_action_on_approve ~now (m : Model.t) (g : Wire_work.goal) =
                     (criterion_revision / workspace / runtime instance)")
               m
           , [] ))
-  | Wire_work.Executing ->
+  | Wire_goals.Executing ->
       request_goal_transition ~now m ~level:Model.Toast_info
         ~toast:
           (Say.make
              ~ko:("목표 완료 검증 요청: " ^ g.title)
              ~en:("Requesting goal completion verification: " ^ g.title))
-        g Wire_work.Request_complete
-  | Wire_work.Verifying ->
+        g Wire_goals.Request_complete
+  | Wire_goals.Verifying ->
       ( Model.with_toast ~now ~level:Model.Toast_info
           (Say.make ~ko:"목표가 현재 검증 진행 중입니다"
              ~en:"Goal is already verifying")
           m
       , [] )
-  | Wire_work.Paused _ ->
+  | Wire_goals.Paused _ ->
       request_goal_transition ~now m ~level:Model.Toast_info
         ~toast:
           (Say.make ~ko:("목표 재개 요청: " ^ g.title) ~en:("Resuming goal: " ^ g.title))
-        g Wire_work.Resume
-  | Wire_work.Blocked _ ->
+        g Wire_goals.Resume
+  | Wire_goals.Blocked _ ->
       request_goal_transition ~now m ~level:Model.Toast_info
         ~toast:
           (Say.make ~ko:("목표 차단 해제: " ^ g.title) ~en:("Unblocking goal: " ^ g.title))
-        g Wire_work.Unblock
-  | Wire_work.Completed | Wire_work.Dropped ->
+        g Wire_goals.Unblock
+  | Wire_goals.Completed | Wire_goals.Dropped ->
       request_goal_transition ~now m ~level:Model.Toast_info
         ~toast:
           (Say.make ~ko:("목표 재개(Reopen): " ^ g.title) ~en:("Reopening goal: " ^ g.title))
-        g Wire_work.Reopen
+        g Wire_goals.Reopen
 
-let goal_action_on_stop ~now (m : Model.t) (g : Wire_work.goal) =
+let goal_action_on_stop ~now (m : Model.t) (g : Wire_goals.goal) =
   match g.phase with
-  | Wire_work.Paused _ ->
+  | Wire_goals.Paused _ ->
       Update_nav.open_inline_modal m (Nav.Goal_drop g.id)
-  | Wire_work.Executing
-  | Wire_work.Verifying
-  | Wire_work.Awaiting_confirmation
-  | Wire_work.Blocked _ ->
+  | Wire_goals.Executing
+  | Wire_goals.Verifying
+  | Wire_goals.Awaiting_confirmation
+  | Wire_goals.Blocked _ ->
       request_goal_transition ~now m ~level:Model.Toast_info
         ~toast:
           (Say.make ~ko:("목표 일시정지 요청: " ^ g.title) ~en:("Pausing goal: " ^ g.title))
-        g Wire_work.Pause
-  | Wire_work.Completed | Wire_work.Dropped ->
+        g Wire_goals.Pause
+  | Wire_goals.Completed | Wire_goals.Dropped ->
       ( Model.with_toast ~now ~level:Model.Toast_info
           (Say.make ~ko:"이미 종료된 목표입니다 ([a] 재개)"
              ~en:"Goal is already terminal ([a] to reopen)")
@@ -865,7 +865,7 @@ let request_keeper_interrupt ?(from_escape = false) ~now ~keeper ~target
 
 let expected_ws_pair (m : Model.t) =
   Option.map
-    (fun (ws : Wire_work.expected_workspace) -> (ws.base_path, ws.masc_root))
+    (fun (ws : Wire_common.expected_workspace) -> (ws.base_path, ws.masc_root))
     (Update_nav.expected_workspace_of m)
 
 let dispatch_keeper_lifecycle ~now ~op ~toast ~include_expected_workspace

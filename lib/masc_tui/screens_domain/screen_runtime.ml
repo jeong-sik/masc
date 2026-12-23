@@ -5042,7 +5042,7 @@ let render_tools_usage ~(model : Model.t) ~cache ~(rect : Rect.t)
           | Observed.Value { data = ev; _ } ->
               let q_line =
                 match ev.queue with
-                | Wire_work.Gate_queue_ready qs ->
+                | Wire_gate.Gate_queue_ready qs ->
                     let fmt_opt = function
                       | Some v -> Printf.sprintf "%.1fs" v
                       | None -> "—"
@@ -5052,7 +5052,7 @@ let render_tools_usage ~(model : Model.t) ~cache ~(rect : Rect.t)
                       qs.depth (fmt_opt qs.p50_wait_sec)
                       (fmt_opt qs.p95_wait_sec)
                       (fmt_opt qs.oldest_pending_sec) ev.window_minutes
-                | Wire_work.Gate_queue_unavailable err ->
+                | Wire_gate.Gate_queue_unavailable err ->
                     "Queue unavailable: " ^ H.redact_secrets_in_text err
               in
               plain q_line
@@ -5069,7 +5069,7 @@ let render_tools_usage ~(model : Model.t) ~cache ~(rect : Rect.t)
                          (Say.make ~ko:"도구 거부 상위"
                             ~en:"Top Tool Rejections"))
                     :: List.map
-                         (fun (r : Wire_work.gate_tool_rejection_row) ->
+                         (fun (r : Wire_gate.gate_tool_rejection_row) ->
                            plain
                              (Printf.sprintf "  [%3d] %s · %s" r.count r.tool
                                 (H.redact_secrets_in_text r.reason)))

@@ -312,7 +312,7 @@ let test_telemetry_on_runtime_still_rereads_efficiency () =
   Alcotest.(check bool)
     "telemetry on Runtime re-reads efficiency" true (reads_efficiency cmds)
 
-let empty_schedule_page : Wire_work.schedule_page =
+let empty_schedule_page : Wire_schedules.schedule_page =
   { rows = []; next_cursor = None; total = Some 0; active = Some 0;
     due = Some 0; delivered = Some 0; dispatch_failed = Some 0 }
 
@@ -862,7 +862,7 @@ let test_work_entry_shares_the_current_planning_read () =
   check "first key after an idle deadline rereads" 1 (snd (work_key ~now:read.deadline_ns goals));
   check "the previous epoch cannot fill the view" 1
     (View_fetches.fetches_for_current_view { tasks with epoch = Epoch.next tasks.epoch });
-  let snapshot : Wire_work.planning_snapshot = { goals = []; tasks = [] } in
+  let snapshot : Wire_planning.planning_snapshot = { goals = []; tasks = [] } in
   let refreshing =
     Observed.known ~observed_at:t0 snapshot |> Observed.invalidate |> Observed.reserve read
   in
@@ -916,7 +916,7 @@ let with_runtime_tab tab (m : Model.t) =
 let with_infra_tab tab (m : Model.t) =
   { m with infra = { m.infra with active_tab = tab } }
 
-let empty_harness_health : Wire_work.harness_health =
+let empty_harness_health : Wire_verification.harness_health =
   {
     generated_at = 0.0;
     scope_note = "";
@@ -1422,9 +1422,9 @@ let rocq_inspector auth_session =
     work = Work_store.set_verification_dive_tab Work_store.Verif_tab_rocq m.work }
 ;;
 
-let receipt : Wire_work.verification_rocq =
+let receipt : Wire_verification.verification_rocq =
   { updated_at = "2026-12-10T09:00:00Z";
-    rocq = Wire_work.Rocq.Unavailable NO_REGISTRY }
+    rocq = Wire_verification.Rocq.Unavailable NO_REGISTRY }
 ;;
 
 let rocq_reads cmds =
@@ -1482,7 +1482,7 @@ let verified_receipt =
   let suite =
     Rocq_registry.of_fields ~name:"demo" ~namespace:"Demo" ~proof:"proofs/demo/Demo.v"
       ~extraction:"lib/demo/demo_laws" ~listed:2 |> Result.get_ok in
-  { receipt with rocq = Wire_work.Rocq.Verified {
+  { receipt with rocq = Wire_verification.Rocq.Verified {
       verified_at = receipt.updated_at; prover = "The Rocq Prover, version 9.3.1"; ocaml = "5.3.0";
       inputs_sha256 = String.make 64 'a'; results = [suite, 3] } }
 ;;

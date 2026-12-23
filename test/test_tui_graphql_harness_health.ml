@@ -4,11 +4,11 @@
     Exercises the exact query generated from
     [lib/masc_tui/protocol/harness_health_graphql.atd] against live
     [Masc.Graphql_api.handle_query] and decodes the server's JSON responses
-    through [Masc_tui_protocol.Wire_work.decode_harness_health]. *)
+    through [Masc_tui_protocol.Wire_verification.decode_harness_health]. *)
 
 module Graphql_api = Masc.Graphql_api
 module Workspace = Masc.Workspace
-module Wire_work = Masc_tui_protocol.Wire_work
+module Wire_verification = Masc_tui_protocol.Wire_verification
 module Hh_query = Masc_tui_protocol.Harness_health_graphql_query
 module Calibration = Masc.Eval_calibration
 module Review = Masc.Task.Anti_rationalization
@@ -48,16 +48,16 @@ let ok_or_fail label = function
 
 let harness_decision_testable =
   let pp fmt = function
-    | Wire_work.Harness_approve -> Format.pp_print_string fmt "Harness_approve"
-    | Wire_work.Harness_reject -> Format.pp_print_string fmt "Harness_reject"
+    | Wire_verification.Harness_approve -> Format.pp_print_string fmt "Harness_approve"
+    | Wire_verification.Harness_reject -> Format.pp_print_string fmt "Harness_reject"
   in
   let equal a b =
     match (a, b) with
-    | Wire_work.Harness_approve, Wire_work.Harness_approve
-    | Wire_work.Harness_reject, Wire_work.Harness_reject ->
+    | Wire_verification.Harness_approve, Wire_verification.Harness_approve
+    | Wire_verification.Harness_reject, Wire_verification.Harness_reject ->
         true
-    | Wire_work.Harness_approve, Wire_work.Harness_reject
-    | Wire_work.Harness_reject, Wire_work.Harness_approve ->
+    | Wire_verification.Harness_approve, Wire_verification.Harness_reject
+    | Wire_verification.Harness_reject, Wire_verification.Harness_approve ->
         false
   in
   Alcotest.testable pp equal
@@ -77,10 +77,10 @@ let contains_substring ~needle haystack =
 let test_generated_path_and_omitted_fields () =
   Alcotest.(check bool)
     "harness_health_path uses GET /graphql?query=" true
-    (String.starts_with ~prefix:"/graphql?query=" Wire_work.harness_health_path);
+    (String.starts_with ~prefix:"/graphql?query=" Wire_verification.harness_health_path);
   Alcotest.(check bool)
     "harness_health_path under 7500-char GET limit" true
-    (String.length Wire_work.harness_health_path < 7500);
+    (String.length Wire_verification.harness_health_path < 7500);
   Alcotest.(check bool)
     "harnessHealth query omits gateDistribution" false
     (contains_substring ~needle:"gateDistribution" Hh_query.query);
@@ -96,7 +96,7 @@ let test_live_harness_health_roundtrip () =
   in
   let empty =
     ok_or_fail "empty harnessHealth"
-      (Wire_work.decode_harness_health (Yojson.Safe.from_string empty_resp.body))
+      (Wire_verification.decode_harness_health (Yojson.Safe.from_string empty_resp.body))
   in
   Alcotest.(check string) "empty status idle" "idle" empty.evaluator_status;
   Alcotest.(check int) "empty total_verdicts" 0 empty.calibration.total_verdicts;
@@ -190,7 +190,7 @@ let test_live_harness_health_roundtrip () =
           Alcotest.failf "%s returned 400: %s" label resp.body);
       let snap =
         ok_or_fail label
-          (Wire_work.decode_harness_health (Yojson.Safe.from_string resp.body))
+          (Wire_verification.decode_harness_health (Yojson.Safe.from_string resp.body))
       in
       Alcotest.(check string) "status healthy" "healthy" snap.evaluator_status;
       Alcotest.(check (option (float 1e-6))) "fallback_ratio"
@@ -205,7 +205,7 @@ let test_live_harness_health_roundtrip () =
       let find_row tid =
         match
           List.find_opt
-            (fun (r : Wire_work.harness_verdict_row) ->
+            (fun (r : Wire_verification.harness_verdict_row) ->
               String.equal r.task_id tid)
             snap.recent_verdicts
         with
@@ -215,34 +215,34 @@ let test_live_harness_health_roundtrip () =
       let r_ok = find_row "task-hh-ok" in
       Alcotest.(check string) "ok gate" "structured_tool" r_ok.gate;
       Alcotest.(check harness_decision_testable) "ok decision"
-        Wire_work.Harness_approve r_ok.decision;
+        Wire_verification.Harness_approve r_ok.decision;
       Alcotest.(check string) "ok reason empty" "" r_ok.reason;
       Alcotest.(check string) "ok verdict empty reason" "approve"
-        (Wire_work.harness_verdict_label r_ok);
+        (Wire_verification.harness_verdict_label r_ok);
       Alcotest.(check (option string)) "ok fallback_reason" None
         r_ok.fallback_reason;
       let r_ok_reason = find_row "task-hh-ok-reason" in
       Alcotest.(check string) "ok-reason gate" "structured_tool"
         r_ok_reason.gate;
       Alcotest.(check harness_decision_testable) "ok-reason decision"
-        Wire_work.Harness_approve r_ok_reason.decision;
+        Wire_verification.Harness_approve r_ok_reason.decision;
       Alcotest.(check string) "ok-reason reason" "all checks green"
         r_ok_reason.reason;
       Alcotest.(check string) "ok-reason verdict" "approve:all checks green"
-        (Wire_work.harness_verdict_label r_ok_reason);
+        (Wire_verification.harness_verdict_label r_ok_reason);
       Alcotest.(check (option string)) "ok-reason fallback_reason" None
         r_ok_reason.fallback_reason;
       let r_rej = find_row "task-hh-rej" in
       Alcotest.(check string) "rej gate" "evaluator_unavailable" r_rej.gate;
       Alcotest.(check harness_decision_testable) "rej decision"
-        Wire_work.Harness_reject r_rej.decision;
+        Wire_verification.Harness_reject r_rej.decision;
       Alcotest.(check string) "rej reason preserves colon" "missing:proof"
         r_rej.reason;
       Alcotest.(check string)
         "rej verdict preserves colon in reason" "reject:missing:proof"
-        (Wire_work.harness_verdict_label r_rej);
+        (Wire_verification.harness_verdict_label r_rej);
       Alcotest.(check string) "rej verdict empty reason" "reject"
-        (Wire_work.format_harness_verdict Wire_work.Harness_reject "");
+        (Wire_verification.format_harness_verdict Wire_verification.Harness_reject "");
       Alcotest.(check (option string))
         "rej fallback_reason" (Some "timeout") r_rej.fallback_reason)
     [ ("formatted query", Hh_query.query)
@@ -256,7 +256,7 @@ let test_fail_closed_on_errors_blank_task_id_and_malformed () =
       ; ("errors", `List [ `Assoc [ ("message", `String "denied") ] ])
       ]
   in
-  (match Wire_work.decode_harness_health err_env with
+  (match Wire_verification.decode_harness_health err_env with
   | Ok _ -> Alcotest.fail "expected GraphQL errors to fail closed"
   | Error msg -> Alcotest.(check string) "error message" "denied" msg);
   let blank_task =
@@ -274,7 +274,7 @@ let test_fail_closed_on_errors_blank_task_id_and_malformed () =
             "fallbackReason":null,"notesHash":""}],
           "recentVerdictsUnreadableCount":0}}}|}
   in
-  (match Wire_work.decode_harness_health blank_task with
+  (match Wire_verification.decode_harness_health blank_task with
   | Ok _ -> Alcotest.fail "expected blank taskId to fail closed"
   | Error _ -> ());
   let unknown_enum =
@@ -290,11 +290,11 @@ let test_fail_closed_on_errors_blank_task_id_and_malformed () =
           "recentVerdicts":[],
           "recentVerdictsUnreadableCount":0}}}|}
   in
-  (match Wire_work.decode_harness_health unknown_enum with
+  (match Wire_verification.decode_harness_health unknown_enum with
   | Ok _ -> Alcotest.fail "expected unknown HarnessRailStatus to fail closed"
   | Error _ -> ());
   let bad_shape = Yojson.Safe.from_string {|{"data":{"harnessHealth":{}}}|} in
-  match Wire_work.decode_harness_health bad_shape with
+  match Wire_verification.decode_harness_health bad_shape with
   | Ok _ -> Alcotest.fail "expected malformed harnessHealth to fail closed"
   | Error _ -> ()
 

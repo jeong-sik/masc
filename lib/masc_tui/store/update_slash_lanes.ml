@@ -402,7 +402,7 @@ let addon ~now (m : Model.t) (act : Slash.addon_action) =
   | Slash.Addon_ask_answer { declaration_id; ask_id; answers_json } -> (
       let decoded =
         match Yojson.Safe.from_string answers_json with
-        | json -> Wire_work.decode_ask_answers json
+        | json -> Wire_approvals.decode_ask_answers json
         | exception Yojson.Json_error error -> Error error
       in
       match decoded with

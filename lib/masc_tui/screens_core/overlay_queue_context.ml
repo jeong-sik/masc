@@ -913,7 +913,7 @@ let render_queue_context_drawer grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
             let scheds = Work_store.schedules_list model.work in
             let sorted =
               List.sort
-                (fun (a : Wire_work.schedule_row) (b : Wire_work.schedule_row) ->
+                (fun (a : Wire_schedules.schedule_row) (b : Wire_schedules.schedule_row) ->
                   let ma =
                     Option.equal String.equal a.payload_keeper_name (Some keeper)
                   in
@@ -963,25 +963,25 @@ let render_queue_context_drawer grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                 let row_r = Rect.make ~x:body_r.x ~y:py ~w:body_r.w ~h:1 in
                 let g, st_style =
                   match s.status with
-                  | Wire_work.Sched_running -> (Glyph.Live_working, acc_st)
-                  | Wire_work.Sched_due -> (Glyph.Action_required, attn_st)
-                  | Wire_work.Sched_scheduled -> (Glyph.Live_healthy, ok_st)
-                  | Wire_work.Sched_succeeded -> (Glyph.Check_mark, ok_st)
-                  | Wire_work.Sched_failed -> (Glyph.Live_failing, crit_st)
-                  | Wire_work.Sched_cancelled | Wire_work.Sched_expired ->
+                  | Wire_schedules.Sched_running -> (Glyph.Live_working, acc_st)
+                  | Wire_schedules.Sched_due -> (Glyph.Action_required, attn_st)
+                  | Wire_schedules.Sched_scheduled -> (Glyph.Live_healthy, ok_st)
+                  | Wire_schedules.Sched_succeeded -> (Glyph.Check_mark, ok_st)
+                  | Wire_schedules.Sched_failed -> (Glyph.Live_failing, crit_st)
+                  | Wire_schedules.Sched_cancelled | Wire_schedules.Sched_expired ->
                       (Glyph.Live_idle, whisper_st)
                 in
                 let disp =
                   match s.last_disposition with
-                  | Wire_work.Wake_succeeded ->
+                  | Wire_schedules.Wake_succeeded ->
                       Glyph.to_utf8 Glyph.Check_mark ^ " ok"
-                  | Wire_work.Wake_failed (Some r) ->
+                  | Wire_schedules.Wake_failed (Some r) ->
                       Glyph.to_utf8 Glyph.Live_failing ^ " fail: " ^ r
-                  | Wire_work.Wake_failed None ->
+                  | Wire_schedules.Wake_failed None ->
                       Glyph.to_utf8 Glyph.Live_failing ^ " fail"
-                  | Wire_work.Wake_running ->
+                  | Wire_schedules.Wake_running ->
                       Glyph.to_utf8 Glyph.Live_working ^ " running"
-                  | Wire_work.Wake_never -> Glyph.to_utf8 Glyph.Missing_absent
+                  | Wire_schedules.Wake_never -> Glyph.to_utf8 Glyph.Missing_absent
                 in
                 let target =
                   match s.payload_keeper_name with

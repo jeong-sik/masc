@@ -80,10 +80,10 @@ let parse_schedule_repeat raw =
     |> List.filter (fun w -> not (String.equal w ""))
   in
   match words with
-  | [ "once" ] -> Ok Wire_work.Repeat_once
+  | [ "once" ] -> Ok Wire_schedules.Repeat_once
   | [ "every"; delay ] ->
       Result.map
-        (fun interval_sec -> Wire_work.Repeat_every { interval_sec })
+        (fun interval_sec -> Wire_schedules.Repeat_every { interval_sec })
         (parse_schedule_delay delay)
   | _ ->
       Error
@@ -208,7 +208,7 @@ let submit_inline_modal ~now (m : Model.t) =
               in
               match
                 List.find_opt
-                  (fun (v : Wire_work.verification_request) ->
+                  (fun (v : Wire_verification.verification_request) ->
                     String.equal v.request_id verification_id)
                   (Work_store.verifications_list m.work)
               with
@@ -235,7 +235,7 @@ let submit_inline_modal ~now (m : Model.t) =
                                   {
                                     task_id = v.task_id;
                                     verification_id;
-                                    verdict = Wire_work.Verdict_reject { reason };
+                                    verdict = Wire_verification.Verdict_reject { reason };
                                     notes;
                                   };
                             };
@@ -246,7 +246,7 @@ let submit_inline_modal ~now (m : Model.t) =
                   (Model.modal_field_value ~key:"verdict" modal)
               in
               let reason = Model.modal_field_value ~key:"reason" modal in
-              if not (Wire_work.is_valid_notes_hash notes_hash) then
+              if not (Wire_verification.is_valid_notes_hash notes_hash) then
                 set_modal_error
                   "notes_hash must be 64 lowercase hex characters"
               else
@@ -306,7 +306,7 @@ let submit_inline_modal ~now (m : Model.t) =
                             Cmd.Post_goal_transition
                               {
                                 goal_id;
-                                action = Wire_work.Drop;
+                                action = Wire_goals.Drop;
                                 note = Some note;
                                 expected_workspace;
                               };
@@ -503,7 +503,7 @@ let submit_inline_modal ~now (m : Model.t) =
               with
               | Some expected_workspace, Some inst_id
                 when not (String.equal (String.trim inst_id) "") ->
-                  let req : Wire_work.goal_confirmation_request =
+                  let req : Wire_goals.goal_confirmation_request =
                     {
                       goal_id;
                       criterion_revision;
@@ -1053,20 +1053,20 @@ let submit_inline_modal ~now (m : Model.t) =
               let notes_raw =
                 String.trim (Model.modal_field_value ~key:"task_notes" modal)
               in
-              match Wire_work.task_transition_action_of_string action_raw with
+              match Wire_tasks.task_transition_action_of_string action_raw with
               | None ->
                   set_modal_error
                     "Action must be one of: claim, start, release, submit_for_verification"
               | Some action -> (
                   match action with
-                  | Wire_work.Task_submit_for_verification
+                  | Wire_tasks.Task_submit_for_verification
                     when String.equal notes_raw "" ->
                       set_modal_error
                         "Notes are required when submitting a task for verification"
-                  | Wire_work.Task_claim
-                  | Wire_work.Task_start
-                  | Wire_work.Task_release
-                  | Wire_work.Task_submit_for_verification ->
+                  | Wire_tasks.Task_claim
+                  | Wire_tasks.Task_start
+                  | Wire_tasks.Task_release
+                  | Wire_tasks.Task_submit_for_verification ->
                       let notes =
                         if String.equal notes_raw "" then None
                         else Some notes_raw
@@ -1089,18 +1089,18 @@ let submit_inline_modal ~now (m : Model.t) =
               let assignable_res =
                 match
                   List.find_opt
-                    (fun (t : Wire_work.task) -> String.equal t.id task_id)
+                    (fun (t : Wire_tasks.task) -> String.equal t.id task_id)
                     (Work_store.tasks m.work)
                 with
                 | Some tk -> (
                     match tk.status with
-                    | Wire_work.Done _ | Wire_work.Cancelled _ ->
+                    | Wire_tasks.Done _ | Wire_tasks.Cancelled _ ->
                         Error "Finished or cancelled tasks cannot be linked to a goal"
-                    | Wire_work.Todo
-                    | Wire_work.Claimed _
-                    | Wire_work.InProgress _
-                    | Wire_work.AwaitingVerification _ ->
-                        Wire_work.check_goal_link_assignable tk)
+                    | Wire_tasks.Todo
+                    | Wire_tasks.Claimed _
+                    | Wire_tasks.InProgress _
+                    | Wire_tasks.AwaitingVerification _ ->
+                        Wire_tasks.check_goal_link_assignable tk)
                 | None -> Ok ()
               in
               match assignable_res with
@@ -1160,7 +1160,7 @@ let submit_inline_modal ~now (m : Model.t) =
                         else measure_kind
                       in
                       Result.map Option.some
-                        (Wire_work.parse_goal_measure_input
+                        (Wire_goals.parse_goal_measure_input
                            ~kind:effective_kind ~spec:measure_spec)
                 in
                 match measure_res with
@@ -1235,7 +1235,7 @@ let submit_inline_modal ~now (m : Model.t) =
               in
               let ws_pair =
                 Option.map
-                  (fun (ws : Wire_work.expected_workspace) ->
+                  (fun (ws : Wire_common.expected_workspace) ->
                     (ws.base_path, ws.masc_root))
                   (expected_workspace_of m)
               in

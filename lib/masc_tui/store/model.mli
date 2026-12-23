@@ -163,7 +163,7 @@ type palette_mode =
   | Palette_models
   | Palette_discord_replies of {
       epoch : Epoch.t;
-      workspace : Wire_work.expected_workspace;
+      workspace : Wire_common.expected_workspace;
       sources : discord_source list;
     }
 
@@ -223,7 +223,7 @@ type ask_question_draft = {
 }
 
 type ask_modal_row =
-  | Ask_row_choice of int * Wire_work.ask_choice
+  | Ask_row_choice of int * Wire_approvals.ask_choice
   | Ask_row_free_text
   | Ask_row_skip
 
@@ -233,7 +233,7 @@ type ask_live_status =
   | Ask_live_closed
 
 type ask_modal = {
-  ask : Wire_work.ask_row;
+  ask : Wire_approvals.ask_row;
   lane_addon_declaration_id : string option;
   question_idx : int;
   cursor : int;
@@ -783,7 +783,7 @@ val modal_update_active_field :
   (string -> string) -> inline_modal_state -> inline_modal_state
 val modal_cycle_field : delta:int -> inline_modal_state -> inline_modal_state
 
-val tool_approval_markdown : lang:Say.lang -> Wire_work.held_tool_approval -> string
+val tool_approval_markdown : lang:Say.lang -> Wire_approvals.held_tool_approval -> string
 (** The full approval request, including the reason when one was supplied. *)
 
 (** {1 Dedicated Ask Answer Modal State & Pure Transitions} *)
@@ -799,18 +799,18 @@ val ask_choice_index_of_char : char -> int option
 
 val empty_ask_question_draft : ask_question_draft
 val ask_modal_for :
-  ?preselect_choice_1based:int -> Wire_work.ask_row -> ask_modal
+  ?preselect_choice_1based:int -> Wire_approvals.ask_row -> ask_modal
 val ask_modal_for_lane_addon : Wire_runtime.lane_addon_ask_row -> ask_modal
-val ask_modal_current_question : ask_modal -> Wire_work.ask_question option
-val ask_modal_rows : Wire_work.ask_question -> ask_modal_row list
+val ask_modal_current_question : ask_modal -> Wire_approvals.ask_question option
+val ask_modal_rows : Wire_approvals.ask_question -> ask_modal_row list
 val ask_modal_current_row : ask_modal -> ask_modal_row option
 val ask_question_draft_for :
-  ask_modal -> Wire_work.ask_question -> ask_question_draft
+  ask_modal -> Wire_approvals.ask_question -> ask_question_draft
 val ask_question_response :
-  ask_modal -> Wire_work.ask_question -> Wire_work.ask_response option
+  ask_modal -> Wire_approvals.ask_question -> Wire_approvals.ask_response option
 val ask_modal_all_answered : ask_modal -> bool
 val ask_modal_build_answers :
-  ask_modal -> ((string * Wire_work.ask_response) list, int) result
+  ask_modal -> ((string * Wire_approvals.ask_response) list, int) result
 val ask_live_status : t -> string -> ask_live_status
 (** Derive whether [ask_id] is still open, in-flight, or already
     answered/withdrawn in live [m.attention]. *)
@@ -819,7 +819,7 @@ val ask_modal_move_cursor : delta:int -> ask_modal -> ask_modal
 val ask_modal_set_cursor : int -> ask_modal -> ask_modal
 val ask_modal_scroll_prompt : ?max_scroll:int -> delta:int -> ask_modal -> ask_modal
 val ask_modal_prompt_markdown :
-  compact:bool -> Wire_work.ask_row -> Wire_work.ask_question -> string
+  compact:bool -> Wire_approvals.ask_row -> Wire_approvals.ask_question -> string
 val ask_modal_select_question : int -> ask_modal -> ask_modal
 val ask_modal_step_question : delta:int -> ask_modal -> ask_modal
 val ask_modal_set_editing_free_text : bool -> ask_modal -> ask_modal

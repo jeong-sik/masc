@@ -332,16 +332,16 @@ let keeper_tab_max_scroll ~embedded (m : Model.t) ~name ~tab =
         let n_tasks =
           List.length
             (List.filter
-               (fun (tk : Wire_work.task) ->
+               (fun (tk : Wire_tasks.task) ->
                  match tk.status with
-                 | Wire_work.Claimed { assignee; _ }
-                 | Wire_work.InProgress { assignee; _ }
-                 | Wire_work.AwaitingVerification { assignee; _ }
-                 | Wire_work.Done { assignee; _ } ->
+                 | Wire_tasks.Claimed { assignee; _ }
+                 | Wire_tasks.InProgress { assignee; _ }
+                 | Wire_tasks.AwaitingVerification { assignee; _ }
+                 | Wire_tasks.Done { assignee; _ } ->
                      String.equal assignee name
-                 | Wire_work.Cancelled { cancelled_by; _ } ->
+                 | Wire_tasks.Cancelled { cancelled_by; _ } ->
                      String.equal cancelled_by name
-                 | Wire_work.Todo -> false)
+                 | Wire_tasks.Todo -> false)
                (Work_store.tasks m.work))
         in
         let n_scheds =
@@ -571,7 +571,7 @@ let dive_max_scroll (m : Model.t) active =
   | Nav.Verification_inspector req_id -> (
       match
         List.find_opt
-          (fun (v : Wire_work.verification_request) ->
+          (fun (v : Wire_verification.verification_request) ->
             String.equal v.request_id req_id)
           (Work_store.verifications_list m.work)
       with
@@ -1938,7 +1938,7 @@ let apply_move (m : Model.t) dir =
                                 let asks = Work_store.open_asks work0 in
                                 let rec find i = function
                                   | [] -> None
-                                  | (a : Wire_work.ask_row) :: rest ->
+                                  | (a : Wire_approvals.ask_row) :: rest ->
                                       if String.equal a.ask_id ask.ask_id then
                                         Some i
                                       else find (i + 1) rest

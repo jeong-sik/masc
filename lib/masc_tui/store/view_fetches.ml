@@ -915,7 +915,7 @@ let fetches_for_inspector ~force (m : Model.t) =
             else
               match
                 List.find_opt
-                  (fun (v : Wire_work.verification_request) ->
+                  (fun (v : Wire_verification.verification_request) ->
                     String.equal v.request_id req_id)
                   (Work_store.verifications_list m.work)
               with

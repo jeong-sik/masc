@@ -1001,7 +1001,7 @@ let render_inline_action_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                       let sample =
                         goals
                         |> List.filteri (fun i _ -> i < 4)
-                        |> List.map (fun (g : Wire_work.goal) -> g.id)
+                        |> List.map (fun (g : Wire_goals.goal) -> g.id)
                         |> String.concat ", "
                       in
                       "Goals: " ^ sample

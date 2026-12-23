@@ -38,7 +38,8 @@
  (action
   (diff music-rules.mjs music-rules.built.mjs)))
 
-;; The same questions for the OCaml functions and for the JavaScript module.
+;; The same questions for the OCaml functions and for the JavaScript module. It
+;; takes seconds, so a pull request answers them too, in its type check.
 
 (executable
  (name ask)
@@ -53,7 +54,7 @@
    (run ./ask.exe))))
 
 (rule
- (alias runtest)
+ (aliases check runtest)
  (deps music-rules.mjs)
  (action
   (run node %{dep:compare.mjs} %{dep:answers.jsonl})))

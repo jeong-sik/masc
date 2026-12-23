@@ -761,7 +761,8 @@ Proof.
   - replace (j - next s) with 0 by lia. simpl. rewrite app_nil_r. reflexivity.
 Qed.
 
-Lemma numbers_go_on : forall lane o (s : place lane) j upto pieces pieces',
+Lemma numbers_go_on : forall lane o (s : place lane) j upto
+    (pieces pieces' : list (piece lane)),
   next s <= j -> j <= upto ->
   numbers pieces' = numbers (push o s j pieces) ++ seq j (upto - j) ->
   numbers pieces' = numbers pieces ++ seq (next s) (upto - next s).

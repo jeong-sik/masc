@@ -756,6 +756,34 @@ let test_an_idle_turn_after_a_clock_change () =
   Alcotest.(check bool) "older candidates remain" true combined.has_more
 ;;
 
+let test_scan_boundary_checks_finished_turn () =
+  with_workspace
+  @@ fun ws ->
+  attach ws "alpha";
+  append_page ws "alpha" (fun write ->
+    for number = 1 to Turns.turns_looked_at + 1 do
+      let at = ws.now -. float_of_int (Turns.turns_looked_at + 3 - number) in
+      let opened = open_turn ws "alpha" ~write ~at number in
+      close_turn_at ws "alpha" ~write ~opened at
+    done);
+  let newest = Turns.turns_looked_at + 2 in
+  recorded_at_opening ws "alpha" newest ~closed_at:ws.now [ ticket "T-1" ];
+  let page = read ws [ "alpha" ] in
+  check_names "only the retained post" [ Printf.sprintf "alpha %d" newest ] page;
+  check_unread "an ordered log can cross retention at the limit" [] page;
+  attach ws "beta";
+  let first = open_turn ws "beta" ~at:(ws.now +. 1000.) 1 in
+  close_turn_at ws "beta" ~opened:first (ws.now +. 1000.);
+  append_page ws "beta" (fun write ->
+    for number = 2 to newest do
+      let at = ws.now +. float_of_int number in
+      let opened = open_turn ws "beta" ~write ~at number in
+      close_turn_at ws "beta" ~write ~opened at
+    done);
+  let page = read ws [ "beta" ] in
+  check_unread "a retained turn outside the full window ranks before the cursor" [ "beta" ] page
+;;
+
 (* Makes the line that starts at [at] undecodable and moves no other line. *)
 let spoil_line ws keeper ~at =
   let path = log_path ws keeper in
@@ -1073,6 +1101,7 @@ let () =
       , [ case "they go back over every Keeper" test_pages_go_back_over_every_keeper
         ; case "they end where the ledger does" test_the_pages_end_where_the_ledger_does
         ; case "an idle turn after a clock change" test_an_idle_turn_after_a_clock_change
+        ; case "the scan boundary checks a finished turn" test_scan_boundary_checks_finished_turn
         ; case "what does not read of one Keeper hides no other"
             test_what_does_not_read_of_one_keeper_hides_no_other
         ] )

@@ -120,8 +120,8 @@ type page =
             ledger can still tell about. A turn entirely before the oldest
             retained call is not itself a reason to offer another page. *)
   ; unread : unread list
-        (** Also names a log when the scan limit was reached across the
-            retention boundary and the remaining turns were not checked. *)
+        (** Also names a log when the next finished turn after the scan limit
+            is retained and may be skipped by pagination. *)
   }
 
 val max_first : int

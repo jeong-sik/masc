@@ -168,7 +168,7 @@ let log_unread ~keeper_name : Store.read_error -> string = function
    them. A line that does not decode ends the read: a skipped [Closed] would
    leave its turn out without a word. The turns after that line are kept. *)
 let fold_finished ~path ~keeper_name ~init ~f =
-  let line first (closed, acc) (scanned : Store.scanned) =
+  let line (closed, acc) (scanned : Store.scanned) =
     match scanned.line with
     | Error (Store.Not_json | Store.Malformed _) ->
       Scan.Stop
@@ -187,7 +187,7 @@ let fold_finished ~path ~keeper_name ~init ~f =
            ; woken_by = cause_of ~task stimuli
            }
          in
-         (match f acc ~earlier_rows:(scanned.at > first) finished with
+         (match f acc finished with
           | Scan.Continue acc -> Scan.Continue (None, acc)
           | Scan.Stop acc -> Scan.Stop (acc, None))
        | Some _ | None -> Scan.Continue (None, acc))
@@ -196,8 +196,7 @@ let fold_finished ~path ~keeper_name ~init ~f =
   | Error error -> init, Some (log_unread ~keeper_name error)
   | Ok None -> init, None
   | Ok (Some log) ->
-    let first = String.length log.prefix in
-    (match Store.scan_back log ~init:(None, init) ~f:(line first) with
+    (match Store.scan_back log ~init:(None, init) ~f:line with
      | Ok (Scan.Reached_end (_, acc)) -> acc, None
      | Ok (Scan.Stopped ended) -> ended
      | Error (Scan.Read_failed { path = _; detail }) ->
@@ -226,7 +225,7 @@ let candidates_per_log = turns_looked_at + 1
 
 (* Only the log's newest window is shared. Never cache a reader's cursor,
    the ledger boundary, attached services, permissions, or rendered posts. *)
-let recent_turns : (finished list * bool) File_version_cache.Strict.t =
+let recent_turns : (finished list * finished option) File_version_cache.Strict.t =
   File_version_cache.Strict.create ()
 ;;
 
@@ -236,24 +235,24 @@ let recent_turns : (finished list * bool) File_version_cache.Strict.t =
    stopping point in this log. Bound the scan before merging by time. *)
 let finished_of ~config ~keeper_name ~after ~since =
   let path = turn_log_path ~config ~keeper_name in
-  let visit ((count, own, _) as state) ~earlier_rows (turn : finished) =
-    if Option.exists (fun cursor -> compare_position turn.at cursor <= 0) after
+  let before_cursor (turn : finished) =
+    Option.exists (fun cursor -> compare_position turn.at cursor <= 0) after
+  in
+  let visit ((count, own, _) as state) turn =
+    if count = candidates_per_log
+    then Scan.Stop (count, own, Some turn)
+    else if before_cursor turn
     then Scan.Continue state
-    else (
-      let own = turn :: own in
-      let count = count + 1 in
-      if count = candidates_per_log
-      then Scan.Stop (count, own, earlier_rows)
-      else Scan.Continue (count, own, false))
+    else Scan.Continue (count + 1, turn :: own, None)
   in
   let decode () =
-    let (_, own, earlier_rows), problem =
-      fold_finished ~path ~keeper_name ~init:(0, [], false) ~f:visit
+    let (_, own, next), problem =
+      fold_finished ~path ~keeper_name ~init:(0, [], None) ~f:visit
     in
     let own = List.sort compare_finished own in
     match problem with
     | Some detail -> Error (own, detail)
-    | None -> Ok (own, earlier_rows)
+    | None -> Ok (own, next)
   in
   let window =
     match after with
@@ -263,11 +262,18 @@ let finished_of ~config ~keeper_name ~after ~since =
   let retained turn = calls_until turn > since in
   match window with
   | Error (own, detail) -> List.filter retained own, Some detail
-  | Ok (own, earlier_rows) ->
+  | Ok (own, next) ->
     let own = List.filter retained own in
     let problem =
-      if earlier_rows && List.compare_length_with own candidates_per_log < 0
-      then Some "the scan reached its limit across the start of the ledger and may have missed older turns"
+      if
+        Option.exists
+          (fun turn ->
+            retained turn
+            && not (before_cursor turn)
+            && (List.compare_length_with own candidates_per_log < 0
+                || List.exists (fun candidate -> compare_finished turn candidate < 0) own))
+          next
+      then Some "a retained turn outside the scan window may be skipped"
       else None
     in
     own, problem

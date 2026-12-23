@@ -176,10 +176,15 @@ let the_end_of_a_history () = with_directory (fun root ->
   let admit () = Masc.Keeper_approval_input_checkpoint.admit
     ~keeper_name ~session_dir ~identity:(identity "receipt-a") ~message:input history in
   let after = admit () |> unwrap in
+  let texts = List.map (fun (message : Agent_core.Types.message) ->
+    Agent_core.Types.text_of_content message.content) in
   Alcotest.(check (list string)) "the input follows the whole stored history"
     ["turn 1"; "turn 2"; Agent_core.Types.text_of_content input.content]
-    (List.map (fun (message : Agent_core.Types.message) ->
-       Agent_core.Types.text_of_content message.content) after.messages);
+    (texts after.messages);
+  Alcotest.(check (list string)) "what the turn held before it starts where that history does"
+    ["turn 1"; "turn 2"]
+    (texts (Masc.Keeper_turn_history.from_message_zero history ~whole:after
+              (Masc.Keeper_turn_history.checkpoint history).messages));
   let head = Masc.Keeper_checkpoint_store.agent_core_checkpoint_path
     ~session_dir ~session_id:first.session_id in
   Sys.remove head;

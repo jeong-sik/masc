@@ -1327,13 +1327,18 @@ let run_turn
         (checkpoint_persistence_error ~keeper_name:meta.name ~detail)
     | Ok () ->
     let continue_from_checkpoint = Option.is_some admitted_checkpoint in
-    let ctx_work, history, history_messages, resume_agent_core_checkpoint, user_message, user_blocks =
+    let ctx_work, history, history_messages, argument_demotion_seed, resume_agent_core_checkpoint,
+        user_message, user_blocks =
       match admitted_checkpoint with
       | Some checkpoint ->
         let history = Keeper_turn_history.Full checkpoint in
         ( Keeper_context_runtime.context_of_turn_history history
         , history
         , checkpoint.Agent_core.Checkpoint.messages
+        (* The seed is bound to the history by position, and this one is
+           whole whatever part of it the turn read. *)
+        , Keeper_turn_history.from_message_zero ctx.Keeper_run_context.history
+            ~whole:checkpoint argument_demotion_seed
         , Some checkpoint
         (* Native continuation reads the persisted input without appending
            this goal. Official vendor sessions still require explicit current
@@ -1352,6 +1357,7 @@ let run_turn
         ( ctx_work
         , ctx.Keeper_run_context.history
         , history_messages
+        , argument_demotion_seed
         , resume_agent_core_checkpoint
         , user_message
         , user_blocks )

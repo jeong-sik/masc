@@ -2422,15 +2422,16 @@ let dynamic_tools ~result_scope ?base_path ~continuation_channel ~arrived_stimul
    whose outcome is the deterministic validation failure. A missing
    checkpoint means no replay exists to correct — skipped, not an
    error. Rejects are recorded newest-first; the append restores call
-   order. The round-trips go after the last stored message and nothing
-   before it is looked at, so only the open messages are read. *)
+   order. The round-trips go after the last stored message, so the last
+   closed turn and what is open after it are read, or from as far back as
+   that part parses by itself. A call that history left without a result is
+   closed first: no message can follow it. *)
 let persist_pre_tool_rejects ~keeper_name ~session_dir ~session_id rejects =
   match rejects with
   | [] -> Ok 0
   | rejects ->
     (match
-       Keeper_checkpoint_store.load_agent_core_tail_for_save ~keeper_name ~session_dir
-         ~session_id ~from:Int.max_int
+       Keeper_turn_history.load ~keeper_name ~session_dir ~session_id ~from:Int.max_int
      with
      | Error Keeper_checkpoint_store.Not_found -> Ok 0
      | Error
@@ -2445,7 +2446,7 @@ let persist_pre_tool_rejects ~keeper_name ~session_dir ~session_id rejects =
        Error
          ("reject round-trip persistence could not load the checkpoint: "
           ^ Keeper_checkpoint_store.checkpoint_load_error_to_string error)
-     | Ok tail ->
+     | Ok history ->
        let roundtrip { call_id; tool_name; input; detail } =
          [ { origin = Llm_provider.Types.Conversation;  Agent_core.Types.role = Agent_core.Types.Assistant
            ; content =
@@ -2475,15 +2476,20 @@ let persist_pre_tool_rejects ~keeper_name ~session_dir ~session_id rejects =
          ]
        in
        let appended = List.concat_map roundtrip (List.rev rejects) in
-       let stored = tail.Keeper_checkpoint_store.checkpoint in
-       (match
-          Keeper_checkpoint_store.save_agent_core_tail_for_keeper ~keeper_name ~session_dir
-            ~history_retained:
-              (Runtime_params.get Runtime_settings.keeper_checkpoint_history_retained)
-            ~boundary:Agent_core.Checkpoint_objects.Turn_continues
-            (Keeper_checkpoint_store.tail_with_checkpoint tail
-               { stored with Agent_core.Checkpoint.messages = stored.messages @ appended })
-        with
-        | Ok _ -> Ok (List.length rejects)
-        | Error detail -> Error detail))
+       let stored = Keeper_turn_history.checkpoint history in
+       let* closed =
+         Keeper_transcript_unit.close_open_tail stored.Agent_core.Checkpoint.messages
+         |> Result.map_error (fun error ->
+           "reject round-trip persistence could not close the stored history: "
+           ^ Keeper_transcript_unit.show_structural_error error)
+       in
+       let+ (_ : Keeper_checkpoint_store.save_agent_core_outcome) =
+         Keeper_turn_history.save ~keeper_name ~session_dir
+           ~history_retained:
+             (Runtime_params.get Runtime_settings.keeper_checkpoint_history_retained)
+           ~boundary:Agent_core.Checkpoint_objects.Turn_continues
+           (Keeper_turn_history.with_checkpoint history
+              { stored with messages = closed.Keeper_transcript_unit.messages @ appended })
+       in
+       List.length rejects)
 ;;

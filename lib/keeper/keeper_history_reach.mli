@@ -11,7 +11,9 @@
 (** What names a message of the saved history. *)
 type place =
   | Last_turn_end  (** The mark the turn log's last unit ends at. *)
-  | Memory_read_end  (** The closed messages the Memory writer has read. *)
+  | Memory_read_end
+      (** The closed messages Memory has read: the last line of its commit
+          log, which an open writer holds. *)
   | Answered_front
       (** {!Keeper_carried_front.recorded_front_message}: the seed. *)
   | Runtime_ledger  (** {!Keeper_model_input_ledger.Table.names_from}. *)
@@ -21,6 +23,7 @@ type unplaced =
   | No_turn_recorded  (** The turn log has no line. *)
   | Turn_log_unread of Keeper_turn_log_store.read_error
   | Last_turn_on_another_trace of { trace : string }
+  | Memory_log_unread of Librarian_log_store.read_error
   | Turn_records_unread of { detail : string }
 
 type t =

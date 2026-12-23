@@ -384,25 +384,48 @@ let test_the_newest_closed_turn_is_always_read =
   check int "the turn's end is a place too" 240 (first_message_read tail)
 ;;
 
-(* The Memory writer read the first two turns, past the front of the last
-   request: the next range opens where it read to. *)
+(* Memory read the first two turns, past the front of the last request: the
+   next range opens where it read to. *)
+let memory_read_two_turns world = function
+  | _ :: second :: _ ->
+    Masc_test_deps.commit_memory_read ~config:world.config ~keeper_name ~trace_id
+      ~working_state:Librarian_answer.Keep second
+  | _ -> fail "the fixture's turn log closes five turns"
+;;
+
+let check_reaches_the_memory_read_end world =
+  match Reach.read ~config:world.config ~keeper_name ~trace_id with
+  | Reach.Back_to { message; place = Reach.Memory_read_end } ->
+    check int "Memory read to the second turn's end" 236 message
+  | (Reach.Back_to _ | Reach.Whole_history _) as reach -> fail (Reach.to_string reach)
+;;
+
 let test_the_memory_read_end_is_read_past =
   with_world
   @@ fun world closings ->
-  (match closings with
-   | _ :: second :: _ ->
-     Masc_test_deps.commit_memory_read ~config:world.config ~keeper_name ~trace_id
-       ~working_state:Librarian_answer.Keep second
-   | _ -> fail "the fixture's turn log closes five turns");
+  memory_read_two_turns world closings;
   let (_ : Librarian_writer.view) =
     Masc_test_deps.booted_memory_writer_view ~sw:world.sw ~config:world.config keeper_name
   in
-  (match Reach.read ~config:world.config ~keeper_name ~trace_id with
-   | Reach.Back_to { message; place = Reach.Memory_read_end } ->
-     check int "Memory read to the second turn's end" 236 message
-   | (Reach.Back_to _ | Reach.Whole_history _) as reach -> fail (Reach.to_string reach));
+  check_reaches_the_memory_read_end world;
   let tail = check_same_as_whole world in
   check int "the turn reads back past it" 100 (first_message_read tail)
+;;
+
+(* The first turn after a server start: nothing has asked the Memory writer
+   yet, and it opens while the turn is on its way to its first request. *)
+let test_the_memory_read_end_is_known_before_its_writer_opens =
+  with_world
+  @@ fun world closings ->
+  memory_read_two_turns world closings;
+  Masc_test_deps.ensure_memory_writer ~sw:world.sw ~config:world.config keeper_name;
+  check_reaches_the_memory_read_end world;
+  let writers =
+    Option.get (Keeper_memory_writers.find ~base_path:world.config.Workspace.base_path)
+  in
+  check int "asking where it read to starts no writer" 0
+    (List.length (Librarian_writers.statuses writers));
+  check int "the turn reads back past it" 100 (first_message_read (start world))
 ;;
 
 let test_the_newest_answered_front_is_read_past =
@@ -552,6 +575,8 @@ let () =
         ; test_case "with no request the newest closed turn is read" `Quick
             test_the_newest_closed_turn_is_always_read
         ; test_case "the Memory read end is read past" `Quick test_the_memory_read_end_is_read_past
+        ; test_case "the Memory read end is known before its writer opens" `Quick
+            test_the_memory_read_end_is_known_before_its_writer_opens
         ; test_case "the newest answered front is read past" `Quick
             test_the_newest_answered_front_is_read_past
         ; test_case "every runtime's grid line is read past" `Quick

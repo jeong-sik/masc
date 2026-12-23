@@ -290,6 +290,7 @@ let is_sandbox_available =
   )
 
 let with_exec_fixture
+      ?keeper_id
       ?(process = false)
       ?(always_allow = false)
       ?(bind_eio_context = false)
@@ -334,6 +335,7 @@ let with_exec_fixture
             ^ Masc.Keeper_approval_queue_result.install_error_to_string error));
       let meta =
         let meta = make_meta () in
+        let meta = { meta with keeper_id } in
         if always_allow then { meta with always_allow = Some true } else meta
       in
       create_keeper_meta_exn ~sw ~config meta;
@@ -4709,7 +4711,7 @@ let background_command_input ~config ~meta command =
 ;;
 
 let test_approved_background_execute_refused_start_settles_failed () =
-  with_exec_fixture "keeper_gate_replay_background_refused"
+  with_exec_fixture ~keeper_id:(Keeper_id.Uid.generate ()) "keeper_gate_replay_background_refused"
     (fun ~config ~meta ~publication_recovery ~ctx_work:_ ->
       check bool "this fixture's route cannot receive tool-result receipts" false
         (Masc.Keeper_client_tool_outbox_wake.route_can_consume meta);
@@ -4776,6 +4778,7 @@ max-context = 400000
 
 let test_approved_background_execute_starts_on_a_worker () =
   with_exec_fixture
+    ~keeper_id:(Keeper_id.Uid.generate ())
     ~require_sandbox:true
     ~process:true
     ~bind_eio_context:true

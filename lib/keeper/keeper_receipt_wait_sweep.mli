@@ -15,9 +15,10 @@ val settle_lost : base_path:string -> keeper_name:string -> (unit, string) resul
     The state decides, never a time limit. Every request is tried even when
     one fails; the error lists the failures.
 
-    The receipt echoes the arguments the request record kept. A request with
-    no record, or whose record is not a background Execute run's, has none to
-    echo: its receipt carries [Unknown] arguments and says so in its message.
+    A receipt echoes the request's arguments and origin only when the same
+    Keeper UID still owns the run. An outstanding wait for a missing or
+    unbound run gets [Unknown] arguments and no route. A removed Keeper
+    cannot receive even that receipt.
 
     A pending id the request store refuses as a request id is a schedule's
     receipt key ({!Keeper_receipt_wait_source}), which holds a character a

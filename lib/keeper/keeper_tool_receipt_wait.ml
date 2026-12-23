@@ -45,28 +45,25 @@ let target_of_args args =
 (* A request whose run has ended and left no receipt in the outbox had its
    receipt delivered and acknowledged already, or never written. Either way
    nothing is left to wait for. *)
-let waitable_run ~base_path ~keeper_name request_id =
-  match
-    Keeper_msg_async.load_canonical_request ~base_path ~caller:keeper_name request_id
-  with
-  | Keeper_msg_async.Absent ->
+let waitable_run ~base_path ~(meta : Keeper_meta_contract.keeper_meta) request_id =
+  let keeper_name = meta.name in
+  let absent =
     Error
       ( Tool_result.Workflow_rejection
       , "No background run of this Keeper has this request_id." )
+  in
+  match
+    Keeper_msg_async.load_canonical_request ~base_path ~caller:keeper_name request_id
+  with
+  | Keeper_msg_async.Absent | Keeper_msg_async.Rejected _ -> absent
   | Keeper_msg_async.Unreadable reason ->
     Error
       ( Tool_result.Dependency_unavailable
       , Printf.sprintf "The request record cannot be read: %s" reason )
-  | Keeper_msg_async.Rejected _ ->
-    Error
-      ( Tool_result.Workflow_rejection
-      , "No background run of this Keeper has this request_id." )
   | Keeper_msg_async.Found entry ->
     (match Keeper_execute_background.request entry with
-     | None ->
-       Error
-         ( Tool_result.Workflow_rejection
-         , "This request is not a background Execute run." )
+     | None -> absent
+     | Some run when not (Keeper_execute_background.belongs_to meta run) -> absent
      | Some _ ->
        if Keeper_receipt_wait_resolution.request_may_have_worker entry
        then Ok ()
@@ -131,12 +128,12 @@ let waitable_schedule ~base_path ~keeper_name schedule_id =
 ;;
 
 (* The id the wait is recorded under, when the target can be waited for. *)
-let waitable ~base_path ~keeper_name = function
+let waitable ~base_path ~meta = function
   | Run request_id ->
     Result.map
       (fun () -> request_id)
-      (waitable_run ~base_path ~keeper_name request_id)
-  | Schedule schedule_id -> waitable_schedule ~base_path ~keeper_name schedule_id
+      (waitable_run ~base_path ~meta request_id)
+  | Schedule schedule_id -> waitable_schedule ~base_path ~keeper_name:meta.name schedule_id
 ;;
 
 (* An execution that already waits for the request keeps it. Another
@@ -180,7 +177,7 @@ let handle
        let base_path = config.Workspace.base_path in
        let keeper_name = meta.Keeper_meta_contract.name in
        (match
-          Result.bind (waitable ~base_path ~keeper_name target) (fun request_id ->
+          Result.bind (waitable ~base_path ~meta target) (fun request_id ->
             Result.map
               (fun () -> request_id)
               (not_waited_by_another ~base_path ~keeper_name ~scope request_id))

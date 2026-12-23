@@ -2013,6 +2013,9 @@ describe('Proposal A+ Shell components', () => {
     })
 
     expect(container.querySelector('[data-testid="keeper-l2-bar"]')).toBeNull()
+    // The Keeper header hides its own copy of these five at every width, so they have to be here.
+    expect([...container.querySelectorAll('nav[data-keeper-detail-nav] .ap-subtab')].map(tab => tab.textContent))
+      .toEqual(['대화', '기억', '작업공간', '초상화 · 캔들', '설정'])
 
     // NavRail shortcut keycap badges are hidden from screen readers.
     expect(container.querySelector('.ap-rail-kbd')?.getAttribute('aria-hidden')).toBe('true')

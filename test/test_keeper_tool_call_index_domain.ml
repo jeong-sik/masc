@@ -356,6 +356,52 @@ let test_rows_between_on_an_empty_ledger () =
   Alcotest.(check int) "no rows" 0 (List.length window.entries);
   Alcotest.(check (option (float 0.0))) "no oldest row" None window.ledger_from
 
+(* The name may stand near the start of a row, past the part read first, or
+   nowhere. Only the last leaves the choice to [f]. *)
+let test_fold_spans_reads_the_rows_of_wanted_tools () =
+  with_temp_ledger @@ fun ~ledger_dir ~store ->
+  let row keeper ts fields =
+    Yojson.Safe.to_string (`Assoc (("ts", `Float ts) :: ("keeper", `String keeper) :: fields))
+  in
+  let tool name = ("tool", `String name) in
+  let long = ("output", `String (String.make 1000 'x')) in
+  let (_ : string) =
+    write_day_file ~ledger_dir ~rel:"2026-11/25.jsonl"
+      [ row "alpha" 100.0 [ tool "mail"; long ]
+      ; row "alpha" 101.0 [ tool "shell"; long ]
+      ; row "beta" 102.0 [ tool "shell"; long ]
+      ; row "alpha" 103.0 [ long; tool "mail" ]
+      ; row "alpha" 104.0 [ long; tool "shell" ]
+      ; row "alpha" 105.0 [ ("input", `Assoc [ tool "shell" ]); tool "mail" ]
+      ; row "alpha" 106.0 [ long ]
+      ]
+  in
+  let (_ : string) =
+    write_day_file ~ledger_dir ~rel:"2026-11/26.jsonl"
+      [ row "alpha" 200.0 [ tool "shell" ]; row "alpha" 201.0 [ tool "mail" ] ]
+  in
+  let span keeper_name = { Keeper_tool_call_index.keeper_name; from = 0.0; until = 1000.0 } in
+  let seen =
+    require_ok "fold"
+      (Keeper_tool_call_index.fold_spans ~store
+         ~spans:[ span "alpha"; span "beta" ]
+         ~wants:(fun ~keeper_name ~tool ->
+           List.mem (keeper_name, tool) [ ("alpha", "mail"); ("beta", "shell") ])
+         ~init:[]
+         ~f:(fun seen ~keeper_name row ->
+           (keeper_name, Yojson.Safe.Util.(to_float (member "ts" row))) :: seen))
+  in
+  Alcotest.(check (list (pair string (float 0.0))))
+    "each Keeper's wanted rows, and the row that names no tool"
+    [ ("alpha", 100.0)
+    ; ("alpha", 103.0)
+    ; ("alpha", 105.0)
+    ; ("alpha", 106.0)
+    ; ("alpha", 201.0)
+    ; ("beta", 102.0)
+    ]
+    (List.rev seen)
+
 let () =
   Systhread_host.start ~minor_heap:Minor_heap.Runtime_default ();
   Alcotest.run "keeper_tool_call_index_domain"
@@ -385,5 +431,7 @@ let () =
             test_rows_between_reads_a_window;
           Alcotest.test_case "rows_between on an empty ledger names no oldest row" `Quick
             test_rows_between_on_an_empty_ledger;
+          Alcotest.test_case "fold_spans hands over the rows of wanted tools" `Quick
+            test_fold_spans_reads_the_rows_of_wanted_tools;
         ] );
     ]

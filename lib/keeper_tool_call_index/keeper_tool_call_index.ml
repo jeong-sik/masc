@@ -445,6 +445,14 @@ let keeper_of_row json =
   | _ -> None
 ;;
 
+let tool_of_row = function
+  | `Assoc fields ->
+    (match List.assoc_opt "tool" fields with
+     | Some (`String value) -> Some value
+     | Some _ | None -> None)
+  | _ -> None
+;;
+
 let execution_id_of_row = function
   | `Assoc fields ->
     (match List.assoc_opt "execution_id" fields with
@@ -655,6 +663,12 @@ let with_ledger_file ~(before : Unix.stats) path f =
 ;;
 
 exception Continuity_unavailable of string
+
+(* A rebuild would meet the same file system: the read fails and the index
+   stays. *)
+let two_identities path =
+  Continuity_unavailable ("ledger path and its opened file differ in identity: " ^ path)
+;;
 
 let continuity_dir ledger_dir = Filename.concat ledger_dir ".continuity"
 let ledger_dir_of_day_path path = Filename.dirname (Filename.dirname path)
@@ -911,11 +925,8 @@ let advance_file
     | Read value -> value
     | Left_its_path -> raise Ledger_moved
     | Two_identities ->
-      (* A rebuild would meet the same file system: this read fails and the
-         index stays. *)
       Hashtbl.remove store.observations path;
-      raise
-        (Continuity_unavailable ("ledger path and its opened file differ in identity: " ^ path))
+      raise (two_identities path)
   in
   let regular_now () =
     match inspect_file path with
@@ -1384,32 +1395,94 @@ let select_identity_locations ~sql store ~keeper_name ~identities =
       Ok (List.concat (List.rev batches)))
 ;;
 
+let row_changed path = Error ("indexed ledger row no longer matches its identity: " ^ path)
+
+(* The index names complete rows only, so a file too short for one is no
+   longer the file it read. *)
+let read_bytes channel ~path ~from ~len =
+  seek_in channel from;
+  match In_channel.really_input_string channel len with
+  | Some bytes -> Ok bytes
+  | None -> row_changed path
+;;
+
+let read_row channel (path, offset, length, keeper, ts, execution_id) =
+  let* line = read_bytes channel ~path ~from:offset ~len:length in
+  let* json =
+    try Ok (Yojson.Safe.from_string line) with
+    | Yojson.Json_error _ -> Error ("indexed ledger row is no longer readable: " ^ path)
+  in
+  if keeper_of_row json = Some keeper && ts_of_row json = Some ts
+     && execution_id_of_row json = execution_id
+  then Ok json
+  else row_changed path
+;;
+
+(* Enough of a row to name its tool. The writer puts the name before the
+   call's input and output, which are nearly all of a row: in 41,006 rows of
+   17 day files read on 2026-12-23 the name ended by byte 133, and a row was
+   6.6 KB on average. *)
+let row_start_bytes = 256
+
+(* The tool a row names, read from the start of the row. [None] when the start
+   ends before the name does: then only the whole row can tell. *)
+let tool_in_row_start start =
+  let exception Named of string in
+  let field () name lexer lexbuf =
+    if String.equal name "tool"
+    then raise_notrace (Named (Yojson.Safe.read_string lexer lexbuf))
+    else Yojson.Safe.skip_json lexer lexbuf
+  in
+  match Yojson.Safe.read_fields field () (Yojson.init_lexer ()) (Lexing.from_string start) with
+  | () -> None
+  | exception Named tool -> Some tool
+  | exception Yojson.Json_error _ -> None
+;;
+
 (* Each row is read, checked and handed to [f] before the next one is read,
    so a caller that keeps only a small projection never holds the parsed
-   bodies of the whole selection at once. *)
-let map_locations ~files ~f locations =
-  let rec loop acc = function
-    | [] -> Ok (List.rev acc)
-    | ((path, offset, length, keeper, ts, execution_id) as location) :: rest ->
-      let* line =
-        match String_map.find_opt path files with
-        | None -> Error ("no indexed day file for row: " ^ path)
-        | Some file ->
-          (match Fs_compat.read_slice_for_file ~file ~path ~from:offset ~len:length with
-           | None -> raise Ledger_moved
-           | Some line -> Ok line)
-      in
-      let* json =
-        try Ok (Yojson.Safe.from_string line) with
-        | Yojson.Json_error _ -> Error ("indexed ledger row is no longer readable: " ^ path)
-      in
-      if String.length line = length
-         && keeper_of_row json = Some keeper && ts_of_row json = Some ts
-         && execution_id_of_row json = execution_id
-      then loop (match f location json with Some value -> value :: acc | None -> acc) rest
-      else Error ("indexed ledger row no longer matches its identity: " ^ path)
+   bodies of the whole selection at once. Rows that follow each other in one
+   day file are read through one open of it.
+
+   The rows of a tool [wants] refuses do not reach [f], and are read no
+   further than the tool's name. On 2026-12-23 a page of the connector feed
+   wanted 184 of 4,973 rows. Reading every one of them whole, through its own
+   open, kept each other reader of the ledger waiting for up to 4.6 s. *)
+let map_locations ?(wants = Fun.const true) ~files ~f locations =
+  let refused = Option.fold ~none:false ~some:(fun tool -> not (wants tool)) in
+  let rec rows_of_file channel ~path acc = function
+    | ((row_path, offset, length, _, _, _) as location) :: rest
+      when String.equal row_path path ->
+      let* start = read_bytes channel ~path ~from:offset ~len:(Int.min length row_start_bytes) in
+      if refused (tool_in_row_start start)
+      then rows_of_file channel ~path acc rest
+      else
+        let* json = read_row channel location in
+        if refused (tool_of_row json)
+        then rows_of_file channel ~path acc rest
+        else (
+          match f location json with
+          | Some value -> rows_of_file channel ~path (value :: acc) rest
+          | None -> rows_of_file channel ~path acc rest)
+    | ([] | _ :: _) as rest -> Ok (acc, rest)
   in
-  loop [] locations
+  let rec by_file acc = function
+    | [] -> Ok (List.rev acc)
+    | (path, _, _, _, _, _) :: _ as locations ->
+      (match String_map.find_opt path files with
+       | None -> Error ("no indexed day file for row: " ^ path)
+       | Some before ->
+         (match
+            with_ledger_file ~before path (fun channel ->
+              rows_of_file channel ~path acc locations)
+          with
+          | Read read ->
+            let* acc, rest = read in
+            by_file acc rest
+          | Left_its_path -> raise Ledger_moved
+          | Two_identities -> raise (two_identities path)))
+  in
+  by_file [] locations
 ;;
 
 let rows_of_locations ~files locations = map_locations ~files ~f:(fun _ json -> Some json) locations
@@ -1551,7 +1624,7 @@ type span =
 (* SQLite reads a negative LIMIT as no limit. *)
 let no_row_limit = -1
 
-let fold_spans ~store ~spans ~init ~f =
+let fold_spans ~store ~spans ~wants ~init ~f =
   let refused { from; until; keeper_name = _ } =
     if not (Float.is_finite from && Float.is_finite until) then
       Some "fold_spans: the window bounds must be finite"
@@ -1571,9 +1644,11 @@ let fold_spans ~store ~spans ~init ~f =
           in
           let accumulated = ref folded in
           let* (_ : unit list) =
-            map_locations ~files locations ~f:(fun _ row ->
-              accumulated := f !accumulated ~keeper_name row;
-              None)
+            map_locations ~files locations
+              ~wants:(fun tool -> wants ~keeper_name ~tool)
+              ~f:(fun _ row ->
+                accumulated := f !accumulated ~keeper_name row;
+                None)
           in
           Ok !accumulated)
         (Ok init) spans)

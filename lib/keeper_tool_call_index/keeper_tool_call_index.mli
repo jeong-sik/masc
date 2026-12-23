@@ -138,6 +138,7 @@ type span =
 val fold_spans :
   store:Dated_jsonl.t ->
   spans:span list ->
+  wants:(keeper_name:string -> tool:string -> bool) ->
   init:'a ->
   f:('a -> keeper_name:string -> Yojson.Safe.t -> 'a) ->
   ('a, string) result
@@ -149,10 +150,15 @@ val fold_spans :
     are the caller's bound. Each body is dropped before the next row is read,
     so a caller that keeps a few facts of each row holds only those.
 
-    [f] runs in the blocking worker and may be run again from [init] when the
-    ledger moves under the read: keep the accumulator immutable and use no Eio
-    or other effects. A step that can refuse a row carries the refusal in its
-    accumulator; it says nothing about the index. *)
+    A row whose tool [wants] refuses does not reach [f], and costs a read of
+    its first bytes instead of the whole row. A row that names no tool
+    reaches [f].
+
+    [wants] and [f] run in the blocking worker and may be run again, [f] from
+    [init], when the ledger moves under the read: keep the accumulator
+    immutable and use no Eio or other effects. A step that can refuse a row
+    carries the refusal in its accumulator; it says nothing about the
+    index. *)
 
 val by_execution_ids :
   store:Dated_jsonl.t ->

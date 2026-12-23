@@ -1281,10 +1281,6 @@ let keeper_context_status_with_outcome
                        ])))))
 ;;
 
-let keeper_context_status_json ~config ~meta ~ctx_work =
-  (keeper_context_status_with_outcome ~config ~meta ~ctx_work).raw_output
-;;
-
 (* --- Explicit memory write surface ------------------------------- *)
 
 include (Keeper_tool_memory_validation :

@@ -13,7 +13,6 @@ type edit_preparation_error =
   | Edit_resource_unavailable of string
 
 let fs_write_mode_to_string = Keeper_tool_write_mode.to_string
-let valid_fs_write_mode_strings = Keeper_tool_write_mode.valid_strings
 
 let fs_guidance_text = Keeper_tool_filesystem_guidance.text
 

@@ -4,9 +4,8 @@
     [fs_write_mode] is [Keeper_tool_write_mode.t]. [prepared_edit]
     and [prepared_write] are the handles of a prepared file.
     [edit_preparation_error] says why an edit could not be prepared.
-    [fs_write_mode_to_string] and [valid_fs_write_mode_strings] name the write
-    modes, and [fs_guidance_text] renders a guidance value as the text of a
-    tool answer.
+    [fs_write_mode_to_string] names a write mode, and [fs_guidance_text]
+    renders a guidance value as the text of a tool answer.
     [Keeper_tool_filesystem_runtime] includes this module. *)
 
 (* The write mode is defined once in [Keeper_tool_write_mode], shared with the
@@ -25,8 +24,6 @@ type edit_preparation_error =
   | Edit_resource_unavailable of string
 
 val fs_write_mode_to_string : fs_write_mode -> string
-
-val valid_fs_write_mode_strings : string list
 
 val fs_guidance_text : Keeper_tool_filesystem_guidance.t -> string
 

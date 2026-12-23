@@ -120,11 +120,6 @@ let withholding_kind = function
     Review_failed
       ("review failed: " ^ Yojson.Safe.to_string (Typesafeai_client.failure_to_yojson failure))
 
-let permits_publication obs =
-  match withholding_kind obs with
-  | Not_withheld -> true
-  | Needs_revision | Review_failed _ -> false
-
 let run ?(observe = fun _ -> ()) ~clock ~keeper_id ~input ~proposed () =
   let finish observation = observe observation; observation in
   if proposed = [] then finish (Skipped No_contexts) else

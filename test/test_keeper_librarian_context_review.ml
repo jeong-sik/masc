@@ -259,7 +259,8 @@ let test_case ~base_path ~registry scenario () =
         Alcotest.(check string) "missing review policy is a typed skip" "skipped" (member "status" json |> text);
         Alcotest.(check bool) "missing policy records a render reason" true (member "reason" json <> `Null);
         Alcotest.(check bool) "a skipped review preserves the existing publication decision" true
-          (Keeper_librarian_context_review.permits_publication observation);
+          (Keeper_librarian_context_review.withholding_kind observation
+           = Keeper_librarian_context_review.Not_withheld);
         Alcotest.(check int) "missing policy makes no review request" count (List.length !requests)));
   let replayed = Runs.replay (Filename.concat base_path Runs.storage_filename) in
   let replayed_run = Runs.get replayed ~run_id:run.run_id |> Option.get in

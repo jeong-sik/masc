@@ -257,9 +257,6 @@ let of_local_rejection = function
   | Runtime_unavailable | Runtime_contract | Input_contract | Output_requirement | Preparation_failed
   | Seats_full -> empty
 
-let of_disposition disposition = of_local_rejection (local_rejection disposition)
-;;
-
 type native_family = Codex | Claude | Claude_admission | Antigravity | Host
 [@@deriving yojson]
 type measured_capacity = { actual_chars : int; max_chars : int } [@@deriving yojson]

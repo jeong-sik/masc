@@ -1717,10 +1717,10 @@ let test_source_bound_write_discards_stale_claim_and_recreates () =
     []
     (match_texts stale_search);
   let status =
-    Runtime.keeper_context_status_json
+    (Runtime.keeper_context_status_with_outcome
       ~config
       ~meta
-      ~ctx_work:(Masc.Keeper_context_runtime.create ~eio:false ~system_prompt:"")
+      ~ctx_work:(Masc.Keeper_context_runtime.create ~eio:false ~system_prompt:"")).raw_output
     |> Yojson.Safe.from_string
   in
   Alcotest.(check int)
@@ -2745,10 +2745,10 @@ let test_tools_isolate_workspace_base_path_from_ambient_decoy () =
       [ "workspace A only" ]
       (match_texts search);
     let status =
-      Runtime.keeper_context_status_json
+      (Runtime.keeper_context_status_with_outcome
         ~config
         ~meta
-        ~ctx_work:(Masc.Keeper_context_runtime.create ~eio:false ~system_prompt:"")
+        ~ctx_work:(Masc.Keeper_context_runtime.create ~eio:false ~system_prompt:"")).raw_output
       |> Yojson.Safe.from_string
     in
     Alcotest.(check int)
@@ -3455,7 +3455,7 @@ let test_a_commit_that_omits_the_claim_is_after_the_effect () =
   Alcotest.(check bool)
     "commit_receipt_inconsistent is after the effect"
     true
-    (Runtime.memory_write_error_effect_disposition Runtime.Commit_receipt_inconsistent
+    (fst (Masc.Keeper_tool_memory_validation.memory_write_failure_effect Commit_receipt_inconsistent)
      = Tool_result.Proven_post_effect)
 ;;
 
@@ -4612,7 +4612,9 @@ let test_source_tool_persistence_evidence () =
   let before = Fs_compat.load_file path in
   ignore (attempt Tool_result.Proven_pre_effect);
   Alcotest.(check string) "exhaustion cannot change the file" before (Fs_compat.load_file path);
-  let evidence = Runtime.memory_write_error_effect_disposition (Source_persistence_failed Unknown) in
+  let evidence =
+    fst (Masc.Keeper_tool_memory_validation.memory_write_failure_effect (Source_persistence_failed Unknown))
+  in
   Alcotest.(check bool) "an unconfirmed replacement stays unknown" true
     (evidence = Tool_result.Effect_outcome_unknown)
 ;;

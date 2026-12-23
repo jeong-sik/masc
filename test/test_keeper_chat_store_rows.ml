@@ -78,7 +78,8 @@ let test_filtered_capture () =
       check string "keeps spaces and CR but not LF" padded raw;
       (match Store.captured_row_of_json json with
        | Ok restored ->
-         check bool "same source after restoration" true (Store.captured_row_same_source row restored)
+         check string "same source after restoration" raw
+           Yojson.Safe.Util.(Store.captured_row_to_json restored |> member "raw_line" |> to_string)
        | Error detail -> fail detail)
     | _ -> fail "expected one selected row")
 ;;

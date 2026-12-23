@@ -6,8 +6,6 @@ val keeper_metrics_path : keeper:string -> string
 
 val keeper_sandbox_logs_path : keeper:string -> ?tail:int -> unit -> string
 
-(** {1 Wave 3: Keeper Logs/Metrics & OAuth/GitHub Identity} *)
-
 type keeper_metrics_point = {
   ts_unix : float;
   trace_id : string;

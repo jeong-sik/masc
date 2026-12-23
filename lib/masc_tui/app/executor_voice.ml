@@ -1,10 +1,10 @@
 open Masc_tui_net
 open Masc_tui_store
 
-let dynamic_voice_backend ~io ~clock ~endpoint_ref : Voice_runner.backend =
+let dynamic_voice_backend ~io ~clock ~endpoint : Voice_runner.backend =
   let current () =
     Voice_runner.http_and_local_backend ~io ~clock
-      ~endpoint:(Atomic.get endpoint_ref)
+      ~endpoint:(endpoint ())
   in
   {
     Voice_runner.probe = (fun () -> (current ()).probe ());

@@ -234,7 +234,7 @@ let encode_verification_verdict ~task_id ~verification_id ~verdict ~notes =
      ]
     @ verdict_fields @ notes_field)
 
-(* --- Wave 3: Harness Health & Verification Evidence / Summary / Rocq --- *)
+(* --- Harness health and verification evidence --- *)
 
 let harness_health_path = Harness_health_graphql_query.get_path
 

@@ -57,15 +57,6 @@ type chat_queue = {
   read : unit Observed.t;
 }
 
-type model_activity =
-  | Waiting_for_content
-  | Receiving_delta of Wire_fleet.model_content_channel
-  | Receiving_response of {
-      owner : Wire_chat_journal.response_owner;
-      blocks : Wire_fleet.model_content_activity list;
-    }
-  | Response_stopped of Wire_chat_journal.response_owner
-
 type chat_stream_buffer = {
   request_id : string;
   operation_id : string option;
@@ -77,7 +68,7 @@ type chat_stream_buffer = {
   text : string;
   text_ownership : Cut_reply.ownership;
   thinking : string;
-  model_activity : model_activity;
+  model_activity : Model_activity.t;
   tools : active_tool_call list;
   attachments : Wire_fleet.retained_image list;
   active_runtime_id : string option;
@@ -100,30 +91,11 @@ let buffer_operation_ids (buf : chat_stream_buffer) =
   | Some exec_id when not (String.equal exec_id primary) -> [ primary; exec_id ]
   | Some _ | None -> [ primary ]
 
-(* Only a full answer describes the displayed page and its fleet-wide count. *)
-type roster_page =
-  | Incomplete_page
-  | Complete_page of String_set.t
-  | Awaiting_roster of Clock.Mono.t
-
-type roster_read_order = {
-  observer_instance_id : string option;
-  latest_full : Clock.Mono.t option;
-  page : roster_page;
-  candle : (Clock.Mono.t * Wire_fleet.candle_observation option) option;
-  named : (Clock.Mono.t * Wire_fleet.named_roster_row) String_map.t;
-}
-
-let empty_roster_read_order = {
-  observer_instance_id = None; latest_full = None; page = Incomplete_page;
-  candle = None; named = String_map.empty;
-}
-
 type t = {
   shell : Wire_fleet.dashboard_shell Observed.t;
   raw_shell_scorecard : Wire_fleet.daily_scorecard option;
   keepers : Wire_fleet.keeper_summary list Observed.t;
-  roster_read_order : roster_read_order;
+  roster_read_order : Roster_order.t;
   unreadable_keepers : Wire_fleet.unreadable_keeper list;
   declared_keepers : Wire_fleet.declared_keeper list;
   turns : Wire_fleet.keeper_turn_row list Observed.t;
@@ -178,7 +150,7 @@ let empty =
     shell = Observed.unreported;
     raw_shell_scorecard = None;
     keepers = Observed.unreported;
-    roster_read_order = empty_roster_read_order;
+    roster_read_order = Roster_order.empty;
     unreadable_keepers = [];
     declared_keepers = [];
     turns = Observed.unreported;

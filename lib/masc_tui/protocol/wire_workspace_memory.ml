@@ -2,8 +2,6 @@ open Result.Syntax
 open Json_decode_fields
 open Wire_common
 
-(* --- Workspace Memory Ledger, Context & Keeper Journal --- *)
-
 let workspace_memory_ledger_path = Workspace_memory_ledger_graphql_query.get_path
 let workspace_memory_context_path =
   Workspace_memory_context_graphql_query.get_path
@@ -44,16 +42,6 @@ type workspace_memory_context = {
   generated_at : float;
   discovery : workspace_context_discovery;
 }
-
-let int_or_zero_k json key =
-  match optional_int_field json key with
-  | Ok (Some v) -> v
-  | Ok None | Error _ -> 0
-
-let float_or_zero_k json key =
-  match optional_finite_float json key with
-  | Ok (Some v) -> v
-  | Ok None | Error _ -> 0.0
 
 let ledger_status_word = function
   | Workspace_memory_ledger_graphql_t.MISSING -> "missing"

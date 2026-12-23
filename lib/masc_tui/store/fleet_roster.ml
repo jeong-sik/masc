@@ -658,56 +658,28 @@ let apply_roster_extras (extras : Wire_fleet.keeper_roster_extras) t =
   }
 
 let clear_roster_read_order t =
-  { t with Fleet_state.roster_read_order = Fleet_state.empty_roster_read_order;
+  { t with Fleet_state.roster_read_order = Roster_order.empty;
            candle_balances_milli = Fleet_state.String_map.empty; candle_summary_fallback = None }
 
 let roster_observer_instance_id t =
-  if Observed.is_value t.Fleet_state.keepers then t.Fleet_state.roster_read_order.Fleet_state.observer_instance_id else None
+  if Observed.is_value t.Fleet_state.keepers then Roster_order.observer_instance_id t.Fleet_state.roster_read_order
+  else None
 
-let can_read_roster_member ~keeper t = match t.Fleet_state.roster_read_order.Fleet_state.page with
-  | Fleet_state.Complete_page names -> Fleet_state.String_set.mem keeper names
-  | Fleet_state.Incomplete_page | Fleet_state.Awaiting_roster _ -> false
-
-let roster_refresh_required t = match t.Fleet_state.roster_read_order.Fleet_state.page with
-  | Fleet_state.Awaiting_roster _ -> true
-  | Fleet_state.Incomplete_page | Fleet_state.Complete_page _ -> false
-
-let later_time a b = if Clock.Mono.compare a b >= 0 then a else b
+let can_read_roster_member ~keeper t = Roster_order.has_member ~keeper t.Fleet_state.roster_read_order
+let roster_refresh_required t = Roster_order.awaits_roster t.Fleet_state.roster_read_order
 
 let require_roster_read ~since t =
-  let order = t.Fleet_state.roster_read_order in
-  let since = match order.Fleet_state.page with
-    | Fleet_state.Awaiting_roster at -> later_time since at
-    | Fleet_state.Complete_page _ | Fleet_state.Incomplete_page -> since in
-  let since = match order.Fleet_state.candle with Some (at, _) -> later_time since at | None -> since in
   { t with Fleet_state.keepers = Observed.invalidate t.Fleet_state.keepers;
-    roster_read_order = { order with Fleet_state.page = Fleet_state.Awaiting_roster since; named = Fleet_state.String_map.empty } }
+    roster_read_order = Roster_order.await_roster ~since t.Fleet_state.roster_read_order }
 
-let started_after ~started_at = function
-  | None -> true
-  | Some previous -> Clock.Mono.compare started_at previous >= 0
-
-let current_roster_read ~started_at t =
-  started_after ~started_at t.Fleet_state.roster_read_order.Fleet_state.latest_full &&
-  match t.Fleet_state.roster_read_order.Fleet_state.page with
-  | Fleet_state.Awaiting_roster at -> Clock.Mono.compare started_at at >= 0
-  | Fleet_state.Incomplete_page | Fleet_state.Complete_page _ -> true
+let current_roster_read ~started_at t = Roster_order.admits_roster ~started_at t.Fleet_state.roster_read_order
 
 let current_keeper_row_read ~keeper ~started_at t =
-  current_roster_read ~started_at t &&
-  started_after ~started_at (Option.map fst (Fleet_state.String_map.find_opt keeper t.Fleet_state.roster_read_order.Fleet_state.named))
+  Roster_order.admits_row ~keeper ~started_at t.Fleet_state.roster_read_order
 
 let applied_keeper_row ~keeper ~started_at ~before t =
-  let named = t.Fleet_state.roster_read_order.Fleet_state.named in
-  before.Fleet_state.roster_read_order.Fleet_state.named != named &&
-  match Fleet_state.String_map.find_opt keeper named with
-  | Some ((at, _) as receipt) ->
-      (* Each applied reply installs its own (start, row) binding, even when
-         its value and timestamp match. Unrelated reads keep this binding. *)
-      Clock.Mono.equal started_at at &&
-      not (Option.exists (fun previous -> previous == receipt)
-        (Fleet_state.String_map.find_opt keeper before.Fleet_state.roster_read_order.Fleet_state.named))
-  | None -> false
+  Roster_order.installed_row ~keeper ~started_at
+    ~before:before.Fleet_state.roster_read_order t.Fleet_state.roster_read_order
 
 (* A known member can move between the readable and unreadable lists. *)
 let replace_roster_member name_of keeper replacement rows =
@@ -750,89 +722,48 @@ let patch_roster_row keeper row t =
     turn_pulses = patch_extra (fun ex -> ex.pulse) t.Fleet_state.turn_pulses;
     keeper_diagnostics = patch_extra (fun ex -> ex.diagnostics) t.Fleet_state.keeper_diagnostics }
 
-(* Missing Candle is a different Gate projection from an authorized read of
-   an off or disabled ledger. Only a ready ledger supplies keeper balances. *)
-type candle_projection = Omitted | Unavailable | Balances
-
-let candle_projection = function
-  | None -> Omitted
-  | Some (Wire_fleet.Candle_off | Candle_disabled _) -> Unavailable
-  | Some (Wire_fleet.Candle_ready _) -> Balances
-
-type gate_candle_order =
-  | Current_projection of Fleet_state.roster_read_order
-  | Changed_projection of Fleet_state.roster_read_order
-  | Older_projection of Clock.Mono.t
-
-let compare_gate_candle ~started_at candle order =
-  match order.Fleet_state.candle with
-  | Some (at, previous) when Clock.Mono.compare at started_at > 0 ->
-      if candle_projection previous = candle_projection candle
-      then Current_projection order else Older_projection at
-  | previous ->
-      let order = { order with Fleet_state.candle = Some (started_at, candle) } in
-      match previous with
-      | Some (_, previous) when candle_projection previous <> candle_projection candle ->
-          Changed_projection { order with Fleet_state.named = Fleet_state.String_map.empty }
-      | Some _ | None -> Current_projection order
-
-let gate_candle order = Option.bind order.Fleet_state.candle snd
-
 let observe_keeper_row ~keeper ~started_at (row, candle) t =
-  match compare_gate_candle ~started_at candle t.Fleet_state.roster_read_order with
+  match Roster_order.note_candle ~started_at candle t.Fleet_state.roster_read_order with
   | Older_projection at -> require_roster_read ~since:at t
   | Changed_projection order ->
       require_roster_read ~since:started_at
         { t with Fleet_state.roster_read_order = order; candle_summary_fallback = candle;
                  candle_balances_milli = Fleet_state.String_map.empty }
   | Current_projection order ->
-      let next = { t with Fleet_state.roster_read_order = order; candle_summary_fallback = gate_candle order } in
+      let next =
+        { t with Fleet_state.roster_read_order = order; candle_summary_fallback = Roster_order.candle order } in
       match row with
       | Wire_fleet.Not_listed -> require_roster_read ~since:started_at next
       | Listed _ | Unreadable _ | Declared_only _ ->
           if not (can_read_roster_member ~keeper next) then require_roster_read ~since:started_at next
           else
-            let named = Fleet_state.String_map.add keeper (started_at, row) order.Fleet_state.named in
-            patch_roster_row keeper row { next with Fleet_state.roster_read_order = { order with Fleet_state.named } }
+            patch_roster_row keeper row
+              { next with Fleet_state.roster_read_order = Roster_order.add_row ~keeper ~started_at row order }
             |> sync_roster_selection ~previous:t
 
 let observe_roster ~observer_instance_id ~started_at ~observed_at (roster : Wire_fleet.keepers_roster) extras t =
   let candle = Option.bind extras (fun (ex : Wire_fleet.keeper_roster_extras) -> ex.candle_summary) in
-  let order = t.Fleet_state.roster_read_order in
-  let projection =
-    if Option.equal String.equal observer_instance_id order.Fleet_state.observer_instance_id then
-      compare_gate_candle ~started_at candle order
-    else match order.Fleet_state.candle with
-      | Some (at, _) when Clock.Mono.compare at started_at > 0 -> Older_projection at
-      | None | Some _ -> compare_gate_candle ~started_at candle Fleet_state.empty_roster_read_order in
-  match projection with
+  match
+    Roster_order.note_roster_candle ~observer_instance_id ~started_at candle t.Fleet_state.roster_read_order
+  with
   | Older_projection at -> require_roster_read ~since:at t
   | Current_projection order | Changed_projection order ->
       let names =
-        List.fold_left (fun acc (k : Wire_fleet.keeper_summary) -> Fleet_state.String_set.add k.name acc)
-          Fleet_state.String_set.empty roster.keepers
-        |> fun names ->
-        List.fold_left (fun acc (u : Wire_fleet.unreadable_keeper) -> Fleet_state.String_set.add u.name acc)
-          names roster.unreadable
-        |> fun names ->
-        List.fold_left (fun acc (d : Wire_fleet.declared_keeper) -> Fleet_state.String_set.add d.name acc)
-          names roster.declared in
-      let page = match extras with
-        | Some ex when not ex.roster_truncated && ex.roster_total = Some (Fleet_state.String_set.cardinal names) ->
-            Fleet_state.Complete_page names
-        | None | Some _ -> Fleet_state.Incomplete_page in
-      let newer = Fleet_state.String_map.filter
-          (fun _ (at, _) -> Clock.Mono.compare at started_at > 0) order.Fleet_state.named in
-      let named, missing = Fleet_state.String_map.partition (fun name _ -> Fleet_state.String_set.mem name names) newer in
-      let order = { order with observer_instance_id; Fleet_state.latest_full = Some started_at; page; named } in
+        List.map (fun (k : Wire_fleet.keeper_summary) -> k.name) roster.keepers
+        @ List.map (fun (u : Wire_fleet.unreadable_keeper) -> u.name) roster.unreadable
+        @ List.map (fun (d : Wire_fleet.declared_keeper) -> d.name) roster.declared in
+      let total =
+        Option.bind extras (fun (ex : Wire_fleet.keeper_roster_extras) ->
+            if ex.roster_truncated then None else ex.roster_total) in
+      let settled = Roster_order.settle_roster ~observer_instance_id ~started_at ~names ~total order in
       let next = settle_keepers ~observed_at roster.keepers
-          { t with Fleet_state.roster_read_order = order; unreadable_keepers = roster.unreadable;
+          { t with Fleet_state.roster_read_order = settled.order; unreadable_keepers = roster.unreadable;
                    declared_keepers = roster.declared } in
       let next = match extras with
         | Some ex -> apply_roster_extras ex next
         | None -> { next with Fleet_state.roster_total = None; roster_truncated = false;
                               sandbox_profiles = Fleet_state.String_map.empty } in
-      let candle_summary_fallback = gate_candle order in
+      let candle_summary_fallback = Roster_order.candle settled.order in
       let candle_balances_milli = match candle_summary_fallback with
         | Some (Wire_fleet.Candle_ready _) -> next.Fleet_state.candle_balances_milli
         | None when Option.is_none observer_instance_id && Option.is_some extras ->
@@ -840,9 +771,10 @@ let observe_roster ~observer_instance_id ~started_at ~observed_at (roster : Wire
             next.Fleet_state.candle_balances_milli
         | None | Some (Candle_off | Candle_disabled _) -> Fleet_state.String_map.empty in
       let next = { next with Fleet_state.candle_summary_fallback; candle_balances_milli } in
-      let next = Fleet_state.String_map.fold (fun keeper (_, row) acc -> patch_roster_row keeper row acc) named next
-          |> sync_roster_selection ~previous:t in
-      if Fleet_state.String_map.is_empty missing then next else require_roster_read ~since:started_at next
+      let next =
+        List.fold_left (fun acc (keeper, row) -> patch_roster_row keeper row acc) next settled.newer_rows
+        |> sync_roster_selection ~previous:t in
+      if settled.newer_row_unlisted then require_roster_read ~since:started_at next else next
 
 let diagnostics_for ~keeper t = Fleet_state.String_map.find_opt keeper t.Fleet_state.keeper_diagnostics
 

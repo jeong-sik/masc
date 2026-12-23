@@ -57,7 +57,7 @@ let blank_row ~bg_rgb =
 
 
 (* [Ops_common.say] for a language on its own: the history rows are laid out
-   from a {!history_layout}, which carries the language and not the model. *)
+   from a {!Keeper_history_rows.history_layout}, which carries the language and not the model. *)
 let say_in (lang : Say.lang) ~ko ~en = Say.resolve lang (Say.make ~ko ~en)
 
 (* Summarize tool args/output cleanly so raw JSON walls and secrets never flood Chat. *)

@@ -417,7 +417,7 @@ let decode_turn_transcript json =
   let* assistant = decode_list "assistant" decode_transcript_line asst_raw in
   Ok { keeper; turn_ref; found; user; assistant }
 
-(* --- Wave 4 Layer 1: Per-Turn Flow, Checkpoints, Operator Note & Control --- *)
+(* --- The flow of one turn --- *)
 
 let keeper_turn_flow_path ~keeper ~trace_id ~turn_id ?cursor ?(limit = 500) () =
   let path = Printf.sprintf "/api/v1/keepers/%s/runtime-trace?trace_id=%s&turn_id=%d&limit=%d"

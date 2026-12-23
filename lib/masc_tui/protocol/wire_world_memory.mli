@@ -4,8 +4,6 @@ val world_memory_path : string
 
 val keeper_memory_act_path : keeper:string -> string
 
-(** {1 World Memory, Temporal Memory Diff & Keeper Memory Recovery Acts} *)
-
 type world_ledger_state =
   | World_ledger_missing
   | World_ledger_available

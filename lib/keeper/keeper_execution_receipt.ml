@@ -52,7 +52,7 @@ let operator_disposition_kind_to_string = function
   | Disp_retry_later -> "retry_later"
   | Disp_pass_next_model -> "pass_next_model"
   | Disp_operator_action_required -> "operator_action_required"
-  | Disp_effect_review_required -> "effect_review_required"
+  | Disp_effect_review_required -> Keeper_turn_disposition.effect_review_kind
   | Disp_user_cancelled -> "user_cancelled"
   | Disp_skipped -> "skipped"
   | Disp_unknown -> "unknown"

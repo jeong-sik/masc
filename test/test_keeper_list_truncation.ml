@@ -853,7 +853,7 @@ let test_fenced_empty_turn_row_carries_its_signature () =
   let summary, signature =
     match (Keeper_status_bridge.runtime_blocker_surface_of_failure_reason
         ~latest_receipt:(fun () -> Masc.Keeper_execution_receipt.No_receipt)) reason with
-    | Some surface -> Lazy.force surface.summary, surface.signature
+    | Some surface -> Lazy.force surface.summary, Keeper_status_bridge.runtime_blocker_signature surface
     | None -> fail "a fenced empty turn must produce a status surface"
   in
   check bool "the fenced surface has a machine wire to carry" true

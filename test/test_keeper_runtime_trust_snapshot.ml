@@ -142,7 +142,7 @@ let test_trust_blocker_uses_structured_state () =
   Alcotest.(check string) "an unresolved fiber is a critical block"
     "critical_block" (Core.disposition_reason_to_wire blocked.disposition_reason);
   Alcotest.(check bool) "blocker requires attention" true blocked.needs_attention;
-  (* Each of these seven shows under the name the bridge gives it, so no two
+  (* Each of these classes shows under the name the bridge gives it, so no two
      of them read alike (#43018). *)
   List.iter
     (fun (blocker_class, name) ->
@@ -160,6 +160,7 @@ let test_trust_blocker_uses_structured_state () =
       [ Blocked_by_heartbeat_failures, "heartbeat_failures"
       ; Blocked_by_turn_failures, "turn_failures"
       ; Blocked_by_provider_runtime_error, "provider_runtime_error"
+      ; Blocked_by_effect_review, "effect_review_required"
       ; Blocked_by_turn_configuration_error, "turn_configuration_error"
       ; Blocked_by_exception, "exception"
       ; Blocked_by_operator_interrupt, "operator_interrupt"

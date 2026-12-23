@@ -30,7 +30,7 @@ type t =
           this as the root cause. *)
   | Effect_review_required of
       { reason : Keeper_terminal_reason.effect_review_reason
-      ; code : Keeper_turn_terminal_code.t
+      ; code : string
       }
   (** A tool effect needs checking before another attempt. The original
       error code survives for receipt lookup. Its text cannot authorize replay. *)
@@ -63,6 +63,9 @@ val summary : t -> string
 val effect_review_summary : Keeper_terminal_reason.effect_review_reason -> string
 (** What needs checking before a person repeats an interrupted request. *)
 
+val effect_review_kind : string
+(** The operator disposition shared by receipts, status and roster rows. *)
+
 val effect_review_action : string
 (** Shared by the terminal ledger and operator attention. *)
 
@@ -79,7 +82,7 @@ val next_action : t -> string option
     - [Input_required] → ["input_required"]
     - [External_cancel] → ["external_cancel"]
     - [Runtime_attempts_exhausted] → ["runtime_attempts_exhausted"]
-    - [Effect_review_required { code; _ }] → [Keeper_turn_terminal_code.to_wire code]
+    - [Effect_review_required { code; _ }] → [code] verbatim
     - [Provider_error code] → [Keeper_turn_terminal_code.to_wire code]
     - [Unknown { raw_error }] → [raw_error] verbatim *)
 val to_wire : t -> string

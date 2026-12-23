@@ -24,6 +24,14 @@ type failure_reason =
           provider/runtime error, including fenced failures whose cause is
           not an empty turn. *)
     }
+  | Turn_effect_review of
+      { reason : Keeper_terminal_reason.effect_review_reason
+      ; code : string
+      ; runtime_id : string option
+      ; detail : string
+      }
+  (** A new turn may run while a person checks the previous attempt's effect.
+      [code] is the original terminal code. [detail] is for display only. *)
   | Turn_configuration_error of { code : string; field : string option;
       detail : string; }
   | Fiber_unresolved of fiber_drop_cause

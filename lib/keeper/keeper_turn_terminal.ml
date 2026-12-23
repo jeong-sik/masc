@@ -68,7 +68,8 @@ let of_failure ~raw_error:_ err =
   match Keeper_terminal_reason.failure_class err with
   | Keeper_terminal_reason.Effect_review_required reason ->
     of_disposition ~source
-      (Keeper_turn_disposition.Effect_review_required { reason; code = code () })
+      (Keeper_turn_disposition.Effect_review_required
+         { reason; code = Keeper_terminal_reason.code_of_core_error err })
   | Keeper_terminal_reason.Runtime_exhausted ->
     of_disposition ~source Keeper_turn_disposition.Runtime_attempts_exhausted
   | Keeper_terminal_reason.Config_invalid
@@ -151,7 +152,7 @@ let of_json json =
      | Some reason, [ `String wire ], [ `String disposition ]
        when String.equal wire disposition
             && compatible_diagnostic reason wire ->
-       let code = Keeper_turn_terminal_code.of_core_error ~wire ~timeout:None in
+       let code = wire in
        Some (of_disposition ~source ?summary
                (Keeper_turn_disposition.Effect_review_required { reason; code }))
      | _ -> None)

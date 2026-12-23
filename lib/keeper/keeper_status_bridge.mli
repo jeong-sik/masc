@@ -19,6 +19,7 @@ type runtime_blocker_class = Keeper_status_bridge_blocker.runtime_blocker_class 
   | Blocked_by_turn_failures
   | Blocked_by_runtime_exhaustion
   | Blocked_by_provider_runtime_error
+  | Blocked_by_effect_review
   | Blocked_by_turn_configuration_error
   | Blocked_by_unresolved_fiber
   | Blocked_by_exception
@@ -27,14 +28,14 @@ type runtime_blocker_class = Keeper_status_bridge_blocker.runtime_blocker_class 
 
 val runtime_blocker_class_to_string : runtime_blocker_class -> string
 
-(** [summary] is lazy: the [turn_failures] summary reads the receipt store,
-    and callers that only need [blocker_class] never force it. [signature]
-    is the machine wire behind a human-sentence summary, [None] elsewhere. *)
 type runtime_blocker_surface = Keeper_status_bridge_blocker.runtime_blocker_surface = {
   blocker_class : runtime_blocker_class;
   summary : string Lazy.t;
-  signature : string option;
+  diagnostic : Keeper_status_bridge_blocker.diagnostic option;
 }
+
+val runtime_blocker_signature : runtime_blocker_surface -> string option
+(** The log signature behind a human-readable diagnosis. *)
 
 (** [latest_receipt] is read only for [Turn_consecutive_failures], whose
     count carries no cause; the summary then names the newest receipt's

@@ -658,9 +658,9 @@ let decode ~windows (request : Browser_lane.Native_workflow.t) receipt =
   | `Null ->
     let* ()=if remaining=[] && pending=None && started=has_effect && input_released && not cleanup_pending
       then Ok () else Error "workflow success omitted requested steps, cleanup or input release" in
-    let* input=match Release.judge answers with
-      | Release.Settled settled -> Ok settled
-      | Release.Unconfirmed reason -> Error (receipts_do_not_show reason) in
+    let* input=match Release.heard ~says_released:input_released answers None with
+      | Release.Agreed (Settled settled) -> Ok settled
+      | Agreed (Unconfirmed reason) | Contradicted reason -> Error (receipts_do_not_show reason) in
     let* url_before=text "urlBefore" fields in
     let* ()=if url_before=request.expected_url then Ok () else Error "workflow starting URL does not match request" in
     let* _=text "url" fields in let* _=text "title" fields in let* _=text "snapshot" fields in
@@ -751,10 +751,8 @@ let decode ~windows (request : Browser_lane.Native_workflow.t) receipt =
            | step::_ ->
              (* A thrown click, double click or drag is a refusal before its press only when
                 the SDK error's declared name and kind say so; anything else gave no answer. *)
-             let answer=match refusable_gesture step with
-               | Some gesture -> Release.answer_of_refusal gesture
-                   (Option.value (List.assoc_opt "thrown" failed) ~default:`Null)
-               | None -> Release.of_unreleased Release.Never_returned in
+             let answer=Release.answer_of_error (refusable_gesture step)
+                 (Option.value (List.assoc_opt "thrown" failed) ~default:`Null) in
              Ok (has_effect || Browser_lane.Native_workflow.is_effect step.action,
                if Browser_lane.Native_workflow.holds_input step.action && pending=None then Some (index,answer) else None)
            | [] -> Error "workflow failed step is outside request")
@@ -763,18 +761,9 @@ let decode ~windows (request : Browser_lane.Native_workflow.t) receipt =
         else Error "workflow failure index does not match progress" in
     let* ()=if started=expected_started then Ok () else Error "workflow failed-step effect flag disagrees" in
     (* The failed step is one more answer for the same rule as the completed ones. *)
-    let judged=Release.judge (answers @ Option.to_list pending @ Option.to_list entered) in
-    let* input=match input_released,judged with
-      | true,Release.Settled _ -> Ok judged
-      | true,Release.Unconfirmed reason -> Error (receipts_do_not_show reason)
-      | false,Release.Unconfirmed _ -> Ok judged
-      | false,Release.Settled _ ->
-        (* The script marks a holding step held before calling it. A step the SDK refused
-           before its press never clears that mark, so the mark says nothing the judge lacks. *)
-        (match entered with
-         | Some (_,Release.Refused_before_press _) -> Ok judged
-         | Some (_,(Release.Receipt_without_dialog | Release.Native_window_tail _ | Release.Unreleased _)) | None ->
-           Ok (Release.Unconfirmed Release.Held_by_script_report)) in
+    let* input=match Release.heard ~says_released:input_released (answers @ Option.to_list pending) entered with
+      | Release.Agreed judged -> Ok judged
+      | Contradicted reason -> Error (receipts_do_not_show reason) in
     let refused_before_press=match entered with
       | Some (_,Release.Refused_before_press resolution) -> Some resolution
       | Some (_,(Release.Receipt_without_dialog | Release.Native_window_tail _ | Release.Unreleased _)) | None -> None in

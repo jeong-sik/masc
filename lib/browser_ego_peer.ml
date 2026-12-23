@@ -2075,9 +2075,7 @@ let target_input_script = {js|async function nativeTargetInput(page, args) {
 (* An input the SDK showed released is settled. One that was never held keeps the readiness it had. *)
 let settle_input t pending settled = match pending with
   | None -> Ok ()
-  | Some (pending:Input.pending) -> match settled with
-    | Browser_ego_release.No_hold -> Input.not_started t.input ~generation:pending.generation
-    | Browser_ego_release.Released proof -> Input.command_settled t.input ~generation:pending.generation proof
+  | Some (pending:Input.pending) -> Input.settle t.input ~generation:pending.generation settled
 let refusable_gesture = function
   | Target_click -> Some Browser_ego_release.Click
   | Target_double_click -> Some Browser_ego_release.Double_click
@@ -2133,7 +2131,7 @@ let native_input t ~id ~label ~cursor ~expected_url ~locator ~reference ~operati
          and its release before it gave up. *)
       (match pending, refusable_gesture operation, field "receipt" value with
        | Some _, Some gesture, Some `Null ->
-         (match Browser_ego_release.answer_of_refusal gesture
+         (match Browser_ego_release.answer_of_error (Some gesture)
                   (Option.value (field "thrown" value) ~default:`Null) with
           | Browser_ego_release.Refused_before_press resolution as answer ->
             (match Browser_ego_release.judge [0,answer] with

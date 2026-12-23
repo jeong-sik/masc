@@ -68,13 +68,6 @@ val refused_for_binding_rest : failure -> bool
     that refusal without the call, so it is [true] too. Every other failure is
     [false]. *)
 
-val refused_for_input_size : failure -> bool
-(** [true] only when the client refused for the prompt's size: the prompt
-    exceeded the model's context window (Claude [Context_window_exceeded],
-    Codex [Context_window_exceeded], or an ACP context-overflow RPC error), or
-    the client refused before sending a message longer than its host keeps
-    whole (ACP [Message_over_client_limit], #41906). *)
-
 val output_schema_for_api_format
   :  Runtime_schema.api_format
   -> Yojson.Safe.t

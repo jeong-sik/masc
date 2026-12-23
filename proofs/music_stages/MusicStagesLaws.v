@@ -11,7 +11,7 @@
 
     Design: docs/rfc/RFC-music-plays-through-a-player-of-our-own.md §4. *)
 
-From Stdlib Require Import BinNat BinInt Bool List Lia.
+From Stdlib Require Import BinNat BinInt Nnat Bool List Lia.
 Import ListNotations.
 Open Scope N_scope.
 
@@ -170,16 +170,132 @@ Proof.
   apply in_seq. lia.
 Qed.
 
-(** [x] is the [k]-th root of [n], rounded down. *)
-Definition is_root (k n x : N) : bool := (x ^ k <=? n) && (n <? (x + 1) ^ k).
+(** [x] parts of 2^[scale] are 2^([i] / [k]), rounded down. *)
+Definition is_root (k i scale x : N) : Prop :=
+  x ^ k <= 2 ^ (scale * k + i) < (x + 1) ^ k.
+
+(** A 1200th power has 17,000 digits, too many to look at a hundred of them. So
+    powers are bounded from above and from below, in parts of 2^48. *)
+Definition one : N := 2 ^ 48.
+
+Definition times_up (a b : N) : N := (a * b + (one - 1)) / one.
+Definition times_down (a b : N) : N := a * b / one.
+
+Fixpoint raise (times : N -> N -> N) (a : N) (k : positive) : N :=
+  match k with
+  | xH => a
+  | xO k => let half := raise times a k in times half half
+  | xI k => let half := raise times a k in times a (times half half)
+  end.
+
+(** [a] parts of [one] are no less, or no more, than [x] parts of [d]. *)
+Definition above (a x d : N) : Prop := x * one <= a * d.
+Definition below (a x d : N) : Prop := a * d <= x * one.
+
+Lemma one_is : one <> 0.
+Proof. discriminate. Qed.
+
+Lemma times_above : forall a b x y d e,
+  above a x d -> above b y e -> above (times_up a b) (x * y) (d * e).
+Proof.
+  intros a b x y d e Ha Hb. unfold above in *.
+  assert (H : a * b <= times_up a b * one).
+  { unfold times_up. pose proof (N.div_mod (a * b + (one - 1)) one one_is) as E.
+    pose proof (N.mod_lt (a * b + (one - 1)) one one_is) as L.
+    pose proof one_is. nia. }
+  apply (N.mul_le_mono_pos_r _ _ one); [reflexivity |].
+  apply N.le_trans with ((a * d) * (b * e)).
+  - replace (x * y * one * one) with ((x * one) * (y * one)) by lia.
+    apply N.mul_le_mono; assumption.
+  - replace (a * d * (b * e)) with (a * b * (d * e)) by lia.
+    replace (times_up a b * (d * e) * one) with (times_up a b * one * (d * e)) by lia.
+    apply N.mul_le_mono_r. exact H.
+Qed.
+
+Lemma times_below : forall a b x y d e,
+  below a x d -> below b y e -> below (times_down a b) (x * y) (d * e).
+Proof.
+  intros a b x y d e Ha Hb. unfold below in *.
+  assert (H : times_down a b * one <= a * b).
+  { unfold times_down. rewrite N.mul_comm. apply N.Div0.mul_div_le. }
+  apply (N.mul_le_mono_pos_r _ _ one); [reflexivity |].
+  apply N.le_trans with ((a * d) * (b * e)).
+  - replace (a * d * (b * e)) with (a * b * (d * e)) by lia.
+    replace (times_down a b * (d * e) * one)
+      with (times_down a b * one * (d * e)) by lia.
+    apply N.mul_le_mono_r. exact H.
+  - replace (x * y * one * one) with ((x * one) * (y * one)) by lia.
+    apply N.mul_le_mono; assumption.
+Qed.
+
+Lemma raised : forall times (rel : N -> N -> N -> Prop),
+  (forall a b x y d e, rel a x d -> rel b y e -> rel (times a b) (x * y) (d * e)) ->
+  forall a x d k, rel a x d -> rel (raise times a k) (x ^ Npos k) (d ^ Npos k).
+Proof.
+  intros times rel Htimes a x d k H. induction k as [k IH | k IH |]; cbn [raise].
+  - replace (Npos k~1) with (1 + (Npos k + Npos k)) by lia.
+    rewrite !N.pow_add_r, !N.pow_1_r. apply Htimes; [exact H |].
+    apply Htimes; exact IH.
+  - replace (Npos k~0) with (Npos k + Npos k) by lia.
+    rewrite !N.pow_add_r. apply Htimes; exact IH.
+  - rewrite !N.pow_1_r. exact H.
+Qed.
+
+(** [i] is the entry, [k] the root and 2^[scale] the unit of the table. *)
+Definition looks_like_a_root (k : positive) (i scale x : N) : bool :=
+  let unit := one / 2 ^ scale in
+  (raise times_up (x * unit) k <=? one * 2 ^ i)
+  && (one * 2 ^ i <? raise times_down ((x + 1) * unit) k).
+
+Lemma a_root_that_looks_like_one : forall k i scale x,
+  scale <= 48 -> looks_like_a_root k i scale x = true ->
+  is_root (Npos k) i scale x.
+Proof.
+  intros k i scale x Hs H. unfold looks_like_a_root in H. cbv zeta in H.
+  apply andb_prop in H as [H1 H2]. apply N.leb_le in H1. apply N.ltb_lt in H2.
+  assert (Hunit : one / 2 ^ scale * 2 ^ scale = one).
+  { unfold one. replace (2 ^ 48) with (2 ^ (48 - scale) * 2 ^ scale)
+      by (rewrite <- N.pow_add_r; f_equal; lia).
+    rewrite N.div_mul by (apply N.pow_nonzero; discriminate). reflexivity. }
+  set (unit := one / 2 ^ scale) in *.
+  assert (Hd : (2 ^ scale) ^ Npos k = 2 ^ (scale * Npos k))
+    by (symmetry; apply N.pow_mul_r).
+  assert (Hpos : 0 < 2 ^ (scale * Npos k))
+    by (apply N.neq_0_lt_0, N.pow_nonzero; discriminate).
+  assert (Hone : 0 < one) by reflexivity.
+  unfold is_root. rewrite N.pow_add_r. split.
+  - assert (A : above (raise times_up (x * unit) k) (x ^ Npos k)
+                  ((2 ^ scale) ^ Npos k)).
+    { apply (raised times_up above times_above). unfold above.
+      rewrite <- N.mul_assoc, Hunit. apply N.le_refl. }
+    unfold above in A. rewrite Hd in A.
+    apply (N.mul_le_mono_pos_r _ _ one Hone).
+    apply N.le_trans with (1 := A).
+    replace (2 ^ (scale * Npos k) * 2 ^ i * one)
+      with (one * 2 ^ i * 2 ^ (scale * Npos k)) by lia.
+    apply N.mul_le_mono_r. exact H1.
+  - assert (B : below (raise times_down ((x + 1) * unit) k) ((x + 1) ^ Npos k)
+                  ((2 ^ scale) ^ Npos k)).
+    { apply (raised times_down below times_below). unfold below.
+      rewrite <- N.mul_assoc, Hunit. apply N.le_refl. }
+    unfold below in B. rewrite Hd in B.
+    apply (N.mul_lt_mono_pos_r one _ _ Hone).
+    apply N.lt_le_trans with (2 := B).
+    replace (2 ^ (scale * Npos k) * 2 ^ i * one)
+      with (one * 2 ^ i * 2 ^ (scale * Npos k)) by lia.
+    apply N.mul_lt_mono_pos_r; [exact Hpos | exact H2].
+Qed.
 
 (** The tables hold what they say: roots of two, rounded down. *)
 Theorem the_tables_are_roots_of_two :
-  (forall i, i < 12 -> is_root 12 (2 ^ (15 * 12 + i)) (entry semitones i) = true) /\
-  (forall i, i < 100 ->
-     is_root 1200 (2 ^ (14 * 1200 + i)) (entry hundredths i) = true).
+  (forall i, i < 12 -> is_root 12 i 15 (entry semitones i)) /\
+  (forall i, i < 100 -> is_root 1200 i 14 (entry hundredths i)).
 Proof.
-  split; apply for_all_below; vm_compute; reflexivity.
+  split; intros i Hi; apply a_root_that_looks_like_one; try discriminate.
+  - apply (for_all_below (fun i => looks_like_a_root 12 i 15 (entry semitones i)) 12);
+      [vm_compute; reflexivity | exact Hi].
+  - apply (for_all_below (fun i => looks_like_a_root 1200 i 14 (entry hundredths i))
+             100); [vm_compute; reflexivity | exact Hi].
 Qed.
 
 (** 2^(t/1200) for any number of steps, in parts of 2^19. *)

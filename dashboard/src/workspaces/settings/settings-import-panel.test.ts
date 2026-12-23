@@ -26,6 +26,7 @@ const ROWS = [
   row('keepers', 'alpha.toml', { kind: 'add' }, [], [{ kind: 'needs_group', group: 'lab' }, { kind: 'allows_every_tool' }, { kind: 'already_registered' }]),
   row('keepers', 'beta.toml', { kind: 'refused', reason: 'its group gone is neither here nor in the file' }),
   row('patches', 'line.toml', { kind: 'add' }, [{ kind: 'patch_enabled', enabled: false }]),
+  row('candle_policy', 'candle.toml', { kind: 'add' }, [], [{ kind: 'starts_at_once' }]),
 ]
 
 describe('Settings: what a settings file would do here', () => {
@@ -103,6 +104,8 @@ describe('Settings: what a settings file would do here', () => {
     expect(box('alpha.toml')?.checked).toBe(true)
     expect(box('line.toml')?.checked).toBe(true)
     expect(box('runtime.toml')?.checked).toBe(false)
+    // New here, but it would be running the moment it is written.
+    expect(box('candle.toml')?.checked).toBe(false)
     // What cannot be written cannot be ticked.
     expect(box('beta.toml')).toBeNull()
 

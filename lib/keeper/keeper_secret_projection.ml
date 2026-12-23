@@ -641,18 +641,22 @@ let reject_base_keeper_scope_mutation ~keeper_name ~scope =
   else Ok ()
 ;;
 
+let env_entry_as_stored ~name ~value =
+  let name = String.trim name in
+  if not (valid_env_name name)
+  then Error (Printf.sprintf "invalid keeper secret env name: %s" name)
+  else
+    validate_env_value ~path:name (strip_one_final_newline value)
+    |> Result.map (fun value -> name, value)
+;;
+
 let set_env_entry ~base_path ~keeper_name ~scope ~name ~value =
   match reject_base_keeper_scope_mutation ~keeper_name ~scope with
   | Error _ as err -> err
   | Ok () ->
-    let name = String.trim name in
-    if not (valid_env_name name)
-    then Error (Printf.sprintf "invalid keeper secret env name: %s" name)
-    else
-      let value = strip_one_final_newline value in
-      match validate_env_value ~path:name value with
+      match env_entry_as_stored ~name ~value with
       | Error _ as err -> err
-      | Ok value ->
+      | Ok (name, value) ->
         let info = secret_root_info_for_scope ~base_path ~keeper_name scope in
         let env_root = Filename.concat info.root "env" in
         (* A file beside a reference of the same name refuses every Keeper
@@ -861,14 +865,37 @@ let validate_file_entry_target path =
   | Unix.Unix_error (err, fn, arg) -> Error (unix_error_message err fn arg)
 ;;
 
+let file_entry_components ~container_path ~value =
+  if contains_char value '\000'
+  then Error "keeper secret file value must not contain NUL"
+  else file_rel_components_of_container_path container_path
+;;
+
+let file_entry_as_stored ~container_path ~value =
+  file_entry_components ~container_path ~value |> Result.map container_path_of_rel
+;;
+
+type entry =
+  | Env_entry of string
+  | File_entry of string
+
+(* The file system answers, not the listing: on one that ignores letter case
+   another spelling of a name is the same file. *)
+let holds_entry ~base_path ~keeper_name ~scope entry =
+  let root = (secret_root_info_for_scope ~base_path ~keeper_name scope).root in
+  match entry with
+  | Env_entry name -> Ok (path_exists (Filename.concat (Filename.concat root "env") name))
+  | File_entry container_path ->
+    file_rel_components_of_container_path container_path
+    |> Result.map (fun components ->
+      path_exists (path_of_components (Filename.concat root "files") components))
+;;
+
 let set_file_entry ~base_path ~keeper_name ~scope ~container_path ~value =
   match reject_base_keeper_scope_mutation ~keeper_name ~scope with
   | Error _ as err -> err
   | Ok () ->
-    if contains_char value '\000'
-    then Error "keeper secret file value must not contain NUL"
-    else
-      match file_rel_components_of_container_path container_path with
+      match file_entry_components ~container_path ~value with
       | Error _ as err -> err
       | Ok components ->
         let info = secret_root_info_for_scope ~base_path ~keeper_name scope in

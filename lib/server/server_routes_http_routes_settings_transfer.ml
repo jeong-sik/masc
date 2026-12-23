@@ -126,6 +126,7 @@ let note_to_yojson = function
   | Plan.Approval_rules_off -> `Assoc [ "kind", `String "approval_rules_off" ]
   | Plan.Runs_without_asking -> `Assoc [ "kind", `String "runs_without_asking" ]
   | Plan.Already_registered -> `Assoc [ "kind", `String "already_registered" ]
+  | Plan.Starts_at_once -> `Assoc [ "kind", `String "starts_at_once" ]
   | Plan.Accounts_not_ready missing ->
     let row (provider, missing) =
       let of_kind kind fields =

@@ -60,6 +60,9 @@ describe('Settings: the secrets of a move', () => {
     // Two servers with one connector token both answer, so tokens are asked for.
     expect(sent).toEqual([{ path: 'export', body: { groups: ['keeper_values', 'provider_keys'], passphrase: PASSPHRASE } }])
     expect(container.textContent).toContain('gone')
+    // The file was made with the first passphrase, so typing another drops it.
+    type('settings-secrets-passphrase', `${PASSPHRASE}!`)
+    await vi.waitFor(() => expect(find('settings-secrets-download')).toBeNull())
   })
 
   it('writes what is new here and leaves a connector token for the operator to tick', async () => {

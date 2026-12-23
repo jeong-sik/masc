@@ -28,10 +28,26 @@ let contents ~base_path scope =
   Store.scope_contents ~base_path ~keeper_name scope
 ;;
 
-let operators keeper =
+(* The authorization log may no longer name a person's Keeper whose
+   declaration is left, so that is read as well. *)
+let operators ~(config : Workspace.config) keeper =
   match Keeper_access.operator_edits_definition ~keeper with
-  | Ok () -> Ok ()
   | Error refusal -> Error (Keeper_access.definition_refusal_to_string ~keeper refusal)
+  | Ok () ->
+    let path =
+      Filename.concat
+        (Config_dir_resolver.keepers_dir_for_base_path ~base_path:config.base_path)
+        (keeper ^ Config_dir_resolver.keeper_toml_suffix)
+    in
+    if not (Sys.file_exists path)
+    then Ok ()
+    else
+      let* declaration = Safe_ops.read_file_safe path in
+      if Person_keeper_declaration.written_for_a_person declaration
+      then
+        Error
+          (Keeper_access.definition_refusal_to_string ~keeper Keeper_access.Persons_keeper)
+      else Ok ()
 ;;
 
 let documents_here ~config item =
@@ -135,19 +151,14 @@ let read_bot_token ~read ~source secret =
 ;;
 
 let read_slack_apps ~config =
-  let* loaded = Slack.load ~config in
-  let+ keepers = documents_here ~config Settings_item.Keepers in
-  let is_a_persons keeper =
-    Result.is_error (operators keeper)
-    || List.mem (keeper ^ Config_dir_resolver.keeper_toml_suffix) keepers.persons_own
-  in
+  let+ loaded = Slack.load ~config in
   List.fold_right
     (fun (keeper, decision) found ->
       let stays reason =
         { found with left_out = { name = "slack: " ^ keeper; reason } :: found.left_out }
       in
       match decision, List.assoc_opt keeper loaded.reservations with
-      | _ when is_a_persons keeper -> stays "a person's"
+      | _ when Result.is_error (operators ~config keeper) -> stays "a person's"
       | Slack.Refused (_ : Slack_app.refusal), _ -> stays "its app file does not start here either"
       | Slack.Starts (_ : Slack.tokens), None ->
         stays "its app file has no app id: save the app again on the Slack screen"
@@ -224,18 +235,37 @@ let settled = function
   | Error reason -> Refused reason
 ;;
 
-let judge_in_scope ~base_path ~contents scope judge =
+(* [entry] is the name as the store would keep it. The listing finds a value
+   under that very name; the disk also answers for another spelling of it. *)
+let judge_entry ~base_path scope ~entry ~here value =
+  let keeper_name, scope = place_of_scope scope in
+  match here with
+  | Some (_ : string) -> compared ~here value
+  | None ->
+    settled
+      (let+ held = Store.holds_entry ~base_path ~keeper_name ~scope entry in
+       if held then Refused "another spelling of this name is here, and it stays" else Add)
+;;
+
+let only_as_stored ~given stored =
+  if String.equal given stored
+  then Ok ()
+  else Error (Printf.sprintf "it would be kept under another name, %S" stored)
+;;
+
+let judge_in_scope ~config ~contents scope judge =
+  let base_path = config.Workspace.base_path in
   let owned =
     match scope with
     | Secrets.Every_keeper -> Ok ()
     | Secrets.One_keeper keeper ->
       (match Store.keeper_secret_purge_target ~base_path ~keeper_name:keeper with
-       | Store.Workspace_keeper_root (_ : string) -> operators keeper
+       | Store.Workspace_keeper_root (_ : string) -> operators ~config keeper
        | Store.Shared_base_scope -> Error "this name is the one of the shared values")
   in
   settled
     (let* () = owned in
-     let+ contents = contents scope in
+     let* contents = contents scope in
      judge contents)
 ;;
 
@@ -283,7 +313,7 @@ let judge_bot_token ~read ~source token =
 let judge_slack_app ~(config : Workspace.config) ~keeper ~app_id (tokens : Slack.tokens) =
   let base_path = config.base_path in
   settled
-    (let* () = operators keeper in
+    (let* () = operators ~config keeper in
      let* keepers = Slack.declared_keeper_names config in
      if not (List.mem keeper keepers)
      then Error (Printf.sprintf "the Keeper %s is not here yet" keeper)
@@ -312,23 +342,41 @@ let judge_slack_app ~(config : Workspace.config) ~keeper ~app_id (tokens : Slack
 
 let judge ~(config : Workspace.config) ~contents secret =
   let base_path = config.base_path in
-  let judge_in_scope = judge_in_scope ~base_path ~contents in
+  let judge_in_scope = judge_in_scope ~config ~contents in
   match secret with
   | Secrets.Env { scope; name; value } ->
     judge_in_scope scope (fun (contents : Store.scope_contents) ->
+      let* stored, value = Store.env_entry_as_stored ~name ~value in
+      let* () = only_as_stored ~given:name stored in
       let referenced =
         match Option.map Keeper_secret_ref.parse_refs_file contents.references with
         | Some (Ok refs) -> List.mem_assoc name refs
         | Some (Error (_ : string)) | None -> false
       in
       if referenced
-      then Refused "a 1Password reference has this name here"
-      else compared ~here:(List.assoc_opt name contents.env) value)
+      then Error "a 1Password reference has this name here"
+      else
+        Ok
+          (judge_entry
+             ~base_path
+             scope
+             ~entry:(Store.Env_entry name)
+             ~here:(List.assoc_opt name contents.env)
+             value))
   | Secrets.File { scope; path; value } ->
     judge_in_scope scope (fun (contents : Store.scope_contents) ->
-      compared ~here:(List.assoc_opt path contents.files) value)
+      let* stored = Store.file_entry_as_stored ~container_path:path ~value in
+      let* () = only_as_stored ~given:path stored in
+      Ok
+        (judge_entry
+           ~base_path
+           scope
+           ~entry:(Store.File_entry path)
+           ~here:(List.assoc_opt path contents.files)
+           value))
   | Secrets.References { scope; text } ->
-    judge_in_scope scope (fun (contents : Store.scope_contents) -> compared ~here:contents.references text)
+    judge_in_scope scope (fun (contents : Store.scope_contents) ->
+      Ok (compared ~here:contents.references text))
   | Secrets.Provider_key { provider; key } -> judge_provider_key ~config ~provider ~key
   | Secrets.Discord_token token ->
     judge_bot_token
@@ -382,9 +430,9 @@ let save ~(config : Workspace.config) secret =
     Runtime_setup_credentials.save_moved ~base_path ~provider_id:provider ~secret:key
     |> Result.map_error Runtime_setup_credentials.error_message
   | Secrets.Discord_token bot_token ->
-    connector_result (Connectors.write_discord_bot_token ~base_path ~bot_token)
+    connector_result (Connectors.write_discord_bot_token_for_next_start ~base_path ~bot_token)
   | Secrets.Telegram_token bot_token ->
-    connector_result (Connectors.write_telegram_bot_token ~base_path ~bot_token)
+    connector_result (Connectors.write_telegram_bot_token_for_next_start ~base_path ~bot_token)
   | Secrets.Slack_app { keeper; app_id; app_token; bot_token } ->
     Slack.write_app_file ~base_path ~keeper_name:keeper ~app_id ~app_token ~bot_token
     |> Result.map_error Slack.write_error_to_string

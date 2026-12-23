@@ -565,7 +565,103 @@ let preset : Masc.Prompt_preset.snapshot =
   }
 ;;
 
+let candle =
+  {|half_life = "off"
+[payout]
+weight_max = 10
+deduction_rate = 10
+deduction_floor = 200
+share_rounding = "largest_remainder"
+remainder_tie_break = "name_ascending"
+deduction_rounding = "down"
+[payout.grade_criteria]
+trivial = "Minor adjustment"
+small = "Bounded change"
+medium = "Connected feature"
+large = "Cross-feature work"
+epic = "System outcome"
+[payout.grades_milli]
+trivial = 1000
+small = 2000
+medium = 3000
+large = 4000
+epic = 5000
+|}
+;;
+
 let skill_md text = "---\nname: mine\ndescription: Fixture\n---\n" ^ text ^ "\n"
+
+(* Each of these was taken by the preview and then refused or lost. *)
+let test_what_a_store_would_not_take () =
+  let ruled =
+    {|[patch]
+name = "Line"
+description = ""
+enabled = false
+operator_authority = true
+[[outside_text]]
+keeper = "alpha"
+writers = ["web"]
+ask = ["hands_off"]
+|}
+  in
+  let without_rules =
+    "[patch]\nname = \"Line\"\ndescription = \"\"\nenabled = false\noperator_authority = true\n"
+  in
+  let bundle =
+    with_place (fun first ->
+      put first.config_root "patches/line.toml" without_rules;
+      put first.config_root Config_dir_resolver.candle_toml_filename candle;
+      (captured first [ Item.Patches; Item.Candle_policy ]).bundle)
+  in
+  with_place (fun second ->
+    let config = Masc.Workspace.default_config second.base in
+    put second.config_root "patches/line.toml" ruled;
+    let plan () = Plan.plan ~config ~bundled_skills:[] bundle in
+    let rows = plan () in
+    let starts (row : Plan.row) = List.mem Plan.Starts_at_once row.notes in
+    Alcotest.check
+      named
+      "a patch may lose its approval rules, and that shows as a change"
+      [ "line.toml", "change"; "candle.toml", "add" ]
+      (List.map
+         (fun (row : Plan.row) -> Bundle.Document_name.to_string row.name, standing_word row)
+         rows);
+    Alcotest.(check (list bool))
+      "a policy that nothing holds back says so"
+      [ false; true ]
+      (List.map starts rows);
+    Alcotest.check
+      named
+      "both are written"
+      [ "line.toml", "written"; "candle.toml", "written" ]
+      (Apply.apply
+         ~config
+         ~agent:"operator"
+         ~keeper_caller:Masc.Keeper_access.Operator_keeper_turn
+         ~bundled_skills:[]
+         bundle
+         (List.map
+            (fun (row : Plan.row) ->
+              { Apply.item = row.item
+              ; name = Bundle.Document_name.to_string row.name
+              ; seen = row.seen
+              })
+            rows)
+       |> List.map (fun (applied : Apply.applied) -> applied.chosen.name, outcome_word applied));
+    match Patchbay_toml.parse_stored ~id:"line" (read second.config_root "patches/line.toml") with
+    | Ok patch -> Alcotest.(check int) "the rules are gone" 0 (List.length patch.outside_text)
+    | Error error -> Alcotest.fail (Patchbay_toml.parse_error_to_string error));
+  let below_zero =
+    Masc.Settings_repository.to_text
+      ~base_path:"/fixture"
+      { (repository "/fixture") with sync_interval = -1 }
+  in
+  Alcotest.(check bool)
+    "a repository row that would stop the whole list from loading is refused"
+    true
+    (Result.is_error (Masc.Settings_repository.of_text ~id:"tool" below_zero))
+;;
 
 let test_apply_folders_and_rows () =
   let bundle =
@@ -908,6 +1004,27 @@ let test_apply_rows_of_a_started_keeper () =
         ; "lane_subscriptions", "same"
         ; "once", "refused"
         ]
+        (words ());
+      (match
+         Schedule_service.cancel
+           config
+           ~authority:Schedule_store.Operator_authority
+           ~schedule_id:"daily"
+           ~cancelled_by:operator
+           ~reason:"not on this server"
+           ~withdraw_queued_wakes:
+             (fun (_ : Schedule_domain.schedule_request) (_ : Schedule_domain.cancellation) -> Ok ())
+       with
+       | Ok (_ : Schedule_domain.schedule_request) -> ()
+       | Error error -> Alcotest.fail (Schedule_service.service_error_to_string error));
+      Alcotest.check
+        named
+        "a schedule that was cancelled here does not come back"
+        [ "channel_bindings", "same"
+        ; "daily", "refused"
+        ; "lane_subscriptions", "same"
+        ; "once", "refused"
+        ]
         (words ())))
 ;;
 
@@ -927,6 +1044,9 @@ path = %S
 default = "main"
 [runtime.orders.main]
 steps = [{ service = "fixture", model = "fixture-model" }]
+[runtime.services.fixture.models.fixture-model]
+max-context = 1024
+tools-support = false
 |}
     path
 ;;
@@ -1034,7 +1154,12 @@ let test_secrets () =
            (Secret_store.env_entries_for_keeper ~base_path:second.base ~keeper_name:"alpha")
          |> List.sort compare);
       let row = runtime_row () in
-      Alcotest.(check string) "runtime.toml can be saved now" "add" (standing_word row);
+      Alcotest.(check string)
+        "runtime.toml can be saved now"
+        "add"
+        (match row.standing with
+         | Plan.Refused reason -> reason
+         | Plan.Add | Plan.Same | Plan.Change _ -> standing_word row);
       Alcotest.(check bool)
         "and reads the key from this server's file"
         true
@@ -1049,8 +1174,48 @@ let test_secrets () =
                    | Plan.Everyone_reads_transcripts
                    | Plan.Approval_rules_off
                    | Plan.Runs_without_asking
+                   | Plan.Starts_at_once
                    | Plan.Already_registered -> false)
-                 row.notes))))
+                 row.notes));
+      let token = "fixture-discord-token" in
+      put
+        second.config_root
+        "keepers/persons.toml"
+        "[keeper]\ninstructions = \"Work.\"\nowned_by_person = true\n";
+      let source_before = Env_config_discord.credential_source () in
+      Alcotest.(check (list string))
+        "a name the store would trim onto a value that is here, a path likewise, and a person's Keeper"
+        [ "refused"; "refused"; "refused"; "written" ]
+        (let given =
+           Masc.Settings_secrets.
+             [ Env { scope = Every_keeper; name = " KEPT"; value = "moved" }
+             ; File { scope = One_keeper "alpha"; path = "/run/key "; value = "moved" }
+             ; Env { scope = One_keeper "persons"; name = "OWN"; value = "moved" }
+             ; Discord_token token
+             ]
+         in
+         Moved_secrets.apply
+           ~config
+           ~agent:"operator"
+           given
+           (List.map Masc.Settings_secrets.name given)
+         |> List.map (fun ({ name = _; outcome } : Moved_secrets.applied) ->
+           match outcome with
+           | Apply.Written -> "written"
+           | Apply.Unchanged -> "unchanged"
+           | Apply.Refused (_ : string) -> "refused"
+           | Apply.Conflict -> "conflict"
+           | Apply.Unconfirmed (_ : string) -> "unconfirmed"));
+      Alcotest.(check (option string))
+        "the bot token is on disk"
+        (Some token)
+        (ok
+           "token"
+           (Server_connector_credentials.read_discord_bot_token ~base_path:second.base));
+      Alcotest.(check bool)
+        "and this process does not use it"
+        true
+        (Env_config_discord.credential_source () = source_before)))
 ;;
 
 let () =
@@ -1085,6 +1250,10 @@ let () =
             "an edit during the apply is left alone"
             `Quick
             test_an_edit_during_the_apply
+        ; Alcotest.test_case
+            "what a store would not take"
+            `Quick
+            test_what_a_store_would_not_take
         ; Alcotest.test_case
             "folders and the rows of a store"
             `Quick

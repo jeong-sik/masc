@@ -204,7 +204,8 @@ let write_patch { config; agent; _ } { name; here; text } =
       | Some judged ->
         patch_revision ~id judged |> Result.map (fun revision -> Patch_store.Revision revision)
     in
-    match Patch_store.save ~config ~caller ~replaces ~id ~toml:text with
+    let* toml = Plan.patch_submission ~id text |> refuse in
+    match Patch_store.save ~config ~caller ~replaces ~id ~toml with
     | Patch_store.Saved (_ : Patchbay_toml.patch_doc) -> Ok Written
     | Patch_store.Save_already_exists _ | Patch_store.Save_revision_conflict _ -> Error Conflict
     | Patch_store.Save_validation_failure reason
@@ -278,14 +279,26 @@ let write_repository { config; _ } { name = id; here; text } =
   let base_path = config.base_path in
   let store () =
     let* repository = Settings_repository.of_text ~id text |> refuse in
+    (* The store does not say whether a failure came after the new list was in
+       place, so the list is asked. *)
+    let saved = function
+      | Ok outcome -> Ok outcome
+      | Error reason ->
+        (match Repo_store.find ~base_path id with
+         | Ok now when String.equal (Settings_repository.to_text ~base_path now) text ->
+           Error (Unconfirmed reason)
+         | Ok (_ : Repo_manager_types.repository) | Error (_ : string) -> Error (Refused reason))
+    in
     match here with
     | None ->
-      let* (_ : Repo_manager_types.repository) = Repo_store.add ~base_path repository |> refuse in
-      Ok Written
+      Repo_store.add ~base_path repository
+      |> Result.map (fun (_ : Repo_manager_types.repository) -> Written)
+      |> saved
     | Some judged ->
       let matches now = String.equal (Settings_repository.to_text ~base_path now) judged in
-      let* updated = Repo_store.update_if_current ~base_path id ~matches repository |> refuse in
-      Ok (if Option.is_some updated then Written else Conflict)
+      Repo_store.update_if_current ~base_path id ~matches repository
+      |> Result.map (fun updated -> if Option.is_some updated then Written else Conflict)
+      |> saved
   in
   settled (store ())
 ;;
@@ -536,6 +549,7 @@ let still_in_the_file = function
   | Plan.Approval_rules_off
   | Plan.Runs_without_asking
   | Plan.Already_registered
+  | Plan.Starts_at_once
   | Plan.Accounts_not_ready _ -> None
 ;;
 

@@ -124,6 +124,25 @@ val save_references :
     [Error]: with both, no command of the Keeper would run. The server reads
     the references when it starts. *)
 
+val env_entry_as_stored : name:string -> value:string -> (string * string, string) result
+(** The name and value {!set_env_entry} would keep, or why it refuses them. *)
+
+val file_entry_as_stored : container_path:string -> value:string -> (string, string) result
+(** The path {!set_file_entry} would keep the value under, or why it refuses. *)
+
+type entry =
+  | Env_entry of string
+  | File_entry of string  (** By its container path. *)
+
+val holds_entry :
+  base_path:string ->
+  keeper_name:string ->
+  scope:secret_scope ->
+  entry ->
+  (bool, string) result
+(** Whether writing the entry would replace something. On a disk that ignores
+    letter case, another spelling of the name does. *)
+
 val set_env_entry :
   base_path:string ->
   keeper_name:string ->

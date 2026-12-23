@@ -28,6 +28,9 @@ type note =
           it is turned on. *)
   | Runs_without_asking  (** The approval mode lets calls run unasked. *)
   | Already_registered  (** The declaration of a Keeper that was started here changes. *)
+  | Starts_at_once
+      (** Nothing holds it back: what the document sets going is off here now
+          and runs as soon as it is written. *)
   | Accounts_not_ready of (string * missing) list
       (** By provider, what this machine does not have for it. *)
 
@@ -73,6 +76,11 @@ val judge
 
 val preset_revision : (string * string) list -> string
 (** The digest of a preset's files by path; {!row.seen} of a preset. *)
+
+val patch_submission : id:string -> string -> (string, string) result
+(** The text a patch is given to its store with. One without approval rules
+    says so, because the store refuses a patch that leaves out rules the stored
+    one has. *)
 
 val digest : string -> string
 (** What {!row.seen} says of a text. A Skill folder has its revision there. *)

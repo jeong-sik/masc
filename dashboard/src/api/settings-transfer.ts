@@ -95,6 +95,7 @@ export type PlanNote =
   | { readonly kind: 'approval_rules_off' }
   | { readonly kind: 'runs_without_asking' }
   | { readonly kind: 'already_registered' }
+  | { readonly kind: 'starts_at_once' }
   | { readonly kind: 'accounts_not_ready'; readonly accounts: readonly AccountNotReady[] }
 
 export interface PlanRow {
@@ -263,6 +264,7 @@ function decodeNote(raw: unknown): PlanNote {
     case 'everyone_reads_transcripts':
     case 'approval_rules_off':
     case 'already_registered':
+    case 'starts_at_once':
     case 'runs_without_asking':
       return { kind: raw.kind }
     default:

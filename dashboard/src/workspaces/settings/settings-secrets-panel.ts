@@ -72,6 +72,12 @@ export function SettingsSecretsExport() {
   const [passphrase, setPassphrase] = useState('')
   const [again, setAgain] = useState('')
   const [sealing, setSealing] = useState<Sealing>({ kind: 'idle' })
+  // A made file opens with the passphrase it was made with. Once that is typed
+  // over, the file is no longer offered.
+  const typed = (set: (value: string) => void) => (value: string) => {
+    set(value)
+    setSealing({ kind: 'idle' })
+  }
   const abort = useRef<AbortController | null>(null)
 
   useEffect(() => () => abort.current?.abort(), [])
@@ -104,9 +110,9 @@ export function SettingsSecretsExport() {
         `)}
       </ul>
       <${PassphraseField} label=${`암호 (${SHORTEST_PASSPHRASE}자 이상)`} value=${passphrase} disabled=${busy}
-        onInput=${setPassphrase} testId="settings-secrets-passphrase" />
+        onInput=${typed(setPassphrase)} testId="settings-secrets-passphrase" />
       <${PassphraseField} label="암호 다시" value=${again} disabled=${busy}
-        onInput=${setAgain} testId="settings-secrets-passphrase-again" />
+        onInput=${typed(setAgain)} testId="settings-secrets-passphrase-again" />
       ${again !== '' && again !== passphrase && html`<div className="ap-error">두 암호가 다릅니다.</div>`}
       <p className="set-export-note">암호는 어디에도 저장하지 않습니다. 잊으면 파일을 다시 만들어야 합니다.</p>
       ${sealing.kind === 'failed' && html`<div role="alert" className="ap-error">파일을 만들지 못했습니다: ${sealing.message}</div>`}

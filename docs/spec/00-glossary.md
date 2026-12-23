@@ -136,9 +136,8 @@ status: reference
   `/score`와 달리 Kitty 그래픽도 alphaTex 펜스도 필요 없다.
   - 켜지는 조건: `scripts/install-alphatex.sh`가 설치한 `masc-alphatex`가 TUI의 `PATH`에
     있어야 한다(Node.js 22+·pnpm 필요). 없으면 이 화면을 열 수 없다.
-  - 이름 경계: 표제어는 코드 주석과 도구 문서가 함께 쓰는 "terminal music library"에서 왔고
-    (`Masc_tui_command`: "`/music` opens the terminal music library"), 사용자가 실제로 누르는
-    이름은 `/music`·**s**다. 이 표면 아래 낱말은 `Phrase`·`Arrangement`·`Take` 셋이고, 셋은
+  - 이름 경계: 표제어는 도구 문서(`tools/alphatex/README.md`)가 쓰는 "Music library"에서 왔고,
+    사용자가 실제로 누르는 이름은 `/music`·**s**다. 이 표면 아래 낱말은 `Phrase`·`Arrangement`·`Take` 셋이고, 셋은
     서로 다른 편집기를 가진다. 편집기가 나뉜다고 재생도 모두 갈리는 것은 아니다 — 낱편집
     재생은 편집기별 transport로 돌지만, backing 재생은 `Arrangement` transport가 맡는다
     (README: "Captured regions also use the ordinary arrangement transport"). Board·chat
@@ -663,7 +662,7 @@ status: reference
 
 **Exit Reason (세션 종료 사유)**
 : TUI 세션이 왜 끝났는지 자기 stderr 로그(`.masc/logs/masc-tui-<pid>.log`)에 남기는 한 줄.
-  `Masc_tui_exit_reason.t`가 닫힌 어휘를 소유한다 — `Quit_key`(q·Q·Ctrl-Q),
+  `Exit_reason.t`가 닫힌 어휘를 소유한다 — `Quit_key`(q·Q·Ctrl-Q),
   `Interrupt`(첫 Ctrl-C가 아직 살아 있는 동안의 두 번째 Ctrl-C), `Terminate of string`
   (SIGTERM·SIGHUP·SIGQUIT), `Exception of string`(루프를 빠져나온 잡히지 않은 예외),
   `Unrecorded`(사유를 적지 않고 루프를 떠난 경우). 마지막 것이 `Exception`과 따로 있는
@@ -674,7 +673,7 @@ status: reference
   (`Exception`·`Unrecorded`)이다.
   줄은 `[masc-tui] exit: normal (quit key)` 꼴이다 — 접두까지 넣어 grep해야 이 줄만
   모인다. detail에 제어 바이트가 있으면 먼저 한 줄로 평탄화하고, 200바이트를 넘는 사유는
-  UTF-8 문자 경계에서 자른 뒤 `[+N bytes]`로 버린 양을 적는다 — 로그를 한 줄씩 읽는
+  UTF-8 문자 경계에서 자른 뒤 `[N more bytes]`로 버린 양을 적는다 — 로그를 한 줄씩 읽는
   데다, 백트레이스 하나가 한 줄을 킬로바이트로 만들면 이 줄의 목적이 사라지기 때문이다.
   세션이 끝난 사유는 이 줄에만 남는다. **Terminal Reason**과 다른 축이다 —
   Terminal Reason은 끝난 Keeper turn의 영수증 필드이고, Exit Reason은 TUI 프로세스
@@ -943,7 +942,7 @@ status: reference
     불확실성(`Needs_review` / `Jev_uncertain`), 또는 호출 실패(`Jev_failed`)가 발생하면
     설정된 `board_attention_exact` HTTP LLM 레인으로 이관하여 재판정한다.
   - Jev 부재 및 CLI 전용 처리: Jev가 꺼져 있거나 제외된 키퍼(`Jev_off`)는 HTTP LLM 레인을 직접
-    실행한다. 반면 전송 레인이 CLI 전용(`Jev_cli_only`, `Cli_only`)인 경우 Jev는 HTTP 레인 앞에서만
+    실행한다. 반면 전송 레인이 CLI 전용(`Jev_cli_only`)인 경우 Jev는 HTTP 레인 앞에서만
     호출되므로 Jev 판정을 건너뛰고 CLI 슬롯을 바로 걷는다(이관이나 재판정이 아님).
   - 신호 단독 요청 형태(#40505): Jev 요청 상태에는 신호만(`{ "signal": ... }`) 싣고 질문에 키퍼
     이름과 정규화된 관심사(`board_interests`)를 명시하여, 역할 본문을 state에서 제거하고 신호와 명시적 관심사로 판정한다.
@@ -984,18 +983,13 @@ status: reference
   `Active_task_owner_without_executable_fiber`(활성 task를 쥔 Keeper에 그 task를 돌릴 fiber가
   없음), `Durable_paused_autoboot_enabled`(스스로 boot하도록 둔 Keeper가 durable pause에
   걸림). scan은 이 타입의 순서대로 검사해 처음 성립하는 하나만 이름 붙인다 — 여럿이 동시에
-  성립해도 하나만 말한다. 서버가 wire 이름을 쓰고 터미널 클라이언트가 `of_wire_name`으로
-  되읽으므로 양쪽이 제 사본을 두지 않는다. 이 build가 모르는 이름은 `None`이고, TUI 헤더는
-  그 이름을 서버가 쓴 그대로 그린다(`Masc_tui_fleet_line.blocker_text`) — 더 새 서버의 사유도
-  사유다. 아는 이름은 아래 counts 줄이 같은 Keeper 무리에 쓰는 말로 그린다(예: "autoboot
-  keepers paused"). 이 줄은 까닭만 말하고 수는 아래 줄이 나른다.
+  성립해도 하나만 말한다. `/health?full=1`의 fleet 구획에는 `wire_name`이 정한 이름이 실린다.
   → [Keeper_fleet_blocker](../../lib/keeper/keeper_fleet_blocker.mli)
 
 **Terminal Reason**
 : 끝난 Keeper turn의 이유를 담은 영수증 필드(`terminal_reason_code`).
-  `Keeper_terminal_reason.of_wire`가 이 wire 문자열을 닫힌 합타입으로 한 번 파싱하고,
-  `to_wire (of_wire s) = s`가 바이트 단위로 성립한다. 분류는 canonical producer
-  바이트만 받고, 나머지는 `Unknown` escape로 간다.
+  값은 닫힌 합타입 `Keeper_terminal_reason.t`이고, `to_wire`가 영수증 JSON·manifest·활동
+  event에 싣는 한 가지 표기를 쓴다. 그 문자열을 타입으로 되읽는 곳은 없다.
   → [Keeper_terminal_reason](../../lib/keeper_runtime/keeper_terminal_reason.mli)
 
 **Operator Disposition**
@@ -1043,9 +1037,8 @@ status: reference
     `repetition_truncation`, `model_context_window_exceeded`, `unmatched_tool_calls`)는 대응하는 Turn Outcome이 없다.
     예컨대 `max_tokens`로 출력이 잘려나간 응답도 MASC 관점에서는 정상적인 가시적 응답 턴(`Reply`)이므로,
     Turn Outcome만으로는 제공자가 토큰 한도에 부딪혀 답변을 다 쓰지 못했는지 알 수 없다.
-  - **표면 투영**: TUI 채팅 헤더는 실시간 스트리밍 중 제공자가 작성을 멈춘 이유를 `stopped: <reason>`(예: `stopped: max_tokens`)으로
-    명시해 완성된 응답으로 오인되는 것을 방지하며, 행 폭이 좁으면 줄임표 대신 통째로 생략한다. 대시보드는 세션 트레이스 엔트리의
-    `종료:` 필드에 이를 그린다. wire 이벤트 하나가 토큰 사용량(`usage`)과 중단 사유(`stop_reason`)를 함께 나른다(`Stream_details`).
+  - **wire 모양**: wire 이벤트 하나가 토큰 사용량(`usage`)과 중단 사유(`stop_reason`)를 함께 나른다
+    (`Keeper_chat_events.Agent_core_stream_message_delta`).
   → [Keeper_chat_events](../../lib/keeper/keeper_chat_events.mli), [TUI Guide](../TUI-GUIDE.md)
 
 **Keeper Chat Operation**
@@ -1179,8 +1172,8 @@ status: reference
   `End_observed`로 읽지 않고 종료 코드도 갖지 않는다. Native Tool Observed Occurrence가
   도구의 관측 생애주기를 말한다면, 이 어휘는 그 끝에 프로바이더가 붙인 완료 사실을
   말하며, Recorded Call Outcome(MASC 원장의 기록)·Tool Call Outcome(wire 투영)과 다른
-  층이다. TUI 채팅의 라이브 종료 이벤트(`Native_tool_ended`)는 완료 키가 없으면
-  `completion_unrecorded`로 접고, 완료 키가 둘 이상이면 `Undecodable`로 거절한다.
+  층이다. 채팅 이벤트 기록을 되읽을 때 완료 값이 없으면 `Completion_unrecorded`로 읽는다
+  (`Keeper_chat_event_log`).
   → [Runtime_native_tools](../../lib/runtime/runtime_native_tools.mli)
 
 **Authored Whitespace Preservation (작성 공백 보존)**
@@ -1199,10 +1192,10 @@ status: reference
 **Clock Density Stage (시계 밀도 단계)**
 : TUI 채팅 화면에서 타임스탬프와 시간대 구분선 노출 밀도를 단계적으로 제어하는
   인터페이스 계약(#41699, #41749).
-  기본 모드(`Origin_bare`)에서는 시각·턴 시간 범위·시간 구분선·진행 타이머를 생략하여
-  메시지 본문의 가독성을 극대화하고, 단축키(`Ctrl-F`) 입력을 통해 간이 시계(`Origin_inline`)
-  또는 전체 헤더 시계(`Origin_row`) 메타데이터를 동적으로 복원·토글한다
-  (`Origin_bare` → `Origin_inline` → `Origin_row` → `Origin_bare`).
+  기본 모드(`Display_origin_bare`)에서는 시각·턴 시간 범위·시간 구분선·진행 타이머를 생략하여
+  메시지 본문의 가독성을 극대화하고, 단축키(`Ctrl-F`) 입력을 통해 간이 시계(`Display_origin_inline`)
+  또는 전체 헤더 시계(`Display_origin_row`) 메타데이터를 동적으로 복원·토글한다
+  (`Fleet_transcript_view.cycle_origin_mode`).
   → [Tui-chat-design](../../.agents/skills/tui-chat-design/SKILL.md)
 
 **Speaker Authority (화자 권한)**
@@ -1222,27 +1215,9 @@ status: reference
 **Chat Queue (TUI 채팅 큐 / 대기 입력 가시성)**
 : TUI 채팅 화면에서 사용자가 제출한 입력 메시지가 실제 Keeper 턴(turn) 시작에 이르기까지의
   전송·대기 생애주기를 가시화하고 보존하는 표면(#40340 `2fd7a34c67`).
-  서버 접수 전후의 미결 상태를 단순히 지우거나 "대기 0건" 또는 확정 큐잉으로 왜곡하지 않고,
-  전송 불확실성과 단계별 대기 건수를 분리 투영한다.
-  - 전송 생애주기 4상태(`keeper_message_pending_delivery`): 닫힌 네 가지 배달 상태를 구분한다.
-    `Local_pending`(아직 서버로 송신되지 않은 로컬 대기열 입력),
-    `Awaiting_receipt`(서버로 POST 전송을 시작했으나 수신 영수증을 아직 받지 못한 상태),
-    `Keeper_queued`(서버 진입이 승인되어 Keeper 큐에 안착했으나 턴 실행이 시작되지 않은 상태),
-    `Rechecking_delivery`(재연결이나 전달 상태를 재확인 중인 상태, 과거 Queued 영수증이 있더라도 확인 중엔 재확인으로 표시).
-  - 상태별 건수와 뷰포트 예산: 기본 compact/results 화면은 총 대기 건수와 전달·우선 순서
-    확인 상태를 한 요약 행에 표시한다. 실패와 재확인 상태는 요약에서 숨기지 않는다.
-    `Tools_full`(`Ctrl-D` 두 번 또는 `/tools full`)은 `queued at Keeper`·`awaiting receipt`·
-    `rechecking delivery` 건수를 분리하고 로컬 NEXT 프리뷰를
-    별도 행으로 표시한다. 각 모드는 같은 표시 행 계산으로 뷰포트 예산을 예약하며,
-    큐 입력 단축키(`Ctrl-T:queue`)와 현재 작업 중단 안내를 보존한다.
-  - 큐 제어와 입력 보존: 대화 대기열 제어 명령(`/queue`·`/queue resume`·`/queue clear` 및
-    `Ctrl-T`)을 제공하며, 작성 도중 `Esc`로 다른 화면을 탐색하더라도 대기열 상태와 입력
-    드래프트는 파기되지 않고 유지된다. `/queue clear`는 이 TUI가 화면의 Keeper에 대해 추적하는
-    대기 메시지를 한 번에 취소한다. 아직 보내지 않은 것은 버리고, 전송 작업에 넘겼으나 첫
-    POST가 나가기 전인 것은 거둬들이고, 서버 큐에 들어 있는 것은 서버에 취소를 요청한다.
-  - 검증과 증거: OCaml 생애주기 테스트(`test/test_tui_chat_queue_wiring.ml`,
-    `test/test_tui_chat_activity.ml`)가 재연결 불확실성·Keeper 이동 후 복귀 계약을
-    다룬다.
+  `Ctrl+T`나 `/queue`로 여는 Queue/Context 서랍(`Overlay_queue_context`)이 서버의 대기
+  메시지(`Fleet_state.chat_queue`)를 서버 순서대로 그린다. 보냈지만 아직 서버 큐에 보이지
+  않는 메시지는 따로 한 줄로 그린다.
   → [docs/TUI-GUIDE.md](../TUI-GUIDE.md)
 
 **Checkpoint Load**
@@ -1278,7 +1253,7 @@ status: reference
 
 **Runtime Attempt**
 : Keeper turn에서 하나의 resolved runtime 후보를 실행하는 시도. 코드 일부는 같은 것을
-  provider attempt라고 부른다(`Keeper_provider_attempt_effect`, `provider_attempt_outcomes`) —
+  provider attempt라고 부른다(`Keeper_provider_attempt_effect`) —
   용어집은 Runtime Attempt 한 이름으로 통일한다.
 
 **Failure Route (실패 경로)**
@@ -1397,7 +1372,7 @@ status: reference
   · [Runtime_candidate_standing.order](../../lib/runtime/runtime_candidate_standing.mli)
 
 **Demotion (강등)**
-: 어떤 항목을 제거하지 않고 우선순위·가시성·전송 여부만 낮추는 처분. 세 곳이 같은
+: 어떤 항목을 제거하지 않고 우선순위·가시성·전송 여부만 낮추는 처분. 두 곳이 같은
   불변식을 지킨다 — 강등된 것은 사라지지 않는다.
   - 도구 결과 강등: 전송 사본에서만 blob 마커로 바뀌고 History 원본은 남는다
     (`Keeper_model_input_demotion`).
@@ -1410,8 +1385,6 @@ status: reference
     (`Runtime_candidate_standing.order`).
     실패 증거를 적은 Keeper(recorder)는 다음 사이클에 자기가 표시한 후보를
     강등하지 않고 선언 자리에서 다시 부른다(#38327).
-  - 차단 강등: 낡은 blocker를 "이전 차단"으로 낮춰 보여준다. 감추지 않는다
-    (`agent-roster.ts`).
   → [Runtime_candidate_standing.order](../../lib/runtime/runtime_candidate_standing.mli)
 
 **Official-client Session Recovery**
@@ -1467,13 +1440,7 @@ status: reference
   - 지식(`Keeper_cost_coverage.knowledge`): `No_observations`(관측 없음) ·
     `Fully_priced`(모든 읽기에 가격이 있음) · `No_reported_prices`(읽기는 있으나 가격
     보고가 없음) · `Partly_priced`(가격 있는 읽기와 없는 읽기가 섞임) · `Unresolved`
-    (근거 미확립 — 미관측 이력, 미확정 사용량, 미관측 시도 중 하나 이상). 화면은 이
-    다섯 갈래로만 말한다(`Tui_decode.keeper_cost_summary`): `$0.1234`,
-    `$0.1234 known · 3 priced / 1 unpriced readings`,
-    `not priced by provider (2 readings)`,
-    `history unobserved · $1.2000 known · 3 priced / 0 unpriced / 1 unresolved readings · 1 unobserved attempts`,
-    `no cost observations`. 값 자체가 없는 Keeper는 `cost not observed`로 그린다
-    (`dashboard/src/lib/keeper-cost-coverage.ts`의 `keeperCostSummary`).
+    (근거 미확립 — 미관측 이력, 미확정 사용량, 미관측 시도 중 하나 이상).
   - 이력(`history`): `Complete`는 처음부터 근거를 세어 왔다는 뜻이고, `Unobserved`는
     과거 구간의 가격 근거를 모른 채 보고 합계만 남았다는 뜻이다. `Unobserved`는 합계가
     0이어도 "가격이 다 붙은 0"이 아니며, 새 읽기가 와도 그 불확실성을 지우지 않는다.
@@ -1489,16 +1456,13 @@ status: reference
     모른다"는 뜻이고, 완전히 빈 상태와 가격이 다 붙은 0은 반드시 객체다. 모양이 어긋난
     객체는 합계만 살려 읽지 않고 거절한다. 기존 숫자 기록을 객체로 자동 변환하거나
     저장소를 초기화하지 않는다.
-  - 합치기: fleet·TUI 집계는 `add`로 더하고, 소유자 스냅숏 사이의 변화는 `difference`로
-    낸다. 줄어든 합계·개수, 지워진 미관측 이력, 넘친 수를 거절하며, 집계 중 `add`가
-    거절되면 부분 합계 대신 알 수 없음으로 남긴다(`bin/masc_tui_types.ml`의
-    `aggregate_keeper_stats`).
+  - 합치기: 두 값은 `add`로 더하고, 소유자 스냅숏 사이의 변화는 `difference`로
+    낸다. 줄어든 합계·개수, 지워진 미관측 이력, 넘친 수를 거절한다.
   - 경계: 이것은 관측일 뿐 어떤 Keeper turn을 허가하거나 제한하지 않는다. **Candle**
     (보상 화폐)이나 **Usage Scope**(토큰 수의 집계 범위)와 다른 축이다 — 비용은
     provider가 보고한 USD, Candle은 Goal 완료 보상, Usage Scope는 토큰 수의 범위다.
   → [Keeper_cost_coverage](../../lib/keeper_cost_coverage/keeper_cost_coverage.mli) ·
-  [Keeper_turn_spend.cost_coverage](../../lib/keeper/keeper_turn_spend.mli) ·
-  [keeper-cost-coverage.ts](../../dashboard/src/lib/keeper-cost-coverage.ts)
+  [Keeper_turn_spend.cost_coverage](../../lib/keeper/keeper_turn_spend.mli)
 
 **Provider Usage Window (제공자 사용량 창)**
 : 제공자가 보고한 계정 사용량 한도 창의 관측값(`Runtime_provider_usage_window.t`).
@@ -1518,7 +1482,7 @@ status: reference
     소진율이나 리셋 시각만으로 일반 가용성을 추론하는 것은 아니다.
     거절 없이 한 직접 읽기(시작 때 읽기, `usage-read.refresh-s` 주기 읽기)도 같은 규칙을
     따른다. 완전한 보고에서 모델 호출을 막는 창이 한도까지 소진됐을 때만
-    `Runtime_quota_window`에 기록한다(`Runtime_provider_usage_window.rest_scope`).
+    `Runtime_quota_window`에 기록한다(`Runtime_provider_usage_window.record`).
     소진율만으로는 기록하지 않고, 보고의 남은 여유로 그 쉼을 끝내지도 않는다. 여유는 화면이
     보이는 계정 막힘만 푼다(`Runtime_quota_window.note_read_room_left_at`).
     기록된 리셋을 Keeper turn walk는 그 시각까지 기다리는 쉼으로 읽는다(RFC-provider-path-rest §3.3).
@@ -1592,12 +1556,6 @@ status: reference
   `Deferred`(도구 호출의 결과)와 이름이 겹치지만 다른 개념이다. 이쪽은 스키마를
   언제 싣느냐다.
   → [Tool_loading_declarations](../../lib/tool_surface/tool_loading_declarations.mli)
-
-**Tool-host failure report**
-: 클라이언트가 관측한 도구 연결 실패 기록. HTTP 인증 결과의 보고자는 감사
-  이벤트의 `actor`가 된다. 본문의 `agent_name`은 실패가 보고된 Agent이며,
-  감사 상세의 `reported_agent`와 실패 envelope에 보존한다. 허용된 tokenless
-  요청의 보고자는 기존 로컬 attribution 정책을 따른다.
 
 **Tool Call Outcome**
 : MCP/AGENT_CORE wire 응답에 대한 가벼운 관측(`Tool_result.tool_call_outcome` =
@@ -1734,7 +1692,7 @@ status: reference
   화자가 보낸 메시지는 `Keeper_msg_async`가 background fiber로 turn을 열고,
   `Keeper_chat_store`가 Keeper마다 append-only JSONL
   (`.masc/keeper_chat/<sanitized-name>.jsonl`)로 남긴다. Keeper는 다음 turn에서
-  `recent_direct_conversation` observation으로 이 대화를 읽는다.
+  최근 직접 대화 층(`Keeper_world_observation_message_scope`)으로 이 대화를 읽는다.
   경계: 위의 **Lane**(고정 실행 경로)과 다른 층이다 — Lane은 모델이 도는
   exact-output 작업의 경로이고, chat lane은 Keeper에게 대화가 들어오고 결과가
   배달되는 표면이다. **Official Client Lane**(공식 클라이언트 실행 경로)과도
@@ -1838,36 +1796,31 @@ status: reference
   [keeper_turn_driver](../../lib/keeper/keeper_turn_driver.mli)
 
 **Standalone Lane**
-: TUI의 `MASC Lanes` 인벤토리(`Lanes` 탭)가 그리는 읽기 전용 LLM lane 관찰. 기존
+: 서버가 내는 읽기 전용 LLM lane 관찰(`Standalone_lane_projection.snapshot_json`). 기존
   admission·run registry를 서술할 뿐 제어 동작을 싣지 않는다. 위의 Lane
   (고정 실행 경로) 일곱을 그린다 — Lane은 그 작업이 무엇을 실행할 수 있는지의 고정
   경로이고, Standalone Lane은 그 lane이 무엇을 실행할 수 있고 무엇을
   실행했는지의 관찰이다. 두 축을 함께 갖는다:
-  - `sl_status`(상태): `Standalone_running`·`Standalone_idle`·
-    `Standalone_degraded`·`Standalone_no_retained_observation`·
-    `Standalone_unavailable`.
-  - `sl_configuration_state`(구성): `Lane_ready`·`Lane_slotless`·
-    `Lane_unconfigured`·`Lane_registry_unavailable`.
-  서버는 구성 축의 마지막 둘을 `sl_status`에서 "unavailable" 한 단어로
-  합치지만, 아무도 구성하지 않은 lane과 registry를 읽지 못한 lane은 다른
-  문제이고 다른 처방을 갖기에 여기서는 나눈다. `Lane_slotless`는 서버가
-  "degraded"라 부르는 것 — 구성됐으나 catalog slot도 CLI slot도 admit되지
-  않은 상태다. 행은 `Standalone_lane.t`의 lane마다 하나다.
-  `standalone_lane_projection.ml`의 `lane_spec`이 lane마다 이름·목적·필수
-  여부를 적고, 표는 필수 lane 둘(`Board_attention`·`Hitl_auto_judge`)을 먼저
-  그린다. 고른 lane의 상세 맨 아래 두 줄(Output meaning·Evidence)은
-  `Tui_decode.standalone_lane_answer`가 lane마다 따로 적는다.
+  - `status`(상태): `running`·`idle`·`degraded`·`no_retained_observation`·
+    `unavailable`·`off`.
+  - `configuration_state`(구성): `ready`·`degraded`·`unconfigured`·
+    `unavailable`·`off`.
+  아무도 구성하지 않은 lane과 registry를 읽지 못한 lane은 `status`가 둘 다
+  `unavailable`이고, `configuration_state`가 `unconfigured`와 `unavailable`로
+  나눈다. 구성됐으나 부를 slot이 하나도 없는 lane은 두 축 모두 `degraded`다.
+  행은 `Standalone_lane.t`의 lane마다 하나다. `standalone_lane_projection.ml`의
+  `lane_spec`이 lane마다 이름·목적·필수 여부를 적는다.
 
 **Reasoning Effort (추론 강도)**
 : OpenAI 호환 wire가 싣는 추론 강도의 정규 typed 값. `Reasoning_effort.t`가
-  유일한 SSOT이고 일곱 단계다 — `None_`·`Minimal`·`Low`·`Medium`·`High`·
-  `XHigh`·`Max`. 토큰 예산은 다른 provider wire이고, 이 모듈은 숫자 예산에서
+  유일한 SSOT이고 여덟 단계다 — `None_`·`Minimal`·`Low`·`Medium`·`High`·
+  `XHigh`·`Max`·`Ultra`. 토큰 예산은 다른 provider wire이고, 이 모듈은 숫자 예산에서
   강도 등급을 절대 추측하지 않는다. provider별 별칭은 `Reasoning_dialect`가
   맡는다.
   → [Reasoning_effort](../../packages/agent_core/lib/llm_provider/reasoning_effort.mli)
 
 **Effort Ladder (강도 단계)**
-: 일곱 강도의 서열 — `None_`=0 … `Max`=6. `rank`가 자리, `compare`가 순서다.
+: 여덟 강도의 서열 — `None_`=0 … `Ultra`=7. `rank`가 자리, `compare`가 순서다.
   catalog가 요청한 강도를 모델이 받는 집합으로 깎을 때(clamping) 이 단계로
   요청보다 아래인 가장 가까운 받는 강도를 고른다.
   → [Reasoning_effort.rank](../../packages/agent_core/lib/llm_provider/reasoning_effort.mli)
@@ -1964,14 +1917,12 @@ status: reference
   넘길 수 있고, 다른 이름은 아무 일도 일어나기 전에 거절된다. 그 목록을 읽지 못하면
   `Not_known`으로 거절한다. 이름을 스스로 적을 수 있는 환경에는 목록이 없어
   넘김이 그대로 통과한다.
-  - **단일 자격증명 트랜잭션 직렬화 (Credential Admission Serialization)**: 인계 대상
-    적격성 확인(`Play_seat.hand_to`), 이탈한 조종자 해제(`Machine_pad_laws.gone`),
-    실제 제어권 변경(`Dos_lane.pass`)은 단일 Auth 자격증명 트랜잭션(`with_credential_transaction`)
-    안에서 원자적으로 직렬화된다(#40577). 대상 회수가 먼저 완료되면 목록에서 제외되어 거절되고,
-    인계가 먼저 권한을 얻으면 회수는 인계가 끝날 때까지 대기한 뒤 새 조종자의 권한을 해제한다.
-    적격성 검사와 인계 사이의 자격증명 회수/만료 경쟁 상태를 차단한다.
-  - **네트워크·인계 Board I/O 분리**: HTTP 요청 본문은 자격증명 잠금을 획득하기 전에 미리 읽어야
-    하며, 실제 DOS 변경 중에는 대상 있는 인계의 알림만 큐에 넣고 Board mention은 Auth 잠금을
+  - **좌석 잠금 하나로 줄 세우기**: 인계 대상 적격성 확인, 이탈한 조종자 해제
+    (`Machine_pad_laws.gone`), 실제 제어권 변경은 Play 좌석 잠금(`Play_participation.with_lock`)
+    하나 안에서 한다(`Machine_addon_host`). 첫 사실을 읽을 때부터 worker가 답할 때까지 잠금을
+    쥐므로 그 사이에 좌석이 바뀌지 않는다.
+  - **네트워크·인계 Board I/O 분리**: HTTP 요청 본문은 좌석 잠금을 획득하기 전에 미리 읽어야
+    하며, 실제 DOS 변경 중에는 대상 있는 인계의 알림만 큐에 넣고 Board mention은 좌석 잠금을
     해제한 후에 발송한다. DOS MCP 도구 호출의 성공·실패 결과는 Patchbay의 기존 신호로 관찰할
     수 있다. 부팅 실패는 도구 결과의 `boot.status`와 worker 활동 피드로도 확인할 수 있다.
     잠금을 잡은 채 외부 네트워크나 본문 수신을 대기하지 않는다.
@@ -2326,13 +2277,10 @@ status: reference
   text 가 `masc.lane.state.owner` label 이다(`identity`). worker 를 지우거나 다시 띄워도
   상태의 주인은 바뀌지 않는다 — 이 파일의 어떤 연산도 상태를 지우지 않는다.
   - **같은 TOML 경로에 다른 소유자**: 선언의 `source_path` 가 같아도 `installation_id` 가
-    다르면 다른 소유자다. TUI Add-on 화면은 선택한 설치의 worker
-    (`connection_workers.installation_workers`) 와 같은 경로에 있는 다른 설치 ID
-    (`connection_workers.other_path_owners`) 를 "separate owners, not the selected
-    installation" 이라는 제목으로 나눠 그린다. `installation_id` 가 없는 수동 attach 는
+    다르면 다른 소유자다. `installation_id` 가 없는 수동 attach 는
     원래 instance·incarnation 에만 맞는다.
   - **읽기 전용 관계**: 이 나눔은 조치 권한을 주지 않고, 시간 순서를 추론하지 않으며,
-    제목·run·package 로 join 하지 않는다(`Masc_tui_lane_addons.connection_workers`).
+    제목·run·package 로 join 하지 않는다.
     worker 하나를 문제로 지워도 같은 설치 ID 의 다른 incarnation 이 남을 수 있다.
   - **다른 owner 들**: Board 글의 작성자, Task 의 `Assignee`, 저장소 파일의 소유자는 각각
     다른 층의 말이고 그 표제어들을 따른다. 이 표제어는 Lane Add-on 설치 하나의 주인만 가리킨다.
@@ -2481,9 +2429,6 @@ status: reference
 **Memory queue**
 : Keeper별 Librarian 작업을 직렬화하는 제출 경로. 현재 실행 하나와 교체 가능한
   최신 대기 하나를 가진다. 코드 이름은 `Keeper_memory_lane`이다.
-  대기 작업이 있으면 durable 이력 처리와 continuity 따라잡기는 커밋한 단위 뒤에서
-  반복을 멈춰 다음 단계와 대기 작업에 실행 기회를 준다. 읽은 위치는 저장되어 다음
-  작업이 이어 읽는다. `yielded_to_waiting_unit`은 처리 완료나 실패를 뜻하지 않는다.
   → [Keeper_memory_lane](../../lib/keeper/keeper_memory_lane.mli)
 
 **Parallel Tool Calls**
@@ -2645,10 +2590,7 @@ status: reference
   없고(`Direct Board posts cannot broadcast`), comment 의 `@@all`은 가시성과 무관하게
   `Broadcast`가 된다. 배달은 워크스페이스 fleet 대화가 아니라 Board 신호 경로로,
   레지스트리에서 신호를 받는 Keeper 전부에게 간다(`lib/keeper/keeper_keepalive_signal.ml`).
-  TUI Board 작성창은 `@@all`이면 `[Broadcast: @@all -> wakes all active keepers]`,
-  `all`이 아닌 선택자면 소문자로 정규화한 그 선택자를 `[Warning: unsupported broadcast
-  @@<selector> (use @@all)]`로 띄운다
-  (`bin/masc_tui_board_composer.ml`). 그래서 TUI 에서 운영자가 모든 Keeper 를 깨우는
+  그래서 TUI 에서 운영자가 모든 Keeper 를 깨우는
   확인된 경로는 Board 글의 `@@all`이고, (1) 워크스페이스 broadcast 와 다른 축이다.
   (4) 로그 분류 `Log.Broadcast`
   (`lib/masc_log/log.ml`).
@@ -2699,7 +2641,7 @@ status: reference
   새 Goal은 측정 가능한 성공 조건(`measure`)과 비어 있지 않은 측정 절차(`procedure`)를 요구한다.
   생성의 모든 진입 경로에서 빈 제목(`title` 누락 또는 공백 문자열)을 거절하며
   알 수 없는 ID 단독 지정 시 `"Untitled goal"`로 기본 명명하던 폴백을 금지한다. 또한
-  `YYYY-MM-DD`로 읽을 수 없는 마감일(`due_date`)은 생성과 수정(`upsert_goal` 업데이트) 모두
+  `YYYY-MM-DD`로 읽을 수 없는 마감일(`due_date`)은 생성과 수정(`Goal_store.upsert_goal_with_events`) 모두
   `Rejected`로 거절하고 아무것도 쓰지 않는다. 읽을 수 있는 마감일은 UTC 역일 기준 당일
   23:59:59 UTC에 만료되는 것으로 읽으며 운영자 로컬 타임존과 무관하다.
   → [Goal_store](../../lib/goal/goal_store.mli) · [Goal_due](../../lib/goal/goal_due.mli)
@@ -2933,8 +2875,7 @@ status: reference
   접수 확인이 오지 않은 상태로, 전송 계층은 이 값과 `Lost`를 접수 미확인으로 함께 다루고
   (예: Telegram 폴링 계좌) 관측자는 id 로 다시 맞춘다. 검증 실패는 400, Keeper 쪽 오류는
   `502 Bad Gateway`, dispatch 부재는 503, 내부 오류는 500으로 나간다.
-  **다른 것**: 이 `Queued`는 러너 슬롯 대기도 `Keeper_queued`(메시지 전달)도 아닌 Gate 메시지
-  요청의 대기 상태다.
+  **다른 것**: 이 `Queued`는 러너 슬롯 대기가 아니라 Gate 메시지 요청의 대기 상태다.
   → [Gate_protocol](../../lib/gate/gate_protocol.mli),
   [server_routes_http_routes_channel_gate](../../lib/server/server_routes_http_routes_channel_gate.ml)
 
@@ -3040,9 +2981,9 @@ status: reference
 : HITL Auto Judge가 승인 요청에 대한 exact 시도를 격리할 때 기록하는 닫힌 다섯 사유
   (`exact_attempt_quarantine_cause`): `Exact_flow_execution_failed`·`Exact_cancellation`·
   `Exact_attempt_replay`·`Exact_domain_invalid_output`·`Exact_terminal_persistence_failure`.
-  `Exact_domain_invalid_output`은 응답을 JSON으로 파싱하지 못했거나 도메인 검증에서 거절된 경우,
-  또는 exact flow의 후보 소진 뒤 CLI 경로도 결과를 주지 못한 경우에 기록된다. 후자는
-  아직 바인딩된 후보가 있을 때 `Cli_no_slots`·`Cli_fell_back` 결과로 격리한다. 후보 소진은
+  `Exact_domain_invalid_output`은 응답을 JSON으로 파싱하지 못했거나 도메인 검증에서 거절된 경우에
+  기록된다. 부르지 못했거나 실행이 실패한 CLI 슬롯은 `Exact_flow_execution_failed`로 기록한다
+  (`Hitl_summary_flow_terminalization`). 후보 소진은
   대상을 고르거나 요청을 받아들이는 단계의 거절처럼 응답 전에 일어날 수도 있다.
   → [keeper_approval_queue_rules_types](../../lib/keeper_contract/keeper_approval_queue_rules_types.mli) · [hitl_summary_worker](../../lib/keeper/hitl_summary_worker.ml) · [Exact_output](../../packages/agent_core/lib/llm_provider/exact_output.mli)
 
@@ -3071,7 +3012,7 @@ status: reference
 : Human-in-the-Loop (HITL) 실시간 대기(`await`)가 만료(타임아웃, `keeper_tool_approval_timeout_sec`: 180초)된
   뒤 뒤늦게 도착한 운영자의 답변을 보존하는 인메모리 저장소(`Keeper_late_approval`). 키퍼가 다음 턴에 동일한
   호출을 재시도할 때 같은 질문을 두 번 묻지 않고 늦은 답변으로 1회 해결한다.
-  - **동일 호출 엄격 매칭**: `(keeper_name, tool_name, canonical_args_fingerprint)`가 정확히 일치하는
+  - **동일 호출 엄격 매칭**: `(keeper_name, tool_name, 인자 지문)`이 정확히 일치하는
     호출에만 매칭된다. 인자가 조금이라도 다르면 매칭되지 않고 다시 묻는다.
   - **1회성 소비(Single-use)**: 한 번 매칭(`take`)되면 메모리에서 즉시 제거된다. 운영자는 해당 단일 호출을
     승인한 것이지, 동일한 형태를 지닌 모든 후속 호출을 영구 승인한 것이 아니다.
@@ -3201,7 +3142,7 @@ status: reference
 **Task Archive (태스크 아카이브 / tasks-archive.json)**
 : 백로그(`tasks/backlog.json`)에서 종결 상태(`Done`, `Cancelled`)로 보존 기간(`days`)을
   경과한 Task를 영속 보존하기 위해 이동 격리하는 단일 아카이브 파일(`.masc/tasks-archive.json`).
-  최상위 `{"tasks": [...]}` envelope 구조를 가지며(`archive_entries_of_json`),
+  최상위 `{"tasks": [...]}` envelope 구조를 가지며(`Workspace_task_id.read_archive_entries_r`),
   Goal의 Candle 기여도 정산(`RFC-goal-candle-ledger`) 및 사후 감사에서 백로그에 없는
   종결 Task를 읽는 단일 보존 출처(SSOT)로 동작한다. 새 Task 번호 채번(`next_task_number`) 시
   백로그 활성 Task, 삭제 영수증(`task_deletion_receipts`), 아카이브, 이벤트 원장 4개 소스의
@@ -3337,10 +3278,9 @@ status: reference
   [Skill_catalog_snapshot](../../lib/skill_snapshot/skill_catalog_snapshot.mli)
 
 **Skill Activation**
-: 정확한 Skill 참조의 본문·리소스 읽기 또는 합성 호출을 기록한 사건.
-  `Keeper_skill_activation_ledger`는 결과 전달(`delivery`)과 이후 모델이 고른
-  도구 호출(`actions`)을 별도로 붙인다. 이후 호출이 있다는 사실만으로 Skill이
-  그 행동의 원인이었거나 작업을 성공시켰다고 판정하지 않는다.
+: `keeper_skill` 도구가 정확한 Skill 참조의 본문이나 리소스를 읽은 사건.
+  metric·Keeper 로그·도구 호출 관찰자에 남고 따로 원장을 쓰지 않는다.
+  → [Keeper_instruction_skill](../../lib/keeper/keeper_instruction_skill.mli)
 
 ## Repository Execution
 
@@ -3389,25 +3329,24 @@ status: reference
     지원하기 위해 `runtime.toml`의 `[exec.ssh.endpoints.<name>] allowed_paths = ["/app", ...]`로
     추가 허용 루트를 선언할 수 있다(#38603).
   - **설정 불변식**: 선언 경로는 반드시 절대 경로이자 정규화된(normalized) 경로여야 하며,
-    루트(`/`)는 거절된다(`runtime_toml.ml`의 `exec_ssh_allowed_path_error`). 선언 경로는 그
+    루트(`/`)는 거절된다(`runtime_toml_registries.ml`의 `exec_ssh_allowed_path_error`). 선언 경로는 그
     엔드포인트의 `remote_root` 자신이거나 그 조상이면 안 된다. 루트는 한 Keeper가 아니라
     엔드포인트에 속하므로, 그런 경로는 각 Keeper가 서로의 영역을 가리키게 한다
-    (`exec_ssh_allowed_path_covers_remote_root`).
+    (`exec_ssh_path_contains`).
   - **어휘 비교 경계**: 엔드포인트가 원격 머신일 수 있으므로 호스트 파일시스템의 심볼릭
     링크를 해석하지 않고 순수 어휘(lexical prefix)로만 비교한다. 그래서 추가 루트 아래에서
     밖을 가리키는 심볼릭 링크는 이 검사가 막지 못한다. 엔드포인트가 이 머신이면 추가 루트는 링크를
     풀어 보는 작업 디렉터리(`workdir`)보다 느슨하고, 실제 경계는 엔드포인트 계정의 권한이다. 기본값은 빈 목록(`[]`)이다.
   - **읽기 확장**: #38631 부터 `Read`와 읽기 전용 검색은 이 선언 루트를 Execute 가 이름 짓는
-    방식과 같이 엔드포인트 자기 경로로 읽는다(`Keeper_sandbox_remote_lane.declared_endpoint_path`).
+    방식과 같이 엔드포인트 자기 경로로 읽는다(`Keeper_sandbox_remote_lane.declared_endpoint_match`).
     판정 순서는 **자기 트리 먼저** — Keeper 작업 디렉터리 안 경로는 그 뜻을 그대로 두고, 그 밖에서
     거절된 절대 경로만 선언 루트와 대조한다. Docker·MicroVM Keeper는 루트를 선언하지 않으므로
-    언제나 `None`이다. 엔드포인트 경로(`Declared_endpoint_file`)인데 이 Keeper 의 읽기가 원격 레인을
-    타지 않으면 `declared_endpoint_path_needs_remote_lane: …` 오류 문장으로 거절한다. 쓰기는 여전히 Keeper 의
-    playground 안에만 머문다.
+    언제나 `None`이다. 선언 루트 밖의 절대 경로는 선언된 루트를 적은 오류로 거절한다
+    (`Keeper_alerting_path.outside_declared_roots`).
   → [Sandbox_target](../../lib/exec/sandbox_target.mli),
   [Exec_policy_paths](../../lib/exec_policy/exec_policy_paths.mli),
   [Exec_ssh_endpoint](../../lib/runtime/exec_ssh_endpoint.mli),
-  [runtime_toml](../../lib/runtime/runtime_toml.ml),
+  [Runtime_toml_registries](../../lib/runtime/runtime_toml_registries.ml),
   [Keeper_sandbox_remote_lane](../../lib/keeper/keeper_sandbox_remote_lane.mli)
 
 **Worktree**
@@ -3417,7 +3356,7 @@ status: reference
 : Workspace가 추적하는 repository 하나의 상태. `Repo_manager_types.repository_status`가
   닫힌 어휘를 소유한다 — `Active`·`Paused`·`Cloning`·`Error of string`. wire 단어는
   `status_wire_name` 한 표가 정하고(`active`·`paused`·`cloning`·`error`), `Error`는
-  사유 문자열을 함께 나른다(`status_error_message`). 읽는 쪽에서 TUI(`Wire_infra.decode_repo_status`)는
+  사유 문자열을 함께 나른다(`status_error_message`). 읽는 쪽에서 TUI(`Wire_infra.decode_repositories`)는
   모르는 단어와 사유 없는 `error`를 decode 실패(`Result.Error`)로 거절하고, Dashboard(`parseRepoStatus`)는
   모르는 단어를 `{ kind: 'unknown', raw }`로 보존하며 사유 없는 `error`는 `{ kind: 'error', message: null }`로 받아들인다. Workspace
   표면은 상태 칸에 단어만 그리고, 사유는 선택 행의 context에 Path·Keepers 아래로
@@ -3511,8 +3450,8 @@ status: reference
   상태로 시작하므로, 매번 콜드 빌드 한 번을 치르는 대신 재시작 사이에 쌓인 빌드
   산출물이 다음 세션으로 새지 않는다. `container volume create`는 멱등이 아니므로
   존재 여부를 probe로 가리고, probe 결과가 애매하면 추측으로 지우지 않고 거절한다.
-  링크가 걸리기 전에 빌드해서 work volume 에 생긴 진짜 `_build` 는 게스트가 뜨기 전
-  trim helper 가 지운다(`build_output_removal_script`). `.masc-keep-build` 가 있는
+  링크가 걸리기 전에 빌드해서 work volume 에 생긴 진짜 `_build` 는 게스트의 첫 턴 인계 때
+  지운다(`first_handoff_build_cleanup_script`). `.masc-keep-build` 가 있는
   체크아웃은 남긴다.
   → [Keeper_sandbox_microvm](../../lib/keeper/keeper_sandbox_microvm.mli)
 
@@ -3686,8 +3625,6 @@ status: reference
   `insufficient_evidence`는 검증 통과가 아니며 기존 저장 검사를 유지한다.
   실행 상세의 `context_review`는 판정, `context_write`는 정리 저장 결과다.
   `outcome_unconfirmed`는 저장 도중 중단되어 저장 여부를 확인하지 못한 상태다.
-  `answer_missing`·`answer_refused`는 기억 회차의 답이 정리를 빠뜨렸거나 검사에서
-  거절돼 그 회차의 정리를 건너뛴 상태다. 같은 답의 Memory 변경은 그대로 저장한다.
   원본 요청 처리·Memory 변경·Checkpoint 저장 결과와 구분한다.
   → [Keeper_librarian_context](../../lib/keeper/keeper_librarian_context.mli)
 
@@ -3756,8 +3693,8 @@ status: reference
   프로세스가 (Keeper, runtime) 쌍의 유효한 관측 원장을 쥐고 있으면 그 원장의
   위치를 쓰고(`Ledger`), 없으면 가장 새 turn 기록이 실제 provider 응답과 이어진
   범위에서 위치를 읽는다(`Turn_record`). 지속 Keeper의 요청 범위가 거절돼 마지막
-  완료 turn 경계부터 다시 보낼 때는 시작한 곳에 따라
-  `Turn_start_after_seed_refusal` 또는 `Turn_start_after_librarian_refusal`로 남긴다.
+  완료 turn 경계부터 다시 보낼 때는
+  `Turn_start_after_refusal`로 남긴다.
   경계 재전송은 typed 크기 거절과 `Unknown_invalid_request`에 답한다
   (`boundary_resend_on`). 재전송도 typed 크기 외의 오류로 거절되면 이전 앞머리를
   복원한다. Memory 재투영과 이번 turn의 도구 결과 강등은 typed 크기 거절
@@ -3798,7 +3735,7 @@ status: reference
   동작한다(`boundary_resend_on`). 만약 재전송이 크기와 무관한 사유(도구 스키마 오류나
   미지원 파라미터 등)로 다시 거절되면 앞머리를 턴 경계로 계속 쥐고 있지 않고 직전 앞머리를
   되돌려준다 — 크기가 아닌 거절로 인해 다음 후보나 이후 턴의 앞머리가 영구히 잘려나가는 것을
-  막는다(#38537). provider가 수용한 시작점(`accepted_start`)은 최신
+  막는다(#38537). provider가 수용한 시작점(`accepted`)은 최신
   응답 관측 턴 기록에서 읽혀 다음 turn의 `choose_range_start`로 전달되며, 읽은
   끝이 뒤처져 있는 동안 요청은 그 자리에서 열리고(`range_start`의 `Past_librarian_point`), 결코 이번
   turn의 경계를 넘지 않는다(`within_turn_boundary`). 읽은 끝이 없는 turn에서
@@ -3812,8 +3749,7 @@ status: reference
   `Covered`는 writer의 view가 이 trace를 지목하고 이 History가 view가 센 닫힌 Message를
   모두 가질 때만 채택하며, 그때 요청은 읽지 않은 Atom부터 싣는다.
   읽은 끝 뒤의 수용된 시작점에서 열린 요청은 읽은 끝부터 그 시작점
-  직전까지의 Atom을 싣지 않으며, 이 중 요약도 안 되고 메모리에도 없는 Atom들의
-  빠진 구간은 `librarian_gap`이 계산한다. `Turn_start`에서는 이 turn 자신의 Atom만 실리고 그 앞 Atom은
+  직전까지의 Atom을 싣지 않는다. `Turn_start`에서는 이 turn 자신의 Atom만 실리고 그 앞 Atom은
   Librarian의 다음 회차를 기다린다. `Turn_start`의 `end_atom`은 그 경계 자체를 적는다 —
   범위가 열린 Atom이 아니라 turn-boundary 저장소가 말하는 완료 경계다. 그래서 경계가
   가장 새 Atom과 같거나 그보다 뒤여도(옛 번호로 남은 경계) 그 값을 그대로 적고, 범위가
@@ -3856,10 +3792,6 @@ status: reference
 : 단일 writer-per-keeper Memory OS(`lib/librarian/`, `Librarian_store`)의 append-only 커밋 원장.
   Keeper turn 기록(`turn-log.jsonl`)의 읽기 위치(`covers_through`), 각 커밋의 추가·재관측·제거·리비전 계보,
   그리고 최신 스냅샷(`<keeper>.memory-current.json`)의 SHA-256을 한 줄에 기록한다.
-  구 세대의 `turn-boundaries.jsonl`, `librarian-progress.json`, `librarian-official-progress.json`,
-  `.librarian-range-commit.json`, `.memory-journal.jsonl`, `.memory-absorbed.jsonl`,
-  `.memory-publication.json`, `.memory-retraction-plan.json`, `.memory-epoch.json` 사이드카를
-  대체한다.
   → [Librarian_store](../../lib/librarian/librarian_store.mli) ·
   [Librarian_log](../../lib/librarian/librarian_log.mli) ·
   [Keeper_turn_log](../../lib/keeper/keeper_turn_log.mli)
@@ -3904,7 +3836,7 @@ status: reference
 : 작업공간 내 모든 Keeper의 자기 기억에서 새로 추가되거나 변경된 사실만 뽑아 분류해 기록한 공용 분류 장부.
   - **저장 위치**: `.masc/workspace-memory/ledger.json` (스키마 `workspace.memory.ledger.v1`).
   - **수집 및 갱신 흐름 (`Workspace_curator` 단독 레인)**:
-    1. **수집 (`Context.collect`)**: `Workspace_curator` 레인이 주기적으로 각 키퍼의 기억 디렉터리(`keepers_dir`)를 순회하여 모든 Keeper의 기억 스냅샷(`.memory-current.json`, `.memory-source-current.json`)을 수집한다.
+    1. **수집 (`Workspace_memory_context.collect`)**: `Workspace_curator` 레인이 주기적으로 각 키퍼의 기억 디렉터리(`keepers_dir`)를 순회하여 모든 Keeper의 기억 스냅샷(`.memory-current.json`, `.memory-source-current.json`)을 수집한다.
     2. **대조 (`Ledger.reconcile`)**: 기존 원장의 사실 배치 표(`dispositions`)와 대조하여, 아직 원장에 없는 새로 추가된 사실(`new_facts`)과 스냅샷에서 사라진 사실(`vanished`)을 가려낸다. 읽기에 성공한 스토어에서 사라짐이 확인된 사실만 원장에서 제거하며, 읽지 못한 스토어의 기존 배치는 유지한다.
     3. **모델 분류 (`Request.prepare`)**: 새로운 사실(`new_facts`)이 존재할 때만 모델 프롬프트(`workspace_memory_curator`)를 호출하여 다음 세 요소로 분류한다:
        - **사실 배치 (`facts` / `dispositions`)**: 각 키퍼 사실(`fact_ref`: 일반 사실 `Ordinary` 또는 소스 결속 사실 `Source_bound`)을 기존 공유 주장 합류(`Claim_member`), 충돌 합류(`Conflict_member`), 또는 제외 사유(`Excluded`) 중 하나로 1:1 배정한다.
@@ -3977,9 +3909,9 @@ status: reference
   → [Keeper_context_layers](../../lib/keeper/keeper_context_layers.mli)
 
 **Extra System Context (턴별 문맥)**
-: Keeper hook이 매 turn 새로 조립해 provider 지시 표면에 얹는 `System` 메시지.
-  `Agent_core.Types.Extra_system_context_provenance`를 달고, 그 태그가 `Invalid`나
-  `Duplicate`여도 이 문맥이다(`is_extra_context`). 고정(Pinned)이라 atom으로 세지
+: Keeper hook이 매 turn 새로 조립해 요청 끝에 붙이는 `User` 메시지.
+  `origin`이 `Agent_core.Types.System_context`이고, 그 origin이면 이 문맥이다
+  (`is_extra_context`). 고정(Pinned)이라 atom으로 세지
   않고 어떤 자르기도 지우지 않는다 — 매 turn 다시 조립되므로 살아남아야 한다. 이
   문맥을 실은 요청은 실어 보낸 History 크기의 표본이 아니다.
   - **Working State와 다른 것**: Librarian working state도 같은 표면의 두 번째

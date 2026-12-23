@@ -86,7 +86,7 @@ MASC가 명시적으로 **하지 않는 것**:
 
 ## 5. Library Structure
 
-MASC는 최상위 public library(`masc`)와 `lib/` 아래의 도메인별 내부 sub-library들(`masc_types`, `masc_workspace`, `masc_keeper`, `masc_server`, `masc_dashboard`, `masc_board`, `masc_runtime` 등), 그리고 인-리포지토리 패키지 `packages/agent_core`로 구성된다.
+MASC는 최상위 public library(`masc`)와 `lib/` 아래의 도메인별 내부 sub-library들(`masc_types`, `masc_workspace`, `masc_server`, `masc_dashboard`, `masc_board`, `masc_runtime` 등), 그리고 인-리포지토리 패키지 `packages/agent_core`로 구성된다.
 
 ### 주요 기능별 디렉토리
 

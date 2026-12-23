@@ -17,6 +17,7 @@
   masc.trpg_rules_laws
   masc.trpg_scene_laws
   masc.trpg_turn_laws
+  uucp
   yojson))
 
 ; The package's files that a log is read by. The sandbox holds only these, so

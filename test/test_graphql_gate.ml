@@ -8,6 +8,8 @@ module Keeper_ask = Masc.Keeper_ask
 module Keeper_ask_store = Masc.Keeper_ask_store
 module Surface_ref = Masc.Surface_ref
 module Schedule_dispatch_receipt = Masc.Schedule_dispatch_receipt
+module Keeper_reaction_ledger = Masc.Keeper_reaction_ledger
+module Keeper_schedule_input = Masc.Keeper_schedule_input
 
 let runner_tick_sec = 1.0
 
@@ -1082,6 +1084,122 @@ let test_scheduled_automation_page_definitions_filters_pagination_and_detail ()
     (detail |> member "wakes" |> index 0 |> member "dispatchReceipt"
     |> member "installationId" |> to_string)
 
+(* A page names several Keepers, and each row shows the ledger of its own. *)
+let test_scheduled_automation_reads_each_keepers_reactions () =
+  with_workspace @@ fun ~base_path ~config ->
+  let open Yojson.Safe.Util in
+  let dispatch ~schedule_id ~keeper_name ~keeps_stimulus_id =
+    let request =
+      insert_schedule config ~schedule_id ~due_at:150.0
+        ~recurrence:(Schedule_domain.Interval { interval_sec = 300 })
+        ~payload:
+          (`Assoc
+            [ "kind", `String Schedule_supported_kinds.keeper_wake
+            ; ( "body"
+              , `Assoc
+                  [ "keeper_name", `String keeper_name
+                  ; "message", `String "check in"
+                  ] )
+            ])
+        ()
+    in
+    let _, stimulus =
+      ok_or_fail "stimulus"
+        (Keeper_schedule_input.for_occurrence ~request
+           ~occurrence_id:("occurrence-" ^ schedule_id)
+           ~due_at:150.0 ~arrived_at:160.0)
+    in
+    let stimulus_id = Keeper_reaction_ledger.stimulus_id_of_event_queue stimulus in
+    let _ =
+      store_ok "refresh_due"
+        (Schedule_store.refresh_due config ~now:160.0
+           ~retention_days:Schedule_store.terminal_schedule_retention_days)
+    in
+    let candidate =
+      match Schedule_store.read_state_result config with
+      | Error err -> Alcotest.fail (Schedule_store.read_error_to_string err)
+      | Ok state -> (
+          match Schedule_store.find_schedule state ~schedule_id with
+          | Some due -> due
+          | None -> Alcotest.failf "%s missing after refresh_due" schedule_id)
+    in
+    let started =
+      store_ok "start_due"
+        (Schedule_store.start_due_candidate config ~now:160.0 ~candidate)
+    in
+    let detail =
+      Schedule_dispatch_receipt.dispatch_receipt_to_yojson
+        (Schedule_dispatch_receipt.Keeper_wake_enqueued
+           { keeper_name
+           ; schedule_instance_id = request.Schedule_domain.schedule_instance_id
+           ; schedule_id
+           ; urgency = "normal"
+           ; post_id = stimulus.Keeper_event_queue.post_id
+           ; queue = Schedule_dispatch_receipt.keeper_event_queue_label
+           ; stimulus = "schedule_due"
+           ; stimulus_id = (if keeps_stimulus_id then Some stimulus_id else None)
+           ; reaction_ledger_status = None
+           ; result_delivery_policy =
+               Schedule_dispatch_receipt.Keeper_wake_result_delivery_none
+           ; occurrence_status = Schedule_dispatch_receipt.Keeper_wake_awaiting_ack
+           ; activation_outcome =
+               Schedule_dispatch_receipt.Keeper_wake_activation_signaled
+           })
+    in
+    let _ =
+      store_ok "accept_running"
+        (Schedule_store.accept_running config ~now:161.0
+           ~attempt:started.Schedule_store.attempt ~detail ())
+    in
+    stimulus
+  in
+  let alpha =
+    dispatch ~schedule_id:"sched-alpha" ~keeper_name:"alpha" ~keeps_stimulus_id:true
+  in
+  let beta =
+    dispatch ~schedule_id:"sched-beta" ~keeper_name:"beta" ~keeps_stimulus_id:true
+  in
+  let _ =
+    dispatch ~schedule_id:"sched-gamma" ~keeper_name:"gamma" ~keeps_stimulus_id:false
+  in
+  Keeper_reaction_ledger.record_event_queue_stimulus ~base_path
+    ~keeper_name:"alpha" alpha;
+  Keeper_reaction_ledger.record_event_queue_turn_started ~base_path
+    ~keeper_name:"alpha" alpha;
+  Keeper_reaction_ledger.record_event_queue_turn_finished ~base_path
+    ~keeper_name:"alpha"
+    ~disposition:Keeper_reaction_ledger.Turn_disposition.Failed alpha;
+  Keeper_reaction_ledger.record_event_queue_stimulus ~base_path
+    ~keeper_name:"beta" beta;
+  let rows =
+    exec_ok ~config
+      {|{ scheduledAutomation(activeOnly: true) {
+            ... on ScheduledAutomationPage {
+              requests {
+                scheduleId
+                lastWake { keeperReactionEvidence { status keeperName } }
+              }
+            }
+          } }|}
+    |> member "data" |> member "scheduledAutomation" |> member "requests"
+    |> to_list
+    |> List.map (fun row ->
+           let evidence =
+             row |> member "lastWake" |> member "keeperReactionEvidence"
+           in
+           ( row |> member "scheduleId" |> to_string
+           , ( evidence |> member "keeperName" |> to_string
+             , evidence |> member "status" |> to_string ) ))
+    |> List.sort compare
+  in
+  Alcotest.(check (list (pair string (pair string string))))
+    "each row carries its own Keeper's reactions"
+    [ "sched-alpha", ("alpha", "MATCHED_TURN_FINISHED")
+    ; "sched-beta", ("beta", "MATCHED_STIMULUS")
+    ; "sched-gamma", ("gamma", "MISSING_STIMULUS_ID")
+    ]
+    rows
+
 let test_scheduled_automation_corrupt_store_sanitizes_host_paths () =
   let open Yojson.Safe.Util in
   with_workspace @@ fun ~base_path ~config ->
@@ -1133,6 +1251,8 @@ let () =
             "definitions, recurrences, filters, v2 cursor parity, and exact detail"
             `Quick
             test_scheduled_automation_page_definitions_filters_pagination_and_detail
+        ; Alcotest.test_case "each row carries its own Keeper's reactions" `Quick
+            test_scheduled_automation_reads_each_keepers_reactions
         ; Alcotest.test_case
             "corrupt schedule store returns sanitized unavailable" `Quick
             test_scheduled_automation_corrupt_store_sanitizes_host_paths

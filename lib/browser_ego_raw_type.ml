@@ -196,13 +196,9 @@ let script = {js|async function nativeTypeWindow(task, page, binding, index, tex
   return {status:'completed',capture};
 }|js}
 
-let fields allowed = function
-  | `Assoc values when List.for_all (fun (name,_) -> List.mem name allowed) values
-      && List.length values=List.length (List.sort_uniq String.compare (List.map fst values)) -> Ok values
-  | _ -> Error "invalid private native typing capture"
 let get name values = Option.to_result ~none:"incomplete private native typing capture" (List.assoc_opt name values)
 let page value =
-  let* values=fields ["spaceId";"label";"targetId";"openedBy"] value in
+  let* values=Json_decode_fields.object_fields ~context:"native typing Page" ~required:["spaceId";"label";"targetId";"openedBy"] value in
   let* space_id=match List.assoc_opt "spaceId" values with Some (`Int id) when id>0 -> Ok id
     | _ -> Error "invalid private native typing Page" in
   let* native=Browser_surface.ego_page_of_json (`Assoc (List.remove_assoc "spaceId" values)) in
@@ -212,15 +208,20 @@ let pre_raw = function
   | "add_binding"|"bootstrap_events"|"before_start"|"start_marker" -> true
   | _ -> false
 let cleanup values = match List.assoc_opt "cleanup" values with
+  | None -> Unconfirmed
   | Some (`Assoc ["kind",`String "not_attempted"]) -> Not_attempted
-  | Some (`Assoc pairs) when List.sort String.compare (List.map fst pairs)=["kind";"reply"]
-      && List.assoc_opt "kind" pairs=Some (`String "returned") && List.assoc_opt "reply" pairs=Some (`Assoc []) -> Returned
-  | None | Some _ -> Unconfirmed
+  | Some value ->
+    (match Json_decode_fields.object_fields ~context:"native typing cleanup" ~required:["kind";"reply"] value with
+     | Ok pairs when List.assoc "kind" pairs=`String "returned" && List.assoc "reply" pairs=`Assoc [] -> Returned
+     | Ok _ | Error _ -> Unconfirmed)
 let decode context ~index ~current value =
   let invalid="invalid private native typing capture" in
-  let* values=fields ["invocation";"entered";"phase";"sourcePage";"currentPage";"setup";"returned";"startReply";"endReply";"events";"cleanup"] value in
+  let* values=Json_decode_fields.object_fields ~context:"native typing capture"
+    ~required:["invocation";"entered";"phase";"sourcePage";"currentPage"]
+    ~optional:["setup";"returned";"startReply";"endReply";"events";"cleanup"] value in
   let* slot=Option.to_result ~none:invalid (List.find_opt (fun (slot:slot) -> slot.index=index) context.slots) in
-  let* observed_invocation=get "invocation" values >>= fields ["commandId";"generation";"stepIndex";"nonce";"worldName";"bindingName"] in
+  let* observed_invocation=get "invocation" values >>= Json_decode_fields.object_fields ~context:"native typing invocation"
+    ~required:["commandId";"generation";"stepIndex";"nonce";"worldName";"bindingName"] in
   let* ()=match invocation context slot with
     | `Assoc expected when List.sort compare observed_invocation=List.sort compare expected -> Ok ()
     | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ | `Assoc _ -> Error invalid in
@@ -237,7 +238,8 @@ let decode context ~index ~current value =
   else
     let classify () =
       let field key values=Result.map_error (fun _ -> `Missing) (get key values) in
-      let object_ keys value=Result.map_error (fun _ -> `Missing) (fields keys value) in
+      let object_ required value=Result.map_error (fun _ -> `Missing)
+        (Json_decode_fields.object_fields ~context:"native typing observation" ~required value) in
       let* setup=field "setup" values >>= object_ ["pageEnable";"runtimeEnable";"frameTree";"isolatedWorld";"addBinding";"events";"beforeStartFrameTree"] in
       let* page_enable=field "pageEnable" setup in let* runtime_enable=field "runtimeEnable" setup in
       let* frame_tree=field "frameTree" setup in let* isolated_world=field "isolatedWorld" setup in
@@ -248,10 +250,10 @@ let decode context ~index ~current value =
       let* returned=field "returned" values in
       let* returned=match returned with
         | `Assoc ["returnKind",`String "void"] -> Ok Window.Void_return
-        | `Assoc pairs when List.sort String.compare (List.map fst pairs)=["returnKind";"value"]
-            && List.assoc_opt "returnKind" pairs=Some (`String "value") ->
-          Result.map (fun value -> Window.Value_return value) (field "value" pairs)
-        | _ -> Error `Missing in
+        | returned ->
+          let* pairs=object_ ["returnKind";"value"] returned in
+          if List.assoc "returnKind" pairs=`String "value"
+          then Ok (Window.Value_return (List.assoc "value" pairs)) else Error `Missing in
       let* start_reply=field "startReply" values in let* end_reply=field "endReply" values in
       let* events=field "events" values in
       Window.classify bootstrap ~current ~returned ~start_reply ~end_reply ~events |> Result.map_error (fun reason -> `Reason reason) in

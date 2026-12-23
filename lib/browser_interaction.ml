@@ -4,14 +4,11 @@ type request = { route : Browser_selection.preference; tab_id : int;
 open Result.Syntax
 let route_names = ["clientId"]
 let wire_fields = ["tabId"; "expectedUrl"; "action"; "selector"; "text"; "x"; "y"; "documentId"; "nodeId"; "point"; "from"; "to"; "viewport"; "button"; "source"; "destination"; "via"; "durationMs"; "key"; "modifiers"; "width"; "height"; "value"; "values"; "target"]
-let parse = function
-  | `Assoc fields ->
+let parse json =
     (* The Add-on wire, the HTTP view and the ego worker also name the live
        lane; a Keeper names only the client (see [route_names]). *)
     let allowed = "lane" :: route_names @ wire_fields in
-    let* () = if List.for_all (fun (key, _) -> List.mem key allowed) fields
-      && List.length fields = List.length (List.sort_uniq String.compare (List.map fst fields))
-      then Ok () else Error "unknown or duplicate browser interaction argument" in
+    let* fields = Json_decode_fields.object_fields ~context:"browser interaction" ~required:[] ~optional:allowed json in
     let* base = Browser_surface.parse_capture_request
       (`Assoc (List.filter (fun (key, _) -> List.mem key ["lane"; "tabId"; "clientId"]) fields)) in
     let* tab_id = match base.tab_id with Some id -> Ok id | None -> Error "tabId is required" in
@@ -262,7 +259,6 @@ let parse = function
         Ok (Browser_lane.Click_at {point;viewport;button})
       | _ -> Error "action must be set_viewport, activate_tab, tap_at, swipe, click, double_click, double_click_at, type_text, press_key, follow_link, fill, scroll, click_at, scroll_at, hover, hover_at or drag_to" in
     Ok { route = base.route; tab_id; expected_url; action }
-  | _ -> Error "browser interaction arguments must be an object"
 
 let script = {js|function interactInPage(args) {
   let effectStarted = false;

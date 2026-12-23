@@ -16,10 +16,8 @@ let verb_to_wire = function
 let verb_of_wire s = List.find_opt (fun v -> String.equal (verb_to_wire v) s) all_of_verb
 open Result.Syntax
 let decode (issued : Browser_lane.issued) =
-  let* fields = match issued.verb_json with `Assoc fields -> Ok fields | _ -> Error "invalid live command" in
-  let* () = if List.for_all (fun (name,_) -> List.mem name ["verb";"args";"actor"]) fields
-      && List.length fields = List.length (List.sort_uniq String.compare (List.map fst fields))
-    then Ok () else Error "invalid live command fields" in
+  let* fields = Json_decode_fields.object_fields ~context:"live command" ~required:["verb";"args"]
+    ~optional:["actor"] issued.verb_json in
   let* verb = match List.assoc_opt "verb" fields with
     | Some (`String name) -> Option.to_result ~none:"unsupported live verb" (verb_of_wire name)
     | None | Some _ -> Error "missing live verb" in

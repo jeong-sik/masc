@@ -107,15 +107,13 @@ let nonempty json = let* value = string json in if value <> "" then Ok value els
 let optional_region_ref json =
   match field "ancestorRegion" json with
   | Error _ | Ok `Null -> Ok None
-  | Ok (`Assoc fields) when List.sort String.compare (List.map fst fields) =
-      ["label"; "nodeId"; "role"] ->
-      let value = `Assoc fields in
+  | Ok value ->
+      let* _ = Json_decode_fields.object_fields ~context:"scene ancestorRegion" ~required:["nodeId"; "role"; "label"] value in
       let* node_id = get nonempty "nodeId" value in
       let* role = get (fun json ->
         let* value = nonempty json in Ok (region_role_of_string value)) "role" value in
       let* label = get nonempty "label" value in
       Ok (Some {node_id; role; label})
-  | Ok _ -> Error "scene ancestorRegion must contain nodeId, role and label or null"
 let nonnegative json = let* value = number json in if value >= 0. then Ok value else Error "scene size must be nonnegative"
 let positive json = let* value = number json in if value > 0. then Ok value else Error "scene dimension must be positive"
 let list parse = function
@@ -212,31 +210,26 @@ let project request ~binding ~started json =
   | `Assoc fields -> Ok (`Assoc (("elapsed_ms",`Float elapsed_ms)::List.remove_assoc "elapsed_ms" fields))
   | _ -> Error "scene must be an object"
 
-let parse_request = function
-  | `Assoc fields ->
-      let allowed = ["lane";"clientId";"tabId";"view";"scope";"maxChars";"expectedUrl";"navigationSource"] in
-      let keys = List.map fst fields in
-      let* () = if List.for_all (fun key -> List.mem key allowed) keys
-        && List.length keys=List.length (List.sort_uniq String.compare keys)
-        then Ok () else Error "unknown or duplicate scene argument" in
-      let* request = Browser_surface.parse_capture_request (`Assoc
-        (List.filter (fun (key,_) -> List.mem key ["lane";"clientId";"tabId"]) fields)) in
-      let* view = match List.assoc_opt "view" fields with
-        | None | Some (`String "content") -> Ok Browser_lane.Content
-        | Some (`String "regions") -> Ok Browser_lane.Regions
-        | _ -> Error "scene view must be content or regions" in
-      let* scope = match List.assoc_opt "scope" fields with
-        | None -> Ok None | Some json -> Result.map Option.some (scope_of_json json) in
-      let* expected_url = match List.assoc_opt "expectedUrl" fields with
-        | None -> Ok None
-        | Some (`String value) when String.trim value <> "" -> Ok (Some value)
-        | _ -> Error "expectedUrl must be a nonempty string" in
-      let* navigation_source = match List.assoc_opt "navigationSource" fields with
-        | None -> Ok None
-        | Some json -> Result.map Option.some (navigation_source_of_json json) in
-      let* max_chars = match List.assoc_opt "maxChars" fields with
-        | None -> Browser_page_script.text_cap None
-        | Some (`Int value) -> Browser_page_script.text_cap (Some value)
-        | Some _ -> Error Browser_page_script.text_cap_refused in
-      Ok {surface=request;view;scope;expected_url;navigation_source;max_chars}
-  | _ -> Error "scene request must be an object"
+let parse_request json =
+  let* fields = Json_decode_fields.object_fields ~context:"scene request" ~required:[]
+    ~optional:["lane";"clientId";"tabId";"view";"scope";"maxChars";"expectedUrl";"navigationSource"] json in
+  let* request = Browser_surface.parse_capture_request (`Assoc
+    (List.filter (fun (key,_) -> List.mem key ["lane";"clientId";"tabId"]) fields)) in
+  let* view = match List.assoc_opt "view" fields with
+    | None | Some (`String "content") -> Ok Browser_lane.Content
+    | Some (`String "regions") -> Ok Browser_lane.Regions
+    | _ -> Error "scene view must be content or regions" in
+  let* scope = match List.assoc_opt "scope" fields with
+    | None -> Ok None | Some json -> Result.map Option.some (scope_of_json json) in
+  let* expected_url = match List.assoc_opt "expectedUrl" fields with
+    | None -> Ok None
+    | Some (`String value) when String.trim value <> "" -> Ok (Some value)
+    | _ -> Error "expectedUrl must be a nonempty string" in
+  let* navigation_source = match List.assoc_opt "navigationSource" fields with
+    | None -> Ok None
+    | Some json -> Result.map Option.some (navigation_source_of_json json) in
+  let* max_chars = match List.assoc_opt "maxChars" fields with
+    | None -> Browser_page_script.text_cap None
+    | Some (`Int value) -> Browser_page_script.text_cap (Some value)
+    | Some _ -> Error Browser_page_script.text_cap_refused in
+  Ok {surface=request;view;scope;expected_url;navigation_source;max_chars}

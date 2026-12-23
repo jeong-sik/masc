@@ -55,11 +55,9 @@ open Result.Syntax
 (* JavaScript's Number.MAX_SAFE_INTEGER, the bound the script's
    Number.isSafeInteger check applies to the window id. *)
 let max_safe_integer = 9007199254740991L
-let exact names = function
-  | `Assoc fields when List.sort String.compare (List.map fst fields) = List.sort String.compare names -> Ok fields
-  | _ -> Error "invalid native activation observation fields"
 let receipt ~space_id ~tab_id ~label ~expected_url value =
-  let* fields=exact ["spaceId";"label";"targetId";"urlBefore";"url";"title";"active";"window"] value in
+  let* fields=Json_decode_fields.object_fields ~context:"native activation"
+    ~required:["spaceId";"label";"targetId";"urlBefore";"url";"title";"active";"window"] value in
   let field key=List.assoc key fields in
   let* ()=if field "spaceId"=`Int space_id && field "label"=`String label
       && field "urlBefore"=`String expected_url && field "url"=`String expected_url
@@ -67,7 +65,8 @@ let receipt ~space_id ~tab_id ~label ~expected_url value =
   let* target_id=match field "targetId" with
     | `String id when String.trim id<>"" -> Ok id | _ -> Error "activation lacks native target identity" in
   let* title=match field "title" with `String title -> Ok title | _ -> Error "activation lacks page title" in
-  let* window=exact ["windowId";"stateBefore";"stateAfter";"restored"] (field "window") in
+  let* window=Json_decode_fields.object_fields ~context:"native activation window"
+    ~required:["windowId";"stateBefore";"stateAfter";"restored"] (field "window") in
   let* ()=match List.assoc "windowId" window with
     | `Int id when id>=0 && Int64.of_int id<=max_safe_integer -> Ok ()
     | _ -> Error "activation lacks native window identity" in

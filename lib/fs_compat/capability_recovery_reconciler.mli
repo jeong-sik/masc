@@ -192,8 +192,6 @@ type row =
   | Corrupt_record_preserved of
       { area : record_area
       ; operation_id : string
-      ; raw_byte_count : int
-      ; raw_sha256 : string
       ; validation_error : corrupt_validation_error
       }
   | Record_observation_failed of
@@ -245,14 +243,9 @@ val report_rows : report -> row list
     remains. *)
 val report_is_ready : report -> bool
 
+(** The text names a corrupt record by its area, operation id and validation
+    error. The bytes of the record stay in its file. *)
 val report_to_string : report -> string
-
-(** Constructor-directed structured evidence. No diagnostic string is parsed
-    to produce this projection. Corrupt raw records remain only in their
-    forensic-file SSOT; the projection exposes byte count and SHA-256 identity.
-    Exception diagnostics, backtraces, transition effects, and cleanup
-    failures stay explicit. *)
-val report_to_yojson : report -> Yojson.Safe.t
 
 module For_testing : sig
   type resource_scope_callback =

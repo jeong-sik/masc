@@ -833,7 +833,6 @@ let reconcile_owner =
 ;;
 
 let report_is_ready = Reconciler.report_is_ready
-let report_to_yojson = Reconciler.report_to_yojson
 
 type demand_decision =
   | Demand_ready

@@ -241,9 +241,6 @@ module Publication_recovery :
       result
     val report_is_ready :
       Capability_recovery_reconciler.report -> bool
-    val report_to_yojson :
-      Capability_recovery_reconciler.report ->
-      Yojson.Safe.t
     type lane_release_failure =
         Publication_recovery_access.lane_release_failure
     type 'a lane_outcome =

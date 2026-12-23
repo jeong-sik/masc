@@ -156,7 +156,7 @@ let row_to_string = function
       operation_id
       (Core.transition_error_to_string error)
   | Corrupt_record_preserved
-      { area; operation_id; validation_error; _ } ->
+      { area; operation_id; validation_error } ->
     Printf.sprintf
       "corrupt_record(%s,%s,%s)"
       (record_area_to_string area)

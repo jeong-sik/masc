@@ -16,7 +16,6 @@ open Capability_recovery_record_io
 type corrupt_record =
   { area : area
   ; operation_id : operation_id
-  ; raw : string
   ; validation_error : validation_error
   }
 
@@ -63,7 +62,6 @@ let corrupt_if_identity_invalid
       ~store
       ~area
       ~operation_id
-      ~raw
       ~record_owner
       ~record_id
       make_row
@@ -77,7 +75,7 @@ let corrupt_if_identity_invalid
   with
   | Ok () -> make_row ()
   | Error validation_error ->
-    Corrupt_record { area; operation_id; raw; validation_error }
+    Corrupt_record { area; operation_id; validation_error }
 ;;
 
 let inventory_regular_record ~store ~area ~operation_id =
@@ -92,39 +90,36 @@ let inventory_regular_record ~store ~area ~operation_id =
   | Active ->
     (match decode_prepared raw with
      | Error validation_error ->
-       Corrupt_record { area; operation_id; raw; validation_error }
+       Corrupt_record { area; operation_id; validation_error }
      | Ok prepared ->
        corrupt_if_identity_invalid
          ~store
          ~area
          ~operation_id
-         ~raw
          ~record_owner:prepared.owner
          ~record_id:prepared.operation_id
          (fun () -> Active_record prepared))
   | Owned ->
     (match decode_bound raw with
      | Error validation_error ->
-       Corrupt_record { area; operation_id; raw; validation_error }
+       Corrupt_record { area; operation_id; validation_error }
      | Ok bound ->
        corrupt_if_identity_invalid
          ~store
          ~area
          ~operation_id
-         ~raw
          ~record_owner:bound.prepared.owner
          ~record_id:bound.prepared.operation_id
          (fun () -> Owned_record bound))
   | Forensic ->
     (match decode_forensic raw with
      | Error validation_error ->
-       Corrupt_record { area; operation_id; raw; validation_error }
+       Corrupt_record { area; operation_id; validation_error }
      | Ok forensic ->
        corrupt_if_identity_invalid
          ~store
          ~area
          ~operation_id
-         ~raw
          ~record_owner:(forensic_owner forensic)
          ~record_id:(forensic_operation_id forensic)
          (fun () -> Forensic_record forensic))

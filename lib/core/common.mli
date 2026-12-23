@@ -12,8 +12,8 @@ val protect :
 (** Like [Fun.protect], but a failing [finally] is logged under [module_name]
     and [finally_label] instead of replacing the exception of the body. When
     the body returned normally, the failure is also re-raised if
-    [MASC_STRICT_FINALIZERS] is ["1"], ["true"], ["yes"] or ["on"] (case and
-    surrounding whitespace ignored). [Eio.Cancel.Cancelled] from [finally] is
+    [MASC_STRICT_FINALIZERS] is a true word ({!String_util.bool_of_word}).
+    [Eio.Cancel.Cancelled] from [finally] is
     always re-raised. *)
 
 val masc_dirname : string

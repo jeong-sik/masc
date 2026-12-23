@@ -1,14 +1,6 @@
-(* Local boolean-env helper for [masc_core]. It intentionally treats only
-   1/true/yes/on as true and every other value as false; it does not mirror
-   the richer [Env_config_core.get_bool] surface in [masc.config]. *)
-let env_true name =
-  match Sys.getenv_opt name with
-  | None -> false
-  | Some v ->
-      let v = String.trim v |> String.lowercase_ascii in
-      v = "1" || v = "true" || v = "yes" || v = "on"
-
-let strict_finalizers () = env_true "MASC_STRICT_FINALIZERS"
+let strict_finalizers () =
+  Option.bind (Sys.getenv_opt "MASC_STRICT_FINALIZERS") String_util.bool_of_word
+  = Some true
 
 let handle_finalizer_error ~module_name ~label ~during_exception ~backtrace ex =
   let suffix = if during_exception then " (during exception)" else "" in

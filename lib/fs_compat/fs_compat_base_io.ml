@@ -70,11 +70,8 @@ let test_exec_home_guard ~op path =
   then ()
   else (
     let allow =
-      match Sys.getenv_opt "MASC_TEST_ALLOW_HOME_BASE_PATH" with
-      | Some v ->
-        let v = String.lowercase_ascii (String.trim v) in
-        String.equal v "1" || String.equal v "true" || String.equal v "yes"
-      | None -> false
+      Option.bind (Sys.getenv_opt "MASC_TEST_ALLOW_HOME_BASE_PATH") String_util.bool_of_word
+      = Some true
     in
     if allow
     then ()

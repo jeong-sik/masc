@@ -1,7 +1,7 @@
 (* The [google], [github] and [slack] members of the auth configuration
-   (plans C2a-5 and C2b-3, and the Slack link of 2026-12-14): how each is read
-   and written back. Every case runs for each member, and one case holds all
-   three at once. *)
+   (plans C2a-5 and C2b-3, and the Slack link of 2026-12-14): how each is
+   read. Every case runs for each member, and one case holds all three at
+   once. *)
 
 module D = Masc_domain
 
@@ -63,14 +63,10 @@ let absent member () =
   match decode (`Assoc []) with
   | Error message -> Alcotest.fail message
   | Ok cfg ->
-    Alcotest.(check bool) "no member, no client" true (member.read cfg = None);
-    (match D.auth_config_to_yojson cfg with
-     | `Assoc fields ->
-       Alcotest.(check bool) "not written" false (List.mem_assoc member.name fields)
-     | _ -> Alcotest.fail "the encoder wrote something that is not an object")
+    Alcotest.(check bool) "no member, no client" true (member.read cfg = None)
 ;;
 
-let read_and_written_back member () =
+let read_as_written member () =
   match decode (with_member member client) with
   | Error message -> Alcotest.fail message
   | Ok cfg ->
@@ -82,11 +78,7 @@ let read_and_written_back member () =
            { D.client_id = "test-client.apps.example"
            ; redirect_uri = "https://masc.example/auth/callback"
            ; client_secret = D.Client_secret_env "MASC_CLIENT_SECRET"
-           });
-    (* The encoder writes the client back as it was read. *)
-    (match decode (D.auth_config_to_yojson cfg) with
-     | Error message -> Alcotest.fail message
-     | Ok back -> Alcotest.(check bool) "kept by a rewrite" true (member.read back = member.read cfg))
+           })
 ;;
 
 let shape_refused member () =
@@ -119,7 +111,7 @@ let variable_names member () =
 ;;
 
 (* A member names its secret by a variable or by a file, never by both and
-   never by neither. A file is an absolute path, written back as it was read. *)
+   never by neither. A file is an absolute path. *)
 let secret_file member () =
   let with_file path =
     match client_without "client_secret_env" with
@@ -132,10 +124,7 @@ let secret_file member () =
        "the file"
        true
        (Option.map (fun (client : D.login_client) -> client.client_secret) (member.read cfg)
-        = Some (D.Client_secret_file "/etc/masc/github-client-secret"));
-     (match decode (D.auth_config_to_yojson cfg) with
-      | Error message -> Alcotest.fail message
-      | Ok back -> Alcotest.(check bool) "kept by a rewrite" true (member.read back = member.read cfg)));
+        = Some (D.Client_secret_file "/etc/masc/github-client-secret")));
   let refused_naming field label json =
     refused member label json;
     match decode json with
@@ -158,8 +147,7 @@ let secret_file member () =
     (with_member member (client_and "client_secret_file" (`String "/etc/masc/github-client-secret")))
 ;;
 
-(* Each member keeps its own client: one is never read as the other, and a
-   rewrite keeps both. *)
+(* Each member keeps its own client: one is never read as the other. *)
 let both_members () =
   let json =
     `Assoc
@@ -186,13 +174,7 @@ let both_members () =
     let id member cfg = Option.map (fun (client : D.login_client) -> client.client_id) (member.read cfg) in
     Alcotest.(check (option string)) "google" (Some "g.apps.example") (id google cfg);
     Alcotest.(check (option string)) "github" (Some "Iv1.github") (id github cfg);
-    Alcotest.(check (option string)) "slack" (Some "fixture.slack") (id slack cfg);
-    (match decode (D.auth_config_to_yojson cfg) with
-     | Error message -> Alcotest.fail message
-     | Ok back ->
-       Alcotest.(check bool) "google kept" true (back.D.google = cfg.D.google);
-       Alcotest.(check bool) "github kept" true (back.D.github = cfg.D.github);
-       Alcotest.(check bool) "slack kept" true (back.D.slack = cfg.D.slack))
+    Alcotest.(check (option string)) "slack" (Some "fixture.slack") (id slack cfg)
 ;;
 
 let app_clients () =
@@ -203,10 +185,7 @@ let app_clients () =
   in
   let check_apps fields expected =
     let cfg = read fields in
-    Alcotest.(check bool) "exact clients for each app" true (cfg.D.slack_apps = expected);
-    match decode (D.auth_config_to_yojson cfg) with
-    | Ok back -> Alcotest.(check bool) "the whole configuration survives a rewrite" true (back = cfg)
-    | Error detail -> Alcotest.fail detail
+    Alcotest.(check bool) "exact clients for each app" true (cfg.D.slack_apps = expected)
   in
   let redirect_uri = "https://masc.example/auth/slack/link/callback" in
   let path = "/etc/masc/slack-office" in
@@ -276,7 +255,7 @@ let invalid_app_clients () =
 let cases member =
   ( member.name
   , [ Alcotest.test_case "absent" `Quick (absent member)
-    ; Alcotest.test_case "read and written back" `Quick (read_and_written_back member)
+    ; Alcotest.test_case "read as written" `Quick (read_as_written member)
     ; Alcotest.test_case "shape refused" `Quick (shape_refused member)
     ; Alcotest.test_case "variable names" `Quick (variable_names member)
     ; Alcotest.test_case "secret file" `Quick (secret_file member)

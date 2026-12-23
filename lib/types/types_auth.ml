@@ -35,7 +35,6 @@ let agent_role_to_string = function
   | Player -> "player"
 
 let all_agent_roles = [ Worker; Admin; Player ]
-let valid_agent_role_strings = List.map agent_role_to_string all_agent_roles
 
 (** The credential [Auth_gate] names for an admitted caller. *)
 type agent_credential = {
@@ -83,34 +82,7 @@ type auth_config = {
 
 let default_auth_config = { google = None; github = None; slack = None; slack_apps = [] }
 
-let login_client_to_yojson client =
-  `Assoc
-    [ "client_id", `String client.client_id
-    ; "redirect_uri", `String client.redirect_uri
-    ; (match client.client_secret with
-       | Client_secret_env variable -> "client_secret_env", `String variable
-       | Client_secret_file path -> "client_secret_file", `String path)
-    ]
-
-let login_client_member name = function
-  | None -> []
-  | Some client -> [ name, login_client_to_yojson client ]
-
 let slack_apps_member = "slack_apps"
-
-let auth_config_to_yojson c =
-  let apps =
-    match c.slack_apps with
-    | [] -> []
-    | entries ->
-      let fields = List.map (fun (id, client) -> id, login_client_to_yojson client) entries in
-      [ slack_apps_member, `Assoc fields ]
-  in
-  `Assoc
-    (login_client_member "google" c.google
-     @ login_client_member "github" c.github
-     @ login_client_member "slack" c.slack
-     @ apps)
 
 let auth_config_field_names = [ "google"; "github"; "slack"; slack_apps_member ]
 

@@ -56,9 +56,6 @@ val agent_role_to_string : agent_role -> string
 val all_agent_roles : agent_role list
 (** Every role, in declaration order. *)
 
-val valid_agent_role_strings : string list
-(** [List.map agent_role_to_string all_agent_roles]. *)
-
 (** {1 Agent credential} *)
 
 type agent_credential = {
@@ -142,7 +139,6 @@ val max_token_expiry_hours : int
 val default_auth_config : auth_config
 (** No login clients are configured when the file is absent. *)
 
-val auth_config_to_yojson : auth_config -> Yojson.Safe.t
 val auth_config_of_yojson : Yojson.Safe.t -> (auth_config, string) result
 (** Decodes the exact auth configuration object. Missing members take
     their defaults. Invalid, unknown or duplicate members are rejected. *)

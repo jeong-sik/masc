@@ -1,18 +1,18 @@
 module FC = Patchbay_first_class
+module Fields = Json_record_fields
 
 open Result.Syntax
 
 let schema_version = 3
 let request_id_prefix = "patchbay:"
-let request_id_hex_len = 64
 
-let require_non_blank ~field s =
-  if String_util.is_blank s
-  then Error (Printf.sprintf "%s must not be empty or whitespace-only" field)
-  else Ok ()
+include Patchbay_receipt_files.Make (struct
+    let noun = "addon"
+    let request_id_prefix = request_id_prefix
+  end)
 
 let require_addon_segment ~field s =
-  let* () = require_non_blank ~field s in
+  let* () = String_util.require_non_blank ~field s in
   if String.contains s '/' || String.contains s ':'
   then
     Error
@@ -22,43 +22,6 @@ let require_addon_segment ~field s =
 let validate_ref_owner ~run_id ~installation_id =
   let* () = require_addon_segment ~field:"run_id" run_id in
   require_addon_segment ~field:"installation_id" installation_id
-
-let is_lower_hex c = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')
-
-let hex_digest_of_request_id request_id =
-  let prefix_len = String.length request_id_prefix in
-  let expected_len = prefix_len + request_id_hex_len in
-  if not (String.starts_with ~prefix:request_id_prefix request_id)
-  then
-    Error
-      (Printf.sprintf
-         "invalid patchbay addon request_id %S: must start with %S"
-         request_id
-         request_id_prefix)
-  else if String.length request_id <> expected_len
-  then
-    Error
-      (Printf.sprintf
-         "invalid patchbay addon request_id %S: expected %d chars, got %d"
-         request_id
-         expected_len
-         (String.length request_id))
-  else
-    let rec check i =
-      if i >= expected_len
-      then Ok (String.sub request_id prefix_len request_id_hex_len)
-      else if is_lower_hex request_id.[i]
-      then check (i + 1)
-      else
-        Error
-          (Printf.sprintf
-             "invalid patchbay addon request_id %S: non-lowercase-hex char %C \
-              at index %d"
-             request_id
-             request_id.[i]
-             i)
-    in
-    check prefix_len
 
 (* --- Strict closed JSON decoding helpers (explicit 8-ctor Yojson.Safe.t) --- *)
 
@@ -76,55 +39,6 @@ let as_assoc ~context (json : Yojson.Safe.t) =
   | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null | `String _ ->
     Error (Printf.sprintf "%s: expected JSON object" context)
 
-let req_field ~context fields key =
-  match List.assoc_opt key fields with
-  | Some v -> Ok v
-  | None -> Error (Printf.sprintf "%s: missing required field %S" context key)
-
-let req_string ~context fields key =
-  let* v = req_field ~context fields key in
-  match (v : Yojson.Safe.t) with
-  | `String s -> Ok s
-  | `Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null ->
-    Error (Printf.sprintf "%s.%s: expected JSON string" context key)
-
-let req_non_blank_string ~context fields key =
-  let* s = req_string ~context fields key in
-  let* () = require_non_blank ~field:(Printf.sprintf "%s.%s" context key) s in
-  Ok s
-
-let req_nullable_non_blank_string ~context fields key =
-  let* v = req_field ~context fields key in
-  match (v : Yojson.Safe.t) with
-  | `Null -> Ok None
-  | `String s ->
-    let* () = require_non_blank ~field:(Printf.sprintf "%s.%s" context key) s in
-    Ok (Some s)
-  | `Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ ->
-    Error (Printf.sprintf "%s.%s: expected JSON string or null" context key)
-
-let req_int ~context fields key =
-  let* v = req_field ~context fields key in
-  match (v : Yojson.Safe.t) with
-  | `Int n -> Ok n
-  | `Assoc _ | `Bool _ | `Float _ | `Intlit _ | `List _ | `Null | `String _ ->
-    Error (Printf.sprintf "%s.%s: expected JSON integer" context key)
-
-let req_time ~context fields key =
-  let* v = req_field ~context fields key in
-  match (v : Yojson.Safe.t) with
-  | `Float t when Float.is_finite t -> Ok t
-  | `Int n -> Ok (float_of_int n)
-  | `Float _ | `Assoc _ | `Bool _ | `Intlit _ | `List _ | `Null | `String _ ->
-    Error (Printf.sprintf "%s.%s: expected Unix seconds" context key)
-
-let req_list ~context fields key =
-  let* v = req_field ~context fields key in
-  match (v : Yojson.Safe.t) with
-  | `List xs -> Ok xs
-  | `Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `Null | `String _ ->
-    Error (Printf.sprintf "%s.%s: expected JSON array" context key)
-
 let opt_string_field fields key =
   match List.assoc_opt key fields with
   | Some (`String s) -> Some s
@@ -140,8 +54,8 @@ let opt_assoc_field fields key =
 (* --- 1. Pointer-only payload references --- *)
 
 let validate_payload_ref (r : FC.payload_ref) =
-  let* () = require_non_blank ~field:"payload_ref.id" r.id in
-  require_non_blank ~field:"payload_ref.revision_digest" r.revision_digest
+  let* () = String_util.require_non_blank ~field:"payload_ref.id" r.id in
+  String_util.require_non_blank ~field:"payload_ref.revision_digest" r.revision_digest
 
 let payload_ref_to_yojson (r : FC.payload_ref) =
   `Assoc
@@ -158,22 +72,22 @@ let payload_ref_of_yojson json =
       ~required:[ "kind"; "id"; "revision_digest" ]
       json
   in
-  let* kind_s = req_string ~context fields "kind" in
+  let* kind_s = Fields.string ~context fields "kind" in
   let* kind =
     match FC.payload_ref_kind_of_string kind_s with
     | Some k -> Ok k
     | None -> Error (Printf.sprintf "%s.kind: unknown ref kind %S" context kind_s)
   in
-  let* id = req_non_blank_string ~context fields "id" in
+  let* id = Fields.non_blank_string ~context fields "id" in
   let* revision_digest =
-    req_non_blank_string ~context fields "revision_digest"
+    Fields.non_blank_string ~context fields "revision_digest"
   in
   Ok ({ kind; id; revision_digest } : FC.payload_ref)
 
 let make_action_completed_ref ~run_id ~installation_id ~action_id ~revision_digest =
   let* () = validate_ref_owner ~run_id ~installation_id in
-  let* () = require_non_blank ~field:"action_id" action_id in
-  let* () = require_non_blank ~field:"revision_digest" revision_digest in
+  let* () = String_util.require_non_blank ~field:"action_id" action_id in
+  let* () = String_util.require_non_blank ~field:"revision_digest" revision_digest in
   Ok
     ({ kind = FC.Addon_output_ref
      ; id = Printf.sprintf "%s/%s:act:%s" run_id installation_id action_id
@@ -183,7 +97,7 @@ let make_action_completed_ref ~run_id ~installation_id ~action_id ~revision_dige
 
 let make_observation_output_ref ~run_id ~installation_id ~output_id ~revision_digest =
   let* () = validate_ref_owner ~run_id ~installation_id in
-  let* () = require_non_blank ~field:"output_id" output_id in
+  let* () = String_util.require_non_blank ~field:"output_id" output_id in
   let* () =
     if String.starts_with ~prefix:"act:" output_id
     then
@@ -193,7 +107,7 @@ let make_observation_output_ref ~run_id ~installation_id ~output_id ~revision_di
            output_id)
     else Ok ()
   in
-  let* () = require_non_blank ~field:"revision_digest" revision_digest in
+  let* () = String_util.require_non_blank ~field:"revision_digest" revision_digest in
   Ok
     ({ kind = FC.Addon_output_ref
      ; id = Printf.sprintf "%s/%s:%s" run_id installation_id output_id
@@ -217,12 +131,8 @@ let request_of_completed_event ~event_id =
     let request_id = request_id_prefix ^ hex in
     Result.map (fun _ -> request_id) (hex_digest_of_request_id request_id)
 
-(* Length-prefixed, so two different lists of parts never give the same bytes. *)
 let digest_of_parts parts =
-  Agent_core_sha256.hex
-    (String.concat
-       ""
-       (List.map (fun part -> Printf.sprintf "%d:%s" (String.length part) part) parts))
+  Agent_core_sha256.hex (String_util.length_prefixed parts)
 
 let observation_revision ~instance_id ~seq =
   digest_of_parts [ instance_id; string_of_int seq ]
@@ -230,21 +140,13 @@ let observation_revision ~instance_id ~seq =
 let observation_event_id ~instance_id ~seq ~output_id =
   "pb-addon-out-" ^ digest_of_parts [ instance_id; string_of_int seq; output_id ]
 
-let receipts_dir ~masc_dir =
-  Filename.concat (Filename.concat masc_dir "patchbay") "addon-receipts"
-
-let receipt_path ~masc_dir ~request_id =
-  let* () = require_non_blank ~field:"masc_dir" masc_dir in
-  let* hex = hex_digest_of_request_id request_id in
-  Ok (Filename.concat (receipts_dir ~masc_dir) (hex ^ ".json"))
-
 (* --- 3. Exact Lane_addon_runtime wire builders & decoders --- *)
 
 let resolve_live_instances ~run_id ~installation_id inspect_json =
   let* () = validate_ref_owner ~run_id ~installation_id in
   let context = "lane_addon_inspect" in
   let* top = as_assoc ~context inspect_json in
-  let* instances = req_list ~context top "instances" in
+  let* instances = Fields.list ~context top "instances" in
   let rec collect acc = function
     | [] -> Ok (List.sort_uniq String.compare acc)
     | (entry : Yojson.Safe.t) :: rest ->
@@ -332,7 +234,7 @@ let equal_lane_worker_state a b =
 
 let decode_lane_action_receipt ~expected_instance_id ~expected_request_id json =
   let* () =
-    require_non_blank ~field:"expected_instance_id" expected_instance_id
+    String_util.require_non_blank ~field:"expected_instance_id" expected_instance_id
   in
   let* _hex = hex_digest_of_request_id expected_request_id in
   let context = "lane_action_receipt" in
@@ -353,19 +255,19 @@ let decode_lane_action_receipt ~expected_instance_id ~expected_request_id json =
         ]
       json
   in
-  let* instance_id = req_non_blank_string ~context fields "instance_id" in
-  let* incarnation = req_non_blank_string ~context fields "incarnation" in
-  let* request_id = req_non_blank_string ~context fields "request_id" in
-  let* _requester = req_non_blank_string ~context fields "requester" in
-  let* _input_sha256 = req_non_blank_string ~context fields "input_sha256" in
-  let* executor_json = req_field ~context fields "executor" in
+  let* instance_id = Fields.non_blank_string ~context fields "instance_id" in
+  let* incarnation = Fields.non_blank_string ~context fields "incarnation" in
+  let* request_id = Fields.non_blank_string ~context fields "request_id" in
+  let* _requester = Fields.non_blank_string ~context fields "requester" in
+  let* _input_sha256 = Fields.non_blank_string ~context fields "input_sha256" in
+  let* executor_json = Fields.member ~context fields "executor" in
   let* () =
     match (executor_json : Yojson.Safe.t) with
     | `Null | `Assoc _ -> Ok ()
     | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `String _ ->
       Error (Printf.sprintf "%s.executor: expected object or null" context)
   in
-  let* action_json = req_field ~context fields "action" in
+  let* action_json = Fields.member ~context fields "action" in
   let* () =
     match (action_json : Yojson.Safe.t) with
     | `Assoc _ -> Ok ()
@@ -399,8 +301,8 @@ let decode_lane_action_receipt ~expected_instance_id ~expected_request_id json =
            request_id)
     else Ok ()
   in
-  let* detail = req_nullable_non_blank_string ~context fields "detail" in
-  let* result_raw = req_field ~context fields "result" in
+  let* detail = Fields.nullable_non_blank_string ~context fields "detail" in
+  let* result_raw = Fields.member ~context fields "result" in
   let* result_opt =
     match (result_raw : Yojson.Safe.t) with
     | `Null -> Ok None
@@ -408,7 +310,7 @@ let decode_lane_action_receipt ~expected_instance_id ~expected_request_id json =
     | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `String _ ->
       Error (Printf.sprintf "%s.result: expected JSON object or null" context)
   in
-  let* state = req_string ~context fields "state" in
+  let* state = Fields.string ~context fields "state" in
   match state with
   | "queued" -> Ok Worker_queued
   | "running" -> Ok Worker_running
@@ -455,7 +357,7 @@ let terminal_outcome_to_yojson = function
 let terminal_outcome_of_yojson json =
   let context = "chain_receipt.outcome" in
   let* fields = as_assoc ~context json in
-  let* kind = req_string ~context fields "kind" in
+  let* kind = Fields.string ~context fields "kind" in
   match kind with
   | "confirmed" ->
     let* () =
@@ -465,14 +367,14 @@ let terminal_outcome_of_yojson json =
         fields
     in
     let* result_revision_digest =
-      req_non_blank_string ~context fields "result_revision_digest"
+      Fields.non_blank_string ~context fields "result_revision_digest"
     in
     Ok (Action_confirmed { result_revision_digest })
   | "aborted" ->
     let* () =
       Json_decode_fields.object_members ~context ~required:[ "kind"; "reason" ] fields
     in
-    let* reason = req_non_blank_string ~context fields "reason" in
+    let* reason = Fields.non_blank_string ~context fields "reason" in
     Ok (Action_aborted { reason })
   | other -> Error (Printf.sprintf "%s: unknown kind %S" context other)
 
@@ -521,13 +423,13 @@ let chain_phase_to_yojson = function
 let chain_phase_of_yojson json =
   let context = "chain_receipt.phase" in
   let* fields = as_assoc ~context json in
-  let* state = req_string ~context fields "state" in
+  let* state = Fields.string ~context fields "state" in
   let bare phase =
     let* () = Json_decode_fields.object_members ~context ~required:[ "state" ] fields in
     Ok phase
   in
   let outcome () =
-    let* outcome_json = req_field ~context fields "outcome" in
+    let* outcome_json = Fields.member ~context fields "outcome" in
     terminal_outcome_of_yojson outcome_json
   in
   match state with
@@ -541,7 +443,7 @@ let chain_phase_of_yojson json =
         fields
     in
     let* outcome = outcome () in
-    let* settled_at = req_time ~context fields "settled_at" in
+    let* settled_at = Fields.unix_time ~context fields "settled_at" in
     Ok (Settled_pending_emit { outcome; settled_at })
   | "emitted" ->
     let* () =
@@ -579,14 +481,14 @@ let make_receipt
     ~phase
   =
   let* _hex = hex_digest_of_request_id request_id in
-  let* () = require_non_blank ~field:"patch_id" patch_id in
-  let* () = require_non_blank ~field:"cable_id" cable_id in
+  let* () = String_util.require_non_blank ~field:"patch_id" patch_id in
+  let* () = String_util.require_non_blank ~field:"cable_id" cable_id in
   let* () = validate_ref_owner ~run_id ~installation_id in
-  let* () = require_non_blank ~field:"instance_id" instance_id in
-  let* () = require_non_blank ~field:"action_id" action_id in
-  let* () = require_non_blank ~field:"subject_key" subject_key in
+  let* () = String_util.require_non_blank ~field:"instance_id" instance_id in
+  let* () = String_util.require_non_blank ~field:"action_id" action_id in
+  let* () = String_util.require_non_blank ~field:"subject_key" subject_key in
   let* () =
-    require_non_blank ~field:"input_revision_digest" input_revision_digest
+    String_util.require_non_blank ~field:"input_revision_digest" input_revision_digest
   in
   Ok
     ({ request_id
@@ -649,7 +551,7 @@ let chain_receipt_of_yojson json =
         ]
       json
   in
-  let* version = req_int ~context fields "schema_version" in
+  let* version = Fields.int ~context fields "schema_version" in
   let* () =
     if version = schema_version
     then Ok ()
@@ -661,18 +563,18 @@ let chain_receipt_of_yojson json =
            version
            schema_version)
   in
-  let* request_id = req_string ~context fields "request_id" in
-  let* patch_id = req_string ~context fields "patch_id" in
-  let* cable_id = req_string ~context fields "cable_id" in
-  let* run_id = req_string ~context fields "run_id" in
-  let* installation_id = req_string ~context fields "installation_id" in
-  let* instance_id = req_string ~context fields "instance_id" in
-  let* action_id = req_string ~context fields "action_id" in
-  let* subject_key = req_string ~context fields "subject_key" in
+  let* request_id = Fields.string ~context fields "request_id" in
+  let* patch_id = Fields.string ~context fields "patch_id" in
+  let* cable_id = Fields.string ~context fields "cable_id" in
+  let* run_id = Fields.string ~context fields "run_id" in
+  let* installation_id = Fields.string ~context fields "installation_id" in
+  let* instance_id = Fields.string ~context fields "instance_id" in
+  let* action_id = Fields.string ~context fields "action_id" in
+  let* subject_key = Fields.string ~context fields "subject_key" in
   let* input_revision_digest =
-    req_string ~context fields "input_revision_digest"
+    Fields.string ~context fields "input_revision_digest"
   in
-  let* phase_json = req_field ~context fields "phase" in
+  let* phase_json = Fields.member ~context fields "phase" in
   let* phase = chain_phase_of_yojson phase_json in
   Result.map_error
     (Printf.sprintf "%s: %s" context)
@@ -689,7 +591,7 @@ let chain_receipt_of_yojson json =
        ~phase)
 
 let build_act_request ~(receipt : chain_receipt) ~source_event_id ~refs =
-  let* () = require_non_blank ~field:"source_event_id" source_event_id in
+  let* () = String_util.require_non_blank ~field:"source_event_id" source_event_id in
   let rec encode_refs acc = function
     | [] -> Ok (List.rev acc)
     | (r : FC.payload_ref) :: rest ->
@@ -792,7 +694,7 @@ let acquire_dispatch
     ~subject_key
     ~input_revision_digest
   =
-  let* () = require_non_blank ~field:"masc_dir" masc_dir in
+  let* () = String_util.require_non_blank ~field:"masc_dir" masc_dir in
   let* (proposed : chain_receipt) =
     make_receipt
       ~request_id
@@ -921,7 +823,7 @@ let write_step ~masc_dir ~settled_at ~refused (existing : chain_receipt) =
     Ok updated
 
 let abort_before_worker ~masc_dir ~now ~request_id ~reason =
-  let* () = require_non_blank ~field:"reason" reason in
+  let* () = String_util.require_non_blank ~field:"reason" reason in
   let* (existing : chain_receipt) =
     require_existing_receipt ~masc_dir ~request_id
   in
@@ -995,7 +897,7 @@ let law_reading = function
 
 let read_worker ~masc_dir ~now ~request_id ~instance_id ~never_reached
     ~no_longer_held ~records_removed reading =
-  let* () = require_non_blank ~field:"never_reached" never_reached in
+  let* () = String_util.require_non_blank ~field:"never_reached" never_reached in
   let* (existing : chain_receipt) =
     require_existing_receipt ~masc_dir ~request_id
   in
@@ -1046,11 +948,6 @@ type recovery_action =
       ; reason : string
       }
 
-let is_receipt_json_file name =
-  (not (String.starts_with ~prefix:"." name))
-  && Filename.check_suffix name ".json"
-  && not (Filename.check_suffix name ".tmp.json")
-
 (* The laws name the digest a completed signal carries. The time its outcome
    was recorded stays in the receipt, which holds it while the signal is
    owed. *)
@@ -1092,36 +989,16 @@ let owed_step (receipt : chain_receipt) =
       (Some
          (Reemit_action_completed { receipt; out_jack; output_ref; settled_at }))
 
-let recover_file ~masc_dir file =
-  let stem = Filename.chop_suffix file ".json" in
-  let request_id = request_id_prefix ^ stem in
-  let* receipt = require_existing_receipt ~masc_dir ~request_id in
-  owed_step receipt
-
 let recover_all ~masc_dir =
-  let* () = require_non_blank ~field:"masc_dir" masc_dir in
-  let dir = receipts_dir ~masc_dir in
-  match Fs_compat.path_kind ~follow:false dir with
-  | Fs_compat.Missing -> Ok []
-  | Fs_compat.Other ->
-    Error
-      (Printf.sprintf "addon receipts path %S exists and is not a directory" dir)
-  | Fs_compat.Directory ->
-    let* entries =
-      try Ok (Sys.readdir dir |> Array.to_list) with
-      | Sys_error msg ->
-        Error
-          (Printf.sprintf "failed to read addon receipts dir %S: %s" dir msg)
-    in
-    let json_files =
-      entries |> List.filter is_receipt_json_file |> List.sort String.compare
-    in
-    (* One receipt that cannot be read is reported and the rest are still
-       recovered. *)
-    Ok
-      (List.filter_map
-         (fun file ->
-            match recover_file ~masc_dir file with
-            | Ok action_opt -> action_opt
-            | Error reason -> Some (Unreadable_receipt { file; reason }))
-         json_files)
+  let* files = receipt_files ~masc_dir in
+  (* One receipt that cannot be read is reported and the rest are still
+     recovered. *)
+  Ok
+    (List.filter_map
+       (fun (file, request_id) ->
+          match
+            Result.bind (require_existing_receipt ~masc_dir ~request_id) owed_step
+          with
+          | Ok action_opt -> action_opt
+          | Error reason -> Some (Unreadable_receipt { file; reason }))
+       files)

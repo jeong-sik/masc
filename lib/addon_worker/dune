@@ -7,4 +7,4 @@
 (library
  (name addon_worker)
  (public_name masc.addon_worker)
- (libraries masc.result_list digestif eio masc.lane_action_wire mcp_protocol mcp_protocol.eio yojson masc.json_encode masc.string_util))
+ (libraries masc.result_list digestif eio masc.lane_action_wire masc.json_field mcp_protocol mcp_protocol.eio yojson masc.json_encode masc.string_util))

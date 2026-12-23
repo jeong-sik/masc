@@ -19,6 +19,7 @@
   masc.addon_records
   masc.addon_worker
   masc.iana_zone
+  masc.json_field
   masc.lane_action_wire
   masc.operator_quiz
   mcp_protocol

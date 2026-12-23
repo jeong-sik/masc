@@ -113,20 +113,20 @@ let a_compose_without_a_count_or_a_binding_without_a_time_zone_is_refused state 
       "act-3", [ "kind", `String "compose"; "questions", `Bool true ] ];
   check_int "nothing listed" 0 (List.length (requests worker))
 
-let arguments_are_refused_in_server_py_words state =
+let arguments_are_refused state =
   let worker = start state in
+  List.iter (fun (field, refusal) ->
+    Alcotest.(check bool) ("names " ^ field) true (Addon_records.Json.contains refusal ~sub:field))
+    [ "sources", refused worker "lane_observe" (`Assoc [ "context", context; "binding", `Assoc binding_json ]);
+      "extra", refused worker "lane_host_requests" (`Assoc [ "extra", `Int 1 ]) ];
   check_strings "refusals"
-    [ "observe arguments fields must be exactly ['binding', 'context', 'sources']";
-      "sources must be an array";
+    [ "sources must be an array";
       "binding.sources must be empty: this package reads binding.records and follows no lesson";
-      "lane_host_requests arguments fields must be exactly []";
       "request_id must be a string";
       "unknown tool" ]
-    [ refused worker "lane_observe" (`Assoc [ "context", context; "binding", `Assoc binding_json ]);
-      refused worker "lane_observe" (`Assoc [ "context", context; "binding", `Assoc binding_json; "sources", `Assoc [] ]);
+    [ refused worker "lane_observe" (`Assoc [ "context", context; "binding", `Assoc binding_json; "sources", `Assoc [] ]);
       refused worker "lane_observe" (`Assoc [ "context", context; "sources", `List [];
                                               "binding", merge (`Assoc binding_json) [ "sources", `List [ board_grant ] ] ]);
-      refused worker "lane_host_requests" (`Assoc [ "x", `Int 1 ]);
       refused worker "lane_host_result" (`Assoc [ "request_id", `Int 1; "result", `Assoc [] ]);
       refused worker "lane_elsewhere" (`Assoc []) ];
   ignore (observe worker);
@@ -291,7 +291,7 @@ let () =
       case "a compose before the first observation" a_compose_before_the_first_observation_fails_before_effect;
       case "a compose without a count or a bad time zone"
         a_compose_without_a_count_or_a_binding_without_a_time_zone_is_refused;
-      case "arguments are refused in server.py words" arguments_are_refused_in_server_py_words;
+      case "arguments are refused" arguments_are_refused;
     ];
     "worker", [
       case "state survives a restart" state_survives_a_worker_restart_on_the_same_volume;

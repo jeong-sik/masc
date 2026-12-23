@@ -109,27 +109,27 @@ let detail = function
   | `Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null | `String _ -> None
 
 let judgment (requested : Event.Grade_requested.t) output =
-  let carries = "an answered grade request carries the grade schema's verdict and rationale" in
-  match output with
-  | `Assoc output when List.sort_uniq String.compare (List.map fst output) = [ "rationale"; "verdict" ]
-                       && List.length output = 2 ->
-    let* rationale = match get output "rationale" with
-      | `String rationale -> Ok rationale
-      | `Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null -> invalid carries in
-    let* judgment = match get output "verdict" with
-      | `String "correct" -> Ok Judgment.Correct
-      | `String "incorrect" -> Ok Judgment.Incorrect
-      | `String "void" -> Ok Judgment.Void
-      | (`Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null | `String _) as other ->
-        invalidf "%s is not a verdict of the grade schema" (Json.repr other) in
-    if Json.is_blank rationale then
-      Ok (Event.Grade_failed { ask_id = requested.ask_id; question_id = requested.question_id;
-                               request_id = requested.request_id; kind = Grade_failure.Invalid_output;
-                               detail = Some "the rationale is only whitespace" })
-    else
-      Ok (Event.Judged { ask_id = requested.ask_id; question_id = requested.question_id; judgment; rationale;
-                         request_id = requested.request_id })
-  | `Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null | `String _ -> invalid carries
+  let* output =
+    Json_decode_fields.object_fields ~context:"the output of an answered grade request"
+      ~required:[ "verdict"; "rationale" ] output
+    |> Result.map_error (fun problem -> `Invalid_result problem) in
+  let* rationale = match get output "rationale" with
+    | `String rationale -> Ok rationale
+    | `Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null ->
+      invalid "the rationale of an answered grade request must be a string" in
+  let* judgment = match get output "verdict" with
+    | `String "correct" -> Ok Judgment.Correct
+    | `String "incorrect" -> Ok Judgment.Incorrect
+    | `String "void" -> Ok Judgment.Void
+    | (`Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null | `String _) as other ->
+      invalidf "%s is not a verdict of the grade schema" (Json.repr other) in
+  if Json.is_blank rationale then
+    Ok (Event.Grade_failed { ask_id = requested.ask_id; question_id = requested.question_id;
+                             request_id = requested.request_id; kind = Grade_failure.Invalid_output;
+                             detail = Some "the rationale is only whitespace" })
+  else
+    Ok (Event.Judged { ask_id = requested.ask_id; question_id = requested.question_id; judgment; rationale;
+                       request_id = requested.request_id })
 
 let grade (requested : Event.Grade_requested.t) fields status =
   let failed kind detail =

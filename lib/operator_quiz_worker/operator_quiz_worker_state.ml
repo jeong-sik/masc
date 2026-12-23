@@ -41,17 +41,10 @@ let object_value value label = match value with
   | `Assoc fields -> Ok fields
   | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null | `String _ -> Error (label ^ " must be an object")
 
-let exact value keys label =
-  let* fields = object_value value label in
-  let sorted = List.sort_uniq String.compare in
-  if sorted (List.map fst fields) = sorted keys then Ok fields
-  else Error (Printf.sprintf "%s fields must be exactly %s" label
-                (Json.repr (`List (List.map (fun key -> `String key) (sorted keys)))))
-
 let field fields key = Option.value (List.assoc_opt key fields) ~default:`Null
 
 let bind worker raw =
-  let* context = exact raw [ "instance_id"; "incarnation" ] "context" in
+  let* context = Json_decode_fields.object_fields ~context:"context" ~required:[ "instance_id"; "incarnation" ] raw in
   match worker.context with
   | Some pinned when not (Yojson.Safe.equal (`Assoc pinned) (`Assoc context)) ->
     Error "request targets a different worker incarnation"
@@ -117,7 +110,8 @@ let timezone binding =
   | `String _ | `Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null -> refused
 
 let observe ?id worker args =
-  let* args = exact (as_loaded args) [ "context"; "binding"; "sources" ] "observe arguments" in
+  let* args = Json_decode_fields.object_fields ~context:"observe arguments"
+    ~required:[ "context"; "binding"; "sources" ] (as_loaded args) in
   let* () = bind worker (field args "context") in
   let* binding = object_value (field args "binding") "binding" in
   let binding_error result = Result.map_error Addon_records.Errors.message result in
@@ -190,7 +184,8 @@ let export worker request_id action =
 
 let dispatch writes worker args =
   let checked =
-    let* args = exact (as_loaded args) [ "context"; "request_id"; "action" ] "action arguments" in
+    let* args = Json_decode_fields.object_fields ~context:"action arguments"
+      ~required:[ "context"; "request_id"; "action" ] (as_loaded args) in
     let* () = bind worker (field args "context") in
     let* request_id = match field args "request_id" with
       | `String id when not (Json.is_blank id) -> Ok id
@@ -218,7 +213,7 @@ let act worker args =
   Lane_action_wire.worker_answer transfer ~result ~output
 
 let host_requests ?id worker args =
-  let* _ = exact (as_loaded args) [] "lane_host_requests arguments" in
+  let* _ = Json_decode_fields.object_fields ~context:"lane_host_requests arguments" ~required:[] (as_loaded args) in
   let* listing = Result.map_error reason (Flow.listing worker.flow) in
   let listed = Reply.select ?id ~max_reply_bytes:worker.max_reply_bytes listing in
   match listing, listed with
@@ -226,7 +221,8 @@ let host_requests ?id worker args =
   | [], _ | _ :: _, _ :: _ -> Ok listed
 
 let host_result worker args =
-  let* args = exact (as_loaded args) [ "request_id"; "result" ] "lane_host_result arguments" in
+  let* args = Json_decode_fields.object_fields ~context:"lane_host_result arguments"
+    ~required:[ "request_id"; "result" ] (as_loaded args) in
   let* request_id = match field args "request_id" with
     | `String id -> Ok id
     | `Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null -> Error "request_id must be a string" in

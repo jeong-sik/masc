@@ -77,16 +77,6 @@ type payload =
       { agent_name : string
       ; turn : int
       }
-  | HandoffRequested of
-      { from_agent : string
-      ; to_agent : string
-      ; reason : string
-      }
-  | HandoffCompleted of
-      { from_agent : string
-      ; to_agent : string
-      ; elapsed : float
-      }
   | ElicitationCompleted of
       { agent_name : string
       ; question : string
@@ -138,8 +128,6 @@ let payload_kind = function
   | TurnStarted _ -> "turn_started"
   | TurnReady _ -> "turn_ready"
   | TurnCompleted _ -> "turn_completed"
-  | HandoffRequested _ -> "handoff_requested"
-  | HandoffCompleted _ -> "handoff_completed"
   | ElicitationCompleted _ -> "elicitation_completed"
   | ToolApprovalCompleted _ -> "tool_approval_completed"
   | InferenceTelemetry _ -> "inference_telemetry"
@@ -262,8 +250,6 @@ let rec matches filter event =
      | TurnStarted r -> r.agent_name = name
      | TurnReady r -> r.agent_name = name
      | TurnCompleted r -> r.agent_name = name
-     | HandoffRequested r -> r.from_agent = name || r.to_agent = name
-     | HandoffCompleted r -> r.from_agent = name || r.to_agent = name
      | ElicitationCompleted r -> r.agent_name = name
      | ToolApprovalCompleted r -> r.agent_name = name
      | InferenceTelemetry r -> r.agent_name = name
@@ -280,8 +266,6 @@ let rec matches filter event =
      | TurnStarted _
      | TurnReady _
      | TurnCompleted _
-     | HandoffRequested _
-     | HandoffCompleted _
      | ElicitationCompleted _
      | ToolApprovalCompleted _
      | InferenceTelemetry _
@@ -300,8 +284,6 @@ let rec matches filter event =
      | TurnStarted _
      | TurnReady _
      | TurnCompleted _
-     | HandoffRequested _
-     | HandoffCompleted _
      | ElicitationCompleted _
      | ToolApprovalCompleted _
      | InferenceTelemetry _ -> false)

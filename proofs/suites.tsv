@@ -2,7 +2,7 @@ proofs/goal_phase	MascGoalPhase	GoalPhaseLaws.v	goal_phase_laws	lib/goal	13
 proofs/sandbox_profile	MascSandboxProfile	SandboxProfileLaws.v	keeper_sandbox_profile_laws	lib/keeper_types_profile_sandbox	24
 proofs/task_lifecycle	MascTaskLifecycle	TaskLifecycleLaws.v	workspace_task_lifecycle_laws	lib/workspace	84
 proofs/turn_fsm	MascTurnFsm	TurnFsmLaws.v	turn_fsm_laws	lib/turn_fsm	31
-proofs/agent_lifecycle	MascAgentLifecycle	AgentLifecycleLaws.v	agent_lifecycle_laws	lib/agent_lifecycle_laws	86
+proofs/agent_lifecycle	MascAgentLifecycle	AgentLifecycleLaws.v	agent_lifecycle_laws	lib/agent_lifecycle_laws	81
 proofs/receipt_wait_state	MascReceiptWaitState	ReceiptWaitStateLaws.v	keeper_receipt_wait_state_laws	lib/keeper_chat_operations	51
 proofs/keeper_state_machine	MascKeeperStateMachine	KeeperStateMachineLaws.v	keeper_state_machine_laws	lib/keeper_registry	33
 proofs/turn_log	MascTurnLog	TurnLogLaws.v	keeper_turn_log_laws	lib/keeper	120

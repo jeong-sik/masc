@@ -91,7 +91,6 @@ module Checkpoint_snapshot = Checkpoint_snapshot
 module Checkpoint_objects = Checkpoint_objects
 module Raw_trace = Raw_trace
 module Raw_trace_query = Raw_trace_query
-module Handoff = Handoff
 module Agent_types = Agent_types
 module Agent_lifecycle = Agent_lifecycle
 module Agent_lifecycle_events = Agent_lifecycle_events

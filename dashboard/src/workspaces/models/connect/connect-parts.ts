@@ -1,6 +1,6 @@
 /** Small parts the rows of the connect window share. */
 
-import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
+import { useEffect, useRef, useState, type MouseEvent, type ReactNode, type RefObject } from 'react'
 import { copyToClipboard } from '../../../components/common/copyable-code'
 import { resolveCopy, type BilingualCopy } from '../../../lib/copy'
 import { html } from '../../../lib/html'
@@ -23,7 +23,7 @@ export interface PressProps {
   readonly takesFocus?: boolean
   /** What it is for, where the words alone do not say of which row. */
   readonly label?: string
-  readonly onPress?: () => void
+  readonly onPress?: (event: MouseEvent) => void
   readonly children: ReactNode
 }
 

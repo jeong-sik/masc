@@ -6,6 +6,8 @@ import { html } from '../../../lib/html'
 import { keeperPath, ROUTE } from '../../../routes/paths'
 import type { ModelSettings } from '../model-types'
 import { useModels } from '../models-view'
+import { placesOnlyOf } from '../only-steps'
+import type { ModelPlace } from '../parts'
 import { credentialIn } from '../standing-words'
 import { accountName, say } from '../words'
 import { ASKING, NOT_HEARD, notAsked, verdictOf, type Verdict } from './check-words'
@@ -20,8 +22,8 @@ import { PlanLine } from './plan-line'
 import type { Check, RowAccount, RowState } from './row-state'
 import type { LoginInput } from './sign-in'
 import { serviceOfAccount } from './step-to-ask'
-import { canTakeOut, losesWith, staysBehind } from './take-out'
-import { losesNothing, TakeOutAsk } from './take-out-ask'
+import { canTakeOut, losesMore, staysBehind } from './take-out'
+import { TakeOutAsk } from './take-out-ask'
 import { orderToSee, SeeOrders } from './to-orders'
 import { wayBackIn } from './way-back-in'
 
@@ -100,6 +102,8 @@ export function RowResult({ flow, row, state, account, label, connectable }: Row
   const [picked, setPicked] = useState<Picked | null>(null)
   /** `kept` once the person has been asked, and keeps it. */
   const [removal, setRemoval] = useState<'asks' | 'kept' | null>(null)
+  /** What was asked about when it was last taken back, `null` where there was nothing to ask. */
+  const [agreed, setAgreed] = useState<readonly ModelPlace[] | null>(null)
   const holder = useRef<HTMLDivElement>(null)
   useEffect(() => {
     if (!holder.current || !isFocusLost(holder.current)) return
@@ -111,6 +115,7 @@ export function RowResult({ flow, row, state, account, label, connectable }: Row
   const callers = callersIn(stored, name)
   const verdict = verdictFor(check, name, stored)
   const isWaiting = phase.kind !== 'idle'
+  const isGoing = phase.kind === 'busy' && phase.act === 'take_back' && agreed !== null
   const isReplacing = keyFor === check
   // Offered too where nobody knows whether it was let in.
   const mayRetry = verdict?.mayGetIn === true || outcome?.kind === 'unheard'
@@ -121,11 +126,18 @@ export function RowResult({ flow, row, state, account, label, connectable }: Row
     ? { service: service.name, suggested: account.first, offers: service.offers }
     : null
   const plan = placeable && planFor(stored, placeable, picked)
-  const loses = losesWith(stored, name, account.put)
+  // What the server says goes counts, and while the answer is on its way, what the person agreed to stays in sight.
+  const named = outcome?.kind === 'undone' && outcome.lost?.on === stored.revision ? outcome.lost.places : null
+  const loses = named ?? (isGoing ? agreed : placesOnlyOf(stored, name))
+  const mustAsk = named !== null || losesMore(stored, name, account.put)
   const toSee = connected && kept ? orderToSee(stored, name, account.put) : null
   const staying = connected && kept ? staysBehind(stored, name, account.put) : null
-  const isAskingBack = removal === 'asks' && !losesNothing(loses)
-  const takeBack = () => { void flow.takeBack(row, loses) }
+  const isAskingBack = removal === 'asks' && (mustAsk || isGoing)
+  const takeBack = () => {
+    setAgreed(isAskingBack ? loses : null)
+    setRemoval('asks')
+    void flow.takeBack(row, loses)
+  }
   const elsewhere = plan && elsewhereWords(stored, plan, account.first !== null)
   return html`
     <div ref=${holder} className="mdl-result" tabIndex=${-1} role="group" aria-label=${label} data-testid="connect-result">
@@ -155,12 +167,12 @@ export function RowResult({ flow, row, state, account, label, connectable }: Row
             outcome=${outcome} isWaiting=${isWaiting} page=${connectable?.page ?? null}
             press=${say('키 바꾸기', 'Replace the key')} waits=${say('바꾸는 중', 'Replacing')} onKey=${(key: string) => { void flow.replaceKey(row, name, key) }}
           />`
-        : html`<${OutcomeLines} outcome=${outcome} />`}
+        : html`<${OutcomeLines} outcome=${named ? null : outcome} />`}
       ${staying !== null && html`<p className="mdl-hint">${say(
         `계정만 끊으려면 계정 줄의 메뉴에서 [연결 끊기]를 누르세요. 「${staying}」 순서는 남습니다.`,
         `To disconnect only the account, press Disconnect in the menu of its row. The order “${staying}” stays.`,
       )}</p>`}
-      ${isAskingBack && html`<${TakeOutAsk} loses=${loses} isWaiting=${isWaiting} onTake=${takeBack} onKeep=${() => setRemoval('kept')} />`}
+      ${isAskingBack && html`<${TakeOutAsk} places=${loses} isWaiting=${isWaiting} onTake=${takeBack} onKeep=${() => setRemoval('kept')} />`}
       ${phase.kind !== 'signing_in' && !isAskingBack && html`
         <div className="mdl-form-acts">
           ${(plan?.kind === 'join' || plan?.kind === 'begin') && html`<${Press} look="primary" saves=${true} isWaiting=${isWaiting} onPress=${() => { void flow.place(row, plan) }}>${
@@ -172,7 +184,7 @@ export function RowResult({ flow, row, state, account, label, connectable }: Row
           ${back?.kind === 'key' && !isReplacing && html`<${Press} look=${backLook} isWaiting=${isWaiting} onPress=${() => setKeyFor(check)}>${say('키 바꾸기', 'Replace the key')}<//>`}
           ${verdict && check.kind !== 'asking' && verdict.tone !== 'ok' && html`<${Press} isWaiting=${isWaiting} onPress=${() => { void flow.ask(row, name) }}>${say('다시 불러 보기', 'Ask again')}<//>`}
           ${connected && kept && canTakeOut(stored, name, account.put) && html`<${Press}
-            saves=${true} isWaiting=${isWaiting} takesFocus=${removal === 'kept'} onPress=${losesNothing(loses) ? takeBack : () => setRemoval('asks')}
+            saves=${true} isWaiting=${isWaiting} takesFocus=${removal === 'kept'} onPress=${mustAsk ? () => setRemoval('asks') : takeBack}
           >${say('연결 되돌리기', 'Take it back')}<//>`}
         </div>
       `}

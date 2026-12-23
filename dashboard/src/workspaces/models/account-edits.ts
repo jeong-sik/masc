@@ -1,9 +1,10 @@
 /** What a person does to the accounts of a service. */
 
 import type { BilingualCopy } from '../../lib/copy'
-import { setService } from './changes'
+import { disconnect, setService } from './changes'
 import type { Edit } from './edit'
 import { accountsInOrder, serviceNamed, type ModelAccount, type ModelService, type ModelSettings } from './model-types'
+import type { Lost } from './only-steps'
 import { callerSpot, type ModelPlace } from './parts'
 import { callerWords, modelWords } from './words'
 
@@ -140,13 +141,6 @@ export function setAccount(account: ModelAccount, setting: AccountSetting): Edit
   }
 }
 
-/** The steps that go with an account, as the person has seen them. */
-export interface Lost {
-  /** The revision of the settings they were read off. */
-  readonly on: string
-  readonly places: readonly ModelPlace[]
-}
-
 /** How many steps are named one by one. Of more, only their number is said: the person has just read the list. */
 const STEPS_NAMED = 3
 
@@ -168,8 +162,8 @@ function takenOut(places: readonly ModelPlace[]): readonly BilingualCopy[] {
 }
 
 /**
- * Takes an account away, and the steps of `lost` with it. On newer settings others could go too, so those are not sent.
- * Where none goes the server is told so, and refuses if it finds one. `stays` says what is left of the account.
+ * Takes an account away, and the steps of `lost` with it. The server refuses unless just those go. On newer settings
+ * other steps can stand at their places, so those are not sent. `stays` says what is left of the account.
  */
 export function disconnectAccount({ name, label }: ModelAccount, lost: Lost, stays: BilingualCopy | null): Edit {
   const says = [{ ko: `「${label}」 계정의 연결을 끊었습니다.`, en: `Disconnected “${label}”.` }, ...takenOut(lost.places), ...(stays ? [stays] : [])]
@@ -190,7 +184,7 @@ export function disconnectAccount({ name, label }: ModelAccount, lost: Lost, sta
         services: settings.services.map((service) => ({ ...service, accounts: service.accounts.filter((account) => !isIt(account)) })),
       }
     },
-    changes: () => [{ change: 'disconnect_account', account: name, with_steps: lost.places.length > 0 }],
+    changes: () => [disconnect(name, lost.places)],
   }
 }
 

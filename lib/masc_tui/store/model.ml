@@ -2206,7 +2206,9 @@ let pane_rects m =
         | Nav.Infra -> (
             match m.infra.active_tab with
             | Nav.Infra_sandboxes ->
-                let top_h = if br.w >= 100 then 6 else 4 in
+                let top_h =
+                  Sandbox_inspection.summary_height ~wide:(br.w >= 100) m.infra
+                in
                 let _, body = split_v_fixed ~gap:gap_v br top_h in
                 let a, b =
                   split_h_ratio ~gap:gap_h body

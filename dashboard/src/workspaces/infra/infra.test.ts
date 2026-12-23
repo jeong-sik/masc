@@ -26,6 +26,7 @@ import { isSandboxesFleetGqlUrl, sandboxesFleetFromLegacy } from '../../test-sup
 import { isLogsReadGqlUrl, logsReadFromLegacy, logsReadVariables } from '../../test-support/logs-read-graphql'
 import { RoutedScreen } from '../../test-support/routed-screen'
 import { InfraWorkspace, type WorkspaceInspectPayload } from './index'
+import type { KeeperCleanup } from './sandboxes-model'
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -38,8 +39,8 @@ function isReposGql(url: string): boolean {
   return graphqlOperation(url) === 'ReposReadsRepositoriesQuery'
 }
 
-function sandboxesGqlResponse(data: Record<string, unknown>, status = 200): Response {
-  return jsonResponse(sandboxesFleetFromLegacy(data), status)
+function sandboxesGqlResponse(data: Record<string, unknown>, cleanup?: KeeperCleanup): Response {
+  return jsonResponse(sandboxesFleetFromLegacy(data, cleanup))
 }
 
 function isPullsGql(url: string): boolean {
@@ -243,6 +244,19 @@ describe('workspaces/infra', () => {
             },
             host_storage: { masc_root: '/srv/.masc', mode: 'observation_only', status: 'ok', health_status: 'healthy' },
             unobserved_reasons: [{ scope: 'ssh_active_sessions', reason: 'multiplexer telemetry disabled' }],
+          }, {
+            pass: {
+              startedAt: gcObservedAt, owners: 4, scheduled: 2, stillRunning: ['slow-keeper'], unreadable: [],
+              steps: [
+                { step: 'GUEST_BUILDS', enabled: true, selected: 1 },
+                { step: 'REMOTE_WORKSPACE', enabled: false, selected: 0 },
+              ],
+            },
+            results: [{
+              keeper: 'sangsu', step: 'GUEST_BUILDS', outcome: 'FAILED', reason: 'exit=1: traceback',
+              needsLook: true, removed: null, notRemoved: null, kept: null, freedBytes: null,
+              availableBytes: null, finishedAt: gcObservedAt, reclaimedAt: null,
+            }],
           })
       }
       if (url === '/api/v1/infra/sandboxes/probe' && method === 'POST') {
@@ -294,6 +308,12 @@ describe('workspaces/infra', () => {
     volToggle.click()
     await flushUi(10)
     expect(container.querySelector('[data-testid="sandbox-volume-gc-body"] pre')?.textContent).toContain('"reclaim_candidates": 2')
+
+    // A cleanup to look at opens by itself and names the Keeper and the reason.
+    expect(container.querySelector('[data-testid="sandbox-cleanup-toggle"]')?.getAttribute('aria-expanded')).toBe('true')
+    const cleanup = container.querySelector('[data-testid="sandbox-cleanup-body"]')!.textContent
+    expect(cleanup).toContain('slow-keeper')
+    expect(cleanup).toContain('exit=1: traceback')
 
     const probeBtn = Array.from(container.querySelectorAll('button')).find((b) =>
       b.textContent?.includes('지금 프로브 실행'),

@@ -8489,7 +8489,9 @@ let infra_detail_max_scroll (m : Model.t) =
           let right_rect =
             if zoomed then br
             else
-              let top_h = if br.w >= 100 then 6 else 4 in
+              let top_h =
+                Sandbox_inspection.summary_height ~wide:(br.w >= 100) m.infra
+              in
               let body_rect =
                 match
                   Masc_tui_ui.Layout.split_v_bp bp br
@@ -8534,7 +8536,10 @@ let infra_detail_max_scroll (m : Model.t) =
                     in
                     max 0 (List.length lines - content.h)
                 else
-                  let layout = Sandbox_inspection.layout ~zoomed ~height:inner.h entry in
+                  let layout =
+                    Sandbox_inspection.layout ~zoomed ~height:inner.h
+                      ~infra:m.infra entry
+                  in
                   let rem_rows = layout.event_capacity in
                   if rem_rows <= 0 then 0
                   else

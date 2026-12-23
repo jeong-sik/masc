@@ -1,7 +1,8 @@
 /**
- * Infra > Sandboxes: MicroVM guests, SSH pools, Docker Keepers, host storage
- * and volume GC, from `Query.sandboxes` via Relay GraphQL. The probe button
- * posts to `/api/v1/infra/sandboxes/probe`.
+ * Infra > Sandboxes: MicroVM guests, SSH pools, Docker Keepers, host storage,
+ * volume GC and the storage cleanup, from `Query.sandboxes` and
+ * `Query.keeperCleanup` via Relay GraphQL. The probe button posts to
+ * `/api/v1/infra/sandboxes/probe`.
  *
  * What needs a hand comes first: a disk warning, a failed probe, a shim that
  * differs from the server, and SSH Keepers with unresolved assignments. The counts, the
@@ -29,6 +30,7 @@ import { RefreshButton, StructuredPayloadView } from '../../components/primitive
 import { pushShellToast } from '../../shell/shell-state'
 import { DiskWarningLine } from './disk-warning'
 import { HostStorageCard } from './host-storage-card'
+import { KeeperCleanupSection } from './keeper-cleanup-section'
 import { Ago } from './repos-sections'
 import {
   type SandboxFleet,
@@ -310,9 +312,9 @@ export function SandboxesTab(props: WorkspaceViewProps) {
 
   useEffect(() => {
     if (!canReadSandboxes) return
-    // `host_disk` says the disk changed between sandbox probes. The sandbox
-    // read measures the disk again for each answer, so it shows the disk
-    // after the notice, not the disk at the last probe.
+    // `host_disk` says the disk changed between sandbox probes, or that a
+    // cleanup pass or step ended. The sandbox read measures the disk again
+    // and carries the cleanup results, so it shows both after the notice.
     const frames = subscribeObserverFrames(frame => {
       const topics = extractObserverTopics(frame)
       if (topics.includes('infra_sandboxes') || topics.includes('host_disk')) void loadSandboxes()
@@ -579,6 +581,7 @@ export function SandboxesTab(props: WorkspaceViewProps) {
             onToggle=${() => setVolumeGcOpen((open) => !open)}
             onInspect=${props.onInspect}
           />
+          <${KeeperCleanupSection} cleanup=${fleet.cleanup} />
         </div>
       `}
     </div>

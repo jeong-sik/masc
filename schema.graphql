@@ -2968,6 +2968,58 @@ type KeeperCheckpoints {
   historyErrors: [KeeperCheckpointFailure!]!
 }
 
+type KeeperCleanup {
+  pass: KeeperCleanupPass
+  results: [KeeperCleanupResult!]!
+}
+
+enum KeeperCleanupOutcome {
+  RECLAIMED
+  DEFERRED
+  NOT_RUNNING
+  FAILED
+}
+
+type KeeperCleanupPass {
+  startedAt: Float!
+  owners: Int!
+  scheduled: Int!
+  stillRunning: [String!]!
+  unreadable: [KeeperCleanupUnreadable!]!
+  steps: [KeeperCleanupStepPass!]!
+}
+
+type KeeperCleanupResult {
+  keeper: String!
+  step: KeeperCleanupStep!
+  outcome: KeeperCleanupOutcome!
+  reason: String
+  needsLook: Boolean!
+  removed: Int
+  notRemoved: Int
+  kept: Int
+  freedBytes: String
+  availableBytes: String
+  finishedAt: Float!
+  reclaimedAt: Float
+}
+
+enum KeeperCleanupStep {
+  GUEST_BUILDS
+  REMOTE_WORKSPACE
+}
+
+type KeeperCleanupStepPass {
+  step: KeeperCleanupStep!
+  enabled: Boolean!
+  selected: Int!
+}
+
+type KeeperCleanupUnreadable {
+  keeper: String!
+  reason: String!
+}
+
 type KeeperContextObservation {
   contextRatio: Float
   contextTokens: Int
@@ -7119,6 +7171,7 @@ type Query {
   keeperAddonSubscriptions: [KeeperAddonSubscription!]!
   dashboardShell: DashboardShell!
   hostDisk: DashboardShellDiskObservation
+  keeperCleanup: KeeperCleanup!
   sharedStorage: [SharedStorageFolder!]!
   sharedStorageCandidates: [SharedStorageCandidate!]!
   sharedStorageAddons: [SharedStorageAddon!]!

@@ -1277,6 +1277,7 @@ let make_rich_model ~lang ~cols ~rows =
       fleet_metrics_24h = metrics_ok;
       volume_gc_report =
         Some (`Assoc [ ("reclaimed_mib", `Int 512); ("status", `String "ok") ]);
+      cleanup = Tui_sandbox_fixture.no_cleanup;
       host_storage =
         Some
           (`Assoc
@@ -3115,17 +3116,17 @@ let test_sandbox_d5_progressive_disclosure () =
       ssh_unbound_keepers = [];
       docker_keepers = [];
       fleet_metrics_24h = metrics_zero;
-      volume_gc_report = None;
+      volume_gc_report = None; cleanup = Tui_sandbox_fixture.no_cleanup;
       host_storage = None;
       unobserved_reasons = [];
     }
   in
   let empty_wide =
-    Screen_infra.sandbox_summary_layout ~wide:true ~catalog_unavailable:false
+    Sandbox_inspection.summary_layout ~wide:true
       empty_snap
   in
   let empty_compact =
-    Screen_infra.sandbox_summary_layout ~wide:false ~catalog_unavailable:false
+    Sandbox_inspection.summary_layout ~wide:false
       empty_snap
   in
   Alcotest.(check bool) "empty hides microvm card" false
@@ -3169,7 +3170,7 @@ let test_sandbox_d5_progressive_disclosure () =
       ]
   in
   let vm_only =
-    Screen_infra.sandbox_summary_layout ~wide:true ~catalog_unavailable:false
+    Sandbox_inspection.summary_layout ~wide:true
       {
         empty_snap with
         microvm_declared = 1;
@@ -3189,7 +3190,7 @@ let test_sandbox_d5_progressive_disclosure () =
   Alcotest.(check int) "vm_only top_height stays 6 (5 card + 1 quiet)" 6
     vm_only.top_height;
   let vm_alert =
-    Screen_infra.sandbox_summary_layout ~wide:true ~catalog_unavailable:false
+    Sandbox_inspection.summary_layout ~wide:true
       {
         empty_snap with
         microvm_declared = 1;
@@ -3201,7 +3202,7 @@ let test_sandbox_d5_progressive_disclosure () =
   Alcotest.(check bool) "ENOSPC alert moves storage card first" true
     vm_alert.storage_first;
   let vm_alert_compact =
-    Screen_infra.sandbox_summary_layout ~wide:false ~catalog_unavailable:false
+    Sandbox_inspection.summary_layout ~wide:false
       {
         empty_snap with
         microvm_declared = 1;
@@ -3216,6 +3217,47 @@ let test_sandbox_d5_progressive_disclosure () =
     (List.length vm_alert_compact.quiet_empty_groups);
   Alcotest.(check int) "compact vm_alert reserves 2 borders + storage + vm + quiet"
     5 vm_alert_compact.top_height;
+  (* A Keeper whose cleanup asks for a look is named above the list, and its
+     own rows say why. *)
+  let result ~keeper ~outcome ~needs_look : Sandboxes_graphql_t.keeper_cleanup_result =
+    { cr_keeper = keeper; cr_step = Cs_guest_builds; cr_outcome = outcome;
+      cr_reason = None; cr_needs_look = needs_look; cr_removed = None;
+      cr_not_removed = None; cr_finished_at = now_unix }
+  in
+  let failed = result ~keeper:"alpha" ~outcome:Co_failed ~needs_look:true in
+  let stopped = result ~keeper:"beta" ~outcome:Co_not_running ~needs_look:false in
+  let cleanup_snap cleanup_results =
+    { empty_snap with
+      cleanup =
+        { cleanup_pass =
+            Some
+              { cleanup_still_running = [ "alpha" ];
+                cleanup_unreadable = [ { cu_keeper = "gone"; cu_reason = "toml" } ] };
+          cleanup_results } }
+  in
+  let to_check = cleanup_snap [ stopped; failed ] in
+  Alcotest.(check (list string)) "each Keeper to check once" [ "alpha"; "gone" ]
+    (Sandbox_inspection.cleanup_to_check to_check.cleanup);
+  List.iter
+    (fun wide ->
+      Alcotest.(check bool) "a cleanup to check shows the storage card" true
+        (Sandbox_inspection.summary_layout ~wide to_check)
+          .show_storage_card)
+    [ true; false ];
+  let infra = Infra_store.apply_sandboxes ~observed_at:now_mono to_check Infra_store.empty in
+  let cleanup_rows keeper =
+    (Sandbox_inspection.layout ~zoomed:false ~height:40 ~infra
+       (Wire_infra.Sandbox_microvm { guest with keeper }))
+      .rows
+    |> List.filter_map (function
+         | Sandbox_inspection.Cleanup cleanup -> Some cleanup
+         | _ -> None)
+  in
+  Alcotest.(check bool) "a Keeper's own cleanup rows" true
+    (cleanup_rows "alpha" = Sandbox_inspection.[ Still_running; Finished failed ]
+     && cleanup_rows "beta" = Sandbox_inspection.[ Finished stopped ]
+     && cleanup_rows "gone" = Sandbox_inspection.[ Declaration_unread "toml" ]
+     && cleanup_rows "delta" = []);
   let catalog_unavail_snap : Wire_infra.sandboxes_snapshot =
     {
       empty_snap with
@@ -3229,11 +3271,11 @@ let test_sandbox_d5_progressive_disclosure () =
     }
   in
   let catalog_unavail_wide =
-    Screen_infra.sandbox_summary_layout ~wide:true ~catalog_unavailable:true
+    Sandbox_inspection.summary_layout ~wide:true
       catalog_unavail_snap
   in
   let catalog_unavail_compact =
-    Screen_infra.sandbox_summary_layout ~wide:false ~catalog_unavailable:true
+    Sandbox_inspection.summary_layout ~wide:false
       catalog_unavail_snap
   in
   Alcotest.(check bool) "catalog_unavailable keeps ssh card visible" true

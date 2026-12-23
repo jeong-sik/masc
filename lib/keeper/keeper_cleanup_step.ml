@@ -6,13 +6,6 @@ type t =
 (* Steps are names: no constructor carries a value. *)
 let equal (left : t) (right : t) = left = right
 
-let to_string = function
-  | Guest_builds -> "guest_builds"
-  | Remote_workspace -> "remote_workspace"
-;;
-
-let of_string name = List.find_opt (fun step -> String.equal (to_string step) name) all
-
 type admission =
   | Idle_owner
   | Beside_turns

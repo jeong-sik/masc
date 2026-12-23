@@ -9,6 +9,9 @@ let idle =
         { dependency_unavailable = 0; runtime_failure = 0; policy_rejection = 0;
           workflow_rejection = 0; operator_cancelled = 0; unclassified = 0 } }
 
+let no_cleanup : Sandboxes_graphql_t.keeper_cleanup =
+  { cleanup_pass = None; cleanup_results = [] }
+
 let fleet names : Wire_infra.sandboxes_snapshot =
   let metrics_24h = idle in
   let docker_keepers =
@@ -23,5 +26,5 @@ let fleet names : Wire_infra.sandboxes_snapshot =
     ssh_active_sessions = Observed.unreported; ssh_max_sessions = 0;
     ssh_pools = []; ssh_unbound_keepers = [];
     docker_keepers_count = List.length names; docker_keepers;
-    fleet_metrics_24h = metrics_24h; volume_gc_report = None;
+    fleet_metrics_24h = metrics_24h; volume_gc_report = None; cleanup = no_cleanup;
     host_storage = None; unobserved_reasons = [] }

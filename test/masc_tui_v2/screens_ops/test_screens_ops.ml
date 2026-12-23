@@ -554,7 +554,7 @@ let sample_sandboxes : Wire_infra.sandboxes_snapshot =
     ssh_unbound_keepers = [];
     docker_keepers = [];
     fleet_metrics_24h = sample_metrics_24h;
-    volume_gc_report = None;
+    volume_gc_report = None; cleanup = Tui_sandbox_fixture.no_cleanup;
     host_storage = None;
     unobserved_reasons = [];
   }

@@ -1,7 +1,7 @@
 (** What the server's storage cleanup last did for each Keeper.
 
-    The cleanup loop keeps this value in memory and publishes it on the
-    dashboard tools envelope. Nothing here is stored. A restarted server
+    The cleanup loop keeps this value in memory ({!Published}), and
+    [Query.keeperCleanup] answers it. Nothing here is stored. A restarted server
     starts from [empty] and its first pass fills the rows again. The durable
     record stays the server log, and for the guest build step the audit log.
 
@@ -91,7 +91,6 @@ type unreadable =
     [scheduled] and the lengths of [unreadable] and [still_running]. *)
 type pass =
   { started_at : float
-  ; interval_sec : float  (** The pass interval in force when it started. *)
   ; owners : int  (** Keepers the pass looked at. *)
   ; without_meta : int
   ; unreadable : unreadable list
@@ -99,7 +98,8 @@ type pass =
   ; switched_off : int
   ; scheduled : int  (** Keepers whose steps it started. *)
   ; still_running : string list
-  (** Keepers left alone because their earlier attempt had not returned. *)
+  (** Keepers left alone because their earlier attempt had not returned. In
+      the published value, only those whose attempt still has not. *)
   ; steps : step_pass list  (** One per step, in the order of the step list. *)
   }
 
@@ -112,12 +112,13 @@ val empty : t
 
 val conclude_pass :
   started_at:float ->
-  interval_sec:float ->
   enabled:(Keeper_cleanup_step.t -> bool) ->
   owner list ->
-  pass * (t -> t)
+  pass * (is_running:(string -> bool) -> t -> t)
 (** The summary of a pass that looked at these Owners, and the change that
-    records it. Both come from the one list. The change keeps only the rows
+    records it. Both come from the one list. [is_running] is asked when the
+    change is applied: an attempt can end while the pass is still looking at
+    the other Owners. The change keeps only the rows
     of a Keeper and step the pass chose: the rows of a Keeper that left,
     whose profile changed, or whose step was switched off are dropped. An
     attempt that was still running when its row was dropped writes the row
@@ -128,13 +129,18 @@ val record_attempt : keeper:string -> finished_at:float -> attempt -> t -> t
     [finished_at] for a [Reclaimed] attempt and keeps its earlier value
     otherwise. *)
 
-(** What in an attempt asks for a look. *)
-type concern =
-  | Attempt_failed of string  (** The step's reason. *)
-  | Entries_left of int
-  (** The payload ran to its end and could not remove this many of the
-      entries it judged. *)
+val attempt_ended : keeper:string -> t -> t
+(** The Keeper's steps have returned: it leaves [still_running]. *)
 
-val concern : attempt -> concern option
-(** [None] for a reclaim that left nothing behind, a deferral and a guest
-    that is not running: those are every pass's ordinary cases. *)
+val needs_look : attempt -> bool
+(** The step failed, or ran to its end and could not remove some of what it
+    judged. A deferral and a guest that is not running are every pass's
+    ordinary cases. *)
+
+(** The value the running server holds: [empty] after a start until the first
+    pass. The loop and the fibers it forks for each Keeper all write it, so a
+    change is a compare-and-set over the whole immutable value. *)
+module Published : sig
+  val current : unit -> t
+  val change : (t -> t) -> unit
+end

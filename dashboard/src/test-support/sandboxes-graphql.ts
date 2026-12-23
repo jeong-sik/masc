@@ -2,6 +2,7 @@
  * Test fixture builders for `SandboxesRelayFleetQuery` (`Query.sandboxes`)
  * and `SandboxesRelayKeeperQuery` (`Query.keeperSandbox`).
  */
+import type { KeeperCleanup } from '../workspaces/infra/sandboxes-model'
 import { parseGraphqlRequest } from './graphql-request'
 
 export const SANDBOXES_FLEET_GQL_OP = 'SandboxesRelayFleetQuery'
@@ -122,13 +123,19 @@ export const ZERO_TOOL_METRICS = {
   },
 }
 
+/** The storage cleanup before its first pass. */
+const NO_CLEANUP: KeeperCleanup = { pass: null, results: [] }
+
 /**
  * Converts a legacy REST `/api/v1/infra/sandboxes` `data` object (including
  * `{ observation: 'pending' }`) into the GraphQL wire envelope of
  * `SandboxesRelayFleetQuery`.
  */
-export function sandboxesFleetFromLegacy(raw: Record<string, unknown>): {
-  readonly data: { readonly sandboxes: Record<string, unknown> }
+export function sandboxesFleetFromLegacy(
+  raw: Record<string, unknown>,
+  keeperCleanup: KeeperCleanup = NO_CLEANUP,
+): {
+  readonly data: { readonly sandboxes: Record<string, unknown>; readonly keeperCleanup: KeeperCleanup }
 } {
   if (raw.observation === 'pending' && Object.keys(raw).length === 1) {
     return sandboxesFleetPendingGqlBody()
@@ -214,20 +221,21 @@ export function sandboxesFleetFromLegacy(raw: Record<string, unknown>): {
           }
         }),
       },
+      keeperCleanup,
     },
   }
 }
 
 export function sandboxesFleetPendingGqlBody(): {
-  readonly data: { readonly sandboxes: Record<string, unknown> }
+  readonly data: { readonly sandboxes: Record<string, unknown>; readonly keeperCleanup: KeeperCleanup }
 } {
-  return { data: { sandboxes: { __typename: 'SandboxFleetPending', pending: true } } }
+  return { data: { sandboxes: { __typename: 'SandboxFleetPending', pending: true }, keeperCleanup: NO_CLEANUP } }
 }
 
 export function sandboxesFleetUnavailableGqlBody(message: string): {
-  readonly data: { readonly sandboxes: Record<string, unknown> }
+  readonly data: { readonly sandboxes: Record<string, unknown>; readonly keeperCleanup: KeeperCleanup }
 } {
-  return { data: { sandboxes: { __typename: 'SandboxFleetUnavailable', message } } }
+  return { data: { sandboxes: { __typename: 'SandboxFleetUnavailable', message }, keeperCleanup: NO_CLEANUP } }
 }
 
 export function keeperSandboxFoundGqlBody(opts: {

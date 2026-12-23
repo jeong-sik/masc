@@ -304,8 +304,47 @@ type sandbox_fleet_result = [
   | SandboxFleetUnavailable <json name="SandboxFleetUnavailable"> of sandbox_fleet_unavailable
 ] <ocaml repr="classic">
 
+type keeper_cleanup_step = [
+  | Cs_guest_builds <json name="GUEST_BUILDS">
+  | Cs_remote_workspace <json name="REMOTE_WORKSPACE">
+] <ocaml repr="classic">
+
+type keeper_cleanup_outcome = [
+  | Co_reclaimed <json name="RECLAIMED">
+  | Co_deferred <json name="DEFERRED">
+  | Co_not_running <json name="NOT_RUNNING">
+  | Co_failed <json name="FAILED">
+] <ocaml repr="classic">
+
+type keeper_cleanup_unreadable = {
+  cu_keeper <json name="keeper"> : string;
+  cu_reason <json name="reason"> : string;
+}
+
+type keeper_cleanup_pass = {
+  cleanup_still_running <json name="stillRunning"> : string list;
+  cleanup_unreadable <json name="unreadable"> : keeper_cleanup_unreadable list;
+}
+
+type keeper_cleanup_result = {
+  cr_keeper <json name="keeper"> : string;
+  cr_step <json name="step"> : keeper_cleanup_step;
+  cr_outcome <json name="outcome"> : keeper_cleanup_outcome;
+  cr_reason <json name="reason"> : string nullable;
+  cr_needs_look <json name="needsLook"> : bool;
+  cr_removed <json name="removed"> : int nullable;
+  cr_not_removed <json name="notRemoved"> : int nullable;
+  cr_finished_at <json name="finishedAt"> : float;
+}
+
+type keeper_cleanup = {
+  cleanup_pass <json name="pass"> : keeper_cleanup_pass nullable;
+  cleanup_results <json name="results"> : keeper_cleanup_result list;
+}
+
 type query_root = {
   sandboxes : sandbox_fleet_result;
+  keeper_cleanup <json name="keeperCleanup"> : keeper_cleanup;
 }
 
 type sandbox_ssh_bound_keeper = {

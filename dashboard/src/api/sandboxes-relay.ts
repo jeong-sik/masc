@@ -154,6 +154,37 @@ export const sandboxesRelayFleetQuery = graphql`
         }
       }
     }
+    keeperCleanup {
+      pass {
+        startedAt
+        owners
+        scheduled
+        stillRunning
+        unreadable {
+          keeper
+          reason
+        }
+        steps {
+          step
+          enabled
+          selected
+        }
+      }
+      results {
+        keeper
+        step
+        outcome
+        reason
+        needsLook
+        removed
+        notRemoved
+        kept
+        freedBytes
+        availableBytes
+        finishedAt
+        reclaimedAt
+      }
+    }
   }
 `
 
@@ -780,7 +811,7 @@ export async function fetchSandboxFleet(
     opts,
   )
   if (!res.ok) return res
-  const decoded = decodeSandboxFleetResult(res.value.sandboxes)
+  const decoded = decodeSandboxFleetResult(res.value.sandboxes, res.value.keeperCleanup)
   switch (decoded.kind) {
     case 'ok':
       return ok(decoded.data)

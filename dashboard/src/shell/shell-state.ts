@@ -773,7 +773,7 @@ function transportRetryDelayMs(failedReads: number): number {
  * Keep the top bar's reading current while the authenticated shell is visible.
  * The server measures the disk and announces `host_disk` when its judgement,
  * the ENOSPC count, a probe error or the used share in half-percent steps
- * changes. The reading is taken from `hostDisk` on that announcement, after a
+ * changes, and when a storage cleanup ends. The reading is taken from `hostDisk` on that announcement, after a
  * reconnect that may have dropped one, and when the page becomes visible again.
  * A read that fails at the transport, or passes its deadline, is read again
  * after the transport backoff.

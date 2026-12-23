@@ -72,9 +72,15 @@ Each step's attempt for a Keeper ends in one outcome:
 A step does not wait on the one before it. The server keeps the latest pass
 and, for every Keeper and step, the latest attempt and the time that step last
 ran to its end. The value lives in server memory: a restart starts empty and
-the next pass fills it again. No screen shows it. Read the server log, which
-keeps one line per pass and one per attempt that ran its payload; the guest
-build step also writes its audit record.
+the next pass fills it again.
+
+Infra > Sandboxes shows it, to an administrator, in the dashboard and in the
+TUI. The Keepers to look at come first: a step that failed or could not remove
+something, a declaration the pass could not read, an attempt that had not
+returned. Both read `Query.keeperCleanup` with the sandbox list, and again when
+an attempt or a pass ends. The server log keeps one line per pass and one per
+attempt that ran its payload; the guest build step also writes its audit
+record.
 
 ## Owned output and safety
 

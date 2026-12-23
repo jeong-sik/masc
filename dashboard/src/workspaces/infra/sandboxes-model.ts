@@ -156,6 +156,8 @@ export interface SandboxFleet {
   readonly volumeGc: VolumeGcReport | null
   /** The report as the server sent it, for the raw view. */
   readonly volumeGcRaw: Record<string, unknown> | null
+  /** What the storage cleanup last did for each Keeper. */
+  readonly cleanup: KeeperCleanup
   /** Decoded by the host storage card. */
   readonly hostStorage: Record<string, unknown> | null
   readonly unobserved: readonly Unobserved[]
@@ -164,6 +166,7 @@ export interface SandboxFleet {
 export type SandboxFleetRead = SandboxFleet | { readonly observation: 'pending' }
 
 export type SandboxFleetRelayResult = SandboxesRelayFleetQuery$data['sandboxes']
+export type KeeperCleanup = SandboxesRelayFleetQuery$data['keeperCleanup']
 
 type FleetSnapshot = Extract<SandboxFleetRelayResult, { readonly __typename: 'SandboxFleetSnapshot' }>
 type RelayShimParity = FleetSnapshot['shimParity']
@@ -426,9 +429,13 @@ export type DecodedSandboxFleetOutcome =
   | { readonly kind: 'decode_error'; readonly message: string }
 
 /**
- * Decodes `Query.sandboxes` (`SandboxFleetResult!`) into the pure UI read model.
+ * Decodes `Query.sandboxes` (`SandboxFleetResult!`), with the cleanup read
+ * beside it, into the pure UI read model.
  */
-export function decodeSandboxFleetResult(result: SandboxFleetRelayResult): DecodedSandboxFleetOutcome {
+export function decodeSandboxFleetResult(
+  result: SandboxFleetRelayResult,
+  cleanup: KeeperCleanup,
+): DecodedSandboxFleetOutcome {
   switch (result.__typename) {
     case 'SandboxFleetPending':
       return { kind: 'ok', data: { observation: 'pending' } }
@@ -497,6 +504,7 @@ export function decodeSandboxFleetResult(result: SandboxFleetRelayResult): Decod
           })),
           volumeGc: volumeGcRaw === null ? null : decodeVolumeGc(volumeGcRaw),
           volumeGcRaw,
+          cleanup,
           hostStorage,
           unobserved: rawUnobserved.map((row) => ({
             scope: readCode(row.scope, UNOBSERVED_SCOPES),

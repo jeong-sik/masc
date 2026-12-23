@@ -141,6 +141,10 @@ let test_workspace_report_counts_entries_and_keeps_skip_reason () =
 let docker_profile =
   "[keeper]\ninstructions = \"fixture instructions for keeper build maintenance\"\nsandbox_profile = \"docker\"\nsandbox_image = \"fixture-image\"\n"
 
+let step_name = function
+  | Keeper_cleanup_step.Guest_builds -> "guest builds"
+  | Keeper_cleanup_step.Remote_workspace -> "remote workspace"
+
 let test_each_step_takes_its_own_switch () =
   with_fixture (fun config profile seed ->
     List.iter (fun (owner, contents) ->
@@ -157,7 +161,7 @@ let test_each_step_takes_its_own_switch () =
            | Error Status.Without_meta -> "without meta"
            | Error Status.No_step -> "no step"
            | Error Status.Switched_off -> "switched off"
-           | Ok steps -> String.concat "," (List.map Step.to_string steps)))
+           | Ok steps -> String.concat "," (List.map step_name steps)))
         ( = ) in
     let only wanted candidate = Step.equal candidate wanted in
     let every _ = true in
@@ -210,8 +214,8 @@ let test_refused_attempt_leaves_a_failed_row () =
     M.attempt_steps ~config ~keeper_name:"absent-owner" Step.all ();
     let rows = List.filter
         (fun (row : Status.row) -> String.equal row.keeper "absent-owner")
-        (M.current ()).rows in
-    let names steps = List.sort String.compare (List.map Step.to_string steps) in
+        (Status.Published.current ()).rows in
+    let names steps = List.sort String.compare (List.map step_name steps) in
     Alcotest.(check (list string)) "every step left a row" (names Step.all)
       (names (List.map (fun (row : Status.row) -> Status.step row.attempt) rows));
     List.iter (fun (row : Status.row) ->
@@ -220,7 +224,7 @@ let test_refused_attempt_leaves_a_failed_row () =
        | Status.Guest_builds (Status.Reclaimed _ | Status.Deferred _ | Status.Not_running)
        | Status.Remote_workspace (Status.Reclaimed _ | Status.Deferred _ | Status.Not_running) ->
          Alcotest.failf "%s was not recorded as failed"
-           (Step.to_string (Status.step row.attempt)));
+           (step_name (Status.step row.attempt)));
       Alcotest.(check bool) "nothing ran to its end" true
         (Option.is_none row.reclaimed_at))
       rows)
@@ -239,19 +243,23 @@ let test_slow_keeper_does_not_block_another_cleanup () =
   let release, allow_release = Eio.Promise.create () in
   let other, mark_other = Eio.Promise.create () in
   let duplicate = ref false in
+  let ended = ref [] in
+  let ends keeper_name () = ended := keeper_name :: !ended in
   Alcotest.(check bool) "first attempt is scheduled" true
-    (Server_keeper_build_maintenance.schedule ~sw ~running ~keeper_name:"slow" (fun () ->
+    (Server_keeper_build_maintenance.schedule ~sw ~running ~keeper_name:"slow"
+       ~ended:(ends "slow") (fun () ->
        Eio.Promise.resolve mark_started ();
        Eio.Promise.await release));
   Eio.Promise.await started;
   Alcotest.(check bool) "second attempt reports the one still running" false
     (Server_keeper_build_maintenance.schedule ~sw ~running ~keeper_name:"slow"
-       (fun () -> duplicate := true));
+       ~ended:(ends "duplicate") (fun () -> duplicate := true));
   Alcotest.(check bool) "another Keeper is scheduled" true
     (Server_keeper_build_maintenance.schedule ~sw ~running ~keeper_name:"other"
-       (fun () -> Eio.Promise.resolve mark_other ()));
+       ~ended:(fun () -> ends "other" (); Eio.Promise.resolve mark_other ()) ignore);
   Eio.Promise.await other;
   Alcotest.(check bool) "in-flight Keeper is not duplicated" false !duplicate;
+  Alcotest.(check (list string)) "only the attempt that returned has ended" [ "other" ] !ended;
   Eio.Promise.resolve allow_release ()
 
 exception Stop_cleanup_fixture
@@ -263,7 +271,7 @@ let test_cancelled_cleanup_releases_its_reservation () =
   (try Eio.Switch.run (fun sw ->
      let started, mark_started = Eio.Promise.create () in
      ignore
-       (Server_keeper_build_maintenance.schedule ~sw ~running ~keeper_name:"cancelled"
+       (Server_keeper_build_maintenance.schedule ~sw ~running ~keeper_name:"cancelled" ~ended:ignore
           (fun () -> Fun.protect
             ~finally:(fun () -> joined := true)
             (fun () -> Eio.Promise.resolve mark_started (); Eio.Fiber.await_cancel ()))
@@ -275,7 +283,7 @@ let test_cancelled_cleanup_releases_its_reservation () =
   let reran = ref false in
   Eio.Switch.run (fun sw ->
     Alcotest.(check bool) "released reservation is scheduled again" true
-      (Server_keeper_build_maintenance.schedule ~sw ~running ~keeper_name:"cancelled"
+      (Server_keeper_build_maintenance.schedule ~sw ~running ~keeper_name:"cancelled" ~ended:ignore
          (fun () -> reran := true)));
   Alcotest.(check bool) "next scope can schedule the Keeper again" true !reran
 

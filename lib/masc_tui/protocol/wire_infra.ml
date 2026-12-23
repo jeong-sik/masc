@@ -398,6 +398,7 @@ type sandboxes_snapshot = {
   fleet_metrics_24h : tool_metrics_24h;
   volume_gc_report : Yojson.Safe.t option;
   host_storage : Yojson.Safe.t option;
+  cleanup : Sandboxes_graphql_t.keeper_cleanup;
   unobserved_reasons : unobserved_reason list;
 }
 
@@ -885,6 +886,7 @@ let decode_sandboxes_fleet_read ~observed_at json =
              fleet_metrics_24h;
              volume_gc_report;
              host_storage;
+             cleanup = root.keeper_cleanup;
              unobserved_reasons;
            })
 

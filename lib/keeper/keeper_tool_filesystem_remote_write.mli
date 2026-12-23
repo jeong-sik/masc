@@ -104,3 +104,10 @@ val read_source_argv : remote_path:string -> string list
     {!patch_source_missing_exit} when there is none to patch. *)
 
 val patch_source_missing_exit : int
+
+val confined_is_keeper_playground :
+  config:Workspace.config ->
+  meta:Keeper_meta_contract.keeper_meta ->
+  Keeper_alerting_path.confined_path ->
+  bool
+(** Whether the root of a confined path is the Keeper's own playground. *)

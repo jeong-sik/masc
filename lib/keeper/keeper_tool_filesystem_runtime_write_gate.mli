@@ -2,9 +2,7 @@
     [Keeper_tool_filesystem_runtime].
 
     [check_invariant_sandbox_isolation] checks that the target of a confined
-    path lies in the host root of the turn sandbox, and
-    [confined_write_is_keeper_playground] says whether the root of a confined
-    path is the playground of the keeper.
+    path lies in the host root of the turn sandbox.
     [gate_operation] is the Gate operation of every local write.
     [file_write_gate_input] builds the Gate input of a write,
     [write_call_summary] states in one line what the approval is about, and
@@ -81,8 +79,3 @@ val declared_root_writes :
   ?gate_grant:Keeper_gate.cycle_grant ->
   ?replay_gate_input:Yojson.Safe.t ->
   unit -> Keeper_tool_filesystem_remote_write.declared_root_writes
-
-val confined_write_is_keeper_playground :
-  config:Workspace_utils_backend_setup.config ->
-  meta:keeper_meta ->
-  Keeper_alerting_path.confined_path -> bool

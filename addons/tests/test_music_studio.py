@@ -549,14 +549,16 @@ process.stdout.write(Buffer.from(exportMidiSource(song)).toString('base64'))
         bass = next(iter(tracks().values()))["id"]
         disk = "throw Object.assign(new Error('Disk'), { code: 'EIO', studioSaveDisposition: 'unconfirmed' })"
         unreadable = "Object.defineProperty(value, 'revision', { get() { throw new Error('Lost receipt') } })"
-        for tick, how in ((0, "process.exit(1)"), (480, disk), (960, unreadable)):
+        unreadable_error = "throw { get studioSaveDisposition() { throw new Error('Lost disposition') } }"
+        for tick, how in ((0, "process.exit(1)"), (480, disk), (960, unreadable),
+                          (1440, "throw null"), (1920, unreadable_error)):
             self.lose_answers_to_saves(how)
             lost = self.music("music_edit_notes", project_id=song["id"], revision=self.editor("open", id=song["id"])["revision"],
                               part_id=bass, start_tick=tick, end_tick=tick + 1, notes=[], remove_count=1)
             self.assertEqual(lost["structuredContent"]["status"], "outcome_unknown")
             self.assertEqual(lost["_meta"]["io.github.jeong-sik/masc.lane.failure"],
                              {"class": "runtime_failure", "effect": "effect_outcome_unknown"})
-        self.assertEqual([note["tick"] for note in self.editor("open", id=song["id"])["tracks"][0]["notes"]], [1440, 1920, 2880, 3840])
+        self.assertEqual([note["tick"] for note in self.editor("open", id=song["id"])["tracks"][0]["notes"]], [2880, 3840])
         # A MIDI file that the TUI keeps has no place for a setting: that save was surely not made.
         (self.root / "song.json").write_text(json.dumps(self.editor("open", id=song["id"])["midi"]))
         native = next(p["id"] for p in self.editor("list")["projects"] if p["id"].startswith("native-"))
@@ -618,6 +620,14 @@ process.stdout.write(Buffer.from(exportMidiSource(song)).toString('base64'))
         song = self.editor("open", id=target["project_id"])
         self.assertEqual(song["parts"][-1]["notes"], proposal["notes"])
         self.assertEqual(song["parts"][-1]["channel"], proposed["channel"])
+        # The current head moved but without the permanent CAS successor
+        # its owner is unknown. Never turn that into a verified rejection.
+        successor = project / ("next-" + selection["expected_revision"])
+        stored = successor.rename(project / "lost-successor")
+        self.assertEqual(self.act("apply_arrangement", **target)["status"], "outcome_unknown")
+        self.assertEqual(self.act("get_arrangement", **target)["result"]["state"], "applying")
+        self.assertEqual(self.act("discard_arrangement", **target)["result"]["code"], "conflict")
+        stored.rename(successor)
         # Even after an unrelated save removes the new part, recovery consults
         # the original CAS successor and cannot publish the same part twice.
         changed = self.editor("save", id=song["id"], revision=song["revision"], parts=song["parts"][:-1])

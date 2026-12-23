@@ -234,20 +234,31 @@ function removalDraft(doc, { part_id: id }) {
 const drafts = { edit_notes: rangeDraft, edit_track: trackDraft, remove_part: removalDraft }
 // Only the writer can prove that a save was rejected before publication.
 // Once it returns, even local rendering of the receipt can fail.
+function uncertainSave() {
+  return { status: 'outcome_unknown',
+    result: { code: 'unavailable', message: 'Read the project before retrying this save.' } }
+}
+
 async function publish(request, describe) {
-  const uncertain = () => ({ status: 'outcome_unknown',
-    result: { code: 'unavailable', message: 'Read the project before retrying this save.' } })
   let saved
   try {
     saved = await run(request)
   } catch (error) {
-    if (error.studioSaveDisposition === 'rejected') throw error
-    return uncertain()
+    // A companion can throw any JS value. Read only the writer's own
+    // data property, never an inherited or throwing accessor.
+    try {
+      if (Object.getOwnPropertyDescriptor(error, 'studioSaveDisposition')?.value !== 'rejected') {
+        return uncertainSave()
+      }
+    } catch {
+      return uncertainSave()
+    }
+    throw error
   }
   try {
     return { status: 'confirmed', result: describe(saved) }
   } catch {
-    return uncertain()
+    return uncertainSave()
   }
 }
 
@@ -309,11 +320,10 @@ async function dispatch(action) {
     if (action.kind === 'apply_phrase' && error.studioCode === 'conflict') {
       try {
         const revision = await savedArrangementRevision(root, action.project_id, action.revision, action.draft_part_id)
-        if (revision) return { status: 'confirmed', result: { revision } }
+        // A moved head alone cannot identify which editor committed.
+        return revision ? { status: 'confirmed', result: { revision } } : uncertainSave()
       } catch (receiptError) {
-        if (receiptError.studioCode !== 'conflict') {
-          return { status: 'outcome_unknown', result: { code: 'unavailable', message: 'Arrangement save receipt unavailable' } }
-        }
+        if (receiptError?.studioCode !== 'conflict') return uncertainSave()
       }
     }
     const code = error.studioCode ?? (error.code === 'ENOENT' ? 'missing' : error.code ? 'unavailable' : 'invalid')

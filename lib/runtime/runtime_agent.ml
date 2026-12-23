@@ -85,7 +85,6 @@ type config =
   tool_approval : Agent_core.Hooks.tool_approval_callback option;
   event_bus : Agent_core.Event_bus.t option;
   session_id : string option;
-  description : string option;
   runtime_id : string option;
   input_runtime : Runtime_instance.t option;
   execution_actor : string option;
@@ -194,9 +193,7 @@ let transport_for_provider
      (see the note above). *)
   observed_http_transport ~sw ~net ?clock ?body_timeout_s ()
 
-(* Typed field first, then the config name. The id is not
-   parsed out of the "runtime:<id>/runtime" spelling in the human-facing
-   [description], which is display-only. *)
+(* Typed field first, then the config name. *)
 let runtime_id_of_config (config : config) =
   match config.runtime_id with
   | Some runtime_id -> runtime_id

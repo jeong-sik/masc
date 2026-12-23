@@ -216,7 +216,6 @@ type options =
   ; elicitation : Hooks.elicitation_callback option
   ; tool_approval : Hooks.tool_approval_callback option
     (** Closed synchronous exact-tool approval callback. *)
-  ; description : string option
   ; periodic_callbacks : periodic_callback list
   ; on_run_complete : (bool -> unit) option
     (** Optional callback invoked when a run finishes.  Receives [true]
@@ -334,11 +333,6 @@ val media_store : t -> History.media_store
 val net : t -> [ `Generic | `Unix ] Eio.Net.ty Eio.Resource.t
 val set_state : t -> Types.agent_state -> unit
 val update_state : t -> (Types.agent_state -> Types.agent_state) -> unit
-val description : t -> string option
-
-(** {1 Agent-core version} *)
-
-val agent_core_version : string
 
 (** {1 Construction} *)
 
@@ -361,13 +355,6 @@ val create
 val fork_state : t -> fork_state
 
 val clone : ?copy_context:bool -> t -> t
-
-(** {1 Agent card} *)
-
-val card
-  :  supported_interfaces:Agent_card.supported_interfaces
-  -> t
-  -> Agent_card.agent_card
 
 (** {1 Lifecycle management} *)
 

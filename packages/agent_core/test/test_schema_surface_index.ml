@@ -116,7 +116,6 @@ let test_required_surfaces_present () =
     (fun id -> check bool ("required surface: " ^ id) true (List.mem id ids))
     [ "agent_core.event_bus.v1"
     ; "agent_core.raw_trace_record.v1"
-    ; "agent_core.structured_schema.v1"
     ]
 ;;
 

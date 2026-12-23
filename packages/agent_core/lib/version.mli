@@ -4,4 +4,3 @@
     @since 0.93.1 *)
 
 val version : string
-val name : string

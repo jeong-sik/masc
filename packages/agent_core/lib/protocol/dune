@@ -10,7 +10,6 @@
   yojson
   eio
   eio.unix
-  uri
   unix
   mcp_protocol_bundle)
  (flags

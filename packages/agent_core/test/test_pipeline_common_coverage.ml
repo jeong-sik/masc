@@ -15,16 +15,6 @@ let openai_config =
     ()
 ;;
 
-let card_interfaces =
-  Agent_card.create_supported_interface
-    ~url:"https://coverage-agent.example/a2a"
-    ~protocol_binding:"JSONRPC"
-    ~protocol_version:"1.0"
-    ()
-  |> Result.get_ok
-  |> fun interface -> Agent_card.supported_interfaces interface []
-;;
-
 let echo_tool =
   Tool.create
     ~name:"echo"
@@ -126,7 +116,7 @@ let test_agent_type_checkpoint_stage_labels () =
     (Internal_agent.checkpoint_stage_to_string After_rejected_response_dropped)
 ;;
 
-let test_agent_type_accessors_card_and_state_mutators () =
+let test_agent_type_accessors_and_state_mutators () =
   let config =
     { (Types.default_config ~model:"test-model") with
       name = "coverage-agent"
@@ -135,8 +125,7 @@ let test_agent_type_accessors_card_and_state_mutators () =
   in
   let options =
     { Internal_agent.default_options with
-      description = Some "Coverage agent"
-    ; provider_config = Some openai_config
+      provider_config = Some openai_config
     }
   in
   Eio_main.run
@@ -151,18 +140,10 @@ let test_agent_type_accessors_card_and_state_mutators () =
     "context initially empty"
     true
     (Context.keys (Internal_agent.context agent) = []);
-  check_opt_string
-    "description"
-    (Some "Coverage agent")
-    (Internal_agent.description agent);
   check_bool
     "provider config option"
     true
     (Option.is_some (Internal_agent.options agent).provider_config);
-  let card = Internal_agent.card ~supported_interfaces:card_interfaces agent in
-  check_string "card name" "coverage-agent" card.name;
-  check_opt_string "card description" (Some "Coverage agent") card.description;
-  check_int "card tools" 1 (List.length card.tools);
   Internal_agent.set_state agent { (Internal_agent.state agent) with turn_count = 2 };
   check_int "set_state" 2 (Internal_agent.state agent).turn_count;
   Internal_agent.update_state agent (fun state ->
@@ -281,9 +262,9 @@ let () =
             `Quick
             test_agent_type_checkpoint_stage_labels
         ; Alcotest.test_case
-            "agent accessors card and state mutators"
+            "agent accessors and state mutators"
             `Quick
-            test_agent_type_accessors_card_and_state_mutators
+            test_agent_type_accessors_and_state_mutators
         ; Alcotest.test_case
             "agent lifecycle status show"
             `Quick

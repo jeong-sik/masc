@@ -17,12 +17,14 @@ import { Orders } from './orders'
 import { ReplaceModel } from './replace-model'
 import { say } from './words'
 
-export function Head({ children }: { readonly children?: ReactNode }) {
-  return html`<header className="mdl-head"><h1 id="mdl-title">${say('모델', 'Models')}</h1>${children}</header>`
+export function Head({ focusKept, children }: { readonly focusKept?: ReturnType<typeof useFocusKept>; readonly children?: ReactNode }) {
+  return html`<header className="mdl-head" ...${focusKept}><h1 id="mdl-title">${say('모델', 'Models')}</h1>${children}</header>`
 }
 
 export function Body() {
   const focusKept = useFocusKept()
+  // A link of the headline goes once what it asks for is done.
+  const headKept = useFocusKept()
   const { stored, mayChange } = useModels()
   const [replaces, setReplaces] = useState(false)
   // Whoever connected the first account may want another, or a look at whether it answers, before the rest takes its place.
@@ -30,12 +32,12 @@ export function Body() {
   const hasAccounts = stored.services.some(({ accounts }) => accounts.length > 0)
   const isFirst = !hasAccounts || first === 'begun'
   return html`
-    <${Head}>
+    <${Head} focusKept=${headKept}>
       ${!isFirst && html`<${Headline} />`}
       ${!isFirst && mayChange && html`
         <div className="mdl-head-acts">
           ${everyStep(stored).length > 0 && html`<button type="button" className="btn-ghost" onClick=${() => setReplaces(true)}>${say('모델 바꾸기', 'Replace a model')}</button>`}
-          <button type="button" className="btn-ghost" autoFocus=${first === 'closed'} onClick=${() => openConnect()}>${say('계정 연결', 'Connect an account')}</button>
+          <button type="button" className="btn-ghost" data-focus-home autoFocus=${first === 'closed'} onClick=${() => openConnect()}>${say('계정 연결', 'Connect an account')}</button>
         </div>
       `}
     <//>

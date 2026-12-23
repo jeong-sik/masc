@@ -135,17 +135,11 @@ type stimulus_payload =
           payload duplication. Edge-triggered: dequeued once, re-armed only by
           a new ambient message. *)
   | Hitl_resolved of hitl_resolution
+      (** A nonblocking approval was resolved. Wake the Keeper to
+          evaluate it. Blocking approvals resume their resolver directly. *)
   | Ask_answered of ask_answered
-      (** A question this keeper asked a human has been answered. Carries the
-          [ask_id] pointer only; the answer text stays in [Keeper_ask_store]
-          and the woken keeper reads it there. Without this wake the answer is
-          written where only a screen reads it and the asking keeper has to
-          remember to go and look — which is why no keeper had asked. *)
-      (** A nonblocking HITL approval this keeper enqueued was resolved. Wakes
-          the keeper so it re-evaluates immediately instead of waiting for an
-          unrelated stimulus or no-progress recovery. Blocking approvals
-          resume their resolver directly and do not emit this duplicate
-          wake. *)
+      (** A person answered the Keeper's question. The Keeper follows
+          [ask_id] to [Keeper_ask_store] when it wakes. *)
   | Completion_authority_rejected of completion_authority_rejection
       (** A system completion authority rejected this Keeper's submitted
           evidence. The event is delivered to the producer Keeper as typed
@@ -290,20 +284,17 @@ and hitl_resolution = {
   decision : hitl_resolution_decision;
   channel : Keeper_continuation_channel.t;
 }
-(** Payload for [Ask_answered]: [ask_id] is the correlation identity, and
-    [channel] is where the question was asked so a woken keeper answers into
-    that conversation rather than its own state. Only the pointer travels; the
-    answer lives in [Keeper_ask_store]. *)
+(** [Hitl_resolved] identifies the approval by [approval_id]. The
+    durable Gate journal authorizes the exact request. Rejection
+    rationale and edited input accompany the resolution. Only
+    [Hitl_approved] can produce a one-shot grant. *)
+
 and ask_answered = {
   ask_id : string;
   channel : Keeper_continuation_channel.t;
 }
-
-(** Payload for [Hitl_resolved]: [approval_id] is the correlation identity.
-    The durable Gate journal remains the SSOT for an approved exact request.
-    Rejection rationale and edited input are resolution output, not
-    authorization state, and travel durably in the event so the wake is
-    actionable. Only [Hitl_approved] can produce a one-shot grant. *)
+(** [Ask_answered] identifies the question by [ask_id]. The Keeper
+    answers in the conversation named by [channel]. *)
 
 and connector_attention = {
   event_id : string;
@@ -430,6 +421,7 @@ val composition_completion_post_id : composition_completion -> post_id
 (** Dedup/correlation id for [Composition_completed]:
     ["keeper-composition:<request_id>"]. One async request settles once, so
     the request id alone is a complete key. *)
+
 val fork_completion_post_id : fork_completion -> post_id
 (** One immutable result of a branch. The hash binds the parent snapshot
     and the result, even after the queue entry has been consumed. *)
@@ -489,6 +481,10 @@ val fork_completion : stimulus -> fork_completion option
 val validate_fork_completion : stimulus -> (unit, string) result
 (** Validate both digests and their binding to the durable post id. *)
 
+val validate_delivery_identity : stimulus -> (unit, string) result
+(** The fork and tool result identities that may cross the persistence
+    boundary. Both admission paths and the decoder use the same check. *)
+
 val patchbay_event : stimulus -> patchbay_event option
 (** The [Patchbay_event] carried by [stimulus], or [None] for every other
     kind. A reader that counts the patchbay's rows takes them through this
@@ -518,10 +514,10 @@ val stimulus_identity_equal : stimulus -> stimulus -> bool
     Urgency remains part of the queue identity. *)
 
 val admission_identity_equal : stimulus -> stimulus -> bool
-(** Match a direct or routing-pending Board delivery, or a [Patchbay_event],
-    by its event identity regardless of the urgency assigned by this producer.
-    An existing row owns its urgency. Other payloads use
-    {!stimulus_identity_equal}. *)
+(** A producer retry preserves the existing urgency of a Board signal,
+    routing-pending Board delivery, Patchbay event, fork result, check-run
+    result or tool result. Other payloads use {!stimulus_identity_equal}.
+    Selection and acknowledgement still check the exact queue identity. *)
 
 type stimulus_identity
 (** Canonical immutable identity projection for {!stimulus}, suitable as an
@@ -529,17 +525,31 @@ type stimulus_identity
 
 val stimulus_identity : stimulus -> stimulus_identity
 
+val admission_identity : stimulus -> stimulus_identity
+(** Producer index key for {!admission_identity_equal}. Never use it for
+    an acknowledgement or as the identity of a selected incarnation. *)
+
 module Stimulus_identity_set : Set.S with type elt = stimulus_identity
 module Stimulus_identity_map : Map.S with type key = stimulus_identity
+
+val of_list : stimulus list -> t
+(** Preserve the list's order, including repeated ids. *)
 
 val to_list : t -> stimulus list
 (** Return the FIFO contents. *)
 
+val peek : t -> stimulus option
+(** The first pending FIFO item in constant time. This does not select
+    a ready item by urgency, start a turn or acknowledge a source. *)
+
+val find_by_post_id : t -> post_id -> stimulus option
+(** Return the first matching FIFO item without building a remainder queue.
+    Sources sharing an id may differ in urgency or authority. *)
+
 val dequeue : t -> (stimulus * t) option
-(** [dequeue q] removes and returns the front of [q], or [None] when
-    empty. The Policy Layer must call this at the start of every
-    [emit] turn to honour the [Keq_turn_dequeue] step in
-    [proofs/keeper_heartbeat/KeeperHeartbeatLaws.v]. *)
+(** [dequeue q] returns the first item and a new queue without it.
+    The original queue stays available. Admission and exact ACK are
+    owned by the Policy Layer, independently of this data operation. *)
 
 val contains : t -> stimulus -> bool
 (** [contains q s] is [true] when some stimulus already in [q] compares equal

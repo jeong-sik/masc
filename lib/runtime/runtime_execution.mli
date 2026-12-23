@@ -89,46 +89,6 @@ type usage_report =
   | Each_agent_core_response
   | Client_usage_stream
 
-(** What a run that takes every tool from MASC can count on about the tools
-    an execution owner brings itself, and where MASC knows it from. A tool
-    that stays inside the session of the run is not counted and remains
-    under every answer: Claude Code's [ToolSearch], an ACP client's session
-    tools, Codex's [exec] and [wait]. Claude Code also keeps
-    [ReadMcpResourceTool] when the run has MCP servers; it reads a declared
-    server's resource and changes nothing.
-
-    - [Closed_by_kind]: the execution kind closes them itself, and MASC
-      reads that from the kind and measures nothing. Agent Core has none.
-      Claude Code leaves them out of the run. An ACP client has them
-      switched off or asks MASC for permission before each call.
-    - [Closed_by_measurement]: the client asks MASC's hook before each
-      call, and a measurement of the client that runs found it
-      ({!Runtime_codex_asks_first.admit}). A Codex client is closed in no
-      other way.
-    - [Not_closed]: a tool of the owner's can run without MASC being
-      asked. *)
-type own_tools =
-  | Closed_by_kind
-  | Closed_by_measurement
-  | Not_closed
-
-val own_tools : measured:Runtime_codex_asks_first.admitted option -> t -> own_tools
-(** [measured] is the judgement that admitted the Codex client of this
-    execution, when one was made. Only [Codex_app_server] reads it, and
-    without one it is [Not_closed]. A judgement does not say which
-    executable, model and connection it measured, so the caller pairs it
-    with the execution. Nothing judges a client for a Keeper's turn yet,
-    so every caller passes [None]. *)
-
-val own_tools_closed : own_tools -> bool
-(** Whether a run that takes every tool from MASC may run on that owner: a
-    guest's turn, a fork, a patch walk, a task completion review. A turn
-    whose Keeper declares [native = "none"] has its [none] kept there too,
-    on every owner but Codex, which runs such a turn at [read] whatever this
-    says.
-    It is [Patch_walk_laws.admits_walk] over one entry that stands for
-    every tool of the owner's own but its session tools. *)
-
 val model_id : t -> string option
 val label : t -> string
 val checkpoint_owner : t -> checkpoint_owner

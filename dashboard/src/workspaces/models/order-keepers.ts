@@ -27,11 +27,17 @@ function inShownOrder(keepers: readonly ModelKeeper[], first: string | undefined
   return [...keepers].sort((a, b) => rank(a) - rank(b))
 }
 
-function KeeperPanel({ keeper, onClose }: { readonly keeper: ModelKeeper; readonly onClose: () => void }) {
-  const { shown, mayChange, canChange } = useModels()
+function KeeperPanel({ keeper, onNewOrder, onClose }: {
+  readonly keeper: ModelKeeper
+  readonly onNewOrder: (keeper: string) => void
+  readonly onClose: () => void
+}) {
+  const { stored, shown, mayChange, canChange } = useModels()
   const moveKeeper = useMoveKeeper()
   const others = shown.orders.filter((order) => order.name !== keeper.order)
   const panel = useInSight<HTMLDivElement>()
+  // The server takes no order before there is a default one, and the first is everybody's.
+  const canStandAlone = typeof stored.defaultOrder === 'string'
   return html`
     <div ref=${panel} className="mdl-why" role="group" aria-label=${keeper.name} data-testid="models-keeper-reason">
       <div className="mdl-why-head">
@@ -39,9 +45,9 @@ function KeeperPanel({ keeper, onClose }: { readonly keeper: ModelKeeper; readon
         <button type="button" className="mdl-close" aria-label=${say('닫기', 'Close')} onClick=${onClose}><${ShellIcon} name="x" size=${13} /></button>
       </div>
       <${KeeperReason} name=${keeper.name} />
-      ${mayChange && others.length > 0 && html`
+      ${mayChange && (others.length > 0 || canStandAlone) && html`
         <div className="mdl-why-move">
-          <span>${say('다른 순서로 옮기기', 'Move to another order')}</span>
+          ${others.length > 0 && html`<span>${say('다른 순서로 옮기기', 'Move to another order')}</span>`}
           <div className="mdl-toggles">
             ${others.map((order) => html`
               <button
@@ -49,6 +55,11 @@ function KeeperPanel({ keeper, onClose }: { readonly keeper: ModelKeeper; readon
                 onClick=${() => moveKeeper(keeper.name, order.name, true)}
               >${order.name}</button>
             `)}
+            ${canStandAlone && html`
+              <button type="button" className="mdl-toggle" aria-disabled=${!canChange} onClick=${() => { if (canChange) onNewOrder(keeper.name) }}>
+                <${ShellIcon} name="plus" size=${12} />${say('새 순서로 따로 정하기', 'Give it an order of its own')}
+              </button>
+            `}
           </div>
         </div>
       `}
@@ -56,10 +67,12 @@ function KeeperPanel({ keeper, onClose }: { readonly keeper: ModelKeeper; readon
   `
 }
 
-export function OrderKeepers({ keepers, jobs }: {
+export function OrderKeepers({ keepers, jobs, onNewOrder }: {
   readonly keepers: readonly ModelKeeper[]
   /** How many internal jobs go by the same order. Each says so itself, so they are only counted here. */
   readonly jobs: number
+  /** Opens the form of a new order that is for one Keeper alone. */
+  readonly onNewOrder: (keeper: string) => void
 }) {
   const { stored, mayChange, canChange } = useModels()
   const isOut = modelsLine.now.value !== null
@@ -115,7 +128,7 @@ export function OrderKeepers({ keepers, jobs }: {
         </button>
       `}
     </div>
-    ${opened && html`<${KeeperPanel} key=${opened.name} keeper=${opened} onClose=${() => {
+    ${opened && html`<${KeeperPanel} key=${opened.name} keeper=${opened} onNewOrder=${onNewOrder} onClose=${() => {
       setOpen(null)
       chips.current.get(opened.name)?.focus({ preventScroll: true })
     }} />`}

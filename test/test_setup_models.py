@@ -234,13 +234,13 @@ class OneStop(Screen):
                                used_up=['claude-code'])
                 self.connect('')
 
-    def test_a_job_that_nobody_connected_can_do_names_who_can(self):
+    def test_a_job_that_nobody_connected_can_do_is_named(self):
         for follows, named in ((True, self.assertIn), (False, self.assertNotIn)):
             with self.subTest(follows=follows):
                 self.workspace(accounts=[account('codex')], default=dict(
                     first_settings()['default'], steps=[CODEX], firstAccounts=[]), jobs=[
                         {'name': 'verifier_exact', 'followsDefault': follows, 'lacks': 'ABLE_ACCOUNT'}])
-                named('Claude Code', self.connect(''))
+                named('cannot check that finished work is done', self.connect(''))
 
     def test_settings_a_person_made_are_asked_and_not_replaced(self):
         made = {'order': 'work', 'contextLimit': 200000, 'steps': [CLAUDE], 'firstAccounts': []}

@@ -11,14 +11,16 @@ import type { ModelSettings } from '../model-types'
 import type { Refusal } from '../refusals'
 import type { LineServer } from '../save'
 import type { SaveLine, UndrawnAnswer } from '../save-line'
-import type { checkSteps } from './check-steps'
-import { connectedSince, type connectAccount } from './connect-account'
-import { placing, toSend, type PlacePlan, type Put } from './connect-plan'
-import { afterEvent, STARTING, type LoginView } from './login-view'
+import type { checkSteps, StepAnswer } from './check-steps'
+import { newSince, type connectAccount, type Connected, type Connecting } from './connect-account'
+import { placing, putFor, toSend, type Callers, type PlacePlan, type Put } from './connect-plan'
+import { isOfTheLogin, type ConnectRefusal } from './connect-refusals'
+import { afterEvent, STARTING, type Sent } from './login-view'
 import type { replaceKey } from './replace-key'
-import { IDLE, type Act, type Heard, type RowAccount, type RowOutcome, type RowState, type ToConnect, type Undone } from './row-state'
-import type { sayTo, signIn, SignInEnd, SignInFor } from './sign-in'
+import { IDLE, questionOf, type Act, type Check, type RowAccount, type RowOutcome, type RowState, type ToConnect, type Undone } from './row-state'
+import type { LoginInput, sayTo, signIn, SignInEnd, SignInFor } from './sign-in'
 import { serviceOfAccount, stepToAsk } from './step-to-ask'
+import { takingOut } from './take-out'
 
 export interface FlowServer extends Pick<LineServer, 'stored' | 'save'> {
   /** What every change of the screen goes out on. Once something was saved on it, the settings have been read again. */
@@ -33,6 +35,8 @@ export interface FlowServer extends Pick<LineServer, 'stored' | 'save'> {
 export interface FlowEvents {
   /** The account of a row was connected or taken back: what there is to connect is another list then. */
   readonly onChanged: (row: string) => void
+  /** An account was not connected, or nobody knows how its login ended. That login may be there to be found now. */
+  readonly onFailed: () => void
   /** What became of something a row had begun, when that is not what was wanted and the window is closed by now. */
   readonly onMissed: (row: string, outcome: RowOutcome) => void
 }
@@ -40,15 +44,17 @@ export interface FlowEvents {
 export interface ConnectFlow {
   readonly rows: ReadonlySignal<ReadonlyMap<string, RowState>>
   connect(row: string, what: ToConnect): Promise<void>
-  /** A new login, and once it is done, the account it connects. */
+  /** A new login, and once it is done, the account it connects. One that was done before and connected none is used first. */
   signIn(row: string, service: string, what: Omit<ToConnect, 'connecting'>): Promise<void>
+  /** The login the row was to go on from is removed, connected elsewhere, or not wanted: the next one is new. */
+  forgetLogin(row: string): void
   /** A login for an account that is here, and then whether it answers. */
   signInAgain(row: string, account: string): Promise<void>
-  /** Sends a line to the login of the row. */
-  say(row: string, line: string): Promise<void>
+  /** Sends a line or a key to the login of the row. */
+  say(row: string, input: LoginInput): Promise<void>
   /** Ends the login of the row, if one runs. */
   stopSignIn(row: string): void
-  /** The person went on to another row: a login that runs ends, and what was said of the last presses goes. */
+  /** The person went on to another row: a login that runs ends, and what was said of the last presses goes, but for a question. */
   leave(): void
   /** Asks an account that is here whether it answers. */
   ask(row: string, account: string): Promise<void>
@@ -56,8 +62,10 @@ export interface ConnectFlow {
   replaceKey(row: string, account: string, key: string): Promise<void>
   /** Puts a model of the account into an order. */
   place(row: string, plan: PlacePlan): Promise<void>
-  /** Takes the account out again, with the step it was put in by. */
-  takeBack(row: string): Promise<void>
+  /** Takes the account out again, with the step it was put in by. `agreed` is what else the person knows to go with it. */
+  takeBack(row: string, agreed: Callers): Promise<void>
+  /** Whether the account that came while no answer did is the one that was connected. */
+  settle(row: string, isMine: boolean): Promise<void>
   /** Ends what a closed window no longer waits for. A connection that is on its way is still made. */
   close(): void
 }
@@ -70,9 +78,14 @@ interface Attempt {
 }
 
 const ASKING = { kind: 'asking' } as const
-const UNASKED = { kind: 'over', heard: null } as const
+const CUT = { kind: 'cut' } as const
 
-export function createConnectFlow(server: FlowServer, { onChanged, onMissed }: FlowEvents): ConnectFlow {
+/** The login of a connection that came to nothing, while it can still connect an account. */
+function loginLeft(connecting: Connecting, refusals: readonly ConnectRefusal[] = []): string | null {
+  return 'login' in connecting.with && typeof connecting.with.login === 'string' && !refusals.some(isOfTheLogin) ? connecting.with.login : null
+}
+
+export function createConnectFlow(server: FlowServer, { onChanged, onFailed, onMissed }: FlowEvents): ConnectFlow {
   const rows = signal<ReadonlyMap<string, RowState>>(new Map())
   const attempts = new Map<string, Attempt>()
   let isClosed = false
@@ -93,7 +106,7 @@ export function createConnectFlow(server: FlowServer, { onChanged, onMissed }: F
     }
     attempts.set(row, attempt)
     const { account } = stateOf(row)
-    attempt.put({ ...(account?.check.kind === 'asking' && { account: { ...account, check: UNASKED } }), outcome: null, ...start })
+    attempt.put({ ...(account?.check.kind === 'asking' && { account: { ...account, check: CUT } }), outcome: null, ...start })
     return attempt
   }
 
@@ -108,24 +121,38 @@ export function createConnectFlow(server: FlowServer, { onChanged, onMissed }: F
     const settings = await server.stored()
     if (signal.aborted) return
     const step = settings && stepToAsk(settings, account.name, account.first)
-    if (!step) return put({ account: { ...account, check: settings ? { kind: 'nothing' } : UNASKED } })
-    const { model } = step.body
-    let heard: Heard | null = null
-    const end = await server.check([step], { signal, onAnswer: ({ answer }) => { heard = { model, answer } } })
-    if (end.kind !== 'stopped') put({ account: { ...account, check: { kind: 'over', heard } } })
+    const say = (check: Check) => put({ account: { ...account, check } })
+    if (!step) return say(settings ? { kind: 'nothing' } : { kind: 'unasked', message: '' })
+    const answers: StepAnswer[] = []
+    const end = await server.check([step], { signal, onAnswer: ({ answer }) => { answers.push(answer) } })
+    const [answer] = answers
+    if (end.kind === 'stopped') return
+    if (answer) return say({ kind: 'over', heard: { model: step.body.model, answer } })
+    say(end.kind === 'not_asked' ? { kind: 'unasked', message: end.message } : CUT)
   }
 
   async function connect(row: string, { connecting, plan, first }: ToConnect): Promise<void> {
-    const attempt = begin(row, { phase: { kind: 'busy', act: 'connect' }, account: null })
+    const attempt = begin(row, { phase: { kind: 'busy', act: 'connect' }, account: null, finishedLogin: null })
     let sentOn: ModelSettings | null = null
     let put: Put = null
-    const done = await server.line.sendUndrawn((settings) => {
+    const done = await server.line.sendUndrawn<Connected | { readonly perhaps: string }, ConnectRefusal>((settings) => {
       const sent = toSend(settings, connecting, plan)
       sentOn = settings
       put = sent.put
       return server.connect(settings.revision, sent.connecting, sent.changes)
-    }, (now) => sentOn && connectedSince(sentOn, now, connecting))
-    if (done.kind !== 'done') return fail(row, attempt, 'connect', done)
+    }, (now) => {
+      const perhaps = sentOn && newSince(sentOn, now, connecting)
+      return perhaps === null ? null : { perhaps }
+    })
+    if (done.kind !== 'done') {
+      attempt.put({ finishedLogin: loginLeft(connecting, done.kind === 'refused' ? done.refusals : []) })
+      if (!isClosed) onFailed()
+      return fail(row, attempt, 'connect', done)
+    }
+    if ('perhaps' in done.value) {
+      attempt.put({ finishedLogin: loginLeft(connecting) })
+      return tell(row, attempt, { kind: 'perhaps', account: done.value.perhaps, put, first })
+    }
     if (!isClosed) onChanged(row)
     await ask(attempt, { name: done.value.account, connected: done.value, put, first, check: ASKING })
   }
@@ -141,7 +168,10 @@ export function createConnectFlow(server: FlowServer, { onChanged, onMissed }: F
       },
     })
     if (end.kind === 'failed') fail(row, attempt, 'sign_in', end)
-    if (end.kind === 'unheard') tell(row, attempt, { kind: 'unheard', act: 'sign_in' })
+    if (end.kind === 'unheard') {
+      tell(row, attempt, { kind: 'unheard', act: 'account' in who ? 'sign_in_again' : 'sign_in' })
+      if (!isClosed) onFailed()
+    }
     return signal.aborted ? { kind: 'stopped' } : end
   }
 
@@ -155,9 +185,16 @@ export function createConnectFlow(server: FlowServer, { onChanged, onMissed }: F
     return account?.name === name ? account : { name, connected: null, put: null, first: null, check: ASKING }
   }
 
-  async function disconnect({ revision }: ModelSettings, { name, put }: RowAccount): Promise<UndrawnAnswer<readonly string[], Refusal>> {
-    const answer = await server.save(revision, [{ change: 'disconnect_account', account: name, with_steps: put !== null }])
-    return answer.kind === 'saved' ? { kind: 'done', value: answer.warnings } : answer
+  async function disconnect(settings: ModelSettings, { name, put }: RowAccount, agreed: Callers): Promise<UndrawnAnswer<readonly string[], Refusal>> {
+    const answer = await server.save(settings.revision, takingOut(settings, name, put, agreed))
+    switch (answer.kind) {
+      case 'saved':
+        return { kind: 'done', value: answer.warnings }
+      case 'failed':
+        return { kind: 'unheard', message: answer.message }
+      default:
+        return answer
+    }
   }
 
   return {
@@ -166,9 +203,15 @@ export function createConnectFlow(server: FlowServer, { onChanged, onMissed }: F
     stopSignIn,
     leave() {
       for (const row of rows.peek().keys()) stopSignIn(row)
-      rows.value = new Map([...rows.peek()].map(([row, state]) => [row, state.phase.kind === 'idle' ? { ...state, outcome: null } : state]))
+      rows.value = new Map([...rows.peek()].map(([row, state]) => [row, state.phase.kind === 'idle' ? { ...state, outcome: questionOf(state.outcome) } : state]))
+    },
+    forgetLogin(row) {
+      const state = stateOf(row)
+      if (state.finishedLogin !== null) rows.value = new Map(rows.peek()).set(row, { ...state, finishedLogin: null, outcome: questionOf(state.outcome) })
     },
     async signIn(row, service, what) {
+      const { finishedLogin } = stateOf(row)
+      if (finishedLogin !== null) return connect(row, { ...what, connecting: { service, with: { login: finishedLogin } } })
       const attempt = begin(row, { phase: { kind: 'signing_in', login: STARTING }, account: null })
       const end = await runLogin(row, { service }, attempt)
       if (end.kind === 'done') await connect(row, { ...what, connecting: { service, with: { login: end.id } } })
@@ -179,17 +222,17 @@ export function createConnectFlow(server: FlowServer, { onChanged, onMissed }: F
       const end = await runLogin(row, { account: name }, attempt)
       if (end.kind === 'done' || end.kind === 'unheard') await ask(attempt, account)
     },
-    async say(row, line) {
+    async say(row, input) {
       const { phase } = stateOf(row)
       const attempt = attempts.get(row)
       if (phase.kind !== 'signing_in' || phase.login.id === null || !attempt) return
-      const update = (change: Partial<LoginView>) => {
-        const now = stateOf(row).phase
-        if (now.kind === 'signing_in') attempt.put({ phase: { kind: 'signing_in', login: { ...now.login, ...change } } })
-      }
-      update({ asks: false, unsent: null })
-      const unsent = await server.say(phase.login.id, line)
-      if (unsent !== null) update({ asks: true, unsent })
+      const sending: Sent = { kind: 'sending', what: input.kind }
+      attempt.put({ phase: { kind: 'signing_in', login: { ...phase.login, sent: sending } } })
+      const why = await server.say(phase.login.id, input)
+      const now = stateOf(row).phase
+      // Once it has reached the program only the answer was lost, and the next one can be on its way by then.
+      if (why === null || now.kind !== 'signing_in' || now.login.sent !== sending) return
+      attempt.put({ phase: { kind: 'signing_in', login: { ...now.login, sent: { kind: 'not_sent', why } } } })
     },
     async ask(row, name) {
       const account = inHand(row, name)
@@ -216,23 +259,35 @@ export function createConnectFlow(server: FlowServer, { onChanged, onMissed }: F
       const settings = await server.stored()
       if (!settings) return fail(row, attempt, 'place', { kind: 'failed', message: '' })
       const service = serviceOfAccount(settings, account.name)
-      if (!service) return fail(row, attempt, 'place', { kind: 'gone' })
-      const outcome = await server.line.save(placing(settings, service.name, plan), () => !isClosed, last)
-      // Once the window is closed, the line has said so on the card of the order.
-      if (outcome.kind !== 'saved') return isClosed ? undefined : fail(row, attempt, 'place', outcome)
-      await ask(attempt, { ...account, put: plan.kind, first: plan.first })
+      if (!service) return fail(row, attempt, 'place', { kind: 'gone', says: null })
+      const edit = placing(settings, service.name, plan)
+      const outcome = await server.line.save(edit, () => !isClosed, last)
+      if (outcome.kind !== 'saved') {
+        // Once the window is closed, the line has said so on the card of the order.
+        return isClosed ? undefined : fail(row, attempt, 'place', outcome.kind === 'gone' ? { kind: 'gone', says: edit.gone ?? null } : outcome)
+      }
+      await ask(attempt, { ...account, put: putFor(settings, service.name, plan, account.name), first: plan.first })
     },
-    async takeBack(row) {
+    async takeBack(row, agreed) {
       const { account } = stateOf(row)
       if (!account) return
       const attempt = begin(row, { phase: { kind: 'busy', act: 'take_back' } })
       const done = await server.line.sendUndrawn(
-        (settings) => disconnect(settings, account),
+        (settings) => disconnect(settings, account, agreed),
         (now) => (serviceOfAccount(now, account.name) ? null : []),
       )
       if (done.kind !== 'done') return fail(row, attempt, 'take_back', done)
       attempt.put({ phase: IDLE.phase, account: null, outcome: { kind: 'taken_back', warnings: done.value } })
       if (!isClosed) onChanged(row)
+    },
+    async settle(row, isMine) {
+      const { outcome } = stateOf(row)
+      if (outcome?.kind !== 'perhaps') return
+      if (!isMine) return fail(row, begin(row, {}), 'connect', { kind: 'failed', message: '' })
+      const attempt = begin(row, { finishedLogin: null })
+      onChanged(row)
+      const { account: name, put, first } = outcome
+      await ask(attempt, { name, connected: { account: name, warnings: [] }, put, first, check: ASKING })
     },
     close() {
       isClosed = true

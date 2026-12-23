@@ -366,7 +366,7 @@ let samples =
   ; at codex "Spawn_refused" (Codex.Spawn_refused Process_eio.Empty_argv)
   ; at codex "Reasoning_effort_admission_failed"
       (Codex.Reasoning_effort_admission_failed { model = ""; detail = "" })
-  ; at codex "Pre_tool_hook_not_in_force" (Codex.Pre_tool_hook_not_in_force Codex.No_hook_listed)
+  ; at codex "Thread_not_isolated" Codex.Thread_not_isolated
   ; at codex "Turn_input_write_failed" (Codex.Turn_input_write_failed "")
   ; at codex "Protocol_error" (Codex.Protocol_error { stage = ""; detail = "" })
   ; at codex "Rpc_error" (Codex.Rpc_error { method_ = ""; code = None; message = ""; data = None })

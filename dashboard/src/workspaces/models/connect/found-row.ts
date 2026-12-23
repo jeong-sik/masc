@@ -5,11 +5,12 @@ import { html } from '../../../lib/html'
 import { useModels } from '../models-view'
 import { accountName, say } from '../words'
 import { OutcomeLines, Press, showWhole, useFocusAfter } from './connect-parts'
-import { planFor, type CallPlan } from './connect-plan'
-import { foundRow, type ConnectSession } from './connect-session'
+import { planFor, turnWords, type Picked } from './connect-plan'
+import { foundRow, serviceRow, type ConnectSession } from './connect-session'
 import type { WayIn } from './connect-account'
 import type { ConnectableService, Found, FoundWay } from './connections-read'
 import { removeKeptLogin } from './kept-logins'
+import { PerhapsMine } from './perhaps-mine'
 import { PlanLine } from './plan-line'
 import { RowResult } from './row-result'
 import { IDLE } from './row-state'
@@ -30,6 +31,7 @@ function wayIn(way: FoundWay): WayIn {
 function foundWords({ way, login }: Found): string {
   switch (way.kind) {
     case 'own_login':
+      if (way.variable !== null) return say(`로그인 대신 환경 변수를 씁니다: ${way.variable}`, `Uses the environment variable ${way.variable} instead of a login`)
       return login === null ? say('로그인돼 있습니다', 'Signed in') : say(`로그인돼 있습니다: ${login}`, `Signed in as ${login}`)
     case 'kept_login':
       return login === null ? say('전에 로그인해 두었습니다', 'Signed in here before') : say(`전에 로그인해 두었습니다: ${login}`, `Signed in here before as ${login}`)
@@ -40,12 +42,14 @@ function foundWords({ way, login }: Found): string {
   }
 }
 
-type Removal = { readonly kind: 'asks' | 'removing' | 'removed' | 'unheard' } | { readonly kind: 'failed'; readonly message: string }
+type Removal = { readonly kind: 'asks' | 'removing' | 'unheard' } | { readonly kind: 'failed'; readonly message: string }
 
 /** A login that is removed cannot be had back, so it is asked once. */
-function LoginRemoval({ found, id, onLook, onKeep }: {
+function LoginRemoval({ found, id, onRemoved, onLook, onKeep }: {
   readonly found: Found
   readonly id: string
+  readonly onRemoved: () => void
+  /** What there is to connect may be another list now. */
   readonly onLook: () => void
   readonly onKeep: () => void
 }) {
@@ -60,7 +64,7 @@ function LoginRemoval({ found, id, onLook, onKeep }: {
       case 'not_there':
         // The row goes with the login. The focus stays with the rows that are left.
         holder.current?.closest<HTMLElement>('.mdl-connect-list')?.focus({ preventScroll: true })
-        setRemoval({ kind: 'removed' })
+        onRemoved()
         return onLook()
       case 'in_use':
         setRemoval({ kind: 'failed', message: answer.message })
@@ -73,7 +77,6 @@ function LoginRemoval({ found, id, onLook, onKeep }: {
         setRemoval(answer)
     }
   }
-  if (removal.kind === 'removed') return html`<p className="mdl-hint" role="status">${say('이 컴퓨터에 남은 로그인을 지웠습니다.', 'Removed the login from this computer.')}</p>`
   return html`
     <div ref=${holder} className="mdl-ask" role="group" aria-label=${say('로그인 지우기', 'Remove the login')}>
       <p>${say('이 컴퓨터에 남은 로그인을 지웁니다. 다시 쓰려면 새로 로그인해야 합니다.', 'Removes the login left on this computer. To use it again, you sign in anew.')}</p>
@@ -101,27 +104,43 @@ export function FoundRow({ session, found, service }: {
   readonly service: ConnectableService | undefined
 }) {
   const { stored } = useModels()
-  const [choice, setChoice] = useState<CallPlan | null>(null)
+  const [picked, setPicked] = useState<Picked | null>(null)
   /** `kept` once the person has been asked, and keeps it. */
-  const [removal, setRemoval] = useState<'asks' | 'kept' | null>(null)
+  const [removal, setRemoval] = useState<'asks' | 'kept' | 'removed' | null>(null)
   const item = useRef<HTMLLIElement>(null)
   const { flow } = session
   const row = foundRow(found)
   const state = flow.rows.value.get(row) ?? IDLE
   useFocusAfter(state.account !== null, item, '.btn-primary')
+  useFocusAfter(state.phase.kind === 'busy', item, '.btn-primary')
   if (state.account) {
-    return html`<li ref=${item} className="mdl-way" data-testid="connect-found">
+    return html`<li ref=${item} className="mdl-way" data-row=${row} data-testid="connect-found">
       <${RowResult} flow=${flow} row=${row} state=${state} account=${state.account} label=${found.label} connectable=${service} />
     </li>`
   }
+  if (state.outcome?.kind === 'perhaps') {
+    return html`<li ref=${item} className="mdl-way" data-row=${row} data-testid="connect-found">
+      <div className="mdl-way-line"><span className="mdl-way-name">${found.label}</span></div>
+      <${PerhapsMine} flow=${flow} row=${row} outcome=${state.outcome} />
+    </li>`
+  }
+  // One that could not be connected before it was removed stays in the list, to say so.
+  if (removal === 'removed') {
+    return html`<li ref=${item} className="mdl-way" data-row=${row} data-testid="connect-found">
+      <div className="mdl-way-line"><div className="mdl-way-what">
+        <span className="mdl-way-name">${found.label}</span>
+        <span className="mdl-hint" role="status">${say('이 컴퓨터에 남은 로그인을 지웠습니다.', 'Removed the login from this computer.')}</span>
+      </div></div>
+    </li>`
+  }
   const placeable = service ?? { service: found.service, suggested: null, offers: [] }
-  const plan = choice ?? planFor(stored, placeable)
+  const plan = planFor(stored, placeable, picked)
   const isWaiting = state.phase.kind !== 'idle'
   const isRemoving = removal === 'asks'
   const says = foundWords(found)
   const shares = found.sameLoginAs.map((name) => accountName(stored, name))
   return html`
-    <li ref=${item} className="mdl-way" data-testid="connect-found">
+    <li ref=${item} className="mdl-way" data-row=${row} data-testid="connect-found">
       <div className="mdl-way-line">
         <div className="mdl-way-what">
           <span className="mdl-way-name">${found.label}</span>
@@ -130,13 +149,15 @@ export function FoundRow({ session, found, service }: {
             `${account.ko} 계정과 같은 로그인이라 한도를 나눠 씁니다.`,
             `The same login as the ${account.en}, so they share one allowance.`,
           )}</span>`)}
-          ${(plan.kind !== 'called' || plan.orders.length === 0) && !isRemoving && html`<${PlanLine} settings=${stored} placeable=${placeable} plan=${plan} onPick=${setChoice} />`}
+          ${!isRemoving && html`<${PlanLine}
+            settings=${stored} placeable=${placeable} plan=${plan} turn=${turnWords(stored, found.service, plan)} picked=${picked} onPick=${setPicked}
+          />`}
         </div>
         ${found.way.kind === 'kept_login' && !isRemoving && html`
           <${Press}
-            look="quiet" label=${say(`지우기: ${found.label}, ${says}`, `Remove: ${found.label}, ${says}`)}
+            look="quiet" label=${say(`로그인 지우기: ${found.label}, ${says}`, `Remove the login: ${found.label}, ${says}`)}
             takesFocus=${removal === 'kept'} isWaiting=${isWaiting} onPress=${() => setRemoval('asks')}
-          >${say('지우기', 'Remove')}<//>
+          >${say('로그인 지우기', 'Remove the login')}<//>
         `}
         <${Press}
           look="primary" label=${say(`연결: ${found.label}, ${says}`, `Connect: ${found.label}, ${says}`)} saves=${true}
@@ -146,7 +167,10 @@ export function FoundRow({ session, found, service }: {
       </div>
       <${OutcomeLines} outcome=${state.outcome} isWaiting=${isWaiting} />
       ${isRemoving && found.way.kind === 'kept_login' && html`
-        <${LoginRemoval} found=${found} id=${found.way.id} onLook=${() => { void session.lookAgain() }} onKeep=${() => setRemoval('kept')} />
+        <${LoginRemoval}
+          found=${found} id=${found.way.id} onRemoved=${() => setRemoval('removed')} onKeep=${() => setRemoval('kept')}
+          onLook=${() => { flow.forgetLogin(serviceRow(found)); void session.lookAgain() }}
+        />
       `}
     </li>
   `

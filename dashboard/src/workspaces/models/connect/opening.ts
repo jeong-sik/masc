@@ -7,6 +7,8 @@ import type { RowOutcome } from './row-state'
 export interface Opening {
   /** The service whose row is unfolded to begin with. */
   readonly service: string | null
+  /** The account to let in again, first in that row, whether it waits for that or not. */
+  readonly account: string | null
 }
 
 /** Something that was begun in the window, and came to nothing after that was closed. */
@@ -23,9 +25,9 @@ const missed = signal<Missed | null>(null)
 export const connectOpening: ReadonlySignal<Opening | null> = open
 export const connectMissed: ReadonlySignal<Missed | null> = missed
 
-export function openConnect(service: string | null = null): void {
+export function openConnect(service: string | null = null, account: string | null = null): void {
   missed.value = null
-  open.value = { service }
+  open.value = { service, account }
 }
 export function closeConnect(): void {
   open.value = null

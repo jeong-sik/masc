@@ -9,7 +9,7 @@ import { isStringArray } from '../../lib/type-guards'
  * - Strict closed-sum `GoalPhase` decoder rejects any Goal object carrying a legacy `status` field.
  * - Strict `decodeGoalConfirmation()` reads `verification.completion.state === 'proof_proven'` ->
  *   `verdict.{request_id, verification_run_id, criterion.revision, authority.actor, evidence, recorded_at}`
- *   + `raw.inspection_operator_id` + server `runtime_instance_id` from `/health?full=1`, failing closed.
+ *   + `raw.inspection_operator_id` + server `runtime_instance_id` from `/health`, failing closed.
  * - Strict closed-sum `TaskStatus` with accurate mutually-consistent filter counts
  *   (`active = Claimed + InProgress`, eliminating contradictory active vs in_progress metrics).
  * - Goalless tasks may link to a Goal once; already-linked tasks are refused (`Already_assigned`).
@@ -26,6 +26,7 @@ import type {
   KeeperSummaryAttemptDisposition,
 } from '../../types/gate'
 import { goalPhaseSemanticTone } from '../../lib/goal-phase-tone'
+import type { OutsideTextQuestion } from './outside-text-question'
 import { formatMilliCandleObserved } from '../../api/keeper-diagnostics'
 import type { GoalProof } from '../../types/core'
 import { ok, err, type Result } from '../../lib/result'
@@ -97,10 +98,10 @@ function extractRuntimeInstanceId(health: Record<string, unknown>): string | nul
 /**
  * Reads authoritative `expected_workspace` (`effective_base_path`, `effective_masc_root`)
  * and (for Admin) `runtime_instance_id`.
- * - Admin (`canAccessAdmin`): reads `GET /health?full=1` (`CanAdmin` per D4) so
- *   `runtime_instance_id` is available for `Confirm_completion`.
- * - Worker (`canAccessMemberWorkspace` without Admin): reads `Query.dashboardShell(light: true)`
- *   (`CanReadState`) to obtain workspace paths without firing a speculative 403 on `/health?full=1`.
+ * - Admin (`canAccessAdmin`): reads `GET /health`, whose `build` names the
+ *   `runtime_instance_id` that `Confirm_completion` needs.
+ * - Worker (`canAccessMemberWorkspace` without Admin): reads the workspace paths from
+ *   `Query.dashboardShell(light: true)`.
  *   Fails closed if `requireRuntimeInstanceId` is requested by a non-Admin session.
  */
 export async function readWorkspacePrecondition(
@@ -123,7 +124,7 @@ export async function readWorkspacePrecondition(
       kind: 'forbidden',
       status: null,
       code: 'admin_only',
-      message: '런타임 인스턴스 확인(/health?full=1)은 관리자 전용입니다.',
+      message: '런타임 인스턴스 확인은 관리자 전용입니다.',
       retryable: false,
     })
   }
@@ -153,7 +154,7 @@ export async function readWorkspacePrecondition(
           runtime_instance_id: null,
         })
       }
-      const res = await apiGet<Record<string, unknown>>('/health?full=1', { signal: s })
+      const res = await apiGet<Record<string, unknown>>('/health', { signal: s })
       if (!res.ok) return res
       const paths = isRecord(res.value.paths) ? res.value.paths : null
       const basePath = paths
@@ -167,7 +168,7 @@ export async function readWorkspacePrecondition(
           kind: 'decode',
           status: 200,
           code: 'missing_workspace_paths',
-          message: '서버 /health?full=1 응답에서 작업 공간 경로(effective_base_path, effective_masc_root)를 확인하지 못했습니다.',
+          message: '서버 /health 응답에서 작업 공간 경로(effective_base_path, effective_masc_root)를 확인하지 못했습니다.',
           retryable: false,
         })
       }
@@ -621,7 +622,7 @@ export interface GoalConfirmationEvidence {
 /**
  * Strictly decodes `GET /api/v1/goals/confirmation` matching `lib/goal/goal_verification.ml:80-125,212-222`
  * and `lib/server/server_routes_http_routes_verification.ml:170-216`:
- * - Requires non-empty `runtimeInstanceId` from `/health?full=1` (never fabricates `'runtime'`).
+ * - Requires non-empty `runtimeInstanceId` from `/health` (never fabricates `'runtime'`).
  * - Requires `verification.completion.state === 'proof_proven'` (rejects `stale_criterion`, `proof_refuted`, etc.).
  * - Reads proof identity strictly from `verification.completion.verdict` (`request_id`, `verification_run_id`,
  *   `criterion.revision`, `authority.{kind, actor}`, `evidence`, `recorded_at`) + `inspection_operator_id`.
@@ -632,7 +633,7 @@ export function decodeGoalConfirmation(
   ws: WorkspacePreconditionSnapshot,
 ): Result<GoalConfirmationEvidence, string> {
   if (!ws.runtime_instance_id) {
-    return err('서버 /health?full=1 응답에서 runtime_instance_id를 확인하지 못해 완료 확정을 진행할 수 없습니다.')
+    return err('서버 /health 응답에서 runtime_instance_id를 확인하지 못해 완료 확정을 진행할 수 없습니다.')
   }
   if (!isRecord(raw)) {
     return err('목표 완료 확인 응답이 JSON 객체가 아닙니다.')
@@ -1011,6 +1012,8 @@ export interface GatePendingItem {
   readonly id: string
   readonly keeper: string
   readonly toolName: string
+  /** Set when a Patchbay rule holds the call because of text others wrote. */
+  readonly outsideText: OutsideTextQuestion | null
   readonly inputPreview: string | null
   readonly waitingSec: number | null
   /** Unix seconds when the row began to wait, from the row's own `requested_at`.

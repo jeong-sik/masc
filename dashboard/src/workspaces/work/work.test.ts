@@ -534,7 +534,7 @@ describe('workspaces/work', () => {
       expect(decoded.value.actor).toBe('verifier-agent')
     }
 
-    // Fails closed if runtime_instance_id missing from /health?full=1
+    // Fails closed if runtime_instance_id missing from /health
     expect(decodeGoalConfirmation(validRaw, 'goal-1', { ...wsOk, runtime_instance_id: null }).ok).toBe(false)
 
     // Fails closed on stale_criterion or proof_refuted
@@ -688,7 +688,7 @@ describe('workspaces/work', () => {
           }),
         ])
       }
-      if (url.startsWith('/health?full=1')) {
+      if (url.startsWith('/health')) {
         return jsonResponse({
           build: { runtime_instance_id: 'inst-real-777' },
           paths: { effective_base_path: '/ws/masc', effective_masc_root: '/ws/masc/.masc' },
@@ -1447,7 +1447,7 @@ describe('workspaces/work', () => {
       const url = String(input)
       if (isGoalsVerificationRead(url, init)) return gqlVerificationRequests()
       if (url.startsWith('/graphql')) return gqlGoals(tree)
-      if (url.startsWith('/health?full=1')) return (await health).clone()
+      if (url.startsWith('/health')) return (await health).clone()
       if (init?.method === 'POST') writes.push(url)
       return jsonResponse({})
     }) as typeof fetch
@@ -2350,7 +2350,8 @@ describe('workspaces/work', () => {
                 gqlDashboardGateResolvedItem({
                   approvalId: row.id,
                   keeperName: 'fixture-keeper',
-                  toolName: `tool-of-${row.id}`,
+                  toolName: row.id === 'res-mid' ? 'outside_text_auto' : `tool-of-${row.id}`,
+                  heldTool: row.id === 'res-mid' ? 'held-tool' : null,
                   decisionKind: 'APPROVE',
                   decisionSource: 'HUMAN_OPERATOR',
                   decisionReason: null,
@@ -2389,6 +2390,9 @@ describe('workspaces/work', () => {
       .map((row) => row.querySelector('td')?.textContent?.trim())
     expect(shownTimes()).toEqual(['3분 전', '12분 전', '2시간 전'])
     expect(timeHeader().getAttribute('aria-sort')).toBe('descending')
+    // An outside-text review shows the tool it held, not its own operation.
+    expect(container.querySelector('tbody')?.textContent).toContain('held-tool')
+    expect(container.querySelector('tbody')?.textContent).not.toContain('outside_text_auto')
 
     timeHeader().querySelector<HTMLButtonElement>('button')!.click()
     await flushUi()
@@ -2460,6 +2464,59 @@ describe('workspaces/work', () => {
     expect(preview('inbox-tool-args')).toBe("preview 'X-Auth-Token: [REDACTED]")
     await select('shell-nested')
     expect(preview('inbox-tool-args')).toBe('preview "Authorization: [REDACTED]')
+  })
+
+  it('names the tool a Patchbay rule holds and does not offer to remember the answer', async () => {
+    globalThis.fetch = vi.fn(async (request: RequestInfo | URL) => {
+      const url = String(request)
+      if (isDashboardGateRead(url)) {
+        return jsonResponse({
+          data: gqlDashboardGateData({
+            approvalQueue: {
+              __typename: 'DashboardGateApprovalQueueReady',
+              items: [
+                gqlDashboardGatePendingItem({
+                  approvalId: 'held', keeperName: 'k', toolName: 'outside_text_auto', sequence: 1,
+                  inputJson: JSON.stringify({
+                    tool: 'keeper_skill_update', arguments: '{}', effect: 'persists', sources: ['bot_app', 'slack_account'],
+                  }),
+                }),
+                gqlDashboardGatePendingItem({
+                  approvalId: 'unread', keeperName: 'k', toolName: 'outside_text', sequence: 2, inputJson: null,
+                }),
+                gqlDashboardGatePendingItem({
+                  approvalId: 'plain', keeperName: 'k', toolName: 'gate-tool', sequence: 3,
+                  inputJson: '{"tool":"not-the-title"}',
+                }),
+              ],
+            },
+          }),
+        })
+      }
+      if (isKeeperToolApprovalsRead(url)) return jsonResponse({ data: keeperToolApprovalsData([]) })
+      if (isKeeperAsksOpenRead(url)) return jsonResponse({ data: gqlKeeperAsksListData() })
+      return jsonResponse({ goals: [] })
+    }) as typeof fetch
+    render(html`<${RoutedScreen} screen=${WorkWorkspace} subroute="inbox" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    await flushUi()
+    const open = async (title: string) => {
+      const row = [...container.querySelectorAll<HTMLButtonElement>('.wk-row-btn')]
+        .find((button) => button.textContent?.includes(title))
+      expect(row, title).toBeDefined()
+      row!.click()
+      await flushUi()
+      return {
+        heading: container.querySelector('h2.wk-heading')?.textContent,
+        text: container.textContent ?? '',
+        remembers: container.querySelector('.wk-check-label') !== null,
+      }
+    }
+    const held = await open('keeper_skill_update')
+    expect(held).toMatchObject({ heading: 'keeper_skill_update', remembers: false })
+    expect(held.text).toContain('저장하거나 변경')
+    expect(held.text).toContain('봇 · Slack')
+    expect(await open('outside_text')).toMatchObject({ heading: 'outside_text', remembers: false })
+    expect(await open('gate-tool')).toMatchObject({ heading: 'gate-tool', remembers: true })
   })
 
   it('keeps only the recoverable prefix of a server-truncated tool approval', async () => {
@@ -2692,7 +2749,7 @@ describe('workspaces/work', () => {
     expect(container.textContent).toContain('Keeper 질문 불러오는 중')
   })
 
-  it('Unified Inbox lets Workers read HITL queues read-only (0x /goals/confirmation or /health?full=1) and blocks Player with zero fetches', async () => {
+  it('Unified Inbox lets Workers read HITL queues read-only (0x /goals/confirmation or /health) and blocks Player with zero fetches', async () => {
     authSession.value = makeSignedInSession({ role: 'worker' })
     const fetchedUrls: string[] = []
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
@@ -2730,7 +2787,7 @@ describe('workspaces/work', () => {
     expect(fetchedUrls.some(isDashboardGateRead)).toBe(true)
     expect(fetchedUrls.some((u) => u.startsWith('/api/v1/dashboard/gate'))).toBe(false)
     expect(fetchedUrls.some((u) => u.startsWith('/api/v1/goals/confirmation'))).toBe(false)
-    expect(fetchedUrls.some((u) => u.startsWith('/health?full=1'))).toBe(false)
+    expect(fetchedUrls.some((u) => u.startsWith('/health'))).toBe(false)
     expect(container.textContent).toContain('Awaiting Confirmation Goal')
     expect(container.querySelector('[data-testid="inbox-admin-locked"]')).not.toBeNull()
 
@@ -2873,7 +2930,7 @@ describe('workspaces/work', () => {
       if (isCandleTabLedgerRead(input, init)) {
         return jsonResponse({ data: { candleLedger: samplePayload } })
       }
-      if (url === '/health?full=1') {
+      if (url === '/health') {
         return jsonResponse({ paths: { effective_base_path: '/work', effective_masc_root: '/work/.masc' } })
       }
       if (isGoalCandleObservationRead(input, init)) {
@@ -3643,7 +3700,7 @@ describe('workspaces/work', () => {
         if (goalCalls === 1) return Promise.resolve(jsonResponse(goalPayload))
         return new Promise<Response>((resolve) => { resolveSecondGoals = resolve })
       }
-      if (url.startsWith('/health?full=1')) {
+      if (url.startsWith('/health')) {
         return Promise.resolve(jsonResponse({
           build: { runtime_instance_id: 'inst-501' },
           paths: { effective_base_path: '/ws/masc', effective_masc_root: '/ws/masc/.masc' },
@@ -5083,7 +5140,7 @@ describe('workspaces/work', () => {
           },
         })
       }
-      if (url === '/health?full=1') {
+      if (url === '/health') {
         return jsonResponse({
           paths: { effective_base_path: '/ws/admin', effective_masc_root: '/ws/admin/.masc' },
           runtime_instance_id: 'rt-admin-1',
@@ -5144,7 +5201,7 @@ describe('workspaces/work', () => {
       return jsonResponse({ error: 'unexpected route' }, 404)
     }) as typeof fetch
 
-    // 1. Worker readWorkspacePrecondition reads Query.dashboardShell(light: true) (CanReadState), NEVER /health?full=1 (D4 CanAdmin)
+    // 1. Worker readWorkspacePrecondition reads Query.dashboardShell(light: true) (CanReadState), never /health
     authSession.value = makeSignedInSession({ role: 'worker', csrfToken: 'csrf-worker-mcp' })
     const workerPre = await readWorkspacePrecondition()
     expect(workerPre.ok).toBe(true)
@@ -5155,7 +5212,7 @@ describe('workspaces/work', () => {
     }
     expect(seenUrls.some((u) => graphqlOperation(u) === 'DashboardShellPathsQuery')).toBe(true)
     expect(seenUrls.some((u) => u.includes('/api/v1/dashboard/shell'))).toBe(false)
-    expect(seenUrls.some((u) => u.startsWith('/health?full=1'))).toBe(false)
+    expect(seenUrls.some((u) => u.startsWith('/health'))).toBe(false)
 
     // Worker fails closed when requireRuntimeInstanceId is requested
     const workerReqId = await readWorkspacePrecondition(undefined, { requireRuntimeInstanceId: true })
@@ -5178,7 +5235,7 @@ describe('workspaces/work', () => {
     render(html`<${RoutedScreen} screen=${WorkWorkspace} subroute="candle" entityId="goal-rbac-1" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await flushUi(10)
     expect(seenUrls.some((u) => isGoalCandleObservationRead(u))).toBe(false)
-    expect(seenUrls.some((u) => u.startsWith('/health?full=1'))).toBe(false)
+    expect(seenUrls.some((u) => u.startsWith('/health'))).toBe(false)
     expect(container.querySelector('[data-testid="candle-goal-admin-locked"]')).not.toBeNull()
     expect(container.querySelector('input[aria-label="Goal Candle 조회 ID"]')).toBeNull()
     expect(container.textContent).not.toContain('보류 확인')
@@ -5674,7 +5731,7 @@ describe('workspaces/work', () => {
           previous_mode: 'auto_judge',
           actor: 'admin',
           changed_at: '2026-12-07T06:00:01Z',
-          recovery_status: 'not_requested',
+          recovery_status: (reqBody.mode ?? 'manual') === 'manual' ? 'not_requested' : 'completed',
           recovery_error: null,
           started: 0,
           queued: 0,

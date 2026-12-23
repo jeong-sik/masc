@@ -127,11 +127,11 @@ let settled_continuation_readiness mode
   | Keeper_event_queue.Hitl_rejected _ -> Ok (Continuation_ready None)
   | Keeper_event_queue.Hitl_approved ->
     (match approved_resolution_delivery ~base_path ~id:resolution.approval_id with
-     | Ok { request; _ } when Keeper_gate_types.requires_human request.tool_name ->
+     | Ok { request; _ } when Keeper_gate_types.is_scoped_review request.tool_name ->
        (* Only the receiving turn may spend this decision. Close any unused
           review before writing its receipt. A retry can finish the receipt
           after a crash without giving the next turn an executable grant. *)
-       (match close_human_review ~base_path ~keeper_name
+       (match close_review ~base_path ~keeper_name
                 ~id:resolution.approval_id ~channel:resolution.channel with
         | Error error -> Error (grant_error_to_string error)
         | Ok Consumption_not_matching -> Error "human review does not match its continuation"

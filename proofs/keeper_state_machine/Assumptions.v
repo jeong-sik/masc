@@ -29,3 +29,12 @@ Print Assumptions Composition.Gate.restart_preserves_pause.
 Print Assumptions Composition.Gate.recovery_or_skip.
 Print Assumptions Composition.Gate.mixed_entries_control.
 Print Assumptions Composition.Gate.observed_route.
+
+Print Assumptions Advice.effect_first.
+Print Assumptions Advice.stop_before_recovery.
+Print Assumptions Advice.stopped_clean.
+Print Assumptions Advice.inconsistent_observation.
+Print Assumptions Advice.empty_wait.
+Print Assumptions Advice.running_turn.
+Print Assumptions Advice.recovery_iff.
+Print Assumptions Advice.idle_probe_iff.

@@ -5,6 +5,20 @@ import { partLane, sourceLane } from '../studio-performance.mjs'
 
 const clamp = (value, low, high) => Math.min(high, Math.max(low, value))
 const endOf = note => note.tick + note.duration
+// Whether two notes sound at one time. One of no length must not even touch another:
+// which of the two a release at that tick ends would hang on the order of the file.
+export const meets = (a, b) => a.duration && b.duration ? a.tick < endOf(b) && b.tick < endOf(a) : a.tick <= endOf(b) && b.tick <= endOf(a)
+
+// Whether a note of one list sounds at one time with one of another.
+export function someMeet(notes, others) {
+  const lasting = [], inTime = [...notes.map(note => [note, 0]), ...others.map(note => [note, 1])].sort(([a], [b]) => a.tick - b.tick)
+  return inTime.some(([note, side]) => {
+    // The one that ends last meets whatever another before it does. Of two that end together it is the one of no length.
+    const own = lasting[side], other = lasting[1 - side]
+    if (!own || (endOf(note) - endOf(own) || own.duration - note.duration) > 0) lasting[side] = note
+    return other && meets(other, note)
+  })
+}
 
 function keyIn({ parts }, track) {
   const lane = parts.includes(track) ? partLane(track) : undefined
@@ -31,32 +45,48 @@ function onKey(song, track, note) {
   })
 }
 
+// The notes of one key by their time, to look only at those that a note can meet, and the place of each in the list.
+function byTime(notes) {
+  const ordered = notes.toSorted((a, b) => a.tick - b.tick), places = new Map(notes.map((note, place) => [note, place])), ends = []
+  for (const note of ordered) ends.push(Math.max(endOf(note), ends.at(-1) ?? 0))
+  const findNear = (note, test) => {
+    let count = 0, others = ordered.length
+    while (count < others) {
+      const middle = Math.floor((count + others) / 2)
+      if (ordered[middle].tick <= endOf(note)) count = middle + 1
+      else others = middle
+    }
+    // None of the first ones sounds longer than the last of their `ends`.
+    while (count > 0 && ends[count - 1] >= note.tick) if (test(ordered[--count])) return ordered[count]
+  }
+  return { places, findNear }
+}
+
 // Whether edits make two notes of one key sound at once, where one key release
 // would end both. A song can come with such notes: only the time a note newly
 // takes counts, and the one struck first must also end first, as a release says
-// only its key. Notes that move together stay as they are to each other. Returns
-// the first edited note that does, with the note it meets.
-export function editOverlaps(song, track, changes) {
+// only its key. Notes that move together stay as they are to each other. Gives
+// each edited note that does, with one it meets.
+export function* clashes(song, track, changes) {
   const keyOf = keyIn(song, track), origin = new Map(changes.map(([before, note]) => [note, before]))
   const edited = new Map(changes.filter(([before]) => before)), added = changes.filter(([before]) => !before).map(([, note]) => note)
   const own = new Set([...track.notes.map(note => edited.has(note) ? edited.get(note) : note), ...added].filter(Boolean))
-  const after = byKey(song, other => other === track ? own : other.notes)
+  const after = byKey(song, other => other === track ? own : other.notes), ordered = new Map()
   const moves = (from, to) => [to.tick - from.tick, to.pitch - from.pitch, to.duration - from.duration]
   const together = (from, to, other) => {
     const [tick, pitch, length] = moves(from, to), [otherTick, otherPitch, otherLength] = moves(origin.get(other) ?? other, other)
     return tick === otherTick && pitch === otherPitch && length === 0 && otherLength === 0
   }
-  // A note of no length must not even touch another: which of the two a release
-  // at that tick ends would hang on the order of the file.
-  const meets = (a, b) => a.duration && b.duration ? a.tick < endOf(b) && b.tick < endOf(a) : a.tick <= endOf(b) && b.tick <= endOf(a)
   const share = (other, from, until) => from < until && other.tick < until && endOf(other) > from
   const inTime = ([before, note]) => note && (!before || note.tick !== before.tick || note.duration !== before.duration || note.pitch !== before.pitch)
-  const overlaps = ([before, note]) => (other, place, sameKey) => {
+  const overlaps = ([before, note], places) => other => {
     if (other === note || !meets(other, note) || before && together(before, note, other)) return false
     if (!before || keyOf(before) !== keyOf(note)) return true
     const was = origin.get(other) ?? other
+    // A release that comes to one of no length could end that.
+    if (!(note.duration && other.duration) && !meets(was, before)) return true
     // Notes written twice are listed in the order of their releases.
-    const [first, second] = (before.tick - was.tick || endOf(before) - endOf(was) || sameKey.indexOf(note) - place) < 0 ? [note, other] : [other, note]
+    const [first, second] = (before.tick - was.tick || endOf(before) - endOf(was) || places.get(note) - places.get(other)) < 0 ? [note, other] : [other, note]
     // At one tick the order of the file decides, which a track knows only of its own notes.
     const order = (a, b, equalBefore) => a !== b ? Math.sign(a - b) : own.has(other) || equalBefore ? -1 : undefined
     const struck = order(first.tick, second.tick, before.tick === was.tick)
@@ -64,18 +94,23 @@ export function editOverlaps(song, track, changes) {
       || share(other, note.tick, Math.min(before.tick, endOf(note))) || share(other, Math.max(note.tick, endOf(before)), endOf(note))
   }
   for (const change of changes.filter(inTime)) {
-    const [, note] = change, other = after.get(keyOf(note)).find(overlaps(change))
-    if (other) return { note, other }
+    const [, note] = change, key = keyOf(note)
+    if (!ordered.has(key)) ordered.set(key, byTime(after.get(key)))
+    const { places, findNear } = ordered.get(key), other = findNear(note, overlaps(change, places))
+    if (other) yield { note, other }
   }
 }
+export const editOverlaps = (song, track, changes) => clashes(song, track, changes).next().value
 
 // Whether a step has room for a note. A cursor on a sounding note can pass over
 // it; a later attack inside the step must stay whole.
 export function stepOccupancy(song, track, note) {
+  const own = new Set(track.notes)
   let occupiedUntil = note.tick
   let laterAttack = false
   for (const other of onKey(song, track, note)) {
-    if (other.duration <= 0) laterAttack ||= note.tick < other.tick && other.tick <= endOf(note)
+    // A new note comes after what its own track has at that tick.
+    if (other.duration <= 0) laterAttack ||= (own.has(other) ? note.tick < other.tick : note.tick <= other.tick) && other.tick <= endOf(note)
     else if (other.tick <= note.tick && note.tick < endOf(other)) occupiedUntil = Math.max(occupiedUntil, endOf(other))
     else if (note.tick < other.tick && other.tick < endOf(note)) laterAttack = true
   }

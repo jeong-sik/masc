@@ -3,15 +3,15 @@
     reducer branch reads some of them, several branches read others, and
     [Update_input] reads seven directly.
 
-    By topic: opening a file peek in Code; opening the Models screen; saving,
+    By topic: opening a file peek in Code; choosing a runtime
+    ([apply_model_selection] can send [Cmd.Post_runtime_assignment]); saving,
     dry-running and stepping settings; stepping artifact revisions and search
     matches; approving or stopping a goal; board votes, pins and recovery;
     dismissing Keeper chat errors; composer focus for a slash command;
     wardrobe gift windows and shop receipts; personal memory and its
     retraction; Keeper interrupt, boot, pause, resume, shutdown and wake;
     unbinding an OAuth provider or a connector target
-    ([unbind_on_second_press] and [restore_preset_on_second_press] send their
-    POST on the second press); tools mode
+    ([unbind_on_second_press] sends its POST on the second press); tools mode
     and turn details; and the toasts that refuse an action. *)
 
 open Masc_tui_core
@@ -20,9 +20,8 @@ open Masc_tui_protocol
 
 val open_file_peek_in_code : Model.t -> Nav.file_peek -> Model.t * Cmd.t list
 
-val open_models : Model.t -> Model.t * Cmd.t list
-(** The Models screen. From a Keeper's chat or details it opens on that
-    Keeper: why it is answered by the model it has, and where to move it. *)
+val apply_model_selection :
+  now:Clock.Mono.t -> runtime_id:string -> Model.t -> Model.t * Cmd.t list
 
 val apply_staged_tui_pref_if_needed :
   now:Clock.Mono.t ->
@@ -101,13 +100,6 @@ val dispatch_keeper_resume :
   now:Clock.Mono.t -> name:string -> Model.t -> Model.t * Cmd.t list
 
 val dispatch_keeper_shutdown :
-  now:Clock.Mono.t -> name:string -> Model.t -> Model.t * Cmd.t list
-
-val restore_preset :
-  now:Clock.Mono.t -> name:string -> Model.t -> Model.t * Cmd.t list
-(** Sends nothing while the server has not answered the last one. *)
-
-val restore_preset_on_second_press :
   now:Clock.Mono.t -> name:string -> Model.t -> Model.t * Cmd.t list
 
 val unbind_on_second_press :

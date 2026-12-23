@@ -166,7 +166,7 @@ export function AddressForm({ outcome, isWaiting, onServer }: {
       <div>
         <${KeyInput}
           id=${`${id}-key`} input=${keyField} placeholder=${say('없으면 비워 두세요', 'Leave it empty if there is none')}
-          isHeld=${isWaiting} isBad=${outcome?.kind === 'undone' && !isAtAddress} says=${`${id}-key-says`}
+          isHeld=${isWaiting} isBad=${outcome?.kind === 'undone' && outcome.why.kind === 'refused' && !isAtAddress} says=${`${id}-key-says`}
         />
         <div id=${`${id}-key-says`}>${!isAtAddress && html`<${OutcomeLines} outcome=${outcome} isWaiting=${isWaiting} />`}</div>
       </div>

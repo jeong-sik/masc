@@ -114,7 +114,7 @@ fusion_official_client.mli	failure	Acp_failure	-	> runtime_acp_client.mli error	
 runtime_codex_app_server.mli	error	Invalid_config	-	Silent Unavailable	setup
 runtime_codex_app_server.mli	error	Spawn_refused	-	Silent Unavailable	the process did not start
 runtime_codex_app_server.mli	error	Reasoning_effort_admission_failed	-	Silent Unavailable	the account refused the declared effort before any turn input
-runtime_codex_app_server.mli	error	Pre_tool_hook_not_in_force	-	Silent Unavailable	the client does not list its pre-tool hook as the one in force; no thread was started
+runtime_codex_app_server.mli	error	Thread_not_isolated	-	Silent Unavailable	the client did not start the thread with the caller's tools only; no turn was sent
 runtime_codex_app_server.mli	error	Turn_input_write_failed	-	Silent Lost	delivery of the turn input is not confirmed
 runtime_codex_app_server.mli	error	Protocol_error	-	Silent Lost	the client broke its protocol
 runtime_codex_app_server.mli	error	Rpc_error	-	Silent Lost	a code and a message; neither is read

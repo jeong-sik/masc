@@ -43,9 +43,7 @@ let author_request_id (session : Session.t) =
     (List.length session.requests)
 
 let author_body ~prompt (session : Session.t) ~history ~scope records =
-  let history = match scope with
-    | History_scope.All -> history
-    | History_scope.Open_debt_only -> List.filter Grading.open_debt history in
+  let history = Quiz_course_laws.told Grading.open_debt scope history in
   let payload =
     `Assoc [ "language", `String session.language; "questions", `Int session.questions;
              "history_scope", `String (History_scope.to_string scope);
@@ -83,6 +81,11 @@ let author_payload body =
   Ok { material; history_scope }
 
 type dispute = { note : string; prior : Grading.verdict; records : Material.t list }
+
+let same_record (record : Material.t) (source : Source.t) =
+  Pin.Kind.to_string (Material.kind record) = Pin.Kind.to_string (Source.kind source)
+  && String.equal record.source_id source.source_id
+  && String.equal (Pin.to_text record.pin) (Pin.to_text source.pin)
 
 let record_text (record : Material.t) =
   `Assoc [ "kind", `String (Pin.Kind.to_string (Material.kind record)); "source_id", `String record.source_id;
@@ -138,8 +141,13 @@ let grade_body ~prompt (session : Session.t) (posed : Event.Posed.t) response ~d
   let dispute = match dispute with
     | None -> `Null
     | Some { note; prior; records } ->
-      `Assoc [ "note", `String note; "prior_verdict", verdict_json prior;
-               "records", `List (List.map record_text records) ] in
+      let missing = List.filter (fun source ->
+          not (List.exists (fun record -> same_record record source) records)) posed.sources in
+      let missing_records = match missing with
+        | [] -> []
+        | _ :: _ -> [ "missing_records", `List (List.map Source.to_json missing) ] in
+      `Assoc ([ "note", `String note; "prior_verdict", verdict_json prior;
+                "records", `List (List.map record_text records) ] @ missing_records) in
   let payload =
     `Assoc [ "language", `String session.language;
              "question", `Assoc [ "header", header; "prompt", question_prompt; "mode", mode; "choices", choices ];

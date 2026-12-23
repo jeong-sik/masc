@@ -377,11 +377,21 @@ let render_kpi_hero_band grid ~(rect : Rect.t) ~(theme : Theme.t)
       | None, Some ms ->
           ( "p95 " ^ Format_val.format_value Format_val.Milliseconds ms,
             struct_st )
-      | None, None ->
-          ( Format_val.format_observed Format_val.Count
-              (Observed.map float_of_int hero.tool_calls_24h)
-              ~lang,
-            whisper_st )
+      | None, None -> (
+          match Observed.to_option model.runtime.runtime_probe with
+          | Some pr ->
+              let ratio_s =
+                int_s pr.reachable_count ^ "/" ^ int_s pr.runtimes_count
+              in
+              ( (match lang with
+                 | Say.Lang_ko -> ratio_s ^ " 슬롯"
+                 | Say.Lang_en -> ratio_s ^ " slots"),
+                struct_st )
+          | None ->
+              ( Format_val.format_observed Format_val.Count
+                  (Observed.map float_of_int hero.tool_calls_24h)
+                  ~lang,
+                whisper_st ))
     in
     let done_lbl, done_st, done_compact_lbl =
       match Observed.to_option hero.tasks_done_24h with

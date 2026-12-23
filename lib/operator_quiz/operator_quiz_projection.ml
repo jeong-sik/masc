@@ -1,5 +1,6 @@
 module Event = Operator_quiz_event
 module Grading = Operator_quiz_grading
+module Laws = Quiz_grade_laws
 module Row = Operator_quiz_row
 module Rows = Operator_quiz_rows
 module Session = Operator_quiz_session
@@ -9,23 +10,13 @@ type error = Addon_records.Errors.log_error
 
 let ( let* ) = Result.bind
 
-let rec first_ok test = function
-  | [] -> Ok None
-  | item :: rest -> let* found = test item in if found then Ok (Some item) else first_ok test rest
+(* Days since 1970-01-01, as [Row.local_day] counts them. *)
+let not_after (one : int) other = one <= other
 
 let recovered (item : Grading.item) zone =
-  let graded = List.filter (fun (attempt : Grading.attempt) -> Rows.graded attempt.verdict) item.attempts in
-  let rec from = function
-    | [] -> Ok None
-    | (miss : Grading.attempt) :: later when Grading.is_miss miss.verdict ->
-      let* day = Row.local_day miss.answered_at zone in
-      let* next = first_ok (fun (attempt : Grading.attempt) ->
-          Result.map (fun other -> other > day) (Row.local_day attempt.answered_at zone)) later in
-      (match next with
-       | Some next -> Ok (Some (Grading.equal_verdict next.verdict Grading.Correct))
-       | None -> from later)
-    | _ :: later -> from later in
-  from graded
+  let* tries = Masc_result_list.map (fun (attempt : Grading.attempt) ->
+      Result.map (fun day -> (day, attempt.verdict)) (Row.local_day attempt.answered_at zone)) item.attempts in
+  Ok (Laws.recovered not_after tries)
 
 (* Each answered session with its answer, oldest answer first. *)
 let answered_sessions sessions =
@@ -33,11 +24,9 @@ let answered_sessions sessions =
   |> List.stable_sort (fun (_, (left : Event.Answer_received.t)) (_, (right : Event.Answer_received.t)) ->
          Float.compare left.answered_at right.answered_at)
 
-let verdict_counts verdicts =
-  let count wanted = List.length (List.filter (Grading.equal_verdict wanted) verdicts) in
-  (count Grading.Correct, count Grading.Incorrect, count Grading.Skipped)
-
 type window = Day | Week | Month | All_time
+
+let topics_on_a_card = 3
 
 let window_name = function
   | Day -> "day", Some 1, "성적표 — 마지막 응답 날"
@@ -55,33 +44,24 @@ let scorecard_rows sessions zone =
   | ((_, _, first) :: rest) as attempts ->
     let reference = Rows.python_max first (List.map (fun (_, _, at) -> at) rest) in
     let* anchor = Row.local_day reference zone in
+    let* answers = Masc_result_list.map (fun ((posed : Event.Posed.t), verdict, at) ->
+        Result.map (fun day -> (posed.topic, (day, verdict))) (Row.local_day at zone)) attempts in
     Masc_result_list.map (fun window ->
       let name, days, title = window_name window in
-      let* inside = Masc_result_list.map (fun (posed, verdict, at) ->
-          if not (Rows.graded verdict) then Ok None
-          else match days with
-            | None -> Ok (Some (posed, verdict))
-            | Some days ->
-              (* Python computed the start for each graded attempt, so a
-                 window with none never reaches a start before year 1. *)
-              let* start = Row.days_before anchor (days - 1) in
-              let* day = Row.local_day at zone in
-              Ok (if start <= day && day <= anchor then Some (posed, verdict) else None)) attempts in
-      let inside = List.filter_map Fun.id inside in
-      let correct, incorrect, skipped = verdict_counts (List.map snd inside) in
-      let misses = List.fold_left (fun misses ((posed : Event.Posed.t), verdict) ->
-          if not (Grading.is_miss verdict) then misses
-          else match List.assoc_opt posed.topic misses with
-            | Some count -> (posed.topic, count + 1) :: List.remove_assoc posed.topic misses
-            | None -> (posed.topic, 1) :: misses) [] inside in
-      let by_misses (topic, count) (other, other_count) =
-        match Int.compare other_count count with 0 -> String.compare topic other | order -> order in
-      let miss_topics = List.filteri (fun index _ -> index < 3) (List.sort by_misses misses) in
+      (* With nothing graded no window is measured, so a log from the first
+         days of year 1 still has its rows. *)
+      let* start = match days, List.exists (fun (_, (_, verdict)) -> Grading.is_graded verdict) answers with
+        | None, (true | false) | Some _, false -> Ok None
+        | Some days, true -> Result.map Option.some (Row.days_before anchor (days - 1)) in
+      let inside = Laws.scored_in not_after start anchor answers in
+      let counts = Laws.tallied (List.map snd inside) in
+      let named_before one other = String.compare one other < 0 in
+      let miss_topics = Laws.most_missed String.equal named_before topics_on_a_card inside in
       let fields =
         [ "window", `String name; "days", (match days with Some days -> `Int days | None -> `Null);
-          "anchor_local_date", `String (Row.iso_date anchor); "graded", `Int (List.length inside);
-          "correct", `Int correct; "incorrect", `Int incorrect; "skipped", `Int skipped;
-          "score", Row.fraction correct (List.length inside);
+          "anchor_local_date", `String (Row.iso_date anchor); "graded", `Int (Laws.in_the_score counts);
+          "correct", `Int counts.right_ones; "incorrect", `Int counts.wrong_ones; "skipped", `Int counts.left_out_ones;
+          "score", Row.fraction counts.right_ones (Laws.in_the_score counts);
           "miss_topics", `List (List.map (fun (topic, count) ->
               `Assoc [ "topic", `String topic; "misses", `Int count ]) miss_topics) ] in
       Ok (Row.make Row.Scorecard name title reference fields)) [ Day; Week; Month; All_time ]
@@ -98,16 +78,14 @@ let review_rows sessions (items : Grading.item list) =
   let* poses = Masc_result_list.map (fun ((session : Session.t), (answer : Event.Answer_received.t)) ->
       let* verdicts = Rows.verdicts session answer in
       Ok (List.filter_map (fun ((posed : Event.Posed.t), response, verdict) ->
-          match verdict with
-          | Grading.Void -> None
-          | Grading.Correct | Grading.Incorrect | Grading.Skipped | Grading.Awaiting_judgment ->
-            Some (posed.item_id, (session, answer, posed, response))) verdicts)) (answered_sessions sessions) in
+          if Quiz_grade_laws.is_a_try verdict then Some (posed.item_id, (session, answer, posed, response))
+          else None) verdicts)) (answered_sessions sessions) in
   (* Python's dict: a later pose of an item replaces the one before. *)
   let last_pose = Hashtbl.create 64 in
   List.iter (List.iter (fun (item_id, pose) -> Hashtbl.replace last_pose item_id pose)) poses;
   Ok (List.filter_map (fun (item : Grading.item) ->
     match List.rev item.attempts, Hashtbl.find_opt last_pose item.item_id with
-    | (latest : Grading.attempt) :: _, Some (session, answer, posed, response) when Grading.is_miss latest.verdict ->
+    | (latest : Grading.attempt) :: _, Some (session, answer, posed, response) when Grading.open_debt item ->
       let judgments = Session.judgments_of session posed.question_id in
       let misses = List.filter_map (fun (attempt : Grading.attempt) ->
           if Grading.is_miss attempt.verdict then Some attempt.answered_at else None) item.attempts in
@@ -134,13 +112,13 @@ let measures_row sessions (items : Grading.item list) zone observed_at evidence 
   let verdicts = List.concat_map (List.filter_map (function
       | _, Rows.Verdict verdict -> Some verdict
       | _, Rows.Open -> None)) states in
-  let graded = List.length (List.filter Rows.graded verdicts) in
-  let correct = List.length (List.filter (Grading.equal_verdict Grading.Correct) verdicts) in
+  let counts = Laws.tallied verdicts in
+  let graded = Laws.in_the_score counts and correct = counts.right_ones in
   let* changed = Masc_result_list.map (fun (session : Session.t) ->
       match session.state with
       | Session.Answered answer ->
         let* changes = Masc_result_list.map (fun ((posed : Event.Posed.t), (given : Answer.t)) ->
-            Grading.changed_verdicts posed given.response (Session.judgments_of session posed.question_id))
+            Grading.changed_verdicts session posed given.response)
             (List.concat_map (fun (posed : Event.Posed.t) ->
                  List.filter_map (fun (given : Answer.t) ->
                    if String.equal given.question_id posed.question_id then Some (posed, given) else None)

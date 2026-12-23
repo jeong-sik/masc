@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { decodeSchedulesResponse, type ScheduleRow } from '../../workspaces/work/schedule-observation'
 import type { BoardFeedPost, RuntimeAlertRow, TaskFeedItem } from './diff'
 import { NotificationDiffer, askSeed } from './diff'
+import { decodeRuntimeAlerts } from './feed'
 
 const OBSERVED = Date.parse('2026-12-11T07:05:00Z')
 
@@ -388,6 +389,33 @@ describe('NotificationDiffer · runtime alerts', () => {
     const before = read(differ, 'inst-1', [account])
     differ.reset()
     expect(read(differ, 'inst-1', [account], OBSERVED + 5).map((seed) => seed.id)).toEqual(before.map((seed) => seed.id))
+  })
+
+  it('tells a server outside the Mac login once, whichever accounts it cannot read', () => {
+    const differ = new NotificationDiffer()
+    read(differ, 'inst-1', [])
+    const { alerts } = decodeRuntimeAlerts({
+      instance_id: 'inst-1',
+      alerts: [{ kind: 'outside_mac_login', runtime_ids: ['claude_a.model'] }],
+    })
+    const raised = read(differ, 'inst-1', alerts, OBSERVED + 1)
+    expect(raised.map((seed) => [seed.id, seed.href])).toEqual([
+      [`runtime:raised:inst-1:mac_login:${OBSERVED + 1}`, '/observability/quotas'],
+    ])
+    expect(raised[0]!.body).toContain('claude_a.model')
+    const more: RuntimeAlertRow = { kind: 'outside_mac_login', runtimeIds: ['claude_a.model', 'claude_b.model'] }
+    expect(read(differ, 'inst-1', [more], OBSERVED + 2)).toEqual([])
+  })
+
+  it('does not call an account cleared when the Mac login alert takes its place', () => {
+    const differ = new NotificationDiffer()
+    const other: RuntimeAlertRow = { ...account, scopeId: 'scope-b', runtimeIds: ['own_b.model'] }
+    read(differ, 'inst-1', [account, other])
+    const outside: RuntimeAlertRow = { kind: 'outside_mac_login', runtimeIds: ['own_a.model', 'own_a.small'] }
+    expect(read(differ, 'inst-1', [outside], OBSERVED + 1).map((seed) => seed.id)).toEqual([
+      `runtime:raised:inst-1:mac_login:${OBSERVED + 1}`,
+      `runtime:cleared:inst-1:account:scope-b:${OBSERVED + 1}`,
+    ])
   })
 
   it('tracks verifier_lane_blocked alerts with and without a stated release', () => {

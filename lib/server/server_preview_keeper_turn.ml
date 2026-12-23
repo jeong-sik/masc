@@ -90,7 +90,7 @@ let assigned_named (person : Login.person) keeper_id =
          "Keeper %s has the Runtime %s, which the log does not have"
          (Authz_types.Keeper_id.to_string keeper_id)
          (Authz_types.Runtime_id.to_string runtime_id);
-       Error (E.Internal "The Runtime of this Keeper is not in the log."))
+       Error (E.Internal "The model of this Keeper is not in the log."))
 ;;
 
 let person_of_runtime_owner (person : Login.person) runtime_owner =
@@ -247,7 +247,7 @@ let codex_failure (failure : Runtime_codex_app_server.error) : Conversation.fail
     | Runtime_codex_app_server.Timeout _ -> Conversation.Silent
     | Runtime_codex_app_server.Spawn_refused _ -> Conversation.Not_started
     | Runtime_codex_app_server.Invalid_config _
-    | Runtime_codex_app_server.Pre_tool_hook_not_in_force _ ->
+    | Runtime_codex_app_server.Thread_not_isolated ->
       Conversation.Configuration_refused
     | Runtime_codex_app_server.Reasoning_effort_admission_failed _
     | Runtime_codex_app_server.Turn_input_write_failed _
@@ -458,8 +458,8 @@ let call_claude
 
 (* An ephemeral thread: Codex writes no rollout and no history for it, as
    the turn writes nothing to the log. The posture is the default of the
-   client, its least one (Native_read): Codex has no Native_none, so the
-   multi-account preview refuses the turn before Codex starts (plan D3c). *)
+   client (Native_read), so the multi-account preview refuses the turn before
+   Codex starts (plan D3c). *)
 let call_codex
       ~env
       ~keeper_id

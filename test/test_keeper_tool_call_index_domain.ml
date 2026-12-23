@@ -361,6 +361,32 @@ let row keeper ts fields =
 
 let tool name = ("tool", `String name)
 
+let test_projection_error_preserves_index phase () =
+  with_temp_ledger @@ fun ~ledger_dir ~store ->
+  let (_ : string) = write_day_file ~ledger_dir ~rel:"2026-11/25.jsonl"
+      [row "alpha" 100.0 [tool "mail"]] in
+  let spans = [ { Keeper_tool_call_index.keeper_name = "alpha"; from = 0.; until = 200. } ] in
+  let count () =
+    Keeper_tool_call_index.fold_spans ~store ~start:(fun ~ledger_from:_ -> spans, 0)
+      ~wants:(fun ~keeper_name:_ ~tool:_ -> true)
+      ~f:(fun total ~keeper_name:_ _ -> total + 1)
+    |> require_ok "readable ledger"
+  in
+  Alcotest.(check int) "warm the index" 1 (count ());
+  let path = Keeper_tool_call_index.database_path ~ledger_dir in
+  In_channel.with_open_bin path @@ fun held ->
+  let calls = ref 0 in
+  let fail () = incr calls; raise (Sys_error "caller projection") in
+  Alcotest.check_raises "propagate the caller's error" (Sys_error "caller projection") (fun () ->
+    ignore (Keeper_tool_call_index.fold_spans ~store
+      ~start:(fun ~ledger_from:_ -> if phase = `Start then fail (); spans, ())
+      ~wants:(fun ~keeper_name:_ ~tool:_ -> if phase = `Selector then fail () else true)
+      ~f:(fun () ~keeper_name:_ _ -> fail ())));
+  Alcotest.(check int) "do not repeat an invalid projection" 1 !calls;
+  Alcotest.(check int) "the next observation succeeds" 1 (count ());
+  Alcotest.(check int) "do not replace a healthy index"
+    (Unix.fstat (Unix.descr_of_in_channel held)).st_ino (Unix.stat path).st_ino
+
 (* The name may stand near the start of a row, past the part read first, or
    nowhere. Only the last leaves the choice to [f]. *)
 let test_fold_spans_reads_the_rows_of_wanted_tools () =
@@ -500,6 +526,12 @@ let () =
             test_rows_between_reads_a_window;
           Alcotest.test_case "rows_between on an empty ledger names no oldest row" `Quick
             test_rows_between_on_an_empty_ledger;
+          Alcotest.test_case "an initializer error does not rebuild a healthy index" `Quick
+            (test_projection_error_preserves_index `Start);
+          Alcotest.test_case "a selector error does not rebuild a healthy index" `Quick
+            (test_projection_error_preserves_index `Selector);
+          Alcotest.test_case "a projection error does not rebuild a healthy index" `Quick
+            (test_projection_error_preserves_index `Projection);
           Alcotest.test_case "fold_spans hands over the rows of wanted tools" `Quick
             test_fold_spans_reads_the_rows_of_wanted_tools;
           Alcotest.test_case "fold_spans starts from what the ledger holds" `Quick

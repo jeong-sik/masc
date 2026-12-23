@@ -33,16 +33,28 @@
 .mdl-account-line > .pm-wrap { flex: none; }
 .mdl-account-no { min-inline-size: 1ch; color: var(--fg-3); font-size: var(--fs-12); }
 /* A long sentence beside a short name breaks itself, not the name. */
-.mdl-account-name { flex: 0 0 auto; max-inline-size: 60%; margin-inline-end: auto; font-weight: 600; overflow-wrap: anywhere; }
+.mdl-account-name { flex: 0 0 auto; max-inline-size: 60%; font-weight: 600; overflow-wrap: anywhere; }
+/* Whose account it is. Where there is little room, this is what gives way. */
+.mdl-account-login { flex: 0 1 auto; min-inline-size: 0; overflow: hidden; color: var(--fg-3); font-size: var(--fs-12); text-overflow: ellipsis; white-space: nowrap; }
+.mdl-account-name:not(:has(+ .mdl-account-login)), .mdl-account-login { margin-inline-end: auto; }
 .mdl-account-state { color: var(--fg-3); font-size: var(--fs-12); text-align: end; }
 .mdl-account-when { margin-inline-end: var(--sp-1); color: var(--fg-3); white-space: nowrap; }
 .mdl-account .mdl-dot[data-tone="rest"] ~ .mdl-account-state { color: var(--warn-fg); }
 .mdl-account .mdl-dot[data-tone="bad"] ~ .mdl-account-state { color: var(--err-fg); }
 /* What is said of an account stands under its name. */
-.mdl-account > :is(.mdl-usages, .mdl-hint, .mdl-inline, .mdl-note) { margin-inline: calc(8px + var(--sp-2)) var(--sp-2); }
-.mdl-account--numbered > :is(.mdl-usages, .mdl-hint, .mdl-inline, .mdl-note) { margin-inline-start: calc(1ch + var(--sp-2) + 8px + var(--sp-2)); }
+.mdl-account > :is(.mdl-usages, .mdl-hint, .mdl-inline, .mdl-note, .mdl-answers) { margin-inline: calc(8px + var(--sp-2)) var(--sp-2); }
+.mdl-account--numbered > :is(.mdl-usages, .mdl-hint, .mdl-inline, .mdl-note, .mdl-answers) { margin-inline-start: calc(1ch + var(--sp-2) + 8px + var(--sp-2)); }
 
 .mdl-card > .mdl-seg { align-self: flex-start; }
+
+/* What the models said when they were asked, with the button that ends it beside it. */
+.mdl-answers { display: flex; align-items: baseline; gap: var(--sp-2); font-size: var(--fs-12); line-height: 1.5; }
+.mdl-answers > div { flex: 1 1 auto; min-inline-size: 0; }
+.mdl-answers ul { display: grid; gap: var(--sp-1); margin: 0; padding: 0; list-style: none; overflow-wrap: anywhere; }
+.mdl-answers > button { flex: none; }
+.mdl-answers p { margin: 0; }
+.mdl-answers li > :is(.mdl-hint, .btn-ghost) { margin-inline-start: calc(8px + var(--sp-2)); }
+.mdl-answers li > .btn-ghost { margin-block-start: var(--sp-1); }
 
 /* The same widths in every card, so the bars can be compared by eye. */
 .mdl-usages { display: grid; grid-template-columns: minmax(3em, max-content) minmax(32px, 1fr) minmax(4.6em, max-content) minmax(8.2em, max-content); gap: 2px var(--sp-2); color: var(--fg-3); font-size: var(--fs-11); }

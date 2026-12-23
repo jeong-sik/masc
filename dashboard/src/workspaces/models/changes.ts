@@ -44,6 +44,7 @@ export type Change =
       readonly max_context: number | null
       readonly tools_support?: boolean
       readonly efforts?: readonly string[]
+      readonly images_support?: boolean
     }
   | { readonly change: 'set_account'; readonly account: string; readonly enabled?: boolean; readonly label?: string; readonly max_concurrent?: number }
   | { readonly change: 'set_context_cap'; readonly tokens: number | null }

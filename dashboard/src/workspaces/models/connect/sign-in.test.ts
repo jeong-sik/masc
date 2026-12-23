@@ -41,7 +41,7 @@ it('tells the server to end the login that is out when it is stopped', async () 
   vi.unstubAllGlobals()
 })
 
-it('ends with the login the account is connected by, with the reason it did not finish, or with not knowing', async () => {
+it('ends with the login the account is connected by, or with the reason it did not finish', async () => {
   const run = (text: string) => {
     const seen: SignInEvent[] = []
     const fetchImpl = vi.fn<typeof fetch>(async () => new Response(text, { headers: { 'Content-Type': 'text/event-stream' } }))
@@ -49,8 +49,22 @@ it('ends with the login the account is connected by, with the reason it did not 
   }
 
   const done = await run(frames(['started', { login_id: 'l1' }], ['device_code', { code: 'AB-12' }], ['input_ready', {}], ['complete', { login_id: 'l1' }]))
-  expect(done).toEqual({ end: { kind: 'done', id: 'l1' }, seen: [{ kind: 'started', id: 'l1' }, { kind: 'code', code: 'AB-12' }, { kind: 'asks' }] })
+  expect(done).toEqual({ end: { kind: 'done', id: 'l1' }, seen: [{ kind: 'started', id: 'l1' }, { kind: 'code', code: 'AB-12' }, { kind: 'delivered' }] })
   expect((await run(frames(['started', { login_id: 'l1' }], ['error', { message: 'cancelled there' }]))).end).toEqual({ kind: 'failed', message: 'cancelled there' })
-  expect((await run(frames(['started', { login_id: 'l1' }]))).end).toEqual({ kind: 'unheard' })
   expect((await run('')).end).toEqual({ kind: 'failed', message: '' })
+})
+
+it('asks the server how a login ended when the connection was cut before it said so', async () => {
+  const endAs = (record: Response) => {
+    const fetchImpl = vi.fn<typeof fetch>(async (url) => String(url).endsWith('/login/l1')
+      ? record
+      : new Response(frames(['started', { login_id: 'l1' }]), { headers: { 'Content-Type': 'text/event-stream' } }))
+    return signIn({ service: 'made-up' }, { signal: new AbortController().signal, fetchImpl, onEvent: () => {} })
+  }
+  const saying = (status: string) => Response.json({ login_id: 'l1', status })
+
+  expect(await endAs(saying('complete'))).toEqual({ kind: 'done', id: 'l1' })
+  expect(await endAs(saying('interrupted'))).toEqual({ kind: 'failed', message: '' })
+  expect(await endAs(saying('running'))).toEqual({ kind: 'unheard' })
+  expect(await endAs(new Response('{}', { status: 502 }))).toEqual({ kind: 'unheard' })
 })

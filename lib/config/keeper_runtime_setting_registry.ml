@@ -1491,34 +1491,6 @@ let all =
         (Reader
            (fun () ->
               display_file_float
-                (Env_config_runtime.Dashboard.full_health_refresh_timeout_sec_live ())))
-      ~env_name:(Env_setting.Float_knob.env_name Env_setting.Float_knob.Full_health_refresh_timeout_sec)
-      ~toml_key:(Env_setting.Float_knob.toml_key Env_setting.Float_knob.Full_health_refresh_timeout_sec)
-      ~value_kind:(Float Number_unit.Seconds)
-      ~consumers:[ "Env_config_runtime.Dashboard"; "Server_routes_http_runtime" ]
-      ~category:Maintenance
-      "Timeout for a /health?full=1 cache refresh in seconds; floored at 1s"
-  ; shipped_file_setting
-      ~range:(int_range ~min:1 ())
-      ~effective:
-        (Reader
-           (fun () ->
-              display_int
-                (Env_config_runtime.Dashboard.full_health_critical_failure_threshold_live ())))
-      ~env_name:
-        (Env_setting.Int_knob.env_name Env_setting.Int_knob.Full_health_critical_failure_threshold)
-      ~toml_key:
-        (Env_setting.Int_knob.toml_key Env_setting.Int_knob.Full_health_critical_failure_threshold)
-      ~value_kind:(Integer Number_unit.Count)
-      ~consumers:[ "Env_config_runtime.Dashboard"; "Server_routes_http_runtime" ]
-      ~category:Maintenance
-      "Consecutive /health?full=1 refresh failures before the critical counter fires; floored at 1"
-  ; shipped_file_setting
-      ~range:(float_range ~min:1.0 ())
-      ~effective:
-        (Reader
-           (fun () ->
-              display_file_float
                 (Env_config_runtime_services.ScheduleRunner.interval_sec_live ())))
       ~env_name:Env_config_runtime_services.ScheduleRunner.interval_env
       ~toml_key:Env_config_runtime_services.ScheduleRunner.interval_toml_key

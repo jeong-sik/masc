@@ -60,9 +60,10 @@ export interface WorkspaceNavDef {
   readonly labelCopy?: BilingualCopy
   readonly shortLabel: string
   readonly shortLabelCopy?: BilingualCopy
-  readonly trunkKey?: '1' | '2' | '3' | '4' | '5' | '6'
+  readonly trunkKey?: '1' | '2' | '3' | '4' | '5'
   readonly shortcut?: string
-  readonly section: 'trunk' | 'footer'
+  /** `null` for a workspace that only its address opens: it is in no menu. */
+  readonly section: 'trunk' | 'footer' | null
   readonly defaultPath: string
   readonly access: RouteAccess
   readonly supportsTimeWindow?: boolean
@@ -187,7 +188,7 @@ export const OBSERVABILITY_SUBROUTES: readonly SubrouteMeta[] = Object.freeze([
 export const ACCOUNT_SUBROUTES: readonly SubrouteMeta[] = Object.freeze([
   { id: 'profile', label: '프로필 · 화면', labelCopy: NAV_L2_SEGMENT_COPY.profile, path: ROUTE.accountProfile, access: 'public', defaultProvenance: 'SYNCED' },
   { id: 'pats', label: '액세스 토큰', labelCopy: NAV_L2_SEGMENT_COPY.pats, path: ROUTE.accountPats, access: 'member', defaultProvenance: 'SYNCED' },
-  { id: 'providers', label: '제공자 계정', labelCopy: NAV_L2_SEGMENT_COPY.providers, path: ROUTE.accountProviders, access: 'member', defaultProvenance: 'SYNCED' },
+  { id: 'providers', label: '모델 계정', labelCopy: NAV_L2_SEGMENT_COPY.providers, path: ROUTE.accountProviders, access: 'member', defaultProvenance: 'SYNCED' },
   { id: 'slack', label: 'Slack', labelCopy: NAV_L2_SEGMENT_COPY.slack, path: ROUTE.accountSlack, access: 'public', defaultProvenance: 'SYNCED' },
   { id: 'members', label: '구성원', labelCopy: NAV_L2_SEGMENT_COPY.members, path: ROUTE.accountMembers, access: 'admin', defaultProvenance: 'SYNCED' },
   { id: 'permission-sets', label: '권한 묶음', labelCopy: NAV_L2_SEGMENT_COPY['permission-sets'], path: ROUTE.accountPermissionSets, access: 'admin', defaultProvenance: 'SYNCED' },
@@ -218,7 +219,7 @@ export function resolveSubtabTargetPath(
 
 /**
  * Navigation Manifest:
- * 6 L0 Trunks (`1 Lanes`, `2 Work`, `3 Keepers`, `4 Knowledge`, `5 Observability`, `6 Models`)
+ * 5 L0 Trunks (`1 Lanes`, `2 Work`, `3 Keepers`, `4 Knowledge`, `5 Observability`)
  * + 2 Rail Footer Anchors (`Settings`, `Account`), each with grouped L1 sub-tabs.
  */
 export const WORKSPACE_NAV: readonly WorkspaceNavDef[] = Object.freeze([
@@ -317,10 +318,7 @@ export const WORKSPACE_NAV: readonly WorkspaceNavDef[] = Object.freeze([
     label: 'Models',
     labelCopy: NAV_TRUNK_COPY.models,
     shortLabel: 'Models',
-    shortLabelCopy: NAV_TRUNK_SHORT_COPY.models,
-    trunkKey: '6',
-    shortcut: '6',
-    section: 'trunk',
+    section: null,
     defaultPath: ROUTE.models,
     access: 'admin',
     defaultProvenance: 'SYNCED',
@@ -394,13 +392,12 @@ export const ROUTE_MANIFEST: readonly APlusRouteEntry[] = Object.freeze([
   { id: 'obs-sandboxes', workspace: 'observability', subroute: 'sandboxes', path: ROUTE.infraSandboxes, label: 'Sandboxes', keywords: ['sandbox', 'microvm', 'ssh', 'docker', '샌드박스'], access: 'admin', supportsTimeWindow: false, defaultProvenance: 'SYNCED' },
   { id: 'obs-repos', workspace: 'observability', subroute: 'repos', path: ROUTE.infraRepos, label: 'Repos', keywords: ['repo', 'git', 'diff', '저장소', 'repositories', '24h'], access: 'member', supportsTimeWindow: false, defaultProvenance: 'SNAPSHOT' },
   { id: 'obs-logs', workspace: 'observability', subroute: 'logs', path: ROUTE.infraLogs, label: 'Logs', keywords: ['log', 'logs', 'stream', '로그', 'live', 'sse'], access: 'admin', supportsTimeWindow: false, defaultProvenance: 'LIVE SSE' },
-  { id: 'models', workspace: 'models', subroute: 'models', path: ROUTE.models, label: '모델 · 계정과 순서', keywords: ['model', 'models', 'account', 'order', 'login', 'subscription', 'api key', 'quota', '모델', '계정', '순서', '구독', '로그인', '한도', '추론 강도', 'claude', 'codex'], access: 'admin', supportsTimeWindow: false, defaultProvenance: 'SYNCED' },
   { id: 'settings', workspace: 'settings', subroute: 'runtime', path: ROUTE.settings, label: '워크스페이스 설정', keywords: ['setting', 'config', 'toml', 'schema', '설정', 'diff', 'runtime.toml', 'patch'], access: 'admin', supportsTimeWindow: false, defaultProvenance: 'SYNCED' },
   SETTINGS_CONNECTORS,
   { id: 'shared-storage', workspace: 'settings', subroute: 'storage', path: ROUTE.sharedStorage, label: '공유 폴더', keywords: ['storage', 'shared folders', 'dropbox', 'google drive', 'icloud', '공유', '폴더', '드라이브', '저장소'], access: 'admin', supportsTimeWindow: false, defaultProvenance: 'SYNCED' },
   { id: 'account-profile', workspace: 'account', subroute: 'profile', path: ROUTE.accountProfile, label: '프로필 · 화면과 마이크', keywords: ['account', 'profile', 'login', 'logout', 'workspace', 'bearer', '계정', 'whoami', 'local-operator', '프로필', 'appearance', 'microphone', 'theme', 'font', 'density', '화면', '마이크', '설정', 'session', 'preferences'], access: 'public', supportsTimeWindow: false, defaultProvenance: 'SYNCED' },
   { id: 'account-pats', workspace: 'account', subroute: 'pats', path: ROUTE.accountPats, label: '개인 액세스 토큰', keywords: ['account', 'pat', 'token', 'mcp', '토큰', 'personal access token', 'pats'], access: 'member', supportsTimeWindow: false, defaultProvenance: 'SYNCED' },
-  { id: 'account-providers', workspace: 'account', subroute: 'providers', path: ROUTE.accountProviders, label: '제공자 계정', keywords: ['account', 'provider', 'api key', 'oauth', 'login', 'subscription', '제공자', '구독', 'API 키', 'provider accounts'], access: 'member', supportsTimeWindow: false, defaultProvenance: 'SYNCED' },
+  { id: 'account-providers', workspace: 'account', subroute: 'providers', path: ROUTE.accountProviders, label: '모델 계정', keywords: ['account', 'provider', 'api key', 'oauth', 'login', 'subscription', '제공자', '구독', 'API 키', 'provider accounts'], access: 'member', supportsTimeWindow: false, defaultProvenance: 'SYNCED' },
   { id: 'account-slack', workspace: 'account', subroute: 'slack', path: ROUTE.accountSlack, label: 'Slack 계정 연결', keywords: ['account', 'slack', 'link', 'unlink', 'sign in with slack', '슬랙', '연결', 'Slack 계정'], access: 'public', supportsTimeWindow: false, defaultProvenance: 'SYNCED' },
   { id: 'account-members', workspace: 'account', subroute: 'members', path: ROUTE.accountMembers, label: '구성원', keywords: ['account', 'member', 'admin', 'disable', 'revoke', '구성원', 'members'], access: 'admin', supportsTimeWindow: false, defaultProvenance: 'SYNCED' },
   { id: 'account-permission-sets', workspace: 'account', subroute: 'permission-sets', path: ROUTE.accountPermissionSets, label: '권한 묶음', keywords: ['account', 'permission', 'permission set', 'boundary', 'rbac', '권한 묶음', 'permission sets'], access: 'admin', supportsTimeWindow: false, defaultProvenance: 'SYNCED' },

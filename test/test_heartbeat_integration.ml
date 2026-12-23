@@ -3027,13 +3027,17 @@ let test_update_keeper_cancellation_finishes_lane_swap () =
         | Error error -> fail (Keeper_owner_registry.lookup_error_to_string error)
       in
       let fence_reached, resolve_fence_reached = Eio.Promise.create () in
-      Masc.Keeper_owner.For_testing.observe_state_changes ~sw:root_sw (fun () ->
-        match Masc.Keeper_owner.shutdown_operation_id owner with
-        | None -> ()
-        | Some operation_id ->
-          (* Further state notifications cannot replace the first exact fence. *)
-          (match Eio.Promise.try_resolve resolve_fence_reached operation_id with
-           | true | false -> ()));
+      (* The Owner announces its turns when it takes a shutdown fence. *)
+      let subscriber = "cancelled-update-fence" in
+      Masc.Sse.subscribe_external ~may_read:(fun _ -> true) ~id:subscriber
+        ~callback:(fun (_ : Masc.Sse.external_event) ->
+          match Masc.Keeper_owner.shutdown_operation_id owner with
+          | None -> ()
+          | Some operation_id ->
+            (* Later announcements cannot replace the first exact fence. *)
+            (match Eio.Promise.try_resolve resolve_fence_reached operation_id with
+             | true | false -> ())) ();
+      Eio.Switch.on_release root_sw (fun () -> Masc.Sse.unsubscribe_external subscriber);
       let update_switch, resolve_update_switch = Eio.Promise.create () in
       let update_done, resolve_update_done = Eio.Promise.create () in
       Eio.Fiber.fork ~sw:root_sw (fun () ->

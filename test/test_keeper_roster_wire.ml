@@ -288,7 +288,9 @@ let graphql_query =
         attention { state summary }
         runtimeLaneObservationJson
         runtimePathRest { status runtimeId releaseAt releaseBasis }
-        operatorDisposition operatorDispositionReason failingSince
+        operatorDisposition operatorDispositionReason
+        receiptDisposition { kind reason }
+        failingSince
         turnFailureStreak { count since }
         recentTurns { knownSince slots { startsAt ok rested failed scheduled reacted chat own unknown } }
         keepaliveRunning activationMode runtimeId createdAt updatedAt

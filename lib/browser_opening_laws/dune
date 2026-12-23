@@ -1,0 +1,8 @@
+;; Pure Rocq-extracted rules for a Space of the ego browser asked for by name
+;; (proofs/browser_opening/BrowserOpeningLaws.v).
+(include_subdirs no)
+
+(library
+ (name masc_browser_opening_laws)
+ (public_name masc.browser_opening_laws)
+ (wrapped false))

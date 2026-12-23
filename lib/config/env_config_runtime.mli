@@ -415,7 +415,8 @@ module Dashboard : sig
 
   val keeper_action_stale_sec : unit -> float
   (** [dashboard.keeper_action_stale_sec]: seconds without a Keeper action
-      before the execution surface reports it stale. *)
+      before the execution surface reports it stale or a waiting Keeper
+      with pending work warrants a diagnostic probe. *)
 
   val access_change_ring_entries_env : string
   val access_change_ring_entries_toml_key : string
@@ -472,16 +473,6 @@ module Dashboard : sig
   val shell_light_timeout_sec : unit -> float
   (** [dashboard.shell_light_timeout_sec]: the light shell render's compute
       budget, at least 0.5. *)
-
-  val full_health_refresh_timeout_sec_live : unit -> float
-  (** [maintenance.full_health_refresh_timeout_sec], floored at 1s. *)
-
-  val full_health_refresh_timeout_sec : float
-
-  val full_health_critical_failure_threshold_live : unit -> int
-  (** [maintenance.full_health_critical_failure_threshold], floored at 1. *)
-
-  val full_health_critical_failure_threshold : int
 end
 
 (** {1 Internal timers / cache TTLs} *)

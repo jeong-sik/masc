@@ -133,6 +133,9 @@ val source_authority : string -> (authority, string) result
     as {!load} without resolving the package. [Error] when the text is not a
     TOML table or the line is not a boolean. *)
 
+val source_enabled : string -> (bool, string) result
+(** The [enabled] line, read the same way. A text without the line is on. *)
+
 type package_references = private {
   carried : Lane_addon_carried.id list;
   manifests : string list;

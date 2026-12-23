@@ -3963,7 +3963,7 @@ let validate_turn_inputs ~dynamic_tools ~images =
   validate_dynamic_tools dynamic_tools
 ;;
 
-let validate_turn ?(dynamic_tools = []) ?(session_mode = Start) config ~prompt ~images =
+let validate_turn ?(dynamic_tools = []) ?(session_mode = Start_unsaved) config ~prompt ~images =
   let* () = validate_prompt config ~session_mode ~prompt in
   validate_turn_inputs ~dynamic_tools ~images
 ;;
@@ -4105,8 +4105,9 @@ let purge_project ~mgr ~clock ~cwd ~account ~cli_path ~timeout_s ~project =
   | exn -> Project_not_purged (with_stderr (Printexc.to_string exn))
 ;;
 
-let run_turn ?(on_protocol_result = ignore) ?(dynamic_tools = []) ?reasoning_effort ?(session_mode = Start)
-    ?admitted_subscription ?on_spawned ?(on_prompt_sent = fun () -> ()) ~mgr ~clock ~cwd
+let run_turn ?(on_protocol_result = ignore) ?(dynamic_tools = []) ?reasoning_effort
+    ?(session_mode = Start_unsaved) ?admitted_subscription ?on_spawned
+    ?(on_prompt_sent = fun () -> ()) ~mgr ~clock ~cwd
     ?(on_session_ready = fun ~session_id:_ -> Ok ())
     ?(on_turn_starting = fun ~session_id:_ -> Ok ()) ?authorize_input
     ?(on_turn_started = fun ~session_id:_ ~turn_id:_ -> Ok ())

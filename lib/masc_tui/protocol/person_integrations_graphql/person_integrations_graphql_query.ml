@@ -5,10 +5,10 @@
 let operation_name = "TuiPersonIntegrationsQuery"
 
 let query =
-  "query TuiPersonIntegrationsQuery {\n  personIntegrations {\n    integrationId\n    displayName\n    connect\n    models\n    calls {\n      __typename\n      ... on PersonIntegrationCallsAllowed {\n        allowed\n      }\n      ... on PersonIntegrationCallsRefused {\n        refusal\n      }\n    }\n  }\n}\n"
+  "query TuiPersonIntegrationsQuery {\n  personIntegrations {\n    integrationId\n    displayName\n    connect\n    models {\n      model\n      efforts\n      thinkingSwitch\n    }\n    calls {\n      __typename\n      ... on PersonIntegrationCallsAllowed {\n        allowed\n      }\n      ... on PersonIntegrationCallsRefused {\n        refusal\n      }\n    }\n  }\n}\n"
 
 let compact_query =
-  "query TuiPersonIntegrationsQuery{personIntegrations{integrationId displayName connect models calls{__typename ... on PersonIntegrationCallsAllowed{allowed}... on PersonIntegrationCallsRefused{refusal}}}}"
+  "query TuiPersonIntegrationsQuery{personIntegrations{integrationId displayName connect models{model efforts thinkingSwitch}calls{__typename ... on PersonIntegrationCallsAllowed{allowed}... on PersonIntegrationCallsRefused{refusal}}}}"
 
 let get_path =
-  "/graphql?query=query%20TuiPersonIntegrationsQuery%7BpersonIntegrations%7BintegrationId%20displayName%20connect%20models%20calls%7B__typename%20...%20on%20PersonIntegrationCallsAllowed%7Ballowed%7D...%20on%20PersonIntegrationCallsRefused%7Brefusal%7D%7D%7D%7D"
+  "/graphql?query=query%20TuiPersonIntegrationsQuery%7BpersonIntegrations%7BintegrationId%20displayName%20connect%20models%7Bmodel%20efforts%20thinkingSwitch%7Dcalls%7B__typename%20...%20on%20PersonIntegrationCallsAllowed%7Ballowed%7D...%20on%20PersonIntegrationCallsRefused%7Brefusal%7D%7D%7D%7D"

@@ -18,10 +18,11 @@ let purge_disallowed_state ~(session : Rbac.auth_session) (m : Model.t) :
     Model.t =
   let m, keep_setup_login =
     match m.runtime.setup_login with
-    | Some { login_id; _ }
-      when Rbac_policy.can_fetch_get session (Cmd.Get_setup_login_status { login_id }) ->
+    | Some { login_owner = owner; login_receipt = { login_id; _ } }
+      when Rbac_policy.can_fetch_get session (Cmd.Get_setup_login_status { owner; login_id }) ->
         m, true
-    | Some { login_id; _ } -> close_setup_login_input ~login_id m, false
+    | Some { login_receipt = { login_id; _ }; _ } ->
+        close_setup_login_input ~login_id m, false
     | None -> m, false
   in
   let can_answer_ask =
@@ -126,7 +127,7 @@ let purge_disallowed_state ~(session : Rbac.auth_session) (m : Model.t) :
           m.runtime with
           exact_lane_runs = Observed.unreported;
           exact_run_detail = Observed.unreported;
-          models = Models_store.empty;
+          runtime_config_raw = Observed.unreported;
           setup_inventory = Observed.unreported;
           runtime_metrics = Observed.unreported;
           (* The operator's account usage is an admin read (RFC
@@ -140,6 +141,7 @@ let purge_disallowed_state ~(session : Rbac.auth_session) (m : Model.t) :
           async_requests_auth_denied = false;
           addon_last_action_receipt = Observed.unreported;
           browser_last_receipt = Observed.unreported;
+          runtime_raw_preview = Observed.unreported;
         }
     in
     let r2 =
@@ -151,7 +153,6 @@ let purge_disallowed_state ~(session : Rbac.auth_session) (m : Model.t) :
           presets_listing = Observed.unreported;
           presets_auth_denied = false;
           preset_detail = Observed.unreported;
-          preset_restore = None;
           runtime_params = Observed.unreported;
           addon_declaration_doc = Observed.unreported;
           addon_slice = Observed.unreported;

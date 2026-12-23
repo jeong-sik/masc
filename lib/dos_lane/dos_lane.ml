@@ -91,12 +91,12 @@ let error_to_string = function
     Printf.sprintf
       "the previous autosave file cannot be read (%s) and would be replaced, so nothing was done"
       reason
-  | No_room (Machine_checkpoint.Full ({ kept; cap } as full)) ->
+  | No_room (Machine_checkpoint.Full { kept; cap; to_free }) ->
     Printf.sprintf
       "%d named slots are saved and this machine keeps %d, so nothing was written: save over \
        a name already kept, or delete %d of them with masc_dos_delete (masc_dos_restore with \
        no slot lists them)"
-      kept (cap :> int) (Machine_checkpoint.to_free full)
+      kept (cap :> int) to_free
   | No_room (Machine_checkpoint.Uncounted message) ->
     "the saved slots cannot be counted, so nothing was written: " ^ message
 ;;
@@ -1716,15 +1716,14 @@ let save ~who ~dir ~slot ~cap =
       | Autosave_unreadable reason -> Replaced_unreadable reason
     in
     let room =
-      match replaced with
-      | Replaced _ | Replaced_unreadable _ -> Ok ()
-      | Fresh_slot ->
-        (match
-           Machine_checkpoint.room cap ~dir ~suffix:Machine_checkpoint.extension
-             ~counted:(fun slot -> Option.is_some (Saves.callers_own (classify_slot slot)))
-         with
-         | Ok () -> Ok ()
-         | Error no_room -> Error (No_room no_room))
+      let there =
+        match replaced with
+        | Replaced _ | Replaced_unreadable _ -> true
+        | Fresh_slot -> false
+      in
+      Machine_checkpoint.room cap ~there ~dir ~suffix:Machine_checkpoint.extension
+        ~counted:(fun slot -> Option.is_some (Saves.callers_own (classify_slot slot)))
+      |> Result.map_error (fun no_room -> No_room no_room)
     in
     let* () = room in
     match write_checkpoint st ~who ~dir ~slot with

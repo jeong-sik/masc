@@ -1,6 +1,7 @@
 open Lane_addon_types
 module Fleet_ledger = Lane_addon_broadcast_delivery
 module Host_progress = Lane_host_progress_laws
+module Opening = Browser_opening_laws
 module Lifecycle = Lane_addon_lifecycle
 module String_set = Set.Make (String)
 open Result.Syntax
@@ -1591,19 +1592,46 @@ let storage_identity (e : entry) =
       Some Keeper_storage.{installation_id=owner.id; worker_revision=owner.revision}
   | Some _ | None -> None
 
-let host_issue_to_json = function
-  | Listing_failed detail -> `Assoc ["kind", `String "listing_failed"; "detail", `String detail]
-  | Listing_refused detail -> `Assoc ["kind", `String "listing_refused"; "detail", `String detail]
-  | Relisted_delivered_request request_id ->
-      `Assoc ["kind", `String "relisted_delivered_request"; "request_id", `String request_id]
-  | Result_delivery_failed {request_id; detail} ->
-      `Assoc ["kind", `String "result_delivery_failed"; "request_id", `String request_id; "detail", `String detail]
-  | Exact_record_failed {request_id; detail} ->
-      `Assoc ["kind", `String "exact_record_failed"; "request_id", `String request_id; "detail", `String detail]
-  | Ask_record_failed {request_id; detail} ->
-      `Assoc ["kind", `String "ask_record_failed"; "request_id", `String request_id; "detail", `String detail]
-  | No_exact_runner -> `Assoc ["kind", `String "no_exact_runner"]
-  | No_web_search_runner -> `Assoc ["kind", `String "no_web_search_runner"]
+let host_issue_kind = function
+  | Listing_failed _ -> "listing_failed"
+  | Listing_refused _ -> "listing_refused"
+  | Relisted_delivered_request _ -> "relisted_delivered_request"
+  | Result_delivery_failed _ -> "result_delivery_failed"
+  | Exact_record_failed _ -> "exact_record_failed"
+  | Ask_record_failed _ -> "ask_record_failed"
+  | No_exact_runner -> "no_exact_runner"
+  | No_web_search_runner -> "no_web_search_runner"
+
+let host_issue_to_json issue =
+  let fields = match issue with
+    | Listing_failed detail | Listing_refused detail -> ["detail", `String detail]
+    | Relisted_delivered_request request_id -> ["request_id", `String request_id]
+    | Result_delivery_failed {request_id; detail}
+    | Exact_record_failed {request_id; detail}
+    | Ask_record_failed {request_id; detail} -> ["request_id", `String request_id; "detail", `String detail]
+    | No_exact_runner | No_web_search_runner -> [] in
+  `Assoc (("kind", `String (host_issue_kind issue)) :: fields)
+
+(* A refused listing repeats on every cycle, so a line is written when the kind
+   of issue changes, not once a cycle. The detail can quote what the worker
+   sent, so the line names only the kind; Inspect shows the detail. *)
+let log_host_issue_change (e : entry) ~previous ~current =
+  let emit level ~outcome text =
+    Log.LaneAddon.emit level
+      ~details:(`Assoc [
+        "event", `String "host_requests";
+        "outcome", `String outcome;
+        "installation_id", installation_field e.configuration;
+        "instance_id", `String e.instance_id;
+        "package_id", `String e.package.id;
+        "run_id", `String e.run_id ])
+      (Printf.sprintf "%s instance %s: %s" e.package.id e.instance_id text) in
+  match Option.map host_issue_kind previous, Option.map host_issue_kind current with
+  | None, None -> ()
+  | Some before, Some kind when String.equal before kind -> ()
+  | (None | Some _), Some kind ->
+      emit Log.Warn ~outcome:kind ("its requests to MASC are not all handled: " ^ kind)
+  | Some before, None -> emit Log.Info ~outcome:"handled" ("its requests to MASC are handled again after " ^ before)
 
 let host_wait_reason_json = function
   | Awaiting_operator -> `Assoc ["reason", `String "awaiting_operator"]
@@ -1965,9 +1993,11 @@ let run_host_cycle m e (port : host_port) =
   let request_issue = List.find_map (function
     | Request_failed issue -> Some issue
     | Request_delivered | Request_waiting _ -> None) in_order in
+  let previous = e.host_status.issue in
+  let current = match outcome with Ok () -> request_issue | Error issue -> Some issue in
   e.host_status <- { cycles = e.host_status.cycles + 1; waiting; exact_waiting;
-    observed_at = Some (Time_compat.now ());
-    issue = (match outcome with Ok () -> request_issue | Error issue -> Some issue) }
+    observed_at = Some (Time_compat.now ()); issue = current };
+  log_host_issue_change e ~previous ~current
 
 let observing m e =
   let recovering = match e.state with Lifecycle.Failed _ -> true
@@ -2184,13 +2214,17 @@ let native_result result = Result.map_error (fun error ->
    per instance. The host never removes them. *)
 let kept_files_dirname = "kept-files"
 let native_kept_root store = Filename.concat (Lane_addon_store.root store) kept_files_dirname
+type browser_cleanup = admission:Native_addon_lease.t -> directory:string -> kept_root:string ->
+  (Browser_addon_socket.cleanup_result, string) result
+let browser_cleanup_key : browser_cleanup Eio.Fiber.key = Eio.Fiber.create_key ()
 let native_settlement ~store claim =
+  let cleanup = Option.value ~default:Browser_addon_socket.cleanup (Eio.Fiber.get browser_cleanup_key) in
   let* status = offload (fun () -> Native_addon_lease.status claim) |> native_result in
   match status with
   | Native_addon_lease.Settled ->
       (match Native_addon_lease.directories claim with
        | directory::_ ->
-           let* result = offload (fun () -> Browser_addon_socket.cleanup ~admission:claim ~directory
+           let* result = offload (fun () -> cleanup ~admission:claim ~directory
                ~kept_root:(native_kept_root store))
              |> Result.map_error (fun detail -> Lifecycle.Cleanup_unconfirmed detail) in
            (match result with
@@ -2355,6 +2389,14 @@ let backend ~store ~artifact_store () = match !override with
                   |> Result.map_error (fun detail -> Lifecycle.Worker_failed detail) in
             let* admission = prepare_native ~store ~installation_id ~instance_id ~cleanup_context ~is_live_instance in
             let retire () = offload (fun () -> Native_addon_lease.retire admission) |> native_result in
+            (* A stop that comes before the worker answers its start ends that
+               start, and then both settle this one allocation. Together, one
+               removes the directory while the other reads it, and a stop that
+               finds it gone in the middle reports a failure nothing retries.
+               One at a time, the second finds the released record. *)
+            let settling = Eio.Mutex.create () in
+            let settle () = Eio.Mutex.use_ro settling (fun () -> native_settlement ~store admission) in
+            let settled () = Result.map (fun (_ : Browser_addon_socket.settlement) -> ()) (settle ()) in
             (try
             Eio.Switch.check sw;
             let* () = match on_authority (Lifecycle.Native_admission {installation_id}) with
@@ -2368,7 +2410,7 @@ let backend ~store ~artifact_store () = match !override with
                   (match Eio.Cancel.protect (fun () -> offload (fun () -> Browser_addon_socket.acquire ~admission ~directory)) with
                    | Ok socket -> Ok (Some socket)
                    | Error detail -> let* ()=retire () in
-                       let* ()=native_settled ~store admission in Error (Lifecycle.Worker_failed detail)) in
+                       let* ()=settled () in Error (Lifecycle.Worker_failed detail)) in
             let command=match socket with None -> command | Some socket ->
               {command with arguments=command.arguments @ Browser_addon_socket.arguments socket
                 ~max_message_bytes:(Lane_addon_types.max_reply_bytes package)
@@ -2386,7 +2428,7 @@ let backend ~store ~artifact_store () = match !override with
                 Option.iter Browser_addon_client.revoke !browser_client;
                 let* _receipt=Lane_addon_native_worker.stop worker
                   |> Result.map_error (fun error -> Lifecycle.Cleanup_unconfirmed (Lane_addon_native_worker.error_to_string error)) in
-                let* settlement=native_settlement ~store admission in
+                let* settlement=settle () in
                 let receipt=native_release ~installation_id ~instance_id settlement in
                 combined_release:=Some receipt;Ok receipt in
             let wrap ~ready worker =
@@ -2458,7 +2500,7 @@ let backend ~store ~artifact_store () = match !override with
                     | Error detail -> let* _receipt=stop_worker worker in
                         Error (Lifecycle.Worker_failed detail))
                | Error error -> let* () = retire () in
-                   let* () = native_settled ~store admission in
+                   let* () = settled () in
                    Error (match error with
                     | Lane_addon_native_worker.Cleanup_unconfirmed detail -> Lifecycle.Cleanup_unconfirmed detail
                     | (Invalid_specification _ | Start_failed _ | Admission _ | Protocol _ | Stopped) as error ->
@@ -2467,7 +2509,7 @@ let backend ~store ~artifact_store () = match !override with
                Eio.Cancel.protect (fun () ->
                  match retire () with
                  | Error failure -> Log.Misc.error "Cancelled native retirement: %s" (Lifecycle.failure_detail failure)
-                 | Ok () -> match native_settled ~store admission with
+                 | Ok () -> match settled () with
                    | Ok () -> ()
                    | Error failure -> Log.Misc.error "Cancelled native resources remain retained: %s" (Lifecycle.failure_detail failure));
                raise exn)
@@ -4699,14 +4741,15 @@ let is_ego (e : entry) = match e.package.worker_service with
    lives: an action whose output was published with unconfirmed durability
    ([perform_action]), which asks for no observation. No ego package has an
    action tool, and this is read for ego installations only. *)
-type standing =
-  | Serving of owned_connection
+type ('connection, 'reason) standing_of = ('connection, 'reason) Opening.standing =
+  | Serving of 'connection
   | Coming_up
-  | Recovering of Lane_addon_unready.reason
-  | Ended of Lane_addon_unready.reason
+  | Recovering of 'reason
+  | Ended of 'reason
   | Leaving
   | Removed
-let standing (e : entry) = match readiness e with
+type standing = (owned_connection, Lane_addon_unready.reason) standing_of
+let standing (e : entry) : standing = match readiness e with
   | Ready connection -> Serving connection
   | Unready Lane_addon_unready.Starting -> Coming_up
   | Unready (Lane_addon_unready.Failed _ as reason) ->
@@ -4811,6 +4854,50 @@ type ego_space_step =
   | Placed of entry * bool
   | After of { old : entry; was_live : bool }
 
+(* An ego installation as the proved rules see it
+   (proofs/browser_opening/BrowserOpeningLaws.v). [replacing] names the one
+   the host found serving no connection. *)
+let known_ego ~access ~replacing (e : entry) =
+  { Opening.itself = e;
+    opened_by_a_caller = e.caller_opened;
+    can_be_read = can_read access e.visibility;
+    serves_nobody = Option.equal String.equal replacing (Some e.instance_id);
+    stands = standing e;
+    space = (match ego_space_of e with
+      | Some (Browser_configuration.Profiled_space declared) -> Some (declared.name, declared.profile_id)
+      | Some (Browser_configuration.Agent_space _ | Claim_operator_space _) | None -> None) }
+
+(* Why no Space is opened, in words any caller may read. That a name is taken
+   is no more than ego's own Space list says, which every caller may read
+   (RFC-browser-ego-spaces 4.4). An installation the operator attached is the
+   operator's to replace: the configuration pass for a declaration, Detach
+   for the rest. *)
+let why_not_opened ~name why =
+  let operators e reason = Printf.sprintf
+    "ego Space %S is declared by an installation the operator attached, and it is not serving: %s"
+    name (unready_message e reason) in
+  match why with
+  | Opening.Of_another_caller _ -> Printf.sprintf
+      "ego Space %S is served by an installation this caller cannot use; choose another name" name
+  | Opening.In_another_profile (_, profile_id) -> Printf.sprintf
+      "ego Space %S is declared in Profile %S, and a Space stays in the Profile it was made in; open it with that Profile or choose another name"
+      name profile_id
+  | Opening.Operators_serves_nobody _ -> Printf.sprintf
+      "ego Space %S is declared by an installation the operator attached, and it lists no connection for it; take_over with lane=live asks its worker to open the Space again"
+      name
+  | Opening.Operators_has_ended (e, reason) -> operators e reason
+  | Opening.Operators_is_leaving e -> operators e Lane_addon_unready.Detaching
+  | Opening.One_has_failed (e, reason) -> Printf.sprintf
+      "no ego Space is opened while an ego installation the operator attached is failed, because no ego command is served in the meantime; ask again once it serves or the operator has replaced or detached it: %s"
+      (unready_message e reason)
+  | Opening.No_package ->
+      "no ego browser installation the operator attached is running, so there is no ego package to open a Space with"
+  | Opening.No_profile_is_known ->
+      "open_space needs a profile here: no ego Space the operator declared names a browser Profile to open another Space in; give the id of a browser Profile, such as Default; list_spaces on an ego connection lists the ids"
+  | Opening.Several_profiles declared -> Printf.sprintf
+      "open_space needs a profile here: the ego Spaces the operator declared are in Profiles %s; give the one whose sign-ins this Space should use; list_spaces on an ego connection lists every Profile with its name"
+      (String.concat ", " (List.map (Printf.sprintf "%S") (List.sort String.compare declared)))
+
 let open_ego_space ~replacing ~config ~access ~name ~profile =
   let refused detail = Error (Ego_space_not_started (Request_rejected detail)) in
   let checked profile_id = Browser_configuration.validate_admission (Profiled_space { name; profile_id })
@@ -4852,68 +4939,30 @@ let open_ego_space ~replacing ~config ~access ~name ~profile =
      name at once are served one after the other: the second finds the
      installation the first attached and waits for the same start. *)
   let step () = Eio.Mutex.use_ro m.configuration_mutex (fun () ->
-    let egos = List.filter (fun (e : entry) -> is_ego e && match standing e with
-      | Serving _ | Coming_up | Recovering _ | Ended _ | Leaving -> true
-      | Removed -> false) (entries m) in
-    (* While an ego installation is failed and stays so, the host cannot tell
-       who controls which Space and refuses every ego command, this Space's
-       too. No worker is started to learn that. One a caller opened is on
-       its way out and is not counted. *)
-    let stays_failed = List.find_map (fun (e : entry) ->
-      if e.caller_opened || not (can_read access e.visibility) then None else match standing e with
-        | Ended reason -> Some (unready_message e reason)
-        | Serving _ | Coming_up | Recovering _ | Leaving | Removed -> None) egos in
-    (* The package comes from an installation the operator attached and
-       that has a worker: never from one a caller opened, so nothing is
-       opened once the operator's own ego installations are gone. *)
-    let attach () =
-      match stays_failed, List.filter (fun (e : entry) -> not e.caller_opened && can_read access e.visibility
-          && match standing e with
-             | Serving _ | Coming_up | Recovering _ -> true
-             | Ended _ | Leaving | Removed -> false) egos with
-      | Some failed, _ -> refused (Printf.sprintf
-          "no ego Space is opened while an ego installation the operator attached is failed, because no ego command is served in the meantime; ask again once it serves or the operator has replaced or detached it: %s"
-          failed)
-      | None, [] -> refused
-          "no ego browser installation the operator attached is running, so there is no ego package to open a Space with"
-      | None, ((source : entry) :: _ as operators) ->
-          (* A caller that names no Profile gets the one the operator's own
-             ego Space is declared in: the sign-ins its Keepers already use.
-             It is read from the installations the package may come from,
-             so one the operator is detaching no longer counts. Where the
-             operator declared Spaces in several Profiles, or none by name,
-             the caller says which. *)
-          let* profile_id = match profile with
-            | Some profile_id -> Ok profile_id
-            | None ->
-              (match List.sort_uniq String.compare (List.filter_map declared_profile operators) with
-               | [declared] -> Ok declared
-               | [] -> refused
-                   "open_space needs a profile here: no ego Space the operator declared names a browser Profile to open another Space in; give the id of a browser Profile, such as Default; list_spaces on an ego connection lists the ids"
-               | several -> refused (Printf.sprintf
-                   "open_space needs a profile here: the ego Spaces the operator declared are in Profiles %s; give the one whose sign-ins this Space should use; list_spaces on an ego connection lists every Profile with its name"
-                   (String.concat ", " (List.map (Printf.sprintf "%S") several)))) in
-          let* () = checked profile_id in
-          let binding = `Assoc ["sources", `List [];
-            "space", Browser_configuration.admission_to_json (Profiled_space { name; profile_id })] in
-          let* () = Browser_ego_installation.validate source.package.worker_service binding
-            |> Result.map_error (fun detail -> Ego_space_not_started (Request_rejected detail)) in
-          (* The attach does not wait for the worker. A caller cancelled in
-             the middle of it would leave an installation nobody watches, so
-             the attach and its watcher are one step. *)
-          let* e = Eio.Cancel.protect (fun () ->
-            let* e = attach_live_entry ~sw m ~run_id:source.run_id ~package:source.package ~binding ~webhook_actions:[] ~webhook_outputs:[]
-                ~configuration:None ~source_access:access ~visibility:source.visibility
-                ~max_exact_in_flight:source.max_exact_in_flight ~caller_opened:true in
-            attached_here := Some (m, e);
-            retire_when_ended ~sw m e;
-            Ok e)
-            |> Result.map_error (fun detail ->
-              Log.Misc.error "An ego Space a caller asked for was not attached with the package of instance %s: %s"
-                source.instance_id detail;
-              Ego_space_not_started (Runtime_failed
-                "the installation for the ego Space could not be attached; the operator reads why in the server log")) in
-          Ok (Placed (e, true)) in
+    let known = List.filter_map (fun (e : entry) ->
+      if is_ego e then Some (known_ego ~access ~replacing e) else None) (entries m) in
+    let attach (source : entry) ~profile_id =
+      let* () = checked profile_id in
+      let binding = `Assoc ["sources", `List [];
+        "space", Browser_configuration.admission_to_json (Profiled_space { name; profile_id })] in
+      let* () = Browser_ego_installation.validate source.package.worker_service binding
+        |> Result.map_error (fun detail -> Ego_space_not_started (Request_rejected detail)) in
+      (* The attach does not wait for the worker. A caller cancelled in
+         the middle of it would leave an installation nobody watches, so
+         the attach and its watcher are one step. *)
+      let* e = Eio.Cancel.protect (fun () ->
+        let* e = attach_live_entry ~sw m ~run_id:source.run_id ~package:source.package ~binding ~webhook_actions:[] ~webhook_outputs:[]
+            ~configuration:None ~source_access:access ~visibility:source.visibility
+            ~max_exact_in_flight:source.max_exact_in_flight ~caller_opened:true in
+        attached_here := Some (m, e);
+        retire_when_ended ~sw m e;
+        Ok e)
+        |> Result.map_error (fun detail ->
+          Log.Misc.error "An ego Space a caller asked for was not attached with the package of instance %s: %s"
+            source.instance_id detail;
+          Ego_space_not_started (Runtime_failed
+            "the installation for the ego Space could not be attached; the operator reads why in the server log")) in
+      Ok (Placed (e, true)) in
     (* [old], which a caller opened, goes before a new installation is
        attached. Its detach begins under the lock; the cleanup is waited for
        outside it, so no Attach or Detach waits behind this call's. A detach
@@ -4926,60 +4975,17 @@ let open_ego_space ~replacing ~config ~access ~name ~profile =
           Error (Ego_space_start_failed (Printf.sprintf
             "the detach of ego installation %s, which a caller opened, was not recorded, so no Space was opened; the operator reads why in the server log"
             old.instance_id)) in
-    (* An installation a caller opened that ended is detached by its
-       watcher. One that is still here holds back every ego command of the
-       callers that read it, this Space's too, so it goes before a worker is
-       started. *)
-    let leftover = List.find_opt (fun (e : entry) -> e.caller_opened && can_read access e.visibility
-      && match standing e with
-         | Ended _ -> true
-         | Serving _ | Coming_up | Recovering _ | Leaving | Removed -> false) egos in
-    (* An installation the operator attached is the operator's to replace:
-       the configuration pass for a declaration, Detach for the rest. *)
-    let operators (e : entry) reason = refused (Printf.sprintf
-      "ego Space %S is declared by an installation the operator attached, and it is not serving: %s"
-      name (unready_message e reason)) in
-    let named = List.filter_map (fun (e : entry) -> match ego_space_of e with
-      | Some (Browser_configuration.Profiled_space declared) when String.equal declared.name name -> Some (e, declared)
-      | Some (Browser_configuration.Profiled_space _ | Agent_space _ | Claim_operator_space _) | None -> None) egos in
-    match leftover, named with
-    | Some old, _ -> stop old ~was_live:false
-    | None, [] -> attach ()
-    (* A second worker for the name would be a second controller of that
-       Space. That the name is taken is no more than ego's own Space list
-       says, which every caller may read (RFC-browser-ego-spaces 4.4). *)
-    | None, ((e : entry), _) :: _ when not (can_read access e.visibility) -> refused (Printf.sprintf
-        "ego Space %S is served by an installation this caller cannot use; choose another name" name)
-    | None, (_, (declared : Browser_configuration.profiled)) :: _
-      when (match profile with
-            | Some asked -> not (String.equal declared.profile_id asked)
-            | None -> false) ->
-        refused (Printf.sprintf
-          "ego Space %S is declared in Profile %S, and a Space stays in the Profile it was made in; open it with that Profile or choose another name"
-          name declared.profile_id)
-    | None, (e, _) :: _ ->
-        (match standing e with
-         (* The host found this installation serving no connection: its Space
-            was finished or is gone, and its worker does not make it again by
-            itself. *)
-         | Serving _ when Option.equal String.equal replacing (Some e.instance_id) ->
-             if e.caller_opened then stop e ~was_live:true
-             else refused (Printf.sprintf
-               "ego Space %S is declared by an installation the operator attached, and it lists no connection for it; take_over with lane=live asks its worker to open the Space again"
-               name)
-         (* One whose worker lives and that observes again after a failure is
-            waited for like one that comes up. It is never replaced: whoever
-            asks for the name may be another caller than the one that uses
-            it. *)
-         | Serving _ | Coming_up | Recovering _ -> Ok (Placed (e, false))
-         (* Asking for the Space again is how an ended installation of it is
-            replaced, as the configuration pass replaces a failed
-            declaration. *)
-         | Ended reason -> if e.caller_opened then stop e ~was_live:false else operators e reason
-         | Leaving ->
-             if e.caller_opened then Ok (After { old = e; was_live = false })
-             else operators e Lane_addon_unready.Detaching
-         | Removed -> attach ())) in
+    (* An installation that ended is replaced when somebody asks for its Space
+       again, as the configuration pass replaces a failed declaration. One
+       that runs is waited for and never replaced, unless the host found it
+       serving no connection: whoever asks for the name may be another caller
+       than the one that uses it. *)
+    match Opening.decide String.equal String.equal name profile known with
+    | Opening.Wait_for e -> Ok (Placed (e, false))
+    | Opening.Wait_until_gone old -> Ok (After { old; was_live = false })
+    | Opening.Stop_first (old, was_live) -> stop old ~was_live
+    | Opening.Start_with (source, profile_id) -> attach source ~profile_id
+    | Opening.Refuse why -> refused (why_not_opened ~name why)) in
   (* The name is looked for again once an installation that went first is
      gone. [stopped] says an earlier round stopped a live one. *)
   let rec place ~stopped = match step () with
@@ -5164,7 +5170,7 @@ let read_declaration ?(access = Lane_addon_sources.Unauthenticated) ~config json
     Ok (Lane_addon_declaration.document_to_json document)))
 
 let declaration_writer_key = Eio.Fiber.create_key ()
-let save_declaration ?(access = Lane_addon_sources.Unauthenticated) ~config json = Eio_context.run_on_owner_domain (fun () ->
+let save_declaration_receipt ?(access = Lane_addon_sources.Unauthenticated) ~config json = Eio_context.run_on_owner_domain (fun () ->
   let write = Option.value ~default:Lane_addon_declaration.write
     (Eio.Fiber.get declaration_writer_key) in
   let* request = Lane_addon_declaration.write_request json in
@@ -5233,7 +5239,10 @@ let save_declaration ?(access = Lane_addon_sources.Unauthenticated) ~config json
         |> Result.map_error ownership_error) in
     let* () = authorize_document m ~workspace:config.Workspace.base_path ~access receipt.document in
     m.configuration_nudge ();
-    Ok (Lane_addon_declaration.receipt_to_json receipt)))
+    Ok receipt))
+
+let save_declaration ?access ~config json =
+  save_declaration_receipt ?access ~config json |> Result.map Lane_addon_declaration.receipt_to_json
 
 (* Explicit removal edits the desired configuration. Otherwise the next
    reconciliation would legitimately create the just-detached observer again. *)
@@ -6963,6 +6972,7 @@ module For_testing = struct
     tool_change_handler:=handler;
     Fun.protect ~finally:(fun () -> tool_change_handler:=previous) f
   let with_cleanup_writer writer f = Eio.Fiber.with_binding cleanup_writer_key writer f
+  let with_browser_cleanup cleanup f = Eio.Fiber.with_binding browser_cleanup_key cleanup f
   let with_declaration_writer writer f = Eio.Fiber.with_binding declaration_writer_key writer f
   type nonrec host_port = host_port = {
     list_requests : after:string option -> (Yojson.Safe.t, string) result;

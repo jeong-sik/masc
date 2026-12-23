@@ -7,7 +7,7 @@ import type { BilingualCopy } from '../../../lib/copy'
 import { addSteps } from '../chain-edits'
 import type { Change } from '../changes'
 import type { Edit } from '../edit'
-import { everyStep, ownSteps, seatName, type ModelOffer, type ModelSettings, type ModelStep, type SeatName } from '../model-types'
+import { accountsInOrder, ownSteps, seatName, serviceNamed, type ModelOffer, type ModelSettings, type ModelStep, type SeatName } from '../model-types'
 import { newOrder } from '../order-edits'
 import { keepsOldWays } from '../who-uses-edits'
 import { modelWords } from '../words'
@@ -28,7 +28,22 @@ export type CallPlan =
 /** The plans that put a model somewhere. */
 export type PlacePlan = Extract<CallPlan, { readonly first: FirstModel }>
 /** How a model of an account was put into an order here. `null` when it was not. */
-export type Put = PlacePlan['kind'] | null
+export type Put = (PlacePlan & {
+  /** The other accounts its service had then. No order called them, and the step that was put in does. */
+  readonly beside: readonly string[]
+}) | null
+/** `account` is the one it is put in for, where the settings have that already. */
+export const putFor = (settings: ModelSettings, service: string, plan: PlacePlan, account: string | null = null): NonNullable<Put> =>
+  ({ ...plan, beside: (serviceNamed(settings, service)?.accounts ?? []).flatMap(({ name }) => (name === account ? [] : name)) })
+/** Whether a step has the model that was put in. */
+export const isPut = (step: ModelStep, { first }: PlacePlan): boolean => step.model === first.model && (step.effort ?? null) === first.effort
+
+/** What a person picked for a new account. Where that leads is read off the settings each time, as those move on. */
+export interface Picked {
+  readonly first: FirstModel
+  /** `null` puts it nowhere yet. */
+  readonly order: string | null
+}
 
 /** A service, and the models there are to put into an order. */
 export interface Placeable {
@@ -43,15 +58,16 @@ export const FIRST_ORDER = 'main'
 
 const callersOf = ({ orders }: ModelSettings, service: string) => orders.filter(({ steps }) => steps.some((step) => step.service === service))
 
-export function planFor(settings: ModelSettings, { service, suggested }: Placeable): CallPlan {
+export function planFor(settings: ModelSettings, { service, suggested }: Placeable, picked: Picked | null = null): CallPlan {
   const callers = callersOf(settings, service)
   if (callers.length > 0) {
     return { kind: 'called', orders: callers.filter(({ steps }) => steps.some((step) => step.service === service && !step.ownAccounts)).map(({ name }) => name) }
   }
   if (keepsOldWays(settings)) return { kind: 'untouched' }
-  if (suggested === null) return { kind: 'left_out' }
-  const order = settings.defaultOrder ?? settings.orders[0]?.name
-  return order === undefined ? { kind: 'begin', first: suggested } : { kind: 'join', order, first: suggested }
+  const first = picked?.first ?? suggested
+  if (first === null || picked?.order === null) return { kind: 'left_out' }
+  const order = settings.orders.find(({ name }) => name === picked?.order)?.name ?? settings.defaultOrder ?? settings.orders[0]?.name
+  return order === undefined ? { kind: 'begin', first } : { kind: 'join', order, first }
 }
 
 /** The change that puts a model of the service into an order, or makes the first order with it. */
@@ -78,13 +94,13 @@ export function toSend(settings: ModelSettings, connecting: Connecting, plan: Ca
     case 'join': {
       if (callersOf(settings, service).length > 0) return alone
       const { model, effort } = plan.first
-      return { connecting: { ...connecting, call: { order: plan.order, model, ...(effort !== null && { effort }) } }, changes: [], put: 'join' }
+      return { connecting: { ...connecting, call: { order: plan.order, model, ...(effort !== null && { effort }) } }, changes: [], put: putFor(settings, service, plan) }
     }
     case 'begin': {
       if (settings.orders.length > 0 || keepsOldWays(settings)) return alone
       const edit = placing(settings, service, plan)
       const drawn = edit.draw(settings)
-      return drawn ? { connecting, changes: edit.changes(drawn, settings), put: 'begin' } : alone
+      return drawn ? { connecting, changes: edit.changes(drawn, settings), put: putFor(settings, service, plan) } : alone
     }
     case 'called':
     case 'untouched':
@@ -109,21 +125,32 @@ export function callersIn({ orders, jobs, media }: ModelSettings, account: strin
   }
 }
 
+const AFTER_OTHERS: BilingualCopy = { ko: '이 계정은 먼저 있던 계정 다음에 부릅니다.', en: 'This account is called after the ones already there.' }
+/** Which one a Keeper starts with goes by its name, so two of them can start with the same. */
+export const SPREAD: BilingualCopy = { ko: 'Keeper를 이 계정들에 나눠 둡니다.', en: 'Keepers are spread over these accounts.' }
+
 /**
- * Whether an account can be taken out again. The step it was put in by goes with it, but one that was there before and
- * waited for an account does not. And no order is left without a step.
+ * The number an account has among those its service is called through, `null` when none is called before it, and `spread`
+ * where the Keepers are spread over them. `account` is `null` for a new one, which always comes last.
  */
-export function canTakeOut(settings: ModelSettings, account: string, put: Put): boolean {
-  const isLeft = ({ calls }: ModelStep): boolean =>
-    calls.every((call) => call.account !== account) || calls.some((call) => call.enabled && call.account !== account)
-  return put === null ? everyStep(settings).every(isLeft) : settings.orders.every(({ steps }) => steps.some(isLeft))
+export function turnOf(settings: ModelSettings, service: string, account: string | null): number | 'spread' | null {
+  const found = serviceNamed(settings, service)
+  if (!found) return null
+  // The server puts those of an undecided service in order with the first account that joins them.
+  const inOrder = found.undecided ? found.accounts : accountsInOrder(found)
+  const at = account === null ? inOrder.length : inOrder.findIndex(({ name }) => name === account)
+  if (at < 0) return null
+  const isSpread = found.start === 'BY_KEEPER'
+  const others = isSpread ? inOrder.filter(({ name }) => name !== account) : inOrder.slice(0, at)
+  if (!others.some(({ enabled }) => enabled)) return null
+  return isSpread ? 'spread' : at + 1
 }
 
 const NAMES_SHOWN = 3
 
-/** Names in quotes, the first few of them. */
-export function quotedNames(names: readonly BilingualCopy[]): BilingualCopy {
-  const shown = names.slice(0, NAMES_SHOWN)
+/** Names in quotes, the first few of them unless more are asked for. */
+export function quotedNames(names: readonly BilingualCopy[], most = NAMES_SHOWN): BilingualCopy {
+  const shown = names.slice(0, most)
   const rest = names.length - shown.length
   const ko = shown.map((name) => `「${name.ko}」`).join(' ')
   const en = shown.map((name) => `“${name.en}”`).join(', ')
@@ -159,4 +186,18 @@ export function planWords(plan: CallPlan): BilingualCopy {
     case 'left_out':
       return alone
   }
+}
+
+/** What connecting an account means for those of its service that are here already. `account` is `null` until it is connected. */
+export function turnWords(settings: ModelSettings, service: string, plan: CallPlan, account: string | null = null): BilingualCopy | null {
+  const turn = turnOf(settings, service, account)
+  if (turn === null) return null
+  const isCalled = plan.kind === 'join' || plan.kind === 'begin' || (plan.kind === 'called' && plan.orders.length > 0)
+  const says = [
+    ...(isCalled ? [turn === 'spread' ? SPREAD : AFTER_OTHERS] : []),
+    ...(serviceNamed(settings, service)?.undecided
+      ? [{ ko: '계정은 파일에 적힌 차례로 부르게 됩니다.', en: 'The accounts will be called in the order the file has them.' }]
+      : []),
+  ]
+  return says.length === 0 ? null : { ko: says.map(({ ko }) => ko).join(' '), en: says.map(({ en }) => en).join(' ') }
 }

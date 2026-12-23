@@ -809,6 +809,15 @@ from `[typesafeai]` in `runtime.toml`: `[typesafeai]` fails closed on unknown
 keys (`#54451`), so leaving the removed key in place prevents the server from
 booting.
 
+To go from `v0.88.0` to `v0.89.0`, follow
+[the ordered upgrade guide (Korean)](guides/upgrade-0.88-to-0.89.ko.md). Some of
+its steps work only while the old server is still running.
+
+Before upgrading past `v0.88.0`, remove
+`full_health_refresh_timeout_sec` and `full_health_critical_failure_threshold`
+from `[maintenance]` in `runtime.toml`. The shipped file carried both. The new
+server does not know them and does not boot while they are there.
+
 A running server is not replaced by the install alone. Wind down the work in
 progress, restart the server, and check `masc --version`, `/health?full=1`,
 and the dashboard again. To go back to an earlier version, use that tag's

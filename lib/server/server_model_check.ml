@@ -59,7 +59,7 @@ let silence_of failure =
 let ask ~env ({ runtime; in_use; account = _ } : Runtime.asked_step) =
   (* macOS TMPDIR sits under the /var -> /private/var symlink, and a runtime
      root must be its own realpath, as the runtime-verify command has it. *)
-  match Filename.temp_dir "masc-model-check-" "" |> Unix.realpath with
+  match Runtime_process_folder.create ~purpose:"model-check" |> Unix.realpath with
   | exception (Unix.Unix_error _ | Sys_error _) ->
     Error
       { code = "check_not_started"

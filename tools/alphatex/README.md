@@ -380,6 +380,13 @@ beat and enter notes in the piano roll. `:bass Bass` and `:drums Drums` create
 those parts in the TUI. The Dashboard supports pointer and keyboard entry,
 and sounds through the browser's SoundFont output.
 
+To practise in the Dashboard, **빠르기** plays the song at 50 to 100 percent of
+its tempo and at its written pitch, **메트로놈** adds a click on every beat, and
+**한 마디 세기** counts one bar before the song starts, at the tempo and meter of
+the place it starts from and in time with its beats. The three can be changed
+while it plays, which is heard about half a second later, and are not saved
+with the project.
+
 In the Dashboard, the bar above the piano roll sets the selected track's
 instrument, volume and pan, for the tracks of an opened file as well as for
 added parts. **원본** keeps the instrument the file names. Volume 100 and pan
@@ -431,16 +438,21 @@ Save the project to reopen the same edits on either surface. In the browser a
 save keeps the undo history, and an open song follows the saves of other
 editors, such as a Keeper or a second window: the page shows and plays them at
 once, with your unsaved edits on top. A save that came just before yours is put
-under your edits too; save once more to keep both. Undo takes back what came in,
-and then your edits from before it. Where two edits do not go together the page
-keeps your version and says so. If yours were the last steps, undo them to take
-the save in, and redo them to have your version back; otherwise reopen the saved
-song. A new source file that was put in elsewhere clears the history. In the
-terminal a stale save reports a conflict. In both cases save a separate copy to
-keep your version. Studio keeps
-the original score bytes. MIDI export contains the performed repeat order,
-tempo and time-signature events and the added MIDI tracks. Use **MIDI** in
-the browser or `:midi PATH` in the terminal to take the arrangement to a DAW.
+under your edits too; save once more to keep both.
+
+Undo takes back what came in, and then your edits from before it. What you undid
+stays undone when the next save comes in, unless that one changes the same notes
+again: when you ask a Keeper for another line, it takes the place of the one that
+you undid. Where an edit of yours does not go together with a save, the page
+keeps your version and says so. Undo that edit to take the save in, and redo it
+to have your version back. A new source file that was put in elsewhere waits
+until you undo your edits, and clears the history.
+
+In the terminal a stale save reports a conflict. On either surface you can save a
+separate copy to keep your version. Studio keeps the original score bytes. MIDI
+export contains the performed repeat order, tempo and time-signature events and
+the added MIDI tracks. Use **MIDI** in the browser or `:midi PATH` in the terminal
+to take the arrangement to a DAW.
 
 ### Edit a WAV recording
 

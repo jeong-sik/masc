@@ -142,8 +142,8 @@ let shutdown_operation_with_phase phase =
   ; actor = "test"
   ; cleanup_intent =
       { Keeper_shutdown_types.reason =
-          Keeper_shutdown_types.Operator_stop_remove_meta
-      ; remove_session = true
+          Keeper_shutdown_types.Operator_stop_retain_meta
+      ; remove_session = false
       }
   ; turn_disposition = Keeper_shutdown_types.No_inflight_turn
   ; expected_backlog_version = 0
@@ -155,28 +155,43 @@ let shutdown_operation_with_phase phase =
   }
 ;;
 
-let test_admission_fence_is_any_not_latest () =
-  (* keeper_status projects List.exists over the records, not the newest one:
-     admission is refused while any record still fences, so a consumer that
-     read only the latest phase would restart into a fence (#29181). *)
-  let fencing =
-    shutdown_operation_with_phase Keeper_shutdown_types.Joined_idle
+let test_shutdown_reading () =
+  Eio_main.run @@ fun env ->
+  let fs = Eio.Stdenv.fs env in
+  Fs_compat.set_fs fs;
+  Workspace_core.with_scratch_config ~fs @@ fun config ->
+  let meta = make_meta () in
+  let save ~revision ~created_at phase =
+    let op = shutdown_operation_with_phase phase in
+    let op = { op with revision; created_at; updated_at = created_at } in
+    match Keeper_shutdown_store.persist_new ~config op with
+    | Ok () -> ()
+    | Error err -> Alcotest.fail (Keeper_shutdown_store.error_to_string err)
   in
-  let settled =
-    shutdown_operation_with_phase
-      (Keeper_shutdown_types.Superseded
-         (Keeper_shutdown_types.Operator_metadata_update { actor = "test" }))
+  let check label expected_phase expected_fence =
+    let json = Keeper_status_bridge.runtime_surface_json config meta in
+    let open Yojson.Safe.Util in
+    Alcotest.(check (pair (option string) (option bool))) label
+      (expected_phase, expected_fence)
+      (member "shutdown_operation_phase" json |> to_string_option,
+       member "shutdown_admission_fence" json |> to_bool_option)
   in
-  Alcotest.(check bool)
-    "a settled record alone does not fence"
-    false
-    (List.exists Keeper_shutdown_types.requires_admission_fence [ settled ]);
-  Alcotest.(check bool)
-    "one fencing record fences the whole set"
-    true
-    (List.exists
-       Keeper_shutdown_types.requires_admission_fence
-       [ settled; fencing ])
+  let settled = Keeper_shutdown_types.Superseded
+      (Keeper_shutdown_types.Operator_metadata_update { actor = "test" })
+  in
+  check "no operation" None None;
+  save ~revision:9 ~created_at:"2026-10-15T00:00:00Z" settled;
+  check "a settled operation" (Some "superseded") (Some false);
+  save ~revision:1 ~created_at:"2026-10-15T00:01:00Z" Joined_idle;
+  check "the later operation has fewer revisions" (Some "joined_idle") (Some true);
+  save ~revision:2 ~created_at:"2026-10-15T09:01:00+09:00" settled;
+  check "conflicting phases at one instant, but a definite fence" None (Some true);
+  save ~revision:1 ~created_at:"2026-10-15T00:02:00Z" settled;
+  check "an older operation still fences" (Some "superseded") (Some true);
+  save ~revision:3 ~created_at:"2026-10-15T00:02:00Z" settled;
+  check "a shared newest phase is observable" (Some "superseded") (Some true);
+  save ~revision:6 ~created_at:"unreadable" Prepared;
+  check "an unreadable creation time does not hide a fence" None (Some true)
 ;;
 
 let test_nonempty_live_meta_still_reports_profile_override () =
@@ -570,7 +585,7 @@ let test_fenced_empty_turn_is_recorded_with_its_marker () =
        Alcotest.(check (option string))
          "the signature keeps the machine wire"
          (Some (record.code ^ ": " ^ record.detail))
-         surface.Keeper_status_bridge.signature)
+         (Keeper_status_bridge.runtime_blocker_signature surface))
   | Some _ -> Alcotest.fail "a fenced empty turn must record a provider runtime error"
   | None -> Alcotest.fail "a fenced empty turn must record a failure reason"
 ;;
@@ -608,18 +623,15 @@ let test_fenced_non_empty_turn_keeps_no_marker () =
      Keeper_unified_turn_types.registry_failure_reason_of_terminal_reason
        ~core_error:err terminal ~raw_error ~terminal_error_origin:Keeper_unified_turn_types.Terminal_error_not_from_a_candidate
    with
-   | Some (Keeper_registry.Provider_runtime_error record) ->
-     Alcotest.(check (option string))
-       "a non-empty fence is never marked"
-       None record.fenced_empty_turn_runtime
-   | Some _ | None -> ())
+   | Some (Keeper_registry.Turn_effect_review _) -> ()
+   | Some _ | None -> Alcotest.fail "a non-empty fence lost its review decision")
 ;;
 
 (* The empty-turn sentence says the attempt made no progress and invites a
    retry. When a tool may have run ([Effect_attempted]) or the runtime lost
    sight of effects ([Observation_unavailable]), that would invite a repeat,
-   so the same empty cause must keep the fallback reading: no marker and no
-   replacement signature. Both fenced constructors share the rule. *)
+   so both kinds of fence keep the effect review even when the underlying
+   response was empty. *)
 let test_fenced_empty_turn_with_a_possible_effect_keeps_no_marker () =
   let scope = "openrouter" in
   let label = function
@@ -645,20 +657,21 @@ let test_fenced_empty_turn_with_a_possible_effect_keeps_no_marker () =
         Keeper_unified_turn_types.registry_failure_reason_of_terminal_reason
           ~core_error:err terminal ~raw_error ~terminal_error_origin:Keeper_unified_turn_types.Terminal_error_not_from_a_candidate
       with
-      | Some (Keeper_registry.Provider_runtime_error record as reason) ->
-        Alcotest.(check (option string))
-          (name ^ ": no empty-turn marker") None record.fenced_empty_turn_runtime;
+      | Some (Keeper_registry.Turn_effect_review _ as reason) ->
         (match
            Keeper_status_bridge.runtime_blocker_surface_of_failure_reason
              ~latest_receipt:(fun () -> Masc.Keeper_execution_receipt.No_receipt)
              reason
          with
-         | Some surface ->
-           Alcotest.(check (option string))
-             (name ^ ": the wire is not replaced") None
-             surface.Keeper_status_bridge.signature
-         | None -> ())
-      | Some _ | None -> ())
+         | Some { blocker_class = Blocked_by_effect_review
+                ; diagnostic = Some (Masc.Keeper_status_bridge_blocker.Effect_review { reason; code; _ })
+                ; _ } ->
+           Alcotest.(check bool) "the blocker preserves the original review"
+             true
+             (Keeper_turn_disposition.equal terminal.disposition
+                (Keeper_turn_disposition.Effect_review_required { reason; code }))
+         | Some _ | None -> Alcotest.fail (name ^ " lost its effect blocker"))
+      | Some _ | None -> Alcotest.fail (name ^ " lost its effect review"))
     [ ( "fenced", Keeper_provider_attempt_effect_core.Effect_attempted
       , empty_turn_fence ~effect_disposition:Keeper_provider_attempt_effect_core.Effect_attempted ~scope () )
     ; ( "fenced", Keeper_provider_attempt_effect_core.Observation_unavailable
@@ -803,6 +816,28 @@ let test_turn_failures_summary_names_the_newest_failed_receipt () =
               ~terminal_reason:rate_limited
               ~error_message:(Some "Rate limited: Rate limit reached for requests")
               ~ended_at:"2026-09-23T00:38:12Z"));
+      let meta = { (make_meta ()) with name = keeper_name } in
+      let entry =
+        ignore (Keeper_registry.For_testing.register ~base_path keeper_name meta);
+        Fun.protect
+          ~finally:(fun () -> Keeper_registry.For_testing.unregister ~base_path keeper_name)
+          (fun () ->
+            Keeper_registry.set_failure_reason ~base_path keeper_name
+              (Some (Keeper_registry.Turn_consecutive_failures 2));
+            Keeper_registry.get ~base_path keeper_name)
+      in
+      let retired = Keeper_status_bridge.read_runtime config meta ~registry_entry:entry in
+      (match retired.fault with
+       | Some surface -> Alcotest.(check bool) "a retired trace cannot explain a live streak"
+           false (contains (Lazy.force surface.summary) "api_error_rate_limited")
+       | None -> Alcotest.fail "the registry still has its failure streak");
+      let trace_id = Result.get_ok (Keeper_id.Trace_id.of_string "trace-turn-failures") in
+      let meta = { meta with runtime = { meta.runtime with trace_id } } in
+      let mixed = Keeper_status_bridge.read_runtime config meta ~registry_entry:entry in
+      Alcotest.(check bool) "the registry belongs to another trace" true
+        (Keeper_status_bridge.trace_changed mixed && Option.is_none mixed.fault);
+      let entry = Option.map (fun (row : Keeper_registry.registry_entry) -> { row with meta }) entry in
+      let held = Keeper_status_bridge.read_runtime config meta ~registry_entry:entry in
       let failed = summary () in
       List.iter
         (fun (label, needle) ->
@@ -821,6 +856,13 @@ let test_turn_failures_summary_names_the_newest_failed_receipt () =
               ~terminal_reason:Keeper_terminal_reason.Completed
               ~error_message:None
               ~ended_at:"2026-09-23T01:00:00Z"));
+      let captured =
+        match held.fault with
+        | Some surface -> Lazy.force surface.Keeper_status_bridge.summary
+        | None -> Alcotest.fail "lost the observed turn failure"
+      in
+      Alcotest.(check string)
+        "a later receipt cannot change a captured blocker's cause" failed captured;
       let after_ok = summary () in
       Alcotest.(check bool)
         "a newer non-failed receipt is not presented as the cause"
@@ -995,9 +1037,9 @@ let () =
             `Quick
             test_shutdown_phase_names_are_pinned;
           Alcotest.test_case
-            "admission fence is any-record, not latest"
+            "the latest operation phase and the fence cover one inventory"
             `Quick
-            test_admission_fence_is_any_not_latest;
+            test_shutdown_reading;
         ] );
       ( "keeper diagnostic wire vocabulary",
         [

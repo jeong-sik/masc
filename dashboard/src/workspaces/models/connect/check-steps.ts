@@ -55,8 +55,10 @@ export type CheckEnd =
   | { readonly kind: 'over' }
   /** Whoever asked stopped waiting. */
   | { readonly kind: 'stopped' }
-  /** The steps that have no answer yet get none. `message` is empty when the stream only ended early. */
-  | { readonly kind: 'cut_off'; readonly message: string }
+  /** The server asked none of them. */
+  | { readonly kind: 'not_asked'; readonly message: string }
+  /** The steps that have no answer yet get none, though they may have been asked. */
+  | { readonly kind: 'cut_off' }
 
 const isSilence = (code: string): code is Silence => (SILENCES as readonly string[]).includes(code)
 
@@ -114,13 +116,15 @@ export async function checkSteps(steps: readonly CheckedStep[], { onAnswer, ...o
       const read = name === 'step' ? readStepEvent(data, steps) : null
       if (read !== null && waiting.delete(read.at)) onAnswer(read)
     },
+    until: () => waiting.size === 0,
   })
   switch (end.kind) {
     case 'ended':
-      return waiting.size === 0 ? { kind: 'over' } : { kind: 'cut_off', message: '' }
+    case 'cut':
+      return { kind: waiting.size === 0 ? 'over' : 'cut_off' }
     case 'stopped':
       return end
-    case 'failed':
-      return { kind: 'cut_off', message: end.message }
+    case 'turned_down':
+      return { kind: 'not_asked', message: end.message }
   }
 }

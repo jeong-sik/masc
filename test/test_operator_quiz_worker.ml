@@ -30,7 +30,16 @@ let tools_list state =
 
 (* The digests are those of the Python worker at 8b99be90f7c: the digest of
    each field of its tool entries. lane_observe's description drops that
-   worker's sentence about lessons, which this package does not follow. *)
+   worker's sentence about lessons, which this package does not follow. An
+   input schema is compared without its titles and descriptions: they are the
+   words of the form an operator fills, and this package's own. *)
+let rec without_words = function
+  | `Assoc fields ->
+    `Assoc (List.filter_map (fun (key, value) ->
+        match key with "title" | "description" -> None | _ -> Some (key, without_words value)) fields)
+  | `List items -> `List (List.map without_words items)
+  | (`Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _) as value -> value
+
 let tools_list_sends_the_four_tools_with_server_py_schemas_and_annotations state =
   let digest value = match Addon_records.Json.digest value with Ok digest -> digest | Error _ -> Alcotest.fail "digest" in
   let field tool key = match get key tool with `Null -> "-" | value -> digest value in
@@ -38,12 +47,13 @@ let tools_list_sends_the_four_tools_with_server_py_schemas_and_annotations state
   let seen = List.map (fun tool ->
       String.concat " " (str (get "name" tool)
                          :: List.sort String.compare (match tool with `Assoc fields -> List.map fst fields | _ -> [])
-                         @ List.map (field tool) [ "inputSchema"; "outputSchema"; "annotations" ]))
+                         @ (digest (without_words (get "inputSchema" tool))
+                            :: List.map (field tool) [ "outputSchema"; "annotations" ])))
       tools in
   let other_writes = "73a3e8d549eea999d3de31ff52b0e27d51638d6060a922263264427c67a8cbb4" in
   check_strings "tools"
     [ "lane_act annotations description inputSchema name "
-      ^ "8b66ccf03723aba67c3c2bc233fac6071abc34897c25e90149fb0e52efe126c2 - " ^ other_writes;
+      ^ "6d59ca87d0928de794dd4b3effffb341425dbbf74e71e80535e9ee501e1f4fd4 - " ^ other_writes;
       "lane_host_requests annotations description inputSchema name "
       ^ "99334726611ccf58a148b0814696bfa6fe08c1b2d027e946beccf5a74331c9aa - "
       ^ "ae78503371695cf7d7b89784165a967b2135219ecf6527f06a2c1c73d05c6ae6";

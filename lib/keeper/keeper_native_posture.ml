@@ -5,12 +5,19 @@ let config_error = Keeper_official_client_context_projection.config_error
 type client =
   { label : string
   ; default : Runtime_native_tools.posture
-  ; none_supported : bool
+  ; none_supported : bool  (** A profile's [none] is kept on ordinary turns. *)
   ; direct_mcp : bool
   }
 
-let supports_none execution =
-  Runtime_execution.own_tools_closed (Runtime_execution.own_tools ~measured:None execution)
+(* A run whose program asks for [none] is kept without the client's own tools
+   by every client: Claude Code leaves them out, an ACP client has them
+   switched off or asks MASC first, and Codex starts a thread that holds
+   MASC's tools only ({!Runtime_codex_app_server.config.native}). Codex starts
+   such a thread fresh and never resumes it. An ordinary turn resumes one, so
+   a Keeper that declares [none] runs at [read] on Codex. *)
+let keeps_declared_none = function
+  | Runtime_execution.Codex_app_server _ -> false
+  | Agent_core _ | Claude_code _ | Acp _ -> true
 ;;
 
 (* Only this adapter hands profile servers directly to the client. Tools
@@ -21,7 +28,7 @@ let supports_direct_mcp = function
 ;;
 
 let client label default execution =
-  { label; default; none_supported = supports_none execution
+  { label; default; none_supported = keeps_declared_none execution
   ; direct_mcp = supports_direct_mcp execution }
 ;;
 
@@ -45,8 +52,8 @@ let admit_native_posture ~posture ~approval_mode ~none_supported ~client_label =
   | Native_none, false ->
     Error
       (Printf.sprintf
-         "%s cannot disable its built-in tools; declare native = \"read\" or \
-          \"full\""
+         "%s keeps its built-in tools in a conversation it resumes; declare \
+          native = \"read\" or \"full\""
          client_label)
   | Native_full, _ ->
     (match (approval_mode : Keeper_tool_approval_mode.mode) with
@@ -80,8 +87,8 @@ let report_degradation ~keeper_name ~client_label ~declared ~effective ~reason =
   if publish then (
     if declared = Native_none then
       Log.Keeper.warn
-        "%s: profile declares native = \"none\" but %s cannot disable its built-in tools. \
-         Account admission still applies to its \"read\" floor"
+        "%s: profile declares native = \"none\" but %s keeps its built-in tools in a \
+         conversation it resumes. Account admission still applies to its \"read\" floor"
         keeper_name client_label;
     Keeper_event_publisher.publish_native_posture_degraded
       ~keeper_name ~client_label
@@ -94,11 +101,12 @@ type declaration =
   | Required of Runtime_native_tools.posture
   | Profile of Runtime_native_tools.posture option
 
-let effective ~keeper_name { label = client_label; default; none_supported; _ } declaration =
-  let declared =
+let effective ~keeper_name client declaration =
+  let client_label = client.label in
+  let declared, none_supported =
     match declaration with
-    | Required posture -> posture
-    | Profile value -> Option.value value ~default
+    | Required posture -> posture, true
+    | Profile value -> Option.value value ~default:client.default, client.none_supported
   in
   let approval_mode =
     Keeper_tool_approval_mode.resolve (Keeper_tool_approval_mode.shared ()) ~keeper_name
@@ -204,12 +212,11 @@ let floor_error ~allow_fallback ~runtime_id ~declared limit refusal =
 ;;
 
 let check_candidate ?(allow_fallback = true) ~base_path ~keeper_name ~required ~request ~runtime_id execution =
-  if supports_none execution then Ok ()
-  else
-    match required with
-    | Some Runtime_native_tools.Native_none -> Error (cannot_close runtime_id)
-    | Some (Native_read | Native_full) -> Ok ()
-    | None ->
+  match required with
+  | Some (Runtime_native_tools.Native_none | Native_read | Native_full) -> Ok ()
+  | None ->
+    if keeps_declared_none execution then Ok ()
+    else
       match read_limit ~keeper_name with
       | None -> Ok ()
       | Some (limit, refusal) ->

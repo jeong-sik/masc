@@ -1,12 +1,13 @@
 /** Says where a new account will be called from, and lets a person put it elsewhere or nowhere. */
 
 import { useState, type SyntheticEvent } from 'react'
-import { resolveCopy } from '../../../lib/copy'
+import { resolveCopy, type BilingualCopy } from '../../../lib/copy'
 import { html } from '../../../lib/html'
-import type { ModelSettings } from '../model-types'
+import { ContextDropLine, dropWith, type ContextDrop } from '../context-drop'
+import { orderNamed, type ModelSettings } from '../model-types'
 import { effortWords, say } from '../words'
 import { Press, showWhole } from './connect-parts'
-import { FIRST_ORDER, planWords, type CallPlan, type Placeable } from './connect-plan'
+import { FIRST_ORDER, planWords, type CallPlan, type Picked, type Placeable } from './connect-plan'
 import type { FirstModel } from './connections-read'
 import { usableOffers } from './step-to-ask'
 
@@ -15,13 +16,12 @@ const NONE = ''
 
 type Changed = SyntheticEvent<HTMLSelectElement>
 
-function PlanChoice({ settings, placeable, plan, onPick }: PlanLineProps) {
+function PlanChoice({ settings, placeable, plan, picked, onPick }: PlanLineProps) {
   const placed = plan.kind === 'join' || plan.kind === 'begin' ? plan.first : null
-  const first = placed ?? placeable.suggested
+  const first = placed ?? picked?.first ?? placeable.suggested
   const orders = settings.orders.map(({ name }) => name)
   if (first === null) return null
-  const place = (order: string, model: FirstModel) =>
-    onPick(order === NONE ? { kind: 'left_out' } : orders.length === 0 ? { kind: 'begin', first: model } : { kind: 'join', order, first: model })
+  const place = (order: string, model: FirstModel) => onPick({ order: order === NONE ? null : order, first: model })
   const order = plan.kind === 'join' ? plan.order : plan.kind === 'begin' ? FIRST_ORDER : NONE
   const usable = usableOffers(placeable.offers)
   const models = [...new Set([first.model, ...usable.map(({ model }) => model)])]
@@ -66,25 +66,40 @@ function PlanChoice({ settings, placeable, plan, onPick }: PlanLineProps) {
   `
 }
 
+/** What the order loses of its context. A service comes into the settings with its first account, so until then only its offers say how large its models are. */
+function dropFor(settings: ModelSettings, { offers }: Placeable, plan: CallPlan): ContextDrop | null {
+  if (plan.kind !== 'join') return null
+  const order = orderNamed(settings, plan.order)
+  const size = offers.find(({ model }) => model === plan.first.model)?.window
+  return order && typeof size === 'number' ? dropWith(settings, order, [size]) : null
+}
+
 export interface PlanLineProps {
   readonly settings: ModelSettings
   readonly placeable: Placeable
   readonly plan: CallPlan
-  readonly onPick: (plan: CallPlan) => void
+  /** What it means for the accounts that are here already. */
+  readonly turn: BilingualCopy | null
+  /** `null` until the person chooses. */
+  readonly picked: Picked | null
+  readonly onPick: (picked: Picked) => void
 }
 
 export function PlanLine(props: PlanLineProps) {
-  const { placeable, plan } = props
+  const { settings, placeable, plan, turn } = props
   const [isChoosing, setChoosing] = useState(false)
-  // It is the same for every service, and the window says it once.
-  if (plan.kind === 'untouched') return null
-  const canChoose = plan.kind !== 'called' && placeable.suggested !== null
+  // That of `untouched` is the same for every service, and the window says it once.
+  const says = [plan.kind === 'untouched' ? null : planWords(plan), turn].filter((words) => words !== null)
+  if (says.length === 0) return null
+  const drop = dropFor(settings, placeable, plan)
+  const canChoose = plan.kind !== 'called' && plan.kind !== 'untouched' && placeable.suggested !== null
   return html`
     <div className="mdl-plan">
       <p className="mdl-hint">
-        ${resolveCopy(planWords(plan))}
+        ${says.map((words) => resolveCopy(words)).join(' ')}
         ${canChoose && !isChoosing && html`${' '}<${Press} look="quiet" label=${say('넣을 곳과 모델 바꾸기', 'Change where it goes, and the model')} onPress=${() => setChoosing(true)}>${say('바꾸기', 'Change')}<//>`}
       </p>
+      ${drop && html`<${ContextDropLine} drop=${drop} />`}
       ${canChoose && isChoosing && html`<${PlanChoice} ...${props} />`}
     </div>
   `

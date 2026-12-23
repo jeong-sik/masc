@@ -116,9 +116,24 @@
      -verbose)))))
 
 (test
- (name test_world_configuration)
- (modules test_world_configuration)
+ (name test_settings_bundle)
+ (modules test_settings_bundle)
  (libraries masc_test_deps))
+
+(test
+ (name test_settings_arrival)
+ (modules test_settings_arrival)
+ (libraries masc_test_deps masc.patchbay masc.patchbay_stage))
+
+(test
+ (name test_settings_secrets)
+ (modules test_settings_secrets)
+ (libraries masc_test_deps))
+
+(test
+ (name test_server_settings_transfer)
+ (modules test_server_settings_transfer)
+ (libraries masc_test_deps masc.patchbay masc.repo_manager masc_schedule))
 
 (test
  (name test_keeper_declaration_import)
@@ -628,7 +643,6 @@
   eval_memory_os_value
   test_runtime_attempt_fsm
   test_runtime_candidate_backpressure
-  test_runtime_codex_asks_first
   test_runtime_quota_window
   test_keeper_turn_driver_accept
   test_keeper_sandbox_persistent
@@ -639,7 +653,6 @@
   test_runtime_claude_effort_admission
   test_keeper_codex_write_path_note
   test_keeper_codex_blank_system_prompt
-  test_runtime_codex_pre_tool_hook
   test_workspace_message_seq_resume
   test_domain_pool
   test_sse
@@ -980,7 +993,6 @@
   eval_memory_os_value
   test_runtime_attempt_fsm
   test_runtime_candidate_backpressure
-  test_runtime_codex_asks_first
   test_runtime_quota_window
   test_keeper_turn_driver_accept
   test_keeper_sandbox_persistent
@@ -991,7 +1003,6 @@
   test_runtime_claude_effort_admission
   test_keeper_codex_write_path_note
   test_keeper_codex_blank_system_prompt
-  test_runtime_codex_pre_tool_hook
   test_workspace_message_seq_resume
   test_domain_pool
   test_sse
@@ -1343,6 +1354,7 @@
  (libraries alcotest masc_test_deps))
 
 (include stanzas/test_keeper_event_queue_state_v2_working_context_signal.inc)
+(include stanzas/test_keeper_event_queue_fifo.inc)
 (include stanzas/test_keeper_event_queue_snapshot_identity.inc)
 (include stanzas/test_keeper_event_queue_receipt_preflight.inc)
 
@@ -1455,6 +1467,7 @@
   masc_test_deps
   test_operator_control_support
   dated_jsonl
+  masc.keeper_approval
   otel_metric_store
   eio.mock))
 
@@ -2200,14 +2213,9 @@
  (modules test_workspace_task_observation)
  (libraries masc_test_deps))
 
-; Exercise the private immutable state with its production source and interface
-; without publishing it from masc.server.
-(copy_files ../lib/server/server_full_health_refresh_state.ml)
-(copy_files ../lib/server/server_full_health_refresh_state.mli)
-
 (test
  (name test_server_runtime_bootstrap)
- (modules test_server_runtime_bootstrap server_full_health_refresh_state)
+ (modules test_server_runtime_bootstrap)
  (libraries
   masc_test_deps
   masc_test_rbac_fixture
@@ -3001,19 +3009,11 @@
 
 (include stanzas/test_fleet_stream.inc)
 
-(include stanzas/test_fleet_stream_health_section.inc)
-
-(include stanzas/test_fleet_stream_hub.inc)
-
-(include stanzas/test_fleet_stream_loopback.inc)
 (include stanzas/test_server_sse_response.inc)
 (include stanzas/test_server_mcp_listen_stream.inc)
 
 (include stanzas/test_server_sse_pump.inc)
 
-(include stanzas/test_fleet_stream_server_wiring.inc)
-
-(include stanzas/bench_fleet_stream.inc)
 (include stanzas/bench_systhread_host_fs_compat.inc)
 (include stanzas/bench_systhread_host_spawn.inc)
 (include stanzas/bench_sse_pump_throughput.inc)
@@ -3090,6 +3090,7 @@
 (include stanzas/test_keeper_checkpoint_read_once.inc)
 (include stanzas/test_keeper_checkpoint_tail_save.inc)
 (include stanzas/test_keeper_turn_start_tail.inc)
+(include stanzas/test_keeper_recorded_generation.inc)
 
 (include stanzas/test_keeper_context_isolation.inc)
 
@@ -3145,7 +3146,6 @@
 (include stanzas/test_keeper_latched_reason.inc)
 
 (include stanzas/test_keeper_execution_join.inc)
-(include stanzas/test_full_health_wakeup.inc)
 (include stanzas/test_proactive_refresh_changes.inc)
 (include stanzas/test_server_observation_input.inc)
 (include stanzas/test_server_observation_refresh.inc)
@@ -3513,6 +3513,11 @@
  (libraries masc_test_deps masc.goal_measure masc_tui_core masc_tui_protocol yojson))
 
 (test
+ (name test_tui_graphql_verification_runs)
+ (modules test_tui_graphql_verification_runs)
+ (libraries masc_test_deps masc.goal_measure masc_tui_protocol yojson))
+
+(test
  (name test_tui_graphql_mcp_clients)
  (modules test_tui_graphql_mcp_clients)
  (deps %{workspace_root}/lib/masc_tui/protocol/mcp_clients_graphql.atd)
@@ -3536,7 +3541,7 @@
 (executable
  (name emit_account_check_contract)
  (modules emit_account_check_contract)
- (libraries masc.runtime_verification_contract yojson))
+ (libraries masc.agent_core.llm_provider masc.runtime_verification_contract yojson))
 
 (rule
  (target account-check-contract.json)
@@ -3573,6 +3578,11 @@
 (test
  (name test_tui_graphql_keeper_tool_calls)
  (modules test_tui_graphql_keeper_tool_calls)
+ (libraries masc_test_deps masc_tui_protocol yojson))
+
+(test
+ (name test_tui_graphql_runtime_probe)
+ (modules test_tui_graphql_runtime_probe)
  (libraries masc_test_deps masc_tui_protocol yojson))
 
 (test
@@ -4233,9 +4243,6 @@
 (include stanzas/test_tui_graphql_gate_shell.inc)
 (include stanzas/test_tui_graphql_keepers_gate_artifacts.inc)
 (include stanzas/test_tui_graphql_keepers_roster.inc)
-(include stanzas/test_tui_graphql_model_settings.inc)
-(include stanzas/test_tui_model_changes.inc)
-(include stanzas/test_tui_model_refusals.inc)
 (include stanzas/test_tui_graphql_preset_and_lane_runs.inc)
 (include stanzas/test_tui_graphql_sandboxes_and_tools.inc)
 
@@ -5992,6 +5999,8 @@
 (include stanzas/test_masc_result_list.inc)
 (include stanzas/test_addon_records.inc)
 (include stanzas/test_operator_quiz_log.inc)
+(include stanzas/test_trpg_table_asks.inc)
+(include stanzas/test_trpg_table_log.inc)
 (include stanzas/test_operator_quiz_projection.inc)
 (include stanzas/test_operator_quiz_golden.inc)
 (include stanzas/test_operator_quiz_flow.inc)

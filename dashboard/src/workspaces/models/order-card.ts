@@ -3,6 +3,8 @@
 import { useState, type DragEvent } from 'react'
 import { html } from '../../lib/html'
 import { resolveCopy } from '../../lib/copy'
+import { Answers } from './answers'
+import { useAsking } from './asking'
 import { Chain } from './chain'
 import { dragged, letGo } from './dragging'
 import { answersIn, followersOf, isAwaited, keepersOf, orderNamed, type ModelOrder } from './model-types'
@@ -47,16 +49,18 @@ function SpareLine({ order }: { readonly order: ModelOrder }) {
   `
 }
 
-export function OrderCard({ order, onRenamed, onHold }: {
+export function OrderCard({ order, onRenamed, onHold, onNewOrder }: {
   readonly order: ModelOrder
   readonly onRenamed: (to: string) => void
   /** Something was opened in the card, or closed. */
   readonly onHold: (isHeld: boolean) => void
+  readonly onNewOrder: (keeper: string) => void
 }) {
   const { shown, mayChange, canChange } = useModels()
   const moveKeeper = useMoveKeeper()
   const [asks, setAsks] = useState<'name' | 'removal' | null>(null)
   const [isOver, setIsOver] = useState(false)
+  const asking = useAsking()
   const keepers = keepersOf(shown, order.name)
   const chain = { kind: 'order', name: order.name } as const
   const held = dragged.value
@@ -100,17 +104,18 @@ export function OrderCard({ order, onRenamed, onHold }: {
             </div>
             <${OrderWindow} order=${order} />
           `}
-        ${mayChange && html`<${OrderMenu} order=${order} onRename=${() => ask('name')} onRemove=${() => ask('removal')} />`}
+        ${mayChange && html`<${OrderMenu} order=${order} asking=${asking} onRename=${() => ask('name')} onRemove=${() => ask('removal')} />`}
       </header>
       ${asks === 'removal' && html`<${OrderRemoval} order=${order} onClose=${close} />`}
       <${Chain}
         chain=${chain} answersNow=${answersIn(shown, order)} isAwaited=${isAwaited(shown, order.name)}
         onOpened=${() => onHold(true)} onClosed=${() => onHold(false)}
       />
+      <${Answers} asking=${asking} namesAccount=${true} />
       <${StuckLine} order=${order} />
       <${SpareLine} order=${order} />
       <${CardNote} spot=${`order ${order.name}`} />
-      <${OrderKeepers} keepers=${keepers} jobs=${followersOf(shown, order.name).length} />
+      <${OrderKeepers} keepers=${keepers} jobs=${followersOf(shown, order.name).length} onNewOrder=${onNewOrder} />
       ${order.fusionSeats.length > 0 && html`<p className="mdl-hint">${say(
         `Fusion의 ${order.fusionSeats.join(', ')} 자리도 이 순서를 씁니다.`,
         `Fusion also uses it for ${order.fusionSeats.join(', ')}.`,

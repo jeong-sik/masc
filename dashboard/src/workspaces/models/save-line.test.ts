@@ -178,7 +178,7 @@ it('sends a key again on settings that have moved on, and not twice on the same'
 it('keeps an account out until the settings say whether it was connected, when no answer came', async () => {
   const { server, line } = begin()
   server.isAway = true
-  const send = vi.fn(() => Promise.resolve({ kind: 'failed', message: 'network' } as const))
+  const send = vi.fn(() => Promise.resolve({ kind: 'unheard', message: 'network' } as const))
   const sending = line.sendUndrawn(send, ({ revision }) => (revision === 'r2' ? revision : null))
   await isSent()
   expect(isUnheard(line.now.value)).toBe(true)

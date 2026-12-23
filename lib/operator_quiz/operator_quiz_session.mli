@@ -4,12 +4,16 @@
 
 module Event = Operator_quiz_event
 
-type state =
+type ('answer, 'failure, 'name) state_of = ('answer, 'failure, 'name) Quiz_course_laws.state =
   | Writing
   | Asked
-  | Answered of Event.Answer_received.t
-  | Failed of Operator_quiz_parts.Failure.t
-  | Superseded of string  (** by the session opened next, while this one was writing *)
+  | Answered of 'answer
+  | Failed of 'failure
+  | Superseded of 'name  (** by the session opened next, while this one was writing *)
+
+type state = (Event.Answer_received.t, Operator_quiz_parts.Failure.t, string) state_of
+(** How a session gets from one to the next is decided by the functions
+    extracted from [proofs/quiz_course/QuizCourseLaws.v]. *)
 
 type t = private {
   session_id : string;
@@ -54,9 +58,19 @@ val grading_of : t -> string -> Event.grading list
 val judgments_of : t -> string -> Event.Judged.t list
 val disputes_of : t -> string -> Event.Disputed.t list
 
+val unheard_dispute : t -> string -> Event.Disputed.t option
+(** The last objection to the grade of a question, while no judgment has
+    answered it. *)
+
+val lines_of : t -> string -> string Quiz_grade_laws.line list
+(** The grading events of one question as the proved rules read them,
+    newest first. *)
+
+val standing_of : t -> string -> string Quiz_grade_laws.standing
+(** Where the question's grading stands, by {!Quiz_grade_laws.standing_of}. *)
+
 val outstanding_grade : t -> string -> Event.Grade_requested.t option
-(** The question's grade request that has no result yet: the last of its
-    grading events, when that is a request. *)
+(** The question's grade request that has no result yet. *)
 
 type dispute_standing =
   | Disputable of { posed : Event.Posed.t; answer : Event.Answer_received.t }

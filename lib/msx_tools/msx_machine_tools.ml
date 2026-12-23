@@ -327,20 +327,16 @@ let is_dsk_path path = String.ends_with ~suffix:".dsk" (String.lowercase_ascii p
    nothing. *)
 let arcade_announcement ~agent_name
     ({ Msx_lane.before; after } : Msx_lane.transition) =
-  if before = after then None
-  else
-    match after with
-    | None -> None
-    | Some medium ->
-      let name, kind =
-        match medium with
-        | Msx_lane.Disk name -> (name, "디스크")
-        | Msx_lane.Cartridge name -> (name, "카트리지")
-      in
-      Some
-        (Printf.sprintf
-           "%s 님이 %s (%s) 를 아케이드에 올렸습니다 — MSX 화면에서 관전하세요"
-           agent_name name kind)
+  Msx_play_laws.announced Msx_lane.same_medium before after
+  |> Option.map (fun medium ->
+       let name, kind =
+         match medium with
+         | Msx_lane.Disk name -> (name, "디스크")
+         | Msx_lane.Cartridge name -> (name, "카트리지")
+       in
+       Printf.sprintf
+         "%s 님이 %s (%s) 를 아케이드에 올렸습니다 — MSX 화면에서 관전하세요"
+         agent_name name kind)
 ;;
 
 let handle_load ?(after_load = fun () -> ()) ~relay ~tool_name

@@ -3,6 +3,7 @@
 import { resolveCopy, type BilingualCopy } from '../../lib/copy'
 import { SECONDS_PER_DAY, SECONDS_PER_HOUR, SECONDS_PER_MINUTE } from '../../lib/format-time'
 import { seatName, type Caller, type ChainRef, type ModelAccount, type ModelMediaSeat, type ModelSettings, type ModelStep, type SeatName } from './model-types'
+import type { PlaceIn } from './parts'
 
 /** A sentence in the language of the screen. A component that calls it follows the language. */
 export const say = (ko: string, en: string): string => resolveCopy({ ko, en })
@@ -17,8 +18,8 @@ export const GONE: BilingualCopy = { ko: '바꾸려던 것이 그 사이에 없�
 
 /** Said of a save that got no answer, while the settings cannot be read either. */
 export const UNHEARD: BilingualCopy = {
-  ko: '저장됐는지 아직 모릅니다. 서버와 다시 이어지면 확인합니다.',
-  en: 'It is not known yet whether this was saved. It will be checked once the server answers again.',
+  ko: '저장됐는지 아직 모릅니다. 서버와 다시 이어지거나 [다시 읽기]를 누르면 확인합니다.',
+  en: 'It is not known yet whether this was saved. It is checked when the server is back, or when you press Read again.',
 }
 
 /** Who goes by an order, as the subject of a sentence. `null` when nobody does. */
@@ -179,6 +180,12 @@ export function callerWords(caller: Caller): BilingualCopy {
   return { ko: `「${ko}」`, en: `“${en}”` }
 }
 
+/** One step by where it stands: `「main」 순서 2번`. */
+export function placeWords(place: PlaceIn): BilingualCopy {
+  const { ko, en } = callerWords(place)
+  return place.kind === 'seat' ? { ko, en } : { ko: `${ko} ${place.step + 1}번`, en: `number ${place.step + 1} of ${en}` }
+}
+
 /** How many names one sentence takes. Of more, the rest are counted. */
 const NAMES_LISTED = 3
 
@@ -195,6 +202,12 @@ const MILLION = 1_000_000
 export function tokenWords(tokens: number): string {
   if (tokens >= MILLION) return `${Number((tokens / MILLION).toFixed(2))}M`
   return tokens >= THOUSAND ? `${Math.round(tokens / THOUSAND)}k` : String(tokens)
+}
+
+/** The Korean of `to` a size, as it is said aloud: `262k로`, `1M으로`. */
+export const toTokens = (tokens: number): string => {
+  const text = tokenWords(tokens)
+  return `${text}${/[036M]$/.test(text) ? '으로' : '로'}`
 }
 
 /** The same as a person would type it: `readTokens` reads the very number again, where the short form is rounded. */

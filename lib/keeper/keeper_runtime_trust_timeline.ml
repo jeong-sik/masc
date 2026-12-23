@@ -54,6 +54,12 @@ let timeline_event_json ?trace_id ?keeper_turn_id ?task_id ?(goal_ids = [])
       ("next_human_action", Json_util.string_opt_to_json next_human_action);
     ]
 
+let severity_of_outcome = function
+  | Keeper_decision_outcome.Success | Checkpoint | Input_required -> "ok"
+  | Failed -> "bad"
+  | Rested -> "warn"
+;;
+
 let severity_of_tool_call = function
   | Tool_result.Recorded_succeeded -> "ok"
   | Tool_result.Recorded_failed -> "bad"
@@ -92,9 +98,32 @@ let severity_of_approval_event (event : Keeper_approval.Audit.event)
       | Some Keeper_approval.Audit.Decision_reject -> "bad"
       | Some Keeper_approval.Audit.Decision_approve | None -> "ok")
 
-let tool_call_timeline_event json =
-  match json_float_opt_member "ts" json, json_string_opt_member "tool" json with
+type timeline_call =
+  { event : Yojson.Safe.t
+  ; trace : string option
+  ; turn : int option
+  ; at : float
+  }
+
+let unique_time key json =
+  match Keeper_row_facts.unique_member key json with
+  | Some (`Float ts) when Float.is_finite ts -> Some ts
+  | Some (`Int ts) -> Some (float_of_int ts)
+  | Some (`Float _ | `Null | `Assoc _ | `Bool _ | `List _ | `Intlit _ | `String _)
+  | None -> None
+;;
+
+let tool_time json =
+  match unique_time "ts" json with
+  | Some ts when Keeper_memory_time.displayable ts -> Some ts
+  | Some _ | None -> None
+;;
+
+let timeline_call json =
+  match tool_time json, json_string_opt_member "tool" json with
   | Some ts_unix, Some tool_name ->
+      let trace = Keeper_row_facts.trace_id json in
+      let turn = Keeper_row_facts.turn_number "keeper_turn_id" json in
       let outcome = Tool_result.recorded_call_outcome json in
       let outcome_word = outcome_word_of_tool_call outcome in
       let duration_ms = json_float_opt_member "duration_ms" json in
@@ -104,16 +133,19 @@ let tool_call_timeline_event json =
             Printf.sprintf "%s %s in %.0fms" tool_name outcome_word ms
         | None -> Printf.sprintf "%s %s" tool_name outcome_word
       in
-      Some
-        (timeline_event_json
-           ?trace_id:(json_string_opt_member "trace_id" json)
-           ?keeper_turn_id:(keeper_turn_id_of_json json)
+      let event =
+        timeline_event_json
+           ?trace_id:trace ?keeper_turn_id:turn
            ?task_id:(json_string_opt_member "task_id" json)
            ~goal_ids:(goal_ids_of_json json)
            ~ts_unix ~kind:"tool_call"
            ~title:(Printf.sprintf "Tool · %s" tool_name)
-           ~summary ~severity:(severity_of_tool_call outcome) ())
-  | _ -> None
+           ~summary ~severity:(severity_of_tool_call outcome) ()
+      in
+      Ok { event; trace; turn; at = ts_unix }
+  | None, _ -> Error "tool call has no displayable timestamp"
+  | Some _, None -> Error "tool call has no name"
+;;
 
 let live_pending_approval_timeline_event json =
   match json_float_opt_member "requested_at" json with
@@ -270,6 +302,37 @@ let approval_event_timeline_event json =
            ~ts_unix ~kind ~title ~summary ~severity ())
   | _ -> None
 
+let decision_time json =
+  match unique_time "ts_unix" json with
+  | Some ts when ts > 0. -> Some ts
+  | Some _ | None -> None
+;;
+
+let receipt_time json =
+  match Keeper_row_facts.unique_member "ended_at" json with
+  | Some (`String at) ->
+    (match Masc_domain.parse_iso8601_opt at with
+     | Some ts when Float.is_finite ts && ts > 0. -> Some ts
+     | Some _ | None -> None)
+  | None | Some (`Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null) -> None
+;;
+
+let decision_timeline_event ?next_human_action json =
+  let field key = Keeper_row_facts.unique_member key json in
+  (* A current turn writer emits all four fields. An auxiliary row or an
+     unknown outcome cannot supply a new timeline event. *)
+  match field "event", field "outcome", decision_time json, Keeper_row_facts.turn_number "turn_id" json with
+  | Some (`String "turn"), Some (`String wire), Some ts_unix, Some keeper_turn_id ->
+    Option.map (fun outcome ->
+      timeline_event_json ~ts_unix ~kind:"decision"
+        ?trace_id:(Keeper_row_facts.trace_id json) ~keeper_turn_id
+        ?next_human_action ~title:"Turn Outcome"
+        ~summary:("turn outcome=" ^ Keeper_decision_outcome.to_string outcome)
+        ~severity:(severity_of_outcome outcome) ())
+      (Keeper_decision_outcome.of_string wire)
+  | _ -> None
+;;
+
 let transition_timeline_event json =
   match json_float_opt_member "wall_clock_at_decision" json with
   | None -> None
@@ -316,81 +379,70 @@ let transition_timeline_event json =
            ~title:(Printf.sprintf "Transition · %s" event_type)
            ~summary ~severity:"info" ())
 
-let receipt_timeline_event receipt =
-  match json_string_opt_member "ended_at" receipt with
+let receipt_timeline_event ?next_human_action receipt =
+  match receipt_time receipt with
   | None -> None
-  | Some ended_at -> (
-      match Masc_domain.parse_iso8601_opt ended_at with
-      | None -> None
-      | Some ts_unix when ts_unix <= 0.0 -> None
-      | Some ts_unix ->
-        let outcome =
-          json_string_opt_member "outcome" receipt
-          |> Option.value ~default:"unknown"
-        in
-        let completion_contract_result =
-          json_string_opt_member "completion_contract_result" receipt
-          |> Option.value ~default:"unknown"
-        in
-        (* A missing [runtime.outcome] means no runtime attempt was observed;
-           a present spelling the strict decoder rejects stays [None] here
-           and takes the visible "warn" severity below, never "ok". The raw
-           spelling is kept for the summary line only. *)
-        let runtime_outcome_raw =
-          receipt |> json_member "runtime" |> json_string_opt_member "outcome"
-        in
-        let runtime_outcome =
-          match runtime_outcome_raw with
-          | None ->
-            Some Keeper_execution_receipt_types.Runtime_not_observed
-          | Some raw ->
-            Keeper_execution_receipt_types.runtime_outcome_of_string raw
-        in
-        let error_kind =
-          match json_member "error" receipt with
-          | `Assoc _ as error -> json_string_opt_member "kind" error
-          | _ -> None
-        in
-        let fallback_applied =
-          receipt |> json_member "runtime"
-          |> json_bool_opt_member "fallback_applied"
-          |> Option.value ~default:false
-        in
-        let severity =
-          match error_kind, runtime_outcome with
-          | Some _, _ -> "bad"
-          | None, Some Keeper_execution_receipt_types.Runtime_failed -> "bad"
-          | None, Some Keeper_execution_receipt_types.Runtime_passed_to_next_model ->
-            "warn"
-          | ( None
-            , Some
-                ( Keeper_execution_receipt_types.Runtime_completed
-                | Runtime_not_observed
-                | Runtime_not_dispatched ) )
-            when fallback_applied ->
-            "warn"
-          | ( None
-            , Some
-                ( Keeper_execution_receipt_types.Runtime_completed
-                | Runtime_not_observed
-                | Runtime_not_dispatched ) ) ->
-            "ok"
-          | None, None -> "warn"
-        in
-        Some
-          (timeline_event_json
-             ?trace_id:(json_string_opt_member "trace_id" receipt)
-             ?keeper_turn_id:(json_int_opt_member "turn_count" receipt)
-             ?task_id:(json_string_opt_member "current_task_id" receipt)
-             ~goal_ids:(goal_ids_of_json receipt)
-             ~ts_unix ~kind:"execution_receipt"
-             ~title:"Execution Receipt"
-             ~summary:
-               (Printf.sprintf "%s · completion_observation=%s · runtime=%s"
-                  outcome
-                  completion_contract_result
-                  (Option.value ~default:"not_observed" runtime_outcome_raw))
-             ~severity ()))
+  | Some ts_unix ->
+      let module R = Keeper_execution_receipt_types in
+      let field = Keeper_row_facts.unique_string in
+      let outcome = field "outcome" receipt in
+      let kind = Option.bind outcome Keeper_execution_receipt_outcome_kind.outcome_kind_of_receipt_tag in
+      let outcome = Option.value outcome ~default:"unknown" in
+      let completion_contract_result =
+        field "completion_contract_result" receipt |> Option.value ~default:"unknown"
+      in
+      (* Absence of runtime evidence is valid. A repeated, malformed or
+         unrecognized value cannot establish a successful attempt. *)
+      let absent key = function
+        | `Assoc fields -> not (List.mem_assoc key fields)
+        | _ -> false
+      in
+      let runtime = Keeper_row_facts.unique_member "runtime" receipt in
+      let runtime_outcome_raw = Option.bind runtime (field "outcome") in
+      let runtime_outcome =
+        match runtime, runtime_outcome_raw with
+        | _, Some raw -> R.runtime_outcome_of_string raw
+        | Some `Null, None -> Some R.Runtime_not_observed
+        | None, None when absent "runtime" receipt -> Some R.Runtime_not_observed
+        | Some row, None when absent "outcome" row -> Some R.Runtime_not_observed
+        | _ -> None
+      in
+      let error = Keeper_row_facts.unique_member "error" receipt in
+      let error_kind = Option.bind error (field "kind") in
+      let no_error =
+        match error with
+        | Some `Null -> true
+        | None -> absent "error" receipt
+        | Some _ -> false
+      in
+      let no_fallback =
+        match runtime with
+        | None | Some `Null -> true
+        | Some row ->
+          absent "fallback_applied" row
+          || Keeper_row_facts.unique_member "fallback_applied" row = Some (`Bool false)
+      in
+      let severity =
+        match kind, error_kind, runtime_outcome with
+        | Some `Error, _, _ | _, Some _, _ | _, _, Some R.Runtime_failed -> "bad"
+        | _, None, Some (R.Runtime_completed | Runtime_not_observed | Runtime_not_dispatched) ->
+          if kind = Some `Ok && no_error && no_fallback then "ok" else "warn"
+        | _, None, (Some R.Runtime_passed_to_next_model | None) -> "warn"
+      in
+      Some
+        (timeline_event_json
+           ?trace_id:(Keeper_row_facts.trace_id receipt)
+           ?keeper_turn_id:(Keeper_row_facts.turn_number "turn_count" receipt)
+           ?task_id:(json_string_opt_member "current_task_id" receipt)
+           ~goal_ids:(goal_ids_of_json receipt)
+           ?next_human_action ~ts_unix ~kind:"execution_receipt"
+           ~title:"Execution Receipt"
+           ~summary:
+             (Printf.sprintf "%s · completion_observation=%s · runtime=%s"
+                outcome
+                completion_contract_result
+                (Option.fold ~none:"unknown" ~some:R.runtime_outcome_to_string runtime_outcome))
+           ~severity ())
 
 let blocker_timeline_event ?task_id ?(goal_ids = []) ?trace_id
     ?observed_at_unix ~ts_unix
@@ -410,6 +462,7 @@ let blocker_timeline_event ?task_id ?(goal_ids = []) ?trace_id
             | Keeper_status_bridge_blocker.Blocked_by_heartbeat_failures
             | Keeper_status_bridge_blocker.Blocked_by_turn_failures
             | Keeper_status_bridge_blocker.Blocked_by_provider_runtime_error
+            | Keeper_status_bridge_blocker.Blocked_by_effect_review
             | Keeper_status_bridge_blocker.Blocked_by_turn_configuration_error
             | Keeper_status_bridge_blocker.Blocked_by_unresolved_fiber
             | Keeper_status_bridge_blocker.Blocked_by_exception
@@ -418,30 +471,33 @@ let blocker_timeline_event ?task_id ?(goal_ids = []) ?trace_id
     runtime_blocker
 
 
+let tool_call_for_status = function
+  | `Assoc fields ->
+    (* Status is also a Keeper tool. The audit ledger owns received MCP
+       envelopes, but exposing their handles here would let a model read
+       content excluded by the MCP audience projection. Keep operator and
+       retention reads intact; only this model-facing view is filtered. *)
+    `Assoc (List.filter_map (fun (key, value) ->
+      if String.equal key "mcp_images" || String.equal key "mcp_view" then None
+      else if key <> "artifact_refs" then Some (key, value)
+      else match value with
+        | `List references ->
+          let visible = List.filter (fun reference ->
+            match Tool_output.normalized_artifact_ref_of_json reference with
+            | Tool_output.Decoded_normalized_artifact_ref reference ->
+              not (String.equal reference.mime Keeper_mcp_content.private_result_mime
+                   || String.equal reference.mime Keeper_mcp_view.mime)
+            | Tool_output.Not_normalized_artifact_ref
+            | Tool_output.Invalid_normalized_artifact_ref _ -> false) references in
+          (match visible with [] -> None | _ :: _ -> Some (key, `List visible))
+        | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `Assoc _ -> None)
+      fields)
+  | (`Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _) as value -> value
+;;
+
 let latest_tool_call_json ~(keeper_name : string) =
-  Keeper_tool_call_log.read_latest ~keeper_name ()
-  |> Option.map (function
-    | `Assoc fields ->
-      (* Status is also a Keeper tool. The audit ledger owns received MCP
-         envelopes, but exposing their handles here would let a model read
-         content excluded by the MCP audience projection. Keep operator and
-         retention reads intact; only this model-facing view is filtered. *)
-      `Assoc (List.filter_map (fun (key, value) ->
-        if String.equal key "mcp_images" || String.equal key "mcp_view" then None
-        else if key <> "artifact_refs" then Some (key, value)
-        else match value with
-          | `List references ->
-            let visible = List.filter (fun reference ->
-              match Tool_output.normalized_artifact_ref_of_json reference with
-              | Tool_output.Decoded_normalized_artifact_ref reference ->
-                not (String.equal reference.mime Keeper_mcp_content.private_result_mime
-                     || String.equal reference.mime Keeper_mcp_view.mime)
-              | Tool_output.Not_normalized_artifact_ref
-              | Tool_output.Invalid_normalized_artifact_ref _ -> false) references in
-            (match visible with [] -> None | _ :: _ -> Some (key, `List visible))
-          | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `Assoc _ -> None)
-        fields)
-    | (`Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _) as value -> value)
+  Keeper_tool_call_log.read_latest ~keeper_name () |> Option.map tool_call_for_status
+;;
 
 let pending_approval_json_with_reader
     ~(read_pending :
@@ -454,27 +510,60 @@ let pending_approval_json_with_reader
          |> List.filter (fun json ->
                 String.equal keeper_name
                   (Safe_ops.json_string ~default:"" "keeper_name" json))
-         |> List.sort (fun left right ->
+         |> List.stable_sort (fun left right ->
                 Float.compare
                   (Safe_ops.json_float ~default:0.0 "requested_at" right)
                   (Safe_ops.json_float ~default:0.0 "requested_at" left)))
 
-let sort_timeline_events events =
-  List.sort
-    (fun left right ->
-      match
-        Bool.compare
-          (json_bool_opt_member "observation_only" left
-           |> Option.value ~default:false)
-          (json_bool_opt_member "observation_only" right
-           |> Option.value ~default:false)
-      with
-      | 0 ->
-          Float.compare
-            (json_float_opt_member "ts_unix" right |> Option.value ~default:0.0)
-            (json_float_opt_member "ts_unix" left |> Option.value ~default:0.0)
-      | cmp -> cmp)
-    events
+let sort_timeline_events ?(completed_turn = []) ?(tool_calls = []) events =
+  let trace = Keeper_row_facts.trace_id in
+  let number = Keeper_row_facts.turn_number "keeper_turn_id" in
+  let calls = List.rev tool_calls in
+  (* The receipt writer records whole seconds. Its own last call in
+     that second bounds completion from below. Keep the ledger position
+     as well as time: a later turn may have the very same timestamp.
+     Derive one key per event so comparison stays transitive. *)
+  let completion_key event at =
+    match trace event, number event with
+    | Some id, Some n ->
+      let rec locate position before = function
+        | [] -> at, before
+        | { trace = Some other; turn = Some turn; at = ts; _ } :: rest when String.equal id other ->
+            if n = turn && (Float.equal at ts || Float.equal at (Float.floor ts))
+            then ts, position
+            else
+              let before =
+                if turn > n && Float.equal at ts then position + 1 else before
+              in
+              locate (position + 1) before rest
+        | _ :: rest -> locate (position + 1) before rest
+      in
+      locate 0 0 calls
+    | _ -> at, 0
+  in
+  let key rank event =
+    let only = Option.value ~default:false (json_bool_opt_member "observation_only" event) in
+    let at = Option.value ~default:0. (json_float_opt_member "ts_unix" event) in
+    let at, position = rank event at in
+    only, at, position, event
+  in
+  let by_order position _ at = at, position in
+  let compare (only_a, a, i, _) (only_b, b, j, _) =
+    match Bool.compare only_a only_b with
+    | 0 ->
+      (match Float.compare b a with
+       | 0 -> Int.compare i j
+       | by_time -> by_time)
+    | by_kind -> by_kind
+  in
+  let call_events =
+    List.mapi (fun i call -> key (by_order i) call.event) calls
+  in
+  List.map (key completion_key) completed_turn
+  @ call_events @ List.map (key (by_order (List.length calls))) events
+  |> List.stable_sort compare
+  |> List.map (fun (_, _, _, event) -> event)
+;;
 
 let latest_causal_from_timeline = function
   | `List items -> (

@@ -5,8 +5,9 @@ import { copyToClipboard } from '../../../components/common/copyable-code'
 import { resolveCopy, type BilingualCopy } from '../../../lib/copy'
 import { html } from '../../../lib/html'
 import type { ModelSettings } from '../model-types'
+import { modelsRead } from '../models-read'
 import { useModels } from '../models-view'
-import { say, UNHEARD } from '../words'
+import { accountName, say, UNHEARD } from '../words'
 import { connectRefusalWords } from './connect-refusals'
 import type { Act, Phase, RowOutcome, Undone } from './row-state'
 
@@ -74,6 +75,14 @@ export function TerminalLogin({ command }: { readonly command: string }) {
   `
 }
 
+/** Says where that is changed which a program goes by instead of a login. The terminal says it in the same words. */
+export function ProgramKey() {
+  return html`<p className="mdl-hint">${say(
+    '이 계정은 로그인 대신 환경 변수나 키를 씁니다. MASC 서버의 환경 변수나 설정 파일에서 바꾸세요.',
+    'This account uses an environment variable or a key instead of a login. Change it in the environment of the MASC server or in its settings file.',
+  )}</p>`
+}
+
 export function PageLink({ href, children }: { readonly href: string; readonly children: ReactNode }) {
   return html`<a className="mdl-page" href=${href} target="_blank" rel="noopener noreferrer">${children}</a>`
 }
@@ -103,10 +112,19 @@ const BUSY: Readonly<Record<Exclude<Act, 'sign_in'>, BilingualCopy>> = {
   take_back: { ko: '되돌리는 중입니다.', en: 'Taking it back.' },
 }
 
+/** Nobody knows yet whether it is saved. A person who does not want to wait for the server to be back reads again here. */
+function Unheard() {
+  return html`
+    <p className="mdl-hint" data-tone="rest">${resolveCopy(UNHEARD)}</p>
+    <div className="mdl-form-acts"><${Press} onPress=${() => { void modelsRead.refresh('manual') }}>${say('다시 읽기', 'Read again')}<//></div>
+  `
+}
+
 /** What is out for a row, where no button says it. */
 export function BusyLine({ phase }: { readonly phase: Phase }) {
   const { isUnheard } = useModels()
-  return phase.kind === 'busy' && html`<p className="mdl-hint" data-tone=${isUnheard ? 'rest' : undefined}>${resolveCopy(isUnheard ? UNHEARD : BUSY[phase.act])}</p>`
+  if (phase.kind !== 'busy') return null
+  return isUnheard ? html`<${Unheard} />` : html`<p className="mdl-hint">${resolveCopy(BUSY[phase.act])}</p>`
 }
 
 const FAILED: Readonly<Record<Act, BilingualCopy>> = {
@@ -124,7 +142,7 @@ function reasonsOf(why: Undone, settings: ModelSettings): readonly string[] {
     case 'overtaken':
       return [say('그 사이에 다른 곳에서 여기를 바꿨습니다. 그래도 하려면 다시 누르세요.', 'Somebody changed this meanwhile. Press again to do it anyway.')]
     case 'gone':
-      return [say('그 사이에 없어졌습니다.', 'It is not there any more.')]
+      return [why.says ? resolveCopy(why.says) : say('그 사이에 없어졌습니다.', 'It is not there any more.')]
     case 'failed':
       if (typeof settings.changedRevision === 'string') {
         return [say('서버가 지금 설정 파일을 아직 읽지 않았습니다. 먼저 읽으세요.', 'The server has not read the settings file as it is now. Read it in first.')]
@@ -135,8 +153,12 @@ function reasonsOf(why: Undone, settings: ModelSettings): readonly string[] {
 
 const UNKNOWN: Readonly<Record<Extract<RowOutcome, { readonly kind: 'unheard' }>['act'], BilingualCopy>> = {
   sign_in: {
-    ko: '서버와 연결이 끊겨 로그인이 끝났는지 모릅니다. 끝나지 않았으면 다시 로그인하세요.',
-    en: 'The connection was cut, so it is not known whether the login was finished. If it was not, sign in again.',
+    ko: '서버와 연결이 끊겼습니다. 로그인이 됐을 수도 있습니다. 위 목록에 나타나면 그것을 연결하세요.',
+    en: 'The connection was cut. The login may have gone through. If it shows up in the list above, connect it there.',
+  },
+  sign_in_again: {
+    ko: '서버와 연결이 끊겼습니다. 로그인이 됐을 수도 있습니다.',
+    en: 'The connection was cut. The login may have gone through.',
   },
   replace_key: {
     ko: '서버의 답을 받지 못해 키가 바뀌었는지 모릅니다. 계정이 답하지 않으면 키를 다시 넣으세요.',
@@ -151,6 +173,13 @@ export function outcomeWords(outcome: RowOutcome, settings: ModelSettings): stri
       return [resolveCopy(FAILED[outcome.act]), ...reasonsOf(outcome.why, settings)].join(' ')
     case 'unheard':
       return resolveCopy(UNKNOWN[outcome.act])
+    case 'perhaps': {
+      const { ko, en } = accountName(settings, outcome.account)
+      return say(
+        `연결하는 동안 서버의 답을 받지 못했습니다. 그 사이에 ${ko} 계정이 생겼습니다.`,
+        `No answer came while it was being connected. The ${en} is new since.`,
+      )
+    }
     case 'taken_back':
       return [say('연결을 되돌렸습니다.', 'Took the connection back.'), ...outcome.warnings].join(' ')
   }
@@ -163,7 +192,7 @@ export function OutcomeLines({ outcome, isWaiting = false }: {
   readonly isWaiting?: boolean
 }) {
   const { stored, isUnheard } = useModels()
-  if (isWaiting && isUnheard) return html`<div className="mdl-outcome" role="alert"><p className="mdl-hint" data-tone="rest">${resolveCopy(UNHEARD)}</p></div>`
+  if (isWaiting && isUnheard) return html`<div className="mdl-outcome" role="alert"><${Unheard} /></div>`
   if (outcome === null) return null
   const isBad = outcome.kind === 'undone'
   const lines = isBad && outcome.why.kind === 'refused' ? reasonsOf(outcome.why, stored) : [outcomeWords(outcome, stored)]

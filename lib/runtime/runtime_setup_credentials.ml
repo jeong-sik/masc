@@ -22,23 +22,29 @@ let remove_uncommitted pending =
       Log.Runtime.warn "an API key file that no account uses could not be removed: %s"
         (Unix.error_message error)
 let valid_secret secret = Option.is_some (Runtime_api_key_file.key_of_string secret)
-let save ~secret () =
-  let secret = String.trim secret in
-  if not (valid_secret secret) then Error Invalid_secret else
+let directory () =
   match Env_config_core.default_base_path_record_path_opt () with
-  | None -> Error Private_storage_unavailable
+  | None -> None
   | Some record ->
     let parent = Filename.dirname record in
-    if Filename.is_relative parent then Error Private_storage_unavailable else
-    let directory = Filename.concat parent "credentials" in
+    if Filename.is_relative parent then None else Some (Filename.concat parent "credentials")
+let moved_key_path ~base_path ~provider_id =
+  let digest = Agent_core_sha256.(to_hex (digest_string (base_path ^ "\000" ^ provider_id))) in
+  Option.map (fun directory -> Filename.concat directory ("moved-" ^ digest)) (directory ())
+let save_at ~name ~secret () =
+  let secret = String.trim secret in
+  if not (valid_secret secret) then Error Invalid_secret else
+  match directory () with
+  | None -> Error Private_storage_unavailable
+  | Some directory ->
     try
-      Fs_compat.mkdir_p parent;
+      Fs_compat.mkdir_p (Filename.dirname directory);
       (try Unix.mkdir directory 0o700 with Unix.Unix_error (Unix.EEXIST, _, _) -> ());
       let stat = Unix.lstat directory in
       if stat.st_kind <> Unix.S_DIR || stat.st_uid <> Unix.geteuid () || stat.st_perm land 0o077 <> 0
       then Error Private_storage_unavailable
       else
-        let path = Filename.concat (Unix.realpath directory) ("api-" ^ Auth.generate_token ()) in
+        let path = Filename.concat (Unix.realpath directory) (name ()) in
         let pending = { path; retained = false } in
         (try Auth.save_private_text_file path secret; Ok pending with
          | Eio.Cancel.Cancelled _ as cancellation ->
@@ -48,6 +54,12 @@ let save ~secret () =
          | Sys_error _ | Unix.Unix_error _ ->
            remove_uncommitted pending; Error Private_storage_unavailable)
     with Sys_error _ | Unix.Unix_error _ -> Error Private_storage_unavailable
+let save ~secret () = save_at ~name:(fun () -> "api-" ^ Auth.generate_token ()) ~secret ()
+let save_moved ~base_path ~provider_id ~secret =
+  match moved_key_path ~base_path ~provider_id with
+  | None -> Error Private_storage_unavailable
+  | Some path ->
+    save_at ~name:(fun () -> Filename.basename path) ~secret () |> Result.map retain
 exception Provider_rejected
 exception Revision_changed
 exception Scope_changed

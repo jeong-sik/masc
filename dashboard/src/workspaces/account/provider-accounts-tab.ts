@@ -1,5 +1,5 @@
 /**
- * Account → 제공자 계정: the provider subscriptions and keys a signed-in
+ * Account → 모델 계정: the subscriptions and API keys a signed-in
  * member connects for their own Keeper turns.
  *
  * - Reads GET /api/v1/auth/provider-accounts (the person's accounts) and
@@ -13,6 +13,7 @@
  * The host's provider keys are an Admin's, in Settings → Providers & Models.
  */
 
+import { resolveCopy } from '../../lib/copy'
 import { html } from '../../lib/html'
 import { useEffect, useMemo, useRef, useState, type ReactElement, type SyntheticEvent } from 'react'
 import {
@@ -28,9 +29,11 @@ import {
 import { settingsSectionPath } from '../../routes/paths'
 import { RefreshButton } from '../../components/primitives'
 import { pushShellToast } from '../../shell/shell-state'
-import { checkDeadlineMs, checkPath, readChecked, type Checked, type CheckRequest } from './account-check'
+import { checkDeadlineMs, checkPath, readChecked, type CheckChoice, type Checked, type CheckRequest } from './account-check'
+import { checkOffer, firstCheck, noModelsWords } from './account-check-offer'
 import { addPath, keyAddRefusalNeedsRefresh, readKeyAddAnswer, type Sent } from './account-key-add'
 import { keyConnectableRows, personConnectRows, PersonConnectList } from './person-connect'
+import { askedName } from '../provider-credentials/account-facts'
 import { LoginPanel } from '../provider-credentials/login-panel'
 import { useProviderLogin } from '../provider-credentials/login-flow'
 import { PersonalKeyForm, type PersonalKeyFormValue } from './personal-key-form'
@@ -46,7 +49,6 @@ import {
   accountName,
   accountNumbersOf,
   accountPhrase,
-  listedModel,
   providerAccountRefOf,
   providerAccountSearchFields,
   ProviderAccountList,
@@ -96,22 +98,21 @@ export function ProviderAccountsTab(props: ProviderAccountsTabProps = {}): React
   const phraseOf = (integrationId: string, ref: string) =>
     accountPhrase(accountName(integrationId, integrations), numbers.get(ref))
 
-  const verify = async (providerId: string, providerAccountId: string | undefined, model: string | null) => {
+  const offerOf = (integrationId: string) => checkOffer(integrationId, integrationsObs.kind === 'value' ? integrations : null)
+
+  const verify = async (providerId: string, providerAccountId: string | undefined, choice: CheckChoice) => {
     if (!canAccessMemberWorkspace(authSession.peek())) return
     const acctId = (providerAccountId ?? '').trim()
     const account = phraseOf(providerId, acctId)
     if (!acctId) {
-      setBanner(`${account}을 찾지 못해 검증하지 않았습니다.`)
-      return
-    }
-    if (model === null) {
-      setBanner(`${account}을 검증할 모델을 지정하세요. 계정 행의 검증에서 모델을 입력합니다.`)
+      setBanner(resolveCopy({ ko: `${account}을 찾지 못해 검증하지 않았습니다.`, en: `${account} was not found, so it was not checked.` }))
       return
     }
     const startEpoch = currentSessionEpoch()
     setBusy(`verify:${acctId}`)
     setBanner(null)
-    const request: CheckRequest = { provider_account_id: acctId, model, effort: null, thinking: null }
+    const model = askedName(choice)
+    const request: CheckRequest = { provider_account_id: acctId, ...choice }
     const res = await apiMutate<Checked>(
       'POST',
       checkPath,
@@ -120,7 +121,7 @@ export function ProviderAccountsTab(props: ProviderAccountsTabProps = {}): React
         timeoutMs: checkDeadlineMs,
         decode: (raw) => {
           const checked = readChecked(raw)
-          if (checked === null) throw new Error('서버 검증 응답 형식을 읽지 못했습니다.')
+          if (checked === null) throw new Error(resolveCopy({ ko: '서버의 검증 결과를 읽지 못했습니다.', en: 'The result of the check could not be read.' }))
           return checked
         },
       },
@@ -129,7 +130,7 @@ export function ProviderAccountsTab(props: ProviderAccountsTabProps = {}): React
     setBusy(null)
     if (!res.ok) {
       if (res.error.kind === 'aborted' || res.error.kind === 'epoch_stale') return
-      const msg = `${account}을 ${model} 모델로 검증하지 못했습니다: ${res.error.message}`
+      const msg = resolveCopy({ ko: `${account}을 ${model} 모델로 검증하지 못했습니다: ${res.error.message}`, en: `${account} could not be checked with ${model}: ${res.error.message}` })
       setBanner(msg)
       pushShellToast(msg, 'error')
       if (res.error.kind === 'decode' || res.error.kind === 'timeout' || res.error.kind === 'network') {
@@ -143,9 +144,9 @@ export function ProviderAccountsTab(props: ProviderAccountsTabProps = {}): React
       const detail = reason.length > 0
         ? reason
         : checked.failure === 'unrecognised'
-          ? '모델 검증에 실패했습니다.'
-          : `검증 실패 코드: ${checked.failure}`
-      const msg = `${account}이 ${model} 모델 검증을 통과하지 못했습니다: ${detail}`
+          ? resolveCopy({ ko: '모델이 검증을 통과하지 못했습니다.', en: 'The model did not pass the check.' })
+          : resolveCopy({ ko: `검증 실패 코드: ${checked.failure}`, en: `The check failed: ${checked.failure}` })
+      const msg = resolveCopy({ ko: `${account}이 ${model} 모델 검증을 통과하지 못했습니다: ${detail}`, en: `${account} did not pass the check with ${model}: ${detail}` })
       setBanner(msg)
       pushShellToast(msg, 'error')
       void loadProviderAccounts('manual')
@@ -155,7 +156,7 @@ export function ProviderAccountsTab(props: ProviderAccountsTabProps = {}): React
     const identity = checked.selectedModel === checked.observedModel
       ? checked.observedModel
       : `${checked.selectedModel} → ${checked.observedModel}`
-    pushShellToast(`${account}에서 ${identity} 모델의 응답과 도구 결과 수신을 확인했습니다.`, 'success')
+    pushShellToast(resolveCopy({ ko: `${account}에서 ${identity} 모델이 답하고 도구를 쓰는 것을 확인했습니다.`, en: `${identity} answers and uses tools on ${account}.` }), 'success')
     void loadProviderAccounts('manual')
   }
 
@@ -166,10 +167,24 @@ export function ProviderAccountsTab(props: ProviderAccountsTabProps = {}): React
     onClearFailure: () => setBanner(null),
     onComplete: (integrationId, accountRef) => {
       void loadProviderAccounts('manual')
-      const model = listedModel(integrationId, integrations)
-      if (accountRef && model !== null) void verify(integrationId, accountRef, model)
+      const offer = offerOf(integrationId)
+      if (accountRef && offer.kind === 'models') void verify(integrationId, accountRef, firstCheck(offer.models))
     },
   })
+
+  const verifyLogin = (integrationId: string, accountRef: string) => {
+    const offer = offerOf(integrationId)
+    switch (offer.kind) {
+      case 'models':
+        void verify(integrationId, accountRef, firstCheck(offer.models))
+        return
+      case 'none': {
+        const account = phraseOf(integrationId, accountRef)
+        const why = noModelsWords(offer.why)
+        setBanner(resolveCopy({ ko: `${account}을 검증하지 않았습니다. ${why}`, en: `${account} was not checked. ${why}` }))
+      }
+    }
+  }
 
   const saveKey = async (ev: SyntheticEvent) => {
     ev.preventDefault()
@@ -193,7 +208,7 @@ export function ProviderAccountsTab(props: ProviderAccountsTabProps = {}): React
       if (mountedRef.current) {
         setBusy(null)
         setKeyForm(null)
-        setBanner('세션이 만료되었습니다. 다시 로그인한 뒤 키를 등록하세요.')
+        setBanner(resolveCopy({ ko: '세션이 만료되었습니다. 다시 로그인한 뒤 키를 등록하세요.', en: 'Your session has ended. Sign in again, then add the key.' }))
       }
       void refreshSessionCsrf()
       return
@@ -208,14 +223,14 @@ export function ProviderAccountsTab(props: ProviderAccountsTabProps = {}): React
     setBusy(null)
     if (sent.kind === 'stored') {
       setKeyForm(null)
-      pushShellToast(`${providerId} 개인 API 키가 등록되었습니다.`, 'success')
+      pushShellToast(resolveCopy({ ko: `${accountName(providerId, integrations)} API 키를 저장했습니다.`, en: `The API key of ${accountName(providerId, integrations)} is saved.` }), 'success')
     } else if (uncertain) {
       setKeyForm((form) => form && { ...form, secret: '' })
-      setBanner('개인 API 키가 등록됐는지 확인하지 못했습니다. 다시 등록하기 전에 계정 목록을 확인하세요.')
+      setBanner(resolveCopy({ ko: 'API 키가 저장됐는지 확인하지 못했습니다. 다시 저장하기 전에 계정 목록을 확인하세요.', en: 'It is not known whether the API key was saved. See the list of accounts before you save it again.' }))
     } else {
       const { reason, accountId } = sent
-      const detail = reason ?? (result.ok ? '응답을 확인하지 못했습니다.' : result.error.message)
-      setBanner(`키 저장 실패: ${detail}${accountId ? ` (계정 ${accountId})` : ''}`)
+      const detail = reason ?? (result.ok ? resolveCopy({ ko: '서버의 답을 읽지 못했습니다.', en: 'The answer of the server could not be read.' }) : result.error.message)
+      setBanner(resolveCopy({ ko: `키를 저장하지 못했습니다: ${detail}${accountId ? ` (계정 ${accountId})` : ''}`, en: `The key was not saved: ${detail}${accountId ? ` (account ${accountId})` : ''}` }))
     }
     if (refresh) void loadProviderAccounts('manual')
   }
@@ -230,10 +245,10 @@ export function ProviderAccountsTab(props: ProviderAccountsTabProps = {}): React
     if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
     setBusy(null)
     if (!res.ok) {
-      setBanner(`${account}을 제거하지 못했습니다: ${res.error.message}`)
+      setBanner(resolveCopy({ ko: `${account}을 제거하지 못했습니다: ${res.error.message}`, en: `${account} could not be removed: ${res.error.message}` }))
       return
     }
-    pushShellToast(`${account}을 제거했습니다.`, 'success')
+    pushShellToast(resolveCopy({ ko: `${account}을 제거했습니다.`, en: `${account} is removed.` }), 'success')
     void loadProviderAccounts('manual')
   }
 
@@ -267,10 +282,10 @@ export function ProviderAccountsTab(props: ProviderAccountsTabProps = {}): React
     <div className="ap-acct-stack" data-testid="account-provider-accounts">
       ${banner !== null && html`<div role="alert" className="ap-error">${banner}</div>`}
       ${accountsObs.kind === 'failed' && html`
-        <div className="ap-error" role="alert">개인 제공자 계정 조회 실패: ${accountsObs.error.message}</div>
+        <div className="ap-error" role="alert">${resolveCopy({ ko: `내 계정을 읽지 못했습니다: ${accountsObs.error.message}`, en: `Your accounts could not be read: ${accountsObs.error.message}` })}</div>
       `}
       ${integrationsObs.kind === 'failed' && html`
-        <div className="ap-error" role="alert">제공자 연동 목록 조회 실패: ${integrationsObs.error.message}</div>
+        <div className="ap-error" role="alert">${resolveCopy({ ko: `연결할 수 있는 서비스를 읽지 못했습니다: ${integrationsObs.error.message}`, en: `The services you can connect could not be read: ${integrationsObs.error.message}` })}</div>
       `}
 
       ${keyForm !== null && html`
@@ -290,7 +305,7 @@ export function ProviderAccountsTab(props: ProviderAccountsTabProps = {}): React
           login=${login}
           receipt=${login.receipt}
           onFailure=${setBanner}
-          onVerify=${(integrationId: string, accountRef: string) => void verify(integrationId, accountRef, listedModel(integrationId, integrations))}
+          onVerify=${verifyLogin}
         />
       `}
 
@@ -298,11 +313,11 @@ export function ProviderAccountsTab(props: ProviderAccountsTabProps = {}): React
         <header className="ap-card-head">
           <div>
             <div style=${{ display: 'flex', alignItems: 'center', gap: 'var(--sp-2)', flexWrap: 'wrap' }}>
-              <h2 className="ap-card-title">내 제공자 계정 (${accounts.length})</h2>
-              <span className="ap-badge" data-testid="personal-provider-scope-badge">개인 전용 (BYOK) · 내 Person Keeper만 사용</span>
+              <h2 className="ap-card-title">${resolveCopy({ ko: '내 모델 계정', en: 'My model accounts' })} (${accounts.length})</h2>
+              <span className="ap-badge" data-testid="personal-provider-scope-badge">${resolveCopy({ ko: '내 개인 Keeper만 사용', en: 'Only your personal Keepers use it' })}</span>
             </div>
             <p className="ap-card-sub">
-              내 개인 Keeper 턴에만 쓰는 구독과 API 키입니다. 서버 설정(runtime.toml)에 있는 프로바이더만 연결할 수 있습니다. 모델은 거기에 없어도 그 서비스의 카탈로그에 있으면 고를 수 있습니다.
+              ${resolveCopy({ ko: '내 개인 Keeper가 답할 때만 쓰는 구독과 API 키입니다. 이 서버에 설정된 서비스를 연결할 수 있습니다.', en: 'Subscriptions and API keys that only your personal Keepers answer with. You can connect the services set up on this server.' })}
             </p>
           </div>
           <div style=${{ display: 'flex', gap: 'var(--sp-2)', flexWrap: 'wrap' }}>
@@ -321,7 +336,7 @@ export function ProviderAccountsTab(props: ProviderAccountsTabProps = {}): React
               className="btn-primary"
               onClick=${() => setKeyForm({ providerId: keyRows[0]?.integrationId ?? '', secret: '' })}
             >
-              + API 키 등록
+              + ${resolveCopy({ ko: 'API 키 등록', en: 'Add an API key' })}
             </button>
             <${RefreshButton} onRefresh=${() => loadProviderAccounts('manual')} />
           </div>
@@ -343,29 +358,30 @@ export function ProviderAccountsTab(props: ProviderAccountsTabProps = {}): React
             onChange=${setQuery}
             shown=${filteredAccounts.length}
             total=${accounts.length}
-            label="제공자 계정 필터"
-            placeholder="제공자 계정 필터 (이름, ID, 연결 방식, 상태)"
+            label=${resolveCopy({ ko: '계정 필터', en: 'Filter accounts' })}
+            placeholder=${resolveCopy({ ko: '계정 필터 (이름, ID, 연결 방식, 상태)', en: 'Filter accounts (name, ID, how it connects, state)' })}
             testId="provider-accounts-filter-bar"
           />
-          <p className="ap-acct-filter-hint">J / K 이동 · / 필터</p>
+          <p className="ap-acct-filter-hint">${resolveCopy({ ko: 'J / K 이동 · / 필터', en: 'J / K to move · / to filter' })}</p>
         `}
 
         ${accounts.length === 0
           ? (accountsObs.kind === 'failed'
             ? null
             : html`<div className="dtable-absent">${accountsObs.kind === 'loading'
-              ? '불러오는 중…'
+              ? resolveCopy({ ko: '불러오는 중…', en: 'Loading…' })
               : integrationsObs.kind === 'value'
-                ? '연결된 개인 제공자 계정이 없습니다. 위 목록에서 구독을 연결하세요.'
-                : '연결된 개인 제공자 계정이 없습니다.'}</div>`)
+                ? resolveCopy({ ko: '연결한 계정이 없습니다. 위 목록에서 연결하세요.', en: 'No account is connected. Connect one from the list above.' })
+                : resolveCopy({ ko: '연결한 계정이 없습니다.', en: 'No account is connected.' })}</div>`)
           : filteredAccounts.length === 0
-            ? html`<div className="dtable-absent">검색 조건에 맞는 제공자 계정이 없습니다.</div>`
+            ? html`<div className="dtable-absent">${resolveCopy({ ko: '검색 조건에 맞는 계정이 없습니다.', en: 'No account matches the filter.' })}</div>`
             : html`
               <${ProviderAccountList}
                 accounts=${filteredAccounts}
                 integrations=${integrations}
+                offerOf=${offerOf}
                 cursorRef=${cursorKey}
-                onVerify=${(integrationId: string, ref: string | undefined, model: string) => void verify(integrationId, ref, model)}
+                onVerify=${(integrationId: string, ref: string | undefined, choice: CheckChoice) => void verify(integrationId, ref, choice)}
                 onLogin=${(integrationId: string) => void login.start(integrationId)}
                 onRemove=${(ref: string, integrationId: string) => void removeKey(ref, integrationId)}
               />

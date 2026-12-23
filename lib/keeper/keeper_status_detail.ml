@@ -503,7 +503,6 @@ let handle_keeper_status_config ?keeper_caller ~(config : Workspace.config) ~(ag
              Keeper_next_request_forecast.forecast ~config ~keeper_name:m.name
              |> Result.map Keeper_next_request_forecast.to_json)
          in
-         let keepalive_running = runtime_keepalive_running config m in
          let now_ts = Time_compat.now () in
          let created_ts =
            Workspace_resilience.Time.parse_iso8601_opt m.created_at |> Option.value ~default:0.0
@@ -694,7 +693,20 @@ let handle_keeper_status_config ?keeper_caller ~(config : Workspace.config) ~(ag
                   `String (Dated_jsonl.read_error_to_string error) );
               ]
         in
-         let registry_entry = Keeper_registry.get ~base_path:config.base_path m.name in
+         let sandbox_live =
+           Keeper_sandbox_control.live_status_json
+             ~include_preflight:false
+             ~include_repository_checkouts:false
+             ~include_kata_name_observation
+             ~config:config ~meta:m
+             ~timeout_sec:(Env_config_sandbox.Shell_timeout.timeout_sec ~bucket:Io ())
+             ~verbose:false ()
+         in
+         let { Keeper_runtime_trust_snapshot.reading; attention_fields; runtime;
+               trust = runtime_trust } =
+           Keeper_runtime_trust_snapshot.observe_status ~config ~meta:m
+         in
+         let { registry_entry; blocker; _ } = reading in
          let keeper_last_error =
            match registry_entry with
            | Some entry -> entry.last_error
@@ -720,26 +732,10 @@ let handle_keeper_status_config ?keeper_caller ~(config : Workspace.config) ~(ag
                  ("active_tool_count", `Int live.active_tool_count);
                ]
          in
-         let sandbox_live =
-           Keeper_sandbox_control.live_status_json
-             ~include_preflight:false
-             ~include_repository_checkouts:false
-             ~include_kata_name_observation
-             ~config:config ~meta:m
-             ~timeout_sec:(Env_config_sandbox.Shell_timeout.timeout_sec ~bucket:Io ())
-             ~verbose:false ()
+         let runtime_blocker =
+           Option.map (fun (observation : runtime_blocker_observation) -> observation.surface) blocker
          in
-         let runtime_blocker = runtime_blocker_surface_opt config m in
-         let runtime_blocker_fields =
-          runtime_blocker_fields_json_of_surface runtime_blocker
-         in
-         let attention_fields =
-           attention_fields_json config m
-         in
-         let runtime_trust =
-           Keeper_runtime_trust_snapshot.snapshot_json
-             ~config:config ~meta:m
-         in
+         let runtime_blocker_fields = runtime_blocker_fields_json_of_surface runtime_blocker in
          let model_observability =
            Keeper_status_detail_observability.model_observability_json
              ~current_runtime_id:(runtime_id_of_meta m)
@@ -749,9 +745,6 @@ let handle_keeper_status_config ?keeper_caller ~(config : Workspace.config) ~(ag
                   runtime_blocker)
              ~runtime_trust
              (Keeper_status_detail_observability.latest_runtime_sample ~metrics_store)
-         in
-         let attention_fields =
-           attention_fields_with_runtime_trust attention_fields runtime_trust
          in
          let disposition =
            json_string_opt_member runtime_trust "disposition"
@@ -777,7 +770,7 @@ let handle_keeper_status_config ?keeper_caller ~(config : Workspace.config) ~(ag
            ("instructions",
             if String.trim m.instructions = "" then `Null else `String m.instructions);
            ("paused", `Bool m.paused);
-           ("keepalive_running", `Bool keepalive_running);
+           ("keepalive_running", Keeper_status_bridge.keepalive_json reading);
            ("keeper_age_s", Json_util.float_opt_to_json keeper_age_s);
            ("last_turn_ago_s", Json_util.float_opt_to_json last_turn_ago_s);
            ("live_turn", live_turn);
@@ -851,7 +844,7 @@ let handle_keeper_status_config ?keeper_caller ~(config : Workspace.config) ~(ag
            ("model_observability", model_observability);
            ("runtime_trust", runtime_trust);
            ("chat_operations", chat_operation_status);
-           ("runtime", runtime_surface_json config m);
+           ("runtime", runtime);
            ("workspace", workspace_surface_json m);
            ("sources", source_provenance_json config m);
            ("context", ctx_stats);

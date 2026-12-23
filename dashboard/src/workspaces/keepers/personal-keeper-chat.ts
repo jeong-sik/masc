@@ -12,6 +12,7 @@
  * supplement status without blocking or replacing HTTP state.
  */
 
+import { resolveCopy } from '../../lib/copy'
 import { html } from '../../lib/html'
 import {
   useCallback,
@@ -25,6 +26,7 @@ import { InlineSpinner } from '../../components/common/inline-spinner'
 import { MarkdownContent } from '../../components/common/markdown-renderer'
 import { authSession, currentSessionEpoch, isEpochCurrent } from '../../core/auth'
 import { pushShellToast } from '../../shell/shell-state'
+import { askedName } from '../provider-credentials/account-facts'
 import { isSignedInAccountMember } from './keeper-access'
 import {
   deletePersonalConversationApi,
@@ -204,7 +206,7 @@ export function PersonalKeeperChatPanel(props: PersonalKeeperChatPanelProps) {
   const handleStartConversation = async () => {
     if (mutInFlightRef.current || busy || !isSignedInAccountMember(authSession.peek())) return
     if (keeper.runtime_id === null) {
-      setActionError('먼저 상단에서 개인 런타임을 연결한 뒤 새 대화를 시작하세요.')
+      setActionError(resolveCopy({ ko: '먼저 위에서 모델을 연결한 뒤 새 대화를 시작하세요.', en: 'Connect a model above first, then start a new conversation.' }))
       return
     }
     mutInFlightRef.current = true
@@ -322,7 +324,7 @@ export function PersonalKeeperChatPanel(props: PersonalKeeperChatPanelProps) {
   const handleSendTurn = async () => {
     if (mutInFlightRef.current || busy || !canTargetCurrentConversation || !isSignedInAccountMember(authSession.peek())) return
     if (keeper.runtime_id === null) {
-      setActionError('먼저 상단에서 개인 런타임을 연결하세요.')
+      setActionError(resolveCopy({ ko: '먼저 위에서 모델을 연결하세요.', en: 'Connect a model above first.' }))
       return
     }
     const check = validatePersonalTurnMessage(draft)
@@ -413,8 +415,8 @@ export function PersonalKeeperChatPanel(props: PersonalKeeperChatPanelProps) {
                 : '진행 중인 대화 없음'}
             </span>
             <span className="kp-pill">전체 대화 ${conversations.length}건</span>
-            ${assignedRuntime?.model && html`
-              <span className="kp-pill" data-tone="brass">${assignedRuntime.model}</span>
+            ${assignedRuntime !== null && html`
+              <span className="kp-pill" data-tone="brass">${askedName(assignedRuntime)}</span>
             `}
           </div>
           <div className="kp-pill-row">
@@ -594,7 +596,7 @@ export function PersonalKeeperChatPanel(props: PersonalKeeperChatPanelProps) {
               ${!loading && !loadError && turns.length === 0 && !ephemeralReply && !sendingMessage && html`
                 <div className="kp-empty" data-testid="ma-conversation-empty">
                   ${keeper.runtime_id === null
-                    ? '이 개인 Keeper에 아직 런타임이 연결되지 않았습니다. 상단에서 개인 런타임을 연결한 뒤 대화를 시작하세요.'
+                    ? resolveCopy({ ko: '이 Keeper에 아직 모델이 없습니다. 위에서 모델을 연결한 뒤 대화를 시작하세요.', en: 'This Keeper has no model yet. Connect one above to start talking.' })
                     : conversation?.conversation_id
                       ? '이 대화에 아직 기록된 턴이 없습니다. 아래에서 첫 메시지를 보내세요.'
                       : '아직 시작된 대화가 없습니다. 아래에서 메시지를 보내면 자동으로 대화가 시작됩니다.'}
@@ -679,7 +681,7 @@ export function PersonalKeeperChatPanel(props: PersonalKeeperChatPanelProps) {
                       <${MarkdownContent} text=${ephemeralReply.text} linkPreviews />
                     </div>
                     <div className="kp-roster-sub kp-wrap-text">
-                      이 런타임(${ephemeralReply.runtimeId})의 응답은 서버 대화 기록에 저장되지 않습니다.
+                      ${resolveCopy({ ko: '이 모델의 답은 서버의 대화 기록에 저장되지 않습니다.', en: 'Answers of this model are not kept in the conversation on the server.' })}
                     </div>
                   </article>
                 </div>
@@ -719,7 +721,7 @@ export function PersonalKeeperChatPanel(props: PersonalKeeperChatPanelProps) {
             rows=${3}
             aria-label="개인 Keeper 메시지 입력"
             placeholder=${keeper.runtime_id === null
-              ? '먼저 상단에서 개인 런타임을 연결하세요…'
+              ? resolveCopy({ ko: '먼저 위에서 모델을 연결하세요…', en: 'Connect a model above first…' })
               : isViewingHistorical
                 ? '이전 대화는 읽기 전용입니다. 현재 대화로 이동해 메시지를 보내세요.'
                 : '개인 Keeper에게 보낼 메시지를 입력하세요… (⌘↵ / Ctrl+Enter 전송)'}
@@ -752,7 +754,7 @@ export function PersonalKeeperChatPanel(props: PersonalKeeperChatPanelProps) {
                   className="btn-ghost kp-toggle-btn"
                   onClick=${() => props.onNavigate(ROUTE.accountProviders)}
                 >
-                  Account → 제공자 계정 열기
+                  ${resolveCopy({ ko: 'Account → 모델 계정 열기', en: 'Open Account → Model Accounts' })}
                 </button>
               `}
             </div>

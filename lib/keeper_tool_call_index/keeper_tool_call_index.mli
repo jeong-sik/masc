@@ -75,6 +75,19 @@ val current_frontier :
 (** The current committed append positions, without reading row bodies.
     Pending appends must be flushed by the caller before recording a boundary. *)
 
+val latest_by_keeper :
+  store:Dated_jsonl.t ->
+  keeper_names:string list ->
+  project:(Yojson.Safe.t -> 'a) ->
+  ((keeper_name:string -> 'a option), string) result
+(** Read the newest row of each requested Keeper under one ledger
+    observation, in the order used by [recent_rows]. The returned lookup
+    is immutable. It only holds the projected values. [project] must be
+    pure and non-blocking, runs in the index worker and may run again on
+    retry. A storage failure applies to the whole observation. Projector
+    exceptions propagate without invalidating the index. Use a result value
+    to represent a failure specific to one Keeper. *)
+
 val recent_rows :
   store:Dated_jsonl.t ->
   ?keeper_name:string ->
@@ -158,9 +171,9 @@ val fold_spans :
 
     [start], [wants] and [f] run in the blocking worker while the other readers
     wait, and are run again from [start] when the ledger moves under the read:
-    keep the accumulator immutable and use no Eio or other effects. A step that can refuse a row
-    carries the refusal in its accumulator; it says nothing about the
-    index. *)
+    keep the accumulator immutable and use no Eio or other effects.
+    A caller exception propagates without invalidating the index.
+    A step that can refuse a row carries the refusal in its accumulator. *)
 
 val by_execution_ids :
   store:Dated_jsonl.t ->
@@ -213,6 +226,7 @@ val forget_for_ledger : ledger_dir:string -> unit
 module For_testing : sig
   val select_execution_sql : string
   (** Exact query used by the batch reader, for query-plan regression checks. *)
+
   val recent_rows :
     ?after_scan:(path:string -> unit) ->
     before_scan:(path:string -> unit) ->

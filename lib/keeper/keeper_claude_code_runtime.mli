@@ -267,9 +267,12 @@ val run :
     effect came first: the Gate operation fails for good and the next ordinary
     turn starts a fresh session.
 
-    A start is unchanged: the system prompt file carries the Keeper prompt
-    and every System message, and the prompt carries the history and the
-    goal.
+    On a start the system prompt file carries the Keeper prompt and the System
+    messages, and the prompt carries the retained tool results
+    ({!Keeper_client_tool_outbox.carrier_message}), the history and the goal.
+    The retained results are a System message kept out of the file: Claude Code
+    never compacts its system prompt, so there they would take the same part of
+    the window after every compaction.
 
     A {!Keeper_request_source.Sessionless} input always starts, as
     [Runtime_claude_code.Start_unsaved]: the client saves no transcript of

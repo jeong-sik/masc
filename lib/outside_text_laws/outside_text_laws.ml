@@ -95,6 +95,11 @@ type verdict =
 | Run
 | Ask
 
+type answerer =
+| No_question
+| Asks_judge
+| Asks_person
+
 type ('p, 's) tool_ref =
 | Known of effect_kind * ('p, 's) identity list
 | Unresolved
@@ -621,6 +626,82 @@ let decide p_eqb k_eqb k rules record fact pr e =
               | _ :: _ -> Ask)
            | Unrecorded -> Ask))
   else Run
+
+(** val unread_account :
+    ('a1 -> 'a1 -> bool) -> ('a2 -> 'a2 -> 'a1 account_fact) -> 'a1 principal
+    -> ('a1, 'a2) identity -> bool **)
+
+let unread_account p_eqb fact pr i =
+  (&&) (negb (same_as p_eqb fact pr i))
+    (match i with
+     | Slack_account (team, u) ->
+       (match team with
+        | Some t ->
+          (match fact t u with
+           | Linked (_, _) -> false
+           | Admitted_guest -> false
+           | No_grant -> false
+           | Not_read -> true)
+        | None -> true)
+     | Discord_account _ -> false
+     | Masc_person _ -> false
+     | Operator_console -> false
+     | Bot_app _ -> false
+     | Web_domain _ -> false
+     | Addon_output (_, _) -> false
+     | Workspace -> false
+     | Unknown_writer -> false)
+
+(** val needs_person :
+    ('a1 -> 'a1 -> bool) -> 'a3 rules_state -> ('a1, 'a2) record_state ->
+    ('a2 -> 'a2 -> 'a1 account_fact) -> 'a1 principal -> bool **)
+
+let needs_person p_eqb rules record fact pr =
+  match rules with
+  | Rules_read _ ->
+    (match record with
+     | Recorded ids ->
+       (||) (mem_standing (standings p_eqb fact pr ids) Guest)
+         (existsb (unread_account p_eqb fact pr) ids)
+     | Unrecorded -> true)
+  | Rules_unread ->
+    (match record with
+     | Recorded _ -> true
+     | Unrecorded -> true)
+
+(** val unread_account_asks :
+    ('a1 -> 'a1 -> bool) -> ('a3 -> 'a3 -> bool) -> 'a3 -> 'a3 rules_state ->
+    ('a1, 'a2) record_state -> ('a2 -> 'a2 -> 'a1 account_fact) -> 'a1
+    principal -> effect_kind -> bool **)
+
+let unread_account_asks p_eqb k_eqb k rules record fact pr e =
+  (&&) (outward e)
+    (match rules with
+     | Rules_read rs ->
+       (match record with
+        | Recorded ids ->
+          (&&) (existsb (unread_account p_eqb fact pr) ids)
+            (existsb (rule_asks e) (rules_for k_eqb k rs))
+        | Unrecorded -> false)
+     | Rules_unread ->
+       (match record with
+        | Recorded _ -> false
+        | Unrecorded -> false))
+
+(** val answered_by :
+    ('a1 -> 'a1 -> bool) -> ('a3 -> 'a3 -> bool) -> bool -> 'a3 -> 'a3
+    rules_state -> ('a1, 'a2) record_state -> ('a2 -> 'a2 -> 'a1
+    account_fact) -> 'a1 principal -> effect_kind -> answerer **)
+
+let answered_by p_eqb k_eqb judge_on k rules record fact pr e =
+  if unread_account_asks p_eqb k_eqb k rules record fact pr e
+  then Asks_person
+  else (match decide p_eqb k_eqb k rules record fact pr e with
+        | Run -> No_question
+        | Ask ->
+          if needs_person p_eqb rules record fact pr
+          then Asks_person
+          else if judge_on then Asks_judge else Asks_person)
 
 (** val session_step :
     ('a1, 'a2) identity list -> ('a1, 'a2) session_event -> ('a1, 'a2)

@@ -7,6 +7,7 @@ import type { Change } from '../changes'
 import type { ModelSettings } from '../model-types'
 import type { UndrawnAnswer } from '../save-line'
 import { readConnectRefusals, type ConnectRefusal } from './connect-refusals'
+import { isUnheard } from './unheard'
 
 /** One way in. Nothing is sent for a server that asks for no key. */
 export type WayIn =
@@ -45,6 +46,12 @@ function decodeConnected(raw: unknown): Connected {
   return { account: made.account, warnings: raw.warnings }
 }
 
+/**
+ * The server asks an address for its models under two paths, 15 seconds each, before it says that nothing answers there.
+ * Given up on earlier, a wrong address would look like a server of MASC that is gone.
+ */
+const ADDRESS_TIMEOUT_MS = 45_000
+
 /** The `changes` are saved together with the connection, or neither is. */
 export async function connectAccount(
   revision: string, connecting: Connecting, changes: readonly Change[],
@@ -53,7 +60,7 @@ export async function connectAccount(
     'POST',
     '/api/v1/runtime/models/accounts',
     { expected_revision: revision, ...(changes.length === 0 ? connecting : { accounts: [connecting], changes }) },
-    { decode: decodeConnected, timeoutMs: DEFAULT_POST_TIMEOUT_MS },
+    { decode: decodeConnected, timeoutMs: 'service' in connecting ? DEFAULT_POST_TIMEOUT_MS : ADDRESS_TIMEOUT_MS },
   )
   if (answer.ok) return { kind: 'done', value: answer.value }
   const { kind, message, body } = answer.error
@@ -65,14 +72,17 @@ export async function connectAccount(
       return refusals.length > 0 ? { kind: 'refused', refusals } : { kind: 'turned_down', message }
     }
     default:
-      return { kind: 'failed', message }
+      return isUnheard(answer.error) ? { kind: 'unheard', message: '' } : { kind: 'failed', message }
   }
 }
 
-/** Reads off the settings what was connected when the answer was lost. `null` unless one new account can only be that. */
-export function connectedSince(before: ModelSettings, now: ModelSettings, connecting: Connecting): Connected | null {
+/**
+ * The account that may have been connected when the answer was lost: the one new account of the service since. Somebody
+ * else can have connected it, so a person is asked whether it is theirs.
+ */
+export function newSince(before: ModelSettings, now: ModelSettings, connecting: Connecting): string | null {
   const known = new Set(before.services.flatMap(({ accounts }) => accounts.map(({ name }) => name)))
   const [made, ...others] = now.services.flatMap(({ name: service, accounts }) => accounts.filter(({ name, label }) =>
     !known.has(name) && ('service' in connecting ? service === connecting.service : label === connecting.label)))
-  return made && others.length === 0 ? { account: made.name, warnings: [] } : null
+  return made && others.length === 0 ? made.name : null
 }

@@ -44,8 +44,7 @@ let count name json = Yojson.Safe.Util.(member name json |> to_int)
 
 let health_port = 8935
 
-(* The [provider_connection_cache] section of the [/health?full=1] response,
-   after the snapshot it is served from is computed again. *)
+(* The [provider_connection_cache] section of the [/health?full=1] response. *)
 let full_health_cache () =
   let request_authority =
     match Server_request_authority.of_host_port ~host:"localhost" ~port:health_port with
@@ -53,8 +52,6 @@ let full_health_cache () =
     | Error `Malformed -> Alcotest.fail "the health authority is malformed"
   in
   let request = Httpun.Request.create `GET "/health?full=1" in
-  Server_routes_http_runtime.For_testing.refresh_full_health_snapshot_now ~request_authority
-    request;
   Yojson.Safe.Util.member "provider_connection_cache"
     (Server_routes_http_runtime.make_health_response_json ~request_authority request)
 ;;

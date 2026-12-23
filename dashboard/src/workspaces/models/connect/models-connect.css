@@ -81,6 +81,10 @@
 .mdl-code-line { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); padding-block-start: var(--sp-1); }
 .mdl-login { display: flex; flex-direction: column; gap: var(--sp-2); outline: none; }
 .mdl-shown { max-block-size: 9em; overflow: auto; padding: var(--sp-2); border-radius: var(--radius-md); background: var(--bg-0); color: var(--fg-3); font-size: var(--fs-11); line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+/* A screen comes whole, with its rows as they are. The list around it is what scrolls down. */
+.mdl-shown[data-screen="true"] { max-block-size: none; white-space: pre; overflow-wrap: normal; }
+/* A word as short as “Up” leaves too little to touch. */
+.mdl-keys > button { min-inline-size: var(--mobile-touch-target-min); }
 
 /* ── What came of it ── */
 .mdl-outcome { display: flex; flex-direction: column; gap: 2px; }
@@ -105,3 +109,6 @@
 :where(:root:has(.ap-shell[data-mobile="true"])) .mdl-connect-window { block-size: 100%; }
 :where(:root:has(.ap-shell[data-mobile="true"])) .mdl-plan { --mdl-touch: var(--mobile-touch-target-min); }
 :where(:root:has(.ap-shell[data-mobile="true"])) .mdl-way-head { min-block-size: var(--mobile-touch-target-min); }
+/* Beside the name, what removes a login would leave the sentences no room. */
+:where(:root:has(.ap-shell[data-mobile="true"])) .mdl-way-line:has(> .mdl-quiet) { display: grid; grid-template-columns: minmax(0, 1fr) auto; }
+:where(:root:has(.ap-shell[data-mobile="true"])) .mdl-way-line > .mdl-quiet { grid-area: 2 / 1; justify-self: start; margin-inline-start: calc(-1 * var(--sp-2)); }

@@ -1,9 +1,8 @@
 val start : sw:Eio.Switch.t -> mono_clock:_ Eio.Time.Mono.t -> unit
 (** Install the schedule store's change observer and the worker that
     announces for it. On the writer the observer drops the workspace's cached
-    [/health] snapshot and fleet schedule list and enqueues the workspace; the
-    worker publishes coalesced invalidations to SSE
-    observers and counts each publication. *)
+    fleet schedule list and enqueues the workspace; the worker publishes
+    coalesced invalidations to SSE observers and counts each publication. *)
 
 val notices : unit -> int
 (** Schedule invalidations published in this process: the worker's

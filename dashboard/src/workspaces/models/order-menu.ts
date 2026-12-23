@@ -3,6 +3,7 @@
 import { PopoverMenu, type PopoverMenuItem } from '../../components/primitives/popover-menu'
 import { html } from '../../lib/html'
 import { ShellIcon } from '../../shell/icons'
+import { billingsOf, costWords, isAsking, stepsToAsk, type Asking } from './asking'
 import type { Edit } from './edit'
 import { InlineField, useOpener } from './inline-field'
 import { followersOf, keepersOf, orderNamed, type ModelOrder, type ModelSettings } from './model-types'
@@ -16,8 +17,9 @@ function isUsed(settings: ModelSettings, order: ModelOrder): boolean {
   return keepersOf(settings, order.name).length > 0 || settings.defaultOrder === order.name || order.fusionSeats.length > 0
 }
 
-export function OrderMenu({ order, onRename, onRemove }: {
+export function OrderMenu({ order, asking, onRename, onRemove }: {
   readonly order: ModelOrder
+  readonly asking: Asking
   readonly onRename: () => void
   /** Opens the question where its users go. An order nobody uses is removed at once. */
   readonly onRemove: () => void
@@ -28,8 +30,13 @@ export function OrderMenu({ order, onRename, onRemove }: {
   const isSpare = shown.spareOrder === name
   const isEverybodys = isDefault && shown.keepers.every((keeper) => keeper.followsDefault)
   const saves = (edit: Edit) => ({ disabled: !canChange, onSelect: () => { change(edit) } })
+  const saved = orderNamed(stored, name)
+  const steps = saved ? stepsToAsk(saved) : []
   const items: readonly PopoverMenuItem[] = [
-    { id: 'rename', label: say('이름 바꾸기', 'Rename'), onSelect: onRename },
+    ...(steps.length === 0 ? [] : [{
+      id: 'ask', label: say('불러 보기', 'Try it'), description: costWords(steps.length, saved ? billingsOf(stored, saved) : []), disabled: isAsking(asking), onSelect: () => asking.ask(steps),
+    }]),
+    { id: 'rename', label: say('이름 바꾸기', 'Rename'), separatorBefore: steps.length > 0, onSelect: onRename },
     ...(isEverybodys ? [] : [{
       id: 'everybody', label: say('모든 Keeper가 쓰기', 'Use for every Keeper'), separatorBefore: true, ...saves(useForEverybody(stored, name)),
     }]),

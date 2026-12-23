@@ -70,6 +70,7 @@ interface Saved {
 export interface Undo extends Saved {
   readonly id: number
   readonly says: BilingualCopy
+  readonly deed: BilingualCopy
   readonly parts: readonly Part[]
   /** What became of taking it back, `null` until somebody does. */
   readonly outcome: Outcome | null
@@ -94,8 +95,8 @@ export type Done<T, R> =
   | { readonly kind: 'refused'; readonly refusals: readonly R[] }
   | Failed
 
-/** What the server answers to it. */
-export type UndrawnAnswer<T, R> = Done<T, R> | Extract<SaveAnswer, { readonly kind: 'moved_on' | 'turned_down' }>
+/** What the server answers to it. With `failed` it said so itself; `unheard` leaves open whether it was done. */
+export type UndrawnAnswer<T, R> = Done<T, R> | Extract<SaveAnswer, { readonly kind: 'moved_on' | 'turned_down' }> | { readonly kind: 'unheard'; readonly message: string }
 
 export interface SaveLine {
   readonly now: ReadonlySignal<Out | null>
@@ -136,7 +137,7 @@ export const isUnheard = (out: Out | null): boolean => out !== null && out.kind 
 
 /** The settings as the screen shows them: with the change that is out, until they have it themselves or nobody knows of it. */
 export function withOut(settings: ModelSettings, out: Out | null): ModelSettings {
-  if (out?.kind !== 'change' || out.isUnheard || (out.on !== null && out.on !== settings.revision)) return settings
+  if (out?.kind !== 'change' || out.edit.isUndrawn || out.isUnheard || (out.on !== null && out.on !== settings.revision)) return settings
   return out.edit.draw(settings) ?? settings
 }
 
@@ -255,9 +256,10 @@ export function createSaveLine(server: LineServer): SaveLine {
         case 'refused':
           return answer
         case 'done':
+        case 'failed':
           await server.reread()
           return answer
-        case 'failed': {
+        case 'unheard': {
           const { read, wasUnheard } = await readBack(isOver)
           // The settings of a later session say nothing of what was sent in this one.
           const value = isOver() ? null : seen(read)
@@ -297,7 +299,9 @@ export function createSaveLine(server: LineServer): SaveLine {
           return
         }
         unsaved.value = null
-        if (written.saved) undo.value = { ...written.saved, id: (lastId += 1), says: edit.says, parts, outcome: null }
+        const line = { id: (lastId += 1), deed: edit.deed, parts, outcome: null }
+        if (written.saved) undo.value = { ...written.saved, ...line, says: edit.says }
+        else if (edit.held) undo.value = { warnings: [], changes: [], before: {}, after: {}, ...line, says: edit.held }
       })
     },
     takeBack() {

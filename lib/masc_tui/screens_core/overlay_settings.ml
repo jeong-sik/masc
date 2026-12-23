@@ -11,6 +11,8 @@ let compact_settings_tab_label ~(lang : Say.lang) ~compact tab =
   else
     match tab with
     | Nav.Settings_general_ui -> Say.resolve lang (Say.make ~ko:"일반·UI" ~en:"General")
+    | Nav.Settings_providers_models -> Say.resolve lang (Say.make ~ko:"프로바이더" ~en:"Providers")
+    | Nav.Settings_routing_failover -> Say.resolve lang (Say.make ~ko:"라우팅" ~en:"Routing")
     | Nav.Settings_keepers_companies -> Say.resolve lang (Say.make ~ko:"키퍼·조직" ~en:"Keepers")
     | Nav.Settings_sandbox_ssh -> Say.resolve lang (Say.make ~ko:"샌드박스" ~en:"Sandbox")
     | Nav.Settings_voice_integrations -> Say.resolve lang (Say.make ~ko:"음성·연동" ~en:"Voice")
@@ -18,10 +20,12 @@ let compact_settings_tab_label ~(lang : Say.lang) ~compact tab =
 
 let settings_tab_number = function
   | Nav.Settings_general_ui -> 1
-  | Nav.Settings_keepers_companies -> 2
-  | Nav.Settings_sandbox_ssh -> 3
-  | Nav.Settings_voice_integrations -> 4
-  | Nav.Settings_board_memory_candle -> 5
+  | Nav.Settings_providers_models -> 2
+  | Nav.Settings_routing_failover -> 3
+  | Nav.Settings_keepers_companies -> 4
+  | Nav.Settings_sandbox_ssh -> 5
+  | Nav.Settings_voice_integrations -> 6
+  | Nav.Settings_board_memory_candle -> 7
 
 let form_provenance_of_wire ~target ~env = function
   | Wire_config.Prov_default -> Form.Prov_default
@@ -451,6 +455,15 @@ let numbered_diff_of_patch_response (resp : Wire_config.patch_response) =
       lines
   else []
 
+(* Multi-subgroup renderer: uses Wave A's 2-row surface_2 section header +
+   Card.draw_hairline ~label sub-group dividers + exception-only chips +
+   4-row Tier-4 italic help/diff footer when a Provider/Entity section spans
+   2+ sub-groups (e.g. credentials, headers, healthcheck, usage-read). *)
+
+type grouped_inspector_row =
+  | Group_divider of string
+  | Group_field of int * Form.field
+
 let format_inspector_value ~lang = function
   | Form.Text_val s -> s
   | Form.Multiline_val s ->
@@ -490,7 +503,7 @@ let format_footer_diff_val ~after = function
       else if after then "\"[redacted] (modified)\""
       else "\"[redacted]\""
 
-let exception_chip ~lang ~(theme : Theme.t) ~bg
+let grouped_exception_chip ~lang ~(theme : Theme.t) ~bg
     ~(hdr : Form.section_header) (f : Form.field) =
   if not (Form.equal_field_value f.value f.initial) then
     Some
@@ -588,7 +601,7 @@ let draw_theme_preview grid ~(rect : Rect.t) ~lang ~(theme : Theme.t)
   in
   ignore (List.fold_left draw_sample x samples)
 
-let draw_section_form grid ~(rect : Rect.t) ~(theme : Theme.t) ~lang
+let draw_grouped_section_form grid ~(rect : Rect.t) ~(theme : Theme.t) ~lang
     ~pad_x ~(hdr : Form.section_header) ~(form_state : Form.state)
     ~(schema_fields : Wire_config.schema_field list) ~(model : Model.t)
     ~insp_focused =
@@ -666,29 +679,68 @@ let draw_section_form grid ~(rect : Rect.t) ~(theme : Theme.t) ~lang
     let footer_r =
       Rect.make ~x:rect.x ~y:(Rect.bottom fields_r) ~w:rect.w ~h:footer_h
     in
-    let rows = form_state.fields in
-    let total_rows = Array.length rows in
-    let row_heights =
-      Array.map
-        (fun (f : Form.field) ->
-          match f.error with Some _ -> 2 | None -> 1)
-        rows
+    (* Build virtual row list interleaving Card.draw_hairline sub-group dividers *)
+    let items_rev = ref [] in
+    let prev_sg = ref None in
+    let fields_arr = form_state.fields in
+    if schema_fields = [] then
+      Array.iteri
+        (fun idx f -> items_rev := Group_field (idx, f) :: !items_rev)
+        fields_arr
+    else
+      List.iteri
+        (fun idx (sf : Wire_config.schema_field) ->
+          if idx < Array.length fields_arr then begin
+            let sg = Config_store.field_sub_group model.config sf in
+            (match sg with
+             | Some g when not (Option.equal String.equal !prev_sg (Some g)) ->
+                 items_rev :=
+                   Group_divider (Wire_config.sub_group_label ~lang g)
+                   :: !items_rev
+             | None when Option.is_some !prev_sg ->
+                 items_rev :=
+                   Group_divider
+                     (Say.resolve lang (Say.make ~ko:"일반" ~en:"General"))
+                   :: !items_rev
+             | Some _ | None -> ());
+            prev_sg := sg;
+            items_rev := Group_field (idx, fields_arr.(idx)) :: !items_rev
+          end)
+        schema_fields;
+    let rows_arr = Array.of_list (List.rev !items_rev) in
+    let total_vrows = Array.length rows_arr in
+    let focused_vpos =
+      let rec find i =
+        if i >= total_vrows then 0
+        else
+          match rows_arr.(i) with
+          | Group_field (idx, _) when Int.equal idx form_state.focused -> i
+          | Group_divider _ | Group_field _ -> find (i + 1)
+      in
+      find 0
     in
-    let first_row =
-      if total_rows = 0 || fields_r.h <= 0 then 0
+    let vrow_heights =
+      Array.init total_vrows (fun i ->
+          match rows_arr.(i) with
+          | Group_divider _ -> 1
+          | Group_field (_, f) -> (
+              match f.error with Some _ -> 2 | None -> 1))
+    in
+    let start_vpos =
+      if total_vrows = 0 || fields_r.h <= 0 then 0
       else
-        let pos = Int.max 0 (Int.min (total_rows - 1) form_state.focused) in
+        let pos = Int.max 0 (Int.min (total_vrows - 1) focused_vpos) in
         let sum_to_pos = ref 0 in
         for i = 0 to pos do
-          sum_to_pos := !sum_to_pos + row_heights.(i)
+          sum_to_pos := !sum_to_pos + vrow_heights.(i)
         done;
         if !sum_to_pos <= fields_r.h then 0
         else
-          let used = ref row_heights.(pos) in
+          let used = ref vrow_heights.(pos) in
           let start = ref pos in
-          while !start > 0 && !used + row_heights.(!start - 1) <= fields_r.h do
+          while !start > 0 && !used + vrow_heights.(!start - 1) <= fields_r.h do
             decr start;
-            used := !used + row_heights.(!start)
+            used := !used + vrow_heights.(!start)
           done;
           !start
     in
@@ -700,154 +752,158 @@ let draw_section_form grid ~(rect : Rect.t) ~(theme : Theme.t) ~lang
     let right_edge = Rect.right fields_r - rpad in
     let y = ref fields_r.y in
     let bottom = Rect.bottom fields_r in
-    for idx = first_row to total_rows - 1 do
-      if !y < bottom then begin
-        let f = rows.(idx) in
-        let is_selected = Int.equal idx form_state.focused in
-        let is_focused = is_selected && insp_focused in
-        let row_bg_rgb =
-          if is_focused then theme.selection_bg
-          else if is_selected then theme.surface_2
-          else theme.surface_1
-        in
-        let rbg = Color.of_rgb row_bg_rgb in
-        let row_r = Rect.make ~x:fields_r.x ~y:!y ~w:fields_r.w ~h:1 in
-        Cell_grid.fill_rect ~clip:fields_r grid ~rect:row_r
-          ~style:(Typography.primary ~bg:rbg theme) ();
-        if is_focused then
-          Cell_grid.put_glyph ~clip:row_r grid ~x:rail_x ~y:!y
-            ~style:(Typography.accent ~bg:rbg ~bold:true theme)
-            Glyph.Left_rail;
-        let lbl_st =
-          if is_focused then Typography.anchor ~bg:rbg theme
-          else if is_selected then Typography.primary ~bg:rbg theme
-          else Typography.structure ~bg:rbg theme
-        in
-        ignore
-          (Cell_grid.put_text ~clip:row_r grid ~x:label_x ~y:!y
-             ~style:lbl_st
-             (Grapheme.truncate_to_width ~max_width:label_w
-                (Say.resolve lang f.label)));
-        let val_x = label_x + label_w + 2 in
-        let avail_right = Int.max 0 (right_edge - val_x) in
-        let chip = exception_chip ~lang ~theme ~bg:rbg ~hdr f in
-        let chip_w =
-          match chip with
-          | Some (s, _) -> Grapheme.display_width s
-          | None -> 0
-        in
-        let show_chip = chip_w > 0 && avail_right > chip_w + 8 in
-        let val_w =
-          if show_chip then avail_right - chip_w - 2 else avail_right
-        in
-        let val_str = format_inspector_value ~lang f.value in
-        let val_fg =
-          match f.value with
-          | Form.Bool_val true -> theme.status_ok
-          | Form.Bool_val false -> theme.text_muted
-          | Form.Secret_val { revealed = false; _ } -> theme.status_attention
-          | Form.Text_val _
-          | Form.Multiline_val _
-          | Form.Int_val _
-          | Form.Float_val _
-          | Form.Enum_val _
-          | Form.Secret_val { revealed = true; _ } ->
-              if f.read_only then theme.text_muted
-              else if is_focused then theme.text_bright
-              else theme.text_primary
-        in
-        let val_attrs =
-          if is_focused && form_state.editing then Attr.underline
-          else
-            match f.value with
-            | Form.Bool_val true -> Attr.bold
-            | Form.Bool_val false
-            | Form.Text_val _
-            | Form.Multiline_val _
-            | Form.Int_val _
-            | Form.Float_val _
-            | Form.Enum_val _
-            | Form.Secret_val _ ->
-                Attr.none
-        in
-        let val_st =
-          Style.make ~fg:(Color.of_rgb val_fg) ~bg:rbg ~attrs:val_attrs ()
-        in
-        if val_w > 0 then begin
-          let is_editing_this =
-            is_focused && form_state.editing
-            && Option.equal String.equal model.config.editing_field_key
-                 (Some f.key)
-          in
-          if is_editing_this then begin
-            let raw, cur =
+    for vpos = start_vpos to total_vrows - 1 do
+      if !y < bottom then
+        match rows_arr.(vpos) with
+        | Group_divider label ->
+            Card.draw_hairline ~pad_x:rpad ~label ~focused:false ~bg:bg_card
+              grid ~rect:fields_r ~y:!y ~theme;
+            incr y
+        | Group_field (idx, f) ->
+            let is_selected = Int.equal idx form_state.focused in
+            let is_focused = is_selected && insp_focused in
+            let row_bg_rgb =
+              if is_focused then theme.selection_bg
+              else if is_selected then theme.surface_2
+              else theme.surface_1
+            in
+            let rbg = Color.of_rgb row_bg_rgb in
+            let row_r = Rect.make ~x:fields_r.x ~y:!y ~w:fields_r.w ~h:1 in
+            Cell_grid.fill_rect ~clip:fields_r grid ~rect:row_r
+              ~style:(Typography.primary ~bg:rbg theme) ();
+            if is_focused then
+              Cell_grid.put_glyph ~clip:row_r grid ~x:rail_x ~y:!y
+                ~style:(Typography.accent ~bg:rbg ~bold:true theme)
+                Glyph.Left_rail;
+            let lbl_st =
+              if is_focused then Typography.anchor ~bg:rbg theme
+              else if is_selected then Typography.primary ~bg:rbg theme
+              else Typography.structure ~bg:rbg theme
+            in
+            ignore
+              (Cell_grid.put_text ~clip:row_r grid ~x:label_x ~y:!y
+                 ~style:lbl_st
+                 (Grapheme.truncate_to_width ~max_width:label_w
+                    (Say.resolve lang f.label)));
+            let val_x = label_x + label_w + 2 in
+            let avail_right = Int.max 0 (right_edge - val_x) in
+            let chip = grouped_exception_chip ~lang ~theme ~bg:rbg ~hdr f in
+            let chip_w =
+              match chip with
+              | Some (s, _) -> Grapheme.display_width s
+              | None -> 0
+            in
+            let show_chip = chip_w > 0 && avail_right > chip_w + 8 in
+            let val_w =
+              if show_chip then avail_right - chip_w - 2 else avail_right
+            in
+            let val_str = format_inspector_value ~lang f.value in
+            let val_fg =
               match f.value with
-              | Form.Secret_val { revealed = false; _ } ->
-                  (val_str, String.length val_str)
+              | Form.Bool_val true -> theme.status_ok
+              | Form.Bool_val false -> theme.text_muted
+              | Form.Secret_val { revealed = false; _ } -> theme.status_attention
               | Form.Text_val _
               | Form.Multiline_val _
               | Form.Int_val _
               | Form.Float_val _
-              | Form.Bool_val _
               | Form.Enum_val _
               | Form.Secret_val { revealed = true; _ } ->
-                  let buf = model.config.editing_buffer in
-                  (buf, Config_store.clamp_edit_cursor buf model.config.editing_cursor)
+                  if f.read_only then theme.text_muted
+                  else if is_focused then theme.text_bright
+                  else theme.text_primary
             in
-            let raw_len = String.length raw in
-            let before = String.sub raw 0 cur in
-            let after = String.sub raw cur (raw_len - cur) in
-            let marked = before ^ "▏" ^ after in
-            let rendered =
-              if Grapheme.display_width marked <= val_w then marked
+            let val_attrs =
+              if is_focused && form_state.editing then Attr.underline
               else
-                let budget = Int.max 1 (val_w - 1) in
-                let keep_before = Int.max 1 ((budget * 2) / 3) in
-                let head_s =
-                  if Grapheme.display_width before > keep_before then
-                    "…" ^ Grapheme.suffix_within_width ~limit:keep_before before
-                  else before
-                in
-                Grapheme.truncate_to_width ~max_width:val_w
-                  (head_s ^ "▏" ^ after)
+                match f.value with
+                | Form.Bool_val true -> Attr.bold
+                | Form.Bool_val false
+                | Form.Text_val _
+                | Form.Multiline_val _
+                | Form.Int_val _
+                | Form.Float_val _
+                | Form.Enum_val _
+                | Form.Secret_val _ ->
+                    Attr.none
             in
-            ignore
-              (Cell_grid.put_text ~clip:row_r grid ~x:val_x ~y:!y
-                 ~style:val_st rendered)
-          end
-          else
-            ignore
-              (Cell_grid.put_text ~clip:row_r grid ~x:val_x ~y:!y
-                 ~style:val_st
-                 (Grapheme.truncate_to_width ~max_width:val_w val_str))
-        end;
-        (match chip with
-         | Some (cs, cst) when show_chip ->
-             ignore
-               (Cell_grid.put_text ~clip:row_r grid
-                  ~x:(right_edge - chip_w) ~y:!y ~style:cst cs)
-         | Some _ | None -> ());
-        incr y;
-        (match f.error with
-         | Some err when !y < bottom ->
-             let err_r = Rect.make ~x:fields_r.x ~y:!y ~w:fields_r.w ~h:1 in
-             let err_st =
-               Typography.status ~bg:bg_card ~bold:true theme
-                 Theme.Status_critical
-             in
-             Cell_grid.put_glyph ~clip:err_r grid ~x:rail_x ~y:!y
-               ~style:err_st Glyph.Left_rail;
-             ignore
-               (Cell_grid.put_text ~clip:err_r grid ~x:label_x ~y:!y
-                  ~style:err_st
-                  (Grapheme.truncate_to_width
-                     ~max_width:(Int.max 0 (right_edge - label_x))
-                     (Glyph.to_utf8 Glyph.Live_failing
-                      ^ " "
-                      ^ Say.resolve lang err)));
-             incr y
-         | Some _ | None -> ())
-      end
+            let val_st =
+              Style.make ~fg:(Color.of_rgb val_fg) ~bg:rbg ~attrs:val_attrs ()
+            in
+            if val_w > 0 then begin
+              let is_editing_this =
+                is_focused && form_state.editing
+                && Option.equal String.equal model.config.editing_field_key
+                     (Some f.key)
+              in
+              if is_editing_this then begin
+                let raw, cur =
+                  match f.value with
+                  | Form.Secret_val { revealed = false; _ } ->
+                      (val_str, String.length val_str)
+                  | Form.Text_val _
+                  | Form.Multiline_val _
+                  | Form.Int_val _
+                  | Form.Float_val _
+                  | Form.Bool_val _
+                  | Form.Enum_val _
+                  | Form.Secret_val { revealed = true; _ } ->
+                      let buf = model.config.editing_buffer in
+                      (buf, Config_store.clamp_edit_cursor buf model.config.editing_cursor)
+                in
+                let raw_len = String.length raw in
+                let before = String.sub raw 0 cur in
+                let after = String.sub raw cur (raw_len - cur) in
+                let marked = before ^ "▏" ^ after in
+                let rendered =
+                  if Grapheme.display_width marked <= val_w then marked
+                  else
+                    let budget = Int.max 1 (val_w - 1) in
+                    let keep_before = Int.max 1 ((budget * 2) / 3) in
+                    let head_s =
+                      if Grapheme.display_width before > keep_before then
+                        "…" ^ Grapheme.suffix_within_width ~limit:keep_before before
+                      else before
+                    in
+                    Grapheme.truncate_to_width ~max_width:val_w
+                      (head_s ^ "▏" ^ after)
+                in
+                ignore
+                  (Cell_grid.put_text ~clip:row_r grid ~x:val_x ~y:!y
+                     ~style:val_st rendered)
+              end
+              else
+                ignore
+                  (Cell_grid.put_text ~clip:row_r grid ~x:val_x ~y:!y
+                     ~style:val_st
+                     (Grapheme.truncate_to_width ~max_width:val_w val_str))
+            end;
+            (match chip with
+             | Some (cs, cst) when show_chip ->
+                 ignore
+                   (Cell_grid.put_text ~clip:row_r grid
+                      ~x:(right_edge - chip_w) ~y:!y ~style:cst cs)
+             | Some _ | None -> ());
+            incr y;
+            (match f.error with
+             | Some err when !y < bottom ->
+                 let err_r = Rect.make ~x:fields_r.x ~y:!y ~w:fields_r.w ~h:1 in
+                 let err_st =
+                   Typography.status ~bg:bg_card ~bold:true theme
+                     Theme.Status_critical
+                 in
+                 Cell_grid.put_glyph ~clip:err_r grid ~x:rail_x ~y:!y
+                   ~style:err_st Glyph.Left_rail;
+                 ignore
+                   (Cell_grid.put_text ~clip:err_r grid ~x:label_x ~y:!y
+                      ~style:err_st
+                      (Grapheme.truncate_to_width
+                         ~max_width:(Int.max 0 (right_edge - label_x))
+                         (Glyph.to_utf8 Glyph.Live_failing
+                          ^ " "
+                          ^ Say.resolve lang err)));
+                 incr y
+             | Some _ | None -> ())
     done;
     (* 3. Dedicated 4-row Tier-4 italic focused field key/help/diff footer *)
     if footer_h >= 3 then begin
@@ -1068,7 +1124,9 @@ let render_settings_tree_pane grid ~(rect : Rect.t) ~(theme : Theme.t)
               | Config_store.Tree_section s
                 when String.equal s.section_id sid ->
                   Some i
-              | Config_store.Tree_section _ | Config_store.Tree_category _ ->
+              | Config_store.Tree_section _
+              | Config_store.Tree_category _
+              | Config_store.Tree_models_catalog_toggle _ ->
                   find (i + 1)
           in
           find 0
@@ -1156,6 +1214,51 @@ let render_settings_tree_pane grid ~(rect : Rect.t) ~(theme : Theme.t)
               ignore
                 (Cell_grid.put_text ~clip:row_r grid ~x:!rx ~y:py
                    ~style:(Typography.whisper ~bg:rbg theme) count_s)
+        | Config_store.Tree_models_catalog_toggle
+            { expanded; model_count; dirty_count } ->
+            let is_sel = Int.equal idx effective_sel_idx in
+            let rbg =
+              Color.of_rgb
+                (if is_sel && tree_focused then theme.selection_bg
+                 else if is_sel then theme.surface_2
+                 else theme.surface_1)
+            in
+            Cell_grid.fill_rect ~clip:body_r grid ~rect:row_r
+              ~style:(Typography.primary ~bg:rbg theme) ();
+            if is_sel && tree_focused then
+              Cell_grid.put_glyph ~clip:row_r grid ~x:body_r.x ~y:py
+                ~style:
+                  (Style.make ~fg:(Color.of_rgb theme.accent) ~bg:rbg
+                     ~attrs:Attr.bold ())
+                Glyph.Left_rail;
+            let chev =
+              if expanded then Glyph.to_utf8 Glyph.Expand_open
+              else Glyph.to_utf8 Glyph.Expand_closed
+            in
+            let lbl =
+              Say.resolve lang
+                (Say.make
+                   ~ko:(Printf.sprintf "%s 모델 카탈로그 (%d개)" chev model_count)
+                   ~en:(Printf.sprintf "%s Models Catalog (%d)" chev model_count))
+            in
+            let left_x = body_r.x + 3 in
+            let right_edge = Rect.right body_r - 1 in
+            let dirty_w = if dirty_count > 0 then 2 else 0 in
+            let max_w = Int.max 0 (right_edge - left_x - dirty_w) in
+            let st =
+              if is_sel && tree_focused then Typography.anchor ~bg:rbg theme
+              else Typography.whisper ~bg:rbg theme
+            in
+            if max_w > 0 then
+              ignore
+                (Cell_grid.put_text ~clip:row_r grid ~x:left_x ~y:py ~style:st
+                   (Grapheme.truncate_to_width ~max_width:max_w lbl));
+            if dirty_count > 0 then
+              Cell_grid.put_glyph ~clip:row_r grid ~x:(right_edge - 1) ~y:py
+                ~style:
+                  (Typography.status ~bg:rbg ~bold:true theme
+                     Theme.Status_attention)
+                Glyph.Live_healthy
         | Config_store.Tree_section sec ->
             let is_sel = Int.equal idx effective_sel_idx in
             let rbg =
@@ -1172,7 +1275,8 @@ let render_settings_tree_pane grid ~(rect : Rect.t) ~(theme : Theme.t)
                   (Style.make ~fg:(Color.of_rgb theme.accent) ~bg:rbg
                      ~attrs:Attr.bold ())
                 Glyph.Left_rail;
-            let left_x = body_r.x + 3 in
+            let indent = if sec.is_catalog_group then 4 else 3 in
+            let left_x = body_r.x + indent in
             let right_edge = Rect.right body_r - 1 in
             let right_str, right_st =
               if sec.dirty_count > 0 then
@@ -1526,11 +1630,8 @@ let render_settings_inspector_pane grid ~(rect : Rect.t) ~(theme : Theme.t)
         | Observed.Value _ | Observed.Absent | Observed.Unreported ->
             if not (String.equal (String.trim model.config.search_query) "") then
               Say.resolve lang
-                (Say.make
-                   ~ko:
-                     "검색어와 일치하는 설정 항목이 없습니다. 모델과 계정은 [Ctrl+L] 모델 화면에 있습니다."
-                   ~en:
-                     "No configuration fields match. Models and accounts are on the [Ctrl+L] Models screen.")
+                (Say.make ~ko:"검색어와 일치하는 설정 항목이 없습니다."
+                   ~en:"No configuration fields match the search query.")
             else
               let counts = Config_store.focus_counts model.config in
               if
@@ -1562,7 +1663,7 @@ let render_settings_inspector_pane grid ~(rect : Rect.t) ~(theme : Theme.t)
               msg))
     end
     else
-      draw_section_form grid ~rect:form_r ~theme ~lang ~pad_x
+      draw_grouped_section_form grid ~rect:form_r ~theme ~lang ~pad_x
         ~hdr:section_header ~form_state ~schema_fields ~model ~insp_focused;
     if not (Rect.is_empty dry_r) then
       render_dry_run_pane ~scroll:model.config.dry_run_scroll_offset grid

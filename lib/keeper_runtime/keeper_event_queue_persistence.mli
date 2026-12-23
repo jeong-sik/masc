@@ -262,6 +262,7 @@ val discover_keeper_names_with_durable_state :
     Dangling file links remain candidates for the authoritative reader to
     reject. [issues] preserves failed entry inspection and invalid directory
     names separately. [read_error] renders those same issues for diagnostics. *)
+
 val load_selections_with_errors :
   base_path:string -> keeper_name:string -> selections_with_errors
 (** The durable queue read with typed read errors, projected through
@@ -777,6 +778,13 @@ val enqueue_stimulus_if_absent_result :
     full durable state, pending and transition outbox. Retry a visible but
     unconfirmed write through the same strict snapshot and publication path.
     A new scheduled entry also needs a fresh occurrence at this owner. *)
+
+val enqueue_tool_results :
+  after_commit:(Keeper_event_queue.t -> unit) ->
+  base_path:string -> keeper_name:string -> Keeper_event_queue.tool_result_ready list ->
+  (Keeper_event_queue_state.result_wakes, string) result
+(** Confirm one durable snapshot for the whole discovery pass. The caller
+    may publish a wake only after strict confirmation, including on retry. *)
 
 val unique_delivery_seen_result :
   already_delivered:(unit -> (bool, string) result) ->

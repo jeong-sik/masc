@@ -424,7 +424,7 @@ describe('Settings → Providers & Models (HostProvidersPanel)', () => {
       expect(container.querySelector('[data-testid="host-cli-oauth-codex_cli"]')).not.toBeNull()
       expect(container.querySelector('[data-testid="host-add-models-openai"]')).not.toBeNull()
     })
-    // The host panel holds no personal accounts: those are Account → 제공자 계정.
+    // The host panel holds no personal accounts: those are Account → 모델 계정.
     expect(container.querySelector('[data-testid="personal-provider-accounts-section"]')).toBeNull()
 
     // A Worker skips the CanAdmin setupInventory and runtimeConfigRaw reads and gets no host login.

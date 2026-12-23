@@ -2,7 +2,7 @@
     Pure lifecycle phase derivation, condition updates, symbolic entry actions,
     and transition evaluation are proved in
     [proofs/keeper_state_machine/KeeperStateMachineLaws.v] and extracted to
-    [Keeper_state_machine_laws]. This module owns total constructor bijections,
+    [Keeper_state_machine_laws]. This module owns the event payload projection,
     lifecycle string formatting, wall-clock timestamp passthrough, and
     [Attribution.t] envelope rendering. *)
 
@@ -13,46 +13,6 @@
 include Keeper_state_machine_types
 
 module Laws = Keeper_state_machine_laws
-
-let phase_to_laws : phase -> Laws.phase = function
-  | Offline -> Laws.Offline
-  | Running -> Laws.Running
-  | Draining -> Laws.Draining
-  | Paused -> Laws.Paused
-  | Stopped -> Laws.Stopped
-  | Crashed -> Laws.Crashed
-  | Restarting -> Laws.Restarting
-;;
-
-let phase_of_laws : Laws.phase -> phase = function
-  | Laws.Offline -> Offline
-  | Laws.Running -> Running
-  | Laws.Draining -> Draining
-  | Laws.Paused -> Paused
-  | Laws.Stopped -> Stopped
-  | Laws.Crashed -> Crashed
-  | Laws.Restarting -> Restarting
-;;
-
-let conditions_to_laws (c : conditions) : Laws.conditions =
-  { Laws.launch_pending = c.launch_pending
-  ; fiber_alive = c.fiber_alive
-  ; operator_paused = c.operator_paused
-  ; stop_requested = c.stop_requested
-  ; restart_requested = c.restart_requested
-  ; drain_complete = c.drain_complete
-  }
-;;
-
-let conditions_of_laws (c : Laws.conditions) : conditions =
-  { launch_pending = c.Laws.launch_pending
-  ; fiber_alive = c.Laws.fiber_alive
-  ; operator_paused = c.Laws.operator_paused
-  ; stop_requested = c.Laws.stop_requested
-  ; restart_requested = c.Laws.restart_requested
-  ; drain_complete = c.Laws.drain_complete
-  }
-;;
 
 (* Exhaustive mapping with no wildcard catch-all: adding a constructor to
    [event] surfaces a compile error here rather than silently inheriting
@@ -96,44 +56,27 @@ let entry_action_of_laws
   Log_lifecycle { event_name; detail }
 ;;
 
-let is_terminal phase = Laws.is_terminal (phase_to_laws phase)
-
-(* ── derive_phase ──────────────────────────────────────── *)
-
-let derive_phase (c : conditions) : phase =
-  phase_of_laws (Laws.derive_phase (conditions_to_laws c))
-;;
-
-(* ── Condition Updaters ────────────────────────────────── *)
-
-let update_conditions (c : conditions) (ev : event) : conditions =
-  conditions_of_laws (Laws.update_conditions (conditions_to_laws c) (event_to_laws ev))
-;;
+let is_terminal = Laws.is_terminal
+let derive_phase = Laws.derive_phase
+let update_conditions c ev = Laws.update_conditions c (event_to_laws ev)
 
 (* ── apply_event ───────────────────────────────────────── *)
 
 let apply_event ~current_phase ~conditions ~event ~now =
-  match
-    Laws.apply_event
-      (phase_to_laws current_phase)
-      (conditions_to_laws conditions)
-      (event_to_laws event)
-  with
+  match Laws.apply_event current_phase conditions (event_to_laws event) with
   | Laws.Ok_tr step ->
     Ok
-      { prev_phase = phase_of_laws step.Laws.prev_phase
-      ; new_phase = phase_of_laws step.Laws.new_phase
-      ; updated_conditions = conditions_of_laws step.Laws.updated_conditions
+      { prev_phase = step.Laws.prev_phase
+      ; new_phase = step.Laws.new_phase
+      ; updated_conditions = step.Laws.updated_conditions
       ; entry_actions = List.map (entry_action_of_laws ~event) step.Laws.entry_actions
       ; timestamp = now
       }
   | Laws.Err_tr (Laws.Terminal_state_err current) ->
     Error
       (Terminal_state
-         { current = phase_of_laws current; attempted_event = event_to_string event })
-  | Laws.Err_tr (Laws.Invalid_transition_err (from_p, to_p)) ->
-    let from_phase = phase_of_laws from_p in
-    let to_phase = phase_of_laws to_p in
+         { current; attempted_event = event_to_string event })
+  | Laws.Err_tr (Laws.Invalid_transition_err (from_phase, to_phase)) ->
     Error
       (Invalid_transition
          { from_phase

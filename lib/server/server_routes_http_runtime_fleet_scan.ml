@@ -242,8 +242,11 @@ let running_keeper_names ?base_path () =
        | Keeper_state_machine.Restarting -> None)
   |> sorted_unique_strings
 
+let paused_names ~registry_paused_names (durable_scan : paused_keeper_scan) =
+  sorted_unique_strings (registry_paused_names @ durable_scan.names)
+
 let paused_keepers_health_json_of_scan ~registry_paused_names durable_scan =
-  let names = sorted_unique_strings (registry_paused_names @ durable_scan.names) in
+  let names = paused_names ~registry_paused_names durable_scan in
   `Assoc [
     ("count", `Int (List.length names));
     ("names", `List (List.map (fun name -> `String name) names));
@@ -510,6 +513,7 @@ let keeper_phase_snapshot ?base_path () =
                   | Keeper_registry.Operator_interrupt
                   | Keeper_registry.Turn_consecutive_failures _
                   | Keeper_registry.Provider_runtime_error _
+                  | Keeper_registry.Turn_effect_review _
                   | Keeper_registry.Fiber_unresolved _
                   | Keeper_registry.Exception _ ) )
             | Fleet_health_failing, None
@@ -1271,6 +1275,150 @@ let active_task_owner_fiber_scan reading ~executable_names =
 
 
 
+(* What one scan concludes about the fleet. The full health response writes all
+   of it; the fleet stream sends the grade and whether somebody has to act. *)
+type fleet_judgement = {
+  status : Keeper_fleet_grade.t;
+  blocker : Keeper_fleet_blocker.t option;
+  operator_action_required : bool;
+  keeper_bootstrap_enabled : bool;
+  keeper_bootstrap_blocked : bool;
+  configuration_blocked_names : string list;
+  all_target_keepers_configuration_blocked : bool;
+  turn_configuration_error_names : string list;
+  active_task_owner_scan : active_task_owner_fiber_scan;
+  active_task_owner_without_executable_fiber : bool;
+  no_executable_keeper_fibers : bool;
+  reaction_capacity_shortfall_count : int;
+  reaction_capacity_below_target : bool;
+}
+
+let judge_fleet
+    ~meta_reading
+    ~(autoboot_scan : autoboot_keeper_scan)
+    ?(phase_snapshot : keeper_phase_snapshot option)
+    ~(execution_snapshot : keeper_execution_snapshot)
+    ?keeper_bootstrap_enabled:keeper_bootstrap_enabled_override
+    ~paused_autoboot_count
+    () =
+  let target_count = List.length autoboot_scan.autoboot_names in
+  let keeper_bootstrap_enabled =
+    match keeper_bootstrap_enabled_override with
+    | Some value -> value
+    | None -> Env_config.KeeperBootstrap.enabled ()
+  in
+  let executable_names = execution_snapshot.executable_names in
+  let executable_count = List.length executable_names in
+  let autoboot_target_set = string_set_of_list autoboot_scan.autoboot_names in
+  let is_autoboot_target name = String_set.mem name autoboot_target_set in
+  (* The unscoped reading: every failing keeper whose reason is
+     Turn_configuration_error, which with recovering partitions the failing
+     count exactly. *)
+  let turn_configuration_error_names =
+    match phase_snapshot with
+    | Some snapshot -> snapshot.configuration_blocked_names
+    | None -> []
+  in
+  (* The same names against the autoboot target set. This answers an autoboot
+     question -- would the fleet the operator auto-boots come up blocked -- so
+     a configuration-blocked keeper outside it (manual activation, booted on
+     request) is absent here while still counting in failing. *)
+  let configuration_blocked_names =
+    List.filter is_autoboot_target turn_configuration_error_names
+  in
+  let turn_configuration_error = not (List.is_empty turn_configuration_error_names) in
+  let all_target_keepers_configuration_blocked =
+    target_count > 0 && List.length configuration_blocked_names >= target_count
+  in
+  let active_task_owner_scan =
+    match meta_reading with
+    | Some reading -> active_task_owner_fiber_scan reading ~executable_names
+    | None -> empty_active_task_owner_fiber_scan
+  in
+  let active_task_owner_without_executable_fiber =
+    not (List.is_empty active_task_owner_scan.active_task_owner_without_executable_fibers)
+  in
+  let backlog_observation_degraded =
+    List.exists
+      (fun (source, _) -> String.equal source "backlog")
+      active_task_owner_scan.active_task_owner_scan_errors
+  in
+  let no_executable_keeper_fibers = target_count > 0 && executable_count = 0 in
+  let reaction_capacity_shortfall_count =
+    max 0 (target_count - executable_count)
+  in
+  let reaction_capacity_below_target =
+    target_count > 0 && reaction_capacity_shortfall_count > 0
+  in
+  let keeper_bootstrap_blocked =
+    (not keeper_bootstrap_enabled)
+    && (no_executable_keeper_fibers || reaction_capacity_below_target)
+  in
+  let status =
+    if no_executable_keeper_fibers then Keeper_fleet_grade.Fleet_blocked
+    else if all_target_keepers_configuration_blocked then Keeper_fleet_grade.Fleet_blocked
+    else if turn_configuration_error then Keeper_fleet_grade.Fleet_degraded
+    else if reaction_capacity_below_target then Keeper_fleet_grade.Fleet_degraded
+    else if active_task_owner_without_executable_fiber
+    then Keeper_fleet_grade.Fleet_degraded
+    else if backlog_observation_degraded then Keeper_fleet_grade.Fleet_degraded
+    else Keeper_fleet_grade.Fleet_ok
+  in
+  (* Which keepers are not running is bootable minus executable, and both
+     lists ship in the health response. The subtraction belongs to whoever
+     reads them, so it is not precomputed here. *)
+  let blocker =
+    if keeper_bootstrap_blocked then Some Keeper_fleet_blocker.Keeper_bootstrap_disabled
+    else if no_executable_keeper_fibers
+    then Some Keeper_fleet_blocker.No_executable_keeper_fibers
+    else if turn_configuration_error
+    then Some Keeper_fleet_blocker.Turn_configuration_error
+    else if reaction_capacity_below_target
+    then Some Keeper_fleet_blocker.Reaction_capacity_below_target
+    else if active_task_owner_without_executable_fiber
+    then Some Keeper_fleet_blocker.Active_task_owner_without_executable_fiber
+    else if paused_autoboot_count > 0
+    then Some Keeper_fleet_blocker.Durable_paused_autoboot_enabled
+    else None
+  in
+  { status
+  ; blocker
+    (* [backlog_observation_degraded] belongs here because [status] above
+       already counts it. The dashboard reads the health schema through an
+       equality, not two independent fields: store-normalizers.ts asserts
+       [operator_action_required === (status !== 'ok')] and, when the two
+       disagree, discards the whole payload for a synthesized row reading
+       status "blocked" with blocker "current_fact_invalid" -- a severity the
+       fleet never reported and a blocker name the server never sends, with
+       every real count replaced by null.
+
+       That disagreement is reachable on its own. The term is true when the
+       active-task-owner scan carries a "backlog" error, and one of those is
+       raised on a *successful* mirror recovery, where
+       [observation.recovered_from] is [Some _] because the primary backlog
+       file could not be read. Every Keeper can be healthy and this term
+       still fires alone, leaving the other five false. It is worth an
+       operator's attention on its own terms: the primary backlog is
+       unreadable, and the recovery path already logs a warning. *)
+  ; operator_action_required =
+      no_executable_keeper_fibers
+      || turn_configuration_error
+      || reaction_capacity_below_target
+      || keeper_bootstrap_blocked
+      || active_task_owner_without_executable_fiber
+      || backlog_observation_degraded
+  ; keeper_bootstrap_enabled
+  ; keeper_bootstrap_blocked
+  ; configuration_blocked_names
+  ; all_target_keepers_configuration_blocked
+  ; turn_configuration_error_names
+  ; active_task_owner_scan
+  ; active_task_owner_without_executable_fiber
+  ; no_executable_keeper_fibers
+  ; reaction_capacity_shortfall_count
+  ; reaction_capacity_below_target
+  }
+
 let keeper_fleet_safety_health_json
     ~meta_reading
     ~bootable_names
@@ -1279,17 +1427,25 @@ let keeper_fleet_safety_health_json
     ~execution_snapshot
     ?base_path
     ?reaction_capacity_names
-    ?keeper_bootstrap_enabled:keeper_bootstrap_enabled_override
+    ?keeper_bootstrap_enabled
     ~phase_counts
     ~paused_keepers_json
     () =
-  let bootable_count = List.length bootable_names in
-  let target_count = List.length autoboot_scan.autoboot_names in
-  let keeper_bootstrap_enabled =
-    match keeper_bootstrap_enabled_override with
-    | Some value -> value
-    | None -> Env_config.KeeperBootstrap.enabled ()
+  let paused_count_of key =
+    match paused_keepers_json with
+    | `Assoc fields ->
+        (match List.assoc_opt key fields with
+       | Some (`Int count) -> count
+       | _ -> 0)
+    | _ -> 0
   in
+  let paused_total_count = paused_count_of "count" in
+  let paused_autoboot_count = paused_count_of "autoboot_enabled_count" in
+  let judgement =
+    judge_fleet ~meta_reading ~autoboot_scan ?phase_snapshot ~execution_snapshot
+      ?keeper_bootstrap_enabled ~paused_autoboot_count ()
+  in
+  let active_task_owner_scan = judgement.active_task_owner_scan in
   let runtime_base_path =
     match base_path with
     | Some _ as value -> value
@@ -1297,8 +1453,6 @@ let keeper_fleet_safety_health_json
       current_server_state_opt ()
       |> Option.map (fun state -> (Mcp_server.workspace_config state).base_path)
   in
-  let executable_names = execution_snapshot.executable_names in
-  let executable_count = List.length executable_names in
   let running_names =
     match phase_snapshot with
     | Some snapshot -> snapshot.running_names
@@ -1312,248 +1466,139 @@ let keeper_fleet_safety_health_json
     | Some snapshot -> snapshot.recovering_names
     | None -> []
   in
-  let autoboot_target_set = string_set_of_list autoboot_scan.autoboot_names in
-  let is_autoboot_target name = String_set.mem name autoboot_target_set in
-  let configuration_blocked_names =
-    match phase_snapshot with
-    | Some snapshot ->
-      List.filter is_autoboot_target snapshot.configuration_blocked_names
-    | None -> []
+  let count_field name values = name, `Int (List.length values) in
+  let names_field name values =
+    name, `List (List.map (fun value -> `String value) values)
   in
-  let configuration_blocked_count = List.length configuration_blocked_names in
-  (* The unscoped reading of the same snapshot fact. [configuration_blocked_*]
-     above answers an autoboot question -- would the fleet the operator
-     auto-boots come up blocked -- and filters to the autoboot target set, so
-     a configuration-blocked keeper outside it (manual activation, booted on
-     request) is invisible there while still counting in failing. This pair
-     names every failing keeper whose reason is Turn_configuration_error,
-     which with recovering partitions the failing count exactly. *)
-  let turn_configuration_error_names =
-    match phase_snapshot with
-    | Some snapshot -> snapshot.configuration_blocked_names
-    | None -> []
+  let rows_field name to_json rows = name, `List (List.map to_json rows) in
+  let read_error_json subject (name, error) =
+    `Assoc [ (subject, `String name); ("error", `String error) ]
   in
-  let turn_configuration_error_count = List.length turn_configuration_error_names in
-  let all_target_keepers_configuration_blocked =
-    target_count > 0 && configuration_blocked_count >= target_count
-  in
-  let active_task_owner_scan =
-    match meta_reading with
-    | Some reading -> active_task_owner_fiber_scan reading ~executable_names
-    | None -> empty_active_task_owner_fiber_scan
-  in
-  let active_task_owner_without_executable_fiber_names =
-    active_task_owner_scan.active_task_owner_without_executable_fibers
-    |> List.filter_map (fun row -> row.keeper_name)
-    |> sorted_unique_strings
-  in
-  let active_task_owner_without_executable_fiber_count =
-    List.length active_task_owner_scan.active_task_owner_without_executable_fibers
-  in
-  let non_keeper_active_task_owner_count =
-    List.length active_task_owner_scan.non_keeper_active_task_owners
-  in
-  let excluded_keeper_active_task_owner_count =
-    List.length active_task_owner_scan.excluded_keeper_active_task_owners
-  in
-  let active_task_owner_without_executable_fiber =
-    active_task_owner_without_executable_fiber_count > 0
-  in
-  let backlog_observation_degraded =
-    List.exists
-      (fun (source, _) -> String.equal source "backlog")
-      active_task_owner_scan.active_task_owner_scan_errors
-  in
-  let completion_authority_pending_task_count =
-    List.length active_task_owner_scan.completion_authority_pending_tasks
-  in
-  let completion_authority_pending = completion_authority_pending_task_count > 0 in
-  let no_executable_keeper_fibers = target_count > 0 && executable_count = 0 in
-  let reaction_capacity_shortfall_count =
-    max 0 (target_count - executable_count)
-  in
-  let reaction_capacity_below_target =
-    target_count > 0 && reaction_capacity_shortfall_count > 0
-  in
-  let keeper_bootstrap_blocked =
-    (not keeper_bootstrap_enabled)
-    && (no_executable_keeper_fibers || reaction_capacity_below_target)
-  in
-  let paused_total_count =
-    match paused_keepers_json with
-    | `Assoc fields ->
-        (match List.assoc_opt "count" fields with
-       | Some (`Int count) -> count
-       | _ -> 0)
-    | _ -> 0
-  in
-  let paused_autoboot_count =
-    match paused_keepers_json with
-    | `Assoc fields ->
-        (match List.assoc_opt "autoboot_enabled_count" fields with
-       | Some (`Int count) -> count
-       | _ -> 0)
-    | _ -> 0
-  in
-  let status =
-    if no_executable_keeper_fibers then Keeper_fleet_grade.Fleet_blocked
-    else if all_target_keepers_configuration_blocked then Keeper_fleet_grade.Fleet_blocked
-    else if turn_configuration_error_count > 0 then Keeper_fleet_grade.Fleet_degraded
-    else if reaction_capacity_below_target then Keeper_fleet_grade.Fleet_degraded
-    else if active_task_owner_without_executable_fiber
-    then Keeper_fleet_grade.Fleet_degraded
-    else if backlog_observation_degraded then Keeper_fleet_grade.Fleet_degraded
-    else Keeper_fleet_grade.Fleet_ok
-  in
-  (* Which keepers are not running is bootable minus executable, and both
-     lists ship in this response. The subtraction belongs to whoever reads
-     them, so it is not precomputed here. *)
-  let blocker =
-    if keeper_bootstrap_blocked then Some Keeper_fleet_blocker.Keeper_bootstrap_disabled
-    else if no_executable_keeper_fibers
-    then Some Keeper_fleet_blocker.No_executable_keeper_fibers
-    else if turn_configuration_error_count > 0
-    then Some Keeper_fleet_blocker.Turn_configuration_error
-    else if reaction_capacity_below_target
-    then Some Keeper_fleet_blocker.Reaction_capacity_below_target
-    else if active_task_owner_without_executable_fiber
-    then Some Keeper_fleet_blocker.Active_task_owner_without_executable_fiber
-    else if paused_autoboot_count > 0
-    then Some Keeper_fleet_blocker.Durable_paused_autoboot_enabled
-    else None
+  let completion_authority_pending_tasks =
+    active_task_owner_scan.completion_authority_pending_tasks
   in
   `Assoc
     [ "schema", `String Keeper_fleet_blocker.reading_schema
-    ; "status", `String (Keeper_fleet_grade.wire_name status)
+    ; "status", `String (Keeper_fleet_grade.wire_name judgement.status)
     ; ( "blocker"
-      , Json_util.string_opt_to_json (Option.map Keeper_fleet_blocker.wire_name blocker) )
-    ; "keeper_bootstrap_enabled", `Bool keeper_bootstrap_enabled
+      , Json_util.string_opt_to_json
+          (Option.map Keeper_fleet_blocker.wire_name judgement.blocker) )
+    ; "keeper_bootstrap_enabled", `Bool judgement.keeper_bootstrap_enabled
       (* The setting the Keeper heartbeat loop reads for its periodic turns,
          read the same way, so a runtime override shows on the next scan. *)
     ; ( "proactive_interval_sec"
       , `Int (Runtime_params.get Runtime_settings.keeper_keepalive_interval_sec) )
     ; ( "keeper_bootstrap_blocker"
-      , if keeper_bootstrap_blocked
+      , if judgement.keeper_bootstrap_blocked
         then
           `String
             (Keeper_fleet_blocker.wire_name
                Keeper_fleet_blocker.Keeper_bootstrap_disabled)
         else `Null )
-    ; "bootable_keeper_count", `Int bootable_count
-    ; ( "bootable_keeper_names"
-      , `List (List.map (fun name -> `String name) bootable_names) )
-    ; "autoboot_enabled_keeper_count", `Int target_count
-    ; ( "autoboot_enabled_keeper_names"
-      , `List (List.map (fun name -> `String name) autoboot_scan.autoboot_names) )
-    ; ( "autoboot_enabled_read_errors"
-      , `List
-          (List.map
-             (fun (keeper, error) ->
-               `Assoc [ ("keeper", `String keeper); ("error", `String error) ])
-             autoboot_scan.read_errors) )
+    ; count_field "bootable_keeper_count" bootable_names
+    ; names_field "bootable_keeper_names" bootable_names
+    ; count_field "autoboot_enabled_keeper_count" autoboot_scan.autoboot_names
+    ; names_field "autoboot_enabled_keeper_names" autoboot_scan.autoboot_names
+    ; rows_field "autoboot_enabled_read_errors" (read_error_json "keeper")
+        autoboot_scan.read_errors
     ; "running_keeper_fiber_count", `Int phase_counts.running
-    ; "running_keeper_names", `List (List.map (fun name -> `String name) running_names)
+    ; names_field "running_keeper_names" running_names
     ; "failing_keeper_fiber_count", `Int phase_counts.failing
     ; "recovering_keeper_fiber_count", `Int phase_counts.recovering
-    ; ( "recovering_keeper_names"
-      , `List (List.map (fun name -> `String name) recovering_names) )
-    ; "configuration_blocked_keeper_count", `Int configuration_blocked_count
-    ; ( "configuration_blocked_keeper_names"
-      , `List (List.map (fun name -> `String name) configuration_blocked_names) )
-    ; "turn_configuration_error_keeper_count", `Int turn_configuration_error_count
-    ; ( "turn_configuration_error_keeper_names"
-      , `List (List.map (fun name -> `String name) turn_configuration_error_names) )
+    ; names_field "recovering_keeper_names" recovering_names
+    ; count_field "configuration_blocked_keeper_count"
+        judgement.configuration_blocked_names
+    ; names_field "configuration_blocked_keeper_names"
+        judgement.configuration_blocked_names
+    ; count_field "turn_configuration_error_keeper_count"
+        judgement.turn_configuration_error_names
+    ; names_field "turn_configuration_error_keeper_names"
+        judgement.turn_configuration_error_names
     ; ( "all_target_keepers_configuration_blocked"
-      , `Bool all_target_keepers_configuration_blocked )
-    ; "executable_keeper_fiber_count", `Int executable_count
-    ; ( "executable_keeper_names"
-      , `List (List.map (fun name -> `String name) executable_names) )
-    ; "target_reaction_capacity_count", `Int target_count
-    ; "no_executable_keeper_fibers", `Bool no_executable_keeper_fibers
+      , `Bool judgement.all_target_keepers_configuration_blocked )
+    ; count_field "executable_keeper_fiber_count" execution_snapshot.executable_names
+    ; names_field "executable_keeper_names" execution_snapshot.executable_names
+    ; count_field "target_reaction_capacity_count" autoboot_scan.autoboot_names
+    ; "no_executable_keeper_fibers", `Bool judgement.no_executable_keeper_fibers
     ; ( "active_task_owner_without_executable_fiber"
-      , `Bool active_task_owner_without_executable_fiber )
-    ; ( "active_task_owner_without_executable_fiber_count"
-      , `Int active_task_owner_without_executable_fiber_count )
-    ; ( "active_task_owner_without_executable_fiber_names"
-      , `List
-          (List.map
-             (fun name -> `String name)
-             active_task_owner_without_executable_fiber_names) )
-    ; ( "active_task_owner_without_executable_fiber_tasks"
-      , `List
-          (List.map
-             active_task_owner_without_executable_fiber_json
-             active_task_owner_scan.active_task_owner_without_executable_fibers) )
-    ; "completion_authority_pending", `Bool completion_authority_pending
-    ; ( "completion_authority_pending_task_count"
-      , `Int completion_authority_pending_task_count )
-    ; ( "completion_authority_pending_tasks"
-      , `List
-          (List.map
-             completion_authority_pending_task_json
-             active_task_owner_scan.completion_authority_pending_tasks) )
+      , `Bool judgement.active_task_owner_without_executable_fiber )
+    ; count_field "active_task_owner_without_executable_fiber_count"
+        active_task_owner_scan.active_task_owner_without_executable_fibers
+    ; names_field "active_task_owner_without_executable_fiber_names"
+        (active_task_owner_scan.active_task_owner_without_executable_fibers
+         |> List.filter_map
+              (fun (row : active_task_owner_without_executable_fiber) -> row.keeper_name)
+         |> sorted_unique_strings)
+    ; rows_field "active_task_owner_without_executable_fiber_tasks"
+        active_task_owner_without_executable_fiber_json
+        active_task_owner_scan.active_task_owner_without_executable_fibers
+    ; ( "completion_authority_pending"
+      , `Bool (not (List.is_empty completion_authority_pending_tasks)) )
+    ; count_field "completion_authority_pending_task_count"
+        completion_authority_pending_tasks
+    ; rows_field "completion_authority_pending_tasks"
+        completion_authority_pending_task_json completion_authority_pending_tasks
     ; ( "completion_authority_pending_semantics"
       , `String
           "AwaitingVerification obligations awaiting a verdict from the system \
            LLM completion-authority lane; producer ownership is retained for \
            task identity but this row is never a Keeper fleet blocker" )
-    ; ( "non_keeper_active_task_owner_count"
-      , `Int non_keeper_active_task_owner_count )
-    ; ( "non_keeper_active_task_owners"
-      , `List
-          (List.map
-             non_keeper_active_task_owner_json
-             active_task_owner_scan.non_keeper_active_task_owners) )
+    ; count_field "non_keeper_active_task_owner_count"
+        active_task_owner_scan.non_keeper_active_task_owners
+    ; rows_field "non_keeper_active_task_owners" non_keeper_active_task_owner_json
+        active_task_owner_scan.non_keeper_active_task_owners
     ; ( "non_keeper_active_task_owner_semantics"
       , `String
           "active tasks owned by people or Services the authorization log \
            knows; visible for operators but not keeper fleet blockers" )
-    ; ( "excluded_keeper_active_task_owner_count"
-      , `Int excluded_keeper_active_task_owner_count )
-    ; ( "excluded_keeper_active_task_owners"
-      , `List
-          (List.map
-             excluded_keeper_active_task_owner_json
-             active_task_owner_scan.excluded_keeper_active_task_owners) )
+    ; count_field "excluded_keeper_active_task_owner_count"
+        active_task_owner_scan.excluded_keeper_active_task_owners
+    ; rows_field "excluded_keeper_active_task_owners"
+        excluded_keeper_active_task_owner_json
+        active_task_owner_scan.excluded_keeper_active_task_owners
     ; ( "excluded_keeper_active_task_owner_semantics"
       , `String excluded_keeper_active_task_owner_semantics )
     ; ( "active_task_owner_fiber_scan_semantics"
       , `String active_task_owner_fiber_scan_semantics )
-    ; ( "active_task_owner_scan_error_count"
-      , `Int (List.length active_task_owner_scan.active_task_owner_scan_errors) )
-    ; ( "active_task_owner_scan_errors"
-      , `List
-          (List.map
-             (fun (source, error) ->
-               `Assoc [ ("source", `String source); ("error", `String error) ])
-             active_task_owner_scan.active_task_owner_scan_errors) )
-    ; "reaction_capacity_below_target", `Bool reaction_capacity_below_target
-    ; "reaction_capacity_shortfall_count", `Int reaction_capacity_shortfall_count
+    ; count_field "active_task_owner_scan_error_count"
+        active_task_owner_scan.active_task_owner_scan_errors
+    ; rows_field "active_task_owner_scan_errors" (read_error_json "source")
+        active_task_owner_scan.active_task_owner_scan_errors
+    ; ( "reaction_capacity_below_target"
+      , `Bool judgement.reaction_capacity_below_target )
+    ; ( "reaction_capacity_shortfall_count"
+      , `Int judgement.reaction_capacity_shortfall_count )
     ; "paused_keeper_count", `Int paused_total_count
     ; "paused_autoboot_enabled_keeper_count", `Int paused_autoboot_count
-      (* [backlog_observation_degraded] belongs here because [status] above
-         already counts it. The dashboard reads this schema through an
-         equality, not two independent fields: store-normalizers.ts:594 asserts
-         [operator_action_required === (status !== 'ok')] and, when the two
-         disagree, discards the whole payload for a synthesized row reading
-         status "blocked" with blocker "current_fact_invalid" -- a severity the
-         fleet never reported and a blocker name the server never sends, with
-         every real count replaced by null.
-
-         That disagreement is reachable on its own. The term is true when the
-         active-task-owner scan carries a "backlog" error, and one of those is
-         raised on a *successful* mirror recovery (:947-953), where
-         [observation.recovered_from] is [Some _] because the primary backlog
-         file could not be read. Every Keeper can be healthy and this term
-         still fires alone, leaving the other five false. It is worth an
-         operator's attention on its own terms: the primary backlog is
-         unreadable, and the recovery path already logs a warning. *)
-    ; ( "operator_action_required"
-      , `Bool
-          (no_executable_keeper_fibers
-           || turn_configuration_error_count > 0
-           || reaction_capacity_below_target
-           || keeper_bootstrap_blocked
-           || active_task_owner_without_executable_fiber
-           || backlog_observation_degraded) )
+    ; "operator_action_required", `Bool judgement.operator_action_required
     ]
+
+(* The phases are read before the metadata files, as in the full health scan:
+   a Keeper that starts in between is one the next reading counts. *)
+let fleet_stream_reading (config : Workspace.config) =
+  let base_path = config.base_path in
+  let phases = keeper_phase_snapshot ~base_path () in
+  let reading =
+    read_keeper_metas config
+      ~profile_snapshot:(Keeper_types_profile.read_keeper_profile_snapshot ~base_path)
+  in
+  let { paused_scan; autoboot_scan; bootable_names } =
+    keeper_fleet_meta_scan ~include_paused_details:false reading
+  in
+  let execution_snapshot = keeper_execution_snapshot reading in
+  let judgement =
+    judge_fleet ~meta_reading:(Some reading) ~autoboot_scan ~phase_snapshot:phases
+      ~execution_snapshot
+      ~paused_autoboot_count:(List.length paused_scan.autoboot_enabled_names) ()
+  in
+  { Fleet_stream.status = judgement.status
+  ; operator_action_required = judgement.operator_action_required
+  ; bootable_count = List.length bootable_names
+  ; running_count = phases.counts.running
+  ; executable_count = List.length execution_snapshot.executable_names
+  ; failing_count = phases.counts.failing
+  ; recovering_count = phases.counts.recovering
+  ; paused_count =
+      List.length
+        (paused_names ~registry_paused_names:(registry_paused_keeper_names ()) paused_scan)
+  }

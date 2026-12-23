@@ -3,8 +3,7 @@
     §12.3).
 
     Each row is read from what the writer holds ({!Librarian_writers.held})
-    when the section is computed. [/health?full=1] answers from the full
-    health snapshot, so its rows are as old as that snapshot's last refresh.
+    when the section is computed, which is when [/health?full=1] is asked.
     Nothing is written to disk, so a restart shows the boot's rows. The rows
     carry closed tokens and numbers only. A slot is named by its declared id;
     no provider text, claim or answer goes in. The level is

@@ -1,5 +1,6 @@
 /** What a row of the connect window is doing, and what came of the last press. */
 
+import type { BilingualCopy } from '../../../lib/copy'
 import type { NotSaved } from '../save-line'
 import type { StepAnswer } from './check-steps'
 import type { Connected, Connecting } from './connect-account'
@@ -19,8 +20,11 @@ export type Check =
   | { readonly kind: 'asking' }
   /** There is no model to ask it for yet. */
   | { readonly kind: 'nothing' }
-  /** `heard` is `null` when no answer came: the stream ended early, or there was no way to ask. */
-  | { readonly kind: 'over'; readonly heard: Heard | null }
+  | { readonly kind: 'over'; readonly heard: Heard }
+  /** It was not asked. `message` is empty when the server gave no reason. */
+  | { readonly kind: 'unasked'; readonly message: string }
+  /** It was asked, or may have been, and no answer came to this page. */
+  | { readonly kind: 'cut' }
 
 /** The account a row has in hand. */
 export interface RowAccount {
@@ -43,19 +47,28 @@ export type Phase =
 /** Why something was not done. */
 export type Undone =
   | { readonly kind: 'refused'; readonly refusals: readonly ConnectRefusal[] }
-  | Exclude<NotSaved, { readonly kind: 'refused' }>
+  /** What it was for has changed so much that it can no longer be done. `says` is what happened. */
+  | { readonly kind: 'gone'; readonly says: BilingualCopy | null }
+  | Exclude<NotSaved, { readonly kind: 'refused' | 'gone' }>
 
 /** What the last press came to, where the account itself does not show it. */
 export type RowOutcome =
   | { readonly kind: 'undone'; readonly act: Act; readonly why: Undone }
-  /** No answer came, and the settings do not tell whether it was done. The account is asked then. */
-  | { readonly kind: 'unheard'; readonly act: 'sign_in' | 'replace_key' }
+  /** No answer came, and the settings do not tell whether it was done. An account that is here is asked then. */
+  | { readonly kind: 'unheard'; readonly act: 'sign_in' | 'sign_in_again' | 'replace_key' }
+  /** No answer came to a connection, and this account is new since. Only the person can say whether it is theirs. */
+  | { readonly kind: 'perhaps'; readonly account: string; readonly put: Put; readonly first: FirstModel | null }
   | { readonly kind: 'taken_back'; readonly warnings: readonly string[] }
+
+/** What stays of an outcome once its row has moved on: only what the person is asked. */
+export const questionOf = (outcome: RowOutcome | null): RowOutcome | null => (outcome?.kind === 'perhaps' ? outcome : null)
 
 export interface RowState {
   readonly phase: Phase
   readonly account: RowAccount | null
   readonly outcome: RowOutcome | null
+  /** A login that was done, and has connected no account yet. The next try goes on from there. */
+  readonly finishedLogin: string | null
 }
 
 export interface ToConnect {
@@ -64,7 +77,7 @@ export interface ToConnect {
   readonly first: FirstModel | null
 }
 
-export const IDLE: RowState = { phase: { kind: 'idle' }, account: null, outcome: null }
+export const IDLE: RowState = { phase: { kind: 'idle' }, account: null, outcome: null, finishedLogin: null }
 
 /** What the form of a row goes by. While the row has an account in hand, what is going on is about that, and is said with it. */
 export const ofForm = (state: RowState): RowState => (state.account ? IDLE : state)

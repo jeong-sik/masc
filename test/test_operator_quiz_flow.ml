@@ -117,7 +117,7 @@ let wrote ?(text = "facts") quiz =
 let verdict quiz session_id response =
   let session = session quiz session_id in
   let posed = List.hd session.posed in
-  Grading.verdict_name (ok "verdict" (Grading.verdict posed response (Session.judgments_of session posed.question_id)))
+  Grading.verdict_name (ok "verdict" (Grading.verdict session posed response))
 
 let grade_failures quiz session_id =
   List.filter_map (function
@@ -339,7 +339,7 @@ let a_disputed_choice_is_graded_again_and_the_judgment_overrides_the_key state =
   let session = session quiz session_id in
   let posed = List.hd session.posed in
   check_string "verdict" "incorrect" (verdict quiz session_id (R.Chose [ "a" ]));
-  check_int "changed" 1 (ok "changed" (Grading.changed_verdicts posed (R.Chose [ "a" ]) (Session.judgments_of session "q1")))
+  check_int "changed" 1 (ok "changed" (Grading.changed_verdicts session posed (R.Chose [ "a" ])))
 
 (* Python counts the pages read; here the page the question does not cite
    is taken off disk, and a dispute that read it would fail. *)
@@ -404,6 +404,79 @@ let a_dispute_after_a_final_grade_failure_lists_a_new_request state =
   ignore (disputed quiz ~action:"d-1" ~ask_id:(ask_id quiz session_id) "please grade it");
   check_strings "listed" [ ask_id quiz session_id ^ "-grade-q1-1" ] (request_ids (grade_requests quiz))
 
+let an_objection_whose_grade_failed_is_asked_again_with_its_note state =
+  let quiz = quiz state in
+  let _, ask_id = chose quiz in
+  ignore (disputed quiz ~action:"d-1" ~ask_id "plans too");
+  quiz.host.grade <- (fun _ -> Some (`Assoc [ "status", `String "outcome_unknown" ]));
+  run quiz.host quiz.flow;
+  check_int "none listed" 0 (List.length (grade_requests quiz));
+  quiz.host.author <- (fun _ -> None);
+  ignore (compose ~action:"act-2" ~opened_at:11. quiz);
+  check_strings "the note goes along" [ "plans too" ]
+    (List.map (fun request -> str (get "note" (get "dispute" (exact_payload request)))) (grade_requests quiz))
+
+let the_same_action_finishes_a_dispute_that_was_cut_off state =
+  let quiz = quiz state in
+  let _, ask_id = chose quiz in
+  (* The dispute line without its grade request, as a torn write leaves it. *)
+  ok "append" (Q.Log.append (Q.Log.create state)
+    [ Event.Grading (Event.Disputed { ask_id; question_id = "q1"; note = "plans too"; action_request_id = "d-1" }) ]);
+  check_int "none listed" 0 (List.length (grade_requests quiz));
+  let request_id = disputed quiz ~action:"d-1" ~ask_id "plans too" in
+  check_strings "listed" [ request_id ] (request_ids (grade_requests quiz));
+  check_string "once" request_id (disputed quiz ~action:"d-1" ~ask_id "plans too");
+  check_int "still one" 1 (List.length (grade_requests quiz))
+
+let remove_page state digest =
+  Sys.remove (ok "path" (Addon_records.Blobs.path (Q.Log.blobs state Q.Log.Pages) digest))
+
+let sent_along quiz =
+  let dispute = get "dispute" (exact_payload (one "grade requests" (grade_requests quiz))) in
+  str (get "note" dispute) :: List.map (fun r -> str (get "text" r)) (items (get "records" dispute))
+
+let a_missing_page_does_not_stop_the_quiz_after_an_ungraded_objection ~cited state =
+  let quiz = quiz state in
+  let first, _ = chose quiz in
+  quiz.host.board <- quiz.host.board @ [ post 4 "a lane holds one worker"; post 5 "a grant names a source";
+                                         post 6 "a cursor marks the last page" ];
+  let second = asked ~action:"act-2" quiz [ first_quote ] in
+  answer quiz second [ R.Chose [ "a" ] ];
+  ignore (disputed quiz ~action:"d-1" ~ask_id:(ask_id quiz second) "plans too");
+  quiz.host.grade <- status "outcome_unknown";
+  run quiz.host quiz.flow;
+  check_int "none listed" 0 (List.length (grade_requests quiz));
+  let digests session_id =
+    List.map (fun (read : Event.Material_read.t) -> read.digest) (session quiz session_id).material in
+  (* A page of another quiz, and one of this quiz: the page that the question
+     cites, or the other one. *)
+  remove_page state (List.hd (digests first));
+  remove_page state (List.nth (digests second) (if cited then 0 else 1));
+  quiz.flow <- Flow.create ~state ~prompts ~fits:all_fit;
+  ignore (compose ~action:"act-3" ~opened_at:12. quiz);
+  check_strings "the note, and the record while it is kept"
+    ("plans too" :: (if cited then [] else [ "a lane holds one worker" ])) (sent_along quiz);
+  let dispute = get "dispute" (exact_payload (one "grade requests" (grade_requests quiz))) in
+  check_strings "the record that is missing" (if cited then [ "p-4" ] else [])
+    (match get "missing_records" dispute with
+     | `Null -> []
+     | sources -> List.map (fun source -> str (get "pin" source)) (items sources))
+
+let a_cut_off_dispute_names_the_request_of_the_next_quiz ~judged state =
+  let quiz = quiz state in
+  let _, ask_id = chose quiz in
+  ok "append" (Q.Log.append (Q.Log.create state)
+    [ Event.Grading (Event.Disputed { ask_id; question_id = "q1"; note = "plans too"; action_request_id = "d-1" }) ]);
+  quiz.host.author <- (fun _ -> None);
+  ignore (compose ~action:"act-2" ~opened_at:11. quiz);
+  let request_id = one "grade requests" (request_ids (grade_requests quiz)) in
+  quiz.host.grade <- (if judged then judging "incorrect" else status "outcome_unknown");
+  run quiz.host quiz.flow;
+  let events = log_events quiz in
+  check_string "the finished request" request_id (disputed quiz ~action:"d-1" ~ask_id "plans too");
+  check_string "again" request_id (disputed quiz ~action:"d-1" ~ask_id "plans too");
+  check_int "nothing written" events (log_events quiz)
+
 (* -- Asking an item again. -- *)
 
 let a_session_with_no_new_record_still_asks_a_missed_item_again state =
@@ -467,6 +540,14 @@ let () =
       case "a disputed choice is graded again" a_disputed_choice_is_graded_again_and_the_judgment_overrides_the_key;
       case "a dispute reads back only the cited page" a_dispute_reads_back_only_the_page_its_question_cites;
       case "the same dispute again writes nothing" the_same_dispute_again_writes_nothing;
+      case "an objection whose grade failed keeps its note" an_objection_whose_grade_failed_is_asked_again_with_its_note;
+      case "the same action finishes a dispute that was cut off" the_same_action_finishes_a_dispute_that_was_cut_off;
+      case "a missing page does not stop the next quiz"
+        (a_missing_page_does_not_stop_the_quiz_after_an_ungraded_objection ~cited:false);
+      case "a missing cited page does not stop the next quiz"
+        (a_missing_page_does_not_stop_the_quiz_after_an_ungraded_objection ~cited:true);
+      case "a cut off dispute names a failed request" (a_cut_off_dispute_names_the_request_of_the_next_quiz ~judged:false);
+      case "a cut off dispute names a judged request" (a_cut_off_dispute_names_the_request_of_the_next_quiz ~judged:true);
       case "a dispute that cannot be taken writes nothing" a_dispute_that_cannot_be_taken_is_refused_and_writes_nothing;
       case "a row offers a dispute exactly when the flow takes one"
         a_question_row_offers_a_dispute_exactly_when_the_flow_takes_one;

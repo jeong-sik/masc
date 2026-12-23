@@ -8,7 +8,10 @@ import { authSession, resetAuthStateForTests } from '../../core/auth'
 import { keeperBarSlot, screenShortSide, viewportHeight, viewportWidth } from '../../shell/shell-state'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { KeeperHeader } from './keeper-header'
-import { decodeKeeperRoster } from './keepers-api'
+import { decodeKeeperRoster, mapRelayKeeperRosterPage } from './keepers-api'
+import rosterQuery, { type KeepersApiRosterQuery } from '../../__generated__/KeepersApiRosterQuery.graphql'
+import { fetchRelayQuery, resetRelayEnvironmentForTest } from '../../core/relay-environment'
+import { makeKeepersRosterGqlEnvelope } from '../../test-support/keepers-graphql'
 import type { KeeperRosterItem, KeeperWaitingHead } from './types'
 
 const keeper = (heads: readonly KeeperWaitingHead[]): KeeperRosterItem => ({
@@ -68,7 +71,7 @@ describe('the Keeper header on a phone on its side', () => {
     const bar = document.createElement('div')
     document.body.append(bar)
     const size = { width: viewportWidth.value, height: viewportHeight.value, short: screenShortSide.value }
-    vi.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json({ error: { message: '연결 끊김' } }, { status: 500 }))
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async () => Response.json({ error: { message: '연결 끊김' } }, { status: 500 }))
     const active_turn = {
       lane: 'chat_operation', started_at_unix: 10,
       preview: {
@@ -88,22 +91,47 @@ describe('the Keeper header on a phone on its side', () => {
       expect(bar.querySelector('[role="alert"]')).toBeNull()
     } finally {
       act(() => { viewportWidth.value = size.width; viewportHeight.value = size.height; screenShortSide.value = size.short; keeperBarSlot.value = null })
-      resetAuthStateForTests()
+      act(() => { resetAuthStateForTests() })
       bar.remove()
     }
   })
 })
 
 describe('the waiting rows of the Keeper header', () => {
+  it('reads the current action and the associated receipt separately through the compiled roster query', async () => {
+    const observation = {
+      ...keeper([]), operator_disposition: 'effect_review_required', operator_disposition_reason: 'terminal_effect_failed',
+      receipt_disposition: { kind: 'retry_later', reason: 'provider_runtime_error' },
+    }
+    const body = makeKeepersRosterGqlEnvelope({ keepers: [observation] })
+    try {
+      const result = await fetchRelayQuery<KeepersApiRosterQuery>(rosterQuery, {}, {
+        fetchImpl: async () => new Response(JSON.stringify(body), {
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      })
+      if (!result.ok) throw new Error(result.error.message)
+      const mapped = mapRelayKeeperRosterPage(result.value.keepers, 1)
+      if (!mapped.ok) throw new Error(mapped.error.message)
+      const row = mapped.value.listing.rows[0]!
+      expect(row.operator_disposition).toBe(observation.operator_disposition)
+      expect(row.operator_disposition_reason).toBe(observation.operator_disposition_reason)
+      expect(row.receipt_disposition).toEqual(observation.receipt_disposition)
+    } finally {
+      resetRelayEnvironmentForTest()
+    }
+  })
+
   it('separates the last failed request from the current runtime and never promotes a fallback attempt', () => {
     const endedAt = '2026-12-12T14:19:58Z'
     const terminal = {
       kind: 'candidate', runtime_id: 'earlier-path', attempt: 0, summary: 'attempt detail',
       failure: { cause: { kind: 'provider_quota_exhausted', detail: 'attempt detail' } },
     }
-    const renderHeader = (state: string, disposition: string, final: unknown) => {
+    const renderHeader = (state: string, disposition: string, final: unknown, recorded?: unknown) => {
       const [entry] = decodeKeeperRoster({ keepers: [{
         ...keeper([]), operator_disposition: disposition, operator_disposition_reason: 'provider_runtime_error',
+        ...(recorded === undefined ? {} : { receipt_disposition: recorded }),
         runtime_lane_observation: {
           state, turn: { ended_at: endedAt }, evidence: { failures: [terminal], terminal: final },
         },
@@ -132,6 +160,14 @@ describe('the waiting rows of the Keeper header', () => {
     expect(view.container.textContent?.split('attempt detail')).toHaveLength(2)
     view.rerender(renderHeader('observed', 'retry_later', { ...terminal, failure: { cause: { kind: 'provider_rate_limited' } } }))
     expect(view.getByTestId('keeper-last-provider-request').textContent).toContain('제공자 요청 빈도 제한')
+    view.rerender(renderHeader('observed', 'effect_review_required', terminal, {
+      kind: 'retry_later', reason: 'provider_runtime_error',
+    }))
+    expect(view.getByTestId('keeper-last-provider-request').textContent).toContain('earlier-path')
+    view.rerender(renderHeader('observed', 'retry_later', terminal, null))
+    expect(view.queryByTestId('keeper-last-provider-request')).toBeNull()
+    view.rerender(renderHeader('observed', 'retry_later', terminal, { kind: 'pass_next_model', reason: 'runtime_fallback' }))
+    expect(view.queryByTestId('keeper-last-provider-request')).toBeNull()
     for (const [state, disposition, final] of [
       ['observed', 'pass_next_model', terminal],
       ['observed', 'retry_later', { kind: 'not_observed' }],

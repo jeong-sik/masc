@@ -46,6 +46,11 @@ export function isOfTheKey({ code }: ConnectRefusal): boolean {
   return code === 'not_a_key' || code === 'key_refused'
 }
 
+/** Whether the login itself was turned down, so that it takes a new one. */
+export function isOfTheLogin({ code }: ConnectRefusal): boolean {
+  return code === 'login_not_finished' || code === 'already_connected' || code === 'not_on_this_computer'
+}
+
 /** A reason of a save comes with the place it holds for. */
 export function connectRefusalWords(refusal: ConnectRefusal, settings: ModelSettings): string {
   switch (refusal.code) {

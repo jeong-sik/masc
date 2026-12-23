@@ -1,6 +1,7 @@
 /** A service a person can connect an account of. Pressed, it unfolds to what that takes, and nothing else opens for it. */
 
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
+import { resolveCopy } from '../../../lib/copy'
 import { html } from '../../../lib/html'
 import { isDismissEscape } from '../../../lib/keyboard'
 import { ShellIcon } from '../../../shell/icons'
@@ -8,16 +9,19 @@ import { serviceNamed } from '../model-types'
 import { useModels } from '../models-view'
 import { askedOf } from '../standing-words'
 import { counted, say } from '../words'
+import { keepsOldWays } from '../who-uses-edits'
 import { BusyLine, OutcomeLines, PageLink, Press, TerminalLogin, useFocusAfter } from './connect-parts'
-import { planFor, type CallPlan } from './connect-plan'
+import { planFor, planWords, turnWords, type Picked } from './connect-plan'
 import { OWN_SERVER_ROW, serviceRow, type ConnectSession } from './connect-session'
 import type { WayIn } from './connect-account'
 import type { ConnectableService, OwnServer } from './connections-read'
 import { AddressForm, KeyForm } from './key-forms'
 import { LoginForm } from './login-form'
+import { PerhapsMine } from './perhaps-mine'
 import { PlanLine } from './plan-line'
 import { RowResult } from './row-result'
 import { IDLE, ofForm, type RowState } from './row-state'
+import type { LoginInput } from './sign-in'
 import { AccountAgain, WaitingAccounts, waitingWords } from './waiting-accounts'
 
 function wayWords({ way, installed, takesAnother }: ConnectableService): string {
@@ -56,7 +60,8 @@ function Fold({ session, row, state, label, side, connectable, body: kind, child
   const head = useRef<HTMLButtonElement>(null)
   const body = useRef<HTMLDivElement>(null)
   const bodyId = useId()
-  const isOpen = session.unfolded.value === row
+  const perhaps = state.outcome?.kind === 'perhaps' ? state.outcome : null
+  const isOpen = session.unfolded.value === row && perhaps === null
   const connected = state.account
   // A service is known by its name. Of the servers of one's own, each has the name it was given.
   const resultLabel = connectable ? label : stored.services.flatMap(({ accounts }) => accounts).find(({ name }) => name === connected?.name)?.label ?? label
@@ -67,6 +72,7 @@ function Fold({ session, row, state, label, side, connectable, body: kind, child
     item.current?.scrollIntoView({ block: 'nearest' })
   }, [isOpen, kind])
   useFocusAfter(connected !== null, item, '.mdl-way-head')
+  useFocusAfter(state.phase.kind === 'busy', item, '.mdl-way-head')
   return html`
     <li ref=${item} className="mdl-way" data-open=${isOpen ? 'true' : undefined} data-row=${row} data-testid="connect-service">
       <button
@@ -78,7 +84,8 @@ function Fold({ session, row, state, label, side, connectable, body: kind, child
         <${ShellIcon} name="chevron" size=${14} />
       </button>
       ${connected && html`<${RowResult} flow=${session.flow} row=${row} state=${state} account=${connected} label=${resultLabel} connectable=${connectable} />`}
-      ${!isOpen && connected === null && html`
+      ${perhaps && html`<${PerhapsMine} flow=${session.flow} row=${row} outcome=${perhaps} />`}
+      ${!isOpen && connected === null && perhaps === null && html`
         ${state.phase.kind === 'busy' && html`<div role="status"><${BusyLine} phase=${state.phase} /></div>`}
         <${OutcomeLines} outcome=${state.outcome} />
       `}
@@ -124,39 +131,42 @@ interface ServiceBodyProps {
 function OnlyOne({ session, service }: ServiceBodyProps) {
   const { stored } = useModels()
   const named = serviceNamed(stored, service.service)
-  const account = named?.accounts.find((one) => askedOf(named.kind, one)) ?? named?.accounts[0]
+  const account = named?.accounts.find(({ name }) => name === session.account) ?? named?.accounts.find((one) => askedOf(named.kind, one)) ?? named?.accounts[0]
   if (service.way.kind === 'open') return html`<p>${say('이 서버는 이미 연결했습니다.', 'This server is connected already.')}</p>`
   if (!named || !account) return null
   const asked = askedOf(named.kind, account)
   return html`
     <p>${asked === null
       ? say('로그인은 하나만 둘 수 있습니다. 바꾸려면 그 계정에서 다시 로그인하세요.', 'It keeps one login. To change it, sign in again to that account.')
-      : waitingWords(stored, account.name, asked)}</p>
+      : waitingWords(stored, named.kind, account, asked)}</p>
     <${AccountAgain} flow=${session.flow} service=${named} account=${account} connectable=${service} />
   `
 }
 
 function WaysIn({ session, service, state }: ServiceBodyProps) {
   const { stored } = useModels()
-  const [choice, setChoice] = useState<CallPlan | null>(null)
+  const [picked, setPicked] = useState<Picked | null>(null)
   const { flow } = session
   const row = serviceRow(service)
-  const plan = choice ?? planFor(stored, service)
+  const plan = planFor(stored, service, picked)
   const what = { plan, first: service.suggested }
   const isWaiting = state.phase.kind === 'busy'
   const login = state.phase.kind === 'signing_in' ? state.phase.login : null
+  const signIn = () => { void flow.signIn(row, service.service, what) }
   const connect = (way: WayIn) => { void flow.connect(row, { ...what, connecting: { service: service.service, with: way } }) }
   const named = serviceNamed(stored, service.service)
   const connecting = say('연결하는 중', 'Connecting')
   const { way } = service
   return html`
-    <${WaitingAccounts} flow=${flow} services=${named ? [named] : []} connectable=${service} />
+    <${WaitingAccounts} session=${session} services=${named ? [named] : []} connectable=${service} />
     ${way.kind === 'key' && html`<${KeyForm}
       outcome=${state.outcome} isWaiting=${isWaiting} page=${service.page} press=${say('연결', 'Connect')} waits=${connecting} onKey=${(key: string) => connect({ key })}
     />`}
     ${way.kind === 'login' && html`<${LoginForm}
-      connects=${true} login=${login} outcome=${state.outcome} isWaiting=${isWaiting} press=${say('로그인', 'Sign in')}
-      onStart=${() => { void flow.signIn(row, service.service, what) }} onSay=${(line: string) => { void flow.say(row, line) }} onStop=${() => flow.stopSignIn(row)}
+      connects=${true} login=${login} outcome=${state.outcome} isWaiting=${isWaiting}
+      press=${state.finishedLogin === null ? say('로그인', 'Sign in') : say('연결', 'Connect')}
+      onStart=${signIn} onAnew=${state.finishedLogin === null ? null : () => { flow.forgetLogin(row); signIn() }}
+      onSay=${(input: LoginInput) => { void flow.say(row, input) }} onStop=${() => flow.stopSignIn(row)}
     />`}
     ${way.kind === 'terminal' && html`<${TerminalLogin} command=${way.command} />`}
     ${(way.kind === 'terminal' || way.kind === 'open') && html`
@@ -167,7 +177,9 @@ function WaysIn({ session, service, state }: ServiceBodyProps) {
       </div>
       <${OutcomeLines} outcome=${state.outcome} isWaiting=${isWaiting} />
     `}
-    ${login === null && html`<${PlanLine} settings=${stored} placeable=${service} plan=${plan} onPick=${setChoice} />`}
+    ${login === null && html`<${PlanLine}
+      settings=${stored} placeable=${service} plan=${plan} turn=${turnWords(stored, service.service, plan)} picked=${picked} onPick=${setPicked}
+    />`}
   `
 }
 
@@ -188,6 +200,9 @@ export function ServiceRow({ session, service }: { readonly session: ConnectSess
   `
 }
 
+/** Which models it has is known once it is connected. */
+const ALONE = { kind: 'left_out' } as const
+
 export function OwnServerRow({ session, server }: { readonly session: ConnectSession; readonly server: OwnServer }) {
   const { stored } = useModels()
   const listed = session.look.value.connections?.services ?? []
@@ -198,13 +213,14 @@ export function OwnServerRow({ session, server }: { readonly session: ConnectSes
       session=${session} row=${OWN_SERVER_ROW} state=${state} label=${say('내 서버', 'Your own server')} body="address"
       side=${[accountsWords(server.connected), say('주소 적기', 'Write its address')]}
     >
-      <${WaitingAccounts} flow=${session.flow} services=${own} connectable=${undefined} />
+      <${WaitingAccounts} session=${session} services=${own} connectable=${undefined} />
       <${AddressForm}
         outcome=${ofForm(state).outcome} isWaiting=${ofForm(state).phase.kind !== 'idle'}
         onServer=${(address: { readonly address: string; readonly key: string | null }, name: string) => {
-          void session.flow.connect(OWN_SERVER_ROW, { connecting: { with: address, label: name }, plan: { kind: 'left_out' }, first: null })
+          void session.flow.connect(OWN_SERVER_ROW, { connecting: { with: address, label: name }, plan: ALONE, first: null })
         }}
       />
+      ${!keepsOldWays(stored) && html`<p className="mdl-hint">${resolveCopy(planWords(ALONE))}</p>`}
     <//>
   `
 }

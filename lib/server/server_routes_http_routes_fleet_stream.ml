@@ -1,146 +1,139 @@
-let max_queued_events = 64
-let stalled_after_s = Server_mcp_transport_http_headers.sse_stalled_after_s
+module Input = Server_observation_input
 
-let frame event =
-  let revision = Fleet_stream.Revision.to_int (Fleet_stream.revision_of_event event) in
-  Sse_wire.format_event_yojson ~id:revision (Fleet_stream.encode event)
+(* The scan reads the Keepers' registered phase and failures, their stored
+   metadata, which Keepers exist, the task backlog, and whether Keeper boot is
+   switched on. Every phase, failure and metadata change is announced as that
+   Keeper's row. *)
+let can_change_the_reading : Input.t -> bool = function
+  | Keeper { change = Row; _ }
+  | Every_keeper_row
+  | Dataset (Backlog | Runtime_config)
+  | Store Runtime_config -> true
+  | Keeper
+      { change =
+          ( Phase _ | Composite | Turn | Turn_preview | Chat | Native_tasks
+          | Child_content | Memory_journal | Async_requests | Asks
+          | Tool_approval_waits | Tool_approval_mode | Event_queue
+          | Waiting_inventory _ )
+      ; _
+      }
+  | Dataset
+      ( Repositories | Candle_ledger | Candle_shop_receipts | Verification_requests
+      | Keeper_metrics _ | Harness_verdicts | Goals | Keeper_oauth_attempts _
+      | Clients | Account_emails | Provider_usage | Provider_standing
+      | Runtime_alerts | Keeper_costs | Runtime_probe | Runtime_metrics | Lanes
+      | Machine_live _ | Memory_health _ | World_memory | Play_seats
+      | Dashboard_observation _ | Play_room _ | Lane_addons _
+      | Browser_observation _ | Patchbay )
+  | Store
+      ( Schedule | Pending_confirms | Goals | Skill_catalog | Lane_addon_exports
+      | Tools )
+  | Chat_operation _ | Gate _ | Connector _ | Board | Board_attention _
+  | Execution_invalidated | Agent_core _ | Telemetry_sample | Transport_state
+  | Telemetry_gap _ | Keeper_tool_call _ | Keeper_approval_audit _
+  | Workspace_agent_signal _ | Workspace_messages _ -> false
+;;
+
+(* One turn changes several rows, and many Keepers take turns at once. A change
+   is read no sooner than this after the previous change was, so one scan
+   answers all of them. *)
+let change_read_spacing_s = 2.0
+
+(* The scan opens every Keeper's metadata file. On a loaded host that has taken
+   6 to 10 seconds, which is still an answer. *)
+let scan_timeout_s = 20.0
+
+let follow ~sw ~clock ~changes ~scan ~send =
+  let told = ref Fleet_stream.nothing_told in
+  let revision = ref 0 in
+  let tell outcome =
+    match Fleet_stream.tell !told ~at:(Time_compat.now ()) outcome with
+    | None -> ()
+    | Some (now_told, event) ->
+      told := now_told;
+      incr revision;
+      send
+        (Sse_wire.format_event_yojson ~id:!revision
+           (Fleet_stream.encode ~revision:!revision event))
+  in
+  let failed : Proactive_refresh.failure -> unit = function
+    | Timed_out _ -> tell (Error Fleet_stream.Scan_timed_out)
+    | Raised _ -> tell (Error Fleet_stream.Scan_failed)
+  in
+  Proactive_refresh.start_on_change ~sw ~clock ~changes
+    ~config:
+      { (Proactive_refresh.default_config ~label:"fleet stream"
+           ~interval_s:Server_observation_retry.initial_delay_s)
+        with
+        timeout_s = scan_timeout_s
+      ; change_read_spacing_s
+      ; on_failure = Some failed
+      }
+    ~compute:scan
+    ~on_result:(fun fleet -> tell (Ok fleet))
+;;
+
+let scans : (string, Fleet_stream.fleet) Single_flight.t = Single_flight.create ()
+
+let shared_scan (config : Workspace.config) =
+  Single_flight.run scans ~key:config.base_path
+    ~submit:(Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__)
+    (fun () -> Server_routes_http_runtime_fleet_scan.fleet_stream_reading config)
 ;;
 
 (* Httpun adds no Content-Length to a streaming body, so closing the writer is
    the only end of the response; advertising keep-alive would make a client
    wait for an end that cannot be framed (same as [keeper_chat_stream_request_headers]). *)
-let response_headers ?request () =
-  let cors_headers =
-    match request with
-    | Some req -> Server_auth.public_read_cors_headers req
-    | None -> []
-  in
+let response_headers request =
   Httpun.Headers.of_list
     (Http_server_eio.Response.scoped_headers ()
-     @ cors_headers
+     @ Server_auth.public_read_cors_headers request
      @ Server_sse_headers.stream Revalidate)
 ;;
 
-let serve ?(scope_is_current = fun () -> true) ?scope_replaced ?request
-    ~sw ~clock ~subscribe ~stalled_after_s ~max_queued_events reqd =
-  let response =
-    Server_sse_response.respond ~sw ~clock ~stalled_after_s ~flush_headers_immediately:true reqd
-      (Httpun.Response.create ~headers:(response_headers ?request ()) `OK)
+let serve ~sw ~clock ~owner ~request reqd =
+  let config = Server_observer_scope.stream_config owner in
+  let output =
+    Server_sse_response.respond ~sw ~clock
+      ~stalled_after_s:Server_mcp_transport_http_headers.sse_stalled_after_s
+      ~flush_headers_immediately:true reqd
+      (Httpun.Response.create ~headers:(response_headers request) `OK)
   in
-  let send data : Server_sse_response.outcome =
-    if scope_is_current ()
-    then Server_sse_response.send response data
-    else (
-      Server_sse_response.close response;
-      Closed)
+  let send frame =
+    if Server_observer_scope.stream_is_current owner
+    then
+      (* A frame that did not reach the client closes the response, and that
+         ends this producer. *)
+      ignore (Server_sse_response.send output frame : Server_sse_response.outcome)
   in
-  (* Route through [Server_sse_response.serve] so a shutting-down [sw] closes
-     [response] instead of leaving an unclosed streaming HTTP body behind. *)
-  Server_sse_response.serve ~sw response (fun () ->
-    let outcome =
-      Eio.Switch.run (fun stream_sw ->
-        let queue = Server_sse_pump.Queue.create ~max_queued_events in
-        (* Nothing between subscribing and registering the removal can be
-           cancelled, so a cancelled stream cannot leave its subscription
-           behind. *)
-        let unsubscribe = subscribe ~on_event:(Server_sse_pump.Queue.push queue) in
-        Eio.Switch.on_release stream_sw unsubscribe;
-        let pump () =
-          Server_sse_pump.run ~source:(Server_sse_pump.Queue.source queue)
-            ~step:(fun event -> Server_sse_pump.Send (frame event))
-            ~closed:(fun () -> Server_sse_response.await_closed response)
-            ~send
-        in
-        match scope_replaced with
-        | None -> `Ended (pump ())
-        | Some replaced ->
-          Eio.Fiber.first
-            (fun () -> Eio.Promise.await replaced; `Scope_replaced)
-            (fun () -> `Ended (pump ())))
-    in
-    match outcome with
-    (* [Server_sse_response.send] logs a stalled frame with the request path. *)
-    | `Scope_replaced
-    | `Ended (Server_sse_pump.Client_gone | Server_sse_pump.Stalled | Server_sse_pump.Finished) -> ()
-    | `Ended Server_sse_pump.Source_stopped ->
-      Log.Server.warn
-        "Fleet stream closed: the client was %d events behind"
-        max_queued_events)
-;;
-
-let filter_names_for_caller ~state ~caller (names : Fleet_stream.Names.t) =
-  let visible keeper =
-    match Authz_keeper_state.engine_owner state.Authz_state.keepers keeper with
-    | Some Authz_keeper_state.Operator -> true
-    | Some (Authz_keeper_state.Person (owner, (_ : Authz_types.Keeper_id.t))) ->
-      (match caller.Auth_gate.principal with
-       | Authz_types.Principal.Human user_id -> Authz_types.User_id.equal user_id owner
-       | Authz_types.Principal.Service (_ : Authz_types.Service_id.t) -> false)
-    | None -> false
-  in
-  Fleet_stream.Names.to_list names
-  |> List.filter visible
-  |> Fleet_stream.Names.of_list
-;;
-
-let filter_fleet_for_caller ~state ~caller (fleet : Fleet_stream.fleet) =
-  let filter = filter_names_for_caller ~state ~caller in
-  { fleet with
-    fs_bootable_names = filter fleet.fs_bootable_names
-  ; fs_running_names = filter fleet.fs_running_names
-  ; fs_executable_names = filter fleet.fs_executable_names
-  ; fs_turn_configuration_error_names = filter fleet.fs_turn_configuration_error_names
-  }
-;;
-
-let project_event_for_caller caller_opt (event : Fleet_stream.event) =
-  match caller_opt with
-  | None -> event
-  | Some { Server_auth_context.caller; state } ->
-    (match event with
-     | Fleet_stream.Snapshot s ->
-       Fleet_stream.Snapshot { s with fleet = filter_fleet_for_caller ~state ~caller s.fleet }
-     | Fleet_stream.Changed c ->
-       Fleet_stream.Changed { c with fleet = filter_fleet_for_caller ~state ~caller c.fleet }
-     | Fleet_stream.Unavailable_snapshot _ | Fleet_stream.Degraded _ -> event)
+  Server_sse_response.serve ~sw output (fun () ->
+    Eio.Switch.run (fun stream_sw ->
+      let changes = Eio.Stream.create 1 in
+      let mutex = Stdlib.Mutex.create () in
+      (* Subscribed before the first scan: a change that lands while it runs is
+         scanned again. *)
+      Input.subscribe ~sw:stream_sw ~base_path:config.base_path
+        ~observer_instance_id:(Server_observer_scope.stream_instance owner)
+        (fun input ->
+          if can_change_the_reading input
+          then
+            Stdlib.Mutex.protect mutex (fun () ->
+              if Eio.Stream.is_empty changes then Eio.Stream.add changes ()));
+      follow ~sw:stream_sw ~clock ~changes ~scan:(fun () -> shared_scan config) ~send;
+      Server_observer_scope.await_stream_replaced owner))
 ;;
 
 let add_routes ~sw ~clock router =
   router
-  |> Server_route.get
-       Server_route.Read_auth
-       Fleet_stream.stream_path
+  |> Server_route.get Server_route.Read_auth Fleet_stream.stream_path
        (fun state request reqd ->
-          let caller_opt = Server_auth_context.current () in
-          let scope = Mcp_server.workspace_scope state in
-          let scope_is_current () =
-            Option.exists (fun active -> active == state) (Server_auth.current_server_state ())
-            && Mcp_server.Workspace_scope_epoch.equal scope.epoch
-                 (Mcp_server.workspace_scope state).epoch
-          in
-          let refuse error =
-            let json, status = Server_auth.read_workspace_precondition_error_response error in
-            Http_server_eio.Response.json_value ~status ~request json reqd
-          in
-          match Server_auth.validate_read_workspace_precondition ~config:scope.config request with
-          | Error error -> refuse error
-          | Ok _ ->
-          match Server_routes_http_runtime.fleet_stream_hub_for_scope ~state ~scope with
-          | None -> refuse Workspace.Workspace_precondition_failed
-          | Some _ when not (scope_is_current ()) ->
-              refuse Workspace.Workspace_precondition_failed
-          | Some hub ->
-          let subscribe ~on_event =
-            Fleet_stream_hub.subscribe hub ~on_event:(fun event ->
-              if scope_is_current () then on_event (project_event_for_caller caller_opt event))
-          in
-          serve ~scope_is_current
-            ~scope_replaced:(Mcp_server.workspace_scope_replaced scope)
-            ~request
-            ~sw
-            ~clock
-            ~subscribe
-            ~stalled_after_s
-            ~max_queued_events
-            reqd)
+         let owner = Server_observer_scope.capture_stream ~state in
+         match
+           Server_auth.validate_read_workspace_precondition
+             ~config:(Server_observer_scope.stream_config owner) request
+         with
+         | Ok _ -> serve ~sw ~clock ~owner ~request reqd
+         | Error error ->
+           let json, status = Server_auth.read_workspace_precondition_error_response error in
+           Http_server_eio.Response.json_value ~status ~request json reqd)
 ;;

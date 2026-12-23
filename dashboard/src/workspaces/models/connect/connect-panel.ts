@@ -17,9 +17,12 @@ import { FoundRow } from './found-row'
 import { OwnServerRow, ServiceRow } from './service-row'
 import './models-connect.css'
 
-/** One session for as long as the component is there. What still runs then ends with it. `unfolded` is the row it begins with. */
-export function useConnectSession(unfolded: string | null): ConnectSession {
-  const [session] = useState(() => openConnectSession(connectServer, fetchConnections, unfolded))
+/**
+ * One session for as long as the component is there. What still runs then ends with it. `unfolded` is the row it begins
+ * with, and `account` the one that is to be let in again there.
+ */
+export function useConnectSession(unfolded: string | null = null, account: string | null = null): ConnectSession {
+  const [session] = useState(() => openConnectSession(connectServer, fetchConnections, unfolded, account))
   useEffect(() => {
     void session.lookAgain()
     return session.close
@@ -34,6 +37,20 @@ function byBilling(services: readonly ConnectableService[]): readonly (readonly 
   return [...new Set(services.map(({ billing }) => billing))].map((billing) => [billing, services.filter((service) => service.billing === billing)] as const)
 }
 
+/**
+ * The first row the search finds, in the order the window has them. What was found and is connected by now is passed over,
+ * though it stays in sight.
+ */
+function firstHit({ found, services, ownServer }: Connections, query: string, isConnected: (row: string) => boolean): string | null {
+  const hits = found.filter((one) => findsFound(query, one))
+  const free = hits.find((one) => !isConnected(foundRow(one)))
+  if (free) return foundRow(free)
+  const service = byBilling(services).flatMap(([, group]) => group).find((one) => findsService(query, one))
+  if (service) return serviceRow(service)
+  // It is offered for a name that nothing goes by.
+  return ownServer && (hits.length === 0 || findsOwnServer(query, ownServer)) ? OWN_SERVER_ROW : null
+}
+
 function Section({ title, children }: { readonly title: string; readonly children: ReactNode }) {
   return html`<section className="mdl-connect-part"><h3>${title}</h3><ul className="mdl-ways">${children}</ul></section>`
 }
@@ -44,7 +61,7 @@ function Rows({ session, connections, query }: { readonly session: ConnectSessio
   /** A row that is open, or has something going on, stays in sight whatever is searched for. */
   const isBusy = (row: string): boolean => {
     const state = rows.get(row)
-    return unfolded === row || (state !== undefined && (state.account !== null || state.phase.kind !== 'idle'))
+    return unfolded === row || (state !== undefined && (state.account !== null || state.phase.kind !== 'idle' || state.outcome?.kind === 'perhaps'))
   }
   const { ownServer } = connections
   const found = connections.found.filter((one) => isBusy(foundRow(one)) || findsFound(query, one))
@@ -81,9 +98,11 @@ export function ConnectPanel({ session, search }: { readonly session: ConnectSes
   const { connections, isLooking, trouble } = session.look.value
   /** Goes on to the first row there is: one that was found can be connected at once, and any other unfolds. */
   const goOn = () => {
-    const first = list.current?.querySelector<HTMLElement>('.mdl-way')
-    const row = first?.dataset.row
-    if (row === undefined) first?.querySelector<HTMLElement>('.btn-primary')?.focus()
+    const row = connections && firstHit(connections, query.trim(), (one) => session.flow.rows.peek().get(one)?.account != null)
+    if (row === null) return
+    const item = list.current?.querySelector<HTMLElement>(`[data-row="${CSS.escape(row)}"]`)
+    if (item?.dataset.testid === 'connect-found') item.querySelector<HTMLElement>('.btn-primary')?.focus()
+    else if (session.unfolded.peek() === row) item?.querySelector<HTMLElement>('.mdl-way-body :is(input, button, a[href])')?.focus()
     else session.unfold(row)
   }
   return html`
@@ -106,7 +125,7 @@ export function ConnectPanel({ session, search }: { readonly session: ConnectSes
         ${trouble !== null && html`
           <div className="mdl-note" role="alert">
             <p className="mdl-note-text">${say('연결할 수 있는 것을 읽지 못했습니다.', 'Could not read what there is to connect.')} ${trouble}</p>
-            <div className="mdl-note-acts"><${Press} onPress=${() => { void session.lookAgain() }}>${say('다시 읽기', 'Read again')}<//></div>
+            <div className="mdl-note-acts"><${Press} onPress=${() => { void session.lookAgain() }}>${say('다시 찾기', 'Look again')}<//></div>
           </div>
         `}
         ${connections

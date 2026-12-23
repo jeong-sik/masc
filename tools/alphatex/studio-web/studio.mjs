@@ -6,22 +6,24 @@ import { applySourceEdits, fileSounds, lacksChannel, neutralSound, newPartSound,
 import { instrumentName, instrumentOptions } from './instruments.mjs'
 import { pianoRoll, pitchName, write, arrangementView, observeStudioGestures, trackColor, studioPalette, rhythmTicks } from './piano-roll.mjs'
 import { editOverlaps, phraseOf, placed, quantized, shifted, stepOccupancy, tieTarget } from './note-edits.mjs'
-import { changedSteps, changedTracks, mergedSong, redoing, restoring, stepTo } from './song-merge.mjs'
+import { changedTracks, isSameState, stepsAfterSave, stepsOnTop, stepTo, takenIn } from './song-merge.mjs'
 
 const decode = (data) => Uint8Array.from(atob(data), (c) => c.charCodeAt(0))
 const clamp = (n, low, high) => Math.min(high, Math.max(low, n))
+// The metronome's own level is a quarter of the peaks of a full band.
+const clickVolume = 2
 const fields = ['tick', 'duration', 'pitch', 'velocity']
 function noteValues(note) {
   return Object.fromEntries(fields.map((k) => [k, note[k]]))
 }
 function editList(original, edited) {
   const removed = [], result = []
-  for (let i = 0; i < original.length; ++i) {
-    const before = original[i],
-      after = edited[i]
+  const [saved, here] = [original, edited].map((tracks) => new Map(tracks.map((t) => [t.id, t])))
+  for (const id of new Set([...saved.keys(), ...here.keys()])) {
+    const before = saved.get(id), after = here.get(id), track = after ?? before
     if (before === after) continue
-    const old = new Map(before.notes.map((n) => [n.id, n]))
-    for (const n of after.notes) {
+    const old = new Map(before?.notes.map((n) => [n.id, n]))
+    for (const n of after?.notes ?? []) {
       const prev = old.get(n.id)
       if (prev) {
         old.delete(n.id)
@@ -30,8 +32,8 @@ function editList(original, edited) {
         result.push({
           kind: 'insert',
           id: n.id,
-          track: before.index,
-          channel: n.channel ?? before.channel,
+          track: track.index,
+          channel: n.channel ?? track.channel,
           ...noteValues(n),
         })
     }
@@ -134,6 +136,8 @@ export function mountStudio(host, bridge) {
         <div class="ms-controls"><button data-el="stop" title="정지">정지</button><button data-el="play" title="재생 / 일시정지 · Space">재생</button></div>
         <output class="ms-position" data-el="time" aria-label="재생 위치 (마디.박)"></output>
         <span class="ms-tempo" data-el="meter"></span><input data-el="seek" type="range" aria-label="재생 위치" min="0">
+        <div class="ms-practice"><label>빠르기<select data-el="speed" aria-label="재생 빠르기"><option value="1">100%</option><option value=".9">90%</option><option value=".8">80%</option><option value=".7">70%</option><option value=".6">60%</option><option value=".5">50%</option></select></label>
+          <button data-el="metronome" aria-pressed="false">메트로놈</button><button data-el="countIn" aria-pressed="false" title="재생하기 전에 한 마디를 셉니다">한 마디 세기</button></div>
         <div class="ms-loop"><button data-el="loop" aria-pressed="false">구간 반복</button>
           <label>A<input data-el="loopA" type="number" min="0" step=".25" value="0" aria-label="반복 시작 (4분음표)"></label>
           <label>B<input data-el="loopB" type="number" min=".25" step=".25" value="4" aria-label="반복 끝 (4분음표)"></label><span>박</span></div>
@@ -424,9 +428,12 @@ export function mountStudio(host, bridge) {
     const { startTick, endTick } = played()
     synth.tickPosition = Math.min(Math.max(value, startTick), endTick - 1)
   }
+  // The player, as soon as it has a song.
+  const player = () => (mode === 'loading' ? null : transport)
   function seek(value) {
     entry = null
-    if (transport) standAt(transport, value)
+    const synth = player()
+    if (synth) standAt(synth, value)
     updateTime(value, true)
     if (!picked.length) drawRoll()
   }
@@ -455,12 +462,24 @@ export function mountStudio(host, bridge) {
       throw new Error('반복 범위는 곡 안에서 A보다 B가 뒤에 있어야 합니다.')
     return { startTick: a, endTick: b }
   }
+  const isOn = (button) => button.getAttribute('aria-pressed') === 'true'
+  // How the song is played. A player is told all of it with its song, and each when it changes.
+  const controls = {
+    speed: (synth) => { synth.playbackSpeed = Number(ui.speed.value) },
+    metronome: (synth) => { synth.metronomeVolume = isOn(ui.metronome) ? clickVolume : 0 },
+    countIn: (synth) => { synth.countInVolume = isOn(ui.countIn) ? clickVolume : 0 },
+    loop(synth) {
+      synth.playbackRange = loop
+      synth.isLooping = !!loop
+    },
+  }
+  function control(name) {
+    const synth = player()
+    if (synth) controls[name](synth)
+  }
   function setLoop(range) {
     loop = range
-    if (transport) {
-      transport.playbackRange = range
-      transport.isLooping = !!range
-    }
+    control('loop')
     ui.loop.setAttribute('aria-pressed', String(!!range))
     updateArrangement()
   }
@@ -518,7 +537,7 @@ export function mountStudio(host, bridge) {
       })
       synth.loadSoundFont(font, false)
       synth.loadMidiFile(midi)
-      setLoop(loop)
+      for (const tell of Object.values(controls)) tell(synth)
       standAt(synth, start)
       if (!synth.play()) throw new Error('현재 프로젝트를 재생할 수 없습니다.')
       if (version !== editVersion) refreshSound()
@@ -681,7 +700,7 @@ export function mountStudio(host, bridge) {
       message('원본 드럼 킷을 쓰는 다른 트랙과 같은 자리에 같은 음이 있어 악기를 바꾸지 않았습니다. 그 음을 먼저 옮기거나 지우세요.')
       return
     }
-    message('')
+    message(notices())
     mutate((changed) => {
       const items = own ? changed.parts : changed.tracks
       const { sound: _, ...plain } = t
@@ -743,7 +762,7 @@ export function mountStudio(host, bridge) {
       if (n) message('같은 높이의 다음 음이 바로 이어지고 다른 음과 겹치지 않아야 붙임줄을 쓸 수 있습니다.')
       return
     }
-    message('')
+    message(notices())
     const joined = { ...n, duration: n.duration + next.duration }
     setNotes(t.notes.filter((other) => other !== next).map((other) => (other === n ? joined : other)),
       { kind: 'tie', id: n.id, nextId: next.id })
@@ -764,7 +783,7 @@ export function mountStudio(host, bridge) {
     if (space.kind === 'occupied') {
       if (advance) {
         placeEntry(space.end, n.pitch, n.velocity)
-        message('')
+        message(notices())
       } else message('이 위치에서 같은 음이 이미 재생됩니다.')
       return
     }
@@ -776,7 +795,7 @@ export function mountStudio(host, bridge) {
       message('음표 끝이 MIDI 틱 범위를 벗어납니다.')
       return
     }
-    message('')
+    message(notices())
     const added = newNote(t, n)
     picked = [added.id]
     setNotes([...t.notes, added])
@@ -791,7 +810,7 @@ export function mountStudio(host, bridge) {
   }
   function applyChanges(pairs) {
     const t = track(), savedTracks = draft.sourceTie?.tracks ?? song.tracks
-    const saved = draft.tracks.includes(t) && new Set(savedTracks[draft.tracks.indexOf(t)].notes.map((n) => n.id))
+    const saved = draft.tracks.includes(t) && new Set(savedTracks.find(({ id }) => id === t.id)?.notes.map((n) => n.id))
     // A note not saved yet plays on the port in force where it is put.
     const changes = pairs.filter(([note, next]) => fields.some((f) => next[f] !== note[f]))
       .map(([note, next]) => [note, saved && !saved.has(note.id) ? { ...next, port: portAt(t, next.tick) } : next])
@@ -804,7 +823,7 @@ export function mountStudio(host, bridge) {
       message('같은 음과 겹칩니다. 음가를 줄이거나 시작 박을 옮기세요.')
       return 'invalid_edit'
     }
-    message('')
+    message(notices())
     const edited = new Map(changes)
     setNotes(t.notes.map((n) => edited.get(n) ?? n))
     void previewNote(lead())
@@ -842,7 +861,7 @@ export function mountStudio(host, bridge) {
       message('붙일 자리에 같은 높이의 음이 이미 있습니다. 그 음을 지우거나 다른 자리를 고르세요.')
       return
     }
-    message('')
+    message(notices())
     picked = added.map((n) => n.id)
     entry = null
     show(added[0].tick, added[0].pitch)
@@ -1282,8 +1301,8 @@ export function mountStudio(host, bridge) {
       if (active() && id === owner) {
         if (isConflict(e)) {
           told = missed = true
-          // What was changed since can go together with it.
-          refused = undefined
+          // What was changed since can go together with the save that waits.
+          refused &&= { draft: refused.draft }
           message('다른 곳에서 이 곡을 먼저 저장해서 하던 일을 마치지 못했습니다. 곡을 확인하고 다시 하세요.')
         } else fail(e)
       }
@@ -1298,16 +1317,18 @@ export function mountStudio(host, bridge) {
       }
     }
   }
-  // Shows what another editor saved, with what is not saved here put on top, and
-  // returns the tracks that came changed. From there, undo leads back through what
-  // this page has shown. Where the two do not go together it says so and changes nothing.
+  // Shows what another editor saved, with the edits made here on top, and returns what
+  // is new. From there, undo leads back through what this page has shown. Where the two
+  // do not go together it says so and changes nothing.
   function takeIn(saved) {
     const audio = song.kind === 'audio', reimported = saved.source?.data !== song.source?.data
-    const before = baseline, theirs = initialDraft(saved)
-    const next = !dirty() ? theirs : reimported ? undefined : mergedSong(saved, before, draft, theirs)
+    const here = draft, before = baseline, theirs = initialDraft(saved)
+    // What is undone on the way to a save that waits comes back with it. What was undone before that does not.
+    const waited = refused?.draft
+    const next = reimported ? isSameState(here, here.base ?? before) && theirs : takenIn(saved, before, here, theirs, waited)
     if (!next) {
-      refused = saved.revision
-      message(apartMessage)
+      if (refused?.saved !== saved) refused = { saved, draft: waited ?? here }
+      message(notices())
       return undefined
     }
     if (reimported) {
@@ -1315,11 +1336,9 @@ export function mountStudio(host, bridge) {
       install(saved)
       restoreView(state)
       remember()
-      return []
+      return { reimported, changed: [] }
     }
-    const restore = restoring(saved, before, theirs)
-    past = changedSteps([...past, stepTo(draft)], restore)
-    future = changedSteps(future, redoing(saved, before, theirs, restore))
+    ;({ past, future } = stepsOnTop({ past: [...past, stepTo(here)], future }, saved, before, theirs))
     // Values that are typed and not applied yet stay in their fields.
     const shown = () => fields.map((name) => ui[name].value), typed = shown()
     if (!audio) drawRoll()
@@ -1332,13 +1351,17 @@ export function mountStudio(host, bridge) {
     fields.forEach((name, i) => { if (typed[i] !== drawn[i]) ui[name].value = typed[i] })
     if (!audio) refreshSound()
     remember()
-    return audio ? [] : changedTracks(before, theirs)
+    return { reimported, changed: audio ? [] : changedTracks(here, next) }
   }
-  const apartMessage = '다른 곳에서 이 곡을 저장했는데 여기서 고친 것과 합치지 못했습니다. 편집본을 다른 이름으로 저장하거나 저장본을 다시 여세요.'
-  function tellTaken(changed) {
+  const apartMessage = '다른 곳에서 이 곡을 저장했는데 여기서 고친 것과 합치지 못했습니다. 고친 것을 실행 취소하면 저장본을 불러옵니다. 남기려면 다른 이름으로 저장하세요.'
+  const unreadMessage = '다른 곳에서 이 곡을 저장했는데 아직 불러오지 못했습니다.'
+  const lackingMessage = '다시 실행한 편집과 합칠 수 없어, 다른 곳에서 저장한 변경을 뺐습니다. 실행 취소로 되돌릴 수 있습니다.'
+  // One save can wait, or have come in, while this state leaves out another.
+  const notices = (news) => [news, refused && (refused.saved ? apartMessage : unreadMessage), draft.lacking && lackingMessage].filter(Boolean).join(' ')
+  function tellTaken({ reimported, changed }) {
     const names = changed.slice(0, 3).map(({ name }) => name).join(', ') + (changed.length > 3 ? ' 외 ' + (changed.length - 3) + '개' : '')
-    message('다른 곳에서 저장한 변경을 불러왔습니다' + (names && ': ' + names) + '.'
-      + (past.length ? ' 실행 취소로 되돌릴 수 있습니다.' : ' 원본 파일이 바뀌어 실행 취소 기록은 지웠습니다.'))
+    message(notices('다른 곳에서 저장한 변경을 불러왔습니다' + (names && ': ' + names) + '.'
+      + (reimported ? ' 원본 파일이 바뀌어 실행 취소 기록은 지웠습니다.' : ' 실행 취소로 되돌릴 수 있습니다.')))
   }
   // What comes in from elsewhere waits until no pointer is down: its message
   // moves the page, and would move it under a drag.
@@ -1358,40 +1381,58 @@ export function mountStudio(host, bridge) {
   window.addEventListener('pointermove', move, true)
   // Another editor, such as a Keeper, can save the song that is open here.
   // `told`: the page already says that the song was saved elsewhere, and what to do.
+  // `refused`: the save that waits, read again when the page is opened again, and the state here when it began to.
   let looking = false, missed = false, told = false, refused, doubt
   async function catchUp() {
     missed = true
     if (looking) return
     looking = true
-    try {
-      while (missed && song && !busy && !inspecting && active()) {
-        missed = false
-        const { id, revision } = song
-        const latest = await bridge.command({ op: 'revision', id })
-        if (ui.message.textContent === doubt) message('')
-        if ([revision, refused].includes(latest.revision)) continue
-        const saved = await bridge.command({ op: 'open', id })
-        while (held.size) await new Promise((resolve) => { handsOff = resolve })
-        if (!active()) return
-        // Another song or a save here meanwhile makes this one old. An edit does not.
-        if (busy || inspecting || song.id !== id || song.revision !== revision) {
-          missed = true
-          continue
-        }
-        const changed = takeIn(saved)
-        if (changed && !told) tellTaken(changed)
-      }
-    } catch (e) {
-      if (!told) message(doubt = '다른 곳에서 저장한 것이 있는지 확인하지 못했습니다. ' + e.message)
-    } finally {
-      looking = told = false
+    while (missed && song && !busy && !inspecting && active()) {
+      missed = false
+      // What came while this one failed is asked all the same.
+      await takeLatest().catch((e) => {
+        if (!told) message(doubt = '다른 곳에서 저장한 것이 있는지 확인하지 못했습니다. ' + e.message)
+      })
     }
+    looking = told = false
+  }
+  async function takeLatest() {
+    const { id, revision } = song
+    let waits = refused
+    // Another song, a save here or one that waits since then makes an answer old. An edit does not.
+    const isOld = () => busy || inspecting || song.id !== id || song.revision !== revision || refused !== waits
+    // The save that waited was taken back in the file.
+    const isTakenBack = (answer) => {
+      if (answer.revision !== revision) return false
+      refused = undefined
+      if ([apartMessage, unreadMessage].some((said) => ui.message.textContent.startsWith(said))) message(notices())
+      return true
+    }
+    const latest = await bridge.command({ op: 'revision', id })
+    if (!active()) return
+    if (ui.message.textContent === doubt) message(notices())
+    // The save that waits is not the last one any more, whether or not that can be read.
+    if (waits && refused === waits && latest.revision !== waits.saved?.revision) refused = waits = { draft: waits.draft }
+    if (isOld()) {
+      missed = true
+      return
+    }
+    if (isTakenBack(latest) || latest.revision === waits?.saved?.revision) return
+    const saved = await bridge.command({ op: 'open', id })
+    while (held.size) await new Promise((resolve) => { handsOff = resolve })
+    if (!active()) return
+    if (isOld()) {
+      missed = true
+      return
+    }
+    const taken = !isTakenBack(saved) && takeIn(saved)
+    if (taken && !told) tellTaken(taken)
   }
   function remember() {
     if (!song) return
     const unsaved = dirty()
     const state = { viewport: viewport() }
-    if (unsaved) Object.assign(state, { song, baseline, draft, past, future })
+    if (unsaved) Object.assign(state, { song, baseline, draft, past, future, refused: refused && { draft: refused.draft } })
     bridge.remember(song.id, state, unsaved)
   }
   async function open(command, { reload = false, signal } = {}) {
@@ -1426,6 +1467,7 @@ export function mountStudio(host, bridge) {
       draft = recover(prior.draft)
       past = prior.past
       future = prior.future
+      refused = prior.refused
     }
     if (prior) restoreView(prior.viewport)
     remember()
@@ -1583,25 +1625,25 @@ export function mountStudio(host, bridge) {
       } catch (error) {
         if (!isConflict(error)) throw error
         const saved = await bridge.command({ op: 'open', id: song.id }).catch(() => { throw error })
-        const here = draft
-        if (!active() || !takeIn(saved)) return
-        if (dirty()) return message('다른 곳에서 먼저 저장했습니다. 그 위에 여기서 고친 것을 얹었으니 확인하고 다시 저장하세요.')
+        // The other save was taken back since. The page can try again.
+        if (saved.revision === song.revision) throw error
+        const here = draft, taken = active() && takeIn(saved)
+        if (!taken) return
+        if (dirty()) message(notices('다른 곳에서 먼저 저장했습니다. 그 위에 여기서 고친 것을 얹었으니 확인하고 다시 저장하세요.'))
         // After a save whose answer was lost, the song holds what was here, and perhaps more.
-        const more = song.kind === 'audio' ? [] : changedTracks(here, draft)
-        if (more.length) tellTaken(more)
-        else message('저장했습니다.')
+        else if (!taken.reimported && isSameState(here, draft)) message('저장했습니다.')
+        else tellTaken(taken)
         return
       }
       if (active()) {
         // Saving commits this document without unloading the score or transport,
         // and leaves the way back and forth.
-        const before = baseline, { lacking } = draft
+        const before = baseline, here = draft
         song = result
         baseline = initialDraft(result)
         draft = baseline
-        const restore = restoring(song, before, baseline, lacking)
-        past = changedSteps(past, restore)
-        future = changedSteps(future, restore)
+        refused = undefined
+        ;({ past, future } = stepsAfterSave({ past, future }, song, before, baseline, here))
         render()
         remember()
         message('저장했습니다.')
@@ -1632,6 +1674,13 @@ export function mountStudio(host, bridge) {
   listen(ui.stop, () => stop())
   ui.seek.oninput = () => seek(Number(ui.seek.value))
   listen(ui.loop, () => setLoop(loop ? null : bounds()))
+  ui.speed.onchange = () => control('speed')
+  for (const name of ['metronome', 'countIn']) {
+    listen(ui[name], () => {
+      ui[name].setAttribute('aria-pressed', String(!isOn(ui[name])))
+      control(name)
+    })
+  }
   for (const el of [ui.loopA, ui.loopB])
     el.onchange = () => {
       if (!loop) return
@@ -1710,22 +1759,19 @@ export function mountStudio(host, bridge) {
   listen(ui.copyNotes, copyNotes)
   listen(ui.pasteNotes, pasteNotes)
   listen(ui.repeatNotes, repeatNotes)
-  const lackingMessage = '다시 실행한 편집과 합칠 수 없어, 다른 곳에서 저장한 변경을 뺐습니다. 실행 취소로 되돌릴 수 있습니다.'
   function undo(from, to) {
     if (!busy && from.length) {
       stopTake()
       to.push(stepTo(draft))
       draft = from.pop()()
       render()
+      // A save that waits comes in once the edit that it did not go together with is undone.
+      const taken = refused?.saved && takeIn(refused.saved)
+      if (taken) return tellTaken(taken)
+      if (refused && !refused.saved) void catchUp()
       if (song.kind !== 'audio') refreshSound()
-      // One save can wait while this state leaves out another.
-      const notices = [refused && dirty() && apartMessage, draft.lacking && lackingMessage].filter(Boolean).join(' ')
-      if (notices || ui.message.textContent.endsWith(lackingMessage)) message(notices)
-      // A save that did not go together with the edits here comes in once they are gone.
-      if (refused && !dirty()) {
-        refused = undefined
-        void catchUp()
-      }
+      const said = notices()
+      if (said || ui.message.textContent.endsWith(lackingMessage)) message(said)
     }
   }
   listen(ui.undo, () => undo(past, future))

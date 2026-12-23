@@ -17,15 +17,10 @@ open Keeper_meta_contract
     [Keeper_registry.packed_turn_phase] etc. unchanged. *)
 include module type of struct include Keeper_registry_types end
 
-type state_change =
-  | Lifecycle_phase_changed
-  | Failure_reason_changed
-  | Membership_changed
-
-val install_state_change_observer : (base_path:string -> state_change -> unit) -> unit
+val install_state_change_observer : (base_path:string -> unit) -> unit
 (** Install the process-wide non-yielding observer called after a committed
-    lifecycle phase transition, a failure reason change via an entry update,
-    or a registry membership installation or removal.
+    lifecycle phase transition, or a registry membership installation or
+    removal.
     The path is the committed entry's canonical workspace. Observer failures
     are logged and do not roll back the committed change; Eio cancellation
     propagates after the commit. *)
@@ -441,6 +436,7 @@ val count_running : ?base_path:string -> unit -> int
 
 module For_testing : sig
   val finish_unregistration_cleanup : base_path:string -> (unit -> unit) -> unit
+
   (** Test-only bypass: install an entry without validation so tests can seed
       corrupted registry state. *)
   val unsafe_put_entry :
@@ -550,6 +546,9 @@ val wakeup_cadence_sleeper_exact :
 (** Fiber-level health based on Promise resolution state.
     Returns Fiber_unknown if the keeper is not registered. *)
 val fiber_health_of : base_path:string -> string -> fiber_health
+
+val fiber_health_of_entry : registry_entry option -> fiber_health
+(** Inspect the exact entry a caller observed, including absence. *)
 
 
 (** Reset tracking state (tool usage + board cursor) of this lane's entry,

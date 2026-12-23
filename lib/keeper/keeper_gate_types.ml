@@ -31,10 +31,24 @@ let network_read_gate_operation = "network_read"
 
 let connector_post_gate_operation = "connector_post"
 
-(* This opaque operation survives persistence in the pending row's tool_name.
-   Its caller supplies the complete input and checks its meaning at use. *)
-let outside_text_gate_operation = "outside_text"
-let requires_human = String.equal outside_text_gate_operation
+(* These opaque operations survive persistence in the pending row's tool_name.
+   Their caller supplies the complete input and checks its meaning at use. *)
+type scoped_review =
+  | Person_only
+  | Judge_first
+
+let scoped_review_operation = function
+  | Person_only -> "outside_text"
+  | Judge_first -> "outside_text_auto"
+;;
+
+let scoped_review operation =
+  List.find_opt
+    (fun review -> String.equal operation (scoped_review_operation review))
+    [ Person_only; Judge_first ]
+;;
+
+let is_scoped_review operation = Option.is_some (scoped_review operation)
 
 let connector_reaction_gate_operation = "connector_reaction"
 

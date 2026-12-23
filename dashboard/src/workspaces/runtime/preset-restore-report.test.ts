@@ -3,8 +3,8 @@ import { restoreSummary } from './preset-restore-report'
 import { decodePresetRestored, type RestoreReport } from './presets-wire'
 import { committedRuntime, restored } from './presets-wire.test-fixture'
 
-// The fixture's report skips one keeper; these start from a report with
-// nothing skipped and change one thing at a time.
+// The fixture's report skips one keeper and one assignment; these start from
+// a report with nothing skipped and change one thing at a time.
 function report(runtime: unknown): RestoreReport {
   const base = restored('default', runtime)
   return decodePresetRestored({
@@ -12,6 +12,7 @@ function report(runtime: unknown): RestoreReport {
     report: {
       ...base.report,
       instructions: { ...base.report.instructions, skipped: [] },
+      skipped_assignments: [],
     },
   }).report
 }
@@ -36,10 +37,6 @@ describe('restoreSummary', () => {
     const summary = restoreSummary(report(committedRuntime))
     expect(summary.tone).toBe('warning')
     expect(summary.text).toBe('복원 결과를 확인해 주세요')
-  })
-
-  it('asks the operator to check when comments went with what was rewritten', () => {
-    expect(restoreSummary(report({ ...settledCommit, comments_lost: true })).text).toBe('복원 결과를 확인해 주세요')
   })
 
   it('asks the operator to check when the internal jobs do not run, not when the file has none', () => {

@@ -155,7 +155,6 @@ let keeper_paste_delivery_correction_unreadable =
 ;;
 
 let runtime_verification_challenge = "runtime_verification.challenge"
-let keeper_fleet_diagnose = "keeper.fleet.diagnose"
 let keeper_context_direct_input_source = "keeper.context.direct_input_source"
 let keeper_context_input_entry_tag = "keeper.context.input_entry_tag"
 let keeper_context_reply_delivery = "keeper.context.reply_delivery"

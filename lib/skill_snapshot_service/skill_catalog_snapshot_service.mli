@@ -64,11 +64,8 @@ val refresh_reading :
 val install_publication_observer : (unit -> unit) -> unit
 (** Install the process-wide observer called after every [Published]
     publication, whichever call made it. An [Unchanged] one does not call it.
-    The server installs the full-health invalidation and the
-    [skill_catalog_published] announcement here
-    ([Server_skill_catalog_broadcast]), so [/health?full=1] reads the new
-    catalog without waiting for its periodic refresh and observers read the
-    skills again. It runs on the domain that published, a pool worker in the
+    The server installs the [skill_catalog_published] announcement here
+    ([Server_skill_catalog_broadcast]), so observers read the skills again. It runs on the domain that published, a pool worker in the
     server. An observer failure is logged and never changes the publication. *)
 
 val additional_source_diagnostics :

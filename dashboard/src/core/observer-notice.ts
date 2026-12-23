@@ -53,7 +53,6 @@ type ReadsByName = Readonly<Record<string, readonly ServerRead[]>>
 /** `dashboard_observation_topic`: what a commit on the server changed for its readers. */
 export const TOPIC_READS: ReadsByName = {
   logs: [],
-  health: [],
   runtime_probe: [],
   attribution: [],
   keeper_row: ['pulse_keepers'],

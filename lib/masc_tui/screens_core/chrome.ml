@@ -710,9 +710,9 @@ let compact_runtime_tab_label ~(lang : Say.lang) ~compact tab =
   if not compact then Say.resolve lang (Nav.runtime_tab_label tab)
   else
     match tab with
-    | Nav.Runtime_models -> Say.resolve lang (Nav.runtime_tab_label tab)
+    | Nav.Runtime_quotas_credits -> Say.resolve lang (Say.make ~ko:"할당" ~en:"Quotas")
     | Nav.Runtime_efficiency_spend -> Say.resolve lang (Say.make ~ko:"지출" ~en:"Spend")
-    | Nav.Runtime_job_runs -> Say.resolve lang (Say.make ~ko:"기록" ~en:"Runs")
+    | Nav.Runtime_failover_lanes -> Say.resolve lang (Say.make ~ko:"레인" ~en:"Lanes")
     | Nav.Runtime_tools_usage -> Say.resolve lang (Say.make ~ko:"도구" ~en:"Tools")
     | Nav.Runtime_connectors -> Say.resolve lang (Say.make ~ko:"연동" ~en:"Conn")
     | Nav.Runtime_addons_browser -> Say.resolve lang (Say.make ~ko:"웹" ~en:"Addons")
@@ -1631,11 +1631,6 @@ let render_footer grid ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t)
           mk "b" "메뉴 접기" "Hide Menu" Keymap.Toggle_sidebar;
           mk "Esc" "닫기" "Back" Keymap.Pop_back_or_close;
         ]
-      (* What is open over the Models list takes every key and names its own. *)
-      | None
-        when Model.models_takes_keys model
-             && Option.is_some model.runtime.models.panel ->
-          []
       | Some
           ( Nav.Palette
           | Nav.Settings _
@@ -1680,8 +1675,7 @@ let render_footer grid ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t)
                           false)
               | None -> false)
           | None ->
-              (body_focus_panes > 1 || Model.sidebar_visible model)
-              && not (Model.models_takes_keys model)
+              body_focus_panes > 1 || Model.sidebar_visible model
         in
         let show_overlay_confirm_hint =
           match model.nav.overlay with
@@ -1715,7 +1709,6 @@ let render_footer grid ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t)
           | Some _ -> true
           | None ->
               Nav.equal_workspace model.nav.workspace Nav.Pulse
-              || Model.models_in_front model
               || Model.is_in_keeper_chat model
               || (Nav.equal_workspace model.nav.workspace Nav.Keepers
                   && Model.is_zoomed_active model)
@@ -1799,6 +1792,9 @@ let render_footer grid ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t)
               && ((Nav.equal_workspace model.nav.workspace Nav.Work
                    && (Nav.equal_work_tab model.work.active_tab Nav.Work_pipeline
                        || Nav.equal_work_tab model.work.active_tab Nav.Work_tasks))
+                  || (Nav.equal_workspace model.nav.workspace Nav.Runtime
+                      && Nav.equal_runtime_tab model.runtime.active_tab
+                           Nav.Runtime_failover_lanes)
                   || (Nav.equal_workspace model.nav.workspace Nav.Infra
                       && Nav.equal_infra_tab model.infra.active_tab
                            Nav.Infra_sandboxes)))
@@ -1808,7 +1804,6 @@ let render_footer grid ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t)
           || Model.has_active_memory_reading model
           || Option.is_some model.knowledge.armed_vote
           || Option.is_some model.keeper_stop_armed
-          || Model.asks_to_restore_preset model
           || Option.is_some model.personal_keepers.delete_armed_conv_id
           || Option.is_some model.quit_armed_at
           || Option.is_some model.knowledge.pending_wiki_edit_slug

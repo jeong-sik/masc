@@ -279,15 +279,18 @@ tools-support = true
       (outcome (on_key asked)))
 ;;
 
-(* The account of the person that [offer] connects, asked for a model with
-   nothing said of effort or thinking. *)
-let asked_at root config (offer : Server_person_integrations.integration) model =
+(* The account of the person that [offer] connects, asked for a model. *)
+let asked_at root config (offer : Server_person_integrations.integration) asked =
   let account, account_home =
     if offer.takes_login
     then (A.Login, Some root)
     else (A.Key { key_file = key_file_in root }, None)
   in
-  of_template ~config ~account ~template:offer.integration_id ~account_home (asks model)
+  of_template ~config ~account ~template:offer.integration_id ~account_home asked
+;;
+
+let names (offer : Server_person_integrations.integration) =
+  List.map (fun (offered : Server_person_integrations.model) -> offered.model) offer.models
 ;;
 
 let offer_of config integration_id =
@@ -328,21 +331,110 @@ let a_model_on_the_list_is_made () =
               |> List.filter (fun row -> not (has_an_account row))
               |> List.map account_of)))
   in
+  let offers = Server_person_integrations.of_config config in
   with_root (fun root ->
     write_key root;
     List.iter
       (fun (offer : Server_person_integrations.integration) ->
          check bool (offer.integration_id ^ " has models") false (List.is_empty offer.models);
          List.iter
-           (fun model ->
-              match asked_at root config offer model with
-              (* A turn reads the window and has no answer to a missing one. *)
-              | Ok runtime ->
-                check bool model true (Runtime_instance.max_context_of_runtime runtime > 0)
-              | Error error ->
-                failf "%s is offered at %s: %s" model offer.integration_id (A.error_to_string error))
+           (fun ({ model; efforts; thinking_switch } : Server_person_integrations.model) ->
+              let at_efforts =
+                List.map
+                  (fun effort -> " at " ^ Effort.to_string effort, asks ~effort model)
+                  (Option.value efforts ~default:[])
+              and by_the_switch =
+                if thinking_switch
+                then
+                  [ " thinking on", asks ~thinking:true model
+                  ; " thinking off", asks ~thinking:false model
+                  ]
+                else []
+              in
+              List.iter
+                (fun (how, asked) ->
+                   match asked_at root config offer asked with
+                   (* A turn reads the window and has no answer to a missing one. *)
+                   | Ok runtime ->
+                     check bool model true (Runtime_instance.max_context_of_runtime runtime > 0)
+                   | Error error ->
+                     failf
+                       "%s%s is offered at %s: %s"
+                       model
+                       how
+                       offer.integration_id
+                       (A.error_to_string error))
+                ((("", asks model) :: at_efforts) @ by_the_switch))
            offer.models)
-      (Server_person_integrations.of_config config))
+      offers;
+    check
+      bool
+      "some model on the list has the switch"
+      true
+      (List.exists
+         (fun (offer : Server_person_integrations.integration) ->
+            List.exists
+              (fun (offered : Server_person_integrations.model) -> offered.thinking_switch)
+              offer.models)
+         offers))
+;;
+
+(* A person cannot write in the table of a service. Where it does not say which
+   efforts a model takes, a request over HTTP that states one is refused, so
+   none is offered. Codex is handed any. *)
+let an_effort_nobody_wrote_down () =
+  let config =
+    parsed
+      (claude_code_toml
+       ^ {|
+[providers.codex]
+display-name = "Codex"
+protocol = "codex-app-server"
+command = "/usr/bin/true"
+
+[runtime.services.codex.models.codex-house]
+max-context = 200000
+
+[providers.house]
+display-name = "House"
+protocol = "openai-compatible-http"
+endpoint = "https://house.example.invalid/v1"
+
+[providers.house.credentials]
+type = "env"
+key = "MASC_TEST_A_KEY_NOBODY_SET"
+
+[runtime.services.house.models.house-model]
+max-context = 131072
+tools-support = true
+|})
+  in
+  with_root (fun root ->
+    write_key root;
+    List.iter
+      (fun (integration_id, model, efforts, answer) ->
+         let offer = offer_of config integration_id in
+         let offered =
+           List.find_opt
+             (fun (offered : Server_person_integrations.model) -> String.equal offered.model model)
+             offer.models
+         in
+         check
+           (option (option (list string)))
+           (model ^ " offers")
+           (Some efforts)
+           (Option.map
+              (fun (offered : Server_person_integrations.model) ->
+                 Option.map (List.map Effort.to_string) offered.efforts)
+              offered);
+         check
+           string
+           (model ^ " at an effort")
+           answer
+           (outcome (asked_at root config offer (asks ~effort:Effort.High model))))
+      [ "codex", "codex-house", None, "ok acct-1.codex-house-high"
+      ; "house", "house-model", Some [], "refused"
+      ])
 ;;
 
 (* A cap under the least window Claude Code takes. An order can state a window
@@ -377,15 +469,15 @@ command = "/usr/bin/true"
   with_root (fun root ->
     write_key root;
     let client = offer_of config "claude_code" in
-    check (list string) "the client is offered with no model" [] client.models;
-    check string "and refuses one" "refused" (outcome (asked_at root config client "claude-sonnet-5"));
+    check (list string) "the client is offered with no model" [] (names client);
+    check string "and refuses one" "refused" (outcome (asked_at root config client (asks "claude-sonnet-5")));
     let api = offer_of config "claude" in
-    check bool "the API is offered with it" true (List.mem "claude-sonnet-5" api.models);
+    check bool "the API is offered with it" true (List.mem "claude-sonnet-5" (names api));
     check
       string
       "and takes it"
       "ok acct-1.claude-sonnet-5"
-      (outcome (asked_at root config api "claude-sonnet-5")))
+      (outcome (asked_at root config api (asks "claude-sonnet-5"))))
 ;;
 
 (* Only the Anthropic API reads [anthropic-thinking-control]. *)
@@ -408,12 +500,12 @@ anthropic-thinking-control = "always_adaptive"
     let client = offer_of config "claude_code" in
     List.iter
       (fun (model, takes) ->
-         check bool (model ^ " is offered") takes (List.mem model client.models);
+         check bool (model ^ " is offered") takes (List.mem model (names client));
          check
            string
            (model ^ " is asked for")
            (if takes then "ok acct-1." ^ model else "refused")
-           (outcome (asked_at root config client model)))
+           (outcome (asked_at root config client (asks model))))
       [ "claude-house", true; "claude-controlled", false ])
 ;;
 
@@ -428,6 +520,7 @@ let () =
         ] )
     ; ( "the list of a person"
       , [ test_case "a model on it is made" `Quick a_model_on_the_list_is_made
+        ; test_case "an effort nobody wrote down" `Quick an_effort_nobody_wrote_down
         ; test_case "a window the client does not take" `Quick a_window_the_client_does_not_take
         ; test_case "a declaration the client never reads" `Quick
             a_declaration_the_client_never_reads

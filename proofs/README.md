@@ -9,11 +9,9 @@ OCaml via `ExtrOcamlBasic`.
   `proofs` from OCaml source discovery so ordinary `opam` / `dune` / release
   builds never require a Rocq toolchain.
 - Extracted zero-dependency OCaml modules are committed beside their callers
-  under `lib/` (for example `lib/goal/goal_phase_laws.{ml,mli}`). A suite
-  whose callers are not OCaml names its own directory as the target and
-  keeps the extraction beside the proof, out of every build
-  (`proofs/trpg_rules/trpg_rules_laws.{ml,mli}`). A test then compares the
-  extraction with those callers.
+  under `lib/` (for example `lib/goal/goal_phase_laws.{ml,mli}`). While the
+  callers of a suite are not OCaml, a test compares the extraction with them
+  (`scripts/ci/tests/test_rocq_trpg_rules.py`).
 - `bash proofs/verify.sh` performs five checks for each suite. The reference
   container is the official `rocq/rocq-prover` image pinned by digest:
   Rocq 9.3.1, rocq-stdlib 9.2.0 and OCaml 5.3.0. It is published for
@@ -69,8 +67,10 @@ the product.
 | Suite | Consumer or comparison |
 | --- | --- |
 | [`browser_input`](browser_input/) | Whether everything a browser command pressed was let go. "Settled" is said only when the last command that pressed something let all of it go. One step without a clean answer leaves the command in doubt, and no later answer undoes that. The script's own word is not enough, and an answer about another command settles nothing. Extracted to `lib/browser_input_laws/browser_input_laws.{ml,mli}`; [`browser_ego_release.ml`](../lib/browser_ego_release.ml) reads the SDK's JSON for it, and [`browser_ego_input.ml`](../lib/browser_ego_input.ml) keeps the state of one connection. |
-| [`browser_outcome`](browser_outcome/) | What is said of a browser command that did not succeed. "Nothing was done" is said only when the page was not touched, also when the process ends or its answer is lost. A new tab is not forgotten when its page does not load. A task is ended at most once, and no Page is reached after that. Extracted to `lib/browser_outcome_laws/browser_outcome_laws.{ml,mli}`; [`browser_ego_peer.ml`](../lib/browser_ego_peer.ml) says how each run ended and writes the texts. |
+| [`browser_opening`](browser_opening/) | What the host does when a caller asks for a Space of the ego browser by name. An installation that the operator started is never stopped for a caller. No name gets a second controller, also when the caller cannot see the first. A caller is given only what it may read, in the Profile it asked for, and no Profile is guessed. Extracted to `lib/browser_opening_laws/browser_opening_laws.{ml,mli}`; [`lane_addon_runtime.ml`](../lib/lane_addon/lane_addon_runtime.ml) says where each installation stands, and attaches, detaches and waits. |
+| [`browser_outcome`](browser_outcome/) | What is said of a browser command that did not succeed. "Nothing was done" is said only when the page was not touched, also when the process ends or its answer is lost. A new tab that ego reported is never called nothing or unknown when its page does not load; the worker writes the number of the tab. A task is ended at most once, and no Page is reached after that. Extracted to `lib/browser_outcome_laws/browser_outcome_laws.{ml,mli}`; [`browser_ego_peer.ml`](../lib/browser_ego_peer.ml) says how each run ended and writes the texts. |
 | [`browser_space`](browser_space/) | Which Space of the ego browser a worker opens. A Space of the operator is claimed only when the installation named its number, and is never opened otherwise. A Space is made only when ego lists none of the declared name, in the declared Profile. A worker that asks these rules in their order serves the declared Space or none; that order is kept by hand in `open_space` and `serve_space`. Extracted to `lib/browser_space_laws/browser_space_laws.{ml,mli}`; [`browser_ego_peer.ml`](../lib/browser_ego_peer.ml) reads what ego lists and answers, and [`browser_addon_live_ego.ml`](../lib/browser_addon_live_ego.ml) asks before it opens, claims or opens again. |
+| [`quiz_grades`](quiz_grades/) | The grade of one answer in the operator quiz. Every answer is graded, waits for its grade, or is asked about again at the next quiz, whatever the log holds. The last objection to an answer stays until a judgment answers it. The scores count every answer once, call something learned only when it was right on a later day, and name the topics missed most. A choice counts in any order, a written answer is never guessed, only a judgment changes a grade, and one request brings one result. Extracted to `lib/quiz_grade_laws/quiz_grade_laws.{ml,mli}`; [`lib/operator_quiz/`](../lib/operator_quiz/) keeps the log and writes the rows. |
 | [`connector`](connector/) | Slack registration, invitation admission, message routing, grant rechecks, Slack stop and feedback authority, Slack/Discord question controls, Discord document layout, link placement and ordered upload groups, stream pacing, retirement and public effect notices at operation settlement and recovery in `lib/auth`, `lib/gate`, `lib/keeper` and `lib/server`. |
 | [`goal_phase`](goal_phase/) | `lib/goal/goal_phase.ml` |
 | [`sandbox_profile`](sandbox_profile/) | `lib/keeper_types_profile_sandbox/keeper_types_profile_sandbox.ml` |
@@ -78,7 +78,7 @@ the product.
 | [`turn_fsm`](turn_fsm/) | `lib/turn_fsm/turn_fsm.ml` |
 | [`agent_lifecycle`](agent_lifecycle/) | [Agent Core lifecycle](#agent-core-lifecycle) through `Agent_lifecycle`, `Agent_invocation`, `Agent_input_checkpoint`, `Agent_checkpoint_sink` and the turn pipeline, durable replay in `Execution_prompt` |
 | [`receipt_wait_state`](receipt_wait_state/) | `lib/keeper_chat_operations/keeper_receipt_wait_state.ml` |
-| [`keeper_state_machine`](keeper_state_machine/) | `lib/keeper_registry/keeper_state_machine.ml`, `lib/keeper/keeper_unified_turn_phase_plan.ml` |
+| [`keeper_state_machine`](keeper_state_machine/) | `lib/keeper_registry/keeper_state_machine.ml`, `lib/keeper/keeper_unified_turn_phase_plan.ml`, `lib/server/server_dashboard_http_composite_claims.ml` |
 | [`turn_log`](turn_log/) | `lib/keeper/keeper_turn_log_writer.ml` |
 | [`turn_phase`](turn_phase/) | `lib/keeper_registry/keeper_registry_types_turn_phase.ml`, `keeper_registry_types_decision.ml` |
 | [`chat_operation_reducer`](chat_operation_reducer/) | `lib/keeper_chat_operations/keeper_chat_operation_reducer.ml`, `keeper_chat_operation.ml` |
@@ -115,23 +115,33 @@ the product.
 | [`verification_report`](verification_report/) | `lib/dashboard_rocq/dashboard_rocq.ml`, `lib/dashboard_rocq/rocq_registry.ml`, `lib/server/server_rocq_source_events.ml`, `lib/masc_tui/protocol/wire_rocq.ml` and `lib/masc_tui/store/update_http_work.ml` |
 | [`keeper_working_context`](keeper_working_context/) | `lib/keeper/keeper_librarian_context_readership.ml` and `lib/keeper/keeper_working_context_pass.ml` |
 | [`compact_cancellation`](compact_cancellation/) | `lib/keeper_runtime/keeper_event_queue_state_core.ml`, `lib/keeper_runtime/keeper_event_queue_cancellation_replay.ml` via `lib/server/server_dashboard_http_keeper_event_queue_operator_execute.ml` |
-| [`queue_operation`](queue_operation/) | `lib/keeper_runtime/keeper_event_queue_time.ml`, `lib/keeper_runtime/keeper_event_queue_operation_id.ml`, `lib/keeper_runtime/keeper_event_queue_operation_owner.ml`, `lib/keeper_runtime/keeper_queue_receipt_store.ml`, `lib/keeper_runtime/keeper_event_queue_persistence.ml`, `lib/keeper/keeper_paused_work_source_terminal_transaction.ml`, `lib/keeper/keeper_paused_work_disposition_receipt.ml` and `lib/keeper/keeper_reaction_ledger.ml` |
-| [`patch_walk`](patch_walk/) | `lib/patchbay/patchbay_walks.ml` checks the walks that a patch declares; `lib/patchbay/patchbay_loop.ml` and `lib/patchbay/patchbay_engine.ml` scope walk outputs by patch; `lib/keeper/keeper_patch_walk_run.ml` gives the outcome of a run; `lib/patch_walk_store/patch_walk_receipt_io.ml` and `lib/patch_walk_store/patch_walk_restart.ml` move a receipt; `lib/patch_walk_store/patch_walk_receipt.ml` decides which cables of a receipt get the result; `lib/runtime/runtime_execution.ml` asks which runtime client may take a run whose tools are all MASC's |
+| [`queue_operation`](queue_operation/) | `lib/keeper_runtime/keeper_event_queue.ml`, `lib/keeper_runtime/keeper_event_queue_time.ml`, `lib/keeper_runtime/keeper_event_queue_operation_id.ml`, `lib/keeper_runtime/keeper_event_queue_operation_owner.ml`, `lib/keeper_runtime/keeper_queue_receipt_store.ml`, `lib/keeper_runtime/keeper_event_queue_persistence.ml`, `lib/keeper/keeper_paused_work_source_terminal_transaction.ml`, `lib/keeper/keeper_paused_work_disposition_receipt.ml` and `lib/keeper/keeper_reaction_ledger.ml` |
+| [`patch_walk`](patch_walk/) | `lib/patchbay/patchbay_walks.ml` checks the walks that a patch declares; `lib/patchbay/patchbay_loop.ml` and `lib/patchbay/patchbay_engine.ml` scope walk outputs by patch; `lib/keeper/keeper_patch_walk_run.ml` gives the outcome of a run; `lib/patch_walk_store/patch_walk_receipt_io.ml` and `lib/patch_walk_store/patch_walk_restart.ml` move a receipt; `lib/patch_walk_store/patch_walk_receipt.ml` decides which cables of a receipt get the result |
 | [`failure_progress`](failure_progress/) | `lib/keeper/keeper_check_chain.ml` for a group check's failures, `lib/types/flaw_rejection_chain.ml` for a Task's flaw rejections ([Failure progress](#failure-progress)) |
 | [`radio_clock`](radio_clock/) | With a decider configured, `addons/radio/worker.py` installs `ClockShadow` to compare Python choices with `masc-radio-decide` through `lib/radio_clock_wire/radio_clock_wire.ml`. The Python clock controls audio. |
 | [`shadow_comparison`](shadow_comparison/) | `Radio_clock_wire.assess_with_material` replays a recorded candidate before considering the observed choice or its explanations. A timed match also needs the material due in that occurrence. `addons/radio/clock-material.toml` classifies starts for the worker and report. |
 | [`radio_recording`](radio_recording/) | Pure radio recording decision laws (edition compatibility, pure-noise YouTube repair, cross-script channel alias capping, ISRC/preferred-ISRC promotion, the "Topic" channel and `has_isrc` tie-breaks, deterministic winner selection, and which recording stays when two services name different ISRCs) and the reading of titles and credits (labels, editions, names, the search plan, the artist and the song in an upload's title, and the facts that the decisions take) extracted to `lib/radio_recording_laws/radio_recording_laws.{ml,mli}`. |
+| [`quiz_course`](quiz_course/) | How one quiz of the operator goes on. A question on the screen stays until it is answered. A quiz ends without a question only with a reason. A request that the author refused comes back smaller, so asking ends. Each question the author wrote is asked or refused for a true reason. Extracted to `lib/quiz_course_laws/quiz_course_laws.{ml,mli}`; [`lib/operator_quiz/`](../lib/operator_quiz/) reads the records, keeps the log and asks these rules in their order. |
 | [`group_membership`](group_membership/) | `lib/keeper/keeper_turn_up_config_persistence.ml` picks the group keeper_up and the Keeper declaration commit check under the group config lock |
 | [`outside_text`](outside_text/) | `lib/outside_text_writer.ml` judges where a writer stands in relation to the turn's principal. `Keeper_tool_approval_registry` uses the same suite to decide whether to claim an answer, wait for verification or look for a timeout. [Composition.v](outside_text/Composition.v) connects the admitted sandbox network to Execute writers and their retention across compaction in the same session. Layers 1 to 5 of the [outside text RFC](../docs/rfc/RFC-a-turn-that-read-others-text-asks-before-acting-outward.md#6-순서) call it |
-| [`camera_preview`](camera_preview/) | Who opens this computer's camera, and what is said about it. A request from the rack only asks. A click on the page that showed the present state opens the camera once, and only that page is believed about it. A page that stops answering leaves the camera unconfirmed, never stopped. Another site can lead the operator to the page, and nothing more. Extracted to `lib/camera_worker/camera_preview_laws.{ml,mli}`; [`camera_preview.ml`](../lib/camera_worker/camera_preview.ml) reads the clock and keeps the answer, and [`camera_controls.ml`](../lib/camera_worker/camera_controls.ml) reads the headers. |
+| [`quiz_questions`](quiz_questions/) | Which questions of the author the operator quiz asks. A question with choices can be answered right and can be answered wrong, a question in words says what its answer must state, nothing shown is blank, and every quote stands in a record that this session read, or was shown with the item that is asked again. Extracted to `lib/quiz_question_laws/quiz_question_laws.{ml,mli}`; [`lib/operator_quiz/operator_quiz_draft.ml`](../lib/operator_quiz/operator_quiz_draft.ml) reads the author's answer and looks for the quotes. |
+| [`camera_preview`](camera_preview/) | Who opens this computer's camera, and what is said about it. A request from the rack only asks. A click on the page that showed the present state opens the camera once, and only that page is believed about it. A page that stops answering leaves the camera unconfirmed, never stopped. Extracted to `lib/camera_worker/camera_preview_laws.{ml,mli}`; [`camera_preview.ml`](../lib/camera_worker/camera_preview.ml) reads the clock and keeps the answer. |
+| [`page_access`](page_access/) | Whose requests a page that a worker serves on this computer answers. A name that leads here from outside gets no answer, only the page itself reports something, and another site can lead the operator to the page and nothing more. Extracted to `lib/page_access_laws/page_access_laws.{ml,mli}`; [`camera_controls.ml`](../lib/camera_worker/camera_controls.ml) reads the headers. |
 | [`machine_pad`](machine_pad/) | Who may move the shared DOS machine. Whoever moves a machine that nobody holds takes the pad, and nobody else's call takes it from a player who can still play. A fact that the host cannot read never frees a pad. Extracted to `lib/machine_pad_laws/machine_pad_laws.{ml,mli}`; [`machine_addon_host.ml`](../lib/machine_addon_host.ml) asks `check` with the facts that [`keeper_machine_controller_authority.ml`](../lib/keeper/keeper_machine_controller_authority.ml) reads, [`dos_addon_worker.ml`](../lib/dos_worker/dos_addon_worker.ml) asks `recheck` before the machine moves, [`dos_lane.ml`](../lib/dos_lane/dos_lane.ml) keeps the pad, and the play page ([`server_routes_http_routes_play_page.ml`](../lib/server/server_routes_http_routes_play_page.ml)) offers a key when `screen_for` says that it would work. |
+| [`machine_saves`](machine_saves/) | The saves of the DOS and the MSX machine. Nothing is deleted or restored without its name, and a call with a word that nobody knows does nothing. A new save stays under the limit, and deleting as many as the refusal says makes room for one. Reading the list to its last page shows every save once, when none is written in between. Extracted to `lib/machine_saves_laws/machine_saves_laws.{ml,mli}`; [`lib/machine_checkpoint/machine_checkpoint.ml`](../lib/machine_checkpoint/machine_checkpoint.ml) reads the call and the directory, and writes and removes the files. |
 | [`dos_saves`](dos_saves/) | What the shared DOS machine may write over, and what a restart brings back. A save leaves both autosave files only when the game that wrote it goes on, or when the caller who started another game agreed. This holds when any write fails and when the server goes down in the middle. A game that somebody ejected does not come back. Extracted to `lib/dos_save_laws/dos_save_laws.{ml,mli}`; [`dos_lane.ml`](../lib/dos_lane/dos_lane.ml) reads the files, carries out each plan and says how each deed went, and [`dos_machine_tools.ml`](../lib/dos_tools/dos_machine_tools.ml) asks which slots a caller may write. |
 | [`lane_action`](lane_action/) | `lib/lane_addon/lane_addon_runtime.ml` asks `next` for the state of each change to an action receipt and `admission_of` for the answer to a request ([add-on act RFC](../docs/rfc/RFC-an-add-on-act-runs-at-most-once-and-its-ledger-records-what-the-worker-did.md#42-lane-영수증)); `lib/lane_addon/lane_addon_action.ml` re-exports its `state` and `package_status` types, and `lib/lane_action_wire` uses `worker_status` to report transfers and their results |
 | [`lane_host_progress`](lane_host_progress/) | [The installation loop](../lib/lane_addon/lane_addon_runtime.ml) uses `advance` for events, `take` for dispatch and `refresh_dependents` before reading. A streaming walk owes publication of accepted results until the owner takes them or retires. Only the last read triggers automatic downstream refresh. A worker that can sample batches reads. The [host cycle tests](../test/test_lane_addon_host_cycle.ml) check committed rows and the Patchbay callback with a blocked peer, including a sampling reader joining during a read. Worker acceptance, durable writes and fiber scheduling are outside the proof. |
+| [`msx_play`](msx_play/) | What the shared MSX machine does with keys and with the disk in its drive. The keys of a call all go down or none does, and none stays down. What a game wrote on a disk is there when that disk comes back. The disk is changed only after the game from before the change was written to the backup. The board hears of a game only when it was not in the machine. Extracted to `lib/msx_play_laws/msx_play_laws.{ml,mli}`; [`lib/msx_lane/msx_lane.ml`](../lib/msx_lane/msx_lane.ml) moves the machine, writes the files, and lets the keys up when a write fails. |
 | [`patchbay_addon_chain`](patchbay_addon_chain/) | `lib/patchbay_addon/patchbay_addon_chain.ml` moves an action ledger, picks what an open one owes, and records what a reading of the Lane comes to |
 | [`trpg_rules`](trpg_rules/) | [TRPG rulesets](#trpg-rulesets) compares the extracted decisions with `rules.py`, `rulesets.py` and `rounds.py` in `addons/trpg-table`. |
+| [`trpg_scenes`](trpg_scenes/) | What a TRPG campaign opens with, what its scenes offer, and its pictures. Every choice of a scene can be rolled and no choice is there twice. Everybody who sits down can play. A number names one proposal, a note goes on the latest one, and a campaign opens only from a proposal that was made for it. A scene is drawn once. Extracted to `lib/trpg_scene_laws/trpg_scene_laws.{ml,mli}`; no worker calls it yet. |
 | [`reasoning_replay`](reasoning_replay/) | [Reasoning replay](#reasoning-replay) through `packages/agent_core/lib/llm_provider/reasoning_replay_decision.ml`: `reasoning_dialect.ml` and `reasoning_history_projection.ml` |
 | [`trpg_campaigns`](trpg_campaigns/) | [TRPG campaigns](#trpg-campaigns) compares the Python campaign engine with both the rule and campaign extractions. |
+| [`trpg_turns`](trpg_turns/) | Whose turn it is at a TRPG table. A seat that is told it is its turn can declare, nobody waits for a character that is down, and a campaign that goes on always waits for somebody. What a call writes is read back, a round is counted once, and a campaign ends only as it was decided. Extracted to `lib/trpg_turn_laws/trpg_turn_laws.{ml,mli}`; no worker calls it yet. |
+| [`trpg_answers`](trpg_answers/) | What a TRPG table does with an answer of the host. An answer is always kept: as it came, or as what stands for it, or as the end of the campaign, because every write leaves room for the end. Nothing that the host does by itself waits behind a question to the operator, and a request leaves out only the rounds that do not fit. Extracted to `lib/trpg_answer_laws/trpg_answer_laws.{ml,mli}`; no worker calls it yet. |
+| [`trpg_screen`](trpg_screen/) | What an open page of a TRPG table is told. A frame is of the log that the page heard the name of last, and the newest one always comes. A page that follows a log is sent every line of it in order; when more come at once than one read brings, or when it connects again, it is sent the newest and reads the rest by itself. A log that cannot be read is said once, and taken back when it can. Extracted to `lib/trpg_screen_laws/trpg_screen_laws.{ml,mli}`; no worker calls it yet. |
+| [`record_reading`](record_reading/) | Which record an add-on reads next. Reading ends when every granted source was read to its end with every file its commits name. Each file is asked for once. A new session starts where the latest one that asked its questions stopped, unless the host refused that place. Extracted to `lib/record_reading_laws/record_reading_laws.{ml,mli}`; [`lib/addon_records/addon_records_read.ml`](../lib/addon_records/addon_records_read.ml) opens the earlier sessions one by one and writes the request. |
 | [`keeper_fork_effects`](keeper_fork_effects/) | The [branch tools proposal](../docs/rfc/RFC-a-keeper-branch-uses-tools-and-joins-back.md#27-층) describes future consumers. The [single-reply comparison](keeper_fork_effects/Composition.v) uses the existing send transition. The new journal has no OCaml caller yet. |
 | [`slack_turn_admission`](slack_turn_admission/) | RFC `connector-requests-and-human-approval` §3.4: whether a direct chat turn runs, and as whom, judged per Keeper kind from the writer the access judgment reads when the turn starts, extracted to `lib/keeper/slack_turn_admission_laws.{ml,mli}`. The suite also writes down the tables it replaces and proves which cells change. |
 
@@ -397,6 +407,14 @@ freeze contract. The scheduler cannot guarantee that a pending child will
 run, return or recover from an ambiguous store failure.
 
 ### Keeper turn admission
+
+[Composite recommendations](keeper_state_machine/KeeperStateMachineLaws.v)
+use `Advice.recommend`. A diagnosed effect takes priority over a restart.
+Recovery requires a confirmed crash with no active turn, pause, stop request
+or blocker. Only a running Keeper with overdue pending work gets the idle
+probe. The observer checks the lifecycle, reads one pending queue and uses
+the configured age threshold. These observations and the operator's final
+authorization to act are outside the proof.
 
 [The phase gate](keeper_state_machine/Composition.v) uses the stop cell
 and phase of the same registry entry. `Keeper_unified_turn_phase_gate`
@@ -1234,47 +1252,6 @@ runs the host through a receipt that settles late and then through an edit.
 `test_a_patch_saved_while_a_result_goes_out` runs the host with `walk_exits`
 and saves the patch after the host has read it and before the result goes out.
 
-### Which runtime client runs a walk
-
-The Runtime part of `PatchWalkLaws.v` is for
-`docs/rfc/RFC-a-walk-runs-on-a-runtime-that-asks-first.md`. `walk_hook` and
-`admits_walk` are extracted, and what a client does with a call is a
-proof-only model. `Runtime_execution.own_tools_closed` calls `admits_walk`.
-No OCaml code calls `walk_hook` yet. A tool that a runtime client brings
-itself is in one of four states for a run: off, asked, session or unasked.
-A call is of a tool MASC supplies or of a tool of the client's own.
-`walk_hook` allows a supplied
-tool the stage holds and refuses every other call, a tool of the client's
-own without reading its name
-(`the_walk_hook_allows_exactly_what_the_stage_holds`). `admits_walk` admits
-a client that has no unasked tool.
-
-A client may ask its hook before a supplied tool too. On such a client a
-held tool runs while the hook answers
-(`a_held_tool_runs_while_the_hook_answers`), and with the hook down only
-session tools run
-(`with_the_hook_down_a_client_that_asks_runs_only_session_tools`).
-`an_admitted_client_runs_only_held_and_session_calls` holds with the hook
-up or down. `an_admitted_run_reaches_out_only_through_held_calls` restricts
-it to the calls that can reach outside the session. `admission_is_exact`
-gives the converse.
-
-Each bug model breaks one of those laws: a client that runs the call when
-its hook gives no answer, an admission that counts an unasked tool as
-closed, a hook that refuses every call, a hook that allows every supplied
-tool, and a hook that refuses by a list of names.
-
-The model takes each tool's state as given and speaks of calls only. These
-are outside the proof: reading the states from the client that runs, that
-the hook can tell a supplied tool's call from a call of the client's own,
-that a session tool stays inside its session, and what a client keeps or
-starts outside the calls of a run. `Runtime_execution` does not list a
-client's tools: it hands `admits_walk` one entry that stands for every
-tool of the client's own but its session tools, asked when it reads each
-of them as off or asked and unasked otherwise. The answer is the client's
-only when that reading is right. Which lane candidate runs a walk is
-decided in OCaml and is not modelled here.
-
 ### Failure progress
 
 A group check fails with the steps that failed. A Task rejection can list
@@ -1879,6 +1856,17 @@ that the next pass runs or that a stored summary is accurate.
 
 ### Queue operation ownership
 
+[The persistent FIFO](queue_operation/QueueOperationLaws.v) supplies the
+queue used by a Keeper. `Fifo.peek` returns the same first item as
+`Fifo.dequeue` without removing or reversing any items. The proofs cover
+construction from a list, FIFO order, size, rotation and preservation of
+the first pending item across an append. `Fifo.find_first` agrees with
+searching the full FIFO even if multiple arrivals match. The registry
+uses this lookup when reconciling a retried post. OCaml keeps the representation
+abstract and uses its standard list primitives. The size is the length
+of a materializable list. The first pending item carries no claim about
+readiness, admission, urgency or acknowledgement.
+
 `QueueOperationLaws.accepts` checks the issuer, action and address at
 the storage boundary. Turn completion needs the exact turn address.
 Automatic withdrawal needs a scheduled wake and the address for that
@@ -2134,6 +2122,20 @@ The original producer need not be the recipient of an explicit transfer.
 The adapter checks typed fields and post identity. Equality, normalization,
 clock observations and the route lookup are OCaml inputs. Exact transfer
 replay preserves a prior binding without attempting a new insertion.
+
+`WakeBatch` in [EventQueueTransitionLaws](event_queue_transition/EventQueueTransitionLaws.v)
+admits tool result hints in discovery order. Its extracted scan skips known
+identities and stops at the first unseen item beyond capacity. The selected
+identities are distinct, preserve order and fit the remaining room. A retry
+can repair a missed signal even when nothing fits. `signal_iff` uses the
+whole input and the original pending set for that decision. A result in
+the transition outbox alone cannot signal.
+
+The OCaml adapter indexes both pending and transitioning deliveries by
+their admission identity and supplies available capacity. The proofs
+assume faithful set membership and insertion. Persistence, owner locking,
+memory publication and client acknowledgement remain separate operations.
+The wake grants no authority to consume a receipt.
 
 `Verdict` in `event_queue_transition` folds all observations for one Keeper
 and one post. Only absence permits insertion. One exact pending source permits
@@ -2688,8 +2690,8 @@ were (L4 for choices). R5 assumes each seat declares once in a round and a
 seat that rolls stands when it rolls. The choices RFC has the package's log
 reader refuse a round that breaks either.
 
-The worker is Python, so no OCaml calls the extraction.
-`scripts/ci/tests/test_rocq_trpg_rules.py` builds it with
+The worker is Python, so no OCaml calls the extraction in
+`lib/trpg_rules_laws` yet. `scripts/ci/tests/test_rocq_trpg_rules.py` builds it with
 [`table_driver.ml`](trpg_rules/table_driver.ml) and asks it and `rules.py`
 the same questions for every shipped ruleset, a variant of each whose floor
 decides the most hit points, and `sound` with every ruleset one number away

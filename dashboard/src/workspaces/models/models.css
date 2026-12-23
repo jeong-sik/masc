@@ -284,6 +284,7 @@ button.mdl-step[data-tone="now"]:hover { background: color-mix(in oklab, var(--i
   line-height: 1.5;
 }
 .mdl-note-text { display: flex; flex: 1 1 200px; flex-direction: column; gap: var(--sp-1); min-inline-size: 0; }
+.mdl-note-more { display: grid; gap: var(--sp-1); }
 .mdl-note-acts { display: flex; gap: var(--sp-2); }
 .mdl-note .mdl-hint { color: var(--fg-2); }
 

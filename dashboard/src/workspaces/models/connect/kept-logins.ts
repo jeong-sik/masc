@@ -1,8 +1,8 @@
 /** Removes a login no account uses: `POST /api/v1/runtime/models/logins/remove`. There is no way back, so ask first. */
 
 import { DEFAULT_POST_TIMEOUT_MS } from '../../../config/constants'
-import { apiMutate, type ApiError } from '../../../core/transport'
-import { isRecord } from '../../../lib/type-guards'
+import { apiMutate } from '../../../core/transport'
+import { isUnheard } from './unheard'
 
 export type RemovedAnswer =
   /** The list is read again after either of these. */
@@ -13,9 +13,6 @@ export type RemovedAnswer =
   | { readonly kind: 'failed'; readonly message: string }
   /** No answer came. It may be gone. */
   | { readonly kind: 'unheard' }
-
-/** Something on the way, such as a proxy, answers for a server that is gone, but gives no reason of ours. */
-const isUnheard = ({ kind, body }: ApiError): boolean => kind === 'network' || kind === 'timeout' || (kind === 'server' && !isRecord(body))
 
 export async function removeKeptLogin(service: string, id: string): Promise<RemovedAnswer> {
   const answer = await apiMutate(

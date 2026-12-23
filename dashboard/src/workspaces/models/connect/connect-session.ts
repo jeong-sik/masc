@@ -19,6 +19,8 @@ export interface ConnectSession {
   readonly look: ReadonlySignal<Look>
   /** The row that is unfolded, by its key. */
   readonly unfolded: ReadonlySignal<string | null>
+  /** The account the window was opened for. */
+  readonly account: string | null
   /** Unfolds a row and folds the one before. A login that runs in that one ends. */
   unfold(row: string | null): void
   lookAgain(): Promise<void>
@@ -47,7 +49,7 @@ export const foundRow = ({ service, way }: Pick<Found, 'service' | 'way'>): stri
 const labelOf = (connections: Connections | null, row: string): string | null =>
   connections?.services.find((service) => serviceRow(service) === row)?.label ?? connections?.found.find((one) => foundRow(one) === row)?.label ?? null
 
-/** The rows of a new look, each where it was. One that was connected here stays, though it is no longer there to be found. */
+/** The rows of a new look, each where it was. One that has something to say stays, though it is no longer there to be found. */
 export function inPlace(before: readonly Found[], after: readonly Found[], isHeld: (row: string) => boolean): readonly Found[] {
   const found = new Map(after.map((one) => [foundRow(one), one]))
   const kept = before.flatMap((one) => {
@@ -59,7 +61,7 @@ export function inPlace(before: readonly Found[], after: readonly Found[], isHel
   return [...kept, ...found.values()]
 }
 
-export function openConnectSession(server: FlowServer, fetch: typeof fetchConnections, first: string | null = null): ConnectSession {
+export function openConnectSession(server: FlowServer, fetch: typeof fetchConnections, first: string | null = null, account: string | null = null): ConnectSession {
   const look = signal<Look>({ connections: null, isLooking: false, trouble: null })
   const unfolded = signal(first)
   let looking: AbortController | null = null
@@ -68,13 +70,21 @@ export function openConnectSession(server: FlowServer, fetch: typeof fetchConnec
   const flow = createConnectFlow(server, {
     onChanged: (row) => {
       if (unfolded.peek() === row) unfolded.value = null
+      const kept = look.peek().connections?.found.find((one) => one.way.kind === 'kept_login' && foundRow(one) === row)
+      if (kept) flow.forgetLogin(serviceRow(kept))
       void lookAgain()
     },
+    onFailed: () => { void lookAgain() },
     onMissed: (row, outcome) => {
       // Whoever has signed in since did not begin it.
       if (sessionEpoch.peek() === epoch) tellMissed({ service: labelOf(look.peek().connections, row), outcome })
     },
   })
+
+  const isHeld = (row: string): boolean => {
+    const state = flow.rows.peek().get(row)
+    return state !== undefined && (state.account !== null || state.outcome?.kind === 'undone' || state.outcome?.kind === 'perhaps')
+  }
 
   async function lookAgain(): Promise<void> {
     looking?.abort()
@@ -88,7 +98,7 @@ export function openConnectSession(server: FlowServer, fetch: typeof fetchConnec
     if (read.ok && connections === null && first !== null && !read.value.services.some((service) => serviceRow(service) === first)) unfolded.value = OWN_SERVER_ROW
     look.value = read.ok
       ? {
-          connections: { ...read.value, found: inPlace(connections?.found ?? [], read.value.found, (row) => flow.rows.peek().get(row)?.account != null) },
+          connections: { ...read.value, found: inPlace(connections?.found ?? [], read.value.found, isHeld) },
           isLooking: false,
           trouble: null,
         }
@@ -99,6 +109,7 @@ export function openConnectSession(server: FlowServer, fetch: typeof fetchConnec
     flow,
     look,
     unfolded,
+    account,
     unfold(row) {
       if (unfolded.peek() !== row) flow.leave()
       unfolded.value = row

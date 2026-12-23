@@ -1,14 +1,17 @@
 /** Makes an order: press the models in the order they are called, and save. The name is filled in from the first one. */
 
-import { useId, useState, type SyntheticEvent } from 'react'
+import { useId, useState, type KeyboardEvent, type SyntheticEvent } from 'react'
 import { html } from '../../lib/html'
+import { landed } from './dragging'
+import type { Edit } from './edit'
 import { useOpener } from './inline-field'
 import { orderNamed, type ModelSettings } from './model-types'
 import { useModels } from './models-view'
-import { newOrder } from './order-edits'
+import { newOrder, newOrderFor } from './order-edits'
 import { useAreHeld, type Save } from './saving'
 import type { StepDraft } from './step-draft'
 import { StepEditor } from './step-editor'
+import { useInSight } from './use-in-sight'
 import { keepsOldWays } from './who-uses-edits'
 import { counted, readTokens, say, tokenWords } from './words'
 
@@ -43,7 +46,7 @@ function NameField({ typed, isTaken, onType }: { readonly typed: string; readonl
   `
 }
 
-/** How much its models read at once. Left empty, the limit for all orders holds. */
+/** How much its models read at once. Left empty, the size that is set for every order goes for it too. */
 function WindowField({ text, isWrong, onType }: { readonly text: string; readonly isWrong: boolean; readonly onType: (text: string) => void }) {
   const { contextCap } = useModels().stored
   const areHeld = useAreHeld()
@@ -72,9 +75,17 @@ function EverybodyField({ count, isChosen, onChoose }: { readonly count: number;
   `
 }
 
-export function NewOrder({ onClose, onMade }: { readonly onClose: () => void; readonly onMade: (name: string) => void }) {
+export function NewOrder({ keeper, onBegun, onClose, onMade }: {
+  /** The Keeper that is to have it alone. `null` when it is made for no one in particular. */
+  readonly keeper: string | null
+  /** The person has pressed or written something in it. */
+  readonly onBegun: () => void
+  readonly onClose: () => void
+  readonly onMade: (name: string) => void
+}) {
   const { stored } = useModels()
   const giveBack = useOpener()
+  const card = useInSight<HTMLElement>(keeper ?? '')
   const close = () => {
     onClose()
     giveBack()
@@ -91,6 +102,8 @@ export function NewOrder({ onClose, onMade }: { readonly onClose: () => void; re
   const canTakeAll = !keepsOldWays(stored)
   const everybody = canTakeAll && (chosen ?? stored.orders.length === 0)
   const reach = (at: number, isShared: boolean): string | null => {
+    // Whom it is for is said once, under the models.
+    if (keeper !== null) return null
     if (count === 0) {
       return everybody
         ? say('아직 Keeper가 없습니다. 따로 정하지 않은 Keeper와 내부 작업은 모두 이 순서를 쓰게 됩니다.', 'There is no Keeper yet. Every Keeper and internal job without a choice of its own will use this order.')
@@ -106,7 +119,10 @@ export function NewOrder({ onClose, onMade }: { readonly onClose: () => void; re
       : say(`Keeper ${count}명이 앞의 모델이 안 될 때 이 모델을 부릅니다.`, `Called for ${counted(count, 'Keeper')} when the ones before it fail.`)
   }
   return html`
-    <article className="mdl-card" data-testid="models-new-order">
+    <article
+      ref=${card} className="mdl-card" data-testid="models-new-order"
+      onClickCapture=${onBegun} onInputCapture=${onBegun} onKeyDownCapture=${(event: KeyboardEvent) => { if (event.key === 'Enter') onBegun() }}
+    >
       <${StepEditor}
         label=${say('새 순서', 'New order')}
         first=${[]}
@@ -123,14 +139,22 @@ export function NewOrder({ onClose, onMade }: { readonly onClose: () => void; re
             ${isSizeWrong && html`<span className="ap-field-error" role="alert">${say('200k, 1M, 262144 처럼 적어 주세요.', 'Write it like 200k, 1M or 262144.')}</span>`}
           </div>
         `}
-        foot=${count > 0 && canTakeAll && html`<${EverybodyField} count=${count} isChosen=${everybody} onChoose=${setChosen} />`}
+        foot=${keeper !== null
+          ? html`<p className="mdl-hint">${say(`${keeper} Keeper만 이 순서를 씁니다. 다른 Keeper는 그대로입니다.`, `Only ${keeper} uses it. The other Keepers stay as they are.`)}</p>`
+          : count > 0 && canTakeAll && html`<${EverybodyField} count=${count} isChosen=${everybody} onChoose=${setChosen} />`}
         onClose=${close}
-        onSave=${(drafts: readonly StepDraft[], save: Save) => {
-          const made = name === '' ? freeName(stored, drafts[0]?.model ?? '') : name
-          // It keeps that name: an order whose save was not heard of can still be made, and the next press must not make another.
-          setTyped(made)
+        edit=${(drafts: readonly StepDraft[]) => {
+          const form = { name: name === '' ? freeName(stored, drafts[0]?.model ?? '') : name, drafts, window }
+          return keeper === null ? newOrder(stored, { ...form, everybody }) : newOrderFor(stored, form, keeper)
+        }}
+        onSave=${(edit: Edit, save: Save) => {
+          const made = edit.target.kind === 'order' ? edit.target.order : name
           onMade(made)
-          save(newOrder(stored, { name: made, drafts, window, everybody }), close)
+          // An order whose save was not heard of can still be made. It keeps its name then, so that the next press does not make another.
+          save(edit, () => {
+            close()
+            if (keeper !== null) landed.value = { keeper, focus: true }
+          }, () => setTyped(made))
         }}
       />
     </article>

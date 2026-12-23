@@ -47,10 +47,10 @@ it('says it was cut off when a step was left without an answer it can read', asy
   ))
 
   expect(answers.map(({ at }) => at)).toEqual([0, 1])
-  expect(end).toEqual({ kind: 'cut_off', message: '' })
+  expect(end).toEqual({ kind: 'cut_off' })
 })
 
 it('gives the reason of a request that was turned down', async () => {
   const refused = vi.fn<typeof fetch>(async () => new Response(JSON.stringify({ error: 'steps: at least one' }), { status: 400 }))
-  expect((await ask(refused)).end).toEqual({ kind: 'cut_off', message: 'steps: at least one' })
+  expect((await ask(refused)).end).toEqual({ kind: 'not_asked', message: 'steps: at least one' })
 })

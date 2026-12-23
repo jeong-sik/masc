@@ -326,38 +326,6 @@ let test_non_eio_failed_attempt_wakes_worker () =
       check int "the rejected write did not commit" 0
         (List.length (Store.raw_pending_confirms config))))
 
-let test_persisted_deadline_wakes_full_health () =
-  with_workspace (fun env state config ->
-    let clock = Eio.Stdenv.clock env in
-    let previous_state = Server_auth.For_testing.snapshot_server_state () in
-    let module Runtime = Server_routes_http_runtime in
-    Fun.protect ~finally:(fun () ->
-      Server_auth.For_testing.restore_server_state previous_state;
-      Runtime.For_testing.reset_full_health_snapshot ();
-      ignore (Runtime.For_testing.take_full_health_wakeup_nonblocking ()))
-      (fun () ->
-        Server_auth.For_testing.restore_server_state (Some state);
-        let text, at = future_time clock 2.5 in
-        Store.write_pending_confirms config [fixture ~token:"stored" ~expires_at:(Some text)]
-        |> Result.get_ok;
-        Runtime.For_testing.reset_full_health_snapshot ();
-        ignore (Runtime.For_testing.take_full_health_wakeup_nonblocking ());
-        Eio.Switch.run (fun sw ->
-          let pool = Domain_pool.create ~sw ~domain_count:1 (Eio.Stdenv.domain_mgr env) in
-          Domain_pool_ref.set pool;
-          Eio.Switch.on_release sw Domain_pool_ref.clear_for_tests;
-          Expiry.start ~sw ~clock ~mono_clock:(Eio.Stdenv.mono_clock env) ~state;
-          wait_for clock (fun () ->
-            Observation.get config
-            = Observation.Observed);
-          check bool "the initial observed state wakes health" true
-            (Runtime.For_testing.take_full_health_wakeup_nonblocking ());
-          Eio.Time.sleep_until clock (at +. 0.25);
-          Eio.Time.with_timeout_exn clock 3.0 (fun () ->
-            Runtime.For_testing.take_full_health_wakeup ());
-          check int "store cleanup drops the expired entry" 0
-            (List.length (Store.read_pending_confirms_result config |> Result.get_ok)))))
-
 let test_store_and_deadline_publish_sse () =
   with_workspace (fun env state config ->
     let clock = Eio.Stdenv.clock env in
@@ -365,14 +333,11 @@ let test_store_and_deadline_publish_sse () =
     let current_session = "pending-confirm-invalidation-current" in
     let external_id = "pending-confirm-invalidation-external" in
     let previous_state = Server_auth.For_testing.snapshot_server_state () in
-    let module Runtime = Server_routes_http_runtime in
     Fun.protect ~finally:(fun () ->
       Masc.Sse.unsubscribe_external external_id;
       Masc.Sse.unregister current_session;
       ignore (Masc.Session.McpSessionStore.remove current_session);
-      Server_auth.For_testing.restore_server_state previous_state;
-      Runtime.For_testing.reset_full_health_snapshot ();
-      ignore (Runtime.For_testing.take_full_health_wakeup_nonblocking ()))
+      Server_auth.For_testing.restore_server_state previous_state)
       (fun () ->
         Server_auth.For_testing.restore_server_state (Some state);
         let register path session_id =
@@ -796,8 +761,6 @@ let () =
           test_publication_during_read_rearms_deadline
       ; test_case "non-Eio failed attempt wakes worker" `Quick
           test_non_eio_failed_attempt_wakes_worker
-      ; test_case "persisted deadline wakes full health" `Quick
-          test_persisted_deadline_wakes_full_health
       ; test_case "store and deadline publish SSE" `Quick
           test_store_and_deadline_publish_sse
       ; test_case "shutdown preserves successor observer" `Quick

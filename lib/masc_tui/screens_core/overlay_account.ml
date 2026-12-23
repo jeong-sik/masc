@@ -34,10 +34,11 @@ let put_kv grid ~clip ~x ~y ~key_st ~val_st ~key value =
   let adv2 = put_clipped grid ~clip ~x:(x + adv) ~y ~style:val_st value in
   adv + adv2
 
-let format_integration_line (it : Wire_account.person_integration) =
+let format_integration_line ~lang (it : Wire_account.person_integration) =
+  let tr ko en = Say.resolve lang (Say.make ~ko ~en) in
   let methods =
     match it.connect with
-    | [] -> "none"
+    | [] -> tr "연결 방법 없음" "no way to connect"
     | xs ->
         String.concat ","
           (List.map Wire_account.connect_method_to_string xs)
@@ -46,24 +47,24 @@ let format_integration_line (it : Wire_account.person_integration) =
     match it.calls with
     | Wire_account.Calls_allowed -> "OK"
     | Wire_account.Calls_refused r ->
-        "refused: " ^ Wire_account.integration_refusal_to_string r
+        tr "거절됨: " "refused: " ^ Wire_account.integration_refusal_to_string r
   in
   let models_str =
     match it.models with
-    | [] -> "models=none"
+    | [] -> tr "부를 수 있는 모델 없음" "no model to call"
     | xs ->
-        let preview =
-          if List.length xs <= 3 then String.concat ", " xs
-          else
-            Printf.sprintf "%s, %s (+%d)" (List.nth xs 0) (List.nth xs 1)
-              (List.length xs - 2)
-        in
-        "models=" ^ preview
+        let names = List.map (fun (m : Wire_account.person_model) -> m.model) xs in
+        let shown = 2 in
+        if List.length names <= shown + 1 then String.concat ", " names
+        else
+          Printf.sprintf "%s (+%d)"
+            (String.concat ", " (List.take shown names))
+            (List.length names - shown)
   in
   Printf.sprintf "%s (%s) [%s] %s · %s" it.integration_id it.display_name
     methods calls_str models_str
 
-let format_account_line ~(acct_store : Account_store.t)
+let format_account_line ~lang ~(acct_store : Account_store.t)
     (acc : Wire_account.provider_account) =
   let kind_str =
     match acc.kind with
@@ -82,16 +83,16 @@ let format_account_line ~(acct_store : Account_store.t)
   in
   let rt_str =
     match runtimes with
-    | [] -> "no runtime"
+    | [] -> Say.resolve lang (Say.make ~ko:"검증한 모델 없음" ~en:"no checked model")
     | rs ->
         rs
         |> List.map (fun (r : Wire_account.provider_runtime) ->
-               match r.model with
-               | Wire_account.Runtime_model m ->
-                   Printf.sprintf "%s(%s)" r.runtime_id m
-               | Wire_account.Runtime_model_unread u ->
-                   Printf.sprintf "%s(unread:%s)" r.runtime_id
-                     (Wire_account.runtime_unread_reason_to_string u))
+               let name = Say.resolve lang (Account_store.runtime_name r) in
+               match r.unread with
+               | None -> name
+               | Some reason ->
+                   Printf.sprintf "%s (%s)" name
+                     (Say.resolve lang (Account_store.unread_reason reason)))
         |> String.concat ", "
   in
   Printf.sprintf "%s  [%s · %s]%s  -> %s" acc.provider_account_id
@@ -169,19 +170,31 @@ let render grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t) =
         Rect.make ~x:content_x ~y:inner.y ~w:content_w
           ~h:(Int.max 0 (body_bottom - inner.y))
       in
-      let selected = Account_store.selected_provider_account model.account in
-      let selected_rows =
-        if
-          Option.is_some selected && (not editing)
-          && (not model.account.clear_token_armed)
-          && Rbac.is_allowed session Rbac.Manage_own_provider
-        then 1
-        else 0
+      let operator_lines =
+        if editing || model.account.clear_token_armed then []
+        else Operator_accounts.section_lines model
+      in
+      let operator_detail = operator_lines <> [] && Operator_accounts.detail_open model in
+      let selected =
+        Account_store.selected_row ~rows:(Operator_accounts.visible_rows model) model.account
+      in
+      let selected_own_rows =
+        match selected with
+        | Some (Account_store.Own_account _)
+          when not editing && not model.account.clear_token_armed
+               && Rbac.is_allowed session Rbac.Manage_own_provider -> 1
+        | Some (Account_store.Own_account _ | Account_store.Operator_account _) | None -> 0
+      in
+      let main_bottom =
+        if operator_detail then inner.y
+        else
+          let operator_budget = Int.max 0 (body_bottom - inner.y - selected_own_rows) in
+          body_bottom - Int.min operator_budget (Int.min 3 (List.length operator_lines))
       in
       let y = ref inner.y in
-      (* Reserve the selected row before drawing session details, capabilities,
-         and integrations into the same viewport. *)
-      let line_ok () = !y < body_bottom - selected_rows in
+      (* Reserve the selected personal row before drawing session details,
+         capabilities, and integrations into the same viewport. *)
+      let line_ok () = !y < main_bottom - selected_own_rows in
       let next_line () = y := !y + 1 in
       (* Section 1: Identity & Session *)
       if line_ok () then begin
@@ -284,7 +297,7 @@ let render grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t) =
       if line_ok () then begin
         let hdr =
           Say.resolve lang
-            (Say.make ~ko:"다중 계정 개인 프로바이더" ~en:"Multi-Account Own Providers")
+            (Say.make ~ko:"내 모델 계정" ~en:"My model accounts")
         in
         Card.draw_hairline ~pad_x ~label:hdr ~focused:false ~bg grid ~rect:inner
           ~y:!y ~theme;
@@ -318,7 +331,10 @@ let render grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t) =
             | Observed.Loading _ ->
                 ignore
                   (put_clipped grid ~clip:body_clip ~x:content_x ~y:!y
-                     ~style:whisper_st "Integrations: loading...");
+                     ~style:whisper_st
+                     (Say.resolve lang
+                        (Say.make ~ko:"연결할 수 있는 서비스를 읽는 중..."
+                           ~en:"Reading the services you can connect...")));
                 next_line ()
             | Observed.Failed { reason; _ } ->
                 let clean =
@@ -327,18 +343,28 @@ let render grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t) =
                 in
                 ignore
                   (put_clipped grid ~clip:body_clip ~x:content_x ~y:!y
-                     ~style:warn_st ("Integrations error: " ^ clean));
+                     ~style:warn_st
+                     (Say.resolve lang
+                        (Say.make ~ko:"연결할 수 있는 서비스를 읽지 못했습니다: "
+                           ~en:"The services you can connect could not be read: ")
+                      ^ clean));
                 next_line ()
             | Observed.Unreported | Observed.Absent ->
                 ignore
                   (put_clipped grid ~clip:body_clip ~x:content_x ~y:!y
-                     ~style:whisper_st "Integrations: not loaded ([r] refresh)");
+                     ~style:whisper_st
+                     (Say.resolve lang
+                        (Say.make ~ko:"연결할 수 있는 서비스를 아직 읽지 않았습니다 ([r] 새로고침)"
+                           ~en:"The services you can connect are not read yet ([r] refresh)")));
                 next_line ()
             | Observed.Value { data; _ } ->
                 if data.integrations = [] then begin
                   ignore
                     (put_clipped grid ~clip:body_clip ~x:content_x ~y:!y
-                       ~style:whisper_st "Integrations: none reported");
+                       ~style:whisper_st
+                       (Say.resolve lang
+                          (Say.make ~ko:"이 서버에는 연결할 수 있는 서비스가 없습니다"
+                             ~en:"This server has no service to connect")));
                   next_line ()
                 end
                 else
@@ -352,13 +378,13 @@ let render grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t) =
                         in
                         ignore
                           (put_clipped grid ~clip:body_clip ~x:content_x ~y:!y
-                             ~style:st (format_integration_line it));
+                             ~style:st (format_integration_line ~lang it));
                         next_line ()
                       end)
                     data.integrations
           end;
           (* Active CLI login status if running *)
-          (match model.runtime.setup_login with
+          (match Runtime_store.setup_login_receipt model.runtime with
           | Some r when line_ok () ->
               let extra =
                 match model.runtime.setup_login_device_code with
@@ -420,13 +446,15 @@ let render grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t) =
               next_line ()
           | Some _ | None -> ());
           (* Provider accounts list, including any row reserved above. *)
-          let line_ok () = !y < body_bottom in
+          let line_ok () = !y < main_bottom in
           if line_ok () then begin
             match model.account.provider_accounts with
             | Observed.Loading _ ->
                 ignore
                   (put_clipped grid ~clip:body_clip ~x:content_x ~y:!y
-                     ~style:whisper_st "Provider accounts: loading...");
+                     ~style:whisper_st
+                     (Say.resolve lang
+                        (Say.make ~ko:"내 계정을 읽는 중..." ~en:"Reading your accounts...")));
                 next_line ()
             | Observed.Failed { reason; _ } ->
                 let clean =
@@ -435,31 +463,40 @@ let render grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t) =
                 in
                 ignore
                   (put_clipped grid ~clip:body_clip ~x:content_x ~y:!y
-                     ~style:warn_st ("Provider accounts error: " ^ clean));
+                     ~style:warn_st
+                     (Say.resolve lang
+                        (Say.make ~ko:"내 계정을 읽지 못했습니다: "
+                           ~en:"Your accounts could not be read: ")
+                      ^ clean));
                 next_line ()
             | Observed.Unreported | Observed.Absent ->
                 ignore
                   (put_clipped grid ~clip:body_clip ~x:content_x ~y:!y
                      ~style:whisper_st
-                     "Provider accounts: not loaded ([r] refresh)");
+                     (Say.resolve lang
+                        (Say.make ~ko:"내 계정을 아직 읽지 않았습니다 ([r] 새로고침)"
+                           ~en:"Your accounts are not read yet ([r] refresh)")));
                 next_line ()
             | Observed.Value { data; _ } ->
                 if data.provider_accounts = [] then begin
                   ignore
                     (put_clipped grid ~clip:body_clip ~x:content_x ~y:!y
                        ~style:whisper_st
-                       "Provider accounts: none connected ([l] CLI login · [K] add API key)");
+                       (Say.resolve lang
+                          (Say.make ~ko:"연결한 계정이 없습니다 ([l] 로그인 · [K] API 키 등록)"
+                             ~en:"No account is connected ([l] sign in · [K] add an API key)")));
                   next_line ()
                 end
                 else
                   let is_selected (acc : Wire_account.provider_account) =
                     match selected with
-                    | Some (here : Wire_account.provider_account) ->
-                        String.equal here.provider_account_id acc.provider_account_id
+                    | Some row ->
+                        Account_store.equal_account_row row
+                          (Account_store.Own_account acc.provider_account_id)
                     | None -> false
                   in
                   let selected_index = List.find_index is_selected data.provider_accounts in
-                  let first = Int.max 0 (Option.value selected_index ~default:0 - (body_bottom - !y) + 1) in
+                  let first = Int.max 0 (Option.value selected_index ~default:0 - (main_bottom - !y) + 1) in
                   List.iter
                     (fun (acc : Wire_account.provider_account) ->
                       if line_ok () then begin
@@ -483,7 +520,7 @@ let render grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t) =
                         in
                         let txt =
                           prefix
-                          ^ format_account_line ~acct_store:model.account acc
+                          ^ format_account_line ~lang ~acct_store:model.account acc
                         in
                         ignore
                           (put_clipped grid ~clip:row_r ~x:content_x ~y:!y
@@ -492,16 +529,47 @@ let render grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t) =
                       end)
                     (List.drop first data.provider_accounts)
           end);
-      (* The accounts Keepers use stand on the Models screen. *)
-      if !y < body_bottom && Rbac.is_allowed session Rbac.Admin_only then begin
-        let where =
-          Say.resolve lang
-            (Say.make ~ko:"Keeper가 쓰는 계정은 모델 화면에 있습니다 ([Ctrl+L])"
-               ~en:"The accounts Keepers use are on the Models screen ([Ctrl+L])")
-        in
-        ignore (put_clipped grid ~clip:body_clip ~x:content_x ~y:!y ~style:struct_st where);
-        next_line ()
-      end;
+      (* Section 4: Operator accounts, admin only (RFC
+         operator-quota-under-accounts §4.3) *)
+      List.iter
+        (fun (line : Operator_accounts.line) ->
+          if !y < body_bottom then begin
+            (match line.tone with
+            | Operator_accounts.Tone_header ->
+                Card.draw_hairline ~pad_x ~label:line.text ~focused:false ~bg
+                  grid ~rect:inner ~y:!y ~theme
+            | Operator_accounts.Tone_selected_row ->
+                let sel_bg = Color.of_rgb theme.selection_bg in
+                let row_r = Rect.make ~x:content_x ~y:!y ~w:content_w ~h:1 in
+                Cell_grid.fill_rect ~clip:body_clip grid ~rect:row_r
+                  ~style:(Typography.primary ~bg:sel_bg theme) ();
+                ignore
+                  (put_clipped grid ~clip:row_r ~x:content_x ~y:!y
+                     ~style:(Typography.anchor ~bg:sel_bg theme)
+                     (Glyph.to_utf8 Glyph.Left_rail ^ " " ^ line.text))
+            | Operator_accounts.Tone_row ->
+                ignore
+                  (put_clipped grid ~clip:body_clip ~x:content_x ~y:!y
+                     ~style:primary_st ("  " ^ line.text))
+            | Operator_accounts.Tone_detail ->
+                ignore
+                  (put_clipped grid ~clip:body_clip ~x:content_x ~y:!y
+                     ~style:struct_st ("  " ^ line.text))
+            | Operator_accounts.Tone_muted ->
+                ignore
+                  (put_clipped grid ~clip:body_clip ~x:content_x ~y:!y
+                     ~style:whisper_st line.text)
+            | Operator_accounts.Tone_warning ->
+                ignore
+                  (put_clipped grid ~clip:body_clip ~x:content_x ~y:!y
+                     ~style:warn_st ("  " ^ line.text)));
+            next_line ()
+          end)
+        (let op_rem = Int.max 0 (body_bottom - !y) in
+         let op_h =
+           if (not operator_detail) && op_rem >= 2 then op_rem - 1 else op_rem
+         in
+         Operator_accounts.viewport_lines ~height:op_h model operator_lines);
       (* Collapsed capability summary below accounts *)
       if !y < body_bottom then begin
         let cap_rows = Rbac.capability_rows_of_session session in
@@ -554,10 +622,7 @@ let render grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t) =
           else if Rbac.is_allowed session Rbac.Manage_own_provider then
             let login_extra =
               if Option.is_some (Runtime_store.active_setup_login_id model.runtime)
-              then
-                (if Option.is_some model.runtime.setup_login_auth_url then " · [o] Page"
-                 else "")
-                ^ " · [e] Input · [L] Poll · [x] Cancel"
+              then " · [e] Input · [L] Poll · [x] Cancel"
               else ""
             in
             let keeper_extra =
@@ -579,6 +644,13 @@ let render grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t) =
               (Say.make
                  ~ko:"[t] 토큰 설정/교체  ·  [c] 토큰 해제  ·  [f] 파일/환경  ·  [r] 세션 재확인  ·  [?] 도움말  ·  [Esc] 닫기"
                  ~en:"[t] Set/Rotate Token  ·  [c] Clear Token  ·  [f] File/Env  ·  [r] Recheck Session  ·  [?] Help  ·  [Esc] Close")
+        in
+        let bar =
+          match Operator_accounts.footer_hint model with
+          | Some hint when operator_lines <> [] ->
+              let hint = Say.resolve lang hint in
+              if operator_detail then hint else hint ^ " · " ^ bar
+          | Some _ | None -> bar
         in
         ignore (put_clipped grid ~clip:f_clip ~x:content_x ~y:fy ~style:acc_st bar)
       end

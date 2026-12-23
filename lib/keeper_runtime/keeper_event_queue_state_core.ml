@@ -269,11 +269,7 @@ let resolve_pending_selection
 ;;
 
 let pending state =
-  List.fold_left
-    (fun queue entry ->
-       Keeper_event_queue.enqueue queue entry.source)
-    Keeper_event_queue.empty
-    state.pending_entries
+  List.map (fun entry -> entry.source) state.pending_entries |> Keeper_event_queue.of_list
 ;;
 
 let last_transition state = state.last_transition
@@ -446,39 +442,90 @@ let transition_receipt_is_projected receipt state =
     (projected_dispositions state)
 ;;
 
-(* A wire snapshot can list different urgencies in any order. Regroup in
-   linear time, preserving the order and incarnation of every existing entry
-   within its lane. The new arrival goes last in its own lane. *)
-let insert_new_source ~admitted_revision ~first_admitted_at (source : Keeper_event_queue.stimulus) state =
-  if List.compare_length_with state.pending_entries max_pending_entries >= 0 then
-    Error (Printf.sprintf "event queue pending capacity reached (%d)" max_pending_entries)
-  else if Int64.equal state.next_arrival Int64.max_int then
-    Error "event queue arrival number exhausted"
+let capacity_error =
+  Printf.sprintf "event queue pending capacity reached (%d)" max_pending_entries
+;;
+
+(* A snapshot may list the lanes in any order. Preserve every old
+   incarnation and the order within each lane, then append new arrivals
+   to their own lanes. One transaction assigns one admission revision. *)
+let insert_new_sources ~admitted_revision ~first_admitted_at sources state =
+  let count = List.length sources in
+  if count = 0 then Ok state
+  else if count > max_pending_entries - List.length state.pending_entries
+  then Error capacity_error
+  else if Int64.compare state.next_arrival (Int64.sub Int64.max_int (Int64.of_int count)) > 0
+  then Error "event queue arrival number exhausted"
   else
-    let inserted =
-      { source; admitted_revision; arrival = state.next_arrival
-      ; checkpoint_retentions = 0; first_admitted_at }
+    let new_entries =
+      List.mapi (fun offset source ->
+        { source; admitted_revision
+        ; arrival = Int64.add state.next_arrival (Int64.of_int offset)
+        ; checkpoint_retentions = 0; first_admitted_at }) sources
     in
-    let ordered immediate normal low =
-      List.rev_append immediate (List.rev_append normal (List.rev low))
-    in
-    let rec collect immediate normal low = function
+    let rec collect immediate normal low entries more =
+      match entries with
       | [] ->
-        (match source.urgency with
-         | Immediate -> ordered (inserted :: immediate) normal low
-         | Normal -> ordered immediate (inserted :: normal) low
-         | Low -> ordered immediate normal (inserted :: low))
+        (match more with
+         | [] -> List.rev_append immediate (List.rev_append normal (List.rev low))
+         | _ :: _ -> collect immediate normal low more [])
       | (entry : pending_selection) :: rest ->
         (match entry.source.urgency with
-         | Immediate -> collect (entry :: immediate) normal low rest
-         | Normal -> collect immediate (entry :: normal) low rest
-         | Low -> collect immediate normal (entry :: low) rest)
+         | Immediate -> collect (entry :: immediate) normal low rest more
+         | Normal -> collect immediate (entry :: normal) low rest more
+         | Low -> collect immediate normal (entry :: low) rest more)
     in
     Ok
       { state with
-        pending_entries = collect [] [] [] state.pending_entries
-      ; next_arrival = Int64.succ state.next_arrival
+        pending_entries = collect [] [] [] state.pending_entries new_entries
+      ; next_arrival = Int64.add state.next_arrival (Int64.of_int count)
       }
+;;
+
+let insert_new_source ~admitted_revision ~first_admitted_at source state =
+  insert_new_sources ~admitted_revision ~first_admitted_at [source] state
+;;
+
+type result_wakes =
+  { wake_pending : bool
+  ; deferred : bool
+  }
+
+(* Only result hints take this path. A schedule needs its occurrence
+   checked and a fork has a separate durable history. Neither can enter
+   this interface. Producers and the single-source path share one key. *)
+let admit_tool_results ~arrived_at ~admitted_at results state =
+  let module Queue = Keeper_event_queue in
+  let module Index = Queue.Stimulus_identity_set in
+  let module Batch = Keeper_event_queue_transition_laws.WakeBatch in
+  let open Result.Syntax in
+  let rec stimuli acc = function
+    | [] -> Ok (List.rev acc)
+    | (result : Queue.tool_result_ready) :: rest ->
+      let source =
+        { Queue.post_id = "keeper-tool-result:" ^ result.tr_receipt_id
+        ; urgency = Immediate; arrived_at; payload = Tool_result_ready result }
+      in
+      let* () = Queue.validate_delivery_identity source in
+      stimuli (source :: acc) rest
+  in
+  if not (Float.is_finite admitted_at && Float.is_finite arrived_at) then
+    Error "event queue admission time must be finite"
+  else
+    let* inputs = stimuli [] results in
+    let index set source = Index.add (Queue.admission_identity source) set in
+    let pending = List.fold_left (fun set (item : pending_selection) -> index set item.source)
+        Index.empty state.pending_entries in
+    let known = List.fold_left (fun set (item : outbox_entry) ->
+        List.fold_left index set item.stimuli) pending state.transition_outbox in
+    let available = max 0 (max_pending_entries - List.length state.pending_entries) in
+    let fresh, deferred = Batch.select Queue.admission_identity Index.mem Index.add
+        available known inputs in
+    let+ next = insert_new_sources ~admitted_revision:state.revision
+        ~first_admitted_at:(Some admitted_at) fresh state in
+    let wake_pending = Batch.should_signal Queue.admission_identity Index.mem
+        pending inputs fresh in
+    next, { wake_pending; deferred }
 ;;
 
 type admission_identity =
@@ -508,7 +555,7 @@ let plan_admission identity (source : Keeper_event_queue.stimulus) state =
         else Error "event queue admission time must be finite"))
   in
   let open Result.Syntax in
-  let* () = Keeper_event_queue.validate_fork_completion source in
+  let* () = Keeper_event_queue.validate_delivery_identity source in
   let* () = match Keeper_event_queue.fork_completion source with
     | None -> Ok ()
     | Some incoming ->
@@ -554,7 +601,7 @@ let validate_accepted_transfer (transfer : accepted_transfer) =
   else if not (Keeper_event_queue_operation_id.is_operator
                  ~keeper_name:transfer.from_keeper transfer.operator_operation_id)
   then Error "accepted transfer cannot claim an automatic operation id"
-  else Ok ()
+  else Keeper_event_queue.validate_delivery_identity transfer.source
 ;;
 
 let project_accepted_transfer ?admitted_at (transfer : accepted_transfer) state =
@@ -761,15 +808,25 @@ let with_pending_at ~admitted_at pending state =
   then Error "event queue admission time must be finite"
   else (
     let next = reconcile_pending ~first_admitted_at:(Some admitted_at) pending state in
-    let next_len = List.length next.pending_entries in
-    let prev_len = List.length state.pending_entries in
-    if next_len > max_pending_entries && next_len > prev_len
-    then
-      Error
-        (Printf.sprintf
-           "event queue pending capacity reached (%d)"
-           max_pending_entries)
-    else Ok next)
+    (* General queue replacement can introduce a source without going
+       through plan_admission. Reconciliation retains the arrival of every
+       exact sibling, so only new identities need the wire check. *)
+    let rec check count = function
+      | [] ->
+        if count > max_pending_entries && count > List.length state.pending_entries
+        then Error capacity_error
+        else Ok next
+      | (item : pending_selection) :: rest ->
+        if Int64.compare item.arrival state.next_arrival < 0
+        then check (count + 1) rest
+        else
+          match Keeper_event_queue.validate_delivery_identity item.source with
+          | Error _ as error -> error
+          | Ok () -> check (count + 1) rest
+    in
+    if Int64.compare next.next_arrival state.next_arrival < 0
+    then Error "event queue arrival number exhausted"
+    else check 0 next.pending_entries)
 ;;
 
 let with_revision revision state = { state with revision }
@@ -908,10 +965,7 @@ let reprioritize_pending
           state.pending_entries
       in
       let state = { state with pending_entries } in
-      let sorted_pending =
-        pending state |> Keeper_event_queue.sort_by_urgency
-      in
-      Ok (with_pending sorted_pending state, next_revision)
+      Ok (with_pending (pending state) state, next_revision)
 ;;
 
 let defer_pending_batch ~selections state =
@@ -947,8 +1001,7 @@ let defer_pending_batch ~selections state =
       let deferred = List.map (fun entry ->
         {entry with admitted_revision=next_revision}) deferred in
       let state = {state with pending_entries=remaining @ deferred} in
-      let sorted_pending = state |> pending |> Keeper_event_queue.sort_by_urgency in
-      Ok (with_pending sorted_pending state, next_revision)
+      Ok (with_pending (pending state) state, next_revision)
 ;;
 
 open Result.Syntax
@@ -975,7 +1028,7 @@ let validate_accepted_cancellation (cancellation : accepted_cancellation) =
   then Error "accepted cancellation operator operation id must not be empty"
   else if String.equal (String.trim cancellation.reason) ""
   then Error "accepted cancellation reason must not be empty"
-  else Ok ()
+  else Keeper_event_queue.validate_delivery_identity cancellation.source
 ;;
 
 let source_terminal_receipt_of_stimulus source =
@@ -1217,12 +1270,7 @@ let cancel_pending_accepted
      | [ source ] when not (Clock.exact source cancellation.source) ->
        Error "accepted cancellation source snapshot changed"
      | [ source ] ->
-       let pending =
-         List.fold_left
-           Keeper_event_queue.enqueue
-           Keeper_event_queue.empty
-           retained
-       in
+       let pending = Keeper_event_queue.of_list retained in
        apply_pending_transition
          ~applied_at
          ~transition
@@ -1276,12 +1324,7 @@ let transfer_pending_accepted
      | [ source ] when not (Clock.exact source transfer.source) ->
        Error "accepted transfer source snapshot changed"
      | [ source ] ->
-       let pending =
-         List.fold_left
-           Keeper_event_queue.enqueue
-           Keeper_event_queue.empty
-           retained
-       in
+       let pending = Keeper_event_queue.of_list retained in
        apply_pending_transition
          ~applied_at
          ~transition
@@ -1360,12 +1403,7 @@ let ack_pending_source_terminal
      | [ source ] when not (Clock.exact source source_terminal.source) ->
        Error "source-terminal ACK source snapshot changed"
      | [ source ] ->
-       let pending =
-         List.fold_left
-           Keeper_event_queue.enqueue
-           Keeper_event_queue.empty
-           retained
-       in
+       let pending = Keeper_event_queue.of_list retained in
        apply_pending_transition
          ~applied_at
          ~transition:ack

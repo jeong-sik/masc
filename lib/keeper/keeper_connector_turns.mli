@@ -111,6 +111,11 @@ type unread =
 
 type page =
   { turns : turn list  (** Newest first. *)
+  ; start : position option
+        (** Where {!read_newer} goes on from: every turn that is not looked at
+            here yet comes above it. The calls of a turn that has just closed
+            may not be written down yet, so such turns are above it too and
+            are read again. [None] when there is no turn below those. *)
   ; through : position option
         (** The oldest finished turn the read looked at, which is where the
             next page starts. It can be older than the last of [turns]. [None]
@@ -157,6 +162,7 @@ val turns_looked_at : int
 
 val read_page :
   config:Workspace.config ->
+  now:float ->
   keepers:string list ->
   first:int ->
   after:position option ->
@@ -165,6 +171,34 @@ val read_page :
     [first] is at least 1. [Error] when the tool-call ledger, which is one for
     every Keeper, could not be read; what cannot be read of one Keeper is in
     [unread]. Reads files, so the caller runs it off the serving fiber. *)
+
+(** The posts above a place in the feed. *)
+type newer =
+  { newer : turn list  (** Newest first. *)
+  ; start : position option
+        (** Where the next read goes on from, as in {!page}. [None] when that
+            is still [before]: also when a record that did not read may hide a
+            post above the place, so that a later read can bring it. The turns
+            above the place are then read again each time, until the record
+            reads or there are too many of them ([all] is false). *)
+  ; all : bool
+        (** Every finished turn above the place was looked at and [newer] holds
+            all the posts among them. When there are more posts than were asked
+            for, [newer] holds the ones next to the place. When there are more
+            turns than a page looks at, it holds none. *)
+  ; newer_unread : unread list
+  }
+
+val read_newer :
+  config:Workspace.config ->
+  now:float ->
+  keepers:string list ->
+  last:int ->
+  before:position ->
+  (newer, string) result
+(** At most [last] turns of [keepers] that come before [before] in the feed:
+    they closed later. [last] is at least 1. Reads and fails as {!read_page}
+    does. *)
 
 val find :
   config:Workspace.config ->

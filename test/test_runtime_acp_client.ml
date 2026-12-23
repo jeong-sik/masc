@@ -509,7 +509,7 @@ let acp_execution_of_driver driver =
   Runtime_execution.Acp config
 ;;
 
-let test_muse_profile_and_native_none () =
+let test_muse_profile () =
   let muse = Runtime_acp_client.profile_of_driver Runtime_acp_client.Muse_code in
   check string "muse command" "muse" muse.default_command;
   check (list string) "muse default args" [ "acp" ] muse.default_args;
@@ -523,15 +523,7 @@ let test_muse_profile_and_native_none () =
     [ "onRequest"; "onRequest"; "allowAll" ]
     [ muse.mode_for_native_none; muse.mode_for_native_read; muse.mode_for_native_full ];
   check bool "muse takes effort when its process starts" true
-    (muse.effort_channel = Runtime_acp_client.Effort_at_start);
-  List.iter
-    (fun driver ->
-       check bool
-         (Runtime_acp_client.driver_to_string driver ^ " can enforce native none")
-         true
-         (Runtime_execution.own_tools_closed
-            (Runtime_execution.own_tools ~measured:None (acp_execution_of_driver driver))))
-    Runtime_acp_client.all_drivers
+    (muse.effort_channel = Runtime_acp_client.Effort_at_start)
 ;;
 
 let test_muse_refuses_unsupported_config_before_spawn () =
@@ -1500,7 +1492,7 @@ max-context = 1007997
     check bool "quota is scoped per ACP driver" true
       (Runtime_quota_window.scope_equal
          (Runtime_instance.quota_scope_of_runtime runtime)
-         (Runtime_quota_window.scope_of_acp_driver ~driver:Runtime_acp_client.Muse_code))
+         (Runtime_quota_window.scope_of_acp_client ~driver:Runtime_acp_client.Muse_code ~strip_env:[]))
   | _ -> fail "expected a single materialized muse_code runtime"
 ;;
 
@@ -3481,9 +3473,9 @@ for line in sys.stdin:
         in
         let gdir = String.trim (read_file_text gemini_dir_file) in
         let parent_pid = String.trim (read_file_text parent_pid_file) in
-        let expected_prefix = Printf.sprintf "masc-agy-acp-%s-" parent_pid in
-        check bool "PID-tagged --gemini-dir prefix (#239 interlock)" true
-          (String.starts_with ~prefix:expected_prefix (Filename.basename gdir));
+        check (option int) "the startup sweep reads whose --gemini-dir it is (#239 interlock)"
+          (int_of_string_opt parent_pid)
+          (Runtime_process_folder.owner (Filename.basename gdir));
         check bool "--gemini-dir exists while client is alive" true (Sys.file_exists gdir);
         let session =
           match Runtime_acp_client.new_session client ~cwd:tmp () with
@@ -5318,7 +5310,7 @@ let test_acp_rpc_error_classification_pool_preservation_and_scopes () =
   check_standing "ACP other standing -> None"
     (Fusion_official_client.For_testing.acp_standing_of_error ~now:100.0 other_err)
     Option.is_none;
-  (* Per-driver ACP quota scopes via Runtime_quota_window.scope_of_acp_driver *)
+  (* Per-driver ACP quota scopes via Runtime_quota_window.scope_of_acp_client *)
   let source =
     {|
 [providers.agy_scope]
@@ -5367,15 +5359,28 @@ max-context = 100000
   check bool "agy uses acp_driver scope" true
     (Runtime_quota_window.scope_equal
        (scope_of "agy_scope.m")
-       (Runtime_quota_window.scope_of_acp_driver ~driver:Runtime_acp_client.Antigravity));
+       (Runtime_quota_window.scope_of_acp_client ~driver:Runtime_acp_client.Antigravity ~strip_env:[]));
   check bool "kimi uses acp_driver scope" true
     (Runtime_quota_window.scope_equal
        (scope_of "kimi_scope.m")
-       (Runtime_quota_window.scope_of_acp_driver ~driver:Runtime_acp_client.Kimi_code));
+       (Runtime_quota_window.scope_of_acp_client ~driver:Runtime_acp_client.Kimi_code ~strip_env:[]));
   check bool "vibe uses acp_driver scope" true
     (Runtime_quota_window.scope_equal
        (scope_of "vibe_scope.m")
-       (Runtime_quota_window.scope_of_acp_driver ~driver:Runtime_acp_client.Mistral_vibe));
+       (Runtime_quota_window.scope_of_acp_client ~driver:Runtime_acp_client.Mistral_vibe ~strip_env:[]));
+  (* The scope names the folder Kimi's host reads its sign-in from. *)
+  let folder = "/fixture/kimi-folder" in
+  let kimi_folder ~strip_env =
+    Runtime_quota_window.scope_of_acp_client ~driver:Runtime_acp_client.Kimi_code ~strip_env
+    |> Runtime_quota_window.official_client_home
+  in
+  Masc_test_deps.with_process_env "HOME" (Some "/fixture/home") (fun () ->
+    Masc_test_deps.with_process_env "KIMI_CODE_HOME" (Some folder) (fun () ->
+      check (option string) "kimi's scope names the operator's Kimi folder" (Some folder)
+        (kimi_folder ~strip_env:[]);
+      check (option string) "a host started without the variable signs in under HOME"
+        (Some "/fixture/home/.kimi-code")
+        (kimi_folder ~strip_env:[ "KIMI_CODE_HOME" ])));
   check bool "kimi and vibe ACP scopes are distinct" false
     (Runtime_quota_window.scope_equal (scope_of "kimi_scope.m") (scope_of "vibe_scope.m"))
 ;;
@@ -6521,6 +6526,128 @@ let test_muse_host_given_no_home_leaves_only_what_muse_unpacked () =
     muse_host_given_no_home ~native_posture:Runtime_native_tools.Native_full ~config_home () in
   check (list (option string)) "a host whose tools write anywhere has its own copy"
     [ None; None ] unpacked
+;;
+
+(* Kimi Code and Mistral Vibe save their sessions in the folder a variable
+   names. The stand-in writes down that folder, what it holds, and the
+   variables that move Vibe's sessions elsewhere. *)
+let home_a_host_was_given ~keeps_session ~root ~cwd driver variable =
+  let seen = Filename.concat root "seen.json" and script = Filename.concat root "client" in
+  Out_channel.with_open_bin script (fun out ->
+    Printf.fprintf out
+      {|#!/usr/bin/env python3
+import json, os, sys
+home = os.environ[%S]
+def target(name):
+    path = os.path.join(home, name)
+    return os.readlink(path) if os.path.islink(path) else None
+with open(%S, "w") as out:
+    json.dump({"home": home, "entries": {name: target(name) for name in os.listdir(home)},
+               "sessions": {name: value for name, value in os.environ.items()
+                            if name.upper().startswith("VIBE_SESSION_LOGGING")}}, out)
+for line in sys.stdin:
+    request = json.loads(line)
+    if "id" in request:
+        print(json.dumps({"jsonrpc": "2.0", "id": request["id"], "result": {"protocolVersion": 1}}), flush=True)
+|}
+      variable seen);
+  Unix.chmod script 0o700;
+  Eio_main.run @@ fun env ->
+  let clock = Eio.Stdenv.clock env in
+  let proc_mgr = Runtime_acp_client.foreground_process_mgr ~clock () in
+  let config =
+    { (Runtime_acp_client.default_config ~driver ~cwd) with cli_path = script }
+  in
+  Eio.Switch.run (fun sw ->
+    match
+      Runtime_acp_client.start ~sw ~proc_mgr ~clock ~fs:(Eio.Stdenv.fs env) ~config ~keeps_session ()
+    with
+    | Error err -> fail (Runtime_acp_client.error_to_string err)
+    | Ok client -> Runtime_acp_client.close client);
+  let open Yojson.Safe.Util in
+  let seen = Yojson.Safe.from_file seen in
+  ( to_string (member "home" seen)
+  , to_assoc (member "entries" seen)
+    |> List.map (fun (name, target) -> name, to_string_option target)
+    |> List.sort compare
+  , to_assoc (member "sessions" seen)
+    |> List.map (fun (name, value) -> name, to_string value)
+    |> List.sort compare )
+;;
+
+let test_a_session_that_is_not_kept_ends_with_the_host () =
+  (* An operator's own choice of Vibe's session folder, in any case of the
+     name, would keep the session there. *)
+  with_variable "VIBE_SESSION_LOGGING__SAVE_DIR" "/fixture/operator-sessions" @@ fun () ->
+  with_variable "vibe_session_logging__enabled" "false" @@ fun () ->
+  List.iter
+    (fun (driver, variable, sign_in, folders, session) ->
+       let root = Filename.temp_dir "masc-acp-private-home-" "" in
+       Fun.protect ~finally:(fun () -> Fs_compat.remove_tree root) @@ fun () ->
+       let operator = Filename.concat root "operator" and cwd = Filename.concat root "work" in
+       List.iter (fun folder -> Unix.mkdir folder 0o700) [ operator; cwd ];
+       let kept_in folder = Filename.concat (Filename.concat operator folder) "kept" in
+       List.iter
+         (fun folder ->
+            Unix.mkdir (Filename.concat operator folder) 0o700;
+            Out_channel.with_open_bin (kept_in folder) ignore)
+         folders;
+       List.iter
+         (fun name ->
+            if not (List.mem name folders)
+            then Out_channel.with_open_bin (Filename.concat operator name) ignore)
+         (session :: sign_in);
+       with_variable variable operator @@ fun () ->
+       let given ~keeps_session = home_a_host_was_given ~keeps_session ~root ~cwd driver variable in
+       let shared, _, _ = given ~keeps_session:true in
+       check string (variable ^ " is the operator's for a Keeper's host") operator shared;
+       let home, entries, sessions = given ~keeps_session:false in
+       if driver = Runtime_acp_client.Mistral_vibe
+       then
+         check (list (pair string string)) "Vibe saves the session in the host's own folder"
+           [ "VIBE_SESSION_LOGGING__ENABLED", "true"
+           ; "VIBE_SESSION_LOGGING__SAVE_DIR", Filename.concat home "logs/session"
+           ]
+           sessions;
+       check
+         (list (pair string (option string)))
+         (variable ^ " holds the sign-in and no session")
+         (List.map (fun name -> name, Some (Filename.concat operator name)) sign_in
+          |> List.sort compare)
+         entries;
+       check bool "the home is gone with the host" false (Sys.file_exists home);
+       List.iter
+         (fun name ->
+            check bool (name ^ " stays with the operator") true
+              (Sys.file_exists (Filename.concat operator name)))
+         (session :: sign_in);
+       List.iter
+         (fun folder ->
+            check bool (folder ^ " keeps what it holds") true (Sys.file_exists (kept_in folder)))
+         folders)
+    [ ( Runtime_acp_client.Kimi_code
+      , "KIMI_CODE_HOME"
+      , [ "config.toml"; "credentials"; "oauth"; "device_id" ]
+      , [ "credentials"; "oauth" ]
+      , "sessions" )
+    ; ( Runtime_acp_client.Mistral_vibe
+      , "VIBE_HOME"
+      , [ "config.toml"; ".env"; "prompts" ]
+      , [ "prompts" ]
+      , "logs" )
+    ]
+;;
+
+(* Vibe reads a leading [~] of its variable as HOME. Kimi takes it as it is,
+   a folder named [~] where the host runs. *)
+let test_the_folder_is_the_one_the_client_reads () =
+  let folder client variable =
+    Runtime_acp_home.folder ~env:[| variable ^ "=~/own"; "HOME=/fixture/home" |] client
+    |> Result.to_option
+  in
+  check (option string) "Vibe" (Some "/fixture/home/own")
+    (folder Runtime_acp_home.Mistral_vibe "VIBE_HOME");
+  check (option string) "Kimi" None (folder Runtime_acp_home.Kimi_code "KIMI_CODE_HOME")
 ;;
 
 (* A switch cancelled while the host's HOME is prepared forks no host, so there
@@ -10197,8 +10324,7 @@ let () =
   run "runtime_acp_client"
     [ ( "profiles"
       , [ test_case "closed driver profiles" `Quick test_driver_profiles
-        ; test_case "muse profile and native-none support" `Quick
-            test_muse_profile_and_native_none
+        ; test_case "muse profile" `Quick test_muse_profile
         ; test_case "muse rejects unsupported config before spawn" `Quick
             test_muse_refuses_unsupported_config_before_spawn
         ; test_case "Muse session effort is the one the host started with" `Quick
@@ -10263,6 +10389,10 @@ let () =
             test_muse_host_given_no_home_leaves_only_what_muse_unpacked
         ; test_case "a start on a cancelled switch waits for no host" `Quick
             test_a_start_on_a_cancelled_switch_waits_for_no_host
+        ; test_case "a session that is not kept ends with the host" `Quick
+            test_a_session_that_is_not_kept_ends_with_the_host
+        ; test_case "the folder is the one the client reads" `Quick
+            test_the_folder_is_the_one_the_client_reads
         ; test_case "Muse host starts where nothing can be shared" `Quick
             test_muse_host_starts_where_nothing_can_be_shared
         ; test_case "Grok Build HOME and GROK_HOME" `Quick test_grok_home_environment

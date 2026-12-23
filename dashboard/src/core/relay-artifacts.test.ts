@@ -78,6 +78,7 @@ describe('Relay schema, artifacts, and transport contract', () => {
               title: 'Verify Relay GET 304',
               updatedAt: '2026-12-07T07:00:00Z',
               phase: { kind: 'AWAITING_CONFIRMATION' },
+              pushedToOperator: false,
             },
           ],
         },
@@ -114,6 +115,7 @@ describe('Relay schema, artifacts, and transport contract', () => {
       )
       expect(goal.goalId).toBe('goal-1')
       expect(goal.phase.kind).toBe('AWAITING_CONFIRMATION')
+      expect(goal.pushedToOperator).toBe(false)
     }
 
     const second = await fetchRelayQuery<ShellPlanningAwaitingGoalsQuery>(

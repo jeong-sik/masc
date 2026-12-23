@@ -13,8 +13,11 @@ import type { ModelOffer } from '../model-types'
 
 /** One press connects it. */
 export type FoundWay =
-  /** Whoever runs the server is signed in with the program of the service. */
-  | { readonly kind: 'own_login' }
+  /**
+   * The program of the service is ready to answer for whoever runs the server. `variable` names what it goes by instead
+   * of a login: a key, a token, or the switch to a cloud provider. It is `null` for one that is signed in.
+   */
+  | { readonly kind: 'own_login'; readonly variable: string | null }
   /** A login made through MASC that no account uses. `id` is what connects or removes it. */
   | { readonly kind: 'kept_login'; readonly id: string }
   | { readonly kind: 'variable'; readonly name: string }
@@ -80,7 +83,7 @@ type ReadService = ReadConnections['services'][number]
 function foundWay({ source, keptLogin, variable }: ReadFound): FoundWay | null {
   switch (source) {
     case 'OWN_LOGIN':
-      return { kind: 'own_login' }
+      return { kind: 'own_login', variable: variable ?? null }
     case 'KEPT_LOGIN':
       return typeof keptLogin === 'string' ? { kind: 'kept_login', id: keptLogin } : null
     case 'ENVIRONMENT':

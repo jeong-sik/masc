@@ -39,8 +39,9 @@ Theorem conflict_survives : forall K seen (peer : K),
   forall k, settle_hello seen (Conflicting_peer peer) <> Close_both k.
 Proof. intros K [] peer; simpl; split; discriminate. Qed.
 
-(** Slack account links identify people. Only a Keeper-scoped OAuth
-    registration can establish its owner. A later link never replaces it. *)
+(** A personal Slack link alone confers no ownership. Both Keeper app OAuth
+    and the manager's DM code reach [register]. The host verifies the
+    session and installation and supplies the account comparison. *)
 Inductive binding := Vacant | Same_account | Different_account.
 Inductive registration := Bind | Refuse.
 Definition register (manager : bool) (previous : binding) : registration :=
@@ -206,9 +207,10 @@ Definition guest_permitted (owner_active : bool) (grant : invitation) : bool :=
   | true, No_code | true, Another_owner_link | true, Held | false, _ => false
   end.
 
-(** An unspent DM invitation precedes the durable grant. A clock rollback
-    cannot redeem it early. Its issuer may still withdraw it. The store
-    serializes these decisions with removal of the entry. *)
+(** This invitation is a guest code. The host handles owner registration
+    codes separately. A clock rollback cannot redeem an invitation early.
+    Its issuer may still withdraw it. The store serializes these decisions
+    with removal of the entry. *)
 Inductive code_lifetime := Absent_code | Before_issue | Live_code.
 Inductive code_scope := Outside_scope | Same_owner | Receiving_app.
 Inductive code_request := List_code | Withdraw_code | Redeem_code.
@@ -248,8 +250,9 @@ Theorem foreign_invitation_untouched : forall state request,
   code_step state Outside_scope request = (Hidden_code, state).
 Proof. intros [] []; reflexivity. Qed.
 
-(** No implicit owner on an unreadable or disabled installation. Only a
-    guest turn enters the isolated session. No other owner surface does. *)
+(** [Isolated_reply] identifies a reply bound to the guest's grant. The
+    guest uses the Keeper's chat queue and shares its conversation and
+    memory. Observation and management remain owner surfaces. *)
 Inductive role := Owner | Code_guest | Outside.
 Inductive surface := Conversation | Observation | Management.
 Inductive route := Owner_turn | Isolated_reply | Decline.
@@ -701,8 +704,8 @@ Qed.
 
 (** Every network attempt observes current authority, including after a
     rate-limit wait and before sharing bytes that have already uploaded.
-    The ordinary conversation, isolated guest, and private tool prompt
-    are distinct destinations. *)
+    The owner reply, grant-bound guest reply and private tool prompt
+    have distinct authority checks. *)
 Inductive delivery :=
   | Ordinary_answer
   | Isolated_answer (same_grant : bool)

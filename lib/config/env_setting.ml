@@ -24,7 +24,6 @@ module Int_knob = struct
     | Sse_connect_max_in_window
     | Board_flusher_inbox_capacity
     | Executor_domain_count
-    | Full_health_critical_failure_threshold
     | Workspace_file_max_read_bytes
     | Tcp_listen_backlog
     | Gc_space_overhead
@@ -47,12 +46,6 @@ module Int_knob = struct
       , "operator.executor_domain_count"
       , "runtime"
       , "Executor domain count override; 0 keeps the host-aware recommendation" )
-    | Full_health_critical_failure_threshold ->
-      ( "MASC_FULL_HEALTH_CRITICAL_FAILURE_THRESHOLD"
-      , "maintenance.full_health_critical_failure_threshold"
-      , "runtime"
-      , "Consecutive /health?full=1 refresh failures before the critical counter \
-         fires; floored at 1" )
     | Workspace_file_max_read_bytes ->
       ( "MASC_WORKSPACE_FILE_MAX_READ_BYTES"
       , "operator.workspace_file_max_read_bytes"
@@ -145,7 +138,6 @@ module Float_knob = struct
   type t =
     | Sse_reconnect_min_interval_s
     | Sse_connect_window_s
-    | Full_health_refresh_timeout_sec
   [@@deriving enumerate]
 
   let spec = function
@@ -161,11 +153,6 @@ module Float_knob = struct
       , "runtime"
       , "Sliding window over which SSE reconnects are counted; <= 0 disables \
          the window limit" )
-    | Full_health_refresh_timeout_sec ->
-      ( "MASC_FULL_HEALTH_REFRESH_TIMEOUT_SEC"
-      , "maintenance.full_health_refresh_timeout_sec"
-      , "runtime"
-      , "Timeout for a /health?full=1 cache refresh; floored at 1s" )
   ;;
 
   let env_name t = let n, _, _, _ = spec t in n

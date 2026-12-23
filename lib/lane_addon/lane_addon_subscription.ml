@@ -81,9 +81,10 @@ let decode value =
     | Some _ -> Error "expected boolean wake" in
   Ok {keeper_name;run_id;installation_id;output_id;wake}
 let root config = Store.directory ~masc_dir:(Workspace.masc_dir config)
+let filename = "lane-subscriptions.toml"
 let config_path config =
   let resolution = Config_dir_resolver.resolve_for_base_path ~base_path:config.Workspace.base_path in
-  Filename.concat resolution.config_root.path "lane-subscriptions.toml"
+  Filename.concat resolution.config_root.path filename
 let bytes_if_exists path =
   try let _ = Unix.lstat path in Ok (Some (Fs_compat.load_file path)) with
   | Unix.Unix_error (Unix.ENOENT,_,_) -> Ok None
@@ -676,6 +677,20 @@ let dispatch_with ~io ?(access=Lane_addon_sources.Unauthenticated) ?keeper_calle
   result
 let dispatch ?access ?keeper_caller ~config ~caller ~operation args =
   dispatch_with ~io:real_cursor_io ?access ?keeper_caller ~config ~caller ~operation args
+let add ~access ~keeper_caller ~config ~caller ~replaces subscription =
+  let ask operation args = dispatch ~access ~keeper_caller ~config ~caller ~operation args in
+  let* snapshot = ask Inspect (`Assoc []) in
+  let* revision = field "source_revision" snapshot in
+  let* rows = get "subscriptions" (array decode) snapshot in
+  let there, others =
+    List.partition (fun row -> String.equal (key row) (key subscription)) rows
+  in
+  if there <> Option.to_list replaces
+  then Ok false
+  else
+    ask Save (`Assoc ["expected_source_revision", revision;
+      "subscriptions", `List (List.map json (others @ [subscription]))])
+    |> Result.map (fun (_ : Yojson.Safe.t) -> true)
 let observe = observe_with ~io:real_cursor_io
 let operation_of_args args = get "operation" (function
     | `String "inspect" -> Ok Inspect | `String "save" -> Ok Save

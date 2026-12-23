@@ -365,10 +365,15 @@ let attach parent turn ~identity_tool_index =
        | Outside.Run -> parent.pre_tool_use ~identity_tool_index event
        | Outside.Reject reason -> Agent_core.Hooks.Block reason
        | Outside.Ask review ->
-         Agent_core.Hooks.ElicitToolApproval
-           { question = Policy.question_for ~tool_name ~input
-           ; because = Outside.because review
-           })
+         (match Outside.answerer review with
+          (* The judge answers from the Gate queue, which holds the call after
+             this hook. Only ordinary policy may still ask in the chat. *)
+          | Outside_text_laws.Asks_judge -> parent.pre_tool_use ~identity_tool_index event
+          | Asks_person | No_question ->
+            Agent_core.Hooks.ElicitToolApproval
+              { question = Policy.question_for ~tool_name ~input
+              ; because = Outside.because review
+              }))
     | BeforeTurn _ | BeforeTurnParams _ | AfterTurn _ | AfterRestoredTurn _
     | PostToolUse _ | PostToolUseFailure _ | OnToolError _ | OnError _ | OnStop _ ->
       parent.pre_tool_use ~identity_tool_index event

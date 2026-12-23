@@ -1,13 +1,19 @@
 open Masc_tui_core
 open Masc_tui_keymap
 
+(* A person signs in their own provider account; the operator's login makes an
+   account Keepers run on, through the admin host route. *)
+let setup_login_access = function
+  | Masc_tui_protocol.Wire_runtime.Setup_login_person -> Rbac.Provider_login
+  | Masc_tui_protocol.Wire_runtime.Setup_login_operator -> Rbac.Admin_only
+
 let route_access_of_get_request : Cmd.get_request -> Rbac.route_access =
   function
   | Cmd.Get_health -> Rbac.Always_public
   | Cmd.Get_auth_whoami -> Rbac.Identity_probe
   | Cmd.Get_auth_provider_accounts _ | Cmd.Get_auth_integrations _ ->
       Rbac.Manage_own_provider
-  | Cmd.Get_setup_login_status _ -> Rbac.Provider_login
+  | Cmd.Get_setup_login_status { owner; _ } -> setup_login_access owner
   | Cmd.Get_setup_inventory -> Rbac.Admin_only
   | Cmd.Get_auth_keepers | Cmd.Get_auth_keeper_conversation _ ->
       Rbac.Manage_own_keeper
@@ -47,10 +53,9 @@ let route_access_of_get_request : Cmd.get_request -> Rbac.route_access =
   | Cmd.Get_verification_evidence _
   | Cmd.Get_late_approval_attempts
   | Cmd.Get_artifact_checks
+  | Cmd.Get_runtime_config_raw
   (* The operator's account usage (RFC operator-quota-under-accounts §4.2). *)
   | Cmd.Get_runtime_accounts
-  | Cmd.Get_model_settings
-  | Cmd.Get_model_connections
   | Cmd.Get_runtime_metrics
   | Cmd.Get_skill_editor_sources
   | Cmd.Get_skill_editor_tools
@@ -82,6 +87,8 @@ let route_access_of_get_request : Cmd.get_request -> Rbac.route_access =
   | Cmd.Get_world_memory
   | Cmd.Get_runtime_resolved
   | Cmd.Get_tools_catalog _
+  | Cmd.Get_verification_runs
+  | Cmd.Get_goal_verification_runs
   | Cmd.Get_tui_preferences
   | Cmd.Get_efficiency
   | Cmd.Get_keeper_turn_records _
@@ -118,6 +125,7 @@ let route_access_of_get_request : Cmd.get_request -> Rbac.route_access =
   | Cmd.Get_workspace_memory_context
   | Cmd.Get_keeper_costs _
   | Cmd.Get_models_metrics _
+  | Cmd.Get_runtime_probe _
   | Cmd.Get_tool_series _
   | Cmd.Get_tool_quality _
   | Cmd.Get_skills
@@ -153,10 +161,10 @@ let route_access_of_get_request : Cmd.get_request -> Rbac.route_access =
 
 let route_access_of_post_request : Cmd.post_request -> Rbac.route_access =
   function
-  | Cmd.Post_setup_login_start _
-  | Cmd.Post_setup_login_input _
-  | Cmd.Post_setup_login_cancel _ ->
-      Rbac.Provider_login
+  | Cmd.Post_setup_login_start { owner; _ }
+  | Cmd.Post_setup_login_input { owner; _ }
+  | Cmd.Post_setup_login_cancel { owner; _ } ->
+      setup_login_access owner
   (* Own-provider management routes (Human Admin | Worker) *)
   | Cmd.Post_ma_setup_account_key _
   | Cmd.Post_setup_account_verify _ ->
@@ -211,11 +219,14 @@ let route_access_of_post_request : Cmd.post_request -> Rbac.route_access =
   | Cmd.Post_verification_verdict _
   | Cmd.Post_memory_act _
   | Cmd.Post_keeper_personal_memory_retraction _
-  | Cmd.Post_models _
-  | Cmd.Post_model_account_key _
-  | Cmd.Post_model_login _
-  | Cmd.Post_model_login_removal _
-  | Cmd.Post_model_listing _
+  | Cmd.Post_runtime_assignment _
+  | Cmd.Post_runtime_default_route _
+  | Cmd.Post_runtime_lane_create _
+  | Cmd.Post_runtime_lane_update _
+  | Cmd.Post_runtime_lane_delete _
+  | Cmd.Post_setup_account_key _
+  | Cmd.Post_setup_account_removal_preview _
+  | Cmd.Post_setup_account_remove _
   | Cmd.Post_artifact_check _
   | Cmd.Post_artifact_share _
   | Cmd.Post_repo_add _
@@ -255,6 +266,8 @@ let route_access_of_post_request : Cmd.post_request -> Rbac.route_access =
   | Cmd.Post_preset_create _
   | Cmd.Post_preset_restore _
   | Cmd.Post_preset_delete _
+  | Cmd.Post_runtime_routing_action _
+  | Cmd.Post_runtime_config_raw_preview _
   | Cmd.Post_lane_addon_operator _
   | Cmd.Post_browser_command _
   | Cmd.Post_browser_interact _ ->
@@ -274,10 +287,7 @@ let route_access_of_delete_request : Cmd.delete_request -> Rbac.route_access =
 let route_access_of_stream_post_request :
     Cmd.stream_post_request -> Rbac.route_access = function
   | Cmd.Stream_keeper_chat _ -> Rbac.Workspace_write
-  | Cmd.Stream_github_login _
-  | Cmd.Stream_model_login _
-  | Cmd.Stream_model_check _ ->
-      Rbac.Admin_only
+  | Cmd.Stream_github_login _ -> Rbac.Admin_only
 
 let route_access_of_stream_id : Subscriptions.stream_id -> Rbac.route_access =
   Subscriptions.route_access_of_stream_id
@@ -319,8 +329,8 @@ let route_access_of_keeper_tab : Nav.keeper_tab -> Rbac.route_access = function
 
 let route_access_of_runtime_tab : Nav.runtime_tab -> Rbac.route_access =
   function
-  (* What each reads is the operator's alone. *)
-  | Nav.Runtime_models | Nav.Runtime_job_runs -> Rbac.Admin_only
+  | Nav.Runtime_quotas_credits
+  | Nav.Runtime_failover_lanes
   | Nav.Runtime_tools_usage
   | Nav.Runtime_efficiency_spend
   | Nav.Runtime_connectors
@@ -351,7 +361,8 @@ let route_access_of_inline_action : Nav.inline_action_kind -> Rbac.route_access
   | Nav.Addon_act_form _ ->
       Rbac.Workspace_write
   | Nav.Schedule_form -> Rbac.Workspace_write
-  | Nav.Setup_login_input_form _ -> Rbac.Provider_login
+  | Nav.Setup_login_start_form | Nav.Setup_login_input_form _ ->
+      Rbac.Provider_login
   | Nav.Ma_provider_login_form
   | Nav.Ma_provider_key_add_form
   | Nav.Ma_provider_key_replace_form _
@@ -377,7 +388,12 @@ let route_access_of_inline_action : Nav.inline_action_kind -> Rbac.route_access
   | Nav.Repo_add_form
   | Nav.Goal_confirmation_proof
   | Nav.Memory_act_form
+  | Nav.Runtime_assign_form
+  | Nav.Setup_account_key_form
   | Nav.Github_token_form _
+  | Nav.Runtime_lane_create
+  | Nav.Runtime_lane_edit _
+  | Nav.Runtime_lane_delete _
   | Nav.Board_delete_post _
   | Nav.Keeper_lifecycle_form _
   | Nav.Keeper_purge_confirm _
@@ -390,6 +406,8 @@ let route_access_of_inline_action : Nav.inline_action_kind -> Rbac.route_access
   | Nav.Skill_edit_form _
   | Nav.Skill_delete_confirm _
   | Nav.Preset_create_form
+  | Nav.Default_route_edit
+  | Nav.Lane_rename_form _
   | Nav.Browser_interact_form _ ->
       Rbac.Admin_only
 
@@ -454,6 +472,7 @@ let route_access_of_slash_command_id : Slash.command_id -> Rbac.route_access =
   | Slash.Cmd_exec
   | Slash.Cmd_skill
   | Slash.Cmd_preset
+  | Slash.Cmd_lane
   | Slash.Cmd_music
   | Slash.Cmd_browser ->
       Rbac.Admin_only
@@ -477,7 +496,7 @@ let route_access_of_slash_parsed : Slash.parsed -> Rbac.route_access = function
   | Slash.Runtime -> route_access_of_slash_command_id Slash.Cmd_runtime
   | Slash.Infra -> route_access_of_slash_command_id Slash.Cmd_infra
   | Slash.Keeper _ -> route_access_of_slash_command_id Slash.Cmd_keeper
-  | Slash.Model -> route_access_of_slash_command_id Slash.Cmd_model
+  | Slash.Model _ -> route_access_of_slash_command_id Slash.Cmd_model
   | Slash.Config _ -> route_access_of_slash_command_id Slash.Cmd_config
   | Slash.Account -> route_access_of_slash_command_id Slash.Cmd_account
   | Slash.Incidents -> route_access_of_slash_command_id Slash.Cmd_incidents
@@ -520,6 +539,19 @@ let route_access_of_slash_parsed : Slash.parsed -> Rbac.route_access = function
       | Slash.Preset_create _
       | Slash.Preset_restore _
       | Slash.Preset_delete _ ) ->
+      Rbac.Admin_only
+  | Slash.Lane
+      ( Slash.Lane_run_inspect _
+      | Slash.Lane_create _
+      | Slash.Lane_remove _
+      | Slash.Lane_rename _
+      | Slash.Lane_set _
+      | Slash.Lane_exact_append _
+      | Slash.Lane_exact_drop _
+      | Slash.Lane_exact_move _
+      | Slash.Lane_exact_replace _
+      | Slash.Lane_raw_preview
+      | Slash.Lane_api_concurrency _ ) ->
       Rbac.Admin_only
   | Slash.Addon
       ( Slash.Addon_asks _
@@ -585,7 +617,7 @@ let route_access_of_keymap_action : Keymap.action -> Rbac.route_access =
   | Keymap.Cycle_doc_tab _
   | Keymap.Close_doc_tab
   | Keymap.Step_context_item _
-  | Keymap.Upvote_board_target
+  | Keymap.Toggle_unreported
   | Keymap.Copy_hash
   | Keymap.Toggle_memory_scope
   | Keymap.Copy_public_url
@@ -669,7 +701,18 @@ let edit_or_export_access (m : Model.t) : Rbac.route_access =
           | Nav.Keeper_trace
           | Nav.Keeper_identity ->
               Rbac.Admin_only)
-      | Nav.Runtime -> Rbac.Admin_only
+      | Nav.Runtime -> (
+          match m.runtime.active_tab with
+          | Nav.Runtime_quotas_credits ->
+              if Option.is_some (Runtime_store.active_setup_login_id m.runtime)
+              then Rbac.Provider_login
+              else Rbac.Admin_only
+          | Nav.Runtime_connectors
+          | Nav.Runtime_addons_browser
+          | Nav.Runtime_tools_usage
+          | Nav.Runtime_failover_lanes
+          | Nav.Runtime_efficiency_spend ->
+              Rbac.Admin_only)
       | Nav.Work -> (
           match m.work.active_tab with
           | Nav.Work_pipeline ->
@@ -811,8 +854,8 @@ let context_primary_action_access (m : Model.t) : Rbac.route_access =
               else if Runtime_store.open_lane_addon_asks m.runtime <> [] then
                 Rbac.Admin_only
               else Rbac.Workspace_write
-          | Nav.Runtime_models
-          | Nav.Runtime_job_runs
+          | Nav.Runtime_quotas_credits
+          | Nav.Runtime_failover_lanes
           | Nav.Runtime_tools_usage
           | Nav.Runtime_efficiency_spend
           | Nav.Runtime_connectors ->
@@ -900,7 +943,7 @@ let dismiss_errors_access (m : Model.t) : Rbac.route_access =
       then Rbac.Workspace_read
       else Rbac.Admin_only
 
-let upvote_on_board_access (m : Model.t) : Rbac.route_access =
+let toggle_unreported_access (m : Model.t) : Rbac.route_access =
   match Model.active_inspector m with
   | Some
       ( Nav.Verification_inspector _
@@ -914,6 +957,11 @@ let upvote_on_board_access (m : Model.t) : Rbac.route_access =
         Nav.equal_workspace m.nav.workspace Nav.Knowledge
         && Nav.equal_knowledge_tab m.knowledge.active_tab Nav.Knowledge_board
       then Rbac.Workspace_write
+      else if
+        Nav.equal_workspace m.nav.workspace Nav.Runtime
+        && Nav.equal_runtime_tab m.runtime.active_tab
+             Nav.Runtime_quotas_credits
+      then Rbac.Workspace_read
       else Rbac.Always_public
 
 let account_login_access (m : Model.t) : Rbac.route_access =
@@ -989,7 +1037,7 @@ let route_access_of_keymap_action_in_model (m : Model.t) (act : Keymap.action) :
   | Keymap.Open_external_editor -> open_external_editor_access m
   | Keymap.Cycle_hearth_or_overrule -> cycle_hearth_or_overrule_access m
   | Keymap.Dismiss_errors -> dismiss_errors_access m
-  | Keymap.Upvote_board_target -> upvote_on_board_access m
+  | Keymap.Toggle_unreported -> toggle_unreported_access m
   | Keymap.Account_login -> account_login_access m
   | Keymap.Unbind_connector -> unbind_connector_access m
   | Keymap.Delete_selected -> delete_selected_access m
@@ -1178,7 +1226,6 @@ let rec is_cmd_allowed session = function
   | Cmd.Copy_clipboard _
   | Cmd.Render_memory_diagram _
   | Cmd.Cancel_memory_diagram
-  | Cmd.Hang_up_models
   | Cmd.Open_memory_postcard _
   | Cmd.Open_external_url _
   | Cmd.Open_terminal_program (Cmd.Score_view _)
@@ -1226,7 +1273,6 @@ let rec filter_cmd session = function
     | Cmd.Copy_clipboard _
     | Cmd.Render_memory_diagram _
     | Cmd.Cancel_memory_diagram
-    | Cmd.Hang_up_models
     | Cmd.Open_memory_postcard _
     | Cmd.Open_external_url _
     | Cmd.Open_terminal_program _

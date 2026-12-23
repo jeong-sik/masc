@@ -2,10 +2,12 @@
 
 import { useEffect } from 'react'
 import { everyStep, type ModelSettings } from './model-types'
-import { LOOK_AGAIN_MS, lookAgain } from './models-read'
+import { lookAgain } from './models-read'
 
 /** The server leaves out what is over from the first answer after it. A read this much later is not a moment early. */
 const MARGIN_MS = 1_000
+/** A computer that slept does not run its timers on time, so the clock is looked at this often. A read that failed is tried again then too. */
+const LOOK_MS = 30_000
 
 /**
  * The first moment after the answer at which the server says that something comes back, or an allowance fills again, in
@@ -38,7 +40,7 @@ export function useReturns(settings: ModelSettings, readAt: number): void {
       timer = setTimeout(() => {
         if (Date.now() >= due) lookAgain()
         wait()
-      }, left > 0 ? Math.min(left, LOOK_AGAIN_MS) : LOOK_AGAIN_MS)
+      }, left > 0 ? Math.min(left, LOOK_MS) : LOOK_MS)
     }
     wait()
     return () => clearTimeout(timer)

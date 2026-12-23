@@ -128,6 +128,9 @@ type run_state =
               observation time — durable stimuli not yet acknowledged.
               This count alone does not establish whether a turn admitted
               an individual source. *)
+      rs_head_arrived_at : float option;
+          (** Timestamp of the first source in that same queue. Queue order
+              can reflect urgency. It gives no evidence of readiness. *)
       rs_last_skip : last_skip option;
     }
   | Suspended of Keeper_state_machine.phase

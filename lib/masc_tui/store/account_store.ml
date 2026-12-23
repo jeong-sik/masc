@@ -14,9 +14,33 @@ type token_editor = {
 
 let empty_token_editor = { active = false; draft = ""; error = None }
 
+type account_row =
+  | Own_account of string
+  | Operator_account of string
+
+let equal_account_row a b =
+  match (a, b) with
+  | Own_account x, Own_account y -> String.equal x y
+  | Operator_account x, Operator_account y -> String.equal x y
+  | Own_account _, Operator_account _ | Operator_account _, Own_account _ ->
+      false
+
+type cursor =
+  | On_row of account_row
+  | Operator_detail of string
+
+type removal_phase =
+  | Removal_reading
+  | Removal_read of Wire_runtime.account_removal_preview
+  | Removal_removing of Wire_runtime.account_removal_preview
+
+type operator_removal = { removal_scope_id : string; removal_phase : removal_phase }
+
 type verification_request = {
   subject : Wire_account.provider_account;
   model : string;
+  effort : string option;
+  thinking : bool option;
   request_id : int;
 }
 
@@ -42,7 +66,10 @@ type t = {
   integrations : Wire_account.person_integrations_snapshot Observed.t;
   own_provider_forbidden : string option;
   verification : verification;
-  selected : string option;
+  cursor : cursor option;
+  scroll_offset : int;
+  operator_removal_sequence : int;
+  operator_removal : operator_removal option;
 }
 
 let empty =
@@ -56,7 +83,10 @@ let empty =
     integrations = Observed.unreported;
     own_provider_forbidden = None;
     verification = no_verification 0;
-    selected = None;
+    cursor = None;
+    scroll_offset = 0;
+    operator_removal_sequence = 0;
+    operator_removal = None;
   }
 
 let sanitize_token_chunk raw =
@@ -183,7 +213,7 @@ let integrations_list t =
   | Some snap -> snap.integrations
   | None -> []
 
-let begin_verification ~provider_account_id ~integration_id ~model t =
+let begin_verification ~provider_account_id ~integration_id ~model ~effort ~thinking t =
   let eligible (account : Wire_account.provider_account) =
     String.equal account.provider_account_id provider_account_id
     && String.equal account.integration_id integration_id
@@ -192,7 +222,7 @@ let begin_verification ~provider_account_id ~integration_id ~model t =
   List.find_opt eligible (accounts_list t)
   |> Option.map (fun subject ->
          let request_id = t.verification.latest + 1 in
-         let request = { subject; model; request_id } in
+         let request = { subject; model; effort; thinking; request_id } in
          let pending = Pending.add request_id request t.verification.pending in
          request, { t with verification = { latest = request_id; pending; displayed = None } })
 
@@ -283,7 +313,9 @@ let purge_own_provider_data t =
     provider_accounts = Observed.unreported;
     integrations = Observed.unreported;
     own_provider_forbidden = None;
-    selected = None;
+    cursor = None;
+    scroll_offset = 0;
+    operator_removal = None;
   }
 
 let mark_stale t =
@@ -293,17 +325,31 @@ let mark_stale t =
     integrations = Observed.invalidate t.integrations;
   }
 
-let is_account provider_account_id (account : Wire_account.provider_account) =
-  String.equal account.provider_account_id provider_account_id
+let row_of_cursor = function
+  | On_row row -> row
+  | Operator_detail scope_id -> Operator_account scope_id
 
-(* A refresh can drop the account the cursor was on. The overlay then
-   highlights the first one, so every key reads this same place instead of the
-   stored id. *)
-let selected_index t =
-  Option.bind t.selected (fun id -> List.find_index (is_account id) (accounts_list t))
-  |> Option.value ~default:0
+(* A refresh can drop the stored cursor's row from [rows]. The overlay then
+   highlights the first row, so every key handler reads this same cursor
+   instead of the stored one. *)
+let effective_cursor ~rows t =
+  match t.cursor with
+  | Some cursor when List.exists (equal_account_row (row_of_cursor cursor)) rows
+    ->
+      Some cursor
+  | Some (On_row _ | Operator_detail _) | None -> (
+      match rows with row :: _ -> Some (On_row row) | [] -> None)
 
-let selected_provider_account t = List.nth_opt (accounts_list t) (selected_index t)
+let selected_row ~rows t = Option.map row_of_cursor (effective_cursor ~rows t)
+
+let selected_provider_account ~rows t =
+  match selected_row ~rows t with
+  | Some (Own_account id) ->
+      List.find_opt
+        (fun (acc : Wire_account.provider_account) ->
+          String.equal acc.provider_account_id id)
+        (accounts_list t)
+  | Some (Operator_account _) | None -> None
 
 let runtimes_for_account ~provider_account_id t =
   match Observed.to_option t.provider_accounts with
@@ -319,18 +365,93 @@ let all_runtimes t =
   | None -> []
   | Some snap -> snap.runtimes
 
-let integration_by_id ~integration_id t =
-  List.find_opt
-    (fun (it : Wire_account.person_integration) ->
-      String.equal it.integration_id integration_id)
-    (integrations_list t)
+(* Two of one model can stand on an account, so an effort or a switch the person
+   chose is part of the name. *)
+let runtime_name (rt : Wire_account.provider_runtime) =
+  match (rt.effort, rt.thinking) with
+  | Some effort, _ ->
+      let name = rt.model ^ " " ^ effort in
+      Say.make ~ko:name ~en:name
+  | None, Some true -> Say.make ~ko:(rt.model ^ " 생각 켬") ~en:(rt.model ^ " thinking on")
+  | None, Some false -> Say.make ~ko:(rt.model ^ " 생각 끔") ~en:(rt.model ^ " thinking off")
+  | None, None -> Say.make ~ko:rt.model ~en:rt.model
 
-let move_selection ~delta t =
-  let accounts = accounts_list t in
-  let index = clamp_idx (List.length accounts) (selected_index t + delta) in
-  let selected =
-    Option.map
-      (fun (account : Wire_account.provider_account) -> account.provider_account_id)
-      (List.nth_opt accounts index)
+let unread_reason = function
+  | Wire_account.Unread_configuration_unavailable ->
+      Say.make ~ko:"설정을 읽지 못함" ~en:"settings not read"
+  | Wire_account.Unread_template_not_declared ->
+      Say.make ~ko:"서비스가 빠짐" ~en:"service removed"
+  | Wire_account.Unread_not_materialized ->
+      Say.make ~ko:"지금 부를 수 없음" ~en:"cannot be called now"
+
+type offer =
+  | Offer_unread
+  | Offer_no_service
+  | Offer of Wire_account.person_model list
+
+let offer_of ~integration_id t =
+  match Observed.to_option t.integrations with
+  | None -> Offer_unread
+  | Some snap -> (
+      match
+        List.find_opt
+          (fun (it : Wire_account.person_integration) ->
+            String.equal it.integration_id integration_id)
+          snap.integrations
+      with
+      | None -> Offer_no_service
+      | Some { models; _ } -> Offer models)
+
+let index_of_row ~rows row =
+  let rec go i = function
+    | [] -> None
+    | r :: rest -> if equal_account_row r row then Some i else go (i + 1) rest
   in
-  { t with selected }
+  go 0 rows
+
+let move_selection ~rows ~delta t =
+  let count = List.length rows in
+  if count <= 0 then { t with cursor = None; scroll_offset = 0 }
+  else
+    let current =
+      match selected_row ~rows t with
+      | Some row -> Option.value (index_of_row ~rows row) ~default:0
+      | None -> 0
+    in
+    match List.nth_opt rows (clamp_idx count (current + delta)) with
+    | Some row -> { t with cursor = Some (On_row row); scroll_offset = 0 }
+    | None -> { t with cursor = None }
+
+let keep_sent_removal = function
+  | Some { removal_phase = Removal_removing _; _ } as pending -> pending
+  | Some { removal_phase = (Removal_reading | Removal_read _); _ } | None -> None
+
+let open_operator_detail ~rows t =
+  match effective_cursor ~rows t with
+  | Some (Operator_detail _) -> Some t
+  | Some (On_row (Operator_account scope_id)) ->
+      Some
+        {
+          t with
+          cursor = Some (Operator_detail scope_id);
+          scroll_offset = 0;
+          operator_removal = keep_sent_removal t.operator_removal;
+        }
+  | Some (On_row (Own_account _)) | None -> None
+
+let close_operator_detail ~rows t =
+  match effective_cursor ~rows t with
+  | Some (Operator_detail scope_id) ->
+      Some
+        {
+          t with
+          cursor = Some (On_row (Operator_account scope_id));
+          scroll_offset = 0;
+          operator_removal = keep_sent_removal t.operator_removal;
+        }
+  | Some (On_row _) | None -> None
+
+let operator_detail ~rows t =
+  match effective_cursor ~rows t with
+  | Some (Operator_detail scope_id) -> Some scope_id
+  | Some (On_row _) | None -> None

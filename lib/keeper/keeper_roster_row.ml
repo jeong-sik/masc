@@ -60,10 +60,7 @@ type ready = {
   attention : Keeper_status_bridge_blocker.attention;
   runtime_lane : Keeper_execution_receipt.runtime_lane_observation option;
   path_rest : path_rest;
-  disposition :
-    (Keeper_execution_receipt.operator_disposition_kind
-    * Keeper_execution_receipt.operator_disposition_reason)
-    option;
+  actions : Keeper_execution_receipt.operator_actions;
   failing_since : Finite_float.t option;
   turn_failure_streak : failure_streak option;
   recent_turns : turn_pulse option;
@@ -199,12 +196,19 @@ let short_to_json (short : short) =
 
 let ready_fields (ready : ready) =
   let meta = ready.meta in
+  let wire (kind, reason) =
+    ( `String (Keeper_execution_receipt.operator_disposition_kind_to_string kind)
+    , `String (Keeper_execution_receipt.operator_disposition_reason_to_string reason) )
+  in
   let operator_disposition, operator_disposition_reason =
-    match ready.disposition with
-    | Some (kind, reason) ->
-      ( `String (Keeper_execution_receipt.operator_disposition_kind_to_string kind)
-      , `String (Keeper_execution_receipt.operator_disposition_reason_to_string reason) )
-    | None -> `Null, `Null
+    Option.fold ~none:(`Null, `Null) ~some:wire ready.actions.effective
+  in
+  let receipt_disposition =
+    match ready.actions.recorded with
+    | None -> `Null
+    | Some pair ->
+      let kind, reason = wire pair in
+      `Assoc [ "kind", kind; "reason", reason ]
   in
   [ "runtime_class", `String ready.runtime_class
   ; "name", `String (Keeper_id.Keeper_name.to_string ready.name)
@@ -232,6 +236,7 @@ let ready_fields (ready : ready) =
   ; "runtime_path_rest", path_rest_to_json ready.path_rest
   ; "operator_disposition", operator_disposition
   ; "operator_disposition_reason", operator_disposition_reason
+  ; "receipt_disposition", receipt_disposition
   ; "failing_since", float_opt_json ready.failing_since
   ; ( "turn_failure_streak"
     , match ready.turn_failure_streak with

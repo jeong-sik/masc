@@ -576,7 +576,7 @@ let template_error id (error : Runtime_account_runtime.error) =
   match error with
   | Runtime_account_runtime.Not_made (Runtime_person_template.Not_materialized _) ->
     Log.Server.warn "Account runtime did not load: %s" (Runtime_account_runtime.error_to_string error);
-    Refused (`Bad_request, "The runtime of this account does not load.")
+    Refused (`Bad_request, "This server cannot call this model with this account now.")
   | Runtime_account_runtime.Not_made
       (Runtime_person_template.Template_not_declared _ | Runtime_person_template.Refused _) ->
     Refused (`Bad_request, Runtime_account_runtime.error_to_string error)
@@ -695,7 +695,7 @@ let person_runtime in_call person ~base_path chosen =
       (match Authz_runtime_state.find state.Authz_state.runtimes runtime_id with
        | Some runtime when Authz_types.Provider_account_id.equal runtime.provider_account_id id ->
          Ok runtime.asked
-       | Some _ | None -> Error (Refused (`Bad_request, "This account has no Runtime of this id."))) in
+       | Some _ | None -> Error (Refused (`Bad_request, "This account has no checked model of this id."))) in
   let template = account_template account in
   let* config = Server_runtime_setup_actions.config ~base_path |> setup in
   let* runtime_root = runtime_root_of ~base_path (Person person) |> unavailable in
@@ -756,11 +756,11 @@ let person_runtime in_call person ~base_path chosen =
       (* Checked before the call, so a model that makes no Runtime id is not
          called for two minutes first. *)
       Authz_types.Runtime_id.of_string runtime.Runtime_instance.id
-      |> Result.map_error (fun _ -> Refused (`Bad_request, "This model makes no valid Runtime id.")) in
+      |> Result.map_error (fun _ -> Refused (`Bad_request, "The name of this model makes no valid id. Choose another model.")) in
   let runtime = { runtime with Runtime_instance.id = Authz_types.Runtime_id.to_string runtime_id } in
   Ok { provider_account_id = id; runtime_id; runtime }
 
-let runtime_failure = "The Runtime of this account could not be recorded."
+let runtime_failure = "The model of this account could not be recorded."
 
 (* What the Self grant of a verified Runtime allows: its owner's turns read
    state, call the model and use tools (user decision 2026-11-09, plan D2).
@@ -779,9 +779,9 @@ let recorded_runtime person ~asked { provider_account_id; runtime_id; runtime = 
          ; self_grant = _; self_effects = _ } ->
     if not (Authz_types.User_id.equal owner person.user_id
             && Authz_types.Provider_account_id.equal account provider_account_id)
-    then Error (`Conflict, "Another account has a Runtime of this id.")
+    then Error (`Conflict, "Another account has a model of this id.")
     else if Authz_runtime_event.equal_asked recorded asked then Ok (Some Verification.Existing)
-    else Error (`Conflict, "A Runtime of this account has the same id and asks for something else.")
+    else Error (`Conflict, "A model of this account has the same id and asks for something else.")
 
 (* The person's account answered and called a tool, so what it was asked for is
    a Runtime of theirs, with its Self grant (plan D1). *)
@@ -804,7 +804,7 @@ let log_detail (result : Runtime_verification.result) =
 let call ~env ~person prepared =
   (* macOS TMPDIR sits under the /var -> /private/var symlink, and a runtime
      root must be its own realpath, as the runtime-verify command has it. *)
-  match Filename.temp_dir "masc-account-verify-" "" |> Unix.realpath with
+  match Runtime_process_folder.create ~purpose:"account-verify" |> Unix.realpath with
   | exception (Unix.Unix_error _ | Sys_error _) ->
     Error (`Service_unavailable, "The private verification directory could not be made.")
   | private_dir ->

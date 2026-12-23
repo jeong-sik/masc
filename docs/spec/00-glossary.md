@@ -1012,7 +1012,27 @@ status: reference
   운영자가 runtime toml을 고치고, `Reason_authorization_refused`는 provider가 권한 사유로 요청을
   거절한 경우(`Keeper_terminal_reason.Authorization_refused`)로 wire에 주간·5시간 사용량 한도가 실려
   운영자가 슬롯을 옮긴다.
-  → [Keeper_execution_receipt](../../lib/keeper/keeper_execution_receipt.mli),
+
+  영수증을 읽을 때는 두 키가 한 번씩 나오고 작성기가 실제로 만들 수 있는 조합이어야 한다.
+  누락·중복·모순이 있으면 판정은 `null`이다. `unknown`은 작성기가 직접 기록한 판정이다.
+
+  명단에서 `operatorDisposition`과 `operatorDispositionReason`은 현재 조치다.
+  레지스트리에 아직 해결하지 않은 효과 검토나 설정 문제가 있으면 해당 조치를 표시한다.
+  `KeeperRosterReady.receiptDisposition { kind reason }`은 `runtimeLaneObservationJson`과
+  같은 영수증에서 읽은 판정이다. REST와 도구의 상세 명단은 `receipt_disposition`에
+  같은 쌍을 소문자로 담는다. 직전 요청의 제공자 오류를 그릴 때는 이 판정을 사용한다.
+  현재 조치가 바뀌어도 직전 요청의 경로와 완료 시각은 보존된다. 영수증의 추적 ID가
+  현재 Keeper와 다르거나 유효하지 않으면 해당 판정은 이력으로만 남는다. 추적 ID 필드가
+  없는 구형 영수증은 기존대로 처리한다.
+
+  같은 턴의 판정이 영수증과 충돌하면 `turn_issue`에 `conflicting_effect_review`를
+  남긴다. 판정에만 도구 효과 확인이 명시돼 있으면 상세 상태와 명단이 해당 확인을
+  권하고, 대시보드의 `runtime_attention.source`는 `turn_decision`으로 표시한다.
+  기존 장애 안내는 새 판정의 추적 ID와 턴 번호가 그 장애 뒤에 시작한 턴과 일치할 때만
+  교체한다. 이후 다시 보고된 장애와 별도 heartbeat 실패 기록은 유지한다.
+
+  → [Keeper_roster_row](../../lib/keeper/keeper_roster_row.mli),
+  [Keeper_execution_receipt](../../lib/keeper/keeper_execution_receipt.mli),
   [Keeper_terminal_reason](../../lib/keeper_runtime/keeper_terminal_reason.mli)
 
 **Stop Reason (제공자 발화 중단 사유)**
@@ -2935,18 +2955,15 @@ status: reference
 
 **Prompt Preset (프롬프트 프리셋)**
 : `Prompt_preset`가 이름으로 저장하는 세 설정 표면의 묶음 — prompt overrides, 운영자 Keeper의
-  instructions(사람 Keeper의 것은 담지 않는다), `runtime.toml`의 Keeper assignments와
-  내부 작업 설정(칸, 켜짐, 출력 한도). `.masc/presets/<name>/` 아래에
+  instructions(사람 Keeper의 것은 담지 않는다), runtime routing(Keeper assignments와
+  exact-output lanes). `.masc/presets/<name>/` 아래에
   저장하며, managed prompt 파일은 담지 않는다. 부팅 때 managed prompt 파일은 바이너리에서 다시
   동기화된다. Config의 presets 패널과 채팅의 `/preset` 명령으로 저장·목록·복원·삭제한다. 복원은
-  현재 상태를 `_autosave` 프리셋 하나에 덮어써 보존한 뒤, assignments와 내부 작업을 모델 설정 저장
-  한 번으로 `runtime.toml`에 먼저 쓴다. 하나라도 거절되면 복원은 거기서 끝난다. `runtime.toml`,
-  prompt overrides, instructions가 그대로이고, `_autosave`도 그 앞의 것으로 돌아간다. 저장되면 prompt
-  overrides는 바로, Keeper instructions는 각 Keeper의 다음 기상 때 적용된다.
-  프리셋에 없는 MASC 작업은 설정을 지워 기본으로 돌아가고, Add-on 의 작업은 그대로 둔다.
-  `_autosave`는 마지막 복원 직전 상태만 담는다. 이걸 복원하면 prompt overrides, Keeper
-  assignments, MASC 작업은 마지막 복원 전으로 돌아간다. Keeper instructions와 Add-on 작업은
-  프리셋에 든 것만 다시 쓰므로, 없던 instructions를 마지막 복원이 새로 준 것은 그대로 남는다.
+  현재 상태를 `_autosave` 프리셋 하나에 덮어써 보존한 뒤 표면별로 적용한다 — prompt overrides는 바로,
+  Keeper instructions는 각 Keeper의 다음 기상 때, runtime routing은 `runtime.toml`에 기록한다.
+  `_autosave`는 마지막 복원 직전 상태만 담는다. 이걸 복원하면 prompt overrides와 Keeper
+  assignments는 마지막 복원 전으로 돌아간다. Keeper instructions와 lane은 프리셋에 든 것만
+  다시 쓰므로, instructions가 없던 Keeper나 마지막 복원이 새로 더한 lane은 그대로 남는다.
   → [Prompt_preset](../../lib/prompt_preset.mli),
   [TUI 안내](../TUI-GUIDE.md)
 

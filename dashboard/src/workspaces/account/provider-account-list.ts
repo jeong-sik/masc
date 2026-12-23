@@ -1,8 +1,7 @@
 /**
  * The person's connected provider accounts, one row each, for one decision:
  * which account to sign in to again or to remove. A login account signs in
- * again (Re-auth); a key account is removed and connected anew, so it has no
- * Re-auth. A row names the account by its provider and how it connects, with
+ * again; a key account is removed and connected anew. A row names the account by its provider and how it connects, with
  * its number when another account shares both, and says what stopped on it
  * when something did (lib/auth_preview.ml,
  * `provider_accounts`). The list carries no check result, so a row with
@@ -10,8 +9,9 @@
  */
 
 import './account-ux.css'
+import { resolveCopy } from '../../lib/copy'
 import { html } from '../../lib/html'
-import { useState, type ReactElement, type SyntheticEvent } from 'react'
+import { useState, type ReactElement } from 'react'
 import {
   accountNumberWord,
   accountNumbers,
@@ -21,6 +21,9 @@ import {
   type KeyState,
 } from '../provider-credentials/account-facts'
 import type { MultiAccountIntegration, MultiAccountProviderAccount } from '../runtime/types'
+import type { CheckChoice } from './account-check'
+import { AccountCheckForm } from './account-check-form'
+import type { CheckOffer } from './account-check-offer'
 
 const ACCOUNT_KINDS = ['login', 'key'] as const
 /** The codes lib/auth_preview.ml writes (`removal_code`, `start_given_up`). */
@@ -52,35 +55,35 @@ function accountTrouble(acc: MultiAccountProviderAccount): AccountTrouble | null
 function removalWords(stop: RemovalStop): string {
   switch (stop) {
     case 'start_given_up':
-      return '제거가 중간에 중단되었습니다.'
+      return resolveCopy({ ko: '제거가 중간에 중단되었습니다.', en: 'The removal stopped halfway.' })
     case 'key_not_removed':
-      return '키가 남아 있어 제거가 완료되지 않았습니다.'
+      return resolveCopy({ ko: '키가 남아 있어 제거가 완료되지 않았습니다.', en: 'The removal is not done: the key is still there.' })
     case 'home_not_removed':
-      return '계정 파일이 남아 있어 제거가 완료되지 않았습니다.'
+      return resolveCopy({ ko: '계정 파일이 남아 있어 제거가 완료되지 않았습니다.', en: 'The removal is not done: files of the account are still there.' })
     case 'unrecognised':
-      return '제거가 완료되지 않았습니다.'
+      return resolveCopy({ ko: '제거가 완료되지 않았습니다.', en: 'The removal is not done.' })
   }
 }
 
 function replacementWords(stop: ReplacementStop): string {
   switch (stop) {
     case 'start_given_up':
-      return '키 교체가 중간에 중단되었습니다.'
+      return resolveCopy({ ko: '키 교체가 중간에 중단되었습니다.', en: 'Replacing the key stopped halfway.' })
     case 'unrecognised':
-      return '키 교체가 완료되지 않았습니다.'
+      return resolveCopy({ ko: '키 교체가 완료되지 않았습니다.', en: 'Replacing the key is not done.' })
   }
 }
 
 function keyWords(key: KeyTrouble): string {
   switch (key) {
     case 'key_missing':
-      return '키 파일이 없습니다.'
+      return resolveCopy({ ko: '키 파일이 없습니다.', en: 'The key file is missing.' })
     case 'key_unreadable':
-      return '키 파일을 읽을 수 없습니다.'
+      return resolveCopy({ ko: '키 파일을 읽을 수 없습니다.', en: 'The key file cannot be read.' })
     case 'not_looked_at':
-      return '키 파일을 확인하지 못했습니다.'
+      return resolveCopy({ ko: '키 파일을 확인하지 못했습니다.', en: 'The key file was not checked.' })
     case 'unrecognised':
-      return '키 상태를 알 수 없습니다.'
+      return resolveCopy({ ko: '키 상태를 알 수 없습니다.', en: 'The state of the key is not known.' })
   }
 }
 
@@ -98,9 +101,9 @@ function troubleWords(trouble: AccountTrouble): string {
 function kindWord(kind: AccountKind): string {
   switch (kind) {
     case 'login':
-      return '로그인'
+      return resolveCopy({ ko: '로그인', en: 'Sign-in' })
     case 'key':
-      return 'API 키'
+      return resolveCopy({ ko: 'API 키', en: 'API key' })
   }
 }
 
@@ -133,12 +136,7 @@ function shownNumber(number: AccountNumber | undefined): number | null {
     its number when another account shares its provider and kind. */
 export function accountPhrase(name: string, number: AccountNumber | undefined): string {
   const shown = shownNumber(number)
-  return shown === null ? `${name} 계정` : `${name} ${accountNumberWord(shown)}`
-}
-
-/** The model the server lists first for checking an account of the provider. */
-export function listedModel(integrationId: string, integrations: readonly MultiAccountIntegration[]): string | null {
-  return integrations.find((i) => i.integration_id === integrationId)?.models[0] ?? null
+  return shown === null ? resolveCopy({ ko: `${name} 계정`, en: `${name} account` }) : `${name} ${accountNumberWord(shown)}`
 }
 
 export function providerAccountRefOf(acc: MultiAccountProviderAccount, fallback: string): string {
@@ -168,15 +166,16 @@ export function providerAccountSearchFields(
 export interface ProviderAccountListProps {
   readonly accounts: readonly MultiAccountProviderAccount[]
   readonly integrations: readonly MultiAccountIntegration[]
+  readonly offerOf: (integrationId: string) => CheckOffer
   readonly cursorRef?: string | null
-  readonly onVerify: (integrationId: string, providerAccountId: string | undefined, model: string) => void
+  readonly onVerify: (integrationId: string, providerAccountId: string | undefined, choice: CheckChoice) => void
   readonly onLogin: (integrationId: string) => void
   readonly onRemove: (accountRef: string, integrationId: string) => void
 }
 
-export function ProviderAccountList({ accounts, integrations, cursorRef = null, onVerify, onLogin, onRemove }: ProviderAccountListProps): ReactElement {
-  // The row whose check is being set up, and the model it will be checked against.
-  const [checking, setChecking] = useState<{ readonly ref: string; readonly model: string } | null>(null)
+export function ProviderAccountList({ accounts, integrations, offerOf, cursorRef = null, onVerify, onLogin, onRemove }: ProviderAccountListProps): ReactElement {
+  // The row whose check is being set up.
+  const [checking, setChecking] = useState<string | null>(null)
   const numbers = accountNumbersOf(accounts)
   return html`
     <div className="ap-provider-list">
@@ -186,7 +185,7 @@ export function ProviderAccountList({ accounts, integrations, cursorRef = null, 
         const kind = ACCOUNT_KINDS.find((k) => k === acc.kind) ?? null
         const number = shownNumber(numbers.get(ref))
         const trouble = accountTrouble(acc)
-        const draft = checking !== null && checking.ref === ref ? checking.model : null
+        const isChecking = checking === ref
         return html`
           <div
             key=${ref}
@@ -207,43 +206,25 @@ export function ProviderAccountList({ accounts, integrations, cursorRef = null, 
               `}
             </div>
             <div className="ap-provider-row-actions">
-              ${draft === null && html`
-                <button
-                  type="button"
-                  className="btn-ghost"
-                  onClick=${() => setChecking({ ref, model: listedModel(pid, integrations) ?? '' })}
-                >검증</button>
+              ${!isChecking && html`
+                <button type="button" className="btn-ghost" onClick=${() => setChecking(ref)}>${resolveCopy({ ko: '검증', en: 'Check' })}</button>
               `}
               ${acc.kind === 'login' && html`
-                <button type="button" className="btn-ghost" onClick=${() => onLogin(pid)}>Re-auth</button>
+                <button type="button" className="btn-ghost" onClick=${() => onLogin(pid)}>${resolveCopy({ ko: '다시 로그인', en: 'Sign in again' })}</button>
               `}
               ${acc.kind !== 'login' && html`
-                <button type="button" className="btn-ghost ap-provider-row-remove" onClick=${() => onRemove(ref, pid)}>제거</button>
+                <button type="button" className="btn-ghost ap-provider-row-remove" onClick=${() => onRemove(ref, pid)}>${resolveCopy({ ko: '제거', en: 'Remove' })}</button>
               `}
             </div>
-            ${draft !== null && html`
-              <form
-                className="ap-provider-verify-form"
-                onSubmit=${(ev: SyntheticEvent) => {
-                  ev.preventDefault()
-                  const model = draft.trim()
-                  if (!model) return
+            ${isChecking && html`
+              <${AccountCheckForm}
+                offer=${offerOf(pid)}
+                onCheck=${(choice: CheckChoice) => {
                   setChecking(null)
-                  onVerify(pid, acc.provider_account_id ?? acc.account_ref, model)
+                  onVerify(pid, acc.provider_account_id ?? acc.account_ref, choice)
                 }}
-              >
-                <span className="ap-provider-verify-label">검증할 모델</span>
-                <input
-                  type="text"
-                  aria-label="검증할 모델"
-                  placeholder="모델 이름"
-                  value=${draft}
-                  onInput=${(e: SyntheticEvent<HTMLInputElement>) => setChecking({ ref, model: e.currentTarget.value })}
-                  className="ap-input mono ap-provider-verify-model"
-                />
-                <button type="submit" className="btn-primary" disabled=${!draft.trim()}>검증하기</button>
-                <button type="button" className="btn-ghost" onClick=${() => setChecking(null)}>닫기</button>
-              </form>
+                onClose=${() => setChecking(null)}
+              />
             `}
           </div>
         `

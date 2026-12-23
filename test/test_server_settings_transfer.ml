@@ -1,0 +1,1501 @@
+module Apply = Server_settings_apply
+module Bundle = Masc.Settings_bundle
+module Capture = Server_settings_capture
+module Item = Masc.Settings_item
+module Package = Builtin_skill_package
+module Plan = Server_settings_plan
+
+let write path content = Out_channel.with_open_bin path (fun output -> output_string output content)
+
+let rec mkdir path =
+  if not (Sys.file_exists path) then (mkdir (Filename.dirname path); Unix.mkdir path 0o700)
+;;
+
+let rec remove path =
+  match (Unix.lstat path).Unix.st_kind with
+  | Unix.S_DIR ->
+    Array.iter (fun name -> remove (Filename.concat path name)) (Sys.readdir path);
+    Unix.rmdir path
+  | Unix.S_REG | Unix.S_CHR | Unix.S_BLK | Unix.S_LNK | Unix.S_FIFO | Unix.S_SOCK ->
+    Unix.unlink path
+;;
+
+type place =
+  { base : string
+  ; config_root : string
+  ; masc_root : string
+  }
+
+let put root relative content =
+  let path = Filename.concat root relative in
+  mkdir (Filename.dirname path);
+  write path content
+;;
+
+let with_place f =
+  Eio_main.run (fun _env ->
+    let base = Unix.realpath (Filename.temp_dir "masc-settings-capture-" "") in
+    Fun.protect
+      ~finally:(fun () -> remove base)
+      (fun () ->
+        let config_root = Config_dir_resolver.base_path_config_root ~cwd:base base in
+        (* A folder with none of the known names in it is not a configuration. *)
+        mkdir (Filename.concat config_root "keepers");
+        f { base; config_root; masc_root = Config_dir_resolver.masc_root ~base_path:base }))
+;;
+
+let capture ?(bundled_skills = []) place items =
+  Capture.capture
+    ~config:(Masc.Workspace.default_config place.base)
+    ~masc_version:"0.0.0"
+    ~bundled_skills
+    items
+;;
+
+let captured ?bundled_skills place items =
+  match capture ?bundled_skills place items with
+  | Ok receipt -> receipt
+  | Error error -> Alcotest.fail (Capture.error_to_string error)
+;;
+
+let documents (receipt : Capture.receipt) item =
+  match Bundle.find_section receipt.bundle item with
+  | None -> Alcotest.failf "%s has no section" (Item.to_string item)
+  | Some section ->
+    List.map
+      (fun (document : Bundle.document) ->
+        Bundle.Document_name.to_string document.name, document.content)
+      section.documents
+;;
+
+let left_out (receipt : Capture.receipt) reason =
+  receipt.bundle.left_out
+  |> List.filter_map (fun (row : Bundle.left_out) ->
+    if row.reason = reason then Some row.path else None)
+;;
+
+let named = Alcotest.(list (pair string string))
+let names = Alcotest.(list string)
+
+let keeper =
+  {|# portable authored declaration
+[keeper]
+instructions = "Keep the whole configuration. 한글"
+board_interests = []
+always_allow = false
+[keeper.skills]
+names = []
+|}
+;;
+
+let group = "[group]\nname = \"Lab\"\ndescription = \"\"\ninstructions = \"\"\ngoals = []\n"
+
+let runtime =
+  {|# Operator notes stay.
+[providers.fixture]
+display-name = "Fixture"
+protocol = "openai-compatible-http"
+endpoint = "https://fixture.invalid/v1"
+[providers.fixture.credentials]
+type = "inline"
+value = "fixture-key"
+[providers.fixture.headers]
+x-title = "masc"
+[runtime]
+default = "main"
+[runtime.orders.main]
+steps = [{ service = "fixture", model = "fixture-model" }]
+|}
+;;
+
+let patch ?owner () =
+  let owner =
+    match owner with
+    | None -> ""
+    | Some owner -> Printf.sprintf "owner = %S\n" owner
+  in
+  "[patch]\nname = \"Line\"\ndescription = \"\"\nenabled = true\n" ^ owner
+;;
+
+let test_files_keep_their_text () =
+  with_place (fun place ->
+    put place.config_root "keepers/alpha.toml" keeper;
+    put place.config_root "keepers/alpha.toml.lock" "";
+    put place.config_root "groups/lab.toml" group;
+    put place.config_root Config_dir_resolver.runtime_toml_filename runtime;
+    let receipt = captured place [ Item.Keepers; Item.Groups; Item.Runtime; Item.Presets ] in
+    Alcotest.check named "Keeper" [ "alpha.toml", keeper ] (documents receipt Item.Keepers);
+    Alcotest.check named "group" [ "lab.toml", group ] (documents receipt Item.Groups);
+    Alcotest.check named "runtime.toml" [ "runtime.toml", runtime ] (documents receipt Item.Runtime);
+    Alcotest.check named "a ticked item with nothing in it" [] (documents receipt Item.Presets);
+    Alcotest.(check bool)
+      "an item that was not ticked has no section"
+      true
+      (Bundle.find_section receipt.bundle Item.Patches = None);
+    Alcotest.(check bool)
+      "the places of a secret are named"
+      true
+      (receipt.secret_places
+       = [ Capture.Provider_inline_key "fixture"
+         ; Capture.Provider_header { provider = "fixture"; header = "x-title" }
+         ]))
+;;
+
+let test_prompt_overrides_are_one_document_each () =
+  with_place (fun place ->
+    let path = Filename.concat place.masc_root Prompt_override_persistence.filename in
+    let entry : Prompt_override_persistence.entry =
+      { key = "keeper"
+      ; value = "Authored prompt."
+      ; authored_against = Prompt_override_persistence.default_revision ~body:"Default."
+      ; template_variables = []
+      }
+    in
+    (match Prompt_override_persistence.save ~path [ entry ] with
+     | Ok () -> ()
+     | Error error -> Alcotest.fail (Prompt_override_persistence.error_to_string error));
+    Alcotest.check
+      named
+      "key and text"
+      [ "keeper", "Authored prompt." ]
+      (documents (captured place [ Item.Prompt_overrides ]) Item.Prompt_overrides))
+;;
+
+let refused_as item name = function
+  | Ok (_ : Capture.receipt) -> Alcotest.fail "a damaged document must fail the export"
+  | Error (Capture.Refused_document refused) ->
+    Alcotest.(check (pair string string))
+      "the refused document"
+      (Item.to_string item, name)
+      (Item.to_string refused.item, refused.name)
+  | Error error -> Alcotest.fail (Capture.error_to_string error)
+;;
+
+let test_a_damaged_document_fails_the_export () =
+  with_place (fun place ->
+    put place.config_root "keepers/alpha.toml" keeper;
+    put place.config_root "keepers/broken.toml" "[keeper]\ninvented_setting = true\n";
+    refused_as Item.Keepers "broken.toml" (capture place [ Item.Keepers ]);
+    let rows = Capture.survey ~config:(Masc.Workspace.default_config place.base) ~bundled_skills:[] in
+    Alcotest.(check bool)
+      "the survey says which item does not read"
+      true
+      (Result.is_error (List.assoc Item.Keepers rows));
+    Alcotest.(check bool)
+      "and still counts the others"
+      true
+      (List.assoc Item.Groups rows = Ok 0))
+;;
+
+let test_a_link_is_not_followed () =
+  with_place (fun place ->
+    put place.base "outside.toml" keeper;
+    Unix.symlink
+      (Filename.concat place.base "outside.toml")
+      (Filename.concat place.config_root "keepers/escape.toml");
+    match capture place [ Item.Keepers ] with
+    | Error (Capture.Read_failed _) -> ()
+    | Error error -> Alcotest.fail (Capture.error_to_string error)
+    | Ok _ -> Alcotest.fail "the export must not read a file outside its folder")
+;;
+
+let test_unknown_files_are_named () =
+  with_place (fun place ->
+    put place.config_root "runtime.toml.before-change" "old";
+    put place.config_root "groups/lab.toml.bak" "old";
+    put place.config_root "keepers/alpha.memory-log.jsonl" "";
+    put place.config_root "candle.toml.lock" "";
+    let receipt = captured place [ Item.Groups; Item.Keepers ] in
+    Alcotest.check
+      names
+      "named; a lock file and a Keeper's records are not"
+      [ "groups/lab.toml.bak"; "runtime.toml.before-change" ]
+      (List.sort String.compare (left_out receipt Bundle.Not_recognized)))
+;;
+
+let test_skills () =
+  with_place (fun place ->
+    let package =
+      match Package.make ~name:"shipped" ~files:[ "SKILL.md", "shipped text\n" ] with
+      | Ok package -> package
+      | Error reason -> Alcotest.fail reason
+    in
+    (match Package.reconcile_at_startup ~base_path:place.base [ package ] with
+     | Ok (Package.Reconciled _) -> ()
+     | Ok (Package.Busy _) -> Alcotest.fail "another installation holds the lock"
+     | Error error -> Alcotest.fail (Package.error_message error));
+    put place.masc_root "skills/mine/SKILL.md" "mine\n";
+    put place.masc_root "skills/mine/references/usage.md" "usage\n";
+    let skills () =
+      captured ~bundled_skills:[ package ] place [ Item.Skills ] |> fun receipt ->
+      documents receipt Item.Skills
+    in
+    let mine = [ "mine/SKILL.md", "mine\n"; "mine/references/usage.md", "usage\n" ] in
+    Alcotest.check named "every file of my Skill, and not the shipped one" mine (skills ());
+    put place.masc_root "skills/shipped/SKILL.md" "edited\n";
+    Alcotest.check
+      named
+      "a shipped Skill that was edited is copied"
+      (mine @ [ "shipped/SKILL.md", "edited\n" ])
+      (skills ());
+    Unix.chmod (Filename.concat place.masc_root "skills/mine/SKILL.md") 0o700;
+    refused_as
+      Item.Skills
+      "mine/SKILL.md"
+      (capture ~bundled_skills:[ package ] place [ Item.Skills ]))
+;;
+
+let test_what_a_person_owns_is_left_out () =
+  with_place (fun place ->
+    put place.config_root "keepers/alpha.toml" keeper;
+    Masc_test_rbac_fixture.with_fixture
+      ~base_path:place.base
+      ~operator_keepers:[ "alpha" ]
+      (fun people ->
+        let person = "kp-export-person" in
+        Masc_test_rbac_fixture.create_person_keeper
+          people
+          ~owner:people.worker_user_id
+          ~keeper_id:"export-person"
+          ~engine_name:person;
+        (* It would not load: it is named before it is opened. *)
+        put place.config_root ("keepers/" ^ person ^ ".toml") "[keeper]\ninvented_setting = true\n";
+        put place.config_root "patches/shared.toml" (patch ());
+        put place.config_root "patches/theirs.toml" (patch ~owner:"someone" ());
+        let subscription keeper_name =
+          Printf.sprintf
+            "[[subscriptions]]\nkeeper_name = %S\nrun_id = \"run\"\ninstallation_id = \"clock\"\n\
+             output_id = \"ticks\"\nwake = false\n"
+            keeper_name
+        in
+        put
+          place.config_root
+          Masc.Lane_addon_subscription.filename
+          (subscription "alpha" ^ subscription person);
+        let receipt = captured place [ Item.Keepers; Item.Patches; Item.Lane_subscriptions ] in
+        Alcotest.check names "Keepers" [ "alpha.toml" ] (List.map fst (documents receipt Item.Keepers));
+        Alcotest.check names "patches" [ "shared.toml" ] (List.map fst (documents receipt Item.Patches));
+        Alcotest.(check int)
+          "the operator's subscription"
+          1
+          (List.length (documents receipt Item.Lane_subscriptions));
+        Alcotest.check
+          names
+          "a file by its name, a row by its item"
+          [ "keepers/" ^ person ^ ".toml"; "lane_subscriptions"; "patches/theirs.toml" ]
+          (List.sort String.compare (left_out receipt Bundle.Persons_own))))
+;;
+
+let standing_word (row : Plan.row) =
+  match row.standing with
+  | Plan.Add -> "add"
+  | Plan.Same -> "same"
+  | Plan.Change _ -> "change"
+  | Plan.Refused _ -> "refused"
+;;
+
+let test_missing_runtime_is_refused () =
+  let bundle =
+    with_place (fun source ->
+      put source.config_root "runtime.toml" runtime;
+      (captured source [ Item.Runtime ]).bundle)
+  in
+  with_place (fun destination ->
+    let config = Masc.Workspace.default_config destination.base in
+    match Plan.plan ~config ~bundled_skills:[] bundle with
+    | [ { standing = Plan.Refused reason; _ } ] ->
+      Alcotest.(check string)
+        "the target must already have runtime.toml"
+        "this server has no runtime.toml to replace"
+        reason
+    | _ -> Alcotest.fail "expected a refused runtime.toml row")
+;;
+
+let test_plan () =
+  let bundle =
+    with_place (fun first ->
+      put first.config_root "groups/lab.toml" group;
+      put first.config_root "groups/kept.toml" group;
+      put
+        first.config_root
+        "keepers/alpha.toml"
+        "[keeper]\ninstructions = \"Work.\"\ngroup = \"lab\"\nalways_allow = true\n";
+      put first.config_root "patches/line.toml" (patch ());
+      put first.masc_root "skills/mine/SKILL.md" "mine\n";
+      (captured first [ Item.Groups; Item.Keepers; Item.Patches; Item.Skills ]).bundle)
+  in
+  with_place (fun second ->
+    put second.config_root "groups/kept.toml" group;
+    let plan () =
+      Plan.plan ~config:(Masc.Workspace.default_config second.base) ~bundled_skills:[] bundle
+    in
+    let words rows =
+      List.map
+        (fun (row : Plan.row) -> Bundle.Document_name.to_string row.name, standing_word row)
+        rows
+    in
+    let rows = plan () in
+    Alcotest.check
+      named
+      "one row per document, in the write order"
+      [ "kept.toml", "same"
+      ; "lab.toml", "add"
+      ; "mine", "add"
+      ; "alpha.toml", "add"
+      ; "line.toml", "add"
+      ]
+      (words rows);
+    let row name =
+      List.find
+        (fun (row : Plan.row) -> String.equal (Bundle.Document_name.to_string row.name) name)
+        rows
+    in
+    Alcotest.(check bool)
+      "the Keeper waits for its group and says it may use every tool"
+      true
+      ((row "alpha.toml").notes = [ Plan.Needs_group "lab"; Plan.Allows_every_tool ]);
+    Alcotest.(check bool)
+      "the patch arrives off"
+      true
+      ((row "line.toml").changes = [ Masc.Settings_arrival.Patch_enabled false ]);
+    Alcotest.(check bool)
+      "a preview writes nothing"
+      false
+      (Sys.file_exists (Filename.concat second.config_root "groups/lab.toml")))
+;;
+
+let outcome_word (applied : Apply.applied) =
+  match applied.outcome with
+  | Apply.Written -> "written"
+  | Apply.Unchanged -> "unchanged"
+  | Apply.Refused _ -> "refused"
+  | Apply.Conflict -> "conflict"
+  | Apply.Unconfirmed reason -> "unconfirmed: " ^ reason
+;;
+
+let read root relative =
+  In_channel.with_open_bin (Filename.concat root relative) In_channel.input_all
+;;
+
+let test_apply () =
+  let member = "[keeper]\ninstructions = \"Work.\"\ngroup = \"lab\"\n" in
+  let bundle =
+    with_place (fun first ->
+      put first.config_root "groups/lab.toml" group;
+      put first.config_root "keepers/alpha.toml" member;
+      put first.config_root "patches/line.toml" (patch ());
+      (captured first [ Item.Groups; Item.Keepers; Item.Patches ]).bundle)
+  in
+  with_place (fun second ->
+    let config = Masc.Workspace.default_config second.base in
+    let preview () =
+      Plan.plan ~config ~bundled_skills:[] bundle
+      |> List.map (fun (row : Plan.row) ->
+        { Apply.item = row.item
+        ; name = Bundle.Document_name.to_string row.name
+        ; seen = row.seen
+        })
+    in
+    let apply chosen =
+      Apply.apply
+           ~config
+           ~agent:"operator"
+           ~keeper_caller:Masc.Keeper_access.Operator_keeper_turn
+           ~bundled_skills:[]
+           bundle chosen
+      |> List.map (fun (applied : Apply.applied) -> applied.chosen.name, outcome_word applied)
+    in
+    let empty = preview () in
+    Alcotest.check
+      named
+      "a Keeper does not go in without its group"
+      [ "alpha.toml", "refused" ]
+      (apply (List.filter (fun (chosen : Apply.chosen) -> chosen.item = Item.Keepers) empty));
+    Alcotest.check
+      named
+      "chosen in any order, the group goes first"
+      [ "lab.toml", "written"; "alpha.toml", "written"; "line.toml", "written" ]
+      (apply (List.rev empty));
+    (* A test process takes every name for one that is registered here. *)
+    Alcotest.(check string)
+      "the declaration arrives whole, and the next boot does not start it"
+      (member ^ "activation_mode = \"manual\"\n")
+      (read second.config_root "keepers/alpha.toml");
+    (match Patchbay_toml.parse_stored ~id:"line" (read second.config_root "patches/line.toml") with
+     | Ok patch -> Alcotest.(check bool) "the patch arrives off" false patch.enabled
+     | Error error -> Alcotest.fail (Patchbay_toml.parse_error_to_string error));
+    Alcotest.check
+      named
+      "the same file again has nothing left to write"
+      [ "lab.toml", "unchanged"; "alpha.toml", "unchanged"; "line.toml", "unchanged" ]
+      (apply (preview ()));
+    let edited = "[group]\nname = \"Renamed here\"\n" in
+    let seen_before = preview () in
+    put second.config_root "groups/lab.toml" edited;
+    Alcotest.check
+      named
+      "a document edited after the preview is left alone"
+      [ "lab.toml", "conflict"; "alpha.toml", "unchanged"; "line.toml", "unchanged" ]
+      (apply seen_before);
+    Alcotest.(check string)
+      "with the edit in it"
+      edited
+      (read second.config_root "groups/lab.toml"))
+;;
+
+(* The rows of an item are judged together and written one after another. Here
+   another operator edits the second parameter while the first is written. *)
+let test_an_edit_during_the_apply () =
+  let parameter key =
+    Runtime_params.register
+      ~key
+      ~default:(fun () -> 1)
+      ~validate:(fun (_ : int) -> Ok ())
+      ~serialize:(fun value -> `Int value)
+      ~deserialize:(function
+        | `Int value -> Ok value
+        | _ -> Error "expected an int")
+      ()
+  in
+  let first_key = "test.settings.first" in
+  let second_key = "test.settings.second" in
+  let first = parameter first_key in
+  let second = parameter second_key in
+  with_place (fun place ->
+    let base_path = place.base in
+    let set parameter value =
+      match Runtime_params.set ~base_path parameter value with
+      | Ok () -> ()
+      | Error reason -> Alcotest.fail reason
+    in
+    set first 2;
+    set second 3;
+    let bundle = (captured place [ Item.Live_parameters ]).bundle in
+    Runtime_params.clear ~base_path first;
+    Runtime_params.clear ~base_path second;
+    let config = Masc.Workspace.default_config base_path in
+    let chosen =
+      Plan.plan ~config ~bundled_skills:[] bundle
+      |> List.map (fun (row : Plan.row) ->
+        { Apply.item = row.item
+        ; name = Bundle.Document_name.to_string row.name
+        ; seen = row.seen
+        })
+    in
+    let edited = ref false in
+    Runtime_params.install_change_observer (fun ~key ->
+      if String.equal key first_key && not !edited
+      then (
+        edited := true;
+        set second 9));
+    Fun.protect
+      ~finally:(fun () -> Runtime_params.install_change_observer (fun ~key:_ -> ()))
+      (fun () ->
+        Alcotest.check
+          named
+          "the edited one is a conflict"
+          [ first_key, "written"; second_key, "conflict" ]
+          (Apply.apply
+             ~config
+             ~agent:"operator"
+             ~keeper_caller:Masc.Keeper_access.Operator_keeper_turn
+             ~bundled_skills:[]
+             bundle
+             chosen
+           |> List.map (fun (applied : Apply.applied) ->
+             applied.chosen.name, outcome_word applied)));
+    Alcotest.(check int) "the file's value" 2 (Runtime_params.get first);
+    Alcotest.(check int) "the other operator's value" 9 (Runtime_params.get second))
+;;
+
+let ok what = function
+  | Ok value -> value
+  | Error detail -> Alcotest.failf "%s: %s" what detail
+;;
+
+let addon_package =
+  {|id = "observer-package"
+revision = "1"
+title = "Observer"
+contributions = ["observe"]
+image = "fixture/image"
+command = ["fixture"]
+[resources]
+cpus = 0.5
+memory_bytes = 67108864
+pids = 16
+max_reply_bytes = 4096
+|}
+;;
+
+let addon =
+  {|id = "observer"
+run_id = "world"
+manifest_path = "../../package.toml"
+[binding]
+sources = []
+|}
+;;
+
+let repository base : Repo_manager_types.repository =
+  { id = "tool"
+  ; name = "Tool"
+  ; url = "https://fixture.invalid/tool.git"
+  ; local_path = Filename.concat base "repos/tool"
+  ; aliases = [ "t" ]
+  ; default_branch = "main"
+  ; keepers = []
+  ; status = Repo_manager_types.Paused
+  ; auto_sync = true
+  ; sync_interval = 300
+  ; created_at = 0L
+  ; updated_at = 0L
+  }
+;;
+
+let preset : Masc.Prompt_preset.snapshot =
+  { name = "calm"
+  ; description = "Calm"
+  ; created_at = "2026-12-23T00:00:00Z"
+  ; prompt_overrides = []
+  ; instructions = [ "alpha", "Work calmly.\n" ]
+  ; assignments = [ "alpha", "main" ]
+  ; lanes = []
+  ; default_revisions = None
+  }
+;;
+
+let candle =
+  {|half_life = "off"
+[payout]
+weight_max = 10
+deduction_rate = 10
+deduction_floor = 200
+share_rounding = "largest_remainder"
+remainder_tie_break = "name_ascending"
+deduction_rounding = "down"
+[payout.grade_criteria]
+trivial = "Minor adjustment"
+small = "Bounded change"
+medium = "Connected feature"
+large = "Cross-feature work"
+epic = "System outcome"
+[payout.grades_milli]
+trivial = 1000
+small = 2000
+medium = 3000
+large = 4000
+epic = 5000
+|}
+;;
+
+let skill_md text = "---\nname: mine\ndescription: Fixture\n---\n" ^ text ^ "\n"
+
+let test_a_preset_with_a_persons_words () =
+  with_place (fun place ->
+    Masc_test_rbac_fixture.with_fixture
+      ~base_path:place.base
+      ~operator_keepers:[ "alpha" ]
+      (fun people ->
+        let person = "kp-preset-person" in
+        Masc_test_rbac_fixture.create_person_keeper
+          people
+          ~owner:people.worker_user_id
+          ~keeper_id:"preset-person"
+          ~engine_name:person;
+        let save snapshot =
+          ok "preset" (Masc.Prompt_preset.save ~base_path:place.base snapshot)
+        in
+        save preset;
+        save
+          { preset with
+            name = "theirs"
+          ; instructions = preset.instructions @ [ person, "Only for me.\n" ]
+          };
+        (* Its manifest does not name the file. *)
+        save { preset with name = "unlisted" };
+        put place.masc_root ("presets/unlisted/instructions/" ^ person ^ ".txt") "Only for me.\n";
+        let receipt = captured place [ Item.Presets ] in
+        Alcotest.check
+          names
+          "only the operator's preset is in the file"
+          [ preset.name ]
+          (documents receipt Item.Presets
+           |> List.map (fun (path, (_ : string)) -> List.hd (String.split_on_char '/' path))
+           |> List.sort_uniq String.compare);
+        Alcotest.check
+          names
+          "the others are named"
+          [ "presets/theirs"; "presets/unlisted" ]
+          (List.sort String.compare (left_out receipt Bundle.Persons_own))))
+;;
+
+(* An import writes declarations and starts no Keeper. What counts at once waits
+   until the operator has started the one it names. *)
+let test_a_declared_keeper_is_not_a_started_one () =
+  let module Tools = Masc.Keeper_tool_approval_mode in
+  let declare place =
+    put place.config_root "keepers/alpha.toml" keeper;
+    put place.config_root "keepers/beta.toml" keeper
+  in
+  let bundle =
+    with_place (fun first ->
+      declare first;
+      let registry = Tools.create () in
+      List.iter
+        (fun keeper_name ->
+          let (_ : Tools.set_outcome) =
+            ok
+              "approval mode"
+              (Tools.set registry ~base_path:first.base ~actor:"operator" ~keeper_name Tools.Yolo)
+          in
+          ())
+        [ "alpha"; "beta" ];
+      (captured first [ Item.Approval_modes ]).bundle)
+  in
+  with_place (fun second ->
+    declare second;
+    Masc_test_rbac_fixture.with_fixture
+      ~base_path:second.base
+      ~operator_keepers:[ "alpha" ]
+      (fun (_ : Masc_test_rbac_fixture.t) ->
+        let config = Masc.Workspace.default_config second.base in
+        let mode keeper = Capture.approval_name (Capture.Keeper_tools keeper) in
+        let rows = Plan.plan ~config ~bundled_skills:[] bundle in
+        let standing keeper =
+          List.find_map
+            (fun (row : Plan.row) ->
+              if String.equal (Bundle.Document_name.to_string row.name) (mode keeper)
+              then Some (standing_word row)
+              else None)
+            rows
+        in
+        Alcotest.(check (option string)) "the started one" (Some "change") (standing "alpha");
+        Alcotest.(check (option string)) "the declared one" (Some "refused") (standing "beta")))
+;;
+
+(* Most Keepers have no row: the preview compares with the default they are on,
+   and the save has to take that for what was judged. *)
+let test_an_approval_mode_over_the_default () =
+  let module Tools = Masc.Keeper_tool_approval_mode in
+  let set registry place mode =
+    let (_ : Tools.set_outcome) =
+      ok
+        "approval mode"
+        (Tools.set registry ~base_path:place.base ~actor:"operator" ~keeper_name:"alpha" mode)
+    in
+    ()
+  in
+  let bundle =
+    with_place (fun first ->
+      put first.config_root "keepers/alpha.toml" keeper;
+      set (Tools.create ()) first Tools.Yolo;
+      (captured first [ Item.Approval_modes ]).bundle)
+  in
+  with_place (fun second ->
+    Masc_test_deps.with_workspace second.base (fun () ->
+      let config = Masc.Workspace.default_config second.base in
+      put second.config_root "keepers/alpha.toml" keeper;
+      let name = Capture.approval_name (Capture.Keeper_tools "alpha") in
+      let row =
+        match
+          Plan.plan ~config ~bundled_skills:[] bundle
+          |> List.filter (fun (row : Plan.row) ->
+            String.equal (Bundle.Document_name.to_string row.name) name)
+        with
+        | [ row ] -> row
+        | rows -> Alcotest.failf "%d rows for the Keeper's mode" (List.length rows)
+      in
+      Alcotest.(check string) "it changes the default" "change" (standing_word row);
+      Alcotest.check
+        named
+        "and is written"
+        [ name, "written" ]
+        (Apply.apply
+           ~config
+           ~agent:"operator"
+           ~keeper_caller:Masc.Keeper_access.Operator_keeper_turn
+           ~bundled_skills:[]
+           bundle
+           [ { Apply.item = row.item; name; seen = row.seen } ]
+         |> List.map (fun (applied : Apply.applied) -> applied.chosen.name, outcome_word applied));
+      Alcotest.check
+        named
+        "as the Keeper's own"
+        [ "alpha", "yolo" ]
+        (ok "overrides" (Tools.keeper_overrides ~base_path:second.base)
+         |> List.map (fun (row : Tools.override_row) ->
+           row.keeper_name, Tools.mode_to_string row.mode));
+      (* The import set the registry of this process. *)
+      set (Tools.shared ()) second Tools.Auto))
+;;
+
+(* Each of these was taken by the preview and then refused or lost. *)
+let test_what_a_store_would_not_take () =
+  let ruled =
+    {|[patch]
+name = "Line"
+description = ""
+enabled = false
+operator_authority = true
+[[outside_text]]
+keeper = "alpha"
+writers = ["web"]
+ask = ["hands_off"]
+|}
+  in
+  let without_rules =
+    "[patch]\nname = \"Line\"\ndescription = \"\"\nenabled = false\noperator_authority = true\n"
+  in
+  let bundle =
+    with_place (fun first ->
+      put first.config_root "patches/line.toml" without_rules;
+      put first.config_root Config_dir_resolver.candle_toml_filename candle;
+      (captured first [ Item.Patches; Item.Candle_policy ]).bundle)
+  in
+  with_place (fun second ->
+    let config = Masc.Workspace.default_config second.base in
+    put second.config_root "patches/line.toml" ruled;
+    let plan () = Plan.plan ~config ~bundled_skills:[] bundle in
+    let rows = plan () in
+    let starts (row : Plan.row) = List.mem Plan.Starts_at_once row.notes in
+    Alcotest.check
+      named
+      "a patch may lose its approval rules, and that shows as a change"
+      [ "line.toml", "change"; "candle.toml", "add" ]
+      (List.map
+         (fun (row : Plan.row) -> Bundle.Document_name.to_string row.name, standing_word row)
+         rows);
+    Alcotest.(check (list bool))
+      "a policy that nothing holds back says so"
+      [ false; true ]
+      (List.map starts rows);
+    Alcotest.check
+      named
+      "both are written"
+      [ "line.toml", "written"; "candle.toml", "written" ]
+      (Apply.apply
+         ~config
+         ~agent:"operator"
+         ~keeper_caller:Masc.Keeper_access.Operator_keeper_turn
+         ~bundled_skills:[]
+         bundle
+         (List.map
+            (fun (row : Plan.row) ->
+              { Apply.item = row.item
+              ; name = Bundle.Document_name.to_string row.name
+              ; seen = row.seen
+              })
+            rows)
+       |> List.map (fun (applied : Apply.applied) -> applied.chosen.name, outcome_word applied));
+    match Patchbay_toml.parse_stored ~id:"line" (read second.config_root "patches/line.toml") with
+    | Ok patch -> Alcotest.(check int) "the rules are gone" 0 (List.length patch.outside_text)
+    | Error error -> Alcotest.fail (Patchbay_toml.parse_error_to_string error));
+  let below_zero =
+    Masc.Settings_repository.to_text
+      ~base_path:"/fixture"
+      { (repository "/fixture") with sync_interval = -1 }
+  in
+  Alcotest.(check bool)
+    "a repository row that would stop the whole list from loading is refused"
+    true
+    (Result.is_error (Masc.Settings_repository.of_text ~id:"tool" below_zero))
+;;
+
+let test_apply_folders_and_rows () =
+  let bundle =
+    with_place (fun first ->
+      put first.masc_root "skills/mine/SKILL.md" (skill_md "newer");
+      put first.masc_root "skills/mine/references/usage.md" "usage\n";
+      put first.masc_root "package.toml" addon_package;
+      put first.config_root "lane-addons/observer.toml" addon;
+      let (_ : Repo_manager_types.repository) =
+        ok "repository" (Repo_store.add ~base_path:first.base (repository first.base))
+      in
+      ok
+        "preset"
+        (Masc.Prompt_preset.create ~base_path:first.base preset
+         |> Result.map_error Masc.Prompt_preset.create_error_to_string);
+      let (_ : Masc.Keeper_gate_mode.change) =
+        ok
+          "approval mode"
+          (Masc.Keeper_gate_mode.set
+             (Masc.Workspace.default_config first.base)
+             ~actor:"operator"
+             Masc.Keeper_gate_mode.Always_allow)
+      in
+      (captured
+         first
+         [ Item.Skills; Item.Lane_addons; Item.Repositories; Item.Presets; Item.Approval_modes ])
+        .bundle)
+  in
+  with_place (fun second ->
+    let base_path = second.base in
+    let config = Masc.Workspace.default_config base_path in
+    put second.config_root "runtime.toml" runtime;
+    put second.masc_root "package.toml" addon_package;
+    put second.masc_root "skills/mine/SKILL.md" (skill_md "older");
+    put second.masc_root "skills/mine/notes.md" "only here\n";
+    let plan () = Plan.plan ~config ~bundled_skills:[] bundle in
+    let words rows =
+      List.map
+        (fun (row : Plan.row) -> Bundle.Document_name.to_string row.name, standing_word row)
+        rows
+      |> List.sort compare
+    in
+    let rows = plan () in
+    (* The add-on's package is found although no add-on folder is here yet. *)
+    Alcotest.check
+      named
+      "a folder is one row"
+      [ "calm", "add"
+      ; "external-services", "same"
+      ; "mine", "change"
+      ; "observer.toml", "add"
+      ; "tool", "add"
+      ; "workspace", "change"
+      ]
+      (words rows);
+    let applied =
+      List.map
+        (fun (row : Plan.row) ->
+          { Apply.item = row.item
+          ; name = Bundle.Document_name.to_string row.name
+          ; seen = row.seen
+          })
+        rows
+      |> Apply.apply
+           ~config
+           ~agent:"operator"
+           ~keeper_caller:Masc.Keeper_access.Operator_keeper_turn
+           ~bundled_skills:[]
+           bundle
+      |> List.map (fun (applied : Apply.applied) -> applied.chosen.name, outcome_word applied)
+      |> List.sort compare
+    in
+    Alcotest.check
+      named
+      "each is written"
+      [ "calm", "written"
+      ; "external-services", "unchanged"
+      ; "mine", "written"
+      ; "observer.toml", "written"
+      ; "tool", "written"
+      ; "workspace", "written"
+      ]
+      applied;
+    Alcotest.(check string)
+      "the Skill is the one of the file"
+      (skill_md "newer")
+      (read second.masc_root "skills/mine/SKILL.md");
+    Alcotest.(check string)
+      "with the files beside it"
+      "usage\n"
+      (read second.masc_root "skills/mine/references/usage.md");
+    Alcotest.(check bool)
+      "and none of the folder it replaced"
+      false
+      (Sys.file_exists (Filename.concat second.masc_root "skills/mine/notes.md"));
+    Alcotest.(check (result bool string))
+      "the Add-on arrives off"
+      (Ok false)
+      (Masc.Lane_addon_config.source_enabled (read second.config_root "lane-addons/observer.toml"));
+    let arrived = ok "repository" (Repo_store.find ~base_path "tool") in
+    Alcotest.(check string)
+      "the checkout is below this base path"
+      (Filename.concat base_path "repos/tool")
+      (Repo_store.local_path ~base_path arrived);
+    Alcotest.(check bool) "and does not sync by itself" false arrived.auto_sync;
+    Alcotest.(check bool)
+      "the preset is whole"
+      true
+      (Masc.Prompt_preset.load ~base_path preset.name = Ok preset);
+    Alcotest.(check bool)
+      "the chosen approval mode is in force"
+      true
+      (Masc.Keeper_gate_mode.read ~base_path = Ok Masc.Keeper_gate_mode.Always_allow);
+    Alcotest.check
+      names
+      "the same file again has nothing left to write"
+      []
+      (plan ()
+       |> List.filter_map (fun (row : Plan.row) ->
+         match row.standing with
+         | Plan.Same -> None
+         | Plan.Add | Plan.Change _ | Plan.Refused _ ->
+           Some (Bundle.Document_name.to_string row.name))))
+;;
+
+(* What the import's saves do when the value they judged is no longer there. *)
+let test_the_saves_compare_again () =
+  with_place (fun place ->
+    let base_path = place.base in
+    let config = Masc.Workspace.default_config base_path in
+    let module Lane = Masc.Keeper_gate_mode in
+    let (_ : Lane.change) =
+      ok "lane" (Lane.set config ~actor:"operator" Lane.Manual)
+    in
+    let lane ~expected mode =
+      ok "lane" (Lane.set_if_current config ~actor:"import" ~expected mode)
+      |> Option.is_some
+    in
+    Alcotest.(check bool)
+      "a lane in another mode"
+      false
+      (lane ~expected:Lane.Auto_judge Lane.Always_allow);
+    Alcotest.(check bool) "keeps it" true (Lane.read ~base_path = Ok Lane.Manual);
+    Alcotest.(check bool)
+      "the judged mode is replaced"
+      true
+      (lane ~expected:Lane.Manual Lane.Always_allow);
+    Alcotest.(check bool) "by the new one" true (Lane.read ~base_path = Ok Lane.Always_allow);
+    let module Tools = Masc.Keeper_tool_approval_mode in
+    let registry = Tools.create () in
+    let tools ~expected mode =
+      ok
+        "tools"
+        (Tools.set_if_current
+           registry
+           ~base_path
+           ~actor:"import"
+           ~keeper_name:"alpha"
+           ~expected
+           mode)
+      |> Option.is_some
+    in
+    Alcotest.(check bool) "a Keeper without a row is on auto" true (tools ~expected:Tools.Auto Tools.Yolo);
+    Alcotest.(check bool) "and now is not" false (tools ~expected:Tools.Auto Tools.Auto);
+    Alcotest.(check bool)
+      "its stance stays"
+      true
+      (Tools.resolve registry ~keeper_name:"alpha" = Tools.Yolo);
+    let module Preset = Masc.Prompt_preset in
+    ok "preset" (Preset.create ~base_path preset |> Result.map_error Preset.create_error_to_string);
+    let other = { preset with description = "from the file" } in
+    let replace still = ok "preset" (Preset.replace ~base_path ~still:(fun () -> still) other) in
+    Alcotest.(check bool) "a preset that changed" false (replace false);
+    Alcotest.(check bool) "stays" true (Preset.load ~base_path preset.name = Ok preset);
+    Alcotest.(check bool) "the judged preset is replaced" true (replace true);
+    Alcotest.(check bool) "whole" true (Preset.load ~base_path preset.name = Ok other))
+;;
+
+let operator : Schedule_domain.actor =
+  { id = "operator"; kind = Schedule_domain.Human_operator; display_name = None }
+;;
+
+(* Both were asked for long ago, so each time in the ledger has passed. *)
+let schedule_wake place ~id ~recurrence =
+  let created =
+    Schedule_service.create
+      (Masc.Workspace.default_config place.base)
+      ~now:1_000.
+      ~runner_tick_sec:1.
+      ~schedule_id:id
+      ~requested_by:operator
+      ~scheduled_by:operator
+      ~due_at:2_000.
+      ~payload:
+        (`Assoc
+            [ "kind", `String "masc.keeper_wake"
+            ; ( "body"
+              , `Assoc
+                  [ "keeper_name", `String "alpha"
+                  ; "title", `String "Morning"
+                  ; "message", `String "Look at the board."
+                  ; "urgency", `String "immediate"
+                  ] )
+            ])
+      ~source:Schedule_domain.Operator_request
+      ~recurrence
+      ()
+  in
+  match created with
+  | Ok (_ : Schedule_domain.schedule_request) -> ()
+  | Error error -> Alcotest.fail (Schedule_service.service_error_to_string error)
+;;
+
+let test_apply_rows_of_a_started_keeper () =
+  let subscription name : Masc.Lane_addon_subscription.subscription =
+    { keeper_name = "alpha"
+    ; run_id = "world"
+    ; installation_id = name
+    ; output_id = "ticks"
+    ; wake = false
+    }
+  in
+  let toml ({ keeper_name; run_id; installation_id; output_id; wake } :
+             Masc.Lane_addon_subscription.subscription)
+    =
+    Printf.sprintf
+      "[[subscriptions]]\nkeeper_name = %S\nrun_id = %S\ninstallation_id = %S\noutput_id = %S\n\
+       wake = %b\n"
+      keeper_name
+      run_id
+      installation_id
+      output_id
+      wake
+  in
+  let bundle =
+    with_place (fun first ->
+      put first.config_root "keepers/alpha.toml" keeper;
+      put first.config_root Masc.Lane_addon_subscription.filename (toml (subscription "clock"));
+      put first.masc_root "connectors/telegram/bindings.json" {|{"-1005":"alpha"}|};
+      schedule_wake first ~id:"daily" ~recurrence:(Schedule_domain.Interval { interval_sec = 3_600 });
+      schedule_wake first ~id:"once" ~recurrence:Schedule_domain.One_shot;
+      (captured first [ Item.Lane_subscriptions; Item.Channel_bindings; Item.Schedules ]).bundle)
+  in
+  with_place (fun second ->
+    Masc_test_deps.with_workspace second.base (fun () ->
+      let config = Masc.Workspace.default_config second.base in
+      put second.config_root Masc.Lane_addon_subscription.filename (toml (subscription "here"));
+      let plan () = Plan.plan ~config ~bundled_skills:[] bundle in
+      let shown item name = if item = Item.Schedules then name else Item.to_string item in
+      let words () =
+        List.map
+          (fun (row : Plan.row) ->
+            shown row.item (Bundle.Document_name.to_string row.name), standing_word row)
+          (plan ())
+        |> List.sort compare
+      in
+      Alcotest.check
+        named
+        "a row waits for its Keeper"
+        [ "channel_bindings", "refused"
+        ; "daily", "refused"
+        ; "lane_subscriptions", "refused"
+        ; "once", "refused"
+        ]
+        (words ());
+      put second.config_root "keepers/alpha.toml" keeper;
+      Alcotest.check
+        named
+        "and a single time that has passed does not come"
+        [ "channel_bindings", "add"
+        ; "daily", "add"
+        ; "lane_subscriptions", "add"
+        ; "once", "refused"
+        ]
+        (words ());
+      let applied =
+        List.map
+          (fun (row : Plan.row) ->
+            { Apply.item = row.item
+            ; name = Bundle.Document_name.to_string row.name
+            ; seen = row.seen
+            })
+          (plan ())
+        |> Apply.apply
+             ~config
+             ~agent:"operator"
+             ~keeper_caller:Masc.Keeper_access.Operator_keeper_turn
+             ~bundled_skills:[]
+             bundle
+        |> List.map (fun (applied : Apply.applied) ->
+          shown applied.chosen.item applied.chosen.name, outcome_word applied)
+        |> List.sort compare
+      in
+      Alcotest.check
+        named
+        "the rest is written"
+        [ "channel_bindings", "written"
+        ; "daily", "written"
+        ; "lane_subscriptions", "written"
+        ; "once", "refused"
+        ]
+        applied;
+      Alcotest.(check (list string))
+        "the subscription that was here stays"
+        [ "here"; "clock" ]
+        (ok "subscriptions" (Masc.Lane_addon_subscription.configured ~config)
+         |> List.map (fun (row : Masc.Lane_addon_subscription.subscription) ->
+           row.installation_id));
+      let add_over replaces =
+        ok
+          "subscription"
+          (Masc.Lane_addon_subscription.add
+             ~access:Masc.Lane_addon_sources.Operator_configuration
+             ~keeper_caller:Masc.Keeper_access.Operator_keeper_turn
+             ~config
+             ~caller:"operator"
+             ~replaces
+             { (subscription "clock") with wake = true })
+      in
+      Alcotest.(check bool)
+        "a row that came after the preview is not replaced"
+        false
+        (add_over None);
+      Alcotest.(check bool)
+        "nor one that changed since"
+        false
+        (add_over (Some { (subscription "clock") with wake = true }));
+      (match Schedule_store.get_schedule config ~schedule_id:"daily" with
+       | None -> Alcotest.fail "the schedule is not in the ledger"
+       | Some request ->
+         Alcotest.(check bool)
+           "it does not run the moment it is saved"
+           true
+           (request.due_at > Unix.gettimeofday ()));
+      Alcotest.check
+        named
+        "the same file again has nothing left to write"
+        [ "channel_bindings", "same"
+        ; "daily", "same"
+        ; "lane_subscriptions", "same"
+        ; "once", "refused"
+        ]
+        (words ());
+      (match
+         Schedule_service.cancel
+           config
+           ~authority:Schedule_store.Operator_authority
+           ~schedule_id:"daily"
+           ~cancelled_by:operator
+           ~reason:"not on this server"
+           ~withdraw_queued_wakes:
+             (fun (_ : Schedule_domain.schedule_request) (_ : Schedule_domain.cancellation) -> Ok ())
+       with
+       | Ok (_ : Schedule_domain.schedule_request) -> ()
+       | Error error -> Alcotest.fail (Schedule_service.service_error_to_string error));
+      Alcotest.check
+        named
+        "a schedule that was cancelled here does not come back"
+        [ "channel_bindings", "same"
+        ; "daily", "refused"
+        ; "lane_subscriptions", "same"
+        ; "once", "refused"
+        ]
+        (words ())))
+;;
+
+module Secret_store = Masc.Keeper_secret_projection
+module Moved_secrets = Server_settings_secrets
+
+let with_key_file path =
+  Printf.sprintf
+    {|[providers.fixture]
+display-name = "Fixture"
+protocol = "openai-compatible-http"
+endpoint = "https://fixture.invalid/v1"
+[providers.fixture.credentials]
+type = "file"
+path = %S
+[runtime]
+default = "main"
+[runtime.orders.main]
+steps = [{ service = "fixture", model = "fixture-model" }]
+[runtime.services.fixture.models.fixture-model]
+max-context = 1024
+tools-support = false
+|}
+    path
+;;
+
+let test_references_require_one_password () =
+  with_place (fun place ->
+    let config = Masc.Workspace.default_config place.base in
+    let references =
+      Masc.Settings_secrets.References
+        { scope = Every_keeper; text = "[env]\nTOKEN = \"op://vault/item/field\"\n" }
+    in
+    let secrets = [ references ] in
+    let name = Masc.Settings_secrets.name references in
+    (match Moved_secrets.plan ~config secrets with
+     | [ { standing = Refused reason; _ } ] ->
+       Alcotest.(check string)
+         "missing configuration"
+         "set [one_password] in this server's runtime.toml and restart it before importing references"
+         reason
+     | _ -> Alcotest.fail "expected an unconfigured reference to be refused");
+    (match Moved_secrets.apply ~config ~agent:"operator" secrets [ name ] with
+     | [ { outcome = Apply.Refused _; _ } ] -> ()
+     | _ -> Alcotest.fail "expected apply to refuse the reference");
+    let entries =
+      ok "the Keeper can still read its environment"
+        (Secret_store.env_entries_for_keeper ~base_path:place.base ~keeper_name:"alpha")
+    in
+    Alcotest.check named "no reference was installed" [] entries;
+    let settings =
+      Env_config_secret_refs.[ op_store_name, "/fixture/op"; token_file_store_name, "/fixture/token" ]
+    in
+    List.iter
+      (fun (name, value) ->
+        Config_boot_overrides.set_typed name (Config_boot_overrides.String value))
+      settings;
+    Fun.protect
+      ~finally:(fun () -> List.iter (fun (name, _) -> Config_boot_overrides.clear name) settings)
+      (fun () ->
+        (match Moved_secrets.apply ~config ~agent:"operator" secrets [ name ] with
+         | [ { outcome = Apply.Written; _ } ] -> ()
+         | _ -> Alcotest.fail "expected the reference to be written");
+        (match Moved_secrets.plan ~config secrets with
+         | [ { standing = Same; _ } ] -> ()
+         | _ -> Alcotest.fail "expected the written reference to be here");
+        Alcotest.(check bool)
+          "and its Keepers wait for the restart the preview names"
+          true
+          (Result.is_error
+             (Secret_store.env_entries_for_keeper ~base_path:place.base ~keeper_name:"alpha"))))
+;;
+
+let test_secrets () =
+  let set place ~scope ~keeper_name name value =
+    ok name (Secret_store.set_env_entry ~base_path:place.base ~keeper_name ~scope ~name ~value)
+  in
+  let shared = Secret_store.Shared_secret in
+  let own = Secret_store.Keeper_secret in
+  let bundle, secrets =
+    with_place (fun first ->
+      let config = Masc.Workspace.default_config first.base in
+      let key = Filename.concat first.base "fixture.key" in
+      put first.base "fixture.key" "fixture-key\n";
+      Unix.chmod key 0o600;
+      put first.config_root "keepers/alpha.toml" keeper;
+      put first.config_root "runtime.toml" (with_key_file key);
+      set first ~scope:shared ~keeper_name:"" "SHARED" "first";
+      set first ~scope:shared ~keeper_name:"" "KEPT" "first";
+      set first ~scope:own ~keeper_name:"alpha" "OWN" "first";
+      set first ~scope:own ~keeper_name:"gone" "OWN" "first";
+      ok
+        "file"
+        (Secret_store.set_file_entry
+           ~base_path:first.base
+           ~keeper_name:"alpha"
+           ~scope:own
+           ~container_path:"/run/key"
+           ~value:"line\n");
+      let found =
+        ok
+          "read"
+          (Moved_secrets.read
+             ~config
+             Masc.Settings_secrets.[ Keeper_values; Provider_keys ])
+      in
+      Alcotest.(check (list string))
+        "a folder of no Keeper is named and stays"
+        [ "gone" ]
+        (List.map (fun (left : Moved_secrets.left_out) -> left.name) found.left_out);
+      (captured first [ Item.Runtime ]).bundle, found.secrets)
+  in
+  with_place (fun second ->
+    let settings_folder = Filename.concat second.base "xdg" in
+    Masc_test_deps.with_process_env "XDG_CONFIG_HOME" (Some settings_folder) (fun () ->
+      let config = Masc.Workspace.default_config second.base in
+      put second.config_root "runtime.toml" runtime;
+      set second ~scope:shared ~keeper_name:"" "KEPT" "second";
+      let standings () =
+        Moved_secrets.plan ~config secrets
+        |> List.map (fun ({ secret; standing } : Moved_secrets.row) ->
+          ( Masc.Settings_secrets.name secret
+          , match standing with
+            | Moved_secrets.Add -> "add"
+            | Moved_secrets.Same -> "same"
+            | Moved_secrets.Refused (_ : string) -> "refused" ))
+        |> List.sort compare
+      in
+      let expected word =
+        [ "alpha: /run/key", word
+        ; "alpha: OWN", word
+        ; "every Keeper: KEPT", "refused"
+        ; "every Keeper: SHARED", word
+        ; "provider fixture", word
+        ]
+      in
+      Alcotest.check named "what is here already is not replaced" (expected "add") (standings ());
+      let runtime_row () =
+        match Plan.plan ~config ~bundled_skills:[] bundle with
+        | [ row ] -> row
+        | rows -> Alcotest.failf "%d rows for runtime.toml" (List.length rows)
+      in
+      Alcotest.(check bool)
+        "without its key the account is named as not ready, or the file is refused"
+        true
+        (let row = runtime_row () in
+         List.mem (Plan.Accounts_not_ready [ "fixture", Plan.Key_file ]) row.notes
+         || String.equal (standing_word row) "refused");
+      Alcotest.check
+        named
+        "the rest is written"
+        (List.map
+           (fun (name, word) -> name, if String.equal word "add" then "written" else word)
+           (expected "add"))
+        (Moved_secrets.apply
+           ~config
+           ~agent:"operator"
+           secrets
+           (List.map Masc.Settings_secrets.name secrets)
+         |> List.map (fun ({ name; outcome } : Moved_secrets.applied) ->
+           ( name
+           , match outcome with
+             | Apply.Written -> "written"
+             | Apply.Unchanged -> "unchanged"
+             | Apply.Refused (_ : string) -> "refused"
+             | Apply.Conflict -> "conflict"
+             | Apply.Unconfirmed (_ : string) -> "unconfirmed" ))
+         |> List.sort compare);
+      Alcotest.check named "and is here now" (expected "same") (standings ());
+      Alcotest.(check (list (pair string string)))
+        "a Keeper gets them, and the value of this server where both had one"
+        [ "KEPT", "second"; "OWN", "first"; "SHARED", "first" ]
+        (ok
+           "env"
+           (Secret_store.env_entries_for_keeper ~base_path:second.base ~keeper_name:"alpha")
+         |> List.sort compare);
+      let row = runtime_row () in
+      Alcotest.(check string)
+        "runtime.toml can be saved now"
+        "change"
+        (match row.standing with
+         | Plan.Refused reason -> reason
+         | Plan.Add | Plan.Same | Plan.Change _ -> standing_word row);
+      Alcotest.(check bool)
+        "and reads the key from this server's file"
+        true
+        (row.changes = [ Masc.Settings_arrival.Key_files_of_this_server [ "fixture" ] ]
+         && not
+              (List.exists
+                 (function
+                   | Plan.Accounts_not_ready (_ : (string * Plan.missing) list) -> true
+                   | Plan.Needs_group _
+                   | Plan.Needs_services _
+                   | Plan.Allows_every_tool
+                   | Plan.Everyone_reads_transcripts
+                   | Plan.Approval_rules_off
+                   | Plan.Runs_without_asking
+                   | Plan.Starts_at_once
+                   | Plan.Already_registered -> false)
+                 row.notes));
+      let apply (row : Plan.row) =
+        Apply.apply
+          ~config
+          ~agent:"operator"
+          ~keeper_caller:Masc.Keeper_access.Operator_keeper_turn
+          ~bundled_skills:[]
+          bundle
+          [ { Apply.item = row.item
+            ; name = Bundle.Document_name.to_string row.name
+            ; seen = row.seen
+            }
+          ]
+        |> List.map outcome_word
+      in
+      let edited = runtime ^ "# edited here\n" in
+      put second.config_root "runtime.toml" edited;
+      Alcotest.check names "an edit after the preview is left alone" [ "conflict" ] (apply row);
+      Alcotest.(check string)
+        "with the edit in it"
+        edited
+        (read second.config_root "runtime.toml");
+      Alcotest.check names "runtime.toml is saved" [ "written" ] (apply (runtime_row ()));
+      Alcotest.(check string)
+        "and the same file again has nothing left to write"
+        "same"
+        (standing_word (runtime_row ()));
+      let token = "fixture-discord-token" in
+      put
+        second.config_root
+        "keepers/persons.toml"
+        "[keeper]\ninstructions = \"Work.\"\nowned_by_person = true\n";
+      let source_before = Env_config_discord.credential_source () in
+      Alcotest.(check (list string))
+        "a name the store would trim onto a value that is here, a path likewise, and a person's Keeper"
+        [ "refused"; "refused"; "refused"; "written" ]
+        (let given =
+           Masc.Settings_secrets.
+             [ Env { scope = Every_keeper; name = " KEPT"; value = "moved" }
+             ; File { scope = One_keeper "alpha"; path = "/run/key "; value = "moved" }
+             ; Env { scope = One_keeper "persons"; name = "OWN"; value = "moved" }
+             ; Discord_token token
+             ]
+         in
+         Moved_secrets.apply
+           ~config
+           ~agent:"operator"
+           given
+           (List.map Masc.Settings_secrets.name given)
+         |> List.map (fun ({ name = _; outcome } : Moved_secrets.applied) ->
+           match outcome with
+           | Apply.Written -> "written"
+           | Apply.Unchanged -> "unchanged"
+           | Apply.Refused (_ : string) -> "refused"
+           | Apply.Conflict -> "conflict"
+           | Apply.Unconfirmed (_ : string) -> "unconfirmed"));
+      Alcotest.(check (option string))
+        "the bot token is on disk"
+        (Some token)
+        (ok
+           "token"
+           (Server_connector_credentials.read_discord_bot_token ~base_path:second.base));
+      Alcotest.(check bool)
+        "and this process does not use it"
+        true
+        (Env_config_discord.credential_source () = source_before)))
+;;
+
+let () =
+  Alcotest.run
+    "Server_settings_transfer"
+    [ ( "export"
+      , [ Alcotest.test_case "files keep their text" `Quick test_files_keep_their_text
+        ; Alcotest.test_case
+            "prompt overrides are one document each"
+            `Quick
+            test_prompt_overrides_are_one_document_each
+        ; Alcotest.test_case
+            "a damaged document fails the export"
+            `Quick
+            test_a_damaged_document_fails_the_export
+        ; Alcotest.test_case "a link is not followed" `Quick test_a_link_is_not_followed
+        ; Alcotest.test_case "unknown files are named" `Quick test_unknown_files_are_named
+        ; Alcotest.test_case "Skills" `Quick test_skills
+        ; Alcotest.test_case
+            "what a person owns is left out"
+            `Quick
+            test_what_a_person_owns_is_left_out
+        ; Alcotest.test_case
+            "a preset with a person's words"
+            `Quick
+            test_a_preset_with_a_persons_words
+        ] )
+    ; ( "import"
+      , [ Alcotest.test_case "what the preview says" `Quick test_plan
+        ; Alcotest.test_case
+            "a missing runtime.toml is refused"
+            `Quick
+            test_missing_runtime_is_refused
+        ; Alcotest.test_case "what an apply writes" `Quick test_apply
+        ; Alcotest.test_case
+            "an edit during the apply is left alone"
+            `Quick
+            test_an_edit_during_the_apply
+        ; Alcotest.test_case
+            "a declared Keeper is not a started one"
+            `Quick
+            test_a_declared_keeper_is_not_a_started_one
+        ; Alcotest.test_case
+            "an approval mode over the default"
+            `Quick
+            test_an_approval_mode_over_the_default
+        ; Alcotest.test_case
+            "what a store would not take"
+            `Quick
+            test_what_a_store_would_not_take
+        ; Alcotest.test_case
+            "folders and the rows of a store"
+            `Quick
+            test_apply_folders_and_rows
+        ; Alcotest.test_case
+            "the saves compare again"
+            `Quick
+            test_the_saves_compare_again
+        ; Alcotest.test_case
+            "rows that name a started Keeper"
+            `Quick
+            test_apply_rows_of_a_started_keeper
+        ; Alcotest.test_case "secret values" `Quick test_secrets
+        ; Alcotest.test_case
+            "references require 1Password configuration"
+            `Quick
+            test_references_require_one_password
+        ] )
+    ]
+;;

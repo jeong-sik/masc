@@ -346,6 +346,17 @@ type save_error =
       (** The disk. [detail] is the system error and names host paths, some
           of them escaped by [Printexc]; only the operator may read it. *)
 
+val check_save :
+  config_root:string ->
+  caller:caller ->
+  existing:patch_doc option ->
+  group_members:(Patchbay_first_class.slug -> string list) ->
+  is_operator_keeper:(string -> bool) ->
+  receiver:(string -> string Patchbay_loop_laws.Recipients.receiver) ->
+  patch_doc ->
+  (unit, save_error) result
+(** Every check of {!save_atomic}, writing nothing. *)
+
 val save_atomic :
   config_root:string ->
   caller:caller ->

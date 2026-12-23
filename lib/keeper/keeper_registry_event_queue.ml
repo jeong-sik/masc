@@ -7,15 +7,12 @@
     to that cell only after commit, under the queue owner lock. No coupling to
     the central registry Atomic state primitive. *)
 
-let notify_waiting_inventory ~base_path name =
-  Keeper_waiting_inventory_broadcast.changed
-    ~base_path
-    ~keeper_name:name
-    ~source:Event_queue
+let notify_waiting_inventory name =
+  Keeper_waiting_inventory_broadcast.changed ~keeper_name:name ~source:Event_queue
 ;;
 
 let notify_pending ~base_path name =
-  notify_waiting_inventory ~base_path name;
+  notify_waiting_inventory name;
   Keeper_working_context_signal.changed ~base_path ~keeper_name:name
 ;;
 
@@ -145,29 +142,21 @@ let project_turn_terminal_result ~base_path ~keeper_name = function
     |> Result.map (fun ack -> Turn_source_acked ack)
 ;;
 
-let enqueue_if_missing queue stimulus =
-  if Keeper_event_queue.contains queue stimulus
-  then queue
-  else Keeper_event_queue.enqueue queue stimulus
+let enqueue_if_missing stimulus queue =
+  Ok
+    (if Keeper_event_queue.contains queue stimulus
+     then queue
+     else Keeper_event_queue.enqueue queue stimulus)
 ;;
 
-let rec stimulus_with_post_id queue post_id =
-  match Keeper_event_queue.dequeue queue with
-  | None -> None
-  | Some (stimulus, rest) ->
-    if String.equal stimulus.post_id post_id
-    then Some stimulus
-    else stimulus_with_post_id rest post_id
-;;
-
-let enqueue_external_decision queue stimulus =
+let enqueue_external_decision stimulus queue =
   (* A retry can meet a verdict written before verdict producers adopted their
      wake policy. Compare that policy while retaining the committed source and
      its exact ACK identity. Other inputs keep their recorded urgency. *)
   let delivery_source source =
     { source with Keeper_event_queue.urgency = Keeper_stimulus_wake_policy.effective_urgency source }
   in
-  match stimulus_with_post_id queue stimulus.Keeper_event_queue.post_id with
+  match Keeper_event_queue.find_by_post_id queue stimulus.Keeper_event_queue.post_id with
   | None -> Ok (Keeper_event_queue.enqueue queue stimulus)
   | Some committed
     when Keeper_event_queue.stimulus_identity_equal
@@ -220,9 +209,14 @@ let with_durable_intake
        Error (Durable_intake_shutdown_reserved operation_id))
 ;;
 
-let commit_enqueued_stimulus owner ~after_commit stimulus =
-  Keeper_event_queue_persistence.update_checked_for_owner owner ~after_commit
-    (fun current -> Ok (enqueue_if_missing current stimulus))
+let commit_pending ~base_path name update =
+  let open Result.Syntax in
+  let* owner =
+    Keeper_event_queue_persistence.resolve_owner_identity ~base_path ~keeper_name:name
+    |> Result.map_error Keeper_event_queue_persistence.owner_identity_error_to_string
+  in
+  Keeper_event_queue_persistence.update_checked_for_owner
+    owner ~after_commit:(publish_pending ~base_path name) update
 ;;
 
 let enqueue_unfenced ~base_path name stimulus =
@@ -232,12 +226,7 @@ let enqueue_unfenced ~base_path name stimulus =
       "registry: enqueue_event name=%s base_path=%s: keeper not registered; persisting stimulus for replay"
       name
       base_path;
-  let open Result.Syntax in
-  let* owner =
-    Keeper_event_queue_persistence.resolve_owner_identity ~base_path ~keeper_name:name
-    |> Result.map_error Keeper_event_queue_persistence.owner_identity_error_to_string
-  in
-  commit_enqueued_stimulus owner ~after_commit:(publish_pending ~base_path name) stimulus
+  commit_pending ~base_path name (enqueue_if_missing stimulus)
 ;;
 
 let enqueue ?intake_token ~base_path name stimulus =
@@ -271,12 +260,12 @@ let enqueue_for_entry (entry : Keeper_registry.registry_entry) stimulus =
   let result =
     Keeper_shutdown_intake_fence.run_durable_intake_if_open_for_base_path
       ~base_path ~keeper_name:name (fun _ ->
-        commit_enqueued_stimulus entry.event_queue_owner
+        Keeper_event_queue_persistence.update_checked_for_owner entry.event_queue_owner
           ~after_commit:(fun pending ->
             Keeper_event_queue_cells.publish_for_base_path ~base_path name pending;
-            notify_waiting_inventory ~base_path:entry.base_path name;
+            notify_waiting_inventory name;
             Keeper_working_context_signal.changed_for_entry entry)
-          stimulus)
+          (enqueue_if_missing stimulus))
   in
   let outcome =
     match result with
@@ -293,24 +282,7 @@ let enqueue_for_entry (entry : Keeper_registry.registry_entry) stimulus =
 ;;
 
 let enqueue_durable_result_unfenced ~base_path name stimulus =
-  (* Commit the identity-deduplicated durable row before exposing a successful
-     delivery result. This path is intentionally separate from [enqueue]: most
-     stimuli already have an upstream replay source, while HITL resolution is
-     the sole carrier of an operator decision and must fail closed. *)
-  let committed_pending = ref None in
-  Keeper_event_queue_persistence.update_checked_result
-    ~base_path
-    ~keeper_name:name
-    ~after_commit:(fun () ->
-      match !committed_pending with
-      | None -> ()
-      | Some pending -> publish_pending ~base_path name pending)
-    (fun queue ->
-       match enqueue_external_decision queue stimulus with
-       | Error _ as error -> error
-       | Ok pending ->
-         committed_pending := Some pending;
-         Ok pending)
+  commit_pending ~base_path name (enqueue_external_decision stimulus)
 ;;
 
 let enqueue_durable_result ?intake_token ~base_path name stimulus =
@@ -501,6 +473,15 @@ let with_stimulus_admission ~base_path name f =
     Admission_shutdown_reserved operation_id
   | Error (Durable_intake_token_not_live as error) ->
     Admission_storage_error (durable_intake_error_to_string error)
+;;
+
+let enqueue_tool_results ~intake_token ~base_path name results =
+  with_durable_intake ~intake_token ~base_path ~keeper_name:name (fun () ->
+    Keeper_event_queue_persistence.enqueue_tool_results
+      ~after_commit:(publish_pending ~base_path name)
+      ~base_path ~keeper_name:name results)
+  |> Result.map_error durable_intake_error_to_string
+  |> Result.join
 ;;
 
 type 'a delivery = Ordinary of enqueue_stimulus_durable_result | Claimed of 'a

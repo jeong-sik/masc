@@ -1,8 +1,9 @@
 /**
- * The form a member registers a provider API key with. The provider is one of
+ * The form a member adds an API key of a service with. The service is one of
  * those that take a key (keyConnectableRows); there is no free-text id.
  */
 
+import { resolveCopy } from '../../lib/copy'
 import { html } from '../../lib/html'
 import type { ReactElement, SyntheticEvent } from 'react'
 import type { PersonConnectRow } from './person-connect'
@@ -34,25 +35,25 @@ export function PersonalKeyForm(props: PersonalKeyFormProps): ReactElement {
   return html`
     <form className="wka-card" data-testid="personal-key-form" onSubmit=${props.onSubmit} style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-3)', borderColor: 'var(--line-2)' }}>
       <div className="wka-h">
-        <h3>제공자 API 키 등록 / 갱신 (개인 계정)</h3>
-        <button type="button" className="btn-ghost" onClick=${props.onClose}>닫기</button>
+        <h3>${resolveCopy({ ko: 'API 키로 계정 연결', en: 'Connect an account with an API key' })}</h3>
+        <button type="button" className="btn-ghost" onClick=${props.onClose}>${resolveCopy({ ko: '닫기', en: 'Close' })}</button>
       </div>
       <div style=${{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 'var(--sp-2)' }}>
         <label style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-1)', fontSize: 'var(--fs-12)' }}>
-          <span>제공자</span>
+          <span>${resolveCopy({ ko: '서비스', en: 'Service' })}</span>
           <select
             className="ap-select"
-            aria-label="API 키로 연결할 제공자"
+            aria-label=${resolveCopy({ ko: 'API 키로 연결할 서비스', en: 'Service to connect with an API key' })}
             value=${value.providerId}
             onChange=${(e: SyntheticEvent) => props.onProvider((e.target as HTMLSelectElement).value)}
             required
           >
-            <option value="" disabled>${keyRows.length === 0 ? 'API 키로 연결 가능한 제공자가 없습니다' : '제공자를 선택하세요'}</option>
+            <option value="" disabled>${keyRows.length === 0 ? resolveCopy({ ko: 'API 키로 연결할 수 있는 서비스가 없습니다', en: 'No service takes an API key' }) : resolveCopy({ ko: '서비스를 고르세요', en: 'Choose a service' })}</option>
             ${keyRows.map((row) => html`<option key=${row.integrationId} value=${row.integrationId}>${row.displayName} (${row.integrationId})</option>`)}
           </select>
         </label>
         <label style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-1)', fontSize: 'var(--fs-12)' }}>
-          <span>API 키 / 시크릿</span>
+          <span>${resolveCopy({ ko: 'API 키', en: 'API key' })}</span>
           <input
             type="password"
             autoComplete="off"
@@ -66,7 +67,7 @@ export function PersonalKeyForm(props: PersonalKeyFormProps): ReactElement {
       </div>
       <div style=${{ display: 'flex', gap: 'var(--sp-2)' }}>
         <button type="submit" className="btn-primary" disabled=${props.saving}>
-          ${props.saving ? '저장 중…' : '저장'}
+          ${props.saving ? resolveCopy({ ko: '저장 중…', en: 'Saving…' }) : resolveCopy({ ko: '저장', en: 'Save' })}
         </button>
       </div>
     </form>

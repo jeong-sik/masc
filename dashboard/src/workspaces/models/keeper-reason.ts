@@ -10,7 +10,7 @@ import { html } from '../../lib/html'
 import { resolveCopy } from '../../lib/copy'
 import { haltOf, orderNamed, serviceNamed, walksAnOrder, type ModelKeeper, type ModelSettings, type ModelStep } from './model-types'
 import { useModels } from './models-view'
-import { credentialIn, standingWords, stepState, toneOf, type Outlook } from './standing-words'
+import { renewalIn, standingWords, stepState, toneOf, type Outlook } from './standing-words'
 import { outlookAt, outlookOfTurn, walkOf, type Place, type TurnOutlook, type WalkedStep } from './walk'
 import { clockWords, modelWords, say } from './words'
 
@@ -88,7 +88,7 @@ function Passed({ keeper, passed }: { readonly keeper: ModelKeeper; readonly pas
             <li key=${skip.account}>
               <span className="mdl-dot" data-tone=${toneOf(true, skip.standing)} aria-hidden="true" />
               ${accountLabel(stored, step, skip.account)}
-              <span className="mdl-why-when">${resolveCopy(standingWords(credentialIn(stored, step.service, skip.account), skip.standing, now))}</span>
+              <span className="mdl-why-when">${resolveCopy(standingWords(renewalIn(stored, step.service, skip.account), skip.standing, now))}</span>
             </li>
           `)}
         </ul>

@@ -4,9 +4,7 @@ module Bodies = Operator_quiz_bodies
 module Grading = Operator_quiz_grading
 module Blobs = Addon_records.Blobs
 module Json = Addon_records.Json
-module Material = Addon_records.Material
 module Pages = Addon_records.Pages
-module Pin = Addon_records.Pin
 module Read = Addon_records.Read
 module Read_result = Addon_records.Read_result
 module Request = Addon_records.Request
@@ -176,10 +174,6 @@ let material store (session : Session.t) ~history =
       else go out checked older in
   go [] 0 (List.rev reads)
 
-let newer_half records =
-  let dropped = List.length records / 2 in
-  List.filteri (fun index _ -> index >= dropped) records
-
 let request_author store (session : Session.t) ~history ~scope records =
   let request_id = Bodies.author_request_id session in
   let rec go records =
@@ -190,9 +184,9 @@ let request_author store (session : Session.t) ~history ~scope records =
                                    digest = key };
            Event.Author_context_recorded { session_id = session.session_id; request_id; history_scope = scope } ]
     else
-      match records with
-      | _ :: _ :: _ -> go (newer_half records)
-      | [] | [ _ ] ->
+      match Quiz_course_laws.smaller records with
+      | Some newer -> go newer
+      | None ->
         (* With no record left to drop, the history alone is too large;
            halving an empty material would never end. *)
         Ok [ Event.Session_failed { session_id = session.session_id;
@@ -205,18 +199,14 @@ let request_grade store session (posed : Event.Posed.t) response ~dispute =
   let request_id = Bodies.grade_request_id session posed in
   let requested = { Event.Grade_requested.ask_id = posed.ask_id; question_id = posed.question_id; request_id;
                     digest = key } in
-  if store.fits body then Ok [ Event.Grading (Event.Grade_requested requested) ]
-  else
+  match Quiz_grade_laws.once_asked (store.fits body) with
+  | It_waits -> Ok [ Event.Grading (Event.Grade_requested requested) ]
+  | It_failed ->
     Ok [ Event.Grading (Event.Grade_requested requested);
          Event.Grading (Event.Grade_failed { ask_id = posed.ask_id; question_id = posed.question_id; request_id;
                                              kind = Grade_failure.Request_exceeds_frame; detail = None }) ]
 
-let same_record (record : Material.t) (source : Source.t) =
-  Pin.Kind.to_string (Material.kind record) = Pin.Kind.to_string (Source.kind source)
-  && String.equal record.source_id source.source_id
-  && String.equal (Pin.to_text record.pin) (Pin.to_text source.pin)
-
-let record_texts store sessions (sources : Source.t list) =
+let texts_from reads_of store sessions (sources : Source.t list) =
   let cited sha256 = List.exists (fun (source : Source.t) -> String.equal source.sha256 sha256) sources in
   let read_digest read = match Read.answer read with
     | Some (Read_result.Page { sha256; _ } | Read_result.File { sha256 }) -> Some sha256
@@ -224,11 +214,34 @@ let record_texts store sessions (sources : Source.t list) =
   (* Newest first, so the record read last answers, as Python's dict kept
      the last assignment. *)
   let* found = Masc_result_list.map (fun (session : Session.t) ->
-      let* reads = reads store session in
+      let* reads, material = reads_of store session in
       let* pages = Masc_result_list.map (fun read ->
           match read_digest read with
-          | Some sha256 when cited sha256 -> Pages.material store.reads read session.grants
+          | Some sha256 when cited sha256 -> material read
           | Some _ | None -> Ok []) reads in
       Ok (List.concat pages)) sessions in
   let newest_first = List.rev (List.concat found) in
-  Ok (List.filter_map (fun source -> List.find_opt (fun record -> same_record record source) newest_first) sources)
+  Ok (List.filter_map (fun source -> List.find_opt (fun record -> Bodies.same_record record source) newest_first) sources)
+
+let record_texts store sessions sources =
+  let reads_of store (session : Session.t) =
+    let* reads = reads store session in
+    Ok (reads, fun read -> Pages.material store.reads read session.grants) in
+  texts_from reads_of store sessions sources
+
+(* One page that is gone fails every read of its session. Then the pages are
+   taken one by one, without those that fail: a missing page, and the pieces
+   of a result that is no longer whole. *)
+let readable_record_texts store sessions sources =
+  let reads_of store (session : Session.t) =
+    let reads = match reads store session with
+      | Ok reads -> reads
+      | Error _ ->
+        let take (pages, reads) page =
+          let more = pages @ [ page ] in
+          match Pages.recorded store.reads more session.grants with
+          | Ok reads -> (more, reads)
+          | Error _ -> (pages, reads) in
+        snd (List.fold_left take ([], []) (references session)) in
+    Ok (reads, fun read -> Ok (Result.value ~default:[] (Pages.material store.reads read session.grants))) in
+  texts_from reads_of store sessions sources

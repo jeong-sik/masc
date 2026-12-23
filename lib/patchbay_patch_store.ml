@@ -341,8 +341,8 @@ let refused_document (err : Patchbay_toml.parse_error) =
    since the caller last listed the patches. A file that does not parse is
    not in that list at all, so it is neither nothing nor the revision the
    caller read. *)
-let save ~(config : Workspace_utils.config) ~(caller : Patchbay_toml.caller)
-    ~replaces ~id ~toml : save_outcome =
+let submit ~publish ~(config : Workspace_utils.config)
+    ~(caller : Patchbay_toml.caller) ~replaces ~id ~toml : save_outcome =
   let config_root = config_root_of config in
   match Patchbay_toml.validate_patch_id id with
   | Error reason -> Save_validation_failure reason
@@ -433,7 +433,7 @@ let save ~(config : Workspace_utils.config) ~(caller : Patchbay_toml.caller)
                                 (fun () -> check_enabled_fusion_wiring ~base_path:config.base_path candidate)
                               |> Result.map_error (fun detail -> Patchbay_toml.Save_rejected detail) in
                             match Result.bind checked (fun () ->
-                              Patchbay_toml.save_atomic ~config_root ~caller
+                              publish ~config_root ~caller
                                 ~existing
                                 ~group_members:
                                   (group_members_now ~config ~config_root)
@@ -471,6 +471,12 @@ let save ~(config : Workspace_utils.config) ~(caller : Patchbay_toml.caller)
                   Patchbay_toml.id = valid_id;
                   name = String.trim candidate.name;
                 }))
+
+let save ~config ~caller ~replaces ~id ~toml =
+  submit ~publish:Patchbay_toml.save_atomic ~config ~caller ~replaces ~id ~toml
+
+let check ~config ~caller ~replaces ~id ~toml =
+  submit ~publish:Patchbay_toml.check_save ~config ~caller ~replaces ~id ~toml
 
 type delete_outcome =
   | Deleted of string

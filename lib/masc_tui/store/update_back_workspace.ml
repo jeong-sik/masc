@@ -66,13 +66,7 @@ let unpin_memory (m : Model.t) =
 let back_from_zoom (m : Model.t) =
   (* In a Keeper dive the comparison belongs to the zoomed detail. In
      Knowledge the comparison stays pinned when leaving zoom. *)
-  if Model.asks_to_restore_preset m then
-    ( { m with
-        nav = { m.nav with pane_index = 0 };
-        runtime = { m.runtime with preset_restore = None };
-      }
-    , [] )
-  else if
+  if
     Nav.equal_workspace m.nav.workspace Nav.Keepers
     && Nav.equal_keeper_tab m.fleet.keeper_dive_tab Nav.Keeper_memory
     && Knowledge_store.is_memory_diff_pinned m.knowledge
@@ -92,8 +86,9 @@ let has_raw_detail (m : Model.t) =
      | Nav.Work ->
          Nav.equal_work_tab m.work.active_tab Nav.Work_pipeline
          || Nav.equal_work_tab m.work.active_tab Nav.Work_tasks
+     | Nav.Runtime -> Nav.equal_runtime_tab m.runtime.active_tab Nav.Runtime_failover_lanes
      | Nav.Infra -> Nav.equal_infra_tab m.infra.active_tab Nav.Infra_sandboxes
-     | Nav.Pulse | Nav.Knowledge | Nav.Keepers | Nav.Runtime -> false
+     | Nav.Pulse | Nav.Knowledge | Nav.Keepers -> false
 
 let close_raw_detail (m : Model.t) =
   let next =
@@ -120,6 +115,12 @@ let back_from_detail (m : Model.t) =
       m.knowledge |> Knowledge_store.reset_thread_view |> Knowledge_store.clear_armed_vote
     in
     ({ m with knowledge }, [])
+  else if
+    Nav.equal_workspace m.nav.workspace Nav.Runtime
+    && Nav.equal_runtime_tab m.runtime.active_tab Nav.Runtime_failover_lanes
+    && Runtime_store.raw_preview_warnings m.runtime <> []
+  then
+    ({ m with runtime = Runtime_store.dismiss_runtime_raw_preview m.runtime }, [])
   else if has_raw_detail m then close_raw_detail m
   else back_from_zoom m
 

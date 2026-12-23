@@ -30,6 +30,7 @@ import { installationAddressOf, readLaneAddons } from './addon-address'
 import { LANE_ADDONS_CACHE_KEY, type LaneAddonsPayload } from './types'
 import { lastMusicProject, recallMusicDraft, rememberMusicDraft } from './music-drafts'
 import { studioNotePreview, type NoteSound, type NoteTiming } from './music-preview'
+import { studioSynth } from './music-player'
 import { swapSong } from './music-song-swap'
 
 /** Where the running Music lane's studio lives, as seen from one address. */
@@ -208,7 +209,7 @@ export function MusicStudio({ route, installationId }: MusicStudioProps) {
             target.innerHTML = sanitizeHtml(svg.join(''))
             return bars
           },
-          createSynth: () => new engine.synth.AlphaSynth(new WebAudioSynthOutput(), 320),
+          createSynth: () => studioSynth(engine, new WebAudioSynthOutput(), 320),
           swapSong: (synth: InstanceType<typeof engine.synth.AlphaSynth>, song: InstanceType<typeof engine.midi.MidiFile>) =>
             swapSong(engine, synth, song),
           loadSoundFont: loadSoundFontBytes,

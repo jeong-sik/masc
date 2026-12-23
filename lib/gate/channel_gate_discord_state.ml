@@ -488,6 +488,9 @@ let bind_target ~target ~keeper_name ~stance ~actor_name =
   |> Result.map_error Store.mutation_error_to_string
   |> Result.map (fun () -> status_json ())
 
+let bind_target_if ~still ~target ~keeper_name ~stance ~actor_name =
+  Discord_binding.bind ~still binding_store ~target ~keeper_name ~stance ~actor_name
+
 let bind ~channel_id ~keeper_name ~actor_name =
   bind_target
     ~target:(Discord_binding.Channel channel_id)

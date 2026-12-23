@@ -140,6 +140,7 @@ type discord_source = {
 type palette_mode =
   | Palette_commands
   | Palette_keepers
+  | Palette_models
   | Palette_discord_replies of {
       epoch : Epoch.t;
       workspace : Wire_work.expected_workspace;
@@ -167,6 +168,7 @@ type inline_modal_state = {
   submitting : bool;
   submission_id : int;
   board_attachments : Drafts.board_attachments;
+  setup_key_scope_id : string option;
   skill_target_at_open : Yojson.Safe.t option;
   skill_preview_id : int option;
   note_prefill_id : int option;
@@ -715,12 +717,13 @@ let equal_composer_mode a b =
 let equal_palette_mode a b =
   match a, b with
   | Palette_commands, Palette_commands
-  | Palette_keepers, Palette_keepers ->
+  | Palette_keepers, Palette_keepers
+  | Palette_models, Palette_models ->
       true
   | Palette_discord_replies a, Palette_discord_replies b ->
       Epoch.is_current ~current:a.epoch ~reply:b.epoch
       && a.workspace = b.workspace && a.sources = b.sources
-  | (Palette_commands | Palette_keepers | Palette_discord_replies _), _ -> false
+  | (Palette_commands | Palette_keepers | Palette_models | Palette_discord_replies _), _ -> false
 
 let equal_mismatch_state a b =
   match a, b with
@@ -984,6 +987,7 @@ let can_zoom_current_view m =
             | Nav.Work_candle_scorecard -> false)
         | Nav.Runtime -> (
             match m.runtime.active_tab with
+            | Nav.Runtime_failover_lanes -> true
             | Nav.Runtime_tools_usage -> (
                 match m.runtime.tools_subview with
                 | Runtime_store.Tools_keeper_skills
@@ -994,8 +998,7 @@ let can_zoom_current_view m =
                 | Runtime_store.Tools_catalog_tree ->
                     false)
             | Nav.Runtime_addons_browser -> m.runtime.addon_catalog_mode
-            | Nav.Runtime_models
-            | Nav.Runtime_job_runs
+            | Nav.Runtime_quotas_credits
             | Nav.Runtime_efficiency_spend
             | Nav.Runtime_connectors ->
                 false)
@@ -1613,8 +1616,7 @@ let detail_visible m =
             true)
     | Nav.Runtime -> (
         match m.runtime.active_tab with
-        | Nav.Runtime_models | Nav.Runtime_job_runs | Nav.Runtime_efficiency_spend ->
-            false
+        | Nav.Runtime_efficiency_spend -> false
         | Nav.Runtime_tools_usage -> (
             match m.runtime.tools_subview with
             | Runtime_store.Tools_keeper_skills
@@ -1624,6 +1626,8 @@ let detail_visible m =
             | Runtime_store.Tools_usage_calls
             | Runtime_store.Tools_catalog_tree ->
                 false)
+        | Nav.Runtime_quotas_credits
+        | Nav.Runtime_failover_lanes
         | Nav.Runtime_connectors
         | Nav.Runtime_addons_browser ->
             true)
@@ -1850,9 +1854,7 @@ let focusable_pane_count m =
                 else 1
           | Nav.Runtime -> (
               match m.runtime.active_tab with
-              | Nav.Runtime_models | Nav.Runtime_job_runs | Nav.Runtime_efficiency_spend
-                ->
-                  1
+              | Nav.Runtime_efficiency_spend -> 1
               | Nav.Runtime_tools_usage -> (
                   match m.runtime.tools_subview with
                   | Runtime_store.Tools_keeper_skills
@@ -1863,7 +1865,10 @@ let focusable_pane_count m =
                   | Runtime_store.Tools_catalog_tree ->
                       1)
               | Nav.Runtime_connectors -> 3
-              | Nav.Runtime_addons_browser -> 2)
+              | Nav.Runtime_quotas_credits
+              | Nav.Runtime_failover_lanes
+              | Nav.Runtime_addons_browser ->
+                  2)
           | Nav.Infra -> (
               match m.infra.active_tab with
               | Nav.Infra_sandboxes ->
@@ -2171,10 +2176,9 @@ let pane_rects m =
         | Nav.Runtime -> (
             let base, top_ratio =
               match m.runtime.active_tab with
-              | Nav.Runtime_models
-              | Nav.Runtime_job_runs
-              | Nav.Runtime_efficiency_spend ->
-                  (0.48, 0.48)
+              | Nav.Runtime_quotas_credits -> (0.46, 0.48)
+              | Nav.Runtime_efficiency_spend -> (0.48, 0.48)
+              | Nav.Runtime_failover_lanes -> (0.56, 0.54)
               | Nav.Runtime_tools_usage -> (
                   match m.runtime.tools_subview with
                   | Runtime_store.Tools_prompts_presets -> (0.46, 0.48)
@@ -2197,9 +2201,9 @@ let pane_rects m =
                     ~show_bindings:(Int.equal m.nav.pane_index 1) m a
                 in
                 [ list; bindings; b ]
-            | Nav.Runtime_models
+            | Nav.Runtime_quotas_credits
             | Nav.Runtime_efficiency_spend
-            | Nav.Runtime_job_runs
+            | Nav.Runtime_failover_lanes
             | Nav.Runtime_tools_usage
             | Nav.Runtime_addons_browser ->
                 [ a; b ])
@@ -2374,51 +2378,9 @@ let personal_memory_confirming m =
       | Personal_memory_store.Confirming _ -> true
       | Idle | Withdrawn | Sending _ | Answered _ -> false)
 
-let models_in_front m =
-  Nav.equal_workspace m.nav.workspace Nav.Runtime
-  && Nav.equal_runtime_tab m.runtime.active_tab Nav.Runtime_models
-
-let models_takes_keys m =
-  models_in_front m && keys_reach_body m
-  && Option.is_none (active_inspector m)
-  && Rbac.is_allowed m.auth_session Rbac.Admin_only
-
-let models_types_text m =
-  models_takes_keys m && Models_store.types_text m.runtime.models
-
 let detail_pane_focused ~detail_index m =
   if is_zoomed_active m then body_has_focus m
   else pane_focused m detail_index
-
-(* The preset whose detail the keys go to. *)
-let preset_detail_takes_keys m =
-  if
-    keys_reach_body m
-    && Option.is_none (active_inspector m)
-    && (m.nav.pane_index >= 1 || is_zoomed_active m)
-    && Nav.equal_workspace m.nav.workspace Nav.Runtime
-    && Nav.equal_runtime_tab m.runtime.active_tab Nav.Runtime_tools_usage
-    && Runtime_store.equal_tools_subview m.runtime.tools_subview
-         Runtime_store.Tools_prompts_presets
-    && Runtime_store.equal_prompts_presets_section m.runtime.pp_section
-         Runtime_store.Sec_presets
-  then Runtime_store.selected_preset_manifest m.runtime
-  else None
-
-let asks_to_restore_preset m =
-  match m.runtime.preset_restore with
-  | Some (asked, Runtime_store.Restore_asked) ->
-      Option.exists
-        (fun (preset : Wire_runtime.preset_manifest) ->
-          String.equal preset.name asked)
-        (preset_detail_takes_keys m)
-  | Some
-      ( _
-      , ( Runtime_store.Restore_sent | Runtime_store.Restore_failed _
-        | Runtime_store.Restore_unknown _ | Runtime_store.Restore_unread _
-        | Runtime_store.Restore_done _ ) )
-  | None ->
-      false
 
 let active_focus_label m =
   let pane_prefix ~ko ~en =
@@ -2707,10 +2669,17 @@ let active_focus_label m =
             | Nav.Runtime -> (
                 let zoomed = is_zoomed_active m in
                 match m.runtime.active_tab with
-                | Nav.Runtime_models -> Nav.runtime_tab_label Nav.Runtime_models
+                | Nav.Runtime_quotas_credits ->
+                    if m.nav.pane_index = 1 then
+                      pane_prefix ~ko:"크레딧" ~en:"Credits"
+                    else pane_prefix ~ko:"할당량" ~en:"Quotas"
                 | Nav.Runtime_efficiency_spend ->
                     Say.make ~ko:"효율 · 지출" ~en:"Efficiency"
-                | Nav.Runtime_job_runs -> Nav.runtime_tab_label Nav.Runtime_job_runs
+                | Nav.Runtime_failover_lanes ->
+                    if zoomed then Say.make ~ko:"확대 · 레인 상세" ~en:"ZOOM · Lane Health"
+                    else if m.nav.pane_index = 1 then
+                      pane_prefix ~ko:"레인 상세" ~en:"Lane Health"
+                    else pane_prefix ~ko:"페일오버" ~en:"Lanes"
                 | Nav.Runtime_tools_usage ->
                     if zoomed then Say.make ~ko:"확대 · 도구 상세" ~en:"ZOOM · Tool Detail"
                     else if m.nav.pane_index = 1 then
@@ -2826,13 +2795,10 @@ let is_text_capture_active m =
     | None ->
         (is_keeper_config_active m && Config_store.is_editing_field m.config)
         || personal_memory_confirming m
-        || models_types_text m
 
 (* A text field takes typed keys now. A form that was submitted and waits for
    its reply is open and takes none, and neither does an [Inline_action]
-   overlay whose modal is gone. Closing those loses no text. The field of a
-   login on the Models screen is open for what its client may ask: while nothing
-   is written there, its end is what the person waits for. *)
+   overlay whose modal is gone. Closing those loses no text. *)
 let is_typing_text m =
   is_text_capture_active m
   &&
@@ -2852,9 +2818,9 @@ let is_typing_text m =
       | Nav.Incidents
       | Nav.Queue_context _
       | Nav.Help
-      | Nav.System_gate _ ) ->
+      | Nav.System_gate _ )
+  | None ->
       true
-  | None -> not (models_takes_keys m && Models_store.awaits_login m.runtime.models)
 
 let is_keeper_lifecycle_surface m =
   (not (is_personal_keepers_mode m))
@@ -3140,7 +3106,10 @@ let inline_modal_for kind =
         ]
     | Nav.Goal_confirmation_proof
     | Nav.Memory_act_form
-    | Nav.Wiki_edit_form ->
+    | Nav.Wiki_edit_form
+    | Nav.Runtime_assign_form
+    | Nav.Setup_account_key_form
+    | Nav.Setup_login_start_form ->
         []
     | Nav.Ma_provider_login_form ->
         [
@@ -3197,7 +3166,7 @@ let inline_modal_for kind =
         [
           {
             key = "ma_verify_model";
-            label = Say.make ~ko:"검증할 모델" ~en:"Model to verify";
+            label = Say.make ~ko:"검증할 모델" ~en:"Model to check";
             value = "";
             required = true;
             secret = false;
@@ -3217,7 +3186,7 @@ let inline_modal_for kind =
         [
           {
             key = "ma_runtime_id";
-            label = Say.make ~ko:"본인 런타임 ID" ~en:"Owned runtime ID";
+            label = Say.make ~ko:"내 모델" ~en:"My model";
             value = "";
             required = true;
             secret = false;
@@ -3275,6 +3244,59 @@ let inline_modal_for kind =
           {
             key = "query";
             label = Say.make ~ko:"코드 검색어" ~en:"Search query";
+            value = "";
+            required = true;
+            secret = false;
+          };
+        ]
+    | Nav.Runtime_lane_create ->
+        [
+          {
+            key = "lane_id";
+            label = Say.make ~ko:"레인 ID" ~en:"Lane ID";
+            value = "";
+            required = true;
+            secret = false;
+          };
+          {
+            key = "lane_kind";
+            label =
+              Say.make ~ko:"종류 (failover|exact_output)"
+                ~en:"Kind (failover|exact_output)";
+            value = "failover";
+            required = true;
+            secret = false;
+          };
+          {
+            key = "lane_candidates";
+            label =
+              Say.make ~ko:"후보 런타임 ID (쉼표/줄바꿈)"
+                ~en:"Candidate runtime IDs (comma/line)";
+            value = "";
+            required = true;
+            secret = false;
+          };
+        ]
+    | Nav.Runtime_lane_edit _ ->
+        [
+          {
+            key = "lane_candidates";
+            label =
+              Say.make ~ko:"후보 런타임 ID 순서 (쉼표/줄바꿈)"
+                ~en:"Candidate runtime IDs order (comma/line)";
+            value = "";
+            required = true;
+            secret = false;
+          };
+        ]
+    | Nav.Runtime_lane_delete { lane_id; _ } ->
+        [
+          {
+            key = "confirm_lane_id";
+            label =
+              Say.make
+                ~ko:(Printf.sprintf "삭제 확인 ('%s' 입력)" lane_id)
+                ~en:(Printf.sprintf "Confirm delete (type '%s')" lane_id);
             value = "";
             required = true;
             secret = false;
@@ -3713,6 +3735,29 @@ let inline_modal_for kind =
             secret = false;
           };
         ]
+    | Nav.Default_route_edit ->
+        [
+          {
+            key = "runtime_ids";
+            label = Say.make ~ko:"기본 런타임 ID (하나)" ~en:"Default runtime ID (one)";
+            value = "";
+            required = true;
+            secret = false;
+          };
+        ]
+    | Nav.Lane_rename_form { lane } ->
+        [
+          {
+            key = "to_lane";
+            label =
+              Say.make
+                ~ko:(Printf.sprintf "새 레인 이름 (현재: %s)" lane)
+                ~en:(Printf.sprintf "New lane name (current: %s)" lane);
+            value = "";
+            required = true;
+            secret = false;
+          };
+        ]
     | Nav.Addon_decl_form { file_name; mode; _ } -> (
         match mode with
         | `Create ->
@@ -3808,6 +3853,9 @@ let inline_modal_for kind =
     | Nav.Goal_confirmation_proof
     | Nav.Memory_act_form
     | Nav.Wiki_edit_form
+    | Nav.Runtime_assign_form
+    | Nav.Setup_account_key_form
+    | Nav.Setup_login_start_form
     | Nav.Ma_provider_login_form
     | Nav.Ma_provider_key_add_form
     | Nav.Ma_provider_key_replace_form _
@@ -3831,9 +3879,14 @@ let inline_modal_for kind =
     | Nav.Prompt_override_form _
     | Nav.Preset_create_form
     | Nav.Runtime_param_set_form _
+    | Nav.Default_route_edit
+    | Nav.Lane_rename_form _
     | Nav.Addon_decl_form _
     | Nav.Addon_act_form _
     | Nav.Browser_interact_form _
+    | Nav.Runtime_lane_create
+    | Nav.Runtime_lane_edit _
+    | Nav.Runtime_lane_delete _
     | Nav.Task_create_form
     | Nav.Task_transition_form _
     | Nav.Task_link_goal _
@@ -3854,6 +3907,7 @@ let inline_modal_for kind =
     submitting = false;
     submission_id = 0;
     board_attachments = Drafts.empty_board_attachments;
+    setup_key_scope_id = None;
     skill_target_at_open = None;
     skill_preview_id = None;
     note_prefill_id = None;
@@ -3900,6 +3954,36 @@ let modal_field_help ~key =
         (Say.make
            ~ko:"선택 인자: observed / turn_log:line / offset"
            ~en:"Optional arg: observed / turn_log:line / offset")
+  | "assign_keeper" ->
+      Some
+        (Say.make
+           ~ko:"비우거나 default 입력 시 기본 경로 변경"
+           ~en:"Leave blank or 'default' to change the default route")
+  | "assign_runtime_id" ->
+      Some
+        (Say.make
+           ~ko:"런타임/레인 ID (키퍼 배정 해제 시 비움)"
+           ~en:"Runtime or lane ID (leave blank to clear assignment)")
+  | "lane_id" ->
+      Some
+        (Say.make
+           ~ko:"페일오버 레인 이름 또는 exact ID (verifier_exact, librarian_exact 등)"
+           ~en:"Failover lane name or exact lane ID (verifier_exact, librarian_exact, ...)")
+  | "lane_kind" ->
+      Some
+        (Say.make
+           ~ko:"허용: failover | exact_output ([←→] 전환)"
+           ~en:"Allowed: failover | exact_output ([←→] cycle)")
+  | "lane_candidates" ->
+      Some
+        (Say.make
+           ~ko:"페일오버 순서대로 쉼표·세미콜론·줄바꿈 구분 입력"
+           ~en:"Ordered failover candidate runtime IDs (comma, semicolon, or newline)")
+  | "confirm_lane_id" ->
+      Some
+        (Say.make
+           ~ko:"레인 ID를 정확히 입력하고 Enter (CAS 리비전 검증 후 삭제)"
+           ~en:"Type exact lane ID + Enter to delete (CAS revision verified)")
   | "task_priority" | "goal_priority" ->
       Some
         (Say.make ~ko:"1 (최고) ~ 5 (최저)" ~en:"Integer 1 (highest) to 5 (lowest)")
@@ -3996,8 +4080,13 @@ let modal_field_help ~key =
   | "ma_verify_model" ->
       Some
         (Say.make
-           ~ko:"연동이 허용하는 모델 이름 (서버 검증 최대 120초 소요)"
-           ~en:"Allowed model name for this integration (verification may take up to 120s)")
+           ~ko:"[←→]로 고르세요 (검증은 최대 120초 걸립니다)"
+           ~en:"Choose with [←→] (the check can take up to 120s)")
+  | "ma_verify_effort" | "ma_verify_thinking" ->
+      Some
+        (Say.make
+           ~ko:"[←→]로 고르세요. 비워 두면 서비스가 정합니다"
+           ~en:"Choose with [←→]. Left empty, the service decides")
   | "ma_keeper_id" ->
       Some
         (Say.make
@@ -4006,13 +4095,23 @@ let modal_field_help ~key =
   | "ma_runtime_id" ->
       Some
         (Say.make
-           ~ko:"본인 프로바이더 계정의 runtime_id 입력 또는 [←→]로 순환 선택"
-           ~en:"Owned runtime_id from your provider accounts ([←→] to cycle)")
+           ~ko:"[←→]로 내 계정의 모델을 고르세요"
+           ~en:"Choose a model of your accounts with [←→]")
   | "ma_turn_message" ->
       Some
         (Say.make
            ~ko:"개인 키퍼로 보낼 메시지 (UTF-8 최대 4096바이트 · 응답 최대 120초)"
            ~en:"Message to personal keeper (UTF-8 max 4096 bytes · up to 120s)")
+  | "setup_key_integration" ->
+      Some
+        (Say.make
+           ~ko:"예: anthropic, openai, gemini, openrouter"
+           ~en:"e.g. anthropic, openai, gemini, openrouter")
+  | "setup_login_integration" ->
+      Some
+        (Say.make
+           ~ko:"예: claude-code, codex, vibe_acp, kimi_acp"
+           ~en:"e.g. claude-code, codex, vibe_acp, kimi_acp")
   | "confirm_request_id" ->
       Some
         (Say.make
@@ -4705,6 +4804,7 @@ let open_wiki_edit_modal_for_detail (d : Wire_knowledge.wiki_page_detail) m =
       submitting = false;
       submission_id = 0;
       board_attachments = Drafts.empty_board_attachments;
+      setup_key_scope_id = None;
       skill_target_at_open = None;
       skill_preview_id = None;
       note_prefill_id = None;
@@ -5101,8 +5201,8 @@ let rest_live_view_observed_at m =
                else observed_at_opt (Tool_dashboard.catalog m.runtime.tools_dashboard));
               observed_at_opt (Runtime_store.selected_tool_usage m.runtime);
             ]
-      | Nav.Runtime_models
-      | Nav.Runtime_job_runs
+      | Nav.Runtime_quotas_credits
+      | Nav.Runtime_failover_lanes
       | Nav.Runtime_connectors
       | Nav.Runtime_addons_browser ->
           None)
@@ -5143,8 +5243,8 @@ let active_view_ssot_mode m =
             match m.runtime.active_tab with
             | Nav.Runtime_efficiency_spend | Nav.Runtime_tools_usage ->
                 fleet_allowed
-            | Nav.Runtime_models
-            | Nav.Runtime_job_runs
+            | Nav.Runtime_quotas_credits
+            | Nav.Runtime_failover_lanes
             | Nav.Runtime_connectors
             | Nav.Runtime_addons_browser ->
                 false)
@@ -5344,7 +5444,10 @@ let active_view_ssot_mode m =
                       observer = m.freshness.observer;
                       observed_at =
                         latest_observed_at
-                          [ observed_at_opt m.config.schema ];
+                          [
+                            observed_at_opt m.runtime.runtime_config_raw;
+                            observed_at_opt m.config.schema;
+                          ];
                     }
               | Nav.Keeper_identity ->
                   let ks =
@@ -5452,17 +5555,27 @@ let active_view_ssot_mode m =
           | Nav.Runtime_tools_usage ->
               live_view ~allowed:view_stream_allowed ~stream_name:"tool-metrics"
                 ~freshness:view_or_connecting
-          | Nav.Runtime_models ->
+          | Nav.Runtime_quotas_credits ->
               Synced_snapshot
                 {
                   observer = m.freshness.observer;
-                  observed_at = observed_at_opt m.runtime.models.settings;
+                  observed_at =
+                    latest_observed_at
+                      [
+                        observed_at_opt m.runtime.usage_windows;
+                        observed_at_opt m.runtime.runtime_resolved;
+                      ];
                 }
-          | Nav.Runtime_job_runs ->
+          | Nav.Runtime_failover_lanes ->
               Synced_snapshot
                 {
                   observer = m.freshness.observer;
-                  observed_at = observed_at_opt m.runtime.exact_lane_runs;
+                  observed_at =
+                    latest_observed_at
+                      [
+                        observed_at_opt m.runtime.runtime_resolved;
+                        observed_at_opt m.runtime.runtime_probe;
+                      ];
                 }
           | Nav.Runtime_connectors ->
               Synced_snapshot

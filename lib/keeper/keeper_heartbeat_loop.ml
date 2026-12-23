@@ -1031,6 +1031,7 @@ let failure_reason_after_turn_status ~turn_fail_count current =
       Some (Keeper_registry.Turn_consecutive_failures turn_fail_count)
     | Some
         ( Keeper_registry.Provider_runtime_error _
+        | Keeper_registry.Turn_effect_review _
         | Keeper_registry.Turn_configuration_error _
         | Keeper_registry.Fiber_unresolved _
         | Keeper_registry.Exception _
@@ -1042,21 +1043,10 @@ let refresh_failure_reason_after_turn ~registry_entry ~turn_fail_count =
   then (
     let result =
       Keeper_registry.update_entry_exact registry_entry (fun latest ->
-        { latest with
-          last_failure_reason =
-            failure_reason_after_turn_status
-              ~turn_fail_count
-              latest.last_failure_reason
-        ; last_failure_at =
-            (let reason =
-               failure_reason_after_turn_status
-                 ~turn_fail_count
-                 latest.last_failure_reason
-             in
-             if Option.equal (=) reason latest.last_failure_reason
-             then latest.last_failure_at
-             else Option.map (fun _ -> Time_compat.now ()) reason)
-        })
+        let reason = failure_reason_after_turn_status ~turn_fail_count latest.last_failure_reason in
+        if Option.equal (=) reason latest.last_failure_reason
+        then latest
+        else Keeper_registry_error_tracking.with_failure_reason latest reason)
     in
     let _committed =
       Keeper_registry.exact_update_succeeded
@@ -1737,6 +1727,13 @@ let run_keepalive_unified_turn
         |> record_terminal_selection_result ~label:"turn completion" ~selection
       in
       let exit = turn_exit !cycle_outcome_ref in
+      (match exit with
+       | Failed route ->
+         (match Keeper_client_tool_outbox_wake.after_failure ~entry:registry_entry ~route
+                  ~selections:(Keeper_heartbeat_source_batch.selections !source_batch) with
+          | Ok () -> ()
+          | Error detail -> record_event_queue_failure ("tool result wake hold: " ^ detail))
+       | Completed _ | Checkpointed | Rolled_over | Input_required | Rested | Without_turn -> ());
       let projections = settle_hitl_continuations
         ~base_path:ctx.config.base_path ~keeper_name:meta_after_triage.name
         ~exit ~resolutions:!hitl_resolutions_for_cycle in

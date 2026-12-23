@@ -1316,17 +1316,9 @@ let project_goal_links config pending_approvals_lookup load_tasks =
                   in
                   Ok { keeper_names_unread; entries }))
 
-(* When a Keeper last wrote its decision record, with the turn when the row
-   names it. Almost every tool call, and a turn's end, writes a row, so this
-   follows the Keeper's newest work closely. The server holds the row in memory
-   once read. *)
 let read_keeper_decision_event config keeper_name =
-  let module Timeline = Keeper_runtime_trust_timeline in
-  Option.bind
-    (Keeper_runtime_trust_snapshot.latest_decision_json ~config ~keeper_name)
-    (fun row ->
-      Timeline.json_float_opt_member "ts_unix" row
-      |> Option.map (fun ts -> (ts, Timeline.json_int_opt_member "turn_id" row)))
+  Keeper_runtime_trust_snapshot.latest_activity ~config ~keeper_name
+;;
 
 let project_goal_activity config goal_links_lookup =
   match Lazy.force goal_links_lookup with
@@ -8359,6 +8351,91 @@ let presets_listing_typ =
           ~resolve:(fun _ (l : Prompt_preset.listing) -> l.unreadable)
       ]
 
+type preset_saved_setting_state =
+  | Pss_unrecorded
+  | Pss_cleared
+  | Pss_value
+[@@deriving enumerate]
+
+let preset_saved_setting_state_name = function
+  | Pss_unrecorded -> "UNRECORDED"
+  | Pss_cleared -> "CLEARED"
+  | Pss_value -> "VALUE"
+
+let preset_saved_setting_state_typ =
+  Schema.enum "PresetSavedSettingState"
+    ~values:
+      (List.map
+         (fun v ->
+           Schema.enum_value (preset_saved_setting_state_name v) ~value:v)
+         all_of_preset_saved_setting_state)
+
+let preset_int_setting_typ =
+  Schema.obj "PresetIntSetting"
+    ~fields:
+      [ Schema.field "state"
+          ~typ:(Schema.non_null preset_saved_setting_state_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (s : int Prompt_preset.saved_setting) ->
+            match s with
+            | Prompt_preset.Unrecorded -> Pss_unrecorded
+            | Prompt_preset.Recorded None -> Pss_cleared
+            | Prompt_preset.Recorded (Some _) -> Pss_value)
+      ; Schema.field "value"
+          ~typ:Schema.int
+          ~args:Arg.[]
+          ~resolve:(fun _ (s : int Prompt_preset.saved_setting) ->
+            match s with
+            | Prompt_preset.Recorded (Some v) -> Some v
+            | Prompt_preset.Unrecorded | Prompt_preset.Recorded None -> None)
+      ]
+
+let preset_bool_setting_typ =
+  Schema.obj "PresetBoolSetting"
+    ~fields:
+      [ Schema.field "state"
+          ~typ:(Schema.non_null preset_saved_setting_state_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (s : bool Prompt_preset.saved_setting) ->
+            match s with
+            | Prompt_preset.Unrecorded -> Pss_unrecorded
+            | Prompt_preset.Recorded None -> Pss_cleared
+            | Prompt_preset.Recorded (Some _) -> Pss_value)
+      ; Schema.field "value"
+          ~typ:Schema.bool
+          ~args:Arg.[]
+          ~resolve:(fun _ (s : bool Prompt_preset.saved_setting) ->
+            match s with
+            | Prompt_preset.Recorded (Some v) -> Some v
+            | Prompt_preset.Unrecorded | Prompt_preset.Recorded None -> None)
+      ]
+
+let preset_preserved_lane_setting_typ =
+  Schema.obj "PresetPreservedLaneSetting"
+    ~fields:
+      [ Schema.field "lane"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ ((lane, _setting) : string * string) -> lane)
+      ; Schema.field "setting"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ ((_lane, setting) : string * string) -> setting)
+      ]
+
+let preset_skipped_lane_typ =
+  Schema.obj "PresetSkippedLane"
+    ~fields:
+      [ Schema.field "lane"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ ((lane, _reason) : string * string) -> lane)
+      ; Schema.field "reason"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ ((_lane, reason) : string * string) -> reason)
+      ]
+
 let preset_prompt_override_typ =
   Schema.obj "PresetPromptOverride"
     ~fields:
@@ -8418,37 +8495,37 @@ let preset_assignment_typ =
           ~resolve:(fun _ ((_keeper, runtime) : string * string) -> runtime)
       ]
 
-let model_request_value_typ = Graphql_models.request_value ()
-let model_job_lack_typ = Graphql_models.job_lack ()
-
-let preset_step_typ =
-  Schema.obj "PresetStep"
-    ~fields:
-      (Graphql_models.asked_fields
-         ~request_value:model_request_value_typ
-         (fun (step : Runtime_schema.order_step) -> step))
-
 let preset_lane_typ =
   Schema.obj "PresetLane"
     ~fields:
       [ Schema.field "laneId"
           ~typ:(Schema.non_null Schema.string)
           ~args:Arg.[]
-          ~resolve:(fun _ (l : Runtime_models_edit.job) ->
-            Runtime_schema.exact_lane_key l.owner)
+          ~resolve:(fun _ (l : Prompt_preset.lane) ->
+            Prompt_preset.lane_key l.owner)
+      ; Schema.field "available"
+          ~typ:(Schema.non_null Schema.bool)
+          ~args:Arg.[]
+          ~resolve:(fun _ (l : Prompt_preset.lane) ->
+            match l.owner with
+            | Prompt_preset.Current_lane _ -> true
+            | Prompt_preset.Unavailable_lane _ -> false)
       ; Schema.field "enabled"
           ~typ:(Schema.non_null Schema.bool)
           ~args:Arg.[]
-          ~resolve:(fun _ (l : Runtime_models_edit.job) -> l.enabled)
-      ; (* Null for a job that follows the default order. *)
-        Schema.field "steps"
-          ~typ:(Schema.list (Schema.non_null preset_step_typ))
+          ~resolve:(fun _ (l : Prompt_preset.lane) -> l.enabled)
+      ; Schema.field "slots"
+          ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
           ~args:Arg.[]
-          ~resolve:(fun _ (l : Runtime_models_edit.job) -> l.steps)
+          ~resolve:(fun _ (l : Prompt_preset.lane) -> l.slots)
       ; Schema.field "maxOutputTokens"
-          ~typ:Schema.int
+          ~typ:(Schema.non_null preset_int_setting_typ)
           ~args:Arg.[]
-          ~resolve:(fun _ (l : Runtime_models_edit.job) -> l.max_output_tokens)
+          ~resolve:(fun _ (l : Prompt_preset.lane) -> l.max_output_tokens)
+      ; Schema.field "thinking"
+          ~typ:(Schema.non_null preset_bool_setting_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (l : Prompt_preset.lane) -> l.thinking)
       ]
 
 let preset_snapshot_typ =
@@ -8466,6 +8543,20 @@ let preset_snapshot_typ =
           ~typ:(Schema.non_null Schema.string)
           ~args:Arg.[]
           ~resolve:(fun _ (s : Prompt_preset.snapshot) -> s.created_at)
+      ; Schema.field "preservedLaneSettings"
+          ~typ:
+            (Schema.non_null
+               (Schema.list (Schema.non_null preset_preserved_lane_setting_typ)))
+          ~args:Arg.[]
+          ~resolve:(fun _ (s : Prompt_preset.snapshot) ->
+            Prompt_preset.preserved_lane_settings s.lanes)
+      ; Schema.field "skippedLanes"
+          ~typ:
+            (Schema.non_null
+               (Schema.list (Schema.non_null preset_skipped_lane_typ)))
+          ~args:Arg.[]
+          ~resolve:(fun _ (s : Prompt_preset.snapshot) ->
+            Prompt_preset.skipped_lanes s.lanes)
       ; Schema.field "promptOverrides"
           ~typ:
             (Schema.non_null
@@ -8613,30 +8704,10 @@ let preset_default_prompts_typ =
             | Prompt_preset.Defaults_differ changes -> changes)
       ]
 
-let preset_job_back_to_default_typ =
-  Schema.obj "PresetJobBackToDefault"
-    ~fields:
-      [ Schema.field "job"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ (r : Prompt_preset.back_to_default) ->
-            Standalone_lane.to_id r.job)
-      ; Schema.field "onNow"
-          ~typ:(Schema.non_null Schema.bool)
-          ~args:Arg.[]
-          ~resolve:(fun _ (r : Prompt_preset.back_to_default) -> r.on_now)
-      ; (* As ModelJob.lacks, once the settings of the job are gone. *)
-        Schema.field "lacks"
-          ~typ:model_job_lack_typ
-          ~args:Arg.[]
-          ~resolve:(fun _ (r : Prompt_preset.back_to_default) -> r.lacks)
-      ]
-
 type preset_detail_found =
   { pdf_snapshot : Prompt_preset.snapshot
   ; pdf_directory : string
   ; pdf_saved_settings : (bool, string) result
-  ; pdf_jobs_back_to_default : Prompt_preset.back_to_default list option
   ; pdf_prompt_files : preset_prompt_file_row list
   ; pdf_default_prompts : Prompt_preset.default_comparison
   }
@@ -8656,12 +8727,6 @@ let preset_detail_found_typ =
           ~typ:(Schema.non_null preset_saved_settings_typ)
           ~args:Arg.[]
           ~resolve:(fun _ (d : preset_detail_found) -> d.pdf_saved_settings)
-      ; (* The jobs whose settings a restore takes out of runtime.toml. Null when
-           the file could not be read, or has a job in a form no save takes out. *)
-        Schema.field "jobsBackToDefault"
-          ~typ:(Schema.list (Schema.non_null preset_job_back_to_default_typ))
-          ~args:Arg.[]
-          ~resolve:(fun _ (d : preset_detail_found) -> d.pdf_jobs_back_to_default)
       ; Schema.field "promptFiles"
           ~typ:
             (Schema.non_null
@@ -11151,8 +11216,6 @@ let model_types =
   Graphql_models.types
     ~standing:runtime_standing_typ
     ~failed_attempt:runtime_failed_attempt_typ
-    ~request_value:model_request_value_typ
-    ~job_lack:model_job_lack_typ
 
 let runtime_resolved_runtime_typ =
   Schema.obj "RuntimeResolvedRuntime"
@@ -11581,6 +11644,28 @@ let person_calls_as_refused =
                refusal)
          ])
 
+let person_model_typ =
+  Schema.obj "PersonModel"
+    ~fields:
+      [ Schema.field "model"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (m : Person_integrations_view.model) ->
+            m.Person_integrations_view.model)
+      ; Schema.field "efforts"
+          ~typ:(Schema.list (Schema.non_null Schema.string))
+          ~args:Arg.[]
+          ~resolve:(fun _ (m : Person_integrations_view.model) ->
+            Option.map
+              (List.map Llm_provider.Reasoning_effort.to_string)
+              m.Person_integrations_view.efforts)
+      ; Schema.field "thinkingSwitch"
+          ~typ:(Schema.non_null Schema.bool)
+          ~args:Arg.[]
+          ~resolve:(fun _ (m : Person_integrations_view.model) ->
+            m.Person_integrations_view.thinking_switch)
+      ]
+
 let person_integration_typ =
   Schema.obj "PersonIntegration"
     ~fields:
@@ -11602,7 +11687,7 @@ let person_integration_typ =
             i.Person_integrations_view.connect)
       ; Schema.field "models"
           ~typ:
-            (Schema.non_null (Schema.list (Schema.non_null Schema.string)))
+            (Schema.non_null (Schema.list (Schema.non_null person_model_typ)))
           ~args:Arg.[]
           ~resolve:(fun _ (i : Person_integrations_view.integration) ->
             i.Person_integrations_view.models)
@@ -12214,29 +12299,6 @@ let provider_unread_typ =
          (fun v -> Schema.enum_value (provider_unread_name v) ~value:v)
          Provider_accounts_view.all_unread)
 
-let provider_runtime_model_typ : (ctx, [ `ProviderRuntimeModel ]) Schema.abstract_typ =
-  Schema.union "ProviderRuntimeModel"
-
-let provider_runtime_model_as_known =
-  Schema.add_type provider_runtime_model_typ
-    (Schema.obj "ProviderRuntimeModelKnown"
-       ~fields:
-         [ Schema.field "model"
-             ~typ:(Schema.non_null Schema.string)
-             ~args:Arg.[]
-             ~resolve:(fun _ (model : string) -> model)
-         ])
-
-let provider_runtime_model_as_unread =
-  Schema.add_type provider_runtime_model_typ
-    (Schema.obj "ProviderRuntimeModelUnread"
-       ~fields:
-         [ Schema.field "reason"
-             ~typ:(Schema.non_null provider_unread_typ)
-             ~args:Arg.[]
-             ~resolve:(fun _ (reason : Provider_accounts_view.unread) -> reason)
-         ])
-
 let provider_runtime_typ =
   Schema.obj "ProviderRuntime"
     ~fields:
@@ -12251,14 +12313,20 @@ let provider_runtime_typ =
           ~resolve:(fun _ (r : Provider_accounts_view.runtime) ->
             r.Provider_accounts_view.provider_account_id)
       ; Schema.field "model"
-          ~typ:(Schema.non_null provider_runtime_model_typ)
+          ~typ:(Schema.non_null Schema.string)
           ~args:Arg.[]
           ~resolve:(fun _ (r : Provider_accounts_view.runtime) ->
-            match r.Provider_accounts_view.model with
-            | Provider_accounts_view.Model model ->
-                provider_runtime_model_as_known model
-            | Provider_accounts_view.Unread reason ->
-                provider_runtime_model_as_unread reason)
+            r.Provider_accounts_view.asked.Authz_runtime_event.model)
+      ; Schema.field "effort" ~typ:Schema.string ~args:Arg.[]
+          ~resolve:(fun _ (r : Provider_accounts_view.runtime) ->
+            Option.map Llm_provider.Reasoning_effort.to_string
+              r.Provider_accounts_view.asked.Authz_runtime_event.effort)
+      ; Schema.field "thinking" ~typ:Schema.bool ~args:Arg.[]
+          ~resolve:(fun _ (r : Provider_accounts_view.runtime) ->
+            r.Provider_accounts_view.asked.Authz_runtime_event.thinking)
+      ; Schema.field "unread" ~typ:provider_unread_typ ~args:Arg.[]
+          ~resolve:(fun _ (r : Provider_accounts_view.runtime) ->
+            r.Provider_accounts_view.unread)
       ]
 
 let provider_accounts_typ =
@@ -16704,10 +16772,6 @@ let execution =
                           Prompt_preset.matches_saved_settings ~base_path
                             snapshot
                         in
-                        let pdf_jobs_back_to_default =
-                          Prompt_preset.jobs_back_to_default ~base_path snapshot
-                          |> Result.to_option
-                        in
                         let pdf_prompt_files =
                           List.map
                             (fun (entry : Prompt_override_persistence.entry) ->
@@ -16728,7 +16792,6 @@ let execution =
                              { pdf_snapshot = snapshot
                              ; pdf_directory
                              ; pdf_saved_settings
-                             ; pdf_jobs_back_to_default
                              ; pdf_prompt_files
                              ; pdf_default_prompts
                              })))

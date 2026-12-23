@@ -22,13 +22,23 @@ let inline_action_title ~lang (kind : Nav.inline_action_kind) =
         (Say.make ~ko:"사서 기억 복구 (/memory/act)" ~en:"Memory Recovery Act")
   | Nav.Wiki_edit_form ->
       Say.resolve lang (Say.make ~ko:"위키 문서 편집" ~en:"Edit Wiki Page")
+  | Nav.Runtime_assign_form ->
+      Say.resolve lang
+        (Say.make ~ko:"키퍼 런타임 배정 / 기본 경로"
+           ~en:"Assign Keeper Runtime / Default Route")
+  | Nav.Setup_account_key_form ->
+      Say.resolve lang
+        (Say.make ~ko:"프로바이더 API 키 등록" ~en:"Register Provider API Key")
+  | Nav.Setup_login_start_form ->
+      Say.resolve lang
+        (Say.make ~ko:"공식 CLI 계정 로그인" ~en:"Start Official CLI Login")
   | Nav.Ma_provider_login_form ->
       Say.resolve lang
         (Say.make ~ko:"다중 계정 CLI 로그인" ~en:"Multi-Account CLI Login")
   | Nav.Ma_provider_key_add_form ->
       Say.resolve lang
-        (Say.make ~ko:"개인 프로바이더 API 키 등록"
-           ~en:"Register Personal Provider API Key")
+        (Say.make ~ko:"API 키로 내 계정 연결"
+           ~en:"Connect Your Account with an API Key")
   | Nav.Ma_provider_key_replace_form { provider_account_id; integration_id } ->
       Say.resolve lang
         (Say.make
@@ -51,10 +61,10 @@ let inline_action_title ~lang (kind : Nav.inline_action_kind) =
       Say.resolve lang
         (Say.make
            ~ko:
-             (Printf.sprintf "프로바이더 계정 검증 · %s (%s)" integration_id
+             (Printf.sprintf "계정 검증 · %s (%s)" integration_id
                 provider_account_id)
            ~en:
-             (Printf.sprintf "Verify Provider Account · %s (%s)" integration_id
+             (Printf.sprintf "Check Account · %s (%s)" integration_id
                 provider_account_id))
   | Nav.Ma_keeper_create_form ->
       Say.resolve lang
@@ -62,8 +72,8 @@ let inline_action_title ~lang (kind : Nav.inline_action_kind) =
   | Nav.Ma_keeper_assign_form { keeper_id } ->
       Say.resolve lang
         (Say.make
-           ~ko:("런타임 배정 · " ^ keeper_id)
-           ~en:("Assign Runtime · " ^ keeper_id))
+           ~ko:("모델 연결 · " ^ keeper_id)
+           ~en:("Connect Model · " ^ keeper_id))
   | Nav.Ma_keeper_turn_form { keeper_id; expected_conversation_id } ->
       let target =
         match expected_conversation_id with
@@ -120,6 +130,20 @@ let inline_action_title ~lang (kind : Nav.inline_action_kind) =
       Say.resolve lang (Say.make ~ko:"코드 파일 퍼지 검색" ~en:"Fuzzy File Finder")
   | Nav.Code_search_form ->
       Say.resolve lang (Say.make ~ko:"워크스페이스 코드 검색 (rg)" ~en:"Workspace Code Search")
+  | Nav.Runtime_lane_create ->
+      Say.resolve lang
+        (Say.make ~ko:"새 런타임 레인 생성" ~en:"Create Runtime Lane")
+  | Nav.Runtime_lane_edit { lane_id; exact_output; _ } ->
+      let prefix = if exact_output then "exact/" else "" in
+      Say.resolve lang
+        (Say.make
+           ~ko:(Printf.sprintf "레인 후보 편집 · %s%s" prefix lane_id)
+           ~en:(Printf.sprintf "Edit Lane Candidates · %s%s" prefix lane_id))
+  | Nav.Runtime_lane_delete { lane_id; _ } ->
+      Say.resolve lang
+        (Say.make
+           ~ko:("레인 삭제 확인 · " ^ lane_id)
+           ~en:("Delete Runtime Lane · " ^ lane_id))
   | Nav.Task_create_form ->
       Say.resolve lang (Say.make ~ko:"새 작업 생성" ~en:"Create Task")
   | Nav.Task_transition_form { task_id } ->
@@ -217,6 +241,11 @@ let inline_action_title ~lang (kind : Nav.inline_action_kind) =
       Say.resolve lang
         (Say.make ~ko:("런타임 파라미터 설정 · " ^ param_key)
            ~en:("Set Runtime Param · " ^ param_key))
+  | Nav.Default_route_edit ->
+      Say.resolve lang (Say.make ~ko:"기본 런타임 변경" ~en:"Edit Default Runtime")
+  | Nav.Lane_rename_form { lane } ->
+      Say.resolve lang
+        (Say.make ~ko:("레인 이름 변경 · " ^ lane) ~en:("Rename Lane · " ^ lane))
   | Nav.Addon_decl_form { file_name; mode; _ } ->
       let m_ko, m_en =
         match mode with `Create -> ("생성", "Create") | `Save -> ("편집", "Edit")
@@ -418,6 +447,9 @@ let render_inline_action_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
     | Nav.Goal_confirmation_proof
     | Nav.Memory_act_form
     | Nav.Wiki_edit_form
+    | Nav.Runtime_assign_form
+    | Nav.Setup_account_key_form
+    | Nav.Setup_login_start_form
     | Nav.Ma_provider_login_form
     | Nav.Ma_provider_key_add_form
     | Nav.Ma_provider_key_replace_form _
@@ -440,9 +472,14 @@ let render_inline_action_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
     | Nav.Prompt_override_form _
     | Nav.Preset_create_form
     | Nav.Runtime_param_set_form _
+    | Nav.Default_route_edit
+    | Nav.Lane_rename_form _
     | Nav.Addon_decl_form _
     | Nav.Addon_act_form _
     | Nav.Browser_interact_form _
+    | Nav.Runtime_lane_create
+    | Nav.Runtime_lane_edit _
+    | Nav.Runtime_lane_delete _
     | Nav.Task_create_form
     | Nav.Task_transition_form _
     | Nav.Task_link_goal _
@@ -528,6 +565,9 @@ let render_inline_action_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
       | Nav.Goal_confirmation_proof
       | Nav.Memory_act_form
       | Nav.Wiki_edit_form
+      | Nav.Runtime_assign_form
+      | Nav.Setup_account_key_form
+      | Nav.Setup_login_start_form
       | Nav.Ma_provider_login_form
       | Nav.Ma_provider_key_add_form
       | Nav.Ma_provider_key_replace_form _
@@ -549,9 +589,14 @@ let render_inline_action_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
       | Nav.Prompt_override_form _
       | Nav.Preset_create_form
       | Nav.Runtime_param_set_form _
+      | Nav.Default_route_edit
+      | Nav.Lane_rename_form _
       | Nav.Addon_decl_form _
       | Nav.Addon_act_form _
       | Nav.Browser_interact_form _
+      | Nav.Runtime_lane_create
+      | Nav.Runtime_lane_edit _
+      | Nav.Runtime_lane_delete _
       | Nav.Task_create_form
       | Nav.Task_transition_form _
       | Nav.Task_link_goal _
@@ -721,6 +766,9 @@ let render_inline_action_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
       | Nav.Goal_confirmation_proof
       | Nav.Memory_act_form
       | Nav.Wiki_edit_form
+      | Nav.Runtime_assign_form
+      | Nav.Setup_account_key_form
+      | Nav.Setup_login_start_form
       | Nav.Ma_provider_login_form
       | Nav.Ma_provider_key_add_form
       | Nav.Ma_provider_key_replace_form _
@@ -744,9 +792,14 @@ let render_inline_action_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
       | Nav.Prompt_override_form _
       | Nav.Preset_create_form
       | Nav.Runtime_param_set_form _
+      | Nav.Default_route_edit
+      | Nav.Lane_rename_form _
       | Nav.Addon_decl_form _
       | Nav.Addon_act_form _
       | Nav.Browser_interact_form _
+      | Nav.Runtime_lane_create
+      | Nav.Runtime_lane_edit _
+      | Nav.Runtime_lane_delete _
       | Nav.Task_create_form
       | Nav.Task_transition_form _
       | Nav.Task_link_goal _
@@ -772,6 +825,8 @@ let render_inline_action_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                   (Int.min (List.length discord_rows)
                      (inner.h - status_rows - 4))
             | Nav.Connector_form
+                | Nav.Runtime_lane_create
+                | Nav.Runtime_lane_edit _
                 | Nav.Task_create_form
                 | Nav.Task_link_goal _
                 | Nav.Addon_invoke_action _
@@ -789,6 +844,9 @@ let render_inline_action_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
             | Nav.Goal_confirmation_proof
             | Nav.Memory_act_form
             | Nav.Wiki_edit_form
+            | Nav.Runtime_assign_form
+            | Nav.Setup_account_key_form
+            | Nav.Setup_login_start_form
             | Nav.Btw_query
                 | Nav.Gate_reject _
                 | Nav.Verification_reject _
@@ -809,9 +867,12 @@ let render_inline_action_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                 | Nav.Prompt_override_form _
                 | Nav.Preset_create_form
                 | Nav.Runtime_param_set_form _
+                | Nav.Default_route_edit
+                | Nav.Lane_rename_form _
                 | Nav.Addon_decl_form _
                 | Nav.Addon_act_form _
                 | Nav.Browser_interact_form _
+                | Nav.Runtime_lane_delete _
                 | Nav.Task_transition_form _
                 | Nav.Goal_upsert_form _
                 | Nav.Board_delete_post _
@@ -908,6 +969,26 @@ let render_inline_action_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                   (Cell_grid.put_text ~clip:er grid ~x:er.x ~y:er.y
                      ~style:whisper_st
                      (Grapheme.truncate_to_width ~max_width:er.w hint))
+            | Nav.Runtime_lane_create | Nav.Runtime_lane_edit _ ->
+                let rts = Runtime_store.runtime_options model.runtime in
+                let hint =
+                  if rts = [] then
+                    Say.resolve lang
+                      (Say.make ~ko:"가용 런타임 목록 로딩 중..."
+                         ~en:"Available runtimes loading...")
+                  else
+                    let sample =
+                      rts
+                      |> List.filteri (fun i _ -> i < 5)
+                      |> List.map (fun (r : Wire_runtime.runtime_option) -> r.id)
+                      |> String.concat ", "
+                    in
+                    "Runtimes: " ^ sample
+                in
+                ignore
+                  (Cell_grid.put_text ~clip:er grid ~x:er.x ~y:er.y
+                     ~style:whisper_st
+                     (Grapheme.truncate_to_width ~max_width:er.w hint))
             | Nav.Task_create_form | Nav.Task_link_goal _ ->
                 let goals = Work_store.goals model.work in
                 let hint =
@@ -949,8 +1030,8 @@ let render_inline_action_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                   | [] ->
                       Say.resolve lang
                         (Say.make
-                           ~ko:"보유 런타임 없음 ([@] 계정에서 프로바이더 연결 또는 직접 입력)"
-                           ~en:"No owned runtimes loaded (press [@] Account or enter runtime_id)")
+                           ~ko:"고를 수 있는 내 모델이 없습니다 ([@] 계정에서 계정을 연결하세요)"
+                           ~en:"You have no model to choose (connect an account in [@] Account)")
                   | xs ->
                       let sample =
                         xs
@@ -959,7 +1040,9 @@ let render_inline_action_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                                r.runtime_id)
                         |> String.concat ", "
                       in
-                      "[←→] Runtimes: " ^ sample
+                      Say.resolve lang
+                        (Say.make ~ko:("[←→] 내 모델: " ^ sample)
+                           ~en:("[←→] My models: " ^ sample))
                 in
                 ignore
                   (Cell_grid.put_text ~clip:er grid ~x:er.x ~y:er.y
@@ -1055,6 +1138,9 @@ let render_inline_action_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
             | Nav.Goal_confirmation_proof
             | Nav.Memory_act_form
             | Nav.Wiki_edit_form
+            | Nav.Runtime_assign_form
+            | Nav.Setup_account_key_form
+            | Nav.Setup_login_start_form
             | Nav.Btw_query
                 | Nav.Gate_reject _
                 | Nav.Verification_reject _
@@ -1075,9 +1161,12 @@ let render_inline_action_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                 | Nav.Prompt_override_form _
                 | Nav.Preset_create_form
                 | Nav.Runtime_param_set_form _
+                | Nav.Default_route_edit
+                | Nav.Lane_rename_form _
                 | Nav.Addon_decl_form _
                 | Nav.Addon_act_form _
                 | Nav.Browser_interact_form _
+                | Nav.Runtime_lane_delete _
                 | Nav.Task_transition_form _
                 | Nav.Goal_upsert_form _
                 | Nav.Board_delete_post _

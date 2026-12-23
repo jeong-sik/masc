@@ -105,20 +105,30 @@ Module Guest.
         rewrite guest. reflexivity.
       Qed.
 
-      (** A Slack button carries a team even when its writer's original
-          thread entry did not. The writer cannot approve this request
-          under either recording, even if now linked to an operator. *)
-      Theorem writer_cannot_approve
+      (** The host chooses one check. The Slack identity check uses the
+          registered owner and a Keeper-specific lookup. The manager
+          check uses the turn principal and a separate authorship lookup.
+          Compare them on the same reviewer, even when the original
+          writer was recorded without a team. *)
+      Theorem recorded_writer_checks
         (s_eqb : S -> S -> bool)
         (peq : forall a b, p_eqb a b = true <-> a = b)
         (seq : forall a b, s_eqb a b = true <-> a = b)
         is_operator linked_users ids team user :
         In (T.Slack_account (Some team) user) ids \/
         In (T.Slack_account None user) ids ->
+        let reviewer := T.Slack_account (Some team) user in
+        (forall owner (owner_fact : S -> S -> T.account_fact P),
+          T.same_as p_eqb owner_fact (T.Person owner) reviewer = true <->
+          owner_fact team user = T.Linked owner true) /\
         T.answer_accepted p_eqb s_eqb is_operator fact linked_users resumed
-          (T.Recorded ids) (T.Slack_account (Some team) user) = false.
+          (T.Recorded ids) reviewer = false.
       Proof.
-        intros [recorded|recorded].
+        intro recorded. cbv zeta. split.
+        { intros owner owner_fact. cbn [T.same_as].
+          destruct (owner_fact team user) as [person [|]| | |]; try (split; discriminate).
+          rewrite peq. split; congruence. }
+        destruct recorded as [recorded|recorded].
         - apply (@T.a_recorded_writer_cannot_answer P S p_eqb peq s_eqb seq);
             [exact recorded | apply resumed_writer_visible].
         - apply (@T.a_teamless_writer_cannot_answer P S p_eqb s_eqb seq);

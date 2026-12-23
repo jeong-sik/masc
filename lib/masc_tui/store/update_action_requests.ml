@@ -95,6 +95,29 @@ let refresh ~now (m : Model.t) =
       else next
     in
     let view_cmds = View_fetches.fetches_for_current_view ~force:true target in
+    let probe_cmd =
+      match next.nav.workspace, next.runtime.active_tab with
+      | Nav.Runtime, (Nav.Runtime_failover_lanes | Nav.Runtime_quotas_credits) ->
+          [
+            Cmd.Http_get
+              {
+                epoch = next.epoch;
+                req = Cmd.Get_runtime_probe { force = true };
+              };
+          ]
+      | ( ( Nav.Pulse
+          | Nav.Work
+          | Nav.Knowledge
+          | Nav.Keepers
+          | Nav.Infra )
+        , _ )
+      | ( Nav.Runtime
+        , ( Nav.Runtime_efficiency_spend
+          | Nav.Runtime_tools_usage
+          | Nav.Runtime_connectors
+          | Nav.Runtime_addons_browser ) ) ->
+          []
+    in
     let next, diagram_cmds =
       if Option.is_some (Memory_diagram.active_diagram next) then
         Update_nav.refresh_open_memory_diagram ~now next
@@ -159,7 +182,7 @@ let refresh ~now (m : Model.t) =
         | None -> refreshing
         | Some note -> Say.concat ~sep:" · " [ refreshing; note ])
         next
-    , view_cmds @ diagram_cmds @ oauth_refresh_cmd )
+    , view_cmds @ probe_cmd @ diagram_cmds @ oauth_refresh_cmd )
 
 let draft_wardrobe_request ~now (m : Model.t) =
   match active_wardrobe_target m, Rbac_policy.can_chat_with_keeper m.auth_session with
@@ -735,8 +758,19 @@ let entity_approve_or_assign ~now (m : Model.t) =
         | Nav.Keepers
           when (m.nav.pane_index >= 1 || Model.is_zoomed_active m)
                && Nav.equal_keeper_tab m.fleet.keeper_dive_tab
-                    Nav.Keeper_config ->
-            open_models m
+                    Nav.Keeper_config -> (
+            match Model.selected_keeper_name m with
+            | Some name ->
+                let runtime_default =
+                  match Observed.to_option m.runtime.runtime_config_raw with
+                  | Some meta ->
+                      Option.value (List.assoc_opt name meta.assignments)
+                        ~default:""
+                  | None -> ""
+                in
+                open_runtime_assign_modal m ~keeper_default:name
+                  ~runtime_default ()
+            | None -> (m, []))
         | Nav.Runtime -> (
             if
               Nav.equal_runtime_tab m.runtime.active_tab
@@ -754,9 +788,38 @@ let entity_approve_or_assign ~now (m : Model.t) =
                   with
                   | Rbac.Denied reason -> rbac_denied_toast ~now reason m
                   | Rbac.Allowed ->
-                      restore_preset_on_second_press ~now ~name:p.name m)
+                      ( Model.with_toast ~now ~level:Model.Toast_info
+                          (Say.make
+                             ~ko:
+                               ("프리셋 복원 중 (자동 백업 _autosave): "
+                                ^ p.name)
+                             ~en:
+                               ("Restoring preset (autosaving _autosave): "
+                                ^ p.name))
+                          m
+                      , [
+                          Cmd.Http_post
+                            {
+                              epoch = m.epoch;
+                              req =
+                                Cmd.Post_preset_restore { name = p.name };
+                            };
+                        ] ))
               | None -> (m, [])
-            else (m, []))
+            else
+              let keeper_default =
+                Option.value (Update_nav.resolve_target_keeper m) ~default:""
+              in
+              let runtime_default =
+                match Runtime_store.selected_lane m.runtime with
+                | Some lane -> lane.id
+                | None -> (
+                    match Observed.to_option m.runtime.runtime_resolved with
+                    | Some snap ->
+                        Option.value snap.default_route ~default:""
+                    | None -> "")
+              in
+              open_runtime_assign_modal m ~keeper_default ~runtime_default ())
         | Nav.Keepers -> (
             match
               ( selected_keeper_for_lifecycle m
@@ -780,7 +843,20 @@ let configure_provider_key (m : Model.t) =
   match active_keeper_for_tab Nav.Keeper_identity m with
   | Some keeper ->
       Update_nav.open_inline_modal m (Nav.Github_token_form keeper)
-  | None -> (m, [])
+  | None ->
+  if Option.is_some m.nav.overlay || Option.is_some (Model.active_inspector m)
+  then (m, [])
+  else
+    match m.nav.workspace with
+    | Nav.Runtime ->
+        let integration_default =
+          match Observed.to_option m.runtime.setup_inventory with
+          | Some { integrations = first :: _; _ } -> first.id
+          | Some { integrations = []; _ } | None -> ""
+        in
+        open_setup_account_key_modal m ~integration_default ()
+    | Nav.Pulse | Nav.Work | Nav.Knowledge | Nav.Keepers | Nav.Infra ->
+        (m, [])
 
 let account_login ~now (m : Model.t) =
   match active_keeper_for_tab Nav.Keeper_identity m with
@@ -837,7 +913,14 @@ let account_login ~now (m : Model.t) =
                 };
             ] )
       | None -> (m, []))
-  | None -> (m, [])
+  | None ->
+  if Option.is_some m.nav.overlay || Option.is_some (Model.active_inspector m)
+  then (m, [])
+  else
+    match m.nav.workspace with
+    | Nav.Runtime -> open_setup_login_modal m ()
+    | Nav.Pulse | Nav.Work | Nav.Knowledge | Nav.Keepers | Nav.Infra ->
+        (m, [])
 
 let poll_account_login ~now (m : Model.t) =
   match active_keeper_for_tab Nav.Keeper_identity m with
@@ -881,7 +964,34 @@ let poll_account_login ~now (m : Model.t) =
     match selected_keeper_name_for_lifecycle m with
     | Some keeper ->
         open_keeper_lifecycle_modal m ~keeper ~default_action:"boot"
-    | None -> (m, [])
+    | None ->
+        if Option.is_some (Model.active_inspector m) then (m, [])
+        else
+          match m.nav.workspace with
+          | Nav.Runtime -> (
+              match Rbac.decide m.auth_session Rbac.Provider_login with
+              | Rbac.Denied reason -> rbac_denied_toast ~now reason m
+              | Rbac.Allowed ->
+              match m.runtime.setup_login with
+              | Some { Runtime_store.login_owner; login_receipt = r } ->
+                  ( Model.with_toast ~now ~level:Model.Toast_info
+                      (Say.make
+                         ~ko:("로그인 영수증 상태 조회: " ^ r.login_id)
+                         ~en:("Polling login status: " ^ r.login_id))
+                      m
+                  , [
+                      Cmd.Http_get
+                        {
+                          epoch = m.epoch;
+                          req =
+                            Cmd.Get_setup_login_status
+                              { owner = login_owner; login_id = r.login_id };
+                        };
+                    ] )
+              | None -> open_setup_login_modal m ())
+          | Nav.Pulse | Nav.Work | Nav.Knowledge | Nav.Keepers | Nav.Infra
+            ->
+              (m, [])
 
 let dismiss_errors ~now (m : Model.t) =
   if Option.is_some m.nav.overlay then (m, [])
@@ -1224,46 +1334,49 @@ let interrupt_turn ~now (m : Model.t) =
 let delete_selected ~now (m : Model.t) =
   if Option.is_some m.nav.overlay || Model.sidebar_has_focus m then (m, [])
   else
-    match selected_board_post_for_crud m with
-    | Some p ->
-        Update_nav.open_inline_modal m
-          (Nav.Board_delete_post { post_id = p.id; title = p.title })
+    match selected_lane_for_crud m with
+    | Some lane -> open_runtime_lane_delete_modal ~now m lane
     | None -> (
-        if
-          Option.is_none (Model.active_inspector m)
-          && Nav.equal_workspace m.nav.workspace Nav.Runtime
-          && Nav.equal_runtime_tab m.runtime.active_tab
-               Nav.Runtime_addons_browser
-          && not m.runtime.addon_catalog_mode
-        then
-          match Runtime_store.selected_addon_instance m.runtime with
-          | Some inst ->
-              Update_nav.open_inline_modal m
-                (Nav.Addon_detach_confirm
-                   { instance_id = inst.instance_id; title = inst.title })
-          | None -> (m, [])
-        else if Model.is_memory_explorer_surface m then
-          let knowledge =
-            Knowledge_store.set_memory_view_mode Knowledge_store.View_diff
-              m.knowledge
-          in
-          let nav =
+        match selected_board_post_for_crud m with
+        | Some p ->
+            Update_nav.open_inline_modal m
+              (Nav.Board_delete_post { post_id = p.id; title = p.title })
+        | None -> (
             if
               Option.is_none (Model.active_inspector m)
-              && Nav.equal_workspace m.nav.workspace Nav.Keepers
-            then { m.nav with keeper_detail_scroll_offset = 0 }
-            else m.nav
-          in
-          let next = { m with nav; knowledge } in
-          (next, View_fetches.fetches_for_current_view next)
-        else if Model.is_keeper_config_active m then
-          dry_run_keeper_config ~now m
-        else
-          match selected_keeper_name_for_lifecycle m with
-          | Some keeper ->
-              Update_nav.open_inline_modal m
-                (Nav.Keeper_purge_confirm { keeper })
-          | None -> (m, []))
+              && Nav.equal_workspace m.nav.workspace Nav.Runtime
+              && Nav.equal_runtime_tab m.runtime.active_tab
+                   Nav.Runtime_addons_browser
+              && not m.runtime.addon_catalog_mode
+            then
+              match Runtime_store.selected_addon_instance m.runtime with
+              | Some inst ->
+                  Update_nav.open_inline_modal m
+                    (Nav.Addon_detach_confirm
+                       { instance_id = inst.instance_id; title = inst.title })
+              | None -> (m, [])
+            else if Model.is_memory_explorer_surface m then
+              let knowledge =
+                Knowledge_store.set_memory_view_mode Knowledge_store.View_diff
+                  m.knowledge
+              in
+              let nav =
+                if
+                  Option.is_none (Model.active_inspector m)
+                  && Nav.equal_workspace m.nav.workspace Nav.Keepers
+                then { m.nav with keeper_detail_scroll_offset = 0 }
+                else m.nav
+              in
+              let next = { m with nav; knowledge } in
+              (next, View_fetches.fetches_for_current_view next)
+            else if Model.is_keeper_config_active m then
+              dry_run_keeper_config ~now m
+            else
+              match selected_keeper_name_for_lifecycle m with
+              | Some keeper ->
+                  Update_nav.open_inline_modal m
+                    (Nav.Keeper_purge_confirm { keeper })
+              | None -> (m, [])))
 
 let link_task_goal ~now (m : Model.t) =
   if Option.is_some m.nav.overlay || Model.sidebar_has_focus m then (m, [])

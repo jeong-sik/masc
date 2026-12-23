@@ -185,8 +185,8 @@ Pulse 계획은 다른 화면의 시작 읽기도 맡았다. TUI 는 Pulse 에�
 | `repositories` | 저장소 목록과 저장소별 상세 | `Cmd.Get_repositories` | Infra 의 Repos 탭. 목록만 읽고, 답이 오면 고른 저장소의 상세를 읽는다 |
 | `harness_verdicts` | harness 판정 | `Cmd.Get_harness_health` | Work 의 Harness 탭 |
 | `clients` | MCP 클라이언트 목록 | `Cmd.Get_mcp_clients` | Runtime 의 Connectors 탭 |
-| `account_emails` | setup inventory | `Cmd.Get_setup_inventory` | Keepers 목록 |
-| `keeper_costs` | Keeper 비용 | `Cmd.Get_keeper_costs` | Pulse, Keepers 목록, Runtime 의 Efficiency 탭, 대상 Keeper 가 있는 context drawer |
+| `account_emails` | setup inventory | `Cmd.Get_setup_inventory` | Account 창, Keepers 목록, Runtime 의 Quotas·Failover lanes 탭 |
+| `keeper_costs` | Keeper 비용 | `Cmd.Get_keeper_costs` | Pulse, Keepers 목록, Runtime 의 Quotas·Efficiency 탭, 대상 Keeper 가 있는 context drawer |
 | `keeper_metrics` | 알림이 이름을 준 Keeper 의 지표. 이름이 없으면 모든 Keeper 의 지표 | `Cmd.Get_keeper_metrics` | 그 Keeper 를 골랐고 Trace 의 지표 구역이 보일 때 |
 
 - Keepers 목록은 개인 모드가 아닐 때만 해당한다.

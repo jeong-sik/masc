@@ -113,11 +113,14 @@ type get_request =
   | Get_models_metrics of { window_minutes : int; bucket_minutes : int }
   | Get_runtime_metrics
   | Get_runtime_resolved
-  | Get_model_settings
-  | Get_model_connections
   | Get_runtime_accounts
+  | Get_runtime_config_raw
   | Get_setup_inventory
-  | Get_setup_login_status of { login_id : string }
+  | Get_setup_login_status of {
+      owner : Wire_runtime.setup_login_owner;
+      login_id : string;
+    }
+  | Get_runtime_probe of { force : bool }
   | Get_exact_lane_runs of { limit : int }
   | Get_tool_series of Tool_usage.request
   | Get_tools_catalog of { keeper : string option }
@@ -208,6 +211,8 @@ type get_request =
   | Get_preset_show of { name : string }
   | Get_runtime_params
   | Get_exact_lane_run_detail of { run_id : string }
+  | Get_verification_runs
+  | Get_goal_verification_runs
   | Get_goal_confirmation of { goal_id : string }
   | Get_lane_addon_declaration of { source_path : string }
   | Get_lane_addon_action_status of {
@@ -259,40 +264,70 @@ type post_request =
       keeper : string;
       act : Wire_knowledge.memory_recovery_act;
     }
-  | Post_models of {
-      expected_revision : string;
-      changes : Wire_models_write.changes;
+  | Post_runtime_assignment of {
+      keeper_name : string;
+      runtime_id : string option;
+      source_revision : string option;
+      previous_runtime_id : string option;
     }
-  | Post_model_account_key of {
-      attempt : int;
-      account : string;
+  | Post_runtime_default_route of { runtime_id : string }
+  | Post_runtime_lane_create of {
+      lane_id : string;
+      kind : Wire_runtime.lane_kind;
+      runtime_ids : string list;
+    }
+  | Post_runtime_lane_update of {
+      lane_id : string;
+      kind : Wire_runtime.lane_kind;
+      runtime_ids : string list;
+      expected_source_revision : string option;
+    }
+  | Post_runtime_lane_delete of {
+      lane_id : string;
+      expected_source_revision : string option;
+    }
+  | Post_setup_account_key of {
+      integration_id : string;
       key : string;
-      revision : string;
+      source_revision : string;
+      expected_scope_id : string option;
     }
-  | Post_model_login of {
-      attempt : int;
-      login : string;
-      request : Wire_model_login.request;
-    }
-  | Post_model_login_removal of { attempt : int; service : string; login : string }
-  | Post_model_listing of { account : string }
   | Post_ma_setup_account_key of {
       integration_id : string;
       key : string;
     }
   | Post_setup_account_verify of Account_store.verification_request
+  | Post_setup_account_removal_preview of {
+      request_id : int;
+      scope_id : string;  (** the operator account the preview is for *)
+      integration_id : string;
+    }
+  | Post_setup_account_remove of {
+      request_id : int;
+      scope_id : string;
+      integration_id : string;
+      revision : string;  (** the revision its preview answered with *)
+    }
   | Post_setup_login_start of {
+      owner : Wire_runtime.setup_login_owner;
       attempt : int;
           (** this start's number from {!Runtime_store.begin_setup_login};
               its stream's messages carry it back *)
       integration_id : string;
+      expected_scope_id : string option;
+          (** Selected runtime account for operator logins. Personal accounts
+              are created from a template and name no operator scope. *)
       terminal_size : (int * int) option;
     }
   | Post_setup_login_input of {
+      owner : Wire_runtime.setup_login_owner;
       login_id : string;
       input : Wire_runtime.setup_login_input;
     }
-  | Post_setup_login_cancel of { login_id : string }
+  | Post_setup_login_cancel of {
+      owner : Wire_runtime.setup_login_owner;
+      login_id : string;
+    }
   | Post_auth_keeper_create of { keeper_id : string }
   | Post_auth_keeper_assign of {
       keeper_id : string;
@@ -553,6 +588,11 @@ type post_request =
       modal_submission_id : int option;
     }
   | Post_runtime_param_clear of { param_key : string }
+  | Post_runtime_routing_action of {
+      action : Wire_runtime.runtime_routing_action;
+      label : Say.t;
+    }
+  | Post_runtime_config_raw_preview of { source_text : string }
   | Post_lane_addon_declaration_save of {
       mode : [ `Create | `Save ];
       file_name : string;
@@ -623,8 +663,6 @@ type stream_post_request =
       is_btw : bool;
     }
   | Stream_github_login of { keeper : string }
-  | Stream_model_login of { attempt : int; start : Wire_model_login.start }
-  | Stream_model_check of { attempt : int; steps : Wire_models.spec list }
 
 type voice_cmd =
   | Start_ptt of { device : string option }
@@ -684,7 +722,6 @@ type t =
       chart : Masc_tui_ui.Memory_lineage.multi_diagram;
     }
   | Cancel_memory_diagram
-  | Hang_up_models
   | Fetch_artifact_and_copy of {
       epoch : Epoch.t;
       id : string;
@@ -845,12 +882,12 @@ let get_request_path = function
       Wire_runtime.models_metrics_path ~window_minutes ~bucket_minutes
   | Get_runtime_metrics -> Wire_runtime.runtime_metrics_path
   | Get_runtime_resolved -> Wire_runtime.runtime_resolved_path
-  | Get_model_settings -> Wire_models_read.path
-  | Get_model_connections -> Wire_model_connections.path
   | Get_runtime_accounts -> Wire_runtime.runtime_accounts_path
+  | Get_runtime_config_raw -> Wire_runtime.runtime_config_raw_read_path
   | Get_setup_inventory -> Wire_runtime.setup_inventory_read_path
-  | Get_setup_login_status { login_id } ->
-      Wire_runtime.setup_login_status_path ~login_id
+  | Get_setup_login_status { owner; login_id } ->
+      Wire_runtime.setup_login_status_path owner ~login_id
+  | Get_runtime_probe { force } -> Wire_runtime.runtime_probe_path ~force ()
   | Get_exact_lane_runs { limit } -> Wire_runtime.exact_lane_runs_path ~limit
   | Get_tool_series query -> Tool_usage.path query
   | Get_tools_catalog { keeper } -> Wire_runtime.dashboard_tools_path ?keeper ()
@@ -942,6 +979,8 @@ let get_request_path = function
   | Get_runtime_params -> Wire_runtime.runtime_params_path
   | Get_exact_lane_run_detail { run_id } ->
       Wire_runtime.exact_lane_run_detail_path ~run_id
+  | Get_verification_runs -> Wire_runtime.verification_runs_path
+  | Get_goal_verification_runs -> Wire_runtime.goal_verification_runs_path
   | Get_goal_confirmation { goal_id } ->
       Wire_work.goal_confirmation_get_path ~goal_id
   | Get_lane_addon_declaration { source_path } ->
@@ -962,18 +1001,22 @@ let post_request_path = function
   | Post_verification_verdict _ -> Wire_work.verification_verdict_path
   | Post_memory_act { keeper; _ } ->
       Wire_knowledge.keeper_memory_act_path ~keeper
-  | Post_models { changes; _ } -> Wire_models_write.path changes
-  | Post_model_account_key _ -> Wire_runtime.setup_credential_path
-  | Post_model_login { login; request; _ } -> Wire_model_login.path ~login request
-  | Post_model_login_removal _ -> Wire_model_kept_login.path
-  | Post_model_listing _ -> Wire_model_listing.path
+  | Post_runtime_assignment _ -> Wire_runtime.runtime_assignment_path
+  | Post_runtime_default_route _
+  | Post_runtime_lane_create _
+  | Post_runtime_lane_update _
+  | Post_runtime_lane_delete _ ->
+      Wire_runtime.runtime_routing_path
+  | Post_setup_account_key _ -> Wire_runtime.setup_credential_path
   | Post_ma_setup_account_key _ -> Wire_account.setup_accounts_key_path
   | Post_setup_account_verify _ -> Wire_account.setup_accounts_verify_path
-  | Post_setup_login_start _ -> Wire_runtime.setup_login_start_path
-  | Post_setup_login_input { login_id; _ } ->
-      Wire_runtime.setup_login_input_path ~login_id
-  | Post_setup_login_cancel { login_id } ->
-      Wire_runtime.setup_login_cancel_path ~login_id
+  | Post_setup_account_removal_preview _ -> Wire_runtime.setup_account_removal_path
+  | Post_setup_account_remove _ -> Wire_runtime.setup_account_remove_path
+  | Post_setup_login_start { owner; _ } -> Wire_runtime.setup_login_start_path owner
+  | Post_setup_login_input { owner; login_id; _ } ->
+      Wire_runtime.setup_login_input_path owner ~login_id
+  | Post_setup_login_cancel { owner; login_id } ->
+      Wire_runtime.setup_login_cancel_path owner ~login_id
   | Post_auth_keeper_create _ -> Wire_personal_keepers.keepers_path
   | Post_auth_keeper_assign _ -> Wire_personal_keepers.assign_path
   | Post_auth_keeper_conversation_start _ ->
@@ -1064,6 +1107,9 @@ let post_request_path = function
   | Post_preset_delete _ -> Wire_runtime.preset_delete_path
   | Post_runtime_param_set _ -> Wire_runtime.runtime_param_set_path
   | Post_runtime_param_clear _ -> Wire_runtime.runtime_param_clear_path
+  | Post_runtime_routing_action _ -> Wire_runtime.runtime_routing_path
+  | Post_runtime_config_raw_preview _ ->
+      Wire_runtime.runtime_config_raw_preview_path
   | Post_lane_addon_declaration_save _ ->
       Wire_runtime.lane_addon_declaration_save_path
   | Post_lane_addon_observe _ -> Wire_runtime.lane_addon_observe_path
@@ -1108,12 +1154,15 @@ let mcp_tool_name_of_post_request = function
   | Post_goal_transition _
   | Post_goal_confirmation _
   | Post_verification_verdict _
-  | Post_models _
-  | Post_model_account_key _
-  | Post_model_login _
-  | Post_model_login_removal _
-  | Post_model_listing _
   | Post_memory_act _
+  | Post_runtime_assignment _
+  | Post_runtime_default_route _
+  | Post_runtime_lane_create _
+  | Post_runtime_lane_update _
+  | Post_runtime_lane_delete _
+  | Post_setup_account_key _
+  | Post_setup_account_removal_preview _
+  | Post_setup_account_remove _
   | Post_ma_setup_account_key _
   | Post_setup_account_verify _
   | Post_setup_login_start _
@@ -1162,6 +1211,8 @@ let mcp_tool_name_of_post_request = function
   | Post_discord_reply _
   | Post_keeper_operator_note _
   | Post_keeper_run_next _
+  | Post_runtime_routing_action _
+  | Post_runtime_config_raw_preview _
   | Post_lane_addon_declaration_save _
   | Post_lane_addon_observe _
   | Post_lane_addon_retain _
@@ -1192,22 +1243,40 @@ let post_request_body = function
       Wire_work.encode_verification_verdict ~task_id ~verification_id ~verdict
         ~notes
   | Post_memory_act { act; _ } -> Wire_knowledge.encode_memory_act_request act
-  | Post_models { expected_revision; changes } ->
-      Wire_models_write.body ~expected_revision changes
-  | Post_model_account_key { account; key; revision; attempt = _ } ->
-      Wire_runtime.encode_setup_credential ~provider_id:account ~secret:key
-        ~source_revision:revision
-  | Post_model_login { request; attempt = _; login = _ } -> Wire_model_login.body request
-  | Post_model_login_removal { service; login; attempt = _ } ->
-      Wire_model_kept_login.body ~service ~login
-  | Post_model_listing { account } -> Wire_model_listing.body ~account
+  | Post_runtime_assignment
+      { keeper_name; runtime_id; source_revision; previous_runtime_id } ->
+      Wire_runtime.encode_runtime_assignment ~keeper_name ~runtime_id
+        ~source_revision ~previous_runtime_id ()
+  | Post_runtime_default_route { runtime_id } ->
+      Wire_runtime.encode_runtime_default_route ~runtime_id
+  | Post_runtime_lane_create { lane_id; kind; runtime_ids } ->
+      Wire_runtime.encode_runtime_lane_create ~lane_id ~kind ~runtime_ids
+  | Post_runtime_lane_update
+      { lane_id; kind; runtime_ids; expected_source_revision } ->
+      Wire_runtime.encode_runtime_lane_update ~lane_id ~kind ~runtime_ids
+        ?expected_source_revision ()
+  | Post_runtime_lane_delete { lane_id; expected_source_revision } ->
+      Wire_runtime.encode_runtime_lane_delete ~lane_id
+        ?expected_source_revision ()
+  | Post_setup_account_key { integration_id; key; source_revision; expected_scope_id } ->
+      Wire_runtime.encode_setup_credential ~provider_id:integration_id
+        ~secret:key ~source_revision ?expected_scope_id ()
   | Post_ma_setup_account_key { integration_id; key } ->
       Wire_account.encode_key_register ~integration_id ~key
-  | Post_setup_account_verify { subject; model; _ } ->
+  | Post_setup_account_verify { subject; model; effort; thinking; request_id = _ } ->
       Wire_account.encode_account_verify ~provider_account_id:subject.provider_account_id ~model
-  | Post_setup_login_start { attempt = _; integration_id; terminal_size } ->
-      Wire_runtime.encode_setup_account_login_start ~integration_id ?terminal_size ()
-  | Post_setup_login_input { login_id = _; input } ->
+        ~effort ~thinking
+  | Post_setup_account_removal_preview { integration_id; _ } ->
+      Wire_runtime.encode_account_removal_preview ~integration_id
+  | Post_setup_account_remove { integration_id; revision; _ } ->
+      Wire_runtime.encode_account_remove ~integration_id ~revision
+  | Post_setup_login_start
+      { owner = (_ : Wire_runtime.setup_login_owner); attempt = _; integration_id;
+        expected_scope_id; terminal_size } ->
+      Wire_runtime.encode_setup_account_login_start ~integration_id ?expected_scope_id
+        ?terminal_size ()
+  | Post_setup_login_input
+      { owner = (_ : Wire_runtime.setup_login_owner); login_id = _; input } ->
       Wire_runtime.encode_setup_login_input input
   | Post_setup_login_cancel _ -> Wire_account.encode_login_cancel ()
   | Post_auth_keeper_create { keeper_id } ->
@@ -1417,6 +1486,10 @@ let post_request_body = function
       Wire_runtime.encode_runtime_param_set ~param_key ~value
   | Post_runtime_param_clear { param_key } ->
       Wire_runtime.encode_runtime_param_clear ~param_key
+  | Post_runtime_routing_action { action; _ } ->
+      Wire_runtime.encode_runtime_routing_action action
+  | Post_runtime_config_raw_preview { source_text } ->
+      Wire_runtime.encode_runtime_raw_preview ~source_text
   | Post_lane_addon_declaration_save
       { mode; file_name; source_text; expected_source_revision } ->
       Wire_runtime.encode_addon_declaration_save ~mode ~file_name ~source_text
@@ -1482,7 +1555,6 @@ let rec flatten_one acc = function
     | Copy_clipboard _
     | Render_memory_diagram _
     | Cancel_memory_diagram
-    | Hang_up_models
     | Fetch_artifact_and_copy _
     | Export_artifact _
     | Upload_attachment_file _
@@ -1504,10 +1576,6 @@ let flatten cmds = List.rev (List.fold_left flatten_one [] cmds)
 
 let standard_timeout_sec = 12.0
 let heavy_timeout_sec = 30.0
-
-(* Before it saves an account the server asks the address a person gave, and then
-   the same one with [/v1] after it, 15 s each. *)
-let connection_timeout_sec = 45.0
 
 (* The route reads the file in the Keeper's sandbox, runs the server for one
    question and resolves the answer's paths there: by the server's default
@@ -1556,6 +1624,8 @@ let timeout_sec_for_get : get_request -> float = function
   | Get_preset_show _
   | Get_runtime_params
   | Get_exact_lane_run_detail _
+  | Get_verification_runs
+  | Get_goal_verification_runs
   | Get_goal_confirmation _
   | Get_lane_addon_declaration _
   | Get_lane_addon_action_status _
@@ -1607,10 +1677,10 @@ let timeout_sec_for_get : get_request -> float = function
   | Get_models_metrics _
   | Get_runtime_metrics
   | Get_runtime_resolved
-  | Get_model_settings
-  | Get_model_connections
   | Get_runtime_accounts
+  | Get_runtime_config_raw
   | Get_setup_inventory
+  | Get_runtime_probe _
   | Get_exact_lane_runs _
   | Get_tool_series _
   | Get_tools_catalog _
@@ -1663,7 +1733,6 @@ type post_wait = Within of float | Until_answer
 let wait_for_post : post_request -> post_wait = function
   (* The server answers a personal Keeper turn when the client ends it. *)
   | Post_auth_keeper_turn _ -> Until_answer
-  | Post_models { changes = Connect _; _ } -> Within connection_timeout_sec
   | Post_setup_account_verify _ -> Within Wire_account.Verification.reply_timeout_s
   (* Standard tier: quick mutations *)
   | Post_ask_answer _
@@ -1678,10 +1747,14 @@ let wait_for_post : post_request -> post_wait = function
   | Post_board_pin _
   | Post_board_delete _
   | Post_verification_verdict _
-  | Post_models { changes = Edit _ | Undo _; _ }
-  | Post_model_account_key _
-  | Post_model_login _
-  | Post_model_login_removal _
+  | Post_runtime_assignment _
+  | Post_runtime_default_route _
+  | Post_runtime_lane_create _
+  | Post_runtime_lane_update _
+  | Post_runtime_lane_delete _
+  | Post_setup_account_key _
+  | Post_setup_account_removal_preview _
+  | Post_setup_account_remove _
   | Post_ma_setup_account_key _
   | Post_setup_login_input _
   | Post_setup_login_cancel _
@@ -1734,6 +1807,8 @@ let wait_for_post : post_request -> post_wait = function
   | Post_preset_delete _
   | Post_runtime_param_set _
   | Post_runtime_param_clear _
+  | Post_runtime_routing_action _
+  | Post_runtime_config_raw_preview _
   | Post_lane_addon_declaration_save _
   | Post_lane_addon_observe _
   | Post_lane_addon_retain _
@@ -1751,7 +1826,6 @@ let wait_for_post : post_request -> post_wait = function
   | Post_oauth_identity_refresh _
   | Post_oauth_login _
   | Post_browser_tabs _
-  | Post_model_listing _
   | Post_setup_login_start _
   | Post_repo_add _
   | Post_github_token _

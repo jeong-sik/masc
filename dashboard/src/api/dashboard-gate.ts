@@ -861,34 +861,34 @@ function decodeSetGateModeResponse(raw: unknown, requestedMode: GateMode): SetGa
 
   if (
     status === 'completed'
-    && (mode !== 'auto_judge' || recoveryError !== null || recoveryFailureCount !== 0)
+    && (mode === 'manual' || recoveryError !== null || recoveryFailureCount !== 0)
   ) {
     return gateModeProtocolDrift(
-      'completed recovery requires auto_judge mode and no owner failures',
+      'completed recovery requires a mode that starts the judge and no owner failures',
     )
   }
   if (
     status === 'partial'
-    && (mode !== 'auto_judge' || recoveryError !== null || recoveryFailureCount === 0)
+    && (mode === 'manual' || recoveryError !== null || recoveryFailureCount === 0)
   ) {
     return gateModeProtocolDrift(
-      'partial recovery requires auto_judge mode and owner failures',
+      'partial recovery requires a mode that starts the judge and owner failures',
     )
   }
   if (status === 'failed'
-      && (mode !== 'auto_judge' || recoveryError === null
+      && (mode === 'manual' || recoveryError === null
         || started !== 0 || queued !== 0 || recoveryFailureCount !== 0
         || recoveryBlockers.length !== 0)) {
     return gateModeProtocolDrift(
-      'failed recovery requires auto_judge mode, an error, and zero outcomes',
+      'failed recovery requires a mode that starts the judge, an error, and zero outcomes',
     )
   }
   if (status === 'not_requested'
-      && (mode === 'auto_judge' || recoveryError !== null
+      && (mode !== 'manual' || recoveryError !== null
         || started !== 0 || queued !== 0 || recoveryFailureCount !== 0
         || recoveryBlockers.length !== 0)) {
     return gateModeProtocolDrift(
-      'not_requested recovery requires a non-auto mode and zero outcomes',
+      'not_requested recovery requires manual mode and zero outcomes',
     )
   }
 

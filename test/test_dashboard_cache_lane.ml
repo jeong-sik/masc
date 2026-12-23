@@ -257,10 +257,33 @@ let test_two_io_refreshes_share_the_one_worker () =
           (fun () -> Eio.Promise.await b.returned))))
 ;;
 
+let test_fresh_read_cannot_restore_an_expired_observation () =
+  with_pool (fun ~clock ->
+    Dashboard_cache.For_testing.with_default_clock clock (fun () ->
+      let exception Incomplete in
+      let from = "complete" and key = "expired" in
+      let read key value =
+        Dashboard_cache.get_or_compute_fresh key ~ttl:60.
+          (Pool_work.cpu ~name:__FUNCTION__ value)
+      in
+      let before = `String "before" and after = `String "after" in
+      check json "warm" before (read from (fun () -> before));
+      Dashboard_cache.seed_stale_from_if_missing key ~from ~stale_for:60.;
+      check (option json) "expired computed value" (Some before) (Dashboard_cache.peek key);
+      for _ = 1 to 2 do
+        check_raises "partial read reaches this caller" Incomplete (fun () ->
+          ignore (read key (fun () -> raise_notrace Incomplete)))
+      done;
+      check json "a repaired store can fill immediately" after (read key (fun () -> after));
+      check json "fresh hit" after (read key (fun () -> failwith "should not compute"))))
+;;
+
 let () =
   run "Dashboard_cache lane"
     [ ( "rfc-0204 3.4"
-      , [ test_case "a stale refresh forked by a read is background work" `Quick
+      , [ test_case "an expired observation cannot hide a partial read" `Quick
+            test_fresh_read_cannot_restore_an_expired_observation
+        ; test_case "a stale refresh forked by a read is background work" `Quick
             test_a_stale_refresh_forked_by_a_read_is_background_work
         ; test_case "a compute a read waits for is a read" `Quick
             test_a_compute_a_read_waits_for_is_a_read

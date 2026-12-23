@@ -347,16 +347,16 @@ describe('Wave 4 Keepers RBAC matrix & zero single-user jargon', () => {
       }
 
       // TopBar on /keepers/k-alpha/chat shows all 5 grouped Keeper L1 tabs
-      resetRouterForTests('/keepers/k-alpha/chat')
       await act(async () => {
+        resetRouterForTests('/keepers/k-alpha/chat')
         render(html`<${TopBar} />`, { container })
       })
       const keeperSubtabs = [...container.querySelectorAll('.ap-subtab')].map((el) => el.getAttribute('data-subtab'))
       expect(keeperSubtabs).toEqual(['chat', 'memory', 'workspace', 'portrait-candle', 'settings'])
 
       // TopBar on /runtime/tools shows the 4 grouped Observability L1 tabs while OBSERVABILITY_SUBROUTES & CommandPalette expose unified /runtime/prompts
-      resetRouterForTests('/runtime/tools')
       await act(async () => {
+        resetRouterForTests('/runtime/tools')
         render(html`<${TopBar} />`, { container })
       })
       const runtimeSubtabs = [...container.querySelectorAll('.ap-subtab')].map((el) => el.getAttribute('data-subtab'))

@@ -1,55 +1,57 @@
 /** What a row says once it has an account in hand: who calls it now, whether it answers, and what can be done about it. */
 
 import { useEffect, useRef, useState } from 'react'
-import { resolveCopy, type BilingualCopy } from '../../../lib/copy'
+import { resolveCopy } from '../../../lib/copy'
 import { html } from '../../../lib/html'
 import { keeperPath, ROUTE } from '../../../routes/paths'
 import type { ModelSettings } from '../model-types'
 import { useModels } from '../models-view'
-import { accountName, jobWords, say, seatWords } from '../words'
-import { ASKING, NOT_ASKED, same, verdictOf, type Verdict } from './check-words'
+import { credentialIn } from '../standing-words'
+import { accountName, say } from '../words'
+import { ASKING, NOT_HEARD, notAsked, verdictOf, type Verdict } from './check-words'
 import type { ConnectFlow } from './connect-flow'
-import { BusyLine, isFocusLost, OutcomeLines, Press, TerminalLogin } from './connect-parts'
-import { callersIn, canTakeOut, FIRST_ORDER, planFor, quotedNames, type Callers, type CallPlan, type Put } from './connect-plan'
+import { BusyLine, isFocusLost, OutcomeLines, Press, ProgramKey, TerminalLogin } from './connect-parts'
+import { callersIn, planFor, turnWords, type CallPlan, type Picked } from './connect-plan'
 import type { ConnectableService } from './connections-read'
 import { KeyForm } from './key-forms'
 import { LoginProgress } from './login-form'
+import { placeWords } from './place-words'
 import { PlanLine } from './plan-line'
 import type { Check, RowAccount, RowState } from './row-state'
+import type { LoginInput } from './sign-in'
 import { serviceOfAccount } from './step-to-ask'
+import { canTakeOut, losesWith, staysBehind } from './take-out'
+import { losesNothing, TakeOutAsk } from './take-out-ask'
+import { SeeOrders } from './to-orders'
 import { wayBackIn } from './way-back-in'
 
-/** `null` while there is no model to ask it for. */
+/** `null` while there is no model to ask it for, or the account is gone. */
 function verdictFor(check: Check, name: string, settings: ModelSettings): Verdict | null {
   switch (check.kind) {
     case 'asking':
       return ASKING
     case 'nothing':
       return null
+    case 'unasked':
+      return notAsked(check.message)
+    case 'cut':
+      return NOT_HEARD
     case 'over': {
       const service = serviceOfAccount(settings, name)
-      return check.heard && service ? verdictOf(check.heard.answer, { model: check.heard.model, service }, settings) : NOT_ASKED
+      if (!service) return null
+      const { model, answer } = check.heard
+      const isInOrder = callersIn(settings, name).orders.length > 0
+      return verdictOf(answer, { model, service, credential: credentialIn(settings, service.name, name), isInOrder }, settings)
     }
   }
-}
-
-function callersWords({ orders, jobs, seats }: Callers, put: Put): readonly BilingualCopy[] {
-  const names = quotedNames(orders.map(same))
-  const others = quotedNames([...jobs.map((job) => jobWords(job).name), ...seats.map((seat) => seatWords(seat).name)])
-  return [
-    put === 'begin' ? { ko: `첫 순서 「${FIRST_ORDER}」을 만들었습니다. 모든 Keeper가 이 계정을 씁니다.`, en: `Made the first order, “${FIRST_ORDER}”. Every Keeper uses this account.` }
-      : orders.length > 0 ? { ko: `${names.ko} 순서가 이 계정도 씁니다.`, en: `${names.en} ${orders.length === 1 ? 'uses' : 'use'} this account too.` }
-        : { ko: '아직 이 계정을 부르는 순서가 없습니다. 순서에 넣어야 Keeper가 씁니다.', en: 'No order calls this account yet. Keepers use it once it is in one.' },
-    ...(jobs.length + seats.length > 0 ? [{ ko: `이 계정도 쓰는 다른 곳: ${others.ko}`, en: `Also used by ${others.en}` }] : []),
-  ]
 }
 
 /** Where on the screen behind a person puts it into an order, when that cannot be done here. */
 function elsewhereWords(settings: ModelSettings, plan: CallPlan, hasModel: boolean): string | null {
   if (plan.kind === 'untouched') {
     return say(
-      '여기를 닫고 「새 순서」를 만드세요. 그 전에는 Keeper가 쓰던 모델을 그대로 씁니다.',
-      'Close this and make a “New order”. Until then your Keepers go on with the models they use now.',
+      '여기를 닫고, 새 순서를 만들고 Keeper를 그 순서로 옮기세요. 옮기기 전에는 쓰던 모델을 그대로 씁니다.',
+      'Close this, make a new order, and move your Keepers to it. Until you move them they go on with the models they use now.',
     )
   }
   if (plan.kind === 'called') {
@@ -95,7 +97,9 @@ export function RowResult({ flow, row, state, account, label, connectable }: Row
   const { check, connected, name } = account
   // It is open for the answer it was opened at. Once the key is replaced the account is asked again, and that closes it.
   const [keyFor, setKeyFor] = useState<Check | null>(null)
-  const [choice, setChoice] = useState<CallPlan | null>(null)
+  const [picked, setPicked] = useState<Picked | null>(null)
+  /** `kept` once the person has been asked, and keeps it. */
+  const [removal, setRemoval] = useState<'asks' | 'kept' | null>(null)
   const holder = useRef<HTMLDivElement>(null)
   useEffect(() => {
     if (!holder.current || !isFocusLost(holder.current)) return
@@ -116,7 +120,11 @@ export function RowResult({ flow, row, state, account, label, connectable }: Row
   const placeable = service && connected && callers.orders.length === 0 && phase.kind !== 'signing_in'
     ? { service: service.name, suggested: account.first, offers: service.offers }
     : null
-  const plan = placeable && (choice ?? planFor(stored, placeable))
+  const plan = placeable && planFor(stored, placeable, picked)
+  const loses = losesWith(stored, name, account.put)
+  const staying = connected && kept ? staysBehind(stored, name, account.put) : null
+  const isAskingBack = removal === 'asks' && !losesNothing(loses)
+  const takeBack = () => { void flow.takeBack(row, loses) }
   const elsewhere = plan && elsewhereWords(stored, plan, account.first !== null)
   return html`
     <div ref=${holder} className="mdl-result" tabIndex=${-1} role="group" aria-label=${label} data-testid="connect-result">
@@ -124,7 +132,7 @@ export function RowResult({ flow, row, state, account, label, connectable }: Row
         <p className="mdl-result-head">${connected
           ? say(`${label} 계정을 연결했습니다.`, `Connected the ${label} account.`)
           : resolveCopy(accountName(stored, name))}</p>
-        ${connected && kept && callersWords(callers, account.put).map((line) => html`<p key=${line.en}>${resolveCopy(line)}</p>`)}
+        ${connected && service && kept && placeWords(stored, service.name, name, account.put).map((line) => html`<p key=${line.en}>${resolveCopy(line)}</p>`)}
         ${verdict && html`
           <p className="mdl-verdict" data-tone=${verdict.tone}><span className="mdl-dot" data-tone=${verdict.tone} aria-hidden="true" />${resolveCopy(verdict.short)}</p>
           ${verdict.more.map((line) => html`<p key=${line.en} className="mdl-hint">${resolveCopy(line)}</p>`)}
@@ -133,10 +141,13 @@ export function RowResult({ flow, row, state, account, label, connectable }: Row
         ${!isReplacing && html`<${BusyLine} phase=${phase} />`}
       </div>
       ${back?.kind === 'terminal' && html`<${TerminalLogin} command=${back.command} />`}
+      ${back?.kind === 'key_of_program' && html`<${ProgramKey} />`}
       ${elsewhere !== null ? html`<p className="mdl-hint">${elsewhere}</p>`
-        : placeable && plan && html`<${PlanLine} settings=${stored} placeable=${placeable} plan=${plan} onPick=${setChoice} />`}
+        : placeable && plan && html`<${PlanLine}
+            settings=${stored} placeable=${placeable} plan=${plan} turn=${turnWords(stored, placeable.service, plan, name)} picked=${picked} onPick=${setPicked}
+          />`}
       ${phase.kind === 'signing_in' && html`
-        <${LoginProgress} login=${phase.login} onSay=${(line: string) => { void flow.say(row, line) }} onStop=${() => flow.stopSignIn(row)} />
+        <${LoginProgress} login=${phase.login} onSay=${(input: LoginInput) => { void flow.say(row, input) }} onStop=${() => flow.stopSignIn(row)} />
       `}
       ${isReplacing
         ? html`<${KeyForm}
@@ -144,16 +155,24 @@ export function RowResult({ flow, row, state, account, label, connectable }: Row
             press=${say('키 바꾸기', 'Replace the key')} waits=${say('바꾸는 중', 'Replacing')} onKey=${(key: string) => { void flow.replaceKey(row, name, key) }}
           />`
         : html`<${OutcomeLines} outcome=${outcome} />`}
-      ${phase.kind !== 'signing_in' && html`
+      ${staying !== null && html`<p className="mdl-hint">${say(
+        `계정만 끊으려면 계정 줄의 메뉴에서 [연결 끊기]를 누르세요. 「${staying}」 순서는 남습니다.`,
+        `To disconnect only the account, press Disconnect in the menu of its row. The order “${staying}” stays.`,
+      )}</p>`}
+      ${isAskingBack && html`<${TakeOutAsk} loses=${loses} isWaiting=${isWaiting} onTake=${takeBack} onKeep=${() => setRemoval('kept')} />`}
+      ${phase.kind !== 'signing_in' && !isAskingBack && html`
         <div className="mdl-form-acts">
           ${(plan?.kind === 'join' || plan?.kind === 'begin') && html`<${Press} look="primary" saves=${true} isWaiting=${isWaiting} onPress=${() => { void flow.place(row, plan) }}>${
             plan.kind === 'begin' ? say('첫 순서 만들기', 'Make the first order') : say('순서에 넣기', 'Put it into the order')
           }<//>`}
-          ${account.put === 'begin' && verdict?.tone === 'ok' && html`<${NextStep} />`}
+          ${account.put?.kind === 'begin' && verdict?.tone === 'ok' && html`<${NextStep} />`}
+          ${account.put?.kind === 'begin' && html`<${SeeOrders} />`}
           ${back?.kind === 'login' && html`<${Press} look=${backLook} isWaiting=${isWaiting} onPress=${() => { void flow.signInAgain(row, name) }}>${say('다시 로그인', 'Sign in again')}<//>`}
           ${back?.kind === 'key' && !isReplacing && html`<${Press} look=${backLook} isWaiting=${isWaiting} onPress=${() => setKeyFor(check)}>${say('키 바꾸기', 'Replace the key')}<//>`}
-          ${check.kind === 'over' && verdict?.tone !== 'ok' && html`<${Press} isWaiting=${isWaiting} onPress=${() => { void flow.ask(row, name) }}>${say('다시 불러 보기', 'Ask again')}<//>`}
-          ${connected && kept && canTakeOut(stored, name, account.put) && html`<${Press} saves=${true} isWaiting=${isWaiting} onPress=${() => { void flow.takeBack(row) }}>${say('연결 되돌리기', 'Take it back')}<//>`}
+          ${verdict && check.kind !== 'asking' && verdict.tone !== 'ok' && html`<${Press} isWaiting=${isWaiting} onPress=${() => { void flow.ask(row, name) }}>${say('다시 불러 보기', 'Ask again')}<//>`}
+          ${connected && kept && canTakeOut(stored, name, account.put) && html`<${Press}
+            saves=${true} isWaiting=${isWaiting} takesFocus=${removal === 'kept'} onPress=${losesNothing(loses) ? takeBack : () => setRemoval('asks')}
+          >${say('연결 되돌리기', 'Take it back')}<//>`}
         </div>
       `}
     </div>

@@ -396,8 +396,7 @@ val broadcast_presence : about:About.t -> Yojson.Safe.t -> unit
   - MCP resource(`lib/mcp_server_eio_protocol.ml:732`)와 게시 artifact 의 호스트 정보(`lib/server/server_routes_http_routes_published_artifacts.ml:102`)는 Admin 인지로 가른다.
     - Keeper memory 와 world memory resource 는 D7 이 `Private_read` 로 옮긴다.
   - 그래서 풀의 사람은 공유된 Keeper 의 채팅은 읽어도 그 첨부는 열지 못한다. 필요해지면 첨부도 같은 판정으로 옮긴다.
-- 주인인지로만 가르는 읽기 둘.
-  - fleet 스트림의 Keeper 이름 목록(`lib/server/server_routes_http_routes_fleet_stream.ml`)은 주인인지로 가른다. 그래서 풀의 사람은 공유된 사람 Keeper 의 이름을 이 목록에서 받지 않는다.
+- 주인인지로만 가르는 읽기 하나.
   - 주인이 미리보기에서 나눈 대화 기록(`/api/v1/auth/keepers/conversation`, `masc_my_keeper_conversation`)은 주인의 namespace 에 있고 주인만 읽는다. 풀의 사람은 `Keeper k` 주제로 두 가지만 받는다. 대화가 늘었다는 알림(`keeper_chat_appended`, 내용 없음)과 답의 끝 240바이트까지 담은 진행 frame 이다. 주인의 메시지와 답 전체는 받지 않는다.
 
 ### D7. MCP 로 Keeper 를 읽거나 움직이는 길도 같은 판정을 쓴다

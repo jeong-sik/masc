@@ -24,11 +24,17 @@ type calls =
   | Allowed
   | Refused of refusal
 
+type model = Server_person_integrations.model =
+  { model : string
+  ; efforts : Llm_provider.Reasoning_effort.t list option
+  ; thinking_switch : bool
+  }
+
 type integration =
   { integration_id : string
   ; display_name : string
   ; connect : connect list  (** Login first, then key, as the REST answer lists them. *)
-  ; models : string list  (** The one to ask first comes first. *)
+  ; models : model list  (** The one to ask first comes first. *)
   ; calls : calls
   }
 

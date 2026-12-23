@@ -6,7 +6,9 @@
  * link. The address and the code come as events of their own; nothing is picked out of what the program writes.
  */
 
-import { cancelSetupLogin, sendSetupLoginInput, setupLoginBasePath, stripAnsi } from '../../../core/setup-login-stream'
+import { DEFAULT_GET_TIMEOUT_MS } from '../../../config/constants'
+import { cancelSetupLogin, sendSetupLoginInput, setupLoginBasePath, type SetupLoginInputPayload } from '../../../core/setup-login-stream'
+import { apiGet } from '../../../core/transport'
 import { isRecord } from '../../../lib/type-guards'
 import { postStream, type StreamOptions } from './post-stream'
 
@@ -18,15 +20,17 @@ export type SignInEvent =
   | { readonly kind: 'page'; readonly url: string }
   /** What to type on that page. */
   | { readonly kind: 'code'; readonly code: string }
-  /** What the program shows. A `whole` one replaces what it showed before, and another is added to it. */
-  | { readonly kind: 'text'; readonly text: string; readonly whole: boolean }
-  /** The program takes a line. After one is sent, it does again once this comes. */
-  | { readonly kind: 'asks' }
+  /** Another piece of what the program writes. */
+  | { readonly kind: 'output'; readonly text: string }
+  /** The whole screen of a program that runs in a terminal. It replaces the one before. */
+  | { readonly kind: 'screen'; readonly text: string }
+  /** The line that was sent has reached the program. It does not say that the program asks for another. */
+  | { readonly kind: 'delivered' }
 
 export type SignInEnd =
   | { readonly kind: 'done'; readonly id: string }
   | { readonly kind: 'failed'; readonly message: string }
-  /** The connection was cut while it ran, so nobody knows whether it signed in. */
+  /** The connection was cut while it ran, and the server does not say how it ended. */
   | { readonly kind: 'unheard' }
   /** It was stopped here. The program may have signed in all the same. */
   | { readonly kind: 'stopped' }
@@ -72,17 +76,34 @@ export function readSignInEvent(name: string, data: string): SignInRead | null {
     }
     case 'output':
     case 'screen': {
-      const shown = text(raw.text)
-      return shown === null ? null : { kind: 'text', text: stripAnsi(shown), whole: name === 'screen' }
+      const written = text(raw.text)
+      return written === null ? null : { kind: name, text: written }
     }
     case 'input_ready':
-      return { kind: 'asks' }
+      return { kind: 'delivered' }
     case 'complete': {
       const id = text(raw.login_id)
       return id === null ? null : { kind: 'done', id }
     }
     case 'error':
       return { kind: 'failed', message: text(raw.message) ?? '' }
+    default:
+      return null
+  }
+}
+
+/** How a login ended whose stream did not say so. `null` while the server does not know either, or cannot be asked. */
+async function recordOf(id: string, { signal, fetchImpl }: StreamOptions): Promise<SaidEnd | null> {
+  const read = await apiGet<unknown>(`${setupLoginBasePath('host')}/${encodeURIComponent(id)}`, {
+    signal, timeoutMs: DEFAULT_GET_TIMEOUT_MS, ...(fetchImpl && { fetchImpl }),
+  })
+  switch (read.ok && isRecord(read.value) ? read.value.status : null) {
+    case 'complete':
+      return { kind: 'done', id }
+    case 'failed':
+    case 'cancelled':
+    case 'interrupted':
+      return { kind: 'failed', message: '' }
     default:
       return null
   }
@@ -115,11 +136,16 @@ export async function signIn(who: SignInFor, { onEvent, ...options }: StreamOpti
   options.signal.removeEventListener('abort', cancel)
   if (end !== null) return end
   if (stream.kind === 'stopped') return stream
-  return running === null ? { kind: 'failed', message: stream.kind === 'failed' ? stream.message : '' } : { kind: 'unheard' }
+  if (running === null) return { kind: 'failed', message: stream.kind === 'turned_down' ? stream.message : '' }
+  const said = await recordOf(running, options)
+  return options.signal.aborted ? { kind: 'stopped' } : said ?? { kind: 'unheard' }
 }
 
-/** Sends a line to the program, or Enter when there is none. `null` once it took it, else why not. */
-export async function sayTo(id: string, line: string): Promise<string | null> {
-  const answer = await sendSetupLoginInput(id, line === '' ? { kind: 'key', key: 'enter' } : { kind: 'text', text: line }, 'host')
+/** A line for the program, or a key it is to see pressed. */
+export type LoginInput = SetupLoginInputPayload
+
+/** `null` once the server took it, else why not. */
+export async function sayTo(id: string, input: LoginInput): Promise<string | null> {
+  const answer = await sendSetupLoginInput(id, input, 'host')
   return answer.ok ? null : answer.error.message
 }

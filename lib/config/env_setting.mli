@@ -21,7 +21,6 @@ module Int_knob : sig
     | Sse_connect_max_in_window
     | Board_flusher_inbox_capacity
     | Executor_domain_count
-    | Full_health_critical_failure_threshold
     | Workspace_file_max_read_bytes
     | Tcp_listen_backlog
     | Gc_space_overhead
@@ -38,7 +37,6 @@ module Float_knob : sig
   type t =
     | Sse_reconnect_min_interval_s
     | Sse_connect_window_s
-    | Full_health_refresh_timeout_sec
   [@@deriving enumerate]
 
   val env_name : t -> string

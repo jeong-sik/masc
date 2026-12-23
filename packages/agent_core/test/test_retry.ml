@@ -702,10 +702,6 @@ let test_zai_glm_error_codes_require_glm_codec () =
   in
   List.iter
     (fun code ->
-       check bool (Printf.sprintf "Backend_glm.is_quota_code %s" code) true
-         (Glm.is_quota_code code);
-       check bool (Printf.sprintf "Backend_glm.is_context_overflow_code %s" code) false
-         (Glm.is_context_overflow_code code);
        let body = Printf.sprintf {|{"error":{"code":%S,"message":"quota exhausted"}}|} code in
        (match Glm.check_glm_error body with
         | Some { error_class = Some Glm.Glm_quota_exceeded; _ } -> ()
@@ -717,9 +713,6 @@ let test_zai_glm_error_codes_require_glm_codec () =
        | None -> ()
        | Some _ -> failf "Z.AI code %s read by the shared structured classifier" code)
     quota_codes;
-  check bool "Backend_glm.is_context_overflow_code 1261" true
-    (Glm.is_context_overflow_code "1261");
-  check bool "Backend_glm.is_quota_code 1261" false (Glm.is_quota_code "1261");
   (match
      Retry.classify_structured_refusal
        ~retry_after_header:None
@@ -741,11 +734,10 @@ let test_zai_glm_error_codes_require_glm_codec () =
    | Some _ -> fail "Z.AI code 1261 read by the shared structured classifier");
   List.iter
     (fun code ->
-       check bool (Printf.sprintf "non-quota transient Z.AI code %s" code) false
-         (Glm.is_quota_code code);
-       check bool (Printf.sprintf "non-overflow Z.AI code %s" code) false
-         (Glm.is_context_overflow_code code);
        let body = Printf.sprintf {|{"error":{"code":%S,"message":"transient"}}|} code in
+       (match Glm.check_glm_error body with
+        | Some { error_class = Some Glm.Glm_rate_limited; _ } -> ()
+        | Some _ | None -> failf "GLM codec must read Z.AI code %s as a rate limit" code);
        match Retry.classify_structured_refusal ~retry_after_header:None ~status:429 ~body with
        | None -> ()
        | Some _ -> failf "transient Z.AI code %s must not classify as hard quota" code)

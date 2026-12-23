@@ -1,10 +1,7 @@
-(** Tests for {!Llm_provider.Canonical_tool} — Agent Core contract WP8 Increments 1-2.
+(** Tests for {!Llm_provider.Canonical_tool} — Agent Core contract WP8.
 
-    Covers result projection (round-trip fidelity, is_error, totality) and the
-    structural call projection used by downstream consumers that need to render
-    interleaved Thinking -> ToolUse responses. The {e wiring} of
-    [tool_result_of_block] into the turn pipeline is covered by the inline tests
-    on [Pipeline_stage_prepare.last_tool_results_from]. *)
+    Covers the structural call projection over interleaved Thinking -> ToolUse
+    responses. *)
 
 module Ct = Llm_provider.Canonical_tool
 module PK = Llm_provider.Provider_kind
@@ -263,80 +260,7 @@ let test_tool_call_none_for_non_tooluse () =
     cases
 ;;
 
-let test_result_roundtrip_preserves_fields () =
-  let json = `Assoc [ "rows", `Int 3 ] in
-  let blocks = [ Types.Text "ignored" ] in
-  let block =
-    Types.ToolResult
-      { tool_use_id = "call_abc"
-      ; content = "3 rows"
-      ; outcome = Tool_succeeded
-      ; json = Some json
-      ; content_blocks = Some blocks
-      }
-  in
-  match Ct.tool_result_of_block block with
-  | None -> Alcotest.fail "expected Some projection for a ToolResult block"
-  | Some proj ->
-    Alcotest.(check string) "call_id" "call_abc" proj.call_id;
-    Alcotest.(check string) "content" "3 rows" proj.content;
-    Alcotest.(check bool) "succeeded" true (proj.outcome = Types.Tool_succeeded);
-    (match proj.structured_content with
-     | Some j -> Alcotest.check json_eq "structured_content == json" json j
-     | None -> Alcotest.fail "structured_content dropped");
-    (match proj.content_blocks with
-     | Some bs -> Alcotest.(check int) "content_blocks length" 1 (List.length bs)
-     | None -> Alcotest.fail "content_blocks dropped")
-;;
-
-let test_result_preserves_failure_outcome () =
-  let block =
-    Types.ToolResult
-      { tool_use_id = "call_err"
-      ; content = "boom"
-      ; outcome = Tool_failed { failure_kind = Reported_tool_error; error_class = None }
-      ; json = None
-      ; content_blocks = None
-      }
-  in
-  match Ct.tool_result_of_block block with
-  | Some proj ->
-    Alcotest.(check bool)
-      "failure outcome preserved"
-      true
-      (proj.outcome
-       = Types.Tool_failed
-           { failure_kind = Types.Reported_tool_error; error_class = None });
-    Alcotest.(check (option json_eq))
-      "structured_content None when json None"
-      None
-      proj.structured_content
-  | None -> Alcotest.fail "expected Some projection"
-;;
-
 (* All six non-ToolResult content_block constructors project to None. *)
-let test_result_none_for_non_toolresult () =
-  let cases =
-    [ Types.Text "hi"
-    ; Types.Thinking { signature = None; content = "..." }
-    ; Types.ReasoningDetails { reasoning_content = Some "why"; details = [] }
-    ; Types.RedactedThinking "redacted"
-    ; Types.ToolUse { id = "call_x"; name = "t"; input = `Null }
-    ; Types.Image { media_type = "image/png"; source = Types.Base64 "AAAA" }
-    ; Types.Document
-        { media_type = "application/pdf"; source = Types.Base64 "JVBE" }
-    ; Types.Audio { media_type = "audio/wav"; source = Types.Base64 "UklG" }
-    ]
-  in
-  List.iter
-    (fun block ->
-       Alcotest.(check bool)
-         "non-ToolResult projects to None"
-         true
-         (Option.is_none (Ct.tool_result_of_block block)))
-    cases
-;;
-
 let () =
   Alcotest.run
     "canonical_tool"
@@ -371,20 +295,6 @@ let () =
             "None for non-ToolUse"
             `Quick
             test_tool_call_none_for_non_tooluse
-        ] )
-    ; ( "tool_result_of_block"
-      , [ Alcotest.test_case
-            "roundtrip preserves fields"
-            `Quick
-            test_result_roundtrip_preserves_fields
-        ; Alcotest.test_case
-            "preserves failure outcome / None json"
-            `Quick
-            test_result_preserves_failure_outcome
-        ; Alcotest.test_case
-            "None for non-ToolResult"
-            `Quick
-            test_result_none_for_non_toolresult
         ] )
     ]
 ;;

@@ -24,12 +24,6 @@ type check =
   | Started of { command : string; path : string; output : string }
   | Failed of { command : string; path : string; status : Unix.process_status; detail : string }
 
-(* A version probe answers straight away or is no use. Without a bound one
-   wedged executable -- a wrapper waiting on input, a stalled network mount --
-   holds the setup screen open for as long as it likes. A spent budget is
-   reported as a failed probe, which is what an unusable program is. *)
-let probe_timeout_sec = 10.
-
 (* The lane takes absolute paths only ([browser.live.ego] command). A program found through a relative
    PATH entry, or given as a relative path, is reported where it is on disk
    rather than as a path that only means something from this directory. A
@@ -70,28 +64,9 @@ let probe command =
   match locate command with
   | None -> Missing command
   | Some path ->
-    let status, stdout, stderr =
-      Process_eio.run_argv_with_status_split
-        ~timeout_sec:probe_timeout_sec
-        ~env:(Env_keeper_scrub.filter_environment (Unix.environment ()))
-        [ path; "--version" ]
-    in
-    let output = String.trim (stdout ^ "\n" ^ stderr) in
-    (match status with
-     | Unix.WEXITED 0 -> Started { command; path; output }
-     (* [run_argv_with_status_split] synthesises 124 on its own timeout, the
-        way timeout(1) does. *)
-     | Unix.WEXITED 124 ->
-       Failed
-         { command
-         ; path
-         ; status
-         ; detail =
-             Printf.sprintf "%s --version did not answer within %.0f seconds" path
-               probe_timeout_sec
-         }
-     | Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _ ->
-       Failed { command; path; status; detail = output })
+    (match Program_probe.version path ~flag:"--version" with
+     | Program_probe.Answered output -> Started { command; path; output }
+     | Program_probe.Not_answered { status; detail } -> Failed { command; path; status; detail })
 
 (* At most this much of what an ego-browser printed goes into the sentence
    that refuses it: the sentence reaches the readiness JSON, the setup
@@ -176,16 +151,10 @@ let to_json program check =
       ; "output", `String output
       ]
     | Failed { command; path; status; detail } ->
-      let process =
-        match status with
-        | Unix.WEXITED code -> `Assoc [ "exit_code", `Int code ]
-        | Unix.WSIGNALED signal -> `Assoc [ "signal", `Int signal ]
-        | Unix.WSTOPPED signal -> `Assoc [ "stopped_signal", `Int signal ]
-      in
       [ "command", `String command
       ; "status", `String "failed"
       ; "path", `String path
-      ; "process", process
+      ; "process", Program_probe.process_to_json status
       ; "detail", `String detail
       ]
   in

@@ -263,10 +263,8 @@ let nonblank ~what = function
   | `String value when String.trim value <> "" -> Ok value
   | _ -> Error (what ^ " must be a nonblank string")
 
-let is_lower_hex = function '0' .. '9' | 'a' .. 'f' -> true | _ -> false
-
 let sha256_hex ~what = function
-  | `String value when String.length value = 64 && String.for_all is_lower_hex value -> Ok value
+  | `String value when String_util.is_lowercase_sha256_hex value -> Ok value
   | _ -> Error (what ^ " must be 64 lowercase hex digits")
 
 let array ~what = function

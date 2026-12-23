@@ -89,8 +89,7 @@ let fields args =
 ;;
 
 let id_argument = function
-  | ["fork_id", `String id] when String.length id = 64
-     && String.for_all (function '0' .. '9' | 'a' .. 'f' -> true | _ -> false) id -> Ok id
+  | ["fork_id", `String id] when String_util.is_lowercase_sha256_hex id -> Ok id
   | _ -> refuse "expected only the original fork_id"
 ;;
 

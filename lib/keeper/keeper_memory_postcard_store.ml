@@ -26,8 +26,7 @@ let scope ~base_path ~keeper ~memory_id =
   else Error Invalid_id
 
 let is_scene_revision revision =
-  String.length revision = 64 &&
-  String.for_all (function '0'..'9' | 'a'..'f' -> true | _ -> false) revision
+  String_util.is_lowercase_sha256_hex revision
 
 let scene_scope ~base_path ~keeper ~revision =
   if Keeper_config.validate_name keeper && is_scene_revision revision then

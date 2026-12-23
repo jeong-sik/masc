@@ -690,9 +690,7 @@ let is_hex_char = function
   | _ -> false
 ;;
 
-let is_valid_sha256 s =
-  String.length s = 64 && String.for_all is_lower_hex_char s
-;;
+let is_valid_sha256 = String_util.is_lowercase_sha256_hex
 
 let id_of_sha256 sha256 =
   if is_valid_sha256 sha256

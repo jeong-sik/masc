@@ -30,7 +30,7 @@ let release_of_json = function
            | Some actual_url, Some digest, Some (`Int size)
              when actual_url = url && size > 0 && String.starts_with ~prefix:"sha256:" digest ->
              let digest = String.sub digest 7 (String.length digest - 7) in
-             if String.length digest = 64 && String.for_all (function '0'..'9'|'a'..'f' -> true | _ -> false) digest
+             if String_util.is_lowercase_sha256_hex digest
              then Ok {version;url;digest;size} else Error Invalid_release
            | _ -> Error Invalid_release)
         | _ -> Error Invalid_release)
@@ -105,8 +105,7 @@ let install ~executable_path ~run ~elevate artifact =
     |> Result.map_error (fun () -> Installer_failed)
   with Unix.Unix_error _ -> Error Installer_failed
 let install_staged ~temp_dir ~run ~source ~sha256 ~size =
-  if size <= 0 || String.length sha256 <> 64
-    || not (String.for_all (function '0'..'9'|'a'..'f' -> true | _ -> false) sha256)
+  if size <= 0 || not (String_util.is_lowercase_sha256_hex sha256)
   then Error Invalid_release
   else try
     (* macOS's root-owned sticky system directory is intentional. Inherited

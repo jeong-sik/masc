@@ -712,19 +712,7 @@ let exact_attempt_quarantine_cause_of_string = function
          cause)
 ;;
 
-let is_lowercase_sha256 value =
-  let rec loop index =
-    if index = String.length value
-    then true
-    else
-      match value.[index] with
-      | '0' .. '9'
-      | 'a' .. 'f' ->
-        loop (index + 1)
-      | _ -> false
-  in
-  String.length value = 64 && loop 0
-;;
+let is_lowercase_sha256 = String_util.is_lowercase_sha256_hex
 
 let exact_attempt_state_of_yojson_with_error json =
   match json with

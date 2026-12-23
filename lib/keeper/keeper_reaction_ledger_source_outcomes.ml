@@ -21,8 +21,7 @@ let source_of_json json =
       List.length fields = List.length (List.sort_uniq String.compare (List.map fst fields))
     | _ -> false in
   if unique_fields && String.trim stimulus_id <> ""
-     && String.length snapshot_ref = 64
-     && String.for_all (function '0' .. '9' | 'a' .. 'f' -> true | _ -> false) snapshot_ref
+     && String_util.is_lowercase_sha256_hex snapshot_ref
      && Int64.compare admitted_revision 0L >= 0
      && String.equal (Int64.to_string admitted_revision) revision
   then Some { stimulus_id; snapshot_ref; admitted_revision }

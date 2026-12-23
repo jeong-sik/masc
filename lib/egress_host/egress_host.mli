@@ -67,6 +67,17 @@ val default_rule_port : int
     8443 has to be able to say so, and one who writes only hostnames should
     not have to write [:443] after each. *)
 
+type port_part =
+  | No_port
+  | Port of int  (** 1 to 65535. *)
+  | Port_not_a_number
+  | Port_out_of_range
+
+val split_authority : string -> string * port_part
+(** The host text and the port of [host:port], split at the last colon. A rule
+    and a CONNECT request are both read by it, so the two agree on which bytes
+    are the host: a disagreement there is what an allowlist bypass is. *)
+
 val rule_of_string : string -> (rule, parse_error) result
 (** Parse one allowlist entry, as [host] or [host:port].
 
@@ -75,10 +86,7 @@ val rule_of_string : string -> (rule, parse_error) result
     could read differently is refused at config load rather than at match
     time. An absent port means {!default_rule_port}.
 
-    The port is split off before the host is parsed, and it is split at the
-    last colon, so this module is the one place that decides which bytes are
-    the host -- a second splitter elsewhere could disagree with this one, and
-    a disagreement about that boundary is what an allowlist bypass is. *)
+    The port is split off by {!split_authority} before the host is parsed. *)
 
 val rule_to_string : rule -> string
 (** The normalized spelling of the rule. *)

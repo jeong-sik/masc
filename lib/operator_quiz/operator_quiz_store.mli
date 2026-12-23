@@ -12,11 +12,21 @@ type t
 type error = Addon_records.Errors.t
 
 val create : state:string -> prompts:Operator_quiz_bodies.prompts -> fits:(Yojson.Safe.t -> bool) -> t
+val with_writes : Addon_records.Writes.t -> t -> t
+(** Record every log and body write of this action, sharing the same
+    log reader and session cache. *)
+
 val log_path : t -> string
 val fits : t -> Yojson.Safe.t -> bool
 
 val events : t -> (Event.t list, [> error ]) result
 (** Every event of the log, oldest first. *)
+
+val snapshot : t -> (Event.t list * Session.t list, [> error ]) result
+(** The original event order and the sessions folded from the same read. *)
+
+val confirm : t -> (unit, [> error ]) result
+(** Re-establish durability before answering an action from the log. *)
 
 val sessions : t -> (Session.t list, [> error ]) result
 (** The fold of the log, redone only when the log grew. *)
@@ -30,14 +40,33 @@ val digest : Yojson.Safe.t -> (string, [> Addon_records.Errors.log_error ]) resu
 val keep_page : t -> Yojson.Safe.t -> (string, [> error ]) result
 (** Keeps a delivered read under [pages/] and names its digest. *)
 
-val request_body : t -> string -> (Yojson.Safe.t, [> error ]) result
-(** A kept request body by its digest. *)
+type retained
+
+val load_grade : t -> Event.Grade_requested.t -> (retained, [> error ]) result
+(** Read the stored bytes and keep their expected identity from the log. *)
+
+val identity : retained -> string * string * string
+(** The recorded digest and request ID plus the fingerprint of the bytes
+    read. A grade measurement belongs to all three. *)
+
+val verified_body : retained -> (Yojson.Safe.t, [> error ]) result
+(** Decode and check the canonical body digest, request ID and output
+    against the event before dispatch, delivery or replay. Only the
+    canonical digest check is reusable, for the same raw bytes under the
+    same log key. A new log revision drops those checks. *)
+
+val read_author : t -> Event.Exact_requested.t -> (Yojson.Safe.t, [> error ]) result
+(** A verified author request, under the same checks as a grade. *)
 
 val reads : t -> Session.t -> (Addon_records.Read.t list, [> error ]) result
 (** The session's reads, each with what the listing keeps of its result. *)
 
 val history : Session.t -> Session.t list -> (Operator_quiz_grading.item list, [> error ]) result
 (** The review items every other session posed. *)
+
+val next_read_id : Session.t -> string
+(** Identifies the next possible read even if a cursor page is unavailable.
+    Only [next_read] decides whether a read is still needed. *)
 
 val next_read : t -> Session.t -> Session.t list -> (Addon_records.Request.t option, [> error ]) result
 (** The session's next read, or [None] when everything is read. A grant's

@@ -295,7 +295,7 @@ export function PatchbayStageView(props: PatchbayStageViewProps) {
   const walksOffStage = (() => {
     const onStage = new Set(model?.columns.flatMap((column) => column.cards.map((card) => card.address)) ?? [])
     return walks.filter(
-      (walk) => !onlyReviews(walk, walks) && !onStage.has(moduleAddrKey({ kind: 'walk', id: walk.id })),
+      (walk) => !onlyReviews(walk, walks, drawn?.patch.cables ?? []) && !onStage.has(moduleAddrKey({ kind: 'walk', id: walk.id })),
     )
   })()
   const carriesModule = held !== null && held.carried.kind !== 'cable'

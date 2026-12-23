@@ -126,27 +126,25 @@ type connector_projection =
   | Connector_status of status_block
   | Connector_no_visible_reply
 
+let connector_delivery ~turn_outcome ~reply =
+  let text =
+    match reply with
+    | Some body when String.trim body <> "" -> reply
+    | Some _ | None -> None
+  in
+  let body, media = Connector_laws.reply_plan turn_outcome text in
+  let projection =
+    match body with
+    | Connector_laws.Answer_text value -> Connector_text value
+    | Show_checkpoint -> Connector_status { kind = Continuation_checkpoint }
+    | Show_approval -> Connector_status { kind = Awaiting_gate_approval }
+    | No_body -> Connector_no_visible_reply
+  in
+  projection, media
+;;
+
 let connector_projection ~turn_outcome ~reply =
-  match turn_outcome, reply with
-  | Keeper_turn_outcome.Continuation_checkpoint, _ ->
-    Connector_status { kind = Continuation_checkpoint }
-  | Keeper_turn_outcome.Awaiting_gate_approval, _ ->
-    Connector_status { kind = Awaiting_gate_approval }
-  | Keeper_turn_outcome.Input_restart, _ ->
-    (* The operation runs again from its input and nothing was kept, so
-       there is nothing true to say yet. The next attempt's answer, or the
-       operation's failure, is what the channel gets. *)
-    Connector_no_visible_reply
-  | Keeper_turn_outcome.Terminal_effect_settled, _ ->
-    Connector_no_visible_reply
-  | Keeper_turn_outcome.Visible_reply, Some reply ->
-    if String.equal (String.trim reply) ""
-    then Connector_no_visible_reply
-    else Connector_text reply
-  | Keeper_turn_outcome.Visible_reply, None ->
-    Connector_no_visible_reply
-  | Keeper_turn_outcome.No_visible_reply, _ ->
-    Connector_no_visible_reply
+  fst (connector_delivery ~turn_outcome ~reply)
 ;;
 
 type trace_tool_status =
@@ -227,6 +225,32 @@ type chart_block = {
   y_max : float option;
 }
 
+let unlabelled index = Printf.sprintf "#%d" (index + 1)
+
+let chart_categories (chart : chart_block) =
+  match chart.labels with
+  | Some labels -> labels
+  | None ->
+    let count = List.fold_left (fun n (s : chart_series) ->
+      Int.max n (List.length s.values)) 0 chart.series in
+    List.init count unlabelled
+;;
+
+let pie_slices (chart : chart_block) =
+  let slices =
+    match chart.series with
+    | [ { values = (_ :: _ :: _) as values; _ } ] ->
+      let labels = Array.of_list (Option.value chart.labels ~default:[]) in
+      List.mapi (fun i value ->
+        (if i < Array.length labels then labels.(i) else unlabelled i), value) values
+    | series ->
+      List.map (fun (s : chart_series) ->
+        s.label, List.fold_left (fun sum point -> sum +. Float.max 0. point) 0. s.values)
+        series
+  in
+  List.filter (fun (_, value) -> value > 0.) slices
+;;
+
 type chat_block =
   | Text of text_block
   | Heading of text_block
@@ -258,6 +282,27 @@ let escape_html raw =
   |> String.concat "&quot;"
   |> String.split_on_char '\''
   |> String.concat "&#39;"
+;;
+
+let redact_escaped_text ~redact html =
+  let stored = redact html in
+  if not (String.contains stored '&') then stored
+  else
+    (* Reverse [escape_html] in order, ampersand last: [&amp;lt;] is
+       the literal text [&lt;] on the timeline. Never parse tags. *)
+    let text =
+      let open String_util in
+      stored
+      |> replace_substring ~needle:"&#39;" ~by:"'"
+      |> replace_substring ~needle:"&quot;" ~by:"\""
+      |> replace_substring ~needle:"&gt;" ~by:">"
+      |> replace_substring ~needle:"&lt;" ~by:"<"
+      |> replace_substring ~needle:"&amp;" ~by:"&"
+    in
+    if String.equal text stored then stored
+    else
+      let masked = redact text in
+      if String.equal text masked then stored else escape_html masked
 ;;
 
 let image_extensions = [ "png"; "jpg"; "jpeg"; "gif"; "webp"; "svg" ];;
@@ -303,9 +348,11 @@ let is_http_url url =
 type dropped_http_url_reason =
   | Missing_scheme
   | Unsupported_scheme of string
+  | Invalid_authority
 
 let dropped_http_url_reason_to_string = function
   | Missing_scheme -> "missing_scheme"
+  | Invalid_authority -> "invalid_authority"
   | Unsupported_scheme scheme -> "unsupported_scheme:" ^ scheme
 ;;
 
@@ -315,8 +362,12 @@ let redacted_http_url_opt ?on_drop url =
     Option.iter (fun f -> f reason) on_drop;
     None
   in
-  match Uri.scheme (Uri.of_string url) with
-  | Some "http" | Some "https" -> Some url
+  let parsed = Uri.of_string url in
+  match Uri.scheme parsed with
+  | Some ("http" | "https") ->
+    (match Uri.host parsed, Uri.userinfo parsed with
+     | Some host, None when String.trim host <> "" -> Some url
+     | (Some _ | None), (Some _ | None) -> drop Invalid_authority)
   | Some scheme -> drop (Unsupported_scheme scheme)
   | None -> drop Missing_scheme
 ;;
@@ -340,6 +391,8 @@ let opt_json_field key = function
   | None -> []
   | Some value -> [ (key, value) ]
 ;;
+
+let table_cell_text = function Cell_text text | Cell_value { v = text; _ } -> text
 
 let table_cell_to_yojson = function
   | Cell_text value -> `String value
@@ -488,7 +541,7 @@ let line_to_block line : chat_block option =
 
 let push_text_fragment acc fragment =
   fragment
-  |> String.split_on_char '\n'
+  |> Keeper_chat_outline.lines
   |> List.fold_left
        (fun acc line ->
           match line_to_block line with
@@ -500,6 +553,9 @@ let push_text_fragment acc fragment =
 type markdown_replacement =
   | Inline_image of { alt : string; url : string }
   | Code_fence of { lang : string option; source : string }
+  | Chart_in_progress
+  | Table_rows of table_block option
+  | Outline of chat_block
 
 type markdown_span =
   { first : int
@@ -575,32 +631,92 @@ let fence_is_closed code =
   | `Indented -> false
 ;;
 
-let collect_top_level_fenced_blocks ~length doc =
+(* This cell type stores text. Preserve source Markdown whenever flattening
+   it would lose a URL, an image or inline markup with its own semantics. *)
+let text_cell =
+  let inline _folder _acc = function
+    | Cmarkit.Inline.Link _ | Cmarkit.Inline.Image _ | Cmarkit.Inline.Autolink _
+    | Cmarkit.Inline.Raw_html _ | Cmarkit.Inline.Ext_math_span _
+    | Cmarkit.Inline.Ext_strikethrough _ -> Cmarkit.Folder.ret false
+    | _ -> Cmarkit.Folder.default
+  in
+  let folder = Cmarkit.Folder.make ~inline () in
+  fun (value, _) ->
+    if Cmarkit.Folder.fold_inline folder true value then
+      Some (Cell_text (Cmarkit.Inline.to_plain_text ~break_on_soft:false value
+                      |> List.map (String.concat "") |> String.concat "\n"))
+    else None
+;;
+
+let table_of_markdown source =
+  let width = Cmarkit.Block.Table.col_count source in
+  let row cells =
+    if List.length cells = width then list_all_map text_cell cells else None
+  in
+  let data = function
+    | ((`Data cells, _), _) -> row cells
+    | ((`Header _ | `Sep _), _), _ -> None
+  in
+  match Cmarkit.Block.Table.rows source with
+  | ((`Header head, _), _) :: ((`Sep sep, _), _) :: (_ :: _ as body)
+    when width > 0 && List.length sep = width ->
+      Option.bind (row head) (fun head ->
+        Option.map (fun rows -> { head; rows }) (list_all_map data body))
+  | _ -> None
+;;
+
+let outline_block : Keeper_chat_outline.t -> chat_block = function
+  | Keeper_chat_outline.Heading text -> Heading { html = escape_html text }
+  | Bullets items -> Unordered_list { items = List.map escape_html items }
+  | Callout { tone; text } ->
+    let severity =
+      match tone with
+      | Info -> Severity_info
+      | Warn -> Severity_warn
+      | Bad -> Severity_bad
+    in
+    Callout { severity = Some severity; html = escape_html text }
+;;
+
+let top_level_spans ?(outline = fun _ -> None) ~length doc =
+  let add acc meta replacement =
+    match markdown_span ~length meta replacement with
+    | Some span -> span :: acc
+    | None -> acc
+  in
   let rec walk acc = function
     | Cmarkit.Block.Blocks (blocks, _) -> List.fold_left walk acc blocks
+    | Cmarkit.Block.Ext_table (table, meta) ->
+      add acc meta (Table_rows (table_of_markdown table))
     | Cmarkit.Block.Code_block (code, meta)
     | Cmarkit.Block.Ext_math_block (code, meta) ->
-      if not (fence_is_closed code)
-      then acc
-      else (
-        let lang = fence_language code in
-        let source = fence_source code in
-        match markdown_span ~length meta (Code_fence { lang; source }) with
-        | Some span -> span :: acc
-        | None -> acc)
-    | _ -> acc
+      let lang = fence_language code in
+      if fence_is_closed code
+      then add acc meta (Code_fence { lang; source = fence_source code })
+      else
+        (match lang, Cmarkit.Block.Code_block.layout code with
+         | Some "chart", `Fenced _ -> add acc meta Chart_in_progress
+         | (Some _ | None), (`Fenced _ | `Indented) -> acc)
+    | block ->
+      (match outline block with
+       | Some { Keeper_chat_outline.first; stop; part } ->
+         { first; stop; replacement = Outline (outline_block part) } :: acc
+       | None -> acc)
   in
-  walk [] (Cmarkit.Doc.block doc)
+  walk [] (Cmarkit.Doc.block doc) |> List.rev
+;;
+
+let chart_number = function
+  | `Float value when Float.is_finite value -> Some value
+  | `Int value ->
+    let point = float_of_int value in
+    (* A rounded [max_int] can exceed the native int range. *)
+    if Int64.equal (Int64.of_float point) (Int64.of_int value) then Some point else None
+  | _ -> None
 ;;
 
 let finite_float_list_of_yojson = function
-  | `List items ->
-    list_all_map
-      (function
-        | `Float value when Float.is_finite value -> Some value
-        | `Int value -> Some (float_of_int value)
-        | _ -> None)
-      items
+  | `List items -> list_all_map chart_number items
   | _ -> None
 ;;
 
@@ -630,14 +746,10 @@ let chart_block_of_fields fields =
     | _ -> None
   in
   let get_first_str keys = List.find_map get_str keys in
-  let get_finite_float keys =
-    List.find_map
-      (fun key ->
-         match List.assoc_opt key fields with
-         | Some (`Float f) when Float.is_finite f -> Some f
-         | Some (`Int i) -> Some (float_of_int i)
-         | _ -> None)
-      keys
+  let y_max =
+    match List.find_map (fun key -> List.assoc_opt key fields) [ "yMax"; "y_max" ] with
+    | None -> Some None
+    | Some value -> Option.map Option.some (chart_number value)
   in
   let chart_type_res =
     match get_first_str [ "chart_type"; "type"; "kind" ] with
@@ -647,9 +759,9 @@ let chart_block_of_fields fields =
        | Some k -> Ok (Some k)
        | None -> Error ())
   in
-  match chart_type_res with
-  | Error () -> None
-  | Ok chart_type ->
+  match chart_type_res, y_max with
+  | Error (), _ | Ok _, None -> None
+  | Ok chart_type, Some y_max ->
     Option.bind (get_str "title") (fun title ->
       Option.bind (List.assoc_opt "series" fields) (fun series_json ->
         match series_json with
@@ -676,7 +788,7 @@ let chart_block_of_fields fields =
                   ; labels
                   ; x_label = get_first_str [ "xLabel"; "x_label" ]
                   ; y_label = get_first_str [ "yLabel"; "y_label" ]
-                  ; y_max = get_finite_float [ "yMax"; "y_max" ]
+                  ; y_max
                   }))
         | _ -> None))
 ;;
@@ -705,53 +817,38 @@ let fenced_chat_block lang source =
   | Some _ | None -> Code { cap = lang; html = escape_html source; source = Some source }
 ;;
 
-type chart_fence =
+type visual_span =
   | Closed_chart of { first : int; stop : int; chart : chart_block option }
   | Open_chart of { first : int }
+  | Pipe_table of { first : int; stop : int; table : table_block option }
 
-(* Only top-level fences, as [parse_text_to_blocks] reads them. *)
-let chart_fences text =
-  let length = String.length text in
+let visual_spans text =
   let doc = Cmarkit.Doc.of_string ~strict:false ~locs:true text in
-  let fence code meta =
-    match Cmarkit.Meta.textloc meta with
-    | loc when Cmarkit.Textloc.is_none loc || Cmarkit.Textloc.is_empty loc -> None
-    | loc ->
-      let first = Cmarkit.Textloc.first_byte loc in
-      if fence_is_closed code
-      then
-        Some
-          (Closed_chart
-             { first
-             ; stop = Int.min length (Cmarkit.Textloc.last_byte loc + 1)
-             ; chart = parse_chart_fence_json (fence_source code)
-             })
-      else Some (Open_chart { first })
-  in
-  let rec walk acc = function
-    | Cmarkit.Block.Blocks (blocks, _) -> List.fold_left walk acc blocks
-    | Cmarkit.Block.Code_block (code, meta) ->
-      (match fence_language code, Cmarkit.Block.Code_block.layout code with
-       | Some "chart", `Fenced _ ->
-         (match fence code meta with
-          | Some fence -> fence :: acc
-          | None -> acc)
-       | (Some _ | None), (`Fenced _ | `Indented) -> acc)
-    | _ -> acc
-  in
-  walk [] (Cmarkit.Doc.block doc) |> List.rev
+  top_level_spans ~length:(String.length text) doc
+  |> List.filter_map (fun { first; stop; replacement } ->
+    match replacement with
+    | Chart_in_progress -> Some (Open_chart { first })
+    | Code_fence { lang = Some "chart"; source } ->
+      Some (Closed_chart { first; stop; chart = parse_chart_fence_json source })
+    | Table_rows table -> Some (Pipe_table { first; stop; table })
+    | Inline_image _ | Code_fence _ | Outline _ -> None)
 ;;
 
-let parse_text_to_blocks text : chat_block list =
+let document_spans ?outline text =
   let length = String.length text in
   let doc = Cmarkit.Doc.of_string ~strict:false ~locs:true text in
   (* Definitions and byte offsets belong to the same complete document. *)
-  let spans =
-    List.rev_append
-      (collect_inline_images ~length doc)
-      (collect_top_level_fenced_blocks ~length doc)
-    |> List.sort (fun a b -> Int.compare a.first b.first)
-  in
+  List.rev_append
+    (collect_inline_images ~length doc)
+    (top_level_spans ?outline ~length doc |> List.filter (fun { replacement; _ } ->
+       match replacement with
+       | Chart_in_progress | Table_rows None -> false
+       | Inline_image _ | Table_rows (Some _) | Code_fence _ | Outline _ -> true))
+  |> List.sort (fun a b -> Int.compare a.first b.first)
+;;
+
+let render_spans text spans =
+  let length = String.length text in
   let acc, cursor =
     List.fold_left
       (fun (acc, cursor) { first; stop; replacement } ->
@@ -764,7 +861,9 @@ let parse_text_to_blocks text : chat_block list =
              | Inline_image { alt; url } when is_http_url url ->
                let cap = if String.trim alt = "" then None else Some alt in
                Image { src = url; cap; mime_type = None } :: acc
-             | Inline_image _ ->
+             | Table_rows (Some table) -> Table table :: acc
+             | Outline block -> block :: acc
+             | Inline_image _ | Chart_in_progress | Table_rows None ->
                push_text_fragment acc (String.sub text first (stop - first))
              | Code_fence { lang; source } -> fenced_chat_block lang source :: acc
            in
@@ -773,6 +872,26 @@ let parse_text_to_blocks text : chat_block list =
       spans
   in
   List.rev (push_text_fragment acc (String.sub text cursor (length - cursor)))
+;;
+
+let parse_text_to_blocks text = render_spans text (document_spans text)
+
+type document =
+  { written : chat_block list
+  ; outlined : unit -> chat_block list
+  }
+
+let parse_document text =
+  let spans = document_spans ~outline:(Keeper_chat_outline.of_block text) text in
+  let plain = List.filter (fun { replacement; _ } ->
+    match replacement with
+    | Outline _ -> false
+    | Chart_in_progress | Inline_image _ | Table_rows _ | Code_fence _ -> true) spans in
+  let written = render_spans text plain in
+  let outlined () =
+    if List.compare_lengths plain spans = 0 then written else render_spans text spans
+  in
+  { written; outlined }
 ;;
 
 let block_to_yojson = function
@@ -1126,8 +1245,17 @@ let sent_file ~name ~mime_type ~size_bytes =
       size = None; data = None; mime_type = Some mime_type;
       size_bytes = Some size_bytes; kind = None }
 
-let with_sent_files content = function
+let with_sent_files ?(attachment_ids = []) content = function
   | [] -> None
   | files ->
     let text = if String.trim content = "" then [] else parse_text_to_blocks content in
-    Some (text @ files)
+    let ids = Array.of_list attachment_ids in
+    let reference index file =
+      match file with
+      | Attach data when index < Array.length ids && Result.is_ok (Attachment_store.parse_id ids.(index)) ->
+        Attach { data with src = Some (Attachment_store.url_of_id ids.(index)) }
+      | Attach _ | Image _ | Text _ | Heading _ | Unordered_list _ | Callout _ | Table _
+      | Chart _ | Code _ | Mermaid _ | Link _ | Voice _ | Status _ | Fusion _ | Svg _
+      | Trace _ | Thinking _ -> file
+    in
+    Some (text @ List.mapi reference files)

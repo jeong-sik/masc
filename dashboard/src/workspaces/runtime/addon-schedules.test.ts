@@ -6,11 +6,11 @@ import { authSession, resetAuthStateForTests, resourceCache } from '../../core'
 import { html } from '../../lib/html'
 import { resetShellStateForTests, shellToasts } from '../../shell/shell-state'
 import { makeSignedInSession } from '../../test-support/auth-session'
+import { parseGraphqlRequest } from '../../test-support/graphql-request'
 import {
   gqlScheduleRequestFromRest,
   gqlScheduledAutomationPageData,
   gqlScheduledAutomationUnavailableData,
-  parseGateGraphqlRequest,
 } from '../../test-support/gate-graphql'
 import { laneSchedulePagePath } from '../work/schedule-observation'
 import {
@@ -216,7 +216,7 @@ describe('AddonSchedulesCard', () => {
     const pageReads: Record<string, unknown>[] = []
     let mode: 'empty' | 'unavailable' = 'empty'
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const gql = parseGateGraphqlRequest(input, init)
+      const gql = parseGraphqlRequest(input, init)
       if (gql?.op === 'ScheduledAutomationPageQuery') {
         pageReads.push(gql.vars)
         if (mode === 'unavailable') {

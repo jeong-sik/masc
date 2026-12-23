@@ -86,6 +86,7 @@ import type {
   PatchbayPatch,
   PatchbayRackLayout,
   PatchbayRefusedFile,
+  PatchbayShutGuestPathReason,
   PatchbaySnapshot,
   PatchbayTemplateCard,
   PatchbayTemplateCategory,
@@ -182,8 +183,8 @@ export interface PatchbayTransport {
   readonly loadSnapshot: (signal: AbortSignal) => Promise<Result<PatchbaySnapshot, ApiError>>
   /** `createOnly` is true for a patch that was never saved: the server then
    *  refuses the save when the id is already used, and replaces nothing. */
-  readonly savePatch: (id: string, toml: string, createOnly: boolean) => Promise<Result<SavePatchOutcome, ApiError>>
-  readonly deletePatch: (id: string) => Promise<Result<DeletePatchOutcome, ApiError>>
+  readonly savePatch: (id: string, toml: string, createOnly: boolean, expectedRevision?: string) => Promise<Result<SavePatchOutcome, ApiError>>
+  readonly deletePatch: (id: string, expectedRevision: string) => Promise<Result<DeletePatchOutcome, ApiError>>
   readonly saveGroup: (input: SaveGroupInput) => Promise<Result<SaveGroupOutcome, ApiError>>
   readonly deleteGroup: (id: string) => Promise<Result<DeleteGroupOutcome, ApiError>>
   readonly setKeeperGroup?: (keeperName: string, groupId: string | null) => Promise<Result<SetKeeperGroupOutcome, ApiError>>
@@ -286,6 +287,7 @@ const patchbayRelayGroupFragment = graphql`
 const patchbayRelayPatchFragment = graphql`
   fragment PatchbayRelayPatch_patch on PatchbayPatch @inline {
     id
+    revision
     name
     description
     enabled
@@ -333,6 +335,11 @@ const patchbayRelayPatchFragment = graphql`
         whenFilter
       }
     }
+    outsideText {
+      keeper
+      writers
+      ask
+    }
     walks {
       id
       keeper
@@ -350,6 +357,7 @@ const patchbayRelayPatchFragment = graphql`
       whenFilter
       excludeActor
       gate
+      review
       lastSubjectKey
       lastFiredAt
       passage {
@@ -454,6 +462,11 @@ const patchbayRelayQuery = graphql`
         reason
         detail
       }
+      shutGuestPaths {
+        keeperName
+        reason
+        patchId
+      }
       templates {
         templateId
         patch {
@@ -521,6 +534,10 @@ const patchbayRelayQuery = graphql`
         unreadableLineCount
       }
       configuredKeeperNames
+      outsideTextWriters
+      outsideTextEffects
+      outsideTextReadable
+      outsideTextProblems
       walkToolNames
       walkMemoryNames
       walkHostKeeperNames
@@ -530,8 +547,8 @@ const patchbayRelayQuery = graphql`
 `
 
 const patchbaySavePatchMutation = graphql`
-  mutation PatchbayRelaySavePatchMutation($id: String!, $toml: String!, $createOnly: Boolean!) {
-    savePatch(id: $id, toml: $toml, createOnly: $createOnly) {
+  mutation PatchbayRelaySavePatchMutation($id: String!, $toml: String!, $createOnly: Boolean!, $expectedRevision: String) {
+    savePatch(id: $id, toml: $toml, createOnly: $createOnly, expectedRevision: $expectedRevision) {
       __typename
       ... on SavePatchSuccess {
         patch {
@@ -562,8 +579,8 @@ const patchbaySavePatchMutation = graphql`
 `
 
 const patchbayDeletePatchMutation = graphql`
-  mutation PatchbayRelayDeletePatchMutation($id: String!) {
-    deletePatch(id: $id) {
+  mutation PatchbayRelayDeletePatchMutation($id: String!, $expectedRevision: String!) {
+    deletePatch(id: $id, expectedRevision: $expectedRevision) {
       __typename
       ... on DeletePatchSuccess {
         id
@@ -749,6 +766,13 @@ function mapUnresolvedStatus(raw: string): PatchbayUnresolvedStatus {
     return raw
   }
   throw new Error(`Unknown PatchbayUnresolvedStatus: ${raw}`)
+}
+
+function mapShutGuestPathReason(raw: string): PatchbayShutGuestPathReason {
+  if (raw === 'NOT_WIRED' || raw === 'TURNED_OFF' || raw === 'NOT_VOUCHED' || raw === 'WRITER_FILTERED') {
+    return raw
+  }
+  throw new Error(`Unknown PatchbayShutGuestPathReason: ${raw}`)
 }
 
 function mapUtilityKind(raw: string): PatchbayUtilityKind {
@@ -1050,6 +1074,7 @@ function mapPatch(p: PatchbayRelayPatch_patch$data): PatchbayPatch {
     whenFilter: c.whenFilter,
     excludeActor: c.excludeActor,
     gate: c.gate ?? null,
+    review: c.review ?? null,
     lastSubjectKey: c.lastSubjectKey ?? null,
     lastFiredAt: c.lastFiredAt ?? null,
     fromJackProduced: c.fromJackProduced,
@@ -1058,10 +1083,12 @@ function mapPatch(p: PatchbayRelayPatch_patch$data): PatchbayPatch {
   }))
   return {
     id: p.id,
+    revision: p.revision,
     name: p.name,
     description: p.description,
     enabled: p.enabled,
     operatorAuthority: p.authority.__typename === 'PatchbayOperatorPatch',
+    owned: p.authority.__typename === 'PatchbayOwnedPatch',
     archetype: mapLaneArchetype(p.archetype),
     cover: p.cover ?? null,
     mounted: [...p.mounted],
@@ -1077,6 +1104,11 @@ function mapPatch(p: PatchbayRelayPatch_patch$data): PatchbayPatch {
           })),
     toml: p.toml,
     utilities,
+    outsideText: p.outsideText.map((rule) => ({
+      keeper: rule.keeper,
+      writers: [...rule.writers],
+      ask: [...rule.ask],
+    })),
     walks: p.walks.map((w) => ({
       id: w.id,
       keeper: w.keeper,
@@ -1132,6 +1164,11 @@ function mapRelaySnapshot(data: PatchbayRelayQuery['response']['patchbay']): Pat
     unresolvedKeepers,
     patches,
     refusedPatches: data.refusedPatches.map(mapRefused),
+    shutGuestPaths: data.shutGuestPaths.map((path) => ({
+      keeperName: path.keeperName,
+      reason: mapShutGuestPathReason(path.reason),
+      patchId: path.patchId ?? null,
+    })),
     templates: data.templates.map((template) => ({
       templateId: template.templateId,
       patch: mapPatch(readInlineData<PatchbayRelayPatch_patch$key>(patchbayPatchFragment, template.patch)),
@@ -1151,6 +1188,12 @@ function mapRelaySnapshot(data: PatchbayRelayQuery['response']['patchbay']): Pat
     availableAddons,
     outJacks: data.outJacks.map(mapOutJack),
     configuredKeeperNames: [...data.configuredKeeperNames],
+    outsideTextPolicy: {
+      readable: data.outsideTextReadable,
+      problems: [...data.outsideTextProblems],
+      writers: [...data.outsideTextWriters],
+      effects: [...data.outsideTextEffects],
+    },
     walkVocabulary: {
       tools: [...data.walkToolNames],
       memories: [...data.walkMemoryNames],
@@ -1239,10 +1282,10 @@ export const defaultPatchbayTransport: PatchbayTransport = {
     }
   },
 
-  async savePatch(id, toml, createOnly) {
+  async savePatch(id, toml, createOnly, expectedRevision) {
     const res = await commitRelayMutation<PatchbayRelaySavePatchMutation>(
       patchbaySavePatchMutation,
-      { id, toml, createOnly },
+      { id, toml, createOnly, expectedRevision },
     )
     if (!res.ok) return res
     const payload = res.value.savePatch
@@ -1278,8 +1321,10 @@ export const defaultPatchbayTransport: PatchbayTransport = {
     }
   },
 
-  async deletePatch(id) {
-    const res = await commitRelayMutation<PatchbayRelayDeletePatchMutation>(patchbayDeletePatchMutation, { id })
+  async deletePatch(id, expectedRevision) {
+    const res = await commitRelayMutation<PatchbayRelayDeletePatchMutation>(
+      patchbayDeletePatchMutation, { id, expectedRevision },
+    )
     if (!res.ok) return res
     const payload = res.value.deletePatch
     switch (payload.__typename) {

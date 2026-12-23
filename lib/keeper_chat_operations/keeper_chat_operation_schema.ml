@@ -34,10 +34,23 @@ let failure_kind_database_values =
   |> String.concat ", "
 ;;
 
-let operations_table_sql =
+type operation_layout = Without_issue | With_issue
+
+let failure_issue_column =
+  let tags = Connector_laws.all_issues
+    |> List.map (fun issue -> "'" ^ Connector_notice.to_wire issue ^ "'")
+    |> String.concat ", "
+  in
   Printf.sprintf
-    "CREATE TABLE operations (operation_id TEXT PRIMARY KEY, admission_digest TEXT NOT NULL CHECK (length(admission_digest) = 64), execution_digest TEXT NOT NULL CHECK (length(execution_digest) = 64), sequence INTEGER NOT NULL UNIQUE CHECK (sequence >= 0), source_json TEXT NOT NULL, input_json TEXT, state TEXT NOT NULL CHECK (state IN ('queued', 'running', 'succeeded', 'failed', 'cancelled')), created_at REAL NOT NULL CHECK (created_at >= 0), started_at REAL, completed_at REAL, outcome_ref TEXT, failure_kind TEXT CHECK (failure_kind IS NULL OR failure_kind IN (%s)), failure_detail TEXT, CHECK ((state = 'queued' AND input_json IS NOT NULL AND started_at IS NULL AND completed_at IS NULL AND outcome_ref IS NULL AND failure_kind IS NULL AND failure_detail IS NULL) OR (state = 'running' AND input_json IS NOT NULL AND started_at IS NOT NULL AND completed_at IS NULL AND outcome_ref IS NULL AND failure_kind IS NULL AND failure_detail IS NULL) OR (state = 'succeeded' AND input_json IS NULL AND started_at IS NOT NULL AND completed_at IS NOT NULL AND outcome_ref IS NOT NULL AND failure_kind IS NULL AND failure_detail IS NULL) OR (state = 'failed' AND input_json IS NULL AND started_at IS NOT NULL AND completed_at IS NOT NULL AND failure_kind IS NOT NULL AND failure_detail IS NOT NULL) OR (state = 'cancelled' AND input_json IS NULL AND started_at IS NULL AND completed_at IS NOT NULL AND outcome_ref IS NULL AND failure_kind IS NULL AND failure_detail IS NULL))) STRICT"
+    "failure_issue TEXT CHECK (failure_issue IS NULL OR (state = 'failed' AND failure_issue IN (%s)))"
+    tags
+;;
+
+let operations_table_sql layout =
+  Printf.sprintf
+    "CREATE TABLE operations (operation_id TEXT PRIMARY KEY, admission_digest TEXT NOT NULL CHECK (length(admission_digest) = 64), execution_digest TEXT NOT NULL CHECK (length(execution_digest) = 64), sequence INTEGER NOT NULL UNIQUE CHECK (sequence >= 0), source_json TEXT NOT NULL, input_json TEXT, state TEXT NOT NULL CHECK (state IN ('queued', 'running', 'succeeded', 'failed', 'cancelled')), created_at REAL NOT NULL CHECK (created_at >= 0), started_at REAL, completed_at REAL, outcome_ref TEXT, failure_kind TEXT CHECK (failure_kind IS NULL OR failure_kind IN (%s)), failure_detail TEXT%s, CHECK ((state = 'queued' AND input_json IS NOT NULL AND started_at IS NULL AND completed_at IS NULL AND outcome_ref IS NULL AND failure_kind IS NULL AND failure_detail IS NULL) OR (state = 'running' AND input_json IS NOT NULL AND started_at IS NOT NULL AND completed_at IS NULL AND outcome_ref IS NULL AND failure_kind IS NULL AND failure_detail IS NULL) OR (state = 'succeeded' AND input_json IS NULL AND started_at IS NOT NULL AND completed_at IS NOT NULL AND outcome_ref IS NOT NULL AND failure_kind IS NULL AND failure_detail IS NULL) OR (state = 'failed' AND input_json IS NULL AND started_at IS NOT NULL AND completed_at IS NOT NULL AND failure_kind IS NOT NULL AND failure_detail IS NOT NULL) OR (state = 'cancelled' AND input_json IS NULL AND started_at IS NULL AND completed_at IS NOT NULL AND outcome_ref IS NULL AND failure_kind IS NULL AND failure_detail IS NULL))) STRICT"
     failure_kind_database_values
+    (match layout with Without_issue -> "" | With_issue -> ", " ^ failure_issue_column)
 ;;
 
 let operations_state_sequence_index_sql =
@@ -66,9 +79,9 @@ let input_history_table_sql =
 let definition ?operation kind name sql =
   Option.value operation ~default:("create " ^ name), (kind, name, sql)
 
-let definitions =
+let definitions layout =
   [ definition ~operation:"create operation metadata" "table" "metadata" metadata_table_sql
-  ; definition ~operation:"create operations" "table" "operations" operations_table_sql
+  ; definition ~operation:"create operations" "table" "operations" (operations_table_sql layout)
   ; definition ~operation:"create state sequence index" "index" "operations_state_sequence" operations_state_sequence_index_sql
   ; definition ~operation:"create single running index" "index" "operations_single_running" operations_single_running_index_sql
   ; definition ~operation:"create terminal update trigger" "trigger" "operations_terminal_update_immutable" terminal_update_trigger_sql
@@ -95,7 +108,11 @@ let compare_schema_object (t1, n1, s1) (t2, n2, s2) =
     let c = String.compare n1 n2 in
     if c <> 0 then c else String.compare s1 s2)
 ;;
-let expected_schema_objects = List.sort compare_schema_object (List.map snd definitions)
+let schema_objects layout =
+  List.sort compare_schema_object (List.map snd (definitions layout))
+
+let expected_schema_objects = schema_objects With_issue
+let unclassified_schema_objects = schema_objects Without_issue
 
 let read_schema_objects db =
   with_statement
@@ -123,7 +140,7 @@ let initialize_schema db =
   let* () =
     List.fold_left (fun result (operation, (_, _, sql)) ->
       let* () = result in
-      exec db ~operation sql) (Ok ()) definitions
+      exec db ~operation sql) (Ok ()) (definitions With_issue)
   in
   let* () = exec db ~operation:"initialize fresh input history"
     "INSERT INTO input_history(singleton, basis) VALUES (1, 'fresh')" in
@@ -155,9 +172,24 @@ let validate_objects db =
     if schema <> database_schema then Error (Integrity_error "operation store schema identity mismatch")
     else
       let* observed = read_schema_objects db in
-      if observed = expected_schema_objects then Ok ()
+      if observed = expected_schema_objects then Ok With_issue
+      else if observed = unclassified_schema_objects then Ok Without_issue
       else Error (Integrity_error "operation store schema objects do not exactly match")
 ;;
+
+let ensure_failure_issue db =
+  let* layout = validate_objects db in
+  match layout with
+  | With_issue -> Ok ()
+  | Without_issue ->
+    let* () = exec db ~operation:"add failure issue to operations"
+      ("ALTER TABLE operations ADD COLUMN " ^ failure_issue_column) in
+    let* layout = validate_objects db in
+    (match layout with
+     | With_issue -> Ok ()
+     | Without_issue -> Error (Integrity_error "operation failure issue column is missing"))
+;;
+
 let read_input_history db =
   let* basis = single_text db ~operation:"read input history floor"
     "SELECT basis FROM input_history WHERE singleton=1" in
@@ -167,7 +199,7 @@ let read_input_history db =
   | _ -> Error (Integrity_error "input history floor is unknown")
 
 let validate_schema db =
-  let* () = validate_objects db in
+  let* _layout = validate_objects db in
   let* _history = read_input_history db in
   Ok ()
 ;;

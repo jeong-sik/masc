@@ -72,6 +72,7 @@ type failure =
   { kind : failure_kind
   ; detail : string
   ; outcome_ref : string option
+  ; issue : Connector_laws.issue option
   }
 
 type state =
@@ -162,7 +163,12 @@ let state_fields ~failure_fields operation =
    | Succeeded { completed_at; outcome_ref } ->
      [ "completed_at", `Float completed_at; "outcome_ref", `String outcome_ref ]
    | Failed { completed_at; failure } ->
-     ("completed_at", `Float completed_at) :: failure_fields operation.operation_id failure
+     let fields = failure_fields operation.operation_id failure in
+     let fields = match failure.issue with
+       | None -> fields
+       | Some issue -> ("issue", `String (Connector_notice.to_wire issue)) :: fields
+     in
+     ("completed_at", `Float completed_at) :: fields
    | Cancelled { completed_at } -> [ "completed_at", `Float completed_at ])
 ;;
 
@@ -187,7 +193,7 @@ let to_json_with_failure ~failure_fields operation =
      @ state_fields ~failure_fields operation)
 ;;
 
-let diagnostic_failure_fields _operation_id ({ kind; detail; outcome_ref } : failure) =
+let diagnostic_failure_fields _operation_id ({ kind; detail; outcome_ref; issue = _ } : failure) =
   [ "failure_kind", `String (failure_kind_to_string kind)
   ; "failure_detail", `String detail
   ; ( "outcome_ref"
@@ -222,11 +228,17 @@ let public_failure_message = function
   | Delivery_failed -> "The operation result could not be delivered."
 ;;
 
+let public_failure_detail failure =
+  match failure.issue with
+  | Some issue -> Connector_notice.message issue
+  | None -> public_failure_message failure.kind
+;;
+
 let to_public_json operation =
   to_json_with_failure operation
-    ~failure_fields:(fun operation_id { kind; detail = _; outcome_ref = _ } ->
-      [ "failure_kind", `String (failure_kind_to_string kind)
-      ; "failure_detail", `String (public_failure_message kind)
+    ~failure_fields:(fun operation_id failure ->
+      [ "failure_kind", `String (failure_kind_to_string failure.kind)
+      ; "failure_detail", `String (public_failure_detail failure)
       ; "incident_id", `String (Operation_id.to_string operation_id)
       ])
 ;;

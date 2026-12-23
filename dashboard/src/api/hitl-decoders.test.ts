@@ -114,6 +114,12 @@ describe('Shared HITL wire decoders (SSOT)', () => {
     expect(badReceipt.ok).toBe(false)
     expect(pendingApprovals.value).toHaveLength(1)
 
+    const refused = await submitFastToolApproval(item, 'deny', async () =>
+      Response.json({ error: 'refused', code: 'tool_approval_reviewer_unauthorized' }, { status: 403 }))
+    expect(refused.ok).toBe(false)
+    expect(refused.message).toContain('권한이 없습니다')
+    expect(pendingApprovals.value).toEqual([item])
+
     const rememberedFetch = vi.fn(async () =>
       new Response(JSON.stringify({ settled: false, remembered: true }), { status: 200, headers: { 'content-type': 'application/json' } }),
     )

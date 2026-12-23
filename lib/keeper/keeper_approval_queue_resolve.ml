@@ -376,14 +376,13 @@ let delivery_wake_was_observed delivery =
     false
 ;;
 
-let resolve_with_policy
+let resolve_with_origin
       ~base_path
       ~id
       ~(decision : decision)
-      ~(source : decision_source)
+      ~origin_for
       ?(remember_rule = false)
       ?rule_expires_at
-      ?created_by
       ()
   : (resolution_result, resolve_error) result
   =
@@ -391,20 +390,29 @@ let resolve_with_policy
     with_pending_store_lock (fun () ->
       match resolution_target_unlocked ~base_path ~id with
       | Error _ as error -> error
-      | Ok (Pending_resolution _ | Journaled_resolution _) ->
-        if claim_resolution id then Ok () else Error (Already_resolved id))
+      | Ok (Pending_resolution entry | Journaled_resolution { entry; _ }) ->
+        if claim_resolution id then Ok entry.keeper_name else Error (Already_resolved id))
   in
   match claim with
   | Error _ as error -> error
-  | Ok () ->
+  | Ok keeper ->
     let result, journaled_now =
       Fun.protect
         ~finally:(fun () -> release_resolution_claim id)
         (fun () ->
-           match journal_resolution ~base_path ~id ~decision ~source ~remember_rule
-                   ~rule_expires_at ~created_by with
+           (* The caller checks the current authorization zone outside the
+              store lock. Recheck the target under the lock when journaling. *)
+           let journal =
+             match origin_for ~keeper with
+             | None -> Error (Not_found id)
+             | Some origin ->
+               journal_resolution ~base_path ~id ~decision ~expected_keeper:keeper
+                 ~origin ~remember_rule ~rule_expires_at
+               |> Result.map (fun result -> origin, result)
+           in
+           match journal with
            | Error _ as error -> error, None
-           | Ok (Newly_journaled delivery) ->
+           | Ok (_, Newly_journaled delivery) ->
              notify_waiting_approval ~source:Approval_count delivery.entry;
              let resolution_receipts =
                match record_journaled_resolution delivery with
@@ -421,7 +429,8 @@ let resolve_with_policy
                    }
              in
              result, Some delivery
-           | Ok (Previously_journaled delivery) ->
+           | Ok (origin, Previously_journaled delivery) ->
+             let source, created_by = resolution_identity origin in
              let same_request =
                approval_decision_equal decision delivery.decision
                && source = delivery.source
@@ -444,4 +453,15 @@ let resolve_with_policy
        tell_approval_moment (Approval_decided delivery.decision) delivery.entry
      | None -> ());
     result
+;;
+
+let resolve_with_policy ~base_path ~id ~decision ~source ?remember_rule ?rule_expires_at
+      ?created_by () =
+  resolve_with_origin ~base_path ~id ~decision ?remember_rule ?rule_expires_at
+    ~origin_for:(fun ~keeper:_ -> Some (Policy_decision (source, created_by))) ()
+;;
+
+let resolve_as_reviewer ~base_path ~id ~decision ~reviewer ?remember_rule ?rule_expires_at () =
+  let origin_for ~keeper = Option.map (fun user -> Reviewed_by user) (reviewer ~keeper) in
+  resolve_with_origin ~base_path ~id ~decision ?remember_rule ?rule_expires_at ~origin_for ()
 ;;

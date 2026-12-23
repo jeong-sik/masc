@@ -180,7 +180,7 @@ Arguments granted_principal {P S} g.
 Inductive route : Type := Proceed | Chat_ask | Gate_park.
 
 (** Which tools a Keeper's runtime lets the model call without the host. *)
-Inductive posture : Type := Native_none | Native_read | Native_full.
+Inductive posture : Type := No_client | Native_none | Native_read | Native_full.
 
 Inductive refusal : Type :=
 | Unregistered_keeper
@@ -315,6 +315,31 @@ Definition effect_eqb (a b : effect_kind) : bool :=
 
 Lemma effect_eqb_eq : forall a b, effect_eqb a b = true <-> a = b.
 Proof. intros [] []; simpl; split; intro H; solve [reflexivity | discriminate H]. Qed.
+
+(** The same tool input can designate another channel when the operator
+    changes a binding. Compare the destination the handler resolved as well
+    as the kind of action. A failed lookup has no matching destination. *)
+Definition target_matches {D : Type} (same : D -> D -> bool)
+    (kind : effect_kind) (destination : D) (live : option (effect_kind * D)) : bool :=
+  match live with
+  | Some (current, target) => effect_eqb kind current && same destination target
+  | None => false
+  end.
+
+Theorem target_matches_exactly :
+  forall (D : Type) (same : D -> D -> bool),
+    (forall a b, same a b = true <-> a = b) ->
+    forall kind destination live,
+      target_matches same kind destination live = true <->
+      live = Some (kind, destination).
+Proof.
+  intros D same Heq kind destination [[current target]|].
+  - unfold target_matches. rewrite andb_true_iff, effect_eqb_eq, Heq.
+    split.
+    + intros [Hkind Htarget]. now subst.
+    + intros H. inversion H. now split.
+  - split; discriminate.
+Qed.
 
 (** An effect that leaves this conversation. *)
 Definition outward (e : effect_kind) : bool :=
@@ -1242,7 +1267,7 @@ Section Model.
     else
       match p with
       | Native_full => Refused Native_full_keeper
-      | Native_none | Native_read =>
+      | No_client | Native_none | Native_read =>
           match rule_writers r with
           | [] => Refused No_writers
           | _ :: _ =>
@@ -1252,6 +1277,12 @@ Section Model.
               end
           end
       end.
+
+  (** A registered Keeper can receive its policy before a client is selected.
+      The client must honor the saved rows when it is launched. *)
+  Theorem a_parked_keeper_keeps_its_rule :
+    forall r : rule K, save_check true No_client r = save_check true Native_none r.
+  Proof. reflexivity. Qed.
 
   (** L16. A saved row names a registered Keeper the host can see act, some
       writers, and only outward effects. *)
@@ -1263,7 +1294,7 @@ Section Model.
   Proof.
     intros registered p [keeper ws es] H. unfold save_check in H. simpl in *.
     destruct registered; simpl in H; [|discriminate H].
-    destruct p; [ | | discriminate H];
+    destruct p; [ | | | discriminate H];
       (destruct ws as [|w ws]; [discriminate H|];
        destruct es as [|e es]; [discriminate H|];
        destruct (forallb outward (e :: es)) eqn:Ef; [|discriminate H];
@@ -1407,6 +1438,98 @@ Proof. intros [|]; discriminate. Qed.
 
 Theorem an_ask_without_chat_goes_to_the_gate : route_of false Ask = Gate_park.
 Proof. reflexivity. Qed.
+
+(** ** Answering a live question
+
+    A reviewer check can suspend or observe a change of authority. Only
+    the host can prove that the physical waiter following that check is
+    still the one it saw. A missing waiter can refer to the late-answer
+    journal. A refused or still unverified reviewer cannot claim either
+    the live prompt or an entry in that journal. *)
+
+Inductive verification : Type := Slack_verification | Authority_snapshot.
+Inductive reviewer_status : Type :=
+| Authorized
+| Unauthorized
+| Verification_pending (why : verification)
+| Obsolete.
+
+Inductive claim_purpose : Type :=
+| Answer_waiter
+| Retire_waiter.
+
+Inductive review_plan : Type :=
+| Decline_reviewer
+| Defer_review
+| Consult_timeout
+| Try_claim (purpose : claim_purpose).
+
+Definition plan_review (checked : option reviewer_status) : review_plan :=
+  match checked with
+  | Some Unauthorized => Decline_reviewer
+  | Some (Verification_pending _) => Defer_review
+  | Some Authorized => Try_claim Answer_waiter
+  | Some Obsolete => Try_claim Retire_waiter
+  | None => Consult_timeout
+  end.
+
+(** An approval id can be reused by the upstream provider. The host must
+    compare the captured waiter by physical identity under the lock. A
+    timeout lookup never takes a newly arrived waiter. *)
+Definition may_take_waiter (plan : review_plan) (same_waiter : bool) : bool :=
+  match plan with
+  | Try_claim _ => same_waiter
+  | Decline_reviewer | Defer_review | Consult_timeout => false
+  end.
+
+Theorem only_reviewed_live_waiters_can_claim : forall status same,
+  may_take_waiter (plan_review status) same = true <->
+  same = true /\ (status = Some Authorized \/ status = Some Obsolete).
+Proof. intros [[| |why|]|] []; simpl; intuition congruence. Qed.
+
+Theorem only_authorized_can_answer : forall status,
+  plan_review status = Try_claim Answer_waiter <-> status = Some Authorized.
+Proof. intros [[| |why|]|]; simpl; split; congruence. Qed.
+
+Theorem retire_only_obsolete : forall status,
+  plan_review status = Try_claim Retire_waiter <-> status = Some Obsolete.
+Proof. intros [[| |why|]|]; simpl; split; congruence. Qed.
+
+Theorem no_waiter_before_timeout_lookup : forall status,
+  plan_review status = Consult_timeout <-> status = None.
+Proof. intros [[| |why|]|]; simpl; split; congruence. Qed.
+
+Theorem a_replacement_waiter_is_never_taken : forall plan,
+  may_take_waiter plan false = false.
+Proof. intros []; reflexivity. Qed.
+
+Theorem a_late_answer_cannot_take_a_waiter : forall same_waiter,
+  may_take_waiter Consult_timeout same_waiter = false.
+Proof. reflexivity. Qed.
+
+(** The sequence ends when either the caller can try its first live claim or
+    there is no answer. A caller can retry after any number of transient
+    failures. The host rechecks authority each time. *)
+Fixpoint first_claim (checks : list (option reviewer_status)) : option claim_purpose :=
+  match checks with
+  | [] => None
+  | checked :: rest =>
+    match plan_review checked with
+    | Try_claim purpose => Some purpose
+    | Decline_reviewer | Defer_review | Consult_timeout => first_claim rest
+    end
+  end.
+
+Theorem verification_preserves_the_question :
+  forall (prefix : list (option reviewer_status)) next,
+    Forall (fun s => s = Some Unauthorized \/
+                     exists why, s = Some (Verification_pending why)) prefix ->
+    first_claim (prefix ++ next) = first_claim next.
+Proof.
+  intros prefix next H. induction H as [|s prefix case_ more IH].
+  - reflexivity.
+  - destruct case_ as [-> | [why ->]]; simpl; exact IH.
+Qed.
 
 (** * Bugs the laws refute
 
@@ -1608,3 +1731,49 @@ Theorem bug_thread_writer_answers_from_the_dashboard :
   answer_accepted Nat.eqb Nat.eqb (Nat.eqb 9) operator_link (fun _ => None) me
     (Recorded [Slack_account None 5]) (Masc_person 9) = false.
 Proof. repeat split; reflexivity. Qed.
+
+(** Connector jacks carry a channel turn for the original writer. Only an
+    independently admitted turn can use the ordinary route. A selected
+    cable must pass its own Gate even for such a writer. *)
+Inductive connector_selection :=
+| No_connector_cable
+| All_channel_writers
+| Selected_writers (writers : list standing).
+
+Inductive connector_choice :=
+| Ordinary_route
+| Path_required
+| Test_gate.
+
+Definition choose_connector (required : bool) (selection : connector_selection)
+    (writer : standing) : connector_choice :=
+  let missing := if required then Path_required else Ordinary_route in
+  match selection with
+  | No_connector_cable => missing
+  | All_channel_writers => Test_gate
+  | Selected_writers writers =>
+      if mem_standing writers writer then Test_gate else missing
+  end.
+
+Theorem required_connector_cannot_bypass : forall selection writer,
+    choose_connector true selection writer <> Ordinary_route.
+Proof.
+  intros [| |writers] writer; simpl; try discriminate.
+  destruct (mem_standing writers writer); discriminate.
+Qed.
+
+Theorem only_matching_writers_test_the_gate : forall required writers writer,
+    choose_connector required (Selected_writers writers) writer = Test_gate
+    <-> In writer writers.
+Proof.
+  intros. rewrite <- mem_standing_In. simpl.
+  destruct (mem_standing writers writer), required; split; congruence.
+Qed.
+
+Theorem missing_optional_cable_changes_nothing : forall writer,
+    choose_connector false No_connector_cable writer = Ordinary_route.
+Proof. reflexivity. Qed.
+
+Theorem a_matching_writer_never_skips_the_gate : forall required writer,
+    choose_connector required All_channel_writers writer = Test_gate.
+Proof. reflexivity. Qed.

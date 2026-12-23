@@ -342,7 +342,8 @@ let run installation caller tool ~arguments =
   | Patch_delete ->
     judged Auth_preview.patch_writer caller (fun who ->
       with_string "patch_id" arguments (fun patch_id ->
-        Server_person_patches.delete ~base_path:installation.base_path who ~patch_id))
+        with_optional_string "expected_revision" arguments (fun expected_revision ->
+          Server_person_patches.delete ~base_path:installation.base_path who ~patch_id ~expected_revision)))
 ;;
 
 let succeeded = function

@@ -151,10 +151,10 @@ type clients =
     another path than the callback, and a percent-encoded octet of the host
     is another host. A member that is there and whose client is refused stops the boot:
     a server that left it out would answer 404 on a login the operator
-    configured. A member that is not there gives [None], and its routes
-    answer 404 ({!Login_routes.t}, {!Slack_link_routes.t}). The Google client
-    gets an empty cache of the provider's endpoints and keys, and the Slack
-    client an empty cache of Slack's keys. *)
+    configured. [slack] is present if the server has a shared client, an
+    app-specific client or both. Every configured client must pass the
+    same secret, callback and public origin checks. Slack clients share
+    one issuer key cache. *)
 val clients_of_config
   :  getenv:(string -> string option)
   -> Authz_boot_mode_read.login_clients

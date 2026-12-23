@@ -48,9 +48,14 @@ module Make (Event : EVENT) : sig
       whole. A line that is not UTF-8 JSON, or that [of_json] refuses, is
       an error naming its number. *)
 
-  val append : t -> Event.t list -> (unit, [> error ]) result
-  (** Appends the events after the history decodes, and syncs the file
-      before returning; a new file's folder is synced too. An event that
+  val confirm : ?writes:Addon_records_writes.t -> t -> (unit, [> error ]) result
+  (** Before returning an earlier action's result, sync the recovered
+      log and its entry without creating, appending or truncating it. *)
+
+  val append : ?writes:Addon_records_writes.t -> t -> Event.t list -> (unit, [> error ]) result
+  (** Appends the events after the history decodes, syncs the file
+      and confirms its directory entry before returning. A reopened log
+      syncs that entry again on the next write or [confirm]. An event that
       {!unreadable} refuses is refused before anything is written, so the
       log stays readable. An unfinished last write is cut off first.
 

@@ -12,7 +12,11 @@
       reasoning content (empty string for a signature-only [RedactedThinking]) so
       reload can restore the dashboard thinking UI; [parse_text_to_blocks]
       never produces one.
+    - A rectangular pipe table with a single header and text cells becomes a
+      Table. Retain Markdown for links, images and multi-header tables.
     - Matched fenced code blocks become code blocks with escaped HTML and raw source.
+      A chart fence keeps its source when a JSON integer in the series or
+      axis maximum cannot be represented exactly by the chart's floats.
     - Mermaid fenced code blocks become mermaid blocks with raw source.
     - Markdown images with HTTP(S) destinations, including reference images
       resolved against the whole document, become image blocks.
@@ -136,6 +140,13 @@ type connector_projection =
   | Connector_status of status_block
   | Connector_no_visible_reply
 
+val connector_delivery :
+  turn_outcome:Keeper_turn_outcome.t ->
+  reply:string option ->
+  connector_projection * Connector_laws.media_disposition
+(** The reply and its media permission are one decision. Only the text of
+    a visible answer can pass through, with its whitespace intact. *)
+
 val connector_projection :
   turn_outcome:Keeper_turn_outcome.t ->
   reply:string option ->
@@ -242,6 +253,14 @@ type chart_block = {
   y_max : float option;
 }
 
+val chart_categories : chart_block -> string list
+(** The horizontal labels, numbered from one if omitted. *)
+
+val pie_slices : chart_block -> (string * float) list
+(** One series with several points gives one slice per point. Otherwise
+    each series contributes the sum of its positive points. Empty and
+    nonpositive slices are omitted. *)
+
 type chat_block =
   | Text of text_block
   | Heading of text_block
@@ -264,6 +283,7 @@ type chat_block =
 type dropped_http_url_reason =
   | Missing_scheme
   | Unsupported_scheme of string
+  | Invalid_authority
 
 val dropped_http_url_reason_to_string : dropped_http_url_reason -> string
 
@@ -272,28 +292,56 @@ val redacted_http_url_opt :
 
 val parse_text_to_blocks : string -> chat_block list
 
+type document =
+  { written : chat_block list
+  ; outlined : unit -> chat_block list
+  }
+
+val parse_document : string -> document
+(** One Markdown parse. [written] matches {!parse_text_to_blocks}, so a
+    reader can recognize a stored copy with extra attachments. [outlined ()]
+    projects its headings, bullet lists and callouts for a reader that draws
+    plain text. Call it only when presenting the document. *)
+
+val escape_html : string -> string
+(** The one layer of escaping that text in an [html] field has. *)
+
+val redact_escaped_text : redact:(string -> string) -> string -> string
+(** Mask the stored spelling and the text displayed after undoing one layer
+    of block escaping. Keep the result escaped. No markup is interpreted. *)
+
 val sent_file : name:string -> mime_type:string -> size_bytes:int -> chat_block
 (** A file a post sent, as its conversation row keeps it: the name, type and
     size that went out, with no source, since no copy of the sent bytes is
     kept. The activity timeline lists these beside the post's text. *)
 
-val with_sent_files : string -> chat_block list -> chat_block list option
-(** The blocks of a post's row. [None] when it sent no file, so the row keeps
+val with_sent_files : ?attachment_ids:string list -> string -> chat_block list -> chat_block list option
+(** [attachment_ids] identifies the explicit upload prefix in provider
+    order. Only a canonical store id can add a local source. Derived plots
+    and transcoded voice files have no such id.
+    The blocks of a post's row. [None] when it sent no file, so the row keeps
     its default text projection. Otherwise the text's blocks come first and
     the files after them, as a reply's do: supplying blocks replaces that
     default projection. *)
 
-(** A top-level [```chart] fence of a text, where its bytes are. *)
-type chart_fence =
+(** Byte spans in the same Markdown document used for persisted blocks. *)
+type visual_span =
   | Closed_chart of { first : int; stop : int; chart : chart_block option }
       (** From the opening fence's first byte to just past the closing
           fence. [chart] is [None] when the JSON is not a chart
           [parse_text_to_blocks] would draw: it stays code there. *)
   | Open_chart of { first : int }
       (** No closing fence yet: the code runs to the text's end. *)
+  | Pipe_table of { first : int; stop : int; table : table_block option }
+      (** [None] keeps the original source, including unfinished tables
+          while a turn is streaming. *)
 
-val chart_fences : string -> chart_fence list
-(** In the order they are written. *)
+val visual_spans : string -> visual_span list
+(** Top-level charts and pipe tables in source order. *)
+
+val table_cell_text : table_cell -> string
+
+
 val block_to_yojson : chat_block -> Yojson.Safe.t
 val blocks_to_yojson : chat_block list -> Yojson.Safe.t
 val blocks_of_yojson : Yojson.Safe.t -> chat_block list option

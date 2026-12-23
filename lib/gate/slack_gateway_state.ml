@@ -50,6 +50,17 @@ type conversation_kind =
   | Group_direct_message
   | App_home_messages
 
+let channel_type_of_conversation_kind = function
+  | Public_channel -> "channel"
+  | Private_channel -> "group"
+  | Direct_message -> "im"
+  | Group_direct_message -> "mpim"
+  | App_home_messages -> "app_home"
+
+let conversation_kind_of_channel_type value =
+  List.find_opt (fun kind -> String.equal value (channel_type_of_conversation_kind kind))
+    [ Public_channel; Private_channel; Direct_message; Group_direct_message; App_home_messages ]
+
 type app_context_entity =
   | Channel_context of { channel_id : string; team_id : string option }
   | Message_context of { channel_id : string; message_ts : string; team_id : string option }
@@ -72,6 +83,7 @@ type slack_event =
       ; user_id : string
       ; user_name : string option
       ; text : string
+      ; figures : string list
       ; ts : string
       ; parent_user_id : string option
       ; mentioned_user_ids : string list
@@ -87,7 +99,9 @@ type slack_event =
       { channel_id : string
       ; thread_ts : string option
       ; user_id : string
+      ; user_name : string option
       ; text : string
+      ; figures : string list
       ; ts : string
       ; bot_id : string option
       ; files : inbound_file list
@@ -105,17 +119,21 @@ type slack_event =
       ; team_id : string option
       }
   | Agent_session_stopped of
-      { channel_id : string
+      { user_id : string
+      ; channel_id : string
       ; thread_ts : string
       ; event_ts : string
       ; team_id : string option
       }
   | Feedback_given of
       { feedback : Slack_feedback.t
+      ; user_id : string
+      ; user_team_id : string option
       ; channel_id : string
       ; message_ts : string
       ; team_id : string option
       }
+  | Question_submitted of Slack_ask_choice.press
   | Tool_approval_action of
       { channel_id : string
       ; message_ts : string
@@ -283,17 +301,14 @@ let admission (cfg : config) = function
   | Message_create m -> (
       match cfg.trigger_policy, m.conversation with
       | User_only id, _ -> turn_if (String.equal m.user_id id)
-      | (All | Mention_only | Mention_or_thread), Some Direct_message ->
+      | (All | Mention_only | Mention_or_thread), Some (Direct_message | App_home_messages) ->
         (* The app's own replies in the DM arrive here too; they are not a
            person talking to it. *)
         turn_if (Option.is_none m.bot_id)
-      | All, (None | Some (Public_channel | Private_channel | Group_direct_message
-                          | App_home_messages)) -> Turn
-      | Mention_only, (None | Some (Public_channel | Private_channel
-                                   | Group_direct_message | App_home_messages)) ->
+      | All, (None | Some (Public_channel | Private_channel | Group_direct_message)) -> Turn
+      | Mention_only, (None | Some (Public_channel | Private_channel | Group_direct_message)) ->
         turn_if m.mentions_bot
-      | Mention_or_thread, (None | Some (Public_channel | Private_channel
-                                        | Group_direct_message | App_home_messages)) -> (
+      | Mention_or_thread, (None | Some (Public_channel | Private_channel | Group_direct_message)) -> (
         match m.mentions_bot, m.thread_ts, m.bot_id with
         | true, (Some _ | None), (Some _ | None) -> Turn
         | false, Some _, None -> Thread_reply
@@ -328,9 +343,9 @@ let admission (cfg : config) = function
        a message: it reaches only work that answers its own thread. *)
     Turn
   | Feedback_given _ ->
-    (* A rating starts no turn; whoever pressed it, it is counted. *)
+    (* The host checks the current owner before counting a rating. *)
     Turn
-  | Tool_approval_action _ ->
+  | Question_submitted _ | Tool_approval_action _ ->
     (* A tool approval button starts no turn; the host enforces authorization
        and settles the waiting call. *)
     Turn
@@ -412,7 +427,7 @@ let step t ~now_mono input =
           | App_mention _
           | Agent_session_stopped _
           | Feedback_given _
-          | Tool_approval_action _
+          | Question_submitted _ | Tool_approval_action _
           | App_home_opened _
           | App_context_changed _
           | Agent_session_title_changed _
@@ -436,7 +451,11 @@ let step t ~now_mono input =
     (t, ack_effect env @ [ Close_wss; Schedule_backoff { delay_sec = delay } ])
   | Connected, Envelope_received ({ kind = Interactive_env; event; envelope_id } as env) ->
     (match event with
-     | Some ((Feedback_given _ | Tool_approval_action _) as e) ->
+     | Some ((Question_submitted _ | Feedback_given _) as event) ->
+       (* Slack's three-second receipt is independent of queue admission.
+          The socket owner sends it before dispatch, exactly once. *)
+       (t, ack_effect env @ [ Emit_event { envelope_id = None; event } ])
+     | Some (Tool_approval_action _ as e) ->
        (* The host handles the click, then its receipt ACKs the envelope. *)
        (t, [ Emit_event { envelope_id; event = e } ])
      | Some (Ignored_event reason) ->
@@ -544,18 +563,6 @@ let text_with_files ~text ~files =
     String.concat "\n" (if String.trim text = "" then lines else text :: lines)
 ;;
 
-(* Slack's documented [channel_type] values for message events. A value this
-   list does not name is [None], the same as an absent field: neither says the
-   message is a direct one. *)
-let conversation_kind_of_channel_type = function
-  | "channel" -> Some Public_channel
-  | "group" -> Some Private_channel
-  | "im" -> Some Direct_message
-  | "mpim" -> Some Group_direct_message
-  | "app_home" -> Some App_home_messages
-  | _ -> None
-;;
-
 type message_authorship =
   | Written_by_person
   | Room_change of string
@@ -622,11 +629,11 @@ let decode_event ~bot_user_id ~team_id ~event_type ~payload =
       let user_id = string_field "user" payload in
       let text = string_field "text" payload in
       let ts = string_field "ts" payload in
-      let thread_ts = string_field_opt "thread_ts" payload in
+      let thread_ts = non_empty_opt (string_field_opt "thread_ts" payload) in
       let bot_id = string_field_opt "bot_id" payload in
-      let user_name = string_field_opt "username" payload in
+      let user_name = non_empty_opt (string_field_opt "username" payload) in
       let files = decode_inbound_files payload in
-      let parent_user_id = string_field_opt "parent_user_id" payload in
+      let parent_user_id = non_empty_opt (string_field_opt "parent_user_id" payload) in
       let mentioned_user_ids = Slack_wire_text.user_ids text in
       let mentions_bot =
         match bot_user_id with
@@ -648,6 +655,7 @@ let decode_event ~bot_user_id ~team_id ~event_type ~payload =
              ; user_id
              ; user_name
              ; text
+             ; figures = Slack_block_text.figures payload
              ; ts
              ; parent_user_id
              ; mentioned_user_ids
@@ -664,7 +672,7 @@ let decode_event ~bot_user_id ~team_id ~event_type ~payload =
     let user_id = string_field "user" payload in
     let text = string_field "text" payload in
     let ts = string_field "ts" payload in
-    let thread_ts = string_field_opt "thread_ts" payload in
+    let thread_ts = non_empty_opt (string_field_opt "thread_ts" payload) in
     if String.equal channel_id "" || String.equal ts "" then
       Error "app_mention event missing channel/ts"
     else
@@ -673,7 +681,9 @@ let decode_event ~bot_user_id ~team_id ~event_type ~payload =
            { channel_id
            ; thread_ts
            ; user_id
+           ; user_name = string_field_opt "username" payload
            ; text
+           ; figures = Slack_block_text.figures payload
            ; ts
            ; bot_id = string_field_opt "bot_id" payload
            ; files = decode_inbound_files payload
@@ -717,7 +727,11 @@ let decode_event ~bot_user_id ~team_id ~event_type ~payload =
     if String.equal channel_id "" || String.equal thread_ts ""
        || String.equal event_ts "" then
       Error "agent_session_stopped event missing channel/thread_ts/event_ts"
-    else Ok (Agent_session_stopped { channel_id; thread_ts; event_ts; team_id })
+    else
+      (match non_empty_opt (string_field_opt "user" payload) with
+       | None -> Ok (Ignored_event "agent_session_stopped missing user")
+       | Some user_id ->
+         Ok (Agent_session_stopped { user_id; channel_id; thread_ts; event_ts; team_id }))
   | "app_home_opened" ->
     let channel_id = string_field "channel" payload in
     let user_id = string_field "user" payload in
@@ -728,13 +742,7 @@ let decode_event ~bot_user_id ~team_id ~event_type ~payload =
     else
       Ok (App_home_opened { channel_id; user_id; tab; context_entities; team_id })
   | "app_context_changed" ->
-    let user_id =
-      match string_field_opt "user" payload with
-      | Some value ->
-        let trimmed = String.trim value in
-        if String.equal trimmed "" then None else Some trimmed
-      | None -> None
-    in
+    let user_id = non_empty_opt (string_field_opt "user" payload) in
     let context_entities = decode_context_entities payload in
     Ok (App_context_changed { user_id; context_entities; team_id })
   | "agent_session_title_changed" ->
@@ -748,35 +756,6 @@ let decode_event ~bot_user_id ~team_id ~event_type ~payload =
   | other -> Ok (Ignored_event other)
 ;;
 
-let non_bot_authorization_user_id ~bot_user_id payload =
-  match Json_util.assoc_member_opt "authorizations" payload with
-  | Some (`List (first :: _)) ->
-    let is_bot =
-      match Json_util.assoc_member_opt "is_bot" first with
-      | Some (`Bool flag) -> Some flag
-      | Some _ | None -> None
-    in
-    (match is_bot, string_field_opt "user_id" first with
-     | Some true, _ -> None
-     | (Some false | None), Some uid ->
-       let trimmed = String.trim uid in
-       if String.equal trimmed "" || is_self bot_user_id trimmed then None
-       else Some trimmed
-     | (Some false | None), None -> None)
-  | Some _ | None -> None
-;;
-
-let attach_app_context_user ~bot_user_id ~wrapper = function
-  | App_context_changed { user_id = None; context_entities; team_id } ->
-    let user_id = non_bot_authorization_user_id ~bot_user_id wrapper in
-    App_context_changed { user_id; context_entities; team_id }
-  | ( App_context_changed { user_id = Some _; _ }
-    | Message_create _ | App_mention _ | Reaction_added _
-    | Agent_session_stopped _ | Feedback_given _ | Tool_approval_action _
-    | App_home_opened _ | Agent_session_title_changed _ | Ignored_event _ ) as event ->
-    event
-;;
-
 let decode_events_api_payload ~bot_user_id payload =
   match string_field "type" payload with
   | "event_callback" -> (
@@ -785,14 +764,13 @@ let decode_events_api_payload ~bot_user_id payload =
       | Ok event ->
         let event_type = string_field "type" event in
         let team_id = string_field_opt "team_id" payload in
-        Result.map (attach_app_context_user ~bot_user_id ~wrapper:payload)
-          (decode_event ~bot_user_id ~team_id ~event_type ~payload:event))
+        decode_event ~bot_user_id ~team_id ~event_type ~payload:event)
   | "" -> Error "events_api payload missing {type}"
   | other -> Ok (Ignored_event other)
 ;;
 
-(* An [interactive] payload. Surfaces either masc's feedback buttons or masc's
-   tool-approval buttons inside a [block_actions] payload, under the message
+(* An [interactive] payload. Surfaces feedback, questions and tool-approval
+   buttons inside a [block_actions] payload, under the message
    [container] names. Any other action or malformed payload becomes
    [Ignored_event] so the gateway ACKs it cleanly. *)
 let decode_interactive payload =
@@ -822,9 +800,11 @@ let decode_interactive payload =
     in
     (match List.find_opt is_feedback actions with
      | Some action ->
-       (match object_field "container" payload with
-        | Error e -> Ignored_event ("feedback_buttons " ^ e)
-        | Ok container ->
+       (match object_field "container" payload, object_field "user" payload with
+        | Error e, (Ok _ | Error _) | Ok _, Error e -> Ignored_event ("feedback_buttons " ^ e)
+        | Ok container, Ok user ->
+          let user_id = string_field "id" user in
+          let user_team_id = non_empty_opt (string_field_opt "team_id" user) in
           let channel_id = string_field "channel_id" container in
           let message_ts = string_field "message_ts" container in
           (match Slack_feedback.of_value (string_field "value" action) with
@@ -832,10 +812,15 @@ let decode_interactive payload =
            | Ok feedback ->
              if String.equal channel_id "" || String.equal message_ts "" then
                Ignored_event "feedback_buttons container missing channel_id/message_ts"
-             else Feedback_given { feedback; channel_id; message_ts; team_id }))
+             else if String.equal (String.trim user_id) "" || Option.is_none user_team_id then
+               Ignored_event "feedback_buttons missing user or user workspace"
+             else Feedback_given { feedback; user_id; user_team_id; channel_id; message_ts; team_id }))
      | None ->
        (match List.find_map find_tool_approval actions with
-        | None -> Ignored_event "block_actions"
+        | None ->
+          (match Slack_ask_choice.decode payload with
+           | Some press -> Question_submitted press
+           | None -> Ignored_event "block_actions")
         | Some (button_kind, action) ->
           (match object_field "container" payload, object_field "user" payload with
            | Error e, (Ok _ | Error _) -> Ignored_event ("tool_approval " ^ e)

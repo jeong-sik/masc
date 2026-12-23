@@ -54,8 +54,8 @@ let to_string = function
     "official-client continuation is bound to another lane candidate's runtime; this \
      candidate cannot resume it"
   | Guest_sessions_in_server_home ->
-    "this client keeps its sessions in the server's home, where a Slack guest's words \
-     would stay after the walk"
+    "this client keeps its sessions in the server's home, where a sessionless walk's \
+     input would stay after the walk"
 ;;
 
 type lane_step =

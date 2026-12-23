@@ -1147,7 +1147,7 @@ let test_action_before_repeat_walk ~sampling () =
   let perform arguments =
     events := `Action (text "request_id" arguments) :: !events;
     Ok { Lane_addon_action.status = Package_confirmed; result = `Assoc []
-       ; output = {rows = []; coverage = []} }
+       ; output = Some {rows = []; coverage = []} }
   in
   with_installation ~manifest ~before_listing ~action:(schema, perform)
     ~make_runner ~declaration:side_by_side_declaration ~listing:[exact "a"; exact "b"]

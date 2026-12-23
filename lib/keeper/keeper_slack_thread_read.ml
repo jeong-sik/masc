@@ -6,7 +6,7 @@ let error_code_of_rest_error (error : Rest.error) : Tool_args.error_code =
   | Rest.Http_status { code; _ } when code = Rest.http_too_many_requests ->
     Tool_args.Rate_limited
   | Rest.Http_status _ -> Tool_args.External_service_unavailable
-  | Rest.Slack_api _ -> Tool_args.Precondition_failed
+  | Rest.Delivery_withdrawn | Rest.Slack_api _ -> Tool_args.Precondition_failed
   | Rest.Other _ -> Tool_args.Internal_error
 ;;
 
@@ -41,6 +41,16 @@ let reaction_json (reaction : Rest.message_reaction) : Yojson.Safe.t =
     ]
 ;;
 
+(* Slack history also includes control messages skipped by the live gateway.
+   Omit their authors, mentions, files and reactions along with the text. *)
+let conversation_messages (page : Rest.conversations_replies_ok) =
+  List.filter
+    (fun ({ message; _ } : Rest.thread_message) ->
+      not (Slack_guest_codes.is_invitation message.text
+           || Slack_account.Link_codes.is_link_code message.text))
+    page.Rest.messages
+;;
+
 let with_writer_teams ~team_of (page : Rest.conversations_replies_ok) =
   let asked = Hashtbl.create 8 in
   let team_of_writer user_id =
@@ -58,7 +68,7 @@ let with_writer_teams ~team_of (page : Rest.conversations_replies_ok) =
     | Some _, None, None | None, (Some _ | None), (Some _ | None)
     | Some _, Some _, (Some _ | None) | Some _, None, Some _ -> item
   in
-  { page with Rest.messages = List.map fill page.Rest.messages }
+  { page with Rest.messages = List.map fill (conversation_messages page) }
 ;;
 
 let message_writer (message : Rest.history_message) =
@@ -69,6 +79,7 @@ let message_writer (message : Rest.history_message) =
 ;;
 
 let page_writers ~team_of (page : Rest.conversations_replies_ok) =
+  let messages = conversation_messages page in
   let teams = Hashtbl.create 8 in
   List.iter
     (fun ({ Rest.message; _ } : Rest.thread_message) ->
@@ -76,7 +87,7 @@ let page_writers ~team_of (page : Rest.conversations_replies_ok) =
        | Some user_id, None, Some team -> Hashtbl.replace teams user_id (Some team)
        | Some _, None, None | Some _, Some _, (Some _ | None) | None, (Some _ | None), (Some _ | None)
          -> ())
-    page.Rest.messages;
+    messages;
   let team_of_reactor user_id =
     match Hashtbl.find_opt teams user_id with
     | Some team -> team
@@ -98,7 +109,7 @@ let page_writers ~team_of (page : Rest.conversations_replies_ok) =
   List.concat_map
     (fun ({ Rest.message; reactions; files = (_ : Slack_file_object.t list) } : Rest.thread_message) ->
        message_writer message :: List.concat_map reactors reactions)
-    page.Rest.messages
+    messages
 ;;
 
 let subteam_ids text =
@@ -150,7 +161,7 @@ let observed_user_ids (page : Rest.conversations_replies_ok) =
        in
        List.fold_left add acc (Slack_wire_text.user_ids message.Rest.text))
     []
-    page.Rest.messages
+    (conversation_messages page)
   |> List.rev
 ;;
 
@@ -195,7 +206,8 @@ let message_json ~writer ~user_name ~channel ~usergroup { Rest.message; files; r
                   | None -> user_name ~user_id)
                 ~channel
                 ~usergroup
-                message.Rest.text) ) ]
+                message.Rest.text
+              |> Keeper_chat_slack.with_figures ~figures:message.Rest.figures) ) ]
      @ string_list_field "mentioned_user_ids" mentioned_users
      @ string_list_field "subteam_ids" mentioned_groups
      @ list_field "files" file_json files
@@ -206,10 +218,11 @@ let message_json ~writer ~user_name ~channel ~usergroup { Rest.message; files; r
    the thread. *)
 let page_fields ~mode ~channel_id ~read_of ~writer ~user_name ~channel ~usergroup
     (page : Rest.conversations_replies_ok) =
+  let messages = conversation_messages page in
   [ "surface", `String "slack"; "mode", `String mode; "channel_id", `String channel_id ]
   @ read_of
-  @ [ "data", `List (List.map (message_json ~writer ~user_name ~channel ~usergroup) page.Rest.messages)
-    ; "data_count", `Int (List.length page.Rest.messages)
+  @ [ "data", `List (List.map (message_json ~writer ~user_name ~channel ~usergroup) messages)
+    ; "data_count", `Int (List.length messages)
     ; "has_more", `Bool page.Rest.has_more
     ; ( "next_cursor"
       , match page.Rest.next_cursor with

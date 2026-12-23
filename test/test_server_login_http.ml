@@ -2529,7 +2529,17 @@ let a_person_keeps_patches_over_mcp () =
       "create_only is a boolean"
       "true"
       (fst (save writer ~create_only:(`String "true")));
-    check "the person deletes it" ("false", {|{"patch_id":"mine"}|}) (result writer "masc_my_patch_delete" ~arguments:mine);
+    let delete revision =
+      result writer "masc_my_patch_delete"
+        ~arguments:(`Assoc [ "patch_id", `String "mine"; "expected_revision", revision ])
+    in
+    let revision = Yojson.Safe.Util.member "revision" (saved_patch (save writer)) in
+    Alcotest.(check string) "a different revision is refused" "true"
+      (fst (delete (`String (String.make 64 '0'))));
+    Alcotest.(check string) "the saved file survives the conflict"
+      (owned ~mine:true ~editable:true) (as_read writer);
+    check "the person deletes the version they read"
+      ("false", {|{"patch_id":"mine"}|}) (delete revision);
     Alcotest.(check string) "and it is gone" "none" (as_read writer);
     check
       "a deletion of a patch that is not stored"
@@ -2785,17 +2795,21 @@ let a_person_reads_the_jacks_over_mcp () =
            (made_of_ports address))
       addresses;
     Alcotest.(check (list string))
-      "a Keeper's jacks, with what only an operator's patch may name"
-      [ {|{"jack":"keeper:alpha.out.turn_closed","produced":true,"operator_only":false}|}
-      ; {|{"jack":"keeper:alpha.out.guest_message","produced":true,"operator_only":true}|}
-      ; {|{"jack":"keeper:alpha.in.inbox","operator_only":false}|}
-      ; {|{"jack":"keeper:alpha.in.guest_reply","operator_only":true}|}
+      "a Keeper's jacks, with whose patch may name each"
+      [ {|{"jack":"keeper:alpha.out.turn_closed","produced":true,"operator_only":false,"own_keeper_only":false}|}
+      ; {|{"jack":"keeper:alpha.out.connector_message","produced":true,"operator_only":false,"own_keeper_only":true}|}
+      ; {|{"jack":"keeper:alpha.out.connector_answer","produced":true,"operator_only":false,"own_keeper_only":true}|}
+      ; {|{"jack":"keeper:alpha.in.inbox","operator_only":false,"own_keeper_only":false}|}
+      ; {|{"jack":"keeper:alpha.in.connector_turn","operator_only":false,"own_keeper_only":true}|}
+      ; {|{"jack":"keeper:alpha.in.connector_reply","operator_only":false,"own_keeper_only":true}|}
       ]
       (let alpha = jacks ~module_:"keeper:alpha" () in
        [ row "out_jacks" "keeper:alpha.out.turn_closed" alpha
-       ; row "out_jacks" "keeper:alpha.out.guest_message" alpha
+       ; row "out_jacks" "keeper:alpha.out.connector_message" alpha
+       ; row "out_jacks" "keeper:alpha.out.connector_answer" alpha
        ; row "in_jacks" "keeper:alpha.in.inbox" alpha
-       ; row "in_jacks" "keeper:alpha.in.guest_reply" alpha
+       ; row "in_jacks" "keeper:alpha.in.connector_turn" alpha
+       ; row "in_jacks" "keeper:alpha.in.connector_reply" alpha
        ]);
     let group = jacks ~module_:"group:review" () in
     Alcotest.(check (list string))
@@ -2953,8 +2967,8 @@ let the_jack_list_names_goals_sub_boards_and_schedules () =
         (List.map with_ports_of [ "goal:goal-open"; "board:releases"; digest ]);
       Alcotest.(check (list string))
         "a schedule's ports"
-        [ {|{"port":"out.tick","produced":true,"operator_only":false}|}
-        ; {|{"port":"out.all","produced":true,"operator_only":false}|}
+        [ {|{"port":"out.tick","produced":true,"operator_only":false,"own_keeper_only":false}|}
+        ; {|{"port":"out.all","produced":true,"operator_only":false,"own_keeper_only":false}|}
         ]
         (List.map Yojson.Safe.to_string (U.to_list (U.member "out_ports" (group_of every digest))));
       Alcotest.(check (pair (list string) (list string)))

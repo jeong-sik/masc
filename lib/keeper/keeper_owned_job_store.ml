@@ -181,10 +181,6 @@ let nullable decode = function `Null -> Ok None | value -> Result.map Option.som
 let integer = function `Int value -> Ok value | _ -> Error (Corrupt "expected integer")
 let boolean = function `Bool value -> Ok value | _ -> Error (Corrupt "expected boolean")
 let decode_field fields key decode = let* value = field fields key in decode value
-let rec map_result decode = function
-  | [] -> Ok []
-  | value :: rest -> let* value = decode value in
-      let* rest = map_result decode rest in Ok (value :: rest)
 let artifact value = match Tool_output.normalized_artifact_ref_of_json value with
   | Tool_output.Decoded_normalized_artifact_ref reference -> Ok reference
   | Tool_output.Invalid_normalized_artifact_ref { detail } -> Error (Corrupt detail)
@@ -299,7 +295,7 @@ let record_of_json value =
     let* preparation = Backend.preparation_of_json preparation_json
         |> Result.map_error (fun error -> Corrupt (Backend.error_to_string error)) in
     let* inputs_json = field fields "inputs" in
-    let* inputs = match inputs_json with `List values -> map_result input_of_json values
+    let* inputs = match inputs_json with `List values -> Masc_result_list.map input_of_json values
       | _ -> Error (Corrupt "inputs must be an array") in
     let* phase = decode_field fields "phase" phase_of_json in
     let* cancel_requested = decode_field fields "cancel_requested" boolean in

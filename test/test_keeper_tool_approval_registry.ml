@@ -10,6 +10,7 @@ let outcome_to_string : Registry.outcome -> string = function
   | Registry.Answered Registry.Approve -> "approved"
   | Registry.Answered Registry.Deny -> "denied"
   | Registry.Timed_out -> "timed_out"
+  | Registry.Invalidated -> "invalidated"
   | Registry.Displaced -> "displaced"
 
 let outcome = testable (Fmt.of_to_string outcome_to_string) ( = )
@@ -54,6 +55,64 @@ let test_an_answer_releases_the_wait () =
         (Registry.Answered Registry.Approve) result;
       check bool "and settle reports that someone was waiting" true !settled;
       check int "the wait is gone" 0 (List.length (Registry.pending registry)))
+
+let test_only_the_accepted_person_settles () =
+  with_env (fun ~clock ->
+    let registry = Registry.create () in
+    let owner = Outside_text_laws.Slack_account (Some "workspace", "owner") in
+    let call = "a" and id = "q" in
+    let settle ?reviewer () =
+      Registry.settle ?reviewer registry ~keeper_name:keeper ~tool_call_id:call
+        ~approval_id:id Registry.Approve
+    in
+    let check_owner reviewer =
+      check int "authority reads are outside the lock" 1 (List.length (Registry.pending registry));
+      if reviewer = owner then Registry.Authorized else Registry.Unauthorized
+    in
+    let result, reviewer =
+      Registry.await_reviewed ~check_reviewer:check_owner registry ~clock ~timeout_sec:5.0
+        ~keeper_name:keeper ~tool_call_id:call ~approval_id:id ~tool_name:"Execute"
+        ~question:"run?" ~because:"review" ~args:"{}"
+        ~on_registered:(fun () ->
+          check bool "a service cannot settle" false (settle ());
+          check bool "same id in another workspace" false
+            (settle ~reviewer:(Slack_account (Some "other", "owner")) ());
+          check bool "still open for the owner" true (settle ~reviewer:owner ()))
+    in
+    check outcome "accepted" (Registry.Answered Registry.Approve) result;
+    check bool "actual answerer" true (reviewer = Some owner);
+    check bool "exactly once" false (settle ~reviewer:owner ()))
+
+let test_review_does_not_reserve_the_question () =
+  with_env (fun ~clock ->
+    let registry = Registry.create () in
+    let owner = Outside_text_laws.Slack_account (Some "team", "owner") in
+    let other = Outside_text_laws.Slack_account (Some "team", "other") in
+    let settle reviewer claim decision =
+      Registry.settle_reviewed ~reviewer ~claim registry ~keeper_name:keeper
+        ~tool_call_id:"same-call" ~approval_id:"same-question" decision
+    in
+    let check_reviewer reviewer =
+      if reviewer = owner then Registry.Authorized
+      else (
+        (* The owner answers while the other actor's check is in progress. *)
+        check bool "the owner's denial wins" true
+          (settle owner (fun () -> true) Registry.Deny = Registry.Settled);
+        Registry.Unauthorized)
+    in
+    let result, reviewer =
+      Registry.await_reviewed ~check_reviewer registry ~clock ~timeout_sec:5.0
+        ~keeper_name:keeper ~tool_call_id:"same-call" ~approval_id:"same-question"
+        ~tool_name:"Execute" ~question:"run?" ~because:"review" ~args:"{}"
+        ~on_registered:(fun () ->
+          check bool "losing the prompt claim leaves the wait open" true
+            (settle owner (fun () -> false) Registry.Approve = Registry.Claim_lost);
+          check bool "the other actor never claims or replaces the owner's decision" true
+            (settle other (fun () -> fail "unauthorized claim") Registry.Approve
+             = Registry.Reviewer_unauthorized))
+    in
+    check outcome "denied once" (Registry.Answered Registry.Deny) result;
+    check bool "reviewer is the winner" true (reviewer = Some owner))
 
 let test_a_denial_is_carried_as_itself () =
   with_env (fun ~clock ->
@@ -172,6 +231,40 @@ let test_waits_are_scoped_to_their_keeper () =
       check outcome "the other keeper's answer does not release this wait"
         Registry.Timed_out (fst result);
       check bool "and it reports that nothing was waiting" false (snd result))
+
+let test_review_invalidated_during_replacement () =
+  Eio_mock.Backend.run @@ fun () ->
+  let clock = Eio_mock.Clock.make () and registry = Registry.create () in
+  let checking, start = Eio.Promise.create () and resume, finish = Eio.Promise.create () in
+  let check_reviewer _ =
+    Eio.Promise.resolve start ();
+    Eio.Promise.await resume;
+    Registry.Obsolete
+  in
+  let old = Random_id.uuid_v7 () and fresh = Random_id.uuid_v7 () in
+  Eio.Switch.run @@ fun sw ->
+  let wait ?check_reviewer approval_id =
+    Eio.Fiber.fork_promise ~sw (fun () ->
+      Registry.await_reviewed ?check_reviewer registry ~clock ~timeout_sec:5.
+        ~keeper_name:keeper ~tool_call_id:"reused" ~approval_id ~tool_name:"Execute"
+        ~on_registered:Fun.id ~args:"{}" ~question:"run?" ~because:"review")
+  in
+  let answer approval_id =
+    Registry.settle registry ~reviewer:Outside_text_laws.Operator_console
+      ~keeper_name:keeper ~tool_call_id:"reused" ~approval_id Registry.Approve
+  in
+  let first = wait ~check_reviewer old in
+  let stale = Eio.Fiber.fork_promise ~sw (fun () -> answer old) in
+  Eio.Promise.await checking;
+  let second = wait fresh in
+  Eio.Promise.resolve finish ();
+  check bool "invalidated answer cannot settle a replacement" false (Eio.Promise.await_exn stale);
+  check outcome "first was already displaced" Registry.Displaced (fst (Eio.Promise.await_exn first));
+  check int "not an answer" 0 (Registry.outcome_totals registry).answered_total;
+  check bool "new request remains open" true (answer fresh);
+  check outcome "only its own answer" (Registry.Answered Registry.Approve)
+    (fst (Eio.Promise.await_exn second))
+;;
 
 let test_stale_approval_cannot_answer_a_replacement () =
   Eio_mock.Backend.run (fun () ->
@@ -459,6 +552,37 @@ let test_waits_are_scoped_to_their_workspace () =
       check outcome "workspace b receives deny without displacement"
         (Registry.Answered Registry.Deny) (Eio.Promise.await_exn wait_b)))
 
+let test_wait_ends_during_review () =
+  Eio_mock.Backend.run (fun () ->
+    let clock = Eio_mock.Clock.make () in
+    Eio_mock.Clock.set_time clock 0.;
+    Eio.Switch.run @@ fun sw ->
+    let registry = Registry.create () in
+    let approval_id = Random_id.uuid_v7 () and tool_call_id = "review-overtaken" in
+    let reviewer = Outside_text_laws.Slack_account (Some "team", "owner") in
+    let started, start = Eio.Promise.create () in
+    let ready, release = Eio.Promise.create () in
+    let waited = Eio.Fiber.fork_promise ~sw (fun () ->
+      Registry.await_reviewed ~check_reviewer:(fun _ ->
+        Eio.Promise.resolve start ();
+        Eio.Promise.await ready;
+        Registry.Authorized)
+        registry ~clock ~on_registered:Fun.id ~approval_id ~tool_name:"Execute"
+        ~args:"{}" ~question:"run?" ~because:"review" ~keeper_name:keeper
+        ~tool_call_id ~timeout_sec:1.) in
+    let claims = ref 0 in
+    let answer = Eio.Fiber.fork_promise ~sw (fun () ->
+      Registry.settle_reviewed ~reviewer ~claim:(fun () -> incr claims; true)
+        registry ~keeper_name:keeper ~tool_call_id ~approval_id Registry.Approve) in
+    Eio.Promise.await started;
+    Eio_mock.Clock.set_time clock 1.;
+    check outcome "the timer got the waiter" Registry.Timed_out
+      (fst (Eio.Promise.await_exn waited));
+    Eio.Promise.resolve release ();
+    check bool "the answer needs a late review" true
+      (Eio.Promise.await_exn answer = Registry.No_waiter);
+    check int "the stale review cannot close the card" 0 !claims)
+
 let test_on_timed_out_orders_racing_settle () =
   Eio_mock.Backend.run (fun () ->
     let clock = Eio_mock.Clock.make () in
@@ -481,16 +605,22 @@ let test_on_timed_out_orders_racing_settle () =
       Eio_mock.Clock.set_time clock 1.0;
       Eio.Promise.await started_p;
       let saw_noted_after_settle = ref false in
+      let claims = ref 0 in
+      let claim () = incr claims; true in
+      let settle () =
+        Registry.settle_reviewed ~base_path:"/ws/a" ~claim registry ~keeper_name:keeper
+          ~tool_call_id:"call-timeout-order" ~approval_id Registry.Approve
+      in
       let settler = Eio.Fiber.fork_promise ~sw (fun () ->
-        let res =
-          Registry.settle ~base_path:"/ws/a" registry ~keeper_name:keeper
-            ~tool_call_id:"call-timeout-order" ~approval_id Registry.Approve
-        in
+        let res = settle () in
         saw_noted_after_settle := !noted;
         res) in
       Eio.Promise.resolve finish_r ();
-      check bool "racing settle reports false after timeout claims wait" false
-        (Eio.Promise.await_exn settler);
+      check bool "only the journal may handle the racing answer" true
+        (Eio.Promise.await_exn settler = Registry.No_waiter);
+      check bool "a retry still requires the journal's reviewer check" true
+        (settle () = Registry.No_waiter);
+      check int "neither answer claimed the live card before journal review" 0 !claims;
       check bool "racing settle observes on_timed_out completion before returning" true
         !saw_noted_after_settle;
       check outcome "waiter resolves to Timed_out" Registry.Timed_out
@@ -503,6 +633,8 @@ let () =
             test_an_answer_releases_the_wait
         ; test_case "an answer settled as the timeout passed is the answer" `Quick
             test_an_answer_settled_as_the_timeout_passed_is_the_answer
+        ; test_case "only the authorized human settles" `Quick test_only_the_accepted_person_settles
+        ; test_case "review does not reserve the question" `Quick test_review_does_not_reserve_the_question
         ; test_case "a denial is carried as itself" `Quick
             test_a_denial_is_carried_as_itself
         ; test_case "decision labels round-trip" `Quick
@@ -521,12 +653,16 @@ let () =
             test_answering_a_wait_that_already_timed_out_reports_it
         ; test_case "answering an unknown call reports it" `Quick
             test_answering_an_unknown_call_reports_it
+        ; test_case "the wait ends during a reviewer check" `Quick
+            test_wait_ends_during_review
         ; test_case "on_timed_out orders racing settle" `Quick
             test_on_timed_out_orders_racing_settle
         ] )
     ; ( "identity and cleanup"
       , [ test_case "a second wait on the same id displaces the first" `Quick
             test_a_second_wait_on_the_same_id_displaces_the_first
+        ; test_case "a stale review cannot close a replacement while checking" `Quick
+            test_review_invalidated_during_replacement
         ; test_case "a stale approval cannot answer a replacement wait" `Quick
             test_stale_approval_cannot_answer_a_replacement
         ; test_case "waits are scoped to their keeper" `Quick

@@ -187,11 +187,7 @@ type BoardCommentContextItem {
   comment: BoardComment!
 }
 
-union BoardCommentIntake = BoardCommentIntakeCapReached | BoardCommentIntakeClosed | BoardCommentIntakeOpen
-
-type BoardCommentIntakeCapReached {
-  cap: Int!
-}
+union BoardCommentIntake = BoardCommentIntakeClosed | BoardCommentIntakeOpen
 
 type BoardCommentIntakeClosed {
   closed: BoardPostCloseState!
@@ -5479,8 +5475,8 @@ type ModelsMetricsModel {
 }
 
 type Mutation {
-  savePatch(createOnly: Boolean, id: String!, toml: String!): SavePatchResult!
-  deletePatch(id: String!): DeletePatchResult!
+  savePatch(createOnly: Boolean, expectedRevision: String, id: String!, toml: String!): SavePatchResult!
+  deletePatch(expectedRevision: String, id: String!): DeletePatchResult!
   saveKeeperGroup(checks: [PatchbayGroupCheckInput!], createOnly: Boolean, description: String!, goals: [String!]!, id: String!, instructions: String!, name: String!, requiredIdentities: [String!]): SaveKeeperGroupResult!
   deleteKeeperGroup(id: String!): DeleteKeeperGroupResult!
   uploadCheckHarness(contentBase64: String!): CheckHarnessUpload!
@@ -5563,6 +5559,7 @@ type PatchbayCable {
   whenFilter: String!
   excludeActor: Boolean!
   gate: String
+  review: String
   lastSubjectKey: String
   lastFiredAt: Float
   passage: PatchbayCablePassage
@@ -5887,7 +5884,8 @@ enum PatchbayInPort {
   ADDON_ACT
   UTILITY_TRIGGER
   WALK_RUN
-  GUEST_REPLY
+  CONNECTOR_TURN
+  CONNECTOR_REPLY
 }
 
 enum PatchbayLaneArchetype {
@@ -6006,7 +6004,14 @@ enum PatchbayOutPort {
   CHECK_FAILED
   CHECK_STOPPED
   CHECK_INVALID
-  GUEST_MESSAGE
+  CONNECTOR_MESSAGE
+  CONNECTOR_ANSWER
+}
+
+type PatchbayOutsideTextRule {
+  keeper: String!
+  writers: [String!]!
+  ask: [String!]!
 }
 
 type PatchbayOwnedPatch implements PatchbayPatchAuthority {
@@ -6030,6 +6035,7 @@ type PatchbayPassageRecord {
 
 type PatchbayPatch {
   id: String!
+  revision: String!
   name: String!
   description: String!
   enabled: Boolean!
@@ -6037,6 +6043,7 @@ type PatchbayPatch {
   toml: String!
   utilities: [PatchbayUtility!]!
   walks: [PatchbayWalk!]!
+  outsideText: [PatchbayOutsideTextRule!]!
   cables: [PatchbayCable!]!
   archetype: PatchbayLaneArchetype
   cover: String
@@ -6080,12 +6087,26 @@ type PatchbaySharedPatch implements PatchbayPatchAuthority {
   editable: Boolean!
 }
 
+type PatchbayShutGuestPath {
+  keeperName: String!
+  reason: PatchbayShutGuestPathReason!
+  patchId: String
+}
+
+enum PatchbayShutGuestPathReason {
+  NOT_WIRED
+  TURNED_OFF
+  NOT_VOUCHED
+  WRITER_FILTERED
+}
+
 type PatchbaySnapshot {
   groups: [PatchbayGroup!]!
   refusedGroups: [PatchbayRefusedFile!]!
   unresolvedKeepers: [PatchbayUnresolvedKeeper!]!
   patches: [PatchbayPatch!]!
   refusedPatches: [PatchbayRefusedFile!]!
+  shutGuestPaths: [PatchbayShutGuestPath!]!
   templates: [PatchbayTemplate!]!
   refusedTemplates: [PatchbayRefusedFile!]!
   availableTools: [PatchbayToolPort!]!
@@ -6095,6 +6116,10 @@ type PatchbaySnapshot {
   goalThroughput: PatchbayGoalThroughput!
   goalProducerHold: PatchbayGoalProducerHold
   configuredKeeperNames: [String!]!
+  outsideTextWriters: [String!]!
+  outsideTextEffects: [String!]!
+  outsideTextReadable: Boolean!
+  outsideTextProblems: [String!]!
   walkToolNames: [String!]!
   walkMemoryNames: [String!]!
   walkHostKeeperNames: [String!]!
@@ -6205,6 +6230,7 @@ enum PatchbayUndeliveredReason {
   QUORUM_SHORT
   GATE_UNREAD
   GATE_SHUT
+  WRITER_FILTERED
 }
 
 type PatchbayUnresolvedKeeper {
@@ -6266,14 +6292,14 @@ enum PatchbayWalkLaw {
   REVIEWER_SENDS_OUTSIDE
   REVIEWER_WIRED
   UNKNOWN_WALK
-  GUEST_MESSAGE_NOT_TO_WALK
-  GUEST_MESSAGE_TWICE
-  GUEST_WALK_UNREVIEWED
-  GUEST_WALK_OTHER_INPUT
-  GUEST_ANSWER_TWICE
-  GUEST_WALK_UNANSWERED
-  GUEST_ANSWER_ELSEWHERE
-  REPLY_NOT_FROM_GUEST_WALK
+  CONNECTOR_MESSAGE_ELSEWHERE
+  CONNECTOR_TURN_OTHER_INPUT
+  CONNECTOR_ANSWER_ELSEWHERE
+  CONNECTOR_REPLY_OTHER_INPUT
+  CONNECTOR_REVIEWER_ELSEWHERE
+  CONNECTOR_MESSAGE_TWICE
+  CONNECTOR_ANSWER_TWICE
+  CONNECTOR_PATH_UNPAIRED
 }
 
 type PatchbayWalkRefusal {
@@ -6402,13 +6428,8 @@ type PresetInstruction {
 
 type PresetJobBackToDefault {
   job: String!
-  byDefault: PresetJobByDefault!
-}
-
-enum PresetJobByDefault {
-  RUNS
-  RUNS_AGAIN
-  DOES_NOT_RUN
+  onNow: Boolean!
+  lacks: ModelJobLack
 }
 
 type PresetLane {

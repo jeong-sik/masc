@@ -23,6 +23,48 @@ let test_plain_text_becomes_escaped_text_block () =
     [ `Assoc [ ("t", `String "p"); ("html", `String "hello &lt;world&gt;") ] ]
     (blocks_to_json_list blocks)
 
+(* The timeline draws text as text. What a Keeper writes as a list reaches
+   it as a list. *)
+let test_a_document_names_its_lists_and_callouts () =
+  let block kind field value = `Assoc [ ("t", `String kind); (field, value) ] in
+  let line text = block "p" "html" (`String text) in
+  let read text = blocks_to_json_list ((B.parse_document (String.concat "\n" text)).outlined ()) in
+  let check label expected text =
+    Alcotest.(check (list yojson_testable)) label expected (read text)
+  in
+  check "headings, bullets, a callout and what stays a line"
+    [ block "h4" "html" (`String "결과")
+    ; line "세 가지예요."
+    ; block "ul" "items"
+        (`List [ `String "첫째 &lt;b&gt;\n이어서"; `String "둘째\n- 안쪽\n  - 더 안쪽"; `String "[ ] 할 일" ])
+    ; line "1. 번호"
+    ; `Assoc
+        [ ("t", `String "callout"); ("html", `String "배포 전이에요.\n- 확인 필요")
+        ; ("severity", `String "warn") ]
+    ; line "&gt; 그냥 인용"
+    ]
+    [ "## 결과 ##"; "세 가지예요."; "- 첫째 <b>"; "  이어서"; "- 둘째"; "  - 안쪽"; "    - 더 안쪽"
+    ; "- [ ] 할 일"; ""; "1. 번호"; ""; "> [!WARNING]"; "> 배포 전이에요."; "> - 확인 필요"; ""
+    ; "> 그냥 인용" ];
+  let kept = "- ![그림](https://example.com/a.png)\n\n-\n\n#\n\n> [!NOTE]" in
+  Alcotest.(check (list yojson_testable)) "an image stays an image, and nothing empty is drawn"
+    (blocks_to_json_list (B.parse_text_to_blocks kept))
+    (blocks_to_json_list ((B.parse_document kept).outlined ()));
+  Alcotest.(check (list yojson_testable)) "a chat keeps the Markdown lines it renders"
+    [ line "- 첫째"; line "- 둘째" ]
+    (blocks_to_json_list (B.parse_text_to_blocks "- 첫째\n- 둘째"));
+  let rows = ["# 결과"; ""; "- 첫째"; "  이어서"; "- 둘째"; "";
+              "> [!NOTE]"; "> 확인"; ""; "| 지표 |"; "| --- |"; "| 34 |"] in
+  let expected = read rows in
+  List.iter (fun delimiter ->
+    let source = String.concat delimiter rows in
+    let parsed = B.parse_document source in
+    Alcotest.(check (list yojson_testable)) "the stored projection retains the chat lines"
+      (blocks_to_json_list (B.parse_text_to_blocks source)) (blocks_to_json_list parsed.written);
+    Alcotest.(check (list yojson_testable)) "a heading cannot swallow the table that follows"
+      expected (blocks_to_json_list (parsed.outlined ())))
+    ["\r"; "\r\n"]
+
 let test_markdown_image_and_surrounding_text () =
   let blocks = B.parse_text_to_blocks "before ![alt text](https://example.com/a.png) after" in
   Alcotest.(check (list yojson_testable))
@@ -822,6 +864,64 @@ let test_malformed_think_flag_rejects_whole_trace_block () =
    | None -> Alcotest.fail "unrelated blocks must survive");
   witness
 
+let test_markdown_tables_roundtrip_without_flattening_links () =
+  let table = "| 지표 | 코드 |\n| :-- | --: |\n| 한글 | `a|b` |\n| A | 001 |" in
+  let blocks = B.parse_text_to_blocks ("설명\n\n" ^ table ^ "\n\n끝") in
+  (match blocks with
+   | [ B.Text _; B.Table { head; rows }; B.Text _ ] ->
+     let texts = List.map B.table_cell_text in
+     Alcotest.(check (list string)) "head" [ "지표"; "코드" ] (texts head);
+     Alcotest.(check (list (list string))) "body"
+       [ [ "한글"; "a|b" ]; [ "A"; "001" ] ] (List.map texts rows)
+   | _ -> Alcotest.fail "expected prose, a table and prose");
+  Alcotest.(check bool) "persistence" true
+    (B.blocks_of_yojson (B.blocks_to_yojson blocks) = Some blocks);
+  List.iter (fun source ->
+    let has_table = List.exists (function B.Table _ -> true | _ -> false) in
+    Alcotest.(check bool) "non-table source stays intact" false
+      (has_table (B.parse_text_to_blocks source)))
+    [ "```text\n" ^ table ^ "\n```"
+    ; "| A | B |\n| - | - |\n| [source](https://example.org) | B |"
+    ; "| A | B |\n| - | - |\n| A |"
+    ; "| A | B |\n| - | - |\n| C | D |\n| - | - |\n| 1 | 2 |" ]
+;;
+
+let test_slack_native_figures_use_the_chat_codec () =
+  let chart = Yojson.Safe.from_string
+    {|{"type":"data_visualization","title":"Sales","chart":{"type":"line",
+       "axis_config":{"categories":["Jan","Feb"],"y_label":"orders"},
+       "series":[{"name":"A","data":[{"label":"Feb","value":7},{"label":"Jan","value":5}]}]}}|} in
+  let table = Yojson.Safe.from_string
+    {|{"type":"table","rows":[[{"type":"raw_text","text":"출처"}],
+         [{"type":"rich_text","elements":[{"type":"rich_text_section",
+            "elements":[{"type":"text","text":"A|B"}]}]}]]}|} in
+  let captioned = Yojson.Safe.from_string
+    {|{"type":"data_table","caption":"합계","rows":[[{"type":"raw_text","text":"수량"}],
+         [{"type":"raw_number","text":"3,000","value":3000}]]}|} in
+  let hidden = Yojson.Safe.from_string
+    {|{"type":"actions","elements":[{"type":"button","action_id":"do-it","value":"secret",
+       "text":{"type":"plain_text","text":"보기"}}]}|} in
+  let raw text = `Assoc ["type", `String "raw_text"; "text", `String text] in
+  let sensitive =
+    `Assoc ["type", `String "table";
+            "rows", `List [`List [raw "key"]; `List [raw ("ghp_" ^ String.make 36 'a')]]] in
+  Alcotest.(check string) "redact before escaping table punctuation"
+    "| key |\n| --- |\n| \\[REDACTED\\] |" (Slack_block_text.document [sensitive]);
+  let source = Slack_block_text.document [chart;table;captioned;hidden] in
+  match B.parse_text_to_blocks source with
+  | [ B.Chart { labels = Some ["Jan"; "Feb"]; series = [{values=[first; second];_}];
+                y_label = Some "orders";_};
+      Table { rows = [[cell]];_ }; Text {html = caption};
+      Table { head = [heading]; rows = [[number]] }; Text {html} ] ->
+    Alcotest.(check (pair (float 0.) (float 0.))) "order follows axis" (5.,7.) (first,second);
+    Alcotest.(check string) "escaped column separator" "A|B" (B.table_cell_text cell);
+    Alcotest.(check string) "caption is separate prose" "합계" caption;
+    Alcotest.(check string) "captioned table header" "수량" (B.table_cell_text heading);
+    Alcotest.(check string) "formatted number" "3,000" (B.table_cell_text number);
+    Alcotest.(check string) "only the public label survives" "보기" html
+  | _ -> Alcotest.failf "unusable block content %s" source
+;;
+
 let test_chart_fence_parse_and_roundtrip () =
   let md =
     String.concat "\n"
@@ -962,6 +1062,8 @@ let () =
             test_a_json_reply_with_a_schema_key_reads_as_text;
           Alcotest.test_case "markdown image and surrounding text" `Quick
             test_markdown_image_and_surrounding_text;
+          Alcotest.test_case "a document names its lists and callouts" `Quick
+            test_a_document_names_its_lists_and_callouts;
           Alcotest.test_case "bare image url on own line" `Quick
             test_bare_image_url_on_own_line;
           Alcotest.test_case "standalone non-image url becomes link" `Quick
@@ -978,6 +1080,10 @@ let () =
             test_mermaid_fence_becomes_mermaid_block;
           Alcotest.test_case "commonmark tilde, 4-backtick, info options, and pele tags" `Quick
             test_commonmark_fences_and_diagram_tags;
+          Alcotest.test_case "pipe tables retain their data and preserve unsupported source" `Quick
+            test_markdown_tables_roundtrip_without_flattening_links;
+          Alcotest.test_case "native Slack figures have one chat representation" `Quick
+            test_slack_native_figures_use_the_chat_codec;
           Alcotest.test_case "chart fence parses and roundtrips" `Quick
             test_chart_fence_parse_and_roundtrip;
           Alcotest.test_case "invalid chart fence falls back to code block" `Quick

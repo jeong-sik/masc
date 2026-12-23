@@ -72,8 +72,8 @@ let safe_current_task (ctx : context) ~session_bound =
    one source inside the merge, reported through the returned list, and the
    whole read, caught below. Both used to end at a log line and an empty list,
    which reaches an operator as a roster that is simply short. *)
-let safe_get_agents_observed (ctx : context) =
-  try Workspace.get_active_agents_observed ctx.config with
+let safe_get_agents_observed ~known_state (ctx : context) =
+  try Workspace.get_active_agents_observed ~known_state ctx.config with
   | Eio.Cancel.Cancelled _ as e -> raise e
   | exn ->
     let detail = Stdlib.Printexc.to_string exn in
@@ -177,7 +177,7 @@ let status_summary_string (ctx : context) =
   let current_task, task_failures = safe_current_task ctx ~session_bound in
   let prepared = Workspace_backlog.prepare_backlog backlog in
   let active_assignees_by_task_id = prepared.active_assignees_by_task_id in
-  let roster, roster_failures = safe_get_agents_observed ctx in
+  let roster, roster_failures = safe_get_agents_observed ~known_state:state ctx in
   let observation_failures =
     List.concat
       [ state_failures

@@ -412,13 +412,6 @@ let string_list_of_json key items =
   in
   go [] items
 
-let rec map_results f = function
-  | [] -> Ok []
-  | x :: rest ->
-      let* y = f x in
-      let* ys = map_results f rest in
-      Ok (y :: ys)
-
 let string_option_to_json = function None -> `Null | Some s -> `String s
 
 let choice_to_json c =
@@ -465,7 +458,7 @@ let question_of_json json =
   let* header = string_field "header" json in
   let* prompt = string_field "prompt" json in
   let* choice_items = list_field "choices" json in
-  let* choices = map_results choice_of_json choice_items in
+  let* choices = Masc_result_list.map choice_of_json choice_items in
   let* mode_label = string_field "mode" json in
   let* mode =
     match answer_mode_of_string mode_label with
@@ -498,7 +491,7 @@ let ask_of_json json =
   let* ask_id = string_field "ask_id" json in
   let* keeper_name = string_field "keeper_name" json in
   let* question_items = list_field "questions" json in
-  let* questions = map_results question_of_json question_items in
+  let* questions = Masc_result_list.map question_of_json question_items in
   let* context = string_option_field "context" json in
   let* source_turn_ref = source_turn_ref_option_field json in
   let* task_id = string_option_field "task_id" json in
@@ -553,7 +546,7 @@ let answer_of_json json =
   Ok { question_id; response }
 
 let submissions_of_json = function
-  | `List items -> map_results submission_of_json items
+  | `List items -> Masc_result_list.map submission_of_json items
   | _ -> Error "answers: expected array"
 
 let responder_to_json r =
@@ -601,7 +594,7 @@ let event_of_json json =
   | "answered" ->
       let* ask_id = string_field "ask_id" json in
       let* answer_items = list_field "answers" json in
-      let* answers = map_results answer_of_json answer_items in
+      let* answers = Masc_result_list.map answer_of_json answer_items in
       let* responder_json = raw_field "responder" json in
       let* responder = responder_of_json responder_json in
       let* answered_at = float_field "answered_at" json in

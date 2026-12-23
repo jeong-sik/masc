@@ -70,16 +70,22 @@ type actor = {
 }
 
 type attachment = private {
+  file_id : string option;
+      (** An opaque service ID eligible for lookup, when supplied on the
+          original message. Older rows and display-only files have none. *)
   name : string option;  (** [None] when the service gave the file no name. *)
   media_type : string option;
   bytes : int option;
 }
 (** A file that came with the message, as the gateway saw it. Its bytes and
-    address are not kept here. Made only by {!attachment}. *)
+    download address are not kept here. *)
 
 val attachment : name:string option -> media_type:string option -> bytes:int option -> attachment
 (** A size below zero is not a size: it is kept as unknown, so every stored
     file reads back. *)
+
+val with_file_id : string -> attachment -> attachment
+(** Preserve the ID of the original file across a gateway retry. *)
 
 type item = {
   event_id : string;
@@ -154,7 +160,8 @@ val dedup_window_bytes : int
     need to size input past the window. *)
 
 val record :
-  ?slack_activity_team_id:string -> ?activity_text:string -> base_path:string -> item ->
+  ?slack_activity_team_id:string -> ?activity_text:string -> ?authored_text:string ->
+  base_path:string -> item ->
   record_result
 (** [slack_activity_team_id] labels the Slack activity receipt. If omitted,
     the activity uses the item's workspace when known. [activity_text] is the
@@ -164,7 +171,9 @@ val record :
     with the Keeper's secrets. Its metadata also keeps a workspace that
     differs from the item's, and [activity_text] masked with the Keeper's
     secrets when that differs from [content_preview], for
-    {!activity_channel} and {!activity_text}.
+    {!activity_channel} and {!activity_text}. When supplied, [authored_text]
+    is the text before display-only material is added. Its redacted
+    mention IDs are recorded once for the original event.
 
     Appends [Recorded item] unless [event_id] already appears within the
     last {!dedup_window_bytes} of the log or in the one row crossing its
@@ -172,15 +181,30 @@ val record :
     A new item's persisted [received_at]
     is sampled under that lock, replacing the caller's ingress timestamp;
     duplicate admission preserves the stored item and samples no new time.
-    The dedup scan is bounded to
-    that recent tail (gateway redelivery is typically recent), so a
-    duplicate older than the window is re-appended rather than
-    suppressed — a rare, harmless duplicate, never data loss. *)
+    An event outside the bounded window can be appended again.
+    Use {!record_original} when the observation drives a delivery. *)
+
+val record_original :
+  ?slack_activity_team_id:string -> ?activity_text:string -> ?authored_text:string ->
+  base_path:string -> item -> ([ `Recorded of item | `Duplicate of item ], string) result
+(** Find the earliest event with this ID or append the new observation in
+    one locked transaction. The complete log must decode. A damaged row or
+    unfinished tail blocks admission. Sync the existing row on replay and
+    return the stored observation including the original routing facts. *)
+
+val confirm_original :
+  base_path:string -> keeper_name:string -> event_id:string -> (item option, string) result
+(** Sync and return the first observation, if any, without adding an event.
+    For replays whose current payload would be a control or empty input. *)
 
 val activity_channel : item -> External_activity.channel option
 (** The server or workspace {!record} gave the item's activity row. A reader
     compares it with a row to tell that the row is this item's. [None] for a
     surface without an activity row. *)
+
+val authored_mentions : item -> Keeper_identity.Keeper_id.t list
+(** The original writer's mentions, excluding generated captions and files.
+    Older rows without a decision supply no additional mentions. *)
 
 val activity_text : item -> string
 (** The message as the timeline may start from: masked with the secrets the

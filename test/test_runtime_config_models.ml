@@ -74,6 +74,9 @@ let test_declarations () =
 
 let test_round_trip_and_identity () =
   let value = wire () |> Yojson.Safe.to_string |> Yojson.Safe.from_string |> read |> success in
+  Alcotest.(check (list string)) "preserve the parser's binding order"
+    (List.map (fun (b : Runtime_schema.binding) -> b.provider_id) (config ()).bindings)
+    (List.map (fun (b : Models.binding) -> b.provider) value.bindings);
   expect "JSON round trip retains typed declarations" (value = projection ());
   expect "different path cannot borrow the projection"
     (Result.is_error (Models.of_json ~path:"/another/runtime.toml" ~source_revision:"revision-a" (wire ())));

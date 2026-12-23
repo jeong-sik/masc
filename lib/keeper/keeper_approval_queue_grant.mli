@@ -21,6 +21,36 @@
     [Keeper_approval_queue] includes this module. *)
 open Keeper_approval_queue_result
 
+val human_reviewer :
+  source:Keeper_approval_queue_rules_types.decision_source ->
+  created_by:string option -> remember_rule:bool -> string option
+
+type human_review = private
+  { reviewed_entry : Keeper_approval_queue_rules_types.pending_approval
+  ; reviewer : string
+  ; reviewed_sequence : int
+  }
+
+(** The exact review to check outside the queue lock. The ordinary cycle
+    grant path cannot spend this operation. *)
+val approved_human_review :
+  base_path:string -> id:string -> keeper_name:string ->
+  channel:Keeper_continuation_channel.t -> (human_review option, grant_error) result
+
+val human_wait_id : human_review -> (string option, grant_error) result
+(** Recheck a folded submission after its caller yielded. Return the original
+    approval while unspent, or the exact pending replacement if another
+    caller has already retired the approval. No wait remains after execution. *)
+
+val consume_human_review : human_review -> (grant_consumption, grant_error) result
+
+(** End the exact review when its recipient turn has settled, whether
+    or not the model used it. This cannot authorize a call. Retrying after
+    the receipt failed is idempotent. *)
+val close_human_review :
+  base_path:string -> id:string -> keeper_name:string ->
+  channel:Keeper_continuation_channel.t -> (grant_consumption, grant_error) result
+
 val approved_resolution_request :
   base_path:string ->
   id:string ->
@@ -28,6 +58,10 @@ val approved_resolution_request :
 
 val approved_resolution_state :
   base_path:string -> id:string -> (approved_resolution_state, grant_error) result
+
+val consumed_resolution_origin :
+  base_path:string -> id:string -> keeper_name:string -> tool_name:string -> input:Yojson.Safe.t ->
+  (Keeper_continuation_channel.t * string option) option
 
 val approved_resolution_delivery :
   base_path:string ->

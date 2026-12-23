@@ -1,0 +1,5 @@
+(include_subdirs no)
+(library
+ (name machine_worker_observation)
+ (public_name masc.machine_worker_observation)
+ (libraries masc.machine_observation_packet masc.lane_worker_reply mcp_protocol yojson))

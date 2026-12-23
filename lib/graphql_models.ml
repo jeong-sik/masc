@@ -91,10 +91,10 @@ type found_source =
 [@@deriving enumerate]
 
 let found_source : Connect.source -> found_source = function
-  | Own_login -> Own_login
+  | Own_login _ -> Own_login
   | Kept_login _ -> Kept_login
   | Environment _ -> Environment
-  | Local_server -> Local_server
+  | Local_server _ -> Local_server
 ;;
 
 let found_source_name = function
@@ -132,6 +132,11 @@ let enum name name_of all =
   Schema.enum name ~values:(List.map (fun v -> Schema.enum_value (name_of v) ~value:v) all)
 ;;
 
+let job_lack () = enum "ModelJobLack" job_lack_name View.all_of_job_lack
+
+let source_name source = found_source_name (found_source source)
+let by_name by = connect_by_name (connect_by by)
+
 let req typ = Schema.non_null typ
 let all typ = req (Schema.list (req typ))
 let field name typ resolve = Schema.field name ~typ ~args:[] ~resolve:(fun _ v -> resolve v)
@@ -161,7 +166,7 @@ let asked_fields ~request_value asks =
   ]
 ;;
 
-let types ~standing ~failed_attempt ~request_value =
+let types ~standing ~failed_attempt ~request_value ~job_lack =
   let string = Schema.string
   and int = Schema.int
   and float = Schema.float
@@ -216,10 +221,7 @@ let types ~standing ~failed_attempt ~request_value =
         ; field "maxOutputTokens" int (fun (job : View.job) -> job.max_output_tokens)
         ; field "followsDefault" (req bool) (fun (job : View.job) -> job.follows_default)
         ; field "steps" (all step_type) (fun (job : View.job) -> job.steps)
-        ; field
-            "lacks"
-            (enum "ModelJobLack" job_lack_name View.all_of_job_lack)
-            (fun (job : View.job) -> job.lacks)
+        ; field "lacks" job_lack (fun (job : View.job) -> job.lacks)
         ; field "answersNow" position_type (fun (job : View.job) -> job.answers_now)
         ; field "resumesAt" float (fun (job : View.job) -> job.resumes_at)
         ]
@@ -391,11 +393,12 @@ let types ~standing ~failed_attempt ~request_value =
         ; field "keptLogin" string (fun (found : Connect.found) ->
             match found.source with
             | Kept_login account -> Some account
-            | Own_login | Environment _ | Local_server -> None)
+            | Own_login _ | Environment _ | Local_server _ -> None)
         ; field "variable" string (fun (found : Connect.found) ->
             match found.source with
             | Environment variable -> Some variable
-            | Own_login | Kept_login _ | Local_server -> None)
+            | Own_login variable -> variable
+            | Kept_login _ | Local_server _ -> None)
         ; field "login" string (fun (found : Connect.found) ->
             Option.map Runtime_account_email.to_string found.login)
         ; field "sameLoginAs" (all string) (fun (found : Connect.found) -> found.same_login_as)
@@ -435,7 +438,10 @@ let types ~standing ~failed_attempt ~request_value =
   let connections =
     Schema.obj "ModelConnections"
       ~fields:
-        [ field "found" (all found_type) (fun (view : Connect.t) -> view.found)
+        [ field "found" (all found_type) (fun (view : Connect.t) ->
+            List.filter
+              (fun (found : Connect.found) -> Option.is_none found.account)
+              view.found)
         ; field "services" (all connectable_type) (fun (view : Connect.t) -> view.services)
         ]
   in

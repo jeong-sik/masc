@@ -2147,16 +2147,8 @@ let entry_runtime_id_of_route ?keeper_name (route : string) : string option =
   | `Unavailable _ | `Missing -> None
 ;;
 
-(* The per-model [temperature] override declared in runtime.toml
-   ([models.<id>.temperature]), or [None] when the runtime is unknown or the
-   model leaves it unset. Projects the runtime.toml [model] record (per-binding
-   config SSOT). Consumed by
-   [Runtime_inference.resolve_temperature]: a keeper turn uses this value when
-   set and its caller fallback otherwise. *)
 let temperature_of_runtime_id (id : string) : float option =
-  match get_runtime_by_id id with
-  | Some rt -> rt.model.temperature
-  | None -> None
+  Option.bind (get_runtime_by_id id) temperature_of_runtime
 ;;
 
 let top_p_of_runtime_id (id : string) : float option =
@@ -2384,6 +2376,20 @@ let runtime_parse_errors_to_string errs =
 let judged_orders (config : Runtime_schema.config) =
   let runtimes, _ = partition_bindings config config.bindings in
   Runtime_order_admission.judge config runtimes
+;;
+
+let called_by_jobs (config : Runtime_schema.config) =
+  let runtimes, _ = partition_bindings config config.bindings in
+  let (passed : Runtime_order_admission.passed) =
+    Runtime_order_admission.pass_over config runtimes
+    |> Result.value ~default:(Runtime_order_admission.nothing_passed config runtimes)
+  in
+  let called = runtime_ids (still_called passed runtimes) in
+  List.map
+    (fun (job : Runtime_schema.exact_output_lane_decl) ->
+       ( Runtime_schema.exact_lane_key job.owner
+       , List.filter (fun id -> List.mem id called) job.slot_ids ))
+    passed.jobs
 ;;
 
 (* The clients the jobs would start with no number to keep to. *)
@@ -3831,12 +3837,6 @@ module For_testing = struct
     Atomic.set extra_config_commit_observers snapshot.extra_config_commit_observers;
     publish_loaded_state (copy_publication snapshot.loaded_state)
   ;;
-  let with_config_lock_observed_with_release_failure ~release_failure ~runtime_config_path action =
-    with_runtime_config_write_lock_using
-      (File_lock_eio.For_testing.with_durable_lock_observed_with_release_failure ~release_failure)
-      runtime_config_path action
-  ;;
-
   let with_config_lock_with_journal_sync_parent ~sync_parent ~runtime_config_path action =
     with_runtime_config_write_lock_using
       ~require_resolved:(Keeper_config_journal.For_testing.require_resolved_with_sync_parent ~sync_parent)
@@ -4319,8 +4319,8 @@ let first_run_runtime_text ?(fallback_runtime_ids = []) ~runtime_id content =
        means — otherwise whatever the file already declares that still
        can, because there is nothing to point it at, in their declared order.
        The declared slots are kept because [--setup-lanes] also runs against
-       an operator's existing config through [Runtime_setup_batch], where
-       erasing them would delete the only working judge.
+       an operator's existing config, where erasing them would delete the only
+       working judge.
 
        With nothing left the lane is not written at all: it is not a
        mandatory lane, and a declared lane with no slot is a publication
@@ -4679,11 +4679,9 @@ let edit_models ?runtime_config_path ~expected_source_revision changes =
   |> Result.map fst
 ;;
 
-let connect_account ?runtime_config_path ~expected_source_revision connection =
+let connect_accounts ?runtime_config_path ~expected_source_revision connections changes =
   commit_models_plan ?runtime_config_path ~expected_source_revision (fun ~content config ->
-    let* connection = connection config in
-    Runtime_models_edit.connect ~content config connection
-    |> Result.map (fun plan -> plan, Runtime_new_account.provider connection.Runtime_models_edit.account))
+    Runtime_models_edit.connect ~content config connections changes)
 ;;
 
 let create_runtime_lane ?runtime_config_path ~lane_id ~runtime_ids () =

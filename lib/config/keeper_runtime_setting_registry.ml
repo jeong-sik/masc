@@ -772,40 +772,6 @@ let all =
       ~category:Turn
       "Maximum durable queue selections admitted into one turn; the rest stay pending for a later turn (#29365)"
   ; shipped_file_setting
-      ~range:(int_range ~min:Env_config_keeper.KeeperSlackGuests.value_floor ())
-      ~effective:
-        (Reader
-           (fun () -> display_int (Env_config_keeper.KeeperSlackGuests.history_exchanges ())))
-      ~env_name:Env_config_keeper.KeeperSlackGuests.history_exchanges_env_key
-      ~toml_key:Env_config_keeper.KeeperSlackGuests.history_exchanges_toml_key
-      ~value_kind:(Integer Number_unit.Count)
-      ~consumers:[ "Slack guest walk runner"; "Keeper_slack_guest_conversation.recent" ]
-      ~category:Turn
-      "Newest exchanges of a Slack guest conversation one guest walk receives"
-  ; shipped_file_setting
-      ~range:(int_range ~min:Env_config_keeper.KeeperSlackGuests.value_floor ())
-      ~effective:
-        (Reader
-           (fun () -> display_int (Env_config_keeper.KeeperSlackGuests.history_bytes ())))
-      ~env_name:Env_config_keeper.KeeperSlackGuests.history_bytes_env_key
-      ~toml_key:Env_config_keeper.KeeperSlackGuests.history_bytes_toml_key
-      ~value_kind:(Integer Number_unit.Bytes)
-      ~consumers:[ "Slack guest walk runner"; "Keeper_slack_guest_conversation.recent" ]
-      ~category:Turn
-      "Bytes of a Slack guest conversation's newest exchanges one guest walk receives"
-  ; shipped_file_setting
-      ~range:(int_range ~min:Env_config_keeper.KeeperSlackGuests.value_floor ())
-      ~effective:
-        (Reader
-           (fun () ->
-              display_int (Env_config_keeper.KeeperSlackGuests.max_concurrent_walks ())))
-      ~env_name:Env_config_keeper.KeeperSlackGuests.max_concurrent_walks_env_key
-      ~toml_key:Env_config_keeper.KeeperSlackGuests.max_concurrent_walks_toml_key
-      ~value_kind:(Integer Number_unit.Count)
-      ~consumers:[ "Slack guest walk runner" ]
-      ~category:Turn
-      "Slack guest walks that run at once in this server"
-  ; shipped_file_setting
       ~range:(int_range ~min:Env_config_keeper.KeeperPatchWalks.value_floor ())
       ~effective:
         (Reader (fun () -> display_int (Env_config_keeper.KeeperPatchWalks.max_concurrent ())))
@@ -1176,10 +1142,28 @@ let all =
       ~value_kind:(Float Number_unit.Seconds)
       ~consumers:
         [ "Keeper_chat_slack files of a Keeper's reply"
-        ; "Keeper_tool_in_process_runtime files a Keeper posts to Slack"
+        ; "Keeper_tool_surface_runtime files a Keeper posts to Slack"
         ]
       ~category:Transport
       "Seconds each request of a Slack file upload may take"
+  ; shipped_file_setting
+      ~range:(float_above 0.0)
+      ~effective:(Reader (fun () -> display_file_float (Env_config_discord.download_deadline_sec ())))
+      ~env_name:Env_config_discord.download_deadline_store_name
+      ~toml_key:Env_config_discord.download_deadline_toml_key
+      ~value_kind:(Float Number_unit.Seconds)
+      ~consumers:[ "Server_discord_inbound_media files of an inbound Discord message" ]
+      ~category:Transport
+      "Seconds all the files of one inbound Discord message may take to be found and downloaded"
+  ; shipped_file_setting
+      ~range:(float_above 0.0)
+      ~effective:(Reader (fun () -> display_file_float (Env_config_discord.upload_timeout_sec ())))
+      ~env_name:Env_config_discord.upload_timeout_store_name
+      ~toml_key:Env_config_discord.upload_timeout_toml_key
+      ~value_kind:(Float Number_unit.Seconds)
+      ~consumers:[ "Discord_rest_client files and voice messages in replies and approved posts" ]
+      ~category:Transport
+      "Seconds each Discord file or voice message request may take"
   ; shipped_file_setting
       (* Slack sends an event again when no acknowledgement comes in 3 s. *)
       ~range:(float_above ~max:3.0 0.0)
@@ -1651,6 +1635,17 @@ let all =
       ~consumers:[ "Channel_gate.max_content_length" ]
       ~category:Transport
       "Largest inbound connector message in bytes; floored at 1"
+  ; shipped_file_setting
+      ~range:(float_above 0.0)
+      ~effective:
+        (Reader (fun () ->
+           display_file_float (Env_config_runtime.Transport.connector_preview_interval_sec ())))
+      ~env_name:Env_config_runtime.Transport.connector_preview_interval_store_name
+      ~toml_key:Env_config_runtime.Transport.connector_preview_interval_toml_key
+      ~value_kind:(Float Number_unit.Seconds_between)
+      ~consumers:[ "Keeper_chat_discord"; "Keeper_chat_slack" ]
+      ~category:Transport
+      "Seconds between coalesced message previews on Slack and Discord"
   ; shipped_file_setting
       ~range:(int_range ~min:1 ())
       ~effective:(Reader (fun () -> display_int (Env_config_runtime.Transport.max_body_bytes ())))

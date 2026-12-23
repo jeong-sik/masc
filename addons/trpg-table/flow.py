@@ -18,10 +18,10 @@ import narrate as n
 from asks import Choice, decision_ask, decision_questions, operator_ask, operator_questions
 from answers import (Answered, AskResult, Chose, Output, OutputResult, Response, Skipped, Unanswered, Wrote,
                      ask_result_of, output_result_of, responses_to)
-from campaign_folders import Campaigns, OpenPicture, request_of
-from campaigns import (Empty, Open, Over, Picture, Play, Playing, State, designs_next, number, opens_next, state_opens_next,
-                       transition)
-from designs import FOLDER as DESIGNS, Design, DesignLog, Designs, Noted, ProposalId, Proposed, narrowed, note_problem
+from campaign_folders import Campaigns, OpenPicture, request_of, state_of
+from campaigns import (Empty, Open, Over, Picture, Play, Playing, State, designs_next, next_number, number,
+                       state_opens_next, transition)
+from designs import Design, Designs, Noted, ProposalId, Proposed, narrowed, note_problem
 from designs import proposal_problem, step as design_step
 from endings import Broken, Cause, Ending, StoppedByOperator, Then, said
 from pictures import picture_of
@@ -144,13 +144,47 @@ def refusal(state: State) -> str:
             assert_never(state)
 
 
+@dataclass(frozen=True, slots=True)
+class CampaignSnapshot:
+    """The current table and the campaign summaries a worker can show.
+    Projections have no log handle and never read the folders again."""
+
+    state: State
+    table: Table | None
+    tallies: tuple[Tally, ...]
+
+    @property
+    def opens_next(self) -> bool:
+        return self.table is not None and state_opens_next(self.table.then, self.state)
+
+    @property
+    def designs_next(self) -> bool:
+        return (self.table is not None and isinstance(self.state, Over)
+                and designs_next(self.table.then, self.state.ending))
+
+    @property
+    def next(self) -> int:
+        return next_number(self.state)
+
+    def after(self, lines: Lines) -> CampaignSnapshot:
+        """Fold just the new events. An open starts a new tally, every
+        other write replaces the most recent one. One step can do both."""
+        if not lines:
+            return self
+        opening = isinstance(request_of(lines), Open)
+        campaign = self.next if opening else number(self.state)
+        table = advance(None if opening else self.table, lines)
+        kept = self.tallies if opening else self.tallies[1:]
+        shown = (tally_of(campaign, table), *kept)[:SHOWN]
+        return CampaignSnapshot(state_of(campaign, table), table, shown)
+
+
 class Flow:
     def __init__(self, campaigns: Campaigns, prompts: Prompts, fits: n.Fits, holds: Holds):
         self.campaigns = campaigns
         self.prompts = prompts
         self.fits = fits
         self.holds = holds
-        self.designs = DesignLog(campaigns.folder / DESIGNS)
 
     def table(self) -> Table | None:
         """The table of the last campaign opened. A log that cannot be read is
@@ -176,14 +210,14 @@ class Flow:
     def table_after(self, lines: Lines) -> Table:
         """The table once [lines] are written: the next step of the last
         campaign's table, or the table they open."""
-        start = None if lines and isinstance(lines[0], e.CampaignOpened) else self.table()
+        start = None if isinstance(request_of(lines), Open) else self.table()
         if lines:
             return advance(start, lines)
         if start is None:
             raise InvalidResult("no campaign is open at this table")
         return start
 
-    def write(self, lines: Lines) -> None:
+    def write(self, lines: Lines, *, check_reply: Callable[[], None] | None = None) -> None:
         """Append [lines] to the campaign they belong to: a new folder for an
         open, the last campaign's otherwise. Lines the campaigns do not take
         now are an error, and lines the log cannot keep or the replies could
@@ -203,6 +237,13 @@ class Flow:
             reason = self.holds(lines)
         if reason is not None:
             raise Unfit(reason)
+        # Check the calling request's own reply after the event codec
+        # and the table's future-reply checks, before any storage mutation.
+        if check_reply is not None:
+            check_reply()
+        if current.log is not None and current.log is not log:
+            # A new campaign depends on the preceding one's ending.
+            current.log.require_synced()
         log.append(list(lines))
 
     def write_picture(self, campaign: int, lines: Lines) -> None:
@@ -241,46 +282,9 @@ class Flow:
             return Refused("the table asks the operator's seat what it does: answer that question first")
         return (e.Ended(ending(table, StoppedByOperator()), now),)
 
-    def tallies(self) -> tuple[Tally, ...]:
-        """The tallies of the campaigns opened last, the last first."""
-        return self.campaigns.tallies(SHOWN)
-
-    def opens_next(self) -> bool:
-        """Whether the game master opens the next campaign now, as the proved
-        decision reads it from the state and the then of the campaign opened
-        last."""
+    def snapshot(self) -> CampaignSnapshot:
         current = self.campaigns.current()
-        return current.table is not None and state_opens_next(current.table.then, current.state)
-
-    def opens_next_after(self, lines: Lines) -> bool:
-        """The same once [lines] are written: only lines that end the campaign
-        can open the next."""
-        after = self.table_after(lines)
-        return after.ended is not None and opens_next(after.then, after.ended)
-
-    def designs_next(self) -> bool:
-        """Whether the next campaign opens from a design now: the campaign
-        opened last ended, asked for a design and did not break."""
-        current = self.campaigns.current()
-        match current.state:
-            case Over(_, ended) if current.table is not None:
-                return designs_next(current.table.then, ended)
-            case Empty() | Playing() | Over():
-                return False
-            case _:
-                assert_never(current.state)
-
-    def designs_next_after(self, lines: Lines) -> bool:
-        """The same once [lines] are written: only lines that end the campaign
-        can make the next one wait for a design."""
-        after = self.table_after(lines)
-        return after.ended is not None and designs_next(after.then, after.ended)
-
-    def next_after(self, lines: Lines) -> int:
-        """The number the next campaign opens with once [lines] are written:
-        one more after an open."""
-        current = self.campaigns.current()
-        return current.opens + 1 if lines and isinstance(request_of(lines), Open) else current.opens
+        return CampaignSnapshot(current.state, current.table, self.campaigns.tallies(SHOWN, current=current))
 
     def designs_now(self) -> Designs | str:
         """The proposals and notes, or why the design log cannot be read. The
@@ -289,15 +293,6 @@ class Flow:
             return self.read_designs()
         except LogError as error:
             return str(error)
-
-    def tallies_after(self, lines: Lines) -> tuple[Tally, ...]:
-        """The same once [lines] are written: an open puts the new campaign
-        first, any other write changes the last campaign's tally."""
-        current = self.campaigns.current()
-        kept = self.campaigns.tallies(SHOWN)
-        if isinstance(request_of(lines), Open):
-            return (tally_of(current.opens, self.table_after(lines)), *kept)[:SHOWN]
-        return (tally_of(number(current.state), self.table_after(lines)), *kept[1:])
 
     def set_then(self, then: Then, now: float) -> Outcome:
         """Change what follows the campaign being played once it ends. An
@@ -348,9 +343,10 @@ class Flow:
         current = self.campaigns.current()
         if transition(current.state, Open()) is None:
             return Refused(refusal(current.state))
-        found = narrowed(self.designs.read(), current.opens, proposal, RULESETS)
+        found = narrowed(self.campaigns.designs.read(), current.opens, proposal, RULESETS)
         if isinstance(found, str):
             return Refused(found)
+        self.campaigns.designs.require_synced()
         proposed, rules = found
         return self._opened(current.opens, request_id, proposed.premise, proposed.goal, rules, proposal, then, language,
                             party, now, theme, pictures)
@@ -398,7 +394,7 @@ class Flow:
         """Every proposal and note so far. A design log that cannot be read is
         an error: the design tools and an open from a design stop, and the
         campaigns go on."""
-        return self.designs.read()
+        return self.campaigns.designs.read()
 
     def propose(self, by: str, now: float, premise: str, goal: str, ruleset: str, difficulty: Difficulty,
                 reason: str) -> Proposed | Refused:
@@ -424,8 +420,15 @@ class Flow:
     def write_design(self, design: Design) -> None:
         """Append [design] to the design log. The log refuses a line it would
         not read back, and the fold one out of place."""
+        current = self.campaigns.current()
+        if design.proposal.campaign != current.opens:
+            raise LogError("the design no longer targets the next campaign")
         design_step(self.read_designs(), design)
-        self.designs.append(design)
+        # The proposal number depends on the last campaign. Do not publish
+        # it if recovery could still change which campaign is next.
+        if current.log is not None:
+            current.log.require_synced()
+        self.campaigns.designs.append(design)
 
     def declare(self, seat: str, option: int, intent: str, now: float, round_no: int | None = None) -> Outcome:
         """What one seat sets out to do this round: one of the scene's
@@ -530,7 +533,12 @@ class Flow:
         nothing is listed behind one. The picture may be of an earlier
         campaign: one that ended keeps its open pictures."""
         picture = self.campaigns.open_picture()
-        return self.listed(self.table(), None if picture is None else (picture.table, picture.ask))
+        current = self.campaigns.current()
+        # A visible request or answer must be durable before it can cause
+        # another host effect or make a redelivered result look superseded.
+        if current.log is not None:
+            current.log.require_synced()
+        return self.listed(current.table, None if picture is None else (picture.table, picture.ask))
 
     def listing_of(self, table: Table | None) -> tuple[dict[str, object], ...]:
         """The same for [table] alone, as a write that leaves it is measured:

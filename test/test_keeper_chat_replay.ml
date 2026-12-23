@@ -797,7 +797,7 @@ let test_handler_replay_degrades_to_nothing () =
       (write_journal
          ~base_dir
          [ { L.seq = 0; ts = 1.0; event = E.Run_started { run_id = "r"; thread_id = "keeper:r" } }
-         ; { L.seq = 1; ts = 1.5; event = E.Event_error { message = "" } }
+         ; { L.seq = 1; ts = 1.5; event = E.event_error "" }
          ]
         : string);
     match

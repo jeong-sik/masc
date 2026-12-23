@@ -172,7 +172,8 @@ Paste the secret, then press Ctrl-D, so it stays out of the shell history:
 chmod 600 /<absolute path>/github-client-secret
 ```
 
-- Any other member stops the boot.
+- The server accepts the top-level members `github`, `google`, `slack` and
+  `slack_apps`. An unknown member stops the boot.
 - A client names its secret with exactly one of two members.
   `client_secret_file` is the absolute path of a file that holds the secret
   alone. `client_secret_env` is the name of an environment variable of the
@@ -184,12 +185,31 @@ chmod 600 /<absolute path>/github-client-secret
   JSON document. Blanks and line breaks around the secret are taken off.
 - `google` takes the same members, with the redirect
   `https://<host>/auth/oidc/callback`.
-- `slack` takes the same members, with the redirect
-  `https://<host>/auth/slack/link/callback`. It signs no one in: a
-  signed-in person links their Slack account with it, and a Keeper's
-  Slack app answers only linked people
-  ([slack-keeper-app.ko.md](slack-keeper-app.ko.md)). A build before
-  Slack links refuses the member, so add it after the upgrade.
+- For Slack, register `https://<host>/auth/slack/link/callback` on each
+  app used for authentication. A person already signed in to MASC gives
+  separate consent for `openid profile` when linking a Slack account.
+- `slack_apps` maps each exact Slack **App ID** to a client with the three
+  fields shown above. Use that app's OAuth **Client ID** in `client_id`.
+  Each Keeper uses one app, including when several Keepers share a
+  workspace. Two app entries with the same Client ID prevent startup.
+  Owner registration requires an entry for the verified app. If it is
+  missing, the server returns `slack_keeper_login_unavailable` before
+  starting OAuth. Add the entry and restart the account server.
+- The optional `slack` member serves personal OAuth links only. An app
+  can also provide personal sign-in if you explicitly configure it here.
+  A manager starts owner registration in the Keeper's settings. DM codes
+  can link a personal account or grant guest access. Only Keeper OAuth can
+  register the owner.
+  Existing personal Slack links and person or channel grants remain readable.
+  They give no ownership or invitation rights. Register each Keeper from its
+  settings and invite its guests again. Only development builds wrote
+  `keeper_owner` records without an App ID. Such a record cannot be replayed
+  as authority for any app and prevents the authorization log from loading.
+  Before testing an unreleased build, back up the complete authorization
+  store and log together. Keep test data separate from the live account
+  server. Never edit an authorization log to supply a missing App ID.
+  Upgrade the server before adding `slack_apps`. See the
+  [Slack app setup guide](slack-keeper-app.ko.md) for a configuration example.
 - The server does not start when `client_id` is empty, when the variable
   that `client_secret_env` names is unset or empty, when the file that
   `client_secret_file` names is missing, empty, a link, owned by another

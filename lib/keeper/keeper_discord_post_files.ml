@@ -1,46 +1,23 @@
 (* The stored attachments a Discord post carries, checked and made ready to
    send. The Keeper's post tool and the operator's reply both use it. *)
 
-(* The Discord upload of one stored attachment. A stored name is already
-   sanitized by the store; an unnamed file is called by its digest, with the
-   extension its magic bytes prove, or ".bin" for an opaque binary. *)
-let discord_upload_of_attachment store id =
-  match
-    Attachment_store.get_meta store ~id, Attachment_store.get_bytes store ~id
-  with
-  | Error error, _ | _, Error error ->
-    Error
-      (Printf.sprintf "attachment %s: %s" id
-         (Attachment_store.get_error_to_string error))
-  | Ok None, _ | _, Ok None ->
-    Error (Printf.sprintf "attachment %s is not in the attachment store" id)
-  | Ok (Some (meta : Attachment_store.meta)), Ok (Some bytes) ->
-    let filename =
-      match meta.filename with
-      | Some name -> name
-      | None ->
-        let extension =
-          match Attachment_store.sniff_mime bytes with
-          | Some mime -> Attachment_store.extension_of_mime mime
-          | None -> ".bin"
-        in
-        meta.sha256 ^ extension
-    in
-    Discord_rest_client.upload ~filename ~media_type:meta.mime_type bytes
-    |> Result.map_error (Printf.sprintf "attachment %s: %s" id)
-
-let discord_uploads store (first, rest) =
+let discord_upload_of_attachment ~approved ~index store id =
   let open Result.Syntax in
-  let* first = discord_upload_of_attachment store first in
-  let* rest =
-    List.fold_right
-      (fun id acc ->
-         let* acc = acc in
-         let* upload = discord_upload_of_attachment store id in
-         Ok (upload :: acc))
-      rest (Ok [])
+  let* file = Keeper_post_uploads.load approved ~index store ~id in
+  Discord_rest_client.upload ~filename:file.filename ~media_type:file.mime_type file.bytes
+  |> Result.map_error (Printf.sprintf "attachment %s: %s" id)
+
+let map_files f (first, rest) =
+  let open Result.Syntax in
+  let* first = f ~index:1 first in
+  let rec loop index acc = function
+    | [] -> Ok (first, List.rev acc)
+    | id :: ids ->
+      let* upload = f ~index id in
+      loop (index + 1) (upload :: acc) ids
   in
-  Ok (first, rest)
+  loop 2 [] rest
+;;
 
 let stored_bytes store id =
   match Attachment_store.get_bytes store ~id with
@@ -76,13 +53,13 @@ let voice_source_format id bytes =
 
 (* What a post carries besides its text, read and made ready. Any failure here
    comes before anything is sent. *)
-let prepare ~base_path files =
+let prepare ~approved ~base_path files =
   let store = Attachment_store.create ~base_path in
   let open Result.Syntax in
   match files with
   | Keeper_surface_post.Text_only -> Ok None
   | Keeper_surface_post.Files (first, rest) ->
-    let* first, rest = discord_uploads store (first, rest) in
+    let* first, rest = map_files (discord_upload_of_attachment ~approved store) (first, rest) in
     Ok (Some (Channel_gate_discord_state.Uploads (first, rest)))
   | Keeper_surface_post.Voice_message id ->
     let* bytes = stored_bytes store id in
@@ -92,6 +69,33 @@ let prepare ~base_path files =
       |> Result.map_error (Printf.sprintf "attachment %s: %s" id)
     in
     Ok (Some (Channel_gate_discord_state.Voice clip))
+
+let with_figures ?reply_to_message_id ?(mention_user_ids = []) ~content attachments =
+  let module Channel = Channel_gate_discord_state in
+  let module Rest = Discord_rest_client in
+  let combine uploads =
+    let filenames = List.map Rest.upload_filename uploads in
+    let available_bytes =
+      List.fold_left (fun n file -> n - Rest.upload_byte_size file)
+        (min Rest.max_message_request_bytes (Attachment_store.max_video_bytes ())) uploads
+    in
+    let answer = Keeper_chat_discord_visuals.project ~filenames ~available_bytes content in
+    match uploads @ answer.files with
+    | [] -> answer.content, None
+    | first :: rest ->
+      (* Padding an inline table can grow the multipart body even when the
+         projection adds no files. Check the exact file-bearing part. *)
+      let files = Rest.metadata_of_upload first, List.map Rest.metadata_of_upload rest in
+      match Channel.preflight_files ~content:answer.content ?reply_to_message_id
+              ~mention_user_ids ~files () with
+      | Ok () -> answer.content, Some (Channel.Uploads (first, rest))
+      | Error _ -> content, attachments
+  in
+  match attachments with
+  | Some (Channel.Voice _) -> content, attachments
+  | Some (Channel.Uploads (first, rest)) -> combine (first :: rest)
+  | None -> combine []
+;;
 
 let sent_files = function
   | Channel_gate_discord_state.Uploads (first, rest) -> first :: rest
@@ -167,3 +171,65 @@ let promoted ~base_path files =
   | Keeper_surface_post.Files (first, rest) ->
     each_attachment (attachment_promoted store) (first :: rest)
   | Keeper_surface_post.Voice_message id -> attachment_promoted store id
+
+let validate_uploads ~approved ~base_path ~content ?reply_to_message_id ~mention_user_ids files =
+  let open Result.Syntax in
+  match files with
+  | Keeper_surface_post.Text_only | Voice_message _ ->
+    if String.is_valid_utf_8 content then Ok ()
+    else Error "Discord content must be valid UTF-8"
+  | Files (first, rest) ->
+    let store = Attachment_store.create ~base_path in
+    let metadata ~index id =
+      match Attachment_store.get_meta store ~id with
+      | Error detail -> Error (attachment_store_error id detail)
+      | Ok None -> Error (attachment_not_held id)
+      | Ok (Some meta) ->
+        let* filename = Keeper_post_uploads.filename approved ~index meta in
+        Discord_rest_client.upload_metadata ~filename
+          ~media_type:meta.mime_type meta.bytes
+    in
+    let* first, rest = map_files metadata (first, rest) in
+    Channel_gate_discord_state.preflight_files ~content ?reply_to_message_id
+      ~mention_user_ids ~files:(first, rest) ()
+;;
+
+(* A component references a filename. Only the approved ID's position and
+   format determine the wire name. The stored filename can change after
+   approval and must not appear in the name or description. *)
+let document_uploads ~base_path document f =
+  let store = Attachment_store.create ~base_path in
+  let open Result.Syntax in
+  let rec loop index acc = function
+    | [] -> Ok (List.rev acc)
+    | id :: rest ->
+      let* meta = match Attachment_store.get_meta store ~id with
+        | Error detail -> Error (attachment_store_error id detail)
+        | Ok None -> Error (attachment_not_held id)
+        | Ok (Some meta) -> Ok meta
+      in
+      let* filename = Keeper_post_uploads.filename Keeper_post_uploads.positional ~index meta in
+      let* item = f ~store ~id ~filename ~media_type:meta.mime_type ~byte_size:meta.bytes in
+      loop (index + 1) ((id, item) :: acc) rest
+  in
+  loop 1 [] (Discord_document.attachment_ids document)
+;;
+
+let validate_document ~base_path ~channel_id ?reply_to_message_id document =
+  let open Result.Syntax in
+  let* uploads = document_uploads ~base_path document
+    (fun ~store:_ ~id:_ ~filename ~media_type ~byte_size ->
+      Discord_rest_client.upload_metadata ~filename ~media_type byte_size) in
+  Discord_rest_client.preflight_document ~channel_id ?reply_to_message_id ~uploads document
+;;
+
+let prepare_document ~base_path ~channel_id ?reply_to_message_id document =
+  let open Result.Syntax in
+  let* uploads = document_uploads ~base_path document
+    (fun ~store ~id ~filename ~media_type ~byte_size:_ ->
+      let* bytes = stored_bytes store id in
+      Discord_rest_client.upload ~filename ~media_type bytes) in
+  let* request =
+    Discord_rest_client.prepare_document ~channel_id ?reply_to_message_id ~uploads document in
+  Ok (request, Discord_document.visible_uploads document uploads)
+;;

@@ -63,15 +63,16 @@ type preset_snapshot = {
   lanes : preset_lane list;
 }
 
-type preset_job_by_default = [
-  | Runs <json name="RUNS">
-  | Runs_again <json name="RUNS_AGAIN">
-  | Does_not_run <json name="DOES_NOT_RUN">
+type preset_job_lack = [
+  | Lacks_output_limit <json name="OUTPUT_LIMIT">
+  | Lacks_model <json name="MODEL">
+  | Lacks_able_account <json name="ABLE_ACCOUNT">
 ] <ocaml repr="classic">
 
 type preset_job_back_to_default = {
   job : string;
-  by_default <json name="byDefault"> : preset_job_by_default;
+  on_now <json name="onNow"> : bool;
+  lacks : preset_job_lack nullable;
 }
 
 type preset_detail_found = {

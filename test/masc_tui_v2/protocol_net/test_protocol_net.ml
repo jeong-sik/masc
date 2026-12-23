@@ -10147,7 +10147,8 @@ let test_wave4_layer3_wire_codecs () =
                   "directory": "/tmp/.masc/presets/baseline",
                   "savedSettings": { "status": "DIFFERS", "reason": null },
                   "jobsBackToDefault": [
-                    { "job": "librarian_exact", "byDefault": "RUNS_AGAIN" }
+                    { "job": "librarian_exact", "onNow": false, "lacks": null },
+                    { "job": "verifier_exact", "onNow": true, "lacks": "ABLE_ACCOUNT" }
                   ],
                   "defaultPrompts": { "status": "MATCHES", "changes": [] }
                 }
@@ -10158,12 +10159,11 @@ let test_wave4_layer3_wire_codecs () =
     pdet.saved_settings_status;
   Alcotest.(check (list string)) "preset detail lane_ids" [ "verifier_exact" ]
     pdet.lane_ids;
-  Alcotest.(check bool) "the job a restore turns on again" true
+  Alcotest.(check bool) "a job a restore turns on again and one it stops" true
     (pdet.jobs_back_to_default
     = Some
-        [ { Wire_runtime.job = "librarian_exact"
-          ; by_default = Wire_runtime.Runs_again
-          }
+        [ { Wire_runtime.job = "librarian_exact"; on_now = false; lacks = None }
+        ; { job = "verifier_exact"; on_now = true; lacks = Some Lacks_able_account }
         ]);
   let prep =
     expect_ok "decode_preset_restore_report"
@@ -10175,14 +10175,20 @@ let test_wave4_layer3_wire_codecs () =
                 "restored": "baseline",
                 "autosave": "_autosave",
                 "prompt_overrides": { "applied": ["a"], "skipped": [] },
-                "instructions": { "applied": ["alpha"], "skipped": [] },
-                "runtime": { "status": "failed", "error": "no order is called \"gone\"" }
+                "instructions": {
+                  "applied": ["alpha"],
+                  "skipped": [{ "key": "beta", "reason": "no keeper TOML" }]
+                },
+                "runtime": { "status": "committed", "comments_lost": true }
               }
             }|}))
   in
-  Alcotest.(check bool) "preset restore says why the file was left" true
+  Alcotest.(check bool) "preset restore says that comments went" true
     (prep.runtime_outcome
-    = Wire_runtime.Preset_runtime_failed "no order is called \"gone\"");
+    = Wire_runtime.Preset_runtime_committed { comments_lost = true });
+  Alcotest.(check (list (pair string string))) "and what it skipped"
+    [ ("beta", "no keeper TOML") ]
+    prep.skipped;
   (* 6. Runtime params *)
   let params =
     expect_ok "decode_runtime_params"
@@ -11891,6 +11897,23 @@ let test_discord_reply_body_wire () =
     Yojson.Safe.to_string
       (encode ~workspace (Send { target; operation_id = "op"; body }))
   in
+  let receipt outcome =
+    decode (Status { target; operation_id = "op" })
+      (`Assoc ([ "operation_id", `String "op"; "keeper_name", `String target.keeper;
+                "chat_id", `String target.chat_id; "channel_id", `String target.origin.channel_id;
+                "original_message_id", `String target.origin.original_message_id ] @ outcome))
+  in
+  let delivered id = receipt [ "state", `String "delivered"; "message_id", `String id ] in
+  let maximum = "18446744073709551615" in
+  Alcotest.(check bool) "largest unsigned message ID" true (delivered maximum = Ok (Delivered maximum));
+  List.iter (fun id ->
+    Alcotest.(check bool) "invalid receipt ID" true (Result.is_error (delivered id)))
+    [ "0"; "0123"; "18446744073709551616" ];
+  let receipt reason = receipt [ "state", `String "refused"; "reason", `String reason ] in
+  Alcotest.(check bool) "a locally refused request never reached Discord" true
+    (receipt "local_request_refused" = Ok (Refused Local_request_refused));
+  Alcotest.(check bool) "a Discord rejection stays distinct" true
+    (receipt "discord_rejected" = Ok (Refused Discord_rejected));
   let wire fields =
     Yojson.Safe.to_string
       (`Assoc

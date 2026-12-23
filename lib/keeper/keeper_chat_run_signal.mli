@@ -6,7 +6,7 @@ type t =
   | Closed  (** The publisher closed the bus; no event follows. *)
   | Reply of Keeper_chat_events.reply_details
   | Finished  (** The run ended; the adapter delivers what it collected. *)
-  | Failed of string
+  | Failed of Keeper_chat_events.terminal_failure
   | Progress
 
 val of_event : Keeper_chat_events.keeper_chat_event -> t
@@ -22,8 +22,12 @@ val read : Keeper_chat_events.t -> t
 (** The next event of the bus, classified. Blocks like
     {!Keeper_chat_events.subscribe}. *)
 
-val failure_notice : string -> string
-(** The text a chat channel sends when the run ends in [Failed message].
+val answer_not_sent_notice : string
+(** Public notice for a response withheld before the channel received it.
+    Neither the withheld draft nor the reviewer's decision is interpolated. *)
+
+val failure_notice : Keeper_chat_notice.t -> string
+(** The text a chat channel sends when the run ends in [Failed _].
     Discord, Slack and Telegram send this same notice, so the asker learns
     the run failed whichever channel asked. *)
 

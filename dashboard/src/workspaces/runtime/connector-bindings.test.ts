@@ -72,6 +72,17 @@ describe('canSubmitBind', () => {
     expect(canSubmitBind({ ...discordForm, targetId: '1001' })).toBe(true)
     expect(canSubmitBind({ ...discordForm, targetId: '  ', keeperName: 'luna' })).toBe(false)
   })
+
+  it.each(['0', '01', 'C1', '-1', '18446744073709551616'])('rejects %s for Discord targets and users', (id) => {
+    expect(canSubmitBind({ ...discordForm, targetId: id })).toBe(false)
+    expect(canSubmitBind({ ...discordForm, targetKind: 'server', targetId: id })).toBe(false)
+    expect(canSubmitBind({ ...discordForm, targetId: '1001', trigger: 'user_only', triggerUserId: id })).toBe(false)
+  })
+
+  it('preserves the full ID range and leaves channel-only IDs opaque', () => {
+    expect(canSubmitBind({ ...discordForm, targetId: ' 18446744073709551615 ', trigger: 'user_only', triggerUserId: ' 1 ' })).toBe(true)
+    expect(canSubmitBind(channelForm)).toBe(true)
+  })
 })
 
 describe('unbindRequestBody', () => {
@@ -80,6 +91,9 @@ describe('unbindRequestBody', () => {
       unbindRequestBody({ target_kind: 'server', target_id: '2002', keeper_name: 'beta', trigger: null, unmentioned: 'wake' }),
     ).toEqual({ target_kind: 'server', target_id: '2002', keeper_name: 'beta' })
     expect(unbindRequestBody({ channel_id: '1001', keeper_name: 'alpha' })).toEqual({ channel_id: '1001', keeper_name: 'alpha' })
+    expect(
+      unbindRequestBody({ target_kind: 'server', target_id: 'G1', keeper_name: 'beta', trigger: 'user_only:0', unmentioned: 'ignore' }),
+    ).toEqual({ target_kind: 'server', target_id: 'G1', keeper_name: 'beta' })
   })
 })
 

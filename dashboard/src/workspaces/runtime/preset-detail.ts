@@ -93,7 +93,8 @@ export const presetDetailQuery = graphql`
         }
         jobsBackToDefault {
           job
-          byDefault
+          onNow
+          lacks
         }
         defaultPrompts {
           status
@@ -124,19 +125,20 @@ type FoundPreset = Found['preset']
 type FoundStep = NonNullable<FoundPreset['lanes'][number]['steps']>[number]
 type PresetStep = NonNullable<PresetSnapshot['lanes'][number]['steps']>[number]
 
-// Null for a value this client does not know.
-function mapByDefault(
-  value: NonNullable<Found['jobsBackToDefault']>[number]['byDefault'],
-): JobBackToDefault['by_default'] | null {
+// Undefined for a value this client does not know.
+function mapLack(
+  value: NonNullable<Found['jobsBackToDefault']>[number]['lacks'],
+): JobBackToDefault['lacks'] | undefined {
   switch (value) {
-    case 'RUNS':
-      return 'runs'
-    case 'RUNS_AGAIN':
-      return 'runs_again'
-    case 'DOES_NOT_RUN':
-      return 'does_not_run'
-    default:
+    case null:
+    case undefined:
       return null
+    case 'OUTPUT_LIMIT':
+    case 'MODEL':
+    case 'ABLE_ACCOUNT':
+      return value
+    default:
+      return undefined
   }
 }
 
@@ -213,10 +215,10 @@ export function mapPresetDetailResult(
           return err(decodeError(`Unknown PresetDefaultPromptsStatus: ${String(result.defaultPrompts.status)}`))
       }
       const jobsBackToDefault: JobBackToDefault[] = []
-      for (const { job, byDefault } of result.jobsBackToDefault ?? []) {
-        const known = mapByDefault(byDefault)
-        if (known === null) return err(decodeError(`Unknown PresetJobByDefault: ${String(byDefault)}`))
-        jobsBackToDefault.push({ job, by_default: known })
+      for (const { job, onNow, lacks } of result.jobsBackToDefault ?? []) {
+        const known = mapLack(lacks)
+        if (known === undefined) return err(decodeError(`Unknown ModelJobLack: ${String(lacks)}`))
+        jobsBackToDefault.push({ job, on_now: onNow, lacks: known })
       }
       return ok({
         ok: true,
@@ -401,10 +403,15 @@ function Body({ show, catalog }: { show: PresetShow; catalog: PromptCatalog | nu
   `
 }
 
-const BY_DEFAULT_WORDS: Record<JobBackToDefault['by_default'], string> = {
-  runs: '기본 순서를 따릅니다.',
-  runs_again: '지금 꺼져 있고, 복원하면 다시 켜집니다.',
-  does_not_run: '답 길이 한도가 없어 돌지 않습니다.',
+const LACK_WORDS: Record<NonNullable<JobBackToDefault['lacks']>, string> = {
+  OUTPUT_LIMIT: '답 길이 한도가 없어 돌지 않습니다.',
+  MODEL: '따를 기본 순서가 없어 돌지 않습니다.',
+  ABLE_ACCOUNT: '기본 순서에 이 일을 할 수 있는 계정이 없어 돌지 않습니다.',
+}
+
+function wordsOnceRestored({ on_now, lacks }: JobBackToDefault): string {
+  if (lacks !== null) return LACK_WORDS[lacks]
+  return on_now ? '기본 순서를 따릅니다.' : '지금 꺼져 있고, 복원하면 다시 켜집니다.'
 }
 
 function JobsBackToDefault({ jobs }: { jobs: PresetShow['jobs_back_to_default'] }) {
@@ -416,9 +423,9 @@ function JobsBackToDefault({ jobs }: { jobs: PresetShow['jobs_back_to_default'] 
         : html`
           이 프리셋에 없는 내부 작업 ${jobs.length}개는 설정을 지웁니다.
           <ul style=${{ margin: 0, paddingLeft: 'var(--sp-5)' }}>
-            ${jobs.map(({ job, by_default }) => html`
-              <li key=${job} style=${by_default === 'runs' ? undefined : { color: 'var(--warn-fg)' }}>
-                <span className="mono">${job}</span>: ${BY_DEFAULT_WORDS[by_default]}
+            ${jobs.map(back => html`
+              <li key=${back.job} style=${back.on_now && back.lacks === null ? undefined : { color: 'var(--warn-fg)' }}>
+                <span className="mono">${back.job}</span>: ${wordsOnceRestored(back)}
               </li>
             `)}
           </ul>
@@ -453,6 +460,12 @@ export function PresetDetail({ name, catalog, promptDrafts, canEdit, busy, onRes
     void (action === 'restore' ? onRestore(name) : onDelete(name))
   }
 
+  // The question says what becomes of the jobs as they are now.
+  const askToRestore = () => {
+    setPending('restore')
+    void loadPresetShow(name, 'manual')
+  }
+
   const show = obs.kind === 'value' ? obs.data : null
   const isAutosave = name === AUTOSAVE_PRESET
   return html`
@@ -474,7 +487,7 @@ export function PresetDetail({ name, catalog, promptDrafts, canEdit, busy, onRes
         ${obs.kind === 'unreported' && html`<div role="alert" className="ap-error">서버가 이 프리셋을 알려 주지 않았습니다${obs.reason === undefined ? '.' : `: ${obs.reason}`}</div>`}
         ${canEdit && html`
           <div style=${{ display: 'flex', gap: 'var(--sp-1)', flexWrap: 'wrap' }}>
-            <button type="button" className="btn-primary" data-testid="preset-restore" disabled=${busy || show === null} onClick=${() => setPending('restore')}>
+            <button type="button" className="btn-primary" data-testid="preset-restore" disabled=${busy || show === null} onClick=${askToRestore}>
               이 프리셋으로 복원
             </button>
             <button type="button" className="btn-ghost ap-danger-btn" data-testid="preset-delete" disabled=${busy} onClick=${() => setPending('delete')}>

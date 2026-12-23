@@ -37,6 +37,8 @@ type heartbeat_event_intake = Stimulus_intake.heartbeat_event_intake = {
   diagnostic_selection : Keeper_event_queue_state.pending_selection option;
   event_queue_intake_error : Stimulus_intake.event_queue_intake_error option;
   event_queue_triggers : Keeper_world_observation.event_queue_trigger list;
+  waiting_for_slack : bool;
+      (** This snapshot held work pending app verification. *)
 }
 
 type turn_intake_admission =
@@ -253,6 +255,8 @@ type turn_rollover =
 type keepalive_turn_outcome = {
   meta : keeper_meta;
   cycle_status : keepalive_cycle_status;
+  waiting_for_slack : bool;
+      (** Recheck a held conversation when verification settles. *)
   stimuli_acked : bool;
       (** A nonempty batch settled, counting both committed receipts and
           confirmed withdrawals. Only the queue check uses this flag. *)
@@ -709,6 +713,7 @@ let interrupted_cycle_outcome ~(meta : keeper_meta) ~decided_channel ~wake =
     meta.name;
   { meta
   ; cycle_status = Turn_cycle_interrupted
+  ; waiting_for_slack = false
   ; stimuli_acked = false
   ; after_failure = None
   ; due_schedule = No_due_schedule_served
@@ -737,6 +742,7 @@ let handle_cycle_exception
       exn;
     { meta
     ; cycle_status = Turn_cycle_crashed
+    ; waiting_for_slack = false
     ; stimuli_acked = false
     ; after_failure = None
     ; due_schedule = No_due_schedule_served
@@ -1065,21 +1071,29 @@ let refresh_failure_reason_after_turn ~registry_entry ~turn_fail_count =
     ())
 ;;
 
+(* Only defer a wake once a cycle armed the verification wake check.
+   A cycle interrupted before intake still needs its ordinary tick. *)
+let pending_when ~ctx ~keeper_name ~waiting_for_slack matches =
+  let base_path = ctx.config.base_path in
+  let opens_a_turn = Keeper_person_wake.opens_a_turn ~keeper_name in
+  let ready row = opens_a_turn row && matches row in
+  if waiting_for_slack then
+    Stimulus_intake.available_selections ~base_path ~keeper_name
+    |> Result.map (fun (rows, _) ->
+      List.exists (fun (s : Keeper_event_queue_state.pending_selection) -> ready s.source) rows)
+  else
+    Keeper_registry_event_queue.peek_when_result
+      ~base_path keeper_name ~now:(Time_compat.now ()) ~ready
+    |> Result.map Option.is_some
+;;
+
 (* Whether the event queue still holds a pending entry that warrants an
    immediate follow-up turn ([Steer] or [FollowUp]). [Coalesce] entries
    wait cleanly for the staggered tick or periodic boundary instead of
    spinning back-to-back turns. *)
-let pending_stimulus_remains ~ctx ~keeper_name =
-  let opens_a_turn = Keeper_person_wake.opens_a_turn ~keeper_name in
-  match
-    Keeper_registry_event_queue.peek_when_result
-      ~base_path:ctx.config.base_path
-      keeper_name
-      ~now:(Time_compat.now ())
-      ~ready:(fun row -> opens_a_turn row && Keeper_arrived_stimuli.follows_up_at_once row)
-  with
-  | Ok (Some _) -> true
-  | Ok None -> false
+let pending_stimulus_remains ~ctx ~keeper_name ~waiting_for_slack =
+  match pending_when ~ctx ~keeper_name ~waiting_for_slack Keeper_arrived_stimuli.follows_up_at_once with
+  | Ok ready -> ready
   | Error detail ->
     Log.Keeper.warn
       ~keeper_name
@@ -1135,17 +1149,9 @@ let current_keepalive_meta ~(ctx : _ context) ~(fallback : keeper_meta) =
 (* Whether the event queue holds an [At_tick] coalesced entry (non-Low
    urgency) that should wake on this Keeper's deterministic staggered tick
    grid rather than sleeping the full adaptive idle interval. *)
-let pending_at_tick_stimulus_remains ~ctx ~keeper_name =
-  let opens_a_turn = Keeper_person_wake.opens_a_turn ~keeper_name in
-  match
-    Keeper_registry_event_queue.peek_when_result
-      ~base_path:ctx.config.base_path
-      keeper_name
-      ~now:(Time_compat.now ())
-      ~ready:(fun row -> opens_a_turn row && Keeper_arrived_stimuli.wakes_at_tick row)
-  with
-  | Ok (Some _) -> true
-  | Ok None -> false
+let pending_at_tick_stimulus_remains ~ctx ~keeper_name ~waiting_for_slack =
+  match pending_when ~ctx ~keeper_name ~waiting_for_slack Keeper_arrived_stimuli.wakes_at_tick with
+  | Ok ready -> ready
   | Error _ -> false
 ;;
 
@@ -1277,6 +1283,7 @@ let run_keepalive_unified_turn
   then (
     { meta = meta_after_triage
     ; cycle_status = Turn_cycle_without_turn
+    ; waiting_for_slack = false
     ; stimuli_acked = false
     ; after_failure = None
     ; due_schedule = No_due_schedule_served
@@ -1408,6 +1415,7 @@ let run_keepalive_unified_turn
         else Stimulus_intake.warmup_intake ~ctx ~meta_after_triage
       in
       source_batch := event_intake.source_batch;
+      let waiting_for_slack = ref event_intake.waiting_for_slack in
       diagnostic_selection := event_intake.diagnostic_selection;
       let selected_source_authority () =
         match
@@ -1640,7 +1648,9 @@ let run_keepalive_unified_turn
               peeked)
           in
           let turn_input =
-            Keeper_heartbeat_source_batch.for_turn ~channel:turn_decision.channel !source_batch
+            Keeper_heartbeat_source_batch.for_turn
+              ~on_verification_pending:(fun () -> waiting_for_slack := true)
+              ~channel:turn_decision.channel !source_batch
           in
           let run_fresh_cycle () =
             match hitl_resolutions with
@@ -1773,6 +1783,7 @@ let run_keepalive_unified_turn
         announcement;
       { meta = meta_after_cycle
       ; cycle_status
+      ; waiting_for_slack = !waiting_for_slack
       ; stimuli_acked = batch_settled batch
       ; after_failure =
           after_failure_of_cycle_outcome
@@ -1836,6 +1847,7 @@ let run_keepalive_unified_turn
          (Keeper_owner.Turn_busy (Some in_flight)));
     { meta = meta_after_triage
     ; cycle_status = Turn_cycle_busy block
+    ; waiting_for_slack = false
     ; stimuli_acked = false
     ; after_failure = None
     ; due_schedule = No_due_schedule_served
@@ -1850,6 +1862,7 @@ let run_keepalive_unified_turn
          | Keeper_owner.Shutdown_requested _ ) as block)) ->
     { meta = meta_after_triage
     ; cycle_status = Turn_cycle_busy block
+    ; waiting_for_slack = false
     ; stimuli_acked = false
     ; after_failure = None
     ; due_schedule = No_due_schedule_served
@@ -1871,6 +1884,7 @@ let run_keepalive_unified_turn
      | Turn_cycle_rested -> ());
     { meta = meta_after_triage
     ; cycle_status
+    ; waiting_for_slack = false
     ; stimuli_acked = false
     ; after_failure = None
     ; due_schedule = No_due_schedule_served
@@ -2060,6 +2074,7 @@ let run_heartbeat_loop
           then (
             { meta = meta_current
             ; cycle_status = Turn_cycle_lifecycle_blocked
+            ; waiting_for_slack = false
             ; stimuli_acked = false
             ; after_failure = None
             ; due_schedule = No_due_schedule_served
@@ -2291,7 +2306,11 @@ let run_heartbeat_loop
             (fun () -> invalidated ~now:(Time_compat.now ()))
           | Some (Continue_on_deferred_lane _ | Turn_stalled _) | None ->
             (fun () ->
-              Keeper_keepalive_signal.at_tick_due
+              (* The app can finish during intake, another turn or sleep.
+                 Use the existing wake check without polling the queue or
+                 shortening a provider's mandatory rest. *)
+              (turn_outcome.waiting_for_slack && not (Slack_apps.verification_pending ~keeper_name:m.name))
+              || Keeper_keepalive_signal.at_tick_due
                 ~base_path:ctx.config.base_path
                 ~keeper_name:m.name
                 ~now:(Time_compat.now ()))
@@ -2319,6 +2338,7 @@ let run_heartbeat_loop
                      ~cycle_status:turn_outcome.cycle_status
                      ~decided_channel:turn_outcome.decided_channel))
                && pending_at_tick_stimulus_remains ~ctx ~keeper_name:m.name
+                 ~waiting_for_slack:turn_outcome.waiting_for_slack
             then
               let wall_now = Time_compat.now () in
               Keeper_keepalive_signal.wait_with_pending_at_tick ~now:wall_now
@@ -2334,7 +2354,8 @@ let run_heartbeat_loop
             ~rollover:turn_outcome.rollover
             ~stimuli_acked:turn_outcome.stimuli_acked
             ~pending_stimulus:(fun () ->
-              pending_stimulus_remains ~ctx ~keeper_name:m.name)
+              pending_stimulus_remains ~ctx ~keeper_name:m.name
+                 ~waiting_for_slack:turn_outcome.waiting_for_slack)
         in
         if not next_cycle_now
         then (

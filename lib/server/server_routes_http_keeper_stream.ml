@@ -259,29 +259,41 @@ let approval_gate_for_speaker (speaker : Keeper_chat_store.speaker) ~create =
   | Keeper_chat_store.Keeper -> None
 
 (* The same four cases as [chat_speaker_of_request], as the typed speaker the
-   turn stamps on the User message it creates. The Librarian
-   reads the conversation, not the chat store, so the speaker has to travel
-   with the message. *)
-let input_person_of_parts ~sender ~channel ~channel_user_id ~channel_user_name =
-  match sender with
-  | Sender_keeper keeper_id -> Keeper_input_speaker.Keeper keeper_id
-  | Agent_session name -> Keeper_input_speaker.Agent_session name
-  | Route_speaker ->
-    if String.trim channel_user_id <> "" then
-      Keeper_input_speaker.External
-        { Keeper_input_speaker.channel =
-            (let ch = String.trim channel in
-             if ch = "" then "gate" else ch)
-        ; user_id = Some channel_user_id
-        ; user_name =
-            (let name = String.trim channel_user_name in
-             if name = "" then None else Some name)
-        }
+   turn stamps on the User message it creates, and a guest beside them. The
+   Librarian reads the conversation, not the chat store, so the speaker has
+   to travel with the message. [chat_writer] is the judgment the turn's
+   owner and principal read too: a writer it names a guest speaks as one,
+   and is never the owner, whatever the route's account field holds. *)
+let input_person_of_parts ~chat_writer ~sender ~channel ~channel_user_id ~channel_user_name =
+  let account () =
+    { Keeper_input_speaker.channel =
+        (let ch = String.trim channel in
+         if ch = "" then "gate" else ch)
+    ; user_id = (if String.trim channel_user_id = "" then None else Some channel_user_id)
+    ; user_name =
+        (let name = String.trim channel_user_name in
+         if name = "" then None else Some name)
+    }
+  in
+  match sender, (chat_writer : Keeper_chat_writer.t) with
+  | Sender_keeper keeper_id, _ -> Keeper_input_speaker.Keeper keeper_id
+  | Agent_session name, _ -> Keeper_input_speaker.Agent_session name
+  | Route_speaker, Slack_turn_admission_laws.Guest -> Keeper_input_speaker.Guest (account ())
+  | ( Route_speaker
+    , ( Slack_turn_admission_laws.Allowed (_ : Authz_types.User_id.t)
+      | Slack_turn_admission_laws.Refused
+      | Slack_turn_admission_laws.Zone_unreadable
+      | Slack_turn_admission_laws.Links_off
+      | Slack_turn_admission_laws.No_environment
+      | Slack_turn_admission_laws.Not_slack ) ) ->
+    if String.trim channel_user_id <> ""
+    then Keeper_input_speaker.External (account ())
     else Keeper_input_speaker.Owner
 
-let input_speaker_of_request payload =
+let input_speaker_of_request ~chat_writer payload =
   Keeper_input_speaker.Person
     (input_person_of_parts
+       ~chat_writer
        ~sender:payload.sender
        ~channel:payload.channel
        ~channel_user_id:payload.channel_user_id
@@ -574,6 +586,8 @@ type operation_payload =
   ; passive_quote : Keeper_chat_store.passive_quote option
       (* What the prompt quotes from the conversation's passive rows; the
          turn's user row records it. *)
+  ; chat_writer : Keeper_chat_writer.t
+      (* The judgment this operation's speaker was built from. *)
   }
 
 (* One member of a batch as the batch's turn reads it. [supplied_text] is
@@ -676,26 +690,58 @@ let operation_source_of_payload
     ~user_row_origin
 ;;
 
-(* Why a durable operation's input could not be rebuilt: the input itself, or
-   a media store that could not keep its valid attachments. *)
+(* Bad input and temporary failures reading a valid input have different
+   outcomes. A pending Slack registration is not an invalid writer. *)
 type operation_payload_error =
   | Operation_input_invalid of string
-  | Operation_media_store_unavailable of string
+  | Operation_source_unavailable of string
 
 let operation_payload_error_to_string = function
-  | Operation_input_invalid detail | Operation_media_store_unavailable detail -> detail
+  | Operation_input_invalid detail | Operation_source_unavailable detail -> detail
+;;
+
+let operation_payload_failure = function
+  | Operation_input_invalid detail -> Keeper_chat_operation.Invalid_input, detail
+  | Operation_source_unavailable detail -> Keeper_chat_operation.Store_unavailable, detail
+;;
+
+(* Judge the queued writer exactly once, after any pending verification
+   and before either path persists user rows. *)
+let operation_chat_writer ~clock ~keeper_name source =
+  let open Result.Syntax in
+  let* decoded =
+    Keeper_chat_operation_payload.source_of_json source
+    |> Result.map_error (fun detail -> Operation_input_invalid detail)
+  in
+  let route = decoded.Keeper_chat_operation_payload.continuation_channel in
+  let+ writer =
+    Keeper_chat_writer.for_queued_turn ~clock ~keeper_name route
+    |> Result.map_error (fun error -> Operation_source_unavailable (Slack_app.token_error_to_string error))
+  in
+  route, writer
 ;;
 
 let connector_input ~base_path ~clock ~keeper_name ~operation_id
       (source : Keeper_chat_operation_payload.decoded_source)
       (input : Keeper_chat_operation_payload.decoded_input) =
   let open Result.Syntax in
+  let store_error summary detail =
+    Log.Keeper.warn ~keeper_name "connector replay: %s (%s)" summary
+      (Keeper_request_failure.sanitize_person_text detail);
+    summary
+  in
   (* Each file gets the block its kind reads as: an image as an image, a
      document or text as a document, the way a dashboard upload arrives. *)
   let with_files ~message files =
-    { input with message;
-      user_blocks = Keeper_multimodal_input.normalize_user_blocks ~attachments:files input.user_blocks;
-      attachments = input.attachments @ files }
+    let user_blocks = Keeper_multimodal_input.normalize_user_blocks ~attachments:files [] in
+    (* A file-only message must supply the same caption before and after
+       the user-row writer records the fallback. *)
+    let message =
+      if String.trim message = ""
+      then Keeper_multimodal_input.fallback_message ~attachments:files user_blocks
+      else message
+    in
+    { input with message; user_blocks; attachments = files }
   in
   match source.connector_attachments with
   | [] -> Ok (input, false)
@@ -705,13 +751,14 @@ let connector_input ~base_path ~clock ~keeper_name ~operation_id
     let delivery_key = Keeper_chat_delivery_identity.Operation request_id in
     let* row_id =
       Keeper_chat_store.accepted_user_row_id ~base_dir:base_path ~keeper_name ~delivery_key
+      |> Result.map_error (store_error "The accepted connector message cannot be located")
     in
     (match row_id with
      | None ->
-       let discord_images, discord_warnings =
+       let discord_files, discord_warnings =
          if not (List.exists
                    (function
-                     | Keeper_chat_operation_payload.Discord_image _ -> true
+                     | Keeper_chat_operation_payload.Discord_file _ -> true
                      | Keeper_chat_operation_payload.Slack_file _ -> false)
                    source.connector_attachments)
          then ([], [])
@@ -719,12 +766,8 @@ let connector_input ~base_path ~clock ~keeper_name ~operation_id
            let media =
              Server_discord_inbound_media.load ~base_path ~clock ~keeper_name source
            in
-           let warnings =
-             List.map (fun (id, failure) ->
-               Printf.sprintf "[Discord image %s unavailable: %s]" id
-                 (Server_discord_inbound_media.reason failure)) media.failures
-           in
-           (media.images, warnings)
+           let warnings = List.map Server_discord_inbound_media.warning media.failures in
+           (media.files, warnings)
        in
        let slack = Server_slack_inbound_files.load ~base_path ~clock ~keeper_name source in
        let slack_warnings =
@@ -737,19 +780,39 @@ let connector_input ~base_path ~clock ~keeper_name ~operation_id
        in
        let warnings = discord_warnings @ slack_warnings in
        let message = String.concat "\n" (input.message :: warnings) in
-       Ok (with_files ~message (discord_images @ slack.files), false)
+       let message, files =
+         Keeper_chat_store.project_user_input ~base_dir:base_path ~keeper_name
+           ~content:message ~attachments:(discord_files @ slack.files)
+       in
+       Ok (with_files ~message files, false)
      | Some row_id ->
        Executor_pool_ref.submit_or_inline ~name:__FUNCTION__ (fun () ->
          let* captures =
            Keeper_chat_store.load_captured_result ~base_dir:base_path ~keeper_name
              ~select:(fun row -> row.id = row_id)
-           |> Result.map_error Keeper_chat_store.strict_decode_error_to_string
+           |> Result.map_error (fun error ->
+                (* A decoder detail can quote the stored message. *)
+                let detail =
+                  match error.Keeper_chat_store.cause with
+                  | Invalid_surface _ -> "invalid surface"
+                  | Unknown_speaker_authority _ -> "unknown speaker authority"
+                  | Missing_speaker_authority -> "missing speaker authority"
+                  | Invalid_row_contract _ -> "invalid row"
+                  | Unreadable_file detail -> detail
+                in
+                store_error "The accepted connector message cannot be read" detail)
          in
          let* row =
            match captures with
            | [ capture ] ->
              let row = Keeper_chat_store.captured_row_message capture in
-             if row.role = Keeper_chat_store.Role.User
+             let same_delivery =
+               Option.exists (fun (p : Keeper_chat_delivery_identity.delivery_provenance) ->
+                 Keeper_chat_delivery_identity.delivery_key_equal p.delivery_key delivery_key
+                 && Keeper_chat_delivery_identity.transcript_slot_equal p.transcript_slot Accepted_user)
+                 row.delivery_provenance
+             in
+             if same_delivery && row.role = Keeper_chat_store.Role.User
                 && row.external_message_id = source.external_message_id
                 && row.surface = Some source.surface then Ok row
              else Error "Accepted connector attachment row differs from the original message"
@@ -757,76 +820,39 @@ let connector_input ~base_path ~clock ~keeper_name ~operation_id
          in
          let blob_store = Tool_blob_store.create ~base_path in
          let att_store = Attachment_store.create ~base_path in
-         let admitted_count = List.length source.connector_attachments in
-         let has_discord_in_source =
-           List.exists
-             (function
-               | Keeper_chat_operation_payload.Discord_image _ -> true
-               | Keeper_chat_operation_payload.Slack_file _ -> false)
-             source.connector_attachments
-         in
+         let attachments = Option.value row.attachments ~default:[] in
+         let* () = Server_connector_file.validate_replay
+             ~admitted:source.connector_attachments attachments in
          let rec rehydrate acc = function
            | [] -> Ok (List.rev acc)
-           | (image : Keeper_chat_store.attachment) :: rest ->
-             let trimmed_id = String.trim image.id in
-             if Result.is_ok (Attachment_store.parse_id trimmed_id) then (
-               (* A Slack file gets its store ID when the turn first reads it,
-                  so the operation names only Slack's file IDs. The row, found
-                  as this message's user row above, is the record of what that
-                  read kept; the count still bounds it. *)
-               if List.length acc >= admitted_count
-               then
-                 Error
-                   (if has_discord_in_source then
-                      "Accepted Discord image count exceeds original operation"
-                    else
-                      "Accepted Slack file count exceeds original operation")
-               else
-                 let* readable =
-                   Attachment_store.can_keeper_read att_store ~keeper:keeper_name
-                     ~id_or_sha256:trimmed_id
-                   |> Result.map_error Attachment_store.get_error_to_string
-                 in
-                 if not readable then
-                   Error "Accepted connector image is not readable by this keeper"
-                 else
-                   match Attachment_store.get_meta att_store ~id:trimmed_id with
-                   | Ok (Some { kind = Attachment_store.Video; id; _ }) ->
-                     (* Never base64-inline raw video binaries into LLM prompts; keep the URL ref. *)
-                     rehydrate ({ image with data = Attachment_store.url_of_id id } :: acc) rest
-                   | Ok (Some { kind = Attachment_store.Image | Attachment_store.Audio | Attachment_store.Document; _ }) ->
-                     (match Attachment_store.get_bytes att_store ~id:trimmed_id with
-                      | Ok (Some raw_bytes) ->
-                        rehydrate ({ image with data = Base64.encode_string raw_bytes } :: acc) rest
-                      | Ok None -> Error "Accepted connector image payload is missing"
-                      | Error err -> Error (Attachment_store.get_error_to_string err))
-                   | Ok None -> Error "Accepted connector image payload is missing"
-                   | Error err -> Error (Attachment_store.get_error_to_string err)
-             ) else (
-               let* () =
-                 if List.exists (function
-                      | Keeper_chat_operation_payload.Discord_image { attachment_id } ->
-                        String.equal attachment_id image.id
-                      | Keeper_chat_operation_payload.Slack_file _ -> false)
-                      source.connector_attachments
-                 then Ok () else Error "Accepted Discord image was not admitted on the original operation"
+           | (file : Keeper_chat_store.attachment) :: rest ->
+             if Result.is_ok (Attachment_store.parse_id file.id) then (
+               let* restored =
+                 Keeper_chat_attachment.restore ~store:att_store ~keeper:keeper_name file
                in
+               rehydrate (restored :: acc) rest
+             ) else (
+               (* Before the attachment store, Discord images used their
+                  platform ID plus a retained Tool_blob. No other type can
+                  be satisfied from this legacy representation. *)
                let* reference =
-                 match Tool_output.decode_from_agent_core image.data with
+                 match Tool_output.decode_from_agent_core file.data with
                  | Tool_output.Decoded reference -> Ok reference
                  | Tool_output.Not_marker | Tool_output.Invalid_marker _ ->
-                   Error "Accepted Discord image has no retained payload reference"
+                   Error "Accepted Discord file has no retained payload reference"
                in
                let* bytes =
                  Tool_blob_store.fetch_bounded blob_store ~sha256:reference.sha256 ~max_bytes:reference.bytes
-                 |> Result.map_error Tool_blob_store.fetch_error_to_string
+                 |> Result.map_error (fun error ->
+                      store_error "The accepted Discord image cannot be read"
+                        (Tool_blob_store.fetch_error_to_string error))
                in
                match bytes with
-               | Some data -> rehydrate ({ image with data } :: acc) rest
-               | None -> Error "Accepted Discord image payload is missing")
+               | Some data -> rehydrate ({ file with data } :: acc) rest
+               | None -> Error "Accepted Discord file payload is missing")
          in
-         let* images = rehydrate [] (Option.value row.attachments ~default:[]) in
-         Ok (with_files ~message:row.content images, true)))
+         let* files = rehydrate [] attachments in
+         Ok (with_files ~message:row.content files, true)))
 ;;
 
 (* A passive quote counts as read once the ledger holds its operation as
@@ -847,7 +873,8 @@ let operation_succeeded ~base_path ~keeper_name request_id =
 ;;
 
 let operation_payload_of_json ?base_path ?connector_source ?batch
-    ~media_store ~keeper_name ~operation_id ~input_marker ~received_at ~source ~input () =
+    ~media_store ~keeper_name ~operation_id ~input_marker ~chat_writer ~received_at ~source
+    ~input () =
   let open Result.Syntax in
   let resolved_base_path =
     match base_path, connector_source with
@@ -858,13 +885,19 @@ let operation_payload_of_json ?base_path ?connector_source ?batch
   let invalid result = Result.map_error (fun detail -> Operation_input_invalid detail) result in
   let* source = invalid (Keeper_chat_operation_payload.source_of_json source) in
   let* input = invalid (Keeper_chat_operation_payload.input_of_json input) in
+  let* () =
+    match source.connector_attachments, input.user_blocks, input.attachments with
+    | [], _, _ | _ :: _, [], [] -> Ok ()
+    | _ :: _, _, _ ->
+      Error (Operation_input_invalid "Connector files require a caption-only operation input")
+  in
   let* input, accepted_user_exists =
     match connector_source with
     | Some (base_path, clock) ->
       connector_input ~base_path ~clock ~keeper_name ~operation_id source input
-      |> Result.map_error (fun detail -> Operation_media_store_unavailable detail)
+      |> Result.map_error (fun detail -> Operation_source_unavailable detail)
     | None when source.connector_attachments = [] -> Ok (input, false)
-    | None -> Error (Operation_input_invalid "Connector images require an individual operation")
+    | None -> Error (Operation_input_invalid "Connector files require an individual operation")
   in
   let source =
     if accepted_user_exists then
@@ -942,6 +975,7 @@ let operation_payload_of_json ?base_path ?connector_source ?batch
   let sender = request_sender_of_source source in
   let speaker =
     input_person_of_parts
+      ~chat_writer
       ~sender
       ~channel:source.channel
       ~channel_user_id:source.channel_user_id
@@ -1027,7 +1061,7 @@ let operation_payload_of_json ?base_path ?connector_source ?batch
       ()
     |> Result.map_error (function
       | Keeper_invocation_contract.Media_store_unavailable _ as error ->
-        Operation_media_store_unavailable (Keeper_invocation_contract.request_error_to_string error)
+        Operation_source_unavailable (Keeper_invocation_contract.request_error_to_string error)
       | ( Keeper_invocation_contract.Invalid_target _ | Empty_prompt | Invalid_multimodal_input _
         | Invalid_wire_value _ ) as error ->
         Operation_input_invalid (Keeper_invocation_contract.request_error_to_string error))
@@ -1060,6 +1094,7 @@ let operation_payload_of_json ?base_path ?connector_source ?batch
     ; input_writers = Keeper_input_entry.writers entries
     ; input_marker
     ; passive_quote = Server_discord_turn_context.passive_quote passive
+    ; chat_writer
     }
 ;;
 
@@ -1140,6 +1175,7 @@ let execute_keeper_stream_tool_streaming
       ~agent_name
       ~message
       ~input_speaker
+      ~chat_writer
       ~input_writers
       ~input_marker
       ~continuation_channel
@@ -1183,6 +1219,7 @@ let execute_keeper_stream_tool_streaming
           ?approval_gate
           keeper_ctx
           ~continuation_channel
+          ~chat_writer
           ~message
           ~input_speaker
           ~input_writers
@@ -1298,8 +1335,6 @@ type canonical_reply_payload =
   ; visible_reply : string
   ; poll_body : string
   }
-
-exception Canonical_reply_payload_rejected of canonical_reply_payload_error
 
 let canonical_reply_payload_error_to_string = function
   | Malformed_reply_json _ -> "keeper reply payload is not valid JSON"
@@ -1528,22 +1563,27 @@ let persisted_reply_blocks ~reply ~turn_outcome media_blocks =
     | Keeper_turn_outcome.Terminal_effect_settled
     | Keeper_turn_outcome.No_visible_reply ), media_blocks -> media_blocks
 
+(* Only a canonical reply can supply a confirmed delivery target. An
+   unsuccessful later projection cannot undo the work it acknowledged. *)
+let projection_failure_issue (reply : canonical_reply_payload) =
+  let evidence = match reply.external_effect_target with
+    | Some _ -> Connector_laws.Committed
+    | None -> Connector_laws.Uncertain
+  in
+  Connector_laws.notice Unspecified evidence
+
 type keeper_stream_terminal_status =
-  | Stream_done
-  | Stream_error
-  | Stream_cancelled
-  | Stream_rejected
-  | Stream_reconciliation_required
+  | Stream_done of canonical_reply_payload
+  | Stream_error of Keeper_chat_notice.t
+  | Stream_rejected of Keeper_chat_notice.t
 
 type keeper_request_terminal_status =
   | Request_stream of keeper_stream_terminal_status
 
 let keeper_stream_terminal_status_to_string = function
-  | Stream_done -> "done"
-  | Stream_error -> "error"
-  | Stream_cancelled -> "cancelled"
-  | Stream_rejected -> "rejected"
-  | Stream_reconciliation_required -> "acceptance_uncertain"
+  | Stream_done _ -> "done"
+  | Stream_error _ -> "error"
+  | Stream_rejected _ -> "rejected"
 ;;
 
 let keeper_request_terminal_status_to_string = function
@@ -1551,9 +1591,8 @@ let keeper_request_terminal_status_to_string = function
 ;;
 
 let keeper_request_terminal_status_is_routine = function
-  | Request_stream (Stream_done | Stream_cancelled | Stream_reconciliation_required) ->
-    true
-  | Request_stream (Stream_error | Stream_rejected) -> false
+  | Request_stream (Stream_done _) -> true
+  | Request_stream (Stream_error _ | Stream_rejected _) -> false
 ;;
 
 (* Events [push_worker_event] adds to the [worker_events] queue for
@@ -1611,6 +1650,9 @@ type turn_submission =
       ; input_marker : Keeper_input_marker.t
           (* The mark the rendered input's host lines open with. The turn
              names it in the Admitted Request Source. *)
+      ; chat_writer : Keeper_chat_writer.t
+          (* The judgment the turn's input speaker was built from. The turn
+             owner and the principal read the same one. *)
       }
 
 let queued_turn_failure_kind_to_string = function
@@ -1714,6 +1756,13 @@ let canonical_user_attachment_ids (payload : keeper_chat_stream_request) =
 let tool_result_attachment_ids ~dated_store_root ~keeper_name ~execution_id =
   Server_tool_made_attachments.by_execution ~dated_store_root ~keeper_name [ execution_id ]
     execution_id
+
+(* The issue comes from this publisher, even when the journal failed to
+   append its row. A prior segment's last event cannot identify this turn. *)
+let publish_turn_failure events ~issue ~message outcome =
+  Keeper_chat_events.publish events Text_message_end;
+  Keeper_chat_events.publish events (Keeper_chat_events.event_error ~issue message);
+  outcome, Some issue
 
 (* [user_row_origin] and [submission] are required labelled arguments. Every
    caller presents the typed transcript provenance and execution ownership
@@ -1949,6 +1998,7 @@ let process_single_turn_with_outcome_ref ~on_turn_ref ~batch_binding ~user_row_o
         ?sender_workspace_id:(Keeper_continuation_channel.slack_sender_team_id continuation_channel)
         ?dashboard_sender:operation_dashboard_sender
         ?passive_quote:operation_passive_quote
+        ~mention_policy:(Keeper_chat_operation_payload.mention_policy chat_surface)
         ~extra_mentions:operation_extra_mentions
         ()
       |> Result.map (fun _ -> ())
@@ -2138,6 +2188,7 @@ let process_single_turn_with_outcome_ref ~on_turn_ref ~batch_binding ~user_row_o
   let approval_gate =
     approval_gate_for_speaker chat_speaker ~create:(fun () ->
       Keeper_tool_approval_gate.create
+        ~origin:(Keeper_tool_approval_gate.origin_of_channel ~keeper_name:payload.name continuation_channel)
         ~registry:(Keeper_tool_approval_registry.shared ())
         ~late_approvals:(Keeper_late_approval.shared ())
         ~publish:(fun event -> push_worker_event (Stream_chat_event event))
@@ -2228,17 +2279,18 @@ let process_single_turn_with_outcome_ref ~on_turn_ref ~batch_binding ~user_row_o
           in
           stage_completion
             (Completion_terminal
-               { status = Stream_error; body = detail; queued_outcome });
+               { status = Stream_error (Keeper_chat_notice.of_request failure); body = detail; queued_outcome });
           Tool_result.error
             ~failure_class:Tool_result.Runtime_failure
             ~tool_name:"masc_keeper_msg"
             ~start_time
             detail
         in
-        let operation_id, admission_token, input_writers, input_marker =
+        let operation_id, admission_token, input_writers, input_marker, chat_writer =
           match submission with
-          | Owner_operation { operation_id; admission_token; input_writers; input_marker; _ } ->
-            operation_id, admission_token, input_writers, input_marker
+          | Owner_operation
+              { operation_id; admission_token; input_writers; input_marker; chat_writer; _ } ->
+            operation_id, admission_token, input_writers, input_marker, chat_writer
         in
         let payload_identity =
           let direct_target =
@@ -2289,7 +2341,8 @@ let process_single_turn_with_outcome_ref ~on_turn_ref ~batch_binding ~user_row_o
                 ~sw:request_sw
                 ~clock
                 state ~agent_name ~message:direct_message
-                ~input_speaker:(input_speaker_of_request payload) ~input_writers ~input_marker ~on_event
+                ~input_speaker:(input_speaker_of_request ~chat_writer payload) ~chat_writer
+                ~input_writers ~input_marker ~on_event
                 ~on_tool_stream_observation
                 ~on_tool_result_ready
                 ?approval_gate
@@ -2380,7 +2433,7 @@ let process_single_turn_with_outcome_ref ~on_turn_ref ~batch_binding ~user_row_o
                  in
                  stage_completion
                    (Completion_terminal
-                      { status = Stream_error
+                      { status = Stream_error (Keeper_chat_notice.of_request failure)
                       ; body = err
                       ; queued_outcome
                       });
@@ -2513,7 +2566,7 @@ let process_single_turn_with_outcome_ref ~on_turn_ref ~batch_binding ~user_row_o
                       in
                       stage_completion
                         (Completion_terminal
-                           { status = Stream_error
+                           { status = Stream_error (projection_failure_issue canonical_reply)
                            ; body = persist_error
                            ; queued_outcome
                            });
@@ -2524,10 +2577,17 @@ let process_single_turn_with_outcome_ref ~on_turn_ref ~batch_binding ~user_row_o
                         persist_error
                   | Ok queued_outcome ->
                    (match queued_outcome with
-                  | Some (Failed { detail; _ }) ->
+                  | Some (Failed { kind; detail }) ->
+                      let issue =
+                        match kind with
+                        | Turn_cancelled -> Keeper_chat_notice.interrupted
+                        | Transcript_persist_failed -> Keeper_chat_notice.uncertain
+                        | Turn_failed | No_visible_reply | Missing_turn_ref | Stream_projection_failed ->
+                          Keeper_chat_notice.unspecified
+                      in
                       stage_completion
                         (Completion_terminal
-                           { status = Stream_error
+                           { status = Stream_error issue
                            ; body = detail
                            ; queued_outcome
                       });
@@ -2539,7 +2599,7 @@ let process_single_turn_with_outcome_ref ~on_turn_ref ~batch_binding ~user_row_o
                   | Some (Delivered _) | None ->
                       stage_completion
                         (Completion_terminal
-                           { status = Stream_done
+                           { status = Stream_done canonical_reply
                            ; body
                            ; queued_outcome
                            });
@@ -2557,22 +2617,22 @@ let process_single_turn_with_outcome_ref ~on_turn_ref ~batch_binding ~user_row_o
                              body)))))
         | Ok { disposition = Tool_result.Failed dispatch_failure_class
              ; body = err; terminal_failure; _ } ->
-            let failure_kind, turn_ref =
+            let failure_kind, turn_ref, issue =
               match terminal_failure with
               | Some (failure, turn_ref) ->
-                Keeper_request_failure.failure_kind failure, turn_ref
+                Keeper_request_failure.failure_kind failure, turn_ref, Keeper_chat_notice.of_request failure
               | None ->
-                let fallback_kind =
+                let fallback_kind, issue =
                   match dispatch_failure_class with
                   | Tool_result.Operator_cancelled ->
-                    Keeper_request_failure.Failure_kind.Cancelled
+                    Keeper_request_failure.Failure_kind.Cancelled, Keeper_chat_notice.interrupted
                   | Tool_result.Dependency_unavailable
                   | Tool_result.Policy_rejection
                   | Tool_result.Runtime_failure
                   | Tool_result.Workflow_rejection ->
-                    Keeper_request_failure.Failure_kind.No_answer
+                    Keeper_request_failure.Failure_kind.No_answer, Keeper_chat_notice.unspecified
                 in
-                fallback_kind, None
+                fallback_kind, None, issue
             in
             let persisted = persist_failure_reply ~failure_kind ?turn_ref err in
             let queued_outcome =
@@ -2595,7 +2655,7 @@ let process_single_turn_with_outcome_ref ~on_turn_ref ~batch_binding ~user_row_o
             in
             stage_completion
               (Completion_terminal
-                 { status = Stream_error; body = err; queued_outcome });
+                 { status = Stream_error issue; body = err; queued_outcome });
             Tool_result.error
               ~failure_class:dispatch_failure_class
               ~tool_name:"masc_keeper_msg"
@@ -2613,7 +2673,7 @@ let process_single_turn_with_outcome_ref ~on_turn_ref ~batch_binding ~user_row_o
             in
             stage_completion
               (Completion_terminal
-                 { status = Stream_error; body = err; queued_outcome });
+                 { status = Stream_error (Keeper_chat_notice.of_request failure); body = err; queued_outcome });
             Tool_result.error
               ~failure_class:Tool_result.Runtime_failure
               ~tool_name:"masc_keeper_msg"
@@ -2629,7 +2689,7 @@ let process_single_turn_with_outcome_ref ~on_turn_ref ~batch_binding ~user_row_o
       in
       publish_completion
         (Completion_terminal
-           { status = Stream_error
+           { status = Stream_error Keeper_chat_notice.unspecified
            ; body = detail
            ; queued_outcome = Some (Failed { kind = Turn_failed; detail })
            })
@@ -2668,7 +2728,7 @@ let process_single_turn_with_outcome_ref ~on_turn_ref ~batch_binding ~user_row_o
               let detail = Keeper_registry_types.operator_interrupt_detail in
               stage_completion
                 (Completion_terminal
-                   { status = Stream_error
+                   { status = Stream_error Keeper_chat_notice.interrupted
                    ; body = detail
                    ; queued_outcome = Some (ended_turn_outcome Turn_cancelled detail)
                    });
@@ -2685,7 +2745,7 @@ let process_single_turn_with_outcome_ref ~on_turn_ref ~batch_binding ~user_row_o
               in
               stage_completion
                 (Completion_terminal
-                   { status = Stream_error
+                   { status = Stream_error Keeper_chat_notice.unspecified
                    ; body = detail
                    ; queued_outcome = Some (ended_turn_outcome Turn_failed detail)
                    });
@@ -2712,7 +2772,7 @@ let process_single_turn_with_outcome_ref ~on_turn_ref ~batch_binding ~user_row_o
          in
          publish_completion
            (Completion_terminal
-              { status = Stream_rejected
+              { status = Stream_rejected (Keeper_chat_notice.of_request failure)
               ; body
               ; queued_outcome
               });
@@ -2839,7 +2899,7 @@ let process_single_turn_with_outcome_ref ~on_turn_ref ~batch_binding ~user_row_o
       | `Worker_event _ -> bridge_state
     in
     match projection with
-    | `Client_disconnected -> None
+    | `Client_disconnected -> None, None
     | `Worker_event (Stream_event (stream_scope, evt)) ->
         consume_worker_events
           (publish_stream_events bridge_state
@@ -2906,50 +2966,17 @@ let process_single_turn_with_outcome_ref ~on_turn_ref ~batch_binding ~user_row_o
         consume_worker_events bridge_state
     | `Completion
         (Completion_terminal
-        { status = Stream_cancelled
-        ; body = message
-        ; queued_outcome
-        }) ->
-        let message = redact_text message in
-        quarantine_failed_stream bridge_state message;
-        publish_terminal ~status:(Request_stream Stream_cancelled) ~message ();
-        Keeper_chat_events.publish events Text_message_end;
-        Keeper_chat_events.publish events (Run_finished { run_id });
-        queued_outcome
-    | `Completion
-        (Completion_terminal
-        { status = Stream_reconciliation_required
-        ; body = message
-        ; queued_outcome
-        }) ->
-        let message = redact_text message in
-        publish_terminal
-          ~status:(Request_stream Stream_reconciliation_required)
-          ~message
-          ();
-        Keeper_chat_events.publish events (Text_delta {text=message; response=Server_text});
-        Keeper_chat_events.publish events Text_message_end;
-        Keeper_chat_events.publish events (Run_finished { run_id });
-        queued_outcome
-    | `Completion
-        (Completion_terminal
-        { status = ((Stream_error | Stream_rejected) as status)
+        { status = ((Stream_error issue | Stream_rejected issue) as status)
         ; body = err
         ; queued_outcome
         }) ->
         let err = redact_text err in
         quarantine_failed_stream bridge_state err;
         publish_terminal ~status:(Request_stream status) ~message:err ();
-        Keeper_chat_events.publish events Text_message_end;
-        Keeper_chat_events.publish events (Event_error { message = err });
-        queued_outcome
-    | `Completion (Completion_terminal { status = Stream_done; body; queued_outcome }) -> (
+        publish_turn_failure events ~issue ~message:err queued_outcome
+    | `Completion (Completion_terminal
+        { status = (Stream_done canonical_reply as status); queued_outcome; _ }) -> (
         try
-          let canonical_reply =
-            match canonical_reply_payload_of_body ~redact_text body with
-            | Ok canonical_reply -> canonical_reply
-            | Error error -> raise (Canonical_reply_payload_rejected error)
-          in
           let visible_reply = canonical_reply.visible_reply in
           let turn_outcome = canonical_reply.turn_outcome in
           let suppress_terminal_reply =
@@ -3002,25 +3029,18 @@ let process_single_turn_with_outcome_ref ~on_turn_ref ~batch_binding ~user_row_o
                 (Continuation_checkpoint
                    { message = visible_reply; request_id })
             end;
-          publish_terminal ~status:(Request_stream Stream_done) ();
+          publish_terminal ~status:(Request_stream status) ();
           Keeper_chat_events.publish events Text_message_end;
           Keeper_chat_events.publish events (Run_finished { run_id });
-          queued_outcome
+          queued_outcome, None
         with
         | Eio.Cancel.Cancelled _ as e -> raise e
-        | Canonical_reply_payload_rejected error ->
-            let message = canonical_reply_payload_error_to_string error in
-            publish_terminal ~status:(Request_stream Stream_error) ~message ();
-            Keeper_chat_events.publish events Text_message_end;
-            Keeper_chat_events.publish events (Event_error { message });
-            Some (Failed { kind = Stream_projection_failed; detail = message })
         | exn ->
+            let issue = projection_failure_issue canonical_reply in
             let message = redact_text (Printexc.to_string exn) in
-            publish_terminal ~status:(Request_stream Stream_error) ~message ();
-            Keeper_chat_events.publish events Text_message_end;
-            Keeper_chat_events.publish events
-              (Event_error { message });
-            Some (Failed { kind = Stream_projection_failed; detail = message }))
+            publish_terminal ~status:(Request_stream (Stream_error issue)) ~message ();
+            publish_turn_failure events ~issue ~message
+              (Some (Failed { kind = Stream_projection_failed; detail = message })))
   in
   match consume_worker_events (empty_keeper_stream_bridge_state ~generation:content_generation ()) with
   | outcome ->
@@ -3051,13 +3071,17 @@ let process_single_turn ~batch_binding ~user_row_origin ~submission
     ~message_id
     ~agent_name
     ~events
+  |> fst
 
 (* Durable queue state owns the yield. A display/transcript failure after a
    committed deferral cannot fail_running a Queued row; a stale binding on a
    still-Running row cannot hide a terminal checkpoint-admission failure. *)
-let operation_execution_of_outcome_with_ref ~failure_outcome_ref ~operation_state ~pending_continuation ~outcome ~delivery =
+let operation_execution_of_outcome_with_ref ~failure_outcome_ref ~failure_issue
+    ~operation_state ~pending_continuation ~outcome ~delivery =
+  (* A state read can itself fail after the turn published its terminal.
+     Keep that publication alongside whichever failure the Owner accepts. *)
   let failed ?outcome_ref kind detail =
-    Keeper_owner.Operation_failed { kind; detail; outcome_ref } in
+    Keeper_owner.Operation_failed { kind; detail; issue = failure_issue; outcome_ref } in
   match operation_state () with
   | Error detail -> failed Keeper_chat_operation.Store_unavailable detail
   | Ok Keeper_chat_operation.Queued ->
@@ -3080,9 +3104,9 @@ let operation_execution_of_outcome_with_ref ~failure_outcome_ref ~operation_stat
   | Ok (Keeper_chat_operation.Succeeded _ | Keeper_chat_operation.Failed _ | Keeper_chat_operation.Cancelled _) ->
     failed Keeper_chat_operation.Turn_invariant "claimed operation was already terminal"
 
-let operation_execution_of_outcome ~operation_state ~pending_continuation ~outcome ~delivery =
+let operation_execution_of_outcome ~failure_issue ~operation_state ~pending_continuation ~outcome ~delivery =
   operation_execution_of_outcome_with_ref
-    ~failure_outcome_ref:None
+    ~failure_outcome_ref:None ~failure_issue
     ~operation_state
     ~pending_continuation
     ~outcome
@@ -3095,7 +3119,11 @@ let input_marker_of_operation ~base_path operation_id =
   |> Result.map (fun key -> Keeper_input_marker.of_operation key operation_id)
   |> Result.map_error Keeper_input_marker.error_to_string
 
-let persist_batch_user_rows ~base_dir ~keeper_name ~input_marker members =
+(* [chat_writer] is the head's judgment. A batch holds only members whose
+   sources match but for the message id ([Keeper_chat_operation_batch]),
+   so every member has the head's writer and route, and the head's one
+   read builds every member's speaker. *)
+let persist_batch_user_rows ~base_dir ~keeper_name ~input_marker ~chat_writer members =
   let open Result.Syntax in
   match members with
   | [] | [_] -> Ok None
@@ -3106,7 +3134,7 @@ let persist_batch_user_rows ~base_dir ~keeper_name ~input_marker members =
       let* decoded = operation_payload_of_json
         ~base_path:base_dir
         ~media_store:(Tool_blob_media_store.of_base_path ~base_path:base_dir)
-        ~keeper_name ~operation_id:operation.operation_id ~input_marker
+        ~keeper_name ~operation_id:operation.operation_id ~input_marker ~chat_writer
         ~received_at:operation.created_at
         ~source:operation.source ~input ()
         |> Result.map_error operation_payload_error_to_string in
@@ -3137,6 +3165,7 @@ let persist_batch_user_rows ~base_dir ~keeper_name ~input_marker members =
           ?sender_workspace_id:
             (Keeper_continuation_channel.slack_sender_team_id source.continuation_channel)
           ?dashboard_sender:(Keeper_chat_operation_payload.dashboard_writer source)
+          ~mention_policy:(Keeper_chat_operation_payload.mention_policy source.surface)
           ~extra_mentions:source.extra_mentions ()
         |> Result.map (fun _ -> included)) (Ok []) members
     |> Result.map (fun included -> Some (List.rev included))
@@ -3294,7 +3323,7 @@ let operation_executor ~state ~clock ~turn_reactions : Keeper_owner.operation_ex
   let base_path = (Mcp_server.workspace_config state).base_path in
   fun ~sw ~keeper_name ~claim ->
   let failed ?outcome_ref kind detail =
-    Keeper_owner.Operation_failed { kind; detail; outcome_ref }
+    Keeper_owner.Operation_failed { kind; detail; issue = None; outcome_ref }
   in
   let execute_admitted admission_token =
     match claim () with
@@ -3316,15 +3345,38 @@ let operation_executor ~state ~clock ~turn_reactions : Keeper_owner.operation_ex
       (match input_marker_of_operation ~base_path operation.operation_id with
        | Error detail -> failed Keeper_chat_operation.Store_unavailable detail
        | Ok input_marker ->
-      (match persist_batch_user_rows ~base_dir:(Mcp_server.workspace_config state).base_path ~keeper_name ~input_marker batch_members with
-       | Error detail -> failed Keeper_chat_operation.Delivery_failed detail
-       | Ok batch_inputs ->
-      let member_ids = List.map (fun (member : Keeper_chat_operation.t) -> member.operation_id) batch_members in
+      (* Who wrote the message is read once for this turn, from the head:
+         it opens the turn and builds every member's speaker. *)
+      (match operation_chat_writer ~clock ~keeper_name operation.source with
+       | Error error ->
+         let kind, detail = operation_payload_failure error in
+         failed kind detail
+       | Ok (route, chat_writer) ->
       let pending_continuation () =
         Keeper_direct_gate_continuation.pending
           ~base_path:(Mcp_server.workspace_config state).base_path
           ~keeper_name ~operation_id:operation.operation_id
       in
+      (* Select the admitted writer's channel route before recording user text. *)
+      (match
+         Server_connector_path.open_turn ~config:(Mcp_server.workspace_config state)
+           ~keeper_name ~route ~chat_writer ~pending_continuation batch_members
+       with
+       | Error (Server_connector_path.Writer_refused Invocation_not_allowed) ->
+         failed Keeper_chat_operation.Invalid_input "the queued writer is no longer admitted"
+       | Error (Server_connector_path.Writer_refused Authorization_uncertain) ->
+         failed Keeper_chat_operation.Store_unavailable "could not establish the queued writer"
+       | Error (Server_connector_path.No_connector_path detail) ->
+         Server_slack_turn_reactions.tell turn_reactions ~keeper_name operation
+           Server_connector_path.no_connector_path_notice;
+         failed Keeper_chat_operation.Invalid_input detail
+       | Error (Server_connector_path.Continuation_unread detail) ->
+         failed Keeper_chat_operation.Store_unavailable detail
+       | Ok () ->
+      (match persist_batch_user_rows ~base_dir:(Mcp_server.workspace_config state).base_path ~keeper_name ~input_marker ~chat_writer batch_members with
+       | Error detail -> failed Keeper_chat_operation.Delivery_failed detail
+       | Ok batch_inputs ->
+      let member_ids = List.map (fun (member : Keeper_chat_operation.t) -> member.operation_id) batch_members in
       (match operation.input with
        | None ->
          failed
@@ -3339,13 +3391,13 @@ let operation_executor ~state ~clock ~turn_reactions : Keeper_owner.operation_ex
               ~keeper_name
               ~operation_id:operation.operation_id
               ~input_marker
+              ~chat_writer
               ~source:operation.source
               ~input ()
           with
-          | Error (Operation_input_invalid detail) ->
-            failed Keeper_chat_operation.Invalid_input detail
-          | Error (Operation_media_store_unavailable detail) ->
-            failed Keeper_chat_operation.Store_unavailable detail
+          | Error error ->
+            let kind, detail = operation_payload_failure error in
+            failed kind detail
           | Ok operation_payload ->
             let payload = operation_payload.payload in
             let operation_id =
@@ -3384,7 +3436,11 @@ let operation_executor ~state ~clock ~turn_reactions : Keeper_owner.operation_ex
             in
             let closed = ref false in
             let delivery, resolve_delivery = Eio.Promise.create () in
-            let observe_reply channel =
+            (* One adapter owns the turn. Buffer only its typed upload
+               receipts and publish them with the frozen owner and segment. *)
+            let uploads = ref [] in
+            let on_upload group = uploads := group :: !uploads in
+            let observe_reply ?(failed = fun _ -> External_activity.Unconfirmed) channel =
               let observe =
                 External_activity_capture.chat ~base_path ~keeper:keeper_name
                   ?room:(External_activity_capture.room operation_payload.source.surface)
@@ -3400,9 +3456,14 @@ let operation_executor ~state ~clock ~turn_reactions : Keeper_owner.operation_ex
                       { operation_id; turn_ref = Ids.Turn_ref.to_string turn })
                     answer
                 in
-                observe ?source
+                observe ?source ~uploads:(List.rev !uploads)
                   (External_activity.Reply
-                    (match result with Ok () -> Confirmed | Error _ -> Unconfirmed))
+                    (match result with Ok () -> Confirmed | Error error -> failed error))
+            in
+            let observe_connector_reply =
+              observe_reply ~failed:(function
+                | Connector_laws.Nothing_visible -> External_activity.Not_sent
+                | Possibly_visible -> External_activity.Unconfirmed)
             in
             let settle_delivery result =
               (* See terminal delivery race: the first resolver is authoritative. *)
@@ -3454,12 +3515,22 @@ let operation_executor ~state ~clock ~turn_reactions : Keeper_owner.operation_ex
                  in
                  loop ~terminal_seen:false
                    (resumed_projections ~base_path ~keeper_name ~first_seq member_ids))
-             | Keeper_continuation_channel.Discord { channel_id; guild_id; reply_to_message_id; _ } ->
+             | Keeper_continuation_channel.Discord
+                 { channel_id; parent_channel_id; guild_id; reply_to_message_id; _ } ->
                (match Env_config_discord.bot_token_opt () with
                 | Some token ->
                   fork_adapter (fun () ->
-                    Keeper_chat_discord.adapter_loop
-                      ~on_visible_reply:(observe_reply (Discord { guild_id }))
+                    let config = Mcp_server.workspace_config state in
+                    let release_reply =
+                      Server_connector_path.release_draft
+                        ~ground:(fun () -> Patchbay_walk_host.live_ground ~config)
+                        ~config ~keeper_name ~chat_writer ~operation_id
+                        ~message:payload.message
+                        ~route:operation_payload.source.continuation_channel
+                        ~tell:ignore
+                    in
+                    Keeper_chat_discord.adapter_loop ?release_reply ~base_path ~keeper_name ~parent_channel_id ~guild_id
+                      ~on_upload ~on_visible_reply:(observe_connector_reply (Discord { guild_id }))
                       ~clock
                       ~token
                       ~channel_id
@@ -3476,9 +3547,9 @@ let operation_executor ~state ~clock ~turn_reactions : Keeper_owner.operation_ex
                   settle_delivery (Error "DISCORD_BOT_TOKEN is not configured");
                   Keeper_chat_events.reader_gone events)
              | Keeper_continuation_channel.Slack
-                 { channel_id; thread_ts; team_id; user_id; direct_messages_team_id } ->
+                 { channel_id; thread_ts; team_id; user_id; direct_messages_team_id; registration; _ } ->
                (match
-                  Server_slack_delivery_token.await ~keeper_name
+                  Server_slack_delivery_token.await ~clock ~keeper_name
                 with
                 | Ok token ->
                   let initial_session_title =
@@ -3488,18 +3559,49 @@ let operation_executor ~state ~clock ~turn_reactions : Keeper_owner.operation_ex
                       ~external_message_id:operation_payload.source.external_message_id
                       ~prompt:payload.message
                   in
-                  (* Every Operator Keeper turn offers the buttons; the
-                     gateway lets only a presser the sender gate admits
-                     settle them, so no trigger policy names an approver. *)
-                  let interactive_tool_approval =
-                    Keeper_access.check_in_process
-                      ~caller:Keeper_access.Operator_keeper_turn
-                      ~scope:Keeper_access_scope.Private_mutate
-                      ~keeper:keeper_name
+                  (* An admitted operation may outlive its installation
+                     or its writer's grant. Read both again inside each
+                     attempt, including a retry after a Slack pause. *)
+                  let permitted check () =
+                    Slack_apps.permits_delivery ~keeper_name ~token (fun ~app_workspace ->
+                      check (Runtime_account_access.keeper_access_environment ())
+                        ~keeper:keeper_name ~app_workspace:(Some app_workspace)
+                        operation_payload.source.continuation_channel)
+                  in
+                  let release_reply =
+                    let config = Mcp_server.workspace_config state in
+                    Server_connector_path.release_answer
+                      ~ground:(fun () -> Patchbay_walk_host.live_ground ~config)
+                      ~config ~keeper_name ~chat_writer ~operation_id
+                      ~message:payload.message
+                      ~route:operation_payload.source.continuation_channel
+                      ~tell:(Server_slack_turn_reactions.tell turn_reactions ~keeper_name operation)
+                  in
+                  (* The original writer determines delivery rights. The patch
+                     can independently hold a draft for either kind of writer. *)
+                  let authorize =
+                    match chat_writer with
+                    | Slack_turn_admission_laws.Allowed _ ->
+                      permitted Slack_sender_access.may_post_reply
+                    | Guest -> permitted Slack_sender_access.may_post_guest_reply
+                    | Not_slack | Zone_unreadable | Links_off | Refused | No_environment ->
+                      (fun () -> false)
+                  in
+                  (* Only a private, directly delivered owner reply can
+                     even need to wait for a Slack approval card. *)
+                  let approval_registration =
+                    match chat_writer, direct_messages_team_id, release_reply with
+                    | Slack_turn_admission_laws.Allowed _, Some _, None -> registration
+                    | Allowed _, _, _ | (Guest | Not_slack | Zone_unreadable | Links_off
+                                       | Refused | No_environment), _, _ -> None
+                  in
+                  let interactive_tool_approval () =
+                    Option.is_none release_reply && permitted Slack_sender_access.may_post_approval ()
                   in
                   fork_adapter (fun () ->
                     Keeper_chat_slack.adapter_loop
-                      ~on_visible_reply:(observe_reply
+                      ~authorize ~release_reply
+                      ~on_upload ~on_visible_reply:(observe_connector_reply
                         (External_activity_capture.post_channel `Slack ~channel_id
                            (Some operation_payload.source.continuation_channel)))
                       ~clock
@@ -3510,10 +3612,14 @@ let operation_executor ~state ~clock ~turn_reactions : Keeper_owner.operation_ex
                         (Keeper_chat_slack.stream_recipient ~direct_messages_team_id
                            ~team_id ~user_id)
                       ?initial_session_title
+                      ?approval_registration
                       ~interactive_tool_approval
+                      ?approval_ingress:(Server_slack_in_process_gateway.approval_ingress ())
                       ~keeper_name
                       ~mentionable:
-                        (Keeper_surface_post.slack_mentionable
+                        (match release_reply with
+                         | Some _ -> []
+                         | None -> Keeper_surface_post.slack_mentionable
                            ~additional_user_ids:
                              (Keeper_external_attention.slack_attention_user_ids ~channel_id
                                 (Keeper_external_attention.load_recent_events ~base_path ~keeper_name)
@@ -3603,7 +3709,7 @@ let operation_executor ~state ~clock ~turn_reactions : Keeper_owner.operation_ex
                                |> Result.map_error Imessage_applescript.error_to_string in
                              observe sent;
                              sent)
-                      | Keeper_chat_run_signal.Failed message ->
+                      | Keeper_chat_run_signal.Failed { message; _ } ->
                         settle_delivery (Error message)
                       | Keeper_chat_run_signal.Progress -> loop reply
                     in
@@ -3635,7 +3741,7 @@ let operation_executor ~state ~clock ~turn_reactions : Keeper_owner.operation_ex
                           (match reply with
                            | Some reply -> Keeper_event_queue.Delegate_replied reply
                            | None -> Keeper_event_queue.Delegate_no_reply))
-                   | Keeper_chat_run_signal.Failed message ->
+                   | Keeper_chat_run_signal.Failed { message; _ } ->
                      settle_delivery (Error message)
                    | Keeper_chat_run_signal.Progress -> loop reply
                  in
@@ -3678,6 +3784,7 @@ let operation_executor ~state ~clock ~turn_reactions : Keeper_owner.operation_ex
                            operation_payload.source
                      ; input_writers = operation_payload.input_writers
                      ; input_marker = operation_payload.input_marker
+                     ; chat_writer = operation_payload.chat_writer
                      })
                 ~state
                 ~clock
@@ -3695,7 +3802,7 @@ let operation_executor ~state ~clock ~turn_reactions : Keeper_owner.operation_ex
                or by exception, nothing can publish again, so the bus closes
                here and the adapter's read ends. A cancelled child cancels the
                adapter as well, so a cancelled close changes nothing. *)
-            let outcome =
+            let outcome, failure_issue =
               match run_turn () with
               | outcome ->
                 Keeper_chat_events.close events;
@@ -3715,8 +3822,9 @@ let operation_executor ~state ~clock ~turn_reactions : Keeper_owner.operation_ex
               |> fun result -> Result.bind result (function Some operation -> Ok operation.Keeper_chat_operation.state
                 | None -> Error "claimed operation disappeared before settlement") in
             operation_execution_of_outcome_with_ref
+              ~failure_issue
               ~failure_outcome_ref:(Option.map Ids.Turn_ref.to_string !recorded_turn_ref)
-              ~operation_state ~pending_continuation ~outcome ~delivery))))))
+              ~operation_state ~pending_continuation ~outcome ~delivery))))))))
 
   in
   match
@@ -3752,7 +3860,7 @@ let settled_run_end ~keeper_name (operation : Keeper_chat_operation.t) =
     Some
       ( completed_at
       , Ag_ui.run_error ~timestamp:completed_at
-          ~message:(Keeper_chat_operation.public_failure_message failure.kind)
+          ~message:(Keeper_chat_operation.public_failure_detail failure)
           ~code:(Keeper_chat_operation.failure_kind_to_string failure.kind) () )
 
 let operation_run_end ~keeper_name operation =
@@ -3825,16 +3933,29 @@ let on_operation_execution_settled ~base_path ~keeper_name ~claimed_operation_id
   match claimed_operation_id with
   | None -> ()
   | Some _ ->
-    let redaction = Keeper_secret_redaction.snapshot ~base_path ~keeper_name in
+    (* Logging is secondary to projecting the already committed outcome.
+       The same failure explains every operation in this batch. *)
+    let failure_detail =
+      match execution with
+      | Keeper_owner.Operation_succeeded _ | Keeper_owner.Operation_deferred -> None
+      | Keeper_owner.Operation_failed { detail; _ } ->
+        let masked () =
+          let redaction = Keeper_secret_redaction.snapshot ~base_path ~keeper_name in
+          Keeper_secret_redaction.redact_text redaction detail
+        in
+        match masked () with
+        | safe -> Some safe
+        | exception exn ->
+          Llm_provider.Reserved_exn.reraise_if_reserved exn;
+          Some "detail withheld because masking failed"
+    in
     List.iter (fun (operation : Keeper_chat_operation.t) ->
       let operation_id =
         Keeper_chat_operation.Operation_id.to_string operation.operation_id
       in
-      (match execution with
-       | Keeper_owner.Operation_failed { detail; _ } ->
-         Log.Keeper.warn ~keeper_name "keeper_chat_error incident_id=%s detail=%s"
-           operation_id (Keeper_secret_redaction.redact_text redaction detail)
-       | Keeper_owner.Operation_succeeded _ | Keeper_owner.Operation_deferred -> ());
+      Option.iter (fun detail ->
+        Log.Keeper.warn ~keeper_name "keeper_chat_error incident_id=%s detail=%s"
+          operation_id detail) failure_detail;
       let log_pending error =
         Log.Keeper.error ~keeper_name
           "chat operation projection pending operation=%s: %s"
@@ -3885,7 +4006,8 @@ let operation_runner ~state ~clock ~turn_reactions : Keeper_owner.operation_runn
       (fun ~keeper_name ~claimed_operation_id ~operations ~execution ->
          on_operation_execution_settled ~base_path ~keeper_name ~claimed_operation_id
            ~operations ~execution;
-         Server_slack_turn_reactions.project turn_reactions ~keeper_name operations)
+         Server_slack_turn_reactions.project ?settled:claimed_operation_id
+           turn_reactions ~keeper_name operations)
   ; on_queued_operation_cancelled =
       (fun ~keeper_name ~operations ->
          on_queued_operation_cancelled ~base_path ~keeper_name ~operations;
@@ -4387,19 +4509,34 @@ let handle_keeper_chat_stream ~sw ~clock ~principal ~pat_binding state request r
 (** Build routes for MCP server *)
 
 module For_testing = struct
-  let connector_turn_input ~base_path ~clock ~keeper_name ~operation_id ~received_at ~source ~input =
+  let build_connector_turn ~base_path ~clock ~keeper_name ~operation_id ~received_at ~source ~input =
     let open Result.Syntax in
-    let* input_marker = input_marker_of_operation ~base_path operation_id in
+    let* input_marker =
+      input_marker_of_operation ~base_path operation_id
+      |> Result.map_error (fun detail -> Operation_source_unavailable detail)
+    in
+    let* _, chat_writer = operation_chat_writer ~clock ~keeper_name source in
     operation_payload_of_json
       ~connector_source:(base_path, clock)
       ~media_store:(Tool_blob_media_store.of_base_path ~base_path)
       ~keeper_name
       ~operation_id
       ~input_marker
+      ~chat_writer
       ~received_at
       ~source
       ~input
       ()
+  ;;
+
+  let connector_turn_payload ~base_path ~clock ~keeper_name ~operation_id ~received_at ~source ~input =
+    build_connector_turn ~base_path ~clock ~keeper_name ~operation_id ~received_at ~source ~input
+    |> Result.map (fun built -> built.payload, built.source.user_row_origin)
+    |> Result.map_error operation_payload_failure
+  ;;
+
+  let connector_turn_input ~base_path ~clock ~keeper_name ~operation_id ~received_at ~source ~input =
+    build_connector_turn ~base_path ~clock ~keeper_name ~operation_id ~received_at ~source ~input
     |> Result.map (fun built ->
       ( Keeper_invocation_contract.direct_message_prompt built.payload.direct_message
       , built.passive_quote
@@ -4429,6 +4566,8 @@ module For_testing = struct
   let turn_instructions_for_request = turn_instructions_for_request
   let direct_message_of_request = direct_message_of_request
   let canonical_reply_payload_of_body = canonical_reply_payload_of_body
+  let projection_failure_issue = projection_failure_issue
+  let publish_turn_failure = publish_turn_failure
   let direct_reply_terminal_error = direct_reply_terminal_error
   let persisted_reply_blocks = persisted_reply_blocks
   let queued_delivery_outcome_of_turn_ref =

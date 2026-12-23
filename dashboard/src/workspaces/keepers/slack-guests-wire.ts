@@ -1,61 +1,35 @@
-/**
- * Keeper Config → Slack 손님: the Slack people and channels with no masc account that a Keeper's owner lets
- * talk to the Keeper through its Slack app, and the guest codes that let a Slack person in by themselves
- * (lib/auth/slack_guest_routes.mli).
- *
- * - `GET /api/v1/auth/keepers/slack-guests?keeper=<engine_name>` answers
- *   `{ grants: [{ grant_id, kind, team_id, slack_user_id | channel_id, revocation_pending }], reach }`, where
- *   `reach` is `{ state: 'reached', team_id, channels: [{ channel_id, name }] }`, `{ state: 'not_reached' }` or
- *   `{ state: 'unreadable' }`: where the Keeper meets Slack now, so a guest channel is picked by name. Why a reach is
- *   unreadable names a path of the server, so the server logs it and does not send it.
- * - `POST /api/v1/auth/keepers/slack-guests` with `{ keeper, kind, team_id, slack_user_id | channel_id }`, the
- *   members in this order, answers `{ grant_id }`.
- * - `DELETE /api/v1/auth/keepers/slack-guests/<grant_id>?keeper=<engine_name>` answers 204.
- * - `POST /api/v1/auth/keepers/slack-guest-codes` with `{ keeper }` answers `{ code, expires_at_ms }`: a one-time
- *   code that makes the Slack account sending it to the Keeper's app by direct message a guest of the Keeper.
- *
- * Only the person who may change the Keeper reaches them: the owner of a Person Keeper, an Admin for an
- * Operator Keeper. The transport adds the session's CSRF header to the POSTs and the DELETE.
- */
-
+/** The authenticated owner manages code-based invitations for one Keeper. */
 import { apiGet, apiMutate, type ApiError } from '../../core/transport'
 import type { Result } from '../../lib/result'
 
-/** A Slack person is their own workspace and user id; a channel is the channel's workspace and its id. */
-export type SlackGuestSubject =
-  | { readonly kind: 'person'; readonly teamId: string; readonly slackUserId: string }
-  | { readonly kind: 'channel'; readonly teamId: string; readonly channelId: string }
+export type SlackOwner =
+  | { readonly state: 'unregistered' | 'another' | 'suspended' }
+  | { readonly state: 'active' | 'disconnected' | 'app_changed' | 'workspace_changed'; readonly teamId: string; readonly slackUserId: string }
 
 export interface SlackGuestGrant {
   readonly grantId: string
-  readonly subject: SlackGuestSubject
-  /** The revocation was given up before it reached the log: the grant still stands until it is revoked again. */
+  readonly teamId: string
+  readonly slackUserId: string
+  readonly displayName: string | null
   readonly revocationPending: boolean
 }
 
-/** A channel the Keeper's Slack app is in and the Keeper may name. */
-export interface SlackGuestChannel {
-  readonly channelId: string
-  readonly name: string
+export interface SlackInvitation {
+  readonly invitationId: string
+  readonly issuedAtMs: number
+  readonly expiresAtMs: number
 }
 
-/**
- * Where the Keeper meets Slack now: the workspace of the app that reaches it and its channels, no app at all, or a
- * reach the server could not read. It is not a record; a grant sends its ids and the server parses them again.
- */
-export type SlackGuestReach =
-  | { readonly state: 'reached'; readonly teamId: string; readonly channels: readonly SlackGuestChannel[] }
-  | { readonly state: 'not_reached' }
-  | { readonly state: 'unreadable' }
-
 export interface SlackGuests {
+  readonly owner: SlackOwner
   readonly grants: readonly SlackGuestGrant[]
-  readonly reach: SlackGuestReach
+  readonly invitations: readonly SlackInvitation[]
 }
 
 /** A one-time guest code and the instant it ends, in milliseconds since the epoch. */
 export interface SlackGuestCode {
   readonly code: string
+  readonly invitation?: SlackInvitation
   readonly expiresAtMs: number
 }
 
@@ -74,80 +48,98 @@ function nonEmptyString(v: unknown): string | null {
   return typeof v === 'string' && v.length > 0 ? v : null
 }
 
-function decodeSubject(row: Record<string, unknown>, teamId: string): SlackGuestSubject {
-  switch (row.kind) {
-    case 'person': {
-      const slackUserId = nonEmptyString(row.slack_user_id)
-      if (!slackUserId) throw new Error('A Slack guest person has no slack_user_id')
-      return { kind: 'person', teamId, slackUserId }
-    }
-    case 'channel': {
-      const channelId = nonEmptyString(row.channel_id)
-      if (!channelId) throw new Error('A Slack guest channel has no channel_id')
-      return { kind: 'channel', teamId, channelId }
-    }
-    default:
-      throw new Error(`Unknown Slack guest kind: ${String(row.kind)}`)
-  }
+function account(row: Record<string, unknown>) {
+  const teamId = nonEmptyString(row.team_id)
+  const slackUserId = nonEmptyString(row.slack_user_id)
+  if (!teamId || !slackUserId) throw new Error('Missing Slack account')
+  return { teamId, slackUserId }
 }
 
-function decodeChannel(raw: unknown): SlackGuestChannel {
-  const channelId = isRecord(raw) ? nonEmptyString(raw.channel_id) : null
-  const name = isRecord(raw) ? nonEmptyString(raw.name) : null
-  if (!channelId || !name) throw new Error('A reached channel has no channel_id or name')
-  return { channelId, name }
-}
-
-function decodeReach(raw: unknown): SlackGuestReach {
-  if (!isRecord(raw)) throw new Error('The Slack guests payload has no reach')
+function decodeOwner(raw: unknown): SlackOwner {
+  if (!isRecord(raw)) throw new Error('Missing Slack owner state')
   switch (raw.state) {
-    case 'reached': {
-      const teamId = nonEmptyString(raw.team_id)
-      if (!teamId || !Array.isArray(raw.channels)) throw new Error('A reached Keeper has no team_id or channels')
-      return { state: 'reached', teamId, channels: raw.channels.map(decodeChannel) }
-    }
-    case 'not_reached':
-      return { state: 'not_reached' }
-    case 'unreadable':
-      return { state: 'unreadable' }
+    case 'unregistered':
+    case 'suspended':
+    case 'another':
+      return { state: raw.state }
+    case 'disconnected':
+    case 'app_changed':
+    case 'workspace_changed':
+    case 'active':
+      return { state: raw.state, ...account(raw) }
     default:
-      throw new Error(`Unknown Slack guest reach state: ${String(raw.state)}`)
+      throw new Error('Unknown Slack owner state')
   }
 }
 
-function decodeGrants(rows: readonly unknown[]): readonly SlackGuestGrant[] {
-  const seen = new Set<string>()
-  return rows.map((row: unknown) => {
-    if (!isRecord(row)) throw new Error('Invalid Slack guest row')
-    const grantId = nonEmptyString(row.grant_id)
-    const teamId = nonEmptyString(row.team_id)
-    if (!grantId || !teamId || typeof row.revocation_pending !== 'boolean') {
-      throw new Error('Slack guest row is missing grant_id, team_id or revocation_pending')
-    }
-    if (seen.has(grantId)) throw new Error(`Duplicate Slack guest grant id: ${grantId}`)
-    seen.add(grantId)
-    return { grantId, subject: decodeSubject(row, teamId), revocationPending: row.revocation_pending }
-  })
+function instant(raw: unknown): number {
+  if (typeof raw !== 'number' || !Number.isSafeInteger(raw) || !Number.isFinite(new Date(raw).getTime())) {
+    throw new Error('Invalid invitation time')
+  }
+  return raw
+}
+
+function decodeInvitation(row: Record<string, unknown>): SlackInvitation {
+  const invitationId = nonEmptyString(row.invitation_id)
+  const issuedAtMs = instant(row.issued_at_ms)
+  const expiresAtMs = instant(row.expires_at_ms)
+  if (!invitationId || invitationId === '.' || invitationId === '..' || issuedAtMs >= expiresAtMs) {
+    throw new Error('Invalid Slack invitation')
+  }
+  return { invitationId, issuedAtMs, expiresAtMs }
 }
 
 export function decodeSlackGuests(raw: unknown): SlackGuests {
   if (!isRecord(raw) || !Array.isArray(raw.grants)) throw new Error('Invalid Slack guests payload')
-  return { grants: decodeGrants(raw.grants), reach: decodeReach(raw.reach) }
-}
-
-function decodeGrantId(raw: unknown): string {
-  const grantId = isRecord(raw) ? nonEmptyString(raw.grant_id) : null
-  if (!grantId) throw new Error('The grant answered no grant_id')
-  return grantId
+  const owner = decodeOwner(raw.owner)
+  // A server predating withdrawal has no invitation list.
+  const pending = raw.invitations === undefined ? [] : raw.invitations
+  if (!Array.isArray(pending)) throw new Error('Invalid pending invitations')
+  if (!('teamId' in owner) && (raw.grants.length || pending.length)) throw new Error('Missing owner link')
+  const references = new Set<string>()
+  const invitations = pending.map((row: unknown) => {
+    if (!isRecord(row) || 'code' in row) throw new Error('Expected an invitation reference')
+    const invitation = decodeInvitation(row)
+    if (references.has(invitation.invitationId)) throw new Error('Duplicate invitation')
+    references.add(invitation.invitationId)
+    return invitation
+  })
+  const seen = new Set<string>()
+  const grants = raw.grants.map((row: unknown) => {
+    if (!isRecord(row)) throw new Error('Invalid Slack invitation')
+    const grantId = nonEmptyString(row.grant_id)
+    if (!grantId || seen.has(grantId) || typeof row.revocation_pending !== 'boolean') {
+      throw new Error('Invalid Slack invitation identity')
+    }
+    seen.add(grantId)
+    const displayName = owner.state === 'active' && typeof row.display_name === 'string'
+      ? row.display_name.trim() || null
+      : null
+    return { grantId, ...account(row), displayName, revocationPending: row.revocation_pending }
+  })
+  return { owner, grants, invitations }
 }
 
 export function decodeSlackGuestCode(raw: unknown): SlackGuestCode {
-  const code = isRecord(raw) ? nonEmptyString(raw.code) : null
-  const expiresAtMs = isRecord(raw) ? raw.expires_at_ms : undefined
-  if (!code || typeof expiresAtMs !== 'number' || !Number.isSafeInteger(expiresAtMs)) {
-    throw new Error('The guest code route answered no code and expires_at_ms')
-  }
-  return { code, expiresAtMs }
+  if (!isRecord(raw)) throw new Error('Invalid Slack guest code')
+  const code = nonEmptyString(raw.code)
+  const expiresAtMs = instant(raw.expires_at_ms)
+  if (!code || code === raw.invitation_id) throw new Error('Expected a one-time code')
+  if (!('invitation_id' in raw) && !('issued_at_ms' in raw)) return { code, expiresAtMs }
+  return { code, expiresAtMs, invitation: decodeInvitation(raw) }
+}
+
+export function withdrawSlackInvitation(
+  keeperName: string,
+  invitationId: string,
+  fetchImpl?: typeof fetch,
+): Promise<Result<null, ApiError>> {
+  return apiMutate<null>(
+    'DELETE',
+    `${SLACK_GUEST_CODES_PATH}/${encodeURIComponent(invitationId)}${keeperQuery(keeperName)}`,
+    undefined,
+    { fetchImpl },
+  )
 }
 
 export function listSlackGuests(
@@ -156,18 +148,6 @@ export function listSlackGuests(
   fetchImpl?: typeof fetch,
 ): Promise<Result<SlackGuests, ApiError>> {
   return apiGet(`${SLACK_GUESTS_PATH}${keeperQuery(keeperName)}`, { fetchImpl, signal, decode: decodeSlackGuests })
-}
-
-export function grantSlackGuest(
-  keeperName: string,
-  subject: SlackGuestSubject,
-  fetchImpl?: typeof fetch,
-): Promise<Result<string, ApiError>> {
-  // The server reads the members in this order.
-  const body = subject.kind === 'person'
-    ? { keeper: keeperName, kind: 'person', team_id: subject.teamId, slack_user_id: subject.slackUserId }
-    : { keeper: keeperName, kind: 'channel', team_id: subject.teamId, channel_id: subject.channelId }
-  return apiMutate<string>('POST', SLACK_GUESTS_PATH, body, { fetchImpl, decode: decodeGrantId })
 }
 
 export function revokeSlackGuest(

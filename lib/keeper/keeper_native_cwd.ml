@@ -35,7 +35,16 @@
    rules through HOME (#54680). It stays across starts, so a session the
    Keeper resumes is still in the host's session folder there. The host's
    links back to the operator's sign-in are placed in it on every start
-   ([Runtime_muse_home]). *)
+   ([Runtime_muse_home]).
+
+   With no native tools that host also keeps the path of its cwd. muse
+   refuses to resume a session whose first cwd is gone: session/resume and
+   session/load both answer -32603 [session_mcp_base_unavailable], and an
+   empty folder made again at the same path is enough (muse acp 1.5.1, echo
+   provider, 2026-12-23). The folder is in the system's temporary folder, not
+   beside [muse-homes]: muse walks up from its cwd to a folder that has a VCS
+   marker and reads that folder's AGENTS.md and [.mcp.json], and an operator
+   may keep $HOME or the config directory in a repository. *)
 
 type client =
   | Codex_app_server
@@ -61,6 +70,8 @@ let client_label = function
 
 let sha256_hex text = Agent_core_sha256.(to_hex (digest_string text))
 
+let must ~what rule = Error (Printf.sprintf "the Keeper %s must %s" what rule)
+
 (* Whether [path] is [dir] or lies below it. Folders are compared by device
    and inode, so another spelling of [dir] (a case the volume ignores, a
    firmlink) still counts. A name that does not exist yet is stepped over and
@@ -84,12 +95,30 @@ let catching_file_errors f =
   | Unix.Unix_error (error, _, _) -> Error (Unix.error_message error)
 ;;
 
+(* [dir], an existing path with no trailing slash, as a 0700 folder of the
+   current user that no symbolic link leads to. *)
+let own_private ~what dir =
+  let must rule = must ~what rule in
+  let st = Unix.lstat dir in
+  if st.Unix.st_kind <> Unix.S_DIR
+  then must "not traverse symbolic links"
+  else if st.Unix.st_uid <> Unix.geteuid ()
+  then must "be owned by the current user"
+  else (
+    let canonical = Unix.realpath dir in
+    if not (String.equal canonical (Env_config_core.strip_trailing_slashes dir))
+    then must "not traverse symbolic links"
+    else (
+      Unix.chmod canonical 0o700;
+      Ok canonical))
+;;
+
 (* [<config_dir>/official-clients/<sha256 of the canonical base path>/<folder>/<sha256 of the Keeper name>],
    made 0700 for the current user. [what] names the folder in a refusal, as
    in "the Keeper Codex workspace must ...". Raises [Sys_error] and
    [Unix.Unix_error]. *)
 let private_folder ~config_dir ~base_path ~keeper_name ~what ~folder =
-  let must rule = Error (Printf.sprintf "the Keeper %s must %s" what rule) in
+  let must rule = must ~what rule in
   match config_dir with
   | None ->
     must
@@ -127,18 +156,7 @@ let private_folder ~config_dir ~base_path ~keeper_name ~what ~folder =
       | Ok () ->
         let dir = List.fold_left Filename.concat root segments in
         Fs_compat.mkdir_p dir;
-        let st = Unix.lstat dir in
-        if st.Unix.st_kind <> Unix.S_DIR
-        then must "not traverse symbolic links"
-        else if st.Unix.st_uid <> Unix.geteuid ()
-        then must "be owned by the current user"
-        else (
-          let canonical = Unix.realpath dir in
-          if not (String.equal canonical (Env_config_core.strip_trailing_slashes dir))
-          then must "not traverse symbolic links"
-          else (
-            Unix.chmod canonical 0o700;
-            Ok canonical)))
+        own_private ~what dir)
 ;;
 
 let resolve ~config_dir ~base_path ~keeper_name ~sandbox_profile client =
@@ -177,6 +195,19 @@ let codex_home ~config_dir ~base_path ~keeper_name =
 let muse_home ~config_dir ~base_path ~keeper_name =
   catching_file_errors (fun () ->
     private_folder ~config_dir ~base_path ~keeper_name ~what:"Muse home" ~folder:muse_homes)
+;;
+
+let muse_empty_workspace ~temp_dir ~base_path ~keeper_name =
+  catching_file_errors (fun () ->
+    let name =
+      String.concat "-"
+        [ "masc-muse-workspace"; sha256_hex (Unix.realpath base_path); sha256_hex keeper_name ]
+    in
+    let dir = Filename.concat (Unix.realpath temp_dir) name in
+    (match Unix.mkdir dir 0o700 with
+     | () -> ()
+     | exception Unix.Unix_error (Unix.EEXIST, _, _) -> ());
+    own_private ~what:("Muse workspace " ^ dir) dir)
 ;;
 
 let base_folder ~config_dir ~canonical_base =

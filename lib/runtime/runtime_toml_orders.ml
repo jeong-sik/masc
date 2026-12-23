@@ -630,13 +630,13 @@ let job_calls ~providers (answered : Schema.answered_step) =
    take none are left out of it and not refused. *)
 let follow ~providers (job : Schema.exact_output_lane_decl) (order : Schema.order) =
   match job.thinking with
-  | Some (_ : bool) ->
+  | Some (_ : bool) when job.enabled ->
     Error
       (error
          (dotted [ place_path (Job job.owner); thinking_key ])
          "the table names no model, and a step of the default order says itself how its model \
           thinks; remove thinking")
-  | None ->
+  | Some (_ : bool) | None ->
     Ok
       { job with
         steps = Follows_default order

@@ -61,9 +61,10 @@ export const show = (name: string, extra: Record<string, unknown> = {}) => ({
   directory: `/workspace/.masc/presets/${name}`,
   saved_settings: { status: 'differs' },
   jobs_back_to_default: [
-    { job: 'hitl_auto_judge', by_default: 'runs' },
-    { job: 'candle_appraiser', by_default: 'runs_again' },
-    { job: 'librarian_memory', by_default: 'does_not_run' },
+    { job: 'hitl_auto_judge', on_now: true, lacks: null },
+    { job: 'candle_appraiser', on_now: false, lacks: null },
+    { job: 'librarian_memory', on_now: true, lacks: 'OUTPUT_LIMIT' },
+    { job: 'verifier_exact', on_now: true, lacks: 'ABLE_ACCOUNT' },
   ],
   prompt_files: [],
   default_prompts: { status: 'unknown', changes: [] },
@@ -98,4 +99,5 @@ export const committedRuntime = {
     ignored_legacy_keys: [],
   },
   exact_output_registry: { status: 'unpublished', requires_restart: true },
+  comments_lost: false,
 }

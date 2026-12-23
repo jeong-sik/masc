@@ -89,8 +89,8 @@ let test_parse_post_response_slack_error () =
 let test_parse_post_response_repeated_key_is_rejected () =
   match R.parse_post_response ~status:200 ~body:{|{"ok":false,"ok":true}|} with
   | Error (R.Other detail) ->
-      check bool "names the repeated key" true
-        (String_util.string_contains_substring ~needle:{|repeats object key "ok"|}
+      check bool "detects a repeated key" true
+        (String_util.string_contains_substring ~needle:"repeats an object key"
            detail)
   | Ok ts -> failf "expected a rejection, got ts %S" ts
   | Error err ->
@@ -102,8 +102,8 @@ let test_parse_post_response_repeated_key_nested_is_rejected () =
       ~body:{|{"ok":true,"ts":"1.0","meta":{"id":"a","id":"b"}}|}
   with
   | Error (R.Other detail) ->
-      check bool "names the nested key" true
-        (String_util.string_contains_substring ~needle:{|repeats object key "id"|}
+      check bool "detects a repeated nested key" true
+        (String_util.string_contains_substring ~needle:"repeats an object key"
            detail)
   | Ok ts -> failf "expected a rejection, got ts %S" ts
   | Error err ->
@@ -142,6 +142,7 @@ let test_bots_info_names_the_app () =
     | Error (R.Slack_api { error; _ }) -> "slack " ^ error
     | Error (R.Http_status { code; _ }) -> Printf.sprintf "http %d" code
     | Error (R.Other _) -> "malformed"
+    | Error R.Delivery_withdrawn -> "withdrawn"
     | Error (R.Network _) -> "network"
   in
   check string "the app id" "app A0KEEPER"
@@ -197,8 +198,8 @@ let test_opening_call_errors_decide_a_retry () =
     (decoded (R.Http_status { code = 503; body = "" }) = A.Server_error 503
      && retries (R.Http_status { code = 503; body = "" }));
   check bool "HTTP 404 does not" false (retries (R.Http_status { code = 404; body = "" }));
-  check string "a status outside the known ones keeps Slack's body for the log"
-    "HTTP 404: no such method"
+  check string "status text excludes the raw provider response"
+    "HTTP 404"
     (A.call_error_to_string (decoded (R.Http_status { code = 404; body = "no such method" })));
   check bool "ratelimited retries" true (retries (slack "ratelimited"));
   check bool "service_unavailable retries" true (retries (slack "service_unavailable"));
@@ -227,7 +228,18 @@ let test_apps_connections_open_answer () =
     | Error error -> not (A.retryable error)
   in
   check bool "a url opens" true (read 200 {|{"ok":true,"url":"wss://x"}|} = Ok "wss://x");
-  check bool "ok without a url closes" true (closes 200 {|{"ok":true}|});
+  let url = "wss://test.invalid/link/?ticket=a%2Fb%3D&app_id=A" in
+  check bool "a signed query is preserved" true
+    (read 200 (Yojson.Safe.to_string (`Assoc [ "ok", `Bool true; "url", `String url ])) = Ok url);
+  List.iter (fun invalid ->
+    check bool "invalid socket URL" true
+      (closes 200 (Yojson.Safe.to_string (`Assoc [ "ok", `Bool true; "url", `String invalid ]))))
+    [ ""; "wss:///no-host"; "https://test.invalid"; "wss://test.invalid/#bad"; "wss://user@test.invalid" ];
+  check bool "ambiguous URL closes" true
+    (closes 200 {|{"ok":true,"url":"wss://one.invalid","url":"wss://two.invalid"}|});
+  check bool "no retry on an ambiguous rate limit" true
+    (closes 200 {|{"ok":false,"error":"ratelimited","ok":true}|});
+  check bool "ok without a url closes"  true (closes 200 {|{"ok":true}|});
   check bool "invalid_auth closes" true (closes 200 {|{"ok":false,"error":"invalid_auth"}|});
   check bool "ratelimited retries" false (closes 200 {|{"ok":false,"error":"ratelimited"}|});
   check bool "ok=false without a name closes" true (closes 200 {|{"ok":false}|});
@@ -328,6 +340,15 @@ let test_usergroups_list_request_and_answers () =
           (fun (group : R.usergroup) -> group.usergroup_id, group.handle, group.group_name)
           groups)
    | Error e -> failf "unexpected error: %a" R.pp_error e);
+  List.iter
+    (fun body ->
+      match read body with
+      | Error (R.Other _) -> ()
+      | Error _ | Ok _ -> fail "group lookup requires one explicit success")
+    [ {|{"usergroups":[]}|}
+    ; {|{"ok":true,"usergroups":[],"error":"missing_scope"}|}
+    ; {|{"ok":true,"usergroups":{}}|}
+    ];
   match read {|{"ok":false,"error":"missing_scope"}|} with
   | Error (R.Slack_api _) -> ()
   | Ok _ | Error _ -> fail "a refusal is Slack_api"
@@ -354,7 +375,9 @@ let test_emoji_list_request_and_answers () =
   List.iter
     (fun body ->
        match read body with
-       | Error (R.Other _) -> ()
+       | Error (R.Other detail) ->
+         check bool "bad emoji name omitted from diagnostics" false
+           (String_util.string_contains_substring ~needle:"bowtie" detail)
        | Error e -> failf "expected Other, got %a" R.pp_error e
        | Ok _ -> failf "%s read as a list" body)
     [ {|{"ok":true}|}; {|{"ok":true,"emoji":{"bowtie":1}}|} ]
@@ -367,7 +390,7 @@ let test_files_info_request_and_answers () =
     (header_value headers "Content-Type");
   check string "body" "file=F1" body;
   (match
-     R.parse_files_info_response ~status:200
+     R.parse_files_info_response ~file_id:"F1" ~status:200
        ~body:
          {|{"ok":true,"file":{"id":"F1","name":"q3.pdf","mimetype":"application/pdf","size":12,
             "file_access":"visible","url_private":"https://files.slack.com/files-pri/T1-F1/q3.pdf"},
@@ -383,11 +406,15 @@ let test_files_info_request_and_answers () =
         (Slack_file_object.download_url file)
   | Error e -> failf "unexpected error: %a" R.pp_error e);
   (match
-     R.parse_files_info_response ~status:200 ~body:{|{"ok":false,"error":"file_deleted"}|}
+     R.parse_files_info_response ~file_id:"F1" ~status:200 ~body:{|{"ok":false,"error":"file_deleted"}|}
    with
   | Error (R.Slack_api { error; _ }) -> check string "error" "file_deleted" error
   | Ok _ | Error _ -> fail "ok=false must be Slack_api");
-  match R.parse_files_info_response ~status:200 ~body:{|{"ok":true,"file":{}}|} with
+  (match R.parse_files_info_response ~file_id:"F1" ~status:200
+           ~body:{|{"ok":true,"file":{"id":"F2","thumb_720":"private"}}|} with
+   | Error (R.Other _) -> ()
+   | Ok _ | Error _ -> fail "files.info must address the requested file");
+  match R.parse_files_info_response ~file_id:"F1" ~status:200 ~body:{|{"ok":true,"file":{}}|} with
   | Error (R.Other _) -> ()
   | Ok _ | Error _ -> fail "missing file.id must be Other"
 
@@ -818,12 +845,13 @@ let test_upload_step3_message_is_a_comment_or_blocks () =
   check_field_absent fields "blocks"
 
 let test_upload_step3_complete_builder_and_parser () =
+  let files =
+    [ { R.file_id = "F1"; title = Some "Chart" }
+    ; { R.file_id = "F2"; title = None }
+    ]
+  in
   let url, headers, body =
-    R.build_complete_upload_request ~token:"xoxb-upload"
-      ~files:
-        [ { R.file_id = "F1"; title = Some "Chart" }
-        ; { R.file_id = "F2"; title = None }
-        ]
+    R.build_complete_upload_request ~token:"xoxb-upload" ~files
       ~channel_id:"C999" ~thread_ts:"1700000000.000100"
       ~message:(R.Comment "Attached charts") ()
   in
@@ -845,22 +873,136 @@ let test_upload_step3_complete_builder_and_parser () =
      check_field_absent f2 "title"
    | _ -> fail "expected two completed file entries");
   (match
-     R.parse_complete_upload_response ~status:200
+     R.parse_complete_upload_response ~files ~status:200
        ~body:{|{"ok":true,"files":[{"id":"F1","title":"Chart"},{"id":"F2"}]}|}
    with
    | Ok ids -> check (list string) "returned file ids" [ "F1"; "F2" ] ids
    | Error err -> failf "unexpected error: %a" R.pp_error err);
   (match
-     R.parse_complete_upload_response ~status:200 ~body:{|{"ok":true,"files":[]}|}
+     R.parse_complete_upload_response ~files ~status:200 ~body:{|{"ok":true,"files":[]}|}
    with
    | Error (R.Other _) -> ()
    | Ok _ | Error _ -> fail "empty files list must fail");
   (match
-     R.parse_complete_upload_response ~status:200
+     R.parse_complete_upload_response ~files ~status:200
        ~body:{|{"ok":false,"error":"channel_not_found"}|}
    with
    | Error (R.Slack_api { error = "channel_not_found"; _ }) -> ()
    | Ok _ | Error _ -> fail "ok=false must be Slack_api")
+
+let test_upload_receipts_cover_exactly_the_reservations () =
+  let parse expected returned =
+    let files = List.map (fun file_id -> { R.file_id; title = None }) expected in
+    let item id = `Assoc [ "id", `String id ] in
+    let body =
+      Yojson.Safe.to_string
+        (`Assoc [ "ok", `Bool true; "files", `List (List.map item returned) ])
+    in
+    R.parse_complete_upload_response ~files ~status:200 ~body
+  in
+  let requested = [ "F1"; "F2" ] in
+  (match parse requested [ "F2"; "F1" ] with
+   | Ok ids -> check (list string) "request order" requested ids
+   | Error err -> failf "unexpected error: %a" R.pp_error err);
+  List.iter (fun (expected, received) ->
+    match parse expected received with
+    | Error (R.Other _ as e) ->
+      check bool "ambiguous finalization cannot trigger resending" true
+        (R.send_effect e = R.Maybe_sent)
+    | Ok _ | Error _ -> fail "a missing or unrelated file was acknowledged")
+    [ [], []; [ "F1" ], [ "F2" ]; [ "F1" ], requested
+    ; requested, [ "F2" ]; requested, [ "F2"; "F2" ]; requested, [ "F2"; "F3" ]
+    ; [ "F1"; "F1" ], [ "F1"; "F1" ]; [ " " ], [ " " ]; [ "F1 " ], [ "F1 " ]
+    ; [ "\u{3000}" ], [ "\u{3000}" ]; [ "F2\u{a0}" ], [ "F2\u{a0}" ]
+    ]
+
+let test_ambiguous_slack_responses () =
+  let module S = Slack_chat_stream in
+  let response body = { Masc_http_client.status = 200; headers = []; body } in
+  List.iter (fun body ->
+    (match R.parse_post_response ~status:200 ~body with
+     | Error (R.Other _ as e) ->
+       check bool "not safe to replay" true (R.send_effect e = R.Maybe_sent);
+       check bool "does not echo the response" false
+         (String_util.string_contains_substring ~needle:"private-data"
+            (Format.asprintf "%a" R.pp_error e))
+     | Ok _ | Error _ -> fail "expected uncertain post");
+    (match R.parse_add_reaction_response (response body) with
+     | Error (R.Transport (R.Other _)) -> ()
+     | Ok _ | Error _ -> fail "unexpected reaction verdict");
+    match S.parse_response (response body) with
+    | Error (S.Transport (R.Other _)) -> ()
+    | Ok _ | Error _ -> fail "unexpected stream verdict")
+    [ {|{"error":"already_reacted"}|}; {|{"ok":null,"error":"stopped_by_user"}|}
+    ; {|{"ok":"false","error":"ratelimited"}|}; {|{"ok":false,"error":" "}|}
+    ; {|{"ok":false,"error":"ratelimited "}|}; {|{"ok":false}|}
+    ; {|{"ok":false,"error":"fatal_error\u00a0"}|}; {|{"ok":false,"error":"\u3000"}|}
+    ; {|{"ok":false,"error":"\u0000"}|}; {|{"ok":false,"error":"\u007f"}|}
+    ; {|{"ok":true,"ts":"1.2","error":"invalid_blocks"}|}
+    ; {|{"ok":true,"private-data":1,"private-data":2}|}; "private-data"
+    ; "{\"ok\":false,\"error\":\"invalid_blocks\",\"x\":\"\255\"}"
+    ];
+  (match S.parse_response (response {|{"ok":false,"error":"stopped_by_user"}|}) with
+   | Error S.Stopped_by_user -> ()
+   | Ok _ | Error _ -> fail "an explicit stop is authoritative");
+  List.iter (fun body ->
+    match R.parse_post_response ~status:200 ~body with
+    | Error (R.Other _) -> ()
+    | Ok _ | Error _ -> fail "blank timestamp")
+    [ {|{"ok":true,"ts":" "}|}; {|{"ok":true,"ts":"\u3000"}|}
+    ; {|{"ok":true,"ts":"23.1\u00a0"}|} ];
+  let error = R.Http_status { code = 502; body = "private-data" } in
+  check string "status only" "http 502" (Format.asprintf "%a" R.pp_error error)
+
+let test_upload_staging_and_sharing () =
+  let module T = R.For_testing in
+  let file name : R.upload_file_spec =
+    { filename = name; title = Some name; content_type = "text/plain"; bytes = name }
+  in
+  let one = file "one" and two = file "two" in
+  let log = ref [] in
+  let run ?(repeat = false) ?(fail_transfer = false) ?(lost = false) files =
+    log := [];
+    let add name = log := name :: !log in
+    let reserve (spec : R.upload_file_spec) =
+      add ("reserve " ^ spec.filename);
+      Ok { R.file_id = if repeat then "F1" else "F" ^ spec.filename; upload_url = spec.filename }
+    and transfer ~upload_url (spec : R.upload_file_spec) =
+      check string "the matching upload URL" spec.filename upload_url;
+      add ("transfer " ^ spec.filename);
+      if fail_transfer then Error (R.Other "interrupted transfer") else Ok ()
+    and complete refs =
+      add "share";
+      let titles = List.map (fun (entry : R.completed_file_ref) -> entry.title) refs in
+      check (list (option string)) "titles in input order" [Some "one"; Some "two"] titles;
+      if lost then Error (R.Other "lost confirmation")
+      else Ok (List.map (fun (entry : R.completed_file_ref) -> entry.file_id) refs)
+    in
+    T.run_upload ~channel_id:"C1" ~files ~reserve ~transfer ~complete
+  in
+  let staged = function Error (R.Staging_failed _) -> true | Ok _ | Error _ -> false in
+  check bool "validate the entire batch first" true (staged (run [one; file ""]));
+  check (list string) "no request" [] !log;
+  check bool "aborted binary transfer is not a share" true
+    (staged (run ~fail_transfer:true [one; two]));
+  check (list string) "no finalization" ["reserve one"; "transfer one"] (List.rev !log);
+  check bool "block repeated reservation before the next POST" true
+    (staged (run ~repeat:true [one; two]));
+  check (list string) "no second transfer or completion"
+    ["reserve one"; "transfer one"; "reserve two"] (List.rev !log);
+  check bool "confirmation can be lost only after sharing" true
+    (match run ~lost:true [one; two] with
+     | Error (R.Sharing_failed (R.Other _)) -> true
+     | Ok _ | Error _ -> false);
+  let expected = ["reserve one"; "transfer one"; "reserve two"; "transfer two"; "share"] in
+  check (list string) "complete only once even if unanswered" expected (List.rev !log);
+  check bool "one result per file" true (run [one; two] = Ok ["Fone"; "Ftwo"]);
+  check (list string) "two transfers share one completion" expected (List.rev !log);
+  let invalid = file "" in
+  match R.upload_groups [ one; invalid; two ] with
+  | [Connector_laws.Upload_batch (left, []); Upload_refused (middle, _); Upload_batch (right, [])] ->
+    check bool "retain valid neighbours" true (left = one && middle = invalid && right = two)
+  | _ -> fail "invalid file did not stay at its original position"
 
 let test_edit_message_request_and_response () =
   let blocks =
@@ -993,13 +1135,13 @@ let posts ~tick answers =
     | answer :: rest ->
       remaining := rest;
       Ok answer
-    | [] -> Error "no more answers"
+    | [] -> Error (R.Other "no more answers")
   in
   asked, post
 
 let status_of = function
   | Ok (response : Masc_http_client.response) -> response.status
-  | Error message -> failf "transport failed: %s" message
+  | Error error -> failf "transport failed: %s" (Format.asprintf "%a" R.pp_error error)
 
 (* What a failed send proved decides whether it may go again: a request
    that never left is not sent, one Slack refuses for its own content is
@@ -1023,6 +1165,7 @@ let test_a_failed_send_says_whether_it_left () =
       , "not sent" )
     ; "a request window that ran out", pool (Masc_http_client.Pool.Timed_out { after_seconds = 5. }), "maybe sent"
     ; "a reset exchange", pool (Masc_http_client.Pool.Exchange_failed "reset"), "maybe sent"
+    ; "access withdrawn", R.Delivery_withdrawn, "not sent"
     ; "HTTP 429", R.Http_status { code = 429; body = "" }, "not sent"
     ; "HTTP 503", R.Http_status { code = 503; body = "" }, "maybe sent"
     ; "a content code", R.refusal_of_code "no_text", "refused no_text"
@@ -1034,6 +1177,120 @@ let test_a_failed_send_says_whether_it_left () =
     ; "an unread answer", R.Other "unreadable", "maybe sent"
     ]
 ;;
+
+let test_withdrawn_delivery_stops_at_the_transport () =
+  let module Stream = Slack_chat_stream in
+  let authorize () = false in
+  let withdrawn = function
+    | Error R.Delivery_withdrawn -> true
+    | Error _ | Ok _ -> false
+  in
+  let stopped = function
+    | Error (Stream.Transport R.Delivery_withdrawn) -> true
+    | Error _ | Ok _ -> false
+  in
+  let token = "fixture" and channel_id = "C1" and thread_ts = "1.1" and ts = "1.2" in
+  let wait = R.Wait_once and chunks = [ Stream.Markdown_text "answer" ] in
+  check bool "plain" true
+    (withdrawn (R.send_message ~authorize ~token ~channel_id ~text:"reply" ()));
+  check bool "blocks" true (withdrawn (R.post_message_body ~authorize ~token "{}"));
+  check bool "initiate upload" true
+    (match R.upload_files ~authorize ~token ~channel_id
+             ~on_sharing:(fun _ -> fail "staging cannot share a file")
+             ~files:[ { filename = "answer.txt"; title = None
+                      ; content_type = "text/plain"; bytes = "reply" } ] () with
+     | Error (R.Staging_failed R.Delivery_withdrawn) -> true
+     | Ok _ | Error _ -> false);
+  check bool "channel history" true (withdrawn (R.channel_messages ~authorize ~token ~channel_id ()));
+  check bool "channel members" true
+    (withdrawn (R.conversations_members ~authorize ~token ~channel_id ~cursor:None ()));
+  check bool "thread history" true
+    (withdrawn (R.conversations_replies ~authorize ~token ~channel_id ~thread_ts ()));
+  check bool "writer" true (withdrawn (R.users_info ~authorize ~token ~user_id:"U1" ()));
+  check bool "emoji" true (withdrawn (R.emoji_list ~authorize ~token ()));
+  check bool "file details" true (withdrawn (R.files_info ~authorize ~token ~file_id:"F1" ()));
+  check bool "private file" true
+    (withdrawn (R.download_private_file ~authorize ~token
+                  ~url:"https://files.slack.com/files-pri/T1-F1/download/shot.png" ~max_bytes:128 ()));
+  check bool "open stream" true
+    (stopped (Stream.start ~authorize ~wait ~token ~channel_id ~thread_ts
+                ~recipient:Stream.Direct_message ~chunks ()));
+  check bool "append" true (stopped (Stream.append ~authorize ~wait ~token ~channel_id ~ts ~chunks ()));
+  check bool "stop" true
+    (stopped (Stream.stop ~authorize ~wait ~token ~channel_id ~ts ~chunks ~blocks:[]
+                ~session_status:Stream.Session_closed ()));
+  check bool "approval update" true
+    (withdrawn (R.edit_message ~authorize ~token ~channel_id ~ts ~text:"settled" ()));
+  check bool "ephemeral" true
+    (withdrawn (R.post_ephemeral ~authorize ~token ~channel_id ~user_id:"U1" ~text:"received" ()));
+  check bool "rename" true
+    (stopped (Stream.rename_session ~authorize ~wait ~token ~channel_id ~thread_ts ~title:"Title" ()));
+  check bool "close" true
+    (stopped (Stream.set_session_status ~authorize ~wait ~token ~channel_id ~thread_ts
+                ~status:Stream.Session_closed ()));
+  check bool "home" true
+    (stopped (Stream.set_suggested_prompts ~authorize ~wait ~token ~channel_id
+                ~prompts:[ { Stream.title = "Continue"; message = "Continue working" } ] ()));
+  let name = match R.reaction_name_of_string "eyes" with Ok name -> name | Error why -> fail why in
+  let no_mark = function
+    | Error (R.Transport R.Delivery_withdrawn) -> true
+    | Error _ | Ok _ -> false
+  in
+  check bool "add mark" true
+    (no_mark (R.add_reaction ~authorize ~token ~channel_id ~timestamp:ts ~name ()));
+  check bool "remove mark" true
+    (no_mark (R.remove_reaction ~authorize ~token ~channel_id ~timestamp:ts ~name ()))
+
+let test_a_wait_does_not_extend_authority () =
+  let _, pause, tick = clock ~post_takes:1.0 in
+  let asked, post = posts ~tick [ answered 429 [ "Retry-After", "2" ]; answered 200 [] ] in
+  let allowed = ref true in
+  let pause = { pause with sleep = (fun delay -> pause.sleep delay; allowed := false) } in
+  let try_send () =
+    R.resend_after_rate_limit ~authorize:(fun () -> !allowed) ~wait:R.Wait_once
+      ~pause:(Some pause) ~timeout_sec:10. post
+  in
+  let withdrawn = function Error R.Delivery_withdrawn -> true | Ok _ | Error _ -> false in
+  check bool "withdrawn while waiting" true (withdrawn (try_send ()));
+  check bool "withdrawn before the request" true (withdrawn (try_send ()));
+  check int "only the original request left" 1 (List.length !asked)
+
+let test_cancelled_completion_post () =
+  let post_state =
+    testable (fun fmt -> function
+      | R.In_flight -> Format.pp_print_string fmt "in flight"
+      | R.Rejected_429 -> Format.pp_print_string fmt "rejected with 429") ( = )
+  in
+  let run label cancel_at expected =
+    let events = ref [] in
+    let on_post state = events := state :: !events in
+    let cancel stage = if stage = cancel_at then raise (Eio.Cancel.Cancelled Exit) in
+    let _, pause, tick = clock ~post_takes:1.0 in
+    let retry = ref false in
+    let authorize () =
+      cancel (if !retry then `Reauthorize else `Authorize);
+      true
+    in
+    let sleep delay =
+      cancel `Waiting;
+      pause.sleep delay;
+      retry := true
+    in
+    let post ~timeout_sec:_ =
+      cancel (if !retry then `Retry else `First_post);
+      tick ();
+      Ok (answered 429 [ "Retry-After", "2" ])
+    in
+    check_raises label (Eio.Cancel.Cancelled Exit) (fun () ->
+      ignore (R.resend_after_rate_limit ~on_post ~authorize ~wait:R.Wait_once
+                ~pause:(Some { pause with sleep }) ~timeout_sec:10. post));
+    check (list post_state) label expected (List.rev !events)
+  in
+  run "first authorization" `Authorize [];
+  run "first POST" `First_post [R.In_flight];
+  run "waiting after 429" `Waiting [R.In_flight; Rejected_429];
+  run "retry authorization" `Reauthorize [R.In_flight; Rejected_429];
+  run "retry POST" `Retry [R.In_flight; Rejected_429; In_flight]
 
 let test_a_rate_limit_that_fits_waits_once () =
   let waits, pause, tick = clock ~post_takes:1.0 in
@@ -1073,6 +1330,11 @@ let test_a_rate_limit_that_does_not_fit_is_the_answer () =
 let () =
   run "Slack_rest_client"
     [
+      ( "authority", [
+          test_case "withdrawn at each transport" `Quick test_withdrawn_delivery_stops_at_the_transport;
+          test_case "cancellation around a completion POST and its retry" `Quick
+            test_cancelled_completion_post;
+          test_case "recheck after Retry-After" `Quick test_a_wait_does_not_extend_authority ] );
       ( "add_reaction",
         [
           test_case "fatal and internal codes may have applied" `Quick
@@ -1125,6 +1387,12 @@ let () =
             test_upload_step2_binary_request_builder;
           test_case "step 3 completeUploadExternal builder and parser" `Quick
             test_upload_step3_complete_builder_and_parser;
+          test_case "exact request coverage and order" `Quick
+            test_upload_receipts_cover_exactly_the_reservations;
+          test_case "staging and sharing have distinct failure evidence" `Quick
+            test_upload_staging_and_sharing;
+          test_case "ambiguous responses grant no retry" `Quick
+            test_ambiguous_slack_responses;
           test_case "step 3 message is a comment or blocks" `Quick
             test_upload_step3_message_is_a_comment_or_blocks;
         ] );

@@ -337,10 +337,10 @@ let test_a_walk_is_put_on_the_stages_and_takes_its_keepers_guests () =
       (dock ~is_admin:true placed
          (SD.Drag_cable_from_card (addr "keeper:scout"))
          (SD.Snap_in_card walk)
-         ~answers:[ ("out_port", SD.Ans_string "guest_message") ])
+         ~answers:[ ("out_port", SD.Ans_string "connector_message") ])
   in
   Alcotest.check wire_list "the words of the Keeper's guests run it"
-    [ ("keeper:scout.out.guest_message -> walk:answer.in.run", "any") ]
+    [ ("keeper:scout.out.connector_message -> walk:answer.in.run", "any") ]
     (wires wired);
   Alcotest.check wire_list "and the document reads back the same" (wires wired)
     (wires (stored wired));

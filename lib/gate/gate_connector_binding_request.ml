@@ -122,6 +122,7 @@ let parse_bind ~connector_id json =
   match shape with
   | Discord_body ->
     let* target = discord_target fields in
+    let* () = Binding.validate_bind_target target in
     let* stance = stance_of_fields fields in
     let* keeper_name = keeper_name_of fields in
     Ok { target = Discord_row { target; stance }; keeper_name }

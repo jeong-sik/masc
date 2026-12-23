@@ -751,6 +751,42 @@ let test_masc_disabled_withholds_all_tools_and_skills () =
     (List.length board_surface.instruction_skills)
 ;;
 
+let test_lane_approval_posture () =
+  let open Runtime_native_tools in
+  let project = function
+    | "reader" -> Some Native_read
+    | "writer" -> Some Native_full
+    | "disabled" -> Some Native_none
+    | "api" -> None
+    | id -> failf "unexpected projection of %s" id
+  in
+  let expect label first rest expected =
+    let surface = Keeper_effective_tool_surface.For_testing.lane_approval_surface
+        ~declared_servers:false ~first:(first, false) ~project:(fun id -> project id, false) rest in
+    check string label (to_string expected) (to_string surface.strongest_posture)
+  in
+  expect "API first, official spare" None ["reader"; "writer"; "unused"] Native_full;
+  expect "read first, official spare" (Some Native_read) ["api"; "writer"] Native_full;
+  expect "full first" (Some Native_full) ["unused"] Native_full;
+  expect "read survives disabled spare" (Some Native_read) ["disabled"; "api"] Native_read;
+  expect "only API" None ["api"] Native_none;
+  let direct ~declared_servers first rest =
+    let surface = Keeper_effective_tool_surface.For_testing.lane_approval_surface
+        ~declared_servers ~first ~project:(fun id -> project id, id = "reader") rest in
+    surface.direct_mcp
+  in
+  check bool "direct servers on the current client" true
+    (direct ~declared_servers:true (Some Native_none, true) []);
+  check bool "direct servers on a runnable spare" true
+    (direct ~declared_servers:true (None, false) ["disabled"; "reader"]);
+  check bool "a full head still checks a spare for direct servers" true
+    (direct ~declared_servers:true (Some Native_full, false) ["reader"; "unused"]);
+  check bool "no eligible client takes the servers" false
+    (direct ~declared_servers:true (None, false) ["api"; "disabled"]);
+  check bool "a declared client alone does not invent a server" false
+    (direct ~declared_servers:false (Some Native_none, true) ["reader"])
+;;
+
 let () =
   Alcotest.run
     "keeper effective tool surface"
@@ -777,6 +813,7 @@ let () =
         ; test_case "listing needs the setting" `Quick test_listing_needs_the_setting
         ; test_case "global instruction is present in receipt" `Quick
             test_global_instruction_is_present_in_receipt
+        ; test_case "approval covers every runnable spare" `Quick test_lane_approval_posture
         ; test_case "runtime capability suppression is explicit and empty" `Quick
             test_runtime_capability_suppression_is_explicit_and_empty
         ; test_case "fresh projection reports one retained surface" `Quick

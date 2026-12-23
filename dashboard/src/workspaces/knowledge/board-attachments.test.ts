@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 
+import { graphqlOperation } from '../../test-support/graphql-request'
 import { cleanup, fireEvent, render, waitFor } from '@testing-library/react'
 import { html } from '../../lib/html'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -145,7 +146,7 @@ describe('Board attachments decode, upload-first submit, and inline gallery rend
     expect(view.queryByRole('textbox', { name: /댓글/ })).toBeNull()
     fireEvent.click(view.getByRole('button', { name: '새로고침' }))
     await waitFor(() => {
-      expect(fetchMock.mock.calls.filter(([input]) => String(input).includes('BoardTabPostsQuery'))).toHaveLength(2)
+      expect(fetchMock.mock.calls.filter(([input]) => graphqlOperation(String(input)) === 'BoardTabPostsQuery')).toHaveLength(2)
     })
     expect(fetchMock.mock.calls.every(([, init]) => (init?.method ?? 'GET') === 'GET')).toBe(true)
   })

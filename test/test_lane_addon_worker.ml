@@ -1347,7 +1347,9 @@ let test_world_action_artifact_ingress () = with_fixture (fun env sw dir docker 
   let result = unwrap (Worker.act worker ~arguments:(args "increment")) in
   check bool "package confirmation remains explicit" true
     (result.status = Masc.Lane_addon_action.Package_confirmed);
-  check int "action result retains its artifact row" 1 (List.length result.output.rows);
+  (match result.output with
+   | Some packet -> check int "action result retains its artifact row" 1 (List.length packet.rows)
+   | None -> fail "confirmed action has no observation");
   unwrap (Worker.stop worker);
   check bool "detach preserves retained artifact bytes" true
     (Masc.Lane_addon_store.read_blob store reference = Ok bytes))

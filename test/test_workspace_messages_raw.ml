@@ -3,22 +3,12 @@ module Types = Masc_domain
 open Masc
 
 let with_test_env ?(agent_name = Some "claude") f =
-  let tmp_dir = Filename.concat (Filename.get_temp_dir_name ())
-    (Printf.sprintf "masc_messages_%d_%d" (Unix.getpid ())
-       (int_of_float (Unix.gettimeofday () *. 1000.))) in
-  Unix.mkdir tmp_dir 0o755;
   Eio_main.run @@ fun env ->
-  Fs_compat.set_fs (Eio.Stdenv.fs env);
-  let config = Workspace.default_config tmp_dir in
-  let _ = Workspace.init config ~agent_name in
-  try
-    f config;
-    let _ = Workspace.reset config in
-    Unix.rmdir tmp_dir
-  with e ->
-    let _ = Workspace.reset config in
-    Unix.rmdir tmp_dir;
-    raise e
+  let fs = Eio.Stdenv.fs env in
+  Fs_compat.set_fs fs;
+  Workspace.with_scratch_config ~fs @@ fun config ->
+  ignore (Workspace.init config ~agent_name);
+  f config
 
 let test_postcommit_observer_failure_keeps_durable_receipt () =
   with_test_env (fun config ->
@@ -349,6 +339,61 @@ let with_failed_message_commit f =
       ())
     f
 
+let pending_mention config =
+  let content = "@gemini pending at restart" in
+  let pending = with_failed_message_commit (fun () ->
+    Workspace.broadcast ~audience:Workspace_broadcast.System_record config ~from_agent:"claude" ~content
+    |> Result.get_ok) in
+  let dir = Filename.concat (Workspace_utils.masc_dir config)
+      Workspace_broadcast.mention_outbox_dirname in
+  let path = Filename.concat dir (pending.request_id ^ ".json") in
+  content, pending, path
+
+let test_disk_marker_is_only_a_floor_for_memory () =
+  with_test_env (fun config ->
+    let _, pending, path = pending_mention config in
+    let memory = {config with Workspace_utils.backend = Memory (Backend.Memory.create ())} in
+    let replay = Workspace_broadcast.reconcile_pending_mentions memory |> Result.get_ok in
+    Alcotest.(check int) "memory does not adopt a disk marker" 0 replay.outbox_rows;
+    let state = Workspace_bootstrap.default_workspace_state memory in
+    Alcotest.(check int) "still reserves the disk number" pending.seq state.message_seq;
+    Alcotest.(check bool) "no effect on the disk marker" true (Sys.file_exists path))
+
+let test_rejected_retry_agrees_with_outbox_recovery () =
+  with_test_env (fun config ->
+    let content, pending, path = pending_mention config in
+    let original = Workspace_utils.read_json config path in
+    let fields = match original with `Assoc fields -> fields | _ -> Alcotest.fail "marker" in
+    let invalid = `Assoc (("seq", `Int 0) :: List.remove_assoc "seq" fields) in
+    Workspace_utils.write_json config path invalid;
+    let reply = Workspace_broadcast.broadcast_once ~request_id:pending.request_id config
+        ~from_agent:"claude" ~content in
+    let report = Workspace_broadcast.reconcile_pending_mentions config |> Result.get_ok in
+    Alcotest.(check int) "recovery rejects the invalid sequence" 1 report.corrupt_rows;
+    match reply with
+    | Error (Workspace_broadcast.Broadcast_dependency_unavailable _) -> ()
+    | Error error -> Alcotest.fail (Workspace_broadcast.broadcast_error_to_string error)
+    | Ok delivery -> Alcotest.failf "retry returned %d" delivery.seq)
+
+let test_accepted_outbox_reserves_its_sequence () =
+  with_test_env (fun config ->
+    let open Alcotest in
+    let pending = with_failed_message_commit (fun () ->
+      Workspace.broadcast ~audience:Workspace_broadcast.System_record config ~from_agent:"claude"
+        ~content:"@gemini reserved before the message copy"
+      |> Result.get_ok) in
+    check string "outbox accepted" "deferred"
+      (Workspace_broadcast.mention_delivery_kind pending.mention_delivery);
+    let state = Workspace_state.read_state config in
+    let reset () = Workspace_state.write_state config {state with message_seq = 0} in
+    reset ();
+    Workspace_bootstrap.reconcile_message_seq config (Workspace_utils.state_path config);
+    let reconciled = (Workspace_state.read_state config).message_seq in
+    Workspace_utils.write_json config (Workspace_utils.state_path config) (`Assoc []);
+    let issued = Workspace_state.next_seq config in
+    check (pair int int) "boot and damaged-state recovery both reserve the outbox"
+      (pending.seq, pending.seq + 1) (reconciled, issued))
+
 let test_durable_outbox_defers_failed_message_commit () =
   with_test_env (fun config ->
     let previous_wake =
@@ -380,6 +425,87 @@ let test_durable_outbox_defers_failed_message_commit () =
          in
          Alcotest.(check int) "one canonical message is recovered" 1
            (List.length recovered)))
+
+let test_quarantine_removes_the_literal_leaf () =
+  with_test_env (fun config ->
+    let dir = Filename.concat (Workspace_utils.masc_dir config)
+      Workspace_broadcast.mention_outbox_dirname in
+    let nested = Filename.concat dir "a" in
+    Workspace_utils.mkdir_p nested;
+    let path = Filename.concat dir "a:b.json" and unrelated = Filename.concat nested "b.json" in
+    Out_channel.with_open_bin path (fun oc -> output_string oc "quarantine this");
+    Out_channel.with_open_bin unrelated (fun oc -> output_string oc "retain this");
+    let report = Workspace_broadcast.reconcile_pending_mentions config |> Result.get_ok in
+    Alcotest.(check int) "one quarantine" 1 (List.length report.quarantine_receipts);
+    Alcotest.(check (pair bool bool)) "literal removed, nested preserved"
+      (false, true) (Sys.file_exists path, Sys.file_exists unrelated);
+    Alcotest.(check string) "unchanged sibling" "retain this"
+      (In_channel.with_open_bin unrelated In_channel.input_all);
+    let again = Workspace_broadcast.reconcile_pending_mentions config |> Result.get_ok in
+    Alcotest.(check int) "no second quarantine" 0 again.corrupt_rows)
+
+let test_retry_reconciles_existing_intake_only () =
+  with_test_env (fun config ->
+    let module B = Workspace_broadcast in
+    let request_id = Workspace_request_id.(create () |> to_string) in
+    let attempts = ref 0 and repairs = ref 0 in
+    let prior = B.For_testing.replace_on_broadcast_mention (fun delivery ->
+      match delivery.mention_delivery with
+      | Pending -> incr attempts; B.Accepted
+      | Already_accepted -> incr repairs; B.Deferred Target_state_unavailable
+      | Rejected _ | Deferred _ | Passive | Accepted -> B.Deferred Handler_unavailable) in
+    Fun.protect ~finally:(fun () -> B.set_on_broadcast_mention prior) (fun () ->
+      let send () = B.broadcast_once ~request_id config ~from_agent:"sender"
+          ~content:"@review evaluate" |> Result.get_ok in
+      let first = send () in
+      let retry = send () in
+      Alcotest.(check int) "a single new intake" 1 !attempts;
+      Alcotest.(check int) "one attempt to restore an existing intake" 1 !repairs;
+      Alcotest.(check int) "same number" first.seq retry.seq;
+      Alcotest.(check bool) "a failed wake cannot reverse an acceptance" true
+        (retry.mention_delivery = B.Already_accepted)))
+
+let test_delivery_requires_a_workspace_writer () =
+  with_test_env (fun config ->
+    let module B = Workspace_broadcast in
+    let dir = Filename.concat (Workspace_utils.masc_dir config) B.mention_outbox_dirname in
+    let sidecar = File_lock_eio.lock_file_path dir in
+    let before = (Workspace_state.read_state config).message_seq in
+    Unix.mkfifo sidecar 0o600;
+    Fun.protect ~finally:(fun () -> Unix.unlink sidecar) (fun () ->
+      let result = B.broadcast ~audience:B.System_record config ~from_agent:"claude"
+          ~content:"@gemini cannot enter delivery" in
+      (match result with
+       | Error (B.Broadcast_dependency_unavailable _) -> ()
+       | Ok _ | Error _ -> Alcotest.fail "an unavailable writer must not publish");
+      let request_id = Workspace_request_id.(create () |> to_string) in
+      let passive = B.broadcast_once ~request_id config ~from_agent:"claude"
+          ~content:"a producer owns this request" in
+      Alcotest.(check bool) "passive producer cannot publish without ownership" true
+        (Result.is_error passive);
+      Alcotest.(check bool) "recovery refused" true
+        (Result.is_error (B.reconcile_pending_mentions config));
+      Alcotest.(check int) "no sequence consumed" before (Workspace_state.read_state config).message_seq);
+    Alcotest.(check int) "no phantom obligation" 0
+      (B.reconcile_pending_mentions config |> Result.get_ok).outbox_rows)
+
+let test_terminal_delivery_cannot_remove_a_replacement () =
+  with_test_env (fun config ->
+    let module B = Workspace_broadcast in
+    let dir = Filename.concat (Workspace_utils.masc_dir config) B.mention_outbox_dirname in
+    let file id = Filename.concat dir (id ^ ".json") in
+    let replaced = "a different obligation" in
+    let prior = B.For_testing.replace_on_broadcast_mention (fun receipt ->
+      Out_channel.with_open_bin (file receipt.request_id) (fun oc -> output_string oc replaced);
+      B.Accepted) in
+    let receipt = Fun.protect ~finally:(fun () -> B.set_on_broadcast_mention prior) (fun () ->
+      B.broadcast ~audience:B.System_record config ~from_agent:"claude"
+        ~content:"@gemini replacement during acceptance"
+      |> Result.get_ok) in
+    let path = file receipt.request_id in
+    Alcotest.(check bool) "terminal cleanup leaves a replacement" true (Sys.file_exists path);
+    Alcotest.(check string) "the new bytes survive" replaced
+      (In_channel.with_open_bin path In_channel.input_all))
 
 let test_malformed_outbox_is_quarantined_before_successor_delivery () =
   with_test_env (fun config ->
@@ -649,21 +775,44 @@ let test_get_messages_raw_large_directory_metered_yields_and_order () =
        deterministically even on slow CI runners where >50ms may have elapsed
        since [write_msg 2500], without opening any message file via
        [Fs_compat.load_file]. *)
-    Workspace.clear_message_dir_cache ();
-    let done_flag = Atomic.make false in
-    let rival_ticks = ref 0 in
+    let measure_rival_ticks f =
+      let done_flag = Atomic.make false in
+      let rival_ticks = ref 0 in
+      Eio.Fiber.both
+        (fun () -> Fun.protect ~finally:(fun () -> Atomic.set done_flag true) f)
+        (fun () ->
+           while not (Atomic.get done_flag) do
+             incr rival_ticks;
+             Eio.Fiber.yield ()
+           done);
+      !rival_ticks
+    in
+    (* #61777 removed the [is_initialized] TTL cache, so the gate stat at the
+       entry of [get_messages_raw] suspends on its own and inflates the rival
+       count by a varying amount. Measure that wait alone and take the
+       remainder as the scan's own yields; minima over repeated runs keep
+       both estimates stable. *)
+    let baseline_ticks =
+      List.fold_left
+        (fun acc _ ->
+           min acc
+             (measure_rival_ticks (fun () ->
+                  ignore (Workspace.is_initialized config))))
+        max_int
+        [ 1; 2; 3 ]
+    in
     let empty_ref = ref [] in
-    Eio.Fiber.both
-      (fun () ->
-         Fun.protect
-           ~finally:(fun () -> Atomic.set done_flag true)
-           (fun () ->
-              empty_ref := Workspace.get_messages_raw config ~since_seq:2500 ~limit:1))
-      (fun () ->
-         while not (Atomic.get done_flag) do
-           incr rival_ticks;
-           Eio.Fiber.yield ()
-         done);
+    let scan_ticks =
+      List.fold_left
+        (fun acc _ ->
+           Workspace.clear_message_dir_cache ();
+           min acc
+             (measure_rival_ticks (fun () ->
+                  empty_ref :=
+                    Workspace.get_messages_raw config ~since_seq:2500 ~limit:1)))
+        max_int
+        [ 1; 2; 3 ]
+    in
     Alcotest.(check int)
       "since_seq at head returns empty without reading files"
       0
@@ -671,11 +820,11 @@ let test_get_messages_raw_large_directory_metered_yields_and_order () =
     Alcotest.(check bool)
       "metered yield still cooperates on 2500-file scan"
       true
-      (!rival_ticks >= 2);
+      (scan_ticks >= 2);
     Alcotest.(check bool)
       "metered yield avoids per-file yield storm"
       true
-      (!rival_ticks <= 20))
+      (scan_ticks - baseline_ticks <= 20))
 
 let write_fixture_message ~template ~msgs_dir ~filename ~seq ~from_agent ~content =
   let msg =
@@ -978,8 +1127,16 @@ let () =
         test_repeated_mention_delivers_each_canonical_event;
       Alcotest.test_case "failed write suppresses fanout" `Quick
         test_failed_authoritative_write_suppresses_fanout;
+      Alcotest.test_case "disk-only outbox remains a floor" `Quick test_disk_marker_is_only_a_floor_for_memory;
+      Alcotest.test_case "retry agrees with outbox quarantine" `Quick test_rejected_retry_agrees_with_outbox_recovery;
+      Alcotest.test_case "accepted outbox reserves its sequence" `Quick
+        test_accepted_outbox_reserves_its_sequence;
       Alcotest.test_case "durable outbox defers failed message commit" `Quick
         test_durable_outbox_defers_failed_message_commit;
+      Alcotest.test_case "accepted replay is repair only" `Quick test_retry_reconciles_existing_intake_only;
+      Alcotest.test_case "unavailable delivery writer" `Quick test_delivery_requires_a_workspace_writer;
+      Alcotest.test_case "literal outbox leaves" `Quick test_quarantine_removes_the_literal_leaf;
+      Alcotest.test_case "replacement during acceptance" `Quick test_terminal_delivery_cannot_remove_a_replacement;
       Alcotest.test_case "malformed outbox quarantines before successor" `Quick
         test_malformed_outbox_is_quarantined_before_successor_delivery;
       Alcotest.test_case "startup rejects unpurged message schema" `Quick

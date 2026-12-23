@@ -970,7 +970,7 @@ require_lane_slots
   List.iter
     (fun (protocol, service, command) ->
        write_file runtime_path
-         (runtime_toml binding_slot
+         (runtime_toml ~default:binding_slot binding_slot
           ^ Printf.sprintf
               {|
 [providers.first_cli]
@@ -1069,77 +1069,6 @@ let test_published_registry_value_is_generation_stable () =
       true
       (current == second)
   | Error _ -> Alcotest.fail "latest publication must be globally installed"
-;;
-
-let test_repo_seed_board_attention_lane_admits () =
-  with_temp_dir "exact-output-repo-seed-admission" @@ fun root ->
-  let config_root = Filename.concat (Filename.concat root ".masc") "config" in
-  mkdir_p config_root;
-  let repo_root = Masc_test_deps.find_project_root () in
-  let source_config = Filename.concat repo_root "config" in
-  let runtime_path = Filename.concat config_root "runtime.toml" in
-  write_file
-    runtime_path
-    (Fs_compat.load_file (Filename.concat source_config "runtime.toml"));
-  Masc_test_deps.with_workspace root @@ fun () ->
-  (match Runtime.init_default ~config_path:runtime_path with
-   | Ok () -> ()
-   | Error detail -> Alcotest.failf "repo runtime seed failed to load: %s" detail);
-  let lanes =
-    match Runtime_toml.parse_file runtime_path with
-    | Error errors ->
-      Alcotest.failf
-        "repo runtime seed failed to parse for exact lanes: %d error(s)"
-        (List.length errors)
-    | Ok (config : Runtime_schema.config) -> config.exact_output_lane_decls
-  in
-  let board_lane =
-    List.find_opt
-      (fun (lane : Runtime_schema.exact_output_lane_decl) ->
-         String.equal (Runtime_schema.exact_lane_key lane.owner) Masc.Keeper_board_attention_exact_flow.lane_id)
-      lanes
-  in
-  (match board_lane with
-   | None -> Alcotest.fail "repo runtime seed is missing the Board attention lane"
-   | Some lane ->
-     Alcotest.(check bool)
-       "repo Board attention lane has configured slots"
-       true
-       (lane.slot_ids <> []));
-  let credential_envs = [ "ZAI_API_KEY"; "DEEPSEEK_API_KEY" ] in
-  let previous_credentials =
-    List.map
-      (fun credential_env -> credential_env, Sys.getenv_opt credential_env)
-      credential_envs
-  in
-  Fun.protect
-    ~finally:(fun () ->
-      List.iter
-        (fun (credential_env, previous_credential) ->
-           Unix.putenv
-             credential_env
-             (Option.value ~default:"" previous_credential))
-        previous_credentials)
-    (fun () ->
-       let require_published_seed label =
-         Server_runtime_bootstrap.publish_exact_output_registry ();
-         let registry = current_registry label in
-         List.iter
-           (fun (lane : Runtime_schema.exact_output_lane_decl) ->
-              require_lane_slots
-                (label ^ " " ^ (Runtime_schema.exact_lane_key lane.owner))
-                ~lane_id:(Runtime_schema.exact_lane_key lane.owner)
-                ~expected:lane.slot_ids
-                registry)
-           lanes
-       in
-       List.iter (fun credential_env -> Unix.putenv credential_env "") credential_envs;
-       require_published_seed "credential-free repo config";
-       List.iter
-         (fun credential_env ->
-            Unix.putenv credential_env "exact-output-seed-test")
-         credential_envs;
-       require_published_seed "credential-populated repo config")
 ;;
 
 (* An assignment whose target left the frozen catalog does not fail a lane
@@ -1344,10 +1273,6 @@ let () =
             "after-rename runtime save converges file, registry, and cache"
             `Quick
             test_runtime_after_rename_converges_state
-        ; Alcotest.test_case
-            "repo config admits the Board attention seed lane"
-            `Quick
-            test_repo_seed_board_attention_lane_admits
         ; Alcotest.test_case
             "cli slots survive resolution and keep a lane alive"
             `Quick

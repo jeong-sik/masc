@@ -3,9 +3,8 @@
 
     A call opens a card [in_progress] when it starts, and the card turns
     [complete] or [error] when its result is ready. A card is titled by
-    {!Keeper_chat_tool_trail.label}: the tool's name, then the one argument
-    it acted on once the arguments arrive. The result text never goes on a
-    card: [Tool_result_ready] carries none, and its digest is not redacted.
+    {!Keeper_chat_tool_trail.label} on a channel trail. Only the tool's
+    name goes on a card. Arguments, snapshots and results stay private.
 
     A card's id comes from the call's stream occurrence. Within a run the
     stream scope only grows ({!Keeper_stream_tool_accum}), retried responses

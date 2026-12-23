@@ -10,6 +10,7 @@ open Alcotest
 
 module Store = Masc.Keeper_chat_store
 module SP = Masc.Keeper_surface_post
+module Uploads = Masc.Keeper_post_uploads
 
 (* A 2x1 PNG header and a MIDI header: the store sniffs both by magic bytes. *)
 let tiny_png =
@@ -22,6 +23,17 @@ let tiny_midi = "MThd\x00\x00\x00\x06\x00\x00\x00\x01\x00\x60"
 
 (* A RIFF/WAVE header, which is what the attachment store sniffs as WAV. *)
 let tiny_wav = "RIFF\x24\x00\x00\x00WAVEfmt "
+
+let opaque_bytes = "\x00sample\xff"
+
+let store_opaque ?filename store =
+  match Attachment_store.put_opaque ?filename ~origin:Tool_capture ~created_by:"alice"
+          ~retention:Durable store ~bytes:opaque_bytes with
+  | Ok meta ->
+    check bool "the store kept an opaque binary" true (Attachment_store.is_opaque_binary meta);
+    meta.id
+  | Error error -> fail (Attachment_store.put_error_to_string error)
+;;
 
 let target_pp fmt = function
   | SP.To_native route -> Format.fprintf fmt "To_native{%s}" (Yojson.Safe.to_string (Masc.Keeper_native_origin_reply.to_yojson route))
@@ -402,6 +414,35 @@ let test_assistant_message_persists_with_typed_surface () =
         (Option.map Masc.Surface_ref.lane_label m.Store.surface);
       check bool "no speaker on keeper output" true (m.Store.speaker = None))
 
+let assert_post_group ~base_path ~keeper ~service ~expected ?(post_state = expected) ~count ids =
+  let readers = Option.to_list (Masc.External_activity.keeper keeper) in
+  let open Yojson.Safe.Util in
+  let rows = match Masc.External_activity.page ~base_path ~readers ~before:None with
+    | Error _ -> fail "unable to read posted file receipts"
+    | Ok page -> member "entries" page |> to_list in
+  match List.find_opt (fun row ->
+      member "kind" row = `String "post" && member "service" row = `String service) rows with
+  | None -> fail "missing post receipt"
+  | Some row ->
+    check string "whole post result" post_state (member "state" row |> to_string);
+    match member "uploads" row with
+    | `List [group] ->
+      check string "current upload result" expected (member "state" group |> to_string);
+      check int "the actual number in the request" count (member "count" group |> to_int);
+      check bool "approved files are required" true (member "required" group |> to_bool);
+      let observed = match member "remote_ids" group with
+        | `Null -> []
+        | values -> List.map to_string (to_list values) in
+      check (list string) "file references follow the send order" ids observed
+    | _ -> fail "expected a single group for one file post"
+;;
+
+let discord_file_sent ~on_file_post id =
+  on_file_post Connector_laws.Share_unknown;
+  on_file_post (Connector_laws.Shared id);
+  Ok id
+;;
+
 let test_replay_connector_post_preserves_discord_and_slack_coordinates () =
   let base_path = Filename.temp_dir "surface-post-replay-coords-" "" in
   (* The cleanup calls [Channel_gate_discord_state.unregister_thread], which
@@ -455,7 +496,9 @@ let test_replay_connector_post_preserves_discord_and_slack_coordinates () =
            ; channel_id = "discord-thread-9"
            ; content = "reply in discord thread"
            ; mention_user_ids = []
+           ; document = None
            ; files = SP.Text_only
+           ; approved = Uploads.positional
            ; reply_to_message_id = None
            }
        in
@@ -464,7 +507,8 @@ let test_replay_connector_post_preserves_discord_and_slack_coordinates () =
            ~config
            ~meta
            ~continuation_channel:discord_cont
-           ~discord_send:(fun ~channel_id:_ ~content:_ ~reply_to_message_id:_ ~mention_user_ids:_ ~attachments ~on_posted:_ ->
+           ~discord_send:(fun ~channel_id:_ ~content:_ ~reply_to_message_id:_ ~mention_user_ids:_
+               ~attachments ~on_posted:_ ~on_file_post:_ ->
              check bool "text-only post sends no files" true (Option.is_none attachments);
              Ok "discord-msg-1")
            discord_replay
@@ -487,42 +531,50 @@ let test_replay_connector_post_preserves_discord_and_slack_coordinates () =
        let midi_id =
          stored ~filename:"riff.mid" ~declared_mime:"audio/midi" tiny_midi
        in
-       let file_replay files =
-         Masc.Keeper_tool_in_process_runtime.Replay_discord_post
-           { input =
-               Masc.Keeper_connector_post_replay.connector_post_gate_input
-                 ~connector:"discord" ~channel_id:"discord-thread-9"
-                 ~content:"악보와 그림이에요" ~mention_user_ids:[]
-                 ~reply_to_message_id:"400000000000000001"
-                 ~discord_files:files ()
-           ; channel_id = "discord-thread-9"
-           ; content = "악보와 그림이에요"
-           ; mention_user_ids = []
-           ; files
-           ; reply_to_message_id = Some "400000000000000001"
-           }
+       let file_content =
+         "악보와 그림이에요\n\n```chart\n{\"title\":\"속도\",\"series\":[{\"label\":\"A\",\"values\":[1,2]}]}\n```"
        in
-       let sent_names = ref None in
+       let file_replay ?approved ?(content = "악보와 그림이에요") files =
+         let input =
+           Masc.Keeper_connector_post_replay.connector_post_gate_input
+             ~connector:"discord" ~channel_id:"discord-thread-9"
+             ~content ~mention_user_ids:[]
+             ~reply_to_message_id:"400000000000000001"
+             ~discord_files:files ?approved ()
+         in
+         match Masc.Keeper_connector_post_replay.connector_post_replay_of_gate_input input with
+         | Ok replay -> replay
+         | Error detail -> fail detail
+       in
+       let approved = Uploads.capture ~base_path ~redact:Fun.id [png_id; midi_id]
+         |> Result.get_ok in
+       let sent_names = ref None and chart_bytes = ref None in
        let file_result =
          Masc.Keeper_tool_in_process_runtime.For_testing.replay_connector_post_with_senders
            ~config ~meta ~continuation_channel:discord_cont
-           ~discord_send:(fun ~channel_id:_ ~content:_ ~reply_to_message_id ~mention_user_ids:_ ~attachments ~on_posted:_ ->
+           ~discord_send:(fun ~channel_id:_ ~content:_ ~reply_to_message_id ~mention_user_ids:_
+               ~attachments ~on_posted:_ ~on_file_post ->
              check (option string) "the reply target reaches the send"
                (Some "400000000000000001") reply_to_message_id;
              (match attachments with
-              | Some (Channel_gate_discord_state.Uploads (first, rest)) ->
+              | Some (Channel_gate_discord_state.Uploads (first, ([ _; chart ] as rest))) ->
+                chart_bytes := Some (Discord_rest_client.upload_byte_size chart);
                 sent_names :=
                   Some (List.map Discord_rest_client.upload_filename (first :: rest))
+              | Some (Channel_gate_discord_state.Uploads _) ->
+                fail "expected two stored files and a generated chart"
               | Some (Channel_gate_discord_state.Voice _) ->
                 fail "a file post was sent as a voice message"
               | None -> fail "a file post was sent without its files");
-             Ok "discord-msg-2")
-           (file_replay (SP.Files (png_id, [ midi_id ])))
+             discord_file_sent ~on_file_post "2177")
+           (file_replay ~approved ~content:file_content (SP.Files (png_id, [ midi_id ])))
        in
+       assert_post_group ~base_path ~keeper:meta.name ~service:"discord"
+         ~expected:"confirmed" ~count:3 ["2177"];
        check bool "file post completed" true
          (file_result.disposition = Tool_result.Completed ());
        check (option (list string)) "stored files sent by name, in order"
-         (Some [ "cat.png"; "riff.mid" ]) !sent_names;
+         (Some [ "cat.png"; "riff.mid"; "chart-1.png" ]) !sent_names;
        (* The conversation row keeps what went out beside the text, so the
           activity timeline can list the files with the post. *)
        let post_blocks =
@@ -534,7 +586,7 @@ let test_replay_connector_post_preserves_discord_and_slack_coordinates () =
          | Ok rows ->
            (match
               List.find_opt (fun (row : Masc.Keeper_chat_store.chat_message) ->
-                String.equal row.content "악보와 그림이에요") rows
+                String.equal row.content file_content) rows
             with
             | Some row -> Option.value row.blocks ~default:[]
             | None -> fail "the post row is missing")
@@ -551,8 +603,9 @@ let test_replay_connector_post_preserves_discord_and_slack_coordinates () =
        in
        check (list (pair (pair string (option string)) (pair (option int) (option string))))
          "the post row lists the sent files"
-         [ (("cat.png", Some "image/png"), (Some (String.length tiny_png), None))
-         ; (("riff.mid", Some "audio/midi"), (Some (String.length tiny_midi), None))
+         [ (("cat.png", Some "image/png"), (Some (String.length tiny_png), Some (Attachment_store.url_of_id png_id)))
+         ; (("riff.mid", Some "audio/midi"), (Some (String.length tiny_midi), Some (Attachment_store.url_of_id midi_id)))
+         ; (("chart-1.png", Some "image/png"), (!chart_bytes, None))
          ]
          (List.map (fun (name, mime, size, src) -> ((name, mime), (size, src))) recorded);
        (* A voice message that fails after its text: the text is in the
@@ -563,14 +616,17 @@ let test_replay_connector_post_preserves_discord_and_slack_coordinates () =
        let half_sent =
          Masc.Keeper_tool_in_process_runtime.For_testing.replay_connector_post_with_senders
            ~config ~meta ~continuation_channel:discord_cont
-           ~discord_send:(fun ~channel_id:_ ~content:_ ~reply_to_message_id:_ ~mention_user_ids:_ ~attachments:_ ~on_posted:_ ->
+           ~discord_send:(fun ~channel_id:_ ~content ~reply_to_message_id:_ ~mention_user_ids:_
+               ~attachments:_ ~on_posted ~on_file_post ->
+             on_posted content;
+             on_file_post Connector_laws.Share_unknown;
+             let error = Discord_rest_client.Other
+                 { request_id = ""; reason = "voice refused"; body_bytes = 0 } in
+             on_file_post (Discord_rest_client.post_status (Error error));
              Error
                (Channel_gate_discord_state.Voice_failed_after_text
                   { text_message_id = "discord-text-7"
-                  ; error =
-                      Channel_gate_discord_state.Rest_error
-                        (Discord_rest_client.Other
-                           { request_id = ""; reason = "voice refused"; body_bytes = 0 })
+                  ; error = Channel_gate_discord_state.Rest_error error
                   }))
            (file_replay (SP.Files (png_id, [])))
        in
@@ -578,12 +634,15 @@ let test_replay_connector_post_preserves_discord_and_slack_coordinates () =
         | Tool_result.Failed _, Tool_result.Effect_outcome_unknown -> ()
         | (Tool_result.Completed () | Tool_result.Deferred () | Tool_result.Failed _), _ ->
           fail "a voice message that failed after its text is a partial post");
+       assert_post_group ~base_path ~keeper:meta.name ~service:"discord"
+         ~expected:"unconfirmed" ~count:1 [];
        check bool "the Keeper is told the text's id" true
          (Astring.String.is_infix ~affix:"discord-text-7" half_sent.raw_output);
        let first_chunk_only =
          Masc.Keeper_tool_in_process_runtime.For_testing.replay_connector_post_with_senders
            ~config ~meta ~continuation_channel:discord_cont
-           ~discord_send:(fun ~channel_id:_ ~content:_ ~reply_to_message_id:_ ~mention_user_ids:_ ~attachments:_ ~on_posted ->
+           ~discord_send:(fun ~channel_id:_ ~content:_ ~reply_to_message_id:_ ~mention_user_ids:_
+               ~attachments:_ ~on_posted ~on_file_post:_ ->
              on_posted "first";
              Error
                (Channel_gate_discord_state.Send_failed
@@ -599,11 +658,14 @@ let test_replay_connector_post_preserves_discord_and_slack_coordinates () =
           fail "a post whose later chunk failed is not reported as applied");
        check bool "the Keeper is told which chunk is in the channel" true
          (Astring.String.is_infix ~affix:"discord-chunk-1" first_chunk_only.raw_output);
+       assert_post_group ~base_path ~keeper:meta.name ~service:"discord"
+         ~post_state:"unconfirmed" ~expected:"not_sent" ~count:1 [];
        let missing_id = "att_" ^ String.make 64 'a' in
        let missing_result =
          Masc.Keeper_tool_in_process_runtime.For_testing.replay_connector_post_with_senders
            ~config ~meta ~continuation_channel:discord_cont
-           ~discord_send:(fun ~channel_id:_ ~content:_ ~reply_to_message_id:_ ~mention_user_ids:_ ~attachments:_ ~on_posted:_ ->
+           ~discord_send:(fun ~channel_id:_ ~content:_ ~reply_to_message_id:_ ~mention_user_ids:_
+               ~attachments:_ ~on_posted:_ ~on_file_post:_ ->
              fail "a post naming a missing file reached Discord")
            (file_replay (SP.Files (png_id, [ missing_id ])))
        in
@@ -620,12 +682,15 @@ let test_replay_connector_post_preserves_discord_and_slack_coordinates () =
        let midi_voice_result =
          Masc.Keeper_tool_in_process_runtime.For_testing.replay_connector_post_with_senders
            ~config ~meta ~continuation_channel:discord_cont
-           ~discord_send:(fun ~channel_id:_ ~content:_ ~reply_to_message_id:_ ~mention_user_ids:_ ~attachments:_ ~on_posted:_ ->
+           ~discord_send:(fun ~channel_id:_ ~content:_ ~reply_to_message_id:_ ~mention_user_ids:_
+               ~attachments:_ ~on_posted:_ ~on_file_post:_ ->
              fail "a MIDI voice message reached Discord")
            (file_replay (SP.Voice_message midi_id))
        in
        check bool "MIDI voice message fails before any effect" true
          (failed_before_effect midi_voice_result);
+       assert_post_group ~base_path ~keeper:meta.name ~service:"discord"
+         ~expected:"not_sent" ~count:1 [];
        Slack_apps.set_keeper_apps ~folder_problems:[]
          [ meta.name, Slack_apps.Starting { bot_token = "own-replay" } ];
        (let bot : Slack_app.bot_identity =
@@ -656,12 +721,14 @@ let test_replay_connector_post_preserves_discord_and_slack_coordinates () =
                  ; "blocks", `List []
                  ; "mention_user_ids", `List []
                  ]
+           ; ask_id = None
            ; channel_id = "CSLACK1"
            ; thread_ts = Some "1700000000.000100"
            ; content = "reply in slack thread"
            ; blocks = []
            ; mention_user_ids = []
            ; files = SP.Slack_text_only
+           ; approved = Uploads.positional
            }
        in
        let slack_result =
@@ -671,7 +738,7 @@ let test_replay_connector_post_preserves_discord_and_slack_coordinates () =
            ~continuation_channel:slack_cont
            ~slack_send:
              (fun ~thread_ts:_ ~channel:_ ~content:_ ~blocks:_ ~mention_user_ids:_ ->
-               Ok ())
+               Ok None)
            slack_replay
        in
        check bool "Slack replay completed" true
@@ -730,7 +797,7 @@ let test_replay_connector_post_preserves_discord_and_slack_coordinates () =
        | [ discord_row; file_row; half_sent_row; first_chunk_row; slack_row ] ->
          check string "the partly posted message's row carries only that chunk"
            "first" first_chunk_row.content;
-         check string "the file post's row carries its text" "악보와 그림이에요"
+         check string "the file post's row keeps its source" file_content
            file_row.content;
          check string "the half-sent post's row carries the text in the channel"
            "악보와 그림이에요" half_sent_row.content;
@@ -806,7 +873,7 @@ let test_discord_mentions_reject_broad_or_named_targets () =
        with
        | Error _ -> ()
        | Ok _ -> failf "Discord accepted unsafe mention target %S" value)
-    [ "@everyone"; "Vincent"; "<@123>" ]
+    [ "@everyone"; "Vincent"; "<@123>"; "0"; "0001"; "18446744073709551616" ]
 
 let test_dashboard_rejects_nonempty_mentions () =
   match
@@ -882,7 +949,7 @@ let test_mentions_require_exact_resolved_target_roster () =
         ~speaker_id:"UOTHER"
     ]
   in
-  check (result unit string) "current Discord participant is allowed" (Ok ())
+  check (result unit reject) "current Discord participant is allowed" (Ok ())
     (SP.validate_user_mentions_against_roster
        ~target:(SP.To_discord { channel_id = "D-current" })
        ~messages
@@ -893,9 +960,10 @@ let test_mentions_require_exact_resolved_target_roster () =
        ~messages
        [ "9999999999" ]
    with
-   | Error message ->
+   | Error (SP.Outside_roster message) ->
      check bool "cross-channel id is named" true
        (Astring.String.is_infix ~affix:"9999999999" message)
+   | Error (SP.Member_lookup_failed _) -> fail "Discord used the Slack member lookup"
    | Ok () -> fail "cross-channel Discord participant was mentionable");
   let slack_messages =
     [ roster_message
@@ -918,7 +986,7 @@ let test_mentions_require_exact_resolved_target_roster () =
         ~speaker_id:"UOTHERCHANNEL"
     ]
   in
-  check (result unit string) "same-channel cross-thread Slack participant is allowed" (Ok ())
+  check (result unit reject) "same-channel cross-thread Slack participant is allowed" (Ok ())
     (SP.validate_user_mentions_against_roster
        ~target:
          (SP.To_slack
@@ -928,7 +996,7 @@ let test_mentions_require_exact_resolved_target_roster () =
             })
        ~messages:slack_messages
        [ "UOTHERTHREAD" ]);
-  check (result unit string) "Slack subteam user-group id is allowed" (Ok ())
+  check (result unit reject) "Slack subteam user-group id is allowed" (Ok ())
     (SP.validate_user_mentions_against_roster
        ~target:
          (SP.To_slack
@@ -977,12 +1045,12 @@ let test_slack_mentions_fall_back_to_channel_members () =
     asked := wanted :: !asked;
     answer
   in
-  check (result unit string) "a roster id asks no one" (Ok ())
+  check (result unit reject) "a roster id asks no one" (Ok ())
     (SP.validate_user_mentions_against_roster
        ~slack_channel_members:(members (Error "not asked"))
        ~target:slack_target ~messages:[ slack_speaker "USPOKE" ] [ "USPOKE" ]);
   check (list (list string)) "members not read" [] !asked;
-  check (result unit string) "a silent member is mentionable" (Ok ())
+  check (result unit reject) "a silent member is mentionable" (Ok ())
     (SP.validate_user_mentions_against_roster
        ~slack_channel_members:(members (Ok [ "USILENT" ]))
        ~target:slack_target ~messages:[ slack_speaker "USPOKE" ]
@@ -993,20 +1061,21 @@ let test_slack_mentions_fall_back_to_channel_members () =
        ~slack_channel_members:(members (Ok [ "USILENT" ]))
        ~target:slack_target ~messages:[] [ "USILENT"; "UOUTSIDE" ]
    with
-   | Error message ->
+   | Error (SP.Outside_roster message) ->
      check bool "the outsider is named" true
        (Astring.String.is_infix ~affix:"UOUTSIDE" message);
      check bool "the member is not" false
        (Astring.String.is_infix ~affix:"USILENT" message)
+   | Error (SP.Member_lookup_failed _) -> fail "the member lookup succeeded"
    | Ok () -> fail "an id outside the channel was mentionable");
   (match
      SP.validate_user_mentions_against_roster
-       ~slack_channel_members:(members (Error "missing_scope"))
+       ~slack_channel_members:(members (Error (Slack_rest_client.refusal_of_code "missing_scope")))
        ~target:slack_target ~messages:[] [ "USILENT" ]
    with
-   | Error message ->
-     check bool "Slack's reason ends the rejection" true
-       (Astring.String.is_infix ~affix:"missing_scope" message)
+   | Error (SP.Member_lookup_failed (Slack_rest_client.Slack_api { error; _ })) ->
+     check string "Slack's reason is preserved" "missing_scope" error
+   | Error _ -> fail "lookup failure lost Slack's reason"
    | Ok () -> fail "a failed members read admitted the mention");
   asked := [];
   (match
@@ -1050,6 +1119,20 @@ let test_channel_members_reads_until_every_id_is_seen () =
    | Error (Slack_rest_client.Other _) -> ()
    | Error other -> failf "unexpected error: %a" Slack_rest_client.pp_error other
    | Ok found -> failf "a read cut short answered %s" (String.concat "," found));
+  let withdrawn ~cursor =
+    match cursor with
+    | None -> Ok (members_page ~next_cursor:"p2" [ "UA" ])
+    | Some _ ->
+      Slack_rest_client.conversations_members ~authorize:(fun () -> false)
+        ~token:"xoxb-fixture" ~channel_id:"C1" ~cursor ()
+  in
+  (match
+     SP.validate_user_mentions_against_roster
+       ~slack_channel_members:(M.among ~fetch_page:withdrawn)
+       ~target:slack_target ~messages:[] [ "UA"; "UB" ]
+   with
+   | Error (SP.Member_lookup_failed Slack_rest_client.Delivery_withdrawn) -> ()
+   | Error _ | Ok () -> fail "a withdrawn lookup must discard even the first page");
   let refused ~cursor:_ = Error (Slack_rest_client.refusal_of_code "not_in_channel") in
   match M.among ~fetch_page:refused [ "UA" ] with
   | Error (Slack_rest_client.Slack_api { error; _ }) ->
@@ -1299,6 +1382,117 @@ let discord_bindings_file ~base_path =
   Filename.concat dir Common.connector_bindings_filename
 ;;
 
+let test_registered_post_context () =
+  let module Discord = Channel_gate_discord_state in
+  let module Replay = Masc.Keeper_connector_post_replay in
+  let module Attention = Masc.Keeper_external_attention in
+  let module Activity = Masc.External_activity in
+  let base_path = Filename.temp_dir "post-context-" "" in
+  let keeper_name = "reporter" in
+  let parent = "123456789012345678" and thread = "223456789012345678" in
+  let unknown = "323456789012345678" and guild = "423456789012345678" in
+  Masc_test_deps.with_workspace base_path @@ fun () ->
+  Eio_main.run @@ fun env ->
+  Fun.protect ~finally:(fun () ->
+    Discord.unregister_thread ~thread_id:thread;
+    Slack_apps.set_keeper_apps ~folder_problems:[] [];
+    Fs_compat.remove_tree base_path) @@ fun () ->
+  if not (Fs_compat.has_fs ()) then Fs_compat.set_fs (Eio.Stdenv.fs env);
+  let config = Masc.Workspace.default_config base_path in
+  ignore (Masc.Workspace.init config ~agent_name:(Some "post-context"));
+  let meta = Masc_test_deps.meta_of_json_fixture
+      (`Assoc ["name", `String keeper_name; "always_allow", `Bool true]) |> Result.get_ok in
+  Fs_compat.save_file (discord_bindings_file ~base_path)
+    (discord_channel_bindings_json [parent, keeper_name; unknown, keeper_name]);
+  Discord.register_channel_guild ~channel_id:parent ~guild_id:guild |> Result.get_ok;
+  Discord.register_thread ~thread_id:thread ~parent_channel_id:parent;
+  let origin = Keeper_continuation_channel.discord ~guild_id:(Some "other")
+      ~channel_id:"source" ~parent_channel_id:(Some "elsewhere") ~thread_id:(Some "source")
+      ~user_id:"100001" () |> Result.get_ok in
+  let post connector channel_id content ?continuation_channel ?discord_send ?slack_send ?blocks () =
+    let input = Replay.connector_post_gate_input ~connector ~channel_id ~content ~mention_user_ids:[] ?blocks () in
+    let replay = match Replay.connector_post_replay_of_gate_input input with
+      | Ok value -> value | Error detail -> fail detail in
+    let result = Masc.Keeper_tool_in_process_runtime.For_testing.replay_connector_post_with_senders
+        ~config ~meta ?continuation_channel ?discord_send ?slack_send replay in
+    check bool content true (result.disposition = Tool_result.Completed ()) in
+  let discord_send ~channel_id ~content:_ ~reply_to_message_id ~mention_user_ids:_ ~attachments:_
+      ~on_posted:_ ~on_file_post:_ =
+    check (option string) "no reply address from the source" None reply_to_message_id;
+    Ok ("sent-" ^ channel_id) in
+  let receive source_label conversation_id surface message_id content_preview =
+    let item : Attention.item =
+      { event_id = message_id; dedupe_key = message_id; keeper_name; source_label
+      ; conversation = { conversation_id; surface }
+      ; external_message = Some { surface; message_id; reply_to_message_id = None }
+      ; actor = { actor_id = Some "U1"; display_name = None; authority = Store.External; account = None }
+      ; urgency = Mention; content_preview; content_ref = None; received_at = 1.
+      ; metadata = []; attachments = None } in
+    check bool content_preview true (Attention.record ~base_path item = `Recorded) in
+  let discord_surface channel_id parent_channel_id =
+    Masc.Surface_ref.Discord { guild_id = Some guild; channel_id; channel_name = None
+      ; parent_channel_id; thread_id = Option.map (fun _ -> channel_id) parent_channel_id } in
+  let discord_id channel_id = Masc.Keeper_discord_conversation.id ~guild_id:(Some guild) ~channel_id in
+  post "discord" parent "parent" ~continuation_channel:origin ~discord_send ();
+  receive "discord" (discord_id parent) (discord_surface parent None) "msg-one" "parent answer";
+  post "discord" thread "thread" ~discord_send ();
+  receive "discord" (discord_id thread) (discord_surface thread (Some parent)) "msg-two" "thread answer";
+  (* A previous post cannot supply the missing guild or convert an unknown
+     channel into a direct message. *)
+  Store.append_assistant_message ~base_dir:base_path ~keeper_name ~content:"old channel"
+    ~surface:(discord_surface unknown (Some parent)) ~conversation_id:(discord_id unknown) ();
+  post "discord" unknown "unknown" ~continuation_channel:origin ~discord_send ();
+  let bot : Slack_app.bot_identity =
+    { bot_user_id = "UREPORTER"; team_id = "TNEW"; bot_app_id = "AREPORTER"
+    ; bot_name = None; team_name = None } in
+  Slack_apps.set_keeper_apps ~folder_problems:[] [keeper_name, Slack_apps.Starting { bot_token = "local" }];
+  Slack_apps.claim_keeper_hello ~keeper_name ~bot ~app_id:(Some bot.bot_app_id) |> Result.get_ok;
+  let slack_surface team_id thread_ts =
+    Masc.Surface_ref.Slack { team_id = Some team_id; channel_id = "CTARGET"; thread_ts; channel_name = None } in
+  Store.append_assistant_message ~base_dir:base_path ~keeper_name ~content:"old workspace"
+    ~surface:(slack_surface "TOLD" None) ~conversation_id:"old" ();
+  let continuation_channel =
+    Keeper_continuation_channel.slack ~sender_team_id:(Some bot.team_id) ~team_id:(Some bot.team_id)
+      ~channel_id:"CSOURCE" ~thread_ts:(Some "1600000000.000200") ~user_id:"U1" |> Result.get_ok in
+  let root = "1700000000.000100" in
+  let blocks = Masc.Keeper_chat_slack.message_blocks_of_text ~mention_user_ids:[] "report" in
+  post "slack" "CTARGET" "report" ~continuation_channel ~blocks
+    ~slack_send:(fun ~thread_ts ~channel:_ ~content:_ ~blocks:_ ~mention_user_ids:_ ->
+      check (option string) "new root" None thread_ts;
+      Ok (Some root)) ();
+  receive "slack" "slack:channel:CTARGET" (slack_surface bot.team_id (Some root))
+    "1700000000.000200" "report answer";
+  let history = Store.load ~base_dir:base_path ~keeper_name in
+  let conversation text =
+    let row = List.find (fun (row : Store.chat_message) -> String.equal row.content text) history in
+    row.conversation_id in
+  check (list (option string)) "conversation ids use the current destination"
+    [Some (discord_id parent); Some (discord_id thread); None; Some "slack:channel:CTARGET"]
+    (List.map conversation ["parent"; "thread"; "unknown"; "report"]);
+  let readers = Option.to_list (Activity.keeper keeper_name) in
+  let open Yojson.Safe.Util in
+  let rows = Activity.page ~base_path ~readers ~before:None |> Result.get_ok
+    |> Masc.External_activity_message.enrich_page ~base_path |> member "entries" |> to_list in
+  let entry text =
+    match List.find_opt (fun row -> member "text" (member "message" row) = `String text) rows with
+    | Some row -> row
+    | None -> failf "missing activity for %s" text in
+  let context text = entry text |> member "message" |> member "context" in
+  let group tenant text =
+    let answer = text ^ " answer" in
+    let key text = entry text |> member "tenant_id" |> to_string, context text |> member "id" |> to_string in
+    let writer text = entry text |> member "message" |> member "writer" |> to_string in
+    check string "received at the target" tenant (fst (key answer));
+    check (pair string string) "writers" ("keeper", "sender") (writer text, writer answer);
+    check (pair string string) text (key answer) (key text) in
+  group guild "parent";
+  group guild "thread";
+  group bot.team_id "report";
+  check bool "a thread stays apart from the parent" true (context "thread" <> context "parent");
+  check bool "an unknown channel stays ungrouped" true
+    (member "tenant_id" (entry "unknown") = `Null && context "unknown" = `Null)
+;;
+
 (* Two channels are bound, so a reaction without channel_id resolves only
    through the conversation in hand: a thread under a bound channel. The gate
    is Manual, so an accepted reaction waits there instead of reaching Discord. *)
@@ -1375,20 +1569,20 @@ let test_reaction_channel_comes_from_the_conversation () =
        in
        (* The approval queue holds the channel that was chosen, so a reaction
           in a thread that pinned its parent would show here. *)
-       let queued_channels () =
+       let pending () =
          match
            Masc.Keeper_approval_queue.list_pending_dashboard_json_for_workspace
              ~base_path:config.base_path
          with
          | Error error ->
            fail (Masc.Keeper_approval_queue_result.storage_error_to_string error)
-         | Ok entries ->
-           List.sort String.compare
-             (List.map
-                (fun entry ->
-                   Yojson.Safe.Util.(
-                     entry |> member "input" |> member "channel_id" |> to_string))
-                entries)
+         | Ok entries -> entries
+       in
+       let queued_channel entry =
+         Yojson.Safe.Util.(entry |> member "input" |> member "channel_id" |> to_string)
+       in
+       let queued_channels () =
+         List.map queued_channel (pending ()) |> List.sort String.compare
        in
        waits "a reaction in the conversation's thread"
          (react ~continuation_channel:thread []);
@@ -1420,12 +1614,26 @@ let test_reaction_channel_comes_from_the_conversation () =
        (* A thread the gateway registered under a bound channel takes a post,
           and no thread starts inside it. *)
        let registered = "723456789012345678" in
+       let before_registration =
+         Keeper_continuation_channel.discord
+           ~guild_id:(Some "523456789012345678") ~channel_id:registered
+           ~parent_channel_id:None ~thread_id:None ~user_id:"623456789012345678" ()
+         |> Result.get_ok
+       in
        Channel_gate_discord_state.register_thread ~thread_id:registered
          ~parent_channel_id:"223456789012345678";
        Fun.protect
          ~finally:(fun () ->
            Channel_gate_discord_state.unregister_thread ~thread_id:registered)
          (fun () ->
+            waits "a reaction in the newly registered thread"
+              (react ~continuation_channel:before_registration []);
+            let entry = List.find (fun entry -> queued_channel entry = registered) (pending ()) in
+            let route = Yojson.Safe.Util.member "continuation_channel" entry
+                        |> Keeper_continuation_channel.of_yojson |> Result.get_ok in
+            check bool "the approval keeps the learned parent" true
+              (route = Keeper_continuation_channel.discord_thread_parent before_registration
+                         ~parent_channel_id:"223456789012345678");
             waits "a post into a registered thread"
               (Masc.Keeper_tool_in_process_runtime.handle_surface_post_with_outcome ~config
                  ~meta
@@ -1459,12 +1667,12 @@ let test_reaction_channel_comes_from_the_conversation () =
        (match Masc.Keeper_gate_mode.set config ~actor:"operator" Masc.Keeper_gate_mode.Always_allow with
         | Ok (_ : Masc.Keeper_gate_mode.change) -> ()
         | Error detail -> fail detail);
-       let approved =
+       let approved_reaction channel_id =
          match
            Masc.Keeper_surface_reaction.of_gate_input
              (`Assoc
                 [ "connector", `String "discord"
-                ; "channel_id", `String "123456789012345678"
+                ; "channel_id", `String channel_id
                 ; "message_id", `String "400000000000000001"
                 ; "emoji", `String "👀"
                 ])
@@ -1472,6 +1680,31 @@ let test_reaction_channel_comes_from_the_conversation () =
          | Ok reaction -> reaction
          | Error detail -> fail detail
        in
+       let module State = Channel_gate_discord_state in
+       let module Rest = Discord_rest_client in
+       State.register_thread ~thread_id:registered ~parent_channel_id:"223456789012345678";
+       Fun.protect ~finally:(fun () -> State.unregister_thread ~thread_id:registered) (fun () ->
+         let attempts = ref 0 in
+         let discord_react ~authorize ~channel_id ~message_id:_ ~emoji:_ =
+           check string "the reaction goes to the thread" registered (Rest.snowflake_to_string channel_id);
+           Rest.with_rate_limit_wait ~authorize ~clock:(Eio.Stdenv.clock env) (fun () ->
+             incr attempts;
+             (* Both parents belong to alice. A retry must still keep the first one. *)
+             State.register_thread ~thread_id:registered ~parent_channel_id:"123456789012345678";
+             Error (Rest.Rate_limited { request_id = "first"; retry_after_sec = 0. }))
+           |> Result.map_error (fun error -> State.Rest_error error)
+         in
+         let replay =
+           Masc.Keeper_tool_in_process_runtime.For_testing.replay_connector_reaction_with_sender
+             ~config ~meta ~continuation_channel:before_registration ~discord_react
+             (approved_reaction registered)
+         in
+         check int "the learned parent authorizes only the first attempt" 1 !attempts;
+         (match replay.disposition, replay.failure_effect_disposition with
+          | Tool_result.Failed _, Tool_result.Proven_pre_effect -> ()
+          | (Tool_result.Completed () | Tool_result.Deferred () | Tool_result.Failed _), _ ->
+            fail "the conflicting parent did not withdraw the retry before sending"));
+       let approved = approved_reaction "123456789012345678" in
        Fs_compat.save_file bindings
          (discord_channel_bindings_json [ "223456789012345678", "alice" ]);
        refused "a channel unbound since approval" ~reason:"is not bound to keeper"
@@ -1617,6 +1850,21 @@ let test_slack_reaction_goes_through_the_keepers_own_app () =
          | Ok reaction -> reaction
          | Error detail -> fail detail
        in
+       (* The app is live, but this DM has no verified sender team. Both
+          approved operations reach the transport's pre-send check. *)
+       let withdrawn label (result : Masc.Keeper_tool_execution.t) =
+         match result.disposition, result.failure_effect_disposition with
+         | Tool_result.Failed _, Tool_result.Proven_pre_effect -> ()
+         | (Tool_result.Completed () | Tool_result.Deferred () | Tool_result.Failed _), _ ->
+           failf "%s was not recorded as unsent: %s" label result.raw_output
+       in
+       withdrawn "reaction"
+         (Masc.Keeper_tool_in_process_runtime.replay_connector_reaction_with_outcome
+            ~config ~meta ~continuation_channel:dm_turn approved);
+       withdrawn "session close"
+         (Masc.Keeper_tool_in_process_runtime.replay_connector_slack_session_with_outcome
+            ~config ~meta ~continuation_channel:dm_turn
+            { channel_id = "D777"; thread_ts = "1712345678.000100"; action = Close });
        Slack_apps.set_keeper_apps ~folder_problems:[] [];
        refused "an approved reaction of a Keeper whose app is gone"
          ~reason:"no Slack app of its own"
@@ -1627,6 +1875,53 @@ let test_slack_reaction_goes_through_the_keepers_own_app () =
    is open, but Replay_slack_post re-validates the target after approval: a
    Keeper whose app is gone or not verified when the replay runs fails closed
    as Proven_pre_effect without invoking Slack HTTP. *)
+let check_slack_post_receipts ~base_path ~config ~meta =
+  let module Replay = Masc.Keeper_connector_post_replay in
+  let module Slack = Masc.Keeper_chat_slack in
+  let post ?thread_ts ?blocks ~ts content =
+    let blocks = match blocks with
+      | Some blocks -> blocks
+      | None -> Slack.message_blocks_of_text ~mention_user_ids:[] content in
+    let input = Replay.connector_post_gate_input ~connector:"slack" ~channel_id:"COTHER99"
+        ~content ~mention_user_ids:[] ?thread_ts ~blocks () in
+    let replay = match Replay.connector_post_replay_of_gate_input input with
+      | Ok replay -> replay
+      | Error detail -> fail detail in
+    let result =
+      Masc.Keeper_tool_in_process_runtime.For_testing.replay_connector_post_with_senders
+        ~config ~meta ~slack_send:(fun ~thread_ts:address ~channel:_ ~content:_ ~blocks:_ ~mention_user_ids:_ ->
+          check (option string) "sent to the requested thread" thread_ts address;
+          Ok (Some ts)) replay in
+    check bool "Slack accepted the post" true (result.disposition = Tool_result.Completed ()) in
+  let first = "1700000000.000100" and second = "1700000000.000200" in
+  let section = Yojson.Safe.from_string
+    {|{"type":"section","text":{"type":"plain_text","text":"A & B <report>"}}|} in
+  let picture = "![Report](https://example.org/report.png)" in
+  post ~ts:first ~blocks:[section] "notification";
+  post ~ts:second picture;
+  post ~ts:"1700000000.000300" ~thread_ts:first "first reply";
+  post ~ts:"1700000000.000400" ~thread_ts:second "second reply";
+  let open Yojson.Safe.Util in
+  let readers = Option.to_list (Masc.External_activity.keeper meta.name) in
+  let rows = match Masc.External_activity.page ~base_path ~readers ~before:None with
+    | Error _ -> fail "could not read Slack activity"
+    | Ok page -> Masc.External_activity_message.enrich_page ~base_path page
+                 |> member "entries" |> to_list |> List.map (member "message") in
+  let message text =
+    match List.find_opt (fun row -> member "text" row = `String text) rows with
+    | Some row -> row
+    | None -> failf "missing Slack receipt for %s" text in
+  let context text = message text |> member "context" |> member "id" |> to_string in
+  check string "first reply stays with the first root" (context "notification") (context "first reply");
+  check string "second reply stays with the second root" (context picture) (context "second reply");
+  check bool "two posts open different threads" false (context "notification" = context picture);
+  check bool "plain messages keep their preview" true (member "blocks" (message "first reply") = `Null);
+  check string "the visible section survives its notification fallback"
+    "A &amp; B &lt;report&gt;"
+    (message "notification" |> member "blocks" |> index 0 |> member "text" |> to_string);
+  check (list string) "Slack and Markdown share one image" ["https://example.org/report.png"]
+    (message picture |> member "blocks" |> to_list |> List.map (fun block -> member "url" block |> to_string))
+
 let test_slack_post_replay_revalidates_route_after_approval () =
   let base_path = Filename.temp_dir "surface-post-slack-replay-" "" in
   Masc_test_deps.with_workspace base_path
@@ -1670,6 +1965,22 @@ let test_slack_post_replay_revalidates_route_after_approval () =
         with
         | Ok () -> ()
         | Error _ -> fail "claim_keeper_hello for alice failed");
+       (* One Markdown block and a picture per paragraph exceed Slack's
+          limit. The gate must pin exactly the list the live sender uses. *)
+       let module Slack = Masc.Keeper_chat_slack in
+       let content =
+         List.init SP.max_rich_blocks (fun i -> Printf.sprintf "![plot](https://example.org/%d.png)" i)
+         |> String.concat "\n\n"
+       in
+       let generated = Slack.message_blocks_of_text ~mention_user_ids:[] content in
+       check bool "the full image list overflows the file-message limit" true
+         (Result.is_error (SP.slack_file_message_blocks_fit generated));
+       check bool "explicit blocks cannot use the generated-content allowance" true
+         (Result.is_error (SP.blocks_of_args ~surface:"slack" (`Assoc ["blocks", `List generated])));
+       let expected =
+         Slack.For_testing.build_message_body ~channel:"COTHER99" ~content ~blocks:generated ()
+         |> Yojson.Safe.from_string |> Yojson.Safe.Util.member "blocks" |> Yojson.Safe.Util.to_list
+       in
        let queued_result =
          Masc.Keeper_tool_in_process_runtime.handle_surface_post_with_outcome
            ~config
@@ -1678,7 +1989,7 @@ let test_slack_post_replay_revalidates_route_after_approval () =
              (`Assoc
                 [ "surface", `String "slack"
                 ; "channel_id", `String "COTHER99"
-                ; "content", `String "hello from own app"
+                ; "content", `String content
                 ])
            ()
        in
@@ -1714,15 +2025,23 @@ let test_slack_post_replay_revalidates_route_after_approval () =
            ~config
            ~meta
            ~slack_send:
-             (fun ~thread_ts:_ ~channel ~content:_ ~blocks:_ ~mention_user_ids:_ ->
+             (fun ~thread_ts:_ ~channel ~content:_ ~blocks ~mention_user_ids:_ ->
                check string "own-app replay targets COTHER99" "COTHER99" channel;
+               check bool "replay preserves the wire blocks and omission notice" true
+                 (List.equal Yojson.Safe.equal expected blocks);
                sent_while_own_app := true;
-               Ok ())
+               Ok None)
            replay
        in
        check bool "own-app replay completed" true
          (own_app_result.disposition = Tool_result.Completed ());
        check bool "own-app replay invoked sender" true !sent_while_own_app;
+       let expected_chat = Slack.posted_document expected |> Masc.Keeper_chat_blocks.parse_text_to_blocks in
+       check bool "history matches the approved document" true
+         (Store.load ~base_dir:base_path ~keeper_name:meta.name
+          |> List.exists (fun (row : Store.chat_message) ->
+            String.equal row.content content && row.blocks = Some expected_chat));
+       check_slack_post_receipts ~base_path ~config ~meta;
        (* Before replay, alice's app file is gone. Replaying COTHER99 must
           fail closed before any Slack HTTP call. *)
        Slack_apps.set_keeper_apps ~folder_problems:[] [];
@@ -1742,7 +2061,7 @@ let test_slack_post_replay_revalidates_route_after_approval () =
            ~slack_send:
              (fun ~thread_ts:_ ~channel:_ ~content:_ ~blocks:_ ~mention_user_ids:_ ->
                sent_after_switch := true;
-               Ok ())
+               Ok None)
            replay
        in
        check bool "replay without an app does not send" false !sent_after_switch;
@@ -1773,7 +2092,7 @@ let test_slack_post_replay_revalidates_route_after_approval () =
            ~slack_send:
              (fun ~thread_ts:_ ~channel:_ ~content:_ ~blocks:_ ~mention_user_ids:_ ->
                sent_while_verifying := true;
-               Ok ())
+               Ok None)
            replay
        in
        check bool "Verifying own-app replay does not send" false !sent_while_verifying;
@@ -1905,6 +2224,165 @@ let test_discord_attachments_held_before_approval () =
        check bool "the promoted sound is durable" true
          (retention_of wav_id = Attachment_store.Durable))
 
+let test_approved_components () =
+  let module Replay = Masc.Keeper_connector_post_replay in
+  let components text = `List [ Discord_components.display text ] in
+  let content = "요약" in
+  let fields = [ "components", components "비공개" ] in
+  let decode ?(surface = "discord") ?(question = false)
+      ?(files = SP.Text_only) ?(redact = Fun.id) fields =
+    Replay.discord_document_of_args ~surface ~content ~question ~mention_user_ids:[]
+      ~files ~redact (`Assoc fields)
+  in
+  let refuse label result = check bool label true (Result.is_error result) in
+  refuse "Slack uses blocks" (decode ~surface:"slack" fields);
+  refuse "host controls cannot be overridden" (decode ~question:true fields);
+  refuse "no voice components" (decode ~files:(SP.Voice_message "a") fields);
+  refuse "no duplicate input" (decode (fields @ fields));
+  refuse "only MASC sets flags" (decode [ "flags", `Int 0 ]);
+  refuse "redaction cannot invalidate layout" (decode ~redact:(fun _ -> `List []) fields);
+  let document = match decode ~redact:(fun _ -> components "공개") fields with
+    | Ok (Some document) -> document
+    | Ok None -> fail "lost the presentation"
+    | Error detail -> fail detail
+  in
+  let input = Replay.connector_post_gate_input ~connector:"discord" ~channel_id:"42"
+    ~content ~mention_user_ids:[] ~document () in
+  check bool "only the redacted component goes for approval" true
+    (Yojson.Safe.Util.member "components" input = components "공개");
+  let decode = Replay.connector_post_replay_of_gate_input in
+  (match decode input with
+   | Ok (Replay.Replay_discord_post { document = Some from_gate; _ }) ->
+     check string "same body" "요약\n\n공개" (Discord_document.text from_gate)
+   | Ok _ -> fail "approved input lost the document"
+   | Error detail -> fail detail);
+  let changed value =
+    `Assoc (("components", value) :: List.remove_assoc "components" (Yojson.Safe.Util.to_assoc input))
+  in
+  let control = Yojson.Safe.from_string
+    {|[{"type":1,"components":[{"type":2,"style":1,"label":"click","custom_id":"submit"}]}]|} in
+  refuse "approved controls still need a host question" (decode (changed control));
+  refuse "file must be approved" (decode (changed (`List [Discord_components.file ~url:"attachment://a"])))
+;;
+
+let load_upload_approvals ~base_path =
+  match Masc.Keeper_approval_queue.install_persistence ~base_path with
+  | Ok (_ : Masc.Keeper_approval_queue_result.install_report) -> ()
+  | Error error -> fail (Masc.Keeper_approval_queue_result.install_error_to_string error)
+;;
+
+let install_upload_approval ~config ~meta ~base_path =
+  (match Masc.Keeper_meta_store.replace_snapshot config meta with
+   | Ok () -> ()
+   | Error detail -> fail detail);
+  load_upload_approvals ~base_path;
+  (match Masc.Keeper_gate_mode.set config ~actor:"operator" Masc.Keeper_gate_mode.Manual with
+   | Ok (_ : Masc.Keeper_gate_mode.change) -> ()
+   | Error detail -> fail detail)
+;;
+
+let resolve_held_post ~base_path =
+  let module Approval = Masc.Keeper_approval_queue in
+  Approval.For_testing.reset_runtime_state ();
+  load_upload_approvals ~base_path;
+  let pending = match Approval.list_pending_entries_for_workspace ~base_path with
+    | Ok [entry] -> entry
+    | Ok _ | Error _ -> fail "expected one persisted connector post" in
+  let id = pending.id and continuation_channel = pending.continuation_channel in
+  let replay =
+    match Masc.Keeper_tool_in_process_runtime.connector_post_replay_of_gate_input pending.input with
+    | Ok replay -> replay
+    | Error detail -> fail detail
+  in
+  (match Approval.resolve_with_policy ~base_path ~id
+      ~decision:Keeper_approval_queue_rules_types.Decision.Approve
+      ~source:Keeper_approval_queue_rules_types.Human_operator () with
+   | Ok _ -> ()
+   | Error error -> fail (Approval.resolve_error_to_string error));
+  let gate_grant =
+    Masc.Keeper_gate.cycle_grant_of_resolution
+      { approval_id = id; decision = Hitl_approved; channel = continuation_channel }
+    |> Option.get in
+  id, continuation_channel, gate_grant, replay
+;;
+
+let confirmed_uploads ~base_path =
+  let readers = Option.to_list (Masc.External_activity.keeper "alice") in
+  let rows = match Masc.External_activity.page ~base_path ~readers ~before:None with
+    | Error _ -> fail "could not read post activity"
+    | Ok page ->
+      let open Yojson.Safe.Util in
+      Masc.External_activity_message.enrich_page ~base_path page
+      |> member "entries" |> to_list
+      |> List.filter_map (fun row -> match member "state" row with
+        | `String "confirmed" -> Some (member "message" row)
+        | _ -> None) in
+  rows
+;;
+
+let uploaded_names message =
+  Yojson.Safe.Util.(member "attachments" message |> to_list
+    |> List.map (fun file -> member "name" file |> to_string))
+;;
+
+let replay_approved_document ~config ~base_path ~meta ~hidden_id ~attachment_id =
+  let module Approval = Masc.Keeper_approval_queue in
+  let id, continuation_channel, gate_grant, replay = resolve_held_post ~base_path in
+  let posted = ref 0 in
+  let discord_document_send ~on_file_post request =
+    let url, _headers, body = Discord_rest_client.build_document_request ~token:"unused" request in
+    check string "gate channel" (Discord_rest_client.api_base ^ "/channels/123456789012345678/messages") url;
+    let contains piece = String_util.contains_substring body piece in
+    check bool "spoiler file delivered" true
+      (contains "attachment://file-1.mid" && contains tiny_midi);
+    check bool "gallery uses uploaded filename" true (contains "attachment://file-2.png");
+    check bool "local IDs stay local" false (contains attachment_id || contains hidden_id);
+    check bool "stored filenames stay local" false
+      (contains "added-while-pending.png" || contains "private.mid");
+    check bool "authored description preserved" true (contains "증가 추세");
+    check bool "attached PNG" true (contains tiny_png);
+    incr posted;
+    discord_file_sent ~on_file_post "377700000000000001"
+  in
+  let post () =
+    Masc.Keeper_tool_in_process_runtime.For_testing.replay_connector_post_with_senders
+      ~config ~meta ~continuation_channel ~gate_grant ~discord_document_send replay in
+  let result = post () in
+  (match result.disposition with
+   | Tool_result.Completed () -> ()
+   | Tool_result.Failed _ | Tool_result.Deferred () -> fail result.raw_output);
+  assert_post_group ~base_path ~keeper:"alice" ~service:"discord"
+    ~expected:"confirmed" ~count:2 ["377700000000000001"];
+  check bool "the exact grant was consumed" true
+    (Approval.approved_resolution_state ~base_path ~id = Ok Masc.Keeper_approval_queue_result.Resolution_consumed);
+  ignore (post ());
+  check int "one grant, one post" 1 !posted;
+  let history = match Store.load_all_result ~base_dir:base_path ~keeper_name:"alice" with
+    | Error _ -> fail "could not read Discord post history"
+    | Ok rows ->
+      List.concat_map (fun (row : Store.chat_message) ->
+        Option.value row.blocks ~default:[]
+        |> List.filter_map (function
+          | Masc.Keeper_chat_blocks.Attach file -> Some (file.name, file.src)
+          | _ -> None)) rows
+  in
+  check (list (pair string (option string))) "history pairs the second upload with its own ID"
+    ["file-2.png", Some (Attachment_store.url_of_id attachment_id)] history;
+  let rows = confirmed_uploads ~base_path in
+  match rows with
+  | [ message ] ->
+    let visible = Yojson.Safe.Util.(message |> member "text" |> to_string) in
+    check bool "display and alt text reach the timeline" true
+      (String_util.contains_substring visible "분기 매출"
+       && String_util.contains_substring visible "증가 추세");
+    check (list string) "timeline only shows files with a visible placement" ["file-2.png"]
+      (uploaded_names message);
+    let encoded = Yojson.Safe.to_string message in
+    check bool "timeline retains visible file" true (String_util.contains_substring encoded attachment_id);
+    check bool "timeline hides spoiler ID" false (String_util.contains_substring encoded hidden_id)
+  | _ -> failf "expected one confirmed post, got %d" (List.length rows)
+;;
+
 (* The target and mention checks run after the file check. A post either of
    them refuses leaves its files ephemeral, because promotion is the last step
    before the gate. Each refusal is also checked to come from that check, not
@@ -1912,7 +2390,7 @@ let test_discord_attachments_held_before_approval () =
    passes them all waits for an operator in Manual mode, and by then its file
    is durable. The Keeper has no always_allow, so a check that stopped
    refusing would end at the gate, not at Discord. *)
-let test_files_become_durable_only_at_the_gate () =
+let staged_post ~rich () =
   let base_path = Filename.temp_dir "surface-post-refused-" "" in
   let bindings = discord_bindings_file ~base_path in
   Masc_test_deps.with_workspace base_path
@@ -1934,53 +2412,46 @@ let test_files_become_durable_only_at_the_gate () =
          | Ok meta -> meta
          | Error detail -> fail detail
        in
-       (match Masc.Keeper_meta_store.replace_snapshot config meta with
-        | Ok () -> ()
-        | Error detail -> fail detail);
-       (match Masc.Keeper_approval_queue.install_persistence ~base_path with
-        | Ok (_ : Masc.Keeper_approval_queue_result.install_report) -> ()
-        | Error error -> fail (Masc.Keeper_approval_queue_result.install_error_to_string error));
-       (match Masc.Keeper_gate_mode.set config ~actor:"operator" Masc.Keeper_gate_mode.Manual with
-        | Ok (_ : Masc.Keeper_gate_mode.change) -> ()
-        | Error detail -> fail detail);
+       install_upload_approval ~config ~meta ~base_path;
        let store = Attachment_store.create ~base_path in
-       let id =
+       let ephemeral = Attachment_store.Ephemeral { keeper = "alice" } in
+       let put ?filename ?(retention = ephemeral) ~declared_mime bytes =
          match
-           Attachment_store.put ~declared_mime:"image/png" ~filename:"cat.png"
+           Attachment_store.put ~declared_mime ?filename ~retention
+             ~max_bytes:Discord_rest_client.max_message_request_bytes
              ~origin:Attachment_store.Model_generated ~created_by:"alice"
-             ~retention:(Attachment_store.Ephemeral { keeper = "alice" })
-             store ~bytes:tiny_png
+             store ~bytes
          with
-         | Ok (meta : Attachment_store.meta) -> meta.id
+         | Ok (meta : Attachment_store.meta) -> meta
          | Error error -> fail (Attachment_store.put_error_to_string error)
        in
-       let post fields =
+       let id = (put ~declared_mime:"image/png" tiny_png).id in
+       let post ~ids ?(content = "그림이에요") fields =
          Masc.Keeper_tool_in_process_runtime.handle_surface_post_with_outcome ~config ~meta
            ~args:
              (`Assoc
                 ([ "surface", `String "discord"
-                 ; "content", `String "그림이에요"
-                 ; "attachment_ids", `List [ `String id ]
+                 ; "content", `String content
+                 ; "attachment_ids", `List (List.map (fun id -> `String id) ids)
                  ]
                  @ fields))
            ()
        in
-       let retention () =
+       let retention id =
          match Attachment_store.get_meta store ~id with
          | Ok (Some (stored : Attachment_store.meta)) -> stored.retention
          | Ok None -> fail "the file vanished"
          | Error error -> fail (Attachment_store.get_error_to_string error)
        in
-       let refused label ~reason fields =
-         let result = post fields in
+       let refused ?(attachment = id) ?(others = []) ?content label ~reason fields =
+         let result = post ~ids:(attachment :: others) ?content fields in
          (match result.disposition, result.failure_effect_disposition with
           | Tool_result.Failed _, Tool_result.Proven_pre_effect -> ()
           | (Tool_result.Completed () | Tool_result.Deferred () | Tool_result.Failed _), _ ->
             failf "%s: not refused before any effect: %s" label result.raw_output);
          check bool (label ^ ": refused by that check") true
            (Astring.String.is_infix ~affix:reason result.raw_output);
-         check bool (label ^ ": the file stays ephemeral") true
-           (retention () = Attachment_store.Ephemeral { keeper = "alice" })
+         check bool (label ^ ": the file stays ephemeral") true (retention attachment = ephemeral)
        in
        refused "a channel not bound to the Keeper" ~reason:"is not bound to this keeper"
          [ "channel_id", `String "999999999999999999" ];
@@ -1988,14 +2459,89 @@ let test_files_become_durable_only_at_the_gate () =
          [ "channel_id", `String "123456789012345678"
          ; "mention_user_ids", `List [ `String "223456789012345678" ]
          ];
-       let waiting = post [ "channel_id", `String "123456789012345678" ] in
-       (match waiting.disposition with
-        | Tool_result.Deferred () -> ()
-        | Tool_result.Completed () | Tool_result.Failed _ ->
-          failf "a post that passed every check did not wait at the gate: %s"
-            waiting.raw_output);
-       check bool "a post waiting at the gate holds a durable file" true
-         (retention () = Attachment_store.Durable))
+       refused "unknown upload" ~reason:"attachment_ids"
+         [ "components", `List [ Discord_components.file ~url:"attachment://other" ] ];
+       refused "raw button callback" ~reason:"masc_ask"
+         [ "components", Yojson.Safe.from_string
+           {|[{"type":1,"components":[{"type":2,"style":1,"custom_id":"start"}]}]|} ];
+       let stage ids extras =
+         let waiting = post ~ids (("channel_id", `String "123456789012345678") :: extras) in
+         (match waiting.disposition with
+          | Tool_result.Deferred () -> ()
+          | Tool_result.Completed () | Tool_result.Failed _ ->
+            failf "a post that passed every check did not wait at the gate: %s"
+              waiting.raw_output);
+         check bool "a post waiting at the gate holds a durable file" true
+           (retention id = Attachment_store.Durable)
+       in
+       if not rich then (
+         let chunk = String.make Discord_rest_client.message_content_limit 'a' in
+         let wav = put ~declared_mime:"audio/wav" tiny_wav in
+         refused ~content:("\xff" ^ chunk) "invalid first chunk with a file" ~reason:"UTF-8" [];
+         refused ~attachment:wav.id ~content:(chunk ^ "\xe2\x82") "truncated voice caption"
+           ~reason:"UTF-8" [ "as_voice_message", `Bool true ];
+         check bool "neither caption requested approval" true
+           (Masc.Keeper_approval_queue.list_pending_entries_for_workspace ~base_path = Ok []);
+         refused "host-only metadata" ~reason:Uploads.field [ Uploads.field, `List [] ];
+         stage [id; store_opaque store] [];
+         let added = put ~retention:Attachment_store.Durable ~filename:"added-after-approval.png"
+           ~declared_mime:"image/png" tiny_png in
+         check (option string) "the same content now has a name" (Some "added-after-approval.png") added.filename;
+         let _, continuation_channel, gate_grant, replay = resolve_held_post ~base_path in
+         (match replay with
+          | Masc.Keeper_connector_post_replay.Replay_discord_post { input = `Assoc fields; _ } ->
+            check bool "new post includes a frozen name" true (List.mem_assoc Uploads.field fields)
+          | _ -> fail "expected a Discord file post");
+         let sent = ref [] in
+         let result =
+           Masc.Keeper_tool_in_process_runtime.For_testing.replay_connector_post_with_senders
+             ~config ~meta ~continuation_channel ~gate_grant
+             ~discord_send:(fun ~channel_id:_ ~content:_ ~reply_to_message_id:_ ~mention_user_ids:_
+                 ~attachments ~on_posted:_ ~on_file_post ->
+               (match attachments with
+                | Some (Channel_gate_discord_state.Uploads (file, [binary])) ->
+                  sent := (Discord_rest_client.upload_filename file,
+                           Discord_rest_client.upload_filename binary,
+                           Discord_rest_client.upload_media_type binary) :: !sent
+                | _ -> fail "expected both approved uploads");
+               discord_file_sent ~on_file_post "377700000000000002") replay
+         in
+         (match result.disposition with
+          | Tool_result.Completed () -> ()
+          | Tool_result.Deferred () | Tool_result.Failed _ -> fail result.raw_output);
+         check (list (triple string string string)) "Discord keeps approved names and opaque MIME"
+           ["file-1.png", "file-2.bin", "application/octet-stream"] !sent;
+         assert_post_group ~base_path ~keeper:"alice" ~service:"discord"
+           ~expected:"confirmed" ~count:2 ["377700000000000002"];
+         check (list string) "Discord timeline records the approved names" ["file-1.png"; "file-2.bin"]
+           (List.concat_map uploaded_names (confirmed_uploads ~base_path)))
+       else (
+         (* The raw files fit exactly, leaving no room for JSON or framing. *)
+         let padding = Discord_rest_client.max_message_request_bytes - 2 * String.length tiny_png in
+         let large = put ~retention:Attachment_store.Durable ~declared_mime:"image/png"
+           (tiny_png ^ String.make padding '\000') in
+         refused ~others:[large.id] "oversized ordinary post" ~reason:"25 MiB" [];
+         refused ~others:[large.id] "oversized presentation" ~reason:"25 MiB"
+           [ "components", `List [Discord_components.display "사진"] ];
+         check bool "oversized document never requested approval" true
+           (Masc.Keeper_approval_queue.list_pending_entries_for_workspace ~base_path = Ok []);
+         let hidden_id = (put ~filename:"private.mid" ~declared_mime:"audio/midi" tiny_midi).id in
+         let file id = Discord_components.file ~url:("attachment://" ^ id) in
+         let hidden = `Assoc [ "type", `Int 17; "spoiler", `Bool true;
+                               "components", `List [file hidden_id; file id] ] in
+         let item = `Assoc [ "media", `Assoc [ "url", `String ("attachment://" ^ id) ];
+                              "description", `String "증가 추세" ] in
+         stage [hidden_id; id]
+           [ "components", `List [ hidden; Discord_components.display "분기 매출";
+                                   `Assoc [ "type", `Int 12; "items", `List [item] ] ] ];
+         let renamed = put ~retention:Attachment_store.Durable ~filename:"added-while-pending.png"
+           ~declared_mime:"image/png" tiny_png in
+         check string "same approved bytes" id renamed.id;
+         check (option string) "filename added during approval" (Some "added-while-pending.png")
+           renamed.filename;
+         replay_approved_document ~config ~base_path ~meta ~hidden_id ~attachment_id:id))
+
+let test_files_become_durable_only_at_the_gate = staged_post ~rich:false
 
 (* keeper_voice_speak's clip becomes the Keeper's ephemeral attachment, and a
    voice post naming that id passes the check before approval. A clip that
@@ -2095,6 +2641,66 @@ let test_approved_discord_input_carries_files () =
   | Error _ -> ()
   | Ok _ -> fail "an approved input with a malformed id decoded"
 
+let test_upload_metadata () =
+  let module Store = Attachment_store in
+  let base_path = Filename.temp_dir "approval-metadata-" "" in
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path) @@ fun () ->
+  let store = Store.create ~base_path in
+  let put ?filename bytes =
+    match Store.put ?filename ~declared_mime:"text/plain" ~origin:Model_generated
+            ~created_by:"alice" ~retention:Durable store ~bytes with
+    | Ok stored -> stored
+    | Error detail -> fail (Store.put_error_to_string detail)
+  in
+  let first = put ~filename:"private.txt" "first" and second = put "second" in
+  let ids = [first.id; second.id] in
+  let approved = Uploads.capture ~base_path ~redact:(fun _ -> "공유.txt") ids |> Result.get_ok in
+  let fields = Uploads.fields approved in
+  check bool "unredacted file name omitted" false
+    (String_util.contains_substring (Yojson.Safe.to_string (`Assoc fields)) "private.txt");
+  let reopened = Uploads.decode ~ids fields |> Result.get_ok in
+  check (result string string) "redacted name" (Ok "공유.txt") (Uploads.filename reopened ~index:1 first);
+  let second = put ~filename:"new-name.txt" "second" in
+  check (result string string) "same approved bytes after rename" (Ok "file-2.txt")
+    (Uploads.filename reopened ~index:2 second);
+  let old = Uploads.decode ~ids [] |> Result.get_ok in
+  check (result string string) "old records never republish a current name" (Ok "file-1.txt")
+    (Uploads.filename old ~index:1 first);
+  let refused label outcome = check bool label true (Result.is_error outcome) in
+  refused "wrong file" (Uploads.filename reopened ~index:1 second);
+  refused "changed MIME" (Uploads.filename reopened ~index:1 {first with mime_type = "text/csv"});
+  refused "changed length" (Uploads.filename reopened ~index:1 {first with bytes = first.bytes + 1});
+  refused "repeated metadata" (Uploads.decode ~ids (fields @ fields));
+  refused "unexpected metadata" (Uploads.decode ~ids:[] fields);
+  refused "different order" (Uploads.decode ~ids:(List.rev ids) fields);
+  refused "missing upload" (Uploads.decode ~ids:[first.id] fields);
+  refused "wrong type" (Uploads.decode ~ids [Uploads.field, `String "file"]);
+  let raw attrs = [Uploads.field, `List [`Assoc attrs]] in
+  let valid = ["id", `String first.id; "mime_type", `String first.mime_type; "bytes", `Int first.bytes] in
+  let name value = "filename", `String value in
+  List.iter (fun attrs -> refused "invalid name or extra field"
+    (Uploads.decode ~ids:[first.id] (raw (attrs @ valid))))
+    [[name "../escape.txt"]; [name ""]; [name "a"; name "a"]; [name "a"; "unexpected", `Null]];
+  let sidecar = Filename.concat (Store.root_dir store)
+      (Printf.sprintf "meta/%s/%s.json" (String.sub first.sha256 0 2) first.sha256) in
+  let original = Yojson.Safe.from_file sidecar |> Yojson.Safe.Util.to_assoc in
+  let replace key value =
+    Yojson.Safe.to_file sidecar (`Assoc ((key, value) :: List.remove_assoc key original))
+  in
+  let capture () = Uploads.capture ~base_path ~redact:Fun.id [first.id] in
+  List.iter (fun mime ->
+    replace "mime_type" (`String mime);
+    refused "noncanonical MIME before approval" (capture ());
+    let attrs = name "file.txt" :: ("mime_type", `String mime) :: List.remove_assoc "mime_type" valid in
+    refused "noncanonical MIME in approval" (Uploads.decode ~ids:[first.id] (raw attrs)))
+    ["application/unknown"; "image/jpg"; "text/plain; charset=utf-8"; "APPLICATION/OCTET-STREAM"];
+  (* The sidecar and approval agree, but the actual blob is shorter. *)
+  replace "bytes" (`Int (first.bytes + 1));
+  let approved = capture () |> Result.get_ok in
+  refused "an inconsistent approved length cannot reach delivery"
+    (Uploads.load approved ~index:1 store ~id:first.id)
+;;
+
 let test_slack_files_args_and_replay () =
   let id c = "att_" ^ String.make 64 c in
   let decode ?(surface = "slack") fields =
@@ -2126,11 +2732,11 @@ let test_slack_files_args_and_replay () =
      | Ok (SP.Slack_files (_, rest)) -> List.length rest = 9
      | Ok SP.Slack_text_only | Error _ -> false);
   refused "eleventh Slack file" (decode [ distinct 11 ]);
-  let slack_input ?(blocks = []) files =
+  let slack_input ?approved ?(blocks = []) ?(thread_ts = Some "1700000000.000100") files =
     Masc.Keeper_connector_post_replay.connector_post_gate_input
       ~connector:"slack" ~channel_id:"CFILES" ~content:"차트 공유해요"
-      ~mention_user_ids:[ "U123ABC" ] ~thread_ts:"1700000000.000100"
-      ~blocks ~slack_files:files ()
+      ~mention_user_ids:[ "U123ABC" ] ?thread_ts
+      ~blocks ?approved ~slack_files:files ()
   in
   let divider = `Assoc [ "type", `String "divider" ] in
   let dividers n = List.init n (fun _ -> divider) in
@@ -2197,13 +2803,17 @@ let test_slack_files_args_and_replay () =
      check bool "text-only Slack gate input omits attachment_ids" false
        (List.mem_assoc "attachment_ids" fields)
    | _ -> fail "approved input is not an object");
+  let previous = Env_config_slack.connector_state () in
   let base_path = Filename.temp_dir "surface-post-slack-files-" "" in
   Masc_test_deps.with_workspace base_path
   @@ fun () ->
   Eio_main.run @@ fun env ->
+  Masc.Keeper_approval_queue.For_testing.reset_runtime_state ();
   Fun.protect
     ~finally:(fun () ->
+      Masc.Keeper_approval_queue.For_testing.reset_runtime_state ();
       Slack_apps.set_keeper_apps ~folder_problems:[] [];
+      Env_config_slack.configure_connector previous;
       Fs_compat.remove_tree base_path)
     (fun () ->
        if not (Fs_compat.has_fs ()) then Fs_compat.set_fs (Eio.Stdenv.fs env);
@@ -2287,10 +2897,17 @@ let test_slack_files_args_and_replay () =
           fail "a file post over 50 blocks must fail Proven_pre_effect");
        check bool "the refusal names the 51 blocks" true
          (Astring.String.is_infix ~affix:"carries 51 blocks" over_limit_res.raw_output);
+       let module F = Masc_test_rbac_fixture in
+       F.with_fixture ~base_path ~operator_keepers:[ meta.name ]
+       @@ fun fx ->
+       Env_config_slack.configure_connector Env_config_slack.Enabled;
+       let team = "T1" and app_id = "AFILES1" and user = "U123ABC" in
+       ignore (F.register_slack_owner fx ~keeper:meta.name ~owner:fx.admin_user_id
+                 ~team ~user ~app_id);
        Slack_apps.set_keeper_apps ~folder_problems:[]
          [ meta.name, Slack_apps.Starting { bot_token = "own-files" } ];
        (let bot : Slack_app.bot_identity =
-          { bot_user_id = "UFILESBOT"; team_id = "T1"; bot_app_id = "AFILES1"
+          { bot_user_id = "UFILESBOT"; team_id = team; bot_app_id = app_id
           ; bot_name = None; team_name = None }
         in
         match
@@ -2298,23 +2915,84 @@ let test_slack_files_args_and_replay () =
         with
         | Ok () -> ()
         | Error (_ : Slack_app.identity_rejection) -> fail "the hello did not open the app");
-       let slack_cont =
-         Keeper_continuation_channel.slack ~sender_team_id:None ~team_id:(Some "T1")
+       let origin =
+         Keeper_continuation_channel.slack ~sender_team_id:(Some team) ~team_id:(Some team)
            ~channel_id:"CFILES" ~thread_ts:(Some "1700000000.000100")
-           ~user_id:"U123ABC"
+           ~user_id:user
          |> Result.get_ok
        in
-       let replay ?(blocks = []) files =
-         Masc.Keeper_tool_in_process_runtime.Replay_slack_post
-           { input = slack_input ~blocks files
-           ; channel_id = "CFILES"
-           ; thread_ts = Some "1700000000.000100"
-           ; content = "차트 공유해요"
-           ; blocks
-           ; mention_user_ids = [ "U123ABC" ]
-           ; files
-           }
+       let registration = F.slack_owner_link fx ~keeper:meta.name |> Authz_record.Hash.to_hex in
+       let slack_cont =
+         Keeper_continuation_channel.with_slack_registration origin registration |> Result.get_ok
        in
+       let replay ?approved ?(blocks = []) ?(thread_ts = Some "1700000000.000100") files =
+         let input = slack_input ?approved ~blocks ~thread_ts files in
+         match Masc.Keeper_connector_post_replay.connector_post_replay_of_gate_input input with
+         | Ok replay -> replay
+         | Error detail -> fail detail
+       in
+       let approved = Uploads.capture ~base_path ~redact:Fun.id [png_id] |> Result.get_ok in
+       let put ?filename () =
+         match Attachment_store.put ?filename ~declared_mime:"text/plain"
+             ~origin:Model_generated ~created_by:"alice" ~retention:Durable store ~bytes:"report" with
+         | Ok stored -> stored
+         | Error error -> fail (Attachment_store.put_error_to_string error)
+       in
+       let unnamed = put () in
+       let binary = store_opaque ~filename:"staging/report.bin" store in
+       install_upload_approval ~config ~meta ~base_path;
+       let waiting = Masc.Keeper_tool_in_process_runtime.handle_surface_post_with_outcome
+           ~config ~meta ~continuation_channel:slack_cont
+           ~args:(`Assoc [ "surface", `String "slack"; "content", `String "보고서"
+                         ; "attachment_ids", `List [`String unnamed.id; `String binary] ]) () in
+       (match waiting.disposition with
+        | Tool_result.Deferred () -> ()
+        | Tool_result.Failed _ | Tool_result.Completed () -> fail waiting.raw_output);
+       let updated = put ~filename:"outside-approval.txt" () in
+       check (option string) "store gained a title" (Some "outside-approval.txt") updated.filename;
+       let _, continuation_channel, gate_grant, request = resolve_held_post ~base_path in
+       (match request with
+        | Masc.Keeper_connector_post_replay.Replay_slack_post {input = `Assoc fields; _} ->
+          check bool "Slack records the approved name" true (List.mem_assoc Uploads.field fields)
+        | _ -> fail "missing Slack file post");
+       let received = ref [] in
+       let posted = Masc.Keeper_tool_in_process_runtime.For_testing.replay_connector_post_with_senders
+          ~config ~meta ~continuation_channel ~gate_grant
+          ~slack_files_send:(fun ~channel_id:_ ~thread_ts:_ ~message:_ ~files ->
+            received := List.map (fun (file : Slack_rest_client.upload_file_spec) ->
+              file.filename, file.title, file.bytes) files;
+            Ok ["FREPORT"; "FBINARY"]) request in
+       (match posted.disposition with
+        | Tool_result.Completed () -> ()
+        | Tool_result.Failed _ | Tool_result.Deferred () -> fail posted.raw_output);
+       check (list (triple string (option string) string)) "Slack preserves names, titles and bytes"
+         ["file-1.txt", Some "file-1.txt", "report"; "report.bin", Some "report.bin", opaque_bytes]
+         !received;
+       assert_post_group ~base_path ~keeper:"alice" ~service:"slack"
+         ~expected:"confirmed" ~count:2 ["FREPORT"; "FBINARY"];
+       check (list string) "Slack timeline records the approved names" ["file-1.txt"; "report.bin"]
+         (List.concat_map uploaded_names (confirmed_uploads ~base_path));
+       (* Reload a pre-registration request while the same account and app
+          are open. Even an approval cannot bind it to today's installation. *)
+       let input = slack_input ~approved (SP.Slack_files (png_id, [])) in
+       (match Masc.Keeper_approval_queue.submit_pending
+                ~origin:Keeper_approval_origin.unavailable ~base_path
+                ~keeper_name:meta.name ~tool_name:Masc.Keeper_gate.connector_post_gate_operation
+                ~input ~call_summary:None ~continuation_channel:origin () with
+        | Ok _ -> ()
+        | Error error -> fail (Masc.Keeper_approval_queue_result.storage_error_to_string error));
+       let _, continuation_channel, gate_grant, request = resolve_held_post ~base_path in
+       let refused = Masc.Keeper_tool_in_process_runtime.For_testing.replay_connector_post_with_senders
+           ~config ~meta ~continuation_channel ~gate_grant
+           ~slack_files_send:(fun ~channel_id:_ ~thread_ts:_ ~message:_ ~files:_ ->
+             fail "an unregistered post must not reach Slack") request in
+       (match refused.disposition, refused.failure_effect_disposition with
+        | Tool_result.Failed Tool_result.Policy_rejection, Tool_result.Proven_pre_effect -> ()
+        | _ -> fail "an old Slack request must fail before posting");
+       check bool "a missing registration calls for a new request" true
+         (Astring.String.is_infix
+            ~affix:"The original Slack app registration is missing. Start a new post request in Slack."
+            refused.raw_output);
        (* A replay executes an approved post, but this one carries no one-shot
           grant, so the Gate decides it again. The workspace is still in the
           default mode, where the replay defers instead of sending. Switch to
@@ -2339,7 +3017,7 @@ let test_slack_files_args_and_replay () =
                            (f.filename, f.content_type))
                         files );
                 Ok [ "F_UPLOADED_1" ])
-           (replay (SP.Slack_files (png_id, [])))
+           (replay ~approved (SP.Slack_files (png_id, [])))
        in
        check bool "Slack file replay succeeded" true
          (res.disposition = Tool_result.Completed ());
@@ -2373,6 +3051,30 @@ let test_slack_files_args_and_replay () =
         | Some (Slack_rest_client.Blocks _, n) ->
           fail (Printf.sprintf "expected one shared file, got %d" n)
         | None -> fail "the upload was not called");
+       let root_upload =
+         Masc.Keeper_tool_in_process_runtime.For_testing.replay_connector_post_with_senders
+           ~config ~meta
+           ~slack_files_send:(fun ~channel_id:_ ~thread_ts ~message:_ ~files:_ ->
+             check (option string) "top-level upload" None thread_ts;
+             Ok [ "F_UPLOADED_3" ])
+           (replay ~thread_ts:None (SP.Slack_files (png_id, []))) in
+       check bool "top-level file posted" true (root_upload.disposition = Tool_result.Completed ());
+       (match List.rev (Store.load ~base_dir:base_path ~keeper_name:meta.name) with
+        | { surface = Some (Masc.Surface_ref.Slack { thread_ts; _ }); _ } :: _ ->
+          check (option string) "an upload ID is not a message timestamp" None thread_ts
+        | _ -> fail "missing Slack file receipt");
+       assert_post_group ~base_path ~keeper:meta.name ~service:"slack" ~expected:"confirmed" ~count:1 [];
+       List.iter (fun (failure, expected) ->
+         let failed =
+           Masc.Keeper_tool_in_process_runtime.For_testing.replay_connector_post_with_senders
+             ~config ~meta ~continuation_channel:slack_cont
+             ~slack_files_send:(fun ~channel_id:_ ~thread_ts:_ ~message:_ ~files:_ -> Error failure)
+             (replay (SP.Slack_files (png_id, []))) in
+         check bool "Slack declined or lost the request" true
+           (match failed.disposition with Tool_result.Failed _ -> true | _ -> false);
+         assert_post_group ~base_path ~keeper:meta.name ~service:"slack" ~expected ~count:1 [])
+         [Slack_rest_client.refusal_of_code "invalid_blocks", "not_sent";
+          Slack_rest_client.Other "response lost", "unconfirmed"];
        let missing_res =
          Masc.Keeper_tool_in_process_runtime.For_testing.replay_connector_post_with_senders
            ~config ~meta ~continuation_channel:slack_cont
@@ -2380,6 +3082,7 @@ let test_slack_files_args_and_replay () =
              fail "missing file must fail before calling Slack")
            (replay (SP.Slack_files (id 'e', [])))
        in
+       assert_post_group ~base_path ~keeper:meta.name ~service:"slack" ~expected:"not_sent" ~count:1 [];
        (match missing_res.disposition, missing_res.failure_effect_disposition with
         | Tool_result.Failed _, Tool_result.Proven_pre_effect -> ()
         | (Tool_result.Completed () | Tool_result.Deferred () | Tool_result.Failed _), _ ->
@@ -2414,33 +3117,24 @@ let test_a_stopped_post_leaves_its_trace () =
          |> Result.get_ok
        in
        let content = "회의록을 올렸어요" in
-       let replay =
-         Masc.Keeper_tool_in_process_runtime.Replay_discord_post
-           { input =
-               `Assoc
-                 [ "connector", `String "discord"
-                 ; "channel_id", `String "discord-channel-5"
-                 ; "content", `String content
-                 ; "mention_user_ids", `List []
-                 ]
-           ; channel_id = "discord-channel-5"
-           ; content
-           ; mention_user_ids = []
-           ; files = SP.Text_only
-           ; reply_to_message_id = None
-           }
+       let replay ~content discord_files =
+         let module Replay = Masc.Keeper_connector_post_replay in
+         let input = Replay.connector_post_gate_input ~connector:"discord"
+             ~channel_id:"discord-channel-5" ~content ~mention_user_ids:[] ~discord_files () in
+         match Replay.connector_post_replay_of_gate_input input with
+         | Ok post -> post
+         | Error detail -> fail detail
        in
-       let stopped_while_sending ?(parts = []) answer =
+       let stopped_while_sending ?(parts = []) replay answer =
          match
            Eio.Cancel.sub (fun turn ->
              Masc.Keeper_tool_in_process_runtime.For_testing.replay_connector_post_with_senders
                ~config ~meta ~continuation_channel
                ~discord_send:
                  (fun ~channel_id:_ ~content:_ ~reply_to_message_id:_ ~mention_user_ids:_
-                      ~attachments:_ ~on_posted ->
+                      ~attachments:_ ~on_posted ~on_file_post ->
                     List.iter on_posted parts;
-                    Eio.Cancel.cancel turn Stdlib.Exit;
-                    answer ())
+                    answer ~on_file_post ~cancel:(fun () -> Eio.Cancel.cancel turn Stdlib.Exit))
                replay)
          with
          | _ -> ()
@@ -2466,24 +3160,64 @@ let test_a_stopped_post_leaves_its_trace () =
          |> List.map (fun (row : Store.chat_message) -> row.content)
        in
        let posted = list (pair string (option string)) in
-       stopped_while_sending (fun () ->
+       let interrupt ~on_file_post:_ ~cancel =
+         cancel ();
          Eio.Fiber.check ();
-         Ok "discord-msg-1");
+         fail "cancelled transport continued"
+       in
+       let text = replay ~content SP.Text_only in
+       stopped_while_sending text interrupt;
        check posted "a send cut off is unconfirmed" [ "unconfirmed", None ] (posts ());
        check (list string) "no one knows it was said" [] (conversation ());
-       stopped_while_sending (fun () -> Ok "discord-msg-2");
+       stopped_while_sending text (fun ~on_file_post:_ ~cancel -> cancel (); Ok "discord-msg-2");
        check posted "a message that went out shows what it said"
          [ "confirmed", Some content; "unconfirmed", None ]
          (posts ());
        check (list string) "and the Keeper remembers saying it" [ content ] (conversation ());
-       stopped_while_sending ~parts:[ "회의록"; "1장" ] (fun () ->
-         Eio.Fiber.check ();
-         Ok "discord-msg-3");
+       stopped_while_sending ~parts:[ "회의록"; "1장" ] text interrupt;
        check posted "a long message stopped halfway shows the parts that arrived"
          [ "confirmed", Some content; "unconfirmed", None; "unconfirmed", Some "회의록\n1장" ]
          (posts ());
        check (list string) "and the Keeper remembers those parts"
-         [ content; "회의록\n1장" ] (conversation ()))
+         [ content; "회의록\n1장" ] (conversation ());
+       let files =
+         match Attachment_store.put ~declared_mime:"image/png" ~filename:"minutes.png"
+             ~origin:Model_generated ~created_by:meta.name ~retention:Durable
+             (Attachment_store.create ~base_path) ~bytes:tiny_png with
+         | Ok attachment -> SP.Files (attachment.id, [])
+         | Error error -> fail (Attachment_store.put_error_to_string error)
+       in
+       let module Rest = Discord_rest_client in
+       let file = replay ~content files in
+       let prefix = String.make Rest.message_content_limit 'a' in
+       let long_post = replay ~content:(prefix ^ content) files in
+       let receipt ~post_state ~expected =
+         assert_post_group ~base_path ~keeper:meta.name ~service:"discord"
+           ~post_state ~expected ~count:1 []
+       in
+       let during_wait ~on_file_post ~cancel =
+         let request () =
+           on_file_post Connector_laws.Share_unknown;
+           let response = Error (Rest.Rate_limited { request_id = "t"; retry_after_sec = 1. }) in
+           on_file_post (Rest.post_status response);
+           cancel ();
+           response
+         in
+         match Rest.with_rate_limit_wait ~clock:(Eio.Stdenv.clock env) request with
+         | Ok _ | Error _ -> fail "the retry wait did not propagate cancellation"
+       in
+       stopped_while_sending long_post interrupt;
+       receipt ~post_state:"unconfirmed" ~expected:"not_sent";
+       stopped_while_sending file during_wait;
+       receipt ~post_state:"not_sent" ~expected:"not_sent";
+       stopped_while_sending file (fun ~on_file_post ~cancel ->
+         on_file_post Connector_laws.Share_unknown;
+         interrupt ~on_file_post ~cancel);
+       receipt ~post_state:"unconfirmed" ~expected:"unconfirmed";
+       stopped_while_sending ~parts:[prefix] long_post during_wait;
+       receipt ~post_state:"unconfirmed" ~expected:"not_sent";
+       check (list string) "only the confirmed text prefix was added"
+         [content; "회의록\n1장"; prefix] (conversation ()))
 
 (* masc's question post (RFC a-keeper-asks-in-discord-and-edits-its-own-post
    D2). Its approved input reads back only in its own form, and goes out once
@@ -2491,8 +3225,13 @@ let test_a_stopped_post_leaves_its_trace () =
    that form through its own arguments. *)
 let test_a_question_post_is_masc_s_own () =
   let module R = Masc.Keeper_connector_post_replay in
-  let ask_id = "ask0123456789abcdef" and channel_id = "discord-channel-5" in
-  let reply = "400000000000000001" and content = "질문이 있어요. 대시보드에서 답해 주세요." in
+  let ask_id = "ask0123456789abcdef" and channel_id = "123456789012345678" in
+  let reply = "400000000000000001" and heading = "질문이 있어요. 대시보드에서 답해 주세요." in
+  let context = "```chart\n{\"title\":\"추이\",\"series\":[{\"label\":\"A\",\"values\":[1,2]}]}\n```" in
+  let content =
+    String.concat "\n\n"
+      [ heading; context; "**진행**"; "진행할까요?"; "- 진행"; "**공유**"; "공유할까요?"; "- 공유" ]
+  in
   let input =
     R.discord_ask_post_gate_input ~ask_id ~channel_id ~content ~reply_to_message_id:reply ()
   in
@@ -2510,7 +3249,7 @@ let test_a_question_post_is_masc_s_own () =
   in
   check (option string) "the approval says which question it posts"
     (Some
-       (Printf.sprintf "discord %s reply to %s: %s (question %s)" channel_id reply content ask_id))
+       (Printf.sprintf "discord %s reply to %s: %s (question %s)" channel_id reply heading ask_id))
     (R.connector_post_call_summary replay);
   let changed name value =
     match input with
@@ -2553,13 +3292,15 @@ let test_a_question_post_is_masc_s_own () =
            ~parent_channel_id:None ~thread_id:None ~reply_to_message_id:reply ~user_id:"100001" ()
          |> Result.get_ok
        in
+       Fs_compat.save_file (discord_bindings_file ~base_path)
+         (discord_channel_bindings_json [ channel_id, meta.name ]);
        (* The approved post goes out only while its question is open. *)
-       let question =
-         match Masc.Keeper_ask.choice ~choice_id:"go" ~label:"진행" () with
+       let question question_id label prompt =
+         match Masc.Keeper_ask.choice ~choice_id:"go" ~label () with
          | Error _ -> fail "the choice fixture was refused"
          | Ok choice ->
            (match
-              Masc.Keeper_ask.question ~question_id:"q1" ~header:"진행" ~prompt:"진행할까요?"
+              Masc.Keeper_ask.question ~question_id ~header:label ~prompt
                 ~choices:[ choice ] ~mode:Masc.Keeper_ask.Single
                 ~free_text:Masc.Keeper_ask.Choices_only
             with
@@ -2567,7 +3308,8 @@ let test_a_question_post_is_masc_s_own () =
             | Error _ -> fail "the question fixture was refused")
        in
        (match
-          Masc.Keeper_ask.ask ~ask_id ~keeper_name:meta.name ~questions:[ question ]
+          Masc.Keeper_ask.ask ~ask_id ~keeper_name:meta.name ~context
+            ~questions:[ question "q1" "진행" "진행할까요?"; question "q2" "공유" "공유할까요?" ]
             ~continuation:continuation_channel
             ~discord_origin:(Masc.Discord_ask_origin.Triggered_by "100001") ~asked_at:1000.0 ()
         with
@@ -2582,13 +3324,20 @@ let test_a_question_post_is_masc_s_own () =
            ~config ~meta ~continuation_channel
            ~discord_send:
              (fun ~channel_id ~content ~reply_to_message_id ~mention_user_ids ~attachments
-                  ~on_posted:(_ : string -> unit) ->
+                  ~on_posted:(_ : string -> unit) ~on_file_post:_ ->
                 sent :=
                   (channel_id, content, reply_to_message_id, mention_user_ids, Option.is_some attachments)
                   :: !sent;
                 Ok "discord-question-1")
            replay
        in
+       Fs_compat.save_file (discord_bindings_file ~base_path)
+         (discord_channel_bindings_json [ channel_id, "other-keeper" ]);
+       let result = replay_post () in
+       check bool "a held post cannot follow a reassigned binding" true
+         (match result.disposition with Tool_result.Failed _ -> !sent = [] | _ -> false);
+       Fs_compat.save_file (discord_bindings_file ~base_path)
+         (discord_channel_bindings_json [ channel_id, meta.name ]);
        let result = replay_post () in
        (match result.disposition with
         | Tool_result.Completed () -> ()
@@ -2676,6 +3425,49 @@ let test_blocks_args_decode () =
 
 (* A question button under words the Keeper chose would record an answer to a
    question its reader never saw. *)
+let test_nested_block_limits_and_replay () =
+  let module R = Masc.Keeper_connector_post_replay in
+  let direct blocks = SP.blocks_of_args ~surface:"slack" (`Assoc ["blocks", `List blocks]) in
+  let replay ?ask_id blocks =
+    R.connector_post_gate_input ~connector:"slack" ~channel_id:"CFILES" ~content:"분기 매출"
+      ~mention_user_ids:[] ?ask_id ~blocks ()
+    |> R.connector_post_replay_of_gate_input in
+  let container children =
+    `Assoc ["type", `String "container";
+            "title", `Assoc ["type", `String "plain_text"; "text", `String "결과"];
+            "child_blocks", `List children] in
+  let divider = block ~block_type:"divider" () in
+  let full = List.init (SP.max_rich_blocks - 2) (fun _ -> divider) @ [container [divider]] in
+  let over = divider :: full in
+  let same name expected blocks =
+    check bool (name ^ " direct") expected (Result.is_ok (direct blocks));
+    check bool (name ^ " file comment") expected (Result.is_ok (SP.slack_file_message_blocks_fit blocks));
+    check bool (name ^ " approval replay") expected (Result.is_ok (replay blocks)) in
+  same "exact fit" true full;
+  same "nested overflow" false over;
+  let layout fallback =
+    [`Assoc ["type", `String "layout"; "label", `String "results"; "fallback", fallback;
+             "rows", `List [`Assoc ["items", `List [`Assoc ["block", divider]]]]]] in
+  same "stable fallback" true (layout (`List [divider]));
+  same "malformed fallback" false (layout (`String "summary"));
+  same "unsupported fallback" false (layout (`List [container [divider]]));
+  same "invalid container title" false
+    [`Assoc ["type", `String "container"; "title", `Assoc ["type", `String "mrkdwn"; "text", `String "title"];
+             "child_blocks", `List [divider]]];
+  let controls id =
+    let button = `Assoc ["type", `String "button"; "action_id", `String id] in
+    [container [`Assoc ["type", `String "actions"; "elements", `List [button]]]] in
+  let ask_id = "ask0123456789abcdef" in
+  let question = controls (Slack_ask_choice.action_id 1) in
+  check bool "no custom question" true (Result.is_error (direct question));
+  check bool "no custom question on replay" true (Result.is_error (replay question));
+  List.iter (fun id ->
+    let blocks = controls id in
+    check bool "native control is reserved" true (Result.is_error (direct blocks));
+    check bool "replay cannot introduce a native control" true (Result.is_error (replay blocks));
+    check bool "an ask cannot become a tool approval" true (Result.is_error (replay ~ask_id blocks)))
+    [Slack_feedback.action_id; Slack_tool_approval.approve_action_id; Slack_tool_approval.deny_action_id]
+
 let test_blocks_args_refuse_question_buttons () =
   let button action_id =
     `Assoc
@@ -2834,6 +3626,9 @@ let test_slack_session_args_and_gate_input () =
     | Error (_ : string) -> ()
     | Ok _ -> fail (label ^ " was accepted")
   in
+  let title = String.concat "" (List.init 200 (fun _ -> "감")) in
+  check (result string string) "Slack's full rename limit is accepted"
+    (Ok title) (SS.normalize_title title);
   refused "non-object args" (`String "close");
   refused "missing action" (`Assoc []);
   refused "unknown action" (`Assoc [ "action", `String "archive" ]);
@@ -2930,8 +3725,6 @@ let test_slack_session_own_app_routing_and_exec () =
     ~finally:(fun () ->
       Slack_apps.set_keeper_apps ~folder_problems:[] [];
       Slack_apps.set_connection ~keeper_name:"alice" Slack_gateway_state.Disconnected;
-      Masc.Keeper_chat_slack.For_testing.clear_session_closed
-        ~keeper_name:"alice" ~channel_id:"D888" ~thread_ts:"1712345678.000500";
       Masc.Keeper_approval_queue.For_testing.reset_runtime_state ();
       Fs_compat.remove_tree base_path)
     (fun () ->
@@ -3004,6 +3797,19 @@ let test_slack_session_own_app_routing_and_exec () =
           failf "own-app rename replay failed: %s" ok_res.raw_output);
        check (list string) "own-app uses its own bot token" [ "xoxb-alice-own" ]
          !seen_tokens;
+       Slack_session_turn.with_turn ~keeper_name:"alice" ~token:"xoxb-alice-own"
+         ~channel_id:"D888" ~thread_ts:(Some "1712345678.000500")
+       @@ fun turn ->
+       check bool "adapter attached to own app" true (Option.is_some turn);
+       let stop_status () =
+         let sent = ref None in
+         let _ =
+           Slack_session_turn.stop turn ~requested:Session_active (fun ~status ->
+             sent := Some status;
+             Ok ())
+         in
+         Option.map Slack_chat_stream.session_status_wire !sent
+       in
        let rejected_close : SS.session_control =
          { channel_id = "D888"; thread_ts = "1712345678.000500"; action = SS.Close }
        in
@@ -3018,9 +3824,19 @@ let test_slack_session_own_app_routing_and_exec () =
         | Tool_result.Failed _, Tool_result.Proven_pre_effect -> ()
         | (Tool_result.Completed () | Tool_result.Deferred () | Tool_result.Failed _), _ ->
           failf "Slack Rejected must fail as Proven_pre_effect: %s" err_res.raw_output);
-       check bool "failed close does not mark session closed" false
-         (Masc.Keeper_chat_slack.For_testing.is_session_closed
-            ~keeper_name:"alice" ~channel_id:"D888" ~thread_ts:"1712345678.000500");
+       let uncertain =
+         Masc.Keeper_tool_in_process_runtime.For_testing.replay_connector_slack_session_with_exec
+           ~config ~meta
+           ~exec:(fun ~token:_ _control ->
+             Error (Slack_chat_stream.Transport (Slack_rest_client.Http_status { code = 503; body = "" })))
+           rejected_close
+       in
+       (match uncertain.disposition, uncertain.failure_effect_disposition with
+        | Tool_result.Failed _, Tool_result.Effect_outcome_unknown -> ()
+        | (Tool_result.Completed () | Tool_result.Deferred () | Tool_result.Failed _), _ ->
+          failf "a 503 leaves the close uncertain: %s" uncertain.raw_output);
+       check (option string) "failed close leaves status alone" (Some "active")
+         (stop_status ());
        let closed_res =
          Masc.Keeper_tool_in_process_runtime.For_testing.replay_connector_slack_session_with_exec
            ~config ~meta
@@ -3035,9 +3851,8 @@ let test_slack_session_own_app_routing_and_exec () =
           failf "own-app close replay failed: %s" closed_res.raw_output);
        check (list string) "the close also uses the app's own token"
          [ "xoxb-alice-own"; "xoxb-alice-own" ] !seen_tokens;
-       check bool "a sent close marks the session closed for the turn adapter" true
-         (Masc.Keeper_chat_slack.For_testing.is_session_closed
-            ~keeper_name:"alice" ~channel_id:"D888" ~thread_ts:"1712345678.000500"))
+       check (option string) "a sent close marks the session closed for the turn adapter"
+         (Some "closed") (stop_status ()))
 ;;
 
 let () =
@@ -3105,6 +3920,8 @@ let () =
             test_thread_ts_args_decode;
           test_case "blocks decode closes its domain" `Quick
             test_blocks_args_decode;
+          test_case "nested blocks and reserved controls on replay" `Quick
+            test_nested_block_limits_and_replay;
           test_case "blocks cannot carry question buttons" `Quick
             test_blocks_args_refuse_question_buttons;
           test_case "question button positions round trip" `Quick
@@ -3125,8 +3942,13 @@ let () =
             test_discord_files_args_decode;
           test_case "approved Discord input carries a reply target" `Quick
             test_approved_discord_input_carries_reply;
+          test_case "Discord presentation cannot issue decisions on replay" `Quick
+            test_approved_components;
+          test_case "Discord presentation approval, replay and activity" `Quick
+            (staged_post ~rich:true);
           test_case "approved Discord input carries files and voice" `Quick
             test_approved_discord_input_carries_files;
+          test_case "approved file metadata is immutable and ordered" `Quick test_upload_metadata;
           test_case "Slack attachment_ids args, gate input, and file upload replay" `Quick
             test_slack_files_args_and_replay;
           test_case "attachments are held before approval" `Quick
@@ -3155,6 +3977,8 @@ let () =
             test_assistant_message_persists_with_typed_surface;
           test_case "replay preserves Discord/Slack surface and conversation metadata" `Quick
             test_replay_connector_post_preserves_discord_and_slack_coordinates;
+          test_case "explicit posts group with messages at their registered destination" `Quick
+            test_registered_post_context;
           test_case "a stopped post leaves its trace" `Quick
             test_a_stopped_post_leaves_its_trace;
           test_case "a question post is masc's own" `Quick

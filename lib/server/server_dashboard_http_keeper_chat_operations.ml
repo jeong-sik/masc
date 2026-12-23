@@ -188,7 +188,10 @@ let source_integrity_json = function
 
 let public_operation_json ~redaction (operation : Operation.t) =
   let redact_json = Keeper_secret_redaction.redact_json redaction in
-  let source = redact_json operation.source in
+  let source =
+    Keeper_continuation_channel.public_yojson_at [ "continuation_channel" ] operation.source
+    |> redact_json
+  in
   let integrity = source_integrity ~redaction ~original:operation.source ~redacted:source in
   match Operation.to_public_json
     { operation with source; input = Option.map redact_json operation.input } with

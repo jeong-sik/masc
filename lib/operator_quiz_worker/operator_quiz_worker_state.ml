@@ -1,27 +1,31 @@
+module Reply = Operator_quiz_worker_reply
 module Flow = Operator_quiz.Flow
 module Projection = Operator_quiz.Projection
 module Json = Addon_records.Json
+module Store = Operator_quiz.Store
+module Sizes = Map.Make (struct
+  type t = string * string * string
+  let compare = Stdlib.compare
+end)
 
 type t = {
   flow : Flow.t;
   max_reply_bytes : int;
   now : unit -> float;
+  fsync : Unix.file_descr -> unit;
+  mutable grade_sizes : int Sizes.t;
   mutable binding : ((string * Yojson.Safe.t) list * Iana_zone.t) option;
   mutable context : (string * Yojson.Safe.t) list option;
 }
 
 let ( let* ) = Result.bind
 
-(* A listing fits when the reply line that sends it does. *)
-let fits max_reply_bytes requests =
-  Operator_quiz_worker_reply.bytes (Operator_quiz_worker_reply.listing requests) <= max_reply_bytes
-
 let max_reply_bytes worker = worker.max_reply_bytes
 
-let create ~state (manifest : Operator_quiz_worker_manifest.t) ~now =
+let create ?(fsync = Unix.fsync) ~state (manifest : Operator_quiz_worker_manifest.t) ~now =
   let max_reply_bytes = manifest.max_reply_bytes in
-  { flow = Flow.create ~state ~prompts:manifest.prompts ~fits:(fun request -> fits max_reply_bytes [ request ]);
-    max_reply_bytes; now; binding = None; context = None }
+  { flow = Flow.create ~state ~prompts:manifest.prompts ~fits:(fun request -> Reply.listing_bytes request <= max_reply_bytes);
+    max_reply_bytes; now; fsync; grade_sizes = Sizes.empty; binding = None; context = None }
 
 (* An object as a Python dict holds it: one value per key, the last one
    given, at the place the key first appeared. *)
@@ -61,17 +65,49 @@ let reason = function
   | `Log_error _ as error -> unreadable error
   | (`Invalid_result _ | `Invalid_binding _ | `Io_error _) as error -> Addon_records.Errors.message error
 
-let observation ?export worker =
+(* Retain only the wire size of each pending grade from the last direct
+   observation. Check the actual file bytes before reusing a measurement:
+   a restored file can have the same name and length as a broken one. *)
+let grade_size worker next requested =
+  let* body = Flow.load_grade worker.flow requested in
+  let fingerprint = Store.identity body in
+  let* size = match Sizes.find_opt fingerprint worker.grade_sizes with
+    | Some size -> Ok size
+    | None -> Result.map Reply.listing_bytes (Store.verified_body body) in
+  next := Sizes.add fingerprint size !next;
+  Ok size
+
+let grade_delivery worker next requested =
+  match grade_size worker next requested with
+  | Error _ -> Some Operator_quiz.Rows.Body_unavailable
+  | Ok required_bytes ->
+    let max_reply_bytes = worker.max_reply_bytes in
+    if required_bytes <= max_reply_bytes then None
+    else Some (Operator_quiz.Rows.Exceeds_frame { required_bytes; max_reply_bytes })
+
+let observation ?export ?fits worker =
   match worker.binding with
   | None -> Error unbound
   | Some (_, zone) ->
     let read =
       let* sessions = Flow.sessions worker.flow in
-      let scopes session_id =
-        List.find_map (fun (session : Operator_quiz.Session.t) ->
-          if String.equal session.session_id session_id then session.history_scope else None) sessions in
-      let* output = Projection.observation ~scopes ~zone ~now:(worker.now ()) ?export sessions in
-      Ok (Projection.output_to_json output) in
+      let now = worker.now () in
+      let project ?grade_delivery () =
+        let* output = Projection.observation ?grade_delivery ~zone ~now ?export sessions in
+        Ok (Projection.output_to_json output) in
+      match fits with
+      | None -> project ()
+      | Some fits ->
+        (* Only a direct observation includes live listing diagnostics.
+           Keep receipts and exports independent of request body reads. *)
+        let next = ref Sizes.empty and annotated = ref false in
+        let assess requested =
+          let issue = grade_delivery worker next requested in
+          if Option.is_some issue then annotated := true;
+          issue in
+        let* output = project ~grade_delivery:assess () in
+        worker.grade_sizes <- !next;
+        if !annotated && not (fits output) then project () else Ok output in
     Result.map_error reason read
 
 let timezone binding =
@@ -80,7 +116,7 @@ let timezone binding =
   | `String name when name <> "" -> (match Iana_zone.load name with Ok zone -> Ok zone | Error _ -> refused)
   | `String _ | `Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null -> refused
 
-let observe worker args =
+let observe ?id worker args =
   let* args = exact (as_loaded args) [ "context"; "binding"; "sources" ] "observe arguments" in
   let* () = bind worker (field args "context") in
   let* binding = object_value (field args "binding") "binding" in
@@ -93,22 +129,20 @@ let observe worker args =
     | `Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `Null | `String _ -> Error "sources must be an array" in
   let* () = binding_error (Flow.no_sources binding) in
   worker.binding <- Some (binding, zone);
-  observation worker
+  let fits output =
+    Lane_worker_reply.bytes ?id (Reply.observation output) <= worker.max_reply_bytes in
+  observation ~fits worker
 
 let empty_output = `Assoc [ "rows", `List []; "coverage", `List [] ]
 
-let refuse worker request_id reason =
-  let output = match observation worker with Ok output -> output | Error _ -> empty_output in
-  `Assoc [ "status", `String "failed_before_effect";
-           "result", `Assoc [ "reason", `String reason;
-                              "request_id", (match request_id with Some id -> `String id | None -> `Null) ];
-           "output", output ]
+let rows_after_action worker =
+  Result.value (observation worker) ~default:empty_output
 
-(* The action is written now; an observation that cannot be read does not
-   undo it, so the receipt still says confirmed. *)
-let confirmed worker result =
-  let output = match observation worker with Ok output -> output | Error _ -> empty_output in
-  `Assoc [ "status", `String "confirmed"; "result", `Assoc result; "output", output ]
+let refuse worker request_id reason =
+  let id = match request_id with Some id -> `String id | None -> `Null in
+  Error (`Assoc [ "reason", `String reason; "request_id", id ]), rows_after_action worker
+
+let answered worker fields = Ok (`Assoc fields), rows_after_action worker
 
 let read_log path =
   if Sys.file_exists path then
@@ -121,7 +155,7 @@ let compose worker request_id ~binding action =
   match List.sort String.compare (List.map fst action), field action "questions" with
   | [ "kind"; "questions" ], `Int questions when questions >= 1 ->
     (match Flow.compose worker.flow ~action_request_id:request_id ~questions ~binding ~opened_at:(worker.now ()) with
-     | Ok session_id -> confirmed worker [ "session_id", `String session_id ]
+     | Ok session_id -> answered worker [ "session_id", `String session_id ]
      | Error error -> refuse worker (Some request_id) (reason error))
   | _, (`Int _ | `Assoc _ | `Bool _ | `Float _ | `Intlit _ | `List _ | `Null | `String _) ->
     refuse worker (Some request_id) "compose names how many questions to write"
@@ -131,7 +165,7 @@ let dispute worker request_id action =
         field action "ask_id", field action "question_id", field action "note" with
   | [ "ask_id"; "kind"; "note"; "question_id" ], `String ask_id, `String question_id, `String note ->
     (match Flow.dispute worker.flow ~action_request_id:request_id ~ask_id ~question_id ~note with
-     | Ok grade_request_id -> confirmed worker [ "grade_request_id", `String grade_request_id ]
+     | Ok grade_request_id -> answered worker [ "grade_request_id", `String grade_request_id ]
      | Error (`Dispute_refused refusal) -> refuse worker (Some request_id) refusal
      | Error (#Addon_records.Errors.t as error) -> refuse worker (Some request_id) (reason error))
   | _, _, _, _ -> refuse worker (Some request_id) "dispute names exactly ask_id, question_id and note"
@@ -150,13 +184,11 @@ let export worker request_id action =
        match observation ~export worker with
        | Error refusal -> refuse worker (Some request_id) refusal
        | Ok output ->
-         `Assoc [ "status", `String "confirmed";
-                  "result", `Assoc [ "sha256", `String Digestif.SHA256.(to_hex (digest_string data));
-                                     "bytes", `Int (String.length data) ];
-                  "output", output ])
+         Ok (`Assoc [ "sha256", `String Digestif.SHA256.(to_hex (digest_string data));
+                      "bytes", `Int (String.length data) ]), output)
   | _ -> refuse worker (Some request_id) "export takes no other field"
 
-let act worker args =
+let dispatch writes worker args =
   let checked =
     let* args = exact (as_loaded args) [ "context"; "request_id"; "action" ] "action arguments" in
     let* () = bind worker (field args "context") in
@@ -172,6 +204,7 @@ let act worker args =
     match worker.binding with
     | None -> refuse worker (Some request_id) unbound
     | Some (binding, _) ->
+      let worker = { worker with flow = Flow.with_writes writes worker.flow } in
       match field action "kind" with
       | `String "compose" -> compose worker request_id ~binding action
       | `String "dispute" -> dispute worker request_id action
@@ -179,15 +212,18 @@ let act worker args =
       | (`String _ | `Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null) as other ->
         refuse worker (Some request_id) (Json.repr other ^ " is not an action of this package")
 
-let host_requests worker args =
+let act worker args =
+  let transfer, (result, output) =
+    Addon_records.Writes.observe ~fsync:worker.fsync (fun writes -> dispatch writes worker args) in
+  Lane_action_wire.worker_answer transfer ~result ~output
+
+let host_requests ?id worker args =
   let* _ = exact (as_loaded args) [] "lane_host_requests arguments" in
   let* listing = Result.map_error reason (Flow.listing worker.flow) in
-  (* A request that does not fit with those before it is listed in a later
-     reply. New author and ask requests fit alone. *)
-  let listed = List.fold_left (fun listed request ->
-      if fits worker.max_reply_bytes (List.rev (request :: listed)) then request :: listed else listed)
-      [] listing in
-  Ok (List.rev listed)
+  let listed = Reply.select ?id ~max_reply_bytes:worker.max_reply_bytes listing in
+  match listing, listed with
+  | _ :: _, [] -> Error "pending host requests cannot fit individually in max_reply_bytes"
+  | [], _ | _ :: _, _ :: _ -> Ok listed
 
 let host_result worker args =
   let* args = exact (as_loaded args) [ "request_id"; "result" ] "lane_host_result arguments" in

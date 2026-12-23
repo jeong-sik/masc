@@ -79,20 +79,20 @@ Silent failure 없음. 쓰기와 단건 조회는 실패를 `(T, board_error) re
 
 Post/comment count, content bytes, write latency, and disk use are observed and
 reported. Fixed counts, age windows, author classes, or content similarity do
-not reject a Board mutation, except explicit per-post comment capacity limits
-when configured (`comment_count_cap`, default 100). Typed ids, valid encoding,
-exact expected version, and persistence success remain objective write
-invariants.
+not reject a Board mutation, except a comment that repeats the same author's
+text byte for byte under the same parent. Typed ids, valid encoding, exact
+expected version, and persistence success remain objective write invariants.
 
 | 설정 항목 | 기본값 | 설명 |
 |-----------|--------|------|
 | `sweeper_interval_sec` | 10 | 스위퍼 실행 주기 (초) |
 | `sweeper_batch_size` | 100 | 스위퍼 배치 크기 |
-| `comment_count_cap` | 100 | 게시물당 최대 댓글 수 상한 |
 
-댓글 쓰기와 `masc_board_post_get`·`masc_board_list`·`masc_board_search`의 글 머리는
-한도를 같은 술어로 판정한다. 머리는 닫힌 글과 한도에 닿은 글을 `comment_intake`로
-갈라 표시한다. 한도에 닿은 글은 닫힌 글이 아니며, 이 값은 읽을 때 계산하고 저장하지 않는다.
+한 글에 다는 댓글 수에는 한도가 없다. 읽기는 한 번에 최대 100개씩 나눠 준다. 글과 댓글을
+모델에게 통째로 넘기는 두 곳(Patchbay 가 시작한 심의·walk, 글 맥락 추론)은 가장 새로운
+100개만 싣고 앞의 몇 개를 뺐는지 적는다.
+`masc_board_post_get`·`masc_board_list`·`masc_board_search`의 글 머리는 닫힌 글을
+`comment_intake`로 표시한다. 이 값은 읽을 때 `closed`에서 계산하고 저장하지 않는다.
 
 ---
 

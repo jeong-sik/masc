@@ -40,7 +40,6 @@ def _swap_fixture(text, old, new, *, what):
 from setup_cli_fixtures import (
     CLAUDE_CODE_WINDOW_FLOOR,
     PROBE_FALLBACK_WINDOW,
-    official_fixture_toml,
     probe_fixture_toml,
 )
 
@@ -58,10 +57,6 @@ class FixtureWindowFloor(unittest.TestCase):
     def test_probe_fixture_codex_keeps_its_own_window(self):
         toml = probe_fixture_toml('codex-app-server', '/fixture/client', '/fixture/home')
         self.assertIn(f'max-context = {PROBE_FALLBACK_WINDOW}\n', toml)
-
-    def test_official_fixture_declares_the_window_floor(self):
-        toml = official_fixture_toml('/fixture/client', '/fixture/home')
-        self.assertIn(f'max-context = {CLAUDE_CODE_WINDOW_FLOOR}\n', toml)
 
 
 BINARY = None
@@ -290,10 +285,11 @@ sys.exit(int(open(exit_code).read()) if os.path.exists(exit_code) else 0)
                 self.assertIn('configured authentication=', result.stdout)
                 self.assertEqual(receipt.read_text(), str(selected))
 
-    def test_setup_starts_the_official_client_to_check_the_model(self):
-        # Setup checks the workspace's model in its own process, so it publishes
-        # host-tool access before the check. Unpublished, the check of an
-        # official client is refused before the client starts.
+    def test_a_fresh_workspace_calls_claude_code_first(self):
+        # A new workspace needs no change of a person who has Claude Code and
+        # nothing else. Setup checks the model in its own process, so it
+        # publishes host-tool access before the check: unpublished, the check of
+        # an official client is refused before the client starts.
         assert BINARY is not None
         with tempfile.TemporaryDirectory(prefix='masc-setup-official-') as tmp:
             root = Path(tmp).resolve()
@@ -301,15 +297,17 @@ sys.exit(int(open(exit_code).read()) if os.path.exists(exit_code) else 0)
             base.mkdir()
             home_dir = root / 'home'
             home_dir.mkdir()
-            env = {'PATH': os.environ['PATH'], 'HOME': str(home_dir),
+            programs = root / 'bin'
+            programs.mkdir()
+            env = {'PATH': f'{programs}:/usr/bin:/bin', 'HOME': str(home_dir),
                    'XDG_CONFIG_HOME': str(root / 'user-config')}
             def run(*args):
                 return subprocess.run([BINARY, *args, '--base-path', str(base)], env=env, text=True,
                                       capture_output=True, timeout=60, stdin=subprocess.DEVNULL)
             initialized = run('init')
             self.assertEqual(initialized.returncode, 0, initialized.stderr)
-            started = base / 'client-started'
-            client = base / 'claude'
+            started = root / 'client-started'
+            client = programs / 'claude'
             client.write_text(
                 f'#!{sys.executable}\n'
                 'import json, sys\n'
@@ -320,16 +318,12 @@ sys.exit(int(open(exit_code).read()) if os.path.exists(exit_code) else 0)
                 f'open({str(started)!r}, "w").write("started")\n'
                 'sys.exit(1)\n')
             client.chmod(0o755)
-            home = base / 'claude-home'
-            home.mkdir(mode=0o700)
-            (base / '.masc/config/runtime.toml').write_text(
-                official_fixture_toml(client, home))
             result = run('setup', '--no-browser', '--port', '1')
-            self.assertIn('Model connection: Official fixture / fixture-model', result.stdout,
+            self.assertIn('Model connection: Claude Code / claude-opus-5-6', result.stdout,
                           result.stderr)
             self.assertTrue(started.exists(), result.stdout + result.stderr)
             self.assertNotIn('account_not_authorized', result.stderr)
-            # The fixture ends the turn after it starts, so the check fails,
+            # The stand-in ends the turn after it starts, so the check fails,
             # and setup says so with the status the wizard goes back to its
             # model step on.
             self.assertEqual(result.returncode, 3, result.stdout + result.stderr)
@@ -393,7 +387,7 @@ sys.exit(int(open(exit_code).read()) if os.path.exists(exit_code) else 0)
                                     env=env, capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL)
             self.assertEqual(result.returncode, 1, result.stderr)
             self.assertIn('Multi_account needs a config.json that decodes: '
-                          'auth_config_of_yojson: unknown field "enabled" (google, github, slack)', result.stderr)
+                          'auth_config_of_yojson: unknown field "enabled" (google, github, slack, slack_apps)', result.stderr)
             self.assertIn('No workspace files were changed and no server was started.', result.stderr)
             self.assertEqual(sorted(str(path.relative_to(workspace)) for path in workspace.rglob('*')),
                              ['.masc', '.masc/auth', '.masc/auth/config.json'])

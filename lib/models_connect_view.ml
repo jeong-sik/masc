@@ -8,14 +8,18 @@ module New_account = Runtime_new_account
 module Services = Runtime_model_services
 
 type source =
-  | Own_login
+  | Own_login of string option
   | Kept_login of string
   | Environment of string
-  | Local_server
+  | Local_server of
+      { address : string
+      ; models : Discovery.model list
+      }
 
 type found =
   { service : Services.t
   ; source : source
+  ; account : string option
   ; login : Email.t option
   ; same_login_as : string list
   }
@@ -49,23 +53,27 @@ let is_installed client = Option.is_some (Install.executable client)
 
 (* --- What is here already --- *)
 
-(* The account a way in would make, unless the file has it. *)
+(* The account a way in would make, and the one of the file that has it. *)
 let account_of config (service : Services.t) entry =
   match New_account.of_service config service ~label:None entry with
   | Error detail ->
     Log.Runtime.warn "no account of %s to offer: %s" service.label detail;
     None
   | Ok account ->
-    if Option.is_some (New_account.connected_already config account)
-    then None
-    else Some (New_account.provider account)
+    let known = New_account.connected_already config account in
+    Some
+      ( New_account.provider account
+      , Option.map (fun (known : Runtime_schema.provider) -> known.id) known )
 ;;
 
-let signed_in logins service source ({ email; login; plan = _ } : Email.account) =
+let signed_in logins service source account ({ email; login; plan = _ } : Email.account) =
+  let is_another other = not (Option.equal String.equal account (Some other)) in
   { service
   ; source
+  ; account
   ; login = Some email
-  ; same_login_as = Option.fold login ~none:[] ~some:(Accounts.signed_in_as logins)
+  ; same_login_as =
+      Option.fold login ~none:[] ~some:(Accounts.signed_in_as logins) |> List.filter is_another
   }
 ;;
 
@@ -74,10 +82,31 @@ let signed_in logins service source ({ email; login; plan = _ } : Email.account)
 let own_login config logins (service : Services.t) =
   match Client.official_client service.service with
   | Some client when is_installed client ->
-    Option.bind (account_of config service Unstated) (fun account ->
-      match Accounts.logins [ account ] with
-      | [ (_, Ok login) ] -> Some (signed_in logins service Own_login login)
-      | [] | (_, (Ok _ | Error _)) :: _ -> None)
+    Option.bind (account_of config service Unstated) (fun (new_account, known) ->
+      let nameless variable =
+        Some
+          { service
+          ; source = Own_login variable
+          ; account = known
+          ; login = None
+          ; same_login_as = []
+          }
+      in
+      match Accounts.logins [ new_account ] with
+      | [ (_, Ok login) ] -> Some (signed_in logins service (Own_login None) known login)
+      | [ (_, Error Environment_credential) ] ->
+        nameless
+          (Runtime_claude_code.environment_credential
+             (Runtime_official_account.Current new_account.account_home))
+      | [ (_, Error Invalid_email) ] -> nameless None
+      | [ (_, Error Not_reported) ] ->
+        (match service.service with
+         (* Signed in with a key: a sign-out removes the file. *)
+         | Codex -> nameless None
+         (* The file of the settings, which a sign-out leaves without an
+            account. *)
+         | Claude_code | Acp _ | Http _ -> None)
+      | [ (_, Error (Source_unavailable | Source_unrecognized)) ] | [] | _ :: _ :: _ -> None)
   | Some _ | None -> None
 ;;
 
@@ -103,7 +132,7 @@ let kept_logins ~base_path config logins =
            Services.find name, Client.official_client name, Email.read_home client ~account_home:home
          with
          | Some service, Some installer, Ok login when is_installed installer ->
-           Some (signed_in logins service (Kept_login account_id) login)
+           Some (signed_in logins service (Kept_login account_id) None login)
          | (Some _ | None), (Some _ | None), (Ok _ | Error _) -> None)
       homes
 ;;
@@ -128,27 +157,29 @@ let keys config services =
           | Error (_ : string) -> None
           | Ok (_ : Llm_provider.Secret.t) ->
             account_of config service (Key_variable variable)
-            |> Option.map (fun (_ : Runtime_schema.provider) ->
-              { service; source = Environment variable; login = None; same_login_as = [] }))
+            |> Option.map (fun ((_ : Runtime_schema.provider), account) ->
+              { service; source = Environment variable; account; login = None; same_login_as = [] }))
        | Key _ | Login | Open -> None)
     services
 ;;
 
-let answers account =
+let server_of account =
   match Eio_context.get_net_opt (), Discovery.connection_of_provider account with
   | Some net, Ok connection ->
-    Eio.Switch.run (fun sw -> Result.is_ok (Discovery.list_models ~sw ~net connection))
-  | Some _, Error _ | None, (Ok _ | Error _) -> false
+    Eio.Switch.run (fun sw -> Discovery.list_models ~sw ~net connection)
+    |> Result.to_option
+    |> Option.map (fun models -> Local_server { address = connection.endpoint; models })
+  | Some _, Error _ | None, (Ok _ | Error _) -> None
 ;;
 
 let local_server config (service : Services.t) =
   match service.way with
   | Login | Key _ -> None
   | Open ->
-    Option.bind (account_of config service Unstated) (fun account ->
-      if answers account
-      then Some { service; source = Local_server; login = None; same_login_as = [] }
-      else None)
+    Option.bind (account_of config service Unstated) (fun (new_account, account) ->
+      server_of new_account
+      |> Option.map (fun source ->
+        { service; source; account; login = None; same_login_as = [] }))
 ;;
 
 (* --- What can be connected --- *)
@@ -195,7 +226,10 @@ let connectable (config : Runtime_schema.config) snapshot (row : Services.t) =
       (match row.way, row.service with
        (* What connects without a question connects once: the one login of an ACP
           client, the server at its usual address. *)
-       | Open, _ | Login, Acp _ -> Option.is_some (account_of config row Unstated)
+       | Open, _ | Login, Acp _ ->
+         (match account_of config row Unstated with
+          | Some (_, None) -> true
+          | Some (_, Some _) | None -> false)
        | Login, (Claude_code | Codex | Http _) | Key _, _ -> true)
   ; suggested = row.first_step
   ; offers = Runtime_model_offers.of_service snapshot stated

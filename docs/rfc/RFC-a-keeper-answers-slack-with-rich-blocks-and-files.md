@@ -10,6 +10,9 @@ related: ["a-slack-app-is-one-keepers-agent", "a-keeper-has-its-own-slack-app", 
 
 # RFC: Keeper 가 Slack 에 표·차트·카드와 파일로 답하고, 받은 파일을 읽는다
 
+> 2026-12-22 현재 [Slack 블록과 파일 사용법](../../skills/slack-keeper/SKILL.md)에 표·차트, 첨부 전송과 대화형 질문의 지원 범위를 기록한다.
+> 아래의 시험 결과는 당시 동작을 설명한다.
+
 12-14 시험 워크스페이스에서 봇 하나로 Block Kit 블록을 종류마다 한 번씩 보냈다.
 `data_table` 은 쪽 넘김·정렬·검색이 붙은 표로, `data_visualization` 은 원·막대 차트로 그려졌다(§6).
 

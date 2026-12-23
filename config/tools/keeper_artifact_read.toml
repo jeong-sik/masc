@@ -13,7 +13,7 @@ stored. A JSON result is `.`; JSON Lines are one array; any other text is one \
 string, so split("\\n")[] gives its lines. read_as says which it was. An \
 answer too long for one result is refused, never cut.
 
-Search: pass contains with optional offset and max_matches; omit max_bytes. \
+Search: pass contains with optional offset and max_matches. \
 content holds one "<byte offset><TAB><line>" per matching line. Page at a \
 hit's offset to see around it. If eof=false the scan stopped early; call \
 again with offset = next_offset. skipped_lines counts lines over 1 MiB that \
@@ -55,7 +55,7 @@ type = "integer"
 minimum = 1
 maximum = 16384
 default = 16384
-description = "Maximum source bytes in this model-visible page. Defaults to the maximum; lower it only for a deliberate slice, not for paging. Not allowed with contains."
+description = "Maximum source bytes in this model-visible page. Defaults to the maximum; lower it only for a deliberate slice, not for paging. With contains: the most bytes of matching lines to return."
 
 [[params]]
 name = "contains"

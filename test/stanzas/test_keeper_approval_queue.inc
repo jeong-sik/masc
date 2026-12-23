@@ -17,7 +17,7 @@
 (test
  (name test_keeper_gate_judge_lanes)
  (modules test_keeper_gate_judge_lanes)
- (libraries alcotest masc masc.keeper_approval masc_test_deps unix))
+ (libraries alcotest masc masc.keeper_approval masc_test_deps))
 
 (test
  (name test_keeper_native_continuation_projection)

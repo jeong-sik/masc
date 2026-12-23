@@ -103,6 +103,7 @@ type route =
 | Gate_park
 
 type posture =
+| No_client
 | Native_none
 | Native_read
 | Native_full
@@ -130,6 +131,10 @@ type 'k folder_read =
 val standing_eqb : standing -> standing -> bool
 
 val effect_eqb : effect_kind -> effect_kind -> bool
+
+val target_matches :
+  ('a1 -> 'a1 -> bool) -> effect_kind -> 'a1 -> (effect_kind * 'a1) option ->
+  bool
 
 val outward : effect_kind -> bool
 
@@ -239,3 +244,40 @@ val read_tables : 'a1 table_read list -> 'a1 rules_state
 val read_rules : 'a1 folder_read -> 'a1 rules_state
 
 val route_of : bool -> verdict -> route
+
+type verification =
+| Slack_verification
+| Authority_snapshot
+
+type reviewer_status =
+| Authorized
+| Unauthorized
+| Verification_pending of verification
+| Obsolete
+
+type claim_purpose =
+| Answer_waiter
+| Retire_waiter
+
+type review_plan =
+| Decline_reviewer
+| Defer_review
+| Consult_timeout
+| Try_claim of claim_purpose
+
+val plan_review : reviewer_status option -> review_plan
+
+val may_take_waiter : review_plan -> bool -> bool
+
+type connector_selection =
+| No_connector_cable
+| All_channel_writers
+| Selected_writers of standing list
+
+type connector_choice =
+| Ordinary_route
+| Path_required
+| Test_gate
+
+val choose_connector :
+  bool -> connector_selection -> standing -> connector_choice

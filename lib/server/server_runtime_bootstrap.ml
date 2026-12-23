@@ -753,6 +753,13 @@ let create_server_state ~sw ~base_path ?input_base_path ~clock ~mono_clock ~net
      active. A heartbeat that moves only last_seen changes neither. *)
   Workspace_agent_record.install_rows_changed_observer (fun _ ->
     Workspace_dataset_event.announce Workspace_dataset_event.Clients);
+  (* The rack lists the Keepers whose Slack guests no patch lets in. The zone
+     calls this under its lock, so no external callback runs here. *)
+  let connector_paths_changed () =
+    Workspace_dataset_event.announce_to_observer_sessions Workspace_dataset_event.Patchbay
+  in
+  Eio.Switch.on_release sw (Patchbay_runtime.subscribe_connector_paths_changed connector_paths_changed);
+  Eio.Fiber.fork_daemon ~sw (fun () -> Slack_apps.watch_installations connector_paths_changed);
   let path_diagnostics =
     Server_base_path_diagnostics.detect
       ?input_base_path
@@ -2246,14 +2253,6 @@ let run_auxiliary_startup ~sw ~clock ~mono_clock ~net ~env ~access ~boot_stage
           boot_stage "discord_gateway.begin";
           Server_discord_in_process_gateway.start ~sw ~env ~clock ~state;
           boot_stage "discord_gateway.end")
-      ; slack_guest_runner = (fun () ->
-          (* A stage of its own before the gateway: its first guest message
-             wakes the runner (RFC a-keeper-answers-its-slack-guests §3.2),
-             and a runner that fails to start does not keep the gateway
-             from starting. *)
-          boot_stage "slack_guest_runner.begin";
-          Server_slack_guest_runner.start ~sw ~env ~state;
-          boot_stage "slack_guest_runner.end")
       ; slack_gateway = (fun () ->
           boot_stage "slack_gateway.begin";
           Server_slack_in_process_gateway.start ~sw ~env ~state;

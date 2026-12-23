@@ -37,13 +37,22 @@ val stimulus_of_source : source -> (Keeper_event_queue.stimulus, string) result 
 (** The queue event {!source_of_event} stored in this source. [None] for a
     source that is no queue event (a chat input); [Some (Error _)] for an
     event source whose content no longer decodes. *)
+
 val source_of_chat : Keeper_chat_operation.t -> source
+val public_source : source -> source
+(** Prompt and review projection without private Slack registration data. *)
+
 val prompt_json : input -> Yojson.Safe.t
 val pockets_of_json : sources:source list -> Yojson.Safe.t -> (pocket list, string) result
 val select : input -> Yojson.Safe.t -> (pocket list, string) result
 val pockets_to_json : pocket list -> Yojson.Safe.t
 val snapshot_json : snapshot -> Yojson.Safe.t
-(** Exact decoded snapshot projection used by the Admin inventory endpoint. *)
+(** Exact stored projection, including the original execution routes. *)
+
+val public_snapshot_json : snapshot -> Yojson.Safe.t
+(** Display copy for the Admin inventory. The snapshot digest and source
+    references still identify the unmodified stored version. *)
+
 val filename_suffix : string
 (** [<keeper_id><filename_suffix>] is the snapshot file in the config
     [keepers/] directory. *)

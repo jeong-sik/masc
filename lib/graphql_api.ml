@@ -6974,9 +6974,6 @@ let mcp_client_source_typ =
            Schema.enum_value (graphql_mcp_client_source_name v) ~value:v)
          all_of_graphql_mcp_client_source)
 
-(* Only an Agent_record carries session and observation timestamps of its own;
-   Workspace_state holds workspace start time and Keeper_registry holds the read
-   time, so both project null for sessionBoundAt and lastSeen. *)
 let mcp_client_typ =
   Schema.obj (Graphql_node_ref.type_name Graphql_node_ref.Mcp_client_node)
     ~fields:
@@ -7020,17 +7017,13 @@ let mcp_client_typ =
       ; Schema.field "sessionBoundAt"
           ~typ:Schema.string
           ~args:Arg.[]
-          ~resolve:(fun _ ((a : Masc_domain.agent), (source : Workspace.agent_source)) ->
-            match source with
-            | Workspace.Agent_record -> Some a.session_bound_at
-            | Workspace.Workspace_state | Workspace.Keeper_registry -> None)
+          ~resolve:(fun _ row ->
+            Option.map (fun (agent : Masc_domain.agent) -> agent.session_bound_at) (Workspace.recorded_agent row))
       ; Schema.field "lastSeen"
           ~typ:Schema.string
           ~args:Arg.[]
-          ~resolve:(fun _ ((a : Masc_domain.agent), (source : Workspace.agent_source)) ->
-            match source with
-            | Workspace.Agent_record -> Some a.last_seen
-            | Workspace.Workspace_state | Workspace.Keeper_registry -> None)
+          ~resolve:(fun _ row ->
+            Option.map (fun (agent : Masc_domain.agent) -> agent.last_seen) (Workspace.recorded_agent row))
       ; Schema.field "capabilities"
           ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
           ~args:Arg.[]
@@ -8399,6 +8392,7 @@ let preset_assignment_typ =
       ]
 
 let model_request_value_typ = Graphql_models.request_value ()
+let model_job_lack_typ = Graphql_models.job_lack ()
 
 let preset_step_typ =
   Schema.obj "PresetStep"
@@ -8592,16 +8586,6 @@ let preset_default_prompts_typ =
             | Prompt_preset.Defaults_differ changes -> changes)
       ]
 
-let preset_job_by_default_typ =
-  Schema.enum "PresetJobByDefault"
-    ~values:
-      (List.map
-         (fun v ->
-           Schema.enum_value
-             (String.uppercase_ascii (Prompt_preset.by_default_name v))
-             ~value:v)
-         Prompt_preset.all_of_by_default)
-
 let preset_job_back_to_default_typ =
   Schema.obj "PresetJobBackToDefault"
     ~fields:
@@ -8610,10 +8594,15 @@ let preset_job_back_to_default_typ =
           ~args:Arg.[]
           ~resolve:(fun _ (r : Prompt_preset.back_to_default) ->
             Standalone_lane.to_id r.job)
-      ; Schema.field "byDefault"
-          ~typ:(Schema.non_null preset_job_by_default_typ)
+      ; Schema.field "onNow"
+          ~typ:(Schema.non_null Schema.bool)
           ~args:Arg.[]
-          ~resolve:(fun _ (r : Prompt_preset.back_to_default) -> r.by_default)
+          ~resolve:(fun _ (r : Prompt_preset.back_to_default) -> r.on_now)
+      ; (* As ModelJob.lacks, once the settings of the job are gone. *)
+        Schema.field "lacks"
+          ~typ:model_job_lack_typ
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : Prompt_preset.back_to_default) -> r.lacks)
       ]
 
 type preset_detail_found =
@@ -11107,6 +11096,7 @@ let model_types =
     ~standing:runtime_standing_typ
     ~failed_attempt:runtime_failed_attempt_typ
     ~request_value:model_request_value_typ
+    ~job_lack:model_job_lack_typ
 
 let runtime_resolved_runtime_typ =
   Schema.obj "RuntimeResolvedRuntime"
@@ -15382,6 +15372,29 @@ let patchbay_read_access_of_live (live : live_ctx) : Lane_addon_sources.access =
 let patchbay_caller_of_live (live : live_ctx) : Patchbay_toml.caller =
   Patchbay_caller.writer live.caller
 
+(* Only an active OAuth owner can repair the path for a current guest. *)
+let guest_keepers_of_live (live : live_ctx) =
+  match Runtime_account_access.keeper_access_environment () with
+  | Runtime_account_access.Test_operator_access
+  | Runtime_account_access.No_keeper_access -> []
+  | Runtime_account_access.Multi_account_zone zone -> (
+      match Authz_zone.read zone with
+      | Error (_ : Authz_zone.uncertain) -> []
+      | Ok trusted ->
+          let state = (trusted :> Authz_zone.snapshot).Authz_zone.state in
+          let installation engine =
+            let keeper_name = Authz_types.Engine_name.to_string engine in
+            match Slack_apps.open_keeper_bot ~keeper_name with
+            | Some (bot, _) -> Some (bot.bot_app_id, bot.team_id)
+            | None -> None
+          in
+          Authz_slack_guest.current_keepers trusted ~principal:live.caller.principal ~installation
+          |> List.map Authz_types.Engine_name.to_string
+          |> List.filter (fun keeper ->
+                 Keeper_access.check ~state
+                   ~caller:(Keeper_access.Caller live.caller)
+                   ~scope:Keeper_access_scope.Private_mutate ~keeper))
+
 let patchbay_query_fields, patchbay_mutation_fields =
   Graphql_patchbay.make_fields
     ~authorize_read:(fun ctx ->
@@ -15389,7 +15402,8 @@ let patchbay_query_fields, patchbay_mutation_fields =
         (fun live ->
           ( live.workspace_config,
             patchbay_read_access_of_live live,
-            Keeper_access.Caller live.caller ))
+            Keeper_access.Caller live.caller,
+            guest_keepers_of_live live ))
         (authorize_entry ctx ~parent:"Query" ~field:"patchbay"))
     ~authorize_patch_write:(fun ctx ->
       Result.map
@@ -17150,30 +17164,22 @@ let execution =
               let base_path = live.workspace_config.base_path in
               (* Reads runtime.toml and the clients' login files. *)
               Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-                  match Runtime_setup_batch.observe_inventory ~base_path with
-                  | Error _ ->
+                  match Server_runtime_setup_actions.config ~base_path with
+                  | Error error ->
                       Error
                         (Gql_field_error.Failed
-                           "Runtime configuration is unavailable.")
-                  | Ok (_revision, observation) -> (
-                      match Runtime_toml.parse_string observation.source_text with
-                      | Error _ ->
-                          Error
-                            (Gql_field_error.Failed
-                               "Runtime configuration needs correction.")
-                      | Ok config ->
-                          Ok
-                            {
-                              setup_default_runtime_id =
-                                config.default_runtime_id;
-                              setup_integrations =
-                                Runtime_wizard_inventory.integrations
-                                  ~include_credential_references:false config;
-                              setup_account_emails =
-                                Runtime_account_email.observe_providers
-                                  ~read:Runtime_account_email.read_account
-                                  config.providers;
-                            })))
+                           (Server_runtime_setup_actions.error_message error))
+                  | Ok config ->
+                      Ok
+                        {
+                          setup_default_runtime_id = config.default_runtime_id;
+                          setup_integrations =
+                            Runtime_wizard_inventory.integrations config;
+                          setup_account_emails =
+                            Runtime_account_email.observe_providers
+                              ~read:Runtime_account_email.read_account
+                              config.providers;
+                        }))
     ; Schema.io_field "harnessHealth"
         ~typ:(Schema.non_null harness_health_snapshot_typ)
         ~args:

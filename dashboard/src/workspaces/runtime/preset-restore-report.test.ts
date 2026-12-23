@@ -38,6 +38,10 @@ describe('restoreSummary', () => {
     expect(summary.text).toBe('복원 결과를 확인해 주세요')
   })
 
+  it('asks the operator to check when comments went with what was rewritten', () => {
+    expect(restoreSummary(report({ ...settledCommit, comments_lost: true })).text).toBe('복원 결과를 확인해 주세요')
+  })
+
   it('asks the operator to check when the exact-output lanes were not applied', () => {
     const summary = restoreSummary(report({ ...settledCommit, exact_output_registry: { status: 'unpublished', requires_restart: true } }))
     expect(summary.text).toBe('복원 결과를 확인해 주세요')

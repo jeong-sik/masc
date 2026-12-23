@@ -23,7 +23,7 @@ let reaction ?(channel_id = Rig.channel) ?(conversation = Some Gw.Public_channel
 let reply : Slack_rest_client.thread_message =
   { message =
       { ts = message_ts; user_id = Some Rig.own_bot; team_id = None; bot_id = None; subtype = None
-      ; thread_ts = Some root_ts; text = "배포할까요?\n지금은 조용해요." }
+      ; thread_ts = Some root_ts; text = "배포할까요?\n지금은 조용해요."; figures = [] }
   ; files = []
   ; reactions = []
   }
@@ -178,6 +178,155 @@ let each_reaction_is_its_own_turn_and_a_resent_one_is_not () =
     ids
 ;;
 
+let register (rig : Rig.t) app_id =
+  ignore (Rig.F.register_slack_owner rig.fixture ~keeper:Rig.keeper
+      ~owner:rig.fixture.admin_user_id ~team:Rig.team ~user:"U0ADMIN1" ~app_id)
+;;
+
+(* Follow the gateway's own delivery through the durable source codec. No
+   fixture attaches an owner registration after the gateway admits a turn. *)
+let queued_turns_keep_the_gateway_registration () =
+  Rig.with_rig @@ fun rig ->
+  let module Payload = Keeper_chat_operation_payload in
+  let module Access = Slack_sender_access in
+  let keeper = Rig.keeper and user_id = "U0ADMIN1" in
+  let channel = Channel_gate_slack_state.channel and channel_workspace_id = Rig.team in
+  let get = function Ok value -> value | Error detail -> fail detail in
+  let submit message =
+    let previous = !(rig.turns) in
+    check string "gateway accepted" "durable" (Rig.receipt_label (rig.submit message));
+    rig.drain ();
+    check int "one new turn" (previous + 1) !(rig.turns);
+    let delivery = match !(rig.asked) with
+      | { Rig.delivery; _ } :: _ -> delivery
+      | [] -> fail "missing gateway delivery"
+    in
+    let submitted_by =
+      Gate_keeper_backend.agent_name_for_channel_actor ~channel ~channel_workspace_id
+        ~channel_user_id:user_id
+    in
+    let source = get (Payload.source_to_json ~submitted_by ~thread_id:(Ag_ui.keeper_thread_id keeper)
+      ~continuation_channel:delivery.continuation_channel ~surface:delivery.surface
+      ~channel ~channel_user_id:user_id ~channel_user_name:(Rig.display_name user_id)
+      ~channel_workspace_id ~conversation_id:delivery.conversation_id
+      ~external_message_id:delivery.external_message_id ~workspace_id:delivery.workspace_id
+      ~extra_mentions:[] ~sender_keeper:None ~user_row_origin:Keeper_chat_store.Needs_append)
+    in
+    let source = get (Payload.with_connector_attachments ~source delivery.attachments) in
+    let stored = Yojson.Safe.to_string source in
+    fun () -> (get (Payload.source_of_json (Yojson.Safe.from_string stored))).continuation_channel
+  in
+  let room = submit (Rig.message ~user_id ~ts:"1710010001.000001" ()) in
+  let direct ts = submit (Rig.message ~user_id ~ts ~thread_ts:None ~channel_id:"D0ADMIN1"
+    ~conversation:(Some Gw.Direct_message) ()) in
+  let dm = direct "1710010001.000002" in
+  let inspect ~current ~private_room restore =
+    let route = restore () in
+    let environment = Runtime_account_access.Multi_account_zone rig.fixture.zone in
+    let post permit = permit environment ~keeper ~app_workspace:(Some Rig.team) route in
+    let expected =
+      if current then Slack_turn_admission_laws.Allowed rig.fixture.admin_user_id
+      else Slack_turn_admission_laws.Refused
+    in
+    check bool "turn starts only for the original owner" true
+      (Keeper_chat_writer.for_queued_turn ~clock:rig.clock ~keeper_name:keeper route = Ok expected);
+    check bool "answer" current (post Access.may_post_reply);
+    check bool "approval only in a current DM" (current && private_room) (post Access.may_post_approval)
+  in
+  let original ~current =
+    inspect ~current ~private_room:false room;
+    inspect ~current ~private_room:true dm
+  in
+  let rechecking ~replace ~expected =
+    let keeper_name = keeper in
+    let bot, bot_token = Option.get (Slack_apps.open_keeper_bot ~keeper_name) in
+    Slack_apps.upsert_keeper_app ~keeper_name (Slack_apps.Bot_checked { bot_token; bot });
+    Eio.Switch.run @@ fun sw ->
+    let restored = dm () in
+    let writer = Eio.Fiber.fork_promise ~sw (fun () ->
+        Keeper_chat_writer.for_queued_turn ~clock:rig.clock ~keeper_name restored) in
+    Eio.Fiber.yield ();
+    check bool "do not reject a queued request before hello" false
+      (Eio.Promise.is_resolved writer);
+    check bool "interactive access never waits for this socket" true
+      (Keeper_chat_writer.of_route ~keeper_name (Some restored) = Slack_turn_admission_laws.Refused);
+    replace ();
+    (match Slack_apps.claim_keeper_hello ~keeper_name ~bot ~app_id:(Some bot.bot_app_id) with
+     | Ok () -> ()
+     | Error _ -> fail "could not verify the original app");
+    check bool "check the original admission after hello" true
+      (Eio.Promise.await_exn writer = Ok expected)
+  in
+  original ~current:true;
+  register rig "AOWN";
+  original ~current:true;
+  rechecking ~replace:Fun.id ~expected:(Slack_turn_admission_laws.Allowed rig.fixture.admin_user_id);
+  rechecking ~replace:(fun () -> register rig "AREPLACEMENT"; register rig "AOWN")
+    ~expected:Slack_turn_admission_laws.Refused;
+  original ~current:false;
+  inspect ~current:true ~private_room:true (direct "1710010001.000003")
+;;
+
+let a_registration_change_during_the_read_drops_the_reaction () =
+  Rig.with_rig @@ fun rig ->
+  let read () =
+    register rig "AREPLACEMENT";
+    register rig "AOWN";
+    Ok (page [ reply ])
+  in
+  check string "the admission expired while Slack was answering" "sender_not_allowed"
+    (react ~read rig (reaction ()));
+  check (pair int int) "no observation or wake" (0, 0) (rig.kept ());
+  check (option string) "no name on disk" None (rig.remembered "U0ADMIN1");
+  check int "no turn" 0 !(rig.turns)
+;;
+
+let past_registrations_cannot_reopen_messages_or_threads () =
+  Rig.with_rig @@ fun rig ->
+  let user_id = "U0ADMIN1" in
+  let register = register rig in
+  let registration () =
+    Authz_record.Hash.to_hex (Rig.F.slack_owner_link rig.fixture ~keeper:Rig.keeper)
+  in
+  let first = registration () in
+  let submit event = Rig.receipt_label (rig.submit event) in
+  let message = Rig.message ~user_id ~ts:"1710010000.000001" () in
+  let reply ts = Rig.message ~thread_ts:(Some root_ts) ~mentions_bot:false ~user_id ~ts () in
+  let thread ts = Rig.receipt_label (rig.thread (reply ts)) in
+  let ambient = Rig.message ~user_id ~ts:"1710010000.000004" ~mentions_bot:false () in
+  check string "trigger" "durable" (submit message);
+  check string "reaction" "durable" (react rig (reaction ()));
+  check string "current registration joined" "durable" (thread "1710010000.000002");
+  check string "ambient receipt" "durable" (Rig.receipt_label (rig.ambient ambient));
+  List.iter (fun { Rig.delivery; _ } ->
+    let route = delivery.continuation_channel in
+    (match route with
+     | Keeper_continuation_channel.Slack { registration; _ } ->
+       check bool "registered delivery" true (registration = Some first)
+     | _ -> fail "expected a Slack route");
+    let public = Keeper_continuation_channel.public_yojson route |> Yojson.Safe.to_string in
+    check bool "diagnostics omit the registration" false (String_util.contains_substring public first))
+    !(rig.asked);
+  register "AOWN";
+  check bool "reconnecting the same app keeps its registration" true (String.equal first (registration ()));
+  check string "a retry within the registration still uses the original" "durable" (submit message);
+  let count = !(rig.turns) and kept = rig.kept () in
+  register "AREPLACEMENT";
+  register "AOWN";
+  check bool "the restored app has a new registration" false (String.equal first (registration ()));
+  check string "trigger retry" "sender_not_allowed" (submit message);
+  check string "policy change cannot reopen the trigger" "sender_not_allowed"
+    (Rig.receipt_label (rig.ambient message));
+  check string "ambient retry" "sender_not_allowed" (Rig.receipt_label (rig.ambient ambient));
+  check string "reaction retry" "sender_not_allowed" (react rig (reaction ()));
+  check (pair int int) "no new attention or wake" kept (rig.kept ());
+  check string "a fresh message on the old thread is ambient" "durable" (thread "1710010000.000003");
+  check int "neither stale input nor an old join starts a turn" count !(rig.turns);
+  check string "a new mention works" "durable"
+    (submit (Rig.message ~user_id ~ts:"1710010000.000005" ()));
+  check int "one new turn" (count + 1) !(rig.turns)
+;;
+
 let only_a_person_the_keeper_answers_opens_a_turn () =
   Rig.with_rig @@ fun rig ->
   let dropped what label event =
@@ -195,14 +344,15 @@ let only_a_person_the_keeper_answers_opens_a_turn () =
   check (option string) "no name on disk" None (rig.remembered "U0STRANGER")
 ;;
 
-(* The guest inbox holds what a guest wrote, and an emoji is not that. *)
+(* A guest calls the Keeper by writing to it; an emoji opens no guest turn
+   (RFC connector-requests-and-human-approval §3.1). *)
 let a_guest_s_reaction_is_not_taken () =
   Rig.with_rig @@ fun rig ->
   let (_ : string) = Rig.grant_guest rig Slack_guest_gateway_cases.guest_subject in
   check string "turned away" "sender_not_linked"
     (react ~read:not_read rig (reaction ~user_id:Slack_guest_gateway_cases.guest ()));
   check int "no turn" 0 (List.length !(rig.asked));
-  check int "no row in the guest inbox" 0 (List.length (rig.guest_rows ()))
+  check (pair int int) "nothing is kept" (0, 0) (rig.kept ())
 ;;
 
 let a_message_slack_does_not_give_opens_no_turn () =
@@ -225,6 +375,12 @@ let cases =
       (a_reply_after_the_turn_needs_no_mention ~asked_before:true)
   ; test_case "a direct message" `Quick a_reaction_in_a_direct_message_finds_its_keeper
   ; test_case "one turn per reaction" `Quick each_reaction_is_its_own_turn_and_a_resent_one_is_not
+  ; test_case "the gateway registration reaches queued turns, answers and approvals" `Quick
+      queued_turns_keep_the_gateway_registration
+  ; test_case "a Slack app replacement never restores a prior admission" `Quick
+      past_registrations_cannot_reopen_messages_or_threads
+  ; test_case "replacement while reading the reaction target" `Quick
+      a_registration_change_during_the_read_drops_the_reaction
   ; test_case "only a person the Keeper answers" `Quick only_a_person_the_keeper_answers_opens_a_turn
   ; test_case "a guest" `Quick a_guest_s_reaction_is_not_taken
   ; test_case "a message Slack does not give" `Quick a_message_slack_does_not_give_opens_no_turn

@@ -49,10 +49,6 @@ let model_json (model : Addition.model) =
     [ "id", `String model.id
     ; "label", `String model.label
     ; "max_context", `Int model.max_context
-    ; ( "default_reasoning_effort"
-      , match model.default_reasoning_effort with
-        | Some effort -> `String effort
-        | None -> `Null )
     ; ( "supports_image_input"
       , match model.supports_image_input with
         | Some value -> `Bool value

@@ -10,7 +10,6 @@ let with_workspace f =
   Fun.protect
     ~finally:(fun () ->
       Server_auth.For_testing.restore_server_state previous_state;
-      Workspace.invalidate_initialized_cache ();
       Fs_compat.remove_tree base_path;
       Fs_compat.clear_fs ())
     (fun () ->

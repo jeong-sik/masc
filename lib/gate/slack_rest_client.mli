@@ -24,6 +24,9 @@ type refusal_outcome =
           have been applied, so sending it again may repeat it. *)
 
 type error =
+  | Delivery_withdrawn
+      (** The Keeper or the requester no longer has authority for this
+          delivery. This attempt sent nothing. *)
   | Network of Masc_http_client.failure
       (** No answer from Slack; the case says whether the request left. *)
   | Http_status of { code : int; body : string }
@@ -70,6 +73,14 @@ val refusal_of_answer : Gate_rest_json.t -> error
     code and {!response_messages}, or [Other] when the answer carries no
     code, because then it is not Slack's verdict. *)
 
+val parse_web_response :
+  status:int -> body:string -> (Gate_rest_json.t, error) result
+(** Only a boolean [ok] is a verdict. A refusal requires [ok=false] and a
+    nonempty error code. An unreadable reply can never authorize a resend. *)
+
+val message_ts : Gate_rest_json.t -> string option
+(** The opaque identifier returned for a posted or newly started message. *)
+
 val response_messages : Gate_rest_json.t -> string list
 (** [response_metadata.messages] of a Slack answer: Slack's own sentences
     about what it refused, such as
@@ -108,31 +119,56 @@ type pause =
   ; sleep : float -> unit
   }
 
+type post_state = In_flight | Rejected_429
+(** Cancellation may leave an authorized POST unconfirmed. A 429 proves
+    this attempt applied nothing, including while a retry is pending. *)
+
 val resend_after_rate_limit :
+  ?on_post:(post_state -> unit) ->
+  ?authorize:(unit -> bool) ->
   wait:rate_limit_wait ->
   pause:pause option ->
   timeout_sec:float ->
-  (timeout_sec:float -> (Masc_http_client.response, string) result) ->
-  (Masc_http_client.response, string) result
-(** The rule of {!send}, given how to [post]. The second try's time is
+  (timeout_sec:float -> (Masc_http_client.response, error) result) ->
+  (Masc_http_client.response, error) result
+(** [authorize] is checked immediately before each attempt including a
+    retry after a pause. A refused attempt never calls [post].
+    [on_post] records [In_flight] after authorization just before each
+    [post], and [Rejected_429] on every 429 before any pause. It must
+    not yield. The returned result settles the call.
+    The rule of {!send}, given how to [post]. The second try's time is
     [timeout_sec] less the first try and the wait, and there is no second
     try when nothing is left. Without [pause] it never waits. *)
 
 val send :
+  ?on_post:(post_state -> unit) ->
+  ?authorize:(unit -> bool) ->
   ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
   wait:rate_limit_wait ->
   timeout_sec:float ->
   string * (string * string) list * string ->
   (Masc_http_client.response, error) result
 (** The one way masc sends a Slack POST: [POST url] with [headers] and
-    [body]. A Web API call's [url] comes from {!Slack_web_method.url}. Every
-    Web API call of this module goes through it with [Wait_once]; the file
-    upload to the URL Slack names goes through it with [Return_at_once],
-    because that host is not the Web API. It waits only with a [clock]. A
+    [body]. A Web API call's [url] comes from {!Slack_web_method.url}. Web API
+    calls default to [Wait_once]. The supplied [authorize] runs at every
+    attempt. Use [Return_at_once] for uploads to the separate host Slack
+    names and callers that handle the pause themselves. It waits only with a [clock]. A
     failure to reach Slack is [Network]; any HTTP answer, a last 429
     included, is [Ok], for the caller's parse to read. *)
 
+val refused_blocks : error -> bool
+(** True only for a rejection of the blocks themselves. An authorization,
+    transport or ambiguous error never permits a text fallback. *)
+
+val require_message_ts : string option -> (string, error) result
+(** A successful post without its timestamp cannot confirm a guest reply or
+    identify a question for a later interaction. *)
+
+val markdown_body : channel_id:string -> text:string -> ?thread_ts:string -> unit -> string
+(** The native Markdown body with mentions and unfurls disabled. *)
+
 val send_message :
+  ?authorize:(unit -> bool) ->
   ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
   ?timeout_sec:float ->
   token:string ->
@@ -176,6 +212,7 @@ val parse_post_response :
     [Http_status]; 2xx Slack [ok=false] is [Slack_api]. *)
 
 val edit_message :
+  ?authorize:(unit -> bool) ->
   ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
   ?timeout_sec:float ->
   token:string ->
@@ -190,6 +227,9 @@ val edit_message :
     [~blocks:settled_blocks] to replace interactive buttons). *)
 
 val post_message_body :
+  ?on_post:(post_state -> unit) ->
+  ?authorize:(unit -> bool) ->
+  ?wait:rate_limit_wait ->
   ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
   ?timeout_sec:float ->
   token:string ->
@@ -198,9 +238,10 @@ val post_message_body :
 (** [chat.postMessage] with a JSON body its caller built, such as the
     Keeper's blocks with a text fallback. [Some ts] names the posted message;
     [None] is a post Slack took without naming it. A missing [ok] is
-    [Other]. *)
+    [Other]. [wait] defaults to [Wait_once]. [on_post] follows [send]. *)
 
 val delete_message :
+  ?authorize:(unit -> bool) ->
   ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
   ?timeout_sec:float ->
   token:string ->
@@ -228,6 +269,7 @@ val parse_edit_message_response :
     2xx Slack [ok=false] is [Slack_api]. *)
 
 val post_ephemeral :
+  ?authorize:(unit -> bool) ->
   ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
   ?timeout_sec:float ->
   token:string ->
@@ -273,6 +315,7 @@ type auth_test_ok = {
 }
 
 val auth_test :
+  ?wait:rate_limit_wait ->
   ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
   ?timeout_sec:float ->
   token:string ->
@@ -339,6 +382,7 @@ type custom_emoji =
   }
 
 val emoji_list :
+  ?authorize:(unit -> bool) ->
   ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
   ?timeout_sec:float ->
   token:string ->
@@ -356,6 +400,7 @@ val parse_emoji_list_response :
 (** Classifies an [emoji.list] response as {!parse_files_info_response} does. *)
 
 val files_info :
+  ?authorize:(unit -> bool) ->
   ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
   ?timeout_sec:float ->
   token:string ->
@@ -370,11 +415,13 @@ val build_files_info_request :
   token:string -> file_id:string -> string * (string * string) list * string
 
 val parse_files_info_response :
-  status:int -> body:string -> (Slack_file_object.t, error) result
+  file_id:string -> status:int -> body:string -> (Slack_file_object.t, error) result
 (** Classifies a [files.info] response as {!parse_users_info_response} does:
-    non-2xx HTTP status is [Http_status]; Slack's [ok=false] is [Slack_api]. *)
+    non-2xx HTTP status is [Http_status], Slack's [ok=false] is [Slack_api].
+    An answer for a different [file_id] is [Other]. *)
 
 val users_info :
+  ?authorize:(unit -> bool) ->
   ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
   ?timeout_sec:float ->
   token:string ->
@@ -393,6 +440,7 @@ type bots_info_ok = {
 }
 
 val bots_info :
+  ?wait:rate_limit_wait ->
   ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
   ?timeout_sec:float ->
   token:string ->
@@ -443,9 +491,7 @@ val parse_usergroups_list_response :
 (** Non-2xx HTTP status is [Http_status]; Slack's [ok=false] is [Slack_api].
     A group without an id is left out. *)
 
-(** One message from [conversations.history] or [conversations.replies]. Who
-    wrote it and where it sits are typed; text carries the body as Slack
-    rendered it. *)
+(** One message from [conversations.history] or [conversations.replies]. *)
 type history_message = {
   ts : string;
   user_id : string option;   (** Absent when the author is an app/bot. *)
@@ -455,7 +501,8 @@ type history_message = {
   bot_id : string option;    (** Present for app/bot authors. *)
   subtype : string option;   (** Present for message_changed, joins, … *)
   thread_ts : string option; (** Present when this is a thread reply. *)
-  text : string;
+  text : string;             (** Original wire text for codes and mentions. *)
+  figures : string list;     (** Display Markdown for native blocks and attachments. *)
 }
 
 type 'message messages_page = {
@@ -525,6 +572,7 @@ val parse_conversations_replies_response :
     a broken page, not a skippable entry. *)
 
 val conversations_replies :
+  ?authorize:(unit -> bool) ->
   ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
   ?timeout_sec:float ->
   token:string ->
@@ -553,6 +601,7 @@ val parse_channel_messages_response :
   status:int -> body:string -> (channel_messages_ok, error) result
 
 val channel_messages :
+  ?authorize:(unit -> bool) ->
   ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
   ?timeout_sec:float ->
   token:string ->
@@ -628,6 +677,7 @@ val add_reaction_error_reason : add_reaction_error -> string
     of Slack's sentences on its own line under it. *)
 
 val add_reaction :
+  ?authorize:(unit -> bool) ->
   ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
   ?timeout_sec:float ->
   token:string ->
@@ -658,6 +708,7 @@ type removal_outcome =
       (** Slack answered [no_reaction]: the message did not carry it. *)
 
 val remove_reaction :
+  ?authorize:(unit -> bool) ->
   ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
   ?timeout_sec:float ->
   token:string ->
@@ -740,6 +791,7 @@ val parse_conversations_members_response :
     tests. [ok=true] without a list of string [members] is [Other]. *)
 
 val conversations_members :
+  authorize:(unit -> bool) ->
   ?clock:_ Eio.Time.clock ->
   ?timeout_sec:float ->
   token:string ->
@@ -747,7 +799,9 @@ val conversations_members :
   cursor:string option ->
   unit ->
   (conversations_members_ok, error) result
-(** One page of a conversation's member user ids. A token without the
+(** One page of a conversation's member user ids. Check [authorize] before
+    each attempt, including after a wait, and before returning the page.
+    A token without the
     conversation kind's read scope gets [missing_scope] as a typed
     {!Slack_api} error. A rate limit is waited out once as {!send} does
     with [Wait_once]. *)
@@ -779,6 +833,7 @@ val resolve_redirect_url :
     non-HTTPS target so bearer credentials never leave Slack's domain. *)
 
 val download_private_file :
+  ?authorize:(unit -> bool) ->
   ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
   ?timeout_sec:float ->
   token:string ->
@@ -799,7 +854,7 @@ val download_private_file :
     3. [POST https://slack.com/api/files.completeUploadExternal] *)
 
 val max_files_per_upload : int
-(** Maximum number of files shared in one {!upload_files} batch (10). *)
+(** MASC's per-request bound. A reply may contain several such batches. *)
 
 type upload_url_ok = {
   upload_url : string;
@@ -862,11 +917,23 @@ val build_complete_upload_request :
 (** Pure JSON request builder for [files.completeUploadExternal]. *)
 
 val parse_complete_upload_response :
+  files:completed_file_ref list ->
   status:int -> body:string -> (string list, error) result
-(** Classifies a [files.completeUploadExternal] response, returning the
-    shared Slack file IDs. *)
+(** Require precisely one confirmation for every submitted file. Return
+    the IDs in request order, even if Slack replies in another order. *)
+
+type upload_failure = Staging_failed of error | Sharing_failed of error
+(** Slack discards staged bytes without a completion call. Only a failure
+    during completion can leave uncertainty about delivery to the channel. *)
+
+val upload_groups :
+  upload_file_spec list -> (upload_file_spec, error) Connector_laws.upload_group list
+(** The same preflight as {!upload_files}. Retain order, account for every
+    candidate, and isolate invalid files from adjacent batches. *)
 
 val upload_files :
+  ?on_sharing:(post_state -> unit) ->
+  ?authorize:(unit -> bool) ->
   ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
   ?timeout_sec:float ->
   token:string ->
@@ -875,24 +942,19 @@ val upload_files :
   ?message:upload_message ->
   files:upload_file_spec list ->
   unit ->
-  (string list, error) result
+  (string list, upload_failure) result
 (** Execute Slack's 3-step upload flow for one or more files and share them
     into [channel_id] (and optional [thread_ts]) in one
     [files.completeUploadExternal] call, with [message] as the text or the
-    blocks of the message that shares them. *)
+    blocks of the message that shares them. [on_sharing] observes only
+    the completion POST, including its retry, with the [on_post] contract
+    of {!resend_after_rate_limit}. *)
 
-val upload_file :
-  ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
-  ?timeout_sec:float ->
-  token:string ->
-  channel_id:string ->
-  ?thread_ts:string ->
-  ?message:upload_message ->
-  ?title:string ->
-  ?content_type:string ->
-  filename:string ->
-  bytes:string ->
-  unit ->
-  (string, error) result
-(** Convenience wrapper around {!upload_files} for one file, returning its
-    Slack [file_id]. *)
+module For_testing : sig
+  val run_upload :
+    channel_id:string -> files:upload_file_spec list ->
+    reserve:(upload_file_spec -> (upload_url_ok, error) result) ->
+    transfer:(upload_url:string -> upload_file_spec -> (unit, error) result) ->
+    complete:(completed_file_ref list -> (string list, error) result) ->
+    (string list, upload_failure) result
+end

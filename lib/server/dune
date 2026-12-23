@@ -88,6 +88,9 @@
   ;; through the masc dep, so masc_server lists both libraries explicitly.
   masc.patchbay
   masc.patchbay_stage
+  ;; Server_connector_path logs why a channel answer was held in the words
+  ;; of Patch_walk_names; dune does not re-export it through the masc dep.
+  masc.patch_walk_store
   masc.keeper_chat_operations
   masc.keeper_approval
   ;; Attaching a Keeper to a work service: the exchange lives in

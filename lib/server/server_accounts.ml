@@ -135,12 +135,24 @@ let readiness ~engine zone (_ : Httpun.Request.t) reqd =
     | Error (_ : Authz_zone.uncertain) -> not_ready ())
 ;;
 
+(* Only a verified bot chooses the app-specific sign-in client and
+   the workspace. No browser-supplied app ID enters this choice. *)
+let slack_installation engine =
+  let keeper_name = Authz_types.Engine_name.to_string engine in
+  match Slack_apps.open_keeper_bot ~keeper_name with
+  | Some (bot, _) when bot.bot_app_id <> "" ->
+    Authz_types.Slack_team_id.of_string bot.team_id |> Result.to_option
+    |> Option.map (fun team_id -> { Oidc_login_transaction.Slack_link.app_id = bot.bot_app_id; team_id })
+  | Some _ | None -> None
+;;
+
 let add_routes_of_people login ~slack ~sw ~env ~base_path ~observer_cursor router =
   router
   |> Server_login_http.add_routes login
   |> Server_login_http.add_slack_link_routes
-       { Slack_link_routes.login; slack; codes = Server_slack_link_codes.store }
-  |> Server_login_http.add_slack_guest_routes (Server_login_http.slack_guest_routes login)
+       { Slack_link_routes.login; slack; installation = slack_installation; codes = Server_slack_link_codes.store }
+  |> Server_login_http.add_slack_guest_routes
+       (Server_login_http.slack_guest_routes ~base_path login ~installation:slack_installation)
   |> Server_login_http.add_person_routes login ~sw ~env ~base_path ~observer_cursor
   |> Server_account_console.add_routes
 ;;

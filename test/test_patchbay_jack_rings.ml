@@ -47,6 +47,7 @@ let patch_doc ?(enabled = true) ?(operator_authority = false)
          else Patchbay_toml.Shared);
       archetype = None;
       walks = [];
+      outside_text = [];
       cover = None;
       mounted = [];
       bays = [];
@@ -357,8 +358,10 @@ let rows_of_port : FC.out_port -> (string * FC.out_jack * expect) list =
       [ ("a block of a walk the patch declares", jack (FC.Mod_walk (slug "imp-guest")) FC.Out_walk_blocked, Rings) ]
   | FC.Out_walk_failed ->
       [ ("a failure of a walk the patch declares", jack (FC.Mod_walk (slug "imp-guest")) FC.Out_walk_failed, Rings) ]
-  | FC.Out_guest_message ->
-      [ ("a Keeper's Slack guests, whom no producer rings for", jack (FC.Mod_keeper "k") FC.Out_guest_message, Rings) ]
+  | FC.Out_connector_message ->
+      [ ("a Keeper's Slack guests, whom no producer rings for", jack (FC.Mod_keeper "k") FC.Out_connector_message, Rings) ]
+  | FC.Out_connector_answer _ ->
+      [ ("a Keeper's answers to its guests, which the host follows", jack (FC.Mod_keeper "k") (FC.Out_connector_answer { review = None }), Rings) ]
 
 (* One constructor per out port, without its argument. A new port stops
    [kind_of_port] from compiling until it has a kind, then [sample_of_kind]
@@ -409,7 +412,8 @@ type kind =
   | K_check_failed
   | K_check_stopped
   | K_check_invalid
-  | K_guest_message
+  | K_connector_message
+  | K_connector_answer
 [@@deriving enumerate]
 
 let kind_of_port : FC.out_port -> kind = function
@@ -457,7 +461,8 @@ let kind_of_port : FC.out_port -> kind = function
   | FC.Out_check_failed -> K_check_failed
   | FC.Out_check_stopped -> K_check_stopped
   | FC.Out_check_invalid -> K_check_invalid
-  | FC.Out_guest_message -> K_guest_message
+  | FC.Out_connector_message -> K_connector_message
+  | FC.Out_connector_answer _ -> K_connector_answer
 
 let sample_of_kind : kind -> FC.out_port = function
   | K_all -> FC.Out_all
@@ -504,7 +509,8 @@ let sample_of_kind : kind -> FC.out_port = function
   | K_check_failed -> FC.Out_check_failed
   | K_check_stopped -> FC.Out_check_stopped
   | K_check_invalid -> FC.Out_check_invalid
-  | K_guest_message -> FC.Out_guest_message
+  | K_connector_message -> FC.Out_connector_message
+  | K_connector_answer -> FC.Out_connector_answer { review = None }
 
 let ports = List.map sample_of_kind all_of_kind
 

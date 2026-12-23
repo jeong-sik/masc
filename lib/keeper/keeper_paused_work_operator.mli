@@ -18,6 +18,8 @@ type outcome =
 
 type error =
   | Invalid_request of string
+  | Source_conflict
+  | Source_unavailable of string
   | Resume_rejected of Keeper_paused_work_resume_transaction.error
   | Cancellation_rejected of Keeper_paused_work_cancellation_transaction.error
   | Transfer_rejected of Keeper_paused_work_transfer_transaction.error
@@ -37,7 +39,9 @@ type inventory_error =
 
 val request_of_yojson : Yojson.Safe.t -> (request, string) result
 (** Strict request codec. Unknown or extra fields are rejected. Exact source
-    JSON comes from {!inventory_json}; no post-id/prose lookup occurs. *)
+    JSON comes from {!inventory_json}. The private Slack registration is
+    restored from the exact stored occurrence or disposition at execution.
+    The reply never supplies the registration or chooses a new route. *)
 
 val execute :
   Workspace.config -> keeper_name:string -> request -> (outcome, error) result

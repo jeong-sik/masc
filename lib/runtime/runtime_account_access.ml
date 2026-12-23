@@ -252,7 +252,7 @@ type request =
       ; pat : Authz_types.Pat_binding.t
       ; runtime_id : string
       }
-  | Guest_walk of
+  | Guest_turn of
       { owner : Authz_types.User_id.t
       ; keeper_id : Authz_types.Keeper_id.t
       ; runtime_id : string
@@ -326,7 +326,7 @@ let refusal_to_string = function
       requested
       (Authz_types.Runtime_id.to_string assigned)
   | Runtime_lent ->
-    "the Keeper runs on a Runtime another person lent its owner, and a guest walk runs \
+    "the Keeper runs on a Runtime another person lent its owner, and a guest's turn runs \
      only on the owner's own Runtime"
   | Not_active user_id ->
     Printf.sprintf "%s is not an active person of the log" (Authz_types.User_id.to_string user_id)
@@ -506,11 +506,11 @@ let decided_turn trusted ~owner ~keeper_id ~channel ~stored_scope ~pat ~runtime_
            { requested = runtime_id; assigned = turn.Authz_keeper_turn.runtime_id })
 ;;
 
-(* The turn the log gives a guest walk of a person's Keeper. It is judged as
-   a Slack turn of that Keeper is: a direct turn with no token. A guest
+(* The turn the log gives a guest of a person's Keeper. It is judged as a
+   Slack turn of that Keeper is: a direct turn with no token. A guest
    borrows the Keeper and its Runtime, so the Runtime must be the owner's own:
    one another person lent the owner serves the owner, not their guests. *)
-let decided_guest_walk trusted ~owner ~keeper_id ~runtime_id ~now =
+let decided_guest_turn trusted ~owner ~keeper_id ~runtime_id ~now =
   let pat = Authz_types.Pat_binding.Not_pat in
   match
     decided_turn
@@ -764,10 +764,10 @@ let multi_account ~zone ~base_path ~now request claim =
       Result.bind
         (decided_turn trusted ~owner ~keeper_id ~channel ~stored_scope ~pat ~runtime_id ~now)
         (fun turn -> decided_turn_account ~base_path state turn claim))
-  | Guest_walk { owner; keeper_id; runtime_id } ->
+  | Guest_turn { owner; keeper_id; runtime_id } ->
     on_trusted (fun trusted state ->
       Result.bind
-        (decided_guest_walk trusted ~owner ~keeper_id ~runtime_id ~now)
+        (decided_guest_turn trusted ~owner ~keeper_id ~runtime_id ~now)
         (fun turn -> decided_turn_account ~base_path state turn claim))
 ;;
 
@@ -776,7 +776,7 @@ let judge request claim =
   | Unpublished -> Error Not_published
   | Test_operator { base_path } ->
     (match request with
-     | Keeper_turn _ | Guest_walk _ -> Error (Turn_refused Authz_keeper_turn.Not_bootstrapped)
+     | Keeper_turn _ | Guest_turn _ -> Error (Turn_refused Authz_keeper_turn.Not_bootstrapped)
      | Own_account { user_id; provider_account_id = _ } -> Error (Not_active user_id)
      | Operator_call ->
        if is_person_declared_home ~base_path claim then Error No_operator else Ok ()
@@ -786,7 +786,7 @@ let judge request claim =
        else Ok ())
   | Published (Host_tool { base_path }) ->
     (match request with
-     | Keeper_turn _ | Guest_walk _ -> Error (Turn_refused Authz_keeper_turn.Not_bootstrapped)
+     | Keeper_turn _ | Guest_turn _ -> Error (Turn_refused Authz_keeper_turn.Not_bootstrapped)
      | Own_account { user_id; provider_account_id = _ } -> Error (Not_active user_id)
      | Operator_keeper_turn { keeper_name; runtime_id = _ } ->
        Error (No_operator_keeper keeper_name)
@@ -802,7 +802,7 @@ let judge request claim =
 let admit request =
   match Atomic.get state, request with
   | ( Unpublished
-    , (Keeper_turn _ | Guest_walk _ | Operator_keeper_turn _ | Own_account _ | Operator_call) )
+    , (Keeper_turn _ | Guest_turn _ | Operator_keeper_turn _ | Own_account _ | Operator_call) )
     -> Error Not_published
   | ( Published (Multi_account { zone; base_path = _; now })
     , Keeper_turn { owner; keeper_id; channel; stored_scope; pat; runtime_id } ) ->
@@ -810,21 +810,21 @@ let admit request =
       decided_turn trusted ~owner ~keeper_id ~channel ~stored_scope ~pat ~runtime_id ~now
       |> Result.map (fun (_ : Authz_keeper_turn.turn) -> ()))
   | ( Published (Multi_account { zone; base_path = _; now })
-    , Guest_walk { owner; keeper_id; runtime_id } ) ->
+    , Guest_turn { owner; keeper_id; runtime_id } ) ->
     on_trusted zone (fun trusted (_ : Authz_state.t) ->
-      decided_guest_walk trusted ~owner ~keeper_id ~runtime_id ~now
+      decided_guest_turn trusted ~owner ~keeper_id ~runtime_id ~now
       |> Result.map (fun (_ : Authz_keeper_turn.turn) -> ()))
   | ( Published (Multi_account { zone; base_path = _; now = _ })
     , Operator_keeper_turn { keeper_name; runtime_id } ) ->
     check_operator_keeper ~keeper_name ~runtime_id zone
   | Published (Multi_account { zone = _; base_path = _; now = _ }), (Own_account _ | Operator_call)
   | ( Test_operator _
-    , (Keeper_turn _ | Guest_walk _ | Operator_keeper_turn _ | Own_account _ | Operator_call) )
+    , (Keeper_turn _ | Guest_turn _ | Operator_keeper_turn _ | Own_account _ | Operator_call) )
     -> Ok ()
   | Published (Host_tool _), Operator_call -> Ok ()
   | Published (Host_tool _), Operator_keeper_turn { keeper_name; runtime_id = _ } ->
     Error (No_operator_keeper keeper_name)
-  | Published (Host_tool _), (Keeper_turn _ | Guest_walk _) ->
+  | Published (Host_tool _), (Keeper_turn _ | Guest_turn _) ->
     Error (Turn_refused Authz_keeper_turn.Not_bootstrapped)
   | Published (Host_tool _), Own_account { user_id; provider_account_id = _ } ->
     Error (Not_active user_id)
@@ -965,7 +965,7 @@ let authorize_person request (person : _ person_sealed) =
          ; pat = _
          ; runtime_id = _
          }
-     | Guest_walk { owner = user_id; keeper_id = _; runtime_id = _ } ->
+     | Guest_turn { owner = user_id; keeper_id = _; runtime_id = _ } ->
        Error (No_membership user_id))
   | Published (Multi_account { zone; base_path; now }) ->
     (match request with
@@ -1003,15 +1003,15 @@ let authorize_person request (person : _ person_sealed) =
          Result.bind
            (decided_turn trusted ~owner ~keeper_id ~channel ~stored_scope ~pat ~runtime_id ~now)
            (fun turn -> decided_turn_person_account ~base_path state turn person))
-     | Guest_walk { owner; keeper_id; runtime_id } ->
+     | Guest_turn { owner; keeper_id; runtime_id } ->
        on_trusted zone (fun trusted state ->
          Result.bind
-           (decided_guest_walk trusted ~owner ~keeper_id ~runtime_id ~now)
+           (decided_guest_turn trusted ~owner ~keeper_id ~runtime_id ~now)
            (fun turn -> decided_turn_person_account ~base_path state turn person)))
 ;;
 
 let host_caller = function
-  | Keeper_turn _ | Guest_walk _ | Own_account _ -> Personal
+  | Keeper_turn _ | Guest_turn _ | Own_account _ -> Personal
   | Operator_call -> Operator
   | Operator_keeper_turn { keeper_name; runtime_id } -> Operator_keeper { keeper_name; runtime_id }
 ;;
@@ -1211,9 +1211,9 @@ let authorize_person_api_multi ~zone ~base_path ~now ~provider_account_id reques
     on_trusted zone (fun trusted state ->
       let* turn = decided_turn trusted ~owner ~keeper_id ~channel ~stored_scope ~pat ~runtime_id ~now in
       decided_turn_api_key ~base_path state turn ~provider_account_id)
-  | Guest_walk { owner; keeper_id; runtime_id } ->
+  | Guest_turn { owner; keeper_id; runtime_id } ->
     on_trusted zone (fun trusted state ->
-      let* turn = decided_guest_walk trusted ~owner ~keeper_id ~runtime_id ~now in
+      let* turn = decided_guest_turn trusted ~owner ~keeper_id ~runtime_id ~now in
       decided_turn_api_key ~base_path state turn ~provider_account_id)
 ;;
 
@@ -1227,7 +1227,7 @@ let authorize_person_api ~provider_account_id request =
      | Operator_call -> Error No_operator
      | Operator_keeper_turn { keeper_name; runtime_id = _ } -> Error (No_operator_keeper keeper_name)
      | Own_account { user_id; provider_account_id = _ } -> Error (Not_active user_id)
-     | Keeper_turn _ | Guest_walk _ -> Error (Turn_refused Authz_keeper_turn.Not_bootstrapped))
+     | Keeper_turn _ | Guest_turn _ -> Error (Turn_refused Authz_keeper_turn.Not_bootstrapped))
 ;;
 
 let authorize_api_for request = function

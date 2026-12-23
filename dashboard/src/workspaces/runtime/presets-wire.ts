@@ -12,8 +12,9 @@
  *   whether the default prompt bodies moved since it was saved.
  * - `POST /api/v1/presets/create` snapshots the live state under a new name;
  *   `POST /api/v1/presets` does the same and replaces a preset of that name.
- * - `POST /api/v1/presets/restore` saves the live state as `_autosave`, then
- *   applies the preset surface by surface and reports each surface.
+ * - `POST /api/v1/presets/restore` applies the preset, keeps the state from
+ *   before as `_autosave` and reports each surface. When runtime.toml does not
+ *   take its part, the answer is a 409 or a 422 and nothing was changed.
  * - `POST /api/v1/presets/delete` removes the preset directory.
  *
  * An unknown status word fails the decode, so a new outcome is a change the
@@ -107,8 +108,9 @@ const SavedSettingsSchema = Schema.Union(
 
 const JobBackToDefaultSchema = Schema.Struct({
   job: Schema.String,
-  // What the job does once runtime.toml says nothing of it.
-  by_default: Schema.Literal('runs', 'runs_again', 'does_not_run'),
+  on_now: Schema.Boolean,
+  // What the job goes without once runtime.toml says nothing of it. Null: it runs.
+  lacks: Schema.NullOr(Schema.Literal('OUTPUT_LIMIT', 'MODEL', 'ABLE_ACCOUNT')),
 })
 
 const PresetShowSchema = Schema.Struct({
@@ -135,8 +137,9 @@ const RuntimeOutcomeSchema = Schema.Union(
     status: Schema.Literal('committed'),
     commit: Schema.Unknown,
     exact_output_registry: Schema.Unknown,
+    // Comments stood in what was rewritten.
+    comments_lost: Schema.Boolean,
   }),
-  Schema.Struct({ status: Schema.Literal('failed'), error: Schema.String }),
 )
 
 const RestoreReportSchema = Schema.Struct({
@@ -161,6 +164,7 @@ export type RuntimeOutcome = Exclude<RuntimeOutcomeWire, { status: 'committed' }
   readonly status: 'committed'
   readonly commit: RuntimeConfigCommit
   readonly exact_output_registry: CommittedRuntimeExactOutputRegistryApplication
+  readonly comments_lost: boolean
 }
 export type RestoreReport = Omit<Schema.Schema.Type<typeof RestoreReportSchema>, 'runtime'> & {
   readonly runtime: RuntimeOutcome
@@ -187,5 +191,6 @@ export function decodePresetRestored(input: unknown): PresetRestored {
   if (!registry) {
     throw new WireParseError([{ path: ['report', 'runtime', 'exact_output_registry'], message: 'Invalid Exact Output application receipt' }])
   }
-  return { ok: true, report: { ...report, runtime: { status: 'committed', commit, exact_output_registry: registry } } }
+  const { comments_lost } = runtime
+  return { ok: true, report: { ...report, runtime: { status: 'committed', commit, exact_output_registry: registry, comments_lost } } }
 }

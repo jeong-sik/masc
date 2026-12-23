@@ -251,6 +251,3 @@ let current_date () =
   {year = now.tm_year + 1900; month = now.tm_mon + 1; day = now.tm_mday}
 
 let default_catalog_json () = catalog_to_json ~as_of:(current_date ()) (load_default ())
-
-let default_model_json ~publisher ~model_id =
-  to_json ~as_of:(current_date ()) (lookup (load_default ()) ~publisher ~model_id)

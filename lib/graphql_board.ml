@@ -1053,15 +1053,6 @@ let make_bundle ~authorize =
             ~resolve:(fun _ (state : Board.post_close_state) -> state)
         ]
   in
-  let comment_intake_cap_reached_typ =
-    Schema.obj "BoardCommentIntakeCapReached"
-      ~fields:
-        [ Schema.field "cap"
-            ~typ:(Schema.non_null Schema.int)
-            ~args:Arg.[]
-            ~resolve:(fun _ (cap : int) -> cap)
-        ]
-  in
   let comment_intake_typ : (_, [ `BoardCommentIntake ]) Schema.abstract_typ =
     Schema.union "BoardCommentIntake"
   in
@@ -1071,13 +1062,9 @@ let make_bundle ~authorize =
   let comment_intake_as_closed =
     Schema.add_type comment_intake_typ comment_intake_closed_typ
   in
-  let comment_intake_as_cap_reached =
-    Schema.add_type comment_intake_typ comment_intake_cap_reached_typ
-  in
   let wrap_comment_intake = function
     | Board.Takes_comments -> comment_intake_as_open ()
     | Board.Closed_to_comments state -> comment_intake_as_closed state
-    | Board.Comment_cap_reached { cap } -> comment_intake_as_cap_reached cap
   in
   let post_found_typ =
     Schema.obj "BoardPostFound"
@@ -1418,7 +1405,7 @@ let make_bundle ~authorize =
                                    page.items
                                in
                                let comment_intake =
-                                 Board_dispatch.comment_intake post
+                                 Board.comment_intake post
                                in
                                post_result_as_found
                                  {

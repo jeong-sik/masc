@@ -16,14 +16,14 @@ type expired_ask =
   ; expired_approval_id : string
   ; expired_tool_name : string
   ; expired_args_fingerprint : string
+  ; expired_owner_fingerprint : string option
   ; expired_noted_at : float
   }
 
 (* An operator's answer to an expired ask, keyed by the call rather than the
    call id: the retry carries a fresh tool_call_id, so identity here is
-   (keeper, tool, canonical-args fingerprint) — the same fingerprint the
-   durable approval rules use
-   ({!Keeper_approval_request_fingerprint.request_fingerprint}).
+   workspace, Keeper, tool and the fingerprint of the canonical arguments
+   scoped to the original owner registration for Slack.
 
    [remembered_answered_at] is what keeps a 180-second-window human decision
    from becoming a permanent credential: past [ttl_sec] the entry is stale
@@ -38,6 +38,7 @@ type remembered = {
   (* The authenticated caller who made the decision, recorded at the HTTP
      boundary (task-1662). *)
 ; remembered_decision_actor : string
+; remembered_reviewer : Outside_text_writer.identity option
 ; remembered_answered_at : float
 }
 
@@ -120,8 +121,29 @@ let with_store t f = Eio_guard.run_in_systhread ~label:"late-approval-store" (fu
 let shared_store = create ()
 let shared () = shared_store
 
-let fingerprint_of (args : Yojson.Safe.t) =
-  Keeper_approval_request_fingerprint.request_fingerprint args
+(* Keep the v2 journal's identity and consume/ack protocol intact. A scoped
+   identity cannot equal a plain arguments digest, even for a tool whose
+   input has the same JSON shape. The private registration stays off disk
+   and out of operator-facing uncertainty records. *)
+let slack_tag = "slack:"
+let outside_tag = "outside_text/"
+
+let slack_fingerprint value =
+  String.starts_with ~prefix:slack_tag value
+  || String.starts_with ~prefix:(outside_tag ^ slack_tag) value
+
+let owner_fingerprint registration =
+  Keeper_approval_request_fingerprint.request_fingerprint
+    (`Assoc [ "slack_owner", `String registration ])
+
+let fingerprint_of ?scope ~slack_registration (args : Yojson.Safe.t) =
+  let fingerprint = Keeper_approval_request_fingerprint.request_fingerprint in
+  match scope, slack_registration with
+  | None, None -> fingerprint args
+  | None, Some registration -> slack_tag ^ fingerprint (`List [`String registration; args])
+  | Some scope, None -> outside_tag ^ fingerprint (`List [scope; args])
+  | Some scope, Some registration ->
+    outside_tag ^ slack_tag ^ fingerprint (`List [scope; `String registration; args])
 
 (* Journal plumbing (design D2). The store itself stays the in-memory
    authority it was; the journal is the crash boundary under it. [bind] is
@@ -148,6 +170,7 @@ type journal_identity =
 type journal_row =
   | Row_note_timed_out of
       { identity : journal_identity
+      ; owner_fingerprint : string option
       ; tool_call_id : string
       ; approval_id : string
       ; at : float
@@ -158,6 +181,7 @@ type journal_row =
       ; approval_id : string
       ; decision : Registry.decision
       ; actor : string
+      ; reviewer : Outside_text_writer.identity option
       ; at : float
       }
   | Row_consume of
@@ -189,8 +213,12 @@ let decode_records records =
       | None -> bad "unknown late approval operation" in
     let names = ["schema";"op";"base_path";"keeper";"tool";"fingerprint";"at"] @
       (match op with
-       | Note_timed_out -> ["tool_call_id"; "approval_id"]
-       | Remember_late -> ["tool_call_id";"approval_id";"decision";"actor"]
+       | Note_timed_out ->
+         ["tool_call_id"; "approval_id"]
+         @ (if List.mem_assoc "slack_owner_fingerprint" fields then ["slack_owner_fingerprint"] else [])
+       | Remember_late ->
+         ["tool_call_id";"approval_id";"decision";"actor"]
+         @ (if List.mem_assoc "reviewer" fields then ["reviewer"] else [])
        | Consume | Deliver | Ack_uncertain -> ["consume_id"]) in
     if List.sort String.compare (List.map fst fields) <> List.sort String.compare names then
       bad "missing, duplicate or unknown journal fields";
@@ -212,14 +240,31 @@ let decode_records records =
        | _ -> bad "closure does not name an open exact consume");
       id in
     match op with
-    | Note_timed_out -> Row_note_timed_out { identity; tool_call_id = string "tool_call_id"; approval_id = string "approval_id"; at }
+    | Note_timed_out ->
+        let owner_fingerprint =
+          match List.assoc_opt "slack_owner_fingerprint" fields with
+          | None -> None
+          | Some _ when slack_fingerprint fingerprint ->
+            Some (string "slack_owner_fingerprint")
+          | Some _ -> bad "unexpected Slack binding for this question"
+        in
+        Row_note_timed_out
+          { identity; owner_fingerprint; tool_call_id = string "tool_call_id"
+          ; approval_id = string "approval_id"; at }
     | Remember_late ->
         let tool_call_id = string "tool_call_id" in
         let actor = string "actor" in
+        let reviewer =
+          Option.map (fun value ->
+            match Outside_text_writer.identity_of_json value with
+            | Ok identity -> identity
+            | Error detail -> bad detail)
+            (List.assoc_opt "reviewer" fields)
+        in
         let decision = match Registry.decision_of_string (string "decision") with
           | Some decision -> decision
           | None -> bad "invalid decision" in
-        Row_remember_late { identity; tool_call_id; approval_id = string "approval_id"; decision; actor; at }
+        Row_remember_late { identity; tool_call_id; approval_id = string "approval_id"; decision; actor; reviewer; at }
     | Consume ->
         let id = string "consume_id" in
         if String_map.mem id !attempts then bad "duplicate consume attempt";
@@ -319,7 +364,7 @@ let bind_to_journal ?now ~base_path t =
         in
         List.iter
           (function
-            | Row_note_timed_out { identity; tool_call_id; approval_id; at } ->
+            | Row_note_timed_out { identity; owner_fingerprint; tool_call_id; approval_id; at } ->
                 live_asks :=
                   { expired_base_path = identity.row_base_path
                   ; expired_keeper_name = identity.row_keeper
@@ -327,10 +372,11 @@ let bind_to_journal ?now ~base_path t =
                   ; expired_approval_id = approval_id
                   ; expired_tool_name = identity.row_tool
                   ; expired_args_fingerprint = identity.row_fingerprint
+                  ; expired_owner_fingerprint = owner_fingerprint
                   ; expired_noted_at = at
                   }
                   :: !live_asks
-            | Row_remember_late { identity; tool_call_id; approval_id; decision; actor; at } ->
+            | Row_remember_late { identity; tool_call_id; approval_id; decision; actor; reviewer; at } ->
                 (* The ask leaves [live] — it was answered — and any
                    earlier memory of the same identity is the operator's
                    superseded answer, exactly what [remember_late]
@@ -351,6 +397,7 @@ let bind_to_journal ?now ~base_path t =
                   ; remembered_args_fingerprint = identity.row_fingerprint
                   ; remembered_decision = decision
                   ; remembered_decision_actor = actor
+                  ; remembered_reviewer = reviewer
                   ; remembered_answered_at = at
                   }
                   :: List.filter
@@ -512,40 +559,49 @@ let append_record_locked t record =
 (* NDT-OK: wall-clock default at this boundary; the gate passes its own
    clock's reading so ages are measured against the same clock family the
    wait ran on, and tests inject [~now]. *)
-let note_timed_out t ?(now = Unix.gettimeofday ()) ~base_path ~keeper_name
-    ~tool_call_id ~approval_id ~tool_name ~args () =
-  let entry =
-    { expired_base_path = base_path
-    ; expired_keeper_name = keeper_name
-    ; expired_tool_call_id = tool_call_id
-    ; expired_approval_id = approval_id
-    ; expired_tool_name = tool_name
-    ; expired_args_fingerprint = fingerprint_of args
-    ; expired_noted_at = now
-    }
-  in
-  with_store t (fun () ->
-      reap_locked t ~now;
-      let appended =
-        append_record_locked t
-          [ ("op", `String (journal_op_to_string Note_timed_out))
-          ; ("base_path", `String base_path)
-          ; ("keeper", `String keeper_name)
-          ; ("tool_call_id", `String tool_call_id)
-          ; ("approval_id", `String approval_id)
-          ; ("tool", `String tool_name)
-          ; ("fingerprint", `String entry.expired_args_fingerprint)
-          ; ("at", `Float now)
-          ]
-      in
-      (* The memory holds only what the journal acknowledged: a failed
-         append means the ask survives restarts as nothing, so the retry is
-         asked about again — losing a re-ask is the cheap failure, keeping
-         an unjournaled one is not (a crash could then resurrect an ask the
-         journal never acknowledged). *)
-      if appended = Ok () then t.expired <- entry :: t.expired)
+let note_timed_out t ?scope ?(now = Unix.gettimeofday ()) ?slack_registration
+    ?slack_owner_registration ~base_path ~keeper_name ~tool_call_id ~approval_id ~tool_name ~args () =
+  (* The writer of a guest request and its reviewer have distinct bindings. *)
+  if Bool.equal (Option.is_some slack_registration) (Option.is_some slack_owner_registration)
+  then (
+    let entry =
+      { expired_base_path = base_path
+      ; expired_keeper_name = keeper_name
+      ; expired_tool_call_id = tool_call_id
+      ; expired_approval_id = approval_id
+      ; expired_tool_name = tool_name
+      ; expired_args_fingerprint = fingerprint_of ?scope ~slack_registration args
+      ; expired_owner_fingerprint = Option.map owner_fingerprint slack_owner_registration
+      ; expired_noted_at = now
+      }
+    in
+    with_store t (fun () ->
+        reap_locked t ~now;
+        let appended =
+          append_record_locked t
+            ([ ("op", `String (journal_op_to_string Note_timed_out))
+            ; ("base_path", `String base_path)
+            ; ("keeper", `String keeper_name)
+            ; ("tool_call_id", `String tool_call_id)
+            ; ("approval_id", `String approval_id)
+            ; ("tool", `String tool_name)
+            ; ("fingerprint", `String entry.expired_args_fingerprint)
+            ; ("at", `Float now)
+            ] @ (match entry.expired_owner_fingerprint with
+                | None -> []
+                | Some digest -> [ "slack_owner_fingerprint", `String digest ]))
+        in
+        (* The memory holds only what the journal acknowledged: a failed
+           append means the ask survives restarts as nothing, so the retry is
+           asked about again — losing a re-ask is the cheap failure, keeping
+           an unjournaled one is not (a crash could then resurrect an ask the
+           journal never acknowledged). *)
+        if appended = Ok () then t.expired <- entry :: t.expired))
+  else Log.Keeper.warn ~keeper_name "Skipped a late approval without paired Slack registrations"
 
 type remember_outcome =
+  | Reviewer_unauthorized
+  | Review_pending
   | Remembered of { tool_name : string }
   | No_matching_ask
 
@@ -562,20 +618,46 @@ let same_identity (left : remembered) ~base_path ~keeper_name ~tool_name
   && String.equal left.remembered_tool_name tool_name
   && String.equal left.remembered_args_fingerprint args_fingerprint
 
-let remember_late t ?(now = Unix.gettimeofday ()) ~base_path ~keeper_name
-    ~tool_call_id ~approval_id ~actor decision () =
-  with_store t (fun () ->
-      reap_locked t ~now;
-      (* The workspace, Keeper, call ID and immutable approval ID must all
-         name the question the operator saw. A recycled call ID never lets
-         its newest ask inherit an older question's answer. *)
-      match
-        List.find_opt
-          (fun ask -> same_ask ask ~base_path ~keeper_name ~tool_call_id ~approval_id)
-          t.expired
-      with
-      | None -> No_matching_ask
-      | Some ask -> (
+let check_late_reviewer ask reviewer =
+  match ask.expired_owner_fingerprint, reviewer with
+  | None, _ ->
+    (* A Slack ask recovered without its original reviewer binding can
+       expire, but the current owner cannot inherit it. *)
+    if slack_fingerprint ask.expired_args_fingerprint then Error No_matching_ask
+    else Ok ()
+  | Some _, None -> Error Reviewer_unauthorized
+  | Some expected, Some reviewer ->
+    let keeper = ask.expired_keeper_name in
+    let module Writer = Outside_text_writer in
+    let facts = Writer.read_facts (Runtime_account_access.keeper_access_environment ()) ~keeper in
+    match Writer.slack_review_authority facts ~keeper reviewer with
+    | Slack_app_verifying | Authority_unavailable -> Error Review_pending
+    | Not_slack_owner -> Error Reviewer_unauthorized
+    | Slack_owner registration ->
+      if String.equal expected (owner_fingerprint registration) then Ok ()
+      else Error No_matching_ask
+;;
+
+let remember_late t ?reviewer ?(claim = fun () -> true) ?(now = Unix.gettimeofday ())
+    ~base_path ~keeper_name ~tool_call_id ~approval_id ~actor decision () =
+  let candidate = with_store t (fun () ->
+    reap_locked t ~now;
+    List.find_opt
+      (fun ask -> same_ask ask ~base_path ~keeper_name ~tool_call_id ~approval_id)
+      t.expired)
+  in
+  (* Authority reads can yield. Neither the account lookup nor a Slack
+     prompt claim belongs inside the journal transaction. *)
+  match candidate with
+  | None -> No_matching_ask
+  | Some ask ->
+    match check_late_reviewer ask reviewer with
+    | Error refusal -> refusal
+    | Ok () when not (claim ()) -> No_matching_ask
+    | Ok () ->
+      with_store t (fun () ->
+        if not (List.exists (fun current -> current == ask) t.expired) then No_matching_ask
+        else (
           let record =
             [ ("op", `String (journal_op_to_string Remember_late))
             ; ("base_path", `String base_path)
@@ -588,6 +670,9 @@ let remember_late t ?(now = Unix.gettimeofday ()) ~base_path ~keeper_name
             ; ("actor", `String actor)
             ; ("at", `Float now)
             ]
+            @ (match reviewer with
+               | None -> []
+               | Some person -> ["reviewer", Outside_text_writer.identity_to_json person])
           in
           match append_record_locked t record with
           | Error () ->
@@ -611,6 +696,7 @@ let remember_late t ?(now = Unix.gettimeofday ()) ~base_path ~keeper_name
                 ; remembered_args_fingerprint = ask.expired_args_fingerprint
                 ; remembered_decision = decision
                 ; remembered_decision_actor = actor
+                ; remembered_reviewer = reviewer
                 ; remembered_answered_at = now
                 }
               in
@@ -629,9 +715,9 @@ let remember_late t ?(now = Unix.gettimeofday ()) ~base_path ~keeper_name
                      t.remembered;
               Remembered { tool_name = ask.expired_tool_name }))
 
-let take t ?(now = Unix.gettimeofday ()) ~base_path ~keeper_name ~tool_name
+let take_reviewed t ?scope ?(now = Unix.gettimeofday ()) ?slack_registration ~base_path ~keeper_name ~tool_name
     ~args () =
-  let args_fingerprint = fingerprint_of args in
+  let args_fingerprint = fingerprint_of ?scope ~slack_registration args in
   with_store t (fun () ->
       (* A stale entry is reaped before the lookup, so an aged memory reads
          as no memory and the call is asked about again. *)
@@ -640,7 +726,12 @@ let take t ?(now = Unix.gettimeofday ()) ~base_path ~keeper_name ~tool_name
         if Option.is_some t.journal_error then None else List.find_opt
           (fun entry ->
             same_identity entry ~base_path ~keeper_name ~tool_name
-              ~args_fingerprint)
+              ~args_fingerprint
+            (* Older gateways wrote the exact actor stamp [slack:<user>]
+               with an unscoped fingerprint. Never promote that answer
+               into a non-Slack decision after a restart. *)
+            && (Option.is_some slack_registration
+                || not (String.starts_with ~prefix:"slack:" entry.remembered_decision_actor)))
           t.remembered
       with
       | None -> None
@@ -700,7 +791,10 @@ let take t ?(now = Unix.gettimeofday ()) ~base_path ~keeper_name ~tool_name
               | Error () -> t.uncertain <-
                   {consume_id; base_path; keeper_name; tool_name; args_fingerprint; consumed_at=now}
                   :: t.uncertain);
-              Some entry.remembered_decision))
+              Some (entry.remembered_decision, entry.remembered_reviewer)))
+
+let take t ?now ?slack_registration ~base_path ~keeper_name ~tool_name ~args () =
+  take_reviewed t ?now ?slack_registration ~base_path ~keeper_name ~tool_name ~args () |> Option.map fst
 
 (* The D4/§7 operator acknowledgement of one consume-only tail. Nothing is
    re-applied and nothing is restored — the ack only closes the warning, so

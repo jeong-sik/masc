@@ -223,7 +223,7 @@ export function authorWords(author: ChangeAuthor): AuthorWords {
 /** The words of Account → Slack. Statements end in 「~니다」 and requests in 「~세요」. */
 export const SLACK_LINK_WORDS = Object.freeze({
   title: 'Slack 계정',
-  lead: 'Slack 계정을 내 계정에 연결하면, Slack에서 Keeper에게 말을 걸 때 내 계정으로 답합니다.',
+  lead: '내 Slack 계정을 연결합니다. 주인 인증은 해당 Keeper의 설정에서 진행하세요.',
   connect: 'Slack 연결',
   connecting: 'Slack으로 가는 중…',
   reload: '새로 읽기',
@@ -233,7 +233,7 @@ export const SLACK_LINK_WORDS = Object.freeze({
   workspace: '워크스페이스',
   slackUser: 'Slack 사용자',
   unlink: '끊기',
-  unlinkWarning: '연결을 끊으면 이 Slack 계정으로 말을 걸어도 Keeper가 내 계정으로 답하지 않습니다.',
+  unlinkWarning: '주인 계정의 연결을 끊으면 이 계정으로 등록한 Keeper의 Slack 응대가 중단됩니다.',
   unlinkConfirm: '끊기 확인',
   unlinking: '끊는 중…',
   cancel: '취소',
@@ -245,7 +245,7 @@ export const SLACK_LINK_WORDS = Object.freeze({
   takeAnotherCode: '새 코드 받기',
   takingCode: '코드를 받는 중…',
   codeUntil: (time: string) => `${time}까지 한 번 쓸 수 있습니다. 보낸 뒤 새로 읽기를 누르면 목록에 나옵니다.`,
-  codeWarning: '이 코드를 남에게 주지 마세요. 받은 사람의 Slack 계정이 내 계정으로 Keeper에게 말하게 됩니다.',
+  codeWarning: '이 코드를 남에게 주지 마세요. 보낸 사람의 Slack 계정이 내 계정에 연결됩니다. Keeper 사용 권한은 별도입니다.',
 })
 
 /** What the Slack tab was doing when a request failed. */

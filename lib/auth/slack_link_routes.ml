@@ -12,13 +12,14 @@ module Page = Slack_link_page
 let ( let* ) = Result.bind
 
 type slack =
-  { client : Login_client.t
+  { clients : Slack_link_flow.clients
   ; cache : Oidc_slack_exchange.cache
   }
 
 type t =
   { login : Login_routes.t
   ; slack : slack option
+  ; installation : Authz_types.Engine_name.t -> Oidc_login_transaction.Slack_link.installation option
   ; codes : Slack_account.Link_codes.store
   }
 
@@ -53,6 +54,11 @@ let no_store = "cache-control", "no-store"
 let refused status text = R.json status [ "error", `String text ]
 let json_failure failure = refused (Failure.status failure) (Failure.sentence failure)
 
+let keeper_failure code failure =
+  R.json (Failure.status failure)
+    [ "code", `String code; "error", `String (Failure.sentence failure) ]
+;;
+
 (* ---- the list ---- *)
 
 let listed (link_id, { Authz_slack_link_state.owner = _; team_id; slack_user_id }) =
@@ -70,58 +76,69 @@ let list t request =
     R.json
       R.Ok_200
       [ "slack_links", `List (List.map listed (S.slack_links_of state user_id))
-      ; "connect", `Bool (Option.is_some t.slack)
+      ; "connect", `Bool (Option.exists (fun slack -> Option.is_some slack.clients.shared) t.slack)
       ]
 ;;
 
 (* ---- the start ---- *)
 
-let start_shape = {|the body is not {} with an optional "return": "dashboard"|}
+let start_shape = {|expected {}, {"return":"dashboard"} or {"keeper":"<name>"}|}
 
 (* The screen to return to, named once at most. A return that is not the
    dashboard is refused, not read as the page: a client that names a screen
    this server does not know is told so, as a member it does not know is. *)
-let start_request body =
+let start_request t ~state ~user_id body =
+  let malformed text = Error (refused R.Bad_request_400 text) in
   match Yojson.Safe.from_string body with
-  | exception Yojson.Json_error (_ : string) -> Error "the body is not JSON"
+  | exception Yojson.Json_error (_ : string) -> malformed "the body is not JSON"
   | `Assoc [] -> Ok T.Slack_link.Page
+  | `Assoc [ "keeper", `String keeper ] ->
+    (match Authz_types.Engine_name.of_string keeper with
+     | Error (_ : Authz_id.error) -> malformed start_shape
+     | Ok engine when not (S.slack_manager state user_id engine) ->
+       Error (json_failure Failure.Not_allowed)
+     | Ok engine ->
+       (match t.installation engine with
+        | None ->
+          Error (keeper_failure "slack_keeper_app_unavailable" Failure.Keeper_app_unavailable)
+        | Some app -> Ok (T.Slack_link.Keeper (engine, app))))
   | `Assoc [ (name, `String label) ] when String.equal name return_member ->
     if String.equal label dashboard_return
     then Ok T.Slack_link.Dashboard
-    else Error {|the return is not "dashboard"|}
+    else malformed {|the return is not "dashboard"|}
   | `Assoc _ | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
-    Error start_shape
+    malformed start_shape
 ;;
 
 let start t request ~body =
-  match t.slack with
-  | None -> json_failure Failure.Not_configured
-  | Some { client; cache = _ } ->
-    (match R.acting t.login request with
-     | Error answer -> answer
-     | Ok ((_ : Bs.Cookie.t), { Bs.user_id; session_id; expires_at_ms = _ }) ->
-       (match start_request body with
-        | Error text -> refused R.Bad_request_400 text
-        | Ok return_to ->
-          (match
-             Flow.start
-               t.login.R.transactions
-               client
-               ~now:t.login.R.now
-               ~person:user_id
-               ~session:session_id
-               ~return_to
-           with
-           | Error T.Too_long -> refused R.Internal_error_500 "the link does not fit its cookie"
-           | Ok { Flow.sealed; authorization_url } ->
-             { R.status = R.Ok_200
-             ; headers =
-                 [ "content-type", "application/json"
-                 ; no_store
-                 ; "set-cookie", Q.set_transaction_cookie sealed
-                 ]
-             ; body = Yojson.Safe.to_string (`Assoc [ "authorization_url", `String authorization_url ])
-             })))
+  let authorize () =
+    let* { Bs.user_id; session_id; expires_at_ms = _ }, state = R.acting_reading t.login request in
+    let* return_to = start_request t ~state ~user_id body in
+    let started =
+      match t.slack with
+      | None -> Error Flow.Client_unavailable
+      | Some { clients; cache = _ } ->
+        Flow.start t.login.R.transactions clients ~now:t.login.R.now
+          ~person:user_id ~session:session_id ~return_to
+    in
+    match started with
+    | Error Flow.Client_unavailable ->
+      Error
+        (match return_to with
+         | T.Slack_link.Keeper _ ->
+           keeper_failure "slack_keeper_login_unavailable" Failure.Keeper_login_unavailable
+         | T.Slack_link.Page | T.Slack_link.Dashboard -> json_failure Failure.Not_configured)
+    | Error (Flow.Cookie_error T.Too_long) ->
+      Error (refused R.Internal_error_500 "the link does not fit its cookie")
+    | Ok { Flow.sealed; authorization_url } ->
+      Ok
+        { R.status = R.Ok_200
+        ; headers =
+            [ "content-type", "application/json"; no_store; "set-cookie", Q.set_transaction_cookie sealed ]
+        ; body = Yojson.Safe.to_string (`Assoc [ "authorization_url", `String authorization_url ])
+        }
+  in
+  Result.fold ~ok:Fun.id ~error:Fun.id (authorize ())
 ;;
 
 (* ---- the callback ---- *)
@@ -174,6 +191,7 @@ let browser_person (login : R.t) ~now_ms = function
 let callback_failure error =
   (match error with
    | Flow.Refused_at_slack -> ()
+   | Flow.Installation_changed | Flow.Workspace_differs
    | Flow.Zone_uncertain (_ : Authz_zone.uncertain)
    | Flow.Not_bound (_ : Flow.unbound)
    | Flow.Exchange_failed (_ : Oidc_slack_exchange.error)
@@ -186,19 +204,20 @@ let callback_failure error =
    says which screen the link started from. *)
 let callback t ~transaction_cookie ~session_cookie ~query =
   let opened =
-    let* { client; cache } = Option.to_result ~none:Failure.Not_configured t.slack in
+    let* { clients; cache } = Option.to_result ~none:Failure.Not_configured t.slack in
     let* sealed, state, answer = read_callback ~transaction_cookie ~query in
     let login = t.login in
     let* browser = browser_person login ~now_ms:(R.ms_of (login.R.now ())) session_cookie in
     Result.map_error
       (fun (_ : T.open_error) -> Failure.Not_finished)
       (Flow.callback
+         ~installation:t.installation
          ~get:login.R.get
          ~post:login.R.post
          cache
          login.R.transactions
          login.R.zone
-         client
+         clients
          ~now:login.R.now
          ~draw:login.R.draw
          ~browser
@@ -244,12 +263,16 @@ let unlink t request ~body =
                R.Not_found_404
                ("this person has no Slack link " ^ Authz_types.Slack_link_id.to_string link_id)
            | ( Failure.Bad_request
+             | Failure.Keeper_app_unavailable
+             | Failure.Keeper_login_unavailable
+             | Failure.Workspace_differs
              | Failure.Not_finished
              | Failure.Signed_out
              | Failure.Another_person
              | Failure.Several_sessions
              | Failure.Not_allowed
              | Failure.Not_configured
+             | Failure.Unlink_pending
              | Failure.Already_linked
              | Failure.Internal_error
              | Failure.Bad_gateway

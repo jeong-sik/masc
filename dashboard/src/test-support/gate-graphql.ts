@@ -3,73 +3,33 @@
  *
  * Relay sends queries as `GET /graphql?query=…&operationName=…` (or POST if
  * over the GET budget), so fetch stubs distinguish each operation via
- * `parseGateGraphqlRequest` or the `is*Read` helpers below.
+ * `parseGraphqlRequest` or the `is*Read` helpers below.
  */
-
-export interface ParsedGraphqlRequest {
-  readonly op: string
-  readonly vars: Record<string, unknown>
-}
-
-export function parseGateGraphqlRequest(
-  input: RequestInfo | URL,
-  init?: RequestInit,
-): ParsedGraphqlRequest | null {
-  const raw = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
-  const u = new URL(raw, 'http://local')
-  if (!u.pathname.endsWith('/graphql')) return null
-  if (typeof init?.body === 'string' && init.body) {
-    try {
-      const body = JSON.parse(init.body) as { operationName?: unknown; variables?: unknown }
-      return {
-        op: typeof body.operationName === 'string' ? body.operationName : '',
-        vars: body.variables && typeof body.variables === 'object'
-          ? (body.variables as Record<string, unknown>)
-          : {},
-      }
-    } catch {
-      return { op: '', vars: {} }
-    }
-  }
-  let vars: Record<string, unknown> = {}
-  const varsRaw = u.searchParams.get('variables')
-  if (varsRaw) {
-    try {
-      const parsed = JSON.parse(varsRaw) as unknown
-      if (parsed && typeof parsed === 'object') vars = parsed as Record<string, unknown>
-    } catch {
-      vars = {}
-    }
-  }
-  return { op: u.searchParams.get('operationName') ?? '', vars }
-}
+import { isRecord } from '../lib/type-guards'
+import { parseGraphqlRequest } from './graphql-request'
 
 export function isKeeperAsksOpenRead(url: string): boolean {
-  return url.includes('/graphql') && url.includes('KeeperAsksOpenQuery')
+  return parseGraphqlRequest(url)?.op === 'KeeperAsksOpenQuery'
 }
 
 export function isKeeperAskResolutionRead(url: string): boolean {
-  return url.includes('/graphql') && url.includes('KeeperAskResolutionQuery')
+  return parseGraphqlRequest(url)?.op === 'KeeperAskResolutionQuery'
 }
 
 export function isScheduledAutomationPageRead(url: string): boolean {
-  return url.includes('/graphql') && url.includes('ScheduledAutomationPageQuery')
+  return parseGraphqlRequest(url)?.op === 'ScheduledAutomationPageQuery'
 }
 
 export function isScheduledAutomationDetailRead(url: string): boolean {
-  return url.includes('/graphql') && url.includes('ScheduledAutomationDetailQuery')
+  return parseGraphqlRequest(url)?.op === 'ScheduledAutomationDetailQuery'
 }
 
 export function isDashboardGateRead(url: string): boolean {
-  return url.includes('/graphql') && url.includes('DashboardGateQuery')
+  return parseGraphqlRequest(url)?.op === 'DashboardGateQuery'
 }
 
 export function isDashboardGateQueueRead(url: string): boolean {
-  return url.includes('/graphql') && url.includes('DashboardGateQueueQuery')
-}
-
-function isRecord(v: unknown): v is Record<string, unknown> {
-  return typeof v === 'object' && v !== null && !Array.isArray(v)
+  return parseGraphqlRequest(url)?.op === 'DashboardGateQueueQuery'
 }
 
 export function gqlKeeperAsk(overrides: Record<string, unknown> = {}): Record<string, unknown> {

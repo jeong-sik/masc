@@ -473,12 +473,14 @@ let test_slack_apps_routes_require_admin_session () =
                (dispatch_gate_route ~meth ~sw ~clock state ~headers:admin_pat path)
            in
            check int (meth ^ " admin PAT 403") 403 admin_pat_status;
+           let body = if String.equal meth "GET" then "" else "{}" in
            let admin_status, _ =
              parse_http_response
-               (dispatch_gate_route ~meth ~body:"{}" ~sw ~clock state ~headers:admin_headers path)
+               (dispatch_gate_route ~meth ~body ~sw ~clock state ~headers:admin_headers path)
            in
-           check int (meth ^ " admin session reaches handler 400") 400 admin_status)
-        [ "POST"; "DELETE" ]))
+           check int (meth ^ " admin session reaches handler")
+             (if String.equal meth "GET" then 200 else 400) admin_status)
+        [ "GET"; "POST"; "DELETE" ]))
 
 (* Slack, for the save route. The test names the one bot token Slack refuses,
    the one app token it never answers about and the one it answers
@@ -493,14 +495,19 @@ let slack_answers : Server_slack_app_token_check.slack =
       (fun ~bot_token ->
         if String.equal bot_token refused_bot_token
         then Error (Slack_app.Slack_api (Slack_app.slack_api_error_of_string "invalid_auth"))
-        else Ok ())
+        else Ok
+          { Server_slack_open_call.identity =
+              { Slack_app.bot_user_id = "USOL"; team_id = "T1"; bot_app_id = "ASOL"
+              ; bot_name = None; team_name = None }
+          ; granted_scopes = Some [ "users:read" ]
+          })
   ; ask_app =
       (fun ~app_token ->
         if String.equal app_token unanswered_app_token
         then Error (Slack_app.Network "connection refused")
         else if String.equal app_token garbled_app_token
         then Error (Slack_app.Malformed_response garbled_answer_text)
-        else Ok ())
+        else Ok "wss://example.invalid/checked")
   }
 
 let test_slack_apps_crud_validation_conflicts_and_no_token_echo () =
@@ -662,6 +669,38 @@ let test_slack_apps_crud_validation_conflicts_and_no_token_echo () =
                   check bool "409 never echoes other keeper token" false
                     (contains ~needle:app_tok_1 raw);
 
+                  (* Distinct token strings can still be the same Slack app.
+                     The first save is waiting for hello. *)
+                  let other_body =
+                    Printf.sprintf {|{"keeper_name":"luna","app_token":%S,"bot_token":%S}|}
+                      "xapp-another-pair" ("xoxb-" ^ "another-pair")
+                  in
+                  let config = Mcp_server.workspace_config state in
+                  let loaded = Server_slack_keeper_apps.load ~config |> Result.get_ok in
+                  check (list (pair string string)) "discovery restores the saved ID"
+                    [ "sol", "ASOL" ] loaded.reservations;
+                  let starting = [ "sol", Slack_apps.Starting { bot_token = bot_tok_1 } ] in
+                  Slack_apps.set_keeper_apps ~reservations:loaded.reservations
+                    ~folder_problems:[] starting;
+                  let status, json, raw = request ~meth:"POST" ~body:other_body path in
+                  check int "duplicate verified ID" 409 status;
+                  check string "reason" "slack_app_already_assigned" (U.member "code" json |> U.to_string);
+                  check string "other Keeper" "sol" (U.member "keeper_name" json |> U.to_string);
+                  check bool "does not disclose token" false (contains ~needle:"another-pair" raw);
+                  check bool "second file was never written" false
+                    (Sys.file_exists (Slack_apps.app_file ~base_path:dir ~keeper_name:"luna"));
+                  check bool "incumbent keeps waiting for hello" true
+                    (Slack_apps.keeper_app ~keeper_name:"sol" = Some (Slack_app.Started Verifying));
+                  Out_channel.with_open_bin sol_file (fun out ->
+                    Printf.fprintf out "app_token = %S\nbot_token = %S\n" app_tok_1 bot_tok_1);
+                  Slack_apps.set_keeper_apps ~folder_problems:[] starting;
+                  let status, _, _ = request ~meth:"POST" ~body:other_body path in
+                  check int "unknown legacy ID defers a new assignment" 503 status;
+                  check bool "deferred assignment writes no file" false
+                    (Sys.file_exists (Slack_apps.app_file ~base_path:dir ~keeper_name:"luna"));
+                  let status, _, _ = request ~meth:"POST" ~body:save_body path in
+                  check int "same bot can upgrade its legacy file" 200 status;
+
                   (* 7b. Rotating to a token Slack refuses leaves the working app as it was. *)
                   let refused_rotation =
                     Printf.sprintf
@@ -699,6 +738,14 @@ let test_slack_apps_crud_validation_conflicts_and_no_token_echo () =
                   in
                   check int "delete unknown keeper returns 404" 404 status;
 
+                  (* A stale inventory action cannot delete a declared app. *)
+                  let orphan_body name =
+                    Printf.sprintf {|{"keeper_name":%S,"orphan_only":true}|} name
+                  in
+                  let status, _, _ = request ~meth:"DELETE" ~body:(orphan_body "sol") path in
+                  check int "declared app cannot be orphan-cleaned" 409 status;
+                  check bool "declared file survives" true (Sys.file_exists sol_file);
+
                   (* 10. DELETE removes file and Slack_apps entry *)
                   let status, json, _ =
                     request ~meth:"DELETE" ~body:{|{"keeper_name":"sol"}|} path
@@ -718,6 +765,39 @@ let test_slack_apps_crud_validation_conflicts_and_no_token_echo () =
                     request ~meth:"DELETE" (path ^ "?keeper=sol")
                   in
                   check int "delete via query param returns 200" 200 status;
+
+                  let orphan = Slack_apps.app_file ~base_path:dir ~keeper_name:"ghost" in
+                  Server_slack_keeper_apps.write_app_file ~base_path:dir ~keeper_name:"ghost"
+                    ~app_id:"ASOL" ~app_token:app_tok_1 ~bot_token:bot_tok_1 |> Result.get_ok;
+                  let unrelated = Slack_apps.app_file ~base_path:dir ~keeper_name:"notes" in
+                  Out_channel.with_open_bin unrelated (fun oc -> output_string oc "notes = true");
+                  Slack_apps.set_keeper_apps
+                    ~folder_problems:[ Stray_file "ghost.toml"; Stray_file "notes.toml" ] [];
+                  let status, items, raw = request ~meth:"GET" path in
+                  check int "orphan inventory" 200 status;
+                  check bool "only the orphan's name and basename" true
+                    (items = `Assoc [ "orphan_apps", `List [ `Assoc
+                       [ "keeper_name", `String "ghost"; "file_name", `String "ghost.toml" ] ] ]);
+                  check bool "no orphan credentials or filesystem path" false
+                    (List.exists (fun needle -> contains ~needle raw) [ app_tok_1; bot_tok_1; dir ]);
+                  let status, _, _ = request ~meth:"POST" ~body:other_body path in
+                  check int "orphan ID blocks assignment across token changes" 409 status;
+                  let delete body = let status, _, _ = request ~meth:"DELETE" ~body path in status in
+                  check int "ordinary deletion never removes an orphan" 404
+                    (delete {|{"keeper_name":"ghost"}|});
+                  check int "orphan_only requires boolean" 400
+                    (delete {|{"keeper_name":"ghost","orphan_only":"true"}|});
+                  check int "case variant cannot delete a file" 404 (delete (orphan_body "Ghost"));
+                  check int "non-app file is preserved" 404 (delete (orphan_body "notes"));
+                  check bool "unrelated file remains" true (Sys.file_exists unrelated);
+                  check bool "orphan still present" true (Sys.file_exists orphan);
+                  check int "remove orphan" 200 (delete (orphan_body "ghost"));
+                  check bool "orphan file gone" false (Sys.file_exists orphan);
+                  check (list string) "only the deleted warning clears"
+                    [ "notes.toml" ] (Slack_apps.snapshot ()).stray_files;
+                  let status, _, _ = request ~meth:"POST" ~body:other_body path in
+                  check int "assignment now succeeds" 200 status;
+                  check int "remove newly assigned app" 200 (delete {|{"keeper_name":"luna"}|});
 
                   (* 12. The connector's startup failure refuses a save with 503 and never wedges the Keeper *)
                   Channel_gate_slack_state.record_startup_error "invalid trigger_policy";
@@ -852,11 +932,13 @@ let test_slack_enabled_route_persists_bool_and_hot_toggles () =
                     (Channel_gate_slack_state.status_json () |> U.member "enabled" |> U.to_bool);
                   (* Concurrent reload_keeper_app while disabled must fail without reviving
                      a phantom Closed Gateway_unavailable entry in Slack_apps. *)
+                  let checked =
+                    Server_slack_app_token_check.check slack_answers ~keeper_name:"sol"
+                      { app_token = "xapp-1-disabled-race"; bot_token = "xoxb-" ^ "disabled-race" }
+                    |> Result.get_ok
+                  in
                   check bool "reload_keeper_app rejected while Slack is disabled" true
-                    (Result.is_error
-                       (Server_slack_in_process_gateway.reload_keeper_app ~state
-                          ~keeper_name:"sol" ~app_token:"xapp-1-disabled-race"
-                          ~bot_token:("xoxb-" ^ "disabled-race")));
+                    (Result.is_error (Server_slack_in_process_gateway.reload_keeper_app ~state checked));
                   check bool "disabled reload_keeper_app leaves no phantom Slack_apps entry" true
                     (Option.is_none (Slack_apps.keeper_app ~keeper_name:"sol"));
                   (* config/patch hot-syncs slack.trigger_policy and discord.trigger_policy *)
@@ -1575,7 +1657,7 @@ let () =
             test_connector_bind_unbind_requires_admin_session;
           test_case "Slack bind and unbind are refused: Slack keeps no rows" `Quick
             test_slack_bind_refused_slack_keeps_no_rows;
-          test_case "POST and DELETE /api/v1/gate/connector/slack/apps require admin session" `Quick
+          test_case "GET, POST and DELETE /api/v1/gate/connector/slack/apps require admin session" `Quick
             test_slack_apps_routes_require_admin_session;
           test_case "Slack apps CRUD validates, checks conflicts, writes 0o600, never echoes tokens" `Quick
             test_slack_apps_crud_validation_conflicts_and_no_token_echo;

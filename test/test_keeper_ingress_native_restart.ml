@@ -369,7 +369,7 @@ streaming = false
     let binding : Native.binding = {base_path=root;keeper_name;operation_id;
       execution_digest=operation.execution_digest;session_dir;session_id} in
     if not fresh then resumed_proof := Some (check_resume_authority ~env ~root binding);
-    let gate = Keeper_tool_approval_gate.create
+    let gate = Keeper_tool_approval_gate.create ~origin:Keeper_tool_approval_gate.Non_slack
         ~registry:(Keeper_tool_approval_registry.create ())
         ~late_approvals:(Keeper_late_approval.create ()) ~publish:(fun _ -> ())
         ~redact_text:Fun.id ~clock:env#clock ~base_path:root ~keeper_name
@@ -394,6 +394,7 @@ streaming = false
       |> require "direct message" in
     let dispatched = Keeper_turn_dispatch_authority.run (fun admission_token ->
       Keeper_turn.handle_keeper_msg_admitted ~operation_id ~admission_token ~input_speaker:speaker
+        ~chat_writer:Slack_turn_admission_laws.Not_slack
         ~input_writers:[]
         ~input_marker:
           (match Keeper_input_marker.load_or_create ~dir:(Workspace.masc_dir config) with

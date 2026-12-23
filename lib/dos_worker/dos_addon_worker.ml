@@ -1,4 +1,5 @@
 module S = Mcp_protocol.Mcp_types
+module Observation = Machine_worker_observation.Make (Dos_lane)
 module Server = Mcp_protocol_eio.Server
 module Controller = Machine_controller_contract
 
@@ -32,9 +33,7 @@ let writes_slots = function
   | Controller.Dos_click | Controller.Dos_type | Controller.Dos_peek | Controller.Dos_restore ->
     false
 
-let json_response data : S.tool_result =
-  { content = [S.TextContent {type_="text";text=Yojson.Safe.to_string data;annotations=None}];
-    is_error=Some false;structured_content=Some data;_meta=None }
+let json_response = Machine_worker_observation.json_response
 
 (* The one place an exception that escaped a handler stops. The MCP server
    loop does not catch handler exceptions, and the worker is the process that
@@ -104,7 +103,7 @@ let create ?(capture_sound = true) ~base_path ~max_reply_bytes ~slot_cap () =
      capture is disabled, keep zero samples so pending PCM is discarded
      instead of accumulating unboundedly. *)
   Dos_lane.install_sound_keep
-    (Some (if capture_sound then Dos_worker_sound.most_samples ~max_reply_bytes else 0));
+    (Some (if capture_sound then Machine_worker_observation.most_samples ~max_reply_bytes else 0));
   let history = Machine_input_history.create ~encode:Dos_lane.entry_json () in
   let events = ref [] in
   let module Machine = Dos_machine_tools.Make (struct
@@ -375,21 +374,7 @@ let create ?(capture_sound = true) ~base_path ~max_reply_bytes ~slot_cap () =
     in
     `Assoc (["source_kind", `String "dos_capture";
       "activity", Machine_action_feed.to_json_list (Dos_lane.recent_activity ())] @ fields), screen, sound in
-  (* The clip the last reply carried for its mark. Dos_lane seals one clip a
-     mark; this keeps the part of it that fitted, so a second observation of
-     the mark answers with the same WAV unless the rest of the reply grew. *)
-  let last_sound = ref None in
-  let observed_sound ~screen packet = function
-    | None -> Result.map json_response
-        (Machine_observation_packet.encode ~screen ~sound:Machine_observation_packet.Sound.off packet)
-    | Some ((mark : Dos_lane.change_mark), clip) ->
-        let clip = match !last_sound with
-          | Some ((seen : Dos_lane.change_mark), kept)
-            when seen.count = mark.count && String.equal seen.incarnation mark.incarnation -> kept
-          | Some _ | None -> clip in
-        let reply sound = Result.map json_response (Machine_observation_packet.encode ~screen ~sound packet) in
-        Result.map (fun (kept, answer) -> last_sound := Some (mark, kept); answer)
-          (Machine.off_domain (fun () -> Dos_worker_sound.fit ~max_reply_bytes ~reply clip)) in
+  let observed_sound = Observation.create ~max_reply_bytes ~run:Machine.off_domain in
   guarded "lane_observe" ~description:"Read this worker's DOS screen without advancing the machine."
     ~input_schema:(`Assoc ["type", `String "object"; "properties", `Assoc [
       "binding", `Assoc ["type", `String "object"]; "sources", `Assoc ["type", `String "array"]]])

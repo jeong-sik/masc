@@ -19,18 +19,25 @@ The Discord connector runs **inside the server process**.
 Module: `lib/server/server_discord_in_process_gateway.{ml,mli}` plus
 the gate-state extension in `lib/gate/channel_gate_discord_state.{ml,mli}`.
 
-| Env var | Required | Notes |
-|---|---|---|
-| `DISCORD_BOT_TOKEN` | **yes** | Developer Portal → Bot → Reset Token. Read at every `send_message` call, so token rotation does not require a server restart. If unset the gateway logs a warning and skips startup; the rest of the server boots normally. |
+An enabled Discord gateway requires a bot token. A token saved through
+the dashboard takes precedence over the server process's `DISCORD_BOT_TOKEN`.
+Blank values are absent. A disabled connector provides no send credential.
+Changing a shell variable cannot update an already running process.
 
 The trigger policy is not an env var. Which inbound messages start a turn is a
 stance the operator writes down, so it is read from `[discord].trigger_policy`
 in the resolved `runtime.toml` and nowhere else. Resolution is the
 `discord.trigger_policy` runtime param > `[discord].trigger_policy` > default
 (`mention_or_thread`). Closed sum: `mention_only`, `mention_or_thread`,
-`user_only:<discord_user_id>`, or `all`. A non-empty invalid value is a typed
-configuration error and the Discord gateway does not start; it is never coerced
-to a fallback policy.
+`user_only:<discord_user_id>`, or `all`. Use the complete positive unsigned
+64-bit decimal user ID with no leading zero. The settings editor, runtime
+override API and binding API require valid IDs. An existing `user_only` rule
+in `runtime.toml` or a saved override may contain a malformed nonempty ID.
+It matches nobody and stays visible when effective. The gateway warns on
+startup about such a file rule. Channel and server rules, bound DMs and
+valid overrides still work. Replace the ID in the file or the settings
+editor. Clearing an override exposes the stored rule again. An unknown
+policy, an empty `user_only:` ID or malformed TOML prevents startup.
 
 A missing `runtime.toml`, a missing `[discord].trigger_policy`, or a blank
 value are three ways of saying unset and yield the default.
@@ -38,8 +45,7 @@ value are three ways of saying unset and yield the default.
 The runtime param sits above both file planes and is where an operator changes
 the policy without a restart: the gateway client reads it before every step, so
 a change decides the next inbound message. `POST /api/v1/runtime/params/set`
-writes it. Clearing the override returns to whatever env
-and `runtime.toml` resolved to at startup, not to the hardcoded baseline.
+writes it. Clearing the override restores the configured rule.
 Changes persist in `.masc/runtime_params.json` and are recorded in
 `.masc/param_audit.jsonl`.
 
@@ -48,8 +54,8 @@ The connector status JSON reads the runtime param again on every read
 disconnected, so the screen follows a param change without a second copy of the
 policy.
 
-Slack's `[slack].trigger_policy` and its `slack.trigger_policy` param work the
-same way, through the same shared resolution (`Connector_trigger_policy`).
+Slack uses the same precedence and file reader (`Connector_trigger_policy`)
+with its own policy parser.
 
 Channel→keeper bindings: `Channel_gate_discord_state.bind` / `unbind` write to
 `.masc/connectors/discord/bindings.json` under the base path. The dashboard mutates bindings through the
@@ -166,6 +172,20 @@ replaces its row, stance included. `unbind` takes `channel_id` or
 that Keeper owns it. Another connector given `target_kind`, `target_id`,
 `trigger` or `unmentioned` answers 400.
 
+Discord checks the channel or server ID and any `user_only` ID on every bind,
+including replacements. A malformed ID returns HTTP 400. Existing rows with
+malformed IDs remain visible and can be unbound using their stored target.
+A stored `user_only` with a malformed ID never matches an author. The row's
+`unmentioned` behavior still applies.
+
+Before downgrading, pause Discord intake and drain pending work. Check
+the `pending` table in `discord_passive_inbox.sqlite3` as well. The replay
+list omits receipts whose original Keeper cannot be established. New rows
+include a `recipient`. Older readers expect five fields and reject a Keeper's
+whole list on an incompatible row. They can also replay old rows by name
+after a change of owner. Keep a reader that checks ownership if any rows
+remain. Preserve the recipient information.
+
 Status. `configured_bindings` is the channel rows every connector with rows
 reports. Slack's status has no binding fields, and its GraphQL `bindings` is
 `null`.
@@ -173,44 +193,153 @@ Discord's status also has `configured_targets`: every row, channel and server,
 as `{target_kind, target_id, keeper_name, trigger, unmentioned}` with `trigger`
 null when the row inherits the policy.
 
-Discord-specific setup (cannot be driven from dashboard — operator must do):
+The operator configures the Discord application and bot permissions in the developer portal.
+Copy [Discord IDs](https://docs.discord.com/developers/reference#snowflakes) as
+decimal strings. MASC accepts positive IDs in the unsigned 64-bit range with
+no leading zero. Keep the complete ID, including for mentions, replies and
+invitation links.
 
-1. https://discord.com/developers/applications → New Application.
-2. Bot tab → Reset Token → paste into shell env as `DISCORD_BOT_TOKEN`.
-3. Bot tab → enable **Message Content Intent** (required for `GUILD_MESSAGES`/`MESSAGE_CONTENT` intents). Enable **Server Members Intent** too: Discord requires the `GUILD_MEMBERS` privileged intent for List Guild Members. MASC calls it to refresh member names, and for `keeper_surface_read` `mode=members` without a `query`; without the intent Discord refuses both.
-4. OAuth2 URL Generator → `bot` scope, permissions: Send Messages, Send Messages in Threads, Embed Links, Attach Files, Read Message History, Add Reactions → invite. Without Attach Files, a post that carries files is refused by Discord.
+1. Choose **New Application** in [Discord applications](https://discord.com/developers/applications).
+2. Store the Bot tab token in the dashboard credential file or set `DISCORD_BOT_TOKEN` for the server process.
+3. Enable **Message Content Intent** on the Bot tab to read message content and attachments in ordinary guild messages. Enable **Server Members Intent** for List Guild Members. MASC calls it to refresh member names, and for `keeper_surface_read` `mode=members` without a `query`; without the intent Discord refuses both.
+4. OAuth2 URL Generator → `bot` scope with View Channels, Send Messages, Send Messages in Threads, Embed Links, Attach Files, Read Message History and Add Reactions → invite. Without Attach Files, a post that carries files is refused by Discord.
    When a Keeper's queue takes a message, MASC marks that message with 👀 and posts no receipt text. The mark needs Read Message History and Add Reactions. If Discord refuses it, the message gets no mark: the server logs the refusal and counts it as `receipt_reaction_error`. The Keeper's turn is queued either way. If a bot was invited without these two permissions, grant them to its role in the server or in the channel's permissions.
-5. Restart the server so the new token is picked up at the next gateway connect.
+5. When changing the process environment, restart the server to load the token. Confirm the bot identity in connector status.
 
-### Discord image input
+### Discord messages, files and controls
 
-For a Discord message that starts a Keeper turn, MASC records the original
-message and image attachment IDs. At execution it checks the current channel
-binding, reads that message from Discord, and downloads its matching image.
-The bot needs permission to read the channel and its message history. The
-existing Keeper image budget limits the total downloaded bytes per turn.
-Successful images appear on the accepted user row and go through the normal
-Keeper image input path. If an image is unavailable, the turn keeps the
-message and records the reason on that row. When the same turn resumes, it
-uses the retained attachment from that row.
+The channel or server binding selects a Keeper. Discord uses no Slack
+registration or guest code. The original message fixes its author, route,
+content and attachment IDs. The gateway keeps the readable text of
+[Components V2](https://docs.discord.com/developers/components/reference),
+including sections, collapsible content and image descriptions, alongside
+embeds and poll data. Only final poll results are definitive. A component's
+internal value never becomes an instruction.
+
+Discord can [omit a file from the attachments array](https://docs.discord.com/developers/resources/message#message-object)
+when a component references it. A visible gallery, thumbnail or file can
+carry its own [attachment ID](https://docs.discord.com/developers/components/reference#unfurled-media-item).
+MASC retains that ID after checking the channel and CDN path. A hidden or
+conflicting entry is withheld. A remote image description can be read
+without retrieving the remote URL. If Discord omits a size for a component,
+the remaining allowance for that kind of file bounds the read.
+
+A turn rechecks the binding and asks Discord for the **same** message to
+resolve [signed attachment links](https://docs.discord.com/developers/reference#signed-attachment-cdn-urls).
+It checks the author, channel, message and requested attachments. An edit
+cannot silently add a file to a queued turn. The bot needs access to the
+channel and its message history. Supported images, documents, text, sounds
+and videos use the same per-kind limits as Slack. Existing image-only
+receipts retain that restriction. The accepted user row retains the files
+and reports unavailable inputs. Resuming the turn reuses that row.
+
+For [Gateway interactions](https://docs.discord.com/developers/interactions/receiving-and-responding),
+leave the application’s Interactions Endpoint URL unset. An operator Keeper
+can send one `masc_ask` question with buttons, an overflow menu, a string
+select or a text modal. The adapter uses Components V2 and sends an initial
+callback before waiting for the answer queue. The recorded message, actor,
+channel, guild and active binding determine whether a reply can settle
+the question. An open modal or a deferred response leaves it unanswered.
+See the [Keeper skill](../skills/discord-keeper/SKILL.md) for examples.
+
+During a reply MASC edits a preview, respecting Discord's
+[rate-limit signals](https://docs.discord.com/developers/topics/rate-limits).
+Slack and Discord read `transport.connector_preview_interval_sec` from
+`runtime.toml` at the start of a reply. This positive interval (shipped
+value `1.0` second) batches live previews. Final answers skip the local
+delay. A provider's requested wait takes precedence.
+Before each write, including a retry after a 429, MASC checks the active
+installation and channel binding. A specific thread binding takes precedence
+over its parent and the server. The delivery record distinguishes
+the text already posted from files or follow-up messages that failed.
+
+#### Explicit Discord layouts
+
+The `components` field of `keeper_surface_post` accepts a presentation on the
+Discord surface. Its first Text Display contains the approved mentions and
+`content`. Additional Text Displays, Sections, Thumbnails, Media Galleries,
+Files, Separators, Containers and Collapsibles can share a single message.
+Action Rows and Section accessories can hold HTTPS links and link menus.
+Only the host's `masc_ask` path can receive selections or written answers.
+Expanding a disclosure changes the reader's view locally.
+
+Use `attachment://<attachment_id>` inside a component and list the ID in
+`attachment_ids`. MASC resolves these references in upload order and displays
+the remaining files at the end. The wire names are `file-1.png`,
+`file-2.ogg` and so on, using each format's extension. Include captions in
+the approved layout. Stored filenames do not become captions.
+Keep a native voice message separate.
+An explicit document keeps the supplied layout and does not apply the
+automatic chart and table conversion. See the [layout examples](../skills/discord-keeper/SKILL.md).
+The one-message budget includes the first display and any implicit files.
+The [Create Message limit](https://docs.discord.com/developers/resources/message#create-message)
+of 25 MiB includes the JSON and multipart overhead.
+
+### File approval on Slack and Discord
+
+On an ordinary `keeper_surface_post` with files, MASC binds the approved
+file order, IDs, redacted names, sizes and MIME types to the Gate request.
+The host writes `upload_metadata`. A tool caller cannot supply it. Delivery
+checks the stored bytes and attributes. Slack uses the approved name for both
+the filename and title. The connector timeline shows the name used for
+delivery.
+
+An unnamed upload gets a positional name such as `file-1.png`. The same rule
+applies when reopening an earlier approval that contains only attachment IDs.
+Adding a filename to a previously stored blob cannot publish that later name.
+Discord voice messages and component documents keep their own naming rules.
+
+### Discord file input
+
+Set `discord_files.download_deadline_sec` in `runtime.toml` to a positive
+number of seconds (shipped value `10.0`). The files of one message share it:
+finding the message and downloading each file. A file still unread when it runs
+out reaches the Keeper as a line that names it as not read, and the turn starts
+with the rest.
 
 ### Discord file output
 
-A Keeper attaches files to a Discord post with `keeper_surface_post`'s
-`attachment_ids`: canonical attachment ids (`att_<64 hex>`), such as the
-`attachment_id` that `keeper_generate_image` returns. The list is part of the
-approved input. Before approval MASC checks that each id is in the attachment
-store; after approval it reads the bytes and uploads them in one
-`multipart/form-data` Create Message request, under the stored file name (or
-the digest and the extension the bytes prove). When the text needs more than
-one Discord message, the files ride on the last one. Discord shows images
-inline and plays audio in place; MIDI, PDF and other files appear as
-downloads. The per-file size limit depends on the server's boost tier, so
-Discord decides it: an oversized file comes back as a send failure.
+Set `discord_files.upload_timeout_sec` in `runtime.toml` to a positive
+number of seconds (shipped value `10.0`). The deadline covers one multipart
+Create Message request, including its response. It applies to generated
+files, approved posts, interactive layouts with uploads, voice messages and
+operator replies. Discord may return a rate limit before the deadline.
+Only an explicit rate limit permits the existing bounded retry on eligible
+paths. After a transport timeout the delivery remains unconfirmed.
+Check Discord before trying again.
+
+For ordinary posts, `keeper_surface_post` accepts canonical attachment IDs
+such as the `attachment_id` returned by `keeper_generate_image`. MASC checks
+the Keeper's access and sizes the encoded file request from metadata before
+making files durable or asking for approval. After approval MASC reads the
+bytes and builds the actual multipart request before sending any leading
+text. If automatic chart or table files would prevent the upload, the
+original text and explicitly selected files take priority.
+
+The final text chunk carries the files. A reply reference belongs to the
+first chunk. The encoded request must fit 25 MiB. The [per-file allowance](https://docs.discord.com/developers/reference#uploading-files)
+can vary with the server. Discord can still refuse an individual file.
+For operator replies a request refused during preparation gets HTTP 400
+before admission. An admitted request refused locally has receipt reason
+`local_request_refused`. A rejection from Discord has reason
+`discord_rejected`. A missing or invalid returned ID leaves the outcome
+unknown.
+On a partial send, check which chunks were delivered before resubmitting.
+
+For an automatic reply, generated files and rendered figures can span
+several messages. MASC retains files within `attachments.max_video_bytes`
+and partitions them in order. Each group fits the Discord file count and
+encoded request size, including its reply reference. An upload that cannot
+fit by itself reports a local refusal. A chart or table that cannot be
+converted keeps its source text. The original reply target and the current
+binding are checked for each send. A 429 retry reuses the prepared body.
+A missing table file makes the answer incomplete when it contains rows
+omitted from the text. An image failure can leave a complete text answer
+and a separate file delivery error.
 
 With `as_voice_message = true` and one audio id, such as the `attachment_id`
-`keeper_voice_speak` returns, the post becomes a Discord voice message: a
-playable waveform. Discord allows no text on a voice message, so the text goes
+`keeper_voice_clip` returns without playing it on the host, the bot sends a
+Discord voice message with a playable waveform. Discord allows no text on a voice message, so the text goes
 first as its own message. After approval MASC transcodes the audio with
 `ffmpeg` (which must be on the server's `PATH`) to mono 48 kHz Opus in Ogg, as
 Discord's clients send, and computes the waveform from it. MP3, WAV, Ogg, M4A
@@ -307,16 +436,62 @@ publishes.
 
 ### Slack (in-process gateway)
 
-The Slack connector runs **inside the server process** over **Socket Mode** —
-no public endpoint and no OAuth callback. Modules:
-`lib/server/server_slack_in_process_gateway.{ml,mli}` plus the gate-state
-module `lib/gate/channel_gate_slack_state.{ml,mli}`. The connector's
-runtime.toml reads live in `lib/config/env_config_slack.{ml,mli}` and
-`lib/server/server_slack_connector_config.ml`.
+Slack messages and actions arrive through **Socket Mode** in the server
+process. The app needs no inbound events URL. Separately,
+[Sign in with Slack](https://docs.slack.dev/authentication/sign-in-with-slack/)
+uses the account server's `/auth/slack/link/callback`. See
+[the setup guide](guides/slack-keeper-app.ko.md) for both registrations.
+The gateway uses `lib/server/server_slack_in_process_gateway.ml`,
+`lib/gate/slack_gateway_state.ml` and `lib/server/server_slack_connector_config.ml`.
 
 Slack reaches a Keeper only through that Keeper's own Slack app. Each app
-keeps its two tokens in its own app file. The server reads no Slack token from
-its environment, and Slack keeps no channel → Keeper rows.
+keeps its two tokens in its own file. Slack has no channel binding rows.
+
+The first successful **Keeper-scoped** OAuth link by a manager pins that
+Keeper's owner to a MASC user, Slack workspace and Slack user. The app must
+be open in the workspace and must remain the same through the callback.
+Saving bot tokens, holding administrator rights, linking a personal account
+and owning another Keeper do not assign this role. A legacy account link
+needs a new Keeper-scoped sign-in. Revoking a link stops access without
+freeing the owner slot for another account.
+
+| Action | Required authority |
+|---|---|
+| Owner turn, ambient read, DM viewing context and rating | Registered owner with current Keeper access |
+| Answer a recorded question | Registered owner of the operator Keeper, on that question |
+| Approve a held tool | Registered owner in the Dashboard or TUI, or through the approval buttons in the owner's Slack DM with an operator Keeper. |
+| Issue or withdraw a code, revoke access | Registered owner in an authorized dashboard session |
+| Ask as a guest | Redeem an unused invitation in the app's DM. The invitation and a matching Patchbay path must both be active. |
+| Stop a request | Its own sender, in the same conversation and thread, under the same registration or invitation |
+
+The dashboard lists unexpired invitations by public ID. Withdraw an unused
+invitation or revoke the grant after redemption. Reinviting someone does
+not transfer a queued request or approval. A private registration notice is
+the only response available to someone who has not been admitted.
+
+After an upgrade, a pending post from Slack without the original registration
+cannot be sent even if approved. Check the earlier delivery record before
+requesting a new post in the registered Slack conversation. MASC never fills
+in a missing registration from the app that is open at approval time.
+
+The [channel path](rfc/RFC-connector-requests-and-human-approval.md) sends
+an admitted message to the Keeper's chat queue. A guest turn runs with
+principal `Nobody`. It can share the Keeper's conversation and memory.
+Choose a Keeper whose context may be used for the intended audience.
+A reply can contain files, tables and charts. Anyone who can read the
+thread can see the reply.
+
+- Use [connector-path](../config/patch-templates/connector-path.toml) to
+  select writers and apply a Gate condition before admission or delivery.
+- Use [outside-text-guard](../config/patch-templates/outside-text-guard.toml)
+  to require a human decision for selected effects. The host checks all
+  writers retained in the session and the actual tool arguments. A rule on
+  any enabled patch can require approval. Other calls follow the existing
+  tool policy.
+- Use [connector-path-reviewed](../config/patch-templates/connector-path-reviewed.toml)
+  to review the outgoing text, blocks and attachment descriptions together.
+  This review cannot authorize a tool. Only the final released content goes
+  to the invited conversation.
 
 | Setting | Where | Notes |
 |---|---|---|
@@ -330,25 +505,22 @@ its environment, and Slack keeps no channel → Keeper rows.
 | `upload_timeout_sec` | `[slack_files]` in the resolved `runtime.toml` | Seconds each request of a file upload may take, more than 0 (shipped `10.0`). |
 | `user_info_ttl_sec` | `[slack_caches]` in the resolved `runtime.toml` | Seconds a `users.info` answer is reused before it is asked again, more than 0 (shipped `3600.0`): the user's name, workspace and whether it is a bot. The name stands in for the user id (who wrote a message, whom it mentions); the workspace lets the sender check find a linked person whose message named no workspace. Each app keeps its own. |
 | `user_info_failure_ttl_sec` | `[slack_caches]` in the resolved `runtime.toml` | Seconds a failed `users.info` answer is kept, more than 0 (shipped `300.0`). Until then a name in text or mentions is not asked for again. Finding a writer's workspace or whether a user who reacted is a bot asks again at once. |
-| `context_max_entries` | `[slack_caches]` in the resolved `runtime.toml` | How many viewing contexts are kept for all apps together, at least 1 (shipped `1024`). A direct message to an app that does not mention it and carries no context of its own gets its writer's; when Slack does not say who was looking, the app keeps one for the whole workspace and any writer's message gets it. Past this many, the one used longest ago is dropped. |
+| `context_max_entries` | `[slack_caches]` in the resolved `runtime.toml` | Maximum cached viewing contexts across apps, at least 1 (shipped `1024`). Entries belong to one Keeper, workspace and Slack user. The least recently used entry is evicted first. |
 | `read_before_ack_sec` | `[slack_events]` in the resolved `runtime.toml` | Seconds Slack reads may take before an event is acknowledged, more than 0 and at most 3 (shipped `2.0`). A reaction's reads share it; a message reads its writer's workspace and then its channel's name, each with this time. A reaction or a writer not read in time leaves the event unacknowledged, and Slack sends it again. |
 
 The trigger policy is not an env var: `[slack].trigger_policy` in
 the resolved `runtime.toml` is the only configured plane. Closed sum:
 `mention_only`, `mention_or_thread`, `user_only:<slack_user_id>`, or `all`.
 A non-empty invalid value is a configuration error and no app opens.
-The policy decides channel messages. Under `mention_or_thread` a person's
-thread reply that does not mention the app starts a turn only in a thread the
-Keeper joined: the app's bot opened it, or the Keeper's attention log has a
-`triggered` row in it. Any other thread reply is ambient, which still wakes the
-Keeper. A direct message to the app
-(`channel_type: im`) from a person starts a turn under every policy except
-`user_only:<slack_user_id>`, which still admits only that person. An
-`app_mention` follows the same policy: under `user_only:<slack_user_id>` only
-that person's mention starts a turn. A `message`
-event starts nothing unless a person wrote it: no `subtype`, `file_share`,
-`thread_broadcast` or `me_message`. Edits, deletions, joins and bot posts are
-acknowledged and ignored.
+The policy selects **candidate** messages. Sender authorization still
+applies. With `mention_or_thread` a reply without a mention qualifies when
+the bot opened that thread or the Keeper recorded a triggered message in it.
+An eligible owner message outside that rule can become an ambient record.
+DMs qualify under every policy except that `user_only:<slack_user_id>`
+filters the sender. It also filters mentions. This filter grants no access.
+The gateway accepts human messages without a subtype or with `file_share`,
+`thread_broadcast` or `me_message`. It acknowledges edits, deletions, joins
+and bot posts without starting a turn.
 
 #### A Keeper's own app
 
@@ -356,13 +528,20 @@ Each Keeper that talks on Slack has its own Slack app and one app file:
 
 ```toml
 # <base>/.masc/connectors/slack/apps/<keeper>.toml
+app_id = "A..." # Written by the save route from bots.info
 app_token = "xapp-..."
 bot_token = "xoxb-..."
 ```
 
 - The file name is the Keeper's name passed through `safe_filename`, plus
-  `.toml`. Both keys are non-empty TOML strings. The save route below writes
-  the file `0o600` inside a `0o700` `apps/` directory.
+  `.toml`. Both tokens are required, non-empty strings. The save route writes
+  the file `0o600` inside a `0o700` `apps/` directory. It also records the
+  verified `app_id` to reserve that ID through a restart. A different ID from
+  Slack closes the app. The saved ID alone never opens a socket.
+- Older files with just the two tokens still load. During identification of
+  these files, new assignments return `503`. A Keeper can still rotate its
+  existing app's tokens or re-save its unchanged bot token. Re-saving also
+  records the ID for future restarts.
 - The server reads the files of the declared Keepers when it starts and when
   `[slack] enabled` turns on. A file you write by hand is read then. A file
   that names no Keeper is listed in `stray_files`. When the folder or the
@@ -374,17 +553,21 @@ bot_token = "xoxb-..."
   Socket Mode `hello` show one app id, then `open`. The app closes for good
   (`closed`, with the reason) when Slack refuses an opening call in a way that
   does not pass, when the two tokens belong to different apps, when `hello`
-  carries no app id, or when another open Keeper app has the same app id; two
-  apps with one app id both close. Network failures, rate limits, Slack server
-  errors and Slack's transient errors are retried.
+  carries no app id, or when another Keeper claims the same verified app ID.
+  All conflicting sockets close. Closed conflicts still reserve the ID, even
+  when a third Keeper connects later. Remove or replace the other configurations
+  and reload the intended Keeper. Reconnection must retain the same app, bot
+  user and workspace. Network failures, rate limits, Slack server errors and
+  Slack's transient errors are retried.
 - Every event the app receives belongs to its Keeper: its direct messages, its
   mentions and the messages of the channels it is in. The Keeper writes with
   that app's bot token and no other.
 - `keeper_surface_post` and `keeper_surface_react` reach every channel or DM
   the app belongs to by Slack channel/DM ID (`C…`, `G…`, `D…`); Slack decides
-  membership. `keeper_surface_read` with `surface: "slack"` reads the Keeper's
-  persisted local Slack transcript; its `mode` `thread` and `emojis` ask Slack
-  instead.
+  membership. The default `keeper_surface_read` reads the local transcript.
+  With `surface: "slack"`, the `messages`, `thread` and `emojis` modes query
+  Slack. Responses identify the original writers. Reading a message never
+  gives its writer permission to act for the current user.
 - A Keeper without an app file, or whose app is not `open`, does not reach
   Slack.
 
@@ -400,22 +583,38 @@ workspace id and name, `error`, `granted_scopes`), with `stray_files` and
 
 **Saving and removing an app (Admin):**
 
+- `GET /api/v1/gate/connector/slack/apps` returns
+  `{"orphan_apps":[{"keeper_name":"ghost","file_name":"ghost.toml"}]}`
+  for app files without a declared Keeper. Only recognizable regular files
+  with a canonical Keeper name are eligible for removal. Other stray files
+  remain visible in the connector status.
 - `POST /api/v1/gate/connector/slack/apps` with the strict JSON body
   `{ "keeper_name", "app_token", "bot_token" }` saves or replaces a Keeper's
   app. It answers `503` while app discovery runs at startup, after a startup
   error, or while `[slack]` is off or invalid. It answers `400` for an unknown
   field or a token without its prefix (`xapp-` / `xoxb-`), `404` for an
-  unknown Keeper and `409` when another Keeper's app uses either token. Then
-  it asks Slack about both tokens (`auth.test`, then
-  `apps.connections.open`): a refusal answers `400` and no answer answers
-  `503`, and nothing is changed. Otherwise it writes the `0o600` file
-  atomically, stops the Keeper's previous Socket Mode fiber, opens the app
-  again and answers `200` with the token-free Slack status JSON.
+  unknown Keeper and `409` (`slack_app_already_assigned` with `keeper_name`)
+  for a duplicate token or a known ID of another Keeper's app. The save
+  checks [auth.test](https://docs.slack.dev/reference/methods/auth.test/),
+  [bots.info](https://docs.slack.dev/reference/methods/bots.info/) and
+  [apps.connections.open](https://docs.slack.dev/reference/methods/apps.connections.open/)
+  in that order. A refusal returns `400`. No answer, a rate limit or
+  unusable metadata returns `503`. These preflight errors leave the previous
+  app in place. A successful save writes the private file atomically and
+  reloads the gateway. Its first connection consumes the URL obtained at
+  save time once. Each reconnect requests a new URL. `200` acknowledges the
+  reload. A matching Socket Mode `hello` still has to open the app. If the
+  supervisor has stopped after a save, `503` reports that the file was
+  written but the live gateway could not start.
 - `DELETE /api/v1/gate/connector/slack/apps` with the strict JSON body
   `{ "keeper_name" }` (or the query `?keeper=<name>`) removes the file, stops
   the Keeper's Socket Mode fiber and drops its app; the Keeper no longer
   reaches Slack. It answers `503` while app discovery runs at startup, `404`
   for an unknown Keeper and `200` with the token-free Slack status JSON.
+  To remove a listed orphan, send `{"keeper_name":"ghost","orphan_only":true}`.
+  The server checks the Keeper again before deletion. A restored Keeper or
+  a lifecycle change in progress returns `409`, and a missing file returns
+  `404`. A successful removal releases its app ID and clears the stale warning.
 - Tokens never appear in a response, an error or a log line. A saved file is
   added to every Keeper's secret redaction list.
 - In the Dashboard an Admin saves, replaces or removes a Keeper's app on that
@@ -423,8 +622,9 @@ workspace id and name, `error`, `granted_scopes`), with `stray_files` and
 
 Slack-specific setup, once for each Keeper's app (`features.agent_view`):
 
-1. https://api.slack.com/apps → **Create New App → From a manifest** (use
-   `features.agent_view`, not deprecated `assistant_view`):
+1. In [Slack apps](https://api.slack.com/apps), choose **Create New App → From a manifest**.
+   Use `features.agent_view`. Slack's [agent migration notice](https://docs.slack.dev/changelog/2026/08/20/agent-updates/)
+   schedules `assistant_view` deprecation for February 2027.
    - `features.agent_view`: `agent_description` and up to 4 `suggested_prompts`.
    - `features.app_home`: `messages_tab_enabled: true`,
      `messages_tab_read_only_enabled: false`, `agent_tasks_enabled: true`
@@ -437,8 +637,8 @@ Slack-specific setup, once for each Keeper's app (`features.agent_view`):
    `reactions:write`, `emoji:read`, `users:read`, `usergroups:read`, `files:read`, `files:write` → install →
    `xoxb-…`. Omit `chat:write.public` unless the bot should post to public
    channels it was not invited to; add `im:write` only if the Keeper should open
-   new DMs. `reactions:read` authorizes the `reaction_added` bot event: a
-   person's emoji on a message the Keeper wrote starts a turn in that
+   new DMs. `reactions:read` authorizes the `reaction_added` bot event: the
+   registered owner's emoji on a message the Keeper wrote starts a turn in that
    message's thread, except under `trigger_policy = "mention_only"`, and one
    on any other message is only counted.
    `reactions:write` lets the gateway add 👀 after the Keeper's queue accepts a
@@ -458,7 +658,7 @@ Slack-specific setup, once for each Keeper's app (`features.agent_view`):
    `users.info` (`Slack_user_directory`), which names a
    writer and says whether whoever reacted is a person and from which
    workspace, `files:read`
-   authorizes downloading inbound Slack image attachments, and `files:write`
+   authorizes reading files on admitted messages, and `files:write`
    authorizes uploading outbound media and files via Slack's external upload API.
 4. **Event Subscriptions** → enable → subscribe bot events: `app_mention`,
    `message.im`, `message.channels`, `message.groups`, `message.mpim`,
@@ -469,125 +669,131 @@ Slack-specific setup, once for each Keeper's app (`features.agent_view`):
    `message.mpim` carries group DM messages, which follow the same policy as a
    channel's.)
 5. **Interactivity & Shortcuts** → enable. Over Socket Mode no request URL is
-   needed. Both feedback button clicks and interactive tool-approval Approve /
-   Deny button clicks arrive as `interactive` (`block_actions`) envelopes.
+   needed. Ratings, answers to questions and approval decisions arrive in
+   [`block_actions`](https://docs.slack.dev/reference/interaction-payloads/block_actions-payload/)
+   envelopes.
 
 A Slack turn marks its reply's agent session `processing` with
 `agents.sessions.setStatus` (scope `chat:write`) when it starts, `suspended`
 while paused for operator tool approval (`Tool_approval_requested`, returning
 to `processing` on `Tool_approval_settled`), and `active` when it finishes,
-errors, or is interrupted. Keepers can also rename an active Slack agent session
-(`agents.sessions.rename`) or explicitly close it (`Session_closed`). On a newly
-opened root DM thread, the initial `agents.sessions.setStatus` (`processing`)
-call also includes an optional `title` derived from the opening prompt (at most
-80 UTF-8 codepoints) so the session is created and titled atomically without
-overwriting later user edits.
+errors, or is interrupted. The first `processing` request for a root DM can
+include a title derived from the redacted prompt. The [initial title](https://docs.slack.dev/reference/methods/agents.sessions.setStatus/)
+and [renames](https://docs.slack.dev/reference/methods/agents.sessions.rename/)
+share the 200-character limit. Only generated titles are shortened.
 
-Observational `agent_view` events (`app_home_opened`, `app_context_changed`,
-`agent_session_title_changed`) are recorded in gateway metrics and acknowledged
-without starting turns:
-- **`app_context_changed` viewing-context cache**: a bounded, thread-safe
-  in-memory cache (`lib/gate/slack_context_cache.ml`) keyed by
-  `(keeper_name, team_id, user_id)`, the Keeper naming its app (with
-  `(keeper_name, team_id)` fallback when Slack omits `user_id`) is updated on `app_context_changed` and `app_home_opened` (and
-  cleared when `context_entities` is empty). Viewing-context entities carried on
-  `message.im` — or recalled from this cache when `message.im` omits inline
-  `context_entities` — are persisted into the operation's `surface_context`
-  (`[Co-view context]`) so the Keeper sees what the user is viewing in Slack.
-- **Dynamic suggested prompts**: when `app_home_opened` arrives for the Messages
-  tab (`tab = "messages"`), the gateway best-effort calls
-  `assistant.threads.setSuggestedPrompts` (omitting `thread_ts` per Slack
-  `agent_view` rules) with up to 4 Keeper-tailored prompts without blocking ACK.
+For thread sessions, `keeper_surface_slack_session` can rename a session or
+request `closed`. Each live turn belongs to one Keeper, verified app,
+installation workspace, channel and thread. A confirmed close retires the
+status writers already attached to that thread. A later turn can set its own
+status. Even a replacement [stream stop](https://docs.slack.dev/reference/methods/chat.stopStream/)
+from an older turn preserves the last acknowledged status. This ordering is
+local to the process. Slack can reset a stream to `active` on [expiry](https://docs.slack.dev/ai/agent-sessions/).
+Closing a session leaves the underlying work running. A turn that could
+not register while the app was being verified runs without session updates
+and streams. Ordinary replies and uploads still need a live authorization
+check on the original thread. An interrupted adapter can stop a stream
+queued behind another status call until its discard request goes on the wire.
 
-The session exists only for an app with `features.agent_view` in its manifest.
-Slack shows a stop button while the session is `processing`; pressing it sends
-`agent_session_stopped` (`lib/server/server_slack_session_stop.ml`). The
-stop belongs to the Keeper whose app received it. The gateway interrupts that
-Keeper's running work for
-the thread and cancels its queued work for the thread, queued work first so the
-Owner does not claim it in between. An interrupted turn still sets the session
-`active` on its way out. Only work whose Slack message was posted before the
-stop's `event_ts` stops, so a stop Slack delivers late does not reach a message
-posted after it. The Keeper itself is not paused.
+`app_context_changed` and `app_home_opened` update viewing context for a
+verified owner. Missing workspace or actor data cannot populate the cache.
+Empty context clears that account's entry. A DM can use its own inline
+context or its sender's cached context. The queued operation retains its
+original context on replay. Opening the Messages tab can also show up to
+four [suggested prompts](https://docs.slack.dev/reference/methods/assistant.threads.setSuggestedPrompts/).
+This method still uses the `assistant.threads` name. `agent_view` requires
+omitting `thread_ts` for suggested prompts. These events and
+`agent_session_title_changed` start no turn.
 
-**Live text streaming & plan updates**: A Slack reply is one stream message
-(`chat.startStream`, `chat.appendStream`, `chat.stopStream`; scope `chat:write`,
-no new event). `Text_delta` tokens stream live as `Markdown_text` chunks while
-strictly preserving RFC `a-connector-reply-is-the-turns-answer`: if a tool call
-starts after pre-tool narration text was already streamed, the narration stream
-is discarded/replaced cleanly so zero pre-tool narration survives in the final
-channel reply. Streams with tool calls use `task_display_mode: "plan"` and emit
-`Plan_update` chunks alongside task cards (`in_progress` → `complete` / `error`)
-inside Slack's collapsible plan block. At `Run_finished`, matching streamed
-prefixes append only the remaining suffix plus `feedback_buttons` in
-`chat.stopStream`; replies past 12,000 markdown characters continue in follow-up
-thread messages. Past 50 cards, or once Slack ends the stream 10 minutes after
-it started, a new stream message carries the open cards on. A turn without a
-visible answer deletes its stream. A channel stream names its recipient (the
-user and workspace of the message the turn answers); a reply with no thread or
-no recipient falls back to plain `chat.postMessage`
-(`lib/gate/slack_chat_stream.ml`, `lib/keeper/keeper_chat_slack.ml`,
-`lib/keeper/keeper_chat_slack_cards.ml`).
+A processing `agent_view` session has a stop button. For
+[`agent_session_stopped`](https://docs.slack.dev/reference/events/agent_session_stopped/),
+MASC checks `event.user`, the envelope workspace and the current app. The
+registered owner can stop only their own messages in that workspace,
+channel and thread, up to Slack's `event_ts`. The server cancels queued
+requests before interrupting the running one, checking access again for
+each change. A shared execution stops only if every member qualifies.
+An unknown sender or a later request preserves the whole batch. If an
+interrupted execution goes back to the queue, the owner checks it again
+before admitting another turn. A stopped turn restores `active`.
 
-**Interactive tool approval buttons**: When a Slack turn pauses on
-`Tool_approval_requested`, the session moves to `suspended`. Interactive Block
-Kit Approve/Deny prompts (`lib/gate/slack_tool_approval.ml`) with **승인**
-(`primary`) and **거절** (`danger`) buttons (showing the tool name, redacted
-argument preview, and reason) are posted and accepted **only** for Operator
-Keepers when `[slack] trigger_policy = "user_only:<USER_ID>"` names an explicit
-Slack operator. Under `mention_only`, `mention_or_thread`, or `all` — or for
-Person Keepers — clickable buttons are suppressed and approval falls back to
-the Dashboard or TUI so external Slack users can never self-approve held tool
-calls. Interactive clicks are verified against the owning Slack app/channel,
-registered prompt coordinates (`message_ts`), Operator Keeper authority, and
-the configured `user_only` operator ID. Authorized clicks claim single
-`chat.update` ownership before settling `Keeper_tool_approval_registry` (so
-the Slack actor mention is preserved without duplicate updates), return the
-session to `processing`, and retain timed-out prompt coordinates for
-`Keeper_late_approval.ttl_sec` so racing late clicks remain verifiable and can
-be remembered once.
+#### Streaming and final replies
 
-**Multimodal files (`files:read` & `files:write`)**:
-- *Inbound files (`files:read`)*: the gateway answers Slack within its
-  3-second window and keeps only each file's metadata on the chat operation
-  (`slack_file`: Slack file ID, name, MIME type, size, private download URL).
-  The turn downloads the files when it starts
-  (`lib/server/server_slack_inbound_files.ml`) with the bot token of the
-  Keeper's own app, the token a reply uses. An event in a Slack Connect
-  channel names a file by ID only (`file_access: check_file_info`); the turn
-  asks `files.info` for the name, type, size and URL before it decides.
-  Downloads go through a strict HTTPS Slack-host guard (`*.slack.com` /
-  `files.slack.com`, never forwarding the `Authorization` header across
-  non-Slack redirects) under one deadline per message. Images
-  the model takes (`image/png`, `image/jpeg`, `image/gif`, `image/webp`) are
-  bounded by `vision.max_image_bytes` and handed on as images; documents and
-  UTF-8 text in a type the attachment store names (`lib/media_format`,
-  `Text_format.of_mime`) are bounded by the store and handed on as documents,
-  the way a dashboard upload arrives. A message's images share
-  `vision.max_image_bytes` and its documents share one store upload. A file
-  Slack types as an archive, an executable, audio or video is not
-  downloaded; one Slack types as `application/octet-stream` is judged by its
-  bytes. A file the turn does not read adds one line to the
-  message with the reason, such as a missing download URL or Slack answering
-  `200 text/html` (a sign-in page) instead of the file, and one warning to the
-  server log with the file's ID and declared type. The message text
-  always keeps one line per file.
-- *Outbound file uploads (`files:write`)*: Keeper-generated local media and
-  `keeper_surface_post` file attachments upload via Slack's 3-step external
-  upload flow (`files.getUploadURLExternal` → binary `POST` to Slack upload URL
-  → `files.completeUploadExternal`), falling back gracefully to URL blocks when
-  no local file exists or upload fails.
+Slack uses the [same preview interval](#discord-messages-files-and-controls)
+as Discord. The upload deadline is independent of preview pacing.
 
-The answer carries feedback buttons (`context_actions` with
-`feedback_buttons`) under its last piece. Each button's `value` names the
-Keeper, the turn and the rating (`lib/gate/slack_feedback.ml`). A click
-increments `masc_slack_feedback_total{keeper, rating}` and writes one log line
-with the Keeper, the turn and the rating; nothing is stored, and the click
-starts no turn. A click counts only when the app that received it is the app
-of the Keeper the button names: a bot can post buttons with any value. Every click counts, so one person
-pressing twice counts twice. A status, a notice and a turn without an answer
-carry no buttons, and neither does a message sent because Slack refused a
-stream call.
+For a thread with a known recipient the adapter opens
+[`chat.startStream`](https://docs.slack.dev/reference/methods/chat.startStream/),
+groups completed text and task updates in
+[`chat.appendStream`](https://docs.slack.dev/reference/methods/chat.appendStream/)
+and settles the selected response via
+[`chat.stopStream`](https://docs.slack.dev/reference/methods/chat.stopStream/).
+A tool call, a replacement response or a failed provider attempt retires
+the previous preview. An accepted prefix needs only the remaining text.
+Oversized replies continue in the same thread. Progress cards can show a
+tool name and state. Arguments and raw results stay out of those cards.
+
+With no stream recipient or thread, the adapter posts a regular message.
+It honors Slack's rate-limit wait, rechecks access before a retry and records
+a failed cleanup separately. A send that may have succeeded requires checking
+the original message before repeating it.
+
+#### Decisions and approvals
+
+For one supported `masc_ask` from an operator Keeper, MASC draws buttons,
+a static select or a multi-select with a separate submit button. Answering
+requires the registered owner, the same installation, bot, recorded message,
+channel and thread, and choices in the saved question. Acknowledging a
+button press leaves the question open until the answer is recorded. MASC
+rechecks authority inside queue admission. Unsupported questions remain
+available on the dashboard. A Keeper's custom blocks cannot use the reserved
+question or approval action IDs. See the [Slack skill](../skills/slack-keeper/SKILL.md).
+
+**Tool approval** is a separate decision. Only the registered owner's DM with
+an operator Keeper can show an interactive approval prompt. The `suspended`
+session can return to `processing` after settlement. The current installation,
+operator authority, actor, channel and registered message coordinates must
+still match when the button is pressed. A channel, a guest conversation or
+a personal Keeper cannot grant approval through Slack. Use the Dashboard
+or TUI. Changing `trigger_policy` never delegates approval.
+
+#### Incoming and outgoing files
+
+The operation records file identities. The turn asks
+[`files.info`](https://docs.slack.dev/reference/methods/files.info/) for
+current details, including for Slack Connect events carrying only an ID.
+Slack private download URLs are transient. The adapter uses the Keeper's
+bot token, a shared message deadline and HTTPS Slack-host checks. A failed
+file read retains the message with a reason. Image, document, audio and
+video budgets are separate. Slack HEIC and HEIF inputs use Slack's preview.
+A stored video reference does not establish that a model watched the video.
+
+With `files:write`, MASC obtains an
+[external upload URL](https://docs.slack.dev/reference/methods/files.getUploadURLExternal/),
+sends the binary content and calls
+[`files.completeUploadExternal`](https://docs.slack.dev/reference/methods/files.completeUploadExternal/).
+The final request can include at most one of `blocks` and `initial_comment`.
+Automatic media uploads can omit both. Each step checks current authority.
+MASC groups generated files in first-appearance order within one reply's
+byte budget. Each group uses one completion request subject to
+`Slack_rest_client.max_files_per_upload`. An explicit approved post remains
+one request for its entire file list. Both paths apply the Keeper's masking
+policy to upload names. Automatic captions use the policy at settlement.
+
+A reservation or binary transfer alone cannot publish to the channel.
+Confirmation requires every reserved file ID exactly once. A lost completion
+response leaves the share unconfirmed. Never replay a whole group on that
+basis. Check the thread for delivered files and resolve only verified gaps.
+A media-only reply needs all its groups. The text of an ordinary answer has
+its own delivery result even if an additional upload failed.
+
+#### Ratings
+
+The last part of a streamed answer can carry `feedback_buttons`. The socket
+acknowledges a press before the owner lookup. MASC counts a rating only
+when the named Keeper owns the receiving app, the app is still current and
+the registered owner pressed the button in the installation's workspace.
+Each accepted press contributes one `masc_slack_feedback_total{keeper, rating}`
+sample and one log entry. No turn starts.
 
 ### Telegram (native long polling)
 
@@ -627,3 +833,127 @@ restart. Configuration panels provide credential/permission instructions.
 Gateways start with the server, and a Keeper's Slack app can be added,
 replaced or removed while it runs. Connection configuration and actual remote
 connectivity are separate observations.
+
+### Delivery status and the connector timeline
+
+The turn journal carries typed failure information. External readers get
+the actionable result. Provider labels, raw tool arguments, private reasoning,
+exception text and machine paths are excluded from terminal notices.
+The operation records the public `issue` with its failure, including every
+member of a shared execution. A restart can then restore a missing journal
+entry without interpreting a provider error or an earlier turn. `failure_kind`
+still describes the operation. `failure_detail` on the public API and the
+run's final message include the advice associated with `issue`. If a native
+call has an unknown outcome, check the result before retrying. A confirmed
+action keeps its warning against repetition.
+See `lib/core/connector_notice.ml`, `lib/keeper/keeper_chat_notice.ml` and
+`proofs/connector/ConnectorLaws.v`.
+
+**Storage and rollback.** Keep a consistent backup of each Keeper's
+`chat-operations.sqlite3` before upgrading. New stores include the nullable
+`failure_issue` column. An existing v3 store acquires it when the first
+classified failure commits. Opening or inspecting a store leaves the layout
+unchanged. A rolled-back write also rolls back the column addition. An
+executable that only accepts the original table definition will refuse the
+extended store. Use an executable that understands the column for recovery.
+Restoring an older backup can lose subsequent operations and their receipts.
+
+For Slack, also preserve the late approval journal in
+`.masc/gate/late-approval.log.jsonl`. Entries can include the original
+`slack_owner_fingerprint`. An older server cannot read these entries.
+Keep the journal and server versions together. Removing the field would
+discard the evidence needed to check an approval.
+
+| Evidence | What to do |
+|---|---|
+| Another attempt is still running | Wait for the selected answer. An intermediate failure is not a final response. |
+| `timeout`, `busy`, `unavailable`, `interrupted` | Check the terminal state and the action record before submitting another request. |
+| `context_full` | Summarize the required context in a new conversation. |
+| `input_limit` | Divide the input or attachments. |
+| `effect_committed` | An action completed. Inspect the result and avoid repeating it. |
+| `check_effect` or partial delivery | Check the provider conversation and receipt. An unconfirmed outcome cannot prove that no effect occurred. |
+
+The timeline reconstructs each visible message from its original record.
+Thread and conversation identifiers group related messages. The table,
+chart and media data are read again for the visible scope. Missing or
+conflicting coordinates cannot borrow another conversation's content.
+Media is exposed only through verified references. Stored action payloads
+are never rendered as live controls.
+
+#### File delivery on replies and approved posts
+
+Within the reader's workspace or personal scope, `GET /api/v1/external-activity/latest`
+or `GET /api/v1/external-activity/mine/latest` returns the newest receipt for
+each combination of service, kind and message state. Settings selects the
+latest inbound message, ambient observation (if any), confirmed outbound
+message and problem for each service from those receipts.
+
+A confirmed message with missing or unconfirmed files can fill both the
+outbound and problem slots. In that case both links open the same timeline
+entry in the selected scope. A newer receipt with the same service, kind
+and message state replaces it in the summary. The timeline retains the
+older file outcomes.
+
+Slack and Discord replies, approved file posts and Discord operator replies
+can include `uploads`, an ordered list of file groups. The reader must have access to the activity, even if that row has
+no answer text. Older receipts omit the field. Absence carries no count
+or conclusion about delivery. If a stored group cannot be read, the row
+omits the entire list and includes `"uploads_unreadable": true`. This flag
+describes the record, so the original message state remains unchanged.
+The following Slack example shows two files
+that arrived and one supplementary file awaiting confirmation.
+
+```json
+{
+  "state": "confirmed",
+  "uploads": [
+    { "count": 2, "required": false, "state": "confirmed", "remote_ids": ["F123", "F456"] },
+    { "count": 1, "required": false, "state": "unconfirmed" }
+  ]
+}
+```
+
+Each `count` is the number of files in the group. A group marked
+`required` carries part of the answer, such as the only copy of a table.
+A Discord table can put its rows in a required attachment. A rejected
+file can be replaced by the original rows. If the upload might have
+succeeded, MASC leaves the answer unconfirmed and never repeats the rows.
+After all text, including any fallback rows, has arrived, an unreviewed
+reply can explain a missing file. File-only replies have no text to wait
+for. A withdrawn delivery or a reviewed reply gets no extra notice.
+
+A supplementary group can fail while the answer succeeds. For a confirmed
+group, `remote_ids` may contain a Slack file ID per file or one Discord
+message ID for the entire group. The field is absent if the service did
+not return usable IDs. `not_sent` means that no request shared this group.
+Check `unconfirmed` groups at the destination before resending anything.
+Opening the details displays IDs as text and performs no provider request.
+Pruning the original activity removes the file receipts in the same operation.
+
+For an approved post, a successful text prefix says nothing about the
+multipart request that follows. Only the file-bearing request supplies
+the upload result. This also applies to Discord voice clips. The count
+includes all files sent, even when a spoiler hides a file on the timeline.
+The receipt carries only the Discord message ID. A replay of an operator
+reply reuses the recorded result without fetching or publishing the files again.
+
+### Reading a long Slack or Discord message
+
+The timeline holds a masked preview and the reference to the original record.
+Both the preview and the full text hide HTTP query strings and fragments.
+In plain text, words touching the end of such a URL can be hidden with it.
+Leave a space after the URL to keep the following words visible.
+
+On **원문 전체 보기** the dashboard reads `GET /api/v1/external-activity?message_for=<activity-id>`
+or the personal `/api/v1/external-activity/mine` with the same query. Use the
+activity ID, never a provider message ID. This selector takes no pagination
+or other filter. The current session must be able to read that Keeper's private
+record. The server checks the original scope and principal again.
+
+The response is a single `masc.external_activity.v1` page with `next: null`.
+A shown message contains its complete masked text, including line breaks,
+with `truncated: false` and no duplicated media, file list or blocks. Deletion
+leaves `missing`. Inconsistent origin coordinates yield `withheld`. An absent
+or unreadable source can leave the row without a message. A nonexistent,
+unreadable or non-chat activity ID yields the same invalid cursor response.
+Closing and reopening the panel triggers a fresh read.

@@ -351,6 +351,21 @@ val error_detail : error -> string
     written to the log, and neither is an exception that leaves this call. *)
 val commit : t -> draft -> (committed, error) result
 
+(** Like {!commit}, with a final check of a condition outside the log.
+    [guard] runs under both writer locks, after any previous settlement
+    and just before this record's first write. It receives the state
+    preceding the record (including held revocations) and the clock at
+    this final check, bounded below by the record timestamp.
+    It may only read local state without blocking, yielding or taking locks.
+    [Ok (Error reason)] preserves a refusal by the guard. Neither the intent
+    nor the record was written. An outer [Error] is a zone error as in
+    {!commit}. Replay never consults [guard]. *)
+val commit_if
+  :  t
+  -> guard:(Authz_state.t -> at_ms:int -> (unit, 'reason) result)
+  -> draft
+  -> ((committed, 'reason) result, error) result
+
 (** Appends the first record of a log with the steps of {!commit}, for
     {!Authz_bootstrap}. [log] and [store] are handles that the caller opened
     and does not write through while the call runs. The call takes the lock of

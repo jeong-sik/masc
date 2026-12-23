@@ -1705,17 +1705,17 @@ type presets_listing = {
   unreadable : preset_unreadable list;
 }
 
-(** What a job does once runtime.toml says nothing of it. *)
-type preset_job_by_default = Preset_detail_graphql_t.preset_job_by_default =
-  | Runs  (** In the default order. It is on now too. *)
-  | Runs_again  (** In the default order. It is off now. *)
-  | Does_not_run
-      (** It runs only with an output limit of its own, and then it has none. *)
+(** What a job goes without once runtime.toml says nothing of it. *)
+type preset_job_lack = Preset_detail_graphql_t.preset_job_lack =
+  | Lacks_output_limit  (** It runs only with an output limit of its own. *)
+  | Lacks_model  (** There is no default order to follow. *)
+  | Lacks_able_account  (** No account of the default order can do it. *)
 
 type preset_job_back_to_default =
       Preset_detail_graphql_t.preset_job_back_to_default = {
   job : string;
-  by_default : preset_job_by_default;
+  on_now : bool;
+  lacks : preset_job_lack option;  (** [None]: it runs in the default order. *)
 }
 
 type preset_detail = {
@@ -1738,8 +1738,8 @@ type preset_detail = {
 
 type preset_runtime_outcome =
   | Preset_runtime_unchanged
-  | Preset_runtime_committed
-  | Preset_runtime_failed of string  (** Why the file stands as it was. *)
+  | Preset_runtime_committed of { comments_lost : bool }
+      (** [comments_lost]: comments stood in what was rewritten. *)
 
 type preset_restore_report = {
   restored : string;
@@ -1747,7 +1747,8 @@ type preset_restore_report = {
   runtime_outcome : preset_runtime_outcome;
   overrides_applied_count : int;
   instructions_applied_count : int;
-  skipped_count : int;
+  skipped : (string * string) list;
+    (** Each prompt or Keeper the restore left as it was, with the reason. *)
 }
 
 val encode_preset_save : name:string -> description:string -> Yojson.Safe.t

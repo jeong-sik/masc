@@ -169,7 +169,7 @@ request-path = "/responses"
 
 let test_inventory_http_catalog_flag () =
   let flag_of config id =
-    let rows = Runtime_wizard_inventory.integrations ~include_credential_references:false config in
+    let rows = Runtime_wizard_inventory.integrations config in
     match List.find_opt (fun (r : Runtime_wizard_inventory.integration) -> String.equal r.id id) rows with
     | Some row -> row.http_catalog_models_available
     | None -> Alcotest.failf "expected inventory row %s" id

@@ -857,13 +857,6 @@ status: reference
   `keeper_role {name, board_interests}`뿐이다. 과거 post/comment thread,
   instructions, runtime/task identity, mention 목록은 저장하거나 보내지 않는다.
 
-**Board Comment Count Cap (게시물 댓글 수 상한)**
-: 한 Board 게시물에 붙을 수 있는 활성 댓글 수의 쓰기 한도(`Board.Limits.comment_count_cap`).
-  값은 100이다. 한도에 도달하면 다음 댓글 작성을 거절하고 새 게시물(successor) 안내를 돌려준다.
-  만료된 댓글은 활성 수에서 빠져 새 자리를 내준다. `masc_board_post_get`의
-  `comment_limit`·`comment_tail`은 한 번에 읽는 댓글 페이지 크기이므로 이 쓰기 한도와 다르다.
-  → [Board.Limits](../../lib/board_types/board_types.mli) · [Board_core](../../lib/board/board_core.ml)
-
 **Board Attention Candidate (Board 판정 후보)**
 : Board_attention lane이 판정할 게시물 하나. 어떤 모델 호출보다 먼저 durable하게
   저장되고, 생애가 `Pending → Judged → Consumed`다. 판정 레인의 걸음이 입력 탓일 수
@@ -3786,7 +3779,7 @@ status: reference
   복원한다. Memory 재투영과 이번 turn의 도구 결과 강등은 typed 크기 거절
   (`ContextOverflow`·`Request_body_refused_by_provider`)에만 답한다
   (`is_size_refusal`). 효과·checkpoint 재시도 권한은 각 경로에서 따로 확인한다.
-  세션 기록이 없는 입력(`Sessionless`: 프로그램 소유 완료 검토, Slack 손님 walk)은 원래 입력을 줄이지 않고 한 번 보낸다. 한도를 넘으면 크기 거절로 끝나므로, 부르는 쪽이 넣는 양을 묶는다.
+  세션 기록이 없는 입력(`Sessionless`: 프로그램 소유 완료 검토, fork walk, 패치 walk)은 원래 입력을 줄이지 않고 한 번 보낸다. 한도를 넘으면 크기 거절로 끝나므로, 부르는 쪽이 넣는 양을 묶는다.
   위치는 번호와 digest의 쌍이라, 손에 든 History가 같은 번호를 같은 Message로
   열 때만 쓴다(`for_history`). History의 Atom 개수는 비교하지 않는다.
   RFC 코퍼스는 이 자리를 **씨앗**이라 부른다. 이 사전은 뜻이 드러나게 시작 위치 근거라고 풀어 쓴다.

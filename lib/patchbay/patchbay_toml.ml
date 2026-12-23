@@ -46,6 +46,7 @@ type patch_doc = {
   bays : Patchbay_bay_layout.bay_pin list;
   utilities : (Patchbay_first_class.slug * Patchbay_signal.utility_spec) list;
   walks : Patchbay_walks.walk list;
+  outside_text : string Outside_text_laws.rule list;
   cables : Patchbay_signal.cable list;
 }
 
@@ -163,6 +164,17 @@ let parse_filter raw =
   else
     match split_once ':' trimmed with
     | None -> Error (Printf.sprintf "unknown filter '%s'" raw)
+    | Some ("writer", raw) ->
+        let rec parse seen = function
+          | [] -> Ok (Patchbay_signal.Filter_writers (List.rev seen))
+          | name :: rest -> (
+              match Outside_text_vocabulary.channel_writer_named name with
+              | None -> Error (Printf.sprintf "unknown channel writer %S" name)
+              | Some writer when Outside_text_laws.mem_standing seen writer ->
+                  Error (Printf.sprintf "duplicate channel writer %S" name)
+              | Some writer -> parse (writer :: seen) rest)
+        in
+        parse [] (String.split_on_char ',' raw)
     | Some ("verdict", v_raw) -> (
         match Patchbay_signal.verdict_of_string v_raw with
         | Some v -> Ok (Patchbay_signal.Filter_verdict v)
@@ -198,6 +210,8 @@ let parse_filter raw =
 
 let filter_to_string = function
   | Patchbay_signal.Filter_any -> "any"
+  | Patchbay_signal.Filter_writers writers ->
+      "writer:" ^ String.concat "," (List.map Outside_text_vocabulary.standing writers)
   | Patchbay_signal.Filter_verdict v ->
       "verdict:" ^ Patchbay_signal.verdict_to_string v
   | Patchbay_signal.Filter_tool_name name -> "tool:" ^ name
@@ -436,7 +450,8 @@ let expect_string_array ~ctx = function
            (Printf.sprintf "%s must be an array of strings, got %s" ctx
               (toml_value_kind other)))
 
-let expect_table_array ~ctx = function
+let expect_table_array ?(allow_empty_array = false) ~ctx = function
+  | Otoml.TomlArray [] when allow_empty_array -> Ok []
   | Otoml.TomlTableArray tables ->
       let rec loop idx acc = function
         | [] -> Ok (List.rev acc)
@@ -789,7 +804,7 @@ let parse_utility idx entries =
 
 let parse_cable idx entries =
   let ctx = Printf.sprintf "[[cables]][%d]" idx in
-  let rec walk cid from_s to_s wake_s when_s excl gate_s = function
+  let rec walk cid from_s to_s wake_s when_s excl gate_s review_s = function
     | [] -> (
         match (cid, from_s, to_s) with
         | None, _, _ -> Error (Invalid_schema (ctx ^ ": missing required 'id'"))
@@ -797,8 +812,50 @@ let parse_cable idx entries =
             Error (Invalid_schema (ctx ^ ": missing required 'from'"))
         | _, _, None -> Error (Invalid_schema (ctx ^ ": missing required 'to'"))
         | Some id, Some f_raw, Some t_raw ->
+            (* An answer cable says who reviews it, [""] for no one. A page
+               that does not know the key leaves it out, and the cable without
+               its reviewer is a legal straight one: read as "no one", that
+               save would send reviewed answers unreviewed. *)
+            let reviewed (from_jack : Patchbay_first_class.out_jack) =
+              match
+                ( Patchbay_first_class.connector_source_of_port from_jack.port,
+                  review_s )
+              with
+              | ( Some
+                    (Patchbay_first_class.Connector_answer_source
+                      (_ : Patchbay_first_class.slug option)),
+                  None ) ->
+                  Error
+                    (Invalid_schema
+                       (ctx
+                      ^ ": a cable from out.connector_answer must say who reviews \
+                         the answer: 'review' is a walk id of this patch, or \
+                         \"\" for no one"))
+              | ( Some
+                    (Patchbay_first_class.Connector_answer_source
+                      (_ : Patchbay_first_class.slug option)),
+                  Some "" )
+              | (Some Patchbay_first_class.Connector_message_source | None), None ->
+                  Ok from_jack
+              | ( ( Some
+                      ( Patchbay_first_class.Connector_answer_source
+                          (_ : Patchbay_first_class.slug option)
+                      | Patchbay_first_class.Connector_message_source )
+                  | None ),
+                  Some r_raw ) ->
+                  Result.bind
+                    (map_schema_err ~ctx:(ctx ^ ".review")
+                       (Patchbay_first_class.validate_slug r_raw))
+                    (fun review ->
+                      map_schema_err ~ctx:(ctx ^ ".review")
+                        (Patchbay_first_class.with_connector_review from_jack
+                           review))
+            in
             Result.bind
-              (map_jack_err ~ctx:(ctx ^ ".from") (Patchbay_first_class.parse_out_jack f_raw))
+              (Result.bind
+                 (map_jack_err ~ctx:(ctx ^ ".from")
+                    (Patchbay_first_class.parse_out_jack f_raw))
+                 reviewed)
               (fun from_jack ->
                 Result.bind
                   (map_jack_err ~ctx:(ctx ^ ".to") (Patchbay_first_class.parse_in_jack t_raw))
@@ -851,50 +908,56 @@ let parse_cable idx entries =
               Error (Invalid_schema (ctx ^ ": duplicate key 'id'"))
             else
               Result.bind (expect_string ~ctx:(ctx ^ ".id") value) (fun v ->
-                  walk (Some v) from_s to_s wake_s when_s excl gate_s rest)
+                  walk (Some v) from_s to_s wake_s when_s excl gate_s review_s rest)
         | "from" ->
             if Option.is_some from_s then
               Error (Invalid_schema (ctx ^ ": duplicate key 'from'"))
             else
               Result.bind (expect_string ~ctx:(ctx ^ ".from") value) (fun v ->
-                  walk cid (Some v) to_s wake_s when_s excl gate_s rest)
+                  walk cid (Some v) to_s wake_s when_s excl gate_s review_s rest)
         | "to" ->
             if Option.is_some to_s then
               Error (Invalid_schema (ctx ^ ": duplicate key 'to'"))
             else
               Result.bind (expect_string ~ctx:(ctx ^ ".to") value) (fun v ->
-                  walk cid from_s (Some v) wake_s when_s excl gate_s rest)
+                  walk cid from_s (Some v) wake_s when_s excl gate_s review_s rest)
         | "wake" ->
             if Option.is_some wake_s then
               Error (Invalid_schema (ctx ^ ": duplicate key 'wake'"))
             else
               Result.bind (expect_string ~ctx:(ctx ^ ".wake") value) (fun v ->
-                  walk cid from_s to_s (Some v) when_s excl gate_s rest)
+                  walk cid from_s to_s (Some v) when_s excl gate_s review_s rest)
         | "when" ->
             if Option.is_some when_s then
               Error (Invalid_schema (ctx ^ ": duplicate key 'when'"))
             else
               Result.bind (expect_string ~ctx:(ctx ^ ".when") value) (fun v ->
-                  walk cid from_s to_s wake_s (Some v) excl gate_s rest)
+                  walk cid from_s to_s wake_s (Some v) excl gate_s review_s rest)
         | "exclude_actor" ->
             if Option.is_some excl then
               Error (Invalid_schema (ctx ^ ": duplicate key 'exclude_actor'"))
             else
               Result.bind (expect_bool ~ctx:(ctx ^ ".exclude_actor") value)
                 (fun v ->
-                  walk cid from_s to_s wake_s when_s (Some v) gate_s rest)
+                  walk cid from_s to_s wake_s when_s (Some v) gate_s review_s rest)
         | "gate" ->
             if Option.is_some gate_s then
               Error (Invalid_schema (ctx ^ ": duplicate key 'gate'"))
             else
               Result.bind (expect_string ~ctx:(ctx ^ ".gate") value) (fun v ->
-                  walk cid from_s to_s wake_s when_s excl (Some v) rest)
+                  walk cid from_s to_s wake_s when_s excl (Some v) review_s rest)
+        | "review" ->
+            if Option.is_some review_s then
+              Error (Invalid_schema (ctx ^ ": duplicate key 'review'"))
+            else
+              Result.bind (expect_string ~ctx:(ctx ^ ".review") value) (fun v ->
+                  walk cid from_s to_s wake_s when_s excl gate_s (Some v) rest)
         | unknown ->
             Error
               (Invalid_schema
                  (Printf.sprintf "%s: unknown key '%s'" ctx unknown)))
   in
-  walk None None None None None None None entries
+  walk None None None None None None None None entries
 
 let parse_walk idx entries =
   Result.map_error
@@ -917,18 +980,18 @@ let map_indexed_result fn items =
 (* What only an Operator declares (RFC a-patch-cable-runs-a-named-keeper-walk
    §3.10): a walk, which runs a Keeper's persona and runtime, and a cable into
    a port that acts on an event or runs on it. *)
-let declares_operator_parts ~(walks : Patchbay_walks.walk list) ~cables =
-  (not (List.is_empty walks))
+let declares_operator_parts ~walks ~outside_text ~cables =
+  not (List.is_empty walks) || not (List.is_empty outside_text)
   || List.exists
        (fun (cable : Patchbay_signal.cable) ->
          Patchbay_first_class.requires_operator_authority_in_port cable.to_jack.port)
        cables
 
 let needs_operator_authority (doc : patch_doc) =
-  declares_operator_parts ~walks:doc.walks ~cables:doc.cables
+  declares_operator_parts ~walks:doc.walks ~outside_text:doc.outside_text ~cables:doc.cables
 
 let operator_parts =
-  "[[walks]] or in.act:<action_id>, in.deliberate, in.run or in.guest_reply cables"
+  "[[outside_text]], [[walks]] or in.act:<action_id>, in.deliberate or in.run cables"
 
 (* A card placed by [patch].mounted or [[bays]] for a utility or a walk the
    patch does not declare has no kind to draw and no jacks to wire. *)
@@ -1016,13 +1079,104 @@ let check_placed_walks ~walks ~mounted ~bays =
               where
               (Patchbay_first_class.slug_to_string slug)))
 
-let parse_toml ~id content =
+type outside_text_keeper =
+  | Not_registered
+  | Posture_unavailable
+  | Registered of Outside_text_laws.posture
+
+(* Check the same facts on a save and on a later inspection. A runtime
+   assignment can change after the operator has enabled a rule. *)
+let outside_text_problems ~keeper rows =
+  let open Outside_text_laws in
+  let checked = Hashtbl.create 8 in
+  let lookup name =
+    match Hashtbl.find_opt checked name with
+    | Some value -> value
+    | None ->
+        let value = keeper name in
+        Hashtbl.add checked name value;
+        value
+  in
+  let problem row =
+    let name = row.rule_keeper in
+    let check registered posture =
+      match save_check registered posture row with
+      | Saved -> None
+      | Refused Unregistered_keeper ->
+          Some (Printf.sprintf "등록된 Keeper 목록에 %s가 없습니다." name)
+      | Refused Native_full_keeper ->
+          Some (Printf.sprintf
+            "%s의 내장 도구는 승인 없이 외부에서 작업할 수 있습니다. 실행 도구 설정에서 내장 도구를 읽기 전용으로 바꾸거나 꺼 주세요."
+            name)
+      | Refused (No_writers | No_asks | Asks_inward) ->
+          Some "글의 출처와 승인할 외부 작업을 선택해 주세요."
+    in
+    match lookup name with
+    | Not_registered -> check false Native_none
+    | Posture_unavailable ->
+        Some (Printf.sprintf "Keeper %s의 실행 도구 설정을 확인할 수 없습니다." name)
+    | Registered posture -> check true posture
+  in
+  List.filter_map problem rows |> List.sort_uniq String.compare
+
+let parse_outside_text idx entries =
+  let ( let* ) = Result.bind in
+  let ctx = Printf.sprintf "[[outside_text]][%d]" idx in
+  let invalid detail = Error (Invalid_schema (ctx ^ ": " ^ detail)) in
+  let required key =
+    match List.filter (fun (k, _) -> String.equal key k) entries with
+    | [ (_, v) ] -> Ok v
+    | [] -> invalid ("missing " ^ key)
+    | _ :: _ -> invalid ("duplicate " ^ key)
+  in
+  let names key decode =
+    let* value = required key in
+    let* items = expect_string_array ~ctx:(ctx ^ "." ^ key) value in
+    map_indexed_result
+      (fun i name ->
+        match decode name with
+        | Some v -> Ok v
+        | None -> invalid (Printf.sprintf "%s[%d] unknown name %S" key i name))
+      items
+  in
+  match List.find_opt (fun (k, _) -> not (List.mem k ["keeper"; "writers"; "ask"])) entries with
+  | Some (k, _) -> invalid ("unexpected field " ^ k)
+  | None ->
+      let* key = required "keeper" in
+      let* name = expect_string ~ctx:(ctx ^ ".keeper") key in
+      let* rule_keeper =
+        map_schema_err ~ctx:(ctx ^ ".keeper") (Patchbay_first_class.validate_keeper_name name)
+      in
+      let* rule_writers = names "writers" Outside_text_vocabulary.standing_named in
+      let* rule_ask = names "ask" Outside_text_vocabulary.effect_named in
+      let rule = Outside_text_laws.{ rule_keeper; rule_writers; rule_ask } in
+      if Outside_text_laws.row_shape_ok rule then Ok rule
+      else invalid "choose writers and effects outside the current conversation"
+
+(* Split out the policy independently of the graph. A bad cable cannot
+   erase a request for human approval in the same file. *)
+let take_outside_text pairs =
+  let ( let* ) = Result.bind in
+  match List.partition (fun (k, _) -> String.equal k "outside_text") pairs with
+  | [], rest -> Ok (None, rest)
+  | [ (_, value) ], rest ->
+      let* tables = expect_table_array ~allow_empty_array:true ~ctx:"[[outside_text]]" value in
+      let* rules = map_indexed_result parse_outside_text tables in
+      Ok (Some rules, rest)
+  | _ :: _, _ -> Error (Invalid_schema "duplicate [[outside_text]] section")
+
+type rule_input = Rules_omitted | Rules_declared
+
+let parse_submission ~id content =
   match validate_patch_id id with
   | Error msg -> Error (Invalid_schema msg)
   | Ok valid_id -> (
       match Otoml_strings.parse content with
       | Error msg -> Error (Invalid_toml msg)
       | Ok (Otoml.TomlTable pairs) ->
+          let ( let* ) = Result.bind in
+          let* rules, pairs = take_outside_text pairs in
+          let outside_text = Option.value ~default:[] rules in
           let rec walk header utilities walks cables bays = function
             | [] -> (
                 match header with
@@ -1044,7 +1198,7 @@ let parse_toml ~id content =
                     if Patchbay_fusion_wiring.presets ~utilities <> [] && not operator_authority then
                       Error (Invalid_schema "Fusion seats require [patch].operator_authority = true")
                     else if
-                      declares_operator_parts ~walks ~cables
+                      declares_operator_parts ~walks ~outside_text ~cables
                       && not operator_authority
                     then
                       Error
@@ -1080,6 +1234,7 @@ let parse_toml ~id content =
                                   bays;
                                   utilities;
                                   walks;
+                                  outside_text;
                                   cables;
                                 })))
             | (key, value) :: rest -> (
@@ -1151,7 +1306,8 @@ let parse_toml ~id content =
                             "unexpected top-level key '%s' in patch TOML"
                             unknown)))
           in
-          walk None None None None None pairs
+          let* doc = walk None None None None None pairs in
+          Ok (doc, if Option.is_some rules then Rules_declared else Rules_omitted)
       | Ok
           (( Otoml.TomlString _
            | Otoml.TomlInteger _
@@ -1168,6 +1324,8 @@ let parse_toml ~id content =
             (Invalid_schema
                (Printf.sprintf "TOML root must be a table, got %s"
                   (toml_value_kind other))))
+
+let parse_toml ~id content = Result.map fst (parse_submission ~id content)
 
 let quote_toml_string s =
   let buf = Buffer.create (String.length s + 2) in
@@ -1262,6 +1420,14 @@ let to_toml_string (doc : patch_doc) =
       Buffer.add_string buf (Patchbay_walks.to_toml ~quote:quote_toml_string walk))
     doc.walks;
   List.iter
+    (fun (rule : string Outside_text_laws.rule) ->
+      Buffer.add_string buf
+        (Printf.sprintf "\n[[outside_text]]\nkeeper = %s\nwriters = %s\nask = %s\n"
+           (quote_toml_string rule.rule_keeper)
+           (render_string_array (List.map Outside_text_vocabulary.standing rule.rule_writers))
+           (render_string_array (List.map Outside_text_vocabulary.effect_name rule.rule_ask))))
+    doc.outside_text;
+  List.iter
     (fun (cable : Patchbay_signal.cable) ->
       Buffer.add_string buf
         (Printf.sprintf
@@ -1272,6 +1438,16 @@ let to_toml_string (doc : patch_doc) =
            (quote_toml_string (Patchbay_first_class.wake_mode_to_string cable.wake))
            (quote_toml_string (filter_to_string cable.filter))
            cable.exclude_actor);
+      (match
+         Patchbay_first_class.connector_source_of_port cable.from_jack.port
+       with
+      | Some (Patchbay_first_class.Connector_answer_source review) ->
+          Buffer.add_string buf
+            (Printf.sprintf "review = %s\n"
+               (quote_toml_string
+                  (Option.fold ~none:""
+                     ~some:Patchbay_first_class.slug_to_string review)))
+      | Some Patchbay_first_class.Connector_message_source | None -> ());
       match cable.gate with
       | None -> ()
       | Some cond ->
@@ -1286,11 +1462,66 @@ type caller =
   | Person of Owner.t
   | Service
 
+let admission ~owner_standing ~receiver (doc : patch_doc) keeper_name =
+  let authority : string Patchbay_loop_laws.Recipients.authority =
+    match doc.authority with
+    | Operator_authority -> Operator
+    | Owned owner -> Owned (Owner.to_string owner)
+    | Shared -> Shared
+  in
+  Patchbay_loop_laws.Recipients.admission String.equal owner_standing authority
+    (fun () -> receiver keeper_name)
+
+(* A cable with a connector jack at one end only counts too. The laws refuse it
+   once the patch is on; whose Keeper it names is asked on every save. *)
+let connector_path_keepers (doc : patch_doc) =
+  let keeper_of = function
+    | Patchbay_first_class.Mod_keeper name -> [ name ]
+    | Patchbay_first_class.Mod_group _
+    | Patchbay_first_class.Mod_goal _
+    | Patchbay_first_class.Mod_tasks
+    | Patchbay_first_class.Mod_verifier
+    | Patchbay_first_class.Mod_fusion _
+    | Patchbay_first_class.Mod_board _
+    | Patchbay_first_class.Mod_schedule _
+    | Patchbay_first_class.Mod_addon _
+    | Patchbay_first_class.Mod_tool _
+    | Patchbay_first_class.Mod_utility _
+    | Patchbay_first_class.Mod_walk _ ->
+        []
+  in
+  List.concat_map
+    (fun (cable : Patchbay_signal.cable) ->
+      (if Patchbay_first_class.is_connector_source cable.from_jack.port then
+         keeper_of cable.from_jack.owner
+       else [])
+      @
+      if Patchbay_first_class.is_connector_target cable.to_jack.port then
+        keeper_of cable.to_jack.target
+      else [])
+    doc.cables
+  |> List.sort_uniq String.compare
+
+let unvouched_connector_path keeper_name =
+  Printf.sprintf
+    "keeper:%s takes guests only through a patch with operator_authority = \
+     true or, when it is a person's Keeper, a patch of that person"
+    keeper_name
+
+let parse_stored ~id content =
+  Result.bind (parse_toml ~id content) (fun (doc : patch_doc) ->
+      match (doc.authority, connector_path_keepers doc) with
+      | Shared, keeper_name :: (_ : string list) ->
+          Error (Invalid_schema (unvouched_connector_path keeper_name))
+      | Shared, [] | (Operator_authority | Owned _), (_ : string list) -> Ok doc)
+
 type auth_error =
   | Operator_authority_required of string
   | Protected_patch_immutable_by_keeper of string
   | Owned_by_another of string
   | Owner_set_by_server of string
+  | Connector_path_unvouched of string
+  | Keeper_owner_unread of string
 
 let auth_error_to_string = function
   | Operator_authority_required reason ->
@@ -1306,6 +1537,13 @@ let auth_error_to_string = function
         "owner_set_by_server: patch '%s' names an owner the server does not \
          write for this caller"
         id
+  | Connector_path_unvouched keeper_name ->
+      "connector_path_unvouched: " ^ unvouched_connector_path keeper_name
+  | Keeper_owner_unread keeper_name ->
+      Printf.sprintf
+        "keeper_owner_unread: whose Keeper keeper:%s is could not be read, so \
+         its connector path was not saved"
+        keeper_name
 
 let operator_parts_need_operator =
   Operator_authority_required
@@ -1369,7 +1607,22 @@ let settle_authority ~caller ~(existing : patch_doc option)
       | Person me -> keep_owner ~operator_flag:operator_flag_needs_operator me
       | Service -> unowned ~operator:false)
 
-let authorize_write ~caller ~existing ~(candidate : patch_doc) =
+(* A connector path opens the turns of a Keeper to people outside masc, so the
+   patch must vouch for the Keeper. The owner a save settles is the caller,
+   who is signed in. *)
+let check_connector_paths ~receiver (settled : patch_doc) =
+  let owner_standing (_ : string) = Patchbay_loop_laws.Recipients.Active in
+  let refusal keeper_name =
+    match admission ~owner_standing ~receiver settled keeper_name with
+    | Patchbay_loop_laws.Recipients.Allow true -> None
+    | Allow false | Withhold _ -> Some (Connector_path_unvouched keeper_name)
+    | Await -> Some (Keeper_owner_unread keeper_name)
+  in
+  match List.find_map refusal (connector_path_keepers settled) with
+  | None -> Ok settled
+  | Some err -> Error err
+
+let authorize_write ~receiver ~caller ~existing ~(candidate : patch_doc) =
   if Patchbay_fusion_wiring.presets ~utilities:candidate.utilities <> []
      && not (has_operator_authority candidate)
   then
@@ -1384,9 +1637,8 @@ let authorize_write ~caller ~existing ~(candidate : patch_doc) =
             "patches declaring %s must set operator_authority = true"
             operator_parts))
   else
-    Result.map
-      (fun authority -> { candidate with authority })
-      (settle_authority ~caller ~existing ~candidate)
+    Result.bind (settle_authority ~caller ~existing ~candidate)
+      (fun authority -> check_connector_paths ~receiver { candidate with authority })
 
 let authorize_delete ~caller ~(existing : patch_doc) =
   match existing.authority, caller with
@@ -1574,7 +1826,7 @@ type patch_dir_read = {
   unreadable_ids : refused_patch list;
 }
 
-let read_patch_dir ~config_root : (patch_dir_read, refused_patch) result =
+let read_patch_dir_with ~config_root ~rejected : (patch_dir_read, refused_patch) result =
   let dir = patches_dir ~config_root in
   let empty = { parsed = []; invalid_files = []; unreadable_ids = [] } in
   match Sys.readdir dir with
@@ -1632,7 +1884,7 @@ let read_patch_dir ~config_root : (patch_dir_read, refused_patch) result =
                             { id_or_file = id; reason = Refused_io_error; detail }
                             :: !refused_ids
                       | File_contents content -> (
-                          match parse_toml ~id content with
+                          match parse_stored ~id content with
                           | Ok doc ->
                               (match before with
                               | Some v_before
@@ -1664,6 +1916,7 @@ let read_patch_dir ~config_root : (patch_dir_read, refused_patch) result =
                               docs := doc :: !docs
                           | Error err ->
                               drop_cached_patch path;
+                              rejected content;
                               refused_ids :=
                                 {
                                   id_or_file = id;
@@ -1682,8 +1935,88 @@ let read_patch_dir ~config_root : (patch_dir_read, refused_patch) result =
           unreadable_ids = !refused_ids;
         }
 
-let scan_dir ~config_root =
-  match read_patch_dir ~config_root with
+let read_patch_dir ~config_root = read_patch_dir_with ~config_root ~rejected:ignore
+
+let table_of_rules ~enabled ~authority rows =
+  let open Outside_text_laws in
+  if not enabled then Table_disabled
+  else if List.is_empty rows || authority_is_operator authority then Table_rows rows
+  else Table_unreadable
+
+let as_table = function
+  | Otoml.TomlTable entries -> Some entries
+  | Otoml.TomlString _ | Otoml.TomlInteger _ | Otoml.TomlFloat _ | Otoml.TomlBoolean _
+  | Otoml.TomlOffsetDateTime _ | Otoml.TomlLocalDateTime _ | Otoml.TomlLocalDate _
+  | Otoml.TomlLocalTime _ | Otoml.TomlArray _ | Otoml.TomlInlineTable _
+  | Otoml.TomlTableArray _ -> None
+
+(* The normal path reuses the file cache. Only a document rejected as a
+   graph needs a second look at its header and policy in isolation. *)
+let rejected_header content =
+  let ( let* ) = Option.bind in
+  let* parsed = Result.to_option (Otoml_strings.parse content) in
+  let* pairs = as_table parsed in
+  let* entries = Option.bind (List.assoc_opt "patch" pairs) as_table in
+  let* _, _, enabled, authority, _, _, _ = Result.to_option (parse_header entries) in
+  Some (enabled, authority, pairs)
+
+(* Even disabled rules belong to the saved document. During repair only
+   a readable declaration can establish that there are none. *)
+let refused_patch_may_have_rules content =
+  match rejected_header content with
+  | None -> true
+  | Some (_, _, pairs) -> (
+      match take_outside_text pairs with
+      | Ok ((None | Some []), _) -> false
+      | Ok (Some (_ :: _), _) | Error _ -> true)
+
+let rejected_table content =
+  let open Outside_text_laws in
+  let ( let* ) = Option.bind in
+  let read () =
+    let* enabled, authority, pairs = rejected_header content in
+    if not enabled then Some Table_disabled
+    else
+      let* rows, _ = Result.to_option (take_outside_text pairs) in
+      Some (table_of_rules ~enabled ~authority (Option.value ~default:[] rows))
+  in
+  Option.value (read ()) ~default:Table_unreadable
+
+let not_read (file : refused_patch) =
+  match file.reason with
+  | Refused_not_regular_file | Refused_io_error | Refused_dir_error
+  | Refused_invalid_filename -> true
+  | Refused_invalid_schema | Refused_invalid_toml | Refused_invalid_graph
+  | Refused_walk_law | Refused_duplicate_id -> false
+
+let read_with_rules ~config_root =
+  let open Outside_text_laws in
+  let rejected_rows = ref [] in
+  let rejected content = rejected_rows := rejected_table content :: !rejected_rows in
+  let directory = read_patch_dir_with ~config_root ~rejected in
+  let source =
+    match directory with
+    | Error _ -> Folder_unreadable
+    | Ok { invalid_files = _ :: _; _ } -> Folder_unreadable
+    | Ok { invalid_files = []; parsed; unreadable_ids } ->
+        if List.exists not_read unreadable_ids then Folder_unreadable
+        else
+          let table (doc : patch_doc) =
+            table_of_rules ~enabled:doc.enabled ~authority:doc.authority doc.outside_text
+          in
+          Folder_files (List.rev_append !rejected_rows (List.map table parsed))
+  in
+  directory, read_rules source
+
+let outside_text_rules ~config_root = snd (read_with_rules ~config_root)
+
+let outside_text_rules_for ~config_root ~keeper_name =
+  let open Outside_text_laws in
+  match outside_text_rules ~config_root with
+  | Rules_unread -> Rules_unread
+  | Rules_read rows -> Rules_read (rules_for String.equal keeper_name rows)
+
+let scan_read = function
   | Error dir_error -> { active_patches = []; refused_patches = [ dir_error ] }
   | Ok { parsed = sorted_docs; invalid_files; unreadable_ids } ->
       let enabled_edges =
@@ -1756,6 +2089,61 @@ let scan_dir ~config_root =
           @ sort_refused (cycle_refused @ walk_refused @ unreadable_ids);
       }
 
+(* A rejected document is evidence of a possible restriction only. Its
+   gate, reviewer and authority are never used to open a path. *)
+let rejected_cables_concern ~concerns content =
+  let field entries key parse =
+    let ( let* ) = Option.bind in
+    let* raw = List.assoc_opt key entries in
+    let* text = Result.to_option (expect_string ~ctx:key raw) in
+    Result.to_option (parse text)
+  in
+  let cable entries =
+    concerns
+      ~from_jack:(field entries "from" Patchbay_first_class.parse_out_jack)
+      ~to_jack:(field entries "to" Patchbay_first_class.parse_in_jack)
+      ~filter:(field entries "when" parse_filter)
+  in
+  match rejected_header content with
+  | None -> true
+  | Some (false, _, _) -> false
+  | Some (true, _, pairs) -> (
+      match List.assoc_opt "cables" pairs with
+      | None -> false
+      | Some value -> (
+          match expect_table_array ~ctx:"[[cables]]" value with
+          | Error _ -> true
+          | Ok tables -> List.exists cable tables))
+
+let scan_for_cable ~config_root ~concerns =
+  let uncertain = ref false in
+  let rejected content =
+    uncertain := !uncertain || rejected_cables_concern ~concerns content
+  in
+  match read_patch_dir_with ~config_root ~rejected with
+  | Error _ -> Error ()
+  | Ok { invalid_files = _ :: _; _ } -> Error ()
+  | Ok ({ parsed; unreadable_ids; invalid_files = [] } as directory) ->
+      if !uncertain || List.exists not_read unreadable_ids then Error ()
+      else
+        let scan = scan_read (Ok directory) in
+        (* Cross-patch cycle and walk checks can reject readable files. *)
+        let affected (doc : patch_doc) =
+          doc.enabled
+          && List.exists (fun refusal -> String.equal refusal.id_or_file doc.id)
+               scan.refused_patches
+          && List.exists (fun (c : Patchbay_signal.cable) ->
+               concerns ~from_jack:(Some c.from_jack) ~to_jack:(Some c.to_jack)
+                 ~filter:(Some c.filter)) doc.cables
+        in
+        if List.exists affected parsed then Error () else Ok scan.active_patches
+
+let scan_dir ~config_root = scan_read (read_patch_dir ~config_root)
+
+let scan_with_rules ~config_root =
+  let directory, rules = read_with_rules ~config_root in
+  scan_read directory, rules
+
 type unproduced_cable = {
   cable_id : string;
   from_jack : Patchbay_first_class.out_jack;
@@ -1827,7 +2215,7 @@ type save_error =
   | Save_storage_failed of { step : storage_step; detail : string }
 
 let save_atomic ~config_root ~caller ~existing ~group_members ~is_operator_keeper
-    (doc : patch_doc) =
+    ~receiver (doc : patch_doc) =
   match validate_patch_id doc.id with
   | Error msg -> Error (Save_rejected msg)
   | Ok valid_id -> (
@@ -1835,7 +2223,7 @@ let save_atomic ~config_root ~caller ~existing ~group_members ~is_operator_keepe
       if String.equal trimmed_name "" then
         Error (Save_rejected "[patch].name must not be blank")
       else
-        match authorize_write ~caller ~existing ~candidate:doc with
+        match authorize_write ~receiver ~caller ~existing ~candidate:doc with
         | Error err -> Error (Save_rejected (auth_error_to_string err))
         | Ok doc -> (
             match
@@ -1914,27 +2302,35 @@ let save_atomic ~config_root ~caller ~existing ~group_members ~is_operator_keepe
                                         (Save_rejected
                                            (Patchbay_loop.loop_to_string steps))
                                 in
-                                (* The walk laws over the same patches. Only
-                                   a refusal about this patch refuses the
-                                   save. This patch goes last: a Keeper whose
+                                (* The walk laws, as [scan_dir] reads them:
+                                   over this patch alone, so that no peer's
+                                   cable completes its connector path, and then
+                                   over the same patches together. Only a
+                                   refusal about this patch refuses the save.
+                                   This patch goes last: a Keeper whose
                                    guests a peer already answers is refused
                                    in the later of the two. *)
                                 let walk_laws () =
-                                  match
-                                    List.filter
-                                      (fun refusal ->
-                                        String.equal
-                                          (Patchbay_walks.refused_patch refusal)
-                                          valid_id)
-                                      (Patchbay_walks.check ~is_operator_keeper
-                                         (List.map
-                                            (fun (p : patch_doc) ->
-                                              (p.id, p.walks, p.cables))
-                                            (peer_enabled @ [ normalized ])))
-                                  with
-                                  | [] -> Ok ()
-                                  | _ :: _ as refusals ->
-                                      Error (Save_walk_refused refusals)
+                                  let hold patches =
+                                    match
+                                      List.filter
+                                        (fun refusal ->
+                                          String.equal
+                                            (Patchbay_walks.refused_patch refusal)
+                                            valid_id)
+                                        (Patchbay_walks.check ~is_operator_keeper
+                                           (List.map
+                                              (fun (p : patch_doc) ->
+                                                (p.id, p.walks, p.cables))
+                                              patches))
+                                    with
+                                    | [] -> Ok ()
+                                    | _ :: _ as refusals ->
+                                        Error (Save_walk_refused refusals)
+                                  in
+                                  Result.bind
+                                    (hold [ normalized ])
+                                    (fun () -> hold (peer_enabled @ [ normalized ]))
                                 in
                                 let after_cycles () =
                                   Result.bind (no_loop ()) walk_laws

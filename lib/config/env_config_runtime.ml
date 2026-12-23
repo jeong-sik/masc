@@ -231,6 +231,20 @@ module Voice = struct
          audio_test_tone_timeout_env)
 end
 
+let positive_float ~env_name ~toml_key =
+  let value = get_float ~default:(Shipped_runtime_toml.float toml_key) env_name in
+  if Float.is_finite value && value > 0.0
+  then value
+  else
+    raise
+      (Config_error
+         (Printf.sprintf
+            "invalid config %s (%s)=%g (expected positive finite float)"
+            env_name
+            toml_key
+            value))
+;;
+
 let positive_int ~env_name ~toml_key =
   let value = get_int ~default:(Shipped_runtime_toml.int toml_key) env_name in
   if value > 0
@@ -436,6 +450,14 @@ module Transport = struct
     | None -> Shipped_runtime_toml.string host_toml_key
   ;;
 
+  let connector_preview_interval_store_name = "MASC_CONNECTOR_PREVIEW_INTERVAL_SEC"
+  let connector_preview_interval_toml_key = Runtime_toml_namespace.path Transport "connector_preview_interval_sec"
+
+  let connector_preview_interval_sec () =
+    positive_float ~env_name:connector_preview_interval_store_name
+      ~toml_key:connector_preview_interval_toml_key
+  ;;
+
   let max_body_bytes_env = "MASC_MAX_BODY_BYTES"
   let max_body_bytes_toml_key = "transport.max_body_bytes"
 
@@ -483,20 +505,6 @@ end
 (** {1 Shutdown} *)
 
 module Shutdown = struct
-  let positive_float ~env_name ~toml_key =
-    let value = get_float ~default:(Shipped_runtime_toml.float toml_key) env_name in
-    if Float.is_finite value && value > 0.0
-    then value
-    else
-      raise
-        (Config_error
-           (Printf.sprintf
-              "invalid config %s (%s)=%g (expected positive finite float)"
-              env_name
-              toml_key
-              value))
-  ;;
-
   let notify_delay_sec_env = "MASC_SHUTDOWN_NOTIFY_DELAY"
   let notify_delay_sec_toml_key = "shutdown.notify_delay_sec"
 

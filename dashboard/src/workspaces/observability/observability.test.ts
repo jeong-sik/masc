@@ -10,7 +10,7 @@ import { currentRoute, navigate, resolveRoute } from '../../routes/router'
 import { resetShellStateForTests, viewportWidth } from '../../shell/shell-state'
 import { TopBar } from '../../shell/top-bar'
 import { makeSignedInSession } from '../../test-support/auth-session'
-import { parseCandleGraphqlRequest } from '../../test-support/candle-graphql'
+import { parseGraphqlRequest } from '../../test-support/graphql-request'
 import { WORKSPACE_LOADERS } from '../registry'
 import type { SubroutePreloadCause } from '../types'
 
@@ -29,7 +29,7 @@ describe('the navigation that opens Pulse', () => {
     navigate(ROUTE.pulse)
     operations = []
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
-      const graphql = parseCandleGraphqlRequest(input, init)
+      const graphql = parseGraphqlRequest(input, init)
       if (graphql !== null) operations.push(graphql.op)
       const body = graphql === null ? {} : { data: null, errors: [{ message: 'no data in this test' }] }
       return new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } })
@@ -131,7 +131,7 @@ describe('/observability/config under ObservabilityWorkspace', () => {
     document.documentElement.dataset.lang = 'ko'
     viewportWidth.value = 1280
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
-      const graphql = parseCandleGraphqlRequest(input, init)
+      const graphql = parseGraphqlRequest(input, init)
       if (graphql?.op === 'dashboardRuntimeConfigRawQuery') {
         return new Response(JSON.stringify({
           data: {

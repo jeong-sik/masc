@@ -1,6 +1,6 @@
 (* See slack_chat_stream.mli. *)
 
-type session_status =
+type session_status = Connector_laws.session_status =
   | Session_processing
   | Session_active
   | Session_suspended
@@ -90,13 +90,13 @@ let recipient_fields = function
   | Channel_member { user_id; team_id } ->
     [ "recipient_user_id", `String user_id; "recipient_team_id", `String team_id ]
 
-let classify_refusal ~retry_after_sec ~messages = function
+let classify_refusal ~retry_after_sec ~messages ~outcome = function
   | "message_not_in_streaming_state" -> Not_in_streaming_state
   | "stopped_by_user" -> Stopped_by_user
   | "streaming_mode_mismatch" -> Streaming_mode_mismatch
   | "ratelimited" -> Rate_limited { retry_after_sec }
   | error ->
-    (match Slack_rest_client.refusal_outcome_of_code error with
+    (match outcome with
      | Slack_rest_client.May_have_applied -> Server_error { error }
      | Slack_rest_client.Applied_nothing | Slack_rest_client.Refused_request ->
        Rejected { error; messages })
@@ -106,44 +106,26 @@ let parse_response (response : Masc_http_client.response) =
   let retry_after_sec = Slack_rest_client.retry_after_sec response.headers in
   if response.status = Slack_rest_client.http_too_many_requests
   then Error (Rate_limited { retry_after_sec })
-  else if response.status < 200 || response.status >= 300
-  then
-    Error
-      (Transport
-         (Slack_rest_client.Http_status
-            { code = response.status; body = response.body }))
   else
-    match Gate_rest_json.parse ~context:"slack_chat_stream" response.body with
-    | Error message ->
-      Error
-        (Transport
-           (Slack_rest_client.Other
-              (Printf.sprintf "response rejected (%s): %s" message response.body)))
-    | Ok json ->
-      (match
-         Gate_rest_json.bool_field "ok" json, Gate_rest_json.string_field "error" json
-       with
-       | Some true, _ -> Ok json
-       | (Some false | None), Some error ->
-         Error
-           (classify_refusal ~retry_after_sec
-              ~messages:(Slack_rest_client.response_messages json) error)
-       | (Some false | None), None ->
-         Error
-           (Transport (Slack_rest_client.Other "ok=false without an error code")))
+    match Slack_rest_client.parse_web_response ~status:response.status ~body:response.body with
+    | Ok _ as answer -> answer
+    | Error (Slack_rest_client.Slack_api { error; messages; outcome }) ->
+      Error (classify_refusal ~retry_after_sec ~messages ~outcome error)
+    | Error ((Slack_rest_client.Delivery_withdrawn | Network _ | Http_status _ | Other _) as error) ->
+      Error (Transport error)
 
 type rate_limit_wait = Slack_rest_client.rate_limit_wait =
   | Wait_once
   | Return_at_once
 
-let call ?clock ?(timeout_sec = Slack_rest_client.default_http_timeout_sec) ~wait
+let call ?on_post ?authorize ?clock ?(timeout_sec = Slack_rest_client.default_http_timeout_sec) ~wait
     ~token ~meth fields =
   let headers =
     ("Content-Type", "application/json") :: Slack_rest_client.auth_headers ~token
   in
   let body = Yojson.Safe.to_string (`Assoc fields) in
   match
-    Slack_rest_client.send ?clock ~wait ~timeout_sec
+    Slack_rest_client.send ?on_post ?authorize ?clock ~wait ~timeout_sec
       (Slack_web_method.url meth, headers, body)
   with
   | Error error -> Error (Transport error)
@@ -159,28 +141,28 @@ let start_fields ~channel_id ~thread_ts ~recipient ?task_display_mode ~chunks ()
   @ task_display_mode_field task_display_mode
   @ chunks_field chunks
 
-let start ?clock ?timeout_sec ~wait ~token ~channel_id ~thread_ts ~recipient
+let start ?on_post ?authorize ?clock ?timeout_sec ~wait ~token ~channel_id ~thread_ts ~recipient
     ?task_display_mode ~chunks () =
   let fields =
     start_fields ~channel_id ~thread_ts ~recipient ?task_display_mode ~chunks ()
   in
-  match call ?clock ?timeout_sec ~wait ~token ~meth:Slack_web_method.Chat_start_stream fields with
+  match call ?on_post ?authorize ?clock ?timeout_sec ~wait ~token ~meth:Slack_web_method.Chat_start_stream fields with
   | Error _ as error -> error
   | Ok json ->
-    (match Gate_rest_json.string_field "ts" json with
-     | Some ts when not (String.equal ts "") -> Ok ts
-     | Some _ | None ->
+    (match Slack_rest_client.message_ts json with
+     | Some ts -> Ok ts
+     | None ->
        Error
          (Transport
             (Slack_rest_client.Other
                "chat.startStream answered ok=true without the message ts")))
 
-let append ?clock ?timeout_sec ~wait ~token ~channel_id ~ts ~chunks () =
+let append ?authorize ?clock ?timeout_sec ~wait ~token ~channel_id ~ts ~chunks () =
   let fields = [ "channel", `String channel_id; "ts", `String ts ] @ chunks_field chunks in
   Result.map ignore
-    (call ?clock ?timeout_sec ~wait ~token ~meth:Slack_web_method.Chat_append_stream fields)
+    (call ?authorize ?clock ?timeout_sec ~wait ~token ~meth:Slack_web_method.Chat_append_stream fields)
 
-let stop ?clock ?timeout_sec ~wait ~token ~channel_id ~ts ~chunks ~blocks
+let stop ?on_post ?authorize ?clock ?timeout_sec ~wait ~token ~channel_id ~ts ~chunks ~blocks
     ~session_status () =
   let blocks_field =
     match blocks with
@@ -196,7 +178,7 @@ let stop ?clock ?timeout_sec ~wait ~token ~channel_id ~ts ~chunks ~blocks
     @ blocks_field
   in
   Result.map ignore
-    (call ?clock ?timeout_sec ~wait ~token ~meth:Slack_web_method.Chat_stop_stream fields)
+    (call ?on_post ?authorize ?clock ?timeout_sec ~wait ~token ~meth:Slack_web_method.Chat_stop_stream fields)
 
 let set_session_status_fields ~channel_id ~thread_ts ?title ~status () =
   let title_field =
@@ -215,13 +197,13 @@ let set_session_status_fields ~channel_id ~thread_ts ?title ~status () =
 let build_set_session_status_body ~channel_id ~thread_ts ?title ~status () =
   `Assoc (set_session_status_fields ~channel_id ~thread_ts ?title ~status ())
 
-let set_session_status ?clock ?timeout_sec ~wait ~token ~channel_id ~thread_ts
+let set_session_status ?authorize ?clock ?timeout_sec ~wait ~token ~channel_id ~thread_ts
     ?title ~status () =
   let fields =
     set_session_status_fields ~channel_id ~thread_ts ?title ~status ()
   in
   Result.map ignore
-    (call ?clock ?timeout_sec ~wait ~token ~meth:Slack_web_method.Agents_sessions_set_status fields)
+    (call ?authorize ?clock ?timeout_sec ~wait ~token ~meth:Slack_web_method.Agents_sessions_set_status fields)
 
 let rename_session_fields ~channel_id ~thread_ts ~title =
   [ "channel_id", `String channel_id
@@ -229,11 +211,11 @@ let rename_session_fields ~channel_id ~thread_ts ~title =
   ; "title", `String title
   ]
 
-let rename_session ?clock ?timeout_sec ~wait ~token ~channel_id ~thread_ts
+let rename_session ?authorize ?clock ?timeout_sec ~wait ~token ~channel_id ~thread_ts
     ~title () =
   let fields = rename_session_fields ~channel_id ~thread_ts ~title in
   Result.map ignore
-    (call ?clock ?timeout_sec ~wait ~token ~meth:Slack_web_method.Agents_sessions_rename fields)
+    (call ?authorize ?clock ?timeout_sec ~wait ~token ~meth:Slack_web_method.Agents_sessions_rename fields)
 
 type suggested_prompt =
   { title : string
@@ -272,7 +254,7 @@ let set_suggested_prompts_fields ~channel_id ?title ~prompts () =
   @ title_field
   @ [ "prompts", `List (List.map suggested_prompt_json normalized) ]
 
-let set_suggested_prompts ?clock ?timeout_sec ~wait ~token ~channel_id ?title
+let set_suggested_prompts ?authorize ?clock ?timeout_sec ~wait ~token ~channel_id ?title
     ~prompts () =
   match normalize_suggested_prompts prompts with
   | [] -> Error (Rejected { error = "empty_prompts"; messages = [] })
@@ -281,47 +263,50 @@ let set_suggested_prompts ?clock ?timeout_sec ~wait ~token ~channel_id ?title
       set_suggested_prompts_fields ~channel_id ?title ~prompts:normalized ()
     in
     Result.map ignore
-      (call ?clock ?timeout_sec ~wait ~token
+      (call ?authorize ?clock ?timeout_sec ~wait ~token
          ~meth:Slack_web_method.Assistant_threads_set_suggested_prompts fields)
 
-let session_title_max_codepoints = 80
+type title_source = Opening_message | Rename
 
-let truncate_utf8_codepoints text max_codepoints =
-  let len = String.length text in
-  let rec scan byte_idx count =
-    if byte_idx >= len then text
-    else if count >= max_codepoints then String.sub text 0 byte_idx
-    else
-      let dec = String.get_utf_8_uchar text byte_idx in
-      let step = max 1 (Uchar.utf_decode_length dec) in
-      scan (byte_idx + step) (count + 1)
+(* Both agents.sessions methods accept 200 characters. Never shorten a
+   requested rename, including a replay of an approved title. The default
+   DM title only needs the prefix that can actually be displayed. *)
+let session_title source raw =
+  let limit = Slack_limits.session_title_chars in
+  let length = String.length raw in
+  let buffer = Buffer.create (min length limit) in
+  let overflow last_start =
+    match source with
+    | Rename -> Error (Printf.sprintf "title must be at most %d characters" limit)
+    | Opening_message ->
+      let prefix = Buffer.sub buffer 0 last_start in
+      Ok (String.trim prefix ^ "…")
   in
-  scan 0 0
+  let rec scan pos count space last_start =
+    if pos >= length then
+      if count = 0 then Error "title must not be empty"
+      else Ok (Buffer.contents buffer)
+    else
+      match raw.[pos] with
+      | ' ' | '\t' | '\n' | '\r' -> scan (pos + 1) count (count > 0) last_start
+      | c when Char.code c < 0x20 || Char.code c = 0x7f ->
+        Error "title must not contain control characters"
+      | _ ->
+        let decoded = String.get_utf_8_uchar raw pos in
+        if not (Uchar.utf_decode_is_valid decoded) then Error "title must be valid UTF-8"
+        else if count = limit then overflow last_start
+        else if space && count + 1 = limit then overflow (Buffer.length buffer)
+        else
+          let size = Uchar.utf_decode_length decoded in
+          let start = Buffer.length buffer in
+          if space then Buffer.add_char buffer ' ';
+          Buffer.add_substring buffer raw pos size;
+          scan (pos + size) (count + if space then 2 else 1) false start
+  in
+  scan 0 0 false 0
 
-let session_title_of_prompt text =
-  let buf = Buffer.create (min (String.length text) 128) in
-  let in_space = ref true in
-  String.iter
-    (fun ch ->
-       match ch with
-       | ' ' | '\t' | '\n' | '\r' ->
-         if not !in_space then (
-           Buffer.add_char buf ' ';
-           in_space := true)
-       | _ ->
-         Buffer.add_char buf ch;
-         in_space := false)
-    text;
-  let normalized = String.trim (Buffer.contents buf) in
-  if String.equal normalized "" then None
-  else
-    let title = truncate_utf8_codepoints normalized session_title_max_codepoints in
-    if String.length title < String.length normalized then
-      let prefix =
-        truncate_utf8_codepoints normalized (session_title_max_codepoints - 1)
-      in
-      Some (String.trim prefix ^ "…")
-    else Some title
+let normalize_session_title raw = session_title Rename raw
+let session_title_of_prompt raw = Result.to_option (session_title Opening_message raw)
 
 module For_testing = struct
   let build_start_body ~channel_id ~thread_ts ~recipient ?task_display_mode

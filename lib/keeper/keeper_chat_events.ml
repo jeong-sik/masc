@@ -114,6 +114,7 @@ type approval_settlement =
   | Answered_deny
   | Remembered_approve
   | Remembered_deny
+  | Remembered_withheld
   | Timed_out
   | Displaced
   | Cancelled
@@ -124,6 +125,7 @@ let approval_settlement_to_string = function
   | Answered_deny -> "deny"
   | Remembered_approve -> "remembered_approve"
   | Remembered_deny -> "remembered_deny"
+  | Remembered_withheld -> "remembered_withheld"
   | Timed_out -> "timed_out"
   | Displaced -> "displaced"
   | Cancelled -> "cancelled"
@@ -134,6 +136,7 @@ let all_approval_settlements =
   ; Answered_deny
   ; Remembered_approve
   ; Remembered_deny
+  ; Remembered_withheld
   ; Timed_out
   ; Displaced
   ; Cancelled
@@ -148,6 +151,11 @@ let approval_settlement_of_string str =
        else None)
     all_approval_settlements
 
+type terminal_failure =
+  { message : string
+  ; issue : Keeper_chat_notice.t
+  }
+
 type keeper_chat_event =
   | Run_started of { run_id : string; thread_id : string }
   | Batch_bound of { operation_id : Keeper_chat_operation.Operation_id.t; execution_id : Keeper_chat_operation.Operation_id.t }
@@ -157,7 +165,7 @@ type keeper_chat_event =
   | External_effect_completed of
       { target : Keeper_surface_post.delivery_target }
   | Run_finished of { run_id : string }
-  | Event_error of { message : string }
+  | Event_error of terminal_failure
   | Reply_details of reply_details
   | Continuation_checkpoint of continuation_checkpoint
   | Agent_core_stream_connected
@@ -274,8 +282,11 @@ type keeper_chat_event =
       ; result_summary : string option
       }
 
-let public_error_code = "event_error"
-let public_error_message = "The Keeper turn failed."
+let event_error ?(issue = Keeper_chat_notice.unspecified) message =
+  Event_error { message; issue }
+
+let public_error_code = Keeper_chat_notice.to_wire Keeper_chat_notice.unspecified
+let public_error_message = Keeper_chat_notice.message Keeper_chat_notice.unspecified
 let public_protocol_error_message = "The stream event could not be used."
 
 let public_protocol_error_message_of_kind = function
@@ -313,7 +324,10 @@ let public_protocol_error_message_of_kind = function
 let map_content ~public_errors ~redact_text = function
   | Text_delta delta -> Text_delta {delta with text = redact_text delta.text}
   | Event_error event ->
-      Event_error {message = if public_errors then public_error_message else redact_text event.message}
+      let message =
+        if public_errors then Keeper_chat_notice.message event.issue else redact_text event.message
+      in
+      Event_error { event with message }
   | Reply_details event -> Reply_details {event with reply=redact_text event.reply}
   | Continuation_checkpoint event ->
       Continuation_checkpoint {event with message=redact_text event.message}

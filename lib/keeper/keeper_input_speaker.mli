@@ -26,11 +26,15 @@ type external_speaker =
     call on the agent channel that is not a Keeper's own turn (an MCP client,
     an HTTP tool route); it carries the name the caller gave, which nothing
     verified. [Owner] is what a request without a connector speaker, a sender
-    Keeper or an agent session is, not an authentication fact. *)
+    Keeper or an agent session is, not an authentication fact. [Guest] is a
+    chat account the Keeper's owner granted guest access, judged so when the
+    turn opened (RFC connector-requests-and-human-approval §3.2);
+    every other chat speaker is [External]. *)
 type person =
   | Owner
   | Keeper of Keeper_identity.Keeper_id.t
   | External of external_speaker
+  | Guest of external_speaker
   | Agent_session of string
 
 (** Text the host wrote. The kind is fixed where the host creates the message,
@@ -72,7 +76,7 @@ val of_ask_responder : Keeper_ask.responder -> person
 
 (** The value of a Librarian conversation header's [speaker=] field, e.g.
     [host:autonomous_wake], [owner], [keeper:"beta"],
-    [agent_session:"codex"]. Free text is quoted with OCaml string syntax so
+    [guest{channel="slack",user_id="U1"}], [agent_session:"codex"]. Free text is quoted with OCaml string syntax so
     the header stays one line of space-separated fields. [Absent] renders [unknown]. [Invalid] renders [invalid("<reason>")]
     and [Duplicate] renders [duplicate]: the entry is shown as broken rather
     than guessed or dropped, and the Librarian keeps reading the conversation

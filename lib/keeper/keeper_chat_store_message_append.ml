@@ -313,6 +313,15 @@ let append_assistant_message ~base_dir ~keeper_name ~(content : string)
        ?surface ?conversation_id ?audio ?blocks ?turn_ref ?stream_lifecycle ()
       : (string, string) result)
 
+let redact_user_input redaction ~content ~attachments =
+  Keeper_secret_redaction.redact_text redaction content,
+  List.map (redact_attachment redaction) attachments
+;;
+
+let project_user_input ~base_dir ~keeper_name ~content ~attachments =
+  redact_user_input (redaction_for ~base_dir ~keeper_name) ~content ~attachments
+;;
+
 (* Inbound user line recorded at delivery time, before (and
    independent of) any turn. A single user line — the assistant reply,
    if one ever comes, is appended separately by the reply path. *)
@@ -322,8 +331,7 @@ let append_user_message ~base_dir ~keeper_name ~(content : string)
   try
     ensure_dir_once ~base_dir;
     let redaction = redaction_for ~base_dir ~keeper_name in
-    let content = Keeper_secret_redaction.redact_text redaction content in
-    let attachments = List.map (redact_attachment redaction) attachments in
+    let content, attachments = redact_user_input redaction ~content ~attachments in
     let persisted_attachments = List.map (persisted_attachment ~redaction ~base_dir) attachments in
     let path = chat_path ~base_dir ~keeper_name in
     let ts = Time_compat.now () in
@@ -346,7 +354,7 @@ let append_user_message ~base_dir ~keeper_name ~(content : string)
          exn
         : string)
 
-type mention_policy = Parse_mentions | Passive_context
+type mention_policy = Parse_mentions | Supplied_mentions | Passive_context
 
 let accepted_user_row_id ~base_dir ~keeper_name ~delivery_key =
   let provenance =
@@ -395,48 +403,55 @@ let delivery_name delivery_key =
   Yojson.Safe.to_string (Keeper_chat_delivery_identity.delivery_key_to_yojson delivery_key)
 ;;
 
-let accepted_user_row ~base_dir ~keeper_name ~delivery_key =
+let indexed_accepted_user_row index ~delivery_key =
+  let open Result.Syntax in
   let provenance =
     { Keeper_chat_delivery_identity.delivery_key; transcript_slot = Accepted_user }
   in
+  let* row_id = find_indexed_provenance index ~provenance in
+  match row_id with
+  | None -> Ok None
+  | Some row_id ->
+    let* row = find_indexed_user_row index ~row_id in
+    (match row with
+     | Some ({ delivery = Accepted_for key; _ } as row)
+       when Keeper_chat_delivery_identity.delivery_key_equal key delivery_key ->
+       Ok (Some (row_id, row))
+     | Some { delivery = Accepted_for _ | No_accepted_delivery; _ } ->
+       Error
+         (Printf.sprintf "user row %s is not the accepted user row of %s" row_id
+            (delivery_name delivery_key))
+     | None ->
+       Error
+         (Printf.sprintf "the index names user row %s for %s and holds no such row" row_id
+            (delivery_name delivery_key)))
+;;
+
+let accepted_user_row ~base_dir ~keeper_name ~delivery_key =
   read_index ~base_dir ~keeper_name (fun index ->
-    match find_indexed_provenance index ~provenance with
-    | Error detail -> Error detail
-    | Ok None -> Ok None
-    | Ok (Some row_id) ->
-      (match find_indexed_user_row index ~row_id with
-       | Error detail -> Error detail
-       | Ok (Some ({ delivery = Accepted_for key; _ } as row))
-         when Keeper_chat_delivery_identity.delivery_key_equal key delivery_key -> Ok (Some row)
-       | Ok (Some { delivery = Accepted_for _ | No_accepted_delivery; _ }) ->
-         Error
-           (Printf.sprintf "user row %s is not the accepted user row of %s" row_id
-              (delivery_name delivery_key))
-       | Ok None ->
-         Error
-           (Printf.sprintf "the index names user row %s for %s and holds no such row" row_id
-              (delivery_name delivery_key))))
+    indexed_accepted_user_row index ~delivery_key |> Result.map (Option.map snd))
 ;;
 
 let user_text_sha256 ~base_dir ~keeper_name text =
   content_sha256 (Keeper_secret_redaction.redact_text (redaction_for ~base_dir ~keeper_name) text)
 ;;
 
-let confirm_accepted_user_row ~base_dir ~keeper_name ~delivery_key =
-  let provenance =
-    { Keeper_chat_delivery_identity.delivery_key; transcript_slot = Accepted_user }
-  in
+let confirm_user_row ~base_dir ~keeper_name ~delivery_key ~expected_row_id =
   let decide contents =
     let open Result.Syntax in
     let result =
       let* rows = scan_transcript_rows ~first_line:1 contents in
       let index = empty_provenance_index () in
       let* () = add_scanned_provenances index rows.scanned in
-      find_indexed_provenance index ~provenance
+      let* accepted = indexed_accepted_user_row index ~delivery_key in
+      match accepted with
+      | Some (id, _) when String.equal id expected_row_id -> Ok ()
+      | Some _ -> Error "accepted connector row changed before confirmation"
+      | None -> Error "accepted connector row disappeared before confirmation"
     in
     match result with
-    | Ok (Some _) -> Fs_compat.Confirm_existing result
-    | Ok None | Error _ -> Fs_compat.Refuse_update result
+    | Ok () -> Fs_compat.Confirm_existing result
+    | Error _ -> Fs_compat.Refuse_update result
   in
   try
     ensure_dir_once ~base_dir;
@@ -451,6 +466,12 @@ let confirm_accepted_user_row ~base_dir ~keeper_name ~delivery_key =
   | Eio.Cancel.Cancelled _ as exn -> raise exn
   | Sys_error detail -> Error detail
   | Unix.Unix_error (error, _, _) -> Error (Unix.error_message error)
+;;
+
+let confirm_user_append ~base_dir ~keeper_name ~delivery_key = function
+  | Appended _ -> Ok ()
+  | Already_present { row_id } ->
+    confirm_user_row ~base_dir ~keeper_name ~delivery_key ~expected_row_id:row_id
 ;;
 
 let append_user_message_once
@@ -490,8 +511,7 @@ let append_user_message_once
   try
     ensure_dir_once ~base_dir;
     let redaction = redaction_for ~base_dir ~keeper_name in
-    let content = Keeper_secret_redaction.redact_text redaction content in
-    let attachments = List.map (redact_attachment redaction) attachments in
+    let content, attachments = redact_user_input redaction ~content ~attachments in
     let persisted_attachments = List.map (persisted_attachment ~redaction ~base_dir) attachments in
     let path = chat_path ~base_dir ~keeper_name in
     let ts = Time_compat.now () in
@@ -516,8 +536,10 @@ let append_user_message_once
         ?dashboard_sender
         ?speaker
         ~mentions:(match disposition, mention_policy with
-          | (Passive_row | Fork_exchange | Reaction_row _), (Parse_mentions | Passive_context) -> []
+          | (Passive_row | Fork_exchange | Reaction_row _),
+            (Parse_mentions | Supplied_mentions | Passive_context) -> []
           | Conversation, Passive_context -> []
+          | Conversation, Supplied_mentions -> extra_mentions
           | Conversation, Parse_mentions -> user_line_mentions ~extra_mentions content)
         ~provenance
         ~disposition

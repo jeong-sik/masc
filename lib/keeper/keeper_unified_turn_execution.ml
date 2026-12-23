@@ -260,6 +260,13 @@ let run (ctx : ctx)
                  ~publication_recovery
                  ~profile_defaults
                  ?continuation_channel
+                 (* An autonomous turn has no chat message the server judged.
+                    Its owner reads no writer; a resumed chat speaker's
+                    principal reads the continuation once. *)
+                 ~chat_writer:
+                   (lazy
+                     (Keeper_chat_writer.of_route ~keeper_name:meta.name
+                        continuation_channel))
                  ?hitl_resolutions
                  ?on_gate_inputs_prepared:(Option.map
                    Keeper_loop_tool_projection.bind_prepared_inputs tool_projection)
@@ -305,7 +312,6 @@ let run (ctx : ctx)
                  ~on_runtime_selected:
                    (fun ~runtime_id -> answering_runtime_id_ref := Some runtime_id)
                  ?on_deferred_runtime_consumed
-                 ~temperature:execution.temperature
                  ~trajectory_acc
                  ?shared_context
                  ?event_bus

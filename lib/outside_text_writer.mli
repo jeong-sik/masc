@@ -4,9 +4,8 @@
 
     The standing is {!Outside_text_laws.standing_of}, proved in
     [proofs/outside_text]. This module gives it masc's persons and the account
-    facts of one zone snapshot. It answers who wrote, not whether the writer
-    may make the Keeper act, so it does not read {!Slack_sender_access.decide}:
-    that one turns a linked colleague away from another person's Keeper. *)
+    facts of one zone snapshot. Only {!slack_admission} also asks whether
+    a writer may currently address the Keeper. *)
 
 type person = Authz_types.User_id.t
 type identity = (person, string) Outside_text_laws.identity
@@ -27,28 +26,21 @@ type facts
 val read_facts :
   Runtime_account_access.keeper_access_environment ->
   keeper:string ->
-  place:Slack_sender_access.place ->
   facts
-(** Reads the zone once. Without a snapshot every account fact is [Not_read]:
-    no access environment, a zone that could not be trusted, or an
-    installation that runs without accounts ([Test_operator_access], or a mode
-    of [Off] or [Not_bootstrapped]). [keeper] is the engine name whose guest
-    grants count. [place] is where the text read was written, not where the
-    turn came from: a grant of a channel admits the writers of that channel
-    only. *)
-
-val at_place : facts -> place:Slack_sender_access.place -> facts
-(** The same snapshot for text written in [place]. A read of rows from many
-    places reads the zone once and asks each row at its own place. *)
+(** One trusted snapshot for all rows of a page. Only a personal code
+    grant confers guest standing, independent of the channel. *)
 
 val account_fact :
   facts -> team:string -> user:string -> person Outside_text_laws.account_fact
 (** What the snapshot says of one Slack account.
-    - A live link whose person may act: [Linked (person, true)].
+    - The exact active owner registration: [Linked (person, true)].
     - A live link whose unlink is held, or whose person is disabled or has a
       held revocation: [Linked (person, false)].
-    - No link, and a guest grant of the Keeper admits the account in the
-      place: [Admitted_guest].
+    - A current invitation for another account, including one linked to
+      the same person as the owner: [Admitted_guest].
+    - Otherwise, a personal link gives [Linked (person, true)] for a
+      colleague, [Linked (person, false)] for an account that cannot act
+      as the registered owner.
     - No link and no grant, and ids no link or grant can hold: [No_grant].
     - No snapshot: [Not_read]. *)
 
@@ -58,6 +50,44 @@ type writer =
 
 val writer : facts -> principal -> identity -> writer
 (** [Principal] when the identity is the principal; its standing otherwise. *)
+
+val observation_current :
+  facts -> keeper:string -> Keeper_continuation_channel.t -> bool
+
+val slack_admission :
+  facts -> keeper:string -> Keeper_continuation_channel.t -> Slack_sender_access.decision
+(** The sender and the reviewer are evaluated on a single trusted snapshot.
+    [Zone_uncertain] preserves a failed read separately from a missing account
+    environment. Neither can authorize a sender. *)
+
+val linked_sender :
+  facts -> sender_team_id:string option -> sender_user_id:string -> person option
+(** A link and a personal invitation can coexist for the same Slack account. *)
+
+type slack_review_authority =
+  | Slack_owner of string
+  | Not_slack_owner
+  | Slack_app_verifying
+  | Authority_unavailable
+
+val slack_owner_registration : facts -> keeper:string -> string option
+(** Current, private owner binding. The sender's invitation has its own
+    registration and is never a substitute for this binding. *)
+
+val slack_review_authority : facts -> keeper:string -> identity -> slack_review_authority
+(** A registered owner may answer in MASC or with the exact registered
+    Slack account. Only [Slack_owner] carries an active registration. *)
+
+type review_authority = Keeper_manager | Registered_slack_owner
+
+val review_status :
+  facts -> keeper:string -> authority:review_authority -> principal:principal ->
+  record:(person, string) Outside_text_laws.record_state -> identity ->
+  Outside_text_laws.reviewer_status
+(** Check an authenticated human's current authority over this Keeper and
+    the session's writers on one snapshot. A pending verification keeps the
+    original decision intact. The identity comes from the authenticated
+    transport, never from a name inside a tool argument. *)
 
 val writer_label : writer -> string
 (** [principal], or the standing in snake case: [linked_person], [guest],

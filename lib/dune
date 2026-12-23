@@ -231,6 +231,7 @@
   masc.keeper_client_tool_outbox_codec
   masc.browser_lane
   masc.machine_configuration
+  masc.lane_worker_reply
   masc.lane_addon_tool_result masc.lane_addon_call_context
   masc.native_addon_lease
   masc.resource_requirement
@@ -287,6 +288,7 @@
   masc.keeper_efficiency
   masc.event_bus_slots
   masc.keeper_chat_delivery_identity
+  masc.discord_wire
   masc.keeper_operation_identity
   masc.keeper_chat_operations
   masc.keeper_execution_scope
@@ -294,6 +296,7 @@
   masc.runtime_verification_contract
   masc.sandbox_tenancy
   masc.runtime_standing_laws
+  masc.result_list
   masc.lane_action_laws
   masc.lane_action_wire
   masc.runtime_toml_namespace
@@ -333,6 +336,7 @@
   masc.build_version
   time_compat
   fs_compat
+  fs_compat_internal
   fd_read_exact
   dated_jsonl
   masc_http_client

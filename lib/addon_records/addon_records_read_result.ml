@@ -132,9 +132,9 @@ let page fields (grant : Grant.t) =
   let* source_id = string fields "source_id" label in
   let* sha256 = string fields "sha256" label in
   let* held = array fields "records" label in
-  let* material = all (records_of grant source_id sha256) held in
+  let* material = Masc_result_list.map (records_of grant source_id sha256) held in
   let* commits = match grant.kind with
-    | Grant.Repository _ -> all (changed grant) held
+    | Grant.Repository _ -> Masc_result_list.map (changed grant) held
     | Grant.Board | Grant.Wiki | Grant.Github_pulls -> Ok [] in
   let* next_cursor = nullable_string fields "next_cursor" label in
   let* complete = flag fields "complete" label in

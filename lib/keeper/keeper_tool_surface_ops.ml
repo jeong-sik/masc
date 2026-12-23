@@ -1575,6 +1575,7 @@ let handle_keeper_msg_stream_admitted
       ?on_tool_result_ready
       ?approval_gate
       ?continuation_channel
+      ~chat_writer
       ctx
       message
   =
@@ -1614,6 +1615,7 @@ let handle_keeper_msg_stream_admitted
       ?approval_gate
       ?event_bus
       ?continuation_channel
+      ~chat_writer
       ctx
       message
     |> complete_keeper_msg_stream_result

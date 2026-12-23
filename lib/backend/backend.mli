@@ -70,6 +70,10 @@ module FileSystem : sig
 
   val lock_info_to_json : lock_info -> string
   val lock_info_of_json : string -> lock_info option
+  (** Require a single owner and one finite value for each timestamp.
+      Accept numeric strings from older records and ignore extension fields.
+      An invalid record cannot authorize a publication or block recovery. *)
+
   val acquire_lock : t -> key:string -> owner:string -> ttl_seconds:int -> bool result
   val try_acquire_lock : t -> key:string -> owner:string -> ttl_seconds:int -> bool result
   (** One attempt at the fence and lease; [Ok false] means no lease was acquired. *)
@@ -83,6 +87,17 @@ module FileSystem : sig
       therefore cannot change hands between an owner check and the write
       that depended on it, across fibers, backend values and processes on
       the host. *)
+
+  type lease_counts = { held : int; expired : int; malformed : int }
+
+  val observe_leases : t -> now:float -> lease_counts result
+  (** Read the stored leases against one finite observation time. [held]
+      counts records that would prevent acquisition at [now], including
+      the expiry instant. An expired record can still be renewed by its
+      owner before another acquisition. A removed record is skipped and a
+      read fault returns an error. This is a read-only view across keys,
+      with no authority to acquire, renew or release one.
+      @raise Invalid_argument if [now] is not finite. *)
 
   type lease_lost = { holder : string option }
   (** The lease was not [owner]'s when checked inside the fence: [holder]
@@ -134,6 +149,10 @@ module Memory : sig
   val set : t -> string -> string -> unit result
   val exists : t -> string -> bool
   val delete : t -> string -> unit result
+
+  val delete_if_value : t -> string -> expected:string -> bool
+  (** Compare and remove under the same lock. A missing or changed value is retained. *)
+
   val list_keys : t -> prefix:string -> string list result
   val clear : t -> unit
   val get_or_create : base_path:string -> t

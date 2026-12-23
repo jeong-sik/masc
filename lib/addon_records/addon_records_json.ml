@@ -259,8 +259,8 @@ let of_string text =
     | Ok _ -> parse text
 
 let prefix_of_string text start =
-  if not (String.is_valid_utf_8 text) then Error "it is not UTF-8"
-  else
-    match Addon_records_json_scan.scan text start with
-    | Error problem -> Error problem
-    | Ok (stop, _) -> parse (String.sub text start (stop - start))
+  match Addon_records_json_scan.scan text start with
+  | Error problem -> Error problem
+  | Ok (stop, _) ->
+    let prefix = String.sub text start (stop - start) in
+    if String.is_valid_utf_8 prefix then parse prefix else Error "it is not UTF-8"

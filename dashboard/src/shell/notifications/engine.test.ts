@@ -2,13 +2,13 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { authSession, resetAuthStateForTests, sessionEpoch } from '../../core/auth'
 import { resourceCache } from '../../core/resource-cache'
 import { makeSignedInSession } from '../../test-support/auth-session'
+import { graphqlOperation, parseGraphqlRequest } from '../../test-support/graphql-request'
 import {
   gqlKeeperAsksListData,
   gqlScheduleRequestFromRest,
   gqlScheduledAutomationPageData,
   isKeeperAsksOpenRead,
   isScheduledAutomationPageRead,
-  parseGateGraphqlRequest,
 } from '../../test-support/gate-graphql'
 import { refreshNotifications, resetNotificationEngine } from './engine'
 import { clearShellNotifications, shellNotifications } from './store'
@@ -25,14 +25,14 @@ const active = { schedule_id: 'daily', schedule_instance_id: 'run-1', status: 's
 const delivered = { ...active, last_wake: { attempt_id: 'a1', status: 'succeeded', finished_at: 1_796_960_000 } }
 
 function isFeedBoardPostsQuery(url: string): boolean {
-  return url.startsWith('/graphql') && url.includes('FeedBoardPostsQuery')
+  return graphqlOperation(url) === 'FeedBoardPostsQuery'
 }
 
 function scheduleReader() {
   authSession.value = makeSignedInSession()
   let page: Record<string, unknown>
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-    const gql = parseGateGraphqlRequest(input, init)
+    const gql = parseGraphqlRequest(input, init)
     if (gql?.op === 'ScheduledAutomationPageQuery') {
       const rawRequests = Array.isArray(page.requests) ? (page.requests as readonly Record<string, unknown>[]) : []
       const reqs = rawRequests.map(gqlScheduleRequestFromRest)

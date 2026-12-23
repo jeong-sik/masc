@@ -16,6 +16,11 @@ val max_context :
 (** The tokens the catalog says the model takes there. [None] for a model it
     does not list. *)
 
+val recommended_temperature :
+  Llm_provider.Catalog_snapshot.t -> Runtime_service.t -> model:string -> float option
+(** The temperature the catalog recommends for the model there. [None] when it
+    does not say, and for an official client, which takes none. *)
+
 val efforts :
   Llm_provider.Catalog_snapshot.t ->
   Runtime_service.t ->

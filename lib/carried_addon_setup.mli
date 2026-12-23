@@ -65,17 +65,26 @@ type outcome = {
       (** With [Declared], the declarations whose package choice was not read. *)
   pruned : string list;
       (** Sorted absolute paths of superseded carried package folders removed
-          after this run. Empty when any protection source cannot be read
-          completely (fail-closed). *)
+          after this run. Only a successfully installed family can retire an
+          older folder. An incomplete declaration or binding reading prevents
+          removal, as does a reference whose target cannot be established. *)
 }
 
 type error =
   | Base_path_not_absolute of string
+  | Setup_unavailable of string
 
 val run :
   base_path:string -> docker:string -> scope:scope -> host_packages:host_packages ->
   (outcome, error) result
-(** [docker] is the Docker command; a name without [/] is looked up on [PATH]. *)
+(** [docker] is the Docker command. A name without [/] is looked up on
+    [PATH]. Setup holds the package root writer from declaration selection
+    through retirement, including image builds. If it cannot acquire the
+    writer, no packages are published or removed. Resolve the physical
+    package root for the writer. A linked package root is installable, but
+    the referring workspace cannot authorize pruning through that link.
+    A changed root interrupts setup, including after an image build.
+    Releases already published at the original location may remain. *)
 
 val error_message : error -> string
 

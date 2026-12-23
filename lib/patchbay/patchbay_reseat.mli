@@ -3,8 +3,8 @@
     A template names its modules by role, such as [keeper:coordinator] and
     [group:workers]. Reseating rewrites every place the patch names the seat
     so that it names the occupant: cable ends, [[patch].mounted], bay pins,
-    and the names a gate or a filter holds without an address. Nothing is
-    stored.
+    and the names a gate, filter or approval rule holds without an address.
+    Nothing is stored.
 
     There is no rule here about which module may take which seat. The
     document after the change is read by {!Patchbay_toml.parse_toml}, the
@@ -12,17 +12,16 @@
     in a group's seat is refused when a cable uses a port a Keeper does not
     have, and taken when every port fits.
 
-    One thing the parser cannot see is refused here. A gate and a filter call
-    a module by a bare name of one kind: a group's slug, a goal id, a tool
-    name. When the occupant has no name of that kind, such a place would keep
-    the seat's name, the patch would still parse, and the cable would wait on
-    a module that is not there. The reseat is refused and the places are
-    named.
+    A gate or filter can use a bare group, goal or tool name. An approval
+    rule names a Keeper. If the occupant cannot fill that role, the old
+    name would remain in the document and the parser would accept it.
+    Reseating refuses that change and names the affected places.
 
     @stability Evolving *)
 
 (** A place that calls a module by a bare name. *)
 type place =
+  | Outside_text_rule of int  (** Position of the rule, starting at one. *)
   | Cable_gate of string  (** By cable id. *)
   | Cable_filter of string
   | Gate_utility of Patchbay_first_class.slug

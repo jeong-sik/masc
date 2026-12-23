@@ -118,8 +118,9 @@ stdio for official subscription CLIs, selected by `driver`: `antigravity`
 (`command = "muse"`, `args = ["acp"]`), and `grok_build` (`command = "grok"`,
 `args = ["--no-auto-update", "agent", "stdio"]`). Each Keeper owns
 an isolated child process and loopback HTTP MCP bridge. At native posture
-`none` the host runs in an empty temporary folder. At `read` and `full` it
-runs where a Codex Keeper does, never in the base path: the Keeper's sandbox
+`none` the host runs in an empty temporary folder; for `muse_code` that
+folder's path stays the same from start to start (below). At `read` and `full`
+it runs where a Codex Keeper does, never in the base path: the Keeper's sandbox
 host tree when its sandbox mounts one, otherwise
 `<config-dir>/official-clients/<SHA-256 of the canonical base path>/acp-workspaces/<SHA-256
 of the Keeper name>`, a `0700` folder every ACP driver of that Keeper shares.
@@ -164,7 +165,13 @@ credential naming an absolute path (`oauth_source` for Antigravity); `env` and
   verified. The host does not start with the server's `HOME`: a Keeper's host
   gets `official-clients/<base path SHA-256>/muse-homes/<Keeper name SHA-256>`
   in the user's MASC config directory, kept across starts, and any other host
-  an empty folder removed with it. In that empty folder muse's bundled
+  an empty folder removed with it. At native posture `none` a Keeper's host
+  runs in the empty folder
+  `masc-muse-workspace-<base path SHA-256>-<Keeper name SHA-256>` of the
+  system's temporary folder, at every start: muse 1.5.1 refuses to resume a
+  session whose first working folder is gone. The folder is made again when
+  the system has cleaned it away. A server started with another `TMPDIR` uses
+  another folder. In the empty `HOME` of any other host muse's bundled
   skills are a link into `official-clients/muse-unpacked`, which those hosts
   share and which stays (about 52 MB with muse 1.5). It can be deleted while
   none of them runs; the next one fills it again. The place of muse's built-in
@@ -625,7 +632,7 @@ assignments. Unknown keys are load errors.
 | Key | Meaning |
 | --- | --- |
 | `default` | the runtime binding id used when nothing more specific applies. May name a lane or a runtime — lanes resolve first, and a lane name enters on the lane's head (`lib/runtime/runtime.ml`) |
-| `spare` | optional. A `[runtime.lanes.<name>]` id. An operator Keeper's turn walks its candidates after its own route's; a person's Keeper, a guest walk and a one-shot walk do not. A candidate whose context window is smaller than the smallest of the route's own is left out. Omitted, no turn walks past its own route |
+| `spare` | optional. A `[runtime.lanes.<name>]` id. An operator Keeper's turn walks its candidates after its own route's; a person's Keeper, a fork or patch walk and a one-shot walk do not. A candidate whose context window is smaller than the smallest of the route's own is left out. Omitted, no turn walks past its own route |
 | `max-context` | optional. The widest context window a step may use, in an order, in an internal job (§7) or in a media seat. An order's own `max-context` takes its place. Refused in a file without steps |
 
 ### `[runtime.orders.<name>]` — which model answers first
@@ -663,6 +670,9 @@ steps = [
 
 - A step without `effort` and `thinking` sends no reasoning control: the
   provider does what it does on its own.
+- A step without `temperature` samples a Keeper turn at what the catalog row of
+  the model recommends, and at `temperature` of `[turn]` when the row does not
+  say.
 - `effort = "none"` or `thinking = false` goes out with the request or the load
   is refused. A model described under `[runtime.services]` that reasons
   (`thinking-support = true`) needs its `thinking-control-format`. One that does

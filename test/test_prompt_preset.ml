@@ -195,6 +195,9 @@ let or_fail = function
   | Error message -> Alcotest.fail message
 ;;
 
+let restored_or_fail result = or_fail (Result.map_error Preset.restore_error_to_string result)
+let restore_or_fail ~base_path name = restored_or_fail (Preset.restore ~base_path name)
+
 let set_override ~base_path value =
   match Prompt_registry.set_override_persisted ~base_path prompt_key value with
   | Ok () -> ()
@@ -342,7 +345,7 @@ let test_restore_puts_the_saved_state_back () =
     (* drift: a new override value and new keeper instructions *)
     set_override ~base_path "Afternoon override.";
     write_file (Filename.concat keepers "alpha.toml") (keeper_toml "Do the afternoon work.");
-    let report = or_fail (Preset.restore ~base_path "morning") in
+    let report = restore_or_fail ~base_path "morning" in
     check string "the override is back" "Morning override." (Prompt_registry.get_prompt prompt_key);
     check (list string) "the override key is reported applied" [ prompt_key ]
       report.Preset.prompt_overrides_result.Preset.applied;
@@ -352,8 +355,7 @@ let test_restore_puts_the_saved_state_back () =
       report.Preset.instructions_result.Preset.applied;
     (match report.Preset.runtime_result with
      | Preset.Runtime_unchanged -> ()
-     | Preset.Runtime_committed _ -> fail "runtime.toml did not drift, nothing to commit"
-     | Preset.Runtime_failed message -> fail ("runtime part failed: " ^ message));
+     | Preset.Runtime_committed _ -> fail "runtime.toml did not drift, nothing to commit");
     check string "the restore names the autosave" Preset.autosave_name report.Preset.autosave;
     let autosave = or_fail (Preset.load ~base_path report.Preset.autosave) in
     check string "the autosave holds the state from before the restore" "Afternoon override."
@@ -400,7 +402,7 @@ let test_a_persons_instructions_stay_out_of_a_preset () =
                ; "unregistered", "The operator's words."
                ]
            });
-      let report = or_fail (Preset.restore ~base_path "by-hand") in
+      let report = restore_or_fail ~base_path "by-hand" in
       check (list string) "the restore skips what a capture leaves out"
         [ person; "unregistered" ]
         (List.sort String.compare
@@ -425,7 +427,7 @@ let test_restore_preserves_manifest_while_journal_retained () =
     write_file (Filename.concat keepers "alpha.toml") (keeper_toml "Keep this edit.");
     let journal_path = Keeper_config_journal.journal_path_for_base_path ~base_path in
     write_file journal_path "{corrupt";
-    let report = or_fail (Preset.restore ~base_path "guarded") in
+    let report = restore_or_fail ~base_path "guarded" in
     check (list string) "no manifest restoration was applied" []
       report.Preset.instructions_result.Preset.applied;
     check (option string) "retained journal preserves newer instructions" (Some "Keep this edit.")
@@ -443,7 +445,7 @@ let test_a_restore_spares_instructions_the_autosave_lacks () =
     let restore instructions =
       let morning = or_fail (Preset.capture ~base_path ~name:"spared" ~description:"") in
       or_fail (Preset.save ~base_path { morning with Preset.instructions });
-      (or_fail (Preset.restore ~base_path "spared")).Preset.instructions_result
+      (restore_or_fail ~base_path "spared").Preset.instructions_result
     in
     (* Two entries for one definition: whichever is written first stands for a
        writer between the autosave and the other. *)
@@ -479,7 +481,7 @@ let test_override_written_against_an_older_default_still_restores () =
     in
     or_fail (Preset.save ~base_path older);
     set_override ~base_path "Afternoon override.";
-    let report = or_fail (Preset.restore ~base_path "older") in
+    let report = restore_or_fail ~base_path "older" in
     check (list string) "the override is applied" [ prompt_key ]
       report.Preset.prompt_overrides_result.Preset.applied;
     check (list string) "nothing is skipped" []
@@ -510,7 +512,7 @@ let test_override_that_cannot_render_is_skipped_with_the_reason () =
     in
     or_fail (Preset.save ~base_path unrenderable);
     set_override ~base_path "Afternoon override.";
-    let report = or_fail (Preset.restore ~base_path "unrenderable") in
+    let report = restore_or_fail ~base_path "unrenderable" in
     check (list string) "nothing is applied" []
       report.Preset.prompt_overrides_result.Preset.applied;
     (match report.Preset.prompt_overrides_result.Preset.skipped with
@@ -532,9 +534,9 @@ let test_a_second_restore_replaces_the_autosave () =
     let morning = or_fail (Preset.capture ~base_path ~name:"morning" ~description:"") in
     or_fail (Preset.save ~base_path morning);
     set_override ~base_path "Noon override.";
-    let _first = or_fail (Preset.restore ~base_path "morning") in
+    let _first = restore_or_fail ~base_path "morning" in
     set_override ~base_path "Evening override.";
-    let second = or_fail (Preset.restore ~base_path "morning") in
+    let second = restore_or_fail ~base_path "morning" in
     check string "the second restore writes the same autosave" Preset.autosave_name
       second.Preset.autosave;
     let names =
@@ -700,10 +702,10 @@ let test_restoring_the_autosave_undoes_the_latest_restore () =
     let morning = or_fail (Preset.capture ~base_path ~name:"morning" ~description:"") in
     or_fail (Preset.save ~base_path morning);
     set_override ~base_path "Evening override.";
-    let _restore = or_fail (Preset.restore ~base_path "morning") in
+    let _restore = restore_or_fail ~base_path "morning" in
     check string "the morning override is live" "Morning override."
       (Prompt_registry.get_prompt prompt_key);
-    let undo = or_fail (Preset.restore ~base_path Preset.autosave_name) in
+    let undo = restore_or_fail ~base_path Preset.autosave_name in
     check string "the evening override is back" "Evening override."
       (Prompt_registry.get_prompt prompt_key);
     check string "the undo reports the autosave as restored" Preset.autosave_name
@@ -850,10 +852,9 @@ let test_restore_edits_assignments_in_their_original_toml_layout () =
       let before = or_fail (Preset.capture ~base_path ~name:"target" ~description:"") in
       let assignments = [ "routingtest", "main"; "newkeeper", "light" ] in
       or_fail (Preset.save ~base_path { before with assignments });
-      let restored = or_fail (Preset.restore ~base_path "target") in
+      let restored = restore_or_fail ~base_path "target" in
       (match restored.runtime_result with
        | Preset.Runtime_committed _ -> ()
-       | Preset.Runtime_failed detail -> Alcotest.fail detail
        | Preset.Runtime_unchanged -> Alcotest.fail "the saved assignment changes must commit");
       let after, _ = or_fail (Preset.runtime_of_text (Fs_compat.load_file path)) in
       Alcotest.(check (list (pair string string))) "committed assignments"
@@ -881,16 +882,26 @@ steps = [{ service = "claude-code", model = "claude-haiku-5-5" }]
 max_output_tokens = 2048
 |}
          "assignments = { routingtest = \"light\", budgettest = \"light\" }\n");
-    let report = or_fail (Preset.restore ~base_path "jobs") in
+    let report = restore_or_fail ~base_path "jobs" in
     (match report.runtime_result with
      | Preset.Runtime_committed _ -> ()
-     | Preset.Runtime_failed reason -> Alcotest.fail reason
      | Preset.Runtime_unchanged -> Alcotest.fail "the jobs of the file are not those of the preset");
     let (_ : (string * string) list), restored =
       or_fail (Preset.runtime_of_text (Fs_compat.load_file path))
     in
     same_jobs "every job is as the preset has it" jobs restored)
 ;;
+
+(* What the view of a preset says of the jobs a restore takes out of the file: by
+   name, whether each is on now, and what it goes without then. *)
+let back_to_default ~base_path snapshot =
+  or_fail (Preset.jobs_back_to_default ~base_path snapshot)
+  |> List.map (fun ({ job; on_now; lacks } : Preset.back_to_default) ->
+    Standalone_lane.to_id job, (on_now, Option.map Masc.Graphql_models.job_lack_name lacks))
+  |> List.sort compare
+;;
+
+let back_to_default_rows = Alcotest.(list (pair string (pair bool (option string))))
 
 (* The job of the add-on is one the undo has no word on either. It stays: a
    preset is not what puts an add-on there. *)
@@ -902,21 +913,17 @@ let test_the_autosave_takes_back_the_jobs_a_restore_wrote () =
       (runtime_toml
          ~jobs:"[runtime.exact_output_lanes.librarian_exact]\nenabled = false\n"
          "assignments = { routingtest = \"light\", budgettest = \"light\" }\n");
-    let (_ : Preset.restore_report) = or_fail (Preset.restore ~base_path "jobs") in
+    let (_ : Preset.restore_report) = restore_or_fail ~base_path "jobs" in
     let autosave = or_fail (Preset.load ~base_path Preset.autosave_name) in
-    Alcotest.(check (list (pair string string))) "what the undo leaves of each job it takes out"
-      [ "hitl_auto_judge", "runs"
-      ; "librarian_memory", "does_not_run"
-      ; "verifier_exact", "runs_again"
+    Alcotest.check back_to_default_rows "what the undo leaves of each job it takes out"
+      [ "hitl_auto_judge", (true, None)
+      ; "librarian_memory", (true, Some "OUTPUT_LIMIT")
+      ; "verifier_exact", (false, None)
       ]
-      (or_fail (Preset.jobs_back_to_default ~base_path autosave)
-       |> List.map (fun ({ job; by_default } : Preset.back_to_default) ->
-         Standalone_lane.to_id job, Preset.by_default_name by_default)
-       |> List.sort compare);
-    let undo = or_fail (Preset.restore ~base_path Preset.autosave_name) in
+      (back_to_default ~base_path autosave);
+    let undo = restore_or_fail ~base_path Preset.autosave_name in
     (match undo.runtime_result with
      | Preset.Runtime_committed _ -> ()
-     | Preset.Runtime_failed reason -> Alcotest.fail reason
      | Preset.Runtime_unchanged -> Alcotest.fail "the undo has jobs to take out");
     let (_ : (string * string) list), left =
       or_fail (Preset.runtime_of_text (Fs_compat.load_file path))
@@ -931,21 +938,73 @@ let test_the_autosave_takes_back_the_jobs_a_restore_wrote () =
       left)
 ;;
 
-let test_a_refused_restore_leaves_the_file_as_it_was () =
+(* The default order is there, and it calls Codex alone, which does not judge. *)
+let test_a_job_back_in_the_default_order_may_have_nobody () =
+  with_base (fun ~base_path ~keepers:_ ~config ->
+    write_file
+      (Filename.concat config "runtime.toml")
+      {|[runtime]
+default = "main"
+
+[providers.coder]
+display-name = "Coder"
+protocol = "codex-app-server"
+command = "/usr/bin/true"
+account-home = "/nowhere/coder"
+max-concurrent = 1
+
+[runtime.services.codex.models."gpt-6.2-sol"]
+max-context = 272000
+
+[runtime.orders.main]
+steps = [{ service = "codex", model = "gpt-6.2-sol" }]
+
+[runtime.exact_output_lanes.librarian_exact]
+enabled = false
+
+[runtime.exact_output_lanes.verifier_exact]
+enabled = false
+|};
+    let now = or_fail (Preset.capture ~base_path ~name:"now" ~description:"") in
+    Alcotest.check back_to_default_rows "each is judged by whom the order calls"
+      [ "librarian_exact", (false, None); "verifier_exact", (false, Some "ABLE_ACCOUNT") ]
+      (back_to_default ~base_path { now with lanes = [] }))
+;;
+
+let refusals_or_fail = function
+  | Error (Preset.Settings_not_saved (Models_refused refusals)) ->
+    List.map Runtime_models_wire.refusal_text refusals
+  | Error error -> Alcotest.fail (Preset.restore_error_to_string error)
+  | Ok (_ : Preset.restore_report) -> Alcotest.fail "the restore was not refused"
+;;
+
+(* A change the file can take goes with the one it cannot, and so does what the
+   preset holds beside the file. *)
+let test_a_refused_restore_changes_nothing () =
   List.iter (fun (label, refused, refusal) ->
-    with_base (fun ~base_path ~keepers:_ ~config ->
+    with_base (fun ~base_path ~keepers ~config ->
+      set_override ~base_path "The prompt of the preset.";
       let saved = or_fail (Preset.capture ~base_path ~name:"refused" ~description:"") in
-      (* A change the file can take goes with the one it cannot. *)
-      or_fail (Preset.save ~base_path (refused { saved with assignments = [ "routingtest", "main" ] }));
-      let report = or_fail (Preset.restore ~base_path "refused") in
-      (match report.runtime_result with
-       | Preset.Runtime_failed reason ->
-         Alcotest.(check string) (label ^ " is the reason")
-           (Runtime_models_wire.refusal_text refusal) reason
-       | Preset.Runtime_committed _ | Preset.Runtime_unchanged ->
-         Alcotest.failf "%s was not refused" label);
+      or_fail
+        (Preset.save
+           ~base_path
+           (refused
+              { saved with
+                assignments = [ "routingtest", "main" ]
+              ; instructions = [ "alpha", "The words of the preset." ]
+              }));
+      set_override ~base_path "The prompt from before.";
+      Alcotest.(check (list string)) (label ^ " is the reason")
+        [ Runtime_models_wire.refusal_text refusal ]
+        (refusals_or_fail (Preset.restore ~base_path "refused"));
       Alcotest.(check string) (label ^ " leaves the file as it was") runtime_fixture
-        (Fs_compat.load_file (Filename.concat config "runtime.toml"))))
+        (Fs_compat.load_file (Filename.concat config "runtime.toml"));
+      Alcotest.(check string) (label ^ " leaves the prompt as it was") "The prompt from before."
+        (Prompt_registry.get_prompt prompt_key);
+      Alcotest.(check (option string)) (label ^ " leaves the instructions as they were")
+        (Some "Do the alpha work.") (instructions_of ~keepers);
+      Alcotest.(check bool) (label ^ " writes no autosave") true
+        (Result.is_error (Preset.load ~base_path Preset.autosave_name))))
     [ ( "an order the file does not have"
       , (fun (saved : Preset.snapshot) ->
           { saved with assignments = ("newkeeper", "gone") :: saved.assignments })
@@ -955,6 +1014,41 @@ let test_a_refused_restore_leaves_the_file_as_it_was () =
           { saved with lanes = [ job (Builtin Librarian) ~steps:[ step "codex" "gpt-6.2-sol" ] ] })
       , Nobody_answers { place = Job (Builtin Librarian); step = None } )
     ]
+;;
+
+(* A step may wait in the file for its account, and a save may not write one that
+   waits. So taking back the restore that dropped such a step is refused, and what
+   it was to bring back has to stay. *)
+let test_a_refused_undo_keeps_what_it_was_to_bring_back () =
+  with_base (fun ~base_path ~keepers:_ ~config ->
+    write_file
+      (Filename.concat config "runtime.toml")
+      (runtime_toml
+         ~jobs:
+           {|[runtime.services.codex.models."gpt-6.2-sol"]
+max-context = 272000
+
+[runtime.exact_output_lanes.librarian_exact]
+# codex first, once somebody logs in again
+steps = [
+  { service = "codex", model = "gpt-6.2-sol" },
+  { service = "claude-code", model = "claude-haiku-5-5" },
+]
+|}
+         "assignments = { routingtest = \"light\" }\n");
+    let before = or_fail (Preset.capture ~base_path ~name:"before" ~description:"") in
+    or_fail (Preset.save ~base_path { before with name = "without"; lanes = [] });
+    (match (restore_or_fail ~base_path "without").runtime_result with
+     | Preset.Runtime_committed { comments_lost; receipt = _ } ->
+       Alcotest.(check bool) "the comment went with the settings of the job" true comments_lost
+     | Preset.Runtime_unchanged -> Alcotest.fail "the preset does not hold the job");
+    Alcotest.(check (list string)) "the step that waits is the reason"
+      [ Runtime_models_wire.refusal_text
+          (Nobody_answers { place = Job (Builtin Librarian); step = Some 0 })
+      ]
+      (refusals_or_fail (Preset.restore ~base_path Preset.autosave_name));
+    Alcotest.(check bool) "the autosave is still the state from before" true
+      (Preset.same_settings before (or_fail (Preset.load ~base_path Preset.autosave_name))))
 ;;
 
 (* Version 3 keeps the steps of a job. The one before kept runtime ids. *)
@@ -1061,7 +1155,7 @@ let test_default_baseline_survives_drift_and_restore () =
     Alcotest.(check bool) "detail sees changed default" true
       (Preset.compare_defaults loaded = expected);
     set_override ~base_path "Current override.";
-    let report = or_fail (Preset.restore ~base_path "baseline") in
+    let report = restore_or_fail ~base_path "baseline" in
     Alcotest.(check bool) "restore reports drift" true (report.default_comparison = expected);
     Alcotest.(check string) "drift does not prevent override restore" "Saved override."
       (Prompt_registry.resolve_prompt prompt_key).effective;
@@ -1121,7 +1215,7 @@ let test_unreadable_default_does_not_block_preset_operations () =
       Alcotest.(check bool) "comparison reports unreadable default without throwing" true
         (Preset.compare_defaults saved = expected);
       set_override ~base_path "Current override.";
-      let report = or_fail (Preset.restore ~base_path "baseline") in
+      let report = restore_or_fail ~base_path "baseline" in
       Alcotest.(check bool) "restore reports informational baseline difference" true
         (report.default_comparison = expected);
       Alcotest.(check string) "healthy override is restored" "Saved override."
@@ -1144,7 +1238,7 @@ let test_default_baseline_missing_or_invalid () =
     let loaded = or_fail (Preset.load ~base_path "baseline") in
     Alcotest.(check bool) "no baseline means unknown" true
       (Preset.compare_defaults loaded = Preset.Defaults_unknown);
-    let report = or_fail (Preset.restore ~base_path "baseline") in
+    let report = restore_or_fail ~base_path "baseline" in
     Alcotest.(check bool) "missing baseline does not block restore" true
       (report.default_comparison = Preset.Defaults_unknown);
     write_file path (Yojson.Safe.to_string (`Assoc
@@ -1194,7 +1288,7 @@ let test_overlapping_restores_preserve_the_full_preceding_state () =
         Condition.wait changed mutex
       done);
     if not !writer_entered then begin
-      ignore (or_fail (Domain.join first));
+      ignore (restored_or_fail (Domain.join first));
       fail "the first restore did not reach its runtime writer"
     end;
     let release () = Mutex.protect mutex (fun () ->
@@ -1212,12 +1306,13 @@ let test_overlapping_restores_preserve_the_full_preceding_state () =
       done;
       second) in
     let first_result = Domain.join first and second_result = Domain.join second in
-    let first_report = or_fail first_result and second_report = or_fail second_result in
+    let first_report = restored_or_fail first_result
+    and second_report = restored_or_fail second_result in
     List.iter (fun (report : Preset.restore_report) ->
       match report.runtime_result with
       | Preset.Runtime_committed _ -> ()
-      | Runtime_unchanged -> fail "each routing transition must use the real writer"
-      | Runtime_failed detail -> fail detail) [first_report; second_report];
+      | Runtime_unchanged -> fail "each routing transition must use the real writer")
+      [first_report; second_report];
     let current = or_fail (Preset.capture ~base_path ~name:"current" ~description:"") in
     let autosave = or_fail (Preset.load ~base_path Preset.autosave_name) in
     check bool "the last restore owns every settings surface" true
@@ -1237,11 +1332,10 @@ let test_restore_preserves_concurrent_runtime_edit () =
       ignore (or_fail (Runtime.edit_config_text ~runtime_config_path:path (fun _ -> concurrent)));
       Preset.For_testing.commit_runtime_restore ~observation changes
     in
-    let report = or_fail (Preset.For_testing.restore_with_config_commit ~commit ~base_path "race") in
-    (match report.runtime_result with
-     | Preset.Runtime_failed _ -> ()
-     | Preset.Runtime_committed _ | Preset.Runtime_unchanged ->
-       Alcotest.fail "restore missed the concurrent source revision");
+    (match Preset.For_testing.restore_with_config_commit ~commit ~base_path "race" with
+     | Error (Settings_not_saved (Models_source_conflict _)) -> ()
+     | Error error -> Alcotest.fail (Preset.restore_error_to_string error)
+     | Ok _ -> Alcotest.fail "restore missed the concurrent source revision");
     Alcotest.(check string) "concurrent source survives" concurrent (Fs_compat.load_file path))
 ;;
 
@@ -1268,20 +1362,27 @@ let test_restore_retains_visible_commit_observation ~sync_fails () =
           Runtime.For_testing.save_config_text_with_sync_parent ~runtime_config_path:observation.path
             ~sync_parent:(fun _ -> incr syncs;
               raise (Unix.Unix_error (Unix.EIO, "fsync", "preset commit fixture"))) plan.text
+          |> Result.map (fun receipt ->
+            { Preset.receipt; comments_lost = plan.comments_lost })
+          |> Result.map_error (fun detail -> Runtime.Models_edit_failed detail)
         else Preset.For_testing.commit_runtime_restore ~observation changes
       in
-      (match outcome with Ok receipt -> observed := Some receipt | Error _ -> ());
+      (match outcome with
+       | Ok ({ receipt; comments_lost = _ } : Preset.runtime_commit) -> observed := Some receipt
+       | Error _ -> ());
       outcome
     in
-    let report = or_fail (Preset.For_testing.restore_with_config_commit ~commit ~base_path "commit-proof") in
+    let report =
+      restored_or_fail
+        (Preset.For_testing.restore_with_config_commit ~commit ~base_path "commit-proof")
+    in
     check int "restore commits once, without replay after a visible warning" 1 !calls;
     check int "fault reaches the real parent sync exactly once" (if sync_fails then 1 else 0) !syncs;
     let receipt = match report.runtime_result, !observed with
-      | Preset.Runtime_committed receipt, Some original ->
+      | Preset.Runtime_committed { receipt; comments_lost = _ }, Some original ->
         check bool "the original writer receipt survives unchanged" true (receipt == original);
         receipt
       | Preset.Runtime_unchanged, _ -> fail "routing drift must commit"
-      | Preset.Runtime_failed detail, _ -> fail detail
       | Preset.Runtime_committed _, None -> fail "commit has no actual writer observation"
     in
     let detail = match receipt.durability, sync_fails with
@@ -1399,8 +1500,12 @@ let () =
             test_restore_brings_back_what_the_file_said_of_its_jobs
         ; Alcotest.test_case "the autosave takes back the jobs a restore wrote" `Quick
             test_the_autosave_takes_back_the_jobs_a_restore_wrote
-        ; Alcotest.test_case "a refused restore leaves the file as it was" `Quick
-            test_a_refused_restore_leaves_the_file_as_it_was
+        ; Alcotest.test_case "a job back in the default order may have nobody" `Quick
+            test_a_job_back_in_the_default_order_may_have_nobody
+        ; Alcotest.test_case "a refused restore changes nothing" `Quick
+            test_a_refused_restore_changes_nothing
+        ; Alcotest.test_case "a refused undo keeps what it was to bring back" `Quick
+            test_a_refused_undo_keeps_what_it_was_to_bring_back
         ; Alcotest.test_case "restore preserves manifest while journal retained" `Quick
             test_restore_preserves_manifest_while_journal_retained
         ; Alcotest.test_case "an override written against an older default still restores" `Quick

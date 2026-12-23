@@ -295,7 +295,7 @@ let with_gate_execution
       ()
   with
   | Ok authorization ->
-    continue () |> Keeper_tool_execution.with_gate_authorization authorization
+    continue authorization.source |> Keeper_tool_execution.with_gate_authorization authorization
   | Error (Gate_deferred deferred) ->
     Keeper_gate_deferred_payload.to_execution deferred
   | Error (Gate_unavailable blocked) ->
@@ -313,11 +313,11 @@ type network_read_replay =
   | Replay_web_search of Yojson.Safe.t
   | Replay_web_fetch of Yojson.Safe.t
 
-let unique_field key fields =
-  match List.filter_map (fun (name, value) -> if String.equal name key then Some value else None) fields with
-  | [ value ] -> Ok value
-  | [] -> Error (Printf.sprintf "approved network_read input is missing %S" key)
-  | _ -> Error (Printf.sprintf "approved network_read input repeats %S" key)
+let required_network_field key fields =
+  match String_assoc.find key fields with
+  | One value -> Ok value
+  | Missing -> Error (Printf.sprintf "approved network_read input is missing %S" key)
+  | Duplicate -> Error (Printf.sprintf "approved network_read input repeats %S" key)
 ;;
 
 let reject_unknown_network_read_fields fields =
@@ -342,8 +342,8 @@ let network_read_replay_of_gate_input = function
   | `Assoc fields ->
     let open Result.Syntax in
     let* () = reject_unknown_network_read_fields fields in
-    let* capability = unique_field "capability" fields in
-    let* input = unique_field "input" fields in
+    let* capability = required_network_field "capability" fields in
+    let* input = required_network_field "input" fields in
     (match capability with
      | `String "web_search" -> Ok (Replay_web_search input)
      | `String "web_fetch" -> Ok (Replay_web_fetch input)
@@ -398,7 +398,7 @@ let handle_web_search_with_outcome
     ~operation:network_read_gate_operation
     ~input:(network_read_gate_input replay)
     ~call_summary:(network_read_call_summary replay)
-  @@ fun () ->
+  @@ fun _ ->
   let tool_name = "masc_web_search" in
   let start_time = Tool_timing.start () in
   Tool_misc_web_enrichment.handle
@@ -432,7 +432,7 @@ let handle_web_fetch_with_outcome
     ~operation:network_read_gate_operation
     ~input:(network_read_gate_input replay)
     ~call_summary:(network_read_call_summary replay)
-  @@ fun () ->
+  @@ fun _ ->
   Tool_misc_web_fetch.handle
     ~base_path:config.Workspace_utils.base_path
     ~tool_name:"masc_web_fetch"
@@ -587,7 +587,9 @@ type connector_post_replay = Keeper_connector_post_replay.connector_post_replay 
       ; channel_id : string
       ; content : string
       ; mention_user_ids : string list
+      ; document : Discord_document.t option
       ; files : Keeper_surface_post.discord_files
+      ; approved : Keeper_post_uploads.t
       ; reply_to_message_id : string option
       }
   | Replay_discord_ask_post of
@@ -599,12 +601,14 @@ type connector_post_replay = Keeper_connector_post_replay.connector_post_replay 
       }
   | Replay_slack_post of
       { input : Yojson.Safe.t
+      ; ask_id : string option
       ; channel_id : string
       ; thread_ts : string option
       ; content : string
       ; blocks : Yojson.Safe.t list
       ; mention_user_ids : string list
       ; files : Keeper_surface_post.slack_files
+      ; approved : Keeper_post_uploads.t
       }
 
 include
@@ -617,6 +621,7 @@ module Surface = Keeper_tool_surface_runtime.Make (struct
 end)
 
 let handle_surface_read_with_outcome = Surface.handle_surface_read_with_outcome
+let surface_target = Surface.surface_target
 let discord_rest_error = Surface.discord_rest_error
 let replay_connector_post_with_outcome = Surface.replay_connector_post_with_outcome
 let replay_connector_reaction_with_outcome = Surface.replay_connector_reaction_with_outcome
@@ -648,7 +653,7 @@ let handle_voice_with_outcome
       ~operation
       ~input
       ~call_summary
-      continue
+      (fun _ -> continue ())
   in
   Keeper_tool_voice_runtime.handle_voice_tool_with_outcome
     ~config
@@ -742,9 +747,10 @@ let handle_masc_workspace_with_outcome ~(config : Workspace.config) ~(meta : kee
 let post_ask_to_slack ~config ~meta ?turn_ref ?gate_context ?gate_grant (ask : Keeper_ask.ask) =
   Keeper_ask_slack_message.post_args ask
   |> Option.map (fun args ->
-    handle_surface_post_with_outcome
+    surface_post_with_outcome
       ~config
       ~meta
+      ~ask
       ?turn_ref
       ~continuation_channel:ask.continuation
       ?gate_context
@@ -768,7 +774,7 @@ let post_ask_to_discord ~config ~meta ?turn_ref ?gate_context ?gate_grant
       ~continuation_channel:ask.continuation
       ?gate_context
       ?gate_grant
-      ~ask_id:ask.ask_id
+      ~ask
       ~args
       ()
     |> Keeper_ask_discord_message.outcome_json)
@@ -928,7 +934,7 @@ let code_query_authorize
     ~operation:Keeper_gate.code_query_gate_operation
     ~input
     ~call_summary
-    continue
+    (fun _ -> continue ())
 ;;
 
 let handle_keeper_code_query_with_outcome
@@ -1086,21 +1092,12 @@ let handle_masc_file_with_outcome ~account_request ~name ~args () =
       match Env_config_core.raw_value_opt "DEEPSEEK_BASE_URL" with
       | Some url when String.trim url <> "" -> Ok (String.trim url)
       | Some _ | None ->
-        (match Runtime.source_config () with
-         | Some cfg ->
-           (match
-              List.find_opt
-                (fun (p : Runtime_schema.provider) -> String.equal p.id "deepseek")
-                cfg.providers
-            with
-            | Some { transport = Runtime_schema.Http url; _ }
-              when String.trim url <> "" -> Ok (String.trim url)
-            | Some { transport = Runtime_schema.Http _ | Runtime_schema.Cli _; _ } | None ->
-              Error
-                "masc_file requires an HTTP endpoint on [providers.deepseek] in runtime.toml (or DEEPSEEK_BASE_URL)")
-         | None ->
-           Error
-             "masc_file requires runtime.toml [providers.deepseek] endpoint (or DEEPSEEK_BASE_URL)")
+        Runtime.source_config ()
+        |> Option.to_result ~none:"no runtime configuration is loaded"
+        |> Fun.flip Result.bind (fun config ->
+          Runtime_new_account.address_of_service config (Runtime_service.Http "deepseek"))
+        |> Result.map_error (fun detail ->
+          Printf.sprintf "masc_file has no address to call (DEEPSEEK_BASE_URL sets one): %s" detail)
     in
     (* The name is parsed once into the closed file vocabulary, so a file
        operation added to [Tool_name.File_name] is a compile error here. *)
@@ -1439,6 +1436,7 @@ let handle_masc_keeper_with_outcome
 ;;
 
 module For_testing = struct
+  let replay_connector_reaction_with_sender = Surface.For_testing.replay_connector_reaction_with_sender
   let discord_live_read_view = Surface.For_testing.discord_live_read_view
   let discord_files_held = Keeper_discord_post_files.held
   let discord_files_promoted = Keeper_discord_post_files.promoted

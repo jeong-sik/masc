@@ -138,6 +138,21 @@ let iter_all_entries_result ~base_path ~keeper_name observe =
     Dated_jsonl.iter_all_entries_result store observe)
 ;;
 
+let projected_cancellation ~base_path ~keeper_name ~transition_id =
+  Result.bind (checked_store ~base_path ~keeper_name) (fun store ->
+    Dated_jsonl.find_latest_entry_result store (function
+      | Dated_jsonl.Malformed_json _ -> None
+      | Dated_jsonl.Parsed row ->
+        (match decode_current_row ~keeper_name row with
+         | Ok (Current_reaction { reaction = Event_queue_cancelled_reaction receipt; _ })
+           when String.equal receipt.transition_id transition_id -> Some receipt
+         | Ok (Current_reaction
+                 { reaction = (Turn_started_reaction | Turn_finished_reaction _
+                              | Event_queue_ack_reaction _ | Event_queue_cancelled_reaction _); _ }
+               | Current_stimulus _)
+         | Error _ -> None)))
+;;
+
 let store_dir ~base_path ~keeper_name =
   Dated_jsonl.Store.dir (location ~base_path ~keeper_name)
 ;;

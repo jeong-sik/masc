@@ -39,7 +39,7 @@ let unavailable_reason () =
    registered key makes the loader own its whole table, and [slack] already
    holds keys the connector reads ([enabled], [trigger_policy]). *)
 let ping_interval_store_name = "MASC_SLACK_PING_INTERVAL_SEC"
-let ping_interval_toml_key = "slack_socket.ping_interval_sec"
+let ping_interval_toml_key = Runtime_toml_namespace.path Slack_socket "ping_interval_sec"
 
 let ping_interval_sec () =
   get_float ~default:(Shipped_runtime_toml.float ping_interval_toml_key) ping_interval_store_name
@@ -48,7 +48,7 @@ let ping_interval_sec () =
 (* Toml_only, in [slack_socket] with the ping interval. The reconnect waits
    double from the first up to the longest. *)
 let reconnect_first_wait_store_name = "MASC_SLACK_RECONNECT_FIRST_WAIT_SEC"
-let reconnect_first_wait_toml_key = "slack_socket.reconnect_first_wait_sec"
+let reconnect_first_wait_toml_key = Runtime_toml_namespace.path Slack_socket "reconnect_first_wait_sec"
 
 let reconnect_first_wait_sec () =
   get_float
@@ -57,7 +57,7 @@ let reconnect_first_wait_sec () =
 ;;
 
 let reconnect_max_wait_store_name = "MASC_SLACK_RECONNECT_MAX_WAIT_SEC"
-let reconnect_max_wait_toml_key = "slack_socket.reconnect_max_wait_sec"
+let reconnect_max_wait_toml_key = Runtime_toml_namespace.path Slack_socket "reconnect_max_wait_sec"
 
 let reconnect_max_wait_sec () =
   get_float
@@ -69,7 +69,7 @@ let reconnect_max_wait_sec () =
    share one download deadline; each request of a file upload gets the
    upload time. *)
 let download_deadline_store_name = "MASC_SLACK_FILE_DOWNLOAD_DEADLINE_SEC"
-let download_deadline_toml_key = "slack_files.download_deadline_sec"
+let download_deadline_toml_key = Runtime_toml_namespace.path Slack_files "download_deadline_sec"
 
 let download_deadline_sec () =
   get_float
@@ -78,7 +78,7 @@ let download_deadline_sec () =
 ;;
 
 let upload_timeout_store_name = "MASC_SLACK_FILE_UPLOAD_TIMEOUT_SEC"
-let upload_timeout_toml_key = "slack_files.upload_timeout_sec"
+let upload_timeout_toml_key = Runtime_toml_namespace.path Slack_files "upload_timeout_sec"
 
 let upload_timeout_sec () =
   get_float
@@ -92,7 +92,7 @@ let upload_timeout_sec () =
    other. Slack sends the event again when no acknowledgement comes in 3
    seconds. *)
 let read_before_ack_store_name = "MASC_SLACK_READ_BEFORE_ACK_SEC"
-let read_before_ack_toml_key = "slack_events.read_before_ack_sec"
+let read_before_ack_toml_key = Runtime_toml_namespace.path Slack_events "read_before_ack_sec"
 
 let read_before_ack_sec () =
   get_float
@@ -104,14 +104,14 @@ let read_before_ack_sec () =
    the users.info answers it read; one viewing-context cache serves every
    app. *)
 let user_info_ttl_store_name = "MASC_SLACK_USER_INFO_TTL_SEC"
-let user_info_ttl_toml_key = "slack_caches.user_info_ttl_sec"
+let user_info_ttl_toml_key = Runtime_toml_namespace.path Slack_caches "user_info_ttl_sec"
 
 let user_info_ttl_sec () =
   get_float ~default:(Shipped_runtime_toml.float user_info_ttl_toml_key) user_info_ttl_store_name
 ;;
 
 let user_info_failure_ttl_store_name = "MASC_SLACK_USER_INFO_FAILURE_TTL_SEC"
-let user_info_failure_ttl_toml_key = "slack_caches.user_info_failure_ttl_sec"
+let user_info_failure_ttl_toml_key = Runtime_toml_namespace.path Slack_caches "user_info_failure_ttl_sec"
 
 let user_info_failure_ttl_sec () =
   get_float
@@ -120,7 +120,7 @@ let user_info_failure_ttl_sec () =
 ;;
 
 let context_max_entries_store_name = "MASC_SLACK_CONTEXT_MAX_ENTRIES"
-let context_max_entries_toml_key = "slack_caches.context_max_entries"
+let context_max_entries_toml_key = Runtime_toml_namespace.path Slack_caches "context_max_entries"
 
 let context_max_entries () =
   get_int

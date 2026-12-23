@@ -58,6 +58,7 @@ class RocqInputs(unittest.TestCase):
             "addons/trpg-table/endings.py",
             "addons/trpg-table/rounds.py",
             "addons/records.py",
+            "addons/protocol.py",
             "addons/trpg-table/rulesets/basic.json",
         ):
             with self.subTest(path=path):

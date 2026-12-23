@@ -1,27 +1,46 @@
-let choice_line (choice : Keeper_ask.choice) =
-  match choice.description with
-  | None -> "- " ^ choice.label
-  | Some description -> Printf.sprintf "- %s — %s" choice.label description
+let text = Keeper_ask_prompt.fallback
 
-let question_paragraphs (question : Keeper_ask.question) =
-  let choices =
-    match question.choices with
-    | [] -> []
-    | choices ->
-        let lines = List.map choice_line choices in
-        let lines =
-          match question.mode with
-          | Keeper_ask.Single -> lines
-          | Keeper_ask.Multi -> lines @ [ "- (여러 개를 고를 수 있어요)" ]
-        in
-        [ String.concat "\n" lines ]
+let interactive ~redaction (ask : Keeper_ask.ask) =
+  (* [Slack_ask_choice] puts the question in a [plain_text] section. *)
+  Option.bind (Keeper_ask_prompt.single ~redaction ~format:Plain ask) (fun question ->
+    let body = question.content ^ "\n\n글로 답하려면 대시보드를 열어 주세요." in
+    Slack_ask_choice.blocks ~ask_id:ask.ask_id ~body ~labels:question.labels ~multiple:question.multiple
+    |> Option.map (fun blocks -> body, blocks))
+;;
+
+type edit =
+  channel_id:string -> ts:string -> text:string -> blocks:Yojson.Safe.t list ->
+  (unit, Slack_rest_client.error) result
+
+let retire_controls ?edit ?clock ~token ~authorize ~channel_id ~ts ~body ~notice ~on_failure () =
+  let section value =
+    `Assoc [ "type", `String "section"; "text",
+      `Assoc [ "type", `String "plain_text"; "text", `String value; "emoji", `Bool false ] ]
   in
-  (Printf.sprintf "**%s**" question.header :: question.prompt :: choices)
-
-let text (ask : Keeper_ask.ask) =
-  ("질문이 있어요. 대시보드에서 답해 주세요." :: Option.to_list ask.context)
-  @ List.concat_map question_paragraphs ask.questions
-  |> String.concat "\n\n"
+  let update blocks =
+    try
+      match edit with
+      | None ->
+        Slack_rest_client.edit_message ~authorize ?clock ~token ~channel_id ~ts ~text:notice ~blocks ()
+      | Some send ->
+        if authorize () then send ~channel_id ~ts ~text:notice ~blocks
+        else Error Slack_rest_client.Delivery_withdrawn
+    with exn ->
+      Llm_provider.Reserved_exn.reraise_if_reserved exn;
+      Error (Slack_rest_client.Other "question edit unavailable")
+  in
+  match update [ section body; section notice ] with
+  | Ok () -> true
+  | Error error ->
+    on_failure ();
+    (* An update to the same timestamp is idempotent. Clear the controls
+       explicitly, without retrying a refused token or a rate limit. *)
+    match error with
+    | Delivery_withdrawn | Slack_api { outcome = Applied_nothing; _ } -> false
+    | Http_status { code; _ } when code = Slack_rest_client.http_too_many_requests -> false
+    | Network _ | Http_status _ | Slack_api { outcome = Refused_request | May_have_applied; _ }
+    | Other _ -> Result.is_ok (update [])
+;;
 
 let post_args (ask : Keeper_ask.ask) =
   match ask.continuation with
@@ -64,3 +83,12 @@ let outcome_json (execution : Keeper_tool_execution.t) =
       | Tool_result.Proven_pre_effect -> outcome "not_posted" detail
       | Tool_result.Proven_post_effect -> outcome "posted" detail
       | Tool_result.Effect_outcome_unknown -> outcome "unconfirmed" detail)
+
+let same_conversation ~app_team_id ~channel_id ~thread_ts = function
+  | Keeper_continuation_channel.Slack route ->
+    String.equal route.channel_id channel_id && route.thread_ts = thread_ts
+    && (match route.direct_messages_team_id with
+        | Some dm_team -> String.equal dm_team app_team_id
+        | None -> route.team_id = Some app_team_id)
+  | Dashboard _ | Discord _ | Telegram _ | Imessage _ | Keeper _ | Gate _ | Unrouted _ -> false
+;;

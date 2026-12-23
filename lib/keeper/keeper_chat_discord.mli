@@ -7,17 +7,24 @@
     {!Keeper_chat_tool_trail}). When that response turns into a tool call its
     text leaves the draft. At [Run_finished] the draft becomes the answer
     Reply_details names, or is deleted when the turn left no answer here.
-    Live edits are paced at [min_edit_interval_s] (Discord rate limit: 5
-    edits / 5 s); the terminal edit or delete waits out one 429. Draft
+    Live edits use [transport.connector_preview_interval_sec] and respect
+    Discord's Retry-After. Rich messages and terminal writes share the
+    provider pause with previews and skip the local interval. A terminal
+    write waits the full Retry-After and retries once on a fresh 429,
+    checking the binding again. Retiring a preview and deleting a draft
+    use the shorter best-effort policy. Draft
     content holds back the current trailing non-whitespace segment
     until a delimiter arrives, so partial secret-like tokens are not published
     before the redactor can see the complete token.
 
+    Chart fences wait for settlement. Charts share the file budget with
+    explicit attachments. Labels and values remain text. A long table can
+    travel as a text file. If the projection cannot be made, keep its source.
+
     While the run is active, the production adapter refreshes Discord's
     native typing indicator. Tool lifecycle events never create standalone
-    tool messages. The trail carries each call's name and the one argument it
-    acted on -- a path, a command, a search pattern -- which a channel with
-    readers beyond the keeper's operator should be bound with in mind.
+    tool messages. A channel's trail carries the names of tools.
+    Arguments and results stay off the channel.
 
     @since 2.145.0 *)
 
@@ -29,21 +36,39 @@ val adapter_loop :
   clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
   token:string ->
   channel_id:string ->
+  parent_channel_id:string option ->
+  guild_id:string option ->
+  base_path:string ->
+  keeper_name:string ->
   ?reply_to_message_id:string ->
   events:Keeper_chat_events.t ->
   ?base_url:string ->
-  ?on_visible_reply:(answer:Ids.Turn_ref.t option -> (unit, error) result -> unit) ->
+  ?release_reply:(draft:string -> (unit, string) result) ->
+  ?on_upload:(Connector_upload.t -> unit) ->
+  ?on_visible_reply:(answer:Ids.Turn_ref.t option -> (unit, Connector_laws.failed_reply) result -> unit) ->
   ?on_send_result:((unit, error) result -> unit) ->
   unit ->
   unit
-(** [adapter_loop ~token ~channel_id ~events ?base_url ?on_send_result ()]
-    subscribes to the event stream for one run and delivers its reply:
+(** [adapter_loop ~token ~channel_id ~events ?base_url ?release_reply ?on_send_result ()]
+    consumes one run and delivers its reply.
+
+    With [release_reply], no preview, typing activity, tool trail or public
+    status is sent. At the end of the run, the selected answer and the
+    descriptions of its media are submitted together, once. Filenames,
+    upload bodies and transport URLs stay with the adapter. Only [Ok ()]
+    releases that delivery. A refused review, review exception or failed run
+    discards the draft and sends one short public notice to the same target.
+    [on_visible_reply] observes that notice with [answer = None]. The original
+    delivery settles once as an error even if its notice arrived. Cancellation
+    propagates to the caller.
+
+    Without [release_reply], the adapter streams the reply as follows:
     - [Text_delta]: extends or replaces the preview. The first preview text
       a reader can see creates the draft with a POST; later changes PATCH it.
     - [Tool_call_start], [Native_tool_start]: the open response's text leaves
-      the draft. When Discord holds that text, the edit waits out the rest of
-      the edit interval rather than being skipped. Tool argument events
-      update the trail rows.
+      the draft. When Discord may hold that text, including after an
+      ambiguous edit, only a provider pause can delay removal. Tool
+      admission may rename a row. Argument events stay off the channel.
     - [Agent_core_runtime_attempt_started]: the interrupted attempt's text
       leaves the draft by the same rule.
     - [Reply_details]: settles what the run delivers, through
@@ -55,16 +80,36 @@ val adapter_loop :
       messages and embeds derived from that text. With no answer the draft
       is deleted.
     - [Event_error]: the draft becomes the error notice, or one is posted.
+      Pending media is withheld. [on_upload] receives unshared file counts.
+      [on_send_result] reports the primary write failure, or the withheld
+      counts if the notice succeeded. [on_visible_reply] refers to the notice
+      alone. Discarded retries do not contribute to the next turn's counts.
     - The bus closing before [Run_finished] or [Event_error]: the draft is
       deleted, and the settlement is an error naming the missing terminal.
-    - [Link_block], [Image_block], [Audio_block]: rich block embeds.
+    - [Link_block], [Image_block], [Audio_block], [Attachment_emitted] and
+      generated media are collected per attempt. Only the selected attempt
+      can emit them at [Run_finished]. Model-generated files and voice
+      clips use a multipart upload. The channel learns how many
+      files were refused or remain unconfirmed, including on an unthreaded
+      channel.
 
-    [base_url] is used to build public voice-audio URLs; when omitted the
-    configured {!Env_config_core.masc_http_base_url} is used.
+    [base_url] identifies the local server for attachment URLs. The default
+    is {!Env_config_core.masc_http_base_url}. An image merely quoted in
+    answer text cannot authorize a local upload. Restarts and a terminal
+    external post suppress pending rich messages.
 
+    Each write rechecks the workspace, current token and channel binding
+    against the recorded [guild_id] and [parent_channel_id]. Deleting the
+    draft rechecks only the workspace and token. When the binding changes
+    while the reply is written, the adapter stops sending content and
+    tries to remove its draft. An unconfirmed deletion preserves possible
+    visibility of a matching draft.
     [reply_to_message_id] binds text, retries, overflow, rich blocks and
     error notices to the original message in the routed channel or thread.
 
+    A definite refusal of a draft POST stops further previews for the run.
+    A rate limit instead defers the request without spending its retry.
+    Settlement recovers only POSTs that could have reached the channel.
     The draft POST, its one retry, and the final POST that follows an
     unanswered one carry the reply's one {!Discord_rest_client.nonce} with
     [enforce_nonce]. Discord checks a nonce only "in the past few minutes"
@@ -76,17 +121,31 @@ val adapter_loop :
     draft POST failed without an id leaves a landed draft as it is: asking
     again past the window would create a message only to delete it.
 
-    [on_visible_reply] observes the transport result of an answer, status,
-    rich message or terminal error notice. Intermediate diagnostics, discarded
-    drafts and silent turns have no such result. [answer] is the turn whose
+    [on_upload] receives one result per file group before [on_visible_reply],
+    after any rate-limit wait. If the selected answer's text fails or a
+    cancellation interrupts the text or draft cleanup, unsent groups are
+    reported as [Unshared] without starting a multipart request. The callback
+    only collects observations and must not suspend.
+    [on_visible_reply] records the visible result of an answer, status,
+    rich message or terminal error notice. [Nothing_visible] means every
+    required part was refused before it could be sent. An uncertain or partial
+    write yields [Possibly_visible], including a surviving preview of the
+    selected response after a refused final write. The trail and retired
+    responses supply no evidence of that answer. Intermediate diagnostics, discarded drafts
+    and silent turns have no such result. [answer] is the turn whose
     answer text the channel received in full
-    ({!Keeper_chat_reply_draft.answer_turn}); a failed or partial send, a
+    ({!Keeper_chat_reply_draft.answer_turn}), including any table body
+    moved to a file. An optional embed failure leaves that receipt intact.
+    A failed or partial send, a
     status, a rich message alone and an error notice carry [None].
     [on_send_result] is invoked once at terminal delivery. The primary reply
     must deliver its final text or error, including any overflow, or delete
-    its draft. When [reply_to_message_id] is present, [Run_finished] also
-    includes the results of typed rich blocks. Final text previews are sent
-    after settlement. The callback defaults to a no-op.
+    its draft. At [Run_finished], rich messages and uploads are sent
+    before settlement, with or without [reply_to_message_id]. A table whose
+    file Discord refuses follows as text. One message reports the number of
+    missing files ({!Keeper_chat_left_out}). A file that only supplements a
+    text fails the delivery when that message cannot be posted. The callback
+    includes any other failure and defaults to a no-op.
 
     The loop exits after one turn; the caller must restart it for
     subsequent turns. *)
@@ -100,14 +159,10 @@ module For_testing : sig
   (** Redacted draft body: the stable part of [preview] with the fenced
       [trail] under it, cut to Discord's limit by shortening the text only. *)
 
-  val final_messages : text:string -> trail:string option -> string list
-  (** Redacted final bodies in order. Only [text] is split at Discord's
-      limit; the fenced [trail] joins the last piece when it fits and is a
-      message of its own otherwise. *)
-
-  val public_voice_audio_url : ?base_url:string -> string -> string
-  (** [public_voice_audio_url ?base_url token] returns the public URL for
-      an audio clip. Exposed for testing. *)
+  val final_parts : text:string -> trail:string option -> string list * string option
+  (** Redacted answer chunks and an optional supplementary message.
+      The fenced [trail] joins the last chunk when it fits and stays
+      separate otherwise. *)
 
   val rich_embeds_of_text : string -> Discord_rest_client.embed list
   (** Project text-derived server chat blocks into Discord embeds. Text,
@@ -117,6 +172,7 @@ module For_testing : sig
       are rendered into embeds for richer Discord delivery. *)
 
   val adapter_loop :
+    ?authorize:Discord_rest_client.authorization ->
     ?reply_to_message_id:string ->
     events:Keeper_chat_events.t ->
     post_message:
@@ -126,22 +182,29 @@ module For_testing : sig
     delete_message:(message_id:string -> (unit, error) result) ->
     send_message:(reply_to_message_id:string option -> content:string -> (unit, error) result) ->
     send_embed:(reply_to_message_id:string option -> Discord_rest_client.embed -> (unit, error) result) ->
+    ?destination:Keeper_chat_discord_media.destination ->
+    ?prepare_files:(reply_to_message_id:string option ->
+       files:(Discord_rest_client.upload * Discord_rest_client.upload list) ->
+       ((unit -> (string, error) result), string) result) ->
     ?show_activity:(unit -> (unit, error) result) ->
     ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
     ?base_url:string ->
+    ?release_reply:(draft:string -> (unit, string) result) ->
     ?now:(unit -> float) ->
     ?sleep:(float -> unit) ->
     ?fresh_nonce:(unit -> Discord_rest_client.nonce) ->
-    ?on_visible_reply:(answer:Ids.Turn_ref.t option -> (unit, error) result -> unit) ->
+    ?on_upload:(Connector_upload.t -> unit) ->
+    ?on_visible_reply:(answer:Ids.Turn_ref.t option -> (unit, Connector_laws.failed_reply) result -> unit) ->
     ?on_send_result:((unit, error) result -> unit) ->
     unit ->
     unit
   (** Test seam for outgoing messages and activity. Production uses
       {!Discord_rest_client}; tests can inject exact POST/PATCH outcomes while
-      exercising the real event-loop state machine. [show_activity] represents
+      exercising the real event-loop state machine. [authorize] guards every
+      write but [delete_message]. [show_activity] represents
       one native typing refresh; its failure is observational and never settles
       [on_send_result]. [now] and [sleep] make edit pacing deterministic;
-      [sleep] defaults to the clock's, and without either an edit that must
-      happen goes out at once. [fresh_nonce] makes the per-reply
+      [sleep] defaults to the clock's. Without either, a required write
+      during a provider pause returns the refusal. [fresh_nonce] makes the per-reply
       create-message nonce deterministic. *)
 end

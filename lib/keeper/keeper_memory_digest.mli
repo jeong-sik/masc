@@ -43,16 +43,31 @@ val path_for_keepers_dir : keepers_dir:string -> keeper_id:string -> string
 val in_digest_order :
   Keeper_memory_os_types.fact list -> (string * Keeper_memory_os_types.fact) list
 (** The ordinary facts with their [memory_id], in the order a digest lists
-    them: derived facts first, then by category and [memory_id]. *)
+    them: the one seen last first, and by [memory_id] among facts last seen at
+    the same time. *)
+
+val rows_that_fit
+  :  max_bytes:int
+  -> reserve:int
+  -> header_bytes:int
+  -> row_bytes:('row -> int)
+  -> 'row list
+  -> 'row list * int
+(** The rows a block shows under its header, in their order, and how many it
+    leaves out. A row takes a newline and its [row_bytes]. Unless all of them
+    fit in [max_bytes], [reserve] bytes are kept for the line that counts the
+    rows left out. A row that does not fit is passed over for the next one. *)
 
 (** Deterministic compilation of a Memory OS snapshot into a frozen-epoch
-    digest bounded by {!default_max_rendered_bytes}. Derived facts are
-    prioritized first, followed by canonical category and [memory_id] order.
+    digest bounded by {!default_max_rendered_bytes}, in the order of
+    {!in_digest_order}. A fact too long for the room that is left is passed
+    over for the next one, so what a bound leaves out is what was seen longest
+    ago and the claims that do not fit.
     The bound covers the header and a reserve for the overflow pointer: the
     pointer as rendered with its newline, or a fixed minimum when the pointer
     is shorter. A bound smaller than the header and that reserve is raised to
-    them, and the digest is then the header and the one line the reserve
-    holds: the overflow pointer, or the only fact row when it is that short.
+    them, and the digest is then the header and what the reserve holds: every
+    fact row when all of them fit in it, the overflow pointer when not.
     A snapshot without ordinary facts renders the header, and the empty-state
     sentence under it when both fit the bound. *)
 val compile

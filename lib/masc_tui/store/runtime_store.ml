@@ -90,6 +90,11 @@ type prompts_presets_section =
   | Sec_params
   | Sec_async_requests
 
+type preset_restore =
+  | Restore_asked
+  | Restore_failed of string
+  | Restore_done of Wire_runtime.preset_restore_report
+
 type tool_family_group = {
   family : string option;
   tools : Wire_runtime.tool_catalog_entry list;
@@ -214,6 +219,7 @@ type t = {
   presets_auth_denied : bool;
   pending_preset_select : string option;
   preset_detail : (string * Wire_runtime.preset_detail) Observed.t;
+  preset_restore : (string * preset_restore) option;
   runtime_params : Wire_runtime.runtime_params_snapshot Observed.t;
   runtime_params_absent : bool;
   pp_customized_only : bool;
@@ -377,6 +383,7 @@ let empty =
     presets_auth_denied = false;
     pending_preset_select = None;
     preset_detail = Observed.absent;
+    preset_restore = None;
     runtime_params = Observed.unreported;
     runtime_params_absent = false;
     pp_customized_only = true;
@@ -3388,6 +3395,7 @@ let mark_stale_all ~now t =
     presets_absent = false;
     presets_auth_denied = false;
     preset_detail = Observed.invalidate t.preset_detail;
+    preset_restore = None;
     runtime_params = Observed.invalidate t.runtime_params;
     runtime_params_absent = false;
     connectors = Observed.invalidate t.connectors;

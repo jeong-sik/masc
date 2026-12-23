@@ -241,9 +241,7 @@ describe('KeeperMessengerCard', () => {
 
     const pill = within(card).getByText('미연결')
     expect(pill.getAttribute('data-tone')).toBeNull()
-    expect(card.textContent).toContain(
-      '아직 연결된 메신저가 없습니다. Slack 전용 봇이나 Discord 채널을 연결하면 채팅방에서 바로 대화할 수 있습니다.',
-    )
+    expect(within(card).getByTestId('keeper-messenger-empty').textContent).toContain('주인 인증')
     expect(within(card).getByRole('link', { name: '메신저 연결하러 가기 →' }).getAttribute('href'))
       .toBe('#/settings/connectors?keeper=sol')
     expect(within(card).getByRole('link', { name: '외부 연결 열기 →' }).getAttribute('href'))

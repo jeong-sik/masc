@@ -26,6 +26,104 @@ let read ~base_path ~readers before =
   | Error Invalid_cursor -> fail "cursor refused"
   | Error Unavailable -> fail "store unavailable"
 
+let upload_evidence () =
+  in_workspace @@ fun base_path directory ->
+  let module U = Connector_upload in
+  let module J = Yojson.Safe.Util in
+  let row ~at ~key ?(uploads = []) event =
+    A.observe ~base_path ~owner:keeper ~at ~key ~uploads event in
+  let page () = read ~base_path ~readers:[keeper] None in
+  let slack = chat ~team_id:"T1" (Reply Unconfirmed) in
+  row ~key:"before" ~at:1. slack;
+  let unreadable row = J.member "uploads_unreadable" row in
+  let old = List.hd (entries (page ())) in
+  check bool "old rows lack upload data" true
+    (J.member "uploads" old = `Null && unreadable old = `Null);
+  let files = (), [()] in
+  let shared = U.slack ~required:true ~files (Ok ["F1"; "F2"]) in
+  let partial = U.interrupted Slack ~required:true ~files ~in_flight:true in
+  let stopped = U.refused Slack ~required:true in
+  let discord = U.discord ~required:false ~files (Ok "18446744073709551615") in
+  let foreign = U.discord ~required:true ~files (Ok "222") in
+  row ~key:"multiple" ~at:2. ~uploads:[shared; partial; stopped] slack;
+  row ~key:"multiple" ~at:3. ~uploads:[stopped] slack;
+  row ~key:"wrong" ~at:4. ~uploads:[foreign] slack;
+  row ~key:"incoming" ~at:5. ~uploads:[shared] (chat Message);
+  row ~key:"discord" ~at:6. ~uploads:[discord]
+    (A.Chat { channel = Discord { guild_id = Some "88" }; room = None; interaction = Reply Confirmed });
+  let hidden_id = U.slack ~required:true ~files (Ok ["F2"; "https://example.invalid/private"]) in
+  row ~key:"hidden" ~at:7. ~uploads:[hidden_id] (chat (Post Confirmed));
+  let stored = page () in
+  let rows = entries (External_activity_message.enrich_page ~base_path stored) in
+  check int "one row per operation" 6 (List.length rows);
+  check int "reassigned keeper has no receipts" 0
+    (List.length (entries (read ~base_path ~readers:[other] None)));
+  let uploads index = J.member "uploads" (List.nth rows index) in
+  let references batch = J.member "remote_ids" batch in
+  check bool "typed references only" true (references (List.hd (J.to_list (uploads 0))) = `Null);
+  let media = List.hd (J.to_list (uploads 1)) in
+  check bool "one Discord message for both attachments" true
+    (references media = `List [`String "18446744073709551615"]
+     && J.member "required" media = `Bool false && J.member "count" media = `Int 2);
+  check bool "not attached to inbound or cross-service rows" true
+    (uploads 2 = `Null && uploads 3 = `Null && uploads 5 = `Null);
+  let groups = J.to_list (uploads 4) in
+  check (list string) "preserve first receipt with no answer source"
+    ["confirmed";"unconfirmed";"not_sent"] (List.map (field "state") groups);
+  check bool "only the acknowledged group has file ids" true
+    (List.map references groups = [`List [`String "F1";`String "F2"]; `Null; `Null]);
+  let latest = A.latest ~base_path ~readers:[keeper] |> Result.get_ok in
+  check bool "latest provider result uses the same index" true
+    (List.exists (fun row -> J.member "uploads" row = uploads 1) (entries latest));
+  let path = Filename.concat directory "external-activity.sqlite3" in
+  let sql statement =
+    let db = Sqlite3.db_open ~mode:`NO_CREATE path in
+    Fun.protect ~finally:(fun () -> ignore (Sqlite3.db_close db : bool)) @@ fun () ->
+    let values = ref [] in
+    let rc = Sqlite3.exec db ~cb:(fun row _ -> values := row.(0) :: !values) statement in
+    if not (Sqlite3.Rc.is_success rc) then fail (Sqlite3.errmsg db);
+    !values
+  in
+  let stored_reports = sql "SELECT batches FROM upload_receipts" in
+  check int "only valid outbound rows have batches" 3 (List.length stored_reports);
+  check bool "raw provider text is not retained" false
+    (List.exists (Option.exists (String_util.string_contains_substring ~needle:"private")) stored_reports);
+  check bool "no warning on readable groups" true
+    (List.for_all (fun row -> unreadable row = `Null) rows);
+  let invalid = {|[{"state":"confirmed","required":true,"count":1},
+                   {"state":"confirmed","required":true,"count":1,"remote_ids":["https://invalid/private.pdf"]}]|} in
+  List.iter (fun stored ->
+    ignore (sql ("UPDATE upload_receipts SET batches='" ^ stored ^ "'") : string option list);
+    let visible = entries (page ()) in
+    check int "a broken receipt never hides the activity" 6 (List.length visible);
+    check bool "unchecked identifiers stay private" true
+      (List.for_all (fun row -> J.member "uploads" row = `Null) visible);
+    check bool "only the three damaged reports carry a warning" true
+      (List.map unreadable visible = [`Bool true; `Bool true; `Null; `Null; `Bool true; `Null]);
+    let latest = A.latest ~base_path ~readers:[keeper] |> Result.get_ok in
+    check bool "the latest report carries the same warning" true
+      (List.exists (fun row -> unreadable row = `Bool true) (entries latest));
+    check bool "the unreadable report never leaves storage" false
+      (String_util.string_contains_substring ~needle:"private.pdf"
+         (Yojson.Safe.to_string (`List [`List visible; latest]))))
+    [ invalid; "private.pdf"; "[]"; {|[{"state":"unknown","required":true,"count":1}]|} ];
+  List.iter (fun (service, limit) ->
+      let set count =
+        let json = Printf.sprintf {|[{"state":"confirmed","required":true,"count":%d}]|} count in
+        ignore (sql ("UPDATE upload_receipts SET batches='" ^ json
+                     ^ "' WHERE activity_id IN (SELECT id FROM activity WHERE service='"
+                     ^ service ^ "')") : string option list);
+        entries (page ()) |> List.exists (fun row ->
+          field "service" row = service && J.member "uploads" row <> `Null)
+      in
+      check bool "provider limit is valid" true (set limit);
+      check bool "an oversized group never reaches the reader" false (set (limit + 1)))
+    [ "slack", Slack_rest_client.max_files_per_upload
+    ; "discord", Discord_rest_client.max_files_per_message ];
+  check bool "prune original receipts" true (A.prune ~base_path ~retention_days:1 = Ok 6);
+  check (list (option string)) "cascade to batches" [Some "0"]
+    (sql "SELECT count(*) FROM upload_receipts")
+
 let webhook_run_scope () =
   in_workspace @@ fun base_path directory ->
   let read ?(readers = [A.Installation]) installation_id run_id =
@@ -281,6 +379,8 @@ let linked_history () =
     add Installation ("burst-" ^ string_of_int i) 502. (webhook Received)
   done;
   let ordinary = entries (read ~base_path ~readers None) in
+  check bool "an installation is never a chat record" true
+    (A.chat_receipt ~id:(field "id" (List.hd ordinary)) ~base_path ~readers = Error A.Invalid_cursor);
   check bool "the ordinary page only contains Webhooks" true
     (List.for_all (fun row -> field "service" row = "webhook") ordinary);
   let page id before = match from readers id before with
@@ -716,8 +816,9 @@ let chat_messages () =
     A.observe ~base_path ~owner:keeper ~key ~at
       ?source:(Option.map (fun event_id -> A.Attention { event_id }) source)
       (A.Chat { channel = Discord { guild_id = Some guild }; room = Some "general"; interaction = Message }) in
-  record "long" (String.concat "" (List.init 200 (fun _ -> "가")));
-  record "secret" "  the key is studio.private!  ";
+  let long_line = String.concat "" (List.init 200 (fun _ -> "가")) in
+  record "long" (long_line ^ "\n\tend studio.private! https://example.org/inbox#hidden");
+  record "secret" "  https://example.org/ref?opaque=hidden the key is studio.private!  ";
   record "attachment" "";
   record "later" "and later.private!";
   secret "LATER_KEY" "later.private!";
@@ -736,9 +837,31 @@ let chat_messages () =
   let status value = Some (`Assoc ["status", `String value]) in
   let messages page = List.map (fun entry -> List.assoc_opt "message" (Yojson.Safe.Util.to_assoc entry)) (entries page) in
   let expected = [
-    shown "and [REDACTED]" false; status "withheld"; status "missing"; shown "" false; shown "the key is [REDACTED]" false;
+    shown "and [REDACTED]" false; status "withheld"; status "missing"; shown "" false;
+    shown "https://example.org/ref?… the key is [REDACTED]" false;
     shown (String.concat "" (List.init 160 (fun _ -> "가"))) true; None ] in
   check bool "each row says what its own record says" true (messages (enrich ()) = expected);
+  let expand readers index =
+    let id = field "id" (List.nth (entries page) index) in
+    External_activity_message.full_message ~base_path ~readers ~id
+  in
+  let full i =
+    match expand [keeper] i with
+    | Error _ -> fail "visible receipt rejected"
+    | Ok exact ->
+      check (option string) "no neighbouring page" None (next exact);
+      match messages exact with
+      | [one] -> one
+      | _ -> fail "expected one message"
+  in
+  check bool "single masked message keeps spacing beyond the preview" true
+    (full 5 = shown (long_line ^ "\n\tend [REDACTED] https://example.org/inbox#…") false);
+  check bool "different workspace stays withheld" true (full 1 = status "withheld");
+  check bool "missing link is never filled from another record" true (Option.is_none (full 6));
+  List.iter (fun readers ->
+    check bool "ownership checked on every expansion" true
+      (expand readers 5 = Error A.Invalid_cursor))
+    [ []; [other]; [A.Installation] ];
   let without_messages = function
     | `Assoc fields -> `Assoc (List.map (function
         | "entries", `List rows -> "entries", `List (List.map (fun row ->
@@ -761,6 +884,7 @@ let chat_messages () =
   rewrite kept;
   check bool "and is read again" true (messages (enrich ()) = expected);
   Sys.remove log;
+  check bool "expanding a deleted record reads no cached text" true (full 5 = status "missing");
   check bool "a deleted record takes its text with it" true
     (messages (enrich ()) = List.map (Option.map (fun _ -> `Assoc ["status", `String "missing"])) expected)
 
@@ -815,6 +939,113 @@ let inbound_files () =
     (List.map Yojson.Safe.to_string
        [shown "" [masked]; shown "그냥 글" []; shown "" [file]; shown "사진이에요" [file]])
     (List.map (fun entry -> Yojson.Safe.to_string (Yojson.Safe.Util.member "message" entry)) (entries page))
+
+let slack_inbound_files () =
+  Eio_main.run @@ fun env ->
+  if not (Fs_compat.has_fs ()) then Fs_compat.set_fs (Eio.Stdenv.fs env);
+  let module Attention = Keeper_external_attention in
+  let module Chat = Keeper_chat_store in
+  let base_path = Filename.temp_dir "external-activity-slack-" "" |> Unix.realpath in
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path) @@ fun () ->
+  Unix.mkdir (Common.masc_dir_from_base_path ~base_path) 0o700;
+  let store = Attachment_store.create ~base_path in
+  let name = Some "notes.txt" in
+  let meta =
+    match Attachment_store.put ~declared_mime:"text/plain" ?filename:name
+      ~origin:Attachment_store.Connector_inbound ~created_by:"studio"
+      ~retention:Attachment_store.Durable store ~bytes:"notes" with
+    | Ok meta -> meta
+    | Error err -> fail (Attachment_store.put_error_to_string err) in
+  let file = Attention.attachment ~name ~media_type:(Some meta.mime_type) ~bytes:(Some meta.bytes) in
+  let surface ~team ~channel thread_ts =
+    Surface_ref.Slack { team_id = Some team; channel_id = channel; channel_name = Some "team"; thread_ts } in
+  let record ?(team = "T") ?(channel = "C") ?(author = "U") ?accepted_id
+      id message_id observed_thread accepted_thread =
+    let observed = surface ~team:"T" ~channel:"C" observed_thread in
+    let item : Attention.item =
+      { event_id = id; dedupe_key = id; keeper_name = "studio";
+        conversation = { conversation_id = "slack:channel:C"; surface = observed };
+        external_message = Some { surface = observed; message_id; reply_to_message_id = observed_thread };
+        source_label = "slack";
+        actor = { actor_id = Some "U"; display_name = None; authority = Chat.External; account = None };
+        urgency = Mention; content_preview = id; content_ref = None; received_at = 1.;
+        metadata = []; attachments = Some [file] } in
+    (match Attention.record ~base_path item with
+     | `Recorded -> ()
+     | `Error detail -> fail detail
+     | `Duplicate _ -> fail "duplicate Slack event");
+    A.observe ~base_path ~owner:keeper ~key:id ~at:(float_of_string message_id)
+      ~source:(A.Attention {event_id = id}) (chat ~team_id:"T" Message);
+    let delivery_key = match Keeper_chat_delivery_identity.Request_id.of_string id with
+      | Ok request -> Keeper_chat_delivery_identity.Operation request
+      | Error detail -> fail detail in
+    match Chat.append_user_message_once ~base_dir:base_path ~keeper_name:"studio"
+      ~delivery_key ~content:id ~surface:(surface ~team ~channel accepted_thread)
+      ~conversation_id:("slack:channel:" ^ channel) ~workspace_id:team
+      ~external_message_id:(Option.value accepted_id ~default:message_id)
+      ~speaker:{ speaker_id = Some author; speaker_name = None; speaker_authority = Chat.External }
+      ~attachments:[Keeper_chat_attachment.of_meta ~name meta] () with
+    | Ok (Appended _) -> ()
+    | Ok (Already_present _) -> fail "duplicate Slack acceptance"
+    | Error detail -> fail detail in
+  let parent = Some "100.01" in
+  record "root" "100.01" None parent;
+  record "reply" "100.02" parent parent;
+  record "reverse" "100.03" (Some "100.03") None;
+  record "other-root" "100.04" None parent;
+  record "other-parent" "100.05" parent (Some "99.01");
+  record ~team:"T2" "other-team" "100.06" parent parent;
+  record ~channel:"C2" "other-room" "100.07" parent parent;
+  record ~author:"U2" "other-sender" "100.08" parent parent;
+  record ~accepted_id:"100.10" "other-message" "100.09" parent parent;
+  let page = read ~base_path ~readers:[keeper] None in
+  let linked () =
+    let open Yojson.Safe.Util in
+    let rows = entries (External_activity_message.enrich_page ~base_path page) in
+    check int "all records remain visible" 9 (List.length rows);
+    rows |> List.filter_map (fun row ->
+      let message = member "message" row in
+      check (list string) "provider filename survives" ["notes.txt"]
+        (message |> member "attachments" |> to_list |> List.map (field "name"));
+      match List.assoc_opt "media" (to_assoc message) with
+      | None -> None
+      | Some media ->
+        check (list string) "canonical attachment" [meta.id] (List.map (field "id") (to_list media));
+        Some (field "text" message)) in
+  check (list string) "only the matching Slack message gets a link" ["reverse"; "reply"; "root"] (linked ());
+  let blob = List.fold_left Filename.concat (Attachment_store.root_dir store)
+      ["blobs"; String.sub meta.sha256 0 2; meta.sha256] in
+  let unavailable label expected =
+    let open Yojson.Safe.Util in
+    let rows = entries (External_activity_message.enrich_page ~base_path page) in
+    let missing = List.filter_map (fun row ->
+      let message = member "message" row in
+      match member "unavailable_media" message with
+      | `Null -> None
+      | files ->
+        check (list string) "only the redacted name and a public status"
+          [ "name"; "status" ]
+          (to_list files |> List.hd |> to_assoc |> List.map fst |> List.sort String.compare);
+        check (list (pair string string)) label [ "notes.txt", expected ]
+          (to_list files |> List.map (fun entry -> field "name" entry, field "status" entry));
+        check bool "no reference, hash, path or diagnostic" false
+          (List.exists (String_util.contains_substring (Yojson.Safe.to_string files))
+             [meta.id; meta.sha256; base_path; "not-json"]);
+        Some (field "text" message)) rows in
+    check (list string) "unavailable only for the accepted origin"
+      ["reverse"; "reply"; "root"] missing
+  in
+  Unix.truncate blob 1;
+  check (list string) "a short blob loses its link" [] (linked ());
+  unavailable "failure reading the byte range" "read_failed";
+  Unix.unlink blob;
+  check (list string) "the sidecar alone gives no link" [] (linked ());
+  unavailable "the file is unavailable" "unavailable";
+  let sidecar = List.fold_left Filename.concat (Attachment_store.root_dir store)
+      ["meta"; String.sub meta.sha256 0 2; meta.sha256 ^ ".json"] in
+  Out_channel.with_open_bin sidecar (fun channel -> output_string channel "not-json");
+  check (list string) "a broken permission read gives no link" [] (linked ());
+  unavailable "store failures are visible without detail" "read_failed"
 
 (* A reply shows the answer its operation wrote for the turn the channel
    received; a post shows the row it wrote and the files it sent. *)
@@ -899,7 +1130,115 @@ let outgoing_messages () =
          status "missing";
          shown "the key is [REDACTED]" ])
     (List.map (fun entry -> Yojson.Safe.to_string (Yojson.Safe.Util.member "message" entry))
-       (entries page))
+       (entries page));
+  let thread channel_id =
+    Surface_ref.Discord { guild_id = Some "G"; channel_id; channel_name = Some "general";
+                          parent_channel_id = Some "C"; thread_id = Some channel_id } in
+  let store = Attachment_store.create ~base_path in
+  let meta =
+    match Attachment_store.put ~declared_mime:"text/plain" ~filename:"details.txt"
+      ~origin:Attachment_store.Model_generated ~created_by:"studio"
+      ~retention:Attachment_store.Durable store ~bytes:"details" with
+    | Ok meta -> meta
+    | Error err -> fail (Attachment_store.put_error_to_string err) in
+  let blocks = Keeper_chat_blocks.with_sent_files ~attachment_ids:[meta.id]
+    "```chart\n{\"title\":\"studio.private!\",\"series\":[{\"label\":\"A\",\"values\":[1,2]}]}\n```\n\n| Name | Count |\n| --- | --- |\n| A | 2 |"
+    [ file "details.txt" meta.mime_type meta.bytes ]
+    |> Option.get in
+  let old_key = Filename.concat secrets "BLOCK_KEY" in
+  let raw = {|studio&<>'"key|} in
+  Out_channel.with_open_bin old_key (fun file -> output_string file raw);
+  let escaped = "studio&amp;&lt;&gt;&#39;&quot;key" in
+  let blocks = Keeper_chat_blocks.Thinking { content = "do-not-share"; redacted = false }
+               :: Keeper_chat_blocks.Svg { svg = "<svg>do-not-show</svg>"; cap = None }
+               :: Keeper_chat_blocks.Unordered_list
+                    { items = [ "scope"; raw; escaped; "[REDACTED]"; "later&amp;key";
+                                "plan? HTTPS://example.org/r?opaque=do-not-share then #4" ] }
+               :: Keeper_chat_blocks.Callout
+                    { severity = Some Severity_warn; html = escaped ^ " &amp;lt; &lt;b&gt; later&amp;key" }
+               :: Keeper_chat_blocks.Text { html = escaped }
+               :: Keeper_chat_blocks.Heading { html = "later&amp;key" }
+               :: blocks
+               @ List.map (fun url -> Keeper_chat_blocks.Link { url; title = "example.org"; meta = "" })
+                   [ "https://example.org/a&b?sig=do-not-show"; "https://example.org/run#L10";
+                     "https://example.org/plan" ] in
+  let enriched channel_id at =
+    let id = post ~blocks (thread channel_id) "summary" in
+    add id at (A.Posted_message {message_id=id}) (Post Confirmed)
+  in
+  enriched "D1" 8.; enriched "D1" 9.; enriched "D2" 10.;
+  (* A removed value must already be masked in the stored blocks. The new
+     value is visible to the read-time mask only. *)
+  Unix.unlink old_key;
+  Out_channel.with_open_bin (Filename.concat secrets "NEW_BLOCK_KEY")
+    (fun file -> output_string file "later&key");
+  let page = read ~base_path ~readers:[keeper] None |> External_activity_message.enrich_page ~base_path in
+  let open Yojson.Safe.Util in
+  let full =
+    let id = field "id" (List.hd (entries page)) in
+    External_activity_message.full_message ~base_path ~readers:[keeper] ~id
+    |> Result.get_ok |> entries |> List.hd |> member "message"
+  in
+  check string "one original post" "summary" (full |> member "text" |> to_string);
+  check bool "no duplicate files or blocks on expansion" true
+    (List.for_all (fun name -> member name full = `Null) [ "attachments"; "blocks"; "media" ]);
+  let receipts = List.map (member "message") (entries page) in
+  let route value = value |> member "context" |> member "id" |> to_string in
+  (match receipts with
+   | different :: first :: second :: _ ->
+     check string "same actual thread" (route first) (route second);
+     check bool "same channel label alone cannot join threads" false (route first = route different);
+     check (list string) "public content in order"
+       ["ul";"callout";"p";"h4";"chart";"table";"p";"p";"link"]
+       (member "blocks" first |> to_list |> List.map (fun block -> member "t" block |> to_string));
+     let block i = first |> member "blocks" |> index i in
+     check (list string) "raw, escaped, already masked and newly protected list items"
+       [ "scope"; "[REDACTED]"; "[REDACTED]"; "[REDACTED]"; "[REDACTED]";
+         "plan? HTTPS://example.org/r?… then #4" ]
+       (block 0 |> member "items" |> to_list |> List.map to_string);
+     check string "severity" "warn" (block 1 |> member "severity" |> to_string);
+     check string "callout masks both values and preserves literal entities and tags"
+       "[REDACTED] &amp;lt; &lt;b&gt; [REDACTED]" (block 1 |> member "text" |> to_string);
+     check string "paragraph masked at write" "[REDACTED]" (block 2 |> member "text" |> to_string);
+     check string "heading masked at read" "[REDACTED]" (block 3 |> member "text" |> to_string);
+     check string "redacted chart" "[REDACTED]" (block 4 |> member "title" |> to_string);
+     check (list string) "an address keeps its line without the query or fragment"
+       [ "https://example.org/a&amp;b?…"; "https://example.org/run#…" ]
+       (List.map (fun i -> block i |> member "text" |> to_string) [ 6; 7 ]);
+     check string "verified local file" meta.id (first |> member "media" |> index 0 |> member "id" |> to_string);
+     check bool "no private reasoning" false
+       (String_util.contains_substring (Yojson.Safe.to_string first) "do-not-")
+   | _ -> fail "expected three rich messages")
+
+let written_documents () =
+  let content = {|## 결과
+
+- 첫째
+- 둘째
+
+> [!WARNING]
+> 아직 배포 전이에요.
+
+| 이름 | 수 |
+| --- | --- |
+| A | 2 ||} in
+  let kinds blocks =
+    match List.assoc_opt "blocks" (External_activity_rich.document ~content blocks) with
+    | Some (`List blocks) -> List.map Yojson.Safe.Util.(fun block -> block |> member "t" |> to_string) blocks
+    | Some _ | None -> [] in
+  let sent = Keeper_chat_blocks.sent_file ~name:"notes.txt" ~mime_type:"text/plain" ~size_bytes:1 in
+  let drawn = ["h4"; "ul"; "callout"; "table"] in
+  check (list string) "a message known by its text" drawn (kinds None);
+  check (list string) "a post that also sent a file" drawn
+    (kinds (Keeper_chat_blocks.with_sent_files content [sent]));
+  let nested = "- report\n  https://example.org/details?opaque=hidden\n\n" ^ content in
+  let projected = External_activity_rich.document ~content:nested None in
+  let first_item = Yojson.Safe.Util.(
+    List.assoc "blocks" projected |> index 0 |> member "items" |> index 0 |> to_string) in
+  check string "a continued list item cannot restore an address's hidden query"
+    "report\nhttps://example.org/details?…" first_item;
+  check bool "a list without a figure stays in the preview" true
+    (External_activity_rich.document ~content:"- 첫째\n- 둘째" None = [])
 
 let prune_and_auto_vacuum () =
   in_workspace @@ fun base_path directory ->
@@ -935,7 +1274,8 @@ let prune_and_auto_vacuum () =
 
 let () =
   run "external activity" [
-    "timeline", [test_case "latest visible outcomes" `Quick latest_channels;
+    "timeline", [test_case "upload outcomes have the same owner, lifetime and order" `Quick upload_evidence;
+                 test_case "latest visible outcomes" `Quick latest_channels;
                  test_case "private Gate identity" `Quick identity_history;
                  test_case "tool decision history" `Quick decision_history;
                  test_case "scoped receipts" `Quick reception_and_dispatch;
@@ -957,6 +1297,8 @@ let () =
                  test_case "first reference table left to older binaries" `Quick first_reference_table_untouched;
                  test_case "chat messages from their record" `Quick chat_messages;
                  test_case "outgoing messages from the conversation" `Quick outgoing_messages;
+                 test_case "lists and callouts around a table" `Quick written_documents;
                  test_case "inbound files beside the written text" `Quick inbound_files;
+                 test_case "Slack files join only matching accepted messages" `Quick slack_inbound_files;
                  test_case "one event id in two workspaces" `Quick same_event_in_two_workspaces;
                  test_case "prune and incremental auto_vacuum" `Quick prune_and_auto_vacuum]]

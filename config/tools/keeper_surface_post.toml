@@ -12,14 +12,16 @@ create a real highlighted user mention, pass stable participant ids (on \
 Slack, also the channel's members) \
 in mention_user_ids; never guess ids from display names. A Slack post may \
 reply inside an existing thread (thread_ts), carry Block Kit blocks, or upload \
-files (attachment_ids), and a Discord post may carry files (attachment_ids) or \
+files (attachment_ids), and a Discord post may carry a Components V2 layout, files (attachment_ids) or \
 one voice message (as_voice_message); see those parameters. Posting to an unbound surface is an error. These endpoints \
 are read by a person, so an unchanged status reposted every cycle crowds \
 their view and says nothing the previous one did not; when there is nothing \
 new, the turn ends without a post. This is a terminal-contract tool: when it \
 succeeds, the turn ends. The runtime rejects any batch that places it \
 alongside another tool call — call it alone in its own turn, never batched \
-with reads, writes, or shell execution."""
+with reads, writes, or shell execution. Neither holds in a Slack guest's \
+conversation, where a post is never the answer: the turn goes on after it to \
+its final text."""
 
 [[params]]
 name = "surface"
@@ -38,9 +40,14 @@ name = "content"
 type = "string"
 required = true
 description = """
-Standard Markdown message to deliver. Discord renders it natively; Slack \
-renders it through the official Block Kit markdown block. When blocks is \
-provided, content is only the Slack notification fallback text. Use readable \
+Standard Markdown message to deliver. Discord replies render chart fences as \
+PNG with readable values and aligned tables as text or a file when space \
+permits. With Discord components, content is the first Text Display and \
+the post uses the explicit layout. A voice message cannot carry additional files. Slack \
+renders Markdown, supported pipe tables and chart fences. With custom blocks \
+and no files, content is the Slack notification and screen reader fallback. \
+With attachment_ids, content precedes custom blocks or serves as the file \
+comment when no blocks are supplied. Use readable \
 prose with natural word spacing (including Korean) and paragraph breaks in \
 both content and authored block text. Shorten sentences instead of removing \
 spaces. Preserve quoted text, code, paths, and identifiers exactly."""
@@ -95,15 +102,36 @@ type = "array"
 max_items = 50
 description = """
 Slack Block Kit blocks (at most 50, each a block object with a \"type\" \
-member). Slack surface only. When omitted, content renders as one markdown \
-block. Rendering mentions inside custom blocks is the author's \
-responsibility; mention_user_ids are still checked. Without \
+member). Slack surface only. Without blocks or files, content renders as \
+Markdown, supported pipe tables and chart fences. Supply raw_number cells for \
+numeric sorting. Use masc_ask for managed choices. Include the mentions in \
+custom blocks yourself. mention_user_ids are still checked. Without \
 attachment_ids, content stays the notification fallback text. With \
 attachment_ids the blocks and the files are one message, which has no \
 fallback text: mention_user_ids and content go first as their own blocks, \
 and all blocks together must fit in 50. Slack checks the blocks only after \
 the files are uploaded; refused blocks leave the files uploaded but not \
 shared, and the post can be sent again."""
+
+[params.items]
+type = "object"
+
+[[params]]
+name = "components"
+type = "array"
+# A first Text Display containing content also counts against Discord's 40.
+max_items = 39
+description = """
+Discord Components V2 only. Supply a nonempty array of presentation objects. \
+Use 10 (Text Display), 9 (Section with accessory), 11 (Thumbnail), 12 (Media \
+Gallery), 13 (File), 14 (Separator), 17 (Container), 24 (Collapsible), or \
+1 (Action Row) with HTTPS link buttons (type 2, style 5) and overflow menus \
+(type 25 with type 26, style 3 links). Use masc_ask for choices and replies. \
+Do not set custom_id or flags. Use attachment://<attachment_id> as file.url \
+or media.url for an attachment_ids entry. Unplaced files appear at the end. \
+The whole post must fit 40 components including nested items and the summary, \
+and 4000 Text Display characters including content and mentions. Incompatible \
+with as_voice_message. See discord-keeper for examples."""
 
 [params.items]
 type = "object"

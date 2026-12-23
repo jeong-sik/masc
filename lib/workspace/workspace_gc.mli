@@ -43,7 +43,9 @@ exception Task_archive_failed of string
     surface. This is the task phase of {!gc} on its own: backlog tasks in a
     terminal state ([Done]/[Cancelled]) older than [days] move to
     [tasks-archive.json], and non-terminal tasks a prior buggy pass stranded
-    in the archive are restored to the live backlog. Old workspace messages
+    in the archive are restored to the live backlog. Age uses the recorded
+    completion or cancellation instant, including its time-zone offset.
+    Old workspace messages
     and backend pubsub are left alone. Scheduled maintenance calls this; the
     manual [masc_gc] tool calls {!gc} for the full pass.
 
@@ -69,7 +71,8 @@ val archive_terminal_tasks :
 
 (** Run the explicit workspace garbage-collection pass. [days] has no default:
     the caller owns the retention decision rather than inheriting a fixed
-    runtime heuristic.
+    runtime heuristic. Tasks and workspace messages share a cutoff captured
+    once at the beginning of the pass.
 
     {ol
     {- archive backlog tasks in a terminal state ([Done]/[Cancelled]) older
@@ -81,7 +84,10 @@ val archive_terminal_tasks :
        [tasks-archive.json] back into the live backlog}
     {- delete workspace messages older than [days], except messages whose
        body mentions an open task id, including an archive obligation
-       that could not be restored unambiguously}
+       that could not be restored unambiguously. Pending delivery and
+       unremoved outbox markers preserve the committed receipt. Only
+       confirmed old documents in the selected store can expire. An
+       ambiguous read, age or removal is reported separately}
     {- run the backend pubsub retention cleanup (a no-op for the filesystem
        backend)}}
 

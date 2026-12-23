@@ -18,6 +18,8 @@ type 'ctx types =
 val request_value :
   unit -> ('ctx, (string * Runtime_schema.request_value) option) Gql_field_error.Schema.typ
 
+val job_lack : unit -> ('ctx, Models_view.job_lack option) Gql_field_error.Schema.typ
+
 val asked_fields :
   request_value:
     ('ctx, (string * Runtime_schema.request_value) option) Gql_field_error.Schema.typ ->
@@ -31,6 +33,17 @@ val types :
     ('ctx, Runtime_candidate_backpressure.failed_attempt option) Gql_field_error.Schema.typ ->
   request_value:
     ('ctx, (string * Runtime_schema.request_value) option) Gql_field_error.Schema.typ ->
+  job_lack:('ctx, Models_view.job_lack option) Gql_field_error.Schema.typ ->
   'ctx types
 (** A type of one name is one value in a schema: those that both answer are
-    made once, and the three that other fields answer too are given. *)
+    made once, and the four that other fields answer too are given. *)
+
+(** {1 Names}
+
+    The members of the enums, for [masc models found], which says the same
+    outside GraphQL. *)
+
+val billing_name : Models_account_view.billing -> string
+val source_name : Models_connect_view.source -> string
+val by_name : Models_connect_view.by -> string
+val job_lack_name : Models_view.job_lack -> string

@@ -4,12 +4,23 @@ type package_status = Lane_action_laws.package_status =
   | Package_outcome_unknown
 [@@deriving enumerate]
 
+type transfer = Lane_action_laws.transfer =
+  | Not_attempted
+  | Started
+  | Completed
+[@@deriving enumerate]
+
 let status_name = function
   | Package_confirmed -> "confirmed"
   | Package_failed_before_effect -> "failed_before_effect"
   | Package_outcome_unknown -> "outcome_unknown"
 
 let status_json status = `String (status_name status)
+
+let worker_answer transfer ~result ~output =
+  let status = Lane_action_laws.worker_status transfer (Result.is_ok result) in
+  `Assoc [ "status", status_json status; "result", Result.fold ~ok:Fun.id ~error:Fun.id result;
+           "output", output ]
 
 let refused = Error "action result requires an explicit package outcome"
 

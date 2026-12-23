@@ -98,13 +98,18 @@ function downstreamCablesFromTarget(
   }
 
   if (!crossAsyncBoundaries) return []
-  // The answer goes to the guest and opens no turn of the Keeper, so nothing leaves the Keeper because of it.
-  if (parsed.port.kind === 'guest_reply') return []
+  // A reply leaves the channel turn without starting another one.
+  if (parsed.port.kind === 'connector_reply') return []
+  // A connector turn also emits ordinary turn events. Only messages from the channel can open one.
+  const connectorTurn = parsed.port.kind === 'connector_turn'
 
   const targetKey = moduleAddrKey(parsed.target)
   return cables.filter((c) => {
     const src = parseOutJack(c.fromJack)
-    return src !== null && moduleAddrKey(src.owner) === targetKey
+    if (src === null || moduleAddrKey(src.owner) !== targetKey) return false
+    if (src.port.kind === 'connector_message') return false
+    if (src.port.kind === 'connector_answer') return connectorTurn
+    return true
   })
 }
 

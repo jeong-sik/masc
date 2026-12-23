@@ -113,14 +113,53 @@ let turn_accounts_off (t : F.t) =
           { Authz_mode_event.event = Authz_mode_event.Off; workspace_id = t.workspace_id }))
 ;;
 
+let open_app keeper_name ~workspace =
+  let bot_user_id, bot_app_id =
+    if String.equal keeper_name operator_keeper then "U0ADMINBOT", "A0OPERATOR"
+    else "U0MEMBERBOT", "A0PERSON"
+  in
+  let bot : Slack_app.bot_identity =
+    { bot_user_id; bot_app_id; team_id = workspace; bot_name = None; team_name = None }
+  in
+  Slack_apps.upsert_keeper_app ~keeper_name
+    (Slack_apps.Starting { bot_token = "xoxb-fixture-" ^ bot_app_id });
+  get (Slack_apps.claim_keeper_hello ~keeper_name ~bot ~app_id:(Some bot_app_id))
+;;
+
+let with_apps f =
+  let previous = Env_config_slack.connector_state () in
+  Fun.protect ~finally:(fun () ->
+    Slack_apps.set_keeper_apps ~folder_problems:[] [];
+    Env_config_slack.configure_connector previous)
+  @@ fun () ->
+  Env_config_slack.configure_connector Env_config_slack.Enabled;
+  Slack_apps.set_keeper_apps ~folder_problems:[] [];
+  List.iter (fun keeper -> open_app keeper ~workspace:team) [ operator_keeper; person_keeper ];
+  f ()
+;;
+
 (* An Admin with a linked account, a member with one, an Operator Keeper and
    the member's Person Keeper. *)
 let with_installation f =
   F.with_fixture_eio ~operator_keepers:[ operator_keeper ] (fun t ->
+    with_apps @@ fun () ->
     F.create_person_keeper t ~owner:t.worker_user_id ~keeper_id:"keeper-w" ~engine_name:person_keeper;
     link t ~person:t.admin_user_id ~account:"U0ADMIN1";
     link t ~person:t.worker_user_id ~account:"U0MEMBER1";
     link t ~person:t.player_user_id ~account:"U0PLAYER1";
+    let register keeper person account =
+      let registration =
+        get (Authz_slack_link.register_owner t.zone ~person
+          ~app_id:(get (Authz_types.Slack_app_id.of_string
+            (if String.equal keeper operator_keeper then "A0OPERATOR" else "A0PERSON")))
+          ~engine_name:(get (Authz_types.Engine_name.of_string keeper))
+          ~guard:(fun _ ~at_ms:_ -> Ok ())
+          ~draw:(fun () -> "owner-link") (proof account))
+      in
+      check bool "registered with the verified app" true (Result.is_ok registration)
+    in
+    register operator_keeper t.admin_user_id "U0ADMIN1";
+    register person_keeper t.worker_user_id "U0MEMBER1";
     f t)
 ;;
 
@@ -188,9 +227,9 @@ let a_disabled_owner_does_not_talk () =
 let links_are_not_in_force_without_accounts () =
   with_installation (fun t ->
     turn_accounts_off t;
-    check string "accounts off" "links_not_in_force"
+    check string "accounts off" "no_access_environment"
       (code (decide t ~keeper:operator_keeper "U0STRANGER")));
-  check string "a test with operator access" "links_not_in_force"
+  check string "a test with operator access" "test_operator"
     (code
        (A.decide Runtime_account_access.Test_operator_access ~keeper:operator_keeper
           ~sender_team_id:(Some team) ~sender_user_id:"U0STRANGER" ~place:in_general));
@@ -204,11 +243,21 @@ let links_are_not_in_force_without_accounts () =
 
 let skip_for_superuser () = if Unix.geteuid () = 0 then skip ()
 
-let grant (t : F.t) ~author ~keeper subject =
+let grant ?(generation = "grant-") (t : F.t) ~author ~keeper subject =
+  let engine_name = get (Authz_types.Engine_name.of_string keeper) in
+  let subject =
+    match (subject : Authz_slack_guest_event.subject) with
+    | Person { team_id; slack_user_id } ->
+      let binding, _ =
+        Option.get (Authz_state.slack_owner (Authz_zone.snapshot t.zone).state engine_name)
+      in
+      Authz_slack_guest_event.By_code { owner_link = binding.owner_link; team_id; slack_user_id }
+    | (Channel _ | By_code _) as value -> value
+  in
   match
     Authz_slack_guest.grant t.zone ~author
       ~engine_name:(get (Authz_types.Engine_name.of_string keeper))
-      ~subject ~draw:(fun () -> "grant-" ^ keeper)
+      ~subject ~draw:(fun () -> generation ^ keeper)
   with
   | Ok (_ : Authz_types.Slack_guest_grant_id.t) -> ()
   | Error error -> failf "no grant was written: %s" (Authz_slack_guest.error_to_string error)
@@ -219,6 +268,32 @@ let person_subject account =
     { team_id = get (Authz_types.Slack_team_id.of_string team)
     ; slack_user_id = get (Authz_types.Slack_user_id.of_string account)
     }
+;;
+
+let access_follows_the_verified_app_and_not_its_token () =
+  with_installation (fun t ->
+    let keeper = operator_keeper and guest = "U0STRANGER" in
+    grant t ~author:t.admin_user_id ~keeper (person_subject guest);
+    let exchange ~app ~token ~user =
+      let bot : Slack_app.bot_identity =
+        { bot_user_id = user; bot_app_id = app; team_id = team
+        ; bot_name = None; team_name = None }
+      in
+      Slack_apps.upsert_keeper_app ~keeper_name:keeper (Slack_apps.Starting { bot_token = token });
+      get (Slack_apps.claim_keeper_hello ~keeper_name:keeper ~bot ~app_id:(Some app))
+    in
+    let standing () = List.map (fun user -> code (decide t ~keeper user)) [ "U0ADMIN1"; guest ] in
+    exchange ~app:"A0OPERATOR" ~token:"rotated-credential" ~user:"U0ADMINBOT";
+    check (list string) "same app, new token" [ "linked_and_allowed"; "guest" ] (standing ());
+    exchange ~app:"A0NEWAPP" ~token:"other-app-credential" ~user:"U0NEWBOT";
+    check (list string) "new app in the same team"
+      [ "wrong_installation"; "wrong_installation" ] (standing ());
+    let pressed =
+      A.decide_presser (Runtime_account_access.Multi_account_zone t.zone)
+        ~keeper ~sender_team_id:(Some team) ~sender_user_id:"U0ADMIN1"
+    in
+    check string "the previous owner cannot approve on the new app"
+      "wrong_installation" (code pressed.decision))
 ;;
 
 let general_subject =
@@ -262,7 +337,7 @@ let fall_through ?(setup = fun (_ : F.t) -> ()) ?held ~account ~absent ~present 
   check string (label ^ ", granted") present (run ~granted:true)
 ;;
 
-(* RFC a-keeper-answers-its-slack-guests §3.1: only an account no link names
+(* RFC connector-requests-and-human-approval §3.2. Only an account no link names
    and a linked person the Keeper refuses become guests. A held unlink, a
    disabled person, a held revocation of the person and a person without the
    turn permission stay refused though a grant names them; a person the
@@ -306,15 +381,18 @@ let only_two_refusals_fall_through_to_a_guest_grant () =
    direct message is no channel, and an event that names no workspace of the
    writer matches no grant. A tool approval button is judged by the link
    alone. *)
-let a_channel_grant_lets_its_writers_in () =
+let a_channel_does_not_admit_its_writers () =
   with_installation (fun t ->
     grant t ~author:t.admin_user_id ~keeper:operator_keeper general_subject;
     let stranger ?team_id ?place () = code (decide t ?team_id ?place ~keeper:operator_keeper "U0STRANGER") in
-    check string "in the channel" "guest" (stranger ());
-    check string "a direct message" "guest_refused_not_a_guest" (stranger ~place:A.Direct_message ());
-    check string "the channel's workspace unknown" "guest_refused_not_a_guest"
+    check string "in the channel" "guest_refused_not_a_guest" (stranger ());
+    check string "a direct message" "guest_refused_not_a_guest"
+      (stranger ~place:(A.Direct_message (Some team)) ());
+    check string "a direct message of an unknown app" "wrong_installation"
+      (stranger ~place:(A.Direct_message None) ());
+    check string "the channel's workspace unknown" "wrong_installation"
       (stranger ~place:(A.Channel { team_id = None; channel_id = general }) ());
-    check string "a channel of that id in another workspace" "guest_refused_not_a_guest"
+    check string "a channel of that id in another workspace" "wrong_installation"
       (stranger ~place:(A.Channel { team_id = Some "T0OTHER"; channel_id = general }) ());
     check string "the writer's workspace unknown" "guest_refused_not_a_guest"
       (stranger ~team_id:None ());
@@ -386,23 +464,106 @@ let a_linked_person_is_judged_as_their_session () =
 (* ---- the turn finds its speaker when it starts ---- *)
 
 (* A DM to the Person Keeper's own app, as the gateway routes it. *)
-let dm_route ?(sender_team_id = Some team) account =
+let bound_route t keeper route =
+  let reference = Authz_record.Hash.to_hex (F.slack_owner_link t ~keeper) in
+  get (Keeper_continuation_channel.with_slack_registration route reference)
+;;
+
+let dm_route ?(sender_team_id = Some team) ?thread_ts (t : F.t) keeper account =
   match
     Keeper_continuation_channel.slack_direct_message ~sender_team_id
       ~direct_messages_team_id:team ~team_id:(Some team) ~channel_id:"D0WORKER"
-      ~thread_ts:None ~user_id:account
+      ~thread_ts ~user_id:account
   with
-  | Ok route -> route
+  | Ok route ->
+    let _, registration =
+      A.decide_with_registration (Runtime_account_access.Multi_account_zone t.zone)
+        ~keeper ~sender_team_id ~sender_user_id:account ~place:(Direct_message (Some team))
+    in
+    (match registration with
+     | Some reference -> get (Keeper_continuation_channel.with_slack_registration route reference)
+     | None -> route)
   | Error detail -> failf "the fixture route was refused: %s" detail
 ;;
 
+(* A channel message's route. The gateway leaves [sender_team_id] out of the
+   route of one that did not address the Keeper. *)
+let room_route ?sender_team_id t keeper account =
+  get
+    (Keeper_continuation_channel.slack ~sender_team_id ~team_id:(Some team)
+       ~channel_id:"C0ROOM" ~thread_ts:None ~user_id:account)
+  |> bound_route t keeper
+;;
+
+let files_follow_the_original_writer () =
+  with_installation @@ fun t ->
+  let keeper = operator_keeper and guest = "U0STRANGER" and owner = "U0ADMIN1" in
+  let environment = Runtime_account_access.Multi_account_zone t.zone in
+  let raw sender_team_id user_id =
+    get (Keeper_continuation_channel.slack ~sender_team_id ~team_id:(Some team)
+      ~channel_id:general ~thread_ts:None ~user_id)
+  in
+  let admitted ?(sender = team) user_id =
+    let sender_team_id = Some sender in
+    let route = raw sender_team_id user_id in
+    let _, registration =
+      A.decide_with_registration environment ~keeper ~sender_team_id ~sender_user_id:user_id
+        ~place:in_general
+    in
+    match registration with
+    | None -> route
+    | Some reference -> get (Keeper_continuation_channel.with_slack_registration route reference)
+  in
+  let token () = snd (Option.get (Slack_apps.open_keeper_bot ~keeper_name:keeper)) in
+  let read route = A.authorize_read ~keeper ~token:(token ()) route in
+  let owner_read = read (admitted owner) in
+  check bool "the owner can attach files" true (owner_read ());
+  check bool "an owner route must carry its original registration"
+    false (read (raw (Some team) owner) ());
+  let invite generation = grant ~generation t ~author:t.admin_user_id ~keeper (person_subject guest) in
+  invite "initial-";
+  let route = admitted guest in
+  let read_first = read route in
+  check bool "an invited writer can attach files" true (read_first ());
+  check bool "the message must carry the invitation" false (read (raw (Some team) guest) ());
+  check bool "a file grants no general posting rights" false
+    (A.may_post_reply environment ~keeper ~app_workspace:(Some team) route);
+  let invitation = get (Authz_types.Slack_guest_grant_id.of_string ("initial-" ^ keeper)) in
+  get (Authz_slack_guest.revoke t.zone ~author:t.admin_user_id invitation);
+  check bool "a transport retry must observe revocation" false (read_first ());
+  invite "next-";
+  check bool "a new invitation does not reopen an old download" false (read_first ());
+  check bool "a new message uses the new invitation" true (read (admitted guest) ());
+  let partner = "T0PARTNER" and user = "U0PARTNER" in
+  grant ~generation:"connect-" t ~author:t.admin_user_id ~keeper
+    (Authz_slack_guest_event.Person
+      { team_id = get (Authz_types.Slack_team_id.of_string partner)
+      ; slack_user_id = get (Authz_types.Slack_user_id.of_string user) });
+  let connected = admitted ~sender:partner user in
+  check bool "a Slack Connect writer keeps their home team" true (read connected ());
+  let bot, _ = Option.get (Slack_apps.open_keeper_bot ~keeper_name:keeper) in
+  let bot = { bot with bot_app_id = "A0NEWAPP"; bot_user_id = "U0NEWBOT" } in
+  Slack_apps.upsert_keeper_app ~keeper_name:keeper (Slack_apps.Starting { bot_token = "replacement" });
+  get (Slack_apps.claim_keeper_hello ~keeper_name:keeper ~bot ~app_id:(Some bot.bot_app_id));
+  check bool "an old token cannot fetch files" false (owner_read ());
+  check bool "even a new token cannot borrow the previous app's invitation" false
+    (read connected ())
+;;
+
+
 (* The owner check of a queued Slack message's turn, which carries no
-   dashboard person. *)
-let turn_owner ?route keeper =
+   dashboard person, or of the turn [woken_by] rows of the queue. *)
+let turn_owner ?route ?woken_by keeper =
+  let turn_kind, wake_reason =
+    match woken_by with
+    | None -> Turn_record.Direct, Keeper_registry.Chat_request
+    | Some rows -> Turn_record.Autonomous, Keeper_registry.Woken rows
+  in
   match
     Keeper_agent_run.resolve_turn_walk_owner ~keeper_name:keeper
-      ~turn_kind:Turn_record.Direct ~wake_reason:(Some Keeper_registry.Chat_request)
-      ~person_caller:None ~continuation_channel:route
+      ~turn_kind ~wake_reason:(Some wake_reason)
+      ~person_caller:None
+      ~chat_writer:(lazy (Keeper_chat_writer.of_route ~keeper_name:keeper route))
   with
   | Ok (Keeper_turn_driver.Person_keeper_turn { owner; _ }) ->
     "person " ^ Authz_types.User_id.to_string owner
@@ -410,7 +571,8 @@ let turn_owner ?route keeper =
   | Ok (Keeper_turn_driver.Fork_walk _) -> "fork"
   | Ok (Keeper_turn_driver.Patch_walk _) -> "patch walk"
   | Ok Keeper_turn_driver.One_shot_walk -> "one-shot"
-  | Ok (Keeper_turn_driver.Guest_walk (Person_host _ | Operator_host _)) -> "guest"
+  | Ok (Keeper_turn_driver.Person_keeper_guest_turn { owner; _ }) ->
+    "guest of " ^ Authz_types.User_id.to_string owner
   | Error (_ : Agent_core.Error.t) -> "refused"
 ;;
 
@@ -419,23 +581,23 @@ let person (user_id : Authz_types.User_id.t) = "person " ^ Authz_types.User_id.t
 let the_owner_s_slack_message_starts_their_keeper_s_turn () =
   with_installation (fun t ->
     check string "the owner's DM" (person t.worker_user_id)
-      (turn_owner ~route:(dm_route "U0MEMBER1") person_keeper))
+      (turn_owner ~route:(dm_route t person_keeper "U0MEMBER1") person_keeper))
 ;;
 
 let an_account_that_is_not_the_owner_starts_no_turn () =
   with_installation (fun t ->
     ignore (t : F.t);
-    check string "an unlinked account" "refused" (turn_owner ~route:(dm_route "U0STRANGER") person_keeper);
+    check string "an unlinked account" "refused" (turn_owner ~route:(dm_route t person_keeper "U0STRANGER") person_keeper);
     check string "the Admin's linked account" "refused"
-      (turn_owner ~route:(dm_route "U0ADMIN1") person_keeper);
+      (turn_owner ~route:(dm_route t person_keeper "U0ADMIN1") person_keeper);
     check string "no workspace named" "refused"
-      (turn_owner ~route:(dm_route ~sender_team_id:None "U0MEMBER1") person_keeper);
+      (turn_owner ~route:(dm_route t person_keeper ~sender_team_id:None "U0MEMBER1") person_keeper);
     check string "no route" "refused" (turn_owner person_keeper))
 ;;
 
 let an_unlink_while_the_message_waits_stops_the_turn () =
   with_installation (fun t ->
-    let route = dm_route "U0MEMBER1" in
+    let route = dm_route t person_keeper "U0MEMBER1" in
     check string "linked when it arrived" (person t.worker_user_id) (turn_owner ~route person_keeper);
     (match
        Authz_slack_link.unlink t.zone ~person:t.worker_user_id
@@ -446,23 +608,670 @@ let an_unlink_while_the_message_waits_stops_the_turn () =
     check string "unlinked before it started" "refused" (turn_owner ~route person_keeper))
 ;;
 
-(* A guest is answered outside the Keeper's turns: a queued message of an
-   account that is now a guest starts no turn. *)
-let a_guest_s_message_starts_no_turn () =
+(* A person Keeper's guest opens a turn of that Keeper, which asks for its
+   accounts as the owner's guest; a grant revoked while the message waits
+   opens none (RFC connector-requests-and-human-approval §3.4). *)
+let a_guest_s_message_is_a_guest_turn_of_the_owner_s_keeper () =
   with_installation (fun t ->
     grant t ~author:t.worker_user_id ~keeper:person_keeper (person_subject "U0STRANGER");
     check string "the gate sees a guest" "guest"
-      (code (decide t ~place:A.Direct_message ~keeper:person_keeper "U0STRANGER"));
-    check string "the turn" "refused" (turn_owner ~route:(dm_route "U0STRANGER") person_keeper))
+      (code (decide t ~place:(A.Direct_message (Some team)) ~keeper:person_keeper "U0STRANGER"));
+    let initial = dm_route t person_keeper "U0STRANGER" in
+    check string "the turn" ("guest of " ^ Authz_types.User_id.to_string t.worker_user_id)
+      (turn_owner ~route:initial person_keeper);
+    (match
+       Authz_slack_guest.revoke t.zone ~author:t.worker_user_id
+         (get (Authz_types.Slack_guest_grant_id.of_string ("grant-" ^ person_keeper)))
+     with
+     | Ok () -> ()
+     | Error error -> failf "the revoke was refused: %s" (Authz_slack_guest.error_to_string error));
+    check string "the grant revoked before the turn" "refused"
+      (turn_owner ~route:initial person_keeper))
 ;;
 
-let an_operator_keeper_s_turn_does_not_read_the_route () =
+(* An Operator Keeper reads its writer too (RFC
+   connector-requests-and-human-approval §3.4): a writer it allows
+   and its guest run its turn, and a writer it refuses starts none. A turn
+   with no chat route runs as before. *)
+let an_operator_keeper_s_turn_reads_its_writer () =
+  with_installation (fun t ->
+    check string "the Admin's DM" "fleet" (turn_owner ~route:(dm_route t operator_keeper "U0ADMIN1") operator_keeper);
+    check string "a member it refuses" "refused"
+      (turn_owner ~route:(dm_route t operator_keeper "U0MEMBER1") operator_keeper);
+    check string "a stranger" "refused" (turn_owner ~route:(dm_route t operator_keeper "U0STRANGER") operator_keeper);
+    check string "no route" "fleet" (turn_owner operator_keeper);
+    grant t ~author:t.admin_user_id ~keeper:operator_keeper (person_subject "U0STRANGER");
+    let initial = dm_route t operator_keeper "U0STRANGER" in
+    check string "the stranger, now its guest" "fleet"
+      (turn_owner ~route:initial operator_keeper);
+    (match
+       Authz_slack_guest.revoke t.zone ~author:t.admin_user_id
+         (get (Authz_types.Slack_guest_grant_id.of_string ("grant-" ^ operator_keeper)))
+     with
+     | Ok () -> ()
+     | Error error -> failf "the revoke was refused: %s" (Authz_slack_guest.error_to_string error));
+    check string "the guest's grant revoked before the turn" "refused"
+      (turn_owner ~route:initial operator_keeper))
+;;
+
+(* Messages waiting in a Keeper's queue share a turn only when their writer
+   and route agree ({!Keeper_chat_operation_batch}). A guest's two replies
+   in one thread are one turn, each judged a guest's at the turn start; the
+   owner's reply between them and the guest's after it are turns of their
+   own (RFC connector-requests-and-human-approval §3.4). A guest's
+   message shows its turn as the owner's does: ⏳ while it runs, then ✅,
+   or ❌ when its answer could not be posted (§6 tests 1 and 8). *)
+let a_guest_s_messages_share_a_turn_and_the_owner_s_do_not () =
+  with_installation (fun t ->
+    grant t ~author:t.admin_user_id ~keeper:operator_keeper (person_subject "U0STRANGER");
+    let module Store = Keeper_chat_operation_store in
+    let ok label = function
+      | Ok value -> value
+      | Error error -> failf "%s: %s" label (Store.error_to_string error)
+    in
+    let store = ok "open" (Store.open_or_create ~path:(Filename.concat t.root "operations.sqlite3")) in
+    Fun.protect ~finally:(fun () -> ignore (Store.close store : (unit, Store.error) result))
+    @@ fun () ->
+    let root = "1710000000.000100" in
+    (* The source the Slack gateway's delivery is queued with
+       ({!Gate_keeper_backend}). *)
+    let submit account ts =
+      let source =
+        match
+          Keeper_chat_operation_payload.source_to_json ~submitted_by:account
+            ~thread_id:operator_keeper ~continuation_channel:(dm_route t operator_keeper ~thread_ts:root account)
+            ~surface:
+              (Surface_ref.Slack
+                 { team_id = Some team; channel_id = "D0WORKER"; channel_name = None
+                 ; thread_ts = Some root })
+            ~channel:"slack" ~channel_user_id:account ~channel_user_name:account
+            ~channel_workspace_id:team ~conversation_id:(Some "D0WORKER")
+            ~external_message_id:(Some ts) ~workspace_id:(Some team) ~extra_mentions:[]
+            ~sender_keeper:None ~user_row_origin:Keeper_chat_store.Needs_append
+        with
+        | Ok source -> source
+        | Error detail -> failf "no source: %s" detail
+      in
+      let input =
+        Keeper_chat_operation_payload.input_to_json ~message:ts ~user_blocks:[]
+          ~turn_instructions:None ~surface_context:None ~attachments:[]
+      in
+      match
+        ok "submit"
+          (Store.submit store ~now:1.0
+             ~operation_id:(get (Keeper_chat_operation.Operation_id.of_string ts)) ~source ~input)
+      with
+      | Store.Accepted (_ : Keeper_chat_operation.t) -> ()
+      | Store.Existing (_ : Keeper_chat_operation.t) -> fail "a replay"
+    in
+    let judged (member : Keeper_chat_operation.t) =
+      match Keeper_chat_operation_payload.source_of_json member.source with
+      | Error detail -> failf "an unreadable source: %s" detail
+      | Ok source ->
+        (match
+           Keeper_chat_writer.of_route ~keeper_name:operator_keeper
+             (Some source.continuation_channel)
+         with
+         | Slack_turn_admission_laws.Guest -> "guest"
+         | Slack_turn_admission_laws.Allowed (_ : Authz_types.User_id.t) -> "allowed"
+         | Slack_turn_admission_laws.Refused | Slack_turn_admission_laws.Zone_unreadable
+         | Slack_turn_admission_laws.Links_off | Slack_turn_admission_laws.No_environment
+         | Slack_turn_admission_laws.Not_slack -> "refused")
+    in
+    let mark_label = function
+      | Server_slack_turn_reactions.Received -> "received"
+      | Server_slack_turn_reactions.Working -> "working"
+      | Server_slack_turn_reactions.Answered -> "answered"
+      | Server_slack_turn_reactions.Failed -> "failed"
+      | Server_slack_turn_reactions.Stopped -> "stopped"
+    in
+    (* The message a member's reactions go on. *)
+    let marked (member : Keeper_chat_operation.t) =
+      match Server_slack_turn_reactions.target_of_source member.source with
+      | Some { Server_slack_turn_reactions.channel_id; message_ts; _ } -> channel_id ^ "/" ^ message_ts
+      | None -> "no message"
+    in
+    let marks members =
+      List.map
+        (fun ((_ : Keeper_chat_operation.t), mark) -> mark_label mark)
+        (Server_slack_turn_reactions.marks_of_batch members)
+    in
+    (* One turn: each member's id, writer at the turn start and marked
+       message, then each member's mark while it runs and after [settle]
+       ends it. *)
+    let next_turn settle =
+      match ok "claim" (Store.claim_next ~batch:Keeper_chat_operation_batch.select store ~now:2.0) with
+      | None -> fail "no turn waits"
+      | Some head ->
+        let members () = ok "members" (Store.batch_operations store ~operation_id:head.operation_id) in
+        let running = members () in
+        let (_ : Keeper_chat_operation.t) = ok "settle" (settle head.operation_id) in
+        ( List.map
+            (fun (member : Keeper_chat_operation.t) ->
+              String.concat " "
+                [ Keeper_chat_operation.Operation_id.to_string member.operation_id
+                ; judged member
+                ; marked member
+                ])
+            running
+        , marks running
+        , marks (members ()) )
+    in
+    let answered operation_id =
+      Store.succeed_running store ~now:2.5 ~operation_id ~outcome_ref:"answered"
+    in
+    let not_posted operation_id =
+      Store.fail_running store ~now:2.5 ~operation_id ~kind:Keeper_chat_operation.Delivery_failed
+        ~detail:"the answer was not posted" ~outcome_ref:None
+    in
+    let turn = triple (list string) (list string) (list string) in
+    submit "U0STRANGER" "1710000000.000101";
+    submit "U0STRANGER" "1710000000.000102";
+    submit "U0ADMIN1" "1710000000.000103";
+    submit "U0STRANGER" "1710000000.000104";
+    check turn "the guest's two replies"
+      ( [ "1710000000.000101 guest D0WORKER/1710000000.000101"
+        ; "1710000000.000102 guest D0WORKER/1710000000.000102"
+        ]
+      , [ "working"; "working" ]
+      , [ "answered"; "answered" ] )
+      (next_turn answered);
+    check turn "the owner's"
+      ([ "1710000000.000103 allowed D0WORKER/1710000000.000103" ], [ "working" ], [ "answered" ])
+      (next_turn answered);
+    check turn "the guest's after it, whose answer was not posted"
+      ([ "1710000000.000104 guest D0WORKER/1710000000.000104" ], [ "working" ], [ "failed" ])
+      (next_turn not_posted))
+;;
+
+(* An Operator Keeper that cannot read the zone does not know whether the
+   writer is its guest, so it refuses the turn as uncertain. A turn with no
+   chat writer to judge runs as before. *)
+let an_operator_keeper_refuses_a_turn_it_cannot_place () =
   with_installation (fun t ->
     ignore (t : F.t);
-    check string "the Admin's DM" "fleet" (turn_owner ~route:(dm_route "U0ADMIN1") operator_keeper))
+    let judged writer =
+      match
+        Keeper_agent_run.resolve_turn_walk_owner ~keeper_name:operator_keeper
+          ~turn_kind:Turn_record.Direct ~wake_reason:(Some Keeper_registry.Chat_request)
+          ~person_caller:None ~chat_writer:(Lazy.from_val writer)
+      with
+      | Ok (Keeper_turn_driver.Fleet_keeper_turn _) -> "fleet"
+      | Ok (_ : Keeper_turn_driver.walk_owner) -> "another walk"
+      | Error error -> Agent_core.Error.to_string error
+    in
+    let uncertain =
+      Agent_core.Error.to_string
+        (Keeper_turn_driver.account_refused
+           (Runtime_account_access.Turn_refused
+              (Authz_keeper_turn.Denied Authz_decision.Authorization_uncertain)))
+    in
+    check string "a zone it cannot read" uncertain (judged Slack_turn_admission_laws.Zone_unreadable);
+    check string "no access environment" uncertain (judged Slack_turn_admission_laws.No_environment);
+    check string "no chat writer" "fleet" (judged Slack_turn_admission_laws.Not_slack);
+    check bool "an Autonomous turn reads no writer" true
+      (match
+         Keeper_agent_run.resolve_turn_walk_owner ~keeper_name:operator_keeper
+           ~turn_kind:Turn_record.Autonomous ~wake_reason:(Some Keeper_registry.Proactive_tick)
+           ~person_caller:None
+           ~chat_writer:(lazy (fail "an Autonomous turn forced the chat writer"))
+       with
+       | Ok (Keeper_turn_driver.Fleet_keeper_turn _) -> true
+       | Ok (_ : Keeper_turn_driver.walk_owner) | Error (_ : Agent_core.Error.t) -> false))
+;;
+
+(* A person Keeper's turn with no masc person and a route that is not
+   Slack's names nobody it could run as. *)
+let a_person_keeper_s_turn_from_another_connector_starts_no_turn () =
+  with_installation (fun t ->
+    ignore (t : F.t);
+    let route =
+      get
+        (Keeper_continuation_channel.discord ~guild_id:(Some "G1") ~channel_id:"C1"
+           ~parent_channel_id:None ~thread_id:None ~user_id:"D0MEMBER1" ())
+    in
+    check string "a Discord route" "refused" (turn_owner ~route person_keeper))
+;;
+
+let a_guest_answer_is_bound_to_its_original_grant () =
+  with_installation (fun t ->
+    let keeper = operator_keeper and guest = "U0STRANGER" in
+    let environment = Runtime_account_access.Multi_account_zone t.zone in
+    let invite generation =
+      grant ~generation t ~author:t.admin_user_id ~keeper (person_subject guest)
+    in
+    let stop account =
+      get (A.may_stop_own environment ~keeper ~sender_team_id:(Some team)
+             ~sender_user_id:account ~place:(A.Direct_message (Some team)))
+    in
+    let post route check = check environment ~keeper ~app_workspace:(Some team) route in
+    let before = dm_route t keeper guest in
+    check bool "no guest stop without a grant" false (Option.is_some (stop guest));
+    invite "grant-";
+    let route = dm_route t keeper guest in
+    let first = stop guest in
+    check bool "a guest may stop their own work" true (Option.is_some first);
+    check bool "a guest cannot stop the owner" false (A.same_registration first (stop "U0ADMIN1"));
+    check bool "guest answer" true (post route A.may_post_guest_reply);
+    check bool "guest notice" true (post route A.may_post_notice);
+    check bool "no notice for a guest without the original tag" false
+      (post before A.may_post_notice);
+    let shared = room_route ~sender_team_id:team t keeper "U0ADMIN1" in
+    check bool "notice for a channel owner" true (post shared A.may_post_notice);
+    check bool "a different app cannot send a notice" false
+      (A.may_post_notice environment ~keeper ~app_workspace:(Some "TOTHER") shared);
+    check bool "legacy route" false (post before A.may_post_guest_reply);
+    check bool "guest cannot post as owner" false (post route A.may_post_reply);
+    check bool "guest cannot approve tools" false (post route A.may_post_approval);
+    check bool "owner cannot impersonate a guest" false
+      (post (dm_route t keeper "U0ADMIN1") A.may_post_guest_reply);
+    check bool "work cannot go to another app" false
+      (A.may_post_guest_reply environment ~keeper ~app_workspace:(Some "TOTHER") route);
+    check bool "no general guest posts" true
+      (Result.is_error (Keeper_chat_writer.takes_posts ~keeper_name:keeper (Some route)));
+    (match Authz_slack_guest.revoke t.zone ~author:t.admin_user_id
+             (get (Authz_types.Slack_guest_grant_id.of_string ("grant-" ^ keeper))) with
+     | Ok () -> ()
+     | Error error -> fail (Authz_slack_guest.error_to_string error));
+    check bool "revoked" false (post route A.may_post_guest_reply);
+    check bool "no more stops" false (Option.is_some (stop guest));
+    invite "next-";
+    check bool "a new grant cannot withdraw old work" false (A.same_registration first (stop guest));
+    check bool "a new grant cannot deliver old work" false (post route A.may_post_guest_reply);
+    check bool "a new grant cannot inherit a notice" false (post route A.may_post_notice);
+    check string "a new grant cannot open old work" "refused" (turn_owner ~route keeper);
+    let current = dm_route t keeper guest in
+    check bool "new work is deliverable" true (post current A.may_post_guest_reply);
+    let reviewed () =
+      A.current_guest_of_reviewer environment ~keeper ~app_workspace:team
+        ~reviewer:(Authz_types.User_id.to_string t.admin_user_id) current
+    in
+    check bool "current owner can review this guest's request" true (reviewed ());
+    let assign_admin by event =
+      commit t ~author:(Authz_records.Author.Authenticated (Authz_types.Principal.Human by))
+        ~kind:Authz_record.Kind.Admin_assignment (get (Authz_admin_event.to_body event))
+    in
+    assign_admin t.admin_user_id (Granted { user_id = t.worker_user_id });
+    assign_admin t.worker_user_id (Revoked { user_id = t.admin_user_id; cause = Operational });
+    check bool "losing review permission cancels the effect" false (reviewed ()))
+;;
+
+let approvals_are_private_to_the_live_owner () =
+  with_installation (fun t ->
+    let may_post ?(keeper = operator_keeper) ?(workspace = Some team) route =
+      A.may_post_approval (Runtime_account_access.Multi_account_zone t.zone)
+        ~keeper ~app_workspace:workspace route
+    in
+    let reply ?(workspace = Some team) route =
+      A.may_post_reply (Runtime_account_access.Multi_account_zone t.zone)
+        ~keeper:operator_keeper ~app_workspace:workspace route
+    in
+    let owner = dm_route t operator_keeper "U0ADMIN1" in
+    check bool "owner response" true (reply owner);
+    check bool "no app" false (reply ~workspace:None owner);
+    check bool "installation changed" false (reply ~workspace:(Some "TOTHER") owner);
+    check bool "different sender" false (reply (dm_route t operator_keeper "U0STRANGER"));
+    check bool "no sender team" false (reply (dm_route t operator_keeper ~sender_team_id:None "U0ADMIN1"));
+    check bool "owner DM" true (may_post owner);
+    check bool "another workspace" false (may_post ~workspace:(Some "TOTHER") owner);
+    check bool "installation unavailable" false (may_post ~workspace:None owner);
+    check bool "no sender workspace" false (may_post (dm_route t operator_keeper ~sender_team_id:None "U0ADMIN1"));
+    check bool "other account" false (may_post (dm_route t operator_keeper "U0STRANGER"));
+    let personal = dm_route t person_keeper "U0MEMBER1" in
+    check bool "person Keeper" false (may_post ~keeper:person_keeper personal);
+    (match Keeper_tool_approval_gate.origin_of_channel ~keeper_name:person_keeper personal with
+     | Slack { authorize; _ } ->
+       check bool "the personal owner can still review on the dashboard" true (authorize ())
+     | Non_slack -> fail "the personal owner's Slack route lost its scope");
+    let shared = room_route ~sender_team_id:team t operator_keeper "U0ADMIN1" in
+    check bool "owner in a shared channel" false (may_post shared);
+    check bool "ordinary answer in a channel" true (reply shared);
+    ignore (get (Authz_slack_link.unlink t.zone ~person:t.admin_user_id
+      (get (Authz_types.Slack_link_id.of_string "link-u0admin1"))));
+    check bool "disconnect after the turn started" false (may_post owner);
+    check bool "no further previews after unlink" false (reply owner);
+    check bool "no further channel posts" false (reply shared))
+;;
+
+let a_queued_operation_cannot_cross_registrations () =
+  with_installation (fun t ->
+    let keeper = operator_keeper and account = "U0ADMIN1" in
+    let old = dm_route t keeper account in
+    let route_without_registration =
+      get (Keeper_continuation_channel.slack_direct_message ~sender_team_id:(Some team)
+        ~direct_messages_team_id:team ~team_id:(Some team)
+        ~channel_id:"D0WORKER" ~thread_ts:None ~user_id:account)
+    in
+    let check_route label allowed route =
+      let live = Runtime_account_access.Multi_account_zone t.zone in
+      let post check = check live ~keeper ~app_workspace:(Some team) route in
+      let token = get (Slack_apps.bot_token_for ~keeper_name:keeper) in
+      check bool (label ^ " tool access") allowed (A.authorize_reply ~keeper ~token route ());
+      check bool (label ^ " answer") allowed (post A.may_post_reply);
+      check bool (label ^ " notice") allowed (post A.may_post_notice);
+      check bool (label ^ " approval") allowed (post A.may_post_approval);
+      check string (label ^ " queued turn") (if allowed then "fleet" else "refused")
+        (turn_owner ~route keeper)
+    in
+    check_route "legacy" false route_without_registration;
+    check_route "before" true old;
+    let install app_id =
+      let bot : Slack_app.bot_identity =
+        { bot_user_id = "U0ADMINBOT"; bot_app_id = app_id; team_id = team
+        ; bot_name = None; team_name = None }
+      in
+      Slack_apps.upsert_keeper_app ~keeper_name:keeper
+        (Slack_apps.Starting { bot_token = "xoxb-fixture-" ^ app_id });
+      get (Slack_apps.claim_keeper_hello ~keeper_name:keeper ~bot ~app_id:(Some app_id));
+      let registration = get (Authz_slack_link.register_owner t.zone ~person:t.admin_user_id
+        ~engine_name:(get (Authz_types.Engine_name.of_string keeper))
+        ~app_id:(get (Authz_types.Slack_app_id.of_string app_id))
+        ~guard:(fun _ ~at_ms:_ -> Ok ()) ~draw:(fun () -> "owner-link") (proof account)) in
+      check bool "same owner reauthenticates" true (Result.is_ok registration)
+    in
+    install "A0OPERATOR";
+    check_route "same app" true old;
+    install "AREPLACED";
+    check_route "after replacement" false old;
+    check_route "replacement" true (dm_route t keeper account);
+    (* A running turn still carries the same principal. The newly registered
+       app in this workspace must never supply data to that turn. *)
+    let config = Workspace.default_config t.base_path in
+    let meta = get (Masc_test_deps.meta_of_json_fixture
+      (`Assoc [ "name", `String keeper; "trace_id", `String "previous-slack-app" ])) in
+    let refused label fields =
+      let result =
+        Keeper_tool_in_process_runtime.handle_surface_read_with_outcome
+          ~config ~meta ~continuation_channel:(Some old)
+          ~principal:(Outside_text_laws.Person t.admin_user_id)
+          ~args:(`Assoc (("surface", `String "slack") :: fields))
+      in
+      let body = Yojson.Safe.from_string result.raw_output in
+      check string ("old turn cannot read " ^ label) "precondition_failed"
+        Yojson.Safe.Util.(member "error_code" body |> to_string)
+    in
+    let mode value = "mode", `String value in
+    let channel = "channel_id", `String general in
+    refused "messages" [ mode "messages"; channel ];
+    refused "thread" [ mode "thread"; channel; "thread_ts", `String "1700000000.000100" ];
+    refused "emojis" [ mode "emojis" ];
+    refused "local history" [ mode "local" ];
+    refused "default history" [];
+    let post =
+      Keeper_tool_in_process_runtime.handle_surface_post_with_outcome
+        ~config ~meta ~continuation_channel:old
+        ~args:(`Assoc [ "surface", `String "slack"; channel; "content", `String "hello"
+                     ; "mention_user_ids", `List [ `String "U0SILENT" ] ])
+        ()
+    in
+    check bool "the old turn cannot look up a member through the replacement app" true
+      (post.disposition = Tool_result.Failed Tool_result.Policy_rejection
+       && post.failure_effect_disposition = Tool_result.Proven_pre_effect);
+    install "A0OPERATOR";
+    check_route "after restoring the first app" false old;
+    check_route "restored" true (dm_route t keeper account))
+;;
+
+let operator_slack_turn_rechecks_owner () =
+  with_installation (fun t ->
+    let route = dm_route t operator_keeper "U0ADMIN1" in
+    let run () = turn_owner ~route operator_keeper in
+    check string "the registered owner" "fleet" (run ());
+    link t ~person:t.admin_user_id ~account:"U0ALSOADMIN";
+    check string "another linked account" "refused"
+      (turn_owner ~route:(dm_route t operator_keeper "U0ALSOADMIN") operator_keeper);
+    ignore (get (Authz_slack_link.unlink t.zone ~person:t.admin_user_id
+      (get (Authz_types.Slack_link_id.of_string "link-u0admin1"))));
+    check string "owner disconnected while queued" "refused" (run ());
+    check bool "the first registration stays reserved" true
+      (Result.is_error (Authz_slack_link.register_owner t.zone ~person:t.admin_user_id
+        ~app_id:(get (Authz_types.Slack_app_id.of_string "A0OPERATOR"))
+        ~engine_name:(get (Authz_types.Engine_name.of_string operator_keeper))
+        ~guard:(fun _ ~at_ms:_ -> Ok ())
+        ~draw:(fun () -> "another-link") (proof "U0ALSOADMIN"))))
+;;
+
+let unlink_admin (t : F.t) =
+  get
+    (Authz_slack_link.unlink t.zone ~person:t.admin_user_id
+       (get (Authz_types.Slack_link_id.of_string "link-u0admin1")))
+;;
+
+let a_read_waits_for_its_registration () =
+  with_installation (fun t ->
+    let keeper = operator_keeper and clock = Eio_mock.Clock.make () in
+    let route = dm_route t keeper "U0ADMIN1" in
+    let bot, token = Option.get (Slack_apps.open_keeper_bot ~keeper_name:keeper) in
+    let verifying bot_token =
+      Slack_apps.upsert_keeper_app ~keeper_name:keeper (Slack_apps.Starting { bot_token })
+    in
+    let hello () =
+      get (Slack_apps.claim_keeper_hello ~keeper_name:keeper ~bot ~app_id:(Some bot.bot_app_id))
+    in
+    let calls = ref 0 in
+    let read query =
+      A.with_verified_read ~keeper ~clock:(Some clock) route (fun ~token:_ ~authorize ->
+        incr calls; query authorize)
+    in
+    let waiting operation resume =
+      Eio.Switch.run @@ fun sw ->
+      let result = Eio.Fiber.fork_promise ~sw operation in
+      check bool "verification holds the result" false (Eio.Promise.is_resolved result);
+      resume ();
+      Eio.Promise.await_exn result
+    in
+    verifying token;
+    let first = waiting (fun () -> read (fun authorize -> authorize ())) (fun () ->
+      check int "no early query" 0 !calls;
+      hello ()) in
+    check bool "the original registration reads" true (first = Ok true);
+    let second = waiting (fun () ->
+      read (fun _ -> verifying token; "history")) hello in
+    check bool "the completed query survives verification" true (second = Ok "history");
+    check int "one query per read" 2 !calls;
+    let limit = Slack_rest_client.default_http_timeout_sec in
+    let start = Eio.Time.now clock in
+    let expired = waiting (fun () ->
+      read (fun authorize ->
+        Eio_mock.Clock.set_time clock (start +. limit /. 2.);
+        verifying token;
+        check bool "no request after the deadline" false (authorize ());
+        hello ();
+        check bool "a later hello cannot revive the failed read" false (authorize ())))
+      (fun () -> Eio_mock.Clock.advance clock)
+    in
+    check bool "timeout is not a revocation" true (expired = Error A.Read_verification_timed_out);
+    check (float 0.) "one shared verification deadline" (start +. limit) (Eio.Time.now clock);
+    let rotated = waiting (fun () ->
+      read (fun _ -> verifying "rotated-fixture-token"; "private")) hello in
+    check bool "a different token cannot release earlier data" true (rotated = Error A.Read_withdrawn);
+    verifying token;
+    check bool "without a clock the app is temporarily unavailable" true
+      (A.with_verified_read ~keeper ~clock:None route
+         (fun ~token:_ ~authorize:_ -> fail "no early query") = Error A.Read_unavailable);
+    let revoked = waiting (fun () -> read (fun _ -> fail "the link is gone"))
+      (fun () -> unlink_admin t; hello ()) in
+    check bool "reopening cannot restore a revoked link" true (revoked = Error A.Read_withdrawn);
+    check int "verification never replays a request" 4 !calls)
+;;
+
+let a_guest_read_requires_the_original_invitation () =
+  with_installation (fun t ->
+    let keeper = operator_keeper and guest = "U0STRANGER" in
+    let invite generation =
+      grant ~generation t ~author:t.admin_user_id ~keeper (person_subject guest)
+    in
+    let read route = A.with_verified_read ~keeper ~clock:None route in
+    let refused route =
+      read route (fun ~token:_ ~authorize:_ -> fail "no read without its original sender")
+    in
+    let before = dm_route t keeper guest in
+    invite "first-";
+    let dm = dm_route t keeper guest in
+    let _, registration =
+      A.decide_with_registration (Runtime_account_access.Multi_account_zone t.zone)
+        ~keeper ~sender_team_id:(Some team) ~sender_user_id:guest ~place:in_general
+    in
+    let channel =
+      get (Keeper_continuation_channel.slack ~sender_team_id:(Some team) ~team_id:(Some team)
+             ~channel_id:general ~thread_ts:(Some "1700000000.000100") ~user_id:guest)
+    in
+    let thread =
+      get (Keeper_continuation_channel.with_slack_registration channel (Option.get registration))
+    in
+    let allowed route =
+      read route (fun ~token ~authorize ->
+        check bool "a guest read grants no reaction" false (A.authorize_action ~keeper ~token route ());
+        authorize ()) = Ok true
+    in
+    check bool "guest thread" true (allowed thread);
+    check bool "guest DM" true (allowed dm);
+    check bool "a missing registration cannot inherit the invitation" true
+      (refused before = Error A.Read_withdrawn);
+    check bool "an unreadable zone blocks the first query" true
+      (F.with_unreadable_zone (fun () -> refused thread) = Error A.Read_unavailable);
+    let unavailable = read thread (fun ~token:_ ~authorize ->
+      F.with_unreadable_zone (fun () -> check bool "no lookup" false (authorize ()));
+      check bool "access recovery cannot release an unverified page" false (authorize ()))
+    in
+    check bool "uncertainty is not revocation" true (unavailable = Error A.Read_unavailable);
+    let withdrawn = read thread (fun ~token:_ ~authorize ->
+      check bool "the first page may start" true (authorize ());
+      get (Authz_slack_guest.revoke t.zone ~author:t.admin_user_id
+             (get (Authz_types.Slack_guest_grant_id.of_string ("first-" ^ keeper))));
+      check bool "no lookup after revocation" false (authorize ());
+      "unreleased page")
+    in
+    check bool "no revoked result" true (withdrawn = Error A.Read_withdrawn);
+    check bool "no read after revocation" true (refused dm = Error A.Read_withdrawn);
+    invite "next-";
+    check bool "a new invitation cannot reopen the old thread" true
+      (refused thread = Error A.Read_withdrawn);
+    let current = dm_route t keeper guest in
+    check bool "the new invitation works" true (allowed current);
+    let replaced = read current (fun ~token:_ ~authorize:_ ->
+      open_app keeper ~workspace:"TOTHER";
+      "unreleased history")
+    in
+    check bool "recheck the app even on a local read" true (replaced = Error A.Read_withdrawn))
+;;
+
+let slack_read_modes_share_the_verification_deadline () =
+  with_installation (fun t ->
+    let keeper = operator_keeper and clock = Eio_mock.Clock.make () in
+    let continuation_channel = Some (dm_route t keeper "U0ADMIN1") in
+    let config = Workspace.default_config t.F.base_path in
+    let meta = get (Masc_test_deps.meta_of_json_fixture
+      (`Assoc [ "name", `String keeper; "trace_id", `String "slack-read" ])) in
+    let snapshot = Eio_context.snapshot_state () in
+    Fun.protect ~finally:(fun () -> Eio_context.restore_state snapshot) @@ fun () ->
+    Eio_context.set_clock (clock :> float Eio.Time.clock_ty Eio.Resource.t);
+    let token = get (Slack_apps.bot_token_for ~keeper_name:keeper) in
+    Slack_apps.upsert_keeper_app ~keeper_name:keeper (Slack_apps.Starting { bot_token = token });
+    let timed_out (label, fields) =
+      Eio.Switch.run @@ fun sw ->
+      let result = Eio.Fiber.fork_promise ~sw (fun () ->
+        Keeper_tool_in_process_runtime.handle_surface_read_with_outcome
+          ~config ~meta ~continuation_channel
+          ~principal:(Outside_text_laws.Person t.admin_user_id)
+          ~args:(`Assoc (("surface", `String "slack") :: fields))) in
+      check bool (label ^ " waits for verification") false (Eio.Promise.is_resolved result);
+      Eio_mock.Clock.advance clock;
+      let result = Eio.Promise.await_exn result in
+      let body = Yojson.Safe.from_string result.raw_output in
+      check string label "timeout" Yojson.Safe.Util.(member "error_code" body |> to_string)
+    in
+    let mode value = "mode", `String value and channel = "channel_id", `String general in
+    List.iter timed_out
+      [ "messages", [mode "messages"; channel]
+      ; "thread", [mode "thread"; channel; "thread_ts", `String "1700000000.000100"]
+      ; "emoji", [mode "emojis"]
+      ; "history", [mode "local"]
+      ; "default history", [] ])
+;;
+
+let a_channel_observation_only_authorizes_the_owner_s_operator_post () =
+  with_installation (fun t ->
+    let environment = Runtime_account_access.Multi_account_zone t.zone in
+    let keeper = operator_keeper in
+    let post ?(app_workspace = Some team) ~keeper route =
+      A.may_act_from_turn environment ~keeper ~app_workspace route
+    in
+    let route = room_route t keeper "U0ADMIN1" in
+    check bool "observed owner message" true (post ~keeper route);
+    check bool "an observation is not a request to read" true
+      (A.with_verified_read ~keeper ~clock:None route
+         (fun ~token:_ ~authorize:_ -> fail "an observation must not start a read")
+       = Error A.Read_withdrawn);
+    check bool "not a direct answer" false
+      (A.may_post_reply environment ~keeper ~app_workspace:(Some team) route);
+    check bool "not an approval" false
+      (A.may_post_approval environment ~keeper ~app_workspace:(Some team) route);
+    check bool "unknown DM sender" false
+      (post ~keeper (dm_route ~sender_team_id:None t keeper "U0ADMIN1"));
+    check bool "another Slack account" false (post ~keeper (room_route t keeper "U0STRANGER"));
+    check bool "the member's Keeper does not wake" false
+      (post ~keeper:person_keeper (room_route t person_keeper "U0MEMBER1"));
+    check bool "different app workspace" false (post ~keeper ~app_workspace:(Some "TOTHER") route);
+    check bool "app unavailable" false (post ~keeper ~app_workspace:None route);
+    let token = get (Slack_apps.bot_token_for ~keeper_name:keeper) in
+    check bool "post at send time" true (A.authorize_action ~keeper ~token route ());
+    check bool "another token" false (A.authorize_action ~keeper ~token:"retired" route ());
+    check bool "unbound observation" false
+      (post ~keeper (get (Keeper_continuation_channel.slack ~sender_team_id:None
+       ~team_id:(Some team) ~channel_id:"C0ROOM" ~thread_ts:None ~user_id:"U0ADMIN1")));
+    check bool "the channel still takes posts" true
+      (Result.is_ok (Keeper_chat_writer.takes_posts ~keeper_name:keeper (Some route)));
+    unlink_admin t;
+    check bool "no post after owner unlink" false (post ~keeper route))
+;;
+
+(* A refused autonomous turn would leave the row that woke it in the queue,
+   to be picked and refused again on every cycle. *)
+let a_wake_with_a_slack_route_opens_the_operator_keeper_s_turn () =
+  with_installation (fun t ->
+    let woken route =
+      turn_owner operator_keeper ~route
+        ~woken_by:[ Keeper_event_queue.Connector_attention { event_id = "event-1"; channel = route } ]
+    in
+    let unaddressed = room_route t operator_keeper "U0ADMIN1" in
+    check string "a message that did not address the Keeper" "fleet" (woken unaddressed);
+    check string "no one speaks through its route" "refused"
+      (turn_owner ~route:unaddressed operator_keeper);
+    let asked = room_route t operator_keeper ~sender_team_id:team "U0ADMIN1" in
+    check string "work the owner asked for" "fleet" (woken asked);
+    unlink_admin t;
+    check string "the owner left before it came due" "fleet" (woken asked);
+    check string "the disconnected owner cannot start a direct turn" "refused"
+      (turn_owner ~route:asked operator_keeper))
 ;;
 
 (* ---- who wrote: Outside_text_writer on the same zone ---- *)
+
+let reconnecting_the_owner_leaves_old_invitations_closed () =
+  with_installation (fun t ->
+    let guest fixture = code (decide fixture ~keeper:operator_keeper "U0STRANGER") in
+    grant t ~author:t.admin_user_id ~keeper:operator_keeper (person_subject "U0STRANGER");
+    check string "redeemed before unlink" "guest" (guest t);
+    unlink_admin t;
+    let owner =
+      get (Authz_slack_link.register_owner t.zone ~person:t.admin_user_id
+        ~app_id:(get (Authz_types.Slack_app_id.of_string "A0OPERATOR"))
+        ~engine_name:(get (Authz_types.Engine_name.of_string operator_keeper))
+        ~guard:(fun _ ~at_ms:_ -> Ok ())
+        ~draw:(fun () -> "reconnected-owner") (proof "U0ADMIN1"))
+    in
+    check bool "the same owner can reauthenticate" true (Result.is_ok owner);
+    let zone =
+      get (Authz_zone.open_at_start ~changes:None ~now_ms:t.now_ms
+        ~log_path:t.log_path ~store_path:t.store_path)
+    in
+    let replayed = { t with zone } in
+    check string "owner after replay" "linked_and_allowed"
+      (code (decide replayed ~keeper:operator_keeper "U0ADMIN1"));
+    check string "a new owner link requires a new invitation" "guest_refused_not_a_guest"
+      (guest replayed))
+;;
 
 module W = Outside_text_writer
 module L = Outside_text_laws
@@ -471,7 +1280,7 @@ let slack account : W.identity = L.Slack_account (Some team, account)
 
 let writers (t : F.t) ?(environment = Runtime_account_access.Multi_account_zone t.zone) ~keeper
     principal identities =
-  let facts = W.read_facts environment ~keeper ~place:in_general in
+  let facts = W.read_facts environment ~keeper in
   List.map (fun identity -> W.writer_label (W.writer facts principal identity)) identities
 ;;
 
@@ -494,6 +1303,36 @@ let a_mixed_thread_names_each_writer () =
       (writers t ~keeper:operator_keeper (L.Person t.worker_user_id) [ slack "U0GUEST1" ]))
 ;;
 
+let a_second_account_of_the_owner_is_a_guest_only_by_invitation () =
+  with_installation (fun t ->
+    let second = "U0ALSOADMIN" in
+    link t ~person:t.admin_user_id ~account:second;
+    let read () =
+      writers t ~keeper:operator_keeper (L.Person t.admin_user_id)
+        [ slack "U0ADMIN1"; slack second ]
+    in
+    check (list string) "a personal link is not a second owner"
+      [ "principal"; "stranger" ] (read ());
+    grant t ~author:t.admin_user_id ~keeper:operator_keeper (person_subject second);
+    check string "invited as a guest" "linked_guest"
+      (code (decide t ~keeper:operator_keeper second));
+    check (list string) "only the registered account speaks as the principal"
+      [ "principal"; "guest" ] (read ());
+    ignore (get (Authz_slack_guest.revoke t.zone ~author:t.admin_user_id
+      (get (Authz_types.Slack_guest_grant_id.of_string ("grant-" ^ operator_keeper)))));
+    check (list string) "revocation leaves the personal link without owner standing"
+      [ "principal"; "stranger" ] (read ()))
+;;
+
+let a_linked_colleague_admitted_by_code_is_a_guest () =
+  with_installation (fun t ->
+    grant t ~author:t.admin_user_id ~keeper:operator_keeper (person_subject "U0MEMBER1");
+    check (list string) "guest of the Operator Keeper" [ "guest" ]
+      (writers t ~keeper:operator_keeper (L.Person t.admin_user_id) [ slack "U0MEMBER1" ]);
+    check (list string) "owner of their own Keeper" [ "principal" ]
+      (writers t ~keeper:person_keeper (L.Person t.worker_user_id) [ slack "U0MEMBER1" ]))
+;;
+
 (* The same writers under another principal stand elsewhere, and with no
    principal everyone has a standing. *)
 let the_principal_decides_who_stands_where () =
@@ -508,23 +1347,28 @@ let the_principal_decides_who_stands_where () =
 ;;
 
 (* Guest admission describes who may talk to this Keeper. A rule reads
-   the standing of the recorded writer, which still consults the live link.
+   the current standing of the recorded writer. An active code grant
+   makes even a linked colleague a guest of this Keeper.
    Exercise the extracted decision under the guest speaker premise used by
    Composition.Guest. This does not enable approval enforcement on a lane. *)
 let guest_rules_read_the_recorded_writers_standing () =
-  with_installation (fun t ->
-    grant t ~author:t.admin_user_id ~keeper:operator_keeper general_subject;
-    let facts =
-      W.read_facts (Runtime_account_access.Multi_account_zone t.zone)
-        ~keeper:operator_keeper ~place:in_general
-    in
-    let fact team user = W.account_fact facts ~team ~user in
-    let equal = Authz_types.User_id.equal in
-    let resumed = L.principal_of (L.Resumed (L.principal_of L.Unverified_channel_person)) in
-    let exercise user ~linked ~standing =
-      (match decide t ~keeper:operator_keeper user with
-       | A.Guest guest -> check bool "guest link at admission" linked guest.linked
-       | other -> failf "expected guest admission, got %s" (code other));
+  let exercise user ~linked ~after_revocation =
+    with_installation (fun t ->
+      grant t ~author:t.admin_user_id ~keeper:operator_keeper (person_subject user);
+      let facts =
+        W.read_facts (Runtime_account_access.Multi_account_zone t.zone)
+          ~keeper:operator_keeper
+      in
+      let fact team user = W.account_fact facts ~team ~user in
+      let equal = Authz_types.User_id.equal in
+      let resumed = L.principal_of (L.Resumed (L.principal_of L.Unverified_channel_person)) in
+      let grant_id =
+        match decide t ~keeper:operator_keeper user with
+        | A.Guest guest ->
+          check bool "guest link at admission" linked guest.linked;
+          guest.grant
+        | other -> failf "expected guest admission, got %s" (code other)
+      in
       let session_dir = Filename.concat t.base_path user in
       let who = W.slack_writer ~team_id:(Some team) ~user_id:(Some user) ~bot_id:None in
       let decision rules action =
@@ -542,16 +1386,27 @@ let guest_rules_read_the_recorded_writers_standing () =
       check bool "answering here is not outward" true
         (decision L.Rules_unread L.Answers_here = L.Run);
       check bool "standing seen by the reader" true
-        (W.writer facts resumed who = W.Standing standing);
+        (W.writer facts resumed who = W.Standing L.Guest);
       let rules writer =
         L.Rules_read
           [{rule_keeper = operator_keeper; rule_writers = [writer]; rule_ask = [L.Hands_off]}]
       in
-      asks "guest row" (not linked) (rules L.Guest);
-      asks "linked row" linked (rules L.Linked_person)
-    in
-    exercise "U0STRANGER" ~linked:false ~standing:L.Guest;
-    exercise "U0MEMBER1" ~linked:true ~standing:L.Linked_person)
+      asks "guest row" true (rules L.Guest);
+      asks "link does not override this Keeper's invitation" false (rules L.Linked_person);
+      get (Authz_slack_guest.revoke t.zone ~author:t.admin_user_id grant_id);
+      let current =
+        W.read_facts (Runtime_account_access.Multi_account_zone t.zone) ~keeper:operator_keeper
+      in
+      check bool "after revocation, only the independent personal link remains" true
+        (W.writer current resumed who = W.Standing after_revocation);
+      check bool "no new turn after revocation" false
+        (match decide t ~keeper:operator_keeper user with
+         | A.Linked_and_allowed _ | Guest _ | Test_operator -> true
+         | Not_linked | Linked_not_allowed _ | Guest_refused _
+         | No_access_environment | Zone_uncertain _ | Wrong_installation -> false))
+  in
+  exercise "U0STRANGER" ~linked:false ~after_revocation:L.Stranger;
+  exercise "U0MEMBER1" ~linked:true ~after_revocation:L.Linked_person
 ;;
 
 let names_person facts ~user person =
@@ -569,7 +1424,6 @@ let a_link_that_may_not_act_is_a_stranger () =
       (writers t ~keeper:operator_keeper (L.Person t.player_user_id) [ slack "U0PLAYER1" ]);
     let facts =
       W.read_facts (Runtime_account_access.Multi_account_zone t.zone) ~keeper:operator_keeper
-        ~place:in_general
     in
     check bool "and the fact names them" true
       (names_person facts ~user:"U0PLAYER1" t.player_user_id));
@@ -583,7 +1437,6 @@ let a_link_that_may_not_act_is_a_stranger () =
     in
     let facts =
       W.read_facts (Runtime_account_access.Multi_account_zone t.zone) ~keeper:person_keeper
-        ~place:in_general
     in
     check bool "a held unlink names its person" true
       (names_person facts ~user:"U0MEMBER1" t.worker_user_id);
@@ -657,7 +1510,7 @@ let in_slack channel_id =
    person and the Keeper's own line name nobody a link could find. *)
 let a_stored_line_names_its_writer () =
   with_installation (fun t ->
-    grant t ~author:t.admin_user_id ~keeper:operator_keeper general_subject;
+    grant t ~author:t.admin_user_id ~keeper:operator_keeper (person_subject "U0STRANGER");
     let slack ~id ?(channel = general) ?(sender = Some team) account =
       append_row t ~id ?sender_workspace_id:sender ~surface:(in_slack channel)
         ~speaker:(connector_speaker account) ()
@@ -697,7 +1550,6 @@ let a_stored_line_names_its_writer () =
     in
     let facts =
       W.read_facts (Runtime_account_access.Multi_account_zone t.zone) ~keeper:operator_keeper
-        ~place:A.Direct_message
     in
     let writer (m : Keeper_chat_store.chat_message) =
       match Keeper_surface_read.row_writer ~facts ~principal:(L.Person t.admin_user_id) m with
@@ -706,7 +1558,7 @@ let a_stored_line_names_its_writer () =
     in
     check (list string) "each line"
       [ "admin=principal"; "member=linked_person"; "guest-here=guest"
-      ; "guest-elsewhere=stranger"; "admin-no-workspace=unknown"; "admin-connect=stranger"
+      ; "guest-elsewhere=guest"; "admin-no-workspace=unknown"; "admin-connect=stranger"
       ; "discord=stranger"; "dashboard=unknown"; "dashboard-admin=principal"
       ; "dashboard-member=linked_person" ]
       (List.map writer rows);
@@ -770,6 +1622,11 @@ let slack_speaker account =
        { channel = "slack"; user_id = Some account; user_name = None })
 ;;
 
+let guest_speaker account =
+  Keeper_input_speaker.Person
+    (Keeper_input_speaker.Guest { channel = "slack"; user_id = Some account; user_name = None })
+;;
+
 (* Who spoke decides the principal without a zone. A case that needs
    neither the console nor a channel's person does not ask for them. *)
 let the_speaker_decides_the_principal () =
@@ -786,6 +1643,13 @@ let the_speaker_decides_the_principal () =
       }
   in
   let fleet = Keeper_turn_driver.Fleet_keeper_turn { keeper_name = operator_keeper } in
+  let guest_turn =
+    Keeper_turn_driver.Person_keeper_guest_turn
+      { owner
+      ; keeper_id = get (Authz_types.Keeper_id.of_string "keeper-w")
+      ; engine_name = person_keeper
+      }
+  in
   let never () = fail "asked for what this speaker does not need" in
   let principal ?dashboard_sender ?(accounts_off = never) ?(channel_person = never) walk_owner
       input_speaker =
@@ -812,6 +1676,12 @@ let the_speaker_decides_the_principal () =
       check string (label ^ ": another Keeper") "nobody" (principal walk_owner other_keeper);
       check string (label ^ ": an agent session") "nobody" (principal walk_owner agent))
     [ "a person's Keeper", own_keeper; "an Operator Keeper", fleet ];
+  (* A guest's turn of a person's Keeper acts for nobody, the owner
+     included: the guest is no person it may act for. *)
+  List.iter
+    (fun (label, input_speaker) ->
+      check string ("a guest's turn: " ^ label) "nobody" (principal guest_turn input_speaker))
+    [ "the guest", guest_speaker "U0GUEST1"; "a resume", resume ];
   check string "the console of an install without accounts" "operator"
     (principal ~accounts_off:(fun () -> true) fleet dashboard);
   check string "a dashboard person the route does not name" "nobody"
@@ -833,10 +1703,10 @@ let the_speaker_decides_the_principal () =
 ;;
 
 let turn_principal ?resumes ?dashboard_sender ~route ~input_speaker keeper =
+  let chat_writer = lazy (Keeper_chat_writer.of_route ~keeper_name:keeper (Some route)) in
   match
     Keeper_agent_run.resolve_turn_walk_owner ~keeper_name:keeper ~turn_kind:Turn_record.Direct
-      ~wake_reason:(Some Keeper_registry.Chat_request) ~person_caller:None
-      ~continuation_channel:(Some route)
+      ~wake_reason:(Some Keeper_registry.Chat_request) ~person_caller:None ~chat_writer
   with
   | Error (_ : Agent_core.Error.t) -> "refused"
   | Ok walk_owner ->
@@ -846,8 +1716,7 @@ let turn_principal ?resumes ?dashboard_sender ~route ~input_speaker keeper =
       | None -> Keeper_turn_principal.Spoke input_speaker
     in
     principal_label
-      (Keeper_turn_principal.of_turn ~keeper_name:keeper ~walk_owner ~turn_speaker
-         ~dashboard_sender ~continuation_channel:(Some route))
+      (Keeper_turn_principal.of_turn ~walk_owner ~turn_speaker ~dashboard_sender ~chat_writer)
 ;;
 
 (* An Operator Keeper's turn whose speaker has no Slack route to judge. *)
@@ -858,26 +1727,58 @@ let fleet_principal
     ()
   =
   principal_label
-    (Keeper_turn_principal.of_turn ~keeper_name:operator_keeper
+    (Keeper_turn_principal.of_turn
        ~walk_owner:(Keeper_turn_driver.Fleet_keeper_turn { keeper_name = operator_keeper })
-       ~turn_speaker:(turn_speaker input_speaker) ~dashboard_sender ~continuation_channel:None)
+       ~turn_speaker:(turn_speaker input_speaker) ~dashboard_sender
+       ~chat_writer:(lazy Slack_turn_admission_laws.Not_slack))
 ;;
 
 (* A Slack turn of an Operator Keeper works for the person the link names
-   when that person may talk to the Keeper, and for nobody otherwise. The
-   owner's Slack turn of their own Keeper works for the owner. *)
+   when that person may talk to the Keeper. A writer it refuses opens no
+   turn, and its guest's turn works for nobody. The owner's Slack turn of
+   their own Keeper works for the owner. *)
 let a_slack_turn_works_for_the_linked_person () =
   with_installation (fun t ->
-    let slack_turn account keeper =
-      turn_principal ~route:(dm_route account) ~input_speaker:(slack_speaker account) keeper
+    let slack_turn ?(input_speaker = slack_speaker) account keeper =
+      turn_principal ~route:(dm_route t keeper account) ~input_speaker:(input_speaker account) keeper
     in
     check string "the Admin, an Operator Keeper" (person t.admin_user_id)
       (slack_turn "U0ADMIN1" operator_keeper);
-    check string "a member the Operator Keeper refuses" "nobody"
+    check string "a member the Operator Keeper refuses" "refused"
       (slack_turn "U0MEMBER1" operator_keeper);
-    check string "a stranger" "nobody" (slack_turn "U0STRANGER" operator_keeper);
+    check string "a stranger" "refused" (slack_turn "U0STRANGER" operator_keeper);
+    grant t ~author:t.admin_user_id ~keeper:operator_keeper (person_subject "U0STRANGER");
+    check string "the stranger, now a guest" "nobody"
+      (slack_turn ~input_speaker:guest_speaker "U0STRANGER" operator_keeper);
     check string "the owner, their Keeper" (person t.worker_user_id)
-      (slack_turn "U0MEMBER1" person_keeper))
+      (slack_turn "U0MEMBER1" person_keeper);
+    grant t ~author:t.worker_user_id ~keeper:person_keeper (person_subject "U0STRANGER");
+    check string "the stranger, a guest of the owner's Keeper" "nobody"
+      (slack_turn ~input_speaker:guest_speaker "U0STRANGER" person_keeper);
+    check string "a resume of the guest's message" "nobody"
+      (turn_principal ~resumes:(guest_speaker "U0STRANGER") ~route:(dm_route t person_keeper "U0STRANGER")
+         ~input_speaker:(guest_speaker "U0STRANGER") person_keeper))
+;;
+
+let a_queued_slack_turn_requires_the_registered_installation () =
+  with_installation (fun t ->
+    let check_route keeper account owner ~channel_owner =
+      let route = dm_route t keeper account in
+      let direct () = turn_principal ~route ~input_speaker:(slack_speaker account) keeper in
+      let channel () = turn_owner ~route:(room_route t keeper ~sender_team_id:team account) keeper in
+      check string "the owner can speak" (person owner) (direct ());
+      check string "the original channel is accepted" channel_owner (channel ());
+      open_app keeper ~workspace:"T0REPLACEMENT";
+      check string "a queued DM on a replaced installation" "refused" (direct ());
+      check string "a queued channel turn on a replaced installation" "refused" (channel ());
+      Slack_apps.remove_keeper_app ~keeper_name:keeper;
+      check string "a queued DM without an open app" "refused" (direct ());
+      open_app keeper ~workspace:team;
+      check string "restoring the original installation" (person owner) (direct ());
+      check string "the original channel is accepted again" channel_owner (channel ())
+    in
+    check_route operator_keeper "U0ADMIN1" t.admin_user_id ~channel_owner:"fleet";
+    check_route person_keeper "U0MEMBER1" t.worker_user_id ~channel_owner:(person t.worker_user_id))
 ;;
 
 (* The console works for the operator only while the installation runs
@@ -959,12 +1860,14 @@ let the_dashboard_sender_travels_with_the_operation () =
 ;;
 
 (* An official-client resume works for the principal of the turn it
-   continues, judged again: a link removed in between leaves it nobody.
-   Without that turn's speaker it works for nobody. *)
+   continues, judged again. A link removed in between refuses the turn on
+   an Operator Keeper (RFC connector-requests-and-human-approval
+   §3.4); a writer who is now its guest resumes it for nobody. Without that
+   turn's speaker it works for nobody. *)
 let a_resume_works_for_the_turn_it_continues () =
   with_installation (fun t ->
     let resume = Keeper_input_speaker.Host_prompt Keeper_input_speaker.Official_client_resume in
-    let admin_route = dm_route "U0ADMIN1" in
+    let admin_route = dm_route t operator_keeper "U0ADMIN1" in
     let resume_admin () =
       turn_principal ~resumes:(slack_speaker "U0ADMIN1") ~route:admin_route ~input_speaker:resume
         operator_keeper
@@ -978,7 +1881,7 @@ let a_resume_works_for_the_turn_it_continues () =
      with
      | Ok () -> ()
      | Error error -> failf "the unlink was refused: %s" (Authz_slack_link.error_to_string error));
-    check string "the Admin unlinked before the resume" "nobody" (resume_admin ()))
+    check string "the Admin unlinked before the resume" "refused" (resume_admin ()))
 ;;
 
 let () =
@@ -986,6 +1889,9 @@ let () =
     "slack_sender_access"
     [ ( "decision"
       , [ test_case "an Admin, an Operator Keeper" `Quick an_admin_talks_to_an_operator_keeper
+        ; test_case "app replacement and token rotation" `Quick access_follows_the_verified_app_and_not_its_token
+        ; test_case "inbound files belong to the original Slack writer" `Quick
+            files_follow_the_original_writer
         ; test_case "a member, an Operator Keeper" `Quick a_member_does_not_talk_to_an_operator_keeper
         ; test_case "not linked" `Quick an_unlinked_account_is_asked_to_link
         ; test_case "no turn permission" `Quick a_person_without_the_turn_permission_does_not_talk
@@ -995,7 +1901,7 @@ let () =
     ; ( "guest"
       , [ test_case "which refusals fall through" `Quick
             only_two_refusals_fall_through_to_a_guest_grant
-        ; test_case "a channel grant" `Quick a_channel_grant_lets_its_writers_in
+        ; test_case "a channel grant" `Quick a_channel_does_not_admit_its_writers
         ] )
     ; ( "keeper_access"
       , [ test_case "as their session" `Quick a_linked_person_is_judged_as_their_session ] )
@@ -1003,11 +1909,37 @@ let () =
       , [ test_case "the owner's DM" `Quick the_owner_s_slack_message_starts_their_keeper_s_turn
         ; test_case "anyone else" `Quick an_account_that_is_not_the_owner_starts_no_turn
         ; test_case "unlinked while queued" `Quick an_unlink_while_the_message_waits_stops_the_turn
-        ; test_case "a guest" `Quick a_guest_s_message_starts_no_turn
-        ; test_case "an Operator Keeper" `Quick an_operator_keeper_s_turn_does_not_read_the_route
+        ; test_case "installation changed while queued" `Quick
+            a_queued_slack_turn_requires_the_registered_installation
+        ; test_case "reconnect without reviving guests" `Quick
+            reconnecting_the_owner_leaves_old_invitations_closed
+        ; test_case "a Slack read waits for its original registration" `Quick a_read_waits_for_its_registration
+        ; test_case "guest reads require the original invitation" `Quick
+            a_guest_read_requires_the_original_invitation
+        ; test_case "all Slack read modes share the verification timeout" `Quick slack_read_modes_share_the_verification_deadline
+        ; test_case "a queued turn cannot cross registrations" `Quick a_queued_operation_cannot_cross_registrations
+        ; test_case "private approval prompt" `Quick approvals_are_private_to_the_live_owner
+        ; test_case "another Slack account" `Quick operator_slack_turn_rechecks_owner
+        ; test_case "operator post after a channel observation" `Quick
+            a_channel_observation_only_authorizes_the_owner_s_operator_post
+        ; test_case "a wake with a Slack route" `Quick
+            a_wake_with_a_slack_route_opens_the_operator_keeper_s_turn
+        ; test_case "queued work cannot follow a renewed invitation" `Quick
+            a_guest_answer_is_bound_to_its_original_grant
+        ; test_case "a guest" `Quick a_guest_s_message_is_a_guest_turn_of_the_owner_s_keeper
+        ; test_case "an Operator Keeper" `Quick an_operator_keeper_s_turn_reads_its_writer
+        ; test_case "a batch of a guest's messages" `Quick
+            a_guest_s_messages_share_a_turn_and_the_owner_s_do_not
+        ; test_case "an unreadable zone" `Quick an_operator_keeper_refuses_a_turn_it_cannot_place
+        ; test_case "another connector" `Quick
+            a_person_keeper_s_turn_from_another_connector_starts_no_turn
         ] )
     ; ( "writer"
       , [ test_case "a mixed thread" `Quick a_mixed_thread_names_each_writer
+        ; test_case "a second account of the owner" `Quick
+            a_second_account_of_the_owner_is_a_guest_only_by_invitation
+        ; test_case "a linked colleague invited by code" `Quick
+            a_linked_colleague_admitted_by_code_is_a_guest
         ; test_case "the principal decides" `Quick the_principal_decides_who_stands_where
         ; test_case "guest admission and recorded writer standing" `Quick
             guest_rules_read_the_recorded_writers_standing

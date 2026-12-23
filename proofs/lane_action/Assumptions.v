@@ -3,6 +3,10 @@
 
 From MascLaneAction Require Import LaneActionLaws.
 
+Print Assumptions no_effect_requires_no_transfer.
+Print Assumptions confirmed_requires_answer_and_finished_io.
+Print Assumptions an_interrupted_transfer_leaves_an_unknown_receipt.
+Print Assumptions a_lost_result_after_a_transfer_is_unknown.
 Print Assumptions only_a_request_without_a_receipt_is_taken.
 Print Assumptions a_settled_receipt_stays.
 Print Assumptions every_change_moves_forward.

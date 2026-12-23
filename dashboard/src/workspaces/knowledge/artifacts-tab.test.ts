@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 
+import { graphqlOperation } from '../../test-support/graphql-request'
 import { html } from '../../lib/html'
 import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -260,7 +261,7 @@ describe('ArtifactsTab check toggle and Markdown collaborative draft entrypoint'
           revisions: [],
         })))
       }
-      if (url.startsWith('/graphql') && url.includes('PublishedArtifactChecksQuery')) {
+      if (graphqlOperation(url, init) === 'PublishedArtifactChecksQuery') {
         return Promise.resolve(jsonResponse({
           data: { publishedArtifactChecks: { __typename: 'ArtifactChecksListing', checks: [], diagnostics: [] } },
         }))
@@ -531,7 +532,7 @@ describe('ArtifactsTab RBAC Zero-404 Matrix & Document Import to Draft', () => {
         expect(view.container.textContent).toContain('Read-only view')
       })
 
-      expect(requestedUrls.some((u) => u.includes('/published-artifact-checks') || u.includes('PublishedArtifactChecksQuery')), entry.label).toBe(false)
+      expect(requestedUrls.some((u) => u.includes('/published-artifact-checks') || graphqlOperation(u) === 'PublishedArtifactChecksQuery'), entry.label).toBe(false)
       expect(requestedUrls.some((u) => u.includes('/artifact-drafts')), entry.label).toBe(false)
       expect(view.queryByTestId('artifact-check-toggle'), entry.label).toBeNull()
       expect(view.queryByTestId('artifact-open-draft-btn'), entry.label).toBeNull()
@@ -593,7 +594,7 @@ describe('ArtifactsTab RBAC Zero-404 Matrix & Document Import to Draft', () => {
             revisions: [],
           })))
         }
-        if (url.startsWith('/graphql') && url.includes('PublishedArtifactChecksQuery')) {
+        if (graphqlOperation(url, init) === 'PublishedArtifactChecksQuery') {
           return Promise.resolve(jsonResponse({
             data: { publishedArtifactChecks: { __typename: 'ArtifactChecksListing', checks: [], diagnostics: [] } },
           }))
@@ -663,7 +664,7 @@ describe('ArtifactsTab RBAC Zero-404 Matrix & Document Import to Draft', () => {
           const artifacts = importRequests.length > 0 ? [makeArtifactSummary(importedId, '가져온 설계서', 'markdown')] : []
           return Promise.resolve(jsonResponse(makePublishedArtifactsListingGqlEnvelope({ artifacts, diagnostics: [] })))
         }
-        if (url.startsWith('/graphql') && url.includes('PublishedArtifactChecksQuery')) {
+        if (graphqlOperation(url, init) === 'PublishedArtifactChecksQuery') {
           return Promise.resolve(jsonResponse({
             data: { publishedArtifactChecks: { __typename: 'ArtifactChecksListing', checks: [], diagnostics: [] } },
           }))
@@ -756,7 +757,7 @@ describe('ArtifactsTab RBAC Zero-404 Matrix & Document Import to Draft', () => {
       if (isPublishedArtifactsListGqlUrl(url)) {
         return jsonResponse(makePublishedArtifactsListingGqlEnvelope({ artifacts: imports.mock.calls.length > 0 ? [artifact] : [], diagnostics: [] }))
       }
-      if (url.startsWith('/graphql') && url.includes('PublishedArtifactChecksQuery')) {
+      if (graphqlOperation(url, init) === 'PublishedArtifactChecksQuery') {
         return jsonResponse({
           data: { publishedArtifactChecks: { __typename: 'ArtifactChecksListing', checks: [], diagnostics: [] } },
         })
@@ -822,7 +823,7 @@ describe('ArtifactsTab RBAC Zero-404 Matrix & Document Import to Draft', () => {
         if (isPublishedArtifactsListGqlUrl(url)) {
           return Promise.resolve(jsonResponse(makePublishedArtifactsListingGqlEnvelope({ artifacts: artifactsList, diagnostics: [] })))
         }
-        if (url.startsWith('/graphql') && url.includes('PublishedArtifactChecksQuery')) {
+        if (graphqlOperation(url, init) === 'PublishedArtifactChecksQuery') {
           return Promise.resolve(jsonResponse({
             data: { publishedArtifactChecks: { __typename: 'ArtifactChecksListing', checks: [], diagnostics: [] } },
           }))
@@ -1493,7 +1494,7 @@ describe('ArtifactsTab HTML foundation preview and raw content preservation', ()
           revisions: [],
         })))
       }
-      if (url.startsWith('/graphql') && url.includes('PublishedArtifactChecksQuery')) {
+      if (graphqlOperation(url) === 'PublishedArtifactChecksQuery') {
         return Promise.resolve(jsonResponse({
           data: { publishedArtifactChecks: { __typename: 'ArtifactChecksListing', checks: [], diagnostics: [] } },
         }))
@@ -1541,11 +1542,13 @@ describe('ArtifactsTab HTML foundation preview and raw content preservation', ()
       // Only expected API endpoints were fetched (zero font/subresource fetches)
       expect(
         requestedUrls.every(
-          (u) =>
-            u.startsWith('/graphql') &&
-            (u.includes('PublishedArtifactsListQuery') ||
-              u.includes('PublishedArtifactDetailQuery') ||
-              u.includes('PublishedArtifactChecksQuery')),
+          url => {
+            const operation = graphqlOperation(url)
+            return url.startsWith('/graphql') &&
+              (operation === 'PublishedArtifactsListQuery' ||
+                operation === 'PublishedArtifactDetailQuery' ||
+                operation === 'PublishedArtifactChecksQuery')
+          },
         ),
       ).toBe(true)
 

@@ -12,12 +12,6 @@ type prompts = { author : string; grade : string }
 let ( let* ) = Result.bind
 let refusef format = Printf.ksprintf (fun text -> Error (`Log_error text)) format
 
-let all read items =
-  let rec go done_ = function
-    | [] -> Ok (List.rev done_)
-    | item :: rest -> let* item = read item in go (item :: done_) rest in
-  go [] items
-
 let sha256_hex text = Digestif.SHA256.(to_hex (digest_string text))
 let session_id_of action_request_id = "s-" ^ String.sub (sha256_hex action_request_id) 0 16
 
@@ -80,7 +74,7 @@ let author_payload body =
     | Ok (`Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null | `String _) -> unkept "not an object"
     | Error problem -> unkept problem in
   let* material = match List.assoc_opt "material" payload with
-    | Some (`List records) -> all Material.of_json records
+    | Some (`List records) -> Masc_result_list.map Material.of_json records
     | Some (`Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `Null | `String _) | None -> unkept "no material" in
   let* history_scope = match List.assoc_opt "history_scope" payload with
     | Some (`String name) ->
@@ -116,7 +110,7 @@ let expected (posed : Event.Posed.t) choices =
   match posed.key with
   | Key.Choices choice_ids ->
     let* labels = labels posed choices in
-    let* named = all (fun choice_id -> match List.assoc_opt choice_id labels with
+    let* named = Masc_result_list.map (fun choice_id -> match List.assoc_opt choice_id labels with
         | Some label -> Ok label
         | None -> refusef "the key of %s/%s names %s, which is not a choice" posed.ask_id posed.question_id choice_id)
         choice_ids in

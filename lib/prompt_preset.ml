@@ -21,8 +21,9 @@
    take effect at three different moments; the report names each:
    overrides at once, instructions at the keeper's next up, runtime as one
    save of the model settings (whose receipt separately reports exact-output
-   registry application). The current state is saved first as [_autosave], over the one
-   the previous restore left. *)
+   registry application). runtime.toml goes first, because it takes all of its
+   part or none: when it is refused, nothing else is touched. The state from
+   before is then kept as [_autosave], over the one the previous restore left. *)
 
 open Result.Syntax
 
@@ -62,10 +63,14 @@ type part_result =
   ; skipped : (string * string) list
   }
 
+type runtime_commit =
+  { receipt : Runtime.config_commit_receipt
+  ; comments_lost : bool
+  }
+
 type runtime_result =
   | Runtime_unchanged
-  | Runtime_committed of Runtime.config_commit_receipt
-  | Runtime_failed of string
+  | Runtime_committed of runtime_commit
 
 type default_comparison =
   | Defaults_unknown
@@ -303,7 +308,8 @@ let stored_manifest_of_json (json : Yojson.Safe.t) =
     then
       Error
         (Printf.sprintf
-           "manifest schema_version %d, this build reads %d"
+           "manifest schema_version %d, this build reads %d; make its settings again and \
+            save them as a new preset"
            version
            schema_version)
     else
@@ -377,19 +383,14 @@ let report_to_json (r : restore_report) : Yojson.Safe.t =
     match r.runtime_result with
     | Runtime_unchanged ->
       `Assoc [ "effect", `String "runtime_commit"; "status", `String "unchanged" ]
-    | Runtime_committed receipt ->
+    | Runtime_committed { receipt; comments_lost } ->
       `Assoc
         [ "effect", `String "runtime_commit"
         ; "status", `String "committed"
         ; "commit", Runtime.config_commit_receipt_to_yojson receipt
         ; "exact_output_registry",
           Runtime.exact_output_registry_application_to_yojson receipt.exact_output_registry
-        ]
-    | Runtime_failed message ->
-      `Assoc
-        [ "effect", `String "runtime_commit"
-        ; "status", `String "failed"
-        ; "error", `String message
+        ; "comments_lost", `Bool comments_lost
         ]
   in
   `Assoc
@@ -475,15 +476,16 @@ let parse_error_line (e : Runtime_toml.parse_error) =
 
 (* A job that names runtimes has no steps to keep. Leaving it out would say
    that the file has nothing on it. *)
-let runtime_of_text text =
+let settings_of_text text =
   let* config =
     Runtime_toml.parse_string text
     |> Result.map_error (fun errors ->
       "it does not parse: " ^ String.concat "; " (List.map parse_error_line errors))
   in
-  let lanes = Models.stated_jobs config in
-  match List.filter (fun (job : Models.job) -> job.names_runtimes) lanes with
-  | [] -> Ok (config.keeper_assignments, lanes)
+  match
+    List.filter (fun (job : Models.job) -> job.names_runtimes) (Models.stated_jobs config)
+  with
+  | [] -> Ok config
   | _ :: _ as unkept ->
     let table (job : Models.job) = Runtime_schema.exact_lane_table_name job.owner in
     Error
@@ -491,12 +493,48 @@ let runtime_of_text text =
        ^ String.concat ", " (List.map table unkept))
 ;;
 
-let capture_runtime ~base_path =
+(* The part of the settings a preset holds. *)
+let held_of (config : Runtime_schema.config) =
+  config.keeper_assignments, Models.stated_jobs config
+;;
+
+let runtime_of_text text = Result.map held_of (settings_of_text text)
+
+(* The settings of runtime.toml with the text they were read from. [None] for a
+   workspace without the file. *)
+let read_runtime ~base_path =
   let path = runtime_toml_path ~base_path in
   match Fs_compat.load_file_opt path with
-  | None -> Ok ([], [])
+  | None -> Ok None
   | Some text ->
-    Result.map_error (Printf.sprintf "runtime.toml at %s: %s" path) (runtime_of_text text)
+    let+ config =
+      settings_of_text text
+      |> Result.map_error (Printf.sprintf "runtime.toml at %s: %s" path)
+    in
+    Some (Runtime.config_observation ~path text, config)
+;;
+
+let held = function
+  | None -> [], []
+  | Some ((_ : Runtime.config_observation), config) -> held_of config
+;;
+
+let snapshot_over runtime ~base_path ~name ~description =
+  let assignments, lanes = held runtime in
+  let+ instructions = capture_instructions ~base_path in
+  { name
+  ; description
+  ; created_at = Types_core.now_iso ()
+  ; default_revisions = Some (Prompt_registry.default_revisions ())
+    (* Everything the operator saved, not only what is in force. A
+       snapshot taken while an override is refused has to carry it, or
+       the autosave a restore takes for safety is empty in exactly the
+       case it was meant for. *)
+  ; prompt_overrides = Prompt_registry.persisted_entries ()
+  ; instructions
+  ; assignments
+  ; lanes
+  }
 ;;
 
 let capture ~base_path ~name ~description =
@@ -504,22 +542,8 @@ let capture ~base_path ~name ~description =
   then Error ("invalid preset name: " ^ name)
   else
     guard (fun () ->
-      let* assignments, lanes = capture_runtime ~base_path in
-      let* instructions = capture_instructions ~base_path in
-      Ok
-        { name
-        ; description
-        ; created_at = Types_core.now_iso ()
-        ; default_revisions = Some (Prompt_registry.default_revisions ())
-          (* Everything the operator saved, not only what is in force. A
-             snapshot taken while an override is refused has to carry it, or
-             the autosave a restore takes for safety is empty in exactly the
-             case it was meant for. *)
-        ; prompt_overrides = Prompt_registry.persisted_entries ()
-        ; instructions
-        ; assignments
-        ; lanes
-        })
+      let* runtime = read_runtime ~base_path in
+      snapshot_over runtime ~base_path ~name ~description)
 ;;
 
 (* ── Files ─────────────────────────────────────────────────────────── *)
@@ -691,12 +715,14 @@ let with_staged_preset ~base_path (s : snapshot) publish =
 ;;
 
 (* Replacing saves are used by explicit overwrite and the rotating autosave. *)
+let put_in_place ~staged ~target =
+  if Sys.file_exists target
+  then Fs_compat.exchange_paths staged target
+  else Fs_compat.rename_noreplace staged target
+;;
+
 let save ~base_path (s : snapshot) =
-  with_staged_preset ~base_path s (fun ~staged ~target ->
-    if Sys.file_exists target
-    then Fs_compat.exchange_paths staged target
-    else Fs_compat.rename_noreplace staged target;
-    Ok ())
+  with_staged_preset ~base_path s (fun ~staged ~target -> Ok (put_in_place ~staged ~target))
   |> Result.map_error create_error_to_string
 ;;
 
@@ -1029,34 +1055,11 @@ let restore_instructions ~base_path ~saved instructions =
   |> finish
 ;;
 
-type by_default =
-  | Runs
-  | Runs_again
-  | Does_not_run
-[@@deriving enumerate]
-
-let by_default_name = function
-  | Runs -> "runs"
-  | Runs_again -> "runs_again"
-  | Does_not_run -> "does_not_run"
-;;
-
-type back_to_default =
-  { job : Standalone_lane.t
-  ; by_default : by_default
-  }
-
-let back_to_default_to_json { job; by_default } : Yojson.Safe.t =
-  `Assoc
-    [ "job", `String (Standalone_lane.to_id job)
-    ; "by_default", `String (by_default_name by_default)
-    ]
-;;
-
-(* The jobs a restore takes out of runtime.toml. The file said nothing of them
-   when the preset was saved, which leaves a job as MASC has it by default. A job
-   of an add-on is there by its table alone, so it stays. *)
-let back_to_default ~held current =
+(* The jobs a restore takes out of runtime.toml, each with whether it is on now.
+   The file said nothing of them when the preset was saved, which leaves a job as
+   MASC has it by default. A job of an add-on is there by its table alone, so it
+   stays. *)
+let taken_out ~held current =
   let is_held owner =
     List.exists
       (fun (job : Models.job) -> Runtime_schema.equal_exact_lane_owner job.owner owner)
@@ -1065,17 +1068,15 @@ let back_to_default ~held current =
   List.filter_map
     (fun (job : Models.job) ->
        match job.owner with
-       | Builtin lane when not (is_held job.owner) ->
-         let by_default =
-           if Standalone_lane.states_output_limit lane
-           then Does_not_run
-           else if job.enabled
-           then Runs
-           else Runs_again
-         in
-         Some { job = lane; by_default }
+       | Builtin lane when not (is_held job.owner) -> Some (lane, job.enabled)
        | Builtin _ | Addon _ -> None)
     current
+;;
+
+let forgetting jobs =
+  List.map
+    (fun ((lane : Standalone_lane.t), (_ : bool)) -> Models.Forget_job (Builtin lane))
+    jobs
 ;;
 
 (* The changes that make runtime.toml say what the preset holds, and none for
@@ -1096,9 +1097,7 @@ let runtime_changes ~current_assignments ~current_lanes ~assignments ~lanes =
   in
   let stands job = List.exists (Models.equal_job job) current_lanes in
   let jobs =
-    List.map
-      (fun { job; by_default = _ } -> Models.Forget_job (Builtin job))
-      (back_to_default ~held:lanes current_lanes)
+    forgetting (taken_out ~held:lanes current_lanes)
     @ List.map Models.stating (List.filter (fun job -> not (stands job)) lanes)
   in
   List.fold_right
@@ -1113,43 +1112,76 @@ let runtime_changes ~current_assignments ~current_lanes ~assignments ~lanes =
     (Ok jobs)
 ;;
 
-let restore_runtime ~commit ~base_path ~assignments ~lanes =
-  let path = runtime_toml_path ~base_path in
-  let restored =
-    let* content =
-      let* content = guard (fun () -> Ok (Fs_compat.load_file_opt path)) in
-      Option.to_result ~none:("runtime.toml missing at " ^ path) content
-    in
-    let* current_assignments, current_lanes =
-      Result.map_error (Printf.sprintf "runtime.toml at %s: %s" path) (runtime_of_text content)
-    in
-    let* changes = runtime_changes ~current_assignments ~current_lanes ~assignments ~lanes in
-    match changes with
-    | [] -> Ok Runtime_unchanged
-    | _ :: _ ->
-      let+ receipt = commit ~observation:(Runtime.config_observation ~path content) changes in
-      Runtime_committed receipt
+type restore_error =
+  | Settings_not_saved of Runtime.models_edit_error
+  | Restore_failed of string
+
+let restore_error_to_string = function
+  | Settings_not_saved (Models_refused refusals) ->
+    String.concat "; " (List.map Wire.refusal_text refusals)
+  | Settings_not_saved (Models_source_conflict _) ->
+    "runtime.toml changed while the preset was being restored; restore it again"
+  | Settings_not_saved (Models_edit_failed detail) | Restore_failed detail -> detail
+;;
+
+let restore_runtime ~commit runtime (target : snapshot) =
+  let current_assignments, current_lanes = held runtime in
+  let* changes =
+    runtime_changes
+      ~current_assignments
+      ~current_lanes
+      ~assignments:target.assignments
+      ~lanes:target.lanes
+    |> Result.map_error (fun message ->
+      Settings_not_saved (Models_refused [ Models.Invalid { path = ""; message } ]))
   in
-  match restored with
-  | Ok result -> result
-  | Error message -> Runtime_failed message
+  match changes, runtime with
+  | [], (Some _ | None) -> Ok Runtime_unchanged
+  | _ :: _, None ->
+    Error (Restore_failed "the workspace has no runtime.toml to restore into")
+  | _ :: _, Some (observation, (_ : Runtime_schema.config)) ->
+    commit ~observation changes
+    |> Result.map (fun committed -> Runtime_committed committed)
+    |> Result.map_error (fun error -> Settings_not_saved error)
 ;;
 
 let restore_locked_with_config_commit ~commit ~base_path name =
+  let or_failed result = Result.map_error (fun reason -> Restore_failed reason) result in
   (* The target is read before the autosave is written, so restoring the
      autosave itself applies what it held, not the state just captured. *)
-  let* target = load ~base_path name in
+  let* target = or_failed (load ~base_path name) in
   let default_comparison = compare_defaults target in
   let autosave = autosave_name in
-  let* current =
-    capture ~base_path ~name:autosave ~description:("state before restoring " ^ name)
+  let* runtime, current =
+    or_failed
+      (guard (fun () ->
+         let* runtime = read_runtime ~base_path in
+         let+ current =
+           snapshot_over
+             runtime
+             ~base_path
+             ~name:autosave
+             ~description:("state before restoring " ^ name)
+         in
+         runtime, current))
   in
-  let* () = save ~base_path current in
+  (* The settings of runtime.toml pass as a whole or not at all, so they are what
+     can refuse a restore. They go in while the last autosave still has its name:
+     a refusal leaves that one too. The new one is on disk by then, and one rename
+     puts it there. *)
+  let* runtime_result =
+    with_staged_preset ~base_path current (fun ~staged ~target:place ->
+      match restore_runtime ~commit runtime target with
+      | Error _ as refused -> Ok refused
+      | Ok _ as restored ->
+        put_in_place ~staged ~target:place;
+        Ok restored)
+    |> Result.map_error create_error_to_string
+    |> or_failed
+    |> Result.join
+  in
   let prompt_overrides_result = restore_prompt_overrides ~base_path target.prompt_overrides in
   let instructions_result = restore_instructions ~base_path ~saved:current.instructions target.instructions in
-  let runtime_result =
-    restore_runtime ~commit ~base_path ~assignments:target.assignments ~lanes:target.lanes
-  in
   Ok
     { restored = name
     ; autosave
@@ -1170,7 +1202,7 @@ let restore_with_config_commit ~commit ~base_path name =
   match File_lock_eio.with_durable_lock_observed ~lock_path:(restore_lock_path ~base_path)
     (fun () -> restore_locked_with_config_commit ~commit ~base_path name) with
   | File_lock_eio.Lock_not_acquired error ->
-    Error (File_lock_eio.durable_lock_error_to_string error)
+    Error (Restore_failed (File_lock_eio.durable_lock_error_to_string error))
   | Body_completed {value;release_error} ->
     Option.iter (fun error -> Log.Pages.warn "preset restore %s lock release warning: %s"
       name (File_lock_eio.durable_lock_error_to_string error)) release_error;
@@ -1178,20 +1210,13 @@ let restore_with_config_commit ~commit ~base_path name =
 ;;
 
 let commit_runtime_restore ~(observation : Runtime.config_observation) changes =
-  match
-    Runtime.edit_models
-      ~runtime_config_path:observation.path
-      ~expected_source_revision:
-        (Runtime.config_source_revision_to_string observation.source_revision)
-      changes
-  with
-  | Ok edit -> Ok edit.receipt
-  | Error (Models_refused refusals) ->
-    Error (String.concat "; " (List.map Wire.refusal_text refusals))
-  | Error (Models_source_conflict _) ->
-    Error
-      "runtime.toml changed during preset restore. Reload its current configuration before restoring again."
-  | Error (Models_edit_failed detail) -> Error detail
+  Runtime.edit_models
+    ~runtime_config_path:observation.path
+    ~expected_source_revision:
+      (Runtime.config_source_revision_to_string observation.source_revision)
+    changes
+  |> Result.map (fun ({ receipt; comments_lost; _ } : Runtime.models_edit) ->
+    { receipt; comments_lost })
 ;;
 
 let restore ~base_path name =
@@ -1293,10 +1318,33 @@ let same_settings (left : snapshot) (right : snapshot) =
 
 let source_directory ~base_path snapshot = preset_dir ~base_path snapshot.name
 
+type back_to_default =
+  { job : Standalone_lane.t
+  ; on_now : bool
+  ; lacks : Models_view.job_lack option
+  }
+
+(* What becomes of such a job follows from the default order and the accounts,
+   and a restore changes neither. So the settings without its table answer, also
+   for a preset whose other settings would be refused. *)
 let jobs_back_to_default ~base_path (snapshot : snapshot) =
   guard (fun () ->
-    let+ (_ : (string * string) list), current = capture_runtime ~base_path in
-    back_to_default ~held:snapshot.lanes current)
+    let* runtime = read_runtime ~base_path in
+    match runtime with
+    | None -> Ok []
+    | Some ((observation : Runtime.config_observation), config) ->
+      let jobs = taken_out ~held:snapshot.lanes (Models.stated_jobs config) in
+      let+ { Models.config = after; _ } =
+        Models.plan ~content:observation.source_text config (forgetting jobs)
+        |> Result.map_error (fun refusals ->
+          String.concat "; " (List.map Wire.refusal_text refusals))
+      in
+      Models_view.job_lacks after ~called:(Runtime.called_by_jobs after)
+      |> List.filter_map (fun ((job : Runtime_schema.exact_output_lane_decl), lacks) ->
+        match job.owner with
+        | Builtin lane ->
+          List.assoc_opt lane jobs |> Option.map (fun on_now -> { job = lane; on_now; lacks })
+        | Addon _ -> None))
 ;;
 
 let matches_saved_settings ~base_path snapshot =
@@ -1329,6 +1377,6 @@ let matches_saved_settings ~base_path snapshot =
                 | Some entry -> entry :: instructions))
           (Ok []) definitions
     in
-    let* assignments, lanes = capture_runtime ~base_path in
+    let* assignments, lanes = Result.map held (read_runtime ~base_path) in
     Ok (same_settings snapshot
       { snapshot with prompt_overrides; instructions; assignments; lanes }))

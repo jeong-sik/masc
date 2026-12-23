@@ -4,7 +4,8 @@
  * Prompt overrides take effect at once; keeper instructions at each keeper's
  * next up; runtime.toml when the commit lands. The first two list what was
  * applied and what was skipped with the server's reason, so a partial restore
- * reads as partial. runtime.toml changes as a whole or not at all.
+ * reads as partial. runtime.toml changes as a whole, and a restore it refuses
+ * has no report: nothing was changed.
  */
 
 import { html } from '../../lib/html'
@@ -41,13 +42,12 @@ function RuntimeLine({ runtime }: { runtime: RuntimeOutcome }) {
   switch (runtime.status) {
     case 'unchanged':
       return html`<div style=${noteStyle}>runtime.toml 은 그대로입니다.</div>`
-    case 'failed':
-      return html`<div role="alert" className="ap-error">runtime.toml 을 바꾸지 못했습니다: ${runtime.error}</div>`
     case 'committed': {
       const { commit, exact_output_registry: registry } = runtime
       return html`
         <div style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-1)' }}>
           <div style=${noteStyle}>runtime.toml 의 배정과 내부 작업을 바꿨습니다.</div>
+          ${runtime.comments_lost && html`<div style=${{ ...noteStyle, color: 'var(--warn-fg)' }}>다시 쓴 설정 안에 있던 주석은 파일에서 사라졌습니다. 되돌려도 돌아오지 않습니다.</div>`}
           ${commit.durability === 'unconfirmed' && html`<div style=${{ ...noteStyle, color: 'var(--warn-fg)' }}>디스크에 남았는지 확인하지 못했습니다: ${commit.durability_detail}</div>`}
           ${commit.warnings.map(w => html`<div key=${w.code} style=${{ ...noteStyle, color: 'var(--warn-fg)' }}>${w.code}: ${w.detail}</div>`)}
           ${registry.status === 'unpublished' && html`<div style=${{ ...noteStyle, color: 'var(--warn-fg)' }}>내부 작업은 서버를 다시 시작해야 새 설정으로 돕니다.</div>`}
@@ -70,15 +70,12 @@ export function DefaultPromptsLine({ defaults }: { defaults: DefaultPrompts }) {
 }
 
 export function restoreSummary(report: RestoreReport) {
-  if (report.runtime.status === 'failed') {
-    return { tone: 'error', border: 'var(--err-border)', text: 'Runtime 반영에 실패했습니다' } as const
-  }
   const skipped = report.prompt_overrides.skipped.length + report.instructions.skipped.length
   const runtime = report.runtime
   if (skipped > 0) {
     return { tone: 'warning', border: 'var(--warn-border)', text: '일부만 복원했습니다' } as const
   }
-  if (runtime.status === 'committed' && (runtime.commit.durability === 'unconfirmed'
+  if (runtime.status === 'committed' && (runtime.commit.durability === 'unconfirmed' || runtime.comments_lost
     || runtime.commit.warnings.length > 0 || runtime.exact_output_registry.status !== 'applied')) {
     return { tone: 'warning', border: 'var(--warn-border)', text: '복원 결과를 확인해 주세요' } as const
   }

@@ -16,12 +16,30 @@ val path : t -> string -> (string, [> Addon_records_errors.log_error ]) result
 (** The file of a digest. A digest that is empty or holds anything but
     lowercase hex is refused as ["'<digest>' is not a digest"]. *)
 
-val write : t -> string -> Yojson.Safe.t -> (unit, [> error ]) result
-(** Keeps the body under the digest unless a file of that digest exists
-    already. It is written to [<digest>.tmp], synced, renamed into place,
+val write : ?writes:Addon_records_writes.t -> t -> string -> Yojson.Safe.t -> (unit, [> error ]) result
+(** Keeps the body under the digest. Reuses an existing file only when
+    it decodes to the same canonical value. A different body is an error
+    and is left intact. A recovered entry must still sync before the log
+    may refer to it. A new body is written to [<digest>.tmp], synced, renamed into place,
     and the folder synced. A value the JSON writer refuses is a
     [`Log_error]. The digest is the caller's: it is not checked against
     the body. *)
+
+type encoded
+
+val load : t -> string -> (encoded, [> error ]) result
+(** The bytes currently kept at this key, before JSON decoding. *)
+
+val decode : encoded -> (Yojson.Safe.t, [> error ]) result
+(** Decode those same bytes, reporting errors against their recorded key. *)
+
+val verify : encoded -> Yojson.Safe.t -> (unit, [> error ]) result
+(** Check the canonical digest of a decoded body against its recorded key.
+    Use for content-addressed entries. *)
+
+val fingerprint : encoded -> string
+(** A fingerprint of the exact bytes loaded, for local derived values.
+    The log key names the canonical JSON and can survive a file change. *)
 
 val read : t -> string -> (Yojson.Safe.t, [> error ]) result
 (** The body of a digest. Refused: a digest the log names that is not

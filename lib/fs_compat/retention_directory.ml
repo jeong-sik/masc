@@ -2,11 +2,8 @@ type io = { run : 'a. (unit -> 'a) -> 'a }
 let inline = { run = (fun f -> f ()) }
 type t = { fd : Unix.file_descr; mutable active : bool; io : io; path : string }
 
-external open_root : string -> Unix.file_descr = "caml_masc_owned_directory_root"
-external open_child : Unix.file_descr -> string -> Unix.file_descr
-  = "caml_masc_owned_directory_open"
-external directory_names : Unix.file_descr -> string list
-  = "caml_masc_owned_directory_names"
+module Descriptor = Directory_descriptor
+
 external remove_regular : Unix.file_descr -> string -> float option -> bool
   = "caml_masc_retention_remove_regular"
 external unlink_entry_at : Unix.file_descr -> string -> bool
@@ -44,7 +41,7 @@ let scope io path fd f =
 
 let with_child directory name f =
   leaf name;
-  match directory.io.run (fun () -> open_child (descriptor directory) name) with
+  match directory.io.run (fun () -> Descriptor.open_child (descriptor directory) name) with
   | fd -> Some (scope directory.io (Filename.concat directory.path name) fd f)
   | exception Unix.Unix_error ((Unix.ENOENT | Unix.ENOTDIR | Unix.ELOOP), _, _) -> None
 
@@ -56,16 +53,16 @@ let with_root ?(io = inline) path f =
   let rec walk directory = function
     | [] -> Some (f directory)
     | name :: rest ->
-      (match directory.io.run (fun () -> open_child (descriptor directory) name) with
+      (match directory.io.run (fun () -> Descriptor.open_child (descriptor directory) name) with
        | fd -> scope directory.io (Filename.concat directory.path name) fd
            (fun child -> walk child rest)
        | exception Unix.Unix_error (Unix.ENOENT, _, _) -> None)
   in
-  scope io "/" (io.run (fun () -> open_root "/"))
+  scope io "/" (io.run (fun () -> Descriptor.open_root "/"))
     (fun directory -> walk directory components)
 
 let names directory =
-  directory.io.run (fun () -> directory_names (descriptor directory))
+  directory.io.run (fun () -> Descriptor.names (descriptor directory))
   |> List.filter (fun name -> name <> "." && name <> "..")
 
 let fold_children directory ~init ~f =
@@ -148,6 +145,50 @@ let remove_regular_files ?older_than directory names =
       loop (total + removed) rest
   in
   loop 0 names
+
+external open_entry : Unix.file_descr -> string -> Unix.file_descr
+  = "caml_masc_owned_entry_open"
+
+external rename_noreplace : Unix.file_descr -> string -> Unix.file_descr -> string -> unit
+  = "caml_masc_rename_noreplace_at"
+
+let remove_if_unchanged directory name ~capture:staged ~owner_uid ~device ~inode ~expected =
+  leaf name;
+  leaf staged;
+  if String.equal name staged then invalid_arg "capture must differ from the source";
+  let matches (stat : Unix.stats) =
+    stat.st_kind = Unix.S_REG && stat.st_nlink = 1 && stat.st_uid = owner_uid
+    && stat.st_dev = device && stat.st_ino = inode
+    && stat.st_size = String.length expected
+  in
+  directory.io.run (fun () ->
+    let dir = descriptor directory in
+    let inspect leaf f =
+      match open_entry dir leaf with
+      | exception Unix.Unix_error ((Unix.ENOENT | Unix.EINVAL | Unix.ELOOP), _, _) -> false
+      | fd -> Fun.protect ~finally:(fun () -> Unix.close fd) (fun () ->
+          matches (Unix.fstat fd) && f fd)
+    in
+    (* Avoid moving a known replacement. This check alone is insufficient:
+       compare the object at the private name after claiming it as well. *)
+    inspect name (fun _ ->
+      match rename_noreplace dir name dir staged with
+      | exception Unix.Unix_error ((Unix.ENOENT | Unix.EEXIST), _, _) -> false
+      | () ->
+          let restore () = rename_noreplace dir staged dir name in
+          match
+            inspect staged (fun fd ->
+              match Fd_read_exact.read fd ~length:(String.length expected) with
+              | Some current -> String.equal expected current && matches (Unix.fstat fd)
+              | None -> false)
+            && unlink_entry_at dir staged
+          with
+          | true -> true
+          | false -> restore (); false
+          | exception exn ->
+              let bt = Printexc.get_raw_backtrace () in
+              restore ();
+              Printexc.raise_with_backtrace exn bt))
 
 let unlink_entry directory name =
   leaf name;

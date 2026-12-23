@@ -145,13 +145,19 @@ module For_testing : sig
 
   val native_cwd_of_posture
     :  config_dir:string option
+    -> temp_dir:string
     -> base_path:string
     -> keeper_name:string
     -> sandbox_profile:Keeper_types_profile_sandbox.sandbox_profile option
+    -> driver:Runtime_acp_client.driver
+    -> posture_source:Runtime_native_tools.posture_source
     -> Runtime_native_tools.posture
     -> (Keeper_acp_pool.host_cwd, Agent_core.Error.t) result
-  (** [Native_none] is [Isolated_per_spawn]. [Native_read] and [Native_full]
-      are the [Keeper_folder] {!Keeper_native_cwd.resolve} gives for [Acp]. *)
+  (** [Native_none] is [Isolated_per_spawn], and on [Muse_code] with a posture
+      [Declared_on_disk] the [Keeper_folder]
+      {!Keeper_native_cwd.muse_empty_workspace} gives.
+      [Native_read] and [Native_full] are the [Keeper_folder]
+      {!Keeper_native_cwd.resolve} gives for [Acp]. *)
 
   val declared_skills_dirs
     :  config_dir:string option

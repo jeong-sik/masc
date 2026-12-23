@@ -1,44 +1,23 @@
-(* This module writes and reads the body of the record that
-   lets a Slack person or a Slack channel talk to a Keeper without a masc
-   account, or ends that grant. *)
-
-(** The body of a record of a Slack guest grant (user decision 2026-12-14):
-    the owner of a Keeper lets one Slack person, or everyone who writes in
-    one Slack channel, talk to the Keeper through its Slack app, with no masc
-    account. A revocation ends the grant.
-
-    {b Body.} An object whose first member is [event]. A grant to a person is
-    [{"event":"granted","grant_id":...,"engine_name":...,"team_id":...,"slack_user_id":...}],
-    a grant to a channel is
-    [{"event":"granted_channel","grant_id":...,"engine_name":...,"team_id":...,"channel_id":...}],
-    and a revocation is [{"event":"revoked","grant_id":...}], with the members
-    in this order and every member a string. [engine_name] names the Keeper.
-    For a person, [team_id] and [slack_user_id] are the workspace and the id
-    Slack gives the person, the same pair a Slack link holds. For a channel,
-    [team_id] is the workspace that holds the channel and [channel_id] the id
-    Slack gives it ({!Authz_types.Slack_channel_id}). The labels are on disk
-    and renaming one orphans every record written with it. A body with other
-    members, the same members in another order, or a member of another type
-    is refused.
-
-    This module does not know who may write the record ({!Authz_record.admits}
-    and {!Authz_state} decide that), whether the Keeper is there, nor in which
-    order the events may come. *)
-
-(** Who a grant lets talk to the Keeper. *)
+(** The immutable authorization log records a redeemed invitation with
+    [event=invited], its [owner_link] (the registration record hash), Keeper and Slack account.
+    [Person] and [Channel] records remain readable for log integrity and
+    revocation. Neither is evidence that the account redeemed a code. *)
 type subject =
+  | By_code of
+      { owner_link : Authz_record.Hash.t
+      ; team_id : Authz_types.Slack_team_id.t
+      ; slack_user_id : Authz_types.Slack_user_id.t
+      }
   | Person of
       { team_id : Authz_types.Slack_team_id.t
       ; slack_user_id : Authz_types.Slack_user_id.t
       }
-      (** One Slack person, by their own workspace and id. *)
+      (** A direct grant does not carry code provenance. *)
   | Channel of
       { team_id : Authz_types.Slack_team_id.t
       ; channel_id : Authz_types.Slack_channel_id.t
       }
-      (** Everyone who writes in this channel. Slack decides who is a member
-          of it, members of another workspace through Slack Connect
-          included. *)
+      (** A channel record never establishes personal access. *)
 
 type t =
   | Granted of
@@ -64,6 +43,7 @@ type error =
   | Wrong_members
       (** An object, but not exactly the members of one event, in their order,
           each a string. *)
+  | Invalid_owner_link
   | Invalid_grant_id of Authz_id.error
   | Invalid_engine_name of Authz_id.error
   | Invalid_team_id of Authz_id.error

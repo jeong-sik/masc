@@ -1,16 +1,19 @@
 ---
 rfc: "the-slack-guest-card-picks-a-channel-by-name"
 title: "Slack 손님 카드는 Keeper 앱이 들어간 채널을 이름으로 고르게 한다"
-status: Draft
+status: Superseded
 created: 2026-12-18
-updated: 2026-12-18
+updated: 2026-12-22
 author: claude
 supersedes: []
-superseded_by: null
-related: ["a-keeper-answers-its-slack-guests", "the-whole-connector-name-list-is-the-operators-and-a-shared-app-keeper-names-only-its-own-channels", "a-slack-app-shows-the-scopes-it-lacks-and-learns-its-channel-names"]
+superseded_by: "connector-requests-and-human-approval"
+related: ["connector-requests-and-human-approval", "the-whole-connector-name-list-is-the-operators-and-a-shared-app-keeper-names-only-its-own-channels", "a-slack-app-shows-the-scopes-it-lacks-and-learns-its-channel-names"]
 ---
 
 # Slack 손님 카드는 Keeper 앱이 들어간 채널을 이름으로 고르게 한다
+
+> 2026-12-22. 이 글은 채널 단위 허락을 검토한 당시의 기록이다. Slack 초대는 앱을 처음 등록한 주인이 발급한 코드를 한 사람이 사용하는 방식으로 정했다. [현재의 초대와 채널 설정](../guides/slack-keeper-app.ko.md)을 따른다.
+
 
 - 코드 기준: main `970380fcdd5`.
 - **바뀌는 동작**: 「Slack 손님」 카드에서 채널을 이름으로 골라 허락한다. ID 로 허락하는 칸에는 Keeper 앱의 워크스페이스 ID 가 미리 들어간다. 허락한 채널은 ID 옆에 이름이 보인다.
@@ -60,9 +63,7 @@ masc 는 Keeper 앱의 봇이 들어간 채널 이름을 이미 안다.
 
 ## 3. 하지 않는 것
 
-- **사람 이름과 사람 고르기**: 허락한 사람은 지금처럼 ID 로 보인다.
-  - 사람 이름은 서버 전체 이름 저장소에 있고, 그 저장소는 운영자의 것이다.
-  - Keeper 앱의 `users.info` 로 찾으려면, 게이트웨이 안에서만 만드는 사용자 디렉터리를 Keeper 별로 꺼내야 한다. 따로 정한다.
+- 앱의 채널 이름은 대화 표시용이다. 초대된 사람의 이름은 표시용으로만 사용한다.
   - 사람은 손님 코드로 받으면 ID 를 몰라도 된다.
 - **앱이 열린 뒤 초대된 채널**: 그 채널에서 앱이 메시지를 받기 전까지 목록에 없다. `member_joined_channel` 을 받지 않기 때문이다. ID 칸으로 허락한다.
 

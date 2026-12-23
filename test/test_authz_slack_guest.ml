@@ -71,6 +71,7 @@ let granted_refusal result = state_refusal (Result.map (fun (_ : Slack_guest_gra
 let guest_refusal refusal = Authz_state.refusal_to_string (Authz_state.Slack_guest refusal)
 
 let subject_name = function
+  | E.By_code { team_id; slack_user_id; _ }
   | E.Person { team_id; slack_user_id } ->
     Printf.sprintf "person %s/%s" (Slack_team_id.to_string team_id) (Slack_user_id.to_string slack_user_id)
   | E.Channel { team_id; channel_id } ->
@@ -111,32 +112,35 @@ let revoke_intent grant_id =
   ^ {|"}|}
 ;;
 
+let admin_commit (t : F.t) event =
+  Z.commit
+    t.zone
+    { Z.author = Author.Authenticated (Principal.Human t.admin_user_id)
+    ; kind = Authz_record.Kind.Principal
+    ; body = get (Pe.to_body event)
+    }
+;;
+
 let admin_writes (t : F.t) event =
-  match
-    Z.commit
-      t.zone
-      { Z.author = Author.Authenticated (Principal.Human t.admin_user_id)
-      ; kind = Authz_record.Kind.Principal
-      ; body = get (Pe.to_body event)
-      }
-  with
+  match admin_commit t event with
   | Ok (_ : Z.committed) -> ()
   | Error error -> Alcotest.failf "the principal record was refused: %s" (Z.error_detail error)
 ;;
 
 let skip_for_superuser () = if Unix.geteuid () = 0 then Alcotest.skip ()
 
-(* A revocation whose record cannot be appended: the log is read-only while
-   the zone writes it, so the store keeps a Revoke intent that no record
-   follows. *)
-let revoke_blocked (t : F.t) ~author grant_id =
+(* A record that cannot be appended: the log is read-only while the zone
+   writes it, so the store keeps the intent of a revocation or a disable that
+   no record follows. *)
+let blocked (t : F.t) write =
   Unix.chmod t.log_path 0o400;
   Fun.protect
     ~finally:(fun () -> Unix.chmod t.log_path 0o600)
-    (fun () ->
-      match G.revoke t.zone ~author grant_id with
-      | Ok () -> Alcotest.fail "the read-only log took the record"
-      | Error (_ : G.error) -> ())
+    (fun () -> if Result.is_ok (write ()) then Alcotest.fail "the read-only log took the record")
+;;
+
+let revoke_blocked (t : F.t) ~author grant_id =
+  blocked t (fun () -> G.revoke t.zone ~author grant_id)
 ;;
 
 (* The next start reads the given-up intent and holds the block of the grant
@@ -268,22 +272,41 @@ let a_deleted_owner_ends_the_grants () =
          (G.grant t.zone ~author:t.admin_user_id ~engine_name:workers ~subject:person ~draw:(drawing [ "guest-3" ]))))
 ;;
 
-(* The people the zone lets write a grant, whom a refused Slack writer is
-   told to ask: the owner of a Person Keeper while active, every active
-   Admin on an Operator Keeper, and nobody on a Keeper the state does not
-   know. *)
-let the_granters_are_those_the_zone_lets_grant () =
+let granters (t : F.t) keeper =
+  match Z.read t.zone with
+  | Error uncertain -> Alcotest.failf "the zone is uncertain: %s" (uncertain_name uncertain)
+  | Ok trusted -> List.map User_id.to_string (G.granters trusted ~engine_name:keeper)
+;;
+
+let only_a_live_registration_can_invite () =
   with_installation (fun t ->
-    let granters keeper =
-      match Z.read t.zone with
-      | Error uncertain -> Alcotest.failf "the zone is uncertain: %s" (uncertain_name uncertain)
-      | Ok trusted -> List.map User_id.to_string (G.granters trusted ~engine_name:keeper)
-    in
-    Alcotest.(check (list string)) "the owner" [ User_id.to_string t.worker_user_id ] (granters workers);
-    Alcotest.(check (list string)) "the Admin" [ User_id.to_string t.admin_user_id ] (granters luna);
-    Alcotest.(check (list string)) "a Keeper nobody made" [] (granters nowhere);
+    Alcotest.(check (list string)) "unregistered admin" [] (granters t luna);
+    Alcotest.(check (list string)) "unregistered owner" [] (granters t workers);
+    ignore (F.register_slack_owner t ~app_id:"A1" ~keeper:operator_keeper ~owner:t.admin_user_id ~team:"T0TEAM1" ~user:"UADMIN");
+    ignore (F.register_slack_owner t ~app_id:"A2" ~keeper:person_keeper ~owner:t.worker_user_id ~team:"T0TEAM1" ~user:"UWORKER");
+    Alcotest.(check (list string)) "the owner" [ User_id.to_string t.worker_user_id ] (granters t workers);
+    Alcotest.(check (list string)) "the Admin" [ User_id.to_string t.admin_user_id ] (granters t luna);
+    Alcotest.(check (list string)) "a Keeper nobody made" [] (granters t nowhere);
     admin_writes t (Pe.Disabled { user_id = t.worker_user_id });
-    Alcotest.(check (list string)) "a disabled owner" [] (granters workers))
+    Alcotest.(check (list string)) "a disabled owner" [] (granters t workers))
+;;
+
+(* A guest code outlives the hold of the person who made it, so the granters
+   leave them out as the zone does. *)
+let a_held_person_is_no_granter () =
+  skip_for_superuser ();
+  with_installation (fun t ->
+    ignore (F.register_slack_owner t ~app_id:"A2" ~keeper:person_keeper ~owner:t.worker_user_id ~team:"T0TEAM1" ~user:"UWORKER");
+    Alcotest.(check (list string)) "before hold" [ User_id.to_string t.worker_user_id ] (granters t workers);
+    blocked t (fun () -> admin_commit t (Pe.Disabled { user_id = t.worker_user_id }));
+    let t = reopen t in
+    Alcotest.(check (list string)) "a held owner" [] (granters t workers);
+    match
+      G.grant t.zone ~author:t.worker_user_id ~engine_name:workers ~subject:person
+        ~draw:(drawing [ "guest-1" ])
+    with
+    | Ok (_ : Slack_guest_grant_id.t) -> Alcotest.fail "the zone took a held person's grant"
+    | Error (_ : G.error) -> ())
 ;;
 
 let a_taken_id_is_drawn_again () =
@@ -370,7 +393,8 @@ let () =
             `Quick
             a_revocation_is_an_intent_and_the_guest_comes_back_with_a_new_id
         ; Alcotest.test_case "a deleted owner" `Quick a_deleted_owner_ends_the_grants
-        ; Alcotest.test_case "who may grant" `Quick the_granters_are_those_the_zone_lets_grant
+        ; Alcotest.test_case "who may grant" `Quick only_a_live_registration_can_invite
+        ; Alcotest.test_case "a held person may not" `Quick a_held_person_is_no_granter
         ; Alcotest.test_case "a taken id" `Quick a_taken_id_is_drawn_again
         ; Alcotest.test_case "a blocked revocation" `Quick a_blocked_revocation_holds_the_grant
         ; Alcotest.test_case

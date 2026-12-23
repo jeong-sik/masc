@@ -1990,9 +1990,7 @@ let test_private_jsonl_transaction_rejects_symlink_lock_without_chmod () =
        check int "external target permissions unchanged" 0o644 permissions)
 ;;
 
-let test_private_jsonl_transaction_lock_contention_is_typed () =
-  with_transaction_jsonl None @@ fun path ->
-  ignore (transaction_snapshot path ~after:None);
+let with_file_lock_in_child path f =
   let ready_read, ready_write = Unix.pipe ~cloexec:true () in
   let release_read, release_write = Unix.pipe ~cloexec:true () in
   match Unix.fork () with
@@ -2000,12 +1998,7 @@ let test_private_jsonl_transaction_lock_contention_is_typed () =
     Unix.close ready_read;
     Unix.close release_write;
     (try
-       let lock_fd =
-         Unix.openfile
-           (Fs_compat.private_jsonl_lock_path path)
-           [ Unix.O_RDWR; Unix.O_CLOEXEC ]
-           0
-       in
+       let lock_fd = Unix.openfile path [ Unix.O_RDWR; Unix.O_CLOEXEC ] 0 in
        Unix.lockf lock_fd Unix.F_LOCK 0;
        ignore (Unix.write_substring ready_write "x" 0 1 : int);
        let release = Bytes.create 1 in
@@ -2028,17 +2021,65 @@ let test_private_jsonl_transaction_lock_contention_is_typed () =
         | _, status ->
           fail
             (Printf.sprintf
-               "stable-lock child failed: %s"
+               "file lock child failed: %s"
                (match status with
                 | Unix.WEXITED code -> Printf.sprintf "exit %d" code
                 | Unix.WSIGNALED signal -> Printf.sprintf "signal %d" signal
                 | Unix.WSTOPPED signal -> Printf.sprintf "stopped %d" signal)))
-      (fun () ->
-         match Fs_compat.read_private_jsonl_durable_locked_result path ~after:None with
-         | Error (Fs_compat.Stable_lock_contended _) -> ()
-         | Error error ->
-           fail (Fs_compat.private_jsonl_transaction_error_to_string error)
-         | Ok _ -> fail "cross-process stable-lock contention was accepted")
+      f
+;;
+
+let test_private_jsonl_transaction_lock_contention_is_typed () =
+  with_transaction_jsonl None @@ fun path ->
+  ignore (transaction_snapshot path ~after:None);
+  with_file_lock_in_child (Fs_compat.private_jsonl_lock_path path) @@ fun () ->
+  match Fs_compat.read_private_jsonl_durable_locked_result path ~after:None with
+  | Error (Fs_compat.Stable_lock_contended _) -> ()
+  | Error error -> fail (Fs_compat.private_jsonl_transaction_error_to_string error)
+  | Ok _ -> fail "cross-process stable-lock contention was accepted"
+;;
+
+let test_busy_private_file_keeps_its_metadata () =
+  let original = "one\n" in
+  with_transaction_jsonl (Some original) @@ fun path ->
+  (* The owner execute bit makes a premature chmod observable even if both
+     operations fall in the same filesystem timestamp tick. *)
+  Unix.chmod path 0o700;
+  with_file_lock_in_child path (fun () ->
+    let before = Unix.stat path in
+    (match Fs_compat.reconcile_private_file_durable_locked_result ~locking:Try_lock path
+       (fun _ -> fail "a contender must not decide") with
+     | exception Sys_error detail ->
+       check bool "busy" true (String.starts_with ~prefix:"private file is busy:" detail)
+     | _ -> fail "a contender acquired the held file");
+    let after = Unix.stat path in
+    check int "a contender preserves permissions" 0o700 (after.st_perm land 0o777);
+    check bool "the holder keeps its snapshot" true (before.st_ctime = after.st_ctime));
+  match Fs_compat.reconcile_private_file_durable_locked_result path (fun existing ->
+    check string "content survives contention" original existing;
+    check int "the holder enforces private mode before deciding" 0o600
+      ((Unix.stat path).st_perm land 0o777);
+    Fs_compat.Confirm_existing ()) with
+  | Fs_compat.Private_file_succeeded () -> ()
+  | _ -> fail "confirmation failed after release"
+;;
+
+let test_append_rechecks_binding_before_chmod () =
+  let original = "one\n" in
+  with_temp_jsonl original @@ fun path ->
+  let alias = path ^ ".alias" in
+  Fun.protect ~finally:(fun () -> remove_if_present alias) @@ fun () ->
+  Unix.chmod path 0o700;
+  (* Change the binding between open and lock, without depending on timing. *)
+  let io : Fs_compat.private_jsonl_transaction_io_for_testing =
+    { before_sync_parent = (fun _ -> Unix.link path alias); close_fd = Unix.close }
+  in
+  (match Fs_compat.append_private_jsonl_durable_locked_at_end_offset_with_io_for_testing
+           ~io path ~expected_end_offset:(String.length original) "two\n" with
+   | Fs_compat.Private_file_failed (Fs_compat.Existing_jsonl_refused _) -> ()
+   | _ -> fail "append accepted a new alias while waiting for its lock");
+  check int "unowned permissions unchanged" 0o700 ((Unix.stat alias).st_perm land 0o777);
+  check string "unowned rows unchanged" original (Fs_compat.load_file alias)
 ;;
 
 let test_private_jsonl_observed_append_matches_locked_bytes () =
@@ -2477,6 +2518,14 @@ let () =
             "private JSONL stable lock contention is typed"
             `Quick
             test_private_jsonl_transaction_lock_contention_is_typed
+        ; test_case
+            "a busy private file keeps the lock holder's metadata"
+            `Quick
+            test_busy_private_file_keeps_its_metadata
+        ; test_case
+            "private JSONL append rechecks the locked file before chmod"
+            `Quick
+            test_append_rechecks_binding_before_chmod
         ; test_case
             "private JSONL append respects execution context"
             `Quick

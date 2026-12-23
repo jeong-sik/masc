@@ -1331,6 +1331,19 @@ let step_unguarded ~now (m : Model.t) msg =
     | Some _ | None -> next0
   in
   let next0 =
+    match next0.runtime.preset_restore with
+    | Some (_, Runtime_store.Restore_asked)
+      when not (Model.asks_to_restore_preset next0) ->
+        { next0 with runtime = { next0.runtime with preset_restore = None } }
+    | Some
+        ( _
+        , ( Runtime_store.Restore_asked
+          | Runtime_store.Restore_failed _
+          | Runtime_store.Restore_done _ ) )
+    | None ->
+        next0
+  in
+  let next0 =
     if next0.account.clear_token_armed then
       let on_clear_surface =
         (not next0.account.token_editor.active)

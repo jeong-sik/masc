@@ -1,5 +1,5 @@
 import { runtimeToolSeries } from '../../api/runtime-tool-series'
-import { toolSeriesGqlBody, toolSeriesStreamBody } from '../../test-support/tool-series-graphql'
+import { modelWindow, toolSeriesGqlBody, toolSeriesStreamBody } from '../../test-support/tool-series-graphql'
 import { observerHeaders } from '../../../fixtures/observer/headers'
 import { OBSERVER_INSTANCE_HEADER } from '../../lib/observer-protocol'
 // @vitest-environment jsdom
@@ -30,7 +30,7 @@ import {
 } from '../../core'
 import * as observer from '../../core/observer'
 import * as transport from '../../core/transport'
-import { DEFAULT_GET_TIMEOUT_MS } from '../../config/constants'
+import { expectStoreReadDeadline } from '../../test-support/relay-deadline'
 import { currentRoute, navigate as goTo, resetRouterForTests } from '../../routes/router'
 import { refreshMusicInstallation } from '../../api/music'
 import { currentSessionEpoch } from '../../core/auth'
@@ -42,13 +42,15 @@ import {
   laneAddonsRelayData,
 } from '../../test-support/lane-addons-graphql'
 import { fetchLaneAddonsRelay } from './lane-addons-relay'
+import { queriesSelecting } from '../../test-support/relay-query-fields'
+import { graphqlOperation, parseGraphqlRequest } from '../../test-support/graphql-request'
 import {
   gqlGateConnectorNamesEnvelope,
   gqlGateConnectorsEnvelope,
   isGateConnectorNamesRead,
   isGateConnectorsRead,
-  parseGateConnectorsGraphqlRequest,
 } from '../../test-support/gate-connectors-graphql'
+import { addonView } from '../lanes/addon-route'
 import { RuntimeWorkspace, type WorkspaceInspectPayload } from './index'
 import { blue, browserRack } from './addon-browser.test-fixture'
 import { ProviderAccountsTab } from '../account/provider-accounts-tab'
@@ -96,6 +98,15 @@ import { standingOf, UNVERIFIED } from './runtime-standing.test-fixture'
 import { standingCauseLabel, standingShortLabel, standingStateLabel } from './standing-view'
 
 /** The words a server 403 carries; a view that shows the failed read shows them. */
+const readsRawConfig = queriesSelecting('runtimeConfigRaw')
+
+type RuntimeRequest = { url: string; operation: string | null }
+
+function requestedRawConfig({ url, operation }: RuntimeRequest): boolean {
+  return new URL(url, window.location.origin).pathname.endsWith('/api/v1/runtime/config/raw') ||
+    readsRawConfig(operation)
+}
+
 const ACCOUNTS_REFUSAL = 'operator accounts refused for this session'
 
 function jsonResponse(body: unknown, status = 200): Response {
@@ -105,22 +116,11 @@ function jsonResponse(body: unknown, status = 200): Response {
   })
 }
 
-function isGraphqlOp(url: string, opName: string): boolean {
-  return url.includes('/graphql') && url.includes(opName)
-}
-
-function modelWindow(url: string): { windowMinutes: number, bucketMinutes: number } {
-  const value = new URL(url, window.location.origin).searchParams.get('variables')
-  if (!value) throw new Error('Missing modelsMetrics variables')
-  const { windowMinutes, bucketMinutes } = JSON.parse(value)
-  return { windowMinutes, bucketMinutes }
-}
-
-function emptyModelsMetricsGql(url: string): Response {
+function emptyModelsMetricsGql(variables: Parameters<typeof modelWindow>[0]): Response {
   return jsonResponse({
     data: {
       modelsMetrics: {
-        ...modelWindow(url),
+        ...modelWindow(variables),
         totalEntries: 0,
         totalErrorEntries: 0,
         models: [],
@@ -699,7 +699,7 @@ describe('workspaces/runtime', () => {
     setTimeWindow('30d')
 
     const seenUrls: string[] = []
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       seenUrls.push(url)
       if (isRuntimeResolvedGqlUrl(url)) {
@@ -724,13 +724,14 @@ describe('workspaces/runtime', () => {
           reason: 'usage history sqlite store disabled',
         }))
       }
-      if (isGraphqlOp(url, 'SetupInventoryReadQuery')) {
+      const operation = graphqlOperation(url, init)
+      if (operation === 'SetupInventoryReadQuery') {
         return emptySetupInventoryGql()
       }
-      if (isGraphqlOp(url, 'QuotasTabKeeperCostsQuery')) {
+      if (operation === 'QuotasTabKeeperCostsQuery') {
         return emptyQuotasKeeperCostsGql()
       }
-      if (isGraphqlOp(url, 'QuotasTabRuntimeMetricsQuery')) {
+      if (operation === 'QuotasTabRuntimeMetricsQuery') {
         return emptyRuntimeMetricsGql()
       }
       return jsonResponse({})
@@ -848,7 +849,7 @@ describe('workspaces/runtime', () => {
       }),
     ]
 
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       if (isRuntimeResolvedGqlUrl(url)) {
         return jsonResponse(runtimeResolvedGqlBody({
@@ -914,7 +915,8 @@ describe('workspaces/runtime', () => {
           ],
         }))
       }
-      if (isGraphqlOp(url, 'QuotasTabRuntimeMetricsQuery')) {
+      const operation = graphqlOperation(url, init)
+      if (operation === 'QuotasTabRuntimeMetricsQuery') {
         return jsonResponse({
           data: {
             runtimeMetrics: {
@@ -957,10 +959,10 @@ describe('workspaces/runtime', () => {
           },
         })
       }
-      if (isGraphqlOp(url, 'SetupInventoryReadQuery')) {
+      if (operation === 'SetupInventoryReadQuery') {
         return emptySetupInventoryGql()
       }
-      if (isGraphqlOp(url, 'QuotasTabKeeperCostsQuery')) {
+      if (operation === 'QuotasTabKeeperCostsQuery') {
         return emptyQuotasKeeperCostsGql()
       }
       return jsonResponse({})
@@ -1044,15 +1046,16 @@ describe('workspaces/runtime', () => {
   })
 
   it('shows Quotas to an Admin as three tabs and moves between them by path', async () => {
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       if (isRuntimeResolvedGqlUrl(url)) {
         return jsonResponse(runtimeResolvedGqlBody({ config_path: null, default_route: null, default_runtime: null, runtimes: [], lanes: [], exact_lanes: { state: 'read', lanes: [] }, assignments: [] }))
       }
       if (isProviderUsageHistoryGqlUrl(url)) return jsonResponse(providerUsageHistoryUnavailableGqlBody('no history'))
-      if (isGraphqlOp(url, 'SetupInventoryReadQuery')) return emptySetupInventoryGql()
-      if (isGraphqlOp(url, 'QuotasTabKeeperCostsQuery')) return emptyQuotasKeeperCostsGql()
-      if (isGraphqlOp(url, 'QuotasTabRuntimeMetricsQuery')) return emptyRuntimeMetricsGql()
+      const operation = graphqlOperation(url, init)
+      if (operation === 'SetupInventoryReadQuery') return emptySetupInventoryGql()
+      if (operation === 'QuotasTabKeeperCostsQuery') return emptyQuotasKeeperCostsGql()
+      if (operation === 'QuotasTabRuntimeMetricsQuery') return emptyRuntimeMetricsGql()
       return jsonResponse({})
     }) as typeof fetch
     const onNavigate = vi.fn()
@@ -1116,8 +1119,10 @@ describe('workspaces/runtime', () => {
         const hdrs = (init?.headers ?? {}) as Record<string, string>
         return pendingSseResponse(hdrs[OBSERVER_INSTANCE_HEADER]!)
       }
-      if (isGraphqlOp(url, 'ToolsTabDashboardToolsQuery')) return emptyDashboardToolsGql()
-      if (url.startsWith('/graphql') && url.includes('EfficiencyTabCacheStatsQuery')) {
+      const relay = parseGraphqlRequest(url, init)
+      const operation = relay?.op ?? null
+      if (operation === 'ToolsTabDashboardToolsQuery') return emptyDashboardToolsGql()
+      if (operation === 'EfficiencyTabCacheStatsQuery') {
         return jsonResponse({
           data: {
             cacheStats: {
@@ -1128,10 +1133,10 @@ describe('workspaces/runtime', () => {
           },
         })
       }
-      if (isGraphqlOp(url, 'EfficiencyTabModelsMetricsQuery')) return emptyModelsMetricsGql(url)
-      if (isGraphqlOp(url, 'RuntimeToolSeriesQuery')) return jsonResponse(toolSeriesGqlBody(url))
-      if (isGraphqlOp(url, 'EfficiencyTabKeeperCostsQuery')) return emptyQuotasKeeperCostsGql()
-      if (isGraphqlOp(url, 'EfficiencyTabKeeperEfficiencyQuery')) return emptyKeeperEfficiencyGql()
+      if (operation === 'EfficiencyTabModelsMetricsQuery') return emptyModelsMetricsGql(relay?.vars)
+      if (operation === 'RuntimeToolSeriesQuery') return jsonResponse(toolSeriesGqlBody(relay?.vars))
+      if (operation === 'EfficiencyTabKeeperCostsQuery') return emptyQuotasKeeperCostsGql()
+      if (operation === 'EfficiencyTabKeeperEfficiencyQuery') return emptyKeeperEfficiencyGql()
       return jsonResponse({})
     }) as typeof fetch
 
@@ -1143,7 +1148,7 @@ describe('workspaces/runtime', () => {
     expect(container.querySelector(`[data-testid="${badge}"]`)).not.toBeNull()
 
     const other = subroute === 'efficiency' ? 'tools' : 'efficiency'
-    const snapshots = () => workerUrls.filter(url => isGraphqlOp(url, 'RuntimeToolSeriesQuery'))
+    const snapshots = () => workerUrls.filter(url => graphqlOperation(url) === 'RuntimeToolSeriesQuery')
     render(html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute=${other} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await vi.waitFor(() => expect(activeViewStreamKey.value).toBe(`runtime-${other}`))
     expect(snapshots()).toHaveLength(1)
@@ -1157,7 +1162,7 @@ describe('workspaces/runtime', () => {
 
   it('enforces 2+1 SSE discipline on 4-panel Efficiency: live SSE ONLY on 24h, snapshot on 7d/30d, clamps keeper-costs?window=1440', async () => {
     const sseCalls: { url: string; instanceHeader: string | undefined }[] = []
-    const keeperCostUrls: string[] = []
+    const keeperCostWindows: unknown[] = []
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       if (url.includes('/stream')) {
@@ -1165,10 +1170,12 @@ describe('workspaces/runtime', () => {
         sseCalls.push({ url, instanceHeader: hdrs[OBSERVER_INSTANCE_HEADER] })
         return pendingSseResponse(hdrs[OBSERVER_INSTANCE_HEADER]!)
       }
-      if (isGraphqlOp(url, 'EfficiencyTabKeeperCostsQuery')) {
-        keeperCostUrls.push(url)
+      const relay = parseGraphqlRequest(url, init)
+      const operation = relay?.op ?? null
+      if (operation === 'EfficiencyTabKeeperCostsQuery') {
+        keeperCostWindows.push(relay?.vars.windowMinutes)
       }
-      if (url.startsWith('/graphql') && url.includes('EfficiencyTabCacheStatsQuery')) {
+      if (operation === 'EfficiencyTabCacheStatsQuery') {
         return jsonResponse({
           data: {
             cacheStats: {
@@ -1179,8 +1186,8 @@ describe('workspaces/runtime', () => {
           },
         })
       }
-      if (isGraphqlOp(url, 'EfficiencyTabModelsMetricsQuery')) {
-        const params = modelWindow(url)
+      if (operation === 'EfficiencyTabModelsMetricsQuery') {
+        const params = modelWindow(relay?.vars)
         const first = Date.UTC(2026, 11, 1) / 1000
         return jsonResponse({
           data: {
@@ -1215,10 +1222,10 @@ describe('workspaces/runtime', () => {
       if (isProviderUsageHistoryGqlUrl(url)) {
         return jsonResponse(providerUsageHistoryFromLegacy({ days: 1, generated_at: 1_700_003_600, sampling: 'latest_provider_report_per_utc_day', unreadable_reports: 0, reported_no_windows: [], points: [] }))
       }
-      if (isGraphqlOp(url, 'RuntimeToolSeriesQuery')) {
-        return jsonResponse(toolSeriesGqlBody(url, 10, 1))
+      if (operation === 'RuntimeToolSeriesQuery') {
+        return jsonResponse(toolSeriesGqlBody(relay?.vars, 10, 1))
       }
-      if (isGraphqlOp(url, 'DashboardExactLaneRunsPageQuery')) {
+      if (operation === 'DashboardExactLaneRunsPageQuery') {
         return jsonResponse({
           data: {
             laneRunsPage: {
@@ -1248,7 +1255,7 @@ describe('workspaces/runtime', () => {
           },
         })
       }
-      if (isGraphqlOp(url, 'EfficiencyTabKeeperCostsQuery')) {
+      if (operation === 'EfficiencyTabKeeperCostsQuery') {
         return jsonResponse({
           data: {
             keeperCosts: {
@@ -1270,7 +1277,7 @@ describe('workspaces/runtime', () => {
           },
         })
       }
-      if (isGraphqlOp(url, 'EfficiencyTabKeeperEfficiencyQuery')) {
+      if (operation === 'EfficiencyTabKeeperEfficiencyQuery') {
         return jsonResponse({
           data: {
             keeperEfficiency: {
@@ -1323,13 +1330,8 @@ describe('workspaces/runtime', () => {
       expect(container.querySelector('[data-testid="efficiency-stream-badge"]')?.textContent).toContain('SNAPSHOT (7d)')
     })
     expect(sseCalls).toHaveLength(1)
-    expect(keeperCostUrls.length).toBeGreaterThan(0)
-    expect(
-      keeperCostUrls.every((u) => {
-        const vars = JSON.parse(new URL(u, window.location.origin).searchParams.get('variables') ?? '{}') as { windowMinutes?: number }
-        return vars.windowMinutes === 1440
-      }),
-    ).toBe(true)
+    expect(keeperCostWindows.length).toBeGreaterThan(0)
+    expect(keeperCostWindows.every(minutes => minutes === 1440)).toBe(true)
   })
 
   it('virtualizes 240+ Runtime probes cleanly under <1,000 DOM nodes and opens Exact Output Quick-Peek on click', async () => {
@@ -1344,7 +1346,7 @@ describe('workspaces/runtime', () => {
       checkedAt: '2026-11-24T00:00:00Z',
     }))
 
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       if (isRuntimeResolvedGqlUrl(url)) {
         return jsonResponse(runtimeResolvedGqlBody({
@@ -1356,7 +1358,8 @@ describe('workspaces/runtime', () => {
           exact_lanes: { state: 'read', lanes: [] }, assignments: [{ keeper: 'sangsu', assignment_source: 'default', resolved: { kind: 'lane', id: 'default' } }],
         }))
       }
-      if (isGraphqlOp(url, 'LanesTabRuntimeProbeQuery')) {
+      const operation = graphqlOperation(url, init)
+      if (operation === 'LanesTabRuntimeProbeQuery') {
         return jsonResponse({
           data: {
             runtimeProbe: {
@@ -1378,7 +1381,7 @@ describe('workspaces/runtime', () => {
           },
         })
       }
-      if (isGraphqlOp(url, 'DashboardExactLaneRunDetailQuery')) {
+      if (operation === 'DashboardExactLaneRunDetailQuery') {
         return jsonResponse({
           data: {
             laneRun: {
@@ -1410,7 +1413,7 @@ describe('workspaces/runtime', () => {
           },
         })
       }
-      if (isGraphqlOp(url, 'DashboardExactLaneRunsPageQuery')) {
+      if (operation === 'DashboardExactLaneRunsPageQuery') {
         return jsonResponse({
           data: {
             laneRunsPage: {
@@ -1525,8 +1528,10 @@ describe('workspaces/runtime', () => {
         })
         return new Response(stream, { headers: { ...observerHeaders, [OBSERVER_INSTANCE_HEADER]: id } })
       }
-      if (isGraphqlOp(url, 'RuntimeToolSeriesQuery')) return jsonResponse(toolSeriesGqlBody(url, 3, 0, 0, 10))
-      if (isGraphqlOp(url, 'ToolsTabDashboardToolsQuery')) return emptyDashboardToolsGql()
+      const relay = parseGraphqlRequest(url, init)
+      const operation = relay?.op ?? null
+      if (operation === 'RuntimeToolSeriesQuery') return jsonResponse(toolSeriesGqlBody(relay?.vars, 3, 0, 0, 10))
+      if (operation === 'ToolsTabDashboardToolsQuery') return emptyDashboardToolsGql()
       return jsonResponse({})
     }) as typeof fetch
 
@@ -1583,8 +1588,10 @@ describe('workspaces/runtime', () => {
         })
         return new Response(stream, { headers: { ...observerHeaders, [OBSERVER_INSTANCE_HEADER]: id } })
       }
-      if (isGraphqlOp(url, 'RuntimeToolSeriesQuery')) return jsonResponse(toolSeriesGqlBody(url, 3, 0, 0, 90))
-      if (isGraphqlOp(url, 'ToolsTabDashboardToolsQuery')) return emptyDashboardToolsGql()
+      const relay = parseGraphqlRequest(url, init)
+      const operation = relay?.op ?? null
+      if (operation === 'RuntimeToolSeriesQuery') return jsonResponse(toolSeriesGqlBody(relay?.vars, 3, 0, 0, 90))
+      if (operation === 'ToolsTabDashboardToolsQuery') return emptyDashboardToolsGql()
       return jsonResponse({})
     }) as typeof fetch
     render(html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
@@ -1612,10 +1619,12 @@ describe('workspaces/runtime', () => {
         toolStreamCalls.push({ url, instanceHeader: hdrs[OBSERVER_INSTANCE_HEADER] })
         return pendingSseResponse(hdrs[OBSERVER_INSTANCE_HEADER]!)
       }
-      if (isGraphqlOp(url, 'RuntimeToolSeriesQuery')) {
-        return jsonResponse(toolSeriesGqlBody(url, 5))
+      const relay = parseGraphqlRequest(url, init)
+      const operation = relay?.op ?? null
+      if (operation === 'RuntimeToolSeriesQuery') {
+        return jsonResponse(toolSeriesGqlBody(relay?.vars, 5))
       }
-      if (isGraphqlOp(url, 'ToolsTabDashboardToolsQuery')) {
+      if (operation === 'ToolsTabDashboardToolsQuery') {
         return jsonResponse({
           data: {
             dashboardTools: {
@@ -1844,7 +1853,7 @@ describe('workspaces/runtime', () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       if (isGateConnectorNamesRead(url)) {
-        const req = parseGateConnectorsGraphqlRequest(input, init)
+        const req = parseGraphqlRequest(input, init)
         const connector = String(req?.vars.connector ?? '')
         const scope = String(req?.vars.scope ?? '')
         const after = typeof req?.vars.afterId === 'string' ? req.vars.afterId : null
@@ -1933,7 +1942,7 @@ describe('workspaces/runtime', () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       if (isGateConnectorNamesRead(url)) {
-        const req = parseGateConnectorsGraphqlRequest(input, init)
+        const req = parseGraphqlRequest(input, init)
         expect(req?.vars.connector).toBe('discord')
         expect(req?.vars.scope).toBe('CHANNEL')
         expect(req?.vars.limit ?? null).toBeNull()
@@ -2019,7 +2028,7 @@ describe('workspaces/runtime', () => {
     const writeDone = new Promise<void>((resolve) => { finishWrite = resolve })
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
-      if (url.startsWith('/ws/alpha/graphql') && url.includes('dashboardRuntimeParamsQuery')) {
+      if (url.startsWith('/ws/alpha/graphql') && graphqlOperation(url, init) === 'dashboardRuntimeParamsQuery') {
         readPaths.push(url.split('?')[0]!)
         return jsonResponse({
           data: {
@@ -2099,6 +2108,7 @@ describe('workspaces/runtime', () => {
       return jsonResponse({})
     }) as typeof fetch
 
+    await addonView().preload()
     render(
       html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="addons" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
       { container },
@@ -4344,7 +4354,7 @@ describe('workspaces/runtime', () => {
   })
 
   it('attaches a previewed package with the binding written in its input, starting again from no sources for each preview, and sends nothing for text that is not a JSON object (#56654)', async () => {
-    await import('./addons-tab')
+    await addonView().preload()
     const attachBodies: Record<string, unknown>[] = []
     let addonsReads = 0
     const manifestPath = '/w/.masc/packages/workspace-curator-0.1.7/lane.toml'
@@ -4707,7 +4717,7 @@ describe('workspaces/runtime', () => {
       },
     ]
 
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       if (isRuntimeResolvedGqlUrl(url)) {
         return jsonResponse(runtimeResolvedGqlBody({
@@ -4719,7 +4729,8 @@ describe('workspaces/runtime', () => {
           exact_lanes: { state: 'read', lanes: [] }, assignments: [],
         }))
       }
-      if (isGraphqlOp(url, 'LanesTabRuntimeProbeQuery')) {
+      const operation = graphqlOperation(url, init)
+      if (operation === 'LanesTabRuntimeProbeQuery') {
         return jsonResponse({
           data: {
             runtimeProbe: {
@@ -4745,7 +4756,7 @@ describe('workspaces/runtime', () => {
           },
         })
       }
-      if (isGraphqlOp(url, 'LanesTabRuntimeConfigRawQuery')) {
+      if (operation === 'LanesTabRuntimeConfigRawQuery') {
         return jsonResponse({
           data: {
             runtimeConfigRaw: {
@@ -4900,10 +4911,11 @@ describe('workspaces/runtime', () => {
       role: 'worker',
       csrfToken: 'csrf-worker',
     })
-    const seenUrls: string[] = []
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+    const requests: RuntimeRequest[] = []
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
-      seenUrls.push(url)
+      const operation = graphqlOperation(input, init)
+      requests.push({ url, operation })
       if (isRuntimeResolvedGqlUrl(url)) {
         return jsonResponse(runtimeResolvedGqlBody({
           config_path: 'runtime.toml',
@@ -4943,7 +4955,7 @@ describe('workspaces/runtime', () => {
     render(html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="efficiency" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await flushUi(30)
     expect(container.querySelector('[data-testid="efficiency-exact-pass-kpi"]')?.textContent).toContain('관리자 전용')
-    expect(seenUrls.some((u) => u.includes('/api/v1/dashboard/exact-lane-runs') || isGraphqlOp(u, 'DashboardExactLaneRunsPageQuery'))).toBe(false)
+    expect(requests.some(({ url, operation }) => url.includes('/api/v1/dashboard/exact-lane-runs') || operation === 'DashboardExactLaneRunsPageQuery')).toBe(false)
     expect(container.textContent).toContain('운영자 계정 한도는 admin 만 봅니다')
 
     // 2. Lanes tab skips exact-lane-runs & runtime/config/raw, and shows admin-locked states (also tolerating empty {} probe payload)
@@ -4951,8 +4963,8 @@ describe('workspaces/runtime', () => {
     resourceCache.clearAll()
     render(html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="lanes" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await flushUi(30)
-    expect(seenUrls.some((u) => u.includes('/api/v1/dashboard/exact-lane-runs') || isGraphqlOp(u, 'DashboardExactLaneRunsPageQuery'))).toBe(false)
-    expect(seenUrls.some((u) => u.includes('/api/v1/runtime/config/raw') || isGraphqlOp(u, 'RuntimeConfigRawQuery'))).toBe(false)
+    expect(requests.some(({ url, operation }) => url.includes('/api/v1/dashboard/exact-lane-runs') || operation === 'DashboardExactLaneRunsPageQuery')).toBe(false)
+    expect(requests.some(requestedRawConfig)).toBe(false)
     const cfgToggle = container.querySelector<HTMLButtonElement>('[data-testid="lane-config-toggle"]')!
     cfgToggle.click()
     await flushUi(15)
@@ -4962,21 +4974,21 @@ describe('workspaces/runtime', () => {
     exactTab.click()
     await flushUi(15)
     expect(container.querySelector('[data-testid="exact-runs-admin-locked"]')).not.toBeNull()
-    expect(seenUrls.some((u) => u.includes('/api/v1/dashboard/exact-lane-runs') || isGraphqlOp(u, 'DashboardExactLaneRunsPageQuery'))).toBe(false)
+    expect(requests.some(({ url, operation }) => url.includes('/api/v1/dashboard/exact-lane-runs') || operation === 'DashboardExactLaneRunsPageQuery')).toBe(false)
 
     // 3. Quotas tab skips runtime/config/raw and hides /settings deep-link buttons
     render(null, { container })
     resourceCache.clearAll()
     render(html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="quotas" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await flushUi(30)
-    expect(seenUrls.some((u) => u.includes('/api/v1/runtime/config/raw') || isGraphqlOp(u, 'RuntimeConfigRawQuery'))).toBe(false)
+    expect(requests.some(requestedRawConfig)).toBe(false)
     const settingsBtns = [...container.querySelectorAll('button')].filter((b) =>
       b.textContent?.includes('Open Config Key') || b.textContent?.includes('설정 열기'),
     )
     expect(settingsBtns).toHaveLength(0)
     // The operator accounts and their history are Admin reads: no tab sent either request.
-    expect(seenUrls.some((u) => isRuntimeAccountsGqlUrl(u) || u.startsWith('/api/v1/runtime/accounts'))).toBe(false)
-    expect(seenUrls.some((u) => isProviderUsageHistoryGqlUrl(u) || u.startsWith('/api/v1/dashboard/provider-usage-history'))).toBe(false)
+    expect(requests.some(({ url }) => isRuntimeAccountsGqlUrl(url) || url.startsWith('/api/v1/runtime/accounts'))).toBe(false)
+    expect(requests.some(({ url }) => isProviderUsageHistoryGqlUrl(url) || url.startsWith('/api/v1/dashboard/provider-usage-history'))).toBe(false)
     // A worker has the now tab alone: no tab bar, and a link to limits or
     // usage opens now.
     expect(container.querySelector('[aria-label="Quotas 탭"]')).toBeNull()
@@ -4995,16 +5007,16 @@ describe('workspaces/runtime', () => {
     await flushUi(25)
     await vi.waitFor(() => expect(container.textContent).toContain('선언된 Add-on이 없습니다.'))
     expect(container.querySelector('[data-testid="runtime-addons-tab"] [role="group"][aria-label="보기"]')).not.toBeNull()
-    expect(seenUrls.some((u) => u.includes('/api/v1/dashboard/browser-lane'))).toBe(false)
+    expect(requests.some(({ url }) => url.includes('/api/v1/dashboard/browser-lane'))).toBe(false)
 
-    seenUrls.length = 0
+    requests.length = 0
     authSession.value = makePlayerSession()
     render(null, { container })
     resourceCache.clearAll()
     render(html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="addons" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await flushUi(25)
     expect(container.querySelector('[data-testid="addons-mode-notice"]')).not.toBeNull()
-    expect(seenUrls.some((u) => u.includes('/api/v1/lane-addons') || isLaneAddonsRelayUrl(u) || u.includes('/api/v1/dashboard/browser-lane'))).toBe(false)
+    expect(requests.some(({ url }) => url.includes('/api/v1/lane-addons') || isLaneAddonsRelayUrl(url) || url.includes('/api/v1/dashboard/browser-lane'))).toBe(false)
   })
 
   it('keeps a worker\'s Quotas off host setup routes and free of key and login controls, and reads nothing signed out', async () => {
@@ -5015,10 +5027,11 @@ describe('workspaces/runtime', () => {
       role: 'worker',
       csrfToken: 'csrf-worker',
     })
-    const seenUrls: string[] = []
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+    const requests: RuntimeRequest[] = []
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
-      seenUrls.push(url)
+      const operation = graphqlOperation(input, init)
+      requests.push({ url, operation })
       if (url.startsWith('/api/v1/auth/provider-accounts')) {
         return jsonResponse({
           provider_accounts: [{
@@ -5056,13 +5069,13 @@ describe('workspaces/runtime', () => {
     }) as typeof fetch
 
     render(html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="quotas" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
-    await vi.waitFor(() => expect(seenUrls.some(isRuntimeResolvedGqlUrl)).toBe(true))
-    expect(seenUrls.some((u) => u.includes('/api/v1/runtime/resolved'))).toBe(false)
+    await vi.waitFor(() => expect(requests.some(({ url }) => isRuntimeResolvedGqlUrl(url))).toBe(true))
+    expect(requests.some(({ url }) => url.includes('/api/v1/runtime/resolved'))).toBe(false)
     await flushUi(30)
 
     // Worker never hits admin-only setup/inventory or runtime/config/raw
-    expect(seenUrls.some((u) => u.includes('/api/v1/setup/inventory') || isGraphqlOp(u, 'SetupInventoryReadQuery'))).toBe(false)
-    expect(seenUrls.some((u) => u.includes('/api/v1/runtime/config/raw') || isGraphqlOp(u, 'RuntimeConfigRawQuery'))).toBe(false)
+    expect(requests.some(({ url, operation }) => url.includes('/api/v1/setup/inventory') || operation === 'SetupInventoryReadQuery')).toBe(false)
+    expect(requests.some(requestedRawConfig)).toBe(false)
 
     // A worker's own provider login lives in Account → 제공자 계정 (provider-accounts-tab.test.ts):
     // Quotas holds no key form, no login trigger and no inventory.
@@ -5072,7 +5085,7 @@ describe('workspaces/runtime', () => {
     expect(container.querySelector('form')).toBeNull()
     expect([...container.querySelectorAll('button')].some((b) => b.textContent?.includes('+ API 키 등록'))).toBe(false)
     expect([...container.querySelectorAll('button')].some((b) => b.textContent?.trim() === 'Re-auth')).toBe(false)
-    expect(seenUrls.some((u) => u.includes('/api/v1/setup/accounts/login'))).toBe(false)
+    expect(requests.some(({ url }) => url.includes('/api/v1/setup/accounts/login'))).toBe(false)
 
     // Signed-out / probing mount NEVER hits /api/v1/setup/inventory, /api/v1/runtime/config/raw, or /api/v1/setup/accounts/login
     authSession.value = makeSignedOutSession({ google: true, github: false })
@@ -5091,7 +5104,7 @@ describe('workspaces/runtime', () => {
 
   it('surfaces explicit decode errors for malformed non-array Runtime wire payloads instead of empty defaults', async () => {
     let malformedRack = true
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       if (url.startsWith('/api/v1/lane-addons/asks')) {
         return jsonResponse({ asks: 'not-an-array' })
@@ -5104,16 +5117,17 @@ describe('workspaces/runtime', () => {
       if (url.startsWith('/api/v1/dashboard/browser-lane/clients')) {
         return jsonResponse({ ok: true, data: { clients: {}, inventoryComplete: true, inventoryIssues: [] } })
       }
-      if (isGraphqlOp(url, 'EfficiencyTabModelsMetricsQuery')) {
+      const operation = graphqlOperation(url, init)
+      if (operation === 'EfficiencyTabModelsMetricsQuery') {
         return jsonResponse({ data: { modelsMetrics: { windowMinutes: 1440, bucketMinutes: 60, totalEntries: 0, totalErrorEntries: 0, models: 'broken' } } })
       }
-      if (isGraphqlOp(url, 'EfficiencyTabKeeperCostsQuery') || isGraphqlOp(url, 'QuotasTabKeeperCostsQuery')) {
+      if (operation === 'EfficiencyTabKeeperCostsQuery' || operation === 'QuotasTabKeeperCostsQuery') {
         return jsonResponse({ data: { keeperCosts: { generatedAt: 1_700_003_600, windowMinutes: 1440, keepers: {} } } })
       }
-      if (isGraphqlOp(url, 'EfficiencyTabKeeperEfficiencyQuery')) {
+      if (operation === 'EfficiencyTabKeeperEfficiencyQuery') {
         return jsonResponse({ data: { keeperEfficiency: { month: '2026-11', generatedAt: 0, daysCovered: 0, fleet: null, keepers: 'bad' } } })
       }
-      if (isGraphqlOp(url, 'LanesTabRuntimeProbeQuery')) {
+      if (operation === 'LanesTabRuntimeProbeQuery') {
         return jsonResponse({
           data: {
             runtimeProbe: {
@@ -5148,10 +5162,10 @@ describe('workspaces/runtime', () => {
       if (isProviderUsageHistoryGqlUrl(url)) {
         return jsonResponse(providerUsageHistoryFromLegacy({ state: 'unavailable', reason: 'disabled' }))
       }
-      if (isGraphqlOp(url, 'SetupInventoryReadQuery')) {
+      if (operation === 'SetupInventoryReadQuery') {
         return jsonResponse({ data: { setupInventory: { defaultRuntimeId: null, integrations: 'oops', accountEmails: [] } } })
       }
-      if (isGraphqlOp(url, 'RuntimeToolSeriesQuery')) {
+      if (operation === 'RuntimeToolSeriesQuery') {
         return jsonResponse({ data: { toolSeries: { generatedAt: 1_700_003_600, windowSince: 1_699_920_000, total: null, buckets: {}, topByTime: [] } } })
       }
       return jsonResponse({})
@@ -5226,9 +5240,11 @@ describe('workspaces/runtime', () => {
       })
 
       const exactRunCalls: string[] = []
-      globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
         const url = String(input)
-        if (isGraphqlOp(url, 'DashboardExactLaneRunsPageQuery')) {
+        const relay = parseGraphqlRequest(url, init)
+        const operation = relay?.op ?? null
+        if (operation === 'DashboardExactLaneRunsPageQuery') {
           exactRunCalls.push(url)
           return jsonResponse({
             data: {
@@ -5246,16 +5262,16 @@ describe('workspaces/runtime', () => {
         if (isProviderUsageHistoryGqlUrl(url)) {
         return jsonResponse(providerUsageHistoryFromLegacy({ state: 'unavailable', reason: 'disabled' }))
         }
-        if (isGraphqlOp(url, 'EfficiencyTabModelsMetricsQuery')) {
-          return emptyModelsMetricsGql(url)
+        if (operation === 'EfficiencyTabModelsMetricsQuery') {
+          return emptyModelsMetricsGql(relay?.vars)
         }
-        if (isGraphqlOp(url, 'RuntimeToolSeriesQuery')) {
-          return jsonResponse(toolSeriesGqlBody(url))
+        if (operation === 'RuntimeToolSeriesQuery') {
+          return jsonResponse(toolSeriesGqlBody(relay?.vars))
         }
-        if (isGraphqlOp(url, 'EfficiencyTabKeeperCostsQuery')) {
+        if (operation === 'EfficiencyTabKeeperCostsQuery') {
           return emptyQuotasKeeperCostsGql()
         }
-        if (isGraphqlOp(url, 'EfficiencyTabKeeperEfficiencyQuery')) {
+        if (operation === 'EfficiencyTabKeeperEfficiencyQuery') {
           return emptyKeeperEfficiencyGql()
         }
         return jsonResponse({})
@@ -5294,12 +5310,13 @@ describe('workspaces/runtime', () => {
   it('rejects malformed null elements in /api/v1/lane-addons instances and browser clients with explicit alert', async () => {
     authSession.value = makeSignedInSession({ role: 'admin' })
     let malformedRack = true
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
-      if (isGraphqlOp(url, 'SetupInventoryReadQuery')) {
+      const operation = graphqlOperation(url, init)
+      if (operation === 'SetupInventoryReadQuery') {
         return jsonResponse({ data: { setupInventory: { defaultRuntimeId: null, integrations: [null], accountEmails: [] } } })
       }
-      if (isGraphqlOp(url, 'RuntimeConfigRawQuery')) {
+      if (readsRawConfig(operation)) {
         return jsonResponse({ data: { runtimeConfigRaw: { path: '/ws/runtime.toml', sourceRevision: 'rev-1', sourceText: '' } } })
       }
       if (isRuntimeResolvedGqlUrl(url)) {
@@ -5347,10 +5364,12 @@ describe('workspaces/runtime', () => {
   })
 
   it('enforces unified RBAC boundaries across Lanes/Quotas/Tools/Addons/Efficiency for Admin vs Worker', async () => {
-    const seenUrls: string[] = []
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+    const requests: RuntimeRequest[] = []
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
-      seenUrls.push(url)
+      const relay = parseGraphqlRequest(input, init)
+      const operation = relay?.op ?? null
+      requests.push({ url, operation })
       if (isRuntimeResolvedGqlUrl(url)) {
         return jsonResponse(runtimeResolvedGqlBody({
           config_path: 'runtime.toml',
@@ -5361,7 +5380,7 @@ describe('workspaces/runtime', () => {
           exact_lanes: { state: 'read', lanes: [] }, assignments: [],
         }))
       }
-      if (isGraphqlOp(url, 'DashboardExactLaneRunsPageQuery')) {
+      if (operation === 'DashboardExactLaneRunsPageQuery') {
         return jsonResponse({
           data: {
             laneRunsPage: {
@@ -5375,10 +5394,10 @@ describe('workspaces/runtime', () => {
           },
         })
       }
-      if (isGraphqlOp(url, 'LanesTabRuntimeProbeQuery')) {
+      if (operation === 'LanesTabRuntimeProbeQuery') {
         return emptyRuntimeProbeGql()
       }
-      if (isGraphqlOp(url, 'LanesTabRuntimeConfigRawQuery') || isGraphqlOp(url, 'HostProvidersPanelRuntimeConfigRawQuery')) {
+      if (readsRawConfig(operation)) {
         return jsonResponse({
           data: {
             runtimeConfigRaw: {
@@ -5389,7 +5408,7 @@ describe('workspaces/runtime', () => {
           },
         })
       }
-      if (isGraphqlOp(url, 'SetupInventoryReadQuery')) {
+      if (operation === 'SetupInventoryReadQuery') {
         return jsonResponse({
           data: {
             setupInventory: {
@@ -5412,20 +5431,20 @@ describe('workspaces/runtime', () => {
           },
         })
       }
-      if (isGraphqlOp(url, 'QuotasTabKeeperCostsQuery')) {
+      if (operation === 'QuotasTabKeeperCostsQuery') {
         return emptyQuotasKeeperCostsGql()
       }
-      if (isGraphqlOp(url, 'QuotasTabRuntimeMetricsQuery')) {
+      if (operation === 'QuotasTabRuntimeMetricsQuery') {
         return emptyRuntimeMetricsGql()
       }
-      if (url.startsWith('/graphql') && url.includes('ProviderAccountsReadQuery')) {
+      if (operation === 'ProviderAccountsReadQuery') {
         return jsonResponse({ data: { providerAccounts: { accounts: [], runtimes: [] } } })
       }
-      if (url.startsWith('/graphql') && url.includes('IntegrationsReadQuery')) {
+      if (operation === 'IntegrationsReadQuery') {
         return jsonResponse({ data: { personIntegrations: [] } })
       }
-      if (isGraphqlOp(url, 'ToolsTabDashboardToolsQuery')) return emptyDashboardToolsGql()
-      if (url.startsWith('/graphql') && url.includes('EfficiencyTabCacheStatsQuery')) {
+      if (operation === 'ToolsTabDashboardToolsQuery') return emptyDashboardToolsGql()
+      if (operation === 'EfficiencyTabCacheStatsQuery') {
         return jsonResponse({
           data: {
             cacheStats: {
@@ -5436,14 +5455,14 @@ describe('workspaces/runtime', () => {
           },
         })
       }
-      if (isGraphqlOp(url, 'EfficiencyTabModelsMetricsQuery')) return emptyModelsMetricsGql(url)
-      if (isGraphqlOp(url, 'RuntimeToolSeriesQuery')) return jsonResponse(toolSeriesGqlBody(url))
-      if (isGraphqlOp(url, 'EfficiencyTabKeeperCostsQuery')) return emptyQuotasKeeperCostsGql()
-      if (isGraphqlOp(url, 'EfficiencyTabKeeperEfficiencyQuery')) return emptyKeeperEfficiencyGql()
+      if (operation === 'EfficiencyTabModelsMetricsQuery') return emptyModelsMetricsGql(relay?.vars)
+      if (operation === 'RuntimeToolSeriesQuery') return jsonResponse(toolSeriesGqlBody(relay?.vars))
+      if (operation === 'EfficiencyTabKeeperCostsQuery') return emptyQuotasKeeperCostsGql()
+      if (operation === 'EfficiencyTabKeeperEfficiencyQuery') return emptyKeeperEfficiencyGql()
       if (isProviderUsageHistoryGqlUrl(url)) {
         return jsonResponse(providerUsageHistoryFromLegacy({ state: 'unavailable', reason: 'disabled' }))
       }
-      if (isGraphqlOp(url, 'ToolsTabSkillsQuery')) {
+      if (operation === 'ToolsTabSkillsQuery') {
         return jsonResponse({
           data: {
             skills: {
@@ -5516,21 +5535,22 @@ describe('workspaces/runtime', () => {
     })
     render(html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="lanes" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await vi.waitFor(() => {
-      expect(seenUrls.some((u) => isGraphqlOp(u, 'LanesTabRuntimeProbeQuery'))).toBe(true)
-      expect(seenUrls.some((u) => isGraphqlOp(u, 'LanesTabRuntimeConfigRawQuery'))).toBe(true)
+      expect(requests.some(({ operation }) => operation === 'LanesTabRuntimeProbeQuery')).toBe(true)
+      expect(requests.some(({ operation }) => operation === 'LanesTabRuntimeConfigRawQuery')).toBe(true)
+      expect(requests.some(requestedRawConfig)).toBe(true)
     })
     render(null, { container })
     resourceCache.clearAll()
     render(html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="quotas" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await vi.waitFor(() => {
-      expect(seenUrls.some((u) => isProviderUsageHistoryGqlUrl(u))).toBe(true)
-      expect(seenUrls.some((u) => isGraphqlOp(u, 'SetupInventoryReadQuery'))).toBe(true)
+      expect(requests.some(({ url }) => isProviderUsageHistoryGqlUrl(url))).toBe(true)
+      expect(requests.some(({ operation }) => operation === 'SetupInventoryReadQuery')).toBe(true)
     })
     expect(container.querySelector('[data-testid="provider-usage-mode-notice"]')).toBeNull()
-    expect(seenUrls.some((u) => isGraphqlOp(u, 'LanesTabRuntimeProbeQuery'))).toBe(true)
-    expect(seenUrls.some((u) => isGraphqlOp(u, 'LanesTabRuntimeConfigRawQuery'))).toBe(true)
+    expect(requests.some(({ operation }) => operation === 'LanesTabRuntimeProbeQuery')).toBe(true)
+    expect(requests.some(({ operation }) => operation === 'LanesTabRuntimeConfigRawQuery')).toBe(true)
     // Quotas manages no credentials: no personal accounts read, no inventory controls.
-    expect(seenUrls.some((u) => u.includes('ProviderAccountsReadQuery'))).toBe(false)
+    expect(requests.some(({ operation }) => operation === 'ProviderAccountsReadQuery')).toBe(false)
     expect(container.querySelector('[data-testid="provider-inventory-toggle"]')).toBeNull()
     expect(container.querySelector('[data-testid="host-provider-inventory-section"]')).toBeNull()
 
@@ -5538,7 +5558,7 @@ describe('workspaces/runtime', () => {
     render(null, { container })
     render(html`<${ProviderAccountsTab} />`, { container })
     await vi.waitFor(() => {
-      expect(seenUrls.some((u) => u.includes('ProviderAccountsReadQuery'))).toBe(true)
+      expect(requests.some(({ operation }) => operation === 'ProviderAccountsReadQuery')).toBe(true)
       expect(container.querySelector('[data-testid="personal-provider-accounts-section"]')).not.toBeNull()
     })
     render(null, { container })
@@ -5549,7 +5569,7 @@ describe('workspaces/runtime', () => {
     })
 
     // 2. Worker: Quotas skips CanAdmin setup/inventory & raw config; Tools locks Skills editor, Gate Connector bind/unbind (D4), & OAuth mutations; Addons locks Attach/Detach & Ask-Answer (D4); Efficiency skips exact-lane-runs
-    seenUrls.length = 0
+    requests.length = 0
     render(null, { container })
     resourceCache.clearAll()
     authSession.value = makeSignedInSession({
@@ -5561,26 +5581,26 @@ describe('workspaces/runtime', () => {
     })
     render(html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="quotas" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await vi.waitFor(() => {
-      expect(seenUrls.some(isRuntimeResolvedGqlUrl)).toBe(true)
+      expect(requests.some(({ url }) => isRuntimeResolvedGqlUrl(url))).toBe(true)
       expect(container.querySelector('[data-testid="runtime-quotas-tab"]')).not.toBeNull()
     })
-    expect(seenUrls.some((u) => u.includes('/api/v1/runtime/resolved'))).toBe(false)
-    expect(seenUrls.some((u) => u.includes('/api/v1/setup/inventory') || isGraphqlOp(u, 'SetupInventoryReadQuery'))).toBe(false)
-    expect(seenUrls.some((u) => u.includes('/api/v1/runtime/config/raw') || isGraphqlOp(u, 'RuntimeConfigRawQuery'))).toBe(false)
+    expect(requests.some(({ url }) => url.includes('/api/v1/runtime/resolved'))).toBe(false)
+    expect(requests.some(({ url, operation }) => url.includes('/api/v1/setup/inventory') || operation === 'SetupInventoryReadQuery')).toBe(false)
+    expect(requests.some(requestedRawConfig)).toBe(false)
     expect(container.querySelector('[data-testid="provider-inventory-toggle"]')).toBeNull()
 
     // The Worker's own accounts open on Account; the host panel sends no CanAdmin read for a Worker.
     render(null, { container })
     render(html`<${ProviderAccountsTab} />`, { container })
     await vi.waitFor(() => {
-      expect(seenUrls.some((u) => u.includes('ProviderAccountsReadQuery'))).toBe(true)
+      expect(requests.some(({ operation }) => operation === 'ProviderAccountsReadQuery')).toBe(true)
       expect(container.querySelector('[data-testid="personal-provider-accounts-section"]')).not.toBeNull()
     })
     render(null, { container })
     render(html`<${HostProvidersPanel} onNavigate=${vi.fn()} onSaved=${vi.fn()} />`, { container })
     await flushUi(10)
-    expect(seenUrls.some((u) => u.includes('/api/v1/setup/inventory') || isGraphqlOp(u, 'SetupInventoryReadQuery'))).toBe(false)
-    expect(seenUrls.some((u) => u.includes('/api/v1/runtime/config/raw') || isGraphqlOp(u, 'RuntimeConfigRawQuery'))).toBe(false)
+    expect(requests.some(({ url, operation }) => url.includes('/api/v1/setup/inventory') || operation === 'SetupInventoryReadQuery')).toBe(false)
+    expect(requests.some(requestedRawConfig)).toBe(false)
 
     render(null, { container })
     resourceCache.clearAll()
@@ -5600,8 +5620,8 @@ describe('workspaces/runtime', () => {
       .find((b) => b.textContent?.includes('Gate 커넥터'))!
     connectorsTab.click()
     await vi.waitFor(() => {
-      expect(seenUrls.some(isGateConnectorsRead)).toBe(true)
-      expect(seenUrls.some((u) => u.includes('/api/v1/gate/connectors'))).toBe(false)
+      expect(requests.some(({ url }) => isGateConnectorsRead(url))).toBe(true)
+      expect(requests.some(({ url }) => url.includes('/api/v1/gate/connectors'))).toBe(false)
       expect(connectorsTab.getAttribute('aria-selected')).toBe('true')
     })
     const connBtns = [...container.querySelectorAll('button')].map((b) => b.textContent?.trim() ?? '')
@@ -5611,7 +5631,7 @@ describe('workspaces/runtime', () => {
       .find((b) => b.textContent?.includes('Keeper OAuth'))!
     oauthTab.click()
     await vi.waitFor(() => {
-      expect(seenUrls.some((u) => u.includes('/api/v1/keepers/oauth/attached-tools'))).toBe(true)
+      expect(requests.some(({ url }) => url.includes('/api/v1/keepers/oauth/attached-tools'))).toBe(true)
       expect(container.querySelector('[data-testid="tools-oauth-admin-locked"]')).not.toBeNull()
     })
     expect(container.textContent).not.toContain('연결 해제')
@@ -5625,15 +5645,15 @@ describe('workspaces/runtime', () => {
     const addonBtns = [...container.querySelectorAll('button')].map((b) => b.textContent?.trim() ?? '')
     expect(addonBtns.some((t) => t.includes('질문 응답 제출') || t === '연결' || t === '해제' || t.includes('등록 없이 실행') || t.includes('등록 해제') || t.includes('지금 종료'))).toBe(false)
 
-    seenUrls.length = 0
+    requests.length = 0
     render(null, { container })
     resourceCache.clearAll()
     render(html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="efficiency" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await vi.waitFor(() => {
-      expect(seenUrls.some((u) => u.includes('/graphql') && u.includes('EfficiencyTabCacheStatsQuery'))).toBe(true)
-      expect(seenUrls.some((u) => isGraphqlOp(u, 'EfficiencyTabKeeperEfficiencyQuery'))).toBe(true)
+      expect(requests.some(({ operation }) => operation === 'EfficiencyTabCacheStatsQuery')).toBe(true)
+      expect(requests.some(({ operation }) => operation === 'EfficiencyTabKeeperEfficiencyQuery')).toBe(true)
     })
-    expect(seenUrls.some((u) => u.includes('/api/v1/dashboard/exact-lane-runs') || isGraphqlOp(u, 'DashboardExactLaneRunsPageQuery'))).toBe(false)
+    expect(requests.some(({ url, operation }) => url.includes('/api/v1/dashboard/exact-lane-runs') || operation === 'DashboardExactLaneRunsPageQuery')).toBe(false)
 
     // 3. Admin on Addons can submit Ask-Answer
     render(null, { container })
@@ -5658,12 +5678,12 @@ describe('workspaces/runtime', () => {
       role: 'admin',
       csrfToken: 'csrf-r5',
     })
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       if (isRuntimeResolvedGqlUrl(url)) {
         return jsonResponse({ error: 'runtime backend offline' }, 500)
       }
-      if (url.startsWith('/graphql') && url.includes('ProviderAccountsReadQuery')) {
+      if (graphqlOperation(url, init) === 'ProviderAccountsReadQuery') {
         return jsonResponse({
           data: {
             providerAccounts: {
@@ -5701,9 +5721,9 @@ describe('workspaces/runtime', () => {
     resourceCache.clearAll()
     bumpSessionEpoch()
     authSession.value = makeSignedInSession({ role: 'admin' })
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
-      if (isGraphqlOp(url, 'ToolsTabDashboardToolsQuery')) {
+      if (graphqlOperation(url, init) === 'ToolsTabDashboardToolsQuery') {
         return jsonResponse({ error: 'catalog unavailable' }, 500)
       }
       if (isLaneAddonsRelayUrl(url)) return jsonResponse(laneAddonsRelayData(browserRack()))
@@ -5758,7 +5778,7 @@ describe('workspaces/runtime', () => {
 
   it('draws in an account drawer the standing the server gave the account and each of its runtimes', async () => {
     const nowSec = Math.floor(Date.now() / 1000)
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       if (isRuntimeResolvedGqlUrl(url)) {
         return jsonResponse(runtimeResolvedGqlBody({
@@ -5833,9 +5853,10 @@ describe('workspaces/runtime', () => {
       if (isProviderUsageHistoryGqlUrl(url)) {
         return jsonResponse(providerUsageHistoryFromLegacy({ state: 'unavailable', reason: 'no history' }))
       }
-      if (isGraphqlOp(url, 'SetupInventoryReadQuery')) return emptySetupInventoryGql()
-      if (isGraphqlOp(url, 'QuotasTabKeeperCostsQuery')) return emptyQuotasKeeperCostsGql()
-      if (isGraphqlOp(url, 'QuotasTabRuntimeMetricsQuery')) return emptyRuntimeMetricsGql()
+      const operation = graphqlOperation(url, init)
+      if (operation === 'SetupInventoryReadQuery') return emptySetupInventoryGql()
+      if (operation === 'QuotasTabKeeperCostsQuery') return emptyQuotasKeeperCostsGql()
+      if (operation === 'QuotasTabRuntimeMetricsQuery') return emptyRuntimeMetricsGql()
       return jsonResponse({})
     }) as typeof fetch
 
@@ -5876,7 +5897,7 @@ describe('workspaces/runtime', () => {
 
   // The server refuses both Admin reads with 403; the whoami the transport
   // sends on a 403 answers with `whoamiRole` for the same account.
-  const refusedAccountsFetch = (whoamiRole: 'admin' | 'worker', seen: string[]) => vi.fn(async (input: RequestInfo | URL) => {
+  const refusedAccountsFetch = (whoamiRole: 'admin' | 'worker', seen: string[]) => vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input)
     seen.push(url)
     if (url.startsWith('/api/v1/auth/whoami')) {
@@ -5891,9 +5912,10 @@ describe('workspaces/runtime', () => {
     if (isProviderUsageHistoryGqlUrl(url)) {
       return jsonResponse(runtimeAccountsForbiddenGqlBody(ACCOUNTS_REFUSAL))
     }
-    if (isGraphqlOp(url, 'SetupInventoryReadQuery')) return emptySetupInventoryGql()
-    if (isGraphqlOp(url, 'QuotasTabKeeperCostsQuery')) return emptyQuotasKeeperCostsGql()
-    if (isGraphqlOp(url, 'QuotasTabRuntimeMetricsQuery')) return emptyRuntimeMetricsGql()
+    const operation = graphqlOperation(url, init)
+    if (operation === 'SetupInventoryReadQuery') return emptySetupInventoryGql()
+    if (operation === 'QuotasTabKeeperCostsQuery') return emptyQuotasKeeperCostsGql()
+    if (operation === 'QuotasTabRuntimeMetricsQuery') return emptyRuntimeMetricsGql()
     return jsonResponse({})
   }) as typeof fetch
 
@@ -5943,12 +5965,13 @@ describe('workspaces/runtime', () => {
     },
   )
 
-  const hiveStatusFetch = (hiveReads: string[]) => vi.fn(async (input: RequestInfo | URL) => {
+  const hiveStatusFetch = (hiveReads: string[]) => vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input)
     if (isRuntimeResolvedGqlUrl(url)) {
       return jsonResponse(runtimeResolvedGqlBody({ config_path: null, default_route: null, default_runtime: null, runtimes: [], lanes: [], exact_lanes: { state: 'read', lanes: [] }, assignments: [] }))
     }
-    if (isGraphqlOp(url, 'GraphqlHiveStatusReadQuery')) {
+    const operation = graphqlOperation(url, init)
+    if (operation === 'GraphqlHiveStatusReadQuery') {
       hiveReads.push(url)
       return jsonResponse({ data: { graphqlHiveStatus: {
         settings: 'CONFIGURED',
@@ -5961,9 +5984,9 @@ describe('workspaces/runtime', () => {
     }
     if (isRuntimeAccountsGqlUrl(url)) return jsonResponse(runtimeAccountsGqlBody([]))
     if (isProviderUsageHistoryGqlUrl(url)) return jsonResponse(providerUsageHistoryUnavailableGqlBody('no history'))
-    if (isGraphqlOp(url, 'SetupInventoryReadQuery')) return emptySetupInventoryGql()
-    if (isGraphqlOp(url, 'QuotasTabKeeperCostsQuery')) return emptyQuotasKeeperCostsGql()
-    if (isGraphqlOp(url, 'QuotasTabRuntimeMetricsQuery')) return emptyRuntimeMetricsGql()
+    if (operation === 'SetupInventoryReadQuery') return emptySetupInventoryGql()
+    if (operation === 'QuotasTabKeeperCostsQuery') return emptyQuotasKeeperCostsGql()
+    if (operation === 'QuotasTabRuntimeMetricsQuery') return emptyRuntimeMetricsGql()
     return jsonResponse({})
   }) as typeof fetch
 
@@ -5999,7 +6022,7 @@ describe('workspaces/runtime', () => {
     let reportsGo = true
     let spendDown = false
     let spendReads = 0
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       if (isRuntimeResolvedGqlUrl(url)) {
         return jsonResponse(runtimeResolvedGqlBody({
@@ -6020,7 +6043,8 @@ describe('workspaces/runtime', () => {
           }],
         })]))
       }
-      if (isGraphqlOp(url, 'QuotasTabKeeperGatewaySpendQuery')) {
+      const operation = graphqlOperation(url, init)
+      if (operation === 'QuotasTabKeeperGatewaySpendQuery') {
         spendReads++
         if (spendDown) return jsonResponse({ error: 'gateway ledger restarting' }, 503)
         return jsonResponse({ data: { keeperGatewaySpend: {
@@ -6029,9 +6053,9 @@ describe('workspaces/runtime', () => {
         } } })
       }
       if (isProviderUsageHistoryGqlUrl(url)) return jsonResponse(providerUsageHistoryUnavailableGqlBody('no history'))
-      if (isGraphqlOp(url, 'SetupInventoryReadQuery')) return emptySetupInventoryGql()
-      if (isGraphqlOp(url, 'QuotasTabKeeperCostsQuery')) return emptyQuotasKeeperCostsGql()
-      if (isGraphqlOp(url, 'QuotasTabRuntimeMetricsQuery')) return emptyRuntimeMetricsGql()
+      if (operation === 'SetupInventoryReadQuery') return emptySetupInventoryGql()
+      if (operation === 'QuotasTabKeeperCostsQuery') return emptyQuotasKeeperCostsGql()
+      if (operation === 'QuotasTabRuntimeMetricsQuery') return emptyRuntimeMetricsGql()
       return jsonResponse({})
     }) as typeof fetch
 
@@ -6070,7 +6094,7 @@ describe('workspaces/runtime', () => {
 
   it('keeps the last accounts read on Quotas through a passing error and says in each tab head that the refresh failed', async () => {
     let accountsDown = false
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       if (isRuntimeResolvedGqlUrl(url)) {
         return jsonResponse(runtimeResolvedGqlBody({
@@ -6089,9 +6113,10 @@ describe('workspaces/runtime', () => {
         })]))
       }
       if (isProviderUsageHistoryGqlUrl(url)) return jsonResponse(providerUsageHistoryUnavailableGqlBody('no history'))
-      if (isGraphqlOp(url, 'SetupInventoryReadQuery')) return emptySetupInventoryGql()
-      if (isGraphqlOp(url, 'QuotasTabKeeperCostsQuery')) return emptyQuotasKeeperCostsGql()
-      if (isGraphqlOp(url, 'QuotasTabRuntimeMetricsQuery')) return emptyRuntimeMetricsGql()
+      const operation = graphqlOperation(url, init)
+      if (operation === 'SetupInventoryReadQuery') return emptySetupInventoryGql()
+      if (operation === 'QuotasTabKeeperCostsQuery') return emptyQuotasKeeperCostsGql()
+      if (operation === 'QuotasTabRuntimeMetricsQuery') return emptyRuntimeMetricsGql()
       return jsonResponse({})
     }) as typeof fetch
 
@@ -6127,7 +6152,7 @@ describe('workspaces/runtime', () => {
 
   it('keeps the runtime document on Quotas through a passing refresh error that Lanes still sees as failed', async () => {
     let resolvedDown = false
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       if (isRuntimeResolvedGqlUrl(url)) {
         if (resolvedDown) return jsonResponse({ error: 'runtime document busy' }, 503)
@@ -6143,11 +6168,12 @@ describe('workspaces/runtime', () => {
         })]))
       }
       if (isProviderUsageHistoryGqlUrl(url)) return jsonResponse(providerUsageHistoryUnavailableGqlBody('no history'))
-      if (isGraphqlOp(url, 'SetupInventoryReadQuery')) return emptySetupInventoryGql()
-      if (isGraphqlOp(url, 'QuotasTabKeeperCostsQuery')) return emptyQuotasKeeperCostsGql()
-      if (isGraphqlOp(url, 'QuotasTabRuntimeMetricsQuery')) return emptyRuntimeMetricsGql()
+      const operation = graphqlOperation(url, init)
+      if (operation === 'SetupInventoryReadQuery') return emptySetupInventoryGql()
+      if (operation === 'QuotasTabKeeperCostsQuery') return emptyQuotasKeeperCostsGql()
+      if (operation === 'QuotasTabRuntimeMetricsQuery') return emptyRuntimeMetricsGql()
       // The now tab's open Exact lane runs (D13): none.
-      if (isGraphqlOp(url, 'DashboardExactLaneRunsPageQuery')) {
+      if (operation === 'DashboardExactLaneRunsPageQuery') {
         return jsonResponse({
           data: {
             laneRunsPage: {
@@ -6186,7 +6212,7 @@ describe('workspaces/runtime', () => {
   })
 
   it('says in the accounts section of the now tab that the accounts read failed, and why', async () => {
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       if (isRuntimeResolvedGqlUrl(url)) {
         return jsonResponse(runtimeResolvedGqlBody({
@@ -6198,9 +6224,10 @@ describe('workspaces/runtime', () => {
         return jsonResponse({ errors: [{ message: 'accounts body did not parse' }] }, 400)
       }
       if (isProviderUsageHistoryGqlUrl(url)) return jsonResponse(providerUsageHistoryUnavailableGqlBody('no history'))
-      if (isGraphqlOp(url, 'SetupInventoryReadQuery')) return emptySetupInventoryGql()
-      if (isGraphqlOp(url, 'QuotasTabKeeperCostsQuery')) return emptyQuotasKeeperCostsGql()
-      if (isGraphqlOp(url, 'QuotasTabRuntimeMetricsQuery')) return emptyRuntimeMetricsGql()
+      const operation = graphqlOperation(url, init)
+      if (operation === 'SetupInventoryReadQuery') return emptySetupInventoryGql()
+      if (operation === 'QuotasTabKeeperCostsQuery') return emptyQuotasKeeperCostsGql()
+      if (operation === 'QuotasTabRuntimeMetricsQuery') return emptyRuntimeMetricsGql()
       return jsonResponse({})
     }) as typeof fetch
 
@@ -6212,9 +6239,11 @@ describe('workspaces/runtime', () => {
 
   it('keeps the last Keeper costs on Efficiency through a retryable refresh failure and says the refresh failed', async () => {
     let costsDown = false
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
-      if (isGraphqlOp(url, 'EfficiencyTabKeeperCostsQuery')) {
+      const relay = parseGraphqlRequest(url, init)
+      const operation = relay?.op ?? null
+      if (operation === 'EfficiencyTabKeeperCostsQuery') {
         if (costsDown) return jsonResponse({ error: 'costs computation timed out' }, 504)
         return jsonResponse({
           data: {
@@ -6237,7 +6266,7 @@ describe('workspaces/runtime', () => {
           },
         })
       }
-      if (url.startsWith('/graphql') && url.includes('EfficiencyTabCacheStatsQuery')) {
+      if (operation === 'EfficiencyTabCacheStatsQuery') {
         return jsonResponse({
           data: {
             cacheStats: {
@@ -6248,9 +6277,9 @@ describe('workspaces/runtime', () => {
           },
         })
       }
-      if (isGraphqlOp(url, 'EfficiencyTabModelsMetricsQuery')) return emptyModelsMetricsGql(url)
-      if (isGraphqlOp(url, 'RuntimeToolSeriesQuery')) return jsonResponse(toolSeriesGqlBody(url))
-      if (isGraphqlOp(url, 'EfficiencyTabKeeperEfficiencyQuery')) return emptyKeeperEfficiencyGql()
+      if (operation === 'EfficiencyTabModelsMetricsQuery') return emptyModelsMetricsGql(relay?.vars)
+      if (operation === 'RuntimeToolSeriesQuery') return jsonResponse(toolSeriesGqlBody(relay?.vars))
+      if (operation === 'EfficiencyTabKeeperEfficiencyQuery') return emptyKeeperEfficiencyGql()
       return jsonResponse({})
     }) as typeof fetch
 
@@ -6302,7 +6331,7 @@ describe('workspaces/runtime', () => {
       const resting = () => Date.now() / 1000 < restEndUnix
       // The answers follow the clock as the server's do: the rest and the
       // deferral it sets are in them until its end.
-      globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
         const url = String(input)
         if (isRuntimeAccountsGqlUrl(url)) {
           return jsonResponse(runtimeAccountsGqlBody([account({
@@ -6339,9 +6368,10 @@ describe('workspaces/runtime', () => {
         if (isProviderUsageHistoryGqlUrl(url)) {
         return jsonResponse(providerUsageHistoryFromLegacy({ state: 'unavailable', reason: 'no history' }))
         }
-        if (isGraphqlOp(url, 'SetupInventoryReadQuery')) return emptySetupInventoryGql()
-        if (isGraphqlOp(url, 'QuotasTabKeeperCostsQuery')) return emptyQuotasKeeperCostsGql()
-        if (isGraphqlOp(url, 'QuotasTabRuntimeMetricsQuery')) return emptyRuntimeMetricsGql()
+        const operation = graphqlOperation(url, init)
+        if (operation === 'SetupInventoryReadQuery') return emptySetupInventoryGql()
+        if (operation === 'QuotasTabKeeperCostsQuery') return emptyQuotasKeeperCostsGql()
+        if (operation === 'QuotasTabRuntimeMetricsQuery') return emptyRuntimeMetricsGql()
         return jsonResponse({})
       }) as typeof fetch
 
@@ -6384,7 +6414,7 @@ describe('workspaces/runtime', () => {
       const restEndUnix = Date.now() / 1000 + 615
       let resolvedReads = 0
       let down = false
-      globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
         const url = String(input)
         if (isRuntimeAccountsGqlUrl(url)) {
           return jsonResponse(runtimeAccountsGqlBody([account({
@@ -6412,9 +6442,10 @@ describe('workspaces/runtime', () => {
         if (isProviderUsageHistoryGqlUrl(url)) {
         return jsonResponse(providerUsageHistoryFromLegacy({ state: 'unavailable', reason: 'no history' }))
         }
-        if (isGraphqlOp(url, 'SetupInventoryReadQuery')) return emptySetupInventoryGql()
-        if (isGraphqlOp(url, 'QuotasTabKeeperCostsQuery')) return emptyQuotasKeeperCostsGql()
-        if (isGraphqlOp(url, 'QuotasTabRuntimeMetricsQuery')) return emptyRuntimeMetricsGql()
+        const operation = graphqlOperation(url, init)
+        if (operation === 'SetupInventoryReadQuery') return emptySetupInventoryGql()
+        if (operation === 'QuotasTabKeeperCostsQuery') return emptyQuotasKeeperCostsGql()
+        if (operation === 'QuotasTabRuntimeMetricsQuery') return emptyRuntimeMetricsGql()
         return jsonResponse({})
       }) as typeof fetch
 
@@ -6447,12 +6478,14 @@ describe('workspaces/runtime', () => {
 
   it('loads ToolsTab MCP clients via Relay Query.mcpClients and surfaces readFailures', async () => {
     const seenUrls: string[] = []
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       seenUrls.push(url)
-      if (isGraphqlOp(url, 'RuntimeToolSeriesQuery')) return jsonResponse(toolSeriesGqlBody(url))
-      if (isGraphqlOp(url, 'ToolsTabDashboardToolsQuery')) return emptyDashboardToolsGql()
-      if (url.startsWith('/graphql') && url.includes('ToolsTabMcpClientsQuery')) {
+      const relay = parseGraphqlRequest(url, init)
+      const operation = relay?.op ?? null
+      if (operation === 'RuntimeToolSeriesQuery') return jsonResponse(toolSeriesGqlBody(relay?.vars))
+      if (operation === 'ToolsTabDashboardToolsQuery') return emptyDashboardToolsGql()
+      if (operation === 'ToolsTabMcpClientsQuery') {
         return jsonResponse({
           data: {
             mcpClients: {
@@ -6492,7 +6525,7 @@ describe('workspaces/runtime', () => {
     expect(container.textContent).toContain('busy')
     expect(container.querySelector('[data-testid="mcp-clients-read-failures"]')?.textContent)
       .toContain('keeper registry timeout')
-    expect(seenUrls.some((u) => u.startsWith('/graphql?query=') && u.includes('ToolsTabMcpClientsQuery'))).toBe(true)
+    expect(seenUrls.some((u) => u.startsWith('/graphql?query=') && graphqlOperation(u) === 'ToolsTabMcpClientsQuery')).toBe(true)
     expect(
       seenUrls.every((u) => u.startsWith('/graphql?query=')),
     ).toBe(true)
@@ -6532,11 +6565,13 @@ describe('workspaces/runtime', () => {
 
   it('mcp-clients refresh button still requests when the preload settled before the section mounted', async () => {
     const gqlCalls: string[] = []
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
-      if (isGraphqlOp(url, 'RuntimeToolSeriesQuery')) return jsonResponse(toolSeriesGqlBody(url))
-      if (isGraphqlOp(url, 'ToolsTabDashboardToolsQuery')) return emptyDashboardToolsGql()
-      if (url.startsWith('/graphql') && url.includes('ToolsTabMcpClientsQuery')) {
+      const relay = parseGraphqlRequest(url, init)
+      const operation = relay?.op ?? null
+      if (operation === 'RuntimeToolSeriesQuery') return jsonResponse(toolSeriesGqlBody(relay?.vars))
+      if (operation === 'ToolsTabDashboardToolsQuery') return emptyDashboardToolsGql()
+      if (operation === 'ToolsTabMcpClientsQuery') {
         gqlCalls.push(url)
         return jsonResponse(makeMcpClientsPayload({ name: 'settled-client' }))
       }
@@ -6561,11 +6596,13 @@ describe('workspaces/runtime', () => {
 
   it('preloadToolsTabMcpClients() + ToolsTab mount consumes preloaded query in 1 GET /graphql fetch total', async () => {
     const gqlCalls: string[] = []
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
-      if (isGraphqlOp(url, 'RuntimeToolSeriesQuery')) return jsonResponse(toolSeriesGqlBody(url))
-      if (isGraphqlOp(url, 'ToolsTabDashboardToolsQuery')) return emptyDashboardToolsGql()
-      if (url.startsWith('/graphql') && url.includes('ToolsTabMcpClientsQuery')) {
+      const relay = parseGraphqlRequest(url, init)
+      const operation = relay?.op ?? null
+      if (operation === 'RuntimeToolSeriesQuery') return jsonResponse(toolSeriesGqlBody(relay?.vars))
+      if (operation === 'ToolsTabDashboardToolsQuery') return emptyDashboardToolsGql()
+      if (operation === 'ToolsTabMcpClientsQuery') {
         gqlCalls.push(url)
         return jsonResponse(makeMcpClientsPayload({ name: 'preloaded-client', status: 'ACTIVE' }))
       }
@@ -6614,11 +6651,13 @@ describe('workspaces/runtime', () => {
     const clock = startClock()
     try {
       let gqlCallCount = 0
-      globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
         const url = String(input)
-        if (isGraphqlOp(url, 'RuntimeToolSeriesQuery')) return jsonResponse(toolSeriesGqlBody(url))
-        if (isGraphqlOp(url, 'ToolsTabDashboardToolsQuery')) return emptyDashboardToolsGql()
-        if (url.startsWith('/graphql') && url.includes('ToolsTabMcpClientsQuery')) {
+        const relay = parseGraphqlRequest(url, init)
+        const operation = relay?.op ?? null
+        if (operation === 'RuntimeToolSeriesQuery') return jsonResponse(toolSeriesGqlBody(relay?.vars))
+        if (operation === 'ToolsTabDashboardToolsQuery') return emptyDashboardToolsGql()
+        if (operation === 'ToolsTabMcpClientsQuery') {
           gqlCallCount += 1
           return jsonResponse(
             makeMcpClientsPayload(
@@ -6670,11 +6709,13 @@ describe('workspaces/runtime', () => {
   it('ToolsTab MCP clients initial fetch failure -> unmount -> remount retries and recovers automatically', async () => {
     const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
     let gqlCallCount = 0
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
-      if (isGraphqlOp(url, 'RuntimeToolSeriesQuery')) return jsonResponse(toolSeriesGqlBody(url))
-      if (isGraphqlOp(url, 'ToolsTabDashboardToolsQuery')) return emptyDashboardToolsGql()
-      if (url.startsWith('/graphql') && url.includes('ToolsTabMcpClientsQuery')) {
+      const relay = parseGraphqlRequest(url, init)
+      const operation = relay?.op ?? null
+      if (operation === 'RuntimeToolSeriesQuery') return jsonResponse(toolSeriesGqlBody(relay?.vars))
+      if (operation === 'ToolsTabDashboardToolsQuery') return emptyDashboardToolsGql()
+      if (operation === 'ToolsTabMcpClientsQuery') {
         gqlCallCount += 1
         if (gqlCallCount === 1) {
           return jsonResponse({ errors: [{ message: 'mcp clients backend unavailable' }] })
@@ -6719,11 +6760,13 @@ describe('workspaces/runtime', () => {
   it('ToolsTab MCP clients updates rendered row live via commitLocalUpdate with 0 network requests', async () => {
     let gqlCallCount = 0
     const clientId = 'TWNwQ2xpZW50OmxpdmUtMDE='
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
-      if (isGraphqlOp(url, 'RuntimeToolSeriesQuery')) return jsonResponse(toolSeriesGqlBody(url))
-      if (isGraphqlOp(url, 'ToolsTabDashboardToolsQuery')) return emptyDashboardToolsGql()
-      if (url.startsWith('/graphql') && url.includes('ToolsTabMcpClientsQuery')) {
+      const relay = parseGraphqlRequest(url, init)
+      const operation = relay?.op ?? null
+      if (operation === 'RuntimeToolSeriesQuery') return jsonResponse(toolSeriesGqlBody(relay?.vars))
+      if (operation === 'ToolsTabDashboardToolsQuery') return emptyDashboardToolsGql()
+      if (operation === 'ToolsTabMcpClientsQuery') {
         gqlCallCount += 1
         return jsonResponse(makeMcpClientsPayload({ id: clientId, name: 'live-client', status: 'LISTENING' }))
       }
@@ -6759,11 +6802,13 @@ describe('workspaces/runtime', () => {
   it('ToolsTab MCP clients keeps existing rows mounted during in-flight refresh without Suspense unmount and updates on resolve', async () => {
     let gqlCallCount = 0
     let resolveSecond!: (response: Response) => void
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
-      if (isGraphqlOp(url, 'RuntimeToolSeriesQuery')) return jsonResponse(toolSeriesGqlBody(url))
-      if (isGraphqlOp(url, 'ToolsTabDashboardToolsQuery')) return emptyDashboardToolsGql()
-      if (url.startsWith('/graphql') && url.includes('ToolsTabMcpClientsQuery')) {
+      const relay = parseGraphqlRequest(url, init)
+      const operation = relay?.op ?? null
+      if (operation === 'RuntimeToolSeriesQuery') return jsonResponse(toolSeriesGqlBody(relay?.vars))
+      if (operation === 'ToolsTabDashboardToolsQuery') return emptyDashboardToolsGql()
+      if (operation === 'ToolsTabMcpClientsQuery') {
         gqlCallCount += 1
         if (gqlCallCount === 1) {
           return jsonResponse(makeMcpClientsPayload({ name: 'before-refresh', status: 'LISTENING' }))
@@ -6808,11 +6853,13 @@ describe('workspaces/runtime', () => {
     const clock = startClock()
     try {
       let gqlCallCount = 0
-      globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
         const url = String(input)
-        if (isGraphqlOp(url, 'RuntimeToolSeriesQuery')) return jsonResponse(toolSeriesGqlBody(url))
-        if (isGraphqlOp(url, 'ToolsTabDashboardToolsQuery')) return emptyDashboardToolsGql()
-        if (url.startsWith('/graphql') && url.includes('ToolsTabMcpClientsQuery')) {
+        const relay = parseGraphqlRequest(url, init)
+        const operation = relay?.op ?? null
+        if (operation === 'RuntimeToolSeriesQuery') return jsonResponse(toolSeriesGqlBody(relay?.vars))
+        if (operation === 'ToolsTabDashboardToolsQuery') return emptyDashboardToolsGql()
+        if (operation === 'ToolsTabMcpClientsQuery') {
           gqlCallCount += 1
           return jsonResponse(
             makeMcpClientsPayload(
@@ -6885,11 +6932,13 @@ describe('workspaces/runtime', () => {
 
     let gqlCallCount = 0
     let resolveSecond!: (response: Response) => void
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
-      if (isGraphqlOp(url, 'RuntimeToolSeriesQuery')) return jsonResponse(toolSeriesGqlBody(url))
-      if (isGraphqlOp(url, 'ToolsTabDashboardToolsQuery')) return emptyDashboardToolsGql()
-      if (url.startsWith('/graphql') && url.includes('ToolsTabMcpClientsQuery')) {
+      const relay = parseGraphqlRequest(url, init)
+      const operation = relay?.op ?? null
+      if (operation === 'RuntimeToolSeriesQuery') return jsonResponse(toolSeriesGqlBody(relay?.vars))
+      if (operation === 'ToolsTabDashboardToolsQuery') return emptyDashboardToolsGql()
+      if (operation === 'ToolsTabMcpClientsQuery') {
         gqlCallCount += 1
         if (gqlCallCount === 1) {
           return jsonResponse(makeMcpClientsPayload({ name: 'initial-client', status: 'LISTENING' }))
@@ -6970,11 +7019,13 @@ describe('workspaces/runtime', () => {
     }
 
     let gqlCallCount = 0
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
-      if (isGraphqlOp(url, 'RuntimeToolSeriesQuery')) return jsonResponse(toolSeriesGqlBody(url))
-      if (isGraphqlOp(url, 'ToolsTabDashboardToolsQuery')) return emptyDashboardToolsGql()
-      if (url.startsWith('/graphql') && url.includes('ToolsTabMcpClientsQuery')) {
+      const relay = parseGraphqlRequest(url, init)
+      const operation = relay?.op ?? null
+      if (operation === 'RuntimeToolSeriesQuery') return jsonResponse(toolSeriesGqlBody(relay?.vars))
+      if (operation === 'ToolsTabDashboardToolsQuery') return emptyDashboardToolsGql()
+      if (operation === 'ToolsTabMcpClientsQuery') {
         gqlCallCount += 1
         return jsonResponse(makeMcpClientsPayload({ name: `client-read-${gqlCallCount}` }))
       }
@@ -7024,11 +7075,13 @@ describe('workspaces/runtime', () => {
   it('ToolsTab MCP clients says why a read failed or was refused, and reads again from the retry button', async () => {
     const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
     let gqlCallCount = 0
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
-      if (isGraphqlOp(url, 'RuntimeToolSeriesQuery')) return jsonResponse(toolSeriesGqlBody(url))
-      if (isGraphqlOp(url, 'ToolsTabDashboardToolsQuery')) return emptyDashboardToolsGql()
-      if (url.startsWith('/graphql') && url.includes('ToolsTabMcpClientsQuery')) {
+      const relay = parseGraphqlRequest(url, init)
+      const operation = relay?.op ?? null
+      if (operation === 'RuntimeToolSeriesQuery') return jsonResponse(toolSeriesGqlBody(relay?.vars))
+      if (operation === 'ToolsTabDashboardToolsQuery') return emptyDashboardToolsGql()
+      if (operation === 'ToolsTabMcpClientsQuery') {
         gqlCallCount += 1
         if (gqlCallCount === 1) return jsonResponse({ errors: [{ message: 'mcp backend down' }] })
         if (gqlCallCount === 2) return jsonResponse(makeMcpClientsPayload({ status: 'BOGUS' }))
@@ -7070,11 +7123,13 @@ describe('workspaces/runtime', () => {
   it('ToolsTab MCP clients marks an answer it cannot draw stale each time it is refused, so reopening reads again', async () => {
     const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
     let gqlCallCount = 0
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
-      if (isGraphqlOp(url, 'RuntimeToolSeriesQuery')) return jsonResponse(toolSeriesGqlBody(url))
-      if (isGraphqlOp(url, 'ToolsTabDashboardToolsQuery')) return emptyDashboardToolsGql()
-      if (url.startsWith('/graphql') && url.includes('ToolsTabMcpClientsQuery')) {
+      const relay = parseGraphqlRequest(url, init)
+      const operation = relay?.op ?? null
+      if (operation === 'RuntimeToolSeriesQuery') return jsonResponse(toolSeriesGqlBody(relay?.vars))
+      if (operation === 'ToolsTabDashboardToolsQuery') return emptyDashboardToolsGql()
+      if (operation === 'ToolsTabMcpClientsQuery') {
         gqlCallCount += 1
         // A newer server can give a client a status this bundle does not know.
         if (gqlCallCount <= 3) return jsonResponse(makeMcpClientsPayload({ status: 'BOGUS' }))
@@ -7127,9 +7182,9 @@ describe('workspaces/runtime', () => {
   it('ToolsTab MCP clients start no read for a session that may not read the member workspace', async () => {
     authSession.value = makePlayerSession()
     let gqlCallCount = 0
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
-      if (url.startsWith('/graphql') && url.includes('ToolsTabMcpClientsQuery')) gqlCallCount += 1
+      if (graphqlOperation(url, init) === 'ToolsTabMcpClientsQuery') gqlCallCount += 1
       return jsonResponse({})
     }) as typeof fetch
 
@@ -7142,11 +7197,13 @@ describe('workspaces/runtime', () => {
 
   it('ToolsTab MCP clients press judges the session as it is at the press, and the section reads once when it mounts', async () => {
     let gqlCallCount = 0
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
-      if (isGraphqlOp(url, 'RuntimeToolSeriesQuery')) return jsonResponse(toolSeriesGqlBody(url))
-      if (isGraphqlOp(url, 'ToolsTabDashboardToolsQuery')) return emptyDashboardToolsGql()
-      if (url.startsWith('/graphql') && url.includes('ToolsTabMcpClientsQuery')) {
+      const relay = parseGraphqlRequest(url, init)
+      const operation = relay?.op ?? null
+      if (operation === 'RuntimeToolSeriesQuery') return jsonResponse(toolSeriesGqlBody(relay?.vars))
+      if (operation === 'ToolsTabDashboardToolsQuery') return emptyDashboardToolsGql()
+      if (operation === 'ToolsTabMcpClientsQuery') {
         gqlCallCount += 1
         return jsonResponse(makeMcpClientsPayload({ name: 'pressed-client' }))
       }
@@ -7178,11 +7235,13 @@ describe('workspaces/runtime', () => {
   it('ToolsTab MCP clients leave the answer of a session that ended while a read was out out of the next session', async () => {
     let gqlCallCount = 0
     let resolveFirst!: (response: Response) => void
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
-      if (isGraphqlOp(url, 'RuntimeToolSeriesQuery')) return jsonResponse(toolSeriesGqlBody(url))
-      if (isGraphqlOp(url, 'ToolsTabDashboardToolsQuery')) return emptyDashboardToolsGql()
-      if (url.startsWith('/graphql') && url.includes('ToolsTabMcpClientsQuery')) {
+      const relay = parseGraphqlRequest(url, init)
+      const operation = relay?.op ?? null
+      if (operation === 'RuntimeToolSeriesQuery') return jsonResponse(toolSeriesGqlBody(relay?.vars))
+      if (operation === 'ToolsTabDashboardToolsQuery') return emptyDashboardToolsGql()
+      if (operation === 'ToolsTabMcpClientsQuery') {
         gqlCallCount += 1
         if (gqlCallCount === 1) {
           return new Promise<Response>((resolve) => {
@@ -7214,13 +7273,15 @@ describe('workspaces/runtime', () => {
     expect(gqlCallCount).toBe(2)
   })
 
-  it('ToolsTab MCP clients read carries the GET timeout the transport applies to every read', async () => {
+  it('ToolsTab MCP clients read expires at the dashboard GET deadline', async () => {
     const transportGet = vi.spyOn(transport, 'apiGet')
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
-      if (isGraphqlOp(url, 'RuntimeToolSeriesQuery')) return jsonResponse(toolSeriesGqlBody(url))
-      if (isGraphqlOp(url, 'ToolsTabDashboardToolsQuery')) return emptyDashboardToolsGql()
-      if (url.startsWith('/graphql') && url.includes('ToolsTabMcpClientsQuery')) {
+      const relay = parseGraphqlRequest(url, init)
+      const operation = relay?.op ?? null
+      if (operation === 'RuntimeToolSeriesQuery') return jsonResponse(toolSeriesGqlBody(relay?.vars))
+      if (operation === 'ToolsTabDashboardToolsQuery') return emptyDashboardToolsGql()
+      if (operation === 'ToolsTabMcpClientsQuery') {
         return jsonResponse(makeMcpClientsPayload({ name: 'timed-client' }))
       }
       return jsonResponse({})
@@ -7231,9 +7292,9 @@ describe('workspaces/runtime', () => {
     await waitFor(() => {
       expect(container.textContent).toContain('timed-client')
     })
-    const graphqlReads = transportGet.mock.calls.filter(([path]) => String(path).includes('ToolsTabMcpClientsQuery'))
+    const graphqlReads = transportGet.mock.calls.filter(([path]) => graphqlOperation(String(path)) === 'ToolsTabMcpClientsQuery')
     expect(graphqlReads).toHaveLength(1)
-    expect(graphqlReads[0]?.[1]?.timeoutMs).toBe(DEFAULT_GET_TIMEOUT_MS)
+    await expectStoreReadDeadline(mcpClientsRead)
   })
 
   function makeCacheStatsPayload(overrides?: {
@@ -7278,28 +7339,28 @@ describe('workspaces/runtime', () => {
     }
   }
 
-  function mockEfficiencyAuxUrl(url: string): Response | null {
-    if (isGraphqlOp(url, 'EfficiencyTabModelsMetricsQuery')) return emptyModelsMetricsGql(url)
-    if (isGraphqlOp(url, 'RuntimeToolSeriesQuery')) return jsonResponse(toolSeriesGqlBody(url))
-    if (isGraphqlOp(url, 'EfficiencyTabKeeperCostsQuery')) return emptyQuotasKeeperCostsGql()
-    if (isGraphqlOp(url, 'EfficiencyTabKeeperEfficiencyQuery')) return emptyKeeperEfficiencyGql()
-    if (isProviderUsageHistoryGqlUrl(url)) return jsonResponse(providerUsageHistoryFromLegacy({ points: [] }))
-    if (url.startsWith('/api/v1/exact-lane/runs')) return jsonResponse({ runs: [] })
-    return null
+  function stubEfficiencyCache(read: (url: string, init?: RequestInit) => Response | Promise<Response>) {
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      const relay = parseGraphqlRequest(input, init)
+      const operation = relay?.op ?? null
+      if (operation === 'EfficiencyTabCacheStatsQuery') return read(url, init)
+      if (operation === 'EfficiencyTabModelsMetricsQuery') return emptyModelsMetricsGql(relay?.vars)
+      if (operation === 'RuntimeToolSeriesQuery') return jsonResponse(toolSeriesGqlBody(relay?.vars))
+      if (operation === 'EfficiencyTabKeeperCostsQuery') return emptyQuotasKeeperCostsGql()
+      if (operation === 'EfficiencyTabKeeperEfficiencyQuery') return emptyKeeperEfficiencyGql()
+      if (isProviderUsageHistoryGqlUrl(url)) return jsonResponse(providerUsageHistoryFromLegacy({ points: [] }))
+      if (url.startsWith('/api/v1/exact-lane/runs')) return jsonResponse({ runs: [] })
+      return jsonResponse({})
+    })
   }
 
   it('EfficiencyTab cacheStats refresh button still requests when the preload settled before mount', async () => {
     const gqlCalls: string[] = []
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
-      const url = String(input)
-      const aux = mockEfficiencyAuxUrl(url)
-      if (aux) return aux
-      if (url.startsWith('/graphql') && url.includes('EfficiencyTabCacheStatsQuery')) {
-        gqlCalls.push(url)
-        return jsonResponse(makeCacheStatsPayload({ entryKey: 'settled:cache:key' }))
-      }
-      return jsonResponse({})
-    }) as typeof fetch
+    stubEfficiencyCache(url => {
+      gqlCalls.push(url)
+      return jsonResponse(makeCacheStatsPayload({ entryKey: 'settled:cache:key' }))
+    })
 
     void cacheStatsRead.refresh('route')
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)) })
@@ -7316,16 +7377,10 @@ describe('workspaces/runtime', () => {
 
   it('a cache stats read started before EfficiencyTab mounts is the only GET /graphql fetch the mount needs', async () => {
     const gqlCalls: string[] = []
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
-      const url = String(input)
-      const aux = mockEfficiencyAuxUrl(url)
-      if (aux) return aux
-      if (url.startsWith('/graphql') && url.includes('EfficiencyTabCacheStatsQuery')) {
-        gqlCalls.push(url)
-        return jsonResponse(makeCacheStatsPayload({ entryKey: 'preloaded:cache:key', hitRatio: 0.88 }))
-      }
-      return jsonResponse({})
-    }) as typeof fetch
+    stubEfficiencyCache(url => {
+      gqlCalls.push(url)
+      return jsonResponse(makeCacheStatsPayload({ entryKey: 'preloaded:cache:key', hitRatio: 0.88 }))
+    })
 
     void cacheStatsRead.refresh('route')
     expect(gqlCalls).toHaveLength(1)
@@ -7344,22 +7399,16 @@ describe('workspaces/runtime', () => {
     const clock = startClock()
     try {
       let gqlCallCount = 0
-      globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
-        const url = String(input)
-        const aux = mockEfficiencyAuxUrl(url)
-        if (aux) return aux
-        if (url.startsWith('/graphql') && url.includes('EfficiencyTabCacheStatsQuery')) {
-          gqlCallCount += 1
-          return jsonResponse(
-            makeCacheStatsPayload(
-              gqlCallCount === 1
-                ? { entryKey: 'cache-key-v1', hitRatio: 0.5 }
-                : { entryKey: 'cache-key-v2', hitRatio: 0.92 },
-            ),
-          )
-        }
-        return jsonResponse({})
-      }) as typeof fetch
+      stubEfficiencyCache(() => {
+        gqlCallCount += 1
+        return jsonResponse(
+          makeCacheStatsPayload(
+            gqlCallCount === 1
+              ? { entryKey: 'cache-key-v1', hitRatio: 0.5 }
+              : { entryKey: 'cache-key-v2', hitRatio: 0.92 },
+          ),
+        )
+      })
 
       const first = render(html`<${EfficiencyTab} subroute="efficiency" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
       await waitFor(() => {
@@ -7396,19 +7445,13 @@ describe('workspaces/runtime', () => {
   it('EfficiencyTab cacheStats initial fetch failure -> unmount -> remount retries and recovers automatically', async () => {
     const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
     let gqlCallCount = 0
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
-      const url = String(input)
-      const aux = mockEfficiencyAuxUrl(url)
-      if (aux) return aux
-      if (url.startsWith('/graphql') && url.includes('EfficiencyTabCacheStatsQuery')) {
-        gqlCallCount += 1
-        if (gqlCallCount === 1) {
-          return jsonResponse({ errors: [{ message: 'cacheStats backend down' }] })
-        }
-        return jsonResponse(makeCacheStatsPayload({ entryKey: 'recovered:cache:key', hitRatio: 0.81 }))
+    stubEfficiencyCache(() => {
+      gqlCallCount += 1
+      if (gqlCallCount === 1) {
+        return jsonResponse({ errors: [{ message: 'cacheStats backend down' }] })
       }
-      return jsonResponse({})
-    }) as typeof fetch
+      return jsonResponse(makeCacheStatsPayload({ entryKey: 'recovered:cache:key', hitRatio: 0.81 }))
+    })
 
     try {
       const first = render(html`<${EfficiencyTab} subroute="efficiency" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
@@ -7437,16 +7480,10 @@ describe('workspaces/runtime', () => {
 
   it('EfficiencyTab cacheStats updates rendered rows live via commitLocalUpdate with 0 network requests', async () => {
     let gqlCallCount = 0
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
-      const url = String(input)
-      const aux = mockEfficiencyAuxUrl(url)
-      if (aux) return aux
-      if (url.startsWith('/graphql') && url.includes('EfficiencyTabCacheStatsQuery')) {
-        gqlCallCount += 1
-        return jsonResponse(makeCacheStatsPayload({ entryKey: 'live:cache:key', entryState: 'FRESH', hitRatio: 0.7 }))
-      }
-      return jsonResponse({})
-    }) as typeof fetch
+    stubEfficiencyCache(() => {
+      gqlCallCount += 1
+      return jsonResponse(makeCacheStatsPayload({ entryKey: 'live:cache:key', entryState: 'FRESH', hitRatio: 0.7 }))
+    })
 
     render(html`<${EfficiencyTab} subroute="efficiency" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await waitFor(() => {
@@ -7474,21 +7511,15 @@ describe('workspaces/runtime', () => {
   it('EfficiencyTab cacheStats keeps existing rows mounted during in-flight refresh without Suspense unmount and updates on resolve', async () => {
     let gqlCallCount = 0
     let resolveSecond!: (response: Response) => void
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
-      const url = String(input)
-      const aux = mockEfficiencyAuxUrl(url)
-      if (aux) return aux
-      if (url.startsWith('/graphql') && url.includes('EfficiencyTabCacheStatsQuery')) {
-        gqlCallCount += 1
-        if (gqlCallCount === 1) {
-          return jsonResponse(makeCacheStatsPayload({ entryKey: 'before:cache:refresh', hitRatio: 0.65 }))
-        }
-        return new Promise<Response>((resolve) => {
-          resolveSecond = resolve
-        })
+    stubEfficiencyCache(() => {
+      gqlCallCount += 1
+      if (gqlCallCount === 1) {
+        return jsonResponse(makeCacheStatsPayload({ entryKey: 'before:cache:refresh', hitRatio: 0.65 }))
       }
-      return jsonResponse({})
-    }) as typeof fetch
+      return new Promise<Response>((resolve) => {
+        resolveSecond = resolve
+      })
+    })
 
     render(html`<${EfficiencyTab} subroute="efficiency" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await waitFor(() => {
@@ -7542,16 +7573,10 @@ describe('workspaces/runtime', () => {
     }
 
     let gqlCallCount = 0
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
-      const url = String(input)
-      const aux = mockEfficiencyAuxUrl(url)
-      if (aux) return aux
-      if (url.startsWith('/graphql') && url.includes('EfficiencyTabCacheStatsQuery')) {
-        gqlCallCount += 1
-        return jsonResponse(makeCacheStatsPayload({ entryKey: `cache-read-${gqlCallCount}` }))
-      }
-      return jsonResponse({})
-    }) as typeof fetch
+    stubEfficiencyCache(() => {
+      gqlCallCount += 1
+      return jsonResponse(makeCacheStatsPayload({ entryKey: `cache-read-${gqlCallCount}` }))
+    })
 
     render(html`<${EfficiencyTab} subroute="efficiency" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await waitFor(() => {
@@ -7610,22 +7635,16 @@ describe('workspaces/runtime', () => {
     })
     let gqlCallCount = 0
     let resolveSecond!: (response: Response) => void
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
-      const url = String(input)
-      const aux = mockEfficiencyAuxUrl(url)
-      if (aux) return aux
-      if (url.startsWith('/graphql') && url.includes('EfficiencyTabCacheStatsQuery')) {
-        gqlCallCount += 1
-        if (gqlCallCount === 1) return jsonResponse(makeCacheStatsPayload({ entryKey: 'initial:cache:key' }))
-        if (gqlCallCount === 2) {
-          return new Promise<Response>((resolve) => {
-            resolveSecond = resolve
-          })
-        }
-        return jsonResponse(makeCacheStatsPayload({ entryKey: 'post-signal:cache:key' }))
+    stubEfficiencyCache(() => {
+      gqlCallCount += 1
+      if (gqlCallCount === 1) return jsonResponse(makeCacheStatsPayload({ entryKey: 'initial:cache:key' }))
+      if (gqlCallCount === 2) {
+        return new Promise<Response>((resolve) => {
+          resolveSecond = resolve
+        })
       }
-      return jsonResponse({})
-    }) as typeof fetch
+      return jsonResponse(makeCacheStatsPayload({ entryKey: 'post-signal:cache:key' }))
+    })
 
     render(html`<${EfficiencyTab} subroute="efficiency" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await waitFor(() => {
@@ -7654,22 +7673,16 @@ describe('workspaces/runtime', () => {
   it('EfficiencyTab screen refresh replaces a cacheStats read that is out, and the replaced read never draws', async () => {
     let gqlCallCount = 0
     let resolveSecond!: (response: Response) => void
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
-      const url = String(input)
-      const aux = mockEfficiencyAuxUrl(url)
-      if (aux) return aux
-      if (url.startsWith('/graphql') && url.includes('EfficiencyTabCacheStatsQuery')) {
-        gqlCallCount += 1
-        if (gqlCallCount === 1) return jsonResponse(makeCacheStatsPayload({ entryKey: 'initial:cache:key' }))
-        if (gqlCallCount === 2) {
-          return new Promise<Response>((resolve) => {
-            resolveSecond = resolve
-          })
-        }
-        return jsonResponse(makeCacheStatsPayload({ entryKey: 'pressed:cache:key' }))
+    stubEfficiencyCache(() => {
+      gqlCallCount += 1
+      if (gqlCallCount === 1) return jsonResponse(makeCacheStatsPayload({ entryKey: 'initial:cache:key' }))
+      if (gqlCallCount === 2) {
+        return new Promise<Response>((resolve) => {
+          resolveSecond = resolve
+        })
       }
-      return jsonResponse({})
-    }) as typeof fetch
+      return jsonResponse(makeCacheStatsPayload({ entryKey: 'pressed:cache:key' }))
+    })
 
     render(html`<${EfficiencyTab} subroute="efficiency" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await waitFor(() => {
@@ -7694,42 +7707,30 @@ describe('workspaces/runtime', () => {
     expect(gqlCallCount).toBe(3)
   })
 
-  it('EfficiencyTab cacheStats read carries the GET timeout the transport applies to every read', async () => {
+  it('EfficiencyTab cacheStats read expires at the dashboard GET deadline', async () => {
     const transportGet = vi.spyOn(transport, 'apiGet')
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
-      const url = String(input)
-      const aux = mockEfficiencyAuxUrl(url)
-      if (aux) return aux
-      if (url.startsWith('/graphql') && url.includes('EfficiencyTabCacheStatsQuery')) {
-        return jsonResponse(makeCacheStatsPayload({ entryKey: 'timed:cache:key' }))
-      }
-      return jsonResponse({})
-    }) as typeof fetch
+    stubEfficiencyCache(() => {
+      return jsonResponse(makeCacheStatsPayload({ entryKey: 'timed:cache:key' }))
+    })
 
     render(html`<${EfficiencyTab} subroute="efficiency" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await waitFor(() => {
       expect(container.textContent).toContain('timed:cache:key')
     })
-    const graphqlReads = transportGet.mock.calls.filter(([path]) => String(path).includes('EfficiencyTabCacheStatsQuery'))
+    const graphqlReads = transportGet.mock.calls.filter(([path]) => graphqlOperation(String(path)) === 'EfficiencyTabCacheStatsQuery')
     expect(graphqlReads).toHaveLength(1)
-    expect(graphqlReads[0]?.[1]?.timeoutMs).toBe(DEFAULT_GET_TIMEOUT_MS)
+    await expectStoreReadDeadline(cacheStatsRead)
   })
 
   it('EfficiencyTab cacheStats marks an answer it cannot draw stale each time it is refused, so reopening reads again', async () => {
     const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
     let gqlCallCount = 0
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
-      const url = String(input)
-      const aux = mockEfficiencyAuxUrl(url)
-      if (aux) return aux
-      if (url.startsWith('/graphql') && url.includes('EfficiencyTabCacheStatsQuery')) {
-        gqlCallCount += 1
-        // A newer server can give a cache entry a state this bundle does not know.
-        if (gqlCallCount <= 3) return jsonResponse(makeCacheStatsPayload({ entryState: 'BOGUS' }))
-        return jsonResponse(makeCacheStatsPayload({ entryKey: 'drawable:cache:key' }))
-      }
-      return jsonResponse({})
-    }) as typeof fetch
+    stubEfficiencyCache(() => {
+      gqlCallCount += 1
+      // A newer server can give a cache entry a state this bundle does not know.
+      if (gqlCallCount <= 3) return jsonResponse(makeCacheStatsPayload({ entryState: 'BOGUS' }))
+      return jsonResponse(makeCacheStatsPayload({ entryKey: 'drawable:cache:key' }))
+    })
     const open = () => render(html`<${EfficiencyTab} subroute="efficiency" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
     const readEnded = async () => {
       await waitFor(() => expect(resourceCache.isFetching(cacheStatsRead.key)).toBe(false))
@@ -7774,9 +7775,9 @@ describe('workspaces/runtime', () => {
   it('EfficiencyTab cacheStats starts no read for a session that may not read the member workspace', async () => {
     authSession.value = makePlayerSession()
     let gqlCallCount = 0
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
-      if (url.startsWith('/graphql') && url.includes('EfficiencyTabCacheStatsQuery')) gqlCallCount += 1
+      if (graphqlOperation(url, init) === 'EfficiencyTabCacheStatsQuery') gqlCallCount += 1
       return jsonResponse({})
     }) as typeof fetch
 
@@ -7789,21 +7790,15 @@ describe('workspaces/runtime', () => {
   it('EfficiencyTab cacheStats leave the answer of a session that ended while a read was out out of the next session', async () => {
     let gqlCallCount = 0
     let resolveFirst!: (response: Response) => void
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
-      const url = String(input)
-      const aux = mockEfficiencyAuxUrl(url)
-      if (aux) return aux
-      if (url.startsWith('/graphql') && url.includes('EfficiencyTabCacheStatsQuery')) {
-        gqlCallCount += 1
-        if (gqlCallCount === 1) {
-          return new Promise<Response>((resolve) => {
-            resolveFirst = resolve
-          })
-        }
-        return jsonResponse(makeCacheStatsPayload({ entryKey: 'next-session:cache:key' }))
+    stubEfficiencyCache(() => {
+      gqlCallCount += 1
+      if (gqlCallCount === 1) {
+        return new Promise<Response>((resolve) => {
+          resolveFirst = resolve
+        })
       }
-      return jsonResponse({})
-    }) as typeof fetch
+      return jsonResponse(makeCacheStatsPayload({ entryKey: 'next-session:cache:key' }))
+    })
 
     render(html`<${EfficiencyTab} subroute="efficiency" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await waitFor(() => expect(gqlCallCount).toBe(1))
@@ -7825,16 +7820,17 @@ describe('workspaces/runtime', () => {
 
   it('QuotasTab renders RuntimeMetricsUnavailable cause honestly without fabricating metrics', async () => {
     const runtimeMetricsCalls: string[] = []
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       if (isRuntimeResolvedGqlUrl(url)) {
         return jsonResponse(runtimeResolvedGqlBody({ config_path: null, default_route: null, default_runtime: null, runtimes: [], lanes: [], exact_lanes: { state: 'read', lanes: [] }, assignments: [] }))
       }
       if (isRuntimeAccountsGqlUrl(url)) return jsonResponse(runtimeAccountsGqlBody([]))
       if (isProviderUsageHistoryGqlUrl(url)) return jsonResponse(providerUsageHistoryUnavailableGqlBody('no history'))
-      if (isGraphqlOp(url, 'SetupInventoryReadQuery')) return emptySetupInventoryGql()
-      if (isGraphqlOp(url, 'QuotasTabKeeperCostsQuery')) return emptyQuotasKeeperCostsGql()
-      if (isGraphqlOp(url, 'QuotasTabRuntimeMetricsQuery')) {
+      const operation = graphqlOperation(url, init)
+      if (operation === 'SetupInventoryReadQuery') return emptySetupInventoryGql()
+      if (operation === 'QuotasTabKeeperCostsQuery') return emptyQuotasKeeperCostsGql()
+      if (operation === 'QuotasTabRuntimeMetricsQuery') {
         runtimeMetricsCalls.push(url)
         return jsonResponse({
           data: {
@@ -7858,15 +7854,16 @@ describe('workspaces/runtime', () => {
 
   it('ToolsTab requests Query.toolSeries with DAY bucket on 7d snapshot window', async () => {
     setTimeWindow('7d')
-    const seriesVars: Array<{ bucket?: string; sinceHours?: number; utcOffsetMin?: number }> = []
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+    const seriesVars: unknown[] = []
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
-      if (isGraphqlOp(url, 'RuntimeToolSeriesQuery')) {
-        const rawVars = new URL(url, window.location.origin).searchParams.get('variables') ?? '{}'
-        seriesVars.push(JSON.parse(rawVars) as { bucket?: string; sinceHours?: number; utcOffsetMin?: number })
-        return jsonResponse(toolSeriesGqlBody(url))
+      const relay = parseGraphqlRequest(url, init)
+      const operation = relay?.op ?? null
+      if (operation === 'RuntimeToolSeriesQuery') {
+        seriesVars.push(relay?.vars)
+        return jsonResponse(toolSeriesGqlBody(relay?.vars))
       }
-      if (isGraphqlOp(url, 'ToolsTabDashboardToolsQuery')) return emptyDashboardToolsGql()
+      if (operation === 'ToolsTabDashboardToolsQuery') return emptyDashboardToolsGql()
       return jsonResponse({})
     }) as typeof fetch
 

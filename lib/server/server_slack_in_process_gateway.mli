@@ -8,24 +8,28 @@
        to Slack Socket Mode ({!Slack_socket_client.run}).
     2. For each triggered [Message_create] / [App_mention] event, gives the
        turn to the app's Keeper and durably accepts the exact source event
-       before the socket callback returns. The socket sends its envelope ACK only after a typed durable receipt;
-       the Keeper-scoped connector lane marks the source message with a receipt reaction; the Keeper Owner operation owns the
-       eventual turn and connector reply.
+       before the socket callback returns. The socket sends its envelope
+       ACK after a typed receipt. The connector lane marks only the
+       owner's source message with a receipt reaction. The Keeper Owner
+       operation owns the eventual turn and connector reply.
        Before it keeps anything, the writer passes the sender gate
-       ({!Server_slack_sender_gate}). A guest of the Keeper
-       (RFC a-keeper-answers-its-slack-guests §3.1, §3.2) is not a turn:
-       the message is written to the Keeper's guest inbox
-       ({!Keeper_slack_guest_inbox}) before the ACK, and the
-       {!guest_runner} is woken. A guest's reply that mentions no bot, in a thread the Keeper
-       has not joined, goes to the guest inbox when a guest called the
-       Keeper in that thread; every other writer's reply there stays
-       ambient, and only a guest's reply reads the guest inbox.
+       ({!Server_slack_sender_gate}). A guest's message enters the Keeper's
+       chat queue under that invitation's registration. Only the same
+       registration joins a thread. A guest cannot use a fork or the
+       owner's context and prompts.
 
-    Ambient parity with the Discord gateway: a human message that
-    fails the trigger policy is persisted as durable external attention plus a
-    single chat-store user line, committed as a durable [Connector_attention]
-    stimulus, and followed by a best-effort wake hint for the app's Keeper,
-    once its writer passes the same sender gate.
+    A saved message can start a turn only under its original owner
+    registration or guest invitation. A reaction requires the original
+    owner registration. The registration reference stays in private
+    admission data and the continuation channel. A retry cannot supply it.
+    A session stop additionally verifies the writer's own workspace and
+    applies only to their own work in the same conversation and thread.
+
+    An admitted ambient message leaves a durable external attention item
+    and one transcript line. Only a registered operator Keeper also gets a
+    [Connector_attention] stimulus and a best-effort wake. A personal Keeper
+    retains the observation without waking. If the authorization state cannot
+    be read, the gateway withholds the ACK so the same event can be retried.
 
     A person's reaction on a message the app's bot wrote is a turn, answered
     in that message's thread ({!Server_slack_reaction_turn}, RFC
@@ -38,6 +42,10 @@
     normally. A message arriving while the keeper is in flight is enqueued
     with the leaf-owned Slack delivery source for deferred delivery, not
     dropped. *)
+
+val approval_ingress : unit -> Connector_ingress_lane.t option
+(** The running gateway's lane for retiring approval buttons after a turn
+    ends. [None] when there is no socket supervisor. *)
 
 val default_trigger_policy : unit -> Slack_gateway_state.trigger_policy
 (** Policy used when none is configured (empty/unset): the value this build's
@@ -90,73 +98,15 @@ val apply_trigger_policy :
     the workspace its [auth.test] named at start. *)
 type gateway_app = { keeper_name : string; team_id : string; bot_token : string }
 
-(** Whether a guest walk runner answers the guest inboxes of this process. *)
-type guest_runner =
-  | Not_running
-      (** No runner started, or the one that did has stopped. A guest's
-          message is still written and ACKed, and the guest is told, once
-          per row, that the Keeper cannot answer now
-          ({!Server_slack_guest_notice.Cannot_answer}). The row waits for
-          the next start of a runner, which drains it. *)
-  | Running of (engine_name:string -> unit)
-      (** Asks the runner to look at the inbox of the Keeper of
-          [engine_name] again. Returns at once: Slack waits for the ACK. *)
-
-val guest_runner : guest_runner Atomic.t
-(** [Not_running] until the server's runner is made
-    ({!Server_slack_guest_runner.start}), and again once it stops. Read
-    each time the gateway ACKs a guest's message, after its [received] row
-    is durable. [Running] is woken for a new row, and for a duplicate event
-    of a row already written, since the write or the wake of that row may
-    have failed after the row landed. *)
-
-(** Why {!send_reply} did not send. *)
-type reply_failure =
-  | Reply_app_unreachable of Slack_app.token_error
-      (** No bot token of the Keeper's app now; nothing was sent. Only
-          [App_unreachable App_verifying] passes by itself: the app's
-          [hello] has not come yet after a start or a reload, or the server
-          is still reading the app files. Every other error stays until an
-          operator acts: [Slack_disabled], [Slack_config_invalid] (including
-          a gateway that failed to start), [App_unreachable No_app_file] and
-          [App_unreachable (App_not_started _)] for a Keeper without an app
-          that started, and [App_unreachable (App_closed _)] for a Keeper
-          app that closed; a closed app stays closed while the server
-          runs. *)
-  | Reply_not_sent of Slack_rest_client.error
-      (** [chat.postMessage] or [chat.postEphemeral] failed. The message may
-          still have arrived. *)
-
-val reply_failure_to_string : reply_failure -> string
-
-val send_reply :
-  keeper_name:string ->
-  clock:_ Eio.Time.clock ->
-  channel_id:string ->
-  thread_ts:string ->
-  text:string ->
-  (string, reply_failure) result
-(** Posts [text] once to the thread [thread_ts] of [channel_id] with the bot
-    token of [keeper_name]'s own app, and gives the [ts] of the posted
-    message. For a guest's answer (RFC a-keeper-answers-its-slack-guests
-    §3.6) that app received the message and is a member of that channel. *)
-
-val send_ephemeral :
-  keeper_name:string ->
-  clock:_ Eio.Time.clock ->
-  channel_id:string ->
-  user_id:string ->
-  thread_ts:string option ->
-  text:string ->
-  (unit, reply_failure) result
-(** Posts [text] once with [chat.postEphemeral], seen only by [user_id] in
-    [channel_id], in the thread [thread_ts] when given: the way the sender
-    gate tells a writer it turns away. Slack shows an ephemeral in a thread
-    only once the thread has a reply, so a notice about the message that
-    starts a thread goes without [thread_ts], as the gate's does. Like
-    {!send_reply}, only the bot token of [keeper_name]'s own app is used. *)
-
 module For_testing : sig
+  val from_current_socket :
+    app:gateway_app ->
+    (unit -> (Slack_gateway_state.ingress_receipt, Slack_gateway_state.ingress_refusal) result) ->
+    (Slack_gateway_state.ingress_receipt, Slack_gateway_state.ingress_refusal) result
+  (** Reject a displaced socket before its event can consume a code, including
+      when the installation changed during a sender lookup. A pending
+      verification of the same app returns a retryable refusal immediately. *)
+
   val with_sender_team :
     clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
     ?user_directory:Slack_user_directory.t ->
@@ -167,6 +117,18 @@ module For_testing : sig
       before its path. A failed or late answer is a retryable refusal; a
       bot, an answer without the workspace and an absent directory leave
       the event as it came. *)
+
+  val after_question_ack :
+    app:gateway_app -> bot_user_id:string option -> clock:_ Eio.Time.clock ->
+    ?post_ephemeral:
+      (authorize:(unit -> bool) -> channel_id:string -> user_id:string ->
+       ?thread_ts:string -> text:string -> unit -> (unit, string) result) ->
+    (Slack_gateway_state.slack_event ->
+     (Slack_gateway_state.ingress_receipt, Slack_gateway_state.ingress_refusal) result) ->
+    Slack_gateway_state.slack_event ->
+    (Slack_gateway_state.ingress_receipt, Slack_gateway_state.ingress_refusal) result
+  (** A Slack question already had its envelope acknowledged. A host failure
+      can only send a private, unconfirmed notice. Never repeat the admission. *)
 
   val submit_event :
     app:gateway_app ->
@@ -183,7 +145,6 @@ module For_testing : sig
        (unit, Slack_chat_stream.error) result) ->
     ?approval_registry:Keeper_tool_approval_registry.t ->
     ?approval_late_store:Keeper_late_approval.t ->
-    ?approval_trigger_policy:Slack_gateway_state.trigger_policy ->
     ?approval_operator_keeper_authorized:bool ->
     ?edit_message:
       (channel_id:string ->
@@ -192,7 +153,8 @@ module For_testing : sig
        blocks:Yojson.Safe.t list ->
        (unit, string) result) ->
     ?post_ephemeral:
-      (channel_id:string ->
+      (authorize:(unit -> bool) ->
+       channel_id:string ->
        user_id:string ->
        ?thread_ts:string ->
        text:string ->
@@ -225,7 +187,8 @@ module For_testing : sig
     ?bot_user_id:string ->
     context_cache:Slack_context_cache.t ->
     ?post_ephemeral:
-      (channel_id:string ->
+      (authorize:(unit -> bool) ->
+       channel_id:string ->
        user_id:string ->
        ?thread_ts:string ->
        text:string ->
@@ -236,8 +199,9 @@ module For_testing : sig
     clock:_ Eio.Time.clock -> base_dir:string -> Slack_gateway_state.slack_event ->
     (Slack_gateway_state.ingress_receipt, Slack_gateway_state.ingress_refusal) result
   (** A person's channel thread reply the trigger policy left to the host:
-      a turn in a thread the Keeper joined; the guest inbox for a guest in a
-      thread a guest called; ambient otherwise. [post_ephemeral] catches
+      a turn in a thread the Keeper joined under the current registration.
+      Each invitation has its own registration.
+      Other replies are ambient. [post_ephemeral] catches
       what the writer is told, as in {!submit_event}. *)
 
   val suggested_prompts_for_keeper :
@@ -295,13 +259,11 @@ val start :
 
 val reload_keeper_app :
   state:Mcp_server.server_state ->
-  keeper_name:string ->
-  app_token:string ->
-  bot_token:string ->
+  Server_slack_app_token_check.checked ->
   (unit, string) result
 (** Live hot-reload for one Keeper's dedicated Slack app: cancels any prior
     gateway fiber for [keeper_name], updates {!Slack_apps.upsert_keeper_app}
-    to [Starting], and immediately forks a supervised gateway fiber when the
+    to [Bot_checked] while waiting for hello, and forks a supervised gateway fiber when the
     in-process gateway supervisor is running. Returns [Error] (and marks the
     Keeper app {!Slack_app.Gateway_unavailable} rather than leaving it wedged
     in [Verifying]) when the gateway supervisor failed startup or has stopped. *)

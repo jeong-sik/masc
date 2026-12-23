@@ -30,11 +30,14 @@ val scope : string
 
 (** Where the start of a link sends the browser: {!Oidc_slack.authorization_endpoint}
     with [response_type=code], {!scope}, the client ID, the redirect URI, the
-    state and the nonce of the transaction. No PKCE challenge:
+    state and the nonce of the transaction. [team_id] selects the verified
+    Keeper workspace for sign-in. The callback must independently verify the
+    workspace of the returned identity. No PKCE challenge:
     Slack does not document one for this flow, so the state, the nonce, and
     the sealed transaction cookie hold the flow together. *)
 val authorization_url
-  :  Login_client.t
+  :  ?team_id:Authz_types.Slack_team_id.t
+  -> Login_client.t
   -> state:string
   -> nonce:string
   -> string

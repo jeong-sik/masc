@@ -1,4 +1,4 @@
-(** Slack_ask_choice — the buttons that answer a [masc_ask] question in Slack.
+(** Slack_ask_choice — the controls that answer a [masc_ask] question in Slack.
 
     Only masc draws these buttons, from the recorded question. A click is
     trusted to name a choice of the question shown above it, so a Keeper must
@@ -22,5 +22,33 @@ val position_of_action_id : string -> int option
     position in [1..max_choices]. Any other text is [None]. *)
 
 val first_action_id : Yojson.Safe.t -> string option
-(** The first [action_id] in this block, at any depth, that
-    {!position_of_action_id} reads as a question button. *)
+(** The first reserved [action_id] in model-authored blocks, including a
+    menu or submit button, wherever it is nested. *)
+
+val blocks :
+  ask_id:string -> body:string -> multiple:bool -> labels:string list ->
+  Yojson.Safe.t list option
+(** A single recorded question. [None] if any label would have to change
+    or the controls cannot represent the full question. *)
+
+type press = private {
+  ask_id : string;
+  body : string;
+  team_id : string;
+  channel_id : string;
+  message_ts : string;
+  thread_ts : string option;
+  bot_user_id : string;
+  user_id : string;
+  user_team_id : string;
+  selection : Connector_choice.selection list;
+  control : Connector_laws.control;
+  multiple : bool;
+}
+
+val decode : Yojson.Safe.t -> press option
+(** A single [block_actions] submission. Changing a multi-select or
+    deselecting a single option commits nothing. Pressing submit with an
+    empty selection decodes so {!matches} can refuse it with a private notice. *)
+
+val matches : press -> multiple:bool -> labels:string list -> bool

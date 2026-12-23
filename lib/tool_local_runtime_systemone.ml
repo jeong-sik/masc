@@ -50,8 +50,7 @@ let url_of_endpoint endpoint =
       ~kind:Llm_provider.Provider_config.OpenAI_compat ~base_url:endpoint
       ~request_path:systemone_path
 
-(* Where each backend listens is runtime.toml's to say
-   ([providers.ollama], [providers.ollama_cloud]); OLLAMA_HOST names the
+(* Where each backend listens is its account's to say; OLLAMA_HOST names the
    local one first. *)
 let url_of_backend backend =
   let config = Runtime.source_config () in
@@ -66,8 +65,6 @@ let default_model = function
   | Local -> "nimble"
   | Cloud -> "clef:cloud"
 
-(* The same env credential the [providers.ollama_cloud] declaration in
-   runtime.toml reads. *)
 let cloud_key_env = "OLLAMA_CLOUD_API_KEY"
 
 type question =

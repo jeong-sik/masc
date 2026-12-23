@@ -139,7 +139,11 @@ let response json =
       json
 ;;
 
-let carrier_row receipt = map_field "response" response receipt
+let carrier_row receipt =
+  receipt
+  |> Keeper_continuation_channel.public_yojson_at [ "origin" ]
+  |> map_field "response" response
+;;
 
 type retained_kind = Audio | Document
 

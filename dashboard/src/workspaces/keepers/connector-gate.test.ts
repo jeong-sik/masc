@@ -1,7 +1,8 @@
+import { observerHeaders } from '../../../fixtures/observer/headers'
 import { cleanup, fireEvent, render, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { authSession, resetAuthStateForTests } from '../../core/auth'
-import { resetObserverStateForTests } from '../../core/observer'
+import { resetObserverStateForTests, startObserverStream, subscribeObserverFrames } from '../../core/observer'
 import { html } from '../../lib/html'
 import { entityPath, ROUTE } from '../../routes/paths'
 import { resetShellStateForTests } from '../../shell/shell-state'
@@ -18,7 +19,7 @@ const request = {
   continuation_channel: { kind: 'keeper', keeper_name: 'studio' },
 }
 
-function mountCards({ queue = [], identity = [], input = '{}', owners = readers, personal = false, role = 'admin', asks = [], approvals = [] }: {
+function mountCards({ queue = [], identity = [], input = '{}', owners = readers, personal = false, role = 'admin', asks = [], approvals = [], approvalError }: {
   queue?: unknown[]
   identity?: unknown[]
   input?: string
@@ -27,6 +28,7 @@ function mountCards({ queue = [], identity = [], input = '{}', owners = readers,
   role?: 'worker' | 'admin'
   asks?: unknown[]
   approvals?: unknown[]
+  approvalError?: { status: number; code: string }
 }) {
   const paths: string[] = []
   const gate = JSON.stringify({
@@ -56,9 +58,10 @@ function mountCards({ queue = [], identity = [], input = '{}', owners = readers,
       ok: true, id: request.id, decision: 'approve', rule_id: null, rule_expires_at: null,
       audit_receipts: [{ event: 'resolved', recorded: true }],
     })
-    if (url.pathname === '/api/v1/keepers/tool-approval') return Response.json({
-      decision: 'approve', settled: false, remembered: false,
-    })
+    if (url.pathname === '/api/v1/keepers/tool-approval') {
+      if (approvalError) return Response.json({ code: approvalError.code, error: 'refused' }, { status: approvalError.status })
+      return Response.json({ decision: 'approve', settled: false, remembered: false })
+    }
     if (url.searchParams.get('operationName') === 'ConnectorQuestionsQuery') return Response.json({
       data: { keeperAsks: { __typename: 'KeeperAsksList', returned: asks.length, asks } },
     })
@@ -100,6 +103,50 @@ describe('connector timeline Gate decisions', () => {
     expect(preview.textContent).toBe(input)
     fireEvent.click(card.getByRole('button', { name: '민감값 숨기기' }))
     expect(view.container.textContent).not.toContain('sensitive')
+  })
+
+  it('reads the tool approvals and the decisions again for their own notice only', async () => {
+    const view = mountCards({})
+    const reads = () => ({
+      approvals: view.paths.filter(path => path.includes('KeeperToolApprovalsQuery')).length,
+      decisions: view.paths.filter(path => path.includes('/external-activity/decisions')).length,
+    })
+    await waitFor(() => expect(view.getByRole('button', { name: '다시 읽기' }).hasAttribute('disabled')).toBe(false))
+    let events!: ReadableStreamDefaultController<Uint8Array>
+    const stream = new ReadableStream<Uint8Array>({ start: (controller) => { events = controller } })
+    const observer = startObserverStream({
+      autoReconnect: false,
+      fetchImpl: async () => new Response(stream, { headers: observerHeaders }),
+    })
+    const send = async (frames: readonly Record<string, unknown>[]) => {
+      const delivered = new Promise<void>((resolve) => {
+        let left = frames.length
+        const off = subscribeObserverFrames(() => { if (--left === 0) { off(); resolve() } })
+      })
+      events.enqueue(new TextEncoder().encode(frames.map(frame =>
+        `event: ${String(frame.type)}\ndata: ${JSON.stringify(frame)}\n\n`).join('')))
+      await delivered
+    }
+    try {
+      // Opening the stream reads every source once more.
+      await waitFor(() => expect(reads()).toEqual({ approvals: 2, decisions: 2 }))
+      const before = reads()
+      // Every message queued for a Keeper sends the first one. The last one comes with the notice below.
+      await send([
+        { type: 'keeper_waiting_inventory_changed', keeper_name: 'studio', queue_kind: 'event_queue' },
+        { type: 'keeper_tool_approval_mode_changed', name: 'studio' },
+        { type: 'keeper_tool_approval_waits_changed', name: 'studio' },
+      ])
+      await new Promise(resolve => setTimeout(resolve, 20))
+      expect(reads()).toEqual(before)
+      await send([{
+        type: 'workspace_dataset_changed', dataset: 'dashboard_observation', topic: 'tool_approval_waits', scope: ['keeper', 'studio'],
+      }])
+      await waitFor(() => expect(reads()).toEqual({ approvals: before.approvals + 1, decisions: before.decisions + 1 }))
+    } finally {
+      events.close()
+      await observer
+    }
   })
 
   const operation = {
@@ -227,6 +274,21 @@ describe('connector timeline Gate decisions', () => {
     const view = mountCards({ owners: new Set(), personal: true })
     await waitFor(() => expect(view.getByRole('button').hasAttribute('disabled')).toBe(false))
     expect(view.paths).toEqual([])
+  })
+
+  it.each([
+    { status: 403, code: 'tool_approval_reviewer_unauthorized', button: '거절', message: '권한이 없습니다' },
+    { status: 503, code: 'tool_approval_review_pending', button: '이번만 승인', message: '잠시 후 다시' },
+    { status: 503, code: 'tool_approval_reviewer_unauthorized', button: '거절', message: '접수 여부' },
+  ])('keeps the tool question actionable after $status $code', async ({ status, code, button, message }) => {
+    const view = mountCards({ approvalError: { status, code }, approvals: [{
+      id: 'tool:1', approvalId: 'a1', keeper: 'studio', tool: 'write', toolCallId: 't1',
+      args: '{}', question: 'Proceed?', because: '', askedAt: 700, timeoutSec: 60,
+    }] })
+    fireEvent.click(await view.findByRole('button', { name: button }))
+    expect((await view.findByRole('status')).textContent).toContain(message)
+    await waitFor(() => expect(view.getByRole('button', { name: button }).hasAttribute('disabled')).toBe(false))
+    expect(view.paths.filter(p => p === '/api/v1/keepers/tool-approval')).toHaveLength(1)
   })
 
   it('distinguishes a tool decision without a waiting call and discloses recorded history coverage', async () => {

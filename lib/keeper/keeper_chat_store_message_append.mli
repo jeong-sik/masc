@@ -13,8 +13,8 @@
     [append_settled_failures_once] appends a list of failures, each a
     [Settled_failure.t], against one read of the transcript.
     [append_user_message_once] writes the user row of a delivery. Its
-    [mention_policy] says whether the mentions are parsed from the content or
-    the row is passive context. [disposition] marks the persisted row
+    [mention_policy] selects parsed, connector-supplied or no mentions.
+    [disposition] marks the persisted row
     [Passive_row] for conversation the Keeper was not asked to answer, and a
     [Passive_row] never carries a mention, whatever [mention_policy] and
     [extra_mentions] say. The two are kept apart because a workspace message is
@@ -116,6 +116,11 @@ val append_assistant_message :
   unit ->
   unit
 
+val project_user_input :
+  base_dir:string -> keeper_name:string ->
+  content:string -> attachments:attachment list ->
+  string * attachment list
+
 val append_user_message :
   base_dir:string ->
   keeper_name:string ->
@@ -129,7 +134,7 @@ val append_user_message :
   unit ->
   unit
 
-type mention_policy = Parse_mentions | Passive_context
+type mention_policy = Parse_mentions | Supplied_mentions | Passive_context
 
 val accepted_user_row_id :
   base_dir:string ->
@@ -137,11 +142,13 @@ val accepted_user_row_id :
   delivery_key:Keeper_chat_delivery_identity.delivery_key ->
   (string option, string) result
 
-val confirm_accepted_user_row :
+val confirm_user_append :
   base_dir:string ->
   keeper_name:string ->
   delivery_key:Keeper_chat_delivery_identity.delivery_key ->
-  (string option, string) result
+  append_once_result -> (unit, string) result
+(** Before enqueuing or clearing a connector receipt, re-confirm the exact
+    accepted row when an earlier writer may have stopped before fsync. *)
 
 val user_row :
   base_dir:string ->

@@ -161,6 +161,7 @@ let keeper_context_direct_input_source = "keeper.context.direct_input_source"
 let keeper_context_input_entry_tag = "keeper.context.input_entry_tag"
 let keeper_context_reply_delivery = "keeper.context.reply_delivery"
 let keeper_context_slack_drawing = "keeper.context.slack_drawing"
+let keeper_context_discord_drawing = "keeper.context.discord_drawing"
 let keeper_context_wake_slack_drawing = "keeper.context.wake_slack_drawing"
 let keeper_context_wake_reply_delivery_operator_view =
   "keeper.context.wake_reply_delivery_operator_view"
@@ -178,9 +179,6 @@ let keeper_codex_native_read = "keeper.codex.native_read"
 let keeper_antigravity_native_none = "keeper.antigravity.native_none"
 let keeper_official_client_resume = "keeper.official_client.resume"
 
-(* The guidance a Slack guest walk puts before its host Keeper's persona
-   (RFC a-keeper-answers-its-slack-guests 3.3). *)
-let keeper_slack_guest = "keeper.slack_guest"
 let keeper_fork = "keeper.fork"
 let keeper_fork_panel = "keeper.fork.panel"
 let keeper_fork_channel = "keeper.fork.channel"

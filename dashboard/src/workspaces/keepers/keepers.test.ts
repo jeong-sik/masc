@@ -1,3 +1,4 @@
+import { graphqlOperation } from '../../test-support/graphql-request'
 import { observerHeaders } from '../../../fixtures/observer/headers'
 // @vitest-environment jsdom
 
@@ -4076,7 +4077,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       if (isScheduledAutomationPageRead(url)) return json({ data: gqlScheduledAutomationPageData([]) })
       if (url.endsWith('/webhooks')) return json({ keeper: 'code-reviewer-sister', complete: true, connections: [] })
       if (url.includes('/graphql')) return json({ data: { gateConnectors: [] } })
-      if (url.includes('/auth/keepers/slack-guests')) return json({ grants: [], reach: { state: 'not_reached' } })
+      if (url.includes('/auth/keepers/slack-guests')) return json({ grants: [], owner: { state: 'unregistered' } })
       return json({ entries: [], turns: [] })
     })
     vi.stubGlobal('fetch', mockFetch)
@@ -4171,7 +4172,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
           ],
         })
       }
-      if (url.includes('/graphql') && url.includes('KeepersApiLinkedTasksQuery')) {
+      if (graphqlOperation(url, init) === 'KeepersApiLinkedTasksQuery') {
         return json({
           data: {
             tasks: {
@@ -4253,7 +4254,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     const saves: unknown[] = []
     const mockFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
-      if (url.includes('/graphql') && url.includes('KeepersApiLinkedTasksQuery')) {
+      if (graphqlOperation(url, init) === 'KeepersApiLinkedTasksQuery') {
         return json({
           data: {
             tasks: {
@@ -4323,7 +4324,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     fireEvent.click(view.getByRole('button', { name: '샌드박스 다시 읽기' }))
     await view.findByText('microvm')
     expect(sandboxReads).toBe(4)
-    expect(mockFetch.mock.calls.filter(([url]) => String(url).includes('KeepersApiLinkedTasksQuery'))).toHaveLength(1)
+    expect(mockFetch.mock.calls.filter(([url]) => graphqlOperation(String(url)) === 'KeepersApiLinkedTasksQuery')).toHaveLength(1)
 
     fireEvent.input(note, { target: { value: 'Save this draft' } })
     fireEvent.click(view.getByRole('button', { name: '운영자 노트 저장' }))
@@ -4347,9 +4348,9 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     { partial: false, matching: false },
   ])('qualifies Keeper matches in the workspace backlog sample (partial=$partial, match=$matching)', async ({ partial, matching }) => {
     const keeper = 'hermes'
-    vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
-      if (url.includes('/graphql') && url.includes('KeepersApiLinkedTasksQuery')) {
+      if (graphqlOperation(url, init) === 'KeepersApiLinkedTasksQuery') {
         return Response.json({
           data: {
             tasks: {
@@ -4404,9 +4405,9 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
   it('filters KeepersApiLinkedTasksQuery across all TaskLifecycle variants and surfaces TasksBacklogUnavailable', async () => {
     const keeper = 'hermes'
     let unavailable = false
-    vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
-      if (url.includes('/graphql') && url.includes('KeepersApiLinkedTasksQuery')) {
+      if (graphqlOperation(url, init) === 'KeepersApiLinkedTasksQuery') {
         if (unavailable) {
           return Response.json({
             data: { tasks: { __typename: 'TasksBacklogUnavailable', detail: 'backlog store unreadable' } },
@@ -5211,11 +5212,11 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
         invalidated: [{ missing_premise_ids: [`sha256:${'d'.repeat(64)}`] }],
       },
     }))
-    const mockFetch = vi.fn(async (input: RequestInfo | URL) => {
+    const mockFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       const json = (data: unknown) =>
         new Response(JSON.stringify(data), { status: 200, headers: { 'Content-Type': 'application/json' } })
-      if (url.includes('/graphql') && url.includes('KeepersApiToolApprovalModesQuery')) {
+      if (graphqlOperation(url, init) === 'KeepersApiToolApprovalModesQuery') {
         return json({
           data: {
             keeperToolApprovalModes: {
@@ -6771,16 +6772,17 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     authSession.value = adminSession
     expect(canFetchPortraitForSession(adminSession)).toBe(true)
 
-    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       seenUrls.push(url)
-      if (url.includes('/graphql') && url.includes('PersonalKeepersWireListQuery')) {
+      const operation = graphqlOperation(url, init)
+      if (operation === 'PersonalKeepersWireListQuery') {
         return new Response(JSON.stringify({ data: { personalKeepers: [] } }), { status: 200, headers: { 'Content-Type': 'application/json' } })
       }
-      if (url.includes('/graphql') && url.includes('PersonalKeepersWireProviderAccountsQuery')) {
+      if (operation === 'PersonalKeepersWireProviderAccountsQuery') {
         return new Response(JSON.stringify({ data: { providerAccounts: { accounts: [], runtimes: [] } } }), { status: 200, headers: { 'Content-Type': 'application/json' } })
       }
-      if (url.includes('/graphql') && url.includes('IntegrationsReadQuery')) {
+      if (operation === 'IntegrationsReadQuery') {
         return new Response(JSON.stringify({ data: { personIntegrations: [] } }), { status: 200, headers: { 'Content-Type': 'application/json' } })
       }
       if (isKeepersRosterGqlUrl(url)) {
@@ -6827,8 +6829,8 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     expect(document.activeElement).toBe(wsView.getByTestId('keepers-scope-personal'))
     await waitFor(() => {
       expect(wsView.getByTestId('ma-personal-keepers-workspace')).toBeTruthy()
-      expect(seenUrls.some((u) => u.includes('/graphql') && u.includes('PersonalKeepersWireListQuery'))).toBe(true)
-      expect(seenUrls.some((u) => u.includes('/graphql') && u.includes('PersonalKeepersWireProviderAccountsQuery'))).toBe(true)
+      expect(seenUrls.some((u) => graphqlOperation(u) === 'PersonalKeepersWireListQuery')).toBe(true)
+      expect(seenUrls.some((u) => graphqlOperation(u) === 'PersonalKeepersWireProviderAccountsQuery')).toBe(true)
     })
     wsView.unmount()
 
@@ -6936,7 +6938,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     const seenUrls: string[] = []
     const json = (data: unknown) =>
       new Response(JSON.stringify(data), { status: 200, headers: { 'Content-Type': 'application/json' } })
-    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       seenUrls.push(url)
       if (url.includes('/chat/history/page')) {
@@ -6963,7 +6965,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       if (url.includes('/api/v1/keepers/turn/interrupt')) {
         return json({ ok: true, interrupted: true })
       }
-      if (url.includes('/graphql') && url.includes('KeepersApiToolApprovalModesQuery')) {
+      if (graphqlOperation(url, init) === 'KeepersApiToolApprovalModesQuery') {
         return json({
           data: { keeperToolApprovalModes: { defaultMode: 'AUTO', overrides: [], restoreError: null } },
         })

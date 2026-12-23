@@ -28,6 +28,7 @@ Print Assumptions nobody_owns_no_text.
 Print Assumptions nobody_sees_every_writer.
 Print Assumptions own_person_has_no_standing.
 Print Assumptions another_person_is_linked.
+Print Assumptions target_matches_exactly.
 Print Assumptions grant_holds_only_for_what_it_saw.
 Print Assumptions no_grant_without_a_record.
 Print Assumptions grant_holds_for_the_session_it_saw.
@@ -42,6 +43,7 @@ Print Assumptions unread_links_refuse_the_answer.
 Print Assumptions an_unread_account_refuses_the_answer.
 Print Assumptions a_clean_operator_answers.
 Print Assumptions an_accepted_answer_is_the_principal_or_a_clean_operator.
+Print Assumptions a_parked_keeper_keeps_its_rule.
 Print Assumptions a_saved_row_is_enforceable.
 Print Assumptions a_saved_row_is_enforced.
 Print Assumptions an_unlisted_folder_makes_rows_unread.
@@ -72,3 +74,16 @@ Print Assumptions Composition.workspace_command_exact.
 Print Assumptions Composition.default_command_exact.
 Print Assumptions Composition.command_without_offline_evidence.
 Print Assumptions Composition.unknown_command_writer_remains.
+
+Print Assumptions required_connector_cannot_bypass.
+Print Assumptions only_matching_writers_test_the_gate.
+Print Assumptions missing_optional_cable_changes_nothing.
+Print Assumptions a_matching_writer_never_skips_the_gate.
+
+Print Assumptions only_authorized_can_answer.
+Print Assumptions retire_only_obsolete.
+Print Assumptions no_waiter_before_timeout_lookup.
+Print Assumptions only_reviewed_live_waiters_can_claim.
+Print Assumptions a_replacement_waiter_is_never_taken.
+Print Assumptions a_late_answer_cannot_take_a_waiter.
+Print Assumptions verification_preserves_the_question.

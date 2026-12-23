@@ -45,13 +45,19 @@ type part_result =
   ; skipped : (string * string) list  (** key, reason *)
   }
 
+type runtime_commit =
+  { receipt : Runtime.config_commit_receipt
+      (** The replacement is visible. Retains durability, lock warnings and
+          exact-output registry application; it is not a request to retry. *)
+  ; comments_lost : bool
+      (** As {!Runtime.models_edit}: restoring the autosave does not bring them
+          back either. *)
+  }
+
 type runtime_result =
   | Runtime_unchanged
       (** The file says already what the preset holds, and was not touched. *)
-  | Runtime_committed of Runtime.config_commit_receipt
-      (** The replacement is visible. Retains durability, lock warnings and
-          exact-output registry application; it is not a request to retry. *)
-  | Runtime_failed of string  (** Why nothing of it was written. *)
+  | Runtime_committed of runtime_commit
 
 type default_comparison =
   | Defaults_unknown
@@ -120,9 +126,22 @@ val load_detail : base_path:string -> string -> load_detail
     invalidates cached entries. *)
 val list : base_path:string -> listing
 
-val restore : base_path:string -> string -> (restore_report, string) result
-(** Loads the named preset, saves the current state as {!autosave_name}
-    over the previous one, then applies the loaded preset surface by surface.
+type restore_error =
+  | Settings_not_saved of Runtime.models_edit_error
+      (** runtime.toml does not take what the preset holds of it, or was saved by
+          somebody else in between. Nothing was changed: not the file, not a
+          prompt, not the instructions of a Keeper, and {!autosave_name} is the
+          one of the restore before. *)
+  | Restore_failed of string
+      (** The preset does not load, or the state from before cannot be kept. *)
+
+val restore_error_to_string : restore_error -> string
+
+val restore : base_path:string -> string -> (restore_report, restore_error) result
+(** Loads the named preset and takes the current state, saves the settings of
+    runtime.toml, keeps the state from before as {!autosave_name} over the
+    previous one, and then applies the prompt overrides and the instructions one
+    by one.
     Restores of the same workspace are serialized across fibers, threads and
     processes from target loading through the last surface. The autosave of a
     later restore therefore cannot capture another restore's intermediate state.
@@ -136,13 +155,12 @@ val restore : base_path:string -> string -> (restore_report, string) result
     is one whose definition does not load, or whose instructions changed after
     the autosave was taken: a restore writes over no instructions the autosave
     lacks.
-    Lock admission, loading and the autosave can fail the whole call; each surface
-    reports what it applied and what it skipped. An override that no
-    longer renders under the prompt's current contract is skipped with that
-    reason, as the boot-time restore would refuse it. One written against an
-    older default body is applied. Assignments and jobs are one save of the
-    model settings, judged as a save from the models screen is: when one of
-    them is refused the file stays as it was, and the reason says which.
+    Assignments and jobs are one save of the model settings, judged as a save
+    from the models screen is: when one of them is refused, so is the restore.
+    The prompt overrides and the instructions report what they applied and what
+    they skipped. An override that no longer renders under the prompt's current
+    contract is skipped with that reason, as the boot-time restore would refuse
+    it. One written against an older default body is applied.
     A completed report survives a lock-release warning, which is logged; that
     warning must not cause the restore to be replayed. *)
 
@@ -152,13 +170,13 @@ module For_testing : sig
       holder/waiter observation to coordinate overlapping calls. *)
   val commit_runtime_restore :
     observation:Runtime.config_observation -> Runtime_models_edit.change list ->
-    (Runtime.config_commit_receipt, string) result
+    (runtime_commit, Runtime.models_edit_error) result
   (** The production conditional writer used by preset restore. *)
 
   val restore_with_config_commit :
     commit:(observation:Runtime.config_observation -> Runtime_models_edit.change list ->
-      (Runtime.config_commit_receipt, string) result) ->
-    base_path:string -> string -> (restore_report, string) result
+      (runtime_commit, Runtime.models_edit_error) result) ->
+    base_path:string -> string -> (restore_report, restore_error) result
   (** The production restore path with an injected runtime writer. Tests use
       the real writer with an injected parent-directory sync failure. *)
 end
@@ -202,27 +220,18 @@ val matches_saved_settings : base_path:string -> snapshot -> (bool, string) resu
     Keepers {!capture} takes. An unreadable
     input makes the comparison unavailable. Does not change the live registry. *)
 
-(** What a job of MASC does once runtime.toml says nothing of it. *)
-type by_default =
-  | Runs  (** In the default order. It is on now too. *)
-  | Runs_again  (** In the default order. It is off now. *)
-  | Does_not_run
-    (** It runs only with an output limit of its own
-        ({!Standalone_lane.states_output_limit}), and then it has none. *)
-[@@deriving enumerate]
-
-val by_default_name : by_default -> string
-
 type back_to_default =
   { job : Standalone_lane.t
-  ; by_default : by_default
+  ; on_now : bool
+  ; lacks : Models_view.job_lack option
+      (** What it goes without once the file says nothing of it. [None] for a job
+          that runs then, one that is off now too. *)
   }
-
-val back_to_default_to_json : back_to_default -> Yojson.Safe.t
 
 val jobs_back_to_default : base_path:string -> snapshot -> (back_to_default list, string) result
 (** The jobs of MASC that runtime.toml says something of and the snapshot does
-    not hold. Restoring it takes their tables out of the file. *)
+    not hold. Restoring it takes their tables out of the file, and each is as
+    MASC has it by default. *)
 
 val presets_dirname : string
 (** The preset directory below [<base>/.masc]. *)

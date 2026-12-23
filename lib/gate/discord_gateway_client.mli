@@ -43,6 +43,7 @@ type gateway_event = Discord_gateway_state.dispatched_event =
       ; author_name : string option
       ; guild_nickname : string option
       ; attachments : Discord_gateway_state.inbound_attachment list
+      ; rich_content : Discord_message_body.t
       ; raw_content : string
       ; resolved_mentions : resolved_mention list
       ; bot_user_id : string option
@@ -95,6 +96,7 @@ val run :
   intents:intent list ->
   trigger_policy:(unit -> trigger_policy) ->
   on_event:(gateway_event -> unit) ->
+  on_interaction:(Discord_interaction.t -> unit) ->
   on_ambient:(gateway_event -> unit) ->
   on_phase_change:(unit -> unit) ->
   unit ->
@@ -164,6 +166,7 @@ module For_testing : sig
     intents:intent list ->
     trigger_policy:(unit -> trigger_policy) ->
     on_event:(gateway_event -> unit) ->
+    on_interaction:(Discord_interaction.t -> unit) ->
     on_ambient:(gateway_event -> unit) ->
     on_phase_change:(unit -> unit) ->
     unit ->

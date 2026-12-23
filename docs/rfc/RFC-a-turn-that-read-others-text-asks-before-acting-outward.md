@@ -3,9 +3,9 @@ rfc: "a-turn-that-read-others-text-asks-before-acting-outward"
 title: "남이 쓴 글을 읽은 턴은 밖으로 나가는 일 전에 묻는다"
 status: Draft
 created: 2026-12-17
-updated: 2026-12-17
+updated: 2026-12-22
 author: claude
-related: ["a-keeper-uses-slack-to-the-full", "a-keeper-answers-its-slack-guests", "a-patch-cable-runs-a-named-keeper-walk", "a-keeper-reads-a-slack-thread-from-slack"]
+related: ["a-keeper-uses-slack-to-the-full", "connector-requests-and-human-approval", "a-patch-cable-runs-a-named-keeper-walk", "a-keeper-reads-a-slack-thread-from-slack"]
 ---
 
 # RFC: 남이 쓴 글을 읽은 턴은 밖으로 나가는 일 전에 묻는다
@@ -32,6 +32,8 @@ Keeper 는 스레드를 `keeper_surface_read` 로 읽는다. 결과에는 글마
 
 ## 0. 요약
 
+2026-12-22 구현 범위. 4층의 패치 저장·표시와 5층의 실행 직전 판정은 함께 적용한다. 채널 접수, 검토, 승인자와 대기 중 권한 변경은 [채널 요청과 사람 승인](RFC-connector-requests-and-human-approval.md)을 따른다. §1은 설계 당시의 상태다.
+
 - 호스트는 세션에 글이 들어올 때마다 쓴 사람의 신원을 세션 기록에 더한다. 신원은 닫힌 합이다.
   - 글이 들어오는 길은 모두 센다. 시스템 프롬프트, 사용자 메시지에 끼운 글, 도구 결과, 큐로 온 줄, 저장소에서 읽은 줄이다. 정할 수 없는 길은 「알 수 없음」이다.
   - 세션 기록은 Keeper 세션 폴더에 둔다. 커지기만 하고, 기록 지우기가 메시지를 다 지울 때만 비운다.
@@ -51,7 +53,7 @@ Keeper 는 스레드를 `keeper_surface_read` 로 읽는다. 결과에는 글마
 ### 1.1 누가 말을 걸 수 있는지는 코드가 정한다
 
 - Slack 게이트웨이는 보낸 사람마다 `Slack_sender_access.decide`(`lib/slack_sender_access.mli:108`)로 판정한다. 결과는 닫힌 합이다(`:48`).
-- 계정을 쓰는 설치에서는 연결 안 된 사람이 말을 걸어도 턴이 열리지 않는다. 손님은 도구 없는 손님 walk 로 답을 받는다(`lib/keeper/keeper_slack_guest_walk.ml:187`).
+- 계정을 쓰는 설치에서는 연결 안 된 사람이 말을 걸어도 턴이 열리지 않는다. 손님으로 허락된 사람의 말은 Keeper 턴이 된다. 그 턴의 말한 사람은 `guest`, 주인공은 `Nobody` 다(RFC `connector-requests-and-human-approval` §3.2, §3.3).
 - 계정 없이 도는 설치(`Links_not_in_force`)에서는 누구나 턴을 연다(`lib/slack_sender_access.mli:72-75`).
 
 ### 1.2 무엇을 따를지는 안내문만 정한다
@@ -205,7 +207,7 @@ type standing =
   - 열쇠는 Keeper 의 trace id(`meta.runtime.trace_id`)다. Keeper 를 만들 때 한 번 정해진다(`lib/keeper/keeper_input_birth.mli`). 두 런타임의 checkpoint 가 이 값을 세션 id 로 쓰고, 세션 폴더 이름도 이 값이다.
   - 공식 클라이언트의 제공자 세션 id(`lib/keeper/keeper_official_client_session_store.mli:14-17`)는 열쇠가 아니다. 도구 목록이 바뀌거나 복구에 실패하면 새 제공자 세션이 같은 기록을 이어 받아 시작한다.
   - 개인 Keeper 의 미리보기 대화(`masc_my_keeper_turn`)는 masc 도구를 부르지 않아 기록이 없다. 그 길이 엔진으로 옮겨 가면(RFC a-persons-keeper-runs-on-the-engine) 엔진 Keeper 의 열쇠를 쓴다.
-  - 세션이 없는 입력(Slack 손님, 패치 walk, fork 스냅숏, 완료 검토, `Keeper_request_source.sessionless`)은 trace 도 폴더도 없다. 그 턴의 기록은 턴 안에서만 산다.
+  - 세션이 없는 입력(패치 walk, fork 스냅숏, 완료 검토, `Keeper_request_source.sessionless`)은 trace 도 폴더도 없다. 그 턴의 기록은 턴 안에서만 산다.
   - agent_core checkpoint 에는 세션 단위 칸이 없다(`packages/agent_core/lib/checkpoint.mli:17-24`). 메시지 메타데이터는 메시지와 함께 지워진다.
   - 공식 클라이언트는 대화 기록을 제공자 쪽에 둔다. Keeper 쪽 저장소는 두 런타임에 같은 자리를 준다.
   - 새 저장소라 옛 형식이 없다.
@@ -287,7 +289,7 @@ type effect_kind =
 - 큐 줄: 위임, Keeper 메시지, 위임 완료(B 의 결과가 A 에게 돌아갈 때 B 의 세션 기록).
 - 저장소 줄: Board 글, Task, 기억, 헌장 규범, 스킬, 위키, 예약과 예약 메시지, Add-on 동작 예약.
 - 패치 배달: Keeper 출력 잭에서 나간 사건이 다른 Keeper 받은편지함에 닿으면 보낸 Keeper 의 세션 기록. walk 출력은 walk 를 깨운 사건의 기록과 walk 가 쓴 검색 결과의 도메인.
-- 보낸 글 기록: 이 Keeper 가 보통 턴에서 Slack·Discord 로 보낸 글. 손님 walk 가 같은 앱으로 보낸 답은 그 손님의 신원을 적는다. 여러 Keeper 가 한 앱을 쓰므로, 다시 읽은 글은 그 글의 `ts` 가 이 Keeper 의 보낸 글 기록에 있을 때만 그 기록을 쓴다. 없으면 `Bot` 이다.
+- 보낸 글 기록: 이 Keeper 가 보통 턴에서 Slack·Discord 로 보낸 글. 여러 Keeper 가 한 앱을 쓰므로, 다시 읽은 글은 그 글의 `ts` 가 이 Keeper 의 보낸 글 기록에 있을 때만 그 기록을 쓴다. 없으면 `Bot` 이다.
 - 작업 공간 파일에는 기록 칸이 없다. 그래서 다시 읽으면 `Workspace` 다. `Write`·`Edit` 는 `Persists` 로 묻는 칸에 걸린다. 네트워크가 열린 명령이 받아 적은 파일도 다음 세션에서는 `Workspace` 다(§5).
 
 저장 형식: 줄에 기록 칸을 더한다. 이 RFC 뒤에 쓴 줄은 칸을 꼭 가진다. 칸이 없는 줄은 `{Unknown}` 으로 읽는다. 옛 줄을 바꾸는 migration 도, 옛 형식 reader 도 만들지 않는다. 기록하지 않았다는 사실을 그대로 읽는다.
@@ -333,7 +335,7 @@ ask = ["posts_elsewhere", "hands_off", "persists", "writes_outside", "sends_to_n
 - 이름은 닫힌 합으로 바꾼다. 모르는 이름, 빈 목록, `ask` 의 `within`·`answers_here` 는 저장할 때 거절한다. 거절 사유도 닫힌 합이다.
 - `keeper` 는 등록된 Keeper 여야 한다. 저장할 때와 판정할 때 본다.
   - patch walk 는 버리는 이름으로 돈다(`lib/keeper/keeper_turn_driver.ml:4601`). 그래서 walk 는 walk 를 가진 Keeper 의 줄을 받는다.
-  - 기본 내장 도구로 밖에 나가는 일을 하는 Keeper(`Native_full`)는 그 일을 호스트가 보지 못한다. 그런 Keeper 의 줄은 저장할 때 거절한다. 저장한 뒤 런타임이 바뀌면 대시보드 「설정 오류」에 「지킬 수 없는 줄」로 나온다. masc 도구만 거절하면 모델이 내장 도구로 돌아갈 수 있다.
+  - 등록된 Keeper에 아직 실행 클라이언트가 없으면 규칙부터 저장할 수 있다. 내장 도구 전체를 직접 쓰는 런타임이 있으면 규칙을 켤 수 없다. 주 런타임과 예비 런타임을 확인한다. 규칙이 켜진 뒤에도 클라이언트를 시작할 때마다 해당 조건을 확인한다.
 - 줄은 묻기만 더한다. 켜진 패치의 줄들을 모두 모아, 하나라도 맞으면 묻는다.
   - 줄이 없는 Keeper 는 지금과 똑같이 돈다. 배포만으로 바뀌는 Keeper 가 없다.
   - 느슨해지는 길은 줄을 지우거나 패치를 끄는(`enabled = false`) 것뿐이다.
@@ -350,32 +352,15 @@ ask = ["posts_elsewhere", "hands_off", "persists", "writes_outside", "sends_to_n
 
 ### 3.7 묻기
 
-- 판정은 모든 Keeper 턴의 도구 호출 직전에 돈다.
-  - agent_core 의 `pre_tool_use` 칸은 하나다(`packages/agent_core/lib/base/hooks.mli:259`). 그래서 이 판정을 채팅 승인 훅 앞에 묶어 한 훅으로 넣는다. 채팅 승인이 없는 턴에는 이 판정만 들어간다.
-  - 공식 클라이언트 런타임도 같은 자리를 지난다(`lib/keeper/keeper_official_client_host.mli:947-954`). 호출 길이 실제로 이 훅을 부르는지는 5층에서 시험으로 본다(확인 필요).
-- 한 모델 단계에서 여러 도구를 부르면 각 호출 직전에 본다. 그 단계의 호출은 모두 그 단계 결과가 나오기 전에 만들어졌다. 그래서 이렇게 보면 더 자주 물을 뿐 덜 묻지 않는다.
-- `Ask` 가 나오면
-  - 채팅 승인이 있는 턴(대시보드, 연결 채널의 사람, 에이전트 세션이 연 턴): 지금 채팅 승인으로 묻는다. 누가 답하는지도 지금과 같다. 주인은 스트림이나 대기 목록에서, 그 밖은 운영자가 대기 목록에서 답한다. 답이 없으면 거절된다.
-  - 채팅 승인이 없는 턴(Keeper 가 보낸 턴, 자율 턴, 공식 클라이언트): 호출을 Keeper Gate 에 맡긴다. 새 Gate 연산 `outside_text` 하나에 할 일(`effect`)과 도구 호출을 싣는다.
-    - Gate 는 지금처럼 오래 남는 대기열에 넣고, 사람이 답하면 Keeper 를 깨운다(`Hitl_resolved`).
-    - 다시 부를 수 있는 호출은 호스트가 그대로 다시 부른다. 다시 부를 수 없는 호출(위임, Keeper 메시지, Board 글 같은 것)은 결정이 턴에 건네지고(`cycle_grant`), 처리기가 같은 호출인지 맞춰 본 뒤 쓴다.
-    - 턴을 붙잡고 기다리게 하지 않는다. Keeper 턴에 채팅 승인을 두었을 때 모든 호출이 기다리다 거절됐다(`lib/server/server_routes_http_keeper_stream.ml:241-252`).
-    - 같은 Keeper·도구·인자·세션 기록·주인공의 요청이 이미 기다리고 있으면 새로 넣지 않는다. 자율 고리가 같은 호출을 거듭 맡겨 대기열을 채우지 않게 한다.
-  - Slack 버튼은 지금 운영 Keeper 에서만 된다. 개인 Keeper 의 질문은 대시보드 대기 목록과 데스크톱 알림으로 간다(§7 의 5).
-- 답할 수 있는 사람은 주인공과 운영자뿐이다. 판정은 답한 사람의 신원으로 한다.
-  - 운영자의 신원은 운영자 권한을 가진 masc 사람, 그 사람에게 연결된 계정, `Operator_console` 이다.
-  - 답한 사람이 주인공과 같으면(§3.2 의 「같다」) 받는다. 주인공의 메시지도 세션 기록에 있지만, 주인공에 대해서는 처지가 없다.
-  - 답한 사람이 운영자면, 그 신원이 이 세션 기록에서 처지를 갖지 않을 때만 받는다. 주인공이 다른 사람이고 운영자의 Slack 계정이 같은 스레드에 글을 썼으면, 그 글도 남의 글이다. 그 계정이 털렸을 수 있으니 운영자의 답도 받지 않는다.
-  - 그 밖의 신원은 받지 않는다. 글을 심은 사람이 자기가 부른 질문에 답하지 못하게 한다.
-  - 「세션에 글을 썼다」는 같은 계정이나 같은 사람으로 본다. 스레드 글에는 workspace 가 없고 버튼 누름에는 있다. 그래서 Slack 계정은 workspace 를 모르면 사용자 id 로 맞춘다.
-  - masc 사람과 그 사람에게 연결된 계정은 같은 사람이다. 주인공 판정(§3.2)과 달리 여기서는 쓸 수 없게 된 연결도 센다. 더 거절할 뿐이다.
-  - workspace 없이 적힌 스레드 글은 그 사용자 id 가 어떤 사람의 살아 있는 연결에 있으면 그 사람이 쓴 글로 본다. 운영자의 Slack 글이 기록에 있으면 운영자는 대시보드에서도 답하지 못한다.
-  - 연결은 `Authz_slack_link.owner` 가 읽는 믿을 수 있는 스냅숏에서 읽는다. `Authz_state.slack_links_of` 의 주석은 지금 「gate 는 읽지 않는다」고 적고 있어서 1층이 고친다.
-  - 연결이나 계정 사실을 읽지 못하면 그 사람이 쓴 글로 본다.
-  - 글을 쓴 뒤 연결을 끊으면 그 계정은 더는 그 사람이 아니다. 그 글은 남의 글로 남고, 운영자는 답할 수 있다.
-  - 기록을 읽지 못했으면 운영자가 이 세션에 글을 썼는지 알 수 없다. 그때는 주인공만 답한다.
-  - 값: 주인공이 `Nobody` 이고 운영자의 글이 세션에 있으면 답할 사람이 없다. 그 호출은 거절로 끝난다. 기록을 다 지우면 비워진다.
-  - 지금 Slack 버튼은 연결되고 허락된 계정이면 누구의 누름이든 받는다(`lib/gate/slack_tool_approval.ml:363-370`). `outside_text` 질문에는 이 규칙을 쓰지 않는다. 누른 계정이 가리키는 사람이 주인공이나 운영자일 때만 받는다.
+- `Keeper_agent_run`이 턴과 세션을 묶고 `Keeper_outside_text`가 도구 호출마다 출처와 실제 대상을 판정한다. 채팅 승인 모드나 항상 허용 규칙으로 사람 확인을 생략하지 않는다.
+- 채팅 승인 경로는 실행 중인 질문과 늦게 도착한 응답을 같은 호출에 묶는다. 기다리던 작업이 재개될 때 확인하지 못한 승인은 쓰지 않는다.
+- 다른 턴은 Keeper Gate의 `outside_text` 연산으로 사람의 결정을 요청한다. 현재 대기 중인 같은 질문은 하나로 모은다. 보낸 사람과 검토자, 호출, 세션의 작성자와 대상이 그대로일 때 한 번 쓴다. 검토 권한을 잃은 결정은 실행 없이 끝내고 재요청 시 새 질문을 보여 준다.
+- 채널 원문과 전송용 등록 내역은 승인 목록에 노출하지 않는다. 비공개 경로, 발화자와 세션 기록은 지문에 포함한다.
+- 사람의 답을 받을 때 `Keeper_outside_text.check_reviewer`가 작성자 기록과 주인공, 요청 경로, 작업 대상을 대조한다. 바뀐 요청에 이전 결정을 쓰지 않는다. 판단에 필요한 계정 정보를 일시적으로 읽을 수 없으면 도구 실행을 멈추고 아직 쓰지 않은 결정을 그대로 둔다.
+  - Slack에서 받은 요청은 해당 Keeper의 앱에 등록된 주인이 검토한다. 앱과 주인 등록이 그대로이고 그 사람이 여전히 Keeper를 관리할 수 있어야 한다. 처음 요청한 사람과 승인자를 각각 기록한다. 초대 코드는 승인 권한을 주지 않는다. 버튼을 표시하는 범위와 대시보드 승인 절차는 [커넥터 요청과 사람의 승인](RFC-connector-requests-and-human-approval.md#34-입장과-사람-승인)을 따른다.
+  - 다른 경로에서는 `Outside_text_writer.review_status`가 해당 Keeper의 관리 권한을 확인한다. 관리자가 주인공이면 답할 수 있다. 다른 관리자는 세션에 자신이 쓴 글이 없음을 확인할 수 있을 때만 답한다. 작성자 기록이 없으면 주인공인 관리자만 답할 수 있다.
+  - 계정 비교에는 신뢰할 수 있는 계정 기록을 쓴다. 업무 공간이 없는 Slack 글은 연결된 사용자 ID와 대조한다. 같은 사람이 다른 경로로 답해도 작성자 판정은 바뀌지 않는다.
+  - `Operator_console`은 과거 기록을 읽을 때 남아 있는 작성자 값이다. 현재 질문에 답하려면 검토자의 계정을 확인해야 한다.
 - 이 질문에는 사람만 답한다. `Yolo`, Gate 모드(`Manual`·`Auto_judge`·`Always_allow`), Keeper 마다의 항상 허용, 정확히 맞는 항상 허용 규칙, 턴 단위 허락(`lib/keeper/keeper_gate.mli:33-60`)은 `outside_text` 연산을 대신 답하지 않는다. 그 설정들은 이 줄보다 먼저 있었고, 남의 글이 시킨 일을 뜻하지 않았다. 자동 판정은 모델이 쓴 인자를 모델이 보는 것이라 이 질문에 맞지 않는다.
 - 승인은 승인할 때의 세션 기록과 주인공에 묶인다. 지금 주인공이 같고 지금 기록이 그 기록에 들어갈 때만 쓴다. 채팅 승인의 늦게 온 답도 같다. 깨끗한 세션에서 받은 승인이 남의 글을 읽은 세션의 같은 호출을 통과시키지 않는다. 기록을 읽지 못하는 동안에는 승인을 쓰지 않는다.
 - 질문에는 할 일과 세션 기록의 처지별 신원을 적는다.
@@ -478,7 +463,7 @@ Rocq suite `proofs/outside_text` 에서 증명하고 `ExtrOcamlBasic` 으로 `li
   - 단점: 스레드 요약 같은 보통 일까지 멈춘다.
 - 격리 읽기(Dual LLM, [Willison 2023](https://simonwillison.net/2023/Apr/25/dual-llm-pattern/))
   - 남의 글은 도구 없는 모델만 읽고, 도구를 쥔 모델은 참조만 받는다.
-  - 장점: 주입이 도구까지 가지 못한다. masc 에서는 도구 없는 손님 walk 가 이 모양이다.
+  - 장점: 주입이 도구까지 가지 못한다. masc 에서는 도구를 모두 끈 fork walk 가 이 모양이다.
   - 단점: 「이 스레드 보고 버그 고쳐」처럼 글을 읽고 일하는 부탁을 하지 못한다.
 - CaMeL([Debenedetti 외, arXiv:2503.18813](https://arxiv.org/abs/2503.18813))
   - 말한 사람의 부탁에서 계획을 먼저 코드로 뽑고, 읽은 값마다 출처를 달아 정책으로 막는다.
@@ -497,7 +482,7 @@ Rocq suite `proofs/outside_text` 에서 증명하고 `ExtrOcamlBasic` 으로 `li
 - 네트워크가 열린 명령이 받아 적은 파일을 다음 세션이 읽는 길. 작업 공간 파일에는 기록 칸이 없어서 `Workspace` 로 읽힌다. 파일마다 기록을 달려면 샌드박스 파일 시스템을 감싸야 한다. 그래서 이 RFC 밖에 둔다. 이 길을 막으려는 운영자는 줄의 `writers` 에 `workspace_file` 을 넣는다.
 - 격리 읽기 walk.
 - Slack 검색(W2).
-- 손님 walk. 지금도 도구가 없다.
+- 입장과 답장 검토는 [채널 배선](RFC-connector-requests-and-human-approval.md)에서 정한다. 도구 실행 조건은 이 문서의 규칙을 공통으로 쓴다.
 
 ## 6. 순서
 
@@ -512,7 +497,7 @@ Rocq suite `proofs/outside_text` 에서 증명하고 `ExtrOcamlBasic` 으로 `li
 | 6 | Lane Add-on manifest 선언 | CI 시험: 선언 없는 도구·출력·동작의 기본값, 잘못된 이름 거절 |
 
 - 0층이 타입을 낸다. 1층부터는 그 타입을 쓴다.
-- 5층 전에는 패치 줄이 있어도 묻지 않는다. 4층은 저장과 표시까지만 한다.
+- 4층과 5층을 함께 적용해야 화면의 승인 규칙과 실행이 일치한다.
 - 3층이 끝나기 전에도 5층을 켤 수 있다. 기록을 아직 싣지 못하는 저장소로 가는 일은 `Persists`·`Hands_off` 칸이 묻는다.
 - 5층을 Keeper 에 켜기 전에 잰다. Keeper 마다 하루에, 남의 글이 들어온 뒤 밖으로 나가는 일을 부른 세션이 몇인지 도구 기록으로 센다. 이 수가 그 Keeper 의 질문 수다.
 

@@ -128,7 +128,7 @@ let read ~base_dir ?cursor ?(limit = 100) () =
   let args = ["surface", `String "discord"; "limit", `Int limit]
     @ (match cursor with None -> [] | Some cursor -> ["cursor", `String cursor]) in
   H.handle_surface_read_with_outcome
-    ~config:(Masc.Workspace.default_config base_dir) ~meta:(make_meta ())
+    ~continuation_channel:None ~config:(Masc.Workspace.default_config base_dir) ~meta:(make_meta ())
     ~principal:Outside_text_laws.Nobody
     ~args:(`Assoc args)
 

@@ -825,6 +825,47 @@ let redirect_check_label = function
   | Error refusal -> refusal_label (Server_accounts.Login_client_refused refusal)
 ;;
 
+let test_keeper_slack_login_clients () =
+  let module Login = Server_account_login in
+  let callback = Slack_link_routes.callback_path in
+  let origin = "https://masc.example" in
+  let base_url =
+    match Server_request_authority.make_trust_policy ~bind_host:"127.0.0.1" ~bind_port:8935
+            ~https_port:None ~explicit_base_url:(Some origin) with
+    | Ok policy -> Some (Server_request_authority.projection_context policy)
+    | Error error -> Alcotest.fail (Server_request_authority.trust_policy_error_to_string error)
+  in
+  let app ?(redirect_uri = origin ^ callback) ?(env = "APP_LOGIN") client_id =
+    { Masc_domain.client_id; redirect_uri; client_secret = Masc_domain.Client_secret_env env }
+  in
+  let getenv name = if String.equal name "APP_LOGIN" then Some "login-fixture" else None in
+  let load ?slack second =
+    Login.clients_of_config ~getenv
+      { Read.google = None; github = None; slack
+      ; slack_apps = [ "A1", app "first"; "A2", second ] }
+  in
+  let loaded = function
+    | Error error -> Alcotest.fail (Login.refusal_to_string error)
+    | Ok clients -> clients
+  in
+  let clients = loaded (load (app "second")) in
+  let { Slack_link_routes.clients = configured; cache = _ } = Option.get clients.slack in
+  Alcotest.(check bool) "no shared client needed" true (Option.is_none configured.shared);
+  Alcotest.(check (list (pair string string))) "both app registrations"
+    [ "A1", "first"; "A2", "second" ]
+    (List.map (fun (id, client) -> id, Login_client.client_id client) configured.apps);
+  Alcotest.(check bool) "registered origin" true
+    (Result.is_ok (Login.redirects_on_the_server ~base_url clients));
+  let slack = app "shared" in
+  Alcotest.(check bool) "an invalid app cannot fall back to the shared client" true
+    (Result.is_error (load ~slack (app "second" ~env:"ABSENT")));
+  Alcotest.(check bool) "each app must name the link callback" true
+    (Result.is_error (load ~slack (app "second" ~redirect_uri:(origin ^ "/auth/elsewhere"))));
+  let other = app "second" ~redirect_uri:("https://elsewhere.example" ^ callback) in
+  Alcotest.(check bool) "each app must use the server origin" true
+    (Result.is_error (Login.redirects_on_the_server ~base_url (loaded (load ~slack other))))
+;;
+
 (* A redirect is read as the operator wrote it: an origin and a path. The
    origin is the same one in another case of its scheme or its host and with
    the default port written out; the path is the callback byte for byte.
@@ -865,7 +906,7 @@ let test_reads_a_redirect_as_it_is_written () =
       Alcotest.(check string)
         (Printf.sprintf "the GitHub redirect %S" redirect_uri)
         expected
-        (outcome_of { Read.google = None; github = member redirect_uri; slack = None }))
+        (outcome_of { Read.google = None; github = member redirect_uri; slack = None; slack_apps = [] }))
     [ "https://masc.example" ^ github, "compared"
     ; "HTTPS://MASC.Example" ^ github, "compared"
     ; "https://masc.example:443" ^ github, "compared"
@@ -906,7 +947,7 @@ let test_reads_a_redirect_as_it_is_written () =
       Alcotest.(check string)
         (Printf.sprintf "the Google redirect %S" redirect_uri)
         expected
-        (outcome_of { Read.google = member redirect_uri; github = None; slack = None }))
+        (outcome_of { Read.google = member redirect_uri; github = None; slack = None; slack_apps = [] }))
     [ "https://masc.example" ^ google, "compared"
     ; "https://Masc.Example:443" ^ google, "compared"
     ; ( "https://masc.example/auth/oidc/%63allback"
@@ -929,6 +970,7 @@ let test_compares_a_redirect_with_the_base_url () =
               ; client_secret = Masc_domain.Client_secret_env github_secret_env
               }
         ; slack = None
+        ; slack_apps = []
         }
     with
     | Ok clients -> clients
@@ -1811,6 +1853,7 @@ let test_login_preflight_reports_structured_reasons_without_secrets () =
             ; client_secret = Masc_domain.Client_secret_env "TEST_GITHUB_SECRET_SET"
             }
       ; slack = None
+      ; slack_apps = []
       }
   in
   (match preflight_mismatch.google with
@@ -1850,6 +1893,7 @@ let test_login_preflight_reports_structured_reasons_without_secrets () =
           ; client_secret = Masc_domain.Client_secret_env "TEST_GITHUB_SECRET_SET"
           }
     ; slack = None
+    ; slack_apps = []
     }
   in
   (match Server_account_login.clients_of_config ~getenv malformed_redirect with
@@ -1883,6 +1927,7 @@ let test_login_preflight_reports_structured_reasons_without_secrets () =
             }
       ; github = None
       ; slack = None
+      ; slack_apps = []
       }
   in
   (match preflight_empty.google, preflight_empty.github with
@@ -1921,6 +1966,7 @@ let test_builds_a_client_from_its_secret_file () =
               ; client_secret = Masc_domain.Client_secret_file path
               }
         ; slack = None
+        ; slack_apps = []
         }
       in
       let outcome () =
@@ -2136,6 +2182,8 @@ let () =
             "a redirect is read as it is written"
             `Quick
             test_reads_a_redirect_as_it_is_written
+        ; Alcotest.test_case "Slack sign-in clients follow the installed app" `Quick
+            test_keeper_slack_login_clients
         ; Alcotest.test_case
             "login preflight reports structured reasons without leaking secrets"
             `Quick

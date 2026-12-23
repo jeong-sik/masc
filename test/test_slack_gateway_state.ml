@@ -60,6 +60,7 @@ let mk_event_message ?(channel = "C1") ?(ts = "1700000000.000100")
     ; user_id = user
     ; user_name = None
     ; text
+    ; figures = []
     ; ts
     ; parent_user_id = None
     ; mentioned_user_ids = []
@@ -213,7 +214,9 @@ let test_app_mention_is_a_mention () =
       { channel_id = "C1"
       ; thread_ts = None
       ; user_id = "U1"
+      ; user_name = None
       ; text = "hey"
+      ; figures = []
       ; ts = "1"
       ; bot_id = None
       ; files = []
@@ -236,7 +239,9 @@ let test_user_only_narrows_an_app_mention () =
       (S.Envelope_received
          (env_events_api ~envelope_id:"E4"
             (S.App_mention
-               { channel_id = "C1"; thread_ts = None; user_id = user; text = "<@UBOT> hi"
+               { channel_id = "C1"; thread_ts = None; user_id = user; user_name = None
+               ; text = "<@UBOT> hi"
+               ; figures = []
                ; ts = "1"; bot_id = None; files = []; team_id = None; sender_team_id = None
                })))
   in
@@ -317,6 +322,7 @@ let test_bot_message_is_not_ambient () =
       ; user_id = "U2"
       ; user_name = None
       ; text = "bot echo"
+      ; figures = []
       ; ts = "1700000000.000300"
       ; parent_user_id = None
       ; mentioned_user_ids = []
@@ -500,7 +506,7 @@ let test_the_loop_closes_on_another_apps_hello () =
   let not_closed () = None in
   let label = function
     | S.Identity_rejected Slack_app.App_id_mismatch -> "rejected: app id mismatch"
-    | S.Identity_rejected (Slack_app.Same_app_as { keeper_name }) ->
+    | S.Identity_rejected (Slack_app.Same_app_as { keeper_name; _ }) ->
       "rejected: same as " ^ keeper_name
     | S.Identity_rejected Slack_app.Hello_without_app_id -> "rejected: other"
     | S.Envelope_received _ -> "envelope"
@@ -513,7 +519,7 @@ let test_the_loop_closes_on_another_apps_hello () =
   let connected = full_connect () in
   check string "an open app takes its input" "envelope"
     (label (to_step ~closed_by_other:not_closed ~claim_hello:no_claim connected queued));
-  let closed_by_other () = Some (Slack_app.Same_app_as { keeper_name = "other" }) in
+  let closed_by_other () = Some (Slack_app.Same_app_as { keeper_name = "other"; app_id = "A1" }) in
   let rejected = to_step ~closed_by_other ~claim_hello:no_claim connected queued in
   check string "another app's hello replaces the input" "rejected: same as other" (label rejected);
   let closed, effects = S.step connected ~now_mono:0.0 rejected in
@@ -550,7 +556,7 @@ let test_the_loop_closes_on_another_apps_hello () =
 
 module Apps = Slack_apps
 
-let same_as name = Slack_app.Same_app_as { keeper_name = name }
+let same_as name = Slack_app.Same_app_as { keeper_name = name; app_id = "A1" }
 let bot app_id = { Slack_app.bot_user_id = "UBOT"; team_id = "T1"; bot_app_id = app_id; bot_name = None; team_name = None }
 
 let entry_label name =
@@ -570,6 +576,36 @@ let verdict_label = function
 let fresh_table names =
   Apps.set_keeper_apps ~folder_problems:[]
     (List.map (fun name -> (name, Apps.Starting { bot_token = "xoxb-" ^ name })) names)
+
+let test_file_lookup_cannot_replace_another_registration () =
+  let keeper_name = "file" in
+  let bot_token = "xoxb-file" in
+  let verify = Apps.verify_file_bot ~keeper_name ~bot_token in
+  let claimant app_id = Apps.app_claimant ~except_keeper:"other" ~app_id in
+  fresh_table [ keeper_name ];
+  let replaced = verify ~identify:(fun ~bot_token:_ ~on_scopes ->
+    Apps.upsert_keeper_app ~keeper_name (Apps.Starting { bot_token });
+    on_scopes (Some [ "old" ]);
+    Ok (bot "old"))
+  in
+  check bool "same token, different file slot" true (Option.is_none replaced);
+  check (option string) "no stale reservation" None (claimant "old");
+  (match (Apps.snapshot ()).keepers with
+   | [ slot ] -> check (option (list string)) "no stale scopes" None slot.granted_scopes
+   | _ -> fail "replacement lost");
+  let replaced = verify ~identify:(fun ~bot_token:_ ~on_scopes:_ ->
+    Apps.upsert_keeper_app ~keeper_name (Apps.Bot_checked { bot_token = "replacement"; bot = bot "new" });
+    Ok (bot "old"))
+  in
+  check bool "the stale result starts no socket" true (Option.is_none replaced);
+  check (option string) "the replacement keeps its app" (Some keeper_name) (claimant "new");
+  check bool "the replacement must still match its hello" true
+    (Result.is_error (Apps.claim_keeper_hello ~keeper_name ~bot:(bot "old") ~app_id:(Some "old")));
+  check (option string) "a wrong hello cannot release the checked app" (Some keeper_name) (claimant "new");
+  Apps.upsert_keeper_app ~keeper_name (Apps.Starting { bot_token = "another" });
+  check (option string) "reconfiguration releases the claim" None (claimant "new");
+  check bool "old token cannot verify a fresh slot" true
+    (Option.is_none (verify ~identify:(fun ~bot_token:_ ~on_scopes:_ -> fail "wrong token")))
 
 let test_hello_checks_run_in_order () =
   fresh_table [ "nameless"; "crossed"; "holder" ];
@@ -604,6 +640,70 @@ let test_two_keeper_apps_on_one_app_both_close () =
   check string "a later hello of the first stays closed"
     (verdict_label (Error (same_as "second")))
     (verdict_label (Apps.claim_keeper_hello ~keeper_name:"first" ~bot:(bot "A1") ~app_id:(Some "A1")))
+
+let test_later_keepers_cannot_reopen_a_contested_app () =
+  let claim name id = Apps.claim_keeper_hello ~keeper_name:name ~bot:(bot id) ~app_id:(Some id) in
+  let is_conflict = function
+    | Error (Slack_app.Same_app_as _) -> true
+    | Error (Slack_app.Hello_without_app_id | Slack_app.App_id_mismatch) | Ok () -> false
+  in
+  fresh_table [ "alpha"; "beta"; "gamma"; "unrelated" ];
+  check bool "first opens" true (Result.is_ok (claim "alpha" "A1"));
+  check bool "second closes both" true (is_conflict (claim "beta" "A1"));
+  check bool "a third file cannot become the sole owner" true (is_conflict (claim "gamma" "A1"));
+  List.iter (fun keeper_name ->
+    check bool (keeper_name ^ " is refused") true (is_conflict (claim keeper_name "A1"));
+    check bool "no connected bot" false (Apps.connected_for_keeper ~keeper_name))
+    [ "alpha"; "beta"; "gamma" ];
+  check bool "another ID opens" true (Result.is_ok (claim "unrelated" "A2"));
+  Apps.remove_keeper_app ~keeper_name:"alpha";
+  Apps.upsert_keeper_app ~keeper_name:"beta" (Apps.Starting { bot_token = "replacement" });
+  check bool "remaining claimant keeps the ID contested" true (is_conflict (claim "beta" "A1"));
+  Apps.remove_keeper_app ~keeper_name:"gamma";
+  Apps.upsert_keeper_app ~keeper_name:"beta" (Apps.Starting { bot_token = "only" });
+  check bool "single remaining file may be reloaded" true (Result.is_ok (claim "beta" "A1"))
+
+let test_three_keepers_claim_simultaneously () =
+  let names = [ "first"; "second"; "third" ] in
+  fresh_table names;
+  let gate = Atomic.make false in
+  let claim keeper_name =
+    while not (Atomic.get gate) do Domain.cpu_relax () done;
+    Apps.claim_keeper_hello ~keeper_name ~bot:(bot "A") ~app_id:(Some "A")
+  in
+  let left = Domain.spawn (fun () -> claim "first") in
+  let right = Domain.spawn (fun () -> claim "second") in
+  Atomic.set gate true;
+  let here = claim "third" in
+  let results = [ here; Domain.join left; Domain.join right ] in
+  check int "only the first claim could open" 1 (List.length (List.filter Result.is_ok results));
+  List.iter (fun keeper_name ->
+    (* The previous connection may announce itself between the other
+       socket committing its hello and the closed loop observing it. *)
+    Apps.set_connection ~keeper_name S.Connected;
+    check bool "each socket is told to close" true
+      (Option.is_some (Apps.closed_by_other ~keeper_name))) names;
+  let slots = (Apps.snapshot ()).keepers in
+  check int "all three retained" 3 (List.length slots);
+  List.iter (fun (slot : Apps.keeper_app_snapshot) ->
+    match slot.entry, slot.gateway_state with
+    | Started (Closed (Identity (Same_app_as peer))), S.Failed (Identity (Same_app_as failed)) ->
+      check string "same conflicting file" peer.keeper_name failed.keeper_name;
+      check bool "different peer" true (not (String.equal peer.keeper_name slot.keeper_name));
+      check string "claimed ID" "A" failed.app_id
+    | _ -> fail "a slot or socket reopened after a concurrent claim") slots
+
+let test_a_reconnect_cannot_switch_bot_identity () =
+  let keeper_name = "fixed" in
+  let open_as bot = Apps.claim_keeper_hello ~keeper_name ~bot ~app_id:(Some bot.bot_app_id) in
+  List.iter (fun changed ->
+    fresh_table [ keeper_name ];
+    check bool "first hello" true (Result.is_ok (open_as (bot "A")));
+    check bool "a rename preserves identity" true
+      (Result.is_ok (open_as { (bot "A") with bot_name = Some "renamed" }));
+    check string "reconfigure to change identity"
+      (verdict_label (Error Slack_app.App_id_mismatch)) (verdict_label (open_as changed)))
+    [ bot "B"; { (bot "A") with team_id = "T2" }; { (bot "A") with bot_user_id = "U2" } ]
 
 let test_a_keeper_app_follows_its_connection () =
   fresh_table [ "follower" ];
@@ -943,6 +1043,25 @@ let test_parse_envelope_unknown_type_rejected () =
   | Ok _ -> fail "unknown envelope type must be Error"
   | Error _ -> ()
 
+let test_decode_blank_optional_message_fields () =
+  let payload = `Assoc
+      [ "channel", `String "C1"; "user", `String "U2"; "ts", `String "1700000000.000400"
+      ; "thread_ts", `String "   "; "username", `String ""; "parent_user_id", `String "\t"
+      ; "bot_id", `String ""; "text", `String "안녕" ] in
+  let decode event_type =
+    S.decode_event ~bot_user_id:None ~team_id:None ~event_type ~payload in
+  (match decode "message" with
+   | Ok (S.Message_create m) ->
+     check (option string) "no blank thread" None m.thread_ts;
+     check (option string) "no blank display name" None m.user_name;
+     check (option string) "no blank parent" None m.parent_user_id;
+     check (option string) "bot marker is retained" (Some "") m.bot_id
+   | Error _ | Ok _ -> fail "message did not decode");
+  match decode "app_mention" with
+  | Ok (S.App_mention m) ->
+    check (option string) "mention has no blank thread" None m.thread_ts
+  | Error _ | Ok _ -> fail "mention did not decode"
+
 let test_decode_event_message_missing_fields () =
   (* Missing channel/ts is a schema failure, not Ignored_event. *)
   let payload = `Assoc [ ("type", `String "message"); ("text", `String "x") ] in
@@ -1066,11 +1185,19 @@ let step_wire ~policy json =
     effects_of t (S.Envelope_received env)
 
 let test_direct_message_starts_a_turn_without_a_mention () =
-  let effects =
-    step_wire ~policy:S.Mention_or_thread
-      (wire_message ~channel_type:"im" ~user:"U9" ~text:"오늘 일정 알려줘" ())
-  in
-  check (list string) "a DM to the app is a turn" [ "emit_event" ] effects
+  List.iter
+    (fun channel_type ->
+       let message ?thread_ts ?bot_id () =
+         step_wire ~policy:S.Mention_or_thread
+           (wire_message ~channel_type ?thread_ts ?bot_id ~user:"U9" ~text:"오늘 일정 알려줘" ())
+       in
+       check (list string) (channel_type ^ " reaches the sender gate") [ "emit_event" ]
+         (message ());
+       check (list string) (channel_type ^ " replies do not require a joined channel thread")
+         [ "emit_event" ] (message ~thread_ts:"1700000000.000100" ());
+       check (list string) (channel_type ^ " bot replies are ignored") [ "send_ack" ]
+         (message ~bot_id:"B1" ()))
+    [ "im"; "app_home" ]
 
 let test_user_only_still_narrows_a_direct_message () =
   let effects =
@@ -1157,7 +1284,7 @@ let test_the_apps_own_dm_reply_starts_nothing () =
    under every policy, naming its thread, when it was pressed and the
    workspace the wrapper names. The wire shape is the one the test app
    received (§6). *)
-let wire_stop =
+let stop_envelope user =
   `Assoc
     [ ("type", `String "events_api")
     ; ("envelope_id", `String "ESTOP")
@@ -1169,7 +1296,7 @@ let wire_stop =
             , `Assoc
                 [ ("type", `String "agent_session_stopped")
                 ; ("channel", `String "D1")
-                ; ("user", `String "U9")
+                ; ("user", user)
                 ; ("thread_ts", `String "1700000000.000700")
                 ; ("streaming_message_ts", `List [])
                 ; ("event_ts", `String "1700000010.000100")
@@ -1177,12 +1304,18 @@ let wire_stop =
           ] )
     ]
 
+let wire_stop = stop_envelope (`String "U9")
+
 let test_the_stop_button_reaches_the_host () =
+  (match S.parse_envelope ~bot_user_id:None (stop_envelope `Null) with
+   | Ok { S.event = Some (S.Ignored_event _); _ } -> ()
+   | Ok _ | Error _ -> fail "a stop without an actor must be acknowledged and ignored");
   (match S.parse_envelope ~bot_user_id:None wire_stop with
    | Ok
        { S.event =
-           Some (S.Agent_session_stopped { channel_id; thread_ts; event_ts; team_id })
+           Some (S.Agent_session_stopped { user_id; channel_id; thread_ts; event_ts; team_id })
        ; _ } ->
+     check string "who pressed stop" "U9" user_id;
      check string "the session's channel" "D1" channel_id;
      check string "the session's thread" "1700000000.000700" thread_ts;
      check string "when it was pressed" "1700000010.000100" event_ts;
@@ -1215,14 +1348,16 @@ let clicked_value rating =
       block |> member "elements" |> index 0 |> member button |> member "value"
       |> to_string)
 
-let wire_interactive ?(action_id = Slack_feedback.action_id) ~action_type ~value () =
+let wire_interactive ?(action_id = Slack_feedback.action_id)
+    ?(actor = `Assoc [ ("id", `String "U9"); ("team_id", `String "T0HOME") ])
+    ~action_type ~value () =
   `Assoc
     [ ("type", `String "interactive")
     ; ("envelope_id", `String "ECLICK")
     ; ( "payload"
       , `Assoc
           [ ("type", `String "block_actions")
-          ; ("user", `Assoc [ ("id", `String "U9"); ("team_id", `String "T0HOME") ])
+          ; ("user", actor)
           ; ("team", `Assoc [ ("id", `String "T1") ])
           ; ( "container"
             , `Assoc
@@ -1250,8 +1385,10 @@ let test_a_feedback_click_reaches_the_host () =
       (match S.parse_envelope ~bot_user_id:None wire with
        | Ok
            { S.event =
-               Some (S.Feedback_given { feedback; channel_id; message_ts; team_id })
+               Some (S.Feedback_given { feedback; user_id; user_team_id; channel_id; message_ts; team_id })
            ; _ } ->
+         check string "who rated" "U9" user_id;
+         check (option string) "the actor's own workspace" (Some "T0HOME") user_team_id;
          check string "the Keeper that answered" "sol" feedback.keeper_name;
          check string "the turn it answered" "trace-7#3"
            (Ids.Turn_ref.to_string feedback.turn);
@@ -1263,9 +1400,16 @@ let test_a_feedback_click_reaches_the_host () =
          check (option string) "the payload's workspace" (Some "T1") team_id
        | Ok _ -> fail "a feedback click decodes as feedback"
        | Error e -> failf "feedback parse error: %s" e);
-      check (list string) "a click reaches the host under any policy"
-        [ "emit_event" ] (step_wire ~policy:(S.User_only "UOWNER") wire))
+      check (list string) "feedback is acknowledged before the owner lookup"
+        [ "send_ack"; "emit_event" ] (step_wire ~policy:(S.User_only "UOWNER") wire))
     [ Slack_feedback.Good; Slack_feedback.Bad ];
+  List.iter (fun actor ->
+    check (list string) "no rating without an explicit actor and home team"
+      [ "send_ack"; "log" ]
+      (step_wire ~policy:S.All
+         (wire_interactive ~actor ~action_type:"feedback_buttons"
+            ~value:(clicked_value Slack_feedback.Good) ())))
+    [ `Null; `Assoc [ "id", `String "U9" ]; `Assoc [ "team_id", `String "T1" ] ];
   check (list string) "another block action is acknowledged only" [ "send_ack"; "log" ]
     (step_wire ~policy:S.All
        (wire_interactive ~action_type:"button" ~value:"anything" ()));
@@ -1466,12 +1610,12 @@ let test_decode_app_context_changed_user_id () =
        (envelope ~user:"U123"
           ~authorizations:[ `Assoc [ "user_id", `String "U999"; "is_bot", `Bool false ] ]
           ()));
-  check (option string) "non-bot authorizations[0].user_id fallback" (Some "U777")
+  check (option string) "an installing human does not identify the viewer" None
     (parsed_user ~bot_user_id:(Some "UBOT")
        (envelope
           ~authorizations:[ `Assoc [ "user_id", `String "U777"; "is_bot", `Bool false ] ]
           ()));
-  check (option string) "bot authorization is ignored so team fallback applies" None
+  check (option string) "a bot installation does not identify the viewer" None
     (parsed_user ~bot_user_id:(Some "UBOT")
        (envelope
           ~authorizations:[ `Assoc [ "user_id", `String "UBOT"; "is_bot", `Bool true ] ]
@@ -1484,35 +1628,31 @@ let test_decode_app_context_changed_user_id () =
   check (option string) "omitted user and authorizations stays None" None
     (parsed_user ~bot_user_id:None (envelope ()))
 
-let test_context_cache_user_and_fallback_keys () =
+let test_context_cache_exact_account () =
   let cache = Slack_context_cache.create ~max_entries:16 () in
   let ch id = S.Channel_context { channel_id = id; team_id = Some "T1" } in
   let fmt entities = List.map S.format_app_context_entity entities in
   check (list string) "empty cache returns []" []
     (fmt (Slack_context_cache.lookup cache ~keeper_name:"sol" ~team_id:(Some "T1") ~user_id:"U1"));
-  Slack_context_cache.update cache ~keeper_name:"sol" ~team_id:(Some "T1") [ ch "C_TEAM" ];
-  check (list string) "team fallback serves U1" [ "channel:C_TEAM(team:T1)" ]
-    (fmt (Slack_context_cache.lookup cache ~keeper_name:"sol" ~team_id:(Some "T1") ~user_id:"U1"));
-  check (list string) "team fallback serves U2" [ "channel:C_TEAM(team:T1)" ]
-    (fmt (Slack_context_cache.lookup cache ~keeper_name:"sol" ~team_id:(Some "T1") ~user_id:"U2"));
+  Slack_context_cache.update cache ~keeper_name:"sol" ~team_id:(Some "T1") ~user_id:" " [ ch "C0" ];
+  Slack_context_cache.update cache ~keeper_name:"sol" ~team_id:None ~user_id:"U1" [ ch "C0" ];
+  check int "unidentified viewers get no entry" 0 (Slack_context_cache.length cache);
   Slack_context_cache.update cache ~keeper_name:"sol" ~team_id:(Some "T1") ~user_id:"U1" [ ch "C_U1" ];
-  check (list string) "exact user key overrides team fallback" [ "channel:C_U1(team:T1)" ]
+  check (list string) "exact account" [ "channel:C_U1(team:T1)" ]
     (fmt (Slack_context_cache.lookup cache ~keeper_name:"sol" ~team_id:(Some "T1") ~user_id:"U1"));
-  check (list string) "other user still uses team fallback" [ "channel:C_TEAM(team:T1)" ]
+  check (list string) "another user has no context" []
     (fmt (Slack_context_cache.lookup cache ~keeper_name:"sol" ~team_id:(Some "T1") ~user_id:"U2"));
   check (list string) "another Keeper's app does not share entries" []
     (fmt (Slack_context_cache.lookup cache ~keeper_name:"terra" ~team_id:(Some "T1") ~user_id:"U1"));
   check (list string) "other team does not share entries" []
     (fmt (Slack_context_cache.lookup cache ~keeper_name:"sol" ~team_id:(Some "T2") ~user_id:"U1"));
-  check int "two slots stored" 2 (Slack_context_cache.length cache);
+  Slack_context_cache.update cache ~keeper_name:"sol" ~team_id:(Some "T1") ~user_id:"U2" [ ch "C_U2" ];
   Slack_context_cache.update cache ~keeper_name:"sol" ~team_id:(Some "T1") ~user_id:"U1" [];
   check int "clearing user slot removes it" 1 (Slack_context_cache.length cache);
-  check (list string) "cleared user falls back to team slot" [ "channel:C_TEAM(team:T1)" ]
+  check (list string) "cleared user has no context" []
     (fmt (Slack_context_cache.lookup cache ~keeper_name:"sol" ~team_id:(Some "T1") ~user_id:"U1"));
-  Slack_context_cache.update cache ~keeper_name:"sol" ~team_id:(Some "T1") ~user_id:"   " [];
-  check int "blank user clears team fallback slot" 0 (Slack_context_cache.length cache);
-  check (list string) "cleared fallback returns []" []
-    (fmt (Slack_context_cache.lookup cache ~keeper_name:"sol" ~team_id:(Some "T1") ~user_id:"U1"))
+  check (list string) "another account keeps its own context" [ "channel:C_U2(team:T1)" ]
+    (fmt (Slack_context_cache.lookup cache ~keeper_name:"sol" ~team_id:(Some "T1") ~user_id:"U2"))
 
 let test_context_cache_lru_eviction_and_bounds () =
   let check_invalid max_entries =
@@ -1719,52 +1859,23 @@ let test_slack_tool_approval_codec_and_blocks () =
            check bool "5+ backticks never leave triple-backtick inside fence"
              false has_triple))
    | Some [] -> fail "expected non-empty prompt blocks");
-  (* Authorization guard matrix (fail-closed: requires BOTH User_only operator
-     AND Operator Keeper authority). *)
-  (match
-     A.authorize_actor ~presser:A.Links_not_in_force ~only_user_id:None ~operator_keeper_authorized:true
-       ~clicking_user_id:"U_REQ"
-   with
-   | A.Unauthorized _ -> ()
-   | A.Authorized ->
-     fail "external Slack user must never self-approve without User_only");
-  (match
-     A.authorize_actor ~presser:A.Links_not_in_force ~only_user_id:(Some "U_OP")
-       ~operator_keeper_authorized:false ~clicking_user_id:"U_OP"
-   with
-   | A.Unauthorized _ -> ()
-   | A.Authorized ->
-     fail "global User_only operator must not approve a Person Keeper");
-  (match
-     A.authorize_actor ~presser:A.Links_not_in_force ~only_user_id:(Some "   ")
-       ~operator_keeper_authorized:true ~clicking_user_id:"U_OP"
-   with
-   | A.Unauthorized _ -> ()
-   | A.Authorized -> fail "blank user_only id must fail closed");
-  check bool "user_only operator authorized for Operator Keeper" true
-    (A.authorize_actor ~presser:A.Links_not_in_force ~only_user_id:(Some "U_OP")
-       ~operator_keeper_authorized:true ~clicking_user_id:"U_OP"
-     = A.Authorized);
-  (match
-     A.authorize_actor ~presser:A.Links_not_in_force ~only_user_id:(Some "U_OP")
-       ~operator_keeper_authorized:true ~clicking_user_id:"U_OTHER"
-   with
-   | A.Unauthorized _ -> ()
-   | A.Authorized -> fail "non-operator must be unauthorized under User_only");
-  (* Where Slack links are in force, the link decides and user_only does not
-     (user decision 2026-12-14); a Person Keeper stays refused. *)
+  (* Only a registered owner can approve, and only on an Operator Keeper. *)
+  (match A.authorize_actor ~presser:A.Linked_and_allowed
+      ~operator_keeper_authorized:true ~clicking_user_id:" " with
+   | A.Unauthorized A.No_clicking_user -> ()
+   | A.Unauthorized _ | A.Authorized -> fail "missing user id");
   check bool "a linked presser who may change the Keeper" true
-    (A.authorize_actor ~presser:A.Linked_and_allowed ~only_user_id:None
+    (A.authorize_actor ~presser:A.Linked_and_allowed
        ~operator_keeper_authorized:true ~clicking_user_id:"U_ADMIN"
      = A.Authorized);
   (match
-     A.authorize_actor ~presser:(A.Not_allowed "not linked") ~only_user_id:(Some "U_OP")
+     A.authorize_actor ~presser:(A.Not_allowed "not linked")
        ~operator_keeper_authorized:true ~clicking_user_id:"U_OP"
    with
    | A.Unauthorized _ -> ()
    | A.Authorized -> fail "user_only must not admit a presser the link refuses");
   (match
-     A.authorize_actor ~presser:A.Linked_and_allowed ~only_user_id:None
+     A.authorize_actor ~presser:A.Linked_and_allowed
        ~operator_keeper_authorized:false ~clicking_user_id:"U_ADMIN"
    with
    | A.Unauthorized A.Not_an_operator_keeper -> ()
@@ -1841,7 +1952,7 @@ let test_tool_approval_interactive_decode_and_routing () =
   in
   (match S.decode_interactive payload_msg_thread with
    | S.Tool_approval_action { thread_ts = Some "1700000000.000500"; _ } -> ()
-   | S.Tool_approval_action _ | S.Message_create _ | S.App_mention _
+   | S.Question_submitted _ | S.Tool_approval_action _ | S.Message_create _ | S.App_mention _
    | S.Reaction_added _ | S.Agent_session_stopped _ | S.Feedback_given _
    | S.App_home_opened _ | S.App_context_changed _
    | S.Agent_session_title_changed _ | S.Ignored_event _ ->
@@ -1883,14 +1994,138 @@ let test_tool_approval_interactive_decode_and_routing () =
   match S.decode_interactive no_user with
   | S.Ignored_event _ -> ()
   | S.Message_create _ | S.App_mention _ | S.Reaction_added _
-  | S.Agent_session_stopped _ | S.Feedback_given _ | S.Tool_approval_action _
+  | S.Agent_session_stopped _ | S.Feedback_given _ | S.Question_submitted _ | S.Tool_approval_action _
   | S.App_home_opened _ | S.App_context_changed _
   | S.Agent_session_title_changed _ ->
     fail "missing user object must decode as Ignored_event"
 
+let controls ~multiple labels =
+  match Slack_ask_choice.blocks ~ask_id:"ask1" ~body:"배포할까요?" ~multiple ~labels with
+  | Some [ section; (`Assoc row as actions) ] ->
+    let block_id = List.assoc "block_id" row in
+    let items = Yojson.Safe.Util.to_list (List.assoc "elements" row) in
+    let payload ?(state = `Null) action =
+      let action = `Assoc (("block_id", block_id) :: Yojson.Safe.Util.to_assoc action) in
+      `Assoc [ "type", `String "block_actions"
+             ; "team", `Assoc [ "id", `String "T1" ]
+             ; "user", `Assoc [ "id", `String "U1"; "team_id", `String "T2" ]
+             ; "container", `Assoc [ "type", `String "message"; "channel_id", `String "C1"
+                                   ; "message_ts", `String "1000.2" ]
+             ; "message", `Assoc [ "user", `String "UBOT"; "ts", `String "1000.2"
+                                 ; "blocks", `List [ section; actions ] ]
+             ; "actions", `List [ action ]; "state", state ]
+    in
+    block_id, items, payload
+  | _ -> fail "the complete question must be representable"
+
+let question_press payload =
+  match S.decode_interactive payload with
+  | S.Question_submitted press -> press
+  | _ -> fail "missing submission"
+
+let check_ack_only payload =
+  let event = S.decode_interactive payload in
+  let env = S.{ kind = Interactive_env; envelope_id = Some "E1"; event = Some event } in
+  let _, effects = S.step (full_connect ()) ~now_mono:0. (S.Envelope_received env) in
+  match List.filter (function S.Log _ -> false | _ -> true) effects with
+  | [ S.Send_ack { envelope_id = "E1" } ] -> ()
+  | _ -> fail "a menu edit must be acknowledged without sending a submission"
+
+let test_one_question_receipt () =
+  let labels = [ "yes"; "no" ] in
+  let _, buttons, send = controls ~multiple:false labels in
+  let payload = send (List.nth buttons 1) in
+  let press = question_press payload in
+  check string "actor's workspace" "T2" press.user_team_id;
+  check bool "choice and label agree" true (Slack_ask_choice.matches press ~multiple:false ~labels);
+  check bool "a renamed choice cannot be submitted" false
+    (Slack_ask_choice.matches press ~multiple:false ~labels:[ "yes"; "cancel" ]);
+  let env = S.{ kind = Interactive_env; envelope_id = Some "E1"; event = Some (Question_submitted press) } in
+  match S.step (full_connect ()) ~now_mono:0. (S.Envelope_received env) with
+  | _, [ Send_ack { envelope_id = "E1" }; Emit_event { envelope_id = None; event = Question_submitted _ } ] -> ()
+  | _ -> fail "exactly one receipt before queue admission"
+
+let test_multiple_selection_requires_submit () =
+  let open Yojson.Safe.Util in
+  let labels = [ "가"; "나"; "다" ] in
+  let id, items, send = controls ~multiple:true labels in
+  let menu, submit = match items with [ m; s ] -> m, s | _ -> fail "expected menu with submit" in
+  let opts = menu |> member "options" |> to_list in
+  let first, last = List.hd opts, List.nth opts 2 in
+  let submit_selection selected =
+    let values = `Assoc [ to_string id, `Assoc [ to_string (member "action_id" menu),
+      `Assoc [ "type", member "type" menu; "selected_options", `List selected ] ] ] in
+    send ~state:(`Assoc [ "values", values ]) submit
+  in
+  check_ack_only (send menu);
+  let empty = question_press (submit_selection []) in
+  check bool "explicit empty submit needs a private refusal" false
+    (Slack_ask_choice.matches empty ~multiple:true ~labels);
+  let press = question_press (submit_selection [ first; last ]) in
+  check bool "complete selection" true (Slack_ask_choice.matches press ~multiple:true ~labels);
+  check (list int) "positions" [ 1; 3 ]
+    (List.map (fun (c : Connector_choice.selection) -> c.position) press.selection);
+  check bool "duplicate selection" false
+    (Slack_ask_choice.matches (question_press (submit_selection [ last; last ])) ~multiple:true ~labels);
+  check bool "the submit button is reserved at any depth" true
+    (Option.is_some (Slack_ask_choice.first_action_id (`Assoc [ "accessory", submit ])))
+
+let test_large_single_question () =
+  let open Yojson.Safe.Util in
+  let labels = List.init 100 (fun i -> string_of_int (i + 1)) in
+  let _, items, send = controls ~multiple:false labels in
+  let menu = List.hd items in
+  let select value = send (`Assoc (("selected_option", value) :: to_assoc menu)) in
+  let press = question_press (select (List.nth (to_list (member "options" menu)) 99)) in
+  check bool "one from a menu" true (Slack_ask_choice.matches press ~multiple:false ~labels);
+  check_ack_only (select `Null);
+  List.iter (fun labels ->
+    check bool "offer the whole question or none" true
+      (Option.is_none (Slack_ask_choice.blocks ~ask_id:"a" ~body:"question" ~multiple:false ~labels)))
+    [ "101" :: labels; [ "A"; "A" ]; [ String.make 76 'x' ]; [] ]
+
+let test_block_content_never_dispatches_an_action () =
+  let raw = {|{"channel":"C1","ts":"12.01","text":"요약","user":"U1","blocks":[
+    {"type":"data_table","caption":"합계 <@UBOT>","rows":[
+      [{"type":"raw_text","text":"도시"},{"type":"raw_text","text":"수량"}],
+      [{"type":"raw_text","text":"A|B"},{"type":"raw_number","text":"3,000","value":3000}]]},
+    {"type":"actions","elements":[{"type":"button","text":{"type":"plain_text","text":"선택"},
+     "action_id":"private-action","value":"internal-value"}]}]}|} in
+  let payload = Yojson.Safe.from_string raw in
+  let expected = "합계 <@UBOT>\n\n| 도시 | 수량 |\n| --- | --- |\n| A\\|B | 3,000 |" in
+  let project text figures =
+    check string "authored text for the sender gate" "요약" text;
+    match figures with [table] -> table | _ -> fail "expected only a table" in
+  let decode event_type =
+    match S.decode_event ~bot_user_id:(Some "UBOT") ~team_id:None ~event_type ~payload with
+    | Ok (S.Message_create m) ->
+      check bool "a caption cannot trigger a mention" false m.mentions_bot;
+      check (list string) "no user addresses in a figure" [] m.mentioned_user_ids;
+      project m.text m.figures
+    | Ok (S.App_mention m) -> project m.text m.figures
+    | _ -> fail "the message lost its route"
+  in
+  check string "message body" expected (decode "message");
+  check string "mention body" expected (decode "app_mention");
+  let body = {|{"ok":true,"has_more":false,"messages":[|} ^ raw ^ "]}" in
+  (match Slack_rest_client.parse_channel_messages_response ~status:200 ~body with
+   | Ok { messages = [row]; _ } ->
+     check string "history agrees" expected (project row.message.text row.message.figures)
+   | Error error -> failf "history: %a" Slack_rest_client.pp_error error
+   | Ok _ -> fail "missing history row");
+  let button = Yojson.Safe.from_string
+    {|{"blocks":[{"type":"actions","elements":[{"type":"button","value":"v","text":{"type":"plain_text","text":"activate"}}]}]}|} in
+  check (list string) "a button label is not a message" [] (Slack_block_text.figures button)
+;;
+
 let () =
   run "Slack_gateway_state"
-    [ "trigger_policy"
+    [ "question controls",
+      [ test_case "click is acknowledged once and bound to a label" `Quick test_one_question_receipt
+      ; test_case "multi selection requires submission" `Quick test_multiple_selection_requires_submit
+      ; test_case "long single selection uses a menu" `Quick test_large_single_question
+      ]
+    ; "trigger_policy"
       , [ test_case "parse accepts known policies" `Quick
             test_parse_trigger_policy_accepts
         ; test_case "parse rejects unknown / malformed" `Quick
@@ -1995,6 +2230,8 @@ let () =
             test_decode_file_without_an_id_is_dropped
         ; test_case "decode unknown file_access is carried" `Quick
             test_decode_unknown_file_access_is_carried
+        ; test_case "Slack figures reach history without action payloads" `Quick
+            test_block_content_never_dispatches_an_action
         ; test_case "message with no files decodes empty" `Quick
             test_message_with_no_files_decodes_empty
         ; test_case "file-only message is not blank" `Quick
@@ -2007,6 +2244,8 @@ let () =
             test_text_only_message_is_untouched
         ; test_case "file caption keeps whitespace and paragraphs" `Quick
             test_file_caption_keeps_paragraphs
+        ; test_case "blank optional fields preserve top-level message identity" `Quick
+            test_decode_blank_optional_message_fields
         ; test_case "decode message missing fields errors" `Quick
             test_decode_event_message_missing_fields
         ; test_case "decode message mentions and thread parent" `Quick
@@ -2018,7 +2257,7 @@ let () =
             test_decode_event_unknown_is_ignored_event
         ; test_case "decode agent_view events and context entities" `Quick
             test_decode_agent_view_events_and_context_entities
-        ; test_case "decode app_context_changed user_id and authorization fallback" `Quick
+        ; test_case "decode app_context_changed viewer from the event" `Quick
             test_decode_app_context_changed_user_id
         ; test_case "Slack_tool_approval codec, redaction, blocks, and auth" `Quick
             test_slack_tool_approval_codec_and_blocks
@@ -2026,8 +2265,8 @@ let () =
             test_tool_approval_interactive_decode_and_routing
         ]
     ; ( "context cache"
-      , [ test_case "per-app/team/user keys, fallback, clear and isolation" `Quick
-            test_context_cache_user_and_fallback_keys
+      , [ test_case "per-app/team/user keys, clear and isolation" `Quick
+            test_context_cache_exact_account
         ; test_case "LRU eviction and max_entries bounds" `Quick
             test_context_cache_lru_eviction_and_bounds
         ] )
@@ -2037,8 +2276,16 @@ let () =
         ] )
     ; ( "app table"
       , [ test_case "hello checks run in order" `Quick test_hello_checks_run_in_order
+        ; test_case "an old file lookup cannot replace a new registration" `Quick
+            test_file_lookup_cannot_replace_another_registration
         ; test_case "two Keeper apps on one app both close" `Quick
             test_two_keeper_apps_on_one_app_both_close
+        ; test_case "a third Keeper cannot take a contested app" `Quick
+            test_later_keepers_cannot_reopen_a_contested_app
+        ; test_case "simultaneous claims close every socket" `Quick
+            test_three_keepers_claim_simultaneously
+        ; test_case "reconnect keeps the verified bot" `Quick
+            test_a_reconnect_cannot_switch_bot_identity
         ; test_case "a Keeper app follows its connection" `Quick
             test_a_keeper_app_follows_its_connection
         ; test_case "the loop closes on another app's hello" `Quick

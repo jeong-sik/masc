@@ -245,31 +245,13 @@ type truncation =
   | Untouched of string
   | Truncated of { prefix : string; suffix : string; dropped_bytes : int }
 
-(* Find the largest k <= idx such that [String.sub s 0 k] ends at a valid
-   UTF-8 character boundary. Handles invalid UTF-8 on a best-effort basis:
-   walks back through continuation bytes and cuts before an incomplete lead. *)
 let utf8_char_boundary s idx =
-  let len = String.length s in
-  if idx >= len then len
-  else if idx <= 0 then 0
-  else
-    let is_continuation k = (Char.code s.[k] land 0xC0) = 0x80 in
-    if not (is_continuation idx) then
-      (* s.[idx] starts a new char — idx is already a boundary *)
-      idx
-    else
-      (* s.[idx] is a continuation; walk back to find the lead byte of the
-         incomplete character and cut before it. ASCII bytes encountered
-         before any lead are complete on their own, so cut *after* them. *)
-      let rec find k =
-        if k < 0 then 0
-        else
-          let b = Char.code s.[k] in
-          if (b land 0x80) = 0 then k + 1
-          else if (b land 0xC0) = 0xC0 then k
-          else find (k - 1)
-      in
-      find (idx - 1)
+  let cut = Utf8_boundary.at_or_before s idx in
+  (* A stray continuation following ASCII has no lead byte. Preserve
+     the complete ASCII character immediately before it. *)
+  if cut < idx && cut < String.length s && Char.code s.[cut] < 0x80
+  then cut + 1
+  else cut
 
 let utf8_safe ~max_bytes ~suffix s =
   let len = String.length s in
@@ -331,11 +313,7 @@ let utf8_suffix ~max_bytes s =
   if max_bytes <= 0 then ""
   else
     let len = String.length s in
-    let rec first_boundary i =
-      if i < len && (Char.code s.[i] land 0xC0) = 0x80 then first_boundary (i + 1)
-      else i
-    in
-    let start = first_boundary (max 0 (len - max_bytes)) in
+    let start = Utf8_boundary.at_or_after s (len - max_bytes) in
     if start = 0 then s else String.sub s start (len - start)
 
 (* The length of the sequence a lead byte opens; [None] for a byte that opens
@@ -356,7 +334,7 @@ let utf8_complete_prefix s =
   let lowest_lead = max 0 (len - (Uchar.max_utf_8_decode_length - 1)) in
   let rec scan i =
     if i < lowest_lead then len
-    else if (Char.code s.[i] land 0xC0) = 0x80 then scan (i - 1)
+    else if Utf8_boundary.is_continuation s.[i] then scan (i - 1)
     else
       match utf8_sequence_length s.[i] with
       | Some n when i + n > len -> i

@@ -81,11 +81,33 @@ type projection_error =
 
 val projection_error_to_string : projection_error -> string
 
+type approval_surface = private
+  { strongest_posture : Runtime_native_tools.posture
+  ; direct_mcp : bool
+  }
+
+val approval_surface :
+  base_path:string -> keeper_name:string -> (approval_surface, string) result
+(** The declared surface of the eligible head and its spares. [direct_mcp]
+    identifies a client whose profile servers the review policy omits. *)
+
+val approval_posture :
+  base_path:string -> keeper_name:string -> (Runtime_native_tools.posture, string) result
+(** Strongest native posture among eligible clients on the current route.
+    Agent Core has no built-in tools. A missing route is a separate error. *)
+
 val resolve : config:Workspace.config -> keeper_name:string -> outcome
 val to_yojson : outcome -> Yojson.Safe.t
 
 module For_testing : sig
   val candidate_ids : keeper_name:string -> string -> string list
+
+  val lane_approval_surface :
+    declared_servers:bool ->
+    first:(Runtime_native_tools.posture option * bool) ->
+    project:(string -> Runtime_native_tools.posture option * bool) ->
+    string list ->
+    approval_surface
 
   val project :
     keeper_name:string ->

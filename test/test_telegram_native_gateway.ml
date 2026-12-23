@@ -206,12 +206,12 @@ let test_input_restart_is_silent_and_failure_is_sent () = Eio_main.run(fun _ ->
     (Result.is_ok(Keeper_chat_telegram.deliver ~events:bus ~load_blocks:(fun _ -> fail "no blocks for a restart")
        ~send:(fun _ -> fail "an input restart attempt sends nothing")));
   let bus=Keeper_chat_events.create () in
-  Keeper_chat_events.publish bus (Keeper_chat_events.Event_error{message="restarts ran out"});
+  Keeper_chat_events.publish bus (Keeper_chat_events.event_error "restarts ran out");
   let sent=ref [] in
   let result=Keeper_chat_telegram.deliver ~events:bus ~load_blocks:(fun _ -> fail "no blocks for a failure")
     ~send:(fun messages -> sent:=messages;Ok ()) in
   check bool "the failure notice is the delivery" true (Result.is_ok result);
-  check (list string) "the asker gets the run's failure" ["Keeper error: restarts ran out"] !sent)
+  check (list string) "the asker gets the run's failure" [Keeper_chat_run_signal.failure_notice Keeper_chat_notice.unspecified] !sent)
 let test_committed_blocks_and_html () = Eio_main.run(fun _ ->
   let bus=Keeper_chat_events.create () in
   Keeper_chat_events.publish bus (Keeper_chat_events.Image_block{url="https://abandoned.example/image";caption=None});
@@ -336,7 +336,7 @@ let test_autonomous_wake_native_reply () = with_token (fun clock ->
      result receipt substitutes for a transport callback. *)
   let restored = Queue.stimulus_to_yojson wake |> Yojson.Safe.to_string
     |> Yojson.Safe.from_string |> Queue.stimulus_of_yojson |> ok in
-  let channel = Keeper_unified_turn.continuation_channel_of_wake
+  let channel = Keeper_unified_turn.continuation_channel_of_wake ~keeper_name:"keeper-custom"
     (Keeper_registry.Woken [restored.payload]) |> Option.get in
   let native = Native.of_continuation channel |> ok in
   let no_slack = Channel_gate_slack_state.Unreachable Slack_app.No_app_file in

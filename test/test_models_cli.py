@@ -1,0 +1,298 @@
+#!/usr/bin/env python3
+"""`masc models`, run as the setup runs it, and the check `masc setup` ends its
+model step with: the real executable, a scratch workspace and a scratch HOME.
+
+What a change does to the file is in test_runtime_models_edit, and what the
+routes of a server answer is in test_runtime_models_http. Here the commands
+write the file themselves while no server runs, and leave it to the server
+while one does (RFC-0482 §3.2).
+"""
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import threading
+import tomllib
+import unittest
+
+from setup_cli_fixtures import ModelServer, signed_in_client
+
+MASC = Path(sys.argv.pop(1)).resolve()
+ANNOUNCER = Path(sys.argv.pop(1)).resolve()
+
+SETTINGS = '''[runtime]
+default = "main"
+max-context = 400000
+
+[providers.claude-code]
+protocol = "claude-code"
+command = "claude"
+
+[runtime.orders.main]
+steps = [{ service = "claude-code", model = "claude-opus-5-6", effort = "high" }]
+'''
+OPUS = {'service': 'claude-code', 'model': 'claude-opus-5-6', 'effort': 'high'}
+KEY = 'not-a-real-key-of-a-test'
+# How `masc setup` ends when no account that Keepers call can work.
+NOBODY_CAN_WORK = 3
+SAVED = {'ok': True, 'revision': 'b' * 64, 'accounts': []}
+
+
+class Commands(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory(prefix='masc-models-cli-')
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name).resolve()
+        self.base = self.root / 'workspace'
+        self.settings = self.base / '.masc/config/runtime.toml'
+        self.settings.parent.mkdir(parents=True)
+        self.settings.write_text(SETTINGS)
+        home = self.root / 'home'
+        home.mkdir()
+        signed_in_client(self.root / 'bin/claude', home)
+        self.env = {'HOME': str(home), 'XDG_CONFIG_HOME': str(self.root / 'config'),
+                    'PATH': f'{self.root / "bin"}:/usr/bin:/bin', 'ZAI_API_KEY': KEY}
+
+    def models(self, command, request=None, port='1', status=0):
+        """The JSON lines a command prints."""
+        result = subprocess.run(
+            [str(MASC), 'models', command, '--base-path', str(self.base), '--port', port],
+            env=self.env, input='' if request is None else json.dumps(request),
+            capture_output=True, text=True, timeout=120)
+        self.assertEqual(result.returncode, status, result.stdout + result.stderr)
+        return [json.loads(line) for line in result.stdout.splitlines()]
+
+    def found(self):
+        [found] = self.models('found')
+        return found
+
+    def connect(self, accounts, changes=(), status=0):
+        [answer] = self.models('connect', status=status, request=dict(
+            expected_revision=self.found()['revision'], accounts=accounts, changes=list(changes)))
+        return answer
+
+    def written(self):
+        return tomllib.loads(self.settings.read_text())
+
+    def order_of_two(self):
+        """An order that calls Claude Code and then a server of the person's own.
+        That server, and the step that calls it."""
+        server = ModelServer()
+        self.addCleanup(server.close)
+        tiny = {'service': 'own-server', 'model': server.MODEL}
+        self.connect([dict(label='Study PC', **{'with': dict(address=server.address, key=None)})],
+                     [dict(change='describe_model', tools_support=True, max_context=server.WINDOW, **tiny),
+                      dict(change='set_order', order='main', max_context=None, steps=[OPUS, tiny])])
+        return server, tiny
+
+    def masc_setup(self, port):
+        """`masc setup` where nobody is there to choose anything."""
+        return subprocess.run(
+            [str(MASC), 'setup', '--no-browser', '--base-path', str(self.base), '--port', port],
+            env=self.env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=120)
+
+    def running_server(self, *checks):
+        """A server that runs the workspace. It gives the next of `checks` to each check, and SAVED
+        to every other request. What it is sent, in turn, and its port."""
+        sent, checks = [], list(checks)
+
+        class Server(BaseHTTPRequestHandler):
+            def log_message(self, *_):
+                pass
+
+            def answer(self, body, kind='application/json', status=200):
+                self.send_response(status)
+                self.send_header('content-type', kind)
+                self.send_header('content-length', str(len(body.encode())))
+                self.end_headers()
+                self.wfile.write(body.encode())
+
+            def do_GET(self):
+                self.answer('{}', status=200 if self.path in ('/health/ready', '/auth/session') else 404)
+
+            def do_POST(self):
+                sent.append((self.path, json.loads(self.rfile.read(int(self.headers['content-length'])))))
+                if self.path == '/api/v1/runtime/models/check':
+                    self.answer(''.join(f'event: step\ndata: {json.dumps(row)}\n\n' for row in checks.pop(0)),
+                                'text/event-stream')
+                else:
+                    self.answer(json.dumps(SAVED))
+
+        server = ThreadingHTTPServer(('127.0.0.1', 0), Server)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        port = str(server.server_address[1])
+        session = self.base / '.masc/auth/local-operator.session'
+        session.parent.mkdir(parents=True, exist_ok=True)
+        session.write_text('sess-fixture.' + 'a' * 64 + '\n')
+        session.chmod(0o600)
+        holder = subprocess.Popen(
+            [str(ANNOUNCER), '--base-path', str(self.base), '--port', port, '--kind', 'account'],
+            env=self.env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+        self.addCleanup(holder.wait, 30)
+        self.addCleanup(holder.stdin.close)
+        self.addCleanup(holder.stdout.close)
+        self.assertTrue(holder.stdout.readline().startswith('ready '))
+        return sent, port
+
+    def test_found_says_what_is_here_and_what_keepers_call(self):
+        found = self.found()
+        here = {row['service']: row for row in found['found']}
+        self.assertEqual(
+            [(here['claude-code'][key]) for key in ('source', 'login', 'account')],
+            ['OWN_LOGIN', 'me@example.com', 'claude-code'])
+        self.assertEqual(
+            [(here['glm-coding'][key]) for key in ('source', 'variable', 'account')],
+            ['ENVIRONMENT', 'ZAI_API_KEY', None])
+        self.assertEqual(found['default'], {
+            'order': 'main', 'contextLimit': None, 'steps': [OPUS],
+            'calls': [dict(OPUS, accounts=['claude-code'])], 'firstAccounts': []})
+        services = {row['service']: row for row in found['services']}
+        self.assertEqual(
+            [services['claude-code'][key] for key in ('by', 'installed', 'client', 'suggested')],
+            ['LOGIN', True, 'claude-code', {'model': 'claude-opus-5-6', 'effort': 'high'}])
+        self.assertEqual(services['codex']['installed'], False)
+
+    def test_a_default_that_is_no_order_is_not_a_new_workspace(self):
+        # An order put in its place would change what every Keeper calls.
+        for default, refusals in (('default = "mian"', [dict(code='order_absent', order='mian')]), ('', [])):
+            with self.subTest(default=default):
+                written = SETTINGS.replace('default = "main"', default)
+                self.settings.write_text(written)
+                [refusal] = self.models('found', status=1)
+                self.assertEqual(refusal['refusals'], refusals)
+                self.assertEqual(self.settings.read_text(), written)
+
+    def test_found_says_which_jobs_nobody_here_can_do(self):
+        def lacks():
+            return {row['name']: row['lacks'] for row in self.found()['jobs'] if row['followsDefault']}
+
+        self.settings.write_text('''[runtime]
+default = "main"
+
+[providers.codex]
+protocol = "codex-app-server"
+command = "codex"
+max-concurrent = 2
+
+[runtime.orders.main]
+steps = [{ service = "codex", model = "gpt-6.2-sol", effort = "medium" }]
+''')
+        alone = lacks()
+        self.assertEqual((alone['verifier_exact'], alone['board_attention_exact']), ('ABLE_ACCOUNT', None))
+        [glm] = [row['suggested'] for row in self.found()['services'] if row['service'] == 'glm-coding']
+        codex = self.written()['runtime']['orders']['main']['steps'][0]
+        self.connect([dict(service='glm-coding', **{'with': dict(variable='ZAI_API_KEY')})],
+                     [dict(change='set_order', order='main', max_context=None,
+                           steps=[codex, dict(service='glm-coding', model=glm['model'])])])
+        self.assertEqual(lacks()['verifier_exact'], None)
+
+    def test_accounts_are_connected_ordered_and_asked(self):
+        server = ModelServer()
+        self.addCleanup(server.close)
+        study_pc = dict(label='Study PC', **{'with': dict(address=server.address, key=None)})
+        models = [{'model': server.MODEL, 'window': server.WINDOW, 'takes_tools': True}]
+        own = self.connect([study_pc])
+        self.assertEqual(own['accounts'], [{
+            'account': 'own-server', 'orders': [], 'jobs': [], 'seats': [], 'models': models}])
+        # The same server again is the account that is there, and it says its models by that name.
+        self.assertEqual(self.connect([study_pc], status=1)['refusals'],
+                         [dict(code='already_connected', account='own-server')])
+        self.assertEqual(self.models('listed', dict(account='own-server')), [dict(models=models)])
+        tiny = {'service': 'own-server', 'model': server.MODEL}
+        saved = self.connect(
+            [dict(service='glm-coding', **{'with': dict(variable='ZAI_API_KEY')})],
+            [dict(change='describe_model', tools_support=True, max_context=server.WINDOW, **tiny),
+             dict(change='set_order', order='main', max_context=None, steps=[tiny, OPUS])])
+        self.assertEqual([row['account'] for row in saved['accounts']], ['glm-coding'])
+        self.assertEqual(self.written()['runtime']['orders']['main']['steps'], [tiny, OPUS])
+        answers = self.models('check', dict(steps=[tiny, OPUS, dict(tiny, model='nobody')]))
+        by_step = {answer['step']: answer for answer in answers}
+        self.assertEqual([by_step[step]['answered'] for step in range(3)], [True, True, False],
+                         answers)
+        self.assertEqual([by_step[step]['account'] for step in range(3)],
+                         ['own-server', 'claude-code', None])
+
+    def test_a_client_that_runs_on_a_key_is_here(self):
+        # It answers, and its login says nobody's name.
+        self.env['ANTHROPIC_API_KEY'] = KEY
+        signed_in_client(self.root / 'bin/codex', self.root / 'home')
+        (self.root / 'home/.codex/auth.json').write_text(
+            json.dumps({'auth_mode': 'apikey', 'OPENAI_API_KEY': KEY, 'tokens': None}))
+        here = {row['service']: row for row in self.found()['found']}
+        self.assertEqual(
+            [[here[client][key] for key in ('source', 'login', 'variable')] for client in ('claude-code', 'codex')],
+            [['OWN_LOGIN', None, 'ANTHROPIC_API_KEY'], ['OWN_LOGIN', None, None]])
+
+    def test_a_refused_request_keeps_neither_the_settings_nor_the_key(self):
+        refused = self.connect(
+            [dict(service='deepseek', **{'with': dict(key=KEY)}),
+             dict(service='openrouter', **{'with': dict(variable='MASC_TEST_NOBODY_SETS_THIS')})],
+            [dict(change='set_context_cap', tokens=300000)], status=1)
+        self.assertEqual([row['code'] for row in refused['refusals']], ['not_on_this_computer'])
+        self.assertEqual(self.settings.read_text(), SETTINGS)
+        kept = [path for path in self.root.rglob('*')
+                if path.is_file() and KEY in path.read_text(errors='replace')]
+        self.assertEqual(kept, [])
+
+    def test_the_coding_eval_gets_an_order_for_each_model_it_measures(self):
+        inputs = Path(__file__).resolve().parents[1] / 'scripts/harness/lib/coding_eval_inputs.py'
+        asked = ['claude-code:claude-opus-5-6', 'glm-coding:nobody-describes-this']
+        result = subprocess.run(
+            [sys.executable, str(inputs), 'connect-models', '--binary', str(MASC),
+             '--base-path', str(self.base), '--models', ','.join(asked)],
+            env=self.env, capture_output=True, text=True, timeout=120)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        orders = dict(self.written()['runtime']['orders'])
+        self.assertEqual(orders.pop('main')['steps'], [OPUS])
+        self.assertCountEqual([order['steps'] for order in orders.values()], [
+            [dict(zip(('service', 'model'), name.split(':')))] for name in asked])
+
+    def test_a_running_server_saves_and_asks(self):
+        said = [{'step': 1, 'answered': False}, {'step': 0, 'answered': True}]
+        sent, port = self.running_server(said)
+        request = dict(expected_revision='a' * 64, changes=[],
+                       accounts=[dict(service='deepseek', **{'with': dict(key=KEY)})])
+        self.assertEqual(self.models('connect', request, port), [SAVED])
+        self.assertEqual(self.models('check', dict(steps=[OPUS, OPUS]), port), said)
+        self.assertEqual(sent, [('/api/v1/runtime/models/accounts', request),
+                                ('/api/v1/runtime/models/check', dict(steps=[OPUS, OPUS]))])
+        self.assertEqual(self.settings.read_text(), SETTINGS,
+                         'the command wrote the file under a running server')
+
+    def test_a_server_that_stops_while_it_asks_has_not_asked_everybody(self):
+        # Its stream ends like one that said everything.
+        said = {'step': 1, 'answered': True}
+        _, port = self.running_server([said])
+        heard, refusal = self.models('check', dict(steps=[OPUS, OPUS]), port, status=1)
+        self.assertEqual(heard, said)
+        self.assertIn('error', refusal)
+
+    def test_setup_goes_on_to_the_next_account_as_a_turn_does(self):
+        server, _ = self.order_of_two()
+        (self.root / 'bin/claude').write_text('#!/bin/sh\nexit 1\n')
+        # Its port is taken, so setup ends before it starts a server.
+        ended = self.masc_setup(server.address.rpartition(':')[2])
+        said = ended.stdout + ended.stderr
+        self.assertEqual(ended.stdout.count('Model connection: '), 2, said)
+        self.assertNotEqual(ended.returncode, NOBODY_CAN_WORK, said)
+
+    def test_setup_lets_the_running_server_ask(self):
+        # It has the keys that Keepers use, and it judges an answer like the model screens.
+        _, tiny = self.order_of_two()
+        silent = dict(step=0, account='claude-code', answered=False, usable=False,
+                      code='timed_out', message='No answer came.', detail=None)
+        spent = dict(step=0, account='own-server', answered=False, usable=True,
+                     code='quota_exhausted', message='It is used up.', detail=None)
+        sent, port = self.running_server([silent], [spent])
+        ended = self.masc_setup(port)
+        self.assertNotEqual(ended.returncode, NOBODY_CAN_WORK, ended.stdout + ended.stderr)
+        self.assertEqual([body['steps'] for path, body in sent if path.endswith('/models/check')],
+                         [[dict(OPUS, accounts=['claude-code'])], [dict(tiny, accounts=['own-server'])]])
+
+
+if __name__ == '__main__':
+    unittest.main()

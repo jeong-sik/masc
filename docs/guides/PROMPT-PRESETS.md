@@ -22,9 +22,12 @@ rejected atomically, including when another client creates it after your list
 was loaded. The web save does not replace an existing snapshot.
 
 To restore, choose the snapshot, open its restore confirmation, review its scope
-and confirm. The server first replaces `_autosave` with the current configuration.
-Every later restore replaces that one backup. Inspect the result for each
-surface: an accepted HTTP response can still report partial application.
+and confirm. The server saves `runtime.toml` first. When the file does not take
+the settings of the preset, the answer gives the reason and nothing else has
+changed, `_autosave` included. Otherwise `_autosave` now holds the configuration
+from before the restore, and the server applies the prompts and the Keeper
+instructions. Every later restore replaces that one backup. Inspect the result
+for each surface: a restore can still skip a Keeper or a prompt.
 
 A pending or uncertain write remains attached to its original workspace session
 when you navigate away. If the result is uncertain, reread the current state
@@ -34,11 +37,13 @@ A workspace or credential change invalidates the old selection and confirmation.
 ## TUI
 
 `/preset` opens the presets section of the Runtime tools. `Enter` shows what the
-selected preset holds, `n` saves the current settings, `a` restores at once
-without asking, and `r` rereads. The result counts what was applied and skipped,
-and says why `runtime.toml` was not changed when it was refused.
+selected preset holds, `n` saves the current settings, and `r` rereads. `a` opens
+the detail of the preset, and a second `a` there restores it. `Esc` cancels. The
+detail then says what was applied, each prompt or Keeper that was skipped and
+why, or why the restore failed.
 The chat commands also support `/preset`, `/preset show <name>`,
-`/preset save <name> [description]` and `/preset restore <name>`.
+`/preset save <name> [description]` and `/preset restore <name>`, which restores
+without asking.
 Press `?` in the TUI for the keys that navigate and delete presets.
 
 The existing TUI/API save can replace a preset of the same name. Use a new name
@@ -52,18 +57,22 @@ internal job: the steps the job lists, that it is off, and its output limit. A
 job without steps follows the default order, and the preset says so.
 
 All of it is one save of the model settings, judged as a save from the models
-screen is. When one part is refused, `runtime.toml` stays as it was and the
-result gives the reason. An assignment to an order the file no longer has is
-refused, and so is a job none of whose steps an account answers. No other model
-is put in its place.
+screen is. When one part is refused, the whole restore is. An assignment to an
+order the file no longer has is refused, and so is a job when no account answers
+one of the steps the restore would write for it. No other model is put in its
+place.
+
+Comments inside the part of the file that a restore rewrites are gone from it.
+The result says so. `_autosave` holds settings and no comments, so restoring it
+does not bring them back.
 
 A Keeper the preset does not assign loses its assignment. A job of MASC the
 preset does not hold loses its table and is as MASC has it by default: on, and
-following the default order, so a job that is off now runs again.
-`librarian_memory` does not run without an output limit of its own. The
-dashboard's confirmation and the TUI's view of the preset name each of these
-jobs and say whether it runs from then on. A job of an add-on that the preset
-does not hold stays as it is.
+following the default order, so a job that is off now runs again. It does not
+run when there is no default order, when no account of that order can do the job,
+or, for `librarian_memory`, without an output limit of its own. The dashboard's
+confirmation and the TUI's view of the preset name each of these jobs and say
+which it is. A job of an add-on that the preset does not hold stays as it is.
 
 Prompt overrides and Keeper instructions have their own application results;
 inspect all of them. Overrides apply immediately, Keeper instructions take
@@ -76,5 +85,5 @@ Keeper without any stay.
 ## Presets of an earlier version
 
 A preset saved before jobs listed steps is not read. It is listed as unreadable
-with the version it has, and can still be deleted. Save the current settings
-under a new name.
+with the version it has, and can still be deleted. Make its settings again and
+save them under a new name.

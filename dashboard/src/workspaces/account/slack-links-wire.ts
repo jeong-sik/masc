@@ -30,9 +30,11 @@ export interface SlackLinks {
 }
 
 export const SLACK_LINKS_PATH = '/api/v1/auth/slack-links'
-export const SLACK_LINK_START_PATH = '/auth/slack/link/start'
-export const SLACK_LINK_UNLINK_PATH = '/auth/slack/link/unlink'
-export const SLACK_LINK_CODE_PATH = '/auth/slack/link/code'
+const SLACK_LINK_PAGE = '/auth/slack/link'
+export const SLACK_LINK_START_PATH = `${SLACK_LINK_PAGE}/start`
+export const SLACK_LINK_CALLBACK_PATH = `${SLACK_LINK_PAGE}/callback`
+export const SLACK_LINK_UNLINK_PATH = `${SLACK_LINK_PAGE}/unlink`
+export const SLACK_LINK_CODE_PATH = `${SLACK_LINK_PAGE}/code`
 
 /** A one-time link code and the instant it ends, in milliseconds since the epoch. */
 export interface SlackLinkCode {
@@ -95,6 +97,10 @@ export function decodeSlackLinkCode(raw: unknown): SlackLinkCode {
 
 export function listSlackLinks(signal?: AbortSignal, fetchImpl?: typeof fetch): Promise<Result<SlackLinks, ApiError>> {
   return apiGet<SlackLinks>(SLACK_LINKS_PATH, { fetchImpl, signal, decode: decodeSlackLinks })
+}
+
+export function registerSlackOwner(keeper: string): Promise<Result<string, ApiError>> {
+  return apiMutate<string>('POST', SLACK_LINK_START_PATH, { keeper }, { decode: decodeAuthorizationUrl })
 }
 
 export function startSlackLink(fetchImpl?: typeof fetch): Promise<Result<string, ApiError>> {

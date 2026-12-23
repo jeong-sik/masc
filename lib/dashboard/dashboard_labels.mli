@@ -1,9 +1,5 @@
-(** Dashboard Labels — pure translation from raw states to operator-readable text.
-
-    No side effects, no IO. All functions take raw values and return
-    human-readable strings. This module has no dependency on Dashboard
-    to break circular deps; [Dashboard] and [Dashboard_attention]
-    both depend on it. *)
+(** Status labels and agent observations shared by both dashboard views
+    and their attention rules. *)
 
 (** {1 Shared types}
 
@@ -53,3 +49,21 @@ type agent_group = Working | Stuck | Idle | Offline
     [Active]/[Busy] past the threshold → [Stuck]; otherwise → [Working].
     [Listening] → [Idle]. [Inactive] → [Offline]. *)
 val classify_agent : now:float -> Masc_domain.agent -> agent_group
+
+type observation = { agent : Masc_domain.agent; elapsed_s : float option }
+
+type roster = private
+  { working : observation list
+  ; stuck : observation list
+  ; idle : observation list
+  ; offline : observation list
+  ; listed : string list
+  }
+
+val roster :
+  now:float -> (Masc_domain.agent * Workspace.agent_source) list -> roster
+(** Classify the observed roster once at a single threshold. [listed] holds
+    names for which no agent record supplied a liveness observation. *)
+
+val elapsed_label : fallback:string -> float option -> string
+(** Display a previously computed age without parsing a timestamp again. *)

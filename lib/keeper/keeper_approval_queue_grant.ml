@@ -12,6 +12,29 @@ type grant_consumption_commit =
   | Consumption_without_audit of grant_consumption
   | Consumption_with_audit of persisted_delivery
 
+type human_review =
+  { reviewed_entry : pending_approval
+  ; reviewer : string
+  ; reviewed_sequence : int
+  }
+
+let human_reviewer ~source ~created_by ~remember_rule =
+  match source, created_by with
+  | Human_operator, Some reviewer when not remember_rule && String.trim reviewer <> "" ->
+    Some reviewer
+  | (Human_operator | Always_allowed | Auto_judge), (Some _ | None) -> None
+;;
+
+let human_review (delivery : persisted_delivery) =
+  let entry = delivery.entry in
+  if not (Keeper_gate_types.requires_human entry.tool_name) then None
+  else
+    human_reviewer ~source:delivery.source ~created_by:delivery.created_by
+      ~remember_rule:delivery.remember_rule
+    |> Option.map (fun reviewer ->
+         { reviewed_entry = entry; reviewer; reviewed_sequence = delivery.resolution_sequence })
+;;
+
 let grant_workspace_mismatch ~base_path approval_id stored_base_path =
   Grant_workspace_mismatch
     { approval_id
@@ -65,12 +88,54 @@ let approved_resolution_request ~base_path ~id =
            }))
 ;;
 
+(* The same keeper and exact continuation own both the opportunity to
+   act and the receipt ending that opportunity. Only settlement may read
+   an already spent review. *)
+let review_on_route ~base_path ~id ~keeper_name ~channel ~spent =
+  with_pending_store_lock (fun () ->
+    match approved_delivery_unlocked ~base_path ~id with
+    | Error _ as error -> error
+    | Ok (Approved_delivery_consumed _) when not spent -> Ok None
+    | Ok (Approved_delivery_unconsumed delivery | Approved_delivery_consumed delivery) ->
+      if String.equal keeper_name delivery.entry.keeper_name
+         && Keeper_continuation_channel.same_route channel delivery.entry.continuation_channel
+      then Ok (human_review delivery)
+      else Ok None)
+;;
+
+let approved_human_review ~base_path ~id ~keeper_name ~channel =
+  review_on_route ~base_path ~id ~keeper_name ~channel ~spent:false
+;;
+
 let approved_resolution_state ~base_path ~id =
   with_pending_store_lock (fun () ->
     match approved_delivery_unlocked ~base_path ~id with
     | Error _ as error -> error
     | Ok (Approved_delivery_consumed _) -> Ok Resolution_consumed
     | Ok (Approved_delivery_unconsumed _) -> Ok Resolution_unconsumed)
+;;
+
+let matches_request (entry : pending_approval) ~keeper_name ~tool_name ~fingerprint =
+  String.equal entry.keeper_name keeper_name
+  && String.equal entry.tool_name tool_name
+  && String.equal entry.input_hash fingerprint
+;;
+
+(* The Gate has just consumed this request. Read its durable origin rather
+   than trusting the route on the wake. This lookup neither spends a grant
+   nor grants one. Keep the queue lock out of all caller authorization. *)
+let consumed_resolution_origin ~base_path ~id ~keeper_name ~tool_name ~input =
+  let fingerprint = Keeper_approval_request_fingerprint.request_fingerprint input in
+  with_pending_store_lock (fun () ->
+    match approved_delivery_unlocked ~base_path ~id with
+    | Ok (Approved_delivery_consumed { entry; source; created_by; replay_outcome = None; _ })
+      when matches_request entry ~keeper_name ~tool_name ~fingerprint ->
+      let human = match source with
+        | Human_operator -> created_by
+        | Always_allowed | Auto_judge -> None
+      in
+      Some (entry.continuation_channel, human)
+    | Ok (Approved_delivery_consumed _ | Approved_delivery_unconsumed _) | Error _ -> None)
 ;;
 
 let approved_resolution_delivery ~base_path ~id =
@@ -175,13 +240,47 @@ let record_consumed_resolution_replay ~base_path ~id ~outcome =
                Error (Grant_replay_projection_unavailable error)))))
 ;;
 
-let consume_approved_resolution
+(* The approval can be reloaded while its caller checks permissions.
+   Revalidate its identity in the same critical section as consumption. *)
+let matches_review review (delivery : persisted_delivery) =
+  match review with
+  | None -> not (Keeper_gate_types.requires_human delivery.entry.tool_name)
+  | Some review ->
+    (match human_review delivery with
+     | None -> false
+     | Some current ->
+       current.reviewed_sequence = review.reviewed_sequence
+       && String.equal current.reviewer review.reviewer
+       && Keeper_continuation_channel.same_route current.reviewed_entry.continuation_channel
+            review.reviewed_entry.continuation_channel)
+;;
+
+(* A reviewer check can yield to a wake or to another request for review.
+   Publish only the outstanding work observed after that check. *)
+let human_wait_id review =
+  let entry = review.reviewed_entry in
+  let base_path = entry.audit_base_path in
+  with_pending_store_lock (fun () ->
+    match approved_delivery_unlocked ~base_path ~id:entry.id with
+    | Error _ as error -> error
+    | Ok (Approved_delivery_unconsumed delivery) ->
+      Ok (if matches_review (Some review) delivery then Some entry.id else None)
+    | Ok (Approved_delivery_consumed _) ->
+      Ok (Keeper_approval_queue_state.find_pending_id_in_map (Atomic.get pending)
+            ~base_path ~keeper_name:entry.keeper_name ~tool_name:entry.tool_name
+            ~input_hash:entry.input_hash ~origin:entry.origin ~task_id:entry.task_id
+            ~goal_id:entry.goal_id ~continuation_channel:entry.continuation_channel))
+;;
+
+let consume
+      ~review
       ~base_path
       ~id
       ~keeper_name
       ~tool_name
       ~input
   =
+  let fingerprint = Keeper_approval_request_fingerprint.request_fingerprint input in
   let result =
     with_pending_store_lock (fun () ->
       match approved_delivery_unlocked ~base_path ~id with
@@ -189,14 +288,8 @@ let consume_approved_resolution
       | Ok (Approved_delivery_consumed _) ->
         Ok (Consumption_without_audit Consumption_already_committed)
       | Ok (Approved_delivery_unconsumed delivery) ->
-        let entry = delivery.entry in
-        if
-          not
-            (String.equal entry.keeper_name keeper_name
-             && String.equal entry.tool_name tool_name
-             && String.equal
-                  entry.input_hash
-                  (Keeper_approval_request_fingerprint.request_fingerprint input))
+        if not (matches_review review delivery
+                && matches_request delivery.entry ~keeper_name ~tool_name ~fingerprint)
         then Ok (Consumption_without_audit Consumption_not_matching)
         else
           let consumed_delivery = { delivery with grant_consumed = true } in
@@ -235,4 +328,19 @@ let consume_approved_resolution
         ()
     in
     Ok (Consumption_committed audit_receipt)
+;;
+
+let consume_approved_resolution = consume ~review:None
+
+let consume_human_review review =
+  let entry = review.reviewed_entry in
+  consume ~review:(Some review) ~base_path:entry.audit_base_path ~id:entry.id
+    ~keeper_name:entry.keeper_name ~tool_name:entry.tool_name ~input:entry.input
+;;
+
+let close_human_review ~base_path ~id ~keeper_name ~channel =
+  match review_on_route ~base_path ~id ~keeper_name ~channel ~spent:true with
+  | Error _ as error -> error
+  | Ok None -> Ok Consumption_not_matching
+  | Ok (Some review) -> consume_human_review review
 ;;

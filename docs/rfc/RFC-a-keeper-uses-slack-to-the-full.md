@@ -135,7 +135,7 @@ Slack 문서에서 에이전트 앱이 받고, 보내고, 그리고, 올리고, 
 | Slack 쓰는 법을 담은 스킬 | `slack-keeper`(#60348). Slack 턴은 스킬 이름을 듣는다 | K1 |
 | Slack 도구의 늦은 실림 | `keeper_surface_react` 빼고 모두 도구 검색을 거친다 | K1 |
 | LLM 이 쓴 메시지의 링크 펼침 | 끄지 않는다 | S1(#60317) |
-| masc 손님(계정 없는 Slack 사람)의 도구 | 손님 walk 는 도구가 없다 | 범위 밖(손님 RFC) |
+| masc 손님(계정 없는 Slack 사람)의 도구 | 손님 턴은 Keeper 도구를 쓴다 | 범위 밖(RFC `connector-requests-and-human-approval`) |
 
 ## 3. 설계
 
@@ -148,7 +148,7 @@ PR #60317(가지 `feat/slack-llm-posts-do-not-unfurl`).
 
 | 만드는 곳 | 거쳐 가는 길 |
 |---|---|
-| `Slack_rest_client.build_post_message_request` | 게이트웨이 `send_reply`, 손님 walk 답(`server_slack_guest_runner.ml:236`) |
+| `Slack_rest_client.build_post_message_request` | Fork 채널 글(`server_keeper_fork_channel.ml`) |
 | `Keeper_chat_slack.build_message_body` | 스트림이 안 될 때의 답, `keeper_surface_post` 블록 글, 도구 승인 글 |
 
 까닭: 프롬프트 주입으로 Keeper 가 비밀을 URL 에 넣으면, Slack 이 그 URL 을 가져가는 순간 밖으로 샌다.
@@ -247,7 +247,7 @@ masc 는 이모지 이름을 그대로 넘기고 「✅ 면 승인」 같은 분
 - 더하는 것: Slack Connect 가 가린 파일은 `files.info` 로 다시 읽는다.
 - 더하는 것: `keeper_surface_read mode=thread` 가 메시지마다 파일 id·이름·크기와 반응을 같이 준다. Keeper 는 그중 하나를 골라 읽을 수 있다. 내용은 이 턴의 주인이 올린 파일만 준다(§3.12 F2).
 - **손님 파일**(사용자, 12-17 「읽을 수 있으면 읽어야지」): 두 가지를 같이 한다.
-  - 손님 walk 는 손님이 올린 파일 내용을 읽는다. 손님 walk 에는 도구가 없어서, 파일 내용이 무엇을 시켜도 할 수 있는 일이 없다.
+  - 손님 말은 Keeper 턴이 되고(RFC `connector-requests-and-human-approval`), 손님이 올린 파일도 도구가 있는 그 턴에 들어간다. 그 RFC §3.8 이 받아들인 값이다.
   - 도구가 있는 주인 턴에는 손님 파일 내용을 넣지 않는다. 이름·종류·크기 한 줄만 넘긴다. 주인 턴이 스레드를 읽을 때 손님 파일이 프롬프트 주입 통로가 되지 않는다.
   - 이것은 누가 올린 파일인지 알아야 한다. 지금 `Attachment_store.can_keeper_read`(`lib/attachment_store/attachment_store.mli:354`)는 Keeper 단위로만 가린다. 첨부 참조에 올린 사람이 손님인지를 담는다.
 
@@ -287,7 +287,8 @@ masc 는 이모지 이름을 그대로 넘기고 「✅ 면 승인」 같은 분
 - Slack 은 블록 하나를 거절하면 메시지 전체를 거절한다. 그래서 문서에 적힌 규칙을 어기는 차트는 보내지 않는다. 제목과 모든 이름은 한 글자 이상이어야 한다. 글자 수는 UTF-16 단위로 센다. Slack 이 단위를 적지 않았고, UTF-16 단위로 맞으면 코드 포인트로도 맞는다. 빈 축 제목은 빼고 보낸다.
 - 스트림은 맨 끝의 닫는 울타리 줄을 줄바꿈이 올 때까지 닫힌 것으로 보지 않는다. ` ``` x ` 처럼 줄이 이어지면 울타리를 닫지 않기 때문이다.
 - Slack 이 알림에 보여 주는 `text` 에는 차트 JSON 을 넣지 않는다. 차트를 뺀 글이고, 차트만 있는 답은 차트 제목이다.
-- 표는 바꾸지 않는다. 마크다운 표가 이미 그려진다. 정렬·검색이 되는 `data_table` 은 Keeper 가 템플릿으로 고른다(리치 RFC 층 3).
+- 답 끝에 있는 표는 정렬·검색이 되는 `data_table` 로 그린다. 뒤에 글이 이어지는 표는 마크다운으로 제자리에 둔다. 블록은 글이 다 끝난 뒤에 붙으므로, 옮기면 어느 문단의 표인지 알 수 없다.
+- 표를 포함한 답이 한 메시지에 들어가지 않으면 앞 문단, 표, 뒷 문단 순으로 나눠 보낸다. `data_table` 한 화면에는 머리글을 제외하고 최대 100행을 보여 준다. 멘션이 있는 표는 이름이 보이도록 마크다운으로 둔다.
 - 리치 RFC 층 2(블록+파일 한 메시지)가 이 층에 붙는다.
 
 ### 3.7 W1 — 웹 검색과 출처
@@ -426,7 +427,7 @@ Slack 이 그룹 DM 의 멘션을 `app_mention` 으로도 보내는지는 문서
 **보안**
 
 - 비공개 주소는 여전히 Keeper 에게 주지 않는다. masc 가 토큰으로 받는다. `Slack_rest_client.download_private_file` 은 slack.com 밖으로 토큰을 보내지 않는다.
-- 남이 올린 파일은 내려받지도 않는다(길 3). 손님 파일은 손님 walk 가 턴 시작 때 읽는다(§3.4).
+- 남이 올린 파일은 내려받지도 않는다(길 3). 손님 파일은 손님의 턴이 턴 시작 때 읽는다(§3.4).
 - 쓴 사람은 파일이 달린 글을 쓴 사람이다. `Slack_file_object` 에는 올린 사람 칸이 없다. 주인이 남의 파일을 자기 글로 다시 공유하면 주인 파일로 본다. 그 파일을 고른 사람이 주인이기 때문이다.
 
 **고르지 않은 길**
@@ -462,7 +463,7 @@ Slack 이 그룹 DM 의 멘션을 `app_mention` 으로도 보내는지는 문서
 | S1 | 링크 펼침 끄기. #60317 | 보낸 본문 두 곳 모두 두 칸이 `false` 다. URL 이 든 Keeper 답에 미리보기가 없다 |
 | R1a | Slack 표기 읽기. #60318 | `a &lt; b <#C1\|general> <!here> <https://x\|x 문서>` 가 `a < b #general @here [x 문서](https://x)` 로 Keeper 에게 간다. 스레드 읽기도 같다 |
 | E1 | 턴 상태 반응 | 채널 멘션 하나에 👀→⏳→✅ 가 차례로 보이고 끝나면 ✅ 만 남는다. 실패는 ❌, 멈춤은 ⏹️ 다. `[slack.status_reactions]` 에 더한 이모지도 같이 달리고 떨어진다. 반응 실패는 operation 상태를 바꾸지 않는다 |
-| F1 | 받은 파일 모두 읽기(리치 RFC 층 5b) | PDF·CSV·PNG 를 보낸 턴에서 Keeper 가 셋의 내용을 말한다. 손님이 올린 CSV 는 손님 walk 가 읽고, 주인 턴의 스레드 읽기에는 이름·종류·크기 한 줄만 있다 |
+| F1 | 받은 파일 모두 읽기(리치 RFC 층 5b) | PDF·CSV·PNG 를 보낸 턴에서 Keeper 가 셋의 내용을 말한다. 손님이 올린 CSV 는 손님의 턴이 읽고, 주인 턴의 스레드 읽기에는 이름·종류·크기 한 줄만 있다 |
 | E2 | 사람 반응을 입력으로 | Keeper 답에 👍 를 달면 Keeper 턴이 열리고 입력에 그 반응이 있다. 다른 메시지 반응과 다른 Keeper 앱의 E1 반응으로는 턴이 안 열린다. 워크스페이스가 만든 이모지를 Keeper 가 이름으로 찾아 단다 |
 | R2a | 답 차트 | ` ```chart ` 가 든 답이 한 메시지에 `data_visualization` 으로 그려진다 |
 | R2b | 블록과 파일을 한 메시지로(리치 RFC 층 2) | 리치 RFC §5 층 2 의 확인 줄 |

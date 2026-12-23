@@ -22,10 +22,10 @@ rejected atomically, including when another client creates it after your list
 was loaded. The web save does not replace an existing snapshot.
 
 To restore, choose the snapshot, open its restore confirmation, review its scope
-and confirm. The server saves `runtime.toml` first. When the file does not take
-the settings of the preset, nothing is changed, `_autosave` included, and the
-answer gives the reason. Otherwise `_autosave` now holds the configuration from
-before the restore, and the server applies the prompts and the Keeper
+and confirm. The server keeps the configuration from before the restore as
+`_autosave` and saves `runtime.toml`. When the file does not take the settings of
+the preset, nothing is changed: `_autosave` is again the one it was, and the
+answer gives the reason. Otherwise the server applies the prompts and the Keeper
 instructions. Every later restore replaces that one backup. Inspect the result
 for each surface: a restore can still skip a Keeper or a prompt.
 
@@ -40,7 +40,10 @@ A workspace or credential change invalidates the old selection and confirmation.
 selected preset holds, `n` saves the current settings, and `r` rereads. `a` opens
 the detail of the preset, and a second `a` there restores it. `Esc` cancels. The
 detail then says what was applied, each prompt or Keeper that was skipped and
-why, or why the restore failed.
+why, or why the restore failed. When no answer came, it says that the outcome is
+not known: the server may have restored the preset, or be at it still. `r` rereads
+the detail, and its `saved_settings` compares the preset with the settings now.
+No other restore goes out until the last one is answered.
 The chat commands also support `/preset`, `/preset show <name>`,
 `/preset save <name> [description]` and `/preset restore <name>`, which restores
 without asking.

@@ -22016,6 +22016,18 @@ let test_timeout_detail_retryable_and_update_parity () =
     (contains_sub ~needle:"secret1234567890abcdef" ~haystack:summary_en);
   Alcotest.(check bool) "http_error_detail scrubs bearer secret" false
     (contains_sub ~needle:"secret1234567890abcdef" ~haystack:detail_s);
+  let long_reason = String.concat " " (List.init 60 (Printf.sprintf "table%d")) in
+  Alcotest.(check string) "http_error_detail gives the whole reason of an answer without a code"
+    ("HTTP 400: " ^ long_reason)
+    (Msg.http_error_detail
+       (Msg.Http_error
+          {
+            status = 400;
+            body =
+              Yojson.Safe.to_string
+                (`Assoc [ ("ok", `Bool false); ("error", `String long_reason) ]);
+            api_error = None;
+          }));
   let utf8_body = String.concat "" (List.init 120 (fun _ -> "한글")) in
   let utf8_detail =
     Msg.http_error_detail
@@ -32511,6 +32523,11 @@ let () =
               Alcotest.(check (pair bool bool)) "the second [a] restores beta"
                 (true, false)
                 (restores_beta cmds_sent, asks m_sent);
+              Alcotest.(check (triple bool bool bool))
+                "no other restore goes out before the answer" (true, false, false)
+                ( detail_says "서버의 답을 기다립니다" m_sent
+                , restores_beta (snd (press "a" m_sent))
+                , restores_beta (snd (run_slash m_sent "/preset restore beta")) );
               let why =
                 "runtime.exact_output_lanes.librarian_exact: no account that is \
                  on answers step 1, so connect one of codex or turn it on"
@@ -32546,6 +32563,42 @@ let () =
                 (true, true)
                 ( detail_says why m_failed
                 , detail_says why (fst (press "r" m_failed)) );
+              List.iter
+                (fun (label, error, says) ->
+                  let m, cmds =
+                    Update.step ~now:t0 m_sent
+                      (Msg.Http_reply
+                         {
+                           epoch = m_sent.epoch;
+                           reply =
+                             Msg.Reply_preset_restore
+                               { name = "beta"; result = Error error };
+                         })
+                  in
+                  Alcotest.(check (triple bool bool bool))
+                    (label ^ " is no failed restore, and the settings are read again")
+                    (true, false, true)
+                    ( detail_says says m
+                    , detail_says "복원하지 못했습니다" m
+                    , List.exists
+                        (function
+                          | Cmd.Http_get { req = Cmd.Get_presets; _ } -> true
+                          | _ -> false)
+                        cmds ))
+                [
+                  ( "a late answer"
+                  , Msg.Transport
+                      (Health.Timeout_detail
+                         {
+                           phase = Health.Timeout_response;
+                           after_sec = Some 12.0;
+                           path = Some Wire_runtime.preset_restore_path;
+                         })
+                  , "복원됐는지 알 수 없습니다" );
+                  ( "an answer nobody can read"
+                  , Msg.Decode_error "report: no field runtime"
+                  , "복원했습니다" );
+                ];
               let m_done =
                 answered m_sent
                   (Msg.Reply_preset_restore

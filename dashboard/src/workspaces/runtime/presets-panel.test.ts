@@ -126,7 +126,7 @@ interface Serve {
   readonly answer: (url: string, body: unknown) => Response | Promise<Response>
   readonly catalog?: unknown
   readonly unreadable?: readonly unknown[]
-  readonly showOf?: (name: string) => Response
+  readonly showOf?: (name: string) => Response | Promise<Response>
 }
 
 function serve(options: Serve | Serve['answer']) {
@@ -531,6 +531,26 @@ describe('Runtime → Prompts → 프리셋', () => {
     await vi.waitFor(() => expect(container.querySelector('[data-testid="preset-restore-report"]')?.textContent).toContain('default'))
     click('[data-testid="preset-restore-report"] button')
     await vi.waitFor(() => expect(container.querySelector('[data-testid="preset-restore-report"]')).toBeNull())
+  })
+
+  it('takes no answer to the question before the preset is read again', async () => {
+    let asked = false
+    let answerRead = () => {}
+    serve({
+      answer: () => jsonResponse(restored('default')),
+      showOf: (name) => {
+        const shown = jsonResponse({ data: { preset: gqlPresetDetail(show(name)) } })
+        return asked ? new Promise<Response>(resolve => { answerRead = () => resolve(shown) }) : shown
+      },
+    })
+    await open('default')
+    asked = true
+    click('[data-testid="preset-restore"]')
+    await flushUi()
+    const go = () => container.querySelector<HTMLButtonElement>('[data-testid="preset-restore-go"]')
+    expect(go()?.disabled).toBe(true)
+    answerRead()
+    await vi.waitFor(() => expect(go()?.disabled).toBe(false))
   })
 
   it('prevents another preset write after selection or view changes and shows why a restore was refused', async () => {

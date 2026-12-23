@@ -717,7 +717,12 @@ let read_profile_snapshot_from_paths ~after_read ~base_path ~keepers_dir toml_pa
     snapshot
 ;;
 
+(* Listing the declarations directory, reading each file and comparing the
+   bytes with the held snapshot are one pool job. The directory also holds the
+   Keepers' running state, so its listing alone is long enough to hold the main
+   domain's other fibers. *)
 let read_keeper_profile_snapshot_with ~after_read ~base_path =
+  Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ @@ fun () ->
   let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
   Keeper_types_profile_toml.keeper_toml_paths keepers_dir
   |> read_profile_snapshot_from_paths ~after_read ~base_path ~keepers_dir
@@ -725,6 +730,7 @@ let read_keeper_profile_snapshot_with ~after_read ~base_path =
 let read_keeper_profile_snapshot = read_keeper_profile_snapshot_with ~after_read:ignore
 
 let read_available_keeper_profile_snapshot ~base_path =
+  Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ @@ fun () ->
   let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
   Option.map (read_profile_snapshot_from_paths ~after_read:ignore ~base_path ~keepers_dir)
     (Keeper_types_profile_toml.keeper_toml_files keepers_dir)

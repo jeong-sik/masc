@@ -349,7 +349,13 @@ let validate_current_meta_file_result path : (unit, current_meta_rejection) resu
        | Error detail -> Error (Not_current detail))
 ;;
 
+(* The Keeper directory also holds each Keeper's databases, locks and logs, so
+   a listing is many times longer than the roster it yields. Reading the names
+   and picking the roster out of them is one pool job: on a fiber of the main
+   domain both would hold every other fiber for as long as the directory is
+   long. The read-only listings below are pool jobs for the same reason. *)
 let persisted_keeper_names_result config =
+  Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ @@ fun () ->
   let dir = keeper_dir config in
   match Safe_ops.list_dir_safe dir with
   | Error e ->
@@ -430,12 +436,14 @@ let persisted_keeper_names_of_entries entries =
 ;;
 
 let persisted_keeper_names_read_only_result config =
+  Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ @@ fun () ->
   let open Result.Syntax in
   let* _, entries = retained_root_entries_read_only_result config in
   Ok (persisted_keeper_names_of_entries entries)
 ;;
 
 let persisted_keeper_names_in_base_path_read_only_result ~base_path =
+  Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ @@ fun () ->
   let open Result.Syntax in
   let* _, entries =
     retained_root_entries_in_dir_read_only_result
@@ -445,6 +453,7 @@ let persisted_keeper_names_in_base_path_read_only_result ~base_path =
 ;;
 
 let retained_keeper_names_read_only_result config =
+  Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ @@ fun () ->
   let open Result.Syntax in
   let* dir, entries = retained_root_entries_read_only_result config in
   let* names =
@@ -569,6 +578,7 @@ let persisted_keeper_for_mention_target config ~mention_target =
 ;;
 
 let configured_keeper_names config =
+  Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ @@ fun () ->
   Keeper_types_profile.discover_keepers_toml
     (Config_dir_resolver.keepers_dir_for_base_path
        ~base_path:config.Workspace.base_path)

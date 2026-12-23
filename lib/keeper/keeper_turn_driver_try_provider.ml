@@ -4543,6 +4543,7 @@ let run_try_provider_attempt ?continuation_checkpoint ~(state : attempt_state) (
             | None, false -> Ok (config, checkpoint, input), None
             | None, true ->
               (match Keeper_request_execution.prepare
+                  ~first_message:(Keeper_turn_history.front_first_message ctx.history_front)
                   ?on_scope_ready:(Option.map (fun ready ~call_id ->
                     ready ~runtime_id:ctx.runtime_id ~execution:(Types_core.Native_execution {call_id})) ctx.on_request_execution_ready)
                   ~base_path:ctx.base_path
@@ -5324,8 +5325,7 @@ let run_try_provider_with_truncation_recovery
     | None -> attempt ()
   in
   let thinking_can_be_disabled = retry_without_thinking_admitted candidate in
-  if not (native_retry_allowed ctx) then first_result, checkpoint_after, success_sample
-  else match
+  match
     truncation_recovery
       ~enable_thinking:ctx.enable_thinking
       ~thinking_can_be_disabled
@@ -5333,6 +5333,9 @@ let run_try_provider_with_truncation_recovery
       ~checkpoint:checkpoint_after
   with
   | Recovery_not_applicable -> first_result, checkpoint_after, success_sample
+  (* Asked last: the answer can take a read of the whole history. *)
+  | (Retry_without_thinking _ | Drop_rejected_response _) when not (native_retry_allowed ctx) ->
+    first_result, checkpoint_after, success_sample
   | Retry_without_thinking continuation_checkpoint ->
     let cut = match ctx.native_binding with
       | None -> Ok None
@@ -5341,7 +5344,10 @@ let run_try_provider_with_truncation_recovery
           ~binding ~front:ctx.history_front ~checkpoint:continuation_checkpoint ()
         |> Result.map Option.some in
     (match cut with
-     | Error detail -> Error (Agent_core.Error.Internal detail), checkpoint_after, success_sample
+     | Error detail ->
+       Log.Keeper.warn ~keeper_name:ctx.keeper_name
+         "the answer cut at max_tokens is not asked again without thinking: %s" detail;
+       first_result, checkpoint_after, success_sample
      | Ok native_retired_history_cut ->
     emit_runtime_manifest ctx
       ~status:"max_tokens_continuation"

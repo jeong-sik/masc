@@ -76,9 +76,9 @@ val tool_name : string
 (** Returns the live history tail strictly after the most recent inline
     compaction anchor ({!Runtime_model_input_tail_window.is_compaction_anchor}),
     or [history] unchanged when no compaction anchor message is present.
-    Used by [History_carry] so non-Anthropic tool discovery stays append-only
-    within a compaction epoch while resetting cleanly across compaction
-    boundaries. *)
+    Used by [History_carry] so non-Anthropic tool discovery resets cleanly
+    across compaction boundaries. [history] is what the turn holds: a tool
+    called only before that is not carried. *)
 val live_tail_after_compaction_anchor
   :  Agent_core.Types.message list
   -> Agent_core.Types.message list

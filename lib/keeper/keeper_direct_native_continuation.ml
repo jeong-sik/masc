@@ -227,15 +227,19 @@ let as_the_turn_holds_it front messages =
   Keeper_turn_history.from_front front messages
   |> Option.to_result ~none:"native call is not of the history this turn read"
 
-(* [messages] is a list from [front] on. *)
-let retains_settled_results binding ~front (call : Native.t) messages results =
-  let* seed = load_checkpoint binding call.seed_checkpoint in
-  let* seed = as_the_turn_holds_it front seed.messages in
-  Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
-    Keeper_native_result_retention.retains ~seed ~messages ~results)
-  |> Result.map_error (fun error ->
-    "a settled native ToolResult holds media that does not decode: "
-    ^ Agent_core.Error.to_string (Agent_core.Error.Media error))
+(* [messages] is a list from [front] on. A call that settled no tool has
+   nothing to compare, so its history is not read. *)
+let retains_settled_results binding ~front (call : Native.t) ~messages = function
+  | [] -> Ok true
+  | results ->
+    let* seed = load_checkpoint binding call.seed_checkpoint in
+    let* seed = as_the_turn_holds_it front seed.messages in
+    let* messages = messages () in
+    Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
+      Keeper_native_result_retention.retains ~seed ~messages ~results)
+    |> Result.map_error (fun error ->
+      "a settled native ToolResult holds media that does not decode: "
+      ^ Agent_core.Error.to_string (Agent_core.Error.Media error))
 
 let load ~binding =
   let* observed = state binding in
@@ -273,18 +277,25 @@ let authorize_incomplete_response_cut ~binding ~front ~checkpoint () =
   Ok {observed;proof}
 
 let binding_effect_observation ~binding =
-  let settled =
-    let* admission = load ~binding in
-    match admission with
-    | No_pending -> Ok true
-    | Resume _ -> Ok false
-    | Terminal_pending (call, ({Agent.recovery=Retire; _} as disposition)) ->
+  let keeps_its_results (call : Native.t) disposition =
+    match disposition with
+    | {Agent.recovery=Operator_repair_required Effect_outcome_unknown; _} -> Ok false
+    | {Agent.recovery=Retire; _} ->
       let* terminal = retired_evidence binding call disposition in
-      let* checkpoint = load_checkpoint binding call.checkpoint in
       retains_settled_results binding ~front:Keeper_turn_history.starts_whole call
-        checkpoint.messages terminal.settled_tool_results
-    | Terminal_pending
-        (_, {Agent.recovery=Operator_repair_required Effect_outcome_unknown; _}) -> Ok false in
+        ~messages:(fun () -> load_checkpoint binding call.checkpoint
+          |> Result.map (fun (checkpoint : Agent_core.Checkpoint.t) -> checkpoint.messages))
+        terminal.settled_tool_results in
+  let settled =
+    let* observed = state binding in
+    match observed with
+    | Native.No_native_call -> Ok true
+    | Native.Active call ->
+      let* terminal = reconcile_terminal binding call in
+      (match terminal with
+       | None -> Ok false
+       | Some terminal -> keeps_its_results call terminal.disposition)
+    | Native.Terminal_unacknowledged (call, disposition) -> keeps_its_results call disposition in
   match settled with
   | Ok true ->
     Keeper_provider_attempt_effect.No_effect_observed
@@ -491,21 +502,20 @@ let prepare ~binding ~front ~runtime_id ~config ~agent_core_checkpoint ~input ~a
         let* seed = call_checkpoint binding config agent_ref in
         let* () = match predecessor with
           | Native.Terminal_unacknowledged (previous, ({Agent.recovery=Retire; _} as disposition)) ->
-            let* settled = load_checkpoint binding previous.checkpoint in
             let* terminal = retired_evidence binding previous disposition in
-            let* retained = retains_settled_results binding ~front previous seed.messages
-                terminal.settled_tool_results in
+            let* retained = retains_settled_results binding ~front previous
+                ~messages:(fun () -> Ok seed.messages) terminal.settled_tool_results in
             let* () = if retained then Ok ()
               else Error "next native call is missing a canonically settled ToolResult" in
-            let* expected = match retired_history_cut with
-              | None -> Ok settled.messages
-              | Some cut -> Keeper_input_history_cut.cut_checkpoint cut.proof
-                  |> Result.map (fun checkpoint -> checkpoint.Agent_core.Checkpoint.messages) in
-            let* expected = as_the_turn_holds_it front expected in
-            if not terminal.has_tool_attempts
-               || List_util.is_prefix ~equal:( = ) expected seed.messages
-            then Ok ()
-            else Error "next native call does not retain the settled call's exact history"
+            if not terminal.has_tool_attempts then Ok ()
+            else
+              let* expected = match retired_history_cut with
+                | None -> load_checkpoint binding previous.checkpoint
+                | Some cut -> Keeper_input_history_cut.cut_checkpoint cut.proof in
+              let* expected = as_the_turn_holds_it front expected.Agent_core.Checkpoint.messages in
+              if List_util.is_prefix ~equal:( = ) expected seed.messages
+              then Ok ()
+              else Error "next native call does not retain the settled call's exact history"
           | Native.No_native_call -> Ok ()
           | Native.Active _
           | Native.Terminal_unacknowledged

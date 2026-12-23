@@ -377,8 +377,9 @@ module Tool_name_set = Set.Make (String)
 (* Scope [History_carry] discovery to the current compaction epoch: if [history]
    carries one or more inline compaction anchor messages, discard everything up
    through the latest anchor so accumulated non-Anthropic MCP schemas reset
-   cleanly across compaction boundaries while staying strictly append-only
-   within an epoch (never busting prompt cache mid-epoch). *)
+   cleanly across compaction boundaries. Within an epoch the set grows until a
+   turn starts its history past the call that loaded a tool: that turn drops
+   the tool and writes the provider's cache prefix once more. *)
 let live_tail_after_compaction_anchor (history : Agent_core.Types.message list) =
   let rec walk last_after = function
     | [] -> last_after

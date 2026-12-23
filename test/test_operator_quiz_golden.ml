@@ -86,7 +86,7 @@ let test_lines () =
       answered "s1" [ "q1", response; "q2", P.Response.Wrote "w" ] ])) heads;
   (* Before there is an answer nothing about a grade is accepted. *)
   explore 1 (List.rev [ opened "s1"; posed "s1" "q1" choices ]);
-  finish [ "accepted"; "refused: grade_requested"; "refused: disputed"; "refused: judged"; "refused: grade_failed"; "refused: grade"; "refused: dispute";
+  finish [ "accepted"; "refused: GradeRequested"; "refused: disputed"; "refused: Judged"; "refused: GradeFailed"; "refused: grade"; "refused: dispute";
     "verdict correct"; "verdict incorrect"; "verdict skipped"; "verdict awaiting_judgment"; "verdict void"; "stands: waits"; "stands: disputable" ]
 let test_choices () =
   let rec lists n = if n = 0 then [ [] ] else [] :: List.concat_map (fun c -> List.map (fun l -> c :: l) (lists (n - 1))) [ "a"; "b"; "c" ] in

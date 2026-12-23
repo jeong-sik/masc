@@ -1156,9 +1156,12 @@ curl -fsS -X POST "$SERVER/api/v1/keepers/$KEEPER/memory/act" \
 
 ### 5-6. 모델 설정 새로 만들기
 
-**옮기지 않아도 됩니다.** 0.89.0은 0.88.0이 쓰던 `[models]`, `[model_sets]`,
-`[<계정>.<모델>]`, `[runtime.lanes]` 표와 내부 작업의 `slots`를 읽고, Keeper는 쓰던 모델로
-계속 답합니다. 다만 레인을 고치던 화면은 없어졌습니다. 새 **모델** 화면은
+**Keeper가 답하는 모델은 옮기지 않아도 됩니다.** 0.89.0은 0.88.0이 쓰던 `[models]`,
+`[model_sets]`, `[<계정>.<모델>]`, `[runtime.lanes]` 표와 내부 작업의 `slots`를 읽고,
+Keeper는 쓰던 모델로 계속 답합니다. 사람들이 자기 계정으로 쓰는 모델은 다릅니다. 내장
+카탈로그에 없는 것은 [3-7](#먼저-고쳐야-하는-것)대로 옮겨야 합니다.
+
+다만 레인을 고치던 화면은 없어졌습니다. 새 **모델** 화면은
 [계정과 순서](models.md)만 고칩니다. 옛 파일로는 이렇게 보입니다.
 
 - 순서가 하나도 없으면 「설정 파일에 모델이 옛 방식으로 적혀 있어 여기에 순서로 나오지
@@ -1183,7 +1186,8 @@ curl -fsS -X POST "$SERVER/api/v1/keepers/$KEEPER/memory/act" \
 
 1. 옛 파일을 옆에 두고 기본 파일을 놓습니다. 마지막 줄은 옛 파일이 0.88.0의 기본 파일과
    다른 곳을 표 이름과 함께 보여 줍니다. 0.88.0보다 먼저 만든 파일이면 그때의 기본값도
-   섞여 나옵니다.
+   섞여 나옵니다. `ln`이 `File exists`로 끝나면 옛 파일을 이미 옆에 둔 것이고,
+   `runtime.toml`은 바뀌지 않습니다.
 
    ```sh
    # [새로-1]
@@ -1191,24 +1195,28 @@ curl -fsS -X POST "$SERVER/api/v1/keepers/$KEEPER/memory/act" \
    RAW=https://raw.githubusercontent.com/jeong-sik/masc
    curl -fsSL -o "$TOOLS/runtime-0.89.0.toml" "$RAW/v0.89.0/config/runtime.toml" &&
    curl -fsSL -o "$TOOLS/runtime-0.88.0.toml" "$RAW/v0.88.0/config/runtime.toml" &&
-   mv -n "$C/runtime.toml" "$C/runtime.toml.before-orders" &&
-   cp -n "$TOOLS/runtime-0.89.0.toml" "$C/runtime.toml"
+   cp "$TOOLS/runtime-0.89.0.toml" "$C/runtime.toml.new" &&
+   ln "$C/runtime.toml" "$C/runtime.toml.before-orders" &&
+   mv -f "$C/runtime.toml.new" "$C/runtime.toml"
    diff -U0 -F '^\[' "$TOOLS/runtime-0.88.0.toml" "$C/runtime.toml.before-orders"
    ```
 
 2. `+`로 시작하는 줄이 쓰던 값입니다. 그 가운데 **모델과 상관없는 것**을 새 파일의 같은
    표에 옮겨 적습니다. 빠뜨리면 기본값으로 돌아갑니다. `[voice]`나 `[[media_readers]]`처럼
-   기본 파일에 없던 표는 통째로 옮깁니다. `[providers]`, `[models]`, `[model_sets]`,
-   `[<계정>.<모델>]`과 `[runtime]`으로 시작하는 모델 표는 옮기지 않습니다. 아래 넷만
-   다릅니다.
+   기본 파일에 없던 표는 통째로 옮깁니다. 모델을 정하는 표(`[providers]`, `[models]`,
+   `[model_sets]`, `[runtime]`과 그 아래 표, `[<계정>.<모델>]`)는 아래 넷을 빼고 옮기지
+   않습니다.
    - 직접 고친 Fusion 프리셋은 옮기고, 모델 자리에 순서 이름 `main`을 적습니다.
    - Add-on 작업의 `[runtime.addon_exact_lanes]` 표는 `slots`와 `thinking`을 빼고 옮깁니다.
-     표가 없으면 그 작업은 돌지 않습니다.
+     그러면 기본 순서를 따릅니다. 남는 키가 없어도 표 이름은 적습니다. 표가 없으면 그
+     작업은 돌지 않습니다.
    - 3-7에서 적은 `[runtime.services]` 표는 그대로 옮깁니다.
    - 사람들이 자기 로그인이나 API 키를 연결해 쓰는 서버라면, 그 서비스의
      `[providers.<이름>]` 표와 딸린 표를 옛 파일에서 이름 그대로 옮기고 `model-set` 줄은
-     뺍니다. `[providers.glm-coding]`에는 `max-concurrent = 4`를 더합니다. 없으면 3번의
-     검사가 파일을 거절합니다. Claude Code와 Codex는 새 파일에 이미 있으니
+     뺍니다. `[providers.glm-coding]`에는 `max-concurrent = 4`를 더합니다. 0.88.0 기본
+     파일이 모델마다 적던 값이니, 고쳐 썼다면 그 값을 적습니다. 그 표의
+     `admission-priority-run-limit`는 이 값이 있어야 해서, 없으면 3번의 검사가 파일을
+     거절합니다. Claude Code와 Codex는 새 파일에 이미 있으니
      `[providers.claude-code]`와 `[providers.codex]`의 이름만 옛 이름으로 바꿉니다. 0.88.0
      기본 파일에서는 `claude_code`와 `codex_subscription`이었습니다. 옛 이름이 없으면 그
      사람들의 계정으로 도는 Keeper가 답하지 못합니다.

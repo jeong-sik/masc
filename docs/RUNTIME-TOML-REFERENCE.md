@@ -34,7 +34,11 @@ Related documents, so this one does not repeat them:
 
 An unknown key in any of these tables refuses the file. The server also reads files
 that say which model answers in `[models]`, `[<account>.<model>]` and `[runtime.lanes]`
-tables; this page does not describe those. The readers are
+tables. Their keys, and what refuses them, are in
+[this page as of 0.88.0](https://github.com/jeong-sik/masc/blob/v0.88.0/docs/RUNTIME-TOML-REFERENCE.md);
+the `[model_sets.<name>]` table an account takes with `model-set` is in that version's
+[config/runtime.toml](https://github.com/jeong-sik/masc/blob/v0.88.0/config/runtime.toml).
+The readers are
 `lib/runtime/runtime_toml_providers.ml` (§2), `runtime_toml_services.ml` (§3),
 `runtime_toml_orders.ml` (§4 to §6) and `runtime_toml.ml` (§5, §6); the ranges of
 numbers are in `runtime_number_key.ml`, and what each protocol can carry in
@@ -1083,6 +1087,7 @@ the Models screen, run `masc setup` or `masc runtime-resume` once, or restart th
 | no `[runtime].default`; a `default`, a `spare` or an assignment whose name nothing has | a Keeper without an order has nobody to call |
 | `[runtime].max-context` in a file without steps | there is no window to narrow |
 | an unknown job name; `enabled = false` on `hitl_auto_judge` or `board_attention_exact`; `librarian_memory` on without `max_output_tokens` | §6 |
+| `slots` or `thinking` beside `steps` in a job's table | a step names its model and says how it thinks |
 | an official client in a step of a job that is on, whose account declares no `max-concurrent` | `Exact_lane_cli_slot_seats_undeclared`: the job cannot bound the client processes it starts (§6) |
 | the step of a media seat that no account that is on answers | nobody to call |
 

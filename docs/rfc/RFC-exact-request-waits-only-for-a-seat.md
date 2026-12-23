@@ -220,7 +220,7 @@ official client 의 자리:
 
 - official client 계정이 `max-concurrent` 를 선언하면 그 계정의 실행이 모두 자리를 센다. Exact 의 CLI slot 과 Keeper 턴이 같이 센다.
 - 수는 계정 표에 하나만 적는다. 계정의 모델이 모두 이 수를 나눠 쓴다.
-- official client 계정도 `admission-priority-run-limit` 를 선언할 수 있다. 그 계정이 `max-concurrent` 를 선언했을 때다. HTTP 계정과 같은 규칙이다.
+- official client 계정도 `admission-priority-run-limit` 를 선언할 수 있다. 그 계정이 `max-concurrent` 를 선언했을 때다. HTTP 계정과 같은 규칙이다. 아직 구현하지 않았다. 지금은 거절한다(§1.5).
 - Keeper 턴의 watchdog 은 자리를 기다리는 동안을 멈춤으로 세지 않는다. HTTP 허가 대기와 같은 신호(`permit_wait`)를 official client 의 자리 대기에도 쓴다(`keeper_turn_driver_try_provider.ml` 855~862행).
 
 설정을 만드는 쪽:

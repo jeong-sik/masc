@@ -87,7 +87,7 @@ lane 은 `librarian_exact`(working-context pass)이고, 센 값은 `completion.s
 
 ### 3.1 슬롯은 runtime 을 가리키는 id 하나다
 
-lane 은 `steps` 하나만 적는다. 칸마다 답하는 계정까지 펼친 것이 슬롯 목록이다. 적힌 순서가 시도 순서다.
+lane 은 `steps` 하나만 적는다. 칸마다 답하는 계정까지 펼친 것이 슬롯 목록이다. 적힌 순서가 시도 순서다. `cli_slots` 는 hard cut 이라 모르는 키로 거절된다.
 
 ```toml
 [runtime.exact_output_lanes.librarian_exact]

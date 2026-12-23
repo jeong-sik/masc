@@ -265,6 +265,15 @@ val receipt_operator_disposition :
     Returns [Some (kind, reason)] when both are present and recognized;
     [None] when either field is missing, null, or unrecognized. *)
 
+type intervention =
+  | Review_effect of Keeper_terminal_reason.effect_review_reason
+  | Repair_configuration
+
+val intervention_disposition :
+  intervention -> operator_disposition_kind * operator_disposition_reason
+(** The action a live failure establishes on its own. The receipt writer
+    and the roster use the same mapping even when the append failed. *)
+
 val effect_review_of_disposition :
   operator_disposition_kind * operator_disposition_reason ->
   Keeper_terminal_reason.effect_review_reason option

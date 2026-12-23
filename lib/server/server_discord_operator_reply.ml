@@ -54,10 +54,6 @@ let string_field name fields =
   | Some (`String value) when String.trim value <> "" -> Ok value
   | _ -> Error ("missing or invalid " ^ name)
 
-let body_fields ~expected = function
-  | `Assoc fields when List.sort String.compare (List.map fst fields) = expected -> Ok fields
-  | _ -> Error "invalid Discord reply request fields"
-
 (* A reply is text, files with or without text, or one voice message.
    Discord allows no text on a voice message. *)
 let content_field ~files fields =
@@ -75,19 +71,12 @@ let content_field ~files fields =
 (* The file fields are optional and read as the Keeper's post tool reads them.
    Every other field is required, and nothing else is accepted. *)
 let request_of_json json =
-  let* file_fields, json =
-    match json with
-    | `Assoc fields ->
-      let file_fields, rest =
-        List.partition
-          (fun (name, _) -> List.mem name Keeper_surface_post.discord_file_keys)
-          fields
-      in
-      Ok (file_fields, `Assoc rest)
-    | _ -> Error "invalid Discord reply request fields"
+  let* fields =
+    Json_decode_fields.object_fields ~context:"Discord reply request"
+      ~required:["operation_id"; "keeper_name"; "chat_id"; "content"]
+      ~optional:Keeper_surface_post.discord_file_keys json
   in
-  let* fields = body_fields ~expected:["chat_id"; "content"; "keeper_name"; "operation_id"] json in
-  let* files = Keeper_surface_post.discord_files_of_fields file_fields in
+  let* files = Keeper_surface_post.discord_files_of_fields fields in
   let* raw_id = string_field "operation_id" fields in
   let* operation_id = Keeper_operation_id.of_string raw_id in
   let* keeper_name = string_field "keeper_name" fields in
@@ -183,9 +172,9 @@ let terminal_line = function
 
 let decode_admission json =
   let* fields =
-    body_fields
-      ~expected:["actor"; "channel_id"; "chat_id"; "digest"; "keeper_name";
-                 "original_message_id"; "parent_channel_id"; "worker"] json
+    Json_decode_fields.object_fields ~context:"Discord reply admission"
+      ~required:["actor"; "keeper_name"; "chat_id"; "digest"; "worker";
+                 "channel_id"; "original_message_id"; "parent_channel_id"] json
   in
   let* actor = string_field "actor" fields in
   let* keeper_name = string_field "keeper_name" fields in
@@ -536,7 +525,8 @@ let send_response ~sw ~root ~base_path ~actor ~operator ~resolve_origin ~is_curr
 
 let status_response ~root ~actor json =
   let operation_id =
-    let* fields = body_fields ~expected:["operation_id"] json in
+    let* fields = Json_decode_fields.object_fields ~context:"Discord reply status request"
+      ~required:["operation_id"] json in
     let* value = string_field "operation_id" fields in
     Keeper_operation_id.of_string value
   in

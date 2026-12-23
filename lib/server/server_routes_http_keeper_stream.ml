@@ -375,12 +375,11 @@ let parse_keeper_chat_stream_request ?base_path ~media_store body_str =
     let open Result.Syntax in
     let json = Yojson.Safe.from_string body_str in
     let* fields =
-      match json with
-      | `Assoc fields ->
-        let allowed =
-          [ "request_id"
-          ; "name"
-          ; "message"
+      Json_decode_fields.object_fields
+        ~context:"request body"
+        ~required:[ "request_id"; "name" ]
+        ~optional:
+          [ "message"
           ; "user_blocks"
           ; "turn_instructions"
           ; "surface_context"
@@ -392,26 +391,12 @@ let parse_keeper_chat_stream_request ?base_path ~media_store body_str =
           ; "since_seq"
           ; "admission_intent"
           ]
-        in
-        let keys = List.map fst fields in
-        if List.length keys <> List.length (List.sort_uniq String.compare keys)
-        then Error "request body must contain unique fields"
-        else
-          (match List.find_opt (fun key -> not (List.mem key allowed)) keys with
-           | None -> Ok fields
-           | Some key ->
-             Error
-               (Printf.sprintf
-                  "request body field %s is undeclared; accepted fields: %s"
-                  key
-                  (String.concat ", " allowed)))
-      | _ -> Error "request body must be a JSON object"
+        json
     in
     let required_string key =
-      match List.assoc_opt key fields with
-      | Some (`String value) -> Ok value
-      | Some _ -> Error (key ^ " must be a string")
-      | None -> Error (key ^ " is required")
+      match List.assoc key fields with
+      | `String value -> Ok value
+      | _ -> Error (key ^ " must be a string")
     in
     let optional_string key =
       match List.assoc_opt key fields with
@@ -421,11 +406,11 @@ let parse_keeper_chat_stream_request ?base_path ~media_store body_str =
     in
     let* admission_intent = match List.assoc_opt "admission_intent" fields with
       | None -> Ok Queue_only
-      | Some (`Assoc values) ->
-        let keys = List.map fst values in
-        if List.sort String.compare keys <> List.sort String.compare ["kind"; "control_token"; "interrupt_token"; "operation_id"] then
-          Error "admission_intent requires exactly kind, control_token, interrupt_token, operation_id"
-        else
+      | Some intent ->
+        let* values =
+          Json_decode_fields.object_fields ~context:"admission_intent"
+            ~required:["kind"; "control_token"; "interrupt_token"; "operation_id"] intent
+        in
         let optional key = match List.assoc_opt key values with
           | Some `Null -> Ok None
           | Some (`String value) when String.trim value <> "" -> Ok (Some value)
@@ -444,8 +429,7 @@ let parse_keeper_chat_stream_request ?base_path ~media_store body_str =
           | None, Some id -> Keeper_chat_operation.Operation_id.of_string id
               |> Result.map (fun id -> Some (Keeper_owner_registry.Direct_operation_id id))
           | Some _, Some _ -> Error "interactive admission must name at most one exact interrupt target" in
-        Ok (Interactive {control_token; target})
-      | Some _ -> Error "admission_intent must be an object" in
+        Ok (Interactive {control_token; target}) in
     let* request_id = required_string "request_id" in
     let* request_id = Keeper_owner.Chat_operation.Operation_id.of_string request_id in
     let* name = required_string "name" |> Result.map String.trim in

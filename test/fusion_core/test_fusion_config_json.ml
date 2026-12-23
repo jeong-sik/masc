@@ -52,7 +52,7 @@ let test_preset_write () =
     Alcotest.(check (option (float 0.))) "numeric timeout" (Some 30.) preset.judge_timeout_s
 ;;
 
-let test_preset_json_refuses_unknown_and_missing_keys () =
+let test_preset_json_refuses_wrong_keys () =
   let base = preset_fields in
   let refuses label fields =
     match Fusion_config_json.preset_of_yojson (`Assoc fields) with
@@ -60,6 +60,7 @@ let test_preset_json_refuses_unknown_and_missing_keys () =
     | Ok _ -> Alcotest.failf "%s must be refused" label
   in
   refuses "an unknown key" (("temperature", `Float 0.2) :: base);
+  refuses "a repeated key" (("name", `String "other") :: base);
   refuses "a missing key" (List.remove_assoc "min_answered" base);
   refuses "a wrong type" (("min_answered", `String "1") :: List.remove_assoc "min_answered" base)
 ;;
@@ -72,7 +73,7 @@ let () =
         ] )
     ; ( "of_yojson"
       , [ Alcotest.test_case "decodes a complete preset write" `Quick test_preset_write
-        ; Alcotest.test_case "refuses unknown and missing keys" `Quick
-            test_preset_json_refuses_unknown_and_missing_keys
+        ; Alcotest.test_case "refuses unknown, repeated and missing keys" `Quick
+            test_preset_json_refuses_wrong_keys
         ] )
     ]

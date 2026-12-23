@@ -194,31 +194,25 @@ let count key : Yojson.Safe.t -> (int, string) result = function
     Error (key ^ " is not a count")
 ;;
 
-let keys_are expected fields =
-  List.equal String.equal (List.sort String.compare expected)
-    (List.sort String.compare (List.map fst fields))
-;;
-
 let read_answer text =
   let open Result.Syntax in
   let read (json : Yojson.Safe.t) =
-    match json with
-    | `Assoc fields when keys_are [ "id"; "operations" ] fields ->
-      let* () =
-        match List.assoc "id" fields with
-        | `String _ -> Ok ()
-        | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `Assoc _ | `List _ ->
-          Error "id is not a string"
-      in
-      (match List.assoc "operations" fields with
-       | `Assoc counts when keys_are [ "accepted"; "rejected" ] counts ->
-         let* accepted = count "accepted" (List.assoc "accepted" counts) in
-         let* rejected = count "rejected" (List.assoc "rejected" counts) in
-         Ok (Counted { accepted; rejected })
-       | `Assoc _ | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
-         Error "operations is not {accepted, rejected}")
-    | `Assoc _ | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
-      Error "the body is not {id, operations}"
+    let* fields =
+      Json_decode_fields.object_fields ~context:"the body" ~required:[ "id"; "operations" ] json
+    in
+    let* () =
+      match List.assoc "id" fields with
+      | `String _ -> Ok ()
+      | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `Assoc _ | `List _ ->
+        Error "id is not a string"
+    in
+    let* counts =
+      Json_decode_fields.object_fields ~context:"operations" ~required:[ "accepted"; "rejected" ]
+        (List.assoc "operations" fields)
+    in
+    let* accepted = count "accepted" (List.assoc "accepted" counts) in
+    let* rejected = count "rejected" (List.assoc "rejected" counts) in
+    Ok (Counted { accepted; rejected })
   in
   match Yojson.Safe.from_string text with
   | json ->

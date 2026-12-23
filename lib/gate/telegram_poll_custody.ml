@@ -36,32 +36,30 @@ let decode_cursor t body =
   let refused detail = Error (Cursor_refused detail) in
   let* json = Gate_rest_json.parse ~context:"telegram cursor" body
     |> Result.map_error (fun _ -> Cursor_refused "invalid or duplicate JSON") in
-  match Gate_rest_json.to_yojson json with
-  | `Assoc fields when List.length fields=5
-      && List.for_all (fun (name,_) -> List.mem name
-        ["schema_version";"bot_user_id";"generation";"next_offset";"observed_at"]) fields ->
-    if List.assoc_opt "schema_version" fields <> Some (`Int 1) then refused "schema_version"
-    else
-      let* () = match Option.bind (List.assoc_opt "bot_user_id" fields) integer64 with
-        | Some bot when bot=t.bot_user_id -> Ok ()
-        | Some _ -> refused "bot identity mismatch" | None -> refused "bot_user_id" in
-      let* generation = match Option.bind (List.assoc_opt "generation" fields) integer64 with
-        | Some n when n>=0L -> Ok n | Some _ | None -> refused "generation" in
-      let* next_offset = match List.assoc_opt "next_offset" fields with
-        | Some `Null -> Ok None
-        | Some value -> (match integer64 value with
-          | Some n when n>=0L -> Ok (Some n) | Some _ | None -> refused "next_offset")
-        | None -> refused "next_offset" in
-      let* observed_at = match List.assoc_opt "observed_at" fields with
-        | Some `Null -> Ok None
-        | Some (`Float n) when finite n -> Ok (Some n)
-        | Some (`Int n) when n>=0 -> Ok (Some (float_of_int n))
-        | Some _ | None -> refused "observed_at" in
-      (match next_offset,observed_at with
-       | None,None -> Ok {generation;observation=Unobserved}
-       | next_offset,Some observed_at -> Ok {generation;observation=Observed {next_offset;observed_at}}
-       | Some _,None -> refused "offset observation pairing")
-  | _ -> refused "cursor fields"
+  let* fields = Json_decode_fields.object_fields ~context:"telegram cursor"
+      ~required:["schema_version";"bot_user_id";"generation";"next_offset";"observed_at"]
+      (Gate_rest_json.to_yojson json)
+    |> Result.map_error (fun detail -> Cursor_refused detail) in
+  if List.assoc "schema_version" fields <> `Int 1 then refused "schema_version"
+  else
+    let* () = match integer64 (List.assoc "bot_user_id" fields) with
+      | Some bot when bot=t.bot_user_id -> Ok ()
+      | Some _ -> refused "bot identity mismatch" | None -> refused "bot_user_id" in
+    let* generation = match integer64 (List.assoc "generation" fields) with
+      | Some n when n>=0L -> Ok n | Some _ | None -> refused "generation" in
+    let* next_offset = match List.assoc "next_offset" fields with
+      | `Null -> Ok None
+      | value -> (match integer64 value with
+        | Some n when n>=0L -> Ok (Some n) | Some _ | None -> refused "next_offset") in
+    let* observed_at = match List.assoc "observed_at" fields with
+      | `Null -> Ok None
+      | `Float n when finite n -> Ok (Some n)
+      | `Int n when n>=0 -> Ok (Some (float_of_int n))
+      | _ -> refused "observed_at" in
+    match next_offset,observed_at with
+    | None,None -> Ok {generation;observation=Unobserved}
+    | next_offset,Some observed_at -> Ok {generation;observation=Observed {next_offset;observed_at}}
+    | Some _,None -> refused "offset observation pairing"
 let read_cursor t =
   match Fs_compat.load_file_opt t.path with
   | exception Sys_error detail -> Error (Storage_failed detail)

@@ -51,23 +51,13 @@ let of_text ~id text =
     | exception Yojson.Json_error detail -> Error detail
   in
   let* fields =
-    match json with
-    | `Assoc fields -> Ok fields
-    | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null | `String _ ->
-      Error "a repository is an object"
-  in
-  let known =
-    [ "name"; "url"; "local_path"; "aliases"; "default_branch"; "keepers"; "auto_sync"
-    ; "sync_interval"
-    ]
-  in
-  let* () =
-    if List.equal
-         String.equal
-         (List.sort String.compare known)
-         (List.sort String.compare (List.map fst fields))
-    then Ok ()
-    else Error ("a repository has exactly the fields " ^ String.concat ", " known)
+    Json_decode_fields.object_fields
+      ~context:"repository"
+      ~required:
+        [ "name"; "url"; "local_path"; "aliases"; "default_branch"; "keepers"; "auto_sync"
+        ; "sync_interval"
+        ]
+      json
   in
   let field name = List.assoc_opt name fields in
   let string name =

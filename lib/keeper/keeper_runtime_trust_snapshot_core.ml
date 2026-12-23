@@ -16,6 +16,7 @@ type raw =
 
 type disposition_reason =
   | Healthy
+  | Trace_changed
   | Approval_queue_unreadable
   | Pending_operator_decision
   | Invalid_turn of Keeper_runtime_trust_turn.issue
@@ -46,6 +47,7 @@ let runtime_blocker_reason_to_wire
 
 let disposition_reason_to_wire = function
   | Healthy -> "healthy"
+  | Trace_changed -> "trace_changed"
   | Approval_queue_unreadable -> "approval_queue_unavailable"
   | Pending_operator_decision -> "pending_operator_decision"
   | Invalid_turn issue -> Keeper_runtime_trust_turn.issue_to_wire issue
@@ -134,6 +136,16 @@ let effective_disposition raw ~fallback_disposition ~fallback_reason =
   | Approval_queue_available _, _ -> fallback_disposition, fallback_reason, None
 ;;
 
+let changed_trace =
+  { disposition = Keeper_trust_disposition.Degraded
+  ; disposition_reason = Trace_changed
+  ; receipt_operator_disposition = None
+  ; needs_attention = true
+  ; attention_reason = Some (Disposition_attention Trace_changed)
+  ; next_human_action = None
+  }
+;;
+
 let decide raw =
   let fallback_disposition, fallback_reason = fallback_disposition raw in
   let disposition, disposition_reason, receipt_operator_disposition =
@@ -155,7 +167,7 @@ let decide raw =
     | None when needs_attention ->
       (match disposition_reason with
        | Invalid_turn _ -> None
-       | Healthy | Approval_queue_unreadable | Pending_operator_decision
+       | Healthy | Trace_changed | Approval_queue_unreadable | Pending_operator_decision
        | Decision_effect_review | Runtime_blocker _ | Keeper_dashboard_worker_exception
        | Receipt_reason _ ->
          Keeper_runtime_trust_turn.next_action ~disposition:receipt_operator_disposition

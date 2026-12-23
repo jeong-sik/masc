@@ -105,9 +105,23 @@ type timeline_call =
   ; at : float
   }
 
+let unique_time key json =
+  match Keeper_row_facts.unique_member key json with
+  | Some (`Float ts) when Float.is_finite ts -> Some ts
+  | Some (`Int ts) -> Some (float_of_int ts)
+  | Some (`Float _ | `Null | `Assoc _ | `Bool _ | `List _ | `Intlit _ | `String _)
+  | None -> None
+;;
+
+let tool_time json =
+  match unique_time "ts" json with
+  | Some ts when Keeper_memory_time.displayable ts -> Some ts
+  | Some _ | None -> None
+;;
+
 let timeline_call json =
-  match json_float_opt_member "ts" json, json_string_opt_member "tool" json with
-  | Some ts_unix, Some tool_name when Keeper_memory_time.displayable ts_unix ->
+  match tool_time json, json_string_opt_member "tool" json with
+  | Some ts_unix, Some tool_name ->
       let trace = Keeper_row_facts.trace_id json in
       let turn = Keeper_row_facts.turn_number "keeper_turn_id" json in
       let outcome = Tool_result.recorded_call_outcome json in
@@ -129,7 +143,7 @@ let timeline_call json =
            ~summary ~severity:(severity_of_tool_call outcome) ()
       in
       Ok { event; trace; turn; at = ts_unix }
-  | Some _, Some _ | None, _ -> Error "tool call has no displayable timestamp"
+  | None, _ -> Error "tool call has no displayable timestamp"
   | Some _, None -> Error "tool call has no name"
 ;;
 
@@ -289,15 +303,18 @@ let approval_event_timeline_event json =
   | _ -> None
 
 let decision_time json =
-  match json_float_opt_member "ts_unix" json with
-  | Some ts when Float.is_finite ts && ts > 0. -> Some ts
+  match unique_time "ts_unix" json with
+  | Some ts when ts > 0. -> Some ts
   | Some _ | None -> None
 ;;
 
 let receipt_time json =
-  match Option.bind (json_string_opt_member "ended_at" json) Masc_domain.parse_iso8601_opt with
-  | Some ts when ts > 0. -> Some ts
-  | Some _ | None -> None
+  match Keeper_row_facts.unique_member "ended_at" json with
+  | Some (`String at) ->
+    (match Masc_domain.parse_iso8601_opt at with
+     | Some ts when Float.is_finite ts && ts > 0. -> Some ts
+     | Some _ | None -> None)
+  | None | Some (`Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null) -> None
 ;;
 
 let decision_timeline_event ?next_human_action json =

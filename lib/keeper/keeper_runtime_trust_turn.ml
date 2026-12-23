@@ -136,16 +136,19 @@ let terminal_event json stamp (reason : Terminal.t) =
     stamp.at
 ;;
 
-let select ~trace_id ~decision ~receipt =
+let select ~trace_id ~(actions : Receipt.operator_actions) ~decision ~receipt =
   let decision = Option.bind decision (fun json ->
-    if Keeper_row_facts.belongs_to_trace ~trace_id json then Some (json, decision_stamp json) else None)
+    if Keeper_row_facts.belongs_to_turn ~trace_id ~reference:actions.reference
+         ~number_key:"turn_id" ~observed_at:decision_time json
+    then Some (json, decision_stamp json)
+    else None)
   in
-  let receipt = Option.bind receipt (fun (row : Receipt.observed_row) ->
-    if Keeper_row_facts.belongs_to_trace ~trace_id row.json then Some (row, receipt_stamp row.json) else None)
+  let receipt =
+    if actions.receipt_current then
+      Option.map (fun (row : Receipt.observed_row) -> row, receipt_stamp row.json) receipt
+    else None
   in
-  let disposition = Option.bind receipt (fun (row, _) ->
-    Receipt.receipt_operator_disposition row.json)
-  in
+  let disposition = if actions.receipt_current then actions.recorded else None in
   let decision, receipt, disposition =
     match decision, receipt with
     | Some (_, a), Some (_, b) ->

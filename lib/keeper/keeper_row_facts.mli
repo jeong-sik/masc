@@ -94,3 +94,19 @@ val decision_records_removed : unit -> unit
 val belongs_to_trace : trace_id:string -> Yojson.Safe.t -> bool
 (** Accept the current trace or a legacy row without a trace field.
     Reject empty, malformed and repeated fields. *)
+
+type reference_turn =
+  | Other_trace  (** The registered name belongs to another trace. *)
+  | During of { number : int; started_at : float }
+  | After of { number : int; ended_at : float }
+
+val belongs_to_turn :
+  trace_id:string ->
+  reference:reference_turn option ->
+  number_key:string ->
+  observed_at:(Yojson.Safe.t -> float option) ->
+  Yojson.Safe.t -> bool
+(** Use the same observed Keeper turn for decisions, receipts and tool
+    calls. An active turn admits only its own number. A completed turn
+    excludes older ones. Only a missing or null number may use time in
+    place of identity. A legacy row with no trace also needs the time. *)

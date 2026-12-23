@@ -362,30 +362,53 @@ type latest_receipt_reading =
   | Latest_receipt_undecodable of { field : string }
   | Receipt_store_unreadable of Dated_jsonl.read_error
 
+type operator_disposition = operator_disposition_kind * operator_disposition_reason
+
 type observed_row =
   { json : Yojson.Safe.t
   ; lane : runtime_lane_observation Lazy.t
+  ; decision : operator_disposition option Lazy.t
   }
+
+val observe_row : Yojson.Safe.t -> observed_row
+(** Share the receipt decoder and lane evidence for an already read row. *)
 
 type latest_observation =
   { row : observed_row option
   ; diagnosis : latest_receipt_reading Lazy.t
   }
 
-type operator_disposition = operator_disposition_kind * operator_disposition_reason
+type reference_turn = Keeper_row_facts.reference_turn =
+  | Other_trace  (** The registered name belongs to another trace. *)
+  | During of { number : int; started_at : float }
+  | After of { number : int; ended_at : float }
+
+type intervention_state =
+  | Unreported
+  | Active_report of intervention
+  | Superseded_by_receipt
 
 type operator_actions = private
   { recorded : operator_disposition option
   ; effective : operator_disposition option
+  ; reference : reference_turn option
+  ; receipt_current : bool
+  ; report : intervention_state
   }
 
 val operator_actions :
+  ?turn:reference_turn ->
+  ?failure_precedes_turn:(Keeper_id.Trace_id.t * int) ->
   trace_id:string -> intervention:intervention option -> latest_observation -> operator_actions
-(** Keep the disposition recorded with the historical lane. A live
-    intervention takes precedence over an applicable receipt. A retired or
-    malformed trace cannot supply the current action. *)
+(** Only a verified intervention on the same trace and turn can replace
+    an intervention inherited at turn start. An effect review survives
+    until a new effect review or the registry commits a reset. A missing
+    or null turn number may use timing, but never to replace a report. *)
 
-val diagnosis_for_trace : trace_id:string -> latest_observation -> latest_receipt_reading
+val recorded_at : Yojson.Safe.t -> float option
+
+val diagnosis_for_trace :
+  ?turn:reference_turn -> trace_id:string -> latest_observation -> latest_receipt_reading
 (** Ignore retired receipts when explaining a live failure. Report strict
     store errors even when a lenient row was available. *)
 

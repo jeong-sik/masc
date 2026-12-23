@@ -233,9 +233,8 @@ let cached_keeper_composite_json config name =
     Dashboard_cache.get_or_compute cache_key ~ttl:keeper_composite_cache_ttl_s @@ Pool_work.cpu ~name:__FUNCTION__ (fun () ->
       let status, body =
         Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-          match Keeper_registry.get ~base_path:config.base_path name with
-          | Some entry ->
-            `OK, Server_dashboard_http.dashboard_keeper_composite_json ~config entry
+          match Server_dashboard_http_composite_enrich.registered_keeper_composite_json ~config name with
+          | Some body -> `OK, body
           | None ->
             (match Keeper_meta_store.read_meta config name with
              | Error e -> `Internal_server_error, error_json e

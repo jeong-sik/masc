@@ -55,6 +55,13 @@ val workspace_surface_json : keeper_meta -> Yojson.Safe.t
 val live_override_fields :
   keeper_meta -> keeper_profile_defaults -> string list
 
+val trace_changed_reason : string
+
+val matches_trace :
+  trace_id:string -> Keeper_registry.registry_entry option -> bool
+(** A missing registration is compatible with an offline read. A different
+    trace at the same name invalidates this read. *)
+
 val runtime_phase :
   Workspace_utils.config -> keeper_meta -> Keeper_state_machine.phase option
 (** The keeper's registry phase, [None] when it has no registry entry. *)
@@ -132,22 +139,52 @@ val effective_fault_surface :
   runtime_blocker_surface option
 (** Promotes a [Running] Keeper's [turn_failure_streak] to the fault surface
     when [runtime_blocker] is [None] or owned by nobody ([Owner_nobody]).
-    Shared by {!attention_of_surface} and the roster row projection. *)
+    Shared by {!attention_of_reading} and the roster row projection. *)
+
+(** Compare a receipt with one registry observation. A known turn number
+    beats recording time and a failure reported within a turn wins ties. *)
+val operator_actions :
+  trace_id:string ->
+  registry_entry:Keeper_registry.registry_entry option ->
+  Keeper_execution_receipt.latest_observation ->
+  Keeper_execution_receipt.operator_actions
+
+(** The class and explanation of a verified operator decision. *)
+val operator_blocker :
+  Keeper_execution_receipt.operator_disposition -> runtime_blocker_surface option
 
 type runtime_reading =
-  { blocker : runtime_blocker_observation option
+  { registry_entry : Keeper_registry.registry_entry option
+  ; blocker : runtime_blocker_observation option
   ; fault : runtime_blocker_surface option
   ; keepalive_running : bool
   ; receipt : Keeper_execution_receipt.latest_observation
+  ; actions : Keeper_execution_receipt.operator_actions
   }
+
+val trace_changed : runtime_reading -> bool
+
+val registration_matches : Workspace_utils.config -> keeper_meta -> runtime_reading -> bool
+(** Check the lane that supplied a reading, including a transition to or from
+    an absent registration. A replacement can have the same trace. *)
+
+val keepalive_json : runtime_reading -> Yojson.Safe.t
+(** A trace change leaves the running flag unknown. *)
+
+val with_read_diagnostics : runtime_reading -> Yojson.Safe.t -> Yojson.Safe.t
 
 (** The registry entry supplies phase, blocker and streak. The reading
     captures the newest receipt once, even if a cause is forced later. *)
 val read_runtime :
+  ?receipt:Keeper_execution_receipt.latest_observation ->
   Workspace_utils.config ->
   keeper_meta ->
   registry_entry:Keeper_registry.registry_entry option ->
   runtime_reading
+
+(** Sample the receipt before the registry. Share the resulting immutable
+    evidence between the status fields, runtime detail and trust timeline. *)
+val observe_runtime : Workspace_utils.config -> keeper_meta -> runtime_reading
 
 val attention_of_surface_reading :
   disposition:
@@ -163,17 +200,13 @@ val attention_of_surface_reading :
     so [needs_attention] and the row's [attention.state] share one source of
     truth for active Keepers. *)
 
-val attention_of_surface :
-  Workspace_utils.config ->
+val attention_of_reading :
   keeper_meta ->
-  runtime_blocker_surface option ->
+  runtime_reading ->
   approval_queue_attention ->
-  Keeper_attention_reason.t option
-(** Why an operator should look at this Keeper, or [None] when nothing asks
-    for one. Takes a blocker already read with {!runtime_blocker_surface_opt},
-    so a caller that also shows the blocker reads it once.
-    {!attention_fields_json} carries it as [needs_attention],
-    [attention_reason] and [next_human_action]. *)
+  Keeper_attention_reason.t option * Dashboard_projection_read.completeness
+(** Derive attention and completeness from one observation of the receipt,
+    registration and approvals. A replacement trace has no current action. *)
 
 val read_approval_queue_attention :
   Workspace_utils.config -> keeper_meta -> approval_queue_attention
@@ -193,6 +226,13 @@ val attention_fields_json :
 
 val attention_fields_with_runtime_trust :
   (string * Yojson.Safe.t) list -> Yojson.Safe.t -> (string * Yojson.Safe.t) list
+
+val runtime_surface_of_reading :
+  Workspace_utils.config ->
+  keeper_meta ->
+  runtime_reading ->
+  attention_fields:(string * Yojson.Safe.t) list ->
+  Yojson.Safe.t
 
 val runtime_surface_json :
   Workspace_utils.config -> keeper_meta -> Yojson.Safe.t

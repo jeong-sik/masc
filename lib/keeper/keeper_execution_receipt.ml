@@ -865,9 +865,12 @@ type latest_receipt_reading =
   | Latest_receipt_undecodable of { field : string }
   | Receipt_store_unreadable of Dated_jsonl.read_error
 
+type operator_disposition = operator_disposition_kind * operator_disposition_reason
+
 type observed_row =
   { json : Yojson.Safe.t
   ; lane : runtime_lane_observation Lazy.t
+  ; decision : operator_disposition option Lazy.t
   }
 
 type latest_observation =
@@ -875,38 +878,80 @@ type latest_observation =
   ; diagnosis : latest_receipt_reading Lazy.t
   }
 
-type operator_disposition = operator_disposition_kind * operator_disposition_reason
+type reference_turn = Keeper_row_facts.reference_turn =
+  | Other_trace
+  | During of { number : int; started_at : float }
+  | After of { number : int; ended_at : float }
+
+type intervention_state =
+  | Unreported
+  | Active_report of intervention
+  | Superseded_by_receipt
 
 type operator_actions =
   { recorded : operator_disposition option
   ; effective : operator_disposition option
+  ; reference : reference_turn option
+  ; receipt_current : bool
+  ; report : intervention_state
   }
 
-let applies_to_trace ~trace_id observation =
-  match observation.row with
-  | Some row -> Keeper_row_facts.belongs_to_trace ~trace_id row.json
-  | None -> false
+let recorded_at row =
+  match Keeper_row_facts.unique_member "recorded_at" row with
+  | Some (`String at) -> Masc_domain.parse_iso8601_opt at
+  | None | Some (`Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null) -> None
 ;;
 
-let operator_actions ~trace_id ~intervention observation =
-  let recorded = Option.bind observation.row (fun row -> receipt_operator_disposition row.json) in
-  let effective =
-    match intervention with
-    | Some action -> Some (intervention_disposition action)
-    | None -> if applies_to_trace ~trace_id observation then recorded else None
+let applies_to_turn ~trace_id ~reference observation =
+  Option.exists (fun row ->
+    Keeper_row_facts.belongs_to_turn ~trace_id ~reference ~number_key:"turn_count"
+      ~observed_at:recorded_at row.json) observation.row
+;;
+
+(* The failure store owns successful recovery, including its durable
+   reset. A rest, a checkpoint, or even an early success receipt is not
+   that commit. Only a verified new intervention can replace a live one,
+   and a setup refusal cannot settle an earlier tool effect. *)
+let replaces_report intervention (kind, _reason) =
+  match intervention with
+  | Some (Review_effect _) -> kind = Disp_effect_review_required
+  | None | Some Repair_configuration ->
+    (* A runtime blocker can have no receipt-shaped intervention. *)
+    kind = Disp_effect_review_required || kind = Disp_operator_action_required
+;;
+
+let operator_actions ?turn ?failure_precedes_turn ~trace_id ~intervention observation =
+  let recorded = Option.bind observation.row (fun row -> Lazy.force row.decision) in
+  let receipt_current = applies_to_turn ~trace_id ~reference:turn observation in
+  let follows_report () =
+    match failure_precedes_turn, observation.row with
+    | Some (trace, number), Some row
+      when receipt_current && Option.exists (replaces_report intervention) recorded ->
+      Keeper_row_facts.trace_id row.json = Some (Keeper_id.Trace_id.to_string trace)
+      && Keeper_row_facts.turn_number "turn_count" row.json = Some number
+    | Some _, Some _ | None, _ | Some _, None -> false
   in
-  { recorded; effective }
+  let report, effective =
+    match intervention with
+    | (Some _ | None) when follows_report () -> Superseded_by_receipt, recorded
+    | Some action -> Active_report action, Some (intervention_disposition action)
+    | None -> Unreported, (if receipt_current then recorded else None)
+  in
+  { recorded; effective; reference = turn; receipt_current; report }
 ;;
 
-let diagnosis_for_trace ~trace_id observation =
+let diagnosis_for_trace ?turn ~trace_id observation =
   match Lazy.force observation.diagnosis with
   | (Receipt_store_unreadable _ | No_receipt) as result -> result
   | (Latest_receipt _ | Latest_receipt_undecodable _) as result ->
-    if applies_to_trace ~trace_id observation then result else No_receipt
+    if applies_to_turn ~trace_id ~reference:turn observation then result else No_receipt
 ;;
 
 let observe_row json =
-  { json; lane = lazy (runtime_lane_observation_of_receipt_json json) }
+  { json
+  ; lane = lazy (runtime_lane_observation_of_receipt_json json)
+  ; decision = lazy (receipt_operator_disposition json)
+  }
 ;;
 
 let latest_receipt_reading_of_row { json; lane } =

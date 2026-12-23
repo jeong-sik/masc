@@ -56,16 +56,14 @@ let composite_config_drift_json ~config ~keeper_name =
 ;;
 
 type execution =
-  { receipt : Yojson.Safe.t option
-  ; disposition : Receipt.operator_disposition option
+  { observation : Receipt.latest_observation
   ; fields : (string * Yojson.Safe.t) list
   }
 
 let observe_execution ~(config : Workspace.config) ~keeper_name =
   let config_drift = composite_config_drift_json ~config ~keeper_name in
-  let receipt = Receipt.latest_json config keeper_name in
-  let disposition = Option.bind receipt Receipt.receipt_operator_disposition in
-  let fields = match receipt with
+  let observation = Receipt.observe_latest config keeper_name in
+  let fields = match observation.row with
   | None ->
       [ "latest_receipt_present", `Bool false
       ; "runtime_lane_observation", `Null
@@ -82,7 +80,9 @@ let observe_execution ~(config : Workspace.config) ~keeper_name =
       ; "runtime", `Null
       ; "config_drift", config_drift
       ]
-  | Some receipt ->
+  | Some row ->
+    let receipt = row.json in
+    let disposition = Lazy.force row.decision in
     let action_radius = json_member "action_radius" receipt in
     let kind, reason = match disposition with
       | Some (kind, reason) ->
@@ -92,7 +92,7 @@ let observe_execution ~(config : Workspace.config) ~keeper_name =
     in
       [ "latest_receipt_present", `Bool true
       ; ( "runtime_lane_observation"
-        , Keeper_execution_receipt.runtime_lane_observation_of_receipt_json receipt
+        , Lazy.force row.lane
           |> Keeper_execution_receipt.runtime_lane_observation_to_yojson )
       ; "recorded_at", Json_util.string_opt_to_json (json_string "recorded_at" receipt)
       ; "outcome", Json_util.string_opt_to_json (json_string "outcome" receipt)
@@ -111,7 +111,7 @@ let observe_execution ~(config : Workspace.config) ~keeper_name =
       ; "config_drift", config_drift
       ]
   in
-  { receipt; disposition; fields }
+  { observation; fields }
 ;;
 
 let execution_json execution = `Assoc execution.fields
@@ -134,50 +134,10 @@ let composite_execution_blocked receipt =
   requires_attention (Receipt.receipt_operator_disposition receipt) receipt
 ;;
 
-let receipt_time receipt =
-  match Keeper_row_facts.unique_member "recorded_at" receipt with
-  | Some (`String at) -> Masc_domain.parse_iso8601_opt at
-  | None | Some (`Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null) -> None
-;;
-
-let receipt_is_current ~trace_id (snapshot : Observer.snapshot) receipt =
-  (* A delayed append can arrive after another turn has started. The
-     Keeper turn number is stable across this reordering. A legacy row
-     with no comparable identity can only use the observed times. *)
-  let module Row = Keeper_row_facts in
-  let compatible = Row.belongs_to_trace ~trace_id receipt in
-  let timing () =
-    let since ts = Option.exists (fun at -> at >= ts) (receipt_time receipt) in
-    match snapshot.live_turn, snapshot.last_outcome with
-    | Some live, _ -> since live.started_at
-    | None, Some last -> since last.ended_at
-    | None, None -> true
-  in
-  compatible &&
-  match Row.turn_number "turn_count" receipt with
-  | Some n when Option.is_some (Row.trace_id receipt) ->
-    (match snapshot.live_turn, snapshot.last_outcome with
-     | Some live, _ -> n = live.turn_id
-     | None, Some last -> n >= last.turn_id
-     | None, None -> true)
-  | Some _ -> timing ()
-  | None ->
-    (* Only an absent or explicitly null number is unnumbered. A
-       repeated key, wrong type or negative number is invalid evidence. *)
-    let unnumbered =
-      match receipt with
-      | `Assoc fields ->
-        not (List.mem_assoc "turn_count" fields)
-        || Row.unique_member "turn_count" receipt = Some `Null
-      | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null | `String _ -> false
-    in
-    unnumbered && timing ()
-;;
-
 let last_activity (snapshot : Observer.snapshot) receipt =
   [ Option.map (fun (turn : Observer.live_turn) -> turn.last_progress_at) snapshot.live_turn
   ; Option.map (fun (turn : Observer.last_outcome) -> turn.ended_at) snapshot.last_outcome
-  ; Option.bind receipt receipt_time ]
+  ; Option.bind receipt Receipt.recorded_at ]
   |> List.filter_map Fun.id
   |> function
   | [] -> None
@@ -223,13 +183,14 @@ type response =
   | No_response
 
 let response_to_blocker (disposition : Receipt.operator_disposition option) =
-  match disposition with
-  | Some (Disp_effect_review_required, _) -> Inspect_effect
-  | Some (Disp_operator_action_required, reason)
-    when reason = Reason_config_invalid || reason = Reason_authorization_refused -> Inspect_setup
-  | Some ((Disp_operator_action_required | Disp_unknown | Disp_pass
-          | Disp_fail_open_next_runtime | Disp_retry_later | Disp_pass_next_model
-          | Disp_user_cancelled | Disp_skipped), _)
+  match Option.bind disposition Keeper_status_bridge.operator_blocker with
+  | Some { blocker_class = Blocked_by_effect_review; _ } -> Inspect_effect
+  | Some { blocker_class = Blocked_by_turn_configuration_error; _ } -> Inspect_setup
+  | Some { blocker_class =
+      (Blocked_by_turn_failures | Blocked_by_heartbeat_failures | Blocked_by_runtime_exhaustion
+      | Blocked_by_provider_runtime_error
+      | Blocked_by_unresolved_fiber | Blocked_by_exception | Blocked_by_operator_interrupt
+      | Blocked_by_sandbox_lane); _ }
   | None -> Inspect_operator_action
 ;;
 
@@ -250,24 +211,29 @@ type composite_runtime_attention =
   ; cra_response : response
   }
 
-let composite_runtime_attention ~trace_id ~failure ~(snapshot : Observer.snapshot) ~execution =
+let composite_runtime_attention ~(entry : Keeper_registry.registry_entry)
+      ~(snapshot : Observer.snapshot) ~execution =
   let is_live = snapshot.is_live in
   let fiber_stop_requested = snapshot.fiber_stop_flag in
-  let current_receipt = match execution.receipt with
-    | Some row as receipt when receipt_is_current ~trace_id snapshot row -> receipt
-    | Some _ | None -> None
+  let actions =
+    Keeper_status_bridge.operator_actions
+      ~trace_id:(Keeper_id.Trace_id.to_string entry.meta.runtime.trace_id)
+      ~registry_entry:(Some entry) execution.observation
   in
-  let execution_current = Option.is_some current_receipt in
-  let stale_execution_receipt = Option.is_some execution.receipt && not execution_current in
-  let intervention =
-    Option.bind failure (fun reason -> snd (Keeper_status_bridge.failure_observation reason))
+  let execution_current = actions.receipt_current in
+  let stale_execution_receipt = Option.is_some execution.observation.row && not execution_current in
+  let current_receipt =
+    if execution_current then Option.map (fun row -> row.Receipt.json) execution.observation.row
+    else None
   in
-  let blocker_source, disposition =
-    match intervention with
-    | Some action -> Some Registry_failure, Some (Receipt.intervention_disposition action)
-    | None when Option.exists (requires_attention execution.disposition) current_receipt ->
-      Some Execution_receipt, execution.disposition
-    | None -> None, None
+  let disposition = actions.effective in
+  let blocker_source =
+    match actions.report with
+    | Active_report _ -> Some Registry_failure
+    | Superseded_by_receipt | Unreported ->
+      if Option.exists (requires_attention disposition) current_receipt
+      then Some Execution_receipt
+      else None
   in
   let stale_long_enough =
     match last_activity snapshot current_receipt with

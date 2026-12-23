@@ -925,13 +925,37 @@ let test_current_nested_reads_observe_actual_commits_inside_the_request_ttl () =
         | Timed_out detail ->
           Alcotest.failf "runtime trust unexpectedly timed out: %s" detail
       in
+      let event_kind json =
+        Yojson.Safe.Util.(json |> member "latest_causal_event" |> member "kind" |> to_string)
+      in
       let initial_trust = trust Reuse in
-      Keeper_registry.set_failure_reason ~base_path:dir meta.name (Some (Keeper_registry.Exception "actual registry failure"));
-      Alcotest.(check bool) "ordinary compact trust read still holds its prior observation" true
+      Keeper_types_support.append_decision_record config meta.name
+        (`Assoc
+          [ "event", `String "turn"
+          ; "trace_id", `String (Keeper_id.Trace_id.to_string meta.runtime.trace_id)
+          ; "turn_id", `Int meta.runtime.last_turn_id
+          ; "ts_unix", `Float (Time_compat.now ())
+          ; "terminal_reason", `Assoc [ "code", `String "success" ]
+          ]);
+      Alcotest.(check bool) "a decision-log write leaves the reuse key unchanged" true
         (trust Reuse = initial_trust);
-      let current = trust Current in
-      Alcotest.(check string) "Current observes the exact registry failure cause" "runtime_blocker"
-        Yojson.Safe.Util.(current |> member "latest_causal_event" |> member "kind" |> to_string)))
+      Alcotest.(check string) "Current reads the committed terminal decision" "success"
+        Yojson.Safe.Util.(trust Current |> member "latest_terminal_reason" |> member "code" |> to_string);
+      let before_audit = trust Reuse in
+      (* An audit append does not change the lane's registration. Only a
+         Current read bypasses this still-valid compact cache entry. *)
+      ignore (Keeper_approval.Audit.record ~base_path:dir ~event_type:Pending
+                ~id:"live-audit" ~keeper_name:meta.name ~tool_name:"review"
+                ~task_id:"observed-task" ());
+      Alcotest.(check bool) "Reuse still holds the prior audit observation" true
+        (trust Reuse = before_audit);
+      Alcotest.(check string) "Current observes the new audit" "approval_requested"
+        (event_kind (trust Current));
+      Keeper_registry.set_failure_reason ~base_path:dir meta.name (Some (Keeper_registry.Exception "actual registry failure"));
+      Alcotest.(check string) "Reuse observes a changed registry blocker" "runtime_blocker"
+        (event_kind (trust Reuse));
+      Alcotest.(check string) "Current observes the same blocker" "runtime_blocker"
+        (event_kind (trust Current))))
 ;;
 
 let tool_audit_row_field read field =

@@ -1,5 +1,5 @@
 (** Why a Keeper's status asks for an operator, decided by
-    {!Keeper_status_bridge.attention_of_surface}. Each reason has one first
+    {!Keeper_status_bridge.attention_of_reading}. Each reason has one first
     action. *)
 
 type t =

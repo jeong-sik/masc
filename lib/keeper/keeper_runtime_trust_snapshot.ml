@@ -4,21 +4,55 @@ open Keeper_runtime_trust_timeline
 module Trust_core = Keeper_runtime_trust_snapshot_core
 module Turn = Keeper_runtime_trust_turn
 
-(* Quote the variable-length fields independently and keep all the
-   timestamp bits. A replacement Keeper can have the same name, pause
-   state and last turn time as its predecessor. *)
-let cache_identity ~(config : Workspace.config) ~(meta : keeper_meta) =
-  Printf.sprintf "%S:%S:%S:%b:%d:%Lx"
-    config.base_path meta.name (Keeper_id.Trace_id.to_string meta.runtime.trace_id)
-    meta.paused meta.runtime.last_turn_id
-    (Int64.bits_of_float meta.runtime.usage.last_turn_ts)
+(* A receipt may land before the registry clears a failure. Within one
+   registration, even at the same turn number, neither a healthy row nor
+   an intervention may answer a lookup for the other. Keep diagnostic
+   text and receipt bodies out of the key. *)
+let identity ~(config : Workspace.config) ~(meta : keeper_meta)
+    (reading : Keeper_status_bridge.runtime_reading) =
+  let module Receipt = Keeper_execution_receipt in
+  let action = function
+    | None -> ""
+    | Some (kind, reason) ->
+      Receipt.operator_disposition_kind_to_string kind ^ "/"
+      ^ Receipt.operator_disposition_reason_to_string reason
+  in
+  let lane, observed_trace, phase, reported =
+    match reading.registry_entry with
+    | None -> "", "", "", ""
+    | Some entry ->
+      Keeper_lane.Id.to_string (Keeper_lane.id entry.lane),
+      Keeper_id.Trace_id.to_string entry.meta.runtime.trace_id,
+      Keeper_state_machine.phase_to_string entry.phase,
+      Option.fold ~none:"" ~some:(fun at -> Int64.to_string (Int64.bits_of_float at))
+        entry.last_failure_at
+  in
+  let blocker =
+    Option.fold reading.fault ~none:"" ~some:(fun (surface : Keeper_status_bridge.runtime_blocker_surface) ->
+      Keeper_status_bridge.runtime_blocker_class_to_string surface.blocker_class)
+  in
+  let actions = reading.actions in
+  Printf.sprintf "%S:%S:%S:%S:%S:%b:%d:%Lx:%s:%s:%b:%s:%b:%s:%s"
+    config.base_path meta.name lane observed_trace (Keeper_id.Trace_id.to_string meta.runtime.trace_id)
+    meta.paused meta.runtime.last_turn_id (Int64.bits_of_float meta.runtime.usage.last_turn_ts)
+    phase reported reading.keepalive_running blocker actions.receipt_current
+    (action actions.recorded) (action actions.effective)
+;;
+
+let cache_identity ~config ~meta =
+  identity ~config ~meta (Keeper_status_bridge.observe_runtime config meta)
 ;;
 
 module Snapshot_cache = struct
-  type key = string * int
+  (* A cold read must finish pending approvals before sampling the
+     registry and receipt. Only a warm entry needs an early version
+     check. Do that check outside the cache mutex. *)
+  type key = string * string
 
   type entry =
-    { value : Yojson.Safe.t
+    { identity : string
+    ; approval_revision : int
+    ; value : Yojson.Safe.t
     ; expires_at : float
     }
 
@@ -27,19 +61,20 @@ module Snapshot_cache = struct
   let ttl_sec = 0.5
   let max_size = 256
 
-  let get ~now key =
+  let get ~now key ~approval_revision =
     Stdlib.Mutex.protect mu (fun () ->
         match Hashtbl.find_opt tbl key with
-        | Some entry when entry.expires_at > now -> Some entry.value
+        | Some entry when entry.expires_at > now && entry.approval_revision = approval_revision ->
+          Some entry
         | _ -> None)
 
-  let set ~now key value =
+  let set ~now key ~identity ~approval_revision value =
     Stdlib.Mutex.protect mu (fun () ->
         if Hashtbl.length tbl >= max_size && not (Hashtbl.mem tbl key) then (
           Hashtbl.filter_map_inplace
             (fun _ entry -> if entry.expires_at <= now then None else Some entry) tbl;
           if Hashtbl.length tbl >= max_size then Hashtbl.clear tbl);
-        Hashtbl.replace tbl key { value; expires_at = now +. ttl_sec })
+        Hashtbl.replace tbl key { identity; approval_revision; value; expires_at = now +. ttl_sec })
 end
 
 module Completion_contract_result = Keeper_completion_contract_result_label
@@ -264,23 +299,23 @@ let latest_activity ~config ~keeper_name =
   | Error _ -> None
 ;;
 
-let latest_turn_id ~trace_id ~(registry_entry : Keeper_registry.registry_entry option)
-    ~(turn : Turn.t) ~latest_tool_call =
-  match turn.decision, turn.receipt with
-  | Some _, _ | None, Some _ -> turn.turn_id
-  | None, None ->
-    let from_tool json =
-      if Keeper_row_facts.belongs_to_trace ~trace_id json
-      then Keeper_row_facts.turn_number "keeper_turn_id" json
-      else None
-    in
-    (match Option.bind latest_tool_call from_tool with
-     | Some _ as id -> id
-     | None ->
-       match registry_entry with
-       | Some { current_turn_observation = Some current; _ } -> Some current.turn_id
-       | Some { last_completed_turn = Some completed; _ } -> Some completed.ct_turn_id
-       | _ -> None)
+let latest_turn_id ~trace_id ~reference ~(turn : Turn.t) ~latest_tool_call =
+  let from_tool json =
+    if Keeper_row_facts.belongs_to_turn ~trace_id ~reference
+         ~number_key:"keeper_turn_id" ~observed_at:Keeper_runtime_trust_timeline.tool_time json
+    then Keeper_row_facts.turn_number "keeper_turn_id" json
+    else None
+  in
+  let projected () =
+    match turn.decision, turn.receipt with
+    | Some _, _ | None, Some _ -> turn.turn_id
+    | None, None -> Option.bind latest_tool_call from_tool
+  in
+  match reference with
+  | Some Keeper_row_facts.Other_trace -> None
+  | Some (Keeper_row_facts.During { number; _ }) -> Some number
+  | Some (After { number; _ }) -> Some (Option.value ~default:number (projected ()))
+  | None -> projected ()
 ;;
 
 let pending_first_json = function
@@ -536,13 +571,12 @@ let approval_audit_rows_or_fail = function
 ;;
 
 type 'entries raw_observations =
-  { registry_entry : Keeper_registry.registry_entry option
+  { reading : Keeper_status_bridge.runtime_reading
   ; turn : Turn.t
   ; latest_decision : Yojson.Safe.t option
-  ; receipt_row : Keeper_execution_receipt.observed_row option
   ; latest_approval_audit : Yojson.Safe.t option
   ; pending_approval_projection : 'entries pending_approval_projection
-  ; runtime_blocker : Keeper_status_bridge.runtime_blocker_observation option
+  ; approvals : Keeper_status_bridge.approval_queue_attention
   ; attention : Keeper_attention_reason.t option
   ; observed_at_unix : float
   }
@@ -561,7 +595,7 @@ type raw_snapshot =
   ; recent_transition_rows : Yojson.Safe.t list
   }
 
-let collect_raw_observations ~read_pending ~read_approval_audit
+let collect_raw_observations ~read_runtime ~read_pending ~read_approval_audit
     ~(config : Workspace.config) ~(meta : keeper_meta) =
   let recent_approval_audit_rows =
     read_approval_audit meta.name
@@ -576,30 +610,22 @@ let collect_raw_observations ~read_pending ~read_approval_audit
   (* Finish unrelated reads before sampling the two turn records. They
      still advance independently, so [Turn.select] checks their identities. *)
   let latest_decision = latest_decision_json ~config ~keeper_name:meta.name in
-  let registry_entry = Keeper_registry.get ~base_path:config.base_path meta.name in
-  let { Keeper_status_bridge.blocker = runtime_blocker; fault; keepalive_running; receipt } =
-    Keeper_status_bridge.read_runtime config meta ~registry_entry
-  in
+  let reading : Keeper_status_bridge.runtime_reading = read_runtime () in
   let turn =
     Turn.select ~trace_id:(Keeper_id.Trace_id.to_string meta.runtime.trace_id)
-      ~decision:latest_decision ~receipt:receipt.row
+      ~actions:reading.actions ~decision:latest_decision ~receipt:reading.receipt.row
   in
-  let attention =
-    Keeper_status_bridge.attention_of_surface_reading
-      ~disposition:turn.disposition
-      ~keepalive_running ~meta fault
-      (approval_queue_attention_of_projection
-         ~base_path:config.base_path
-         pending_approval_projection)
+  let approvals =
+    approval_queue_attention_of_projection ~base_path:config.base_path pending_approval_projection
   in
+  let attention, _ = Keeper_status_bridge.attention_of_reading meta reading approvals in
   let observed_at_unix = Time_compat.now () in
-  ( { registry_entry
+  ( { reading
     ; turn
     ; latest_decision
-    ; receipt_row = receipt.row
     ; latest_approval_audit
     ; pending_approval_projection
-    ; runtime_blocker
+    ; approvals
     ; attention
     ; observed_at_unix
     }
@@ -610,7 +636,7 @@ let collect_raw_observations ~read_pending ~read_approval_audit
    original rows for inspection, but never fill a field of one completed
    turn from a different one. Both public views use this projection. *)
 let project_turn ~meta (raw : _ raw_observations) =
-  let runtime_blocker = blocker_surface raw.runtime_blocker in
+  let runtime_blocker = blocker_surface raw.reading.blocker in
   let terminal, next_action, receipt_operator_disposition =
     match runtime_blocker with
     | Some blocker ->
@@ -619,7 +645,8 @@ let project_turn ~meta (raw : _ raw_observations) =
     | None -> raw.turn.terminal, raw.turn.next_action, raw.turn.disposition
   in
   let model =
-    Trust_core.decide
+    if Keeper_status_bridge.trace_changed raw.reading then Trust_core.changed_trace
+    else Trust_core.decide
       { approval_queue = approval_queue_state_of_projection raw.pending_approval_projection
       ; runtime_blocker_class =
           Option.map (fun blocker -> blocker.Keeper_status_bridge.blocker_class) runtime_blocker
@@ -638,7 +665,7 @@ let project_turn ~meta (raw : _ raw_observations) =
     trust_model_json_fields model
     @ [ "approval_queue_state", raw.pending_approval_projection.state
       ; "approval", approval
-      ; "execution", execution_summary_json ~meta ~turn:raw.turn ~receipt_row:raw.receipt_row
+      ; "execution", execution_summary_json ~meta ~turn:raw.turn ~receipt_row:raw.reading.receipt.row
       ; "turn_issue", Json_util.string_opt_to_json (Option.map Turn.issue_to_wire raw.turn.issue)
       ; "latest_terminal_reason", Option.fold ~none:`Null ~some:Keeper_turn_terminal.to_json terminal
       ; "latest_next_action", Json_util.string_opt_to_json next_action
@@ -661,7 +688,7 @@ let summary_json_of_raw ~latest_tool_call ~recent_tool_calls_unavailable ~(meta 
           ~meta ~turn:raw.turn
           ~latest_tool_call
           ~latest_approval_audit:raw.latest_approval_audit
-          ~runtime_blocker:raw.runtime_blocker
+          ~runtime_blocker:raw.reading.blocker
           ~next_human_action:trust_model.next_human_action
   in
   `Assoc (fields @ [ "latest_causal_event", latest_causal_event
@@ -742,43 +769,76 @@ let recent_calls config ~keeper_name =
     { events = List.rev events; latest = Option.map tool_call_for_status latest; unavailable }
 ;;
 
-let summary_observation_inner ~read_pending ~read_approval_audit ~read_call ~profile_snapshot
+let summary_observation_inner ~read_runtime ~read_pending ~read_approval_audit ~read_call
     ~(config : Workspace.config) ~(meta : keeper_meta) =
-  let meta = effective_meta_for_trust ~profile_snapshot ~config meta in
   let latest_tool_call, recent_tool_calls_unavailable, calls =
     match read_call ~keeper_name:meta.name with
     | Ok call -> call, `Null, Dashboard_projection_read.Complete
     | Error detail -> None, `String detail, Dashboard_projection_read.Partial detail
   in
   let raw, _ =
-    collect_raw_observations ~read_pending ~read_approval_audit ~config ~meta
+    collect_raw_observations ~read_runtime ~read_pending ~read_approval_audit ~config ~meta
   in
   let pending = match raw.pending_approval_projection.error with
     | None -> Dashboard_projection_read.Complete
     | Some error -> Partial (Keeper_approval_queue_result.storage_error_to_string error) in
   (* A recorded issue is a property of this row. Only failed reads
      require a fleet retry. Keep the issue and disposition in the JSON. *)
+  let completeness =
+    Dashboard_projection_read.combine_completeness calls pending
+  in
+  let completeness =
+    if Keeper_status_bridge.trace_changed raw.reading then
+      Dashboard_projection_read.combine_completeness
+        (Partial Keeper_status_bridge.trace_changed_reason) completeness
+    else completeness
+  in
   { Dashboard_projection_read.json =
-      summary_json_of_raw ~latest_tool_call ~recent_tool_calls_unavailable ~meta raw
+      (summary_json_of_raw ~latest_tool_call ~recent_tool_calls_unavailable ~meta raw
+       |> Keeper_status_bridge.with_read_diagnostics raw.reading)
   ; next_deadline_unix = None
-  ; completeness = Dashboard_projection_read.combine_completeness calls pending }
+  ; completeness }
 ;;
 
 let read_approval_audit (config : Workspace.config) ~n keeper_name =
   Keeper_approval.Audit.read_recent ~base_path:config.base_path ~keeper_name ~n ()
 ;;
 
-let summary_observation ~(config : Workspace.config) ~meta =
+type summary_source = {
+  read_summary : unit -> Dashboard_projection_read.observation;
+  read_runtime : unit -> Keeper_status_bridge.runtime_reading;
+  observed_identity : unit -> string;
+}
+
+let make_source ~read_pending ~read_approval_audit ~read_call ~profile_snapshot ~config ~meta =
+  let effective = Eio.Lazy.from_fun ~cancel:`Restart (fun () ->
+    effective_meta_for_trust ~profile_snapshot ~config meta)
+  in
+  let runtime = Eio.Lazy.from_fun ~cancel:`Restart (fun () ->
+    Keeper_status_bridge.observe_runtime config (Eio.Lazy.force effective))
+  in
+  let read_runtime () = Eio.Lazy.force runtime in
+  let observed_identity () = identity ~config ~meta (read_runtime ()) in
+  let read_summary () =
+    let meta = Eio.Lazy.force effective in
+    summary_observation_inner ~read_runtime ~read_pending ~read_approval_audit ~read_call ~config ~meta
+  in
+  {read_summary; read_runtime; observed_identity}
+;;
+
+let summary_source ~(config : Workspace.config) ~meta =
   let read_pending = pending_approval_projection_with_reader ~base_path:config.base_path
       ~read_pending:Keeper_approval_queue.list_pending_dashboard_json_for_workspace in
   let read_call ~keeper_name =
     call_for_keeper (latest_calls config [keeper_name]) ~keeper_name
   in
-  summary_observation_inner ~read_pending ~read_call ~read_approval_audit:(read_approval_audit config ~n:1)
+  make_source ~read_pending ~read_call ~read_approval_audit:(read_approval_audit config ~n:1)
     ~profile_snapshot:None ~config ~meta
 ;;
 
-let fleet_readers ~keeper_names ~read_policy ~profile_snapshot ~(config : Workspace.config) =
+let summary_observation ~config ~meta = (summary_source ~config ~meta).read_summary ()
+
+let fleet_sources ~keeper_names ~read_policy ~profile_snapshot ~(config : Workspace.config) =
   let calls = Eio.Lazy.from_fun ~cancel:`Restart (fun () -> latest_calls config keeper_names) in
   let read_call ~keeper_name =
     call_for_keeper (Eio.Lazy.force calls) ~keeper_name
@@ -794,8 +854,13 @@ let fleet_readers ~keeper_names ~read_policy ~profile_snapshot ~(config : Worksp
   let attention ~keeper_name =
     approval_queue_attention_of_projection ~base_path:config.base_path (read_pending ~keeper_name)
   in
-  summary_observation_inner ~read_pending ~read_call ~read_approval_audit:read_audit
+  make_source ~read_pending ~read_call ~read_approval_audit:read_audit
     ~profile_snapshot:(Some profile_snapshot) ~config, attention
+;;
+
+let fleet_readers ~keeper_names ~read_policy ~profile_snapshot ~config =
+  let sources, approvals = fleet_sources ~keeper_names ~read_policy ~profile_snapshot ~config in
+  (fun ~meta -> (sources ~meta).read_summary ()), approvals
 ;;
 
 let summary_json ~config ~meta = (summary_observation ~config ~meta).json
@@ -862,6 +927,7 @@ let collect_raw_snapshot_with_pending_reader
   in
   let observations, recent_approval_audit_rows =
     collect_raw_observations
+      ~read_runtime:(fun () -> Keeper_status_bridge.observe_runtime config meta)
       ~read_pending:(pending_approval_projection_with_reader ~read_pending ~base_path:config.base_path)
       ~read_approval_audit:(read_approval_audit config ~n:8) ~config ~meta
   in
@@ -877,7 +943,7 @@ let snapshot_json_of_raw ~(meta : keeper_meta) (raw : raw_snapshot) =
   let observations = raw.observations in
   let trust_model, fields = project_turn ~meta observations in
   let runtime_phase =
-    match observations.registry_entry with
+    match observations.reading.registry_entry with
     | Some entry -> `String (Keeper_state_machine.phase_to_string entry.phase)
     | None -> `Null
   in
@@ -890,7 +956,7 @@ let snapshot_json_of_raw ~(meta : keeper_meta) (raw : raw_snapshot) =
       ~recent_approval_audit_rows:raw.recent_approval_audit_rows
       ~recent_transition_rows:raw.recent_transition_rows ~meta
       ~turn:observations.turn
-      ~runtime_blocker:observations.runtime_blocker
+      ~runtime_blocker:observations.reading.blocker
       ~next_human_action:trust_model.next_human_action
       ~pending_approval_projection:observations.pending_approval_projection
   in
@@ -900,7 +966,7 @@ let snapshot_json_of_raw ~(meta : keeper_meta) (raw : raw_snapshot) =
         (runtime_blocker_timeline_event
            ~observed_at_unix:observations.observed_at_unix ~meta
            ~next_human_action:trust_model.next_human_action
-           observations.runtime_blocker)
+           observations.reading.blocker)
       causal_timeline
   in
   `Assoc
@@ -908,7 +974,7 @@ let snapshot_json_of_raw ~(meta : keeper_meta) (raw : raw_snapshot) =
      ; ( "turn_id"
        , match
            latest_turn_id ~trace_id:(Keeper_id.Trace_id.to_string meta.runtime.trace_id)
-             ~registry_entry:observations.registry_entry
+             ~reference:observations.reading.actions.reference
              ~turn:observations.turn ~latest_tool_call
          with
          | Some turn_id -> `Int turn_id
@@ -922,7 +988,7 @@ let snapshot_json_of_raw ~(meta : keeper_meta) (raw : raw_snapshot) =
      ; ( "runtime_blockers"
        , `Assoc
            (Keeper_status_bridge.runtime_blocker_fields_json_of_surface
-              (blocker_surface observations.runtime_blocker)) )
+              (blocker_surface observations.reading.blocker)) )
      ; ("recent_tool_calls_unavailable", recent_tool_calls_unavailable)
      ]
      @ fields
@@ -939,47 +1005,86 @@ let snapshot_json_of_raw ~(meta : keeper_meta) (raw : raw_snapshot) =
        ; ( "latest_tool_call"
          , Option.value ~default:`Null latest_tool_call )
        ; ( "latest_receipt"
-         , Option.fold ~none:`Null ~some:(fun row -> row.Keeper_execution_receipt.json) observations.receipt_row )
+         , Option.fold ~none:`Null ~some:(fun row -> row.Keeper_execution_receipt.json) observations.reading.receipt.row )
        ; ("latest_causal_event", latest_causal_event)
        ; ("causal_timeline", causal_timeline)
        ; ( "last_event_bus_correlation"
-         , match observations.registry_entry with
+         , match observations.reading.registry_entry with
            | Some entry ->
                Json_util.string_opt_to_json entry.last_event_bus_correlation
            | None -> `Null )
        ])
 ;;
 
-let read_snapshot ~read_pending ~(config : Workspace.config) ~(meta : keeper_meta) =
-  let meta = effective_meta_for_trust ~profile_snapshot:None ~config meta in
+type status_observation =
+  { reading : Keeper_status_bridge.runtime_reading
+  ; attention_fields : (string * Yojson.Safe.t) list
+  ; runtime : Yojson.Safe.t
+  ; trust : Yojson.Safe.t
+  }
+
+let snapshot_meta ~config meta =
+  effective_meta_for_trust ~profile_snapshot:None ~config meta
+;;
+
+let collect_snapshot ~read_pending ~(config : Workspace.config) ~(meta : keeper_meta) =
   let raw = collect_raw_snapshot_with_pending_reader ~read_pending ~config ~meta in
+  let trust =
+    snapshot_json_of_raw ~meta raw
+    |> Keeper_status_bridge.with_read_diagnostics raw.observations.reading
+  in
+  raw, trust
+;;
+
+let observe_status ~config ~meta =
+  let meta = snapshot_meta ~config meta in
+  let raw, trust =
+    collect_snapshot ~config ~meta
+      ~read_pending:Keeper_approval_queue.list_pending_dashboard_json_for_workspace
+  in
+  let { reading; approvals; attention; _ } = raw.observations in
+  let attention_fields =
+    Keeper_status_bridge.attention_fields_json_of meta approvals attention
+    |> fun fields -> Keeper_status_bridge.attention_fields_with_runtime_trust fields trust
+  in
+  let runtime = Keeper_status_bridge.runtime_surface_of_reading config meta reading ~attention_fields in
+  { reading; attention_fields; runtime; trust }
+;;
+
+let read_snapshot ~read_pending ~(config : Workspace.config) ~(meta : keeper_meta) =
+  let raw, trust = collect_snapshot ~read_pending ~config ~meta in
   let complete =
-    Option.is_none raw.calls.unavailable
+    not (Keeper_status_bridge.trace_changed raw.observations.reading)
+    && Option.is_none raw.calls.unavailable
     && Option.is_none raw.observations.turn.issue
     && Option.is_none raw.observations.pending_approval_projection.error
   in
-  snapshot_json_of_raw ~meta raw, complete
+  trust, (if complete then Some raw.observations.reading else None)
 ;;
 
 let snapshot_json ~(config : Workspace.config) ~(meta : keeper_meta) =
   let approval_revision =
     Keeper_approval_queue.store_revision_for_workspace ~base_path:config.base_path
   in
-  let cache_key = cache_identity ~config ~meta, approval_revision in
+  let meta = snapshot_meta ~config meta in
+  let key = config.base_path, meta.name in
   let now = Time_compat.now () in
-  match Snapshot_cache.get ~now cache_key with
-  | Some value -> value
-  | None ->
-    let value, complete =
+  match Snapshot_cache.get ~now key ~approval_revision with
+  | Some entry when String.equal entry.identity (cache_identity ~config ~meta) -> entry.value
+  | Some _ | None ->
+    let value, reading =
       read_snapshot ~config ~meta
         ~read_pending:Keeper_approval_queue.list_pending_dashboard_json_for_workspace
     in
-    if complete then Snapshot_cache.set ~now cache_key value;
+    Option.iter (fun reading ->
+      Snapshot_cache.set ~now key ~identity:(identity ~config ~meta reading)
+        ~approval_revision value) reading;
     value
 ;;
 
 module For_testing = struct
   let snapshot_json_inner_with_pending_reader ~read_pending ~config ~meta =
+    let meta = snapshot_meta ~config meta in
     fst (read_snapshot ~read_pending ~config ~meta)
   ;;
 end

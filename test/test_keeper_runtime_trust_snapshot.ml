@@ -332,13 +332,14 @@ let test_composite_retired () =
     (state |> member "runtime_attention" |> member "blocked" |> to_bool)
 ;;
 
-let with_failure_turn name test =
+let with_failure_turn ?failure name test =
   with_turn_sources name @@ fun config trace append _ ->
   let module Registry = Masc.Keeper_registry in
   let base_path = config.base_path in
   let get () = Option.get (Registry.get ~base_path name) in
-  let failure = Registry.Turn_configuration_error
-    { code = "missing_env_var"; field = Some "FIELD"; detail = "fixture" }
+  let failure =
+    Option.value failure ~default:(Registry.Turn_configuration_error
+      { code = "missing_env_var"; field = Some "FIELD"; detail = "fixture" })
   in
   Registry.set_failure_reason ~base_path name (Some failure);
   let observation_token = Masc.Keeper_turn_observation_token.fresh () in
@@ -372,6 +373,258 @@ let test_failure_order () =
     (Registry.set_failure_reason_exact entry ~site:"test_failure_order" None);
   check "clearing the reason clears its ordering" None (prior ());
   Registry.mark_turn_finished ~observation_token ~base_path entry.name
+;;
+
+let test_failure_order_at_finish () =
+  with_failure_turn "reasserted" @@ fun config trace get _ finish repeat ->
+  let module Registry = Masc.Keeper_registry in
+  repeat ();
+  finish ();
+  Alcotest.(check bool) "finishing cannot restore a superseded ordering" true
+    (Option.is_none (get ()).failure_precedes_turn);
+  let observation_token = Masc.Keeper_turn_observation_token.fresh () in
+  let base_path = config.base_path and name = (get ()).name in
+  Registry.mark_turn_started ~observation_token ~turn_id:8
+    ~base_path ~wake:Registry.Chat_request name;
+  finish ();
+  let current =
+    Option.map (fun (id, turn) -> Keeper_id.Trace_id.to_string id, turn)
+      (get ()).failure_precedes_turn
+  in
+  Alcotest.(check (option (pair string int))) "old token cannot disturb the new order"
+    (Some (trace, 8)) current;
+  Registry.mark_turn_finished ~observation_token ~base_path name
+;;
+
+let observed_roster config (entry : Masc.Keeper_registry.registry_entry) =
+  Masc.Keeper_tool_surface_ops.ready_row ~runtime_class:"keeper"
+    ~now:(Time_compat.now ()) config
+    ~name:(Result.get_ok (Keeper_id.Keeper_name.of_string entry.name)) entry.meta ~group:None
+  |> Option.get
+;;
+
+let test_effect_after_failure_streak () =
+  let failure = Masc.Keeper_registry.Turn_consecutive_failures 1 in
+  with_failure_turn ~failure "supersede-streak" @@ fun config trace get append _ _ ->
+  append (effect_receipt ~trace ~turn:7 ~ended_at:"2026-01-01T00:00:00Z"
+    ~reason:"terminal_effect_failed" ~code:"opaque");
+  let entry = get () in
+  let trust = K.summary_json ~config ~meta:entry.meta in
+  let open Yojson.Safe.Util in
+  Alcotest.(check (option string)) "earlier streak cannot hide effect review"
+    (Some "review_effect_before_retry") (member "next_human_action" trust |> to_string_option);
+  Alcotest.(check bool) "the original registry observation stays in the registry" true
+    ((get ()).last_failure_reason = Some failure)
+;;
+
+let test_receipt_setup_attention () =
+  with_failure_turn "current-setup" @@ fun config trace get append _ _ ->
+  let module Bridge = Masc.Keeper_status_bridge in
+  let entry = get () in
+  List.iter (fun (wire, expected) ->
+    append (composite_failure ~trace ~turn:7 ~at:"2026-01-01T00:00:00Z" ~code:"opaque"
+      [ "operator_disposition", `String "operator_action_required"
+      ; "operator_disposition_reason", `String wire ]);
+    let reading = Bridge.read_runtime config entry.meta ~registry_entry:(Some (get ())) in
+    Alcotest.(check bool) ("current blocker for " ^ wire) true
+      (Option.exists (fun (fault : Bridge.runtime_blocker_surface) ->
+        fault.blocker_class = expected && Bridge.runtime_blocker_signature fault = None) reading.fault);
+    let runtime = Bridge.runtime_surface_json config entry.meta in
+    let open Yojson.Safe.Util in
+    Alcotest.(check (option string)) "snapshot and detailed status agree"
+      (Some (Bridge.runtime_blocker_class_to_string expected))
+      (member "runtime_blocker_class" runtime |> to_string_option))
+    Bridge.[ "config_invalid", Blocked_by_turn_configuration_error
+           ; "authorization_refused", Blocked_by_turn_configuration_error
+           ; "official_client_session_refused", Blocked_by_turn_failures
+           ; "provider_runtime_error", Blocked_by_provider_runtime_error
+           ; "transcript_corruption", Blocked_by_turn_failures ]
+;;
+
+let test_detail_keeps_one_observation () =
+  with_failure_turn "detail-order" @@ fun config trace get append _ repeat ->
+  let entry = get () in
+  let observe () = K.observe_status ~config ~meta:entry.meta in
+  let setup = observe () in
+  append (effect_receipt ~trace ~turn:7 ~ended_at:"2026-01-01T00:00:00Z"
+    ~reason:"terminal_effect_failed" ~code:"opaque");
+  let review = observe () in
+  repeat ();
+  let refresh = observe () in
+  let check (state : K.status_observation) blocker =
+    let open Yojson.Safe.Util in
+    let expected = Some (Masc.Keeper_status_bridge.runtime_blocker_class_to_string blocker) in
+    let check_class json =
+      Alcotest.(check (option string)) "one blocker"
+        expected (member "runtime_blocker_class" json |> to_string_option)
+    in
+    check_class state.runtime;
+    check_class (member "runtime_blockers" state.trust);
+    let action json = member "next_human_action" json |> to_string_option in
+    Alcotest.(check (option string)) "one next action"
+      (action (`Assoc state.attention_fields)) (action state.runtime);
+    Alcotest.(check bool) "review only the new effect"
+      (blocker = Masc.Keeper_status_bridge.Blocked_by_effect_review)
+      (action state.runtime = Some "review_effect_before_retry")
+  in
+  check setup Blocked_by_turn_configuration_error;
+  check review Blocked_by_effect_review;
+  check refresh Blocked_by_turn_configuration_error
+;;
+
+let test_receipt_keeps_heartbeat () =
+  with_failure_turn "also-heartbeat" @@ fun config trace get append _ _ ->
+  Alcotest.(check bool) "heartbeat failure recorded" true
+    (Masc.Keeper_registry.record_heartbeat_failure_exact (get ()) ~consecutive:1);
+  append
+    [ "trace_id", `String trace; "turn_count", `Int 7
+    ; "ended_at", `String "2026-01-01T00:00:00Z"
+    ; "outcome", `String (Receipt.outcome_kind_to_receipt_tag `Ok)
+    ; "terminal_reason_code", `String "success"
+    ; "operator_disposition", `String "pass"
+    ; "operator_disposition_reason", `String "healthy" ];
+  let prior = observed_roster config (get ()) in
+  Alcotest.(check bool) "receipt precedes reset of the turn failure" true
+    (prior.actions.report = Active_report Repair_configuration);
+  Alcotest.(check bool) "the success reset committed" true
+    (Masc.Keeper_registry.set_failure_reason_exact (get ()) ~site:"test_receipt_keeps_heartbeat" None);
+  let roster = observed_roster config (get ()) in
+  Alcotest.(check (option string)) "the heartbeat is independent of a turn outcome"
+    (Some "heartbeat") (Option.map (fun (f : Masc.Keeper_roster_row.last_failure) -> f.cause) roster.last_failure)
+;;
+
+let test_rested_turn_preserves_exhaustion () =
+  let failure = Masc.Keeper_registry.Provider_runtime_error
+    { code = "runtime_exhausted_all_providers_failed"; runtime_id = None
+    ; detail = "all providers failed"; agent_core_timeout = None
+    ; reason = Some All_providers_failed; fenced_empty_turn_runtime = None }
+  in
+  with_failure_turn ~failure "rest-after-exhaustion" @@ fun config trace get append finish _ ->
+  append (composite_failure ~trace ~turn:7 ~at:"2026-01-01T00:00:00Z"
+    ~code:"provider_error_account_busy"
+    [ "operator_disposition", `String "retry_later"
+    ; "operator_disposition_reason", `String "transient_runtime_retry" ]);
+  let check_blocker () =
+    let entry = get () in
+    let row = observed_roster config entry in
+    Alcotest.check receipt_disposition "the retry stays in history"
+      (Some (Disp_retry_later, Reason_transient_runtime_retry)) row.actions.recorded;
+    Alcotest.(check bool) "the live report remains visible" true
+      (Option.is_some row.last_failure);
+    let summary = K.summary_json ~config ~meta:entry.meta in
+    Alcotest.(check string) "exhaustion still needs attention" "runtime_exhausted"
+      Yojson.Safe.Util.(member "disposition_reason" summary |> to_string)
+  in
+  check_blocker ();
+  finish ();
+  check_blocker ()
+;;
+
+let test_rested_turn_preserves_effect_review ~failure_code ~receipt_code () =
+  let module Registry = Masc.Keeper_registry in
+  let failure = Registry.Turn_effect_review
+    { reason = Terminal_effect_failed; runtime_id = None; code = failure_code
+    ; detail = "effect outcome is unknown" }
+  in
+  with_failure_turn ~failure "rest-after-effect" @@ fun config trace get append finish _ ->
+  let prior = Receipt.(intervention_disposition (Review_effect Terminal_effect_failed)) in
+  let recorded = Receipt.(Disp_retry_later, Reason_provider_runtime_error) in
+  append (composite_failure ~trace ~turn:7 ~at:"2026-01-01T00:00:00Z" ~code:receipt_code
+      [ "operator_disposition", `String (Receipt.operator_disposition_kind_to_string (fst recorded))
+      ; "operator_disposition_reason", `String (Receipt.operator_disposition_reason_to_string (snd recorded)) ]);
+  let check_review () =
+    let entry = get () in
+    let row = observed_roster config entry in
+    Alcotest.(check bool) "the later retry receipt is current" true row.actions.receipt_current;
+    Alcotest.check receipt_disposition "history records the rest" (Some recorded) row.actions.recorded;
+    Alcotest.check receipt_disposition "the earlier effect is unresolved" (Some prior) row.actions.effective;
+    let state = K.observe_status ~config ~meta:entry.meta in
+    let open Yojson.Safe.Util in
+    List.iter (fun json ->
+      Alcotest.(check (option string)) "inspect the effect first" (Some "review_effect_before_retry")
+        (member "next_human_action" json |> to_string_option))
+      [ state.runtime; state.trust; K.summary_json ~config ~meta:entry.meta ];
+    let composite = Server_dashboard_http_composite_enrich.dashboard_keeper_composite_json ~config entry in
+    Alcotest.(check string) "the registry owns the unresolved action" "registry_failure"
+      (member "runtime_attention" composite |> member "source" |> to_string)
+  in
+  check_review ();
+  finish ();
+  check_review ();
+  let entry = get () in
+  Alcotest.(check bool) "commit a successful registry reset" true
+    (Registry.set_failure_reason_exact entry ~site:"test_rested_turn_preserves_effect_review" None);
+  let row = observed_roster config (get ()) in
+  Alcotest.check receipt_disposition "the registry released the review"
+    (Some recorded) row.actions.effective
+;;
+
+let test_current_receipt_supersedes_prior_report () =
+  with_failure_turn "out-of-order" @@ fun config trace get append finish repeat ->
+  let open Yojson.Safe.Util in
+  let read () =
+    Server_dashboard_http_composite_enrich.dashboard_keeper_composite_json ~config (get ())
+  in
+  let row () = observed_roster config (get ()) in
+  let source state = state |> member "runtime_attention" |> member "source" |> to_string in
+  let review confirmed =
+    let state = read () in
+    Alcotest.(check string) "only verified later evidence supersedes a report"
+      (if confirmed then "execution_receipt" else "registry_failure") (source state);
+    let roster = row () in
+    let expected : Receipt.operator_disposition =
+      if confirmed then Disp_effect_review_required, Reason_terminal_effect_failed
+      else Disp_operator_action_required, Reason_config_invalid
+    in
+    Alcotest.(check bool) "roster agrees with the current authority" true
+      (roster.actions.effective = Some expected);
+    if confirmed then (
+      Alcotest.(check (list string)) "do not start a second turn to diagnose a prior error"
+        [Masc.Operator_action_catalog.to_string Keeper_probe]
+        (state |> member "recommended_actions" |> to_list
+         |> List.map (fun item -> member "action_type" item |> to_string));
+      Alcotest.(check bool) "superseded configuration is not a current failure" true
+        (Option.is_none roster.last_failure);
+      let entry = get () in
+      let reading = Masc.Keeper_status_bridge.read_runtime config entry.meta
+          ~registry_entry:(Some entry) in
+      Alcotest.(check bool) "current status asks for effect review" true
+        (Option.exists (fun (fault : Masc.Keeper_status_bridge.runtime_blocker_surface) ->
+           fault.blocker_class = Blocked_by_effect_review) reading.fault))
+  in
+  let effect_row trace turn =
+    effect_receipt ~trace ~turn ~ended_at:"2026-01-01T00:00:00Z"
+      ~reason:"terminal_effect_failed" ~code:"opaque"
+  in
+  review false;
+  append (effect_row "retired" 7);
+  review false;
+  append (effect_row trace 6);
+  review false;
+  append (("turn_count", `Int 7) :: effect_row trace 7);
+  review false;
+  append (("operator_disposition", `String "pass") :: effect_row trace 7);
+  review false;
+  append (effect_row trace 7);
+  review true;
+  finish ();
+  review true;
+  repeat ();
+  review false
+;;
+
+let test_composite_after_finish () =
+  with_failure_turn "finished" @@ fun config trace get append finish _ ->
+  finish ();
+  let open Yojson.Safe.Util in
+  List.iter (fun (turn, current) ->
+    append (composite_failure ~trace ~turn ~at:"2026-01-01T00:00:00Z" ~code:"opaque" config_action);
+    let state =
+      Server_dashboard_http_composite_enrich.dashboard_keeper_composite_json ~config (get ())
+    in
+    Alcotest.(check bool) "a completed turn rejects only older numbered receipts"
+      current (state |> member "runtime_attention" |> member "execution_current" |> to_bool))
+    [6, false; 7, true; 8, true]
 ;;
 
 let test_composite_live_intervention () =
@@ -876,12 +1129,15 @@ let test_ambiguous_receipt_turn () =
   let summary, full = observe () in
   let open Yojson.Safe.Util in
   List.iter (fun json ->
-    Alcotest.(check string) "an ambiguous number cannot hide the later alert" "Alert"
-      (json |> member "disposition" |> to_string)) [summary; full];
-  Alcotest.(check bool) "no invented current number" true (member "turn_id" full = `Null);
+    Alcotest.(check bool) "an ambiguous number cannot confer a current action" false
+      (member "next_human_action" json = `String "review_effect_before_retry")) [summary; full];
+  Alcotest.(check (option int)) "the independently verified decision keeps its turn"
+    (Some 7) (member "turn_id" full |> to_int_option);
+  Alcotest.(check string) "keep the alert in history" "effect_review_required"
+    (full |> member "latest_receipt" |> member "operator_disposition" |> to_string);
   full |> member "causal_timeline" |> to_list |> List.iter (fun event ->
     Alcotest.(check bool) "no ambiguous number in the timeline" true
-      (member "keeper_turn_id" event = `Null))
+      (Option.for_all (Int.equal 7) (member "keeper_turn_id" event |> to_int_option)))
 ;;
 
 let test_old_trace_is_history () =
@@ -956,7 +1212,254 @@ let test_trust_cache ~compact () =
   let shown meta = read meta |> member "operator_disposition" |> to_string_option in
   Alcotest.(check (option string)) "the first trace has an alert"
     (Some "effect_review_required") (shown first);
-  Alcotest.(check (option string)) "the new trace cannot reuse that alert" None (shown next)
+  Alcotest.(check (option string)) "the new trace cannot reuse that alert" None (shown next);
+  let module Registry = Masc.Keeper_registry in
+  let base_path = config.base_path in
+  Registry.For_testing.unregister ~base_path name;
+  let replacement = Registry.For_testing.register ~base_path name next in
+  Fun.protect ~finally:(fun () -> ignore (Registry.unregister_exact replacement)) @@ fun () ->
+  Alcotest.(check (option string)) "stale metadata cannot reuse its cached claim" None (shown first);
+  if compact then
+    let current = Operator_control_snapshot_trust.keeper_runtime_trust_observation
+        ~read_policy:Reuse ~config ~meta:first in
+    Alcotest.(check bool) "a cache hit cannot make a retired owner current" true
+      (match current.completeness with Partial _ -> true | Complete -> false)
+;;
+
+let test_trace_change_in_place () =
+  let name = "changed-trace-in-lane" in
+  with_turn_sources name @@ fun config trace append _ ->
+  let module Registry = Masc.Keeper_registry in
+  let base_path = config.base_path in
+  let entry = Option.get (Registry.get ~base_path name) in
+  let meta = entry.meta in
+  append (effect_receipt ~trace ~turn:7 ~ended_at:"2026-06-01T00:00:07Z"
+    ~reason:"terminal_effect_failed" ~code:"prior");
+  let observe () = K.snapshot_json ~config ~meta in
+  let key = K.cache_identity ~config ~meta in
+  let open Yojson.Safe.Util in
+  Alcotest.(check bool) "cache the known intervention" true
+    (member "operator_disposition" (observe ()) <> `Null);
+  let trace_id = Result.get_ok (Keeper_id.Trace_id.of_string "replacement-on-same-lane") in
+  let updated = {meta with runtime = {meta.runtime with trace_id}} in
+  let result = Registry.update_entry_exact entry (fun current -> {current with meta = updated}) in
+  Alcotest.(check bool) "commit the new owner trace" true (result = Registry.Exact_updated);
+  let current = Option.get (Registry.get ~base_path name) in
+  Alcotest.(check bool) "registration retained" true
+    (Masc.Keeper_lane.Id.equal (Masc.Keeper_lane.id entry.lane) (Masc.Keeper_lane.id current.lane));
+  let obsolete = observe () in
+  Alcotest.(check bool) "the old trace no longer has an action" true
+    (member "operator_disposition" obsolete = `Null);
+  Alcotest.(check string) "a changed trace degrades even with a cached entry" "trace_changed"
+    (member "disposition_reason" obsolete |> to_string);
+  Alcotest.(check bool) "the key reflects both traces independent of expiry" false
+    (String.equal key (K.cache_identity ~config ~meta))
+;;
+
+let test_current_actions_in_same_lane () =
+  let name = "action-before-turn-commit" in
+  with_turn_sources name @@ fun config trace append _ ->
+  let module Registry = Masc.Keeper_registry in
+  let base_path = config.base_path in
+  let meta = make_meta name in
+  let profile_snapshot = Masc.Keeper_types_profile.read_keeper_profile_snapshot ~base_path in
+  let check_action expected =
+    let sample, _ = Operator_control_snapshot_trust.fleet_rows ~keeper_names:[name]
+        ~read_policy:Reuse ~profile_snapshot ~config in
+    let compact, _ = sample ~meta in
+    let detail = K.snapshot_json ~config ~meta in
+    List.iter (fun json ->
+      Alcotest.(check (option string)) "one action at a fixed turn and registration" expected
+        Yojson.Safe.Util.(member "next_human_action" json |> to_string_option))
+      [ compact.json; detail ]
+  in
+  let review = Some "review_effect_before_retry" in
+  check_action None;
+  Registry.set_failure_reason ~base_path name (Some (Registry.Turn_effect_review
+    { reason = Terminal_effect_failed; runtime_id = None; code = "terminal_effect_failed"
+    ; detail = "effect outcome is unknown" }));
+  check_action review;
+  Registry.set_failure_reason ~base_path name None;
+  check_action None;
+  append (effect_receipt ~trace ~turn:7 ~ended_at:"2026-01-01T00:00:00Z"
+    ~reason:"terminal_effect_failed" ~code:"terminal_effect_failed");
+  check_action review
+;;
+
+let test_fleet_observes_once () =
+  let name = "fleet-shared-reading" in
+  with_turn_sources name @@ fun config _ _ _ ->
+  let module Registry = Masc.Keeper_registry in
+  let meta = make_meta name in
+  let base_path = config.base_path in
+  let profile_snapshot = Masc.Keeper_types_profile.read_keeper_profile_snapshot ~base_path in
+  let sources, _ = K.fleet_sources ~keeper_names:[name] ~read_policy:Current ~profile_snapshot ~config in
+  let before = sources ~meta in
+  let summary = before.read_summary () in
+  Registry.set_failure_reason ~base_path name
+    (Some (Registry.Turn_configuration_error {code = "invalid"; field = None; detail = "changed"}));
+  Alcotest.(check bool) "first observation is complete" true
+    (summary.completeness = Masc.Dashboard_projection_read.Complete);
+  Alcotest.(check bool) "no future blocker on an earlier row" true
+    (Option.is_none (before.read_runtime ()).blocker);
+  let during = sources ~meta in
+  let reading = during.read_runtime () in
+  Registry.set_failure_reason ~base_path name None;
+  let held = during.read_summary () in
+  let reason (observation : Masc.Dashboard_projection_read.observation) =
+    Yojson.Safe.Util.(observation.json
+      |> member "disposition_reason" |> to_string) in
+  let blocker = (Option.get reading.blocker).surface.blocker_class in
+  Alcotest.(check string) "the report belongs to the same row even after recovery"
+    (Masc.Keeper_status_bridge.runtime_blocker_class_to_string blocker) (reason held);
+  let row, _ = Operator_control_snapshot_trust.fleet_rows ~keeper_names:[name]
+      ~read_policy:Current ~profile_snapshot ~config in
+  let next, cleared = row ~meta in
+  Alcotest.(check bool) "a new row observes the recovery" true
+    (Option.is_none cleared.blocker && String.equal (reason summary) (reason next))
+;;
+
+let test_registration_authority ~compact () =
+  let name = if compact then "compact-member" else "full-member" in
+  with_turn_sources name @@ fun config _ _ _ ->
+  let module Registry = Masc.Keeper_registry in
+  let module Trust = Operator_control_snapshot_trust in
+  let meta = make_meta name in
+  let base_path = config.base_path in
+  let key () = K.cache_identity ~config ~meta in
+  let reason () =
+    let value =
+      if compact then (Trust.keeper_runtime_trust_observation ~read_policy:Reuse ~config ~meta).json
+      else K.snapshot_json ~config ~meta
+    in
+    Yojson.Safe.Util.(member "disposition_reason" value |> to_string)
+  in
+  let fail_turn () =
+    Registry.set_failure_reason ~base_path name
+      (Some (Registry.Turn_effect_review
+        { reason = Terminal_effect_failed; runtime_id = None; code = "terminal_effect_failed"
+        ; detail = "no durable outcome" }))
+  in
+  fail_turn ();
+  let first, blocked = key (), reason () in
+  Registry.For_testing.unregister ~base_path name;
+  let offline, unregistered = key (), reason () in
+  Alcotest.(check bool) "no old intervention after unregister" true (blocked <> unregistered);
+  Alcotest.(check bool) "the old cache is unreachable even at zero elapsed time" false
+    (String.equal first offline);
+  let replacement = Registry.For_testing.register ~base_path name meta in
+  Fun.protect ~finally:(fun () -> ignore (Registry.unregister_exact replacement)) @@ fun () ->
+  let next = key () in
+  Alcotest.(check bool) "a new lane with the same trace has its own authority" true
+    (not (String.equal first next || String.equal offline next));
+  fail_turn ();
+  Alcotest.(check string) "an offline observation does not hide the new failure" blocked (reason ())
+;;
+
+let test_replace_during_compact ~warm ~replace_again () =
+  let name = if warm then "swapped-hit" else "swapped-fill" in
+  with_turn_sources name @@ fun config _ _ _ ->
+  let module Registry = Masc.Keeper_registry in
+  let module Trust = Operator_control_snapshot_trust in
+  let meta = make_meta name in
+  let base_path = config.base_path in
+  let replace () =
+    Registry.For_testing.unregister ~base_path name;
+    ignore (Registry.For_testing.register ~base_path name meta)
+  in
+  Fun.protect ~finally:(fun () -> Registry.For_testing.unregister ~base_path name) @@ fun () ->
+  Registry.set_failure_reason ~base_path name
+    (Some (Registry.Turn_configuration_error {code = "invalid"; field = None; detail = "retired"}));
+  if warm then ignore (Trust.keeper_runtime_trust_observation ~read_policy:Reuse ~config ~meta);
+  let first = ref true in
+  let source ~meta =
+    let request = K.summary_source ~config ~meta in
+    (* Replacement after the lazy runtime was forced, before publication. *)
+    ignore (request.read_runtime ());
+    if !first || replace_again then replace ();
+    first := false;
+    request
+  in
+  let result, reading = Trust.observe_row ~source ~read_policy:Reuse ~config ~meta in
+  if replace_again then (
+    Alcotest.(check bool) "another replacement cannot publish a claim" true (result.json = `Null);
+    match result.completeness with
+    | Partial _ -> ()
+    | Complete -> Alcotest.fail "changing registrations settled as complete")
+  else (
+    let current = K.summary_observation ~config ~meta in
+    let reason json = Yojson.Safe.Util.(member "disposition_reason" json |> to_string) in
+    Alcotest.(check bool) "the new registration supplied the runtime" true
+      (Masc.Keeper_status_bridge.registration_matches config meta reading);
+    Alcotest.(check bool) "replaced setup blocker is gone" true
+      (Option.is_none reading.blocker);
+    Alcotest.(check string) "summary follows the same lane" (reason current.json) (reason result.json))
+;;
+
+let test_status_after_trace_change () =
+  let name = "changed-during-read" in
+  with_turn_sources name @@ fun config _ append _ ->
+  let module Registry = Masc.Keeper_registry in
+  let base_path = config.base_path in
+  let before = make_meta name in
+  let trace_id = Result.get_ok (Keeper_id.Trace_id.of_string "old-owner") in
+  let stale = { before with runtime = { before.runtime with trace_id } } in
+  append (effect_receipt ~trace:"old-owner" ~turn:7 ~ended_at:"2026-06-01T00:00:07Z"
+    ~reason:"terminal_effect_failed" ~code:"prior");
+  let snapshot () = K.observe_status ~config ~meta:stale in
+  let check () =
+    let open Yojson.Safe.Util in
+    let current = snapshot () in
+    let summary = K.summary_observation ~config ~meta:stale in
+    let roster = Masc.Keeper_tool_surface_ops.ready_row ~runtime_class:"keeper"
+        ~now:(Time_compat.now ()) config ~name:(Result.get_ok (Keeper_id.Keeper_name.of_string name))
+        stale ~group:None in
+    Alcotest.(check bool) "another trace cannot yield a ready roster row" true (Option.is_none roster);
+    Alcotest.(check (option string)) "partial detail" (Some "partial")
+      (current.trust |> member "projection_diagnostics" |> member "read_completeness" |> to_string_option);
+    Alcotest.(check bool) "the old receipt stays historical even without a live turn" true
+      (member "operator_disposition" current.trust = `Null);
+    Alcotest.(check bool) "do not combine another trace's turn with this one" true
+      (member "turn_id" current.trust = `Null);
+    Alcotest.(check bool) "another owner's failure is not ours" true
+      (Option.is_none current.reading.registry_entry && Option.is_none current.reading.blocker);
+    Alcotest.(check bool) "the summary must not fill a complete cache" true
+      (match summary.completeness with Partial _ -> true | Complete -> false);
+    Alcotest.(check string) "a partial read is not proof of health" "Degraded"
+      (member "disposition" current.trust |> to_string);
+    Alcotest.(check bool) "the stale read cannot establish keepalive status" true
+      (List.assoc "keepalive_running" (to_assoc current.runtime) = `Null);
+    Alcotest.(check string) "the public reason distinguishes a trace change" "trace_changed"
+      (member "disposition_reason" current.trust |> to_string);
+    Alcotest.(check bool) "the history survives the incomplete read" true
+      (member "latest_receipt" current.trust <> `Null)
+  in
+  check ();
+  let observation_token = Masc.Keeper_turn_observation_token.fresh () in
+  Registry.mark_turn_started ~observation_token ~turn_id:8 ~base_path ~wake:Registry.Chat_request name;
+  Registry.set_failure_reason ~base_path name
+    (Some (Registry.Turn_configuration_error
+      { code = "invalid"; field = None; detail = "other trace" }));
+  Fun.protect ~finally:(fun () -> Registry.mark_turn_finished ~observation_token ~base_path name)
+    check
+;;
+
+let test_duplicate_clocks () =
+  let module Timeline = Masc.Keeper_runtime_trust_timeline in
+  let check_none = Alcotest.(check (option (float 0.))) in
+  List.iter (fun (first, second) ->
+    let repeated key = [key, `Float first; key, `Float second] in
+    let call = `Assoc (("tool", `String "fixture") :: repeated "ts") in
+    Alcotest.(check bool) "tool time must be unique" true
+      (Result.is_error (Timeline.timeline_call call));
+    check_none "a repeated primary clock cannot fall through to the fallback" None
+      (Timeline.decision_time (`Assoc (repeated "ts_unix" @ [ "wall_clock", `Float second ])));
+    check_none "a repeated fallback clock is not evidence" None
+      (Timeline.decision_time (`Assoc (repeated "wall_clock"))))
+    [1., 3.; 3., 1.; 2., 2.];
+  let at = `String "2026-06-01T00:00:00Z" in
+  check_none "receipt timestamps must also be unique" None
+    (Timeline.receipt_time (`Assoc ["ended_at", at; "ended_at", at]))
 ;;
 
 let test_current_decision_events () =
@@ -1028,6 +1531,54 @@ let with_tool_rows f =
               ; "mcp_images", `List [ `String "not-in-model-status" ] ]))
   in
   f config name trace append receipt observe
+;;
+
+let test_prior_turn_is_history source () =
+  with_tool_rows @@ fun config name trace append receipt observe ->
+  let module Registry = Masc.Keeper_registry in
+  let observation_token = Masc.Keeper_turn_observation_token.fresh () in
+  let base_path = config.base_path in
+  Registry.mark_turn_started ~observation_token ~turn_id:8
+    ~base_path ~wake:Registry.Chat_request name;
+  Fun.protect
+    ~finally:(fun () -> Registry.mark_turn_finished ~observation_token ~base_path name)
+    (fun () ->
+       let record =
+         match source with
+         | `Receipt ->
+           receipt (effect_receipt ~trace ~turn:7 ~ended_at:"2026-06-01T00:00:07Z"
+             ~reason:"terminal_effect_failed" ~code:"opaque");
+           "latest_receipt"
+         | `Decision | `Duplicate ->
+           let terminal =
+             Masc.Keeper_turn_terminal.of_disposition ~source:"typed_error"
+               (Masc.Keeper_turn_disposition.Effect_review_required
+                  { reason = Tool_correction_lost; code = "opaque" })
+           in
+           let ids =
+             if source = `Decision then [ "turn_id", `Int 7 ]
+             else [ "turn_id", `Int 8; "turn_id", `Int 8 ]
+           in
+           Masc.Keeper_types_support.append_decision_record config name
+             (`Assoc (ids @ [ "event", `String "turn"; "ts_unix", `Float 2_000_000_000.
+                 ; "trace_id", `String trace
+                 ; "terminal_reason", Masc.Keeper_turn_terminal.to_json terminal ]));
+           "latest_decision"
+         | `Tool ->
+           append ~ids:[ "keeper_turn_id", `Int 7 ] name "old-call" 1_700_000_000.;
+           "latest_tool_call"
+       in
+       let summary, full = observe () in
+       let detail = K.observe_status ~config ~meta:(make_meta name) in
+       let open Yojson.Safe.Util in
+       List.iter (fun json ->
+         Alcotest.(check bool) "the previous effect does not direct the current turn" false
+           (member "next_human_action" json = `String "review_effect_before_retry"))
+         [summary; full; detail.runtime; detail.trust];
+       Alcotest.(check (option int)) "the live Keeper turn stays current" (Some 8)
+         (member "turn_id" full |> to_int_option);
+       Alcotest.(check bool) "the original row remains inspectable" true
+         (member record full <> `Null))
 ;;
 
 let test_tool_then_receipt () =
@@ -2634,10 +3185,28 @@ let () =
         ; Alcotest.test_case "invalid fields stay visible on a complete read" `Quick test_current_unreadable_turn
         ; Alcotest.test_case "the decision alone carries the review" `Quick test_decision_review_without_receipt
         ; Alcotest.test_case "clock precision on legacy rows" `Quick test_precision_of_legacy_clock
+        ; Alcotest.test_case "older receipt stays in history" `Quick (test_prior_turn_is_history `Receipt)
+        ; Alcotest.test_case "older decision stays in history" `Quick (test_prior_turn_is_history `Decision)
+        ; Alcotest.test_case "duplicate turn stays in history" `Quick (test_prior_turn_is_history `Duplicate)
+        ; Alcotest.test_case "older tool cannot label a live turn" `Quick (test_prior_turn_is_history `Tool)
         ; Alcotest.test_case "no decision from duplicate identity" `Quick test_ambiguous_receipt_turn
         ; Alcotest.test_case "a previous trace is history" `Quick test_old_trace_is_history
         ; Alcotest.test_case "ambiguous trace is not legacy" `Quick test_ambiguous_trace_does_not_replace_review
         ; Alcotest.test_case "tool fallback respects trace" `Quick test_tool_trace_fallback
+        ; Alcotest.test_case "a replaced registry is not an absent registry" `Quick test_status_after_trace_change
+        ; Alcotest.test_case "time fallback requires a unique clock" `Quick test_duplicate_clocks
+        ; Alcotest.test_case "same registration can change trace" `Quick test_trace_change_in_place
+        ; Alcotest.test_case "one runtime observation per fleet row" `Quick test_fleet_observes_once
+        ; Alcotest.test_case "replacement during compact fill" `Quick
+            (test_replace_during_compact ~warm:false ~replace_again:false)
+        ; Alcotest.test_case "replacement during compact hit" `Quick
+            (test_replace_during_compact ~warm:true ~replace_again:false)
+        ; Alcotest.test_case "replacement during a fresh read" `Quick
+            (test_replace_during_compact ~warm:true ~replace_again:true)
+        ; Alcotest.test_case "same-lane caches follow current actions" `Quick
+            test_current_actions_in_same_lane
+        ; Alcotest.test_case "detail registration lifetime" `Quick (test_registration_authority ~compact:false)
+        ; Alcotest.test_case "compact registration lifetime" `Quick (test_registration_authority ~compact:true)
         ; Alcotest.test_case "detail cache isolates traces" `Quick (test_trust_cache ~compact:false)
         ; Alcotest.test_case "compact cache isolates traces" `Quick (test_trust_cache ~compact:true)
         ; Alcotest.test_case "current decision events" `Quick test_current_decision_events
@@ -2647,6 +3216,20 @@ let () =
         ; Alcotest.test_case "composite ignores delayed receipt" `Quick (test_composite_identity ~current:false)
         ; Alcotest.test_case "composite rejects retired trace" `Quick test_composite_retired
         ; Alcotest.test_case "failure order follows turn starts and reassertion" `Quick test_failure_order
+        ; Alcotest.test_case "old finish cannot restore a failure" `Quick test_failure_order_at_finish
+        ; Alcotest.test_case "effect review follows an earlier streak" `Quick test_effect_after_failure_streak
+        ; Alcotest.test_case "all current setup decisions retain a blocker" `Quick test_receipt_setup_attention
+        ; Alcotest.test_case "one observation for detail and runtime" `Quick test_detail_keeps_one_observation
+        ; Alcotest.test_case "a later receipt preserves independent heartbeat failure" `Quick test_receipt_keeps_heartbeat
+        ; Alcotest.test_case "rest cannot clear runtime exhaustion" `Quick
+            test_rested_turn_preserves_exhaustion
+        ; Alcotest.test_case "rest does not acknowledge an earlier effect" `Quick
+            (test_rested_turn_preserves_effect_review ~failure_code:"terminal_effect_failed"
+               ~receipt_code:"api_error_rate_limited")
+        ; Alcotest.test_case "retry receipt retains effect review" `Quick
+            (test_rested_turn_preserves_effect_review ~failure_code:"opaque" ~receipt_code:"quota")
+        ; Alcotest.test_case "a turn acknowledges the older failure" `Quick test_current_receipt_supersedes_prior_report
+        ; Alcotest.test_case "receipt identity after turn completion" `Quick test_composite_after_finish
         ; Alcotest.test_case "composite reads the live intervention" `Quick test_composite_live_intervention
         ; Alcotest.test_case "composite rejects corrupted turn IDs" `Quick test_composite_invalid_turn
         ; Alcotest.test_case "composite requires effect inspection" `Quick test_composite_effect

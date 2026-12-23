@@ -54,7 +54,6 @@ import {
   isRouteLockedForSession,
   isSubtabActive,
   navigate,
-  resolveSubtabTargetPath,
   routeAddress,
   type ResolvedRoute,
   type RouteGuardDecision,
@@ -173,7 +172,7 @@ export function cycleWorkspaceSubtab(direction: -1 | 1): boolean {
   const nextIdx = (start + direction + unlocked.length) % unlocked.length
   const nextTab = unlocked[nextIdx]
   if (!nextTab) return false
-  navigate(resolveSubtabTargetPath(route.workspace, nextTab, session))
+  navigate(nextTab.path)
   return true
 }
 
@@ -836,30 +835,20 @@ export function App(): ReactElement {
         toggleIncidentsOverlay()
         return
       }
-      if (event.key === ',') {
+      const nav = event.key === ',' ? WORKSPACE_NAV_BY_ID.settings
+        : event.key >= '1' && event.key <= String(TRUNK_NAV.length) ? TRUNK_NAV[Number(event.key) - 1] : undefined
+      if (nav) {
         event.preventDefault()
-        if (isRouteLockedForSession('admin', authSession.peek())) {
-          pushShellToast('설정은 관리자 전용입니다.', 'info')
+        if (isRouteLockedForSession(nav.access, authSession.peek())) {
+          pushShellToast(
+            nav.access === 'member'
+              ? `${nav.label} 워크스페이스에 접근할 권한이 없습니다.`
+              : `${nav.label} 워크스페이스는 관리자 전용입니다.`,
+            'info',
+          )
           return
         }
-        navigate(ROUTE.settings)
-        return
-      }
-      if (event.key >= '1' && event.key <= String(TRUNK_NAV.length)) {
-        const trunk = TRUNK_NAV[Number(event.key) - 1]
-        if (trunk) {
-          event.preventDefault()
-          if (isRouteLockedForSession(trunk.access, authSession.peek())) {
-            pushShellToast(
-              trunk.access === 'member'
-                ? `${trunk.label} 워크스페이스에 접근할 권한이 없습니다.`
-                : `${trunk.label} 워크스페이스는 관리자 전용입니다.`,
-              'info',
-            )
-            return
-          }
-          navigate(trunk.defaultPath)
-        }
+        navigate(nav.defaultPath)
       }
     }
 

@@ -27,6 +27,7 @@ import { isLogsReadGqlUrl, logsReadFromLegacy, logsReadVariables } from '../../t
 import { RoutedScreen } from '../../test-support/routed-screen'
 import { InfraWorkspace, type WorkspaceInspectPayload } from './index'
 import type { KeeperCleanup } from './sandboxes-model'
+import { ReposTab } from './repos-tab'
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -928,7 +929,7 @@ describe('workspaces/infra', () => {
       return jsonResponse({})
     }) as typeof fetch
 
-    render(html`<${RoutedScreen} screen=${InfraWorkspace} subroute="repos" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    render(html`<${ReposTab} title="Git 저장소" onInspect=${vi.fn()} />`, { container })
     const syncBtn = () => [...container.querySelectorAll<HTMLButtonElement>('button')].find((b) =>
       b.textContent?.trim() === '동기화',
     )
@@ -948,7 +949,7 @@ describe('workspaces/infra', () => {
 
   it('reports repository access failure instead of an empty registration list', async () => {
     globalThis.fetch = vi.fn(async () => jsonResponse({ error: 'repository access denied' }, 403)) as typeof fetch
-    render(html`<${RoutedScreen} screen=${InfraWorkspace} subroute="repos" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    render(html`<${ReposTab} title="Git 저장소" onInspect=${vi.fn()} />`, { container })
     await vi.waitFor(() => {
       expect(container.querySelector('[role="alert"]')?.textContent).toContain('저장소 목록 조회 실패: repository access denied')
     })
@@ -1000,7 +1001,7 @@ describe('workspaces/infra', () => {
 
     const inspected: WorkspaceInspectPayload[] = []
     render(
-      html`<${RoutedScreen} screen=${InfraWorkspace} subroute="repos" onNavigate=${vi.fn()} onInspect=${(p: WorkspaceInspectPayload) => inspected.push(p)} />`,
+      html`<${ReposTab} title="Git 저장소" onInspect=${(p: WorkspaceInspectPayload) => inspected.push(p)} />`,
       { container },
     )
     // The list, the selection and the activity read are three hops; wait for the last one.
@@ -1451,7 +1452,7 @@ describe('workspaces/infra', () => {
 
     render(null, { container })
     resourceCache.clearAll()
-    render(html`<${RoutedScreen} screen=${InfraWorkspace} subroute="repos" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    render(html`<${ReposTab} title="Git 저장소" onInspect=${vi.fn()} />`, { container })
     await vi.waitFor(() => {
       expect(container.textContent).toContain('Keeper가 이 저장소에 쓴 파일이 없습니다')
     })
@@ -1493,7 +1494,7 @@ describe('workspaces/infra', () => {
       return jsonResponse({})
     }) as typeof fetch
 
-    render(html`<${RoutedScreen} screen=${InfraWorkspace} subroute="repos" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    render(html`<${ReposTab} title="Git 저장소" onInspect=${vi.fn()} />`, { container })
     await vi.waitFor(() => {
       expect(container.textContent).toContain('Keeper가 쓴 파일 조회 실패')
       expect(container.textContent).toContain('changes')
@@ -1543,7 +1544,7 @@ describe('workspaces/infra', () => {
       }) as typeof fetch
       render(null, { container })
       resourceCache.clearAll()
-      render(html`<${RoutedScreen} screen=${InfraWorkspace} subroute="repos" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+      render(html`<${ReposTab} title="Git 저장소" onInspect=${vi.fn()} />`, { container })
       await vi.waitFor(() => {
         const alert = container.querySelector('[role="alert"]')
         expect(alert?.textContent).toContain('저장소 목록 조회 실패')
@@ -1575,7 +1576,7 @@ describe('workspaces/infra', () => {
 
     // 1. Player on Repos: denied (0x fetches)
     authSession.value = makePlayerSession()
-    render(html`<${RoutedScreen} screen=${InfraWorkspace} subroute="repos" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    render(html`<${ReposTab} title="Git 저장소" onInspect=${vi.fn()} />`, { container })
     await flushUi(25)
     expect(container.querySelector('[data-testid="infra-repos-mode-notice"]')).not.toBeNull()
     expect(seenUrls).toEqual([])
@@ -1591,7 +1592,7 @@ describe('workspaces/infra', () => {
     })
     render(null, { container })
     resourceCache.clearAll()
-    render(html`<${RoutedScreen} screen=${InfraWorkspace} subroute="repos" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    render(html`<${ReposTab} title="Git 저장소" onInspect=${vi.fn()} />`, { container })
     await vi.waitFor(() => {
       expect(seenUrls).toContain('/api/v1/git/status?repo_id=repo-1')
       expect(container.querySelector('[data-testid="infra-repo-activity-admin-locked"]')).not.toBeNull()
@@ -1741,10 +1742,10 @@ describe('workspaces/infra', () => {
 
     render(null, { container })
     resourceCache.clearAll()
-    render(html`<${RoutedScreen} screen=${InfraWorkspace} subroute="repos" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    render(html`<${ReposTab} title="Git 저장소" onInspect=${vi.fn()} />`, { container })
     const scanBtn = await vi.waitFor(() => {
       const btn = [...container.querySelectorAll<HTMLButtonElement>('button')]
-        .find((b) => b.textContent?.trim() === '작업공간 스캔')
+        .find((b) => b.textContent?.trim() === '작업공간에서 찾아 등록')
       expect(btn).toBeTruthy()
       return btn!
     })

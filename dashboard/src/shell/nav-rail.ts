@@ -184,13 +184,7 @@ export function NavRail(): ReactElement {
       <div className="ap-rail-footer" role="group" aria-label="시스템">
         ${FOOTER_NAV.map((item) => {
           const isActive = route.workspace === item.id
-          // When active inside a subroute with its own access level (e.g. `#/settings/connectors`),
-          // evaluate the active route's access against the session so members are unlocked while
-          // non-members (`player` / signed-out) retain the RBAC lock signifier.
-          const isLocked = isActive
-            ? isRouteLockedForSession(route.access, session)
-            : isRouteLockedForSession(item.access, session)
-          return renderNavItem(item, isActive, expanded, null, null, isLocked, lang)
+          return renderNavItem(item, isActive, expanded, null, null, isRouteLockedForSession(item.access, session), lang)
         })}
       </div>
     </nav>

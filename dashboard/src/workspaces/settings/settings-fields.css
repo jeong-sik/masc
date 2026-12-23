@@ -23,8 +23,50 @@
   overflow-wrap: anywhere;
 }
 
+/* A panel that heads itself takes the page's gap through this box. */
+.set-panel {
+  display: contents;
+  gap: inherit;
+}
+
+.set-panel[hidden] {
+  display: none;
+}
+
+/* The prompt list and its editor scroll by themselves, so the page is as tall as the window: a row for the title,
+   one for the notice about unreadable numbers and, on a phone, one for the menu. */
+.set-shell[data-fill="true"] {
+  height: 100%;
+  grid-template-rows: auto minmax(0, 1fr);
+}
+
+.set-shell[data-fill="true"]:has(> .set-invalid-fields) {
+  grid-template-rows: auto auto minmax(0, 1fr);
+}
+
+:where(.ap-shell[data-mobile="true"]) .set-shell[data-fill="true"] {
+  grid-template-rows: auto auto minmax(28rem, 1fr);
+}
+
+:where(.ap-shell[data-mobile="true"]) .set-shell[data-fill="true"]:has(> .set-invalid-fields) {
+  grid-template-rows: auto auto auto minmax(28rem, 1fr);
+}
+
+.set-shell[data-fill="true"] > .set-page {
+  min-height: 0;
+}
+
+.set-panel-fill {
+  display: flex;
+  flex: 1 1 0%;
+  flex-direction: column;
+  gap: inherit;
+  min-width: 0;
+  min-height: 0;
+}
+
 /* The connections and folder panels size themselves to their column only when stretched. */
-.set-page > .set-card-b {
+.set-panel > .set-card-b {
   align-self: stretch;
 }
 

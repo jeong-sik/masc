@@ -24,6 +24,7 @@ import {
   isKeeperAsksOpenRead,
 } from './test-support/gate-graphql'
 import { musicStudioPath, ROUTE } from './routes/paths'
+import { SETTINGS_PAGES } from './workspaces/settings/settings-catalog'
 import { addonView } from './workspaces/lanes/addon-route'
 import { currentRoute, navigate, resetRouterForTests, resolveRoute, routeAddress } from './routes/router'
 import {
@@ -183,7 +184,7 @@ describe('Proposal A+ Application Shell (src/app.ts)', () => {
   })
 
   it.each(['admin', 'worker'] as const)(
-    'unlocks #/runtime/prompts and #/infra/repos for signed-in %s under unified RBAC without legacy single-user gate',
+    'opens the shared prompts and the Git repositories in Settings for a signed-in %s, also at their old addresses',
     async (role) => {
       vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
         const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
@@ -233,8 +234,8 @@ describe('Proposal A+ Application Shell (src/app.ts)', () => {
         return jsonResponse({ ok: true })
       })
 
-      window.location.hash = '#/runtime/prompts'
-      resetRouterForTests('/runtime/prompts')
+      window.location.hash = '#/observability/prompts'
+      resetRouterForTests('/observability/prompts')
 
       await act(async () => {
         render(h(App, {}), { container })
@@ -243,14 +244,21 @@ describe('Proposal A+ Application Shell (src/app.ts)', () => {
       await waitFor(() => {
         expect(authSession.value).toMatchObject({ kind: 'signed_in', role })
       })
-      expect(container.querySelector('[data-testid="route-gate-admin-only"]')).toBeNull()
-      expect(container.querySelector('[data-testid="route-gate-role-restricted"]')).toBeNull()
+      const heading = () => container.querySelector('[data-testid="settings-workspace"] h2')?.textContent
+      await waitFor(() => expect(container.querySelector('[data-testid="settings-prompts"]')).not.toBeNull())
+      expect([heading(), document.title]).toEqual(['공유 프롬프트', '공유 프롬프트 · MASC'])
 
-      await act(async () => {
-        navigate('/infra/repos')
-      })
-      expect(container.querySelector('[data-testid="route-gate-admin-only"]')).toBeNull()
-      expect(container.querySelector('[data-testid="route-gate-role-restricted"]')).toBeNull()
+      act(() => navigate('/infra/repos'))
+      await waitFor(() => expect(container.querySelector('[data-testid="settings-repositories"]')).not.toBeNull())
+      expect([heading(), document.title]).toEqual(['Git 저장소', 'Git 저장소 · MASC'])
+
+      // A member's menu and home list the pages a member may open.
+      act(() => navigate('/settings'))
+      await waitFor(() => expect(container.querySelector('[data-testid="settings-home"]')).not.toBeNull())
+      const pages = [...container.querySelectorAll('[data-testid="settings-home"] strong')].map((node) => node.textContent)
+      expect([...container.querySelectorAll('.set-nav-btn')].map((node) => node.firstChild?.textContent)).toEqual(['한눈에 보기', ...pages])
+      if (role === 'worker') expect(pages).toEqual(['외부 연결', 'Git 저장소', '공유 프롬프트'])
+      else expect(pages).toHaveLength(SETTINGS_PAGES.length)
     },
   )
 

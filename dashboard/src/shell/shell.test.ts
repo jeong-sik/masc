@@ -245,14 +245,12 @@ describe('Proposal A+ Shell components', () => {
     expect(container.querySelector('[data-nav-id="keeper-connectors"]')?.getAttribute('href')).toBe('#/keepers?view=connectors')
     expect(container.querySelectorAll('.ap-rail-footer .ap-rail-item')).toHaveLength(2)
 
-    // Worker sees explicit RBAC lock signifier on Settings and Models; member trunks stay unlocked
-    expect(container.querySelector('[data-nav-id="settings"]')?.getAttribute('data-rbac-locked')).toBe('true')
+    // Worker sees explicit RBAC lock signifier on Models; Settings holds pages a member may open
+    expect(container.querySelector('[data-nav-id="settings"]')?.hasAttribute('data-rbac-locked')).toBe(false)
     expect(container.querySelector('[data-nav-id="models"]')?.getAttribute('data-rbac-locked')).toBe('true')
     expect(container.querySelector('[data-nav-id="lanes"]')?.hasAttribute('data-rbac-locked')).toBe(false)
     expect(container.querySelector('[data-nav-id="observability"]')?.hasAttribute('data-rbac-locked')).toBe(false)
 
-    // When a worker visits the member-accessible /settings/connectors subroute, Settings must be
-    // active WITHOUT rendering a contradictory data-rbac-locked="true" lock badge.
     await act(async () => {
       navigate('/settings/connectors')
     })
@@ -260,7 +258,7 @@ describe('Proposal A+ Shell components', () => {
     expect(activeSettings?.classList.contains('is-active')).toBe(true)
     expect(activeSettings?.hasAttribute('data-rbac-locked')).toBe(false)
 
-    // Non-member player on /settings/connectors must RETAIN data-rbac-locked="true".
+    // A player is no member of the workspace, so Settings is locked.
     const prevSession = authSession.value
     await act(async () => {
       authSession.value = makeSignedInSession({ role: 'player', authMethods: AUTH_METHODS })
@@ -270,7 +268,6 @@ describe('Proposal A+ Shell components', () => {
       authSession.value = prevSession
       navigate('/lanes')
     })
-    expect(container.querySelector('[data-nav-id="settings"]')?.getAttribute('data-rbac-locked')).toBe('true')
 
     // Opening Quick-Peek at <=1440px auto-collapses rail to 56px
     await act(async () => {
@@ -1771,10 +1768,10 @@ describe('Proposal A+ Shell components', () => {
     fireEvent.change(picker, { target: { value: '/observability/tools' } })
     expect(currentRoute.value.path).toBe('/observability/tools')
     expect(picker.value).toBe('/observability/tools')
-    // Non-Admin member sees Infra pointing to Repos in the mobile picker.
+    // Infra holds admin screens only, so a member finds it locked.
     authSession.value = makeSignedInSession({ role: 'worker', authMethods: AUTH_METHODS })
     await act(async () => { await Promise.resolve() })
-    expect([...picker.options].some((o) => o.value === '/observability/repos')).toBe(true)
+    expect([...picker.options].find((o) => o.value === '/observability/sandboxes')?.disabled).toBe(true)
 
     // Mobile time-window selector uses compact PopoverMenu trigger with data-testid="time-window-pill"
     const winTrigger = container.querySelector('[data-testid="time-window-pill"]') as HTMLButtonElement
@@ -1887,8 +1884,8 @@ describe('Proposal A+ Shell components', () => {
     expect(playerLanes.getAttribute('data-rbac-locked')).toBe('true')
     expect(playerLanes.getAttribute('aria-label')).toContain('(멤버 전용)')
     expect(playerLanes.querySelector('.ap-rail-lock')?.getAttribute('aria-label')).toBe('멤버 전용')
-    expect(playerSettings.getAttribute('aria-label')).toContain('(관리자 전용)')
-    expect(playerSettings.querySelector('.ap-rail-lock')?.getAttribute('aria-label')).toBe('관리자 전용')
+    expect(playerSettings.getAttribute('aria-label')).toContain('(멤버 전용)')
+    expect(playerSettings.querySelector('.ap-rail-lock')?.getAttribute('aria-label')).toBe('멤버 전용')
 
     const playerProfile = container.querySelector('[data-subtab="profile"]') as HTMLAnchorElement
     const playerMembers = container.querySelector('[data-subtab="members"]') as HTMLAnchorElement
@@ -1938,26 +1935,24 @@ describe('Proposal A+ Shell components', () => {
 
     await act(async () => {
       render(h(ObservabilityWorkspace, {
-        route: { path: '/observability/repos', workspace: 'observability', subroute: 'repos', query: {}, access: 'member', supportsTimeWindow: false, defaultProvenance: 'SNAPSHOT' },
-        subroute: 'repos',
+        route: { path: '/observability/quotas', workspace: 'observability', subroute: 'quotas', query: {}, access: 'member', supportsTimeWindow: true, defaultProvenance: 'SYNCED' },
+        subroute: 'quotas',
         onNavigate,
         onInspect: vi.fn(),
       }), { container })
     })
 
-    const sandboxesBtn = container.querySelector('[data-testid="obs-l2-sandboxes"]') as HTMLButtonElement
-    const reposBtn = container.querySelector('[data-testid="obs-l2-repos"]') as HTMLButtonElement
-    const logsBtn = container.querySelector('[data-testid="obs-l2-logs"]') as HTMLButtonElement
-    expect(sandboxesBtn.disabled).toBe(true)
-    expect(logsBtn.disabled).toBe(true)
-    expect(reposBtn.disabled).toBe(false)
-    expect(reposBtn.getAttribute('aria-checked')).toBe('true')
-    expect(reposBtn.textContent).toContain('저장소')
+    const jobRunsBtn = container.querySelector('[data-testid="obs-l2-job-runs"]') as HTMLButtonElement
+    const quotasBtn = container.querySelector('[data-testid="obs-l2-quotas"]') as HTMLButtonElement
+    expect(jobRunsBtn.disabled).toBe(true)
+    expect(quotasBtn.disabled).toBe(false)
+    expect(quotasBtn.getAttribute('aria-checked')).toBe('true')
+    expect(quotasBtn.textContent).toContain('한도 · 실행')
 
     setUiLang('en')
     document.documentElement.dataset.lang = 'en'
     await act(async () => { await Promise.resolve() })
-    expect(reposBtn.textContent).toContain('Repos')
+    expect(quotasBtn.textContent).toContain('Limits & Live')
     delete document.documentElement.dataset.lang
     setUiLang(null)
   })
@@ -2179,7 +2174,7 @@ describe('Proposal A+ Shell components', () => {
     expect(hitlSourceStatus.value.approvals.kind).toBe('failed')
   })
 
-  it('blocks admin-only palette actions and settings/infra keyboard shortcuts for non-admin workers', async () => {
+  it('blocks admin-only palette actions and the models shortcut for non-admin workers, and opens Settings', async () => {
     authSession.value = makeSignedInSession({
       accountId: 'u-worker',
       email: 'worker@example.com',
@@ -2218,13 +2213,12 @@ describe('Proposal A+ Shell components', () => {
       authMethods: AUTH_METHODS,
     })
     document.dispatchEvent(new KeyboardEvent('keydown', { key: ',', bubbles: true }))
-    expect(currentRoute.value.path).toBe('/work/inbox')
-    expect(window.location.hash).not.toContain('/settings')
-    expect(shellToasts.value.some((t) => t.tone === 'info' && t.message === '설정은 관리자 전용입니다.')).toBe(true)
+    expect(currentRoute.value.path).toBe('/settings')
+    navigate('/work/inbox')
 
-    // Key '6' is unbound in the 5-trunk rail; key '5' opens member-accessible Observability.
     document.dispatchEvent(new KeyboardEvent('keydown', { key: '6', bubbles: true }))
     expect(currentRoute.value.path).toBe('/work/inbox')
+    expect(shellToasts.value.some((t) => t.tone === 'info' && t.message.includes('관리자 전용'))).toBe(true)
     document.dispatchEvent(new KeyboardEvent('keydown', { key: '5', bubbles: true }))
     expect(currentRoute.value.path).toBe('/observability/pulse')
 

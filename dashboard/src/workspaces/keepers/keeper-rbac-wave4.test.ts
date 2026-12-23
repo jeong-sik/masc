@@ -23,7 +23,7 @@ import {
   resourceCache,
   type AuthSession,
 } from '../../core'
-import { OBSERVABILITY_SUBROUTES, WORKSPACE_NAV_BY_ID, resetRouterForTests } from '../../routes/router'
+import { resetRouterForTests } from '../../routes/router'
 import { buildPaletteCommands } from '../../shell/command-palette'
 import { resetShellStateForTests } from '../../shell/shell-state'
 import { TopBar } from '../../shell/top-bar'
@@ -354,17 +354,14 @@ describe('Wave 4 Keepers RBAC matrix & zero single-user jargon', () => {
       const keeperSubtabs = [...container.querySelectorAll('.ap-subtab')].map((el) => el.getAttribute('data-subtab'))
       expect(keeperSubtabs).toEqual(['chat', 'memory', 'workspace', 'portrait-candle', 'settings'])
 
-      // TopBar on /runtime/tools shows the 4 grouped Observability L1 tabs while OBSERVABILITY_SUBROUTES & CommandPalette expose unified /runtime/prompts
+      // TopBar on /runtime/tools shows the 4 grouped Observability L1 tabs, and the command palette offers the shared prompts
       await act(async () => {
         resetRouterForTests('/runtime/tools')
         render(html`<${TopBar} />`, { container })
       })
       const runtimeSubtabs = [...container.querySelectorAll('.ap-subtab')].map((el) => el.getAttribute('data-subtab'))
       expect(runtimeSubtabs).toEqual(['pulse', 'quotas', 'tools', 'sandboxes'])
-      expect(OBSERVABILITY_SUBROUTES.some((s) => s.id === 'prompts')).toBe(true)
-      const toolsGroup = WORKSPACE_NAV_BY_ID.observability.subtabs.find((t) => t.id === 'tools')
-      expect(toolsGroup?.activeSubroutes).toContain('prompts')
-      expect(buildPaletteCommands(maSession).some((c) => c.id === 'route:obs-prompts')).toBe(true)
+      expect(buildPaletteCommands(maSession).find((c) => c.id === 'route:settings-prompts')?.locked).toBe(false)
     },
   )
 })

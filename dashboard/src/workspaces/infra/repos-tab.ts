@@ -1,5 +1,5 @@
 /**
- * Infra L1 Tab 2: Repos
+ * Settings: Git repositories
  *
  * The registered repositories as a table, and below it the one that is
  * selected: its clone, its open pull requests, and what Keepers wrote in it.
@@ -10,11 +10,10 @@
  */
 
 import { html } from '../../lib/html'
-import { NAV_L2_SEGMENT_COPY, resolveCopy } from '../../lib/copy'
 import { isDismissEscape } from '../../lib/keyboard'
 import { listNavDelta as sharedListNavDelta } from '../../lib/list-keyboard-shortcuts'
 import { useShortcutSearchTarget } from '../../lib/shortcut-search'
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type SyntheticEvent } from 'react'
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type SyntheticEvent } from 'react'
 
 function listNavDelta(event: KeyboardEvent): -1 | 1 | 'home' | 'end' | 'enter' | null {
   return sharedListNavDelta(event, { homeEnd: 'always', acceptLowercaseJK: false })
@@ -63,7 +62,13 @@ function OldestRead(props: { readonly keys: readonly string[] }) {
   return oldestMs === null ? null : html`<${Ago} atSec=${oldestMs / MS_PER_SECOND} what="조회" />`
 }
 
-export function ReposTab(props: WorkspaceViewProps) {
+interface ReposTabProps {
+  /** The heading of the settings page. The actions sit beside it. */
+  readonly title: ReactNode
+  readonly onInspect: WorkspaceViewProps['onInspect']
+}
+
+export function ReposTab({ title, onInspect }: ReposTabProps) {
   const session = authSession.value
   const readable = canReadRepos(session)
   const admin = canAdminRepos(session)
@@ -199,11 +204,11 @@ export function ReposTab(props: WorkspaceViewProps) {
       if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
       await Promise.all([loadRepos('manual'), loadPulls('manual')])
       if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
-      pushShellToast(`작업공간 스캔 완료 (${discovered.length}개 저장소 신규 등록).`, 'success')
+      pushShellToast(discovered.length > 0 ? `작업공간에서 저장소 ${discovered.length}개를 찾아 등록했습니다.` : '작업공간에 새로 등록할 저장소가 없습니다.', 'success')
     } catch (err) {
       if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
-      const msg = err instanceof Error ? err.message : '작업공간 스캔 실패'
-      pushShellToast(`작업공간 스캔 실패: ${msg}`, 'error')
+      const msg = err instanceof Error ? err.message : String(err)
+      pushShellToast(`작업공간에서 저장소를 찾지 못했습니다: ${msg}`, 'error')
     } finally {
       if (mountedRef.current) setScanning(false)
     }
@@ -288,16 +293,10 @@ export function ReposTab(props: WorkspaceViewProps) {
     ...(selectedRepo !== null && admin ? [activityKey(selectedRepo.id)] : []),
   ]
 
-  const title = html`
-    <div>
-      <h1>${resolveCopy(NAV_L2_SEGMENT_COPY.repos)}</h1>
-    </div>
-  `
-
   if (!readable) {
     return html`
-      <div className="ov" data-testid="infra-repos-tab">
-        <header className="ov-head">${title}</header>
+      <div className="ap-tab-body" data-testid="settings-repositories">
+        <header className="set-page-head">${title}</header>
         <div className="rp-empty" data-testid="infra-repos-mode-notice" role="status">
           저장소 목록(<span className="mono">/api/v1/repositories</span>)을 조회하려면 워크스페이스 멤버(Worker 또는 Admin) 권한이 필요합니다.
         </div>
@@ -306,17 +305,17 @@ export function ReposTab(props: WorkspaceViewProps) {
   }
 
   return html`
-    <div ref=${rootRef} className="ov" data-testid="infra-repos-tab">
-      <header className="ov-head">
+    <div ref=${rootRef} className="ap-tab-body" data-testid="settings-repositories">
+      <header className="set-page-head">
         ${title}
         <div className="rp-head-actions">
           <${OldestRead} keys=${readKeys} />
           <${RefreshButton} onRefresh=${refreshAll} />
           ${admin && html`
             <button type="button" className="btn-ghost" disabled=${scanning} onClick=${() => void handleScan()}>
-              ${scanning ? '스캔 중…' : '작업공간 스캔'}
+              ${scanning ? '찾는 중…' : '작업공간에서 찾아 등록'}
             </button>
-            <button type="button" className="btn-ghost" aria-expanded=${showAddForm} onClick=${() => setShowAddForm((v) => !v)}>
+            <button type="button" className=${showAddForm ? 'btn-ghost' : 'btn-primary'} aria-expanded=${showAddForm} onClick=${() => setShowAddForm((v) => !v)}>
               ${showAddForm ? '추가 취소' : '저장소 추가'}
             </button>
           `}
@@ -386,7 +385,7 @@ export function ReposTab(props: WorkspaceViewProps) {
           unfinishedSync=${unfinishedSyncs[selectedRepo.id]}
           onSync=${() => void handleSync(selectedRepo)}
           onRemove=${() => void handleRemove(selectedRepo)}
-          onInspect=${props.onInspect}
+          onInspect=${onInspect}
         />
       `}
     </div>

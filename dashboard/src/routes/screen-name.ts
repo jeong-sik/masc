@@ -1,4 +1,5 @@
 import { NAV_ACCESS_COPY, resolveCopy, type BilingualCopy } from '../lib/copy'
+import { settingsPageOf } from '../workspaces/settings/settings-catalog'
 import {
   ACCOUNT_SUBROUTES,
   isKeeperDetail,
@@ -10,6 +11,7 @@ import {
 } from './router'
 
 function menuCopy(route: ResolvedRoute): BilingualCopy | undefined {
+  if (route.workspace === 'settings') return settingsPageOf(route)?.title
   const segment = route.workspace === 'observability' ? OBSERVABILITY_SUBROUTES
     : route.workspace === 'account' ? ACCOUNT_SUBROUTES
       : []

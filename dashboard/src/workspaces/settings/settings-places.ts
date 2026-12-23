@@ -132,7 +132,3 @@ export function placeSettings(categories: readonly ConfigCategorySpec[], lang: U
     }
   })
 }
-
-export function isSettingsPageId(id: string): id is SettingsPageId {
-  return SETTINGS_PAGES.some((page) => page.id === id)
-}

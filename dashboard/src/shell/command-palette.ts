@@ -38,6 +38,7 @@ import {
 import {
   KEEPER_TIMELINE,
   ROUTE_MANIFEST,
+  SETTINGS_MEMBER_PAGES,
   WORKSPACE_NAV_BY_ID,
   currentRoute,
   isKeeperTimeline,
@@ -81,7 +82,7 @@ export interface PaletteCommand extends CommandSearchItem {
 }
 
 /** Settings pages with an entry of their own among the routes or below. */
-const PAGES_LISTED_ELSEWHERE: ReadonlySet<string> = new Set(['connectors', 'storage', 'file'])
+const PAGES_LISTED_ELSEWHERE: ReadonlySet<string> = new Set([...SETTINGS_MEMBER_PAGES.map((page) => page.subroute), 'storage', 'file'])
 
 export function buildPaletteCommands(session: AuthSession, mobile = false): readonly PaletteCommand[] {
   const cmds: PaletteCommand[] = []

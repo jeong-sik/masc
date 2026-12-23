@@ -2,11 +2,11 @@ import type { RepoStatus } from './repos-model'
 
 export type { WorkspaceInspectPayload, WorkspaceViewProps } from '../types'
 
-export type InfraSubroute = 'sandboxes' | 'repos' | 'logs'
+export type InfraSubroute = 'sandboxes' | 'logs'
 
 export function normalizeInfraSubroute(raw: string): InfraSubroute {
   const cleaned = raw.trim().toLowerCase()
-  if (cleaned === 'repos' || cleaned === 'logs') return cleaned
+  if (cleaned === 'logs') return cleaned
   return 'sandboxes'
 }
 

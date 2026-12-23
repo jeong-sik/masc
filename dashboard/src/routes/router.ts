@@ -114,6 +114,13 @@ export const SETTINGS_CONNECTORS = {
   supportsTimeWindow: false, defaultProvenance: 'SYNCED',
 } as const satisfies APlusRouteEntry
 
+/** The settings pages a member may open. The server refuses the edits a member may not make; every other page is for admins. */
+export const SETTINGS_MEMBER_PAGES: readonly APlusRouteEntry[] = Object.freeze([
+  SETTINGS_CONNECTORS,
+  { id: 'settings-repositories', workspace: 'settings', subroute: 'repositories', path: ROUTE.settingsRepositories, label: 'Git 저장소', keywords: ['repo', 'repos', 'git', 'diff', '저장소', 'repositories', 'clone', 'sync', '동기화'], access: 'member', supportsTimeWindow: false, defaultProvenance: 'SNAPSHOT' },
+  { id: 'settings-prompts', workspace: 'settings', subroute: 'prompts', path: ROUTE.settingsPrompts, label: '공유 프롬프트', keywords: ['prompt', 'prompts', 'world', 'worldview', 'preset', 'override', '프롬프트', '세계관', '프리셋', '공유'], access: 'member', supportsTimeWindow: false, defaultProvenance: 'SYNCED' },
+])
+
 export function isKeeperTimeline(route: ResolvedRoute): boolean {
   return route.workspace === 'keepers' && route.subroute === KEEPER_TIMELINE.id
 }
@@ -215,10 +222,8 @@ export const OBSERVABILITY_SUBROUTES: readonly SubrouteMeta[] = Object.freeze([
   { id: 'quotas', label: '한도 · 실행', labelCopy: NAV_L2_SEGMENT_COPY.quotas, path: ROUTE.runtimeQuotas, access: 'member', supportsTimeWindow: true, defaultProvenance: 'SYNCED' },
   { id: 'efficiency', label: '비용 · 캐시', labelCopy: NAV_L2_SEGMENT_COPY.efficiency, path: ROUTE.runtimeEfficiency, access: 'member', supportsTimeWindow: true, defaultProvenance: 'LIVE SSE' },
   { id: 'job-runs', label: '내부 작업 기록', labelCopy: NAV_L2_SEGMENT_COPY['job-runs'], path: ROUTE.jobRuns, access: 'admin', defaultProvenance: 'SYNCED' },
-  { id: 'tools', label: '도구', labelCopy: NAV_L2_SEGMENT_COPY.tools, path: ROUTE.runtimeTools, access: 'member', supportsTimeWindow: true, defaultProvenance: 'SYNCED' },
-  { id: 'prompts', label: '공유 프롬프트', labelCopy: NAV_L2_SEGMENT_COPY.prompts, path: ROUTE.runtimePrompts, access: 'member', defaultProvenance: 'SYNCED' },
+  { id: 'tools', label: '도구', labelCopy: NAV_SUBTAB_COPY.tools, path: ROUTE.runtimeTools, access: 'member', supportsTimeWindow: true, defaultProvenance: 'SYNCED' },
   { id: 'sandboxes', label: '샌드박스 · 디스크', labelCopy: NAV_L2_SEGMENT_COPY.sandboxes, path: ROUTE.infraSandboxes, access: 'admin', defaultProvenance: 'SYNCED' },
-  { id: 'repos', label: '저장소', labelCopy: NAV_L2_SEGMENT_COPY.repos, path: ROUTE.infraRepos, access: 'member', defaultProvenance: 'SNAPSHOT' },
   { id: 'logs', label: '로그', labelCopy: NAV_L2_SEGMENT_COPY.logs, path: ROUTE.infraLogs, access: 'admin', defaultProvenance: 'LIVE SSE' },
 ])
 
@@ -237,22 +242,6 @@ export const ACCOUNT_SUBROUTES: readonly SubrouteMeta[] = Object.freeze([
 
 export function isSubtabActive(tab: L1SubTab, subroute: string): boolean {
   return tab.activeSubroutes ? tab.activeSubroutes.includes(subroute) : tab.id === subroute
-}
-
-/**
- * Resolves the target path when a user clicks or cycles to an L1 subtab.
- * Non-Admin members entering Observability's `Infra` group land on `Repos`
- * (member-accessible) instead of admin-gated `Sandboxes`.
- */
-export function resolveSubtabTargetPath(
-  workspace: WorkspaceId,
-  tab: L1SubTab,
-  session: AuthSession,
-): string {
-  if (workspace === 'observability' && tab.id === 'sandboxes' && isRouteLockedForSession('admin', session)) {
-    return ROUTE.infraRepos
-  }
-  return tab.path
 }
 
 /**
@@ -347,8 +336,8 @@ export const WORKSPACE_NAV: readonly WorkspaceNavDef[] = Object.freeze([
     subtabs: [
       { id: 'pulse', label: 'Pulse', labelCopy: NAV_SUBTAB_COPY.pulse, path: ROUTE.pulse, access: 'member', activeSubroutes: ['pulse'], supportsTimeWindow: true, defaultProvenance: 'LIVE SSE' },
       { id: 'quotas', label: '사용량 · 한도', labelCopy: NAV_SUBTAB_COPY.quotas, path: ROUTE.runtimeQuotas, access: 'member', activeSubroutes: ['quotas', 'efficiency', 'job-runs'], supportsTimeWindow: true, defaultProvenance: 'SYNCED' },
-      { id: 'tools', label: '도구 · 프롬프트', labelCopy: NAV_SUBTAB_COPY.tools, path: ROUTE.runtimeTools, access: 'member', activeSubroutes: ['tools', 'prompts'], supportsTimeWindow: true, defaultProvenance: 'SYNCED' },
-      { id: 'sandboxes', label: '인프라', labelCopy: NAV_SUBTAB_COPY.sandboxes, path: ROUTE.infraSandboxes, access: 'member', activeSubroutes: ['sandboxes', 'repos', 'logs'], defaultProvenance: 'SYNCED' },
+      { id: 'tools', label: '도구', labelCopy: NAV_SUBTAB_COPY.tools, path: ROUTE.runtimeTools, access: 'member', activeSubroutes: ['tools'], supportsTimeWindow: true, defaultProvenance: 'SYNCED' },
+      { id: 'sandboxes', label: '인프라', labelCopy: NAV_SUBTAB_COPY.sandboxes, path: ROUTE.infraSandboxes, access: 'admin', activeSubroutes: ['sandboxes', 'logs'], defaultProvenance: 'SYNCED' },
     ],
   },
   {
@@ -374,7 +363,7 @@ export const WORKSPACE_NAV: readonly WorkspaceNavDef[] = Object.freeze([
     shortcut: ',',
     section: 'footer',
     defaultPath: ROUTE.settings,
-    access: 'admin',
+    access: 'member',
     defaultProvenance: 'SYNCED',
     subtabs: [],
   },
@@ -428,13 +417,11 @@ export const ROUTE_MANIFEST: readonly APlusRouteEntry[] = Object.freeze([
   { id: 'obs-efficiency', workspace: 'observability', subroute: 'efficiency', path: ROUTE.runtimeEfficiency, label: 'Efficiency · 비용과 캐시', keywords: ['cache', 'cost', 'spend', 'velocity', '캐시', '효율', 'prompt', 'token', '토큰', '비용'], access: 'member', supportsTimeWindow: true, defaultProvenance: 'LIVE SSE' },
   { id: 'obs-job-runs', workspace: 'observability', subroute: 'job-runs', path: ROUTE.jobRuns, label: '내부 작업 기록', keywords: ['job', 'run', 'history', 'exact', 'judge', 'verifier', 'librarian', '내부 작업', '기록', '이력', '검증', '심판'], access: 'admin', supportsTimeWindow: false, defaultProvenance: 'SYNCED' },
   { id: 'obs-tools', workspace: 'observability', subroute: 'tools', path: ROUTE.runtimeTools, label: 'Tools · 도구와 스킬', keywords: ['tool', 'skill', '도구', 'mcp', 'skills', '스킬', '호출', '실패율'], access: 'member', supportsTimeWindow: true, defaultProvenance: 'SYNCED' },
-  { id: 'obs-prompts', workspace: 'observability', subroute: 'prompts', path: ROUTE.runtimePrompts, label: 'Prompts', keywords: ['prompt', 'world', 'worldview', 'preset', 'override', '프롬프트', '세계관', '프리셋', '공유'], access: 'member', supportsTimeWindow: false, defaultProvenance: 'SYNCED' },
   { id: 'obs-sandboxes', workspace: 'observability', subroute: 'sandboxes', path: ROUTE.infraSandboxes, label: 'Sandboxes', keywords: ['sandbox', 'microvm', 'ssh', 'docker', '샌드박스'], access: 'admin', supportsTimeWindow: false, defaultProvenance: 'SYNCED' },
-  { id: 'obs-repos', workspace: 'observability', subroute: 'repos', path: ROUTE.infraRepos, label: 'Repos', keywords: ['repo', 'git', 'diff', '저장소', 'repositories', '24h'], access: 'member', supportsTimeWindow: false, defaultProvenance: 'SNAPSHOT' },
   { id: 'obs-logs', workspace: 'observability', subroute: 'logs', path: ROUTE.infraLogs, label: 'Logs', keywords: ['log', 'logs', 'stream', '로그', 'live', 'sse', 'activity', '서버 로그', '활동 기록'], access: 'admin', supportsTimeWindow: false, defaultProvenance: 'LIVE SSE' },
   { id: 'models', workspace: 'models', subroute: 'models', path: ROUTE.models, label: '모델 · 모델 계정과 순서', keywords: ['model', 'models', 'account', 'order', 'login', 'subscription', 'api key', 'quota', '모델', '계정', '순서', '구독', '로그인', '한도', '추론 강도', 'claude', 'codex', 'lane', '레인', 'failover', '페일오버', 'routing', '라우팅', 'provider', '제공자', '프로바이더', 'runtime', '런타임'], access: 'admin', supportsTimeWindow: false, defaultProvenance: 'SYNCED' },
-  { id: 'settings', workspace: 'settings', subroute: 'runtime', path: ROUTE.settings, label: '설정', keywords: ['setting', 'config', 'toml', 'schema', '설정', 'diff', 'runtime.toml', 'patch'], access: 'admin', supportsTimeWindow: false, defaultProvenance: 'SYNCED' },
-  SETTINGS_CONNECTORS,
+  { id: 'settings', workspace: 'settings', subroute: 'runtime', path: ROUTE.settings, label: '설정', keywords: ['setting', 'config', 'toml', 'schema', '설정', 'diff', 'runtime.toml', 'patch'], access: 'member', supportsTimeWindow: false, defaultProvenance: 'SYNCED' },
+  ...SETTINGS_MEMBER_PAGES,
   { id: 'shared-storage', workspace: 'settings', subroute: 'storage', path: ROUTE.sharedStorage, label: '공유 폴더', keywords: ['storage', 'shared folders', 'dropbox', 'google drive', 'icloud', '공유', '폴더', '드라이브', '저장소'], access: 'admin', supportsTimeWindow: false, defaultProvenance: 'SYNCED' },
   { id: 'account-profile', workspace: 'account', subroute: 'profile', path: ROUTE.accountProfile, label: '프로필 · 화면과 마이크', keywords: ['account', 'profile', 'login', 'logout', 'workspace', 'bearer', '계정', 'whoami', 'local-operator', '프로필', 'appearance', 'microphone', 'theme', 'font', 'density', '화면', '마이크', '설정', 'session', 'preferences'], access: 'public', supportsTimeWindow: false, defaultProvenance: 'SYNCED' },
   { id: 'account-pats', workspace: 'account', subroute: 'pats', path: ROUTE.accountPats, label: '개인 액세스 토큰', keywords: ['account', 'pat', 'token', 'mcp', '토큰', 'personal access token', 'pats'], access: 'member', supportsTimeWindow: false, defaultProvenance: 'SYNCED' },
@@ -462,12 +449,14 @@ const LEGACY_PATH_ALIASES: Readonly<Record<string, string>> = Object.freeze({
   '/runtime/quotas': ROUTE.runtimeQuotas,
   '/runtime/efficiency': ROUTE.runtimeEfficiency,
   '/runtime/tools': ROUTE.runtimeTools,
-  '/runtime/prompts': ROUTE.runtimePrompts,
+  '/runtime/prompts': ROUTE.settingsPrompts,
+  '/observability/prompts': ROUTE.settingsPrompts,
   '/runtime/addons': ROUTE.lanesAddons,
   '/addons': ROUTE.lanesAddons,
   '/infra': ROUTE.infraSandboxes,
   '/infra/sandboxes': ROUTE.infraSandboxes,
-  '/infra/repos': ROUTE.infraRepos,
+  '/infra/repos': ROUTE.settingsRepositories,
+  '/observability/repos': ROUTE.settingsRepositories,
   '/infra/logs': ROUTE.infraLogs,
   '/monitoring': ROUTE.runtimeEfficiency,
   '/monitor': ROUTE.runtimeEfficiency,
@@ -487,7 +476,7 @@ const LEGACY_PATH_ALIASES: Readonly<Record<string, string>> = Object.freeze({
   '/memory': ROUTE.knowledgeMemory,
   '/logs': ROUTE.infraLogs,
   '/sandboxes': ROUTE.infraSandboxes,
-  '/repos': ROUTE.infraRepos,
+  '/repos': ROUTE.settingsRepositories,
   '/config': ROUTE.settings,
   '/accounts': ROUTE.account,
   '/login': ROUTE.account,
@@ -699,27 +688,27 @@ export function resolveRoute(rawInput: string): ResolvedRoute {
 
   if (head === 'settings') {
     const sub = segments[1]?.toLowerCase() || 'runtime'
-    const normalizedFromQuery = sub === 'runtime' && query.section?.toLowerCase() === 'connectors'
-    const isConnectors = sub === 'connectors' || normalizedFromQuery
-    const effectiveSub = isConnectors ? 'connectors' : sub
-    let normalizedQuery = query
-    if (normalizedFromQuery) {
-      const rest: Record<string, string> = {}
-      for (const [k, v] of Object.entries(query)) {
-        if (k !== 'section') rest[k] = v
+    const named = sub === 'runtime' ? query.section?.toLowerCase() : sub
+    const memberPage = SETTINGS_MEMBER_PAGES.find((page) => page.subroute === named)
+    if (memberPage) {
+      const { section: _section, ...rest } = query
+      return {
+        path: memberPage.path,
+        workspace: 'settings',
+        subroute: memberPage.subroute,
+        query: sub === 'runtime' ? rest : query,
+        access: memberPage.access,
+        supportsTimeWindow: memberPage.supportsTimeWindow,
+        defaultProvenance: memberPage.defaultProvenance,
       }
-      normalizedQuery = rest
     }
     return {
-      path: effectiveSub === 'runtime'
-        ? ROUTE.settings
-        : isConnectors
-          ? ROUTE.settingsConnectors
-          : settingsSectionPath(effectiveSub),
+      path: sub === 'runtime' ? ROUTE.settings : settingsSectionPath(sub),
       workspace: 'settings',
-      subroute: effectiveSub,
-      query: normalizedQuery,
-      access: isConnectors ? 'member' : 'admin',
+      subroute: sub,
+      query,
+      // The home lists the pages the reader may open.
+      access: named === undefined ? 'member' : 'admin',
       supportsTimeWindow: false,
       defaultProvenance: 'SYNCED',
     }

@@ -1316,7 +1316,7 @@ body:has(.ap-shell[data-mobile="true"]) :where(.ct-search, .pb-wiz-search-wrap, 
   .wk-toolbar,
   [role="group"][aria-label="Keeper 비용·효율 필터"],
   [data-testid="efficiency-cache-stats"] .wka-h,
-  [data-testid="runtime-prompts-tab"]
+  [data-testid="settings-prompts"]
 ) .btn-compact {
   min-height: var(--btn-h);
   font-size: var(--fs-12);

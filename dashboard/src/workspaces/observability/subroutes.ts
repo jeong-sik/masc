@@ -9,9 +9,7 @@ export type ObservabilitySubroute =
   | 'efficiency'
   | 'job-runs'
   | 'tools'
-  | 'prompts'
   | 'sandboxes'
-  | 'repos'
   | 'logs'
 
 export function normalizeObservabilitySubroute(raw: string): ObservabilitySubroute {
@@ -20,9 +18,7 @@ export function normalizeObservabilitySubroute(raw: string): ObservabilitySubrou
     case 'efficiency':
     case 'job-runs':
     case 'tools':
-    case 'prompts':
     case 'sandboxes':
-    case 'repos':
     case 'logs':
       return raw
     default:
@@ -42,7 +38,7 @@ export type ObservabilityView = keyof typeof observabilityViews
 
 export function observabilityViewOf(tab: ObservabilitySubroute): ObservabilityView {
   if (tab === 'pulse') return 'pulse'
-  if (tab === 'sandboxes' || tab === 'repos' || tab === 'logs') return 'infra'
+  if (tab === 'sandboxes' || tab === 'logs') return 'infra'
   return 'runtime'
 }
 

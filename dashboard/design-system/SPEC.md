@@ -266,8 +266,8 @@ TUI(`lib/masc_tui/core/say.ml`)와 Dashboard(`dashboard/src/lib/copy.ts`)는 동
 |------|------------------------|---------------------------|-----------|
 | `Observability` | `Pulse` / `Pulse` | — | `member` |
 | `Observability` | `사용량 · 한도` / `Usage & Quotas` | `한도 · 실행` / `Limits & Live`, `비용 · 캐시` / `Cost & Cache`, `내부 작업 기록` / `Internal Job Runs` (`admin`) | `member` |
-| `Observability` | `도구 · 프롬프트` / `Tools & Prompts` | `도구` / `Tools`, `공유 프롬프트` / `Shared Prompts` | `member` |
-| `Observability` | `인프라` / `Infra` | `샌드박스 · 디스크` / `Sandboxes & Disk` (`admin`), `저장소` / `Repos` (`member`), `로그` / `Logs` (`admin`) | `member` (비관리자는 `저장소` 진입) |
+| `Observability` | `도구` / `Tools` | — | `member` |
+| `Observability` | `인프라` / `Infra` | `샌드박스 · 디스크` / `Sandboxes & Disk`, `로그` / `Logs` | `admin` |
 | `Account` | `내 계정` / `My Account` | `프로필 · 화면` / `Profile & UI` (`public`), `액세스 토큰` / `Access Tokens` (`member`), `모델 계정` / `Model Accounts` (`member`), `Slack` / `Slack` (`public`) | `public` |
 | `Account` | `접근 관리` / `Access Control` | `구성원` / `Members`, `권한 묶음` / `Permission Sets`, `초대` / `Invites`, `허용 목록` / `Allowlist`, `접근 변경` / `Access Changes` | `admin` |
 | `Keeper Detail` | `대화` / `Chat` | — | `member` |

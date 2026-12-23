@@ -476,10 +476,10 @@ describe('P1 Dashboard shortcut & modal layering regressions', () => {
     expect(cycleWorkspaceSubtab(1)).toBe(true)
     expect(currentRoute.peek().path).toBe('/observability/pulse')
 
-    // Worker on Observability lands on /observability/repos (not admin-gated sandboxes) when cycling backwards.
+    // Worker on Observability skips the admin-only infrastructure tab when cycling backwards.
     authSession.value = makeSignedInSession({ role: 'worker', workspaceId: activeWorkspaceId.peek() })
     expect(cycleWorkspaceSubtab(-1)).toBe(true)
-    expect(currentRoute.peek().path).toBe('/observability/repos')
+    expect(currentRoute.peek().path).toBe('/observability/tools')
 
     // Worker on Account has only 1 unlocked L1 tab (profile), so cycling is a no-op.
     resetRouterForTests('/account/profile')

@@ -17,7 +17,8 @@ let search_limit = 5
 
 let is_shared_workspace_scope scope = not (World_memory_types.is_private_scope scope)
 
-let handle_mvcc ~base_path selection =
+let handle_mvcc ~keeper_name ~base_path selection =
+  let scrub_fact = World_memory_types.(scrub_fact ~reader:(Keeper_reader keeper_name)) in
   let ok_data json =
     Keeper_tool_execution.success_data
       (`Assoc [ "ok", `Bool true; "backend", `String "sqlite_wal_mvcc"; "workspace_memory", json ])
@@ -58,7 +59,7 @@ let handle_mvcc ~base_path selection =
          facts
          |> List.filter (fun (f : World_memory_types.world_fact) ->
               is_shared_workspace_scope f.scope)
-         |> List.map World_memory_types.scrub_fact_for_workspace_reader
+         |> List.map scrub_fact
        in
        ok_data
          (`Assoc
@@ -97,7 +98,7 @@ let handle_mvcc ~base_path selection =
      | Ok (Some (fact, _edges)) when not (is_shared_workspace_scope fact.scope) ->
        ok_data (`Assoc [ "found", `Bool false; "id", `String id ])
      | Ok (Some (fact, edges)) ->
-       let scrubbed = World_memory_types.scrub_fact_for_workspace_reader fact in
+       let scrubbed = scrub_fact fact in
        ok_data
          (`Assoc
             [ "found", `Bool true
@@ -121,13 +122,13 @@ let handle_curator ~base_path selection =
       (`Assoc ["ok", `Bool true; "workspace_memory", json])
   | Error detail -> failure ~failure_class:Tool_result.Dependency_unavailable detail
 
-let handle ~base_path ~args =
+let handle ~keeper_name ~base_path ~args =
   match selector args with
   | None ->
     failure ~failure_class:Tool_result.Policy_rejection
       "Expected {}, a nonblank query, a nonblank id, or view=index|briefing; use one selector"
   | Some selection ->
     match Workspace_memory_ledger.read_source ~base_path with
-    | Ok World_database -> handle_mvcc ~base_path selection
+    | Ok World_database -> handle_mvcc ~keeper_name ~base_path selection
     | Ok Curator_ledger -> handle_curator ~base_path selection
     | Error detail -> failure ~failure_class:Tool_result.Dependency_unavailable detail

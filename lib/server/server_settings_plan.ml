@@ -119,6 +119,9 @@ let check_runtime context text =
 
 let runtime context ~here_text ~name content =
   let* () = the_only_name Config_dir_resolver.runtime_toml_filename name in
+  let* _ =
+    Option.to_result ~none:"this server has no runtime.toml to replace" here_text
+  in
   let* arrival = Arrival.runtime ~here:here_text content in
   let* () = check_runtime context arrival.text in
   let* parsed =

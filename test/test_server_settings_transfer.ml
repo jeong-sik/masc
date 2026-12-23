@@ -294,6 +294,23 @@ let standing_word (row : Plan.row) =
   | Plan.Not_importable_yet -> "not yet"
 ;;
 
+let test_missing_runtime_is_refused () =
+  let bundle =
+    with_place (fun source ->
+      put source.config_root "runtime.toml" runtime;
+      (captured source [ Item.Runtime ]).bundle)
+  in
+  with_place (fun destination ->
+    let config = Masc.Workspace.default_config destination.base in
+    match Plan.plan ~config ~bundled_skills:[] bundle with
+    | [ { standing = Plan.Refused reason; _ } ] ->
+      Alcotest.(check string)
+        "the target must already have runtime.toml"
+        "this server has no runtime.toml to replace"
+        reason
+    | _ -> Alcotest.fail "expected a refused runtime.toml row")
+;;
+
 let test_plan () =
   let bundle =
     with_place (fun first ->
@@ -368,6 +385,9 @@ let () =
             `Quick
             test_what_a_person_owns_is_left_out
         ] )
-    ; "import", [ Alcotest.test_case "what the preview says" `Quick test_plan ]
+    ; ( "import"
+      , [ Alcotest.test_case "what the preview says" `Quick test_plan
+        ; Alcotest.test_case "missing runtime.toml is refused" `Quick test_missing_runtime_is_refused
+        ] )
     ]
 ;;

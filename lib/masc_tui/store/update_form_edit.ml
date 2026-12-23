@@ -1,0 +1,20 @@
+open Masc_tui_core
+
+let start_board_upload ~now ~notice ~upload (modal : Model.inline_modal_state) (m : Model.t) =
+  let upload_id, m = Model.next_modal_submission_id m in
+  let board_attachments = Drafts.begin_board_upload ~upload_id modal.board_attachments in
+  ( Model.with_toast ~now ~level:Model.Toast_info notice
+      { m with inline_modal = Some { modal with board_attachments } }
+  , [upload (Cmd.Upload_for_board { upload_id })] )
+
+let edit_modal_field (m : Model.t) (modal : Model.inline_modal_state) (value, cursor) =
+  match List.nth_opt modal.fields modal.active_field with
+  | Some field when Account_check_form.is_field field.key -> (m, [])
+  | Some _ | None ->
+      let runtime =
+        if Nav.equal_inline_action_kind modal.kind Nav.Skill_create_form then
+          { m.runtime with skill_editor_preview = Observed.absent }
+        else m.runtime
+      in
+      let inline_modal = Some (Model.modal_update_active_field (fun _ -> value) modal) in
+      { m with runtime; inline_modal; nav = { m.nav with modal_edit_cursor = cursor } }, []

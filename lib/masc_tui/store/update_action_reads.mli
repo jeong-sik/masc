@@ -1,5 +1,5 @@
 (** What the key and slash reducers of [Update_actions] and the key handling
-    of [Update_input] look up before they act: the Keeper, lane, post, artifact
+    of [Update_key] look up before they act: the Keeper, lane, post, artifact
     or wardrobe an action applies to, and a few values derived from them.
 
     No function here returns a model or a command. [sync_settings_live_tui]

@@ -5102,7 +5102,7 @@ type enter_hint =
   | Enter_hint_confirm_field
 
 (* Keeper config takes Enter before the keymap does
-   (Update_input.dispatch_keeper_config_key, behind the same condition): Enter
+   (Update_key_keeper_config.dispatch_keeper_config_key, behind the same condition): Enter
    starts editing the selected field, or confirms the edit in progress. *)
 let enter_hint (m : Model.t) =
   if Model.sidebar_has_focus m then

@@ -1,7 +1,7 @@
 (** Model changes, with the commands they send, that the key and slash
     reducers of [Update_actions] apply and that do not open a form. One
     reducer branch reads some of them, several branches read others, and
-    [Update_input] reads seven directly.
+    the [Update_key] modules read seven directly.
 
     By topic: opening a file peek in Code; choosing a runtime
     ([apply_model_selection] can send [Cmd.Post_runtime_assignment]); saving,

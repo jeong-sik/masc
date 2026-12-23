@@ -1,7 +1,7 @@
 (** Navigation, dive stack, filter queries, palette filtering, opening an inline
     form, voice PTT, [/btw] side-query, and Channel 1 fast-path approval helpers
     shared by {!Update_actions}, the modules split out of it, and
-    {!Update_input}. {!Update_nav_submit} submits the inline form and
+    {!Update_key}. {!Update_nav_submit} submits the inline form and
     {!Update_nav_move} answers the direction keys. *)
 
 open Masc_tui_core

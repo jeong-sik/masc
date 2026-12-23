@@ -473,13 +473,13 @@ let step_raw ~now (m : Model.t) = function
   | Msg.Key_event ev ->
       let m = Model.clear_mouse_selection m in
       (match studio_key m ev with
-       | None -> Update_input.apply_key_event ~now m ev
+       | None -> Update_key.apply_key_event ~now m ev
        | Some key ->
            let studio, effects = Tui_studio.step_key m.studio key in
            (apply_studio_effects ~now { m with studio } effects, []))
   | Msg.Paste_text text ->
-      Update_input.apply_paste ~now (Model.clear_mouse_selection m) text
-  | Msg.Mouse_event ev -> Update_input.apply_mouse ~now m ev
+      Update_paste.apply_paste ~now (Model.clear_mouse_selection m) text
+  | Msg.Mouse_event ev -> Update_mouse.apply_mouse ~now m ev
   | Msg.Terminal_focus focused ->
       if Bool.equal m.terminal_focused focused then (m, [])
       else ({ m with terminal_focused = focused }, [])

@@ -79,26 +79,3 @@ let docker_run_failure_message
     mount_failure_context
 ;;
 
-let docker_failure_message ~image ~status ~output =
-  let status = status_label status in
-  let truncated = Keeper_sandbox_runtime.docker_failure_output_for_log output in
-  let output_label = if String.trim truncated = "" then "<no output>" else truncated in
-  let missing_cwd_hint =
-    match Keeper_sandbox_stderr_classifier.classify_exec_stderr_hint output with
-    | Some Keeper_sandbox_stderr_classifier.Missing_cwd_directory ->
-      " hint=cwd_not_directory: create or repair the sandbox repo checkout first, \
-       then retry with that directory as cwd."
-    | None -> ""
-  in
-  let mount_failure_context =
-    Keeper_sandbox_runtime.docker_mount_failure_context_suffix
-      ~image ~status_label:status output
-  in
-  Printf.sprintf
-    "sandbox docker exec failed (%s, %s): %s%s%s"
-    image
-    status
-    output_label
-    missing_cwd_hint
-    mount_failure_context
-;;

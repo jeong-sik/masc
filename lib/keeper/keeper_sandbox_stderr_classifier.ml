@@ -7,9 +7,6 @@
 
 type mount_failure = { mount_path : string }
 
-type exec_stderr_hint =
-  | Missing_cwd_directory
-
 (* {1 Declarative boundary rule tables} *)
 
 let max_mount_path_log_len = 4096
@@ -28,22 +25,6 @@ let daemon_mount_origin_markers =
 let mount_path_quoted_markers =
   [ "error mounting "
   ; "mount_path="
-  ]
-;;
-
-type exec_stderr_hint_rule =
-  { required_substrings : string list
-  ; hint : exec_stderr_hint
-  }
-
-(* Previously matched the bare 3-char ["cd:"] substring, which fires on user
-   output such as [git log --format="cd:%cd"]. Anchor to the bash error shape:
-   [bash: cd:] together with [No such file or directory]. Stress test
-   2026-05-26. *)
-let exec_stderr_hint_rules =
-  [ { required_substrings = [ "bash: cd:"; "No such file or directory" ]
-    ; hint = Missing_cwd_directory
-    }
   ]
 ;;
 
@@ -95,11 +76,3 @@ let classify_mount_failure output =
     |> Option.map (fun mount_path -> { mount_path })
 ;;
 
-let classify_exec_stderr_hint output =
-  List.find_map
-    (fun rule ->
-       if List.for_all (String_util.contains_substring output) rule.required_substrings
-       then Some rule.hint
-       else None)
-    exec_stderr_hint_rules
-;;

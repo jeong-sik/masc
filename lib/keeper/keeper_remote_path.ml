@@ -12,8 +12,7 @@
       [keeper_tool_filesystem_runtime]. Commands and structured reads translate
       through this module before reaching the shim.
     - Docker-only, explicitly divergent: [keeper_sandbox_docker],
-      [keeper_sandbox_docker_container_name], [keeper_sandbox_factory], and
-      [keeper_turn_sandbox_runtime]. Their host roots are bind-mount inputs and
+      [keeper_sandbox_factory], and [keeper_turn_sandbox_runtime]. Their host roots are bind-mount inputs and
       are never used by the remote lane.
     - Host control/telemetry, explicitly divergent: [keeper_sandbox_control].
       It reports and manages the local bookkeeping bundle; endpoint readiness

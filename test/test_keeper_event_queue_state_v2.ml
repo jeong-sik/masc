@@ -1660,6 +1660,70 @@ let test_locked_quarantine_preserves_changed_snapshot () =
         (Sys.file_exists (snapshot ^ ".rejected-changed")))) [false; true]
 ;;
 
+let test_a_check_beside_a_live_writer_reads_again () =
+  let with_queue name f =
+    with_temp_dir name (fun base_path ->
+      let keeper_name = "live-writer" in
+      let dir = Filename.concat (Common.keepers_runtime_dir_of_base ~base_path) keeper_name in
+      Fs_compat.mkdir_p dir;
+      let write file bytes =
+        let path = Filename.concat dir file in
+        Out_channel.with_open_bin path (fun oc -> output_string oc bytes);
+        path
+      in
+      let healthy = State.to_yojson State.empty |> Yojson.Safe.to_string in
+      let snapshot = write Persistence.snapshot_filename healthy in
+      Persistence.For_testing.reset_snapshot_cache_for_testing ();
+      let rereads = ref 0 in
+      let validate ~after_read ~before_reread =
+        Persistence.For_testing.validate_existing_state_with_interleave ~base_path ~keeper_name
+          ~after_read ~before_reread:(fun () -> incr rereads; before_reread ())
+      in
+      f ~write ~healthy ~snapshot ~rereads ~validate)
+  in
+  let damaged = "{invalid-wal\n" in
+  with_queue "keeper-queue-check-snapshot" (fun ~write ~healthy ~snapshot ~rereads ~validate ->
+    let replacement = write "replacement" healthy in
+    let replaced = ref false in
+    let result =
+      validate
+        ~after_read:(fun () ->
+          if not !replaced then (
+            replaced := true;
+            Unix.rename replacement snapshot))
+        ~before_reread:ignore
+    in
+    (match result with
+     | Ok _ -> ()
+     | Error failure ->
+       Alcotest.fail ("a snapshot replaced during the read was refused: "
+                      ^ Persistence.read_only_failure_to_string failure));
+    Alcotest.(check int) "the replaced snapshot was read once more" 1 !rereads);
+  with_queue "keeper-queue-check-wal" (fun ~write ~healthy:_ ~snapshot:_ ~rereads ~validate ->
+    let wal = ref None in
+    let result =
+      validate
+        ~after_read:(fun () ->
+          if Option.is_none !wal
+          then wal := Some (write Persistence.transition_wal_filename damaged))
+        ~before_reread:(fun () -> Option.iter Unix.unlink !wal)
+    in
+    (match result with
+     | Ok _ -> ()
+     | Error failure ->
+       Alcotest.fail ("a WAL that moved during the read was judged: "
+                      ^ Persistence.read_only_failure_to_string failure));
+    Alcotest.(check int) "the moved WAL was read once more" 1 !rereads);
+  with_queue "keeper-queue-check-still" (fun ~write ~healthy:_ ~snapshot:_ ~rereads ~validate ->
+    let (_ : string) = write Persistence.transition_wal_filename damaged in
+    (match validate ~after_read:ignore ~before_reread:ignore with
+     | Error failure ->
+       Alcotest.(check bool) "damage in files that stay still is judged" true
+         (Persistence.recovery_decision failure = Persistence.Start_quarantine)
+     | Ok _ -> Alcotest.fail "a damaged WAL was accepted");
+    Alcotest.(check int) "files that stay still are read once" 0 !rereads)
+;;
+
 let test_a_later_journal_cannot_erase_a_read_failure () =
   with_temp_dir "keeper-queue-guard-precedence" (fun base_path ->
     let keeper_name = "guard-precedence" in
@@ -3313,6 +3377,8 @@ let () =
             `Quick test_classified_absence_intent_and_inspection_are_distinct
         ; Alcotest.test_case "locked quarantine preserves a changed snapshot"
             `Quick test_locked_quarantine_preserves_changed_snapshot
+        ; Alcotest.test_case "a check beside a live writer reads a moved queue again"
+            `Quick test_a_check_beside_a_live_writer_reads_again
         ; Alcotest.test_case "a later journal cannot erase an original read failure"
             `Quick test_a_later_journal_cannot_erase_a_read_failure
         ; Alcotest.test_case

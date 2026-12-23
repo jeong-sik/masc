@@ -426,6 +426,15 @@ module For_testing : sig
   (** Interleave the authoritative snapshot read and its identity check under
       the same lock and admission policy used by explicit quarantine. *)
 
+  val validate_existing_state_with_interleave :
+    after_read:(unit -> unit) ->
+    before_reread:(unit -> unit) ->
+    base_path:string -> keeper_name:string ->
+    (Keeper_event_queue_state.t, read_only_failure) result
+  (** Interleave another process's writes with the production validation:
+      [after_read] runs between decoding a snapshot and checking its identity,
+      [before_reread] before each repeated read. *)
+
   val enqueue_stimulus_once_with_confirmation :
     confirm_snapshot:(string -> Keeper_event_queue_state.t -> (unit, string) result) ->
     already_delivered:(unit -> (bool, string) result) ->
@@ -562,7 +571,12 @@ val validate_existing_state_read_only_classified_result :
     including its original read/parse/content cause and any independent
     descriptor cleanup failure, so a boot refusal names the file that failed.
     No diagnostic re-read supplies this cause. The string form is
-    [read_only_failure_to_string] of this one. *)
+    [read_only_failure_to_string] of this one.
+
+    The caller may be another process than the server that writes the queue. A
+    read that fails while the snapshot or the WAL is replaced or extended is
+    repeated, so a returned failure is about files that did not change during
+    the read. *)
 
 type moved_aside =
   { path : string  (** The rejected file, as the read under the lock found it. *)

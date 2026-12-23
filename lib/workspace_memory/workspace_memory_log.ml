@@ -563,37 +563,6 @@ let validate_batch
     in
     check_entries after_seq changes
 
-let append_batch
-    ~path
-    ~(header : batch_header)
-    ~(changes : change_entry list)
-    ~committed_at =
-  with_log_lock ~path (fun () ->
-    let* existing_records = load_log_unlocked ~path in
-    if List.exists (batch_id_in_record header.batch_id) existing_records then
-      Error
-        (Invalid_batch
-           (Printf.sprintf "batch_id %s already exists in log" header.batch_id))
-    else
-      let existing_report = recover existing_records in
-      let* final_seq =
-        validate_batch
-          ~after_seq:existing_report.last_committed_seq
-          ~header
-          ~changes
-      in
-      let records =
-        Prepared header
-        :: List.map (fun entry -> Change entry) changes
-        @ [ Committed { batch_id = header.batch_id; committed_at; final_seq } ]
-      in
-      let* payload = payload_of_records records in
-      io (fun () ->
-        Fs_compat.mkdir_p (Filename.dirname path);
-        truncate_incomplete_tail_unlocked ~path;
-        append_durable_unlocked ~path payload;
-        Ok final_seq))
-
 let abort_incomplete_batches ~path ~aborted_at ~reason (_stale_report : recovery_report) =
   with_log_lock ~path (fun () ->
     let* current_records = load_log_unlocked ~path in

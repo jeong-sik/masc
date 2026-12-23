@@ -752,8 +752,8 @@ let test_docker_shaped_exec_refuses_a_microvm_keeper () =
   refused "exec_argv"
     (Masc.Keeper_turn_sandbox_runtime.exec_argv
        ~validate_cached_container:false runtime ~cwd:base ~command_argv:[ "true" ]);
-  refused "run_exec_pipeline_with_status"
-    (Masc.Keeper_turn_sandbox_runtime.run_exec_pipeline_with_status
+  refused "run_exec_pipeline_observed"
+    (Masc.Keeper_turn_sandbox_runtime.run_exec_pipeline_observed
        ~timeout_sec:1.0 runtime ~cwd:base
        ~stages:[ { Masc.Keeper_turn_sandbox_runtime.command_argv = [ "true" ]; cwd = None } ])
 ;;
@@ -1098,7 +1098,9 @@ let test_live_turn_runtime_cat () =
     Fun.protect
       ~finally:(fun () ->
         match
-          Masc.Keeper_turn_sandbox_runtime.teardown_keeper_sandbox ~config ~meta ()
+          Masc.Keeper_turn_sandbox_runtime.teardown_keeper_sandbox_by_name ~config
+            ~keeper_name:meta.name ~backend:meta.sandbox_profile
+            ?microvm_backend:meta.microvm_backend ()
         with
         | Ok () -> ()
         | Error message -> Alcotest.failf "teardown failed: %s" message)
@@ -1166,7 +1168,9 @@ let test_live_turn_runtime_cat () =
       !final_snapshot_dir;
     (* After teardown the stable name must be gone. *)
     (match
-       Masc.Keeper_turn_sandbox_runtime.teardown_keeper_sandbox ~config ~meta ()
+       Masc.Keeper_turn_sandbox_runtime.teardown_keeper_sandbox_by_name ~config
+         ~keeper_name:meta.name ~backend:meta.sandbox_profile
+         ?microvm_backend:meta.microvm_backend ()
      with
      | Ok () -> ()
      | Error message ->

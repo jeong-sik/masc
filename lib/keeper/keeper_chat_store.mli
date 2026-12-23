@@ -401,23 +401,6 @@ val append_turn :
   unit ->
   unit
 
-(** Persist a user row followed by one or more tool rows, with no invented
-    assistant terminal. Used when a turn reached a tool-only continuation. *)
-val append_user_and_tool_calls_result :
-  base_dir:string ->
-  keeper_name:string ->
-  user_content:string ->
-  user_attachments:attachment list ->
-  tool_calls:tool_call list ->
-  ?surface:Surface_ref.t ->
-  ?conversation_id:string ->
-  ?external_message_id:string ->
-  ?speaker:speaker ->
-  ?extra_mentions:Keeper_identity.Keeper_id.t list ->
-  ?turn_ref:Ids.Turn_ref.t ->
-  unit ->
-  (unit, string) result
-
 (** Persist one or more tool rows with no assistant terminal. *)
 val append_tool_calls_result :
   base_dir:string ->

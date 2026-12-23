@@ -67,9 +67,3 @@ val remove_keeper_volumes_by_name :
   unit ->
   (unit, string) result
 
-val teardown_keeper_sandbox :
-  ?timeout_sec:float ->
-  config:Workspace.config ->
-  meta:keeper_meta ->
-  unit ->
-  (unit, string) result

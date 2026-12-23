@@ -102,8 +102,8 @@ let inspect_container_running ?timeout_sec container_name =
    running guest is adopted instead of booted (amortising the 1.3-2.4s VM
    start to once per keeper), and turn cleanup leaves it running. State
    accumulated inside the guest between turns belongs to the same keeper.
-   Teardown is [teardown_keeper_sandbox], which shutdown finalization runs after
-   the registry unregister succeeds -- the one point that knows the keeper is
+   Teardown is [teardown_keeper_sandbox_by_name], which shutdown finalization
+   runs after the registry unregister succeeds -- the one point that knows the keeper is
    gone for good rather than between turns. *)
 (* The network mode is in the name for the reason it is in the Docker
    container's: adopt matches by name, so a name that ignores the mode lets a

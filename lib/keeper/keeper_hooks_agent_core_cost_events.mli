@@ -25,7 +25,7 @@ val cache_miss_input_tokens
   -> cache_read_input_tokens:int
   -> int
 
-val cost_event_payload
+val assemble_cost_event_payload
   :  agent_name:string
   -> task_id:string option
   -> trace_id:string
@@ -49,7 +49,17 @@ val cost_event_payload
   -> ?usage_trust:Keeper_usage_trust.t
   -> ?telemetry:Agent_core.Types.inference_telemetry
   -> unit
-  -> Yojson.Safe.t
+  -> assembled_cost_event_payload
+(** [operation_id] binds a raw observation to the direct request that owns
+    the execution, when its producer supplied that identity. Assemble the structured cost-ledger event without writing it.
+    [response_id] is the opaque AGENT_CORE/CLI response identity, not necessarily
+    a vendor request ID. [runtime_attempt] is (routing_run_id, runtime_id,
+    lane_attempt_index), captured from the materialized candidate. Both identities
+    are emitted for raw observations and for an attempt's resolved reading
+    ([Resolved_attempt_delta]); a turn's settlement may aggregate multiple
+    responses and carries null. [resolution_status] says how a resolved
+    row's delta came out. [non_cached_input_tokens]
+    includes cache creation and is null for missing/invalid input partitions. *)
 
 (** Why a cost row is not in the ledger. *)
 type append_failure =
@@ -88,7 +98,7 @@ val emit_cost_event
     ledger does not have means for it. *)
 
 (** What a cost row records about the provider cache of its request, read back
-    from the fields {!cost_event_payload} writes. *)
+    from the fields {!assemble_cost_event_payload} writes. *)
 type request_cache_fields =
   { runtime_id : string option
       (** The runtime that answered; [None] on a turn's resolved row. *)
@@ -103,5 +113,5 @@ type request_cache_fields =
 
 val request_cache_fields_of_json :
   Yojson.Safe.t -> (request_cache_fields, string) result
-(** [Error] names a field every row of {!cost_event_payload} carries that is
+(** [Error] names a field every row of {!assemble_cost_event_payload} carries that is
     missing, or a value that function never writes. *)

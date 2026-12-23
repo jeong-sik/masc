@@ -458,7 +458,9 @@ describe('Keeper Config → Slack 손님 (SlackGuestsCard)', () => {
     fireEvent.click(button(view.container, 'withdraw')!)
     await act(async () => { fireEvent.click(button(view.container, 'confirm-withdraw')!) })
     resolve(jsonResp({ owner: OWNER, grants: [], invitations: [pending] }))
-    await act(async () => { await before })
+    await act(async () => {
+      expect(await before).toMatchObject({ ok: true, value: { invitations: [{ invitationId: pending.invitation_id }] } })
+    })
     expect(button(view.container, 'copy-code')).toBeNull()
     expect(view.queryByTestId('slack-invitation')).toBeNull()
     expect(view.getByTestId('slack-guest-empty')).toBeTruthy()
@@ -707,11 +709,13 @@ describe('who sees the Slack 손님 card in Keeper Config', () => {
 })
 
 describe('decodeSlackGuestCode', () => {
-  it('refuses an answer without a code or a whole expires_at_ms', () => {
-    expect(() => decodeSlackGuestCode({ expires_at_ms: 1 })).toThrow()
-    expect(() => decodeSlackGuestCode({ code: '', expires_at_ms: 1 })).toThrow()
-    expect(() => decodeSlackGuestCode({ code: 'c', expires_at_ms: 1.5 })).toThrow()
-    expect(() => decodeSlackGuestCode({ code: 'c', expires_at_ms: 2 })).toThrow()
+  it('requires the code, its management reference and whole timestamps together', () => {
+    expect(() => decodeSlackGuestCode(pending)).toThrow()
+    expect(() => decodeSlackGuestCode({ ...issued, code: '' })).toThrow()
+    expect(() => decodeSlackGuestCode({ ...issued, expires_at_ms: future + 0.5 })).toThrow()
+    expect(() => decodeSlackGuestCode({ ...issued, issued_at_ms: pending.issued_at_ms + 0.5 })).toThrow()
+    expect(() => decodeSlackGuestCode({ code: issued.code, expires_at_ms: future })).toThrow()
+    expect(decodeSlackGuestCode(issued).invitation.invitationId).toBe(pending.invitation_id)
   })
 })
 

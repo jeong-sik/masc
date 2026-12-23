@@ -7,6 +7,8 @@
 
 type change =
   | Patch_enabled of bool  (** The file said the other. *)
+  | Addon_enabled of bool  (** The same, for a Lane Add-on declaration. *)
+  | Auto_sync of bool  (** The same, for a repository. *)
   | Activation_mode of Keeper_activation_mode.t option
       (** The mode written in place of the file's; [None] removes the key. *)
   | Goals_dropped of string list  (** This server has no Goal of these ids. *)
@@ -46,6 +48,15 @@ val keeper :
 val patch : here:bool option -> id:string -> string -> (t, string) result
 (** [here] is whether the patch of that id is on. The text is the one a patch
     save renders. [Error] for a patch that names an owner. *)
+
+val lane_addon : here:bool option -> string -> (t, string) result
+(** [here] is whether the declaration of that file is on. Nothing but its
+    [enabled] line is touched. *)
+
+val repository :
+  base_path:string -> here:bool option -> id:string -> string -> (t, string) result
+(** [here] is whether the repository of that id syncs by itself. The text is
+    the one {!Settings_repository.to_text} writes. *)
 
 val group :
   known_goal:(string -> bool) -> id:Patchbay_first_class.slug -> string -> (t, string) result

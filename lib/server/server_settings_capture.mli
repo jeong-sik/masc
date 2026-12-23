@@ -66,6 +66,28 @@ val read_here
   -> (here, error) result
 (** What this server holds of one item now, for an import to compare with. *)
 
+val skill_here
+  :  config:Workspace.config
+  -> string
+  -> ((string * string) list option, error) result
+(** The files of one Skill folder by path below it, as the server installed it
+    or not; [None] when there is no such folder. An executable file or one that
+    is not text is an error: an import replaces the folder whole. *)
+
+val preset_here
+  :  config:Workspace.config
+  -> string
+  -> ((string * string) list option, error) result
+(** The same for one preset. *)
+
+type approval =
+  | Workspace_calls
+  | External_services
+  | Keeper_tools of string  (** The Keeper's name. *)
+
+val approval_of_name : string -> approval option
+(** Which mode a document of {!Settings_item.Approval_modes} is. *)
+
 val survey
   :  config:Workspace.config
   -> bundled_skills:Builtin_skill_package.package list

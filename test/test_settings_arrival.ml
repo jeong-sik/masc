@@ -135,6 +135,23 @@ let test_group () =
   | Error error -> Alcotest.fail (Keeper_group_config.read_error_to_string error)
 ;;
 
+let test_lane_addon () =
+  let declaration = "# The clock.\nid = \"clock\"\nrun_id = \"world\"\n[binding]\nsources = []\n" in
+  let check what ~here ~on ~changes:expected =
+    let arrival = arrived (Arrival.lane_addon ~here declaration) in
+    Alcotest.(check (result bool string))
+      what
+      (Ok on)
+      (Masc.Lane_addon_config.source_enabled arrival.text);
+    Alcotest.check changes what expected arrival.changes
+  in
+  check "a new one arrives off, also without the line" ~here:None ~on:false
+    ~changes:[ Arrival.Addon_enabled false ];
+  check "one that runs here keeps running" ~here:(Some true) ~on:true ~changes:[];
+  check "one that is off here stays off" ~here:(Some false) ~on:false
+    ~changes:[ Arrival.Addon_enabled false ]
+;;
+
 let () =
   Alcotest.run
     "Settings_arrival"
@@ -143,6 +160,7 @@ let () =
         ; Alcotest.test_case "Keeper" `Quick test_keeper
         ; Alcotest.test_case "patch" `Quick test_patch
         ; Alcotest.test_case "group" `Quick test_group
+        ; Alcotest.test_case "Lane Add-on" `Quick test_lane_addon
         ] )
     ]
 ;;

@@ -3,6 +3,8 @@ module Table = Runtime_toml_namespace
 
 type change =
   | Patch_enabled of bool
+  | Addon_enabled of bool
+  | Auto_sync of bool
   | Activation_mode of Keeper_activation_mode.t option
   | Goals_dropped of string list
   | Tables_of_this_server of string list
@@ -216,6 +218,29 @@ let patch ~here ~id incoming =
   Ok
     { text = Patchbay_toml.to_toml_string { patch with enabled }
     ; changes = (if enabled = patch.enabled then [] else [ Patch_enabled enabled ])
+    }
+;;
+
+let lane_addon ~here incoming =
+  let* declared = Lane_addon_config.source_enabled incoming in
+  let enabled = Option.value here ~default:false in
+  if Bool.equal enabled declared
+  then Ok { text = incoming; changes = [] }
+  else
+    let* text =
+      Lane_addon_binding_edit.(edit incoming (Set_enabled { enabled }))
+      |> Result.map_error Lane_addon_binding_edit.refusal_message
+    in
+    Ok { text; changes = [ Addon_enabled enabled ] }
+;;
+
+let repository ~base_path ~here ~id incoming =
+  let* repository = Settings_repository.of_text ~id incoming in
+  let auto_sync = Option.value here ~default:false in
+  Ok
+    { text = Settings_repository.to_text ~base_path { repository with auto_sync }
+    ; changes =
+        (if Bool.equal auto_sync repository.auto_sync then [] else [ Auto_sync auto_sync ])
     }
 ;;
 

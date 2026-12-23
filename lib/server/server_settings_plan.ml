@@ -16,6 +16,7 @@ type note =
   | Allows_every_tool
   | Everyone_reads_transcripts
   | Approval_rules_off
+  | Runs_without_asking
 
 type row =
   { item : Item.t
@@ -41,6 +42,7 @@ type context =
   ; runtime_config_path : string
   ; bundle : Bundle.t
   ; groups_here : (string list, string) result Lazy.t
+  ; keepers_here : (string list, string) result Lazy.t
   }
 
 let toml_suffix = Config_dir_resolver.keeper_toml_suffix
@@ -246,30 +248,90 @@ let live_parameter ~name content =
     | exception Yojson.Json_error _ -> Error "the value is not JSON")
 ;;
 
-type writer =
-  | Writer of (here_text:string option -> name:string -> string -> (arriving, string) result)
-  | No_writer_yet
+(* An Add-on whose package is not installed here, or that asks for something
+   this server does not have, is refused as its own save would. *)
+let lane_addon context ~here_text ~name content =
+  let* (_ : string) = stem name in
+  let* here =
+    match here_text with
+    | None -> Ok None
+    | Some text -> Lane_addon_config.source_enabled text |> Result.map Option.some
+  in
+  let* arrival = Arrival.lane_addon ~here content in
+  let base_path = context.config.base_path in
+  let* (_ : Lane_addon_config.declaration) =
+    Lane_addon_config.load_source
+      ~packages:(Config_dir_resolver.packages_dir ~base_path)
+      ~manifest_scope:(Lane_addon_config.Declared_authority base_path)
+      ~source_path:
+        (Filename.concat (Lane_addon_runtime.configuration_directory context.config) name)
+      ~source_text:arrival.text
+  in
+  Ok { arrival; notes = [] }
+;;
 
-let writer context (here : Capture.here) = function
-  | Item.Identity_overrides ->
-    Writer (fun ~here_text:_ ~name content -> identity_override ~name content)
-  | Item.Groups -> Writer (fun ~here_text:_ ~name content -> group context ~name content)
-  | Item.Runtime -> Writer (runtime context)
-  | Item.Prompt_overrides ->
-    Writer (fun ~here_text:_ ~name content -> prompt_override ~name content)
-  | Item.Keepers -> Writer (keeper context)
-  | Item.Patches -> Writer (patch ~here)
-  | Item.Candle_policy -> Writer (fun ~here_text:_ ~name content -> candle_policy ~name content)
-  | Item.Live_parameters ->
-    Writer (fun ~here_text:_ ~name content -> live_parameter ~name content)
-  | Item.Skills
-  | Item.Lane_addons
-  | Item.Repositories
-  | Item.Presets
-  | Item.Approval_modes
-  | Item.Lane_subscriptions
-  | Item.Channel_bindings
-  | Item.Schedules -> No_writer_yet
+let repository context ~here_text ~name:id content =
+  let* base_path =
+    Config_dir_resolver.canonical_base_path context.config.base_path
+    |> Result.map_error Config_dir_resolver.canonical_base_path_error_to_string
+  in
+  let* () =
+    if String.contains id '/' then Error "a repository id holds no slash" else Ok ()
+  in
+  let* here =
+    match here_text with
+    | None -> Ok None
+    | Some text ->
+      Settings_repository.of_text ~id text
+      |> Result.map (fun (repository : Repo_manager_types.repository) ->
+        Some repository.auto_sync)
+  in
+  let* arrival = Arrival.repository ~base_path ~here ~id content in
+  let* repository = Settings_repository.of_text ~id arrival.text in
+  let* () = Repo_git.validate_argument ~field:"url" repository.url in
+  let* () = Repo_git.validate_argument ~field:"default_branch" repository.default_branch in
+  let* (_ : string) =
+    Server_routes_http_routes_repositories.validate_http_local_path
+      ~base_path
+      repository.local_path
+  in
+  Ok { arrival; notes = [] }
+;;
+
+(* A mode has no switch and starts to count at once, so the Keeper it names has
+   to be one that was started here. *)
+let started_here context keeper =
+  let* declared = Lazy.force context.keepers_here in
+  let not_started = Error (keeper ^ " has not been started here: start it and send the file again") in
+  if not (List.mem (keeper ^ toml_suffix) declared)
+  then not_started
+  else (
+    match Runtime_account_access.engine_keeper_admission keeper with
+    | Runtime_account_access.Registered_operator_keeper -> Ok ()
+    | Runtime_account_access.Unregistered_keeper -> not_started
+    | Runtime_account_access.Active_person_keeper _ | Runtime_account_access.Owner_disabled _ ->
+      Error (keeper ^ " is a person's Keeper here")
+    | Runtime_account_access.Authz_uncertain ->
+      Error ("the authorization records cannot say whose Keeper " ^ keeper ^ " is"))
+;;
+
+let approval_mode context ~name content =
+  let unknown = Error (Printf.sprintf "%S is not an approval mode" content) in
+  let asks = Ok (unchanged content) in
+  let does_not_ask = Ok (unchanged ~notes:[ Runs_without_asking ] content) in
+  match Capture.approval_of_name name with
+  | None -> Error "this release has no such approval mode"
+  | Some (Capture.Workspace_calls | Capture.External_services) ->
+    (match Keeper_gate_mode.of_string content with
+     | None -> unknown
+     | Some (Keeper_gate_mode.Manual | Keeper_gate_mode.Auto_judge) -> asks
+     | Some Keeper_gate_mode.Always_allow -> does_not_ask)
+  | Some (Capture.Keeper_tools keeper) ->
+    let* () = started_here context keeper in
+    (match Keeper_tool_approval_mode.mode_of_string content with
+     | None -> unknown
+     | Some Keeper_tool_approval_mode.Auto -> asks
+     | Some Keeper_tool_approval_mode.Yolo -> does_not_ask)
 ;;
 
 (* A group and a patch are rendered when they are saved, so the text here is
@@ -301,6 +363,17 @@ let as_saved item ~name text =
   | Item.Schedules -> Ok text
 ;;
 
+let text_diff ~label ~before ~after =
+  let diff, (_ : Yojson.Safe.t list) =
+    Server_dashboard_http_candle_config.compute_unified_diff
+      ~before_label:label
+      ~after_label:label
+      ~before
+      ~after
+  in
+  diff
+;;
+
 let standing item ~name ~here_text text =
   match here_text with
   | None -> Ok Add
@@ -308,28 +381,48 @@ let standing item ~name ~here_text text =
     let* here = as_saved item ~name here in
     if String.equal here text
     then Ok Same
-    else (
-      let diff, (_ : Yojson.Safe.t list) =
-        Server_dashboard_http_candle_config.compute_unified_diff
-          ~before_label:name
-          ~after_label:name
-          ~before:here
-          ~after:text
-      in
-      Ok (Change { diff }))
+    else Ok (Change { diff = text_diff ~label:name ~before:here ~after:text })
 ;;
 
 let digest text = Agent_core_sha256.(digest_string text |> to_hex)
 
+type write =
+  | Document of
+      { here : string option
+      ; text : string
+      }
+  | Skill of
+      { installed_revision : string option
+      ; package : Builtin_skill_package.package
+      }
+  | Preset of
+      { replaces : string option
+      ; snapshot : Prompt_preset.snapshot
+      }
+
 type judged =
   { row : row
-  ; here : string option
-  ; to_write : string option
+  ; to_write : write option
   }
+
+(* A Keeper without a row of its own is on the default, so there is always a
+   mode to compare with and a looser one shows as a change. *)
+let in_force item ~name here_text =
+  match here_text with
+  | Some (_ : string) -> here_text
+  | None ->
+    if item <> Item.Approval_modes
+    then None
+    else (
+      match Capture.approval_of_name name with
+      | Some (Capture.Keeper_tools (_ : string)) ->
+        Some Keeper_tool_approval_mode.(mode_to_string Auto)
+      | Some (Capture.Workspace_calls | Capture.External_services) | None -> None)
+;;
 
 let judge_document item (here : Capture.here) write (document : Bundle.document) =
   let name = Bundle.Document_name.to_string document.name in
-  let here_text = List.assoc_opt name here.documents in
+  let here_text = List.assoc_opt name here.documents |> in_force item ~name in
   let row standing changes notes =
     { item
     ; name = document.name
@@ -344,54 +437,182 @@ let judge_document item (here : Capture.here) write (document : Bundle.document)
     let* standing = standing item ~name ~here_text arriving.arrival.text in
     Ok (standing, arriving)
   in
-  let row, to_write =
-    match judged with
-    | Error reason -> row (Refused reason) [] [], None
-    | Ok (Same, (_ : arriving)) -> row Same [] [], None
-    | Ok (((Add | Change _) as standing), { arrival; notes }) ->
-      row standing arrival.changes notes, Some arrival.text
-    | Ok (((Refused _ | Not_importable_yet) as standing), (_ : arriving)) ->
-      row standing [] [], None
+  match judged with
+  | Error reason -> { row = row (Refused reason) [] []; to_write = None }
+  | Ok (((Same | Refused _ | Not_importable_yet) as standing), (_ : arriving)) ->
+    { row = row standing [] []; to_write = None }
+  | Ok (((Add | Change _) as standing), { arrival; notes }) ->
+    { row = row standing arrival.changes notes
+    ; to_write = Some (Document { here = here_text; text = arrival.text })
+    }
+;;
+
+(* The documents of a Skill and of a preset are the files of one folder. Half
+   of either is broken, so the folder is what is chosen and written. A file
+   outside a folder keeps [None]. *)
+let folders (section : Bundle.section) =
+  let placed =
+    List.map
+      (fun (document : Bundle.document) ->
+        match Bundle.Document_name.folder document.name with
+        | Some (folder, path) -> folder, Some (path, document.content)
+        | None -> document.name, None)
+      section.documents
   in
-  { row; here = here_text; to_write }
+  let names =
+    List.fold_left
+      (fun names (name, _) -> if List.mem name names then names else name :: names)
+      []
+      placed
+    |> List.rev
+  in
+  List.map
+    (fun folder ->
+      ( folder
+      , List.filter_map
+          (fun (name, file) -> if name = folder then Some file else None)
+          placed ))
+    names
+;;
+
+let by_path files = List.sort (fun (left, _) (right, _) -> String.compare left right) files
+
+let folder_diff ~here ~coming =
+  let text files path = List.assoc_opt path files |> Option.value ~default:"" in
+  List.map fst (here @ coming)
+  |> List.sort_uniq String.compare
+  |> List.filter_map (fun path ->
+    let before = text here path
+    and after = text coming path in
+    if String.equal before after then None else Some (text_diff ~label:path ~before ~after))
+  |> String.concat "\n"
+;;
+
+let folder_standing ~here ~coming =
+  match here with
+  | None -> Add
+  | Some here when by_path here = by_path coming -> Same
+  | Some here -> Change { diff = folder_diff ~here ~coming }
+;;
+
+type judged_folder =
+  { standing : standing
+  ; seen : string option
+  ; write : write
+  }
+
+(* The revision covers every path, byte and permission of the folder, and the
+   publication compares it again under the installer's lock. *)
+let skill context ~name files =
+  let* package = Builtin_skill_package.make ~name ~files in
+  let* here =
+    Capture.skill_here ~config:context.config name |> Result.map_error Capture.error_to_string
+  in
+  let* inspection =
+    Builtin_skill_package.inspect ~base_path:context.config.base_path package
+    |> Result.map_error Builtin_skill_package.error_message
+  in
+  let installed_revision =
+    match inspection with
+    | Builtin_skill_package.Missing -> None
+    | Builtin_skill_package.Present { revision; _ } -> Some revision
+  in
+  Ok
+    { standing = folder_standing ~here ~coming:files
+    ; seen = installed_revision
+    ; write = Skill { installed_revision; package }
+    }
+;;
+
+let preset_revision files =
+  `Assoc (List.map (fun (path, content) -> path, `String content) (by_path files))
+  |> Yojson.Safe.to_string
+  |> digest
+;;
+
+(* A preset is rendered again when it is saved, so two folders of the same
+   snapshot are the same preset. *)
+let preset context ~name files =
+  let* snapshot = Prompt_preset.snapshot_of_files ~name files in
+  let* here =
+    Capture.preset_here ~config:context.config name |> Result.map_error Capture.error_to_string
+  in
+  let standing =
+    match Option.map (Prompt_preset.snapshot_of_files ~name) here with
+    | Some (Ok saved) when saved = snapshot -> Same
+    | Some (Ok _ | Error _) | None -> folder_standing ~here ~coming:files
+  in
+  let seen = Option.map preset_revision here in
+  Ok { standing; seen; write = Preset { replaces = seen; snapshot } }
+;;
+
+let judge_folder item judge (folder, files) =
+  let row standing seen = { item; name = folder; standing; seen; changes = []; notes = [] } in
+  let judged =
+    if List.exists Option.is_none files
+    then Error "a file here belongs in a folder of its own"
+    else judge ~name:(Bundle.Document_name.to_string folder) (List.filter_map Fun.id files)
+  in
+  match judged with
+  | Error reason -> { row = row (Refused reason) None; to_write = None }
+  | Ok { standing; seen; write } ->
+    { row = row standing seen
+    ; to_write =
+        (match standing with
+         | Add | Change _ -> Some write
+         | Same | Refused _ | Not_importable_yet -> None)
+    }
 ;;
 
 let judge_section context ~bundled_skills (section : Bundle.section) =
+  let item = section.item in
   let every standing =
     List.map
       (fun (document : Bundle.document) ->
-        { row =
-            { item = section.item
-            ; name = document.name
-            ; standing
-            ; seen = None
-            ; changes = []
-            ; notes = []
-            }
-        ; here = None
+        { row = { item; name = document.name; standing; seen = None; changes = []; notes = [] }
         ; to_write = None
         })
       section.documents
   in
-  match Capture.read_here ~config:context.config ~bundled_skills section.item with
-  | Error error -> every (Refused (Capture.error_to_string error))
-  | Ok here ->
-    (match writer context here section.item with
-     | No_writer_yet -> every Not_importable_yet
-     | Writer write -> List.map (judge_document section.item here write) section.documents)
+  let documents write =
+    match Capture.read_here ~config:context.config ~bundled_skills item with
+    | Error error -> every (Refused (Capture.error_to_string error))
+    | Ok here -> List.map (judge_document item here (write here)) section.documents
+  in
+  let alone write _here ~here_text:_ ~name content = write ~name content in
+  match item with
+  | Item.Identity_overrides -> documents (alone identity_override)
+  | Item.Groups -> documents (alone (group context))
+  | Item.Runtime -> documents (fun _ -> runtime context)
+  | Item.Prompt_overrides -> documents (alone prompt_override)
+  | Item.Skills -> List.map (judge_folder item (skill context)) (folders section)
+  | Item.Keepers -> documents (fun _ -> keeper context)
+  | Item.Patches -> documents (fun here -> patch ~here)
+  | Item.Lane_addons -> documents (fun _ -> lane_addon context)
+  | Item.Candle_policy -> documents (alone candle_policy)
+  | Item.Live_parameters -> documents (alone live_parameter)
+  | Item.Repositories -> documents (fun _ -> repository context)
+  | Item.Presets -> List.map (judge_folder item (preset context)) (folders section)
+  | Item.Approval_modes -> documents (alone (approval_mode context))
+  | Item.Lane_subscriptions | Item.Channel_bindings | Item.Schedules -> every Not_importable_yet
 ;;
 
 let context ~(config : Workspace.config) ~bundled_skills bundle =
-  let groups_here =
+  let names_here item =
     lazy
-      (Capture.read_here ~config ~bundled_skills Item.Groups
+      (Capture.read_here ~config ~bundled_skills item
        |> Result.map (fun (here : Capture.here) -> List.map fst here.documents)
        |> Result.map_error Capture.error_to_string)
   in
   let runtime_config_path =
     Config_dir_resolver.runtime_toml_path_for_base_path ~base_path:config.base_path
   in
-  { config; runtime_config_path; bundle; groups_here }
+  { config
+  ; runtime_config_path
+  ; bundle
+  ; groups_here = names_here Item.Groups
+  ; keepers_here = names_here Item.Keepers
+  }
 ;;
 
 let judge ~config ~bundled_skills bundle item =

@@ -444,39 +444,6 @@ let read_live_parameters () =
   |> fun documents -> Ok (reading documents)
 ;;
 
-(* [status] and [updated_at] are what the last sync left, and [created_at] is
-   this server's. The pattern names every field, so a new one has to be put on
-   one side here. *)
-let repository_text
-      ({ id = _
-       ; name
-       ; url
-       ; local_path
-       ; aliases
-       ; default_branch
-       ; keepers
-       ; status = _
-       ; auto_sync
-       ; sync_interval
-       ; created_at = _
-       ; updated_at = _
-       } :
-        Repo_manager_types.repository)
-  =
-  let strings values = `List (List.map (fun value -> `String value) values) in
-  json_text
-    (`Assoc
-        [ "name", `String name
-        ; "url", `String url
-        ; "local_path", `String local_path
-        ; "aliases", strings aliases
-        ; "default_branch", `String default_branch
-        ; "keepers", strings keepers
-        ; "auto_sync", `Bool auto_sync
-        ; "sync_interval", `Int sync_interval
-        ])
-;;
-
 (* A lone user name is an account for a web URL, where a token is written so,
    and the plain login of [ssh://git@host]. *)
 let url_holds_an_account url =
@@ -508,18 +475,47 @@ let read_repositories ~base_path =
        ~secret_places
        (List.map
           (fun (repository : Repo_manager_types.repository) ->
-            repository.id, repository_text repository)
+            repository.id, Settings_repository.to_text ~base_path repository)
           repositories))
+;;
+
+type approval =
+  | Workspace_calls
+  | External_services
+  | Keeper_tools of string
+
+let keeper_tools_prefix = "keepers/"
+
+let approval_name = function
+  | Workspace_calls -> "workspace"
+  | External_services -> "external-services"
+  | Keeper_tools keeper -> keeper_tools_prefix ^ keeper
+;;
+
+let approval_of_name name =
+  match
+    List.find_opt
+      (fun lane -> String.equal (approval_name lane) name)
+      [ Workspace_calls; External_services ]
+  with
+  | Some lane -> Some lane
+  | None ->
+    if String.starts_with ~prefix:keeper_tools_prefix name
+    then (
+      let start = String.length keeper_tools_prefix in
+      Some (Keeper_tools (String.sub name start (String.length name - start))))
+    else None
 ;;
 
 let read_approval_modes ~base_path =
   let item = Item.Approval_modes in
-  let lane name read =
+  let lane lane read =
+    let name = approval_name lane in
     let* mode = read ~base_path |> Result.map_error (refused item name) in
     Ok (None, name, Keeper_gate_mode.to_string mode)
   in
-  let* workspace = lane "workspace" Keeper_gate_mode.read in
-  let* external_services = lane "external-services" Keeper_gate_mode.read_external in
+  let* workspace = lane Workspace_calls Keeper_gate_mode.read in
+  let* external_services = lane External_services Keeper_gate_mode.read_external in
   let* overrides =
     Keeper_tool_approval_mode.keeper_overrides ~base_path
     |> Result.map_error (refused item "keepers")
@@ -528,7 +524,7 @@ let read_approval_modes ~base_path =
     List.map
       (fun (row : Keeper_tool_approval_mode.override_row) ->
         ( Some row.keeper_name
-        , "keepers/" ^ row.keeper_name
+        , approval_name (Keeper_tools row.keeper_name)
         , Keeper_tool_approval_mode.mode_to_string row.mode ))
       overrides
   in
@@ -824,6 +820,49 @@ let read_here ~config ~bundled_skills item =
       left_out
   in
   Ok { documents; persons_own }
+;;
+
+(* A folder that would be replaced whole. A file the preview could not show
+   would be gone without anyone having seen it. *)
+let folder_here ~config ~item ~dirname ~check name =
+  let* place = place ~config ~bundled_skills:[] in
+  let root = place.masc_root in
+  let directory = Filename.concat (Filename.concat root dirname) name in
+  let check ~name (file : Fs_compat.owned_regular_file_contents) =
+    if String.is_valid_utf_8 file.content
+    then check ~name file
+    else Error (refused item name "this server has a file here that is not text")
+  in
+  match Fs_compat.exact_path_kind ~follow:false directory with
+  | Exact_missing -> Ok None
+  | Exact_kind Unix.S_DIR ->
+    let* files = read_tree ~root ~prefix:name ~check directory in
+    let start = String.length name + 1 in
+    Ok
+      (Some
+         (List.map
+            (fun (path, content) -> String.sub path start (String.length path - start), content)
+            files))
+  | Exact_kind (Unix.S_REG | S_LNK | S_CHR | S_BLK | S_FIFO | S_SOCK) | Exact_unknown ->
+    Error (Read_failed { path = directory; detail = "it is not a folder" })
+;;
+
+let skill_here ~config name =
+  folder_here
+    ~config
+    ~item:Item.Skills
+    ~dirname:Builtin_skill_package.skills_dirname
+    ~check:refuse_executable
+    name
+;;
+
+let preset_here ~config name =
+  folder_here
+    ~config
+    ~item:Item.Presets
+    ~dirname:Prompt_preset.presets_dirname
+    ~check:any_file
+    name
 ;;
 
 let survey ~config ~bundled_skills =

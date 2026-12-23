@@ -44,8 +44,17 @@ type manifest_scope = Within_workspace of string | Declared_authority of string
 
 open Result.Syntax
 
+(* The first declaration of a server is read before its directory is made. The
+   system cannot follow [..] out of a directory that is not there; the save
+   makes a plain one, whose [..] is its parent. *)
 let absolute_from ~directory path =
-  if Filename.is_relative path then Filename.concat directory path else path
+  let rec below directory segments =
+    match segments with
+    | ".." :: rest when not (Sys.file_exists directory) -> below (Filename.dirname directory) rest
+    | ("." | "") :: rest when not (Sys.file_exists directory) -> below directory rest
+    | segments -> Filename.concat directory (String.concat "/" segments)
+  in
+  if Filename.is_relative path then below directory (String.split_on_char '/' path) else path
 
 let absolute path = absolute_from ~directory:(Sys.getcwd ()) path
 
@@ -199,18 +208,21 @@ type specification = {
   package_source : package_source;
 }
 
-let specification ~manifest_scope ~source_path fields =
-  let allowed = ["id"; "enabled"; "run_id"; "package"; "manifest_path"; "binding"; "tool_hooks"; "exact_outputs";
-    "max_exact_in_flight"; "operator_authority"; "webhooks"] in
-  let* () = match List.find_opt (fun (key, _) -> not (List.mem key allowed)) fields with
-    | None -> Ok () | Some (key, _) -> Error ("unknown declaration field: " ^ key) in
-  let* enabled = match List.assoc_opt "enabled" fields with
+let enabled_of_fields fields =
+  match List.assoc_opt "enabled" fields with
     | None -> Ok true (* Accepting deployment stage; existing declarations still run. *)
     | Some (Otoml.TomlBoolean enabled) -> Ok enabled
     | Some (Otoml.TomlString _) | Some (Otoml.TomlInteger _) | Some (Otoml.TomlFloat _)
     | Some (Otoml.TomlOffsetDateTime _) | Some (Otoml.TomlLocalDateTime _)
     | Some (Otoml.TomlLocalDate _) | Some (Otoml.TomlLocalTime _) | Some (Otoml.TomlArray _)
-    | Some (Otoml.TomlTable _) | Some (Otoml.TomlInlineTable _) | Some (Otoml.TomlTableArray _) -> Error "enabled requires a boolean" in
+    | Some (Otoml.TomlTable _) | Some (Otoml.TomlInlineTable _) | Some (Otoml.TomlTableArray _) -> Error "enabled requires a boolean"
+
+let specification ~manifest_scope ~source_path fields =
+  let allowed = ["id"; "enabled"; "run_id"; "package"; "manifest_path"; "binding"; "tool_hooks"; "exact_outputs";
+    "max_exact_in_flight"; "operator_authority"; "webhooks"] in
+  let* () = match List.find_opt (fun (key, _) -> not (List.mem key allowed)) fields with
+    | None -> Ok () | Some (key, _) -> Error ("unknown declaration field: " ^ key) in
+  let* enabled = enabled_of_fields fields in
   let* max_exact_in_flight =
     let refused = Error "max_exact_in_flight requires an integer of 1 or more" in
     match List.assoc_opt "max_exact_in_flight" fields with
@@ -462,6 +474,7 @@ let load ~packages ~workspace ~directory =
   | None -> load_inventory ~packages ~workspace ~directory ~scope
 
 let source_authority source_text = Result.bind (toml_table source_text) authority_of_fields
+let source_enabled source_text = Result.bind (toml_table source_text) enabled_of_fields
 
 type package_references = {
   carried : Lane_addon_carried.id list;

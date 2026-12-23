@@ -1,8 +1,11 @@
 module Item = Settings_item
 module Bundle = Settings_bundle
+module Capture = Server_settings_capture
 module Plan = Server_settings_plan
 module Persistence = Keeper_turn_up_config_persistence
 module Patch_store = Patchbay_patch_store
+module Gate = Server_routes_http_routes_keeper_gate
+module Skills = Builtin_skill_package
 
 type outcome =
   | Written
@@ -244,8 +247,140 @@ let write_parameter { config; agent; config_root = _ } { name; text; here } =
      | Error reason -> Unconfirmed reason)
 ;;
 
+(* Its own save, as the operator: it checks the declaration again and asks the
+   running Add-ons to follow it. *)
+let write_lane_addon { config; agent = _; config_root = _ } { name; here; text } =
+  let expected =
+    match here with
+    | None -> [ "mode", `String "create" ]
+    | Some judged ->
+      [ "mode", `String "save"; "expected_source_revision", `String (Plan.digest judged) ]
+  in
+  match
+    Lane_addon_runtime.save_declaration_receipt
+      ~access:Lane_addon_sources.Operator_configuration
+      ~config
+      (`Assoc (("file_name", `String name) :: ("source_text", `String text) :: expected))
+  with
+  | Ok { durability = Lane_addon_declaration.Durable; _ } -> Written
+  | Ok { durability = Lane_addon_declaration.Unconfirmed reason; _ } -> Unconfirmed reason
+  | Error { code; message; current = _ } ->
+    (match code with
+     | Lane_addon_declaration.Revision_conflict -> Conflict
+     | Lane_addon_declaration.Invalid_request
+     | Lane_addon_declaration.Not_found
+     | Lane_addon_declaration.Invalid_declaration -> Refused message
+     | Lane_addon_declaration.Io_error -> Unconfirmed message)
+;;
+
+let write_repository { config; agent = _; config_root = _ } { name = id; here; text } =
+  let base_path = config.base_path in
+  let store () =
+    let* repository = Settings_repository.of_text ~id text |> refuse in
+    match here with
+    | None ->
+      let* (_ : Repo_manager_types.repository) = Repo_store.add ~base_path repository |> refuse in
+      Ok Written
+    | Some judged ->
+      let matches now = String.equal (Settings_repository.to_text ~base_path now) judged in
+      let* updated = Repo_store.update_if_current ~base_path id ~matches repository |> refuse in
+      Ok (if Option.is_some updated then Written else Conflict)
+  in
+  settled (store ())
+;;
+
+let write_approval_mode { config; agent; config_root = _ } { name; text; here } =
+  let modes of_string =
+    match of_string text, Option.bind here of_string with
+    | None, _ -> Error (Refused "it is not an approval mode")
+    | Some _, None -> Error (Refused "the approval mode in force here is not known")
+    | Some mode, Some expected -> Ok (mode, expected)
+  in
+  let gate lane =
+    let* mode, expected = modes Keeper_gate_mode.of_string in
+    match Gate.save_mode ~expected ~config ~actor:agent lane mode with
+    | Ok ((_ : Keeper_gate_mode.change), (_ : Gate.gate_mode_recovery)) -> Ok Written
+    | Error Gate.Another_mode_in_force -> Error Conflict
+    | Error (Gate.Auto_judge_unavailable reason | Gate.Mode_not_saved reason) ->
+      Error (Refused reason)
+  in
+  settled
+    (match Capture.approval_of_name name with
+     | None -> Error (Refused "this release has no such approval mode")
+     | Some Capture.Workspace_calls -> gate Gate.Workspace_calls
+     | Some Capture.External_services -> gate Gate.External_services
+     | Some (Capture.Keeper_tools keeper_name) ->
+       let* mode, expected = modes Keeper_tool_approval_mode.mode_of_string in
+       let* outcome =
+         Keeper_tool_approval_mode.set_if_current
+           (Keeper_tool_approval_mode.shared ())
+           ~base_path:config.base_path
+           ~actor:agent
+           ~keeper_name
+           ~expected
+           mode
+         |> refuse
+       in
+       (match outcome with
+        | None -> Error Conflict
+        | Some Keeper_tool_approval_mode.Applied -> Ok Written
+        | Some (Keeper_tool_approval_mode.Applied_audit_failed reason) ->
+          Log.Server.warn "settings import: %s: no audit record: %s" name reason;
+          Ok Written))
+;;
+
+(* The Skill list is read again so that a Keeper can use what arrived. *)
+let write_skill { config; agent = _; config_root = _ } ~installed_revision package =
+  let base_path = config.base_path in
+  let on_wait lock = Log.Server.info "settings import: waiting for %s" lock in
+  match
+    Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+      Skills.publish_operators ~on_wait ~base_path ~installed_revision package)
+  with
+  | Error (Skills.Revision_conflict (_ : Skills.inspection)) -> Conflict
+  | Error (Skills.Published_but_unrecorded _ as error) -> Unconfirmed (Skills.error_message error)
+  | Error
+      (( Skills.Invalid_path _
+       | Skills.Bundled_revision_conflict _
+       | Skills.Io_error _
+       | Skills.Exported_but_unsynced _
+       | Skills.Retired_but_unrecorded _
+       | Skills.Backup_move_pending _
+       | Skills.Backup_move_unresolved _ ) as error) -> Refused (Skills.error_message error)
+  | Ok (_ : string option) ->
+    (match Server_skill_snapshot_runtime.refresh ~base_path with
+     | Ok (_ : Skill_catalog_snapshot_service.publication) -> Written
+     | Error reason ->
+       Unconfirmed ("the Skill is saved and the Skill list did not follow: " ^ reason))
+;;
+
+let write_preset
+      { config; agent = _; config_root = _ }
+      ~replaces
+      (snapshot : Prompt_preset.snapshot)
+  =
+  let base_path = config.base_path in
+  match replaces with
+  | Some judged ->
+    let still () =
+      match Capture.preset_here ~config snapshot.name with
+      | Ok (Some files) -> String.equal (Plan.preset_revision files) judged
+      | Ok None | Error (_ : Capture.error) -> false
+    in
+    (match Prompt_preset.replace ~base_path ~still snapshot with
+     | Ok true -> Written
+     | Ok false -> Conflict
+     | Error reason -> Refused reason)
+  | None ->
+    (match Prompt_preset.create ~base_path snapshot with
+     | Ok () -> Written
+     | Error (Prompt_preset.Already_exists (_ : string)) -> Conflict
+     | Error ((Prompt_preset.Invalid_name _ | Prompt_preset.Failed _) as error) ->
+       Refused (Prompt_preset.create_error_to_string error))
+;;
+
 (* An item [Server_settings_plan] gives no text for never gets here. *)
-let write place item document =
+let write_document place item document =
   match item with
   | Item.Identity_overrides ->
     let directory = Filename.concat place.config_root Common.identity_overrides_dirname in
@@ -260,14 +395,18 @@ let write place item document =
       (Config_dir_resolver.candle_toml_path_for_base_path ~base_path:place.config.base_path)
       document
   | Item.Live_parameters -> write_parameter place document
-  | Item.Skills
-  | Item.Lane_addons
-  | Item.Repositories
-  | Item.Presets
-  | Item.Approval_modes
-  | Item.Lane_subscriptions
-  | Item.Channel_bindings
-  | Item.Schedules -> Refused "this release cannot import this item yet"
+  | Item.Lane_addons -> write_lane_addon place document
+  | Item.Repositories -> write_repository place document
+  | Item.Approval_modes -> write_approval_mode place document
+  | Item.Skills | Item.Presets -> Refused "a folder is written whole"
+  | Item.Lane_subscriptions | Item.Channel_bindings | Item.Schedules ->
+    Refused "this release cannot import this item yet"
+;;
+
+let write place item ~name = function
+  | Plan.Document { here; text } -> write_document place item { name; here; text }
+  | Plan.Skill { installed_revision; package } -> write_skill place ~installed_revision package
+  | Plan.Preset { replaces; snapshot } -> write_preset place ~replaces snapshot
 ;;
 
 (* The rows were judged again a moment ago. What a document needs and only the
@@ -276,13 +415,16 @@ let still_in_the_file = function
   | Plan.Needs_group group -> Some (Printf.sprintf "its group %s is not here yet" group)
   | Plan.Needs_services services ->
     Some ("the services it requires are not here yet: " ^ String.concat ", " services)
-  | Plan.Allows_every_tool | Plan.Everyone_reads_transcripts | Plan.Approval_rules_off -> None
+  | Plan.Allows_every_tool
+  | Plan.Everyone_reads_transcripts
+  | Plan.Approval_rules_off
+  | Plan.Runs_without_asking -> None
 ;;
 
 let decide place ({ item; name; seen } : chosen) (judged : Plan.judged option) =
   match judged with
   | None -> Refused "the file has no such document"
-  | Some { row; here; to_write } ->
+  | Some { row; to_write } ->
     if not (Option.equal String.equal seen row.seen)
     then Conflict
     else (
@@ -291,10 +433,10 @@ let decide place ({ item; name; seen } : chosen) (judged : Plan.judged option) =
       | Plan.Same, _ -> Unchanged
       | Plan.Not_importable_yet, _ | (Plan.Add | Plan.Change _), None ->
         Refused "this release cannot import this item yet"
-      | (Plan.Add | Plan.Change _), Some text ->
+      | (Plan.Add | Plan.Change _), Some arriving ->
         (match List.find_map still_in_the_file row.notes with
          | Some reason -> Refused reason
-         | None -> write place item { name; here; text }))
+         | None -> write place item ~name arriving))
 ;;
 
 let outcome_label = function

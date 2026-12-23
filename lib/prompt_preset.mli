@@ -123,6 +123,13 @@ val capture :
 val save : base_path:string -> snapshot -> (unit, string) result
 (** Writes the preset directory, replacing a preset of the same name. *)
 
+val replace :
+  base_path:string -> still:(unit -> bool) -> snapshot -> (bool, string) result
+(** Replaces the preset of the same name when [still ()] says the one on disk
+    is the one to replace. [Ok false]: it is not, and nothing was replaced.
+    [still] runs under the lock every save and delete of a preset takes, so it
+    may read the preset and must not save or delete one. *)
+
 type create_error =
   | Invalid_name of string
   | Already_exists of string
@@ -143,6 +150,11 @@ type load_detail =
   | Preset_unavailable of { name : string; reason : string }
 
 val load : base_path:string -> string -> (snapshot, string) result
+
+val snapshot_of_files : name:string -> (string * string) list -> (snapshot, string) result
+(** The snapshot a preset folder of these files holds, by path below the
+    folder. Reads nothing. *)
+
 val load_detail : base_path:string -> string -> load_detail
 (** Stat-validated cached load for detail surfaces (GraphQL [Query.preset]).
     Separates an invalid name, an absent preset directory ([Preset_not_found]),

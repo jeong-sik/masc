@@ -19,6 +19,9 @@ module Document_name : sig
       trailing slash, a backslash or a control character. *)
 
   val to_string : t -> string
+
+  val folder : t -> (t * string) option
+  (** The first segment and the path below it. [None] for a single segment. *)
 end
 
 type document = private

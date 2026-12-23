@@ -690,6 +690,9 @@ val read_declaration : ?access:Lane_addon_sources.access -> config:Workspace.con
   (Yojson.Safe.t, Lane_addon_declaration.error) result
 val save_declaration : ?access:Lane_addon_sources.access -> config:Workspace.config -> Yojson.Safe.t ->
   (Yojson.Safe.t, Lane_addon_declaration.error) result
+val save_declaration_receipt : ?access:Lane_addon_sources.access -> config:Workspace.config -> Yojson.Safe.t ->
+  (Lane_addon_declaration.receipt, Lane_addon_declaration.error) result
+(** {!save_declaration} before its receipt is turned into JSON. *)
 (** Declaration reads and writes use the same explicit authority boundary as
     [dispatch]; an omitted [access] grants no private authority. *)
 (** HTTP and Keeper editors share the configuration serializer with reconcile

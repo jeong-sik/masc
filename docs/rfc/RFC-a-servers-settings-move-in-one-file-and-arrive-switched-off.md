@@ -56,21 +56,21 @@ Keeper 선언은 그룹 파일이 있어야 저장된다. `commit_declaration` �
 | `Groups` | `config/groups/*.toml` | GraphQL 그룹 저장이 하는 검사와 잠금 | 켬 |
 | `Runtime` | `config/runtime.toml` | 원문 저장 화면과 같은 두 검사(§4.3) | 켬 |
 | `Prompt_overrides` | `prompt_overrides.json` | `Prompt_registry.set_override_persisted` | 켬 |
-| `Skills` | `skills/<id>/` 의 모든 파일 | 새로 만든다. 지금 편집기는 `SKILL.md` 만 쓴다 | 켬 |
+| `Skills` | `skills/<id>/` 의 모든 파일 | `Builtin_skill_package.publish_operators`. 폴더째 바꾸고, 있던 폴더는 백업 자리로 옮긴다 | 켬 |
 | `Keepers` | `config/keepers/<name>.toml` | `commit_declaration` | 켬 |
 | `Patches` | `config/patches/*.toml` | `Patchbay_patch_store.save` | 켬 |
 | `Lane_addons` | `config/lane-addons/*.toml` | `Lane_addon_runtime.save_declaration` | 켬 |
 | `Candle_policy` | `config/candle.toml` | 새로 만든다 | 켬 |
 | `Live_parameters` | `runtime_params.json` | `Runtime_params.set_by_key` | 켬 |
-| `Repositories` | `config/repositories.toml` | `Repo_store` | 끔 |
-| `Presets` | `presets/<name>/` | `Prompt_preset.create` | 끔 |
+| `Repositories` | `config/repositories.toml` | `Repo_store` | 켬 |
+| `Presets` | `presets/<name>/` | `Prompt_preset.create`, 있으면 `save` | 끔 |
 | `Approval_modes` | `gate/mode.json`, `external-mode.json`, `tool-approval-modes.json` | `Keeper_gate_mode`, `Keeper_tool_approval_mode` | 끔 |
 | `Lane_subscriptions` | `config/lane-subscriptions.toml` | `Lane_addon_subscription` | 끔, 두 번째 |
 | `Channel_bindings` | `connectors/<c>/bindings.json` | `Channel_gate_binding_store` | 끔, 두 번째 |
 | `Schedules` | `schedules.json` 의 `Scheduled` 줄 | `Schedule_store` | 끔, 두 번째 |
 
 - 승인 모드는 기본으로 끈다. 옛 서버에서 느슨하게 둔 승인이 새 서버에서 모르는 사이에 열리면 안 된다.
-- 저장소 목록은 기본으로 끈다. 운영 설치에서 129개 중 127개가 그 장비의 절대 경로를 가리킨다.
+- 저장소의 `local_path` 가 `<base>` 아래면 `<base>` 부터의 상대 경로로 적는다. `Repo_store.local_path` 가 원래 그렇게 읽으므로 뜻은 같고, `<base>` 가 다른 서버에서도 맞는다. 운영 설치에서 129개 중 127개가 절대 경로이고, 127개 모두 `<base>` 아래다.
 - 「두 번째」는 §5.2 의 두 번째 올리기에서 들어가는 항목이다.
 - 서버가 스스로 까는 Skill 이 고친 데 없이 그대로면 담지 않는다. 받는 서버에도 이미 있다.
 
@@ -95,6 +95,7 @@ JSON 하나다. `schema_version` 은 2 다. 버전 1 을 읽는 코드는 두지
 ```
 
 - 파일을 옮기는 항목은 원래 바이트를 지킨다. 빈 목록, `false`, 빠진 칸을 서로 바꾸지 않는다.
+- Skill 과 프리셋은 파일마다 문서 하나로 담고, 미리 보기와 적용은 폴더 하나를 한 줄로 본다. 반만 옮긴 폴더는 쓸 수 없기 때문이다.
 - 한 파일에 여러 줄이 든 저장소는 줄 하나가 문서 하나다. 프롬프트 override, 실시간 파라미터, 저장소 목록, 승인 모드, 구독, 채널 연결, 예약이 그렇다. 그래야 줄마다 견주고 고를 수 있다. 여기에만 뜻이 있는 칸(저장소의 `status`, `created_at`, `updated_at`)은 담지 않는다.
 - 못 읽거나 해석이 안 되는 문서가 있으면 내보내기 전체가 실패한다. 줄어든 파일을 완전한 것처럼 주지 않는다.
 - 문서는 UTF-8 글이어야 한다. 그림 같은 파일이 든 Skill 이 있으면 그 이름을 대고 실패한다. 실행 권한이 있는 Skill 파일도 같다. JSON 에는 권한을 적을 자리가 없고, 권한이 빠진 스크립트는 새 서버에서 이유 없이 실패한다. 운영 설치의 Skill 파일 25개는 모두 글이고 실행 권한이 없다.
@@ -171,6 +172,8 @@ Add-on 선언은 패키지가 여기 깔려 있어야 저장된다. 없으면 `R
 | 등록 안 된 이름의 Keeper | 등록 | 등록하지 않는다. 선언은 그대로 둔다 |
 | 이미 등록된 이름의 Keeper | `activation_mode` | `manual` |
 
+승인 모드도 스위치가 없다. 작업 공간과 바깥 서비스의 모드는 여기에 늘 값이 있으므로 `Change` 로 보인다. Keeper 의 모드는 줄이 없으면 `auto` 와 견주고, 여기서 켠 적이 있는 Keeper 의 것만 받는다. 셋 다 저장하면 바로 듣는다.
+
 등록 안 된 Keeper 는 서버가 켜지 않고, 재시작해도 켜지지 않는다(`Keeper_runtime.autoboot_exclusion_reason`, `Server_accounts.validate_keepers_for_boot`). 운영자가 「켜기」를 누르면 지금의 `up` 이 등록하고 켠다.
 
 마지막 줄은 이 서버에서 한 번 등록했다가 지운 이름 때문에 있다. 등록에는 끝내는 기록이 없어서, 그 이름의 선언이 다시 생기면 다음 재시작에 켜진다.
@@ -241,4 +244,4 @@ OAuth refresh token 은 쓸 때마다 새것으로 바뀌는 서비스가 있다
 - 미리 보기와 적용 사이에 B 의 그룹 하나를 바꾸면 그 그룹만 `Conflict` 인지 본다.
 - 그룹을 빼고 Keeper 만 고르면 `Refused` 와 그룹 이름이 보이는지 본다.
 - 같은 파일을 두 번 적용하면 두 번째는 모두 `Same` 인지 본다. 꺼서 쓴 문서도 `Same` 이어야 한다.
-- B 에 계정 폴더, 자격 증명 파일, CLI 가 없을 때 `runtime.toml` 저장이 통째로 거절되는지, 그 provider 만 빠지는지 본다. 코드로는 아직 확인하지 못했다. 4단계 전에 먼저 잰다.
+- B 에 자격 증명이 없을 때 `runtime.toml` 저장이 어떻게 되는지 본다. 코드로 확인한 답은 이렇다. 순서나 배정이 부르는 계정의 키 **파일**이 없으면 저장이 통째로 거절되고, 거절 글이 그 계정을 짚는다(`Runtime.validate_account_change`). 키가 환경 변수에 있어야 하는데 없으면 저장은 되고 그 계정만 `KEY_MISSING` 으로 빠진다. 그래서 키 파일을 쓰는 계정이 있으면 비밀값 파일을 먼저 넣는다.

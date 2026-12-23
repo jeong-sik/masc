@@ -812,7 +812,11 @@ let add_tracked_lstat acc path =
      | exception Unix.Unix_error _ -> None)
 ;;
 
-(* Both publication paths prepare the complete tree outside the listing.
+(* Held while a preset changes places, so a save that asks what is there
+   replaces exactly that. *)
+let publication = Cross_context_mutex.create ()
+
+(* Every publication path prepares the complete tree outside the listing.
    Only the final atomic operation decides whether a name may be replaced. *)
 let with_staged_preset ~base_path (s : snapshot) publish =
   let failed reason = Failed { name = s.name; reason } in
@@ -831,7 +835,8 @@ let with_staged_preset ~base_path (s : snapshot) publish =
           let staged = Filename.concat holder s.name in
           Fun.protect ~finally:(fun () -> remove_quietly holder) (fun () ->
             let* () = write_preset_files staged s |> Result.map_error failed in
-            publish ~staged ~target)
+            Cross_context_mutex.with_durable_lock publication (fun () ->
+              publish ~staged ~target))
         in
         match write () with
         | result -> result
@@ -847,6 +852,16 @@ let save ~base_path (s : snapshot) =
     then Fs_compat.exchange_paths staged target
     else Fs_compat.rename_noreplace staged target;
     Ok ())
+  |> Result.map_error create_error_to_string
+;;
+
+let replace ~base_path ~still (s : snapshot) =
+  with_staged_preset ~base_path s (fun ~staged ~target ->
+    if still ()
+    then (
+      Fs_compat.exchange_paths staged target;
+      Ok true)
+    else Ok false)
   |> Result.map_error create_error_to_string
 ;;
 
@@ -940,6 +955,45 @@ let load_tracked ~base_path name =
           ; lanes
           }
         , tracked ))
+;;
+
+let snapshot_of_files ~name files =
+  let file path = List.assoc_opt path files |> Option.to_result ~none:(path ^ " missing") in
+  let json path = Result.bind (file path) json_of_string in
+  if not (is_valid_name name)
+  then Error ("invalid preset name: " ^ name)
+  else
+    let* manifest = Result.bind (json manifest_file) stored_manifest_of_json in
+    let* () =
+      if String.equal manifest.stored_name name
+      then Ok ()
+      else Error (Printf.sprintf "manifest names preset %S, but its folder is %S" manifest.stored_name name)
+    in
+    let* overrides = file Override.filename in
+    let* prompt_overrides =
+      Override.of_string overrides |> Result.map_error preset_overrides_error_to_string
+    in
+    let* assignments, lanes = Result.bind (json runtime_file) runtime_of_json in
+    let* instructions =
+      List.fold_left
+        (fun rows keeper ->
+          let* rows = rows in
+          let* text = file (instruction_file "" keeper) in
+          Ok ((keeper, text) :: rows))
+        (Ok [])
+        manifest.stored_keepers
+      |> Result.map List.rev
+    in
+    Ok
+      { name
+      ; description = manifest.stored_description
+      ; created_at = manifest.stored_created_at
+      ; default_revisions = manifest.stored_default_revisions
+      ; prompt_overrides
+      ; instructions
+      ; assignments
+      ; lanes
+      }
 ;;
 
 type load_detail =
@@ -1489,7 +1543,10 @@ let delete ~base_path name =
         | Ok holder ->
           let moved =
             match
-              Fs_compat.rename_noreplace (preset_dir ~base_path name) (Filename.concat holder name)
+              Cross_context_mutex.with_durable_lock publication (fun () ->
+                Fs_compat.rename_noreplace
+                  (preset_dir ~base_path name)
+                  (Filename.concat holder name))
             with
             | () -> Ok ()
             | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Error (Delete_not_found name)

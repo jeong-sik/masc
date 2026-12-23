@@ -341,7 +341,7 @@ let test_plan () =
       "one row per document, in the write order"
       [ "kept.toml", "same"
       ; "lab.toml", "add"
-      ; "mine/SKILL.md", "not yet"
+      ; "mine", "add"
       ; "alpha.toml", "add"
       ; "line.toml", "add"
       ]
@@ -498,6 +498,237 @@ let test_an_edit_during_the_apply () =
     Alcotest.(check int) "the other operator's value" 9 (Runtime_params.get second))
 ;;
 
+let ok what = function
+  | Ok value -> value
+  | Error detail -> Alcotest.failf "%s: %s" what detail
+;;
+
+let addon_package =
+  {|id = "observer-package"
+revision = "1"
+title = "Observer"
+contributions = ["observe"]
+image = "fixture/image"
+command = ["fixture"]
+[resources]
+cpus = 0.5
+memory_bytes = 67108864
+pids = 16
+max_reply_bytes = 4096
+|}
+;;
+
+let addon =
+  {|id = "observer"
+run_id = "world"
+manifest_path = "../../package.toml"
+[binding]
+sources = []
+|}
+;;
+
+let repository base : Repo_manager_types.repository =
+  { id = "tool"
+  ; name = "Tool"
+  ; url = "https://fixture.invalid/tool.git"
+  ; local_path = Filename.concat base "repos/tool"
+  ; aliases = [ "t" ]
+  ; default_branch = "main"
+  ; keepers = []
+  ; status = Repo_manager_types.Paused
+  ; auto_sync = true
+  ; sync_interval = 300
+  ; created_at = 0L
+  ; updated_at = 0L
+  }
+;;
+
+let preset : Masc.Prompt_preset.snapshot =
+  { name = "calm"
+  ; description = "Calm"
+  ; created_at = "2026-12-23T00:00:00Z"
+  ; prompt_overrides = []
+  ; instructions = [ "alpha", "Work calmly.\n" ]
+  ; assignments = [ "alpha", "main" ]
+  ; lanes = []
+  ; default_revisions = None
+  }
+;;
+
+let skill_md text = "---\nname: mine\ndescription: Fixture\n---\n" ^ text ^ "\n"
+
+let test_apply_folders_and_rows () =
+  let bundle =
+    with_place (fun first ->
+      put first.masc_root "skills/mine/SKILL.md" (skill_md "newer");
+      put first.masc_root "skills/mine/references/usage.md" "usage\n";
+      put first.masc_root "package.toml" addon_package;
+      put first.config_root "lane-addons/observer.toml" addon;
+      let (_ : Repo_manager_types.repository) =
+        ok "repository" (Repo_store.add ~base_path:first.base (repository first.base))
+      in
+      ok
+        "preset"
+        (Masc.Prompt_preset.create ~base_path:first.base preset
+         |> Result.map_error Masc.Prompt_preset.create_error_to_string);
+      let (_ : Masc.Keeper_gate_mode.change) =
+        ok
+          "approval mode"
+          (Masc.Keeper_gate_mode.set
+             (Masc.Workspace.default_config first.base)
+             ~actor:"operator"
+             Masc.Keeper_gate_mode.Always_allow)
+      in
+      (captured
+         first
+         [ Item.Skills; Item.Lane_addons; Item.Repositories; Item.Presets; Item.Approval_modes ])
+        .bundle)
+  in
+  with_place (fun second ->
+    let base_path = second.base in
+    let config = Masc.Workspace.default_config base_path in
+    put second.config_root "runtime.toml" runtime;
+    put second.masc_root "package.toml" addon_package;
+    put second.masc_root "skills/mine/SKILL.md" (skill_md "older");
+    put second.masc_root "skills/mine/notes.md" "only here\n";
+    let plan () = Plan.plan ~config ~bundled_skills:[] bundle in
+    let words rows =
+      List.map
+        (fun (row : Plan.row) -> Bundle.Document_name.to_string row.name, standing_word row)
+        rows
+      |> List.sort compare
+    in
+    let rows = plan () in
+    (* The add-on's package is found although no add-on folder is here yet. *)
+    Alcotest.check
+      named
+      "a folder is one row"
+      [ "calm", "add"
+      ; "external-services", "same"
+      ; "mine", "change"
+      ; "observer.toml", "add"
+      ; "tool", "add"
+      ; "workspace", "change"
+      ]
+      (words rows);
+    let applied =
+      List.map
+        (fun (row : Plan.row) ->
+          { Apply.item = row.item
+          ; name = Bundle.Document_name.to_string row.name
+          ; seen = row.seen
+          })
+        rows
+      |> Apply.apply ~config ~agent:"operator" ~bundled_skills:[] bundle
+      |> List.map (fun (applied : Apply.applied) -> applied.chosen.name, outcome_word applied)
+      |> List.sort compare
+    in
+    Alcotest.check
+      named
+      "each is written"
+      [ "calm", "written"
+      ; "external-services", "unchanged"
+      ; "mine", "written"
+      ; "observer.toml", "written"
+      ; "tool", "written"
+      ; "workspace", "written"
+      ]
+      applied;
+    Alcotest.(check string)
+      "the Skill is the one of the file"
+      (skill_md "newer")
+      (read second.masc_root "skills/mine/SKILL.md");
+    Alcotest.(check string)
+      "with the files beside it"
+      "usage\n"
+      (read second.masc_root "skills/mine/references/usage.md");
+    Alcotest.(check bool)
+      "and none of the folder it replaced"
+      false
+      (Sys.file_exists (Filename.concat second.masc_root "skills/mine/notes.md"));
+    Alcotest.(check (result bool string))
+      "the Add-on arrives off"
+      (Ok false)
+      (Masc.Lane_addon_config.source_enabled (read second.config_root "lane-addons/observer.toml"));
+    let arrived = ok "repository" (Repo_store.find ~base_path "tool") in
+    Alcotest.(check string)
+      "the checkout is below this base path"
+      (Filename.concat base_path "repos/tool")
+      (Repo_store.local_path ~base_path arrived);
+    Alcotest.(check bool) "and does not sync by itself" false arrived.auto_sync;
+    Alcotest.(check bool)
+      "the preset is whole"
+      true
+      (Masc.Prompt_preset.load ~base_path preset.name = Ok preset);
+    Alcotest.(check bool)
+      "the chosen approval mode is in force"
+      true
+      (Masc.Keeper_gate_mode.read ~base_path = Ok Masc.Keeper_gate_mode.Always_allow);
+    Alcotest.check
+      names
+      "the same file again has nothing left to write"
+      []
+      (plan ()
+       |> List.filter_map (fun (row : Plan.row) ->
+         match row.standing with
+         | Plan.Same -> None
+         | Plan.Add | Plan.Change _ | Plan.Refused _ | Plan.Not_importable_yet ->
+           Some (Bundle.Document_name.to_string row.name))))
+;;
+
+(* What the import's saves do when the value they judged is no longer there. *)
+let test_the_saves_compare_again () =
+  with_place (fun place ->
+    let base_path = place.base in
+    let config = Masc.Workspace.default_config base_path in
+    let module Lane = Masc.Keeper_gate_mode in
+    let (_ : Lane.change) =
+      ok "lane" (Lane.set config ~actor:"operator" Lane.Manual)
+    in
+    let lane ~expected mode =
+      ok "lane" (Lane.set_if_current config ~actor:"import" ~expected mode)
+      |> Option.is_some
+    in
+    Alcotest.(check bool)
+      "a lane in another mode"
+      false
+      (lane ~expected:Lane.Auto_judge Lane.Always_allow);
+    Alcotest.(check bool) "keeps it" true (Lane.read ~base_path = Ok Lane.Manual);
+    Alcotest.(check bool)
+      "the judged mode is replaced"
+      true
+      (lane ~expected:Lane.Manual Lane.Always_allow);
+    Alcotest.(check bool) "by the new one" true (Lane.read ~base_path = Ok Lane.Always_allow);
+    let module Tools = Masc.Keeper_tool_approval_mode in
+    let registry = Tools.create () in
+    let tools ~expected mode =
+      ok
+        "tools"
+        (Tools.set_if_current
+           registry
+           ~base_path
+           ~actor:"import"
+           ~keeper_name:"alpha"
+           ~expected
+           mode)
+      |> Option.is_some
+    in
+    Alcotest.(check bool) "a Keeper without a row is on auto" true (tools ~expected:Tools.Auto Tools.Yolo);
+    Alcotest.(check bool) "and now is not" false (tools ~expected:Tools.Auto Tools.Auto);
+    Alcotest.(check bool)
+      "its stance stays"
+      true
+      (Tools.resolve registry ~keeper_name:"alpha" = Tools.Yolo);
+    let module Preset = Masc.Prompt_preset in
+    ok "preset" (Preset.create ~base_path preset |> Result.map_error Preset.create_error_to_string);
+    let other = { preset with description = "from the file" } in
+    let replace still = ok "preset" (Preset.replace ~base_path ~still:(fun () -> still) other) in
+    Alcotest.(check bool) "a preset that changed" false (replace false);
+    Alcotest.(check bool) "stays" true (Preset.load ~base_path preset.name = Ok preset);
+    Alcotest.(check bool) "the judged preset is replaced" true (replace true);
+    Alcotest.(check bool) "whole" true (Preset.load ~base_path preset.name = Ok other))
+;;
+
 let () =
   Alcotest.run
     "Server_settings_transfer"
@@ -530,6 +761,14 @@ let () =
             "an edit during the apply is left alone"
             `Quick
             test_an_edit_during_the_apply
+        ; Alcotest.test_case
+            "folders and the rows of a store"
+            `Quick
+            test_apply_folders_and_rows
+        ; Alcotest.test_case
+            "the saves compare again"
+            `Quick
+            test_the_saves_compare_again
         ] )
     ]
 ;;

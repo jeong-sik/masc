@@ -74,7 +74,7 @@ export type Standing =
 
 /** How the written document would differ from the one in the file. */
 export type ArrivalChange =
-  | { readonly kind: 'patch_enabled'; readonly enabled: boolean }
+  | { readonly kind: 'patch_enabled' | 'addon_enabled' | 'auto_sync'; readonly enabled: boolean }
   | { readonly kind: 'activation_mode'; readonly mode: string | null }
   | { readonly kind: 'goals_dropped'; readonly goals: readonly string[] }
   | { readonly kind: 'tables_of_this_server'; readonly tables: readonly string[] }
@@ -86,6 +86,7 @@ export type PlanNote =
   | { readonly kind: 'allows_every_tool' }
   | { readonly kind: 'everyone_reads_transcripts' }
   | { readonly kind: 'approval_rules_off' }
+  | { readonly kind: 'runs_without_asking' }
 
 export interface PlanRow {
   readonly item: SettingsItem
@@ -208,7 +209,9 @@ function decodeChange(raw: unknown): ArrivalChange {
   if (!isRecord(raw)) throw new Error('Expected how the document changes')
   switch (raw.kind) {
     case 'patch_enabled':
-      if (typeof raw.enabled !== 'boolean') throw new Error('Expected whether the patch is on')
+    case 'addon_enabled':
+    case 'auto_sync':
+      if (typeof raw.enabled !== 'boolean') throw new Error('Expected whether the switch is on')
       return { kind: raw.kind, enabled: raw.enabled }
     case 'activation_mode':
       return { kind: raw.kind, mode: raw.mode === null ? null : decodeText(raw.mode, 'a mode') }
@@ -231,6 +234,7 @@ function decodeNote(raw: unknown): PlanNote {
     case 'allows_every_tool':
     case 'everyone_reads_transcripts':
     case 'approval_rules_off':
+    case 'runs_without_asking':
       return { kind: raw.kind }
     default:
       throw new Error('Expected a known point to look at')

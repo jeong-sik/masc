@@ -1302,26 +1302,51 @@ tools-support = false
     path
 ;;
 
-(* The references may come before the runtime.toml that says where 1Password is. *)
-let test_references_come_before_one_password () =
+let test_references_require_one_password () =
   with_place (fun place ->
     let config = Masc.Workspace.default_config place.base in
     let references =
       Masc.Settings_secrets.References
         { scope = Every_keeper; text = "[env]\nTOKEN = \"op://vault/item/field\"\n" }
     in
-    (match
-       Moved_secrets.apply
-         ~config
-         ~agent:"operator"
-         [ references ]
-         [ Masc.Settings_secrets.name references ]
-     with
-     | [ { outcome = Apply.Written; _ } ] -> ()
-     | _ -> Alcotest.fail "expected the reference to be written");
-    match Moved_secrets.plan ~config [ references ] with
-    | [ { standing = Same; _ } ] -> ()
-    | _ -> Alcotest.fail "expected the written reference to be here")
+    let secrets = [ references ] in
+    let name = Masc.Settings_secrets.name references in
+    (match Moved_secrets.plan ~config secrets with
+     | [ { standing = Refused reason; _ } ] ->
+       Alcotest.(check string)
+         "missing configuration"
+         "set [one_password] in this server's runtime.toml and restart it before importing references"
+         reason
+     | _ -> Alcotest.fail "expected an unconfigured reference to be refused");
+    (match Moved_secrets.apply ~config ~agent:"operator" secrets [ name ] with
+     | [ { outcome = Apply.Refused _; _ } ] -> ()
+     | _ -> Alcotest.fail "expected apply to refuse the reference");
+    let entries =
+      ok "the Keeper can still read its environment"
+        (Secret_store.env_entries_for_keeper ~base_path:place.base ~keeper_name:"alpha")
+    in
+    Alcotest.check named "no reference was installed" [] entries;
+    let settings =
+      Env_config_secret_refs.[ op_store_name, "/fixture/op"; token_file_store_name, "/fixture/token" ]
+    in
+    List.iter
+      (fun (name, value) ->
+        Config_boot_overrides.set_typed name (Config_boot_overrides.String value))
+      settings;
+    Fun.protect
+      ~finally:(fun () -> List.iter (fun (name, _) -> Config_boot_overrides.clear name) settings)
+      (fun () ->
+        (match Moved_secrets.apply ~config ~agent:"operator" secrets [ name ] with
+         | [ { outcome = Apply.Written; _ } ] -> ()
+         | _ -> Alcotest.fail "expected the reference to be written");
+        (match Moved_secrets.plan ~config secrets with
+         | [ { standing = Same; _ } ] -> ()
+         | _ -> Alcotest.fail "expected the written reference to be here");
+        Alcotest.(check bool)
+          "and its Keepers wait for the restart the preview names"
+          true
+          (Result.is_error
+             (Secret_store.env_entries_for_keeper ~base_path:place.base ~keeper_name:"alpha"))))
 ;;
 
 let test_runtime_comes_before_its_key () =
@@ -1650,9 +1675,9 @@ let () =
             `Quick
             test_runtime_comes_before_its_key
         ; Alcotest.test_case
-            "references come before 1Password"
+            "references require 1Password configuration"
             `Quick
-            test_references_come_before_one_password
+            test_references_require_one_password
         ] )
     ]
 ;;

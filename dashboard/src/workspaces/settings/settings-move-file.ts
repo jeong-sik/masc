@@ -19,6 +19,10 @@ export function readMoveFile(text: string): MoveFile {
   } catch {
     throw new Error('JSON 파일이 아닙니다.')
   }
+  // Until 0.89 the settings and the secrets were two files, each with its version at the top.
+  if (isRecord(raw) && raw.schema_version !== undefined) {
+    throw new Error('이전 버전에서 만든 파일입니다. 두 서버를 같은 버전으로 맞춘 뒤 다시 내보내세요.')
+  }
   if (!isRecord(raw) || (raw.settings === undefined && raw.secrets === undefined)) {
     throw new Error('masc 가 내보낸 파일이 아닙니다.')
   }

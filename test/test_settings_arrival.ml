@@ -74,6 +74,29 @@ default = "calm"
     (Result.is_error (Arrival.runtime ~key_file:(fun (_ : string) -> None) ~here:(Some here) "transport.port = 1\n"))
 ;;
 
+let one_password op = Printf.sprintf "[one_password]\nop = %S\n" op
+
+let test_one_password () =
+  let arrive ~here incoming =
+    arrived (Arrival.runtime ~key_file:(fun (_ : string) -> None) ~here:(Some here) incoming)
+  in
+  let voice = "[voice]\ndefault = \"calm\"\n" in
+  let kept = arrive ~here:(one_password "/here/op") (one_password "/there/op" ^ voice) in
+  Alcotest.(check string)
+    "the paths of this machine stay"
+    (one_password "/here/op" ^ voice)
+    kept.text;
+  Alcotest.check
+    changes
+    "and the table is named"
+    [ Arrival.Tables_of_this_server [ "one_password" ] ]
+    kept.changes;
+  Alcotest.(check string)
+    "a server without 1Password does not get the paths of another"
+    voice
+    (arrive ~here:"" (one_password "/there/op" ^ voice)).text
+;;
+
 let test_group () =
   let id =
     match Patchbay_first_class.validate_slug "lab" with
@@ -98,6 +121,7 @@ let () =
     "Settings_arrival"
     [ ( "arrival"
       , [ Alcotest.test_case "runtime.toml" `Quick test_runtime
+        ; Alcotest.test_case "1Password" `Quick test_one_password
         ; Alcotest.test_case "group" `Quick test_group
         ] )
     ]

@@ -101,6 +101,10 @@ describe('Settings: the one file that moves to another server', () => {
     expect(box('patches').disabled).toBe(true)
     expect(container.textContent).toContain('patches broken.toml does not read')
 
+    // Before the file is made: the passphrase does not cover the settings.
+    expect(container.querySelector('[data-testid="settings-export-open-part"]')?.textContent)
+      .toContain('암호는 비밀값 부분만 묶습니다. 설정 부분은')
+
     type('settings-export-passphrase', PASSPHRASE)
     type('settings-export-passphrase-again', 'something else')
     await vi.waitFor(() => expect(container.textContent).toContain('두 암호가 다릅니다.'))
@@ -117,7 +121,8 @@ describe('Settings: the one file that moves to another server', () => {
     ])
     expect(downloaded).toHaveLength(1)
     expect(readMoveFile(await downloaded[0]!.text())).toEqual({ settings: bundle, secrets: SEALED })
-    expect(container.textContent).toContain('runtime.toml 의 fixture 키')
+    const openSecrets = [...container.querySelectorAll('details')].find((one) => one.textContent?.includes('runtime.toml 의 fixture 키'))
+    expect(openSecrets?.open).toBe(true)
     expect(container.textContent).toContain('keepers/someone.toml')
     expect(container.textContent).toContain('gone')
   })

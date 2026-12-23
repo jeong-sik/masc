@@ -28,12 +28,13 @@ val runtime :
   key_file:(string -> string option) ->
   string ->
   (t, string) result
-(** The incoming runtime.toml with the [\[transport\]] table of [here], which
-    says where this server listens and with which certificates, in place of its
-    own. The other tables keep their text and comments, except that a provider
-    gets the path [key_file] has for it. [Error] when either text does not
-    parse, or writes that table outside a section of its own, where no line
-    edit can take it out. *)
+(** The incoming runtime.toml with two tables of [here] in place of its own:
+    [\[transport\]], which says where this server listens and with which
+    certificates, and [\[one_password\]], which says where [op] and its token
+    are on this machine. The other tables keep their text and comments, except
+    that a provider gets the path [key_file] has for it. [Error] when either
+    text does not parse, or writes one of the two outside a section of its own,
+    where no line edit can take it out. *)
 
 val schedule_text : Schedule_domain.schedule_request -> string
 val schedule_of_text : id:string -> string -> (Schedule_domain.schedule_request, string) result

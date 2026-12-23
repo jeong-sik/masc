@@ -50,6 +50,11 @@ const settingKey = ({ item, name }: Pick<PlanRow, 'item' | 'name'>) => `${item}/
 const secretKey = (name: string) => `secrets/${name}`
 const canBeSaved = ({ standing }: { readonly standing: Standing }) => standing.kind === 'add' || standing.kind === 'change'
 
+const savable = ({ settings, secrets }: Compared): readonly string[] => [
+  ...settings.filter(canBeSaved).map(settingKey),
+  ...secrets.filter(canBeSaved).map((row) => secretKey(row.name)),
+]
+
 const STANDING_LABEL: Readonly<Record<Standing['kind'], string>> = {
   add: '새로 추가',
   change: '바뀜',
@@ -86,15 +91,28 @@ function notReadyText(account: AccountNotReady): string {
   }
 }
 
-/** A key that comes in the same file is not missing. */
-function notReady(row: PlanRow, keysCome: boolean): readonly string[] {
+/** An account whose own key is saved from the same file does not lack it. */
+function notReady(row: PlanRow, keyArrives: (provider: string) => boolean): readonly string[] {
   const accounts = row.notes.flatMap((note) => note.accounts)
-    .filter((account) => account.missing !== 'key_file' || !keysCome)
+    .filter((account) => account.missing !== 'key_file' || !keyArrives(account.provider))
   return accounts.length === 0 ? [] : [`여기서 아직 쓸 수 없는 계정: ${accounts.map(notReadyText).join(', ')}`]
 }
 
-function sectionsOf({ settings, secrets }: Compared): readonly Section[] {
-  const keysCome = secrets.some((row) => row.group === 'provider_keys' && row.standing.kind === 'add')
+function secretNotes({ group, standing, restartRequired }: SecretRow): readonly string[] {
+  if (!restartRequired || standing.kind !== 'add') return []
+  // Of the values of a Keeper, only its 1Password references wait for a restart.
+  return group === 'keeper_values'
+    ? ['저장한 뒤 서버를 다시 켤 때까지 이 범위의 Keeper 명령이 실패할 수 있습니다.']
+    : ['서버를 다시 켜면 쓰입니다.']
+}
+
+function sectionsOf({ settings, secrets }: Compared, { chosen, outcomes }: Choice): readonly Section[] {
+  const keyArrives = (provider: string) => {
+    const row = secrets.find(({ group, name }) => group === 'provider_keys' && name === `provider ${provider}`)
+    if (row === undefined || row.standing.kind !== 'add') return false
+    const outcome = outcomes.get(secretKey(row.name))
+    return outcome === undefined ? chosen.has(secretKey(row.name)) : wentWell(outcome)
+  }
   return [
     ...SETTINGS_ITEMS.map((item) => ({
       id: item,
@@ -103,7 +121,7 @@ function sectionsOf({ settings, secrets }: Compared): readonly Section[] {
         key: settingKey(row),
         name: row.name,
         standing: row.standing,
-        notes: [...row.changes.map(changeText), ...notReady(row, keysCome)],
+        notes: [...row.changes.map(changeText), ...notReady(row, keyArrives)],
       })),
     })),
     ...SECRET_GROUPS.map((group) => ({
@@ -113,7 +131,7 @@ function sectionsOf({ settings, secrets }: Compared): readonly Section[] {
         key: secretKey(row.name),
         name: row.name,
         standing: row.standing,
-        notes: row.restartRequired && row.standing.kind === 'add' ? ['서버를 다시 켜면 쓰입니다.'] : [],
+        notes: secretNotes(row),
       })),
     })),
   ].filter(({ lines }) => lines.length > 0)
@@ -195,8 +213,9 @@ export function SettingsImportPanel() {
     return controller.signal
   }
 
-  // Without a passphrase the settings alone are read.
-  const compare = async (file: MoveFile) => {
+  // Without a passphrase the settings alone are read. What was unticked before
+  // stays unticked: it may be running on the other server.
+  const compare = async (file: MoveFile, unticked: ReadonlySet<string> = new Set()) => {
     const signal = started()
     setStage({ kind: 'comparing' })
     const [settings, secrets] = await Promise.all([
@@ -214,10 +233,7 @@ export function SettingsImportPanel() {
     }
     const compared = { settings: settings?.value ?? [], secrets: secrets?.value ?? [] }
     setStage({ kind: 'compared', compared })
-    setChosen(new Set([
-      ...compared.settings.filter(canBeSaved).map(settingKey),
-      ...compared.secrets.filter((row) => row.standing.kind === 'add').map((row) => secretKey(row.name)),
-    ]))
+    setChosen(new Set(savable(compared).filter((key) => !unticked.has(key))))
   }
 
   // Cleared, so the same file can be picked again after something here changed.
@@ -251,7 +267,7 @@ export function SettingsImportPanel() {
       const res = await applySecrets(file.secrets, passphrase, names, signal)
       if (signal.aborted) return
       if (!res.ok) {
-        finish(res.error.message)
+        finish(`비밀값의 저장 결과를 받지 못했습니다: ${res.error.message} 일부는 저장됐을 수 있습니다. 설정은 저장하지 않았습니다. 다시 견주어 보세요.`)
         return
       }
       res.value.forEach((row) => outcomes.set(secretKey(row.name), row.outcome))
@@ -261,7 +277,7 @@ export function SettingsImportPanel() {
       const res = await applySettings(file.settings, rows, signal)
       if (signal.aborted) return
       if (!res.ok) {
-        finish(res.error.message)
+        finish(`설정의 저장 결과를 받지 못했습니다: ${res.error.message} 일부는 저장됐을 수 있으니 다시 견주어 보세요.`)
         return
       }
       res.value.forEach((row) => outcomes.set(settingKey(row), row.outcome))
@@ -276,8 +292,11 @@ export function SettingsImportPanel() {
     choose: (key) => setChosen((before) => toggled(before, key)),
     outcomes: stage.kind === 'saved' ? stage.outcomes : new Map(),
   }
-  const sections = 'compared' in stage ? sectionsOf(stage.compared) : []
+  const sections = 'compared' in stage ? sectionsOf(stage.compared, choice) : []
   const saved = [...choice.outcomes.values()].filter((outcome) => outcome.kind === 'written').length
+  const notSaved = [...choice.outcomes.values()].filter((outcome) => !wentWell(outcome)).length
+  const newKeepers = 'compared' in stage && stage.compared.settings.some((row) =>
+    row.item === 'keepers' && row.standing.kind === 'add' && choice.outcomes.get(settingKey(row))?.kind === 'written')
   const afterRestart = 'compared' in stage
     ? stage.compared.secrets.filter((row) =>
         row.restartRequired && choice.outcomes.get(secretKey(row.name))?.kind === 'written')
@@ -312,14 +331,20 @@ export function SettingsImportPanel() {
         </div>
       `}
       ${stage.kind === 'saved' && stage.failure !== null && html`
-        <div role="alert" className="ap-error">
-          저장 결과를 받지 못했습니다: ${stage.failure} 일부는 저장됐을 수 있으니 다시 견주어 보세요.
-        </div>
+        <div role="alert" className="ap-error">${stage.failure}</div>
       `}
       ${stage.kind === 'saved' && html`
         <p data-testid="settings-import-saved">
           ${saved.toLocaleString()}개를 저장했습니다.
+          ${notSaved > 0 && ` ${notSaved.toLocaleString()}개는 저장하지 못했거나 저장됐는지 확인하지 못했습니다. 이유는 각 줄에 있습니다.`}
+          ${newKeepers && ' 새로 가져온 Keeper 는 켜야 움직입니다.'}
           ${afterRestart.length > 0 && ` 서버를 다시 켜면 쓰이는 것: ${afterRestart.map((row) => row.name).join(', ')}`}
+        </p>
+      `}
+      ${(stage.kind === 'compared' || stage.kind === 'saving') && savable(stage.compared).length > 0 && html`
+        <p data-testid="settings-import-both-run">
+          켜져 있던 것은 켜진 채로 들어옵니다. 옛 서버를 끄거나, 두 서버에서 겹치면 안 되는 것의 체크를 빼세요:
+          예약, 패치, Lane Add-on, 커넥터 토큰, OAuth 로그인이 든 값. OAuth 로그인은 두 서버가 같이 쓰면 한쪽이 풀립니다.
         </p>
       `}
       ${picked !== null && 'compared' in stage && html`
@@ -327,7 +352,7 @@ export function SettingsImportPanel() {
           ${stage.kind === 'saved'
             ? html`
                 <button type="button" className="btn-primary" data-testid="settings-import-again"
-                  onClick=${() => void compare(picked.file)}>다시 견주기</button>
+                  onClick=${() => void compare(picked.file, new Set(savable(stage.compared).filter((key) => !chosen.has(key))))}>다시 견주기</button>
               `
             : html`
                 <button type="button" className="btn-primary" data-testid="settings-import-apply"

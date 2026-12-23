@@ -4,7 +4,7 @@
 
 import { useEffect, useRef, useState, type SyntheticEvent } from 'react'
 import { html } from '../../lib/html'
-import { SECRET_GROUPS, sealSecrets } from '../../api/settings-secrets'
+import { SECRET_GROUPS, sealSecrets, type SecretGroup } from '../../api/settings-secrets'
 import {
   exportSettings, loadTransferItems, type LeftOut, type SecretPlace, type TransferItem,
 } from '../../api/settings-transfer'
@@ -16,6 +16,12 @@ import './settings-import-panel.css'
 
 /** The server refuses a shorter one. */
 const SHORTEST_PASSPHRASE = 12
+
+const SECRET_GROUP_NOTE: Readonly<Record<SecretGroup, string | null>> = {
+  keeper_values: 'OAuth 로그인이 든 값은 옛 서버를 끌 때만 옮기세요. 두 서버가 같이 쓰면 한쪽 로그인이 풀립니다.',
+  provider_keys: null,
+  connector_tokens: '두 서버가 같은 토큰으로 켜져 있으면 둘 다 답합니다.',
+}
 
 type Listing =
   | { readonly kind: 'loading' }
@@ -55,9 +61,13 @@ function holdingText({ holding }: TransferItem): string {
   }
 }
 
-function Listed({ label, rows }: { readonly label: string; readonly rows: readonly string[] }) {
+function Listed({ label, rows, open = false }: {
+  readonly label: string
+  readonly rows: readonly string[]
+  readonly open?: boolean
+}) {
   return rows.length > 0 && html`
-    <details>
+    <details open=${open}>
       <summary>${label} ${rows.length.toLocaleString()}개</summary>
       <ul>${rows.map((row) => html`<li key=${row}>${row}</li>`)}</ul>
     </details>
@@ -169,9 +179,7 @@ export function SettingsExportPanel() {
                 onChange=${() => setGroups((before) => toggled(before, group))} />
               <span>${SECRET_GROUP_LABEL[group]}</span>
             </label>
-            ${group === 'connector_tokens' && html`
-              <div className="set-export-note">두 서버가 같은 토큰으로 켜져 있으면 둘 다 답합니다.</div>
-            `}
+            ${SECRET_GROUP_NOTE[group] !== null && html`<div className="set-export-note">${SECRET_GROUP_NOTE[group]}</div>`}
           </li>
         `)}
       </ul>
@@ -181,6 +189,12 @@ export function SettingsExportPanel() {
         <${Passphrase} label="암호 다시" value=${again} disabled=${busy} onInput=${setAgain}
           testId="settings-export-passphrase-again" />
         ${again !== '' && again !== passphrase && html`<div className="ap-error">두 암호가 다릅니다.</div>`}
+        <p className="set-export-note">암호는 어디에도 저장하지 않습니다. 잊으면 파일을 다시 만들어야 합니다.</p>
+      `}
+      ${items.size > 0 && html`
+        <p data-testid="settings-export-open-part">
+          ${sealing && '암호는 비밀값 부분만 묶습니다. '}설정 부분은 지시문과 프롬프트까지 그대로 읽히니 비밀 문서로 다루세요.
+        </p>
       `}
       <p className="set-export-note">
         로그인(Claude·Codex·GitHub), 포트와 인증서, 샌드박스 이미지, 대화·Memory·Board 같은 기록은 담지 않습니다.
@@ -195,7 +209,7 @@ export function SettingsExportPanel() {
       ${making.kind === 'made' && html`
         <section className="set-export-made" data-testid="settings-export-made">
           <p>파일을 내려받았습니다.</p>
-          <${Listed} label="암호로 묶이지 않은 비밀값" rows=${making.made.openSecrets} />
+          <${Listed} label="암호로 묶이지 않은 비밀값" rows=${making.made.openSecrets} open=${true} />
           <${Listed} label="담지 않은 것" rows=${making.made.leftOut} />
         </section>
       `}

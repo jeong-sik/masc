@@ -342,6 +342,11 @@ let judge_slack_app ~(config : Workspace.config) ~keeper ~app_id (tokens : Slack
           | None -> Ok Add)))
 ;;
 
+(* The settings are the ones this server read when it started. *)
+let one_password_first =
+  "set [one_password] in this server's runtime.toml and restart it before importing references"
+;;
+
 let judge ~(config : Workspace.config) ~contents secret =
   let base_path = config.base_path in
   let judge_in_scope = judge_in_scope ~config ~contents in
@@ -382,16 +387,21 @@ let judge ~(config : Workspace.config) ~contents secret =
       | (Same | Refused _) as standing -> Ok standing
       | Add ->
         let* refs = Keeper_secret_ref.parse_refs_file text in
-        List.fold_left
-          (fun checked (name, _) ->
-            let* (_ : standing) = checked in
-            let* stored, _ = Store.env_entry_as_stored ~name ~value:"reference" in
-            let* () = only_as_stored ~given:name stored in
-            if List.mem_assoc name contents.env
-            then Error (Printf.sprintf "%s already has an env value here" name)
-            else Ok Add)
-          (Ok Add)
-          refs)
+        let* () =
+          List.fold_left
+            (fun checked (name, _) ->
+              let* () = checked in
+              let* stored, _ = Store.env_entry_as_stored ~name ~value:"reference" in
+              let* () = only_as_stored ~given:name stored in
+              if List.mem_assoc name contents.env
+              then Error (Printf.sprintf "%s already has an env value here" name)
+              else Ok ())
+            (Ok ())
+            refs
+        in
+        (match Env_config_secret_refs.op_path (), Env_config_secret_refs.token_file () with
+         | Some op, Some (_ : string) when not (Filename.is_relative op) -> Ok Add
+         | (Some (_ : string) | None), (Some (_ : string) | None) -> Error one_password_first))
   | Secrets.Provider_key { provider; key } -> judge_provider_key ~config ~provider ~key
   | Secrets.Discord_token token ->
     judge_bot_token

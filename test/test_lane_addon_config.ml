@@ -743,7 +743,7 @@ let carried_packages_are_complete_manifests () = with_directory (fun _root packa
                    check string (name ^ " is the host variant of the package its manifest declares")
                      (package.id ^ "-host") name
                | Lane_addon_carried.Webhook | Lane_addon_carried.Camera | Lane_addon_carried.Operator_quiz
-               | Lane_addon_carried.Signal_triggers ->
+               | Lane_addon_carried.Signal_triggers | Lane_addon_carried.Trpg_table ->
                    check string (name ^ " declares its own id") name package.id
                | Lane_addon_carried.Candle_appraiser -> failf "%s: expected a container package" name);
               (* Every install puts masc-addon-worker beside masc, so only the

@@ -107,7 +107,7 @@ let host_packages_are_written_only_when_asked () = with_workspace (fun ~base_pat
   let with_masc = List.filter (fun id ->
       Carried.runs_on_host id = Ok true && not (Carried.needs_host_packages id)) Carried.all in
   check (list string) "masc-addon-worker runs these on the host"
-    ["webhook"; "camera"; "operator-quiz"; "signal-triggers"]
+    ["webhook"; "camera"; "operator-quiz"; "signal-triggers"; "trpg-table"]
     (List.map Carried.name with_masc);
   (match Setup.run ~base_path ~docker ~scope:Setup.Every_carried ~host_packages:Setup.Skip_host_packages with
    | Error error -> fail (Setup.error_message error)
@@ -158,7 +158,7 @@ let a_changed_folder_is_left_as_it_is () = with_workspace (fun ~base_path ~docke
       | Carried.Candle_appraiser, (Ok _ | Error _) -> fail (Setup.report_line report)
       (* A changed folder stops only its own package. *)
       | ( Carried.Dos_machine_host | Carried.Msx_machine_host | Carried.Webhook | Carried.Camera
-        | Carried.Operator_quiz | Carried.Signal_triggers ), _ ->
+        | Carried.Operator_quiz | Carried.Signal_triggers | Carried.Trpg_table ), _ ->
           ignore (installed report))
     (reports ~host_packages:Setup.Write_host_packages ~base_path ~docker ());
   check string "the folder is not rewritten" changed (read server))
@@ -178,7 +178,7 @@ let without_docker_the_folders_are_still_written () = with_workspace (fun ~base_
     (reports ~base_path ~docker:(Filename.concat base_path "no-docker-here") ()))
 
 (* The packages masc-addon-worker runs, which every install writes. *)
-let every_install = ["webhook"; "camera"; "operator-quiz"; "signal-triggers"]
+let every_install = ["webhook"; "camera"; "operator-quiz"; "signal-triggers"; "trpg-table"]
 
 let declared_installs_what_the_declarations_name () =
   with_workspace (fun ~base_path ~docker ~state:_ ->
@@ -197,7 +197,7 @@ let declared_installs_what_the_declarations_name () =
   match Setup.run ~base_path ~docker ~scope:Setup.Declared ~host_packages:Setup.Skip_host_packages with
   | Error error -> fail (Setup.error_message error)
   | Ok { Setup.reports; unread; not_requested = _; pruned = _ } ->
-      check (list string) "the container package a declaration names, and the four every install writes"
+      check (list string) "the container package a declaration names, and the five every install writes"
         (Carried.name Carried.Candle_appraiser :: every_install)
         (List.map (fun (report : Setup.report) -> Carried.name report.package) reports);
       List.iter (fun report -> ignore (installed report)) reports;
@@ -220,7 +220,7 @@ let declared_writes_the_worker_packages_with_no_declaration () =
         List.iter (fun report -> ignore (installed report)) reports;
         List.map (fun (report : Setup.report) -> Carried.name report.package) reports in
   (* No config root at all. *)
-  check (list string) "the four are written without a config root" every_install (written ());
+  check (list string) "the five are written without a config root" every_install (written ());
   (* A config root whose declarations folder is empty. *)
   Fs_compat.mkdir_p (Config_dir_resolver.keepers_dir_for_base_path ~base_path);
   Fs_compat.mkdir_p

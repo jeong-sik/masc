@@ -1,4 +1,3 @@
-[@@@warning "-a"]
 (* masc.trpg_table reads the logs that the Python worker wrote. Each case of
    fixtures/trpg_table/campaigns.jsonl is a campaign that its table played:
    every line of the log, the table that Python folded it to, and broken
@@ -33,7 +32,7 @@ let num value : Yojson.Safe.t = `Int value
 let list make values : Yojson.Safe.t = `List (List.map make values)
 let option make = function Some value -> make value | None -> `Null
 
-(* The parts of a table that Python's [shown] names (scratch generator). *)
+(* The parts of a table that a campaign is played by, as the fixture names them. *)
 let shown (table : State.t) : Yojson.Safe.t =
   let turns = table.turns in
   let member (one : State.character) = `List [
@@ -80,36 +79,26 @@ let same what (expected : Yojson.Safe.t) table =
 let read_line folder text =
   Out_channel.with_open_bin (Filename.concat folder "log.jsonl") (fun channel ->
       Out_channel.output_string channel (text ^ "\n"));
-  match T.Log.read (T.Log.create folder) with
+  match T.Log.read (T.Log.create ~state:folder []) with
   | Ok [ line ] -> Ok line
   | Ok ([] | _ :: _ :: _) -> Alcotest.fail "one line reads as one"
   | Error error -> Error (message error)
 
 let written folder line =
   Sys.remove (Filename.concat folder "log.jsonl");
-  ok "write" (T.Log.append (T.Log.create folder) line);
+  ok "write" (T.Log.append (T.Log.create ~state:folder []) line);
   In_channel.with_open_bin (Filename.concat folder "log.jsonl") In_channel.input_all
 
 let advanced table line = Result.map_error message (State.advance table line)
 
-let seen : (string, int * string) Hashtbl.t = Hashtbl.create 97
-let note what example =
-  let count, first = Option.value ~default:(0, example) (Hashtbl.find_opt seen what) in
-  Hashtbl.replace seen what (count + 1, first)
-let plain text = String.map (function '0' .. '9' -> '#' | letter -> letter) text
-let cut text = if String.length text > 420 then String.sub text 0 420 else text
 let broken folder before what broken =
-  let kind = text (field broken "what") and line = text (field broken "line") in
-  let made = Result.bind (read_line folder line) (advanced before) in
+  let what = Printf.sprintf "%s, broken: %s" what (text (field broken "what")) in
+  let made = Result.bind (read_line folder (text (field broken "line"))) (advanced before) in
   match field broken "table", made with
-  | `Null, Error _ -> note "BOTH REFUSED" ""
-  | `Null, Ok _ -> note ("LOOSER " ^ kind ^ " | " ^ plain (text (field broken "said"))) (what ^ " " ^ cut line)
-  | expected, Ok table ->
-    let found = match shown table with `Assoc fields -> fields | _ -> [] in
-    (match List.find_opt (fun (key, value) -> not (String.equal (dumps (field expected key)) (dumps value))) found with
-     | None -> note "BOTH TOOK, SAME TABLE" ""
-     | Some (key, value) -> note ("DIFFERENT " ^ kind ^ " | " ^ key) (what ^ " python " ^ cut (dumps (field expected key)) ^ " ocaml " ^ cut (dumps value) ^ " line " ^ cut line))
-  | _, Error why -> note ("STRICTER " ^ kind ^ " | " ^ plain (cut why)) (what ^ " " ^ cut line)
+  | `Null, Error _ -> ()
+  | `Null, Ok _ -> Alcotest.failf "%s: Python refused it (%s)" what (text (field broken "said"))
+  | expected, Ok table -> same what expected table
+  | _, Error why -> Alcotest.failf "%s: Python took it (%s)" what why
 
 let campaign folder number case =
   ignore (List.fold_left (fun (at, before) step ->
@@ -143,11 +132,6 @@ let python_logs () =
           | `Null -> design_lines case
           | _ -> campaign folder number case) cases)
 
-let results () =
-  Hashtbl.fold (fun what (count, example) rest -> (what, count, example) :: rest) seen []
-  |> List.sort compare |> List.iter (fun (what, count, example) -> Printf.printf "RESULT %6d %s\nEXAMPLE %s\n" count what example);
-  Printf.printf "RESULT cases %d\n%!" (Hashtbl.length seen)
-
-let () = Fun.protect ~finally:results (fun () -> Alcotest.run ~and_exit:false "trpg_table_log" [
+let () = Alcotest.run "trpg_table_log" [
     "log", [ Alcotest.test_case "Python's logs read back as they were written, to the same tables" `Quick python_logs ];
-  ])
+  ]

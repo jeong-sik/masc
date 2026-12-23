@@ -170,11 +170,23 @@ let tools () =
   if List.length ours <> List.length (items (field python "tools")) then note "ANOTHER NUMBER of tools" "";
   differences "effects" (field python "effects") (field W.Tools.effects "tools")
 
+let layout () =
+  let python = parse "layout" (In_channel.with_open_bin "fixtures/trpg_table/layout-python.json" In_channel.input_all) in
+  let ours : Yojson.Safe.t = `Assoc (T.Screen.layout ()) in
+  List.iter (fun (key, value) -> if key <> "wide" then
+                if dumps value = dumps (field ours key) then note ("SAME layout " ^ key) "" else note ("OTHER layout " ^ key) (dumps (field ours key))) (fields python);
+  let letters value = List.concat_map (fun pair -> match items pair with [ `Int a; `Int b ] -> List.init (b - a + 1) (fun at -> a + at) | _ -> Alcotest.fail "a range") (items (field value "wide")) in
+  let module Set = Set.Make (Int) in
+  let python = Set.of_list (letters python) and mine = Set.of_list (letters ours) in
+  let hex set = String.concat " " (List.map (Printf.sprintf "%X") (Set.elements set)) in
+  note "layout wide only in python" (hex (Set.diff python mine)); note "layout wide only in ocaml" (hex (Set.diff mine python));
+  Printf.printf "LAYOUT %s\n%!" (Yojson.Safe.to_string ours)
+
 let results () =
   Hashtbl.fold (fun what (count, example) rest -> (what, count, example) :: rest) seen []
   |> List.sort compare |> List.iter (fun (what, count, example) -> Printf.printf "RESULT %6d %s\nEXAMPLE %s\n" count what example);
   Printf.printf "RESULT cases %d\n%!" (Hashtbl.length seen)
 
 let () = Fun.protect ~finally:results (fun () -> Eio_main.run (fun _ -> Alcotest.run ~and_exit:false "trpg_table_calls" [
-    "what the Python worker answered", [ Alcotest.test_case "tools" `Quick tools; Alcotest.test_case "every request" `Quick tables ];
+    "what the Python worker answered", [ Alcotest.test_case "layout" `Quick layout; Alcotest.test_case "tools" `Quick tools; Alcotest.test_case "every request" `Quick tables ];
   ]))

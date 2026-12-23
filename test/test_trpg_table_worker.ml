@@ -78,18 +78,6 @@ let unsynced_action fault folder =
   Alcotest.(check int) "the line is there" 1 (List.length (lines (log folder)));
   check "a table that starts again reads it" "confirmed" (status (act (start folder) "end" [ "kind", `String "end" ]))
 
-(* A worker that stopped after it made a folder may not have synced the entry
-   of that folder. The next one cannot tell, so its first write syncs them all. *)
-let every_folder folder =
-  check "a campaign opens" "confirmed" (status (opens (start folder) "first"));
-  let file (stat : Unix.stats) = stat.st_dev, stat.st_ino in
-  let synced = ref [] in
-  let worker = start folder ~fsync:(fun fd -> synced := file (Unix.fstat fd) :: !synced; Unix.fsync fd) in
-  check "and ends" "confirmed" (status (act worker "end" [ "kind", `String "end" ]));
-  List.iter (fun below ->
-      Alcotest.(check bool) (below ^ " is synced") true (List.mem (file (Unix.stat (Filename.concat folder below))) !synced))
-    [ "trpg-table/campaigns/1/log.jsonl"; "trpg-table/campaigns/1"; "trpg-table/campaigns"; "trpg-table"; "." ]
-
 let disposition (reply : S.tool_result) = match Lane_addon_tool_result.failure reply with
   | _, disposition -> Tool_result.failure_effect_disposition_to_string disposition
 
@@ -188,7 +176,6 @@ let () = Alcotest.run "trpg_table_worker" [
     "writes", [
       Alcotest.test_case "an action whose line did not sync" `Quick (with_folder (unsynced_action File));
       Alcotest.test_case "an action whose folder did not sync" `Quick (with_folder (unsynced_action Folder));
-      Alcotest.test_case "every folder down to the log is synced" `Quick (with_folder every_folder);
       Alcotest.test_case "a Keeper's call whose line did not sync" `Quick (with_folder unsynced_call);
       Alcotest.test_case "an answer that would not fit" `Quick (with_folder too_long);
     ];

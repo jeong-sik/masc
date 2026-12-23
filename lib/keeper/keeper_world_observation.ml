@@ -212,27 +212,6 @@ let is_completion_authority_rejection_event (event : pending_board_event) =
   | Work_event _ -> false
 ;;
 
-(* The approval twin. Like the rejection it is its own system-LLM boundary
-   layer, not Board activity and not scheduled automation. *)
-let is_task_outcome_event (event : pending_board_event) =
-  match event.event_kind with
-  | Task_outcome _ -> true
-  | Board_post_created _
-  | Board_post_updated _
-  | Board_comment_added _
-  | Board_reaction_changed _
-  | Board_vote_cast _
-  | Delegate_completed _
-  | Composition_completed
-  | Fork_completed _
-  | Ask_answered_row _
-  | Schedule_due _
-  | External_attention _
-  | Completion_authority_rejected _
-  | Task_cancelled _
-  | Work_event _ -> false
-;;
-
 (* A cancellation of a Task this Keeper authored. Kept off the Board Activity
    and Scheduled Automation renderers: it has no Board post to point at and no
    schedule behind it. *)

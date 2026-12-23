@@ -3094,6 +3094,7 @@
 (include stanzas/test_keeper_checkpoint_read_once.inc)
 (include stanzas/test_keeper_checkpoint_tail_save.inc)
 (include stanzas/test_keeper_turn_start_tail.inc)
+(include stanzas/test_keeper_recorded_generation.inc)
 
 (include stanzas/test_keeper_context_isolation.inc)
 

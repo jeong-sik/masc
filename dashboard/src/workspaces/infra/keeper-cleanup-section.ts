@@ -64,9 +64,10 @@ export function cleanupToCheck(cleanup: KeeperCleanup): readonly string[] {
 export function cleanupWord(cleanup: KeeperCleanup): Word {
   const toCheck = cleanupToCheck(cleanup).length
   if (toCheck > 0) return { text: `확인할 Keeper ${toCheck}`, tone: 'bad', raw: null }
-  return cleanup.pass == null
-    ? { text: '서버가 켜진 뒤 정리한 적 없음', tone: 'muted', raw: null }
-    : { text: `Keeper ${cleanup.pass.owners} 중 ${cleanup.pass.scheduled} 정리`, tone: 'muted', raw: null }
+  if (cleanup.pass == null) return { text: '서버가 켜진 뒤 정리한 적 없음', tone: 'muted', raw: null }
+  // [scheduled] counts the Keepers whose cleanup was started. A busy Keeper or a
+  // guest that is off is among them with nothing removed, so it says no more.
+  return { text: `Keeper ${cleanup.pass.owners} 중 대상 ${cleanup.pass.scheduled}`, tone: 'muted', raw: null }
 }
 
 function passText(pass: CleanupPass): string {

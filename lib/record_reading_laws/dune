@@ -1,0 +1,8 @@
+;; Pure Rocq-extracted rules for which record an add-on reads next
+;; (proofs/record_reading/RecordReadingLaws.v).
+(include_subdirs no)
+
+(library
+ (name masc_record_reading_laws)
+ (public_name masc.record_reading_laws)
+ (wrapped false))

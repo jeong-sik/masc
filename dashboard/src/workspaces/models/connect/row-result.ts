@@ -18,6 +18,7 @@ import { LoginProgress } from './login-form'
 import { placeWords } from './place-words'
 import { PlanLine } from './plan-line'
 import type { Check, RowAccount, RowState } from './row-state'
+import type { LoginInput } from './sign-in'
 import { serviceOfAccount } from './step-to-ask'
 import { canTakeOut, losesWith } from './take-out'
 import { losesNothing, TakeOutAsk } from './take-out-ask'
@@ -145,7 +146,7 @@ export function RowResult({ flow, row, state, account, label, connectable }: Row
             settings=${stored} placeable=${placeable} plan=${plan} turn=${turnWords(stored, placeable.service, plan, name)} picked=${picked} onPick=${setPicked}
           />`}
       ${phase.kind === 'signing_in' && html`
-        <${LoginProgress} login=${phase.login} onSay=${(line: string) => { void flow.say(row, line) }} onStop=${() => flow.stopSignIn(row)} />
+        <${LoginProgress} login=${phase.login} onSay=${(input: LoginInput) => { void flow.say(row, input) }} onStop=${() => flow.stopSignIn(row)} />
       `}
       ${isReplacing
         ? html`<${KeyForm}

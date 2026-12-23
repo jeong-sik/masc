@@ -38,7 +38,6 @@ type tui_preference_change =
   | Pref_theme of string option
   | Pref_language of Say.lang
   | Pref_board_sort of string
-  | Pref_chat_visited of string
 
 val decode_tui_preferences : Yojson.Safe.t -> (tui_preferences, string) result
 val encode_tui_preference_change : tui_preference_change -> Yojson.Safe.t

@@ -6,11 +6,6 @@ open Alcotest
 module P = Masc.Tui_preference
 module Toml = Keeper_toml_loader
 
-let keeper name =
-  match Keeper_id.Keeper_name.of_string name with
-  | Ok name -> name
-  | Error detail -> failf "keeper name fixture: %s" detail
-
 (* The fixtures close every value, so a refusal fails the case. *)
 let edit change text =
   match P.edit change text with
@@ -25,13 +20,10 @@ let parse text =
   | exception Yojson.Json_error detail -> failf "fixture is not JSON: %s" detail
 
 let every_change =
-  [ P.Chat_visited (keeper "analyst")
-  ; P.Theme_chosen (Some "ayu-dark")
+  [ P.Theme_chosen (Some "ayu-dark")
   ; P.Theme_chosen None
   ; P.Language_chosen P.Lang_en
   ; P.Board_sort_chosen Masc.Board_dispatch.Discussed
-  ; P.Candle_chosen P.Dotted
-  ; P.Help_hint_retired
   ]
 
 let test_every_change_reads_back_as_written () =
@@ -40,21 +32,6 @@ let test_every_change_reads_back_as_written () =
        check (result change string) (P.change_kind written) (Ok written)
          (P.change_of_yojson (P.change_to_yojson written)))
     every_change
-
-(* A settings read that lands after the reader picked something leaves that
-   setting as picked; this is the setting each pick counts as. *)
-let test_each_change_names_the_setting_it_moves () =
-  List.iter
-    (fun (change, key) ->
-       check bool (P.change_kind change) true (P.key_of_change change = key))
-    [ P.Chat_visited (keeper "analyst"), P.Key.Last_chat_keeper
-    ; P.Theme_chosen (Some "ayu-dark"), P.Key.Theme
-    ; P.Theme_chosen None, P.Key.Theme
-    ; P.Language_chosen P.Lang_en, P.Key.Language
-    ; P.Board_sort_chosen Masc.Board_dispatch.Discussed, P.Key.Board_sort
-    ; P.Candle_chosen P.Dotted, P.Key.Candle
-    ; P.Help_hint_retired, P.Key.Help_hint_shown
-    ]
 
 let test_a_change_outside_the_shape_is_refused () =
   let refused label text =
@@ -68,15 +45,12 @@ let test_a_change_outside_the_shape_is_refused () =
   refused "a kind that is not a string" {|{"change":1}|};
   refused "a missing value" {|{"change":"theme"}|};
   refused "a field of another kind" {|{"change":"theme","device":"mic"}|};
-  refused "an extra field" {|{"change":"candle","candle":"dotted","theme":"x"}|};
-  refused "a repeated field" {|{"change":"candle","candle":"dotted","candle":"painted"}|};
-  refused "a value on a kind without one" {|{"change":"help_hint_retired","value":true}|};
+  refused "an extra field" {|{"change":"language","language":"ko","theme":"x"}|};
+  refused "a repeated field" {|{"change":"language","language":"ko","language":"en"}|};
   refused "a blank theme" {|{"change":"theme","theme":"  "}|};
   refused "a theme with blanks around it" {|{"change":"theme","theme":" ayu-dark"}|};
   refused "an unknown language" {|{"change":"language","language":"fr"}|};
   refused "an unknown sort" {|{"change":"board_sort","sort":"oldest"}|};
-  refused "an unknown candle" {|{"change":"candle","candle":"neon"}|};
-  refused "a keeper name with a slash" {|{"change":"chat_visited","keeper":"a/b"}|};
   refused "a null language" {|{"change":"language","language":null}|}
 
 let doc_of text =
@@ -84,98 +58,66 @@ let doc_of text =
   | Ok doc -> doc
   | Error detail -> failf "edited runtime.toml does not parse: %s" detail
 
-let stored key text = Toml.toml_string_opt (doc_of text) (P.Key.doc_path key)
+let settings text =
+  match P.settings_of_text text with
+  | Ok settings -> settings
+  | Error detail -> failf "edited runtime.toml does not parse: %s" detail
 
 let test_each_change_writes_its_key () =
   let original = "# reader's note\n[runtime]\ndefault = \"x.y\"\n" in
   let edited = edit (P.Theme_chosen (Some "ayu-dark")) original in
-  check (option string) "theme" (Some "ayu-dark") (stored P.Key.Theme edited);
+  check (option string) "theme" (Some "ayu-dark") (settings edited).theme;
   check bool "the comment stays" true
     (List.mem "# reader's note" (String.split_on_char '\n' edited));
   check (option string) "other tables stay" (Some "x.y")
     (Toml.toml_string_opt (doc_of edited) "runtime.default");
   check (option string) "no theme goes back to none" None
-    (stored P.Key.Theme (edit (P.Theme_chosen None) edited));
+    (settings (edit (P.Theme_chosen None) edited)).theme;
   check (option string) "language" (Some "en")
-    (stored P.Key.Language (edit (P.Language_chosen P.Lang_en) original));
+    (settings (edit (P.Language_chosen P.Lang_en) original)).language;
   check (option string) "board sort" (Some "discussed")
-    (stored P.Key.Board_sort (edit (P.Board_sort_chosen Masc.Board_dispatch.Discussed) original));
-  check (option string) "candle" (Some "dotted")
-    (stored P.Key.Candle (edit (P.Candle_chosen P.Dotted) original));
-  check (option bool) "the help hint is a bare boolean" (Some true)
-    (Toml.toml_bool_opt (doc_of (edit P.Help_hint_retired original))
-       (P.Key.doc_path P.Key.Help_hint_shown))
+    (settings (edit (P.Board_sort_chosen Masc.Board_dispatch.Discussed) original)).board_sort
 
-(* The server skips a commit whose text did not move; these are the picks a
-   reader repeats. *)
+(* The server skips a commit whose text did not move; a reader repeats these
+   picks. *)
 let test_a_repeated_pick_leaves_the_text_as_it_is () =
-  let once change text = edit change text in
   List.iter
     (fun change ->
-       let first = once change "[runtime]\ndefault = \"x.y\"\n" in
-       check string (P.change_kind change) first (once change first))
-    [ P.Chat_visited (keeper "analyst")
-    ; P.Theme_chosen (Some "ayu-dark")
-    ; P.Help_hint_retired
-    ]
-
-let test_a_chat_visit_moves_the_opening_target_only_on_last () =
-  let visit text = edit (P.Chat_visited (keeper "analyst")) text in
-  let on_last = visit "[tui]\nopening = \"last\"\nopening_keeper = \"scout\"\n" in
-  check (option string) "last chat" (Some "analyst") (stored P.Key.Last_chat_keeper on_last);
-  check (option string) "opening target follows on last" (Some "analyst")
-    (stored P.Key.Opening_keeper on_last);
-  let on_keeper = visit "[tui]\nopening = \"keeper\"\nopening_keeper = \"scout\"\n" in
-  check (option string) "last chat" (Some "analyst") (stored P.Key.Last_chat_keeper on_keeper);
-  check (option string) "a fixed opening keeps its target" (Some "scout")
-    (stored P.Key.Opening_keeper on_keeper);
-  check (option string) "an overview opening gets no target" None
-    (stored P.Key.Opening_keeper (visit ""))
+       let first = edit change "[runtime]\ndefault = \"x.y\"\n" in
+       check string (P.change_kind change) first (edit change first))
+    [ P.Theme_chosen (Some "ayu-dark"); P.Language_chosen P.Lang_en ]
 
 let full_runtime_toml =
   "[providers.secretive]\nprotocol = \"openai-compatible-http\"\nendpoint = \"https://example.invalid\"\n\n\
-   [tui]\nopening = \"last\"\nlast_chat_keeper = \"analyst\"\ntheme = \"monokai\"\nlanguage = \"en\"\n\
-   board_sort = \"discussed\"\ncandle = \"dotted\"\nreduce_motion = true\nlift_colours = false\n\
-   table_frame = true\nhints_visible = false\nhelp_hint_shown = true\ncoalesce_queued_input = true\n\
-   user_input_priority_next = true\nmidi_soundfont = \"/sf2/a.sf2\"\naudio_input_device = \"  mic  \"\npele_timeout_s = 22.5\n\n\
+   [tui]\ntheme = \"monokai\"\nlanguage = \"en\"\nboard_sort = \"discussed\"\nreduce_motion = true\n\
+   hints_visible = false\ncoalesce_queued_input = true\nmidi_soundfont = \"/sf2/a.sf2\"\n\
+   audio_input_device = \"  mic  \"\npele_timeout_s = 22.5\n\n\
    [voice.stt]\ndefault_model = \"scribe_v1\"\nsend_on_stop = true\n\n\
    [[voice.stt.endpoints]]\nid = \"eleven\"\nkind = \"elevenlabs_direct\"\n"
 
-let test_settings_read_as_the_terminal_read_them () =
-  let absent = P.settings_of_reading (Ok None) in
-  check bool "an absent file opens on the overview" true (absent.opening = Ok P.Overview);
-  check bool "an absent file has no last chat" true (absent.last_chat_keeper = Ok None);
-  check (option string) "an absent file has no theme" None absent.theme;
-  check (option (float 0.0)) "an absent timeout has no override" None absent.pele_timeout_s;
-  let unreadable = P.settings_of_reading (Error "denied") in
-  check bool "an unreadable file opens on the overview" true (unreadable.opening = Ok P.Overview);
-  check bool "an unreadable file does not pass for no history" true
-    (unreadable.last_chat_keeper
-     = Error "Conversation history unavailable: runtime.toml could not be read");
-  let broken = P.settings_of_reading (Ok (Some "[providers.secretive\nkey = 1\n")) in
-  check bool "a file that does not parse says so and names nothing in it" true
-    (broken.last_chat_keeper = Error "Conversation history unavailable: runtime.toml does not parse");
-  let full = P.settings_of_reading (Ok (Some full_runtime_toml)) in
-  check bool "opening" true (full.opening = Ok (P.Last (Some (keeper "analyst"))));
+let test_settings_are_read_by_name () =
+  let full = settings full_runtime_toml in
   check (option string) "theme" (Some "monokai") full.theme;
   check (option string) "language as stored" (Some "en") full.language;
   check (option string) "board sort" (Some "discussed") full.board_sort;
-  check (option string) "candle" (Some "dotted") full.candle;
   check (option bool) "reduce motion" (Some true) full.reduce_motion;
-  check (option bool) "lift colours" (Some false) full.lift_colours;
   check (option bool) "hints" (Some false) full.hints_visible;
+  check (option bool) "coalesced input" (Some true) full.coalesce_queued_input;
   check (option bool) "send on stop through the voice section" (Some true) full.send_on_stop;
+  check (option string) "SoundFont" (Some "/sf2/a.sf2") full.midi_soundfont;
   check (option string) "a stored device is trimmed" (Some "mic") full.audio_input_device;
   check (option (float 0.0)) "a fractional Pele deadline is read in seconds"
     (Some 22.5) full.pele_timeout_s;
   check (option string) "a blank device is no pick" None
-    (P.settings_of_reading (Ok (Some "[tui]\naudio_input_device = \"  \"\n"))).audio_input_device
+    (settings "[tui]\naudio_input_device = \"  \"\n").audio_input_device;
+  check bool "a file that does not parse is an error" true
+    (Result.is_error (P.settings_of_text "[providers.secretive\nkey = 1\n"))
 
 let test_pele_timeout_toml_values () =
   List.iter
     (fun (text, expected) ->
-       let settings = P.settings_of_reading (Ok (Some ("[tui]\npele_timeout_s = " ^ text ^ "\n"))) in
-       check (option (float 0.0)) text expected settings.pele_timeout_s)
+       check (option (float 0.0)) text expected
+         (settings ("[tui]\npele_timeout_s = " ^ text ^ "\n")).pele_timeout_s)
     [ "0", Some 0.0
     ; "45", Some 45.0
     ; "-1", None
@@ -210,16 +152,10 @@ let test_read_settings_caches_valid_file_and_invalidates () =
       let updated = P.read_settings ~path in
       check (option string) "atomic replace invalidates immediately" (Some "ayu-dark") updated.theme;
       replace_file path "[providers.secretive\nkey = 1\n";
-      let broken1 = P.read_settings ~path in
-      let broken2 = P.read_settings ~path in
-      check bool "parse failure reports last_chat_keeper error" true
-        (Result.is_error broken1.last_chat_keeper);
-      check bool "parse failure is never cached" true (broken1 != broken2);
+      let broken = P.read_settings ~path in
+      check (option string) "a file that does not parse stores no theme" None broken.theme;
       Sys.remove path;
       let absent = P.read_settings ~path in
-      check bool "deleted file returns overview default" true (absent.opening = Ok P.Overview);
-      check bool "deleted file returns Ok None last_chat_keeper" true
-        (absent.last_chat_keeper = Ok None);
       check (option string) "deleted file has no theme" None absent.theme)
 
 let () =
@@ -229,12 +165,9 @@ let () =
             test_every_change_reads_back_as_written
         ; test_case "a change outside the shape is refused" `Quick
             test_a_change_outside_the_shape_is_refused
-        ; test_case "each change names the setting it moves" `Quick
-            test_each_change_names_the_setting_it_moves
         ] )
     ; ( "settings"
-      , [ test_case "settings read as the terminal read them" `Quick
-            test_settings_read_as_the_terminal_read_them
+      , [ test_case "settings are read by name" `Quick test_settings_are_read_by_name
         ; test_case "only finite nonnegative Pele timeouts are accepted" `Quick
             test_pele_timeout_toml_values
         ; test_case "read_settings caches valid files and invalidates on replace, error, and removal"
@@ -244,7 +177,5 @@ let () =
       , [ test_case "each change writes its key" `Quick test_each_change_writes_its_key
         ; test_case "a repeated pick leaves the text as it is" `Quick
             test_a_repeated_pick_leaves_the_text_as_it_is
-        ; test_case "a chat visit moves the opening target only on last" `Quick
-            test_a_chat_visit_moves_the_opening_target_only_on_last
         ] )
     ]

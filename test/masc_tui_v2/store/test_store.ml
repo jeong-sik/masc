@@ -31772,10 +31772,6 @@ let () =
                               (Wire_config.Val_string "ko");
                             raw_tui_field ~key:"board_sort"
                               (Wire_config.Val_string "recent");
-                            raw_tui_field ~key:"candle"
-                              (Wire_config.Val_string "painted");
-                            raw_tui_field ~key:"opening"
-                              (Wire_config.Val_string "overview");
                             raw_tui_field ~key:"hints_visible"
                               ~kind:Wire_config.Field_bool
                               (Wire_config.Val_bool true);
@@ -31783,9 +31779,6 @@ let () =
                               ~kind:Wire_config.Field_bool
                               (Wire_config.Val_bool false);
                             raw_tui_field ~key:"voice_send_on_stop"
-                              ~kind:Wire_config.Field_bool
-                              (Wire_config.Val_bool false);
-                            raw_tui_field ~key:"help_hint_shown"
                               ~kind:Wire_config.Field_bool
                               (Wire_config.Val_bool false);
                             raw_tui_field ~key:"audio_input_device"
@@ -31863,20 +31856,6 @@ let () =
                 (f_bs.kind
                  = Wire_config.Field_enum Config_store.valid_board_sort_values
                  && f_bs.reload_scope = Wire_config.Hot_reload);
-              let f_candle = find_f "tui.candle" in
-              Alcotest.(check bool) "tui.candle normalized to painted/dotted Field_enum + Hot_reload"
-                true
-                (f_candle.kind = Wire_config.Field_enum [ "painted"; "dotted" ]
-                 && f_candle.reload_scope = Wire_config.Hot_reload);
-              let f_opening = find_f "tui.opening" in
-              Alcotest.(check bool)
-                "tui.opening normalized to overview/last/keeper Field_enum + Restart_required"
-                true
-                (f_opening.kind
-                 = Wire_config.Field_enum Config_store.valid_opening_values
-                 && f_opening.reload_scope = Wire_config.Restart_required
-                 && f_opening.description
-                    <> Some "Declared runtime.toml key tui.opening");
               let f_retired = find_f "tui.voice_send_on_stop" in
               Alcotest.(check bool) "retired tui.voice_send_on_stop is NOT normalized"
                 true
@@ -31892,7 +31871,6 @@ let () =
                 [
                   "tui.hints_visible";
                   "tui.reduce_motion";
-                  "tui.help_hint_shown";
                 ];
               (* 2. Live apply via Right / Left / Enter on tui.theme, tui.language, tui.board_sort *)
               let m_set =
@@ -32026,30 +32004,10 @@ let () =
                 false (has_any_http_post cmds_sp_theme);
               Alcotest.(check bool) "Space on tui.theme does not mutate theme"
                 true (Theme.equal_preset m_sp_theme.theme_preset m_set.theme_preset);
-              (* tui.opening steps cleanly and stages dirty=1 (no Post_tui_preference) *)
-              let m_open0 =
-                { m_set with config = { m_set.config with selected_field_index = 4 } }
-              in
-              let m_open1, cmds_open1 =
-                Update.step ~now:t1 m_open0
-                  (Msg.Key_event (key Keymap.Input.Right))
-              in
-              Alcotest.(check int) "Right on tui.opening stages dirty_count = 1"
-                1 (Config_store.dirty_count m_open1.config);
-              Alcotest.(check bool) "Right on tui.opening emits 0 HTTP POSTs"
-                false (has_any_http_post cmds_open1);
-              Alcotest.(check bool) "Right on tui.opening stages value 'last'"
-                true
-                (match
-                   Config_store.String_map.find_opt "tui.opening"
-                     m_open1.config.dirty_fields
-                 with
-                 | Some (Wire_config.Set_scalar { value = "last"; _ }) -> true
-                 | _ -> false);
               (* Non-Post_tui_preference key (tui.hints_visible) stays dirty=1 for Ctrl+S,
                  and Space toggles Field_bool locally with 0 HTTP POSTs *)
               let m_hints0 =
-                { m_set with config = { m_set.config with selected_field_index = 5 } }
+                { m_set with config = { m_set.config with selected_field_index = 3 } }
               in
               let m_hints_sp, cmds_hints_sp =
                 Update.step ~now:t1 m_hints0 (Msg.Key_event (char_key " "))

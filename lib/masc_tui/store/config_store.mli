@@ -142,13 +142,6 @@ val valid_board_sort_values : string list
 (** Canonical Board sort orders accepted by [/api/v1/tui/preferences] and
     [Board_dispatch.sort_order_of_string_opt]. *)
 
-val valid_candle_values : string list
-(** Canonical Candle illustration styles accepted by [lib/tui_preference.ml]. *)
-
-val valid_opening_values : string list
-(** Canonical startup landing views accepted by [lib/tui_preference.ml] for
-    [[tui].opening]. *)
-
 val apply_preferences :
   observed_at:Clock.Mono.t -> Wire_config.tui_preferences -> t -> t
 val apply_schema :
@@ -158,10 +151,9 @@ val apply_schema :
   t ->
   t
 (** Store the decoded schema, normalizing known [tui.*] fields into their
-    canonical {!Wire_config.Field_enum} and honest reload-scope SSOT forms
-    ({!Wire_config.Hot_reload} for live-applied preferences;
-    {!Wire_config.Restart_required} for startup-only [tui.opening]) and
-    syncing live preference values. *)
+    canonical {!Wire_config.Field_enum} and {!Wire_config.Hot_reload} forms and
+    syncing live preference values. A [tui.*] key this terminal does not read
+    stays as the server declared it. *)
 val sync_live_tui_values :
   ?theme_preset:Theme.preset ->
   ?lang:Say.lang ->

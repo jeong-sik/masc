@@ -1182,7 +1182,8 @@ let test_preparation_manifest_retains_original_turn_and_private_boundaries () =
     check string "public observation retains the original turn reference"
       (Ids.Turn_ref.to_string turn_ref)
       Yojson.Safe.Util.(public |> member "decision" |> member "skill_preparation" |> member "turn_ref" |> to_string)) rows;
-  check bool "observations do not prove turn completion" false (M.is_finished_turn rows);
+  check bool "observations do not prove turn completion" false
+    (List.exists (fun (row : M.t) -> row.event = M.Turn_finished) rows);
   let module Scan = Server_dashboard_http_keeper_runtime_manifest_scan in
   let scan = List.fold_left Scan.update_runtime_manifest_scan
       (Scan.make_runtime_manifest_scan ~path ~limit:(List.length rows)

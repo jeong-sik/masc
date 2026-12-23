@@ -18,46 +18,6 @@ let manifest ~event ~decision ~links =
 let links ?receipt_path ?checkpoint_path () =
   { M.receipt_path; M.checkpoint_path; M.tool_call_log_path = None }
 
-let clock_refs fields = `Assoc ([ ("clock_refs", `Assoc fields) ] |> List.rev)
-
-let test_mandatory_clock_refs () =
-  let keys = M.mandatory_clock_refs_for_event M.Turn_started in
-  Alcotest.(check (list string))
-    "Turn_started mandatory keys" [ "edge_id"; "lane" ] keys;
-  let keys2 = M.mandatory_clock_refs_for_event M.Checkpoint_saved in
-  Alcotest.(check (list string))
-    "Checkpoint_saved mandatory keys"
-    [ "edge_id"; "lane"; "checkpoint_id" ]
-    keys2
-
-let test_is_finished_turn () =
-  let manifests =
-    [ manifest ~event:M.Turn_started
-        ~decision:(clock_refs [ ("edge_id", `String "e1"); ("lane", `String "L1") ])
-        ~links:(links ())
-    ; manifest ~event:M.Runtime_execution_built
-        ~decision:(clock_refs [ ("edge_id", `String "e2"); ("lane", `String "L1") ])
-        ~links:(links ())
-    ; manifest ~event:M.Turn_finished
-        ~decision:(clock_refs [ ("edge_id", `String "e3"); ("lane", `String "L1") ])
-        ~links:(links ())
-    ]
-  in
-  Alcotest.(check bool) "turn with Turn_finished is finished" true
-    (M.is_finished_turn manifests);
-  let pre_dispatch_ready =
-    [ manifest ~event:M.Turn_started
-        ~decision:(clock_refs [ ("edge_id", `String "e1"); ("lane", `String "L1") ])
-        ~links:(links ())
-    ; manifest ~event:M.Runtime_execution_built
-        ~decision:(clock_refs [ ("edge_id", `String "e2"); ("lane", `String "L1") ])
-        ~links:(links ())
-    ]
-  in
-  Alcotest.(check bool)
-    "runtime execution built is not a terminal turn" false
-    (M.is_finished_turn pre_dispatch_ready)
-
 (* Runtime attempt attribution (#28871): the driver's per-candidate walk
    records the attempted candidate as decision.runtime_id (with idx, and
    error_kind on failures) while the row's top-level runtime_id stays the
@@ -137,9 +97,7 @@ let test_intake_source_public_projection () =
 let () =
   Alcotest.run "KeeperRuntimeManifestCompleteness"
     [ ( "defined but never registered until task-1768",
-          [ Alcotest.test_case "mandatory clock refs" `Quick test_mandatory_clock_refs
-          ; Alcotest.test_case "is finished turn" `Quick test_is_finished_turn
-          ; Alcotest.test_case "runtime attempt attribution public projection" `Quick test_runtime_attempt_attribution_public_projection
+          [ Alcotest.test_case "runtime attempt attribution public projection" `Quick test_runtime_attempt_attribution_public_projection
           ; Alcotest.test_case "intake source public projection" `Quick test_intake_source_public_projection
           ] )
     ]

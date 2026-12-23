@@ -28,7 +28,7 @@ import {
   type RunningModelGroup,
   type RunningTurnRow,
 } from './running-turns-view'
-import type { RuntimeResolvedPayload, SetupAccountEmail } from './types'
+import type { RuntimeResolvedPayload } from './types'
 import './quotas-now-running.css'
 
 export interface NowRunningTurnsProps {
@@ -36,7 +36,7 @@ export interface NowRunningTurnsProps {
   readonly previews: FleetTurnPreviews
   readonly resolved: OverviewRead<RuntimeResolvedPayload>
   readonly accounts: OverviewRead<readonly EnrichedQuotaScope[]>
-  readonly accountEmails: ReadonlyMap<string, SetupAccountEmail>
+  readonly accountEmails: ReadonlyMap<string, string>
   readonly onNavigate: (path: string) => void
 }
 
@@ -46,7 +46,7 @@ const NO_RUNTIMES: ReadonlyMap<string, never> = new Map<string, never>()
  *  in the words the account rows use. */
 function useAccountByRuntime(
   accounts: OverviewRead<readonly EnrichedQuotaScope[]>,
-  accountEmails: ReadonlyMap<string, SetupAccountEmail>,
+  accountEmails: ReadonlyMap<string, string>,
 ): ReadonlyMap<string, RunningAccount> {
   return useMemo(() => {
     if (accounts.kind !== 'ready') return NO_RUNTIMES

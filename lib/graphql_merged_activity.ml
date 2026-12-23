@@ -80,34 +80,29 @@ type fleet_forks_view =
 (* Strict JSON helpers                                                       *)
 (* ------------------------------------------------------------------------- *)
 
-let assoc_member key = function
-  | `Assoc fields -> List.assoc_opt key fields
-  | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
-      None
-
 let opt_string key json =
-  match assoc_member key json with
+  match Json_util.assoc_member_opt key json with
   | Some (`String s) when not (String.equal (String.trim s) "") -> Some s
   | Some _ | None -> None
 
 let opt_int key json =
-  match assoc_member key json with
+  match Json_util.assoc_member_opt key json with
   | Some (`Int n) -> Some n
   | Some _ | None -> None
 
 let opt_bool key json =
-  match assoc_member key json with
+  match Json_util.assoc_member_opt key json with
   | Some (`Bool b) -> Some b
   | Some _ | None -> None
 
 let opt_float key json =
-  match assoc_member key json with
+  match Json_util.assoc_member_opt key json with
   | Some (`Float f) when Float.is_finite f -> Some f
   | Some (`Int n) -> Some (float_of_int n)
   | Some _ | None -> None
 
 let opt_list key json =
-  match assoc_member key json with
+  match Json_util.assoc_member_opt key json with
   | Some (`List xs) -> xs
   | Some _ | None -> []
 
@@ -375,7 +370,7 @@ let read_keeper_forks_summary ~(config : Workspace.config) ~keeper ~view ~limit 
       | Error Keeper_fork_observation.Journal_unavailable ->
           Error ("journal_unavailable:" ^ keeper)
       | Ok json ->
-          let outstanding = assoc_member "outstanding" json in
+          let outstanding = Json_util.assoc_member_opt "outstanding" json in
           let out_int key =
             Option.bind outstanding (opt_int key) |> Option.value ~default:0
           in

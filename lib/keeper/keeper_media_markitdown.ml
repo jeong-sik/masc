@@ -13,9 +13,7 @@ type reply_error =
 
 let tool_name = "convert_to_markdown"
 
-let member key = function
-  | `Assoc fields -> List.assoc_opt key fields
-  | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> None
+let member = Json_util.assoc_member_opt
 
 let validate_input_schema schema =
   let* schema = Lane_addon_json.canonical schema

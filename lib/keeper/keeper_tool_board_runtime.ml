@@ -59,14 +59,6 @@ module For_testing = struct
   let cut_to_inline = cut_to_inline
 end
 
-let string_arg key = function
-  | `Assoc fields ->
-    (match List.assoc_opt key fields with
-     | Some (`String value) -> Some value
-     | _ -> None)
-  | _ -> None
-;;
-
 let ensure_masc_board_post_args ~author ~source args =
   match args with
   | `Assoc fields ->
@@ -198,7 +190,7 @@ let handle_board_name_with_outcome
       (String_util.utf8_safe ~max_bytes:203 ~suffix:"..." msg |> String_util.to_string);
     Keeper_tool_execution.of_tool_result result
   | Tool_name.Board_name.Board_post_get ->
-    (match string_arg "post_id" args with
+    (match Json_util.get_string args "post_id" with
      | Some pid when String.trim pid <> "" ->
        dispatch_board Tool_name.Board_name.Board_post_get args
      | _ ->

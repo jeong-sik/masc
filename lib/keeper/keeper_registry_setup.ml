@@ -47,6 +47,7 @@ let row_fields_changed (before : registry_entry) (after : registry_entry) =
   before.phase <> after.phase
   || before.last_failure_reason <> after.last_failure_reason
   || before.last_failure_at <> after.last_failure_at
+  || before.failure_precedes_turn <> after.failure_precedes_turn
   || before.turn_failure_streak <> after.turn_failure_streak
   || before.heartbeat_failure <> after.heartbeat_failure
 ;;
@@ -581,6 +582,7 @@ let register_with_state_result
     ; last_error = None
     ; last_failure_reason = initial_failure_reason
     ; last_failure_at = None
+    ; failure_precedes_turn = None
     ; turn_failure_streak = initial_turn_failure_streak
     ; heartbeat_failure = None
     ; turn_attempt_state = Atomic.make None
@@ -900,6 +902,7 @@ let register_restarting_internal ?lifecycle_token ?intake_token ~base_path name 
     ; last_error = None
     ; last_failure_reason = initial_failure_reason
     ; last_failure_at = None
+    ; failure_precedes_turn = None
     ; turn_failure_streak = initial_turn_failure_streak
     ; heartbeat_failure = None
     ; turn_attempt_state = Atomic.make None
@@ -1376,9 +1379,12 @@ let mark_turn_started ~observation_token ~base_path ~wake ~turn_id name =
         ; wake
         }
       in
-      { e with
-        current_turn_observation = Some obs
-        }, true)
+      (* The same CAS installs the turn and witnesses the failure that
+         predates it. A concurrent failure writer resets the witness. *)
+      let failure_precedes_turn =
+        Option.map (fun _ -> e.meta.runtime.trace_id, turn_id) e.last_failure_reason
+      in
+      { e with current_turn_observation = Some obs; failure_precedes_turn }, true)
   in
   if changed then (
     Dashboard_observation_commit.written ~base_path ~scope:`Workspace `Telemetry;

@@ -304,10 +304,7 @@ let exact_update_succeeded entry ~site = function
 
 let set_failure_reason_exact entry ~site reason =
   update_entry_exact entry (fun latest ->
-    { latest with
-      last_failure_reason = reason
-    ; last_failure_at = Option.map (fun _ -> Time_compat.now ()) reason
-    })
+    Keeper_registry_error_tracking.with_failure_reason latest reason)
   |> exact_update_succeeded entry ~site
 ;;
 

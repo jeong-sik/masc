@@ -27,7 +27,7 @@ function sentenceOf(stored: ModelSettings, { says, outcome }: Undo): string {
     case undefined:
       return resolveCopy(says)
     case 'saved':
-      return say('되돌렸습니다.', 'Taken back.')
+      return say(`되돌렸습니다: ${says.ko}`, `Taken back: ${says.en}`)
     case 'overtaken':
       return say('그 사이에 설정이 바뀌었습니다. 그래도 되돌릴까요?', 'The settings changed meanwhile. Take it back anyway?')
     case 'refused':

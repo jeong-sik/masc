@@ -1725,6 +1725,12 @@ let test_a_job_needs_the_seats_of_its_clients () =
       (called ()))
 ;;
 
+let names_of : Runtime_model_thinking.levels -> string list option = function
+  | Takes levels -> Some (List.map Llm_provider.Reasoning_effort.to_string levels)
+  | Unsaid -> None
+  | Unasked reason -> failf "no account could be asked: %s" reason
+;;
+
 let levels_of text service ~model =
   let { Runtime_model_thinking.efforts; switch = _ } =
     Runtime_model_thinking.at_service
@@ -1733,7 +1739,7 @@ let levels_of text service ~model =
       service
       ~model
   in
-  Option.map (List.map Llm_provider.Reasoning_effort.to_string) efforts
+  names_of efforts
 ;;
 
 let levels = option (list string)
@@ -1855,13 +1861,30 @@ let test_a_model_of_the_catalog_is_given_its_levels () =
 ;;
 
 (* Claude's API takes a level in a field of its own, as soon as the table lists
-   it. A table that says a model nobody describes thinks has a step with a level
-   refused. The operator must remove that declaration explicitly. *)
+   it. A table that says the model thinks, where nobody says how it is told to,
+   has a step with a level refused. That line is a person's, and a save leaves it
+   to them. *)
 let test_a_level_goes_out_to_claude's_api () =
   Eio_main.run
   @@ fun _ ->
   let module Effort = Llm_provider.Reasoning_effort in
+  let service = Runtime_service.Http "claude" in
   let model = "claude-unheard-of" in
+  let but_off = List.filter (fun level -> not (Effort.equal level None_)) Effort.all in
+  let takes_levels label ~read =
+    check
+      levels
+      (label ^ " takes every level but the one that turns thinking off")
+      (Some (List.map Effort.to_string but_off))
+      (levels_of (read ()) service ~model);
+    check
+      (option string)
+      (label ^ " is asked for the level")
+      (Some "high")
+      (said_in_a_request
+         ~runtime:(Printf.sprintf "claude.%s-high" model)
+         [ "output_config"; "effort" ])
+  in
   let text =
     file
     ^ {|
@@ -1870,25 +1893,34 @@ protocol = "messages-http"
 endpoint = "https://api.anthropic.com"
 |}
   in
-  let but_off = List.filter (fun level -> not (Effort.equal level None_)) Effort.all in
   with_file text (fun ~path ~write:_ ~read ->
-    check levels "nobody says which levels it takes" None (levels_of (read ()) (Http "claude") ~model);
+    check levels "nobody says which levels it takes" None (levels_of text service ~model);
     let (_ : Runtime.models_edit) =
       saved ~path ~read "every level" (every_level_and_a_step "claude" model)
     in
-    check
-      levels
-      "every level but the one that turns thinking off"
-      (Some (List.map Effort.to_string but_off))
-      (levels_of (read ()) (Http "claude") ~model);
-    check
-      (option string)
-      "the request asks for the level"
-      (Some "high")
-      (said_in_a_request
-         ~runtime:(Printf.sprintf "claude.%s-high" model)
-         [ "output_config"; "effort" ]));
-  let declared =
+    takes_levels "a model without a table" ~read;
+    let silent =
+      saved
+        ~path
+        ~read
+        "no level"
+        [ Describe_model
+            { service
+            ; model
+            ; max_context = Some 200000
+            ; tools_support = Some true
+            ; efforts = Some (Some [])
+            ; images_support = None
+            }
+        ; Set_order { id = "main"; steps = [ step "claude" model ]; max_context = None }
+        ]
+    in
+    check levels "it takes none" (Some []) (levels_of (read ()) service ~model);
+    let (_ : Runtime.models_edit) =
+      saved ~path ~read "the levels again" (Option.get silent.undo)
+    in
+    takes_levels "a model that was said not to think" ~read);
+  let thinking =
     text
     ^ {|
 [runtime.services.claude.models.claude-unheard-of]
@@ -1897,14 +1929,38 @@ tools-support = true
 thinking-support = true
 |}
   in
-  with_file declared (fun ~path ~write:_ ~read ->
-    (match save ~path ~on:declared (every_level_and_a_step "claude" model) with
-     | Error (Runtime.Models_refused [ Edit.Invalid { message; _ } ]) ->
-       check string "explains how to proceed"
-         "remove the thinking-support declaration before stating levels" message
-     | Error reason -> failf "unexpected refusal: %s" (failure reason)
-     | Ok _ -> fail "overwrote an explicit thinking-support declaration");
-    check string "refusal preserves the source" declared (read ()))
+  with_file thinking (fun ~path ~write:_ ~read ->
+    (match save ~path ~on:thinking (every_level_and_a_step "claude" model) with
+     | Error (Models_refused [ Invalid { path = line; message = _ } ]) ->
+       check
+         string
+         "the line in the way"
+         "runtime.services.claude.models.claude-unheard-of.thinking-support"
+         line
+     | Error error -> failf "the levels were refused otherwise: %s" (failure error)
+     | Ok _ -> fail "levels were saved over the word of a person");
+    check string "nothing is written" thinking (read ()));
+  let told_how =
+    thinking
+    ^ {|
+[runtime.services.claude.models.claude-unheard-of.capabilities]
+anthropic-thinking-control = "always_adaptive"
+|}
+  in
+  with_file told_how (fun ~path ~write:_ ~read ->
+    let (_ : Runtime.models_edit) =
+      saved ~path ~read "every level" (every_level_and_a_step "claude" model)
+    in
+    takes_levels "a model that the table says how to tell" ~read;
+    let still_thinks (table : Schema.service) =
+      Runtime_service.equal table.name service
+      && List.exists
+           (fun (described : Schema.service_model) ->
+              Option.equal Bool.equal described.spec.thinking_support (Some true))
+           table.models
+    in
+    check bool "the line of a person stays" true
+      (List.exists still_thinks (loaded (read ())).orders.services))
 ;;
 
 let test_levels_nothing_carries_are_refused () =
@@ -1938,6 +1994,76 @@ endpoint = "http://127.0.0.1:11434"
     ]
 ;;
 
+(* The account a connection would make. *)
+let account_of (row : Runtime_model_services.t) =
+  let entry : Runtime_new_account.entry =
+    match row.way with
+    | Key _ -> Key_variable "MASC_TEST_A_KEY_NOBODY_SET"
+    | Login | Open -> Unstated
+  in
+  match Runtime_new_account.of_service (loaded file) row ~label:None entry with
+  | Ok account -> Runtime_new_account.table account
+  | Error detail -> failf "no account of %s: %s" (Runtime_service.name row.service) detail
+;;
+
+(* A screen describes a model it offers with what it was told: the window, the
+   tools, and every level where nobody says which the model takes. What it
+   leaves out stays as it was known, the switch of a model without levels too. *)
+let test_a_model_is_described_as_it_is_offered () =
+  let module Effort = Llm_provider.Reasoning_effort in
+  let but_off names = List.filter (fun name -> name <> Effort.to_string None_) names in
+  let turning_on_and_off (row : Runtime_model_services.t) =
+    let service = row.service in
+    let offers text =
+      (Runtime_model_offers.of_service
+         (Llm_provider.Catalog_snapshot.current ())
+         (loaded text)
+         service)
+        .models
+    in
+    let described (offer : Runtime_model_offers.t) : Edit.change =
+      Describe_model
+        { service
+        ; model = offer.model
+        ; max_context = Some (Option.value offer.window ~default:200000)
+        ; tools_support = Some offer.takes_tools
+        ; efforts =
+            (match offer.efforts with
+             | Unsaid -> Some (Some Effort.all)
+             | Takes _ | Unasked _ -> None)
+        ; images_support = None
+        }
+    in
+    let before = file ^ "\n" ^ account_of row in
+    let offered = offers before in
+    let after = (planned ~text:before (List.map described offered)).text in
+    List.iter2
+      (fun (was : Runtime_model_offers.t) (now : Runtime_model_offers.t) ->
+         let label = Printf.sprintf "%s at %s" was.model (Runtime_service.name service) in
+         check string (label ^ " is offered in its place") was.model now.model;
+         check bool (label ^ " turns on and off as it did") was.thinking_switch now.thinking_switch;
+         match names_of was.efforts with
+         | Some _ as known -> check levels (label ^ " takes what it took") known (names_of now.efforts)
+         | None ->
+           check
+             levels
+             (label ^ " takes the levels it was given")
+             (Some (but_off (List.map Effort.to_string Effort.all)))
+             (Option.map but_off (names_of now.efforts)))
+      offered
+      (offers after);
+    List.exists (fun (offer : Runtime_model_offers.t) -> offer.thinking_switch) offered
+  in
+  let over_an_api (row : Runtime_model_services.t) =
+    match row.service with
+    | Http _ -> true
+    | Claude_code | Codex | Acp _ -> false
+  in
+  let rows = List.filter over_an_api (Runtime_model_services.shipped ()).services in
+  check bool "one of them only turns on and off" true
+    (List.mem true (List.map turning_on_and_off rows))
+;;
+
 (* No list has a name that somebody types. A screen offers it the levels its
    service says, or where nobody says any, all of them beside a table that lists
    them. A save takes what the screen then sends, and nothing it left out. *)
@@ -1949,17 +2075,7 @@ let test_a_typed_model_takes_what_its_service_says () =
   let but_off = List.filter (fun level -> not (Effort.equal level None_)) Effort.all in
   let answer_of (row : Runtime_model_services.t) =
     let service = Runtime_service.name row.service in
-    let entry : Runtime_new_account.entry =
-      match row.way with
-      | Key _ -> Key_variable "MASC_TEST_A_KEY_NOBODY_SET"
-      | Login | Open -> Unstated
-    in
-    let account =
-      match Runtime_new_account.of_service (loaded file) row ~label:None entry with
-      | Ok account -> Runtime_new_account.table account
-      | Error detail -> failf "no account of %s: %s" service detail
-    in
-    let before = file ^ "\n" ^ account in
+    let before = file ^ "\n" ^ account_of row in
     with_file before (fun ~path ~write ~read:_ ->
       let known efforts : Edit.change =
         Describe_model
@@ -1993,15 +2109,16 @@ let test_a_typed_model_takes_what_its_service_says () =
           (loaded before)
           row.service
       with
-      | None ->
+      | Unasked reason -> failf "%s could not be asked: %s" service reason
+      | Unsaid ->
         check bool (service ^ " takes any of them, once listed") true
           (is_saved [ known all_levels; asked but_off ]);
         `Nobody_says
-      | Some [] ->
+      | Takes [] ->
         check bool (service ^ " has no list of levels") false (is_saved [ known all_levels ]);
         check bool (service ^ " takes no level") false (is_saved [ known None; asked [ High ] ]);
         `Takes_none
-      | Some (_ :: _ as listed) ->
+      | Takes (_ :: _ as listed) ->
         List.iter
           (fun level ->
              let is_listed = List.exists (Effort.equal level) listed in
@@ -2087,6 +2204,10 @@ let () =
             "levels nothing carries are refused"
             `Quick
             test_levels_nothing_carries_are_refused
+        ; test_case
+            "a model is described as it is offered"
+            `Quick
+            test_a_model_is_described_as_it_is_offered
         ; test_case
             "an account leaves the jobs and the seats"
             `Quick

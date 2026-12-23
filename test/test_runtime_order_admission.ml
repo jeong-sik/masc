@@ -1023,23 +1023,31 @@ let test_a_model_a_client_offers_is_a_step () =
     [ Client.Claude_code, "claude-code"; Client.Codex, "codex" ]
 ;;
 
+let taken text service model =
+  Runtime_model_thinking.at_service
+    (Llm_provider.Catalog_snapshot.current ())
+    (parsed text)
+    (Http service)
+    ~model
+;;
+
+let names_of : Runtime_model_thinking.levels -> string list option = function
+  | Takes levels -> Some (List.map Llm_provider.Reasoning_effort.to_string levels)
+  | Unsaid -> None
+  | Unasked reason -> failf "no account could be asked: %s" reason
+;;
+
+let takes text service model =
+  let { Runtime_model_thinking.efforts; switch } = taken text service model in
+  names_of efforts, switch
+;;
+
 (* One model takes what the account sends for it: a provider can answer on two
    wires, and only one of them has a field for a level. *)
 let test_a_model_takes_what_its_account_sends () =
-  let names = Option.map (List.map Llm_provider.Reasoning_effort.to_string) in
-  let takes text service model =
-    let { Runtime_model_thinking.efforts; switch } =
-      Runtime_model_thinking.at_service
-        (Llm_provider.Catalog_snapshot.current ())
-        (parsed text)
-        (Http service)
-        ~model
-    in
-    names efforts, switch
-  in
   let of_preset preset =
     let capabilities = Llm_provider.Capability_profile.capabilities_of_preset preset in
-    names capabilities.accepted_reasoning_efforts
+    names_of (Runtime_model_thinking.levels_of_list capabilities.accepted_reasoning_efforts)
   in
   let router = account "router" "openai-compatible-http" "https://router.invalid/v1" in
   let plan = account "plan" "openai-compatible-http" "https://plan.invalid/v4" in
@@ -1088,6 +1096,66 @@ let test_a_model_takes_what_its_account_sends () =
     ]
 ;;
 
+(* The catalog says what its providers speak, and an account that says so again
+   has no request. That is a fault of the account, not a word about the model:
+   the accounts beside it decide, and where there are none a save says why. *)
+let test_an_account_without_a_request_has_no_say () =
+  let restated ~lines =
+    account
+      "cloud"
+      "openai-compatible-http"
+      "https://cloud.invalid/v1"
+      ~lines:("kind = \"openai_compat\"\n" ^ lines)
+  in
+  let of_the_catalog ~lines id protocol endpoint =
+    account id protocol endpoint ~lines:("catalog-provider = \"cloud\"\n" ^ lines)
+  in
+  let levelled ~lines =
+    of_the_catalog ~lines "cloud-two" "openai-compatible-http" "https://cloud.invalid/v1"
+  in
+  let native ~lines = of_the_catalog ~lines "cloud-two" "ollama-http" "https://cloud.invalid" in
+  let answer = pair (option (list string)) bool in
+  List.iter
+    (fun (label, beside) ->
+       let alone = takes (accounts ^ beside ~lines:"") "cloud" "hosted" in
+       check
+         answer
+         (label ^ " decides")
+         alone
+         (takes (accounts ^ restated ~lines:"" ^ beside ~lines:"") "cloud" "hosted"))
+    [ "an account with levels", levelled; "an account with a switch", native ];
+  let off = "enabled = false\n" in
+  let high = {|service = "cloud", model = "hosted", effort = "high"|} in
+  let is_refused beside =
+    faults (config [ high; local ] ^ restated ~lines:off ^ beside)
+    |> List.mem (step_path 1 ".effort")
+  in
+  check
+    (list bool)
+    "a step nobody answers yet is held to what the other account takes"
+    [ false; true ]
+    (List.map is_refused [ levelled ~lines:off; native ~lines:off ]);
+  match (taken (accounts ^ restated ~lines:"") "cloud" "hosted").efforts with
+  | Takes _ | Unsaid -> fail "an account without a request was asked"
+  | Unasked reason as efforts ->
+    check bool "there is no level to pick" true (Runtime_model_thinking.offered efforts = Some []);
+    with_file (fun ~path ~write ->
+      let on_disk = config [ local ] ^ restated ~lines:off in
+      write on_disk;
+      let saved step =
+        Runtime.validate_config_text
+          ~runtime_config_path:path
+          (config [ step; local ] ^ restated ~lines:off)
+      in
+      check (result unit string) "a step without a level waits for its account" (Ok ())
+        (saved {|service = "cloud", model = "hosted"|});
+      match saved high with
+      | Ok () -> fail "a level was saved that no request can carry"
+      | Error detail ->
+        check bool ("the refusal says why: " ^ detail) true
+          (String_util.contains_substring detail reason))
+;;
+
 (* Whoever picks the first model has to say its window. The second takes no
    turn, and a catalog says no window of such a model either. *)
 let test_a_model_without_a_window_is_offered () =
@@ -1103,9 +1171,7 @@ let test_a_model_without_a_window_is_offered () =
     [ "unmeasured", Some [] ]
     (List.filter_map
        (fun ({ model; window; efforts; _ } : Runtime_model_offers.t) ->
-          if Option.is_none window
-          then Some (model, Option.map (List.map Llm_provider.Reasoning_effort.to_string) efforts)
-          else None)
+          if Option.is_none window then Some (model, names_of efforts) else None)
        models)
 ;;
 
@@ -1196,12 +1262,11 @@ let test_a_model_takes_the_levels_it_is_offered_with () =
           model
     in
     let going_out = levels_that_go_out (request_of service account model) in
-    let names = Option.map (List.map Effort.to_string) in
     check
       (option (list string))
       (Printf.sprintf "%s at %s is offered with what goes out" model service)
-      (names going_out)
-      (names efforts);
+      (names_of (Runtime_model_thinking.levels_of_list going_out))
+      (names_of efforts);
     let step = Printf.sprintf "service = %S, model = %S, %s" service model in
     let levels =
       List.map (fun level -> step (Printf.sprintf "effort = %S" (Effort.to_string level))) Effort.all
@@ -1261,6 +1326,9 @@ let () =
         ; case
             "a model takes what its account sends"
             test_a_model_takes_what_its_account_sends
+        ; case
+            "an account without a request has no say"
+            test_an_account_without_a_request_has_no_say
         ; case "Claude Code has levels of its own" test_claude_code_has_levels_of_its_own
         ; case "an ACP step waits for its session" test_an_acp_step_waits_for_its_session
         ; case "a binding keeps to the client's window" test_a_binding_keeps_to_the_client's_window

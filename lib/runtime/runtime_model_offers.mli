@@ -7,7 +7,7 @@
 type t =
   { model : string
   ; window : int option  (** [None]: whoever picks it has to say. *)
-  ; efforts : Llm_provider.Reasoning_effort.t list option
+  ; efforts : Runtime_model_thinking.levels
   ; thinking_switch : bool
     (** As {!Runtime_model_thinking.t} says of the service. An ACP client's
         levels are those {!Runtime_model_services} lists. *)
@@ -20,7 +20,7 @@ type t =
 type service =
   { models : t list
     (** In the order they are listed, then what only runtime.toml describes. *)
-  ; unknown_model_efforts : Llm_provider.Reasoning_effort.t list option
+  ; unknown_model_efforts : Runtime_model_thinking.levels
     (** The levels to offer for a name that [models] does not have
         ({!Runtime_model_thinking.efforts_of_unknown_model}). *)
   }

@@ -26,6 +26,10 @@ val thinking_control_token_key : string
 val accepted_reasoning_efforts_key : string
 (** The capability that lists the efforts the model takes. *)
 
+val anthropic_thinking_control_key : string
+(** The capability that says how Claude's API is told to think, for a model the
+    catalog does not say it of. *)
+
 val supports_image_input_key : string
 val supports_image_output_key : string
 (** The capabilities that say a model reads or makes images. *)

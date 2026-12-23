@@ -24,7 +24,7 @@ val listed_by_account :
   (Runtime_model_discovery.model * Runtime_model_thinking.t) list -> Yojson.Safe.t
 (** {!listed} for the server of an account. It says too whether a model takes
     images, and the [efforts] and [thinking_switch] a save takes in a step that
-    calls it ({!Runtime_model_thinking}). *)
+    calls it there ({!Runtime_model_thinking}). *)
 
 val unread : string -> Server_refusal.t
 val not_saved : Runtime.models_edit_error -> Server_refusal.t

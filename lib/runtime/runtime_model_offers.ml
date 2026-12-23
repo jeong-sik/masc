@@ -1,12 +1,11 @@
 module Catalog = Runtime_service_catalog
 module Client = Runtime_client_models
-module Effort = Llm_provider.Reasoning_effort
 module Thinking = Runtime_model_thinking
 
 type t =
   { model : string
   ; window : int option
-  ; efforts : Effort.t list option
+  ; efforts : Thinking.levels
   ; thinking_switch : bool
   ; takes_tools : bool
   ; takes_images : bool option
@@ -16,7 +15,7 @@ type t =
 
 type service =
   { models : t list
-  ; unknown_model_efforts : Effort.t list option
+  ; unknown_model_efforts : Thinking.levels
   }
 
 let of_client snapshot ~thinking (service : Runtime_service.t) client =
@@ -53,7 +52,7 @@ let of_acp_client snapshot (service : Runtime_service.t) =
             Runtime_model_services.client_model) ->
        { model
        ; window = Catalog.max_context snapshot service ~model
-       ; efforts
+       ; efforts = Thinking.levels_of_list efforts
        ; thinking_switch = false
        ; takes_tools = true
        ; takes_images =
@@ -115,7 +114,10 @@ let describe
       (match or_listed spec.max_context (fun offer -> offer.window) with
        | Some _ as window -> window
        | None -> Catalog.max_context snapshot service.name ~model:spec.api_name)
-  ; efforts = or_listed efforts (fun offer -> offer.efforts)
+  ; efforts =
+      (match efforts, listed with
+       | Unsaid, Some offer -> offer.efforts
+       | Unsaid, None | (Takes _ | Unasked _), (Some _ | None) -> efforts)
   ; thinking_switch = switch
     (* An official client hands its tools to the model itself. *)
   ; takes_tools = (not is_http) || spec.tools_support

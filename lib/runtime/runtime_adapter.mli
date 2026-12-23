@@ -46,8 +46,11 @@ val http_request :
   Runtime_schema.model_spec ->
   (http_request, string) result
 (** Resolved as {!materialize_provider_binding} resolves it, so what is asked of
-    this request holds for the one a turn sends. No credential is read: a model
-    can be asked about before an account calls it. *)
+    this request about thinking holds for the one a turn sends. The values that
+    one adds ([keep_alive], [num_ctx], [max_tokens], [repeat_penalty] and the
+    like) are not here: nothing that judges the thinking reads them. No
+    credential is read: a model can be asked about before an account calls
+    it. *)
 
 val http_model_declares_tools : Runtime_schema.provider -> Runtime_schema.model_spec -> (bool, string) result
 (** Whether [spec] on HTTP [provider] resolves [supports_tools = true] through

@@ -678,7 +678,9 @@ let tools_support_key = Services.tools_support_key
 let capabilities_key = Runtime_number_key.capabilities_table
 let capabilities_segments service model = Services.model_segments service model @ [ capabilities_key ]
 
-(* What a change can write in the table of a model. *)
+(* What a change can write in the table of a model. [tells_claude] is a person's
+   to write: the table says how Claude's API is told to think, and then a level
+   goes out beside [thinks]. *)
 type description =
   { window : int option
   ; tools : bool option
@@ -686,11 +688,19 @@ type description =
   ; control : Schema.thinking_control_format option
   ; levels : Effort.t list option
   ; images : bool option
+  ; tells_claude : bool
   }
 [@@deriving eq]
 
 let undescribed =
-  { window = None; tools = None; thinks = None; control = None; levels = None; images = None }
+  { window = None
+  ; tools = None
+  ; thinks = None
+  ; control = None
+  ; levels = None
+  ; images = None
+  ; tells_claude = false
+  }
 ;;
 
 let description_of ~path facts =
@@ -710,11 +720,14 @@ let description_of ~path facts =
   ; control = capabilities.declared_thinking_control_format
   ; levels = capabilities.accepted_reasoning_efforts
   ; images = capabilities.supports_image_input
+  ; tells_claude = Option.is_some capabilities.anthropic_thinking_control
   }
 ;;
 
 (* What the table says once a change has had its word. Levels are written with
-   what carries them to the model, and go with it. *)
+   what carries them to the model, and go with it. Where the table says that the
+   model thinks and no level goes out beside that, they are refused: the line is
+   a person's, and no change could write it back. *)
 let redescribed ~path ~beside ~max_context ~tools_support ~efforts ~images_support now =
   let is_control format = Option.equal Schema.equal_thinking_control_format now.control (Some format) in
   let now =
@@ -725,39 +738,40 @@ let redescribed ~path ~beside ~max_context ~tools_support ~efforts ~images_suppo
     }
   in
   match (efforts : Effort.t list option option), beside with
-  | None, (Some _ | None) -> Ok now
-  | Some None, (Some _ | None) ->
+  | None, (Ok _ | Error _) -> Ok now
+  | Some None, (Ok _ | Error _) ->
     Ok
       { now with
         thinks = None
       ; control = (if is_control Reasoning_effort then None else now.control)
       ; levels = None
       }
-  | Some (Some []), (Some _ | None) ->
+  | Some (Some []), (Ok _ | Error _) ->
     Ok { now with thinks = Some false; control = None; levels = None }
-  | Some (Some (_ :: _)), None ->
-    Error
-      (invalid
-         path
-         "its levels can be stated only where every account of this service calls an API that has \
-          a field for each of them")
-  | Some (Some (_ :: _)), Some { Thinking.support = Refused; _ }
-    when Option.is_some now.thinks ->
-    Error (invalid path "remove the thinking-support declaration before stating levels")
-  | Some (Some (_ :: _)), Some { Thinking.support = Allowed; _ }
-    when now.thinks = Some false ->
-    Error (invalid path "remove the thinking-support declaration before stating levels")
-  | Some (Some (_ :: _ as levels)), Some { Thinking.support; control } ->
+  | Some (Some (_ :: _)), Error reason -> Error (invalid path reason)
+  | Some (Some (_ :: _ as levels)), Ok { Thinking.support; control } ->
     let is_unsaid = Option.is_none now.control || is_control No_thinking_control in
-    Ok
-      { now with
-        thinks =
-          (match support, now.thinks with
-           | Needed, (Some _ | None) | Allowed, Some true -> Some true
-           | Allowed, (Some false | None) | Refused, (Some _ | None) -> None)
-      ; control = (if control && is_unsaid then Some Reasoning_effort else now.control)
-      ; levels = Some levels
-      }
+    let+ thinks =
+      match support, now.thinks with
+      | Needed, (Some _ | None) | Allowed, Some true -> Ok (Some true)
+      | (Allowed | Refused), (Some false | None) -> Ok None
+      | Refused, Some true when now.tells_claude -> Ok (Some true)
+      | Refused, Some true ->
+        Error
+          (invalid
+             (path ^ "." ^ Services.thinking_support_key)
+             (Printf.sprintf
+                "no level goes out to the API of this service while this is true; take the line \
+                 out, or state %s in [%s.%s] as well"
+                Facts.anthropic_thinking_control_key
+                path
+                capabilities_key))
+    in
+    { now with
+      thinks
+    ; control = (if control && is_unsaid then Some Reasoning_effort else now.control)
+    ; levels = Some levels
+    }
 ;;
 
 (* The editor goes past a key that says so already. A control that stays is left

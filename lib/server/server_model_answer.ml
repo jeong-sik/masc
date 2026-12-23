@@ -107,7 +107,10 @@ let listed_by_account models : Yojson.Safe.t =
     `Assoc
       (said_of_model model
        @ [ "takes_images", said flag model.supports_image_input
-         ; "efforts", said (fun levels -> `List (List.map level levels)) efforts
+         ; ( "efforts"
+           , said
+               (fun levels -> `List (List.map level levels))
+               (Runtime_model_thinking.offered efforts) )
          ; "thinking_switch", `Bool switch
          ])
   in

@@ -26,7 +26,8 @@
     - [POST /api/v1/runtime/models/listed] asks the server of an [account]
       which [models] it has. The server says the [window] of each and whether it
       takes tools and images. The [efforts] and the [thinking_switch] are what a
-      save takes ({!Runtime_model_thinking}). [null] is what nobody says. *)
+      save takes in a step that names the account ({!Runtime_model_thinking}).
+      [null] is what nobody says. *)
 
 val accounts_path : string
 val listed_path : string

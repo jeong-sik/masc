@@ -287,7 +287,7 @@ let own_server config =
   ; suggested = None
     (* It is called like OpenAI's API, which has a field for a level, and nobody
        lists what its models take. *)
-  ; offers = { models = []; unknown_model_efforts = None }
+  ; offers = { models = []; unknown_model_efforts = Unsaid }
   }
 ;;
 

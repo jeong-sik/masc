@@ -275,7 +275,9 @@ let types ~standing ~failed_attempt =
         ]
   in
   let efforts_type = Schema.list (req string) in
-  let efforts = Option.map (List.map Effort.to_string) in
+  let efforts levels =
+    Option.map (List.map Effort.to_string) (Runtime_model_thinking.offered levels)
+  in
   let offer_type =
     Schema.obj "ModelOffer"
       ~fields:

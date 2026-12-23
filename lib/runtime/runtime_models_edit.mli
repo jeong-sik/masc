@@ -58,10 +58,12 @@ type change =
       ; efforts : Llm_provider.Reasoning_effort.t list option option
         (** The levels of thinking the model takes, with what a request needs
             to carry them. An empty list says it does not think, and
-            [Some None] that nobody knows. [None] leaves the file as it is.
-            When using a model offer with no levels and a thinking switch,
-            omit [efforts] to keep the switch. An empty list explicitly
-            disables thinking. Only for an HTTP service. *)
+            [Some None] that nobody knows. [None] leaves the file as it is. A
+            model that only turns on and off is offered without levels too
+            ({!Runtime_model_thinking.t}): [None] keeps its switch, and an empty
+            list takes it away. Levels are refused while the table says that the
+            model thinks and no request could carry one beside that. Only for an
+            HTTP service. *)
       ; images_support : bool option option
         (** Whether it reads images. [Some None] takes the word out of the file,
             and [None] leaves it. Only for an HTTP service. *)

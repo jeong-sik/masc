@@ -42,7 +42,7 @@ let with_observation t ~binding ~sources ~on_error run =
                model requests attest computation on its current inputs. *)
             match Store.read_blob_bounded ~budget t.store reference with
             | Error Store.Read_limit_exceeded -> Error "sampling observation evidence exceeds aggregate read envelope"
-            | Error (Store.Read_failed _) -> Ok ()
+            | Error (Store.Read_missing _ | Store.Read_failed _) -> Ok ()
             | Ok bytes ->
                 let json = try Some (Yojson.Safe.from_string bytes)
                   with Yojson.Json_error _ -> None in
@@ -263,7 +263,7 @@ let retained_receipts ~store ~instance_id ~max_bytes (output : Types.output) =
   let budget = Store.read_budget ~max_bytes in
   let read_error = function
     | Store.Read_limit_exceeded -> "sampling receipts exceed aggregate read envelope"
-    | Store.Read_failed detail -> detail in
+    | Store.Read_missing detail | Store.Read_failed detail -> detail in
   let member key = function `Assoc fields -> List.assoc_opt key fields | _ -> None in
   let same key expected json = member key json = Some (`String expected) in
   let response_attestation fields =
@@ -291,7 +291,7 @@ let retained_receipts ~store ~instance_id ~max_bytes (output : Types.output) =
   let json_bytes reference =
     match read_blob reference with
     | Error Store.Read_limit_exceeded -> Error (read_error Store.Read_limit_exceeded)
-    | Error (Store.Read_failed _) -> Ok None
+    | Error (Store.Read_missing _ | Store.Read_failed _) -> Ok None
     | Ok bytes -> Ok (try Some (Yojson.Safe.from_string bytes) with Yojson.Json_error _ -> None) in
   let receipt reference =
     let* request = json_bytes reference in

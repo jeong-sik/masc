@@ -4,7 +4,8 @@ domain = "media"
 description = """
 Read an image's original pixels directly into the current model, without calling another \
 model. Provide exactly one sandbox path or stored attachment/artifact handle (att_<sha256> \
-or 64-character lowercase SHA-256) returned by an image or screenshot tool. An image \
+or 64-character lowercase SHA-256) returned by an image or screenshot tool, or name a \
+picture of a retained lane observation with instance_id, seq and evidence_uri together. An image \
 already present in the model input needs no read call. Offered only when the active \
 runtime natively supports vision input."""
 
@@ -18,3 +19,18 @@ description = "Image file in your own sandbox, resolved like Read."
 name = "artifact"
 type = "string"
 description = "Exact image handle: att_<sha256> or the 64-character SHA-256 a screenshot or image tool returned, or that an image handle in the conversation names."
+
+[[params]]
+name = "instance_id"
+type = "string"
+description = "Lane instance whose retained observation holds the picture. Give it with seq and evidence_uri, without path or artifact."
+
+[[params]]
+name = "seq"
+type = "integer"
+description = "Observation number, past ones included: the number in the row id `<instance_id>/<seq>/<row>` that masc_lane_slice or masc_lane_inspect returns."
+
+[[params]]
+name = "evidence_uri"
+type = "string"
+description = "The picture as that row's evidence names it: lane-png:<64-character SHA-256>."

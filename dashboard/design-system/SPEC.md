@@ -256,6 +256,7 @@ TUI(`lib/masc_tui/core/say.ml`)와 Dashboard(`dashboard/src/lib/copy.ts`)는 동
 | `keepers` | Keepers | Keepers | `3` |
 | `knowledge` | Knowledge | Knowledge | `4` |
 | `observability` | 관측 | Observability | `5` |
+| `models` | 모델 | Models | `6` |
 | `settings` | 설정 | Settings | `,` |
 | `account` | 계정 | Account | — |
 

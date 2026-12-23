@@ -225,7 +225,7 @@ describe('Proposal A+ Shell components', () => {
     } finally { stopObserving() }
   })
 
-  it('NavRail renders 5 workspaces, the connector timeline and 2 footer anchors, toggles collapse, auto-collapses <=1440px on drawer open, and marks Admin locks for Workers', async () => {
+  it('NavRail renders 6 workspaces, the connector timeline and 2 footer anchors, toggles collapse, auto-collapses <=1440px on drawer open, and marks Admin locks for Workers', async () => {
     authSession.value = makeSignedInSession({
       accountId: 'u-worker-1',
       email: 'w@example.com',
@@ -242,12 +242,13 @@ describe('Proposal A+ Shell components', () => {
 
     const rail = container.querySelector('.ap-rail')
     expect(rail?.getAttribute('data-expanded')).toBe('true')
-    expect(container.querySelectorAll('.ap-rail-trunks .ap-rail-item')).toHaveLength(6)
+    expect(container.querySelectorAll('.ap-rail-trunks .ap-rail-item')).toHaveLength(7)
     expect(container.querySelector('[data-nav-id="keeper-connectors"]')?.getAttribute('href')).toBe('#/keepers?view=connectors')
     expect(container.querySelectorAll('.ap-rail-footer .ap-rail-item')).toHaveLength(2)
 
-    // Worker sees explicit RBAC lock signifier on Settings; member trunks stay unlocked
+    // Worker sees explicit RBAC lock signifier on Settings and Models; member trunks stay unlocked
     expect(container.querySelector('[data-nav-id="settings"]')?.getAttribute('data-rbac-locked')).toBe('true')
+    expect(container.querySelector('[data-nav-id="models"]')?.getAttribute('data-rbac-locked')).toBe('true')
     expect(container.querySelector('[data-nav-id="lanes"]')?.hasAttribute('data-rbac-locked')).toBe(false)
     expect(container.querySelector('[data-nav-id="observability"]')?.hasAttribute('data-rbac-locked')).toBe(false)
 

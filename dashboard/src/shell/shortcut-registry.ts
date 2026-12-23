@@ -47,13 +47,13 @@ export const SHORTCUT_REGISTRY: readonly ShortcutEntry[] = Object.freeze([
   {
     id: 'nav-trunks',
     group: 'navigation',
-    keys: ['1', '–', '5'],
+    keys: ['1', '–', '6'],
     label: { ko: '워크스페이스 전환', en: 'Switch workspace' },
     description: {
-      ko: '1 Lanes · 2 Work · 3 Keepers · 4 Knowledge · 5 관측으로 즉시 이동합니다.',
-      en: 'Jump to 1 Lanes, 2 Work, 3 Keepers, 4 Knowledge, or 5 Observability.',
+      ko: '1 Lanes · 2 Work · 3 Keepers · 4 Knowledge · 5 관측 · 6 모델로 즉시 이동합니다.',
+      en: 'Jump to 1 Lanes, 2 Work, 3 Keepers, 4 Knowledge, 5 Observability, or 6 Models.',
     },
-    keywords: ['1', '2', '3', '4', '5', 'lanes', 'work', 'keepers', 'knowledge', 'observability', '워크스페이스', '이동'],
+    keywords: ['1', '2', '3', '4', '5', '6', 'lanes', 'work', 'keepers', 'knowledge', 'observability', 'models', '워크스페이스', '이동'],
   },
   {
     id: 'nav-subtabs',

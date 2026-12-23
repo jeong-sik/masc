@@ -28,13 +28,14 @@ describe('Proposal A+ declarative router & RBAC manifest', () => {
     resetRouterForTests('/lanes')
   })
 
-  it('locks exactly 5 L0 trunks and 2 rail footer anchors', () => {
+  it('locks exactly 6 L0 trunks and 2 rail footer anchors', () => {
     expect(TRUNK_NAV.map((t) => t.id)).toEqual([
       'lanes',
       'work',
       'keepers',
       'knowledge',
       'observability',
+      'models',
     ])
     expect(FOOTER_NAV.map((f) => f.id)).toEqual(['settings', 'account'])
     expect(ROUTE_MANIFEST.length).toBeGreaterThanOrEqual(22)

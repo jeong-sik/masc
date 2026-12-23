@@ -241,6 +241,15 @@ val prune_settled_and_consumed_behind_cursor :
     [(receipts_removed, candidate_prune_result)]; an [Error] means the
     partition prune failed and the candidate prune did not run. *)
 
+type claim_error =
+  | Claim_not_written of string
+    (** The claim failed before its append, or the append never took the
+        ledger's lock. The root is as it was. *)
+  | Claim_may_be_written of string
+    (** The append itself failed. The root may already be [Running]. *)
+
+val claim_error_to_string : claim_error -> string
+
 val claim_ready_exact :
   now:float ->
   worker_epoch:Worker_epoch.t ->
@@ -248,7 +257,7 @@ val claim_ready_exact :
   keeper_name:string ->
   partition_id:string ->
   generation:Generation.t ->
-  (t option, string) result
+  (t option, claim_error) result
 (** Claim only the named [Ready] generation as [Running Unbound]. [None] means
     the observed target lost its readiness, changed generation, or the ledger
     cursor changed before the append; no sibling is claimed. [started_at] is

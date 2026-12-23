@@ -167,10 +167,13 @@ val private_file_transaction_map :
   ('a, 'c) private_file_transaction_outcome ->
   ('b, 'c) private_file_transaction_outcome
 
+(** Run the body, then unlock the descriptor's whole-file lock and close it.
+    The lock is gone when this returns, even while a forked child that has not
+    reached exec still holds a copy of the descriptor. *)
 val private_jsonl_with_fd_outcome :
   close_operation:private_jsonl_transaction_operation ->
-  close_fd:('a -> unit) ->
-  'a ->
+  close_fd:(Unix.file_descr -> unit) ->
+  Unix.file_descr ->
   (unit -> ('b, 'c) result) -> ('b, 'c) private_file_transaction_outcome
 
 val private_jsonl_add_cleanup_failure :
@@ -179,9 +182,9 @@ val private_jsonl_add_cleanup_failure :
 
 val private_jsonl_with_fd :
   close_operation:private_jsonl_transaction_operation ->
-  close_fd:('a -> unit) ->
+  close_fd:(Unix.file_descr -> unit) ->
   success:('b -> private_jsonl_transaction_success) ->
-  'a ->
+  Unix.file_descr ->
   (unit -> ('b, private_jsonl_transaction_error) result) ->
   ('b, private_jsonl_transaction_error) result
 

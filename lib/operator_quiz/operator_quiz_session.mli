@@ -54,9 +54,15 @@ val grading_of : t -> string -> Event.grading list
 val judgments_of : t -> string -> Event.Judged.t list
 val disputes_of : t -> string -> Event.Disputed.t list
 
+val lines_of : t -> string -> string Quiz_grade_laws.line list
+(** The grading events of one question as the proved rules read them,
+    newest first. *)
+
+val standing_of : t -> string -> string Quiz_grade_laws.standing
+(** Where the question's grading stands, by {!Quiz_grade_laws.standing_of}. *)
+
 val outstanding_grade : t -> string -> Event.Grade_requested.t option
-(** The question's grade request that has no result yet: the last of its
-    grading events, when that is a request. *)
+(** The question's grade request that has no result yet. *)
 
 type dispute_standing =
   | Disputable of { posed : Event.Posed.t; answer : Event.Answer_received.t }

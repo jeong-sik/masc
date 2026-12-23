@@ -117,7 +117,7 @@ let wrote ?(text = "facts") quiz =
 let verdict quiz session_id response =
   let session = session quiz session_id in
   let posed = List.hd session.posed in
-  Grading.verdict_name (ok "verdict" (Grading.verdict posed response (Session.judgments_of session posed.question_id)))
+  Grading.verdict_name (ok "verdict" (Grading.verdict session posed response))
 
 let grade_failures quiz session_id =
   List.filter_map (function
@@ -339,7 +339,7 @@ let a_disputed_choice_is_graded_again_and_the_judgment_overrides_the_key state =
   let session = session quiz session_id in
   let posed = List.hd session.posed in
   check_string "verdict" "incorrect" (verdict quiz session_id (R.Chose [ "a" ]));
-  check_int "changed" 1 (ok "changed" (Grading.changed_verdicts posed (R.Chose [ "a" ]) (Session.judgments_of session "q1")))
+  check_int "changed" 1 (ok "changed" (Grading.changed_verdicts session posed (R.Chose [ "a" ])))
 
 (* Python counts the pages read; here the page the question does not cite
    is taken off disk, and a dispute that read it would fail. *)

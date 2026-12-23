@@ -80,6 +80,9 @@ val preset_here
   -> ((string * string) list option, error) result
 (** The same for one preset. *)
 
+val preset_holds_a_persons_words : (string * string) list -> (bool, error) result
+(** Whether the files of a preset have the instructions of a person's Keeper. *)
+
 type approval =
   | Workspace_calls
   | External_services
@@ -114,7 +117,8 @@ val survey
   :  config:Workspace.config
   -> bundled_skills:Builtin_skill_package.package list
   -> (Settings_item.t * (int, error) result) list
-(** How many documents each item would hold now, or why it cannot be exported.
+(** How many rows an import would show for each item now, a Skill or a preset
+    being one whatever files it has, or why it cannot be exported.
     Each item is read by itself, so one that fails does not hide the others. *)
 
 val error_to_string : error -> string

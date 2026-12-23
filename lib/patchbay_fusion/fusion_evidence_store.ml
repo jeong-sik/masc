@@ -92,52 +92,6 @@ type degrade_reason =
       }
   | Interrupted_unknown_outcome
 
-let equal_degrade_reason a b =
-  match a, b with
-  | Gate_denied x, Gate_denied y -> Fusion_types.equal_deny_reason x y
-  | Panel_quorum_skipped x, Panel_quorum_skipped y ->
-    Fusion_types.equal_skip_reason x y
-  | Judge_failed_terminal x, Judge_failed_terminal y ->
-    Fusion_types.equal_judge_failure x y
-  | Invalid_seat_graph x, Invalid_seat_graph y -> String.equal x y
-  | ( Ref_resolution_failed { ref_kind = k1; ref_id = i1; detail = d1 }
-    , Ref_resolution_failed { ref_kind = k2; ref_id = i2; detail = d2 } ) ->
-    String.equal k1 k2 && String.equal i1 i2 && String.equal d1 d2
-  | Interrupted_unknown_outcome, Interrupted_unknown_outcome -> true
-  | ( Invalid_seat_graph _,
-        (Gate_denied _ | Panel_quorum_skipped _ | Judge_failed_terminal _
-        | Ref_resolution_failed _ | Interrupted_unknown_outcome))
-  | ( Gate_denied _
-    , ( Panel_quorum_skipped _
-      | Judge_failed_terminal _
-      | Invalid_seat_graph _
-      | Ref_resolution_failed _
-      | Interrupted_unknown_outcome ) )
-  | ( Panel_quorum_skipped _
-    , ( Gate_denied _
-      | Judge_failed_terminal _
-      | Invalid_seat_graph _
-      | Ref_resolution_failed _
-      | Interrupted_unknown_outcome ) )
-  | ( Judge_failed_terminal _
-    , ( Gate_denied _
-      | Panel_quorum_skipped _
-      | Invalid_seat_graph _
-      | Ref_resolution_failed _
-      | Interrupted_unknown_outcome ) )
-  | ( Ref_resolution_failed _
-    , ( Invalid_seat_graph _
-      | Gate_denied _
-      | Panel_quorum_skipped _
-      | Judge_failed_terminal _
-      | Interrupted_unknown_outcome ) )
-  | ( Interrupted_unknown_outcome
-    , ( Gate_denied _
-      | Panel_quorum_skipped _
-      | Judge_failed_terminal _
-      | Invalid_seat_graph _
-      | Ref_resolution_failed _ ) ) -> false
-
 let validate_degrade_reason = function
   | Gate_denied _
   | Panel_quorum_skipped _
@@ -249,14 +203,6 @@ type terminal_body =
   | Settled_evidence of Fusion_types.deliberation_evidence
   | Degraded_terminal of degrade_reason
 
-let equal_terminal_body a b =
-  match a, b with
-  | Settled_evidence x, Settled_evidence y ->
-    Fusion_types.equal_deliberation_evidence x y
-  | Degraded_terminal x, Degraded_terminal y -> equal_degrade_reason x y
-  | Settled_evidence _, Degraded_terminal _
-  | Degraded_terminal _, Settled_evidence _ -> false
-
 let validate_terminal_body = function
   | Settled_evidence _ -> Ok ()
   | Degraded_terminal r -> validate_degrade_reason r
@@ -304,12 +250,6 @@ type terminal_record =
   ; target : fusion_delivery_target
   ; body : terminal_body
   }
-
-let equal_terminal_record (a : terminal_record) (b : terminal_record) =
-  String.equal a.run_id b.run_id
-  && String.equal a.preset b.preset
-  && equal_fusion_delivery_target a.target b.target
-  && equal_terminal_body a.body b.body
 
 let validate_terminal_record (record : terminal_record) =
   let* () = validate_run_id record.run_id in

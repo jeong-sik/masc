@@ -52,26 +52,6 @@ let payload_ref_to_yojson (r : FC.payload_ref) =
     ; ("revision_digest", `String r.revision_digest)
     ]
 
-let payload_ref_of_yojson json =
-  let context = "payload_ref" in
-  let* fields =
-    Json_decode_fields.object_fields
-      ~context
-      ~required:[ "kind"; "id"; "revision_digest" ]
-      json
-  in
-  let* kind_s = Fields.string ~context fields "kind" in
-  let* kind =
-    match FC.payload_ref_kind_of_string kind_s with
-    | Some k -> Ok k
-    | None -> Error (Printf.sprintf "%s.kind: unknown ref kind %S" context kind_s)
-  in
-  let* id = Fields.non_blank_string ~context fields "id" in
-  let* revision_digest =
-    Fields.non_blank_string ~context fields "revision_digest"
-  in
-  Ok ({ kind; id; revision_digest } : FC.payload_ref)
-
 let make_action_completed_ref ~run_id ~installation_id ~action_id ~revision_digest =
   let* () = validate_ref_owner ~run_id ~installation_id in
   let* () = String_util.require_non_blank ~field:"action_id" action_id in
@@ -139,44 +119,6 @@ type lane_worker_state =
       }
   | Worker_failed_before_effect of string option
   | Worker_outcome_unknown of string option
-
-let equal_lane_worker_state a b =
-  match a, b with
-  | Worker_queued, Worker_queued -> true
-  | Worker_running, Worker_running -> true
-  | ( Worker_confirmed { result_json = j1; result_revision_digest = d1 }
-    , Worker_confirmed { result_json = j2; result_revision_digest = d2 } ) ->
-    String.equal d1 d2
-    && String.equal (Yojson.Safe.to_string j1) (Yojson.Safe.to_string j2)
-  | Worker_failed_before_effect d1, Worker_failed_before_effect d2 ->
-    Option.equal String.equal d1 d2
-  | Worker_outcome_unknown d1, Worker_outcome_unknown d2 ->
-    Option.equal String.equal d1 d2
-  | ( Worker_queued
-    , ( Worker_running
-      | Worker_confirmed _
-      | Worker_failed_before_effect _
-      | Worker_outcome_unknown _ ) )
-  | ( Worker_running
-    , ( Worker_queued
-      | Worker_confirmed _
-      | Worker_failed_before_effect _
-      | Worker_outcome_unknown _ ) )
-  | ( Worker_confirmed _
-    , ( Worker_queued
-      | Worker_running
-      | Worker_failed_before_effect _
-      | Worker_outcome_unknown _ ) )
-  | ( Worker_failed_before_effect _
-    , ( Worker_queued
-      | Worker_running
-      | Worker_confirmed _
-      | Worker_outcome_unknown _ ) )
-  | ( Worker_outcome_unknown _
-    , ( Worker_queued
-      | Worker_running
-      | Worker_confirmed _
-      | Worker_failed_before_effect _ ) ) -> false
 
 let decode_lane_action_receipt ~expected_instance_id ~expected_request_id json =
   let* () =
@@ -282,15 +224,6 @@ type terminal_outcome =
   | Action_confirmed of { result_revision_digest : string }
   | Action_aborted of { reason : string }
 
-let equal_terminal_outcome a b =
-  match a, b with
-  | ( Action_confirmed { result_revision_digest = d1 }
-    , Action_confirmed { result_revision_digest = d2 } ) -> String.equal d1 d2
-  | Action_aborted { reason = r1 }, Action_aborted { reason = r2 } ->
-    String.equal r1 r2
-  | Action_confirmed _, Action_aborted _
-  | Action_aborted _, Action_confirmed _ -> false
-
 let terminal_outcome_to_yojson = function
   | Action_confirmed { result_revision_digest } ->
     `Assoc
@@ -332,24 +265,6 @@ type chain_phase =
       ; settled_at : float
       }
   | Emitted of terminal_outcome
-
-let equal_chain_phase a b =
-  match a, b with
-  | Preparing_dispatch, Preparing_dispatch -> true
-  | Dispatched_to_worker, Dispatched_to_worker -> true
-  | ( Settled_pending_emit { outcome = o1; settled_at = t1 }
-    , Settled_pending_emit { outcome = o2; settled_at = t2 } ) ->
-    equal_terminal_outcome o1 o2 && Float.equal t1 t2
-  | Emitted o1, Emitted o2 -> equal_terminal_outcome o1 o2
-  | ( Preparing_dispatch
-    , (Dispatched_to_worker | Settled_pending_emit _ | Emitted _) )
-  | ( Dispatched_to_worker
-    , (Preparing_dispatch | Settled_pending_emit _ | Emitted _) )
-  | ( Settled_pending_emit _
-    , (Preparing_dispatch | Dispatched_to_worker | Emitted _) )
-  | ( Emitted _
-    , (Preparing_dispatch | Dispatched_to_worker | Settled_pending_emit _) )
-    -> false
 
 let chain_phase_to_yojson = function
   | Preparing_dispatch -> `Assoc [ ("state", `String "preparing_dispatch") ]
@@ -550,12 +465,6 @@ let build_act_request ~(receipt : chain_receipt) ~source_event_id ~refs =
        ; ("request_id", `String receipt.request_id)
        ; ("action", action_obj)
        ])
-
-let build_action_status_request ~(receipt : chain_receipt) : Yojson.Safe.t =
-  `Assoc
-    [ ("instance_id", `String receipt.instance_id)
-    ; ("request_id", `String receipt.request_id)
-    ]
 
 let write_receipt_atomic ~masc_dir (r : chain_receipt) =
   let* path = receipt_path ~masc_dir ~request_id:r.request_id in

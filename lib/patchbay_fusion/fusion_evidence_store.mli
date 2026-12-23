@@ -52,7 +52,6 @@ type degrade_reason =
       }
   | Interrupted_unknown_outcome
 
-val equal_degrade_reason : degrade_reason -> degrade_reason -> bool
 val validate_degrade_reason : degrade_reason -> (unit, string) result
 val degrade_reason_to_string : degrade_reason -> string
 val degrade_reason_to_yojson : degrade_reason -> Yojson.Safe.t
@@ -63,8 +62,6 @@ type terminal_body =
   | Settled_evidence of Fusion_types.deliberation_evidence
   | Degraded_terminal of degrade_reason
 
-val equal_terminal_body : terminal_body -> terminal_body -> bool
-
 (** Canonical terminal record stored atomically per [run_id]. *)
 type terminal_record =
   { run_id : string
@@ -73,7 +70,6 @@ type terminal_record =
   ; body : terminal_body
   }
 
-val equal_terminal_record : terminal_record -> terminal_record -> bool
 val terminal_record_to_yojson : terminal_record -> Yojson.Safe.t
 val terminal_record_of_yojson : Yojson.Safe.t -> (terminal_record, string) result
 

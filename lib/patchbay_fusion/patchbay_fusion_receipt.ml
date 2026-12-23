@@ -87,21 +87,6 @@ type receipt_phase =
       ; evidence_revision_digest : string
       }
 
-let equal_receipt_phase a b =
-  match a, b with
-  | Dispatched, Dispatched -> true
-  | ( Terminal_pending_emit
-        { port = p1; evidence_revision_digest = d1; ended_at = t1 }
-    , Terminal_pending_emit
-        { port = p2; evidence_revision_digest = d2; ended_at = t2 } ) ->
-    equal_emit_port p1 p2 && String.equal d1 d2 && Float.equal t1 t2
-  | ( Emitted { port = p1; evidence_revision_digest = d1 }
-    , Emitted { port = p2; evidence_revision_digest = d2 } ) ->
-    equal_emit_port p1 p2 && String.equal d1 d2
-  | Dispatched, (Terminal_pending_emit _ | Emitted _)
-  | Terminal_pending_emit _, (Dispatched | Emitted _)
-  | Emitted _, (Dispatched | Terminal_pending_emit _) -> false
-
 let receipt_phase_to_yojson = function
   | Dispatched -> `Assoc [ ("state", `String "dispatched") ]
   | Terminal_pending_emit { port; evidence_revision_digest; ended_at } ->
@@ -165,15 +150,6 @@ type receipt =
   ; event_id : string
   ; phase : receipt_phase
   }
-
-let equal_receipt (a : receipt) (b : receipt) =
-  String.equal a.request_id b.request_id
-  && String.equal a.patch_id b.patch_id
-  && String.equal a.cable_id b.cable_id
-  && String.equal a.preset_slug b.preset_slug
-  && String.equal a.subject_key b.subject_key
-  && String.equal a.event_id b.event_id
-  && equal_receipt_phase a.phase b.phase
 
 let receipt_to_yojson (r : receipt) =
   `Assoc
@@ -515,17 +491,6 @@ type pending_emission =
   ; evidence_revision_digest : string
   ; ended_at : float
   }
-
-let equal_pending_emission (a : pending_emission) (b : pending_emission) =
-  String.equal a.request_id b.request_id
-  && String.equal a.patch_id b.patch_id
-  && String.equal a.cable_id b.cable_id
-  && String.equal a.preset_slug b.preset_slug
-  && String.equal a.subject_key b.subject_key
-  && equal_emit_port a.port b.port
-  && String.equal a.fusion_run_id b.fusion_run_id
-  && String.equal a.evidence_revision_digest b.evidence_revision_digest
-  && Float.equal a.ended_at b.ended_at
 
 let pending_of_receipt
     ~(receipt : receipt)

@@ -100,12 +100,6 @@ let test_addon_output_refs () =
          ~revision_digest:"sha-obs-1")
   in
   Alcotest.(check string) "obs ref id" "run-1/judge:verdicts" obs_ref.FC.id;
-  let roundtrip =
-    expect_ok
-      "payload_ref roundtrip"
-      (AC.payload_ref_of_yojson (AC.payload_ref_to_yojson act_ref))
-  in
-  Alcotest.(check bool) "roundtrip eq" true (FC.equal_payload_ref act_ref roundtrip);
   ignore
     (expect_error
        "obs output_id starting with act: rejected"
@@ -121,17 +115,7 @@ let test_addon_output_refs () =
           ~run_id:"run/1"
           ~installation_id:"judge"
           ~action_id:"verify"
-          ~revision_digest:"sha-1"));
-  ignore
-    (expect_error
-       "unknown key in payload_ref rejected"
-       (AC.payload_ref_of_yojson
-          (`Assoc
-             [ ("kind", `String "addon_output")
-             ; ("id", `String "r/i:o")
-             ; ("revision_digest", `String "d")
-             ; ("extra", `Bool true)
-             ])))
+          ~revision_digest:"sha-1"))
 
 (* --- 2. Request ID shape & colon-free receipt path --- *)
 
@@ -266,24 +250,12 @@ let test_lane_addon_wire_protocol () =
       (string_member "action" action_fields "cable_id");
     (match List.assoc_opt "refs" action_fields with
      | Some (`List [ ref_json ]) ->
-       let decoded = expect_ok "ref decode" (AC.payload_ref_of_yojson ref_json) in
-       Alcotest.(check bool) "ref is the pointer" true (FC.equal_payload_ref task_ref decoded)
+       Alcotest.(check bool) "ref is the pointer" true (ref_json = AC.payload_ref_to_yojson task_ref)
      | Some _ | None -> Alcotest.fail "expected one ref");
     ignore
       (expect_error
          "blank source_event_id rejected"
-         (AC.build_act_request ~receipt ~source_event_id:" " ~refs:[ task_ref ]));
-    let status_fields =
-      assoc_fields "Action_status" (AC.build_action_status_request ~receipt)
-    in
-    Alcotest.(check (list string))
-      "2 closed Action_status keys"
-      [ "instance_id"; "request_id" ]
-      (List.map fst status_fields);
-    Alcotest.(check string)
-      "status asks the receipt's instance"
-      "inst-a"
-      (string_member "Action_status" status_fields "instance_id"));
+         (AC.build_act_request ~receipt ~source_event_id:" " ~refs:[ task_ref ])));
   let q =
     expect_ok
       "queued"
@@ -292,7 +264,7 @@ let test_lane_addon_wire_protocol () =
          ~expected_request_id:req_id
          (make_lane_receipt_json ~instance_id:"inst-a" ~request_id:req_id ~state:"queued" ()))
   in
-  Alcotest.(check bool) "is queued" true (AC.equal_lane_worker_state q AC.Worker_queued);
+  Alcotest.(check bool) "is queued" true (q = AC.Worker_queued);
   let r =
     expect_ok
       "running"
@@ -301,7 +273,7 @@ let test_lane_addon_wire_protocol () =
          ~expected_request_id:req_id
          (make_lane_receipt_json ~instance_id:"inst-a" ~request_id:req_id ~state:"running" ()))
   in
-  Alcotest.(check bool) "is running" true (AC.equal_lane_worker_state r AC.Worker_running);
+  Alcotest.(check bool) "is running" true (r = AC.Worker_running);
   let res_obj = `Assoc [ ("verdict", `String "pass") ] in
   let c =
     expect_ok
@@ -342,7 +314,7 @@ let test_lane_addon_wire_protocol () =
   Alcotest.(check bool)
     "is failed_before_effect"
     true
-    (AC.equal_lane_worker_state f (AC.Worker_failed_before_effect (Some "bad input")));
+    (f = (AC.Worker_failed_before_effect (Some "bad input")));
   let u =
     expect_ok
       "outcome_unknown"
@@ -358,7 +330,7 @@ let test_lane_addon_wire_protocol () =
   Alcotest.(check bool)
     "is outcome_unknown"
     true
-    (AC.equal_lane_worker_state u (AC.Worker_outcome_unknown None));
+    (u = (AC.Worker_outcome_unknown None));
   ignore
     (expect_error
        "confirmed with null result rejected"
@@ -491,9 +463,8 @@ let test_chain_receipt_lifecycle_and_recovery () =
        Alcotest.(check bool)
          "first settle time kept"
          true
-         (AC.equal_chain_phase
-            r.AC.phase
-            (AC.Settled_pending_emit
+         (r.AC.phase
+            = (AC.Settled_pending_emit
                { outcome = AC.Action_confirmed { result_revision_digest = "dig-ok-1" }
                ; settled_at = test_now
                }))
@@ -598,9 +569,8 @@ let test_chain_receipt_lifecycle_and_recovery () =
        Alcotest.(check bool)
          "aborted with outcome_unknown"
          true
-         (AC.equal_chain_phase
-            r_done.AC.phase
-            (AC.Settled_pending_emit
+         (r_done.AC.phase
+            = (AC.Settled_pending_emit
                { outcome = AC.Action_aborted { reason = "outcome_unknown:reply lost" }; settled_at = test_now }))
      | AC.Still_in_progress _ -> Alcotest.fail "expected Settled_ready"))
 
@@ -660,11 +630,7 @@ let test_interrupted_dispatch_keeps_its_instance () =
       [ "inst-old"; "inst-old" ]
       (List.map
          (function
-           | AC.Reconcile_preparing (receipt : AC.chain_receipt) ->
-             string_member
-               "status request"
-               (assoc_fields "status request" (AC.build_action_status_request ~receipt))
-               "instance_id"
+           | AC.Reconcile_preparing (receipt : AC.chain_receipt) -> receipt.AC.instance_id
            | AC.Poll_worker_status _
            | AC.Reemit_action_completed _
            | AC.Finalize_aborted _
@@ -711,7 +677,7 @@ let test_interrupted_dispatch_keeps_its_instance () =
     Alcotest.(check bool)
       "refusals left the receipt as it was"
       true
-      (AC.equal_chain_phase (stored req_held).AC.phase AC.Preparing_dispatch);
+      ((stored req_held).AC.phase = AC.Preparing_dispatch);
     (* The old instance holds the request: its answer settles the receipt. *)
     (match
        expect_ok
@@ -727,9 +693,8 @@ let test_interrupted_dispatch_keeps_its_instance () =
        Alcotest.(check bool)
          "confirmed"
          true
-         (AC.equal_chain_phase
-            r.AC.phase
-            (AC.Settled_pending_emit
+         (r.AC.phase
+            = (AC.Settled_pending_emit
                { outcome = AC.Action_confirmed { result_revision_digest = "dig-held" }; settled_at = test_now }))
      | AC.Still_in_progress _ -> Alcotest.fail "expected Settled_ready");
     (* The old instance does not know the other request: it never queued it,
@@ -747,9 +712,8 @@ let test_interrupted_dispatch_keeps_its_instance () =
     Alcotest.(check bool)
       "aborted"
       true
-      (AC.equal_chain_phase
-         aborted.AC.phase
-         (AC.Settled_pending_emit
+      (aborted.AC.phase
+         = (AC.Settled_pending_emit
             { outcome = AC.Action_aborted { reason = "request_unknown_to_worker" }; settled_at = test_now }));
     ignore
       (expect_error
@@ -902,7 +866,7 @@ let stored_phase label ~masc_dir ~request_id =
   | None -> Alcotest.failf "%s: expected a stored receipt" label
 
 let check_phase label expected actual =
-  Alcotest.(check bool) label true (AC.equal_chain_phase expected actual)
+  Alcotest.(check bool) label true (expected = actual)
 
 let waiting label = function
   | AD.Waiting_on_worker r -> r

@@ -404,6 +404,30 @@ let a_dispute_after_a_final_grade_failure_lists_a_new_request state =
   ignore (disputed quiz ~action:"d-1" ~ask_id:(ask_id quiz session_id) "please grade it");
   check_strings "listed" [ ask_id quiz session_id ^ "-grade-q1-1" ] (request_ids (grade_requests quiz))
 
+let an_objection_whose_grade_failed_is_asked_again_with_its_note state =
+  let quiz = quiz state in
+  let _, ask_id = chose quiz in
+  ignore (disputed quiz ~action:"d-1" ~ask_id "plans too");
+  quiz.host.grade <- (fun _ -> Some (`Assoc [ "status", `String "outcome_unknown" ]));
+  run quiz.host quiz.flow;
+  check_int "none listed" 0 (List.length (grade_requests quiz));
+  quiz.host.author <- (fun _ -> None);
+  ignore (compose ~action:"act-2" ~opened_at:11. quiz);
+  check_strings "the note goes along" [ "plans too" ]
+    (List.map (fun request -> str (get "note" (get "dispute" (exact_payload request)))) (grade_requests quiz))
+
+let the_same_action_finishes_a_dispute_that_was_cut_off state =
+  let quiz = quiz state in
+  let _, ask_id = chose quiz in
+  (* The dispute line without its grade request, as a torn write leaves it. *)
+  ok "append" (Q.Log.append (Q.Log.create state)
+    [ Event.Grading (Event.Disputed { ask_id; question_id = "q1"; note = "plans too"; action_request_id = "d-1" }) ]);
+  check_int "none listed" 0 (List.length (grade_requests quiz));
+  let request_id = disputed quiz ~action:"d-1" ~ask_id "plans too" in
+  check_strings "listed" [ request_id ] (request_ids (grade_requests quiz));
+  check_string "once" request_id (disputed quiz ~action:"d-1" ~ask_id "plans too");
+  check_int "still one" 1 (List.length (grade_requests quiz))
+
 (* -- Asking an item again. -- *)
 
 let a_session_with_no_new_record_still_asks_a_missed_item_again state =
@@ -467,6 +491,8 @@ let () =
       case "a disputed choice is graded again" a_disputed_choice_is_graded_again_and_the_judgment_overrides_the_key;
       case "a dispute reads back only the cited page" a_dispute_reads_back_only_the_page_its_question_cites;
       case "the same dispute again writes nothing" the_same_dispute_again_writes_nothing;
+      case "an objection whose grade failed keeps its note" an_objection_whose_grade_failed_is_asked_again_with_its_note;
+      case "the same action finishes a dispute that was cut off" the_same_action_finishes_a_dispute_that_was_cut_off;
       case "a dispute that cannot be taken writes nothing" a_dispute_that_cannot_be_taken_is_refused_and_writes_nothing;
       case "a row offers a dispute exactly when the flow takes one"
         a_question_row_offers_a_dispute_exactly_when_the_flow_takes_one;

@@ -67,6 +67,8 @@ val is_waited_for : ('a1 -> 'a1 -> bool) -> 'a1 -> 'a1 line list -> bool
 
 val wants_a_grade : 'a1 response -> 'a2 line list -> bool
 
+val unheard : 'a1 line list -> bool
+
 type asked =
 | It_waits
 | It_failed

@@ -80,6 +80,11 @@ let lines newest_first question_id =
 let lines_of session question_id = lines (List.rev session.grading) question_id
 let standing_of session question_id = Laws.standing_of (lines_of session question_id)
 
+let unheard_dispute session question_id =
+  if Laws.unheard (lines_of session question_id) then
+    List.fold_left (fun _ disputed -> Some disputed) None (disputes_of session question_id)
+  else None
+
 let outstanding_grade session question_id =
   match standing_of session question_id with
   | Laws.Waits_for request_id ->

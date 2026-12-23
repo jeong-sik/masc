@@ -151,7 +151,18 @@ let wants_a_grade answer lines =
   | Waits_for _ -> false
   | Failed_for _ -> true
   | Settled -> false
-  | Only_objected -> false
+  | Only_objected -> true
+
+(** val unheard : 'a1 line list -> bool **)
+
+let rec unheard = function
+| [] -> false
+| l :: older ->
+  (match l with
+   | Asked_for _ -> unheard older
+   | Judged (_, _) -> false
+   | Could_not _ -> unheard older
+   | Objected -> true)
 
 type asked =
 | It_waits

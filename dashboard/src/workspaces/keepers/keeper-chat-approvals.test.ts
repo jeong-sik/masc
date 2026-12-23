@@ -1,0 +1,348 @@
+// @vitest-environment jsdom
+
+import { act, cleanup, fireEvent, waitFor } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { authSession, resetAuthStateForTests } from '../../core/auth'
+import { resetObserverStateForTests } from '../../core/observer'
+import { resourceCache } from '../../core/resource-cache'
+import { html } from '../../lib/html'
+import {
+  pendingApprovals,
+  pendingGateApprovals,
+  resetShellStateForTests,
+  type PendingApprovalItem,
+  type PendingGateItem,
+} from '../../shell/shell-state'
+import { makeSignedInSession } from '../../test-support/auth-session'
+import {
+  gqlDashboardGateData,
+  gqlDashboardGatePendingItem,
+  gqlDashboardGateQueueData,
+  isDashboardGateQueueRead,
+  isDashboardGateRead,
+} from '../../test-support/gate-graphql'
+import { renderInShell } from '../../test-support/relay-shell'
+import { KeeperChatTab } from './keeper-chat-tab'
+import { chatApprovalsOf, parseApprovalCommand } from './keeper-chat-approvals'
+import type { KeeperRosterItem } from './types'
+
+const KEEPER = 'fe-leader'
+
+const keeper: KeeperRosterItem = {
+  name: KEEPER,
+  ownership: { kind: 'operator' },
+  status: 'running',
+  phase: 'idle',
+  health: 'healthy',
+  paused: false,
+  keepalive_running: true,
+  activation_mode: 'autonomous',
+  runtime_id: 'claude-code',
+  sandbox_profile: 'microvm',
+  group: 'fe',
+  context_ratio: null,
+  context_tokens: null,
+  context_max: null,
+  context_unavailable_reason: null,
+  attention: { state: 'clear' },
+  runtime_blocker_summary: null,
+  last_failure: null,
+  directory_issue: null,
+  turns_24h: 0,
+  candle_balance_milli: null,
+  portrait_equipment: null,
+  chat_control_token: 'token',
+  active_turn: null,
+}
+
+function gate(id: string, requestedAt: number, overrides: Partial<PendingGateItem> = {}): PendingGateItem {
+  return {
+    id, keeper: KEEPER, toolName: 'outside_text', phase: 'queued', waitsForPerson: true, waitingSec: 1,
+    requestedAt, workspaceId: 'default', pushedToOperator: true, ...overrides,
+  }
+}
+
+function tool(id: string, askedAt: number, overrides: Partial<PendingApprovalItem> = {}): PendingApprovalItem {
+  return {
+    approvalId: id, keeper: KEEPER, toolCallId: `call-${id}`, tool: 'Execute', args: '{"command":"ls"}', question: '',
+    because: '', askedAt, timeoutSec: null, workspaceId: 'default', revision: `${id}:${askedAt}`, pushedToOperator: true,
+    ...overrides,
+  }
+}
+
+const heldInput = (text: string) => JSON.stringify({
+  tool: 'keeper_surface_post', arguments: JSON.stringify({ text }), fingerprint: 'f', effect: 'posts_elsewhere',
+  sources: ['slack_account'], scope: 's',
+})
+
+describe('approvals in the Keeper chat', () => {
+  let queue: Record<string, unknown>[]
+  let posts: { path: string; body: Record<string, unknown> }[]
+  let gateReadFails: boolean
+
+  beforeEach(() => {
+    resetAuthStateForTests()
+    resetObserverStateForTests()
+    resetShellStateForTests()
+    resourceCache.clearAll()
+    authSession.value = makeSignedInSession({ role: 'admin' })
+    posts = []
+    gateReadFails = false
+    queue = [
+      gqlDashboardGatePendingItem({ approvalId: 'appr-1', keeperName: KEEPER, toolName: 'outside_text', sequence: 1, waitsForPerson: true, inputJson: heldInput('first post') }),
+      gqlDashboardGatePendingItem({ approvalId: 'appr-2', keeperName: KEEPER, toolName: 'outside_text', sequence: 2, waitsForPerson: true, inputJson: heldInput('second post') }),
+    ]
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (isDashboardGateRead(url)) {
+        if (gateReadFails) return Response.json({ error: 'down' }, { status: 503 })
+        return Response.json({ data: gqlDashboardGateData({
+          approvalQueue: { __typename: 'DashboardGateApprovalQueueReady', items: queue },
+        }) })
+      }
+      if (isDashboardGateQueueRead(url)) return Response.json({ data: gqlDashboardGateQueueData(queue) })
+      const path = new URL(url, 'http://localhost').pathname
+      if (init?.method === 'POST' && path !== '/graphql') {
+        const body = JSON.parse(String(init.body)) as Record<string, unknown>
+        posts.push({ path, body })
+        if (path === '/api/v1/dashboard/gate/resolve') {
+          queue = queue.filter((row) => row.approvalId !== body.id)
+          return Response.json({ ok: true, id: body.id, decision: body.decision, rule_id: null, rule_expires_at: null, audit_receipts: [] })
+        }
+        if (path === '/api/v1/keepers/tool-approval') return Response.json({ settled: true })
+        return Response.json({ error: 'fixture' }, { status: 409 })
+      }
+      return Response.json({ messages: [], operations: [], rows: [], has_more: false, next_cursor: null })
+    }))
+  })
+
+  afterEach(() => {
+    cleanup()
+    resetShellStateForTests()
+    vi.unstubAllGlobals()
+  })
+
+  const open = () => {
+    const view = renderInShell(html`<${KeeperChatTab} keeper=${keeper} onInspect=${vi.fn()} onMutated=${vi.fn()} />`)
+    const composer = view.getByLabelText('Keeper 채팅 입력') as HTMLTextAreaElement
+    return {
+      view,
+      composer,
+      card: (id: string) => view.container.querySelector<HTMLElement>(`[data-approval-id="${id}"]`),
+      type: (text: string) => { fireEvent.input(composer, { target: { value: text } }) },
+      send: () => { fireEvent.keyDown(composer, { key: 'Enter' }) },
+    }
+  }
+  const button = (card: HTMLElement | null, name: RegExp) =>
+    [...card!.querySelectorAll('button')].find((each) => name.test(each.textContent ?? ''))!
+  const decisions = () => posts.filter(({ path }) => path === '/api/v1/dashboard/gate/resolve').map(({ body }) => body)
+  const chats = () => posts.filter(({ path }) => path.startsWith('/api/v1/keepers/chat'))
+
+  it('shows what the held call would do before it can be approved, and takes the card away once it is', async () => {
+    pendingGateApprovals.value = [gate('appr-2', 200), gate('appr-1', 100)]
+    const { view, card } = open()
+    expect(button(card('appr-1'), /^승인/).disabled).toBe(true)
+    await waitFor(() => expect(card('appr-1')!.textContent).toContain('first post'))
+    expect(card('appr-1')!.textContent).toContain('keeper_surface_post')
+    expect(card('appr-1')!.textContent).toContain('다른 대화에 게시')
+    expect([...view.container.querySelectorAll('[data-approval-id]')].map((each) => each.getAttribute('data-approval-id')))
+      .toEqual(['appr-1', 'appr-2'])
+
+    fireEvent.click(button(card('appr-1'), /^승인/))
+    await waitFor(() => expect(card('appr-1')).toBeNull())
+    expect(decisions()).toEqual([expect.objectContaining({ id: 'appr-1', decision: 'approve', remember_rule: false })])
+    expect(card('appr-2')).not.toBeNull()
+  })
+
+  it('asks for a reason on the card before it refuses a Gate request', async () => {
+    pendingGateApprovals.value = [gate('appr-1', 100)]
+    const { view, card } = open()
+    await waitFor(() => expect(button(card('appr-1'), /^거절/).disabled).toBe(false))
+    fireEvent.click(button(card('appr-1'), /^거절/))
+    const reason = view.getByLabelText('거절 이유')
+    fireEvent.keyDown(reason, { key: 'Enter' })
+    expect(decisions()).toEqual([])
+    fireEvent.input(reason, { target: { value: '문구를 고쳐 주세요' } })
+    fireEvent.click(button(card('appr-1'), /^거절$|^거절 \//))
+    fireEvent.keyDown(reason, { key: 'Enter' })
+    await waitFor(() => expect(card('appr-1')).toBeNull())
+    expect(decisions()).toEqual([expect.objectContaining({ id: 'appr-1', decision: 'reject', reason: '문구를 고쳐 주세요' })])
+  })
+
+  it('answers the top card from the composer and never sends the command to the Keeper', async () => {
+    pendingGateApprovals.value = [gate('appr-1', 100), gate('appr-2', 200)]
+    const { card, composer, type, send } = open()
+    await waitFor(() => expect(card('appr-1')!.textContent).toContain('first post'))
+    type('/승인')
+    await waitFor(() => expect(card('appr-1')!.dataset.target).toBe('true'))
+    send()
+    await waitFor(() => expect(card('appr-1')).toBeNull())
+    expect(composer.value).toBe('')
+    type('/거절 다시 써 주세요')
+    send()
+    await waitFor(() => expect(card('appr-2')).toBeNull())
+    expect(decisions()).toEqual([
+      expect.objectContaining({ id: 'appr-1', decision: 'approve' }),
+      expect.objectContaining({ id: 'appr-2', decision: 'reject', reason: '다시 써 주세요' }),
+    ])
+    expect(chats()).toEqual([])
+  })
+
+  it('does not move a typed command to the request that took the top place', async () => {
+    pendingGateApprovals.value = [gate('appr-1', 100), gate('appr-2', 200)]
+    const { card, composer, type, send } = open()
+    await waitFor(() => expect(card('appr-1')!.textContent).toContain('first post'))
+    type('/승')
+    act(() => { pendingGateApprovals.value = [gate('appr-2', 200)] })
+    type('/승인')
+    // However often Enter is pressed: the operator has not read the request that is on top now.
+    for (let press = 0; press < 3; press += 1) {
+      send()
+      await act(async () => { await Promise.resolve() })
+    }
+    expect(decisions()).toEqual([])
+    expect(composer.value).toBe('/승인')
+    expect(card('appr-2')!.textContent).not.toContain('/승인')
+    type('')
+    type('/승인')
+    await waitFor(() => expect(card('appr-2')!.dataset.target).toBe('true'))
+    send()
+    await waitFor(() => expect(decisions()).toEqual([expect.objectContaining({ id: 'appr-2', decision: 'approve' })]))
+  })
+
+  it('names the command on the card it will answer when an older request arrives above it', async () => {
+    pendingGateApprovals.value = [gate('appr-2', 200)]
+    const { card, type, send } = open()
+    await waitFor(() => expect(card('appr-2')!.textContent).toContain('second post'))
+    type('/승인')
+    act(() => { pendingGateApprovals.value = [gate('appr-1', 100), gate('appr-2', 200)] })
+    expect(card('appr-1')!.textContent).not.toContain('/승인')
+    expect(card('appr-2')!.textContent).toContain('/승인')
+    send()
+    await waitFor(() => expect(decisions()).toEqual([expect.objectContaining({ id: 'appr-2' })]))
+  })
+
+  it('shows the request on every card, and takes the second click of a double click for nothing', async () => {
+    pendingGateApprovals.value = [gate('appr-1', 100), gate('appr-2', 200)]
+    const { card } = open()
+    await waitFor(() => expect(card('appr-1')!.textContent).toContain('first post'))
+    expect(card('appr-2')!.textContent).toContain('second post')
+    expect(card('appr-2')!.querySelector('details')).toBeNull()
+    fireEvent.click(button(card('appr-2'), /^승인/), { detail: 2 })
+    await act(async () => { await Promise.resolve() })
+    expect(decisions()).toEqual([])
+  })
+
+  it('reads a request again once the Auto Judge has handed it over with a summary', async () => {
+    queue[1] = { ...queue[1], phase: 'JUDGING' }
+    pendingGateApprovals.value = [gate('appr-1', 100), gate('appr-2', 200, { phase: 'judging' })]
+    const { card } = open()
+    await waitFor(() => expect(card('appr-1')!.textContent).toContain('first post'))
+    queue[1] = { ...queue[1], phase: 'HUMAN_REQUIRED', summaryStatus: {
+      __typename: 'DashboardGateSummaryAvailable',
+      summary: {
+        summaryVersion: 1, generatedAt: 1, modelRunId: 'run', contextSummary: '판정 모델의 요약', keyQuestions: [],
+        judgment: 'REQUIRE_HUMAN', rationale: 'r',
+      },
+    } }
+    act(() => { pendingGateApprovals.value = [gate('appr-1', 100), gate('appr-2', 200, { phase: 'human_required' })] })
+    await waitFor(() => expect(card('appr-2')!.textContent).toContain('판정 모델의 요약'))
+  })
+
+  it('keeps the cards it has shown when a later read fails', async () => {
+    pendingGateApprovals.value = [gate('appr-1', 100)]
+    queue = queue.slice(0, 1)
+    const { view, card } = open()
+    await waitFor(() => expect(card('appr-1')!.textContent).toContain('first post'))
+    gateReadFails = true
+    act(() => { pendingGateApprovals.value = [gate('appr-1', 100), gate('appr-2', 200)] })
+    await view.findByRole('button', { name: '다시 읽기' })
+    expect(card('appr-1')!.textContent).toContain('first post')
+    expect(button(card('appr-1'), /^승인/).disabled).toBe(false)
+    expect(button(card('appr-2'), /^승인/).disabled).toBe(true)
+  })
+
+  it('keeps a command with nothing to answer in the composer, and sends a plain 승인 to the Keeper', async () => {
+    const { view, composer, type, send } = open()
+    expect(view.queryByTestId('chat-approvals')).toBeNull()
+    type('/승인')
+    send()
+    await act(async () => { await Promise.resolve() })
+    expect(composer.value).toBe('/승인')
+    expect(posts).toEqual([])
+    type('승인')
+    send()
+    await waitFor(() => expect(chats()).toHaveLength(1))
+    expect(chats()[0]!.body.message).toBe('승인')
+  })
+
+  it('takes no Gate decision while the request cannot be read', async () => {
+    gateReadFails = true
+    pendingGateApprovals.value = [gate('appr-1', 100)]
+    const { view, card } = open()
+    await view.findByRole('button', { name: '다시 읽기' })
+    expect(button(card('appr-1'), /^승인/).disabled).toBe(true)
+    gateReadFails = false
+    fireEvent.click(view.getByRole('button', { name: '다시 읽기' }))
+    await waitFor(() => expect(button(card('appr-1'), /^승인/).disabled).toBe(false))
+  })
+
+  it('answers a held tool call, whose refusal takes no reason', async () => {
+    pendingApprovals.value = [tool('ap-1', 100)]
+    const { card, composer, type, send } = open()
+    expect(card('ap-1')!.textContent).toContain('ls')
+    type('/거절 이유')
+    send()
+    await act(async () => { await Promise.resolve() })
+    expect(composer.value).toBe('/거절 이유')
+    expect(posts).toEqual([])
+    type('/거절')
+    send()
+    await waitFor(() => expect(card('ap-1')).toBeNull())
+    expect(posts).toEqual([{
+      path: '/api/v1/keepers/tool-approval',
+      body: expect.objectContaining({ name: KEEPER, approval_id: 'ap-1', tool_call_id: 'call-ap-1', decision: 'deny' }),
+    }])
+  })
+
+  it('gives a session that is not an admin no way to decide', async () => {
+    authSession.value = makeSignedInSession({ role: 'worker' })
+    pendingGateApprovals.value = [gate('appr-1', 100)]
+    const { card, type, send } = open()
+    await waitFor(() => expect(card('appr-1')!.textContent).toContain('관리자 전용'))
+    type('/승인')
+    send()
+    await act(async () => { await Promise.resolve() })
+    expect(posts).toEqual([])
+  })
+
+  it('lists only this Keeper, and no row the Auto Judge still takes', () => {
+    expect(chatApprovalsOf(
+      KEEPER,
+      [tool('ap-late', 300), tool('ap-other', 1, { keeper: 'sangsu' })],
+      [
+        gate('appr-1', 100),
+        gate('appr-other', 1, { keeper: 'sangsu' }),
+        gate('appr-judging', 1, { phase: 'judging' }),
+        gate('appr-auto', 1, { waitsForPerson: false }),
+      ],
+    ).map((row) => row.id)).toEqual(['appr-1', 'ap-late'])
+  })
+
+  it.each([
+    ['/승인', { kind: 'approve' }],
+    [' /승인 ', { kind: 'approve' }],
+    ['/승인'.normalize('NFD'), { kind: 'approve' }],
+    ['/거절', { kind: 'deny', reason: null }],
+    ['/거절  이유가 있어요', { kind: 'deny', reason: '이유가 있어요' }],
+    ['승인', null],
+    ['/승인해', null],
+    ['이건 /승인', null],
+  ])('reads %j', (text, command) => {
+    expect(parseApprovalCommand(text)).toEqual(command)
+  })
+
+  it('does not take text after /승인 for an approval', () => {
+    expect(parseApprovalCommand('/승인 하지 마')?.kind).toBe('malformed')
+  })
+})

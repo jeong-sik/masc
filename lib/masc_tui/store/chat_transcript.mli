@@ -42,7 +42,7 @@ type transcript_section =
 val project_transcript :
   model:Model.t -> keeper:string -> transcript_section list
 (** Single-source-of-truth chronological transcript projection consumed
-    identically by {!count_transcript_rows} and [Keeper_dive.render_chat_tab]:
+    identically by {!count_transcript_rows} and [Keeper_chat_view.render_chat_tab]:
     persisted history -> unpersisted pre-stream & active user txs -> active
     stream buffer -> queued / newer pending txs. *)
 
@@ -59,13 +59,13 @@ val keeper_content_rect_size : embedded:bool -> model:Model.t -> int * int
 val prose_width : content_w:int -> int
 (** Width the chat transcript wraps at inside a content rect [content_w]
     cells wide: the whole rect, never below 16 cells. Row counting and
-    [Keeper_dive.render_chat_tab] both use it, so scroll bounds match what
+    [Keeper_chat_view.render_chat_tab] both use it, so scroll bounds match what
     is drawn. *)
 
 val chat_viewport_geometry : model:Model.t -> viewport_geometry
 (** Exact Keeper Dive chat transcript viewport height and prose column width
     matching [Chrome.compute_layout], [Layout.inset_body], [Card.draw], and
-    [Keeper_dive.render_chat_tab]. *)
+    [Keeper_chat_view.render_chat_tab]. *)
 
 val count_transcript_rows : model:Model.t -> keeper:string -> width:int -> int
 (** Exact rendered transcript row count (history + active/unpersisted stream +

@@ -34,7 +34,7 @@ Use the repository's explicit focused workflow on the candidate branch:
 
 ```sh
 gh workflow run test.yml --repo jeong-sik/masc \
-  --ref test/keeper-ingress-native-restart-20261007 \
+  --ref <candidate-branch> \
   -f suite=test_keeper_ingress_native_restart
 ```
 

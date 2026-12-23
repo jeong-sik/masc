@@ -14,7 +14,7 @@
 | `group:G.out.verdict_approved` `verdict_rejected` | G 의 Keeper 가 제출한 task 에 판정 권한이 판정을 냈다. 판정을 낸 쪽이 아니라 제출한 쪽의 그룹에서 울린다. | `workspace_task_lifecycle_laws.ml` `vd_producer = assignee` |
 | `group:G.out.verdict_stopped` | 결함을 적은 반려가 기준 반려(줄지 않은 반려를 뺀 가장 최근 결함 반려)보다 결함을 줄이지 못했다. 같은 반려에 `verdict_rejected` 도 울린다. | `flaw_rejection_chain.ml` `append`, `patchbay_signal.ml` `out_ports_of_fact` |
 | `group:G.out.check_passed` `check_failed` `check_stopped` `check_invalid` | G 의 검사 하나가 끝났다. 통과, 고치면 나아질 실패, 더 고쳐도 소용없는 멈춤, 판정이 아닌 끝(마지막 줄이 판정이 아니거나 한도를 넘김)이다. 검사를 시작한 Keeper 의 `keeper:K.out.check_*` 도 같이 울린다. 끊은 실행과 검사 상자가 실패한 실행은 울리지 않는다. | `keeper_check_run_record.ml` `ending`, `patchbay_producer.ml` `Check_finished` |
-| `…in.dispatch_one` | 구성원 한 명에게 바로 전한다. 쉬는 구성원이 먼저고, 없으면 바쁜 구성원, 그것도 없으면 멈춘 구성원이다. 같은 무리 안에서는 사건 id 로 한 명을 정한다. 그 사건을 이미 받은 구성원이 있으면 그 구성원에게 간다. 그룹은 사건을 쌓아 두지 않는다. | `patchbay_engine.ml` `chosen_member` |
+| `…in.dispatch_one` | 구성원 한 명에게 바로 전한다. 쉬는 구성원이 먼저고, 없으면 바쁜 구성원, 그것도 없으면 멈춘 구성원이다. 같은 무리 안에서는 사건 id 로 한 명을 정한다. 그 사건을 이미 받은 구성원이 있으면 그 구성원에게 간다. 그룹은 사건을 쌓아 두지 않는다. | `patchbay_engine.ml` `recipients` |
 | `…in.route_owner` | 그 건의 담당자가 그룹에 있으면 담당자를 깨운다. 없으면 `dispatch_one` 처럼 한다. | `patchbay_engine.ml` |
 | `wake = "now"` `"at_tick"` `"carry"` | 세 값 모두 그 Keeper 의 큐에 한 줄을 넣는다. 즉시 깨운다. 다음 틱 경계에 깨운다. 깨우지 않고 다음 자율 턴이 읽게 둔다. | `patchbay_runtime.ml` `deliver_to_keeper` |
 | `wake = "steer"` | Add-on 의 이름 붙은 출력을 Keeper 한 명에게 바로 이을 때만 쓴다. `now` 처럼 넣고 깨우며, 돌고 있는 그 Keeper 의 턴은 다음 도구 경계에서 그 줄을 본다. | `patchbay_runtime.ml` `keeper_event_stimulus`, `keeper_arrived_stimuli.ml` |
@@ -142,7 +142,7 @@ flowchart LR
 - 깨움의 순서와 어느 사건으로 깨웠는지는 비교하지 않는다. Keeper, 케이블, 깨움 방식과 개수만 본다.
 - 깨움을 틱마다 합치는 일과 깨어난 Keeper 가 하는 일은 엔진 밖이다(6절).
 - 실패가 줄었는지는 봉투에 이미 적혀 있다. 기록에서 그것을 세는 일과, 줄지 않은 실패가 책임자의 큐에 닿는 것은 `test/test_keeper_check_run.ml` 이 본다.
-- 같은 사건이 두 번 오는 경우는 걷지 않는다. 엔진은 두 번 다 전한다. Keeper 로 바로 가는 케이블은 받는 Keeper 의 큐가 사건 id 로 한 번만 받는다(`test/test_patchbay_runtime.ml`). `dispatch_one` 은 그 사건을 이미 받은 구성원(`took_event`)이 있으면 상태가 바뀌었어도 그 구성원을 먼저 고른다(`chosen_member`, `test/test_patchbay_runtime.ml` `test_an_event_routed_again_reaches_the_member_that_took_it`). 그 구성원의 큐가 두 번째를 받지 않는다. 다만 그 구성원의 큐나 턴 기록을 읽지 못해 받았는지 알 수 없을 때에만 다른 구성원이 한 번 더 받을 수 있다.
+- 같은 사건이 두 번 오는 경우는 걷지 않는다. 엔진은 두 번 다 전한다. Keeper 로 바로 가는 케이블은 받는 Keeper 의 큐가 사건 id 로 한 번만 받는다(`test/test_patchbay_runtime.ml`). `dispatch_one` 은 그 사건을 이미 받은 구성원(`prior_delivery`)이 있으면 상태가 바뀌었어도 그 구성원을 먼저 고른다(`recipients`, `test/test_patchbay_runtime.ml` `test_group_replay`). 그 구성원의 큐가 두 번째를 받지 않는다. 다만 그 구성원의 큐나 턴 기록을 읽지 못해 받았는지 알 수 없을 때에만 다른 구성원이 한 번 더 받을 수 있다.
 
 이 시험도 실패하는지 확인하려고 픽스처를 일부러 깨 봤다. dune 없이 ocamlfind 로 컴파일한 시험이고, 2026-12-11 에 지금 픽스처로 다시 쟀다.
 

@@ -97,7 +97,6 @@ while admitting larger bodies and streaming queues only within that allocation.
 
 Focused behavioral targets are `test_h2_response_resources`,
 `test_h2_response_window`, `test_h2_request_body_admission`,
-`test_h2_request_fibers`, `test_h2_oauth_request_fibers`,
-`test_h2_json_worker` and `test_keeper_runtime_config_leaf`. Resource-core probes
+`test_h2_request_fibers`, `test_h2_json_worker` and `test_keeper_runtime_config_leaf`. Resource-core probes
 alone do not establish
 gateway, bootstrap or configuration integration results.

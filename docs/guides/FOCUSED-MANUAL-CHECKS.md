@@ -76,20 +76,6 @@ Their assertions check component rendering and interaction against fixture
 state. They do not exercise a server producer, a live Keeper conversation,
 SSE delivery or actual browser visibility.
 
-Dashboard harness scripts start and stop Vite through
-`scripts/harness/lib/dashboard_dev_server.sh`. When changing that file,
-run:
-
-```bash
-bash scripts/test-harness-dashboard-dev-server.sh
-```
-
-It puts a fake `node_modules/.bin/vite` behind the helper and checks that a
-stop leaves no process, that a script ended by SIGINT, SIGHUP, SIGTERM or a
-SIGKILL of its process group leaves no server, and that a start fails when the
-server never answers or is not the only listener on the port. It needs
-`python3`, `curl` and `lsof`. It does not start Vite or a browser.
-
 A fixture DOM check does not prove the backend producer, live delivery,
 deployment or a current fleet.
 A production-path regression claim needs the actual producer/consumer evidence

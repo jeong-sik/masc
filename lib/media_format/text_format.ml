@@ -57,6 +57,12 @@ let extension = function
   | Toml -> ".toml"
 ;;
 
+let of_extension = function
+  | ".markdown" -> Some Markdown
+  | ".yml" -> Some Yaml
+  | ext -> List.find_opt (fun format -> String.equal (extension format) ext) all
+;;
+
 type body_fault =
   | Not_utf8
   | Control_byte of { offset : int }

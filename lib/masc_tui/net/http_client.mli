@@ -309,22 +309,17 @@ val get_json :
 
 (** {1 Binary Attachment Upload & Fetch ([/api/v1/attachments])} *)
 
-val max_video_attachment_upload_bytes : int
-(** Client pre-flight size cap for video attachments (50 MiB). *)
-
 val upload_attachment :
   io:Io_domain.t ->
   clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
   ?timeout_sec:float ->
   ?filename:string ->
-  ?content_type:string ->
   bytes:string ->
   endpoint ->
   (Wire_attachment.t, http_error) result
-(** Upload raw binary bytes to [POST /api/v1/attachments], detecting MIME from
-    bytes via {!Wire_attachment.sniff_attachment} (rejecting encrypted documents
-    and forbidden markup) when [content_type] is omitted or
-    [application/octet-stream], and attaching sanitized [X-Filename]. *)
+(** Upload raw binary bytes to [POST /api/v1/attachments] with a sanitized
+    [X-Filename]. The server reads the format and refuses what it does not
+    take; {!Wire_attachment.declared_upload_mime} is all this side says. *)
 
 val upload_attachment_file :
   io:Io_domain.t ->
@@ -333,14 +328,15 @@ val upload_attachment_file :
   path:string ->
   endpoint ->
   (Wire_attachment.t, http_error) result
-(** Validate a readable local file within {!max_video_attachment_upload_bytes},
-    read its bytes, sniff MIME type, and upload via {!upload_attachment}. *)
+(** Read a local file no larger than the server takes
+    ([GET /api/v1/attachments/limits]) and upload it with {!upload_attachment}.
+    When the server does not say its limit, the file is sent and the server
+    decides. *)
 
 val get_attachment_bytes :
   io:Io_domain.t ->
   clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
   ?timeout_sec:float ->
-  ?max_body_bytes:int ->
   endpoint ->
   path:string ->
   (string, http_error) result

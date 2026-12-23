@@ -141,10 +141,18 @@ let test_wire_attachment_sniff_and_paths () =
     (Wire_attachment.normalize_mime "audio/x-m4a");
   check string "normalize image/jpg" "image/jpeg"
     (Wire_attachment.normalize_mime "image/jpg");
-  check int "video upload cap is 50 MiB" (50 * 1024 * 1024)
-    (Wire_attachment.max_upload_bytes_for_mime "video/mp4");
-  check int "non-video upload cap is 20 MiB" (20 * 1024 * 1024)
-    (Wire_attachment.max_upload_bytes_for_mime "audio/midi");
+  let limits =
+    Yojson.Safe.from_string
+      {|{"ok":true,"data":{"max_bytes":1024,"max_video_bytes":4096}}|}
+  in
+  check (result int string) "a document has the document limit" (Ok 1024)
+    (Wire_attachment.decode_upload_limit ~filename:"report.hwpx" limits);
+  check (result int string) "another file can be a video" (Ok 4096)
+    (Wire_attachment.decode_upload_limit ~filename:"clip" limits);
+  check string "a text file declares the format its name says" "text/markdown"
+    (Wire_attachment.declared_upload_mime (Some "notes.md"));
+  check string "other bytes leave the format to the server" "application/octet-stream"
+    (Wire_attachment.declared_upload_mime (Some "photo.png"));
   check string "attachment_render_path replaces existing query cleanly"
     ("/api/v1/attachments/" ^ sample_att_id ^ "?format=png&max_px=240")
     (Wire_attachment.attachment_render_path ~format:"png" ~max_px:240
@@ -2340,12 +2348,15 @@ let test_9format_documents_sniff_rendition_wire_and_markdown_embed () =
       ".xlsx";
       ".ppt";
       ".pptx";
+      ".txt";
+      ".md";
+      ".csv";
     ];
   List.iter
     (fun ext ->
       check bool ("unsupported extension " ^ ext) false
         (Wire_attachment.has_supported_media_extension ("file" ^ ext)))
-    [ ".svg"; ".html"; ".exe"; ".txt" ];
+    [ ".svg"; ".html"; ".exe" ];
   with_temp_file ~suffix:"" ~contents:docx_bytes (fun path ->
       check (option string) "extensionless DOCX resolves via content"
         (Some path) (Wire_attachment.resolve_local_media_file path));

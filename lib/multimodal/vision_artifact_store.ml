@@ -14,12 +14,7 @@ let hash (raw : string) : handle = Agent_core_sha256.(digest_string raw |> to_he
    "../../etc/passwd". Validate the shape before using a handle as a path segment
    so [load] cannot read outside [dir] (path-traversal fail-closed). *)
 let is_canonical (h : handle) : bool =
-  String.length h = 64
-  && String.for_all
-       (function
-         | '0' .. '9' | 'a' .. 'f' -> true
-         | _ -> false)
-       h
+  String_util.is_lowercase_sha256_hex h
 
 let path_of ~dir (h : handle) = Filename.concat dir h
 let frames_dir ~dir = Filename.concat dir "frames"

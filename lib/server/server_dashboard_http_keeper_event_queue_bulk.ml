@@ -105,8 +105,7 @@ let parse_selection value : (selection, string) result =
   in
   if not (Keeper_config.validate_name keeper_name)
   then Error "invalid keeper_name"
-  else if String.length source_ref <> 64
-          || not (String.for_all (function '0' .. '9' | 'a' .. 'f' -> true | _ -> false) source_ref)
+  else if not (String_util.is_lowercase_sha256_hex source_ref)
   then Error "source_ref must be exactly 64 lowercase hexadecimal characters"
   else Ok { keeper_name; source_ref; source_incarnation }
 ;;

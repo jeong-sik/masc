@@ -230,7 +230,7 @@ let decode_keys json =
         json in
     let* id = string (List.assoc "id" fields) in
     let* digest = string (List.assoc "sha256" fields) in
-    if String.length digest <> 64 || not (String.for_all (function '0'..'9' | 'a'..'f' -> true | _ -> false) digest)
+    if not (String_util.is_lowercase_sha256_hex digest)
     then Error "briefing source identity is not a SHA256 digest"
     else Ok (id, digest)) json in
   let ids = List.map fst keys in

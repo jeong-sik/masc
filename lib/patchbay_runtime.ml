@@ -3063,8 +3063,7 @@ let dispatch_tool_envelope ~config envelope =
 let observe_lane_tool_success observer_id ~config ~keeper_name ~tool_name content =
   match Json_util.assoc_member_opt "patchbay_subject" content with
   | Some (`String subject)
-    when String.length subject = 64
-         && String.for_all (function '0' .. '9' | 'a' .. 'f' -> true | _ -> false) subject ->
+    when String_util.is_lowercase_sha256_hex subject ->
       let attempt =
         match Json_util.assoc_member_opt "patchbay_retry" content with
         | Some (`Bool true) -> next_event_id ~prefix:"act"

@@ -65,12 +65,7 @@ let source_incarnation fields =
 
 let source_ref fields =
   let* value = string_field "source_ref" fields in
-  if String.length value = 64
-     && String.for_all
-          (function
-            | '0' .. '9' | 'a' .. 'f' -> true
-            | _ -> false)
-          value
+  if String_util.is_lowercase_sha256_hex value
   then Ok value
   else Error "source_ref must be exactly 64 lowercase hexadecimal characters"
 ;;

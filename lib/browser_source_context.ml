@@ -23,8 +23,7 @@ let parse = function
       let* kind = match kind with "template" -> Ok Template | "element" -> Ok Element
         | _ -> Error "unknown source location kind" in
       let* digest = string "digest" in
-      let* () = if String.length digest = 64 && String.for_all
-        (function '0'..'9' | 'a'..'f' -> true | _ -> false) digest
+      let* () = if String_util.is_lowercase_sha256_hex digest
         then Ok () else Error "source digest must be SHA-256" in
       Ok {file;line;column;kind;digest}
   | _ -> Error "source context must be an object"

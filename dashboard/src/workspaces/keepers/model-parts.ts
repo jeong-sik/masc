@@ -1,0 +1,58 @@
+/**
+ * Lets the Keepers workspace draw the parts of the Models screen: who answers a Keeper and why, a change that is on its
+ * way, the way back. It reads the settings and follows them for as long as it stands.
+ */
+
+import { useEffect, type ReactNode } from 'react'
+import { authSession, canManageWorkspaceContent } from '../../core/auth'
+import { useStoreRead } from '../../core/relay-store-read'
+import { StoreReadBoundary } from '../../core/store-read-boundary'
+import { readInstantMs } from '../../lib/format-time'
+import { html } from '../../lib/html'
+import { navigate } from '../../routes/router'
+import type { ModelSettings } from '../models/model-types'
+import { followModelSettings, modelsRead } from '../models/models-read'
+import { ModelsContext, useModelsView } from '../models/models-view'
+import { useReturns } from '../models/use-returns'
+import { say } from '../models/words'
+import { modelSettings } from '../runtime/model-names'
+import '../models/models.css'
+import '../models/models-edit.css'
+import './model-parts.css'
+
+/** What stands there without settings: while they are read, or with the reason they could not be. */
+type WithoutSettings = (trouble: string | null) => ReactNode
+
+function Settings({ stored, isBehind, children }: {
+  readonly stored: ModelSettings
+  readonly isBehind: boolean
+  readonly children?: ReactNode
+}) {
+  useReturns(stored)
+  const readAt = readInstantMs(stored.generatedAt)
+  if (readAt === null) throw new Error(`modelSettings.generatedAt: ${stored.generatedAt}`)
+  const view = useModelsView({
+    stored, now: readAt / 1000, mayChange: canManageWorkspaceContent(authSession.value), isBehind, onNavigate: navigate,
+  })
+  return html`<${ModelsContext.Provider} value=${view}>${children}<//>`
+}
+
+export function ModelParts({ without = () => null, children }: { readonly without?: WithoutSettings; readonly children?: ReactNode }) {
+  const opening = useStoreRead(modelsRead)
+  const stored = modelSettings.value
+  useEffect(followModelSettings, [])
+  switch (opening.kind) {
+    case 'reading':
+      return without(null)
+    case 'not_permitted':
+      return without(say('관리자만 볼 수 있습니다.', 'Only an administrator can see them.'))
+    case 'unreadable':
+      return without(opening.read.kind === 'failed' ? opening.read.error.message : '')
+    case 'readable':
+      return stored === null ? without(null) : html`
+        <${StoreReadBoundary} read=${modelsRead} unnamed=${say('이 화면이 모르는 답입니다.', 'This screen does not know the answer.')} fallback=${without}>
+          <${Settings} stored=${stored} isBehind=${opening.refreshError !== null}>${children}<//>
+        <//>
+      `
+  }
+}

@@ -12,7 +12,8 @@ export interface TimelineAccounts {
   readonly mine: string
   readonly operators: ReadonlySet<string>
   readonly personal: ReadonlyMap<string, string>
-  readonly runtime: ReadonlyMap<string, { id: string; label: string }>
+  /** The account the next turn of each Keeper goes to. */
+  readonly nextAccounts: ReadonlyMap<string, { id: string; label: string }>
 }
 
 const intervals = { second: 1, minute: 60, ten_minutes: 600, hour: 3600 } as const
@@ -36,8 +37,8 @@ function columnFor(row: TimelineRow, mode: ColumnMode, accounts?: TimelineAccoun
       if (accounts?.operators.has(keeper)) return { id: 'operator', label: '서버 운영자' }
       return { id: 'unknown', label: '소유 계정 미확인' }
     case 'runtime': {
-      const runtime = accounts?.runtime.get(keeper)
-      return runtime ? { id: 'runtime:' + runtime.id, label: runtime.label } : { id: 'unknown', label: '실행 계정 미확인' }
+      const account = accounts?.nextAccounts.get(keeper)
+      return account ? { id: 'runtime:' + account.id, label: account.label } : { id: 'unknown', label: '모델 계정 미확인' }
     }
   }
 }
@@ -210,7 +211,7 @@ export function TimelineColumns({ rows, all, mode, scale, accounts, render, mark
     <div className="ct-comparison">
       <div className="ct-column-info">
         <span><${Clock3} size=${14} aria-hidden="true" />${displayZone} · ${columns.length}열 · ${rows.length.toLocaleString()}${all.length > rows.length ? ' / ' + all.length.toLocaleString() : ''}건</span>
-        <span>${mode === 'runtime' ? '현재 런타임에 연결된 계정 기준' : '같은 시간대의 활동을 나란히 표시합니다.'}</span>
+        <span>${mode === 'runtime' ? '지금 다음 턴을 부를 모델 계정 기준' : '같은 시간대의 활동을 나란히 표시합니다.'}</span>
         ${!(edge.left && edge.right) && html`<div>
           <button type="button" disabled=${edge.left} aria-label="이전 열" onClick=${() => step(-1)}><${ChevronLeft} size=${15} /></button>
           <button type="button" disabled=${edge.right} aria-label="다음 열" onClick=${() => step(1)}><${ChevronRight} size=${15} /></button>

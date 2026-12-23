@@ -27,7 +27,6 @@ import {
   type ProviderUsageWindow,
   type ProviderUsageWindowKind,
   type RuntimeResolution,
-  type SetupAccountEmail,
 } from './types'
 
 const UNMETERED_SORT_SENTINEL = 101
@@ -116,68 +115,20 @@ function explicitProviderDisplayName(scope: ProviderUsageScope): string | null {
   return names.length > 0 ? names.join(' · ') : null
 }
 
-const PLAN_PROVIDER_PREFIXES: Readonly<Record<string, string>> = {
-  claude_max: 'max',
-  claude_team: 'team',
-  claude_pro: 'pro',
-  claude_enterprise: 'enterprise',
-  chatgpt_plus: 'plus',
-  chatgpt_pro: 'pro',
-  chatgpt_team: 'team',
-}
-
-function normalizePlanTag(tag: string): string {
-  return PLAN_PROVIDER_PREFIXES[tag] ?? tag
-}
-
-function formatPlanSummary(
-  planTags: readonly string[],
-  disambiguationOrdinal: number | null,
-): string | null {
-  if (planTags.length === 0) return null
-  const normalized = planTags.map(normalizePlanTag)
-  if (disambiguationOrdinal !== null) {
-    const last = normalized.length - 1
-    normalized[last] = `${normalized[last]} #${disambiguationOrdinal}`
-  }
-  return normalized.join(' · ')
-}
-
-interface ReadAccountIdentity {
-  readonly email: string
-  readonly planTags: readonly string[]
-}
-
-function readAccountIdentity(
-  scope: ProviderUsageScope,
-  accountEmails: ReadonlyMap<string, SetupAccountEmail>,
-): ReadAccountIdentity | null {
-  for (const p of scope.providers) {
-    const entry = accountEmails.get(p.id)
-    if (entry?.state === 'read') {
-      const email = entry.email.trim()
-      if (email.length > 0) {
-        const planTags = (entry.plan ?? []).map((tag) => tag.trim()).filter((tag) => tag.length > 0)
-        return { email, planTags }
-      }
-    }
+/** The login of the account behind a scope, when the settings have one. */
+function loginOf(scope: ProviderUsageScope, accountEmails: ReadonlyMap<string, string>): string | null {
+  for (const { id } of scope.providers) {
+    const login = accountEmails.get(id)
+    if (login !== undefined) return login
   }
   return null
-}
-
-function formatAccountIdentityText(identity: ReadAccountIdentity): string {
-  return [identity.email, ...identity.planTags].join(' · ')
 }
 
 export interface CanonicalScopeNaming {
   readonly scopeId: string
   readonly poolId: string
   readonly poolTitle: string
-  /** Primary identity rendered ahead of `planSummary` (e.g. `'alice@example.com'`, `'계정 #1 · 로그인'`). */
-  readonly primaryLabel: string
-  /** Normalized plan tags rendered alongside `primaryLabel`, or null when the account has no plan tags. */
-  readonly planSummary: string | null
-  /** Short identity inside `poolTitle` (e.g. `'계정 #1'`, `'alice@example.com · max'`). */
+  /** Short identity inside `poolTitle` (e.g. `'계정 #1'`, `'alice@example.com'`). */
   readonly memberLabel: string
   /** Account row label inside `ProviderPoolRow.accounts` (e.g. `'계정 #1 · 로그인'`). */
   readonly accountLabel: string
@@ -192,7 +143,7 @@ export interface CanonicalScopeNaming {
  *  `제공사별 가용 상태`, `한도를 알려 주지 않은 계정`, `토큰 · 24시간`, and `지금 도는 요청`. */
 function resolveCanonicalScopeNamings(
   enrichedScopes: readonly EnrichedQuotaScope[],
-  accountEmails: ReadonlyMap<string, SetupAccountEmail>,
+  accountEmails: ReadonlyMap<string, string>,
 ): ReadonlyMap<string, CanonicalScopeNaming> {
   const byPool = new Map<string, { identity: ProviderPoolIdentity; allItems: EnrichedQuotaScope[] }>()
   for (const item of enrichedScopes) {
@@ -207,22 +158,18 @@ function resolveCanonicalScopeNamings(
     if (allItems.length === 1) {
       const scope = allItems[0]!.scope
       const kind = credentialKindLabel(scope.credential_source)
-      const accountIdentity = readAccountIdentity(scope, accountEmails)
+      const login = loginOf(scope, accountEmails)
       const explicit = explicitProviderDisplayName(scope)
       const poolTitle = identity.isOfficialClient && explicit !== null ? explicit : identity.title
-      if (accountIdentity !== null) {
-        const emailText = formatAccountIdentityText(accountIdentity)
-        const planSummary = formatPlanSummary(accountIdentity.planTags, null)
+      if (login !== null) {
         byScopeId.set(scope.scope_id, {
           scopeId: scope.scope_id,
           poolId,
           poolTitle,
-          primaryLabel: accountIdentity.email,
-          planSummary,
-          memberLabel: emailText,
-          accountLabel: emailText,
-          silentLabel: `${poolTitle} · ${emailText}`,
-          providerTitle: `${poolTitle} (${emailText})`,
+          memberLabel: login,
+          accountLabel: login,
+          silentLabel: `${poolTitle} · ${login}`,
+          providerTitle: `${poolTitle} (${login})`,
         })
       } else {
         const hasDistinctExplicit = explicit !== null && explicit !== poolTitle
@@ -236,8 +183,6 @@ function resolveCanonicalScopeNamings(
           scopeId: scope.scope_id,
           poolId,
           poolTitle,
-          primaryLabel: accountLabel,
-          planSummary: null,
           memberLabel,
           accountLabel,
           silentLabel: accountLabel,
@@ -252,25 +197,16 @@ function resolveCanonicalScopeNamings(
     const drafts = allItems.map((item) => {
       const scope = item.scope
       const kind = credentialKindLabel(scope.credential_source)
-      const accountIdentity = readAccountIdentity(scope, accountEmails)
-      if (accountIdentity !== null) {
-        return {
-          scopeId: scope.scope_id,
-          rawMember: formatAccountIdentityText(accountIdentity),
-          accountIdentity,
-          needsKind: false,
-          kind,
-        }
-      }
+      const login = loginOf(scope, accountEmails)
+      if (login !== null) return { scopeId: scope.scope_id, rawMember: login, needsKind: false, kind }
       const explicit = explicitProviderDisplayName(scope)
       if (explicit !== null && explicit !== poolTitle) {
-        return { scopeId: scope.scope_id, rawMember: explicit, accountIdentity: null, needsKind: false, kind }
+        return { scopeId: scope.scope_id, rawMember: explicit, needsKind: false, kind }
       }
       unnamedOrdinal += 1
       return {
         scopeId: scope.scope_id,
         rawMember: `계정 #${unnamedOrdinal}`,
-        accountIdentity: null,
         needsKind: true,
         kind,
       }
@@ -282,25 +218,17 @@ function resolveCanonicalScopeNamings(
     const seen = new Map<string, number>()
 
     for (const draft of drafts) {
-      let ordinal: number | null = null
       let memberLabel = draft.rawMember
       if ((totals.get(draft.rawMember) ?? 0) >= 2) {
-        ordinal = (seen.get(draft.rawMember) ?? 0) + 1
+        const ordinal = (seen.get(draft.rawMember) ?? 0) + 1
         seen.set(draft.rawMember, ordinal)
         memberLabel = `${draft.rawMember} #${ordinal}`
       }
       const accountLabel = draft.needsKind ? `${memberLabel} · ${draft.kind}` : memberLabel
-      const hasPlanTags = draft.accountIdentity !== null && draft.accountIdentity.planTags.length > 0
-      const primaryLabel = hasPlanTags ? draft.accountIdentity!.email : accountLabel
-      const planSummary = hasPlanTags
-        ? formatPlanSummary(draft.accountIdentity!.planTags, ordinal)
-        : null
       byScopeId.set(draft.scopeId, {
         scopeId: draft.scopeId,
         poolId,
         poolTitle,
-        primaryLabel,
-        planSummary,
         memberLabel,
         accountLabel,
         silentLabel: `${poolTitle} · ${accountLabel}`,
@@ -315,7 +243,7 @@ function resolveCanonicalScopeNamings(
  *  tab names it. */
 export function accountTitlesByScopeId(
   enrichedScopes: readonly EnrichedQuotaScope[],
-  accountEmails: ReadonlyMap<string, SetupAccountEmail>,
+  accountEmails: ReadonlyMap<string, string>,
 ): ReadonlyMap<string, string> {
   const namings = resolveCanonicalScopeNamings(enrichedScopes, accountEmails)
   return new Map([...namings].map(([scopeId, naming]) => [scopeId, naming.providerTitle]))
@@ -457,8 +385,6 @@ export interface AccountQuotaRow {
   readonly scopeId: string
   readonly poolId: string
   readonly label: string
-  readonly primaryLabel: string
-  readonly planSummary: string | null
   readonly memberLabel: string
   readonly providerTitle: string
   readonly credentialKind: string
@@ -822,8 +748,6 @@ function buildAccountRow(
     scopeId: scope.scope_id,
     poolId: naming.poolId,
     label: naming.accountLabel,
-    primaryLabel: naming.primaryLabel,
-    planSummary: naming.planSummary,
     memberLabel: naming.memberLabel,
     providerTitle: naming.providerTitle,
     credentialKind: credentialKindLabel(scope.credential_source),
@@ -892,7 +816,7 @@ function buildMultiAccountSummary(accounts: readonly AccountQuotaRow[]): string 
 
 export function buildProviderPoolView(
   enrichedScopes: readonly EnrichedQuotaScope[],
-  accountEmails: ReadonlyMap<string, SetupAccountEmail>,
+  accountEmails: ReadonlyMap<string, string>,
   nowUnix: number,
 ): ProviderPoolQuotaView {
   const scopeNamingById = resolveCanonicalScopeNamings(enrichedScopes, accountEmails)

@@ -10,7 +10,7 @@ import {
   applySettings, previewSettings, SETTINGS_ITEMS, type AccountNotReady, type AppliedRow, type ArrivalChange,
   type Outcome, type PlanNote, type PlanRow, type SettingsItem, type Standing,
 } from '../../api/settings-transfer'
-import { toggled } from './host-account-models'
+import { toggled } from './toggled'
 import { OutcomeLine } from './settings-import-outcome'
 import { SETTINGS_ITEM_LABEL } from './settings-item-label'
 import { SettingsSecretsImport } from './settings-secrets-panel'

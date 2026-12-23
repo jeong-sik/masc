@@ -507,7 +507,7 @@ export function turnOutcome(outcome: string | null): string {
     case 'cancelled': return '턴 취소'
     case 'skipped': return '턴 건너뜀'
     case 'failed': return '턴 실패'
-    case 'rested': return '런타임 휴식'
+    case 'rested': return '모델 휴식'
     default: return '턴 종료'
   }
 }

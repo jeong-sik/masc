@@ -1,0 +1,102 @@
+// @vitest-environment jsdom
+import { cleanup, fireEvent, render, waitFor, within } from '@testing-library/react'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { authSession, resetAuthStateForTests } from '../../core/auth'
+import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
+import { resourceCache } from '../../core/resource-cache'
+import { html } from '../../lib/html'
+import { makeSignedInSession } from '../../test-support/auth-session'
+import { glm, makeExample, makeKeeper, makeOrder, makeSettings, opus } from '../../test-support/model-settings'
+import type { ModelSettings } from '../models/model-types'
+import { modelsLine } from '../models/models-read'
+import { KeeperOrderCard } from './keeper-order-card'
+
+const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
+
+beforeEach(() => {
+  authSession.value = makeSignedInSession({ role: 'admin', csrfToken: 'csrf' })
+})
+
+afterEach(() => {
+  cleanup()
+  vi.unstubAllGlobals()
+  modelsLine.clear()
+  resourceCache.clearAll()
+  resetAuthStateForTests()
+  resetRelayEnvironmentForTest()
+})
+
+function serve(settings: ModelSettings) {
+  const sent: unknown[] = []
+  vi.stubGlobal('fetch', vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
+    if (String(url).includes('/api/v1/runtime/models')) {
+      sent.push(JSON.parse(String(init?.body)))
+      return json({ ok: true, revision: 'r2', undo: [{ change: 'assign', keepers: ['planner'], order: null }], warnings: [] })
+    }
+    return json(String(url).includes('modelsScreenQuery') ? { data: { modelSettings: settings } } : {})
+  }))
+  return sent
+}
+
+const words = (element: HTMLElement) => element.textContent?.replace(/\s+/g, ' ').trim()
+const openList = async (view: ReturnType<typeof render>) => {
+  const opener = await view.findByRole('button', { name: '다른 순서로 바꾸기' })
+  fireEvent.click(opener)
+  return { opener, list: within(view.getByRole('group', { name: '다른 순서' })) }
+}
+
+it('says the order in use, lists the others on demand, and saves the one that is pressed at once with a way back', async () => {
+  const sent = serve(makeExample())
+  const view = render(html`<${KeeperOrderCard} keeperName="planner" />`)
+  expect(words(await view.findByRole('group', { name: '모델 순서' }))).toBe('기본 순서를 따름 (main)1. sol medium2. opus high3. glm다른 순서로 바꾸기')
+  expect(view.queryByText('review')).toBeNull()
+
+  const { opener, list } = await openList(view)
+  expect(list.getAllByRole('button').map(words)).toEqual(['review1. opus high'])
+  fireEvent.click(list.getByRole('button'))
+  await waitFor(() => expect(sent).toEqual([{ expected_revision: 'r1', changes: [{ change: 'assign', keepers: ['planner'], order: 'review' }] }]))
+  expect(view.queryByRole('group', { name: '다른 순서' })).toBeNull()
+  expect(document.activeElement).toBe(opener)
+  expect((await view.findByTestId('models-undo')).textContent).toContain('planner Keeper를 「review」 순서로 옮겼습니다.')
+})
+
+it('folds the orders nobody uses, as the Models screen does', async () => {
+  const example = makeExample()
+  serve({ ...example, orders: [...example.orders, makeOrder('old', [opus]), makeOrder('seat', [opus], { fusionSeats: ['judge'] }), makeOrder('older', [glm])] })
+  const view = render(html`<${KeeperOrderCard} keeperName="planner" />`)
+  const { list } = await openList(view)
+  expect(list.getAllByRole('button').map(words)).toEqual(['review1. opus high', 'seat1. opus high', '쓰는 Keeper가 없는 순서 2개 보기'])
+  fireEvent.click(list.getByRole('button', { name: '쓰는 Keeper가 없는 순서 2개 보기' }))
+  expect(list.getAllByRole('button').map(words)).toEqual([
+    'review1. opus high', 'seat1. opus high', '쓰는 Keeper가 없는 순서 접기', 'old1. opus high', 'older1. glm',
+  ])
+})
+
+it('has a Keeper with an order of its own follow the default again without naming one', async () => {
+  const sent = serve(makeExample())
+  const view = render(html`<${KeeperOrderCard} keeperName="reviewer" />`)
+  const { list } = await openList(view)
+  fireEvent.click(list.getByRole('button', { name: /^기본 순서를 따름/ }))
+  await waitFor(() => expect(sent).toMatchObject([{ changes: [{ change: 'assign', keepers: ['reviewer'], order: null }] }]))
+})
+
+it('offers the orders to a Keeper that is on none', async () => {
+  serve(makeExample({ keepers: [makeKeeper('planner', null)] }))
+  const view = render(html`<${KeeperOrderCard} keeperName="planner" />`)
+  expect(words(await view.findByRole('group', { name: '모델 순서' }))).toBe('쓰는 순서가 없습니다.순서 고르기')
+})
+
+it('leads to the Models screen while there is no order, and offers to read again what it could not read', async () => {
+  serve(makeSettings({ defaultOrder: null, keepers: makeExample().keepers }))
+  const empty = render(html`<${KeeperOrderCard} keeperName="planner" />`)
+  expect(await empty.findByText(/아직 모델 순서가 없습니다/)).toBeTruthy()
+  expect(empty.getByRole('link', { name: '모델 화면에서 고치기' }).getAttribute('href')).toBe('#/models')
+  empty.unmount()
+
+  resourceCache.clearAll()
+  resetRelayEnvironmentForTest()
+  vi.stubGlobal('fetch', vi.fn(async () => json({ errors: [{ message: 'no settings' }] })))
+  const failed = render(html`<${KeeperOrderCard} keeperName="planner" />`)
+  expect((await failed.findByRole('alert')).textContent).toContain('no settings')
+  expect(failed.getByRole('button', { name: '다시 읽기' })).toBeTruthy()
+})

@@ -2,36 +2,11 @@ import type {
   CommittedRuntimeTomlConfig,
   CommittedRuntimeSkillApplication,
   RuntimeTomlConfig,
-  RuntimeTomlEditorProtocol,
 } from '../api/dashboard-runtime'
 
-type RuntimeTomlEditorProtocolFixture = Omit<
-  RuntimeTomlEditorProtocol,
-  'provider_fields' | 'required_provider_fields'
-> & {
-  readonly provider_fields: readonly string[]
-  readonly required_provider_fields: readonly string[]
-}
-
-type RuntimeTomlConfigFixtureInput = Omit<
-  RuntimeTomlConfig,
-  'path' | 'provider_protocols' | 'reserved_provider_ids' | 'source_revision'
-> & {
+type RuntimeTomlConfigFixtureInput = Omit<RuntimeTomlConfig, 'path' | 'source_revision'> & {
   path: string
-  provider_protocols?: readonly RuntimeTomlEditorProtocolFixture[]
-  reserved_provider_ids?: readonly string[]
 }
-
-// A short stand-in for the server's reserved_provider_ids. A test that needs
-// a refused provider id takes one from here.
-export const runtimeReservedProviderIdsFixture: readonly string[] = [
-  'providers',
-  'models',
-  'runtime',
-  'voice',
-  'board',
-  'turn',
-]
 
 interface CommittedRuntimeTomlConfigFixtureOptions {
   readonly order?: string
@@ -76,12 +51,6 @@ export function committedRuntimeTomlConfigFixture(
     ...config,
     ok: true,
     source_revision: sourceRevision,
-    provider_protocols: (config.provider_protocols ?? []).map(protocol => ({
-      ...protocol,
-      provider_fields: [...protocol.provider_fields],
-      required_provider_fields: [...protocol.required_provider_fields],
-    })),
-    reserved_provider_ids: [...(config.reserved_provider_ids ?? runtimeReservedProviderIdsFixture)],
     state: 'committed',
     commit: {
       source_revision: sourceRevision,

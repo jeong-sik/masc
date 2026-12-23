@@ -102,8 +102,8 @@ let get_with_db db operation_id =
          let rc = Sqlite3.step stmt in
          if rc = Sqlite3.Rc.DONE
          then Ok (Some operation)
-         else Error (Store_unavailable (sqlite_error db "complete operation lookup" rc))
-       else Error (Store_unavailable (sqlite_error db "lookup operation" rc)))
+         else Error (Store_unavailable (Sqlite_file.failure db "complete operation lookup" rc))
+       else Error (Store_unavailable (Sqlite_file.failure db "lookup operation" rc)))
 ;;
 
 let batch_execution_with_db db operation_id =
@@ -114,7 +114,7 @@ let batch_execution_with_db db operation_id =
       if rc = Sqlite3.Rc.DONE then Ok None
       else if rc = Sqlite3.Rc.ROW then
         Rows.batch_membership stmt |> Result.map Option.some
-      else Error (Store_unavailable (sqlite_error db "read batch membership" rc)))
+      else Error (Store_unavailable (Sqlite_file.failure db "read batch membership" rc)))
 ;;
 let project_batch_with_db db (operation : Operation.t) =
   let* batch_membership = batch_execution_with_db db operation.operation_id in
@@ -154,7 +154,7 @@ let list_failed store =
         else if rc = Sqlite3.Rc.ROW then
           let* operation = Rows.operation stmt in
           read (operation :: acc)
-        else Error (Store_unavailable (sqlite_error store.db "read durable failed operations" rc)) in
+        else Error (Store_unavailable (Sqlite_file.failure store.db "read durable failed operations" rc)) in
       read [])
 ;;
 
@@ -213,7 +213,7 @@ let operations_beginning_with store ~prefix ~counted =
                | No_counted_operation -> read (One_counted_operation operation_id)
                | One_counted_operation _ | Several_counted_operations ->
                  Ok Several_counted_operations)
-        else Error (Store_unavailable (sqlite_error store.db operation rc))
+        else Error (Store_unavailable (Sqlite_file.failure store.db operation rc))
       in
       read No_counted_operation)
 ;;
@@ -238,7 +238,7 @@ let batch_operations store ~operation_id =
           else if rc = Sqlite3.Rc.ROW then
             let* member = Rows.batch_member stmt in
             read (member :: acc)
-          else Error (Store_unavailable (sqlite_error store.db "read ordered batch" rc)) in read []) in
+          else Error (Store_unavailable (Sqlite_file.failure store.db "read ordered batch" rc)) in read []) in
     List.fold_left (fun result (id, original_input, digest) -> let* acc = result in
       let* operation = get store id in match operation with
       | Some operation ->
@@ -259,8 +259,8 @@ let optional_text db ~operation sql =
       let rc = Sqlite3.step stmt in
       if rc = Sqlite3.Rc.DONE
       then Ok (Some value)
-      else Error (Store_unavailable (sqlite_error db (operation ^ " completion") rc))
-    else Error (Store_unavailable (sqlite_error db operation rc)))
+      else Error (Store_unavailable (Sqlite_file.failure db (operation ^ " completion") rc))
+    else Error (Store_unavailable (Sqlite_file.failure db operation rc)))
 ;;
 
 let queued_inventory db =
@@ -272,13 +272,13 @@ let queued_inventory db =
     (fun stmt ->
        let rc = Sqlite3.step stmt in
        if rc <> Sqlite3.Rc.ROW
-       then Error (Store_unavailable (sqlite_error db operation rc))
+       then Error (Store_unavailable (Sqlite_file.failure db operation rc))
        else
          let count = Sqlite3.column_int64 stmt 0 in
          let oldest = Rows.float_option stmt 1 in
          let rc = Sqlite3.step stmt in
          if rc <> Sqlite3.Rc.DONE
-         then Error (Store_unavailable (sqlite_error db (operation ^ " completion") rc))
+         then Error (Store_unavailable (Sqlite_file.failure db (operation ^ " completion") rc))
          else
            match Int64.equal count 0L, oldest with
            | true, None | false, Some _ -> Ok (count, oldest)
@@ -445,7 +445,7 @@ let semantic_get_with_db db id =
           let* current = Rows.semantic stmt in
           let* () = expect_done db stmt ~operation:"complete semantic lookup" in
           Ok (Some current)
-      else Error (Store_unavailable (sqlite_error db "lookup semantic execution" rc)))
+      else Error (Store_unavailable (Sqlite_file.failure db "lookup semantic execution" rc)))
 ;;
 
 let read_semantic_rows db ~operation ~where ~keep =
@@ -459,7 +459,7 @@ let read_semantic_rows db ~operation ~where ~keep =
         else if rc = Sqlite3.Rc.ROW then
             let* execution = Rows.semantic stmt in
             loop (if keep execution then execution :: acc else acc)
-        else Error (Store_unavailable (sqlite_error db operation rc))
+        else Error (Store_unavailable (Sqlite_file.failure db operation rc))
       in loop [])
 ;;
 
@@ -481,7 +481,7 @@ let input_checkpoint_with_db db ~trace_id =
         let* reference = Rows.input_checkpoint stmt in
         let* () = expect_done db stmt ~operation:"finish input checkpoint lookup" in
         Ok (Some reference)
-      else Error (Store_unavailable (sqlite_error db "read input checkpoint" rc)))
+      else Error (Store_unavailable (Sqlite_file.failure db "read input checkpoint" rc)))
 
 let input_observation_with_db db ~trace_id =
   let* reference = input_checkpoint_with_db db ~trace_id in
@@ -499,7 +499,7 @@ let input_checkpoint_rows db =
         if rc = Sqlite3.Rc.DONE then Ok (List.rev acc)
         else if rc = Sqlite3.Rc.ROW then
           let* reference = Rows.input_checkpoint stmt in read (reference::acc)
-        else Error (Store_unavailable (sqlite_error db "inspect input checkpoints" rc))
+        else Error (Store_unavailable (Sqlite_file.failure db "inspect input checkpoints" rc))
       in read [])
 
 (* The executions that own checkpoint references, for a commit's release:
@@ -702,7 +702,7 @@ let undelivered_replies store =
               | None -> Float.infinity
             in
             unsaid ~told:(Float.max told first_run) more
-        else Error (Store_unavailable (sqlite_error store.db operation rc))
+        else Error (Store_unavailable (Sqlite_file.failure store.db operation rc))
       in
       unsaid ~told:Float.neg_infinity [])
 ;;

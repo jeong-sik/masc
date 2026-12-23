@@ -1,4 +1,3 @@
-open Keeper_chat_sqlite.Transaction
 module Operation = Keeper_chat_operation
 module Rows = Keeper_chat_operation_stored_row
 module Schema = Keeper_chat_operation_schema
@@ -238,7 +237,7 @@ let running_operations_with_db db =
         if rc = Sqlite3.Rc.DONE then Ok (List.rev acc)
         else if rc = Sqlite3.Rc.ROW then
           let* operation = Rows.operation statement in read (operation :: acc)
-        else Error (Keeper_chat_operation_store.Store_unavailable (sqlite_error db "read interrupted direct operations" rc)) in
+        else Error (Keeper_chat_operation_store.Store_unavailable (Sqlite_file.failure db "read interrupted direct operations" rc)) in
       read [])
 
 let running_native_calls store =

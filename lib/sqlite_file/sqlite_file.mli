@@ -30,6 +30,11 @@ type journal_error =
 
 val journal_error_to_string : journal_error -> string
 
+val failure : Sqlite3.db -> string -> Sqlite3.Rc.t -> string
+(** The text for an operation that ended with this code: the operation, the
+    code, the connection's extended code and SQLite's message. Call it before
+    another command on the connection, which replaces the last two. *)
+
 val configure_lock_wait : Sqlite3.db -> (unit, string) result
 (** Install the store's standard SQLite lock wait on an open connection.
     {!open_reader} does this automatically. Writers can use the same policy

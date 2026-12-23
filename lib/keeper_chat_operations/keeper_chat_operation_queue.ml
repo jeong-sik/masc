@@ -1,4 +1,3 @@
-open Keeper_chat_sqlite.Transaction
 module Operation = Keeper_chat_operation
 module Rows = Keeper_chat_operation_stored_row
 open Keeper_chat_operation_statement
@@ -49,7 +48,7 @@ let prioritize_admission db select (incoming : Operation.t) =
         let rc = Sqlite3.step stmt in
         if rc = Sqlite3.Rc.DONE then Ok (List.rev rows)
         else if rc = Sqlite3.Rc.ROW then let* row = Rows.operation stmt in read (row :: rows)
-        else Error (Keeper_chat_operation_store.Store_unavailable (sqlite_error db "read admission queue" rc)) in
+        else Error (Keeper_chat_operation_store.Store_unavailable (Sqlite_file.failure db "read admission queue" rc)) in
       read []) in
   let rec fresh rows = function
     | [] -> Ok (List.rev rows)
@@ -180,7 +179,7 @@ let claimable_queued_with_db ~may_start store ~now ~release_due =
               (Keeper_execution_scope_id.direct_operation operation.operation_id) blocked
              || not (may_start operation)
           then read () else Ok (Some operation)
-        else Error (Keeper_chat_operation_store.Store_unavailable (sqlite_error db "read claimable original operations" rc)) in
+        else Error (Keeper_chat_operation_store.Store_unavailable (Sqlite_file.failure db "read claimable original operations" rc)) in
       read ())
 
 let has_claimable_queued ?(may_start=fun _ -> true) store ~now =
@@ -242,7 +241,7 @@ let freeze_batch_with_db db ~may_start ~select (head : Operation.t) =
           if rc = Sqlite3.Rc.DONE then Ok (List.rev acc)
           else if rc = Sqlite3.Rc.ROW then let* operation = Rows.operation stmt in
               read (operation :: acc)
-          else Error (Keeper_chat_operation_store.Store_unavailable (sqlite_error db "read batch candidates" rc)) in read []) in
+          else Error (Keeper_chat_operation_store.Store_unavailable (Sqlite_file.failure db "read batch candidates" rc)) in read []) in
     (* A continuation remains a queued turn in FIFO order even though it
        cannot join a fresh batch. Filtering it out before selection would let
        a later fresh message cross that turn and join the head's execution. *)
@@ -406,7 +405,7 @@ let list_queued store ~after_sequence ~limit =
           let* operation = Rows.operation stmt in
           let* operation = Keeper_chat_operation_store.project_batch_with_db store.Keeper_chat_operation_store.db operation in
           loop (operation :: operations)
-        else Error (Keeper_chat_operation_store.Store_unavailable (sqlite_error store.Keeper_chat_operation_store.db "list queued operations" rc))
+        else Error (Keeper_chat_operation_store.Store_unavailable (Sqlite_file.failure store.Keeper_chat_operation_store.db "list queued operations" rc))
       in
       loop [])
 ;;
@@ -518,7 +517,7 @@ let move_queued_to_front store ~now ~operation_id =
           if rc = Sqlite3.Rc.DONE then Ok (List.rev rows)
           else if rc = Sqlite3.Rc.ROW then
             let* row = Rows.operation stmt in read (row :: rows)
-          else Error (Keeper_chat_operation_store.Store_unavailable (sqlite_error store.Keeper_chat_operation_store.db "read queue order" rc)) in
+          else Error (Keeper_chat_operation_store.Store_unavailable (Sqlite_file.failure store.Keeper_chat_operation_store.db "read queue order" rc)) in
         read []) in
     match queued with
     | first :: _ when Id.equal first.operation_id operation_id -> Ok ()
@@ -577,7 +576,7 @@ let move_queued_priority_cohort_to_front store ~now ~operation_id ~predecessors 
           if rc = Sqlite3.Rc.DONE then Ok (List.rev rows)
           else if rc = Sqlite3.Rc.ROW then
             let* row = Rows.operation stmt in read (row :: rows)
-          else Error (Keeper_chat_operation_store.Store_unavailable (sqlite_error store.Keeper_chat_operation_store.db "read queue order" rc)) in
+          else Error (Keeper_chat_operation_store.Store_unavailable (Sqlite_file.failure store.Keeper_chat_operation_store.db "read queue order" rc)) in
         read []) in
     let* () =
       if List.exists (fun (row : Operation.t) ->

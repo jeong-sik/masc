@@ -1,4 +1,3 @@
-open Keeper_chat_sqlite.Transaction
 open Keeper_chat_sqlite.Store_error
 
 let prepare db ~operation sql =
@@ -12,7 +11,7 @@ let finalize db stmt result =
       let rc = Sqlite3.finalize stmt in
       if Sqlite3.Rc.is_success rc
       then Ok ()
-      else Error (Store_unavailable (sqlite_error db "finalize statement" rc))
+      else Error (Store_unavailable (Sqlite_file.failure db "finalize statement" rc))
     with
     | Sqlite3.Error detail ->
       Error (Store_unavailable ("finalize statement: " ^ detail))
@@ -44,14 +43,14 @@ let bind db stmt ~operation index data =
   let rc = Sqlite3.bind stmt index data in
   if Sqlite3.Rc.is_success rc
   then Ok ()
-  else Error (Store_unavailable (sqlite_error db operation rc))
+  else Error (Store_unavailable (Sqlite_file.failure db operation rc))
 ;;
 
 let expect_done db stmt ~operation =
   let rc = Sqlite3.step stmt in
   if rc = Sqlite3.Rc.DONE
   then Ok ()
-  else Error (Store_unavailable (sqlite_error db operation rc))
+  else Error (Store_unavailable (Sqlite_file.failure db operation rc))
 ;;
 
 
@@ -76,24 +75,24 @@ let single_int64 db ~operation sql =
   with_statement db ~operation sql (fun stmt ->
     let rc = Sqlite3.step stmt in
     if rc <> Sqlite3.Rc.ROW
-    then Error (Store_unavailable (sqlite_error db operation rc))
+    then Error (Store_unavailable (Sqlite_file.failure db operation rc))
     else
       let value = Sqlite3.column_int64 stmt 0 in
       let rc = Sqlite3.step stmt in
       if rc = Sqlite3.Rc.DONE
       then Ok value
-      else Error (Store_unavailable (sqlite_error db (operation ^ " completion") rc)))
+      else Error (Store_unavailable (Sqlite_file.failure db (operation ^ " completion") rc)))
 ;;
 
 let single_text db ~operation sql =
   with_statement db ~operation sql (fun stmt ->
     let rc = Sqlite3.step stmt in
     if rc <> Sqlite3.Rc.ROW
-    then Error (Store_unavailable (sqlite_error db operation rc))
+    then Error (Store_unavailable (Sqlite_file.failure db operation rc))
     else
       let value = Sqlite3.column_text stmt 0 in
       let rc = Sqlite3.step stmt in
       if rc = Sqlite3.Rc.DONE
       then Ok value
-      else Error (Store_unavailable (sqlite_error db (operation ^ " completion") rc)))
+      else Error (Store_unavailable (Sqlite_file.failure db (operation ^ " completion") rc)))
 ;;

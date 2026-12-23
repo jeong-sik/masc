@@ -2,8 +2,7 @@
 
     A type-safe, Eio-based execution engine embedded in MASC.
 
-    Example usage (the same provider wiring is compiled by
-    [examples/basic_agent.ml]):
+    Example usage:
     {[
       open Agent_core
 

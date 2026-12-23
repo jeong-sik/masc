@@ -535,13 +535,7 @@ let thinking_control_request_rejection
 (* Operator-facing rejection reason for an unsatisfiable thinking-control
    request, or [None] when the request is admissible. Consumed by the Complete
    path ([request_admission]; [validate_all] wraps its reason in a typed
-   [Http_client.AcceptRejected]). Until 2026-07-21 this was also shared
-   with the legacy public OpenAI-compatible body builder
-   ([Api_openai.build_openai_body_result*], removed with the rest of the
-   `Api`/`Api_openai`/`Streaming`/`Provider_intf` dispatch island), which kept
-   both wire-assembly sites rejecting the identical config with the identical
-   message instead of one honoring the [explicit_enable_receipt] and the
-   other silently dropping it. *)
+   [Http_client.AcceptRejected]). *)
 let thinking_control_request_rejection_reason
       ?anthropic_thinking_control
       (config : Provider_config.t)

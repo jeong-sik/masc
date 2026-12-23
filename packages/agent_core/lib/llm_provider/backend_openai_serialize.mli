@@ -112,8 +112,8 @@ val tool_choice_to_openai_json : Types.tool_choice -> Yojson.Safe.t
 (** [parallel_tool_calls_fields ~disable_parallel ~tools_present] returns the
     OpenAI-compatible [parallel_tool_calls] body field: [("parallel_tool_calls",
     `Bool false)] in a singleton list when parallel calls are disabled and tools
-    are present, else the empty list. Shared by the low-level request builder and
-    the agent-state-aware API layer so the wire shape is defined once. *)
+    are present, else the empty list. The Chat Completions and Responses request
+    builders both emit the field through this. *)
 val parallel_tool_calls_fields
   :  disable_parallel:bool
   -> tools_present:bool

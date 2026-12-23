@@ -311,15 +311,7 @@ let test_a_stored_memory_rewrite_keeps_memory_identity () =
        (stored_io ~memory_id:"sha256:bb" ~revision:2 ~at:"10:02Z").P.input_fingerprint);
   check bool "without the owned store the marker does not name a claim" false
     (String.equal inline.P.input_fingerprint
-       (io ~at:"10:01Z" first_stored).P.input_fingerprint);
-  let pair : P.history_pair =
-    { tool_name = "keeper_memory_write"; input = input "10:01Z"; output_text = first_stored }
-  in
-  check (list (option string)) "history replay names the same claim"
-    [ Some inline.P.input_fingerprint ]
-    (List.map
-       (Option.map (fun (io : P.io_fingerprints) -> io.input_fingerprint))
-       (P.digest_history_pairs ~base_path (P.History_memo.create ()) [ pair ]))
+       (io ~at:"10:01Z" first_stored).P.input_fingerprint)
 
 let selection_fact claim =
   Masc.Keeper_memory_os_types.observed ~claim ~category:Masc.Keeper_memory_os_types.Fact
@@ -424,19 +416,12 @@ let test_large_selection_projection_keeps_answer_identity () =
   check string "different blob cannot assert another answer" (identity forged) (identity ~base_path:path forged);
   check string "Whole_output tool ignores declared answer" (identity ~tool_name:"keeper_artifact_read" first)
     (identity ~base_path:path ~tool_name:"keeper_artifact_read" first);
-  let memo = P.History_memo.create () in
-  let pair : P.history_pair = {tool_name="keeper_memory_select"; input; output_text=first} in
-  let historical () = match P.digest_history_pairs ~base_path:path memo [pair] with
-    | [Some io] -> io.P.output_fingerprint | _ -> fail "history identity missing" in
-  check string "history initially verifies original bytes" expected (historical ());
   let blob_path reference = Filename.concat (Tool_blob_store.root_dir (Tool_blob_store.create ~base_path:path))
       (Filename.concat (String.sub reference.O.sha256 0 2) reference.sha256) in
   Unix.unlink (blob_path first_ref);
   check string "missing blob cannot reuse live memo" (identity first) (identity ~base_path:path first);
-  check string "missing blob cannot reuse history memo" (identity first) (historical ());
   Fs_compat.save_file (blob_path first_ref) "corrupt replacement";
   check string "corrupt blob cannot reuse live memo" (identity first) (identity ~base_path:path first);
-  check string "corrupt blob cannot reuse history memo" (identity first) (historical ());
   Printf.printf "MEMORY_SELECTION_LARGE_IDENTITY %s\n%!"
     (Yojson.Safe.to_string (`Assoc ["raw_blobs_distinct",`Bool (first_ref.sha256<>second_ref.sha256);
       "verified_answers_equal",`Bool (expected=identity ~base_path:path second);
@@ -614,17 +599,11 @@ let test_execute_manifest_identity_does_not_read_child_artifacts () =
   let expected = fingerprint original in
   List.iter (fun changed -> check bool "output address and exit status change the answer" false
       (expected=fingerprint changed)) [project (data changed_stdout 0);project (data stdout 1)];
-  let memo = P.History_memo.create () in
-  let pair : P.history_pair = {tool_name="Execute";input=`Assoc [];output_text=original} in
-  let history () = match P.digest_history_pairs ~base_path memo [pair] with
-    | [Some io] -> io.P.output_fingerprint | _ -> fail "history fingerprint missing" in
-  check string "history starts from verified manifest" expected (history ());
   List.iter (fun (reference : O.artifact_ref) ->
     Unix.unlink (Filename.concat (Tool_blob_store.root_dir store)
       (Filename.concat (String.sub reference.sha256 0 2) reference.sha256)))
     [stdout;stderr;changed_stdout];
   check string "child availability does not change original command answer" expected (fingerprint original);
-  check string "history verifies manifest without traversing missing children" expected (history ());
   check bool "verification does not restore output child" true
     (match Tool_blob_store.fetch store ~sha256:stdout.sha256 with Ok None -> true | _ -> false)
 

@@ -31,13 +31,6 @@ type resume_delivery = Keeper_official_client_context_projection.resume_delivery
   ; partly_held_sections : Keeper_context_layers.source list
   }
 
-type carried_summary = Keeper_official_client_context_projection.carried_summary =
-  { label : string
-  ; bytes : int
-  ; sha256_prefix : string
-  ; resent_every_resume : bool
-  }
-
 type canonical_system_guard =
   Keeper_official_client_context_projection.canonical_system_guard =
   { guard_system_prompt : string
@@ -50,7 +43,6 @@ include
     module type of Keeper_official_client_context_projection
       with type composed_context := composed_context
        and type resume_delivery := resume_delivery
-       and type carried_summary := carried_summary
        and type canonical_system_guard := canonical_system_guard
 )
 

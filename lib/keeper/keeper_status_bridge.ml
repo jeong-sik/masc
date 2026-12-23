@@ -69,8 +69,23 @@ let runtime_registry_entry (config : Workspace_utils.config) name =
   Keeper_registry.get ~base_path:config.base_path name
 ;;
 
+let trace_of (meta : keeper_meta) = Keeper_id.Trace_id.to_string meta.runtime.trace_id
+
+let trace_changed_reason = "The Keeper trace changed during this read. Refresh the Keeper."
+
+let matches_trace ~trace_id = function
+  | None -> true
+  | Some (entry : Keeper_registry.registry_entry) ->
+    String.equal trace_id (trace_of entry.meta)
+;;
+
+let matching_entry config (meta : keeper_meta) =
+  let entry = runtime_registry_entry config meta.name in
+  if matches_trace ~trace_id:(trace_of meta) entry then entry else None
+;;
+
 let runtime_phase (config : Workspace_utils.config) (meta : keeper_meta) =
-  Keeper_registry.get_phase ~base_path:config.base_path meta.name
+  Option.map (fun entry -> entry.Keeper_registry.phase) (matching_entry config meta)
 ;;
 
 let runtime_keepalive_running (config : Workspace_utils.config) (meta : keeper_meta) =
@@ -78,7 +93,8 @@ let runtime_keepalive_running (config : Workspace_utils.config) (meta : keeper_m
 ;;
 
 let runtime_keepalive_started_at (config : Workspace_utils.config) (meta : keeper_meta) =
-  Keeper_registry.started_at ~base_path:config.base_path meta.name
+  Option.map (fun (entry : Keeper_registry.registry_entry) -> entry.started_at)
+    (matching_entry config meta)
 ;;
 
 (* ── Structured blocker classification ──────────────────────── *)
@@ -159,23 +175,28 @@ let sandbox_lane_blocker_observation
 
 module Receipt = Keeper_execution_receipt
 
+let reference_turn ~trace_id registry_entry =
+  if not (matches_trace ~trace_id registry_entry) then Some Receipt.Other_trace
+  else
+    Option.bind registry_entry (fun entry ->
+      match Keeper_composite_observer.live_turn_observation entry, entry.last_completed_turn with
+      | Some live, _ ->
+        Some (Receipt.During { number = live.turn_id; started_at = live.started_at })
+      | None, Some last ->
+        Some (Receipt.After { number = last.ct_turn_id; ended_at = last.ct_ended_at })
+      | None, None -> None)
+;;
+
 let operator_actions ~trace_id ~registry_entry receipt =
-  let turn, failure_precedes_turn, intervention =
+  let turn = reference_turn ~trace_id registry_entry in
+  let failure_precedes_turn, intervention =
     match registry_entry with
-    | None -> None, None, None
-    | Some entry ->
-      let turn =
-        match Keeper_composite_observer.live_turn_observation entry, entry.last_completed_turn with
-        | Some live, _ ->
-          Some (Receipt.During { number = live.turn_id; started_at = live.started_at })
-        | None, Some last ->
-          Some (Receipt.After { number = last.ct_turn_id; ended_at = last.ct_ended_at })
-        | None, None -> None
-      in
+    | Some entry when turn <> Some Receipt.Other_trace ->
       let intervention =
         Option.bind entry.last_failure_reason (fun reason -> snd (failure_observation reason))
       in
-      turn, entry.failure_precedes_turn, intervention
+      entry.failure_precedes_turn, intervention
+    | Some _ | None -> None, None
   in
   Receipt.operator_actions ?turn ?failure_precedes_turn ~trace_id ~intervention receipt
 ;;
@@ -190,11 +211,10 @@ let blocker_of_entry config meta ~registry_entry ~latest_receipt =
   | None -> sandbox_lane_blocker_observation config meta
 ;;
 
-let trace_of (meta : keeper_meta) = Keeper_id.Trace_id.to_string meta.runtime.trace_id
-
-let read_diagnosis config (meta : keeper_meta) () =
-  Keeper_execution_receipt.observe_latest config meta.name
-  |> Keeper_execution_receipt.diagnosis_for_trace ~trace_id:(trace_of meta)
+let read_diagnosis config (meta : keeper_meta) ~registry_entry () =
+  let trace_id = trace_of meta in
+  let turn = reference_turn ~trace_id registry_entry in
+  Receipt.observe_latest config meta.name |> Receipt.diagnosis_for_trace ?turn ~trace_id
 ;;
 
 let operator_blocker_with_code ~code ((kind, reason) as decision : Receipt.operator_disposition) =
@@ -240,7 +260,8 @@ let operator_blocker = operator_blocker_with_code ~code:None
    failing and a remote lane still unavailable. Never reuse the previous
    report's timestamp, detail or signature for the new action. *)
 let visible_entry (actions : Receipt.operator_actions) registry_entry =
-  match actions.report with
+  if actions.reference = Some Receipt.Other_trace then None
+  else match actions.report with
   | Active_report _ | Unreported -> registry_entry
   | Superseded_by_receipt ->
     Option.map (fun entry -> Keeper_registry_error_tracking.with_failure_reason entry None)
@@ -302,9 +323,9 @@ let effective_fault_surface (config : Workspace_utils.config) (meta : keeper_met
     | Some entry -> entry
     | None -> runtime_registry_entry config meta.name
   in
-  effective_fault_of_entry ~entry
-    ~latest_receipt:(read_diagnosis config meta)
-    runtime_blocker
+  if not (matches_trace ~trace_id:(trace_of meta) entry) then None
+  else effective_fault_of_entry ~entry
+      ~latest_receipt:(read_diagnosis config meta ~registry_entry:entry) runtime_blocker
 ;;
 
 type runtime_reading =
@@ -315,6 +336,17 @@ type runtime_reading =
   ; receipt : Keeper_execution_receipt.latest_observation
   ; actions : Keeper_execution_receipt.operator_actions
   }
+
+let trace_changed (reading : runtime_reading) =
+  reading.actions.reference = Some Receipt.Other_trace
+;;
+
+let with_read_diagnostics reading json =
+  if not (trace_changed reading) then json
+  else
+    Dashboard_projection_read.json_with_read_diagnostics
+      { json; completeness = Partial trace_changed_reason; next_deadline_unix = None }
+;;
 
 let fault_and_keepalive ~registry_entry ~latest_receipt surface =
   let fault = effective_fault_of_entry ~entry:registry_entry ~latest_receipt surface in
@@ -333,7 +365,10 @@ let read_runtime ?receipt (config : Workspace_utils.config) (meta : keeper_meta)
     Receipt.diagnosis_for_trace ?turn:actions.reference ~trace_id receipt
   in
   let registry_entry = visible_entry actions registry_entry in
-  let blocker = blocker_with_actions config meta ~registry_entry ~latest_receipt actions in
+  let blocker =
+    if actions.reference = Some Receipt.Other_trace then None
+    else blocker_with_actions config meta ~registry_entry ~latest_receipt actions
+  in
   let surface = Option.map (fun observation -> observation.surface) blocker in
   let fault, keepalive_running = fault_and_keepalive ~registry_entry ~latest_receipt surface in
   { registry_entry; blocker; fault; keepalive_running; receipt; actions }
@@ -347,17 +382,18 @@ let observe_runtime config (meta : keeper_meta) =
 
 let runtime_blocker_observation_opt (config : Workspace_utils.config) (meta : keeper_meta) =
   match runtime_registry_entry config meta.name with
+  | Some entry when not (matches_trace ~trace_id:(trace_of meta) (Some entry)) -> None
   | Some { failure_precedes_turn = Some _; _ } ->
     (* Refresh the registry after the receipt read. The report may have
        been reasserted while the store yielded. *)
     (observe_runtime config meta).blocker
   | (Some { failure_precedes_turn = None; _ } | None) as registry_entry ->
-    blocker_of_entry config meta ~registry_entry ~latest_receipt:(read_diagnosis config meta)
+    blocker_of_entry config meta ~registry_entry ~latest_receipt:(read_diagnosis config meta ~registry_entry)
 ;;
 
 let runtime_lifecycle_reading (config : Workspace_utils.config) (meta : keeper_meta) =
   Option.map Keeper_registry.Lifecycle_reading.of_entry
-    (runtime_registry_entry config meta.name)
+    (matching_entry config meta)
 ;;
 
 let runtime_blocker_surface_opt config meta =
@@ -462,9 +498,12 @@ let attention_of_surface
   let latest_receipt () =
     Receipt.diagnosis_for_trace ?turn:actions.reference ~trace_id:(trace_of meta) receipt
   in
-  let fault, keepalive_running = fault_and_keepalive ~registry_entry ~latest_receipt runtime_blocker in
-  attention_of_surface_reading ~disposition:actions.effective
-    ~keepalive_running ~meta fault approval_queue
+  if actions.reference = Some Receipt.Other_trace then None
+  else
+    let registry_entry = visible_entry actions registry_entry in
+    let fault, keepalive_running = fault_and_keepalive ~registry_entry ~latest_receipt runtime_blocker in
+    attention_of_surface_reading ~disposition:actions.effective
+      ~keepalive_running ~meta fault approval_queue
 ;;
 
 let attention_fields_json_of
@@ -513,9 +552,9 @@ let read_approval_queue_attention (config : Workspace_utils.config) (meta : keep
 
 let attention_fields_of_reading config meta reading =
   let approval_queue = read_approval_queue_attention config meta in
-  attention_of_surface_reading ~meta ~disposition:reading.actions.effective
-    ~keepalive_running:reading.keepalive_running
-    reading.fault approval_queue
+  (if trace_changed reading then None
+   else attention_of_surface_reading ~meta ~disposition:reading.actions.effective
+          ~keepalive_running:reading.keepalive_running reading.fault approval_queue)
   |> attention_fields_json_of meta approval_queue
 ;;
 
@@ -648,6 +687,7 @@ let runtime_surface_of_reading config (meta : keeper_meta) (reading : runtime_re
      @ state_of_surface meta surface
      @ runtime_blocker_fields_json_of_surface surface
      @ attention_fields)
+  |> with_read_diagnostics reading
 ;;
 
 let runtime_surface_json config (meta : keeper_meta) =

@@ -344,6 +344,10 @@ type runtime_reading = {
 
 let read_runtime ~now config ~name (meta : keeper_meta) ~path_rest =
   let registry_entry = Keeper_registry.get ~base_path:config.Workspace.base_path meta.name in
+  if not (Keeper_status_bridge.matches_trace
+            ~trace_id:(Keeper_id.Trace_id.to_string meta.runtime.trace_id) registry_entry)
+  then None
+  else
   let registry_phase = Option.map (fun entry -> entry.Keeper_registry.phase) registry_entry in
   let lifecycle = Option.map Keeper_registry.Lifecycle_reading.of_entry registry_entry in
   let diagnostic =
@@ -373,7 +377,7 @@ let read_runtime ~now config ~name (meta : keeper_meta) ~path_rest =
     | None -> "offline"
   in
   let path_rest = Keeper_roster_row.path_rest_of_walk (path_rest ()) in
-  { registry_entry
+  Some { registry_entry
   ; lifecycle
   ; diagnostic
   ; short = { name; status; phase; health; paused = meta.paused; path_rest }
@@ -383,10 +387,11 @@ let listed_path_rest ~now ~runtime_id (meta : keeper_meta) () =
   runtime_path_rest ~keeper_name:meta.name ~now runtime_id
 
 let ready_row ~runtime_class ~now config ~name (meta : keeper_meta) ~group
-  : Keeper_roster_row.ready =
+  : Keeper_roster_row.ready option =
+  let ( let* ) = Option.bind in
   let runtime_id = Keeper_meta_contract.runtime_id_of_meta meta in
   let receipt = Keeper_execution_receipt.observe_latest config meta.name in
-  let { registry_entry; lifecycle; diagnostic; short } =
+  let* { registry_entry; lifecycle; diagnostic; short } =
     read_runtime ~now config ~name meta ~path_rest:(listed_path_rest ~now ~runtime_id meta)
   in
   let { Keeper_status_bridge.registry_entry; blocker; fault; keepalive_running; actions; _ } =
@@ -480,7 +485,7 @@ let ready_row ~runtime_class ~now config ~name (meta : keeper_meta) ~group
        ~current_trace_id:(Keeper_id.Trace_id.to_string meta.runtime.trace_id))
       .reading
   in
-  { runtime_class
+  Some ({ runtime_class
   ; name
   ; meta
   ; runtime_id
@@ -501,7 +506,11 @@ let ready_row ~runtime_class ~now config ~name (meta : keeper_meta) ~group
   ; recent_turns
   ; keepalive_running
   ; context
-  }
+  } : Keeper_roster_row.ready)
+
+let changed_trace_row ~runtime_class config name =
+  keeper_unreadable_row ~persisted_meta:None ~runtime_class config name
+    (Keeper_roster_row.Meta_unreadable Keeper_status_bridge.trace_changed_reason)
 
 let keeper_short_list_row ~runtime_class config name : Keeper_roster_row.short_row option =
   match read_effective config (Keeper_id.Keeper_name.to_string name) with
@@ -514,11 +523,9 @@ let keeper_short_list_row ~runtime_class config name : Keeper_roster_row.short_r
   | Effective_ready { meta; group = _ } ->
       let now = Time_compat.now () in
       let runtime_id = Keeper_meta_contract.runtime_id_of_meta meta in
-      Some
-        (Short_ready
-           (read_runtime ~now config ~name meta
-              ~path_rest:(listed_path_rest ~now ~runtime_id meta))
-             .short)
+      (match read_runtime ~now config ~name meta ~path_rest:(listed_path_rest ~now ~runtime_id meta) with
+       | Some reading -> Some (Short_ready reading.short)
+       | None -> Some (Short_unreadable (changed_trace_row ~runtime_class config name)))
 
 let keeper_detail_list_row ~runtime_class config name : Keeper_roster_row.row option =
   match read_effective config (Keeper_id.Keeper_name.to_string name) with
@@ -529,17 +536,18 @@ let keeper_detail_list_row ~runtime_class config name : Keeper_roster_row.row op
            (keeper_unreadable_row ~persisted_meta:persisted ?profile_group:group
               ~runtime_class config name cause))
   | Effective_ready { meta; group } ->
-      Some (Ready (ready_row ~runtime_class ~now:(Time_compat.now ()) config ~name meta ~group))
+      (match ready_row ~runtime_class ~now:(Time_compat.now ()) config ~name meta ~group with
+       | Some ready -> Some (Ready ready)
+       | None -> Some (Unreadable (changed_trace_row ~runtime_class config name)))
 
 (* Registration can end after the queue was sampled for this name. *)
 let keeper_delegate_row config name rest : Keeper_roster_row.short option =
   match read_effective config (Keeper_id.Keeper_name.to_string name) with
   | Effective_absent | Effective_unreadable _ -> None
   | Effective_ready { meta; group = _ } ->
-      let { registry_entry; short; _ } =
-        read_runtime ~now:(Time_compat.now ()) config ~name meta ~path_rest:(fun () -> rest)
-      in
-      Option.map (fun _ -> short) registry_entry
+      (match read_runtime ~now:(Time_compat.now ()) config ~name meta ~path_rest:(fun () -> rest) with
+       | Some { registry_entry = Some _; short; _ } -> Some short
+       | Some { registry_entry = None; _ } | None -> None)
 
 (* A name that is not a Keeper name has no row. *)
 let keeper_row_json ~request ~runtime_class config name =

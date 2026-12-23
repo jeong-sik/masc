@@ -287,6 +287,7 @@ let latest_turn_id ~trace_id ~reference ~(turn : Turn.t) ~latest_tool_call =
     | None, None -> Option.bind latest_tool_call from_tool
   in
   match reference with
+  | Some Keeper_row_facts.Other_trace -> None
   | Some (Keeper_row_facts.During { number; _ }) -> Some number
   | Some (After { number; _ }) -> Some (Option.value ~default:number (projected ()))
   | None -> projected ()
@@ -593,9 +594,11 @@ let collect_raw_observations ~read_pending ~read_approval_audit
     approval_queue_attention_of_projection ~base_path:config.base_path pending_approval_projection
   in
   let attention =
-    Keeper_status_bridge.attention_of_surface_reading
-      ~disposition:reading.actions.effective
-      ~keepalive_running:reading.keepalive_running ~meta reading.fault approvals
+    if Keeper_status_bridge.trace_changed reading then None
+    else
+      Keeper_status_bridge.attention_of_surface_reading
+        ~disposition:reading.actions.effective
+        ~keepalive_running:reading.keepalive_running ~meta reading.fault approvals
   in
   let observed_at_unix = Time_compat.now () in
   ( { reading
@@ -765,12 +768,21 @@ let summary_observation_inner ~read_pending ~read_approval_audit ~read_call ~pro
     | None -> Dashboard_projection_read.Complete
     | Some issue -> Partial (Turn.issue_to_wire issue)
   in
+  let completeness =
+    Dashboard_projection_read.combine_completeness turn
+      (Dashboard_projection_read.combine_completeness calls pending)
+  in
+  let completeness =
+    if Keeper_status_bridge.trace_changed raw.reading then
+      Dashboard_projection_read.combine_completeness
+        (Partial Keeper_status_bridge.trace_changed_reason) completeness
+    else completeness
+  in
   { Dashboard_projection_read.json =
-      summary_json_of_raw ~latest_tool_call ~recent_tool_calls_unavailable ~meta raw
+      (summary_json_of_raw ~latest_tool_call ~recent_tool_calls_unavailable ~meta raw
+       |> Keeper_status_bridge.with_read_diagnostics raw.reading)
   ; next_deadline_unix = None
-  ; completeness =
-      Dashboard_projection_read.combine_completeness turn
-        (Dashboard_projection_read.combine_completeness calls pending) }
+  ; completeness }
 ;;
 
 let read_approval_audit (config : Workspace.config) ~n keeper_name =
@@ -969,7 +981,11 @@ type status_observation =
 let collect_snapshot ~read_pending ~(config : Workspace.config) ~(meta : keeper_meta) =
   let meta = effective_meta_for_trust ~profile_snapshot:None ~config meta in
   let raw = collect_raw_snapshot_with_pending_reader ~read_pending ~config ~meta in
-  meta, raw, snapshot_json_of_raw ~meta raw
+  let trust =
+    snapshot_json_of_raw ~meta raw
+    |> Keeper_status_bridge.with_read_diagnostics raw.observations.reading
+  in
+  meta, raw, trust
 ;;
 
 let observe_status ~config ~meta =
@@ -989,7 +1005,8 @@ let observe_status ~config ~meta =
 let read_snapshot ~read_pending ~(config : Workspace.config) ~(meta : keeper_meta) =
   let _, raw, trust = collect_snapshot ~read_pending ~config ~meta in
   let complete =
-    Option.is_none raw.calls.unavailable
+    not (Keeper_status_bridge.trace_changed raw.observations.reading)
+    && Option.is_none raw.calls.unavailable
     && Option.is_none raw.observations.turn.issue
     && Option.is_none raw.observations.pending_approval_projection.error
   in
@@ -1003,8 +1020,11 @@ let snapshot_json ~(config : Workspace.config) ~(meta : keeper_meta) =
   let cache_key = cache_identity ~config ~meta, approval_revision in
   let now = Time_compat.now () in
   match Snapshot_cache.get ~now cache_key with
-  | Some value -> value
-  | None ->
+  | Some value when
+      Keeper_status_bridge.matches_trace
+        ~trace_id:(Keeper_id.Trace_id.to_string meta.runtime.trace_id)
+        (Keeper_registry.get ~base_path:config.base_path meta.name) -> value
+  | Some _ | None ->
     let value, complete =
       read_snapshot ~config ~meta
         ~read_pending:Keeper_approval_queue.list_pending_dashboard_json_for_workspace

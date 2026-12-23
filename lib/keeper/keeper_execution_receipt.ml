@@ -879,6 +879,7 @@ type latest_observation =
   }
 
 type reference_turn = Keeper_row_facts.reference_turn =
+  | Other_trace
   | During of { number : int; started_at : float }
   | After of { number : int; ended_at : float }
 

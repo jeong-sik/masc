@@ -400,6 +400,7 @@ let observed_roster config (entry : Masc.Keeper_registry.registry_entry) =
   Masc.Keeper_tool_surface_ops.ready_row ~runtime_class:"keeper"
     ~now:(Time_compat.now ()) config
     ~name:(Result.get_ok (Keeper_id.Keeper_name.of_string entry.name)) entry.meta ~group:None
+  |> Option.get
 ;;
 
 let test_effect_after_failure_streak () =
@@ -996,6 +997,63 @@ let test_trust_cache ~compact () =
   Alcotest.(check (option string)) "the first trace has an alert"
     (Some "effect_review_required") (shown first);
   Alcotest.(check (option string)) "the new trace cannot reuse that alert" None (shown next)
+;;
+
+let test_status_after_trace_change () =
+  let name = "changed-during-read" in
+  with_turn_sources name @@ fun config _ append _ ->
+  let module Registry = Masc.Keeper_registry in
+  let base_path = config.base_path in
+  let before = make_meta name in
+  let trace_id = Result.get_ok (Keeper_id.Trace_id.of_string "old-owner") in
+  let stale = { before with runtime = { before.runtime with trace_id } } in
+  append (effect_receipt ~trace:"old-owner" ~turn:7 ~ended_at:"2026-06-01T00:00:07Z"
+    ~reason:"terminal_effect_failed" ~code:"prior");
+  let snapshot () = K.observe_status ~config ~meta:stale in
+  let check () =
+    let open Yojson.Safe.Util in
+    let current = snapshot () in
+    let summary = K.summary_observation ~config ~meta:stale in
+    let roster = Masc.Keeper_tool_surface_ops.ready_row ~runtime_class:"keeper"
+        ~now:(Time_compat.now ()) config ~name:(Result.get_ok (Keeper_id.Keeper_name.of_string name))
+        stale ~group:None in
+    Alcotest.(check bool) "another trace cannot yield a ready roster row" true (Option.is_none roster);
+    Alcotest.(check (option string)) "partial detail" (Some "partial")
+      (current.trust |> member "projection_diagnostics" |> member "read_completeness" |> to_string_option);
+    Alcotest.(check bool) "the old receipt stays historical even without a live turn" true
+      (member "operator_disposition" current.trust = `Null);
+    Alcotest.(check bool) "do not combine another trace's turn with this one" true
+      (member "turn_id" current.trust = `Null);
+    Alcotest.(check bool) "another owner's failure is not ours" true
+      (Option.is_none current.reading.registry_entry && Option.is_none current.reading.blocker);
+    Alcotest.(check bool) "the summary must not fill a complete cache" true
+      (match summary.completeness with Partial _ -> true | Complete -> false);
+    Alcotest.(check bool) "the history survives the incomplete read" true
+      (member "latest_receipt" current.trust <> `Null)
+  in
+  check ();
+  let observation_token = Masc.Keeper_turn_observation_token.fresh () in
+  Registry.mark_turn_started ~observation_token ~turn_id:8 ~base_path ~wake:Registry.Chat_request name;
+  Registry.set_failure_reason ~base_path name
+    (Some (Registry.Turn_configuration_error
+      { code = "invalid"; field = None; detail = "other trace" }));
+  Fun.protect ~finally:(fun () -> Registry.mark_turn_finished ~observation_token ~base_path name)
+    check
+;;
+
+let test_duplicate_clocks () =
+  let module Timeline = Masc.Keeper_runtime_trust_timeline in
+  let check_none = Alcotest.(check (option (float 0.))) in
+  List.iter (fun (first, second) ->
+    let repeated key = [key, `Float first; key, `Float second] in
+    check_none "a repeated primary clock cannot fall through to the fallback" None
+      (Timeline.decision_time (`Assoc (repeated "ts_unix" @ [ "wall_clock", `Float second ])));
+    check_none "a repeated fallback clock is not evidence" None
+      (Timeline.decision_time (`Assoc (repeated "wall_clock"))))
+    [1., 3.; 3., 1.; 2., 2.];
+  let at = `String "2026-06-01T00:00:00Z" in
+  check_none "receipt timestamps must also be unique" None
+    (Timeline.receipt_time (`Assoc ["ended_at", at; "ended_at", at]))
 ;;
 
 let test_current_decision_events () =
@@ -2711,6 +2769,8 @@ let () =
         ; Alcotest.test_case "a previous trace is history" `Quick test_old_trace_is_history
         ; Alcotest.test_case "ambiguous trace is not legacy" `Quick test_ambiguous_trace_does_not_replace_review
         ; Alcotest.test_case "tool fallback respects trace" `Quick test_tool_trace_fallback
+        ; Alcotest.test_case "a replaced registry is not an absent registry" `Quick test_status_after_trace_change
+        ; Alcotest.test_case "time fallback requires a unique clock" `Quick test_duplicate_clocks
         ; Alcotest.test_case "detail cache isolates traces" `Quick (test_trust_cache ~compact:false)
         ; Alcotest.test_case "compact cache isolates traces" `Quick (test_trust_cache ~compact:true)
         ; Alcotest.test_case "current decision events" `Quick test_current_decision_events

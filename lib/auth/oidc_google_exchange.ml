@@ -96,23 +96,17 @@ let fetch ~(get : Login_transport.get) ~url ~unavailable =
   | Ok answer -> Ok answer
 ;;
 
-let string_member name members =
-  match List.assoc_opt name members with
-  | Some (`String value) -> Some value
-  | Some (`Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `List _ | `Assoc _) | None -> None
-;;
-
 let endpoints_of_document body =
-  match Yojson.Safe.from_string body with
-  | exception Yojson.Json_error _ -> Error (Discovery_malformed "JSON object")
-  | `Assoc members ->
+  match Login_transport.json_object body with
+  | None -> Error (Discovery_malformed "JSON object")
+  | Some document ->
     let url name =
-      match string_member name members with
+      match Json_util.get_string document name with
       | Some url when Login_transport.is_https_url url -> Ok url
       | Some _ | None -> Error (Discovery_malformed name)
     in
     let* () =
-      match string_member "issuer" members with
+      match Json_util.get_string document "issuer" with
       | Some issuer when Oidc_google.is_issuer issuer -> Ok ()
       | Some _ | None -> Error (Discovery_malformed "issuer")
     in
@@ -120,7 +114,6 @@ let endpoints_of_document body =
     let* token_endpoint = url "token_endpoint" in
     let* jwks_uri = url "jwks_uri" in
     Ok { authorization_endpoint; token_endpoint; jwks_uri }
-  | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> Error (Discovery_malformed "JSON object")
 ;;
 
 let endpoints ~get cache ~now_ms =
@@ -162,13 +155,6 @@ let authorization_url
       ]
 ;;
 
-let json_members body =
-  match Yojson.Safe.from_string body with
-  | exception Yojson.Json_error _ -> None
-  | `Assoc members -> Some members
-  | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> None
-;;
-
 let id_token_of_code ~(post : Login_transport.post) endpoints (client : Login_client.t) ~code ~code_verifier =
   let body =
     Login_transport.form
@@ -177,12 +163,15 @@ let id_token_of_code ~(post : Login_transport.post) endpoints (client : Login_cl
        @ [ "code_verifier", code_verifier ])
   in
   let headers = [ "content-type", "application/x-www-form-urlencoded"; "accept", "application/json" ] in
+  let string_member body name =
+    Option.bind (Login_transport.json_object body) (fun answer -> Json_util.get_string answer name)
+  in
   match post ~url:endpoints.token_endpoint ~headers ~body with
   | Error detail -> Error (Token_unavailable detail)
   | Ok { status; body; _ } when status <> http_ok ->
-    Error (Token_refused { status; error = Option.bind (json_members body) (string_member "error") })
+    Error (Token_refused { status; error = string_member body "error" })
   | Ok { body; _ } ->
-    (match Option.bind (json_members body) (string_member "id_token") with
+    (match string_member body "id_token" with
      | Some token when String.length token <= Login_transport.max_answer_bytes -> Ok token
      | Some _ | None -> Error Token_answer_malformed)
 ;;

@@ -18,6 +18,10 @@ type post = url:string -> headers:(string * string) list -> body:string -> (resp
     is to pass the same bound to the shared HTTP client. *)
 val max_answer_bytes : int
 
+(** The JSON object that the body of an answer holds. [None] for a body that
+    is not JSON or holds another JSON value. *)
+val json_object : string -> Yojson.Safe.t option
+
 (** An [https] URL with a host and no query or fragment. Provider endpoints and
     the redirect URI of a client follow this rule. A malformed URI that the
     parser cannot represent is rejected. *)

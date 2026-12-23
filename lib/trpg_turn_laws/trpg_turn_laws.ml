@@ -574,10 +574,13 @@ let read same same_end t one =
            | Some _ -> Misread Over
            | None ->
              if Nat.eqb number (Stdlib.Int.succ t.round)
-             then Reads { round = number; choices = offers; party = t.party;
-                    whole = t.whole; declared = []; closed = false; counted =
-                    t.counted; next = Nothing_asked; question = t.question;
-                    decided = None; end_told = t.end_told; ended = false }
+             then if Nat.leb (Stdlib.Int.succ 0) offers
+                  then Reads { round = number; choices = offers; party =
+                         t.party; whole = t.whole; declared = []; closed =
+                         false; counted = t.counted; next = Nothing_asked;
+                         question = t.question; decided = None; end_told =
+                         t.end_told; ended = false }
+                  else Misread No_such_choice
              else Misread Another_round)
         | End_told number ->
           (match t.decided with

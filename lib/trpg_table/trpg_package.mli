@@ -13,7 +13,8 @@ type bounds = private {
 
 type t = private {
   bounds : bounds;
-  narration : Yojson.Safe.t;  (** [schemas/narrate.json]. *)
+  scene : Yojson.Safe.t;  (** The schema of a narrated scene, in [schemas/narrate.json]. *)
+  epilogue : Yojson.Safe.t;
   rulesets : Trpg_ruleset.catalog;
   themes : string list;
   default_theme : string;

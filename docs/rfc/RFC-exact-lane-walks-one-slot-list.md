@@ -3,7 +3,7 @@ rfc: "exact-lane-walks-one-slot-list"
 title: "An exact lane walks one slot list in the order it is written"
 status: Draft
 created: 2026-09-28
-updated: 2026-12-19
+updated: 2026-12-23
 author: claude
 supersedes: []
 superseded_by: null
@@ -87,33 +87,30 @@ lane 은 `librarian_exact`(working-context pass)이고, 센 값은 `completion.s
 
 ### 3.1 슬롯은 runtime 을 가리키는 id 하나다
 
-lane 은 `slots` 하나만 적는다. 적힌 순서가 시도 순서다.
+lane 은 `steps` 하나만 적는다. 칸마다 답하는 계정까지 펼친 것이 슬롯 목록이다. 적힌 순서가 시도 순서다. `cli_slots` 는 hard cut 이라 모르는 키로 거절된다.
 
 ```toml
 [runtime.exact_output_lanes.librarian_exact]
-slots = [
-  "glm-coding.glm-5.3-flash",
-  "claude_code_a.claude-haiku-5-5",
-  "openai-responses.gpt-5-6-luna",
+steps = [
+  { service = "glm-coding", model = "glm-5.3-flash" },
+  { service = "claude-code", model = "claude-haiku-5-5" },
+  { service = "openai-responses", model = "gpt-5.6-luna" },
 ]
 ```
 
-`cli_slots` 키는 hard cut 이다. 새 binary 는 이 키를 모르는 키로 보고 로드를 거절한다.
+### 3.2 종류는 답하는 계정에서 나온다
 
-### 3.2 종류는 id 가 가리키는 runtime 에서 나온다
-
-로드 검사는 id 를 runtime 표에서 찾는다. target 목록에서 찾지 않는다.
 - target 목록은 로드 뒤 registry 를 publish 할 때 만들어진다.
 - 기한 설정이 빠진 슬롯은 target 에서 빠지지만 boot 에서 degraded 로 남는다.
 
 종류는 api format 으로 정한다(`Runtime_schema.exact_slot_kind_of_api_format`). 결과는 목록 이름이 아니라 종류다.
 
-| id 가 가리키는 것 | 처리 |
+| 칸에 답하는 계정 | 처리 |
 |---|---|
-| 공식 클라이언트 runtime(Claude Code, Codex, ACP host) | CLI slot. ACP host 는 출력 스키마를 받는 통로가 없다. 스키마 안내문을 프롬프트 끝에 붙이고 답의 JSON 을 엄격하게 읽는다(Q11) |
-| Agent Core runtime(Messages, Chat Completions, Ollama, Gemini, Vertex) | HTTP slot. 기한 설정이 빠졌으면 지금처럼 degraded 로 보인다 |
-| 선언은 됐지만 꺼진 binding·provider | 받지 않고 `dropped` 로 보인다. 사유는 "disabled" (Q5) |
-| 아무것도 가리키지 않음 | 로드 오류 (Q4) |
+| 공식 클라이언트(Claude Code, Codex, ACP host) | CLI slot. ACP host 는 출력 스키마를 받는 통로가 없다. 스키마 안내문을 프롬프트 끝에 붙이고 답의 JSON 을 엄격하게 읽는다(Q11) |
+| Agent Core 가 부르는 서비스(Messages, Chat Completions, Ollama, Gemini, Vertex) | HTTP slot. 기한 설정이 빠졌으면 지금처럼 degraded 로 보인다 |
+| 꺼진 계정 | 받지 않고 `dropped` 로 보인다. 사유는 "disabled" (Q5) |
+| 없는 계정이나 서비스 | 저장이 거절된다 (Q4) |
 
 ### 3.3 walker 하나, 걸음 하나에 slot 하나
 
@@ -274,19 +271,16 @@ standalone lane projection 은 schema 를 `masc.standalone_llm_lanes.v3` 로 올
 - `selected_slots`(slot 별 run 수)와 `runs_without_slot` 은 slot id 로 세므로 그대로 둔다.
 - `/api/v1/runtime/resolved` 의 `exact_slot_group`(`"slots" | "cli_slots" | null`)은 `exact_slot_kind`(`"http" | "cli"`)로 바꾼다. 모든 runtime 이 둘 중 하나다(Q11).
 
-TUI 와 대시보드는 목록 하나를 그린다.
-- 줄마다 `[HTTP]` 또는 `[CLI]` 를 붙인다.
-- `J`/`K`(대시보드는 ↑/↓)는 종류와 상관없이 순서를 바꾼다. 「Reorder within a group」 거절은 지운다.
-- slot 을 더할 때 고르는 「HTTP tail」·「CLI tail」은 「목록 끝」 하나가 된다.
+TUI 와 대시보드는 「모델」 화면의 「내부 작업」에 작업마다 칸을 적힌 순서대로 그린다. 칸은 종류와 상관없이 옮긴다.
 
 TUI 디코더와 대시보드는 wire 필드를 엄격하게 읽는다. 그래서 서버, TUI, 대시보드는 같은 PR 에 들어가 함께 배포된다.
 
-쓰기 쪽(`append`/`drop`/`move`/`set_exact_output_lane_slots`, routing API)은 목록 하나를 다룬다. `exact_slot_list` 타입은 지운다.
+쓰기(`POST /api/v1/runtime/models`)는 작업의 칸 목록을 통째로 받는다.
 
 ### 3.10 verifier
 
 verifier 는 agent_core flow 가 아니라 도구 호출(`report_review_verdict`)로 판정을 받는다. 그래서 3.3 의 walker 를 쓰지 않는다.
-- 선언은 3.1 의 `slots` 하나다. 슬롯마다 하는 입장 검사(`verifier_runtime_admission`)는 그대로다.
+- 선언은 3.1 의 `steps` 하나다. 슬롯마다 하는 입장 검사(`verifier_runtime_admission`)는 그대로다.
 - `verifier_exact_lane_slots` 는 지금 HTTP id 뒤에 CLI id 를 붙인다. 적힌 순서 하나를 돌려주게 바꾼다.
 - 순서는 3.5 의 규칙을 쓴다. 지금 verifier 는 선호 순서도 쉬는 slot 규칙도 쓰지 않는다.
 - 3.6 의 자리 규칙은 verifier 에 걸지 않는다(7장).
@@ -387,15 +381,15 @@ verifier 는 agent_core flow 가 아니라 도구 호출(`report_review_verdict`
   - run 기록은 하나이고 `selected_slot` 이 맞다.
 - **3층 하네스**: 옮기는 lane 의 기존 시험이 Q7·Q1 이 바꾸는 단언 말고는 그대로 초록이다.
 - **Board partition 전이**: `visit` 합타입의 모든 쌍을 전이 표 시험으로 적는다. HTTP 실패 → CLI bind → CLI 실패 → 다음 HTTP bind 가 모두 지나야 한다.
-- **로드 검사**: 3.2 표의 줄마다 시험 하나다. `cli_slots` 키는 거절된다. 한 계정의 CLI binding 이 서로 다른 `max-concurrent` 를 적으면 거절된다.
-- **TUI**: CLI slot 을 HTTP slot 위로 옮기면 그 순서의 `move` 요청이 간다.
+- **로드 검사**: 3.2 표의 줄마다 시험 하나다.
+- **쓰기**: CLI 칸을 HTTP 칸 위로 옮긴 저장은 그 순서 그대로 파일에 남는다.
 - **운영 canary**: 운영자가 `librarian_exact` 에서 구독 CLI slot 을 토큰 과금 slot 앞에 둔다. 하루 동안 `selected_slot` 분포를 1.1 과 견준다.
 
 ## 9. 참고한 것
 
 - LiteLLM Router: 서로 다른 provider 의 deployment 를 `order` 하나로 줄 세운다. cooldown 중인 deployment 는 잠시 후보에서 빠진다(https://docs.litellm.ai/docs/routing, 2026-09-28 확인).
 - OpenRouter provider routing: `provider.order` 로 순서를 적고, `allow_fallbacks` 로 목록 밖으로 넘어갈지 정한다(https://openrouter.ai/docs/guides/routing/model-fallbacks).
-- masc Keeper 레인과 Fusion 자리: HTTP 와 CLI runtime 을 한 후보 목록에 섞어 적는다.
+- masc Keeper 의 순서와 Fusion 자리: HTTP 와 CLI 를 한 목록에 섞어 적는다.
 - `RFC-one-slot-fault-judgment-for-every-walk.md`: 실패가 누구의 사정인지 판정 하나. exact 걸음은 「결과 모름」을 넘김으로 바꾼다(Q1).
 - `RFC-exact-request-waits-only-for-a-seat.md`: 자리 걷기. 이 개정이 그 CLI 규칙(§2)을 바꾼다(Q7).
 - 이슈 #37138, #37676, PR #39718, #39740, #43057, #52995, #53014, #53025.

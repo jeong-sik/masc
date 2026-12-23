@@ -89,7 +89,7 @@ Candle 전용 정책 편집 화면, 환불·재판매·미귀속 판정 재개. 
 | CND-CFG-06 | appraiser 장애 시 어떤 경제 동작을 유지할지 명시한다. balance/catalog/purchase/equip/gift/grant는 appraiser 가용성을 보지 않고, 새 평가와 정산만 기다린다 | 구현 |
 | CND-CFG-07 | 설정을 다시 읽되 과거 금액·가격·배분·감쇠 구간을 현 설정으로 덮어쓰지 않는다. 읽기 관측과 정책 발행을 구별한다 | 구현. 과거 정산 의미 검증은 LED-07 |
 | CND-CFG-08 | shop.pricing 생략/Fixed와 Supply_scaled를 구별한다. 후자는 양의 target, min/max 범위·순서, down/up rounding을 검증한다 | 구현. 코드 기본 Fixed/down, ratio 상한 10000 및 active 기준은 4절의 현재 정책 |
-| CND-CFG-09 | config 오류는 Candle 사유로 드러나며 임의 활성화하지 않는다. 별도 Candle config 오류와 runtime lane 선언 오류의 서버 부팅 영향을 구별한다 | 구현. 모든 runtime.toml 오류에서 서버가 뜬다고 보장하지 않음 |
+| CND-CFG-09 | config 오류는 Candle 사유로 드러나며 임의 활성화하지 않는다. 별도 Candle config 오류와 `runtime.toml` 작업 표 오류의 서버 부팅 영향을 구별한다 | 구현. 모든 runtime.toml 오류에서 서버가 뜬다고 보장하지 않음 |
 
 ### 3.3 원장·정확성·내구성
 

@@ -57,18 +57,16 @@ admission. Completion arrives as a stimulus.
 
 ## Who can fork and when
 
-A Keeper can fork when it is an active operator Keeper and its assigned
-model route can run isolated work without tools. A person Keeper never
+A Keeper can fork when it is an active operator Keeper and the order it
+uses has a step on an account that is on. A person Keeper never
 forks. One check answers this for both the tool list and every new start.
 
-- Use a runtime lane with a candidate supporting `Native_none` and an
-  isolated session. Agent Core, Claude Code and eligible ACP candidates can
-  run these requests. The adapter excludes ACP drivers that keep sessions
-  in the server home and Codex App Server candidates that cannot enforce
-  this tool posture. It uses the Keeper's assigned lane and account rules,
-  including eligible fallback candidates. Being able to fork does not
-  guarantee an available account, model capacity, or that a given model
-  will follow the decision format.
+- HTTP services and official clients can both run a fork. A client gets none of
+  its own tools and keeps no session of the fork. Codex needs codex-cli 0.179.0
+  or later: with an older one the fork goes on to the next step. A fork calls
+  the steps of the Keeper's order in turn, under the same account rules. Being
+  able to fork does not guarantee an available account, model capacity, or that
+  a given model will follow the decision format.
 - A channel reply (Slack, Discord) or a radio panel invitation forks only
   while the Keeper is busy: its own turn is running or an operation is
   queued. An idle Keeper answers in its ordinary turn or ordinary intake,
@@ -96,13 +94,13 @@ The runner does not count forks per Keeper. A fork's model request goes
 through the Keeper's runtime, and that runtime's limit decides how many
 run at once.
 
-- Agent Core runtimes wait in the provider admission queue. The process
+- HTTP accounts wait in the provider admission queue. The process
   keeps one queue per endpoint and credential. See
   [provider admission](provider-admission-fairness.md).
-- Official-client runtimes (Claude Code, ACP) take the same account seats
-  (`max-concurrent`) that exact lanes take. A fork waits for a seat with the
-  standalone verdicts and only as long as a Keeper turn waits for its call
-  slot. A Codex app server cannot run a fork.
+- Official clients (Claude Code, Codex, ACP) take the same account seats
+  (`max-concurrent`) that MASC's own jobs take. A fork waits for a seat with
+  those jobs and only as long as a Keeper turn waits for its call
+  slot.
 - Forks in the same room, conversation or ordering key run one at a time.
 
 ### Stop new forks
@@ -194,10 +192,10 @@ the prompt. Agent Core checks at the HTTP POST boundary, including token
 count and cache creation. If the provider needs a shared account claim,
 the worker rechecks after recovering previous settlements and before
 starting the claim. The claim itself can take time. After that handoff,
-a successful grant commits the send. Each check compares the effective
-candidate bindings for the original Keeper. Changing a binding under the
-same lane name invalidates the walk. The first refusal closes this model walk, including retries on another
-candidate. A fresh reservation can start a new walk. None of these checks
+a successful grant commits the send. Each check compares what the order of the
+original Keeper calls. Changing a step or its account under the same order name
+ends the walk. The first refusal closes this walk, including tries at another
+step. A fresh reservation can start a new walk. None of these checks
 recall material already released to a client or provider.
 
 The station uses its ordinary approval and voice pipeline. A recorded
@@ -308,7 +306,7 @@ The journal includes prompts and replies. The inspector omits them.
 Deleting either side can destroy replay evidence. Do not use an older
 binary that cannot decode pending fork completions.
 
-Compare matched channel, guest, model lane and review requirements.
+Compare matched channel, guest, model order and review requirements.
 Distinguish overlap with a pre-existing parent turn. Record creation,
 receipt, first execution, editorial decision, confirmed recording and
 actual playout separately. Report late, missing, withdrawn and rejected

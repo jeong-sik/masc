@@ -1,9 +1,10 @@
 /**
  * The foot of the screen: that something is on its way, what was just saved with the way back, and what became of a
- * change that no card stands for, such as a limit for all orders.
+ * change that no card stands for, such as a limit for all orders, or an account that was not connected.
  */
 
 import { html } from '../../lib/html'
+import { ConnectNote } from './connect/connect-window'
 import { CardNote } from './save-note'
 import { UndoBar } from './undo-bar'
 
@@ -26,7 +27,7 @@ function keepClear(lines: HTMLElement | null) {
 export function Foot() {
   return html`
     <div className="mdl-foot">
-      <div ref=${keepClear} className="mdl-foot-lines"><${CardNote} spot="foot" /><${UndoBar} /></div>
+      <div ref=${keepClear} className="mdl-foot-lines"><${CardNote} spot="foot" /><${ConnectNote} /><${UndoBar} /></div>
     </div>
   `
 }

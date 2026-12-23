@@ -1,0 +1,69 @@
+import { expect, it, vi } from 'vitest'
+import { ok } from '../../../lib/result'
+import { fakeLineServer } from '../../../test-support/model-line'
+import { makeSettings } from '../../../test-support/model-settings'
+import { createSaveLine } from '../save-line'
+import type { FlowServer } from './connect-flow'
+import { foundRow, inPlace, openConnectSession } from './connect-session'
+import type { Found } from './connections-read'
+import type { signIn } from './sign-in'
+
+const found = (service: string, login: string | null = null): Found => ({ service, label: service, way: { kind: 'own_login', variable: null }, login, sameLoginAs: [] })
+
+it('keeps what was found in its place, with what was connected here, and puts what is new last', () => {
+  const [codex, claude, glm] = [found('codex'), found('claude-code'), found('glm')]
+  const again = found('claude-code', 'ada@example.test')
+
+  expect(inPlace([codex, claude, glm], [found('kimi'), again], (row) => row === foundRow(codex))).toEqual([codex, again, found('kimi')])
+})
+
+/** The parts of a server that a test does not come to are never answered. */
+function serverWith(over: Partial<FlowServer>): FlowServer {
+  const settings = fakeLineServer(makeSettings())
+  return {
+    stored: settings.stored,
+    save: settings.save,
+    line: createSaveLine(settings),
+    connect: vi.fn(),
+    replaceKey: vi.fn(),
+    say: vi.fn(),
+    check: vi.fn(),
+    signIn: vi.fn(),
+    ...over,
+  }
+}
+const PLAIN = { plan: { kind: 'left_out' }, first: null } as const
+
+it('does not go on from a login that was done once it is connected from the list', async () => {
+  const kept: Found = { ...found('codex'), way: { kind: 'kept_login', id: 'k1' } }
+  const session = openConnectSession(serverWith({
+    connect: vi.fn()
+      .mockResolvedValueOnce({ kind: 'failed', message: 'busy' })
+      .mockResolvedValue({ kind: 'done', value: { account: 'codex-1', warnings: [] } }),
+    signIn: async () => ({ kind: 'done', id: 'l1' }),
+  }), async () => ok({ found: [kept], services: [], ownServer: null }))
+  const login = () => session.flow.rows.value.get('service/codex')?.finishedLogin
+  await session.flow.signIn('service/codex', 'codex', PLAIN)
+  await vi.waitFor(() => { expect(session.look.value.connections?.found).toEqual([kept]) })
+  expect(login()).toBe('l1')
+  await session.flow.connect(foundRow(kept), { ...PLAIN, connecting: { service: 'codex', with: { kept_login: 'k1' } } })
+  expect(login()).toBeNull()
+})
+
+it('ends the login of a row when another one is unfolded, and does not connect what it had begun', async () => {
+  const connect = vi.fn()
+  const seen: AbortSignal[] = []
+  const running: typeof signIn = (_who, { signal }) => new Promise((resolve) => {
+    seen.push(signal)
+    signal.addEventListener('abort', () => resolve({ kind: 'stopped' }))
+  })
+  const session = openConnectSession(serverWith({ connect, signIn: running }), async () => ok({ found: [], services: [], ownServer: null }))
+  session.unfold('service/codex')
+  const login = session.flow.signIn('service/codex', 'codex', PLAIN)
+  session.unfold('service/claude-code')
+  await login
+
+  expect(seen.map((signal) => signal.aborted)).toEqual([true])
+  expect(session.flow.rows.value.get('service/codex')?.phase).toEqual({ kind: 'idle' })
+  expect(connect).not.toHaveBeenCalled()
+})

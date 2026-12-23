@@ -12,16 +12,11 @@ module Offered_jacks = Patchbay_offered_jacks
 (* type given to Schema.enum MUST contain only 0-argument constructors.      *)
 (* ------------------------------------------------------------------------- *)
 
-type member_status =
+type member_status = Patchbay_engine.member_status =
   | Member_idle
   | Member_busy
   | Member_stopped
 [@@deriving enumerate]
-
-let member_status_of : Patchbay_engine.member_status -> member_status = function
-  | Patchbay_engine.Member_idle -> Member_idle
-  | Patchbay_engine.Member_busy -> Member_busy
-  | Patchbay_engine.Member_stopped -> Member_stopped
 
 let member_status_name = function
   | Member_idle -> "IDLE"
@@ -55,18 +50,12 @@ let utility_kind_name = function
   | Utility_fusion_final -> "FUSION_FINAL"
   | Utility_fusion_output -> "FUSION_OUTPUT"
 
-type wake_mode =
+type wake_mode = Patchbay_first_class.wake_mode =
   | Wake_steer
   | Wake_now
   | Wake_at_tick
   | Wake_carry
 [@@deriving enumerate]
-
-let wake_mode_of = function
-  | Patchbay_first_class.Wake_steer -> Wake_steer
-  | Patchbay_first_class.Wake_now -> Wake_now
-  | Patchbay_first_class.Wake_at_tick -> Wake_at_tick
-  | Patchbay_first_class.Wake_carry -> Wake_carry
 
 let wake_mode_name = function
   | Wake_steer -> "STEER"
@@ -691,8 +680,7 @@ let project_group ~base_path ~member_names (group : Keeper_group_config.t) :
     |> List.map (fun name ->
            {
              member_name = name;
-             member_status =
-               member_status_of (Patchbay_runtime.keeper_status ~base_path name);
+             member_status = Patchbay_runtime.keeper_status ~base_path name;
            })
   in
   {
@@ -1202,7 +1190,7 @@ let project_patch ~installed ~all_patches ~(passages : passages) ~loop_of
           from_jack = cable.from_jack;
           from_jack_produced = rings cable.from_jack;
           to_jack = cable.to_jack;
-          cable_wake = wake_mode_of cable.wake;
+          cable_wake = cable.wake;
           when_filter = Patchbay_toml.filter_to_string cable.filter;
           cable_exclude_actor = cable.exclude_actor;
           cable_gate = Option.map Patchbay_toml.gate_to_string cable.gate;

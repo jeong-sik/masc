@@ -2652,7 +2652,7 @@ head 하나와 턴 기록 하나, 그 기록을 읽는 쪽이다. 메시지는 �
 | 메시지 codec 이 옛 빌드가 쓴 object 를 같은 바이트로 되돌려 주는지 | 아니면 purge 가 건드리지 않은 메시지의 digest 가 바뀐다. 시험은 풀어낸 값이 아니라 저장된 digest 를 견준다 | purge 층(L8) |
 | bundle 이 다른 object 를 가리키는지 | 가리키면 sweep 이 줄의 bundle 에서 그 object 까지 따라가야 한다 | purge 층(L8) |
 | Librarian 의 프롬프트를 파일에서 읽는 경우, 그 파일이 바뀐 것을 알리는 신호가 있는지 | 없으면 손으로 고친 프롬프트는 재시작 때 보인다. 설계는 그렇게 적었다 | 묻기 층(L6) |
-| Codex 가 tool 을 쓰지 않고 알린 창 넘침이 생성 전의 거절인지. Codex 에는 응답을 냈는지 알리는 칸이 없다. 지금 코드의 읽기(`refused_for_input_size`)를 따랐다 | 생성 뒤의 넘침이면 `Window_reached` 여야 한다. `Input_too_large` 로 읽으면 한 항목에서 그 slot 이 「입력이 크다」 쪽에 선다 | 폭과 바닥 층(L7). slot 마다 창을 넘는 질문을 한 번 보내 타입 있는 결과를 기록한다 |
+| Codex 가 tool 을 쓰지 않고 알린 창 넘침이 생성 전의 거절인지. Codex 에는 응답을 냈는지 알리는 칸이 없다. 지금 코드의 읽기(`Exact_lane_slot_visit`)를 따랐다 | 생성 뒤의 넘침이면 `Window_reached` 여야 한다. `Input_too_large` 로 읽으면 한 항목에서 그 slot 이 「입력이 크다」 쪽에 선다 | 폭과 바닥 층(L7). slot 마다 창을 넘는 질문을 한 번 보내 타입 있는 결과를 기록한다 |
 | 운영 lane 의 slot 가운데 Agent-Core 가 보내기 전에 세는 것이 어느 것인지, 창 넘침 code 를 문서로 정한 provider 가 어느 것인지. opencode 와 tinker slot 이 어느 wire codec 을 쓰는지도 읽지 않았다. 코드에서 provider 쪽 넘침을 타입으로 만드는 codec 이 GLM 하나라는 것만 확인했다 | 크기를 타입으로 말하지 않는 slot 이 운영 lane 에 남으면 그 lane 은 한 항목 아래의 단계에 닿지 않고 E4 나 W1 에서 선다 | Agent-Core 층(L2)의 slot 별 측정 표 |
 | slot 결과 표의 생성자 176개 가운데 실제로 Exact 경로에 닿는 것이 어느 것인지. 표는 타입에서 만들었고 호출 경로를 따라가지 않았다 | 닿지 않는 생성자의 행은 쓰이지 않을 뿐이다. 닿는데 갈래가 틀린 행은 폭을 잘못 줄이거나 줄이지 않는다 | 끝맺음 타입 층(L2)과 묻기 층(L6). 생성자마다 분류 시험 |
 | 계정별 Claude API provider 는 catalog 행이 없어 Exact slot 이 되지 못한다는 것. 다른 작업이 찾은 사실이고 여기서 확인하지 않았다(#53022) | Librarian lane 에 그런 provider 를 선언할 수 없다 | 그 작업의 RFC |

@@ -256,10 +256,6 @@ val all_of_operator_disposition_reason : operator_disposition_reason list
 val operator_disposition_reason_to_string : operator_disposition_reason -> string
 (** The [operator_disposition_reason] field of the receipt JSON. *)
 
-val operator_disposition_reason_of_string : string -> operator_disposition_reason option
-(** [None] for a string {!operator_disposition_reason_to_string} never
-    writes. *)
-
 val receipt_operator_disposition :
   Yojson.Safe.t ->
   (operator_disposition_kind * operator_disposition_reason) option

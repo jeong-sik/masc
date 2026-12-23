@@ -11,7 +11,6 @@ let embed (value : Discord_rest_client.embed) : part =
 let file ~media_type ~bytes ~description:title : part =
   File { name = None; title; media_type; bytes; stand_in = None }
 
-let audio ~message_text : part = Block (Audio { message_text })
 let unavailable : part = Unavailable
 
 let release review ~text ~parts ~private_refs =

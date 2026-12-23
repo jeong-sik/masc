@@ -23,7 +23,6 @@ let checkpoint value = match value.authority with Agent_core value -> Some value
 let official_client value = match value.authority with Official_client value -> Some value | Agent_core _ -> None
 let runtime_lane value = value.runtime_lane
 let resolution value = value.resolution
-let source_reference value = match value.authority with Agent_core value -> Some value.source_reference | Official_client _ -> None
 let owner result = Result.map_error Owner.command_error_to_string result
 
 let observe ~base_path ~keeper_name (obligation : Semantic.gate_obligation) =

@@ -21,7 +21,6 @@ type t =
       ; account_id : string
       }
 
-val equal : t -> t -> bool
 val to_string : t -> string
 val core_error : t -> Agent_core.Error.t
 val of_core_error : Agent_core.Error.t -> t option

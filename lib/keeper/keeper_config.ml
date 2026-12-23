@@ -8,8 +8,6 @@ include Keeper_config_rp_helpers
     intent explicit and satisfies sw-dev §"Magic Number 금지". *)
 let two_days_seconds_int = Masc_time_constants.day_int * 2
 
-let default_runtime_id () = Runtime.get_default_runtime_id ()
-
 let validate_max_context_override_value value =
   if value > 0
   then Ok value
@@ -186,7 +184,6 @@ let keeper_batch_limit () : int =
 
 (* ================================================================ *)
 (* Keeper execution — previously hardcoded magic numbers             *)
-(* ================================================================ *)
 
 (* ================================================================ *)
 (* Unified Keeper Turn parameters                                   *)

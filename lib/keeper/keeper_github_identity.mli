@@ -145,9 +145,6 @@ val stored_token
     empty string. *)
 val ensure_config_dir : config:Workspace.config -> keeper_name:string -> (string, string) result
 val overlay_config_env : config_dir:string -> string array -> string array
-val projected_config_dir : string array -> string option
-(** Read the exact [GH_CONFIG_DIR] installed by {!overlay_config_env}. *)
-val strip_github_token_env : string array -> string array
 val projected_token_env_names : string array -> string list
 
 type tool_identity_state =

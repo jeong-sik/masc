@@ -368,21 +368,6 @@ module For_testing_microvm : sig
     ([ `Legacy of string * string | `Workspace_scoped of string * string ], string) result
 end
 
-val run_argv_with_stdin_and_status_split :
-  ?timeout_sec:float ->
-  ?on_stdout_chunk:(string -> unit) ->
-  ?on_stderr_chunk:(string -> unit) ->
-  ?output_capture:Process_output_capture.t ->
-  stdin_content:string ->
-  string list ->
-  Unix.process_status * string * string
-(** Run a sandbox-management argv with stdin through the owned Docker execution
-    boundary exactly once. The returned status, stdout, and stderr are the
-    subprocess result without text-based classification, retry, or output
-    suppression. This is intentionally lower-level than the turn-scoped [t]
-    operations because one-shot sandbox startup paths need the same execution
-    boundary before a reusable container exists. *)
-
 val exec_argv :
   ?stdin:bool ->
   ?timeout_sec:float ->

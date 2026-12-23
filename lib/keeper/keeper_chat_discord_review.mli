@@ -5,7 +5,6 @@ type part
 
 val embed : Discord_rest_client.embed -> part
 val file : media_type:string -> bytes:int -> description:string option -> part
-val audio : message_text:string -> part
 val unavailable : part
 
 val release :

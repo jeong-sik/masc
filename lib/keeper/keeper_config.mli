@@ -1,12 +1,9 @@
 (** The Keeper settings a person can change while the server runs
-    ([Runtime_params]), the default runtime id and the check of a Keeper's name.
+    ([Runtime_params]) and the check of a Keeper's name.
     Settings read from the environment and runtime.toml are in
     [Env_config_keeper] and [Keeper_runtime_setting_registry]. *)
 
 (** {1 Core Constants} *)
-
-(** Default runtime id for keeper turns. *)
-val default_runtime_id : unit -> string
 
 (** Validate one persisted/requested context override value. This is a
     structural invariant only: positive integers are accepted verbatim and no

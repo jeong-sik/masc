@@ -316,14 +316,6 @@ val docker_preflight_failed_label : string
     the failure classes, and the preflight's own next actions, on one line
     under {!docker_preflight_failed_label}. [None] when it is [ok]. *)
 val docker_preflight_rejection : docker_preflight -> string option
-(** Lightweight image-presence check for the concrete execution path. Docker
-    execution calls it immediately before [docker run] so an absent image is
-    reported explicitly instead of triggering an implicit registry pull. It is
-    not Keeper lifecycle authority. *)
-val ensure_keeper_sandbox_image_present
-  :  image:string
-  -> timeout_sec:float
-  -> (unit, string) result
 
 val ensure_keeper_sandbox_image_present_with_class
   :  image:string

@@ -30,15 +30,6 @@ exception Blank_keeper_name
 (** A signal named no Keeper. The unit that meets it raises, and the memory
     lane logs and counts it as a failed unit. *)
 
-val run
-  :  base_path:string
-  -> keeper_name:string
-  -> keeper_id:Keeper_identity.Keeper_id.t
-  -> unit
-(** Captures the Keeper's pending sources and runs one pass when {!needed}
-    says so. Does nothing when the Librarian is off, or when the Keeper has
-    no owner, no meta, or is stopping. *)
-
 val install : unit -> unit
 (** Install after the detached memory executor. Until {!prompts_ready}, a
     queue signal only records its Keeper once (#54296: a pass run before the

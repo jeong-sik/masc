@@ -19,20 +19,6 @@
     appended to container_root; otherwise the call falls back to
     container_root so the keeper still lands inside its sandbox. *)
 
-let oneshot_container_counter : int Atomic.t = Atomic.make 0
-
-let keeper_sandbox_container_name (meta : Keeper_meta_contract.keeper_meta) =
-  let seq = Atomic.fetch_and_add oneshot_container_counter 1 in
-  Keeper_sandbox_container_name.make
-    (Keeper_sandbox_container_name.Docker_oneshot
-       { keeper_name = meta.name
-         (* DET-OK: pid and wall-clock ms make a one-shot name unique per run. *)
-       ; pid = Unix.getpid ()
-       ; started_ms = int_of_float (Unix.gettimeofday () *. 1000.0)
-       ; seq
-       })
-;;
-
 let keeper_private_container_root (meta : Keeper_meta_contract.keeper_meta) =
   Keeper_sandbox.container_root meta.name
 ;;

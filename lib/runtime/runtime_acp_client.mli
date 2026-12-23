@@ -79,31 +79,14 @@ val model_selection_to_string : model_selection -> string
 (** Canonical diagnostic string for {!model_selection} (["default"] for
     {!Keep_cli_default}, the model id for {!Explicit_model}). *)
 
-val effort_of_driver_string : driver:driver -> string -> Llm_provider.Reasoning_effort.t option
-(** Parse a reasoning effort string at the TOML or ACP wire boundary using a
-    single driver-scoped alias table: accepts the 8 canonical
-    {!Llm_provider.Reasoning_effort} values for every driver, plus ["off"]
-    as {!Llm_provider.Reasoning_effort.None_} exclusively for {!Mistral_vibe}
-    (live-verified against [vibe-acp 3.1.0]; [agy acp 1.5.14] advertises
-    [low/medium/high/xhigh] and [kimi acp 2.7.2] advertises [low/high/max]).
-    [muse 1.5.1] lists the eight canonical values for the setting its process
-    takes ({!Effort_at_start}). *)
-
-val effort_values_for_log : driver:driver -> string
-(** Human-readable list of effort values accepted by {!effort_of_driver_string}
-    for [driver], suitable for startup validation error diagnostics. *)
-
 val resolve_effective_effort
   :  ?turn_effort:Llm_provider.Reasoning_effort.t
   -> ?model_effort:Llm_provider.Reasoning_effort.t
-  -> ?provider_effort:Llm_provider.Reasoning_effort.t
   -> unit
   -> Llm_provider.Reasoning_effort.t option
 (** Canonical ACP reasoning-effort precedence:
-    [turn_effort > model_effort > provider_effort] (most-specific per-turn hook
-    override, then binding/model declaration, then provider-wide ACP default).
-    The last two are resolved once, into [Runtime_execution.acp_client.effort];
-    a Keeper's turn puts its own over that. *)
+    [turn_effort > model_effort] (the per-turn hook override, then what the
+    step states, which is [Runtime_execution.acp_client.effort]). *)
 
 type mcp_wiring =
   | Session_new_http_mcp

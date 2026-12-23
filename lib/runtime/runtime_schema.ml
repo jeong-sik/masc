@@ -146,7 +146,6 @@ type acp_options =
   ; args : string list
   ; strip_env : string list
   ; skills_dirs : string list
-  ; effort : Llm_provider.Reasoning_effort.t option
   ; mode : string option
   ; contributor_mode : Runtime_acp_client.contributor_mode
   }

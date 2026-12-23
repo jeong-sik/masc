@@ -71,6 +71,11 @@ let test_what_nothing_reads_is_refused () =
       , "providers.second.model-set"
       , "model-set"
       , codex_account "second" ^ "model-set = \"codex\"\n" )
+    ; ( "the effort of an account"
+      , "providers.second.effort"
+      , "effort"
+      , "[providers.second]\nprotocol = \"acp\"\ndriver = \"muse_code\"\ncommand = \"muse\"\n\
+         effort = \"high\"\n" )
     ]
 
 (* An account is a table under [providers], a model is named in a step and

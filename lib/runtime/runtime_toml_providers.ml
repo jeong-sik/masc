@@ -148,7 +148,6 @@ let acp_exclusive_option_keys =
   ; "args"
   ; "strip-env"
   ; "skills-dirs"
-  ; "effort"
   ; "mode"
   ; "contributor-mode"
   ]
@@ -225,25 +224,6 @@ let parse_acp_options ~home ~(path : string) (tbl : Otoml.t)
                 (path ^ ".skills-dirs")
                 (Printf.sprintf "skills-dirs entries must be absolute paths, got %S" rel)))
     in
-    let effort_result =
-      match driver_result with
-      | Error _ -> Ok None
-      | Ok driver ->
-        (match optional_trimmed_string ~path tbl "effort" with
-         | Error _ as err -> err
-         | Ok None -> Ok None
-         | Ok (Some raw) ->
-           (match Runtime_acp_client.effort_of_driver_string ~driver raw with
-            | Some _ as effort -> Ok effort
-            | None ->
-              Error
-                (error
-                   (path ^ ".effort")
-                   (Printf.sprintf
-                      "effort must be one of %s; got %S"
-                      (Runtime_acp_client.effort_values_for_log ~driver)
-                      raw))))
-    in
     let mode_result = optional_trimmed_string ~path tbl "mode" in
     let contributor_mode_result =
       match driver_result with
@@ -271,21 +251,19 @@ let parse_acp_options ~home ~(path : string) (tbl : Otoml.t)
                | Error detail -> Error (error (path ^ ".contributor-mode") detail))))
     in
     (match
-       driver_result, args_result, strip_env_result, skills_dirs_result, effort_result,
-       mode_result, contributor_mode_result
+       driver_result, args_result, strip_env_result, skills_dirs_result, mode_result,
+       contributor_mode_result
      with
-     | Error e, _, _, _, _, _, _
-     | _, Error e, _, _, _, _, _
-     | _, _, Error e, _, _, _, _
-     | _, _, _, Error e, _, _, _
-     | _, _, _, _, Error e, _, _
-     | _, _, _, _, _, Error e, _
-     | _, _, _, _, _, _, Error e -> Error e
+     | Error e, _, _, _, _, _
+     | _, Error e, _, _, _, _
+     | _, _, Error e, _, _, _
+     | _, _, _, Error e, _, _
+     | _, _, _, _, Error e, _
+     | _, _, _, _, _, Error e -> Error e
      | ( Ok driver
        , Ok args
        , Ok strip_env
        , Ok skills_dirs
-       , Ok effort
        , Ok mode
        , Ok contributor_mode ) ->
        Ok
@@ -294,7 +272,6 @@ let parse_acp_options ~home ~(path : string) (tbl : Otoml.t)
             ; args
             ; strip_env
             ; skills_dirs
-            ; effort
             ; mode
             ; contributor_mode
             }))

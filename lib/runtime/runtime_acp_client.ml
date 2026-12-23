@@ -4333,10 +4333,6 @@ let is_effort_category = function
   | Some _ | None -> false
 ;;
 
-let parse_wire_effort ~driver (raw : string) : Llm_provider.Reasoning_effort.t option =
-  effort_of_driver_string ~driver raw
-;;
-
 let preferred_wire_value_of_effort ~driver (effort : Llm_provider.Reasoning_effort.t) : string =
   let module E = Llm_provider.Reasoning_effort in
   match driver with
@@ -4393,7 +4389,7 @@ let resolve_effort_option_value
       let parsed_rev, unrecognized_rev =
         List.fold_left
           (fun (ok_acc, bad_acc) wire ->
-             match parse_wire_effort ~driver wire with
+             match effort_of_driver_string ~driver wire with
              | Some eff -> (eff, wire) :: ok_acc, bad_acc
              | None -> ok_acc, wire :: bad_acc)
           ([], [])

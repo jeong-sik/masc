@@ -99,7 +99,7 @@ Optional:
 | `max-context` | positive int | provider-level window default (precedence in spec/14 §3). At least 100000 for Claude Code, which takes no less |
 | `connect-timeout-s` | positive float | bound on the phase before response headers. **No default**: absent means unbounded. Keeper turns remain bounded by the keeper's first-event budget |
 | `exact-body-timeout-s` | positive float | bound on the whole exact-output request (connect, headers, body). See §7 for when it matters |
-| `driver` (+ `args`, `strip-env`, `skills-dirs`, `effort`, `mode`, `contributor-mode`) | `antigravity`\|`kimi_code`\|`mistral_vibe`\|`muse_code`\|`grok_build` (string arrays; `low`\|`medium`\|`high`; string; `on`\|`off`) | `acp` only — refused on every other protocol. `driver` is **required**; `args`, `strip-env`, `skills-dirs` (absolute paths), `effort`, `mode` and `contributor-mode` are optional. An `acp` provider that declares `timeout-s` fails to load: no ACP request has a silence deadline. `contributor-mode` is accepted for `muse_code` only and is `off` when absent. An ACP request (`initialize`, `session/new`, `session/load`, `session/prompt`, …) has no silence deadline: it ends on the agent's answer, the agent's exit, or the caller's cancel, and a failure names the request and the agent's last activity |
+| `driver` (+ `args`, `strip-env`, `skills-dirs`, `mode`, `contributor-mode`) | `antigravity`\|`kimi_code`\|`mistral_vibe`\|`muse_code`\|`grok_build` (string arrays; string; `on`\|`off`) | `acp` only — refused on every other protocol. `driver` is **required**; `args`, `strip-env`, `skills-dirs` (absolute paths), `mode` and `contributor-mode` are optional. An `acp` provider that declares `timeout-s` fails to load: no ACP request has a silence deadline. `contributor-mode` is accepted for `muse_code` only and is `off` when absent. An ACP request (`initialize`, `session/new`, `session/load`, `session/prompt`, …) has no silence deadline: it ends on the agent's answer, the agent's exit, or the caller's cancel, and a failure names the request and the agent's last activity |
 | `account-home` | non-empty absolute path | accepted for `claude-code`/`codex-app-server`; refused elsewhere |
 | `admission-account` | string | Optional public name of an HTTP provider's upstream capacity. Capped bindings for the same name share one process-local queue across keys, endpoints and wire protocols. Use the same name when rotating a key. [Provider admission guide](guides/provider-admission-fairness.md) |
 | `max-concurrent` | positive int | how many calls the account may have running at once, over all its runtimes. A binding of the account that states another number is refused. When a step (§5) calls an HTTP account, a limit stated only in one of its bindings is refused too: state it here |
@@ -284,14 +284,13 @@ credential naming an absolute path (`oauth_source` for Antigravity); `env` and
   ([subscriptions](https://dev.meta.ai/docs/muse-code/subscriptions)). `on`
   with a model that has no contributor variant, Ember for example, fails as
   measured above. The key is refused on the other drivers.
-- Muse Code takes reasoning effort when its process starts. Declare it as for the
-  other drivers (provider or binding `effort`, model `reasoning-effort`, effort
-  variants) and MASC starts the host with `-c reasoning_effort="<level>"`; a
+- Muse Code takes reasoning effort when its process starts. A step states it as
+  for the other drivers (`effort`, §5) and MASC starts the host with `-c reasoning_effort="<level>"`; a
   Keeper whose runtime changes effort gets a new host. The levels are `none`,
   `minimal`, `low`, `medium`, `high`, `xhigh`, `max` and `ultra`; any other is
   refused at load. A turn that asks for an effort other than the one its host
   started with is refused before the session gets a request.
-- Before declaring an effort for a Muse Code account, remove `reasoning_effort`
+- Before a step states an effort for a Muse Code account, remove `reasoning_effort`
   and `model_reasoning_efforts` from its `args`. With `reasoning_effort` left
   there the host refuses to start ("one setting, one occurrence", muse 1.5.1).
   With `model_reasoning_efforts` left there it starts, and the declared effort

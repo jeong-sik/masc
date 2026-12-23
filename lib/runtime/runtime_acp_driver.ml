@@ -88,8 +88,7 @@ let model_selection_to_string = function
   | Explicit_model m -> m
 ;;
 
-(* Single driver-scoped effort alias SSOT shared by both runtime.toml parsing
-   and ACP session/new configOptions parsing.
+(* The efforts a host offers in the configOptions of its session.
    Live-verified CLI configOptions (2026-11-23):
    - agy acp 1.5.14: thought_level = [low; medium; high; xhigh]
    - kimi acp 2.7.2: thinking = [low; high; max]
@@ -97,7 +96,7 @@ let model_selection_to_string = function
    Muse Code takes effort as a setting of its process. [muse --help] and the
    protocol schema of muse 1.5.1 (2026-12-22) list the eight canonical values.
    [muse acp] starts with any string there, so a level it does not know is
-   refused here, when runtime.toml loads. *)
+   refused when runtime.toml loads. *)
 let effort_of_driver_string ~driver (raw : string) : Llm_provider.Reasoning_effort.t option =
   let normalized = String.lowercase_ascii (String.trim raw) in
   match Llm_provider.Reasoning_effort.of_string normalized with
@@ -108,20 +107,10 @@ let effort_of_driver_string ~driver (raw : string) : Llm_provider.Reasoning_effo
      | (Antigravity | Kimi_code | Mistral_vibe | Muse_code | Grok_build), _ -> None)
 ;;
 
-let effort_values_for_log ~driver =
-  match driver with
-  | Mistral_vibe -> Llm_provider.Reasoning_effort.values_for_log ^ "/off"
-  | Antigravity | Kimi_code | Muse_code | Grok_build ->
-    Llm_provider.Reasoning_effort.values_for_log
-;;
-
-let resolve_effective_effort ?turn_effort ?model_effort ?provider_effort () =
+let resolve_effective_effort ?turn_effort ?model_effort () =
   match turn_effort with
   | Some _ as eff -> eff
-  | None ->
-    (match model_effort with
-     | Some _ as eff -> eff
-     | None -> provider_effort)
+  | None -> model_effort
 ;;
 
 type mcp_wiring =

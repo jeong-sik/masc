@@ -1758,11 +1758,7 @@ let acp_execution (provider : Runtime_schema.provider)
         ; strip_env = options.strip_env
         ; skills_dirs = options.skills_dirs
         ; model = Runtime_acp_client.model_selection_of_string spec.api_name
-        ; effort =
-            Runtime_acp_client.resolve_effective_effort
-              ?model_effort:spec.reasoning_effort
-              ?provider_effort:options.effort
-              ()
+        ; effort = spec.reasoning_effort
         ; mode = options.mode
         ; contributor_mode = options.contributor_mode
         ; oauth_source

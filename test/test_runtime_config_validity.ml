@@ -4142,7 +4142,7 @@ let test_file_credential_path_expands_home () =
 let test_acp_options_are_protocol_scoped () =
   with_temp_runtime_toml
     (codex_app_server_runtime_toml
-       ~options:"effort = \"high\""
+       ~options:"strip-env = [\"EXAMPLE\"]"
        ())
     (fun path ->
        match load_list_text ~config_path:path with
@@ -4151,7 +4151,7 @@ let test_acp_options_are_protocol_scoped () =
          check bool "diagnostic names scoped option" true
            (String_util.contains_substring
               error
-              "effort is valid only for protocol acp"))
+              "strip-env is valid only for protocol acp"))
 ;;
 
 let test_codex_app_server_rejects_declared_credentials () =

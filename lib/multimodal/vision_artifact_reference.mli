@@ -36,7 +36,9 @@ val is_referenced : consumer_paths:string list -> handle:string -> (bool, error)
 (** [is_referenced ~consumer_paths ~handle] walks every file or tree in
     [consumer_paths] and reports whether [handle] appears as a substring of
     any regular file's content. A path that does not exist holds no
-    references and is not an error. The scan reads file content, never a
+    references and is not an error. The caller keeps the writers of these
+    files out while it asks: a file cut short during the read is judged by
+    what was left of it. The scan reads file content, never a
     file name, so a store file named after its own handle
     ({!Multimodal.Vision_artifact_store.path_of}) does not match itself.
 

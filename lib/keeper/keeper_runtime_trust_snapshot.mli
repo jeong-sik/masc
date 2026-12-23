@@ -1,6 +1,6 @@
 val cache_identity :
   config:Workspace.config -> meta:Keeper_meta_contract.keeper_meta -> string
-(** Shared identity of a Keeper's registration, trace, turn and pause state.
+(** Capture the registration, trace, turn, live blocker and receipt actions once.
     An offline read has a distinct identity. A caller
     may add its own source revisions to this cache key. *)
 

@@ -38,7 +38,8 @@ val fleet_rows :
    Dashboard_projection_read.observation * Keeper_status_bridge.runtime_reading) *
   (keeper_name:string -> Keeper_status_bridge.approval_queue_attention)
 (** Current rows take the summary and blocker from one runtime sample.
-    Reuse can retain an earlier compact summary only within its registration. *)
+    Reuse can retain an earlier compact summary only within its registration
+    while the live blocker and observed receipt actions match. *)
 
 val fleet_readers :
   keeper_names:string list ->

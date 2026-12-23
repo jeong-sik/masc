@@ -661,7 +661,9 @@ let () =
     check "receipts cannot acknowledge a live effect on their own"
       (decision.receipt_current && decision.effective = Some prior
        && decision.report = Active_report intervention))
-    [ quota; waiting; { waiting with degraded_retry_applied = Some true }
+    [ quota; waiting
+    ; { waiting with degraded_retry_deferred =
+          Some { EC.next_runtime = "runtime-2"; fallback_reason = EC.Provider_release_wait } }
     ; failed (Agent_core.Error.Config (Agent_core.Error.MissingEnvVar { var_name = "X" }))
     ; completed; { completed with runtime_outcome = Runtime_not_dispatched } ];
   let superseding = failed (KIE.core_error_of_masc_internal_error lost_error) in

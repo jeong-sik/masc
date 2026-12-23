@@ -476,12 +476,48 @@ let test_receipt_keeps_heartbeat () =
   with_failure_turn "also-heartbeat" @@ fun config trace get append _ _ ->
   Alcotest.(check bool) "heartbeat failure recorded" true
     (Masc.Keeper_registry.record_heartbeat_failure_exact (get ()) ~consecutive:1);
-  append (composite_failure ~trace ~turn:7 ~at:"2026-01-01T00:00:00Z" ~code:"success"
-    [ "operator_disposition", `String "pass"
-    ; "operator_disposition_reason", `String "healthy" ]);
+  append
+    [ "trace_id", `String trace; "turn_count", `Int 7
+    ; "ended_at", `String "2026-01-01T00:00:00Z"
+    ; "outcome", `String (Receipt.outcome_kind_to_receipt_tag `Ok)
+    ; "terminal_reason_code", `String "success"
+    ; "operator_disposition", `String "pass"
+    ; "operator_disposition_reason", `String "healthy" ];
+  let prior = observed_roster config (get ()) in
+  Alcotest.(check bool) "receipt precedes reset of the turn failure" true
+    (prior.actions.report = Active_report Repair_configuration);
+  Alcotest.(check bool) "the success reset committed" true
+    (Masc.Keeper_registry.set_failure_reason_exact (get ()) ~site:"test_receipt_keeps_heartbeat" None);
   let roster = observed_roster config (get ()) in
   Alcotest.(check (option string)) "the heartbeat is independent of a turn outcome"
     (Some "heartbeat") (Option.map (fun (f : Masc.Keeper_roster_row.last_failure) -> f.cause) roster.last_failure)
+;;
+
+let test_rested_turn_preserves_exhaustion () =
+  let failure = Masc.Keeper_registry.Provider_runtime_error
+    { code = "runtime_exhausted_all_providers_failed"; runtime_id = None
+    ; detail = "all providers failed"; agent_core_timeout = None
+    ; reason = Some All_providers_failed; fenced_empty_turn_runtime = None }
+  in
+  with_failure_turn ~failure "rest-after-exhaustion" @@ fun config trace get append finish _ ->
+  append (composite_failure ~trace ~turn:7 ~at:"2026-01-01T00:00:00Z"
+    ~code:"provider_error_account_busy"
+    [ "operator_disposition", `String "retry_later"
+    ; "operator_disposition_reason", `String "transient_runtime_retry" ]);
+  let check_blocker () =
+    let entry = get () in
+    let row = observed_roster config entry in
+    Alcotest.check receipt_disposition "the retry stays in history"
+      (Some (Disp_retry_later, Reason_transient_runtime_retry)) row.actions.recorded;
+    Alcotest.(check bool) "the live report remains visible" true
+      (Option.is_some row.last_failure);
+    let summary = K.summary_json ~config ~meta:entry.meta in
+    Alcotest.(check string) "exhaustion still needs attention" "runtime_exhausted"
+      Yojson.Safe.Util.(member "disposition_reason" summary |> to_string)
+  in
+  check_blocker ();
+  finish ();
+  check_blocker ()
 ;;
 
 let test_rested_turn_preserves_effect_review () =
@@ -492,7 +528,7 @@ let test_rested_turn_preserves_effect_review () =
   in
   with_failure_turn ~failure "rest-after-effect" @@ fun config trace get append finish _ ->
   let prior = Receipt.(intervention_disposition (Review_effect Terminal_effect_failed)) in
-  let recorded = Receipt.(Disp_retry_later, Reason_transient_runtime_retry) in
+  let recorded = Receipt.(Disp_retry_later, Reason_provider_runtime_error) in
   append (composite_failure ~trace ~turn:7 ~at:"2026-01-01T00:00:00Z" ~code:"api_error_rate_limited"
       [ "operator_disposition", `String (Receipt.operator_disposition_kind_to_string (fst recorded))
       ; "operator_disposition_reason", `String (Receipt.operator_disposition_reason_to_string (snd recorded)) ]);
@@ -1217,6 +1253,36 @@ let test_trace_change_in_place () =
     (member "disposition_reason" obsolete |> to_string);
   Alcotest.(check bool) "the key reflects both traces independent of expiry" false
     (String.equal key (K.cache_identity ~config ~meta))
+;;
+
+let test_current_actions_in_same_lane () =
+  let name = "action-before-turn-commit" in
+  with_turn_sources name @@ fun config trace append _ ->
+  let module Registry = Masc.Keeper_registry in
+  let base_path = config.base_path in
+  let meta = make_meta name in
+  let profile_snapshot = Masc.Keeper_types_profile.read_keeper_profile_snapshot ~base_path in
+  let check_action expected =
+    let sample, _ = Operator_control_snapshot_trust.fleet_rows ~keeper_names:[name]
+        ~read_policy:Reuse ~profile_snapshot ~config in
+    let compact, _ = sample ~meta in
+    let detail = K.snapshot_json ~config ~meta in
+    List.iter (fun json ->
+      Alcotest.(check (option string)) "one action at a fixed turn and registration" expected
+        Yojson.Safe.Util.(member "next_human_action" json |> to_string_option))
+      [ compact.json; detail ]
+  in
+  let review = Some "review_effect_before_retry" in
+  check_action None;
+  Registry.set_failure_reason ~base_path name (Some (Registry.Turn_effect_review
+    { reason = Terminal_effect_failed; runtime_id = None; code = "terminal_effect_failed"
+    ; detail = "effect outcome is unknown" }));
+  check_action review;
+  Registry.set_failure_reason ~base_path name None;
+  check_action None;
+  append (effect_receipt ~trace ~turn:7 ~ended_at:"2026-01-01T00:00:00Z"
+    ~reason:"terminal_effect_failed" ~code:"terminal_effect_failed");
+  check_action review
 ;;
 
 let test_fleet_observes_once () =
@@ -3136,6 +3202,8 @@ let () =
             (test_replace_during_compact ~warm:true ~replace_again:false)
         ; Alcotest.test_case "replacement during a fresh read" `Quick
             (test_replace_during_compact ~warm:true ~replace_again:true)
+        ; Alcotest.test_case "same-lane caches follow current actions" `Quick
+            test_current_actions_in_same_lane
         ; Alcotest.test_case "detail registration lifetime" `Quick (test_registration_authority ~compact:false)
         ; Alcotest.test_case "compact registration lifetime" `Quick (test_registration_authority ~compact:true)
         ; Alcotest.test_case "detail cache isolates traces" `Quick (test_trust_cache ~compact:false)
@@ -3152,6 +3220,8 @@ let () =
         ; Alcotest.test_case "all current setup decisions retain a blocker" `Quick test_receipt_setup_attention
         ; Alcotest.test_case "one observation for detail and runtime" `Quick test_detail_keeps_one_observation
         ; Alcotest.test_case "a later receipt preserves independent heartbeat failure" `Quick test_receipt_keeps_heartbeat
+        ; Alcotest.test_case "rest cannot clear runtime exhaustion" `Quick
+            test_rested_turn_preserves_exhaustion
         ; Alcotest.test_case "rest does not acknowledge an earlier effect" `Quick
             test_rested_turn_preserves_effect_review
         ; Alcotest.test_case "a turn acknowledges the older failure" `Quick test_current_receipt_supersedes_prior_report

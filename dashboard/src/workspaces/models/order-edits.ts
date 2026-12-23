@@ -2,10 +2,10 @@
 
 import type { BilingualCopy } from '../../lib/copy'
 import { setOrder, type Change } from './changes'
-import type { Edit } from './edit'
+import { joined, type Edit } from './edit'
 import { orderNamed, type ModelOrder, type ModelSettings } from './model-types'
 import { describeChanges, drawDescribed, drawStep, offersSaid, type StepDraft } from './step-draft'
-import { everybodyOn, everybodyWords, sendEverybody } from './who-uses-edits'
+import { assignKeepers, everybodyOn, everybodyWords, sendEverybody } from './who-uses-edits'
 import { chainWords, tokenWords } from './words'
 
 /** What a person writes to make an order. */
@@ -48,6 +48,20 @@ export function newOrder(before: ModelSettings, { name, drafts, window, everybod
     changes: (drawn, before) => {
       const order = orderNamed(drawn, name)
       return order ? [...describeChanges(before, order.steps, drafts), setOrder(order), ...(everybody ? sendEverybody(before, name) : [])] : []
+    },
+  }
+}
+
+/** An order that one Keeper goes over to at once. Taking it back puts the Keeper where it was, and the order is gone. */
+export function newOrderFor(before: ModelSettings, form: Omit<NewOrderForm, 'everybody'>, keeper: string): Edit {
+  const words = quoted(form.name)
+  return {
+    ...joined(newOrder(before, { ...form, everybody: false }), assignKeepers([keeper], form.name)),
+    title: { ko: `${keeper} Keeper가 쓸 ${words.ko} 만들기`, en: `Make ${words.en} for ${keeper}` },
+    says: { ko: `${words.ko}를 만들고 ${keeper} Keeper를 옮겼습니다.`, en: `Made ${words.en} and moved ${keeper} to it.` },
+    gone: {
+      ko: '그 사이에 같은 이름의 순서가 생겼거나 Keeper가 없어졌습니다.',
+      en: 'Somebody made an order of this name meanwhile, or the Keeper is gone.',
     },
   }
 }
@@ -128,7 +142,7 @@ export function setOrderWindow(name: string, tokens: number | null): Edit {
     target: { kind: 'order', order: name },
     title: words,
     says: tokens === null
-      ? { ko: `${words.ko}의 컨텍스트가 전체 상한을 따릅니다.`, en: `${words.en} now follows the limit for all orders.` }
+      ? { ko: `${words.ko}의 컨텍스트가 기본값을 따릅니다.`, en: `${words.en} now has the default context.` }
       : { ko: `${words.ko}의 컨텍스트를 ${tokenWords(tokens)} 토큰까지로 정했습니다.`, en: `Set the context of ${words.en} to ${tokenWords(tokens)} tokens.` },
     draw: (settings) => orderNamed(settings, name)
       ? { ...settings, orders: settings.orders.map((order) => (order.name === name ? { ...order, contextLimit: tokens } : order)) }
@@ -144,11 +158,11 @@ export function setContextCap(tokens: number | null): Edit {
   return {
     target: { kind: 'cap' },
     title: tokens === null
-      ? { ko: '모든 순서의 컨텍스트 상한 없애기', en: 'Remove the context limit for all orders' }
-      : { ko: `모든 순서의 컨텍스트 상한을 ${tokenWords(tokens)} 토큰으로 정하기`, en: `Set the context limit for all orders to ${tokenWords(tokens)} tokens` },
+      ? { ko: '기본 컨텍스트의 제한 없애기', en: 'Remove the limit of the default context' }
+      : { ko: `기본 컨텍스트를 ${tokenWords(tokens)} 토큰으로 정하기`, en: `Set the default context to ${tokenWords(tokens)} tokens` },
     says: tokens === null
-      ? { ko: '전체 상한을 없앴습니다. 모델마다 받을 수 있는 만큼 씁니다.', en: 'Removed the limit. Each model uses all the context it takes.' }
-      : { ko: `전체 상한을 ${tokenWords(tokens)} 토큰으로 정했습니다.`, en: `Set the limit for all orders to ${tokenWords(tokens)} tokens.` },
+      ? { ko: '기본 컨텍스트의 제한을 없앴습니다. 따로 정하지 않은 순서는 받을 수 있는 만큼 씁니다.', en: 'Removed the limit of the default context. An order with no limit of its own uses all its models take.' }
+      : { ko: `기본 컨텍스트를 ${tokenWords(tokens)} 토큰으로 정했습니다.`, en: `Set the default context to ${tokenWords(tokens)} tokens.` },
     draw: (settings) => ({ ...settings, contextCap: tokens }),
     changes: () => [{ change: 'set_context_cap', tokens }],
   }

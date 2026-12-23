@@ -1,0 +1,48 @@
+import { expect, it } from 'vitest'
+import { makeAccount, makeOffer, makeOrder, makeService, makeSettings, makeStep } from '../../test-support/model-settings'
+import { addSteps, putStep, stepAt } from './chain-edits'
+import { contextDrops } from './context-drop'
+import type { Edit } from './edit'
+import type { ModelOrder } from './model-types'
+import { newOrder } from './order-edits'
+import { replaceModel } from './replace-edit'
+import { draftOf, withModel, type StepDraft } from './step-draft'
+
+const [wide, narrow] = [makeStep('box', 'wide'), makeStep('box', 'narrow')]
+const settings = (orders: readonly ModelOrder[], contextCap: number | null = 400_000) => makeSettings({
+  contextCap,
+  services: [makeService('box', [makeAccount('a', 0)], {
+    kind: 'API',
+    offers: [makeOffer('wide', { window: 1_000_000 }), makeOffer('narrow', { window: 262_144 }), makeOffer('unsaid', { window: null })],
+  })],
+  orders,
+})
+const before = settings([makeOrder('main', [wide], { window: 400_000 })])
+const main = { kind: 'order', name: 'main' } as const
+const draft = (model: string, window: number | null = null): StepDraft => {
+  const chosen = withModel(before, null, { service: 'box', model })
+  return window === null ? chosen : { ...chosen, described: { window, tools: true } }
+}
+const at = stepAt([wide], 0)
+if (!at) throw new Error('no step')
+const drop = { order: 'main', from: 400_000, to: 262_144 }
+
+it.each<[string, Edit, readonly unknown[]]>([
+  ['a smaller model is added', addSteps(main, [draft('narrow')]), [drop]],
+  ['a smaller model takes the place of another', putStep(main, at, draftOf(before, wide), draft('narrow')), [drop]],
+  ['a model is replaced everywhere', replaceModel(before, { service: 'box', model: 'wide' }, draft('narrow'), {}), [drop]],
+  ['a person says how small the model is', addSteps(main, [draft('unsaid', 100_000)]), [{ ...drop, to: 100_000 }]],
+  ['nobody has said it yet', addSteps(main, [draft('unsaid')]), []],
+  ['the model takes more than the order reads', addSteps(main, [draft('wide')]), []],
+  ['the second model of a new order is smaller', newOrder(before, { name: 'new', drafts: [draft('wide'), draft('narrow')], window: null, everybody: false }), [{ ...drop, order: 'new' }]],
+  ['a new order is to read less than either', newOrder(before, { name: 'new', drafts: [draft('wide'), draft('narrow')], window: 200_000, everybody: false }), []],
+])('says before the save what an order loses of its context when %s', (_, edit, drops) => {
+  expect(contextDrops(before, edit)).toEqual(drops)
+})
+
+it('says it of every order that calls a model whose size a person changes', () => {
+  const described = settings([makeOrder('main', [narrow], { window: 262_144 }), makeOrder('spare', [wide, narrow], { window: 262_144 }), makeOrder('own', [narrow], { window: 100_000 })])
+  const step = stepAt([narrow], 0)
+  const edit = step && putStep(main, step, draftOf(described, narrow), { ...draftOf(described, narrow), described: { window: 128_000, tools: true } })
+  expect(contextDrops(described, edit).map(({ order }) => order)).toEqual(['main', 'spare'])
+})

@@ -393,30 +393,42 @@ let calls_until (turn : finished) =
   Float.succ (Float.max turn.started_at turn.at.closed_at)
 ;;
 
+(* A single read covers the Keeper's turns. Keep each turn's bounds too:
+   including another turn on the page must not change which calls it shows. *)
+type call_windows =
+  { span : Keeper_tool_call_index.span
+  ; by_ref : Keeper_tool_call_index.span String_map.t
+  }
+
+let add_window windows (turn : finished) =
+  let keeper_name = turn.at.keeper_name in
+  let own = { Keeper_tool_call_index.keeper_name; from = turn.started_at; until = calls_until turn } in
+  let key = Ids.Turn_ref.to_string turn.finished_ref in
+  let add = function
+    | None -> Some { span = own; by_ref = String_map.singleton key own }
+    | Some { span; by_ref } ->
+      let from = Float.min own.from span.from in
+      let until = Float.max own.until span.until in
+      Some { span = { span with from; until }; by_ref = String_map.add key own by_ref }
+  in
+  String_map.update keeper_name add windows
+;;
+
 (* What the calls of [turns] were, by Keeper and then by turn, from one read of
    the ledger. A Keeper one of whose rows does not decode has the reason
-   instead. A row names its turn, so a window only bounds the read. *)
+   instead. *)
 let calls_of ~connected turns =
-  let windows =
-    List.fold_left
-      (fun windows (turn : finished) ->
-        let until = calls_until turn in
-        String_map.update turn.at.keeper_name
-          (function
-            | None -> Some (turn.started_at, until)
-            | Some (from, latest) ->
-              Some (Float.min from turn.started_at, Float.max latest until))
-          windows)
-      String_map.empty turns
-  in
-  let span (keeper_name, (from, until)) = { Keeper_tool_call_index.keeper_name; from; until } in
-  let add ~tools by_turn (row : View.row) =
+  let windows = List.fold_left add_window String_map.empty turns in
+  let add ~tools ~windows by_turn (row : View.row) =
     match row.record_kind, row.turn_ref, String_map.find_opt row.tool tools with
     | Keeper_tool_call_log.Tool_call, Some turn_ref, Some service ->
-      String_map.update
-        (Ids.Turn_ref.to_string turn_ref)
-        (fun used -> Some (with_call service row (Option.value ~default:nothing_used used)))
-        by_turn
+      let key = Ids.Turn_ref.to_string turn_ref in
+      (match String_map.find_opt key windows.by_ref with
+       | Some own when own.from <= row.ts && row.ts < own.until ->
+         String_map.update key
+           (fun used -> Some (with_call service row (Option.value ~default:nothing_used used)))
+           by_turn
+       | Some _ | None -> by_turn)
     | ( ( Keeper_tool_call_log.Tool_call
         | Keeper_tool_call_log.Composition_run
         | Keeper_tool_call_log.Lifecycle_event )
@@ -424,17 +436,17 @@ let calls_of ~connected turns =
       , (Some _ | None) ) -> by_turn
   in
   View.fold_spans
-    ~spans:(List.map span (String_map.bindings windows))
+    ~spans:(List.map (fun (_, own) -> own.span) (String_map.bindings windows))
     ~init:String_map.empty
     ~f:(fun by_keeper ~keeper_name row ->
-      match String_map.find_opt keeper_name connected with
-      | None -> by_keeper
-      | Some { tools; problems = _ } ->
+      match String_map.find_opt keeper_name connected, String_map.find_opt keeper_name windows with
+      | None, _ | Some _, None -> by_keeper
+      | Some { tools; problems = _ }, Some windows ->
         let own =
           let* by_turn =
             Option.value ~default:(Ok String_map.empty) (String_map.find_opt keeper_name by_keeper)
           in
-          Result.map (add ~tools by_turn) (Result.map_error View.error_message row)
+          Result.map (add ~tools ~windows by_turn) (Result.map_error View.error_message row)
         in
         String_map.add keeper_name own by_keeper)
   |> Result.map_error ledger_unread

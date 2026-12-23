@@ -80,9 +80,9 @@ streaming = true
 |}
 ;;
 
-(* The ledger stamps a call with the time it is logged. Every turn here opens
-   before [now], the time the workspace was made, and closes an hour or more
-   after it, so its calls fall inside it. *)
+(* The ledger stamps a call with the time it is logged. By default turns
+   bracket [now], the time the workspace was made, by a minute before and
+   at least an hour after. The boundary tests set the clock explicitly. *)
 type workspace =
   { config : Workspace.config
   ; now : float
@@ -517,19 +517,43 @@ let test_records_when_the_clock_does_not_advance () =
   with_workspace
   @@ fun ws ->
   attach ws "alpha";
+  let check_calls (turn : Turns.turn) =
+    Alcotest.(check (list string)) "only the call at the opening instant"
+      [ "ticket T-2" ] (List.map show_subject turn.subjects);
+    Alcotest.(check (list int)) "one call" [ 1 ]
+      (List.map (fun (service : Turns.service_use) -> service.calls) turn.services)
+  in
   List.iteri
     (fun index closed_at ->
       let number = index + 1 in
       let opened = open_turn ws "alpha" ~at:ws.now number in
+      let clock = Eio_mock.Clock.make () in
+      let log at key =
+        Eio_mock.Clock.set_time clock at;
+        log_calls "alpha" number [ ticket key ]
+      in
+      Time_compat.set_clock (clock :> float Eio.Time.clock_ty Eio.Resource.t);
+      Fun.protect ~finally:Time_compat.clear_clock (fun () ->
+        log (Float.pred ws.now) "T-1";
+        log ws.now "T-2";
+        log (Float.succ ws.now) "T-3");
       close_turn_at ws "alpha" ~opened closed_at;
       match find ws "alpha" number with
       | None -> Alcotest.fail "the closed turn must still be readable"
       | Some turn ->
+        check_calls turn;
         Alcotest.(check bool) "preserve the time the log recorded" true
           (Float.equal turn.position.closed_at closed_at);
         Alcotest.(check bool) "include the opening instant without admitting the next one" true
           (Float.equal turn.calls_until (Float.succ turn.opened_at)))
-    [ ws.now; Float.pred ws.now ]
+    [ Float.pred ws.now; ws.now ];
+  let page = read ws [ "alpha" ] in
+  check_names "both turns appear" [ "alpha 2"; "alpha 1" ] page;
+  List.iter check_calls page.turns;
+  finished ws "alpha" ~closes:1 3 ~calls:[ own_call ];
+  let page = read ws [ "alpha" ] in
+  check_names "an adjacent turn adds no service call" [ "alpha 2"; "alpha 1" ] page;
+  List.iter check_calls page.turns
 ;;
 
 let test_a_secret_is_neither_shown_nor_a_name () =

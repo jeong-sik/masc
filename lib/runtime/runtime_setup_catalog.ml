@@ -12,7 +12,6 @@ type row =
   ; supports_image_input : bool option
   ; supports_image_output : bool
   ; supports_streaming : bool
-  ; thinking_control_format : Capabilities.thinking_control_format
   }
 
 let choice_of_catalog_kind :
@@ -95,8 +94,7 @@ let project (provider : Catalog_binding.t) =
            ; supports_image_input = Capabilities.declared_image_input_for_provider_model
                ~catalog ~wire:(Some provider.kind) ~provider:reference ~model_id:entry.model_id
            ; supports_image_output = Capabilities.supports_image_output caps
-           ; supports_streaming = caps.supports_native_streaming
-           ; thinking_control_format = caps.thinking_control_format })
+           ; supports_streaming = caps.supports_native_streaming })
   in
   Ok (List.filter_map project (Catalog.model_entries_for_provider catalog ~provider:reference))
 ;;

@@ -404,7 +404,16 @@ let listed ~base_path account =
     | Openai -> Option.to_list (versioned connection.endpoint)
     | Anthropic | Kimi | Ollama -> []
   in
-  first_listing connection (connection.endpoint :: others) |> Result.map snd
+  let+ (_ : string), models = first_listing connection (connection.endpoint :: others) in
+  (* A server can list hundreds of models. *)
+  Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
+    let thinking =
+      Runtime_model_thinking.at_service
+        (Llm_provider.Catalog_snapshot.current ())
+        config
+        (Runtime_schema.service_of_provider provider)
+    in
+    List.map (fun (model : Discovery.model) -> model, thinking ~model:model.id) models)
 ;;
 
 (* --- The account --- *)

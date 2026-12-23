@@ -34,11 +34,18 @@ let stated_or_null fields json key read =
   Option.to_result ~none:(Printf.sprintf "%s: state it, or null to take it out of the file" key) value
 ;;
 
+let effort raw =
+  Option.to_result ~none:(Printf.sprintf "%S is no reasoning effort" raw) (Effort.of_string raw)
+;;
+
 let effort_field json key =
   let* raw = nonempty json key in
-  Option.to_result
-    ~none:(Printf.sprintf "%s: %S is no reasoning effort" key raw)
-    (Effort.of_string raw)
+  Result.map_error (Printf.sprintf "%s: %s" key) (effort raw)
+;;
+
+let efforts_field json key =
+  let* names = Fields.require_string_list json key in
+  Fields.decode_list key effort names
 ;;
 
 let service_field json = Result.map Runtime_service.of_name (nonempty json "service")
@@ -189,14 +196,18 @@ let change json =
     let+ start = start_field json in
     Set_service { service; accounts; start }
   | "describe_model" ->
-    let* fields = only [ "service"; "model"; "max_context"; "tools_support" ] in
+    let* fields =
+      only [ "service"; "model"; "max_context"; "tools_support"; "efforts"; "images_support" ]
+    in
     let* service = service_field json in
     let* model = nonempty json "model" in
     let* max_context = stated_or_null fields json "max_context" Fields.required_int_field in
     (* A client's model says nothing of tools, and the loader asks for it of
        any other. *)
-    let+ tools_support = Fields.optional_bool_field json "tools_support" in
-    Describe_model { service; model; max_context; tools_support }
+    let* tools_support = Fields.optional_bool_field json "tools_support" in
+    let* efforts = stated fields json "efforts" efforts_field in
+    let+ images_support = stated fields json "images_support" Fields.required_bool_field in
+    Describe_model { service; model; max_context; tools_support; efforts; images_support }
   | "forget_model" ->
     let* _ = only [ "service"; "model" ] in
     let* service = service_field json in
@@ -257,6 +268,7 @@ let nullable write : 'a option -> Yojson.Safe.t = Option.fold ~none:`Null ~some:
 let whole number : Yojson.Safe.t = `Int number
 let flag value : Yojson.Safe.t = `Bool value
 let effort_json effort = text (Effort.to_string effort)
+let efforts_json efforts : Yojson.Safe.t = `List (List.map effort_json efforts)
 let service_json service = text (Runtime_service.name service)
 
 (* A key only when there is something to say. *)
@@ -321,13 +333,15 @@ let change_fields : change -> string * json_fields = function
       ; "accounts", nullable texts accounts
       ; "start", text (Runtime_toml_services.start_name start)
       ] )
-  | Describe_model { service; model; max_context; tools_support } ->
+  | Describe_model { service; model; max_context; tools_support; efforts; images_support } ->
     ( "describe_model"
     , [ "service", service_json service
       ; "model", text model
       ; "max_context", nullable whole max_context
       ]
-      @ said "tools_support" flag tools_support )
+      @ said "tools_support" flag tools_support
+      @ said "efforts" (nullable efforts_json) efforts
+      @ said "images_support" (nullable flag) images_support )
   | Forget_model { service; model } ->
     "forget_model", [ "service", service_json service; "model", text model ]
   | Set_account { account; enabled; label; max_concurrent } ->
@@ -402,7 +416,7 @@ let places_fields places : json_fields =
 let fault_fields : Runtime_config_error.step_fault -> string * json_fields = function
   | Unknown_service -> "unknown_service", []
   | Unknown_window -> "unknown_window", []
-  | Effort_not_taken takes -> "effort_not_taken", [ "takes", `List (List.map effort_json takes) ]
+  | Effort_not_taken takes -> "effort_not_taken", [ "takes", efforts_json takes ]
   | Window_below_client_floor { window; floor } ->
     "window_too_small", [ "window", whole window; "floor", whole floor ]
   | Request_refused detail -> "request_refused", [ "detail", text detail ]

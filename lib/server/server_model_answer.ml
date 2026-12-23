@@ -84,13 +84,32 @@ let places_calling (account : Runtime_schema.provider) config =
     (Runtime_schema.steps_by_place config)
 ;;
 
+let said write : _ -> Yojson.Safe.t = Option.fold ~none:`Null ~some:write
+let flag value = `Bool value
+
+let said_of_model ({ id; context; tools; _ } : Runtime_model_discovery.model) : fields =
+  [ "model", `String id
+  ; "window", said (fun tokens -> `Int tokens) context
+  ; "takes_tools", said flag tools
+  ]
+;;
+
 let listed models : Yojson.Safe.t =
-  let model ({ id; context; tools; _ } : Runtime_model_discovery.model) : Yojson.Safe.t =
+  `List (List.map (fun model -> `Assoc (said_of_model model)) models)
+;;
+
+let listed_by_account models : Yojson.Safe.t =
+  let level effort = `String (Llm_provider.Reasoning_effort.to_string effort) in
+  let model
+        ((model : Runtime_model_discovery.model), ({ efforts; switch } : Runtime_model_thinking.t))
+    : Yojson.Safe.t
+    =
     `Assoc
-      [ "model", `String id
-      ; "window", Option.fold ~none:`Null ~some:(fun tokens -> `Int tokens) context
-      ; "takes_tools", Option.fold ~none:`Null ~some:(fun takes -> `Bool takes) tools
-      ]
+      (said_of_model model
+       @ [ "takes_images", said flag model.supports_image_input
+         ; "efforts", said (fun levels -> `List (List.map level levels)) efforts
+         ; "thinking_switch", `Bool switch
+         ])
   in
   `List (List.map model models)
 ;;

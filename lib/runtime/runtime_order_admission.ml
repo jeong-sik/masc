@@ -51,27 +51,35 @@ let thinking_fault ~takes ~made (step : order_step) : Refusal.step_fault option 
          | Not_taken reason -> reason ^ "; leave it out of the step"))
 ;;
 
-let step_faults ~snapshot ~knows ~described ~made (step : order_step) : Refusal.step_fault list =
-  let stated read = Option.bind described (fun (model : service_model) -> read model.spec) in
+(* The levels that every account the step calls takes. One that nobody answers
+   is asked of the accounts of its service. *)
+let levels_taken ~snapshot config ~made (step : order_step) =
+  let accounts =
+    match made with
+    | [] -> None
+    | _ :: _ -> Some (List.map (fun (runtime : Runtime_instance.t) -> runtime.provider) made)
+  in
+  match reasoning_of_step step with
+  | None, (Some _ | None) -> None
+  | Some (_ : Effort.t), (Some _ | None) ->
+    let { Runtime_model_thinking.efforts; switch = _ } =
+      Runtime_model_thinking.at_service ?accounts snapshot config step.service ~model:step.model
+    in
+    efforts
+;;
+
+let step_faults ~snapshot ~knows ~described ~takes ~made (step : order_step)
+  : Refusal.step_fault list
+  =
   if not (knows step.service)
   then [ Unknown_service ]
   else (
     match
-      ( stated (fun spec -> spec.max_context)
+      ( Option.bind described (fun (model : service_model) -> model.spec.max_context)
       , Catalog.max_context snapshot step.service ~model:step.model )
     with
     | None, None -> [ Unknown_window ]
     | Some _, (Some _ | None) | None, Some _ ->
-      let takes =
-        Catalog.efforts
-          snapshot
-          step.service
-          ~model:step.model
-          ~stated:
-            (stated (fun spec ->
-               Option.bind spec.capabilities (fun capabilities ->
-                 capabilities.accepted_reasoning_efforts)))
-      in
       List.filter_map Fun.id [ window_fault made; thinking_fault ~takes ~made step ])
 ;;
 
@@ -120,8 +128,9 @@ let judged_steps ~snapshot (config : config) (runtimes : Runtime_instance.t list
     let made =
       List.filter (fun (runtime : Runtime_instance.t) -> List.mem runtime.id asked_for) runtimes
     in
+    let takes = levels_taken ~snapshot config ~made step in
     let verdict =
-      match step_faults ~snapshot ~knows ~described:(described step) ~made step, made with
+      match step_faults ~snapshot ~knows ~described:(described step) ~takes ~made step, made with
       | (_ :: _ as faults), ([] | _ :: _) -> Refused faults
       | [], [] -> Silent
       | [], _ :: _ ->

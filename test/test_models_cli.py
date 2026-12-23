@@ -213,7 +213,8 @@ steps = [{ service = "codex", model = "gpt-6.2-sol", effort = "medium" }]
         # The same server again is the account that is there, and it says its models by that name.
         self.assertEqual(self.connect([study_pc], status=1)['refusals'],
                          [dict(code='already_connected', account='own-server')])
-        self.assertEqual(self.models('listed', dict(account='own-server')), [dict(models=models)])
+        listed = [dict(row, takes_images=None, efforts=None, thinking_switch=False) for row in models]
+        self.assertEqual(self.models('listed', dict(account='own-server')), [dict(models=listed)])
         tiny = {'service': 'own-server', 'model': server.MODEL}
         saved = self.connect(
             [dict(service='glm-coding', **{'with': dict(variable='ZAI_API_KEY')})],

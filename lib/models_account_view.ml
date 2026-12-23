@@ -252,7 +252,7 @@ let load ~now (config : Runtime_schema.config) =
        ; start = service.start
        ; accounts
        ; undecided = is_undecided service.accounts
-       ; offers = Runtime_model_offers.of_service snapshot service
+       ; offers = Runtime_model_offers.of_service snapshot config service
        })
     config.orders.services
 ;;

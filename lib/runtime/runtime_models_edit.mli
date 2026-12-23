@@ -55,6 +55,14 @@ type change =
       ; model : string
       ; max_context : int option
       ; tools_support : bool option
+      ; efforts : Llm_provider.Reasoning_effort.t list option option
+        (** The levels of thinking the model takes, with what a request needs
+            to carry them. An empty list says it does not think, and
+            [Some None] that nobody knows. [None] leaves the file as it is.
+            Only for an HTTP service. *)
+      ; images_support : bool option option
+        (** Whether it reads images. [Some None] takes the word out of the file,
+            and [None] leaves it. Only for an HTTP service. *)
       }  (** What the catalog does not say of a model. *)
   | Forget_model of
       { service : Runtime_service.t

@@ -166,6 +166,42 @@ let reasoning_contradiction ~effort ~thinking =
   | None, (Some _ | None) -> false
 ;;
 
+(* What a step may not say of thinking, whatever its model is. *)
+let thinking_refusals ~path (service : Runtime_service.t) ~effort ~thinking =
+  let refuse = error (dotted [ path; thinking_key ]) in
+  match service, thinking with
+  | (Claude_code | Codex | Acp _), Some (_ : bool) ->
+    refuse
+      (Printf.sprintf
+         "%s takes no thinking switch; state its effort instead"
+         (Runtime_service.name service))
+  | (Claude_code | Codex | Acp _), None | Http _, (Some _ | None) ->
+    if reasoning_contradiction ~effort ~thinking
+    then refuse "one of effort and thinking turns reasoning on and the other turns it off; keep one"
+    else []
+;;
+
+(* The values of a step, by the record that carries each to a request. *)
+let carried_values ~path (service : Runtime_service.t) model fields =
+  let valued keys = Otoml.TomlTable (List.filter (fun (key, _) -> List.mem key keys) fields) in
+  let* model_values =
+    Result.bind
+      (Runtime_toml_models.parse_model_row ~path model (valued model_value_keys))
+      (single_row ~path)
+  in
+  let* binding_values =
+    Result.bind
+      (Runtime_toml_bindings.parse_binding_row
+         ~path
+         ~table_key:None
+         (Runtime_service.name service)
+         model
+         (valued binding_value_keys))
+      (single_row ~path)
+  in
+  Ok (model_values, binding_values)
+;;
+
 let parse_step ~providers ~path place value =
   let* fields = table_fields ~path ~what:"a step" value in
   let* () = only_keys ~path (step_keys @ request_keys) fields in
@@ -181,27 +217,8 @@ let parse_step ~providers ~path place value =
       Result.map Option.some (Runtime_toml_bindings.parse_effort_string ~path ~key:effort_key raw)
   in
   let* thinking = typed_find "a boolean" path value thinking_key Otoml.get_boolean in
-  let* () =
-    match service, thinking with
-    | (Claude_code | Codex | Acp _), Some _ ->
-      Error
-        (error
-           (dotted [ path; thinking_key ])
-           (Printf.sprintf
-              "%s takes no thinking switch; state its effort instead"
-              (Runtime_service.name service)))
-    | (Claude_code | Codex | Acp _), None | Http _, (Some _ | None) -> Ok ()
-  in
+  let* () = no_errors (thinking_refusals ~path service ~effort ~thinking) in
   let* () = no_errors (request_value_refusals ~path place service fields) in
-  let* () =
-    if reasoning_contradiction ~effort ~thinking
-    then
-      Error
-        (error
-           (dotted [ path; thinking_key ])
-           "one of effort and thinking turns reasoning on and the other turns it off; keep one")
-    else Ok ()
-  in
   let* accounts = Services.account_names ~path ~providers ~service value in
   let* () =
     match accounts with
@@ -213,7 +230,6 @@ let parse_step ~providers ~path place value =
             of the service")
     | Some (_ :: _) | None -> Ok ()
   in
-  let valued keys = List.filter (fun (key, _) -> List.mem key keys) fields in
   let* request =
     partition_results
       (List.map
@@ -221,23 +237,9 @@ let parse_step ~providers ~path place value =
             Result.map
               (fun value -> key, as_taken ~key value)
               (request_value ~path:(dotted [ path; key ]) value))
-         (valued request_keys))
+         (List.filter (fun (key, _) -> List.mem key request_keys) fields))
   in
-  let* model_values =
-    Result.bind
-      (Runtime_toml_models.parse_model_row ~path model (Otoml.TomlTable (valued model_value_keys)))
-      (single_row ~path)
-  in
-  let* binding_values =
-    Result.bind
-      (Runtime_toml_bindings.parse_binding_row
-         ~path
-         ~table_key:None
-         (Runtime_service.name service)
-         model
-         (Otoml.TomlTable (valued binding_value_keys)))
-      (single_row ~path)
-  in
+  let* model_values, binding_values = carried_values ~path service model fields in
   Ok
     { path
     ; step =
@@ -443,6 +445,27 @@ let binding_of_account ~cap ~described ~model_id stated (provider : Schema.provi
     ; effort
     ; spec = Some spec
     }
+;;
+
+let ask_account ~(orders : Schema.orders) ~service (account : Schema.provider) ~model ~effort ~thinking =
+  let path = account.id in
+  let* () = no_errors (thinking_refusals ~path service ~effort ~thinking) in
+  let* model_values, binding_values = carried_values ~path service model [] in
+  let step : Schema.order_step =
+    { service; model; effort; thinking; accounts = None; request = [] }
+  in
+  let described =
+    List.find_opt
+      (fun (table : Schema.service) -> Runtime_service.equal table.name service)
+      orders.services
+    |> Fun.flip Option.bind (fun table -> Schema.described_model table model)
+  in
+  binding_of_account
+    ~cap:orders.context_cap
+    ~described
+    ~model_id:(model_id_of_step ~window:None step)
+    { path; step; model_values; binding_values }
+    account
 ;;
 
 (* The runtimes made so far, newest first, and by id the step that made each. *)

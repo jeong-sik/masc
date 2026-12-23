@@ -20,6 +20,12 @@ let exact_non_empty_string_opt_field ~(path : string) (tbl : Otoml.t) (key : str
   | Ok (Some value) -> Ok (Some value)
 ;;
 
+let hyphenated = String.map (function '_' -> '-' | c -> c)
+
+let thinking_control_format_name format =
+  hyphenated (Llm_provider.Capability_vocab.canonical_label_of_thinking_control_format format)
+;;
+
 let parse_thinking_control_format ~(path : string) ~(token : string option) (raw : string)
   : (Runtime_schema.thinking_control_format, parse_error list) result
   =
@@ -38,10 +44,8 @@ let parse_thinking_control_format ~(path : string) ~(token : string option) (raw
   match Llm_provider.Capability_vocab.decode_thinking_control_format { label; token } with
   | Ok format -> Ok format
   | Error (Llm_provider.Capability_vocab.Unknown_label _) ->
-    let kebab_values =
-      List.map
-        (String.map (function '_' -> '-' | c -> c))
-        Llm_provider.Capability_vocab.thinking_control_format_values
+    let names =
+      List.map hyphenated Llm_provider.Capability_vocab.thinking_control_format_values
     in
     Error
       (error
@@ -49,7 +53,7 @@ let parse_thinking_control_format ~(path : string) ~(token : string option) (raw
          (Printf.sprintf
             "unknown thinking-control-format %S — expected one of %s"
             raw
-            (String.concat "|" kebab_values)))
+            (String.concat "|" names)))
   | Error Llm_provider.Capability_vocab.Token_required ->
     Error
       (error

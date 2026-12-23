@@ -8,13 +8,19 @@ type t =
   { model : string
   ; window : int option  (** [None]: whoever picks it has to say. *)
   ; efforts : Llm_provider.Reasoning_effort.t list option
-    (** [Some []] takes no level. [None]: nobody says which it takes. *)
-  ; thinking_switch : bool  (** It turns on and off and has no levels. *)
+  ; thinking_switch : bool
+    (** As {!Runtime_model_thinking.t} says of the service. An ACP client's
+        levels are those {!Runtime_model_services} lists. *)
   ; takes_tools : bool
   ; takes_images : bool option
   ; makes_images : bool option  (** [None]: the catalog does not say. *)
   ; described : bool  (** The service's own table has a row for it. *)
   }
 
-val of_service : Llm_provider.Catalog_snapshot.t -> Runtime_schema.service -> t list
-(** In the order they are listed, then what only runtime.toml describes. *)
+val of_service :
+  Llm_provider.Catalog_snapshot.t ->
+  Runtime_schema.config ->
+  Runtime_schema.service ->
+  t list
+(** In the order they are listed, then what only runtime.toml describes. The
+    accounts of the config say what an HTTP model takes. *)

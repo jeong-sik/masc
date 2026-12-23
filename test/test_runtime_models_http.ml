@@ -801,7 +801,7 @@ let test_an_account_lists_its_models () =
             match path with
             | "/v1/models" ->
               ( 200
-              , {|{"data":[{"id":"tiny","context_length":32768,"supported_parameters":["tools"]},{"id":"plain"}]}|}
+              , {|{"data":[{"id":"tiny","context_length":32768,"supported_parameters":["tools"],"supports_image_input":true},{"id":"plain"}]}|}
               )
             | _ -> 404, "")));
     let status, answer = ask "own" in
@@ -809,7 +809,7 @@ let test_an_account_lists_its_models () =
     check
       string
       "under the version its address leaves out"
-      {|{"models":[{"model":"tiny","window":32768,"takes_tools":true},{"model":"plain","window":null,"takes_tools":null}]}|}
+      {|{"models":[{"model":"tiny","window":32768,"takes_tools":true,"takes_images":true,"efforts":null,"thinking_switch":false},{"model":"plain","window":null,"takes_tools":null,"takes_images":null,"efforts":null,"thinking_switch":false}]}|}
       (Yojson.Safe.to_string answer);
     let status, answer = ask "first" in
     check int "an official client has no list" 400 status;

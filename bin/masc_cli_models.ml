@@ -342,7 +342,7 @@ let listed base_path port =
        | No_server ->
          (match Connection.listed ~base_path account with
           | Error refusal -> refused (Answer.not_connected (Refused refusal))
-          | Ok models -> Ok (print (`Assoc [ "models", Answer.listed models ])))))
+          | Ok models -> Ok (print (`Assoc [ "models", Answer.listed_by_account models ])))))
 ;;
 
 (* --- check --- *)

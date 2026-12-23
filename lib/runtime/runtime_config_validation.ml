@@ -272,11 +272,11 @@ let validate_runtime_max_context (runtimes : t list)
 (* A model nobody describes reasons no more than its wire's defaults say, and
    those say it does not. Admission then finds nothing to switch off, and a
    request told to stop the reasoning goes out without the switch. *)
-let reasoning_unsaid (r : t) provider_config =
-  match r.model.thinking_support, r.has_catalog_model_row with
+let reasoning_unsaid (model : Runtime_schema.model_spec) (request : Runtime_adapter.http_request) =
+  match model.thinking_support, request.has_catalog_model_row with
   | Some _, (true | false) | None, true -> false
   | None, false ->
-    let caps = Llm_provider.Input_budget.capabilities_of_config provider_config in
+    let caps = Llm_provider.Input_budget.capabilities_of_config request.config in
     (not caps.supports_reasoning)
     && caps.thinking_control_format = Llm_provider.Capabilities.No_thinking_control
 ;;
@@ -287,28 +287,32 @@ type request_refusal =
   | Reasoning_unsaid
   | Not_taken of string
 
-(* The request a turn on [r] sends carries the row's seed, so admission is asked
-   about that request. Its first question is whether the model takes the effort. *)
+(* The request a turn sends carries the row's seed, so admission is asked about
+   that request. Its first question is whether the model takes the effort. *)
+let thinking_refusal model (request : Runtime_adapter.http_request) =
+  let seeded = Runtime_thinking_seed.apply (Runtime_thinking_seed.of_model model) request.config in
+  match
+    ( Llm_provider.Provider_config.validate_reasoning_effort_request seeded
+    , Llm_provider.Complete_common.request_admission seeded
+    , Runtime_schema.thinking_request model )
+  with
+  | Error reason, (Ok () | Error _), (Some _ | None) -> Some (Levels_unsaid reason)
+  | Ok (), Error reason, (Some _ | None) ->
+    (match seeded.kind with
+     | Anthropic | Gemini -> Some (Not_taken reason)
+     | Kimi | OpenAI_compat | Ollama | Glm -> Some (Control_unsaid reason))
+  | Ok (), Ok (), Some _ when reasoning_unsaid model request -> Some Reasoning_unsaid
+  | Ok (), Ok (), (Some _ | None) -> None
+;;
+
 let request_refusal (r : t) =
-  let module Provider = Llm_provider.Provider_config in
   match r.execution with
   | Runtime_execution.Agent_core sealed ->
-    let provider_config = Runtime_account_access.api_declaration sealed in
-    let request =
-      Runtime_thinking_seed.apply (Runtime_thinking_seed.of_model r.model) provider_config
-    in
-    (match
-       ( Provider.validate_reasoning_effort_request request
-       , Llm_provider.Complete_common.request_admission request
-       , Runtime_schema.thinking_request r.model )
-     with
-     | Error reason, (Ok () | Error _), (Some _ | None) -> Some (Levels_unsaid reason)
-     | Ok (), Error reason, (Some _ | None) ->
-       (match request.kind with
-        | Anthropic | Gemini -> Some (Not_taken reason)
-        | Kimi | OpenAI_compat | Ollama | Glm -> Some (Control_unsaid reason))
-     | Ok (), Ok (), Some _ when reasoning_unsaid r provider_config -> Some Reasoning_unsaid
-     | Ok (), Ok (), (Some _ | None) -> None)
+    thinking_refusal
+      r.model
+      { config = Runtime_account_access.api_declaration sealed
+      ; has_catalog_model_row = r.has_catalog_model_row
+      }
   | Runtime_execution.Codex_app_server _
   | Runtime_execution.Claude_code _
   | Runtime_execution.Acp _ -> None

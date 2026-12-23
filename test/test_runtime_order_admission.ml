@@ -51,6 +51,52 @@ thinking_control_format = "reasoning_effort"
 supports_reasoning = true
 max_context_tokens = 1050000
 accepted_reasoning_efforts = ["low", "high"]
+
+# One provider on two wires, each with a preset of its own.
+[[providers]]
+id = "cloud"
+kind = "ollama"
+identity_kinds = ["ollama", "openai_compat"]
+capabilities_base_by_identity_kind = { openai_compat = "ollama_cloud_v1" }
+base_url = "https://cloud.invalid"
+request_path = "/api/chat"
+auth = "api-key"
+capabilities_base = "ollama_cloud"
+
+[[models]]
+model_id = "hosted"
+provider_name = "cloud"
+max_context_tokens = 131072
+
+[[providers]]
+id = "router"
+kind = "openai_compat"
+base_url = "https://router.invalid/v1"
+request_path = "/chat/completions"
+auth = "api-key"
+capabilities_base = "openrouter"
+
+[[providers]]
+id = "plan"
+kind = "glm"
+base_url = "https://plan.invalid/v4"
+request_path = "/chat/completions"
+auth = "api-key"
+capabilities_base = "glm"
+
+[[models]]
+model_id = "switched"
+provider_name = "plan"
+base = "glm"
+thinking_control_format = "thinking_object_only"
+max_context_tokens = 131072
+
+[[models]]
+model_id = "always-on"
+provider_name = "plan"
+base = "glm"
+thinking_control_format = "none"
+max_context_tokens = 131072
 |}
 ;;
 
@@ -104,9 +150,9 @@ let config ?(runtime = "") ?(head = "") steps =
     (String.concat "" (List.map (fun step -> "  { " ^ step ^ " },\n") steps))
 ;;
 
-let load text =
+let parsed text =
   match Runtime_toml.parse_string text with
-  | Ok config -> Runtime.runtimes_of_config config
+  | Ok config -> config
   | Error errors ->
     failf
       "not read: %s"
@@ -115,6 +161,7 @@ let load text =
          (List.map (fun (e : Runtime_toml.parse_error) -> e.path ^ ": " ^ e.message) errors))
 ;;
 
+let load text = Runtime.runtimes_of_config (parsed text)
 let describe failure = Runtime_config_error.to_diagnostic_text ~config_path:"runtime.toml" failure
 
 let windows text =
@@ -127,15 +174,21 @@ let windows text =
       runtimes
 ;;
 
-(* The keys the refusal sends the operator to. *)
-let refused text =
+(* The keys the refusals send the operator to. *)
+let faults text =
   match load text with
-  | Ok _ -> fail "the order was accepted"
+  | Ok _ -> []
   | Error (Runtime_config_error.Orders_refused refusals) ->
     List.map
       (fun refusal -> (Runtime_config_error.error_of_order_refusal refusal).path)
       refusals
   | Error failure -> failf "refused for another reason: %s" (describe failure)
+;;
+
+let refused text =
+  match faults text with
+  | [] -> fail "the order was accepted"
+  | _ :: _ as keys -> keys
 ;;
 
 let roomy = {|service = "claude-code", model = "roomy"|}
@@ -910,6 +963,137 @@ let test_a_model_a_client_offers_is_a_step () =
     [ Client.Claude_code, "claude-code"; Client.Codex, "codex" ]
 ;;
 
+(* One model takes what the account sends for it: a provider can answer on two
+   wires, and only one of them has a field for a level. *)
+let test_a_model_takes_what_its_account_sends () =
+  let names = Option.map (List.map Llm_provider.Reasoning_effort.to_string) in
+  let takes text service model =
+    let { Runtime_model_thinking.efforts; switch } =
+      Runtime_model_thinking.at_service
+        (Llm_provider.Catalog_snapshot.current ())
+        (parsed text)
+        (Http service)
+        ~model
+    in
+    names efforts, switch
+  in
+  let of_preset preset =
+    let capabilities = Llm_provider.Capability_profile.capabilities_of_preset preset in
+    names capabilities.accepted_reasoning_efforts
+  in
+  let account ?(lines = "") id protocol endpoint =
+    Printf.sprintf "[providers.%s]\nprotocol = %S\nendpoint = %S\n%s\n" id protocol endpoint lines
+  in
+  let shared = account "cloud" "openai-compatible-http" "https://cloud.invalid/v1" in
+  let native =
+    account
+      "cloud-two"
+      "ollama-http"
+      "https://cloud.invalid"
+      ~lines:"catalog-provider = \"cloud\"\n"
+  in
+  let router = account "router" "openai-compatible-http" "https://router.invalid/v1" in
+  let plan = account "plan" "openai-compatible-http" "https://plan.invalid/v4" in
+  let own facts =
+    accounts
+    ^ "\n[runtime.services.own.models.stated]\nmax-context = 65536\ntools-support = true\n"
+    ^ facts
+  in
+  List.iter
+    (fun (label, text, service, model, expected) ->
+       check (pair (option (list string)) bool) label expected (takes text service model))
+    [ ( "what the provider says of the wire"
+      , shared
+      , "cloud"
+      , "hosted"
+      , (of_preset Ollama_cloud_v1, false) )
+    ; "the same model over the provider's own API", native, "cloud", "hosted", (Some [], true)
+    ; "a step that may come to either", shared ^ native, "cloud", "hosted", (Some [], false)
+    ; ( "a model without a row, where there is no field for a level"
+      , native
+      , "cloud"
+      , "unlisted"
+      , (Some [], true) )
+    ; ( "a model without a row, at a provider that answers for all of them"
+      , router
+      , "router"
+      , "any/model"
+      , (of_preset Openrouter, false) )
+    ; "a row that turns on and off", plan, "plan", "switched", (Some [], true)
+    ; "a row that always thinks", plan, "plan", "always-on", (Some [], false)
+    ; "a server of one's own", accounts, "own", "local", (None, false)
+    ; "a model that is said not to think", own "thinking-support = false\n", "own", "stated", (Some [], false)
+    ; ( "a model that is said to turn on and off"
+      , own
+          "thinking-support = true\n[runtime.services.own.models.stated.capabilities]\n\
+           thinking-control-format = \"chat-template-kwargs\"\n"
+      , "own"
+      , "stated"
+      , (Some [], true) )
+    ]
+;;
+
+(* The shipped catalog again, and an account of every service that can be
+   connected over its API. [none] stands apart: it turns thinking off, and a
+   model that lists no such level can have a switch for it. *)
+let test_a_model_takes_the_levels_it_is_offered_with () =
+  let module Effort = Llm_provider.Reasoning_effort in
+  let shipped = Llm_provider.Catalog_snapshot.current () in
+  let account_of (row : Runtime_model_services.t) =
+    let entry : Runtime_new_account.entry =
+      match row.way with
+      | Key _ -> Key_variable "MASC_TEST_A_KEY_NOBODY_SET"
+      | Login | Open -> Unstated
+    in
+    match Runtime_new_account.of_service (parsed accounts) row ~label:None entry with
+    | Ok account -> Runtime_new_account.table account
+    | Error detail -> failf "no account of %s: %s" row.label detail
+  in
+  let agree service account ({ model; efforts; thinking_switch; _ } : Runtime_model_offers.t) =
+    let says = Printf.sprintf "service = %S, model = %S, %s" service model in
+    let levels =
+      List.map (fun level -> says (Printf.sprintf "effort = %S" (Effort.to_string level))) Effort.all
+    in
+    let switches = List.map says [ "thinking = true"; "thinking = false" ] in
+    let faults = faults (config (levels @ switches) ^ account) in
+    let is_taken key index = not (List.mem (step_path (index + 1) key) faults) in
+    let offered = Option.value efforts ~default:Effort.all in
+    List.iteri
+      (fun index level ->
+         let is_offered = List.exists (Effort.equal level) offered in
+         let label = Printf.sprintf "%s at %s takes %s" model service (Effort.to_string level) in
+         if is_offered || not (Effort.equal level None_)
+         then check bool label is_offered (is_taken ".effort" index))
+      Effort.all;
+    if thinking_switch
+    then
+      List.iteri
+        (fun index _ ->
+           check
+             bool
+             (Printf.sprintf "%s at %s turns on and off" model service)
+             true
+             (is_taken ".thinking" (List.length levels + index)))
+        switches
+  in
+  List.iter
+    (fun (row : Runtime_model_services.t) ->
+       match row.service with
+       | Claude_code | Codex | Acp _ -> ()
+       | Http service ->
+         let account = account_of row in
+         let config = parsed (accounts ^ account) in
+         let offers =
+           config.orders.services
+           |> List.filter (fun (known : Runtime_schema.service) ->
+             Runtime_service.equal known.name row.service)
+           |> List.concat_map (Runtime_model_offers.of_service shipped config)
+         in
+         check bool (service ^ " has models to offer") false (List.is_empty offers);
+         List.iter (agree service account) offers)
+    (Runtime_model_services.shipped ()).services
+;;
+
 let () =
   let case name test = test_case name `Quick (with_catalog test) in
   run
@@ -925,6 +1109,9 @@ let () =
         ; case "a job starts a client within its seats" test_a_job_starts_a_client_within_its_seats
         ; case "a step is judged before its account comes" test_a_step_is_judged_before_its_account_comes
         ; case "thinking the request cannot carry" test_thinking_the_request_cannot_carry
+        ; case
+            "a model takes what its account sends"
+            test_a_model_takes_what_its_account_sends
         ; case "Claude Code has levels of its own" test_claude_code_has_levels_of_its_own
         ; case "an ACP step waits for its session" test_an_acp_step_waits_for_its_session
         ; case "a binding keeps to the client's window" test_a_binding_keeps_to_the_client's_window
@@ -942,6 +1129,10 @@ let () =
             "a model a client offers is a step"
             `Quick
             test_a_model_a_client_offers_is_a_step
+        ; test_case
+            "a model takes the levels it is offered with"
+            `Quick
+            test_a_model_takes_the_levels_it_is_offered_with
         ] )
     ]
 ;;

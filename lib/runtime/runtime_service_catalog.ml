@@ -1,6 +1,5 @@
 module Snapshot = Llm_provider.Catalog_snapshot
 module Client = Runtime_client_models
-module Effort = Llm_provider.Reasoning_effort
 
 (* --- The names a client gives a model --- *)
 
@@ -168,29 +167,4 @@ let recommended_temperature snapshot (service : Runtime_service.t) ~model =
   match service with
   | Http provider -> Client.recommended_temperature_in_snapshot ~provider snapshot model
   | Claude_code | Codex | Acp _ -> None
-;;
-
-let efforts snapshot (service : Runtime_service.t) ~model ~stated =
-  let said in_catalog =
-    match stated with
-    | Some (_ : Effort.t list) -> stated
-    | None -> in_catalog
-  in
-  match service with
-  | Claude_code ->
-    (* The client has a flag for each level it takes, so those bound any list.
-       A model without a list takes them all but [none]: most models it runs
-       always think, and the flag does not stop them. *)
-    let said = said (Client.efforts_in_snapshot ~client:Claude_code snapshot model) in
-    let takes effort =
-      Runtime_claude_code.takes_effort effort
-      &&
-      match said with
-      | Some levels -> List.exists (Effort.equal effort) levels
-      | None -> not (Effort.equal effort None_)
-    in
-    Some (List.filter takes Effort.all)
-  | Codex -> said (Client.efforts_in_snapshot ~client:Codex snapshot model)
-  | Http name -> said (Client.efforts_in_snapshot ~provider:name snapshot model)
-  | Acp _ -> stated
 ;;

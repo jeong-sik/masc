@@ -278,7 +278,7 @@ let connectable (config : Runtime_schema.config) snapshot (row : Services.t) own
           | Some (_, Some _) | None -> false)
        | Login, (Claude_code | Codex | Http _) | Key _, _ -> true)
   ; suggested = row.first_step
-  ; offers = Runtime_model_offers.of_service snapshot stated
+  ; offers = Runtime_model_offers.of_service snapshot config stated
   }
 ;;
 

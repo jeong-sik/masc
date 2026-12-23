@@ -495,7 +495,7 @@ export function CandleTab(props: WorkspaceViewProps) {
 
           <section className="wk-section" aria-label="반감기 감쇠 정책">
             <div className="wk-section-head">
-              <h3 className="wk-section-title">반감기 감쇠 정책</h3>
+              <h2 className="wk-section-title">반감기 감쇠 정책</h2>
               <span
                 className=${`wk-badge ${ledger.policy.configuration === 'enabled' ? 'wk-badge--brass' : 'wk-badge--idle'}`}
                 title=${`${ledger.policy.configuration} · ${ledger.policy.pricingMode}`}
@@ -539,7 +539,7 @@ export function CandleTab(props: WorkspaceViewProps) {
 
         <section className="wk-section" aria-label="Keeper Candle 리더보드">
           <div className="wk-section-head">
-            <h3 className="wk-section-title">Keeper Candle 리더보드 (<span className="tnum">${ledger.balances.length}</span>)</h3>
+            <h2 className="wk-section-title">Keeper Candle 리더보드 (<span className="tnum">${ledger.balances.length}</span>)</h2>
           </div>
           <div className="wk-row-wrap">
             <input

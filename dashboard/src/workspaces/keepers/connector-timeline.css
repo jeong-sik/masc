@@ -448,7 +448,7 @@
 .ct-density { margin-inline-start: auto; background: var(--bg-2); border-radius: var(--radius-md); border: 1px solid var(--line-1); padding: 2px; gap: 2px; }
 .ct-density button { border-color: transparent; min-height: 30px; background: transparent; padding: 4px 10px; }
 .ct-density button[aria-pressed="true"] { color: var(--ct-ink); background: var(--bg-1); border-color: var(--line-1); }
-.ct-scope-options p, .ct-scope-options h3 { font-size: var(--fs-13); margin-block: var(--sp-2); }
+.ct-scope-options p, .ct-scope-options h2 { font-size: var(--fs-13); margin-block: var(--sp-2); }
 .ct-scope-options p { color: var(--ct-muted); }
 .ct-scope-options .ct-choices { grid-template-columns: repeat(auto-fit, minmax(min(15rem, 100%), 1fr)); }
 .ct-scope-options button > svg:first-child { margin: 0; color: var(--ct-muted); }

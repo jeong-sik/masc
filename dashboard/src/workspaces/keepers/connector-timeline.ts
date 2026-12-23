@@ -617,10 +617,10 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
             const before = items?.[i - 1]
             const previous = before && (before.kind === 'row' ? before.row : before.rows[0])
             return html`<div key=${item.kind === 'row' ? item.row.id : item.id}>
-              ${(!previous || previous.day !== lead.day) && html`<h3 className="ct-day">
+              ${(!previous || previous.day !== lead.day) && html`<h2 className="ct-day">
                 ${lead.instant ? dateLabel.format(lead.instant) : '시각 미기록'}
                 ${lead.instant && html`<small>${displayZone}</small>`}
-              </h3>`}
+              </h2>`}
               <div
                 data-ct-nav-index=${i}
                 data-kbd-cursor=${cursorIndex === i ? 'true' : undefined}>

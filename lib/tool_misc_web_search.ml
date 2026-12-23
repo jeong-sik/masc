@@ -92,17 +92,6 @@ let clean_search_text text =
   |> String.concat ""
   |> String_util.collapse_whitespace
 
-
-let valid_search_result_url url =
-  let trimmed = String.trim url in
-  if String.equal trimmed "" then
-    false
-  else
-    let uri = Uri.of_string trimmed in
-    match Uri.scheme uri |> Option.map String.lowercase_ascii with
-    | Some "http" | Some "https" -> true
-    | _ -> false
-
 open Result.Syntax
 
 (* A provider's empty answer is data. Missing arrays and malformed responses
@@ -145,7 +134,7 @@ let parse_json_search_results ?(url_field = "url") ~results_path ~title_field ~t
     List.filter_map
       (fun item ->
         match string_field item title_field, string_field item url_field with
-        | Some title, Some url when valid_search_result_url url ->
+        | Some title, Some url when Tool_misc_web_fetch.valid_url url ->
             let row_text =
               match string_field item text_field with
               | Some value -> value
@@ -254,7 +243,7 @@ let parse_brave_llm_context_json payload =
           | _ -> []
         in
         match string_field entry "url", snippets with
-        | Some url, _ :: _ when valid_search_result_url url ->
+        | Some url, _ :: _ when Tool_misc_web_fetch.valid_url url ->
             let title =
               match string_field entry "title" with
               | Some title -> title
@@ -367,7 +356,7 @@ let bound_snippet snippet =
 
 let normalize_hits ~source rows =
   rows
-  |> List.filter (fun (title, url, _text) -> not (String.equal title "") && valid_search_result_url url)
+  |> List.filter (fun (title, url, _text) -> not (String.equal title "") && Tool_misc_web_fetch.valid_url url)
   |> List.mapi (fun idx (title, url, text) ->
          let preview, engine_text =
            match text with

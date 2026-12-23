@@ -1,14 +1,18 @@
 /** What the Models screen shows once it has the settings, and what it says when a part of them is not to be had. */
 
-import type { ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import { html } from '../../lib/html'
 import { settingsSectionPath } from '../../routes/paths'
 import { Accounts } from './accounts'
 import { Blocked } from './blocked'
+import { useFocusKept } from './focus-kept'
+import { Foot } from './foot'
 import { Headline } from './headline'
 import { Jobs } from './jobs'
+import { everyStep } from './model-types'
 import { useModels } from './models-view'
 import { Orders } from './orders'
+import { ReplaceModel } from './replace-model'
 import { say } from './words'
 
 export function Head({ children }: { readonly children?: ReactNode }) {
@@ -31,20 +35,26 @@ function FirstRun() {
 }
 
 export function Body() {
-  const { stored, onNavigate } = useModels()
+  const focusKept = useFocusKept()
+  const { stored, mayChange, onNavigate } = useModels()
+  const [replaces, setReplaces] = useState(false)
   const hasAccounts = stored.services.some(({ accounts }) => accounts.length > 0)
   return html`
     <${Head}>
       ${hasAccounts && html`<${Headline} />`}
-      ${hasAccounts && html`
+      ${hasAccounts && mayChange && html`
         <div className="mdl-head-acts">
+          ${everyStep(stored).length > 0 && html`<button type="button" className="btn-ghost" onClick=${() => setReplaces(true)}>${say('모델 바꾸기', 'Replace a model')}</button>`}
           <button type="button" className="btn-ghost" onClick=${() => onNavigate(settingsSectionPath('providers'))}>${say('계정 연결', 'Connect an account')}</button>
         </div>
       `}
     <//>
     <${Blocked} />
+    ${!mayChange && html`<p className="mdl-hint">${say('보기만 할 수 있습니다. 바꾸려면 관리자에게 부탁하세요.', 'You can look but not change anything. Ask an administrator to change it.')}</p>`}
     ${hasAccounts
-      ? html`<div className="mdl-columns"><${Orders} /><${Accounts} /><${Jobs} /></div>`
+      ? html`<div className="mdl-columns" ...${focusKept}><${Orders} /><${Accounts} /><${Jobs} /></div>`
       : html`<${FirstRun} />`}
+    ${replaces && html`<${ReplaceModel} onClose=${() => setReplaces(false)} />`}
+    <${Foot} />
   `
 }

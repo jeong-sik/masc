@@ -4,6 +4,7 @@
 .mdl-accounts { display: flex; flex-direction: column; gap: var(--sp-1); }
 
 .mdl-account {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: var(--sp-1);
@@ -11,9 +12,25 @@
   padding: var(--sp-1) 0 var(--sp-1) var(--sp-2);
   border-radius: var(--radius-md);
 }
+.mdl-account[draggable="true"] { cursor: grab; }
+.mdl-account[draggable="true"]:hover { background: var(--card-inset-bg); }
+.mdl-account[data-held="true"] { opacity: 0.4; }
 .mdl-account[data-off="true"] .mdl-account-name { color: var(--fg-3); }
+.mdl-account[data-drop]::after {
+  content: "";
+  position: absolute;
+  inset-inline: 0;
+  block-size: 3px;
+  border-radius: var(--radius-pill);
+  background: var(--focus);
+}
+.mdl-account[data-drop="before"]::after { inset-block-start: -4px; }
+.mdl-account[data-drop="after"]::after { inset-block-end: -4px; }
 
-.mdl-account-line { display: flex; align-items: center; gap: var(--sp-2); min-block-size: 26px; padding-inline-end: var(--sp-2); }
+.mdl-account-line { display: flex; align-items: center; gap: var(--sp-2); min-block-size: 26px; }
+.mdl-account-line:not(:has(.mdl-close)) { padding-inline-end: var(--sp-2); }
+/* The words give way, not the button at the end. */
+.mdl-account-line > .pm-wrap { flex: none; }
 .mdl-account-no { min-inline-size: 1ch; color: var(--fg-3); font-size: var(--fs-12); }
 /* A long sentence beside a short name breaks itself, not the name. */
 .mdl-account-name { flex: 0 0 auto; max-inline-size: 60%; margin-inline-end: auto; font-weight: 600; overflow-wrap: anywhere; }
@@ -22,8 +39,10 @@
 .mdl-account .mdl-dot[data-tone="rest"] ~ .mdl-account-state { color: var(--warn-fg); }
 .mdl-account .mdl-dot[data-tone="bad"] ~ .mdl-account-state { color: var(--err-fg); }
 /* What is said of an account stands under its name. */
-.mdl-account > :is(.mdl-usages, .mdl-hint) { margin-inline: calc(8px + var(--sp-2)) var(--sp-2); }
-.mdl-account--numbered > :is(.mdl-usages, .mdl-hint) { margin-inline-start: calc(1ch + var(--sp-2) + 8px + var(--sp-2)); }
+.mdl-account > :is(.mdl-usages, .mdl-hint, .mdl-inline, .mdl-note) { margin-inline: calc(8px + var(--sp-2)) var(--sp-2); }
+.mdl-account--numbered > :is(.mdl-usages, .mdl-hint, .mdl-inline, .mdl-note) { margin-inline-start: calc(1ch + var(--sp-2) + 8px + var(--sp-2)); }
+
+.mdl-card > .mdl-seg { align-self: flex-start; }
 
 /* The same widths in every card, so the bars can be compared by eye. */
 .mdl-usages { display: grid; grid-template-columns: minmax(3em, max-content) minmax(32px, 1fr) minmax(4.6em, max-content) minmax(8.2em, max-content); gap: 2px var(--sp-2); color: var(--fg-3); font-size: var(--fs-11); }
@@ -38,12 +57,14 @@
 .mdl-aside h4 { color: var(--fg-3); font-size: var(--fs-12); font-weight: 400; }
 
 /* ── Internal jobs ── */
-.mdl-job { display: grid; grid-template-columns: 216px minmax(0, 1fr); gap: var(--sp-1) var(--sp-4); align-items: center; padding: var(--sp-2) var(--sp-3) var(--sp-2) var(--sp-4); }
+.mdl-job { display: grid; grid-template-columns: 216px minmax(0, 1fr) auto; gap: var(--sp-1) var(--sp-4); align-items: center; padding: var(--sp-2) var(--sp-3) var(--sp-2) var(--sp-4); }
 .mdl-job + .mdl-job { border-block-start: 1px solid var(--line-1); }
-/* With a sentence under the steps, the name stays next to the steps. */
+/* With an editor or a note under the steps, the name stays next to the steps. */
 .mdl-job:has(.mdl-job-body > * + *) { align-items: start; }
 .mdl-job h3 { font-size: var(--fs-13); font-weight: 600; }
 .mdl-job[data-off="true"] h3 { color: var(--fg-3); }
+.mdl-job .mdl-add { --mdl-add-w: 28px; margin-inline-start: 0; border-color: transparent; }
+:is(.mdl-unset, .mdl-chain > .mdl-unset) { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-3); }
 .mdl-job-body { display: flex; flex-direction: column; gap: var(--sp-2); min-inline-size: 0; }
 
 @container models (max-width: 940px) {
@@ -52,5 +73,8 @@
   .mdl-service-list > .mdl-card { break-inside: avoid; margin-block-end: var(--sp-3); }
 }
 @container models (max-width: 640px) {
-  .mdl-job { grid-template-columns: minmax(0, 1fr); padding-inline: var(--sp-3); }
+  .mdl-job { grid-template-columns: minmax(0, 1fr) auto; padding-inline: var(--sp-3); }
+  .mdl-job-body { grid-row: 2; grid-column: 1 / -1; }
+  .mdl-job-side { grid-row: 1; grid-column: 2; }
 }
+:where(:root:has(.ap-shell[data-mobile="true"])) .mdl-job-side .btn-ghost { min-inline-size: var(--mobile-touch-target-min); }

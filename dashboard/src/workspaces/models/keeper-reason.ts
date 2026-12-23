@@ -1,7 +1,9 @@
 /**
  * Why one Keeper is answered by the model it is answered by.
  *
- * Every line comes from what the server states of the Keeper's next turn.
+ * Every line comes from what the server states of the Keeper's next turn. It
+ * is read off the saved settings, so an edit that is on its way does not
+ * change the reason before the server has.
  */
 
 import { html } from '../../lib/html'

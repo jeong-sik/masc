@@ -1,18 +1,36 @@
-/** The Keepers that walk an order. One can be pressed to read why it is answered the way it is. */
+/** The Keepers that walk an order. One can be dragged to another order, or pressed to read why it is answered the way it is. */
 
-import { useRef, useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 import { html } from '../../lib/html'
 import { ShellIcon } from '../../shell/icons'
+import { dragged, dragProps, landed } from './dragging'
 import { KeeperReason } from './keeper-reason'
 import { haltOf, hasNoModel, isStuck, type ModelKeeper } from './model-types'
+import { modelsLine } from './models-read'
 import { useModels } from './models-view'
 import { useInSight } from './use-in-sight'
+import { assignKeepers } from './who-uses-edits'
 import { say } from './words'
 
 /** How many names a card shows before the rest are asked for. */
 const NAMES_SHOWN = 8
 
+/** Moves one Keeper, and has the card it lands in show it. */
+export function useMoveKeeper(): (name: string, order: string, focus: boolean) => void {
+  const { change } = useModels()
+  return (keeper, order, focus) => { if (change(assignKeepers([keeper], order))) landed.value = { keeper, focus } }
+}
+
+/** The one that just landed, then those nobody answers, then the rest: the first ones are what a person looks for. */
+function inShownOrder(keepers: readonly ModelKeeper[], first: string | undefined, unanswered: ReadonlySet<string>): readonly ModelKeeper[] {
+  const rank = ({ name }: ModelKeeper) => (name === first ? 0 : unanswered.has(name) ? 1 : 2)
+  return [...keepers].sort((a, b) => rank(a) - rank(b))
+}
+
 function KeeperPanel({ keeper, onClose }: { readonly keeper: ModelKeeper; readonly onClose: () => void }) {
+  const { shown, mayChange, canChange } = useModels()
+  const moveKeeper = useMoveKeeper()
+  const others = shown.orders.filter((order) => order.name !== keeper.order)
   const panel = useInSight<HTMLDivElement>()
   return html`
     <div ref=${panel} className="mdl-why" role="group" aria-label=${keeper.name} data-testid="models-keeper-reason">
@@ -21,6 +39,19 @@ function KeeperPanel({ keeper, onClose }: { readonly keeper: ModelKeeper; readon
         <button type="button" className="mdl-close" aria-label=${say('닫기', 'Close')} onClick=${onClose}><${ShellIcon} name="x" size=${13} /></button>
       </div>
       <${KeeperReason} name=${keeper.name} />
+      ${mayChange && others.length > 0 && html`
+        <div className="mdl-why-move">
+          <span>${say('다른 순서로 옮기기', 'Move to another order')}</span>
+          <div className="mdl-toggles">
+            ${others.map((order) => html`
+              <button
+                key=${order.name} type="button" className="mdl-toggle" aria-disabled=${!canChange}
+                onClick=${() => moveKeeper(keeper.name, order.name, true)}
+              >${order.name}</button>
+            `)}
+          </div>
+        </div>
+      `}
     </div>
   `
 }
@@ -30,16 +61,28 @@ export function OrderKeepers({ keepers, jobs }: {
   /** How many internal jobs go by the same order. Each says so itself, so they are only counted here. */
   readonly jobs: number
 }) {
+  const { stored, mayChange, canChange } = useModels()
+  const isOut = modelsLine.now.value !== null
   const [open, setOpen] = useState<string | null>(null)
   const [all, setAll] = useState(false)
   const chips = useRef(new Map<string, HTMLElement>())
-  const isHalted = haltOf(useModels().stored) !== null
+  const isHalted = haltOf(stored) !== null
+  const arrived = landed.value
+  const lands = arrived !== null && keepers.some((keeper) => keeper.name === arrived.keeper)
+  // One that could not be moved is back in the card it came from, and has the focus there.
+  useLayoutEffect(() => {
+    if (!lands || !arrived.focus) return
+    if (document.activeElement === document.body) chips.current.get(arrived.keeper)?.focus({ preventScroll: true })
+    if (!isOut) landed.value = { ...arrived, focus: false }
+  }, [arrived, lands, isOut])
+
   if (keepers.length + jobs === 0) return null
-  const isUnanswered = (keeper: ModelKeeper) => (isHalted ? !hasNoModel(keeper) : isStuck(keeper))
-  // Those nobody answers, then the rest: the first ones are what a person looks for.
-  const sorted = [...keepers].sort((a, b) => Number(isUnanswered(b)) - Number(isUnanswered(a)))
+  // Read off what the server said: a Keeper on its way to this order has no next turn yet, and is not stuck for that.
+  const unanswered = new Set(stored.keepers.filter((keeper) => (isHalted ? !hasNoModel(keeper) : isStuck(keeper))).map(({ name }) => name))
+  const sorted = inShownOrder(keepers, arrived?.keeper, unanswered)
   const listed = all ? sorted : sorted.slice(0, NAMES_SHOWN)
   const opened = sorted.find((keeper) => keeper.name === open)
+  const held = dragged.value
   return html`
     <div className="mdl-keepers">
       <span className="mdl-keepers-count tnum">${[
@@ -56,10 +99,15 @@ export function OrderKeepers({ keepers, jobs }: {
           type="button"
           className="mdl-keeper"
           data-testid="models-keeper"
-          data-stuck=${isUnanswered(keeper) ? 'true' : undefined}
+          data-stuck=${unanswered.has(keeper.name) ? 'true' : undefined}
+          data-held=${held?.kind === 'keeper' && held.name === keeper.name ? 'true' : undefined}
           aria-expanded=${keeper.name === open ? 'true' : 'false'}
+          title=${mayChange
+            ? say('눌러서 까닭을 보고, 끌어서 다른 순서로 옮깁니다.', 'Press to see why, drag to another order.')
+            : undefined}
           onClick=${() => setOpen(keeper.name === open ? null : keeper.name)}
-        >${isUnanswered(keeper) && html`<span className="mdl-dot" data-tone="bad" aria-hidden="true" />`}${keeper.name}${isUnanswered(keeper) && html`<span className="sr-only">${say(' 지금 답할 수 없음', ' cannot answer now')}</span>`}</button>
+          ...${mayChange && dragProps({ kind: 'keeper', name: keeper.name }, keeper.name, canChange)}
+        >${unanswered.has(keeper.name) && html`<span className="mdl-dot" data-tone="bad" aria-hidden="true" />`}${keeper.name}${unanswered.has(keeper.name) && html`<span className="sr-only">${say(' 지금 답할 수 없음', ' cannot answer now')}</span>`}</button>
       `)}
       ${sorted.length > NAMES_SHOWN && html`
         <button type="button" className="mdl-more" aria-expanded=${all ? 'true' : 'false'} onClick=${() => setAll(!all)}>

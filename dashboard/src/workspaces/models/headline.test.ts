@@ -1,10 +1,10 @@
 import { cleanup, render } from '@testing-library/react'
 import { afterEach, expect, it } from 'vitest'
 import { html } from '../../lib/html'
-import { makeKeeper, makeOrder, makeSettings, makeStep } from '../../test-support/model-settings'
+import { makeKeeper, makeOrder, makeSettings, makeStep, makeView } from '../../test-support/model-settings'
 import { Headline } from './headline'
 import type { ModelSettings } from './model-types'
-import { ModelsContext, type ModelsView } from './models-view'
+import { ModelsContext } from './models-view'
 
 afterEach(cleanup)
 
@@ -14,8 +14,7 @@ function headlineOf(over: Partial<ModelSettings>): string {
   const stored = makeSettings({
     orders: [makeOrder('main', [makeStep('codex', 'luna')], { answersNow: null })], keepers: [makeKeeper('planner', 'main')], ...over,
   })
-  const view: ModelsView = { stored, now: 0, isBehind: false, onNavigate: () => {} }
-  return render(html`<${ModelsContext.Provider} value=${view}><${Headline} /><//>`).container.textContent ?? ''
+  return render(html`<${ModelsContext.Provider} value=${makeView(stored)}><${Headline} /><//>`).container.textContent ?? ''
 }
 
 const CANNOT = '지금 답할 수 없습니다'

@@ -2,7 +2,7 @@
 
 import { resolveCopy, type BilingualCopy } from '../../lib/copy'
 import { SECONDS_PER_DAY, SECONDS_PER_HOUR, SECONDS_PER_MINUTE } from '../../lib/format-time'
-import type { ChainRef, ModelAccount, ModelMediaSeat, ModelSettings } from './model-types'
+import { seatName, type Caller, type ChainRef, type ModelAccount, type ModelMediaSeat, type ModelSettings, type ModelStep, type SeatName } from './model-types'
 
 /** A sentence in the language of the screen. A component that calls it follows the language. */
 export const say = (ko: string, en: string): string => resolveCopy({ ko, en })
@@ -11,6 +11,29 @@ export const say = (ko: string, en: string): string => resolveCopy({ ko, en })
 export const counted = (count: number, one: string): string => `${count} ${one}${count === 1 ? '' : 's'}`
 
 const same = (text: string): BilingualCopy => ({ ko: text, en: text })
+
+/** Said of what a person was changing when somebody else has removed it. */
+export const GONE: BilingualCopy = { ko: '바꾸려던 것이 그 사이에 없어졌습니다.', en: 'What you were changing is gone.' }
+
+/** Said of a save that got no answer, while the settings cannot be read either. */
+export const UNHEARD: BilingualCopy = {
+  ko: '저장됐는지 아직 모릅니다. 서버와 다시 이어지거나 [다시 읽기]를 누르면 확인합니다.',
+  en: 'It is not known yet whether this was saved. It is checked when the server is back, or when you press Read again.',
+}
+
+/** Who goes by an order, as the subject of a sentence. `null` when nobody does. */
+export function usersWords(keepers: number, jobs: number): BilingualCopy | null {
+  const ofJobs: BilingualCopy = { ko: `내부 작업 ${jobs}개가`, en: counted(jobs, 'internal job') }
+  if (keepers === 0) return jobs === 0 ? null : ofJobs
+  return jobs === 0
+    ? { ko: `Keeper ${keepers}명이`, en: counted(keepers, 'Keeper') }
+    : { ko: `Keeper ${keepers}명과 ${ofJobs.ko}`, en: `${counted(keepers, 'Keeper')} and ${ofJobs.en}` }
+}
+
+/** `null` is the choice that leaves the effort to the service. */
+export function effortWords(effort: string | null): BilingualCopy {
+  return effort === null ? { ko: '서비스에 맡기기', en: 'Up to the service' } : same(effort)
+}
 
 /** The effort that turns thinking off. */
 export const NO_EFFORT = 'none'
@@ -24,6 +47,18 @@ export function modelManner({ effort, thinking }: { readonly effort?: string | n
 export function modelWords(step: { readonly model: string; readonly effort?: string | null; readonly thinking?: boolean | null }): BilingualCopy {
   const manner = modelManner(step)
   return manner === null ? same(step.model) : { ko: `${step.model} ${manner.ko}`, en: `${step.model} ${manner.en}` }
+}
+
+/** What a step sends along with each call belongs to its service, so it is left behind when the step goes to another one. */
+export function leftBehindWords(values: ModelStep['request']): string {
+  const list = [...new Set(values.map(({ key, valueJson }) => `${key} ${valueJson}`))].join(', ')
+  return say(`함께 보내던 값(${list})은 새 서비스로 가져가지 않습니다.`, `The values sent along (${list}) do not go to another service.`)
+}
+
+/** Said of the accounts some steps name, which are of the service they go away from. */
+export function accountsLeftWords(labels: readonly string[]): string {
+  const list = [...new Set(labels)].join(', ')
+  return say(`칸에 따로 적은 계정(${list})은 새 서비스로 가져가지 않습니다.`, `The accounts that steps name (${list}) do not go to another service.`)
 }
 
 /** What an account costs, by who sends the bill. */
@@ -96,24 +131,26 @@ export function jobWords(id: string): Named {
   }
 }
 
-/** What a model that deals with images is called for. A seat this build does not know is shown as the server names it. */
-export function seatWords(seat: ModelMediaSeat['seat']): Named {
+/** What a model that deals with images is called for. */
+export function seatWords(seat: SeatName): { readonly name: BilingualCopy; readonly about: BilingualCopy } {
   switch (seat) {
-    case 'READS_IMAGES':
+    case 'reads_images':
       return {
         name: { ko: '그림 읽기', en: 'Reading images' },
         about: { ko: '그림을 못 보는 모델에게 말로 알려 줍니다.', en: 'Puts an image into words for a model that cannot see it.' },
       }
-    case 'MAKES_IMAGES':
+    case 'makes_images':
       return {
         name: { ko: '그림 만들기', en: 'Making images' },
         about: { ko: 'Keeper가 그림을 그릴 때 부릅니다.', en: 'Called when a Keeper draws.' },
       }
-    default: {
-      const unnamed: '%future added value' = seat
-      return { name: same(unnamed), about: null }
-    }
   }
+}
+
+/** The same by the server's name of the seat. One this build does not know is shown as the server names it. */
+export function seatKindWords(kind: ModelMediaSeat['seat']): Named {
+  const seat = seatName(kind)
+  return seat === null ? { name: same(kind), about: null } : seatWords(seat)
 }
 
 /** An account by its service and the name a person gave it: several services can have one of the same name. */
@@ -136,6 +173,21 @@ export function chainWords(chain: ChainRef): BilingualCopy {
   }
 }
 
+export function callerWords(caller: Caller): BilingualCopy {
+  if (caller.kind !== 'seat') return chainWords(caller)
+  const { ko, en } = seatWords(caller.seat).name
+  return { ko: `「${ko}」`, en: `“${en}”` }
+}
+
+/** How many names one sentence takes. Of more, the rest are counted. */
+const NAMES_LISTED = 3
+
+export function listWords(names: readonly string[]): string {
+  const named = names.length > NAMES_LISTED ? names.slice(0, NAMES_LISTED - 1) : names
+  const rest = names.length - named.length
+  return `${named.join(', ')}${rest > 0 ? say(` 외 ${rest}곳`, ` and ${rest} more`) : ''}`
+}
+
 const THOUSAND = 1_000
 const MILLION = 1_000_000
 
@@ -143,6 +195,21 @@ const MILLION = 1_000_000
 export function tokenWords(tokens: number): string {
   if (tokens >= MILLION) return `${Number((tokens / MILLION).toFixed(2))}M`
   return tokens >= THOUSAND ? `${Math.round(tokens / THOUSAND)}k` : String(tokens)
+}
+
+/** The same as a person would type it: `readTokens` reads the very number again, where the short form is rounded. */
+export function tokenText(tokens: number): string {
+  const short = tokenWords(tokens)
+  return readTokens(short) === tokens ? short : String(tokens)
+}
+
+/** Reads what a person types for a window: `200k`, `1M`, `262,144`. `null` when it is no positive whole number of tokens. */
+export function readTokens(text: string): number | null {
+  const [, digits, unit] = /^([0-9]+(?:\.[0-9]+)?)\s*(k|m)?$/i.exec(text.replaceAll(',', '').trim()) ?? []
+  if (digits === undefined) return null
+  const scale = unit === undefined ? 1 : unit.toLowerCase() === 'k' ? THOUSAND : MILLION
+  const tokens = Number(digits) * scale
+  return Number.isInteger(tokens) && tokens > 0 ? tokens : null
 }
 
 /** How many days of the calendar lie between two times in Unix seconds: 0 on the same day, 1 when `at` is the day after `now`. */

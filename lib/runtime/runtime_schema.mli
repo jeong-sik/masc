@@ -372,7 +372,7 @@ type model_capabilities =
     [None] is not [Some false]. A consumer resolves it to the value its own
     layer holds — the provider wire's preset for the capability fields, and
     [false] for the media fields, which MASC keeps fail-closed
-    ([Runtime_agent.apply_runtime_model_input_capabilities]). Before #37435
+    ([Runtime_instance.effective_media_capabilities]). Before #37435
     these were plain [bool] parsed with a [false] default, so an unwritten key
     was indistinguishable from a written [false]: on a catalogued model the
     whole block had to be dropped to avoid zeroing the catalog, and on an

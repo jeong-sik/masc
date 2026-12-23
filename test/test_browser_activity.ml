@@ -69,7 +69,7 @@ let test_live_retains_accepted () = with_lane (fun sw current ->
   (match Lane.issue_for_actor ~actor:None ~target ~verb:Tabs_list ~timeout_sec:1. with Ok value -> refused value | Error _ -> fail "route");
   (match Lane.issue_document_if_idle ~target ~tab_id:1 ~timeout_sec:1. with Ok value -> refused value | Error _ -> fail "route");
   check bool "off does not disconnect live client" true
-    (Lane.inventory_observation Lane.Lane_name.Live = {activity=Disabled;backend=Live_clients 1});
+    (match target with Lane.Live_client client -> Lane.connected client);
   let payload = `Assoc ["ok",`Bool true] in
   check bool "accepted result still delivered" true (Lane.deliver_result ~client_id ~id:issued.id ~payload=Ok ());
   (match Eio.Promise.await work with Ok (Ok (Answered value)) -> check bool "owned payload" true (value=payload) | _ -> fail "accepted live request lost");

@@ -1,18 +1,19 @@
 (* Nickname word lists. The agent-nickname adjective/animal vocabulary lives in
-   [Nickname_words] (masc.config); the generator ([Nickname]) and its strict
-   classifier read it, so a name the generator produces is always recognized. *)
+   [Nickname_words] (masc.config); the generator and the prefix reader of
+   [Nickname] both use it, so a name the generator produces is always
+   recognized. *)
 
 open Alcotest
 
 let test_generator_output_recognized () =
   (* Whatever adjective/animal [generate] picks, it is from the shared list, so
-     the strict classifier always recognizes its own output. *)
-  check bool "generated nickname is recognized as dictionary-generated" true
-    (Nickname.is_dictionary_generated_nickname (Nickname.generate "qa"))
+     its prefix is always found. *)
+  check (option string) "a generated nickname gives back its agent type" (Some "qa")
+    (Nickname.extract_agent_type (Nickname.generate "qa"))
 
 let test_non_dictionary_rejected () =
-  check bool "non-dictionary adjective is rejected (the list is consulted)" false
-    (Nickname.is_dictionary_generated_nickname "qa-notword-fox")
+  check (option string) "non-dictionary adjective is rejected (the list is consulted)" None
+    (Nickname.extract_agent_type "qa-notword-fox")
 
 (* Only a dictionary nickname has a stable prefix. The last segment of any other
    dashed name is not an agent type. *)

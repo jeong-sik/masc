@@ -142,11 +142,10 @@ val note_small_request_answered : sent_at:float -> scope:scope -> unit
     the one the request was sent for. *)
 
 val is_exhausted : scope:scope -> now:float -> bool
-(** Whether ordering should hold [scope] back at [now] — a stated window or
-    an observation whose rest has not passed.  This is what {!demote_order}
-    asks; {!active_until} answers the narrower question of when a stated
-    window ends, and is [None] for an observation because the provider named
-    no time. *)
+(** Whether [scope] rests at [now] — a stated window or an observation whose
+    rest has not passed.  {!active_until} answers the narrower question of
+    when a stated window ends, and is [None] for an observation because the
+    provider named no time. *)
 
 type rest =
   | Reset_stated of float
@@ -219,18 +218,6 @@ val answered_rest : scope:scope -> now:float -> answered_rest option
 val active_until : scope:scope -> now:float -> float option
 (** [Some resets_at] when [scope] has a recorded window that has not
     yet passed at [now]; [None] otherwise. *)
-
-val demote_order :
-  now:float ->
-  quota_scope_of:('a -> scope option) ->
-  'a list ->
-  'a list
-(** Stable-partition [candidates]: those whose quota scope (via
-    [quota_scope_of]) has an active window at [now] move to the tail,
-    preserving declared relative order within both partitions.  Candidates
-    whose scope is unknown ([quota_scope_of] returns [None]) are left in
-    place — an unresolved id is not evidence of exhaustion.  Returns the
-    input unchanged when no candidate is demoted. *)
 
 (** The scope's own label for trusted diagnostics. File and official-client
     scopes can contain absolute paths; public projections must use opaque

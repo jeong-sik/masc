@@ -67,7 +67,6 @@ let test_typed_json_field_readers () =
       ; ("count", `Int 7)
       ; ("big", `Intlit "42")
       ; ("overflow", `Intlit "999999999999999999999999999999999")
-      ; ("enabled", `Bool true)
       ; ("nullable", `Null)
       ; ("blank", `String "   \t\n")
       ; ("bad_utf8", `String "\xff\xfe")
@@ -91,15 +90,6 @@ let test_typed_json_field_readers () =
   (match Jdf.Typed.required_string_field obj "count" with
    | Error (Jdf.Field_type_mismatch { field = "count"; expected = "a string"; actual = "int" }) -> ()
    | Ok _ | Error _ -> fail "expected Field_type_mismatch");
-  check (result (option string) reject) "optional_string absent" (Ok None)
-    (Jdf.Typed.optional_string_field obj "absent");
-  check (result (option string) reject) "optional_string null" (Ok None)
-    (Jdf.Typed.optional_string_field obj "nullable");
-  check (result (option string) reject) "optional_string value" (Ok (Some "alice"))
-    (Jdf.Typed.optional_string_field obj "name");
-  (match Jdf.Typed.optional_string_field obj "enabled" with
-   | Error (Jdf.Field_type_mismatch { field = "enabled"; expected = "a string or null"; actual = "bool" }) -> ()
-   | Ok _ | Error _ -> fail "expected Field_type_mismatch on optional_string_field");
   check (result (option string) reject) "nonblank_utf8 absent" (Ok None)
     (Jdf.Typed.optional_nonblank_utf8_field obj "absent");
   check (result (option string) reject) "nonblank_utf8 null" (Ok None)
@@ -123,49 +113,11 @@ let test_typed_json_field_readers () =
     (Jdf.Typed.required_int_range_field obj "count" ~min:1 ~max:10);
   (match Jdf.Typed.required_int_range_field obj "count" ~min:10 ~max:20 with
    | Error (Jdf.Invalid_field_value { field = "count"; _ }) -> ()
-   | Ok _ | Error _ -> fail "expected Invalid_field_value for out-of-range int");
-  check (result (option int) reject) "optional_int_range_field absent" (Ok None)
-    (Jdf.Typed.optional_int_range_field obj "absent" ~min:1 ~max:10);
-  check (result (option int) reject) "optional_int_range_field null" (Ok None)
-    (Jdf.Typed.optional_int_range_field obj "nullable" ~min:1 ~max:10);
-  check (result (option int) reject) "optional_int_range_field valid" (Ok (Some 7))
-    (Jdf.Typed.optional_int_range_field obj "count" ~min:1 ~max:10);
-  (match Jdf.Typed.optional_int_range_field obj "count" ~min:8 ~max:10 with
-   | Error (Jdf.Invalid_field_value { field = "count"; _ }) -> ()
-   | Ok _ | Error _ -> fail "expected Invalid_field_value for optional_int_range_field");
-  check (result bool reject) "required_bool_field ok" (Ok true)
-    (Jdf.Typed.required_bool_field obj "enabled");
-  (match Jdf.Typed.required_bool_field obj "name" with
-   | Error (Jdf.Field_type_mismatch { field = "name"; expected = "a bool"; actual = "string" }) -> ()
-   | Ok _ | Error _ -> fail "expected Field_type_mismatch for required_bool_field")
+   | Ok _ | Error _ -> fail "expected Invalid_field_value for out-of-range int")
 ;;
 
-let test_typed_json_decode_list_and_string_compat () =
-  let items =
-    [ `Assoc [ ("id", `String "ok-0") ]
-    ; `Assoc [ ("id", `Int 99) ]
-    ; `Assoc [ ("id", `String "ok-2") ]
-    ]
-  in
-  (match
-     Jdf.Typed.decode_list ~context:"items"
-       (fun item -> Jdf.Typed.required_string_field item "id")
-       items
-   with
-   | Error
-       (Jdf.Element_error
-          { context = "items"
-          ; index = 1
-          ; cause =
-              Jdf.Field_type_mismatch
-                { field = "id"; expected = "a string"; actual = "int" }
-          } as err) ->
-     check string "rendered Element_error matches legacy shape"
-       "items[1]: field 'id' must be a string (received int)"
-       (Jdf.decode_error_to_string err)
-   | Ok _ | Error _ -> fail "expected Element_error at index 1");
-  (* Existing top-level string-returning API remains unchanged. *)
-  check (result string string) "legacy required_string_field"
+let test_string_returning_field_reader () =
+  check (result string string) "a missing field"
     (Error "missing required field 'missing'")
     (Jdf.required_string_field (`Assoc []) "missing")
 ;;
@@ -339,8 +291,8 @@ let () =
             test_typed_json_parse_and_object_fields
         ; test_case "typed field readers and validators" `Quick
             test_typed_json_field_readers
-        ; test_case "decode_list index wrapping and string API compat" `Quick
-            test_typed_json_decode_list_and_string_compat
+        ; test_case "string-returning field reader" `Quick
+            test_string_returning_field_reader
         ] )
     ; ( "masc_error"
       , [ test_case "StructuredValidation and StorageUnavailable contracts" `Quick

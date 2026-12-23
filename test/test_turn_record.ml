@@ -80,45 +80,6 @@ let test_block_id_resend_classes_of_the_recall_blocks () =
   check bool "the recall status line is sent every resume" true
     (Prompt_block_id.resent_when_held Prompt_block_id.Recalled_memory_status)
 
-(* The keeper writes this payload into the blob and the context inspector
-   reads it back in a different binary. They agree only because both go
-   through the codec declared here; this pins that the codec is in fact a
-   round trip, and that a listing with one bad entry fails whole rather than
-   arriving short. A short listing would understate the surface, which is the
-   one number the reader exists to report. *)
-let test_the_tool_surface_payload_round_trips () =
-  let entries =
-    [ { Turn_record.name = "masc_schedule_create"; schema_bytes = 4093 }
-    ; { Turn_record.name = "masc_gc"; schema_bytes = 0 }
-    ]
-  in
-  (match
-     Turn_record.tool_surface_of_json (Turn_record.tool_surface_to_json entries)
-   with
-   | Error detail -> failf "decode failed: %s" detail
-   | Ok decoded ->
-       check int "every entry survives" 2 (List.length decoded);
-       check string "the first name survives" "masc_schedule_create"
-         (List.hd decoded).Turn_record.name;
-       check int "a zero-byte schema is a size, not an absence" 0
-         (List.nth decoded 1).Turn_record.schema_bytes);
-  check bool "an empty surface decodes as an empty surface" true
-    (Turn_record.tool_surface_of_json (Turn_record.tool_surface_to_json [])
-     = Ok []);
-  List.iter
-    (fun (label, json) ->
-       check bool label true
-         (Result.is_error (Turn_record.tool_surface_of_json json)))
-    [ ( "a nameless entry fails the listing"
-      , `List [ `Assoc [ "schema_bytes", `Int 4 ] ] )
-    ; ( "an empty name fails the listing"
-      , `List [ `Assoc [ "name", `String ""; "schema_bytes", `Int 4 ] ] )
-    ; ( "a negative size fails the listing"
-      , `List [ `Assoc [ "name", `String "t"; "schema_bytes", `Int (-1) ] ] )
-    ; ("a non-array payload fails", `Assoc [ "name", `String "t" ])
-    ]
-;;
-
 (* The Dashboard refuses a whole turn record that names a prompt block id it
    does not know (#38923), and then every row of that Keeper disappears. So the
    list it decodes against has to name exactly the ids the server writes. The
@@ -213,11 +174,6 @@ let () =
             test_dashboard_writer_fixture_roundtrip
         ; test_case "dashboard decoder lists every block id" `Quick
             test_dashboard_decoder_lists_every_block_id
-        ] )
-    
-    ; ( "tool_surface"
-      , [ test_case "the tool surface payload round trips" `Quick
-            test_the_tool_surface_payload_round_trips
         ] )
     
     ; ( "turn_ref"

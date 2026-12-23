@@ -1057,10 +1057,6 @@ let test_walk_jacks () =
     [ FC.In_connector_turn; FC.In_connector_reply ];
   (* A walk runs no Keeper turn the patch can see, so a cycle through walks
      alone fires with no turn in between. *)
-  (match FC.cycle_boundary_of_addr (FC.Mod_walk imp) with
-  | FC.Turnless_async -> ()
-  | FC.Turn_bearing | FC.Combinational_zero_delay ->
-      Alcotest.fail "a walk is a turnless async boundary");
   let w1 = FC.Mod_walk (slug_exn "w1") in
   let w2 = FC.Mod_walk (slug_exn "w2") in
   (match

@@ -1,8 +1,8 @@
 (** Private file updates of [Fs_compat]: the recovery and locking types, the
     durable update, reconcile and rewrite entry points of a private file under
     its path lock, the private JSONL append error, the incomplete-tail
-    truncation, the appends with an expected end offset, [append_jsonl] and
-    [append_jsonl_batch]. [Fs_compat] includes this module. *)
+    truncation, the appends with an expected end offset and [append_jsonl].
+    [Fs_compat] includes this module. *)
 open Fs_compat_durable_append
 open Fs_compat_private_jsonl_transaction
 
@@ -152,5 +152,3 @@ val append_jsonl_rows : string -> string -> unit
 val append_jsonl_rows_locked : string -> string -> unit
 val with_locked_jsonl_write_for_testing :
   prepare:(path:string -> Unix.file_descr -> string -> int -> int -> int) -> (unit -> 'a) -> 'a
-
-val append_jsonl_batch : string -> Yojson.Safe.t list -> unit

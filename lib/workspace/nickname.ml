@@ -29,11 +29,6 @@ let is_hex4 value =
          | _ -> false)
        value
 
-(** Generate a short random suffix (4 hex chars) for uniqueness *)
-let random_suffix () =
-  Printf.sprintf "%04x"
-    (with_nickname_rng (fun rng -> Random.State.int rng 0xFFFF))
-
 (** Generate a unique nickname for an agent type.
     Format: {agent_type}-{adjective}-{animal}
     Example: <prefix>-<adj>-<animal> *)
@@ -45,37 +40,11 @@ let generate agent_type =
   in
   Printf.sprintf "%s-%s-%s" agent_type adj animal
 
-(** Generate with suffix for guaranteed uniqueness.
-    Format: {agent_type}-{adjective}-{animal}-{hex4}
-    Example: <prefix>-<adj>-<animal>-<hex> *)
-let generate_unique agent_type =
-  let base = generate agent_type in
-  Printf.sprintf "%s-%s" base (random_suffix ())
-
 (** Check if a name looks like a generated nickname.
     Returns true for patterns like "<prefix>-<adj>-<animal>" *)
 let is_generated_nickname name =
   let parts = String.split_on_char '-' name in
   List.length parts >= 3
-
-(** Strict check: returns true only when the trailing components match the
-    actual [adjectives]/[animals] word lists used by [generate]/[generate_unique].
-
-    The looser [is_generated_nickname] uses a 3+ part shape rule so that
-    structured fixture names ("admin-board-keeper", "agent-test-alpha") are
-    accepted as nicknames by the join/workspace_lifecycle path. Auth code that
-    decides whether to rewrite an inferred alias to its bearer-token owner
-    must NOT do so for structured operator names like [keeper-<id>-agent];
-    they only happen to share the [a-b-c] shape. Use this strict variant
-    on that path. *)
-let is_dictionary_generated_nickname name =
-  let parts = String.split_on_char '-' name in
-  match List.rev parts with
-  | hex :: animal :: adj :: _ :: _ when is_hex4 hex ->
-      array_contains adjectives adj && array_contains animals animal
-  | animal :: adj :: _ :: _ ->
-      array_contains adjectives adj && array_contains animals animal
-  | _ -> false
 
 (** Extract the stable agent prefix from a generated nickname.
     "<prefix>-<adj>-<animal>" -> Some "<prefix>"

@@ -95,7 +95,6 @@ let test_failure_data_keeps_one_source_and_the_wire_contract () =
     [ Tool_result.error
         ~failure_class:Tool_result.Runtime_failure
         ~tool_name:"fixture" ~start_time:start "rejected"
-    ; Tool_result.of_exn ~tool_name:"fixture" ~start_time:start (Failure "rejected")
     ; Tool_result.make_err_of_exn ~tool_name:"fixture" ~start_time:start
         (Failure "rejected")
     ; Tool_result.make_err ~tool_name:"fixture"
@@ -211,7 +210,7 @@ let test_persisted_terminal_effect_keeps_its_failure_class () =
 
 let test_exception_message_does_not_infer_failure_class () =
   let r =
-    Tool_result.of_exn
+    Tool_result.make_err_of_exn
       ~tool_name:"masc_transition"
       ~start_time:(Tool_timing.start ())
       (Invalid_argument
@@ -228,8 +227,8 @@ let test_exception_message_does_not_infer_failure_class () =
 
 let test_exception_boundary_honors_explicit_failure_class () =
   let r =
-    Tool_result.of_exn
-      ~failure_class:Tool_result.Dependency_unavailable
+    Tool_result.make_err_of_exn
+      ~class_:Tool_result.Dependency_unavailable
       ~tool_name:"masc_transition"
       ~start_time:(Tool_timing.start ())
       (Invalid_argument
@@ -488,7 +487,6 @@ let test_deferred_is_distinct_and_projects_one_way () =
       ()
   in
   Alcotest.(check bool) "not completed" false (Tool_result.is_success result);
-  Alcotest.(check bool) "deferred" true (Tool_result.is_deferred result);
   Alcotest.(check bool) "not failed" false (Tool_result.is_failed result);
   match Masc.Tool_bridge.to_agent_core_typed_result result with
   | Ok { Agent_core.Types._meta = Some (`Assoc fields); _ } ->

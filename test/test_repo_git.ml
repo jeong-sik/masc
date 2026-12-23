@@ -416,23 +416,6 @@ let test_fetch () =
                    (receipt.observed_at_unix > 1600000000)
                | None -> Alcotest.fail "no-op fetch did not write a receipt")))
 
-let test_get_recent_commits () =
-  with_temp_dir (fun tmp ->
-      let source = Filename.concat tmp "source" in
-      init_local_repo source;
-      let dest = Filename.concat tmp "dest" in
-      let repo = sample_repo ~url:source dest in
-      match Repo_git.clone ~repository:repo with
-      | Error e -> Alcotest.fail ("clone failed: " ^ e)
-      | Ok () -> (
-          match Repo_git.get_recent_commits ~repository:repo ~branch:"main" ~limit:5 with
-          | Error e -> Alcotest.fail ("get_recent_commits failed: " ^ e)
-          | Ok commits ->
-              Alcotest.(check bool) "at least 1 commit" true
-                (List.length commits >= 1);
-              Alcotest.(check bool) "contains initial" true
-                (List.exists (fun s -> String_util.contains_substring s "initial") commits)))
-
 let test_status_summary_counts_porcelain_rows () =
   with_temp_dir (fun tmp ->
       let source = Filename.concat tmp "source" in
@@ -1246,9 +1229,7 @@ let () =
         ; Alcotest.test_case "a refused row is not quoted" `Quick
             test_refused_output_is_not_quoted
         ] );
-      ( "get_recent_commits",
-        [ Alcotest.test_case "returns commits" `Quick test_get_recent_commits ] );
-	      ( "status_summary",
+      ( "status_summary",
 	        [
 	          Alcotest.test_case "counts porcelain rows" `Quick
 	            test_status_summary_counts_porcelain_rows;

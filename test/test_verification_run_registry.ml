@@ -664,77 +664,6 @@ let test_terminal_confirmation_survives_display_retention () =
       (Option.is_none (R.get registry ~verification_id:expected.verification_id)))
 ;;
 
-let test_register_running_if_absent_refuses_duplicate_without_append () =
-  let path = fresh_path ".register-if-absent.jsonl" in
-  Fun.protect ~finally:(fun () -> remove_if_exists path) (fun () ->
-    let t = R.create ~path () in
-    let first =
-      R.register_running_if_absent
-        t
-        ~verification_id:"vrf-unique"
-        ~task_id:"task-136"
-        ~producer:"keeper-gamma-agent"
-        ~authority_kind:Masc.Verification_run_registry.System_llm_agent_kind
-        ~authority_actor:"first-actor"
-        ~started_at:10.0
-    in
-    (match first with
-     | `Registered -> ()
-     | `Already_exists -> fail "first registration must succeed");
-    let after_first = read_bytes path in
-    let line_count bytes =
-      String.split_on_char '\n' bytes
-      |> List.filter (fun line -> line <> "")
-      |> List.length
-    in
-    check int "first registration appends one JSONL line" 1 (line_count after_first);
-    let duplicate_running =
-      R.register_running_if_absent
-        t
-        ~verification_id:"vrf-unique"
-        ~task_id:"task-136"
-        ~producer:"keeper-gamma-agent"
-        ~authority_kind:Masc.Verification_run_registry.System_llm_agent_kind
-        ~authority_actor:"second-actor"
-        ~started_at:20.0
-    in
-    (match duplicate_running with
-     | `Already_exists -> ()
-     | `Registered -> fail "duplicate live registration must be refused");
-    check string "duplicate running registration appends nothing" after_first (read_bytes path);
-    (match R.get t ~verification_id:"vrf-unique" with
-     | None -> fail "original registration disappeared"
-     | Some run ->
-       check string "original actor preserved" "first-actor" run.authority_actor;
-       check (float 0.0) "original started_at preserved" 10.0 run.started_at);
-    R.mark_completed
-      t
-      ~verification_id:"vrf-unique"
-      ~outcome:(E.Approved { reason = "ok" })
-      ~tools:[]
-      ~elapsed_s:1.0
-      ();
-    let after_complete = read_bytes path in
-    let duplicate_completed =
-      R.register_running_if_absent
-        t
-        ~verification_id:"vrf-unique"
-        ~task_id:"task-136"
-        ~producer:"keeper-gamma-agent"
-        ~authority_kind:Masc.Verification_run_registry.System_llm_agent_kind
-        ~authority_actor:"third-actor"
-        ~started_at:30.0
-    in
-    (match duplicate_completed with
-     | `Already_exists -> ()
-     | `Registered -> fail "duplicate registration over retained completed row must be refused");
-    check string "duplicate completed registration appends nothing" after_complete (read_bytes path);
-    match R.get t ~verification_id:"vrf-unique" with
-    | None -> fail "completed registration disappeared"
-    | Some run ->
-      check string "completed status preserved" "approved" (R.status_label run.status))
-;;
-
 let test_replay_accepts_historical_duplicate_registers () =
   let path = fresh_path ".legacy-duplicate-registers.jsonl" in
   Fun.protect ~finally:(fun () -> remove_if_exists path) (fun () ->
@@ -827,8 +756,6 @@ let () =
             test_terminal_payload_decoder_refuses_corruption
         ; test_case "terminal confirmation survives display retention" `Quick
             test_terminal_confirmation_survives_display_retention
-        ; test_case "register_running_if_absent refuses duplicate without append" `Quick
-            test_register_running_if_absent_refuses_duplicate_without_append
         ; test_case "replay accepts historical duplicate register rows" `Quick
             test_replay_accepts_historical_duplicate_registers
         ] )

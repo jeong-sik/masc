@@ -277,11 +277,6 @@ let is_success : result -> bool = function
   | Deferred _ | Failed _ -> false
 ;;
 
-let is_deferred : result -> bool = function
-  | Deferred _ -> true
-  | Completed _ | Failed _ -> false
-;;
-
 let is_failed : result -> bool = function
   | Failed _ -> true
   | Completed _ | Deferred _ -> false
@@ -304,30 +299,6 @@ let error ~failure_class ~tool_name ~start_time message_str : result =
     { effect_disposition = Effect_outcome_unknown
     ; class_ = failure_class
     ; message = message_str
-    ; data_source = Message_as_data
-    ; metadata = None
-    ; tool_name
-    ; duration_ms
-    }
-;;
-
-let of_exn ?failure_class ~tool_name ~start_time exn : result =
-  let duration_ms = Tool_timing.elapsed_ms start_time in
-  let class_ =
-    match failure_class with
-    | Some cls -> cls
-    | None -> classify_from_exception exn
-  in
-  let message =
-    Printf.sprintf
-      "dispatch handler error for %s: %s"
-      tool_name
-      (Stdlib.Printexc.to_string exn)
-  in
-  Failed
-    { effect_disposition = Effect_outcome_unknown
-    ; class_
-    ; message
     ; data_source = Message_as_data
     ; metadata = None
     ; tool_name

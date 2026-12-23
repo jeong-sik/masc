@@ -490,12 +490,6 @@ let content_blocks_for_run_with_checkpoint
   @ content_blocks_of_messages checkpoint_messages
   @ goal_blocks
 
-let content_blocks_for_run
-    ~(initial_messages : Agent_core.Types.message list)
-    ~(goal_blocks : Agent_core.Types.content_block list) =
-  content_blocks_for_run_with_checkpoint ~checkpoint_messages:[] ~initial_messages
-    ~goal_blocks
-
 let required_modalities_of_messages (messages : Agent_core.Types.message list) =
   add_required_modalities_of_messages [] messages
 
@@ -780,41 +774,6 @@ let validate_content_blocks_for_run_against_capabilities
     ~checkpoint_messages:[]
     ~initial_messages
     ~goal_blocks
-
-let apply_runtime_model_input_capabilities
-    (caps : Llm_provider.Capabilities.capabilities)
-    (model_caps : Runtime_schema.model_capabilities) =
-  (* Explicit runtime.toml declarations override base capabilities; omitted
-     fields ([None]) inherit the base capability rather than zeroing it. *)
-  let opt field default = Option.value field ~default in
-  let supports_image_input = opt model_caps.supports_image_input caps.supports_image_input in
-  let supports_multimodal_inputs =
-    match model_caps.supports_multimodal_inputs with
-    | Some v -> v
-    | None -> caps.supports_multimodal_inputs || supports_image_input
-  in
-  let supports_document_input =
-    match model_caps.supports_document_input with
-    | Some v -> caps.supports_document_input && v
-    | None -> caps.supports_document_input
-  in
-  let image_output =
-    match model_caps.supports_image_output with
-    | Some false -> Llm_provider.Capabilities.No_image_output
-    | Some true ->
-      if Llm_provider.Capabilities.supports_image_output caps
-      then caps.image_output
-      else Llm_provider.Capabilities.In_turn_openai_chat_modalities
-    | None -> caps.image_output
-  in
-  { caps with
-    supports_multimodal_inputs
-  ; supports_image_input
-  ; supports_audio_input = opt model_caps.supports_audio_input caps.supports_audio_input
-  ; supports_video_input = opt model_caps.supports_video_input caps.supports_video_input
-  ; supports_document_input
-  ; image_output
-  }
 
 let input_capabilities_with_runtime
     (caps : Llm_provider.Capabilities.capabilities)
@@ -1495,7 +1454,6 @@ module For_testing = struct
   let transport_error_kind_of_exception = transport_error_kind_of_exception
   let decide_clock_for_idle = decide_clock_for_idle
   let required_modalities_of_content_blocks = required_modalities_of_content_blocks
-  let content_blocks_for_run = content_blocks_for_run
   let required_modalities_of_messages = required_modalities_of_messages
   let required_modalities_for_run = required_modalities_for_run
   let required_modalities_for_run_with_checkpoint =
@@ -1507,7 +1465,6 @@ module For_testing = struct
     validate_content_blocks_for_run_against_capabilities_with_checkpoint
   let validate_content_blocks_against_capabilities =
     validate_content_blocks_against_capabilities
-  let apply_runtime_model_input_capabilities = apply_runtime_model_input_capabilities
   let select_agent_result = select_agent_result
   let stop_reason_of_cooperative_yield = stop_reason_of_cooperative_yield
 end

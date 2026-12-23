@@ -335,12 +335,6 @@ val tool_surface_to_json : tool_surface_entry list -> Yojson.Safe.t
     spellings of one payload is how a reader starts reporting an empty surface
     for a request that carried 147 tools. *)
 
-val tool_surface_of_json :
-  Yojson.Safe.t -> (tool_surface_entry list, string) result
-(** Inverse of {!tool_surface_to_json}. One malformed entry fails the whole
-    listing: dropping it would understate the surface that was actually sent,
-    which is the single number the listing exists to report. *)
-
 val prompt_block_to_json : prompt_block -> Yojson.Safe.t
 val input_component_id_to_string : input_component_id -> string
 val turn_kind_to_string : turn_kind -> string

@@ -38,8 +38,6 @@ let writers : (string * (string -> string -> unit)) list =
   [ ( "append_jsonl"
     , fun path row -> Fs_compat.append_jsonl path (Yojson.Safe.from_string row) )
   ; ("append_jsonl_rows", fun path row -> Fs_compat.append_jsonl_rows path (row ^ "\n"))
-  ; ( "append_jsonl_batch"
-    , fun path row -> Fs_compat.append_jsonl_batch path [ Yojson.Safe.from_string row ] )
   ; ( "update_private_file_durable_locked_result"
     , fun path row ->
         Fs_compat.update_private_file_durable_locked_result path (fun _existing ->

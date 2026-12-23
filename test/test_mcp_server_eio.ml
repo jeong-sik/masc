@@ -2829,8 +2829,11 @@ let test_broadcast_records_external_credential_origin () =
           ~name:"masc_broadcast"
           ~arguments:(`Assoc [ "agent_name", `String agent_name; "content", `String content ])
       in
-      if not (Tool_result.is_success result || (allow_deferred && Tool_result.is_deferred result))
-      then Alcotest.fail (Tool_result.message result);
+      (match result with
+       | Tool_result.Completed _ -> ()
+       | Tool_result.Deferred _ when allow_deferred -> ()
+       | Tool_result.Deferred _ | Tool_result.Failed _ ->
+         Alcotest.fail (Tool_result.message result));
       Tool_result.data result
     in
     let take () = Masc.Session.pop_message registry ~agent_name:listener in

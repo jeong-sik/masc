@@ -87,12 +87,9 @@ let resolve_owner_keeper_identity config owner_name =
 
 (** A resolved caller name tagged with the origin decided at mint time.
 
-    The cache and
-    [Client_identity.from_mcp_params] launder a known-system-ephemeral
-    ["agent-…"] origin into a bare [string], so by read time the origin
-    is gone and only a substring probe could recover it. Carrying the
-    origin from where the name is minted lets the gate match a typed
-    value instead.
+    A name's spelling does not say whether the caller chose it or the
+    system minted it. Carrying the origin from where the name is minted
+    lets the gate match a typed value instead.
 
     - [Stable] — caller supplied [_agent_name]; a stable identity.
     - [Ephemeral] — system-minted (own generated ["agent-…"] fallback,
@@ -143,25 +140,16 @@ let resolve_initial_agent_name ~identity ~cached_resolved_agent ~explicit_agent_
 (** Gate for the silent auth-token fallback: should a token resolve
     replace this minted name?
 
-    Total match over [minted_name] — no [_ ->] wildcard, no standalone
-    string classifier. Reproduces the old
-    [(not has_explicit_agent_name)
-     && (String.starts_with agent_name ~prefix:"agent-"
-         || Nickname.is_dictionary_generated_nickname agent_name)]:
+    Total match over [minted_name] — no [_ ->] wildcard, and no reading of
+    the name's text:
 
-    - [Stable _] — caller supplied [_agent_name] ([has_explicit] was
-      true), so the old [(not has_explicit)] guard was already [false].
-      → [false].
+    - [Stable _] — caller supplied [_agent_name]. → [false].
     - [Ephemeral _] — system-minted (own ["agent-…"] fallback /
-      [`System_fallback] identity / cached ephemeral). The old code
-      reached these with [has_explicit = false] and they always matched
-      [starts_with "agent-"] (the generated fallback) or were the
-      laundered ephemeral origin. → [true].
+      [`System_fallback] identity / cached ephemeral). → [true].
     - [Resolved_external _] — a [`Supplied] session identity or a
-      cached non-ephemeral name. Do not re-run the old string
-      classifier here; explicit generated aliases are still explicit
-      external identities and must not be silently rewritten by a bearer
-      token. *)
+      cached non-ephemeral name. An alias shaped like a generated nickname
+      is still an external identity and must not be silently rewritten by a
+      bearer token. → [false]. *)
 let minted_name_is_transient = function
 | Stable _ -> false
 | Ephemeral _ -> true

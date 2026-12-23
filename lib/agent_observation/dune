@@ -7,4 +7,4 @@
  (modules agent_observation tool_observation)
  (flags
   (:standard -w +4 -w +33))
- (libraries fpath yojson masc.masc_types))
+ (libraries fpath yojson masc.json_field masc.masc_types))

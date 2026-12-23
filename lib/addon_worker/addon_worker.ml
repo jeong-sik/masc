@@ -261,14 +261,8 @@ let server ~name ~version ~description ~samples (observe : observe) =
 
 type context = { instance_id : string; incarnation : string }
 
-(* Exactly these keys: a field the host did not send is refused, not read. *)
-let exact name keys fields =
-  if List.sort String.compare (List.map fst fields) = List.sort String.compare keys then Ok ()
-  else Error (name ^ " has missing or unexpected fields")
-
 let context_of_json value =
-  let* fields = object_value "context" value in
-  let* () = exact "context" [ "instance_id"; "incarnation" ] fields in
+  let* fields = Json_decode_fields.object_fields ~context:"context" ~required:[ "instance_id"; "incarnation" ] value in
   let* instance_id = nonempty "context.instance_id" (field fields "instance_id") in
   let* incarnation = nonempty "context.incarnation" (field fields "incarnation") in
   Ok { instance_id; incarnation }
@@ -316,12 +310,12 @@ let with_host_requests requests server =
     (* The host reads only the structured answer, and a listing can carry
        file bytes: the text does not repeat it. *)
     (fun _context _name -> contained ~summary:"Host requests" ~tool:"lane_host_requests" (fun fields ->
-       let* () = exact "lane_host_requests" [] fields in
+       let* () = Json_decode_fields.object_members ~context:"lane_host_requests" ~required:[] fields in
        Ok (`Assoc [ "requests", `List (requests.listing ()) ])))
   |> Stdio_server.add_tool
     (plain_tool "lane_host_result" "Take one result the host delivers." result_arguments)
     (fun _context _name -> contained ~summary:"Host result" ~tool:"lane_host_result" (fun fields ->
-       let* () = exact "lane_host_result" [ "request_id"; "result" ] fields in
+       let* () = Json_decode_fields.object_members ~context:"lane_host_result" ~required:[ "request_id"; "result" ] fields in
        let* request_id = nonempty "request_id" (field fields "request_id") in
        let* result = object_value "result" (field fields "result") in
        let* accepted = requests.deliver ~request_id result in
@@ -336,13 +330,13 @@ let acting_server ?host_requests ~name ~version ~description (observe : acting_o
   |> Stdio_server.add_tool
     (observe_tool ~description ~input_schema:acting_input_schema ~samples:false)
     (fun _context _name -> contained ~tool:"lane_observe" (fun fields ->
-       let* () = exact "observation" [ "context"; "binding"; "sources" ] fields in
+       let* () = Json_decode_fields.object_members ~context:"observation" ~required:[ "context"; "binding"; "sources" ] fields in
        let* context = context_of_json (field fields "context") in
        let* binding = object_value "binding" (field fields "binding") in
        let* sources = sources_of_json (field fields "sources") in
        observe context ~binding sources))
   |> Stdio_server.add_tool act_tool (fun _context _name -> contained ~tool:action.tool (fun fields ->
-       let* () = exact action.tool [ "context"; "request_id"; "action" ] fields in
+       let* () = Json_decode_fields.object_members ~context:action.tool ~required:[ "context"; "request_id"; "action" ] fields in
        let* context = context_of_json (field fields "context") in
        let* request_id = nonempty "request_id" (field fields "request_id") in
        let* input = object_value "action" (field fields "action") in
@@ -354,15 +348,6 @@ let acting_server ?host_requests ~name ~version ~description (observe : acting_o
 
 type server = Stdio_server.t
 
-(* The host bounds what it sends: sources and model answers fit the
-   manifest's max_reply_bytes, the binding comes from the declaration, and the
-   JSON-RPC envelope comes on top. A cap here would end the worker on a line
-   the host may send (the stdio transport raises past it), so the worker
-   reads each line whole.
-
-   No clock: with one, the server gives every request to the host, a
-   sampling call included, 60 seconds. The host owns cancellation and keeps
-   the outcome of a model call it finished, so the worker waits for it. *)
 type host_port = {
   source_id : string;
   observed_by_host : string;
@@ -392,6 +377,15 @@ let host_port_server ~name ~version ~description ~port host_port =
         `Assoc [ "type", `String "object"; "properties", `Assoc []; "additionalProperties", `Bool false ];
       act = send }
 
+(* The host bounds what it sends: sources and model answers fit the
+   manifest's max_reply_bytes, the binding comes from the declaration, and the
+   JSON-RPC envelope comes on top. A cap here would end the worker on a line
+   the host may send (the stdio transport raises past it), so the worker
+   reads each line whole.
+
+   No clock: with one, the server gives every request to the host, a
+   sampling call included, 60 seconds. The host owns cancellation and keeps
+   the outcome of a model call it finished, so the worker waits for it. *)
 let run server ~stdin ~stdout =
   Stdio_server.run server
     ~transport:(Mcp_protocol_eio.Stdio_transport.create ~stdin ~stdout ~max_size:max_int ()) ()

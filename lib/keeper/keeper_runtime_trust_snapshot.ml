@@ -761,8 +761,7 @@ let summary_observation_inner ~read_pending ~read_approval_audit ~read_call ~pro
   { Dashboard_projection_read.json =
       summary_json_of_raw ~latest_tool_call ~recent_tool_calls_unavailable ~meta raw
   ; next_deadline_unix = None
-  ; completeness =
-      Dashboard_projection_read.combine_completeness calls pending }
+  ; completeness = Dashboard_projection_read.combine_completeness calls pending }
 ;;
 
 let read_approval_audit (config : Workspace.config) ~n keeper_name =

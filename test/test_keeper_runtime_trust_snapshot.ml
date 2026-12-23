@@ -465,8 +465,8 @@ let test_conflicting_review () =
          ; "operator_disposition_reason", `String "config_invalid" ];
   let summary, full = observe () in
   let compact = Operator_control_snapshot_trust.keeper_runtime_trust_observation
-      ~read_policy:Reuse ~config ~meta:(make_meta name) in
-  Alcotest.(check bool) "a disagreement is a complete observation" true
+      ~read_policy:Current ~config ~meta:(make_meta name) in
+  Alcotest.(check bool) "a stored conflict is a complete read" true
     (compact.completeness = Complete);
   let open Yojson.Safe.Util in
   List.iter (fun json ->
@@ -590,7 +590,7 @@ let test_current_unreadable_turn () =
         [ "operator_disposition"; "operator_disposition_reason"; "next_human_action" ])
       [summary; full];
     let compact = Operator_control_snapshot_trust.keeper_runtime_trust_observation
-        ~read_policy:Reuse ~config ~meta:(make_meta name)
+        ~read_policy:Current ~config ~meta:(make_meta name)
     in
     Alcotest.(check bool) "a damaged field is local to this Keeper" true
       (compact.completeness = Complete);
@@ -618,10 +618,23 @@ let test_current_unreadable_turn () =
             ; "ended_at", `String "2026-06-01T00:00:07Z" ] @ pair);
     check_invalid "invalid_receipt_disposition")
     [ [ kind; "operator_disposition_reason", `String "config_invalid" ]
-    ; [ kind; reason; reason ] ];
-  write 6 [ "code", `String "success" ];
+    ; [ kind; reason; reason ]
+    ; [ "operator_disposition", `String "operator_action_required"
+      ; "operator_disposition_reason", `String "official_client_recovery_required" ] ];
+  write 7 [ "code", `String "held"; "next_action", `String "review_effect_before_retry" ];
+  append (effect_receipt ~trace ~turn:7 ~ended_at:"2026-06-01T00:00:08Z"
+            ~reason:"terminal_effect_failed" ~code:"held");
+  let legacy = Operator_control_snapshot_trust.keeper_runtime_trust_observation
+      ~read_policy:Current ~config ~meta:(make_meta name) in
+  Alcotest.(check bool) "legacy action plus typed receipt is complete" true
+    (legacy.completeness = Complete);
+  Alcotest.(check bool) "typed receipt settles the legacy action" true
+    (member "turn_issue" legacy.json = `Null);
+  Alcotest.(check string) "the receipt's review stays visible" "review_effect_before_retry"
+    (member "next_human_action" legacy.json |> to_string);
+  write 8 [ "code", `String "success" ];
   let recovered = Operator_control_snapshot_trust.keeper_runtime_trust_observation
-      ~read_policy:Reuse ~config ~meta:(make_meta name) in
+      ~read_policy:Current ~config ~meta:(make_meta name) in
   Alcotest.(check bool) "the next verified turn recovers" true (recovered.completeness = Complete);
   Alcotest.(check string) "legacy code still works" "Pass"
     (member "disposition" recovered.json |> to_string)

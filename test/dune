@@ -6044,3 +6044,6 @@
 (include stanzas/test_mega_corp_tui_studio.inc)
 
 (include stanzas/test_mega_corp_fullstack.inc)
+
+(include stanzas/test_trpg_table_flow.inc)
+(include stanzas/test_trpg_table_calls.inc)

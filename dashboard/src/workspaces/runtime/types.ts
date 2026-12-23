@@ -10,8 +10,6 @@ import type { Result } from '../../lib/result'
 import type { AskQuestionItem } from '../work/types'
 import {
   expectOptionalRecordArrayField,
-  expectOptionalStringArrayField,
-  expectRequiredStringField,
   expectWireRecord,
 } from '../../lib/wire-decode'
 import {
@@ -36,7 +34,6 @@ import {
   type LaneRunsQuery,
   type LaneRunsResponse,
 } from '../../api/dashboard-exact-lane-runs'
-import { holdsCallsBack } from './standing-view'
 import { fetchRuntimeResolvedRelay } from './runtime-resolved-relay'
 import type {
   RuntimeProviderAdmission,
@@ -49,11 +46,11 @@ export type { ProviderUsageHistoryPoint, ProviderUsageHistoryResponse } from '..
 
 export type { WorkspaceInspectPayload, WorkspaceViewProps } from '../types'
 
-export type RuntimeSubroute = 'quotas' | 'efficiency' | 'lanes' | 'config' | 'tools' | 'prompts' | 'addons'
+export type RuntimeSubroute = 'quotas' | 'efficiency' | 'job-runs' | 'tools' | 'prompts' | 'addons'
 
 export function normalizeRuntimeSubroute(raw: string): RuntimeSubroute {
   const cleaned = raw.trim().toLowerCase()
-  if (cleaned === 'efficiency' || cleaned === 'lanes' || cleaned === 'config' || cleaned === 'tools' || cleaned === 'prompts' || cleaned === 'addons') {
+  if (cleaned === 'efficiency' || cleaned === 'job-runs' || cleaned === 'tools' || cleaned === 'prompts' || cleaned === 'addons') {
     return cleaned
   }
   return 'quotas'
@@ -254,21 +251,6 @@ export function resolveRuntimeMediaCapabilities(
   return { visionInput, imageOutput }
 }
 
-export function resolveLaneMediaCapabilities(
-  candidateIds: readonly string[],
-  runtimeById: ReadonlyMap<string, RuntimeResolution>,
-): RuntimeMediaCapabilities {
-  let visionInput = false
-  let imageOutput = false
-  for (const id of candidateIds) {
-    const caps = resolveRuntimeMediaCapabilities(runtimeById.get(id))
-    if (caps.visionInput) visionInput = true
-    if (caps.imageOutput) imageOutput = true
-    if (visionInput && imageOutput) break
-  }
-  return { visionInput, imageOutput }
-}
-
 export interface RuntimeLaneSnapshot {
   readonly id: string
   readonly declared: boolean
@@ -394,20 +376,12 @@ export interface SetupIntegration {
 
 /** Why a client's login file named no account, spelled as the setup routes
  *  send it. */
-export const ACCOUNT_UNREAD_CAUSES = [
-  'source_unavailable',
-  'source_unrecognized',
-  'not_reported',
-  'invalid_email',
-  'environment_credential',
-] as const
-
-export type AccountUnreadCause = (typeof ACCOUNT_UNREAD_CAUSES)[number]
-
-/** The cause a setup route spells, or null for a spelling it does not send. */
-export function parseAccountUnreadCause(raw: string): AccountUnreadCause | null {
-  return ACCOUNT_UNREAD_CAUSES.find((cause) => cause === raw) ?? null
-}
+export type AccountUnreadCause =
+  | 'source_unavailable'
+  | 'source_unrecognized'
+  | 'not_reported'
+  | 'invalid_email'
+  | 'environment_credential'
 
 /** The account a client's login file names: its email and plan, or why the
  *  file was not read. */
@@ -630,47 +604,6 @@ export interface KeeperEfficiencyPayload {
     readonly input_tokens_per_turn: number
     readonly cost_usd_per_turn: number
     readonly cost_complete?: boolean
-  }
-}
-
-export interface RuntimeProbeProviderRow {
-  readonly runtime_id: string
-  readonly provider_id: string
-  readonly provider_display_name: string
-  readonly model_id: string
-  readonly protocol: string
-  readonly runtime_kind: 'cli' | 'local' | 'http'
-  readonly transport: 'cli' | 'http'
-  readonly status: string
-  readonly reachable: boolean | null
-  readonly http_status: number | null
-  readonly latency_ms: number | null
-  readonly error: string | null
-  readonly checked_at: string
-}
-
-export interface RuntimeProbePayload {
-  readonly generated_at: string
-  readonly cache_ttl_sec: number
-  readonly cache_age_sec: number | null
-  readonly cache_hit: boolean
-  readonly refresh_state: 'fresh' | 'recent' | 'served_stale' | 'warming_up'
-  readonly probe: {
-    readonly status: string
-    readonly probe_ok: boolean
-    readonly checked_at: string
-    readonly summary: {
-      readonly runtimes: number
-      readonly probed: number
-      readonly reachable: number
-      readonly failed: number
-      readonly skipped: number
-      readonly default_runtime_id: string | null
-    }
-    readonly providers: readonly RuntimeProbeProviderRow[]
-    readonly errors: readonly string[]
-    readonly observations: readonly string[]
-    readonly limitations: readonly string[]
   }
 }
 
@@ -1199,13 +1132,6 @@ export function maxUtilizationPct(
   return maxPct
 }
 
-/** Provider ids with at least one runtime the server's standing holds back
- *  (blocked or deferred). Compared with `scope.providers[].id`, so it is keyed
- *  by `provider_id`, never by the display name in `provider`. */
-export function restingProviderIds(runtimes: readonly RuntimeResolution[]): ReadonlySet<string> {
-  return new Set(runtimes.filter((rt) => holdsCallsBack(rt.standing)).map((rt) => rt.provider_id))
-}
-
 // ── Shared Formatting & Honest Observation Helpers ──
 
 export function toObservedNumber(val: number | null | undefined, unreportedIfNull = false): Observed<number> {
@@ -1317,60 +1243,6 @@ export function decodeKeeperEfficiencyPayload(raw: unknown): KeeperEfficiencyPay
   const rec = expectWireRecord(raw, ctx)
   const keepers = expectOptionalRecordArrayField<KeeperEfficiencyRow>(rec, 'keepers', ctx)
   return { ...(rec as unknown as KeeperEfficiencyPayload), keepers }
-}
-
-// The server writes one of four refresh states
-// (Runtime_probe_view.refresh_state_to_string); any other word refuses
-// the read instead of showing as one of them.
-function decodeProbeRefreshState(rec: Record<string, unknown>, ctx: string): RuntimeProbePayload['refresh_state'] {
-  const state = expectRequiredStringField(rec, 'refresh_state', ctx)
-  switch (state) {
-    case 'fresh':
-    case 'recent':
-    case 'served_stale':
-    case 'warming_up':
-      return state
-    default:
-      throw new Error(`${ctx}: "refresh_state" 는 fresh, recent, served_stale, warming_up 중 하나입니다 (${state} 수신).`)
-  }
-}
-
-export function decodeRuntimeProbePayload(raw: unknown): RuntimeProbePayload {
-  const ctx = 'GET /api/v1/dashboard/runtime-probe'
-  const rec = expectWireRecord(raw, ctx)
-  const refresh_state = decodeProbeRefreshState(rec, ctx)
-  if (rec.probe === undefined) {
-    return {
-      ...(rec as unknown as RuntimeProbePayload),
-      refresh_state,
-      probe: {
-        status: 'unavailable',
-        probe_ok: false,
-        checked_at: '',
-        summary: { runtimes: 0, probed: 0, reachable: 0, failed: 0, skipped: 0, default_runtime_id: null },
-        providers: [],
-        errors: [],
-        observations: [],
-        limitations: [],
-      },
-    }
-  }
-  const probeRec = expectWireRecord(rec.probe, `${ctx} probe`)
-  const providers = expectOptionalRecordArrayField<RuntimeProbeProviderRow>(probeRec, 'providers', `${ctx} probe`)
-  const errors = expectOptionalStringArrayField(probeRec, 'errors', `${ctx} probe`)
-  const observations = expectOptionalStringArrayField(probeRec, 'observations', `${ctx} probe`)
-  const limitations = expectOptionalStringArrayField(probeRec, 'limitations', `${ctx} probe`)
-  return {
-    ...(rec as unknown as RuntimeProbePayload),
-    refresh_state,
-    probe: {
-      ...(probeRec as unknown as RuntimeProbePayload['probe']),
-      providers,
-      errors,
-      observations,
-      limitations,
-    },
-  }
 }
 
 export function decodeMultiAccountProviderAccounts(raw: unknown): MultiAccountProviderAccountsResponse {

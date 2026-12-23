@@ -31,7 +31,7 @@ import {
 import * as observer from '../../core/observer'
 import * as transport from '../../core/transport'
 import { expectStoreReadDeadline } from '../../test-support/relay-deadline'
-import { currentRoute, navigate as goTo, resetRouterForTests } from '../../routes/router'
+import { currentRoute, navigate as goTo, resetRouterForTests, type ResolvedRoute } from '../../routes/router'
 import { refreshMusicInstallation } from '../../api/music'
 import { currentSessionEpoch } from '../../core/auth'
 import { makePlayerSession, makeSignedInSession, makeSignedOutSession } from '../../test-support/auth-session'
@@ -51,10 +51,10 @@ import {
   isGateConnectorsRead,
 } from '../../test-support/gate-connectors-graphql'
 import { addonView } from '../lanes/addon-route'
-import { RuntimeWorkspace, type WorkspaceInspectPayload } from './index'
+import { RuntimeWorkspace } from './index'
+import { RuntimeConfigTab } from './runtime-config-tab'
 import { blue, browserRack } from './addon-browser.test-fixture'
 import { ProviderAccountsTab } from '../account/provider-accounts-tab'
-import { HostProvidersPanel } from '../settings/host-providers-panel'
 import { aggregateModelBuckets, cacheBucketCoverageLabel, matchesModelWindow, modelCostCoverage, pairedCacheCoverage } from './efficiency-model'
 import {
   formatLocalReleaseTime,
@@ -95,7 +95,7 @@ import {
 import { RoutedScreen } from '../../test-support/routed-screen'
 import { formatQuotaInstant } from './quotas-freshness'
 import { standingOf, UNVERIFIED } from './runtime-standing.test-fixture'
-import { standingCauseLabel, standingShortLabel, standingStateLabel } from './standing-view'
+import { standingCauseLabel, standingStateLabel } from './standing-view'
 
 /** The words a server 403 carries; a view that shows the failed read shows them. */
 const readsRawConfig = queriesSelecting('runtimeConfigRaw')
@@ -198,36 +198,6 @@ function emptyRuntimeMetricsGql(): Response {
         attributedReadings: 0,
         unattributedEntries: 0,
         runtimes: [],
-      },
-    },
-  })
-}
-
-function emptyRuntimeProbeGql(): Response {
-  return jsonResponse({
-    data: {
-      runtimeProbe: {
-        generatedAt: '2026-11-26T00:00:00Z',
-        cacheTtlSec: 60,
-        cacheAgeSec: 0,
-        cacheHit: true,
-        refreshState: 'FRESH',
-        probe: {
-          status: 'OK',
-          probeOk: true,
-          summary: {
-            runtimes: 0,
-            probed: 0,
-            reachable: 0,
-            failed: 0,
-            skipped: 0,
-            defaultRuntimeId: null,
-          },
-          providers: [],
-          errors: [],
-          observations: [],
-          limitations: [],
-        },
       },
     },
   })
@@ -786,17 +756,12 @@ describe('workspaces/runtime', () => {
     expect(rows[1]!.textContent).toContain('잔액')
     expect(limits.querySelector('[data-testid="qo-limits-silent"]')!.textContent).toContain('Ollama Local')
 
-    // Config Key remediation lives in the account's drawer, not on the screen.
-    expect(container.querySelector('[data-testid="quotas-overview"]')!.textContent).not.toContain('Open Config Key')
+    // The account's drawer opens the Models screen, where its key is changed.
     ;(limits.querySelector('[data-testid="qo-account-scope-openai"]') as HTMLButtonElement).click()
     const drawerHost = document.createElement('div')
     render(onInspect.mock.calls.at(-1)![0].render(), { container: drawerHost })
-    const openKeyBtn = Array.from(drawerHost.querySelectorAll('button')).find((b) =>
-      b.textContent?.includes('Open Config Key'),
-    )
-    expect(openKeyBtn).toBeDefined()
-    openKeyBtn!.click()
-    expect(onNavigate).toHaveBeenCalledWith('/settings?key=providers.openai')
+    drawerHost.querySelector<HTMLButtonElement>('[data-testid="quota-detail-actions"] button')!.click()
+    expect(onNavigate).toHaveBeenCalledWith('/models')
   })
 
   it('QuotasTab leads with usable runtimes, remaining limits and 24h tokens, and keeps paths and cutoff timing in the drawers', async () => {
@@ -1334,185 +1299,6 @@ describe('workspaces/runtime', () => {
     expect(keeperCostWindows.every(minutes => minutes === 1440)).toBe(true)
   })
 
-  it('virtualizes 240+ Runtime probes cleanly under <1,000 DOM nodes and opens Exact Output Quick-Peek on click', async () => {
-    const probes = Array.from({ length: 240 }, (_, i) => ({
-      runtimeId: `rt-${i}`,
-      transport: 'HTTP',
-      status: i % 10 === 0 ? 'HTTP_ERROR' : 'REACHABLE',
-      reachable: i % 10 !== 0,
-      httpStatus: i % 10 === 0 ? 429 : 200,
-      latencyMs: 80 + i,
-      error: i % 10 === 0 ? 'rate limited' : null,
-      checkedAt: '2026-11-24T00:00:00Z',
-    }))
-
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = String(input)
-      if (isRuntimeResolvedGqlUrl(url)) {
-        return jsonResponse(runtimeResolvedGqlBody({
-          config_path: 'runtime.toml',
-          default_route: 'default',
-          default_runtime: null,
-          runtimes: [],
-          lanes: [{ id: 'default', declared: true, runtime_ids: ['rt-0', 'rt-1', 'rt-2'] }],
-          exact_lanes: { state: 'read', lanes: [] }, assignments: [{ keeper: 'sangsu', assignment_source: 'default', resolved: { kind: 'lane', id: 'default' } }],
-        }))
-      }
-      const operation = graphqlOperation(url, init)
-      if (operation === 'LanesTabRuntimeProbeQuery') {
-        return jsonResponse({
-          data: {
-            runtimeProbe: {
-              generatedAt: '2026-11-24T00:00:00Z',
-              cacheTtlSec: 60,
-              cacheAgeSec: 4,
-              cacheHit: true,
-              refreshState: 'FRESH',
-              probe: {
-                status: 'OK',
-                probeOk: true,
-                summary: { runtimes: 240, probed: 240, reachable: 216, failed: 24, skipped: 0, defaultRuntimeId: 'rt-0' },
-                providers: probes,
-                errors: [],
-                observations: [],
-                limitations: [],
-              },
-            },
-          },
-        })
-      }
-      if (operation === 'DashboardExactLaneRunDetailQuery') {
-        return jsonResponse({
-          data: {
-            laneRun: {
-              __typename: 'LaneRunDetailFound',
-              generatedAt: '2026-11-24T00:00:00Z',
-              run: {
-                runId: 'run-exact-1',
-                runKind: 'EXACT_OUTPUT',
-                lane: 'librarian_exact',
-                subjectId: null,
-                actor: 'sangsu',
-                startedAt: 1_700_000_000,
-                cursor: 'c-exact-1',
-                status: 'SUCCEEDED',
-                failure: null,
-                completionOrigin: 'PRODUCER',
-                usage: null,
-                elapsedSeconds: 1.42,
-                selectedSlot: 'slot-a',
-                persistenceFailure: null,
-                slotObservations: null,
-              },
-              inputJson: JSON.stringify({ kind: 'exact', payload: null }),
-              outputJson: JSON.stringify({ verdict: 'ok' }),
-              skillEvidenceState: 'NO_KEEPER_SKILLS',
-              inputAvailability: { state: 'AVAILABLE', error: null },
-              outputAvailability: { state: 'AVAILABLE', error: null },
-            },
-          },
-        })
-      }
-      if (operation === 'DashboardExactLaneRunsPageQuery') {
-        return jsonResponse({
-          data: {
-            laneRunsPage: {
-              generatedAt: '2026-11-24T00:00:00Z',
-              count: 2,
-              total: 2,
-              hasMore: false,
-              nextCursor: null,
-              runs: [{
-                runId: 'run-exact-1',
-                runKind: 'EXACT_OUTPUT',
-                lane: 'librarian_exact',
-                subjectId: null,
-                actor: 'sangsu',
-                startedAt: 1_700_000_000,
-                cursor: 'c-exact-1',
-                status: 'SUCCEEDED',
-                failure: null,
-                completionOrigin: 'PRODUCER',
-                usage: null,
-                elapsedSeconds: 1.42,
-                selectedSlot: 'slot-a',
-                persistenceFailure: null,
-                slotObservations: null,
-              }, {
-                // The unfiltered listing also returns Verifier reviews.
-                runId: 'run-goal-1',
-                runKind: 'GOAL_VERIFICATION',
-                lane: 'verifier_exact',
-                subjectId: 'goal-1',
-                actor: 'sangsu',
-                startedAt: 1_699_999_000,
-                cursor: 'c-goal-1',
-                status: 'RUNNING',
-                failure: null,
-                completionOrigin: null,
-                usage: null,
-                elapsedSeconds: null,
-                selectedSlot: null,
-                persistenceFailure: null,
-                slotObservations: null,
-              }],
-            },
-          },
-        })
-      }
-      return jsonResponse({})
-    }) as typeof fetch
-
-    const inspected: WorkspaceInspectPayload[] = []
-    render(
-      html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="lanes" onNavigate=${vi.fn()} onInspect=${(p: WorkspaceInspectPayload) => inspected.push(p)} />`,
-      { container },
-    )
-    const probeRows = '[data-testid="failover-probes-list"] .vlist-row'
-    await vi.waitFor(() => expect(container.querySelector(probeRows)).not.toBeNull())
-    // The list opens on the three runtimes in lanes; all 240 are one click away.
-    const allProbes = Array.from(container.querySelectorAll('[aria-label="프로브 범위 필터"] button'))
-      .find((button) => button.textContent?.trim().startsWith('전체')) as HTMLButtonElement
-    allProbes.click()
-    await vi.waitFor(() => expect(container.querySelectorAll(probeRows).length).toBeGreaterThan(3))
-
-    // Strict < 1,000 DOM nodes even with 240 probes!
-    const totalDomNodes = container.querySelectorAll('*').length
-    expect(totalDomNodes).toBeLessThan(1000)
-    const renderedProbeRows = container.querySelectorAll(probeRows).length
-    expect(renderedProbeRows).toBeGreaterThan(0)
-    expect(renderedProbeRows).toBeLessThan(60)
-
-    // The 640px-min probe track scrolls sideways on narrow screens; the scroll
-    // container must take keyboard focus and carry its own accessible name.
-    const probeScroller = container.querySelector('[data-testid="failover-probes-list"]') as HTMLElement
-    expect(probeScroller.style.overflowX).toBe('auto')
-    expect(probeScroller.firstElementChild?.classList.contains('v2-failover-probes-track')).toBe(true)
-    expect(probeScroller.getAttribute('role')).toBe('region')
-    expect(probeScroller.getAttribute('aria-label')).toBe('런타임 프로브 표')
-    expect(probeScroller.tabIndex).toBe(0)
-    probeScroller.focus()
-    expect(document.activeElement).toBe(probeScroller)
-
-    // Switch to Exact Output tab and click row -> opens onInspect Quick-Peek Drawer
-    const exactTabBtn = Array.from(container.querySelectorAll('button[role="tab"]')).find((b) =>
-      b.textContent?.trim() === 'Exact Output',
-    ) as HTMLButtonElement
-    exactTabBtn.click()
-    const rowEl = await vi.waitFor(() => {
-      const exactRow = Array.from(container.querySelectorAll<HTMLTableRowElement>('tbody tr')).find(
-        (row) => row.textContent?.includes('run-exact-1'),
-      )
-      expect(exactRow).toBeDefined()
-      return exactRow!
-    })
-    expect(container.textContent).toContain('goal_verification')
-    rowEl.click()
-    await vi.waitFor(() => expect(inspected.length).toBeGreaterThanOrEqual(1))
-    expect(inspected[inspected.length - 1]!.kind).toBe('exact_lane_run')
-    expect(inspected[inspected.length - 1]!.title).toContain('librarian_exact')
-  })
-
   it('requires a current metric frame and falls back on malformed or disconnected streams', async () => {
     const senders: Array<(data: unknown) => void> = []
     const offset = localUtcOffsetMin()
@@ -2015,7 +1801,7 @@ describe('workspaces/runtime', () => {
     expect([...container.querySelectorAll('button')].some((item) => item.textContent?.trim() === '채널 더 불러오기')).toBe(false)
   })
 
-  it('reconciles a pending runtime param write after tabs change and the workspace view remounts', async () => {
+  it('reconciles a pending runtime param write after the section changes and the editor remounts', async () => {
     registerWorkspaceTargets([{ id: 'alpha', label: 'Alpha', baseUrl: '/ws/alpha' }])
     selectWorkspace('alpha')
     const path = '/ws/alpha/api/v1/runtime/params'
@@ -2062,7 +1848,10 @@ describe('workspaces/runtime', () => {
       return jsonResponse({})
     }) as typeof fetch
 
-    const config = () => html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="config" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`
+    resetRouterForTests('/settings?section=toml')
+    const Config = ({ route }: { readonly route: ResolvedRoute }) =>
+      html`<${RuntimeConfigTab} section=${route.query.section === 'params' ? 'params' : 'toml'} />`
+    const config = () => html`<${RoutedScreen} screen=${Config} />`
     render(config(), { container })
     const button = (label: string) => Array.from(container.querySelectorAll('button')).find(
       (e) => e.textContent?.trim() === label,
@@ -4694,111 +4483,6 @@ describe('workspaces/runtime', () => {
     expect(soonSummary.isEstimated).toBe(true)
   })
 
-  it('default-collapses Lanes routing/CRUD config behind .ap-disclosure and renders compact liveness badges on probe & lane rows', async () => {
-    const nowSec = Math.floor(Date.now() / 1000)
-    const runtimes: RuntimeResolution[] = [
-      {
-        id: 'rt-refused', provider: 'openai', provider_id: 'openai', model: 'gpt-5', model_table_id: 'gpt-5',
-        effective_max_context: 128_000, max_context_source: 'capability', max_output_tokens: null,
-        is_local: false, is_default: false, quota_rest: null, account_fact_noted_at: nowSec - 120,
-        standing: standingOf('blocked_account', 'credential'), last_success: null,
-      },
-      {
-        id: 'rt-limited', provider: 'anthropic', provider_id: 'anthropic', model: 'claude-4', model_table_id: 'claude-4',
-        effective_max_context: 200_000, max_context_source: 'capability', max_output_tokens: null,
-        is_local: false, is_default: false, quota_rest: null, rate_limited: true, rate_limit_resets_at: nowSec + 180, account_fact_noted_at: null,
-        standing: standingOf('deferred', 'rate', nowSec + 180), last_success: null,
-      },
-      {
-        id: 'rt-paused', provider: 'gemini', provider_id: 'gemini', model: 'gemini-2.5', model_table_id: 'gemini-2.5',
-        effective_max_context: 200_000, max_context_source: 'capability', max_output_tokens: null,
-        is_local: false, is_default: false, quota_rest: { cause: 'provider_quota_refused', reset_stated: true, until: nowSec + 600 }, account_fact_noted_at: null,
-        standing: standingOf('deferred', 'window', nowSec + 600), last_success: null,
-      },
-    ]
-
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = String(input)
-      if (isRuntimeResolvedGqlUrl(url)) {
-        return jsonResponse(runtimeResolvedGqlBody({
-          config_path: 'runtime.toml',
-          default_route: 'primary',
-          default_runtime: null,
-          runtimes,
-          lanes: [{ id: 'primary', declared: true, runtime_ids: ['rt-refused', 'rt-limited', 'rt-paused'] }],
-          exact_lanes: { state: 'read', lanes: [] }, assignments: [],
-        }))
-      }
-      const operation = graphqlOperation(url, init)
-      if (operation === 'LanesTabRuntimeProbeQuery') {
-        return jsonResponse({
-          data: {
-            runtimeProbe: {
-              generatedAt: '2026-11-26T00:00:00Z',
-              cacheTtlSec: 60,
-              cacheAgeSec: 1,
-              cacheHit: true,
-              refreshState: 'FRESH',
-              probe: {
-                status: 'OK',
-                probeOk: true,
-                summary: { runtimes: 3, probed: 3, reachable: 3, failed: 0, skipped: 0, defaultRuntimeId: 'rt-refused' },
-                providers: [
-                  { runtimeId: 'rt-refused', transport: 'HTTP', status: 'REACHABLE', reachable: true, httpStatus: 200, latencyMs: 80, error: null, checkedAt: '2026-11-26T00:00:00Z' },
-                  { runtimeId: 'rt-limited', transport: 'HTTP', status: 'REACHABLE', reachable: true, httpStatus: 200, latencyMs: 90, error: null, checkedAt: '2026-11-26T00:00:00Z' },
-                  { runtimeId: 'rt-paused', transport: 'HTTP', status: 'REACHABLE', reachable: true, httpStatus: 200, latencyMs: 95, error: null, checkedAt: '2026-11-26T00:00:00Z' },
-                ],
-                errors: [],
-                observations: [],
-                limitations: [],
-              },
-            },
-          },
-        })
-      }
-      if (operation === 'LanesTabRuntimeConfigRawQuery') {
-        return jsonResponse({
-          data: {
-            runtimeConfigRaw: {
-              sourceRevision: 'a'.repeat(64),
-              path: '/ws/runtime.toml',
-              sourceText: '[runtime]\ndefault = "primary"\n[runtime.lanes.primary]\ncandidates = ["rt-refused", "rt-limited", "rt-paused"]\n',
-            },
-          },
-        })
-      }
-      return jsonResponse({})
-    }) as typeof fetch
-
-    render(html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="lanes" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
-
-    await vi.waitFor(() => {
-      expect(container.querySelector('[data-testid="probe-liveness-rt-refused"]')).not.toBeNull()
-    }, { timeout: 3000 })
-
-    // Routing & Lane CRUD config starts collapsed behind .ap-disclosure
-    const configToggle = container.querySelector('[data-testid="lane-config-toggle"]') as HTMLButtonElement
-    expect(configToggle.getAttribute('aria-expanded')).toBe('false')
-    expect(configToggle.textContent).toContain('라우팅 · 레인 설정')
-    expect(container.querySelector('[data-testid="lane-config-body"]')).toBeNull()
-
-    // Probe rows show each runtime's held-back standing as the server gave it, and highlight its provider
-    const badgeOf = (id: string) => standingShortLabel(runtimes.find((rt) => rt.id === id)!.standing)
-    for (const id of ['rt-refused', 'rt-limited', 'rt-paused']) {
-      expect(container.querySelector(`[data-testid="probe-liveness-${id}"]`)?.textContent).toBe(badgeOf(id))
-    }
-    expect(container.querySelector('[data-probe-runtime="rt-refused"]')?.getAttribute('data-provider-attention')).toBe('true')
-    expect(container.querySelector('[data-probe-runtime="rt-limited"]')?.getAttribute('data-provider-attention')).toBe('true')
-
-    // Expanding config reveals declared lane candidates with compact liveness badges too
-    configToggle.click()
-    await flushUi(15)
-    expect(configToggle.getAttribute('aria-expanded')).toBe('true')
-    const laneRow = container.querySelector('[data-lane-row="failover:primary"]')!
-    for (const id of ['rt-refused', 'rt-limited', 'rt-paused']) {
-      expect(laneRow.textContent).toContain(badgeOf(id))
-    }
-  })
   it('maps backend usage, unknown and deferred observations and the GraphQL result union', () => {
     const warming = mapDashboardToolsCatalog({
       __typename: 'DashboardToolsWarming',
@@ -4958,34 +4642,12 @@ describe('workspaces/runtime', () => {
     expect(requests.some(({ url, operation }) => url.includes('/api/v1/dashboard/exact-lane-runs') || operation === 'DashboardExactLaneRunsPageQuery')).toBe(false)
     expect(container.textContent).toContain('운영자 계정 한도는 admin 만 봅니다')
 
-    // 2. Lanes tab skips exact-lane-runs & runtime/config/raw, and shows admin-locked states (also tolerating empty {} probe payload)
-    render(null, { container })
-    resourceCache.clearAll()
-    render(html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="lanes" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
-    await flushUi(30)
-    expect(requests.some(({ url, operation }) => url.includes('/api/v1/dashboard/exact-lane-runs') || operation === 'DashboardExactLaneRunsPageQuery')).toBe(false)
-    expect(requests.some(requestedRawConfig)).toBe(false)
-    const cfgToggle = container.querySelector<HTMLButtonElement>('[data-testid="lane-config-toggle"]')!
-    cfgToggle.click()
-    await flushUi(15)
-    expect(container.querySelector('[data-testid="lane-config-admin-locked"]')).not.toBeNull()
-    const exactTab = [...container.querySelectorAll<HTMLButtonElement>('button[role="tab"]')]
-      .find((b) => b.textContent?.trim() === 'Exact Output')!
-    exactTab.click()
-    await flushUi(15)
-    expect(container.querySelector('[data-testid="exact-runs-admin-locked"]')).not.toBeNull()
-    expect(requests.some(({ url, operation }) => url.includes('/api/v1/dashboard/exact-lane-runs') || operation === 'DashboardExactLaneRunsPageQuery')).toBe(false)
-
-    // 3. Quotas tab skips runtime/config/raw and hides /settings deep-link buttons
+    // 2. Quotas tab skips runtime/config/raw
     render(null, { container })
     resourceCache.clearAll()
     render(html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="quotas" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await flushUi(30)
     expect(requests.some(requestedRawConfig)).toBe(false)
-    const settingsBtns = [...container.querySelectorAll('button')].filter((b) =>
-      b.textContent?.includes('Open Config Key') || b.textContent?.includes('설정 열기'),
-    )
-    expect(settingsBtns).toHaveLength(0)
     // The operator accounts and their history are Admin reads: no tab sent either request.
     expect(requests.some(({ url }) => isRuntimeAccountsGqlUrl(url) || url.startsWith('/api/v1/runtime/accounts'))).toBe(false)
     expect(requests.some(({ url }) => isProviderUsageHistoryGqlUrl(url) || url.startsWith('/api/v1/dashboard/provider-usage-history'))).toBe(false)
@@ -4999,7 +4661,7 @@ describe('workspaces/runtime', () => {
       expect(container.querySelector(`[data-testid="quotas-view-${tab}"]`)).toBeNull()
     }
 
-    // 4. Addons tab: Worker reads the empty rack without probing the browser service
+    // 3. Addons tab: Worker reads the empty rack without probing the browser service
     //    while Player sees addons-mode-notice with 0 fetches
     render(null, { container })
     resourceCache.clearAll()
@@ -5079,7 +4741,6 @@ describe('workspaces/runtime', () => {
 
     // A worker's own provider login lives in Account → 모델 계정 (provider-accounts-tab.test.ts):
     // Quotas holds no key form, no login trigger and no inventory.
-    expect(container.querySelector('[data-testid="provider-inventory-toggle"]')).toBeNull()
     expect(container.querySelector('[data-testid="personal-provider-accounts-section"]')).toBeNull()
     expect(container.querySelector('[data-testid="setup-login-panel"]')).toBeNull()
     expect(container.querySelector('form')).toBeNull()
@@ -5126,28 +4787,6 @@ describe('workspaces/runtime', () => {
       }
       if (operation === 'EfficiencyTabKeeperEfficiencyQuery') {
         return jsonResponse({ data: { keeperEfficiency: { month: '2026-11', generatedAt: 0, daysCovered: 0, fleet: null, keepers: 'bad' } } })
-      }
-      if (operation === 'LanesTabRuntimeProbeQuery') {
-        return jsonResponse({
-          data: {
-            runtimeProbe: {
-              generatedAt: '2026-11-26T00:00:00Z',
-              cacheTtlSec: 60,
-              cacheAgeSec: 0,
-              cacheHit: true,
-              refreshState: 'FRESH',
-              probe: {
-                status: 'OK',
-                probeOk: true,
-                summary: { runtimes: 0, probed: 0, reachable: 0, failed: 0, skipped: 0, defaultRuntimeId: null },
-                providers: 'not-an-array',
-                errors: [],
-                observations: [],
-                limitations: [],
-              },
-            },
-          },
-        })
       }
       if (isRuntimeResolvedGqlUrl(url)) {
         return jsonResponse(runtimeResolvedGqlBody({
@@ -5199,22 +4838,10 @@ describe('workspaces/runtime', () => {
 
     render(null, { container })
     resourceCache.clearAll()
-    render(html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="lanes" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
-    await vi.waitFor(() => {
-      expect(container.textContent).toContain('런타임 프로브 조회 실패')
-      expect(container.textContent).toContain('providers')
-    })
-
-    render(null, { container })
-    resourceCache.clearAll()
     render(html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="quotas" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await vi.waitFor(() => {
       expect(container.querySelector('[data-testid="runtime-quotas-tab"]')).not.toBeNull()
     })
-    // The inventory and its decode alert are Settings → Providers & Models now
-    // (host-providers-panel.test.ts); Quotas renders no inventory section.
-    expect(container.querySelector('[data-testid="provider-inventory-toggle"]')).toBeNull()
-    expect(container.querySelector('[data-testid="host-provider-inventory-section"]')).toBeNull()
   })
 
   it('stops EfficiencyTab observer refreshes from fetching exact-lane-runs after in-place Admin demotion', async () => {
@@ -5347,7 +4974,6 @@ describe('workspaces/runtime', () => {
       return jsonResponse({})
     }) as typeof fetch
 
-    // Setup inventory integrations: [null] is host-providers-panel.test.ts now (Settings → Providers & Models).
     // Lane-addons instances: [null] and browser clients: [null] surface decode errors without crashing
     render(html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="addons" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await vi.waitFor(() => {
@@ -5363,7 +4989,7 @@ describe('workspaces/runtime', () => {
     })
   })
 
-  it('enforces unified RBAC boundaries across Lanes/Quotas/Tools/Addons/Efficiency for Admin vs Worker', async () => {
+  it('enforces unified RBAC boundaries across Quotas/Tools/Addons/Efficiency for Admin vs Worker', async () => {
     const requests: RuntimeRequest[] = []
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
@@ -5393,9 +5019,6 @@ describe('workspaces/runtime', () => {
             },
           },
         })
-      }
-      if (operation === 'LanesTabRuntimeProbeQuery') {
-        return emptyRuntimeProbeGql()
       }
       if (readsRawConfig(operation)) {
         return jsonResponse({
@@ -5525,7 +5148,7 @@ describe('workspaces/runtime', () => {
       return jsonResponse({ error: 'unexpected route' }, 404)
     }) as typeof fetch
 
-    // Admin sees the runtime probe, raw configuration and quota history.
+    // Admin sees the quota history.
     authSession.value = makeSignedInSession({
       accountId: 'admin-rt',
       email: 'admin@example.com',
@@ -5533,39 +5156,21 @@ describe('workspaces/runtime', () => {
       role: 'admin',
       csrfToken: 'csrf-rt',
     })
-    render(html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="lanes" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
-    await vi.waitFor(() => {
-      expect(requests.some(({ operation }) => operation === 'LanesTabRuntimeProbeQuery')).toBe(true)
-      expect(requests.some(({ operation }) => operation === 'LanesTabRuntimeConfigRawQuery')).toBe(true)
-      expect(requests.some(requestedRawConfig)).toBe(true)
-    })
-    render(null, { container })
-    resourceCache.clearAll()
     render(html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="quotas" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await vi.waitFor(() => {
       expect(requests.some(({ url }) => isProviderUsageHistoryGqlUrl(url))).toBe(true)
       expect(requests.some(({ operation }) => operation === 'SetupInventoryReadQuery')).toBe(true)
     })
     expect(container.querySelector('[data-testid="provider-usage-mode-notice"]')).toBeNull()
-    expect(requests.some(({ operation }) => operation === 'LanesTabRuntimeProbeQuery')).toBe(true)
-    expect(requests.some(({ operation }) => operation === 'LanesTabRuntimeConfigRawQuery')).toBe(true)
-    // Quotas manages no credentials: no personal accounts read, no inventory controls.
+    // Quotas manages no credentials: no personal accounts read.
     expect(requests.some(({ operation }) => operation === 'ProviderAccountsReadQuery')).toBe(false)
-    expect(container.querySelector('[data-testid="provider-inventory-toggle"]')).toBeNull()
-    expect(container.querySelector('[data-testid="host-provider-inventory-section"]')).toBeNull()
 
-    // The Admin's own accounts are in Account → 모델 계정, the host's in Settings → Providers & Models.
+    // The Admin's own accounts are in Account → 모델 계정.
     render(null, { container })
     render(html`<${ProviderAccountsTab} />`, { container })
     await vi.waitFor(() => {
       expect(requests.some(({ operation }) => operation === 'ProviderAccountsReadQuery')).toBe(true)
       expect(container.querySelector('[data-testid="personal-provider-accounts-section"]')).not.toBeNull()
-    })
-    render(null, { container })
-    render(html`<${HostProvidersPanel} onNavigate=${vi.fn()} onSaved=${vi.fn()} />`, { container })
-    await vi.waitFor(() => {
-      expect(container.querySelector('[data-testid="host-provider-inventory-section"]')).not.toBeNull()
-      expect(container.querySelector('[data-testid="host-api-key-connect-openai"]')).not.toBeNull()
     })
 
     // 2. Worker: Quotas skips CanAdmin setup/inventory & raw config; Tools locks Skills editor, Gate Connector bind/unbind (D4), & OAuth mutations; Addons locks Attach/Detach & Ask-Answer (D4); Efficiency skips exact-lane-runs
@@ -5587,18 +5192,14 @@ describe('workspaces/runtime', () => {
     expect(requests.some(({ url }) => url.includes('/api/v1/runtime/resolved'))).toBe(false)
     expect(requests.some(({ url, operation }) => url.includes('/api/v1/setup/inventory') || operation === 'SetupInventoryReadQuery')).toBe(false)
     expect(requests.some(requestedRawConfig)).toBe(false)
-    expect(container.querySelector('[data-testid="provider-inventory-toggle"]')).toBeNull()
 
-    // The Worker's own accounts open on Account; the host panel sends no CanAdmin read for a Worker.
+    // The Worker's own accounts open on Account.
     render(null, { container })
     render(html`<${ProviderAccountsTab} />`, { container })
     await vi.waitFor(() => {
       expect(requests.some(({ operation }) => operation === 'ProviderAccountsReadQuery')).toBe(true)
       expect(container.querySelector('[data-testid="personal-provider-accounts-section"]')).not.toBeNull()
     })
-    render(null, { container })
-    render(html`<${HostProvidersPanel} onNavigate=${vi.fn()} onSaved=${vi.fn()} />`, { container })
-    await flushUi(10)
     expect(requests.some(({ url, operation }) => url.includes('/api/v1/setup/inventory') || operation === 'SetupInventoryReadQuery')).toBe(false)
     expect(requests.some(requestedRawConfig)).toBe(false)
 
@@ -6150,7 +5751,7 @@ describe('workspaces/runtime', () => {
     expect(head()?.textContent).toContain('accounts store restarting')
   })
 
-  it('keeps the runtime document on Quotas through a passing refresh error that Lanes still sees as failed', async () => {
+  it('keeps the runtime document on Quotas through a passing refresh error that every other reader sees as failed', async () => {
     let resolvedDown = false
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)

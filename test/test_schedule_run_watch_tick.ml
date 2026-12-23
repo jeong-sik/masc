@@ -119,7 +119,7 @@ let verdict_to_string = function
     "woken: completed " ^ Watch.conclusion_to_string conclusion
   | Watch.Woken (Watch.Run_unreadable failure) ->
     "woken: unreadable, " ^ Watch.read_failure_to_string failure
-  | Watch.Waiting_for_run -> "waiting for the run"
+  | Watch.Waiting -> "waiting for the run"
   | Watch.Waiting_to_read failure -> "waiting to read: " ^ Watch.read_failure_to_string failure
   | Watch.Not_woken detail -> "not woken: " ^ detail
 ;;
@@ -152,7 +152,7 @@ let test_a_run_that_is_still_going_changes_nothing () =
   let read, urls = counting_reader ~answer:(fun _ -> Ok Watch.Not_completed) in
   let outcomes = tick_ok config ~read in
   check int "one outcome" 1 (List.length outcomes);
-  check verdict "the verdict" Watch.Waiting_for_run (outcome_of outcomes "s-1").Watch.verdict;
+  check verdict "the verdict" Watch.Waiting (outcome_of outcomes "s-1").Watch.verdict;
   check (list string) "one read" [ Watch.target_url (target 9) ] (urls ());
   let after = row config "s-1" in
   check string "same instance" before.Schedule_domain.schedule_instance_id after.Schedule_domain.schedule_instance_id;

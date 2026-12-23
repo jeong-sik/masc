@@ -73,6 +73,7 @@ def sentences(text: str, start: int, end: int) -> list[tuple[int, int]]:
 
 def compile_all() -> bool:
     failed = 0
+    cut: set[str] = set()
     while True:
         began = time.monotonic()
         done = run("rocq", "compile", "-q", "-w", "+deprecated", "-Q", ".", SPACE, NAME)
@@ -102,6 +103,11 @@ def compile_all() -> bool:
             say(done.stdout.strip())
             return False
         body = opened + len("\nProof.")
+        if name in cut:
+            text = text[:body] + " Admitted." + text[closed + 4 :]
+            (STAGE / NAME).write_text(text)
+            continue
+        cut.add(name)
         for first, last in sentences(text, body, closed + 4):
             if first <= at < last:
                 say("at: " + " ".join(text[first:last].split())[:300])

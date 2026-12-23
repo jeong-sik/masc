@@ -238,7 +238,7 @@ let decode_memory_journal_entry json =
     | Ok (Some c) ->
         ( count_list_or_int c "added",
           count_list_or_int c "removed",
-          Wire_workspace_memory.int_or_zero_k c "retained",
+          Wire_common.int_or_0_kc c "retained",
           count_list_or_int c "invalidated" )
     | Ok None | Error _ -> (0, 0, 0, 0)
   in
@@ -275,8 +275,8 @@ let decode_journal_activity_event json =
     | Ok (Some s) -> s
     | Ok None | Error _ -> ""
   in
-  let recorded_at = Wire_workspace_memory.float_or_zero_k json "recorded_at" in
-  let revision = Wire_workspace_memory.int_or_zero_k json "revision" in
+  let recorded_at = Wire_common.float_or_0_kc json "recorded_at" in
+  let revision = Wire_common.int_or_0_kc json "revision" in
   let* kind = required_nonblank_string json "kind" in
   let before_claims = extract_claim_texts json "before" in
   let after_claims = extract_claim_texts json "after" in
@@ -286,8 +286,8 @@ let decode_journal_activity_event json =
 let decode_keeper_memory_journal json =
   let* _, body = unwrap_v2_or_raw json in
   let* keeper = required_nonblank_string body "keeper" in
-  let returned = Wire_workspace_memory.int_or_zero_k body "returned" in
-  let undecodable_lines = Wire_workspace_memory.int_or_zero_k body "undecodable_lines" in
+  let returned = Wire_common.int_or_0_kc body "returned" in
+  let undecodable_lines = Wire_common.int_or_0_kc body "undecodable_lines" in
   let* entry_items = optional_list_field body "entries" in
   let* entries = decode_list "entries" decode_memory_journal_entry entry_items in
   let* activity_events, activity_notes =

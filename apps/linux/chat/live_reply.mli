@@ -1,6 +1,6 @@
 (** What the screen draws of a reply while its run goes, built from the
     frames as the TUI builds its live buffer (RFC-native-keeper-chat-clients
-    D5): lib/masc_tui/store/fleet_store.ml for the buffer, cut_reply.ml for
+    D5): lib/masc_tui/store/fleet_chat_stream.ml for the buffer, cut_reply.ml for
     which bytes are kept. One text and one thinking string, not one per
     messageId; the response owner in metadata.masc decides which bytes
     count. A port of apps/apple/MascClient/Sources/LiveReply.swift.
@@ -15,7 +15,7 @@
 
 type run_end =
   | Finished
-  | Cancelled  (** The TUI shows no error for it (fleet_store.ml:2439-2451). *)
+  | Cancelled  (** The TUI shows no error for it ([Chunk_run_cancelled] in fleet_chat_stream.ml). *)
   | Failed of string  (** RUN_ERROR's message. *)
 
 type tool_state =

@@ -1,4 +1,3 @@
-open Masc_tui_core
 open Masc_tui_net
 open Masc_tui_protocol
 open Masc_tui_store
@@ -16,17 +15,8 @@ let fetch_planning_with_tasks ~observed_at ~fetch_planning ~fetch_tasks =
 
 let fetch_planning_graphql ~observed_at ~timeout_sec t ~epoch ~path =
   let ep, slot =
-    Stdlib.Mutex.protect t.Executor_state.endpoint_mu (fun () ->
-        let slot =
-          match t.Executor_state.planning_graphql_cache with
-          | Some (owner, slot) when Epoch.equal epoch owner -> slot
-          | Some _ | None ->
-              let slot = Http_client.revalidation_slot () in
-              if Epoch.compare epoch (Atomic.get t.Executor_state.stream_epoch) >= 0 then
-                t.Executor_state.planning_graphql_cache <- Some (epoch, slot);
-              slot
-        in
-        (Executor_state.current_endpoint t, slot))
+    Account_connection.planning_slot t.Executor_state.account ~epoch
+      ~stream_epoch:(Atomic.get t.Executor_state.stream_epoch)
   in
   let publish (snap : Wire_planning.planning_snapshot)
       (counts : Wire_planning.task_backlog_counts) =
@@ -59,15 +49,10 @@ let fetch_planning_graphql ~observed_at ~timeout_sec t ~epoch ~path =
           err)
 
 let fetch_planning_tasks ~timeout_sec t ~epoch =
-  let ep, slot = Stdlib.Mutex.protect t.Executor_state.endpoint_mu (fun () ->
-    let slot = match t.Executor_state.planning_task_cache with
-      | Some (owner, slot) when Epoch.equal epoch owner -> slot
-      | _ ->
-        let slot = Http_client.revalidation_slot () in
-        if Epoch.compare epoch (Atomic.get t.Executor_state.stream_epoch) >= 0 then
-          t.Executor_state.planning_task_cache <- Some (epoch, slot);
-        slot in
-    Executor_state.current_endpoint t, slot) in
+  let ep, slot =
+    Account_connection.task_slot t.Executor_state.account ~epoch
+      ~stream_epoch:(Atomic.get t.Executor_state.stream_epoch)
+  in
   let path = Wire_tasks.execution_tasks_path in
   match Http_client.get_revalidated ~io:t.Executor_state.io ~clock:t.Executor_state.clock ~timeout_sec ~slot ep ~path with
   | Error err -> Error (Executor_http.msg_error_of_http err)

@@ -3,8 +3,6 @@
 val workspace_memory_ledger_path : string
 val workspace_memory_context_path : string
 
-(** {1 Workspace Memory Ledger, Context & Keeper Journal} *)
-
 type workspace_ledger_fact = {
   claim_text : string option;
   disposition_kind : string;
@@ -45,6 +43,3 @@ val decode_workspace_memory_ledger :
 val decode_workspace_memory_context :
   Yojson.Safe.t -> (workspace_memory_context, string) result
 
-val int_or_zero_k : Yojson.Safe.t -> string -> int
-
-val float_or_zero_k : Yojson.Safe.t -> string -> float

@@ -17,10 +17,10 @@ val project_tool_details :
   tool_running:bool ->
   keeper_state:Keeper_context_store.keeper_state ->
   tool_detail_section list
-(** Single-source-of-truth projection for expanded tool card body rows (Args +
+(** The body rows of an expanded tool card (Args +
     hydrated or inline Result + honest loading/pending/unavailable status +
-    multi-page byte progress) shared identically by {!count_transcript_rows}
-    and [Keeper_dive]. *)
+    multi-page byte progress). [Keeper_history_rows] draws them and
+    [Chat_transcript] counts them. *)
 
 type delegate_kind =
   | Delegate_invoke

@@ -13,7 +13,7 @@ val markdown_body_lines :
   string ->
   Markdown.rendered_line list
 (** Render chat message body through {!Markdown.render_lines} with the exact
-    rail and prefix width subtraction used by [Keeper_dive]. *)
+    rail and prefix width subtraction used by [Keeper_history_rows]. *)
 
 type stream_projection = {
   buf : Fleet_state.chat_stream_buffer;

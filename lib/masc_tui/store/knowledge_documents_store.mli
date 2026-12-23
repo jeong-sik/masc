@@ -19,7 +19,7 @@ val doc_tab_label : Knowledge_state.t -> Knowledge_state.doc_tab_key -> string
 
 val open_doc_tab : Knowledge_state.doc_tab_key -> Knowledge_state.t -> Knowledge_state.t
 (** Open [key] in its domain tab strip (deduplicating if already open and
-    evicting the oldest tab FIFO when exceeding {!max_open_doc_tabs}). Ignores
+    evicting the oldest tab FIFO when exceeding {!Knowledge_state.max_open_doc_tabs}). Ignores
     blank identifiers and documents absent from an already-loaded backing list.
     Synchronizes selection when [t.active_tab] matches. *)
 

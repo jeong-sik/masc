@@ -5,9 +5,7 @@ open Masc_tui_protocol
 
 val max_seen_positions : int
 (** Maximum number of frame positions retained in [seen_positions] per
-    {!chat_stream_buffer}. Older entries are pruned when this bound is exceeded. *)
-
-val empty_model_activity : Fleet_state.model_activity
+    {!Fleet_state.chat_stream_buffer}. Older entries are pruned when this bound is exceeded. *)
 
 val current_model_content : Fleet_state.chat_stream_buffer -> Wire_fleet.model_content_channel option
 val current_tool : Fleet_state.chat_stream_buffer -> Fleet_state.active_tool_call option

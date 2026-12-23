@@ -2,8 +2,6 @@ open Result.Syntax
 open Json_decode_fields
 open Wire_common
 
-(* --- Wave 3: Keeper Logs/Metrics & OAuth/GitHub Identity --- *)
-
 let keeper_metrics_path ~keeper =
   Keeper_metrics_graphql_query.get_path ~keeper:(String.trim keeper)
 

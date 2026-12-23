@@ -83,7 +83,7 @@ let a_whole_turn () =
   Alcotest.(check string) "text is every delta" (String.concat "" deltas) (Live_reply.text live);
   Alcotest.(check (option run_end)) "finished" (Some Finished) (Live_reply.run_end live)
 
-(* The TUI's rules for the recorded fixtures (fleet_store.ml): a provider
+(* The TUI's rules for the recorded fixtures (fleet_chat_stream.ml): a provider
    retry keeps only the answer after it, and a second turn of the run
    replaces what the first streamed. *)
 let retry_and_second_turn () =

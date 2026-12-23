@@ -218,7 +218,7 @@ export interface OpenWorkLead {
  *  expand. A tool call says more than the response that asked for it, and of
  *  the open calls the one that runs is named: a call that never started sits
  *  first in the server's list and must not hide it. The TUI picks the same
- *  piece (`lib/masc_tui/store/fleet_store.ml` `open_work_of_preview`).
+ *  piece (`lib/masc_tui/store/fleet_live_state.ml` `open_work_of_preview`).
  *  `null` when nothing is open. */
 export function openWorkLead(activities: readonly TurnOpenActivity[]): OpenWorkLead | null {
   const calls = activities.filter((activity): activity is ToolActivity => activity.kind === 'tool')

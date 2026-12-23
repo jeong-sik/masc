@@ -20933,7 +20933,7 @@ let test_active_turn_preview_visibility_and_queued_followup () =
         text = "Earlier unpersisted reply";
         text_ownership = Cut_reply.fresh_ownership;
         thinking = "";
-        model_activity = Fleet_chat_stream.empty_model_activity;
+        model_activity = Model_activity.idle;
         tools = [];
         active_runtime_id = None;
         attempt_index = None;
@@ -21180,7 +21180,7 @@ let test_active_turn_preview_visibility_and_queued_followup () =
       text = "Prior streamed answer";
       text_ownership = Cut_reply.fresh_ownership;
       thinking = "";
-      model_activity = Fleet_chat_stream.empty_model_activity;
+      model_activity = Model_activity.idle;
       tools =
         [
           {

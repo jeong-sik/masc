@@ -4,8 +4,6 @@ open Masc_tui_ui
 open Masc_tui_protocol
 open Masc_tui_store
 
-(* --- Shared Stepper & Rejection Diff Helpers --- *)
-
 let stage_index_of_goal_phase = function
   | Wire_goals.Executing -> (0, None)
   | Wire_goals.Verifying -> (1, None)

@@ -138,7 +138,7 @@ type turn_transcript = {
 
 val decode_turn_transcript : Yojson.Safe.t -> (turn_transcript, string) result
 
-(** {1 Wave 4 Layer 1: Per-Turn Flow, Checkpoints, Operator Note & Lifecycle Control} *)
+(** {1 The flow of one turn} *)
 
 type turn_intake_source = {
   stimulus_id : string;

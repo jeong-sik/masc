@@ -16,7 +16,7 @@ let personal_memory_read ~timeout_sec t ~keeper ~path =
   in
   match
     Http_client.get_response ~io:t.Executor_state.io ~clock:t.Executor_state.clock ~timeout_sec
-      (Atomic.get t.Executor_state.endpoint) ~path
+      (Executor_state.current_endpoint t) ~path
   with
   | Ok response -> read ~status:response.status ~body:response.body
   | Error (Http_client.Http_error { status; body; _ }) ->
@@ -48,7 +48,7 @@ let personal_memory_retraction ~wait t ~path ~body request =
   match
     match
       Executor_http.post_response_for ~wait t ~body:(Yojson.Safe.to_string body)
-        (Atomic.get t.Executor_state.endpoint) ~path
+        (Executor_state.current_endpoint t) ~path
     with
     | Ok response -> read ~status:response.status ~body:response.body
     | Error (Http_client.Http_error { status; body; _ }) ->

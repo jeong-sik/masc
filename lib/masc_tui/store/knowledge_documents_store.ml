@@ -189,9 +189,9 @@ let wiki_pages_filtered t =
     | None ->
         List.filter
           (fun (p : Wire_wiki.wiki_page_summary) ->
-            Knowledge_state.contains_ci ~needle:q p.title
-            || Knowledge_state.contains_ci ~needle:q p.slug
-            || Knowledge_state.contains_ci ~needle:q p.summary)
+            Store_scroll.contains_ci ~needle:q p.title
+            || Store_scroll.contains_ci ~needle:q p.slug
+            || Store_scroll.contains_ci ~needle:q p.summary)
           pages
 
 (* The heading row and the row of the page at [selected_index]. Every cluster
@@ -216,7 +216,7 @@ let selected_wiki_page t =
   if Option.is_some t.Knowledge_state.pending_wiki_jump_slug then None
   else
     let pages = wiki_display_pages t in
-    List.nth_opt pages (Knowledge_state.clamp_index (List.length pages) t.Knowledge_state.selected_index)
+    List.nth_opt pages (Store_scroll.clamp_index (List.length pages) t.Knowledge_state.selected_index)
 
 let selected_wiki_slug t =
   match t.Knowledge_state.pending_wiki_jump_slug with
@@ -263,7 +263,7 @@ let sync_wiki_selection_to_slug ~allow_clear_filter slug t =
                 wiki_row base ~selected_index:idx
               in
               let scroll_offset =
-                Knowledge_state.adjust_grouped_scroll ~scroll:base.Knowledge_state.scroll_offset ~header_row
+                Store_scroll.adjust_grouped_scroll ~scroll:base.Knowledge_state.scroll_offset ~header_row
                   vis_row
               in
               {
@@ -428,11 +428,11 @@ let apply_wiki_index ~observed_at idx t =
             Option.bind prev_slug (fun sl -> index_of_wiki_slug sl display)
           with
           | Some idx -> idx
-          | None -> Knowledge_state.clamp_index len next.Knowledge_state.selected_index)
+          | None -> Store_scroll.clamp_index len next.Knowledge_state.selected_index)
     in
     let header_row, vis_row = wiki_row next ~selected_index in
     let scroll_offset =
-      Knowledge_state.adjust_grouped_scroll ~scroll:next.Knowledge_state.scroll_offset ~header_row vis_row
+      Store_scroll.adjust_grouped_scroll ~scroll:next.Knowledge_state.scroll_offset ~header_row vis_row
     in
     let pending_wiki_jump_slug =
       match jumped with
@@ -473,7 +473,7 @@ let apply_wiki_search ~observed_at search t =
   in
   if Nav.equal_knowledge_tab updated.Knowledge_state.active_tab Nav.Knowledge_wiki then
     let display = wiki_display_pages updated in
-    let selected_index = Knowledge_state.clamp_index (List.length display) updated.Knowledge_state.selected_index in
+    let selected_index = Store_scroll.clamp_index (List.length display) updated.Knowledge_state.selected_index in
     { updated with selected_index; Knowledge_state.scroll_offset = Int.min updated.Knowledge_state.scroll_offset selected_index }
   else updated
 
@@ -516,16 +516,16 @@ let artifacts_filtered t =
   else
     List.filter
       (fun (a : Wire_artifacts.artifact_entry) ->
-        Knowledge_state.contains_ci ~needle:q a.title
-        || Knowledge_state.contains_ci ~needle:q a.id
-        || Knowledge_state.contains_ci ~needle:q a.body.sha256
-        || Knowledge_state.contains_ci ~needle:q a.body.mime
-        || Knowledge_state.contains_ci ~needle:q a.author)
+        Store_scroll.contains_ci ~needle:q a.title
+        || Store_scroll.contains_ci ~needle:q a.id
+        || Store_scroll.contains_ci ~needle:q a.body.sha256
+        || Store_scroll.contains_ci ~needle:q a.body.mime
+        || Store_scroll.contains_ci ~needle:q a.author)
       items
 
 let selected_artifact t =
   let items = artifacts_filtered t in
-  List.nth_opt items (Knowledge_state.clamp_index (List.length items) t.Knowledge_state.selected_index)
+  List.nth_opt items (Store_scroll.clamp_index (List.length items) t.Knowledge_state.selected_index)
 
 let index_of_artifact_id id (items : Wire_artifacts.artifact_entry list) =
   let rec loop i = function
@@ -609,7 +609,7 @@ let apply_artifacts ?(freshness = Observed.Fresh) ~observed_at artifacts t =
         Option.bind prev_art_id (fun id -> index_of_artifact_id id visible)
       with
       | Some idx -> idx
-      | None -> Knowledge_state.clamp_index (List.length visible) next.Knowledge_state.selected_index
+      | None -> Store_scroll.clamp_index (List.length visible) next.Knowledge_state.selected_index
     in
     let scroll_offset =
       Store_scroll.adjust_scroll
@@ -708,7 +708,7 @@ let select_wiki_slug ~slug t =
   in
   let header_row, vis_row = wiki_row base1 ~selected_index in
   let scroll_offset =
-    Knowledge_state.adjust_grouped_scroll ~scroll:base1.Knowledge_state.scroll_offset ~header_row vis_row
+    Store_scroll.adjust_grouped_scroll ~scroll:base1.Knowledge_state.scroll_offset ~header_row vis_row
   in
   let updated =
     {

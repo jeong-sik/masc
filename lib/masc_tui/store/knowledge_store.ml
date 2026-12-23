@@ -76,7 +76,7 @@ let move_selection ?(pane_index = 0) ?viewport_rows ?max_detail_scroll ~delta t 
         { t with Knowledge_state.detail_scroll_offset }
       else
         let len = active_list_len t in
-        let selected_index = Knowledge_state.clamp_index len (t.Knowledge_state.selected_index + delta) in
+        let selected_index = Store_scroll.clamp_index len (t.Knowledge_state.selected_index + delta) in
         let header_row, vis_row =
           match t.active_tab with
           | Nav.Knowledge_board -> Knowledge_board_store.board_row t ~selected_index
@@ -85,7 +85,7 @@ let move_selection ?(pane_index = 0) ?viewport_rows ?max_detail_scroll ~delta t 
               (selected_index, selected_index)
         in
         let scroll_offset =
-          Knowledge_state.adjust_grouped_scroll ?viewport_rows ~scroll:t.Knowledge_state.scroll_offset
+          Store_scroll.adjust_grouped_scroll ?viewport_rows ~scroll:t.Knowledge_state.scroll_offset
             ~header_row vis_row
         in
         let same_selection =
@@ -187,13 +187,13 @@ let move_selection ?(pane_index = 0) ?viewport_rows ?max_detail_scroll ~delta t 
                         if delta < 0 then -step else step
                     in
                     let selected_diff_index =
-                      Knowledge_state.clamp_index (Knowledge_memory_store.memory_diff_entry_count t)
+                      Store_scroll.clamp_index (Knowledge_memory_store.memory_diff_entry_count t)
                         (t.Knowledge_state.selected_diff_index + entry_delta)
                     in
                     { t with Knowledge_state.diff_scroll_offset; selected_diff_index }))
       else
         let len = active_list_len t in
-        let selected_index = Knowledge_state.clamp_index len (t.Knowledge_state.selected_index + delta) in
+        let selected_index = Store_scroll.clamp_index len (t.Knowledge_state.selected_index + delta) in
         let scroll_offset =
           Store_scroll.adjust_scroll ?viewport_rows ~scroll:t.Knowledge_state.scroll_offset
             selected_index

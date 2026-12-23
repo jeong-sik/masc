@@ -18,10 +18,6 @@ type runtime_editor_draft = {
   text : string;
 }
 
-type identity_discovery =
-  | Awaiting_health
-  | Account_identity of Rbac.auth_methods
-
 type pending_editor =
   | Local_editor of (unit -> unit)
   | Music_editor of string option * (unit -> unit)
@@ -34,21 +30,7 @@ type t = {
   clock : float Eio.Time.clock_ty Eio.Resource.t;
   cli : Cli_args.config;
   bus : Executor_bus.bus;
-  endpoint_mu : Stdlib.Mutex.t;
-  mutable account_credential : Local_operator_login.credential_source;
-  mutable identity_discovery : identity_discovery;
-  (** Protocol and login methods selected by health, protected by [endpoint_mu]. *)
-  mutable identity_health_epoch : Epoch.t;
-  endpoint : Http_client.endpoint Atomic.t;
-  mutable planning_task_cache :
-    (Epoch.t * Wire_tasks.task list Http_client.revalidation_slot) option;
-  mutable planning_graphql_cache :
-    (Epoch.t
-    * (Wire_planning.planning_snapshot * Wire_planning.task_backlog_counts)
-      Http_client.revalidation_slot)
-    option;
-  (** The endpoint mutex detaches this slot on an identity or workspace change.
-      A read already in flight can finish only into the slot it captured. *)
+  account : Account_connection.t;
   stream_epoch : Epoch.t Atomic.t;
   owned_server : Masc_server_lifecycle.owned_server option Atomic.t;
   active_memory_diagram_cancel : bool Atomic.t option Atomic.t;
@@ -67,8 +49,7 @@ type t = {
   runtime_editor_draft : runtime_editor_draft option Atomic.t;
   wiki_editor_gen : int Atomic.t;
   editor_active : bool Atomic.t;
-  in_flight_gets_mu : Stdlib.Mutex.t;
-  in_flight_gets : (string, (Epoch.t * Cmd.get_request) option ref) Hashtbl.t;
+  in_flight_gets : (Epoch.t * Cmd.get_request) Coalesced_reads.t;
   on_editor_ready : unit -> unit;
   on_quit : Exit_reason.t -> unit;
   on_restart : unit -> unit;
@@ -93,15 +74,16 @@ let create ~sw ~io ~worker ~clock ~cli ~bus ?credential ?bearer_token
   in
   Eio.Switch.check sw;
   let clock = (clock :> float Eio.Time.clock_ty Eio.Resource.t) in
-  let account_credential =
-    Local_operator_login.resolve_startup_credential ?credential ?bearer_token cli
-  in
+  let credential = Local_operator_login.resolve_startup_credential ?credential ?bearer_token cli in
   let initial_ep =
     Http_client.make_endpoint ~scheme:cli.scheme ~host:cli.host ~port:cli.port
-      ~credential:(Local_operator_login.credential_value account_credential) ()
+      ~credential:(Local_operator_login.credential_value credential) ()
   in
-  let endpoint_mu = Stdlib.Mutex.create () in
-  let endpoint = Atomic.make initial_ep in
+  let sse_hub = Sse_hub.create ~io ~clock ~endpoint:initial_ep in
+  let account =
+    Account_connection.create ~endpoint:initial_ep ~credential
+      ~publish:(Sse_hub.update_endpoint sse_hub)
+  in
   let stream_epoch = Atomic.make Epoch.initial in
   let owned_server = Atomic.make None in
   let active_memory_diagram_cancel = Atomic.make None in
@@ -109,15 +91,14 @@ let create ~sw ~io ~worker ~clock ~cli ~bus ?credential ?bearer_token
   let pending_runtime_editor = Atomic.make None in
   let wiki_editor_gen = Atomic.make 0 in
   let editor_active = Atomic.make false in
-  let in_flight_gets_mu = Stdlib.Mutex.create () in
-  let in_flight_gets = Hashtbl.create 32 in
+  let in_flight_gets = Coalesced_reads.create () in
   let mcp_tools_list_in_flight = Atomic.make false in
   let skill_reads = Skill_reads.create () in
-  let sse_hub = Sse_hub.create ~io ~clock ~endpoint:initial_ep in
   let backend =
     match voice_backend with
     | Some b -> b
-    | None -> Executor_voice.dynamic_voice_backend ~io ~clock ~endpoint_ref:endpoint
+    | None -> Executor_voice.dynamic_voice_backend ~io ~clock 
+          ~endpoint:(fun () -> Account_connection.endpoint account)
   in
   let voice_runner =
     Voice_runner.create ~sw ~backend ~on_event:(fun ev ->
@@ -135,10 +116,7 @@ let create ~sw ~io ~worker ~clock ~cli ~bus ?credential ?bearer_token
   Eio.Switch.on_release sw (fun () ->
       Atomic.set closed true;
       Media_player.shutdown media_player;
-      Stdlib.Mutex.lock in_flight_gets_mu;
-      Fun.protect
-        ~finally:(fun () -> Stdlib.Mutex.unlock in_flight_gets_mu)
-        (fun () -> Hashtbl.clear in_flight_gets);
+      Coalesced_reads.clear in_flight_gets;
       ignore (Atomic.fetch_and_add wiki_editor_gen 1 : int);
       ignore (Atomic.exchange pending_editor None : pending_editor option);
       Atomic.set pending_runtime_editor None;
@@ -153,13 +131,7 @@ let create ~sw ~io ~worker ~clock ~cli ~bus ?credential ?bearer_token
     clock;
     cli;
     bus;
-    endpoint_mu;
-    account_credential;
-    identity_discovery = Awaiting_health;
-    identity_health_epoch = Epoch.initial;
-    endpoint;
-    planning_task_cache = None;
-    planning_graphql_cache = None;
+    account;
     stream_epoch;
     owned_server;
     active_memory_diagram_cancel;
@@ -178,14 +150,13 @@ let create ~sw ~io ~worker ~clock ~cli ~bus ?credential ?bearer_token
     runtime_editor_draft = Atomic.make None;
     wiki_editor_gen;
     editor_active;
-    in_flight_gets_mu;
     in_flight_gets;
     on_editor_ready;
     on_quit;
     on_restart;
   }
 
-let current_endpoint t = Atomic.get t.endpoint
+let current_endpoint t = Account_connection.endpoint t.account
 
 let fork_safe t fn =
   if Atomic.get t.closed then ()

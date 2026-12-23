@@ -40,7 +40,7 @@ function preparationDoing(preparation: KeeperTurnPreparation): TurnDoing {
 // The open work the line speaks from. A preparation step in effect comes
 // before the list. A failed attempt's list is of the attempt that failed, and
 // a turn that still prepares has opened nothing yet: neither says what
-// happens now. The TUI leaves the same two out (`fleet_store.ml`
+// happens now. The TUI leaves the same two out (`fleet_live_state.ml`
 // `open_work_of_preview`).
 export function listedOpenWork(preview: KeeperActiveTurnPreview): OpenWorkLead | null {
   if (preview.preparation !== null) return null

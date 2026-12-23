@@ -19,10 +19,6 @@ type runtime_editor_draft = {
   text : string;
 }
 
-type identity_discovery =
-  | Awaiting_health
-  | Account_identity of Rbac.auth_methods
-
 type pending_editor =
   | Local_editor of (unit -> unit)
   | Music_editor of string option * (unit -> unit)
@@ -35,21 +31,7 @@ type t = {
   clock : float Eio.Time.clock_ty Eio.Resource.t;
   cli : Cli_args.config;
   bus : Executor_bus.bus;
-  endpoint_mu : Stdlib.Mutex.t;
-  mutable account_credential : Local_operator_login.credential_source;
-  mutable identity_discovery : identity_discovery;
-  (** Protocol and login methods selected by health, protected by [endpoint_mu]. *)
-  mutable identity_health_epoch : Epoch.t;
-  endpoint : Http_client.endpoint Atomic.t;
-  mutable planning_task_cache :
-    (Epoch.t * Wire_tasks.task list Http_client.revalidation_slot) option;
-  mutable planning_graphql_cache :
-    (Epoch.t
-    * (Wire_planning.planning_snapshot * Wire_planning.task_backlog_counts)
-      Http_client.revalidation_slot)
-    option;
-  (** The endpoint mutex detaches this slot on an identity or workspace change.
-      A read already in flight can finish only into the slot it captured. *)
+  account : Account_connection.t;
   stream_epoch : Epoch.t Atomic.t;
   owned_server : Masc_server_lifecycle.owned_server option Atomic.t;
   active_memory_diagram_cancel : bool Atomic.t option Atomic.t;
@@ -68,8 +50,7 @@ type t = {
   runtime_editor_draft : runtime_editor_draft option Atomic.t;
   wiki_editor_gen : int Atomic.t;
   editor_active : bool Atomic.t;
-  in_flight_gets_mu : Stdlib.Mutex.t;
-  in_flight_gets : (string, (Epoch.t * Cmd.get_request) option ref) Hashtbl.t;
+  in_flight_gets : (Epoch.t * Cmd.get_request) Coalesced_reads.t;
   on_editor_ready : unit -> unit;
   on_quit : Exit_reason.t -> unit;
   on_restart : unit -> unit;

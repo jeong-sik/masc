@@ -405,7 +405,7 @@ let memory_flow_input_of_diff (diff : Wire_memory_diff.memory_diff)
 
 let memory_diff_matches_filter t text =
   let q = String.trim t.Knowledge_state.filter_query in
-  String.equal q "" || Knowledge_state.contains_ci ~needle:q text
+  String.equal q "" || Store_scroll.contains_ci ~needle:q text
 
 let filtered_memory_conflicts t =
   let all =
@@ -418,12 +418,12 @@ let filtered_memory_conflicts t =
   else
     List.filter
       (fun (c : Wire_world_memory.memory_conflict) ->
-        Knowledge_state.contains_ci ~needle:q c.conflict_id
-        || Knowledge_state.contains_ci ~needle:q c.description
+        Store_scroll.contains_ci ~needle:q c.conflict_id
+        || Store_scroll.contains_ci ~needle:q c.description
         || List.exists
              (fun (cl : Wire_world_memory.competing_claim) ->
-               Knowledge_state.contains_ci ~needle:q cl.keeper_id
-               || Knowledge_state.contains_ci ~needle:q cl.claim)
+               Store_scroll.contains_ci ~needle:q cl.keeper_id
+               || Store_scroll.contains_ci ~needle:q cl.claim)
              c.competing_claims)
       all
 
@@ -441,7 +441,7 @@ let filtered_librarian_writers t =
   else
     List.filter
       (fun (w : Wire_world_memory.librarian_writer_row) ->
-        Knowledge_state.contains_ci ~needle:q w.keeper)
+        Store_scroll.contains_ci ~needle:q w.keeper)
       all
 
 let memory_left_rows t =
@@ -454,7 +454,7 @@ let memory_left_rows t =
 
 let selected_memory_left_row t =
   let rows = memory_left_rows t in
-  List.nth_opt rows (Knowledge_state.clamp_index (List.length rows) t.Knowledge_state.selected_index)
+  List.nth_opt rows (Store_scroll.clamp_index (List.length rows) t.Knowledge_state.selected_index)
 
 let health_row_for_keeper ~keeper t =
   match Observed.to_option t.Knowledge_state.keeper_memory_health with
@@ -473,26 +473,26 @@ let filtered_memory_activity_events ~keeper t =
       else
         List.filter
           (fun (ev : Wire_keeper_memory.memory_activity_event) ->
-            Knowledge_state.contains_ci ~needle:q ev.identity
-            || Knowledge_state.contains_ci ~needle:q
+            Store_scroll.contains_ci ~needle:q ev.identity
+            || Store_scroll.contains_ci ~needle:q
                  (Wire_keeper_memory.memory_activity_kind_to_string ev.kind)
             || (match ev.reason with
-               | Some r -> Knowledge_state.contains_ci ~needle:q r
+               | Some r -> Store_scroll.contains_ci ~needle:q r
                | None -> false)
             || List.exists
                  (fun (f : Wire_keeper_memory.memory_activity_fact) ->
-                   Knowledge_state.contains_ci ~needle:q f.memory_id
+                   Store_scroll.contains_ci ~needle:q f.memory_id
                    ||
                    match f.claim with
-                   | Some c -> Knowledge_state.contains_ci ~needle:q c
+                   | Some c -> Store_scroll.contains_ci ~needle:q c
                    | None -> false)
                  ev.before
             || List.exists
                  (fun (f : Wire_keeper_memory.memory_activity_fact) ->
-                   Knowledge_state.contains_ci ~needle:q f.memory_id
+                   Store_scroll.contains_ci ~needle:q f.memory_id
                    ||
                    match f.claim with
-                   | Some c -> Knowledge_state.contains_ci ~needle:q c
+                   | Some c -> Store_scroll.contains_ci ~needle:q c
                    | None -> false)
                  ev.after)
           act.events
@@ -500,7 +500,7 @@ let filtered_memory_activity_events ~keeper t =
 
 let selected_activity_event_for ~keeper t =
   let events = filtered_memory_activity_events ~keeper t in
-  List.nth_opt events (Knowledge_state.clamp_index (List.length events) t.Knowledge_state.selected_activity_index)
+  List.nth_opt events (Store_scroll.clamp_index (List.length events) t.Knowledge_state.selected_activity_index)
 
 let selected_activity_event t =
   match t.Knowledge_state.memory_diff_keeper with
@@ -517,7 +517,7 @@ let filtered_memory_fact_rows ?captures ~keeper t =
   match Observed.to_option (keeper_memory_facts_for ~keeper t) with
   | Some mf ->
       let q = String.trim t.Knowledge_state.filter_query in
-      let matches_text s = String.equal q "" || Knowledge_state.contains_ci ~needle:q s in
+      let matches_text s = String.equal q "" || Store_scroll.contains_ci ~needle:q s in
       let ord_rows =
         match mf.ordinary with
         | Wire_keeper_memory.Memory_store_present ord ->
@@ -598,7 +598,7 @@ let filtered_memory_fact_rows ?captures ~keeper t =
 
 let selected_memory_fact_row ?captures ~keeper t =
   let rows = filtered_memory_fact_rows ?captures ~keeper t in
-  List.nth_opt rows (Knowledge_state.clamp_index (List.length rows) t.Knowledge_state.selected_fact_index)
+  List.nth_opt rows (Store_scroll.clamp_index (List.length rows) t.Knowledge_state.selected_fact_index)
 
 let retain_memory_fact_selection ~keeper ~previous ~previous_captures ~captures t =
   if t.Knowledge_state.memory_diff_keeper <> Some keeper || not (Knowledge_state.equal_memory_view_mode t.Knowledge_state.memory_view_mode Knowledge_state.View_facts) then t
@@ -615,14 +615,14 @@ let retain_memory_fact_selection ~keeper ~previous ~previous_captures ~captures 
         let rows = filtered_memory_fact_rows ?captures ~keeper t in
         let selected_fact_index = match List.find_index same_row rows with
           | Some index -> index
-          | None -> Knowledge_state.clamp_index (List.length rows) previous.Knowledge_state.selected_fact_index
+          | None -> Store_scroll.clamp_index (List.length rows) previous.Knowledge_state.selected_fact_index
         in
         { t with Knowledge_state.selected_fact_index }
 
 let move_memory_activity ~keeper ?viewport_rows ~delta t =
   let len = List.length (filtered_memory_activity_events ~keeper t) in
   let selected_activity_index =
-    Knowledge_state.clamp_index len (t.Knowledge_state.selected_activity_index + delta)
+    Store_scroll.clamp_index len (t.Knowledge_state.selected_activity_index + delta)
   in
   let activity_scroll_offset =
     Store_scroll.adjust_scroll ?viewport_rows ~scroll:t.Knowledge_state.activity_scroll_offset
@@ -632,7 +632,7 @@ let move_memory_activity ~keeper ?viewport_rows ~delta t =
 
 let move_memory_facts ~keeper ?viewport_rows ~delta t =
   let len = List.length (filtered_memory_fact_rows ~keeper t) in
-  let selected_fact_index = Knowledge_state.clamp_index len (t.Knowledge_state.selected_fact_index + delta) in
+  let selected_fact_index = Store_scroll.clamp_index len (t.Knowledge_state.selected_fact_index + delta) in
   let facts_scroll_offset =
     Store_scroll.adjust_scroll ?viewport_rows ~scroll:t.Knowledge_state.facts_scroll_offset
       selected_fact_index
@@ -819,11 +819,11 @@ let memory_diff_entry_count t = List.length (filtered_memory_diff_items t)
 
 let selected_memory_diff_item_for ~keeper_opt t =
   let items = filtered_memory_diff_items_for ~keeper_opt t in
-  List.nth_opt items (Knowledge_state.clamp_index (List.length items) t.Knowledge_state.selected_diff_index)
+  List.nth_opt items (Store_scroll.clamp_index (List.length items) t.Knowledge_state.selected_diff_index)
 
 let move_memory_diff_cursor ~delta t =
   let len = memory_diff_entry_count t in
-  let selected_diff_index = Knowledge_state.clamp_index len (t.Knowledge_state.selected_diff_index + delta) in
+  let selected_diff_index = Store_scroll.clamp_index len (t.Knowledge_state.selected_diff_index + delta) in
   { t with Knowledge_state.selected_diff_index }
 
 let pin_memory_diff_revs ?keeper ~from_rev ~to_rev t =
@@ -1076,4 +1076,4 @@ let move_memory_subview_scroll ?(max_scroll = 0) ~delta t =
   { t with Knowledge_state.memory_subview_scroll }
 
 let move_facts_selection ~count ~delta t =
-  { t with Knowledge_state.facts_selected_index = Knowledge_state.clamp_index count (t.Knowledge_state.facts_selected_index + delta) }
+  { t with Knowledge_state.facts_selected_index = Store_scroll.clamp_index count (t.Knowledge_state.facts_selected_index + delta) }

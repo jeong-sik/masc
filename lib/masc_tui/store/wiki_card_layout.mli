@@ -1,7 +1,7 @@
 (** Where each part of the Knowledge Wiki tab goes.
 
-    [Screen_knowledge] draws into these rectangles, and [Update_nav] measures
-    scrolling and moves between body links with the same ones. A change to the
+    [Knowledge_wiki_view] draws into these rectangles, and
+    [Update_nav_scroll_limits] measures scrolling and moves between body links with the same ones. A change to the
     card layout therefore moves the drawn rows and the scrolled rows
     together. *)
 

@@ -126,9 +126,9 @@ let open_music_lane t ~selected program =
   else if not (Atomic.get t.Executor_state.editor_active) then begin
     let generation = Atomic.fetch_and_add t.Executor_state.wiki_editor_gen 1 + 1 in
     ignore (Atomic.exchange t.Executor_state.pending_editor None : Executor_state.pending_editor option);
-    let endpoint = Atomic.get t.Executor_state.endpoint in
+    let endpoint = Executor_state.current_endpoint t in
     let current () =
-      let actual = Atomic.get t.Executor_state.endpoint in
+      let actual = Executor_state.current_endpoint t in
       not (Atomic.get t.Executor_state.closed) && not (Atomic.get t.Executor_state.editor_active)
       && Atomic.get t.Executor_state.wiki_editor_gen = generation
       && Epoch.equal (Atomic.get t.Executor_state.stream_epoch) epoch

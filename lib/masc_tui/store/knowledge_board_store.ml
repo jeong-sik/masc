@@ -117,9 +117,9 @@ let filtered_posts t =
   else
     List.filter
       (fun (p : Wire_board.board_post) ->
-        Knowledge_state.contains_ci ~needle:q p.title
-        || Knowledge_state.contains_ci ~needle:q p.author
-        || Knowledge_state.contains_ci ~needle:q p.body)
+        Store_scroll.contains_ci ~needle:q p.title
+        || Store_scroll.contains_ci ~needle:q p.author
+        || Store_scroll.contains_ci ~needle:q p.body)
       signal_filtered
 
 let is_group_expanded t (grp : succession_group) =
@@ -155,7 +155,7 @@ let board_display_posts t =
 
 let selected_post t =
   let ps = board_display_posts t in
-  List.nth_opt ps (Knowledge_state.clamp_index (List.length ps) t.Knowledge_state.selected_index)
+  List.nth_opt ps (Store_scroll.clamp_index (List.length ps) t.Knowledge_state.selected_index)
 
 (* A jump to a post the feed does not list leaves the list selection where it
    was and records the post as [active_thread_target]. That target, not the
@@ -453,7 +453,7 @@ let toggle_succession_chain ~root_id t =
   let len = List.length display in
   let selected_index =
     match prev_post with
-    | None -> Knowledge_state.clamp_index len next.Knowledge_state.selected_index
+    | None -> Store_scroll.clamp_index len next.Knowledge_state.selected_index
     | Some p -> (
         match index_of_post_id p.id display with
         | Some idx -> idx
@@ -465,11 +465,11 @@ let toggle_succession_chain ~root_id t =
             in
             match Option.bind fallback_root (fun r -> index_of_chain_root r display) with
             | Some idx -> idx
-            | None -> Knowledge_state.clamp_index len next.Knowledge_state.selected_index))
+            | None -> Store_scroll.clamp_index len next.Knowledge_state.selected_index))
   in
   let header_row, vis_row = board_row next ~selected_index in
   let scroll_offset =
-    Knowledge_state.adjust_grouped_scroll ~scroll:next.Knowledge_state.scroll_offset ~header_row vis_row
+    Store_scroll.adjust_grouped_scroll ~scroll:next.Knowledge_state.scroll_offset ~header_row vis_row
   in
   { next with Knowledge_state.selected_index; scroll_offset }
 
@@ -496,11 +496,11 @@ let apply_board ~observed_at feed t =
     let selected_index =
       match List.find_map (fun id -> index_of_post_id id display) prev_ids with
       | Some idx -> idx
-      | None -> Knowledge_state.clamp_index len next.Knowledge_state.selected_index
+      | None -> Store_scroll.clamp_index len next.Knowledge_state.selected_index
     in
     let header_row, vis_row = board_row next ~selected_index in
     let scroll_offset =
-      Knowledge_state.adjust_grouped_scroll ~scroll:next.Knowledge_state.scroll_offset ~header_row vis_row
+      Store_scroll.adjust_grouped_scroll ~scroll:next.Knowledge_state.scroll_offset ~header_row vis_row
     in
     { next with Knowledge_state.selected_index; scroll_offset }
 
@@ -637,7 +637,7 @@ let select_post_by_id ~read ~post_id t =
   in
   let header_row, vis_row = board_row base1 ~selected_index in
   let scroll_offset =
-    Knowledge_state.adjust_grouped_scroll ~scroll:base1.Knowledge_state.scroll_offset ~header_row vis_row
+    Store_scroll.adjust_grouped_scroll ~scroll:base1.Knowledge_state.scroll_offset ~header_row vis_row
   in
   { base1 with Knowledge_state.selected_index; scroll_offset }
   |> reset_thread_view
@@ -659,11 +659,11 @@ let hottest_signal_threads t =
 
 let selected_pulse_thread t =
   let ts = hottest_signal_threads t in
-  List.nth_opt ts (Knowledge_state.clamp_index (List.length ts) t.Knowledge_state.pulse_thread_index)
+  List.nth_opt ts (Store_scroll.clamp_index (List.length ts) t.Knowledge_state.pulse_thread_index)
 
 let move_pulse_thread ?viewport_rows:_ ~delta t =
   let len = List.length (hottest_signal_threads t) in
-  let pulse_thread_index = Knowledge_state.clamp_index len (t.Knowledge_state.pulse_thread_index + delta) in
+  let pulse_thread_index = Store_scroll.clamp_index len (t.Knowledge_state.pulse_thread_index + delta) in
   { t with Knowledge_state.pulse_thread_index }
 
 let apply_board_feed_meta meta t = { t with Knowledge_state.board_feed_meta = Some meta }

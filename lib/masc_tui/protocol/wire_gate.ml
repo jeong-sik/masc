@@ -40,9 +40,7 @@ let encode_gate_resolution ~id ~approved ~reason =
      ]
     @ match reason with None -> [] | Some r -> [ ("reason", `String r) ])
 
-(* ========================================================================= *)
-(* Wave 4 Layer 2: HITL Gate Policy, Rules CRUD, Modes, Retry & Recovery     *)
-(* ========================================================================= *)
+(* --- Gate policy, rules, modes, retry and recovery --- *)
 
 type gate_mode =
   | Gate_manual

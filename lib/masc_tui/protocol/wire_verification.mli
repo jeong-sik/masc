@@ -97,7 +97,7 @@ val encode_verification_verdict :
   Yojson.Safe.t
 (** Encode strict allowlist request body for [POST /api/v1/verification/verdict]. *)
 
-(** {1 Wave 3: Harness Health & Verification Evidence / Summary / Rocq} *)
+(** {1 Harness health and verification evidence} *)
 
 type harness_verdict_decision =
   | Harness_approve

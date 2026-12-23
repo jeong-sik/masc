@@ -72,7 +72,7 @@ let lane_run_detail_read_result = function
            })
 
 let read_chat_queue ~timeout_sec t ~keeper ~partial =
-  let endpoint = Atomic.get t.Executor_state.endpoint in
+  let endpoint = Executor_state.current_endpoint t in
   (* A move to the end assigns a new sequence between pages. Emit each
      operation at its last observed position. *)
   let rows acc =
@@ -118,47 +118,23 @@ let rec execute_get t ~epoch req =
   in
   let requested_at = Clock.Mono.now () in
   let inflight_key, snapshot_key = Executor_bus.get_request_keys ~epoch ~path ~requested_at req in
-  let inflight_slot =
+  let admission =
     match inflight_key with
-    | None -> `Run_unlocked
-    | Some inflight_key ->
-        Stdlib.Mutex.lock t.Executor_state.in_flight_gets_mu;
-        Fun.protect
-          ~finally:(fun () -> Stdlib.Mutex.unlock t.Executor_state.in_flight_gets_mu)
-          (fun () ->
-            match Hashtbl.find_opt t.Executor_state.in_flight_gets inflight_key with
-            | Some pending_ref ->
-                (* Coalesce concurrent duplicates into at most one sequential
-                   follow-up so post-mutation / SSE / manual refreshes are
-                   never dropped while preventing duplicate GET storms. *)
-                pending_ref := Some (epoch, req);
-                `Coalesced
-            | None ->
-                let pending_ref = ref None in
-                Hashtbl.add t.Executor_state.in_flight_gets inflight_key pending_ref;
-                `Admitted (inflight_key, pending_ref))
+    | None -> `Run None
+    | Some key -> (
+        match Coalesced_reads.admit t.Executor_state.in_flight_gets ~key (epoch, req) with
+        | Some slot -> `Run (Some slot)
+        | None -> `Waits)
   in
-  match inflight_slot with
-  | `Coalesced -> ()
-  | `Run_unlocked | `Admitted _ ->
-      let release_inflight ~capture_followup =
-        match inflight_slot with
-        | `Run_unlocked | `Coalesced -> None
-        | `Admitted (inflight_key, pending_ref) ->
-            Stdlib.Mutex.lock t.Executor_state.in_flight_gets_mu;
-            Fun.protect
-              ~finally:(fun () -> Stdlib.Mutex.unlock t.Executor_state.in_flight_gets_mu)
-              (fun () ->
-                match Hashtbl.find_opt t.Executor_state.in_flight_gets inflight_key with
-                | Some slot when slot == pending_ref ->
-                    let followup = if capture_followup then !slot else None in
-                    Hashtbl.remove t.Executor_state.in_flight_gets inflight_key;
-                    followup
-                | Some _ | None -> None)
+  match admission with
+  | `Waits -> ()
+  | `Run slot ->
+      let release_inflight () =
+        Option.bind slot (Coalesced_reads.finish t.Executor_state.in_flight_gets)
       in
       if Atomic.get t.Executor_state.closed then
         ignore
-          (release_inflight ~capture_followup:false
+          (release_inflight ()
             : (Epoch.t * Cmd.get_request) option)
       else
         try
@@ -167,15 +143,15 @@ let rec execute_get t ~epoch req =
               let next_followup = ref None in
               Fun.protect
                 ~finally:(fun () ->
-                  next_followup :=
-                    release_inflight ~capture_followup:!completed_ok)
+                  let followup = release_inflight () in
+                  if !completed_ok then next_followup := followup)
                 (fun () ->
                   let observed_at = Clock.Mono.now () in
                   let msg =
         match req with
         | Cmd.Get_health ->
             Executor_credential.refresh_discovered_credential t;
-            let ep = Executor_credential.account_endpoint t in
+            let ep = Executor_state.current_endpoint t in
             let fetch_health probe_ep =
               Executor_http.fetch_startup_probe ~timeout_sec t probe_ep
                 ~path ~decode:Wire_common.decode_server_health
@@ -195,17 +171,17 @@ let rec execute_get t ~epoch req =
             let result = initial in
             (match result with
             | Ok { auth_methods; _ } ->
-                if Executor_credential.apply_identity_discovery t ~epoch (Executor_state.Account_identity auth_methods)
+                if Account_connection.note_auth_methods t.Executor_state.account ~epoch
+                     ~stream_epoch:(Atomic.get t.Executor_state.stream_epoch) auth_methods
                    && (!auth_rejected || not (Http_client.has_credential ep))
                 then
                   ignore
-                    (Executor_credential.refresh_local_session_via_login t
-                      : (Http_client.credential, string) result)
+                    (Executor_credential.refresh_local_session_via_login t : (unit, string) result)
             | Error _ -> ());
             Msg.Server_health_result { epoch; result }
         | Cmd.Get_auth_whoami ->
             let whoami () =
-              Executor_http.fetch_startup_probe ~timeout_sec t (Executor_credential.account_endpoint t)
+              Executor_http.fetch_startup_probe ~timeout_sec t (Executor_state.current_endpoint t)
                 ~path ~decode:Wire_common.decode_auth_whoami
             in
             let initial = whoami () in
@@ -213,7 +189,7 @@ let rec execute_get t ~epoch req =
               match initial with
               | Error { error = Msg.Http_error { status = 401; _ }; _ } -> (
                   match Executor_credential.refresh_local_session_via_login t with
-                  | Ok _ -> whoami ()
+                  | Ok () -> whoami ()
                   | Error _ -> initial)
               | Ok _
               | Error { error = (Msg.Http_error _ | Transport _ | Workspace_mismatch _ | Decode_error _); _ } ->
@@ -1519,6 +1495,6 @@ let rec execute_get t ~epoch req =
       | Some _ | None -> ())
         with exn ->
           ignore
-            (release_inflight ~capture_followup:false
+            (release_inflight ()
               : (Epoch.t * Cmd.get_request) option);
           raise exn

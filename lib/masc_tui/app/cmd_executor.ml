@@ -36,9 +36,7 @@ let rec execute t = function
       (* Start a new subscription owner even for identical stream specs when
          the epoch changes, and discard the previous epoch's editor handoff. *)
       if not (Epoch.equal (Atomic.get t.Executor_state.stream_epoch) epoch) then begin
-        Stdlib.Mutex.protect t.Executor_state.endpoint_mu (fun () ->
-            t.Executor_state.planning_task_cache <- None;
-            t.Executor_state.planning_graphql_cache <- None);
+        Account_connection.forget_planning t.Executor_state.account;
         ignore (Atomic.fetch_and_add t.Executor_state.wiki_editor_gen 1 : int);
         ignore (Atomic.exchange t.Executor_state.pending_editor None : Executor_state.pending_editor option);
         ignore

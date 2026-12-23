@@ -529,8 +529,9 @@ let judge_document item (here : Capture.here) write (document : Bundle.document)
   in
   match judged with
   | Error reason -> { row = row (Refused reason) [] []; to_write = None }
-  | Ok (((Same | Refused _) as standing), (_ : arriving)) ->
-    { row = row standing [] []; to_write = None }
+  | Ok (((Same | Refused _) as standing), { arrival = (_ : Arrival.t); notes }) ->
+    (* A runtime.toml that is here already can still wait for a key. *)
+    { row = row standing [] notes; to_write = None }
   | Ok (((Add | Change _) as standing), { arrival; notes }) ->
     { row = row standing arrival.changes notes
     ; to_write = Some (Document { here = here_text; text = arrival.text })

@@ -81,7 +81,7 @@ export function apiUnreportedBadgeLabel(kind: ApiUnreportedKind): string {
 export function apiUnreportedDescription(kind: ApiUnreportedKind): string {
   switch (kind) {
     case 'local_runtime':
-      return '로컬 서버에서 직접 실행되는 런타임입니다 (원격 크레딧·할당량 없음).'
+      return '로컬 서버에서 직접 실행되는 모델입니다 (원격 크레딧·할당량 없음).'
     case 'balance_unreported':
       return '조회된 잔액 정보가 없습니다.'
     case 'client_managed':

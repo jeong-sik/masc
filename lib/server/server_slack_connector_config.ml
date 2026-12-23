@@ -16,8 +16,7 @@ let state_of_doc ~path doc_opt =
     Server_connector_credentials.resolve_enabled_flag ~path
       ~namespace:Runtime_toml_namespace.Slack doc_opt
   with
-  | Ok true -> Ok Env_config_slack.Enabled
-  | Ok false -> Ok Env_config_slack.Disabled
+  | Ok enabled -> Ok (Connector_config.state_of_enabled enabled)
   | Error _ -> Error (Invalid_enabled path)
 ;;
 

@@ -6,32 +6,10 @@
 
 open Env_config_core
 
-type connector_state =
-  | Enabled
-  | Disabled
-  | Invalid_configuration of string
-
-(* This config leaf cannot depend on the higher-level runtime path resolver.
-   Server bootstrap installs the parsed policy after resolving its config root.
-   Atomic access is safe for both Eio callers and standalone config tests. *)
-let state = Atomic.make Enabled
-
-let connector_state () = Atomic.get state
-
-let is_enabled () =
-  match connector_state () with
-  | Enabled -> true
-  | Disabled | Invalid_configuration _ -> false
-;;
-
-let configure_connector value = Atomic.set state value
-
-let unavailable_reason () =
-  match connector_state () with
-  | Enabled -> None
-  | Disabled -> Some "Slack connector disabled by [slack] enabled=false"
-  | Invalid_configuration detail -> Some detail
-;;
+include Connector_config.Switch (struct
+    let name = "Slack"
+    let section = "slack"
+  end)
 
 (* Registered as Toml_only: the store name is only the boot store's slot for
    [slack.ping_interval_sec]. The runtime.toml loader refuses a value

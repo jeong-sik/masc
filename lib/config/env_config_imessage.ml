@@ -10,10 +10,10 @@
    are stored in [runtime_config_ref] and take precedence over env defaults so
    dashboard edits hot-reload without restarting the server. *)
 
-type connector_state =
-  | Enabled
-  | Disabled
-  | Invalid_configuration of string
+include Connector_config.Switch (struct
+    let name = "iMessage"
+    let section = "imessage"
+  end)
 
 type runtime_config = {
   reply_mode : string option;
@@ -32,26 +32,7 @@ let empty_runtime_config =
   }
 ;;
 
-let state = Atomic.make Enabled
 let runtime_config_ref : runtime_config Atomic.t = Atomic.make empty_runtime_config
-
-let connector_state () = Atomic.get state
-
-let is_enabled () =
-  match connector_state () with
-  | Enabled -> true
-  | Disabled | Invalid_configuration _ -> false
-;;
-
-let configure_connector value = Atomic.set state value
-
-let unavailable_reason_of_state = function
-  | Enabled -> None
-  | Disabled -> Some "iMessage connector disabled by [imessage] enabled=false"
-  | Invalid_configuration detail -> Some detail
-;;
-
-let unavailable_reason () = unavailable_reason_of_state (connector_state ())
 
 let configure_runtime_config (cfg : runtime_config) =
   Atomic.set

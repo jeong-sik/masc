@@ -52,10 +52,7 @@ let read ?(audit_limit = 10) () : Channel_gate_connector.snapshot * Channel_gate
     |> Result.map_error Store.binding_store_error_to_string
   in
   let setting = Env_config_telegram.connector_state () in
-  let config_state : Channel_gate_connector.config_state = match setting with
-    | Enabled -> Config_enabled
-    | Disabled -> Config_disabled
-    | Invalid_configuration reason -> Config_invalid reason in
+  let config_state = Channel_gate_connector.config_state_of_switch setting in
   let enabled = setting = Env_config_telegram.Enabled in
   let unavailable_reason = Env_config_telegram.unavailable_reason_of_state setting in
   let credential_source = Env_config_telegram.credential_source () in

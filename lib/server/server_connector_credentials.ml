@@ -279,19 +279,15 @@ let resolve_enabled_flag ~path ~namespace doc_opt =
             { path; field = String.concat "." enabled_path; detail = "must be a boolean" }))
 ;;
 
-let load_discord_enabled ~path =
+let load_enabled ~namespace ~path =
   let open Result.Syntax in
   let* doc_opt = read_optional_runtime_toml_doc ~path in
-  let* enabled = resolve_enabled_flag ~path ~namespace:Runtime_toml_namespace.Discord doc_opt in
-  Ok (if enabled then Env_config_discord.Enabled else Env_config_discord.Disabled)
+  let* enabled = resolve_enabled_flag ~path ~namespace doc_opt in
+  Ok (Connector_config.state_of_enabled enabled)
 ;;
 
-let load_telegram_enabled ~path =
-  let open Result.Syntax in
-  let* doc_opt = read_optional_runtime_toml_doc ~path in
-  let* enabled = resolve_enabled_flag ~path ~namespace:Runtime_toml_namespace.Telegram doc_opt in
-  Ok (if enabled then Env_config_telegram.Enabled else Env_config_telegram.Disabled)
-;;
+let load_discord_enabled = load_enabled ~namespace:Runtime_toml_namespace.Discord
+let load_telegram_enabled = load_enabled ~namespace:Runtime_toml_namespace.Telegram
 
 let contains_control_chars s =
   String.exists (fun c -> Char.equal c '\n' || Char.equal c '\r' || Char.equal c '\000') s
@@ -385,10 +381,7 @@ let load_imessage_config ~path =
       |> Result.map_error (fun detail ->
         Invalid_field { path; field = "imessage"; detail })
   in
-  let state =
-    if enabled then Env_config_imessage.Enabled else Env_config_imessage.Disabled
-  in
-  Ok (state, runtime_cfg)
+  Ok (Connector_config.state_of_enabled enabled, runtime_cfg)
 ;;
 
 let configure_all ~base_path ~config_root =
@@ -405,32 +398,25 @@ let configure_all ~base_path ~config_root =
      Log.Server.error "Telegram credentials file ignored (%s)" detail);
   (* 2. Load [discord], [telegram], and [imessage] policies from runtime.toml. *)
   let runtime_path = Filename.concat config_root Config_dir_resolver.runtime_toml_filename in
-  let discord_state =
-    match load_discord_enabled ~path:runtime_path with
-    | Ok state -> state
-    | Error err ->
-      let detail = connector_config_error_to_string err in
-      Log.Server.error "%s; Discord connector will not start" detail;
-      Env_config_discord.Invalid_configuration detail
+  let invalid connector err =
+    let detail = connector_config_error_to_string err in
+    Log.Server.error "%s; %s connector will not start" detail connector;
+    Connector_config.Invalid_configuration detail
   in
-  Env_config_discord.configure_connector discord_state;
-  let telegram_state =
-    match load_telegram_enabled ~path:runtime_path with
+  let state connector = function
     | Ok state -> state
-    | Error err ->
-      let detail = connector_config_error_to_string err in
-      Log.Server.error "%s; Telegram connector will not start" detail;
-      Env_config_telegram.Invalid_configuration detail
+    | Error err -> invalid connector err
   in
-  Env_config_telegram.configure_connector telegram_state;
+  Env_config_discord.configure_connector
+    (state "Discord" (load_discord_enabled ~path:runtime_path));
+  Env_config_telegram.configure_connector
+    (state "Telegram" (load_telegram_enabled ~path:runtime_path));
   match load_imessage_config ~path:runtime_path with
   | Ok (imessage_state, runtime_cfg) ->
     Env_config_imessage.configure_runtime_config runtime_cfg;
     Env_config_imessage.configure_connector imessage_state
   | Error err ->
-    let detail = connector_config_error_to_string err in
-    Log.Server.error "%s; iMessage connector will not start" detail;
+    let state = invalid "iMessage" err in
     Env_config_imessage.configure_runtime_config Env_config_imessage.empty_runtime_config;
-    Env_config_imessage.configure_connector
-      (Env_config_imessage.Invalid_configuration detail)
+    Env_config_imessage.configure_connector state
 ;;

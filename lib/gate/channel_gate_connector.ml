@@ -65,6 +65,13 @@ type config_state =
   | Config_disabled
   | Config_invalid of string
 
+let config_state_of_switch ?startup_error (state : Connector_config.state) =
+  match startup_error, state with
+  | Some detail, (Enabled | Disabled | Invalid_configuration _) -> Config_invalid detail
+  | None, Invalid_configuration detail -> Config_invalid detail
+  | None, Disabled -> Config_disabled
+  | None, Enabled -> Config_enabled
+
 type bot_socket = {
   bot_token_present : bool;
   last_ready_at : string option;

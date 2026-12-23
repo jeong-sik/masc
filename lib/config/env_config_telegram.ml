@@ -1,59 +1,16 @@
-type connector_state =
-  | Enabled
-  | Disabled
-  | Invalid_configuration of string
+module Switch = Connector_config.Switch (struct
+    let name = "Telegram"
+    let section = "telegram"
+  end)
 
-type credential_source =
-  [ `File
-  | `Env
-  | `None
-  ]
+include Switch
 
-let state = Atomic.make Enabled
-let file_token : string option Atomic.t = Atomic.make None
-
-let connector_state () = Atomic.get state
-
-let is_enabled () =
-  match connector_state () with
-  | Enabled -> true
-  | Disabled | Invalid_configuration _ -> false
-;;
-
-let configure_connector value = Atomic.set state value
-
-let unavailable_reason_of_state = function
-  | Enabled -> None
-  | Disabled -> Some "Telegram connector disabled by [telegram] enabled=false"
-  | Invalid_configuration detail -> Some detail
-;;
-
-let unavailable_reason () = unavailable_reason_of_state (connector_state ())
-
-let configure_file_token value = Atomic.set file_token (String_util.option_trim value)
-
-let credential_source_to_string = function
-  | `File -> "file"
-  | `Env -> "env"
-  | `None -> "none"
-;;
-
-let raw_token_with_source () =
-  match Atomic.get file_token with
-  | Some token -> Some token, `File
-  | None ->
-    (match Env_config_core.raw_value_opt "TELEGRAM_BOT_TOKEN" |> String_util.option_trim with
-     | Some token -> Some token, `Env
-     | None -> None, `None)
-;;
-
-let credential_source () = snd (raw_token_with_source ())
-
-let bot_token_opt () =
-  match connector_state () with
-  | Enabled -> fst (raw_token_with_source ())
-  | Disabled | Invalid_configuration _ -> None
-;;
+include
+  Connector_config.Token
+    (Switch)
+    (struct
+      let from_environment () = Env_config_core.raw_value_opt "TELEGRAM_BOT_TOKEN"
+    end)
 
 let telegram_path ~filename () =
   Filename.concat

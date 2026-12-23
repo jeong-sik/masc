@@ -92,6 +92,10 @@ type config_state =
   | Config_disabled
   | Config_invalid of string
 
+val config_state_of_switch : ?startup_error:string -> Connector_config.state -> config_state
+(** The switch of runtime.toml. A recorded startup error makes it
+    [Config_invalid], since it is why no gateway runs. *)
+
 (** The one bot socket of a connector (Discord). [last_ready_at] is [None]
     until the transport has been ready once, and keeps its value across
     reconnects. *)

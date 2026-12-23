@@ -107,19 +107,9 @@ let open_connected (k : Slack_apps.keeper_app_snapshot) =
 let snapshot () : Channel_gate_connector.snapshot =
   let apps = Slack_apps.snapshot () in
   let connector_state = Env_config_slack.connector_state () in
-  let enabled =
-    match connector_state with
-    | Env_config_slack.Enabled -> true
-    | Env_config_slack.Disabled | Env_config_slack.Invalid_configuration _ -> false
-  in
+  let enabled = connector_state = Env_config_slack.Enabled in
   let config_state =
-    match apps.startup_error, connector_state with
-    | Some detail, (Env_config_slack.Enabled | Disabled | Invalid_configuration _) ->
-      Channel_gate_connector.Config_invalid detail
-    | None, Env_config_slack.Invalid_configuration detail ->
-      Channel_gate_connector.Config_invalid detail
-    | None, Env_config_slack.Disabled -> Channel_gate_connector.Config_disabled
-    | None, Env_config_slack.Enabled -> Channel_gate_connector.Config_enabled
+    Channel_gate_connector.config_state_of_switch ?startup_error:apps.startup_error connector_state
   in
   let workspace_ids = List.filter_map open_workspace apps.keepers |> List.sort_uniq String.compare in
   let connected = List.exists open_connected apps.keepers in

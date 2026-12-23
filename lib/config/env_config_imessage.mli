@@ -15,7 +15,7 @@
     on no variable name (#28882) — and a single accessor is what stops that
     from being expressible. *)
 
-type connector_state =
+type connector_state = Connector_config.state =
   | Enabled
   | Disabled
   | Invalid_configuration of string

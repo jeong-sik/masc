@@ -278,6 +278,12 @@ let requests_background json =
   | Error _ -> false
 ;;
 
+let reads_stored_result json =
+  match of_json json with
+  | Ok { stdin_result; _ } -> Option.is_some stdin_result
+  | Error _ -> false
+;;
+
 let check_argv argv =
   let rec loop i = function
     | [] -> Ok ()

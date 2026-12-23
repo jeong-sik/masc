@@ -29,13 +29,18 @@ type attention_mark =
   | Judged_relevant
   | Unjudged
 
+type quoted_webhook =
+  { quoted_text : string
+  ; quoted_writers : Outside_text_writer.identity list
+  }
+
 type pending_board_event_kind =
   | Board_post_created of attention_mark
   | Board_post_updated of attention_mark
   | Board_comment_added of attention_mark * Board_dispatch.board_comment_identity
   | Board_reaction_changed of attention_mark * board_reaction_event
   | Board_vote_cast of attention_mark * Board_dispatch.board_vote_change
-  | Delegate_completed of Keeper_event_queue.delegate_terminal
+  | Delegate_completed of Keeper_event_queue.delegate_completion
   | Ask_answered_row of {
       answered_by : Keeper_input_speaker.person;
       answer_source_id : string option;
@@ -61,7 +66,7 @@ type pending_board_event_kind =
   | Work_event of {
       sentence : string;
       outcome : string option;
-      received : string option;
+      received : quoted_webhook option;
       wake : Keeper_stimulus_wake_policy.stimulus_wake_policy;
     }
       (** A patchbay cable delivered an event to this Keeper
@@ -169,7 +174,7 @@ let is_board_context_event event =
 
 let webhook_received (event : pending_board_event) =
   match event.event_kind with
-  | Work_event { received; _ } -> received
+  | Work_event { received; _ } -> Option.map (fun quoted -> quoted.quoted_text) received
   | Board_post_created _ | Board_post_updated _ | Board_comment_added _
   | Board_reaction_changed _ | Board_vote_cast _
   | Delegate_completed _ | Ask_answered_row _ | Composition_completed
@@ -834,7 +839,7 @@ let pending_board_event_of_delegate_completion
     | Keeper_event_queue.Delegate_failed detail -> "failed", detail
   in
   (* The preview stays bounded, while [Delegate_completed] preserves the
-     original terminal payload. The unified prompt adds [reply_full] for a
+     original payload. The unified prompt adds [reply_full] for a
      cut reply; the configured note names that field as the primary source
      and retains the operation lookup only for events without it. A prompt
      render failure still leaves the lookup coordinates as structured data. *)
@@ -860,7 +865,7 @@ let pending_board_event_of_delegate_completion
       if String.equal note "" then cut else cut ^ "\n" ^ note
     else cut
   in
-  { event_kind = Delegate_completed dc.dc_terminal
+  { event_kind = Delegate_completed dc
   ; post_id = Keeper_event_queue.delegate_completion_post_id dc
   ; author = dc.dc_keeper
   ; title = Some (Printf.sprintf "%s %s" dc.dc_keeper outcome)
@@ -1222,12 +1227,20 @@ let received_webhook ~base_path ~keeper_name (event : Keeper_event_queue.patchba
     | Ok (Some (row, evidence)) ->
       (match row.origin.protocol with
        | Lane_webhook_config.Masc_v1 ->
-         let text = Yojson.Safe.to_string evidence in
-         if String.length text <= webhook_received_max_bytes then Some text else None
+         let quoted_text = Yojson.Safe.to_string evidence in
+         if String.length quoted_text <= webhook_received_max_bytes
+         then
+           Some
+             { quoted_text
+             ; quoted_writers =
+                 Outside_text_laws.addon_writers
+                   [ row.origin.installation_id, row.origin.output_id ]
+             }
+         else None
        (* The protocol says who signed, not who wrote. masc_v1 is signed with a
           key the operator gave a sender, and such a sender can relay an
-          outsider's words (a call, a text message), so the User message is
-          marked as holding an unknown writer's. The others arrive from a
+          outsider's words (a call, a text message), so an unknown writer
+          stands beside the output it arrived at. The others arrive from a
           service outside, and their bodies stay behind the tool: the Librarian
           and memory selection read the turn input whole. *)
        | Standard_v1 | Github_v1 | Stripe_v1 | Slack_v1 | Discord_v1 | Linear_v1

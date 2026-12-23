@@ -381,15 +381,16 @@ val autonomous_input_speaker :
 (** The speaker of the autonomous turn's User message: the host's wake cue,
     naming who answered each quoted Ask row in the order the rows appear. *)
 
-val autonomous_user_message_writers :
+val pending_event_writers :
   Keeper_world_observation.world_observation -> Outside_text_writer.identity list
-(** Whose words the autonomous turn's User message carries (RFC
-    a-turn-that-read-others-text-asks-before-acting-outward §3.5): the wake cue
-    and the reply-delivery note are the host's; an admitted scheduled request,
-    an answered Ask and a received webhook are rows that keep no record of who
-    wrote them, so any of them makes the message [Unknown_writer]'s. The
-    accounts that wrote the connector posts the turn observes are here too:
-    those posts stand in the context, where no row names its writer. *)
+(** Whose words the pending events bring into an autonomous turn, in its User
+    message or in the world state beside it (RFC
+    a-turn-that-read-others-text-asks-before-acting-outward §3.5). A connector
+    message gives the writer its counterpart names, a webhook quoted with its
+    row the writers it came with, and another Keeper's reply the record of the
+    session that wrote it. Every other row keeps no record of who wrote it and
+    gives [Unknown_writer]. The rest of the User message, the wake cue and the
+    reply-delivery note, is the host's. *)
 
 val format_workspace_memory_observation :
   ?access:Keeper_request_tool_access.t ->

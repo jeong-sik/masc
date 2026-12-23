@@ -176,6 +176,17 @@ let string_field ~context name fields =
   let* json = required_field ~context name fields in
   string_of_json ~context:(context ^ "." ^ name) json
 
+let list_of_json ~context f = function
+  | `List items ->
+    let rec loop acc = function
+      | [] -> Ok (List.rev acc)
+      | item :: rest ->
+        let* parsed = f item in
+        loop (parsed :: acc) rest
+    in
+    loop [] items
+  | _ -> Error (Printf.sprintf "%s must be a JSON list" context)
+
 let bool_field ~context name fields =
   let* json = required_field ~context name fields in
   bool_of_json ~context:(context ^ "." ^ name) json
@@ -278,12 +289,20 @@ let payload_to_yojson = function
       | Delegate_failed detail ->
         `Assoc [ "kind", `String "failed"; "message", `String detail ]
     in
-    `Assoc
+    let base_fields =
       [ "kind", `String "keeper_delegate_completed"
       ; "operation_id", `String dc.dc_operation_id
       ; "keeper", `String dc.dc_keeper
       ; "terminal", terminal
       ]
+    in
+    let fields =
+      match dc.dc_writers with
+      | None -> base_fields
+      | Some writers ->
+        base_fields @ [ "writers", `List (List.map Outside_text_identity.to_json writers) ]
+    in
+    `Assoc fields
   | Fork_completed completion ->
     `Assoc [ "kind", `String "fork_completed"
            ; "fork_id", `String completion.fk_id
@@ -608,6 +627,17 @@ let payload_of_yojson json =
     let* from = string_field ~context "from" fields in
     Ok (Workspace_message { wmsg_request_id = request_id; wmsg_from = from })
   | "keeper_delegate_completed" ->
+    (* A stored row can lack the field: then nobody recorded the writers. *)
+    let* writers, fields =
+      match List.filter (fun (name, _) -> String.equal name "writers") fields with
+      | [] -> Ok (None, fields)
+      | [ _, json ] ->
+        let* writers =
+          list_of_json ~context:(context ^ ".writers") Outside_text_identity.of_json json
+        in
+        Ok (Some writers, List.remove_assoc "writers" fields)
+      | _ :: _ :: _ -> Error (Printf.sprintf "%s has duplicate field writers" context)
+    in
     let* () =
       Json_decode_fields.object_members
         ~context
@@ -652,7 +682,11 @@ let payload_of_yojson json =
     in
     Ok
       (Delegate_completed
-         { dc_operation_id = operation_id; dc_keeper = keeper; dc_terminal = terminal })
+         { dc_operation_id = operation_id
+         ; dc_keeper = keeper
+         ; dc_terminal = terminal
+         ; dc_writers = writers
+         })
   | "task_outcome" ->
     let* () =
       Json_decode_fields.object_members
@@ -832,17 +866,6 @@ let encode_queue ~length items =
     ; "length", `Int length
     ; "items", `List (List.map stimulus_to_yojson items)
     ]
-
-let list_of_json ~context f = function
-  | `List items ->
-    let rec loop acc = function
-      | [] -> Ok (List.rev acc)
-      | item :: rest ->
-        let* parsed = f item in
-        loop (parsed :: acc) rest
-    in
-    loop [] items
-  | _ -> Error (Printf.sprintf "%s must be a JSON list" context)
 
 let decode_queue_items json =
   let context = "keeper event queue snapshot" in

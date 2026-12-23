@@ -20,8 +20,11 @@ type t = {
           [user_id]. [Agent_session] is a tool caller that is not a Keeper's
           own turn; its unverified name is [user_id]. *)
   writer : Outside_text_writer.identity;
-      (** The account the session record names for these words
-          ({!Slack_message_admission.writer}). *)
+      (** Who wrote [content], for the session record. A Slack message is the
+          account the gateway saved with it ({!Slack_message_admission.writer}).
+          A Discord message is the account its row keeps, an app's account too:
+          the row does not say which it is. Any other message is
+          [Unknown_writer]'s. *)
   content : string;
 }
 

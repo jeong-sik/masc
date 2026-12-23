@@ -216,6 +216,127 @@ let ask_context (ctx : context) arguments : Mcp_tool_runtime_ask.context =
   ; arguments
   }
 
+(* Lane ownership uses the verified Keeper principal. The session name is
+   still the attribution for unrelated tools and operator calls. *)
+let lane_caller_of (ctx : context) = function
+  | Lane_addon_sources.Keeper keeper -> keeper
+  | Lane_addon_sources.Operator_configuration
+  | Lane_addon_sources.Unauthenticated -> ctx.agent_name
+
+let lane_error_result ~tool_name ~start_time error : Tool_result.result =
+  let message = Lane_addon_runtime.error_to_string error in
+  match error with
+  | Lane_addon_runtime.Policy_rejected _ ->
+    Tool_result.make_err
+      ~tool_name
+      ~start_time
+      ~class_:Tool_result.Policy_rejection
+      ~effect_disposition:Tool_result.Proven_pre_effect
+      message
+  | Lane_addon_runtime.Request_rejected _ ->
+    Tool_result.make_err
+      ~tool_name ~start_time ~class_:Tool_result.Workflow_rejection message
+  | Runtime_failed _ ->
+    Tool_result.make_err
+      ~tool_name ~start_time ~class_:Tool_result.Runtime_failure message
+
+type lane_read = Lane_updates | Lane_inspect | Lane_slice | Lane_action_status | Lane_evidence
+
+let read_lane ?(lane_access = Lane_addon_sources.Unauthenticated) ?keeper_caller ?judged_keeper
+    (ctx : context) read ~name ~args : Tool_result.result * Outside_text_writer.identity list =
+  let start = Tool_timing.start () in
+  let caller = lane_caller_of ctx lane_access in
+  let answered outputs data =
+    Tool_result.make_ok ~tool_name:name ~start_time:start ~data (),
+    Outside_text_laws.addon_writers outputs in
+  let unanswered result = result, Outside_text_laws.addon_writers [] in
+  let lane_error error = lane_error_result ~tool_name:name ~start_time:start error in
+  (* The rows of one answer can come from any of an installation's outputs, so
+     the tool that read them stands for the output. *)
+  let runtime operation =
+    match Lane_addon_runtime.dispatch_attributed ~caller ~access:lane_access ?keeper_caller
+      ~config:ctx.config ~operation args with
+    | Ok (data, installations) ->
+        answered (List.map (fun installation -> installation, name) installations) data
+    | Error error -> unanswered (lane_error error) in
+  match read with
+  | Lane_updates ->
+      (match Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+        Lane_addon_subscription.handle_attributed ~access:lane_access ?keeper_caller ~config:ctx.config ~caller args) with
+        | Ok (data, output) -> answered (Option.to_list output) data
+        | Error (Lane_addon_subscription.Policy_rejected message) ->
+            unanswered (Tool_result.make_err ~tool_name:name ~start_time:start
+              ~class_:Tool_result.Policy_rejection
+              ~effect_disposition:Tool_result.Proven_pre_effect
+              message)
+        | Error (Lane_addon_subscription.Request_rejected message) ->
+            unanswered (Tool_result.make_err ~tool_name:name ~start_time:start
+              ~class_:Tool_result.Workflow_rejection message))
+  | Lane_action_status -> runtime Lane_addon_runtime.Action_status
+  | Lane_inspect ->
+      runtime (match args with
+        | `Assoc [] | `Null -> Lane_addon_runtime.List_live
+        | `Assoc (_ :: _) | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> Lane_addon_runtime.Inspect)
+  | Lane_slice -> runtime Lane_addon_runtime.Slice
+  | Lane_evidence ->
+      let webhook_event_lookup =
+        match args with
+        | `Assoc fields ->
+            let names = List.map fst fields in
+            if List.length names <> List.length (List.sort_uniq String.compare names) then
+              Some (Error "duplicate or unknown Lane request field")
+            else
+              let non_null = List.filter (fun (_, v) -> v <> `Null) fields in
+              (match List.assoc_opt "webhook_event_id" non_null with
+               | Some (`String event_id) when List.length non_null = 1 ->
+                   if String.trim event_id = "" then Some (Error "webhook_event_id must be a non-blank string")
+                   else Some (Ok event_id)
+               | Some (`String _) ->
+                   Some (Error "webhook_event_id must be supplied alone without other fields")
+               | Some (`Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `Assoc _ | `List _) ->
+                   Some (Error "webhook_event_id must be a string")
+               | None -> None)
+        | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> None
+      in
+      (match webhook_event_lookup with
+       | Some (Error detail) ->
+           unanswered (lane_error (Lane_addon_runtime.Request_rejected detail))
+       | Some (Ok event_id) ->
+           (match Lane_webhook_ingress_store.evidence ~decode:Lane_webhook_wire.payload
+             ~config:ctx.config ~access:lane_access ~event_id with
+             | Ok (Some (row,data)) -> answered [row.origin.installation_id,row.origin.output_id] data
+             | Ok None -> unanswered (lane_error (Lane_addon_runtime.Request_rejected "webhook evidence unavailable"))
+             | Error _ -> unanswered (lane_error (Lane_addon_runtime.Runtime_failed "webhook evidence unavailable")))
+       | None ->
+           let dispatch_args =
+             match args with
+             | `Assoc fields ->
+                 `Assoc
+                   (List.filter
+                      (fun (k, v) ->
+                        not (String.equal k "webhook_event_id")
+                        || (match v with
+                            | `Null -> false
+                            | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `Assoc _ | `List _ -> true))
+                      fields)
+             | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> args
+           in
+           (* Rows kept as evidence are named by digest, not shown. *)
+           (match Lane_addon_runtime.dispatch ~caller ~access:lane_access ?keeper_caller ?judged_keeper ~config:ctx.config ~operation:Lane_addon_runtime.Evidence dispatch_args with
+        | Ok data ->
+            let result = Tool_result.make_ok ~tool_name:name ~start_time:start ~data () in
+            (match Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+              Tool_projection.attach_artifact_manifest
+                ~projection:Tool_output.Inline_with_reference
+                ~base_path:ctx.config.base_path result) with
+             | Ok result -> result
+             | Error error ->
+                 Tool_result.make_err ~tool_name:name ~start_time:start
+                   ~class_:Tool_result.Runtime_failure
+                   ~effect_disposition:Tool_result.Effect_outcome_unknown ~data
+                   ("Lane evidence result manifest unavailable: " ^ error.message))
+        | Error error -> lane_error error), [])
+
 (* The wire name is parsed once and the operations are matched, so an operation
    added to [Tool_schemas_misc.misc_operation] is a compile error here. [None]
    means the name is not this facade's -- the tag dispatcher owns that case. *)
@@ -232,29 +353,9 @@ let dispatch ?ask_source_turn_ref ?ask_continuation_channel ?ask_discord_origin 
     ~keeper_name:(match lane_access with Lane_addon_sources.Keeper name -> Some name
       | Operator_configuration|Unauthenticated -> None)
     ~tool ~tool_name:name ~start_time:start args) in
-  (* Lane ownership uses the verified Keeper principal. The session name is
-     still the attribution for unrelated tools and operator calls. *)
-  let lane_caller = match lane_access with
-    | Lane_addon_sources.Keeper keeper -> keeper
-    | Lane_addon_sources.Operator_configuration
-    | Lane_addon_sources.Unauthenticated -> ctx.agent_name in
-  let lane_error error =
-    let message = Lane_addon_runtime.error_to_string error in
-    match error with
-    | Lane_addon_runtime.Policy_rejected _ ->
-      Tool_result.make_err
-        ~tool_name:name
-        ~start_time:start
-        ~class_:Tool_result.Policy_rejection
-        ~effect_disposition:Tool_result.Proven_pre_effect
-        message
-    | Lane_addon_runtime.Request_rejected _ ->
-      Tool_result.make_err
-        ~tool_name:name ~start_time:start ~class_:Tool_result.Workflow_rejection message
-    | Runtime_failed _ ->
-      Tool_result.make_err
-        ~tool_name:name ~start_time:start ~class_:Tool_result.Runtime_failure message
-  in
+  let lane_caller = lane_caller_of ctx lane_access in
+  let lane_error error = lane_error_result ~tool_name:name ~start_time:start error in
+  let lane read = Some (fst (read_lane ~lane_access ?keeper_caller ?judged_keeper ctx read ~name ~args)) in
   match Tool_schemas_misc.misc_operation_of_tool_name name with
   | None -> None
   | Some (Tool_schemas_misc.Misc_lane_declaration_read | Tool_schemas_misc.Misc_lane_declaration_save as operation) ->
@@ -293,26 +394,12 @@ let dispatch ?ask_source_turn_ref ?ask_continuation_channel ?ask_discord_origin 
               | Invalid_request | Invalid_declaration | Revision_conflict | Not_found -> Tool_result.Workflow_rejection in
             Tool_result.make_err ~tool_name:name ~start_time:start ~class_
               ~data:(Lane_addon_declaration.error_to_json error) error.message)
-  | Some Tool_schemas_misc.Misc_lane_updates ->
-      Some (match Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-        Lane_addon_subscription.handle ~access:lane_access ?keeper_caller ~config:ctx.config ~caller:lane_caller args) with
-        | Ok data -> Tool_result.make_ok ~tool_name:name ~start_time:start ~data ()
-        | Error (Lane_addon_subscription.Policy_rejected message) ->
-            Tool_result.make_err ~tool_name:name ~start_time:start
-              ~class_:Tool_result.Policy_rejection
-              ~effect_disposition:Tool_result.Proven_pre_effect
-              message
-        | Error (Lane_addon_subscription.Request_rejected message) ->
-            Tool_result.make_err ~tool_name:name ~start_time:start
-              ~class_:Tool_result.Workflow_rejection message)
+  | Some Tool_schemas_misc.Misc_lane_updates -> lane Lane_updates
   | Some (Tool_schemas_misc.Misc_candle_balance | Tool_schemas_misc.Misc_candle_catalog
       | Tool_schemas_misc.Misc_candle_purchase
       | Tool_schemas_misc.Misc_candle_equip
       | Tool_schemas_misc.Misc_candle_gift) -> None
-  | Some Tool_schemas_misc.Misc_lane_action_status ->
-      Some (match Lane_addon_runtime.dispatch ~caller:lane_caller ~access:lane_access ?keeper_caller ~config:ctx.config ~operation:Lane_addon_runtime.Action_status args with
-        | Ok data -> Tool_result.make_ok ~tool_name:name ~start_time:start ~data ()
-        | Error error -> lane_error error)
+  | Some Tool_schemas_misc.Misc_lane_action_status -> lane Lane_action_status
   | Some Tool_schemas_misc.Misc_lane_act ->
       Some (match Lane_addon_runtime.dispatch ~caller:lane_caller ~access:lane_access ?keeper_caller ~config:ctx.config ~operation:Lane_addon_runtime.Act args with
         | Ok data -> Tool_result.make_ok ~tool_name:name ~start_time:start ~data ()
@@ -321,82 +408,17 @@ let dispatch ?ask_source_turn_ref ?ask_continuation_channel ?ask_discord_origin 
       Some (match Lane_addon_runtime.dispatch ~caller:lane_caller ~access:lane_access ?keeper_caller ~config:ctx.config ~operation:Lane_addon_runtime.Attach args with
         | Ok data -> Tool_result.make_ok ~tool_name:name ~start_time:start ~data ()
         | Error error -> lane_error error)
-  | Some Tool_schemas_misc.Misc_lane_inspect ->
-      let operation = match args with
-        | `Assoc [] | `Null -> Lane_addon_runtime.List_live
-        | `Assoc (_ :: _) | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> Lane_addon_runtime.Inspect in
-      Some (match Lane_addon_runtime.dispatch ~caller:lane_caller ~access:lane_access ?keeper_caller ~config:ctx.config ~operation args with
-        | Ok data -> Tool_result.make_ok ~tool_name:name ~start_time:start ~data ()
-        | Error error -> lane_error error)
+  | Some Tool_schemas_misc.Misc_lane_inspect -> lane Lane_inspect
   | Some Tool_schemas_misc.Misc_lane_observe ->
       Some (match Lane_addon_runtime.dispatch ~caller:lane_caller ~access:lane_access ?keeper_caller ~config:ctx.config ~operation:Lane_addon_runtime.Observe args with
         | Ok data -> Tool_result.make_ok ~tool_name:name ~start_time:start ~data ()
         | Error error -> lane_error error)
-  | Some Tool_schemas_misc.Misc_lane_slice ->
-      Some (match Lane_addon_runtime.dispatch ~caller:lane_caller ~access:lane_access ?keeper_caller ~config:ctx.config ~operation:Lane_addon_runtime.Slice args with
-        | Ok data -> Tool_result.make_ok ~tool_name:name ~start_time:start ~data ()
-        | Error error -> lane_error error)
+  | Some Tool_schemas_misc.Misc_lane_slice -> lane Lane_slice
   | Some Tool_schemas_misc.Misc_lane_detach ->
       Some (match Lane_addon_runtime.dispatch ~caller:lane_caller ~access:lane_access ?keeper_caller ~config:ctx.config ~operation:Lane_addon_runtime.Detach args with
         | Ok data -> Tool_result.make_ok ~tool_name:name ~start_time:start ~data ()
         | Error error -> lane_error error)
-  | Some Tool_schemas_misc.Misc_lane_evidence ->
-      let webhook_event_lookup =
-        match args with
-        | `Assoc fields ->
-            let names = List.map fst fields in
-            if List.length names <> List.length (List.sort_uniq String.compare names) then
-              Some (Error "duplicate or unknown Lane request field")
-            else
-              let non_null = List.filter (fun (_, v) -> v <> `Null) fields in
-              (match List.assoc_opt "webhook_event_id" non_null with
-               | Some (`String event_id) when List.length non_null = 1 ->
-                   if String.trim event_id = "" then Some (Error "webhook_event_id must be a non-blank string")
-                   else Some (Ok event_id)
-               | Some (`String _) ->
-                   Some (Error "webhook_event_id must be supplied alone without other fields")
-               | Some (`Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `Assoc _ | `List _) ->
-                   Some (Error "webhook_event_id must be a string")
-               | None -> None)
-        | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> None
-      in
-      (match webhook_event_lookup with
-       | Some (Error detail) ->
-           Some (lane_error (Lane_addon_runtime.Request_rejected detail))
-       | Some (Ok event_id) ->
-           Some (match Lane_webhook_ingress_store.evidence ~decode:Lane_webhook_wire.payload
-             ~config:ctx.config ~access:lane_access ~event_id with
-             | Ok (Some (_,data)) -> Tool_result.make_ok ~tool_name:name ~start_time:start ~data ()
-             | Ok None -> lane_error (Lane_addon_runtime.Request_rejected "webhook evidence unavailable")
-             | Error _ -> lane_error (Lane_addon_runtime.Runtime_failed "webhook evidence unavailable"))
-       | None ->
-           let dispatch_args =
-             match args with
-             | `Assoc fields ->
-                 `Assoc
-                   (List.filter
-                      (fun (k, v) ->
-                        not (String.equal k "webhook_event_id")
-                        || (match v with
-                            | `Null -> false
-                            | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `Assoc _ | `List _ -> true))
-                      fields)
-             | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> args
-           in
-           Some (match Lane_addon_runtime.dispatch ~caller:lane_caller ~access:lane_access ?keeper_caller ?judged_keeper ~config:ctx.config ~operation:Lane_addon_runtime.Evidence dispatch_args with
-        | Ok data ->
-            let result = Tool_result.make_ok ~tool_name:name ~start_time:start ~data () in
-            (match Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-              Tool_projection.attach_artifact_manifest
-                ~projection:Tool_output.Inline_with_reference
-                ~base_path:ctx.config.base_path result) with
-             | Ok result -> result
-             | Error error ->
-                 Tool_result.make_err ~tool_name:name ~start_time:start
-                   ~class_:Tool_result.Runtime_failure
-                   ~effect_disposition:Tool_result.Effect_outcome_unknown ~data
-                   ("Lane evidence result manifest unavailable: " ^ error.message))
-        | Error error -> lane_error error))
+  | Some Tool_schemas_misc.Misc_lane_evidence -> lane Lane_evidence
   | Some Tool_schemas_misc.Misc_play_room ->
       let speaker = match lane_access with
         | Lane_addon_sources.Keeper _ -> Play_room.Keeper

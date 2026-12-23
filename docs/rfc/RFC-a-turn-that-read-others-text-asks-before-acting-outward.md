@@ -119,7 +119,7 @@ type identity =
   | Operator_console              (* 계정 없는 설치의 대시보드 *)
   | Bot of { app : string }
   | Web_domain of string          (* 호스트가 정규화한 도메인 *)
-  | Addon_output of { package : string; output : string }
+  | Addon_output of { installation : string; output : string }
   | Workspace                     (* 작업 공간 파일, 네트워크가 닫힌 샌드박스의 명령 출력 *)
   | Unknown
 ```
@@ -136,6 +136,7 @@ type identity =
 - 대시보드 메시지: 턴 길이 보낸 사람의 masc 사람을 확인했으면 `Masc_person`. 계정 없이 도는 설치는 `Operator_console`. 확인하지 못했으면 `Unknown` 이다.
   - chat/stream 과 AG-UI run 두 길은 게이트가 확인한 주체(사람이나 서비스)를 타입으로 받는다(`Server_route.Tool_principal`). 사람이면 chat operation 의 `dashboard_sender` 에 싣는다. 서비스 자격으로 보낸 글은 사람이 없다.
   - 대화 기록 줄은 그 사람을 `dashboard_sender` 칸에 적는다. 칸이 없는 줄은 `Unknown` 이다. 이 칸 전에 쓴 줄과 서비스 자격으로 보낸 줄이 그렇다.
+- Add-on 이 건넨 글의 `installation` 은 워커를 켠 설치 이름이다. 선언으로 켰으면 선언 id, 손으로 붙였으면 instance id 다. 같은 패키지라도 설치가 다르면 보낸 곳이 다르다. `output` 은 글이 나온 출력이다. 출력을 하나로 좁힐 수 없는 글은 건넨 도구 이름을 적는다.
 - 에이전트 세션의 메시지는 `Unknown` 이다. 이름을 아무도 확인하지 않았다.
 - Keeper 가 쓴 글(위임 메시지, 이 Keeper 의 이전 답)은 신원이 아니다. 그 글은 쓴 세션의 기록에서 나왔고, 그 기록을 함께 싣는다(§3.5).
 
@@ -228,7 +229,9 @@ type standing =
   - 저장하지 못한 호출은 돌지 않는다. 돈 뒤에 결과만 막으면 일은 이미 일어났고, 모델이 같은 일을 다시 하게 된다.
   - 읽기(`Within`)가 읽은 행에서야 아는 글쓴이(`At_handler`)는 처리기가 결과에 적는다(`Keeper_tool_execution.read_writers`). `Keeper_tool_runtime.handle` 이 결과를 돌려주기 전에 그 글쓴이를 기록에 더한다.
     - Slack 스레드와 채널 읽기는 메시지마다 글쓴이를 적는다. 반응을 단 사람도 적는다. 반응 이름은 메시지 아래에 붙지만 고른 사람은 반응을 단 사람이다. 봇도 반응을 단다. 그때는 계정이 아니라 앱(`Bot`)으로 적는다. Slack 이 센 수보다 적게 알려 준 반응은 `{Unknown}` 을 더한다.
+    - Discord 읽기(`messages`, `members`, `member`)는 메시지마다, 회원마다 그 계정을 적는다. 봇과 웹훅은 앱이다. 답장 인용과 같은 함수(`Outside_text_writer.discord_author`)가 정한다. 계정 글 아래의 링크 미리보기, 수만 센 반응, 전달된 글은 누가 썼는지 오지 않아 `{Unknown}` 을 더한다. 채널·역할·이모지 목록은 `{Unknown}` 이다.
     - 채팅 기록 읽기는 줄마다 글쓴이를 적는다. 기록 칸이 없는 줄(이 Keeper 의 줄, 도구 줄, 호스트 줄)은 `{Unknown}` 이다. 받은 편지함을 다시 읽다 실패한 글이 붙으면 `{Unknown}` 을 더한다.
+    - Lane 읽기는 어느 Add-on 의 글인지 `Unknown` 과 함께 적는다. 새 소식(`masc_lane_updates`)과 웹훅 본문(`masc_lane_evidence`)은 나온 출력을, 설치로 읽는 행과 영수증(`masc_lane_inspect`·`masc_lane_slice`·`masc_lane_action_status`)은 읽은 설치와 도구 이름을 적는다. 행이 없는 목록은 `{Unknown}` 이다.
     - 글쓴이를 적지 않은 결과는 `{Unknown}` 이다.
   - 그런 읽기도 돌기 전에 기록을 읽는다. 읽지 못하면 돌지 않는다. 돈 뒤에 글쓴이를 기록하지 못하면 결과를 돌려주지 않는다. 읽기는 다시 해도 바뀌는 것이 없다. 기록을 방금 읽었으니 드문 경우다.
   - 처리기가 예외로 끝나면 부르는 쪽이 예외 글을 결과 대신 돌려준다. 그래서 그 읽기는 `{Unknown}` 을 더한 뒤 예외를 다시 던진다. 더하지 못하면 결과를 돌려주지 않는다.
@@ -263,9 +266,8 @@ type standing =
 - 이 Keeper 가 앞 대화에서 쓴 글이어도 아래 길로 돌아오면 기록에는 `{Unknown}` 만 오른다. `writers` 에 `unknown` 이 없는 줄은 이 글 때문에 묻지 않는다.
   - Board, Task, Goal, Memory, 위키의 글.
   - 도구로 다시 찾아본 질문, 예약, 맡긴 일의 상태(`masc_ask_status`, `masc_schedule_get`·`masc_schedule_list`·`masc_schedule_notes_list`, `masc_keeper_delegate_status`)와 저장된 산출물(`keeper_artifact_read`).
-  - Discord 에서 바로 읽은 이 Keeper 의 옛 글.
   - 케이블로 온 예약인데, 깨운 기록이 예약 장부에서 이미 정리된 것.
-- Slack 에서 바로 읽은 이 Keeper 의 옛 글과, Discord 답글이 인용한 그 글은 앱(`Bot`)의 글로 오른다. `writers` 에 `bot` 이 있는 줄은 이 글 때문에도 묻는다.
+- Slack·Discord 에서 바로 읽은 이 Keeper 의 옛 글과, 답글이 인용한 그 글은 앱(`Bot`)의 글로 오른다. `writers` 에 `bot` 이 있는 줄은 이 글 때문에도 묻는다.
 - 지우는 동안 돌던 대화 fork 의 답은 지운 뒤에 저장된다. 그래서 그 방의 다음 fork 에게 앞말로 보인다. fork 는 답만 쓰고 밖으로 나가는 일은 하지 못한다.
 - 기록보다 먼저 시작한 대화에는 파일이 없다. 턴을 시작하거나 이어서 돌릴 때 `started_midway` 줄로 기록을 연다. 그 앞의 글은 아무도 적지 않았으므로 기록은 `{Unknown}` 을 가진다(`carried Unrecorded`).
   - 물을지는 줄이 정한다. `writers` 에 `unknown` 이 있으면 묻고, 없으면 그 뒤에 들어온 글쓴이로 정한다. `guest` 만 고른 줄은 기록을 열기 전에 손님이 쓴 글 때문에는 묻지 않는다. 다만 그 글이 글쓴이와 함께 다시 들어오면(대시보드 대화 턴의 최근 대화, 채팅 기록 읽기) 그때부터 묻는다. 처음부터 묻게 하려면 `unknown` 도 고른다. 그 글을 없애려면 메시지를 다 지우는 기록 지우기로 대화를 비운다.
@@ -309,7 +311,7 @@ type effect_kind =
   - `Tool_peer_artifact`: 공유 폴더로 보내기는 `Posts_elsewhere`(`lib/keeper/keeper_tool_approval_policy.ml:25-31`).
   - `Write`, `Edit`: `Persists`. 작업 공간 파일은 다음 세션이 `Workspace` 로 읽는다.
   - `Execute`: `Runs_code`. 결과 신원은 그 호출의 샌드박스 네트워크 모드로 정한다(`lib/keeper_types_profile_sandbox/keeper_types_profile_sandbox.mli:9-17`, 호출 기록의 `network_mode` `lib/keeper_tool_call_log_context.mli:32`).
-    - `Network_none`: `Workspace`.
+    - `Network_none`: `Workspace`. 저장된 결과를 표준 입력으로 읽는 명령(`stdin_result`)은 `Unknown` 을 더한다. 저장소는 그 결과를 누가 썼는지 남기지 않는다. 같은 결과를 `keeper_artifact_read` 로 읽어도 `Unknown` 이다.
     - `Network_inherit`, `Network_policy`, 모드를 모름(`None`): `Unknown`.
     - 네트워크가 열린 명령(`gh issue view`, `gh api`, `curl`)은 남의 글을 가져온다. 같은 글을 웹 가져오기로 읽으면 `Web` 인데 명령으로 읽으면 빠지는 길을 막는다.
     - `Network_policy` 에서 프록시가 통과시킨 도메인을 호출마다 묶을 수 있으면, 나중에 그 도메인의 `Web_domain` 으로 좁힌다(확인 필요).
@@ -329,6 +331,11 @@ type effect_kind =
 `Hands_off`·`Persists`·`Writes_outside` 로 쓴 줄과 보낸 글 기록에는 쓴 세션의 기록과 주인공을 함께 적는다.
 
 - 큐 줄: 위임, Keeper 메시지, 위임 완료(B 의 결과가 A 에게 돌아갈 때 B 의 세션 기록).
+  - 지금은 위임 완료만 기록을 싣는다(`delegate_completion` 의 `dc_writers`). 줄을 만들 때 B 의 기록을 읽는다. A 는 자율 턴에서 받으므로 주인공은 싣지 않는다.
+  - B 의 답이 돌아올 때만 싣는다. 답 없이 끝났거나 실패했다는 줄은 호스트의 말이라 글쓴이가 없다.
+  - 사람의 Slack 계정은 그 사람(`Masc_person`)으로 바꿔 싣는다(`Outside_text_writer.handed`). 누구의 계정인지는 B 의 등록과 연결로 정한다(§3.2). B 의 앱이 지금 붙어 있는지는 보지 않는다. 그 밖의 계정은 적힌 대로 싣는다.
+    - 까닭: A 는 계정을 자기 앱과 등록으로 본다. A 에 앱이 없거나 같은 사람이 다른 계정으로 등록했으면, 운영자의 글을 확인하지 못한 글이나 모르는 사람의 글로 보고 묻는다.
+    - 바꿔 실은 사람은 나중에 그 계정의 연결을 풀어도 A 의 세션 기록에 그대로 남는다.
 - 저장소 줄: Board 글, Task, 기억, 헌장 규범, 스킬, 위키, 예약과 예약 메시지, Add-on 동작 예약.
 - 패치 배달: Keeper 출력 잭에서 나간 사건이 다른 Keeper 받은편지함에 닿으면 보낸 Keeper 의 세션 기록. walk 출력은 walk 를 깨운 사건의 기록과 walk 가 쓴 검색 결과의 도메인.
 - 보낸 글 기록: 이 Keeper 가 보통 턴에서 Slack·Discord 로 보낸 글. 여러 Keeper 가 한 앱을 쓰므로, 다시 읽은 글은 그 글의 `ts` 가 이 Keeper 의 보낸 글 기록에 있을 때만 그 기록을 쓴다. 없으면 `Bot` 이다.
@@ -349,8 +356,8 @@ type effect_kind =
 | 대시보드 대화 턴의 최근 대화(채팅 저장소의 마지막 여덟 줄) | 사용자 줄마다 그 줄의 글쓴이(§3.1). 턴이 한 번 읽어 그 줄을 그대로 보이고, 메시지와 같은 때 더한다. Keeper 자기 줄과 도구 이름은 더하지 않는다. 기록이 시작된 뒤 이 세션이 쓴 줄에는 기록에 있는 글쓴이만 들어 있다. 지우기 전 줄은 읽지 않는다(§3.3) |
 | 답을 기다리는 채팅 줄(이 Keeper 를 부른 말, 직접 온 말) | 줄마다 그 줄의 글쓴이(§3.1). 누가 썼는지 말하지 않는 줄은 `{Unknown}` 이다. 지우기 전 줄도 답을 기다리면 보인다(§3.3). 자율 턴이 런타임을 고른 뒤, 돌기 전에 기록에 더한다. 더하지 못하면 턴이 돌지 않는다 |
 | 호스트 신호(자율 깨어남, 재개) | 없음. 함께 인용한 Ask 답과 예약 요청은 줄이라 `{Unknown}` 이다. 그 질문과 예약 메시지를 이 Keeper 가 지우기 전 대화에서 썼으면 그 대화의 글쓴이도 더한다(§3.3). Ask 답의 `answered_by` 는 말한 사람의 종류일 뿐, 확인한 계정이 아니다. 자율 턴은 런타임을 고른 뒤, 돌기 전에 기록에 더한다. 더하지 못하면 턴이 돌지 않는다 |
-| 깨어남 관측, 도중 도착 블록의 Board 제목·패치 문장 | 그 줄에 실린 기록 |
-| 요청마다 붙는 맥락(동적 맥락의 칸과 블록) | 칸마다 정한다(`Keeper_request_writers` 의 `match`). 호스트가 자기 사실로 쓴 칸은 없음: 틀, id·수·길, 시계, 미터, Lane 참조, 승인 권한, worktree·telemetry. 기록 칸이 없는 줄은 `{Unknown}`: Goal, Task, 완료 판정, Board 글, 방송, 사건, 기억 회상, Librarian 색인, 운영자 메모, 도중 도착, 턴 지시. 헌장 규범 블록은 위 헌장 규범 줄이 센다. 이 Keeper 의 최근 행동·작업, 대시보드 최근 대화, 답을 기다리는 채팅 줄은 이미 더한 글이라 더하지 않는다. 요청 훅이 조립을 마친 뒤 요청마다 더한다. 더하지 못하면 요청을 보내지 않는다 |
+| 깨어남 관측, 도중 도착 블록의 Board 제목·패치 문장 | 그 줄에 실린 기록. 자율 턴은 대기 중인 사건마다 정한다(`Keeper_unified_prompt.pending_event_writers`). 깨운 Discord 글은 줄에 남은 계정이다. 깨운 Slack 글은 게이트웨이가 처음 받을 때 적어 둔 글쓴이의 workspace 와 계정이다(`Slack_message_admission.writer`). 그 기록을 읽지 못하면 `{Unknown}` 이다. 본문을 함께 보인 웹훅은 도착한 출력과 `Unknown` 이다. 맡긴 일의 답은 답한 Keeper 의 세션 기록이고, 답 없이 끝난 줄은 글쓴이가 없다. 기록 칸이 없는 줄은 `{Unknown}` 이다 |
+| 요청마다 붙는 맥락(동적 맥락의 칸과 블록) | 칸마다 정한다(`Keeper_request_writers` 의 `match`). 호스트가 자기 사실로 쓴 칸은 없음: 틀, id·수·길, 시계, 미터, Lane 참조, 승인 권한, worktree·telemetry. 기록 칸이 없는 줄은 `{Unknown}`: Goal, Task, 완료 판정, Board 글, 방송, 사건, 기억 회상, Librarian 색인, 운영자 메모, 도중 도착, 턴 지시. 깨운 글이나 맡긴 일의 답이 보이는 사건 칸도 글 하나로 오므로 여기서는 `{Unknown}` 이다. 그 글쓴이는 턴이 돌기 전에 이미 더했다. 헌장 규범 블록은 위 헌장 규범 줄이 센다. 이 Keeper 의 최근 행동·작업, 대시보드 최근 대화, 답을 기다리는 채팅 줄은 이미 더한 글이라 더하지 않는다. 요청 훅이 조립을 마친 뒤 요청마다 더한다. 더하지 못하면 요청을 보내지 않는다 |
 | 도구 결과 | 도구마다(§3.4 의 같은 `match`) |
 | 큐로 온 줄: 위임, Keeper 메시지, 위임 완료, 패치 배달, 예약 회차 | 그 줄에 실린 기록 |
 | 저장소에서 읽은 줄: Board 글, Task, 기억, 위키, 예약 메시지 | 그 줄에 실린 기록 |
@@ -482,7 +489,7 @@ ask = ["posts_elsewhere", "hands_off", "persists", "writes_outside", "sends_to_n
 - 값: 아래 글을 읽은 뒤의 일은 묻지 않는다. 이것까지 묻고 싶은 운영자는 `unknown` 을 넣는다.
   - 글쓴이 기록을 열기 전에 읽은 글.
   - 글쓴이 칸이 없는 저장소에서 온 줄. 3층이 저장소마다 칸을 더하면 잡는다.
-  - 다른 Keeper 가 넘긴 글. 손님 글을 읽은 Keeper 가 다른 Keeper 에게 일을 맡기면 받은 쪽은 묻지 않는다. 맡기는 일(`hands_off`)은 넘기는 쪽에서 묻는다.
+  - 다른 Keeper 가 넘긴 글. 손님 글을 읽은 Keeper 가 다른 Keeper 에게 일을 맡기면 받은 쪽은 묻지 않는다. 맡기는 일(`hands_off`)은 넘기는 쪽에서 묻는다. 맡긴 일의 답은 답한 쪽의 기록을 싣고 온다(§3.5).
   - 웹 검색·가져오기와 네트워크가 열린 명령의 결과. 지금은 모두 `{Unknown}` 이고 `Web_domain` 을 만드는 코드가 없다. 템플릿의 `web` 은 그 코드가 생길 때부터 듣는다.
 
 ### 3.8 Lane Add-on 선언
@@ -492,7 +499,7 @@ ask = ["posts_elsewhere", "hands_off", "persists", "writes_outside", "sends_to_n
   - `result_writers = "outside"`: 밖에서 가져온 글이다. `Addon_output` 신원을 남긴다.
   - 출력 선언은 `masc_lane_observe`·`masc_lane_slice` 결과와 `Out_addon_output` 케이블 배달에 쓴다.
 - 동작(`action`)마다 `effect` 를 적는다. 이름은 §3.4 의 합과 같다.
-- 적지 않은 도구와 출력은 `Unknown`, 적지 않은 동작은 `Writes_outside` 다.
+- 적지 않은 도구와 출력은 `Addon_output` 과 `Unknown` 을 함께 적는다. 어느 Add-on 이 건넸는지는 알지만 그 글을 누가 썼는지는 모른다. 적지 않은 동작은 `Writes_outside` 다.
 - 선언은 운영자가 설치한 패키지 파일의 값만 쓴다.
   - 연결된 서비스의 「읽기 전용」을 믿지 않는 것(§3.4)과 다른 까닭: 그 표시는 원격 서비스가 실행 중에 보내는 말이다. 이 선언은 운영자가 설치를 고른 파일에 있다.
   - 워커가 실행 중에 사적 포트로 말하는 관측 효과(`lib/lane_addon_call_context/lane_addon_call_context.mli:46`)는 관측을 다시 읽을지만 정한다. 이 판정에는 쓰지 않는다.
@@ -534,13 +541,14 @@ Rocq suite `proofs/outside_text` 에서 증명하고 `ExtrOcamlBasic` 으로 `li
   - 세션: 비우는 사건(`New_session`) 전에는 세션 기록이 줄지 않는다. 요약 사건은 기록을 바꾸지 않는다. 파일의 줄을 이 사건들로 읽는 법과 대화가 어디서 시작하는지는 suite `proofs/conversation_start` 가 증명한다. 대화와 함께 시작한 기록이면, 턴, 저장된 줄, 요약, 늦은 결과, 도구가 다시 읽은 줄, 지우기가 어떤 순서로 와도 모델이 읽은 글의 글쓴이는 기록에 있다(`everybody_who_is_read_is_named`). 그래서 그 처지를 고른 줄은 늘 묻는다(`a_rule_asks_about_everybody_who_is_read`). 호스트가 지킬 것은 셋이다. 저장된 줄을 저절로 보이기 전에 기록에 묻는다. 글이 들어오기 전에 그 글쓴이를 적는다. 글을 읽은 때와 저장한 때가 다를 수 있는 줄은, 읽은 턴을 적거나 자리를 모른다고 답한다. `{Unknown}` 으로밖에 적지 못하는 길(§3.3)에서는 증명도 `{Unknown}` 까지만 말한다. 대화보다 늦게 연 기록은 그 앞의 글쓴이를 `{Unknown}` 으로만 가진다(§3.3). 쓰던 이름으로 새로 만든 Keeper 에게는 지워진 Keeper 의 줄이 보이지 않는다(`a_new_keeper_is_shown_nothing_of_the_old_one`).
   - 도중에 연 기록: 줄을 읽었고 글이 더 들어오지 않았을 때, `Within` 이 아닌 일은 그 Keeper 의 줄 중 `writers` 에 `unknown` 이 있고 `ask` 에 그 일이 있는 줄이 있어야만 묻는다.
   - 전체: 들어오는 길마다 신원 집합이 정해진다. 기록 칸이 없는 줄은 `{Unknown}` 을 낸다.
-  - 실어 나름: 기록 W 를 실은 줄을 받은 세션의 기록은 W 를 포함한다. 실린 주인공은 받은 턴의 주인공이 된다. 기록을 읽지 못한 세션이 쓴 줄은 `{Unknown}` 을 싣는다.
+  - 이름을 적은 글쓴이: 들어온 글의 신원에 처지가 있으면, 새 세션 전까지 그 처지를 고른 줄이 `ask` 에 든 일을 묻는다. Discord 메시지는 앱 표시도 웹훅도 없을 때만 계정의 글이다. 읽어 온 메시지 중 하나라도 계정의 글이면 `stranger` 를 고른 줄이 묻는다. Discord 글이 턴을 깨웠을 때도 함께 온 다른 줄과 상관없이 같다. Add-on 이 건넨 글은 `unknown` 을 고른 줄이 늘 묻고, 건넨 설치를 하나라도 알면 `addon_outside` 를 고른 줄도 묻는다.
+  - 실어 나름: 기록 W 를 실은 줄을 받은 세션의 기록은 W 를 포함한다. 실린 주인공은 받은 턴의 주인공이 된다. 기록을 읽지 못한 세션이 쓴 줄은 `{Unknown}` 을 싣는다. 그래서 맡긴 일의 답을 받은 뒤의 일은, 답한 세션이 읽은 글쓴이의 처지를 고른 줄이 묻는다. 답에 실을 때 이름이 바뀌는 것은 답한 Keeper 가 아는 사람의 계정뿐이다. 그 글의 처지는 받은 Keeper 의 앱이 무엇이든 같다. 답한 세션에 처지가 있는 글이 없으면, 그 답은 받은 세션에서도 아무것도 묻지 않는다.
   - 상대값: 처지는 주인공에 따라 바뀐다. 기록에는 처지가 없다.
   - 관리자의 글: 누가 턴을 열었든 처지가 없다. 처지가 없는 글은 주인공의 글과 관리자의 글뿐이다. 기록에 관리자의 글이 더 있어도 물을지, 누가 답할지, 이미 받은 승인이 맞는지는 같다. 스스로 묻게 하지 않고, 다른 사람의 글을 가리지도 않는다(L19).
   - 확인 안 된 화자: 계정 없는 설치의 Slack 화자, Discord 화자, user id 없는 화자, 에이전트 세션의 주인공은 `Nobody` 다. `Nobody` 와 같은 신원은 없다.
   - 승인: 주인공이 다르거나, 지금 기록에 승인 때 없던 신원이 처지를 가지고 있으면 쓰지 않는다. 질문한 턴의 주인공으로 견주면 그 질문의 승인은 맞는다. 깨어난 자율 턴의 주인공으로 견주면 사람이 연 턴에서 받은 승인은 하나도 맞지 않는다(L20).
   - 답하는 사람: 기록을 읽었고, 답한 사람이 이 Keeper 의 관리자면 받는다. 그 밖은 받지 않는다. 처지가 있는 신원, 곧 글이 질문을 만들 수 있는 신원의 답은 누가 턴을 열었든 받지 않는다.
-  - 명령 출력: 명령 결과 신원은 네트워크 모드가 `Network_none` 일 때만 `Workspace` 다. 그 밖은 `Unknown` 이다.
+  - 명령 출력: 명령 결과 신원은 네트워크 모드가 `Network_none` 이고 저장된 결과를 읽지 않을 때만 `Workspace` 하나다. 저장된 결과를 읽은 명령에는 `Unknown` 이 들어간다. 네트워크가 열렸으면 `Unknown` 이다.
   - 맡기기: `Ask` 는 채팅으로 묻거나 Gate 에 맡겨진다. 어느 쪽에서도 `Run` 이 되지 않는다.
   - 찾지 못한 도구: `Unresolved` 는 `Writes_outside` 이고 결과 신원은 `Unknown` 이다.
   - 줄 읽기: 패치 파일마다 표를 따로 읽는다. 폴더를 읽지 못했거나, 읽지 못한 표가 하나라도 있거나, 모양이 틀린 줄이 있으면 「줄을 읽지 못함」이다. 켜진 패치에서 읽은 줄은 하나도 버리지 않는다. 꺼진 패치는 줄을 더하지 않는다.
@@ -562,7 +570,13 @@ Rocq suite `proofs/outside_text` 에서 증명하고 `ExtrOcamlBasic` 으로 `li
   - 연결되고 허락된 아무 계정의 답을 받는다 → 글을 심은 동료 계정이 자기 질문을 승인한다.
   - 세션 기록에 있는 모든 신원의 답을 거절한다 → 관리자가 한 명이면 그 사람의 답도 거절되어 묻는 호출을 풀 사람이 없다.
   - 네트워크가 열린 샌드박스의 명령 출력을 `Workspace` 로 본다 → `gh` 로 읽은 이슈 글 뒤의 위임이 묻지 않고 나간다.
+  - 저장된 결과를 읽은 명령의 출력을 `Workspace` 로만 본다 → 닫힌 샌드박스에서 남의 글을 읽은 뒤의 위임이 묻지 않고 나간다.
   - 채팅 승인이 없는 턴에서 `Ask` 를 `Run` 으로 본다.
+  - Discord 채널을 읽은 결과를 `{Unknown}` 으로만 적는다 → `stranger` 를 고른 줄이 있어도 읽은 뒤의 글쓰기가 묻지 않고 나간다.
+  - 턴을 깨운 Discord 글을 `{Unknown}` 으로만 적는다 → 그 턴의 글쓰기가 묻지 않고 나간다.
+  - Add-on 이 건넨 글을 `{Unknown}` 으로만 적는다 → `addon_outside` 를 고른 줄은 한 번도 묻지 않는다.
+  - 맡긴 일의 답이 답한 세션의 기록을 싣지 않는다 → 맡긴 쪽이 묻지 않고 밖으로 나가는 일을 한다.
+  - 맡긴 일의 답에 사람의 계정을 적힌 대로 싣는다 → 맡긴 쪽이 주인공의 글을 확인하지 못한 글이나 모르는 사람의 글로 보고 묻는다.
 - Rocq 가 보장하는 것은 위 결정 함수의 법칙과, 뽑은 OCaml 이 커밋된 파일과 같다는 것까지다.
 - Rocq 밖에 남는 것. 시험으로 본다.
   - zone 읽기, Slack 글쓴이 workspace, 대시보드 턴의 보낸 사람, 보낸 글 기록 찾기, 웹 도메인 정규화.

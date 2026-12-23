@@ -120,6 +120,15 @@ val dispatch : ?caller:string -> ?access:Lane_addon_sources.access ->
   config:Workspace.config -> operation:operation -> Yojson.Safe.t ->
   (Yojson.Safe.t, error) result
 (** [caller] is provenance. An omitted [access] is [Unauthenticated]. *)
+val dispatch_attributed : ?caller:string -> ?access:Lane_addon_sources.access ->
+  ?keeper_caller:Keeper_access.caller ->
+  ?judged_keeper:Keeper_id.Keeper_name.t ->
+  config:Workspace.config -> operation:operation -> Yojson.Safe.t ->
+  (Yojson.Safe.t * string list, error) result
+(** {!dispatch}, with the installations whose rows, records or receipts the
+    answer of an [Inspect], [Inspect_live], [Slice] or [Action_status] shows.
+    Each goes by the id its worker is started with: its declaration's, or its
+    instance's for one attached by hand. Every other operation names none. *)
 type patchbay_host_action = {
   identity : Lane_webhook_config.identity;
   configuration_revision : string;

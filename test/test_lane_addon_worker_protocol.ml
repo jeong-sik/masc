@@ -421,7 +421,8 @@ let overlapping_webhooks () =
         ; execution=T.Container {runtime=T.Docker;image="unused";
             resources={cpus=0.5;memory_bytes=134217728L;pids=Some 16;max_reply_bytes=65536}} } in
       let station ?(run_id = "current") installation_id =
-        let owner = Export.configured_owner ~owner:(Export.create_owner ~instance_id:installation_id)
+        let owner = Export.configured_owner
+            ~owner:(Export.create_owner ~installation_id ~instance_id:installation_id)
             ~observation_effect:(fun _ -> Lane_addon_call_context.Reads_only)
             ~installation_id ~run_id ~source_path:"local" ~package ~binding:(`Assoc []) in
         Export.create ~owner ~tool in

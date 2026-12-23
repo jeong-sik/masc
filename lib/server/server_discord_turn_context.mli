@@ -15,17 +15,14 @@ type unread =
   | Original_untyped
   | Deadline_exceeded
 
-type poster = This_bot | App | Account
-(** [This_bot] requires the configured bot's own user id. [App] requires
-    Discord's bot or webhook marker. *)
-
 type reply =
   | Not_a_reply
   | Reply of
       { message_id : string
       ; author_id : string
       ; author_name : string option
-      ; poster : poster
+      ; poster : Outside_text_laws.poster
+          (** {!Outside_text_writer.discord_author} of the quoted message. *)
       ; content : string
       ; display : Discord_message_body.t
       ; notes : string list

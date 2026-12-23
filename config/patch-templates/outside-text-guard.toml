@@ -10,8 +10,10 @@ mounted = ["keeper:host"]
 [[outside_text]]
 keeper = "host"
 # unknown(누가 썼는지 모르는 글)을 더하면 웹과 네트워크 명령의 결과, 다른
-# Keeper가 넘긴 글, 규칙을 켜기 전에 나눈 대화도 묻습니다. 할 일과 기억에도
-# 글쓴이 기록이 없어서, unknown을 더하면 거의 모든 일을 묻습니다.
+# Keeper가 먼저 보낸 글, 규칙을 켜기 전에 나눈 대화도 묻습니다. 할 일과
+# 기억에도 글쓴이 기록이 없어서, unknown을 더하면 거의 모든 일을 묻습니다.
+# 맡긴 일의 답은 답한 Keeper가 읽은 글의 글쓴이를 함께 가져옵니다. 그
+# 글쓴이가 아래 목록에 있으면 unknown이 없어도 묻습니다.
 # web은 웹 글의 도메인을 기록하는 기능이 들어온 뒤부터 적용됩니다.
 writers = ["linked_person", "guest", "stranger", "bot", "web", "addon_outside"]
 # 연결된 서비스(Jira 등)의 도구는 조회면 sends_to_network, 나머지는

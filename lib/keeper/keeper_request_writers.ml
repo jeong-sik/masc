@@ -21,8 +21,12 @@ let section_writers : Layers.source -> Outside_text_writer.identity list = funct
      [pending_writers]). *)
   | Layers.Unattributed Layers.Direct_conversation | Layers.Layer Layers.Pending_mentions -> []
   (* Goal, Task, Board, broadcast and event rows, memory facts, and
-     turn instructions the request carried: none keeps a record of who wrote
-     it yet. A section the renderer did not partition cannot be named. *)
+     turn instructions the request carried. A Discord message that woke the
+     Keeper, a quoted webhook and another Keeper's reply name their writers,
+     and the turn recorded those before it ran
+     ({!Keeper_unified_prompt.pending_event_writers}). No other row does, and a
+     section is one text, so it adds an unknown writer whichever rows it holds.
+     A section the renderer did not partition cannot be named. *)
   | Layers.Layer
       ( Layers.Active_goals | Goal_observations | Current_task | Completion_authority
       | Task_cancellations | Work_events | Own_board_posts

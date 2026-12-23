@@ -33,16 +33,19 @@ val of_call :
 (** The call of a descriptor's tool with the input its handler receives
     ({!Keeper_tool_descriptor.translate_input_for_descriptor}).
     [sandbox] contains the effective profile and network mode together.
-    Only {!Keeper_types_profile_sandbox.command_is_offline} establishes
-    workspace authorship of command output ({!Outside_text_laws.command_writers}).
+    A command's output is the workspace's alone only when
+    {!Keeper_types_profile_sandbox.command_is_offline} holds and the call names
+    no [stdin_result] ({!Outside_text_laws.command_writers}): a stored result
+    is [Unknown_writer]'s here as [keeper_artifact_read] reads it.
 
     - [keeper_surface_post], [keeper_surface_react] and
       [keeper_surface_slack_session] are [At_handler] in kind: the handler
       resolves where the call lands, and {!post_effect} compares it with the
       conversation the turn came from. [masc_ask] is the same, with
       {!ask_effect}.
-    - A Lane Add-on tool is [Writes_outside] and its output [{Unknown}] until
-      its package declares them (§3.8). *)
+    - A Lane Add-on tool is [Writes_outside] until its package declares an
+      effect. Its result names the installation and the tool beside
+      [Unknown], until the package declares who writes it (§3.8). *)
 
 type destination = Surface of [ `Post | `Reaction | `Slack_session ] | Question
 

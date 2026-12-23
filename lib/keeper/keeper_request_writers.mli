@@ -8,9 +8,11 @@
     compile until it says whose words it carries.
 
     A stored row that does not carry a record of who wrote it (a Goal, a Task,
-    a Board post, a memory, a world article, a queue row) is [Unknown_writer]
-    ({!Outside_text_laws.Carried_row} [None]). Text the host writes from its
-    own facts (ids, counts, routes, clocks, names an operator configured)
+    a Board post, a memory, a world article) is [Unknown_writer]
+    ({!Outside_text_laws.Carried_row} [None]). So is a section of queue rows:
+    the names some rows carry are recorded when the turn starts
+    ({!Keeper_unified_prompt.pending_event_writers}). Text the host writes from
+    its own facts (ids, counts, routes, clocks, names an operator configured)
     names no writer. This is not the classification the wire channels use
     ({!Keeper_context_assembly.split_outside_context}): an operator's note
     goes on the outside channel and an article on the host one, while both

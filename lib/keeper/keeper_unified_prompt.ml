@@ -880,39 +880,33 @@ let autonomous_input_speaker observation =
        })
 ;;
 
-(* The User message below quotes the scheduled requests, the answered Asks and
-   the webhooks these reads select ([prepare_prompt]). An Ask answer's
+(* Whose words the row of one pending event carries. An Ask answer's
    [answered_by] is a kind of speaker ({!Keeper_input_speaker.person}), not an
-   account anyone verified; a schedule row names no writer at all. The
-   connector posts the turn observes stand in the context, whose rows name
-   nobody, so the accounts that wrote them are named here with the rest. *)
-let autonomous_user_message_writers observation =
-  let observed_posts =
-    List.filter_map
-      (fun (event : Keeper_world_observation.pending_board_event) ->
-         match event.event_kind with
-         | External_attention counterpart -> Some counterpart.writer
-         | Board_post_created _ | Board_post_updated _ | Board_comment_added _
-         | Board_reaction_changed _ | Board_vote_cast _ | Fork_completed _
-         | Schedule_due _ | Completion_authority_rejected _ | Task_outcome _
-         | Task_cancelled _ | Work_event _ | Delegate_completed _
-         | Composition_completed | Ask_answered_row _ -> None)
-      observation.Keeper_world_observation.pending_board_events
-  in
-  let quoted_event =
-    List.exists
-      (fun event ->
-         Keeper_world_observation.is_scheduled_automation_event event
-         || Option.is_some (Keeper_world_observation.webhook_received event))
-      observation.Keeper_world_observation.pending_board_events
-  in
-  let quoted =
-    match quoted_event, answered_ask_rows observation with
-    | false, [] -> []
-    | true, ([] | _ :: _) | false, _ :: _ ->
-      Outside_text_laws.entry_writers (Outside_text_laws.Carried_row None)
-  in
-  quoted @ Outside_text_laws.entry_writers (Outside_text_laws.Carried_row (Some observed_posts))
+   account anyone verified; a schedule row names no writer at all. *)
+let event_entry (event : Keeper_world_observation.pending_board_event) =
+  match event.event_kind with
+  | Keeper_world_observation.External_attention counterpart ->
+    Outside_text_laws.Embedded [ counterpart.writer ]
+  | Keeper_world_observation.Work_event { received = Some quoted; _ } ->
+    Outside_text_laws.Embedded quoted.quoted_writers
+  | Keeper_world_observation.Delegate_completed answer ->
+    Outside_text_laws.Carried_row answer.dc_writers
+  | Keeper_world_observation.Board_post_created _ | Keeper_world_observation.Board_post_updated _
+  | Keeper_world_observation.Board_comment_added _
+  | Keeper_world_observation.Board_reaction_changed _ | Keeper_world_observation.Board_vote_cast _
+  | Keeper_world_observation.Ask_answered_row _
+  | Keeper_world_observation.Composition_completed | Keeper_world_observation.Fork_completed _
+  | Keeper_world_observation.Schedule_due _
+  | Keeper_world_observation.Completion_authority_rejected _
+  | Keeper_world_observation.Task_outcome _ | Keeper_world_observation.Task_cancelled _
+  | Keeper_world_observation.Work_event { received = None; _ } ->
+    Outside_text_laws.Carried_row None
+;;
+
+let pending_event_writers (observation : Keeper_world_observation.world_observation) =
+  List.concat_map
+    (fun event -> Outside_text_laws.entry_writers (event_entry event))
+    observation.pending_board_events
 ;;
 
 module For_testing = struct

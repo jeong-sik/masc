@@ -239,8 +239,8 @@ let browser_act =
 let lane_updates =
   of_input Lane_addon_subscription.operation_of_args (function
     | Lane_addon_subscription.Inspect -> known L.Within nothing
-    (* Updates are what an Add-on put out. *)
-    | Lane_addon_subscription.Read -> known L.Within unknown
+    (* The handler names the output the update came from. *)
+    | Lane_addon_subscription.Read -> known L.Within At_handler
     | Lane_addon_subscription.Save | Lane_addon_subscription.Acknowledge ->
       known L.Persists nothing)
 ;;
@@ -255,8 +255,9 @@ let play_room =
       known L.Posts_elsewhere unknown)
 ;;
 
-(* An Add-on that declares no effect for an action is [Writes_outside], and
-   its undeclared output is [Unknown] (§3.8). *)
+(* An Add-on that declares no effect for an action is [Writes_outside]
+   (§3.8). Its text is [Unknown] here, because this name does not say which
+   installation answers. The tool an Add-on exports does. *)
 let msx = function
   | Msx_tool.Load | Msx_tool.Eject | Msx_tool.Change_disk | Msx_tool.Press
   | Msx_tool.Step | Msx_tool.Step_until_change | Msx_tool.Restore ->
@@ -274,10 +275,12 @@ let misc (descriptor : Keeper_tool_descriptor.t) input =
       known L.Within nothing
     (* A declaration is a row a Keeper saved, with no record of its session. *)
     | Misc.Misc_lane_declaration_read
-    | Misc.Misc_lane_inspect | Misc.Misc_lane_slice | Misc.Misc_lane_action_status
     | Misc.Misc_ask_status | Misc.Misc_dashboard | Misc.Misc_keeper_waiting_inventory
     | Misc.Misc_pull_requests ->
       known L.Within unknown
+    (* The handler names the installations whose rows or receipts it read. *)
+    | Misc.Misc_lane_inspect | Misc.Misc_lane_slice | Misc.Misc_lane_action_status ->
+      known L.Within At_handler
     | Misc.Misc_lane_declaration_save
     | Misc.Misc_ask_withdraw | Misc.Misc_gc | Misc.Misc_candle_purchase
     | Misc.Misc_candle_equip | Misc.Misc_dos_save | Misc.Misc_dos_delete ->
@@ -285,7 +288,8 @@ let misc (descriptor : Keeper_tool_descriptor.t) input =
     | Misc.Misc_lane_updates -> lane_updates input
     | Misc.Misc_lane_evidence ->
       (match Keeper_tool_descriptor.readonly_for_input descriptor ~input with
-       | Some true -> known L.Within unknown
+       (* A webhook's body. The handler names the output it arrived at. *)
+       | Some true -> known L.Within At_handler
        (* Evidence can be delivered to other Keepers. *)
        | Some false | None -> known L.Hands_off nothing)
     (* Observing asks the Add-on's worker to act. *)

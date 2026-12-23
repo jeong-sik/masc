@@ -198,6 +198,46 @@ let the_same_answer_arrives_once () =
          (queued_answers ~base_path:config.Workspace.base_path ~keeper_name:asker)))
 ;;
 
+(* A reply can repeat what others wrote in the session it came from, so it
+   names them. A turn that ended without one repeats nothing and names nobody.
+   The answer delivered again, after that session read more, is still the one
+   the asker has. *)
+let the_answer_names_whose_words_it_can_repeat () =
+  with_workspace (fun config ->
+    ensure_keeper config ~keeper_name:asker;
+    let base_path = config.Workspace.base_path in
+    let ok = function
+      | Ok () -> ()
+      | Error detail -> fail detail
+    in
+    let deliver ?(terminal = Event_queue.Delegate_replied "the answer") operation_id =
+      ok (Wake.deliver ~base_path ~asked_by:asker ~operation_id ~delegate ~terminal ())
+    in
+    let names what operation_id expected =
+      match
+        List.filter
+          (fun (_, (completion : Event_queue.delegate_completion)) ->
+             String.equal completion.dc_operation_id operation_id)
+          (queued_answers ~base_path ~keeper_name:asker)
+      with
+      | [ (_, completion) ] -> check bool what true (completion.dc_writers = Some expected)
+      | rows -> failf "%s: the asker has %d answers" what (List.length rows)
+    in
+    deliver "before";
+    let session = Masc.Keeper_session_record.place ~base_path ~keeper_name:delegate in
+    let stranger = Outside_text_laws.Discord_account "user-1" in
+    Masc_test_deps.start_session_record session;
+    ok (Masc.Keeper_session_record.enter session [ stranger ]);
+    deliver "after";
+    deliver "before";
+    deliver ~terminal:Event_queue.Delegate_no_reply "silent";
+    deliver ~terminal:(Event_queue.Delegate_failed "provider timed out") "failed";
+    names "the session's record" "after" [ stranger ];
+    names "a turn without a reply" "silent" [];
+    names "a turn that failed" "failed" [];
+    names "a session without a record" "before" [ Outside_text_laws.Unknown_writer ])
+;;
+
 (* The wake is only worth anything if the turn can read what arrived. This is
    the arm that decides it: the answer has no Board post behind its id, and
    the block that renders a row's title and preview is the Board Activity one.
@@ -479,6 +519,7 @@ let the_answer_survives_a_round_trip () =
          { Event_queue.dc_operation_id = operation_id
          ; dc_keeper = delegate
          ; dc_terminal = terminal
+         ; dc_writers = None
          }
        in
        let stimulus : Event_queue.stimulus =
@@ -689,6 +730,10 @@ let () =
       , [ test_case "the reply reaches the asker" `Quick reply_reaches_the_asker
         ; test_case "a failure reaches the asker" `Quick failure_reaches_the_asker
         ; test_case "the same answer arrives once" `Quick the_same_answer_arrives_once
+        ; test_case
+            "the answer names whose words it can repeat"
+            `Quick
+            the_answer_names_whose_words_it_can_repeat
         ; test_case "ready answers pass ambient backlogs without reordering earlier urgent work"
             `Quick answer_is_selected_before_ambient_backlog
         ] )

@@ -1399,6 +1399,37 @@ let test_private_reads_survive_retirement () = with_fixture (fun env _sw config 
   check Alcotest.int "historical inspection excludes private bindings" 0
     (unwrap (call foreign Runtime.Inspect []) |> member "instances" |> Yojson.Safe.Util.to_list |> List.length))
 
+(* The Keeper's own handler, so what it shows and whose text that is come out
+   of one read. *)
+let test_a_lane_read_names_the_installation_it_shows () =
+  with_fixture (fun env _sw config dir _state ->
+    let keeper = "lane-reader" and clock = Eio.Stdenv.clock env in
+    let meta = unwrap (Masc_test_deps.meta_of_json_fixture
+      (`Assoc ["name",`String keeper;"trace_id",`String ("trace-" ^ keeper)])) in
+    let id = attach config dir "good" in
+    await clock (fun () -> int "observation_seq" (instance config id) = 1);
+    let read name fields =
+      let result : Keeper_tool_execution.t =
+        Keeper_tool_in_process_runtime.handle_masc_misc_with_outcome ~config ~meta
+          ~source_context:None ~continuation_channel:None ~name ~args:(`Assoc fields) () in
+      match result.read_writers with
+      | None -> fail (name ^ " named no writer")
+      | Some writers -> List.map (fun writer ->
+          Yojson.Safe.to_string (Outside_text_writer.identity_to_json writer)) writers in
+    let unknown = {|{"kind":"unknown"}|} in
+    let shown tool = Yojson.Safe.to_string (`Assoc ["kind",`String "addon_output";
+      "installation",`String id;"output",`String tool]) in
+    let names_it stage = List.iter (fun tool ->
+      check (Alcotest.list string) (stage ^ ": " ^ tool) [unknown;shown tool]
+        (read tool ["instance_id",`String id])) ["masc_lane_inspect";"masc_lane_slice"] in
+    names_it "a running installation";
+    check (Alcotest.list string) "a listing holds no Add-on text" [unknown]
+      (read "masc_lane_inspect" []);
+    detach config id;
+    await_phase clock config id "detached";
+    Runtime.For_testing.reset ();
+    names_it "its records after a restart")
+
 let test_mcp_attributed_name_is_not_private_lane_authority () =
   with_fixture (fun env sw config dir _state ->
     let owner = "mcp-private-owner" and foreign = "mcp-foreign-owner" in
@@ -2155,7 +2186,9 @@ let test_tool_exports_bind_live_incarnations () = with_fixture (fun env sw confi
   check bool "cached descriptor remains Serial" true
     (descriptor.execution = Keeper_tool_descriptor.Ordinary Keeper_tool_descriptor.Serial);
   let call handle = Runtime.call_exported_tool ~config ~access ~reserved:[] ~export:handle ~arguments:(`Assoc []) in
-  let unrelated_owner = Lane_addon_tool_export.create_owner ~instance_id:handle.instance_id in
+  let unrelated_owner = Lane_addon_tool_export.create_owner
+      ~installation_id:(Lane_addon_tool_export.installation_id handle.owner)
+      ~instance_id:handle.instance_id in
   let unrelated = Lane_addon_tool_export.create ~owner:unrelated_owner ~tool:handle.tool in
   check bool "equal ids and Tool objects cannot substitute a worker start" false
     (Lane_addon_tool_export.equal_owner handle.owner unrelated.owner);
@@ -2951,6 +2984,8 @@ let () = run "Lane Add-on runtime" ["optional extension", [
   test_case "Broadcast intention and failed commit retain exact evidence" `Quick
     test_broadcast_pending_commit_recovers_same_identity;
   test_case "private read ownership survives retirement and restart" `Quick test_private_reads_survive_retirement;
+  test_case "a lane read names the installation it shows" `Quick
+    test_a_lane_read_names_the_installation_it_shows;
   test_case "MCP attribution never grants private Lane authority" `Quick
     test_mcp_attributed_name_is_not_private_lane_authority;
   test_case "a human MSX press wakes machine watchers exactly once" `Quick

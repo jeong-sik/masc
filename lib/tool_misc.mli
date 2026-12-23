@@ -66,6 +66,27 @@ val dispatch :
     in a typed [Effect_outcome_unknown] failure without repeating Runtime or
     inferring delivery completion from evidence publication. *)
 
+(** The Lane tools whose answer can hold what an Add-on put out. *)
+type lane_read =
+  | Lane_updates  (** [masc_lane_updates], whatever its operation *)
+  | Lane_inspect
+  | Lane_slice
+  | Lane_action_status
+  | Lane_evidence
+
+val read_lane :
+  ?lane_access:Lane_addon_sources.access ->
+  ?keeper_caller:Keeper_access.caller ->
+  ?judged_keeper:Keeper_id.Keeper_name.t ->
+  context -> lane_read -> name:string ->
+  args:Yojson.Safe.t -> Tool_result.result * Outside_text_writer.identity list
+(** The result {!dispatch} gives for the tool [name], with whose text it
+    holds: {!Outside_text_laws.addon_writers} of the installations and
+    outputs it shows. An update and a webhook name the output they came from;
+    rows and receipts read by instance name the tool instead. A read that
+    shows none, or that failed, names an unknown writer. Rows kept as
+    evidence are not shown, so that answer names nobody. *)
+
 val register_dashboard_handler :
   (tool_name:string ->
    start_time:Tool_timing.started ->

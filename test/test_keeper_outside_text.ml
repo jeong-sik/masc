@@ -770,6 +770,47 @@ let test_discord_sender () =
   | Run -> fail "the bot's contribution requires review"
 ;;
 
+(* The operator writes to Beta in Slack, and Luna hands Beta work. Luna has no
+   Slack app, or one the operator registered through an account of another
+   workspace. A reply brings the operator's words as the operator's, and a
+   stranger's as a stranger's. *)
+let test_delegated_reply ~own_app () =
+  with_slack @@ fun () ->
+  with_session ~writers:{|"guest", "stranger", "bot"|}
+  @@ fun ~clock:_ ~(installation : F.t) ~turn ~restart:_ ~place ~write:_ ->
+  let delegate = "beta" and team = "T0TEAM1" and operator = "U0OPERATOR" in
+  let base_path = installation.base_path in
+  F.register_operator_keeper installation delegate;
+  ignore (F.register_slack_owner installation ~keeper:delegate
+    ~owner:installation.admin_user_id ~team ~user:operator ~app_id:"A0BETA");
+  if own_app then register_owner installation ~team:"T0TEAM2" ~owner:"U0OPERATOR2";
+  let session = Record.place ~base_path ~keeper_name:delegate in
+  Masc_test_deps.start_session_record session;
+  let reply_after operation_id user =
+    ok (Record.enter session [L.Slack_account (Some team, user)]);
+    ok (Keeper_delegate_completion_wake.deliver ~base_path ~asked_by:keeper_name ~operation_id
+          ~delegate ~terminal:(Keeper_event_queue.Delegate_replied "done") ());
+    let brought (row : Keeper_event_queue.stimulus) =
+      match row.payload with
+      | Keeper_event_queue.Delegate_completed answer ->
+        L.entry_writers (L.Carried_row answer.dc_writers)
+      | _ -> fail "only replies were queued"
+    in
+    let queue = ok (Keeper_event_queue_persistence.load_result ~base_path ~keeper_name) in
+    ok (Record.enter place (List.concat_map brought (Keeper_event_queue.to_list queue)))
+  in
+  let asks () =
+    match Outside.check turn ~identity_tool_index ~tool_name ~input with
+    | Ask _ -> true
+    | Run -> false
+    | Reject detail -> fail detail
+  in
+  reply_after "first" operator;
+  check bool "asks about the operator's words" false (asks ());
+  reply_after "second" "U0STRANGER";
+  check bool "asks about a stranger's words beside them" true (asks ())
+;;
+
 let test_chat () =
   with_session @@ fun ~clock ~(installation : F.t) ~turn ~restart:_ ~place ~write:_ ->
   ok (Record.enter place [L.Bot_app "B1"]);
@@ -1195,6 +1236,10 @@ let () =
                     test_conversation_older_than_its_record
                 ; test_case "an answer in the same conversation asks where a row names it" `Quick
                     test_an_answer_here_asks
+                ; test_case "a reply brings the operator's words to a Keeper without an app" `Quick
+                    (test_delegated_reply ~own_app:false)
+                ; test_case "a reply brings them to a Keeper of the operator's other account" `Quick
+                    (test_delegated_reply ~own_app:true)
                 ; test_case "verified operator observation" `Quick test_slack_observation
                 ; test_case "ordinary Slack owner approvals" `Quick (test_auto_owner ~rechecking:false)
                 ; test_case "the app rechecks between admission and tool setup" `Quick

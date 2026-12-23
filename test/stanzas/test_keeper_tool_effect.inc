@@ -15,4 +15,5 @@
   masc.keeper_tool_name
   masc.keeper_types_profile_sandbox
   masc.outside_text_laws
+  mcp_protocol
   yojson))

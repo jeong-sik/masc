@@ -123,6 +123,10 @@ val requests_background : Yojson.Safe.t -> bool
     [run_in_background] to [true]. Arguments {!of_json} refuses are [false]
     here, so the foreground handler answers them with its own error. *)
 
+val reads_stored_result : Yojson.Safe.t -> bool
+(** [true] iff {!of_json} accepts the arguments and they name a
+    [stdin_result]. A call {!of_json} refuses runs nothing and reads nothing. *)
+
 val validate : execute_input -> (unit, validation_error) result
 (** Run all structural checks against [input].  Returns [Ok ()] on
     success, or the first {!validation_error} encountered.  No argv token is

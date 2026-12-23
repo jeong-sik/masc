@@ -787,6 +787,49 @@ let test_discord_server_lists_join_ids_and_names () =
   | Error _ -> ()
   | Ok _ -> fail "a list item without an id is not a server list"
 
+(* A live Discord read hands over who wrote what it shows. A preview under an
+   account's message, a counted reaction and a forwarded copy come without a
+   writer, and so does whatever a server list names. *)
+let test_discord_live_read_names_its_writers () =
+  let module L = Outside_text_laws in
+  let check_writers label mode data expected =
+    match
+      Masc.Keeper_tool_in_process_runtime.For_testing.discord_live_read_writers ~mode
+        (Yojson.Safe.from_string data)
+    with
+    | Ok writers -> check bool label true (writers = expected)
+    | Error message -> fail (label ^ ": " ^ message)
+  in
+  check_writers "each message names its author" "messages"
+    {|[{"id":"1","author":{"id":"11"},"content":"a","embeds":[],"reactions":[]},
+       {"id":"2","author":{"id":"12","bot":true},"content":"b","embeds":[{"type":"rich"}]},
+       {"id":"3","author":{"id":"13"},"webhook_id":"13","content":"c"}]|}
+    [ L.Discord_account "11"; L.Bot_app "12"; L.Bot_app "13" ];
+  check_writers "a quoted message names its own author" "messages"
+    {|[{"id":"4","author":{"id":"12","bot":true},"content":"b",
+        "referenced_message":{"id":"1","author":{"id":"11"},"content":"a"}}]|}
+    [ L.Bot_app "12"; L.Discord_account "11" ];
+  check_writers "what comes without a writer is anyone's" "messages"
+    {|[{"id":"5","author":{"id":"11"},"embeds":[{"type":"article"}]},
+       {"id":"6","author":{"id":"12","bot":true},"reactions":[{"count":2}]},
+       {"id":"7","author":{"id":"14"},"message_snapshots":[{"message":{"content":"a"}}]},
+       {"id":"8","content":"no author"}]|}
+    [ L.Discord_account "11"
+    ; L.Unknown_writer
+    ; L.Bot_app "12"
+    ; L.Unknown_writer
+    ; L.Discord_account "14"
+    ; L.Unknown_writer
+    ; L.Unknown_writer
+    ];
+  check_writers "each member is an account" "members"
+    {|[{"user":{"id":"11"},"nick":"n"},{"user":{"id":"12","bot":true}}]|}
+    [ L.Discord_account "11"; L.Bot_app "12" ];
+  check_writers "one member is an account" "member" {|{"user":{"id":"11"}}|}
+    [ L.Discord_account "11" ];
+  check_writers "a channel does not say who named it" "channel" {|{"id":"33","name":"a"}|}
+    [ L.Unknown_writer ]
+
 let test_discord_surface_read_channel_selection_causes () =
   with_exec_fixture
     "keeper_surface_read_channel_selection_causes"
@@ -9129,6 +9172,8 @@ let () =
         test_slack_thread_read_rest_errors_map_to_codes;
       test_case "Discord server lists join ids and names" `Quick
         test_discord_server_lists_join_ids_and_names;
+      test_case "a live Discord read names its writers" `Quick
+        test_discord_live_read_names_its_writers;
       test_case "missing file is failure" `Quick
         test_execute_with_outcome_missing_file_is_failure;
       test_case "initializing recovery isolates only publication writes" `Quick

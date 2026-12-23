@@ -859,6 +859,7 @@ let () =
       { dc_operation_id = "operation-1"
       ; dc_keeper = "delegate"
       ; dc_terminal = Delegate_replied "ok"
+      ; dc_writers = None
       }
   in
   (* Reply-route parity: every continuation-bearing wake serializes its exact
@@ -1382,6 +1383,7 @@ let () =
                { dc_operation_id = "operation-2"
                ; dc_keeper = "delegate"
                ; dc_terminal = Delegate_failed "denied"
+               ; dc_writers = None
                }
          }
   in
@@ -2211,6 +2213,41 @@ let () =
          (rewrite_terminal (fun fields ->
             ("message", `String "conflicting message") :: fields)))
     ~expected_detail:None;
+  assert_strict_persisted_rejected
+    ~label:"unreadable-writers"
+    ~rewrite:
+      (rewrite_delegate_payload
+         ~label:"unreadable writers"
+         (fun fields -> ("writers", `List [ `String "user-1" ]) :: fields))
+    ~expected_detail:(Some "writer identity");
+
+  (* A row stored without writers reads as one nobody recorded, and is written
+     back byte for byte: a source reference is the hash of the encoded row. *)
+  let read_answer encoded =
+    match stimulus_of_yojson encoded with
+    | Ok ({ payload = Delegate_completed answer; _ } as row) -> row, answer
+    | Ok _ -> Alcotest.fail "the answer decoded as another payload"
+    | Error detail -> Alcotest.fail detail
+  in
+  let stored_without_writers =
+    {|{"post_id":"keeper-delegate:operation-1","urgency":"normal","arrived_at_unix":11.0,"payload":{"kind":"keeper_delegate_completed","operation_id":"operation-1","keeper":"delegate","terminal":{"kind":"replied","message":"ok"}}}|}
+  in
+  let row, answer = read_answer (Yojson.Safe.from_string stored_without_writers) in
+  Alcotest.(check bool) "nobody recorded the writers" true (Option.is_none answer.dc_writers);
+  Alcotest.(check string) "the row keeps its bytes" stored_without_writers
+    (Yojson.Safe.to_string (stimulus_to_yojson row));
+  let writers =
+    [ Outside_text_laws.Discord_account "user-1"
+    ; Outside_text_laws.Slack_account (None, "U1")
+    ; Outside_text_laws.Unknown_writer
+    ]
+  in
+  let _, named =
+    read_answer
+      (stimulus_to_yojson
+         { row with payload = Delegate_completed { answer with dc_writers = Some writers } })
+  in
+  Alcotest.(check bool) "the writers survive the queue" true (named.dc_writers = Some writers);
 
   (* --- Durable snapshot load preserves one row per exact stimulus identity. --- *)
   let base_path = temp_dir "keeper-event-queue-load-dedup" in

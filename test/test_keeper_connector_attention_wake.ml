@@ -368,7 +368,7 @@ let test_an_observed_post_names_its_writer () =
   let meta = make_meta "conn-keeper" in
   let kinds item =
     let event = WO.pending_board_event_of_external_attention ~meta item in
-    Masc.Keeper_unified_prompt.autonomous_user_message_writers
+    Masc.Keeper_unified_prompt.pending_event_writers
       { quiet_obs with pending_board_events = [ event ] }
     |> List.map (fun identity ->
       Yojson.Safe.to_string (Masc.Outside_text_writer.identity_to_json identity))
@@ -397,8 +397,24 @@ let test_an_observed_post_names_its_writer () =
     named (Masc.Outside_text_writer.slack_writer ~team_id:None ~user_id:None ~bot_id:None)
   in
   check (list string) "a post whose saved facts cannot be read" unknown
-    (kinds (slack_item "not json"));
-  check (list string) "a post of another connector" unknown (kinds (external_attention_item ()))
+    (kinds (slack_item "not json"))
+
+(* The row of a Discord message keeps the account that posted it, so the turn
+   it wakes names that writer. A row without an account cannot. *)
+let test_a_waking_message_names_its_writer () =
+  let module L = Outside_text_laws in
+  let writers item =
+    Masc.Keeper_unified_prompt.pending_event_writers
+      { quiet_obs with
+        WO.pending_board_events =
+          [ WO.pending_board_event_of_external_attention ~meta:(make_meta "conn-keeper") item ]
+      }
+  in
+  let item = external_attention_item () in
+  check bool "a Discord message" true (writers item = [ L.Discord_account "user-1" ]);
+  check bool "a Discord message without an account" true
+    (writers { item with A.actor = { item.A.actor with A.actor_id = None } }
+     = [ L.Unknown_writer ])
 
 let () =
   init_runtime_default_for_tests ();
@@ -422,5 +438,7 @@ let () =
             test_a_post_that_calls_the_owner_is_told_apart
         ; test_case "an observed post names its writer" `Quick
             test_an_observed_post_names_its_writer
+        ; test_case "a waking message names its writer" `Quick
+            test_a_waking_message_names_its_writer
         ] )
     ]

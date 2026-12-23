@@ -503,6 +503,8 @@ let compare_stimulus_payload (left : stimulus_payload) (right : stimulus_payload
       (String.compare l.wmsg_request_id r.wmsg_request_id)
       (fun () -> String.compare l.wmsg_from r.wmsg_from)
   | Delegate_completed l, Delegate_completed r ->
+    (* Without [dc_writers]: the delegate's session can read more between two
+       deliveries of one answer. *)
     compare_chain
       (String.compare l.dc_operation_id r.dc_operation_id)
       (fun () ->

@@ -84,7 +84,8 @@ val misc : Keeper_tool_descriptor.t -> Yojson.Safe.t -> t
     some of its tools the input: Lane updates and the play room by their typed
     request, Lane evidence by the descriptor's read-only judgment of the
     input. [masc_ask] is [At_handler] in kind: the handler resolves where the
-    question goes. *)
+    question goes. A Lane read is [At_handler] in writers: the handler names
+    the Add-ons whose text it shows. *)
 
 (** {1 Tools a handler tells apart by input} *)
 

@@ -947,7 +947,12 @@ let test_a_waiting_row_names_the_turn_that_wrote_its_message () =
   brought "the answer to a delegation, whose request notes no turn" [ "-" ]
     { (waiting due) with
       event_kind =
-        Keeper_world_observation.Delegate_completed (Keeper_event_queue.Delegate_replied "done")
+        Keeper_world_observation.Delegate_completed
+          { Keeper_event_queue.dc_operation_id = "operation-1"
+          ; dc_keeper = "delegate"
+          ; dc_terminal = Keeper_event_queue.Delegate_replied "done"
+          ; dc_writers = None
+          }
     }
 ;;
 

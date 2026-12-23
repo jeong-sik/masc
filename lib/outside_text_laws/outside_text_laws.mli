@@ -1,7 +1,13 @@
 
 val negb : bool -> bool
 
+val fst : ('a1 * 'a2) -> 'a1
+
+val snd : ('a1 * 'a2) -> 'a2
+
 val app : 'a1 list -> 'a1 list -> 'a1 list
+
+val map : ('a1 -> 'a2) -> 'a1 list -> 'a2 list
 
 val existsb : ('a1 -> bool) -> 'a1 list -> bool
 
@@ -19,6 +25,11 @@ type ('p, 's) identity =
 | Addon_output of 's * 's
 | Workspace
 | Unknown_writer
+
+type poster =
+| This_bot
+| App
+| Account
 
 type 'p principal =
 | Person of 'p
@@ -217,13 +228,29 @@ val answered_by :
   -> 'a3 rules_state -> ('a1, 'a2) record_state -> ('a2 -> 'a2 -> 'a1
   account_fact) -> 'a1 principal -> effect_kind -> answerer
 
+val carried : ('a1, 'a2) record_state -> ('a1, 'a2) identity list
+
 val tool_effect : ('a1, 'a2) tool_ref -> effect_kind
 
 val tool_writers : ('a1, 'a2) tool_ref -> ('a1, 'a2) identity list
 
-val command_writers : bool -> ('a1, 'a2) identity list
+val command_writers : bool -> bool -> ('a1, 'a2) identity list
 
 val entry_writers : ('a1, 'a2) entry -> ('a1, 'a2) identity list
+
+val poster_of : bool -> bool -> bool -> poster
+
+val discord_writer : (poster * 'a2) option -> ('a1, 'a2) identity
+
+val handed_as :
+  ('a2 -> 'a2 -> 'a1 account_fact) -> ('a1, 'a2) identity -> ('a1, 'a2)
+  identity
+
+val handed_record :
+  ('a2 -> 'a2 -> 'a1 account_fact) -> ('a1, 'a2) record_state -> ('a1, 'a2)
+  identity list
+
+val addon_writers : ('a2 * 'a2) list -> ('a1, 'a2) identity list
 
 val principal_of : 'a1 speaker -> 'a1 principal
 

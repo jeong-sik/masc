@@ -95,6 +95,7 @@
   masc_process
   masc.agent_core.digest
   masc.keeper_event_queue_transition_laws
+  masc.outside_text_identity
   masc.patchbay
   masc.runtime_walk_laws
   masc.secret_patterns

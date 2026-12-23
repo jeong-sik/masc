@@ -9,15 +9,13 @@ type unread =
   | Original_untyped
   | Deadline_exceeded
 
-type poster = This_bot | App | Account
-
 type reply =
   | Not_a_reply
   | Reply of
       { message_id : string
       ; author_id : string
       ; author_name : string option
-      ; poster : poster
+      ; poster : Outside_text_laws.poster
       ; content : string
       ; display : Discord_message_body.t
       ; notes : string list
@@ -104,48 +102,39 @@ let place_names ~recall mentions =
 ;;
 
 let reply_of_referenced ~recall ~referenced ~message_id ~bot_user_id ~keeper_name =
-  match field "author" referenced with
+  match Outside_text_writer.discord_author ~bot_user_id referenced with
   | None -> Reply_target_not_returned { message_id }
-  | Some author ->
-    (match string_field "id" author with
-     | None -> Reply_target_not_returned { message_id }
-     | Some author_id ->
-       let self : Connector_self_mention.t =
-         match bot_user_id with
-         | None -> Connector_self_mention.Bot_user_id_unknown
-         | Some bot_user_id ->
-           Connector_self_mention.Bound_keeper { bot_user_id; keeper_name }
-       in
-       let raw_content =
-         match field "content" referenced with
-         | Some (`String content) -> content
-         | _ -> ""
-       in
-       let poster =
-         if bot_user_id = Some author_id then This_bot
-         else if field "bot" author = Some (`Bool true)
-                 || Option.is_some (string_field "webhook_id" referenced)
-         then App
-         else Account
-       in
-       let display, files, notes = Discord_message_body.read_quote referenced in
-       Reply
-         { message_id
-         ; author_id
-         ; author_name = Discord_gateway_state.user_display_name author
-         ; poster
-         ; content =
-             Discord_gateway_state.render_content
-               ~self
-               ~resolved_mentions:
-                 (place_names
-                    ~recall
-                    (Discord_gateway_state.resolved_mentions_of_message referenced))
-               raw_content
-         ; display
-         ; notes
-         ; attachment_names = List.map (fun file -> (Discord_attachment.metadata file).ia_filename) files
-         })
+  | Some (poster, author_id) ->
+    let self : Connector_self_mention.t =
+      match bot_user_id with
+      | None -> Connector_self_mention.Bot_user_id_unknown
+      | Some bot_user_id ->
+        Connector_self_mention.Bound_keeper { bot_user_id; keeper_name }
+    in
+    let raw_content =
+      match field "content" referenced with
+      | Some (`String content) -> content
+      | _ -> ""
+    in
+    let display, files, notes = Discord_message_body.read_quote referenced in
+    Reply
+      { message_id
+      ; author_id
+      ; author_name =
+          Option.bind (field "author" referenced) Discord_gateway_state.user_display_name
+      ; poster
+      ; content =
+          Discord_gateway_state.render_content
+            ~self
+            ~resolved_mentions:
+              (place_names
+                 ~recall
+                 (Discord_gateway_state.resolved_mentions_of_message referenced))
+            raw_content
+      ; display
+      ; notes
+      ; attachment_names = List.map (fun file -> (Discord_attachment.metadata file).ia_filename) files
+      }
 ;;
 
 let reply_of ~recall ~bot_user_id ~keeper_name message =
@@ -224,19 +213,15 @@ let one_line value =
 let reply_lines ~message_id:replying = function
   | Not_a_reply -> []
   | Reply { message_id; author_id; author_name; poster; content; display; notes; attachment_names } ->
-    let writer =
-      match poster with
-      | This_bot | App -> Outside_text_laws.Bot_app author_id
-      | Account -> Outside_text_laws.Discord_account author_id
-    in
+    let writer = Outside_text_laws.discord_writer (Some (poster, author_id)) in
     let author =
       match poster with
-      | This_bot ->
+      | Outside_text_laws.This_bot ->
         (* One bot account posts for every Keeper bound to it, for operator
            replies and for notices. *)
         "a message this bot account posted (it may be yours, an operator's or another \
          Keeper's)"
-      | App | Account ->
+      | Outside_text_laws.App | Outside_text_laws.Account ->
         Printf.sprintf
           "a message by %s (user_id %s)"
           (match author_name with
@@ -251,9 +236,10 @@ let reply_lines ~message_id:replying = function
     in
     let body =
       match poster with
-      | This_bot | App -> body (Discord_message_body.append ~content display)
-      | Account when Discord_message_body.is_empty display -> body content
-      | Account ->
+      | Outside_text_laws.This_bot | Outside_text_laws.App ->
+        body (Discord_message_body.append ~content display)
+      | Outside_text_laws.Account when Discord_message_body.is_empty display -> body content
+      | Outside_text_laws.Account ->
         let extra = Discord_message_body.append ~content:"" display in
         body content
         @ [ note "[Discord preview or media, writer unknown]" ]

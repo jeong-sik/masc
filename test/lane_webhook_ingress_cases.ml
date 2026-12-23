@@ -668,7 +668,7 @@ sources=[]
         check bool "another person's Keeper of the same name cannot read the signed body" true
           (Option.is_none (Store.owned_body ~config:replacement_config ~access:(Keeper target) ~event_id
                            |> ok Fun.id))));
-    let read_tool keeper =
+    let read_lane keeper =
       let tool_name = Tool_schemas_misc.misc_tool_name Misc_lane_evidence in
       let desc,args =
         match Keeper_tool_descriptor_resolution.validated_descriptor_and_input_for_tool_call
@@ -677,9 +677,20 @@ sources=[]
         | Some (Error _) -> fail "the Keeper evidence schema refused its webhook input"
         | None -> fail "the Lane evidence tool is not offered to the Keeper" in
       let ctx : Tool_misc.context = {config;agent_name="spoofed-session-name";help_schemas=[]} in
-      match Tool_misc.dispatch ~lane_access:(Lane_addon_sources.Keeper keeper) ctx ~name:desc.internal_name ~args with
-      | Some result -> result
+      let lane_access = Lane_addon_sources.Keeper keeper and name = desc.internal_name in
+      match Tool_misc.dispatch ~lane_access ctx ~name ~args with
+      | Some result -> result, snd (Tool_misc.read_lane ~lane_access ctx Tool_misc.Lane_evidence ~name ~args)
       | None -> fail "the Lane evidence tool has no runtime handler" in
+    let read_tool keeper = fst (read_lane keeper) in
+    let named writers =
+      List.map (fun writer -> Yojson.Safe.to_string (Outside_text_writer.identity_to_json writer)) writers in
+    let unknown = {|{"kind":"unknown"}|} in
+    let arrived_at = [ unknown; Yojson.Safe.to_string (`Assoc ["kind",`String "addon_output";
+      "installation",`String installation; "output",`String port]) ] in
+    check (list string) "a read of the body names the output it arrived at beside an unknown writer"
+      arrived_at (named (snd (read_lane target)));
+    check (list string) "a refused read names an unknown writer alone" [ unknown ]
+      (named (snd (read_lane stranger)));
     (match read_tool target, read_tool stranger with
      | Tool_result.Completed result, Tool_result.Failed _ ->
          check bool "the cable's Keeper reads the original payload with that ID" true
@@ -703,12 +714,14 @@ sources=[]
     (match protocol, read_tool target, row_of ~reader:target ~held_by:target event_id with
      | Config.Masc_v1, Tool_result.Completed result, (_, Some received) ->
          check bool "the row carries what the tool answers" true
-           (Yojson.Safe.from_string received = result.data)
+           (Yojson.Safe.from_string received.Keeper_world_observation.quoted_text = result.data);
+         check (list string) "and names the writers that answer names" arrived_at
+           (named received.quoted_writers)
      | Config.Masc_v1, _, _ -> fail "the row of the cable's Keeper lacks the webhook"
      | _, _, (_, received) ->
-         check (option string) "an outside service's body stays behind the tool" None received);
-    check (option string) "a Keeper the cable did not reach sees no body" None
-      (snd (row_of ~reader:stranger ~held_by:target event_id));
+         check bool "an outside service's body stays behind the tool" true (Option.is_none received));
+    check bool "a Keeper the cable did not reach sees no body" true
+      (Option.is_none (snd (row_of ~reader:stranger ~held_by:target event_id)));
     let rotated = "rotated-fixture-key-with-at-least-32-bytes" in replace_key rotated;
     let second,ack = post ~key:rotated ~timestamp:(now+1) body in
     check int "a currently authenticated retry after key rotation retains original work" 202 second;
@@ -967,7 +980,7 @@ sources=[]
     let long_event = response_field "event_id" ack in
     await clock (fun () -> holds target long_event);
     let sentence,received = row_of ~reader:target ~held_by:target long_event in
-    check (option string) "a long webhook stays behind its ID" None received;
+    check bool "a long webhook stays behind its ID" true (Option.is_none received);
     check bool "and the row names that ID" true
       (match Str.search_forward (Str.regexp_string long_event) sentence 0 with
        | (_ : int) -> true

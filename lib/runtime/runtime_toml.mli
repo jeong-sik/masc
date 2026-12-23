@@ -98,9 +98,3 @@ val shipped_typesafeai : unit -> (Runtime_schema.typesafeai, parse_error list) r
 (** What a runtime.toml without a [\[typesafeai\]] table means: that table of
     the runtime.toml this masc build carries. *)
 
-val ignored_legacy_keys : string -> string list
-(** Dotted paths of the legacy keys this text still carries -- e.g.
-    ["models.gpt-5.max-prompt-bytes"] -- which {!parse_string} now reads past
-    without a value. Empty when the text parses without them or does not
-    parse at all. A save names them in its warning rather than refusing the
-    edit (#45985). *)

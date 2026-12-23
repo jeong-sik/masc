@@ -9,10 +9,6 @@ val exact_non_empty_string_opt_field :
   Otoml.t ->
   string -> (string option, parse_error list) result
 
-val legacy_model_capability_keys : string list
-
-val legacy_model_keys : string list
-
 val thinking_control_format_key : string
 (** The capability that says how a wire switches reasoning on and off. *)
 

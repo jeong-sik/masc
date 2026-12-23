@@ -9,6 +9,7 @@
  */
 
 import { html, lazy } from '../../lib/html'
+import { NAV_SUBTAB_COPY, resolveCopy } from '../../lib/copy'
 import { isEditableTarget, isImeComposing } from '../../lib/keyboard'
 import {
   Suspense,
@@ -2182,7 +2183,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
 
   return html`
     <div ref=${rootRef} className="ov ov--split" data-testid="runtime-addons-tab">
-      <h1 className="sr-only">Add-ons</h1>
+      <h1 className="sr-only">${resolveCopy(NAV_SUBTAB_COPY.addons)}</h1>
 
       ${rackError && html`
         <div role="alert" className="ap-error wka-h">

@@ -6,6 +6,7 @@ import {
   BellRing, ChartColumn, Columns3, PanelTopClose, PanelTopOpen, ListChecks, ArrowDownLeft, ArrowUpRight, ArrowDownWideNarrow, Cable, Check, ChevronDown, Clock3, FileCode2, Layers3, List, ListFilter, PanelsTopLeft, Search, Users, Webhook, Wrench, X,
 } from 'lucide-react'
 import { html } from '../../lib/html'
+import { NAV_ACCESS_COPY, resolveCopy } from '../../lib/copy'
 import { isDismissEscape, isEditableTarget, isImeComposing } from '../../lib/keyboard'
 import type { ConnectorTimelineTarget } from '../../routes/paths'
 import { changeRecovery, serviceKey, type ConnectorChanges } from './connector-change-feed'
@@ -641,7 +642,7 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
     <div className="ct-view" data-focused=${focused} data-layout=${mode} data-more=${moreFilters} data-compact=${compact} ref=${start}>
       <div className="ct-controls" ref=${bar}>
         <div className="ct-title">
-          <h2><${Clock3} size=${20} aria-hidden="true" />${linked ? '수발신 기록' : '커넥터 타임라인'}</h2>
+          <h1><${Clock3} size=${20} aria-hidden="true" />${linked ? '수발신 기록' : resolveCopy(NAV_ACCESS_COPY.connectorTimeline)}</h1>
           <span className="ct-count" aria-live="polite">${results.length.toLocaleString()}건</span>
           ${scopeSwitch}
           ${!linked && summaryKeepers.length > 0 && html`<button type="button" className="ct-summary" aria-pressed=${summaryOpen}

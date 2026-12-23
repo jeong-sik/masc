@@ -47,7 +47,7 @@
   background: var(--bg-1);
   border-bottom: 1px solid var(--line-1);
 }
-.cf-bar h2 { margin: 0; font-size: var(--fs-16); font-weight: 700; letter-spacing: -.02em; }
+.cf-bar h1 { margin: 0; font-size: var(--fs-16); font-weight: 700; letter-spacing: -.02em; }
 .cf-controls { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1); margin-inline-start: auto; }
 .cf-controls button { display: inline-flex; align-items: center; gap: var(--sp-1); color: var(--fg-2); font-size: var(--fs-13); }
 .cf-controls .ct-scope-switch button { border: 0; border-radius: var(--radius-sm); background: none; cursor: pointer; }
@@ -223,5 +223,5 @@ div.cf-notice { display: flex; flex-wrap: wrap; gap: 0 var(--sp-4); }
   .cf-body { gap: 0; }
   .cf-line { scroll-margin-top: 144px; }
   .cf-subjects li { padding-block: 0; }
-  .cf-bar h2, .cf-view .cf-head[data-from="list"] .cf-back, .cf-controls .ct-add span { display: none; }
+  .cf-bar h1, .cf-view .cf-head[data-from="list"] .cf-back, .cf-controls .ct-add span { display: none; }
 }

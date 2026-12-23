@@ -11,6 +11,7 @@
  */
 
 import { html } from '../../lib/html'
+import { NAV_SUBTAB_COPY, resolveCopy } from '../../lib/copy'
 import {
   Fragment,
   useCallback,
@@ -449,12 +450,7 @@ export function CandleTab(props: WorkspaceViewProps) {
   return html`
     <div ref=${rootRef} className="wk-scroll-body" data-testid="work-candle-tab">
       <div className="wk-toolbar">
-        <div>
-          <span className="wk-badge wk-badge--brass">Candle Economy</span>
-          <span className="wk-caption-inline">
-            Goal 완료 보상 화폐 · 초상화 장신구 전용
-          </span>
-        </div>
+        <h1 className="wk-pane-title">${resolveCopy(NAV_SUBTAB_COPY.candle)}</h1>
         <${RefreshButton} onRefresh=${() => loadLedger('manual')} />
       </div>
 

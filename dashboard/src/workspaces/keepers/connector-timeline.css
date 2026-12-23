@@ -21,7 +21,7 @@
   container: connector-feed / inline-size;
 }
 .ct-view button, .ct-view input, .ct-view select { font-family: inherit; }
-.ct-title, .ct-title h2, .ct-actions, .ct-options, .ct-search, .ct-picked, .ct-panel-head, .ct-dates, .ct-line,
+.ct-title, .ct-title h1, .ct-actions, .ct-options, .ct-search, .ct-picked, .ct-panel-head, .ct-dates, .ct-line,
 .ct-controls button, .ct-line button, .ct-row .ct-keeper, .ct-notice {
   display: flex;
   align-items: center;
@@ -37,8 +37,8 @@
   z-index: 4;
 }
 .ct-title { flex-wrap: wrap; margin-bottom: var(--sp-3); }
-.ct-title h2 { margin: 0; font-size: var(--fs-20, 20px); font-weight: 680; letter-spacing: -.03em; }
-.ct-title h2 svg, .ct-count { color: var(--info-fg); }
+.ct-title h1 { margin: 0; font-size: var(--fs-20, 20px); font-weight: 680; letter-spacing: -.03em; }
+.ct-title h1 svg, .ct-count { color: var(--info-fg); }
 .ct-count { color: var(--ct-muted); font-size: var(--fs-13); font-weight: 500; font-variant-numeric: tabular-nums; }
 .ct-actions { margin-inline-start: auto; flex-wrap: wrap; }
 .ct-options, .ct-dates, .ct-notice, .ct-line, .ct-picked { flex-wrap: wrap; }
@@ -228,7 +228,7 @@
   .ct-content { margin-bottom: var(--sp-3); }
 }
 @container connector-feed (max-width: 32rem) {
-  .ct-title h2 { font-size: var(--fs-16); }
+  .ct-title h1 { font-size: var(--fs-16); }
   .ct-controls { padding-block: 10px; }
   .ct-controls button, .ct-controls select { font-size: 12px; padding: 6px; gap: 4px; }
   .ct-options button > svg:first-child { display: none; }
@@ -365,7 +365,7 @@
   .ct-line .ct-go { margin-inline-start: 0; }
 }
 @container connector-feed (max-width: 22rem) {
-  .ct-title h2 svg { display: none; }
+  .ct-title h1 svg { display: none; }
   .ct-title { column-gap: 4px; }
   .ct-options { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); }
   .ct-options .ct-search { grid-column: 1 / -1; margin-inline-end: 0; }
@@ -571,7 +571,7 @@
 }
 @container connector-feed (60rem <= width < 69rem) {
   .ct-view[data-focused="true"] .ct-title { gap: 4px; }
-  .ct-view[data-focused="true"] .ct-title h2 { font-size: var(--fs-16); }
+  .ct-view[data-focused="true"] .ct-title h1 { font-size: var(--fs-16); }
   .ct-view[data-focused="true"] .ct-title button { padding-inline: 6px; }
 }
 @media (max-height: 720px) {
@@ -591,7 +591,7 @@
   background: var(--info-fg);
 }
 @container connector-feed (max-width: 36rem) {
-  .ct-view[data-focused="true"] .ct-title :is(h2,.ct-count) {
+  .ct-view[data-focused="true"] .ct-title :is(h1,.ct-count) {
     position: absolute;
     width: 1px;
     height: 1px;

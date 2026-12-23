@@ -2453,6 +2453,8 @@ describe('workspaces/work', () => {
     refresh.click()
     await flushUi()
     expect(container.textContent).toContain('조회된 범위에 결정 기록이 없습니다.')
+    // The buttons stay the same elements, so the one just pressed keeps the focus.
+    expect(refresh.isConnected).toBe(true)
     expect(container.textContent).not.toContain('최근 24시간 내 처리된 결정 기록이 없습니다.')
 
     approvalBody = { data: { keeperToolApprovals: null } }

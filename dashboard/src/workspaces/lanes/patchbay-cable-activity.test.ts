@@ -33,6 +33,7 @@ describe('a cable at work', () => {
   it('names each Keeper whose running turn took its row, and for how long', () => {
     expect(formatCableWorkKo({}, 1_000)).toBeNull()
     expect(formatCableWorkKo({ turns: [] }, 1_000)).toBeNull()
+    expect(formatCableWorkKo({ turns: null }, 1_000)).toBeNull()
     expect(formatCableWorkKo({
       turns: [{ keeperName: 'builder', startedAt: 1_000 - 12 * 60 }, { keeperName: 'reviewer', startedAt: 1_002 }],
     }, 1_000)).toBe('지금 작업 중: builder(12분째), reviewer(0초째)')

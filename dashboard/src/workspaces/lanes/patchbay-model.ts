@@ -2304,7 +2304,7 @@ export function formatLastActivityKo(
   return subject.length > 0 ? `마지막 통과: ${subject} · ${rel}` : `마지막 통과: ${rel}`
 }
 
-/** `지금 작업 중: builder(12분째)`. Null when no running turn took a row the cable added. */
+/** `지금 작업 중: builder(12분째)`. Null when no running turn took a row the cable added, or none could be read. */
 export function formatCableWorkKo(cable: Pick<PatchbayCable, 'turns'>, nowSec: number): string | null {
   const turns = cable.turns ?? []
   if (turns.length === 0) return null

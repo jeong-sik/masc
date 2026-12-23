@@ -31,6 +31,10 @@ val startup_probe_error : ?retry_after_s:float -> http_error -> startup_probe_er
 
 val http_error_summary : http_error -> Say.t
 
+val http_error_reason : http_error -> Say.t
+(** What the server says went wrong, in its own words. {!http_error_summary}
+    when it says nothing. *)
+
 val server_starting_of_error : http_error -> Server_boot.step option option
 (** [Some step] when the server refused the request with [server_booting]
     because it is still starting; [step] is the boot step the refusal names,
@@ -38,6 +42,10 @@ val server_starting_of_error : http_error -> Server_boot.step option option
 
 val is_authorization_zone_uncertain : http_error -> bool
 (** [true] for the typed 503 refusal from an unavailable account store. *)
+
+val is_runtime_account_changed : http_error -> bool
+(** The server refused a login because the file has another one for the account by
+    now. *)
 
 val http_error_detail : http_error -> string
 
@@ -87,6 +95,13 @@ type 'a personal_memory_answer =
 type setup_login_origin =
   | Login_stream of { attempt : int }
   | Login_status of { login_id : string }
+
+type models_news =
+  | Login_told of Wire_model_login.told
+  | Login_ended of (unit, http_error) result
+  | Check_told of Wire_model_check.event
+  | Check_ended of (unit, http_error) result
+(** What the server says over the stream that the Models screen follows. *)
 
 type http_reply =
   (* Auth & Fleet & Pulse *)
@@ -423,6 +438,30 @@ type http_reply =
   (* Runtime *)
   | Reply_model_settings of (Wire_models.t, http_error) result
   | Reply_models of (Wire_models_answer.answer, http_error) result
+  | Reply_model_connections of (Wire_model_connections.t, http_error) result
+  | Reply_model_account_key of {
+      attempt : int;
+      result : (unit, http_error) result;
+    }
+  | Reply_model_login of {
+      attempt : int;
+      request : Wire_model_login.request;
+      result : (unit, http_error) result;
+    }
+  | Reply_model_login_state of {
+      attempt : int;
+      login : string;
+      result : (Wire_model_login.state, http_error) result;
+    }
+  | Reply_model_login_removal of {
+      attempt : int;
+      service : string;
+      result : (unit, http_error) result;
+    }
+  | Reply_model_listing of {
+      account : string;
+      result : (Wire_model_listing.answer, http_error) result;
+    }
   | Reply_runtime_accounts of
       (Wire_runtime.provider_usage_windows, http_error) result
   | Reply_keeper_costs of (Wire_runtime.keeper_costs_window, http_error) result
@@ -910,6 +949,9 @@ type t =
       attempt : int;  (** the start whose stream acknowledged the input *)
       login_id : string option;
     }
+  | Models_told of { epoch : Epoch.t; attempt : int; news : models_news }
+      (** [attempt] is that of the {!Cmd.Stream_model_login} or
+          {!Cmd.Stream_model_check} it answers. *)
   | Attachment_uploaded of {
       epoch : Epoch.t;
       target : Cmd.attachment_upload_target;

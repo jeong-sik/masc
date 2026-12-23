@@ -86,6 +86,11 @@ let seat = function
         ~about_ko:"Keeper가 그림을 그릴 때 부릅니다."
         ~about_en:"Called when a Keeper draws."
 
+let billing = function
+  | Subscription -> Say.make ~ko:"구독" ~en:"Subscription"
+  | Api_key -> Say.make ~ko:"API 요금" ~en:"Pay per use"
+  | Local -> Say.make ~ko:"내 컴퓨터" ~en:"Your machine"
+
 let work name =
   let name = quoted name in
   Say.make ~ko:(name.Say.ko ^ " 작업") ~en:name.Say.en
@@ -105,6 +110,11 @@ let step_of which step =
       Say.make
         ~ko:(Printf.sprintf "%s %d번" list.ko (step + 1))
         ~en:(Printf.sprintf "number %d of %s" (step + 1) list.en)
+
+let lone_step : Wire_models_write.lone_step -> Say.t = function
+  | In_an_order { order; step } -> step_of (In_order order) step
+  | In_a_job { job; step } -> step_of (In_job job) step
+  | In_a_seat seat -> owner (In_seat seat)
 
 let place ({ owner = which; step } : Wire_models_answer.place) =
   match which, step with
@@ -140,6 +150,9 @@ let account_named (settings : Wire_models.t) name =
         (List.find_opt (fun (a : account) -> String.equal a.name name) s.accounts))
     settings.services
 
+let scope_of settings name =
+  Option.bind (account_named settings name) (fun (_, (account : account)) -> account.scope_id)
+
 let account settings name =
   Option.fold ~none:name ~some:(fun (_, (a : account)) -> a.label)
     (account_named settings name)
@@ -158,6 +171,14 @@ let contains text word =
        || from (index + 1))
   in
   from 0
+
+let account_of settings name =
+  match account_named settings name with
+  | None -> quoted (Say.literal name)
+  | Some (service, account) ->
+      let label = quoted (Say.literal account.label) in
+      if contains account.label service.label then label
+      else Say.concat ~sep:" " [ Say.literal service.label; label ]
 
 let matches ~query texts =
   let text = String.lowercase_ascii (String.concat " " texts) in

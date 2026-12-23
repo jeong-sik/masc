@@ -75,7 +75,7 @@ export async function storedSettings(): Promise<ModelSettings | null> {
  * takes the place of the one that is out, and that one hands back what was there before it, though it may have failed. So
  * only an answer that has come since counts.
  */
-async function rereadSettings(): Promise<ModelSettings | null> {
+export async function rereadSettings(): Promise<ModelSettings | null> {
   const before = modelsRead.answers.peek()
   const isAnswered = () => modelsRead.answers.peek() !== before
   const asked = await modelsRead.refresh('manual')

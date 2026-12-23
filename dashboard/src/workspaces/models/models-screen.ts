@@ -69,6 +69,7 @@ export const modelsScreenQueryNode = graphql`
           login
           loginCommand
           sameLoginAs
+          scopeId
           standing {
             state
             cause

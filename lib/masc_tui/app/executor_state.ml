@@ -52,6 +52,8 @@ type t = {
   stream_epoch : Epoch.t Atomic.t;
   owned_server : Masc_server_lifecycle.owned_server option Atomic.t;
   active_memory_diagram_cancel : bool Atomic.t option Atomic.t;
+  models_stream_stop : unit Eio.Promise.u option Atomic.t;
+      (** Hangs up on the stream the Models screen follows. *)
   mcp_tools_list_in_flight : bool Atomic.t;
   skill_reads : Skill_reads.t;
   sse_hub : Sse_hub.t;
@@ -105,6 +107,7 @@ let create ~sw ~io ~worker ~clock ~cli ~bus ?credential ?bearer_token
   let stream_epoch = Atomic.make Epoch.initial in
   let owned_server = Atomic.make None in
   let active_memory_diagram_cancel = Atomic.make None in
+  let models_stream_stop = Atomic.make None in
   let pending_editor = Atomic.make None in
   let pending_runtime_editor = Atomic.make None in
   let wiki_editor_gen = Atomic.make 0 in
@@ -163,6 +166,7 @@ let create ~sw ~io ~worker ~clock ~cli ~bus ?credential ?bearer_token
     stream_epoch;
     owned_server;
     active_memory_diagram_cancel;
+    models_stream_stop;
     mcp_tools_list_in_flight;
     skill_reads;
     sse_hub;

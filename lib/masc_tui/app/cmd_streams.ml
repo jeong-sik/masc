@@ -260,6 +260,57 @@ let run_github_login_stream ~publish_chunk ~publish_done ~stream =
   in
   publish_done ~observation:!final_obs ~error
 
+(* Reads the named events of a posted stream until it ends. One that cannot be
+   read ends it. *)
+let follow_events t ~path ~body ~decode ~told =
+  let exception Unreadable of string in
+  let decoder = Sse_wire.create_decoder () in
+  let read (event, (frame : Sse_wire.frame)) =
+    let event = Option.to_result ~none:"an event without a name" event in
+    Result.bind event (fun event ->
+        match Yojson.Safe.from_string frame.data with
+        | json -> decode ~event json
+        | exception Yojson.Json_error problem -> Error problem)
+  in
+  let on_chunk raw =
+    List.iter
+      (fun frame ->
+        match read frame with
+        | Ok news -> told news
+        | Error problem -> raise (Unreadable problem))
+      (Sse_wire.feed_named decoder raw)
+  in
+  match
+    Http_client.post_stream ~io:t.Executor_state.io ~clock:t.Executor_state.clock ~content_type:"application/json"
+      ~body:(Yojson.Safe.to_string body)
+      ~on_response:(fun ~status:_ ~headers:_ -> ())
+      ~on_chunk (Atomic.get t.Executor_state.endpoint) ~path
+  with
+  | result -> Result.map_error Executor_http.msg_error_of_http result
+  | exception Unreadable problem -> Error (Msg.Decode_error problem)
+
+let hang_up_models t =
+  Option.iter
+    (fun stop -> Eio.Promise.resolve stop ())
+    (Atomic.exchange t.Executor_state.models_stream_stop None)
+
+(* The Models screen follows one stream at a time. *)
+let follow_for_models t ~epoch ~attempt ~path ~body ~decode ~told ~ended =
+  hang_up_models t;
+  let stopped, stop = Eio.Promise.create () in
+  Atomic.set t.Executor_state.models_stream_stop (Some stop);
+  let publish news =
+    Ui_bus.publish_stream_receipt t.Executor_state.bus (Msg.Models_told { epoch; attempt; news })
+  in
+  Executor_state.fork_safe t (fun () ->
+      Eio.Fiber.first
+        (fun () ->
+          publish
+            (ended
+               (follow_events t ~path ~body ~decode ~told:(fun news ->
+                    publish (told news)))))
+        (fun () -> Eio.Promise.await stopped))
+
 let execute_post_stream t ~epoch req =
   match req with
   | Cmd.Stream_keeper_chat { request; is_btw } ->
@@ -435,3 +486,13 @@ let execute_post_stream t ~epoch req =
                 ~content_type:"application/json" ~body:"{}" ~on_response
                 ~on_chunk ep ~path
               |> Result.map_error Executor_http.msg_error_of_http))
+  | Cmd.Stream_model_login { attempt; start } ->
+      follow_for_models t ~epoch ~attempt ~path:Wire_model_login.start_path
+        ~body:(Wire_model_login.start_body start) ~decode:Wire_model_login.decode
+        ~told:(fun told -> Msg.Login_told told)
+        ~ended:(fun result -> Msg.Login_ended result)
+  | Cmd.Stream_model_check { attempt; steps } ->
+      follow_for_models t ~epoch ~attempt ~path:Wire_model_check.path
+        ~body:(Wire_model_check.body steps) ~decode:Wire_model_check.decode
+        ~told:(fun event -> Msg.Check_told event)
+        ~ended:(fun result -> Msg.Check_ended result)

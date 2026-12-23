@@ -107,12 +107,35 @@ let boundaries () = Eio_main.run (fun env ->
             (request router ~headers:admin_post ~method_:"POST" ~path:"/api/v1/setup/host-accounts/login"
                ~body:(Printf.sprintf {|{"integration_id":%S}|} integration)))
           ["codex"; "antigravity_acp"];
+        let runtime_file = Filename.concat config Config_dir_resolver.runtime_toml_filename in
+        (* The id the settings give of an account, which the screens send back. *)
+        let scope_shown id =
+          let config =
+            match
+              Runtime_toml.parse_string
+                (In_channel.with_open_text runtime_file In_channel.input_all)
+            with
+            | Ok config -> config
+            | Error _ -> fail "the declared file must parse"
+          in
+          Models_account_view.load ~now:0. config
+          |> List.concat_map (fun (row : Models_account_view.t) -> row.accounts)
+          |> List.find_map (fun (account : Models_account_view.account) ->
+            if String.equal account.name id then account.scope_id else None)
+        in
+        let sign_in ~account ~scope_id =
+          let body =
+            Masc_tui_protocol.Wire_model_login.start_body
+              { into = Account { account; scope_id }; rows = 24; columns = 80 }
+            |> Yojson.Safe.to_string
+          in
+          request router ~headers:admin_post ~method_:"POST"
+            ~path:"/api/v1/setup/host-accounts/login" ~body in
         (* The declared Claude Code provider names no account-home: it runs on
            the sign-in of the server's user, which a login here does not
            change. *)
         check string "an operator's login of a provider without an account-home" "400"
-          (request router ~headers:admin_post ~method_:"POST" ~path:"/api/v1/setup/host-accounts/login"
-             ~body:{|{"integration_id":"claude_code"}|});
+          (sign_in ~account:"claude_code" ~scope_id:(scope_shown "claude_code"));
         List.iter (fun (label, body, status) ->
           check string label status
             (request router ~headers:admin_post ~method_:"POST" ~path:"/api/v1/setup/host-accounts/login"
@@ -139,7 +162,6 @@ let boundaries () = Eio_main.run (fun env ->
             (request router ~headers:admin_post ~method_:"POST" ~path:"/api/v1/setup/host-accounts/login"
                ~body:tui_body))
           [ (132, 500); (500, 132); (65535, 65535); (100000, 100000); (0, 120) ];
-        let runtime_file = Filename.concat config Config_dir_resolver.runtime_toml_filename in
         let declare path =
           Out_channel.with_open_bin runtime_file (fun out ->
             Printf.fprintf out {|%s
@@ -156,13 +178,7 @@ steps = [{ service = "antigravity", model = "claude-sonnet-5" }]
 max-context = 1000000
 |} declared_toml path) in
         let scope path = Runtime_quota_window.(scope_id (scope_of_key_file path)) in
-        let start id expected_scope_id =
-          let body =
-            Masc_tui_protocol.Wire_runtime.encode_setup_account_login_start
-              ~integration_id:id ~expected_scope_id () |> Yojson.Safe.to_string
-          in
-          request router ~headers:admin_post ~method_:"POST"
-            ~path:"/api/v1/setup/host-accounts/login" ~body in
+        let start account scope_id = sign_in ~account ~scope_id:(Some scope_id) in
         let private_file = Filename.concat base "selected-file" in
         declare private_file;
         check string "a matching scope does not authorize an unrelated store" "400"
@@ -175,7 +191,24 @@ max-context = 1000000
         check string "a matching account reaches the client start" "503"
           (start "art" (scope host));
         check string "a launcher cannot consume an existing account selection" "409"
-          (start "codex" (scope private_file))))))
+          (start "codex" (scope private_file));
+        let live_in home =
+          Out_channel.with_open_bin runtime_file (fun out ->
+            Printf.fprintf out "%s\n[providers.work]\nprotocol = \"codex-app-server\"\n\
+              command = \"codex\"\naccount-home = %S\n" declared_toml
+              (Filename.concat base home)) in
+        live_in "first";
+        let shown = scope_shown "work" in
+        check bool "the settings say which login the account uses" true (Option.is_some shown);
+        check string "a login for the account on the screen begins" "503"
+          (sign_in ~account:"work" ~scope_id:shown);
+        check string "one from a screen that saw no login there does not" "409"
+          (sign_in ~account:"work" ~scope_id:None);
+        live_in "second";
+        check string "nor one for the folder the file had before" "409"
+          (sign_in ~account:"work" ~scope_id:shown);
+        check string "until the screen has the new one" "503"
+          (sign_in ~account:"work" ~scope_id:(scope_shown "work"))))))
 
 let acp_person_refusals () =
   let cfg_toml = {|[runtime]

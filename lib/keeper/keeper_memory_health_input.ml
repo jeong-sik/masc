@@ -3,21 +3,8 @@ type event =
   ; keeper_id : string
   }
 
-type subscription = { callback : event -> unit }
-
-(* Registration can happen outside Eio. The lock guards only the list; no
-   callback runs under it. *)
-let registry_mutex = Stdlib.Mutex.create ()
-let subscriptions : subscription list ref = ref []
-
-let subscribe callback =
-  let subscription = { callback } in
-  Stdlib.Mutex.protect registry_mutex (fun () ->
-    subscriptions := subscription :: !subscriptions);
-  fun () ->
-    Stdlib.Mutex.protect registry_mutex (fun () ->
-      subscriptions := List.filter (fun current -> current != subscription) !subscriptions)
-;;
+let subscribers : (event -> unit) Subscriber_list.t = Subscriber_list.create ()
+let subscribe callback = Subscriber_list.add subscribers callback
 
 (* Every caller has already committed its write, and several still have
    bookkeeping to do after this call (a config journal to clear, an Owner
@@ -27,8 +14,8 @@ let subscribe callback =
    Subscribers must not yield, so they cannot observe one here. *)
 let notify current event =
   List.iter
-    (fun subscription ->
-       match subscription.callback event with
+    (fun callback ->
+       match callback event with
        | () -> ()
        | exception exn ->
          Log.Keeper.warn ~keeper_name:event.keeper_id
@@ -38,7 +25,7 @@ let notify current event =
 ;;
 
 let written ~keepers_dir ~keeper_id =
-  match Stdlib.Mutex.protect registry_mutex (fun () -> !subscriptions) with
+  match Subscriber_list.current subscribers with
   | [] -> ()
   | current ->
     (match Unix.realpath keepers_dir with

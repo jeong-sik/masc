@@ -86,6 +86,11 @@ let seat = function
         ~about_ko:"Keeper가 그림을 그릴 때 부릅니다."
         ~about_en:"Called when a Keeper draws."
 
+let billing = function
+  | Subscription -> Say.make ~ko:"구독" ~en:"Subscription"
+  | Api_key -> Say.make ~ko:"API 요금" ~en:"Pay per use"
+  | Local -> Say.make ~ko:"내 컴퓨터" ~en:"Your machine"
+
 let work name =
   let name = quoted name in
   Say.make ~ko:(name.Say.ko ^ " 작업") ~en:name.Say.en
@@ -158,6 +163,14 @@ let contains text word =
        || from (index + 1))
   in
   from 0
+
+let account_of settings name =
+  match account_named settings name with
+  | None -> quoted (Say.literal name)
+  | Some (service, account) ->
+      let label = quoted (Say.literal account.label) in
+      if contains account.label service.label then label
+      else Say.concat ~sep:" " [ Say.literal service.label; label ]
 
 let matches ~query texts =
   let text = String.lowercase_ascii (String.concat " " texts) in

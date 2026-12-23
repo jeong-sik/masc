@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<2d3ca1ce4e7d89f80f9494b842792f0b>>
+ * @generated SignedSource<<9a225a6947632325fdf00bc2d85409d7>>
  * @lightSyntaxTransform
  */
 
@@ -38,6 +38,7 @@ export type ConnectorFeedPost_turn$data = {
     readonly label: string;
     readonly providerId: string;
   }>;
+  readonly turnRef: string;
   readonly " $fragmentType": "ConnectorFeedPost_turn";
 };
 export type ConnectorFeedPost_turn$key = {
@@ -56,6 +57,13 @@ const node: ReaderFragment = {
       "args": null,
       "kind": "ScalarField",
       "name": "keeperName",
+      "storageKey": null
+    },
+    {
+      "alias": null,
+      "args": null,
+      "kind": "ScalarField",
+      "name": "turnRef",
       "storageKey": null
     },
     {
@@ -197,6 +205,6 @@ const node: ReaderFragment = {
   "abstractKey": null
 };
 
-(node as any).hash = "2eb503cce35e2de6d83689a551f703ae";
+(node as any).hash = "9138cf6b8ada2af084743cf6defc4f71";
 
 export default node;

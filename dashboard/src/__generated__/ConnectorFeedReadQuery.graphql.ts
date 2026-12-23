@@ -1,6 +1,6 @@
 /**
- * @generated SignedSource<<25bbe5a98c3a247f414b7dbe63f7a8f6>>
- * @relayHash 0b8b0a402e990bcdae7371931eb63eb7
+ * @generated SignedSource<<7433a6171458d8443b79d23e563b5bea>>
+ * @relayHash 9e2077eb218fda037ef9797ca6654d4b
  * @lightSyntaxTransform
  */
 
@@ -8,7 +8,7 @@
 /* eslint-disable */
 // @ts-nocheck
 
-// @relayRequestID 577c1c2c8309044d78b57d916c10b516f325a318ccfaf827aa8ee68d192df119
+// @relayRequestID 319d39c3efef76f22046f9c8e761244b002e11443ab8e99f6228efddb43bdf9c
 
 import { ConcreteRequest } from 'relay-runtime';
 import { FragmentRefs } from "relay-runtime";
@@ -339,6 +339,13 @@ return {
                     "alias": null,
                     "args": null,
                     "kind": "ScalarField",
+                    "name": "turnRef",
+                    "storageKey": null
+                  },
+                  {
+                    "alias": null,
+                    "args": null,
+                    "kind": "ScalarField",
                     "name": "openedAt",
                     "storageKey": null
                   },
@@ -509,12 +516,12 @@ return {
     ]
   },
   "params": {
-    "cacheID": "0b8b0a402e990bcdae7371931eb63eb7",
-    "id": "577c1c2c8309044d78b57d916c10b516f325a318ccfaf827aa8ee68d192df119",
+    "cacheID": "9e2077eb218fda037ef9797ca6654d4b",
+    "id": "319d39c3efef76f22046f9c8e761244b002e11443ab8e99f6228efddb43bdf9c",
     "metadata": {},
     "name": "ConnectorFeedReadQuery",
     "operationKind": "query",
-    "text": "query ConnectorFeedReadQuery(\n  $first: Int!\n  $after: String\n  $keepers: [String!]\n) {\n  ...ConnectorFeed_turns_2bvA5N\n  connectorTurns(first: $first, after: $after, keepers: $keepers) {\n    unread {\n      keeperName\n      detail\n    }\n  }\n}\n\nfragment ConnectorFeedPost_turn on KeeperTurn {\n  keeperName\n  openedAt\n  closedAt\n  callsUntil\n  outcome\n  services {\n    providerId\n    label\n    calls\n    failed\n    held\n  }\n  closing {\n    __typename\n    ... on KeeperTurnClosingText {\n      text\n    }\n    ... on KeeperTurnClosingAbsent {\n      reason\n    }\n    ... on KeeperTurnClosingUnavailable {\n      detail\n    }\n  }\n}\n\nfragment ConnectorFeed_turns_2bvA5N on Query {\n  connectorTurns(first: $first, after: $after, keepers: $keepers) {\n    edges {\n      node {\n        id\n        keeperName\n        closedAt\n        cause {\n          __typename\n          ... on KeeperTurnScheduleCause {\n            scheduleId\n            title\n          }\n          ... on KeeperTurnTaskCause {\n            taskId\n            task {\n              title\n              id\n            }\n          }\n          ... on KeeperTurnBoardCause {\n            postId\n            post {\n              title\n              id\n            }\n          }\n          ... on KeeperTurnOtherCause {\n            kind\n            sender\n          }\n        }\n        subjects {\n          providerId\n          label\n          reference\n          opaque\n          url\n        }\n        ...ConnectorFeedPost_turn\n        __typename\n      }\n      cursor\n    }\n    pageInfo {\n      endCursor\n      hasNextPage\n    }\n    lookedBackTo\n    hiddenKeepers\n  }\n}\n"
+    "text": "query ConnectorFeedReadQuery(\n  $first: Int!\n  $after: String\n  $keepers: [String!]\n) {\n  ...ConnectorFeed_turns_2bvA5N\n  connectorTurns(first: $first, after: $after, keepers: $keepers) {\n    unread {\n      keeperName\n      detail\n    }\n  }\n}\n\nfragment ConnectorFeedPost_turn on KeeperTurn {\n  keeperName\n  turnRef\n  openedAt\n  closedAt\n  callsUntil\n  outcome\n  services {\n    providerId\n    label\n    calls\n    failed\n    held\n  }\n  closing {\n    __typename\n    ... on KeeperTurnClosingText {\n      text\n    }\n    ... on KeeperTurnClosingAbsent {\n      reason\n    }\n    ... on KeeperTurnClosingUnavailable {\n      detail\n    }\n  }\n}\n\nfragment ConnectorFeed_turns_2bvA5N on Query {\n  connectorTurns(first: $first, after: $after, keepers: $keepers) {\n    edges {\n      node {\n        id\n        keeperName\n        closedAt\n        cause {\n          __typename\n          ... on KeeperTurnScheduleCause {\n            scheduleId\n            title\n          }\n          ... on KeeperTurnTaskCause {\n            taskId\n            task {\n              title\n              id\n            }\n          }\n          ... on KeeperTurnBoardCause {\n            postId\n            post {\n              title\n              id\n            }\n          }\n          ... on KeeperTurnOtherCause {\n            kind\n            sender\n          }\n        }\n        subjects {\n          providerId\n          label\n          reference\n          opaque\n          url\n        }\n        ...ConnectorFeedPost_turn\n        __typename\n      }\n      cursor\n    }\n    pageInfo {\n      endCursor\n      hasNextPage\n    }\n    lookedBackTo\n    hiddenKeepers\n  }\n}\n"
   }
 };
 })();

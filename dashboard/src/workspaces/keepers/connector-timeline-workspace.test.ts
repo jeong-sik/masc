@@ -1072,6 +1072,39 @@ describe('Keeper workspace connector timeline', () => {
     expect(paths).toContain('/api/v1/external-activity/mine/decisions')
   })
 
+  it('keeps a personal turn on the summary route and refuses an unowned turn', async () => {
+    authSession.value = makeSignedInSession({ accountId: 'me', role: 'worker' })
+    const reads: string[] = []
+    const { calls } = network({ extra: url => {
+      const op = url.searchParams.get('operationName')
+      if (op === 'PersonalKeepersWireListQuery') return Response.json({ data: { personalKeepers: [
+        { engineName: 'engine-01', keeperId: 'mine', runtimeId: null, readers: 'OWNER_ONLY' },
+      ] } })
+      if (op === 'KeeperIdentityConnectionsQuery') return Response.json({ data: { keeperIdentityConnections: [
+        { keeper: 'engine-01', connections: [{ providerId: 'github', providerLabel: 'GitHub', state: 'ON', detail: null }] },
+      ] } })
+      if (url.pathname === '/api/v1/external-activity/mine/calls') {
+        reads.push(url.search)
+        return Response.json({
+          schema: 'masc.personal_tool_activity.v1', health: 'ok', scanned: 1, keeper: 'engine-01',
+          window: { scope: 'turn', from: 160, until: 160.5, truncated: false },
+          entries: [{ tool: 'github_get_pr_info', ts: 160, duration_ms: 3, task_id: null, outcome: 'succeeded' }],
+        })
+      }
+      return undefined
+    } })
+    const turn = { kind: 'turn', keeper: 'engine-01', turnRef: 'trace#7', from: 160, until: 160.5 } as const
+    resetRouterForTests(connectorTimelinePath(turn, true))
+    const view = render(html`<${route} />`)
+    await view.findByText('PR 조회')
+    expect(reads).toEqual(['?keeper=engine-01&limit=50&turn_ref=trace%237'])
+    act(() => resetRouterForTests(connectorTimelinePath({ ...turn, keeper: 'other' }, true)))
+    await view.findByText(/현재 계정에서 이 Keeper의 턴을 확인할 수 없습니다/)
+    expect(view.queryByText('PR 조회')).toBeNull()
+    expect(reads).toHaveLength(1)
+    expect(calls).toEqual([])
+  })
+
   it('reads a summary period of a person\'s own Keeper from the server', async () => {
     authSession.value = makeSignedInSession({ accountId: 'me', role: 'worker' })
     const reads: string[] = []
@@ -1340,15 +1373,39 @@ describe('Keeper workspace connector timeline', () => {
     expect(view.getByRole('link', { name: 'Google Calendar 설정' })).not.toBeNull()
   })
 
-  it('shows the calls of one turn, read from the server by its period, and refuses a link whose period is empty', async () => {
-    const { periods } = network()
-    resetRouterForTests(connectorTimelinePath({ kind: 'turn', keeper: 'studio', from: 100.25, until: 160.5 }))
+  it('requests only the linked turn, clears it on filter removal, and refuses an empty period', async () => {
+    const turn = { kind: 'turn', keeper: 'studio', turnRef: 'trace#studio#4', from: 100.25, until: 160.5 } as const
+    const requested: string[] = []
+    const { calls } = network({ extra: url => {
+      if (!url.pathname.endsWith('/tool-calls') || !url.searchParams.has('turn_ref')) return
+      requested.push(url.pathname + url.search)
+      return Response.json({ keeper: 'studio', health: 'ok',
+        window: { scope: 'turn', from: turn.from, until: turn.until, truncated: false }, entries: [
+          { record_kind: 'tool_call', keeper: 'studio', tool: 'github_get_pr_info', ts: 150,
+            execution_id: 'shared', wire_outcome: 'ok', duration_ms: 15, output: 'clipped preview' },
+        ] })
+    } })
+    resetRouterForTests(connectorTimelinePath(turn))
     const view = render(html`<${route} />`)
     await view.findByText('#1 · studio revision')
-    await waitFor(() => expect(periods).toContain('studio:100.25-160.5'))
+    expect(requested).toEqual(['/api/v1/keepers/studio/tool-calls?limit=50&turn_ref=trace%23studio%234'])
+    expect(calls).toEqual([])
     expect(view.getAllByRole('article').map(row => row.getAttribute('aria-label'))).toEqual(['studio · GitHub · PR 조회'])
-    act(() => resetRouterForTests(connectorTimelinePath({ kind: 'turn', keeper: 'studio', from: 160.5, until: 100.25 })))
+    fireEvent.click(view.getByRole('button', { name: /이 턴 .*필터 해제/ }))
+    await waitFor(() => expect(calls).toContain('studio'))
+    expect(requested).toHaveLength(1)
+    act(() => resetRouterForTests(connectorTimelinePath({ ...turn, from: 160.5, until: 100.25 })))
     await view.findByText(/턴 기록 링크가 올바르지 않습니다/)
+  })
+
+  it('never treats recent or period results as the calls of a particular turn', async () => {
+    network()
+    resetRouterForTests(connectorTimelinePath({
+      kind: 'turn', keeper: 'studio', turnRef: 'trace#4', from: 100, until: 320,
+    }))
+    const view = render(html`<${route} />`)
+    await view.findByText(/조회 실패 또는 일부 기록/)
+    expect(view.queryByText('#1 · studio revision')).toBeNull()
   })
 
   it('looks up first connections only for the selected Keeper and retires results on switch', async () => {

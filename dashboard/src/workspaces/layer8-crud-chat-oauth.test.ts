@@ -1174,7 +1174,9 @@ candidates = ["safe.model"]
           async start(controller) {
             controller.enqueue(encoder.encode(
               `event: started\ndata: ${JSON.stringify({ login_id: 'login-77', integration_id: 'codex_subscription', status: 'running' })}\n\n`
-              + `event: output\ndata: ${JSON.stringify({ stream: 'stdout', text: '\x1b[36mOpen https://auth.openai.com/device and enter code WXYZ-9876\x1b[0m\n' })}\n\n`,
+              + `event: output\ndata: ${JSON.stringify({ stream: 'stdout', text: '\x1b[36mOpen https://auth.openai.com/device and enter code WXYZ-9876\x1b[0m\n' })}\n\n`
+              + `event: auth_url\ndata: ${JSON.stringify({ login_id: 'login-77', url: 'https://auth.openai.com/device' })}\n\n`
+              + `event: device_code\ndata: ${JSON.stringify({ login_id: 'login-77', code: 'WXYZ-9876', verification_uri: 'https://auth.openai.com/device' })}\n\n`,
             ))
             await streamGate
             controller.enqueue(encoder.encode(
@@ -1271,8 +1273,11 @@ candidates = ["safe.model"]
         requestedHintUrls.push(String(input))
         return sseResponse([
           { event: 'started', data: { login_id: 'login-hint', integration_id: 'codex_subscription', status: 'running' } },
-          { event: 'auth_url', data: { url: 'https://auth.openai.com/authorize?state=h1' } },
-          { event: 'device_code', data: { user_code: 'HINT-4321', verification_uri: 'https://auth.openai.com/device' } },
+          // The program's line can arrive in two pieces; the server reads the address from the whole line.
+          { event: 'output', data: { stream: 'stdout', text: 'Open https://auth.openai.com/dev' } },
+          { event: 'output', data: { stream: 'stdout', text: 'ice and enter code HINT-4321\n' } },
+          { event: 'auth_url', data: { login_id: 'login-hint', url: 'https://auth.openai.com/device' } },
+          { event: 'device_code', data: { login_id: 'login-hint', code: 'HINT-4321', verification_uri: 'https://auth.openai.com/device' } },
           { event: 'complete', data: { login_id: 'login-hint', integration_id: 'codex_subscription', status: 'complete' } },
         ])
       }) as unknown as typeof fetch,
@@ -1282,7 +1287,7 @@ candidates = ["safe.model"]
       },
     })
     expect(requestedHintUrls).toEqual(['/api/v1/setup/accounts/login?auth_hints=1'])
-    expect(hintUrls).toEqual(['https://auth.openai.com/authorize?state=h1', 'https://auth.openai.com/device'])
+    expect(hintUrls).toEqual(['https://auth.openai.com/device'])
     expect(hintCodes).toEqual(['HINT-4321'])
     expect(hintRes.completed).toBe(true)
 

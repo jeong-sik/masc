@@ -7,7 +7,7 @@
  */
 
 import { DEFAULT_GET_TIMEOUT_MS } from '../../../config/constants'
-import { cancelSetupLogin, sendSetupLoginInput, setupLoginBasePath, type SetupLoginInputPayload } from '../../../core/setup-login-stream'
+import { cancelSetupLogin, httpsUrl, sendSetupLoginInput, setupLoginBasePath, type SetupLoginInputPayload } from '../../../core/setup-login-stream'
 import { apiGet } from '../../../core/transport'
 import { isRecord } from '../../../lib/type-guards'
 import { postStream, type StreamOptions } from './post-stream'
@@ -41,16 +41,6 @@ type SaidEnd = Extract<SignInEnd, { readonly kind: 'done' | 'failed' }>
 export type SignInRead = SignInEvent | SaidEnd
 
 const text = (value: unknown): string | null => (typeof value === 'string' && value !== '' ? value : null)
-
-function httpsUrl(value: unknown): string | null {
-  if (typeof value !== 'string') return null
-  try {
-    const url = new URL(value)
-    return url.protocol === 'https:' ? url.href : null
-  } catch {
-    return null
-  }
-}
 
 /** One event of the stream. `null` for an event that says nothing here, or that this build cannot read. */
 export function readSignInEvent(name: string, data: string): SignInRead | null {

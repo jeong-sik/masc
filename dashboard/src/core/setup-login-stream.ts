@@ -2,12 +2,9 @@
  * Mode-aware, epoch-fenced SSE client for Provider Subscription CLI OAuth Login
  * (`POST /api/v1/setup/accounts/login`, `/input`, `/cancel`).
  *
- * Authoritative wire contract: `lib/server/server_setup_account_login.ml:251-414`
- * & `lib/runtime/runtime_setup_login_session.ml:34-47`.
- * - Reads `text/event-stream` (`started`, `output`, `screen`, `auth_url`,
- *   `device_code`, `input_ready`, `complete`, `error`).
- * - Strips ANSI escapes and auto-extracts `https://` OAuth URLs & device codes
- *   so callers can auto-open the browser once per session without manual copy/paste.
+ * Reads the events `Server_setup_account_login` sends (`started`, `output`, `screen`, `auth_url`,
+ * `device_code`, `input_ready`, `complete`, `error`). The page and the code are the ones the server
+ * names in `auth_url` and `device_code`; `output` and `screen` are only shown.
  */
 
 import {
@@ -60,6 +57,17 @@ export function stripAnsi(text: string): string {
   return text.replace(ANSI_ESCAPE_RE, '')
 }
 
+export function httpsUrl(value: unknown): string | null {
+  if (typeof value !== 'string') return null
+  try {
+    const url = new URL(value)
+    return url.protocol === 'https:' ? url.href : null
+  } catch {
+    return null
+  }
+}
+
+/** The first `https://` address in what the Keeper GitHub login prints; that stream has no `auth_url` event. */
 export function extractOAuthUrl(rawText: string): string | null {
   const clean = stripAnsi(rawText)
   const matches = clean.match(HTTPS_URL_RE)
@@ -124,7 +132,7 @@ export function setupLoginBasePath(scope: SetupLoginScope = 'personal'): string 
 /**
  * Streams `POST /api/v1/setup/accounts/login` (personal) or
  * `POST /api/v1/setup/host-accounts/login` (host, Admin-only) as SSE (`text/event-stream`)
- * with epoch-fenced cancellation and automatic ANSI-stripped OAuth URL & device-code extraction.
+ * with epoch-fenced cancellation. `?auth_hints=1` asks the server for the page and the code.
  */
 export async function streamSetupAccountLogin(params: {
   readonly integrationId: string
@@ -157,19 +165,6 @@ export async function streamSetupAccountLogin(params: {
   let announcedUrl: string | null = null
   let announcedCode: string | null = null
 
-  const maybeNotifyExtracted = (text: string) => {
-    const url = extractOAuthUrl(text)
-    if (url && url !== announcedUrl) {
-      announcedUrl = url
-      params.callbacks.onAuthUrl?.(url)
-    }
-    const code = extractDeviceCode(text)
-    if (code && code !== announcedCode) {
-      announcedCode = code
-      params.callbacks.onDeviceCode?.(code, announcedUrl)
-    }
-  }
-
   const handleEvent = (eventName: string, rawData: string) => {
     if (!isEpochCurrent(startEpoch) || controller.signal.aborted) return
     let parsed: unknown = null
@@ -188,22 +183,16 @@ export async function streamSetupAccountLogin(params: {
     if (eventName === 'output' && isRecord(parsed)) {
       const stream = parsed.stream === 'stderr' ? 'stderr' : 'stdout'
       const text = typeof parsed.text === 'string' ? stripAnsi(parsed.text) : ''
-      if (text) {
-        params.callbacks.onOutput?.(stream, text)
-        maybeNotifyExtracted(text)
-      }
+      if (text) params.callbacks.onOutput?.(stream, text)
       return
     }
     if (eventName === 'screen' && isRecord(parsed)) {
       const text = typeof parsed.text === 'string' ? stripAnsi(parsed.text) : ''
-      if (text) {
-        params.callbacks.onScreen?.(text)
-        maybeNotifyExtracted(text)
-      }
+      if (text) params.callbacks.onScreen?.(text)
       return
     }
     if (eventName === 'auth_url' && isRecord(parsed)) {
-      const url = extractOAuthUrl(String(parsed.url ?? ''))
+      const url = httpsUrl(parsed.url)
       if (url && url !== announcedUrl) {
         announcedUrl = url
         params.callbacks.onAuthUrl?.(url)
@@ -211,13 +200,8 @@ export async function streamSetupAccountLogin(params: {
       return
     }
     if (eventName === 'device_code' && isRecord(parsed)) {
-      const code = asNonEmptyStr(parsed.code ?? parsed.user_code)
-      const rawUri = typeof parsed.verification_uri === 'string'
-        ? parsed.verification_uri
-        : typeof parsed.url === 'string'
-          ? parsed.url
-          : null
-      const url = rawUri ? extractOAuthUrl(rawUri) : announcedUrl
+      const code = asNonEmptyStr(parsed.code)
+      const url = httpsUrl(parsed.verification_uri) ?? announcedUrl
       if (url && url !== announcedUrl) {
         announcedUrl = url
         params.callbacks.onAuthUrl?.(url)

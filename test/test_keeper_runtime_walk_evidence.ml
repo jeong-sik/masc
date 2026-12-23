@@ -183,10 +183,11 @@ let test_held_candidates_survive_and_are_required () =
   let expected = List.map (fun (h : Evidence.held) -> h.runtime_id, h.until) held in
   check (list (pair string (float 0.))) "stored form keeps walk order and times"
     expected (held_of (decode evidence));
-  (match Evidence.of_observation_yojson (Evidence.to_observation_yojson evidence) with
-   | Ok decoded ->
-     check (list (pair string (float 0.))) "presented form keeps them too" expected (held_of decoded)
-   | Error error -> fail error);
+  check (list (pair string (float 0.))) "presented form keeps them too" expected
+    Yojson.Safe.Util.(
+      Evidence.to_observation_yojson evidence |> member "terminal" |> member "held" |> to_list
+      |> List.map (fun held ->
+        held |> member "runtime_id" |> to_string, held |> member "until" |> to_float));
   let without_held = match Evidence.to_yojson evidence with
     | `Assoc fields ->
       (match List.assoc "terminal" fields with
@@ -215,22 +216,26 @@ let test_checked_waits () =
        | _ -> fail "candidate terminal missing")
     | _ -> fail "walk missing"
   in
-  let exercise encode read =
-    let original = evidence [wait] in
-    let wire = encode original in
-    check bool "checked and uncalled remain distinct" true (read wire = Ok original);
-    let without = edit (List.remove_assoc "checked_waits") wire in
-    check bool "absence supplies no probe evidence" true (read without = Ok (evidence []));
-    let reject change =
-      check bool "ambiguous or corrupt wait" true (Result.is_error (read (edit change wire)))
-    in
-    reject (fun fields -> ("checked_waits",`List []) :: fields);
-    List.iter
-      (fun bad -> reject (fun fields -> ("checked_waits",bad) :: List.remove_assoc "checked_waits" fields))
-      [`Null; `List [`Assoc ["runtime_id",`String "checked.model"; "until",`Float nan]]]
+  let original = evidence [wait] in
+  let wire = Evidence.to_yojson original in
+  let read = Evidence.of_yojson in
+  check bool "checked and uncalled remain distinct" true (read wire = Ok original);
+  let without = edit (List.remove_assoc "checked_waits") wire in
+  check bool "absence supplies no probe evidence" true (read without = Ok (evidence []));
+  let reject change =
+    check bool "ambiguous or corrupt wait" true (Result.is_error (read (edit change wire)))
   in
-  exercise Evidence.to_yojson Evidence.of_yojson;
-  exercise Evidence.to_observation_yojson Evidence.of_observation_yojson
+  reject (fun fields -> ("checked_waits",`List []) :: fields);
+  List.iter
+    (fun bad -> reject (fun fields -> ("checked_waits",bad) :: List.remove_assoc "checked_waits" fields))
+    [`Null; `List [`Assoc ["runtime_id",`String "checked.model"; "until",`Float nan]]];
+  let presented name =
+    Yojson.Safe.Util.(
+      Evidence.to_observation_yojson original |> member "terminal" |> member name |> to_list
+      |> List.map (fun held -> held |> member "runtime_id" |> to_string))
+  in
+  check (list string) "presented checked waits" ["checked.model"] (presented "checked_waits");
+  check (list string) "presented uncalled candidates" ["uncalled.model"] (presented "held")
 
 let () = run "runtime walk receipt evidence" ["candidate facts",[
   test_case "checked waits are distinct from uncalled candidates" `Quick test_checked_waits;

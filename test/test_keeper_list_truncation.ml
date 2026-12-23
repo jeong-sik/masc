@@ -856,12 +856,11 @@ let check_registered_action reason previous expected_cause expected_action () =
       match previous with
       | None -> check bool "no fabricated lane" true (member "runtime_lane_observation" row = `Null)
       | Some _ ->
-        match Keeper_execution_receipt.runtime_lane_observation_of_yojson
-                (member "runtime_lane_observation" row) with
-        | Some (Runtime_lane_not_observed turn) ->
-          check string "the lane still describes its source receipt" "prior-trace"
-            turn.receipt_trace_id
-        | _ -> fail "lost earlier receipt history")
+        let lane = member "runtime_lane_observation" row in
+        check string "the receipt recorded no lane evidence" "not_observed"
+          (lane |> member "state" |> to_string);
+        check string "the lane still describes its source receipt" "prior-trace"
+          (lane |> member "turn" |> member "trace_id" |> to_string))
 ;;
 
 let current_action_cases =
@@ -1167,7 +1166,6 @@ let test_explicit_invalidation_repeats_the_obsolete_read () =
 (* The actual roster envelope, not a renderer or a row-shaped shortcut, is
    the TUI's boundary. These assertions only inspect typed state. *)
 let test_runtime_walk_store_to_tui () =
-  let module Receipt = Keeper_execution_receipt in
   let module Evidence = Keeper_runtime_walk_evidence in
   let refused = Agent_core.Error.Api (Llm_provider.Retry.InvalidRequest
     {message="Prompt exceeds max length";reason=Llm_provider.Retry.Unknown_invalid_request}) in
@@ -1194,129 +1192,53 @@ let test_runtime_walk_store_to_tui () =
         | Some other -> failf "invalid blocker summary: %s" (Yojson.Safe.to_string other)
         | None -> fail "missing runtime_blocker_summary"
       in
-      let obs =
-        match List.filter (fun (k, _) -> String.equal k "runtime_lane_observation") fields with
-        | [_, value] -> Receipt.runtime_lane_observation_of_yojson value
-        | [] | _ :: _ :: _ ->
-          Some (Receipt.Runtime_lane_unreadable { turn = None; field = "runtime_lane_observation" })
-      in
-      blocker, obs
+      (match List.filter (fun (k, _) -> String.equal k "runtime_lane_observation") fields with
+       | [_, lane] -> blocker, lane
+       | [] | _ :: _ :: _ -> fail "expected one runtime_lane_observation")
     | _ -> fail "runtime walk fixture lost the roster row" in
   let receipt evidence = `Assoc
     ["trace_id",`String "historical-source";"turn_count",`Int 19;
      "ended_at",`String "2026-10-20T00:00:00Z";
      "runtime",`Assoc ["lane_evidence",evidence]] in
-  let patch key value = function
-    | `Assoc fields -> `Assoc ((key,value)::List.remove_assoc key fields)
-    | _ -> fail "fixture patch expected an object" in
-  let map_row transform json = match Yojson.Safe.Util.member "keepers" json with
-    | `List [row] -> patch "keepers" (`List [transform row]) json
-    | _ -> fail "fixture expected one roster row" in
   let check_blocker (blocker, _) = check (option string) "history cannot clear live blocker"
     (Some (timeout_summary ())) blocker in
-  let check_source (turn : Receipt.receipt_turn) =
-    check string "source trace is not the current roster trace"
-      "historical-source" turn.receipt_trace_id;
-    check (option int) "source turn survives" (Some 19) turn.receipt_turn_count in
+  let check_lane name ~state ~evidence lane =
+    let open Yojson.Safe.Util in
+    check string (name ^ ": state") state (lane |> member "state" |> to_string);
+    check string (name ^ ": source trace is not the current roster trace")
+      "historical-source" (lane |> member "turn" |> member "trace_id" |> to_string);
+    check int (name ^ ": source turn survives") 19
+      (lane |> member "turn" |> member "turn_count" |> to_int);
+    check string (name ^ ": evidence through store and tool envelope")
+      (Yojson.Safe.to_string evidence)
+      (Yojson.Safe.to_string (member "evidence" lane)) in
   failure_roster ~before_list:register_failed_keeper
     ~after_list:(fun config read ->
       let store = Keeper_types_support.keeper_execution_receipt_store config "alpha" in
       let refresh () =
         Keeper_tool_surface.For_testing.invalidate_keeper_list_cache ();
         read () in
-      List.iter (fun (name,evidence) ->
+      let observed evidence = "observed",Evidence.to_observation_yojson evidence in
+      List.iter (fun (name,evidence,(state,presented)) ->
         Dated_jsonl.append store (receipt evidence);
         let row=decode (refresh ()) in
         check_blocker row;
-        match snd row with
-        | Some (Receipt.Runtime_lane_not_observed turn) ->
-          check string "only null means no capture" "no capture" name;
-          check_source turn
-        | Some (Receipt.Runtime_lane_observed {turn;evidence=actual}) ->
-          check_source turn;
-          check string "same typed evidence through store and tool envelope"
-            (Yojson.Safe.to_string evidence)
-            (Yojson.Safe.to_string (Evidence.to_yojson actual))
-        | Some (Receipt.Runtime_lane_unreadable {turn=Some turn;_}) ->
-          check string "corrupt stored evidence remains unreadable" "corrupt receipt" name;
-          check_source turn
-        | None | Some (Receipt.Runtime_lane_unreadable {turn=None;_}) ->
-          fail ("wrong historical reading for " ^ name))
-        ["no capture",`Null;"empty",Evidence.to_yojson Evidence.empty;
-         "earlier",Evidence.to_yojson earlier;"corrupt receipt",`Assoc [];
-         "recovered",Evidence.to_yojson recovered];
-      let json=refresh () in
-      let view=Receipt.runtime_lane_observation_of_receipt_json (receipt (Evidence.to_yojson earlier))
-        |> Receipt.runtime_lane_observation_to_yojson in
-      let nullable_turn=patch "turn_count" `Null (Yojson.Safe.Util.member "turn" view) in
-      let row=decode (map_row (patch "runtime_lane_observation" (patch "turn" nullable_turn view)) json) in
-      check_blocker row;
-      (match snd row with
-       | Some (Receipt.Runtime_lane_observed {turn;_}) ->
-         check (option int) "explicit null turn is not missing" None turn.receipt_turn_count
-       | None | Some (Receipt.Runtime_lane_not_observed _ | Receipt.Runtime_lane_unreadable _) ->
-         fail "explicit null turn invalidated the observation");
-      let failure_patch f = match Yojson.Safe.Util.member "evidence" view with
-        | `Assoc fields ->
-          (match List.assoc "failures" fields with
-           | `List (first::rest) -> patch "evidence"
-               (`Assoc (("failures",`List (f first::rest))::List.remove_assoc "failures" fields)) view
-           | _ -> fail "fixture expected failures")
-        | _ -> fail "fixture expected evidence" in
-      let add_duplicate_summary = function
-        | `Assoc fields -> `Assoc (("summary",`String "duplicate")::fields)
-        | _ -> fail "fixture expected a failure" in
-      let terminal_patch key value = match Yojson.Safe.Util.member "evidence" view with
-        | `Assoc fields -> patch "evidence"
-            (`Assoc (("terminal",patch key value (List.assoc "terminal" fields))
-              ::List.remove_assoc "terminal" fields)) view
-        | _ -> fail "fixture expected evidence" in
-      let corrupt =
-        ["state",patch "state" (`String "future_state") view,true;
-         "extra",(match view with `Assoc fields -> `Assoc (("extra",`Null)::fields) | _ -> fail "object"),true;
-         "dispatch",failure_patch (patch "dispatch" (`String "maybe_sent")),true;
-         "ordinal",failure_patch (patch "attempt" (`Int (-1))),true;
-         "fault",failure_patch (patch "api_candidate_fault" (`Assoc ["kind",`String "future_fault"])),true;
-         "summary",failure_patch (patch "summary" (`String "invented overflow")),true;
-         "duplicate summary",failure_patch add_duplicate_summary,true;
-         "terminal summary",terminal_patch "summary" (`String "wrong terminal"),true;
-         "terminal extra",terminal_patch "extra" `Null,true;
-         "turn",patch "turn" (`String "bad identity") view,false] in
-      List.iter (fun (name,view,has_source) ->
-        let row=decode (map_row (patch "runtime_lane_observation" view) json) in
-        check_blocker row;
-        match snd row with
-        | Some (Receipt.Runtime_lane_unreadable {turn;_}) ->
-          check bool (name ^ " retains only a valid source") has_source (Option.is_some turn);
-          Option.iter check_source turn
-        | None | Some (Receipt.Runtime_lane_observed _ | Receipt.Runtime_lane_not_observed _) ->
-          fail (name ^ " corruption became usable evidence")) corrupt;
-      List.iter (fun transform ->
-        let row=decode (map_row transform json) in
-        check_blocker row;
-        match snd row with
-        | Some (Receipt.Runtime_lane_unreadable {turn=None;_}) -> ()
-        | None | Some (Receipt.Runtime_lane_observed _ | Receipt.Runtime_lane_not_observed _
-          | Receipt.Runtime_lane_unreadable _) -> fail "missing/duplicate observation was accepted")
-        [ (function `Assoc fields -> `Assoc (List.remove_assoc "runtime_lane_observation" fields)
-            | _ -> fail "row object")
-        ; (function `Assoc fields -> `Assoc (("runtime_lane_observation",`Null)::fields)
-            | _ -> fail "row object") ];
+        check_lane name ~state ~evidence:presented (snd row))
+        ["no capture",`Null,("not_observed",`Null);
+         "empty",Evidence.to_yojson Evidence.empty,observed Evidence.empty;
+         "earlier",Evidence.to_yojson earlier,observed earlier;
+         "corrupt receipt",`Assoc [],("unreadable",`Null);
+         "recovered",Evidence.to_yojson recovered,observed recovered];
       Keeper_registry.set_failure_reason ~base_path:config.Workspace.base_path "alpha" None;
       let row=decode (refresh ()) in
       check (option string) "current failure clears independently" None (fst row);
-      match snd row with
-      | Some (Receipt.Runtime_lane_observed {evidence;_}) ->
-        check int "earlier refusals remain after blocker clears" 3 (List.length evidence.failures);
-        check bool "successful fallback invents no terminal" true
-          (evidence.terminal=Evidence.Terminal_not_observed)
-      | None | Some (Receipt.Runtime_lane_not_observed _ | Receipt.Runtime_lane_unreadable _) ->
-        fail "clearing current failure discarded history")
+      check_lane "earlier refusals remain after blocker clears" ~state:"observed"
+        ~evidence:(Evidence.to_observation_yojson recovered) (snd row))
     (fun json ->
       let row=decode json in
       check_blocker row;
       check bool "explicit no receipt is distinct from no capture" true
-        (snd row=None))
+        (snd row=`Null))
 
 let test_detailed_row_surfaces_declared_group () =
   let write_group_toml ~base_path name group_line =

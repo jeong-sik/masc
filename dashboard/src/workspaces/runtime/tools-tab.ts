@@ -1,14 +1,14 @@
 /**
- * Runtime L1 Tab 4: Tools, Skills & Plug-ins
+ * Observability: the tools Keepers call, the skills they read and the MCP clients
  *
- * - Live 24h Tool Call & Failure Rate UPlotChart via acquireViewStream('runtime-tools')
- *   on /api/v1/tool-metrics/series/stream (snapshot on 7d | 30d).
- * - Unified Plug-in sub-sections (keeps DOM < 600):
- *   1. Tools Catalog (GraphQL Query.dashboardTools via Relay)
- *   2. Skills (catalog via GraphQL Query.skills; SKILL.md viewer/editor via /api/v1/skills/editor/*)
- *   3. Gate Connectors bind/unbind (/api/v1/gate/connector/*)
- *   4. Keeper OAuth Tools attach/switch/refresh/disconnect (/api/v1/keepers/oauth/*)
- *   5. MCP Clients (GraphQL Query.mcpClients via Relay)
+ * Sections, one drawn at a time (keeps DOM < 600):
+ *   1. Calls (tool-calls.ts)
+ *   2. Tools Catalog (GraphQL Query.dashboardTools via Relay)
+ *   3. Skills (catalog via GraphQL Query.skills; SKILL.md viewer/editor via /api/v1/skills/editor/*)
+ *   4. MCP Clients (GraphQL Query.mcpClients via Relay)
+ *
+ * Messengers are connected in Settings, and a Keeper's own services in that
+ * Keeper's settings.
  */
 
 import { html } from '../../lib/html'
@@ -18,9 +18,6 @@ import {
   shouldIgnoreListShortcut as shouldIgnoreSharedListShortcut,
 } from '../../lib/list-keyboard-shortcuts'
 import { useShortcutSearchTarget } from '../../lib/shortcut-search'
-import { DEFAULT_GET_TIMEOUT_MS } from '../../config/constants'
-import { fetchKeeperRosterNamesGql } from '../../api/keeper-roster-names'
-import { readFailureMessage } from '../../lib/read-failure'
 import { useManualTabs } from '../../components/primitives/use-manual-tabs'
 import {
   Suspense,
@@ -30,7 +27,6 @@ import {
   useRef,
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
-  type MouseEvent as ReactMouseEvent,
   type ReactNode,
   type SyntheticEvent,
 } from 'react'
@@ -58,65 +54,29 @@ import {
   type DashboardToolRow,
   type DashboardToolsCatalog,
 } from './tools-catalog'
-import { useMetricStream } from './use-metric-stream'
-import { runtimeToolSeries } from '../../api/runtime-tool-series'
 import { fetchRelayQuery } from '../../core/relay-environment'
 import type { ApiError } from '../../core/transport'
 import { err, ok, type Result } from '../../lib/result'
-import { fetchConfiguredKeeperGroups } from '../../api/dashboard-shell-groups'
-import { OAuthServiceList, hasOtherAccounts, heldUnderAnyAccount } from '../../components/common/oauth-service-list'
-import { emptyOAuthClientFields, OAuthClientForm, OAuthConnectButton, useOAuthFocus, type OAuthClientDraft } from '../../components/common/oauth-client'
-import { decodeOAuthClientSetup } from '../../lib/oauth-client-setup'
-import { decodeProviderApps, registrationClientNames } from '../../lib/oauth-provider-apps'
-import { DEFAULT_ACCOUNT } from '../../lib/oauth-account'
 import { MarkdownContent } from '../../components/common/markdown-renderer'
 import { useStoreRead, type UnansweredRead } from '../../core/relay-store-read'
 import { StoreReadBoundary } from '../../core/store-read-boundary'
-import type uPlot from 'uplot'
 import {
-  apiGet,
   authSession,
   apiMutate,
   canAccessAdmin,
   canAccessMemberWorkspace,
-  currentSessionEpoch,
-  disconnectKeeperOAuth,
-  setKeeperIdentitySwitch,
   extractObserverTopics,
   isEpochCurrent,
   markViewSynced,
-  observerSseInstanceId,
   resourceCache,
-  RETAINED_VALUE_NOTE,
-  saveKeeperOAuthClient,
   sessionEpoch,
-  startKeeperGithubDeviceFlow,
-  startKeeperOAuthPopupFlow,
   subscribeObserverFrames,
   subscribeObserverReconnect,
   subscribeObserverResync,
   timeWindow,
-  type ActiveKeeperOAuthFlow,
-  type KeeperOAuthFlowHandle,
 } from '../../core'
-import { DataTable, RefreshButton, SplitHandle, UPlotChart, useSplitSize, type DataTableColumn, type UPlotSeriesSpec } from '../../components/primitives'
-import { ChannelConnectionPill } from '../../components/common/channel-connection'
+import { DataTable, RefreshButton, SplitHandle, useSplitSize, type DataTableColumn } from '../../components/primitives'
 import { KeeperBadge } from '../../components/keeper-badge'
-import { fetchGateConnectorsResponseGql } from '../../api/gate-connectors-read'
-import type { GateConnectorsResponse } from '../../api/schemas/gate-connectors'
-import { GateConnectorStatus } from './gate-connector-status'
-import {
-  BIND_BUTTON_LABEL,
-  ConnectorBindForm,
-  ConnectorBindingRows,
-  bindRequestBody,
-  bindShapeOf,
-  canSubmitBind,
-  emptyBindForm,
-  type BindForm,
-} from './connector-bindings'
-import { keeperToolsPath, ROUTE } from '../../routes/paths'
-import { SETTINGS_CONNECTORS } from '../../routes/router'
 import { pushShellToast } from '../../shell/shell-state'
 import {
   formatCompactNumber,
@@ -124,12 +84,11 @@ import {
   formatMs,
   formatPercent,
   localUtcOffsetMin,
-  snapshotUnavailableReason,
   toObservedNumber,
   type WorkspaceViewProps,
 } from './types'
 import { mapRelayAgentStatus } from './runtime-relay'
-import { ToolQualityPanel, loadToolQuality } from './tool-quality'
+import { ToolCallsPanel, loadToolCalls } from './tool-calls'
 import {
   TOOL_BOUNDARIES,
   ToolBoundaryBadge,
@@ -142,15 +101,12 @@ import {
   preloadToolsTabMcpClients,
   readMcpClientsAfterChange,
 } from './mcp-clients-reads'
-import { followReads, noticeNamesFor } from '../../core/observer-notice'
 
-type ToolsSubSection = 'catalog' | 'quality' | 'skills' | 'connectors' | 'oauth' | 'clients'
+type ToolsSubSection = 'calls' | 'catalog' | 'skills' | 'clients'
 
 function shouldIgnoreListShortcut(event: KeyboardEvent): boolean {
   return shouldIgnoreSharedListShortcut(event, { extraContainerSelector: '[role="toolbar"]' })
 }
-
-const GATE_CONNECTORS_KEY = 'runtime:gate-connectors'
 
 const toolsTabMcpClientsQuery = graphql`
   query ToolsTabMcpClientsQuery {
@@ -396,18 +352,6 @@ function ToolsMcpClientsSection() {
   }
 }
 
-const fetchGateConnectors = (signal: AbortSignal) =>
-  fetchGateConnectorsResponseGql({ signal })
-
-type OAuthTarget = { readonly keeper: string; readonly epoch: number }
-type KeeperRoster = { readonly epoch: number; readonly names: readonly string[] }
-
-// A submitted Keeper stays available when switching away and back. With no
-// roster the picker remains a text field so another name can still be entered.
-function withSubmittedKeeper(names: readonly string[], keeper: string): readonly string[] {
-  return names.length > 0 && keeper && !names.includes(keeper) ? [keeper, ...names] : names
-}
-
 interface SkillSummaryItem {
   readonly identity: { readonly source_id: string; readonly package_id: string; readonly name: string }
   readonly content_revision: string
@@ -583,38 +527,6 @@ async function fetchSkillsCatalog(signal: AbortSignal): Promise<Result<SkillsApi
   return mapSkillsCatalogData(res.value.skills)
 }
 
-interface KeeperOAuthProviderRow {
-  readonly provider: string
-  readonly provider_label?: string
-  readonly client_group?: string
-  readonly keywords?: readonly string[]
-  readonly attached?: boolean
-  readonly tools?: readonly string[]
-  readonly enabled?: boolean
-  readonly switch_problem?: string
-  readonly problem?: string
-  /** Every account holding a catalog; the row's own fields are default's. */
-  readonly accounts?: readonly { readonly account: string; readonly problem?: string }[]
-  readonly accounts_problem?: string
-  /** Read through decodeProviderApps: the operator apps filed per account. */
-  readonly apps?: unknown
-  readonly apps_problem?: string
-  readonly callback?: {
-    readonly kind?: string
-    readonly url?: string
-    readonly problem?: string
-  }
-  /** Read through decodeOAuthClientSetup: this row is the server's JSON as sent. */
-  readonly client_setup?: unknown
-  readonly registration_client_names?: unknown
-  readonly mcp_url?: string
-}
-
-const TOOL_SERIES_SPECS: readonly UPlotSeriesSpec[] = [
-  { label: '도구 호출 수', colorToken: '--info-fg', width: 2, fillAlpha: 0.14 },
-  { label: '실패 수', colorToken: '--err-fg', width: 2, fillAlpha: 0.1 },
-]
-
 const toolsTabDashboardToolsQuery = graphql`
   query ToolsTabDashboardToolsQuery {
     dashboardTools {
@@ -687,22 +599,14 @@ function ToolObservation({ name, backend }: Pick<DashboardToolRow, 'name' | 'bac
   `
 }
 
-export function ToolsTab({ onInspect, route }: WorkspaceViewProps) {
+export function ToolsTab({ onInspect }: WorkspaceViewProps) {
   const win = timeWindow.value
   const session = authSession.value
   const canReadMember = canAccessMemberWorkspace(session)
   const canAdminTools = canAccessAdmin(session)
-  const sseInstanceId = canReadMember ? observerSseInstanceId.value : null
   const epoch = sessionEpoch.value
-  const openConnectors = route.query.section === 'connectors'
-  const [section, setSection] = useState<ToolsSubSection>(openConnectors ? 'connectors' : 'catalog')
+  const [section, setSection] = useState<ToolsSubSection>('calls')
   const viewTabs = useManualTabs(section)
-  const connectorRouteWasOpen = useRef(openConnectors)
-  useEffect(() => {
-    if (connectorRouteWasOpen.current === openConnectors) return
-    connectorRouteWasOpen.current = openConnectors
-    setSection(openConnectors ? 'connectors' : 'catalog')
-  }, [openConnectors])
   const [search, setSearch] = useState('')
   const [boundaryFilter, setBoundaryFilter] = useState<'ALL' | ToolBoundary>('ALL')
   const [selectedToolName, setSelectedToolName] = useState<string | null>(null)
@@ -726,39 +630,6 @@ export function ToolsTab({ onInspect, route }: WorkspaceViewProps) {
   const [skillPreviewNote, setSkillPreviewNote] = useState<string | null>(null)
   const [skillBusy, setSkillBusy] = useState(false)
 
-  // Connector bind form state
-  const [bindTarget, setBindTarget] = useState<BindForm | null>(null)
-  const [bindSubmitting, setBindSubmitting] = useState(false)
-  const bindingRequest = useRef<BindForm | null>(null)
-  const bindEpoch = useRef(epoch)
-  const activeBind = section === 'connectors' && canAdminTools && bindEpoch.current === epoch ? bindTarget : null
-
-  // Keeper OAuth state (real keeper selector + auto popup/poll + GitHub device flow + client app drawer)
-  // An epoch change can render before the reset effect clears the old roster.
-  // An empty selection in the same session must not pick the first name again.
-  const [keeperRoster, setKeeperRoster] = useState<KeeperRoster>({ epoch, names: [] })
-  const keeperOptions = keeperRoster.epoch === epoch ? keeperRoster.names : []
-  const [oauthKeeperInput, setOauthKeeperInput] = useState({ value: '', editing: false })
-  const oauthKeeper = oauthKeeperInput.value.trim()
-  const [oauthProviders, setOauthProviders] = useState<readonly KeeperOAuthProviderRow[] | null>(null)
-  const [oauthCallbackUrl, setOauthCallbackUrl] = useState<string | null>(null)
-  const [oauthLoading, setOauthLoading] = useState(false)
-  const [oauthReadError, setOauthReadError] = useState<string | null>(null)
-  const [activeOAuthFlow, setActiveOAuthFlow] = useState<ActiveKeeperOAuthFlow | null>(null)
-  const [clientDrawer, setClientDrawer] = useState<OAuthClientDraft | null>(null)
-  const [clientBusy, setClientBusy] = useState(false)
-  const oauthFocus = useOAuthFocus(oauthProviders, clientDrawer)
-  const oauthFlowRef = useRef<KeeperOAuthFlowHandle | null>(null)
-
-  const selectedOAuthTarget = useRef<OAuthTarget | null>(null)
-  const keeperText = useRef<HTMLInputElement>(null)
-  const focusPickerOnMount = useRef(false)
-  const mountKeeperPicker = useCallback((picker: HTMLSelectElement | null) => {
-    if (!picker || !focusPickerOnMount.current) return
-    focusPickerOnMount.current = false
-    if (document.activeElement === document.body) picker.focus()
-  }, [])
-  const oauthRead = useRef<AbortController | null>(null)
   const skillReadRef = useRef<AbortController | null>(null)
   const mountedRef = useRef(true)
   const selectedSkillKeyRef = useRef('')
@@ -771,79 +642,24 @@ export function ToolsTab({ onInspect, route }: WorkspaceViewProps) {
     }
   }, [])
 
-  const isCurrentOAuthTarget = (target: OAuthTarget | null) =>
-    target !== null && target === selectedOAuthTarget.current && target.epoch === sessionEpoch.peek()
-
-  const setOAuthKeeper = (name: string, editing = false) => {
-    const keeper = name.trim()
-    const previous = selectedOAuthTarget.current
-    const sameSelection = keeper !== '' && previous?.keeper === keeper && previous.epoch === epoch
-    if (!sameSelection) {
-      // An edited prefix may itself name a different Keeper. Invalidate the
-      // previous selection immediately, but wait for submit to select a new one.
-      selectedOAuthTarget.current = editing ? null : { keeper, epoch }
-      oauthFlowRef.current?.cancel()
-      oauthRead.current?.abort()
-      setActiveOAuthFlow(null)
-      setClientDrawer(null)
-      setClientBusy(false)
-      setOauthProviders(null)
-      setOauthCallbackUrl(null)
-      // Clear the cancelled read before loadKeeperOAuth starts the next one.
-      setOauthLoading(false)
-      setOauthReadError(null)
-      setBanner(null)
-    }
-    setOauthKeeperInput({ value: name, editing: editing && !sameSelection })
-  }
-
-  useEffect(() => {
-    setOAuthKeeper('')
-    setKeeperRoster({ epoch, names: [] })
-    focusPickerOnMount.current = false
-    return () => {
-      selectedOAuthTarget.current = null
-      oauthFlowRef.current?.cancel()
-      oauthRead.current?.abort()
-    }
-  }, [epoch])
-
   useEffect(() => {
     if (canAdminTools) return
     skillReadRef.current?.abort()
-    oauthFlowRef.current?.cancel()
     setSelectedSkill(null)
     setSkillSource('')
     setSkillPreviewNote(null)
     setSkillBusy(false)
-    setActiveOAuthFlow(null)
-    setClientDrawer(null)
-    setClientBusy(false)
   }, [canAdminTools])
 
-  useEffect(() => {
-    if (canAdminTools && bindEpoch.current === epoch) return
-    bindEpoch.current = epoch
-    bindingRequest.current = null
-    setBindSubmitting(false)
-    setBindTarget(null)
-  }, [canAdminTools, epoch])
-
-  const offset = localUtcOffsetMin()
-  const series = useMemo(() => runtimeToolSeries(win, offset), [win, offset])
-  const seriesObs = series.current.value
   const toolsObs = resourceCache.observe<DashboardToolsCatalog>(TOOLS_CATALOG_KEY).value
   const skillsObs = resourceCache.observe<SkillsApiPayload>('runtime:skills').value
-  const connectorsObs = resourceCache.observe<GateConnectorsResponse>(GATE_CONNECTORS_KEY).value
 
-  const loadSeriesSnapshot = (reason: 'mount' | 'sse' | 'manual' = 'mount') => {
-    if (!canAccessMemberWorkspace(authSession.peek())) return Promise.resolve(null)
-    return series.load(reason)
-  }
-
-  const loadSubSection = (targetSection: ToolsSubSection, reason: 'mount' | 'sse' | 'manual' = 'mount') => {
+  const loadSubSection = (targetSection: ToolsSubSection, reason: 'mount' | 'sse' = 'mount') => {
     const cur = authSession.peek()
     if (!canAccessMemberWorkspace(cur)) return Promise.resolve(null)
+    if (targetSection === 'calls') {
+      return loadToolCalls(win, reason)
+    }
     if (targetSection === 'catalog') {
       return resourceCache.fetch<DashboardToolsCatalog>(
         TOOLS_CATALOG_KEY,
@@ -851,21 +667,11 @@ export function ToolsTab({ onInspect, route }: WorkspaceViewProps) {
         { ttlMs: 20_000, topics: ['tools', 'tool_metrics', 'skills', 'async_requests'], reason },
       )
     }
-    if (targetSection === 'quality') {
-      return loadToolQuality(win, reason)
-    }
     if (targetSection === 'skills') {
       return resourceCache.fetch<SkillsApiPayload>(
         'runtime:skills',
         fetchSkillsCatalog,
         { ttlMs: 20_000, topics: ['skills', 'skill_usage', 'skill_activations'], reason },
-      )
-    }
-    if (targetSection === 'connectors') {
-      return resourceCache.fetch<GateConnectorsResponse>(
-        GATE_CONNECTORS_KEY,
-        fetchGateConnectors,
-        { ttlMs: 15_000, topics: noticeNamesFor(['gate_connectors']), reason },
       )
     }
     if (targetSection === 'clients') {
@@ -875,23 +681,7 @@ export function ToolsTab({ onInspect, route }: WorkspaceViewProps) {
     return Promise.resolve(null)
   }
 
-  // Snapshot load for tool series across 24h | 7d | 30d
-  useEffect(() => {
-    if (!canReadMember) return
-    void loadSeriesSnapshot('mount')
-  }, [series.key, epoch, canReadMember])
-
-  const stream = useMetricStream({
-    view: 'runtime-tools',
-    instance: win === '24h' ? sseInstanceId : null,
-    epoch,
-    path: series.streamPath,
-    decode: series.decodeFrame,
-    cacheKey: series.key,
-    observedAt: series.observedAt,
-  })
-
-  // Observer SSE refresh for warming catalog completion, skills, connectors, and clients
+  // Observer SSE refresh for warming catalog completion, skills and clients
   useEffect(() => {
     const watchedTopics = new Set([
       'tools',
@@ -912,10 +702,8 @@ export function ToolsTab({ onInspect, route }: WorkspaceViewProps) {
         section !== 'clients'
         || source !== 'sse'
         || (topics !== undefined && Array.from(topics).some((topic) => MCP_CLIENTS_CHANGE_TOPICS.has(topic)))
-      void Promise.all([
-        loadSeriesSnapshot('sse'),
-        shouldRefreshSubSection ? loadSubSection(section, 'sse') : Promise.resolve(null),
-      ]).then(() => {
+      if (!shouldRefreshSubSection) return
+      void loadSubSection(section, 'sse').then(() => {
         if (mountedRef.current && isEpochCurrent(epoch)) markViewSynced()
       })
     }
@@ -932,146 +720,22 @@ export function ToolsTab({ onInspect, route }: WorkspaceViewProps) {
         }, 400)
       }
     })
-    // The connector list follows the server's notice. The reconnect listener
-    // below reads the shown section again when the stream may be behind.
-    const stopFollowing = followReads(['gate_connectors'], (_due, cause) => {
-      if (cause !== 'changed' || !mountedRef.current || !isEpochCurrent(epoch)) return
-      resourceCache.invalidateKey(GATE_CONNECTORS_KEY)
-      if (section !== 'connectors') return
-      void loadSubSection('connectors', 'sse').then(() => {
-        if (mountedRef.current && isEpochCurrent(epoch)) markViewSynced()
-      })
-    })
     const unsubReconnect = subscribeObserverReconnect(() => refreshActive('reconnect'))
     const unsubResync = subscribeObserverResync(() => refreshActive('resync'))
     return () => {
       if (timer !== null) clearTimeout(timer)
       unsubFrames()
-      stopFollowing()
       unsubReconnect()
       unsubResync()
     }
-  }, [section, series.key, epoch])
+  }, [section, win, epoch])
 
-  // Lazy load active sub-section
+  // Lazy load active sub-section. The chart's hours follow the viewer's clock,
+  // so a new UTC offset is a new read.
+  const utcOffsetMin = localUtcOffsetMin()
   useEffect(() => {
-    if (section !== 'oauth') {
-      void loadSubSection(section, 'mount')
-      return undefined
-    } else if (section === 'oauth') {
-      if (!canReadMember) return
-      let cancelled = false
-      void (async () => {
-        let targetKeeper = selectedOAuthTarget.current?.keeper ?? ''
-        if (keeperOptions.length === 0) {
-          const seen = new Set<string>()
-          const names: string[] = []
-          const addName = (raw: unknown) => {
-            if (typeof raw !== 'string') return
-            const t = raw.trim()
-            if (t && !seen.has(t)) {
-              seen.add(t)
-              names.push(t)
-            }
-          }
-
-          // Primary canonical roster read: GraphQL Query.keepers
-          if (canReadMember) {
-            const gateRes = await fetchKeeperRosterNamesGql({ timeoutMs: DEFAULT_GET_TIMEOUT_MS })
-            if (cancelled) return
-            if (gateRes.ok) {
-              for (const name of gateRes.value) addName(name)
-            }
-          }
-
-          // Configured names can be discovered even when their group is unreadable.
-          if (names.length === 0) {
-            const configured = await fetchConfiguredKeeperGroups()
-            if (cancelled) return
-            if (configured.ok) configured.value.configuredKeeperNames.forEach(addName)
-          }
-
-          targetKeeper = selectedOAuthTarget.current?.keeper ?? ''
-          if (names.length > 0) {
-            setKeeperRoster({ epoch, names: withSubmittedKeeper(names, targetKeeper) })
-            // A blank initial selection may default to the first Keeper.
-            // A form being edited has no selection, even if the name matches.
-            if (!selectedOAuthTarget.current) return
-            // A late list must not take focus back from a different control.
-            focusPickerOnMount.current = keeperText.current === document.activeElement
-            if (!targetKeeper) {
-              targetKeeper = names[0]!
-              setOAuthKeeper(targetKeeper)
-            }
-          }
-        }
-        if (!cancelled && targetKeeper) {
-          void loadKeeperOAuth(targetKeeper)
-        }
-      })()
-      return () => {
-        cancelled = true
-      }
-    }
-    return undefined
-  }, [section, epoch, canReadMember])
-
-  const loadKeeperOAuth = async (keeperName: string) => {
-    if (!canAccessMemberWorkspace(authSession.peek())) return
-    const target = selectedOAuthTarget.current
-    if (!target?.keeper || target.keeper !== keeperName.trim() || !isCurrentOAuthTarget(target)) return
-    oauthRead.current?.abort()
-    const request = new AbortController()
-    oauthRead.current = request
-    setOauthLoading(true)
-    const res = await apiGet<{
-      readonly providers?: readonly KeeperOAuthProviderRow[]
-      readonly callback?: { readonly url?: string }
-    }>(
-      `/api/v1/keepers/oauth/attached-tools?keeper=${encodeURIComponent(target.keeper)}`,
-      { signal: request.signal, timeoutMs: DEFAULT_GET_TIMEOUT_MS },
-    )
-    if (request.signal.aborted || !isCurrentOAuthTarget(target)) return
-    setOauthLoading(false)
-    oauthFocus.capture()
-    if (res.ok) {
-      setOauthReadError(null)
-      setOauthProviders(res.value.providers ?? [])
-      setOauthCallbackUrl(typeof res.value.callback?.url === 'string' ? res.value.callback.url : null)
-    } else {
-      setOauthProviders(null)
-      setOauthReadError(readFailureMessage(res.error))
-    }
-  }
-
-  const oauthListMessage = oauthLoading
-    ? '불러오는 중…'
-    : !oauthKeeper || oauthKeeperInput.editing
-      ? 'Keeper를 선택하거나 이름을 입력한 뒤 조회하세요.'
-      : oauthProviders === null
-        ? oauthReadError ?? 'OAuth 제공자를 불러오지 못했습니다. 다시 조회하세요.'
-        : '연결 가능한 OAuth 제공자가 없습니다.'
-
-  const activeSeries = canReadMember && seriesObs.kind === 'value' ? seriesObs.data : null
-  const refreshError = canReadMember && seriesObs.kind === 'value' ? seriesObs.refreshError : undefined
-  const live = !refreshError && !!stream?.live && stream.value === activeSeries
-  const snapshotError = canReadMember && !activeSeries ? snapshotUnavailableReason(seriesObs) : null
-  const seriesSource = !canReadMember ? '○ MEMBER ONLY'
-    : live ? '● LIVE SSE (tool-metrics)'
-    : snapshotError ? '○ UNAVAILABLE'
-    : seriesObs.kind === 'loading' && !activeSeries ? '◐ LOADING'
-    : `○ SNAPSHOT (${win})`
-
-
-  const chartData = useMemo<uPlot.AlignedData>(() => {
-    if (!activeSeries) return [[], [], []]
-    const buckets = activeSeries.buckets
-    return [
-      buckets.map((b) => b.start),
-      buckets.map((b) => b.call_count),
-      buckets.map((b) => b.failure_count),
-    ]
-  }, [activeSeries])
+    void loadSubSection(section, 'mount')
+  }, [section, win, epoch, canReadMember, utcOffsetMin])
 
   const decodedCatalog = toolsObs.kind === 'value' ? toolsObs.data : EMPTY_DASHBOARD_TOOLS_CATALOG
   const toolRows = useMemo(() => {
@@ -1278,150 +942,7 @@ export function ToolsTab({ onInspect, route }: WorkspaceViewProps) {
     }
   }
 
-  // Gate connector bind / unbind (D4: Admin-only host-affecting mutations)
-  const handleConnectorBind = async (ev: SyntheticEvent) => {
-    ev.preventDefault()
-    if (bindingRequest.current || !hasAdminToolsAccess() || !bindTarget || !canSubmitBind(bindTarget)) return
-    const startEpoch = currentSessionEpoch()
-    const target = bindTarget
-    bindingRequest.current = target
-    setBindSubmitting(true)
-    const active = () => mountedRef.current && isEpochCurrent(startEpoch) && bindingRequest.current === target
-    try {
-      const res = await apiMutate<unknown>(
-        'POST',
-        `/api/v1/gate/connector/bind?name=${encodeURIComponent(target.connectorId)}`,
-        bindRequestBody(target),
-      )
-      if (!active()) return
-      if (!res.ok) {
-        setBanner({ kind: 'err', text: `커넥터 바인딩 실패: ${res.error.message}` })
-        return
-      }
-      setBanner(null)
-      pushShellToast(`${target.connectorId} 바인딩 완료.`, 'success')
-      setBindTarget((draft) => draft === target ? null : draft)
-      void resourceCache.fetch<GateConnectorsResponse>(
-        GATE_CONNECTORS_KEY,
-        fetchGateConnectors,
-        { reason: 'manual' },
-      )
-    } finally {
-      if (active()) {
-        bindingRequest.current = null
-        setBindSubmitting(false)
-      }
-    }
-  }
-
-  // The body carries the keeper shown on the row (see unbindRequestBody).
-  const handleConnectorUnbind = async (
-    connectorId: string,
-    label: string,
-    body: Record<string, string>,
-  ) => {
-    if (!hasAdminToolsAccess()) return
-    const startEpoch = currentSessionEpoch()
-    const res = await apiMutate<unknown>(
-      'POST',
-      `/api/v1/gate/connector/unbind?name=${encodeURIComponent(connectorId)}`,
-      body,
-    )
-    if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
-    if (!res.ok) {
-      setBanner({ kind: 'err', text: `바인딩 해제 실패: ${res.error.message}` })
-    } else {
-      setBanner(null)
-      pushShellToast(`${connectorId} ${label} 해제됨.`, 'success')
-    }
-    void resourceCache.fetch<GateConnectorsResponse>(
-      GATE_CONNECTORS_KEY,
-      fetchGateConnectors,
-      { reason: 'manual' },
-    )
-  }
-
-  // Keeper OAuth actions (synchronous popup + postMessage + attempt-status reads on change + GitHub device SSE)
-  const handleOAuthAttach = (providerRow: KeeperOAuthProviderRow, registrationClientName?: string) => {
-    if (!hasAdminToolsAccess()) return
-    const keeper = oauthKeeper
-    if (!keeper) {
-      setBanner({ kind: 'err', text: '먼저 대상 Keeper를 선택하세요.' })
-      return
-    }
-    const target = selectedOAuthTarget.current
-    if (!target || target.keeper !== keeper || !isCurrentOAuthTarget(target)) return
-    oauthFlowRef.current?.cancel()
-    setBanner(null)
-    const label = providerRow.provider_label ?? providerRow.provider
-    const options = {
-      keeper,
-      providerLabel: label,
-      onUpdate: (state: ActiveKeeperOAuthFlow) => {
-        if (isCurrentOAuthTarget(target)) setActiveOAuthFlow(state)
-      },
-      onSettled: (ok: boolean) => {
-        if (ok && isCurrentOAuthTarget(target)) void loadKeeperOAuth(keeper)
-      },
-    }
-    oauthFlowRef.current = providerRow.provider === 'github'
-      ? startKeeperGithubDeviceFlow(options)
-      : startKeeperOAuthPopupFlow({ ...options, provider: providerRow.provider, registrationClientName })
-  }
-
-  const handleSaveOAuthClient = async (ev: SyntheticEvent) => {
-    ev.preventDefault()
-    if (!hasAdminToolsAccess() || !clientDrawer || clientBusy || !clientDrawer.clientId.trim()) return
-    const target = selectedOAuthTarget.current
-    setClientBusy(true)
-    const res = await saveKeeperOAuthClient({
-      provider: clientDrawer.provider,
-      account: clientDrawer.account,
-      clientId: clientDrawer.clientId,
-      clientSecret: clientDrawer.clientSecret,
-      scopes: clientDrawer.scopes,
-    })
-    if (!isCurrentOAuthTarget(target)) return
-    setClientBusy(false)
-    if (!res.ok) {
-      setBanner({ kind: 'err', text: `OAuth 앱 등록 실패: ${res.error.message}` })
-      return
-    }
-    setBanner(null)
-    pushShellToast(`${clientDrawer.providerLabel} OAuth 앱이 등록되었습니다. 이제 바로 연결할 수 있습니다.`, 'success')
-    oauthFocus.restoreAfterSave()
-    setClientDrawer(null)
-    if (oauthKeeper) void loadKeeperOAuth(oauthKeeper)
-  }
-
-  const handleOAuthSwitch = async (providerId: string, enabled: boolean) => {
-    if (!hasAdminToolsAccess()) return
-    const target = selectedOAuthTarget.current
-    const res = await setKeeperIdentitySwitch(oauthKeeper, providerId, enabled)
-    if (!isCurrentOAuthTarget(target)) return
-    if (!res.ok) {
-      setBanner({ kind: 'err', text: `스위치 전환 실패: ${res.error.message}` })
-      return
-    }
-    void loadKeeperOAuth(oauthKeeper)
-  }
-
-  const handleOAuthDisconnect = async (providerId: string) => {
-    if (!hasAdminToolsAccess()) return
-    const target = selectedOAuthTarget.current
-    const res = await disconnectKeeperOAuth(oauthKeeper, providerId)
-    if (!isCurrentOAuthTarget(target)) return
-    if (!res.ok) {
-      setBanner({ kind: 'err', text: `OAuth 연결 해제 실패: ${res.error.message}` })
-      return
-    }
-    setBanner(null)
-    pushShellToast(`${oauthKeeper} · ${providerId} 연결이 해제되었습니다.`, 'success')
-    void loadKeeperOAuth(oauthKeeper)
-  }
-
   const skillsList = skillsObs.kind === 'value' ? (skillsObs.data.snapshot?.skills ?? []) : []
-  const connectorsList = connectorsObs.kind === 'value' ? connectorsObs.data.connectors : []
   const rootRef = useRef<HTMLDivElement>(null)
   useShortcutSearchTarget(rootRef)
 
@@ -1532,22 +1053,9 @@ export function ToolsTab({ onInspect, route }: WorkspaceViewProps) {
     <div ref=${rootRef} className="ov" data-testid="runtime-tools-tab">
       <header className="ov-head">
         <div>
-          <h1>도구 · 스킬 · 연결</h1>
+          <h1>도구</h1>
+          <p className="ov-sub">Keeper가 부르는 도구와 읽는 스킬, 이 서버에 붙은 MCP 클라이언트를 봅니다.</p>
         </div>
-        <span
-          className="mono"
-          data-testid="tools-stream-badge"
-          style=${{
-            padding: 'var(--sp-0) var(--sp-2)',
-            borderRadius: 'var(--radius-pill)',
-            fontSize: 'var(--fs-11)',
-            border: `1px solid ${live ? 'var(--ok-border)' : 'var(--line-2)'}`,
-            background: live ? 'var(--ok-soft)' : 'var(--bg-2)',
-            color: live ? 'var(--ok-fg)' : 'var(--fg-2)',
-          }}
-        >
-          ${seriesSource}
-        </span>
       </header>
 
       ${banner && html`
@@ -1555,43 +1063,11 @@ export function ToolsTab({ onInspect, route }: WorkspaceViewProps) {
           ${banner.text}
         </div>
       `}
-      ${refreshError && html`
-        <div role="status" className="ap-error">도구 시계열 · ${RETAINED_VALUE_NOTE} · ${refreshError.message}</div>
-      `}
-      ${stream?.error && html`
-        <div role="alert" className="ap-error">
-          실시간 도구 시계열 오류: ${stream?.error}
-        </div>
-      `}
-
-      <!-- 24h Tool Call & Failure Rate Chart -->
-      <${UPlotChart}
-        heading="h2"
-        id="runtime-tools-series"
-        title="도구 호출 & 실패 시계열"
-        subtitle=${activeSeries?.total
-          ? html`<span className="mono tnum" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>
-              총 ${formatCompactNumber(activeSeries.total.call_count)}회 · 실패 ${activeSeries.total.failure_count} · p95 ${activeSeries.total.p95_ms !== null ? formatMs(activeSeries.total.p95_ms) : '미보고'}
-            </span>`
-          : undefined}
-        data=${chartData}
-        series=${TOOL_SERIES_SPECS}
-        height=${185}
-        syncCrosshair=${true}
-        emptyLabel=${!canReadMember ? '워크스페이스 구성원(Admin/Worker)만 도구 호출 시계열을 조회할 수 있습니다.'
-          : snapshotError ? `도구 호출 시계열 조회 실패: ${snapshotError}`
-          : seriesObs.kind === 'loading' ? '도구 호출 시계열 불러오는 중…'
-          : '도구 호출 시계열 데이터 없음'}
-      />
-
-      <!-- Plug-in Surface Switcher -->
-      <div className="ap-viewseg" ...${viewTabs.list} aria-label="플러그인 서피스 선택" style=${{ alignSelf: 'flex-start', flexWrap: 'wrap' }}>
+      <div className="ap-viewseg" ...${viewTabs.list} aria-label="도구 화면 선택" style=${{ alignSelf: 'flex-start', flexWrap: 'wrap' }}>
         ${([
-          ['catalog', 'Tools 카탈로그'],
-          ['quality', '호출 품질'],
-          ['skills', 'Skills (SKILL.md)'],
-          ['connectors', 'Gate 커넥터'],
-          ['oauth', 'Keeper OAuth'],
+          ['calls', '호출'],
+          ['catalog', '도구 목록'],
+          ['skills', '스킬'],
           ['clients', 'MCP 클라이언트'],
         ] as const).map(([id, label]) => html`
           <button
@@ -1612,7 +1088,11 @@ export function ToolsTab({ onInspect, route }: WorkspaceViewProps) {
       </div>
 
       <div className="ap-tab-body" ...${viewTabs.panel}>
-      ${section === 'catalog' && html`
+      ${section === 'calls' && canReadMember && html`
+        <${ToolCallsPanel} win=${win} />
+      `}
+
+      ${section === 'catalog' && canReadMember && html`
         <div style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)', minWidth: 0 }}>
           <div style=${{ display: 'flex', flexWrap: 'wrap', gap: 'var(--sp-2)', alignItems: 'center' }}>
             <input
@@ -1724,9 +1204,9 @@ export function ToolsTab({ onInspect, route }: WorkspaceViewProps) {
         </div>
       `}
 
-      ${section !== 'catalog' && !canReadMember && html`
+      ${!canReadMember && html`
         <div className="wka-card" data-testid="tools-section-mode-notice" role="status" style=${{ fontSize: 'var(--fs-13)', color: 'var(--fg-2)' }}>
-          워크스페이스 구성원(Admin/Worker)만 플러그인 탭(Skills · Gate 커넥터 · Keeper OAuth · MCP 클라이언트)을 조회할 수 있습니다.
+          워크스페이스 구성원(Admin/Worker)만 볼 수 있습니다.
         </div>
       `}
 
@@ -1819,301 +1299,6 @@ export function ToolsTab({ onInspect, route }: WorkspaceViewProps) {
                 `}
           </div>
         </div>
-      `}
-
-      ${section === 'connectors' && canReadMember && html`
-        <div style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-3)' }}>
-          <div
-            className="wka-card"
-            data-testid="tools-connectors-settings-banner"
-            style=${{
-              display: 'flex',
-              flexWrap: 'wrap',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              gap: 'var(--sp-2)',
-              borderColor: 'var(--info-border)',
-              background: 'var(--info-soft)',
-            }}
-          >
-            <span style=${{ fontSize: 'var(--fs-12)', color: 'var(--fg-1)' }}>
-              설정에서 메신저 응답 조건을 바꾸고 최근 수발신 기록을 확인할 수 있습니다.
-            </span>
-            <a className="btn-ghost btn-sm" href=${`#${ROUTE.settingsConnectors}`}>
-              ${SETTINGS_CONNECTORS.label} 열기 →
-            </a>
-          </div>
-          ${activeBind && html`
-            <${ConnectorBindForm}
-              form=${activeBind}
-              epoch=${epoch}
-              submitting=${bindSubmitting}
-              onChange=${setBindTarget}
-              onSubmit=${handleConnectorBind}
-              onCancel=${() => setBindTarget(null)}
-            />
-          `}
-
-          ${connectorsObs.kind === 'failed'
-            ? html`<div className="ap-error" role="alert">Gate 커넥터 조회 실패: ${connectorsObs.error.message}</div>`
-            : connectorsList.length === 0
-              ? html`<div className="wka-card dtable-absent">${connectorsObs.kind === 'loading' ? '커넥터 불러오는 중…' : '등록된 Gate 커넥터가 없습니다.'}</div>`
-              : html`
-                <div style=${{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(300px, 1fr))', gap: 'var(--sp-3)' }}>
-                  ${connectorsList.map((c) => html`
-                    <article key=${c.connector_id} className="wka-card" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)' }}>
-                      <div className="wka-h">
-                        <h3>${c.display_name} (${c.channel})</h3>
-                        <${ChannelConnectionPill} state=${c.status} />
-                      </div>
-                      ${c.error && html`<div style=${{ fontSize: 'var(--fs-11)', color: 'var(--err-fg)' }}>${c.error}</div>`}
-                      ${c.gateway && html`
-                        <${GateConnectorStatus} gateway=${c.gateway} canAdmin=${canAdminTools} />
-                      `}
-                      ${c.bindings !== null && html`
-                        <div style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-1)' }}>
-                          <${ConnectorBindingRows}
-                            bindings=${c.bindings}
-                            targets=${c.targets}
-                            canUnbind=${canAdminTools}
-                            onUnbind=${(label: string, body: Record<string, string>) => void handleConnectorUnbind(c.connector_id, label, body)}
-                          />
-                        </div>
-                        ${canAdminTools && html`
-                          <button
-                            type="button"
-                            className="btn-ghost"
-                            style=${{ alignSelf: 'flex-start' }}
-                            onClick=${() => setBindTarget(emptyBindForm(c))}
-                          >
-                            ${BIND_BUTTON_LABEL[bindShapeOf(c)]}
-                          </button>
-                        `}
-                      `}
-                    </article>
-                  `)}
-                </div>
-              `}
-        </div>
-      `}
-
-      ${section === 'oauth' && canReadMember && keeperRoster.epoch === epoch && html`
-        <section className="wka-card" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-3)' }}>
-          <h2 className="ap-card-title" ref=${oauthFocus.heading} tabIndex=${-1}>OAuth 연결</h2>
-          ${!canAdminTools && html`
-            <div className="dtable-absent" data-testid="tools-oauth-admin-locked" role="status">
-              관리자만 연결을 변경할 수 있습니다.
-            </div>
-          `}
-          <form
-            onSubmit=${(e: SyntheticEvent) => {
-              e.preventDefault()
-              if (!oauthKeeper || clientBusy || oauthLoading) return
-              focusPickerOnMount.current = oauthKeeperInput.editing && keeperOptions.length > 0
-              setOAuthKeeper(oauthKeeper)
-              setKeeperRoster(current => current.epoch === epoch
-                ? { epoch, names: withSubmittedKeeper(current.names, oauthKeeper) }
-                : current)
-              void loadKeeperOAuth(oauthKeeper)
-            }}
-            style=${{ display: 'flex', gap: 'var(--sp-2)', alignItems: 'center', flexWrap: 'wrap' }}
-          >
-            <span>Keeper</span>
-            ${keeperOptions.length > 0 && !oauthKeeperInput.editing
-              ? html`
-                  <select
-                    className="ap-select"
-                    aria-label="OAuth 대상 Keeper"
-                    disabled=${clientBusy}
-                    ref=${mountKeeperPicker}
-                    value=${oauthKeeper}
-                    onChange=${(e: SyntheticEvent) => {
-                      if (clientBusy) return
-                      const next = (e.target as HTMLSelectElement).value
-                      setOAuthKeeper(next)
-                      void loadKeeperOAuth(next)
-                    }}
-                  >
-                    ${!oauthKeeper && html`<option value="" disabled>Keeper 선택</option>`}
-                    ${keeperOptions.map((name) => html`<option key=${name} value=${name}>${name}</option>`)}
-                  </select>
-                `
-              : html`
-                  <input
-                    type="text"
-                    aria-label="OAuth 대상 Keeper"
-                    ref=${keeperText}
-                    readOnly=${clientBusy}
-                    placeholder="Keeper 이름 입력…"
-                    value=${oauthKeeperInput.value}
-                    onInput=${(e: SyntheticEvent) => {
-                      if (!clientBusy) setOAuthKeeper((e.target as HTMLInputElement).value, true)
-                    }}
-                    style=${{ padding: 'var(--sp-1) var(--sp-2)', background: 'var(--input-bg)', border: '1px solid var(--input-border)', borderRadius: 'var(--radius-sm)' }}
-                  />
-                `}
-            <button type="submit" className="btn-primary" disabled=${clientBusy || !oauthKeeper}
-              aria-disabled=${oauthLoading || undefined} aria-busy=${oauthLoading}>조회</button>
-            ${oauthKeeperInput.editing && keeperOptions.length > 0 && html`
-              <button type="button" className="btn-ghost" disabled=${clientBusy} onClick=${() => {
-                focusPickerOnMount.current = true
-                setOAuthKeeper('')
-              }}>
-                목록에서 선택
-              </button>
-            `}
-          </form>
-
-          ${activeOAuthFlow && html`
-            <div
-              data-testid="tools-oauth-active-flow"
-              role="status"
-              style=${{
-                display: 'flex',
-                flexDirection: 'column',
-                gap: 'var(--sp-2)',
-                padding: 'var(--sp-3)',
-                borderRadius: 'var(--radius-sm)',
-                border: `1px solid ${activeOAuthFlow.phase === 'failed' ? 'var(--err-border)' : activeOAuthFlow.phase === 'completed' ? 'var(--ok-border)' : 'var(--info-border)'}`,
-                background: activeOAuthFlow.phase === 'failed' ? 'var(--err-soft)' : activeOAuthFlow.phase === 'completed' ? 'var(--ok-soft)' : 'var(--info-soft)',
-              }}
-            >
-              <div style=${{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 'var(--sp-2)' }}>
-                <strong style=${{ fontSize: 'var(--fs-12)' }}>
-                  ${activeOAuthFlow.providerLabel} · ${activeOAuthFlow.phase}
-                </strong>
-                <button
-                  type="button"
-                  className="btn-ghost"
-                  onClick=${() => {
-                    oauthFlowRef.current?.cancel()
-                    setActiveOAuthFlow(null)
-                  }}
-                >
-                  닫기
-                </button>
-              </div>
-              <div style=${{ fontSize: 'var(--fs-12)' }}>${activeOAuthFlow.message}</div>
-              <div style=${{ display: 'flex', alignItems: 'center', gap: 'var(--sp-2)', flexWrap: 'wrap' }}>
-                ${activeOAuthFlow.authorizeUrl && html`
-                  <a
-                    href=${activeOAuthFlow.authorizeUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="btn-primary"
-                    data-testid="tools-oauth-authorize-link"
-                  >
-                    OAuth 인증 페이지 열기 ↗
-                  </a>
-                `}
-                ${activeOAuthFlow.phase === 'awaiting_user' && activeOAuthFlow.registerInstead && html`
-                  <button
-                    type="button"
-                    className="btn-ghost"
-                    data-testid="tools-oauth-register-instead"
-                    onClick=${() => {
-                      const registerInstead = activeOAuthFlow.registerInstead
-                      if (!registerInstead) return
-                      oauthFlowRef.current?.cancel()
-                      oauthFlowRef.current = registerInstead()
-                    }}
-                  >
-                    앱을 등록해 다시 로그인
-                  </button>
-                `}
-                ${activeOAuthFlow.deviceCode && html`
-                  <span className="mono" data-testid="tools-oauth-device-code" style=${{ padding: 'var(--sp-1) var(--sp-2)', borderRadius: 'var(--radius-sm)', background: 'var(--brass-soft)', color: 'var(--brass-1)', fontWeight: 700 }}>
-                    ${activeOAuthFlow.deviceCode}
-                  </span>
-                `}
-              </div>
-            </div>
-          `}
-
-          ${canAdminTools && clientDrawer && html`
-            <${OAuthClientForm}
-              draft=${clientDrawer}
-              busy=${clientBusy}
-              focus=${oauthFocus}
-              onClose=${() => setClientDrawer(null)}
-              onEdit=${setClientDrawer}
-              onSubmit=${handleSaveOAuthClient}
-            />
-          `}
-
-          ${!oauthProviders?.length
-            ? html`<div className="dtable-absent" role=${oauthReadError && !oauthLoading ? 'alert' : 'status'}>${oauthListMessage}</div>`
-            : html`
-              <${OAuthServiceList}
-                key=${oauthKeeper}
-                providers=${oauthProviders}
-                renderActions=${canAdminTools ? (p: KeeperOAuthProviderRow) => html`
-                    <div className="ap-service-actions">
-                      ${p.provider !== 'github' && html`
-                        <button
-                          type="button"
-                          className="btn-ghost"
-                          disabled=${clientDrawer !== null}
-                          aria-label=${`${p.provider_label ?? p.provider} 앱 설정`}
-                          onClick=${(event: ReactMouseEvent<HTMLButtonElement>) => {
-                            oauthFocus.opener.current = event.currentTarget
-                            setClientDrawer({
-                              provider: p.provider,
-                              providerLabel: p.provider_label ?? p.provider,
-                              clientGroup: p.client_group,
-                              account: DEFAULT_ACCOUNT,
-                              accountChoices: [...new Set([
-                                DEFAULT_ACCOUNT,
-                                ...(p.accounts ?? []).map(entry => entry.account),
-                                ...decodeProviderApps(p.apps).map(app => app.account),
-                              ])],
-                              accountsProblem: p.apps_problem,
-                              ...emptyOAuthClientFields(p.client_group),
-                              callbackUrl: p.callback?.problem
-                                ? null
-                                : (p.callback?.url ?? oauthCallbackUrl),
-                              callbackProblem: p.callback?.problem ?? null,
-                              setup: decodeOAuthClientSetup(p.client_setup) ?? null,
-                            })
-                          }}
-                        >
-                          앱 설정
-                        </button>
-                      `}
-                      ${!p.problem && (!heldUnderAnyAccount(p)
-                        ? html`<${OAuthConnectButton} providerLabel=${p.provider_label ?? p.provider} showKeeperLabel=${!!p.mcp_url}
-                            names=${registrationClientNames(p.registration_client_names)} apps=${decodeProviderApps(p.apps)}
-                            onLogin=${(name?: string) => handleOAuthAttach(p, name)} />`
-                        : html`
-                            <button type="button" className="btn-ghost" disabled=${p.switch_problem != null}
-                              aria-label=${`${p.provider_label ?? p.provider} ${p.enabled === false ? '켜기' : '끄기'}`}
-                              onClick=${() => void handleOAuthSwitch(p.provider, p.enabled === false)}>
-                              ${p.enabled === false ? '켜기' : '끄기'}
-                            </button>
-                            ${hasOtherAccounts(p)
-                              ? html`
-                                <a
-                                  className="btn-ghost"
-                                  aria-label=${`${p.provider_label ?? p.provider} 계정 관리 · Keeper 설정`}
-                                  href=${'#' + keeperToolsPath(oauthKeeper, p.provider)}
-                                >계정 관리 →</a>
-                              `
-                              : html`
-                                <button type="button" className="btn-ghost" style=${{ color: 'var(--err-fg)' }} aria-label=${`${p.provider_label ?? p.provider} 연결 해제`}
-                                  onClick=${() => void handleOAuthDisconnect(p.provider)}>
-                                  연결 해제
-                                </button>
-                              `}
-                          `)}
-                    </div>
-                ` : undefined}
-              />
-            `}
-        </section>
-      `}
-
-      ${section === 'quality' && canReadMember && html`
-        <${ToolQualityPanel} win=${win} />
       `}
 
       ${section === 'clients' && canReadMember && html`

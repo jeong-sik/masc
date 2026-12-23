@@ -51,14 +51,15 @@ function answerGraphql(route) {
   if (operation !== 'RuntimeToolSeriesQuery') {
     return json(route, { data: {}, errors: [{ message: 'No fixture for ' + operation }] })
   }
-  const { sinceHours, bucket, utcOffsetMin } = JSON.parse(params.get('variables'))
+  const variables = JSON.parse(params.get('variables'))
+  const { sinceHours, bucket, utcOffsetMin } = variables
   requests.push({ transport: 'snapshot', since_hours: String(sinceHours),
     bucket: bucket.toLowerCase(), utc_offset_min: String(utcOffsetMin) })
   // Give every window a distinct failure count. A recording may predate
   // the fixture clock. Order the initial answer before its first frame.
   const failures = sinceHours === 24 ? 1 : sinceHours === 168 ? 4 : 7
   const until = sinceHours === 24 ? liveMetrics.generated_at - 1 : undefined
-  const response = toolSeriesGqlBody(route.request().url(), 24, failures, 2, 10, until)
+  const response = toolSeriesGqlBody(variables, 24, failures, 2, 10, until)
   snapshots.set(sinceHours, response.data.toolSeries)
   return json(route, response)
 }
@@ -137,9 +138,9 @@ try {
 
   const toolsHash = '#/observability/tools'
   await page.goto(`${appUrl}${toolsHash}`)
-  const chart = page.getByRole('region', { name: '도구 호출 & 실패 시계열' })
+  const chart = page.getByRole('region', { name: '시간별 호출과 실패' })
   const canvas = chart.locator('canvas')
-  const badge = page.getByTestId('tools-stream-badge')
+  const badge = live => page.locator(`[data-testid="tools-stream-badge"][data-live="${live}"]`)
   const shot = name => chart.screenshot({ path: `${artifactDir}/${name}.png` })
 
   function sawRequest(transport, sinceHours, bucket, after = 0) {
@@ -157,7 +158,7 @@ try {
     await canvas.waitFor({ timeout: 20_000 })
     await page.mouse.move(0, 0)
     await chart.locator('.u-over').hover({ position: { x: 1, y: 1 } })
-    for (const [label, amount] of [['도구 호출 수', callsAtStart], ['실패 수', failuresAtStart]]) {
+    for (const [label, amount] of [['호출', callsAtStart], ['실패', failuresAtStart]]) {
       const value = chart.locator('.u-legend .u-series').filter({ hasText: label }).locator('.u-value')
       const expected = legendValueText(amount, undefined)
       await value.filter({ hasText: new RegExp(`^${expected}$`) }).waitFor({ timeout: 10_000 })
@@ -175,13 +176,13 @@ try {
   async function sendFrame(response, sample) {
     if (active.size !== 1 || !active.has(response)) throw new Error('unexpected metrics stream ownership')
     response.write(`data: ${JSON.stringify(sample)}\r\r`)
-    await badge.filter({ hasText: 'LIVE SSE (tool-metrics)' }).waitFor({ timeout: 20_000 })
+    await badge(true).waitFor({ timeout: 20_000 })
     const point = sample.buckets[0]
     await waitForMetrics(sample.total.failure_count, point.call_count, point.failure_count)
   }
 
   async function initialRead() {
-    await badge.filter({ hasText: 'SNAPSHOT (24h)' }).waitFor({ timeout: 20_000 })
+    await badge(false).waitFor({ timeout: 20_000 })
     await checkSnapshot(24)
     if (active.size === 0) await once(connections, 'connected', { signal: AbortSignal.timeout(20_000) })
     const [response] = active
@@ -201,13 +202,13 @@ try {
   const beforeUpdate = requests.length
   await sendFrame(metricStream, nextSample)
   check(requests.length === beforeUpdate, 'a second live frame triggered another metrics request')
-  await badge.filter({ hasText: 'LIVE SSE (tool-metrics)' }).waitFor()
+  await badge(true).waitFor()
 
   async function pickSnapshot(label, sinceHours) {
     const after = requests.length
     const timeWindow = page.getByRole('group', { name: '시간 창 선택' })
     await timeWindow.getByRole('button', { name: label, exact: true }).click()
-    await badge.filter({ hasText: `SNAPSHOT (${label})` }).waitFor({ timeout: 20_000 })
+    await badge(false).waitFor({ timeout: 20_000 })
     await checkSnapshot(sinceHours)
     if (active.has(metricStream)) await once(metricStream, 'close', { signal: AbortSignal.timeout(10_000) })
     check(active.size === 0, 'a daily snapshot retained an active metrics stream')

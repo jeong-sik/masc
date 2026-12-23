@@ -117,7 +117,7 @@ DCR로 로그인을 다시 시작합니다. 기다리는 중이 아닌 시도, �
 
 ## Figma와 원격 MCP 클라이언트
 
-Keeper 설정 또는 도구 → Keeper OAuth에서 **Figma → 지원 클라이언트 설정**을
+Keeper 설정에서 **Figma → 지원 클라이언트 설정**을
 여세요. [Figma가 지원하는 클라이언트](https://developers.figma.com/docs/figma-mcp-server/remote-server-installation/)를
 고르고 설정을 복사합니다. 다른 원격 서비스에서는 **다른 앱에서 MCP 설정**을 여세요.
 

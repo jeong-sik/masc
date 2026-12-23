@@ -330,7 +330,7 @@ describe('Keeper identity connections', () => {
     render(html`<${Marks} />`)
     await waitFor(() => expect(asked()).toBe(1))
 
-    // No component of the Config tab or the Tools tab is mounted: the call itself marks the read.
+    // No component of the Config tab is mounted: the call itself marks the read.
     vi.mocked(apiMutate).mockResolvedValue(ok({}) as never)
     await setKeeperIdentitySwitch('alpha', 'github', false)
     await waitFor(() => expect(asked()).toBe(2))

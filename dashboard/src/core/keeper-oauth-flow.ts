@@ -1,7 +1,7 @@
 /**
  * Zero-Manual Keeper OAuth Flow Engine (`#131` Flow 2).
  *
- * Shared by BOTH `5 Runtime > Tools (Keeper OAuth)` and `4 Keepers > Config`:
+ * Runs the logins of a Keeper's settings (`4 Keepers > Config`):
  * 1. Open the popup on click and navigate to the validated `authorize_url`.
  *    The current attempt's status is read when the popup reports back, when
  *    the server announces a change to the Keeper's attempts, when the

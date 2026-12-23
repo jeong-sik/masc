@@ -430,6 +430,14 @@ let refusal_fields : refusal -> string * json_fields = function
   | Deadline_missing { owner; provider_id; slot_id = _ } ->
     "deadline_missing", ("account", text provider_id) :: place_fields (Schema.Job owner) ~step:None
   | Limit_missing lane -> "limit_missing", place_fields (Schema.Job (Builtin lane)) ~step:None
+  | Differs_only_in_case { named; name; known } ->
+    let kind =
+      match named with
+      | Order -> [ "kind", text "order" ]
+      | Account -> [ "kind", text "account" ]
+      | Model service -> [ "kind", text "model"; "service", service_json service ]
+    in
+    "differs_only_in_case", kind @ [ "name", text name; "known", text known ]
   | Step_at_fault (Service_table_unknown service) ->
     "unknown_service", [ "service", service_json service ]
   | Step_at_fault (Job_unanswered { owner; waiting = _ }) ->
@@ -486,6 +494,7 @@ let refusal_text : refusal -> string = function
   | Deadline_missing gap -> at_its_key (Runtime_config_error.error_of_absent_deadline gap)
   | Limit_missing lane ->
     Printf.sprintf "the job %s runs only with max_output_tokens" (Standalone_lane.to_id lane)
+  | Differs_only_in_case name -> Runtime_name_case.to_string name
   | Step_at_fault refusal -> at_its_key (Runtime_config_error.error_of_order_refusal refusal)
   | Invalid { path = ""; message } -> message
   | Invalid { path; message } -> path ^ ": " ^ message

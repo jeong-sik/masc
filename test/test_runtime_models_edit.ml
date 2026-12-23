@@ -926,6 +926,34 @@ let test_a_refusal_names_the_job_or_the_seat () =
           (planned ~text:file_with_jobs [ set_job "verifier_exact" ~steps:(Some [ codex ]) ]).undo))
 ;;
 
+let test_a_name_that_differs_only_in_case () =
+  let differs named name known = Edit.Differs_only_in_case { named; name; known } in
+  let order id steps = Edit.Set_order { id; steps; max_context = None } in
+  refused
+    "an order"
+    [ order "Main" [ step "own" "small" ] ]
+    [ differs Order "Main" "main" ];
+  refused
+    "a model the file describes"
+    [ order "third" [ step "own" "Small" ] ]
+    [ differs (Model own) "Small" "small" ];
+  refused
+    "a model this request names twice"
+    [ order "third" [ step "own" "fresh"; step "own" "Fresh" ] ]
+    [ differs (Model own) "Fresh" "fresh" ];
+  let accepted ?text changes = ignore (planned ?text changes : Edit.plan) in
+  accepted [ Rename_order { order = "main"; name = "Main" } ];
+  let has_both =
+    file ^ "\n[runtime.orders.Spare]\nsteps = [{ service = \"own\", model = \"Small\" }]\n"
+  in
+  accepted ~text:has_both [ order "third" [ step "own" "Small"; step "own" "small" ] ];
+  check
+    string
+    "what a screen reads"
+    {|{"code":"differs_only_in_case","kind":"model","service":"own","name":"Small","known":"small"}|}
+    (Yojson.Safe.to_string (Wire.refusal_to_yojson (differs (Model own) "Small" "small")))
+;;
+
 (* The fields both screens read a place from. *)
 let test_a_place_in_json () =
   let written (refusal : Edit.refusal) = Yojson.Safe.sort (Wire.refusal_to_yojson refusal) in
@@ -1740,6 +1768,10 @@ let () =
             "a refusal names the job or the seat"
             `Quick
             test_a_refusal_names_the_job_or_the_seat
+        ; test_case
+            "a name that differs only in case"
+            `Quick
+            test_a_name_that_differs_only_in_case
         ; test_case "a place in JSON" `Quick test_a_place_in_json
         ; test_case
             "an account may leave a step empty"

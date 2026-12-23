@@ -345,6 +345,36 @@ let test_a_save_that_first_calls_an_account_at_fault_is_refused () =
     ]
 ;;
 
+(* An account and a model written a second time in other letters. The server that
+   comes up calls both, as its file says, and a save adds no such name. *)
+let test_names_that_differ_only_in_case () =
+  with_fixture @@ fun ~path ->
+  Masc_test_deps.with_process_env key_c (Some "synthetic-no-network-c") @@ fun () ->
+  let model = "Claude-Haiku-5-5" in
+  let capitals = account "CLAUDE_A" key_c ~speaks_as:"claude" in
+  let respelled = { claude_b with step = step ~model ~service:"claude" "claude_b" } in
+  let both =
+    runtime_toml
+      ~others:[ capitals ]
+      ~lanes:[ lane_id, steps [ claude_a; capitals; claude_b; respelled ] ]
+      ()
+  in
+  start ~path "names that differ only in case" both;
+  check (list string) "the job calls every one of them"
+    [ slot_a; runtime_id "CLAUDE_A"; slot_b; runtime_id ~model "claude_b" ]
+    (selected_slots (Registry.current () |> require_ok "published registry") lane_id);
+  (match save ~path (both ^ "\n[runtime.assignments]\nmoved = \"main\"\n") with
+   | Ok () -> ()
+   | Error detail -> failf "names the file has kept a save out: %s" detail);
+  Fs_compat.save_file path (runtime_toml ());
+  match save ~path both with
+  | Ok () -> fail "a save wrote them"
+  | Error detail ->
+    List.iter
+      (fun name -> check bool ("the refusal names " ^ name) true (contains detail name))
+      [ "CLAUDE_A"; "claude_a"; model; haiku ]
+;;
+
 let refused_binding ~path text =
   match load ~path text with
   | Error (Runtime_config_error.Undeclared_bindings dropped) -> dropped
@@ -647,6 +677,7 @@ let () =
             test_an_account_at_fault_costs_only_itself
         ; test_case "an account nobody calls stops nobody" `Quick
             test_an_account_nobody_calls_stops_nobody
+        ; test_case "names that differ only in case" `Quick test_names_that_differ_only_in_case
         ; test_case "a save that first calls an account at fault is refused" `Quick
             test_a_save_that_first_calls_an_account_at_fault_is_refused
         ] )

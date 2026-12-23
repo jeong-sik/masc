@@ -720,16 +720,13 @@ let load_resolver_snapshot
   let catalog = base in
   let model_entries = Model_catalog.model_entries base in
   let target_declarations = base_targets @ declared_targets in
+  (* A target is asked for by its id as written, and the ids a caller declares
+     are names somebody chose. Two of them that differ only in case are two. *)
   let* () =
-    let rec unique seen = function
-      | [] -> Ok ()
-      | (target : target_declaration) :: rest ->
-        let identity = target_ref_id target.target_ref |> String.lowercase_ascii in
-        if String_set.mem identity seen
-        then Error (Catalog_collision Duplicate_target_identity)
-        else unique (String_set.add identity seen) rest
-    in
-    unique String_set.empty target_declarations
+    ensure_unique
+      ~collision:Duplicate_target_identity
+      ~key:(fun (target : target_declaration) -> target_ref_id target.target_ref)
+      target_declarations
   in
 
   let* structural, rejected_target_bindings =

@@ -20,8 +20,8 @@ val of_service :
   entry ->
   (t, string) result
 (** Its id is the service's name, or the first of [<name>-2], [<name>-3], …
-    that no account has. A label left out is the service's own, numbered the
-    same way. *)
+    that no account has. One that differs only in case is that name too. A label
+    left out is the service's own, numbered the same way. *)
 
 val of_address :
   Runtime_schema.config -> address:string -> label:string -> entry -> (t, string) result

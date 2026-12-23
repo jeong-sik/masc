@@ -130,6 +130,12 @@ let test_an_account_is_told_from_the_others () =
   check (option string) "another key is another account" None
     (Option.map (fun (known : Schema.provider) -> known.id)
        (New_account.connected_already config second));
+  let capitals =
+    loaded
+      "[providers.GLM-Coding]\nprotocol = \"openai-compatible-http\"\nendpoint = \"http://127.0.0.1:1\"\n"
+  in
+  let beside = made "one beside it" (New_account.of_service capitals row ~label:None (Key_variable "B")) in
+  check string "a name in other letters is taken too" "glm-coding-2" (New_account.provider beside).id;
   let again = made "the first again" (New_account.of_service config row ~label:None (Key_variable "A")) in
   check (option string) "the same key is the account that is there" (Some "glm-coding")
     (Option.map (fun (known : Schema.provider) -> known.id)

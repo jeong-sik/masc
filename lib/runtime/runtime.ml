@@ -2943,6 +2943,19 @@ let validate_account_change ~config_path ~validated:((loaded : materialized_conf
     Error (Accounts_unusable (List.map Runtime_account_admission.by_provider_id added))
 ;;
 
+(* Two names on disk that differ only in case stay, and the server runs on both.
+   A save adds no other. *)
+let validate_name_change ~config_path ~validated:((loaded : materialized_config), _, _) =
+  let on_disk () =
+    match load_file_result config_path with
+    | Error _ -> None
+    | Ok text -> Runtime_toml.parse_string text |> Result.to_option
+  in
+  match Runtime_name_case.added ~on_disk loaded.source_config with
+  | [] -> Ok ()
+  | _ :: _ as added -> Error (Names_differ_only_in_case added)
+;;
+
 (* A line editor opens a [\[table\]] header where it finds none. When the
    file writes that table, or one above it, as an inline table or by dotted
    keys, the header defines the table a second time: TOML 1.0 forbids it and
@@ -2992,7 +3005,8 @@ let validate_save_text ~config_path ?(called = config_path) ?order_names content
   let* validated = parse_and_validate_config_text ~config_path ~called ?order_names content in
   let* () = validate_table_redefinition_change ~config_path ~called content in
   let* () =
-    (let* () = validate_account_change ~config_path ~validated in
+    (let* () = validate_name_change ~config_path ~validated in
+     let* () = validate_account_change ~config_path ~validated in
      validate_exact_slot_body_deadline_change ~config_path ~validated)
     |> Result.map_error (to_diagnostic_text ~config_path:called)
   in

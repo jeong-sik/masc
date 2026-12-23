@@ -197,18 +197,18 @@ Proof.
             /\ forallb (fun which => names which (choices one)) (key one) = true
             /\ (way_to_answer one = One_choice -> exists right, key one = [right])).
   { destruct (choices one) as [|c1 [|c2 more]] eqn:Cs.
-    - destruct (way_to_answer one); try discriminate F. exfalso. apply W. reflexivity.
-    - destruct (way_to_answer one); try discriminate F. exfalso. apply W. reflexivity.
+    - destruct (way_to_answer one); try discriminate F; exfalso; apply W; reflexivity.
+    - destruct (way_to_answer one); try discriminate F; exfalso; apply W; reflexivity.
     - destruct (points one) as [|p ps] eqn:Ps.
       + destruct (key one) as [|k ks] eqn:K.
-        * destruct (way_to_answer one); try discriminate F. exfalso. apply W. reflexivity.
+        * destruct (way_to_answer one); try discriminate F; exfalso; apply W; reflexivity.
         * destruct (forallb (fun which => names which (c1 :: c2 :: more)) (k :: ks)) eqn:A.
           -- destruct (names_twice (k :: ks)) eqn:T.
-             ++ destruct (way_to_answer one); try discriminate F. exfalso. apply W. reflexivity.
+             ++ destruct (way_to_answer one); try discriminate F; exfalso; apply W; reflexivity.
              ++ split; [discriminate|]. split; [cbn [length]; lia|]. split; [discriminate|]. split; [reflexivity|].
                 split; [reflexivity|]. intros O. rewrite O in F. destruct ks; [exists k; reflexivity | discriminate F].
-          -- destruct (way_to_answer one); try discriminate F. exfalso. apply W. reflexivity.
-      + destruct (way_to_answer one); try discriminate F. exfalso. apply W. reflexivity. }
+          -- destruct (way_to_answer one); try discriminate F; exfalso; apply W; reflexivity.
+      + destruct (way_to_answer one); try discriminate F; exfalso; apply W; reflexivity. }
   destruct Common as (_ & Two & K & T & A & O). split; [exact Two|]. split; [exact C|]. split; [exact K|].
   split; [apply each_named_once; exact T|]. rewrite forallb_forall in A. split.
   - intros which I. apply names_it. exact (A which I).

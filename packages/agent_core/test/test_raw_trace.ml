@@ -130,10 +130,9 @@ let test_agent_run_stream_append_only_raw_trace () =
   write_file input_path "source text";
   let sink =
     unwrap
-      (Raw_trace.create_for_session
-         ~session_root:root
+      (Raw_trace.create
          ~session_id:"sess-raw"
-         ~agent_name:"raw-worker"
+         ~path:(Filename.concat root "raw-worker.jsonl")
          ())
   in
   let trace_path = Raw_trace.file_path sink in
@@ -278,7 +277,6 @@ let test_agent_run_stream_append_only_raw_trace () =
     let run1_records = unwrap (Raw_trace_query.read_run run1) in
     let run2_records = unwrap (Raw_trace_query.read_run run2) in
     let all_records = unwrap (Raw_trace.read_all ~path:trace_path ()) in
-    let discovered_runs = unwrap (Raw_trace_query.read_runs ~path:trace_path ()) in
     let run1_summary = unwrap (Raw_trace_query.summarize_run run1) in
     let run1_validation = unwrap (Raw_trace_query.validate_run run1) in
     Alcotest.(check string) "trace path preserved" trace_path run1.path;
@@ -286,7 +284,6 @@ let test_agent_run_stream_append_only_raw_trace () =
       "run2 starts after run1 ends"
       true
       (run2.start_seq > run1.end_seq);
-    Alcotest.(check int) "two discovered runs" 2 (List.length discovered_runs);
     Alcotest.(check int)
       "append only all records"
       (List.length run1_records + List.length run2_records)
@@ -470,14 +467,6 @@ let test_agent_run_stream_append_only_raw_trace () =
 ;;
 
 (* ── Pure function tests (no Eio) ────────────────────────────── *)
-
-let test_safe_name () =
-  Alcotest.(check string) "normal" "agent" (Raw_trace.safe_name "agent");
-  Alcotest.(check string) "spaces" "hello_world" (Raw_trace.safe_name "hello world");
-  Alcotest.(check string) "slash" "a_b" (Raw_trace.safe_name "a/b");
-  Alcotest.(check string) "empty" "agent" (Raw_trace.safe_name "");
-  Alcotest.(check string) "whitespace" "agent" (Raw_trace.safe_name "   ")
-;;
 
 let test_record_type_to_string () =
   let cases =
@@ -681,7 +670,7 @@ let test_record_of_json_rejects_unsupported_fields () =
        Alcotest.(check bool)
          (field ^ " named")
          true
-         (Util.string_contains ~needle:field detail)
+         (Agent_core_strings.contains_substring ~haystack:detail ~needle:field)
      | Error error -> Alcotest.fail ("unexpected error: " ^ Error.to_string error)
      | Ok _ -> Alcotest.fail (field ^ " must be rejected"));
     Alcotest.(check bool)
@@ -886,10 +875,9 @@ let test_tool_result_assistant_block_summary () =
   @@ fun root ->
   let sink =
     unwrap
-      (Raw_trace.create_for_session
-         ~session_root:root
+      (Raw_trace.create
          ~session_id:"sess-tool-result"
-         ~agent_name:"raw-worker"
+         ~path:(Filename.concat root "raw-worker.jsonl")
          ())
   in
   let active =
@@ -907,15 +895,15 @@ let test_tool_result_assistant_block_summary () =
           ; json = None
           ; content_blocks = None
           }));
-  ignore
-    (unwrap
-       (Raw_trace.finish_run
-          active
-          ~final_text:(Some "done")
-          ~stop_reason:(Some "EndTurn")
-          ~error:None));
-  let runs = unwrap (Raw_trace_query.read_runs ~path:(Raw_trace.file_path sink) ()) in
-  let summary = unwrap (Raw_trace_query.summarize_run (List.hd runs)) in
+  let run =
+    unwrap
+      (Raw_trace.finish_run
+         active
+         ~final_text:(Some "done")
+         ~stop_reason:(Some "EndTurn")
+         ~error:None)
+  in
+  let summary = unwrap (Raw_trace_query.summarize_run run) in
   Alcotest.(check int) "assistant blocks" 1 summary.assistant_block_count;
   Alcotest.(check int) "tool_result blocks" 1 summary.tool_result_block_count
 ;;
@@ -927,10 +915,9 @@ let test_hidden_reasoning_is_metadata_only () =
   @@ fun root ->
   let sink =
     unwrap
-      (Raw_trace.create_for_session
-         ~session_root:root
+      (Raw_trace.create
          ~session_id:"sess-hidden-reasoning"
-         ~agent_name:"raw-worker"
+         ~path:(Filename.concat root "raw-worker.jsonl")
          ())
   in
   let active =
@@ -973,17 +960,18 @@ let test_hidden_reasoning_is_metadata_only () =
                 ; Llm_provider.Types.RedactedThinking "NESTED_PRIVATE_REDACTED"
                 ]
           }));
-  ignore
-    (unwrap
-       (Raw_trace.finish_run active ~final_text:None ~stop_reason:(Some "EndTurn")
-          ~error:None));
+  let run =
+    unwrap
+      (Raw_trace.finish_run active ~final_text:None ~stop_reason:(Some "EndTurn")
+         ~error:None)
+  in
   let raw = read_file (Raw_trace.file_path sink) in
   List.iter
     (fun secret ->
        Alcotest.(check bool)
          ("raw trace withholds " ^ secret)
          false
-         (Util.string_contains ~needle:secret raw))
+         (Agent_core_strings.contains_substring ~haystack:raw ~needle:secret))
     [ secret_thinking
     ; secret_details
     ; "PRIVATE_SIGNATURE"
@@ -1041,8 +1029,7 @@ let test_hidden_reasoning_is_metadata_only () =
       Alcotest.(check bool) "nested content is null" true
         (json |> member "content" = `Null))
     nested;
-  let runs = unwrap (Raw_trace_query.read_runs ~path:(Raw_trace.file_path sink) ()) in
-  let summary = unwrap (Raw_trace_query.summarize_run (List.hd runs)) in
+  let summary = unwrap (Raw_trace_query.summarize_run run) in
   Alcotest.(check int)
     "all reasoning kinds count as thinking activity"
     3
@@ -1061,8 +1048,7 @@ let () =
             test_agent_run_stream_append_only_raw_trace
         ] )
     ; ( "pure_helpers"
-      , [ Alcotest.test_case "safe_name" `Quick test_safe_name
-        ; Alcotest.test_case "record_type_to_string" `Quick test_record_type_to_string
+      , [ Alcotest.test_case "record_type_to_string" `Quick test_record_type_to_string
         ; Alcotest.test_case "record_type_of_string" `Quick test_record_type_of_string
         ] )
     ; ( "record_json"

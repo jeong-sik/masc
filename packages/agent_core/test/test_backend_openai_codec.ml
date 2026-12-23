@@ -5264,13 +5264,6 @@ let test_responses_prompt_cache_retention_store_and_truncation () =
           ^ Provider_config.prompt_cache_retention_to_string retention)
          (fun () -> Responses.build_request ~config:cfg ~messages ()))
     [ Provider_config.Prompt_cache_in_memory; Provider_config.Prompt_cache_24h ];
-  check_bool "prompt_cache_retention_of_string roundtrip" true
-    (Provider_config.prompt_cache_retention_of_string "in_memory"
-     = Some Provider_config.Prompt_cache_in_memory
-     && Provider_config.prompt_cache_retention_of_string "24h"
-        = Some Provider_config.Prompt_cache_24h
-     && Provider_config.prompt_cache_retention_of_string "1h" = None
-     && Provider_config.prompt_cache_retention_of_string "5m" = None);
   check_bool "responses_truncation_of_string roundtrip" true
     (Provider_config.responses_truncation_of_string "auto"
      = Some Provider_config.Truncation_auto

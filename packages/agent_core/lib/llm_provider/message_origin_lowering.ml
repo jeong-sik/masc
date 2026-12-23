@@ -167,13 +167,6 @@ let validate_placement policy ~(message_of : _ -> _ Types.message_with) rows =
     loop None rows
 ;;
 
-let validate_turn_scoped_contexts policy messages =
-  match policy with
-  | Turn_scoped_system_context -> validate_placement policy ~message_of:Fun.id (indexed messages)
-  | Preserve_positions | Omit_historical_system_context | Initial_system_native_tools
-  | Initial_system_tool_response_media -> Ok ()
-;;
-
 (* A turn-scoped context row is current only inside its own turn: after the
    user span that opened the turn and before the assistant response that
    answers it. The wire's own [clear_at = next_user_message] states this

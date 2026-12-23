@@ -1,54 +1,10 @@
-(** Read-side operations for raw traces: list runs, read, summarize, validate.
+(** Read-side operations for raw traces: read, summarize, validate.
 
     Extracted from raw_trace.ml to separate write-path (recording) from
     read-path (query/analysis).  All functions operate on JSONL files
     written by Raw_trace and return structured results. *)
 
 open Result_syntax
-
-(* ── Run discovery ──────────────────────────────────────────── *)
-
-module String_map = Map.Make (String)
-
-(* Extract [run_ref] values from a list of parsed records.
-   Groups records by [worker_run_id] and computes [start_seq]/[end_seq]. *)
-let run_refs_of_records ~path records : Raw_trace.run_ref list =
-  let table =
-    List.fold_left
-      (fun acc (record : Raw_trace.record) ->
-         match String_map.find_opt record.worker_run_id acc with
-         | None ->
-           String_map.add
-             record.worker_run_id
-             { Raw_trace.worker_run_id = record.worker_run_id
-             ; path
-             ; start_seq = record.seq
-             ; end_seq = record.seq
-             ; agent_name = record.agent_name
-             ; session_id = record.session_id
-             }
-             acc
-         | Some current ->
-           String_map.add
-             record.worker_run_id
-             { current with
-               start_seq = min current.start_seq record.seq
-             ; end_seq = max current.end_seq record.seq
-             }
-             acc)
-      String_map.empty
-      records
-  in
-  String_map.bindings table
-  |> List.map snd
-  |> List.sort (fun (a : Raw_trace.run_ref) (b : Raw_trace.run_ref) ->
-    Int.compare a.start_seq b.start_seq)
-;;
-
-let read_runs ~path () =
-  let* records = Raw_trace.read_all ~path () in
-  Ok (run_refs_of_records ~path records)
-;;
 
 let read_run (run_ref : Raw_trace.run_ref) =
   let* records = Raw_trace.read_all ~path:run_ref.path () in

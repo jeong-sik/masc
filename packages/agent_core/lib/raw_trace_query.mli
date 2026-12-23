@@ -1,4 +1,4 @@
-(** Read-side operations for raw traces: list runs, read, summarize, validate.
+(** Read-side operations for raw traces: read, summarize, validate.
 
     Extracted from {!Raw_trace} to separate write-path (recording) from
     read-path (query/analysis).  All functions operate on JSONL files
@@ -7,10 +7,7 @@
     @stability Evolving
     @since 0.93.1 *)
 
-(** {1 Run Discovery} *)
-
-(** Read all runs from a trace file at [path]. *)
-val read_runs : path:string -> unit -> (Raw_trace.run_ref list, Error.t) result
+(** {1 Read} *)
 
 (** Read all records for a single run. *)
 val read_run : Raw_trace.run_ref -> (Raw_trace.record list, Error.t) result

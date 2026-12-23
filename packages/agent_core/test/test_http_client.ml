@@ -51,7 +51,7 @@ let test_injection_error_text_does_not_quote_the_body () =
          Alcotest.(check bool)
            ("error text omits the body " ^ body)
            false
-           (Util.contains_substring_ci ~haystack:text ~needle:secret))
+           (Agent_core_strings.contains_substring_ci ~haystack:text ~needle:secret))
     [ {|{"prompt":"|} ^ secret ^ {|" oops}|}; "[\"" ^ secret ^ "\"]" ]
 ;;
 
@@ -457,7 +457,7 @@ let test_read_sse_idle_without_clock_raises () =
     Alcotest.(check bool)
       "message names the disarm hazard"
       true
-      (Util.contains_substring_ci ~haystack:msg ~needle:"idle_timeout")
+      (Agent_core_strings.contains_substring_ci ~haystack:msg ~needle:"idle_timeout")
 ;;
 
 let test_read_ndjson_idle_without_clock_raises () =
@@ -475,7 +475,7 @@ let test_read_ndjson_idle_without_clock_raises () =
     Alcotest.(check bool)
       "message names the disarm hazard"
       true
-      (Util.contains_substring_ci ~haystack:msg ~needle:"idle_timeout")
+      (Agent_core_strings.contains_substring_ci ~haystack:msg ~needle:"idle_timeout")
 ;;
 
 (* The first-event budget is one window to the first [Output] line, not one
@@ -587,7 +587,7 @@ let test_with_post_stream_invalid_url_returns_network_error () =
     Alcotest.(check bool)
       "mentions missing host"
       true
-      (Util.contains_substring_ci ~haystack:message ~needle:"missing host")
+      (Agent_core_strings.contains_substring_ci ~haystack:message ~needle:"missing host")
   | Error (Http_client.AcceptRejected _) ->
     Alcotest.fail "expected invalid URL to fail before headers are accepted"
   | Error (Http_client.HttpError _) ->
@@ -613,7 +613,7 @@ let test_http_deadlines_without_clock_are_rejected () =
       Alcotest.(check bool)
         label
         true
-        (Util.contains_substring_ci ~haystack:reason ~needle:parameter)
+        (Agent_core_strings.contains_substring_ci ~haystack:reason ~needle:parameter)
     | Error _ -> Alcotest.failf "%s returned the wrong typed error" label
     | Ok _ -> Alcotest.failf "%s silently ignored its deadline" label
   in

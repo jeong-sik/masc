@@ -6,12 +6,6 @@
     @stability Internal
     @since 0.93.1 *)
 
-(** Return [a] if [Some], otherwise [b]. *)
-val first_some : 'a option -> 'a option -> 'a option
-
-(** Check whether [haystack] contains [needle] as a substring. *)
-val string_contains : needle:string -> string -> bool
-
 (** Construct a {!Error.Serialization} [JsonParseError]. *)
 val json_parse_error : string -> Error.t
 
@@ -25,18 +19,8 @@ val snoc_list : 'a list -> 'a list -> 'a list
     appending "..." if truncated. *)
 val clip : string -> int -> string
 
-(** Case-insensitive substring search. *)
-val contains_substring_ci : haystack:string -> needle:string -> bool
-
 (** Filter out empty strings from a list. *)
 val filter_non_empty : string list -> string list
-
-(** [trim_non_empty s] trims [s] and returns [Some trimmed] if non-empty,
-    [None] otherwise. *)
-val trim_non_empty : string -> string option
-
-(** [trim_non_empty_opt opt] maps [trim_non_empty] over an option. *)
-val trim_non_empty_opt : string option -> string option
 
 (** Serialize optional int to JSON: [Some n] -> [`Int n], [None] -> [`Null]. *)
 val json_of_int_opt : int option -> Yojson.Safe.t
@@ -50,5 +34,3 @@ val json_of_bool_opt : bool option -> Yojson.Safe.t
 (** Serialize optional string to JSON: [Some s] -> [`String s], [None] -> [`Null]. *)
 val json_of_string_opt : string option -> Yojson.Safe.t
 
-(** Serialize string list to JSON: [["a"; "b"]] -> [`List [`String "a"; `String "b"]]. *)
-val json_of_string_list : string list -> Yojson.Safe.t

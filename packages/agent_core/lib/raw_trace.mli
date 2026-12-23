@@ -127,7 +127,6 @@ type record =
 type t
 type active_run
 
-val safe_name : string -> string
 val record_type_to_string : record_type -> string
 val record_type_of_string : string -> (record_type, Error.t) result
 val record_of_json : Yojson.Safe.t -> (record, Error.t) result
@@ -143,14 +142,6 @@ val create
   :  ?redact_secrets:bool
   -> ?session_id:string
   -> path:string
-  -> unit
-  -> (t, Error.t) result
-
-val create_for_session
-  :  ?redact_secrets:bool
-  -> ?session_root:string
-  -> session_id:string
-  -> agent_name:string
   -> unit
   -> (t, Error.t) result
 

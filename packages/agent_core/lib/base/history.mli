@@ -142,17 +142,10 @@ val to_wire_messages
 
 (** {1 Byte accounting} *)
 
-(** Raw bytes for [Stored], payload length for [Url] and [File_id]. *)
-val media_source_bytes : media_source -> int
-
 (** Characters the source occupies in a provider request: the padded
     standard base64 length of [Stored] bytes, payload length for [Url] and
     [File_id]. *)
 val media_source_wire_length : media_source -> int
-
-(** Sum of {!media_source_bytes} over the media in a block, ToolResult
-    [content_blocks] included; [0] for a block without media. *)
-val media_bytes : content_block -> int
 
 (** The [Stored] media of a block with their media types, ToolResult
     [content_blocks] included, in block order. *)

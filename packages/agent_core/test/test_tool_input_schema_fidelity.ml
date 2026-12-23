@@ -162,9 +162,8 @@ let test_derived_schema_unchanged_without_input_schema () =
 
 let tool_param = testable Types.pp_tool_param ( = )
 
-(* Written out rather than computed as [Mcp.json_schema_to_params
-   rich_input_schema]. That projection is what the constructors run, so calling
-   it here would put it on both sides and cancel out any regression inside it —
+(* Written out rather than computed from [rich_input_schema]. That projection
+   is what the constructors run, so calling it here would put it on both sides and cancel out any regression inside it —
    a defect that drops every property description passes that way. These
    literals are the projection of [rich_input_schema] read off by hand. *)
 let rich_schema_parameters =
@@ -224,7 +223,7 @@ let test_invalid_schema_names_the_failing_property () =
       bool
       "names the offending type"
       true
-      (Util.contains_substring_ci ~haystack:detail ~needle:"decimal")
+      (Agent_core_strings.contains_substring_ci ~haystack:detail ~needle:"decimal")
 ;;
 
 let test_composed_properties_do_not_block_authoritative_schema () =
@@ -425,7 +424,7 @@ let test_explicit_non_object_root_schema_is_rejected () =
       bool
       "error names object root contract"
       true
-      (Util.contains_substring_ci ~haystack:detail ~needle:"object")
+      (Agent_core_strings.contains_substring_ci ~haystack:detail ~needle:"object")
   | Ok _ -> fail "an explicitly array-valued tool input schema was accepted"
 ;;
 

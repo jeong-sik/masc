@@ -249,13 +249,13 @@ class Worker:
         kind, schema, _ = EXPORTS[tool]
         fields = checked(args["arguments"], schema)
         if kind == "shared_projects":
-            return {"status": "confirmed", "result": self.access.projects(caller["name"], fields.get("offset", 0))}
+            return reply.page(self.access.projects(caller["name"], fields.get("offset", 0)))
         if not self.access.allows(fields["project_id"], caller["name"]):
             return refused("forbidden", "This project is not shared with this Keeper")
         if kind not in READ_ONLY:
             reply.reserve()
         if kind in ("arrangement_source", "propose_arrangement"):
-            return self.record_arrangement(kind, self.arrangements.call(kind, fields, caller["name"]))
+            return self.record_arrangement(kind, self.arrangements.call(kind, fields, caller["name"], reply=reply))
         if kind == "add_phrase" and ("part_id" in fields) == ("new_part" in fields):
             raise InvalidInput("Choose either an existing part_id or a new_part")
         return self.run_action({"kind": kind, **fields})
@@ -315,7 +315,8 @@ class Worker:
         if kind == "request_arrangement" and not self.access.allows(request["project_id"], request["keeper"]):
             return self.record_arrangement(kind, refused("forbidden", "Share this saved project with the selected Keeper first"))
         if kind in ("request_arrangement", "get_arrangement", "list_arrangements", "apply_arrangement", "discard_arrangement"):
-            return self.record_arrangement(kind, self.arrangements.call(kind, {k: v for k, v in request.items() if k != "kind"}))
+            fields = {k: v for k, v in request.items() if k != "kind"}
+            return self.record_arrangement(kind, self.arrangements.call(kind, fields, reply=reply))
         if kind == "record_diagnostic":
             try:
                 self.diagnostics.record({"surface": "dashboard", "event": request["event"],
@@ -331,7 +332,7 @@ class Worker:
             except InvalidInput:
                 return refused("unavailable", "Music Studio diagnostic history is unavailable")
         if kind == "project_keepers":
-            return {"status": "confirmed", "result": self.access.keepers(request["project_id"], request.get("offset", 0))}
+            return reply.page(self.access.keepers(request["project_id"], request.get("offset", 0)))
         if kind == "set_keeper_access":
             project, keeper, enabled = request["project_id"], request["keeper"], request["enabled"]
             if keeper != keeper.strip():

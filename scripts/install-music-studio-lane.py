@@ -84,6 +84,7 @@ def package_files(companion, project_root):
     files = {
         "lane.toml": manifest.encode(),
         "protocol.py": (source / "protocol.py").read_bytes(),
+        "lane_worker_wire.py": (source / "lane_worker_wire.py").read_bytes(),
         "studio_diagnostics.py": diagnostic_module,
     }
     for path in sorted(package.rglob("*")):

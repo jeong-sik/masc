@@ -1,4 +1,5 @@
 """Receipts shared by the Studio operator port and Keeper exports."""
+from keeper_access import page_window
 from protocol import Frame, InvalidInput, brief_failure, encode_output
 
 
@@ -33,6 +34,48 @@ class StudioReply:
 
     def fits(self, answer):
         return self.frame.fits(tool_reply(self.name, answer))
+
+    def page(self, result):
+        """Fit independent cursors in the same confirmation, preserving progress on each."""
+        full = confirmed(result)
+        if self.fits(full):
+            return full
+
+        windows = []
+
+        def minimum(value):
+            if not isinstance(value, dict):
+                return value
+            if value.keys() == {"items", "offset", "next_offset", "total"}:
+                items, offset, total = value["items"], value["offset"], value["total"]
+                if (isinstance(items, list) and type(offset) is int and type(total) is int
+                        and len(items) > 1 and value == page_window(items, offset, total)):
+                    window = page_window(items[:1], offset, total)
+                    windows.append((window, value))
+                    return window
+                return value
+            return {key: minimum(child) for key, child in value.items()}
+
+        answer = confirmed(minimum(result))
+        if not windows or not self.fits(answer):
+            return refused("invalid", "The next item does not fit this Lane reply frame")
+        for window, original in windows:
+            window.update(original)
+            if self.fits(answer):
+                continue
+            # The final null can cost fewer bytes than a numeric cursor.
+            # Every shorter prefix has a numeric cursor and grows monotonically.
+            items, offset, total = original["items"], original["offset"], original["total"]
+            lo, hi = 1, len(items) - 1
+            while lo < hi:
+                size = (lo + hi + 1) // 2
+                window.update(page_window(items[:size], offset, total))
+                if self.fits(answer):
+                    lo = size
+                else:
+                    hi = size - 1
+            window.update(page_window(items[:lo], offset, total))
+        return answer
 
     def reserve(self, confirmation=None):
         unknown = tool_reply(self.name, refused("unavailable", "", "outcome_unknown"))

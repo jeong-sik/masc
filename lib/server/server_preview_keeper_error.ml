@@ -85,7 +85,7 @@ let parts = function
   | Runtime_not_supported ->
     ( R.Bad_request_400
     , Server_refusal.Code.(Preview_keeper Runtime_not_supported)
-    , "A Keeper turn runs here only on a Claude Code or a Codex Runtime." )
+    , "A Keeper turn runs here only on a model of Claude Code or Codex." )
   | Account_runtime_invalid sentence ->
     R.Bad_request_400, Server_refusal.Code.(Preview_keeper Account_runtime_invalid), sentence
   | Turn_refused sentence ->
@@ -113,11 +113,11 @@ let parts = function
   | Keeper_has_no_runtime ->
     ( R.Conflict_409
     , Server_refusal.Code.(Preview_keeper Keeper_has_no_runtime)
-    , "The Keeper has no Runtime. Give it one of yours first." )
+    , "The Keeper has no model. Give it one of yours first." )
   | Account_call_running Runtime_account ->
     ( R.Conflict_409
     , Server_refusal.Code.(Key_account Account_call_running)
-    , "A call of the account of this Keeper's Runtime is running." ^ try_again )
+    , "A call of the account of this Keeper's model is running." ^ try_again )
   | Account_call_running Conversation_account ->
     ( R.Conflict_409
     , Server_refusal.Code.(Key_account Account_call_running)
@@ -140,11 +140,11 @@ let parts = function
   | Not_signed_in ->
     ( R.Conflict_409
     , Server_refusal.Code.(Preview_keeper Not_signed_in)
-    , "The account of this Runtime is not signed in to a subscription." )
+    , "The account of this model is not signed in to a subscription." )
   | Key_refused ->
     ( R.Conflict_409
     , Server_refusal.Code.(Preview_keeper Key_refused)
-    , "The provider refused the API key of the account of this Runtime." )
+    , "The service refused the API key of the account of this model." )
   | Key_unusable { reason = Runtime_api_key_file.Key_missing; sentence } ->
     R.Conflict_409, Server_refusal.Code.(Key_account Key_missing), sentence
   | Key_unusable { reason = Runtime_api_key_file.Key_unreadable _; sentence } ->
@@ -152,7 +152,7 @@ let parts = function
   | No_quota ->
     ( R.Too_many_requests_429
     , Server_refusal.Code.(Preview_keeper No_quota)
-    , "The subscription of this Runtime has no quota left." )
+    , "The subscription of this model has no quota left." )
   | Silent { after_s } ->
     ( R.Gateway_timeout_504
     , Server_refusal.Code.(Preview_keeper Silent)
@@ -164,7 +164,7 @@ let parts = function
   | Configuration_refused ->
     ( R.Internal_error_500
     , Server_refusal.Code.(Preview_keeper Configuration_refused)
-    , "The client refused the configuration of the Runtime." )
+    , "The client refused the settings of this model." )
   | No_answer { in_conversation = false } ->
     R.Bad_gateway_502, Server_refusal.Code.(Preview_keeper No_answer), no_answer
   | No_answer { in_conversation = true } ->
@@ -187,8 +187,8 @@ let parts = function
     ( R.Service_unavailable_503
     , Server_refusal.Code.(Preview_keeper Conversation_row_half_written)
     , "A stopped server left the last row of the conversation record half written. A new \
-       conversation of the Keeper cuts the row, and so does its next turn on a Claude Code \
-       Runtime." )
+       conversation of the Keeper cuts the row, and so does its next turn on a model of \
+       Claude Code." )
   | Conversation_record_unavailable ->
     ( R.Service_unavailable_503
     , Server_refusal.Code.(Preview_keeper Conversation_record_unavailable)

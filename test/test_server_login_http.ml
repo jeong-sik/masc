@@ -1319,7 +1319,7 @@ let the_preview_follows_a_login () =
             (String.concat "" (List.init 12289 (fun _ -> {|\u0061|})))));
     check_reply
       "a Runtime no one made"
-      (404, {|{"error":"No Runtime of yours has this id."}|})
+      (404, {|{"error":"No model of yours has this id."}|})
       (keeper_post assign {|{"keeper_id":"keeper-1","runtime_id":"account-2.claude-sonnet-5-5"}|});
     check_reply
       "its owner's Runtime"
@@ -1393,9 +1393,7 @@ let the_preview_follows_a_login () =
        account of it could not be used, so its login does not start. *)
     check_reply
       "a connect of a client the workspace does not declare"
-      (refused
-         "In multi-account mode a login is of a provider this workspace declares, and it declares none of \
-          this id.")
+      (refused "This workspace has no service of this id to sign in to.")
       (keeper_post Masc.Auth_preview.connect_path {|{"integration_id":"codex"}|});
     check_reply
       "a connect of a declared server over HTTP"
@@ -2012,7 +2010,7 @@ let a_person_keeps_keepers_over_mcp () =
       (result owner "masc_my_keeper_create" ~arguments:(chosen "autonomous"));
     check
       "a Runtime no one made"
-      ("true", error_json "No Runtime of yours has this id.")
+      ("true", error_json "No model of yours has this id.")
       (result
          owner
          "masc_my_keeper_assign"
@@ -2093,7 +2091,7 @@ let a_person_keeps_keepers_over_mcp () =
       (result theirs "masc_my_keepers");
     check
       "a Runtime of the first person is not theirs to give it"
-      ("true", error_json "No Runtime of yours has this id.")
+      ("true", error_json "No model of yours has this id.")
       (result theirs "masc_my_keeper_assign" ~arguments:give_the_first_runtime);
     check "the first person's Keeper is as it was" ("false", listed) (result owner "masc_my_keepers");
     (* Plan S1b-1c: one turn of a Keeper. The tool stops where the route
@@ -2110,7 +2108,7 @@ let a_person_keeps_keepers_over_mcp () =
     check
       "a turn of their Keeper of that name does not run on the first person's Runtime"
       ( "true"
-      , route_error ~code:"keeper_has_no_runtime" "The Keeper has no Runtime. Give it one of yours first."
+      , route_error ~code:"keeper_has_no_runtime" "The Keeper has no model. Give it one of yours first."
       )
       (result theirs "masc_my_keeper_turn" ~arguments:(turn "keeper-1" "hello"));
     check
@@ -2134,7 +2132,7 @@ let a_person_keeps_keepers_over_mcp () =
     check
       "a conversation of their Keeper of that name does not start on the first person's account"
       ( "true"
-      , route_error ~code:"keeper_has_no_runtime" "The Keeper has no Runtime. Give it one of yours first."
+      , route_error ~code:"keeper_has_no_runtime" "The Keeper has no model. Give it one of yours first."
       )
       (result theirs "masc_my_keeper_conversation_new" ~arguments:(keeper "keeper-1"));
     Alcotest.(check string)

@@ -8,7 +8,7 @@ type error =
   | Not_materialized of string
 
 let error_to_string = function
-  | Template_not_declared template -> Printf.sprintf "no provider %s is declared" template
+  | Template_not_declared template -> Printf.sprintf "The service %s is not set up on this server." template
   | Refused reason -> reason
   | Not_materialized diagnostic -> "the runtime of the account does not load: " ^ diagnostic
 ;;

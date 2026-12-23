@@ -1040,7 +1040,9 @@ let render_inline_action_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                                r.runtime_id)
                         |> String.concat ", "
                       in
-                      "[←→] Runtimes: " ^ sample
+                      Say.resolve lang
+                        (Say.make ~ko:("[←→] 내 모델: " ^ sample)
+                           ~en:("[←→] My models: " ^ sample))
                 in
                 ignore
                   (Cell_grid.put_text ~clip:er grid ~x:er.x ~y:er.y

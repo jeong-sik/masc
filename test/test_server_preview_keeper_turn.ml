@@ -1097,7 +1097,7 @@ let test_turn () =
           (reply alice (body ~keeper:"keeper-bob" ~message:"hello"));
         check_reply
           "her Keeper with no Runtime"
-          (409, {|{"error":"The Keeper has no Runtime. Give it one of yours first.","code":"keeper_has_no_runtime"}|})
+          (409, {|{"error":"The Keeper has no model. Give it one of yours first.","code":"keeper_has_no_runtime"}|})
           (reply alice (body ~keeper:"keeper-alice-idle" ~message:"hello"));
         check_reply
           "a blank message"
@@ -1165,7 +1165,7 @@ let test_turn () =
           (fst refused_meanwhile);
         check_reply
           "a turn while another runs on the account"
-          (409, {|{"error":"A call of the account of this Keeper's Runtime is running. Try again when it ends.","code":"account_call_running"}|})
+          (409, {|{"error":"A call of the account of this Keeper's model is running. Try again when it ends.","code":"account_call_running"}|})
           busy;
         Alcotest.(check int) "the first turn answers" 200 (fst held);
         Alcotest.(check string) "the first turn's message" "first" (text_of (seen claude) "prompt");
@@ -1512,7 +1512,7 @@ let test_turn () =
         check_reply
           "the read of a record with a half written row"
           ( 503
-          , {|{"error":"A stopped server left the last row of the conversation record half written. A new conversation of the Keeper cuts the row, and so does its next turn on a Claude Code Runtime.","code":"conversation_row_half_written"}|}
+          , {|{"error":"A stopped server left the last row of the conversation record half written. A new conversation of the Keeper cuts the row, and so does its next turn on a model of Claude Code.","code":"conversation_row_half_written"}|}
           )
           (read alice [ "keeper_id", "keeper-alice" ]);
         Alcotest.(check string)

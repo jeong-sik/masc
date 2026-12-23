@@ -372,7 +372,7 @@ describe('StructuredPayloadView', () => {
 
 describe('proseHoldsSecret', () => {
   it.each([
-    'sk-ant-api03-abcDEF_ghiJKL-mnoPQR 를 넣어요',
+    'sk-ant-api03-abcDEF_ghiJKL 를 넣어요',
     '헤더 Bearer sk-proj-AbCd12_EfGhIjKl 를 보내요',
     'AWS_SECRET_ACCESS_KEY=wJalrXUtnFEMI/K7MDENG 를 설정',
     '-H "X-Api-Key: abc" 로 불러요',
@@ -383,6 +383,9 @@ describe('proseHoldsSecret', () => {
     "{'password':'hunter2'} 를 보내요",
     '"mysql --password=hunter2 -e ..." 를 돌립니다',
     'mysql --password hunter2 를 돌립니다',
+    'mysql --batch --password hunter2 를 돌립니다',
+    'Header: Authorization: Basic dXNlcjpodW50ZXIy 를 보냅니다',
+    'env: DB_PASSWORD=hunter2 로 실행',
     '{"_password":"hunter2"}',
     '{"2fa_secret":"JBSWY3DP"}',
     '[x] {\\\\\\"password\\\\\\":\\\\\\"hunter2\\\\\\"}',
@@ -397,6 +400,7 @@ describe('proseHoldsSecret', () => {
     '{channel} 값이 채워지지 않은 채 보내려 합니다.',
     'path=/a/b keep=1 token_count=3 인 명령이에요.',
     '비밀번호 password 를 묻는 글이에요.',
+    '무엇을 묻나요? password: ',
     'Run Execute on curl -H "Authorization: [REDACTED]" --password [REDACTED]?',
   ])('finds none in %j', (text) => {
     expect(proseHoldsSecret(text)).toBe(false)

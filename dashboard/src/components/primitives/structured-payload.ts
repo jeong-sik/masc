@@ -133,9 +133,10 @@ export function isSecretJsonValue(raw: string): boolean {
 }
 
 // A name and what is given to it: `NAME=value`, `Name: value`, `--name=value`, `--name value`, and a JSON field
-// however its quotes are written. A value the server has already masked is not one.
-const NAMED_VALUE_RE = /(?<![\w-])-*(\w[\w-]*)[\\"'`*]*\s*[:=]\s*(?!\[REDACTED\])\S/g
-const FLAG_VALUE_RE = /(?<![\w-])--(\w[\w-]*)\s+(?!\[REDACTED\])\S/g
+// however its quotes are written. A value the server has already masked is not one. The value is only looked at, not
+// taken: it can be the next name, as in `Header: Authorization: ...`.
+const NAMED_VALUE_RE = /(?<![\w-])-*(\w[\w-]*)[\\"'`*]*\s*[:=]\s*(?!\[REDACTED\]|\s|$)/g
+const FLAG_VALUE_RE = /(?<![\w-])--(\w[\w-]*)\s+(?!\[REDACTED\]|\s|$)/g
 
 /** Whether prose holds a secret, by its shape or by the name it is given to. It says nothing of where the secret
  *  ends: a pattern that stops one character early would leave the rest of a key in the open. */

@@ -4213,6 +4213,7 @@ type call =
   | Delete of string * string
   | Pass of string * string option
   | Eject of string
+  | Lose_the_autosave (* somebody removes the file by hand *)
   | Restart
 
 let say_call = function
@@ -4223,6 +4224,7 @@ let say_call = function
   | Save (who, s) -> who ^ " saves " ^ s | Delete (who, s) -> who ^ " deletes " ^ s
   | Pass (who, to_) -> who ^ " passes to " ^ Option.value to_ ~default:"nobody"
   | Eject who -> who ^ " ejects" | Restart -> "the server restarts"
+  | Lose_the_autosave -> "the autosave file is removed"
 
 let slot_of name = Result.get_ok (Machine_checkpoint.slot_of_string name)
 let cap = Result.get_ok (Machine_checkpoint.slot_cap_of_int 2)
@@ -4291,6 +4293,8 @@ module Old_side = struct
             | Error e -> Machine_checkpoint.removal_error_to_string e)
         | Pass (who, to_) -> pass ~who ~to_ ~announce:ignore |> answered seen
         | Eject who -> eject ~who ~announce:ignore () |> answered (fun () -> "ejected")
+        | Lose_the_autosave ->
+          (try Sys.remove (Filename.concat checkpoints "autosave.ckpt"); "removed" with Sys_error _ -> "no file")
         | Restart ->
           forget ();
           state := None; Hashtbl.reset checkpoint_writes;
@@ -4364,6 +4368,8 @@ module New_side = struct
             | Error e -> Machine_checkpoint.removal_error_to_string e)
         | Pass (who, to_) -> pass ~who ~to_ ~announce:ignore |> answered seen
         | Eject who -> eject ~who ~announce:ignore () |> answered (fun () -> "ejected")
+        | Lose_the_autosave ->
+          (try Sys.remove (Filename.concat checkpoints "autosave.ckpt"); "removed" with Sys_error _ -> "no file")
         | Restart ->
           forget ();
           state := None; Hashtbl.reset checkpoint_writes;
@@ -4408,11 +4414,11 @@ let contains what text =
 let pick random list = List.nth list (Random.State.int random (List.length list))
 
 let a_call random ~interleaved =
-  let who = pick random [ "a"; "a"; "a"; "b" ] in
+  let who = pick random [ "a"; "a"; "a"; "a"; "a"; "a"; "a"; "b" ] in
   let agrees = Random.State.int random 3 = 0 in
   let named = pick random [ "one"; "two"; "three" ] in
-  let any = pick random [ "autosave"; "AUTOSAVE"; "autosave-prev"; "one"; "one"; "two"; "missing" ] in
-  match Random.State.int random (if interleaved then 26 else 22) with
+  let any = pick random [ "autosave"; "AUTOSAVE"; "autosave-prev"; "autosave-prev"; "one"; "one"; "one"; "one"; "two"; "missing" ] in
+  match Random.State.int random (if interleaved then 28 else 22) with
   | 0 | 1 | 2 | 3 -> Load (who, pick random [ "hello"; "echo"; "echo"; "echo"; "fault"; "broken" ], agrees)
   | 4 | 5 | 6 | 7 -> Restore (who, any, agrees)
   | 8 | 9 | 10 | 11 -> Press (who, pick random [ "a"; "b" ])
@@ -4429,7 +4435,7 @@ let a_fate random = match Random.State.int random 6 with
   | 0 | 1 -> Works | 2 -> Fails false | 3 -> Fails true | 4 -> Raises false | _ -> Raises true
 
 let some_luck random =
-  if Random.State.int random 3 > 0 then kind
+  if Random.State.int random 2 > 0 then kind
   else { copy = a_fate random; write = a_fate random; set = a_fate random; drop = a_fate random }
 
 (* What the change is meant to alter. A history stops at its first difference. *)
@@ -4444,7 +4450,18 @@ let expected ~asked ~old_answer ~new_answer ~drop_failed ~old_files ~new_files =
     Some "a mark that could not be taken away is set again with the next save"
   | _ -> None
 
+let opening random ~interleaved =
+  let first = [ Load ("a", "echo", true); Press ("a", "a"); Save ("a", "one") ] in
+  match Random.State.int random 4 with
+  | 0 -> first
+  | 1 -> first @ [ Load ("a", "echo", true); Press ("a", "b") ]
+  | _ when interleaved ->
+    (* Nothing to lose when it is prepared: only the previous autosave is there. *)
+    first @ [ Load ("a", "hello", true); Step "a"; Lose_the_autosave; Prepare ("one", false) ]
+  | _ -> first @ [ Load ("a", "hello", true); Step "a" ]
+
 let one_history random ~root ~calls ~interleaved ~unlucky n =
+  let waiting = ref (opening random ~interleaved) in
   let place side = Filename.concat root (Printf.sprintf "%s-%d" side n) in
   let old_dir = place "o" and new_dir = place "n" in
   Unix.mkdir old_dir 0o755; Unix.mkdir new_dir 0o755;
@@ -4456,13 +4473,17 @@ let one_history random ~root ~calls ~interleaved ~unlucky n =
       (replace_all ~what:dir ~by:"ROOT" answer) in
   let rec go left =
     if left > 0 then begin
-      let asked = a_call random ~interleaved in
-      let today = if unlucky then some_luck random else kind in
+      let asked, today = match !waiting with
+        | first :: rest -> waiting := rest; first, kind
+        | [] -> a_call random ~interleaved, (if unlucky then some_luck random else kind) in
       luck := today;
       let old_answer = settled old_dir (old_call asked) in
       let new_answer = settled new_dir (new_call asked) in
       luck := kind;
       count "CALLS COMPARED";
+      if contains "could not be kept" new_answer then count "ANSWER not kept";
+      if contains "could not be removed" new_answer || contains "mark that lets" new_answer then count "ANSWER about the mark";
+      (match asked with Commit _ when contains "would be replaced" new_answer -> count "ANSWER a commit that asks" | _ -> ());
       if today <> kind then count "CALLS WITH A BROKEN DISK";
       let what = say_call asked in
       trail := Printf.sprintf "%s%s -> %s" what (if today = kind then "" else " (unlucky)") new_answer :: !trail;
@@ -4509,6 +4530,6 @@ let compared ~interleaved ~unlucky ~seconds ~seed () =
 
 let () =
   Alcotest.run "old and new saves"
-    [ "same calls", [ Alcotest.test_case "a disk that works" `Quick (compared ~interleaved:false ~unlucky:false ~seconds:15. ~seed:1)
-                    ; Alcotest.test_case "a disk that breaks" `Quick (compared ~interleaved:false ~unlucky:true ~seconds:25. ~seed:2)
-                    ; Alcotest.test_case "restores prepared while others play" `Quick (compared ~interleaved:true ~unlucky:true ~seconds:25. ~seed:3) ] ]
+    [ "same calls", [ Alcotest.test_case "a disk that works" `Quick (compared ~interleaved:false ~unlucky:false ~seconds:40. ~seed:1)
+                    ; Alcotest.test_case "a disk that breaks" `Quick (compared ~interleaved:false ~unlucky:true ~seconds:70. ~seed:2)
+                    ; Alcotest.test_case "restores prepared while others play" `Quick (compared ~interleaved:true ~unlucky:true ~seconds:70. ~seed:3) ] ]

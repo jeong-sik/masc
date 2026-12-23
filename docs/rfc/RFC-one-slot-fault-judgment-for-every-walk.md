@@ -214,7 +214,7 @@ exact 걸음은 판정을 가리지 않고 모두 넘기므로 이 판정을 읽
 
 - 이 실패는 §1.4 의 연결 함수에서만 생긴다. 만드는 곳이 정해져 있어서 생성자 하나로 충분하다.
 - 단계 칸을 더하면 연결과 무관하게 오류를 만드는 자리마다 단계를 지어 넣어야 한다.
-  `keeper_runtime_attempt.ml` 의 `ProviderUnavailable`·빈 답 변환, `error_domain.ml:142` 가 그렇다.
+  `keeper_runtime_attempt.ml` 의 `ProviderUnavailable`·빈 답 변환이 그렇다.
   그 자리들은 지금처럼 `NetworkError` 를 만든다. 판정도 지금처럼 `Unknown_after_dispatch` 다.
 - 보냈는지를 말하는 타입은 이미 여럿이다: `one_dispatch_phase`, `post_sync_once_error`,
   `Count_tokens_sync` 의 측정 단계, `Exact_output_measurement_transport.dispatch_intent`,
@@ -242,11 +242,9 @@ exact 걸음은 판정을 가리지 않고 모두 넘기므로 이 판정을 읽
    - `Retry.api_error` 에 `Connect_failed of { message; kind }` 를 더한다.
      provider 오류 `Llm_provider.Error.provider_error` 에는 `Connect_failed of { provider; kind; detail }` 를 더한다.
      `NetworkError` 가 세 계열에 다 있는 것과 같은 모양이다. 기한 단계 칸은 없다.
-   - `core_error_of_http_error`·`of_http_error`·`of_retry_api_error`·`error_domain` 왕복·
+   - `core_error_of_http_error`·`of_http_error`·`of_retry_api_error`·
      `keeper_runtime_attempt.ml` 의 HTTP 오류 재구성이 이 생성자를 그대로 옮긴다.
      어느 변환도 `NetworkError` 로 접지 않는다.
-   - `error_domain` 의 `` `Network_error of string `` (`:11`)은 `kind` 와 계열을 잃는다. 돌아올 때 `kind = Unknown` 이 된다 (`:195`).
-     `Connect_failed` 는 provider·`kind`·detail 을 싣는 변형을 따로 둔다.
    - `attribution_of_http_error` (`provider_failure_attribution.ml:255`)는 `Connect_failed` 에도 `NetworkError` 와 같은 `kind` 규칙을 쓴다.
    - `Keeper_request_failure` 의 저장 원인에 `Provider_connect_failed` 를 더한다 (`keeper_request_failure.ml:100`).
      `Provider_network` 로 접지 않는다. 생성자를 더할 뿐이라 옛 기록은 새 decoder 로 그대로 읽힌다.

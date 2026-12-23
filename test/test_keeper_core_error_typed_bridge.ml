@@ -825,8 +825,7 @@ let test_a_host_stop_still_rotates_nowhere () =
 let test_unmodeled_completion_keeps_its_contract_boundary () =
   let error = Agent_core.Provider_failure_attribution.core_error_of_http_error ~provider:"fixture"
     (Http.ProviderFailure {kind=Http.Empty_completion {stop_reason=Llm_provider.Types.Unknown "future_stop"};
-      message="original diagnostic"})
-    |> Agent_core.Error_domain.of_core_error |> Agent_core.Error_domain.to_core_error in
+      message="original diagnostic"}) in
   Alcotest.(check bool) "ordinary empty recovery refuses unknown contract" false
     (EC.is_empty_completion_error error);
   Alcotest.(check bool) "request is not blamed" false (EC.is_invalid_request_error error);

@@ -1687,54 +1687,6 @@ let test_prepare_turn_extra_context () =
   | _ -> Alcotest.fail "expected Text block"
 ;;
 
-(* ── Error_domain: tag_error ─────────────────────────────── *)
-
-let test_error_domain_of_core_error () =
-  let err = Error.Agent (UnrecognizedStopReason { reason = "weird" }) in
-  let poly = Error_domain.of_core_error err in
-  match poly with
-  | `Unrecognized_stop_reason s -> Alcotest.(check string) "reason" "weird" s
-  | _ -> Alcotest.fail "expected Unrecognized_stop_reason"
-;;
-
-let test_error_domain_roundtrip () =
-  let err = Error.Internal "test error" in
-  let poly = Error_domain.of_core_error err in
-  let back = Error_domain.to_core_error poly in
-  Alcotest.(check string) "roundtrip" (Error.to_string err) (Error.to_string back)
-;;
-
-let test_error_domain_with_stage () =
-  let poly = Error_domain.of_core_error (Error.Internal "fail") in
-  let ctx = Error_domain.with_stage "route" poly in
-  let s = Error_domain.ctx_to_string ctx in
-  Alcotest.(check bool) "contains stage" true (String.length s > 0);
-  Alcotest.(check bool)
-    "has route prefix"
-    true
-    (let prefix = "[route]" in
-     String.length s >= String.length prefix
-     && String.sub s 0 (String.length prefix) = prefix)
-;;
-
-let test_error_domain_provider_errors () =
-  let errs : Error_domain.core_error_poly list =
-    [ `Auth_error "bad key"
-    ; `Server_error (500, "internal")
-    ; `Overloaded
-    ; `Provider_timeout (None, "slow")
-    ; `Invalid_request (Llm_provider.Retry.Unknown_invalid_request, "bad")
-    ]
-  in
-  List.iter
-    (fun e ->
-       let s = Error_domain.to_string e in
-       Alcotest.(check bool) "has string" true (String.length s > 0))
-    errs
-;;
-
-
-
 (* ── Provider_mock: multi-tool response ───────────────────── *)
 
 let test_mock_multi_tool_response () =
@@ -6718,13 +6670,6 @@ let () =
       , [ Alcotest.test_case "with response" `Quick test_accumulate_usage_with_response
         ; Alcotest.test_case "no response" `Quick test_accumulate_usage_no_response
         ; Alcotest.test_case "cumulative" `Quick test_accumulate_usage_cumulative
-        ] )
-    ; ( "error_domain"
-      , [ Alcotest.test_case "of_core_error" `Quick test_error_domain_of_core_error
-        ; Alcotest.test_case "roundtrip" `Quick test_error_domain_roundtrip
-        ; Alcotest.test_case "with_stage" `Quick test_error_domain_with_stage
-        ; Alcotest.test_case "provider errors" `Quick test_error_domain_provider_errors
-
         ] )
     ; ( "provider_mock_extra"
       , [ Alcotest.test_case "multi tool response" `Quick test_mock_multi_tool_response

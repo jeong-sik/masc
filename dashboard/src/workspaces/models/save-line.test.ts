@@ -224,6 +224,17 @@ it('takes the last save back on the newest settings, and asks first when somebod
   expect(server.sent[1]).toEqual({ revision: 'r4', changes: ['back'] })
 })
 
+it('takes a save back without the yes once nobody else has changed the same any more', async () => {
+  const { server, line } = begin()
+  server.saves(at('r2', undefined, { contextCap: 1 }), ['back'])
+  await line.save(setContextCap(1))
+  server.held.value = server.now = at('r3', undefined, { contextCap: 2 })
+  expect((await line.takeBack()).kind).toBe('overtaken')
+  server.held.value = server.now = at('r4', undefined, { contextCap: 1 })
+  server.saves(at('r5'))
+  expect([(await line.takeBack()).kind, server.sent.at(-1)]).toEqual(['saved', { revision: 'r4', changes: ['back'] }])
+})
+
 it('asks once more when the question whether to take it back all the same was closed', async () => {
   const swapped = [opus, sol, glm]
   const { server, line } = begin()

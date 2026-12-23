@@ -99,14 +99,16 @@ type change =
       }
   | Disconnect_account of
       { account : string
-      ; with_steps : bool
-        (** Take the steps nobody else answers out too. A job left without one
-            follows the default order, and MASC fills such a seat. Without it
-            each of these steps is a refusal. *)
+      ; with_steps : (Runtime_schema.step_place * int) list
+        (** The steps somebody agreed to lose with it, each by its place and
+            its number there, counted from 0. A job left without one follows
+            the default order, and MASC fills such a seat. *)
       }
-    (** Out of the file, the account lists and the steps. Refused when an order
-        would be left without a step. No change writes an account back: its
-        login or key is not something a request holds. *)
+    (** Out of the file, the account lists and the steps nobody else answers.
+        Refused unless these steps are the ones of [with_steps], in any order,
+        and the refusal names each of them. Refused when an order would be left
+        without a step. No change writes an account back: its login or key is
+        not something a request holds. *)
   | Set_context_cap of int option
 
 (** A step for the end of an order that is to call the new account. *)

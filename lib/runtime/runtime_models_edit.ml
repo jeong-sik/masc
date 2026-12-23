@@ -82,7 +82,7 @@ type change =
       }
   | Disconnect_account of
       { account : string
-      ; with_steps : bool
+      ; with_steps : (Runtime_schema.step_place * int) list
       }
   | Set_context_cap of int option
 
@@ -1113,24 +1113,64 @@ let connect_account { account; call } state =
   ( state
   , both
       called_back
-      (both back (Some [ Disconnect_account { account = provider.id; with_steps = false } ])) )
+      (both back (Some [ Disconnect_account { account = provider.id; with_steps = [] } ])) )
 ;;
 
-(* The table and every table under it, wherever each stands. *)
+(* The path of every key at or under this one. A table with nothing in it is a
+   key too. *)
+let rec key_paths path (value : Otoml.t) =
+  match value with
+  | TomlTable (_ :: _ as fields) | TomlInlineTable (_ :: _ as fields) ->
+    List.concat_map (fun (key, value) -> key_paths (path @ [ key ]) value) fields
+  | TomlTable []
+  | TomlInlineTable []
+  | TomlString _
+  | TomlInteger _
+  | TomlFloat _
+  | TomlBoolean _
+  | TomlOffsetDateTime _
+  | TomlLocalDateTime _
+  | TomlLocalDate _
+  | TomlLocalTime _
+  | TomlArray _
+  | TomlTableArray _ -> [ path ]
+;;
+
+(* The table and all under it, however the file writes them: with headers of
+   their own, as dotted keys of a table above, or inline. A save writes dotted
+   keys too, where a table has no header and one under it has. *)
 let without_tables text segments =
   let is_under = List_util.is_prefix ~equal:String.equal segments in
-  let rec without text =
+  let rec without_sections text =
     match List.find_opt is_under (Editor.table_paths text) with
     | None -> Ok text
     | Some path ->
       let* text = remove_section text ~path:(Editor.render_path path) in
-      without text
+      without_sections text
   in
-  let* text = without text in
-  let* toml = toml_of text in
-  if Option.is_none (Otoml.find_opt toml Fun.id segments)
-  then Ok text
-  else Error (no_section (Editor.render_path segments) "removed")
+  let removal path =
+    match List.rev path with
+    | [] -> None
+    | key :: table -> Some (List.rev table, key, None)
+  in
+  (* An inline table stays behind empty, and goes the next time round. *)
+  let rec without_keys text =
+    let* toml = toml_of text in
+    match Otoml.find_opt toml Fun.id segments with
+    | None -> Ok text
+    | Some value ->
+      let* left =
+        edit_values
+          ~path:(Editor.render_path segments)
+          (List.filter_map removal (key_paths segments value))
+          text
+      in
+      if String.equal left text
+      then Error (no_section (Editor.render_path segments) "removed")
+      else without_keys left
+  in
+  let* text = without_sections text in
+  without_keys text
 ;;
 
 (* The accounts that are on and answer the step. *)
@@ -1171,7 +1211,8 @@ let without_service service state =
 ;;
 
 (* The state without the account, and the changes that take it out of the steps.
-   No order may be left without a step. *)
+   A step that nobody else answers goes only when it was agreed to. No order may
+   be left without a step. *)
 let without_account ~account ~with_steps before =
   let* gone = find_account before account in
   let service = Schema.service_of_provider gone in
@@ -1213,19 +1254,36 @@ let without_account ~account ~with_steps before =
       (is_unknown_now && Runtime_service.equal step.service service)
       || ((not (is_silent before step)) && is_silent state after)
   in
+  let lost_of (place, steps) =
+    List.mapi (fun index step -> (place, index), step) steps
+    |> List.filter_map (fun (at, step) -> if is_lost step then Some at else None)
+  in
+  let lost = List.concat_map lost_of (steps_by_place before) in
+  let is_in steps (place, index) =
+    List.exists
+      (fun (known, at) -> Schema.equal_step_place known place && Int.equal at index)
+      steps
+  in
+  let is_agreed =
+    List.for_all (is_in with_steps) lost && List.for_all (is_in lost) with_steps
+  in
   let refusals ((place : Schema.step_place), steps) =
-    let lost =
-      List.mapi (fun index step -> index, step) steps
-      |> List.filter (fun (_, step) -> is_lost step)
-    in
+    let lost = lost_of (place, steps) in
     let nobody step = Nobody_answers { place; step } in
     let is_emptied =
       match place with
       | Order _ -> List.compare_lengths lost steps = 0
       | Job _ | Seat _ -> false
     in
-    (if with_steps then [] else List.map (fun (index, _) -> nobody (Some index)) lost)
+    (if is_agreed then [] else List.map (fun (_, index) -> nobody (Some index)) lost)
     @ if is_emptied then [ nobody None ] else []
+  in
+  (* With no step to lose, what was agreed to is all there is to name. *)
+  let stays (place, index) =
+    Invalid
+      { path = Runtime_toml_orders.step_path place index
+      ; message = Printf.sprintf "no step here goes with account %S" account
+      }
   in
   let left steps =
     let left =
@@ -1235,6 +1293,7 @@ let without_account ~account ~with_steps before =
   in
   match List.concat_map refusals (steps_by_place before) with
   | _ :: _ as refusals -> Error refusals
+  | [] when not is_agreed -> Error (List.map stays with_steps)
   | [] -> Ok (state, rewritten left before)
 ;;
 

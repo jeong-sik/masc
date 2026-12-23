@@ -607,7 +607,11 @@ let test_a_change_is_the_same_in_json () =
          check bool "and is the same one" true (read = change)
        | Ok _ -> fail "one change came back as several"
        | Error message -> failf "%s: %s" (Yojson.Safe.to_string json) message)
-    (Edit.Disconnect_account { account = "second"; with_steps = true }
+    (Edit.Disconnect_account
+       { account = "second"
+       ; with_steps =
+           [ Order "main", 1; Job (Builtin Librarian), 0; Seat Reads_images, 0 ]
+       }
      :: List.concat_map snd one_of_each
      @ undos)
 ;;
@@ -649,6 +653,10 @@ let test_a_key_nobody_knows_is_refused () =
       , {|[{"change":"replace_model","service":"own","model":"small","effort":null,"with":{"service":"own","model":"big/model:1"}}]|}
       )
     ; "a job nobody knows", {|[{"change":"set_job","job":"nobody","enabled":true}]|}
+    ; ( "an account that goes with steps nobody named"
+      , {|[{"change":"disconnect_account","account":"own","with_steps":true}]|} )
+    ; ( "an order that goes, among the steps that go"
+      , {|[{"change":"disconnect_account","account":"own","with_steps":[{"order":"main"}]}]|} )
     ; "a job neither on nor off", {|[{"change":"set_job","job":"librarian_exact","enabled":null}]|}
     ; ( "a media seat nobody knows"
       , {|[{"change":"set_media","seat":"hears_sounds","step":null}]|} )
@@ -1295,7 +1303,7 @@ steps = [
 |}
   in
   let key name = Runtime_new_account.Key_variable name in
-  let leaves account = Edit.Disconnect_account { account; with_steps = true } in
+  let leaves account = Edit.Disconnect_account { account; with_steps = [] } in
   let deepseek = step ~effort:High "deepseek" "deepseek-flash" in
   match
     connected
@@ -1317,19 +1325,27 @@ steps = [
 ;;
 
 let test_an_account_leaves () =
-  let leaves account ~with_steps = [ Edit.Disconnect_account { account; with_steps } ] in
-  let gone = planned (leaves "first" ~with_steps:false) in
+  let leaves account with_steps = [ Edit.Disconnect_account { account; with_steps } ] in
+  let main index = Schema.Order "main", index in
+  let spare index = Schema.Order "spare", index in
+  let gone = planned (leaves "first" []) in
   check (option string) "the other one still answers"
     (answered_by (In_order [ "second" ]))
     (accounts_of_service gone.text claude);
   check bool "no order changes" true (steps_of gone.text "main" = steps_of file "main");
   check bool "no change brings a login back" true (gone.undo = None);
-  refused "the only account of two orders" (leaves "own" ~with_steps:false)
+  refused "no step goes with it" (leaves "first" [ main 0 ])
+    [ Invalid
+        { path = "runtime.orders.main.steps.1"
+        ; message = {|no step here goes with account "first"|}
+        }
+    ];
+  refused "the only account of two orders" (leaves "own" [])
     [ Nobody_answers { place = Order "main"; step = Some 1 }
     ; Nobody_answers { place = Order "spare"; step = Some 0 }
     ; Nobody_answers { place = Order "spare"; step = None }
     ];
-  refused "with its steps, it leaves an order empty" (leaves "own" ~with_steps:true)
+  refused "with its steps, it leaves an order empty" (leaves "own" [ main 1; spare 0 ])
     [ Nobody_answers { place = Order "spare"; step = None } ];
   let opus = step "claude-code" "claude-opus-5-6" in
   let shared =
@@ -1346,13 +1362,22 @@ let test_an_account_leaves () =
        ])
       .text
   in
-  let left = (planned ~text:shared (leaves "own" ~with_steps:true)).text in
+  let lost : Edit.refusal list =
+    [ Nobody_answers { place = Order "main"; step = Some 1 }
+    ; Nobody_answers { place = Order "spare"; step = Some 0 }
+    ]
+  in
+  refused ~text:shared "one more step goes than was agreed to" (leaves "own" [ main 1 ]) lost;
+  refused ~text:shared "a step that stays was agreed to"
+    (leaves "own" [ main 1; spare 0; spare 1 ])
+    lost;
+  let left = (planned ~text:shared (leaves "own" [ spare 0; main 1 ])).text in
   check (list step_testable) "the steps it alone answered are gone"
     [ { opus with accounts = Some [ "second"; "first" ] }; { opus with accounts = Some [ "first" ] } ]
     (steps_of left "spare");
   check bool "and what the file said of its models" false
     (Toml_line_editor.has_table left ~path:"runtime.services.own.models.small");
-  let left = (planned ~text:shared (leaves "first" ~with_steps:true)).text in
+  let left = (planned ~text:shared (leaves "first" [ spare 2 ])).text in
   check (list step_testable) "a step that names it calls the others it names"
     [ step "own" "small"; { opus with accounts = Some [ "second" ] } ]
     (steps_of left "spare");
@@ -1361,10 +1386,80 @@ let test_an_account_leaves () =
        [ Set_order { id = "spare"; steps = [ opus ]; max_context = None }; turned "own" false ])
       .text
   in
-  refused ~text:off "one that is off, whose service nobody else has" (leaves "own" ~with_steps:false)
+  refused ~text:off "one that is off, whose service nobody else has" (leaves "own" [])
     [ Nobody_answers { place = Order "main"; step = Some 1 } ];
-  let left = (planned ~text:off (leaves "own" ~with_steps:true)).text in
-  check int "its step goes with it" 1 (List.length (steps_of left "main"))
+  let left = (planned ~text:off (leaves "own" [ main 1 ])).text in
+  check int "its step goes with it" 1 (List.length (steps_of left "main"));
+  let by_name =
+    (planned
+       [ Set_order
+           { id = "spare"
+           ; steps = [ opus; { (step "own" "small") with accounts = Some [ "own" ] } ]
+           ; max_context = None
+           }
+       ; Set_service { service = own; accounts = Some []; start = Fixed }
+       ])
+      .text
+  in
+  refused ~text:by_name "one only a step calls by name, whose service goes with it"
+    (leaves "own" [ spare 1 ])
+    [ Nobody_answers { place = Order "main"; step = Some 1 }
+    ; Nobody_answers { place = Order "spare"; step = Some 1 }
+    ];
+  let left = (planned ~text:by_name (leaves "own" [ main 1; spare 1 ])).text in
+  check bool "and so does what a save said of the service in dotted keys" false
+    (String_util.contains_substring left "services.own")
+;;
+
+(* A person may write an account and its service without a header of their own. *)
+let test_an_account_written_otherwise_leaves () =
+  let file ~account ~service =
+    Printf.sprintf
+      {|[providers]
+%s
+
+[providers.codex]
+protocol = "codex-app-server"
+command = "codex"
+
+[runtime]
+default = "main"
+
+[runtime.services]
+%s
+
+[runtime.orders.main]
+steps = [
+  { service = "codex", model = "gpt-6.2-sol" },
+  { service = "own", model = "small" },
+]
+|}
+      account
+      service
+  in
+  let alone = [ step "codex" "gpt-6.2-sol" ] in
+  List.iter
+    (fun (how, account, service) ->
+       let left =
+         (planned
+            ~text:(file ~account ~service)
+            [ Disconnect_account { account = "own"; with_steps = [ Order "main", 1 ] } ])
+           .text
+       in
+       check (list step_testable) (how ^ ": its step goes") alone (steps_of left "main");
+       check bool (how ^ ": nothing else names it") false
+         (String_util.contains_substring left "own"))
+    [ ( "inline"
+      , {|own = { protocol = "openai-compatible-http", endpoint = "https://example.invalid/v1" }|}
+      , {|own = { start = "by_keeper", models = { small = { max-context = 32768, tools-support = true } } }|}
+      )
+    ; ( "dotted keys"
+      , {|own.protocol = "openai-compatible-http"
+own.endpoint = "https://example.invalid/v1"|}
+      , {|own.accounts = ["own"]
+own.models.small = { max-context = 32768, tools-support = true }|}
+      )
+    ]
 ;;
 
 let test_an_account_leaves_the_jobs_and_the_seats () =
@@ -1380,13 +1475,16 @@ let test_an_account_leaves_the_jobs_and_the_seats () =
        ])
       .text
   in
-  let leaves ~with_steps = [ Edit.Disconnect_account { account = "own"; with_steps } ] in
-  refused ~text "the only account of two jobs and a seat" (leaves ~with_steps:false)
+  let leaves with_steps = [ Edit.Disconnect_account { account = "own"; with_steps } ] in
+  refused ~text "the only account of two jobs and a seat" (leaves [])
     [ Nobody_answers { place = Job (Builtin Librarian); step = Some 0 }
     ; Nobody_answers { place = Job (Builtin Hitl_auto_judge); step = Some 0 }
     ; Nobody_answers { place = Seat Reads_images; step = Some 0 }
     ];
-  let left = loaded (planned ~text (leaves ~with_steps:true)).text in
+  let all : (Schema.step_place * int) list =
+    [ Job (Builtin Librarian), 0; Job (Builtin Hitl_auto_judge), 0; Seat Reads_images, 0 ]
+  in
+  let left = loaded (planned ~text (leaves all)).text in
   let steps_of_job lane =
     List.find_map
       (fun (job : Schema.exact_output_lane_decl) ->
@@ -2244,6 +2342,8 @@ let () =
             `Quick
             test_one_save_puts_new_accounts_in_place_of_the_first
         ; test_case "an account leaves" `Quick test_an_account_leaves
+        ; test_case "an account written otherwise leaves" `Quick
+            test_an_account_written_otherwise_leaves
         ; test_case
             "levels nothing carries are refused"
             `Quick

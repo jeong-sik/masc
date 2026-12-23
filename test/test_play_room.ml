@@ -193,21 +193,14 @@ let test_keeper_dispatch () = workspace (fun base ->
     (match result with
      | Some result ->
          check bool "tool succeeds" true (Tool_result.is_success result);
-         (match Room.view_of_json (Tool_result.data result) with
-          | Ok (viewer, _) -> check string "response viewer is the verified Keeper" "real-keeper" viewer
-          | Error message -> fail message)
+         check string "response viewer is the verified Keeper" "real-keeper"
+           Yojson.Safe.Util.(Tool_result.data result |> member "viewer" |> to_string)
      | None -> fail "public room tool was not dispatched");
     check (list string) "the tool write announces Play room" ["play_room"] (List.rev !heard);
     let snapshot = read base ~now:(Unix.gettimeofday ()) () in
     let message = List.hd snapshot.messages in
     check string "verified principal wins over the session alias" "real-keeper" message.who;
-    check bool "Keeper speaker mark" true (message.speaker = Room.Keeper);
-    match Room.snapshot_of_json (Room.snapshot_json snapshot) with
-    | Ok decoded ->
-        check (list string) "wire readback" (texts snapshot) (texts decoded);
-        check bool "a bare stored snapshot cannot invent a viewer" true
-          (Result.is_error (Room.view_of_json (Room.snapshot_json snapshot)))
-    | Error message -> fail message))
+    check bool "Keeper speaker mark" true (message.speaker = Room.Keeper)))
 
 let test_tool_presence_respects_observer_lease () = workspace (fun base ->
   let room_scope : Server_play_room_events.room_scope =

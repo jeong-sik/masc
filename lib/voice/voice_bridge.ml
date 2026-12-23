@@ -122,7 +122,6 @@ let get_agent_voice = Voice_speak.get_agent_voice
 
 (* E09 Phase 2d re-exports: the capture pipeline lives in Voice_capture now. *)
 let amplitude_of_db = Voice_capture.amplitude_of_db
-let measure_noise_floor = Voice_capture.measure_noise_floor
 let with_noise_reduced_audio = Voice_capture.with_noise_reduced_audio
 type level_phase = Voice_capture.level_phase =
   | Calibrating of { until : float; floor : float option }
@@ -157,7 +156,6 @@ type capture_outcome = Voice_capture.capture_outcome =
   | Unrecognized_status of string
   | Status_absent
 let capture_outcome_of_json = Voice_capture.capture_outcome_of_json
-let resolved_audio_device = Voice_capture.resolved_audio_device
 let record_and_transcribe = Voice_capture.record_and_transcribe
 
 module For_testing = struct

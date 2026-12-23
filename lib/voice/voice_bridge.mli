@@ -336,16 +336,6 @@ val amplitude_of_db : float -> float
 
 (** {1 Microphone record + transcribe} *)
 
-val measure_noise_floor : agent_id:string -> unit -> float option
-(** One short capture, as long as the configured
-    {!Voice_config.calibration_seconds}, returning the room's RMS amplitude.
-    [None] when the recorder could not run, or when the voice config exists
-    and does not parse -- the capture that follows refuses with that reason.
-
-    Exposed for a caller that captures repeatedly: the room does not change
-    between two utterances the way it changes across a session, and re-probing
-    costs about 1.15 s of the gap between them. *)
-
 (** How far a capture has got. Exposed so the decision that ends a recording
     can be checked against a table of levels rather than a microphone. *)
 type level_phase =
@@ -442,15 +432,6 @@ type capture_level =
 (** Meter observations are distinct from recorder admission or physical cleanup.
     A measured zero amplitude is [Level_observed neg_infinity]; an unreadable
     recording is [Level_unavailable], never a fabricated silent measurement. *)
-
-val resolved_audio_device :
-  ?env:string array -> pick:string option -> unit -> string option
-(** The device a capture opens, resolved once: an [AUDIODEV] in [env] wins
-    when it names a device, a blank one is no name and falls through, and
-    the stored pick is next. [env] defaults to this process's environment.
-    The panel and every capture resolve through this one place, so what the
-    panel names is what sox opens. [None] leaves the fallback to the caller
-    (the panel probes the platform; a capture opens the default). *)
 
 val record_and_transcribe :
   account_request:Runtime_account_access.request ->

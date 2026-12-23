@@ -1469,6 +1469,14 @@ val fold_appended_lines
 (** Whether the two observations can describe the same append-only file. *)
 val jsonl_append_only_successor : Unix.stats -> Unix.stats -> bool
 
+(** Whether the later look at this path is [prior] with rows appended. A new
+    time on an unchanged length is either an edit in place or an append caught
+    before its length was published. Only then is the file inspected again with
+    {!lstat_between_appends}: the append has its length by that time and the
+    edit still does not. The caller must not hold the append mutex. Raises
+    [Unix.Unix_error] when that second inspection fails. *)
+val jsonl_appended_since : string -> prior:Unix.stats -> Unix.stats -> bool
+
 type 'a appended_read =
   | Append_missing
   | Append_changed

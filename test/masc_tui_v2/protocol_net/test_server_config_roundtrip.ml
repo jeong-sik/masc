@@ -157,6 +157,14 @@ let test_config_schema_server_to_tui_roundtrip () =
            (thinking.kind = Wc.Field_bool);
          Alcotest.(check bool) "turn.enable_thinking value=Val_null" true
            (thinking.value = Wc.Val_null);
+         (* The form refuses 0 itself, because it reads this end as one the
+            value must stay above. *)
+         (match (find_decoded "turn.stall_retry_interval_sec").kind with
+          | Wc.Field_float { lower = Some (Wc.Exclusive 0.0); upper = Some (Wc.Inclusive 3600.0) } -> ()
+          | Wc.Field_float _ | Wc.Field_bool | Wc.Field_int _ | Wc.Field_string
+          | Wc.Field_text | Wc.Field_enum _ | Wc.Field_string_list
+          | Wc.Field_structured | Wc.Field_secret ->
+            Alcotest.fail "turn.stall_retry_interval_sec expected above 0, up to 3600");
          let body_timeout = find_decoded "heartbeat.body_timeout_sec" in
          (match body_timeout.kind with
           | Wc.Field_float _ -> ()
@@ -166,28 +174,24 @@ let test_config_schema_server_to_tui_roundtrip () =
             Alcotest.fail "heartbeat.body_timeout_sec expected Field_float");
          Alcotest.(check bool) "heartbeat.body_timeout_sec value=Val_null" true
            (body_timeout.value = Wc.Val_null);
-         let routing_sec =
-           match
-             List.find_opt
-               (fun (s : Wc.schema_section) -> s.category = Wc.Cat_routing_failover)
-               decoded.sections
-           with
-           | Some s -> s
-           | None -> Alcotest.fail "expected Cat_routing_failover section"
+         (* The Models screen changes the rest of what the server files with
+            the Fusion seats. *)
+         let is_read full_key =
+           List.exists
+             (fun (f : Wc.schema_field) -> String.equal f.full_key full_key)
+             all_decoded_fields
          in
-         let routing_keys =
-           List.map (fun (f : Wc.schema_field) -> f.full_key) routing_sec.fields
-         in
+         Alcotest.(check bool) "Settings keeps the Fusion seats" true
+           (is_read "fusion.presets.main.seats");
          List.iter
-           (fun expected_key ->
-              Alcotest.(check bool)
-                ("routing_failover contains " ^ expected_key)
-                true
-                (List.mem expected_key routing_keys))
+           (fun left_out ->
+              Alcotest.(check bool) ("Settings leaves out " ^ left_out) false
+                (is_read left_out))
            [ "runtime.default"
            ; "runtime.assignments.code_reviewer"
            ; "runtime.lanes.primary.members"
-           ; "fusion.presets.main.seats"
+           ; "providers.openrouter.endpoint"
+           ; "models.sample.max_context"
            ];
          let obs_sec =
            match
@@ -289,7 +293,7 @@ let test_config_schema_server_to_tui_roundtrip () =
          | Error msg -> Alcotest.fail ("keeper_create schema decode failed: " ^ msg)))
 ;;
 
-let test_quoted_model_entity_meta_roundtrip () =
+let test_efforts_open_no_table_of_their_own () =
   with_temp_workspace (fun config ->
     let base_path = config.Workspace.base_path in
     let runtime_toml_path = Filename.concat base_path ".masc/config/runtime.toml" in
@@ -309,29 +313,6 @@ let test_quoted_model_entity_meta_roundtrip () =
       Candle_cfg_api.config_schema_json ~base_path ~target:Target_runtime ()
       |> ok_or_fail "GET /api/v1/config/schema?target=runtime"
     in
-    let _decoded_schema, decoded_meta =
-      match Wc.decode_config_schema_with_meta schema with
-      | Ok v -> v
-      | Error msg -> Alcotest.fail ("decode_config_schema_with_meta failed: " ^ msg)
-    in
-    let gpt_meta = List.assoc_opt "models.\"gpt-5.6\".max_context" decoded_meta in
-    Alcotest.(check bool) "client decoded the quoted model as model gpt-5.6" true
-      (Option.map (fun (m : Wc.field_entity_meta) -> m.entity) gpt_meta
-       = Some (Wc.Entity_model "gpt-5.6"));
-    (* The [<provider>.<model>] table is a binding of both, not a provider
-       field with a model-shaped group name. *)
-    Alcotest.(check (list (pair string string)))
-      "client decoded the binding table as openrouter serving gpt-5.6"
-      [ ("openrouter", "gpt-5.6") ]
-      (List.sort_uniq compare
-      @@ List.filter_map
-         (fun (_, (m : Wc.field_entity_meta)) ->
-           match m.entity with
-           | Wc.Entity_binding { provider; model } -> Some (provider, model)
-           | Wc.Entity_provider _ | Wc.Entity_model _ | Wc.Entity_lane _
-           | Wc.Entity_exact_lane _ | Wc.Entity_addon_lane _ | Wc.Entity_ssh_pool _
-           | Wc.Entity_section _ -> None)
-         decoded_meta);
     (* [efforts] expands the binding into gpt-5.6-low and gpt-5.6-high
        runtimes. No table declares those ids, so none takes optional keys:
        writing one would declare the expanded id a second time. *)
@@ -638,23 +619,6 @@ let test_provider_model_and_binding_numbers_carry_their_unit () =
       "a share of the history kept stays below the whole"
       (Some "1.0")
       (bound "max_exclusive" "models.m.compaction-keep-ratio");
-    (* The TUI form reads the same ends, so it refuses 0 and 1.0 itself. *)
-    let decoded_kind full_key =
-      match Wc.decode_config_schema schema with
-      | Error msg -> Alcotest.fail ("runtime schema decode failed: " ^ msg)
-      | Ok decoded ->
-        List.concat_map (fun (s : Wc.schema_section) -> s.fields) decoded.sections
-        |> List.find_map (fun (f : Wc.schema_field) ->
-          if String.equal f.full_key full_key then Some f.kind else None)
-    in
-    Alcotest.(check bool) "the TUI reads a connect timeout as above zero" true
-      (decoded_kind "providers.p.connect-timeout-s"
-       = Some (Wc.Field_float { lower = Some (Wc.Exclusive 0.0); upper = None }));
-    Alcotest.(check bool) "and the share kept as below the whole" true
-      (decoded_kind "models.m.compaction-keep-ratio"
-       = Some
-           (Wc.Field_float
-              { lower = Some (Wc.Inclusive 0.0); upper = Some (Wc.Exclusive 1.0) }));
     (* The word match takes any key with "token" in it for a secret; a
        declared number is a count of tokens, shown as it is. *)
     let member_of name full_key =
@@ -1333,9 +1297,9 @@ let () =
             `Quick
             test_config_schema_server_to_tui_roundtrip
         ; Alcotest.test_case
-            "quoted dotted model table -> Wire_config.decode_config_schema_with_meta"
+            "the ids efforts expand into take no fields"
             `Quick
-            test_quoted_model_entity_meta_roundtrip
+            test_efforts_open_no_table_of_their_own
         ; Alcotest.test_case
             "runtime fields report whether the file writes them as shipped"
             `Quick

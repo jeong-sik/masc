@@ -144,94 +144,6 @@ let open_wiki_edit_modal ~now (m : Model.t) ~(slug : string) =
             { epoch = m.epoch; req = Cmd.Get_wiki_page { page = slug } };
         ] )
 
-let open_runtime_lane_create_modal (m : Model.t) =
-  let m1, cmds1 = Update_nav.open_inline_modal m Nav.Runtime_lane_create in
-  let rev_cmds =
-    match runtime_config_revision_opt m1 with
-    | Some _ -> []
-    | None ->
-        [ Cmd.Http_get { epoch = m1.epoch; req = Cmd.Get_runtime_config_raw } ]
-  in
-  (m1, cmds1 @ rev_cmds)
-
-let open_runtime_lane_edit_modal ~now (m : Model.t)
-    (lane : Wire_runtime.failover_lane) =
-  if String.equal lane.id "default" then
-    let next, cmds = Update_nav.open_inline_modal m Nav.Default_route_edit in
-    let value = String.concat ", " lane.runtime_ids in
-    let inline_modal = Option.map
-      (fun (modal : Model.inline_modal_state) ->
-        { modal with fields = List.map
-            (fun (field : Model.modal_form_field) -> { field with value }) modal.fields })
-      next.inline_modal
-    in
-    ({ next with nav = { next.nav with modal_edit_cursor = String.length value }; inline_modal }, cmds)
-  else (
-  let exact_output, bare_id =
-    match Wire_runtime.classify_routing_lane lane.id with
-    | Wire_runtime.Route_exact bare -> (true, bare)
-    | Wire_runtime.Route_default | Wire_runtime.Route_named _ ->
-        (false, lane.id)
-  in
-  let opened_revision = runtime_config_revision_opt m in
-  let kind =
-    Nav.Runtime_lane_edit { lane_id = bare_id; exact_output; opened_revision }
-  in
-  let modal0 = Model.inline_modal_for kind in
-  let seeded = String.concat ", " lane.runtime_ids in
-  let fields =
-    List.map
-      (fun (f : Model.modal_form_field) ->
-        if String.equal f.key "lane_candidates" then { f with value = seeded }
-        else f)
-      modal0.fields
-  in
-  let modal = { modal0 with fields } in
-  let nav =
-    {
-      m.nav with
-      overlay = Some (Nav.Inline_action kind);
-      return_overlay = None;
-      filter_focused = false;
-      sidebar_focused = false;
-      modal_edit_cursor = String.length (Model.modal_active_field_value modal);
-    }
-  in
-  let drafts = Drafts.set_focus false m.drafts in
-  let config = Config_store.cancel_edit_field m.config in
-  let rev_cmds =
-    match opened_revision with
-    | Some _ -> []
-    | None ->
-        [ Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_runtime_config_raw } ]
-  in
-  let ask_modal =
-    if Model.has_preserved_ask_return nav then m.ask_modal else None
-  in
-  ({ m with nav; drafts; config; inline_modal = Some modal; ask_modal }, rev_cmds))
-
-let open_named_lane_delete_modal (m : Model.t) lane_id =
-  let opened_revision = runtime_config_revision_opt m in
-  let kind = Nav.Runtime_lane_delete { lane_id; opened_revision } in
-  let next, cmds = Update_nav.open_inline_modal m kind in
-  let revision_cmds = match opened_revision with
-    | Some _ -> []
-    | None -> [ Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_runtime_config_raw } ]
-  in
-  (next, cmds @ revision_cmds)
-
-let open_runtime_lane_delete_modal ~now (m : Model.t)
-    (lane : Wire_runtime.failover_lane) =
-  if (not lane.declared) || not (Wire_runtime.is_named_routing_lane lane.id)
-  then
-    ( Model.with_toast ~now ~level:Model.Toast_warning
-        (Say.make
-           ~ko:"선언된 페일오버 레인만 삭제할 수 있습니다 (합성·예약 레인은 삭제 불가)"
-           ~en:"Only declared failover lanes can be deleted (synthesized/reserved routes cannot be removed)")
-        m
-    , [] )
-  else open_named_lane_delete_modal m lane.id
-
 let default_task_transition_action (tk : Wire_work.task) =
   match tk.status with
   | Wire_work.Todo -> "claim"
@@ -521,52 +433,39 @@ let open_connector_form_populated (m : Model.t) =
   let config = Config_store.cancel_edit_field m.config in
   ({ m with nav; drafts; config; inline_modal = Some modal }, [])
 
-let open_runtime_assign_modal (m : Model.t) ?(keeper_default = "")
-    ?(runtime_default = "") () =
-  open_custom_inline_modal ~kind:Nav.Runtime_assign_form m
-    [
-      {
-        key = "assign_keeper";
-        label =
-          Say.make ~ko:"대상 키퍼 (비우거나 default 입력 시 기본 경로 변경)"
-            ~en:"Target keeper (blank or 'default' sets default route)";
-        value = keeper_default;
-        required = false;
-        secret = false;
-      };
-      {
-        key = "assign_runtime_id";
-        label =
-          Say.make ~ko:"런타임 또는 레인 ID (키퍼 배정 해제 시 비움)"
-            ~en:"Runtime or lane ID (leave blank to clear keeper assignment)";
-        value = runtime_default;
-        required = false;
-        secret = false;
-      };
-    ]
-
 let open_setup_account_key_modal (m : Model.t) ?(integration_default = "")
     ?expected_scope_id () =
-  open_custom_inline_modal ?setup_key_scope_id:expected_scope_id
-    ~kind:Nav.Setup_account_key_form m
-    [
-      {
-        key = "setup_key_integration";
-        label =
-          Say.make ~ko:"프로바이더/통합 ID (예: anthropic, openai, gemini)"
-            ~en:"Integration ID (e.g. anthropic, openai, gemini)";
-        value = integration_default;
-        required = true;
-        secret = false;
-      };
-      {
-        key = "setup_key_secret";
-        label = Say.make ~ko:"API 키" ~en:"API key";
-        value = "";
-        required = true;
-        secret = true;
-      };
-    ]
+  let next, cmds =
+    open_custom_inline_modal ?setup_key_scope_id:expected_scope_id
+      ~kind:Nav.Setup_account_key_form m
+      [
+        {
+          key = "setup_key_integration";
+          label =
+            Say.make ~ko:"프로바이더/통합 ID (예: anthropic, openai, gemini)"
+              ~en:"Integration ID (e.g. anthropic, openai, gemini)";
+          value = integration_default;
+          required = true;
+          secret = false;
+        };
+        {
+          key = "setup_key_secret";
+          label = Say.make ~ko:"API 키" ~en:"API key";
+          value = "";
+          required = true;
+          secret = true;
+        };
+      ]
+  in
+  (* The key is saved on the revision of the settings it was typed over. *)
+  let revision =
+    match next.runtime.runtime_config_raw with
+    | Observed.Value { freshness = Observed.Fresh; _ } | Observed.Loading _ -> []
+    | Observed.Value { freshness = Observed.Stale; _ }
+    | Observed.Absent | Observed.Unreported | Observed.Failed _ ->
+        [ Cmd.Http_get { epoch = next.epoch; req = Cmd.Get_runtime_config_raw } ]
+  in
+  (next, cmds @ revision)
 
 let open_setup_login_modal (m : Model.t) ?(integration_default = "") () =
   let integration =

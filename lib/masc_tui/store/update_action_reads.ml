@@ -248,21 +248,6 @@ let resolve_memory_act_keeper (m : Model.t) =
                   Update_nav.resolve_target_keeper m)
           | None -> Update_nav.resolve_target_keeper m))
 
-let runtime_config_revision_opt (m : Model.t) : string option =
-  Option.map
-    (fun (meta : Wire_runtime.runtime_config_raw_meta) -> meta.source_revision)
-    (Observed.to_option m.runtime.runtime_config_raw)
-
-let selected_lane_for_crud (m : Model.t) : Wire_runtime.failover_lane option =
-  match Model.active_inspector m with
-  | Some _ -> None
-  | None ->
-      if
-        Nav.equal_workspace m.nav.workspace Nav.Runtime
-        && Nav.equal_runtime_tab m.runtime.active_tab Nav.Runtime_failover_lanes
-      then Runtime_store.selected_lane m.runtime
-      else None
-
 let selected_board_post_for_crud (m : Model.t) : Wire_knowledge.board_post option =
   match Model.active_inspector m with
   | Some _ -> None

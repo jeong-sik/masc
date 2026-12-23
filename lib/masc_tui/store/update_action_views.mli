@@ -16,7 +16,7 @@
     [Cycle_signal_or_source], [Cycle_sort_or_speak],
     [Cycle_hearth_or_overrule], [Cycle_time_window], [Cycle_view_mode],
     [Step_revision], [Reset_pane_sizes], [Cycle_doc_tab], [Step_context_item],
-    [Toggle_unreported], [Toggle_memory_scope], [Toggle_memory_chart].
+    [Upvote_board_target], [Toggle_memory_scope], [Toggle_memory_chart].
 
     [execute_action] has guarded arms for [Cycle_memory_view],
     [Toggle_memory_sort], [Cycle_time_window] and [Cycle_view_mode] before the
@@ -56,7 +56,7 @@ val cycle_doc_tab : Model.t -> Keymap.cycle_dir -> Model.t * Cmd.t list
 val step_context_item :
   now:Clock.Mono.t -> Model.t -> Keymap.cycle_dir -> Model.t * Cmd.t list
 
-val toggle_unreported : now:Clock.Mono.t -> Model.t -> Model.t * Cmd.t list
+val upvote_on_board : now:Clock.Mono.t -> Model.t -> Model.t * Cmd.t list
 
 val toggle_memory_scope : now:Clock.Mono.t -> Model.t -> Model.t * Cmd.t list
 

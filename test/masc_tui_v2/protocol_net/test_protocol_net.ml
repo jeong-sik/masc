@@ -14,58 +14,35 @@ let expect_err label = function
   | Error msg -> msg
   | Ok _ -> Alcotest.failf "%s: expected Error, got Ok" label
 
-(* A [Query.runtimeResolved] answer as the server sends it. [omit] drops a key
-   from a runtime so a test can show the read refuses a runtime without it. *)
-let resolved_standing_json ?(cause = `Null) ?(until = `Null) state =
-  `Assoc [ "state", `String state; "cause", cause; "until", until ]
-
-let resolved_runtime_json ?(omit = []) ?effort ?(transport = "HTTP")
-    ?(is_local = false) ?(credential_state = "CONFIGURED")
-    ?(image_input = false) ?(image_output = false)
-    ?(standing = resolved_standing_json "VERIFIED") ?(admission = `Null) ~id
-    ~provider_id ~provider ~model () : Yojson.Safe.t =
-  let fields =
+(* A [Query.runtimeResolved] answer as the server sends it. *)
+let resolved_runtime_json ?effort ?(is_local = false)
+    ?(credential_state = "CONFIGURED") ~id ~provider_id ~provider ~model () :
+    Yojson.Safe.t =
+  `Assoc
     [ "runtimeId", `String id
     ; "provider", `String provider
     ; "providerId", `String provider_id
     ; "model", `String model
     ; ( "declaredReasoningEffort"
       , match effort with Some e -> `String e | None -> `Null )
-    ; "transport", `String transport
     ; "isLocal", `Bool is_local
     ; "credentialState", `String credential_state
-    ; "supportsImageInput", `Bool image_input
-    ; "supportsImageOutput", `Bool image_output
-    ; "standing", standing
-    ; "admission", admission
+    ; "supportsImageInput", `Bool false
+    ; "supportsImageOutput", `Bool false
     ]
-  in
-  `Assoc (List.filter (fun (k, _) -> not (List.mem k omit)) fields)
 
-let resolved_lane_json ~id ~declared runtime_ids : Yojson.Safe.t =
+let resolved_lane_json ~id runtime_ids : Yojson.Safe.t =
   `Assoc
     [ "laneId", `String id
     ; "runtimeIds", `List (List.map (fun r -> `String r) runtime_ids)
-    ; "declared", `Bool declared
     ]
 
-let runtime_resolved_answer ?(config_path = `Null) ?(default_route = `Null)
-    ?(default_runtime = `Null) ?(lanes = [])
-    ?(media = `Assoc [ "visionReader", `Null; "imageGenerator", `Null ])
-    ~runtimes () : Yojson.Safe.t =
+let runtime_resolved_answer ?(lanes = []) ~runtimes () : Yojson.Safe.t =
   `Assoc
     [ ( "data"
       , `Assoc
           [ ( "runtimeResolved"
-            , `Assoc
-                [ "generatedAt", `String "2026-11-22T12:00:00Z"
-                ; "configPath", config_path
-                ; "defaultRoute", default_route
-                ; "defaultRuntime", default_runtime
-                ; "runtimes", `List runtimes
-                ; "lanes", `List lanes
-                ; "media", media
-                ] )
+            , `Assoc [ "runtimes", `List runtimes; "lanes", `List lanes ] )
           ] )
     ]
 
@@ -1985,13 +1962,10 @@ let test_wiki_lint_embed_kinds_and_tally () =
   Alcotest.(check bool) "lint read is a GET of /graphql" true
     (String.starts_with ~prefix:"/graphql?query=" Wire_knowledge.wiki_lint_path)
 
-(* 5. Wire_runtime: $0 Sub/$0 Exhausted/? Unreported, real paths, nested probe, browser-lane, clients *)
+(* 5. Wire_runtime: $0 Sub/$0 Exhausted/? Unreported, real paths, browser-lane, clients *)
 let test_wire_runtime () =
   Alcotest.(check bool) "efficiency read is a GET of /graphql" true
     (String.starts_with ~prefix:"/graphql?query=" Wire_runtime.keeper_efficiency_path);
-  Alcotest.(check bool) "runtime probe read is a GET of /graphql" true
-    (String.starts_with ~prefix:"/graphql?query="
-       (Wire_runtime.runtime_probe_path ~force:false ()));
   Alcotest.(check string) "browser lane path"
     "/api/v1/dashboard/browser-lane/clients" Wire_runtime.browser_lane_path;
   let usage_json =
@@ -2007,7 +1981,7 @@ let test_wire_runtime () =
                 "role": "GATES_MODEL_CALLS", "source": "CODEX_ACCOUNT_RATE_LIMITS_READ",
                 "utilization": { "__typename": "UsageUtilizationPercent", "percent": 34 },
                 "resetsAt": 1795260000.0, "observedAt": 1795252000.0 } ] },
-            "standing": null, "accountFactNotedAt": null
+            "standing": null
           },
           {
             "label": "account", "scopeId": "openrouter-empty",
@@ -2019,7 +1993,7 @@ let test_wire_runtime () =
                 "role": "GATES_MODEL_CALLS", "source": "OPENROUTER_CREDITS_READ",
                 "utilization": { "__typename": "UsageUtilizationCreditBalance", "currency": "USD", "total": 50.0, "remaining": 0.0 },
                 "resetsAt": null, "observedAt": 1795252000.0 } ] },
-            "standing": null, "accountFactNotedAt": null
+            "standing": null
           },
           {
             "label": "account", "scopeId": "local-ollama",
@@ -2027,7 +2001,7 @@ let test_wire_runtime () =
             "runtimeIds": [], "credentialState": "NOT_REQUIRED",
             "providers": [ { "providerId": "ollama", "displayName": "Ollama" } ],
             "usage": { "__typename": "RuntimeAccountUsageNotReported", "since": 1795200000.0 },
-            "standing": null, "accountFactNotedAt": null
+            "standing": null
           }
         ] } }|}
   in
@@ -2038,33 +2012,6 @@ let test_wire_runtime () =
       Alcotest.(check string) "$0 Exhausted" "$0 Exhausted" (Format_val.format_cost exh.cost_state ~lang:Say.Lang_en);
       Alcotest.(check string) "? Unreported" "? Unreported" (Format_val.format_cost unrep.cost_state ~lang:Say.Lang_en)
   | _ -> Alcotest.fail "expected 3 usage accounts");
-  (* GraphQL Query.runtimeProbe answer *)
-  let probe_json =
-    parse_json
-      {|{ "data": { "runtimeProbe": {
-        "generatedAt": "2026-11-21T18:00:00Z",
-        "cacheTtlSec": 300.0,
-        "cacheAgeSec": 12.0,
-        "cacheHit": true,
-        "refreshState": "FRESH",
-        "probe": {
-          "status": "DEGRADED",
-          "summary": { "runtimes": 2, "probed": 2, "reachable": 1, "failed": 1, "skipped": 0, "defaultRuntimeId": "rt-active" },
-          "providers": [
-            { "runtimeId": "rt-active", "transport": "HTTP", "status": "REACHABLE", "reachable": true, "httpStatus": 200, "latencyMs": 42.0, "error": null, "checkedAt": "2026-11-21T18:00:00Z" },
-            { "runtimeId": "rt-outside", "transport": "HTTP", "status": "AUTH_FAILED", "reachable": false, "httpStatus": 401, "latencyMs": null, "error": "401", "checkedAt": "2026-11-21T18:00:00Z" }
-          ],
-          "errors": ["rt-outside 401"],
-          "observations": [],
-          "limitations": []
-        }
-      } } }|}
-  in
-  let probe = expect_ok "runtime probe" (Wire_runtime.decode_runtime_probe probe_json) in
-  let lanes = [ { Wire_runtime.id = "default"; declared = true; runtime_ids = [ "rt-active" ] } ] in
-  let active_p, outside_p = Wire_runtime.partition_probe_by_active_lanes ~lanes probe in
-  Alcotest.(check int) "active lane probes" 1 (List.length active_p);
-  Alcotest.(check int) "outside lane probes" 1 (List.length outside_p);
   (* Real /api/v1/dashboard/browser-lane/clients & GraphQL Query.mcpClients *)
   let bl =
     expect_ok "browser lane"
@@ -2400,23 +2347,23 @@ let test_wire_config () =
           "file_sha256": "a19d4e7f",
           "categories": [
             {
-              "id": "runtime_providers",
-              "title": "Runtime & Providers",
+              "id": "economy_connectors",
+              "title": "Economy & Connectors",
               "field_count": 2,
               "fields": [
                 {
-                  "table": "providers.openrouter",
+                  "table": "voice",
                   "key": "api_key",
-                  "full_key": "providers.openrouter.api_key",
+                  "full_key": "voice.api_key",
                   "type": "secret",
                   "secret": true,
                   "writable": true,
-                  "current_value": { "kind": "secret_state", "configured": true, "masked": "[REDACTED]", "source": "env:OPENROUTER_API_KEY" },
+                  "current_value": { "kind": "secret_state", "configured": true, "masked": "[REDACTED]", "source": "env:VOICE_API_KEY" },
                   "default_value": null,
                   "provenance": "env_override",
                   "value_state": "inherited",
                   "reload_scope": "hot_reload",
-                  "description": "OpenRouter API key"
+                  "description": "Voice API key"
                 },
                 {
                   "table": "",
@@ -2444,7 +2391,7 @@ let test_wire_config () =
   let sc = expect_ok "config schema" (Wire_config.decode_config_schema schema_json) in
   let sec = List.hd sc.sections in
   Alcotest.(check bool) "tab mapping" true
-    (Wire_config.settings_tab_of_category sec.category = Nav.Settings_providers_models);
+    (Wire_config.settings_tab_of_category sec.category = Nav.Settings_voice_integrations);
   let f1 = List.nth sec.fields 1 in
   Alcotest.(check string) "empty table permitted for env-only key" "" f1.table;
   Alcotest.(check bool) "stringified integer current_value decoded as Val_int" true
@@ -2455,9 +2402,9 @@ let test_wire_config () =
       {|{
         "target": "runtime", "file_exists": true, "file_sha256": "abc",
         "categories": [{
-          "id": "runtime_providers", "title": "Leak", "field_count": 1,
+          "id": "economy_connectors", "title": "Leak", "field_count": 1,
           "fields": [{
-            "table": "providers", "key": "api_key", "full_key": "providers.api_key",
+            "table": "voice", "key": "api_key", "full_key": "voice.api_key",
             "type": "secret", "secret": true, "writable": true,
             "current_value": "sk-RAW-LEAK", "default_value": null,
             "provenance": "project", "value_state": "written_unshipped", "reload_scope": "hot_reload", "description": "k"
@@ -3401,9 +3348,9 @@ let test_round2_wire_regressions () =
          {|{
            "target": "runtime", "file_exists": true, "file_sha256": "abc123",
            "categories": [{
-             "id": "runtime_providers", "title": "Providers", "field_count": 1,
+             "id": "economy_connectors", "title": "Voice", "field_count": 1,
              "fields": [{
-               "table": "providers", "key": "api_key", "full_key": "providers.api_key",
+               "table": "voice", "key": "api_key", "full_key": "voice.api_key",
                "type": "secret", "secret": true, "writable": true,
                "current_value": %s,
                "default_value": %s,
@@ -3681,27 +3628,6 @@ let test_round3_wire_config_unset_sentinels () =
           "file_sha256": "deadbeef",
           "categories": [
             {
-              "id": "routing_failover",
-              "title": "Routing & Failover Lanes",
-              "field_count": 1,
-              "fields": [
-                {
-                  "table": "runtime",
-                  "key": "default",
-                  "full_key": "runtime.default",
-                  "type": "string",
-                  "secret": false,
-                  "writable": true,
-                  "current_value": "lane.primary",
-                  "default_value": null,
-                  "provenance": "project",
-                  "value_state": "written_unshipped",
-                  "reload_scope": "hot_reload",
-                  "description": "Default lane"
-                }
-              ]
-            },
-            {
               "id": "keepers_autonomy",
               "title": "Keepers & Autonomy",
               "field_count": 4,
@@ -3775,14 +3701,11 @@ let test_round3_wire_config_unset_sentinels () =
     expect_ok "R3-P1-1 unset sentinel schema"
       (Wire_config.decode_config_schema non_secret_schema)
   in
-  Alcotest.(check int) "2 sections decoded" 2 (List.length decoded.sections);
-  let routing_sec = List.nth decoded.sections 0 in
-  Alcotest.(check bool) "routing_failover maps to Cat_routing_failover" true
-    (routing_sec.category = Wire_config.Cat_routing_failover);
-  Alcotest.(check bool) "Cat_routing_failover maps to Settings_routing_failover" true
-    (Wire_config.settings_tab_of_category routing_sec.category
-     = Nav.Settings_routing_failover);
-  let keeper_fields = (List.nth decoded.sections 1).fields in
+  let keeper_fields =
+    List.concat_map
+      (fun (s : Wire_config.schema_section) -> s.fields)
+      decoded.sections
+  in
   let find_f k =
     List.find (fun (f : Wire_config.schema_field) -> String.equal f.full_key k)
       keeper_fields
@@ -3805,9 +3728,9 @@ let test_round3_wire_config_unset_sentinels () =
              {|{
                "target": "runtime", "file_exists": true, "file_sha256": "abc",
                "categories": [{
-                 "id": "runtime_providers", "title": "Providers", "field_count": 1,
+                 "id": "economy_connectors", "title": "Voice", "field_count": 1,
                  "fields": [{
-                   "table": "providers", "key": "api_key", "full_key": "providers.api_key",
+                   "table": "voice", "key": "api_key", "full_key": "voice.api_key",
                    "type": "secret", "secret": true, "writable": true,
                    "current_value": %S, "default_value": null,
                    "provenance": "project", "value_state": "written_unshipped", "reload_scope": "hot_reload", "description": "k"
@@ -3821,6 +3744,81 @@ let test_round3_wire_config_unset_sentinels () =
            (Wire_config.decode_config_schema bad_secret)
           : string))
     [ "(none)"; "unset (provider default)"; ""; "sk-RAW-LEAK" ]
+
+(* The Models screen changes accounts, models and orders. Settings reads the
+   rest of the server's two sections about them, and nothing else there: a
+   model row this build cannot read does not close the window. *)
+let test_settings_leave_models_to_the_models_screen () =
+  let field ~table ~key extra =
+    `Assoc
+      ([ ("table", `String table); ("key", `String key);
+         ("full_key", `String (table ^ "." ^ key)) ]
+       @ extra)
+  in
+  let readable =
+    [ ("type", `String "integer"); ("current_value", `Int 1);
+      ("default_value", `Null); ("provenance", `String "project");
+      ("value_state", `String "written_unshipped");
+      ("reload_scope", `String "next_turn"); ("secret", `Bool false);
+      ("writable", `Bool true) ]
+  in
+  let schema ?(target = "runtime") sections =
+    `Assoc
+      [ ("target", `String target); ("file_exists", `Bool true);
+        ("file_sha256", `String "sha");
+        ( "categories",
+          `List
+            (List.map
+               (fun (id, fields) ->
+                 `Assoc
+                   [ ("id", `String id); ("title", `String id);
+                     ("fields", `List fields) ])
+               sections) ) ]
+  in
+  let decoded =
+    expect_ok "sections about models"
+      (Wire_config.decode_config_schema
+         (schema
+            [ ( "runtime_providers",
+                [ field ~table:"models.sonnet" ~key:"max-context" [];
+                  field ~table:"keeper" ~key:"max_context_override" readable ] );
+              ( "routing_failover",
+                [ field ~table:"runtime.lanes.primary" ~key:"members" [];
+                  field ~table:"fusion.presets.main" ~key:"seats" readable ] ) ]))
+  in
+  Alcotest.(check (list (pair bool (list string))))
+    "only Fusion and the Keeper's own context limit are read"
+    [ (true, [ "keeper.max_context_override" ]);
+      (true, [ "fusion.presets.main.seats" ]) ]
+    (List.map
+       (fun (s : Wire_config.schema_section) ->
+         ( s.category = Wire_config.Cat_keepers_companies,
+           List.map (fun (f : Wire_config.schema_field) -> f.full_key) s.fields ))
+       decoded.sections);
+  let new_keeper =
+    expect_ok "sections about models for a new Keeper"
+      (Wire_config.decode_config_schema
+         (schema ~target:"keeper_create"
+            [ ( "runtime_providers",
+                [ field ~table:"models.sonnet" ~key:"max-context" [];
+                  field ~table:"runtime.assignments" ~key:"runtime" readable ] ) ]))
+  in
+  Alcotest.(check (list string)) "a new Keeper still picks its order"
+    [ "runtime.assignments.runtime" ]
+    (List.concat_map
+       (fun (s : Wire_config.schema_section) ->
+         List.map (fun (f : Wire_config.schema_field) -> f.full_key) s.fields)
+       new_keeper.sections);
+  ignore
+    (expect_err "a Fusion row this build cannot read is an error"
+       (Wire_config.decode_config_schema
+          (schema
+             [ ("routing_failover", [ field ~table:"fusion" ~key:"enabled" [] ]) ]))
+      : string);
+  ignore
+    (expect_err "a section with an unknown id is an error"
+       (Wire_config.decode_config_schema (schema [ ("model_catalog", []) ]))
+      : string)
 
 let test_v25_data_pipeline_decoders () =
   let t0 = Clock.Mono.of_ns 1_000_000_000L in
@@ -4088,7 +4086,6 @@ let test_v25_data_pipeline_decoders () =
       state = Wire_runtime.Account_not_reported_since_start;
       cost_state = Format_val.Unreported;
       standing = None;
-      account_fact_noted_at = None;
     }
   in
   let located source scope_id =
@@ -4366,25 +4363,6 @@ let test_v25_data_pipeline_decoders () =
   in
   let verify_post = List.hd verify_feed.posts in
   Alcotest.(check bool) "Verify: post classified as non-signal" false verify_post.is_signal;
-  let mk_cfg_field table key : Wire_config.schema_field =
-    {
-      table;
-      key;
-      full_key = table ^ "." ^ key;
-      label = key;
-      env = None;
-      description = None;
-      kind = Wire_config.Field_string;
-      value = Wire_config.Val_string "v";
-      default_value = None;
-      provenance = Wire_config.Prov_project;
-      value_state = Wire_config.Written_unshipped;
-      shipped_value = None;
-      reload_scope = Wire_config.Hot_reload;
-      secret = false;
-      writable = true;
-    }
-  in
   (* #143 P1-3: quote-aware split_dotted_segments & P2-6 generic binding tags *)
   Alcotest.(check (list string)) "quote-aware split_dotted_segments"
     [ "models"; "gpt-5.6" ]
@@ -4400,9 +4378,7 @@ let test_v25_data_pipeline_decoders () =
         provider = "claude_code_deadbeef";
         model = Some "claude-opus-4-6";
         declared_reasoning_effort = None;
-        transport = Some "cli";
         is_local = false;
-        is_default = false;
         credential_state = None;
         supports_image_input = None;
         supports_image_output = None;
@@ -4414,24 +4390,7 @@ let test_v25_data_pipeline_decoders () =
     (Wire_runtime.human_provider_id_label ~runtimes:generic_rt "claude_code_deadbeef");
   Alcotest.(check string) "without runtimes falls back to #short4 (no personal handle)"
     "Claude Code #1c05"
-    (Wire_runtime.human_provider_id_label ~runtimes:[] "claude_code_1c0558f0");
-  (* Round 5.5: per-model binding sub_group *)
-  let f_bind_sonnet = mk_cfg_field "openrouter.claude-sonnet-5-5" "max-context" in
-  let f_bind_quoted = mk_cfg_field {|openrouter."gpt-5.6"|} "max-concurrent" in
-  let f_prov_creds = mk_cfg_field "providers.openrouter.credentials" "api_key" in
-  let f_model_set = mk_cfg_field "model_sets.fast" "members" in
-  Alcotest.(check (option string)) "per-model binding sub_group"
-    (Some "binding:claude-sonnet-5-5")
-    (Wire_config.field_sub_group f_bind_sonnet);
-  Alcotest.(check (option string)) "quote-aware per-model binding sub_group"
-    (Some "binding:gpt-5.6")
-    (Wire_config.field_sub_group f_bind_quoted);
-  Alcotest.(check (option string)) "provider credentials sub_group preserved"
-    (Some "credentials")
-    (Wire_config.field_sub_group f_prov_creds);
-  Alcotest.(check (option string)) "model_sets.* not tagged as binding"
-    None
-    (Wire_config.field_sub_group f_model_set)
+    (Wire_runtime.human_provider_id_label ~runtimes:[] "claude_code_1c0558f0")
 
 let test_keeper_efficiency_wire () =
   let t0 = Clock.Mono.of_ns 5_000_000_000L in
@@ -4699,114 +4658,41 @@ let test_tui_memory_os_and_runtime_setup_codecs () =
   Alcotest.(check (list string)) "pending molt categories" [ "fact"; "lesson" ]
     mi.librarian_molt.pending_molt_categories;
   (* 3. Wire_runtime provider_id + declared_reasoning_effort *)
-  let qwen =
-    resolved_runtime_json ~id:"ollama_cloud.qwen3-high"
-      ~provider_id:"ollama_cloud" ~provider:"Ollama Cloud" ~model:"qwen3-coder"
-      ~effort:"high"
-      ~admission:
-        (`Assoc
-          [ "declaredMax", `Int 4
-          ; "enforcedForRuntime", `Bool true
-          ; ( "slots"
-            , `Assoc
-                [ "maxSlots", `Int 4
-                ; "active", `Int 4
-                ; "available", `Int 0
-                ; "queueLength", `Int 20
-                ] )
-          ])
-      ()
-  in
-  let other =
-    resolved_runtime_json ~id:"other.model" ~provider_id:"other"
-      ~provider:"Other" ~model:"m" ()
-  in
-  (* [primary] is a lane, so the default route names no runtime; the default
-     runtime is the lane's head. *)
-  let res, _ =
-    expect_ok "runtime admission"
+  let res =
+    expect_ok "runtimeResolved"
       (Wire_runtime.decode_runtime_resolved
-         (runtime_resolved_answer ~default_route:(`String "primary")
-            ~default_runtime:qwen
+         (runtime_resolved_answer
             ~lanes:
-              [ resolved_lane_json ~id:"primary" ~declared:true
-                  [ "ollama_cloud.qwen3-high" ] ]
-            ~runtimes:[ qwen; other ] ()))
+              [ resolved_lane_json ~id:"primary" [ "ollama_cloud.qwen3-high" ] ]
+            ~runtimes:
+              [ resolved_runtime_json ~id:"ollama_cloud.qwen3-high"
+                  ~provider_id:"ollama_cloud" ~provider:"Ollama Cloud"
+                  ~model:"qwen3-coder" ~effort:"high" ()
+              ]
+            ()))
   in
-  Alcotest.(check (list string))
-    "a lane as the default route marks its head runtime as the default"
-    [ "ollama_cloud.qwen3-high" ]
-    (List.filter_map
-       (fun (r : Wire_runtime.runtime_option) ->
-         if r.is_default then Some r.id else None)
-       res.runtimes);
   let rt0 = List.hd res.runtimes in
   Alcotest.(check string) "provider_id preserved" "ollama_cloud" rt0.provider_id;
   Alcotest.(check (option string)) "declared_reasoning_effort decoded"
     (Some "high") rt0.declared_reasoning_effort;
-  let admission = List.assoc rt0.id res.provider_admission in
-  let counts = Option.get admission.snapshot in
-  Alcotest.(check int) "no available permits is an observed zero" 0 counts.available;
-  Alcotest.(check int) "waiting provider requests" 20 counts.queue_length;
-  (* 5. Runtime config raw meta, assignment CAS encoder, setup inventory & keyring_host receipt *)
+  Alcotest.(check (list (pair string (list string))))
+    "a lane keeps its runtimes in order"
+    [ ("primary", [ "ollama_cloud.qwen3-high" ]) ]
+    (List.map
+       (fun (l : Wire_runtime.failover_lane) -> (l.id, l.runtime_ids))
+       res.lanes);
+  (* 5. Runtime config raw meta, setup inventory & keyring_host receipt *)
   let raw_json =
     parse_json
       {|{"data":{"runtimeConfigRaw":{
         "path": "/p/runtime.toml",
         "sourceRevision": "sha-rev-99",
-        "sourceText": "[runtime]\ndefault = \"primary\"\n[runtime.assignments]\nalpha = \"ollama_cloud.qwen3-high\"\n\"beta-1\" = \"primary\"\n"
+        "sourceText": "[runtime]\ndefault = \"primary\"\n"
       }}}|}
   in
   let meta = expect_ok "runtime_config_raw_meta"
       (Wire_runtime.decode_runtime_config_raw_meta raw_json) in
   Alcotest.(check string) "raw source_revision" "sha-rev-99" meta.source_revision;
-  Alcotest.(check (option string)) "assignment alpha"
-    (Some "ollama_cloud.qwen3-high") (List.assoc_opt "alpha" meta.assignments);
-  Alcotest.(check (option string)) "assignment beta-1"
-    (Some "primary") (List.assoc_opt "beta-1" meta.assignments);
-  (* TOML edge cases parsed via Otoml: inline table, dotted keys, # inside strings,
-     fake [runtime.assignments] inside multiline strings, non-strings, malformed TOML. *)
-  let decode_assignments source_text =
-    let json =
-      `Assoc
-        [
-          ( "data",
-            `Assoc
-              [
-                ( "runtimeConfigRaw",
-                  `Assoc
-                    [
-                      ("path", `String "/p/runtime.toml");
-                      ("sourceRevision", `String "rev-edge");
-                      ("sourceText", `String source_text);
-                    ] );
-              ] );
-        ]
-    in
-    (expect_ok "decode_runtime_config_raw_meta edge case"
-       (Wire_runtime.decode_runtime_config_raw_meta json))
-      .assignments
-  in
-  Alcotest.(check (list (pair string string)))
-    "inline table and hash inside string parsed by Otoml"
-    [ ("alpha", "prov.model#1") ]
-    (decode_assignments
-       "[runtime]\nassignments = { alpha = \"prov.model#1\", bad = 42 } # trailing\n");
-  Alcotest.(check (list (pair string string)))
-    "dotted key and multiline string distraction parsed by Otoml"
-    [ ("gamma", "prov.v2") ]
-    (decode_assignments
-       "note = \"\"\"\n[runtime.assignments]\nfake = \"should-not-parse\"\n\"\"\"\nruntime.assignments.gamma = \"prov.v2\"\n");
-  Alcotest.(check (list (pair string string)))
-    "malformed TOML fails empty" []
-    (decode_assignments "[runtime.assignments\nbroken = \"x\"\n");
-  let assign_body =
-    Wire_runtime.encode_runtime_assignment ~keeper_name:"alpha"
-      ~runtime_id:(Some "primary") ~source_revision:(Some "sha-rev-99")
-      ~previous_runtime_id:(Some "ollama_cloud.qwen3-high") ()
-  in
-  Alcotest.(check bool) "assignment CAS body carries expected_assignment_revision" true
-    (Yojson.Safe.Util.member "expected_assignment_revision" assign_body <> `Null);
   let inv_json =
     parse_json
       {|{"data": {"setupInventory": {
@@ -6724,8 +6610,7 @@ let test_account_cost_state_credit_and_quota () =
                   "credentialState": "CONFIGURED",
                   "providers": [{ "providerId": "openai", "displayName": "OpenAI" }],
                   "usage": { "__typename": "RuntimeAccountUsageNotReported", "since": 1700000000.0 },
-                  "standing": { "state": "VERIFIED", "cause": null, "until": null },
-                  "accountFactNotedAt": null
+                  "standing": { "state": "VERIFIED", "cause": null, "until": null }
                 },
                 {
                   "label": "provider:xai",
@@ -6735,8 +6620,7 @@ let test_account_cost_state_credit_and_quota () =
                   "credentialState": "MISSING",
                   "providers": [{ "providerId": "xai", "displayName": "xAI" }],
                   "usage": { "__typename": "RuntimeAccountUsageNotReported", "since": 1700000000.0 },
-                  "standing": null,
-                  "accountFactNotedAt": null
+                  "standing": null
                 },
                 {
                   "label": "provider:claude_code",
@@ -6764,8 +6648,7 @@ let test_account_cost_state_credit_and_quota () =
                       "resetsAt": null,
                       "observedAt": 1700000100.0
                     } ] },
-                  "standing": { "state": "DEFERRED", "cause": "WINDOW", "until": { "at": 1700018000.0, "by": "PROVIDER" } },
-                  "accountFactNotedAt": null
+                  "standing": { "state": "DEFERRED", "cause": "WINDOW", "until": { "at": 1700018000.0, "by": "PROVIDER" } }
                 }
               ] } }|}))
   in
@@ -6799,7 +6682,7 @@ let test_account_cost_state_credit_and_quota () =
           { "label": "account:1", "scopeId": "x", %s "runtimeIds": [], %s
             "providers": [],
             "usage": { "__typename": "RuntimeAccountUsageNotReported", "since": 1.0 },
-            "standing": null, "accountFactNotedAt": null } ] } }|}
+            "standing": null } ] } }|}
       credential_source credential_state
   in
   let env_source =
@@ -6840,11 +6723,10 @@ let test_account_cost_state_credit_and_quota () =
          true (has_sub 0)
    | Ok _ -> Alcotest.fail "expected unknown credentialState to be rejected");
   (* decode_runtime_resolved decodes runtime_option credential_state & is_local *)
-  let resolved_dec, _ =
+  let resolved_dec =
     expect_ok "decode_runtime_resolved credential_state & is_local"
       (Wire_runtime.decode_runtime_resolved
-         (runtime_resolved_answer ~config_path:(`String "config/runtime.toml")
-            ~default_route:(`String "default")
+         (runtime_resolved_answer
             ~runtimes:
               [ resolved_runtime_json ~id:"ollama.qwen" ~provider_id:"ollama"
                   ~provider:"Ollama" ~model:"qwen3" ~is_local:true ()
@@ -6862,7 +6744,21 @@ let test_account_cost_state_credit_and_quota () =
     (r0.credential_state = Some Wire_runtime.Credential_configured);
   Alcotest.(check bool) "custom.model is_local = false" false r1.is_local;
   Alcotest.(check bool) "custom.model credential_state = not_required" true
-    (r1.credential_state = Some Wire_runtime.Credential_not_required)
+    (r1.credential_state = Some Wire_runtime.Credential_not_required);
+  let refused label answer =
+    Alcotest.(check bool) label true
+      (Result.is_error (Wire_runtime.decode_runtime_resolved answer))
+  in
+  refused "a credential state this client cannot read"
+    (runtime_resolved_answer
+       ~runtimes:
+         [ resolved_runtime_json ~credential_state:"BOGUS" ~id:"rt-a"
+             ~provider_id:"p" ~provider:"P" ~model:"m" ()
+         ]
+       ());
+  refused "a lane without candidates"
+    (runtime_resolved_answer ~lanes:[ resolved_lane_json ~id:"empty" [] ]
+       ~runtimes:[] ())
 
 let test_feature_wave1_wire_decoders () =
   (* 1. Live GraphQL Query.publishedArtifacts & Query.publishedArtifact *)
@@ -10240,63 +10136,7 @@ let test_wave4_layer3_wire_codecs () =
 
 let test_wave4_layer4_wire_codecs () =
   let valid_sha = String.make 64 'a' in
-  let set lane =
-    match Wire_runtime.set_routing_action ~lane ~runtime_ids:["r1"; "r2"]
-            ~expected_source_revision:(Some valid_sha) with
-    | Ok action -> Wire_runtime.encode_runtime_routing_action action
-    | Error detail -> Alcotest.fail detail
-  in
   let open Yojson.Safe.Util in
-  Alcotest.(check bool) "named route preserves ordered candidates and CAS" true
-    (member "runtime_ids" (set "fast") = `List [`String "r1"; `String "r2"]
-     && member "expected_source_revision" (set "fast") = `String valid_sha);
-  Alcotest.(check bool) "media_failover is no longer a special lane and routes as normal named lane" true
-    (member "runtime_ids" (set "media_failover") = `List [`String "r1"; `String "r2"]
-     && member "expected_source_revision" (set "media_failover") = `String valid_sha);
-  (* 1. Runtime routing CRUD & CAS revision guard *)
-  let j_set_ok =
-    Wire_runtime.encode_runtime_routing_action
-      (Wire_runtime.Route_set_named
-         {
-           lane = "fast";
-           runtime_ids = [ "r1"; "r2" ];
-           expected_source_revision = Some valid_sha;
-         })
-  in
-  let open Yojson.Safe.Util in
-  Alcotest.(check string) "routing lane" "fast" (j_set_ok |> member "lane" |> to_string);
-  Alcotest.(check string) "routing action" "set" (j_set_ok |> member "action" |> to_string);
-  Alcotest.(check string) "routing CAS sha kept" valid_sha
-    (j_set_ok |> member "expected_source_revision" |> to_string);
-  let j_set_bad_sha =
-    Wire_runtime.encode_runtime_routing_action
-      (Wire_runtime.Route_set_named
-         {
-           lane = "fast";
-           runtime_ids = [ "r1" ];
-           expected_source_revision = Some "not-a-sha";
-         })
-  in
-  Alcotest.(check bool) "invalid CAS sha omitted" true
-    (j_set_bad_sha |> member "expected_source_revision" = `Null);
-  let j_move =
-    Wire_runtime.encode_runtime_routing_action
-      (Wire_runtime.Route_exact_move
-         { lane_id = "verifier"; runtime_id = "slot-2"; direction = `First })
-  in
-  Alcotest.(check string) "exact move lane prefix" "exact/verifier"
-    (j_move |> member "lane" |> to_string);
-  Alcotest.(check string) "exact move action" "move"
-    (j_move |> member "action" |> to_string);
-  Alcotest.(check string) "exact move direction" "first"
-    (j_move |> member "direction" |> to_string);
-  (* 2. Raw preview, exact run detail & verifiers *)
-  let pv =
-    expect_ok "decode_runtime_raw_preview"
-      (Wire_runtime.decode_runtime_raw_preview
-         (parse_json {|{"ok":true,"can_save":true,"runtime_validation":"ok"}|}))
-  in
-  Alcotest.(check bool) "raw preview ok && can_save" true (pv.ok && pv.can_save);
   let rd =
     expect_ok "decode_exact_lane_run_detail"
       (Wire_runtime.decode_exact_lane_run_detail
@@ -10350,48 +10190,6 @@ let test_wave4_layer4_wire_codecs () =
      | Wire_runtime.Lane_run_detail_found d -> d.input_json = rd.input_json && d.output_json = None
      | Wire_runtime.Lane_run_detail_changed _ | Wire_runtime.Lane_run_detail_ambiguous _
      | Wire_runtime.Lane_run_detail_not_found _ -> false);
-  (* Hand JSON kept: atdgen writes unions as ["Tag", {...}], not the GraphQL [__typename] wire shape this decode normalizes. *)
-  let vr =
-    expect_ok "decode_verification_runs"
-      (Wire_runtime.decode_verification_runs
-         (parse_json
-            {|{"data":{"verificationRuns":{"__typename":"VerificationRunsSnapshot","generatedAt":"2026-11-24T00:00:00Z",
-               "runs":[{"verificationId":"vr-1","taskId":"t-1","authorityActor":"verifier-1",
-                        "startedAt":1700000000.0,
-                        "state":{"__typename":"VerificationRunCompleted",
-                                 "evaluatorRuntime":"judge-rt","elapsedSeconds":1.5,
-                                 "outcome":{"__typename":"VerificationOutcomeRejected","reason":"mismatch"}}}]}}}|}))
-  in
-  Alcotest.(check int) "verification runs count" 1 vr.count;
-  Alcotest.(check string) "verification run status" "rejected"
-    (List.hd vr.runs).status;
-  Alcotest.(check (option string)) "verification run detail" (Some "mismatch")
-    (List.hd vr.runs).detail;
-  (* Hand JSON kept: atdgen writes unions as ["Tag", {...}], not the GraphQL [__typename] wire shape this decode normalizes. *)
-  let gvr =
-    expect_ok "decode_goal_verification_runs"
-      (Wire_runtime.decode_goal_verification_runs
-         (parse_json
-            {|{"data":{"goalVerificationRuns":{"generatedAt":"2026-11-24T00:00:00Z",
-               "rows":[{"__typename":"GoalVerificationReviewRun","runId":"gvr-1","goalId":"g-1",
-                        "authorityActor":"goal-verifier","startedAt":1700000001.0,
-                        "state":{"__typename":"GoalVerificationRunCompleted",
-                                 "evaluatorRuntime":"judge-rt","elapsedSeconds":2.0,
-                                 "evaluatedVerdict":{"reason":"proof verified"},
-                                 "outcome":{"__typename":"GoalVerificationOutcomeCommitted","committed":true}}},
-                       {"__typename":"GoalVerificationScanSkipped","runId":"gvr-skip",
-                        "startedAt":1700000002.0,
-                        "unavailable":{"reason":"SCHEMA_REJECTED"}}]}}}|}))
-  in
-  Alcotest.(check int) "goal verification runs count" 2 gvr.count;
-  Alcotest.(check string) "goal verification review status" "committed"
-    (List.hd gvr.runs).status;
-  Alcotest.(check (option string)) "goal verification review detail"
-    (Some "proof verified") (List.hd gvr.runs).detail;
-  Alcotest.(check string) "goal verification skipped status" "scan_skipped"
-    (List.nth gvr.runs 1).status;
-  Alcotest.(check (option string)) "goal verification skipped detail"
-    (Some "schema_rejected") (List.nth gvr.runs 1).detail;
   (* 3. Lane Add-ons operator codecs *)
   let decl_create =
     Wire_runtime.encode_addon_declaration_save ~mode:`Create ~file_name:"demo.toml"
@@ -10741,7 +10539,7 @@ let test_keeper_diagnostics_turn_failure_streak () =
     ; ("bare-number", `Int 63)
     ]
 
-let test_layer2_keeper_diagnostics_runtime_standings_and_observer () =
+let test_layer2_keeper_diagnostics_and_observer () =
   (* 1. Keeper roster extras: diagnostics, path rest, walk failures, truncation, turn breakdown *)
   let now_unix = 1795254000.0 in
   let slot_ts = (int_of_float now_unix / 1800) * 1800 in
@@ -10894,93 +10692,7 @@ let test_layer2_keeper_diagnostics_runtime_standings_and_observer () =
   Alcotest.(check int) "24h rested" 2 rested_n;
   Alcotest.(check int) "24h failed" 1 failed_n;
 
-  (* 2. Each runtime's standing is the server's: the TUI reads it whole and
-     rejects a row it cannot read rather than drawing that runtime usable. *)
-  let standing_runtime id standing =
-    resolved_runtime_json ~id ~provider_id:"p" ~provider:"P" ~model:"m"
-      ~standing ()
-  in
-  let quota_standing =
-    resolved_standing_json "DEFERRED" ~cause:(`String "WINDOW")
-      ~until:(`Assoc [ "at", `Float 1795257600.0; "by", `String "PROVIDER" ])
-  in
-  let resolved_json =
-    runtime_resolved_answer
-      ~default_runtime:(standing_runtime "rt-quota" quota_standing)
-      ~runtimes:
-        [ standing_runtime "rt-quota" quota_standing
-        ; standing_runtime "rt-refused"
-            (resolved_standing_json "BLOCKED_ACCOUNT"
-               ~cause:(`String "CREDENTIAL"))
-        ; standing_runtime "rt-attempt"
-            (resolved_standing_json "BLOCKED" ~cause:(`String "CONNECTION"))
-        ; standing_runtime "rt-ok" (resolved_standing_json "VERIFIED")
-        ]
-      ()
-  in
-  let standings =
-    snd
-      (expect_ok "decode_runtime_resolved standings"
-         (Wire_runtime.decode_runtime_resolved resolved_json))
-  in
-  Alcotest.(check (list string)) "one standing per runtime id"
-    [ "rt-quota"; "rt-refused"; "rt-attempt"; "rt-ok" ]
-    (List.map fst standings);
-  Alcotest.(check bool) "the window deferral keeps the time the provider stated"
-    true
-    (List.assoc "rt-quota" standings
-    = { Wire_runtime_standing.state = Wire_runtime_standing.Deferred;
-        cause = Some Wire_runtime_standing.Cause_window;
-        until = Some (1795257600.0, Wire_runtime_standing.Until_by_provider) });
-  List.iter
-    (fun (id, held) ->
-      Alcotest.(check bool) (id ^ " held back") held
-        (Wire_runtime_standing.holds_calls_back (List.assoc id standings)))
-    [ "rt-quota", true; "rt-refused", true; "rt-attempt", true; "rt-ok", false ];
-  let rejects label json =
-    match Wire_runtime.decode_runtime_resolved json with
-    | Ok _ -> Alcotest.failf "%s: expected the read to fail" label
-    | Error _ -> ()
-  in
-  let one_runtime r = runtime_resolved_answer ~runtimes:[ r ] () in
-  rejects "a runtime without a standing"
-    (one_runtime
-       (resolved_runtime_json ~omit:[ "standing" ] ~id:"rt-a" ~provider_id:"p"
-          ~provider:"P" ~model:"m" ()));
-  rejects "a standing this client cannot read"
-    (one_runtime (standing_runtime "rt-a" (resolved_standing_json "RESTING")));
-  rejects "a default runtime without a standing"
-    (runtime_resolved_answer
-       ~default_runtime:
-         (resolved_runtime_json ~omit:[ "standing" ] ~id:"rt-d"
-            ~provider_id:"p" ~provider:"P" ~model:"m" ())
-       ~runtimes:[] ());
-  rejects "a transport this client cannot read"
-    (one_runtime
-       (resolved_runtime_json ~transport:"SSH" ~id:"rt-a" ~provider_id:"p"
-          ~provider:"P" ~model:"m" ()));
-  rejects "a credential state this client cannot read"
-    (one_runtime
-       (resolved_runtime_json ~credential_state:"BOGUS" ~id:"rt-a"
-          ~provider_id:"p" ~provider:"P" ~model:"m" ()));
-  rejects "a lane without candidates"
-    (runtime_resolved_answer
-       ~lanes:[ resolved_lane_json ~id:"empty" ~declared:true [] ]
-       ~runtimes:[] ());
-  Alcotest.(check (list string))
-    "a default runtime outside the list comes first" [ "rt-d"; "rt-a" ]
-    (List.map fst
-       (snd
-          (expect_ok "default runtime outside the list"
-             (Wire_runtime.decode_runtime_resolved
-                (runtime_resolved_answer
-                   ~default_runtime:
-                     (standing_runtime "rt-d" (resolved_standing_json "VERIFIED"))
-                   ~runtimes:
-                     [ standing_runtime "rt-a" (resolved_standing_json "VERIFIED") ]
-                   ())))));
-
-  (* 3. Observer distinguishes chat_operation vs non-chat waiting inventory events *)
+  (* 2. Observer distinguishes chat_operation vs non-chat waiting inventory events *)
   let chat_ev_json =
     parse_json
       {|{"type":"keeper_waiting_inventory_changed","keeper_name":"alpha","queue_kind":"chat_operation"}|}
@@ -11459,23 +11171,17 @@ let test_r2_pr7_closed_sum_decoders () =
        (Wire_keeper_context.turn_flow_status_of_string "running"));
 
   (* 3. Wire_config entity: the server's object, decoded to a closed sum *)
-  Alcotest.(check bool) "a binding decodes with its provider and model" true
+  Alcotest.(check bool) "an SSH pool decodes with its name" true
     (Wire_config.decode_entity
-       (`Assoc
-          [ ("kind", `String "binding"); ("provider", `String "claude_code");
-            ("model", `String "gpt-5.6") ])
-     = Ok (Wire_config.Entity_binding { provider = "claude_code"; model = "gpt-5.6" }));
-  Alcotest.(check string) "a binding groups under its provider"
-    "provider:claude_code"
-    (Wire_config.entity_group_key
-       (Wire_config.Entity_binding { provider = "claude_code"; model = "gpt-5.6" }));
+       (`Assoc [ ("kind", `String "ssh_pool"); ("id", `String "build") ])
+     = Ok (Wire_config.Entity_ssh_pool "build"));
   Alcotest.(check bool) "an unknown entity kind fails" true
     (Result.is_error
        (Wire_config.decode_entity
           (`Assoc [ ("kind", `String "custom_bucket"); ("id", `String "x") ])));
   Alcotest.(check bool) "an entity without its id fails" true
     (Result.is_error
-       (Wire_config.decode_entity (`Assoc [ ("kind", `String "model") ])));
+       (Wire_config.decode_entity (`Assoc [ ("kind", `String "ssh_pool") ])));
   (* The same field decodes without a title and fails with a lone one. *)
   let schema_with extra =
     `Assoc
@@ -11484,12 +11190,12 @@ let test_r2_pr7_closed_sum_decoders () =
         ( "categories",
           `List
             [ `Assoc
-                [ ("id", `String "runtime_providers"); ("title", `String "Providers");
+                [ ("id", `String "keepers_autonomy"); ("title", `String "Keepers");
                   ( "fields",
                     `List
                       [ `Assoc
-                          ([ ("table", `String "models.glm-5"); ("key", `String "max_context");
-                             ("full_key", `String "models.glm-5.max_context");
+                          ([ ("table", `String "turn"); ("key", `String "batch_limit");
+                             ("full_key", `String "turn.batch_limit");
                              ("type", `String "integer"); ("current_value", `Int 1);
                              ("default_value", `Null); ("provenance", `String "project");
                              ("value_state", `String "written_unshipped");
@@ -11502,7 +11208,7 @@ let test_r2_pr7_closed_sum_decoders () =
   Alcotest.(check bool) "an entity title without an entity fails" true
     (Result.is_error
        (Wire_config.decode_config_schema_with_meta
-          (schema_with [ ("entity_title", `String "glm-5") ])));
+          (schema_with [ ("entity_title", `String "Keeper Turns") ])));
   (* Strict value_state parsing and shipped_value decoding *)
   List.iter
     (fun (raw, expected) ->
@@ -11531,12 +11237,12 @@ let test_r2_pr7_closed_sum_decoders () =
         ( "categories",
           `List
             [ `Assoc
-                [ ("id", `String "runtime_providers"); ("title", `String "Providers");
+                [ ("id", `String "keepers_autonomy"); ("title", `String "Keepers");
                   ( "fields",
                     `List
                       [ `Assoc
-                          ([ ("table", `String "models.glm-5"); ("key", `String "max_context");
-                             ("full_key", `String "models.glm-5.max_context");
+                          ([ ("table", `String "turn"); ("key", `String "batch_limit");
+                             ("full_key", `String "turn.batch_limit");
                              ("type", `String "integer"); ("current_value", `Int 2);
                              ("default_value", `Null); ("provenance", `String "project");
                              ("reload_scope", `String "next_turn"); ("secret", `Bool false);
@@ -11570,12 +11276,12 @@ let test_r2_pr7_closed_sum_decoders () =
         ( "categories",
           `List
             [ `Assoc
-                [ ("id", `String "runtime_providers"); ("title", `String "Providers");
+                [ ("id", `String "keepers_autonomy"); ("title", `String "Keepers");
                   ( "fields",
                     `List
                       [ `Assoc
-                          [ ("table", `String "providers.a"); ("key", `String "api_key");
-                            ("full_key", `String "providers.a.api_key");
+                          [ ("table", `String "turn"); ("key", `String "api_key");
+                            ("full_key", `String "turn.api_key");
                             ("type", `String "secret"); ("secret", `Bool true);
                             ("writable", `Bool true);
                             ( "current_value",
@@ -11616,10 +11322,6 @@ let test_r2_pr7_closed_sum_decoders () =
   | Wire_runtime.Window_label_monthly
   | Wire_runtime.Window_label_other _ ->
       Alcotest.fail "expected Window_label_weekly");
-  (match Wire_runtime.classify_setup_support "unsupported" with
-  | Wire_runtime.Setup_unsupported -> ()
-  | Wire_runtime.Setup_supported _ ->
-      Alcotest.fail "expected Setup_unsupported");
 
   (* 6. Wire_infra closed classifiers *)
   (match Wire_infra.classify_pr_entry_state "read" with
@@ -12032,8 +11734,8 @@ let () =
             test_layer3_repos_pulls_observation_and_board_meta;
           Alcotest.test_case "keeper_diagnostics_turn_failure_streak" `Quick
             test_keeper_diagnostics_turn_failure_streak;
-          Alcotest.test_case "layer2_keeper_diagnostics_runtime_standings_and_observer"
-            `Quick test_layer2_keeper_diagnostics_runtime_standings_and_observer;
+          Alcotest.test_case "layer2_keeper_diagnostics_and_observer"
+            `Quick test_layer2_keeper_diagnostics_and_observer;
           Alcotest.test_case "unfold_json_strings_bounded" `Quick
             test_unfold_json_strings_bounded;
           Alcotest.test_case "wire_fleet" `Quick test_wire_fleet;
@@ -12070,6 +11772,8 @@ let () =
             test_round2_wire_regressions;
           Alcotest.test_case "round3_wire_config_unset_sentinels" `Quick
             test_round3_wire_config_unset_sentinels;
+          Alcotest.test_case "Settings leaves models to the Models screen" `Quick
+            test_settings_leave_models_to_the_models_screen;
           Alcotest.test_case "v25_data_pipeline_decoders" `Quick
             test_v25_data_pipeline_decoders;
           Alcotest.test_case "keeper_efficiency_wire" `Quick

@@ -647,69 +647,6 @@ let submit_inline_modal ~now (m : Model.t) =
                       req = Cmd.Put_wiki_page { page = slug; request };
                     };
                 ] )
-          | Nav.Runtime_assign_form -> (
-              let keeper_raw =
-                String.trim (Model.modal_field_value ~key:"assign_keeper" modal)
-              in
-              let runtime_raw =
-                String.trim (Model.modal_field_value ~key:"assign_runtime_id" modal)
-              in
-              if String.equal keeper_raw "" || String.equal (String.lowercase_ascii keeper_raw) "default" then
-                if String.equal runtime_raw "" then
-                  set_modal_error "runtime_id is required when setting the default route"
-                else
-                  ( close_with_inflight_toast
-                      ~msg:
-                        (Say.make
-                           ~ko:("기본 런타임 변경 전송 중: " ^ runtime_raw)
-                           ~en:("Updating default route: " ^ runtime_raw))
-                      m
-                  , [
-                      Cmd.Http_post
-                        {
-                          epoch = m.epoch;
-                          req =
-                            Cmd.Post_runtime_default_route
-                              { runtime_id = runtime_raw };
-                        };
-                    ] )
-              else
-                let runtime_id =
-                  if String.equal runtime_raw "" then None else Some runtime_raw
-                in
-                let source_revision, previous_runtime_id =
-                  match Observed.to_option m.runtime.runtime_config_raw with
-                  | Some meta ->
-                      ( Some meta.source_revision
-                      , List.assoc_opt keeper_raw meta.assignments )
-                  | None -> (None, None)
-                in
-                ( close_with_inflight_toast
-                    ~msg:
-                      (Say.make
-                         ~ko:
-                           (Printf.sprintf "키퍼 런타임 배정 전송 중: %s -> %s"
-                              keeper_raw
-                              (Option.value runtime_id ~default:"(default)"))
-                         ~en:
-                           (Printf.sprintf "Assigning runtime for %s -> %s"
-                              keeper_raw
-                              (Option.value runtime_id ~default:"(default)")))
-                    m
-                , [
-                    Cmd.Http_post
-                      {
-                        epoch = m.epoch;
-                        req =
-                          Cmd.Post_runtime_assignment
-                            {
-                              keeper_name = keeper_raw;
-                              runtime_id;
-                              source_revision;
-                              previous_runtime_id;
-                            };
-                      };
-                  ] ))
           | Nav.Setup_account_key_form -> (
               let integration_id =
                 String.trim
@@ -720,8 +657,15 @@ let submit_inline_modal ~now (m : Model.t) =
               in
               match Observed.to_option m.runtime.runtime_config_raw with
               | None ->
-                  set_modal_error
-                    "Runtime config revision not loaded yet — press [r] to refresh"
+                  let next, _ =
+                    set_modal_error
+                      "The settings are still being read. Press Enter again in a moment."
+                  in
+                  ( next
+                  , [
+                      Cmd.Http_get
+                        { epoch = next.epoch; req = Cmd.Get_runtime_config_raw };
+                    ] )
               | Some meta ->
                   ( close_with_inflight_toast
                       ~msg:
@@ -819,185 +763,6 @@ let submit_inline_modal ~now (m : Model.t) =
                         req = Cmd.Get_workspace_search { scope; query };
                       };
                   ] )
-          | Nav.Runtime_lane_create -> (
-              let raw_lane_id =
-                String.trim (Model.modal_field_value ~key:"lane_id" modal)
-              in
-              let raw_kind =
-                String.trim (Model.modal_field_value ~key:"lane_kind" modal)
-              in
-              let raw_candidates =
-                Model.modal_field_value ~key:"lane_candidates" modal
-              in
-              let runtime_ids =
-                Wire_runtime.parse_candidate_runtime_ids raw_candidates
-              in
-              match Wire_runtime.lane_kind_of_string raw_kind with
-              | None ->
-                  set_modal_error
-                    "Lane kind must be 'failover' or 'exact_output'"
-              | Some kind -> (
-                  if runtime_ids = [] then
-                    set_modal_error
-                      "At least one candidate runtime ID is required"
-                  else
-                    match kind with
-                    | Wire_runtime.Lane_failover ->
-                        if not (Wire_runtime.is_named_routing_lane raw_lane_id)
-                        then
-                          set_modal_error
-                            "Reserved route name: choose a failover lane ID (not default or exact/*)"
-                        else
-                          ( mark_submitting m
-                          , [
-                              Cmd.Http_post
-                                {
-                                  epoch = m.epoch;
-                                  req =
-                                    Cmd.Post_runtime_lane_create
-                                      {
-                                        lane_id = raw_lane_id;
-                                        kind;
-                                        runtime_ids;
-                                      };
-                                };
-                            ] )
-                    | Wire_runtime.Lane_exact_output ->
-                        let bare_id =
-                          match Wire_runtime.classify_routing_lane raw_lane_id with
-                          | Wire_runtime.Route_exact bare -> bare
-                          | Wire_runtime.Route_default
-                          | Wire_runtime.Route_named _ ->
-                              raw_lane_id
-                        in
-                        if not (Wire_runtime.is_known_exact_lane_id bare_id)
-                        then
-                          set_modal_error
-                            ("Unknown exact-output lane ID (expected one of: "
-                            ^ String.concat ", "
-                                Wire_runtime.known_exact_lane_ids
-                            ^ ")")
-                        else
-                          ( mark_submitting m
-                          , [
-                              Cmd.Http_post
-                                {
-                                  epoch = m.epoch;
-                                  req =
-                                    Cmd.Post_runtime_lane_create
-                                      {
-                                        lane_id = bare_id;
-                                        kind;
-                                        runtime_ids;
-                                      };
-                                };
-                            ] )))
-          | Nav.Runtime_lane_edit { lane_id; exact_output; opened_revision }
-            -> (
-              let raw_candidates =
-                Model.modal_field_value ~key:"lane_candidates" modal
-              in
-              let runtime_ids =
-                Wire_runtime.parse_candidate_runtime_ids raw_candidates
-              in
-              if runtime_ids = [] then
-                set_modal_error "At least one candidate runtime ID is required"
-              else
-                let kind =
-                  if exact_output then Wire_runtime.Lane_exact_output
-                  else Wire_runtime.Lane_failover
-                in
-                let current_rev =
-                  Option.map
-                    (fun (meta : Wire_runtime.runtime_config_raw_meta) ->
-                      meta.source_revision)
-                    (Observed.to_option m.runtime.runtime_config_raw)
-                in
-                let submit expected_source_revision =
-                  ( mark_submitting m
-                  , [
-                      Cmd.Http_post
-                        {
-                          epoch = m.epoch;
-                          req =
-                            Cmd.Post_runtime_lane_update
-                              {
-                                lane_id;
-                                kind;
-                                runtime_ids;
-                                expected_source_revision;
-                              };
-                        };
-                    ] )
-                in
-                if exact_output then submit None
-                else
-                  match opened_revision, current_rev with
-                  | _, None ->
-                      let m_err, _ =
-                        set_modal_error
-                          "Runtime config revision not loaded yet — refreshing config revision"
-                      in
-                      ( m_err,
-                        [ Cmd.Http_get
-                            { epoch = m.epoch; req = Cmd.Get_runtime_config_raw } ] )
-                  | _, Some cur when not (Wire_runtime.is_lowercase_sha256_hex cur) ->
-                      set_modal_error
-                        "Observed runtime config revision is invalid; press [r] to reload"
-                  | Some original, Some current when String.equal original current ->
-                      submit (Some original)
-                  | _, Some _ ->
-                      set_modal_error
-                        "Runtime configuration revision is unavailable or changed while editing; close and reopen [e]")
-          | Nav.Runtime_lane_delete { lane_id; opened_revision } -> (
-              let confirm =
-                String.trim (Model.modal_field_value ~key:"confirm_lane_id" modal)
-              in
-              if not (String.equal confirm lane_id) then
-                set_modal_error
-                  (Printf.sprintf "Type exact lane ID '%s' to confirm deletion"
-                     lane_id)
-              else
-                let current_rev =
-                  Option.map
-                    (fun (meta : Wire_runtime.runtime_config_raw_meta) ->
-                      meta.source_revision)
-                    (Observed.to_option m.runtime.runtime_config_raw)
-                in
-                match current_rev with
-                | None ->
-                    let m_err, _ =
-                      set_modal_error
-                        "Runtime config revision not loaded yet — refreshing config revision"
-                    in
-                    ( m_err
-                    , [
-                        Cmd.Http_get
-                          { epoch = m.epoch; req = Cmd.Get_runtime_config_raw };
-                      ] )
-                | Some cur when not (Wire_runtime.is_lowercase_sha256_hex cur)
-                  ->
-                    set_modal_error
-                      "Observed runtime config revision is invalid; press [r] to reload"
-                | Some cur -> (
-                    match opened_revision with
-                    | Some orig when not (String.equal orig cur) ->
-                        set_modal_error
-                          "Runtime configuration changed since delete dialog opened (CAS revision mismatch); close and retry"
-                    | Some _ | None ->
-                        ( mark_submitting m
-                        , [
-                            Cmd.Http_post
-                              {
-                                epoch = m.epoch;
-                                req =
-                                  Cmd.Post_runtime_lane_delete
-                                    {
-                                      lane_id;
-                                      expected_source_revision = Some cur;
-                                    };
-                              };
-                          ] )))
           | Nav.Task_create_form -> (
               let title =
                 String.trim (Model.modal_field_value ~key:"task_title" modal)
@@ -1812,39 +1577,6 @@ let submit_inline_modal ~now (m : Model.t) =
                       {
                         epoch = m.epoch;
                         req = Cmd.Post_runtime_param_set { modal_submission_id = Some modal_submission_id; param_key; value };
-                      };
-                  ] )
-          | Nav.Default_route_edit -> (
-              let runtime_ids = Model.modal_field_value ~key:"runtime_ids" modal
-                                |> Wire_runtime.parse_candidate_runtime_ids in
-              match runtime_ids with
-              | [runtime_id] ->
-                  ( mark_submitting m,
-                    [ Cmd.Http_post { epoch = m.epoch; req = Cmd.Post_runtime_routing_action
-                        { action = Wire_runtime.Route_set_default { runtime_id };
-                          label = Say.make ~ko:"기본 라우트 변경 완료" ~en:"Default route updated" } } ] )
-              | [] | _ :: _ :: _ -> set_modal_error "Enter exactly one default runtime ID")
-          | Nav.Lane_rename_form { lane } ->
-              let to_lane = Model.modal_field_value ~key:"to_lane" modal in
-              if String.equal to_lane "" then
-                set_modal_error "New lane name is required"
-              else if not (Wire_runtime.is_named_routing_lane lane && Wire_runtime.is_named_routing_lane to_lane) then
-                set_modal_error "Renaming requires two named lane IDs"
-              else
-                ( mark_submitting m
-                , [
-                    Cmd.Http_post
-                      {
-                        epoch = m.epoch;
-                        req =
-                          Cmd.Post_runtime_routing_action
-                            {
-                              action = Wire_runtime.Route_rename { lane; to_lane };
-                              label =
-                                Say.make
-                                  ~ko:(Printf.sprintf "레인 이름 변경: %s -> %s" lane to_lane)
-                                  ~en:(Printf.sprintf "Lane renamed: %s -> %s" lane to_lane);
-                            };
                       };
                   ] )
           | Nav.Addon_decl_form

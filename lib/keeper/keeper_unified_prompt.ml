@@ -20,10 +20,7 @@ type turn_prompt_parts = {
 module Layer_map = Map.Make (struct
   type t = Keeper_context_layers.layer_id
 
-  let compare a b =
-    Int.compare
-      (Keeper_context_layers.order_index a)
-      (Keeper_context_layers.order_index b)
+  let compare = Stdlib.compare
 end)
 
 type prepared_prompt =

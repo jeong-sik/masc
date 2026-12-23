@@ -7,60 +7,6 @@
 open Alcotest
 module L = Masc.Keeper_context_layers
 
-(* The full constructor set, listed independently of [L.ordered] so a drift
-   between the two is observable here rather than silently dropping a section. *)
-let all_layers =
-  [
-    L.Active_goals;
-    L.Direct_input_source;
-    L.Goal_observations;
-    L.Goals_awaiting_proof;
-    L.Current_task;
-    L.Approval_authority;
-    L.Connected_surfaces;
-    L.Namespace_state;
-    L.Workspace_memory;
-    L.Wiki;
-    L.Shared_storage;
-    L.Lane_updates;
-    L.Autonomous_trigger;
-    L.Scheduled_automation;
-    L.Completion_authority;
-    L.Task_cancellations;
-    L.Work_events;
-    L.Pending_mentions;
-    L.Own_board_posts;
-    L.Board_activity;
-    L.Own_recent_actions;
-    L.Recent_work;
-    L.Fleet_messages;
-  ]
-
-let test_ordered_is_complete_permutation () =
-  check int "ordered length matches constructor count" (List.length all_layers)
-    (List.length L.ordered);
-  List.iter
-    (fun id ->
-      check bool
-        (Printf.sprintf "ordered contains layer at index %d" (L.order_index id))
-        true
-        (List.mem id L.ordered))
-    all_layers
-
-let test_order_index_matches_position () =
-  List.iteri
-    (fun i id ->
-      check int
-        (Printf.sprintf "order_index agrees with position %d" i)
-        i (L.order_index id))
-    L.ordered
-
-let test_order_index_is_injective () =
-  let indices = List.map L.order_index all_layers in
-  let sorted = List.sort_uniq compare indices in
-  check int "order_index distinct across all layers"
-    (List.length all_layers) (List.length sorted)
-
 let test_assemble_concatenates_present_in_order () =
   (* Render a label for three layers spread across the order (positions 0, 4, 9)
      and nothing for the rest; assemble must yield them in ordered order. *)
@@ -77,16 +23,10 @@ let test_assemble_empty_when_all_absent () =
   check string "no layers -> empty body" "" (L.text (L.assemble ~content_of:(fun _ -> None)))
 
 let test_assemble_all_present_follows_ordered () =
-  (* Each layer renders its own order index; the result must read 0..n-1.
-     The expectation counts [all_layers], which is maintained by hand
-     independently of [L.ordered], so a layer missing from either list still
-     fails here — and adding a layer no longer means hand-editing a literal. *)
-  let content_of id = Some (string_of_int (L.order_index id)) in
-  let expected =
-    List.init (List.length all_layers) string_of_int |> String.concat ""
-  in
-  check string "every layer present -> indices in order" expected
-    (L.text (L.assemble ~content_of))
+  let name id = L.source_name (L.Layer id) in
+  check string "every layer present -> their names in order"
+    (String.concat "" (List.map name L.ordered))
+    (L.text (L.assemble ~content_of:(fun id -> Some (name id))))
 
 let test_issued_partition_preserves_occurrences () =
   let open Yojson.Safe.Util in
@@ -122,10 +62,10 @@ let test_issued_partition_preserves_occurrences () =
 
 (* A resumed official-client session records which World State sections it
    holds by these names, so every source must read back as itself. The
-   unattributed list is kept by hand here, as [all_layers] is. *)
+   unattributed list is kept by hand here. *)
 let test_every_section_name_reads_back () =
   let sources =
-    List.map (fun layer -> L.Layer layer) all_layers
+    List.map (fun layer -> L.Layer layer) L.ordered
     @ List.map (fun reason -> L.Unattributed reason)
         [ L.World_frame; L.Host_workspace_recall; L.Connector_personal_memory; L.Direct_turn
         ; L.Direct_task; L.Direct_conversation; L.Direct_host_notes; L.Direct_turn_instructions
@@ -215,12 +155,12 @@ let test_author_of_layer_partition () =
       in
       let label = L.source_name (L.Layer layer) ^ " author classification" in
       check bool label true (L.author_of_layer layer = expected))
-    all_layers;
+    L.ordered;
   let host_count =
-    List.length (List.filter (fun l -> L.author_of_layer l = L.Host_state) all_layers)
+    List.length (List.filter (fun l -> L.author_of_layer l = L.Host_state) L.ordered)
   in
   let outside_count =
-    List.length (List.filter (fun l -> L.author_of_layer l = L.Outside_text) all_layers)
+    List.length (List.filter (fun l -> L.author_of_layer l = L.Outside_text) L.ordered)
   in
   check int "exactly 9 Host_state layers" 9 host_count;
   check int "exactly 14 Outside_text layers" 14 outside_count
@@ -475,15 +415,6 @@ let () =
             test_private_connector_section_can_be_removed_from_capture;
           test_case "only request-local runtimes can receive private connector context" `Quick
             test_private_connector_requires_request_only_runtime;
-        ] );
-      ( "ordering",
-        [
-          test_case "ordered is a complete permutation" `Quick
-            test_ordered_is_complete_permutation;
-          test_case "order_index matches ordered position" `Quick
-            test_order_index_matches_position;
-          test_case "order_index is injective" `Quick
-            test_order_index_is_injective;
         ] );
       ( "classification",
         [

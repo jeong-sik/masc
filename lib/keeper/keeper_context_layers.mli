@@ -3,7 +3,7 @@
 
     Each layer owns exactly one observation signal and renders to [Some text]
     when its signal is present this turn, [None] when it carries nothing. The
-    render order is a single declared SSOT ({!ordered}) rather than the implicit
+    render order is the order {!layer_id} declares them in, not the implicit
     order of imperative buffer writes, so reordering or adding a section is a
     typed, reviewable change instead of an edit buried in a long procedure.
 
@@ -59,13 +59,8 @@ type layer_id =
 val ordered : layer_id list
 (** The canonical render order: larger, more stable sections first so providers
     can reuse a longer shared prefix across cycles (prefix-cache ordering);
-    highly volatile reactive signals stay later. Every {!layer_id} appears
-    exactly once — cross-checked against {!order_index} in
-    [test_keeper_context_layers]. *)
-
-val order_index : layer_id -> int
-(** Position of a layer in {!ordered} (0-based). Exhaustive over {!layer_id}, so
-    a new variant forces an arm here as well as in any [content_of]. *)
+    highly volatile reactive signals stay later. It is every {!layer_id} in
+    declaration order, which [Stdlib.compare] follows too. *)
 
 (** Who authored the bytes in a context layer (RFC
     [a-request-part-sits-where-its-change-rate-fits] §3.4). Exhaustive over

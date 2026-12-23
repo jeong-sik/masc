@@ -45,9 +45,11 @@ let hex bytes = String.concat "" (List.map (fun byte -> Printf.sprintf "%02x" (C
 let random env count = Eio.Buf_read.take count (Eio.Buf_read.of_flow ~max_size:count (Eio.Stdenv.secure_random env))
 
 (* 62 bits, all that an int holds. The table shows the scores and the dice that
-   came from the seed, so a short one could be found by trying each. Without
-   random bytes from the system this raises, and no campaign opens. *)
-let seed env () = Int64.to_int (Int64.shift_right_logical (String.get_int64_be (random env 8) 0) 2)
+   came from the seed, so a short one could be found by trying each. *)
+let seed env () = match random env 8 with
+  | bytes -> Ok (Int64.to_int (Int64.shift_right_logical (String.get_int64_be bytes 0) 2))
+  | exception (End_of_file | Eio.Io _ as raised) ->
+    Error ("the system gave no random number for the dice: " ^ Printexc.to_string raised)
 
 let run options (env : Eio_unix.Stdenv.base) =
   let clock = Eio.Stdenv.clock env in

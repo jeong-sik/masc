@@ -30,8 +30,8 @@ let with_folder run () =
   let folder = Filename.temp_dir "trpg-worker" "" in
   Fun.protect ~finally:(fun () -> remove folder) (fun () -> run folder)
 
-let start ?fsync ?(max_reply_bytes = manifest.max_reply_bytes) folder =
-  W.State.create ?fsync ~state:folder { manifest with max_reply_bytes } ~now:(fun () -> 1_800_000_000.) ~seed:(fun () -> 7)
+let start ?fsync ?(max_reply_bytes = manifest.max_reply_bytes) ?(seed = Ok 7) folder =
+  W.State.create ?fsync ~state:folder { manifest with max_reply_bytes } ~now:(fun () -> 1_800_000_000.) ~seed:(fun () -> seed)
     ~screen:(fun () -> W.Status.row (W.Status.Serving 19474) ~since:1_800_000_000.)
 
 let log folder = Filename.concat folder "trpg-table/campaigns/1/log.jsonl"
@@ -94,6 +94,14 @@ let unsynced_call folder =
     (disposition (calls worker "trpg_open" opening));
   Alcotest.(check bool) "the sync failed" true !failed
 
+(* No dice, no campaign: neither the operator nor a Keeper opens one. *)
+let without_a_seed folder =
+  let worker = start ~seed:(Error "no random number") folder in
+  check "the operator's" "failed_before_effect" (status (opens worker "first"));
+  check "a Keeper's" (Tool_result.failure_effect_disposition_to_string Tool_result.Proven_pre_effect)
+    (disposition (calls worker "trpg_open" opening));
+  Alcotest.(check (list string)) "nothing was written" [] (lines (log folder))
+
 (* -- An answer that would not fit. -- *)
 
 let too_long folder =
@@ -127,7 +135,7 @@ let shown worker = match T.Flow.shown (W.State.flow worker) with
   | Error (`Log_error why | `Io_error why) -> Alcotest.fail why
 
 let rows worker = let shown = shown worker in T.Rows.rows shown ~tallies:(T.Rows.tallies shown)
-let in_lane lane rows = List.filter (fun row -> get "lane" row = `String lane) rows
+let in_lane lane rows = List.filter (fun row -> get "lane_id" row = `String lane) rows
 
 let as_a_round_goes folder =
   (* Whom the table waits for, whether the round is closed, and whose turn it is. *)
@@ -149,15 +157,15 @@ let as_a_round_goes folder =
   expect "a seat declared" declared [ "seat-1" ] false (false, true);
   expect "the round is closed" closed [] true (false, false);
   expect "the campaign ended" over [] true (false, false);
+  Alcotest.(check (list int)) "how many rows each lane has" [ 1; 1; 2; 1; 1 ]
+    (List.map (fun lane -> List.length (in_lane lane (rows declared)))
+       [ "trpg/table"; "trpg/scene"; "trpg/characters"; "trpg/declarations"; "trpg/campaigns" ]);
   let changes lane before now = in_lane lane (rows before) <> in_lane lane (rows now) in
   let changed = Alcotest.(check bool) in
   changed "a declaration leaves the scene's row" false (changes "trpg/scene" told declared);
   changed "and changes the table's" true (changes "trpg/table" told declared);
   changed "a round leaves the campaign's row" false (changes "trpg/campaigns" told closed);
   changed "and the end changes it" true (changes "trpg/campaigns" closed over);
-  Alcotest.(check (list int)) "how many rows each lane has" [ 1; 1; 2; 1; 1 ]
-    (List.map (fun lane -> List.length (in_lane lane (rows declared)))
-       [ "trpg/table"; "trpg/scene"; "trpg/characters"; "trpg/declarations"; "trpg/campaigns" ]);
   (* Who plays could work out each roll from it. *)
   let seed = string_of_int (Option.get (shown declared).current.table).opened.seed in
   let holds text = match Str.search_forward (Str.regexp_string seed) text 0 with
@@ -259,6 +267,7 @@ let () = Alcotest.run "trpg_table_worker" [
       Alcotest.test_case "an action whose line did not sync" `Quick (with_folder (unsynced_action File));
       Alcotest.test_case "an action whose folder did not sync" `Quick (with_folder (unsynced_action Folder));
       Alcotest.test_case "a Keeper's call whose line did not sync" `Quick (with_folder unsynced_call);
+      Alcotest.test_case "a campaign without a seed" `Quick (with_folder without_a_seed);
       Alcotest.test_case "an answer that would not fit" `Quick (with_folder too_long);
     ];
     "views", [ Alcotest.test_case "as a round goes by" `Quick (with_folder as_a_round_goes) ];

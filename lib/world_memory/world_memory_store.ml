@@ -2479,39 +2479,6 @@ let commit_digest_in_tx db ~now ~actor =
       , true )
 ;;
 
-let supersede_fact ~base_path ~now ~actor ~old_fact_id ~new_fact_id ~reason =
-  if String.equal old_fact_id new_fact_id
-  then Error (Invalid_state "cannot supersede a world fact with itself")
-  else
-    let missing_replacement () =
-      Error (Invalid_state ("replacement world fact not found: " ^ new_fact_id))
-    in
-    update_existing ~name:__FUNCTION__ ~base_path ~now ~actor ~if_absent:missing_replacement (fun db ->
-      let* new_opt = get_fact_on_db db ~fact_id:new_fact_id in
-      let* () =
-        match new_opt with
-        | None ->
-          missing_replacement ()
-        | Some new_fact when not (is_active_lifecycle new_fact.lifecycle) ->
-          Error
-            (Invalid_state
-               (Printf.sprintf "replacement world fact %s is terminal (%s)"
-                  new_fact_id (lifecycle_to_string new_fact.lifecycle)))
-        | Some _ -> Ok ()
-      in
-      let* (_ : world_fact) =
-        transition_fact_lifecycle_in_tx db ~now ~actor
-          ~fact_id:old_fact_id ~to_lifecycle:Superseded ~reason
-      in
-      let* (_ : world_edge) =
-        add_edge_in_tx db ~now ~actor
-          ~from_fact_id:new_fact_id ~to_fact_id:old_fact_id
-          ~kind:Supersedes ~reason
-      in
-      let* digest, (_ : bool) = commit_digest_in_tx db ~now ~actor in
-      Ok digest)
-;;
-
 let commit_digest ~base_path ~now ~actor () =
   Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
     write_transaction ~base_path ~now ~actor (fun db -> commit_digest_in_tx db ~now ~actor))

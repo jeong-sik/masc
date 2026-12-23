@@ -508,6 +508,10 @@ val agent_core_handoff_description : string
 val agent_core_handoff_prompt_param_description : string
 val keeper_context_memory_os_recall_digest_header : string
 val keeper_context_memory_os_recall_digest_more : string
+val keeper_context_memory_os_recall_still_current : string
+(** The line a resumed official-client session gets in place of the rows of the
+    listed facts it already holds; [memory_ids] names them. *)
+
 val keeper_patch_walk_memory_header : string
 val keeper_patch_walk_memory_more : string
 val keeper_patch_walk_memory_empty : string

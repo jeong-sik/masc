@@ -40,6 +40,9 @@ type rendered_recall =
     (** Present for a demand-path digest with ordinary fact lines: the facts of
         [inline_memory_ids] with their versions, from the same read as
         [snapshot_digest]. *)
+  ; memory_block : Keeper_context_assembly.memory_block option
+    (** How [text] divides around the digest's rows. Present for a demand-path
+        digest. *)
   ; delivered_invalidations : Keeper_memory_source_current.delivered_invalidation list
     (** Receipts for source-bound invalidations rendered into [text].
         Empty when recall is disabled, the store is absent, unpinned or

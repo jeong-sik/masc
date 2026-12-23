@@ -4024,6 +4024,16 @@ let test_automatic_recall_versions_only_the_ordinary_facts_that_fit () =
      && contains ~needle:"+1 more fact(s)" initial.text);
   Alcotest.(check bool) "the oversized and personal claims are absent" false
     (contains ~needle:"oversized claim" initial.text || contains ~needle:personal.claim initial.text);
+  (match initial.memory_block with
+   | None -> Alcotest.fail "expected the division of the rendered block"
+   | Some block ->
+     Alcotest.(check string) "the head, the rows and the tail are the text sent" initial.text
+       (block.memory_head
+        ^ String.concat "" (List.map snd block.memory_rows)
+        ^ block.memory_tail);
+     Alcotest.(check (list string)) "one row for each fact carried inline"
+       initial.inline_memory_ids
+       (List.map fst block.memory_rows));
   let touched = { first with last_seen = 100.875 } in
   let touched_digest = write [ personal; overflow; second; touched ] in
   let next = render () in

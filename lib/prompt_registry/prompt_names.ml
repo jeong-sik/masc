@@ -783,6 +783,7 @@ let agent_core_handoff_prompt_param_description =
 ;;
 let keeper_context_memory_os_recall_digest_header = "keeper.context.memory_os_recall.digest_header"
 let keeper_context_memory_os_recall_digest_more = "keeper.context.memory_os_recall.digest_more"
+let keeper_context_memory_os_recall_still_current = "keeper.context.memory_os_recall.still_current"
 let keeper_patch_walk_memory_header = "keeper.patch_walk_memory.header"
 let keeper_patch_walk_memory_more = "keeper.patch_walk_memory.more"
 let keeper_patch_walk_memory_empty = "keeper.patch_walk_memory.empty"

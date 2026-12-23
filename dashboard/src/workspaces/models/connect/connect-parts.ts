@@ -1,0 +1,200 @@
+/** Small parts the rows of the connect window share. */
+
+import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
+import { copyToClipboard } from '../../../components/common/copyable-code'
+import { resolveCopy, type BilingualCopy } from '../../../lib/copy'
+import { html } from '../../../lib/html'
+import type { ModelSettings } from '../model-types'
+import { modelsRead } from '../models-read'
+import { useModels } from '../models-view'
+import { accountName, say, UNHEARD } from '../words'
+import { connectRefusalWords } from './connect-refusals'
+import type { Act, Phase, RowOutcome, Undone } from './row-state'
+
+export interface PressProps {
+  readonly look?: 'primary' | 'ghost' | 'quiet'
+  /** Pressing does nothing while it waits. It stays able to have the focus, which a disabled button would lose. */
+  readonly isWaiting?: boolean
+  /** Its words while it waits. Both take the same room, so the button keeps its size. */
+  readonly waits?: string
+  /** What it does is saved, and one thing is saved at a time. */
+  readonly saves?: boolean
+  readonly isSubmit?: boolean
+  readonly takesFocus?: boolean
+  /** What it is for, where the words alone do not say of which row. */
+  readonly label?: string
+  readonly onPress?: () => void
+  readonly children: ReactNode
+}
+
+const LOOKS = { primary: 'btn-primary btn-sm', ghost: 'btn-ghost btn-sm', quiet: 'mdl-quiet' } as const
+
+export function Press({ look = 'ghost', isWaiting = false, waits, saves = false, isSubmit = false, takesFocus = false, label, onPress, children }: PressProps) {
+  const { canChange, isUnheard } = useModels()
+  const isOff = isWaiting || (saves && !canChange)
+  // While nobody knows whether it is saved, it is not shown as going on.
+  const isAtIt = isWaiting && !(saves && isUnheard)
+  return html`
+    <button
+      type=${isSubmit ? 'submit' : 'button'} className=${waits === undefined ? LOOKS[look] : `${LOOKS[look]} mdl-save`} autoFocus=${takesFocus}
+      aria-label=${isAtIt ? undefined : label} aria-disabled=${isOff ? 'true' : undefined} onClick=${isOff ? undefined : onPress}
+    >${waits === undefined ? children : html`
+      <span aria-hidden=${isAtIt}>${children}</span>
+      <span aria-hidden=${!isAtIt}>${waits}</span>
+    `}</button>
+  `
+}
+
+const COPIED_MS = 2_000
+
+export function CopyPress({ text, children }: { readonly text: string; readonly children: ReactNode }) {
+  const [copied, setCopied] = useState<boolean | null>(null)
+  const holder = useRef<HTMLSpanElement>(null)
+  useEffect(() => {
+    if (copied === null) return
+    const timer = setTimeout(() => setCopied(null), COPIED_MS)
+    return () => clearTimeout(timer)
+  }, [copied])
+  const copy = async () => setCopied(await copyToClipboard(text, holder.current ?? undefined))
+  return html`
+    <span ref=${holder} role="status">
+      <${Press} onPress=${() => { void copy() }}>${copied === null ? children : copied ? say('복사했습니다', 'Copied') : say('복사하지 못했습니다', 'Not copied')}<//>
+    </span>
+  `
+}
+
+function Command({ command }: { readonly command: string }) {
+  return html`<div className="mdl-command"><code>${command}</code><${CopyPress} text=${command}>${say('명령 복사', 'Copy the command')}<//></div>`
+}
+
+/** Says how to sign in where MASC cannot open the login itself. */
+export function TerminalLogin({ command }: { readonly command: string }) {
+  return html`
+    <p>${say('MASC 서버가 도는 컴퓨터의 터미널에서 이 명령으로 로그인하세요.', 'On the computer the MASC server runs on, sign in with this command in a terminal.')}</p>
+    <${Command} command=${command} />
+  `
+}
+
+/** Says where that is changed which a program goes by instead of a login. The terminal says it in the same words. */
+export function ProgramKey() {
+  return html`<p className="mdl-hint">${say(
+    '이 계정은 로그인 대신 환경 변수나 키를 씁니다. MASC 서버의 환경 변수나 설정 파일에서 바꾸세요.',
+    'This account uses an environment variable or a key instead of a login. Change it in the environment of the MASC server or in its settings file.',
+  )}</p>`
+}
+
+export function PageLink({ href, children }: { readonly href: string; readonly children: ReactNode }) {
+  return html`<a className="mdl-page" href=${href} target="_blank" rel="noopener noreferrer">${children}</a>`
+}
+
+/** Whether nobody has the focus, so that it can be given to `element`. A person who went on to something else keeps theirs. */
+export function isFocusLost(element: HTMLElement): boolean {
+  const at = document.activeElement
+  return at === null || at.contains(element)
+}
+
+/** Once a part of a row is gone, and the focus with it, the focus goes to the button of the row that `at` finds. */
+export function useFocusAfter(isThere: boolean, row: RefObject<HTMLElement | null>, at: string): void {
+  const was = useRef(isThere)
+  useEffect(() => {
+    if (was.current && !isThere && row.current && isFocusLost(row.current)) row.current.querySelector<HTMLElement>(at)?.focus({ preventScroll: true })
+    was.current = isThere
+  }, [isThere, row, at])
+}
+
+/** As a `ref`, brings a part that has just appeared into sight, all of it. */
+export const showWhole = (element: HTMLElement | null): void => { element?.scrollIntoView({ block: 'nearest' }) }
+
+const BUSY: Readonly<Record<Exclude<Act, 'sign_in'>, BilingualCopy>> = {
+  connect: { ko: '연결하는 중입니다.', en: 'Connecting.' },
+  place: { ko: '순서에 넣는 중입니다.', en: 'Putting it into the order.' },
+  replace_key: { ko: '키를 바꾸는 중입니다.', en: 'Replacing the key.' },
+  take_back: { ko: '되돌리는 중입니다.', en: 'Taking it back.' },
+}
+
+/** Nobody knows yet whether it is saved. A person who does not want to wait for the server to be back reads again here. */
+function Unheard() {
+  return html`
+    <p className="mdl-hint" data-tone="rest">${resolveCopy(UNHEARD)}</p>
+    <div className="mdl-form-acts"><${Press} onPress=${() => { void modelsRead.refresh('manual') }}>${say('다시 읽기', 'Read again')}<//></div>
+  `
+}
+
+/** What is out for a row, where no button says it. */
+export function BusyLine({ phase }: { readonly phase: Phase }) {
+  const { isUnheard } = useModels()
+  if (phase.kind !== 'busy') return null
+  return isUnheard ? html`<${Unheard} />` : html`<p className="mdl-hint">${resolveCopy(BUSY[phase.act])}</p>`
+}
+
+const FAILED: Readonly<Record<Act, BilingualCopy>> = {
+  connect: { ko: '연결하지 못했습니다.', en: 'Could not connect it.' },
+  sign_in: { ko: '로그인하지 못했습니다.', en: 'Could not sign in.' },
+  place: { ko: '순서에 넣지 못했습니다.', en: 'Could not put it into an order.' },
+  replace_key: { ko: '키를 바꾸지 못했습니다.', en: 'Could not replace the key.' },
+  take_back: { ko: '되돌리지 못했습니다.', en: 'Could not take it back.' },
+}
+
+function reasonsOf(why: Undone, settings: ModelSettings): readonly string[] {
+  switch (why.kind) {
+    case 'refused':
+      return [...new Set(why.refusals.map((refusal) => connectRefusalWords(refusal, settings)))]
+    case 'overtaken':
+      return [say('그 사이에 다른 곳에서 여기를 바꿨습니다. 그래도 하려면 다시 누르세요.', 'Somebody changed this meanwhile. Press again to do it anyway.')]
+    case 'gone':
+      return [why.says ? resolveCopy(why.says) : say('그 사이에 없어졌습니다.', 'It is not there any more.')]
+    case 'failed':
+      if (typeof settings.changedRevision === 'string') {
+        return [say('서버가 지금 설정 파일을 아직 읽지 않았습니다. 먼저 읽으세요.', 'The server has not read the settings file as it is now. Read it in first.')]
+      }
+      return [why.message === '' ? say('다시 시도하세요.', 'Try again.') : why.message]
+  }
+}
+
+const UNKNOWN: Readonly<Record<Extract<RowOutcome, { readonly kind: 'unheard' }>['act'], BilingualCopy>> = {
+  sign_in: {
+    ko: '서버와 연결이 끊겼습니다. 로그인이 됐을 수도 있습니다.',
+    en: 'The connection was cut. The login may have gone through.',
+  },
+  replace_key: {
+    ko: '서버의 답을 받지 못해 키가 바뀌었는지 모릅니다. 계정이 답하지 않으면 키를 다시 넣으세요.',
+    en: 'No answer came, so it is not known whether the key was replaced. If the account does not answer, paste the key again.',
+  },
+}
+
+/** Said in a sentence that has to stand for itself. */
+export function outcomeWords(outcome: RowOutcome, settings: ModelSettings): string {
+  switch (outcome.kind) {
+    case 'undone':
+      return [resolveCopy(FAILED[outcome.act]), ...reasonsOf(outcome.why, settings)].join(' ')
+    case 'unheard':
+      return resolveCopy(UNKNOWN[outcome.act])
+    case 'perhaps': {
+      const { ko, en } = accountName(settings, outcome.account)
+      return say(
+        `연결하는 동안 서버의 답을 받지 못했습니다. 그 사이에 ${ko} 계정이 생겼습니다.`,
+        `No answer came while it was being connected. The ${en} is new since.`,
+      )
+    }
+    case 'taken_back':
+      return [say('연결을 되돌렸습니다.', 'Took the connection back.'), ...outcome.warnings].join(' ')
+  }
+}
+
+/** What came of the last press, right under what was pressed. There a refusal needs no more than its reasons. */
+export function OutcomeLines({ outcome, isWaiting = false }: {
+  readonly outcome: RowOutcome | null
+  /** What was pressed is out. */
+  readonly isWaiting?: boolean
+}) {
+  const { stored, isUnheard } = useModels()
+  if (isWaiting && isUnheard) return html`<div className="mdl-outcome" role="alert"><${Unheard} /></div>`
+  if (outcome === null) return null
+  const isBad = outcome.kind === 'undone'
+  const lines = isBad && outcome.why.kind === 'refused' ? reasonsOf(outcome.why, stored) : [outcomeWords(outcome, stored)]
+  return html`
+    <div className="mdl-outcome" role=${outcome.kind === 'taken_back' ? 'status' : 'alert'}>
+      ${lines.map((line) => html`<p key=${line} className=${isBad ? 'ap-field-error' : 'mdl-hint'} data-tone=${outcome.kind === 'unheard' ? 'rest' : undefined}>${line}</p>`)}
+    </div>
+  `
+}

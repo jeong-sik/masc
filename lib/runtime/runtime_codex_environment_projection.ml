@@ -86,24 +86,59 @@ let catalog_denied_prefixes () =
   !prefixes
 ;;
 
+(* Exact credential variable names derived from MASC's shipped credential SSOTs
+   ([Runtime_model_services.shipped] and [Web_search_provider]), excluding
+   allowed OS/TLS/OpenAI/Codex/AWS keys. *)
+let ssot_denied_exact_keys : string list Lazy.Mutexed.t =
+  Lazy.Mutexed.from_fun (fun () ->
+    let keys = ref [] in
+    let record raw =
+      let upper = normalize_key raw in
+      if not (String.equal upper "") && not (child_environment_key_allowed upper)
+      then add_unique keys upper
+    in
+    List.iter
+      (fun (row : Runtime_model_services.t) ->
+         match row.way with
+         | Runtime_model_services.Key { variable; page = _; billing = _ } ->
+           record variable
+         | Runtime_model_services.Login | Runtime_model_services.Open -> ())
+      (Runtime_model_services.shipped ()).services;
+    List.iter
+      (fun provider ->
+         match Web_search_provider.admission provider with
+         | Web_search_provider.Api_key names -> List.iter record names
+         | Web_search_provider.Address_set -> ())
+      Web_search_provider.all;
+    !keys)
+;;
+
 (* Strict denylist enforced even when a shared/untrusted [CODEX_HOME/config.toml]
    declares the variable in [model_providers.*.env_key] or [env_http_headers].
    Provider prefixes come from the ids and aliases of the embedded default model
-   catalog and the live [Llm_provider.Catalog_snapshot] together, so a provider
-   a custom catalog adds is blocked too, and no catalog can shrink the baseline
-   or block an allowed OS/TLS/OpenAI/Codex/AWS key. The catalogs name no key
-   variable: one that does not start with its provider's id passes when the
-   home asks for it. The home of a person's account may ask for none
+   catalog and the live [Llm_provider.Catalog_snapshot] together, and exact
+   credential names come from [Runtime_model_services.shipped] and
+   [Web_search_provider], so a key that does not start with its provider's id
+   (such as [CO_API_KEY]) or belongs to a custom catalog provider is blocked too,
+   while no catalog can shrink the baseline or block an allowed OS/TLS/OpenAI/
+   Codex/AWS key. Non-catalog connector, 1Password, and web-search prefixes are
+   denied alongside them. The home of a person's account may ask for none
    ([Runtime_account_access.Home_asks_for_environment]). *)
-let is_denied_environment_key ~catalog_prefixes name =
+let is_denied_environment_key ~catalog_prefixes ~ssot_exact name =
   let upper = normalize_key name in
   (not (child_environment_key_allowed upper)
-   && List.exists (fun prefix -> String.starts_with ~prefix upper) catalog_prefixes)
+   && (List.mem upper ssot_exact
+       || List.exists (fun prefix -> String.starts_with ~prefix upper) catalog_prefixes))
   || String.starts_with ~prefix:"MASC_" upper
   || String.starts_with ~prefix:"LD_" upper
   || String.starts_with ~prefix:"DYLD_" upper
   || String.starts_with ~prefix:"SLACK_" upper
   || String.starts_with ~prefix:"DISCORD_" upper
+  || String.starts_with ~prefix:"TELEGRAM_" upper
+  || String.starts_with ~prefix:"OP_" upper
+  || String.starts_with ~prefix:"BRAVE_" upper
+  || String.starts_with ~prefix:"TAVILY_" upper
+  || String.starts_with ~prefix:"EXA_" upper
   || String.starts_with ~prefix:"ANTHROPIC_" upper
   || String.starts_with ~prefix:"GOOGLE_" upper
   || String.starts_with ~prefix:"VERTEX_" upper
@@ -134,7 +169,11 @@ let is_denied_environment_key ~catalog_prefixes name =
 ;;
 
 let project ~explicit_account ~home ~configured environment =
-  let is_denied = is_denied_environment_key ~catalog_prefixes:(catalog_denied_prefixes ()) in
+  let is_denied =
+    is_denied_environment_key
+      ~catalog_prefixes:(catalog_denied_prefixes ())
+      ~ssot_exact:(Lazy.Mutexed.force ssot_denied_exact_keys)
+  in
   let configured = List.filter (fun name -> not (is_denied name)) configured in
   environment
   |> Array.to_list

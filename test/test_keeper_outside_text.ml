@@ -150,7 +150,29 @@ let test_mode_chooses_who_answers () =
   set_mode installation Keeper_gate_mode.Manual;
   check bool "Manual leaves a person" true (Outside.answerer (ask ()) = L.Asks_person);
   set_mode installation Keeper_gate_mode.Auto_judge;
-  check bool "Auto Judge asks the judge" true (Outside.answerer (ask ()) = L.Asks_judge)
+  check bool "Auto Judge asks the judge" true (Outside.answerer (ask ()) = L.Asks_judge);
+  (* This Keeper has no Slack app, so the account's standing is not read. *)
+  ok (Record.enter place [L.Slack_account (Some "T_ELSEWHERE", "U_ELSEWHERE")]);
+  check bool "an account that could not be read leaves a person" true
+    (Outside.answerer (ask ()) = L.Asks_person)
+;;
+
+(* A row that names neither unknown nor the account still asks: the account
+   may be one the row names. *)
+let test_unread_account_asks () =
+  with_session @@ fun ~clock:_ ~installation:_ ~turn ~restart:_ ~place ~write:_ ->
+  let asks label writer expected =
+    ok (Record.enter place [writer]);
+    let asked =
+      match Outside.check turn ~identity_tool_index ~tool_name ~input with
+      | Ask _ -> true
+      | Run -> false
+      | Reject detail -> fail detail
+    in
+    check bool label expected asked
+  in
+  asks "text whose writer nobody recorded" L.Unknown_writer false;
+  asks "a Slack account without a workspace" (L.Slack_account (None, "U_ELSEWHERE")) true
 ;;
 
 let check_chat_question ?(before_request = fun call -> call ())
@@ -770,7 +792,8 @@ let test_judge_releases_a_chat_call () =
     Outside.before_call turn ~identity_tool_index ~on_review event
   in
   let approve () =
-    let id = match run (), !ids with
+    let outcome = run () in
+    let id = match outcome, !ids with
       | Block _, Some id :: _ -> id
       | _ -> fail "the call waits for the judge" in
     ignore (Queue.resolve_with_policy ~base_path ~id ~decision:Rules.Decision.Approve
@@ -819,6 +842,7 @@ let () =
   run "Keeper approvals for outside text"
     [ "source", [ test_case "fresh record and live rules" `Quick test_policy
                 ; test_case "the Gate mode chooses who answers" `Quick test_mode_chooses_who_answers
+                ; test_case "an account that could not be read asks" `Quick test_unread_account_asks
                 ; test_case "a conversation older than its record follows the row" `Quick
                     test_conversation_older_than_its_record
                 ; test_case "verified operator observation" `Quick test_slack_observation

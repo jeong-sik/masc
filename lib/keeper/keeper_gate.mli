@@ -183,9 +183,9 @@ val standing : keeper_always_allow:bool -> request -> standing
     released-recovery-required, restart-quarantined, and quarantined entries
     never enter automatic restart recovery. Failed judgments are never retried
     merely because a process restarted. An entry the judge may not take
-    ({!Keeper_gate_auto_judge_queue.judge_takes}: its own Gate lane or the
-    workspace lane is not in [Auto_judge]) is not a candidate: a person decides
-    it, even when its judgment was produced before the lane changed. Every
+    ({!Keeper_gate_auto_judge_queue.judge_takes}: the modes leave it to a
+    person) is not a candidate: a person decides it, even when its judgment was
+    produced before the mode changed. Every
     recovery candidate id has an explicit started, finalized, skipped, or
     failed outcome. *)
 val resume_persisted_auto_judges :

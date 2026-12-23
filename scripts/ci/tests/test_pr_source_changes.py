@@ -52,15 +52,6 @@ class RocqInputs(unittest.TestCase):
             "scripts/ci/tests/test_rocq_report.py",
             ".github/workflows/pr-type-check.yml",
             "scripts/ci/pr_source_changes.py",
-            "addons/trpg-table/rules.py",
-            "addons/trpg-table/rulesets.py",
-            "addons/trpg-table/strict.py",
-            "addons/trpg-table/campaigns.py",
-            "addons/trpg-table/endings.py",
-            "addons/trpg-table/rounds.py",
-            "addons/records.py",
-            "addons/protocol.py",
-            "addons/trpg-table/rulesets/basic.json",
         ):
             with self.subTest(path=path):
                 self.assertTrue(SOURCES.needs_rocq_check([path]))
@@ -76,8 +67,6 @@ class RocqInputs(unittest.TestCase):
             "docs/guides/ROCQ-VERIFICATION.md",
             "changelog.d/60490.md",
             ".github/workflows/test.yml",
-            "addons/trpg-table/flow.py",
-            "addons/trpg-table/rulesets.json",
         ):
             with self.subTest(path=path):
                 self.assertFalse(SOURCES.needs_rocq_check([path]))
@@ -116,12 +105,9 @@ class RadioWebInputs(unittest.TestCase):
 
     def test_paths_the_radio_tests_do_not_read(self) -> None:
         for path in (
-            "addons/trpg-table/rules.py",
             "addons/tests/test_radio_broadcast_station.py",
             "addons/tests/radio_weather.test.cjs",
-            "addons/records.py",
             "lib/radio.ml",
-            "scripts/install-trpg.py",
             "docs/radio.md",
         ):
             with self.subTest(path=path):

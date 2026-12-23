@@ -116,8 +116,13 @@ let who_is_answered folder =
   status "a typed address" 200 (answered frames "/" own);
   status "the page itself" 200 (answered frames "/api/frames?after=0&limit=1" (from "same-origin"));
   status "another site's script" 403 (answered frames "/api/frames?after=0&limit=1" (from "cross-site"));
-  status "a name that leads here from outside" 403
-    (answered frames "/" [ "Host", Printf.sprintf "table.example:%d" port ]);
+  let host name port = "Host", Printf.sprintf "%s:%d" name port in
+  status "the other name of this address" 200 (answered frames "/" [ host "localhost" port ]);
+  status "a page under the one name asking the other" 403
+    (answered frames "/api/layout" [ host "localhost" port; "Origin", Printf.sprintf "http://127.0.0.1:%d" port ]);
+  status "a name that leads here from outside" 403 (answered frames "/" [ host "table.example" port ]);
+  status "another port" 403 (answered frames "/" [ host "127.0.0.1" (port + 1) ]);
+  status "a name given twice" 403 (answered frames "/" (own @ own));
   status "a write" 405 (answered ~reads:false frames "/" own);
   status "a count with two texts" 400 (answered frames "/api/frames?after=00&limit=1" (from "same-origin"))
 
@@ -170,7 +175,13 @@ let over_a_socket folder =
                   check "with no frame yet" "0" (Json.to_string (get "total" told));
                   check "the campaign opens" "confirmed" (status (opens worker "first"));
                   W.Frames.refresh frames;
-                  check "the frame comes by itself" "id: 1" (until "id: ")))))
+                  (* A campaign that opened is another log: the page is told
+                     its name and reads the frames. *)
+                  check "another log by its name" "event: table" (until "event: ");
+                  check "what follows is changed" "confirmed"
+                    (status (act worker "second" [ "kind", `String "then"; "then", `String "next" ]));
+                  W.Frames.refresh frames;
+                  check "the frame comes by itself" "id: 2" (until "id: ")))))
 
 let () = Alcotest.run "trpg_table_worker" [
     "writes", [

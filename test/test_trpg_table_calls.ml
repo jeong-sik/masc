@@ -40,16 +40,37 @@ let head_digests row = List.filter_map (fun (key, value) -> if key = "fields" th
 let digests row = head_digests row @ List.map (fun (key, value) -> "fields." ^ key, digest value) (fields (field row "fields"))
 let named row key = if String.starts_with ~prefix:"fields." key then field (field row "fields") (String.sub key 7 (String.length key - 7)) else field row key
 
+(* What Python said where the proved rules say another thing: it named the
+   seats by name, went on naming those that could no longer declare, and said
+   of an ended campaign that its round is not closed. *)
+let as_python = ref (fun (_ : string) -> (None : Yojson.Safe.t option))
+let python_would worker =
+  let table = match T.Flow.screened (W.State.flow worker) with
+    | Ok screened -> screened.now.current.table
+    | Error _ -> None in
+  fun key -> match key, table with
+    | ("waiting_for" | "fields.waiting_for"), Some (table : T.State.t) ->
+      let turns = table.turns in
+      let up = List.filter (fun (one : string Trpg_turn_laws.member) -> not one.down) turns.party in
+      let owing = List.filter (fun who -> not (List.mem who turns.declared)) (List.map (fun (one : string Trpg_turn_laws.member) -> one.who) up) in
+      let none = turns.ended || Option.is_some turns.decided || turns.round = 0 in
+      Some (`List (if none then [] else List.map (fun who -> `String who) (List.sort_uniq compare owing)))
+    | ("round_closed" | "fields.round_closed"), Some table -> Some (`Bool (table.turns.closed && not table.turns.ended))
+    | _, (Some _ | None) -> None
+
 let compare_digests label what python ours value =
   List.iter (fun (key, wanted) -> match List.assoc_opt key ours with
       | None -> note (Printf.sprintf "%s MISSING %s" label key) what
       | Some made when made = wanted -> ()
+      | Some _ when Option.fold ~none:false ~some:(fun value -> digest value = wanted) (!as_python key) ->
+        note (Printf.sprintf "KNOWN %s %s" label key) (what ^ " ocaml " ^ cut (dumps (value key)))
       | Some _ -> note (Printf.sprintf "%s OTHER %s" label key) (what ^ " ocaml " ^ cut (dumps (value key)))) python;
   List.iter (fun (key, _) -> if not (List.mem_assoc key python) then note (Printf.sprintf "%s EXTRA %s" label key) what) ours
 
 let shown what worker frames known lines (step : Yojson.Safe.t) =
   let shown = field step "shown" in
   if shown <> `Null then begin
+    as_python := python_would worker;
     let rows = items (field (match W.State.answer worker "lane_observe" (Some (parse "c" {|{"context":{"instance_id":"i","incarnation":"n"},"binding":{"sources":[]},"sources":[]}|})) with
         | { structured_content = Some body; _ } -> body | { content; _ } -> note "OBSERVE FAILED" (what ^ (match content with Mcp_protocol.Mcp_types.TextContent t :: _ -> t.text | _ -> "")); `Null) "rows") in
     List.iter (fun one -> match items one with
@@ -83,6 +104,12 @@ let shown what worker frames known lines (step : Yojson.Safe.t) =
           let python = List.map (function `Int at -> List.nth !lines at | value -> items value) (items (field wanted "lines")) in
           let ours = List.map line (items (field frame "lines")) in
           lines := python;
+          let waiting = function
+            | `String said :: _ -> List.exists (fun start -> String.starts_with ~prefix:start said) [ "  Still to declare: "; "  선언을 기다리는 자리: " ]
+            | _ -> false in
+          let without = List.filter (fun line -> not (waiting line)) in
+          if python <> ours && without python = without ours then note "KNOWN line of the waiting seats" what;
+          let python = without python and ours = without ours in
           if python = ours then note "SAME lines of the screen" ""
           else begin
             let rec first = function

@@ -1,7 +1,13 @@
 name: Stored-result filter program
 
+# tools/result-filter is the Rust program that keeper_artifact_read's filter
+# runs in. Nothing else in a pull request compiles it.
 on:
   workflow_dispatch: {}
+  pull_request:
+    paths:
+      - "tools/result-filter/**"
+      - ".github/workflows/result-filter.yml"
 
 permissions:
   contents: read
@@ -11,27 +17,18 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  proof:
-    name: One proof suite
-    runs-on: ubuntu-24.04
-    timeout-minutes: 25
+  test:
+    name: Build and test
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          sparse-checkout: proofs
-      - name: Prove
+      - name: Test
+        working-directory: tools/result-filter
         run: |
-          set -euo pipefail
-          mkdir -p out && chmod 777 out
-          docker run --rm --network none --platform linux/amd64 --entrypoint "" \
-            -e PATH=/home/rocq/.opam/5.3.0+flambda/bin:/usr/local/bin:/usr/bin:/bin \
-            -v "$PWD:/repo:ro" -v "$PWD/out:/out" -w /tmp \
-            rocq/rocq-prover:9.3.1-ocaml-5.3.0-flambda@sha256:d394424a68ae68936c5497b74db6606f7d984fb0974c1805c0f74a649ac85c38 \
-            python3 -I -B /repo/proofs/one_suite.py /out
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always()
-        with:
-          name: proof
-          path: out
-          if-no-files-found: ignore
-          retention-days: 3
+          rustup toolchain install --profile minimal
+          cargo test --release --locked

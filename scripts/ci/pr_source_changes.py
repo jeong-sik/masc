@@ -77,14 +77,6 @@ ROCQ_PROOFS = "proofs/"
 ROCQ_TESTS = "scripts/ci/tests/test_rocq_"
 ROCQ_EXTRACTIONS = ("_laws.ml", "_laws.mli")
 CHECK_DEFINITIONS = (".github/workflows/pr-type-check.yml", "scripts/ci/pr_source_changes.py")
-# test_rocq_trpg_rules.py compares the proved TRPG ruleset rules with the
-# package's rules, its ruleset reader and the ruleset files it ships, and
-# test_rocq_trpg_campaigns.py the proved campaign steps with campaigns.py and
-# the endings it names. Each imports what those modules import.
-ROCQ_COMPARED = ("addons/trpg-table/rules.py", "addons/trpg-table/rulesets.py", "addons/trpg-table/strict.py",
-                 "addons/trpg-table/campaigns.py", "addons/trpg-table/endings.py", "addons/trpg-table/rounds.py",
-                 "addons/records.py", "addons/protocol.py")
-ROCQ_COMPARED_RULESETS = "addons/trpg-table/rulesets/"
 # addons/tests/test_radio_web.py imports the radio package and the shared
 # protocol module, loads the installer and the operator CLI from scripts/, and
 # runs the receiver's Node tests beside it (radio_player.test.cjs,
@@ -163,8 +155,6 @@ def is_rocq_input(path: str) -> bool:
         or (path.startswith(ROCQ_TESTS) and path.endswith(".py"))
         or (path.startswith("lib/") and path.endswith(ROCQ_EXTRACTIONS))
         or path in CHECK_DEFINITIONS
-        or path in ROCQ_COMPARED
-        or path.startswith(ROCQ_COMPARED_RULESETS)
     )
 
 

@@ -49,7 +49,7 @@ let keep_read_proof ~canonical_path ~identity_before ~keeper_name proof =
     | None -> proof
   in
   (match identity_before, canonical_identity_opt canonical_path with
-   | Some before, Some after when canonical_identity_equal before after ->
+   | Some before, Some after when File_version_cache.same_version before after ->
      keep_turn_proof ~canonical_path ~keeper_name proof
    | Some _, (Some _ | None) | None, (Some _ | None) -> ());
   proof
@@ -202,7 +202,7 @@ let canonical_byte_count ~(session_dir : string) ~(session_id : string)
   else
     let canonical_path = agent_core_checkpoint_path ~session_dir ~session_id in
     match cached_summary ~canonical_path with
-    | Some summary -> Ok (Some summary.identity.size)
+    | Some summary -> Ok (Some summary.identity.File_version_cache.size)
     | None ->
       (match Unix.stat canonical_path with
        | stats when stats.Unix.st_kind = Unix.S_REG -> Ok (Some stats.Unix.st_size)

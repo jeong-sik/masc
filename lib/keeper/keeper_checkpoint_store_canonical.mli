@@ -17,7 +17,7 @@ open Keeper_checkpoint_store_summary
 
 val load_canonical_bytes_strict :
   string ->
-  ((canonical_identity * string) option,
+  ((File_version_cache.version * string) option,
    checkpoint_load_error)
   result
 
@@ -33,7 +33,7 @@ type known_canonical =
 
 val parsed_canonical :
   canonical_path:string ->
-  ((canonical_identity * Agent_core.Checkpoint_objects.head)
+  ((File_version_cache.version * Agent_core.Checkpoint_objects.head)
    option, checkpoint_load_error)
   result
 

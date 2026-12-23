@@ -35,7 +35,7 @@ let canonical_source_locked
   match parsed_canonical ~canonical_path with
   | Error error -> Error (Ref_read_failed error)
   | Ok None -> Ok Source_absent
-  | Ok (Some ((_ : canonical_identity), head)) ->
+  | Ok (Some ((_ : File_version_cache.version), head)) ->
     (match Keeper_id.Trace_id.of_string head.header.session_id with
      | Error reason -> Error (Ref_identity_invalid (Session_id_invalid reason))
      | Ok trace_id when not (Keeper_id.Trace_id.equal trace_id expected_session_id) ->
@@ -151,7 +151,7 @@ let install_plan_if_source
     let publish ~canonical_path auxiliary =
       ignore
         (publish_summary_after_write ~canonical_path ~objects:summary_objects head
-         : canonical_identity option);
+         : File_version_cache.version option);
       let installed = { installed_ref = candidate_ref; auxiliary } in
       committed_installation := Some installed;
       Installed installed

@@ -368,15 +368,8 @@ let remember_bounded_key tbl order key =
    allocation in four hours (2026-09-16), while a finished run's file does not
    change. Each keeper's table holds the runs its last read used and is
    replaced whole, never changed after it is installed. *)
-type file_identity =
-  { device : int
-  ; inode : int
-  ; size : int
-  ; mtime : float
-  }
-
 type remembered_run =
-  { identity : file_identity
+  { identity : File_version_cache.version
   ; reading : run_reading
   }
 
@@ -386,25 +379,6 @@ let run_readings : (string, (string, remembered_run) Hashtbl.t) Hashtbl.t =
 let run_tables_mutex = Stdlib.Mutex.create ()
 
 let with_run_tables f = Stdlib.Mutex.protect run_tables_mutex f
-
-let file_identity path =
-  match Unix.stat path with
-  | stats ->
-    Some
-      { device = stats.Unix.st_dev
-      ; inode = stats.Unix.st_ino
-      ; size = stats.Unix.st_size
-      ; mtime = stats.Unix.st_mtime
-      }
-  | exception Unix.Unix_error _ -> None
-;;
-
-let file_identity_equal left right =
-  Int.equal left.device right.device
-  && Int.equal left.inode right.inode
-  && Int.equal left.size right.size
-  && Float.equal left.mtime right.mtime
-;;
 
 let run_key (run_ref : Turn_record.raw_trace_run_ref) =
   String.concat
@@ -467,12 +441,12 @@ let turn_of_record ~include_trace ~config ~keeper_name ~execution_rows ~previous
         then Ok None
         else (
           let key = run_key run_ref in
-          let before = file_identity run_ref.path in
+          let before = File_version_cache.version_of_path run_ref.path in
           let remembered =
             match before, previous with
             | Some identity, Some table ->
               (match Hashtbl.find_opt table key with
-               | Some remembered when file_identity_equal remembered.identity identity ->
+               | Some remembered when File_version_cache.same_version remembered.identity identity ->
                  Some remembered
                | Some _ | None -> None)
             | Some _, None | None, (Some _ | None) -> None
@@ -518,9 +492,9 @@ let turn_of_record ~include_trace ~config ~keeper_name ~execution_rows ~previous
                  (* Remembered only when the file statted before the read is
                     the one still there after it: a rewrite in between would
                     pair the new identity with the old records. *)
-                 (match before, file_identity run_ref.path with
+                 (match before, File_version_cache.version_of_path run_ref.path with
                   | Some identity, Some identity_after
-                    when file_identity_equal identity identity_after ->
+                    when File_version_cache.same_version identity identity_after ->
                     Hashtbl.replace used key { identity; reading }
                   | Some _, Some _ | Some _, None | None, (Some _ | None) -> ());
                  Ok (Some reading))

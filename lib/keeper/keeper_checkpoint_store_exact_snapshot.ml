@@ -190,7 +190,7 @@ let load_agent_core_content_digest ~session_dir ~session_id ~(saved_head_digest 
       match load_canonical_bytes_strict canonical_path with
       | Error error -> Error (Ref_read_failed error)
       | Ok None -> Error Ref_not_found
-      | Ok (Some ((_ : canonical_identity), head_bytes)) ->
+      | Ok (Some ((_ : File_version_cache.version), head_bytes)) ->
         let checked_head =
           if String.equal (Objects.digest_of_bytes head_bytes :> string) (saved_head_digest :> string)
           then head_of_bytes_off_scheduler head_bytes
@@ -257,7 +257,7 @@ let find_last_agent_core_message ~session_dir ~session_id find =
       match load_canonical_bytes_strict canonical_path with
       | Error error -> Error (Ref_read_failed error)
       | Ok None -> Error Ref_not_found
-      | Ok (Some ((_ : canonical_identity), head_bytes)) ->
+      | Ok (Some ((_ : File_version_cache.version), head_bytes)) ->
         offload_checkpoint_cpu (fun () ->
           match Objects.head_of_string head_bytes with
           | Error error -> Error (Ref_read_failed (classify_objects_error error))

@@ -99,6 +99,13 @@ let test_every_place_shows_the_next_line () =
     (Masc.Keeper_tool_approval_policy.question_for ~redact_text:(Mask.redact ~redact_text)
        ~tool_name:"Execute"
        ~input:(`Assoc [ "command", `String "curl -H 'Cookie: abc' h; ./run.sh" ]));
+  let question =
+    Masc.Keeper_tool_approval_policy.question_for ~redact_text:(Mask.redact ~redact_text)
+      ~tool_name:"Execute"
+      ~input:(`Assoc [ "command", `String "echo Cookie:\r\n\nmake\nls\n" ])
+  in
+  check string "the question marks the end of a line" {|Run Execute on echo Cookie: \n make \n ls?|}
+    (Mask.redact ~redact_text question);
   check string "the terminal's preview" expected
     (Masc.Keeper_approval_queue_projection.input_preview_of_json input);
   (match

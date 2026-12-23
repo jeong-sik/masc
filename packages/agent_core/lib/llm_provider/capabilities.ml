@@ -829,11 +829,7 @@ supports_tool_choice = true
 |}
       in
       let derived = apply_catalog_entry ~provider_entry:None ~wire:None entry in
-      let base =
-        match capabilities_for_provider_label "openai_chat" with
-        | Some c -> c
-        | None -> default_capabilities
-      in
+      let base = capabilities_of_preset Capability_preset.Openai_chat in
       derived.supports_tool_choice
       && derived.supports_named_tool_choice = base.supports_named_tool_choice
     ;;
@@ -1278,7 +1274,7 @@ anthropic_thinking_control = "always_adaptive"
             "provider-scoped-anthropic-model"))
 ;;
 
-(* --- emits_usage_tokens / capabilities_for_provider_label --- *)
+(* --- emits_usage_tokens --- *)
 
 let%test "emits_usage_tokens: default is true" = default_capabilities.emits_usage_tokens
 
@@ -1288,16 +1284,6 @@ let%test "emits_usage_tokens: anthropic reports usage" =
 
 let%test "emits_usage_tokens: ollama reports usage" =
   ollama_capabilities.emits_usage_tokens
-;;
-
-let%test "capabilities_for_provider_label: anthropic" =
-  match capabilities_for_provider_label "anthropic" with
-  | Some c -> c.emits_usage_tokens
-  | None -> false
-;;
-
-let%test "capabilities_for_provider_label: unknown returns None" =
-  Option.is_none (capabilities_for_provider_label "not_a_real_provider_xyz")
 ;;
 
 (* --- Nvidia / Gemma 4 --- *)
@@ -1422,12 +1408,6 @@ let%test "for_model_id Qwen mtp alias uses chat_template_kwargs" =
   match for_model_id "qwen36-35b-a3b-mtp" with
   | Some c ->
     c.thinking_control_format = Chat_template_kwargs
-  | None -> false
-;;
-
-let%test "capabilities_for_provider_label: nvidia" =
-  match capabilities_for_provider_label "nvidia" with
-  | Some c -> c.thinking_control_format = Chat_template_kwargs
   | None -> false
 ;;
 
@@ -1572,48 +1552,4 @@ let detect_drift (caps : capabilities) (resp : Types.api_response)
   if resp.stop_reason = Types.StopToolUse && not caps.supports_tools
   then obs := Stop_tool_use_but_declared_unsupported :: !obs;
   List.rev !obs
-;;
-
-(* ── Canonical preset label invariant ─────────────────────── *)
-
-(* Removed aliases and non-canonical provider names must not resolve silently
-   now that [capabilities_for_provider_label] accepts only canonical
-   [Capability_preset.to_string] spellings. *)
-let%test "capabilities_for_provider_label: removed aliases are rejected" =
-  let removed = [ "openai"; "glm-coding"; "xai"; "mistral" ] in
-  List.for_all (fun l -> Option.is_none (capabilities_for_provider_label l)) removed
-;;
-
-(* Every declared canonical preset label is reachable — derived from
-   [Capability_preset.labels] so adding a constructor keeps this check in sync. *)
-let%test "capabilities_for_provider_label: all declared labels resolve" =
-  List.for_all
-    (fun l -> Option.is_some (capabilities_for_provider_label l))
-    Capability_preset.labels
-;;
-
-(* Every label resolves to a distinct capability fingerprint unless
-   explicitly aliased. Catches accidental capability merging. *)
-let%test
-    "capabilities_for_provider_label: no accidental aliasing across distinct providers"
-  =
-  let non_aliased = [ "anthropic"; "gemini"; "ollama"; "kimi"; "nvidia" ] in
-  let fingerprints =
-    List.filter_map
-      (fun l ->
-         match capabilities_for_provider_label l with
-         | Some c ->
-           Some
-             ( c.supports_tools
-             , c.supports_reasoning
-             , c.emits_usage_tokens
-             , c.max_context_tokens
-             , c.max_output_tokens
-             , c.thinking_control_format )
-         | None -> None)
-      non_aliased
-  in
-  (* Each non-aliased provider should have at least one distinguishing field *)
-  let n = List.length fingerprints in
-  n = List.length non_aliased
 ;;

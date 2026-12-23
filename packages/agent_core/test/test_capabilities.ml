@@ -1737,13 +1737,7 @@ let test_example_manifest_base_labels_are_canonical () =
            if model_id <> "gpt-5.3-codex-spark"
            then
              check bool (Printf.sprintf "expected base for %s" model_id) true false
-         | Some preset ->
-           let label = Capability_preset.to_string preset in
-           check
-             bool
-             (Printf.sprintf "base label resolves for %s: %s" model_id label)
-             true
-             (Option.is_some (Capabilities.capabilities_for_provider_label label)))
+         | Some _ -> ())
       entries
 ;;
 
@@ -2756,10 +2750,8 @@ let test_mimo_provider_capabilities () =
     "preserves reasoning on tool turns only"
     true
     (c.reasoning_replay_override = Capabilities.Force_drop_without_tool_preserve_with_tool);
-  match Capabilities.capabilities_for_provider_label "mimo" with
-  | Some via_label ->
-    check bool "provider label resolves MiMo preset" true (via_label == c)
-  | None -> fail "mimo provider label should resolve"
+  check bool "the preset is this record" true
+    (Capability_profile.capabilities_of_preset Capability_preset.Mimo == c)
 ;;
 
 let test_openai_compat_reasoning_records_have_explicit_control () =

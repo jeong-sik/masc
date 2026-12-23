@@ -41,7 +41,7 @@
 | `gemini_capabilities` | 717 | default | 17 |
 
 `default_capabilities` 를 빼면 필드 대입이 109개다. 그중 85개는 `default_capabilities` 와 값이 다르다.
-라벨은 `capabilities_for_provider_label` (`capabilities.ml:802`) 이 preset 으로 바꾼다. 카탈로그의 `base` 와 `[[providers]]` 의 `capabilities_base` 가 이 라벨을 쓴다.
+라벨은 `Capability_preset.of_string` 이 preset 으로 읽고, 그 값은 `capabilities_of_preset` 이 준다. 카탈로그의 `base` 와 `[[providers]]` 의 `capabilities_base` 가 이 라벨을 쓴다.
 
 `openrouter_capabilities` 를 받는 행은 없다. OpenRouter 13행은 모두 `base = "openai_chat_extended"` 와 자기 `accepted_reasoning_efforts` 를 적는다. 이 preset 은 행이 없는 config(1.6)에서만 쓰인다.
 
@@ -192,7 +192,7 @@ OpenAI 호환 wire 에서 일반 경로는 `ollama_cloud_v1` 을 얹는다. `thi
 ### 2.1 앞선 결정과의 관계
 
 - **RFC-AC-018 §3·Phase 2** — "lookup 이 `None` 이면 typed `Unknown_model` 오류" 로 정했다. 3.e 가 이 결정을 끝낸다.
-- **RFC-AC-023 §3.2** — silent default 를 없애고 `Capability_unknown` 오류를 내기로 정했다 (RESOLVED). **§3.3** — `capabilities_for_provider_label` 을 없애기로 정했다 (RESOLVED). 3.d 가 이 둘을 실행한다.
+- **RFC-AC-023 §3.2** — silent default 를 없애고 `Capability_unknown` 오류를 내기로 정했다 (RESOLVED). 3.d 가 이것을 실행한다. **§3.3** — `capabilities_for_provider_label` 을 없애기로 정했다 (RESOLVED, 반영됨).
   다만 §3.3 은 대신 `model_family_default_caps : Model_family.t -> model_caps` 를 코드에 두자고 한다. 이 RFC 는 이것을 받지 않는다. 계열 기본값은 지금의 preset 과 같은 종류다. 행이 필드를 빠뜨리면 계열 값이 조용히 들어간다.
   §2.2 의 `transport_caps`(wire 가 실어 나를 수 있는 것)는 원칙 3과 같은 방향이다.
 - **RFC-AC-034 §2 규칙 4** — 모르는 host·provider·model·label 은 Unknown/None/fail-closed 로 둔다. 원칙 2는 이 규칙을 조회 단위에서 필드 단위로 넓힌다.
@@ -321,7 +321,7 @@ match caller_disabled, declared with
 
 **무엇.** 근거 있는 값은 3.a·3.b 가 행에 적었고, 나머지 필드는 3.c 가 `unknown` 으로 옮겼으므로 preset 을 지운다. 3.c 가 모든 필드를 옮긴 뒤에 이 PR 을 연다. 남은 필드가 있으면 그 필드의 요청 변화가 이 PR 에 한꺼번에 몰린다.
 
-- `capabilities.ml:241-749` preset 13개, `:773-781` `capabilities_of_kind`, `:783-792` `provider_kind_alias_of_label`, `:802-818` `capabilities_for_provider_label`, `:945-984` 의 `base_label`, `capabilities.mli:197-219`·`:319-352` 공개 선언.
+- `capabilities.ml:241-749` preset 13개, `:773-781` `capabilities_of_kind`, `:783-792` `provider_kind_alias_of_label`, `:945-984` 의 `base_label`, `capabilities.mli:197-219`·`:319-352` 공개 선언.
 - `model_catalog.ml:311` 의 `base` 키, `model_provider_catalog.ml:24-25`·`:113-114`·`:199-215`·`:288-295` 의 `capabilities_base`, `capabilities_base_by_identity_kind`.
 - `capability_vocab.ml:726-752` `base_label_values`.
 - 카탈로그: `models.toml` 201행의 `base`, 공급자 25곳의 `capabilities_base`, `ollama_cloud` 의 `capabilities_base_by_identity_kind`.

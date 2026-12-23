@@ -492,9 +492,18 @@ let write_job text ~path ~steps ~enabled ~max_output_tokens =
 let is_job owner (known : job) = Schema.equal_exact_lane_owner known.owner owner
 let other_jobs state owner = List.filter (fun known -> not (is_job owner known)) state.jobs
 
-let set_job ~job ~steps ~enabled ~max_output_tokens state =
+let set_job ~(job : Schema.exact_lane_owner) ~steps ~enabled ~max_output_tokens state =
   let path = Orders.place_path (Job job) in
   let before = List.find_opt (is_job job) state.jobs in
+  (* Its table is what gives an add-on the job, so saying that it is like any
+     other puts an empty one there. *)
+  let is_given =
+    match job, before with
+    | Addon (_ : Schema.addon_lane), None ->
+      Option.is_some steps || Option.is_some enabled || Option.is_some max_output_tokens
+    | Addon (_ : Schema.addon_lane), Some _ | Builtin (_ : Standalone_lane.t), (Some _ | None) ->
+      false
+  in
   let known =
     Option.value
       before
@@ -520,13 +529,21 @@ let set_job ~job ~steps ~enabled ~max_output_tokens state =
     ; names_runtimes = known.names_runtimes && not gives_steps
     }
   in
-  if Option.is_none steps && Option.is_none enabled && Option.is_none max_output_tokens
+  if
+    (not is_given)
+    && Option.is_none steps
+    && Option.is_none enabled
+    && Option.is_none max_output_tokens
   then Ok (state, Some [])
   else (
     let+ text =
       if Option.is_some before && not (Editor.has_table state.text ~path)
       then Error (no_section path "changed")
-      else refused path (write_job state.text ~path ~steps ~enabled ~max_output_tokens)
+      else
+        refused
+          path
+          (let* text = write_job state.text ~path ~steps ~enabled ~max_output_tokens in
+           if is_given then Editor.add_table text ~path else Ok text)
     in
     ( { state with text; jobs = other_jobs state job @ that_say_something [ after ] }
     , match before with

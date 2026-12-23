@@ -191,6 +191,9 @@ val value_line : key:string -> value:value -> string
     holds a multi-line array takes every line of that array, and the comment
     after its closing bracket stays on the new line. *)
 
+val add_table : string -> path:string -> (string, refusal) result
+(** Append the header [[path]], with nothing under it, when the text has none. *)
+
 val edit_table_value :
   string -> path:string -> key:string -> value:value option ->
   (string, refusal) result

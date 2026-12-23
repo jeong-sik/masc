@@ -88,7 +88,8 @@ type change =
       ; max_output_tokens : int option option
       }
       (** Only the fields stated. The table of the job stays, with nothing in
-          it too: a job of an add-on is there by its table alone. *)
+          it too: a job of an add-on is there by its table alone. A change that
+          states a field gives the add-on its table when the file has none. *)
   | Forget_job of Runtime_schema.exact_lane_owner
     (** Takes the table of the job out of the file. *)
   | Set_media of

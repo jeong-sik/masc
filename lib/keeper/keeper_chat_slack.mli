@@ -288,7 +288,7 @@ val adapter_loop :
     [Tool_context_block] stays out of the conversation.
 
     [base_url] identifies the local server for attachment URLs. The default
-    is {!Env_config_core.masc_http_base_url}. Failed uploads and missing
+    is {!Env_config_core.masc_http_base_url_result}. Failed uploads and missing
     files never post a local URL. After a text that arrived, one message
     reports the number of missing files ({!Keeper_chat_left_out}). A missing
     file fails a media-only reply and any reply where this notice fails.

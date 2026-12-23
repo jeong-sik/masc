@@ -1,10 +1,9 @@
 (** test_json_field — Unit tests for [Json_field].
 
     Verifies the three-way [Found | Field_absent | Wrong_shape]
-    discrimination and the [to_option] / [log_wrong_shape] /
-    [require] helpers. The load-bearing case is [Wrong_shape]: the
-    legacy catch-all flattened it into [None], and these tests
-    confirm the new module preserves the diagnostic. *)
+    discrimination and the [to_option] / [require] helpers. The
+    load-bearing case is [Wrong_shape]: these tests confirm the
+    module preserves the diagnostic. *)
 
 module J = Json_field
 
@@ -85,7 +84,7 @@ let test_list_wrong_shape () =
      | Wrong_shape { expected = "list"; got = "string" } -> true
      | _ -> false)
 
-(* ── to_option / log_wrong_shape / require ───────────────────── *)
+(* ── to_option / require ─────────────────────────────────────── *)
 
 let test_to_option_collapses () =
   let json = assoc [ "k", `Int 1 ] in
@@ -95,14 +94,6 @@ let test_to_option_collapses () =
     (J.to_option (J.string json "absent"));
   Alcotest.(check (option string)) "wrong shape → None" None
     (J.to_option (J.string json "k"))
-
-let test_log_wrong_shape_returns_none () =
-  (* The log line is a side effect we don't capture here; the
-     contract is that the function returns None on Wrong_shape and
-     does not raise. *)
-  let json = assoc [ "k", `Int 1 ] in
-  Alcotest.(check (option string)) "log_wrong_shape returns None" None
-    (J.log_wrong_shape ~label:"test_log" (J.string json "k"))
 
 let test_require_errors_on_absent_and_wrong () =
   let json = assoc [ "k", `Int 1 ] in
@@ -159,7 +150,6 @@ let () =
       ( "helpers"
       , [
           Alcotest.test_case "to_option" `Quick test_to_option_collapses;
-          Alcotest.test_case "log_wrong_shape" `Quick test_log_wrong_shape_returns_none;
           Alcotest.test_case "require" `Quick test_require_errors_on_absent_and_wrong;
         ] );
       ( "yojson_safe_variants"

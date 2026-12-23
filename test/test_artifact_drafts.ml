@@ -887,7 +887,7 @@ let test_export_prechecks_media_and_ledger () =
         ~artifact_id:art.id ~format:Export_format.Docx ()
     with
     | Store.Exported { format; draft_revision; attachment; record; exports } ->
-      Alcotest.(check bool) "format docx" true (Export_format.equal format Export_format.Docx);
+      Alcotest.(check bool) "format docx" true (format = Export_format.Docx);
       Alcotest.(check int) "draft revision 0" 0 draft_revision;
       Alcotest.(check string) "durable retention" "durable"
         (Attachment_store.retention_to_wire_string attachment.retention);

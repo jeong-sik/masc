@@ -50,13 +50,10 @@ type rule = Tool_rank_laws.rule =
     [Linear] interpolates between adjacent observations,
     rounding the exact mean to the nearest float with ties to even. *)
 
-val percentile_in_place : rule -> Tool_rank_laws.percentile -> t -> float option
-(** Select one position, rearranging the collection's internal storage.
-    Requires exclusive access. Empty populations give [None]. *)
-
 val summary_in_place : rule -> tail:Tool_rank_laws.percentile -> t -> summary option
-(** Select the median, tail and maximum under the same ownership rules.
-    Both operations preserve all observations and accept subsequent writes. *)
+(** Select the median, tail and maximum, rearranging the collection's internal
+    storage. Requires exclusive access. All observations are kept and later
+    writes are accepted. Empty populations give [None]. *)
 
 type nearest_ranks = { p50 : float; p95 : float; p99 : float; max_value : float }
 

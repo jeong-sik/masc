@@ -54,21 +54,14 @@ let mkdir_if_missing path =
   if not (Sys.file_exists path) then Unix.mkdir path 0o755
 ;;
 
-let test_resolve_voice_aliases () =
-  let elevenlabs = Option.get (Voice.resolve_adapter "elevenlabs") in
-  check string "elevenlabs alias" "elevenlabs-direct" elevenlabs.canonical_name;
-  let openai_compat = Option.get (Voice.resolve_adapter "openai_compat") in
-  check string "openai compat alias" "voice-openai-compat" openai_compat.canonical_name
-;;
-
 let test_voice_auth_env_resolution () =
-  let elevenlabs = Option.get (Voice.resolve_adapter "elevenlabs-direct") in
+  let elevenlabs = Voice.adapter_for_endpoint_kind Voice_config.Elevenlabs_direct in
   check
     (option string)
     "elevenlabs auth env"
     (Some "ELEVENLABS_API_KEY")
     (Voice.auth_env_name elevenlabs);
-  let openai_compat = Option.get (Voice.resolve_adapter "voice-openai-compat") in
+  let openai_compat = Voice.adapter_for_endpoint_kind Voice_config.Openai_compat in
   check
     (option string)
     "endpoint override auth env"
@@ -988,8 +981,7 @@ let () =
   run
     "voice_runtime_overlay"
     [ ( "adapter"
-      , [ test_case "resolve voice aliases" `Quick test_resolve_voice_aliases
-        ; test_case "voice auth env resolution" `Quick test_voice_auth_env_resolution
+      , [ test_case "voice auth env resolution" `Quick test_voice_auth_env_resolution
         ; test_case
             "default agent voices are config driven"
             `Quick

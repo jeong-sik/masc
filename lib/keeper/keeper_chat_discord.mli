@@ -94,7 +94,7 @@ val adapter_loop :
       channel.
 
     [base_url] identifies the local server for attachment URLs. The default
-    is {!Env_config_core.masc_http_base_url}. An image merely quoted in
+    is {!Env_config_core.masc_http_base_url_result}. An image merely quoted in
     answer text cannot authorize a local upload. Restarts and a terminal
     external post suppress pending rich messages.
 

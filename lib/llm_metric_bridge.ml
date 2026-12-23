@@ -243,17 +243,6 @@ let emit_reported_tokens
   emit_usage_details ~provider ~model_id ?response_model ?request_stream ?input_tokens ?output_tokens ()
 ;;
 
-let emit_token_usage ~provider ~model_id ~input_tokens ~output_tokens =
-  emit_reported_tokens
-    { provider
-    ; model_id
-    ; response_model = None
-    ; request_stream = None
-    ; input_tokens = Some input_tokens
-    ; output_tokens = Some output_tokens
-    }
-;;
-
 let emit_tool_calls ~provider ~model_id ~count =
   if count > 0 then
     inc_counter

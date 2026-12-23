@@ -47,7 +47,6 @@ type stt_request =
   ; file_field : string * string
   }
 
-val resolve_adapter : string -> adapter option
 val adapter_for_endpoint_kind : Voice_config.endpoint_kind -> adapter
 (** The adapter a kind names. Endpoint resolution uses this same mapping;
     endpoint ids never override the declared transport. *)

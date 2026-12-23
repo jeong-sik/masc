@@ -25,6 +25,71 @@ let rec trivial e = match e.exp_desc with
   | _ -> None
 let sigs = ch "signatures"
 let sites = ch "sites" and defs = ch "defs"
+let gdef = ch "gdef" and gedge = ch "gedge" and gmod = ch "gmod" and gsig = ch "gsig"
+(* 정의 하나하나를 점으로, 그 안에서 부르는 이름을 선으로 적는다 *)
+let from_tag = function Unit_info.Intf -> "i" | Unit_info.Impl -> "m"
+let uid3 (u : Shape.Uid.t) = match u with Item { comp_unit; id; from } -> Some (comp_unit, string_of_int id, from_tag from) | _ -> None
+let rec sig_rows me tag path (sg : Types.signature) = List.iter (fun (i : Types.signature_item) -> match i with
+  | Sig_value (id, vd, _) -> (match uid3 vd.val_uid with Some (cu, i, f) -> row gsig [ me; tag; path ^ Ident.name id; cu; i; f ] | None -> ())
+  | Sig_module (id, _, md, _, _) -> (match md.md_type with Mty_signature sg -> sig_rows me tag (path ^ Ident.name id ^ ".") sg | _ -> ())
+  | _ -> ()) sg
+(* 정의가 함수가 아니고 안에서 무엇을 부르면, 그 모듈이 붙는 순간 실행된다 *)
+let rec runs e = match e.exp_desc with
+  | Texp_function _ | Texp_ident _ | Texp_constant _ | Texp_lazy _ -> false
+  | Texp_construct (_, _, l) -> List.exists runs l
+  | Texp_tuple l -> List.exists (fun (_, e) -> runs e) l
+  | Texp_record { fields; extended_expression; _ } -> Array.exists (fun (_, d) -> match d with Overridden (_, e) -> runs e | Kept _ -> false) fields || Option.fold ~none:false ~some:runs extended_expression
+  | Texp_variant (_, e) -> Option.fold ~none:false ~some:runs e
+  | Texp_let (_, vbs, b) -> List.exists (fun vb -> runs vb.vb_expr) vbs || runs b
+  | _ -> true
+let graph me (s : structure) =
+  let key = ref "init" in
+  let seen = Hashtbl.create 64 in
+  let edge cu i f name = let k = !key, cu, i, f in if not (Hashtbl.mem seen k) then (Hashtbl.replace seen k (); row gedge [ me; !key; cu; i; f; name ]) in
+  let expr sub e =
+    (match e.exp_desc with
+     | Texp_ident (p, _, vd) -> (match uid3 vd.val_uid with Some (cu, i, f) -> edge cu i f (Path.last p) | None -> ())
+     | _ -> ()); Tast_iterator.default_iterator.expr sub e in
+  let rec used m = match m.mod_desc with
+    | Tmod_ident (p, _) -> row gmod [ me; !key; Path.name p ]
+    | Tmod_constraint (m, _, _, _) -> used m | _ -> () in
+  let module_expr sub m = (match m.mod_desc with
+    | Tmod_apply (f, a, _) -> used f; used a | Tmod_apply_unit f -> used f | _ -> ()); Tast_iterator.default_iterator.module_expr sub m in
+  let expr sub e = (match e.exp_desc with Texp_pack m -> used m | _ -> ()); expr sub e in
+  let it = { Tast_iterator.default_iterator with expr; module_expr } in
+  let rec names (type k) (p : k general_pattern) = match p.pat_desc with
+    | Tpat_var (id, _, uid) -> [ Ident.name id, uid ]
+    | Tpat_alias (p, id, _, uid, _) -> (Ident.name id, uid) :: names p
+    | Tpat_tuple l -> List.concat_map (fun (_, p) -> names p) l
+    | Tpat_construct (_, _, l, _) -> List.concat_map names l
+    | Tpat_record (l, _) -> List.concat_map (fun (_, _, p) -> names p) l
+    | Tpat_value p -> names (p :> value general_pattern)
+    | _ -> [] in
+  let rec items path l = List.iter (item path) l
+  and item path i = match i.str_desc with
+    | Tstr_value (_, vbs) -> List.iter (fun vb ->
+        let l = i.str_loc.loc_start.pos_cnum and v = vb.vb_loc in
+        (match names vb.vb_pat with
+         | [] -> key := "init"
+         | ns -> key := Printf.sprintf "%d" v.loc_start.pos_cnum;
+           List.iter (fun (n, u) -> match uid3 u with
+             | Some (_, id, _) -> row gdef [ me; !key; path ^ n; id; string_of_int v.loc_start.pos_lnum; string_of_int v.loc_end.pos_lnum;
+                 string_of_int v.loc_start.pos_cnum; string_of_int v.loc_end.pos_cnum; string_of_int l; (if runs vb.vb_expr then "run" else "-") ]
+             | None -> ()) ns);
+        it.expr it vb.vb_expr; key := "init") vbs
+    | Tstr_module mb -> modu (path ^ Option.fold ~none:"_" ~some:Ident.name mb.mb_id ^ ".") mb.mb_expr
+    | Tstr_recmodule l -> List.iter (fun mb -> modu (path ^ Option.fold ~none:"_" ~some:Ident.name mb.mb_id ^ ".") mb.mb_expr) l
+    | Tstr_include { incl_mod = { mod_desc = Tmod_ident _; _ }; _ } -> ()
+    | Tstr_include { incl_mod = { mod_desc = Tmod_constraint ({ mod_desc = Tmod_ident _; _ }, _, _, _); _ }; _ } -> ()
+    | Tstr_include d -> modu path d.incl_mod
+    | _ -> key := "init"; it.structure_item it i
+  and modu path m = match m.mod_desc with
+    | Tmod_structure s -> items path s.str_items
+    | Tmod_constraint (m, _, _, _) -> modu path m
+    | Tmod_functor (_, m) -> modu path m
+    | Tmod_ident _ -> ()
+    | _ -> key := "init"; it.module_expr it m in
+  items "" s.str_items; sig_rows me "m" "" s.str_type
 (* 나눌 파일의 모듈 이름. 이 모듈에 정의된 이름을 가리키는 자리를 바이트 위치까지 적는다. *)
 let targets = String.split_on_char ',' (Option.value ~default:"" (Sys.getenv_opt "SPLIT_TARGETS"))
 let is_target cu = List.exists (fun t -> t <> "" && (cu = t || ends cu ("__" ^ t))) targets
@@ -136,7 +201,7 @@ let () =
       let open_description sub (o : open_description) = (let p, lid = o.open_expr in path_site lid.loc "o" p); Tast_iterator.default_iterator.open_description sub o in
       let it = { Tast_iterator.default_iterator with expr; pat; value_binding; module_expr; module_type; typ; open_description } in
       (match cmt.cmt_annots with
-       | Implementation s -> it.structure it s;
+       | Implementation s -> graph me s; it.structure it s;
          (* 2,000줄이 넘는 파일은 숨은 값까지 추론된 타입을 적어 둔다: 나눌 때 .mli 를 쓰려고 *)
          let last_line = List.fold_left (fun m i -> max m i.str_loc.loc_end.pos_lnum) 0 s.str_items in
          if last_line >= 2000 then
@@ -154,7 +219,7 @@ let () =
                   | t when List.exists (ends t) [ "ref"; "Hashtbl.t"; "Atomic.t"; "Mutex.t"; "Queue.t"; "Condition.t"; "Buffer.t" ] || ends t ".t" ->
                     row globals [ at vb.vb_loc; t; (match vb.vb_pat.pat_desc with Tpat_var (id, _, _) -> Ident.name id | _ -> "_") ] | _ -> ())
                | _ -> ()) vbs | _ -> ()) s.str_items
-       | Interface s -> it.signature it s; List.iter (fun i -> match i.sig_desc with
+       | Interface s -> sig_rows me "i" "" s.sig_type; it.signature it s; List.iter (fun i -> match i.sig_desc with
            | Tsig_value vd -> (match uid_key vd.val_val.val_uid with
                | Some (cu, id) -> row exports [ me; vd.val_name.txt; string_of_int id; at vd.val_loc ] | None -> ()) | _ -> ()) s.sig_items
        | _ -> ());
@@ -175,4 +240,4 @@ let () =
       if is_target me || Hashtbl.length names > 0 then (match cmt.cmt_annots with
         | Implementation s -> def_rows "ml" s.str_type | Interface s -> def_rows "mli" s.sig_type | _ -> ());
       Hashtbl.iter (fun (k, cu, id, n) c -> row refs [ me; k; cu; string_of_int id; n; string_of_int c ]) tally) files;
-  List.iter close_out [ refs; exports; fragile; dropped; handlers; strcmp; polyeq; globals; units; includes; sigs; sites; defs ]
+  List.iter close_out [ refs; exports; fragile; dropped; handlers; strcmp; polyeq; globals; units; includes; sigs; sites; defs; gdef; gedge; gmod; gsig ]

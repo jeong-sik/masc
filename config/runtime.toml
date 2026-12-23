@@ -89,7 +89,8 @@ stall_retry_interval_sec = 10.0
 # keeps. A chat operation waiting on its checkpoint is not a restart and is
 # not counted.
 stall_retry_max = 10
-# Largest batch one Keeper cycle processes, from 10 to 2000.
+# Keeper queues one server maintenance pass recovers deliveries for, from 10
+# to 2000. It does not size a turn.
 batch_limit = 200
 # Sampling temperature a Keeper turn sends when neither its step nor the
 # catalog row of its model states one, from 0.0 to 2.0.

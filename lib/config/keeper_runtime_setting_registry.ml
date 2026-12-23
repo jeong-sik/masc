@@ -109,6 +109,7 @@ let display_file_float value =
 ;;
 
 let unset_display = "(none)"
+let derived_display = "(derived)"
 
 let display_string_option = function
   | Some value -> value
@@ -125,6 +126,7 @@ let is_unset_display (raw : string) : bool =
   let trimmed = String.trim raw in
   String.equal trimmed ""
   || String.equal trimmed unset_display
+  || String.equal trimmed derived_display
   || String.equal trimmed provider_default_display
 ;;
 
@@ -644,9 +646,9 @@ let all =
       ~env_name:Env_config_keeper.KeeperTurn.batch_limit_env
       ~toml_key:Env_config_keeper.KeeperTurn.batch_limit_toml_key
       ~value_kind:(Integer Number_unit.Count)
-      ~consumers:[ "Keeper_config.keeper_batch_limit"; "Keeper unified turn" ]
+      ~consumers:[ "Keeper_config.keeper_batch_limit"; "Server transition outbox recovery" ]
       ~category:Turn
-      "Maximum batch size processed by one keeper cycle"
+      "Keeper queues one server maintenance pass recovers deliveries for; it does not size a turn"
   ; shipped_file_setting
       ~range:
         (float_range
@@ -1321,7 +1323,7 @@ let all =
       ~env_name:Env_config_core.http_base_url_name
       ~exposure:(Toml_only Env_config_core.http_base_url_toml_key)
       ~value_kind:String
-      ~default:"(derived)"
+      ~default:derived_display
       ~consumers:
         [ "Server_bootstrap_http listener config"
         ; "Server_accounts login client preflight"
@@ -1841,7 +1843,7 @@ let all =
       ~env_name:"MASC_KEEPER_MICROVM_DNS"
       ~exposure:(Toml_only "sandbox.microvm_dns")
       ~value_kind:String
-      ~default:"(the host's first resolver)"
+      ~default:unset_display
       ~consumers:[ "Keeper_turn_sandbox_runtime microvm boot" ]
       ~category:Sandbox
       "Nameserver (an IP address) handed to a microVM guest on the default network. \

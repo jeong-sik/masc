@@ -87,13 +87,9 @@ val split_dotted_key_segments : string -> string list
 val split_table_key : string -> string * string
 val is_secret_key : string -> bool
 val redact_value_secrets : string -> string
-val collect_provider_ids_union : string list -> (string, unit) Hashtbl.t
 val group_file_has_header : string -> bool
 
-val classify_runtime_key_reload_scope :
-  ?known_provider_ids:(string, unit) Hashtbl.t ->
-  string ->
-  reload_scope
+val classify_runtime_key_reload_scope : string -> reload_scope
 
 val parse_target :
   target:string option ->
@@ -120,25 +116,10 @@ val registry_default_value :
     [Val_null] for one that reads as unset (["(none)"]). [Error] carries text
     the row's kind cannot read, such as a phrase in place of a number. *)
 
-(** What a runtime field belongs to, read from its TOML table. A binding is
-    the [[<provider>.<model>]] table that makes a provider serve a model. A
-    section is any other table, named by its id. *)
+(** What a runtime field belongs to, read from its TOML table. A section is any
+    table with no kind of its own, named by its id. *)
 type entity =
   | Provider of string
-  | Model of string
-  | Binding of
-      { provider : string
-      ; model : string
-      ; model_table : string option
-        (** The [[models.<table>]] of the models this binding table serves:
-            the runtime's own bindings decide it, so a key the file names by
-            an expanded id ([base-low]) and a key whose [efforts] reach
-            models of another table both stand with the right table. A
-            table whose bindings reach several model tables names the table
-            of its first binding. [None] when its bindings name no declared
-            model or the file's runtime config does not parse. *)
-      }
-  | Lane of string
   | Exact_lane of string
   | Addon_lane of string
   | Ssh_pool of string

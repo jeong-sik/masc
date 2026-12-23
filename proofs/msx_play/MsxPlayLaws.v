@@ -259,15 +259,15 @@ End Keys.
 Record disks (id image : Type) := { inside : id; written : image; shelf : list (id * image) }.
 Arguments inside {id image}. Arguments written {id image}. Arguments shelf {id image}.
 
-(** One after the other. The first that fails is the last. *)
-Inductive step (id image : Type) :=
-  | Try_on_a_copy (with_disk : image)
+(** One after the other. The first that fails is the last. [copy]: the machine
+    that has the other disk in its drive. *)
+Inductive step (machine id image : Type) :=
   | Back_up
-  | Go_on_with_the_copy (now : disks id image).
-Arguments Try_on_a_copy {id image}. Arguments Back_up {id image}. Arguments Go_on_with_the_copy {id image}.
+  | Go_on_with (copy : machine) (now : disks id image).
+Arguments Back_up {machine id image}. Arguments Go_on_with {machine id image}.
 
 Section Drive.
-Context {id image : Type}.
+Context {machine id image : Type}.
 Variable same : id -> id -> bool.
 
 Fixpoint kept (which : id) (on : list (id * image)) : option image :=
@@ -285,14 +285,16 @@ Definition put_in (which : id) (from_file : image) (now : disks id image) : disk
      written := match kept which all with Some left_as => left_as | None => from_file end;
      shelf := without which all |}.
 
-(** No disk in the drive: the game does not run from one, and there is nothing
-    to change. *)
-Definition change (which : id) (from_file : image) (now : option (disks id image)) : option (list (step id image)) :=
+(** The disk to try on a copy of the machine, and what is done when the copy
+    takes it. No disk in the drive: the game does not run from one, and there is
+    nothing to change. *)
+Definition change (which : id) (from_file : image) (now : option (disks id image))
+  : option (image * (machine -> list (step machine id image))) :=
   match now with
   | None => None
   | Some now =>
     let next := put_in which from_file now in
-    Some [Try_on_a_copy (written next); Back_up; Go_on_with_the_copy next]
+    Some (written next, fun copy => [Back_up; Go_on_with copy next])
   end.
 
 Hypothesis same_is_equal : forall a b, same a b = true <-> a = b.
@@ -334,35 +336,37 @@ Proof.
   - destruct (on_disk any now); reflexivity.
 Qed.
 
-(** The machine, and the backup, while the steps are done one after the other.
-    [works] says which of them do. *)
-Fixpoint done_in_turn (works : step id image -> bool) (steps : list (step id image))
-    (now : disks id image) (backup : option (disks id image)) : disks id image * option (disks id image) :=
+(** The game that runs, and the backup, while the steps are done one after the
+    other. [works] says which of them do. *)
+Fixpoint done_in_turn (works : step machine id image -> bool) (steps : list (step machine id image))
+    (running : machine * disks id image) (backup : option (machine * disks id image))
+  : (machine * disks id image) * option (machine * disks id image) :=
   match steps with
-  | [] => (now, backup)
+  | [] => (running, backup)
   | one :: rest =>
     if works one then
       match one with
-      | Try_on_a_copy _ => done_in_turn works rest now backup
-      | Back_up => done_in_turn works rest now (Some now)
-      | Go_on_with_the_copy next => done_in_turn works rest next backup
+      | Back_up => done_in_turn works rest running (Some running)
+      | Go_on_with copy now => done_in_turn works rest (copy, now) backup
       end
-    else (now, backup)
+    else (running, backup)
   end.
 
-(** Either the machine goes on as it was, or the disk was changed and the game
-    from before the change is in the backup. *)
+(** Either the game goes on as it was, or the disk that was tried is in the
+    drive and the game from before the change is in the backup. *)
 Theorem a_disk_change_leaves_a_way_back :
-  forall which from_file now steps works backup,
-    change which from_file (Some now) = Some steps ->
-    fst (done_in_turn works steps now backup) = now
-    \/ (fst (done_in_turn works steps now backup) = put_in which from_file now
-        /\ snd (done_in_turn works steps now backup) = Some now).
+  forall which from_file now tried and_then,
+    change which from_file (Some now) = Some (tried, and_then) ->
+    tried = written (put_in which from_file now)
+    /\ forall game copy works backup,
+         fst (done_in_turn works (and_then copy) (game, now) backup) = (game, now)
+         \/ (fst (done_in_turn works (and_then copy) (game, now) backup) = (copy, put_in which from_file now)
+             /\ snd (done_in_turn works (and_then copy) (game, now) backup) = Some (game, now)).
 Proof.
-  intros which from_file now steps works backup H. unfold change in H. injection H as <-. cbn [done_in_turn].
-  destruct (works (Try_on_a_copy (written (put_in which from_file now)))); [|left; reflexivity].
+  intros which from_file now tried and_then H. unfold change in H. injection H as <- <-. split; [reflexivity|].
+  intros game copy works backup. cbn [done_in_turn].
   destruct (works Back_up); [|left; reflexivity].
-  destruct (works (Go_on_with_the_copy (put_in which from_file now))); [|left; reflexivity].
+  match goal with |- context [works (Go_on_with ?c ?n)] => destruct (works (Go_on_with c n)) end; [|left; reflexivity].
   right. split; reflexivity.
 Qed.
 

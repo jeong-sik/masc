@@ -1378,7 +1378,7 @@ for line in sys.stdin:
         opened = {"jsonrpc": "2.0", "id": req_id, "result": {
             "sessionId": "silent-agy", "modes": {"currentModeId": "default"},
             "models": {"currentModelId": "gemini-fixture"}}}
-        if scenario == "burst-select":
+        if scenario in ("burst-select", "burst-menu-select"):
             opened["result"]["models"] = {"currentModelId":"other",
                 "availableModels":[{"modelId":"gemini-fixture"}]}
         if scenario == "burst-initial":
@@ -1388,11 +1388,24 @@ for line in sys.stdin:
         changed = {"jsonrpc": "2.0", "method": "session/update", "params": {
             "sessionId": sid, "update": {"sessionUpdate": "config_option_update",
                 "configOptions": [{"id": "model", "category": "model", "currentValue": model}]}}}
+        messages = [opened, changed]
+        if scenario.startswith("burst-menu-"):
+            initial = "" if scenario == "burst-menu-cleared" else "other"
+            opened["result"]["configOptions"] = [
+                {"id": "model", "category": "model", "currentValue": initial}]
+            if scenario == "burst-menu-corrected":
+                changed["params"]["update"]["configOptions"][0]["currentValue"] = "gemini-fixture"
+            else:
+                messages = [opened]
+            messages.append({"jsonrpc": "2.0", "method": "session/update", "params": {
+                "sessionId": sid, "update": {"sessionUpdate": "config_option_update",
+                    "configOptions": [{"id": "thought_level", "category": "thought_level",
+                                       "currentValue": "high"}]}}})
         # A host can write the response and refresh together, before the
         # awaiting caller has had any opportunity to install a subscriber.
-        sys.stdout.write(json.dumps(opened) + "\n" + json.dumps(changed) + "\n")
+        sys.stdout.write("".join(json.dumps(item) + "\n" for item in messages))
         sys.stdout.flush()
-    elif method == "session/set_model" and scenario == "burst-select":
+    elif method == "session/set_model" and scenario in ("burst-select", "burst-menu-select"):
         assert msg["params"]["modelId"] == "gemini-fixture"
         send({"jsonrpc":"2.0", "method":"session/update", "params":{
               "sessionId":"silent-agy", "update":{"sessionUpdate":"config_option_update",
@@ -1780,6 +1793,12 @@ let () =
             (fun () ->
                check_guarded_acp_before_send "burst-select" true;
                check_guarded_acp_before_send "burst-initial" true)
+        ; test_case "an effort refresh cannot erase a conflicting initial selection" `Quick
+            (fun () ->
+               check_guarded_acp_before_send "burst-menu-conflict" false;
+               check_guarded_acp_before_send "burst-menu-cleared" false;
+               check_guarded_acp_before_send "burst-menu-corrected" true;
+               check_guarded_acp_before_send "burst-menu-select" true)
         ; test_case "a lowered effort cannot disappear in an empty selection receipt" `Quick
             (fun () ->
                check_guarded_acp_before_send "clamp-high" true;

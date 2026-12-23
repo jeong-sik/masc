@@ -2824,7 +2824,7 @@ type rpc_response =
    Once the caller takes it, selection RPCs handle deliberate changes.
    Between them an unexpected switch must prevent a prompt. *)
 type selection_phase =
-  | Initial_menu of session_info
+  | Initial_menu of session_info * (string * string option) option
   | Awaiting_prompt
   | Selection_changed
 
@@ -4522,6 +4522,14 @@ let model_report ~driver options =
   Option.map option_model (find_model_option ~driver options)
 ;;
 
+(* A partial refresh can retire a model option without withdrawing the
+   selection. Retain only the observed ID and value, never its old menu. *)
+let model_choice ~driver ?previous options =
+  match find_model_option ~driver options with
+  | Some option -> Some (option.id, option_model option)
+  | None -> previous
+;;
+
 (* An ACP host can report the family and the effort separately, in either
    order. Track the value without restoring expired options to the menu. *)
 let effort_report ~driver options =
@@ -4599,12 +4607,13 @@ let watch_until_prompt t ~expected ~refuse result =
     in
     let advance phase options =
       match phase with
-      | Initial_menu state ->
-        Initial_menu (session_after_event ~driver state (Config_options_updated options))
+      | Initial_menu (state, previous) ->
+        let state = session_after_event ~driver state (Config_options_updated options) in
+        Initial_menu (state, model_choice ~driver ?previous options)
       | Awaiting_prompt -> if accepts options then Awaiting_prompt else Selection_changed
       | Selection_changed -> Selection_changed
     in
-    let phase = Initial_menu (initial_session ~driver info) in
+    let phase = Initial_menu (initial_session ~driver info, model_choice ~driver info.config_options) in
     with_state_lock t (fun () ->
       Hashtbl.replace t.selection_watches info.session_id { advance; phase; refuse })
 ;;
@@ -4680,6 +4689,7 @@ let observe_options_during ?required_choice ?(on_model_unavailable = Fun.id) t (
 let apply_session_options
       ?(require_model = false)
       ?on_model_unavailable
+      ?opening_choice
       t
       (info : session_info)
       ~mode
@@ -4688,9 +4698,7 @@ let apply_session_options
   =
   let guarded = require_model && Option.is_some on_model_unavailable in
   let on_model_unavailable = Option.value on_model_unavailable ~default:Fun.id in
-  let initial_choice =
-    Option.map (fun (option : config_option) -> option.id, option_model option)
-      (find_model_option ~driver:t.driver info.config_options) in
+  let initial_choice = model_choice ~driver:t.driver ?previous:opening_choice info.config_options in
   let* info, active_choice =
     match Option.map String.trim mode with
     | None | Some "" -> Ok (info, initial_choice)
@@ -4922,15 +4930,16 @@ let new_session
       ~params
         ~decoder:{ decode = parse_session_info }
   in
-  let opened = with_state_lock t (fun () ->
+  let opened, opening_choice = with_state_lock t (fun () ->
     match Hashtbl.find_opt t.selection_watches info.session_id with
-    | Some ({ phase = Initial_menu state; _ } as watch) ->
+    | Some ({ phase = Initial_menu (state, choice); _ } as watch) ->
       watch.phase <- Awaiting_prompt;
-      state
+      state, choice
     | None | Some { phase = Awaiting_prompt | Selection_changed; _ } ->
-      initial_session ~driver:t.driver info) in
+      initial_session ~driver:t.driver info, None) in
   let merged = session_catalog t opened in
-  match apply_session_options ~require_model ?on_model_unavailable t merged ~mode ~model ~effort with
+  match apply_session_options ~require_model ?on_model_unavailable ?opening_choice
+          t merged ~mode ~model ~effort with
   | Ok _ as ok -> ok
   | Error _ as error ->
     with_state_lock t (fun () -> Hashtbl.remove t.selection_watches info.session_id);

@@ -2,7 +2,6 @@ type t =
   | Agents_sessions_rename
   | Agents_sessions_set_status
   | Apps_connections_open
-  | Assistant_threads_set_suggested_prompts
   | Auth_test
   | Bots_info
   | Chat_append_stream
@@ -30,7 +29,6 @@ let name = function
   | Agents_sessions_rename -> "agents.sessions.rename"
   | Agents_sessions_set_status -> "agents.sessions.setStatus"
   | Apps_connections_open -> "apps.connections.open"
-  | Assistant_threads_set_suggested_prompts -> "assistant.threads.setSuggestedPrompts"
   | Auth_test -> "auth.test"
   | Bots_info -> "bots.info"
   | Chat_append_stream -> "chat.appendStream"

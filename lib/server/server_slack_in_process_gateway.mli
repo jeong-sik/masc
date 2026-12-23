@@ -16,7 +16,7 @@
        ({!Server_slack_sender_gate}). A guest's message enters the Keeper's
        chat queue under that invitation's registration. Only the same
        registration joins a thread. A guest cannot use a fork or the
-       owner's context and prompts.
+       owner's context.
 
     A saved message can start a turn only under its original owner
     registration or guest invitation. A reaction requires the original
@@ -137,12 +137,6 @@ module For_testing : sig
     ?user_directory:Slack_user_directory.t ->
     ?bot_user_id:string ->
     context_cache:Slack_context_cache.t ->
-    ?set_suggested_prompts:
-      (token:string ->
-       channel_id:string ->
-       title:string option ->
-       prompts:Slack_chat_stream.suggested_prompt list ->
-       (unit, Slack_chat_stream.error) result) ->
     ?approval_registry:Keeper_tool_approval_registry.t ->
     ?approval_late_store:Keeper_late_approval.t ->
     ?approval_operator_keeper_authorized:bool ->
@@ -203,15 +197,6 @@ module For_testing : sig
       Each invitation has its own registration.
       Other replies are ambient. [post_ephemeral] catches
       what the writer is told, as in {!submit_event}. *)
-
-  val suggested_prompts_for_keeper :
-    keeper_name:string ->
-    context_entities:Slack_gateway_state.app_context_entity list ->
-    current_task_id:string option ->
-    board_interests:string list ->
-    string * Slack_chat_stream.suggested_prompt list
-  (** Pure builder for Keeper-tailored [assistant.threads.setSuggestedPrompts]
-      starters, exposed for unit tests. *)
 
   val resolve_event_identity :
     ?user_directory:Slack_user_directory.t ->

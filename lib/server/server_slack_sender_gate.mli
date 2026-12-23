@@ -4,8 +4,8 @@
     what the writer is told.
 
     The registered owner can reach the Keeper through a turn or the
-    ambient lane. Only the owner opening the app's Messages tab is
-    offered prompts that name the Keeper's work. A code guest (RFC
+    ambient lane. Opening the app's Messages tab keeps the viewing context
+    of the owner only. A code guest (RFC
     connector-requests-and-human-approval §3.1) reaches it on the
     turn path only, as a turn of the Keeper's chat queue. Writing a direct
     message in the Messages tab is a turn. Opening the tab and the
@@ -32,8 +32,8 @@ type _ path =
           and woken on. Also a reaction on the Keeper's message, which is a
           turn but takes no guest and tells nothing. *)
   | Home : takes_no_guests path
-      (** The opener of the app's Messages tab, offered prompts that name
-          the Keeper's work. Nothing is told. *)
+      (** The opener of the app's Messages tab, whose viewing context is
+          kept for their next message. Nothing is told. *)
 
 type _ verdict =
   | Admitted : _ verdict

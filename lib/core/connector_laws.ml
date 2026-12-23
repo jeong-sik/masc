@@ -517,7 +517,6 @@ type delivery =
 | Approval_prompt of bool * bool
 | Approval_update of bool
 | Question_receipt
-| Home_suggestions
 
 (** val permit_delivery : role -> bool -> delivery -> bool **)
 
@@ -536,12 +535,7 @@ let permit_delivery who current_app what =
            | Owner_turn -> op
            | Isolated_reply -> false
            | Decline -> false)
-        | Question_receipt -> may_answer (SlackActor who)
-        | Home_suggestions ->
-          (match route_for who Observation with
-           | Owner_turn -> true
-           | Isolated_reply -> false
-           | Decline -> false))
+        | Question_receipt -> may_answer (SlackActor who))
   else false
 
 (** val permit_writer_access : role -> bool -> bool -> bool -> bool **)

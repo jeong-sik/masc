@@ -445,7 +445,8 @@ Slack 이 그룹 DM 의 멘션을 `app_mention` 으로도 보내는지는 문서
 
 | 기능 | 까닭 |
 |---|---|
-| `assistant_view`, `assistant.threads.setStatus`·`setTitle` | `assistant_view` 는 2027년 2월에 폐기된다. 두 메서드는 `agents.sessions.*` 로 바뀌었다. 제안 프롬프트를 거는 `assistant.threads.setSuggestedPrompts` 는 문서에 남아 있고 masc 가 쓴다 |
+| `assistant_view`, `assistant.threads.setStatus`·`setTitle` | `assistant_view` 는 2027년 2월에 폐기된다. 두 메서드는 `agents.sessions.*` 로 바뀌었다 |
+| `assistant.threads.setSuggestedPrompts` | 서버가 문구를 지어 보내지 않는다. 추천 질문은 manifest 의 고정 값이다(`RFC-a-slack-app-is-one-keepers-agent` §4) |
 | 옛 검색 `search.messages` | 사용자 토큰만 된다. Slack 이 Real-time Search 앱에서 쓰지 말라고 한다 |
 | 봇 토큰으로 채널 기록 읽는 도구 | 사람이 못 보는 채널을 Keeper 가 읽게 된다(`RFC-a-slack-app-is-one-keepers-agent` §4) |
 | 모달·Home 탭 | 양식 입력이 필요한 사용 사례가 아직 없다 |

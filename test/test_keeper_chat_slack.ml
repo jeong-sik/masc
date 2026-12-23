@@ -2697,30 +2697,7 @@ let test_stream_plan_mode_and_session_title_builders () =
      check bool "truncated Hangul is valid" true (String.is_valid_utf_8 truncated);
      check bool "truncated Hangul ends with ellipsis" true
        (String.ends_with ~suffix:"…" truncated)
-   | None -> fail "expected truncated Hangul title");
-  let prompts_body =
-    Slack_chat_stream.For_testing.build_set_suggested_prompts_body ~channel_id:"D123"
-      ~title:"무엇을 도와드릴까요?"
-      ~prompts:
-        [ { title = "요약"; message = "최근 대화를 요약해줘" }
-        ; { title = "  "; message = "blank title dropped" }
-        ; { title = "이슈"; message = "열린 이슈를 정리해줘" }
-        ; { title = "배포"; message = "배포 체크리스트 확인해줘" }
-        ; { title = "리뷰"; message = "PR 리뷰해줘" }
-        ; { title = "초과"; message = "5번째는 잘린다" }
-        ]
-      ()
-    |> Yojson.Safe.to_string
-  in
-  check bool "suggested prompts encodes channel_id and title" true
-    (contains prompts_body "\"channel_id\":\"D123\""
-     && contains prompts_body "\"title\":\"무엇을 도와드릴까요?\"");
-  check bool "suggested prompts omits thread_ts per agent_view docs" false
-    (contains prompts_body "\"thread_ts\"");
-  check bool "suggested prompts drops blank entries and caps at 4" true
-    (contains prompts_body "PR 리뷰해줘"
-     && not (contains prompts_body "blank title dropped")
-     && not (contains prompts_body "5번째는 잘린다"))
+   | None -> fail "expected truncated Hangul title")
 
 (* Layer 5: live Text_delta streaming coalesces bursts on cadence and appends
    only the remaining suffix + feedback buttons in chat.stopStream. *)

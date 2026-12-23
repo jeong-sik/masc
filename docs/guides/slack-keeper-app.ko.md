@@ -29,7 +29,7 @@ Slack 앱 하나가 Keeper 하나가 된다. 앱에 DM 을 보내거나 채널�
 | 권한 | 쓰는 곳 |
 |---|---|
 | `chat:write` | 답장과 스트리밍, 스레드 세션의 상태와 제목을 관리한다 |
-| `assistant:write` | 앱의 에이전트 기능과 추천 질문에 사용한다 |
+| `assistant:write` | 앱의 에이전트 기능에 사용한다 |
 | `app_mentions:read` | 채널에서 앱을 부른 글을 받는다 |
 | `im:history`, `im:read` | 앱과 나눈 DM 을 읽는다 |
 | `channels:history`, `channels:read` | 앱이 들어간 공개 채널의 글을 읽는다 |
@@ -43,8 +43,7 @@ Slack 앱 하나가 Keeper 하나가 된다. 앱에 DM 을 보내거나 채널�
 
 [Slack의 에이전트 전환 안내](https://docs.slack.dev/changelog/2026/08/20/agent-updates/)에 따라
 `features.agent_view`를 쓴다. 예전 `assistant_view`는 2027년 2월에 지원 중단 예정이다.
-[추천 질문](https://docs.slack.dev/reference/methods/assistant.threads.setSuggestedPrompts/)은
-계속 `assistant.threads.setSuggestedPrompts`로 설정하며 이 앱에서는 `thread_ts`를 보내지 않는다.
+메시지 탭에 보이는 추천 질문은 매니페스트의 `suggested_prompts`에 적힌 문구다. 바꾸려면 Slack 앱 설정에서 고친다.
 
 받는 이벤트도 매니페스트에 들어 있다.
 
@@ -54,7 +53,7 @@ Slack 앱 하나가 Keeper 하나가 된다. 앱에 DM 을 보내거나 채널�
 | `message.mpim` | 그룹 DM 의 글을 받는다. 채널처럼 앱을 부른 글과, Keeper 가 들어간 스레드의 글에 답한다 |
 | `reaction_added` | 등록된 주인이 Keeper가 쓴 글에 이모지를 달면 Keeper가 그 글의 스레드에서 턴을 연다. `trigger_policy` 가 `mention_only` 이면 열지 않는다. 다른 글의 반응은 세기만 한다 |
 | `agent_session_stopped` | 주인이 같은 스레드에서 요청한 작업을 중지한다 |
-| `app_home_opened` | 메시지 탭을 열면 추천 질문을 보인다 |
+| `app_home_opened` | 메시지 탭을 연 주인이 보고 있던 채널을 기억한다. Keeper 는 주인의 다음 글과 함께 본다 |
 | `app_context_changed` | 사람이 보고 있는 채널을 Keeper 에게 알려 준다 |
 | `agent_session_title_changed` | 대화 제목이 바뀐 것을 받는다 |
 
@@ -391,7 +390,7 @@ Rack의 설정 오류와 케이블 통과 기록에서 자세한 원인을 확�
 |---|---|---|---|
 | DM, 멘션, 참여한 스레드의 답글 | Keeper 턴 | 해당 손님과의 대화 | 본인에게만 안내 |
 | 그 밖의 채널 글 | 관찰 | 무시 | 무시 |
-| 메시지 탭을 열 때 | 추천 질문 | 무시 | 무시 |
+| 메시지 탭을 열 때 | 보고 있던 채널을 기억 | 무시 | 무시 |
 | 중지 버튼 | 같은 스레드에서 직접 요청한 작업만 중지 | 같은 초대로 직접 요청한 작업만 같은 스레드에서 중지 | 무시 |
 | 답변의 좋은 점·아쉬운 점 버튼 | 운영 지표에 반영 | 무시 | 무시 |
 | 운영 Keeper의 질문에 답하기 | 등록된 선택지로 답변 | 거절 | 거절 |

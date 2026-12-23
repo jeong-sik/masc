@@ -217,55 +217,6 @@ let rename_session ?authorize ?clock ?timeout_sec ~wait ~token ~channel_id ~thre
   Result.map ignore
     (call ?authorize ?clock ?timeout_sec ~wait ~token ~meth:Slack_web_method.Agents_sessions_rename fields)
 
-type suggested_prompt =
-  { title : string
-  ; message : string
-  }
-
-let max_suggested_prompts = 4
-
-let normalize_suggested_prompts prompts =
-  let rec take_valid remaining acc = function
-    | [] -> List.rev acc
-    | _ when remaining <= 0 -> List.rev acc
-    | { title; message } :: rest ->
-      let title = String.trim title in
-      let message = String.trim message in
-      if String.equal title "" || String.equal message "" then
-        take_valid remaining acc rest
-      else
-        take_valid (remaining - 1) ({ title; message } :: acc) rest
-  in
-  take_valid max_suggested_prompts [] prompts
-
-let suggested_prompt_json { title; message } =
-  `Assoc [ "title", `String title; "message", `String message ]
-
-let set_suggested_prompts_fields ~channel_id ?title ~prompts () =
-  let normalized = normalize_suggested_prompts prompts in
-  let title_field =
-    match title with
-    | Some value ->
-      let trimmed = String.trim value in
-      if String.equal trimmed "" then [] else [ "title", `String trimmed ]
-    | None -> []
-  in
-  [ "channel_id", `String channel_id ]
-  @ title_field
-  @ [ "prompts", `List (List.map suggested_prompt_json normalized) ]
-
-let set_suggested_prompts ?authorize ?clock ?timeout_sec ~wait ~token ~channel_id ?title
-    ~prompts () =
-  match normalize_suggested_prompts prompts with
-  | [] -> Error (Rejected { error = "empty_prompts"; messages = [] })
-  | normalized ->
-    let fields =
-      set_suggested_prompts_fields ~channel_id ?title ~prompts:normalized ()
-    in
-    Result.map ignore
-      (call ?authorize ?clock ?timeout_sec ~wait ~token
-         ~meth:Slack_web_method.Assistant_threads_set_suggested_prompts fields)
-
 type title_source = Opening_message | Rename
 
 (* Both agents.sessions methods accept 200 characters. Never shorten a
@@ -316,7 +267,4 @@ module For_testing = struct
 
   let build_rename_session_body ~channel_id ~thread_ts ~title =
     `Assoc (rename_session_fields ~channel_id ~thread_ts ~title)
-
-  let build_set_suggested_prompts_body ~channel_id ?title ~prompts () =
-    `Assoc (set_suggested_prompts_fields ~channel_id ?title ~prompts ())
 end

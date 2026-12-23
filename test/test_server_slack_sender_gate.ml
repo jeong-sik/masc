@@ -233,23 +233,18 @@ let codes_are_private_in_ambient_messages_and_guest_replies () =
 
 (* ---- the Messages tab ---- *)
 
-(* The prompts name the Keeper's work, and the viewing context is the
-   opener's: neither is offered or kept for someone the Keeper does not talk
-   to. *)
-let only_an_admitted_opener_gets_the_keepers_prompts () =
+(* The viewing context is the opener's: none is kept for someone the Keeper
+   does not talk to. *)
+let only_an_admitted_opener_leaves_a_viewing_context () =
   Rig.with_rig @@ fun rig ->
   List.iter
     (fun user_id ->
       check string (user_id ^ " is acknowledged") "observational"
         (Rig.receipt_label (rig.open_home ~user_id)))
     [ "U0STRANGER"; "U0MEMBER1" ];
-  rig.drain ();
-  check int "no prompts for the turned away" 0 !(rig.prompts_sent);
   check int "no viewing context kept for them" 0 (Slack_context_cache.length rig.context_cache);
   check string "the Admin is acknowledged" "observational"
     (Rig.receipt_label (rig.open_home ~user_id:"U0ADMIN1"));
-  rig.drain ();
-  check int "the Admin gets the prompts" 1 !(rig.prompts_sent);
   check int "and their viewing context is kept" 1 (Slack_context_cache.length rig.context_cache)
 ;;
 
@@ -391,8 +386,8 @@ let () =
             codes_are_private_in_ambient_messages_and_guest_replies
         ] )
     ; ( "messages tab"
-      , [ test_case "prompts only for an admitted opener" `Quick
-            only_an_admitted_opener_gets_the_keepers_prompts
+      , [ test_case "a viewing context only from an admitted opener" `Quick
+            only_an_admitted_opener_leaves_a_viewing_context
         ; test_case "context only for the registered viewer" `Quick
             only_the_registered_viewer_updates_context
         ] )

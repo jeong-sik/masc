@@ -1,48 +1,39 @@
 (* Goal task-634 / issue #26289 regression: the script lane's destination
    paths must be nameable by the same closed vocabulary the gate speaks.
-   [Execute_script_paths.script_destinations] names what it can speak and
-   leaves everything else to the box (Outside_vocabulary — see the
-   module header for why that is fail-OPEN, not fail-closed): naming is
-   partial, but every destination it DOES name is handed to the same
-   judge the execute path already uses for cwd and redirects
-   ([Exec_policy.validate_shell_ir_paths]'s own [validate_path_value]). *)
+   [Execute_script_paths.judge_operands] names what it can speak and leaves
+   everything else to the box (see the module header for why that is
+   fail-OPEN, not fail-closed): naming is partial, but every destination it
+   DOES name is handed to the same judge the execute path already uses for
+   cwd and redirects ([Exec_policy.validate_shell_ir_paths]'s own
+   [validate_path_value]). *)
+
+(* What the judge is asked for [text], in order: each path and whether it must
+   already be a directory. *)
+let asked_by text =
+  match Masc_exec_bash_parser.Bash.parse_string text with
+  | Masc_exec.Parsed.Parsed ir ->
+    let asked = ref [] in
+    let judge ~requires_existing_dir path =
+      asked := (path, requires_existing_dir) :: !asked;
+      Ok ()
+    in
+    (match Execute_script_paths.judge_operands ~judge ir with
+     | Ok () -> List.rev !asked
+     | Error detail -> Alcotest.failf "%s: %s" text detail)
+  | Masc_exec.Parsed.Too_complex _ | Masc_exec.Parsed.Parse_error _
+  | Masc_exec.Parsed.Parse_aborted _ -> Alcotest.failf "%s: did not parse" text
+;;
 
 let dest_test name expected text =
   Alcotest.test_case name `Quick (fun () ->
-      match Execute_script_paths.script_destinations ~limit:8 text with
-      | Destinations ds ->
-        Alcotest.(check (option (list string)))
-          name (Some expected) (Some (List.map (fun d -> d.Execute_script_paths.raw) ds))
-      | Outside_vocabulary ->
-        Alcotest.failf "%s: expected destinations %s, got Outside_vocabulary" name
-          (String.concat ", " expected))
+      Alcotest.(check (list string)) name expected (List.map fst (asked_by text)))
 ;;
 
-let outside_test name text =
-  Alcotest.test_case name `Quick (fun () ->
-      match Execute_script_paths.script_destinations ~limit:8 text with
-      | Destinations ds ->
-        Alcotest.failf "%s: expected Outside_vocabulary, got [%s]" name
-          (String.concat "; " (List.map (fun d -> d.Execute_script_paths.raw) ds))
-      | Outside_vocabulary -> ())
-;;
-
-let empty_test name text =
-  Alcotest.test_case name `Quick (fun () ->
-      match Execute_script_paths.script_destinations ~limit:8 text with
-      | Destinations ds -> Alcotest.(check int) name 0 (List.length ds)
-      | Outside_vocabulary ->
-        Alcotest.fail (name ^ ": expected zero destinations, got Outside_vocabulary"))
-;;
+let empty_test name text = dest_test name [] text
 
 let is_cd_test name expected text =
   Alcotest.test_case name `Quick (fun () ->
-      match Execute_script_paths.script_destinations ~limit:8 text with
-      | Destinations [ d ] ->
-        Alcotest.(check bool) name expected d.Execute_script_paths.is_cd
-      | Destinations ds ->
-        Alcotest.failf "%s: expected exactly one destination, got %d" name (List.length ds)
-      | Outside_vocabulary -> Alcotest.fail (name ^ ": expected a destination, got Outside_vocabulary"))
+      Alcotest.(check (list bool)) name [ expected ] (List.map snd (asked_by text)))
 ;;
 
 let suite =
@@ -50,28 +41,16 @@ let suite =
   ; dest_test "cd relative target" [ "/tmp/rel" ] "cd /tmp/rel && ls"
   ; is_cd_test "cd target is flagged is_cd" true "cd /tmp/t634/wt && ls"
   ; is_cd_test "mkdir target is not flagged is_cd" false "mkdir -p /tmp/t634/wt"
-  ; outside_test "chained cd refused" "cd /tmp/a && cd /tmp/b && ls"
-  ; outside_test "variable cd refused" "cd $HOME && ls"
-  ; outside_test "concat destination refused" "cd /tmp/$x && ls"
-  ; outside_test "substitution destination refused" "cd $(dirname /tmp/a/b) && ls"
   ; dest_test "git -C target" [ "/tmp/wt" ] "git -C /tmp/wt status --short"
   ; dest_test "git worktree add target" [ "/tmp/wt" ] "git worktree add /tmp/wt"
   ; dest_test "git worktree add target ignores the trailing commit-ish" [ "/tmp/wt" ]
       "git worktree add /tmp/wt my-branch"
   ; dest_test "git worktree remove target" [ "/tmp/wt" ] "git worktree remove /tmp/wt"
   ; empty_test "git without -C or worktree-add owns nothing" "git status --short"
-  ; outside_test "git worktree add via variable refused" "git worktree add $DEST"
-  ; outside_test "git worktree remove via variable refused" "git worktree remove $DEST"
   ; dest_test "mkdir literal targets" [ "/tmp/a"; "/tmp/b" ] "mkdir -p /tmp/a /tmp/b"
   ; dest_test "rm flags skipped" [ "/tmp/a" ] "rm -rf /tmp/a"
   ; dest_test "cp both operands" [ "/tmp/a"; "/tmp/b" ] "cp /tmp/a /tmp/b"
   ; dest_test "mv both operands" [ "/tmp/a"; "/tmp/b" ] "mv /tmp/a /tmp/b"
-  ; outside_test "glob destination refused" "mkdir /tmp/t634-*"
-  ; outside_test "variable in mkdir refused" "mkdir -p /tmp/$x"
-  ; Alcotest.test_case "limit exceeded is a refusal, not truncation" `Quick (fun () ->
-        match Execute_script_paths.script_destinations ~limit:1 "mkdir -p /a /b" with
-        | Destinations _ -> Alcotest.fail "limit 1 must refuse two destinations"
-        | Outside_vocabulary -> ())
   ; empty_test "non-owning commands own nothing" "echo hi | sort"
   ; empty_test "pipeline of non-owners" "printf 'x\\n' | grep x"
   ; empty_test "sequence of non-owners" "dune build @check; echo done"
@@ -97,7 +76,6 @@ let judge_test name ~expect_ok text =
         let result =
           Execute_script_paths.judge_operands
             ~judge:(fake_judge ~allowed_prefix:"/tmp/")
-            ~limit:8
             ir
         in
         (match result, expect_ok with
@@ -314,7 +292,7 @@ let coupling_suite =
 ;;
 
 let judge_argv ?(judge = fake_judge ~allowed_prefix:"/tmp/") bin args =
-  Execute_script_paths.judge_operands ~judge ~limit:8 (argv_ir bin args)
+  Execute_script_paths.judge_operands ~judge (argv_ir bin args)
 ;;
 
 let refused label bin args =
@@ -466,20 +444,7 @@ let test_a_shell_without_a_command_string_is_read_as_ksh_reads_it () =
 
 (* A substitution is expanded by the shell that wrote it, before the shell it
    is handed to starts: it is judged there, from that directory, once. *)
-let judged_by text =
-  match Masc_exec_bash_parser.Bash.parse_string text with
-  | Masc_exec.Parsed.Parsed ir ->
-    let seen = ref [] in
-    let judge ~requires_existing_dir:_ path =
-      seen := path :: !seen;
-      Ok ()
-    in
-    (match Execute_script_paths.judge_operands ~judge ~limit:8 ir with
-     | Ok () -> List.sort String.compare !seen
-     | Error detail -> Alcotest.failf "%s: %s" text detail)
-  | Masc_exec.Parsed.Too_complex _ | Masc_exec.Parsed.Parse_error _
-  | Masc_exec.Parsed.Parse_aborted _ -> Alcotest.failf "%s: did not parse" text
-;;
+let judged_by text = List.sort String.compare (List.map fst (asked_by text))
 
 let test_a_substitution_is_judged_once_where_it_is_written () =
   let levels = 12 in

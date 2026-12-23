@@ -662,12 +662,14 @@ let with_ledger_file ~(before : Unix.stats) path f =
         | (_ : Unix.stats) -> Left_its_path))
 ;;
 
-exception Continuity_unavailable of string
+(* Rebuilding SQLite cannot repair the authoritative ledger. Unwind any
+   partial advance and retain the last committed index for a later retry. *)
+exception Ledger_unavailable of string
 
 (* A rebuild would meet the same file system: the read fails and the index
    stays. *)
 let two_identities path =
-  Continuity_unavailable ("ledger path and its opened file differ in identity: " ^ path)
+  Ledger_unavailable ("ledger path and its opened file differ in identity: " ^ path)
 ;;
 
 let continuity_dir ledger_dir = Filename.concat ledger_dir ".continuity"
@@ -932,7 +934,7 @@ let advance_file
     match inspect_file path with
     | Ok (Regular stat) -> Ok stat
     | Ok Nothing -> raise Ledger_moved
-    | Error detail -> raise (Continuity_unavailable detail)
+    | Error detail -> raise (Ledger_unavailable detail)
   in
   let* before = regular_now () in
   let record_path = continuity_path_cached store path in
@@ -962,7 +964,7 @@ let advance_file
       | Ok saved -> saved
       | Error detail ->
         Hashtbl.remove store.observations path;
-        raise (Continuity_unavailable detail) in
+        raise (Ledger_unavailable detail) in
     let saved = Option.map fst saved_with_stamp in
     let saved_stamp = Option.map snd saved_with_stamp in
     let cursor_continues held = cursor_matches_continuity ~before ~cursor held in
@@ -995,7 +997,7 @@ let advance_file
     let* held, proof, proved_last_row = match saved with
       | None when Option.is_some cursor ->
         Hashtbl.remove store.observations path;
-        raise (Continuity_unavailable ("authoritative ledger continuity is missing: " ^ path))
+        raise (Ledger_unavailable ("authoritative ledger continuity is missing: " ^ path))
       | Some held ->
         (match proof_of held with
          | Some (proof, last_row) -> Ok (held, Some proof, last_row)
@@ -1048,7 +1050,12 @@ let advance_file
                 let here = { at = offset; link = !scan_digest } in
                 scan_digest := extend_digest !scan_digest line;
                 if next = held.boundary then captured_prefix := Some !scan_digest;
-                let* row = indexable line in
+                let row =
+                  match indexable line with
+                  | Ok row -> row
+                  | Error detail ->
+                    raise (Ledger_unavailable (Printf.sprintf "%s at %s:%d" detail path offset))
+                in
                 match row with
                 | None -> Ok ()
                 | Some (keeper, ts, execution_id, codebase, file_path, observation_invalid, answer_sources) ->
@@ -1126,7 +1133,7 @@ let advance_file
           | Ok () -> lstat_opt record_path
           | Error detail ->
             Hashtbl.remove store.observations path;
-            raise (Continuity_unavailable detail))
+            raise (Ledger_unavailable detail))
         else saved_stamp
       in
       let+ () =
@@ -1161,7 +1168,7 @@ let retire_missing_continuities ~ledger_dir ~expected_names =
   let entries =
     match Unix.lstat directory with
     | stat when stat.st_kind = Unix.S_DIR -> Sys.readdir directory |> Array.to_list
-    | _ -> raise (Continuity_unavailable "continuity directory is not a directory")
+    | _ -> raise (Ledger_unavailable "continuity directory is not a directory")
     | exception Unix.Unix_error (Unix.ENOENT, _, _) -> [] in
   let managed_name name =
     match Filename.extension name with
@@ -1180,15 +1187,15 @@ let retire_missing_continuities ~ledger_dir ~expected_names =
     let record_path = Filename.concat directory name in
     let json =
       try Yojson.Safe.from_string (Fs_compat.load_file record_path) with
-      | Yojson.Json_error detail -> raise (Continuity_unavailable detail) in
+      | Yojson.Json_error detail -> raise (Ledger_unavailable detail) in
     let path = match json with
       | `Assoc fields ->
         (match List.assoc_opt "ledger_path" fields with
          | Some (`String path)
            when String.equal (ledger_dir_of_day_path path) ledger_dir
                 && String.equal (continuity_path path) record_path -> path
-         | _ -> raise (Continuity_unavailable "invalid continuity owner during retirement"))
-      | _ -> raise (Continuity_unavailable "invalid continuity record during retirement") in
+         | _ -> raise (Ledger_unavailable "invalid continuity owner during retirement"))
+      | _ -> raise (Ledger_unavailable "invalid continuity record during retirement") in
     match Unix.lstat path with
     | _ -> ()
     | exception Unix.Unix_error (Unix.ENOENT, _, _) ->
@@ -1245,9 +1252,9 @@ let advance store ~on_scan ~paths ~cursors =
       let* file =
         match advance_file store ~on_scan ~path ~cursor with
         | result -> result
-        | exception Ledger_moved ->
+        | exception ((Ledger_moved | Ledger_unavailable _) as exn) ->
           Hashtbl.remove store.observations path;
-          raise Ledger_moved
+          raise exn
       in
       advance_paths (String_map.add path file files) rest
   in
@@ -1272,7 +1279,7 @@ let select_between_sql ~filtered =
 (* Steps a statement over the six location columns. The query is newest
    first so a limit keeps the newest rows; the accumulator reverses it back
    to oldest first, which is the order the ledger readers return. *)
-let collect_locations store stmt =
+let collect_locations ?(require_execution = false) store stmt =
   let rec loop acc =
     match Sqlite3.step stmt with
     | Sqlite3.Rc.ROW ->
@@ -1287,7 +1294,8 @@ let collect_locations store stmt =
            , float_cell (Sqlite3.column stmt 4)
            , nullable_text_cell (Sqlite3.column stmt 5) )
          with
-         | Some path, Some offset, Some length, Some keeper, Some ts, Some execution_id ->
+         | Some path, Some offset, Some length, Some keeper, Some ts, Some execution_id
+           when not require_execution || Option.is_some execution_id ->
            loop ((path, Int64.to_int offset, Int64.to_int length, keeper, ts,
                   execution_id) :: acc)
          | _ -> Error "select rows: unexpected column types")
@@ -1364,27 +1372,6 @@ let compare_execution_location
 let select_identity_locations ~sql store ~keeper_name ~identities =
   with_stmt store.db ~operation:"select execution rows" sql
     (fun stmt ->
-      let rec collect acc =
-        match Sqlite3.step stmt with
-        | Sqlite3.Rc.ROW ->
-          if Sqlite3.column_count stmt <> 6 then
-            Error "select execution rows: unexpected column types"
-          else
-            (match
-               ( text_cell (Sqlite3.column stmt 0)
-               , int_cell (Sqlite3.column stmt 1)
-               , int_cell (Sqlite3.column stmt 2)
-               , text_cell (Sqlite3.column stmt 3)
-               , float_cell (Sqlite3.column stmt 4)
-               , text_cell (Sqlite3.column stmt 5) )
-             with
-             | Some path, Some offset, Some length, Some keeper, Some ts, Some execution_id ->
-               collect ((path, Int64.to_int offset, Int64.to_int length, keeper, ts,
-                         Some execution_id) :: acc)
-             | _ -> Error "select execution rows: unexpected column types")
-        | Sqlite3.Rc.DONE -> Ok acc
-        | (Sqlite3.Rc.OK | Sqlite3.Rc.ERROR | Sqlite3.Rc.INTERNAL | Sqlite3.Rc.PERM | Sqlite3.Rc.ABORT | Sqlite3.Rc.BUSY | Sqlite3.Rc.LOCKED | Sqlite3.Rc.NOMEM | Sqlite3.Rc.READONLY | Sqlite3.Rc.INTERRUPT | Sqlite3.Rc.IOERR | Sqlite3.Rc.CORRUPT | Sqlite3.Rc.NOTFOUND | Sqlite3.Rc.FULL | Sqlite3.Rc.CANTOPEN | Sqlite3.Rc.PROTOCOL | Sqlite3.Rc.EMPTY | Sqlite3.Rc.SCHEMA | Sqlite3.Rc.TOOBIG | Sqlite3.Rc.CONSTRAINT | Sqlite3.Rc.MISMATCH | Sqlite3.Rc.MISUSE | Sqlite3.Rc.NOFLS | Sqlite3.Rc.AUTH | Sqlite3.Rc.FORMAT | Sqlite3.Rc.RANGE | Sqlite3.Rc.NOTADB | Sqlite3.Rc.UNKNOWN _) as rc -> Error (sqlite_error store.db "select execution rows" rc)
-      in
       let* batches =
         List.fold_left
           (fun acc execution_id ->
@@ -1392,7 +1379,7 @@ let select_identity_locations ~sql store ~keeper_name ~identities =
             reset_stmt stmt;
             let* () = bind_text store.db ~operation:"bind execution identity" stmt 1 keeper_name in
             let* () = bind_text store.db ~operation:"bind execution identity" stmt 2 execution_id in
-            let* locations = collect [] in
+            let* locations = collect_locations store stmt in
             Ok (List.sort compare_execution_location locations :: batches))
           (Ok []) (List.sort_uniq String.compare identities)
       in
@@ -1522,25 +1509,25 @@ let with_index_opt ~on_scan ~store:ledger ~read =
             Dated_jsonl.range_day_file_paths_result ~refresh ledger ~since:"1970-01-01"
               ~until:(Jsonl_writer.day_key ~ts:(Unix.gettimeofday ()))
           with
-          | Ok paths -> Ok paths
+          | Ok paths -> paths
           | Error (Dated_jsonl.Io_error
                     { operation = Dated_jsonl.Inspect | Dated_jsonl.List_directory; path; _ } as error) ->
             (match Unix.lstat path with
              | exception Unix.Unix_error (Unix.ENOENT, _, _) -> raise Ledger_moved
-             | exception Unix.Unix_error _ -> Error (Dated_jsonl.read_error_to_string error)
-             | (_ : Unix.stats) -> Error (Dated_jsonl.read_error_to_string error))
+             | exception Unix.Unix_error _ -> raise (Ledger_unavailable (Dated_jsonl.read_error_to_string error))
+             | (_ : Unix.stats) -> raise (Ledger_unavailable (Dated_jsonl.read_error_to_string error)))
           | Error
               (( Dated_jsonl.Io_error { operation = Dated_jsonl.Open_file | Dated_jsonl.Read_file
                                 | Dated_jsonl.Check_selection | Dated_jsonl.Check_terminator; _ }
                | Dated_jsonl.Invalid_offset _ | Dated_jsonl.Invalid_date_range _
                | Dated_jsonl.Not_a_directory _ | Dated_jsonl.Invalid_layout_entry _
                | Dated_jsonl.Non_regular_file _ ) as error) ->
-            Error (Dated_jsonl.read_error_to_string error)
+            raise (Ledger_unavailable (Dated_jsonl.read_error_to_string error))
         in
         File_lock_eio.with_durable_lock
           ~lock_path:(Filename.concat ledger_dir ".continuity.lock") (fun () ->
             let advance_snapshot ~refresh =
-              let* paths = paths_now ~refresh in
+              let paths = paths_now ~refresh in
               let* cursors = read_cursors store in
               let expected_names =
                 List.fold_left
@@ -1554,7 +1541,7 @@ let with_index_opt ~on_scan ~store:ledger ~read =
               (* A previous read can finish after a rename and before the
                  writer recreates the current file. Every known inode may
                  still match, so only a fresh listing can reveal that name. *)
-              let* after = paths_now ~refresh:true in
+              let after = paths_now ~refresh:true in
               if List.equal String.equal paths after then reading else raise Ledger_moved
             in
             (* Give a concurrent rotation a fresh snapshot. If that snapshot
@@ -1565,9 +1552,10 @@ let with_index_opt ~on_scan ~store:ledger ~read =
               (match advance_snapshot ~refresh:true with
                | result -> result
                | exception Ledger_moved ->
-                 raise (Continuity_unavailable "ledger moved again during a fresh read")))
-        |> Result.map_error File_lock_eio.durable_lock_error_to_string
-        |> Result.join
+                 raise (Ledger_unavailable "ledger moved again during a fresh read")))
+        |> function
+        | Ok reading -> reading
+        | Error error -> raise (Ledger_unavailable (File_lock_eio.durable_lock_error_to_string error))
       with
       | Sys_error detail -> Error ("read index: " ^ detail)
       | Unix.Unix_error (error, operation, path) ->
@@ -1591,7 +1579,7 @@ let with_index_opt ~on_scan ~store:ledger ~read =
         | Ok _ as result -> result
         | Error detail as error -> discard ~because:detail; error
     with
-    | Continuity_unavailable detail -> Error detail
+    | Ledger_unavailable detail -> Error detail
     | Projection_raised (exn, trace) -> Printexc.raise_with_backtrace exn trace)
 ;;
 
@@ -1737,8 +1725,8 @@ let addressed_rows ~store ~codebase ?keeper_name ~limit ~offset () =
         "SELECT EXISTS(SELECT 1 FROM rows WHERE observation_invalid = 1)" in
     let* ambiguous = single_int index.db ~operation:"check observation execution identity"
         "SELECT EXISTS(SELECT 1 FROM execution_identities WHERE row_count > 1)" in
-    if invalid <> 0 then Error "canonical tool observation metadata is invalid"
-    else if ambiguous <> 0 then Error "canonical tool observation execution identity is ambiguous"
+    if invalid <> 0 then raise (Ledger_unavailable "canonical tool observation metadata is invalid")
+    else if ambiguous <> 0 then raise (Ledger_unavailable "canonical tool observation execution identity is ambiguous")
     else
       let sql =
         "SELECT ledger_path, ledger_offset, ledger_length, keeper_name, ts, execution_id \
@@ -1756,27 +1744,7 @@ let addressed_rows ~store ~codebase ?keeper_name ~limit ~offset () =
         in
         let* () = bind_int index.db ~operation:"bind observation query" stmt next_idx limit in
         let* () = bind_int index.db ~operation:"bind observation query" stmt (next_idx + 1) offset in
-        let rec loop acc =
-          match Sqlite3.step stmt with
-          | Sqlite3.Rc.ROW ->
-            if Sqlite3.column_count stmt <> 6 then
-              Error "addressed observation query has invalid columns"
-            else
-              (match
-                 ( text_cell (Sqlite3.column stmt 0)
-                 , int_cell (Sqlite3.column stmt 1)
-                 , int_cell (Sqlite3.column stmt 2)
-                 , text_cell (Sqlite3.column stmt 3)
-                 , float_cell (Sqlite3.column stmt 4)
-                 , text_cell (Sqlite3.column stmt 5) )
-               with
-               | Some path, Some offset, Some length, Some keeper, Some ts, Some execution ->
-                 loop ((path, Int64.to_int offset, Int64.to_int length, keeper, ts, Some execution) :: acc)
-               | _ -> Error "addressed observation query has invalid columns")
-          | Sqlite3.Rc.DONE -> Ok (List.rev acc)
-          | (Sqlite3.Rc.OK | Sqlite3.Rc.ERROR | Sqlite3.Rc.INTERNAL | Sqlite3.Rc.PERM | Sqlite3.Rc.ABORT | Sqlite3.Rc.BUSY | Sqlite3.Rc.LOCKED | Sqlite3.Rc.NOMEM | Sqlite3.Rc.READONLY | Sqlite3.Rc.INTERRUPT | Sqlite3.Rc.IOERR | Sqlite3.Rc.CORRUPT | Sqlite3.Rc.NOTFOUND | Sqlite3.Rc.FULL | Sqlite3.Rc.CANTOPEN | Sqlite3.Rc.PROTOCOL | Sqlite3.Rc.EMPTY | Sqlite3.Rc.SCHEMA | Sqlite3.Rc.TOOBIG | Sqlite3.Rc.CONSTRAINT | Sqlite3.Rc.MISMATCH | Sqlite3.Rc.MISUSE | Sqlite3.Rc.NOFLS | Sqlite3.Rc.AUTH | Sqlite3.Rc.FORMAT | Sqlite3.Rc.RANGE | Sqlite3.Rc.NOTADB | Sqlite3.Rc.UNKNOWN _) as rc -> Error (sqlite_error index.db "select addressed observations" rc)
-        in
-        loop []) in
+        Result.map List.rev (collect_locations ~require_execution:true index stmt)) in
       let* rows = rows_of_locations ~files locations in
       let* () = List.fold_left (fun acc row ->
         let* () = acc in
@@ -1866,31 +1834,8 @@ let rows_after ~store ~keeper_name ~after ~project =
           let* () = bind_text index.db ~operation:"bind frontier range" stmt 2 head.path in
           let* () = bind_int index.db ~operation:"bind frontier range" stmt 3 from in
           let* () = bind_int index.db ~operation:"bind frontier range" stmt 4 head.offset in
-          let rec loop acc =
-            match Sqlite3.step stmt with
-            | Sqlite3.Rc.ROW ->
-              if Sqlite3.column_count stmt <> 6 then
-                Error "select after frontier: unexpected column types"
-              else
-                (match
-                   ( text_cell (Sqlite3.column stmt 0)
-                   , int_cell (Sqlite3.column stmt 1)
-                   , int_cell (Sqlite3.column stmt 2)
-                   , text_cell (Sqlite3.column stmt 3)
-                   , float_cell (Sqlite3.column stmt 4) )
-                 with
-                 | Some path, Some offset, Some length, Some keeper, Some ts ->
-                   let* execution_id = match Sqlite3.column stmt 5 with
-                     | Sqlite3.Data.TEXT value -> Ok (Some value)
-                     | Sqlite3.Data.NULL -> Ok None
-                     | Sqlite3.Data.NONE | Sqlite3.Data.INT _ | Sqlite3.Data.FLOAT _
-                     | Sqlite3.Data.BLOB _ -> Error "select after frontier: invalid execution identity" in
-                   loop ((path, Int64.to_int offset, Int64.to_int length, keeper, ts, execution_id) :: acc)
-                 | _ -> Error "select after frontier: unexpected column types")
-            | Sqlite3.Rc.DONE -> Ok (List.rev acc)
-            | (Sqlite3.Rc.OK | Sqlite3.Rc.ERROR | Sqlite3.Rc.INTERNAL | Sqlite3.Rc.PERM | Sqlite3.Rc.ABORT | Sqlite3.Rc.BUSY | Sqlite3.Rc.LOCKED | Sqlite3.Rc.NOMEM | Sqlite3.Rc.READONLY | Sqlite3.Rc.INTERRUPT | Sqlite3.Rc.IOERR | Sqlite3.Rc.CORRUPT | Sqlite3.Rc.NOTFOUND | Sqlite3.Rc.FULL | Sqlite3.Rc.CANTOPEN | Sqlite3.Rc.PROTOCOL | Sqlite3.Rc.EMPTY | Sqlite3.Rc.SCHEMA | Sqlite3.Rc.TOOBIG | Sqlite3.Rc.CONSTRAINT | Sqlite3.Rc.MISMATCH | Sqlite3.Rc.MISUSE | Sqlite3.Rc.NOFLS | Sqlite3.Rc.AUTH | Sqlite3.Rc.FORMAT | Sqlite3.Rc.RANGE | Sqlite3.Rc.NOTADB | Sqlite3.Rc.UNKNOWN _) as rc -> Error (sqlite_error index.db "select after frontier" rc)
-          in
-          let* locations = loop [] in
+          let* locations = collect_locations index stmt in
+          let locations = List.rev locations in
           let* positioned = map_locations ~files locations ~f:(fun (_, offset, _, _, _, _) row ->
             Option.map (fun value -> { position = {head with offset}; value }) (project row)) in
           Ok (positioned :: batches)) (Ok []) frontier) in

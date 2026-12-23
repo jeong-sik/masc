@@ -467,13 +467,6 @@ let test_cli_slots_survive_resolution_and_keep_a_lane_alive () =
          { source = "cli-slot-carry"; contents = replacement_catalog })
   in
   let cli = [ "official.verifier-fixture" ] in
-  (match Registry.publish
-     ~lanes:[{owner = Runtime_schema.Builtin Standalone_lane.Librarian;enabled = true; steps = Own []; slot_ids=[replacement_target; replacement_target];max_output_tokens=Some 4_096}]
-     snapshot with
-   | Error (Registry.Duplicate_lane_slot {slot_id; _}) ->
-     Alcotest.(check string) "an id is written once in the one list" replacement_target slot_id
-   | Error error -> Alcotest.fail (Registry.publication_error_to_string error)
-   | Ok _ -> Alcotest.fail "a duplicate slot was admitted");
   (match
      Registry.publish
        ~lanes:[ { owner = Runtime_schema.Builtin Standalone_lane.Librarian; enabled = true; steps = Own []; slot_ids = replacement_target :: cli; max_output_tokens = Some 4_096 } ]
@@ -545,10 +538,6 @@ let test_cli_slots_survive_resolution_and_keep_a_lane_alive () =
           (Registry.rejected_slots registry));
      Alcotest.(check bool) "readiness refuses a lane with nothing to judge with" true
        (Result.is_error (Runtime.verifier_exact_lane_readiness ())));
-  (match Registry.publish
-      ~lanes:[ { owner = Runtime_schema.Builtin Standalone_lane.Librarian; enabled = true; steps = Own []; slot_ids = []; max_output_tokens = None } ] snapshot with
-   | Error (Registry.Empty_lane _) -> ()
-   | _ -> Alcotest.fail "a lane with no slot must remain invalid");
   match
     Registry.publish
       ~lanes:
@@ -897,30 +886,6 @@ let test_published_registry_value_is_generation_stable () =
   | Error _ -> Alcotest.fail "latest publication must be globally installed"
 ;;
 
-(* An assignment whose target left the frozen catalog does not fail a lane
-   or a boot — the keeper silently falls back to the default runtime. On
-   2026-08-28 three keepers ran that way for days with no log line naming
-   them. The classifier must name exactly those, and only those. *)
-let test_catalog_absent_assignments_names_only_retired_targets () =
-  with_temp_dir "catalog-absent-assignments" @@ fun root ->
-  let deployment_path = Filename.concat root "deployment-models.toml" in
-  write_file deployment_path deployment_catalog;
-  let snapshot =
-    load_control_snapshot
-      (Exact_output.Full_replacement
-         { source = deployment_path; contents = deployment_catalog })
-  in
-  require_admitted snapshot deployment_target;
-  Alcotest.(check (list (pair string string)))
-    "only the catalog-absent assignment is named"
-    [ ("keeper-ghost", "ghost_provider.retired-model") ]
-    (Registry.catalog_absent_assignments snapshot
-       ~assignments:
-         [ ("keeper-live", deployment_target)
-         ; ("keeper-ghost", "ghost_provider.retired-model")
-         ])
-;;
-
 (* A lane's declared output budget is set on its own admitted targets. A lane
    that declares none resolves too, and its targets carry no [max_tokens]:
    the catalog's [max_output_tokens] is what the model can emit, not what the
@@ -976,10 +941,6 @@ let () =
     [ ( "bootstrap",
         [
           Alcotest.test_case
-            "catalog_absent_assignments names only retired targets"
-            `Quick
-            test_catalog_absent_assignments_names_only_retired_targets
-        ; Alcotest.test_case
             "offline saves converge cache without publishing registry"
             `Quick
             test_offline_runtime_save_converges_by_write_stage

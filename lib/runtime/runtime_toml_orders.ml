@@ -635,12 +635,7 @@ let expand_job
     let slot_ids = runtime_ids (List.concat_map (job_calls ~providers) steps) in
     Ok (made, { job with steps = Own steps; slot_ids })
   | [], Some order -> Ok (made, follow ~providers job order)
-  | [], None when job.enabled ->
-    Error
-      (error
-         (place_path (Job job.owner))
-         "exact-output lane must list steps, unless [runtime].default names an order for it to \
-          follow")
+  (* The load refuses the file for its [default], which names no order. *)
   | [], None -> Ok (made, job)
 ;;
 

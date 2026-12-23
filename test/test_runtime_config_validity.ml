@@ -584,7 +584,6 @@ let test_exact_lane_activity_preserves_configuration () =
   List.iter (fun (lane,body) -> match parse lane body with
     | Error _ -> () | Ok _ -> fail "invalid activity accepted")
     ["librarian_exact", "enabled=\"false\"\n" ^ steps_line [ small_step ];
-     "librarian_exact", "enabled=true\n";
      "board_attention_exact", "enabled=false\n" ^ steps_line [ small_step ];
      "hitl_auto_judge", "enabled=false\n" ^ steps_line [ small_step ]]
 ;;
@@ -736,9 +735,6 @@ let test_addon_exact_output_lane_tables_are_refused_where_wrong () =
     ; ( "an output name that is not one"
       , "[runtime.addon_exact_lanes.quiz.Author]\n" ^ steps_line [ small_step ]
       , "runtime.addon_exact_lanes.quiz.Author" )
-    ; ( "an enabled lane with nothing to call"
-      , "[runtime.addon_exact_lanes.quiz.author]\n"
-      , "runtime.addon_exact_lanes.quiz.author" )
     ; ( "a list of steps with none in it"
       , "[runtime.addon_exact_lanes.quiz.author]\n" ^ steps_line []
       , "runtime.addon_exact_lanes.quiz.author.steps" )
@@ -771,44 +767,11 @@ let test_kimi_for_coding_declares_the_reasoning_it_returns () =
     check bool "declares reasoning" true
       caps.Llm_provider.Capabilities.supports_reasoning
 
-(* Startup requires a model for every id in Standalone_lane.required_ids, of
-   the job's own or of the default order. #25671 added hitl_auto_judge and main
-   failed every push for ~29 hours, because the boot path that would have caught
-   it runs only on push-to-main (#25663). This reads the value startup reads. *)
 let render_runtime_toml_errors (errors : Runtime_toml.parse_error list) =
   errors
   |> List.map (fun (error : Runtime_toml.parse_error) ->
     Printf.sprintf "%s: %s" error.path error.message)
   |> String.concat "; "
-;;
-
-let assert_mandatory_exact_output_lanes_declared ~label path =
-  check bool (label ^ " exists") true (Sys.file_exists path);
-  match Runtime_toml.parse_file path with
-  | Error errors -> failf "%s should load: %s" label (render_runtime_toml_errors errors)
-  | Ok (config : Runtime_schema.config) ->
-    List.iter
-      (fun lane_id ->
-         match
-           List.find_opt
-             (fun (lane : Runtime_schema.exact_output_lane_decl) ->
-                String.equal (Runtime_schema.exact_lane_key lane.owner) lane_id)
-             config.exact_output_lane_decls
-         with
-         | None ->
-           failf
-             "%s must declare mandatory exact-output lane %s; startup raises \
-              Config_error instead of synthesizing it"
-             label
-             lane_id
-         | Some { slot_ids = []; _ } ->
-           failf
-             "%s declares mandatory exact-output lane %s with no slots; startup \
-              requires at least one AGENT_CORE target ref"
-             label
-             lane_id
-         | Some { slot_ids = _ :: _; _ } -> ())
-      Standalone_lane.required_ids
 ;;
 
 let boot_path_fixtures_root () =
@@ -836,78 +799,31 @@ let discover_boot_path_fixture_runtime_tomls () =
       else None)
 ;;
 
-let test_repo_runtime_toml_declares_mandatory_exact_output_lanes () =
-  assert_mandatory_exact_output_lanes_declared
-    ~label:"config/runtime.toml"
-    (Filename.concat (repo_root ()) "config/runtime.toml")
-;;
-
-let test_boot_path_fixtures_declare_mandatory_exact_output_lanes () =
+let shipped_configs () =
   let fixtures = discover_boot_path_fixture_runtime_tomls () in
-  (* Without this the scan below passes vacuously when discovery finds nothing —
-     the same absence-is-invisible shape this whole test exists to reject. *)
+  (* Without this a scan passes with nothing read when discovery finds nothing. *)
   check bool "at least one boot-path fixture was discovered" true (fixtures <> []);
+  ("config/runtime.toml", Filename.concat (repo_root ()) "config/runtime.toml") :: fixtures
+;;
+
+(* A required job nobody can call stays unavailable and the server comes up
+   without it, so a shipped config that leaves one so is seen only here. *)
+let test_shipped_configs_give_every_required_job_a_runtime () =
   List.iter
-    (fun (label, path) -> assert_mandatory_exact_output_lanes_declared ~label path)
-    fixtures
-;;
-
-(* #25685: a boot that finds several mandatory lanes unusable reports all of
-   them in one Config_error, so the first failed boot names every key to set,
-   and the error points at the keys, not at resetting runtime.toml. *)
-let mandatory_lane_violation_pair = function
-  | Server_runtime_bootstrap.Mandatory_lane_missing { lane_id } -> "missing", lane_id
-  | Server_runtime_bootstrap.Mandatory_lane_without_slots { lane_id } ->
-    "without_slots", lane_id
-;;
-
-let test_boot_reports_every_unusable_mandatory_exact_output_lane_at_once () =
-  let lane_ids = Standalone_lane.required_ids in
-  let violations lanes =
-    Server_runtime_bootstrap.For_testing.mandatory_exact_output_lane_violations lanes
-    |> List.map mandatory_lane_violation_pair
-  in
-  let lane_decl ?(slot_ids = []) id =
-    { Runtime_schema.owner = Option.get (Runtime_schema.exact_lane_owner_of_key id)
-    ; enabled = true; steps = Own []; slot_ids; max_output_tokens = None }
-  in
-  match lane_ids with
-  | [] | [ _ ] -> fail "this case needs at least two mandatory lanes"
-  | first :: rest ->
-    check
-      (list (pair string string))
-      "no declarations: every mandatory lane is missing"
-      (List.map (fun lane_id -> "missing", lane_id) lane_ids)
-      (violations []);
-    let declared = [ lane_decl first ] in
-    check
-      (list (pair string string))
-      "one empty, the rest undeclared: all reported"
-      (("without_slots", first) :: List.map (fun lane_id -> "missing", lane_id) rest)
-      (violations declared);
-    check
-      (list (pair string string))
-      "every lane with a slot of either kind: nothing reported"
-      []
-      (violations
-         (lane_decl ~slot_ids:[ "cli.runtime" ] first
-          :: List.map (fun lane_id -> lane_decl ~slot_ids:[ "provider.model" ] lane_id) rest));
-    (match
-       Server_runtime_bootstrap.For_testing.require_explicit_mandatory_exact_output_lanes declared
-     with
-     | () -> fail "unusable mandatory lanes must raise Config_error"
-     | exception Env_config_core.Config_error message ->
-       List.iter
-         (fun lane_id ->
-            check bool
-              (Printf.sprintf "the one error names the key for %s" lane_id)
-              true
-              (String_util.contains_substring
-                 message
-                 ("runtime.exact_output_lanes." ^ lane_id)))
-         lane_ids;
-       check bool "the error does not advise reseeding" false
-         (String_util.contains_substring message "reseed"))
+    (fun (label, path) ->
+       match Runtime_toml.parse_file path with
+       | Error errors -> failf "%s should parse: %s" label (render_runtime_toml_errors errors)
+       | Ok (config : Runtime_schema.config) ->
+         let called lane_id =
+           List.exists
+             (fun (job : Runtime_schema.exact_output_lane_decl) ->
+                String.equal (Runtime_schema.exact_lane_key job.owner) lane_id
+                && not (List.is_empty job.slot_ids))
+             config.exact_output_lane_decls
+         in
+         check (list string) (label ^ " required jobs with nobody to call") []
+           (List.filter (fun lane_id -> not (called lane_id)) Standalone_lane.required_ids))
+    (shipped_configs ())
 ;;
 
 (* Every shipped config -- the seed and each boot-path fixture -- is read by a
@@ -946,10 +862,6 @@ let exact_slots_missing_body_deadline (config : Runtime_schema.config) =
 ;;
 
 let test_shipped_configs_declare_exact_slot_body_deadlines () =
-  let shipped =
-    ("config/runtime.toml", Filename.concat (repo_root ()) "config/runtime.toml")
-    :: discover_boot_path_fixture_runtime_tomls ()
-  in
   List.iter
     (fun (label, path) ->
        match Runtime_toml.parse_file path with
@@ -959,12 +871,11 @@ let test_shipped_configs_declare_exact_slot_body_deadlines () =
            (label ^ " exact slots whose HTTP provider declares no exact-body-timeout-s")
            []
            (exact_slots_missing_body_deadline config))
-    shipped
+    (shipped_configs ())
 ;;
 
 (* release-evidence.sh boots the installed binary with no environment secret,
-   so the second startup gate (require_usable_mandatory_exact_output_lanes,
-   which calls resolve_lane) only passes if the fixture's lane slots are
+   so its required jobs run only if the fixture's lane slots are
    admitted and resolved from the fixture's synthetic inline credential. The
    assertions below require the provider to own that inline credential. *)
 let test_release_evidence_fixture_lanes_resolve_without_environment_credentials () =
@@ -5307,14 +5218,8 @@ let () =
           test_case "resolved routing snapshot survives lane reload" `Quick
             test_resolved_routing_snapshot_survives_lane_reload;
           test_case
-            "repo runtime.toml declares every mandatory exact-output lane"
-            `Quick test_repo_runtime_toml_declares_mandatory_exact_output_lanes;
-          test_case
-            "every discovered boot-path fixture declares the mandatory exact-output lanes"
-            `Quick test_boot_path_fixtures_declare_mandatory_exact_output_lanes;
-          test_case
-            "boot reports every unusable mandatory exact-output lane in one error"
-            `Quick test_boot_reports_every_unusable_mandatory_exact_output_lane_at_once;
+            "shipped configs give every required job a runtime"
+            `Quick test_shipped_configs_give_every_required_job_a_runtime;
           test_case
             "shipped configs declare a body deadline on every exact HTTP slot"
             `Quick test_shipped_configs_declare_exact_slot_body_deadlines;

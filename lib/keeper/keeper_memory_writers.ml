@@ -187,8 +187,7 @@ let declare ~prompt ~answer_schemas writers =
   match Registry.current () with
   | Error Publication_busy -> ()
   | Error
-      (( Registry_not_published | Replacement_base_changed | Duplicate_lane_id _ | Empty_lane _
-       | Blank_lane_slot _ | Duplicate_lane_slot _ | Invalid_lane_slot _
+      (( Registry_not_published | Replacement_base_changed | Duplicate_lane_id _
        | Required_lane_unavailable _ | Required_lane_disabled _
        | Resolver_snapshot_rejected _ | Targets_refused _ ) as error) ->
     undeclared (Registry.publication_error_to_string error)

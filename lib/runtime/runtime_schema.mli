@@ -766,9 +766,6 @@ val unstated_job : Standalone_lane.t -> exact_output_lane_decl
 val steps_of_job : exact_output_lane_decl -> answered_step list
 (** Its own, or those of the default order it follows ({!follows_default}). *)
 
-val names_no_model : exact_output_lane_decl -> bool
-(** Whether nothing names a model for the job, which then does not run. *)
-
 val follows_default : exact_output_lane_decl -> bool
 
 (** {1 Top-level config} *)

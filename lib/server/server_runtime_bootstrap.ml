@@ -42,69 +42,10 @@ let config_load_failure_diagnostic ~detail =
      Fix the configuration above or move the file aside. Run masc runtime-verify <RUNTIME_ID> to re-check a model connection afterwards."
     detail
 
-type mandatory_exact_output_lane_violation =
-  | Mandatory_lane_missing of { lane_id : string }
-  | Mandatory_lane_without_slots of { lane_id : string }
-
-let mandatory_exact_output_lane_violations lanes =
-  List.filter_map
-    (fun lane_id ->
-       match
-         List.find_opt
-           (fun (lane : Runtime_schema.exact_output_lane_decl) ->
-              String.equal (Runtime_schema.exact_lane_key lane.owner) lane_id)
-           lanes
-       with
-       | None -> Some (Mandatory_lane_missing { lane_id })
-       | Some lane when Runtime_schema.names_no_model lane ->
-         Some (Mandatory_lane_without_slots { lane_id })
-       | Some (_ : Runtime_schema.exact_output_lane_decl) -> None)
-    Standalone_lane.required_ids
-;;
-
-(* Names the key to set and the type it expects, never a value: the seed
-   config/runtime.toml describes a different deployment, so a target ref
-   copied from it can be unknown here and fail publication on the next
-   boot (#25685). *)
-let mandatory_exact_output_lane_violation_to_string = function
-  | Mandatory_lane_missing { lane_id } ->
-    Printf.sprintf
-      "lane %S is missing: name an order in [runtime].default for it to follow, \
-       or add [runtime.exact_output_lanes.%s] with the services and models that \
-       do its work as steps"
-      lane_id
-      lane_id
-  | Mandatory_lane_without_slots { lane_id } ->
-    Printf.sprintf
-      "lane %S names no model: write the services and models that do its work as \
-       runtime.exact_output_lanes.%s.steps"
-      lane_id
-      lane_id
-;;
-
-(* Every violation goes into one error, so the first failed boot names every
-   key the operator has to set. *)
-let require_explicit_mandatory_exact_output_lanes lanes =
-  match mandatory_exact_output_lane_violations lanes with
-  | [] -> ()
-  | violations ->
-    raise
-      (Env_config_core.Config_error
-         (Printf.sprintf
-            "exact-output registry: %d mandatory lane(s) unusable in runtime.toml: %s; \
-             name models this deployment has an account for; \
-             existing runtime configs are never migrated automatically"
-            (List.length violations)
-            (violations
-             |> List.map mandatory_exact_output_lane_violation_to_string
-             |> String.concat "; ")))
-;;
-
-(* The catalog the runtimes of a runtime.toml give its lanes, refused when a
-   mandatory lane is unusable. Boot publishes from it; the deployment preflight
-   and the preview of a save only ask whether it could. *)
+(* The catalog the runtimes of a runtime.toml give its lanes. Boot publishes
+   from it; the deployment preflight and the preview of a save only ask whether
+   it could. *)
 let exact_output_catalog ~runtimes ~turned_off_ids lanes =
-  require_explicit_mandatory_exact_output_lanes lanes;
   match
     Runtime.exact_output_resolver_catalog
       ~turned_off_ids
@@ -261,10 +202,6 @@ let create_domain_pools ~sw ~domain_mgr ~shared ~read =
 ;;
 
 module For_testing = struct
-  let mandatory_exact_output_lane_violations = mandatory_exact_output_lane_violations
-
-  let require_explicit_mandatory_exact_output_lanes =
-    require_explicit_mandatory_exact_output_lanes
   let install_domain_pool_references = install_domain_pool_references
   let create_domain_pools = create_domain_pools
 end

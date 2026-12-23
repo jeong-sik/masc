@@ -94,22 +94,6 @@ type publication_error =
       { position : int
       ; lane_id : string
       }
-  | Empty_lane of { lane_id : string }
-  | Blank_lane_slot of
-      { lane_id : string
-      ; position : int
-      }
-  | Duplicate_lane_slot of
-      { lane_id : string
-      ; position : int
-      ; slot_id : string
-      }
-  | Invalid_lane_slot of
-      { lane_id : string
-      ; position : int
-      ; slot_id : string
-      ; cause : Exact_output.target_ref_error
-      }
   | Required_lane_unavailable of { lane_id : string }
   | Required_lane_disabled of { lane_id : string }
   | Resolver_snapshot_rejected of Exact_output.resolver_snapshot_error
@@ -292,68 +276,38 @@ open Result.Syntax
 let admit_lane_slots resolver_snapshot admitted_by_id ~cli_runtime_ids
     (lane : Runtime_schema.exact_output_lane_decl) =
   let lane_id = Runtime_schema.exact_lane_key lane.owner in
-  let rec loop position seen admitted_by_id admitted_slots rejected_slots = function
-    | [] ->
-      Ok (List.rev admitted_slots, admitted_by_id, List.rev rejected_slots)
+  let rec loop position admitted_by_id admitted_slots rejected_slots = function
+    | [] -> List.rev admitted_slots, admitted_by_id, List.rev rejected_slots
     | slot_id :: rest ->
-      if String.equal (String.trim slot_id) ""
-      then Error (Blank_lane_slot { lane_id; position })
-      else if String_set.mem slot_id seen
-      then Error (Duplicate_lane_slot { lane_id; position; slot_id })
-      else if String_set.mem slot_id cli_runtime_ids then
-        loop
-          (position + 1)
-          (String_set.add slot_id seen)
-          admitted_by_id
-          (Admitted_cli slot_id :: admitted_slots)
-          rejected_slots
-          rest
-      else if not lane.enabled then
-        (match Exact_output.admit_target_ref resolver_snapshot slot_id with
-         | Error (Exact_output.Target_ref_rejected cause) ->
-             Error (Invalid_lane_slot {lane_id;position;slot_id;cause})
-         | Ok _ | Error (Exact_output.Target_not_in_catalog _) ->
-             loop (position + 1) (String_set.add slot_id seen) admitted_by_id
-               admitted_slots rejected_slots rest)
-      else
-        let admitted = String_map.find_opt slot_id admitted_by_id in
-        (match admitted with
-         | Some admitted_target ->
-           loop
-             (position + 1)
-             (String_set.add slot_id seen)
-             admitted_by_id
-             (Admitted_http ({ slot_id; admitted_target } : admitted_slot) :: admitted_slots)
-             rejected_slots
-             rest
-         | None ->
-           (match Exact_output.admit_target_ref resolver_snapshot slot_id with
-            | Error (Exact_output.Target_ref_rejected cause) ->
-              Error
-                (Invalid_lane_slot
-                   { lane_id; position; slot_id; cause })
-            | Error (Exact_output.Target_not_in_catalog _) ->
-              loop
-                (position + 1)
-                (String_set.add slot_id seen)
-                admitted_by_id
-                admitted_slots
-                ({ lane_id; position; slot_id } :: rejected_slots)
-                rest
-            | Ok admitted_target ->
-              loop
-                (position + 1)
-                (String_set.add slot_id seen)
-                (String_map.add slot_id admitted_target admitted_by_id)
-                (Admitted_http ({ slot_id; admitted_target } : admitted_slot) :: admitted_slots)
-                rejected_slots
-                rest))
+      let next = loop (position + 1) in
+      if String_set.mem slot_id cli_runtime_ids
+      then next admitted_by_id (Admitted_cli slot_id :: admitted_slots) rejected_slots rest
+      else if not lane.enabled
+      then next admitted_by_id admitted_slots rejected_slots rest
+      else (
+        let admitted =
+          match String_map.find_opt slot_id admitted_by_id with
+          | Some _ as admitted -> admitted
+          | None ->
+            Exact_output.admit_target_ref resolver_snapshot slot_id |> Result.to_option
+        in
+        match admitted with
+        | Some admitted_target ->
+          next
+            (String_map.add slot_id admitted_target admitted_by_id)
+            (Admitted_http ({ slot_id; admitted_target } : admitted_slot) :: admitted_slots)
+            rejected_slots
+            rest
+        | None ->
+          next
+            admitted_by_id
+            admitted_slots
+            ({ lane_id; position; slot_id } :: rejected_slots)
+            rest)
   in
-  if lane.enabled && Runtime_schema.names_no_model lane
-  then Error (Empty_lane { lane_id })
   (* Steps no account answers come to no slot. That lane is published with
      nothing to run, as one whose every slot is rejected is. *)
-  else loop 1 String_set.empty admitted_by_id [] [] lane.slot_ids
+  loop 1 admitted_by_id [] [] lane.slot_ids
 ;;
 
 let admit_lanes ~admitted_by_id ~cli_runtime_ids resolver_snapshot lanes =
@@ -364,7 +318,7 @@ let admit_lanes ~admitted_by_id ~cli_runtime_ids resolver_snapshot lanes =
       if String_set.mem lane_id seen
       then Error (Duplicate_lane_id { position; lane_id })
       else
-        let* slots, admitted_by_id, lane_rejected_slots =
+        let slots, admitted_by_id, lane_rejected_slots =
           admit_lane_slots resolver_snapshot admitted_by_id ~cli_runtime_ids lane
         in
         loop
@@ -688,22 +642,6 @@ let diagnose_rejected_slot resolver_snapshot (slot : rejected_slot) ~configured_
     ~configured_runtime
 ;;
 
-(* Keeper assignments whose target left the frozen catalog. These do not
-   reject a lane slot — the assignment just silently stops resolving and the
-   keeper falls through to the default runtime — which is exactly why they
-   need their own report: on 2026-08-28 three keepers ran on retired targets
-   for days with no log line naming them, only measured fallback traffic. *)
-let catalog_absent_assignments resolver_snapshot ~(assignments :
-    (string * string) list) : (string * string) list =
-  List.filter_map
-    (fun (keeper_name, target_ref) ->
-       match Exact_output.admit_target_ref resolver_snapshot target_ref with
-       | Error (Exact_output.Target_not_in_catalog _) -> Some (keeper_name, target_ref)
-       | Error (Exact_output.Target_ref_rejected _)
-       | Ok _ -> None)
-    assignments
-;;
-
 let resolve_lane registry ~lane_id =
   match
     List.find_opt
@@ -781,34 +719,11 @@ let publication_error_to_string = function
     "exact-output replacement base changed since it was prepared"
   | Duplicate_lane_id { position; lane_id } ->
     Printf.sprintf "exact-output lane %d duplicates lane id %S" position lane_id
-  | Empty_lane { lane_id } ->
-    Printf.sprintf "exact-output lane %S has no slots" lane_id
-  | Blank_lane_slot { lane_id; position } ->
-    Printf.sprintf "exact-output lane %S slot %d is blank" lane_id position
-  | Duplicate_lane_slot { lane_id; position; slot_id } ->
-    Printf.sprintf
-      "exact-output lane %S slot %d duplicates target ref %S"
-      lane_id
-      position
-      slot_id
-  | Invalid_lane_slot { lane_id; position; slot_id; cause } ->
-    let detail =
-      match cause with
-      | Exact_output.Empty_target_ref -> "empty target ref"
-      | Exact_output.Invalid_target_ref -> "invalid target ref"
-    in
-    Printf.sprintf
-      "exact-output lane %S slot %d (%S): %s"
-      lane_id
-      position
-      slot_id
-      detail
   | Required_lane_disabled { lane_id } ->
     Printf.sprintf "required exact-output lane %S cannot be disabled" lane_id
   | Required_lane_unavailable { lane_id } ->
     Printf.sprintf
-      "required exact-output lane %S has no admitted target in the frozen catalog; a lane \
-       without a table runs only while [runtime].default names an order"
+      "required exact-output lane %S has no admitted target in the frozen catalog"
       lane_id
   | Resolver_snapshot_rejected error ->
     "exact-output resolver snapshot: " ^ resolver_snapshot_error_to_string error

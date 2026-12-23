@@ -192,9 +192,7 @@ let exact_lanes_left_empty
   in
   List.filter
     (fun (lane : Runtime_schema.exact_output_lane_decl) ->
-       lane.enabled
-       && (not (Runtime_schema.names_no_model lane))
-       && List.for_all (left_out lane) lane.slot_ids)
+       lane.enabled && List.for_all (left_out lane) lane.slot_ids)
     decls
   |> List.map (fun (lane : Runtime_schema.exact_output_lane_decl) ->
     Runtime_schema.exact_lane_key lane.owner)
@@ -2898,10 +2896,6 @@ let plan_exact_output_commit ~config_path ~runtimes ~turned_off_ids ~lanes =
       (( Runtime_exact_output_registry.Publication_busy
        | Runtime_exact_output_registry.Replacement_base_changed
        | Runtime_exact_output_registry.Duplicate_lane_id _
-       | Runtime_exact_output_registry.Empty_lane _
-       | Runtime_exact_output_registry.Blank_lane_slot _
-       | Runtime_exact_output_registry.Duplicate_lane_slot _
-       | Runtime_exact_output_registry.Invalid_lane_slot _
        | Runtime_exact_output_registry.Required_lane_unavailable _
        | Runtime_exact_output_registry.Required_lane_disabled _
        | Runtime_exact_output_registry.Resolver_snapshot_rejected _

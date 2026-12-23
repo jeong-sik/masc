@@ -871,10 +871,6 @@ let steps_of_job (job : exact_output_lane_decl) =
   | Own steps | Follows_default { steps; _ } -> steps
 ;;
 
-let names_no_model (job : exact_output_lane_decl) =
-  List.is_empty (steps_of_job job) && List.is_empty job.slot_ids
-;;
-
 let follows_default (job : exact_output_lane_decl) =
   match job.steps with
   | Follows_default (_ : order) -> true

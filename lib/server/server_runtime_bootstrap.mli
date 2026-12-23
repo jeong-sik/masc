@@ -79,8 +79,7 @@ val create_server_state :
 
 val check_exact_output_registry : unit -> unit
 (** What boot's exact-output registry step refuses for the runtime.toml
-    {!Runtime} has loaded: an unusable
-    mandatory lane, a resolver snapshot that does not build, a registry
+    {!Runtime} has loaded: a resolver snapshot that does not build, a registry
     {!Runtime_exact_output_registry.publish} would refuse, or a registry it
     would publish without one of the declared lane slots. Publishes nothing.
     Raises [Env_config_core.Config_error]: for a refusal, with the same text
@@ -88,19 +87,11 @@ val check_exact_output_registry : unit -> unit
     words of {!Runtime.rejected_exact_slot_refusals}. The deployment preflight
     runs it after {!Runtime.init_default_degraded_observation}. *)
 
-(** Why one of [Standalone_lane.required_ids] is unusable in the resolved
-    [runtime.toml], whose default is no order it could follow: it has no
-    [\[runtime.exact_output_lanes.<id>\]] table, or the table declares no
-    [steps]. *)
-type mandatory_exact_output_lane_violation =
-  | Mandatory_lane_missing of { lane_id : string }
-  | Mandatory_lane_without_slots of { lane_id : string }
-
 val publish_exact_output_registry : unit -> unit
 (** Publish the exact-output lanes of the runtime.toml {!Runtime} has loaded,
     with the catalog its runtimes give them. No file is read again.
-    Raises [Env_config_core.Config_error] when a mandatory lane is unusable
-    or the registry refuses the declarations. *)
+    Raises [Env_config_core.Config_error] when the registry refuses the
+    declarations. *)
 
 val first_registry : Runtime.first_registry
 (** What boot installs with {!Runtime.install_first_registry}: the registry
@@ -115,18 +106,6 @@ val install_run_change_broadcasts : unit -> unit
     does, then restores the observers it replaced. *)
 
 module For_testing : sig
-  val mandatory_exact_output_lane_violations :
-    Runtime_schema.exact_output_lane_decl list ->
-    mandatory_exact_output_lane_violation list
-  (** Every violation, in [Standalone_lane.required_ids] order. Startup raises
-      one [Env_config_core.Config_error] naming every lane that is missing or
-      has no slots rather than synthesizing a default, so those ids are also
-      the contract every boot-path config fixture has to satisfy. *)
-
-  val require_explicit_mandatory_exact_output_lanes :
-    Runtime_schema.exact_output_lane_decl list -> unit
-  (** Raises one [Env_config_core.Config_error] that names every violation. *)
-
   val install_domain_pool_references : ?read:Domain_pool.t -> Domain_pool.t -> unit
 
   val create_domain_pools :

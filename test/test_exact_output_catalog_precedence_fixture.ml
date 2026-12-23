@@ -52,7 +52,6 @@ let with_temp_dir prefix f =
   Fun.protect ~finally:(fun () -> rm_rf dir) (fun () -> f dir)
 ;;
 
-let deployment_target = "deployment-only-target"
 let replacement_target = "replacement-only-target"
 let replacement_secondary_target = "replacement-secondary-target"
 
@@ -154,14 +153,6 @@ model_id = %S
   String.concat "\n" (primary :: additional)
 ;;
 
-let deployment_catalog =
-  catalog_toml
-    ~provider_id:"deployment_provider"
-    ~model_id:"deployment-model"
-    ~target_id:deployment_target
-    ()
-;;
-
 let replacement_catalog =
   catalog_toml
     ~additional_target_ids:
@@ -225,12 +216,6 @@ let load_snapshot catalog =
 ;;
 
 let load_control_snapshot catalog = load_snapshot catalog
-
-let require_admitted snapshot target_id =
-  match Exact_output.admit_target_ref snapshot target_id with
-  | Ok _ -> ()
-  | Error _ -> Alcotest.failf "AGENT_CORE control target %S must be admitted" target_id
-;;
 
 let require_registry_unpublished label =
   match Registry.current () with

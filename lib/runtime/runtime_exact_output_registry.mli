@@ -9,22 +9,6 @@ type publication_error =
       { position : int
       ; lane_id : string
       }
-  | Empty_lane of { lane_id : string }
-  | Blank_lane_slot of
-      { lane_id : string
-      ; position : int
-      }
-  | Duplicate_lane_slot of
-      { lane_id : string
-      ; position : int
-      ; slot_id : string
-      }
-  | Invalid_lane_slot of
-      { lane_id : string
-      ; position : int
-      ; slot_id : string
-      ; cause : Agent_core.Exact_output.target_ref_error
-      }
   | Required_lane_unavailable of { lane_id : string }
   | Required_lane_disabled of { lane_id : string }
   | Resolver_snapshot_rejected of Agent_core.Exact_output.resolver_snapshot_error
@@ -178,13 +162,10 @@ val publish
     rule 3 emptied): that lane is unavailable alone. The registry keeps
     [required_lane_ids] whole, so a replacement requires an excused lane again
     unless it excuses it too.
-    Disabled declarations retain their candidates and may be empty. An enabled
-    one that names no model is an [Empty_lane]. One whose steps
-    no account answers has no slot; it is published, and {!resolve_lane} finds
-    nothing to run in it. Blank
-    and duplicate candidates are still rejected; live target
-    admission applies only when enabled. A required lane cannot be disabled,
-    even through [excused_lane_ids].
+    A lane whose steps no account answers has no slot; it is published, and
+    {!resolve_lane} finds nothing to run in it. Live target admission applies
+    only to a lane that is on. A required lane cannot be disabled, even
+    through [excused_lane_ids].
     Returns [Publication_busy] while a replacement reservation is active. *)
 
 val check_publication
@@ -297,16 +278,6 @@ val diagnose_rejected_slot
     decides, answering with the runtime's [(provider_id, api_name)] when the
     id is an enabled runtime.toml runtime. The caller supplies that lookup
     because this module sits below [Runtime]. *)
-
-val catalog_absent_assignments :
-  Agent_core.Exact_output.resolver_snapshot ->
-  assignments:(string * string) list ->
-  (string * string) list
-(** Keeper assignments (from [[runtime.assignments]]) whose target is absent
-    from the frozen model catalog. Unlike a rejected lane slot this changes
-    no admission — the assignment silently stops resolving and the keeper
-    falls back to the default runtime — so callers must report it rather than
-    let it degrade quietly. Pure. *)
 
 val resolve_lane : t -> lane_id:string -> (resolved_lane, lane_resolution_error) result
 (** Acquire one lane exclusively from the immutable admitted handles retained

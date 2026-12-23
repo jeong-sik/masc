@@ -632,12 +632,7 @@ let test_a_job_that_names_no_model_follows_the_default_order () =
        (Schema.steps_by_place config))
 ;;
 
-let test_only_an_order_is_followed () =
-  refused_at
-    "a job left without a model"
-    ~path:librarian
-    ~saying:"[runtime].default"
-    (own_server ^ order [ own ] ^ Printf.sprintf "[%s]\n" librarian);
+let test_a_job_waits_for_its_limit () =
   let memory = "librarian_memory" in
   let config text = loaded (default_is_main ^ own_server ^ order [ own ] ^ text) in
   let is_there config =
@@ -755,7 +750,7 @@ let () =
             "a job that names no model follows the default order"
             `Quick
             test_a_job_that_names_no_model_follows_the_default_order
-        ; test_case "only an order is followed" `Quick test_only_an_order_is_followed
+        ; test_case "a job waits for the limit it has to state" `Quick test_a_job_waits_for_its_limit
         ; test_case
             "refusals name the job or the seat"
             `Quick

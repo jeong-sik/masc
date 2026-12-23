@@ -68,10 +68,6 @@ let resolve_lane_execution () =
       (( Registry.Registry_not_published
        | Replacement_base_changed
        | Duplicate_lane_id _
-       | Empty_lane _
-       | Blank_lane_slot _
-       | Duplicate_lane_slot _
-       | Invalid_lane_slot _
        | Required_lane_unavailable _
        | Required_lane_disabled _
        | Resolver_snapshot_rejected _

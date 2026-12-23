@@ -306,12 +306,12 @@ class ByTheRuleset(unittest.TestCase):
             first = opened[0]
             assert isinstance(first, e.CampaignOpened)
             self.assertEqual(first.ruleset, DEFAULT)
-        # The tool and the operator's action offer the package's rulesets, and name the default.
+        # The tool and the operator's action offer the package's rulesets.
         tool = next(tool for tool in exports.TOOLS if tool["name"] == exports.OPEN)
         by_tool, by_action = (obj(schema["properties"], "properties")["ruleset"]
                               for schema in (obj(tool["inputSchema"], "inputSchema"), schemas.ACTIONS[schemas.Action.OPEN]))
-        self.assertEqual(by_tool, by_action)
         offered = obj(by_tool, "ruleset")
+        self.assertEqual([choice["const"] for choice in obj(by_action, "ruleset")["oneOf"]], list(RULESETS))
         self.assertEqual(offered["enum"], list(RULESETS))
         self.assertIn(DEFAULT_NAME, text(offered["description"], "description"))
 

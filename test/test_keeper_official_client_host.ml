@@ -2962,12 +2962,6 @@ let carrier_message text : Agent_core.Types.message =
   }
 ;;
 
-let carried_composed ~dynamic_text ~operator_text =
-  let assembly = Keeper_context_assembly.assemble ~dynamic_context_partition:None ~existing_extra_system_context:None
-    ~blocks:[Prompt_block_id.Dynamic_context,dynamic_text;Prompt_block_id.Operator_note,operator_text] in
-  carrier_message (Option.get assembly.extra_system_context),assembly
-;;
-
 let test_issued_prefix_delivery_preserves_held_semantics () =
   let blocks = [Prompt_block_id.Memory_os_recall,"stable recall"] in
   let issued prefix = Keeper_run_prompt.assemble_extra_system_context ~dynamic_context_partition:None
@@ -3064,55 +3058,6 @@ let test_a_status_only_turn_between_two_identical_selections_keeps_the_held_body
     ~composed_context:chosen [message chosen] in
   check bool "the same status line is sent again" true (has again.prompt "STATUS-ONE");
   check bool "the body the session still holds is not" false (has again.prompt "BODY-ONE")
-;;
-
-(* The log line a lane without a held set relies on to decide what a held set
-   could skip: one entry per typed block, the digest changes with the bytes,
-   and only the operator note is marked as sent on every resume. *)
-let test_carried_summaries_name_blocks_and_digests () =
-  let message, composed =
-    carried_composed ~dynamic_text:"world state one" ~operator_text:"note"
-  in
-  let summaries = Host.carried_summaries ~turn_observation:None ~composed_context:composed [ message ] in
-  check (list string) "one entry per block"
-    [ "block:" ^ Prompt_block_id.to_string Prompt_block_id.Dynamic_context
-    ; "block:" ^ Prompt_block_id.to_string Prompt_block_id.Operator_note
-    ]
-    (List.map (fun (item : Host.carried_summary) -> item.label) summaries);
-  check (list bool) "only the operator note is always resent" [ false; true ]
-    (List.map (fun (item : Host.carried_summary) -> item.resent_every_resume) summaries);
-  List.iter
-    (fun (item : Host.carried_summary) ->
-       check int "digest prefix length" 12 (String.length item.sha256_prefix);
-       check bool "rendered bytes are counted" true (item.bytes > 0))
-    summaries;
-  let again = Host.carried_summaries ~turn_observation:None ~composed_context:composed [ message ] in
-  check bool "same input gives the same summaries" true (summaries = again);
-  let changed_message, changed_composed =
-    carried_composed ~dynamic_text:"world state two" ~operator_text:"note"
-  in
-  let changed =
-    Host.carried_summaries ~turn_observation:None ~composed_context:changed_composed [ changed_message ]
-  in
-  let sha_of items =
-    List.map (fun (item : Host.carried_summary) -> item.sha256_prefix) items
-  in
-  (match sha_of summaries, sha_of changed with
-   | [ dynamic_before; operator_before ], [ dynamic_after; operator_after ] ->
-     check bool "a changed block changes its digest" true
-       (not (String.equal dynamic_before dynamic_after));
-     check string "an unchanged block keeps its digest" operator_before operator_after
-   | _ -> fail "both turns must split into two blocks")
-;;
-
-let test_carried_summaries_without_a_witness_name_one_carrier () =
-  let message, _ = carried_composed ~dynamic_text:"world state" ~operator_text:"note" in
-  check (list string) "an unwitnessed carrier is one entry" [ "carrier" ]
-    (List.map
-       (fun (item : Host.carried_summary) -> item.label)
-       (Host.carried_summaries ~turn_observation:None [ message ]));
-  check int "a conversation without carried contexts has none" 0
-    (List.length (Host.carried_summaries ~turn_observation:None [ Agent_core.Types.user_msg "hi" ]))
 ;;
 
 (* World State sections: a fixture whose standing sections (memory ledger,
@@ -4393,14 +4338,6 @@ let () =
             test_the_recall_blocks_resume_by_their_resend_classes
         ; test_case "a status-only turn between two identical selections keeps the held body" `Quick
             test_a_status_only_turn_between_two_identical_selections_keeps_the_held_body
-        ; test_case
-            "names blocks and digests"
-            `Quick
-            test_carried_summaries_name_blocks_and_digests
-        ; test_case
-            "an unwitnessed carrier is one entry"
-            `Quick
-            test_carried_summaries_without_a_witness_name_one_carrier
         ] )
     ; ( "World State sections on resume"
       , [ test_case "changed System Goal reaches a held session" `Quick

@@ -225,26 +225,23 @@ let compute_tool_io ~base_path ~tool_name ~input ~output_text =
      | None, _ | _, None -> None)
 ;;
 
-(* Answers already computed, kept because the same questions come back. The
-   live hook asks once per executed call, and the next turn's history walk asks
-   again for that call when [History_memo] does not hold it yet: a keeper's
-   first walk in this process, or the calls of its last turn.
+(* Answers already computed, kept because the same questions come back: the
+   MCP call record, the live hook and native recovery can each ask about one
+   executed call, and a keeper polls the same tool with the same input.
 
    The key is what the answer depends on, not the [tool_use_id] the call
    arrived under. [Keeper_checkpoint_purge.clear_tool_result_blocks] replaces
-   a result's body with a placeholder and keeps the id, and the next turn
-   reads that rewritten body back off disk -- an id-keyed entry would answer
-   for bytes that are gone. Keyed on the bytes, a rewritten body misses and
-   is computed once more, which is the whole of the invalidation rule.
+   a result's body with a placeholder and keeps the id -- an id-keyed entry
+   would answer for bytes that are gone. Keyed on the bytes, a rewritten body
+   misses and is computed once more, which is the whole of the invalidation
+   rule.
 
    Bounded in bytes rather than entries because the key holds [output_text]
-   and one tool output can be large. Eviction is oldest-inserted, so the calls
-   of the last turns stay while older bodies, which [History_memo] holds for
-   the histories that still name them, go first. *)
+   and one tool output can be large. Eviction is oldest-inserted. *)
 module Io_memo = struct
   (* The live calls of recent turns across all keepers: the 8,660 pairs of one
      live history averaged 3.9 KB of input and output (2026-09-15), so this
-     holds fewer than 2,200 such calls. A whole history is [History_memo]'s to keep. *)
+     holds fewer than 2,200 such calls. *)
   let capacity_bytes = 8 * 1024 * 1024
 
   module Key = struct
@@ -316,9 +313,8 @@ module Io_memo = struct
     Stdlib.Mutex.protect lock (fun () -> Table.find_opt table key)
   ;;
 
-  (* Two domains can compute the same key at once: the pool runs the walk and
-     the owning fiber records live calls. Both answers are equal, so the
-     second one is dropped rather than counted twice. *)
+  (* Two domains can compute the same key at once. Both answers are equal, so
+     the second one is dropped rather than counted twice. *)
   let add key value =
     let bytes = key_bytes key in
     Stdlib.Mutex.protect lock (fun () ->
@@ -362,51 +358,8 @@ let digest_tool_io ?base_path ~tool_name ~input ~output_text () =
   | None ->
     (* Computed outside the lock: this is the serialising and hashing the
        memo exists to stop repeating, and holding the lock across it would
-       serialise every keeper's walk behind one of them. *)
+       serialise every keeper's calls behind one of them. *)
     let answer = compute () in
     Io_memo.add key answer;
     answer
-;;
-
-type history_pair =
-  { tool_name : string
-  ; input : Yojson.Safe.t
-  ; output_text : string
-  }
-
-(* A history walk memoizes exact pair bytes. A rewritten body misses, and
-   pairs absent from the next walk leave the memo. Published tables are never
-   mutated, so concurrent readers observe a complete generation. *)
-module History_memo = struct
-  type t =
-    { digests : io_fingerprints option Io_memo.Table.t Atomic.t }
-
-  let create () : t =
-    { digests = Atomic.make (Io_memo.Table.create 0) }
-end
-
-let digest_history_pairs ?base_path (memo : History_memo.t) pairs =
-  let previous = Atomic.get memo.History_memo.digests in
-  let next = Io_memo.Table.create (List.length pairs) in
-  let answers =
-    List.map
-      (fun (pair : history_pair) ->
-         let key = { Io_memo.base_path; tool_name = pair.tool_name;
-                     input = pair.input; output_text = pair.output_text } in
-         let answer =
-           match (if stored_marker pair.output_text then None
-                  else Io_memo.Table.find_opt previous key) with
-           | Some answer -> answer
-           | None ->
-             digest_tool_io ?base_path
-               ~tool_name:pair.tool_name
-               ~input:pair.input
-               ~output_text:pair.output_text ()
-         in
-         if not (stored_marker pair.output_text) then Io_memo.Table.replace next key answer;
-         answer)
-      pairs
-  in
-  Atomic.set memo.History_memo.digests next;
-  answers
 ;;

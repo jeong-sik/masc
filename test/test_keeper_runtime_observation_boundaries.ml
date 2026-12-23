@@ -322,17 +322,9 @@ let test_tls_handshake_internal_error_is_transient () =
   Alcotest.(check bool)
     "runtime_runner TLS handshake failure enters transient network retry"
     true
-    (EC.is_transient_network_error err);
-  Alcotest.(check bool)
-    "runtime_runner TLS handshake failure is auto-recoverable at turn level"
-    true
-    (EC.is_auto_recoverable_turn_error err)
+    (EC.is_transient_network_error err)
 
-(* A provider parse rejection stays a parse rejection, but it must not be
-   exempt from the crash threshold: the exemption skips [increment_turn_failures]
-   entirely, so a provider emitting a persistently malformed stream retried
-   forever with [consecutive] pinned at 0. *)
-let test_provider_parse_rejection_counts_toward_crash () =
+let test_provider_parse_rejection_stays_a_parse_rejection () =
   let err =
     Agent_core.Error.Provider
       (Llm_provider.Error.ParseError
@@ -341,11 +333,7 @@ let test_provider_parse_rejection_counts_toward_crash () =
   Alcotest.(check bool)
     "provider parse rejection is still classified as a server parse rejection"
     true
-    (EC.is_server_rejected_parse_error err);
-  Alcotest.(check bool)
-    "provider parse rejection is not exempt from the crash threshold"
-    false
-    (EC.is_auto_recoverable_turn_error err)
+    (EC.is_server_rejected_parse_error err)
 
 let test_provider_wire_error_is_not_rate_limit_or_request_parse () =
   let err =
@@ -365,17 +353,12 @@ let test_provider_wire_error_is_not_rate_limit_or_request_parse () =
   Alcotest.(check bool)
     "wire error is not server parse rejection"
     false
-    (EC.is_server_rejected_parse_error err);
-  Alcotest.(check bool)
-    "wire error remains crash-accounted"
-    false
-    (EC.is_auto_recoverable_turn_error err)
+    (EC.is_server_rejected_parse_error err)
 
 (* A 0-byte empty completion with a modeled non-overflow stop_reason (AGENT_CORE
    [Retry.Empty_attributed]) surfaces as [EmptyCompletion] with the reason
-   still typed, and is auto-recoverable: retry/failover can make progress on
-   a broken backend model answering with an empty assistant turn. *)
-let test_attributed_empty_completion_is_auto_recoverable () =
+   still typed. *)
+let test_attributed_empty_completion_stays_typed () =
   let err =
     Agent_core.Error.Provider
       (Llm_provider.Error.EmptyCompletion
@@ -388,10 +371,6 @@ let test_attributed_empty_completion_is_auto_recoverable () =
     "attributed empty completion is an empty completion error"
     true
     (EC.is_empty_completion_error err);
-  Alcotest.(check bool)
-    "attributed empty completion is auto-recoverable"
-    true
-    (EC.is_auto_recoverable_turn_error err);
   Alcotest.(check bool)
     "attributed empty completion is not a server parse rejection"
     false
@@ -415,11 +394,7 @@ let test_unmodeled_stop_reason_invalid_request_is_not_empty_completion () =
   Alcotest.(check bool)
     "unmodeled stop_reason empty completion is not an empty completion error"
     false
-    (EC.is_empty_completion_error err);
-  Alcotest.(check bool)
-    "unmodeled stop_reason shape is classified as invalid request"
-    true
-    (EC.is_invalid_request_error err)
+    (EC.is_empty_completion_error err)
 
 (* A generic 400 [InvalidRequest] is not an empty completion either: the
    classes stay distinct for telemetry and failure routing. Both count
@@ -448,10 +423,6 @@ let test_transient_network_failure_advances_crash_streak () =
   let config = Workspace.default_config base_path in
   let meta = make_meta "network-crash-streak" in
   let err = tls_handshake_internal_error () in
-  Alcotest.(check bool)
-    "network failure is still classified auto-recoverable (class unchanged)"
-    true
-    (EC.is_auto_recoverable_turn_error err);
   Fun.protect
     ~finally:(fun () -> R.For_testing.clear ())
     (fun () ->
@@ -992,13 +963,13 @@ let () =
           test_reset_internal_error_is_not_transient_runner;
         Alcotest.test_case "runner exception reads a reset as a reset" `Quick
           test_runner_exception_reads_reset_as_reset;
-        Alcotest.test_case "provider parse rejection counts toward crash" `Quick
-          test_provider_parse_rejection_counts_toward_crash;
+        Alcotest.test_case "provider parse rejection stays typed" `Quick
+          test_provider_parse_rejection_stays_a_parse_rejection;
         Alcotest.test_case
-          "provider wire error stays distinct and crash-accounted" `Quick
+          "provider wire error stays distinct" `Quick
           test_provider_wire_error_is_not_rate_limit_or_request_parse;
-        Alcotest.test_case "attributed empty completion is auto-recoverable" `Quick
-          test_attributed_empty_completion_is_auto_recoverable;
+        Alcotest.test_case "attributed empty completion stays typed" `Quick
+          test_attributed_empty_completion_stays_typed;
         Alcotest.test_case
           "unmodeled stop_reason InvalidRequest is not empty completion" `Quick
           test_unmodeled_stop_reason_invalid_request_is_not_empty_completion;

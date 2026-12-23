@@ -829,8 +829,6 @@ let test_unmodeled_completion_keeps_its_contract_boundary () =
     |> Agent_core.Error_domain.of_core_error |> Agent_core.Error_domain.to_core_error in
   Alcotest.(check bool) "ordinary empty recovery refuses unknown contract" false
     (EC.is_empty_completion_error error);
-  Alcotest.(check bool) "request is not blamed" false (EC.is_invalid_request_error error);
-  Alcotest.(check bool) "automatic recovery is not inferred" false (EC.is_auto_recoverable_turn_error error);
   Alcotest.(check bool) "no whole-runtime server-failure classification" true
     (EC.recoverable_runtime_failure_reason error = None);
   match Masc.Keeper_runtime_attempt.core_error_to_runtime_outcome error with

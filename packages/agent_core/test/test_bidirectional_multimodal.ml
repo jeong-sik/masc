@@ -13,10 +13,6 @@ let image_output_testable =
   testable Cap.pp_image_output_contract Cap.equal_image_output_contract
 ;;
 
-let dialect_testable =
-  testable Cap.pp_images_api_dialect Cap.equal_images_api_dialect
-;;
-
 let media_caps_testable =
   testable Cap.pp_media_capabilities Cap.equal_media_capabilities
 ;;
@@ -61,27 +57,21 @@ let test_image_output_vocab_roundtrip () =
         (option image_output_testable)
         ("roundtrip " ^ s)
         (Some contract)
-        (Cap.image_output_contract_of_string s))
+        (Capability_vocab.image_output_contract_of_string s))
     all_contracts;
   check
     (option image_output_testable)
     "unknown contract rejected"
     None
-    (Cap.image_output_contract_of_string "dalle_magic");
-  List.iter
-    (fun dialect ->
-      let s = Cap.images_api_dialect_to_string dialect in
-      check
-        (option dialect_testable)
-        ("dialect roundtrip " ^ s)
-        (Some dialect)
-        (Cap.images_api_dialect_of_string s))
-    [ Cap.Openai_images_v1; Cap.Zai_images_v4; Cap.Xai_images_v1; Cap.Gemini_imagen_predict ];
-  check
-    (option dialect_testable)
-    "unknown dialect rejected"
-    None
-    (Cap.images_api_dialect_of_string "unknown_dialect")
+    (Capability_vocab.image_output_contract_of_string "dalle_magic")
+;;
+
+let media_capabilities (config : PC.t) =
+  let caps, _source = PC.resolve_request_capabilities config in
+  Cap.media_capabilities_of_capabilities
+    ~wire:config.kind
+    ~responses_api:(PC.request_path_targets_responses_api config.request_path)
+    caps
 ;;
 
 let test_media_capabilities_projection () =
@@ -95,7 +85,7 @@ let test_media_capabilities_projection () =
       ~model_capabilities_override:Cap.anthropic_capabilities
       ()
   in
-  let anth_media = PC.media_capabilities anthropic_cfg in
+  let anth_media = media_capabilities anthropic_cfg in
   check
     media_caps_testable
     "anthropic media capabilities"
@@ -128,7 +118,7 @@ let test_media_capabilities_projection () =
         }
       ()
   in
-  let resp_media = PC.media_capabilities responses_cfg in
+  let resp_media = media_capabilities responses_cfg in
   check
     media_caps_testable
     "responses media capabilities"
@@ -160,7 +150,7 @@ let test_media_capabilities_projection () =
         }
       ()
   in
-  let or_media = PC.media_capabilities openrouter_cfg in
+  let or_media = media_capabilities openrouter_cfg in
   check
     media_caps_testable
     "openrouter chat media capabilities"
@@ -190,7 +180,7 @@ let test_media_capabilities_projection () =
         }
       ()
   in
-  let gem_media = PC.media_capabilities gemini_cfg in
+  let gem_media = media_capabilities gemini_cfg in
   check
     media_caps_testable
     "gemini media capabilities"
@@ -220,7 +210,7 @@ let test_media_capabilities_projection () =
         }
       ()
   in
-  let oll_media = PC.media_capabilities ollama_cfg in
+  let oll_media = media_capabilities ollama_cfg in
   check
     media_caps_testable
     "ollama media capabilities"
@@ -1135,33 +1125,6 @@ let test_image_gen_dialects_pure () =
         }
       ()
   in
-  check
-    (result dialect_testable string)
-    "openai dialect"
-    (Ok Cap.Openai_images_v1)
-    (Image_gen.dialect_of_config openai_cfg);
-  check
-    (result dialect_testable string)
-    "zai dialect"
-    (Ok Cap.Zai_images_v4)
-    (Image_gen.dialect_of_config zai_cfg);
-  check
-    (result dialect_testable string)
-    "imagen dialect"
-    (Ok Cap.Gemini_imagen_predict)
-    (Image_gen.dialect_of_config imagen_cfg);
-  let non_standalone_cfg =
-    { openai_cfg with
-      model_capabilities_override =
-        Some { Cap.default_capabilities with image_output = Cap.In_turn_gemini_modalities }
-    }
-  in
-  check
-    bool
-    "in-turn contract rejected by dialect_of_config"
-    true
-    (Result.is_error (Image_gen.dialect_of_config non_standalone_cfg));
-
   (* URL construction: explicit request_path, blank request_path w/ bare origin & versioned base *)
   check
     string

@@ -412,9 +412,7 @@ let with_declared_image_input value capabilities =
 ;;
 
 let image_output_contract_to_string = Capability_vocab.image_output_contract_to_string
-let image_output_contract_of_string = Capability_vocab.image_output_contract_of_string
 let images_api_dialect_to_string = Capability_vocab.images_api_dialect_to_string
-let images_api_dialect_of_string = Capability_vocab.images_api_dialect_of_string
 
 let supports_image_output (caps : capabilities) : bool =
   match caps.image_output with

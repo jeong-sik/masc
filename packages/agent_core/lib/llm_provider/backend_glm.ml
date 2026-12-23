@@ -281,11 +281,6 @@ let extract_reasoning_content_json (resp : api_response) (json : Yojson.Safe.t)
   | Yojson.Json_error _ | Yojson.Safe.Util.Type_error _ -> resp
 ;;
 
-let extract_reasoning_content (resp : api_response) body : api_response =
-  try extract_reasoning_content_json resp (Json_util.from_string_bounded_exn body) with
-  | Yojson.Json_error _ -> resp
-;;
-
 let glm_parse_error message =
   Glm_api_error
     { code = None
@@ -337,14 +332,6 @@ let parse_response_with_json
 
 let parse_response_result ?content_inline_reasoning body =
   parse_response_with_json ?content_inline_reasoning body |> Result.map snd
-;;
-
-(* ── Streaming ───────────────────────────────────── *)
-
-(** Parse a GLM SSE chunk using the resolved model/provider dialect.
-    The catalog is the sole authority for reasoning-field interpretation. *)
-let parse_stream_chunk ~streaming_reasoning data =
-  Openai_wire.parse_openai_sse_chunk ~streaming_reasoning data
 ;;
 
 (* ── Inline tests ────────────────────────────────── *)
@@ -639,7 +626,7 @@ let%test "http_code quota maps to 429" =
 
 let%test "http_code auth maps to 401" = http_code_of_glm_error_class Glm_auth_error = 401
 
-let%test "extract_reasoning_content prepends thinking block" =
+let%test "reasoning_content becomes a leading thinking block" =
   let resp =
     { id = "x"
     ; model = "glm-4.7"
@@ -653,7 +640,7 @@ let%test "extract_reasoning_content prepends thinking block" =
   let body =
     {|{"choices":[{"message":{"content":"answer","reasoning_content":"step by step"}}]}|}
   in
-  let result = extract_reasoning_content resp body in
+  let result = extract_reasoning_content_json resp (Yojson.Safe.from_string body) in
   match result.content with
   | [ Thinking { content = "step by step"; _ }; Text "answer" ] -> true
   | []
@@ -663,7 +650,7 @@ let%test "extract_reasoning_content prepends thinking block" =
   | _ :: _ :: _ :: _ -> false
 ;;
 
-let%test "extract_reasoning_content skips empty reasoning" =
+let%test "absent or blank reasoning_content leaves the response unchanged" =
   let resp =
     { id = "x"
     ; model = "glm-4.7"
@@ -674,24 +661,13 @@ let%test "extract_reasoning_content skips empty reasoning" =
     ; telemetry = None
     }
   in
-  let body = {|{"choices":[{"message":{"content":"answer"}}]}|} in
-  let result = extract_reasoning_content resp body in
-  List.length result.content = 1
-;;
-
-let%test "parse_stream_chunk delegates to openai" =
-  let data = {|{"id":"x","choices":[{"delta":{"content":"hi"},"index":0}]}|} in
-  match
-    parse_stream_chunk
-      ~streaming_reasoning:(Reasoning_dialect.Delta_field "reasoning_content")
-      data
-  with
-  | Openai_wire.Openai_chunk chunk -> chunk.delta_content = Some "hi"
-  | Openai_wire.Openai_done
-  | Openai_wire.Openai_empty
-  | Openai_wire.Openai_provider_error _
-  | Openai_wire.Openai_parse_failed _
-  | Openai_wire.Openai_undeclared_reasoning_member _ -> false
+  List.for_all
+    (fun body ->
+       extract_reasoning_content_json resp (Yojson.Safe.from_string body) = resp)
+    [ {|{"choices":[{"message":{"content":"answer"}}]}|}
+    ; {|{"choices":[{"message":{"content":"answer","reasoning_content":"   "}}]}|}
+    ; {|{"choices":[]}|}
+    ]
 ;;
 
 let%test "build_request strips chat_template_kwargs from Glm body" =

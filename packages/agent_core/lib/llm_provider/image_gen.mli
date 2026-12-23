@@ -71,11 +71,6 @@ val unsupported_options_for_contract
   -> request
   -> string list
 
-(** Resolve the standalone {!Capabilities.images_api_dialect} declared by
-    [config]'s resolved model capabilities ([Endpoint_images_api dialect]).
-    Returns [Error] for chat/in-turn contracts or [No_image_output]. *)
-val dialect_of_config : Provider_config.t -> (Capabilities.images_api_dialect, string) result
-
 (** Construct the full HTTP endpoint URL for [dialect] and [config]:
     - Explicit non-blank [config.request_path] always wins (leading ['/']
       normalized) for [Openai_images_v1] / [Zai_images_v4] / [Xai_images_v1].

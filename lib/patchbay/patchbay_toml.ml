@@ -2214,8 +2214,8 @@ type save_error =
   | Save_walk_refused of Patchbay_walks.refusal list
   | Save_storage_failed of { step : storage_step; detail : string }
 
-let save_atomic ~config_root ~caller ~existing ~group_members ~is_operator_keeper
-    ~receiver (doc : patch_doc) =
+let checked_for_save ~config_root ~caller ~existing ~group_members
+    ~is_operator_keeper ~receiver (doc : patch_doc) =
   match validate_patch_id doc.id with
   | Error msg -> Error (Save_rejected msg)
   | Ok valid_id -> (
@@ -2346,34 +2346,41 @@ let save_atomic ~config_root ~caller ~existing ~group_members ~is_operator_keepe
                                     | _ :: _ as own ->
                                         Error (Save_rejected (cycles_to_string own))))
                         in
-                        match union_check with
-                        | Error _ as err -> err
-                        | Ok () -> (
-                            let dir = patches_dir ~config_root in
-                            match Fs_compat.mkdir_p dir with
-                            | exception Unix.Unix_error (code, _, _) ->
-                                Error
-                                  (Save_storage_failed
-                                     {
-                                       step = Make_patches_dir;
-                                       detail =
-                                         Printf.sprintf "mkdir %s: %s" dir
-                                           (Unix.error_message code);
-                                     })
-                            | exception Sys_error msg ->
-                                Error
-                                  (Save_storage_failed
-                                     { step = Make_patches_dir; detail = msg })
-                            | () ->
-                                let path =
-                                  patch_file_path ~config_root ~id:valid_id
-                                in
-                                forget_cached_patch path;
-                                Fun.protect
-                                  ~finally:(fun () -> forget_cached_patch path)
-                                  (fun () ->
-                                    Result.map_error
-                                      (fun detail ->
-                                        Save_storage_failed
-                                          { step = Write_patch_file; detail })
-                                      (Fs_compat.save_file_atomic path rendered))))))))
+                        Result.map (fun () -> (valid_id, rendered)) union_check)))))
+
+let check_save ~config_root ~caller ~existing ~group_members ~is_operator_keeper
+    ~receiver doc =
+  checked_for_save ~config_root ~caller ~existing ~group_members
+    ~is_operator_keeper ~receiver doc
+  |> Result.map (fun ((_ : string), (_ : string)) -> ())
+
+let save_atomic ~config_root ~caller ~existing ~group_members ~is_operator_keeper
+    ~receiver doc =
+  match
+    checked_for_save ~config_root ~caller ~existing ~group_members
+      ~is_operator_keeper ~receiver doc
+  with
+  | Error _ as err -> err
+  | Ok (valid_id, rendered) -> (
+      let dir = patches_dir ~config_root in
+      match Fs_compat.mkdir_p dir with
+      | exception Unix.Unix_error (code, _, _) ->
+          Error
+            (Save_storage_failed
+               {
+                 step = Make_patches_dir;
+                 detail =
+                   Printf.sprintf "mkdir %s: %s" dir (Unix.error_message code);
+               })
+      | exception Sys_error msg ->
+          Error (Save_storage_failed { step = Make_patches_dir; detail = msg })
+      | () ->
+          let path = patch_file_path ~config_root ~id:valid_id in
+          forget_cached_patch path;
+          Fun.protect
+            ~finally:(fun () -> forget_cached_patch path)
+            (fun () ->
+              Result.map_error
+                (fun detail ->
+                  Save_storage_failed { step = Write_patch_file; detail })
+                (Fs_compat.save_file_atomic path rendered)))

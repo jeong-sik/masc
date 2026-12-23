@@ -204,7 +204,8 @@ let write_patch { config; agent; _ } { name; here; text } =
       | Some judged ->
         patch_revision ~id judged |> Result.map (fun revision -> Patch_store.Revision revision)
     in
-    match Patch_store.save ~config ~caller ~replaces ~id ~toml:text with
+    let* toml = Plan.patch_submission ~id text |> refuse in
+    match Patch_store.save ~config ~caller ~replaces ~id ~toml with
     | Patch_store.Saved (_ : Patchbay_toml.patch_doc) -> Ok Written
     | Patch_store.Save_already_exists _ | Patch_store.Save_revision_conflict _ -> Error Conflict
     | Patch_store.Save_validation_failure reason
@@ -278,14 +279,26 @@ let write_repository { config; _ } { name = id; here; text } =
   let base_path = config.base_path in
   let store () =
     let* repository = Settings_repository.of_text ~id text |> refuse in
+    (* The store does not say whether a failure came after the new list was in
+       place, so the list is asked. *)
+    let saved = function
+      | Ok outcome -> Ok outcome
+      | Error reason ->
+        (match Repo_store.find ~base_path id with
+         | Ok now when String.equal (Settings_repository.to_text ~base_path now) text ->
+           Error (Unconfirmed reason)
+         | Ok (_ : Repo_manager_types.repository) | Error (_ : string) -> Error (Refused reason))
+    in
     match here with
     | None ->
-      let* (_ : Repo_manager_types.repository) = Repo_store.add ~base_path repository |> refuse in
-      Ok Written
+      Repo_store.add ~base_path repository
+      |> Result.map (fun (_ : Repo_manager_types.repository) -> Written)
+      |> saved
     | Some judged ->
       let matches now = String.equal (Settings_repository.to_text ~base_path now) judged in
-      let* updated = Repo_store.update_if_current ~base_path id ~matches repository |> refuse in
-      Ok (if Option.is_some updated then Written else Conflict)
+      Repo_store.update_if_current ~base_path id ~matches repository
+      |> Result.map (fun updated -> if Option.is_some updated then Written else Conflict)
+      |> saved
   in
   settled (store ())
 ;;
@@ -534,7 +547,10 @@ let still_in_the_file = function
   | Plan.Allows_every_tool
   | Plan.Everyone_reads_transcripts
   | Plan.Approval_rules_off
-  | Plan.Runs_without_asking -> None
+  | Plan.Runs_without_asking
+  | Plan.Already_registered
+  | Plan.Starts_at_once
+  | Plan.Accounts_not_ready _ -> None
 ;;
 
 let decide place ({ item; name; seen } : chosen) (judged : Plan.judged option) =
@@ -563,7 +579,7 @@ let outcome_label = function
 ;;
 
 (* A reason can quote the document, so the log gets the label alone. *)
-let record { config; agent; _ } ({ item; name; seen = _ } : chosen) outcome =
+let record ~config ~agent ~item ~name outcome =
   let label = outcome_label outcome in
   match
     Audit_log.log_action
@@ -572,7 +588,7 @@ let record { config; agent; _ } ({ item; name; seen = _ } : chosen) outcome =
       ~action:(Audit_log.Custom "settings_import")
       ~details:
         (`Assoc
-            [ "item", `String (Item.to_string item)
+            [ "item", `String item
             ; "name", `String name
             ; "outcome", `String label
             ])
@@ -602,7 +618,12 @@ let apply_document place (judged : Plan.judged list) (chosen : chosen) =
       | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
       | exception exn -> Unconfirmed (Printexc.to_string exn)
     in
-    record place chosen outcome;
+    record
+      ~config:place.config
+      ~agent:place.agent
+      ~item:(Item.to_string chosen.item)
+      ~name:chosen.name
+      outcome;
     { chosen; outcome })
 ;;
 

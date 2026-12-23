@@ -15,6 +15,16 @@ type outcome =
       (** It may be written. The save could not tell, or the file does not
           show it. *)
 
+val record
+  :  config:Workspace.config
+  -> agent:string
+  -> item:string
+  -> name:string
+  -> outcome
+  -> unit
+(** One line of the audit log. A reason is not in it: it can quote what was
+    read. *)
+
 type chosen =
   { item : Settings_item.t
   ; name : string

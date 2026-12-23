@@ -201,6 +201,10 @@
   ; Lane_webhook_config's protocols and the key each reads; the
   ; signal-triggers bridge signs with the same definitions.
   masc.webhook_protocol
+  ; Settings_secrets: the key and the seal of the second file of a move.
+  kdf.scrypt
+  mirage-crypto
+  masc.crypto_rng
   mirage-crypto-pk
   digestif
   eqaf

@@ -7,11 +7,13 @@ import { useEffect, useRef, useState, type ChangeEvent } from 'react'
 import { UnifiedDiffView } from '../../components/common/unified-diff'
 import { html } from '../../lib/html'
 import {
-  applySettings, previewSettings, SETTINGS_ITEMS, type AppliedRow, type ArrivalChange, type Outcome, type PlanNote,
-  type PlanRow, type SettingsItem, type Standing,
+  applySettings, previewSettings, SETTINGS_ITEMS, type AccountNotReady, type AppliedRow, type ArrivalChange,
+  type Outcome, type PlanNote, type PlanRow, type SettingsItem, type Standing,
 } from '../../api/settings-transfer'
 import { toggled } from './host-account-models'
+import { OutcomeLine } from './settings-import-outcome'
 import { SETTINGS_ITEM_LABEL } from './settings-item-label'
+import { SettingsSecretsImport } from './settings-secrets-panel'
 import './settings-import-panel.css'
 
 type Preview =
@@ -36,14 +38,6 @@ const STANDING_LABEL: Readonly<Record<Standing['kind'], string>> = {
   same: '같음',
 }
 
-const OUTCOME_LABEL: Readonly<Record<Outcome['kind'], string>> = {
-  written: '저장함',
-  unchanged: '이미 같음',
-  refused: '저장하지 않음',
-  conflict: '그 사이 여기서 바뀌어 저장하지 않음',
-  unconfirmed: '저장됐는지 확인하지 못함',
-}
-
 const STANDINGS = Object.keys(STANDING_LABEL) as readonly Standing['kind'][]
 
 function changeText(change: ArrivalChange): string {
@@ -59,7 +53,16 @@ function changeText(change: ArrivalChange): string {
         ? '여기 선언처럼 activation_mode 를 비워 둡니다.'
         : `activation_mode 를 ${change.mode} 로 씁니다.`
     case 'goals_dropped': return `여기에 없는 Goal 연결을 뺍니다: ${change.goals.join(', ')}`
+    case 'key_files_of_this_server': return `API 키를 이 서버의 파일에서 읽습니다: ${change.providers.join(', ')}`
     case 'tables_of_this_server': return `이 서버의 값을 그대로 둡니다: ${change.tables.join(', ')}`
+  }
+}
+
+function notReadyText(account: AccountNotReady): string {
+  switch (account.missing) {
+    case 'key_file': return `${account.provider} (키 파일 없음)`
+    case 'environment': return `${account.provider} (환경 변수 ${account.variable} 없음)`
+    case 'login': return `${account.provider} (로그인 필요)`
   }
 }
 
@@ -70,6 +73,9 @@ function noteText(note: PlanNote): string {
     case 'allows_every_tool': return '승인을 묻지 않고 모든 도구를 쓰는 Keeper 입니다 (always_allow).'
     case 'everyone_reads_transcripts': return '읽기 권한만 있어도 운영자 Keeper 의 대화를 봅니다 (operator_keepers = everyone).'
     case 'runs_without_asking': return '저장하면 바로 승인을 묻지 않고 실행합니다.'
+    case 'already_registered': return '여기서 이미 켠 Keeper 입니다. 저장하면 다음 턴부터 새 선언으로 돕니다.'
+    case 'starts_at_once': return '여기서는 꺼져 있던 기능입니다. 저장하면 바로 켜집니다.'
+    case 'accounts_not_ready': return `여기서 아직 쓸 수 없는 계정: ${note.accounts.map(notReadyText).join(', ')}`
     case 'approval_rules_off': return '승인 규칙이 든 패치입니다. 켜기 전에는 승인을 묻지 않습니다.'
   }
 }
@@ -79,15 +85,6 @@ interface Choice {
   readonly locked: boolean
   readonly choose: (row: PlanRow) => void
   readonly outcomes: ReadonlyMap<string, Outcome>
-}
-
-function OutcomeLine({ outcome }: { readonly outcome: Outcome }) {
-  const bad = outcome.kind !== 'written' && outcome.kind !== 'unchanged'
-  return html`
-    <div className=${bad ? 'ap-error' : 'set-import-change'} data-outcome=${outcome.kind}>
-      ${OUTCOME_LABEL[outcome.kind]}${'reason' in outcome ? `: ${outcome.reason}` : ''}
-    </div>
-  `
 }
 
 function Row({ row, choice }: { readonly row: PlanRow; readonly choice: Choice }) {
@@ -164,8 +161,8 @@ export function SettingsImportPanel() {
 
   useEffect(() => () => abort.current?.abort(), [])
 
-  // A document that is new here starts ticked. One that replaces what is here
-  // is ticked by the person who read what it replaces.
+  // A document that is new here starts ticked. One that replaces what is here,
+  // or sets something going, is ticked by the person who read what it does.
   const compare = async (file: string, load: () => Promise<unknown>) => {
     abort.current?.abort()
     const controller = new AbortController()
@@ -188,7 +185,9 @@ export function SettingsImportPanel() {
       return
     }
     setPreview({ kind: 'read', file, bundle, rows: res.value })
-    setChosen(new Set(res.value.filter((row) => row.standing.kind === 'add').map(rowKey)))
+    setChosen(new Set(res.value
+      .filter((row) => row.standing.kind === 'add' && !row.notes.some((note) => note.kind === 'starts_at_once'))
+      .map(rowKey)))
   }
 
   const apply = async (bundle: unknown, rows: readonly PlanRow[]) => {
@@ -217,6 +216,7 @@ export function SettingsImportPanel() {
   return html`
     <div className="set-import-wrap" data-testid="settings-import-panel">
       <p>다른 서버에서 내보낸 파일을 열면 여기서 무엇이 바뀔지 먼저 보여 줍니다. 고른 것만 저장합니다.</p>
+      <${SettingsSecretsImport} />
       <label className="set-import-file">
         설정 파일
         <input type="file" accept=".json,application/json" data-testid="settings-import-file"

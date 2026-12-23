@@ -925,13 +925,15 @@ let test_settings_transfer_routes () =
   let router = Server_routes_http_routes_settings_transfer.add_routes (Router.create ()) in
   let items = "/api/v1/settings/transfer/items" and export = "/api/v1/settings/transfer/export" in
   let preview = "/api/v1/settings/transfer/preview" and apply = "/api/v1/settings/transfer/apply" in
+  let secrets path = "/api/v1/settings/transfer/secrets/" ^ path in
   let body = {|{"items":["keepers"]}|} in
   List.iter (fun (method_, path) ->
     check int "no credential" 401 (dispatch ~method_ ~body router path).status;
     check int "invalid credential" 401 (dispatch ~method_ ~headers:bad ~body router path).status;
     check int "a Worker reads no settings file" 403
       (dispatch ~method_ ~headers:worker ~body router path).status)
-    [ "GET", items; "POST", export; "POST", preview; "POST", apply ];
+    [ "GET", items; "POST", export; "POST", preview; "POST", apply
+    ; "POST", secrets "export"; "POST", secrets "preview"; "POST", secrets "apply" ];
   let uncached label response =
     check bool label true (List.mem ("cache-control", "no-store") response.headers) in
   let open Yojson.Safe.Util in
@@ -979,6 +981,33 @@ let test_settings_transfer_routes () =
     check int "a choice that does not read writes nothing" 400
       (send apply [ "selected", `List selected ]).status)
     [ []; [ chosen (`Int 1) ]; [ chosen seen; chosen seen ] ];
+  let secret_env = Keeper_secret_projection.set_env_entry ~base_path ~keeper_name:"alpha"
+    ~scope:Keeper_secret_projection.Keeper_secret ~name:"FIXTURE" ~value:"fixture-value" in
+  check (result unit string) "the Keeper has a secret" (Ok ()) secret_env;
+  let sealed passphrase =
+    post_to (secrets "export")
+      (Printf.sprintf {|{"groups":["keeper_values"],"passphrase":%S}|} passphrase) in
+  check int "a short passphrase seals nothing" 400 (sealed "short").status;
+  let secrets_file = sealed "correct horse battery" in
+  check int "Admin seals the secrets" 200 secrets_file.status;
+  uncached "the secrets file is uncached" secrets_file;
+  let secrets_json = Yojson.Safe.from_string secrets_file.body in
+  check (list string) "the answer names what the file holds" [ "alpha: FIXTURE" ]
+    (secrets_json |> member "names" |> to_list |> List.map to_string);
+  let read_secrets passphrase =
+    post_to (secrets "preview")
+      (Yojson.Safe.to_string
+         (`Assoc [ "file", secrets_json |> member "file"; "passphrase", `String passphrase ])) in
+  check int "another passphrase reads nothing" 400 (read_secrets "correct horse batterz").status;
+  let secrets_read = read_secrets "correct horse battery" in
+  check int "Admin opens the secrets" 200 secrets_read.status;
+  check string "they are here already" "same"
+    (row secrets_read |> member "standing" |> member "kind" |> to_string);
+  List.iter (fun response ->
+    check bool "no answer holds the value, plain or in Base64" false
+      (String_util.contains_substring response.body "fixture-value"
+       || String_util.contains_substring response.body (Base64.encode_string "fixture-value")))
+    [ secrets_file; secrets_read ];
   write "broken.toml" "[keeper]\ninstructions = [\n";
   let failed = post body in
   check int "a broken declaration is not left out" 422 failed.status;

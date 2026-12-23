@@ -101,8 +101,9 @@ let of_text ~id text =
   in
   let* sync_interval =
     match field "sync_interval" with
-    | Some (`Int value) -> Ok value
-    | Some _ | None -> Error "sync_interval is a whole number"
+    (* One row below zero and the list of repositories does not load. *)
+    | Some (`Int value) when value >= 0 -> Ok value
+    | Some _ | None -> Error "sync_interval is a whole number, zero or more"
   in
   Ok
     { Repo_manager_types.id

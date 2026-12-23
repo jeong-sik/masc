@@ -2,12 +2,18 @@ module Item = Settings_item
 module Bundle = Settings_bundle
 module Arrival = Settings_arrival
 module Capture = Server_settings_capture
+module Patch_store = Patchbay_patch_store
 
 type standing =
   | Add
   | Same
   | Change of { diff : string }
   | Refused of string
+
+type missing =
+  | Key_file
+  | Environment of string
+  | Login
 
 type note =
   | Needs_group of string
@@ -16,6 +22,9 @@ type note =
   | Everyone_reads_transcripts
   | Approval_rules_off
   | Runs_without_asking
+  | Already_registered
+  | Starts_at_once
+  | Accounts_not_ready of (string * missing) list
 
 type row =
   { item : Item.t
@@ -42,6 +51,7 @@ type context =
   ; bundle : Bundle.t
   ; groups_here : (string list, string) result Lazy.t
   ; keepers_here : (string list, string) result Lazy.t
+  ; ended_schedules : (string list, string) result Lazy.t
   }
 
 let toml_suffix = Config_dir_resolver.keeper_toml_suffix
@@ -118,12 +128,50 @@ let check_runtime context text =
   Runtime.validate_config_text ~runtime_config_path:context.runtime_config_path text
 ;;
 
+let key_file context ~here_text provider =
+  let here = List.assoc_opt provider (Arrival.key_files (Option.value here_text ~default:"")) in
+  let moved =
+    Runtime_setup_credentials.moved_key_path
+      ~base_path:context.config.base_path
+      ~provider_id:provider
+  in
+  List.find_opt
+    (fun path -> Result.is_ok (Runtime_api_key_file.read_file path))
+    (List.filter_map Fun.id [ here; moved ])
+;;
+
+(* What an account needs from this machine and does not find. *)
+let missing_here (provider : Runtime_schema.provider) =
+  let credential =
+    match provider.credentials with
+    | None | Some (Runtime_schema.Inline _) -> []
+    | Some (Runtime_schema.File _ as credential) ->
+      if Result.is_ok (Runtime_credential_selection.resolve_explicit credential)
+      then []
+      else [ Key_file ]
+    | Some (Runtime_schema.Env name as credential) ->
+      if Result.is_ok (Runtime_credential_selection.resolve_explicit credential)
+      then []
+      else [ Environment name ]
+  in
+  let login =
+    match provider.account_home with
+    | Some home when not (Sys.file_exists home) -> [ Login ]
+    | Some (_ : string) | None -> []
+  in
+  if provider.enabled
+  then List.map (fun missing -> provider.id, missing) (credential @ login)
+  else []
+;;
+
 let runtime context ~here_text ~name content =
   let* () = the_only_name Config_dir_resolver.runtime_toml_filename name in
   let* _ =
     Option.to_result ~none:"this server has no runtime.toml to replace" here_text
   in
-  let* arrival = Arrival.runtime ~here:here_text content in
+  let* arrival =
+    Arrival.runtime ~here:here_text ~key_file:(key_file context ~here_text) content
+  in
   let* () = check_runtime context arrival.text in
   let* parsed =
     Runtime_toml.parse_string arrival.text
@@ -137,7 +185,12 @@ let runtime context ~here_text ~name content =
     | Runtime_keeper_readers.Everyone -> [ Everyone_reads_transcripts ]
     | Runtime_keeper_readers.Admins -> []
   in
-  Ok { arrival; notes }
+  let accounts =
+    match List.concat_map missing_here parsed.providers with
+    | [] -> []
+    | missing -> [ Accounts_not_ready missing ]
+  in
+  Ok { arrival; notes = notes @ accounts }
 ;;
 
 let prompt_override ~name content =
@@ -195,24 +248,65 @@ let keeper context ~here_text ~name content =
     | Some true -> [ Allows_every_tool ]
     | Some false | None -> []
   in
-  Ok { arrival; notes = group_note @ allows }
+  let registered_note = if registered && here_text <> None then [ Already_registered ] else [] in
+  Ok { arrival; notes = group_note @ allows @ registered_note }
 ;;
 
 let parse_patch ~id text =
   Patchbay_toml.parse_stored ~id text |> Result.map_error Patchbay_toml.parse_error_to_string
 ;;
 
-let patch ~here_text ~name content =
+(* The store takes a patch that says nothing of approval rules for one whose
+   rules were forgotten, so one that has none says that. *)
+let patch_submission ~id text =
+  parse_patch ~id text
+  |> Result.map (fun (patch : Patchbay_toml.patch_doc) ->
+    match patch.outside_text with
+    | [] -> "outside_text = []\n" ^ text
+    | _ :: _ -> text)
+;;
+
+(* What the patch's own save checks: its cables, the peers that are on, and
+   the Keepers its approval rules name. *)
+let check_patch context ~here ~id text =
+  let* toml = patch_submission ~id text in
+  let caller = Patchbay_toml.Operator (Patchbay_toml.Owner.of_string "settings import") in
+  let replaces =
+    match here with
+    | None -> Patch_store.Nothing
+    | Some (_ : Patchbay_toml.patch_doc) -> Patch_store.Whatever_is_stored
+  in
+  match Patch_store.check ~config:context.config ~caller ~replaces ~id ~toml with
+  | Patch_store.Saved (_ : Patchbay_toml.patch_doc) -> Ok ()
+  | Patch_store.Save_validation_failure reason
+  | Patch_store.Save_jack_refused reason
+  | Patch_store.Save_authority_denied reason -> Error reason
+  | Patch_store.Save_walk_law_failure refusals ->
+    Error (String.concat "; " (List.map Patchbay_walks.refusal_to_string refusals))
+  | Patch_store.Save_already_exists (_ : string)
+  | Patch_store.Save_revision_conflict (_ : string) -> Error "it was saved here a moment ago"
+  | Patch_store.Save_storage_failure failure ->
+    Error (Patch_store.storage_failure_reason ~via:"settings import" ~caller ~outcome:`Saved failure)
+;;
+
+let patch context ~here_text ~name content =
   let* id = stem name in
   let* (_ : Patchbay_first_class.slug) = Patchbay_toml.validate_patch_slug id in
-  let* enabled_here =
+  let* here =
     match here_text with
     | None -> Ok None
-    | Some text ->
-      parse_patch ~id text |> Result.map (fun (patch : Patchbay_toml.patch_doc) -> Some patch.enabled)
+    | Some text -> parse_patch ~id text |> Result.map Option.some
   in
+  let enabled_here = Option.map (fun (here : Patchbay_toml.patch_doc) -> here.enabled) here in
   let* arrival = Arrival.patch ~here:enabled_here ~id content in
   let* patch = parse_patch ~id arrival.text in
+  let same =
+    Option.fold
+      ~none:false
+      ~some:(fun here -> String.equal (Patchbay_toml.to_toml_string here) arrival.text)
+      here
+  in
+  let* () = if same then Ok () else check_patch context ~here ~id arrival.text in
   let notes =
     match patch.enabled, patch.outside_text with
     | false, _ :: _ -> [ Approval_rules_off ]
@@ -221,25 +315,25 @@ let patch ~here_text ~name content =
   Ok { arrival; notes }
 ;;
 
-let candle_policy ~name content =
+(* The file is the switch: Candle is on as soon as there is one that reads. *)
+let candle_policy ~here_text ~name content =
   let* () = the_only_name Config_dir_resolver.candle_toml_filename name in
+  let runs text =
+    match Candle_config.of_toml_string text with
+    | Candle_config.Enabled _ -> true
+    | Candle_config.Off | Candle_config.Disabled _ -> false
+  in
   match Candle_config.of_toml_string content with
   | Candle_config.Disabled { reason } -> Error reason
-  | Candle_config.Off | Candle_config.Enabled _ -> Ok (unchanged content)
+  | Candle_config.Off | Candle_config.Enabled _ ->
+    let runs_here = Option.fold ~none:false ~some:runs here_text in
+    Ok (unchanged ~notes:(if runs content && not runs_here then [ Starts_at_once ] else []) content)
 ;;
 
 let live_parameter ~name content =
-  let known =
-    List.exists
-      (fun (key, _, _, _, (_ : Runtime_params.param_meta option)) -> String.equal key name)
-      (Runtime_params.registry ())
-  in
-  if not known
-  then Error "this release has no such parameter"
-  else (
-    match Yojson.Safe.from_string content with
-    | (_ : Yojson.Safe.t) -> Ok (unchanged content)
-    | exception Yojson.Json_error _ -> Error "the value is not JSON")
+  match Yojson.Safe.from_string content with
+  | value -> Runtime_params.check_by_key name value |> Result.map (fun () -> unchanged content)
+  | exception Yojson.Json_error _ -> Error "the value is not JSON"
 ;;
 
 (* An Add-on whose package is not installed here, or that asks for something
@@ -373,6 +467,12 @@ let addon_runs_here context installation_id =
 
 let schedule context ~here_text ~name:id content =
   let* request = Arrival.schedule_of_text ~id content in
+  let* ended = Lazy.force context.ended_schedules in
+  let* () =
+    if List.mem id ended
+    then Error "this schedule ran out or was cancelled here, and its record stays"
+    else Ok ()
+  in
   let* installation = Schedule_payload_projection.lane_act_installation_id_result request in
   let* () = Option.fold ~none:(Ok ()) ~some:(addon_runs_here context) installation in
   let* keeper = Capture.schedule_keeper ~config:context.config request in
@@ -533,13 +633,18 @@ let folders (section : Bundle.section) =
 let by_path files = List.sort (fun (left, _) (right, _) -> String.compare left right) files
 
 let folder_diff ~here ~coming =
-  let text files path = List.assoc_opt path files |> Option.value ~default:"" in
   List.map fst (here @ coming)
   |> List.sort_uniq String.compare
   |> List.filter_map (fun path ->
-    let before = text here path
-    and after = text coming path in
-    if String.equal before after then None else Some (text_diff ~label:path ~before ~after))
+    match List.assoc_opt path here, List.assoc_opt path coming with
+    | None, None -> None
+    (* A file with nothing in it has no lines to show. *)
+    | None, Some "" -> Some (Printf.sprintf "+++ %s (an empty file)" path)
+    | Some "", None -> Some (Printf.sprintf "--- %s (an empty file)" path)
+    | before, after ->
+      let before = Option.value before ~default:""
+      and after = Option.value after ~default:"" in
+      if String.equal before after then None else Some (text_diff ~label:path ~before ~after))
   |> String.concat "\n"
 ;;
 
@@ -642,9 +747,9 @@ let judge_section context ~bundled_skills (section : Bundle.section) =
   | Item.Prompt_overrides -> documents (alone prompt_override)
   | Item.Skills -> List.map (judge_folder item (skill context)) (folders section)
   | Item.Keepers -> documents (keeper context)
-  | Item.Patches -> documents patch
+  | Item.Patches -> documents (patch context)
   | Item.Lane_addons -> documents (lane_addon context)
-  | Item.Candle_policy -> documents (alone candle_policy)
+  | Item.Candle_policy -> documents candle_policy
   | Item.Live_parameters -> documents (alone live_parameter)
   | Item.Repositories -> documents (repository context)
   | Item.Presets -> List.map (judge_folder item (preset context)) (folders section)
@@ -669,6 +774,15 @@ let context ~(config : Workspace.config) ~bundled_skills bundle =
   ; bundle
   ; groups_here = names_here Item.Groups
   ; keepers_here = names_here Item.Keepers
+  ; ended_schedules =
+      lazy
+        (Schedule_store.read_state_result config
+         |> Result.map (fun (state : Schedule_store.state) ->
+           List.filter_map
+             (fun (request : Schedule_domain.schedule_request) ->
+               if Schedule_domain.is_terminal request.status then Some request.schedule_id else None)
+             state.schedules)
+         |> Result.map_error Schedule_store.read_error_to_string)
   }
 ;;
 

@@ -3,8 +3,9 @@ module Item = Settings_item
 module Capture = Server_settings_capture
 module Plan = Server_settings_plan
 module Apply = Server_settings_apply
+module Secrets = Server_settings_secrets
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 let error_status = function
   | Capture.Invalid_base_path _ -> `Bad_request
@@ -100,6 +101,11 @@ let change_to_yojson = function
       [ "kind", `String "goals_dropped"
       ; "goals", `List (List.map (fun goal -> `String goal) goals)
       ]
+  | Settings_arrival.Key_files_of_this_server providers ->
+    `Assoc
+      [ "kind", `String "key_files_of_this_server"
+      ; "providers", `List (List.map (fun provider -> `String provider) providers)
+      ]
   | Settings_arrival.Tables_of_this_server tables ->
     `Assoc
       [ "kind", `String "tables_of_this_server"
@@ -119,6 +125,19 @@ let note_to_yojson = function
   | Plan.Everyone_reads_transcripts -> `Assoc [ "kind", `String "everyone_reads_transcripts" ]
   | Plan.Approval_rules_off -> `Assoc [ "kind", `String "approval_rules_off" ]
   | Plan.Runs_without_asking -> `Assoc [ "kind", `String "runs_without_asking" ]
+  | Plan.Already_registered -> `Assoc [ "kind", `String "already_registered" ]
+  | Plan.Starts_at_once -> `Assoc [ "kind", `String "starts_at_once" ]
+  | Plan.Accounts_not_ready missing ->
+    let row (provider, missing) =
+      let of_kind kind fields =
+        `Assoc (("provider", `String provider) :: ("missing", `String kind) :: fields)
+      in
+      match missing with
+      | Plan.Key_file -> of_kind "key_file" []
+      | Plan.Environment name -> of_kind "environment" [ "variable", `String name ]
+      | Plan.Login -> of_kind "login" []
+    in
+    `Assoc [ "kind", `String "accounts_not_ready"; "accounts", `List (List.map row missing) ]
 ;;
 
 let standing_to_yojson = function
@@ -249,7 +268,162 @@ let survey_to_yojson rows =
   `Assoc [ "ok", `Bool true; "items", `List (List.map survey_row_to_yojson rows) ]
 ;;
 
+(* The second file. A passphrase is a field of the body and is in no answer
+   and no log. *)
+
+let secret_groups = function
+  | `List (_ :: _ as names) ->
+    List.fold_right
+      (fun name rest ->
+        let* rest = rest in
+        match name with
+        | `String text ->
+          (match Settings_secrets.group_of_string text with
+           | Some group -> Ok (group :: rest)
+           | None -> Error ("unknown group: " ^ text))
+        | _ -> Error "a group is a text")
+      names
+      (Ok [])
+  | _ -> Error "groups must be a list of at least one group"
+;;
+
+let passphrase_of_yojson = function
+  | `String text -> Settings_secrets.passphrase_of_string text
+  | _ -> Error "passphrase must be a text"
+;;
+
+let secret_transfer_slots = Eio.Semaphore.make 1
+
+let on_cpu name work =
+  Eio.Semaphore.acquire secret_transfer_slots;
+  Fun.protect
+    ~finally:(fun () -> Eio.Semaphore.release secret_transfer_slots)
+    (fun () -> Domain_pool_ref.submit_cpu_or_inline ~name work)
+;;
+
+let export_secrets ~config body =
+  let bad result = Result.map_error (fun message -> `Bad_request, message) result in
+  let* field = requested_object [ "groups"; "passphrase" ] body |> bad in
+  let* groups = secret_groups (field "groups") |> bad in
+  let* passphrase = passphrase_of_yojson (field "passphrase") |> bad in
+  let* { Secrets.secrets; left_out } =
+    Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+      Secrets.read ~config groups)
+    |> Result.map_error (fun message -> `Internal_server_error, message)
+  in
+  let names = List.map Settings_secrets.name secrets in
+  let* () =
+    match
+      List.find_opt
+        (fun name -> List.compare_length_with (List.filter (String.equal name) names) 1 > 0)
+        names
+    with
+    | None -> Ok ()
+    | Some name -> bad (Error (Printf.sprintf "two secrets have the name %s" name))
+  in
+  let file = on_cpu __FUNCTION__ (fun () -> Settings_secrets.seal passphrase secrets) in
+  let left_out_row ({ name; reason } : Secrets.left_out) =
+    `Assoc [ "name", `String name; "reason", `String reason ]
+  in
+  Ok
+    (`Assoc
+        [ "ok", `Bool true
+        ; "file", file
+        ; "names", `List (List.map (fun name -> `String name) names)
+        ; "left_out", `List (List.map left_out_row left_out)
+        ])
+;;
+
+let opened_secrets field =
+  let* passphrase = passphrase_of_yojson (field "passphrase") in
+  on_cpu __FUNCTION__ (fun () -> Settings_secrets.unseal passphrase (field "file"))
+  |> Result.map_error Settings_secrets.open_error_to_string
+;;
+
+(* The server reads references when it starts, and until then a scope that has
+   one refuses the commands of its Keepers. *)
+let waits_for_a_restart = function
+  | Settings_secrets.References _ -> true
+  | Settings_secrets.Env _
+  | Settings_secrets.File _
+  | Settings_secrets.Provider_key _
+  | Settings_secrets.Discord_token _
+  | Settings_secrets.Telegram_token _
+  | Settings_secrets.Slack_app _ -> false
+;;
+
+let secret_row_to_yojson ({ secret; standing } : Secrets.row) =
+  let standing =
+    match standing with
+    | Secrets.Add -> [ "kind", `String "add" ]
+    | Secrets.Same -> [ "kind", `String "same" ]
+    | Secrets.Refused reason -> [ "kind", `String "refused"; "reason", `String reason ]
+  in
+  `Assoc
+    [ "group", `String Settings_secrets.(group_to_string (group secret))
+    ; "name", `String (Settings_secrets.name secret)
+    ; "standing", `Assoc standing
+    ; "restart_required", `Bool (waits_for_a_restart secret)
+    ]
+;;
+
+let preview_secrets ~config body =
+  let+ secrets =
+    let* field = requested_object [ "file"; "passphrase" ] body in
+    opened_secrets field
+  in
+  let rows =
+    Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+      Secrets.plan ~config secrets)
+  in
+  `Assoc [ "ok", `Bool true; "rows", `List (List.map secret_row_to_yojson rows) ]
+;;
+
+let apply_secrets ~config ~agent body =
+  let* field = requested_object [ "file"; "passphrase"; "selected" ] body in
+  let* selected =
+    match field "selected" with
+    | `List (_ :: _ as names) ->
+      List.fold_right
+        (fun name rest ->
+          let* rest = rest in
+          match name with
+          | `String name when not (List.mem name rest) -> Ok (name :: rest)
+          | _ -> Error "selected must be names, each once")
+        names
+        (Ok [])
+    | _ -> Error "selected must be a list of at least one name"
+  in
+  let+ secrets = opened_secrets field in
+  let row ({ name; outcome } : Secrets.applied) =
+    `Assoc [ "name", `String name; "outcome", outcome_to_yojson outcome ]
+  in
+  `Assoc
+    [ "ok", `Bool true
+    ; "rows", `List (List.map row (Secrets.apply ~config ~agent secrets selected))
+    ]
+;;
+
 let bundled_skills = Server_runtime_config_root_bootstrap.builtin_skills
+
+let secret_routes router =
+  let route path respond router =
+    Server_route.post
+      (Server_route.Token_permission Masc_domain.CanAdmin)
+      path
+      (fun state agent _request reqd ->
+        let config = Mcp_server.workspace_config state in
+        Http.Request.read_body_async reqd (fun body ->
+          respond ~config ~agent body |> Result.map (fun json -> Fun.id, json) |> answer reqd))
+      router
+  in
+  let bad result = Result.map_error (fun message -> `Bad_request, message) result in
+  router
+  |> route "/api/v1/settings/transfer/secrets/export" (fun ~config ~agent:(_ : string) body -> export_secrets ~config body)
+  |> route "/api/v1/settings/transfer/secrets/preview" (fun ~config ~agent:(_ : string) body ->
+    preview_secrets ~config body |> bad)
+  |> route "/api/v1/settings/transfer/secrets/apply" (fun ~config ~agent body -> apply_secrets ~config ~agent body |> bad)
+;;
 
 let add_routes router =
   router
@@ -310,4 +484,5 @@ let add_routes router =
                  chosen ))
            |> Result.map_error (fun message -> `Bad_request, message)
            |> answer reqd))
+  |> secret_routes
 ;;

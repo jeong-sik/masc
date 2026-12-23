@@ -84,6 +84,9 @@ val get : 'a param -> 'a
     base path is available via [initialize] or [?base_path]. *)
 val set : ?base_path:string -> ?actor:string -> 'a param -> 'a -> (unit, string) result
 
+val check_by_key : string -> Yojson.Safe.t -> (unit, string) result
+(** What {!set_by_key} would refuse, without setting anything. *)
+
 (** Set override by string key and JSON value.
     Persists and audits on success when a base path is available. *)
 val set_by_key :

@@ -159,6 +159,7 @@
   (mirage-crypto-rng (>= 2.4.1))
   (mirage-crypto-pk (>= 2.4.1))
   (mirage-crypto-ec (>= 2.4.1))
+  (kdf (>= 1.0.0))
   ; tls 2.1.4 and later need x509 1.2.0. Its CN constructor takes a
   ; Common_name.t where 1.1.1 and earlier took a string, so the sources that
   ; build a name (lib/server/server_tls_material.ml) compile against 1.2 only.

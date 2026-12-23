@@ -45,6 +45,7 @@ type erased = {
   current_json : unit -> Yojson.Safe.t;
   default_json : unit -> Yojson.Safe.t;
   has_override : unit -> bool;
+  check_json : Yojson.Safe.t -> (unit, string) result;
   set_from_json : Yojson.Safe.t -> (unit, string) result;
   restore_from_json : Yojson.Safe.t -> (unit, string) result;
   clear_override : unit -> unit;
@@ -108,12 +109,14 @@ let register ~key ~default ~validate ~serialize ~deserialize ?restore_rejected ?
     Atomic.set entry.override (Some v);
     Ok ()
   in
-  let set_from_json json =
+  let checked json =
     let ( let* ) = Result.bind in
     let* v = entry.deserialize json in
     let* () = entry.validate v in
-    install v
+    Ok v
   in
+  let check_json json = Result.map (fun _ -> ()) (checked json) in
+  let set_from_json json = Result.bind (checked json) install in
   let restore_from_json json =
     match set_from_json json, restore_rejected with
     | (Error _ as rejected), Some recover ->
@@ -134,6 +137,7 @@ let register ~key ~default ~validate ~serialize ~deserialize ?restore_rejected ?
           entry.serialize v);
       default_json = (fun () -> entry.serialize (entry.default ()));
       has_override = (fun () -> Option.is_some (Atomic.get entry.override));
+      check_json;
       set_from_json;
       restore_from_json;
       clear_override = (fun () -> Atomic.set entry.override None);
@@ -327,6 +331,12 @@ let set_by_key_if_current ?base_path ?(actor = "system") ~expected key json =
   in
   Result.iter (Option.iter (publish_change ?base_path ~actor key)) result;
   result
+
+let check_by_key key json =
+  match with_ro (fun () -> Hashtbl.find_opt registry_tbl key) with
+  | None -> Error (sprintf "unknown parameter: %s" key)
+  | Some erased -> erased.check_json json
+;;
 
 let set_by_key ?base_path ?actor key json =
   set_by_key_with_change ?base_path ?actor key json

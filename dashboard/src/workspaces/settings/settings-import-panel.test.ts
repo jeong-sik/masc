@@ -18,10 +18,15 @@ const ROWS = [
   row('groups', 'kept.toml', { kind: 'same' }),
   row('runtime', 'runtime.toml', { kind: 'change', diff: '--- a\n+++ b\n@@ -1 +1 @@\n-old\n+new\n' }, [
     { kind: 'tables_of_this_server', tables: ['transport'] },
+  ], [
+    { kind: 'accounts_not_ready', accounts: [
+      { provider: 'one', missing: 'environment', variable: 'ONE_KEY' }, { provider: 'two', missing: 'login' },
+    ] },
   ]),
-  row('keepers', 'alpha.toml', { kind: 'add' }, [], [{ kind: 'needs_group', group: 'lab' }, { kind: 'allows_every_tool' }]),
+  row('keepers', 'alpha.toml', { kind: 'add' }, [], [{ kind: 'needs_group', group: 'lab' }, { kind: 'allows_every_tool' }, { kind: 'already_registered' }]),
   row('keepers', 'beta.toml', { kind: 'refused', reason: 'its group gone is neither here nor in the file' }),
   row('patches', 'line.toml', { kind: 'add' }, [{ kind: 'patch_enabled', enabled: false }]),
+  row('candle_policy', 'candle.toml', { kind: 'add' }, [], [{ kind: 'starts_at_once' }]),
 ]
 
 describe('Settings: what a settings file would do here', () => {
@@ -84,6 +89,7 @@ describe('Settings: what a settings file would do here', () => {
     expect(standing('beta.toml')?.textContent).toContain('its group gone is neither here nor in the file')
     expect(standing('line.toml')?.textContent).toContain('끈 채로 들어옵니다.')
     expect(standing('runtime.toml')?.textContent).toContain('transport')
+    expect(standing('runtime.toml')?.textContent).toContain('one (환경 변수 ONE_KEY 없음), two (로그인 필요)')
     // A document that changes nothing is only counted.
     expect(standing('kept.toml')).toBeUndefined()
     expect(container.textContent).toContain('여기와 같은 것 1개')
@@ -98,6 +104,8 @@ describe('Settings: what a settings file would do here', () => {
     expect(box('alpha.toml')?.checked).toBe(true)
     expect(box('line.toml')?.checked).toBe(true)
     expect(box('runtime.toml')?.checked).toBe(false)
+    // New here, but it would be running the moment it is written.
+    expect(box('candle.toml')?.checked).toBe(false)
     // What cannot be written cannot be ticked.
     expect(box('beta.toml')).toBeNull()
 

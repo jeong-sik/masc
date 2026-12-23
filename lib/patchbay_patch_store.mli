@@ -119,6 +119,15 @@ val save :
     fails the schema and declares walks or a cable into an operator port, a
     [Person] or [Service] is refused for authority, not for the schema. *)
 
+val check :
+  config:Workspace_utils.config ->
+  caller:Patchbay_toml.caller ->
+  replaces:replaces ->
+  id:string ->
+  toml:string ->
+  save_outcome
+(** What {!save} would answer, with the patch file left as it is. *)
+
 type delete_outcome =
   | Deleted of string
   | Delete_not_found of string

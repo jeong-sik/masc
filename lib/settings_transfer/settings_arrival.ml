@@ -9,6 +9,7 @@ type change =
   | Activation_mode of Keeper_activation_mode.t option
   | Goals_dropped of string list
   | Tables_of_this_server of string list
+  | Key_files_of_this_server of string list
 
 type t =
   { text : string
@@ -141,7 +142,39 @@ let top_level content =
 
 let by_key entries = List.sort (fun (left, _) (right, _) -> String.compare left right) entries
 
-let runtime ~here incoming =
+let key_files text =
+  match Runtime_toml.parse_string text with
+  | Error (_ : Runtime_toml.parse_error list) -> []
+  | Ok config ->
+    List.filter_map
+      (fun (provider : Runtime_schema.provider) ->
+        match provider.credentials with
+        | Some (Runtime_schema.File path) -> Some (provider.id, path)
+        | Some (Runtime_schema.Env _ | Runtime_schema.Inline _) | None -> None)
+      config.providers
+;;
+
+(* The other server's path names a file of its own disk. *)
+let with_key_files ~key_file text =
+  List.fold_left
+    (fun result (provider, path) ->
+      let* text, moved = result in
+      match key_file provider with
+      | Some mine when not (String.equal mine path) ->
+        let table =
+          Table.(path Providers) ("\"" ^ Editor.escape_string provider ^ "\".credentials")
+        in
+        let* text =
+          Editor.edit_table_scalar text ~path:table ~key:"path" ~value:(Some mine)
+          |> Result.map_error Editor.refusal_message
+        in
+        Ok (text, provider :: moved)
+      | Some (_ : string) | None -> Ok (text, moved))
+    (Ok (text, []))
+    (key_files text)
+;;
+
+let runtime ~here ~key_file incoming =
   let here = Option.value here ~default:"" in
   let* incoming_sections = sections incoming in
   let* here_sections = sections here in
@@ -168,7 +201,14 @@ let runtime ~here incoming =
   else (
     let replaced = by_key own_incoming <> by_key own_here in
     let names = List.sort_uniq String.compare (List.map fst (own_incoming @ own_here)) in
-    Ok { text; changes = (if replaced then [ Tables_of_this_server names ] else []) })
+    let* text, moved = with_key_files ~key_file text in
+    Ok
+      { text
+      ; changes =
+          (if replaced then [ Tables_of_this_server names ] else [])
+          @
+          if moved = [] then [] else [ Key_files_of_this_server (List.rev moved) ]
+      })
 ;;
 
 let activation_mode_key = "activation_mode"

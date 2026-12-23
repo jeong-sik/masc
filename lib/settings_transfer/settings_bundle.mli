@@ -44,7 +44,7 @@ type origin =
   }
 
 type left_out_reason =
-  | Persons_own  (** Only its owner reads it. The file was not opened. *)
+  | Persons_own  (** Only its owner reads it. Nothing of its text is in the file. *)
   | Not_recognized  (** No item covers this file of the configuration folder. *)
 
 type left_out =

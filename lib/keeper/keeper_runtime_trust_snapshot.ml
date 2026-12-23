@@ -80,22 +80,170 @@ end
 
 module Completion_contract_result = Keeper_completion_contract_result_label
 
-let terminal_reason_from_decision json =
-  match json_member "terminal_reason" json with
-  | `Assoc _ as terminal_reason -> Keeper_turn_terminal.of_json terminal_reason
-  | _ -> None
+(* The two journals do not advance together. A previous decision is
+   still useful history when a more recent receipt asks for a review.
+   Both the summary and timeline select the source before decoding it. *)
+module Turn = struct
+  module Receipt = Keeper_execution_receipt
+  module Terminal = Keeper_turn_terminal
 
-let terminal_reason_from_receipt receipt =
-  let module R = Keeper_execution_receipt in
-  let source = "execution_receipt" in
-  Option.map
-    (fun code ->
-       match Option.bind (R.receipt_operator_disposition receipt) R.effect_review_of_disposition with
-       | Some reason ->
-         Keeper_turn_terminal.of_disposition ~source
-           (Keeper_turn_disposition.Effect_review_required { reason; code })
-       | None -> Keeper_turn_terminal.of_code ~source code)
-    (json_string_opt_member "terminal_reason_code" receipt)
+  module Row = struct
+    let unique_member key = function
+      | `Assoc fields ->
+        let rec search = function
+          | [] -> None
+          | (name, value) :: rest ->
+            if not (String.equal name key) then search rest
+            else if List.mem_assoc key rest then None
+            else Some value
+        in
+        search fields
+      | _ -> None
+    ;;
+
+    let turn_number key json =
+      match unique_member key json with
+      | Some (`Int n) when n >= 0 -> Some n
+      | _ -> None
+    ;;
+
+    let trace_id json =
+      match unique_member "trace_id" json with
+      | Some (`String id) when String.trim id <> "" -> Some id
+      | _ -> None
+    ;;
+  end
+
+  let decision_time json =
+    match json_float_opt_member "ts_unix" json with
+    | Some ts when Float.is_finite ts && ts > 0. -> Some ts
+    | Some _ | None -> None
+  ;;
+
+  let receipt_time json =
+    match Option.bind (json_string_opt_member "ended_at" json) Masc_domain.parse_iso8601_opt with
+    | Some ts when ts > 0. -> Some ts
+    | Some _ | None -> None
+  ;;
+
+  type stamp =
+    { trace : string option
+    ; number : int option
+    ; at : float option
+    }
+
+  let decision_stamp json =
+    { trace = Row.trace_id json
+    ; number = Row.turn_number "turn_id" json
+    ; at = decision_time json
+    }
+  ;;
+
+  let receipt_stamp json =
+    { trace = Row.trace_id json
+    ; number = Row.turn_number "turn_count" json
+    ; at = receipt_time json
+    }
+  ;;
+
+  type order = Same_turn | Decision | Receipt | Unordered
+
+  let compare_rows decision receipt =
+    let by_time () =
+      match decision.at, receipt.at with
+      (* The receipt writer records whole seconds. A decision's fractional
+         part cannot place it after a receipt in the same second. *)
+      | Some a, Some b when Float.equal (Float.floor a) (Float.floor b) -> Unordered
+      | Some a, Some b when a > b -> Decision
+      | Some a, Some b when b > a -> Receipt
+      | _ -> Unordered
+    in
+    match decision.trace, receipt.trace with
+    | Some a, Some b when String.equal a b ->
+      (match decision.number, receipt.number with
+       | Some x, Some y ->
+         if x = y then Same_turn else if x > y then Decision else Receipt
+       | _ -> by_time ())
+    | _ -> by_time ()
+  ;;
+
+  let from_decision json =
+    Terminal.of_json (json_member "terminal_reason" json)
+  ;;
+
+  let from_receipt ~review json =
+    let source = "execution_receipt" in
+    Option.map
+      (fun code ->
+         match review with
+         | Some reason ->
+           Terminal.of_disposition ~source
+             (Keeper_turn_disposition.Effect_review_required { reason; code })
+         | None -> Terminal.of_code ~source code)
+      (json_string_opt_member "terminal_reason_code" json)
+  ;;
+
+  let terminal_event json stamp (reason : Terminal.t) =
+    Option.map
+      (fun ts_unix ->
+        timeline_event_json ?trace_id:stamp.trace ?keeper_turn_id:stamp.number
+          ?task_id:(match json_string_opt_member "task_id" json with
+            | Some _ as id -> id
+            | None -> json_string_opt_member "current_task_id" json)
+          ~goal_ids:(goal_ids_of_json json) ?next_human_action:reason.next_action
+          ~ts_unix ~kind:"terminal_reason" ~title:"Terminal Reason"
+          ~summary:reason.summary ~severity:(Terminal.severity_to_string reason.severity) ())
+      stamp.at
+  ;;
+
+  let belongs_to_trace ~trace_id = function
+    | `Assoc fields as json ->
+      (match Row.trace_id json with
+       | Some id -> String.equal id trace_id
+       | None -> not (List.mem_assoc "trace_id" fields))
+    | _ -> false
+  ;;
+
+  let select ~trace_id ~decision ~receipt =
+    let decision = Option.bind decision (fun json ->
+      if belongs_to_trace ~trace_id json then Some (json, decision_stamp json) else None)
+    in
+    let receipt = Option.bind receipt (fun row ->
+      if belongs_to_trace ~trace_id row then Some (row, receipt_stamp row) else None)
+    in
+    let disposition = Option.bind receipt (fun (row, _) ->
+      Receipt.receipt_operator_disposition row)
+    in
+    let decision, receipt, disposition =
+      match decision, receipt with
+      | Some (_, a), Some (_, b) ->
+        (match compare_rows a b with
+         | Same_turn -> decision, receipt, disposition
+         | Decision -> decision, None, None
+         | Receipt -> None, receipt, disposition
+         | Unordered ->
+           (* Legacy rows with no comparable identity or times cannot be
+              joined. A recorded operator verdict stands on its own. *)
+           if Option.is_some disposition then None, receipt, disposition
+           else decision, None, None)
+      | _ -> decision, receipt, disposition
+    in
+    let review = Option.bind disposition Receipt.effect_review_of_disposition in
+    let receipt_terminal () =
+      Option.bind receipt (fun (row, stamp) ->
+        Option.map (fun reason -> row, stamp, reason) (from_receipt ~review row))
+    in
+    let terminal =
+      match review, decision with
+      | None, Some (json, stamp) ->
+        (match from_decision json with
+         | Some reason -> Some (json, stamp, reason)
+         | None -> receipt_terminal ())
+      | Some _, _ | None, None -> receipt_terminal ()
+    in
+    Option.map fst receipt, terminal
+  ;;
+end
 
 (* The provider-runtime class keeps its blocker label in the typed payload
    instead of collapsing to a single "provider_error" literal. A class with no
@@ -136,88 +284,23 @@ let terminal_reason_of_runtime_blocker
   Keeper_turn_terminal.of_disposition ~source:"runtime_blocker"
     ~summary:(Lazy.force blocker.summary) disposition
 
-let current_receipt_for_runtime_state ~runtime_blocker latest_receipt =
-  match runtime_blocker with
-  | Some _ -> None
-  | None -> latest_receipt
+let selected_turn ~meta ~latest_decision ~latest_receipt =
+  Turn.select ~trace_id:(Keeper_id.Trace_id.to_string meta.runtime.trace_id)
+    ~decision:latest_decision ~receipt:latest_receipt
+;;
 
-(* These stores can advance independently. Compare turn numbers only within
-   one trace, where a later turn supersedes the earlier terminal record. *)
-let terminal_rows latest_decision latest_receipt =
-  match latest_decision, latest_receipt with
-  | Some decision, Some receipt ->
-    (match json_string_opt_member "trace_id" decision, json_string_opt_member "trace_id" receipt,
-           keeper_turn_id_of_json decision, json_int_opt_member "turn_count" receipt with
-     | Some a, Some b, Some decision_turn, Some receipt_turn when String.equal a b ->
-       if decision_turn < receipt_turn then None, latest_receipt
-       else if receipt_turn < decision_turn then latest_decision, None
-       else latest_decision, latest_receipt
-     | _ -> latest_decision, latest_receipt)
-  | _ -> latest_decision, latest_receipt
-
-let latest_terminal_reason_opt ~runtime_blocker ~latest_decision ~latest_receipt =
-  let latest_decision, latest_receipt = terminal_rows latest_decision latest_receipt in
-  (* Registry failure is current state, including failures after the last turn.
-     A historical success cannot clear it; only the registry owner can. *)
+let runtime_evidence ~meta ~runtime_blocker ~latest_decision ~latest_receipt =
   match runtime_blocker with
-  | Some blocker -> Some (terminal_reason_of_runtime_blocker blocker)
+  | Some blocker -> None, Some (terminal_reason_of_runtime_blocker blocker)
   | None ->
-    (match Option.bind latest_decision terminal_reason_from_decision with
-     | Some _ as value -> value
-     | None -> Option.bind latest_receipt terminal_reason_from_receipt)
+    let receipt, terminal = selected_turn ~meta ~latest_decision ~latest_receipt in
+    receipt, Option.map (fun (_, _, reason) -> reason) terminal
+;;
 
-let terminal_reason_timeline_event ~latest_decision ~latest_receipt =
-  let latest_decision, latest_receipt = terminal_rows latest_decision latest_receipt in
-  let source_json, ts_unix_opt, reason_opt =
-    match latest_decision with
-    | Some decision -> (
-        match terminal_reason_from_decision decision with
-        | Some reason ->
-            ( Some decision,
-              json_float_opt_member "ts_unix" decision,
-              Some reason )
-        | None -> (None, None, None))
-    | None -> (None, None, None)
-  in
-  let source_json, ts_unix_opt, reason_opt =
-    match reason_opt, latest_receipt with
-    | Some _, _ -> (source_json, ts_unix_opt, reason_opt)
-    | None, Some receipt -> (
-        match terminal_reason_from_receipt receipt with
-        | Some reason ->
-            let ts_unix_opt =
-              match json_string_opt_member "ended_at" receipt with
-              | Some ended_at -> (
-                  match Masc_domain.parse_iso8601_opt ended_at with
-                  | Some ts when ts > 0.0 -> Some ts
-                  | Some _ | None -> None)
-              | None -> None
-            in
-            (Some receipt, ts_unix_opt, Some reason)
-        | None -> (None, None, None))
-    | None, None -> (None, None, None)
-  in
-  match source_json, ts_unix_opt, reason_opt with
-  | Some source_json, Some ts_unix, Some reason ->
-      Some
-        (timeline_event_json
-           ?trace_id:(json_string_opt_member "trace_id" source_json)
-           ?keeper_turn_id:
-             (match keeper_turn_id_of_json source_json with
-              | Some _ as turn -> turn
-              | None -> json_int_opt_member "turn_count" source_json)
-           ?task_id:
-             (match json_string_opt_member "task_id" source_json with
-              | Some _ as value -> value
-              | None -> json_string_opt_member "current_task_id" source_json)
-           ~goal_ids:(goal_ids_of_json source_json)
-           ?next_human_action:reason.next_action
-           ~ts_unix ~kind:"terminal_reason"
-           ~title:"Terminal Reason"
-           ~summary:reason.summary
-           ~severity:(Keeper_turn_terminal.severity_to_string reason.severity)
-           ())
-  | _ -> None
+let terminal_reason_timeline_event ~meta ~latest_decision ~latest_receipt =
+  let _, terminal = selected_turn ~meta ~latest_decision ~latest_receipt in
+  Option.bind terminal (fun (json, stamp, reason) -> Turn.terminal_event json stamp reason)
+;;
 
 (* Detailed snapshots carry the ordered rows for their timeline. The fleet
    summary carries unit and retains only the fields used by [pending_first]. *)
@@ -686,7 +769,7 @@ let runtime_blocker_timeline_event ~observed_at_unix ~meta ~next_human_action
          ~next_human_action ~observation_only ())
 
 (* The cause of the state the snapshot reports. An active runtime blocker is
-   that cause, by the same rule [latest_terminal_reason_opt] applies to the
+   that cause, by the same rule [runtime_evidence] applies to the
    terminal reason; a success recorded before it does not explain an Alert.
    Without a blocker it is the newest event. *)
 let latest_causal_event_of ~blocker_event timeline =
@@ -702,7 +785,7 @@ let latest_causal_event_summary ~observed_at_unix ~meta ~latest_decision
       runtime_blocker
   in
   [
-    terminal_reason_timeline_event ~latest_decision ~latest_receipt;
+    terminal_reason_timeline_event ~meta ~latest_decision ~latest_receipt;
     Option.bind latest_receipt receipt_timeline_event;
     Option.bind latest_tool_call tool_call_timeline_event;
     Option.bind latest_approval_audit approval_event_timeline_event;
@@ -783,13 +866,8 @@ let collect_raw_observations ~read_pending ~read_approval_audit
 ;;
 
 let summary_json_of_raw ~(meta : keeper_meta) (raw : _ raw_observations) =
-  let latest_receipt_for_runtime_state =
-    current_receipt_for_runtime_state
-      ~runtime_blocker:(blocker_surface raw.runtime_blocker) raw.latest_receipt
-  in
-  let latest_terminal_reason =
-    latest_terminal_reason_opt
-      ~runtime_blocker:(blocker_surface raw.runtime_blocker)
+  let latest_receipt_for_runtime_state, latest_terminal_reason =
+    runtime_evidence ~meta ~runtime_blocker:(blocker_surface raw.runtime_blocker)
       ~latest_decision:raw.latest_decision ~latest_receipt:raw.latest_receipt
   in
   let latest_terminal_reason_json =
@@ -921,7 +999,7 @@ let causal_timeline_json ~observed_at_unix ~recent_tool_call_rows
     |> List.filter_map Fun.id
   in
   let terminal_reason_events =
-    [ terminal_reason_timeline_event ~latest_decision ~latest_receipt ]
+    [ terminal_reason_timeline_event ~meta ~latest_decision ~latest_receipt ]
     |> List.filter_map Fun.id
   in
   let blocker_events =
@@ -1011,16 +1089,9 @@ let collect_raw_snapshot_with_pending_reader
 
 let snapshot_json_of_raw ~(meta : keeper_meta) (raw : raw_snapshot) =
   let observations = raw.observations in
-  let latest_receipt_for_runtime_state =
-    current_receipt_for_runtime_state
-      ~runtime_blocker:(blocker_surface observations.runtime_blocker)
-      observations.latest_receipt
-  in
-  let latest_terminal_reason =
-    latest_terminal_reason_opt
-      ~runtime_blocker:(blocker_surface observations.runtime_blocker)
-      ~latest_decision:observations.latest_decision
-      ~latest_receipt:observations.latest_receipt
+  let latest_receipt_for_runtime_state, latest_terminal_reason =
+    runtime_evidence ~meta ~runtime_blocker:(blocker_surface observations.runtime_blocker)
+      ~latest_decision:observations.latest_decision ~latest_receipt:observations.latest_receipt
   in
   let latest_terminal_reason_json =
     latest_terminal_reason

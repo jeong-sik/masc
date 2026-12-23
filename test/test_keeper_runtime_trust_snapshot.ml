@@ -310,6 +310,38 @@ let test_effect_review_survives_a_missing_decision () =
   check_effect_turn ~turn:4 ~code:reason (summary, full)
 ;;
 
+let write_completed_decision config name ?trace turn ~ts =
+  let path = Masc.Keeper_types_support.keeper_decision_log_path config name in
+  let json = `Assoc
+    ([ "turn_id", `Int turn; "ts_unix", `Float ts
+     ; "terminal_reason", Masc.Keeper_turn_terminal.(to_json (success ()))
+     ; "telemetry", `Assoc [ "selected_model", `String "decision-model" ]
+     ] @ Option.to_list (Option.map (fun id -> "trace_id", `String id) trace))
+  in
+  write_file path (Yojson.Safe.to_string json ^ "\n")
+;;
+
+let test_effect_review_after_previous_decision () =
+  let name = "review-wins" in
+  with_turn_sources name @@ fun config trace append observe ->
+  (* The older decision's clock runs ahead. Its turn number still precedes
+     the receipt, even though the provider's own counter restarted. *)
+  write_completed_decision config name ~trace 6 ~ts:2_000_000_000.;
+  let code = "opaque-marker" in
+  append (("agent_core_turn_count", `Int 1) ::
+    effect_receipt ~trace ~turn:7 ~ended_at:"2026-06-01T00:00:07Z"
+      ~reason:"terminal_effect_failed" ~code);
+  check_effect_turn ~turn:7 ~code (observe ());
+  write_completed_decision config name ~trace 8 ~ts:1_700_000_000.;
+  let summary, full = observe () in
+  let open Yojson.Safe.Util in
+  List.iter (fun json ->
+    Alcotest.(check bool) "a more recent decision retires the receipt verdict" true
+      (member "operator_disposition" json = `Null);
+    Alcotest.(check bool) "no stale review survives" true
+      (member "next_human_action" json = `Null)) [summary; full]
+;;
+
 let test_active_blocker_overrides_success_until_cleared () =
   Eio_main.run @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
@@ -1630,6 +1662,8 @@ let () =
             test_active_blocker_overrides_success_until_cleared
         ; Alcotest.test_case "effect review survives an absent decision row" `Quick
             test_effect_review_survives_a_missing_decision
+        ; Alcotest.test_case "effect review follows a prior decision" `Quick
+            test_effect_review_after_previous_decision
         ; Alcotest.test_case "historical candidate evidence survives trust and compact projections"
             `Quick test_historical_runtime_observation_projections
         ; Alcotest.test_case "trust follows structured blocker state" `Quick

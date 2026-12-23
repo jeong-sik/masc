@@ -25,7 +25,7 @@ const draft = (model: string, window: number | null = null): StepDraft => {
 }
 const at = stepAt([wide], 0)
 if (!at) throw new Error('no step')
-const drop = { order: 'main', keeper: null, from: 400_000, to: 262_144 }
+const drop = { order: 'main', keepers: null, from: 400_000, to: 262_144 }
 
 it.each<[string, Edit, readonly unknown[]]>([
   ['a smaller model is added', addSteps(main, [draft('narrow')]), [drop]],
@@ -43,8 +43,33 @@ it.each<[string, Edit, readonly unknown[]]>([
 it('compares an order for one Keeper with the one that Keeper leaves', () => {
   const held = { ...before, keepers: [makeKeeper('writer', 'main')] }
   const alone = (...models: readonly string[]) => contextDrops(held, newOrderFor(held, { name: 'own', drafts: models.map((model) => draft(model)), window: null }, 'writer'))
-  expect(alone('narrow')).toEqual([{ ...drop, order: 'own', keeper: 'writer' }])
+  expect(alone('narrow')).toEqual([{ ...drop, order: 'own', keepers: { only: 'writer', count: 1, losing: 1 } }])
   expect(alone('wide')).toEqual([])
+})
+
+it.each([
+  ['they all leave one size', ['main', 'main'], { count: 2, losing: 2 }, 400_000],
+  ['they leave different sizes', ['main', 'large'], { count: 2, losing: 2 }, null],
+  ['some of them read no more than that already', ['main', 'small'], { count: 2, losing: 1 }, 400_000],
+  ['one of them was on none', ['main', null], { count: 2, losing: 1 }, 400_000],
+])('counts the Keepers that lose by a new order for everybody, when %s', (_, on, lost, from) => {
+  const held = {
+    ...settings([makeOrder('main', [wide], { window: 400_000 }), makeOrder('large', [wide], { window: 1_000_000 }), makeOrder('small', [narrow], { window: 200_000 })]),
+    keepers: on.map((order, index) => makeKeeper(`k${index}`, order)),
+  }
+  const edit = newOrder(held, { name: 'new', drafts: [draft('narrow')], window: null, everybody: true })
+  expect(contextDrops(held, edit)).toEqual([{ order: 'new', keepers: { only: null, ...lost }, from, to: 262_144 }])
+})
+
+it('counts no step whose accounts are all off, as the server does', () => {
+  const off = makeService('off', [makeAccount('o', 0, { enabled: false })], { kind: 'API', offers: [makeOffer('tiny', { window: 200_000, described: true })] })
+  const tiny = makeStep('off', 'tiny')
+  const held = { ...before, services: [...before.services, off], orders: [makeOrder('main', [wide, tiny], { window: 400_000 })] }
+  const step = stepAt([wide, tiny], 1)
+  const was = draftOf(held, tiny)
+  const edit = step && putStep(main, step, was, { ...was, described: { window: 100_000, tools: true } })
+  expect(contextDrops(held, edit)).toEqual([])
+  expect(contextDrops({ ...held, services: held.services.map((service) => ({ ...service, accounts: service.accounts.map((account) => ({ ...account, enabled: true })) })) }, edit)).toHaveLength(1)
 })
 
 it('says it of every order that calls a model whose size a person changes', () => {

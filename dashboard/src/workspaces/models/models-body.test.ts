@@ -126,12 +126,15 @@ it('gives each reason of a refused change once, and saves it without the model t
       { code: 'answer_form_unstated', place: { kind: 'job', name: 'librarian_memory', step: 1 } },
     ],
   }))
-  await act(() => modelsLine.save(addSteps({ kind: 'job', name: 'librarian_memory' }, [{ ...added, described: { window: 20_000, tools: true } }, draftOf(first, sol)])))
+  const both = addSteps({ kind: 'job', name: 'librarian_memory' }, [{ ...added, described: { window: 20_000, tools: true } }, draftOf(first, sol)])
+  await act(() => modelsLine.save(both))
   expect(notes()[0]?.match(/2번 luna/g)).toHaveLength(2)
   server.saves(at('r2', { jobs: [makeJob('librarian_memory', [terra, sol])] }))
   await press(screen.getByRole('button', { name: '이 모델 빼고 저장' }))
   expect(notes()).toEqual([])
   expect(server.sent[1]?.changes).toMatchObject([{ change: 'set_job', steps: [{ model: 'terra' }, { model: 'sol' }] }])
+  // Taken back, it is not told as if both had been added.
+  expect(modelsLine.undo.value?.deed).not.toEqual(both.deed)
 })
 
 it('asks for each number a job needs as it is refused for it, and sends all of them with the change', async () => {

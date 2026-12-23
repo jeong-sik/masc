@@ -136,7 +136,9 @@ Fixpoint profiles_of (these : list known) : list profile :=
   | [] => []
   | one :: rest =>
     match space one with
-    | Some (_, its) => if existsb (same_profile its) (profiles_of rest) then profiles_of rest else its :: profiles_of rest
+    | Some (_, its) =>
+      let others := profiles_of rest in
+      if existsb (same_profile its) others then others else its :: others
     | None => profiles_of rest
     end
   end.

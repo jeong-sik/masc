@@ -1468,13 +1468,6 @@ let handle_lane_act_update ?keeper_caller ~tool_name ~start_time ctx args =
     ~tool_name ~start_time ctx args
 ;;
 
-let take limit items =
-  let rec loop acc remaining = function
-    | [] -> List.rev acc
-    | _ when remaining <= 0 -> List.rev acc
-    | item :: rest -> loop (item :: acc) (remaining - 1) rest
-  in
-  loop [] limit items
 ;;
 
 let default_list_limit = 50
@@ -1772,7 +1765,7 @@ let handle_list ~tool_name ~start_time ctx args =
                   (right : Schedule_domain.schedule_request)
                 -> String.compare left.schedule_id right.schedule_id)
        in
-       let page = take limit remaining in
+       let page = List.take limit remaining in
        let next_cursor =
          match List.rev page with
          | (last : Schedule_domain.schedule_request) :: _

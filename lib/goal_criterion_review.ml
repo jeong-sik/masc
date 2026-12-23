@@ -42,13 +42,8 @@ let text key fields = Json_util.require_field_string ~surface:"Goal criterion re
 let field key fields = match List.assoc_opt key fields with
   | Some value -> Ok value | None -> Error ("Goal criterion review is missing " ^ key)
 let decode parse value = Result.bind value parse
-let decode_list decode values =
-  let rec loop acc = function
-    | [] -> Ok (List.rev acc)
-    | first :: rest -> let* first = decode first in loop (first :: acc) rest in
-  loop [] values
 let list decode = function
-  | `List values -> decode_list decode values
+  | `List values -> Masc_result_list.map decode values
   | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `Assoc _ ->
     Error "Goal criterion review expects a list"
 let original_to_json (original : original) = `Assoc [

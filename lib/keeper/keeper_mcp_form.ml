@@ -24,7 +24,7 @@ let optional read = function
   | Some value -> let+ x = read value in Some x
   | None -> Ok None
 let nonempty_list f = function
-  | `List (_ :: _ as items) -> Json.traverse f items
+  | `List (_ :: _ as items) -> Masc_result_list.map f items
   | _ -> Error ()
 let unique_values pairs = let* () = checked (Json.unique pairs) in Ok pairs
 let option_value f = function Some value -> [f value] | None -> []
@@ -127,7 +127,7 @@ let check_value ~redact format value =
     | _ -> require (safe_number value) in
   match value with
   | `List values ->
-    let* selected = Json.traverse (text ~redact) values in
+    let* selected = Masc_result_list.map (text ~redact) values in
     require (List.length selected = List.length (List.sort_uniq String.compare selected))
   | _ -> scalar value
 
@@ -205,10 +205,10 @@ let form ~redact (input : Input.form) =
     | Some (`String "object"), Some raw -> fields raw
     | _ -> Error () in
   let* required = match List.assoc_opt "required" obj with
-    | Some (`List values) -> Json.traverse (text ~redact) values
+    | Some (`List values) -> Masc_result_list.map (text ~redact) values
     | None -> Ok []
     | Some _ -> Error () in
-  let* rows = Json.traverse (field ~redact required) properties in
+  let* rows = Masc_result_list.map (field ~redact required) properties in
   let properties = List.map (fun (_, pair, _) -> pair) rows in
   let schema = `Assoc ["type", `String "object"; "properties", `Assoc properties;
     "required", `List (strings required); "additionalProperties", `Bool false] in
@@ -221,7 +221,7 @@ let prepare ~redact = function
   | Input.State_only -> Ok State
   | Input.Forms [] -> Error ()
   | Input.Forms forms ->
-    let+ forms = Json.traverse (form ~redact) forms in Forms forms
+    let+ forms = Masc_result_list.map (form ~redact) forms in Forms forms
 
 let view = function
   | State -> `Assoc ["kind", `String "state"]
@@ -238,7 +238,7 @@ let answer_form ~redact form json =
   | (Mcp.Decline | Mcp.Cancel), None -> Ok { Mcp.action; content = None }
   | Mcp.Accept, Some (`Assoc values as content) ->
     let* () = checked (Json.unique values) in
-    let* _ = Json.traverse (fun (name, value) ->
+    let* _ = Masc_result_list.map (fun (name, value) ->
         check_value ~redact (List.assoc_opt name form.formats) value) values in
     let* () = require (Tool_input_contract.bounds_comparable ~schema:form.schema content) in
     let* _ = checked (Lane_addon_action.validate_input ~schema:form.schema ~name:"form" content) in
@@ -249,7 +249,7 @@ let answer ~redact t json =
   match t, json with
   | State, `String "resume" -> Ok Input.Resume
   | Forms forms, `List answers when List.compare_lengths forms answers = 0 ->
-    let+ replies = Json.traverse (fun (form, answer) -> answer_form ~redact form answer)
+    let+ replies = Masc_result_list.map (fun (form, answer) -> answer_form ~redact form answer)
         (List.combine forms answers) in
     Input.Replies replies
   | (State | Forms _), _ -> Error ()

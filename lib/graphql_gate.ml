@@ -169,16 +169,6 @@ let schedule_projection_request_limit = 20
 let schedule_projection_selected_request_limit = 200
 let schedule_page_cursor_version = 2
 
-let take n xs =
-  let rec loop acc remaining items =
-    if remaining <= 0 then List.rev acc
-    else
-      match items with
-      | [] -> List.rev acc
-      | x :: rest -> loop (x :: acc) (remaining - 1) rest
-  in
-  loop [] n xs
-
 let unix_iso ts = Masc_domain.iso8601_of_unix_seconds ts
 let unix_iso_opt = Option.map unix_iso
 
@@ -1631,7 +1621,7 @@ let load_scheduled_automation_page ~config ~payload_target ~active_only ~cursor
               (fun request -> compare_schedule_request_to_key request key > 0)
               sorted
       in
-      let request_rows = take request_limit remaining in
+      let request_rows = List.take request_limit remaining in
       let next_cursor =
         if List.length remaining <= request_limit then None
         else

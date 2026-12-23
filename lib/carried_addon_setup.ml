@@ -165,7 +165,7 @@ let bound_directories ~base_path =
   let masc_dir = Common.masc_dir_from_base_path ~base_path in
   let store = Lane_addon_store.create ~root:(Lane_addon_store.directory ~masc_dir) in
   let* records = Lane_addon_store.bindings store in
-  let+ paths = Lane_addon_json.traverse binding_directory records in
+  let+ paths = Masc_result_list.map binding_directory records in
   List.filter_map Fun.id paths
 
 let prune_superseded_carried_packages ~base_path ~packages ~root_current

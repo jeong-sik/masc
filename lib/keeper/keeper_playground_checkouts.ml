@@ -127,12 +127,6 @@ let relative_of_segments = function
   | segments -> String.concat "/" segments
 ;;
 
-let take n items =
-  let rec go acc n = function
-    | item :: rest when n > 0 -> go (item :: acc) (n - 1) rest
-    | _ -> List.rev acc
-  in
-  go [] n items
 ;;
 
 let sort_by_relative_path checkouts =
@@ -283,7 +277,7 @@ let discover ~root =
              Ok
                (Partial
                   { found =
-                      take max_reported_checkouts (sort_by_relative_path !found)
+                      List.take max_reported_checkouts (sort_by_relative_path !found)
                   ; limit
                   }))))
   | Fs_compat.Exact_kind

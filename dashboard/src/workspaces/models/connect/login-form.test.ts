@@ -20,7 +20,7 @@ function begin() {
   const settings = fakeLineServer(makeSettings())
   const say = vi.fn<FlowServer['say']>(async () => null)
   const flow = createConnectFlow({
-    stored: settings.stored, save: settings.save, line: createSaveLine(settings), say,
+    stored: settings.stored, reread: settings.reread, save: settings.save, line: createSaveLine(settings), say,
     connect: unused, replaceKey: unused, check: unused,
     signIn: (who, options) => signIn(who, { ...options, fetchImpl }),
   }, { onChanged: () => {}, onFailed: () => {}, onMissed: () => {} })

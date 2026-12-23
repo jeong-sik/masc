@@ -218,6 +218,63 @@ let receipts_belong_to_requested_turn () = with_source (fun config ->
    | _ -> fail "expected just the requested turn receipt");
   check int "trace-only lookup also returns its unnumbered receipt" 3 (List.length (query 10)))
 
+let receipts_project_closed_public_schema () =
+  let raw =
+    `Assoc
+      [ "schema", `String Keeper_types_support.execution_receipt_schema
+      ; "keeper_name", `String keeper_name
+      ; "trace_id", `String trace_id
+      ; "turn_count", `Int 7
+      ; "outcome", `String "receipt_done"
+      ; "terminal_reason_code", `String "completed"
+      ; "operator_disposition", `String "pass"
+      ; "operator_disposition_reason", `String "healthy"
+      ; "response_text_present", `Bool true
+      ; "secret_token", `String "must-not-leak"
+      ; "provider_api_key", `String "must-not-leak"
+      ; ( "runtime"
+        , `Assoc
+            [ "name", `String "primary-runtime"
+            ; "selected_model", `String "private-model-id"
+            ; "attempt_count", `Int 1
+            ; "lane_attempt_count", `Int 1
+            ; "fallback_applied", `Bool false
+            ; "outcome", `String "completed"
+            ; "private_header", `String "bearer-xyz"
+            ] )
+      ; ( "sandbox"
+        , `Assoc
+            [ "kind", `String "docker"
+            ; "sandbox_root", `Null
+            ; "network_mode", `String "none"
+            ; "unexpected_key", `String "dropped"
+            ] )
+      ]
+  in
+  let projected =
+    match Server_dashboard_http_keeper_api_types.execution_receipt_public_of_json raw with
+    | Some receipt ->
+      Server_dashboard_http_keeper_api_types.execution_receipt_public_to_json receipt
+    | None -> fail "expected typed public receipt"
+  in
+  let keys json =
+    match json with
+    | `Assoc fields -> List.map fst fields
+    | _ -> fail "expected JSON object"
+  in
+  check string "keeper_name preserved" keeper_name (projected |> member "keeper_name" |> to_string);
+  check int "turn_count preserved" 7 (projected |> member "turn_count" |> to_int);
+  check bool "unknown secret_token stripped" false (List.mem "secret_token" (keys projected));
+  check bool "provider_api_key stripped" false (List.mem "provider_api_key" (keys projected));
+  let runtime = projected |> member "runtime" in
+  check string "runtime.name preserved" "primary-runtime" (runtime |> member "name" |> to_string);
+  check bool "runtime.selected_model stripped" false (List.mem "selected_model" (keys runtime));
+  check bool "runtime.private_header stripped" false (List.mem "private_header" (keys runtime));
+  let sandbox = projected |> member "sandbox" in
+  check bool "sandbox.unexpected_key stripped" false (List.mem "unexpected_key" (keys sandbox));
+  check bool "non-object receipt rejected" true
+    (Option.is_none (Server_dashboard_http_keeper_api_types.execution_receipt_public_of_json (`String "bad")))
+
 let retained_trace_window () = with_source (fun config ->
   let selection = enqueue config in
   start config 7 selection;
@@ -302,6 +359,7 @@ let () = run "keeper turn source outcomes"
       [ test_case "reinsertion and reprioritization retain exact selection fences" `Quick exact_source_incarnation
       ; test_case "partial reads preserve positives and repeated starts remain ambiguous" `Quick partial_ledger_and_manifest
       ; test_case "receipts match the requested turn within its trace" `Quick receipts_belong_to_requested_turn
+      ; test_case "receipts project only declared public fields" `Quick receipts_project_closed_public_schema
       ; test_case "retained trace evidence has one bounded window" `Quick retained_trace_window
       ; test_case "cancelled source is not a completed turn" `Quick cancelled_source
       ; test_case "misplaced evidence is unavailable" `Quick misplaced_ledger

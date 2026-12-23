@@ -1002,7 +1002,7 @@ let judgment_of_yojson json =
 
 (* Every string of a visit names a call masc bound, so an empty one is
    refused at decode as the partition ledger refuses it. *)
-let visit_string_json ~context = function
+let nonempty_string_json ~context = function
   | `String value when not (String.equal value "") -> Ok value
   | `String _ -> Error (context ^ " must not be empty")
   | _ -> Error (context ^ " must be a string")
@@ -1012,7 +1012,7 @@ let visit_of_yojson json =
   let context = "Board attention visit" in
   let* fields = assoc ~context json in
   let* kind_json = field ~context "kind" fields in
-  let* kind = visit_string_json ~context:(context ^ ".kind") kind_json in
+  let* kind = nonempty_string_json ~context:(context ^ ".kind") kind_json in
   match kind with
   | "http" ->
     let* () =
@@ -1022,16 +1022,16 @@ let visit_of_yojson json =
         fields
     in
     let* slot_json = field ~context "slot_id" fields in
-    let* slot_id = visit_string_json ~context:(context ^ ".slot_id") slot_json in
+    let* slot_id = nonempty_string_json ~context:(context ^ ".slot_id") slot_json in
     let* call_json = field ~context "call_id" fields in
-    let* call_id = visit_string_json ~context:(context ^ ".call_id") call_json in
+    let* call_id = nonempty_string_json ~context:(context ^ ".call_id") call_json in
     let* fingerprint_json = field ~context "plan_fingerprint" fields in
     let* plan_fingerprint =
-      visit_string_json ~context:(context ^ ".plan_fingerprint") fingerprint_json
+      nonempty_string_json ~context:(context ^ ".plan_fingerprint") fingerprint_json
     in
     let* body_json = field ~context "request_body_sha256" fields in
     let* request_body_sha256 =
-      visit_string_json ~context:(context ^ ".request_body_sha256") body_json
+      nonempty_string_json ~context:(context ^ ".request_body_sha256") body_json
     in
     Ok (Http_visit { slot_id; call_id; plan_fingerprint; request_body_sha256 })
   | "cli" ->
@@ -1039,12 +1039,12 @@ let visit_of_yojson json =
       Json_decode_fields.object_members ~context ~required:[ "kind"; "runtime_id"; "call_id"; "prompt_sha256" ] fields
     in
     let* runtime_json = field ~context "runtime_id" fields in
-    let* runtime_id = visit_string_json ~context:(context ^ ".runtime_id") runtime_json in
+    let* runtime_id = nonempty_string_json ~context:(context ^ ".runtime_id") runtime_json in
     let* call_json = field ~context "call_id" fields in
-    let* call_id = visit_string_json ~context:(context ^ ".call_id") call_json in
+    let* call_id = nonempty_string_json ~context:(context ^ ".call_id") call_json in
     let* prompt_json = field ~context "prompt_sha256" fields in
     let* prompt_sha256 =
-      visit_string_json ~context:(context ^ ".prompt_sha256") prompt_json
+      nonempty_string_json ~context:(context ^ ".prompt_sha256") prompt_json
     in
     Ok (Cli_visit { runtime_id; call_id; prompt_sha256 })
   | value -> Error (Printf.sprintf "unknown Board attention visit kind %S" value)

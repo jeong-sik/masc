@@ -160,19 +160,8 @@ let confirmed_ready_to_yojson partition confirmation =
    candidate JSON; these aliases keep the call sites in this module short. *)
 let assoc = Candidate.assoc
 let field = Candidate.field
-
-let string_json ~context = function
-  | `String value when not (String.equal value "") -> Ok value
-  | `String _ -> Error (context ^ " must not be empty")
-  | _ -> Error (context ^ " must be a string")
-;;
-
-let float_json ~context = function
-  | `Float value when Float.is_finite value -> Ok value
-  | `Int value -> Ok (float_of_int value)
-  | `Float _ -> Error (context ^ " must be finite")
-  | _ -> Error (context ^ " must be a number")
-;;
+let nonempty_string_json = Candidate.nonempty_string_json
+let finite_float_json = Candidate.finite_float_json
 
 let ready_confirmation_of_yojson json =
   let context = "Board attention Ready confirmation" in
@@ -203,14 +192,14 @@ let ready_confirmation_of_yojson json =
     | _ -> Error (context ^ ".schema_version must be 1")
   in
   let* partition_json = field ~context "partition_id" fields in
-  let* partition_id = string_json ~context:(context ^ ".partition_id") partition_json in
+  let* partition_id = nonempty_string_json ~context:(context ^ ".partition_id") partition_json in
   let* generation_json = field ~context "generation" fields in
   let* generation = Generation.of_yojson generation_json in
   let* confirmed_json = field ~context "confirmed_at" fields in
-  let* confirmed_at = float_json ~context:(context ^ ".confirmed_at") confirmed_json in
+  let* confirmed_at = finite_float_json ~context:(context ^ ".confirmed_at") confirmed_json in
   let* runtime_json = field ~context "runtime_instance_id" fields in
   let* runtime_instance_id =
-    string_json ~context:(context ^ ".runtime_instance_id") runtime_json
+    nonempty_string_json ~context:(context ^ ".runtime_instance_id") runtime_json
   in
   Ok { partition_id; generation; confirmed_at; runtime_instance_id }
 ;;
@@ -221,21 +210,21 @@ let slot_of_yojson json =
   let context = "Board attention slot" in
   let* fields = assoc ~context json in
   let* kind_json = field ~context "kind" fields in
-  let* kind = string_json ~context:(context ^ ".kind") kind_json in
+  let* kind = nonempty_string_json ~context:(context ^ ".kind") kind_json in
   match kind with
   | "http" ->
     let* () =
       Json_decode_fields.object_members ~context ~required:[ "kind"; "slot_id" ] fields
     in
     let* slot_json = field ~context "slot_id" fields in
-    let* slot_id = string_json ~context:(context ^ ".slot_id") slot_json in
+    let* slot_id = nonempty_string_json ~context:(context ^ ".slot_id") slot_json in
     Ok (Http_slot { slot_id })
   | "cli" ->
     let* () =
       Json_decode_fields.object_members ~context ~required:[ "kind"; "runtime_id" ] fields
     in
     let* runtime_json = field ~context "runtime_id" fields in
-    let* runtime_id = string_json ~context:(context ^ ".runtime_id") runtime_json in
+    let* runtime_id = nonempty_string_json ~context:(context ^ ".runtime_id") runtime_json in
     Ok (Cli_slot { runtime_id })
   | value -> Error (Printf.sprintf "unknown Board attention slot kind %S" value)
 ;;
@@ -244,7 +233,7 @@ let running_progress_of_yojson json =
   let context = "Board attention exact progress" in
   let* fields = assoc ~context json in
   let* kind_json = field ~context "kind" fields in
-  let* kind = string_json ~context:(context ^ ".kind") kind_json in
+  let* kind = nonempty_string_json ~context:(context ^ ".kind") kind_json in
   match kind with
   | "unbound" ->
     let* () = Json_decode_fields.object_members ~context ~required:[ "kind" ] fields in
@@ -296,7 +285,7 @@ let classified_failure_fields ~context fields =
       fields
   in
   let* detail_json = field ~context "detail" fields in
-  let* detail = string_json ~context:(context ^ ".detail") detail_json in
+  let* detail = nonempty_string_json ~context:(context ^ ".detail") detail_json in
   let* progress = optional_progress_field ~context fields in
   Ok (detail, progress)
 ;;
@@ -305,21 +294,21 @@ let blocked_reason_of_yojson json =
   let context = "Board attention blocked reason" in
   let* fields = assoc ~context json in
   let* kind_json = field ~context "kind" fields in
-  let* kind = string_json ~context:(context ^ ".kind") kind_json in
+  let* kind = nonempty_string_json ~context:(context ^ ".kind") kind_json in
   match kind with
   | "candidate_membership_conflict" ->
     let* () =
       Json_decode_fields.object_members ~context ~required:[ "kind"; "detail" ] fields
     in
     let* detail_json = field ~context "detail" fields in
-    let* detail = string_json ~context:(context ^ ".detail") detail_json in
+    let* detail = nonempty_string_json ~context:(context ^ ".detail") detail_json in
     Ok (Candidate_membership_conflict detail)
   | "durable_partition_invariant" ->
     let* () =
       Json_decode_fields.object_members ~context ~required:[ "kind"; "detail" ] fields
     in
     let* detail_json = field ~context "detail" fields in
-    let* detail = string_json ~context:(context ^ ".detail") detail_json in
+    let* detail = nonempty_string_json ~context:(context ^ ".detail") detail_json in
     Ok (Durable_partition_invariant detail)
   | "exact_flow_replayed" ->
     let* () =
@@ -358,7 +347,7 @@ let completed_item_of_yojson json =
       fields
   in
   let* candidate_id_json = field ~context "candidate_id" fields in
-  let* candidate_id = string_json ~context:(context ^ ".candidate_id") candidate_id_json in
+  let* candidate_id = nonempty_string_json ~context:(context ^ ".candidate_id") candidate_id_json in
   let* judgment_json = field ~context "judgment" fields in
   let* judgment = Candidate.judgment_of_yojson judgment_json in
   Ok { candidate_id; judgment }
@@ -368,7 +357,7 @@ let state_of_yojson json =
   let context = "Board attention partition state" in
   let* fields = assoc ~context json in
   let* kind_json = field ~context "kind" fields in
-  let* kind = string_json ~context:(context ^ ".kind") kind_json in
+  let* kind = nonempty_string_json ~context:(context ^ ".kind") kind_json in
   match kind with
   | "ready" ->
     let* () = Json_decode_fields.object_members ~context ~required:[ "kind" ] fields in
@@ -381,10 +370,10 @@ let state_of_yojson json =
         fields
     in
     let* epoch_json = field ~context "worker_epoch" fields in
-    let* epoch_raw = string_json ~context:(context ^ ".worker_epoch") epoch_json in
+    let* epoch_raw = nonempty_string_json ~context:(context ^ ".worker_epoch") epoch_json in
     let* worker_epoch = Worker_epoch.of_string epoch_raw in
     let* started_json = field ~context "started_at" fields in
-    let* started_at = float_json ~context:(context ^ ".started_at") started_json in
+    let* started_at = finite_float_json ~context:(context ^ ".started_at") started_json in
     let* progress_json = field ~context "progress" fields in
     let* progress = running_progress_of_yojson progress_json in
     Ok (Running { worker_epoch; started_at; progress })
@@ -398,7 +387,7 @@ let state_of_yojson json =
     let* item_json = field ~context "item" fields in
     let* item = completed_item_of_yojson item_json in
     let* completed_json = field ~context "completed_at" fields in
-    let* completed_at = float_json ~context:(context ^ ".completed_at") completed_json in
+    let* completed_at = finite_float_json ~context:(context ^ ".completed_at") completed_json in
     Ok (Completed { item; completed_at })
   | "failed" ->
     let* () =
@@ -414,14 +403,14 @@ let state_of_yojson json =
       | json -> visit_of_yojson json |> Result.map Option.some
     in
     let* failed_json = field ~context "failed_at" fields in
-    let* failed_at = float_json ~context:(context ^ ".failed_at") failed_json in
+    let* failed_at = finite_float_json ~context:(context ^ ".failed_at") failed_json in
     Ok (Failed { last_visit; failed_at })
   | "settled" ->
     let* () =
       Json_decode_fields.object_members ~context ~required:[ "kind"; "settled_at" ] fields
     in
     let* settled_json = field ~context "settled_at" fields in
-    let* settled_at = float_json ~context:(context ^ ".settled_at") settled_json in
+    let* settled_at = finite_float_json ~context:(context ^ ".settled_at") settled_json in
     Ok (Settled { settled_at })
   | "blocked" ->
     let* () =
@@ -433,7 +422,7 @@ let state_of_yojson json =
     let* reason_json = field ~context "reason" fields in
     let* reason = blocked_reason_of_yojson reason_json in
     let* blocked_json = field ~context "blocked_at" fields in
-    let* blocked_at = float_json ~context:(context ^ ".blocked_at") blocked_json in
+    let* blocked_at = finite_float_json ~context:(context ^ ".blocked_at") blocked_json in
     Ok (Blocked { reason; blocked_at })
   | value -> Error (Printf.sprintf "unknown Board attention partition state %S" value)
 ;;
@@ -468,15 +457,15 @@ let of_yojson json =
     | _ -> Error (context ^ ".schema_version must be an integer")
   in
   let* partition_json = field ~context "partition_id" fields in
-  let* partition_id = string_json ~context:(context ^ ".partition_id") partition_json in
+  let* partition_id = nonempty_string_json ~context:(context ^ ".partition_id") partition_json in
   let* keeper_json = field ~context "keeper_name" fields in
-  let* keeper_name = string_json ~context:(context ^ ".keeper_name") keeper_json in
+  let* keeper_name = nonempty_string_json ~context:(context ^ ".keeper_name") keeper_json in
   let* context_json = field ~context "context_key" fields in
   let* context_key = Candidate.Context_key.of_yojson context_json in
   let* candidate_json = field ~context "candidate_id" fields in
-  let* candidate_id = string_json ~context:(context ^ ".candidate_id") candidate_json in
+  let* candidate_id = nonempty_string_json ~context:(context ^ ".candidate_id") candidate_json in
   let* created_json = field ~context "created_at" fields in
-  let* created_at = float_json ~context:(context ^ ".created_at") created_json in
+  let* created_at = finite_float_json ~context:(context ^ ".created_at") created_json in
   let* generation_json = field ~context "generation" fields in
   let* generation = Generation.of_yojson generation_json in
   let* state_json = field ~context "state" fields in

@@ -305,6 +305,12 @@ val field :
 (** [field ~context key fields] returns the value bound to [key], or an
     error naming the missing field. *)
 
+val nonempty_string_json : context:string -> Yojson.Safe.t -> (string, string) result
+(** A string that is not empty. *)
+
+val finite_float_json : context:string -> Yojson.Safe.t -> (float, string) result
+(** A finite number, written as a float or an integer. *)
+
 val load_candidates :
   base_path:string -> keeper_name:string -> (candidate list, string) result
 

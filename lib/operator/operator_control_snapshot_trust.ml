@@ -32,6 +32,7 @@ let project_compact_runtime_trust runtime_trust =
     ; "latest_terminal_reason", member "latest_terminal_reason"
     ; "latest_next_action", member "latest_next_action"
     ; "latest_causal_event", member "latest_causal_event"
+    ; "recent_tool_calls_unavailable", member "recent_tool_calls_unavailable"
     ]
 ;;
 
@@ -43,51 +44,54 @@ let compact_observation (observation : Dashboard_projection_read.observation) =
   {observation with json = project_compact_runtime_trust observation.json}
 ;;
 
-let read_compact ~read_policy ~config ~meta read =
-  let runtime_trust =
-    match read_policy with
-    | Dashboard_projection_read.Current -> read ()
-    | Reuse ->
-      Dashboard_cache.get_or_compute
-        (compact_runtime_trust_cache_key ~config ~meta)
-        ~ttl:compact_runtime_trust_cache_ttl_sec
-        (Pool_work.cpu
-           ~name:"Operator_control_snapshot_trust.read_compact_keeper_runtime_trust"
-           read)
-  in
-  if Dashboard_cache.is_timeout_envelope runtime_trust
-  then
-    let detail =
-      match Json_util.assoc_member_opt "message" runtime_trust with
-      | Some (`String msg) when String.length (String.trim msg) > 0 -> msg
-      | Some _ | None -> "runtime trust cache timed out"
+(* The shared cache stores complete JSON only. Fail the fill on partial
+   reads, carrying the typed observation back to this caller. No rendered
+   message or missing field has to reconstruct completeness on a hit. *)
+exception Partial_observation of Dashboard_projection_read.observation
+
+let read_compact ~read_policy ~config ~meta observe =
+  let read () = compact_observation (observe ~meta) in
+  match read_policy with
+  | Dashboard_projection_read.Current -> Ok (read ())
+  | Reuse ->
+    let fill () =
+      let observation = read () in
+      match observation.completeness with
+      | Complete -> observation.json
+      | Partial _ -> raise_notrace (Partial_observation observation)
     in
-    Timed_out detail
-  else Read (project_compact_runtime_trust runtime_trust)
+    match Dashboard_cache.get_or_compute_fresh (compact_runtime_trust_cache_key ~config ~meta)
+            ~ttl:compact_runtime_trust_cache_ttl_sec
+            (Pool_work.cpu
+               ~name:"Operator_control_snapshot_trust.read_compact_keeper_runtime_trust" fill)
+    with
+    | exception Partial_observation observation -> Ok observation
+    | json when Dashboard_cache.is_timeout_envelope json ->
+      let detail =
+        match Json_util.assoc_member_opt "message" json with
+        | Some (`String msg) when String.length (String.trim msg) > 0 -> msg
+        | Some _ | None -> "runtime trust cache timed out"
+      in
+      Error detail
+    | json ->
+      Ok { Dashboard_projection_read.json; next_deadline_unix = None; completeness = Complete }
 ;;
 
 let read_compact_keeper_runtime_trust ~read_policy ~config ~meta =
-  read_compact ~read_policy ~config ~meta (fun () ->
-    Keeper_runtime_trust_snapshot.summary_json ~config ~meta)
+  match read_compact ~read_policy ~config ~meta (Keeper_runtime_trust_snapshot.summary_observation ~config) with
+  | Ok observation -> Read observation.json
+  | Error detail -> Timed_out detail
 ;;
 
 let observe_row ~observe ~read_policy ~config ~meta =
   try
-    match read_policy with
-    | Dashboard_projection_read.Current -> compact_observation (observe ~meta)
-    | Reuse ->
-      (match read_compact ~read_policy ~config ~meta (fun () -> (observe ~meta).json)
-       with
-       | Read json ->
-         { Dashboard_projection_read.json
-         ; next_deadline_unix = None
-         ; completeness = Complete
-         }
-       | Timed_out detail ->
-         { Dashboard_projection_read.json = `Null
-         ; next_deadline_unix = None
-         ; completeness = Partial detail
-         })
+    match read_compact ~read_policy ~config ~meta observe with
+    | Ok observation -> observation
+    | Error detail ->
+      { Dashboard_projection_read.json = `Null
+      ; next_deadline_unix = None
+      ; completeness = Partial detail
+      }
   with
   | Eio.Cancel.Cancelled _ as exn -> raise exn
   | exn ->
@@ -107,8 +111,8 @@ let keeper_runtime_trust_observation ~read_policy ~config ~meta =
     ~read_policy ~config ~meta
 ;;
 
-let fleet_readers ~profile_snapshot ~read_policy ~config =
+let fleet_readers ~keeper_names ~profile_snapshot ~read_policy ~config =
   let observe, attention = Keeper_runtime_trust_snapshot.fleet_readers
-      ~read_policy ~profile_snapshot ~config in
+      ~keeper_names ~read_policy ~profile_snapshot ~config in
   observe_row ~observe ~read_policy ~config, attention
 ;;

@@ -522,10 +522,7 @@ let latest_causal_event_summary ~observed_at_unix ~meta ~turn
     runtime_blocker_timeline_event ~observed_at_unix ~meta ~next_human_action
       runtime_blocker
   in
-  List.filter_map Fun.id
-      [ Option.bind latest_tool_call tool_call_timeline_event
-      ; Option.bind latest_approval_audit approval_event_timeline_event
-      ]
+  Option.to_list (Option.bind latest_approval_audit approval_event_timeline_event)
   |> sort_timeline_events ~completed_turn:(turn_events turn)
        ~tool_calls:(Option.to_list latest_tool_call)
   |> fun events -> latest_causal_event_of ~blocker_event (`List events)
@@ -542,7 +539,6 @@ type 'entries raw_observations =
   { registry_entry : Keeper_registry.registry_entry option
   ; turn : Turn.t
   ; latest_decision : Yojson.Safe.t option
-  ; latest_tool_call : Yojson.Safe.t option
   ; receipt_row : Keeper_execution_receipt.observed_row option
   ; latest_approval_audit : Yojson.Safe.t option
   ; pending_approval_projection : 'entries pending_approval_projection
@@ -551,16 +547,21 @@ type 'entries raw_observations =
   ; observed_at_unix : float
   }
 
+type call_observations =
+  { events : timeline_call list
+  ; latest : Yojson.Safe.t option
+  ; unavailable : string option
+  }
+
 type raw_snapshot =
   { observations : Yojson.Safe.t list option raw_observations
   ; runtime_contract : Yojson.Safe.t
-  ; recent_tool_call_rows :
-      (Yojson.Safe.t list, Keeper_tool_call_log.index_error) result
+  ; calls : call_observations
   ; recent_approval_audit_rows : Yojson.Safe.t list
   ; recent_transition_rows : Yojson.Safe.t list
   }
 
-let collect_raw_observations ~read_pending ~read_approval_audit ~latest_tool_call
+let collect_raw_observations ~read_pending ~read_approval_audit
     ~(config : Workspace.config) ~(meta : keeper_meta) =
   let recent_approval_audit_rows =
     read_approval_audit meta.name
@@ -595,7 +596,6 @@ let collect_raw_observations ~read_pending ~read_approval_audit ~latest_tool_cal
   ( { registry_entry
     ; turn
     ; latest_decision
-    ; latest_tool_call
     ; receipt_row = receipt.row
     ; latest_approval_audit
     ; pending_approval_projection
@@ -645,7 +645,7 @@ let project_turn ~meta (raw : _ raw_observations) =
   model, fields
 ;;
 
-let summary_json_of_raw ~(meta : keeper_meta) (raw : _ raw_observations) =
+let summary_json_of_raw ~latest_tool_call ~recent_tool_calls_unavailable ~(meta : keeper_meta) (raw : _ raw_observations) =
   let trust_model, fields = project_turn ~meta raw in
   let latest_causal_event =
     match
@@ -657,12 +657,13 @@ let summary_json_of_raw ~(meta : keeper_meta) (raw : _ raw_observations) =
     | None ->
         latest_causal_event_summary ~observed_at_unix:raw.observed_at_unix
           ~meta ~turn:raw.turn
-          ~latest_tool_call:raw.latest_tool_call
+          ~latest_tool_call
           ~latest_approval_audit:raw.latest_approval_audit
           ~runtime_blocker:raw.runtime_blocker
           ~next_human_action:trust_model.next_human_action
   in
-  `Assoc (fields @ [ "latest_causal_event", latest_causal_event ])
+  `Assoc (fields @ [ "latest_causal_event", latest_causal_event
+                   ; "recent_tool_calls_unavailable", recent_tool_calls_unavailable ])
 ;;
 
 let effective_meta_for_trust
@@ -684,17 +685,79 @@ let effective_meta_for_trust
      | Error _ -> meta)
 ;;
 
-let summary_observation_inner ~read_pending ~read_approval_audit ~profile_snapshot ~(config : Workspace.config) ~(meta : keeper_meta) =
-  let meta = effective_meta_for_trust ~profile_snapshot ~config meta in
-  let latest_tool_call = latest_tool_call_json ~keeper_name:meta.name in
-  let raw, _ =
-    collect_raw_observations ~read_pending ~read_approval_audit ~latest_tool_call ~config ~meta
+(* Validate the workspace on the same handle that we read. A separately
+   sampled registry path could describe another store after reinitialization. *)
+let tool_store (config : Workspace.config) =
+  match Keeper_tool_call_log.store () with
+  | None ->
+    (match Keeper_tool_call_log.configured_masc_root () with
+     | None -> Ok None
+     | Some _ -> Error "tool-call store unavailable")
+  | Some store ->
+    let expected = Dated_jsonl.Store.(dir (at (root_of_base_path ~base_path:config.base_path) Root.Tool_calls)) in
+    let actual = Dated_jsonl.base_dir store in
+    if String.equal actual expected
+       || String.equal (Fs_compat.realpath_lenient actual) (Fs_compat.realpath_lenient expected)
+    then Ok (Some store)
+    else Error "tool-call store belongs to a different workspace"
+;;
+
+let latest_calls config keeper_names =
+  match tool_store config with
+  | Error _ as error -> error
+  | Ok None -> Ok (fun ~keeper_name:_ -> None)
+  | Ok (Some store) ->
+    Keeper_tool_call_index.latest_by_keeper ~store ~keeper_names ~project:timeline_call
+;;
+
+let call_for_keeper calls ~keeper_name =
+  match calls with
+  | Error _ as error -> error
+  | Ok lookup ->
+    match lookup ~keeper_name with
+    | None -> Ok None
+    | Some value -> Result.map Option.some value
+;;
+
+let recent_calls config ~keeper_name =
+  let rows =
+    match tool_store config with
+    | Error _ as error -> error
+    | Ok None -> Ok []
+    | Ok (Some store) -> Keeper_tool_call_index.recent_rows ~store ~keeper_name ~n:6 ()
   in
-  let completeness = match raw.pending_approval_projection.error with
+  match rows with
+  | Error detail -> { events = []; latest = None; unavailable = Some detail }
+  | Ok rows ->
+    (* Keep valid observations. Never substitute an older row for a
+       malformed latest one. Filter the one exposed payload just once. *)
+    let events, latest, unavailable =
+      List.fold_left (fun (events, _, error) row ->
+        match timeline_call row with
+        | Ok call -> call :: events, Some row, error
+        | Error detail -> events, None, Some detail) ([], None, None) rows
+    in
+    { events = List.rev events; latest = Option.map tool_call_for_status latest; unavailable }
+;;
+
+let summary_observation_inner ~read_pending ~read_approval_audit ~read_call ~profile_snapshot
+    ~(config : Workspace.config) ~(meta : keeper_meta) =
+  let meta = effective_meta_for_trust ~profile_snapshot ~config meta in
+  let latest_tool_call, recent_tool_calls_unavailable, calls =
+    match read_call ~keeper_name:meta.name with
+    | Ok call -> call, `Null, Dashboard_projection_read.Complete
+    | Error detail -> None, `String detail, Dashboard_projection_read.Partial detail
+  in
+  let raw, _ =
+    collect_raw_observations ~read_pending ~read_approval_audit ~config ~meta
+  in
+  let pending = match raw.pending_approval_projection.error with
     | None -> Dashboard_projection_read.Complete
     | Some error -> Partial (Keeper_approval_queue_result.storage_error_to_string error) in
-  {Dashboard_projection_read.json = summary_json_of_raw ~meta raw;
-   next_deadline_unix = None; completeness}
+  { Dashboard_projection_read.json =
+      summary_json_of_raw ~latest_tool_call ~recent_tool_calls_unavailable ~meta raw
+  ; next_deadline_unix = None
+  ; completeness = Dashboard_projection_read.combine_completeness calls pending }
 ;;
 
 let read_approval_audit (config : Workspace.config) ~n keeper_name =
@@ -704,11 +767,18 @@ let read_approval_audit (config : Workspace.config) ~n keeper_name =
 let summary_observation ~(config : Workspace.config) ~meta =
   let read_pending = pending_approval_projection_with_reader ~base_path:config.base_path
       ~read_pending:Keeper_approval_queue.list_pending_dashboard_json_for_workspace in
-  summary_observation_inner ~read_pending ~read_approval_audit:(read_approval_audit config ~n:1)
+  let read_call ~keeper_name =
+    call_for_keeper (latest_calls config [keeper_name]) ~keeper_name
+  in
+  summary_observation_inner ~read_pending ~read_call ~read_approval_audit:(read_approval_audit config ~n:1)
     ~profile_snapshot:None ~config ~meta
 ;;
 
-let fleet_readers ~read_policy ~profile_snapshot ~(config : Workspace.config) =
+let fleet_readers ~keeper_names ~read_policy ~profile_snapshot ~(config : Workspace.config) =
+  let calls = Eio.Lazy.from_fun ~cancel:`Restart (fun () -> latest_calls config keeper_names) in
+  let read_call ~keeper_name =
+    call_for_keeper (Eio.Lazy.force calls) ~keeper_name
+  in
   let read_pending = fleet_pending_reader ~base_path:config.base_path in
   let read_audit = match read_policy with
     | Dashboard_projection_read.Current ->
@@ -720,7 +790,7 @@ let fleet_readers ~read_policy ~profile_snapshot ~(config : Workspace.config) =
   let attention ~keeper_name =
     approval_queue_attention_of_projection ~base_path:config.base_path (read_pending ~keeper_name)
   in
-  summary_observation_inner ~read_pending ~read_approval_audit:read_audit
+  summary_observation_inner ~read_pending ~read_call ~read_approval_audit:read_audit
     ~profile_snapshot:(Some profile_snapshot) ~config, attention
 ;;
 
@@ -729,13 +799,10 @@ let summary_json ~config ~meta = (summary_observation ~config ~meta).json
 
 let timeline_limit = 12
 
-let causal_timeline_json ~observed_at_unix ~recent_tool_call_rows
+let causal_timeline_json ~observed_at_unix ~tool_calls
     ~recent_approval_audit_rows ~recent_transition_rows ~meta
     ~turn ~runtime_blocker ~next_human_action
     ~pending_approval_projection =
-  let tool_events =
-    List.filter_map tool_call_timeline_event (List.rev recent_tool_call_rows)
-  in
   let approval_events =
     List.filter_map approval_event_timeline_event recent_approval_audit_rows
   in
@@ -766,9 +833,9 @@ let causal_timeline_json ~observed_at_unix ~recent_tool_call_rows
   (* Each source contributes once. The newest call and newest approval
      are already in these reads. Different rows may share all display
      fields, so the presentation is never an event identifier. *)
-  tool_events @ approval_events @ transition_events
+  approval_events @ transition_events
   @ blocker_events @ live_pending_events @ approval_queue_state_events
-  |> sort_timeline_events ~completed_turn:(turn_events turn) ~tool_calls:recent_tool_call_rows
+  |> sort_timeline_events ~completed_turn:(turn_events turn) ~tool_calls
   |> take timeline_limit
   |> fun items -> `List items
 
@@ -780,9 +847,7 @@ let collect_raw_snapshot_with_pending_reader
   let runtime_contract =
     Keeper_runtime_contract.runtime_observability_contract_json meta
   in
-  let recent_tool_call_rows =
-    Keeper_tool_call_log.read_recent ~keeper_name:meta.name ~n:6 ()
-  in
+  let calls = recent_calls config ~keeper_name:meta.name in
   let recent_transition_rows =
     match
       Keeper_transition_audit.recent_transitions_json
@@ -791,21 +856,14 @@ let collect_raw_snapshot_with_pending_reader
     | `List items -> items
     | _ -> []
   in
-  let latest_tool_call =
-    match recent_tool_call_rows with
-    | Error _ -> None
-    | Ok rows ->
-      (* The index returns rows in ascending timestamp and append order. *)
-      rows |> List.fold_left (fun _ row -> Some row) None |> Option.map tool_call_for_status
-  in
   let observations, recent_approval_audit_rows =
-    collect_raw_observations ~latest_tool_call
+    collect_raw_observations
       ~read_pending:(pending_approval_projection_with_reader ~read_pending ~base_path:config.base_path)
       ~read_approval_audit:(read_approval_audit config ~n:8) ~config ~meta
   in
   { observations
   ; runtime_contract
-  ; recent_tool_call_rows
+  ; calls
   ; recent_approval_audit_rows
   ; recent_transition_rows
   }
@@ -819,19 +877,12 @@ let snapshot_json_of_raw ~(meta : keeper_meta) (raw : raw_snapshot) =
     | Some entry -> `String (Keeper_state_machine.phase_to_string entry.phase)
     | None -> `Null
   in
-  (* An unreadable tool-call index leaves the timeline without tool events
-     and says so in [recent_tool_calls_unavailable] below; before, the same
-     failure was an empty row list and the timeline read as "no tool calls"
-     (audit F397). *)
-  let recent_tool_call_rows, recent_tool_calls_unavailable =
-    match raw.recent_tool_call_rows with
-    | Ok rows -> rows, `Null
-    | Error (Keeper_tool_call_log.Index_unavailable detail) -> [], `String detail
-  in
+  let latest_tool_call = raw.calls.latest in
+  let recent_tool_calls_unavailable = Json_util.string_opt_to_json raw.calls.unavailable in
   let causal_timeline =
     causal_timeline_json
       ~observed_at_unix:observations.observed_at_unix
-      ~recent_tool_call_rows
+      ~tool_calls:raw.calls.events
       ~recent_approval_audit_rows:raw.recent_approval_audit_rows
       ~recent_transition_rows:raw.recent_transition_rows ~meta
       ~turn:observations.turn
@@ -854,7 +905,7 @@ let snapshot_json_of_raw ~(meta : keeper_meta) (raw : raw_snapshot) =
        , match
            latest_turn_id ~trace_id:(Keeper_id.Trace_id.to_string meta.runtime.trace_id)
              ~registry_entry:observations.registry_entry
-             ~turn:observations.turn ~latest_tool_call:observations.latest_tool_call
+             ~turn:observations.turn ~latest_tool_call
          with
          | Some turn_id -> `Int turn_id
          | None -> `Null )
@@ -882,7 +933,7 @@ let snapshot_json_of_raw ~(meta : keeper_meta) (raw : raw_snapshot) =
        ; ( "latest_decision"
          , Option.value ~default:`Null observations.latest_decision )
        ; ( "latest_tool_call"
-         , Option.value ~default:`Null observations.latest_tool_call )
+         , Option.value ~default:`Null latest_tool_call )
        ; ( "latest_receipt"
          , Option.fold ~none:`Null ~some:(fun row -> row.Keeper_execution_receipt.json) observations.receipt_row )
        ; ("latest_causal_event", latest_causal_event)
@@ -895,21 +946,15 @@ let snapshot_json_of_raw ~(meta : keeper_meta) (raw : raw_snapshot) =
        ])
 ;;
 
-let snapshot_json_inner_with_pending_reader
-    ~(read_pending :
-       base_path:string ->
-       (Yojson.Safe.t list, Keeper_approval_queue_result.storage_error) result)
-    ~(config : Workspace.config) ~(meta : keeper_meta) =
+let read_snapshot ~read_pending ~(config : Workspace.config) ~(meta : keeper_meta) =
   let meta = effective_meta_for_trust ~profile_snapshot:None ~config meta in
-  collect_raw_snapshot_with_pending_reader ~read_pending ~config ~meta
-  |> snapshot_json_of_raw ~meta
+  let raw = collect_raw_snapshot_with_pending_reader ~read_pending ~config ~meta in
+  let complete =
+    Option.is_none raw.calls.unavailable
+    && Option.is_none raw.observations.pending_approval_projection.error
+  in
+  snapshot_json_of_raw ~meta raw, complete
 ;;
-
-let snapshot_json_inner ~(config : Workspace.config) ~(meta : keeper_meta) =
-  snapshot_json_inner_with_pending_reader
-    ~read_pending:
-      Keeper_approval_queue.list_pending_dashboard_json_for_workspace
-    ~config ~meta
 
 let snapshot_json ~(config : Workspace.config) ~(meta : keeper_meta) =
   let approval_revision =
@@ -920,11 +965,16 @@ let snapshot_json ~(config : Workspace.config) ~(meta : keeper_meta) =
   match Snapshot_cache.get ~now cache_key with
   | Some value -> value
   | None ->
-      let value = snapshot_json_inner ~config ~meta in
-      Snapshot_cache.set ~now cache_key value;
-      value
+    let value, complete =
+      read_snapshot ~config ~meta
+        ~read_pending:Keeper_approval_queue.list_pending_dashboard_json_for_workspace
+    in
+    if complete then Snapshot_cache.set ~now cache_key value;
+    value
+;;
 
 module For_testing = struct
-  let snapshot_json_inner_with_pending_reader =
-    snapshot_json_inner_with_pending_reader
+  let snapshot_json_inner_with_pending_reader ~read_pending ~config ~meta =
+    fst (read_snapshot ~read_pending ~config ~meta)
+  ;;
 end

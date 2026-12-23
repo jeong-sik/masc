@@ -30,7 +30,10 @@ val timeline_event_json :
   unit ->
   Yojson.Safe.t
 
-val tool_call_timeline_event : Yojson.Safe.t -> Yojson.Safe.t option
+type timeline_call
+val timeline_call : Yojson.Safe.t -> (timeline_call, string) result
+(** Retain only timeline fields and the explicit Keeper and trace identity.
+    Raw inputs, outputs and private envelope references are excluded. *)
 
 val live_pending_approval_timeline_event :
   Yojson.Safe.t -> Yojson.Safe.t option
@@ -77,11 +80,12 @@ val pending_approval_json_with_reader :
 
 val sort_timeline_events :
   ?completed_turn:Yojson.Safe.t list ->
-  ?tool_calls:Yojson.Safe.t list ->
+  ?tool_calls:timeline_call list ->
   Yojson.Safe.t list ->
   Yojson.Safe.t list
-(** Put terminal events before the call they completed, even when
-    recorded at whole-second precision. Calls must be ledger rows
-    with the same explicit trace and Keeper turn. Preserve event times. *)
+(** Merge the completed turn, ledger calls (oldest first) and
+    other events. A terminal event precedes the last call it completed
+    in descending order. Only explicit trace and Keeper turn numbers
+    can establish this relation. Preserve every event's timestamp. *)
 
 val latest_causal_from_timeline : Yojson.Safe.t -> Yojson.Safe.t

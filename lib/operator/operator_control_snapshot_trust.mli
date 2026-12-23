@@ -23,10 +23,12 @@ val keeper_runtime_trust_observation :
     yield [`Null] and [Partial]. *)
 
 val fleet_readers :
+  keeper_names:string list ->
   profile_snapshot:Keeper_types_profile.keeper_profile_snapshot ->
   read_policy:Dashboard_projection_read.t -> config:Workspace.config ->
   (meta:Keeper_meta_contract.keeper_meta -> Dashboard_projection_read.observation) *
   (keeper_name:string -> Keeper_status_bridge.approval_queue_attention)
 (** Read the rows of one projection with one pending-store observation.
     Reuse may serve cached trust, while row attention uses this projection's
-    pending state. Current rows also share one approval audit observation. *)
+    pending state. Rows share the same indexed calls for [keeper_names]. Current rows
+    also share one approval audit observation. *)

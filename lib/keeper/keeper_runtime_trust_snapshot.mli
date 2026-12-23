@@ -12,11 +12,12 @@ val summary_json :
 val summary_observation :
   config:Workspace.config -> meta:Keeper_meta_contract.keeper_meta ->
   Dashboard_projection_read.observation
-(** One actual uncached summary read. Pending approval storage unavailability
-    remains typed [Partial] beside the readable trust fields; other read
+(** One actual uncached summary read. Pending approval and tool index failures
+    remain typed [Partial] beside the readable trust fields; other read
     exceptions propagate. Display-only causal ages create no timer. *)
 
 val fleet_readers :
+  keeper_names:string list ->
   read_policy:Dashboard_projection_read.t ->
   profile_snapshot:Keeper_types_profile.keeper_profile_snapshot ->
   config:Workspace.config ->
@@ -24,7 +25,8 @@ val fleet_readers :
   (keeper_name:string -> Keeper_status_bridge.approval_queue_attention)
 (** A trust reader and a row attention reader for one fleet projection. They
     share the first pending-store observation. Current rows also share the
-    approval audit index. A new projection observes both stores anew. *)
+    approval audit index. The tool ledger is read once on demand for the
+    requested [keeper_names]. A new projection observes the stores anew. *)
 
 val latest_activity :
   config:Workspace.config -> keeper_name:string -> (float * int option) option

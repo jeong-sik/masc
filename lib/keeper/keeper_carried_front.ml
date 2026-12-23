@@ -460,7 +460,7 @@ let scan_records store ~trace_id ~scope ~floor =
        (Dated_jsonl.collect_matching store 1 ~f:(fun json ->
           (* The scan can decode a whole trace in one pool job. A cancelled
              turn ends it here, and the worker's other jobs run in between. *)
-          Eio_guard.yield_if_ready ();
+          Eio_guard.fair_yield ();
           match Turn_record.of_json json with
           | Ok record when not (String.equal record.Turn_record.trace_id trace_id) ->
             raise_notrace Trace_boundary

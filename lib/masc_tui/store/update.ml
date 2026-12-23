@@ -1340,7 +1340,10 @@ let step_unguarded ~now (m : Model.t) msg =
     | Some
         ( _
         , ( Runtime_store.Restore_asked
+          | Runtime_store.Restore_sent
           | Runtime_store.Restore_failed _
+          | Runtime_store.Restore_unknown _
+          | Runtime_store.Restore_unread _
           | Runtime_store.Restore_done _ ) )
     | None ->
         next0

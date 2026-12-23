@@ -1733,7 +1733,7 @@ type preset_detail = {
   lane_ids : string list;
   jobs_back_to_default : preset_job_back_to_default list option;
     (** The jobs whose settings a restore takes away. [None] when the server
-        could not read runtime.toml. *)
+        could not read runtime.toml, or take a job out of it. *)
 }
 
 type preset_runtime_outcome =

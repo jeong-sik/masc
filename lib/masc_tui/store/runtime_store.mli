@@ -109,7 +109,13 @@ type prompts_presets_section =
 (** What the detail of a preset says of restoring it, beside what it holds. *)
 type preset_restore =
   | Restore_asked  (** One more [a] in the detail restores it. *)
-  | Restore_failed of string  (** Why there is no report. *)
+  | Restore_sent  (** No other restore goes out before its answer comes. *)
+  | Restore_failed of string  (** It was not restored, and why. *)
+  | Restore_unknown of string
+      (** Nothing says whether it was restored, and what came in place of an
+          answer. *)
+  | Restore_unread of string
+      (** It was restored, and why its report could not be read. *)
   | Restore_done of Wire_runtime.preset_restore_report
 
 type tool_family_group = {
@@ -806,6 +812,8 @@ val apply_preset_detail :
   t ->
   t
 val preset_detail_for : name:string -> t -> Wire_runtime.preset_detail option
+val restore_out : t -> string option
+(** The preset whose restore the server has not answered yet. *)
 val apply_runtime_params :
   observed_at:Clock.Mono.t -> Wire_runtime.runtime_params_snapshot -> t -> t
 val filtered_prompts : t -> Wire_runtime.prompt_item list

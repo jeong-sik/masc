@@ -5,6 +5,26 @@ include Update_session
 
 include Update_incident
 
+(* What a restore may have changed is read again: the prompts, the list, which
+   holds its [_autosave], and the detail, which compares the preset with the
+   settings as they are. The answer of the list reads the detail. *)
+let after_preset_restore ~name restore (m : Model.t) =
+  let runtime =
+    {
+      m.runtime with
+      prompts_catalog = Observed.invalidate m.runtime.prompts_catalog;
+      presets_listing = Observed.invalidate m.runtime.presets_listing;
+      preset_detail = Observed.absent;
+      preset_restore = Some (name, restore);
+      runtime_resolved = Observed.invalidate m.runtime.runtime_resolved;
+    }
+  in
+  ( { m with runtime }
+  , [
+      Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_prompts };
+      Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_presets };
+    ] )
+
 let personal_setup_login_forbidden ~owner session (err : Msg.http_error) =
   Wire_runtime.equal_setup_login_owner owner Wire_runtime.Setup_login_person
   && Rbac.is_allowed session Rbac.Manage_own_provider
@@ -4754,15 +4774,8 @@ let apply_http_reply ~now (m : Model.t) reply =
               ~ko:("프리셋 상세 조회: " ^ name)
               ~en:("Preset detail fetch: " ^ name) err)
   | Msg.Reply_preset_restore { name; result = Ok rep } ->
-      let runtime =
-        {
-          m.runtime with
-          prompts_catalog = Observed.invalidate m.runtime.prompts_catalog;
-          presets_listing = Observed.invalidate m.runtime.presets_listing;
-          preset_detail = Observed.absent;
-          preset_restore = Some (name, Runtime_store.Restore_done rep);
-          runtime_resolved = Observed.invalidate m.runtime.runtime_resolved;
-        }
+      let next, reads =
+        after_preset_restore ~name (Runtime_store.Restore_done rep) m
       in
       let comments =
         match rep.runtime_outcome with
@@ -4790,11 +4803,7 @@ let apply_http_reply ~now (m : Model.t) reply =
           (notes
           @ [ Say.make ~ko:("프리셋 복원: " ^ name) ~en:("Preset restored: " ^ name) ])
       in
-      ( { m with runtime } |> Model.with_toast ~now ~level toast
-      , [
-          Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_prompts };
-          Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_presets };
-        ] )
+      (Model.with_toast ~now ~level toast next, reads)
   | Msg.Reply_preset_restore { name; result = Error err } ->
       let next, cmds =
         record_http_incident ~now ~source:Health.Source_client_http
@@ -4802,19 +4811,41 @@ let apply_http_reply ~now (m : Model.t) reply =
             (Say.make ~ko:("프리셋 복원: " ^ name) ~en:("Preset restore: " ^ name))
           err m
       in
-      let runtime =
-        {
-          next.runtime with
-          preset_restore =
-            Some (name, Runtime_store.Restore_failed (Msg.http_error_detail err));
-        }
-      in
-      ( Model.with_toast ~now ~level:Model.Toast_error
-          (Say.make
-             ~ko:("복원 실패: " ^ name ^ " · 까닭은 프리셋 상세에 있습니다")
-             ~en:("Restore failed: " ^ name ^ " · its detail says why"))
-          { next with runtime }
-      , cmds )
+      let reason = Msg.http_error_detail err in
+      (match Msg.write_outcome err with
+      | Msg.Write_refused ->
+          let runtime =
+            {
+              next.runtime with
+              preset_restore = Some (name, Runtime_store.Restore_failed reason);
+            }
+          in
+          ( Model.with_toast ~now ~level:Model.Toast_error
+              (Say.make
+                 ~ko:("복원 실패: " ^ name ^ " · 까닭은 프리셋 상세에 있습니다")
+                 ~en:("Restore failed: " ^ name ^ " · its detail says why"))
+              { next with runtime }
+          , cmds )
+      | Msg.Write_unknown ->
+          let next, reads =
+            after_preset_restore ~name (Runtime_store.Restore_unknown reason) next
+          in
+          ( Model.with_toast ~now ~level:Model.Toast_warning
+              (Say.make
+                 ~ko:("복원 결과 미확인: " ^ name ^ " · 프리셋 상세를 보세요")
+                 ~en:("Restore not confirmed: " ^ name ^ " · see its detail"))
+              next
+          , cmds @ reads )
+      | Msg.Write_applied ->
+          let next, reads =
+            after_preset_restore ~name (Runtime_store.Restore_unread reason) next
+          in
+          ( Model.with_toast ~now ~level:Model.Toast_warning
+              (Say.make
+                 ~ko:("복원함, 답은 읽지 못함: " ^ name ^ " · 프리셋 상세를 보세요")
+                 ~en:("Restored, answer not read: " ^ name ^ " · see its detail"))
+              next
+          , cmds @ reads ))
   | Msg.Reply_preset_mutation { label; result } ->
       Update_reply_runtime.preset ~now ~label result m
   | Msg.Reply_runtime_params (Ok rp) ->

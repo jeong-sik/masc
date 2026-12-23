@@ -2,11 +2,12 @@
  * Moving settings between servers
  * (RFC a-servers-settings-move-in-one-file-and-arrive-switched-off):
  * what can go into the settings file (GET /api/v1/settings/transfer/items),
- * the file itself (POST /api/v1/settings/transfer/export), and what a file
- * would do on this server (POST /api/v1/settings/transfer/preview).
+ * the file itself (POST /api/v1/settings/transfer/export), what a file would do
+ * on this server (POST /api/v1/settings/transfer/preview), and writing the
+ * chosen documents of it (POST /api/v1/settings/transfer/apply).
  */
 
-import { apiReadOnce } from '../core/transport'
+import { apiMutate, apiReadOnce } from '../core/transport'
 import { asString, isRecord } from '../components/common/normalize'
 
 /** `Settings_item.to_string`, in the order an import writes them. */
@@ -90,8 +91,24 @@ export interface PlanRow {
   readonly item: SettingsItem
   readonly name: string
   readonly standing: Standing
+  /** Which text of this server the row was compared with. An apply sends it back. */
+  readonly seen: string | null
   readonly changes: readonly ArrivalChange[]
   readonly notes: readonly PlanNote[]
+}
+
+/** What became of a chosen document. */
+export type Outcome =
+  | { readonly kind: 'written' }
+  | { readonly kind: 'unchanged' }
+  | { readonly kind: 'conflict' }
+  | { readonly kind: 'refused'; readonly reason: string }
+  | { readonly kind: 'unconfirmed'; readonly reason: string }
+
+export interface AppliedRow {
+  readonly item: SettingsItem
+  readonly name: string
+  readonly outcome: Outcome
 }
 
 function decodeText(raw: unknown, what: string): string {
@@ -226,6 +243,7 @@ function decodePlanRow(row: unknown): PlanRow {
     item: decodeItemName(row.item),
     name: decodeText(row.name, 'a document name'),
     standing: decodeStanding(row.standing),
+    seen: row.seen === null ? null : decodeText(row.seen, 'what the row was compared with'),
     changes: decodeList(row.changes, 'the changes', decodeChange),
     notes: decodeList(row.notes, 'the points to look at', decodeNote),
   }
@@ -234,6 +252,33 @@ function decodePlanRow(row: unknown): PlanRow {
 function decodePlan(raw: unknown): readonly PlanRow[] {
   if (!isRecord(raw)) throw new Error('Expected the preview')
   return decodeList(raw.rows, 'the rows of the preview', decodePlanRow)
+}
+
+function decodeOutcome(raw: unknown): Outcome {
+  if (!isRecord(raw)) throw new Error('Expected what became of a document')
+  switch (raw.kind) {
+    case 'written':
+    case 'unchanged':
+    case 'conflict':
+      return { kind: raw.kind }
+    case 'refused':
+    case 'unconfirmed':
+      return { kind: raw.kind, reason: decodeText(raw.reason, 'a reason') }
+    default:
+      throw new Error('Expected a known outcome')
+  }
+}
+
+function decodeApplied(raw: unknown): readonly AppliedRow[] {
+  if (!isRecord(raw)) throw new Error('Expected the outcomes')
+  return decodeList(raw.rows, 'the outcomes', (row) => {
+    if (!isRecord(row)) throw new Error('Expected an outcome')
+    return {
+      item: decodeItemName(row.item),
+      name: decodeText(row.name, 'a document name'),
+      outcome: decodeOutcome(row.outcome),
+    }
+  })
 }
 
 export function loadTransferItems(signal?: AbortSignal) {
@@ -255,5 +300,15 @@ export function previewSettings(bundle: unknown, signal?: AbortSignal) {
   return apiReadOnce<readonly PlanRow[]>(
     { method: 'POST', path: '/api/v1/settings/transfer/preview', body: { bundle }, cache: 'no-store' },
     { decode: decodePlan, signal },
+  )
+}
+
+/** Writes the chosen rows of a preview of the same `bundle`. */
+export function applySettings(bundle: unknown, rows: readonly PlanRow[], signal?: AbortSignal) {
+  return apiMutate<readonly AppliedRow[]>(
+    'POST',
+    '/api/v1/settings/transfer/apply',
+    { bundle, selected: rows.map(({ item, name, seen }) => ({ item, name, seen })) },
+    { decode: decodeApplied, signal },
   )
 }

@@ -1,9 +1,10 @@
 /**
  * Settings: shared prompts
  *
- * - Lists the prompt catalog (`Query.prompts` via Relay GraphQL). The prompts an operator
- *   writes whole (`primary`) are shown; the pieces the server fills into a
- *   larger text (`fragment`) join the list behind a switch. The Keeper world's
+ * - Lists the prompt catalog (`Query.prompts` via Relay GraphQL) by what each
+ *   prompt is for (`prompt-names.ts`). The prompts an operator writes whole
+ *   (`primary`) are shown; the pieces the server fills into a larger text
+ *   (`fragment`) join the list behind a switch. The Keeper world's
  *   value system (`keeper.worldview`) is one of the primary prompts, and the
  *   per-turn world frame is the `keeper.world.*` fragments.
  * - An override replaces the file text of one key (`POST /api/v1/prompts`
@@ -30,6 +31,7 @@
  */
 
 import { html } from '../../lib/html'
+import { currentUiLang } from '../../lib/copy'
 import { isDismissEscape } from '../../lib/keyboard'
 import { listNavDelta as sharedListNavDelta } from '../../lib/list-keyboard-shortcuts'
 import { useShortcutSearchTarget } from '../../lib/shortcut-search'
@@ -62,7 +64,9 @@ import {
 } from './prompt-edits'
 import { PresetsPanel } from './presets-panel'
 import { PresetFeedback } from './preset-writes'
+import { groupPrompts, namedPrompt, promptName, type NamedPrompt } from './prompt-names'
 import { fieldStyle } from './prompt-styles'
+import './prompts.css'
 import {
   decodeOverrideApplied,
   type OverrideApplied,
@@ -231,9 +235,8 @@ function loadPromptCatalog(reason: FetchReason) {
   )
 }
 
-function matchesSearch(entry: PromptEntry, needle: string): boolean {
-  if (needle === '') return true
-  return entry.key.toLowerCase().includes(needle) || entry.description.toLowerCase().includes(needle)
+function matchesSearch({ entry, name, about }: NamedPrompt, group: string, needle: string): boolean {
+  return `${entry.key}\n${entry.description}\n${name ?? ''}\n${about}\n${group}`.toLowerCase().includes(needle)
 }
 
 function needsPromptAttention(entry: PromptEntry, drafts: ReadonlyMap<string, string>): boolean {
@@ -252,16 +255,13 @@ export function PromptsTab({ title }: { readonly title: ReactNode }) {
   const canEdit = canAccessAdmin(session)
   const catalogObs = resourceCache.observe<PromptCatalog>(PROMPT_CATALOG_CACHE_KEY).value
   const [search, setSearch] = useState('')
-  const [category, setCategory] = useState('')
   const [withFragments, setWithFragments] = useState(false)
   const [onlyOverrides, setOnlyOverrides] = useState(false)
   const [onlyAttention, setOnlyAttention] = useState(false)
-  const [selectedKey, setSelectedKey] = useState<string | null>(null)
+  const [pickedKey, setPickedKey] = useState<string | null>(null)
   const [kbdCursorIndex, setKbdCursorIndex] = useState<number | null>(null)
   const kbdCursorRef = useRef<number | null>(null)
   kbdCursorRef.current = kbdCursorIndex
-  const selectedKeyRef = useRef<string | null>(selectedKey)
-  selectedKeyRef.current = selectedKey
   const rowsRef = useRef<readonly PromptEntry[]>([])
   const rootRef = useRef<HTMLDivElement>(null)
   useShortcutSearchTarget(rootRef)
@@ -280,20 +280,23 @@ export function PromptsTab({ title }: { readonly title: ReactNode }) {
     () => (catalog === null ? 0 : catalog.prompts.filter(p => needsPromptAttention(p, drafts)).length),
     [catalog, drafts],
   )
-  const categories = useMemo(
-    () => (catalog === null ? [] : [...new Set(catalog.prompts.map(p => p.category))].sort()),
-    [catalog],
-  )
-  const rows = useMemo(() => {
+  const lang = currentUiLang()
+  const groups = useMemo(() => {
     if (catalog === null) return []
     const needle = search.trim().toLowerCase()
-    return catalog.prompts.filter(p =>
+    const listed = catalog.prompts.filter(p =>
       (onlyAttention || withFragments || p.operator_surface === 'primary')
       && (!onlyAttention || needsPromptAttention(p, drafts))
-      && (category === '' || p.category === category)
-      && (!onlyOverrides || p.source === 'override')
-      && matchesSearch(p, needle))
-  }, [catalog, search, category, withFragments, onlyOverrides, onlyAttention, drafts])
+      && (!onlyOverrides || p.source === 'override'))
+    return groupPrompts(listed, lang)
+      .map(group => ({ ...group, prompts: group.prompts.filter(p => matchesSearch(p, group.title, needle)) }))
+      .filter(group => group.prompts.length > 0)
+  }, [catalog, search, withFragments, onlyOverrides, onlyAttention, drafts, lang])
+  const rows = useMemo(() => groups.flatMap(group => group.prompts.map(({ entry }) => entry)), [groups])
+  // The first prompt is open before anyone picks one, so the page shows its editor.
+  const selectedKey = pickedKey ?? rows[0]?.key ?? null
+  const selectedKeyRef = useRef<string | null>(selectedKey)
+  selectedKeyRef.current = selectedKey
   const selected = catalog?.prompts.find(p => p.key === selectedKey) ?? null
   rowsRef.current = rows
 
@@ -320,7 +323,7 @@ export function PromptsTab({ title }: { readonly title: ReactNode }) {
         if (!entry) return
         event.preventDefault()
         setKbdCursorIndex(targetIdx)
-        setSelectedKey(entry.key)
+        setPickedKey(entry.key)
         return
       }
       const nextIdx = action === 'home'
@@ -342,7 +345,11 @@ export function PromptsTab({ title }: { readonly title: ReactNode }) {
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [canReadPrompts, section])
 
-  const setDraft = (key: string, text: string | undefined) => setPromptDraft(epoch, key, text)
+  // An edited prompt stays open while a search or a filter changes the list.
+  const setDraft = (key: string, text: string | undefined) => {
+    setPickedKey(key)
+    setPromptDraft(epoch, key, text)
+  }
 
   const reread = async (): Promise<Observed<PromptCatalog>> => {
     resourceCache.invalidateTopic('prompts')
@@ -366,7 +373,7 @@ export function PromptsTab({ title }: { readonly title: ReactNode }) {
     const readNote = read === null ? '' : read.kind === 'value' ? ' 목록을 다시 읽었습니다.' : ' 목록도 다시 읽지 못했습니다.'
     if (res.ok) {
       finishPromptWrite(epoch, key, undefined, request.action === 'set')
-      pushShellToast(`${appliedToast(request, res.value)}${read?.kind === 'value' ? '' : readNote}`, 'success')
+      pushShellToast(`${appliedToast(request, res.value)}${read?.kind === 'value' ? '' : `.${readNote}`}`, 'success')
       return true
     }
     const end: PromptWriteEnd | undefined = (() => {
@@ -381,25 +388,21 @@ export function PromptsTab({ title }: { readonly title: ReactNode }) {
     })()
     finishPromptWrite(epoch, key, end, end === undefined && request.action === 'set')
     if (end === undefined) {
-      pushShellToast(`${key}: 서버가 요청을 받았지만 답을 읽지 못했습니다 (${res.error.message}).${readNote}`, 'warning')
+      pushShellToast(`${promptName(key)}: 서버가 요청을 받았지만 답을 읽지 못했습니다 (${res.error.message}).${readNote}`, 'warning')
       return true
     }
-    pushShellToast(`${key}: ${writeEndText(end)}${readNote}`, end.kind === 'refused' ? 'error' : 'warning')
+    pushShellToast(`${promptName(key)}: ${writeEndText(end)}${readNote}`, end.kind === 'refused' ? 'error' : 'warning')
     return false
   }
 
   const master = html`
-    <div className="wka-card" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)', height: '100%', minHeight: 0 }}>
-      <div className="wka-h">
-        <h3>목록 (${catalog === null ? '—' : `${rows.length} / ${catalog.prompts.length}`})</h3>
-        <${RefreshButton} onRefresh=${() => loadPromptCatalog('manual')} />
-      </div>
-      <div style=${{ display: 'flex', gap: 'var(--sp-2)', flexWrap: 'wrap', alignItems: 'center' }}>
+    <div className="pr-pane pr-pane--list">
+      <div style=${{ display: 'flex', gap: 'var(--sp-2)', alignItems: 'center' }}>
         <input
           type="search"
           data-shortcut-search="true"
-          aria-label="프롬프트 검색"
-          placeholder="키 / 설명 검색…"
+          aria-label="프롬프트 찾기"
+          placeholder="프롬프트 찾기…"
           value=${search}
           onInput=${(e: SyntheticEvent) => setSearch((e.currentTarget as HTMLInputElement).value)}
           onKeyDown=${(e: ReactKeyboardEvent<HTMLInputElement>) => {
@@ -412,31 +415,29 @@ export function PromptsTab({ title }: { readonly title: ReactNode }) {
               e.currentTarget.blur()
             }
           }}
-          style=${{ ...fieldStyle, flex: '1 1 12rem', minWidth: 0 }}
+          style=${{ ...fieldStyle, flex: '1 1 0%', minWidth: 0 }}
         />
-        <select className="ap-select" aria-label="카테고리" value=${category} onChange=${(e: SyntheticEvent) => setCategory((e.currentTarget as HTMLSelectElement).value)}>
-          <option value="">모든 카테고리</option>
-          ${categories.map(c => html`<option key=${c} value=${c}>${c}</option>`)}
-        </select>
+        <${RefreshButton} onRefresh=${() => loadPromptCatalog('manual')} />
       </div>
-      <div style=${{ display: 'flex', gap: 'var(--sp-3)', flexWrap: 'wrap', alignItems: 'center', fontSize: 'var(--fs-12)', color: 'var(--fg-2)' }}>
-        <label className="ap-touch-label"><input type="checkbox" checked=${withFragments} onChange=${() => setWithFragments(v => !v)} /> 조각까지 보기</label>
-        <label className="ap-touch-label"><input type="checkbox" checked=${onlyOverrides} onChange=${() => setOnlyOverrides(v => !v)} /> override 만</label>
-        <button
-          type="button"
-          className="btn-ghost btn-compact"
-          data-testid="prompts-attention-only"
-          aria-pressed=${onlyAttention}
-          disabled=${attentionCount === 0 && !onlyAttention}
-          onClick=${() => setOnlyAttention(v => !v)}
-        >
-          주의 · 이슈 (${attentionCount})
-        </button>
+      <div className="pr-filters">
+        <label className="ap-touch-label"><input type="checkbox" checked=${withFragments} onChange=${() => setWithFragments(v => !v)} /> 끼워 넣는 조각도 보기</label>
+        <label className="ap-touch-label"><input type="checkbox" checked=${onlyOverrides} onChange=${() => setOnlyOverrides(v => !v)} /> 고친 것만</label>
+        ${(attentionCount > 0 || onlyAttention) && html`
+          <button
+            type="button"
+            className="btn-ghost btn-compact"
+            data-testid="prompts-attention-only"
+            aria-pressed=${onlyAttention}
+            onClick=${() => setOnlyAttention(v => !v)}
+          >
+            확인할 것 ${attentionCount}
+          </button>
+        `}
       </div>
       ${catalogObs.kind === 'failed' && html`<div role="alert" className="ap-error">프롬프트 목록을 읽지 못했습니다: ${catalogObs.error.message}</div>`}
       ${catalog !== null && catalog.held_back.length > 0 && html`
         <div role="alert" className="ap-error" data-testid="prompts-held-back">
-          <div>저장했지만 서버가 쓰지 않는 override ${catalog.held_back.length}건</div>
+          <div>저장했지만 서버가 쓰지 않는 글 ${catalog.held_back.length}개</div>
           ${catalog.held_back.map(h => html`
             <div key=${h.key} style=${{ display: 'flex', gap: 'var(--sp-2)', alignItems: 'center', flexWrap: 'wrap' }}>
               <span className="mono" style=${{ fontSize: 'var(--fs-11)', overflowWrap: 'anywhere' }}>${h.key} (${h.bytes} bytes): ${h.reason}</span>
@@ -449,44 +450,42 @@ export function PromptsTab({ title }: { readonly title: ReactNode }) {
           `)}
         </div>
       `}
-      <div ref=${listRef} role="list" aria-label="프롬프트 목록" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-1)', overflowY: 'auto', minHeight: 0 }}>
+      <div ref=${listRef} className="pr-list" aria-label="프롬프트 목록" role="group">
         ${catalog === null
           ? html`<div className="dtable-absent">${catalogObs.kind === 'loading' ? '프롬프트 불러오는 중…' : '프롬프트 목록이 없습니다.'}</div>`
           : rows.length === 0
             ? html`<div className="dtable-absent">조건에 맞는 프롬프트가 없습니다.</div>`
-            : rows.map((p, index) => html`
-              <div key=${p.key} role="listitem">
-                <button
-                  type="button"
-                  className="btn-ghost"
-                  aria-current=${p.key === selectedKey ? 'true' : undefined}
-                  data-kbd-cursor=${index === kbdCursorIndex ? 'true' : undefined}
-                  onClick=${() => {
-                    setKbdCursorIndex(index)
-                    setSelectedKey(p.key)
-                  }}
-                  style=${{
-                    display: 'flex',
-                    flexDirection: 'column',
-                    alignItems: 'stretch',
-                    gap: 'var(--sp-0)',
-                    width: '100%',
-                    textAlign: 'left',
-                    background: p.key === selectedKey ? 'var(--bg-4)' : undefined,
-                    outline: index === kbdCursorIndex && p.key !== selectedKey ? '1px solid var(--focus)' : undefined,
-                    outlineOffset: index === kbdCursorIndex && p.key !== selectedKey ? '-1px' : undefined,
-                  }}
-                >
-                  <span style=${{ display: 'flex', gap: 'var(--sp-1)', alignItems: 'center', flexWrap: 'wrap' }}>
-                    <span className="mono" style=${{ fontSize: 'var(--fs-12)', overflowWrap: 'anywhere' }}>${p.key}</span>
-                    ${p.source !== 'file' && html`<${SourceChip} source=${p.source} />`}
-                    ${p.override_default_moved && html`<${Chip} tone="warn">기본 텍스트 바뀜</${Chip}>`}
-                    ${p.authoring_issues.length > 0 && html`<${Chip} tone="bad">작성 오류</${Chip}>`}
-                    ${drafts.has(p.key) && html`<${Chip} tone="info">저장 안 함</${Chip}>`}
-                  </span>
-                  <span style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)', overflowWrap: 'anywhere' }}>${p.description}</span>
-                </button>
-              </div>
+            : groups.map(group => html`
+              <section key=${group.title} className="pr-group" aria-label=${group.title}>
+                <h4>${group.title}</h4>
+                <div role="list">
+                  ${group.prompts.map(({ entry: p, name, about }) => {
+                    const index = rows.indexOf(p)
+                    return html`
+                      <div key=${p.key} role="listitem">
+                        <button
+                          type="button"
+                          className="pr-row"
+                          data-prompt-key=${p.key}
+                          aria-current=${p.key === selectedKey ? 'true' : undefined}
+                          data-kbd-cursor=${index === kbdCursorIndex ? 'true' : undefined}
+                          onClick=${() => {
+                            setKbdCursorIndex(index)
+                            setPickedKey(p.key)
+                          }}
+                        >
+                          <span className=${name === undefined ? 'mono' : undefined} style=${{ overflowWrap: 'anywhere' }}>${name ?? p.key}</span>
+                          ${p.source !== 'file' && html`<${SourceChip} source=${p.source} />`}
+                          ${p.override_default_moved && html`<${Chip} tone="warn">기본 글이 바뀜</${Chip}>`}
+                          ${p.authoring_issues.length > 0 && html`<${Chip} tone="bad">작성 오류</${Chip}>`}
+                          ${drafts.has(p.key) && html`<${Chip} tone="info">저장 안 함</${Chip}>`}
+                          <span className="pr-row-about">${about}</span>
+                        </button>
+                      </div>
+                    `
+                  })}
+                </div>
+              </section>
             `)}
       </div>
     </div>
@@ -496,7 +495,7 @@ export function PromptsTab({ title }: { readonly title: ReactNode }) {
     ? null
     : html`<${PromptDetail}
         key=${selected.key}
-        entry=${selected}
+        prompt=${namedPrompt(selected, lang)}
         canEdit=${canEdit}
         draft=${drafts.get(selected.key)}
         onDraft=${setDraft}
@@ -529,7 +528,7 @@ export function PromptsTab({ title }: { readonly title: ReactNode }) {
       </header>
       ${!canEdit && html`
         <div className="wka-card" role="status" data-testid="prompts-admin-locked" style=${{ flexShrink: 0, fontSize: 'var(--fs-13)', color: 'var(--fg-2)' }}>
-          프롬프트와 프리셋은 읽을 수만 있습니다. override 저장·지우기와 프리셋 저장·복원·삭제는 관리자 세션에서 할 수 있습니다.
+          읽을 수만 있습니다. 프롬프트와 프리셋은 관리자가 고칩니다.
         </div>
       `}
       <${PresetFeedback} />
@@ -547,7 +546,7 @@ export function PromptsTab({ title }: { readonly title: ReactNode }) {
               detail=${detail}
               hasSelection=${selected !== null}
               selectionKey=${selectedKey}
-              emptyDetail=${html`<div className="wka-card dtable-absent">목록에서 프롬프트를 고르면 지금 쓰는 텍스트와 편집기가 열립니다.</div>`}
+              emptyDetail=${html`<div className="pr-pane dtable-absent">왼쪽에서 프롬프트를 고르세요.</div>`}
             />`}
       </div>
     </div>

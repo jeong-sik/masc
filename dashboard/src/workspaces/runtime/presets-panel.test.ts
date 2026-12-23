@@ -221,7 +221,7 @@ describe('Runtime → Prompts → 프리셋', () => {
   const pick = async (name: string) => {
     const row = await vi.waitFor(() => {
       const found = Array.from(container.querySelectorAll<HTMLButtonElement>('[role="listitem"] button'))
-        .find(b => b.querySelector('.mono')?.textContent === name)
+        .find(b => b.dataset.promptKey === name || b.querySelector('.mono')?.textContent === name)
       expect(found).toBeDefined()
       return found!
     })
@@ -411,8 +411,6 @@ describe('Runtime → Prompts → 프리셋', () => {
     serve(() => jsonResponse({}))
     render(html`<${PromptsTab} title="공유 프롬프트" />`, { container })
     await pick('keeper.worldview')
-    click('[data-view="edit"]')
-    await flushUi()
     const area = container.querySelector<HTMLTextAreaElement>('textarea')!
     area.value = '<world>unsaved</world>'
     area.dispatchEvent(new Event('input', { bubbles: true }))

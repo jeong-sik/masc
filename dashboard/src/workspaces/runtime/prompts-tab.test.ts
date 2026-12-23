@@ -2,7 +2,8 @@
 
 import { graphqlOperation } from '../../test-support/graphql-request'
 import { html } from '../../lib/html'
-import { render } from '@testing-library/react'
+import { act, render } from '@testing-library/react'
+import { setUiLang } from '../../lib/copy'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { authSession, bumpSessionEpoch, resetAuthStateForTests, resourceCache } from '../../core'
 import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
@@ -103,12 +104,11 @@ describe('Runtime → Prompts', () => {
 
   const mount = () => render(html`<${PromptsTab} title="공유 프롬프트" />`, { container })
   const lastToast = () => shellToasts.value.at(-1)
-  const listKeys = () => Array.from(container.querySelectorAll('[role="listitem"] .mono')).map(n => n.textContent)
+  const listKeys = () => Array.from(container.querySelectorAll<HTMLElement>('[data-prompt-key]')).map(n => n.dataset.promptKey)
   const pick = async (key: string) => {
     const row = await vi.waitFor(() => {
-      const found = Array.from(container.querySelectorAll<HTMLButtonElement>('[role="listitem"] button'))
-        .find(b => b.querySelector('.mono')?.textContent === key)
-      expect(found).toBeDefined()
+      const found = container.querySelector<HTMLButtonElement>(`[data-prompt-key="${key}"]`)
+      expect(found).not.toBeNull()
       return found!
     })
     row.click()
@@ -134,12 +134,44 @@ describe('Runtime → Prompts', () => {
     await vi.waitFor(() => expect(listKeys()).toEqual(['keeper.worldview', 'keeper.world.active_goals.row']))
   })
 
+  it('lists prompts by what they are for, by name, and finds one by name, group or key', async () => {
+    serve([
+      prompt('judge.effect', { category: 'judge' }), prompt('keeper.new_one'), prompt('keeper'), prompt('keeper.worldview'),
+      prompt('keeper.world.goal_row', { operatorSurface: 'FRAGMENT' }),
+    ], () => jsonResponse({}))
+    const groups = () => Array.from(container.querySelectorAll('.pr-group')).map(group => [
+      group.querySelector('h4')?.textContent,
+      ...Array.from(group.querySelectorAll('.pr-row > span:first-child')).map(name => name.textContent),
+    ])
+    const search = async (text: string) => {
+      const box = container.querySelector<HTMLInputElement>('[aria-label="프롬프트 찾기"]')!
+      box.value = text
+      box.dispatchEvent(new Event('input', { bubbles: true }))
+      await flushUi()
+    }
+    mount()
+    await vi.waitFor(() => expect(groups()).toEqual([
+      ['모든 Keeper가 받는 글', '이 세계의 가치관', 'Keeper 공통 지침'], ['판정', '승인 요청 판정'], ['keeper', 'keeper.new_one'],
+    ]))
+    await search('판정')
+    expect(listKeys()).toEqual(['judge.effect'])
+    await search('worldview')
+    expect(listKeys()).toEqual(['keeper.worldview'])
+    await search('')
+    container.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click()
+    await flushUi()
+    expect(groups().at(-1)).toEqual(['조각 · keeper', 'keeper.world.goal_row'])
+
+    // The English screen keeps the server's own names.
+    act(() => setUiLang('en'))
+    expect(groups()[0]).toEqual(['Every Keeper', 'keeper.worldview', 'keeper'])
+    act(() => setUiLang(null))
+  })
+
   it('saves the edited text as the override and reads the catalog again', async () => {
     const server = serve([prompt('keeper.worldview')], () => applied('keeper.worldview', 'override'))
     mount()
     await pick('keeper.worldview')
-    click('[data-view="edit"]')
-    await flushUi()
     await type('<world>\n증거를 남긴 일을 잘한 일로 친다\n</world>')
     click('[data-testid="prompt-save"]')
     await vi.waitFor(() => expect(server.catalogReads()).toBe(2))
@@ -147,7 +179,28 @@ describe('Runtime → Prompts', () => {
       url: '/api/v1/prompts',
       body: { action: 'set', key: 'keeper.worldview', value: '<world>\n증거를 남긴 일을 잘한 일로 친다\n</world>' },
     }])
-    expect(container.querySelector('textarea')).toBeNull()
+    // The editor stays, with nothing left to save in it.
+    await vi.waitFor(() => expect(container.querySelector<HTMLTextAreaElement>('textarea')?.readOnly).toBe(false))
+    expect(container.querySelector<HTMLButtonElement>('[data-testid="prompt-save"]')?.disabled).toBe(true)
+  })
+
+  it('opens on the editor, and offers the shipped text to compare once there is an override', async () => {
+    serve([
+      prompt('keeper.worldview', { effective: 'as shipped' }),
+      prompt('keeper.identity', { source: 'OVERRIDE', overrideValue: 'mine', hasOverride: true, effective: 'mine' }),
+    ], () => jsonResponse({}))
+    mount()
+    await pick('keeper.worldview')
+    expect(container.querySelector<HTMLTextAreaElement>('textarea')?.value).toBe('as shipped')
+    expect(container.querySelector<HTMLButtonElement>('[data-testid="prompt-save"]')?.disabled).toBe(true)
+    expect(container.querySelector('[data-view]')).toBeNull()
+    await pick('keeper.identity')
+    click('[data-view="compare"]')
+    await flushUi()
+    expect(container.querySelector('[data-testid="prompt-override-diff"]')).not.toBeNull()
+    click('[data-view="text"]')
+    await flushUi()
+    expect(container.querySelector<HTMLTextAreaElement>('textarea')?.value).toBe('mine')
   })
 
   it('sends clear for an override and keeps a draft the operator has not saved', async () => {
@@ -157,8 +210,6 @@ describe('Runtime → Prompts', () => {
     )
     mount()
     await pick('judge.board')
-    click('[data-view="edit"]')
-    await flushUi()
     await type('my unsaved draft')
     click('[data-testid="prompt-clear"]')
     await vi.waitFor(() => expect(server.posts).toEqual([{ url: '/api/v1/prompts', body: { action: 'clear', key: 'judge.board' } }]))
@@ -171,14 +222,12 @@ describe('Runtime → Prompts', () => {
     const server = serve([prompt('keeper.worldview')], () => new Promise<Response>(resolve => { release = resolve }))
     mount()
     await pick('keeper.worldview')
-    click('[data-view="edit"]')
-    await flushUi()
     await type('first')
     click('[data-testid="prompt-save"]')
     await vi.waitFor(() => expect(server.posts).toHaveLength(1))
     expect(container.querySelector<HTMLTextAreaElement>('textarea')?.readOnly).toBe(true)
     release(applied('keeper.worldview', 'override'))
-    await vi.waitFor(() => expect(container.querySelector('textarea')).toBeNull())
+    await vi.waitFor(() => expect(container.querySelector<HTMLTextAreaElement>('textarea')?.readOnly).toBe(false))
   })
 
   it('keeps a prompt read-only while its save is in flight, after another prompt is picked and back', async () => {
@@ -189,8 +238,6 @@ describe('Runtime → Prompts', () => {
     )
     mount()
     await pick('keeper.worldview')
-    click('[data-view="edit"]')
-    await flushUi()
     await type('first')
     click('[data-testid="prompt-save"]')
     await vi.waitFor(() => expect(server.posts).toHaveLength(1))
@@ -213,14 +260,12 @@ describe('Runtime → Prompts', () => {
     )
     mount()
     await pick('keeper.worldview')
-    click('[data-view="edit"]')
-    await flushUi()
     await type('<world>{{goal}}</world>')
     click('[data-testid="prompt-save"]')
     await pick('keeper.identity')
     release(jsonResponse({ ok: false, error: 'SERVER-REASON' }, 400))
     await vi.waitFor(() =>
-      expect(shellToasts.value.some(t => t.tone === 'error' && t.message.includes('keeper.worldview') && t.message.includes('SERVER-REASON'))).toBe(true))
+      expect(shellToasts.value.some(t => t.tone === 'error' && t.message.includes('이 세계의 가치관') && t.message.includes('SERVER-REASON'))).toBe(true))
     await pick('keeper.worldview')
     expect(container.querySelector('[data-testid="prompt-refusal"]')?.textContent).toContain('SERVER-REASON')
     expect(container.querySelector<HTMLTextAreaElement>('textarea')?.value).toBe('<world>{{goal}}</world>')
@@ -231,8 +276,6 @@ describe('Runtime → Prompts', () => {
     serve([prompt('keeper.worldview')], () => new Promise<Response>(resolve => { release = resolve }))
     mount()
     await pick('keeper.worldview')
-    click('[data-view="edit"]')
-    await flushUi()
     await type('<world>{{goal}}</world>')
     click('[data-testid="prompt-save"]')
     await flushUi()
@@ -242,7 +285,7 @@ describe('Runtime → Prompts', () => {
     release(jsonResponse({ ok: false, error: 'SERVER-REASON' }, 400))
     await vi.waitFor(() => expect(lastToast()?.message).toContain('SERVER-REASON'))
     expect(lastToast()?.tone).toBe('error')
-    expect(lastToast()?.message).toContain('keeper.worldview')
+    expect(lastToast()?.message).toContain('이 세계의 가치관')
     mount()
     await pick('keeper.worldview')
     expect(container.querySelector('[data-testid="prompt-refusal"]')?.textContent).toContain('SERVER-REASON')
@@ -258,8 +301,6 @@ describe('Runtime → Prompts', () => {
     )
     mount()
     await pick('keeper.worldview')
-    click('[data-view="edit"]')
-    await flushUi()
     await type('second')
     click('[data-testid="prompt-save"]')
     await vi.waitFor(() => expect(server.posts).toHaveLength(1))
@@ -269,15 +310,13 @@ describe('Runtime → Prompts', () => {
     await flushUi()
     expect(server.posts).toHaveLength(1)
     release(applied('keeper.worldview', 'override'))
-    await vi.waitFor(() => expect(container.querySelector('textarea')).toBeNull())
+    await vi.waitFor(() => expect(container.querySelector<HTMLTextAreaElement>('textarea')?.readOnly).toBe(false))
   })
 
   it('says the outcome is unknown, keeps the draft and reads the catalog again when no answer came back', async () => {
     const server = serve([prompt('keeper.worldview')], () => { throw new TypeError('Failed to fetch') })
     mount()
     await pick('keeper.worldview')
-    click('[data-view="edit"]')
-    await flushUi()
     await type('<world>maybe</world>')
     click('[data-testid="prompt-save"]')
     await vi.waitFor(() => expect(container.querySelector('[data-testid="prompt-refusal"]')?.textContent).toContain('결과를 알 수 없습니다'))
@@ -285,7 +324,7 @@ describe('Runtime → Prompts', () => {
     expect(container.querySelector<HTMLTextAreaElement>('textarea')?.value).toBe('<world>maybe</world>')
   })
 
-  it('keeps the editor until the catalog read after a save answers', async () => {
+  it('keeps the editor read-only until the catalog read after a save answers', async () => {
     let releaseRead: (r: Response) => void = () => {}
     let wrote = false
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -301,33 +340,29 @@ describe('Runtime → Prompts', () => {
     }) as typeof fetch
     mount()
     await pick('keeper.worldview')
-    click('[data-view="edit"]')
-    await flushUi()
     await type('NEW TEXT')
     click('[data-testid="prompt-save"]')
     await flushUi(50)
     expect(container.querySelector<HTMLTextAreaElement>('textarea')?.readOnly).toBe(true)
     releaseRead(jsonResponse({}))
-    await vi.waitFor(() => expect(container.querySelector('textarea')).toBeNull())
-    expect(container.textContent).toContain('NEW TEXT')
+    await vi.waitFor(() => expect(container.querySelector<HTMLTextAreaElement>('textarea')?.readOnly).toBe(false))
+    expect(container.querySelector<HTMLTextAreaElement>('textarea')?.value).toBe('NEW TEXT')
   })
 
   it('tells the operator, without naming the prompt, that a session change lost the answer of a request in flight', async () => {
     serve([prompt('keeper.worldview')], () => new Promise<Response>(() => {}))
     mount()
     await pick('keeper.worldview')
-    click('[data-view="edit"]')
-    await flushUi()
     await type('lost')
     click('[data-testid="prompt-save"]')
     await flushUi()
     bumpSessionEpoch()
     await vi.waitFor(() => expect(lastToast()?.message).toContain('세션이 바뀌어서'))
     expect(lastToast()?.tone).toBe('warning')
-    expect(lastToast()?.message).not.toContain('keeper.worldview')
+    expect(lastToast()?.message).not.toContain('이 세계의 가치관')
   })
 
-  it('tells a refusal in a toast even while that prompt is open in the edit view, whatever pane the screen shows', async () => {
+  it('tells a refusal in a toast even while that prompt is open', async () => {
     serve(
       [prompt('keeper.worldview')],
       () => jsonResponse({ ok: false, error: 'SERVER-REASON' }, 400),
@@ -335,27 +370,11 @@ describe('Runtime → Prompts', () => {
     )
     mount()
     await pick('keeper.worldview')
-    click('[data-view="edit"]')
-    await flushUi()
     click('[data-testid="prompts-held-back-clear"]')
     await vi.waitFor(() => expect(lastToast()?.message).toContain('SERVER-REASON'))
     expect(lastToast()?.tone).toBe('error')
+    expect(lastToast()?.message).toContain('저장한 글을 지우지 못했습니다')
     expect(container.querySelector('[data-testid="prompt-refusal"]')?.textContent).toContain('SERVER-REASON')
-  })
-
-  it('tells a refused held-back clear in a toast while that prompt is open in the text view', async () => {
-    serve(
-      [prompt('keeper.worldview')],
-      () => jsonResponse({ ok: false, error: 'SERVER-REASON' }, 400),
-      [{ key: 'keeper.worldview', bytes: 12, reason: 'template variable {{post}} is no longer declared' }],
-    )
-    mount()
-    await pick('keeper.worldview')
-    expect(container.querySelector('textarea')).toBeNull()
-    click('[data-testid="prompts-held-back-clear"]')
-    await vi.waitFor(() => expect(lastToast()?.message).toContain('SERVER-REASON'))
-    expect(lastToast()?.tone).toBe('error')
-    expect(lastToast()?.message).toContain('override 를 지우지 못했습니다')
   })
 
   it('tells an unknown outcome in a toast when the catalog cannot be read again either', async () => {
@@ -373,8 +392,6 @@ describe('Runtime → Prompts', () => {
     }) as typeof fetch
     mount()
     await pick('keeper.worldview')
-    click('[data-view="edit"]')
-    await flushUi()
     await type('<world>maybe</world>')
     click('[data-testid="prompt-save"]')
     await vi.waitFor(() => expect(lastToast()?.message).toContain('결과를 알 수 없습니다'))
@@ -410,14 +427,10 @@ describe('Runtime → Prompts', () => {
     }) as typeof fetch
     mount()
     await pick('keeper.worldview')
-    click('[data-view="edit"]')
-    await flushUi()
     await type('WORLD NEW')
     click('[data-testid="prompt-save"]')
     await vi.waitFor(() => expect(held).toHaveLength(1))
     await pick('keeper.identity')
-    click('[data-view="edit"]')
-    await flushUi()
     await type('IDENTITY NEW')
     click('[data-testid="prompt-save"]')
     await vi.waitFor(() => expect(held).toHaveLength(2))
@@ -444,8 +457,6 @@ describe('Runtime → Prompts', () => {
     }) as typeof fetch
     mount()
     await pick('keeper.worldview')
-    click('[data-view="edit"]')
-    await flushUi()
     await type('x')
     click('[data-testid="prompt-save"]')
     await flushUi(50)
@@ -453,18 +464,16 @@ describe('Runtime → Prompts', () => {
     releaseRead()
     await flushUi(100)
     expect(shellToasts.value.some(t => t.message.includes('세션이 바뀌어서'))).toBe(true)
-    expect(shellToasts.value.some(t => t.message.includes('keeper.worldview'))).toBe(false)
+    expect(shellToasts.value.some(t => t.message.includes('이 세계의 가치관'))).toBe(false)
   })
 
   it('keeps a draft when another prompt is picked and back again', async () => {
     serve([prompt('keeper.worldview'), prompt('keeper.identity')], () => jsonResponse({}))
     mount()
     await pick('keeper.worldview')
-    click('[data-view="edit"]')
-    await flushUi()
     await type('<world>draft</world>')
     await pick('keeper.identity')
-    expect(container.querySelector('textarea')).toBeNull()
+    expect(container.querySelector<HTMLTextAreaElement>('textarea')?.value).not.toContain('draft')
     await pick('keeper.worldview')
     expect(container.querySelector<HTMLTextAreaElement>('textarea')?.value).toBe('<world>draft</world>')
   })
@@ -485,8 +494,6 @@ describe('Runtime → Prompts', () => {
     const server = serve([prompt('keeper.worldview')], () => jsonResponse({ ok: true, message: 'saved' }))
     mount()
     await pick('keeper.worldview')
-    click('[data-view="edit"]')
-    await flushUi()
     await type('<world>x</world>')
     click('[data-testid="prompt-save"]')
     await vi.waitFor(() => expect(server.catalogReads()).toBe(2))
@@ -497,8 +504,6 @@ describe('Runtime → Prompts', () => {
     serve([prompt('keeper.worldview')], () => jsonResponse({ ok: false, error: 'unexpected template variable {{goal}}' }, 400))
     mount()
     await pick('keeper.worldview')
-    click('[data-view="edit"]')
-    await flushUi()
     await type('<world>{{goal}}</world>')
     click('[data-testid="prompt-save"]')
     const refusal = await vi.waitFor(() => {
@@ -515,7 +520,8 @@ describe('Runtime → Prompts', () => {
     const server = serve([prompt('keeper.worldview')], () => applied('keeper.worldview', 'override'))
     mount()
     await pick('keeper.worldview')
-    expect(container.querySelector('[data-view="edit"]')).toBeNull()
+    expect(container.querySelector('textarea')).toBeNull()
+    expect(container.querySelector('[data-testid="prompt-effective"]')).not.toBeNull()
     expect(container.querySelector('[data-testid="prompts-admin-locked"]')).not.toBeNull()
     expect(server.posts).toEqual([])
   })
@@ -555,8 +561,13 @@ describe('Runtime → Prompts', () => {
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'j', code: 'KeyJ', isComposing: true, bubbles: true, cancelable: true }))
     expect(container.querySelector('[data-kbd-cursor="true"]')).toBeNull()
 
-    // Non-composing Korean IME KeyJ moves cursor to index 0, then KeyJ moves to index 1.
+    // The first prompt is open already, so a Korean IME KeyJ moves to the second, KeyK back, and KeyJ there again.
+    expect(container.querySelectorAll('[role="listitem"] button')[0]?.getAttribute('aria-current')).toBe('true')
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ㅓ', code: 'KeyJ', bubbles: true, cancelable: true }))
+    await vi.waitFor(() => {
+      expect(container.querySelectorAll('[role="listitem"] button')[1]?.getAttribute('data-kbd-cursor')).toBe('true')
+    })
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ㅏ', code: 'KeyK', bubbles: true, cancelable: true }))
     await vi.waitFor(() => {
       expect(container.querySelectorAll('[role="listitem"] button')[0]?.getAttribute('data-kbd-cursor')).toBe('true')
     })
@@ -587,7 +598,7 @@ describe('Runtime → Prompts', () => {
     mount()
     await vi.waitFor(() => expect(listKeys()).toEqual(['keeper.alpha', 'keeper.beta']))
 
-    const searchInput = container.querySelector<HTMLInputElement>('input[type="search"][data-shortcut-search="true"][aria-label="프롬프트 검색"]')!
+    const searchInput = container.querySelector<HTMLInputElement>('input[type="search"][data-shortcut-search="true"][aria-label="프롬프트 찾기"]')!
     searchInput.focus()
     searchInput.value = 'beta'
     searchInput.dispatchEvent(new Event('input', { bubbles: true }))
@@ -623,30 +634,26 @@ describe('Runtime → Prompts', () => {
       prompt('keeper.world.missing_fragment', { operatorSurface: 'FRAGMENT', source: 'MISSING', fileExists: false }),
       prompt('keeper.world.clean_fragment', { operatorSurface: 'FRAGMENT' }),
     ], () => jsonResponse({}))
-    const rowKeys = () => Array.from(container.querySelectorAll('[role="listitem"] button')).map(b => b.querySelector('.mono')?.textContent)
     mount()
-    await vi.waitFor(() => expect(rowKeys()).toEqual(['keeper.clean', 'keeper.moved']))
+    await vi.waitFor(() => expect(listKeys()).toEqual(['keeper.clean', 'keeper.moved']))
 
     const attentionBtn = container.querySelector<HTMLButtonElement>('[data-testid="prompts-attention-only"]')!
-    expect(attentionBtn.textContent?.trim()).toBe('주의 · 이슈 (3)')
+    expect(attentionBtn.textContent?.trim()).toBe('확인할 것 3')
     expect(attentionBtn.getAttribute('aria-pressed')).toBe('false')
-    expect(attentionBtn.disabled).toBe(false)
 
     // Show fragments briefly to create a draft on keeper.world.draft_fragment, then hide fragments again.
     const fragmentToggle = container.querySelector<HTMLInputElement>('input[type="checkbox"]')!
     fragmentToggle.click()
     await pick('keeper.world.draft_fragment')
-    click('[data-view="edit"]')
-    await flushUi()
     await type('unsaved fragment draft')
-    expect(attentionBtn.textContent?.trim()).toBe('주의 · 이슈 (4)')
+    expect(attentionBtn.textContent?.trim()).toBe('확인할 것 4')
     fragmentToggle.click()
-    await vi.waitFor(() => expect(rowKeys()).toEqual(['keeper.clean', 'keeper.moved']))
+    await vi.waitFor(() => expect(listKeys()).toEqual(['keeper.clean', 'keeper.moved']))
 
     // Enabling attention-only automatically surfaces matching fragments even while fragments toggle is off.
     attentionBtn.click()
     await vi.waitFor(() => {
-      expect(rowKeys()).toEqual([
+      expect(listKeys()).toEqual([
         'keeper.moved',
         'keeper.world.issue_fragment',
         'keeper.world.draft_fragment',
@@ -657,7 +664,7 @@ describe('Runtime → Prompts', () => {
 
     // Toggling off restores the default primary-only list.
     attentionBtn.click()
-    await vi.waitFor(() => expect(rowKeys()).toEqual(['keeper.clean', 'keeper.moved']))
+    await vi.waitFor(() => expect(listKeys()).toEqual(['keeper.clean', 'keeper.moved']))
     expect(attentionBtn.getAttribute('aria-pressed')).toBe('false')
   })
 
@@ -668,10 +675,9 @@ describe('Runtime → Prompts', () => {
 
     const buttons = () => Array.from(container.querySelectorAll<HTMLButtonElement>('[role="listitem"] button'))
 
-    // End jumps to the last item and renders a visible cursor indicator.
+    // End jumps to the last item.
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true, cancelable: true }))
     await vi.waitFor(() => expect(buttons()[2]?.getAttribute('data-kbd-cursor')).toBe('true'))
-    expect(buttons()[2]?.style.outline).not.toBe('')
 
     // Home jumps back to the first item.
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true, cancelable: true }))

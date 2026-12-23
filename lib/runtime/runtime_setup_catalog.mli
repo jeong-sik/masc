@@ -1,8 +1,7 @@
 (** Named models in a single catalog snapshot, before any account check. *)
 type row =
   { id : string
-  ; max_context : int
-  ; accepted_efforts : string list option
+  ; max_context : int option  (** [None]: the catalog does not say. *)
   ; supports_tools : bool
   ; supports_image_input : bool option
   ; supports_image_output : bool
@@ -17,8 +16,9 @@ val matches_http : Runtime_schema.provider -> Agent_core.Provider_runtime_bindin
 val rows :
   declarations:Llm_provider.Catalog_snapshot.t -> string -> (row list, string) result
 (** Read one provider's scoped and permitted bare rows. Resolve capabilities
-    from the same catalog. This query does not probe accounts or load a
-    workspace. *)
+    from the same catalog. A model made only for speech, transcription, images
+    or video takes no turn and is left out. This query does not probe accounts
+    or load a workspace. *)
 
 val rows_for : Agent_core.Provider_runtime_binding.t -> (row list, string) result
 (** Use the provider and model policy the server admitted together.

@@ -58,6 +58,18 @@ provider_name = "wire"
 base = "openai_chat_extended"
 max_context_tokens = 131072
 
+[[models]]
+model_id = "unmeasured"
+provider_name = "wire"
+base = "openai_chat_extended"
+supports_reasoning = true
+thinking_control_format = "none"
+
+[[models]]
+model_id = "speaking"
+provider_name = "wire"
+task = "speech"
+
 # One provider on two wires, each with a preset of its own.
 [[providers]]
 id = "cloud"
@@ -1076,6 +1088,27 @@ let test_a_model_takes_what_its_account_sends () =
     ]
 ;;
 
+(* Whoever picks the first model has to say its window. The second takes no
+   turn, and a catalog says no window of such a model either. *)
+let test_a_model_without_a_window_is_offered () =
+  let { Runtime_model_offers.models; unknown_model_efforts = _ } =
+    Runtime_model_offers.of_service
+      (Llm_provider.Catalog_snapshot.current ())
+      (parsed accounts)
+      (Http "wire")
+  in
+  check
+    (list (pair string (option (list string))))
+    "the one that takes turns, with its levels"
+    [ "unmeasured", Some [] ]
+    (List.filter_map
+       (fun ({ model; window; efforts; _ } : Runtime_model_offers.t) ->
+          if Option.is_none window
+          then Some (model, Option.map (List.map Llm_provider.Reasoning_effort.to_string) efforts)
+          else None)
+       models)
+;;
+
 let rec says word : Yojson.Safe.t -> bool = function
   | `String said -> String.equal said word
   | `Assoc fields -> List.exists (fun (_, value) -> says word value) fields
@@ -1150,7 +1183,18 @@ let test_a_model_takes_the_levels_it_is_offered_with () =
     | Ok _ -> failf "%s at %s is not one runtime that is called over its API" model service
     | Error failure -> failf "%s at %s: %s" model service (describe failure)
   in
-  let agree service account ({ model; efforts; thinking_switch; _ } : Runtime_model_offers.t) =
+  let agree service account ({ model; window; efforts; thinking_switch; _ } : Runtime_model_offers.t) =
+    (* A window that the catalog does not say comes with the step. *)
+    let account =
+      match window with
+      | Some (_ : int) -> account
+      | None ->
+        Printf.sprintf
+          "%s\n[runtime.services.%s.models.%S]\nmax-context = 65536\ntools-support = true\n"
+          account
+          service
+          model
+    in
     let going_out = levels_that_go_out (request_of service account model) in
     let names = Option.map (List.map Effort.to_string) in
     check
@@ -1223,6 +1267,7 @@ let () =
         ; case "a window the client does not take" test_a_window_the_client_does_not_take
         ; case "a service table nobody reads" test_a_service_table_nobody_reads
         ; case "the health of a table nobody reads" test_the_health_of_a_table_nobody_reads
+        ; case "a model without a window is offered" test_a_model_without_a_window_is_offered
         ; case "a server comes up past a refused step" test_a_server_comes_up_past_a_refused_step
         ; case "a server comes up without a job" test_a_server_comes_up_without_a_job
         ; case "a save answers for the faults it adds" test_a_save_answers_for_the_faults_it_adds

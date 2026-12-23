@@ -79,7 +79,7 @@ let of_provider snapshot ~thinking (service : Runtime_service.t) name =
         (fun (row : Runtime_setup_catalog.row) ->
            let { Thinking.efforts; switch } = thinking ~model:row.id in
            { model = row.id
-           ; window = Some row.max_context
+           ; window = row.max_context
            ; efforts
            ; thinking_switch = switch
            ; takes_tools = row.supports_tools

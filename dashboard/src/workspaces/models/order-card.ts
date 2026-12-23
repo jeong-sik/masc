@@ -49,11 +49,12 @@ function SpareLine({ order }: { readonly order: ModelOrder }) {
   `
 }
 
-export function OrderCard({ order, onRenamed, onHold }: {
+export function OrderCard({ order, onRenamed, onHold, onNewOrder }: {
   readonly order: ModelOrder
   readonly onRenamed: (to: string) => void
   /** Something was opened in the card, or closed. */
   readonly onHold: (isHeld: boolean) => void
+  readonly onNewOrder: (keeper: string) => void
 }) {
   const { shown, mayChange, canChange } = useModels()
   const moveKeeper = useMoveKeeper()
@@ -114,7 +115,7 @@ export function OrderCard({ order, onRenamed, onHold }: {
       <${StuckLine} order=${order} />
       <${SpareLine} order=${order} />
       <${CardNote} spot=${`order ${order.name}`} />
-      <${OrderKeepers} keepers=${keepers} jobs=${followersOf(shown, order.name).length} />
+      <${OrderKeepers} keepers=${keepers} jobs=${followersOf(shown, order.name).length} onNewOrder=${onNewOrder} />
       ${order.fusionSeats.length > 0 && html`<p className="mdl-hint">${say(
         `Fusion의 ${order.fusionSeats.join(', ')} 자리도 이 순서를 씁니다.`,
         `Fusion also uses it for ${order.fusionSeats.join(', ')}.`,

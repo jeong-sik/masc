@@ -33,9 +33,6 @@ val same_recorder : recorder -> recorder -> bool
 val recorder_keeper_name : recorder -> string
 (** The Keeper whose walk recorded the failed attempt. *)
 
-val attempt_failure_to_wire_name : attempt_failure -> string
-val attempt_failure_of_wire_name : string -> attempt_failure option
-
 type failed_attempt = Runtime_candidate_backpressure_state.failed_attempt =
   | Failed_attempt of { noted_at : float; failure : attempt_failure; recorded_by : recorder }
 
@@ -154,15 +151,11 @@ val standing_evidence :
 
 type observation
 (** Immutable observation of one candidate. Reuse it to derive both the
-    raw rate evidence and the effective release without rereading the cell. *)
+    standing evidence and the effective release without rereading the cell. *)
 
 val observe_at : now:float -> candidate:candidate -> observation
 (** What the cell holds at [now], without the waits that have passed by then.
     It changes nothing, so [now] may be a later time. *)
-
-val raw_rate : observation -> rate_limit option
-(** Same rate evidence as {!standing_evidence}, including an undated
-    refusal after the provider wait expires. *)
 
 val rate_deadline :
   now:float -> candidate:candidate -> rest_sec:(retry_after:float option -> float) ->

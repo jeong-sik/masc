@@ -84,11 +84,11 @@ type dataset =
           announced. *)
   | Provider_usage
       (** A provider usage report was recorded: the windows of
-          [GET /api/v1/runtime/accounts] and the points of
+          [Query.runtimeAccounts] and the points of
           [Query.providerUsageHistory] moved. *)
   | Provider_standing
       (** A runtime's quota or rate-limit standing in
-          [GET /api/v1/runtime/resolved] changed, a reset passing included,
+          [Query.runtimeResolved] changed, a reset passing included,
           or the standing stopped or started building. The history does not
           move with it. *)
   | Runtime_alerts

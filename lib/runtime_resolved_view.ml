@@ -15,13 +15,6 @@ type review_model_status =
   | Review_effort_invalid
 [@@deriving enumerate]
 
-let review_model_status_to_wire = function
-  | Review_eligible -> "eligible"
-  | Review_model_unspecified -> "model_unspecified"
-  | Review_model_unsupported -> "model_unsupported"
-  | Review_effort_invalid -> "effort_invalid"
-;;
-
 type review_model =
   { model_identity : string
   ; display_label : string
@@ -56,10 +49,6 @@ type runtime =
   ; review_model : review_model
   ; supports_image_input : bool
   ; supports_image_output : bool
-  ; image_output_contract : Llm_provider.Capabilities.image_output_contract
-  ; declared_image_input : bool option
-  ; declared_image_output : bool option
-  ; api_max_concurrent : int option
   ; exact_body_deadline_missing : bool
   ; standing : Runtime_standing.standing
   ; last_answered : Runtime_candidate_backpressure.answered option
@@ -70,7 +59,6 @@ type runtime =
   ; is_default : bool
   ; quota_rest : Runtime_quota_window.spent option
   ; account_fact_noted_at : float option
-  ; rate_limit : Runtime_candidate_backpressure.rate_limit option
   ; failed_attempt : Runtime_candidate_backpressure.failed_attempt option
   }
 
@@ -363,15 +351,6 @@ let read_runtime ~read_standing ~finds_program ~admission_of ~catalog ~antigravi
       Llm_provider.Capabilities.supports_image_input_of_media media_caps
   ; supports_image_output =
       Llm_provider.Capabilities.supports_image_output_of_media media_caps
-  ; image_output_contract = media_caps.image_output
-  ; declared_image_input =
-      Option.bind rt.model.capabilities (fun caps -> caps.Runtime_schema.supports_image_input)
-  ; declared_image_output =
-      Option.bind rt.model.capabilities (fun caps -> caps.Runtime_schema.supports_image_output)
-  ; api_max_concurrent =
-      (match rt.execution with
-       | Runtime_execution.Agent_core _ -> rt.binding.max_concurrent
-       | Codex_app_server _ | Claude_code _ | Acp _ -> None)
   ; exact_body_deadline_missing = Runtime.exact_slot_lacks_body_deadline rt
   ; standing = evidence.standing
   ; last_answered = evidence.last_answered
@@ -382,7 +361,6 @@ let read_runtime ~read_standing ~finds_program ~admission_of ~catalog ~antigravi
   ; is_default = rt.binding.is_default
   ; quota_rest = evidence.quota_rest
   ; account_fact_noted_at = evidence.account_fact_noted_at
-  ; rate_limit = evidence.rate_limit
   ; failed_attempt = evidence.failed_attempt
   }
 ;;
@@ -469,5 +447,31 @@ let project ~now ~(config : Workspace.config) ~admission_of ~registry =
 let load ~now ~config =
   project ~now ~config ~admission_of:Runtime_admission.of_runtime ~registry:read_exact_lanes
 
-let load_for_comparison ~now ~config =
-  project ~now ~config ~admission_of:(fun _ -> None) ~registry:ignore
+let load_standings ~now ~config =
+  let without_evidence row = { row with last_answered = None; account_fact_noted_at = None } in
+  let view = project ~now ~config ~admission_of:(fun _ -> None) ~registry:ignore in
+  { view with
+    runtimes = List.map without_evidence view.runtimes
+  ; default_runtime = Option.map without_evidence view.default_runtime
+  }
+;;
+
+let next_standing_change_at ~now =
+  let snapshot = Runtime.dashboard_runtime_resolved_snapshot () in
+  let visit earliest (rt : Runtime_instance.t) =
+    match
+      Runtime_standing.next_change ~now ~rest_sec:Keeper_turn_driver.rate_limit_rest_sec
+        ~scope:(Runtime_instance.quota_scope_of_runtime rt) rt.candidate_backpressure
+    with
+    | None -> earliest
+    | Some at -> Some (Option.fold earliest ~none:at ~some:(Float.min at))
+  in
+  let earliest = List.fold_left visit None snapshot.rs_runtimes in
+  match snapshot.rs_default_runtime with
+  | Some entry
+    when not
+           (List.exists
+              (fun (rt : Runtime_instance.t) -> String.equal rt.id entry.id)
+              snapshot.rs_runtimes) -> visit earliest entry
+  | Some _ | None -> earliest
+;;

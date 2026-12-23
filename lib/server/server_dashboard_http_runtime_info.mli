@@ -42,9 +42,6 @@ val dashboard_runtime_probe_of_runtimes :
     it with synthetic runtimes. HTTP execution is supplied by the production
     GET path or, in tests, {!set_dashboard_runtime_provider_http_get_for_tests}. *)
 
-val admission_json : Runtime_admission.t -> Yojson.Safe.t
-(** Serialize a captured endpoint and credential admission observation. *)
-
 val runtime_inventory_json : unit -> Yojson.Safe.t
 (** HTTP runtime rows expose [provider_admission]: [declared_max] and
     [enforced_for_runtime] describe this runtime's admission policy; [snapshot]

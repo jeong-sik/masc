@@ -12,11 +12,6 @@ type order =
   | Spread_by_keeper
 [@@deriving show, eq]
 
-let order_to_string = function
-  | Fixed -> "fixed"
-  | Spread_by_keeper -> "spread_by_keeper"
-;;
-
 let order_of_string = function
   | "fixed" -> Some Fixed
   | "spread_by_keeper" -> Some Spread_by_keeper

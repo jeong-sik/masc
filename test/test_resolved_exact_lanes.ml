@@ -1,4 +1,4 @@
-(* RFC quotas D12: the resolved document names the Exact lanes and the
+(* RFC quotas D12: the runtime view names the Exact lanes and the
    runtimes each walks, so an account only the Librarian calls is in a lane. *)
 
 open Alcotest
@@ -100,40 +100,28 @@ let test_lanes_in_walk_order () =
 
 let config () = Workspace.default_config (Filename.get_temp_dir_name ())
 
-let exact_lanes () =
-  Server_dashboard_runtime_resolved_json.build
-    ~generated_at_iso:"2026-12-10T00:00:00Z"
-    ~config:(config ())
-  |> Yojson.Safe.Util.member "exact_lanes"
-;;
+let exact_lanes () = (Runtime_resolved_view.load ~now:0. ~config:(config ())).exact_lanes
 
-let test_the_resolved_document_carries_them () =
+let test_the_runtime_view_carries_them () =
   with_runtimes @@ fun () ->
   Fun.protect ~finally:unpublish @@ fun () ->
   unpublish ();
-  let open Yojson.Safe.Util in
-  let unavailable = exact_lanes () in
-  check string "an unreadable registry is a state" "unavailable"
-    (unavailable |> member "state" |> to_string);
-  check bool "with its reason" true
-    (String.length (unavailable |> member "reason" |> to_string) > 0);
+  check bool "an unreadable registry says why" true
+    (match exact_lanes () with
+     | Exact_lanes_unavailable reason -> String.length reason > 0
+     | Exact_lanes_read _ -> false);
   publish [ lane librarian [ "slot-a" ] ];
-  let read = exact_lanes () in
-  check string "a read registry is a state" "read" (read |> member "state" |> to_string);
-  check
-    (list (pair string (list string)))
-    "each lane with the runtime ids it walks"
-    [ key librarian, [ "slot-a" ] ]
-    (read
-     |> member "lanes"
-     |> to_list
-     |> List.map (fun row ->
-       ( row |> member "id" |> to_string
-       , row |> member "runtime_ids" |> to_list |> List.map to_string )));
-  check bool "the standing comparison leaves them out: they are not a standing" true
-    (Server_dashboard_runtime_resolved_json.standing ~now:0. ~config:(config ())
-     |> member "exact_lanes"
-     = `Null)
+  match exact_lanes () with
+  | Exact_lanes_unavailable reason -> failf "the published registry was not read: %s" reason
+  | Exact_lanes_read lanes ->
+    check
+      (list (pair string (list string)))
+      "each lane with the runtime ids it walks"
+      [ key librarian, [ "slot-a" ] ]
+      (List.map
+         (fun ({ exact_lane_id; exact_runtime_ids } : Runtime_resolved_view.exact_lane) ->
+            exact_lane_id, exact_runtime_ids)
+         lanes)
 ;;
 
 let () =
@@ -142,8 +130,8 @@ let () =
     [ ( "Exact lanes"
       , [ test_case "an unreadable registry is said" `Quick test_an_unreadable_registry_is_said
         ; test_case "lanes in walk order" `Quick test_lanes_in_walk_order
-        ; test_case "the resolved document carries them" `Quick
-            test_the_resolved_document_carries_them
+        ; test_case "the runtime view carries them" `Quick
+            test_the_runtime_view_carries_them
         ] )
     ]
 ;;

@@ -63,6 +63,19 @@ A larger value reads a backlog in fewer calls. In the readings counted on
 counts are in
 [the Librarian RFC, §7.6](../rfc/RFC-librarian-call-only-proposes-and-one-writer-per-keeper-commits-in-one-line.md).
 
+## Facts a turn is given
+
+`[memory_os] digest_max_bytes` in runtime.toml is the most bytes of its own
+facts a Keeper turn is given. The default, 32,768 bytes (32 KiB), is in the
+runtime.toml the build carries. A value that is not a positive integer is
+refused when the file loads. The fact seen last comes first. One line counts
+the facts left out, and `keeper_memory_search` finds them. A patch walk with
+`memory = "digest"` is given a block of the same bound.
+
+A larger value saves searches and makes every request of the Keeper longer.
+runtime.toml holds the counts behind the default. A runtime with a small context
+window pays more for the same block: 32 KiB is about 12,000 tokens.
+
 ## Explicit memory writes
 
 Ordinary `keeper_memory_write` and `keeper_memory_retract` calls route directly to the

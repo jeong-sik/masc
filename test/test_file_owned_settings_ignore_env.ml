@@ -91,6 +91,7 @@ let file_owned_keys =
   ; "memory_os.recall"
   ; "memory_os.facts_max_bytes"
   ; "memory_os.read_max_turns"
+  ; "memory_os.digest_max_bytes"
   ; "wiki_contents.enabled"
   ; "memory_os.librarian"
   ; "vision.max_image_bytes"

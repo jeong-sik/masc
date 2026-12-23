@@ -5,6 +5,7 @@
 type t =
   | Approval_queue_unavailable
       (** The workspace approval queue could not be read. *)
+  | Turn_read_failure
   | Approval_pending  (** An approval for this Keeper is waiting. *)
   | Paused_on_blocker  (** Paused while a runtime blocker is recorded. *)
   | Runtime_attempts_exhausted
@@ -23,6 +24,9 @@ type t =
 val to_wire : t -> string
 (** The [attention_reason] field of the status JSON. [Paused_on_blocker] and
     [Paused] both write ["paused"]; {!next_human_action} tells them apart. *)
+
+val inspect_runtime_trust : string
+(** Inspect the evidence when no specific current action is available. *)
 
 val next_human_action : t -> string
 (** The [next_human_action] field of the status JSON. *)

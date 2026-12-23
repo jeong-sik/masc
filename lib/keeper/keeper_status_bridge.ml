@@ -421,6 +421,15 @@ let read_runtime ?decision ?receipt (config : Workspace_utils.config) (meta : ke
   in
   let surface = Option.map (fun observation -> observation.surface) blocker in
   let fault, keepalive_running = fault_and_keepalive ~registry_entry ~latest_receipt surface in
+  (* A selected intervention needs attention even before the registry
+     reports a failure. Keep its origin distinct from [blocker], and do
+     not displace a separate heartbeat, lane or runtime fault. *)
+  let fault =
+    match fault with
+    | Some _ -> fault
+    | None when keepalive_running -> Option.bind actions.effective operator_blocker
+    | None -> None
+  in
   { registry_entry; blocker; fault; keepalive_running; receipt; actions; latest_decision; turn }
 ;;
 
@@ -549,7 +558,13 @@ let attention_of_reading meta reading approval_queue =
       attention_of_surface_reading ~meta ~disposition:reading.actions.effective
         ~keepalive_running:reading.keepalive_running reading.fault approval_queue
     in
-    attention, Dashboard_projection_read.combine_completeness (read_completeness reading) completeness
+    let evidence = read_completeness reading in
+    let attention =
+      match attention, evidence with
+      | Some _, _ | None, Complete -> attention
+      | None, Partial _ -> Some Keeper_attention_reason.Turn_read_failure
+    in
+    attention, Dashboard_projection_read.combine_completeness evidence completeness
 ;;
 
 let attention_fields_json_of
@@ -643,12 +658,11 @@ let attention_fields_with_runtime_trust attention_fields runtime_trust =
       match List.assoc_opt "next_human_action" attention_fields with
       | Some (`String value) when String.trim value <> "" -> Some value
       | _ ->
+        (* The last terminal action is history. Only the current verdict can
+           authorize a retry, including after a failed evidence read. *)
         (match json_string_opt_member runtime_trust "next_human_action" with
          | Some _ as value -> value
-         | None ->
-           (match json_string_opt_member runtime_trust "latest_next_action" with
-            | Some _ as value -> value
-            | None -> Some "inspect_keeper_runtime_trust"))
+         | None -> Some Keeper_attention_reason.inspect_runtime_trust)
     in
     let attention_fields = assoc_upsert attention_fields "needs_attention" (`Bool true) in
     let attention_fields =

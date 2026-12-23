@@ -1848,6 +1848,97 @@ let test_superseding_code ~duplicate_code () =
     [K.summary_json ~config ~meta; K.snapshot_json ~config ~meta]
 ;;
 
+let test_partial_turn_attention ~cancelled () =
+  let name = "attention-on-partial-read" in
+  with_turn_sources name @@ fun config trace _ _ ->
+  let module Bridge = Masc.Keeper_status_bridge in
+  let module Storage = Masc.Keeper_types_support in
+  let meta = make_meta name in
+  if cancelled then
+    Storage.append_decision_record config name
+      (`Assoc [ "event", `String "turn"; "trace_id", `String trace; "turn_id", `Int 7
+              ; "ts_unix", `Float 1_800_000_000.
+              ; "terminal_reason", Masc.Keeper_turn_terminal.(to_json (of_code "external_cancel")) ]);
+  let store = Storage.keeper_execution_receipt_store config name in
+  let foreign = Filename.concat (Dated_jsonl.base_dir store) "notes.txt" in
+  write_file foreign "not a month";
+  let status = K.observe_status ~config ~meta in
+  let open Yojson.Safe.Util in
+  let next json = member "next_human_action" json |> to_string_option in
+  let inspect = Some "inspect_keeper_runtime_trust" in
+  if cancelled then (
+    Alcotest.(check (option string)) "the earlier decision is visible as history"
+      (Some "rerun_if_still_relevant") (member "latest_next_action" status.trust |> to_string_option);
+    Alcotest.(check (option string)) "unverified history cannot advise a rerun"
+      inspect (next status.runtime));
+  let attention, completeness = Bridge.attention_of_reading meta status.reading (Approval_queue_ready 0) in
+  Alcotest.(check bool) "a live Keeper with a failed read needs attention" true
+    (Option.is_some attention);
+  Alcotest.(check (option string)) "operator projections use the same reason" (Some "turn_read_failure")
+    (Option.map Masc.Keeper_attention_reason.to_wire attention);
+  Alcotest.(check bool) "the projection still requires a retry" true (completeness <> Complete);
+  List.iter (fun json ->
+    Alcotest.(check (option string)) "current advice only" inspect (next json))
+    [status.runtime; status.trust; `Assoc status.attention_fields];
+  Sys.remove foreign;
+  let repaired = Bridge.observe_runtime config meta in
+  let attention, _ = Bridge.attention_of_reading meta repaired (Approval_queue_ready 0) in
+  Alcotest.(check bool) "the read failure clears immediately" true (Option.is_none attention)
+;;
+
+let test_review_attention ~unreadable () =
+  let name = "effect-in-projections" in
+  with_turn_sources name @@ fun config trace append _ ->
+  let module Bridge = Masc.Keeper_status_bridge in
+  append (effect_receipt ~trace ~turn:1 ~ended_at:"2026-06-01T00:00:01Z"
+    ~reason:"terminal_effect_failed" ~code:"terminal_effect_failed");
+  if unreadable then mkdir_p (Masc.Keeper_types_support.keeper_decision_log_path config name);
+  let meta = make_meta name in
+  let status = K.observe_status ~config ~meta in
+  let attention, _ = Bridge.attention_of_reading meta status.reading (Approval_queue_ready 0) in
+  let open Yojson.Safe.Util in
+  List.iter (fun json ->
+    Alcotest.(check (option string)) "the verified effect needs review" (Some "review_effect_before_retry")
+      (member "next_human_action" json |> to_string_option))
+    [status.trust; status.runtime; `Assoc status.attention_fields];
+  Alcotest.(check (option string)) "one operator reason" (Some "effect_review_required")
+    (Option.map Masc.Keeper_attention_reason.to_wire attention);
+  let attention, _ = Bridge.runtime_attention ~meta status.reading in
+  Alcotest.(check bool) "the roster cannot claim this Keeper is clear" true
+    (match attention with Attention_blocked _ -> true | _ -> false)
+;;
+
+let test_runtime_summary () =
+  let module Timeline = Masc.Keeper_runtime_trust_timeline in
+  let open Yojson.Safe.Util in
+  let fields =
+    [ "ended_at", `String "2026-06-01T00:00:00Z"
+    ; "outcome", `String (Receipt.outcome_kind_to_receipt_tag `Ok) ]
+  in
+  let check extras severity label =
+    let event = Option.get (Timeline.receipt_timeline_event (`Assoc (extras @ fields))) in
+    Alcotest.(check string) "runtime evidence controls severity" severity (member "severity" event |> to_string);
+    Alcotest.(check bool) ("summary ends with runtime=" ^ label) true
+      (String.ends_with ~suffix:("runtime=" ^ label) (member "summary" event |> to_string))
+  in
+  check [] "ok" "not_observed";
+  let completed = `Assoc [ "outcome", `String "completed" ] in
+  check ["runtime", completed; "runtime", `Null] "warn" "unknown";
+  check ["runtime", `Assoc [ "outcome", `String "completed"; "outcome", `String "failed" ]]
+    "warn" "unknown"
+;;
+
+let test_receipt_severity ~outcomes ~expected () =
+  let module Timeline = Masc.Keeper_runtime_trust_timeline in
+  let fields = List.map (fun outcome ->
+    "outcome", `String (Receipt.outcome_kind_to_receipt_tag outcome)) outcomes in
+  let row = `Assoc (("ended_at", `String "2026-06-01T00:00:00Z") :: fields) in
+  let event = Option.get (Timeline.receipt_timeline_event row) in
+  let open Yojson.Safe.Util in
+  Alcotest.(check string) "the timeline can only confirm a unique outcome" expected
+    (member "severity" event |> to_string)
+;;
+
 let test_status_after_trace_change () =
   let name = "changed-during-read" in
   with_turn_sources name @@ fun config _ append _ ->
@@ -1928,6 +2019,23 @@ let test_current_decision_events () =
       Alcotest.(check string) wire expected_severity (member "severity" event |> to_string);
       Alcotest.(check int) "Keeper turn" 7 (member "keeper_turn_id" event |> to_int))
     Outcome.[ Success, "ok"; Input_required, "ok"; Checkpoint, "ok"; Failed, "bad"; Rested, "warn" ]
+;;
+
+let test_decision_event_requires_writer_evidence () =
+  let module Timeline = Masc.Keeper_runtime_trust_timeline in
+  let event = "event", `String "turn" and turn = "turn_id", `Int 3 in
+  let outcome = "outcome", `String (Keeper_decision_outcome.to_string Success) in
+  let at = "ts_unix", `Float 1_700_000_000. and old = "wall_clock", `Float 1_700_000_000. in
+  List.iter (fun fields ->
+    Alcotest.(check bool) "no inferred outcome" true
+      (Option.is_none (Timeline.decision_timeline_event (`Assoc fields))))
+    [ [old; "turn_verdict", `String "run"; turn]
+    ; [event; outcome; turn; old]
+    ; [event; outcome; turn; at; at]
+    ; [event; outcome; at; turn; turn]
+    ; [event; outcome; at; turn; outcome]
+    ; ["event", `String "tool_call"; outcome; turn; at]
+    ; [event; "outcome", `String "unmapped"; turn; at] ]
 ;;
 
 let test_terminal_event_wins_equal_times () =
@@ -3670,6 +3778,23 @@ let () =
             (test_superseding_code ~duplicate_code:true)
         ; Alcotest.test_case "a repeated outcome cannot mask a unique code" `Quick
             (test_superseding_code ~duplicate_code:false)
+        ; Alcotest.test_case "operator projections keep a partial read" `Quick
+            (test_partial_turn_attention ~cancelled:false)
+        ; Alcotest.test_case "history cannot restore a rerun on a partial read" `Quick
+            (test_partial_turn_attention ~cancelled:true)
+        ; Alcotest.test_case "effect review in the roster" `Quick
+            (test_review_attention ~unreadable:false)
+        ; Alcotest.test_case "effect review despite a decision read failure" `Quick
+            (test_review_attention ~unreadable:true)
+        ; Alcotest.test_case "runtime ambiguity differs from absence" `Quick test_runtime_summary
+        ; Alcotest.test_case "the receipt itself can report success" `Quick
+            (test_receipt_severity ~outcomes:[`Ok] ~expected:"ok")
+        ; Alcotest.test_case "the receipt itself can report failure" `Quick
+            (test_receipt_severity ~outcomes:[`Error] ~expected:"bad")
+        ; Alcotest.test_case "a repeated outcome cannot claim success" `Quick
+            (test_receipt_severity ~outcomes:[`Ok; `Error] ~expected:"warn")
+        ; Alcotest.test_case "a repeated outcome cannot claim failure" `Quick
+            (test_receipt_severity ~outcomes:[`Error; `Ok] ~expected:"warn")
         ; Alcotest.test_case "invalid fields stay visible on a complete read" `Quick test_current_unreadable_turn
         ; Alcotest.test_case "the decision alone carries the review" `Quick test_decision_review_without_receipt
         ; Alcotest.test_case "clock precision on legacy rows" `Quick test_precision_of_legacy_clock
@@ -3697,6 +3822,8 @@ let () =
         ; Alcotest.test_case "compact registration lifetime" `Quick (test_registration_authority ~compact:true)
         ; Alcotest.test_case "detail cache isolates traces" `Quick (test_trust_cache ~compact:false)
         ; Alcotest.test_case "compact cache isolates traces" `Quick (test_trust_cache ~compact:true)
+        ; Alcotest.test_case "turn events require unambiguous writer fields" `Quick
+            test_decision_event_requires_writer_evidence
         ; Alcotest.test_case "current decision events" `Quick test_current_decision_events
         ; Alcotest.test_case "composite rejects malformed claims" `Quick test_composite_refuses_malformed
         ; Alcotest.test_case "quiet lifecycle needs no recovery" `Quick test_normal_wait

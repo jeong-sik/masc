@@ -16,6 +16,8 @@ shared, and while the artifact is shared, share_url, which opens without a
 login. Give a person public_url or share_url.
 open creates or returns the shared block draft for a Markdown publication
 revision (HTML publications and unsupported Markdown structures are refused).
+The publication may be another author's: to change such a Markdown document,
+open it and edit its blocks instead of publishing a new document.
 read returns the current blocks and derived thread anchor states, optionally
 filtered by block IDs or returning a delta since a known draft revision.
 edit submits an atomic batch of typed block ops (insert/update/move/delete)

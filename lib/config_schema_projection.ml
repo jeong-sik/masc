@@ -1141,26 +1141,25 @@ let runtime_schema_with_shipped ~base_path ~shipped_values =
          (fun row ->
             Option.iter (fun k -> Hashtbl.replace known_keys k ()) (Registry.toml_key_opt row))
          Registry.all;
-       (* The tables whose numbers a table of the file holds. What a service says
-          of a model takes the facts of the model and its prices. *)
-       let number_tables table : Runtime_number_key.table list =
+       (* Which of the tables with numbers a table of the file is. *)
+       let number_table table : Runtime_number_key.table option =
          match List.map strip_toml_quotes (split_dotted_key_segments table) with
-         | [ "providers"; _ ] -> [ Provider ]
+         | [ "providers"; _ ] -> Some Provider
          | [ "providers"; _; sub ] when String.equal sub Runtime_number_key.usage_read_table ->
-           [ Provider_usage_read ]
+           Some Provider_usage_read
          | [ "providers"; _; sub ] when String.equal sub Runtime_number_key.shared_dispatch_table
-           -> [ Provider_shared_dispatch ]
-         | [ "runtime"; "services"; _; "models"; _ ] -> [ Model; Binding ]
+           -> Some Provider_shared_dispatch
+         | [ "runtime"; "services"; _; "models"; _ ] -> Some Service_model
          | [ "runtime"; "services"; _; "models"; _; sub ]
-           when String.equal sub Runtime_number_key.capabilities_table -> [ Model_capabilities ]
-         | _ -> []
+           when String.equal sub Runtime_number_key.capabilities_table ->
+           Some Service_model_capabilities
+         | _ -> None
        in
        (* A number the runtime parser reads in one of them, as
           Runtime_number_key declares it. *)
        let declared_number ~table ~key =
-         List.find_map
-           (fun number_table -> Runtime_number_key.in_table number_table (strip_toml_quotes key))
-           (number_tables table)
+         Option.bind (number_table table) (fun number_table ->
+           Runtime_number_key.in_table number_table (strip_toml_quotes key))
        in
        let ttl_kind = Runtime_number_key.(kind Explicit_context_cache_ttl_s) in
        List.iter

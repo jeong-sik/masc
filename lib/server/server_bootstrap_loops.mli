@@ -136,7 +136,6 @@ val start_keeper_loops :
   claimed_persistence:claimed_keeper_persistence ->
   sw:Eio.Switch.t ->
   clock:float Eio.Time.clock_ty Eio.Resource.t ->
-  mono_clock:Eio.Time.Mono.ty Eio.Resource.t ->
   net:[ `Generic | `Unix ] Eio.Net.ty Eio.Resource.t ->
   proc_mgr:Eio_unix.Process.mgr_ty Eio.Process.mgr ->
   Mcp_server.server_state -> unit
@@ -204,9 +203,7 @@ module For_testing : sig
       message. Failure to resolve a name never widens the audience.
       A workspace-only notice has no Keeper recipients. *)
 
-  val install_workspace_message_mutation_invalidation :
-    state:Mcp_server.server_state -> sw:Eio.Switch.t ->
-    mono_clock:Eio.Time.Mono.ty Eio.Resource.t -> unit
+  val install_workspace_message_mutation_invalidation : sw:Eio.Switch.t -> unit
 
   val reset_keeper_persistence_lifecycle : unit -> unit
 

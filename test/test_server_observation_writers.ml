@@ -65,7 +65,7 @@ let test_actual_commit_inputs_and_listener_failure () =
        | Ok rows -> check int "audit row is durable despite a failed observer" 1 (List.length rows)
        | Error error -> fail (Keeper_approval.Audit.read_error_to_string error));
       check bool "all three actual source identities reached the scoped subscriber" true
-        (List.mem (Input.Telemetry_gap {source = Some Telemetry_unified_source.Execution_receipt; keeper = Some "piano"}) !inputs
+        (List.mem Input.Telemetry_gap !inputs
          && List.mem (Input.Keeper_tool_call {keeper = "piano"}) !inputs
          && List.mem (Input.Keeper_approval_audit {keeper = "piano"; event = Keeper_approval.Audit.Gate_allowed}) !inputs);
       check int "gap notification failure is counted" (gap_failures + 1) (Telemetry_coverage_gap.failed_notifications ());

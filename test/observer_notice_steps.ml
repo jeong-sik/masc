@@ -76,12 +76,10 @@ let audit_event ~step = function
   | other -> failf "%s: no audit event %s in this test" step other
 
 (* An input the script gives as the server's own value. It reaches the server
-   only through an in-process hook. [Board] is the exception: its event is a
-   JSON-RPC notification, which the script writes as the [board] frame. *)
+   only through an in-process hook. *)
 let hook_input ~step input =
   let text name = field_text input name in
   match text "tag" with
-  | "Board" -> Input.Board
   | "Keeper_approval_audit" ->
       Input.Keeper_approval_audit
         { keeper = text "keeper"; event = audit_event ~step (text "event") }
@@ -129,13 +127,16 @@ let raw_input ~step (event : Sse.external_event) =
 
 (* [parsed] and [hooked] are what [observations] is given: what the server reads
    from the raw events, and the inputs that come without one ([hook_input]).
-   [commits] are the notices a producer commits itself, and [raw] the raw
-   events. *)
+   [commits] are the notices a producer commits itself, [raw] the raw events,
+   and [board] whether a Board write is among them. No worker takes that one:
+   its JSON-RPC notification goes to the clients, and the script writes it as
+   the [board] frame. *)
 type inputs = {
   parsed : Input.t list;
   hooked : Input.t list;
   commits : string list;
   raw : Sse.external_event list;
+  board : bool;
 }
 
 let inputs_of step =
@@ -158,6 +159,7 @@ let inputs_of step =
       | "direct_commit" ->
           let frame = `Assoc [ "topic", Json.member "topic" cell ] in
           { acc with commits = script_notice ~step:id frame :: acc.commits }
+      | "board_write" -> { acc with board = true }
       | other -> failf "%s: no input kind %s" id other)
     (Json.member "inputs" step |> Json.to_list)
-    { parsed = []; hooked = []; commits = []; raw = [] }
+    { parsed = []; hooked = []; commits = []; raw = []; board = false }

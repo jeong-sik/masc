@@ -39,11 +39,10 @@ let components_of_input input =
         | Lanes | Machine_live _ | Play_room _ | Lane_addons _
         | Browser_observation _ | Keeper_oauth_attempts _ | Memory_health _
         | World_memory | Play_seats | Patchbay | Runtime_alerts | Dashboard_observation _)
-    | Chat_operation _ | Store (Schedule | Pending_confirms | Runtime_config | Tools | Goals
-        | Skill_catalog | Lane_addon_exports) | Board
-    | Agent_core _ | Telemetry_sample | Telemetry_gap _ | Keeper_tool_call _
-    | Keeper_approval_audit _ | Workspace_agent_signal _ | Workspace_messages _
-    | Board_attention _ -> []
+    | Chat_operation _ | Store (Schedule | Runtime_config | Tools | Goals
+        | Skill_catalog | Lane_addon_exports)
+    | Agent_core _ | Telemetry_sample | Telemetry_gap | Keeper_tool_call _
+    | Keeper_approval_audit _ | Workspace_agent_signal _ -> []
   in
   Server_dashboard_observation_broadcast.observations input
   |> List.concat_map (fun payload -> components_of_topic payload.Sse_event.Types.topic)

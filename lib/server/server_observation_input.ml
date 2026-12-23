@@ -6,13 +6,9 @@ type keeper_change =
   | Waiting_inventory of Keeper_waiting_inventory_broadcast.source
 
 type store_change =
-  | Schedule | Pending_confirms | Goals | Runtime_config | Skill_catalog | Lane_addon_exports | Tools
+  | Schedule | Goals | Runtime_config | Skill_catalog | Lane_addon_exports | Tools
 
 type gate_change = Approvals | Rules | Mode | External_mode | Installation_asks of string
-
-type agent_core_change =
-  | Started | Completed | Failed | Cancelled | Yielded | Input_required | Tool_called
-  | Tool_completed | Turn_completed
 
 type t =
   | Dataset of Workspace_dataset_event.dataset
@@ -22,24 +18,12 @@ type t =
   | Gate of gate_change
   | Connector of string
   | Store of store_change
-  | Board
-  | Board_attention of {
-      keeper : string;
-      source : Keeper_board_attention_change.source;
-    }
-  | Agent_core of { keeper : string option; change : agent_core_change }
+  | Agent_core of { keeper : string }
   | Telemetry_sample
-  | Telemetry_gap of {
-      source : Telemetry_unified_source.source option;
-      keeper : string option;
-    }
+  | Telemetry_gap
   | Keeper_tool_call of { keeper : string }
   | Keeper_approval_audit of { keeper : string; event : Keeper_approval.Audit.event }
   | Workspace_agent_signal of { agent : string }
-  | Workspace_messages of {
-      request_id : string;
-      mention_delivery : Masc_domain.message_mention_delivery;
-    }
 
 let ( let* ) = Option.bind
 let field fields name = List.assoc_opt name fields
@@ -84,21 +68,10 @@ let dataset fields =
       Some (Dataset value)
 ;;
 
-let valid_payload reader payload =
-  match reader (Yojson.Safe.to_string payload) with
-  | _ -> true
-  | exception (Atdgen_runtime.Oj_run.Error _ | Yojson.Json_error _) -> false
-;;
-
-let agent_core fields wire change valid =
+let agent_core fields wire =
   let* actual = text fields "event_type" in
-  let* payload = field fields "payload" in
-  if not (String.equal actual wire && timestamp fields && valid payload) then None
-  else
-    let keeper = text fields "agent_name" in
-    match keeper with
-    | Some _ -> Some (Agent_core { keeper; change })
-    | None -> None
+  let* keeper = text fields "agent_name" in
+  if String.equal actual wire && timestamp fields then Some (Agent_core { keeper }) else None
 ;;
 
 let telemetry_sample fields =
@@ -146,16 +119,10 @@ let of_fields fields =
   match kind with
   | value when String.equal value Workspace_dataset_event.event_type -> dataset fields
   | value when String.equal value Schedule_invalidation_event.event_type -> Some (Store Schedule)
-  | value when String.equal value Pending_confirm_invalidation_event.event_type -> Some (Store Pending_confirms)
   | value when String.equal value Goal_projection_broadcast.changed_event -> Some (Store Goals)
   | value when String.equal value Runtime_config_changed_event.event_type -> Some (Store Runtime_config)
   | value when String.equal value Skill_catalog_published_event.event_type -> Some (Store Skill_catalog)
   | value when String.equal value Lane_addon_exports_broadcast.changed_event -> Some (Store Lane_addon_exports)
-  | "workspace_message_delivery_changed" ->
-      let* request_id = text fields "request_id" in
-      let* raw_delivery = text fields "mention_delivery" in
-      let* mention_delivery = Masc_domain.message_mention_delivery_of_string_opt raw_delivery in
-      Some (Workspace_messages {request_id; mention_delivery})
   | value when String.equal value Gate_connector_changed_event.event_type ->
       Option.map (fun connector -> Connector connector) (text fields "connector")
   | "keeper_phase_changed" ->
@@ -190,25 +157,15 @@ let of_fields fields =
   | "gate_external_mode_changed" -> Some (Gate External_mode)
   | value when String.equal value Lane_addon_ask_broadcast.asks_changed_event ->
       Option.map (fun declaration -> Gate (Installation_asks declaration)) (text fields "declaration_id")
-  | value when Sse_event.Board_event.is_board_kind value -> Some Board
-  | "agent_core:agent_started" ->
-      agent_core fields "agent_started" Started (valid_payload Sse_event.Json.agent_started_payload_of_string)
-  | "agent_core:agent_completed" ->
-      agent_core fields "agent_completed" Completed (valid_payload Sse_event.Json.agent_completed_payload_of_string)
-  | "agent_core:agent_failed" ->
-      agent_core fields "agent_failed" Failed (valid_payload Sse_event.Json.agent_failed_payload_of_string)
-  | "agent_core:agent_cancelled" ->
-      agent_core fields "agent_cancelled" Cancelled (valid_payload Sse_event.Json.agent_cancelled_payload_of_string)
-  | "agent_core:agent_yielded" ->
-      agent_core fields "agent_yielded" Yielded (valid_payload Sse_event.Json.agent_yielded_payload_of_string)
-  | "agent_core:agent_input_required" ->
-      agent_core fields "agent_input_required" Input_required (valid_payload Sse_event.Json.agent_input_required_payload_of_string)
-  | "agent_core:tool_called" ->
-      agent_core fields "tool_called" Tool_called (valid_payload Sse_event.Json.tool_called_payload_of_string)
-  | "agent_core:tool_completed" ->
-      agent_core fields "tool_completed" Tool_completed (valid_payload Sse_event.Json.tool_completed_payload_of_string)
-  | "agent_core:turn_completed" ->
-      agent_core fields "turn_completed" Turn_completed (valid_payload Sse_event.Json.turn_completed_payload_of_string)
+  | "agent_core:agent_started" -> agent_core fields "agent_started"
+  | "agent_core:agent_completed" -> agent_core fields "agent_completed"
+  | "agent_core:agent_failed" -> agent_core fields "agent_failed"
+  | "agent_core:agent_cancelled" -> agent_core fields "agent_cancelled"
+  | "agent_core:agent_yielded" -> agent_core fields "agent_yielded"
+  | "agent_core:agent_input_required" -> agent_core fields "agent_input_required"
+  | "agent_core:tool_called" -> agent_core fields "tool_called"
+  | "agent_core:tool_completed" -> agent_core fields "tool_completed"
+  | "agent_core:turn_completed" -> agent_core fields "turn_completed"
   | "agent_core_telemetry_sample" -> telemetry_sample fields
   | _ -> None
 ;;
@@ -217,10 +174,6 @@ let of_notification fields =
   if List.exists (fun (key, _) -> not (List.mem key ["jsonrpc"; "method"; "params"])) fields
   then None
   else match field fields "jsonrpc", text fields "method", field fields "params" with
-    | Some (`String "2.0"), Some "notifications/board", Some (`Assoc params)
-      when unique_fields params ->
-        let decoded = of_fields params in
-        if decoded = Some Board then decoded else None
     | Some (`String "2.0"), Some "notifications/tools/list_changed", None -> Some (Store Tools)
     | _, _, _ -> None
 ;;
@@ -241,9 +194,7 @@ let subscribe ~sw ~base_path ?observer_instance_id notify =
       ?observer_instance_id (fun event -> Option.iter notify (of_event event)) in
   let unsubscribe_gaps = Telemetry_coverage_gap.subscribe_changed (fun change ->
     if String.equal canonical_masc_root change.canonical_masc_root then
-      notify (Telemetry_gap {
-        source = Telemetry_unified_source.source_of_string change.source;
-        keeper = change.keeper_name })) in
+      notify Telemetry_gap) in
   let unsubscribe_tools = Keeper_tool_call_log.subscribe_written (fun change ->
     if String.equal canonical_masc_root change.canonical_masc_root then
       notify (Keeper_tool_call {keeper = change.keeper_name})) in
@@ -253,10 +204,7 @@ let subscribe ~sw ~base_path ?observer_instance_id notify =
   let unsubscribe_agents = Workspace_agent_record.subscribe_signal_changed (fun change ->
     if String.equal canonical_masc_root change.canonical_masc_root then
       notify (Workspace_agent_signal {agent = change.agent_name})) in
-  let unsubscribe_board_attention = Keeper_board_attention_change.subscribe (fun change ->
-    if String.equal canonical_masc_root change.canonical_masc_root then
-      notify (Board_attention {keeper = change.keeper_name; source = change.source})) in
   Eio.Switch.on_release sw (fun () ->
     unsubscribe (); unsubscribe_gaps (); unsubscribe_tools (); unsubscribe_audits ();
-    unsubscribe_agents (); unsubscribe_board_attention ())
+    unsubscribe_agents ())
 ;;

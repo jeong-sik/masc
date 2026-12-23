@@ -15,7 +15,6 @@ import type {
   RuntimeAssignment,
   RuntimeLaneSnapshot,
   RuntimeResolution,
-  SetupAccountEmail,
 } from './types'
 import { standingOf, UNVERIFIED } from './runtime-standing.test-fixture'
 import { tokenTotals } from './quotas-tokens-model'
@@ -297,8 +296,8 @@ describe('quota-scope-view', () => {
         last_success: null,
       },
     ]
-    const accountEmails = new Map<string, SetupAccountEmail>([
-      ['codex_b', { integration_id: 'codex_b', state: 'read', email: 'ops-b@example.com', plan: ['plus'] }],
+    const accountEmails = new Map([
+      ['codex_b', 'ops-b@example.com'],
     ])
 
     const enriched = enrichQuotaScopes({

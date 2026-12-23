@@ -156,7 +156,7 @@ export type KeeperGroupCopyKey = keyof typeof KEEPER_GROUP_COPY
 export const KEEPER_SEGMENT_COPY = Object.freeze({
   'work-sandbox': { ko: '작업 · 샌드박스', en: 'Work & Sandbox' },
   files: { ko: '파일', en: 'Files' },
-  config: { ko: '런타임 설정', en: 'Runtime Config' },
+  config: { ko: 'Keeper 설정', en: 'Keeper settings' },
   prompt: { ko: '프롬프트', en: 'Prompt' },
   connections: { ko: '외부 연결 · 시크릿', en: 'Connections & Secrets' },
 } as const satisfies Record<string, BilingualCopy>)

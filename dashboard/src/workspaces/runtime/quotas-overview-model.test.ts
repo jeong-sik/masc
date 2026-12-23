@@ -13,7 +13,6 @@ import type {
   RuntimeAssignment,
   RuntimeLaneSnapshot,
   RuntimeResolution,
-  SetupAccountEmail,
 } from './types'
 import { standingOf, UNVERIFIED } from './runtime-standing.test-fixture'
 import { classifyQuotaScope, RESET_WITHOUT_OBSERVATION } from './types'
@@ -77,7 +76,7 @@ function enrich(
     runtimes?: readonly RuntimeResolution[]
     lanes?: readonly RuntimeLaneSnapshot[]
     assignments?: readonly RuntimeAssignment[]
-    accountEmails?: ReadonlyMap<string, SetupAccountEmail>
+    accountEmails?: ReadonlyMap<string, string>
   } = {},
 ) {
   return enrichQuotaScopes({
@@ -209,9 +208,8 @@ describe('provider pool grouping and human naming', () => {
         windows: [],
       }),
     ]
-    const emails = new Map<string, SetupAccountEmail>([
-      ['claude_code_ac22c1f2', { integration_id: 'claude_code_ac22c1f2', state: 'read', email: 'alice@example.com', plan: ['max'] }],
-      ['claude_code_56b2b1e8', { integration_id: 'claude_code_56b2b1e8', state: 'not_read', cause: 'source_unavailable' }],
+    const emails = new Map([
+      ['claude_code_ac22c1f2', 'alice@example.com'],
     ])
     const enriched = enrich(scopes, { accountEmails: emails })
     const view = buildProviderPoolView(enriched, emails, NOW)
@@ -226,7 +224,7 @@ describe('provider pool grouping and human naming', () => {
 
     // Usable accounts first (89%, then 92%), exhausted account last; unnamed accounts number sequentially across active + silent.
     expect(cc.accounts.map((a) => a.scopeId)).toEqual(['s2', 's3', 's1'])
-    expect(cc.accounts[0]!.label).toBe('alice@example.com · max')
+    expect(cc.accounts[0]!.label).toBe('alice@example.com')
     expect(cc.accounts[1]!.label).toBe('계정 #2 · 로그인')
     expect(cc.accounts[2]!.label).toBe('계정 #1 · 로그인')
     expect(view.silent).toEqual([
@@ -271,7 +269,7 @@ describe('provider pool grouping and human naming', () => {
     ])
     const expectedPairs: ReadonlyArray<readonly [string, string, string]> = [
       ['s1', 'claude_code_f2458adc.claude-opus', 'Claude Code (계정 #1) · claude-opus'],
-      ['s2', 'claude_code_ac22c1f2.claude-opus', 'Claude Code (alice@example.com · max) · claude-opus'],
+      ['s2', 'claude_code_ac22c1f2.claude-opus', 'Claude Code (alice@example.com) · claude-opus'],
       ['s3', 'claude_code_56b2b1e8.claude-opus', 'Claude Code (계정 #2) · claude-opus'],
       ['s4', 'claude_code_99990000.claude-opus', 'Claude Code (계정 #3) · claude-opus'],
     ]
@@ -569,7 +567,7 @@ describe('display-only usage provenance', () => {
     expect(account.summaryObserved).toEqual({ at: NOW - 30, lastBeforeReset: false })
   })
 
-  it('exposes structured primaryLabel, planSummary, and window displayLabel without re-parsing', () => {
+  it('numbers accounts that share a login, and exposes the window displayLabel without re-parsing', () => {
     const scopes = [
       scope('cc-a', {
         credential_source: { kind: 'official_client_home', client: 'claude-code', home: '/a' },
@@ -598,28 +596,21 @@ describe('display-only usage provenance', () => {
         windows: [window({ utilization: { unit: 'percent', value: 15 } })],
       }),
     ]
-    const accountEmails = new Map<string, SetupAccountEmail>([
-      ['cc_a', { integration_id: 'cc_a', state: 'read', email: 'alice@example.com', plan: ['claude_max'] }],
-      ['cc_b', { integration_id: 'cc_b', state: 'read', email: 'alice@example.com', plan: ['claude_max'] }],
-      ['cc_c', { integration_id: 'cc_c', state: 'read', email: 'solo@example.com', plan: [] }],
+    const accountEmails = new Map([
+      ['cc_a', 'alice@example.com'],
+      ['cc_b', 'alice@example.com'],
+      ['cc_c', 'solo@example.com'],
     ])
     const view = buildProviderPoolView(enrich(scopes, { accountEmails }), accountEmails, NOW)
     const accounts = view.pools[0]!.accounts
     const byId = new Map(accounts.map((acc) => [acc.scopeId, acc]))
 
     expect(byId.get('cc-a')).toMatchObject({
-      primaryLabel: 'alice@example.com',
-      planSummary: 'max #1',
+      label: 'alice@example.com #1',
       bottleneckLabel: 'seven_day_overage_included (tier_b)',
       bottleneckDisplayLabel: '7일 추가 한도 (tier_b)',
     })
-    expect(byId.get('cc-b')).toMatchObject({
-      primaryLabel: 'alice@example.com',
-      planSummary: 'max #2',
-    })
-    expect(byId.get('cc-c')).toMatchObject({
-      primaryLabel: 'solo@example.com',
-      planSummary: null,
-    })
+    expect(byId.get('cc-b')?.label).toBe('alice@example.com #2')
+    expect(byId.get('cc-c')?.label).toBe('solo@example.com')
   })
 })

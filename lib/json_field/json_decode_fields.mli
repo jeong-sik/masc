@@ -68,7 +68,9 @@ type decode_error =
   | Element_error of { context : string; index : int; cause : decode_error }
 
 val decode_error_to_string : decode_error -> string
-(** Render a {!decode_error} into a human-readable diagnostic string. *)
+(** One sentence for a person. The field names of an {!Object_mismatch} come
+    from the refused text: control characters are escaped, each name is cut at
+    80 bytes and each group at eight names. *)
 
 (** Typed JSON field decoders returning {!decode_error} instead of erased
     strings so callers can dispatch on the failure kind without string matching. *)

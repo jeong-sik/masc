@@ -482,9 +482,8 @@ let test_boot_multi_account () =
         , {|{"enabled":false}|}
         , B.Config_unreadable {|auth_config_of_yojson fields mismatch (unknown=[enabled])|} )
       ; ( "a login client that does not decode"
-        , {|{"github":{"client_id":""}}|}
-        , B.Config_unreadable
-            {|auth_config_of_yojson: field "github" fields mismatch (missing=[redirect_uri])|} )
+        , {|{"github":{"client_id":"","redirect_uri":"https://masc.example/callback"}}|}
+        , B.Config_unreadable {|auth_config_of_yojson: field "github": field "client_id" is empty|} )
       ])
 ;;
 

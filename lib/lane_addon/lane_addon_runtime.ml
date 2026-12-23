@@ -3403,12 +3403,10 @@ let notify_activity ~config ~activity = Eio_context.run_on_owner_domain (fun () 
       then wake ~request:Refresh_sources e) m.entries)
 let find m args = let* id = text args "instance_id" in
   match Hashtbl.find_opt m.entries id with Some e -> Ok e | None -> Error "unknown active instance"
-let recovery_bindings m bindings =
-  let retained = List.filter (function
-    | `Assoc fields -> (match List.assoc_opt "instance_id" fields with
-        | Some (`String id) -> not (Hashtbl.mem m.recovering id) | _ -> true)
-    | _ -> true) bindings in
-  let pending = Hashtbl.to_seq_values m.recovering |> List.of_seq |> List.map (fun recovery ->
+(* The records of the cleanups this process is running. Each stands in place of
+   the stored record of the same instance. *)
+let recovery_bindings m =
+  Hashtbl.to_seq_values m.recovering |> List.of_seq |> List.map (fun recovery ->
     let fields,state = match recovery with
       | Cleaning fields -> fields,Lifecycle.Detaching (failed_in fields)
       | Publishing_cleanup publication -> publication.fields,Lifecycle.Detaching (failed_in publication.fields)
@@ -3418,19 +3416,32 @@ let recovery_bindings m bindings =
           fields,failed_after fields (Lifecycle.Cleanup_unconfirmed message)
       | Cleanup_commit_failed (publication,message) ->
           publication.fields,failed_after publication.fields (Lifecycle.Persistence_failed ("cleanup state persistence: " ^ message)) in
-    replace_state fields state) in
-  retained @ pending
-let retained_reading m (stored : Lane_addon_store.binding_reading) =
-  let parsed = split_retained (recovery_bindings m stored.readable) in
-  { parsed with faults = parsed.faults @ List.map fault_of_unreadable stored.unreadable }
+    replace_state fields state)
+(* The stored records, judged on the thread that read them: a store keeps the
+   record of every released instance, and judging them all on the owner domain
+   would hold its other fibers. *)
+type stored_reading = { judged : retained_reading; unreadable_files : retained_fault list }
+let judge_stored (stored : Lane_addon_store.binding_reading) =
+  { judged = split_retained stored.readable;
+    unreadable_files = List.map fault_of_unreadable stored.unreadable }
+let retained_reading m stored =
+  let not_recovering fields = match List.assoc_opt "instance_id" fields with
+    | Some (`String id) -> not (Hashtbl.mem m.recovering id) | _ -> true in
+  let recovering = split_retained (recovery_bindings m) in
+  { readable = List.filter (fun binding -> not_recovering binding.binding_fields) stored.judged.readable
+      @ recovering.readable;
+    faults = List.filter (fun fault -> not_recovering fault.fault_fields) stored.judged.faults
+      @ recovering.faults @ stored.unreadable_files }
 let read_retained_bindings m =
-  let* stored = offload (fun () -> Lane_addon_store.read_bindings m.store) in
+  let* stored = offload (fun () ->
+    Lane_addon_store.read_bindings m.store |> Result.map judge_stored) in
   Ok (retained_reading m stored)
 (* One instance's retained binding: only its file is read, with the same
    recovery overlay, so a cleanup in progress reads as it does in the whole
    reading. *)
 let read_retained_binding m ~instance_id =
-  let* stored = offload (fun () -> Lane_addon_store.read_binding m.store ~instance_id) in
+  let* stored = offload (fun () ->
+    Lane_addon_store.read_binding m.store ~instance_id |> Result.map judge_stored) in
   Ok (retained_reading m stored)
 let browser_service_status ~config ~access ~instance_id = Eio_context.run_on_owner_domain (fun () ->
   let root = store_directory config in
@@ -3481,8 +3492,10 @@ let historical m =
   Ok (without_live m reading)
 (* The record decoder the inventory applies to one retained binding file.
    [recovering] names the instances this process is still cleaning up; it only
-   changes the projected phase, never whether a record is read. *)
-let retained_inventory_instance ~recovering path json : (inventory_instance, retained_fault_reason) result =
+   changes the projected phase, never whether a record is read, so it is asked
+   of the decoded record and not of the decoder. *)
+let retained_inventory_instance path json
+  : (recovering:(string -> bool) -> inventory_instance, retained_fault_reason) result =
   let invalid result = Result.map_error (fun detail -> Record_invalid detail) result in
   let* () = invalid (unique_json json) in
   let* fields = match json with
@@ -3510,23 +3523,42 @@ let retained_inventory_instance ~recovering path json : (inventory_instance, ret
   let* configuration = match List.assoc_opt "configuration" fields with
     | None -> invalid (Error "missing retained configuration owner")
     | Some _ -> invalid (configuration_of_fields fields) in
-  let* state = invalid (lifecycle_of_fields fields) in
-  let state = match state with
-    | Lifecycle.Detached release -> Lifecycle.Detached release
-    | Lifecycle.Failed failed -> Lifecycle.Failed failed
-    | Lifecycle.Detaching previous when recovering instance_id ->
-        Lifecycle.Detaching previous
-    | Lifecycle.Attached | Lifecycle.Observing | Lifecycle.Detaching _ ->
-        Lifecycle.Failed (Lifecycle.failed Lifecycle.Previous_process) in
-  Ok {instance_id;incarnation;run_id;package_id;title;package_revision;ui_category;
-      configuration;presence=Retained;phase=Lifecycle.project state}
+  let* recorded = invalid (lifecycle_of_fields fields) in
+  Ok (fun ~recovering ->
+    let state = match recorded with
+      | Lifecycle.Detached release -> Lifecycle.Detached release
+      | Lifecycle.Failed failed -> Lifecycle.Failed failed
+      | Lifecycle.Detaching previous when recovering instance_id ->
+          Lifecycle.Detaching previous
+      | Lifecycle.Attached | Lifecycle.Observing | Lifecycle.Detaching _ ->
+          Lifecycle.Failed (Lifecycle.failed Lifecycle.Previous_process) in
+    {instance_id;incarnation;run_id;package_id;title;package_revision;ui_category;
+      configuration;presence=Retained;phase=Lifecycle.project state})
 let check_inventory_record ~path json =
-  match retained_inventory_instance ~recovering:(fun _ -> false) (Some path) json, json with
+  match retained_inventory_instance (Some path) json, json with
   | Ok _, _ -> Ok ()
   | Error _, `Assoc fields when owner_is_terminal (owner_of_fields fields) fields -> Ok ()
   | Error reason, _ -> Error (retained_fault_message reason)
+(* The stored records are decoded on the thread that read them, as
+   [read_retained_bindings] judges them. What this process holds, its live
+   workers and its cleanups, is then laid over the decoded records on the
+   owner domain. *)
 let inventory_at_root ~root =
-  let stored = offload (fun () -> Lane_addon_store.binding_inventory ~root) in
+  let decode path json =
+    Result.map_error (fun reason ->
+      let owner, terminal = match json with
+        | `Assoc fields -> let owner = owner_of_fields fields in owner, owner_is_terminal owner fields
+        | _ -> Owner_unreadable, false in
+      { issue_path = Option.value ~default:root path; issue_owner = owner;
+        issue_terminal = terminal; issue_reason = reason })
+      (retained_inventory_instance path json) in
+  let stored, decoded = offload (fun () ->
+    let stored = Lane_addon_store.binding_inventory ~root in
+    stored, List.map (fun (path,json) ->
+      let named = match json with
+        | `Assoc fields -> Result.to_option (text fields "instance_id")
+        | _ -> None in
+      named, decode (Some path) json) stored.records) in
   let manager = Hashtbl.find_opt managers root in
   let live = match manager with
     | None -> []
@@ -3535,28 +3567,22 @@ let inventory_at_root ~root =
           package_id=e.package.id; title=e.package.title; package_revision=e.package.revision;
           ui_category=e.package.ui_category;
           configuration=e.configuration; presence=Live; phase=phase_of e }) in
-  let pending = match manager with None -> [] | Some m -> recovery_bindings m [] in
-  let records = List.filter (fun (_,json) -> match manager,json with
-    | Some m,`Assoc fields -> (match text fields "instance_id" with
-        | Ok id -> not (Hashtbl.mem m.recovering id) | Error _ -> true)
-    | None,_ | Some _,_ -> true) stored.records in
-  let decode = retained_inventory_instance
-    ~recovering:(fun instance_id -> Option.exists (fun m -> Hashtbl.mem m.recovering instance_id) manager) in
-  let owner_of_json = function `Assoc fields -> owner_of_fields fields | _ -> Owner_unreadable in
+  let is_live instance_id = Option.exists (fun m -> Hashtbl.mem m.entries instance_id) manager in
+  let recovering instance_id = Option.exists (fun m -> Hashtbl.mem m.recovering instance_id) manager in
+  let pending = match manager with
+    | None -> []
+    | Some m -> List.map (decode None) (recovery_bindings m) in
   let stored_issues = List.map (fun (path, detail) ->
     { issue_path = path; issue_owner = Owner_unreadable; issue_terminal = false;
       issue_reason = Store_unreadable detail }) stored.issues in
-  let retained,issues = List.fold_left (fun (values,issues) (path,json) ->
-    match decode path json with
-    | Error reason ->
-        let owner = owner_of_json json in
-        let terminal = match json with `Assoc fields -> owner_is_terminal owner fields | _ -> false in
-        values,{ issue_path = Option.value ~default:root path; issue_owner = owner;
-                 issue_terminal = terminal; issue_reason = reason }::issues
-    | Ok value when List.exists (fun (current : inventory_instance) ->
-        current.instance_id=value.instance_id) live -> values,issues
-    | Ok value -> value::values,issues) ([],stored_issues) (List.map (fun (path,json) -> Some path,json) records
-      @ List.map (fun json -> None,json) pending) in
+  let records = List.filter_map (fun (named, record) ->
+    if Option.exists recovering named then None else Some record) decoded in
+  let retained,issues = List.fold_left (fun (values,issues) -> function
+    | Error issue -> values,issue::issues
+    | Ok instance ->
+        let value : inventory_instance = instance ~recovering in
+        if is_live value.instance_id then values,issues else value::values,issues)
+    ([],stored_issues) (records @ pending) in
   {owner_present=Option.is_some manager;
    instances=List.sort (fun (a : inventory_instance) b -> String.compare a.instance_id b.instance_id) (live @ retained);
    issues=List.sort_uniq Stdlib.compare issues; complete=stored.complete && issues=[];applications=[]}

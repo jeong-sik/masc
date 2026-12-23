@@ -1,6 +1,7 @@
-(** Single-SSOT 3-tier terminal-safe keymap driving dispatch, priority-fitted
-    footer hints, dynamic [?] help groups, [Ctrl+K] palette commands, and
-    deterministic Markdown reference generation.
+(** The TUI's keys by scope, for dispatch, footer hints, [?] help groups,
+    [Ctrl+K] palette commands and the Markdown reference. A few keys that mean
+    something on one screen only are dispatched by [Update_key_hotkeys]; those
+    are added to the help by hand, so a new one there needs its line here.
 
     Design invariants:
     - Zero collisions within any {!scope}.

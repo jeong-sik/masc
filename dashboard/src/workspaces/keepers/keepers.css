@@ -1859,9 +1859,23 @@
   min-width: 0;
 }
 
+/* The whole name: two tools of one connector can differ only at the end. */
+.kp-approval .ap-fast-tool {
+  max-width: none;
+  overflow: visible;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 .kp-approval-note {
   color: var(--fg-2);
+  white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+.kp-call-gap {
+  margin-inline: var(--sp-1);
+  color: var(--warn);
 }
 
 /* The card itself is the request, so its label is for screen readers only. */

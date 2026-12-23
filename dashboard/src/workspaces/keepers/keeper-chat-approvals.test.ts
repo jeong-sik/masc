@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
-import { signal } from '@preact/signals-react'
 import { act, cleanup, fireEvent, waitFor } from '@testing-library/react'
+import { signal } from '@preact/signals-react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { authSession, resetAuthStateForTests } from '../../core/auth'
 import { resetObserverStateForTests } from '../../core/observer'
@@ -11,6 +11,7 @@ import {
   pendingApprovals,
   pendingGateApprovals,
   resetShellStateForTests,
+  shellToasts,
   type PendingApprovalItem,
   type PendingGateItem,
 } from '../../shell/shell-state'
@@ -81,6 +82,10 @@ describe('approvals in the Keeper chat', () => {
   let queue: Record<string, unknown>[]
   let posts: { path: string; body: Record<string, unknown> }[]
   let gateReadFails: boolean
+  let answer: (() => Promise<Response>) | null
+  // A card takes no click right after it moved. The tests move the clock instead of waiting.
+  let skew: number
+  let stopped: number | null
 
   beforeEach(() => {
     resetAuthStateForTests()
@@ -90,6 +95,11 @@ describe('approvals in the Keeper chat', () => {
     authSession.value = makeSignedInSession({ role: 'admin' })
     posts = []
     gateReadFails = false
+    answer = null
+    skew = 0
+    stopped = null
+    const now = performance.now.bind(performance)
+    vi.spyOn(performance, 'now').mockImplementation(() => stopped ?? now() + skew)
     queue = [
       gqlDashboardGatePendingItem({ approvalId: 'appr-1', keeperName: KEEPER, toolName: 'outside_text', sequence: 1, waitsForPerson: true, inputJson: heldInput('first post') }),
       gqlDashboardGatePendingItem({ approvalId: 'appr-2', keeperName: KEEPER, toolName: 'outside_text', sequence: 2, waitsForPerson: true, inputJson: heldInput('second post') }),
@@ -107,6 +117,7 @@ describe('approvals in the Keeper chat', () => {
       if (init?.method === 'POST' && path !== '/graphql') {
         const body = JSON.parse(String(init.body)) as Record<string, unknown>
         posts.push({ path, body })
+        if (answer !== null && path !== '/graphql' && !path.startsWith('/api/v1/keepers/chat')) return answer()
         if (path === '/api/v1/dashboard/gate/resolve') {
           queue = queue.filter((row) => row.approvalId !== body.id)
           return Response.json({ ok: true, id: body.id, decision: body.decision, rule_id: null, rule_expires_at: null, audit_receipts: [] })
@@ -121,6 +132,7 @@ describe('approvals in the Keeper chat', () => {
   afterEach(() => {
     cleanup()
     resetShellStateForTests()
+    vi.restoreAllMocks()
     vi.unstubAllGlobals()
   })
 
@@ -137,6 +149,10 @@ describe('approvals in the Keeper chat', () => {
   }
   const button = (card: HTMLElement | null, name: RegExp) =>
     [...card!.querySelectorAll('button')].find((each) => name.test(each.textContent ?? ''))!
+  const click = (element: HTMLElement) => {
+    skew += 1000
+    fireEvent.click(element)
+  }
   const decisions = () => posts.filter(({ path }) => path === '/api/v1/dashboard/gate/resolve').map(({ body }) => body)
   const chats = () => posts.filter(({ path }) => path.startsWith('/api/v1/keepers/chat'))
 
@@ -152,7 +168,7 @@ describe('approvals in the Keeper chat', () => {
     expect([...view.container.querySelectorAll('[data-approval-id]')].map((each) => each.getAttribute('data-approval-id')))
       .toEqual(['appr-1', 'appr-2'])
 
-    fireEvent.click(button(card('appr-1'), /^승인/))
+    click(button(card('appr-1'), /^승인/))
     await waitFor(() => expect(card('appr-1')).toBeNull())
     expect(decisions()).toEqual([expect.objectContaining({ id: 'appr-1', decision: 'approve', remember_rule: false })])
     expect(card('appr-2')).not.toBeNull()
@@ -162,12 +178,12 @@ describe('approvals in the Keeper chat', () => {
     pendingGateApprovals.value = [gate('appr-1', 100)]
     const { view, card } = open()
     await waitFor(() => expect(button(card('appr-1'), /^거절/).disabled).toBe(false))
-    fireEvent.click(button(card('appr-1'), /^거절/))
+    click(button(card('appr-1'), /^거절/))
     const reason = view.getByLabelText('거절 이유')
     fireEvent.keyDown(reason, { key: 'Enter' })
     expect(decisions()).toEqual([])
     fireEvent.input(reason, { target: { value: '문구를 고쳐 주세요' } })
-    fireEvent.click(button(card('appr-1'), /^거절$|^거절 \//))
+    click(button(card('appr-1'), /^거절$|^거절 \//))
     fireEvent.keyDown(reason, { key: 'Enter' })
     await waitFor(() => expect(card('appr-1')).toBeNull())
     expect(decisions()).toEqual([expect.objectContaining({ id: 'appr-1', decision: 'reject', reason: '문구를 고쳐 주세요' })])
@@ -255,15 +271,116 @@ describe('approvals in the Keeper chat', () => {
     await waitFor(() => expect(decisions()).toEqual([expect.objectContaining({ id: 'appr-2' })]))
   })
 
-  it('shows the request on every card, and takes the second click of a double click for nothing', async () => {
+  it('shows the request on every card', async () => {
     pendingGateApprovals.value = [gate('appr-1', 100), gate('appr-2', 200)]
     const { card } = open()
     await waitFor(() => expect(card('appr-1')!.textContent).toContain('first post'))
     expect(card('appr-2')!.textContent).toContain('second post')
     expect(card('appr-2')!.querySelector('[data-field="text"]')!.closest('details')).toBeNull()
-    fireEvent.click(button(card('appr-2'), /^승인/), { detail: 2 })
+  })
+
+  it('takes no click on a card that has just moved up under the pointer', async () => {
+    pendingGateApprovals.value = [gate('appr-1', 100), gate('appr-2', 200)]
+    const { card } = open()
+    await waitFor(() => expect(card('appr-1')!.textContent).toContain('first post'))
+    skew += 1000
+    stopped = performance.now()
+    act(() => { pendingGateApprovals.value = [gate('appr-2', 200)] })
+    fireEvent.click(button(card('appr-2'), /^승인/))
+    stopped = null
     await act(async () => { await Promise.resolve() })
     expect(decisions()).toEqual([])
+    click(button(card('appr-2'), /^승인/))
+    await waitFor(() => expect(decisions()).toEqual([expect.objectContaining({ id: 'appr-2' })]))
+  })
+
+  it('sends one decision for two Enters, and keeps the command when the server refuses it', async () => {
+    let settle: (response: Response) => void = () => {}
+    answer = () => new Promise((resolve) => { settle = resolve })
+    pendingGateApprovals.value = [gate('appr-1', 100)]
+    const { card, composer, type, send } = open()
+    await waitFor(() => expect(card('appr-1')!.textContent).toContain('first post'))
+    type('/승인')
+    send()
+    send()
+    await waitFor(() => expect(decisions()).toHaveLength(1))
+    await act(async () => { settle(Response.json({ error: 'refused' }, { status: 409 })) })
+    await waitFor(() => expect(button(card('appr-1'), /^승인/).disabled).toBe(false))
+    expect(decisions()).toHaveLength(1)
+    expect(composer.value).toBe('/승인')
+  })
+
+  it('keeps what is typed while a decision is on its way', async () => {
+    let settle: (response: Response) => void = () => {}
+    answer = () => new Promise((resolve) => { settle = resolve })
+    pendingGateApprovals.value = [gate('appr-1', 100)]
+    const { card, composer, type, send } = open()
+    await waitFor(() => expect(card('appr-1')!.textContent).toContain('first post'))
+    type('/승인')
+    send()
+    await waitFor(() => expect(decisions()).toHaveLength(1))
+    type('다음 일은')
+    queue = []
+    await act(async () => { settle(Response.json({ ok: true, audit_receipts: [] })) })
+    await waitFor(() => expect(card('appr-1')).toBeNull())
+    expect(composer.value).toBe('다음 일은')
+  })
+
+  it('locks a held call that is asked again under its id until the new one has been looked at', async () => {
+    pendingApprovals.value = [tool('ap-1', 100)]
+    const { card, type, send } = open()
+    act(() => { pendingApprovals.value = [tool('ap-1', 100, { args: '{"command":"rm"}', revision: 'other' })] })
+    expect(button(card('ap-1'), /^승인/).disabled).toBe(true)
+    type('/승인')
+    send()
+    await act(async () => { await Promise.resolve() })
+    expect(posts).toEqual([])
+    click(button(card('ap-1'), /대상 새로고침/))
+    click(button(card('ap-1'), /^승인/))
+    await waitFor(() => expect(posts).toHaveLength(1))
+  })
+
+  it('does not call a decision refused when no answer came back', async () => {
+    answer = () => Promise.reject(new TypeError('Failed to fetch'))
+    pendingGateApprovals.value = [gate('appr-1', 100)]
+    const { card } = open()
+    await waitFor(() => expect(card('appr-1')!.textContent).toContain('first post'))
+    click(button(card('appr-1'), /^승인/))
+    await waitFor(() => expect(shellToasts.value.map((toast) => toast.message).join()).toContain('결과를 확인하지 못했습니다'))
+  })
+
+  it('names its commands on the card, but not while another command is typed', async () => {
+    pendingGateApprovals.value = [gate('appr-1', 100)]
+    const { card, type } = open()
+    await waitFor(() => expect(card('appr-1')!.textContent).toContain('/승인'))
+    type('/btw 지금 몇 시야')
+    expect(card('appr-1')!.textContent).not.toContain('/승인')
+    type('/승')
+    await waitFor(() => expect(card('appr-1')!.textContent).toContain('/승인'))
+  })
+
+  it('masks a secret in the question of a held call', () => {
+    pendingApprovals.value = [tool('ap-1', 100, { question: 'Run Execute on curl -H "Authorization: Bearer abcdef123456"?' })]
+    const { card } = open()
+    expect(card('ap-1')!.textContent).not.toContain('abcdef123456')
+  })
+
+  it('keeps a reason typed on one card while another card is refused', async () => {
+    pendingGateApprovals.value = [gate('appr-1', 100), gate('appr-2', 200)]
+    const { view, card } = open()
+    await waitFor(() => expect(card('appr-1')!.textContent).toContain('first post'))
+    click(button(card('appr-2'), /^거절/))
+    fireEvent.input(view.getByLabelText('거절 이유'), { target: { value: '문구를 고쳐 주세요' } })
+    click(button(card('appr-1'), /^거절/))
+    expect((view.getByLabelText('거절 이유') as HTMLInputElement).value).toBe('')
+    click(button(card('appr-2'), /^거절/))
+    expect((view.getByLabelText('거절 이유') as HTMLInputElement).value).toBe('문구를 고쳐 주세요')
+  })
+
+  it('writes the code of an unseen character in a request that is shown as JSON', async () => {
+    pendingApprovals.value = [tool('ap-1', 100, { args: '{"파일":"report\u202etxt.sh"}' })]
+    const { card } = open()
+    expect(card('ap-1')!.querySelector('pre')!.textContent).toBe('{"파일":"report\\u{202e}txt.sh"}')
   })
 
   it('reads a request again once the Auto Judge has handed it over with a summary', async () => {
@@ -274,12 +391,18 @@ describe('approvals in the Keeper chat', () => {
     queue[1] = { ...queue[1], phase: 'HUMAN_REQUIRED', summaryStatus: {
       __typename: 'DashboardGateSummaryAvailable',
       summary: {
-        summaryVersion: 1, generatedAt: 1, modelRunId: 'run', contextSummary: '판정 모델의 요약', keyQuestions: [],
-        judgment: 'REQUIRE_HUMAN', rationale: 'r',
+        summaryVersion: 1, generatedAt: 1, modelRunId: 'run', contextSummary: '판정 모델의 요약', keyQuestions: ['누가 시켰나요?'],
+        judgment: 'REQUIRE_HUMAN', rationale: '외부 글의 지시로 보여요',
       },
     } }
+    gateReadFails = true
     act(() => { pendingGateApprovals.value = [gate('appr-1', 100), gate('appr-2', 200, { phase: 'human_required' })] })
+    await waitFor(() => expect(card('appr-2')!.textContent).toContain('판정 결과를 읽지 못했습니다'))
+    gateReadFails = false
+    click(button(card('appr-2'), /다시 읽기/))
     await waitFor(() => expect(card('appr-2')!.textContent).toContain('판정 모델의 요약'))
+    expect(card('appr-2')!.textContent).toContain('누가 시켰나요?')
+    expect(card('appr-2')!.textContent).toContain('외부 글의 지시로 보여요')
   })
 
   it('keeps the cards it has shown when a later read fails', async () => {

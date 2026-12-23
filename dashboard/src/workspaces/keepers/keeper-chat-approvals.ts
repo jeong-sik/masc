@@ -11,16 +11,15 @@ import { html } from '../../lib/html'
 import {
   useEffect,
   useImperativeHandle,
+  useLayoutEffect,
   useRef,
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
-  type MouseEvent as ReactMouseEvent,
   type RefObject,
   type SyntheticEvent,
 } from 'react'
 import { batch } from '@preact/signals-react'
 import { mapRelayApprovalQueuePhase, readDashboardGateRaw, readRelaySummaryStatusData } from '../../api/dashboard-gate-read'
-import { MarkdownContent } from '../../components/common/markdown-renderer'
 import { TargetLockedAction, type TargetLockState } from '../../components/primitives/target-locked-action'
 import { authSession, canAccessAdmin, currentSessionEpoch, isEpochCurrent } from '../../core/auth'
 import { noticeNamesFor } from '../../core/observer-notice'
@@ -45,8 +44,8 @@ import {
   type PendingGateItem,
 } from '../../shell/shell-state'
 import { approvalRuleLabel } from '../lanes/patchbay-approval-labels'
-import { formatCallArguments } from './argument-fields'
-import { ApprovalInputPreview } from '../work/approval-input-preview'
+import { drawnText, formatCallArguments } from './argument-fields'
+import { ApprovalInputPreview, maskedApprovalInput } from '../work/approval-input-preview'
 import { outsideTextQuestion } from '../work/outside-text-question'
 
 // ── The composer commands ────────────────────────────────────────────────
@@ -57,6 +56,7 @@ export type ApprovalCommand =
   | { readonly kind: 'malformed'; readonly message: string }
 
 const APPROVAL_COMMAND = /^\/(승인|거절)(?:\s+([\s\S]+))?$/
+const OTHER_COMMAND = /^\s*\/[a-z]/i
 
 /** `/승인`, `/거절` and `/거절 <이유>`; null for any other text, which stays a message to the Keeper. */
 export function parseApprovalCommand(text: string): ApprovalCommand | null {
@@ -101,7 +101,8 @@ interface GateRequest {
   readonly effect: string | null
   readonly sources: readonly string[]
   readonly input: string | null
-  readonly summary: string | null
+  /** What the Auto Judge wrote for the person it handed the row to: its summary, its questions, its reason. */
+  readonly judge: readonly string[]
 }
 
 const GATE_REQUESTS_KEY = 'keeper-chat:gate-requests'
@@ -128,9 +129,10 @@ async function readGateRequests(signal: AbortSignal): Promise<Result<ReadonlyMap
   }
   const requests = new Map<string, GateRequest>()
   for (const row of queue.items) {
-    const input = row.inputJson || row.inputPreview || null
+    const input = row.inputJson || null
     const held = outsideTextQuestion(row.toolName, input)
-    const summary = row.summaryStatus ? readRelaySummaryStatusData(row.summaryStatus) : null
+    const status = row.summaryStatus ? readRelaySummaryStatusData(row.summaryStatus) : null
+    const judged = status?.__typename === 'DashboardGateSummaryAvailable' ? status.summary : null
     requests.set(row.approvalId, {
       sequence: row.sequence,
       phase: mapRelayApprovalQueuePhase(row.phase) ?? UNKNOWN_PHASE,
@@ -138,7 +140,7 @@ async function readGateRequests(signal: AbortSignal): Promise<Result<ReadonlyMap
       effect: held?.effect ?? null,
       sources: held?.sources ?? [],
       input: held?.args ?? input,
-      summary: summary?.__typename === 'DashboardGateSummaryAvailable' ? summary.summary.contextSummary : null,
+      judge: judged ? [judged.contextSummary, ...judged.keyQuestions, judged.rationale] : [],
     })
   }
   return ok(requests)
@@ -157,6 +159,10 @@ function loadGateRequests(): void {
 type Decision =
   | { readonly kind: 'approve' }
   | { readonly kind: 'deny'; readonly reason: string }
+
+/** No readable answer came back, so the server may have taken the decision. */
+const leavesOutcomeOpen = (error: ApiError): boolean =>
+  error.kind === 'network' || error.kind === 'timeout' || error.kind === 'decode'
 
 async function decideGate(item: PendingGateItem, tool: string, decision: Decision): Promise<boolean> {
   const epoch = currentSessionEpoch()
@@ -181,7 +187,9 @@ async function decideGate(item: PendingGateItem, tool: string, decision: Decisio
       unrecorded || decision.kind === 'deny' ? 'warning' : 'success',
     )
   } else {
-    pushShellToast(`${label} 실패: ${res.error.message}`, 'error')
+    pushShellToast(leavesOutcomeOpen(res.error)
+      ? `${label} 결과를 확인하지 못했습니다. 카드가 남아 있으면 다시 결정하세요: ${res.error.message}`
+      : `${label} 실패: ${res.error.message}`, 'error')
   }
   // A refusal can mean that someone else answered first, so the list is read again either way.
   void refreshPendingHitl(undefined, { sources: ['gate'] })
@@ -201,8 +209,9 @@ export interface KeeperChatApprovalsHandle {
   readonly run: (command: ApprovalCommand) => Promise<boolean>
 }
 
-/** The second click of a double click. The next card moves up under the pointer when one is answered. */
-const isRepeatClick = (event: ReactMouseEvent) => event.detail > 1
+// A card that is answered here or elsewhere lets the next one move up under the pointer, and a request that has
+// just been read makes its card taller. A click this soon after was aimed at what stood there before.
+const SETTLE_MS = 500
 
 function WaitedFor({ askedAt }: { readonly askedAt: number }) {
   useNowSecondsTicker()
@@ -251,7 +260,7 @@ export function KeeperChatApprovals(props: {
   const [sending, setSending] = useState<ReadonlySet<string>>(new Set())
   const sendingRef = useRef(new Set<string>())
   const [reasonFor, setReasonFor] = useState<string | null>(null)
-  const [reason, setReason] = useState('')
+  const [reasons, setReasons] = useState<Readonly<Record<string, string>>>({})
   const reasonInput = useRef<HTMLInputElement>(null)
   useEffect(() => {
     if (reasonFor !== null) reasonInput.current?.focus()
@@ -261,7 +270,7 @@ export function KeeperChatApprovals(props: {
   // command stays with the card that was on top when it began. Once that card is gone the command answers nothing
   // until it is typed again: a second Enter must not land on a request the operator has not read.
   // The draft outlives this component while another tab is open. A command that was already there on mount began in
-  // front of a card nobody remembers now, so it has no target: only a `/` typed after mount picks one.
+  // front of a card nobody remembers now, so it has no target: only a `/` that arrives after mount picks one.
   const top = rows[0]?.id ?? null
   const typing = props.draft.trimStart().startsWith('/')
   const [target, setTarget] = useState<string | null>(null)
@@ -272,7 +281,18 @@ export function KeeperChatApprovals(props: {
     setTarget(typing ? top : null)
   }, [typing])
   const command = parseApprovalCommand(props.draft)
-  const answers = typing ? target : top
+  // The card a command would answer now, for the hint on its buttons. `/help` and `/btw` are not on their way to one.
+  const answers = OTHER_COMMAND.test(props.draft) ? null : typing ? target : top
+
+  const layout = rows.map((row) => `${row.id}:${revisionOf(row)}:${requests?.get(row.id)?.phase}`).join(' ')
+  const movedAt = useRef(0)
+  useLayoutEffect(() => {
+    movedAt.current = performance.now()
+  }, [layout])
+  const press = (act: () => void) => () => {
+    if (performance.now() - movedAt.current >= SETTLE_MS) act()
+    else pushShellToast('카드가 방금 바뀌어 누른 것을 받지 않았습니다. 요청을 확인하고 다시 누르세요.', 'warning')
+  }
 
   const replaced = (row: ChatApproval) => (shownRevisions[row.id] ?? revisionOf(row)) !== revisionOf(row)
   const decide = async (row: ChatApproval, decision: Decision): Promise<boolean> => {
@@ -291,15 +311,11 @@ export function KeeperChatApprovals(props: {
   }
 
   const askReason = (id: string) => {
-    if (reasonFor === id) {
-      reasonInput.current?.focus()
-      return
-    }
-    setReason('')
-    setReasonFor(id)
+    if (reasonFor === id) reasonInput.current?.focus()
+    else setReasonFor(id)
   }
   const sendReason = (row: ChatApproval) => {
-    const text = reason.trim()
+    const text = (reasons[row.id] ?? '').trim()
     if (text === '') return
     void decide(row, { kind: 'deny', reason: text }).then((done) => {
       if (done) setReasonFor((open) => (open === row.id ? null : open))
@@ -361,7 +377,8 @@ export function KeeperChatApprovals(props: {
           const revision = revisionOf(row)
           const tool = row.kind === 'tool' ? row.item.tool || row.item.toolCallId : request?.tool ?? row.item.toolName
           const input = row.kind === 'tool' ? row.item.args : request?.input ?? null
-          const notes = row.kind === 'tool' ? [row.item.question, row.item.because] : [request?.summary ?? '']
+          const notes = row.kind === 'tool' ? [row.item.question, row.item.because] : request?.judge ?? []
+          const unreadRow = row.kind === 'gate' && request?.phase !== row.item.phase
           const busy = sending.has(row.id)
           const hint = answers === row.id && !mobile
           return html`
@@ -388,7 +405,7 @@ export function KeeperChatApprovals(props: {
                 ${({ locked }: TargetLockState) => html`
                   <div className="ap-fast-row">
                     <div className="ap-fast-summary">
-                      <code className="ap-fast-tool">${tool}</code>
+                      <code className="ap-fast-tool">${drawnText(tool)}</code>
                       ${request?.effect && html`<span>${approvalRuleLabel(request.effect)}</span>`}
                       ${row.askedAt !== null && html`<${WaitedFor} askedAt=${row.askedAt} />`}
                     </div>
@@ -398,9 +415,7 @@ export function KeeperChatApprovals(props: {
                           type="button"
                           className="btn-primary ap-fast-btn"
                           disabled=${locked || busy || revision === null}
-                          onClick=${(e: ReactMouseEvent) => {
-                            if (!isRepeatClick(e)) void decide(row, { kind: 'approve' })
-                          }}
+                          onClick=${press(() => void decide(row, { kind: 'approve' }))}
                         >
                           승인${hint && html` <kbd className="ap-kbd">/승인</kbd>`}
                         </button>
@@ -408,11 +423,10 @@ export function KeeperChatApprovals(props: {
                           type="button"
                           className="btn-ghost ap-fast-btn ap-fast-deny"
                           disabled=${locked || busy || revision === null}
-                          onClick=${(e: ReactMouseEvent) => {
-                            if (isRepeatClick(e)) return
+                          onClick=${press(() => {
                             if (row.kind === 'gate') askReason(row.id)
                             else void decide(row, { kind: 'deny', reason: '' })
-                          }}
+                          })}
                         >
                           거절${hint && html` <kbd className="ap-kbd">/거절</kbd>`}
                         </button>
@@ -427,8 +441,11 @@ export function KeeperChatApprovals(props: {
                         className="kp-input"
                         aria-label="거절 이유"
                         placeholder="거절 이유. Keeper가 읽습니다."
-                        value=${reason}
-                        onInput=${(e: SyntheticEvent) => setReason((e.currentTarget as HTMLInputElement).value)}
+                        value=${reasons[row.id] ?? ''}
+                        onInput=${(e: SyntheticEvent) => {
+                          const text = (e.currentTarget as HTMLInputElement).value
+                          setReasons((all) => ({ ...all, [row.id]: text }))
+                        }}
                         onKeyDown=${(e: ReactKeyboardEvent) => {
                           if (isImeComposing(e)) return
                           if (e.key === 'Enter') {
@@ -444,30 +461,30 @@ export function KeeperChatApprovals(props: {
                       <button
                         type="button"
                         className="btn-ghost ap-fast-btn ap-fast-deny"
-                        disabled=${busy || reason.trim() === ''}
-                        onClick=${() => sendReason(row)}
+                        disabled=${busy || (reasons[row.id] ?? '').trim() === ''}
+                        onClick=${press(() => sendReason(row))}
                       >거절 보내기</button>
                       <button type="button" className="btn-ghost ap-fast-btn" onClick=${() => setReasonFor(null)}>취소</button>
                     </div>
                   `}
                 `}
               <//>
-              ${row.kind === 'gate' && request === undefined && (readFailure
+              ${unreadRow && (readFailure
                 ? html`
                     <div className="ap-error" role="alert">
-                      요청 내용을 읽지 못했습니다: ${readFailure.message}
+                      ${request ? '판정 결과를' : '요청 내용을'} 읽지 못했습니다: ${readFailure.message}
                       <button type="button" className="btn-ghost ap-fast-btn" onClick=${loadGateRequests}>다시 읽기</button>
                     </div>
                   `
-                : html`<div className="kp-block-status" role="status">요청 내용을 읽는 중…</div>`)}
-              ${notes.map((note, i) => note && html`<${MarkdownContent} key=${i} class="kp-approval-note" text=${note} />`)}
+                : html`<div className="kp-block-status" role="status">${request ? '판정 결과를' : '요청 내용을'} 읽는 중…</div>`)}
+              ${notes.map((note, i) => note && html`<div key=${i} className="kp-approval-note">${drawnText(maskedApprovalInput(note))}</div>`)}
               ${request && request.sources.length > 0 && html`
                 <div className="kp-block-status">이 대화에서 읽은 글: ${request.sources.join(' · ')}</div>
               `}
               ${input && html`
                 <div className="kp-approval-request">
                   <${ApprovalInputPreview} source=${input} label="요청 내용" testId="chat-approval-input"
-                    formatMasked=${formatCallArguments} />
+                    formatMasked=${formatCallArguments} drawRaw=${drawnText} />
                 </div>
               `}
             </li>

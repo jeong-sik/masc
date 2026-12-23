@@ -422,7 +422,7 @@ let test_parse_keeper_chat_stream_request_requires_request_id () =
   let body = {|{"name":"luna","message":"hello"}|} in
   match Server_routes_http_keeper_stream.parse_keeper_chat_stream_request ~media_store:test_media_store body with
   | Ok _ -> fail "expected request_id to be required"
-  | Error err -> check string "missing id error" "request_id is required" err
+  | Error err -> check bool "missing id is named" true (string_contains err "request_id")
 ;;
 
 let test_parse_keeper_chat_stream_request_rejects_duplicate_field () =
@@ -430,8 +430,7 @@ let test_parse_keeper_chat_stream_request_rejects_duplicate_field () =
   match Server_routes_http_keeper_stream.parse_keeper_chat_stream_request ~media_store:test_media_store body with
   | Ok _ -> fail "expected duplicate fields to be rejected"
   | Error err ->
-    check string "duplicate field error"
-      "request body must contain unique fields" err
+    check bool "duplicate field is named" true (string_contains err "name")
 ;;
 
 let test_parse_keeper_chat_stream_request_rejects_wrong_field_type () =

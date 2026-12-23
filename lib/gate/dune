@@ -115,4 +115,5 @@
   ; open (Masc_sqlite3, #36195).
   masc.sqlite_file
   masc_process
-  masc.json_encode))
+  masc.json_encode
+  masc.json_field))

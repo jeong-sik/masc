@@ -2,21 +2,6 @@
 
 open Result.Syntax
 
-let fields ~what = function
-  | `Assoc fields -> Ok fields
-  | _ -> Error (what ^ " must be a JSON object")
-;;
-
-let exact ~what ~keys fields =
-  match
-    List.find_opt (fun (key, _) -> not (List.mem key keys)) fields,
-    List.find_opt (fun key -> not (List.mem_assoc key fields)) keys
-  with
-  | Some (key, _), _ -> Error (Printf.sprintf "%s has an unknown key %S" what key)
-  | None, Some key -> Error (Printf.sprintf "%s is missing %S" what key)
-  | None, None -> Ok ()
-;;
-
 let field ~what key fields decode =
   match List.assoc_opt key fields with
   | Some json -> decode json |> Result.map_error (fun detail -> Printf.sprintf "%s.%s %s" what key detail)
@@ -65,8 +50,7 @@ let group_keys = [ "models"; "label"; "system_prompt"; "web_tools"; "max_output_
 
 let panel_group_of_yojson json : (Fusion_policy.panel_group, string) result =
   let what = "panel group" in
-  let* fields = fields ~what json in
-  let* () = exact ~what ~keys:group_keys fields in
+  let* fields = Json_decode_fields.object_fields ~context:what ~required:group_keys json in
   let* models = field ~what "models" fields (list string) in
   let* label = field ~what "label" fields string in
   let* system_prompt = field ~what "system_prompt" fields string in
@@ -80,8 +64,7 @@ let judge_keys = [ "model"; "label"; "system_prompt"; "web_tools"; "max_output_t
 
 let judge_spec_of_yojson json : (Fusion_policy.judge_spec, string) result =
   let what = "judge" in
-  let* fields = fields ~what json in
-  let* () = exact ~what ~keys:judge_keys fields in
+  let* fields = Json_decode_fields.object_fields ~context:what ~required:judge_keys json in
   let* jmodel = field ~what "model" fields string in
   let* jlabel = field ~what "label" fields string in
   let* jsystem_prompt = field ~what "system_prompt" fields string in
@@ -112,8 +95,7 @@ let preset_keys =
 
 let preset_of_yojson json : (Fusion_policy.preset, string) result =
   let what = "preset" in
-  let* fields = fields ~what json in
-  let* () = exact ~what ~keys:preset_keys fields in
+  let* fields = Json_decode_fields.object_fields ~context:what ~required:preset_keys json in
   let* name = field ~what "name" fields string in
   let* panels = field ~what "panels" fields (list panel_group_of_yojson) in
   let* judge = field ~what "judge" fields string in

@@ -112,15 +112,10 @@ let to_yojson secret =
 ;;
 
 (* No reason repeats what was read: it may be a value. *)
-let fields names json =
-  match json with
-  | `Assoc fields
-    when List.equal
-           String.equal
-           (List.sort String.compare names)
-           (List.sort String.compare (List.map fst fields)) ->
-    Ok (fun name -> List.assoc name fields)
-  | _ -> Error ("a row must have exactly: " ^ String.concat ", " names)
+let fields required json =
+  match Json_decode_fields.object_fields ~context:"secret" ~required json with
+  | Ok fields -> Ok (fun name -> List.assoc name fields)
+  | Error (_ : string) -> Error ("a row must have exactly: " ^ String.concat ", " required)
 ;;
 
 let text name = function

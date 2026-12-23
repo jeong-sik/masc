@@ -897,6 +897,15 @@ let all =
       ~category:Memory
       "Rendered current facts size in bytes that triggers a Keeper memory molt"
   ; shipped_file_setting
+      ~range:(int_range ~min:1 ())
+      ~effective:(Reader (fun () -> display_int (Env_config_keeper.KeeperMemoryOs.read_max_turns ())))
+      ~env_name:Env_config_keeper.KeeperMemoryOs.read_max_turns_env_key
+      ~toml_key:Env_config_keeper.KeeperMemoryOs.read_max_turns_toml_key
+      ~value_kind:(Integer Number_unit.Count)
+      ~consumers:[ "Env_config_keeper.KeeperMemoryOs"; "Librarian questions" ]
+      ~category:Memory
+      "Most unread turns one Librarian question carries; the rest are asked right after"
+  ; shipped_file_setting
       ~effective:(Reader (fun () -> display_bool (Env_config_keeper.KeeperWikiContents.enabled ())))
       ~env_name:Env_config_keeper.KeeperWikiContents.enabled_env_key
       ~toml_key:Env_config_keeper.KeeperWikiContents.enabled_toml_key

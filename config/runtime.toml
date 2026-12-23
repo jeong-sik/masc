@@ -155,6 +155,12 @@ telemetry_max_bytes = 52428800
 # next fixed bound above it. judge, the model scripts/memory_os_judge_eval.py
 # asks, also belongs in this table.
 facts_max_bytes = 524288
+# Most unread turns one Librarian question carries, a positive integer; the
+# turns left are asked right after its commit. Over 6,328 readings from
+# 2026-11-25 to 2026-12-23 the Librarian wrote 17 to 21 facts per 100 turns
+# when it read up to 20 at a time, 11 at 21 to 60, 6 at 61 to 150 and 1 above
+# that. More than half of all turns had been read more than 20 at a time.
+read_max_turns = 20
 # Whether a Keeper turn's prompt carries what memory recall found.
 recall = true
 # Whether the Librarian extracts memory after each Keeper turn.

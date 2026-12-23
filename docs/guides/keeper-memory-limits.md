@@ -47,6 +47,22 @@ addition supersedes that removal. History can be incomplete before the
 cutover or where rows are unreadable. Absence does not establish that a
 fact never existed. See [recovery guidance](KEEPER-MEMORY-RECOVERY.md).
 
+## Turns in one Librarian question
+
+`[memory_os] read_max_turns` in runtime.toml is the most unread turns one
+Librarian question carries. The default, 20, is in the runtime.toml the build
+carries. A value that is not a positive integer is refused when the file loads.
+
+A Keeper with more unread turns is read in parts, oldest first. The next part
+is asked right after the part before it is committed, so no turn is skipped.
+Until the last part is committed, the working state covers only the turns read
+so far.
+
+A larger value reads a backlog in fewer calls. In the readings counted on
+2026-12-23, those of more than 20 turns wrote fewer facts from each turn. The
+counts are in
+[the Librarian RFC, §7.6](../rfc/RFC-librarian-call-only-proposes-and-one-writer-per-keeper-commits-in-one-line.md).
+
 ## Explicit memory writes
 
 Ordinary `keeper_memory_write` and `keeper_memory_retract` calls route directly to the

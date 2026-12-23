@@ -387,6 +387,12 @@ let asked_text (value : Machine.t) =
   | Idle _ | Resting _ | Refused_at_bottom _ | Stopped _ -> "no ask out"
 ;;
 
+(* What a writer that holds no refused range asks: the first part of what is
+   unread. *)
+let first_part () =
+  Printf.sprintf "%d units" (Env_config.KeeperMemoryOs.read_max_turns ())
+;;
+
 let late_answers () =
   Masc.Otel_metric_store.metric_value_or_zero
     Keeper_metrics.(to_string LibrarianLateAnswers)
@@ -884,7 +890,7 @@ let test_no_answer () =
    rests. *)
 let test_a_refusal_narrows () =
   let place, value = asking_place () in
-  check string "the first ask reads every unit" "all" (asked_text value);
+  check string "the first ask reads the first part" (first_part ()) (asked_text value);
   let refused value ask offered =
     let question = { (question place value) with offered } in
     Machine.decide place value ~at:300.0
@@ -896,7 +902,7 @@ let test_a_refusal_narrows () =
   let fresh = refused moved 1 { units = 4; head_items = 2 } in
   check string "a foreign result cannot park the new walk"
     "asking #2, holding: " (state_text fresh);
-  check string "its old refusal cannot narrow it" "all" (asked_text fresh);
+  check string "its old refusal cannot narrow it" (first_part ()) (asked_text fresh);
   let refreshed =
     Machine.decide place fresh ~at:300.5 (Declaration_changed (Some (declared [ wide ])))
   in
@@ -922,6 +928,53 @@ let test_a_refusal_narrows () =
       ~state:"resting, holding: " ~fiber:"cancel"
   in
   ()
+;;
+
+(* §7.6: a backlog is asked a part at a time. Each commit moves the read end
+   past its part only, and the next part is asked at once, so every turn is
+   read once and in order. *)
+let test_a_backlog_is_read_in_parts () =
+  Masc_test_deps.with_file_owned_values
+    [ Env_config.KeeperMemoryOs.read_max_turns_env_key, "2" ]
+  @@ fun () ->
+  let place = started_place () in
+  let turns = 5 in
+  for turn = 0 to turns - 1 do
+    close_turn place ~from:(turn * 64) ~until:((turn + 1) * 64)
+  done;
+  let rec read (value : Machine.t) parts =
+    if List.length parts > turns then fail "the backlog was asked again after it was read";
+    match value.state with
+    | Asking { asking = { asked = Read (Read_range width); ask; _ }; store } ->
+      let range =
+        match
+          Masc.Librarian_question_units.units ~turns_path:(turns_path place) ~width
+            (Store.tail store)
+        with
+        | Ok range -> range
+        | Error (_ : Masc.Librarian_question_units.units_error) ->
+          fail "the unread turns of the fixture were not read"
+      in
+      let last = List.fold_left (fun _ span -> span) range.head range.after in
+      let units = 1 + List.length range.after in
+      let question =
+        { (question place value) with
+          reach = Unread.reach last Whole
+        ; offered = { units; head_items = 1 }
+        }
+      in
+      read
+        (Machine.decide place value ~at:300.0
+           (ended value (Machine.Ticket.number ask) (answered question [])))
+        ((units, question.reach.line) :: parts)
+    | Idle _ -> List.rev parts
+    | Asking _ | Resting _ | Refused_at_bottom _ | Stopped _ ->
+      fail ("the backlog was not read: " ^ state_text value)
+  in
+  let parts = read (booted ~lane:(declared [ fast ]) place ~at:100.0) [] in
+  check (list int) "two turns at a time, then the one left" [ 2; 2; 1 ] (List.map fst parts);
+  let ends = List.map snd parts in
+  check (list int) "each part ends after the one before" (List.sort_uniq Int.compare ends) ends
 ;;
 
 (* {1 The bottom (§7.4)} *)
@@ -2492,10 +2545,10 @@ let test_adoption_history () =
      | `Missing | `Broken | `Earlier -> ());
     check int "only current size facts" (if same && refused then 1 else 0)
       (List.length (Masc.Librarian_bottom.known recovered.bottom With_memory next.id));
-    let asking =
+    let asked, asking =
       match Machine.fiber_change ~before:stopped ~after:recovered with
-      | Start ({ asked = Read (Read_range All); _ } as asking) -> asking
-      | _ -> fail "adoption must start a new full read of this fixture"
+      | Start ({ asked = Read (Read_range (Units _) as asked); _ } as asking) -> asked, asking
+      | _ -> fail "adoption must start a new read of this fixture from its first part"
     in
     let calls id keys =
       let known = Masc.Librarian_bottom.known asking.bottom With_memory id in
@@ -2524,7 +2577,7 @@ let test_adoption_history () =
     let another = Machine.Ticket.issue ~after:(Machine.Ticket.number asking.ask - 1) in
     let late ask =
       let result : Machine.ended =
-        Read_ended { asked = Read_range All; result = answered next [ Add (stated owner) ] }
+        Read_ended { asked; result = answered next [ Add (stated owner) ] }
       in
       let held = Machine.decide place recovered ~at:321.0 (Ask_ended { ask; result }) in
       check (pair string string) "the new position is untouched" committed
@@ -2738,7 +2791,7 @@ let test_restart_forgets_widths_and_size_facts () =
   replace_turn_log place ~id:other_log ~until:32;
   let restarted, answer = restart place narrowed ~observed:other_log in
   check string "the restart" "done" (act_text answer);
-  check string "reads every unit again" "all" (asked_text restarted);
+  check string "reads from the first part again" (first_part ()) (asked_text restarted);
   check string "and forgets how the last ask ended" "none" (last_read_text restarted);
   let place, value = asking_place () in
   let alone =
@@ -2750,7 +2803,7 @@ let test_restart_forgets_widths_and_size_facts () =
   let restarted, answer = restart place alone ~observed:other_log in
   check string "the restart at the bottom" "done" (act_text answer);
   check int "holds no fact" 0 (facts_held restarted With_memory + facts_held restarted Alone);
-  check string "and reads every unit" "all" (asked_text restarted)
+  check string "and reads the first part" (first_part ()) (asked_text restarted)
 ;;
 
 (* A file that cannot be read now says nothing of the condition: the act is
@@ -3643,6 +3696,7 @@ let () =
         ; test_case "empty results across cuts" `Quick test_empty_results_across_cuts
         ; test_case "no answer" `Quick test_no_answer
         ; test_case "a refusal narrows" `Quick test_a_refusal_narrows
+        ; test_case "a backlog is read in parts" `Quick test_a_backlog_is_read_in_parts
         ; test_case "nothing readable" `Quick test_nothing_readable
         ; test_case "a span unknown" `Quick test_span_unknown
         ; test_case "Memory diverged" `Quick test_memory_diverged

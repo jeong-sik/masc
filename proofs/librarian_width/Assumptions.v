@@ -23,10 +23,14 @@ Print Assumptions refusal_sound.
 Print Assumptions movement_sound.
 Print Assumptions changed_declaration.
 Print Assumptions whole_or_inner.
+Print Assumptions within_exact.
+Print Assumptions within_never_passes_refused_end.
+Print Assumptions within_refusal_sound.
 Print Assumptions reference_refusal.
 Print Assumptions reference_payment.
 Print Assumptions strictly_shorter.
 Print Assumptions payment_progress.
+Print Assumptions within_answer_progress.
 Print Assumptions committed_item_count.
 Print Assumptions safe_step.
 Print Assumptions all_safe.

@@ -44,7 +44,8 @@ type room_input =
   ; asked : Librarian_room_result.asked
   }
 
-(** Asks once about every unit not yet read (§7.1, steps 1 to 6).
+(** Asks once about the units not yet read, as many as the width it is given
+    carries (§7.1, steps 1 to 6).
 
     + Reads the tail, the snapshot bytes it names, and the tail again. A tail
       that changed starts over, so a direct write that lands between the two

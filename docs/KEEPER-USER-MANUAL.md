@@ -1351,14 +1351,16 @@ and the [subscription guide](guides/lane-subscriptions.md).
 | Everything looks stale after an edit | Two roots. Check `effective_base_path` and `effective_masc_root` in `/health?full=1` |
 
 If `receipt not written` appears with `cannot verify the background run's Keeper`,
-the server could not verify the original Keeper's identity when the command
-ended. Restoring access to the Keeper's metadata does not resend that result.
+the server could not verify the original Keeper's identity when it tried
+to save the receipt. Restoring access to the Keeper's metadata does not
+resend the original result.
 A conversation already waiting for it may receive `unfinished`. The command
 may still have changed files or a service.
 
 `wake deferred` or `wake held by shutdown` means the server saved the result.
 It retries notification for unread receipts when intake is available again.
-A new Keeper with the same name cannot receive the previous Keeper's result.
+After permanent deletion from the dashboard, a Keeper created with the
+same name cannot receive the previous Keeper's result.
 
 For a typed rate-limit failure, the execution receipt's
 `runtime.lane_evidence.failures[].failure.cause` and the candidate terminal's

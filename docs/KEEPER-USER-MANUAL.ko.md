@@ -1139,13 +1139,13 @@ Keeper는 `masc_lane_updates`로 원본 관측을 읽는다.
 | 고쳤는데 전부 옛날 값으로 보인다 | 경로가 둘입니다. `/health?full=1` 의 `effective_base_path` 와 `effective_masc_root` 를 확인하세요 |
 
 `receipt not written`과 `cannot verify the background run's Keeper`가 함께
-남았다면, 실행이 끝날 때 서버가 원래 Keeper의 등록 정보를 확인할 수 없었습니다.
+남았다면 서버가 영수증을 저장하려 할 때 원래 Keeper의 등록 정보를 확인할 수 없었습니다.
 등록 정보를 다시 읽을 수 있게 돼도 원래 결과를 재전송하지 않습니다. 이미 기다리던
 대화에는 `unfinished`가 올 수 있습니다. 명령이 한 일은 남아 있을 수 있습니다.
 
 `wake deferred`나 `wake held by shutdown`이 남았다면 서버가 결과를 저장했습니다.
 서버는 수신이 다시 가능해지면 읽지 않은 결과의 알림을 다시 시도합니다.
-같은 이름으로 Keeper를 새로 만들어도 이전 Keeper의 결과를 받을 수 없습니다.
+대시보드에서 영구 삭제한 뒤 같은 이름으로 만든 Keeper에는 이전 실행의 결과가 전달되지 않습니다.
 
 `.masc/config/` 밖의 파일은 입력이 아닙니다. Keeper 스냅샷, 작업 저장소, 보드 로그,
 영수증, 승인 기록은 서버가 씁니다. 손으로 고치면 아무도 서로 동의하지 않는 상태가

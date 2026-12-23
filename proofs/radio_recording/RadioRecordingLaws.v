@@ -1981,7 +1981,13 @@ Inductive planned :=
 Definition topic_channel (channel : text) : bool :=
   match backwards channel with
   | p :: b :: d :: c :: _ =>
-      String.eqb (p_raw p) "Topic" && is_blank b && is_sign "-" d && is_blank c
+      (* Match the literal " - Topic" suffix of the trimmed channel.
+         The blank run before the hyphen may include earlier whitespace. *)
+      String.eqb (p_raw p) "Topic" && String.eqb (p_raw b) " " && is_sign "-" d &&
+      match rev (list_ascii_of_string (p_raw c)) with
+      | last :: _ => Ascii.eqb last " "%char
+      | [] => false
+      end
   | [] | [_] | [_; _] | [_; _; _] => false
   end.
 

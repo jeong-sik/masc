@@ -1605,9 +1605,13 @@ let topic_channel channel =
            | [] -> false
            | c :: _ ->
              (&&)
-               ((&&) ((&&) ((=) p.p_raw "Topic") (is_blank b))
+               ((&&) ((&&) ((=) p.p_raw "Topic") ((=) b.p_raw " "))
                  (is_sign "-" d))
-               (is_blank c))))
+               (match rev
+                        ((fun s -> List.init (String.length s) (fun i -> s.[i]))
+                          c.p_raw) with
+                | [] -> false
+                | last0 :: _ -> (=) last0 ' '))))
 
 (** val first_some : 'a1 option -> 'a1 option -> 'a1 option **)
 

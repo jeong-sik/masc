@@ -8,7 +8,7 @@ import { saveProject, projectMidi } from './sequencer-files.mjs'
 import { validateProject } from './sequencer-project.mjs'
 import { validateSound } from './project-sound.mjs'
 import { editMidiSourceMeters, editMidiSourceTempos, midiSourceFromEvents, midiSourceInfo } from './midi-source.mjs'
-import { applySourceEdits, describeDraft, normalizeParts, normalizeSounds, performanceMidi, validatePartRoutes } from './studio-performance.mjs'
+import { applySourceEdits, describePerformance, normalizeParts, normalizeSounds, performanceMidi, validatePartRoutes } from './studio-performance.mjs'
 
 const nativeId = name => 'native-' + Buffer.from(name).toString('base64url')
 function nativeName(id) {
@@ -96,7 +96,7 @@ export async function nativeCommand(root, request, { readOwned, fork, markSaveEf
   const source = kind === 'midi' ? { name: basename(doc.name), data: doc.original } : null
   const sounds = normalizeSounds(request.sounds ?? {})
   if (kind === 'phrase' && Object.keys(sounds).length) throw new Error('Set the sound of a phrase track on its part')
-  const backing = kind === 'midi' ? describeDraft({ kind }, doc, edited, sounds) : null
+  const backing = kind === 'midi' ? describePerformance({ kind }, edited, sounds) : null
   if (backing) validatePartRoutes(parts, backing.tracks)
   if (request.op === 'export') {
     if (request.format === 'original' && source) return source

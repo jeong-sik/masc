@@ -478,6 +478,17 @@ export function midiSourcePattern(source, { pattern } = {}) {
     pattern: selected, events, notes, diagnostics, ticks: tick, seconds }
 }
 const trackName = new TextDecoder('utf-8', { ignoreBOM: true })
+// Each track and channel the file came with events on, in the order they play,
+// whatever has been edited since.
+export function midiSourceLanes(source) {
+  const events = original(source).tracks.flat().filter(({ kind }) => kind === 'channel')
+  const lanes = new Map()
+  for (const { track, bytes } of events.sort((a, b) => a.tick - b.tick || a.track - b.track)) {
+    const lane = { track, channel: bytes[0] & 15 }
+    lanes.set(lane.track + ' ' + lane.channel, lane)
+  }
+  return [...lanes.values()]
+}
 export function midiSourceInfo(source) {
   const parsed = materialize(source)
   return { format: parsed.format, timing: parsed.timing, patterns: parsed.format === 2 ? parsed.tracks.length : 1,

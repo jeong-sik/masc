@@ -1,6 +1,6 @@
 // What a Studio project plays. The page makes its sound from these functions and
 // the host exports the same MIDI from them, so nothing here needs Node or a package.
-import { editMidiSourceNotes, encodeMidiFile, exportMidiSource, meterEvent, midiSourceInfo, midiSourcePattern, tempoEvent } from './midi-source.mjs'
+import { editMidiSourceNotes, encodeMidiFile, exportMidiSource, meterEvent, midiSourceInfo, midiSourceLanes, midiSourcePattern, tempoEvent } from './midi-source.mjs'
 
 const endTrack = tick => ({ tick, kind: 'meta', type: 0x2f, data: [] })
 
@@ -102,6 +102,8 @@ export function describePerformance(doc, source, sounds = {}) {
     if (!track.channels.includes(channel)) track.channels.push(channel)
     return track
   }
+  // A track of the file stays, with its sound, when an edit takes its last note.
+  for (const { track, channel } of midiSourceLanes(source)) addTrack(track, channel)
   for (const event of performance.events) {
     const tempo = tempoEvent(event), meter = meterEvent(event)
     if (tempo) tempos.push({ tick: event.tick, bpm: tempo.value })
@@ -112,13 +114,13 @@ export function describePerformance(doc, source, sounds = {}) {
     }
     if (event.kind === 'channel') {
       const [status, value, velocity] = event.bytes, type = status & 0xf0, track = addTrack(event.track, status & 15)
-      // Any track can set a channel's instrument.
+      // Any track can set a channel's instrument. A track without notes has the first of its own.
       if (type === 0xc0) {
         programs.set(routeOf(event), value)
-        if (event.tick === 0) track.program = value
+        if (event.tick === 0 || (!started.has(track) && track.program === undefined)) track.program = value
       } else if (type === 0x90 && velocity > 0 && !started.has(track)) {
         started.add(track)
-        if (programs.has(routeOf(event))) track.program = programs.get(routeOf(event))
+        track.program = programs.get(routeOf(event))
       }
     }
   }
@@ -130,21 +132,10 @@ export function describePerformance(doc, source, sounds = {}) {
   for (const track of tracks.values()) {
     if (ports.has(track.index)) track.ports = ports.get(track.index)
   }
+  if (Object.keys(sounds).some(id => !tracks.has(id))) throw new Error('Choose a track of the project for a sound')
   if (!tempos.length || tempos[0].tick > 0) tempos.unshift({ tick: 0, bpm: 120 })
   if (!meters.length || meters[0].tick > 0) meters.unshift({ tick: 0, numerator: 4, denominator: 4 })
   return { ...(doc.warnings ? { warnings: doc.warnings } : {}), ppq: info.timing.ppq, ticks: performance.ticks, tempos, meters, tracks: [...tracks.values()], bars: doc.bars ?? [] }
-}
-
-// A song with a request's edits and sounds. An edit can take a track away with
-// its last event, and its sound with it.
-export function describeDraft(doc, source, edited, sounds) {
-  const projection = describePerformance(doc, edited, sounds)
-  const unknownTo = tracks => id => !tracks.some(track => track.id === id)
-  const missing = Object.keys(sounds).filter(unknownTo(projection.tracks))
-  if (missing.length && missing.some(unknownTo(describePerformance(doc, source).tracks))) {
-    throw new Error('Choose a track of the project for a sound')
-  }
-  return projection
 }
 
 // Notes of one pitch that share a lane sound on one key, where a release ends

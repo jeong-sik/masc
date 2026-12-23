@@ -34,7 +34,8 @@ function onKey(song, track, note) {
 // Whether edits make two notes of one key sound at once, where one key release
 // would end both. A song can come with such notes: only the time a note newly
 // takes counts, and the one struck first must also end first, as a release says
-// only its key. Notes that move together stay as they are to each other.
+// only its key. Notes that move together stay as they are to each other. Returns
+// the first edited note that does, with the note it meets.
 export function editOverlaps(song, track, changes) {
   const keyOf = keyIn(song, track), origin = new Map(changes.map(([before, note]) => [note, before]))
   const edited = new Map(changes.filter(([before]) => before)), added = changes.filter(([before]) => !before).map(([, note]) => note)
@@ -50,7 +51,7 @@ export function editOverlaps(song, track, changes) {
   const meets = (a, b) => a.duration && b.duration ? a.tick < endOf(b) && b.tick < endOf(a) : a.tick <= endOf(b) && b.tick <= endOf(a)
   const share = (other, from, until) => from < until && other.tick < until && endOf(other) > from
   const inTime = ([before, note]) => note && (!before || note.tick !== before.tick || note.duration !== before.duration || note.pitch !== before.pitch)
-  return changes.filter(inTime).some(([before, note]) => after.get(keyOf(note)).some((other, place, sameKey) => {
+  const overlaps = ([before, note]) => (other, place, sameKey) => {
     if (other === note || !meets(other, note) || before && together(before, note, other)) return false
     if (!before || keyOf(before) !== keyOf(note)) return true
     const was = origin.get(other) ?? other
@@ -61,7 +62,11 @@ export function editOverlaps(song, track, changes) {
     const struck = order(first.tick, second.tick, before.tick === was.tick)
     return !struck || struck !== order(endOf(first), endOf(second), endOf(before) === endOf(was))
       || share(other, note.tick, Math.min(before.tick, endOf(note))) || share(other, Math.max(note.tick, endOf(before)), endOf(note))
-  }))
+  }
+  for (const change of changes.filter(inTime)) {
+    const [, note] = change, other = after.get(keyOf(note)).find(overlaps(change))
+    if (other) return { note, other }
+  }
 }
 
 // Whether a step has room for a note. A cursor on a sounding note can pass over

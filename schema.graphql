@@ -1791,6 +1791,7 @@ type Goal implements Node {
   linkedTaskSummary: GoalLinkedTaskSummary!
   pendingApprovalCount: Int!
   linkedKeeperNames: [String!]!
+  linkedKeepers: [Keeper!]!
   activity: GoalActivity!
   tasks: [Task!]!
   tasksConnection(after: String, before: String, first: Int, last: Int): TaskConnection!
@@ -8714,7 +8715,7 @@ type Task implements Node {
 }
 
 type TaskAwaitingVerification {
-  assignee: String!
+  assignee: Keeper
   assigneeName: String!
   startedAt: String!
   submittedAt: String!
@@ -8738,7 +8739,7 @@ type TaskCancelled {
 }
 
 type TaskClaimed {
-  assignee: String!
+  assignee: Keeper
   assigneeName: String!
   claimedAt: String!
 }
@@ -8762,7 +8763,7 @@ enum TaskDeletionCleanupState {
 }
 
 type TaskDone {
-  assignee: String!
+  assignee: Keeper
   assigneeName: String!
   completedAt: String!
   notes: String
@@ -8862,7 +8863,7 @@ type TaskHistoryUnavailable {
 }
 
 type TaskInProgress {
-  assignee: String!
+  assignee: Keeper
   assigneeName: String!
   startedAt: String!
 }

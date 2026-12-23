@@ -644,25 +644,6 @@ let candle_readers = function
   | None -> ((fun ~keeper:_ -> None), fun ~keeper:_ -> None)
   | Some obs -> (Candle_observe.balance obs, Candle_observe.account_revision_reader obs)
 
-let read_keeper_row ~(auth : authorized) ~turns keeper_name =
-  Domain_pool_ref.submit_io_or_inline ~name:"Graphql_keepers.keeper" (fun () ->
-    let candle_obs = candle_observation ~auth in
-    let candle_balance, candle_revision = candle_readers candle_obs in
-    match
-      Keeper_tool_surface.observer_keeper
-        ?candle:(Option.map Lazy.from_val candle_obs)
-        ~config:auth.config keeper_name
-    with
-    (* The failure [Query.keepers] answers, with its message and its
-       KEEPER_ROSTER_UNAVAILABLE code. *)
-    | Error message ->
-        Graphql_node_ref.Failed (Gql_field_error.Keeper_roster_unavailable message)
-    | Ok None -> Graphql_node_ref.Hidden
-    | Ok (Some { keeper_row; keeper_portrait }) ->
-        Graphql_node_ref.Found
-          (keeper_of_row ~authz_state:auth.authz_state ~portrait:keeper_portrait
-             ~candle_balance ~candle_revision ~turns keeper_row))
-
 let read_keepers_page ~(auth : authorized) ~turns ~fresh ~limit ~name ~offset =
   let* named =
     match name with
@@ -936,7 +917,8 @@ let read_keeper_turns ~(auth : authorized) ~preparation_details_for =
             (read_turn_census ~auth))
 
 (* The reader of [Keeper.activeTurn] for one page, whose Keepers share it, or
-   for one [node(id:)]. A request that asks for two pages has two readers.
+   for one [keeper_reader], whose Keepers share it too. A request that asks for
+   two pages has two readers.
 
    The judge comes first, so a refused Keeper reads nothing of its turn.
    [Query.keeperTurns] also asks [CanReadState]; the [/graphql] route asks it
@@ -945,8 +927,8 @@ let read_keeper_turns ~(auth : authorized) ~preparation_details_for =
    The census is read at most once, when the first readable Keeper's
    [activeTurn] is resolved, and never when no [activeTurn] is selected. It is
    not kept past the request: the roster cache holds
-   [Keeper_tool_surface] pages, not this reader, and [node] is not a
-   response-cached root field.
+   [Keeper_tool_surface] pages, not this reader, and the response cache holds
+   no Keeper.
 
    The census is a plain [Lazy.t]. Two fibers never force it at once, so it
    cannot raise [Lazy.Undefined]: the GraphQL Io is the identity monad
@@ -978,8 +960,50 @@ let turn_reader ~(auth : authorized) : turn_reader =
                    ~preparation_details_for:None census name))
             (Lazy.force census)
 
-(* The Keeper [node(id:)] reads, with its own turn reader. *)
-let read_keeper ~auth keeper_name = read_keeper_row ~auth ~turns:(turn_reader ~auth) keeper_name
+module Name_map = Map.Make (Keeper_id.Keeper_name)
+
+type keeper_reader = Keeper_id.Keeper_name.t -> keeper Graphql_node_ref.loaded
+
+(* The Keepers [node(id:)] and every edge of one request read. Many Tasks can
+   name one Keeper, so a name's row is read once and kept in [loaded]. Only the
+   request's fiber calls the reader, one field after another (see
+   [turn_reader]), so [loaded] needs no lock. *)
+let keeper_reader ~(auth : authorized) : keeper_reader =
+  let turns = turn_reader ~auth in
+  let roster =
+    Domain_pool_ref.submit_io_or_inline ~name:"Graphql_keepers.keeper_names"
+      (fun () ->
+        let candle_obs = candle_observation ~auth in
+        Result.map
+          (fun row_of -> row_of, candle_readers candle_obs)
+          (Keeper_tool_surface.observer_keepers
+             ?candle:(Option.map Lazy.from_val candle_obs)
+             ~config:auth.config ()))
+  in
+  match roster with
+  (* The failure [Query.keepers] answers, with its message and its
+     KEEPER_ROSTER_UNAVAILABLE code. *)
+  | Error message ->
+      fun (_ : Keeper_id.Keeper_name.t) ->
+        Graphql_node_ref.Failed (Gql_field_error.Keeper_roster_unavailable message)
+  | Ok (row_of, (candle_balance, candle_revision)) ->
+      let read keeper_name =
+        Domain_pool_ref.submit_io_or_inline ~name:"Graphql_keepers.keeper" (fun () ->
+          match row_of keeper_name with
+          | None -> Graphql_node_ref.Hidden
+          | Some { Keeper_tool_surface.keeper_row; keeper_portrait } ->
+              Graphql_node_ref.Found
+                (keeper_of_row ~authz_state:auth.authz_state ~portrait:keeper_portrait
+                   ~candle_balance ~candle_revision ~turns keeper_row))
+      in
+      let loaded = ref Name_map.empty in
+      fun keeper_name ->
+        (match Name_map.find_opt keeper_name !loaded with
+         | Some answer -> answer
+         | None ->
+             let answer = read keeper_name in
+             loaded := Name_map.add keeper_name answer !loaded;
+             answer)
 
 (* ------------------------------------------------------------------------- *)
 (* GraphQL schema builders (polymorphic in ['ctx])                           *)

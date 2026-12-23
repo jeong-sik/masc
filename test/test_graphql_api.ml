@@ -5792,12 +5792,12 @@ let test_tasks_query_all_lifecycles_and_unavailable () =
               lifecycle {
                 __typename
                 ... on TaskTodo { todo }
-                ... on TaskClaimed { assignee assigneeName claimedAt }
-                ... on TaskInProgress { assignee assigneeName startedAt }
+                ... on TaskClaimed { assignee { name } assigneeName claimedAt }
+                ... on TaskInProgress { assignee { name } assigneeName startedAt }
                 ... on TaskAwaitingVerification {
-                  assignee assigneeName startedAt submittedAt verificationId
+                  assignee { name } assigneeName startedAt submittedAt verificationId
                 }
-                ... on TaskDone { assignee assigneeName completedAt notes }
+                ... on TaskDone { assignee { name } assigneeName completedAt notes }
                 ... on TaskCancelled { cancelledBy cancelledAt reason }
               }
               unansweredRejection {
@@ -5873,17 +5873,17 @@ let test_tasks_query_all_lifecycles_and_unavailable () =
     (r_claimed |> member "goalId" |> to_string_option);
   Alcotest.(check string) "t-claimed lifecycle" "TaskClaimed"
     (r_claimed |> member "lifecycle" |> member "__typename" |> to_string);
-  Alcotest.(check string) "t-claimed assignee" "keeper-a"
-    (r_claimed |> member "lifecycle" |> member "assignee" |> to_string);
-  (* [assigneeName] is the same string as [assignee], which becomes the Keeper
-     edge (RFC every-entity-is-a-node §3.6). *)
+  (* This workspace has no Keeper, so the names stay and the edges are null.
+     test_graphql_keepers reads the edges to real Keepers. *)
   List.iter
-    (fun tid ->
+    (fun (tid, holder) ->
       let lifecycle = find_row tid |> member "lifecycle" in
-      Alcotest.(check string) (tid ^ " assigneeName is assignee")
-        (lifecycle |> member "assignee" |> to_string)
-        (lifecycle |> member "assigneeName" |> to_string))
-    [ "t-claimed"; "t-inprog"; "t-await"; "t-done" ];
+      Alcotest.(check string) (tid ^ " assigneeName") holder
+        (lifecycle |> member "assigneeName" |> to_string);
+      Alcotest.(check bool) (tid ^ " assignee is no Keeper") true
+        (lifecycle |> member "assignee" = `Null))
+    [ ("t-claimed", "keeper-a"); ("t-inprog", "keeper-b"); ("t-await", "keeper-c")
+    ; ("t-done", "keeper-d") ];
   let r_inprog = find_row "t-inprog" in
   Alcotest.(check string) "t-inprog lifecycle" "TaskInProgress"
     (r_inprog |> member "lifecycle" |> member "__typename" |> to_string);

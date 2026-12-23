@@ -274,6 +274,14 @@ class Upload:
     release_year: int | None
 
 
+@dataclass(frozen=True, slots=True)
+class Videos:
+    """Song rows of YouTube videos, and how many videos are left out because nobody read their titles."""
+
+    rows: list[dict]
+    unread: int = 0
+
+
 def _read_upload(item: dict) -> Upload | None:
     """An upload from yt-dlp's description of a video. None if it says nothing."""
     title = str(item.get("title") or "").strip()
@@ -594,20 +602,19 @@ class TrackSearcher:
         entries = await asyncio.to_thread(self._scan_local_files_sync)
         return self._commit_local_entries(entries)
 
-    async def _credits(self, uploads: list[Upload]) -> list[tuple[str, str]] | None:
-        """The artist and the song of each upload. None means that masc-radio-recording did not answer."""
+    async def _credits(self, uploads: list[Upload]) -> list[tuple[str, str] | None]:
+        """The artist and the song of each upload. None means that masc-radio-recording did not read its title."""
         unread = [(upload.title, upload.uploader) for upload in uploads if upload.credit is None]
         read = await self._recording_decider.split(unread) if unread and self._recording_decider is not None else None
         if unread and read is None:
             LOG.warning("masc-radio-recording did not answer, so %d YouTube uploads are left out.", len(unread))
-            return None
-        answers = iter(read or ())
+        answers = iter([None] * len(unread) if read is None else read)
         return [upload.credit or next(answers) for upload in uploads]
 
-    async def _fetch_youtube_candidates(self, query: str, count: int, *, mixed: bool = False) -> list[dict] | None:
-        """One bounded yt-dlp lookup. Cancellation must also reap the child. None means that nobody read the titles."""
+    async def _fetch_youtube_candidates(self, query: str, count: int, *, mixed: bool = False) -> Videos:
+        """One bounded yt-dlp lookup. Cancellation must also reap the child."""
         if not self.yt_dlp:
-            return []
+            return Videos([])
         fetch_n = max(4, min(count * 2, 12))
         cmd = [
             self.yt_dlp,
@@ -635,12 +642,12 @@ class TrackSearcher:
                     await proc.communicate()
         except TimeoutError:
             LOG.warning("yt-dlp search exceeded %ss", YOUTUBE_QUERY_TIMEOUT)
-            return []
+            return Videos([])
         except (OSError, subprocess.SubprocessError) as exc:
             LOG.warning("yt-dlp search failed: %s", exc)
-            return []
+            return Videos([])
         if proc.returncode != 0:
-            return []
+            return Videos([])
         found: list[tuple[str, Upload, int]] = []
         seen: set[str] = set()
         for line in output.decode("utf-8", errors="replace").splitlines():
@@ -658,13 +665,12 @@ class TrackSearcher:
             seen.add(vid)
             found.append((vid, upload, seconds))
         credits = await self._credits([upload for _, upload, _ in found])
-        if credits is None:
-            return None
-        rows = [_youtube_row(vid, upload, credit, seconds) for (vid, upload, seconds), credit in zip(found, credits)]
+        rows = [_youtube_row(vid, upload, credit, seconds)
+                for (vid, upload, seconds), credit in zip(found, credits) if credit is not None]
         candidates = [row for row in rows if row is not None]
         # Cache the bounded provider batch. Mixed queries rank after checking
         # the current channel's queue, which may change while we await a reply.
-        return candidates[:fetch_n if mixed else count]
+        return Videos(candidates[:fetch_n if mixed else count], credits.count(None))
 
     def _commit_youtube_candidates(self, candidates: list[dict], actor: str | None) -> list[dict]:
         tracks: list[dict] = []
@@ -718,14 +724,17 @@ class TrackSearcher:
         read = _read_upload(item)
         return [described] if read is None else [read, described], _playable_seconds(item.get("duration"))
 
-    async def _look_up_youtube(self, vid: str, *, measure: bool) -> list[dict] | None:
-        """The song row of one video, if it can be shown. None means that nobody read its title."""
+    async def _look_up_youtube(self, vid: str, *, measure: bool) -> Videos:
+        """The song row of one video, from the first description whose names fit."""
         uploads, seconds = await asyncio.to_thread(self._youtube_uploads_sync, vid, measure=measure)
-        credits = await self._credits(uploads)
-        if credits is None:
-            return None
-        rows = [_youtube_row(vid, upload, credit, seconds) for upload, credit in zip(uploads, credits)]
-        return [row for row in rows if row is not None][:1]
+        for upload in uploads:
+            credit, = await self._credits([upload])
+            if credit is None:
+                return Videos([], unread=1)
+            row = _youtube_row(vid, upload, credit, seconds)
+            if row is not None:
+                return Videos([row])
+        return Videos([])
 
     def _spotify_stamp(self) -> tuple[int, ...] | None:
         if self.spotify_toml is None:
@@ -1599,9 +1608,10 @@ class TrackSearcher:
                 if TrackSource.YOUTUBE not in seen_sources and self.allow_youtube and self.yt_dlp and self._is_measured(track):
                     try:
                         yt_query = f"{track['artist']} {track['title']} Topic"
-                        yt_cands = await self._fetch_youtube_candidates(yt_query, 5, mixed=True)
-                        same = None if yt_cands is None else await _judge(
-                            decider, reference, yt_cands, excluded_ids=unavailable_youtube)
+                        videos = await self._fetch_youtube_candidates(yt_query, 5, mixed=True)
+                        # The best video so far can lose to one that nobody read.
+                        same = None if videos.unread else await _judge(
+                            decider, reference, videos.rows, excluded_ids=unavailable_youtube)
                         if same is None:
                             had_error = True
                         elif same.row is not None:
@@ -1893,8 +1903,8 @@ class TrackSearcher:
                 return annotate([existing])
             if allow_live_youtube and self.allow_youtube:
                 found = await self._look_up_youtube(direct_vid, measure=True)
-                if found:
-                    return annotate(self._commit_youtube_candidates(found, actor))
+                if found.rows:
+                    return annotate(self._commit_youtube_candidates(found.rows, actor))
             if is_explicit_yt_url:
                 return []
 
@@ -2036,10 +2046,10 @@ class TrackSearcher:
             cached = self._yt_cache.get(cache_key)
             if cached and now - cached[0] <= YOUTUBE_CACHE_TTL:
                 return [dict(c) for c in cached[1]]
-            cands = await self._fetch_youtube_candidates(q, lim, mixed=mixed)
-            if cands:
-                self._yt_cache[cache_key] = (now, [dict(c) for c in cands])
-            return cands or []
+            videos = await self._fetch_youtube_candidates(q, lim, mixed=mixed)
+            if videos.rows and not videos.unread:
+                self._yt_cache[cache_key] = (now, [dict(c) for c in videos.rows])
+            return videos.rows
 
         fetch_plan: list[tuple[str, object]] = []
         if want_spotify:
@@ -2274,8 +2284,8 @@ class TrackSearcher:
                     return []
             else:
                 found = await self._look_up_youtube(direct_vid, measure=False)
-                if found:
-                    meta, = found
+                if found.rows:
+                    meta, = found.rows
                     proj = public_track({
                         "id": meta["id"],
                         "video": meta["id"],
@@ -2294,7 +2304,7 @@ class TrackSearcher:
                     if out_v or is_explicit_yt_url:
                         return out_v
                 else:
-                    if found is not None:
+                    if not found.unread:
                         self._discover_cache[vid_key] = (now, [])
                     if is_explicit_yt_url:
                         return []

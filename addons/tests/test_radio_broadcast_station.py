@@ -58,7 +58,7 @@ from models import (
     load_spotify_toml,
     soundcloud_track_url,
 )
-from search import TrackSearcher
+from search import TrackSearcher, Videos
 from spotify_bridge import Soloist, SpotifySync
 from store import RadioStore
 from voice import VoiceSynthesizer
@@ -1097,7 +1097,7 @@ class BroadcastStationCoreTests(unittest.IsolatedAsyncioTestCase):
                                         artist="North Quartet", title="Last Train", seconds=184)
         updated = dict(id=song["id"], artist="North Quartet", title="Last Train",
                        seconds=184, channel="North Quartet - Topic")
-        with patch.object(search, "_fetch_youtube_candidates", return_value=[updated]):
+        with patch.object(search, "_fetch_youtube_candidates", return_value=Videos([updated])):
             first, = await search.search("North Quartet Last Train", channel="cinema", limit=1)
         self.assertEqual(first["id"], exact["id"])
         self.assertEqual(self.store.get_track(song["id"])["title"], song["title"])
@@ -1114,7 +1114,7 @@ class BroadcastStationCoreTests(unittest.IsolatedAsyncioTestCase):
         )
         updated = dict(id="ytRecord001", artist="North Quartet", title="Last Train",
                        seconds=184, channel="North Quartet - Topic")
-        with patch.object(search, "_fetch_youtube_candidates", return_value=[updated]):
+        with patch.object(search, "_fetch_youtube_candidates", return_value=Videos([updated])):
             hits = await search.search("North Quartet Last Train")
         self.assertEqual((hits[0]["id"], hits[0]["title"], hits[0]["seconds"]), ("ytRecord001", "Last Train", 184))
         self.assertEqual(hits[0]["channel"], "North Quartet - Topic")
@@ -1127,7 +1127,7 @@ class BroadcastStationCoreTests(unittest.IsolatedAsyncioTestCase):
         self.store.upsert_track(source=TrackSource.SPOTIFY, track_id="spotify:track:" + "A" * 22, seconds=184,
                                 artist="North Quartet", title="Last Train")
         updated = dict(id="ytRecord001", artist="North Quartet", title="Last Train", seconds=184, channel="")
-        with patch.object(search, "_fetch_youtube_candidates", return_value=[updated]):
+        with patch.object(search, "_fetch_youtube_candidates", return_value=Videos([updated])):
             first, = await search.search("North Quartet Last Train", limit=1)
         self.assertEqual((first["id"], first["channel"], first["seconds"]), ("ytRecord001", "North Quartet - Topic", 184))
 
@@ -1198,13 +1198,13 @@ class BroadcastStationCoreTests(unittest.IsolatedAsyncioTestCase):
                 "seconds": 295,
                 "url": "https://music.apple.com/us/song/999000111",
             }]),
-            patch.object(online_search, "_fetch_youtube_candidates", return_value=[{
+            patch.object(online_search, "_fetch_youtube_candidates", return_value=Videos([{
                 "id": "abcDEF12345",
                 "artist": "Miki Matsubara",
                 "title": "Stay With Me",
                 "seconds": 312,
                 "channel": "Official Topic",
-            }]),
+            }])),
         ):
             mixed = await online_search.search("city pop 80s", source="all", limit=6, actor="host-a")
             sources = [tr["source"] for tr in mixed]
@@ -3633,7 +3633,7 @@ vm.runInNewContext(PLAYER_JS, sandbox);
             try:
                 with patch("search.YOUTUBE_QUERY_TIMEOUT", 0.05):
                     hits = await search._fetch_youtube_candidates("fixture", 1)
-                self.assertEqual(hits, [])
+                self.assertEqual(hits, Videos([]))
                 self.assertIsNotNone(children[0].returncode)
                 started.clear()
                 pending = asyncio.create_task(search._fetch_youtube_candidates("fixture", 1))

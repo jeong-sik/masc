@@ -32,6 +32,7 @@ from search import (
     RESOLUTION_SINGLE_SOURCE_TTL,
     TrackSearcher,
     Upload,
+    Videos,
     _read_upload,
 )
 from store import RadioStore
@@ -422,7 +423,7 @@ class ProviderResolutionTests(unittest.IsolatedAsyncioTestCase):
         ]
 
         async def fake_yt(_query, _count, *, mixed=False):
-            return yt_cands
+            return Videos(yt_cands)
 
         with (
             patch.object(self.search, "_lookup_spotify_by_isrc_sync", return_value=[sp_cand]),
@@ -1600,7 +1601,7 @@ class ProviderResolutionTests(unittest.IsolatedAsyncioTestCase):
 
         with (
             patch.object(search, "_lookup_spotify_by_isrc_sync", return_value=[spotify]) as by_code,
-            patch.object(search, "_fetch_youtube_candidates", AsyncMock(return_value=[video])) as videos,
+            patch.object(search, "_fetch_youtube_candidates", AsyncMock(return_value=Videos([video]))) as videos,
         ):
             program.silent = True
             self.assertEqual(await linked(), {APPLE_TRACK})
@@ -1629,7 +1630,7 @@ class ProviderResolutionTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_a_video_that_nobody_named_is_not_a_finished_search(self):
         self.store.upsert_track(track_id=APPLE_TRACK, source=TrackSource.APPLE_MUSIC, artist="IU", title="Palette", seconds=217)
-        program = ScriptedProgram({})
+        program = ScriptedProgram({"namedByTube": "tier_1"})
         search = self.video_search(program, [
             {"id": "namedByTube", "title": "Any title", "track": "Palette", "artist": "IU", "channel": "IU - Topic",
              "duration": 217.4},
@@ -1639,12 +1640,14 @@ class ProviderResolutionTests(unittest.IsolatedAsyncioTestCase):
             {"id": "onAirNow001", "title": "Live", "duration": None},
         ])
         with patch.object(program, "split", AsyncMock(return_value=None)):
-            self.assertIsNone(await search._fetch_youtube_candidates("IU", 5))
-            self.assertEqual(await search.search("IU", source="youtube"), [])
+            # YouTube names the song of one video, so only the other video is left out.
+            videos = await search._fetch_youtube_candidates("IU", 5)
+            self.assertEqual(([video["id"] for video in videos.rows], videos.unread), (["namedByTube"], 1))
+            self.assertEqual([t["id"] for t in await search.search("IU", source="youtube")], ["namedByTube"])
             await search.resolve_track_bundle_async(APPLE_TRACK, country="KR")
             self.assertEqual(self.store.get_resolution(APPLE_TRACK)["status"], "error")
         await search.resolve_track_bundle_async(APPLE_TRACK, country="KR", force=True)
-        self.assertEqual(self.store.get_resolution(APPLE_TRACK)["status"], "single_source")
+        self.assertEqual(self.store.get_resolution(APPLE_TRACK)["status"], "resolved")
         found = await search.search("IU", source="youtube")
         self.assertEqual([(t["id"], t["artist"], t["title"], t["seconds"]) for t in found],
                          [("namedByTube", "IU", "Palette", 217), ("readByOcaml", "Artist", "IU - Good Day", 234)])
@@ -1654,7 +1657,7 @@ class ProviderResolutionTests(unittest.IsolatedAsyncioTestCase):
                     "channel": "Label", "duration": 300}
         search = self.video_search(ScriptedProgram({}), [everyone])
         with patch("search.youtube_metadata", return_value={"title": "Everyone - Together", "author_name": "Label"}):
-            row, = await search._look_up_youtube(YT_ID, measure=True)
+            row, = (await search._look_up_youtube(YT_ID, measure=True)).rows
             self.assertEqual((row["id"], row["artist"], row["title"], row["seconds"], row["duration_measured"]),
                              (YT_ID, "Artist", "Everyone - Together", 300, True))
             address = f"https://www.youtube.com/watch?v={YT_ID}"
@@ -1662,6 +1665,15 @@ class ProviderResolutionTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(await search.discover_public(address), [])
             shown, = await search.discover_public(address)
         self.assertEqual((shown["artist"], shown["title"]), ("Artist", "Everyone - Together"))
+        # YouTube names the song of this video, so nobody has to read a title.
+        search = self.video_search(ScriptedProgram({}), [{"title": "Any title", "track": "Palette", "artist": "IU", "duration": 217}])
+        with (
+            patch("search.youtube_metadata", return_value={"title": "Any title", "author_name": "Label"}),
+            patch.object(search._recording_decider, "split", AsyncMock(return_value=None)) as split,
+        ):
+            row, = await search.search(address)
+        self.assertEqual((row["artist"], row["title"]), ("IU", "Palette"))
+        split.assert_not_awaited()
 
     @needs_the_program
     async def test_a_video_titled_like_a_cover_finds_the_song_its_code_names(self):

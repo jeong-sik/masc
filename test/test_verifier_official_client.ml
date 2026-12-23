@@ -75,20 +75,20 @@ for line in sys.stdin:
   Unix.chmod path 0o700;
   path, capture
 
-let runtime_config ?(protocol = "claude-code") ?(service = "claude-code") command = Printf.sprintf {|
+let runtime_config command = Printf.sprintf {|
 [providers.official]
-protocol = %S
+protocol = "claude-code"
 command = %S
 max-concurrent = 2
 [runtime]
 default = "main"
 [runtime.orders.main]
-steps = [{ service = %S, model = "verifier-fixture", accounts = ["official"] }]
-[runtime.services.%s.models.verifier-fixture]
+steps = [{ service = "claude-code", model = "verifier-fixture", accounts = ["official"] }]
+[runtime.services.claude-code.models.verifier-fixture]
 max-context = 400000
-[runtime.services.%s.models.verifier-fixture.capabilities]
+[runtime.services.claude-code.models.verifier-fixture.capabilities]
 supports-image-input = true
-|} protocol command service service service
+|} command
 
 (* The review lane names the account whose client it starts. *)
 let verifier_lane = {|
@@ -359,8 +359,7 @@ let test_unsafe_slots_refused_before_spawn () =
       else scan (offset + 1)
     in scan 0 in
   let cases =
-    [ "Codex", runtime_config ~protocol:"codex-app-server" ~service:"codex" command, "official.verifier-fixture"
-    ; "disabled tools", runtime_config_without_tools command, "official.verifier-fixture"
+    [ "disabled tools", runtime_config_without_tools command, "official.verifier-fixture"
     ; "unsupported media", replace "supports-image-input = true" "supports-image-input = false" (runtime_config command), "official.verifier-fixture"
     ; "missing runtime", runtime_config command, "missing.runtime"
     ; "lane", runtime_config command ^ "\n[runtime.orders.verifier_lane]\nsteps = [{ service = \"claude-code\", model = \"verifier-fixture\", accounts = [\"official\"] }]\n", "verifier_lane"

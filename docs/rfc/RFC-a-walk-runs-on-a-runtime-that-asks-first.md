@@ -119,6 +119,7 @@ ChatGPT 로그인에서 쟀다.
 - 스레드 종류와 기록 방식은 요구한 자세 하나에서 나온다(`Keeper_codex_runtime`).
 - 남는 스레드에서 `Native_none` 을 요구하면 클라이언트를 띄우기 전에 설정 오류로 끝난다.
 - fork 와 패치 walk 가 늘 `Native_none` 을 요구하는 것은 드라이버가 강제한다. 그래서 `Keeper_isolated_runtime.sessions_stay_in_server_home` 은 Codex 에 「남지 않는다」고 답한다.
+- 과제 완료 리뷰어도 같은 자세를 요구한다. `Runtime_step_fitness.cannot_judge` 는 Codex 를 거르지 않고, MASC 의 도구를 못 받는 모델만 거른다. 처음 설치에서 Codex 를 고르면 `verifier_exact` 에도 Codex 가 적힌다.
 - Keeper TOML 에 적은 `none` 은 다르다. 보통 턴은 저장된 대화를 이어 가야 하는데 격리 스레드는 이어 갈 수 없다. 그 턴은 지금처럼 `read` 로 돈다.
 - 런타임 검증은 격리 스레드를 요구하지 않는다. 0.179.0 보다 오래된 Codex 도 보통 턴은 돌린다. 검증은 보통 턴을 대신해 묻는다.
 

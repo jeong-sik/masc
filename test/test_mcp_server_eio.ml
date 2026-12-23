@@ -466,9 +466,6 @@ let test_protocol_version () =
        Alcotest.(check string) "2025-06-18 is supported" "2025-06-18" version
    | Error msg -> Alcotest.fail msg);
 
-  let normalized = Mcp_transport_protocol.normalize_protocol_version "unknown" in
-  Alcotest.(check string) "normalized to default" "2025-11-25" normalized;
-
   match Mcp_transport_protocol.validate_protocol_version "unknown" with
   | Error msg ->
       Alcotest.(check bool) "unsupported version rejected" true

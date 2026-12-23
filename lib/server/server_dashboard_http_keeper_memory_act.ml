@@ -1,7 +1,6 @@
 module Digest = Agent_core.Checkpoint_objects
 module Unwritable = Keeper_tool_memory_validation
 
-let permission = Masc_domain.CanAdmin
 let prefix = Server_dashboard_http_keeper_api_types.keeper_api_prefix
 
 let route path =

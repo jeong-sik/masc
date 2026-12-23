@@ -329,8 +329,6 @@ let memo_language_of_path path =
      | Some markers -> Ok (language, markers))
 ;;
 
-let memo_markers_of_path path = Result.map snd (memo_language_of_path path)
-
 type memo_line_error =
   | Unwritable of memo_line_refusal
   | Breaks_comment of string
@@ -431,11 +429,6 @@ let covered_extensions () = List.concat_map extensions_of_language all_languages
    here, because this library sits below the module that reads
    runtime.toml. *)
 type servers = language -> string * string list
-
-(** Language → command mapping. Returns [(executable, argv)] or [None]. *)
-let command_for_lang lang_id =
-  Option.map command_of_language (language_of_lang_id lang_id)
-;;
 
 (** Detect the language of a file from its extension. [Filename.extension] and
     [String.lowercase_ascii] are total (no extension yields [""]), so no guard

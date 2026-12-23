@@ -325,7 +325,7 @@ let test_every_command_names_one_executable () =
       check (option string) (id ^ " argv starts with the executable") (Some executable)
         (List.nth_opt argv 0);
       check bool (id ^ " is reachable by wire id") true
-        (Lsp_process_manager.command_for_lang id = Some (executable, argv)))
+        (Lsp_process_manager.language_of_lang_id id = Some language))
     Lsp_process_manager.all_languages
 ;;
 
@@ -366,13 +366,12 @@ let test_every_language_with_comments_spells_a_memo () =
        "<!-- masc(alpha) question: why three -->" line
    | Error error ->
      Alcotest.fail (Lsp_process_manager.memo_line_error_to_string error));
-  (match Lsp_process_manager.memo_markers_of_path "init.lua" with
-   | Ok (Ide_memo.Line "--") -> ()
-   | Ok markers ->
-     Alcotest.failf "lua: wrong markers: %s"
-       (Ide_memo.to_line markers memo)
-   | Error refusal ->
-     Alcotest.fail (Lsp_process_manager.memo_line_refusal_to_string refusal));
+  (match Lsp_process_manager.memo_line ~path:"init.lua" memo with
+   | Ok line ->
+     check string "lua spells it as a line comment"
+       "-- masc(alpha) question: why three" line
+   | Error error ->
+     Alcotest.fail (Lsp_process_manager.memo_line_error_to_string error));
   (match Lsp_process_manager.memo_line ~path:"data.json" memo with
    | Error (Lsp_process_manager.Unwritable
               (Lsp_process_manager.No_comment_syntax Lsp_process_manager.Json)) -> ()

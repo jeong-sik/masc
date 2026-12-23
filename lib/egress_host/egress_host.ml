@@ -37,8 +37,6 @@ type t =
   | Name of string list  (** normalized labels, lower-cased, apex last *)
   | Ip_literal of string
 
-let is_ip_literal = function Ip_literal _ -> true | Name _ -> false
-
 let to_string = function
   | Ip_literal address -> address
   | Name labels -> String.concat "." labels
@@ -143,7 +141,6 @@ type rule =
   }
 
 let default_rule_port = 443
-let rule_port rule = rule.port
 
 let rule_host_to_string = function
   | Exact host -> to_string host
@@ -253,10 +250,6 @@ let matches rule host ~port =
 ;;
 
 let admits rules host ~port = List.exists (fun rule -> matches rule host ~port) rules
-
-let admits_host rules host =
-  List.exists (fun rule -> matches_host rule.rule_host host) rules
-;;
 
 let ports_for_host rules host =
   rules

@@ -33,9 +33,6 @@ type auth_failure = Server_mcp_transport_http_types.auth_failure =
   ; auth_error_code : string option
   }
 
-val auth_failure_data : auth_failure -> Yojson.Safe.t option
-(** JSON-RPC error data for a typed authentication failure. *)
-
 (** {1 Capability injection record} *)
 
 type deps = Server_mcp_transport_http_types.deps = {

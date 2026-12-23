@@ -49,9 +49,6 @@ val parse : string -> (t, parse_error) result
 val to_string : t -> string
 (** The normalized spelling, for logs and evidence rows. *)
 
-val is_ip_literal : t -> bool
-(** Whether this destination is an address rather than a name. *)
-
 (** {1 Rules} *)
 
 type rule
@@ -95,24 +92,15 @@ val equal_rule : rule -> rule -> bool
 (** Structural equality on the parsed form, so two spellings of the same
     rule compare equal. *)
 
-val rule_port : rule -> int
-(** The port this rule permits. *)
-
 val admits : rule list -> t -> port:int -> bool
 (** Whether any rule admits the destination on the port. An empty list
     admits nothing: a keeper whose allowlist parsed to nothing reaches
     nothing, rather than reaching everything. *)
 
-val admits_host : rule list -> t -> bool
-(** Whether any rule names this host, on any port.
-
-    Exposed so a refusal can tell "this host is not permitted" from "this
-    host is permitted on another port". The second is an operator's rule
-    missing a port; reporting it as the first sends them looking for the
-    wrong mistake. *)
-
 val ports_for_host : rule list -> t -> int list
-(** The ports the rules permit for this host, so a refusal can name them. *)
+(** The ports the rules permit for this host. Empty when no rule names it, so
+    a refusal can tell "this host is not permitted" from "this host is
+    permitted on another port", and name those ports. *)
 
 val generation : rule list -> string
 (** A short label for a set of rules, stable across processes and machines.

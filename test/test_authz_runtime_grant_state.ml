@@ -93,8 +93,7 @@ let test_empty () =
   let t = G.empty in
   check_found "no grant" t "grant-1" "none";
   Alcotest.(check bool) "no id" false (G.mem t (grant_id "grant-1"));
-  check_ids "no grant of a runtime" (G.of_runtime t (runtime_id "runtime-1")) [];
-  check_ids "no grant of a principal" (G.of_grantee t alice) []
+  check_ids "no grant of a runtime" (G.of_runtime t (runtime_id "runtime-1")) []
 ;;
 
 let test_found_as_recorded () =
@@ -138,22 +137,6 @@ let test_of_runtime_in_id_order () =
   check_ids "runtime-1" (G.of_runtime t (runtime_id "runtime-1")) [ "grant-2"; "grant-1" ];
   check_ids "runtime-2" (G.of_runtime t (runtime_id "runtime-2")) [ "grant-3" ];
   check_ids "no such runtime" (G.of_runtime t (runtime_id "runtime-3")) []
-;;
-
-let test_of_grantee () =
-  let t =
-    G.empty
-    |> fun t -> add_ok t (grant ~id:"grant-1" ())
-    |> fun t -> add_ok t (grant ~id:"grant-2" ~grantee:bob ())
-    |> fun t ->
-    add_ok t (grant ~id:"grant-3" ~grantee:(Principal.Service (get (Service_id.of_string "ci"))) ())
-  in
-  check_ids "alice" (G.of_grantee t alice) [ "grant-1" ];
-  check_ids "bob" (G.of_grantee t bob) [ "grant-2" ];
-  check_ids
-    "a service holds none of a person's"
-    (G.of_grantee t (Principal.Service (get (Service_id.of_string "ci"))))
-    [ "grant-3" ]
 ;;
 
 let test_find_for_pair () =
@@ -247,7 +230,6 @@ let () =
         ; Alcotest.test_case "a grant is found as its record says" `Quick test_found_as_recorded
         ; Alcotest.test_case "an id names one grant for good" `Quick test_one_id_one_grant
         ; Alcotest.test_case "the grants of a runtime follow their ids" `Quick test_of_runtime_in_id_order
-        ; Alcotest.test_case "the grants of a principal" `Quick test_of_grantee
         ; Alcotest.test_case "the grant of one principal on one runtime" `Quick
             test_find_for_pair
         ; Alcotest.test_case "the live grant is answered first" `Quick

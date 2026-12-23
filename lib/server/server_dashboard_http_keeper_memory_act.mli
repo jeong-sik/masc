@@ -50,8 +50,6 @@
 
 module Digest := Agent_core.Checkpoint_objects
 
-val permission : Masc_domain.permission
-
 (** The Keeper a path names, when it is this route. *)
 val route : string -> string option
 

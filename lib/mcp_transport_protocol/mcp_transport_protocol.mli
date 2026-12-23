@@ -258,9 +258,6 @@ val is_stateless_protocol_version : string -> bool
 val validate_protocol_version : string -> (string, string) result
 (** [Ok v] if supported, otherwise [Error msg] listing the supported set. *)
 
-val normalize_protocol_version : string -> string
-(** Returns the input if supported, else {!default_protocol_version}. *)
-
 val negotiate_initialize_version : string -> string
 (** Return the requested session-based revision when supported, otherwise
     offer {!default_protocol_version}. *)

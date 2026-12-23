@@ -116,7 +116,7 @@ let joined name ~orders store =
       {
         revision = "r2";
         undo = Some undo;
-        warnings = [];
+        keys_left = []; warnings = [];
         connected = Some { account = name; places };
       }
   in

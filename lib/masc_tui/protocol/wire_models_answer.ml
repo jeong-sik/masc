@@ -55,6 +55,7 @@ type answer =
   | Saved of {
       revision : string;
       undo : undo option;
+      keys_left : string list;
       warnings : string list;
       connected : connected option;
     }
@@ -253,6 +254,7 @@ let connected changes json =
 let decode_saved changes json =
   let* revision = required_string_field json "revision" in
   let* undo = optional_list_field json "undo" in
+  let* keys_left = require_string_list json "keys_left" in
   let* warnings = require_string_list json "warnings" in
   let undo =
     match undo with
@@ -260,7 +262,7 @@ let decode_saved changes json =
     | _ :: _ as changes -> Some (undo_of_answer changes)
   in
   let* connected = connected changes json in
-  Ok (Saved { revision; undo; warnings; connected })
+  Ok (Saved { revision; undo; keys_left; warnings; connected })
 
 let decode_declined json =
   let* code = required_string_field json "code" in

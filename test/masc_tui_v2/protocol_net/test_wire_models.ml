@@ -320,7 +320,7 @@ let undo_of text =
 let test_undo_is_not_read () =
   let changes = {|[{"change":"set_default","order":null},{"change":"new_kind","x":[1]}]|} in
   let undo =
-    undo_of (Printf.sprintf {|{"ok":true,"revision":"r2","undo":%s,"warnings":[]}|} changes)
+    undo_of (Printf.sprintf {|{"ok":true,"revision":"r2","undo":%s,"keys_left":[],"warnings":[]}|} changes)
   in
   match undo with
   | None -> Alcotest.fail "the save can be taken back"
@@ -334,8 +334,8 @@ let test_undo_is_not_read () =
                ("changes", Yojson.Safe.from_string changes);
              ]));
       Alcotest.(check bool) "nothing to take back is not offered" true
-        (undo_of {|{"ok":true,"revision":"r2","undo":null,"warnings":[]}|} = None
-         && undo_of {|{"ok":true,"revision":"r2","undo":[],"warnings":[]}|} = None)
+        (undo_of {|{"ok":true,"revision":"r2","undo":null,"keys_left":[],"warnings":[]}|} = None
+         && undo_of {|{"ok":true,"revision":"r2","undo":[],"keys_left":[],"warnings":[]}|} = None)
 
 let () =
   Alcotest.run "wire models"

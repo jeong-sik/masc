@@ -159,6 +159,18 @@ let joined names = String.concat " " (List.map (fun name -> "「" ^ name ^ "」"
 let spread_over_accounts =
   Say.make ~ko:"Keeper를 이 계정들에 나눠 둡니다." ~en:"Keepers are spread over these accounts."
 
+let key_left account =
+  Say.make
+    ~ko:
+      (Printf.sprintf
+         "「%s」 계정의 키는 이 컴퓨터에 남아 있습니다. 다른 곳에서 쓰지 않으면 키를 만든 곳에서 폐기하세요."
+         account)
+    ~en:
+      (Printf.sprintf
+         "The key of “%s” is still on this computer. If nothing else uses it, revoke it where \
+          it was made."
+         account)
+
 let only_where_chosen =
   Say.make ~ko:"이 계정을 직접 고른 칸에서만 부릅니다." ~en:"Only steps that name it call it."
 

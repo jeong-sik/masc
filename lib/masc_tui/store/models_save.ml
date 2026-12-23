@@ -51,7 +51,7 @@ type undo = {
   did : Say.t;
 }
 
-type said = { what : Say.t; warnings : string list }
+type said = { what : Say.t; warnings : Say.t list }
 
 type t = {
   progress : progress;
@@ -323,7 +323,7 @@ let answered settings answer t =
   | Quiet | Rereading _ | Settling _ | Stopped _ -> (t, [])
   | Sending ({ action; changes; on; before; says; did } as sent) -> (
       match answer with
-      | Ok (Saved { revision; undo; warnings; connected }) ->
+      | Ok (Saved { revision; undo; keys_left; warnings; connected }) ->
           let took_back =
             match action, t.undo with
             | Take_back, Some { again; _ } -> not again
@@ -351,7 +351,13 @@ let answered settings answer t =
                      Option.map
                        (fun changes -> { changes; again = took_back; left = revision; did })
                        undo);
-              said = Some { what = says; warnings };
+              said =
+                Some
+                  {
+                    what = says;
+                    warnings =
+                      List.map Models_words.key_left keys_left @ List.map Say.literal warnings;
+                  };
             }
           in
           (t, [ Read ])

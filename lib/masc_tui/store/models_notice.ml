@@ -141,8 +141,8 @@ let saved { what; warnings } =
   match warnings with
   | [] -> [ done_ ]
   | _ :: _ ->
-      let warnings = String.concat " " warnings in
-      [ done_; urgent ~ko:("다만: " ^ warnings) ~en:("But: " ^ warnings) ]
+      let warnings = Say.concat ~sep:" " warnings in
+      [ done_; urgent ~ko:("다만: " ^ warnings.ko) ~en:("But: " ^ warnings.en) ]
 
 (* The settings that are shown, when they could not be read again. *)
 let stale ~clock (store : Models_store.t) : Models_sentence.t list =

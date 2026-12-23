@@ -6319,6 +6319,8 @@ describe('PatchbayRack DOM integration', () => {
     expect(nameInput().value).toBe('blank-rack')
     expect(descriptionInput().value).toBe('')
     expect(q('patchbay-rename-form')?.textContent).toContain('ID blank-rack')
+    // A patch saved without a description takes no line for it.
+    expect(q('patchbay-description')).toBeNull()
 
     // A name is needed: the strip stays open and nothing changes.
     await act(async () => {
@@ -6338,6 +6340,7 @@ describe('PatchbayRack DOM integration', () => {
     expect(q('patchbay-error')).toBeNull()
     expect(patchSelect().value).toBe('blank-rack')
     expect(patchSelect().selectedOptions[0]?.textContent).toContain('릴리스 점검')
+    expect(q('patchbay-description')?.textContent).toBe('배포 전에 도는 흐름')
 
     await act(async () => {
       fireEvent.click(saveButton())

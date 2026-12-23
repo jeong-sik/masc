@@ -276,6 +276,11 @@ function decodeRuntimeAlert(raw: unknown): RuntimeAlertRow {
       releaseRuntimeId: releaseRuntimeIdRaw,
     }
   }
+  if (raw.kind === 'outside_mac_login') {
+    const runtimeIds = raw.runtime_ids
+    if (!isNames(runtimeIds)) throw new Error('a Mac login alert is unreadable')
+    return { kind: 'outside_mac_login', runtimeIds }
+  }
   throw new Error('a runtime alert names a kind this dashboard does not know')
 }
 

@@ -22,6 +22,7 @@ type alert =
       ; release_at : float option
       ; release_runtime_id : string option
       }
+  | Outside_mac_login of { runtime_ids : string list }
 
 let account_cause (account : Runtime_accounts_view.account) =
   match account.runtime_ids with
@@ -54,6 +55,31 @@ let account_alerts ~accounts ~now:_ =
       ; runtime_ids = List.sort String.compare account.runtime_ids
       ; cause
       })
+;;
+
+(* A client that keeps its sign-in in the keychain is refused outside the Mac's
+   login even when the sign-in is there. A sign-in kept in a file (Codex) and an
+   API key are read the same from any login, so their refusal is their own. *)
+let sign_in_refused (account : Runtime_accounts_view.account) =
+  match account_cause account with
+  | Some Credential_rejected ->
+    Runtime_quota_window.sign_in_in_mac_keychain account.scope
+  | Some (Every_request_refused | Key_unreadable | Home_unusable) | None -> false
+;;
+
+let accounts_needing_a_person ~mac_login ~accounts ~now =
+  match List.partition sign_in_refused accounts with
+  | [], (_ : Runtime_accounts_view.account list) -> account_alerts ~accounts ~now
+  | (_ :: _ as refused), others ->
+    (match mac_login () with
+     | Mac_login_session.Inside | Mac_login_session.Not_mac -> account_alerts ~accounts ~now
+     | Mac_login_session.Outside ->
+       let runtime_ids =
+         refused
+         |> List.concat_map (fun (account : Runtime_accounts_view.account) -> account.runtime_ids)
+         |> List.sort_uniq String.compare
+       in
+       Outside_mac_login { runtime_ids } :: account_alerts ~accounts:others ~now)
 ;;
 
 (* The projections the turn's walk reads a candidate's stated rest through
@@ -247,7 +273,9 @@ let current ~config ~now =
   let open Result.Syntax in
   let+ assignments = assignment_alerts ~config ~now in
   let accounts = (Runtime_accounts_view.load ~now).accounts in
-  account_alerts ~accounts ~now @ assignments @ verifier_lane_alerts ~accounts ~now
+  accounts_needing_a_person ~mac_login:Mac_login_session.standing ~accounts ~now
+  @ assignments
+  @ verifier_lane_alerts ~accounts ~now
 
 let equal_account_cause a b =
   match a, b with
@@ -277,9 +305,13 @@ let equal a b =
     && List.equal String.equal a.slot_ids b.slot_ids
     && Option.equal Float.equal a.release_at b.release_at
     && Option.equal String.equal a.release_runtime_id b.release_runtime_id
-  | Account_needs_person _, (No_callable_candidate _ | Verifier_lane_blocked _)
-  | No_callable_candidate _, (Account_needs_person _ | Verifier_lane_blocked _)
-  | Verifier_lane_blocked _, (Account_needs_person _ | No_callable_candidate _) -> false
+  | Outside_mac_login a, Outside_mac_login b ->
+    List.equal String.equal a.runtime_ids b.runtime_ids
+  | Account_needs_person _, (No_callable_candidate _ | Verifier_lane_blocked _ | Outside_mac_login _)
+  | No_callable_candidate _, (Account_needs_person _ | Verifier_lane_blocked _ | Outside_mac_login _)
+  | Verifier_lane_blocked _, (Account_needs_person _ | No_callable_candidate _ | Outside_mac_login _)
+  | Outside_mac_login _, (Account_needs_person _ | No_callable_candidate _ | Verifier_lane_blocked _)
+    -> false
 ;;
 
 let account_cause_to_wire = function
@@ -314,6 +346,11 @@ let alert_json = function
       ; ( "release_runtime_id"
         , Option.fold ~none:`Null ~some:(fun id -> `String id) release_runtime_id )
       ]
+  | Outside_mac_login { runtime_ids } ->
+    `Assoc
+      [ "kind", `String "outside_mac_login"
+      ; "runtime_ids", `List (List.map (fun runtime_id -> `String runtime_id) runtime_ids)
+      ]
 ;;
 
 let to_json ~instance_id alerts =
@@ -331,6 +368,7 @@ type subject =
   | Account of string
   | Assignment of string
   | Verifier_lane of string
+  | Mac_login
 
 let subject = function
   | Account_needs_person
@@ -348,6 +386,7 @@ let subject = function
       ; release_at = (_ : float option)
       ; release_runtime_id = (_ : string option)
       } -> Verifier_lane lane_id
+  | Outside_mac_login { runtime_ids = (_ : string list) } -> Mac_login
 ;;
 
 let same_subject left right =
@@ -355,15 +394,33 @@ let same_subject left right =
   | Account left, Account right
   | Assignment left, Assignment right
   | Verifier_lane left, Verifier_lane right -> String.equal left right
-  | Account _, (Assignment _ | Verifier_lane _)
-  | Assignment _, (Account _ | Verifier_lane _)
-  | Verifier_lane _, (Account _ | Assignment _) -> false
+  | Mac_login, Mac_login -> true
+  | Account _, (Assignment _ | Verifier_lane _ | Mac_login)
+  | Assignment _, (Account _ | Verifier_lane _ | Mac_login)
+  | Verifier_lane _, (Account _ | Assignment _ | Mac_login)
+  | Mac_login, (Account _ | Assignment _ | Verifier_lane _) -> false
+;;
+
+(* The refusal of an account that [Outside_mac_login] names still holds, so
+   the account's own alert was replaced, not cleared. *)
+let told_as_outside alerts = function
+  | Account_needs_person { runtime_ids; _ } ->
+    List.exists
+      (function
+        | Outside_mac_login { runtime_ids = outside } ->
+          List.exists (fun id -> List.exists (String.equal id) outside) runtime_ids
+        | Account_needs_person _ | No_callable_candidate _ | Verifier_lane_blocked _ -> false)
+      alerts
+  | No_callable_candidate _ | Verifier_lane_blocked _ | Outside_mac_login _ -> false
 ;;
 
 let changes ~before ~after =
   let lacks alerts alert = not (List.exists (same_subject alert) alerts) in
   List.filter_map (fun alert -> if lacks before alert then Some (Raised alert) else None) after
-  @ List.filter_map (fun alert -> if lacks after alert then Some (Cleared alert) else None) before
+  @ List.filter_map
+      (fun alert ->
+         if lacks after alert && not (told_as_outside after alert) then Some (Cleared alert) else None)
+      before
 ;;
 
 let headline alert =
@@ -371,6 +428,7 @@ let headline alert =
   | Account (_ : string) -> "An account needs a person"
   | Assignment (_ : string) -> "No candidate can be called"
   | Verifier_lane (_ : string) -> "Verification lane is blocked"
+  | Mac_login -> "MASC is outside this Mac's login"
 ;;
 
 let cause_text = function
@@ -411,6 +469,7 @@ let subject_text = function
       ; release_at = (_ : float option)
       ; release_runtime_id = (_ : string option)
       } -> lane_id
+  | Outside_mac_login { runtime_ids } -> name_list runtime_ids
 ;;
 
 let describe = function
@@ -427,6 +486,12 @@ let describe = function
      | (Some _ | None), None | None, Some _ ->
        Printf.sprintf "%s (%s): every slot is blocked; check credentials or quotas" lane_id
          (name_list slot_ids))
+  | Outside_mac_login { runtime_ids } ->
+    Printf.sprintf
+      "the server cannot read the sign-ins of %s. Restart MASC from a terminal opened on the Mac's \
+       own screen after the current login, not over ssh. Sign in again only if they are still \
+       refused"
+      (name_list runtime_ids)
 ;;
 
 (* One notice slot per subject, so the notice that an alert cleared takes the
@@ -437,6 +502,7 @@ let group alert =
     | Account scope_id -> "account\000" ^ scope_id
     | Assignment assignment_id -> "assignment\000" ^ assignment_id
     | Verifier_lane lane_id -> "verifier_lane\000" ^ lane_id
+    | Mac_login -> "mac_login"
   in
   "masc-runtime-" ^ Digest.to_hex (Digest.string tag)
 ;;
@@ -445,7 +511,7 @@ let group alert =
    opens (dashboard/src/shell/notifications/diff.ts). *)
 let dashboard_path alert =
   match subject alert with
-  | Account (_ : string) -> "/observability/quotas"
+  | Account (_ : string) | Mac_login -> "/observability/quotas"
   | Assignment (_ : string) | Verifier_lane (_ : string) -> "/observability/model-lanes"
 ;;
 

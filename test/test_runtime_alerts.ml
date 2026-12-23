@@ -106,7 +106,7 @@ let accounts_needing_a_person ~config =
   |> List.filter_map (function
     | Server_runtime_alerts.Account_needs_person { scope_id; runtime_ids; cause } ->
       Some (scope_id, (runtime_ids, cause_name cause))
-    | No_callable_candidate _ | Verifier_lane_blocked _ -> None)
+    | No_callable_candidate _ | Verifier_lane_blocked _ | Outside_mac_login _ -> None)
 ;;
 
 (* Each assignment with the candidate whose stated release comes first. *)
@@ -116,7 +116,7 @@ let assignments_with_nothing_to_call ~config =
     | Server_runtime_alerts.No_callable_candidate
         { assignment_id; release_runtime_id; keepers; release_at = (_ : float) } ->
       Some (assignment_id, release_runtime_id, keepers)
-    | Account_needs_person _ | Verifier_lane_blocked _ -> None)
+    | Account_needs_person _ | Verifier_lane_blocked _ | Outside_mac_login _ -> None)
 ;;
 
 let observed_refusal scope =
@@ -125,14 +125,14 @@ let observed_refusal scope =
   | None -> fail "no refusal to probe"
 ;;
 
-let load_runtime path =
-  Out_channel.with_open_bin path (fun oc -> output_string oc runtime_toml);
+let load_runtime ?(toml = runtime_toml) path =
+  Out_channel.with_open_bin path (fun oc -> output_string oc toml);
   match Runtime.init_default ~config_path:path with
   | Ok () -> ()
   | Error detail -> failf "runtime.toml did not load: %s" detail
 ;;
 
-let with_runtime f =
+let with_runtime ?toml f =
   let saved = Runtime.For_testing.snapshot () in
   let base_path = Unix.realpath (Filename.temp_dir "runtime-alerts-" "") in
   Fun.protect
@@ -141,7 +141,7 @@ let with_runtime f =
       Runtime_quota_window.reset_for_testing ();
       Fs_compat.remove_tree base_path)
     (fun () ->
-      load_runtime (Filename.concat base_path "runtime.toml");
+      load_runtime ?toml (Filename.concat base_path "runtime.toml");
       f ~config:(Workspace.default_config base_path))
 ;;
 
@@ -261,6 +261,118 @@ let test_a_payment_refusal_raises_no_alert () =
   check accounts "the same refusal after an answer" [] (accounts_needing_a_person ~config)
 ;;
 
+(* Two Claude Code sign-ins, one Codex sign-in and one inline API key. *)
+let signed_in_toml =
+  {|
+[runtime]
+default = "main"
+
+[providers.first_login]
+display-name = "First login"
+protocol = "claude-code"
+command = "/usr/bin/true"
+account-home = "/nowhere/first"
+
+[providers.second_login]
+display-name = "Second login"
+protocol = "claude-code"
+command = "/usr/bin/true"
+account-home = "/nowhere/second"
+
+[providers.codex_login]
+display-name = "Codex login"
+protocol = "codex-app-server"
+command = "/usr/bin/true"
+account-home = "/nowhere/codex"
+
+[providers.own_a]
+display-name = "Own A"
+protocol = "openai-compatible-http"
+endpoint = "http://127.0.0.1:1"
+credentials = { type = "inline", value = "alerts-own-key" }
+
+[runtime.orders.main]
+steps = [
+  { service = "claude-code", model = "claude-opus-5-6", effort = "high" },
+  { service = "codex", model = "gpt-6.2-sol" },
+  { service = "own_a", model = "wide-model" },
+]
+
+[runtime.services.claude-code]
+accounts = ["first_login", "second_login"]
+
+[runtime.services.claude-code.models.claude-opus-5-6]
+max-context = 1000000
+
+[runtime.services.own_a.models.wide-model]
+max-context = 200000
+tools-support = true
+streaming = true
+|}
+;;
+
+(* 2026-12-23: the operator logged out of the Mac and in again under a running
+   server, and every Claude Code account read as not signed in. *)
+let test_a_server_outside_the_mac_login_says_so_in_place_of_its_accounts () =
+  with_runtime ~toml:signed_in_toml @@ fun ~config:_ ->
+  let first = "first_login.claude-opus-5-6-high"
+  and second = "second_login.claude-opus-5-6-high"
+  and codex = "codex_login.gpt-6.2-sol" in
+  let told mac_login =
+    let now = Unix.gettimeofday () in
+    Server_runtime_alerts.accounts_needing_a_person ~mac_login
+      ~accounts:(Runtime_accounts_view.load ~now).accounts ~now
+    |> List.map (function
+      | Server_runtime_alerts.Outside_mac_login { runtime_ids } ->
+        "outside " ^ String.concat "," runtime_ids
+      | Account_needs_person { runtime_ids; cause; scope_id = (_ : string) } ->
+        String.concat "," runtime_ids ^ " " ^ cause_name cause
+      | No_callable_candidate _ | Verifier_lane_blocked _ -> fail "not an account alert")
+    |> List.sort String.compare
+  in
+  let refuse runtime_id =
+    Runtime_credential_refusal.note_refused ~scope:(scope_of runtime_id) ~at:1. Credential_rejected
+  in
+  refuse own_id;
+  refuse codex;
+  check (list string) "an API key's 401 and a Codex sign-in say nothing about the login"
+    [ codex ^ " credential_rejected"; own_id ^ " credential_rejected" ]
+    (told (fun () -> fail "the login was asked about a key or a sign-in kept in a file"));
+  refuse first;
+  refuse second;
+  check (list string) "outside the login, one alert stands for both keychain sign-ins"
+    [ codex ^ " credential_rejected"; "outside " ^ first ^ "," ^ second
+    ; own_id ^ " credential_rejected" ]
+    (told (fun () -> Mac_login_session.Outside));
+  let each_account =
+    [ codex ^ " credential_rejected"; first ^ " credential_rejected"
+    ; own_id ^ " credential_rejected"
+    ; second ^ " credential_rejected" ]
+  in
+  check (list string) "inside it, each account needs its own sign-in" each_account
+    (told (fun () -> Mac_login_session.Inside));
+  check (list string) "on another system too" each_account
+    (told (fun () -> Mac_login_session.Not_mac));
+  let alerts mac_login =
+    let now = Unix.gettimeofday () in
+    Server_runtime_alerts.accounts_needing_a_person ~mac_login
+      ~accounts:(Runtime_accounts_view.load ~now).accounts ~now
+  in
+  let inside = alerts (fun () -> Mac_login_session.Inside)
+  and outside = alerts (fun () -> Mac_login_session.Outside) in
+  check (list string) "a login that ends clears no account whose refusal still holds"
+    [ "raised outside" ]
+    (Server_runtime_alerts.changes ~before:inside ~after:outside
+     |> List.map (function
+       | Server_runtime_alerts.Raised (Outside_mac_login _) -> "raised outside"
+       | Raised (Account_needs_person _ | No_callable_candidate _ | Verifier_lane_blocked _) ->
+         "raised another"
+       | Cleared _ -> "cleared"
+       | Open_at_start _ -> "open at start"));
+  check int "the accounts that are gone with the alert are cleared" 4
+    (List.length (Server_runtime_alerts.changes ~before:inside ~after:[]))
+;;
+
 let register_keeper ~base_path name =
   match Masc_test_deps.meta_of_json_fixture (`Assoc [ "name", `String name ]) with
   | Ok meta -> ignore (Keeper_registry.For_testing.register ~base_path name meta)
@@ -345,6 +457,8 @@ let alert_name = function
     Printf.sprintf "assignment %s [%s]" assignment_id (String.concat "," keepers)
   | Verifier_lane_blocked { lane_id; slot_ids; release_at = (_ : float option); release_runtime_id = (_ : string option) } ->
     Printf.sprintf "verifier_lane %s [%s]" lane_id (String.concat "," slot_ids)
+  | Outside_mac_login { runtime_ids } ->
+    Printf.sprintf "outside the Mac login [%s]" (String.concat "," runtime_ids)
 ;;
 
 let change_name = function
@@ -502,7 +616,7 @@ model_id = "wide-model"
         |> List.filter_map (function
           | Server_runtime_alerts.Verifier_lane_blocked { lane_id; slot_ids; _ } ->
             Some (lane_id, slot_ids)
-          | Account_needs_person _ | No_callable_candidate _ -> None)
+          | Account_needs_person _ | No_callable_candidate _ | Outside_mac_login _ -> None)
       in
       check (list (pair string (list string))) "healthy lane raises no alert" [] (verifier_alerts ());
       Completion_authority_agent.set_verifier_lane_blocked_for_testing (Some [ "own_a.wide-model" ]);
@@ -564,6 +678,8 @@ let () =
             test_a_reasonless_refusal_holds_no_account_by_itself
         ; test_case "a payment refusal raises no alert" `Quick
             test_a_payment_refusal_raises_no_alert
+        ; test_case "a server outside the Mac login says so in place of its accounts" `Quick
+            test_a_server_outside_the_mac_login_says_so_in_place_of_its_accounts
         ] )
     ; ( "assignments"
       , [ test_case

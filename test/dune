@@ -121,8 +121,8 @@
  (libraries masc_test_deps))
 
 (test
- (name test_world_configuration)
- (modules test_world_configuration)
+ (name test_server_settings_capture)
+ (modules test_server_settings_capture)
  (libraries masc_test_deps))
 
 (test

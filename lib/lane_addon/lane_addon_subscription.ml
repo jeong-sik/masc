@@ -81,9 +81,10 @@ let decode value =
     | Some _ -> Error "expected boolean wake" in
   Ok {keeper_name;run_id;installation_id;output_id;wake}
 let root config = Store.directory ~masc_dir:(Workspace.masc_dir config)
+let filename = "lane-subscriptions.toml"
 let config_path config =
   let resolution = Config_dir_resolver.resolve_for_base_path ~base_path:config.Workspace.base_path in
-  Filename.concat resolution.config_root.path "lane-subscriptions.toml"
+  Filename.concat resolution.config_root.path filename
 let bytes_if_exists path =
   try let _ = Unix.lstat path in Ok (Some (Fs_compat.load_file path)) with
   | Unix.Unix_error (Unix.ENOENT,_,_) -> Ok None

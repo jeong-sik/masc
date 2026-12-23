@@ -455,6 +455,7 @@ def make(root: Path, repo: Path, provider: Provider, start: Start = ON_ORDERS) -
                  Login("codex-new@example.com", "org-codex-new", "person-new").as_json())
     keys = {"glm-a": Key("glm-a", "glm", "busy", GLM_RETRY_AFTER_S),
             "router-a": Key("router-a", "openrouter", "refused"),
+            "router-new": Key("router-new", "openrouter"),
             "studio-box": Key("studio-box", "own"),
             "kimi-new": Key("kimi-new", "kimi"),
             "glm-new": Key("glm-new", "glm")}

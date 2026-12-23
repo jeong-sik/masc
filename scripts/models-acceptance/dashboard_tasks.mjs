@@ -151,6 +151,14 @@ async function connected(row) {
   return { answer: (await read(row)).join(' ') }
 }
 
+/** Opens the connect window at an account that waits for a person, by the words on its line that say so. */
+async function letIn(id) {
+  await click(account(id).locator('.mdl-account-state button'))
+  const row = dialog.locator('.mdl-waiting li').first()
+  await row.waitFor({ timeout: OPEN_MS })
+  return row
+}
+
 /** What the form says right above the button that saves. */
 const refused = async () => ({ notes: await read(editor.getByTestId('models-note')) })
 
@@ -180,6 +188,25 @@ const tasks = {
     await paste(key)
     await click(button('연결', row))
     return connected(row)
+  },
+  'sign-in-again': async ({ account: id }) => {
+    await menu()
+    const row = await letIn(id)
+    await click(button('다시 로그인', row))
+    return connected(row)
+  },
+  'replace-key': async ({ account: id, key }) => {
+    await menu()
+    const row = await letIn(id)
+    await paste(key)
+    await click(button('키 바꾸기', row))
+    const { answer } = await connected(row)
+    await click(button('닫기', dialog.locator('.mdl-card-head')))
+    await click(account(id).getByRole('button', { name: /계정 고치기/ }))
+    await click(page.getByRole('menuitem', { name: /^불러 보기/ }))
+    const answers = account(id).getByTestId('models-answers')
+    await answers.locator('.mdl-verdict:not([data-tone="off"])').first().waitFor({ timeout: ANSWER_MS })
+    return { answer, 'answer to 불러 보기': (await read(answers)).join(' ') }
   },
   everybody: async ({ models }) => {
     await menu()

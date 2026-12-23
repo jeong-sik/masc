@@ -1159,13 +1159,15 @@ let without_tables text segments =
     match Otoml.find_opt toml Fun.id segments with
     | None -> Ok text
     | Some value ->
-      let* text =
+      let* left =
         edit_values
           ~path:(Editor.render_path segments)
           (List.filter_map removal (key_paths segments value))
           text
       in
-      without_keys text
+      if String.equal left text
+      then Error (no_section (Editor.render_path segments) "removed")
+      else without_keys left
   in
   let* text = without_sections text in
   without_keys text

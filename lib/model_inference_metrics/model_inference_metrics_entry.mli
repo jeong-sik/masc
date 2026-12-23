@@ -252,7 +252,6 @@ val median_and_p95 : float array -> float option * float option
     An empty array gives [None] for each percentile. *)
 
 val count_if : ('a -> bool) -> 'a list -> int
-val take : int -> 'a list -> 'a list
 val sum_int_opt : int list -> int option
 
 (** [complete_sum add field rows] returns [None] for empty input or when any

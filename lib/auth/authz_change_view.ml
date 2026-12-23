@@ -213,17 +213,13 @@ let create ~capacity =
 let capacity t = t.capacity
 let length t = t.length
 
-let rec take n = function
-  | [] -> []
-  | _ when n <= 0 -> []
-  | entry :: rest -> entry :: take (n - 1) rest
 ;;
 
 let add t entry =
   let recent = entry :: t.recent in
   if t.length < t.capacity
   then { t with recent; length = t.length + 1 }
-  else { t with recent = take t.capacity recent; evicted = t.evicted + 1 }
+  else { t with recent = List.take t.capacity recent; evicted = t.evicted + 1 }
 ;;
 
 type page =
@@ -238,7 +234,7 @@ let page (t : t) ~before ~limit =
     | None -> t.recent
     | Some before -> List.filter (fun (entry : entry) -> entry.seq < before) t.recent
   in
-  let entries = take limit older in
+  let entries = List.take limit older in
   { entries
   ; more_in_ring = List.compare_lengths entries older < 0
   ; older_in_file = t.evicted > 0

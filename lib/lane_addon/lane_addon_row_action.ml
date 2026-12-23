@@ -135,7 +135,7 @@ let refusal_of_json json = match sorted json with
   | Some [ "reason", `String "schema_shape_unsupported" ] -> Ok Schema_shape_unsupported
   | Some [ "reason", `String "no_branch_accepts" ] -> Ok No_branch_accepts
   | Some [ "branches", `List branches; "reason", `String "several_branches_accept" ] ->
-      Lane_addon_json.traverse (function
+      Masc_result_list.map (function
           | `Int index when index >= 0 -> Ok index
           | _ -> Error "row action refusal branches must be positions") branches
       |> Result.map (fun branches -> Several_branches_accept branches)
@@ -151,7 +151,7 @@ let offer_of_json json = match sorted json with
         | `Null -> Ok None
         | `Int index when index >= 0 -> Ok (Some index)
         | _ -> Error "row action offer branch must be a position or null" in
-      let* human = Lane_addon_json.traverse (fun member -> match sorted member with
+      let* human = Masc_result_list.map (fun member -> match sorted member with
           | Some [ "name", `String name; "required", `Bool required ] -> Ok { name; required }
           | Some _ | None -> Error "row action offer has a malformed human member") human in
       Ok (Offered { branch; human })
@@ -168,7 +168,7 @@ let verdict_of_json ~index json = match sorted json with
 let snapshot_of_json = function
   | `Null -> Ok None
   | `List values ->
-      Lane_addon_json.traverse (fun (index, json) -> verdict_of_json ~index json)
+      Masc_result_list.map (fun (index, json) -> verdict_of_json ~index json)
         (List.mapi (fun index json -> index, json) values)
       |> Result.map Option.some
   | _ -> Error "row_actions must be null or a list"

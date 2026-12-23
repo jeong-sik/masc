@@ -41,7 +41,6 @@ val tool_result_body : tool_result -> string
 val tool_result_success : tool_result -> bool
 
 val short_preview : ?max_len:int -> string -> string
-val take : int -> 'a list -> 'a list
 val ensure_dir : string -> string
 val dedupe_keep_order : 'a list -> 'a list
 val normalize_name_list : string list -> string list

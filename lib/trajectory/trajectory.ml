@@ -1118,11 +1118,6 @@ let rec read_activity_file ~now_wall ~retain_since path previous =
          the ordinary read, while only a verified read can advance the cursor. *)
       read_activity_fallback path ~f:add, previous, false
 
-let rec take_summaries n = function
-  | [] -> []
-  | _ when n <= 0 -> []
-  | x :: rest -> x :: take_summaries (n - 1) rest
-
 let lookup_activity_summary summaries ~files ~since =
   if not (Float.is_finite since) then None
   else
@@ -1148,7 +1143,7 @@ let record_activity_summary cache ~files ~retained_since ~excluded_max_ts ~inclu
   let rec update () =
     let current = Atomic.get cache.summaries in
     let same_files = List.filter (fun (e : cached_activity_summary) -> e.cas_files == files) current in
-    let next = entry :: take_summaries (keeper_summary_cache_max - 1) same_files in
+    let next = entry :: List.take (keeper_summary_cache_max - 1) same_files in
     if not (Atomic.compare_and_set cache.summaries current next) then update ()
   in
   update ()

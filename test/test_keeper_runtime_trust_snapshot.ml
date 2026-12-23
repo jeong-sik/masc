@@ -3,6 +3,17 @@ module O = Masc.Keeper_status_detail_observability
 module P = Masc.Otel_metric_store
 module Receipt = Masc.Keeper_execution_receipt
 
+(* The trust a fleet projection gives the Keeper's row. *)
+let summary_json ~(config : Masc.Workspace.config) ~meta =
+  let profile_snapshot =
+    Masc.Keeper_types_profile.read_keeper_profile_snapshot ~base_path:config.base_path
+  in
+  let trust, (_ : keeper_name:string -> Masc.Keeper_status_bridge.approval_queue_attention) =
+    K.fleet_readers ~profile_snapshot ~config
+  in
+  trust ~meta
+;;
+
 let receipt_disposition =
   Alcotest.(
     option
@@ -261,7 +272,7 @@ let test_active_blocker_overrides_success_until_cleared () =
         ; "different trace with same turn", "previous-trace", 7, "Alert"
         ; "same turn before later failure", trace_id, 7, "Alert" ];
       Alcotest.(check string) "the summary names the same cause" "runtime_blocker"
-        (K.summary_json ~config ~meta
+        (summary_json ~config ~meta
          |> member "latest_causal_event" |> member "kind" |> to_string);
       Masc.Keeper_registry.set_failure_reason ~base_path:base_dir meta.name None;
       let recovered = observe trace_id 7 in
@@ -289,7 +300,7 @@ let test_historical_runtime_observation_projections () =
         (Some (Masc.Keeper_registry.Exception "current failure"));
       let store = Masc.Keeper_types_support.keeper_execution_receipt_store config meta.name in
       let project () =
-        let trust = K.summary_json ~config ~meta in
+        let trust = summary_json ~config ~meta in
         let compact = Server_dashboard_http_composite_claims.composite_execution_receipt_json
           ~config ~keeper_name:meta.name in
         let open Yojson.Safe.Util in
@@ -618,7 +629,7 @@ let test_summary_and_snapshot_share_trust_projection () =
              ; "terminal_reason_code", `String "success"
              ]);
        let snapshot = K.snapshot_json ~config ~meta in
-       let summary = K.summary_json ~config ~meta in
+       let summary = summary_json ~config ~meta in
        let open Yojson.Safe.Util in
        List.iter
          (fun field ->
@@ -1180,7 +1191,6 @@ let test_fleet_pending_uses_one_workspace_observation () =
   let module Queue = Masc.Keeper_approval_queue in
   let module Entry = Keeper_approval_queue_rules_types in
   let module Names = Set_util.StringMap in
-  let module Read = Masc.Dashboard_projection_read in
   let module Status = Masc.Keeper_status_bridge in
   let meta = make_meta "pending-fleet" in
   let install base_path rows =
@@ -1214,7 +1224,7 @@ let test_fleet_pending_uses_one_workspace_observation () =
     let other = Filename.concat dir "other" in
     let config = { (Masc.Workspace.default_config dir) with base_path = dir } in
     let profiles = Masc.Keeper_types_profile.read_keeper_profile_snapshot ~base_path:dir in
-    let readers () = K.fleet_readers ~read_policy:Current ~profile_snapshot:profiles ~config in
+    let readers () = K.fleet_readers ~profile_snapshot:profiles ~config in
     let open Yojson.Safe.Util in
     let count n = function
       | Status.Approval_queue_ready actual -> Alcotest.(check int) "workspace count" n actual
@@ -1235,35 +1245,27 @@ let test_fleet_pending_uses_one_workspace_observation () =
     Alcotest.(check bool) "first request retains every compact field" true
       (first = `Assoc ["id", `String "z-first"; "tool_name", `String "tool-z-first";
                        "task_id", `String "task-z-first"; "blocker_class", `Null]);
-    let reuse () = Operator_control_snapshot_trust.fleet_readers
-        ~read_policy:Reuse ~profile_snapshot:profiles ~config in
-    let cached, _ = reuse () in
-    let original = (cached ~meta).json in
-    let failed_read = Queue.For_testing.with_unavailable_workspace ~base_path:dir (fun () ->
-      let reused, fresh_attention = reuse () in
-      Alcotest.(check bool) "Reuse keeps the healthy compact trust cache" true
-        ((reused ~meta).json = original);
-      (match fresh_attention ~keeper_name:meta.name with
-       | Status.Approval_queue_unavailable _ -> ()
-       | Approval_queue_ready _ -> Alcotest.fail "Reuse served old row attention");
-      let same = trust ~meta in
+    let compact () =
+      let trust, (_ : keeper_name:string -> Status.approval_queue_attention) =
+        Operator_control_snapshot_trust.fleet_readers ~profile_snapshot:profiles ~config
+      in
+      trust ~meta
+    in
+    Alcotest.(check bool) "a readable queue gives the row its trust" true (compact () <> `Null);
+    Queue.For_testing.with_unavailable_workspace ~base_path:dir (fun () ->
       Alcotest.(check bool) "trust uses the attention capture after a change" true
-        (same.completeness = Read.Complete && approval same.json = approval full);
+        (approval (trust ~meta) = approval full);
       let failed, unavailable = readers () in
       (match unavailable ~keeper_name:meta.name with
        | Status.Approval_queue_unavailable _ -> ()
        | Approval_queue_ready _ -> Alcotest.fail "new fleet missed the storage failure");
-      failed) in
-    let failed = failed_read ~meta in
-    (match failed.completeness with
-     | Read.Partial _ -> () | Complete -> Alcotest.fail "failed read settled as complete");
-    Alcotest.(check bool) "failure retains null count and first" true
-      (approval failed.json |> member "pending_count" = `Null &&
-       approval failed.json |> member "pending_first" = `Null);
+      let failed = approval (failed ~meta) in
+      Alcotest.(check bool) "failure retains null count and first" true
+        (failed |> member "pending_count" = `Null && failed |> member "pending_first" = `Null));
     let recovered, current_attention = readers () in
     count 3 (current_attention ~keeper_name:meta.name);
     Alcotest.(check bool) "a new fleet observes recovery" true
-      ((recovered ~meta).completeness = Read.Complete))
+      (approval (recovered ~meta) = approval full))
 ;;
 
 let test_approval_queue_failure_remains_typed_unavailable () =
@@ -1387,7 +1389,7 @@ sandbox_image = "base"
 network_mode = "none"
 |};
        let meta = make_meta keeper_name in
-       let summary = K.summary_json ~config ~meta in
+       let summary = summary_json ~config ~meta in
        let snapshot = K.snapshot_json ~config ~meta in
        let open Yojson.Safe.Util in
        Alcotest.(check string) "summary execution.sandbox_summary uses TOML"

@@ -85,10 +85,6 @@ val metric_slack_ambient_record : string
     Labels: [keeper] = the Keeper that answered, [rating] = [good | bad]. *)
 val metric_slack_feedback : string
 
-(** Counter of operator snapshots served from stale cache while a
-    background recompute was running. Labels: [cache = "operator"]. *)
-val metric_operator_snapshot_stale_served_total : string
-
 (** Cache lookup hit/miss counters. Labels: [cache] with the value
     ["dashboard"] - [Dashboard_cache.get_or_compute] (in-memory
     stale-while-revalidate cache for dashboard responses).

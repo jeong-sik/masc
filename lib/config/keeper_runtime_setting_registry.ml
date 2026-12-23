@@ -497,44 +497,6 @@ let all =
       ~category:Diagnostics
       "Seconds between two server memory log lines"
   ; shipped_file_setting
-      ~range:(float_range ~min:0.0 ())
-      ~effective:
-        (Reader
-           (fun () ->
-              display_file_float (Env_config_runtime_services.Operator.cache_ttl_sec ())))
-      ~env_name:Env_config_runtime_services.Operator.cache_ttl_env
-      ~toml_key:Env_config_runtime_services.Operator.cache_ttl_toml_key
-      ~value_kind:(Float Number_unit.Seconds)
-      ~consumers:
-        [ "Operator_control_snapshot"; "Operator_control_snapshot_cache.max_wait_sec" ]
-      ~category:Operator
-      "Seconds a cached operator snapshot is served as fresh"
-  ; shipped_file_setting
-      ~range:(float_range ~min:0.0 ())
-      ~effective:
-        (Reader
-           (fun () ->
-              display_file_float
-                (Env_config_runtime_services.Operator.cache_stale_grace_factor ())))
-      ~env_name:Env_config_runtime_services.Operator.cache_stale_grace_factor_env
-      ~toml_key:Env_config_runtime_services.Operator.cache_stale_grace_factor_toml_key
-      ~value_kind:(Float Number_unit.Multiple)
-      ~consumers:[ "Operator_control_snapshot_cache" ]
-      ~category:Operator
-      "Multiple of the TTL a stale operator snapshot is served while it is recomputed"
-  ; shipped_setting
-      ~effective:
-        (Reader
-           (fun () ->
-              display_bool
-                (Env_config_runtime_services.Operator.cache_background_revalidate_live ())))
-      ~env_name:Env_config_runtime_services.Operator.cache_background_revalidate_env
-      ~toml_key:Env_config_runtime_services.Operator.cache_background_revalidate_toml_key
-      ~value_kind:Boolean
-      ~consumers:[ "Operator_control_snapshot_cache" ]
-      ~category:Operator
-      "Serve stale operator snapshots while refreshing in the background instead of blocking"
-  ; shipped_file_setting
       ~range:(int_range ~min:0 ())
       ~effective:
         (Reader

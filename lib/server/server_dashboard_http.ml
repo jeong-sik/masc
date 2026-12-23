@@ -723,25 +723,6 @@ let operator_control_context ~keeper_caller ~state ~sw ~clock ~config ~agent_nam
   }
 ;;
 
-let operator_digest_http_json ~state ~clock ~actor =
-  let config = (Mcp_server.workspace_scope state).config in
-  Pool_work.submit
-    (Pool_work.cpu ~name:__FUNCTION__ (fun () ->
-       Eio.Switch.run (fun sw ->
-         let context : _ Operator_control.context =
-           { config
-           ; agent_name = Option.value ~default:"dashboard" actor
-           ; sw
-           ; clock
-           ; proc_mgr = state.Mcp_server.proc_mgr
-           ; net = None
-           ; delegated_dispatch = None
-           ; mcp_session_id = None
-           }
-         in
-         Operator_control.digest_json ?actor context)))
-;;
-
 let operator_control_for_actor ~keeper_caller ~state ~sw ~clock ~actor =
   let agent_name =
     match actor with

@@ -1,25 +1,15 @@
 val snapshot_json :
   config:Workspace.config -> meta:Keeper_meta_contract.keeper_meta -> Yojson.Safe.t
 
-val summary_json :
-  config:Workspace.config -> meta:Keeper_meta_contract.keeper_meta -> Yojson.Safe.t
-
-val summary_observation :
-  config:Workspace.config -> meta:Keeper_meta_contract.keeper_meta ->
-  Dashboard_projection_read.observation
-(** One actual uncached summary read. Pending approval storage unavailability
-    remains typed [Partial] beside the readable trust fields; other read
-    exceptions propagate. Display-only causal ages create no timer. *)
-
 val fleet_readers :
-  read_policy:Dashboard_projection_read.t ->
   profile_snapshot:Keeper_types_profile.keeper_profile_snapshot ->
   config:Workspace.config ->
-  (meta:Keeper_meta_contract.keeper_meta -> Dashboard_projection_read.observation) *
+  (meta:Keeper_meta_contract.keeper_meta -> Yojson.Safe.t) *
   (keeper_name:string -> Keeper_status_bridge.approval_queue_attention)
-(** A trust reader and a row attention reader for one fleet projection. They
-    share the first pending-store observation. Current rows also share the
-    approval audit index. A new projection observes both stores anew. *)
+(** The compact trust reader and the row attention reader of one fleet
+    projection. They share one read of the pending store, and the rows share
+    one read of the approval audit. A new projection reads both anew. The
+    trust reader raises when a store it needs cannot be read. *)
 
 val latest_decision_result :
   config:Workspace.config -> keeper_name:string ->

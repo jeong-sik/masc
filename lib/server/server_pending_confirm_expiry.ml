@@ -210,19 +210,10 @@ let read_storage config =
   | exn -> Error (Printexc.to_string exn)
 ;;
 
-(* A reader woken by the publication reads the operator snapshot, which is
-   cached for a while; dropping it first makes that read compute the change
-   (RFC-0480 §3.4). *)
-let invalidate_with ~enqueue ~base_path =
-  Operator_control_snapshot_cache.invalidate_snapshot_cache ();
-  enqueue ~base_path
-;;
-
 let start ~sw ~clock ~mono_clock ~state =
   let publish ~base_path:_ =
     Sse.broadcast_to_sse_observers ~about:Sse_about.Operators Pending_confirm_invalidation_event.json in
-  let enqueue = Server_workspace_invalidation.start ~sw ~mono_clock ~publish in
-  let invalidate ~base_path = invalidate_with ~enqueue ~base_path in
+  let invalidate = Server_workspace_invalidation.start ~sw ~mono_clock ~publish in
   start_with ~sw ~clock
     ~sleep_until:(fun ~on_armed at -> Wall_deadline.sleep_until ~on_armed at) ~state
     ~sleep_retry:(Eio.Time.Mono.sleep mono_clock) ~read:read_storage ~invalidate
@@ -230,8 +221,6 @@ let start ~sw ~clock ~mono_clock ~state =
 ;;
 
 module For_testing = struct
-  let invalidate_with = invalidate_with
-
   let start_with_sleep ~sleep_until ~sw ~clock ~state ~read ~invalidate =
     start_with ~sw ~clock
       ~sleep_until:(fun ~on_armed at -> on_armed (); sleep_until at)

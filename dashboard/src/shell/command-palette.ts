@@ -466,6 +466,11 @@ export function buildPaletteCommands(session: AuthSession, mobile = false): read
           : typeof res.value?.status === 'string'
             ? res.value.status
             : 'ok'
+        const unread = Array.isArray(res.value?.read_errors) ? res.value.read_errors.length : 0
+        if (unread > 0) {
+          pushShellToast(`Operator digest: ${status}, 읽지 못한 항목 ${unread}건`, 'warning')
+          return
+        }
         pushShellToast(`Operator digest: ${status}`, 'success')
       },
     },

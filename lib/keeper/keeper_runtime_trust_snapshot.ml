@@ -818,44 +818,24 @@ let effective_meta_for_trust
      | Error _ -> meta)
 ;;
 
-let summary_observation_inner ~read_pending ~read_approval_audit ~profile_snapshot ~(config : Workspace.config) ~(meta : keeper_meta) =
-  let meta = effective_meta_for_trust ~profile_snapshot ~config meta in
-  let raw, _ = collect_raw_observations ~read_pending ~read_approval_audit ~config ~meta in
-  let completeness = match raw.pending_approval_projection.error with
-    | None -> Dashboard_projection_read.Complete
-    | Some error -> Partial (Keeper_approval_queue_result.storage_error_to_string error) in
-  {Dashboard_projection_read.json = summary_json_of_raw ~meta raw;
-   next_deadline_unix = None; completeness}
-;;
-
 let read_approval_audit (config : Workspace.config) ~n keeper_name =
   Keeper_approval.Audit.read_recent ~base_path:config.base_path ~keeper_name ~n ()
 ;;
 
-let summary_observation ~(config : Workspace.config) ~meta =
-  let read_pending = pending_approval_projection_with_reader ~base_path:config.base_path
-      ~read_pending:Keeper_approval_queue.list_pending_dashboard_json_for_workspace in
-  summary_observation_inner ~read_pending ~read_approval_audit:(read_approval_audit config ~n:1)
-    ~profile_snapshot:None ~config ~meta
-;;
-
-let fleet_readers ~read_policy ~profile_snapshot ~(config : Workspace.config) =
+let fleet_readers ~profile_snapshot ~(config : Workspace.config) =
   let read_pending = fleet_pending_reader ~base_path:config.base_path in
-  let read_audit = match read_policy with
-    | Dashboard_projection_read.Current ->
-      let audit = Eio.Lazy.from_fun ~cancel:`Restart (fun () ->
-        Keeper_approval.Audit.latest_rows_by_keeper ~base_path:config.base_path) in
-      (fun name -> (Eio.Lazy.force audit) name)
-    | Reuse -> read_approval_audit config ~n:1
+  let audit = Eio.Lazy.from_fun ~cancel:`Restart (fun () ->
+    Keeper_approval.Audit.latest_rows_by_keeper ~base_path:config.base_path) in
+  let read_approval_audit name = (Eio.Lazy.force audit) name in
+  let trust ~meta =
+    let meta = effective_meta_for_trust ~profile_snapshot:(Some profile_snapshot) ~config meta in
+    let raw, _ = collect_raw_observations ~read_pending ~read_approval_audit ~config ~meta in
+    summary_json_of_raw ~meta raw
   in
   let attention ~keeper_name =
     approval_queue_attention_of_projection ~base_path:config.base_path (read_pending ~keeper_name)
   in
-  summary_observation_inner ~read_pending ~read_approval_audit:read_audit
-    ~profile_snapshot:(Some profile_snapshot) ~config, attention
-;;
-
-let summary_json ~config ~meta = (summary_observation ~config ~meta).json
+  trust, attention
 ;;
 
 let causal_timeline_json ~observed_at_unix ~recent_tool_call_rows

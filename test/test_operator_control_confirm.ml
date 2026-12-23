@@ -39,21 +39,13 @@ let test_confirm_rejects_expired_token () =
                      ];
                  ])));
       let ctx = operator_ctx env sw config "operator" in
-      Operator_control.invalidate_snapshot_cache ();
-      ignore
-        (Operator_control_snapshot_cache.get_or_compute "expired-sentinel"
-           ~ttl:60.0 (fun () -> `String "stale"));
       match
         Operator_control.confirm_json ctx
           (`Assoc [ ("actor", `String "operator"); ("confirm_token", `String "expired-token") ])
       with
       | Ok _ -> Alcotest.fail "expected expired confirmation error"
       | Error err ->
-          Alcotest.(check string) "expired error" "pending confirmation expired" err;
-          Alcotest.(check bool) "expired removal clears operator snapshot cache"
-            false
-            (Option.is_some
-               (Operator_control_snapshot_cache.peek "expired-sentinel")))
+          Alcotest.(check string) "expired error" "pending confirmation expired" err)
 
 let iso_in_minutes minutes =
   iso_of_unix (Unix.gettimeofday () +. (float_of_int minutes *. 60.0))

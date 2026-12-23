@@ -61,25 +61,7 @@ val latest_tool_audit_snapshot_from_files :
     Keeper's purge does. *)
 
 val recent_metrics_row_count : int
-(** How many of a Keeper's newest metrics rows the Keeper list's recent tools
-    and the metrics chart look at. *)
-
-type newest_metrics_observation
-
-val newest_metrics_observation :
-  Workspace.config
-  -> keeper_name:string
-  -> (newest_metrics_observation, Dated_jsonl.read_error) result
-(** A strict read of the metrics window. A kept observation is shared until
-    the store advances or forgets its window. A caller can continue reading
-    its earlier observation. *)
-
-val lines_of_observation : newest_metrics_observation -> string list
-val collect_recent_tool_names : ?limit:int -> string list -> string list
-
-val recent_tool_names : newest_metrics_observation -> string list
-(** The newest distinct tool names of this window. A read that reports a bad
-    row is performed again when asked so its diagnostic stays visible. *)
+(** How many of a Keeper's newest metrics rows the metrics chart looks at. *)
 
 val newest_metrics_lines_result :
   Workspace.config -> keeper_name:string -> (string list, Dated_jsonl.read_error) result
@@ -88,39 +70,5 @@ val newest_metrics_lines_result :
     that is not JSON keeps its place. Decode a row with
     {!Dated_jsonl.parse_line}.
 
-    A fact of the Keeper's metrics store ({!Dated_jsonl.last_lines_with_view}), kept and
+    A fact of the Keeper's metrics store ({!Dated_jsonl.last_lines}), kept and
     forgotten as {!latest_tool_audit_snapshot_from_files} is. *)
-
-val recent_activity_row_count : int
-(** How many of a Keeper's newest metrics rows the recent activity of a
-    Keeper row shows. *)
-
-val recent_activity_lines :
-  Workspace.config
-  -> keeper_name:string
-  -> newest_lines:(string list, Dated_jsonl.read_error) result
-  -> string list
-(** The text of the Keeper's newest {!recent_activity_row_count} metrics
-    rows, oldest first: the end of [newest_lines], which is what
-    {!newest_metrics_lines_result} answered for the Keeper.
-
-    The recent activity shows the rows it can. When the strict read refused
-    the store ([newest_lines] is an [Error]), those rows are read with
-    [Dated_jsonl.read_recent_lines], which passes over a directory entry that
-    is not the store's and answers no row for a directory it cannot list. It
-    asks for {!recent_activity_row_count} rows and opens day files from the
-    newest back until it has them.
-
-    @raise Sys_error when one of those day files cannot be opened or read.
-    @raise End_of_file when one of them is cut short while it is read. *)
-
-val recent_activity_rows :
-  Workspace.config
-  -> keeper_name:string
-  -> newest_metrics:(newest_metrics_observation, Dated_jsonl.read_error) result
-  -> (Yojson.Safe.t list, string) result
-(** The newest activity rows in display order. The roster and tool audit
-    share one {!newest_metrics_observation}. Successful rows can be reused
-    until the GC collects them. A strict read failure uses the lenient
-    five-row read of {!recent_activity_lines}. Malformed lines warn on every
-    visit. *)

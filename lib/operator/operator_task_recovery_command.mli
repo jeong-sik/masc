@@ -57,7 +57,6 @@ val audit_json : (unit, string) result -> Yojson.Safe.t
 
 val success_json :
   audit:Yojson.Safe.t ->
-  post_commit_errors:string list ->
   t ->
   execution_result ->
   Yojson.Safe.t

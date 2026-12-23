@@ -142,15 +142,7 @@ val dashboard_keeper_composite_json :
   Keeper_registry.registry_entry ->
   Yojson.Safe.t
 
-(** {1 Operator digest, action and confirm} *)
-
-val operator_digest_http_json :
-  state:Mcp_server.server_state ->
-  clock:float Eio.Time.clock_ty Eio.Resource.t ->
-  actor:string option ->
-  (Yojson.Safe.t, string) result
-(** The workspace's digest, read when it is asked on a pool worker. [actor]
-    chooses which waiting confirmations are listed as visible. *)
+(** {1 Operator action and confirm} *)
 
 val legacy_operator_keeper_caller : unit -> Keeper_access.caller
 

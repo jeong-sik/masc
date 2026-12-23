@@ -116,34 +116,9 @@ module Telemetry : sig
       JSONL store; [<= 0] disables byte-cap pruning. *)
 end
 
-(** {1 Operator snapshot cache} *)
+(** {1 Keeper list cache} *)
 
 module Operator : sig
-  val cache_ttl_env : string
-  val cache_ttl_toml_key : string
-
-  val cache_ttl_sec : unit -> float
-  (** [operator.cache_ttl_sec]: operator snapshot cache TTL. *)
-
-  val cache_stale_grace_factor_env : string
-  val cache_stale_grace_factor_toml_key : string
-
-  val cache_stale_grace_factor : unit -> float
-  (** [operator.cache_stale_grace_factor], at least 0. Multiplier applied
-      to [cache_ttl_sec] to determine how long a stale snapshot is served
-      while recomputing in the background. *)
-
-  val cache_background_revalidate_env : string
-  val cache_background_revalidate_toml_key : string
-
-  val cache_background_revalidate_live : unit -> bool
-  (** [operator.cache_background_revalidate] (env:
-      [MASC_OPERATOR_CACHE_BACKGROUND_REVALIDATE]). When [false], stale entries
-      block on recompute like the original TTL cache. *)
-
-  val cache_background_revalidate : bool
-  (** Module-init snapshot of {!cache_background_revalidate_live}. *)
-
   val keeper_list_cache_ttl_env : string
   val keeper_list_cache_ttl_toml_key : string
 

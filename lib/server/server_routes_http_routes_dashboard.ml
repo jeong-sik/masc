@@ -582,7 +582,9 @@ let add_routes ~sw ~clock router =
            | Some ctx -> Some (Server_auth_context.actor_of_principal ctx.caller.principal)
            | None -> Server_auth.dashboard_actor_for_request req
          in
-         match operator_digest_http_json ~state ~clock ~actor with
+         match
+           Operator_control.digest_json ?actor (Mcp_server.workspace_scope state).config
+         with
          | Ok json ->
              Http.Response.json_value ~compress:true ~request:req json reqd
          | Error message ->

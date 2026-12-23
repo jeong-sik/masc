@@ -110,14 +110,14 @@ let awaiting_verification_json backlog_observation =
         @ backlog_authority_fields recovered_from )
 ;;
 
-let workspace_observation config =
+let workspace_json config =
   let initialized = Workspace.is_initialized config in
   if not initialized
   then
-    {Dashboard_projection_read.json = `Assoc
+    `Assoc
       [ "initialized", `Bool false
       ; "project", `String (Filename.basename config.base_path)
-      ]; next_deadline_unix = None; completeness = Complete}
+      ]
   else (
     let state = Workspace.read_state config in
     let tempo = Tempo.get_tempo () in
@@ -134,12 +134,7 @@ let workspace_observation config =
           | Some recovery -> `String recovery.primary_error) )
     in
     let agents = Workspace.get_agents_raw config in
-    let completeness = match backlog_observation with
-      | Error message -> Dashboard_projection_read.Partial message
-      | Ok { Workspace.recovered_from = Some recovery; observed_backlog = _ } ->
-          Partial recovery.primary_error
-      | Ok { Workspace.recovered_from = None; observed_backlog = _ } -> Complete in
-    {Dashboard_projection_read.json = `Assoc
+    `Assoc
       [ "initialized", `Bool true
       ; "project", `String state.project
       ; "tempo_interval_s", `Float tempo.current_interval_s
@@ -151,5 +146,5 @@ let workspace_observation config =
       ; "task_ownership", task_ownership_json backlog_observation
       ; "awaiting_verification", awaiting_verification_json backlog_observation
       ; "message_seq", `Int state.message_seq
-      ]; next_deadline_unix = None; completeness})
+      ])
 ;;

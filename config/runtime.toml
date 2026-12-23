@@ -322,18 +322,8 @@ runtime_manifest_retention_days = 0
 # overrides this live (1 to 365).
 terminal_schedule_retention_days = 7
 
-# Operator snapshot cache.
+# Operator tuning.
 [operator]
-# Seconds a cached operator snapshot is served as fresh, at least 0.
-cache_ttl_sec = 30.0
-# After the TTL, the stale snapshot is still served for cache_ttl_sec times this
-# factor while a background recompute runs. At least 0; 0 serves no stale
-# snapshot.
-cache_stale_grace_factor = 3.0
-# Whether stale operator snapshots trigger a background refresh instead of
-# blocking the caller. MASC_OPERATOR_CACHE_BACKGROUND_REVALIDATE in the
-# environment comes first.
-cache_background_revalidate = true
 # Shared Eio executor worker-domain count override, 0 or more; 0 keeps the
 # host-aware recommendation.
 executor_domain_count = 0

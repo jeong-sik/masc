@@ -49,25 +49,18 @@ type view = {
 
 val view : reading -> view
 
-type context_observation = {
-  reading : reading;
-  completeness : Dashboard_projection_read.completeness;
-}
-
-val context_observation :
+val context_reading :
   config:Workspace.config -> keeper_name:string -> current_trace_id:string ->
-  context_observation
-(** One strict TurnRecord tail read supplies both the original context fields
-    and its typed completeness. A storage/listing read failure is [Partial];
-    the other typed non-measurements retain their original absence semantics.
-    No elapsed-time deadline or second store read is introduced. *)
+  reading
+(** One strict TurnRecord tail read. A record that is absent, undecodable or
+    unreadable is a reading that names its reason, never a missing one. *)
 
 val context_fields :
   config:Workspace.config ->
   keeper_name:string ->
   current_trace_id:string ->
   (string * Yojson.Safe.t) list
-(** The fields of {!context_observation}, for display consumers. Context
+(** The fields of {!context_reading}, for display consumers. Context
     occupancy is projected from the keeper's newest TurnRecord,
     the measurement SSOT: [context_tokens] is the
     provider-reported prompt total of the last completed turn with explicit

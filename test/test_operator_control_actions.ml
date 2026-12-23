@@ -12,19 +12,16 @@ let write_text path content =
 let test_snapshot_preserves_backlog_failure_contract () =
   Eio_main.run @@ fun env ->
   ensure_fs env;
-  Eio.Switch.run @@ fun sw ->
   let base_dir = temp_dir () in
   Fun.protect
     ~finally:(fun () -> cleanup_dir base_dir)
     (fun () ->
       let config = Workspace.default_config base_dir in
       ignore (Workspace.init config ~agent_name:(Some "operator"));
-      let ctx = operator_ctx env sw config "operator" in
       let backlog_path = Workspace.backlog_path config in
       write_text backlog_path "{not-json";
       write_text (backlog_path ^ ".last-good") "{not-json";
-      let snapshot = Operator_control.snapshot_json ~actor:"operator"
-          ~audience:Dashboard_projection_read.Admin_sessions ctx in
+      let snapshot = Operator_control.snapshot_json ~actor:"operator" config in
       let workspace = Yojson.Safe.Util.(snapshot |> member "workspace") in
       let ownership = Yojson.Safe.Util.(workspace |> member "task_ownership") in
       Alcotest.(check bool) "snapshot remains available" true
@@ -41,14 +38,12 @@ let test_snapshot_preserves_backlog_failure_contract () =
 let test_snapshot_marks_recovery_as_non_authoritative () =
   Eio_main.run @@ fun env ->
   ensure_fs env;
-  Eio.Switch.run @@ fun sw ->
   let base_dir = temp_dir () in
   Fun.protect
     ~finally:(fun () -> cleanup_dir base_dir)
     (fun () ->
       let config = Workspace.default_config base_dir in
       ignore (Workspace.init config ~agent_name:(Some "operator"));
-      let ctx = operator_ctx env sw config "operator" in
       (* Recovery reads <backlog>.last-good, and only Workspace.write_backlog
          writes that copy - Workspace.init writes the primary as raw JSON. Without
          a committed backlog first, corrupting the primary leaves nothing to
@@ -58,8 +53,7 @@ let test_snapshot_marks_recovery_as_non_authoritative () =
         config
         { Types.tasks = []; patchbay_task_inputs = Masc_domain.empty_patchbay_task_inputs; task_creation_receipts = []; task_deletion_receipts = []; pending_completion_approvals = []; pending_completion_rejections = []; delivered_completion_rejections = []; last_updated = "2026-06-26T00:00:00Z"; version = 1 };
       write_text (Workspace.backlog_path config) "{not-json";
-      let snapshot = Operator_control.snapshot_json ~actor:"operator"
-          ~audience:Dashboard_projection_read.Admin_sessions ctx in
+      let snapshot = Operator_control.snapshot_json ~actor:"operator" config in
       let workspace = Yojson.Safe.Util.(snapshot |> member "workspace") in
       let ownership = Yojson.Safe.Util.(workspace |> member "task_ownership") in
       Alcotest.(check bool) "recovered task count is available" true
@@ -110,8 +104,7 @@ let test_task_inject_executes_after_confirmation () =
       let confirm_token =
         Yojson.Safe.Util.(action_json |> member "confirm_token" |> to_string)
       in
-      let snapshot = Operator_control.snapshot_json ~actor:"operator"
-          ~audience:Dashboard_projection_read.Admin_sessions ctx in
+      let snapshot = Operator_control.snapshot_json ~actor:"operator" config in
       let pending_confirms =
         snapshot |> Yojson.Safe.Util.member "pending_confirm_envelope"
         |> Yojson.Safe.Util.member "items"
@@ -141,8 +134,7 @@ let test_task_inject_executes_after_confirmation () =
         Yojson.Safe.Util.(confirm_json |> member "decision" |> to_string);
       Alcotest.(check bool) "result present after confirmation" true
         (Yojson.Safe.Util.member "result" confirm_json <> `Null);
-      let snapshot = Operator_control.snapshot_json ~actor:"operator"
-          ~audience:Dashboard_projection_read.Admin_sessions ctx in
+      let snapshot = Operator_control.snapshot_json ~actor:"operator" config in
       let pending_confirms =
         snapshot |> Yojson.Safe.Util.member "pending_confirm_envelope"
         |> Yojson.Safe.Util.member "items"
@@ -154,10 +146,8 @@ let test_task_inject_executes_after_confirmation () =
       Alcotest.(check int) "task injected after confirmation" 1
         (List.length tasks))
 
-let test_pending_confirmation_mutations_invalidate_snapshot_views () =
+let test_the_snapshot_follows_pending_confirmations () =
   Eio_main.run @@ fun env ->
-  (* Scoped: a later test of this run takes its mutexes before Eio runs. *)
-  Masc_test_deps.with_server_eio_ready @@ fun () ->
   ensure_fs env;
   Eio.Switch.run @@ fun sw ->
   let base_dir = temp_dir () in
@@ -167,10 +157,9 @@ let test_pending_confirmation_mutations_invalidate_snapshot_views () =
       let config = Workspace.default_config base_dir in
       ignore (Workspace.init config ~agent_name:(Some "operator"));
       let ctx = operator_ctx env sw config "operator" in
-      Operator_control.invalidate_snapshot_cache ();
       let snapshot () =
-        Operator_control.snapshot_json ~audience:Dashboard_projection_read.Admin_sessions ~actor:"operator" ~view:"summary"
-          ~include_messages:false ~include_keepers:false ctx
+        Operator_control.snapshot_json ~actor:"operator" ~view:"summary"
+          ~include_messages:false ~include_keepers:false config
       in
       let pending snapshot =
         snapshot |> Yojson.Safe.Util.member "pending_confirm_envelope"
@@ -198,7 +187,7 @@ let test_pending_confirmation_mutations_invalidate_snapshot_views () =
             ; "decision", `String decision
             ])
       in
-      Alcotest.(check int) "prewarmed queue is empty" 0
+      Alcotest.(check int) "the queue starts empty" 0
         (List.length (pending (snapshot ())));
 
       let valid =
@@ -208,34 +197,32 @@ let test_pending_confirmation_mutations_invalidate_snapshot_views () =
             ; "description", `String "created by operator"
             ])
       in
-      Alcotest.(check int) "preview appears after cached empty snapshot" 1
+      Alcotest.(check int) "a preview appears" 1
         (List.length (pending (snapshot ())));
       ignore (confirm (token valid) "deny" |> Result.get_ok);
-      Alcotest.(check int) "denied preview disappears immediately" 0
+      Alcotest.(check int) "a denied preview disappears" 0
         (List.length (pending (snapshot ())));
 
       let invalid = action (`Assoc []) in
-      Alcotest.(check int) "invalid action preview is cached" 1
+      Alcotest.(check int) "an invalid action has a preview" 1
         (List.length (pending (snapshot ())));
       let result = confirm (token invalid) "confirm" in
       Alcotest.(check bool) "execution fails after consuming preview" true
         (Result.is_error result);
-      Alcotest.(check int) "failed execution cannot leave cached preview" 0
+      Alcotest.(check int) "a failed execution leaves no preview" 0
         (List.length (pending (snapshot ()))))
 
 let test_digest_defaults_to_workspace_target () =
   Eio_main.run @@ fun env ->
   ensure_fs env;
-  Eio.Switch.run @@ fun sw ->
   let base_dir = temp_dir () in
   Fun.protect
     ~finally:(fun () -> cleanup_dir base_dir)
     (fun () ->
       let config = Workspace.default_config base_dir in
       ignore (Workspace.init config ~agent_name:(Some "operator"));
-      let ctx = operator_ctx env sw config "operator" in
       let digest_json =
-        match Operator_control.digest_json ctx with
+        match Operator_control.digest_json config with
         | Ok json -> json
         | Error err -> Alcotest.fail err
       in
@@ -243,6 +230,33 @@ let test_digest_defaults_to_workspace_target () =
         "default target_type"
         Operator_action_constants.workspace_target_type
         Yojson.Safe.Util.(digest_json |> member "target_type" |> to_string))
+
+(* A Keeper whose metadata does not read has no attention row. Without its name
+   here the digest would say the workspace is ok. *)
+let test_digest_names_the_keeper_it_could_not_read () =
+  Eio_main.run @@ fun env ->
+  ensure_fs env;
+  let base_dir = temp_dir () in
+  Fun.protect
+    ~finally:(fun () -> cleanup_dir base_dir)
+    (fun () ->
+      let config = Workspace.default_config base_dir in
+      ignore (Workspace.init config ~agent_name:(Some "operator"));
+      let read_errors () =
+        match Operator_control.digest_json config with
+        | Ok json ->
+          Yojson.Safe.Util.(json |> member "read_errors" |> to_list |> List.map to_string)
+        | Error err -> Alcotest.fail err
+      in
+      Alcotest.(check (list string)) "nothing to read, nothing unread" [] (read_errors ());
+      Workspace_utils.mkdir_p (Workspace.keepers_runtime_dir config);
+      write_text (Keeper_types_profile.keeper_meta_path config "unread") "{";
+      match read_errors () with
+      | [ detail ] ->
+        Alcotest.(check bool) "the Keeper is named" true
+          (String.starts_with ~prefix:"Keeper unread metadata: " detail)
+      | details ->
+        Alcotest.failf "expected one read error, got %d" (List.length details))
 
 let test_operator_action_rejects_legacy_action_aliases () =
   let retired_actions =
@@ -375,8 +389,7 @@ let test_operator_task_recovery_tool_is_strict_and_executes_exact_cas () =
     ; mcp_session_id = None
     }
   in
-  (* Seed the snapshot cache before ownership changes. The explicit operator
-     snapshot below must invalidate this entry and observe the live claim. *)
+  (* A snapshot read before the claim must not answer the one after it. *)
   ignore
     (Operator_tool.dispatch
        ctx
@@ -838,7 +851,7 @@ let () =
         ; Alcotest.test_case
             "pending-confirm mutations invalidate snapshot views"
             `Quick
-            test_pending_confirmation_mutations_invalidate_snapshot_views
+            test_the_snapshot_follows_pending_confirmations
         ; Alcotest.test_case
             "snapshot preserves backlog failure contract"
             `Quick
@@ -851,6 +864,10 @@ let () =
             "digest defaults to workspace target"
             `Quick
             test_digest_defaults_to_workspace_target
+        ; Alcotest.test_case
+            "the digest names the Keeper it could not read"
+            `Quick
+            test_digest_names_the_keeper_it_could_not_read
         ; Alcotest.test_case
             "legacy action aliases are rejected"
             `Quick

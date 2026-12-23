@@ -156,45 +156,9 @@ module ScheduleRunner = struct
   let interval_sec = interval_sec_live ()
 end
 
-(** {1 Operator Snapshot Cache Configuration} *)
+(** {1 Keeper list cache} *)
 
 module Operator = struct
-  let cache_ttl_env = "MASC_OPERATOR_CACHE_TTL"
-  let cache_ttl_toml_key = "operator.cache_ttl_sec"
-
-  (** Operator snapshot cache TTL (seconds). *)
-  let cache_ttl_sec () =
-    get_float ~default:(Shipped_runtime_toml.float cache_ttl_toml_key) cache_ttl_env
-
-  let cache_stale_grace_factor_env = "MASC_OPERATOR_CACHE_STALE_GRACE_FACTOR"
-  let cache_stale_grace_factor_toml_key = "operator.cache_stale_grace_factor"
-
-  (** Stale-while-revalidate grace factor. After the TTL expires, the
-      previous snapshot is still served for [ttl * factor] seconds while a
-      background fiber recomputes. The shipped 3.0 serves at most 90 s of
-      stale snapshot at the shipped TTL.
-      @category Timeouts
-      @ops_class operator *)
-  let cache_stale_grace_factor () =
-    Float.max 0.0
-      (get_float
-         ~default:(Shipped_runtime_toml.float cache_stale_grace_factor_toml_key)
-         cache_stale_grace_factor_env)
-
-  let cache_background_revalidate_env = "MASC_OPERATOR_CACHE_BACKGROUND_REVALIDATE"
-  let cache_background_revalidate_toml_key = "operator.cache_background_revalidate"
-
-  (** Enable background revalidation when serving stale snapshots.
-      Default is in the shipped [config/runtime.toml] under [[operator]].
-      Disabling makes stale entries behave like the old blocking TTL cache,
-      which is useful for tests or strict-freshness mode. *)
-  let cache_background_revalidate_live () =
-    get_bool
-      ~default:(Shipped_runtime_toml.bool cache_background_revalidate_toml_key)
-      cache_background_revalidate_env
-
-  let cache_background_revalidate = cache_background_revalidate_live ()
-
   let keeper_list_cache_ttl_env = "MASC_KEEPER_LIST_CACHE_TTL_S"
   let keeper_list_cache_ttl_toml_key = "operator.keeper_list_cache_ttl_sec"
 

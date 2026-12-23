@@ -107,38 +107,12 @@ let task_recovery_result ~tool_name ~start_time (ctx : _ context) args =
     in
     (match result with
      | Ok report ->
-       let task_id =
-         match report with
-         | Operator_task_recovery_command.Recovered_to_todo r -> r.task_id
-         | Reconciled_verification r -> r.task_id
-       in
-       let observe_cache_invalidation label f =
-         try
-           f ();
-           None
-         with
-         | Eio.Cancel.Cancelled _ as exn -> raise exn
-         | exn ->
-           let detail = Printf.sprintf "%s: %s" label (Printexc.to_string exn) in
-           Log.Misc.error
-             "operator task recovery cache invalidation failed task=%s detail=%s"
-             task_id
-             detail;
-           Some detail
-       in
-       let cache_errors =
-         [ observe_cache_invalidation "operator_snapshot_cache" (fun () ->
-             Operator_control.invalidate_snapshot_cache ())
-         ]
-         |> List.filter_map Fun.id
-       in
        Tool_result.make_ok
          ~tool_name
          ~start_time
          ~data:
            (Operator_task_recovery_command.success_json
               ~audit
-              ~post_commit_errors:cache_errors
               command
               report)
          ()
@@ -182,10 +156,6 @@ let dispatch ?keeper_caller (ctx : 'a context) ~name ~args : Tool_result.result 
   in
   match Option.map operator_name_arm (O.of_string name) with
   | Some `Snapshot ->
-      (* The tool is the observation half of operator CAS commands. Dashboard
-         refreshes may use the cache, but an explicit operator observation must
-         not return a stale assignee/backlog version. *)
-      Operator_control.invalidate_snapshot_cache ();
       let actor = get_string_opt args "actor" in
       let view = get_string_opt args "view" in
       let include_messages = get_bool args "include_messages" true in
@@ -193,20 +163,13 @@ let dispatch ?keeper_caller (ctx : 'a context) ~name ~args : Tool_result.result 
       Some
         (json_ok ~tool_name:name ~start_time:start
            (Operator_control.snapshot_json ?actor ?view ~include_messages
-              ~include_keepers
-              (* A read-state tool: any [CanReadState] holder calls it, and
-                 [actor] is an argument, not the caller. So no Keeper row
-                 carries private fields here. *)
-              ~audience:Dashboard_projection_read.Every_reader control_ctx))
+              ~include_keepers ctx.config))
   | Some `Digest ->
       let actor = get_string_opt args "actor" in
       let target_type = get_string_opt args "target_type" in
-      let target_id = get_string_opt args "target_id" in
-      let include_workers = get_bool args "include_workers" true in
       Some
         (result_of_json ~tool_name:name ~start_time:start
-           (Operator_control.digest_json ?actor ?target_type ?target_id
-              ~include_workers control_ctx))
+           (Operator_control.digest_json ?actor ?target_type ctx.config))
   | Some `Action ->
       Some
         (result_of_json ~tool_name:name ~start_time:start

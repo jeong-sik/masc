@@ -214,19 +214,6 @@ let ledger_to_string = function
   | Partition_ledger -> "partition"
 ;;
 
-let read_error_to_string (error : read_error) =
-  let problem =
-    match error.problem with
-    | Ledger_unavailable -> "unavailable"
-    | Rows_unreadable rows -> Printf.sprintf "%d unreadable row(s)" rows
-  in
-  Printf.sprintf
-    "Keeper %s Board-attention %s ledger: %s"
-    error.keeper_name
-    (ledger_to_string error.ledger)
-    problem
-;;
-
 let read_problem_to_yojson = function
   | Ledger_unavailable -> `Assoc [ "kind", `String "ledger_unavailable" ]
   | Rows_unreadable rows ->

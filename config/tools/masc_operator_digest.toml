@@ -16,11 +16,3 @@ type = "string"
 name = "target_type"
 type = "string"
 enum = ["workspace"]
-
-[[params]]
-name = "target_id"
-type = "string"
-
-[[params]]
-name = "include_workers"
-type = "boolean"

@@ -304,19 +304,8 @@ let view = function
     }
 ;;
 
-type context_observation = {
-  reading : reading;
-  completeness : Dashboard_projection_read.completeness;
-}
-
-let context_observation ~config ~keeper_name ~current_trace_id =
-  let observation = latest_turn_observation ~config ~keeper_name in
-  let completeness = match observation with
-    | Turn_record_read_failed detail ->
-        Dashboard_projection_read.Partial
-          (Printf.sprintf "Keeper %s context TurnRecord read: %s" keeper_name detail)
-    | No_turn_record | Undecodable_turn_record | Observed _ -> Complete in
-  let reading = match observation with
+let context_reading ~config ~keeper_name ~current_trace_id =
+  match latest_turn_observation ~config ~keeper_name with
   | No_turn_record -> unobserved reason_measurement_missing
   | Undecodable_turn_record -> unobserved reason_undecodable
   | Turn_record_read_failed _ -> unobserved reason_read_failed
@@ -360,12 +349,11 @@ let context_observation ~config ~keeper_name ~current_trace_id =
           reason_cumulative_usage
       | Runtime_usage_scope.Usage_scope_unavailable, tokens, window ->
         unobserved ~usage_scope ?raw_input_tokens:tokens ?context_window:window
-          reason_usage_scope_unavailable) in
-  {reading; completeness}
+          reason_usage_scope_unavailable)
 ;;
 
 let context_fields ~config ~keeper_name ~current_trace_id =
-  fields_of_reading (context_observation ~config ~keeper_name ~current_trace_id).reading
+  fields_of_reading (context_reading ~config ~keeper_name ~current_trace_id)
 ;;
 
 let last_turn_usage_json_of_meta

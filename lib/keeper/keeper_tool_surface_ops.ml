@@ -508,11 +508,10 @@ let ready_row ~runtime_class ~now config ~name (meta : keeper_meta) ~group
       fault
   in
   let context =
-    (Keeper_context_observation_projection.context_observation
-       ~config
-       ~keeper_name:meta.name
-       ~current_trace_id:(Keeper_id.Trace_id.to_string meta.runtime.trace_id))
-      .reading
+    Keeper_context_observation_projection.context_reading
+      ~config
+      ~keeper_name:meta.name
+      ~current_trace_id:(Keeper_id.Trace_id.to_string meta.runtime.trace_id)
   in
   { runtime_class
   ; name

@@ -746,7 +746,8 @@ Goal 등)은 정리할 때까지 비어 있거나 오류를 반환합니다.
 
 - `[maintenance]`: `full_health_refresh_timeout_sec`, `full_health_critical_failure_threshold`
 - `[bootstrap]`: `listener_retry_interval_sec`
-- `[operator]`: `refresh_interval_sec`
+- `[operator]`: `refresh_interval_sec`, `cache_ttl_sec`, `cache_stale_grace_factor`,
+  `cache_background_revalidate`
 - `[dashboard]`: `keeper_action_stale_sec`, `execution_timeout_sec`,
   `execution_trust_timeout_sec`, `shell_light_timeout_sec`,
   `shell_prewarm_inner_timeout_sec`, `shell_prewarm_outer_timeout_sec`

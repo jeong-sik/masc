@@ -188,14 +188,12 @@ let is_direct_namespace_child key =
 ;;
 
 (* Keys another reader owns inside a table that also holds Keeper settings.
-   scripts/memory_os_judge_eval.py reads [memory_os] judge, the model its
-   value eval asks. The existing Slack connector parsers own [slack] enabled
+   The existing Slack connector parsers own [slack] enabled
    and trigger_policy. The retired [slack] poll_enabled and poll_interval_sec
    keys are still ignored for compatibility with existing files. Every other
    key in such a table must be a Keeper setting, so a misspelt one is refused. *)
 let keys_other_readers_own =
-  [ "memory_os.judge"
-  ; "slack.enabled"
+  [ "slack.enabled"
   ; "slack.trigger_policy"
   ; "slack.poll_enabled"
   ; "slack.poll_interval_sec"

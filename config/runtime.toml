@@ -152,8 +152,7 @@ telemetry_max_bytes = 52428800
 # Rendered bytes of a Keeper's current facts past which a commit asks the
 # Librarian to molt the memory, a positive integer. The live peak on
 # 2026-09-28 was 464,514 bytes including source-bound facts; 512 KiB is the
-# next fixed bound above it. judge, the model scripts/memory_os_judge_eval.py
-# asks, also belongs in this table.
+# next fixed bound above it.
 facts_max_bytes = 524288
 # Whether a Keeper turn's prompt carries what memory recall found.
 recall = true

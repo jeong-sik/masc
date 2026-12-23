@@ -24,7 +24,7 @@ type t =
   | Repositories  (** the pull-request reader *)
   | Browser  (** the browser lane *)
   | Machines  (** activity of the workspace MSX and DOS machines *)
-  | Memory_os  (** keeper memory settings, and the judge scripts/memory_os_judge_eval.py reads *)
+  | Memory_os  (** keeper memory settings *)
   | Keeper_settings  (** runtime.toml schema version metadata *)
   | Bootstrap  (** keeper lifecycle listener settings at server start *)
   | Reactive  (** reactive keeper turn settings *)

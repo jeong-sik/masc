@@ -625,7 +625,6 @@
   test_server_dashboard_http_keeper_chat_page
   test_server_dashboard_http_keeper_tool_lookup
   test_keeper_paused_work_resume_surface
-  eval_memory_os_value
   test_runtime_attempt_fsm
   test_runtime_candidate_backpressure
   test_runtime_codex_asks_first
@@ -977,7 +976,6 @@
   test_server_dashboard_http_keeper_chat_page
   test_server_dashboard_http_keeper_tool_lookup
   test_keeper_paused_work_resume_surface
-  eval_memory_os_value
   test_runtime_attempt_fsm
   test_runtime_candidate_backpressure
   test_runtime_codex_asks_first
@@ -4886,9 +4884,7 @@
   ../scripts/keeper-production-readiness-gate.py
   ../scripts/measure-keeper-denial-streaks.py
   ../scripts/measure-tool-roundtrips.py
-  ../scripts/memory_os_judge_eval.py
   ../scripts/msx-fetch-homebrew-carts.sh
-  ../scripts/probe-structured-output-enforcement.py
   ../config/runtime.toml
   ../scripts/searxng-local.sh)
  (action

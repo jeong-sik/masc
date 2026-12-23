@@ -111,6 +111,16 @@ val fold_back_decoded
   -> f:('acc -> 'row -> ('acc, 'stop) step)
   -> (('acc, 'stop) folded, error) result
 
+(** As {!fold_back_decoded}, from the last complete row the file has now.
+    [None] is no file. A file with no complete row is [Reached_end init]. *)
+val fold_back_from_end_decoded
+  :  string
+  -> rows_per_read:int
+  -> decode:(at:int -> string -> 'row)
+  -> init:'acc
+  -> f:('acc -> 'row -> ('acc, 'stop) step)
+  -> (('acc, 'stop) folded option, error) result
+
 (** Every row decoded, in order, in the same chunks, for a reader that has
     its rows already and reads them all. The [int] is the row's key: an
     offset or a line number. *)

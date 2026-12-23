@@ -837,6 +837,8 @@ let test_permission_set_narrowing_denies_reads () =
       , "{ keeperTurnRecords(keeper: \"alpha\") { skippedRows } }" )
     ; ( "keeperFailedTurns"
       , "{ keeperFailedTurns(keepers: [\"alpha\"]) { hiddenKeepers } }" )
+    ; ( "connectorTurns"
+      , "{ connectorTurns(first: 1, keepers: [\"alpha\"]) { hiddenKeepers } }" )
     ; ( "keeperCheckpoints"
       , "{ keeperCheckpoints(keeper: \"alpha\") { keeper } }" )
     ; ( "keeperPromptCaptures"
@@ -4606,6 +4608,8 @@ let test_runtime_defaults_query () =
       , "{ keeperTurnRecords(keeper: \"alpha\") { skippedRows } }" )
     ; ( "keeperFailedTurns"
       , "{ keeperFailedTurns(keepers: [\"alpha\"]) { hiddenKeepers } }" )
+    ; ( "connectorTurns"
+      , "{ connectorTurns(first: 1, keepers: [\"alpha\"]) { hiddenKeepers } }" )
     ; ( "keeperCheckpoints"
       , "{ keeperCheckpoints(keeper: \"alpha\") { keeper } }" )
     ; ("laneRuns", "{ laneRuns { runId } }")
@@ -6913,6 +6917,8 @@ let test_node_answers_like_its_root () =
     | Graphql_node_ref.Lane_addon_ask_node ->
         "{ laneAddonAsks { __typename } }"
     | Graphql_node_ref.Keeper_node -> "{ keepers { __typename } }"
+    | Graphql_node_ref.Keeper_turn_node ->
+        "{ connectorTurns(first: 1) { __typename } }"
   in
   let missing_ref = function
     | Graphql_node_ref.Goal_node -> Graphql_node_ref.Goal "no-such-goal"
@@ -6959,6 +6965,11 @@ let test_node_answers_like_its_root () =
         (match Keeper_id.Keeper_name.of_string "no-such-keeper" with
          | Ok name -> Graphql_node_ref.Keeper name
          | Error reason -> Alcotest.failf "fixture Keeper name: %s" reason)
+    | Graphql_node_ref.Keeper_turn_node ->
+        Graphql_node_ref.Keeper_turn
+          { keeper_name = "no-such-keeper"
+          ; turn_ref = Ids.Turn_ref.make ~trace_id:"no-such-trace" ~absolute_turn:1
+          }
   in
   let errors_of json =
     match gql_member "errors" json with `Null -> [] | errors -> gql_list errors

@@ -129,6 +129,31 @@ val rows_between :
     [limit] or a bound that is not finite is [Error]. Reads take turns and advance
     the index exactly as {!recent_rows} does. *)
 
+type span =
+  { keeper_name : string
+  ; from : float
+  ; until : float
+  }
+
+val fold_spans :
+  store:Dated_jsonl.t ->
+  spans:span list ->
+  init:'a ->
+  f:('a -> keeper_name:string -> Yojson.Safe.t -> 'a) ->
+  ('a, string) result
+(** Fold the rows of several Keepers in one read of the ledger: for each of
+    [spans] in turn, its Keeper's rows with [ts] in [[from, until)], oldest
+    first, chosen as {!rows_between} chooses them and with the same refusals of
+    a window. Every read first checks each file the ledger holds, so one read
+    for all of them costs one such check. There is no row limit: the windows
+    are the caller's bound. Each body is dropped before the next row is read,
+    so a caller that keeps a few facts of each row holds only those.
+
+    [f] runs in the blocking worker and may be run again from [init] when the
+    ledger moves under the read: keep the accumulator immutable and use no Eio
+    or other effects. A step that can refuse a row carries the refusal in its
+    accumulator; it says nothing about the index. *)
+
 val by_execution_ids :
   store:Dated_jsonl.t ->
   keeper_name:string ->

@@ -1,0 +1,928 @@
+(** The finished turns in which a Keeper used a connected service
+    ([Keeper_connector_turns]), and [Query.connectorTurns] over them.
+
+    The writers the server uses make every record: the turn log, the tool-call
+    ledger, the turn's journal and the schedule store. The connected service is
+    declared here, so these tests pin nothing of a shipped one. *)
+
+open Masc
+module Turns = Keeper_connector_turns
+module Closing = Keeper_turn_closing
+module Turn_log = Keeper_turn_log
+module Store = Keeper_turn_log_store
+module Events = Keeper_chat_events
+module Journal = Keeper_chat_event_log
+module Ledger = Keeper_tool_call_log
+
+let ok what = function
+  | Ok value -> value
+  | Error detail -> Alcotest.failf "%s: %s" what detail
+;;
+
+let rec mkdir_p path =
+  if not (Sys.file_exists path)
+  then (
+    mkdir_p (Filename.dirname path);
+    Unix.mkdir path 0o755)
+;;
+
+let write_file path text =
+  mkdir_p (Filename.dirname path);
+  Out_channel.with_open_bin path (fun channel -> Out_channel.output_string channel text)
+;;
+
+let append_text path text =
+  Out_channel.with_open_gen [ Open_wronly; Open_append; Open_binary ] 0o600 path (fun channel ->
+    Out_channel.output_string channel text)
+;;
+
+(* {1 A workspace with a connected service} *)
+
+let service = "tracker"
+
+let declaration =
+  {|
+id = "tracker"
+label = "Tracker"
+mcp_url = "https://mcp.tracker.test/mcp"
+access_token_env = "TRACKER_ACCESS_TOKEN"
+expires_at_env = "TRACKER_ACCESS_TOKEN_EXPIRES_AT"
+refresh_token_file = "/home/keeper/.tracker/refresh_token"
+renew_before_sec = 600
+
+[[works_on]]
+label = "ticket"
+id = "{key}"
+url = "https://tracker.test/browse/{key}"
+|}
+;;
+
+(* A Keeper's row names the runtime the Keeper runs on, and fails when none is
+   loaded. No test calls this one. *)
+let runtime_declaration =
+  {|
+[runtime]
+default = "main"
+
+[providers.test_provider]
+display-name = "Test Provider"
+protocol = "openai-compatible-http"
+endpoint = "http://127.0.0.1:1"
+max-concurrent = 1
+
+[runtime.orders.main]
+steps = [{ service = "test_provider", model = "test_model" }]
+
+[runtime.services.test_provider.models.test_model]
+max-context = 8192
+tools-support = true
+streaming = true
+|}
+;;
+
+(* The ledger stamps a call with the time it is logged. Every turn here opens
+   before [now], the time the workspace was made, and closes an hour or more
+   after it, so its calls fall inside it. *)
+type workspace =
+  { config : Workspace.config
+  ; now : float
+  }
+
+let with_workspace f =
+  Eio_main.run
+  @@ fun env ->
+  Fs_compat.set_fs (Eio.Stdenv.fs env);
+  let base_path = Masc_test_deps.setup_test_workspace () in
+  let declared_before = Keeper_oauth_declarations.runtime_dirs () in
+  let runtime_before = Runtime.For_testing.snapshot () in
+  Fun.protect
+    ~finally:(fun () ->
+      Option.iter
+        (fun ledger_dir -> Keeper_tool_call_index.forget_for_ledger ~ledger_dir)
+        (Ledger.store_dir ());
+      Ledger.reset_for_testing ();
+      (match declared_before with
+       | Some dirs -> Keeper_oauth_declarations.set_runtime_dirs dirs
+       | None -> Keeper_oauth_declarations.clear_runtime_dirs ());
+      Runtime.For_testing.restore runtime_before;
+      Masc_test_deps.cleanup_test_workspace base_path)
+    (fun () ->
+      let overrides_dir = Filename.concat base_path "identity-overrides" in
+      write_file (Filename.concat overrides_dir (service ^ ".toml")) declaration;
+      Keeper_oauth_declarations.set_runtime_dirs
+        { Keeper_oauth_declarations.identity_dir = None; overrides_dir; client_setup_dir = None };
+      let runtime_path = Filename.concat base_path "runtime.toml" in
+      write_file runtime_path runtime_declaration;
+      Runtime.init_default ~config_path:runtime_path |> ok "runtime.toml";
+      let config = Workspace.default_config base_path in
+      ignore (Workspace.init config ~agent_name:None);
+      Ledger.init ~base_path ();
+      f { config; now = Unix.gettimeofday () })
+;;
+
+(* {1 Records} *)
+
+let log_id =
+  match Turn_log.Log_id.of_string (String.make 32 'a') with
+  | Some id -> id
+  | None -> Alcotest.fail "the test log id is not 32 hexadecimal characters"
+;;
+
+let mark : Turn_log.mark =
+  { trace = "trace-1"
+  ; closed_messages = 0
+  ; session = ""
+  ; history_bytes = 0
+  ; internal_bytes = 0
+  ; chat_bytes = 0
+  ; external_rows = 0
+  }
+;;
+
+let log_path ws keeper =
+  Store.path_for_keepers_dir
+    ~keepers_dir:(Workspace.keepers_runtime_dir ws.config)
+    ~keeper_id:keeper
+;;
+
+(* Appends a line to the Keeper's turn log and answers where it starts. *)
+let append ws keeper line =
+  let path = log_path ws keeper in
+  let at_end =
+    match Store.read_tail path with
+    | Ok Store.Nothing_written -> 0
+    | Ok (Store.Written { rows_end; _ }) -> rows_end
+    | Error error -> Alcotest.failf "turn log: %s" (Store.read_error_to_string error)
+  in
+  match Store.append ~path ~at_end (line, []) with
+  | Ok _ -> at_end
+  | Error _ -> Alcotest.fail "the turn log refused a line"
+;;
+
+(* A Keeper with the service attached and its turn log begun. *)
+let attach ws keeper =
+  write_file
+    (Keeper_identity_tools.catalog_path ~base_path:ws.config.Workspace.base_path
+       ~keeper_name:keeper ~provider_id:service ~account:Keeper_oauth_account.default)
+    (Yojson.Safe.to_string
+       (`Assoc
+           [ "provider_id", `String service
+           ; "provider_label", `String "Tracker"
+           ; "discovered_at", `Float 1786000000.0
+           ; ( "tools"
+             , `List
+                 [ `Assoc
+                     [ "name", `String "get_ticket"
+                     ; "description", `String "reads a ticket"
+                     ; "input_schema", `Assoc [ "type", `String "object" ]
+                     ]
+                 ] )
+           ]));
+  ignore
+    (append ws keeper (Turn_log.Log_started { id = log_id; at = ws.now -. 120.; mark }) : int)
+;;
+
+let trace keeper = "trace-" ^ keeper
+let turn_ref keeper number = Ids.Turn_ref.make ~trace_id:(trace keeper) ~absolute_turn:number
+
+let open_turn ws keeper ?(task = Turn_log.No_task) ?(stimuli = []) number =
+  append ws keeper
+    (Turn_log.Opened
+       { at = ws.now -. 60.
+       ; turn_ref = turn_ref keeper number
+       ; runtime = "runtime-a"
+       ; task
+       ; stimuli
+       ; baseline = mark
+       })
+;;
+
+let close_turn_at ws keeper ?(outcome = Turn_log.Completed) ~opened at =
+  ignore
+    (append ws keeper
+       (Turn_log.Closed
+          { turn = opened
+          ; at
+          ; outcome
+          ; after = mark
+          ; unattributed = []
+          ; own = []
+          })
+     : int)
+;;
+
+(* A turn with a larger [closes] closes later. *)
+let close_turn ws keeper ?outcome ~opened ~closes () =
+  close_turn_at ws keeper ?outcome ~opened (ws.now +. 3600. +. float_of_int closes)
+;;
+
+type call =
+  { tool : string
+  ; input : (string * Yojson.Safe.t) list
+  ; outcome : Tool_result.tool_call_outcome
+  ; disposition : (unit, unit, Tool_result.tool_failure_class) Tool_result.disposition option
+  }
+
+let ticket ?(outcome = Tool_result.Ok) ?disposition ?(arguments = []) key =
+  { tool = "tracker_get_ticket"
+  ; input = ("key", `String key) :: arguments
+  ; outcome
+  ; disposition
+  }
+;;
+
+(* A call of the Keeper's own tool. Its argument is named as the service's is. *)
+let own_call = { (ticket "T-9") with tool = "Read" }
+
+let log_calls keeper number calls =
+  List.iter
+    (fun call ->
+      Ledger.log_call ~keeper_name:keeper ~tool_name:call.tool
+        ~input:(`Assoc call.input)
+        ~output_text:"{}" ~duration_ms:1.0 ~wire_outcome:call.outcome
+        ?disposition:call.disposition ~trace_id:(trace keeper) ~keeper_turn_id:number ())
+    calls;
+  Ledger.flush_now ()
+;;
+
+let text_block text =
+  [ Events.Agent_core_content_block_start
+      { index = 0; content_type = "text"; tool_call_id = None; tool_call_name = None }
+  ; Events.Text_delta { text; response = Events.Server_text }
+  ; Events.Agent_core_content_block_stop { index = 0 }
+  ]
+;;
+
+let tool_call =
+  [ Events.Tool_call_start
+      { occurrence = { stream_scope = 0; provider_message_id = None; block_index = 1 }
+      ; tool_call_id = Some "call-1"
+      ; tool_call_name = "tracker_get_ticket"
+      }
+  ]
+;;
+
+let write_journal ws keeper number events =
+  Journal.append_batch
+    (Journal.open_turn_journal ~base_dir:ws.config.Workspace.base_path ~keeper_name:keeper
+       ~turn_ref:(turn_ref keeper number) ())
+    (List.mapi (fun seq event -> { Journal.seq; ts = ws.now; event }) events)
+;;
+
+let finished ws keeper ?task ?stimuli ?(calls = [ ticket "T-1" ]) ?(wrote = []) ~closes number =
+  let opened = open_turn ws keeper ?task ?stimuli number in
+  log_calls keeper number calls;
+  if not (List.is_empty wrote) then write_journal ws keeper number wrote;
+  close_turn ws keeper ~opened ~closes ()
+;;
+
+(* {1 Reading} *)
+
+let read ws ?(first = 10) ?after keepers =
+  Turns.read_page ~config:ws.config ~keepers ~first ~after |> ok "a page"
+;;
+
+let turn_name (turn : Turns.turn) =
+  Printf.sprintf "%s %d" turn.position.keeper_name (Ids.Turn_ref.absolute_turn turn.turn_ref)
+;;
+
+let names (page : Turns.page) = List.map turn_name page.turns
+let check_names what expected page = Alcotest.(check (list string)) what expected (names page)
+
+let check_unread what expected (page : Turns.page) =
+  Alcotest.(check (list string)) what expected
+    (List.map (fun (u : Turns.unread) -> u.keeper_name) page.unread)
+;;
+
+let the_turn what = function
+  | [ (turn : Turns.turn) ] -> turn
+  | turns -> Alcotest.failf "%s: %d turns instead of one" what (List.length turns)
+;;
+
+let find ws keeper number =
+  Turns.find ~config:ws.config ~keeper_name:keeper ~turn_ref:(turn_ref keeper number)
+  |> ok "find"
+;;
+
+let show_closing = function
+  | Ok (Closing.Text text) -> "text: " ^ text
+  | Ok Closing.Nothing_written -> "nothing written"
+  | Ok Closing.No_journal -> "no journal"
+  | Error (_ : string) -> "unreadable"
+;;
+
+let show_service (use : Turns.service_use) =
+  Printf.sprintf "%s: %d calls, %d failed, %d held" use.label use.calls use.failed use.held
+;;
+
+let show_subject (s : Turns.subject) =
+  Printf.sprintf "%s %s" s.subject.Keeper_call_subject.label s.subject.Keeper_call_subject.id
+;;
+
+(* {1 What a turn wrote last} *)
+
+let test_the_closing_text_follows_the_last_tool_call () =
+  with_workspace
+  @@ fun ws ->
+  let base_path = ws.config.Workspace.base_path in
+  let closing number =
+    show_closing
+      (Closing.read ~base_path ~keeper_name:"alpha" ~turn_ref:(turn_ref "alpha" number))
+  in
+  let check what number events expected =
+    write_journal ws "alpha" number (List.concat events);
+    Alcotest.(check string) what expected (closing number)
+  in
+  check "what it wrote before the call is not it" 1
+    [ text_block "Looking."; tool_call; text_block "Done." ]
+    "text: Done.";
+  check "the last of two texts" 2
+    [ tool_call; text_block "First."; text_block "Second." ]
+    "text: Second.";
+  check "the call came last" 3 [ text_block "Looking."; tool_call ] "nothing written";
+  check "only white space came after the call" 4
+    [ text_block "Looking."; tool_call; text_block " \n" ]
+    "nothing written";
+  Alcotest.(check string) "no journal at the turn's path" "no journal" (closing 5);
+  append_text
+    (Journal.turn_journal_path ~base_dir:base_path ~keeper_name:"alpha"
+       ~turn_ref:(turn_ref "alpha" 1))
+    "not JSON\n";
+  Alcotest.(check string) "a row that does not decode" "unreadable" (closing 1)
+;;
+
+(* {1 What woke a turn} *)
+
+let insert_schedule ws ~schedule_id ~title =
+  let operator : Schedule_domain.actor =
+    { id = "op-1"; kind = Schedule_domain.Human_operator; display_name = None }
+  in
+  let title = Option.to_list (Option.map (fun title -> "title", `String title) title) in
+  let request =
+    Schedule_domain.create_request ~schedule_id ~requested_by:operator ~scheduled_by:operator
+      ~requested_at:100.0 ~due_at:200.0
+      ~payload:
+        (`Assoc
+            [ "kind", `String Schedule_supported_kinds.keeper_wake
+            ; ( "body"
+              , `Assoc
+                  ([ "keeper_name", `String "alpha"; "message", `String "look around" ] @ title) )
+            ])
+      ~source:Schedule_domain.Operator_request ()
+    |> ok "schedule request"
+  in
+  match Schedule_store.insert_request ws.config ~runner_tick_sec:1.0 request with
+  | Ok _ -> ()
+  | Error error -> Alcotest.failf "schedule: %s" (Schedule_store.store_error_to_string error)
+;;
+
+let held task_id =
+  Turn_log.Task { task = ok "Task id" (Keeper_id.Task_id.of_string task_id); goals = None }
+;;
+
+let board post = Turn_log.Board { post; author = "someone"; event = Turn_log.Post_created }
+
+let approved task =
+  Turn_log.Completion_approved
+    { task; verification = "vr-1"; judge = Turn_log.Human_operator { operator = "op-1" } }
+;;
+
+let answer_of keeper = Turn_log.Delegate { operation = "op-1"; keeper }
+let by_schedule schedule = Turn_log.Schedule { schedule; occurrence = "occ-1" }
+
+let show_cause = function
+  | Turns.Schedule { schedule_id; title } ->
+    Printf.sprintf "schedule %s (%s)" schedule_id (Option.value ~default:"no title" title)
+  | Turns.Task { task_id } -> "Task " ^ task_id
+  | Turns.Board_post { post_id } -> "post " ^ post_id
+  | Turns.Other { kind = Turns.Not_recorded; from = None } -> "not recorded"
+  | Turns.Other { kind = Turns.Keeper_answer; from = Some keeper } -> "answer of " ^ keeper
+  | Turns.Other _ -> "another cause"
+;;
+
+let test_a_thread_is_named_by_what_woke_the_turn () =
+  with_workspace
+  @@ fun ws ->
+  attach ws "alpha";
+  insert_schedule ws ~schedule_id:"sched-1" ~title:(Some "Morning look");
+  insert_schedule ws ~schedule_id:"sched-3" ~title:None;
+  let cases =
+    [ "a schedule goes before the Task the Keeper holds"
+    , Some (held "task-1")
+    , [ by_schedule "sched-1" ]
+    , "schedule sched-1 (Morning look)"
+    ; "a schedule that is gone has no title", None, [ by_schedule "sched-2" ]
+    , "schedule sched-2 (no title)"
+    ; "what a wake tells the Keeper is not its title", None, [ by_schedule "sched-3" ]
+    , "schedule sched-3 (no title)"
+    ; "a judged Task goes before the one the Keeper holds now"
+    , Some (held "task-1")
+    , [ approved "task-2" ]
+    , "Task task-2"
+    ; "the held Task goes before a post", Some (held "task-1"), [ board "p-1" ], "Task task-1"
+    ; "a post goes before an answer", None, [ answer_of "beta"; board "p-1" ], "post p-1"
+    ; "the first of what names no thread", None, [ answer_of "beta" ], "answer of beta"
+    ; "nothing was taken from the queue", None, [], "not recorded"
+    ]
+  in
+  List.iteri
+    (fun number (_, task, stimuli, _) ->
+      finished ws "alpha" ?task ~stimuli ~closes:number (number + 1))
+    cases;
+  let page = read ws [ "alpha" ] in
+  Alcotest.(check int) "every turn is on the page" (List.length cases) (List.length page.turns);
+  List.iter2
+    (fun (what, _, _, expected) (turn : Turns.turn) ->
+      Alcotest.(check string) what expected (show_cause turn.cause))
+    cases (List.rev page.turns)
+;;
+
+(* {1 What a turn used} *)
+
+let test_a_turn_says_which_services_it_used_and_on_what () =
+  with_workspace
+  @@ fun ws ->
+  attach ws "alpha";
+  finished ws "alpha" ~closes:1 1
+    ~calls:[ ticket "T-2"; own_call; ticket ~outcome:Tool_result.Error "T-1"; ticket "T-1" ]
+    ~wrote:(tool_call @ text_block "Done.");
+  finished ws "alpha" ~closes:2 2 ~calls:[ own_call ];
+  let page = read ws [ "alpha" ] in
+  let turn = the_turn "only the turn that used the service" page.turns in
+  Alcotest.(check string) "its name" "alpha 1" (turn_name turn);
+  Alcotest.(check (list string)) "the service, and the calls that failed"
+    [ "Tracker: 3 calls, 1 failed, 0 held" ]
+    (List.map show_service turn.services);
+  Alcotest.(check (list string)) "each thing once, in the order of the calls"
+    [ "ticket T-2"; "ticket T-1" ]
+    (List.map show_subject turn.subjects);
+  Alcotest.(check string) "what it wrote last" "text: Done." (show_closing turn.closing);
+  match find ws "alpha" 2 with
+  | None -> Alcotest.fail "a turn without a service is still found by its reference"
+  | Some turn ->
+    Alcotest.(check (list string)) "it used none" [] (List.map show_service turn.services)
+;;
+
+let test_a_call_that_waits_for_an_approval_was_not_sent () =
+  with_workspace
+  @@ fun ws ->
+  attach ws "alpha";
+  finished ws "alpha" ~closes:1 1
+    ~calls:[ ticket "T-1"; ticket ~disposition:(Tool_result.Deferred ()) "T-2" ];
+  let turn = the_turn "the turn" (read ws [ "alpha" ]).turns in
+  Alcotest.(check (list string)) "it is counted apart" [ "Tracker: 2 calls, 0 failed, 1 held" ]
+    (List.map show_service turn.services);
+  Alcotest.(check (list string)) "and what it asked to work on is still named"
+    [ "ticket T-1"; "ticket T-2" ]
+    (List.map show_subject turn.subjects)
+;;
+
+let test_a_call_whose_arguments_were_cut_is_reported () =
+  with_workspace
+  @@ fun ws ->
+  attach ws "alpha";
+  let long = "body", `String (String.make 100_000 'x') in
+  finished ws "alpha" ~closes:1 1 ~calls:[ ticket ~arguments:[ long ] "T-7"; ticket "T-1" ];
+  let page = read ws [ "alpha" ] in
+  let turn = the_turn "the turn stays" page.turns in
+  Alcotest.(check (list string)) "with both calls" [ "Tracker: 2 calls, 0 failed, 0 held" ]
+    (List.map show_service turn.services);
+  Alcotest.(check (list string)) "and the thing that can be read" [ "ticket T-1" ]
+    (List.map show_subject turn.subjects);
+  check_unread "the page says whose arguments were not whole" [ "alpha" ] page;
+  Alcotest.(check bool) "the turn is still found by its reference" true
+    (Option.is_some (find ws "alpha" 1))
+;;
+
+let test_a_turn_comes_when_it_ends () =
+  with_workspace
+  @@ fun ws ->
+  attach ws "alpha";
+  let opened = open_turn ws "alpha" 1 in
+  log_calls "alpha" 1 [ ticket "T-1" ];
+  check_names "while it runs" [] (read ws [ "alpha" ]);
+  Alcotest.(check bool) "nor is it found" true (Option.is_none (find ws "alpha" 1));
+  close_turn ws "alpha" ~opened ~closes:1 ();
+  check_names "once it closed" [ "alpha 1" ] (read ws [ "alpha" ]);
+  Alcotest.(check bool) "and it is found" true (Option.is_some (find ws "alpha" 1));
+  Alcotest.(check bool) "a turn the log does not hold" true (Option.is_none (find ws "alpha" 7));
+  let opened = open_turn ws "alpha" 2 in
+  log_calls "alpha" 2 [ ticket "T-1" ];
+  close_turn ws "alpha" ~outcome:Turn_log.Process_exited ~opened ~closes:2 ();
+  check_names "a turn that ended with its process is there too" [ "alpha 2"; "alpha 1" ]
+    (read ws [ "alpha" ])
+;;
+
+let test_a_secret_is_neither_shown_nor_a_name () =
+  with_workspace
+  @@ fun ws ->
+  attach ws "alpha";
+  let secret = "the-fixture-secret-value" in
+  Keeper_secret_projection.set_env_entry ~base_path:ws.config.Workspace.base_path
+    ~keeper_name:"alpha" ~scope:Keeper_secret_projection.Keeper_secret ~name:"TRACKER_FIXTURE"
+    ~value:secret
+  |> ok "secret";
+  insert_schedule ws ~schedule_id:"sched-1" ~title:(Some ("Look with " ^ secret));
+  finished ws "alpha" ~closes:1 1 ~stimuli:[ by_schedule "sched-1" ]
+    ~calls:[ ticket secret; ticket "T-1" ]
+    ~wrote:(text_block ("The key is " ^ secret ^ "."));
+  let turn = the_turn "the turn" (read ws [ "alpha" ]).turns in
+  let hides_it what ~starts text =
+    Alcotest.(check bool) (what ^ " is there") true (String.starts_with ~prefix:starts text);
+    Alcotest.(check bool) (what ^ " is without the secret") false
+      (Astring.String.is_infix ~affix:secret text)
+  in
+  hides_it "the schedule's title" ~starts:"schedule sched-1 (Look with " (show_cause turn.cause);
+  Alcotest.(check (list string)) "the thing named by a secret is left out" [ "ticket T-1" ]
+    (List.map show_subject turn.subjects);
+  Alcotest.(check (list string)) "its call still counts" [ "Tracker: 2 calls, 0 failed, 0 held" ]
+    (List.map show_service turn.services);
+  hides_it "the closing text" ~starts:"text: The key is " (show_closing turn.closing)
+;;
+
+let test_a_journal_that_does_not_read_names_no_path () =
+  with_workspace
+  @@ fun ws ->
+  attach ws "alpha";
+  let base_path = ws.config.Workspace.base_path in
+  mkdir_p
+    (Journal.turn_journal_path ~base_dir:base_path ~keeper_name:"alpha"
+       ~turn_ref:(turn_ref "alpha" 1));
+  finished ws "alpha" ~closes:1 1;
+  match (the_turn "the turn" (read ws [ "alpha" ]).turns).closing with
+  | Error detail ->
+    Alcotest.(check bool) "the reason holds no path of the server" false
+      (Astring.String.is_infix ~affix:base_path detail)
+  | Ok _ as closing -> Alcotest.failf "a folder read as a journal: %s" (show_closing closing)
+;;
+
+(* {1 Pages} *)
+
+let test_pages_go_back_over_every_keeper () =
+  with_workspace
+  @@ fun ws ->
+  List.iter (attach ws) [ "alpha"; "beta" ];
+  finished ws "alpha" ~closes:1 1 ~calls:[ own_call ];
+  finished ws "beta" ~closes:2 1;
+  finished ws "alpha" ~closes:3 2;
+  finished ws "beta" ~closes:4 2;
+  finished ws "alpha" ~closes:5 3 ~calls:[ own_call ];
+  finished ws "alpha" ~closes:6 4;
+  let page ?after () = read ws ~first:2 ?after [ "alpha"; "beta" ] in
+  let first = page () in
+  check_names "the latest to close come first" [ "alpha 4"; "beta 2" ] first;
+  Alcotest.(check bool) "older turns are left" true first.has_more;
+  let second = page ?after:first.through () in
+  check_names "the next page goes on from there" [ "alpha 2"; "beta 1" ] second;
+  Alcotest.(check bool) "a turn is left to look at" true second.has_more;
+  let third = page ?after:second.through () in
+  check_names "it used no service" [] third;
+  Alcotest.(check bool) "and it was the last" false third.has_more;
+  Alcotest.(check (option int)) "the page says how far back it looked" (Some 1)
+    (Option.map
+       (fun (position : Turns.position) ->
+         int_of_float (Float.round (position.closed_at -. ws.now -. 3600.)))
+       third.through)
+;;
+
+let test_the_pages_end_where_the_ledger_does () =
+  with_workspace
+  @@ fun ws ->
+  attach ws "alpha";
+  let opened = open_turn ws "alpha" 1 in
+  close_turn_at ws "alpha" ~opened (ws.now -. 30.);
+  let check what expected =
+    let page = read ws ~first:1 [ "alpha" ] in
+    check_names what expected page;
+    Alcotest.(check bool) (what ^ ": no older turn is offered") false page.has_more
+  in
+  check "a ledger with no call" [];
+  finished ws "alpha" ~closes:1 2;
+  check "a turn that closed before the oldest call" [ "alpha 2" ]
+;;
+
+(* Makes the line that starts at [at] undecodable and moves no other line. *)
+let spoil_line ws keeper ~at =
+  let path = log_path ws keeper in
+  let text = In_channel.with_open_bin path In_channel.input_all in
+  let line_end = String.index_from text at '\n' in
+  write_file path (String.mapi (fun i c -> if i >= at && i < line_end then 'x' else c) text)
+;;
+
+let test_what_does_not_read_of_one_keeper_hides_no_other () =
+  with_workspace
+  @@ fun ws ->
+  let keepers = [ "alpha"; "beta"; "gamma" ] in
+  List.iter (attach ws) keepers;
+  finished ws "alpha" ~closes:1 1;
+  let opened = open_turn ws "beta" 1 in
+  log_calls "beta" 1 [ ticket "T-1" ];
+  close_turn ws "beta" ~opened ~closes:2 ();
+  finished ws "beta" ~closes:3 2;
+  spoil_line ws "beta" ~at:opened;
+  finished ws "gamma" ~closes:4 1;
+  (match Ledger.current_log_path () with
+   | None -> Alcotest.fail "no tool-call ledger"
+   | Some ledger ->
+     append_text ledger
+       (Yojson.Safe.to_string
+          (`Assoc
+              [ "keeper", `String "gamma"
+              ; "execution_id", `String "bad"
+              ; "ts", `Float ws.now
+              ; "tool", `String "tracker_get_ticket"
+              ; "record_kind", `String "mystery"
+              ])
+        ^ "\n"));
+  let page = read ws keepers in
+  check_names "every turn that reads, up to the bad line of its log" [ "beta 2"; "alpha 1" ] page;
+  check_unread "and whose records did not" [ "beta"; "gamma" ] page
+;;
+
+(* {1 GraphQL} *)
+
+let member = Yojson.Safe.Util.member
+let path keys json = List.fold_left (fun json key -> member key json) json keys
+
+let query ws ?(reads_keeper = Fun.const true) ?(variables = []) text =
+  let response =
+    Graphql_api.handle_query ~config:ws.config ~caller:(Masc_test_deps.operator_caller ())
+      ~reads_keeper ~board_reader:Masc_board_handlers.Board_access.Operator
+      ~variables_json:(`Assoc variables) ~query:text ()
+  in
+  Yojson.Safe.from_string response.body
+;;
+
+let errors json =
+  match member "errors" json with
+  | `Null -> []
+  | errors -> Yojson.Safe.Util.to_list errors
+;;
+
+let answered what json =
+  match errors json with
+  | [] -> member "data" json
+  | _ :: _ -> Alcotest.failf "%s: %s" what (Yojson.Safe.to_string json)
+;;
+
+let turn_fields =
+  {|
+  fragment turn on KeeperTurn {
+    id keeperName turnRef outcome
+    keeper { name }
+    cause {
+      __typename
+      ... on KeeperTurnScheduleCause { scheduleId title }
+      ... on KeeperTurnTaskCause { taskId task { title } }
+      ... on KeeperTurnBoardCause { postId post { title } }
+      ... on KeeperTurnOtherCause { kind sender }
+    }
+    services { providerId label calls failed held }
+    subjects { providerId label reference opaque url }
+    closing {
+      __typename
+      ... on KeeperTurnClosingText { text }
+      ... on KeeperTurnClosingAbsent { reason }
+      ... on KeeperTurnClosingUnavailable { detail }
+    }
+  }
+|}
+;;
+
+let page_query =
+  {|
+  query Page($first: Int!, $after: String, $keepers: [String!]) {
+    connectorTurns(first: $first, after: $after, keepers: $keepers) {
+      edges { cursor node { ...turn } }
+      pageInfo { hasNextPage endCursor }
+      lookedBackTo
+      unread { keeperName detail }
+      hiddenKeepers
+    }
+  }
+|}
+  ^ turn_fields
+;;
+
+let node_query = "query Node($id: ID!) { node(id: $id) { ...turn } }" ^ turn_fields
+
+(* A Keeper the workspace knows, with the service attached. *)
+let persisted ws keeper =
+  Masc_test_deps.declare_fixture_keeper ~base_path:ws.config.Workspace.base_path
+    ~sandbox_profile:(Some Keeper_types_profile.Docker) ~sandbox_image:"base" keeper;
+  let meta =
+    Masc_test_deps.meta_of_json_fixture (`Assoc [ "name", `String keeper ]) |> ok "Keeper"
+  in
+  Keeper_meta_store.replace_snapshot ws.config meta |> ok "Keeper snapshot";
+  attach ws keeper
+;;
+
+let a_task ~id ~title : Masc_domain.task =
+  { id
+  ; title
+  ; description = ""
+  ; task_status = Masc_domain.Todo
+  ; priority = 2
+  ; files = []
+  ; created_at = "2026-01-01T00:00:00Z"
+  ; created_by = None
+  ; predecessor_task_id = None
+  ; contract = None
+  ; execution_links = Masc_domain.no_execution_links
+  ; handoff_context = None
+  ; cycle_count = 0
+  ; flaw_rejections = []
+  }
+;;
+
+let nodes page =
+  path [ "connectorTurns"; "edges" ] page
+  |> Yojson.Safe.Util.to_list
+  |> List.map (member "node")
+;;
+
+let text_of json = Yojson.Safe.Util.to_string json
+
+let test_the_page_and_the_node_answer_one_turn () =
+  with_workspace
+  @@ fun ws ->
+  persisted ws "alpha";
+  let backlog = Workspace_backlog.read_backlog ws.config in
+  Workspace_backlog.write_backlog ws.config
+    { backlog with tasks = [ a_task ~id:"task-1" ~title:"Ship it" ] };
+  finished ws "alpha" ~closes:1 1 ~task:(held "task-1") ~wrote:(text_block "Done.");
+  let page = answered "the page" (query ws ~variables:[ "first", `Int 5 ] page_query) in
+  let turn =
+    match nodes page with
+    | [ turn ] -> turn
+    | turns -> Alcotest.failf "%d turns instead of one" (List.length turns)
+  in
+  let says what keys expected = Alcotest.(check string) what expected (text_of (path keys turn)) in
+  says "the Keeper" [ "keeper"; "name" ] "alpha";
+  says "the kind of thread" [ "cause"; "__typename" ] "KeeperTurnTaskCause";
+  says "the Task it is about" [ "cause"; "task"; "title" ] "Ship it";
+  says "what it wrote last" [ "closing"; "text" ] "Done.";
+  (match member "subjects" turn with
+   | `List [ subject ] ->
+     Alcotest.(check string) "the ticket's own page" "https://tracker.test/browse/T-1"
+       (text_of (member "url" subject))
+   | subjects -> Alcotest.failf "one ticket: %s" (Yojson.Safe.to_string subjects));
+  let node =
+    query ws ~variables:[ "id", member "id" turn ] node_query
+    |> answered "the node"
+    |> member "node"
+  in
+  Alcotest.(check string) "node(id:) answers what the page did" (Yojson.Safe.to_string turn)
+    (Yojson.Safe.to_string node)
+;;
+
+let test_a_cursor_goes_on_where_the_page_stopped () =
+  with_workspace
+  @@ fun ws ->
+  persisted ws "alpha";
+  List.iter (fun number -> finished ws "alpha" ~closes:number number) [ 1; 2; 3 ];
+  let page after =
+    answered "a page" (query ws ~variables:[ "first", `Int 2; "after", after ] page_query)
+  in
+  let turn_refs page = List.map (fun node -> text_of (member "turnRef" node)) (nodes page) in
+  let first = page `Null in
+  Alcotest.(check (list string)) "the latest two" [ "trace-alpha#3"; "trace-alpha#2" ]
+    (turn_refs first);
+  let info key = path [ "connectorTurns"; "pageInfo"; key ] in
+  Alcotest.(check bool) "more is left" true (info "hasNextPage" first = `Bool true);
+  let second = page (info "endCursor" first) in
+  Alcotest.(check (list string)) "the rest" [ "trace-alpha#1" ] (turn_refs second);
+  Alcotest.(check bool) "and no more" true (info "hasNextPage" second = `Bool false)
+;;
+
+let test_a_page_that_cannot_be_read_as_asked_is_refused () =
+  with_workspace
+  @@ fun ws ->
+  persisted ws "alpha";
+  finished ws "alpha" ~closes:1 1;
+  let first = query ws ~variables:[ "first", `Int 1 ] page_query |> answered "the first page" in
+  let good =
+    [ "first", `Int Turns.max_first
+    ; "after", path [ "connectorTurns"; "pageInfo"; "endCursor" ] first
+    ; "keepers", `List [ `String "alpha" ]
+    ]
+  in
+  ignore (query ws ~variables:good page_query |> answered "every argument good" : Yojson.Safe.t);
+  List.iter
+    (fun (what, name, value) ->
+      let variables = (name, value) :: List.remove_assoc name good in
+      Alcotest.(check int) what 1 (List.length (errors (query ws ~variables page_query))))
+    [ "no turn asked for", "first", `Int 0
+    ; "more than a page holds", "first", `Int (Turns.max_first + 1)
+    ; "a cursor of nothing", "after", `String "somewhere"
+    ; "a name no Keeper can have", "keepers", `List [ `String "a/b" ]
+    ]
+;;
+
+(* A page is refused whole by the dashboard when it holds an error, so what a
+   turn points at must not become one when it is gone. *)
+let test_a_thing_that_is_gone_leaves_the_page_whole () =
+  with_workspace
+  @@ fun ws ->
+  Masc_test_deps.with_workspace ws.config.Workspace.base_path
+  @@ fun () ->
+  let drop () =
+    Board.reset_global_for_test ();
+    Board_dispatch.reset_for_test ()
+  in
+  drop ();
+  Fun.protect ~finally:drop
+  @@ fun () ->
+  (match
+     Board_dispatch.init_jsonl ~base_path:ws.config.Workspace.base_path
+       ~recipient_lookup:Recipient_lookup.unavailable ()
+   with
+   | Ok () -> ()
+   | Error _ -> Alcotest.fail "the Board refused the test's workspace");
+  persisted ws "alpha";
+  finished ws "alpha" ~closes:1 1 ~task:(held "task-gone");
+  finished ws "alpha" ~closes:2 2 ~stimuli:[ board "p-gone" ];
+  match nodes (answered "the page" (query ws ~variables:[ "first", `Int 5 ] page_query)) with
+  | [ by_post; by_task ] ->
+    Alcotest.(check string) "the post's id stays" "p-gone"
+      (text_of (path [ "cause"; "postId" ] by_post));
+    Alcotest.(check bool) "without the post" true (path [ "cause"; "post" ] by_post = `Null);
+    Alcotest.(check string) "the Task's id stays" "task-gone"
+      (text_of (path [ "cause"; "taskId" ] by_task));
+    Alcotest.(check bool) "without the Task" true (path [ "cause"; "task" ] by_task = `Null)
+  | turns -> Alcotest.failf "%d turns instead of two" (List.length turns)
+;;
+
+let test_a_reader_sees_only_the_keepers_it_may_read () =
+  with_workspace
+  @@ fun ws ->
+  List.iter (persisted ws) [ "alpha"; "beta" ];
+  finished ws "alpha" ~closes:1 1;
+  finished ws "beta" ~closes:2 1;
+  let reads_keeper keeper = not (String.equal keeper "beta") in
+  let page =
+    answered "the page" (query ws ~reads_keeper ~variables:[ "first", `Int 5 ] page_query)
+  in
+  let check what page ~expected ~hidden =
+    Alcotest.(check (list string)) what expected
+      (List.map (fun node -> text_of (member "keeperName" node)) (nodes page));
+    Alcotest.(check int) (what ^ ": the hidden are counted") hidden
+      (Yojson.Safe.Util.to_int (path [ "connectorTurns"; "hiddenKeepers" ] page))
+  in
+  check "only the Keeper it may read" page ~expected:[ "alpha" ] ~hidden:1;
+  let of_beta =
+    query ws ~reads_keeper
+      ~variables:[ "first", `Int 5; "keepers", `List [ `String "beta" ] ]
+      page_query
+    |> answered "the other's page"
+  in
+  check "asking for the other by name" of_beta ~expected:[] ~hidden:1;
+  let hidden =
+    Graphql_node_ref.encode
+      (Graphql_node_ref.Keeper_turn { keeper_name = "beta"; turn_ref = turn_ref "beta" 1 })
+  in
+  match errors (query ws ~reads_keeper ~variables:[ "id", `String hidden ] node_query) with
+  | [ error ] ->
+    Alcotest.(check string) "its turn is refused by id too" "FORBIDDEN"
+      (text_of (path [ "extensions"; "code" ] error))
+  | errors -> Alcotest.failf "%d errors instead of one" (List.length errors)
+;;
+
+let () =
+  let case name test = Alcotest.test_case name `Quick test in
+  Alcotest.run "connector_turns"
+    [ ( "a turn"
+      , [ case "the closing text follows the last tool call"
+            test_the_closing_text_follows_the_last_tool_call
+        ; case "a thread is named by what woke the turn"
+            test_a_thread_is_named_by_what_woke_the_turn
+        ; case "it says which services it used and on what"
+            test_a_turn_says_which_services_it_used_and_on_what
+        ; case "a call that waits for an approval was not sent"
+            test_a_call_that_waits_for_an_approval_was_not_sent
+        ; case "a call whose arguments were cut is reported"
+            test_a_call_whose_arguments_were_cut_is_reported
+        ; case "it comes when it ends" test_a_turn_comes_when_it_ends
+        ; case "a secret is neither shown nor a name" test_a_secret_is_neither_shown_nor_a_name
+        ; case "a journal that does not read names no path"
+            test_a_journal_that_does_not_read_names_no_path
+        ] )
+    ; ( "pages"
+      , [ case "they go back over every Keeper" test_pages_go_back_over_every_keeper
+        ; case "they end where the ledger does" test_the_pages_end_where_the_ledger_does
+        ; case "what does not read of one Keeper hides no other"
+            test_what_does_not_read_of_one_keeper_hides_no_other
+        ] )
+    ; ( "GraphQL"
+      , [ case "the page and the node answer one turn" test_the_page_and_the_node_answer_one_turn
+        ; case "a cursor goes on where the page stopped"
+            test_a_cursor_goes_on_where_the_page_stopped
+        ; case "a page that cannot be read as asked is refused"
+            test_a_page_that_cannot_be_read_as_asked_is_refused
+        ; case "a thing that is gone leaves the page whole"
+            test_a_thing_that_is_gone_leaves_the_page_whole
+        ; case "a reader sees only the Keepers it may read"
+            test_a_reader_sees_only_the_keepers_it_may_read
+        ] )
+    ]
+;;

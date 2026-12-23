@@ -92,7 +92,7 @@ let with_fixture use =
     | Ok models -> models
     | Error detail -> failf "fixture catalog: %s" detail in
   Llm_provider.Catalog_snapshot.publish
-    (Masc_test_deps.admit_catalogs ~models:(Some models) ~providers:None);
+    (Masc_test_deps.admit_catalogs ~models:(Some models));
   Masc_test_deps.with_workspace base @@ fun () ->
   let a, b = fixture_declarations base in
   use path a b

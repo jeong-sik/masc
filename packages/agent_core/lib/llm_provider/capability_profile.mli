@@ -393,6 +393,3 @@ val capabilities_of_preset : Capability_preset.t -> capabilities
 
     @since 0.209.0 *)
 val capabilities_of_kind : Provider_kind.t -> capabilities
-
-(** Merge Discovery ctx_size into existing capabilities. *)
-val with_context_size : capabilities -> ctx_size:int -> capabilities

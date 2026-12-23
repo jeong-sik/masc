@@ -233,8 +233,8 @@ let annotate_response_cost ~source (response : Types.api_response) =
 
 [@@@coverage off]
 
-let admit_fixture_catalogs ~models ~providers =
-  match Catalog_snapshot.of_catalogs ~models ~providers with
+let admit_fixture_catalogs ~models =
+  match Catalog_snapshot.of_model_catalog models with
   | Ok snapshot -> snapshot
   | Error error -> failwith (Catalog_snapshot.error_to_string error)
 ;;
@@ -280,7 +280,7 @@ let[@warning "-32"] with_catalog entries f =
       (String.concat "\n" entries)
     |> Result.get_ok
   in
-  Catalog_snapshot.publish (admit_fixture_catalogs ~models:(Some (catalog)) ~providers:(None));
+  Catalog_snapshot.publish (admit_fixture_catalogs ~models:(Some (catalog)));
   Fun.protect
     ~finally:(fun () ->
       Catalog_snapshot.publish original)

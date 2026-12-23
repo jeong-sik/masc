@@ -32,7 +32,7 @@ let install_catalog ?(base = "openai_chat") ~sw ~supports_native_streaming () =
       model_id base supports_native_streaming
   in
   match Llm_provider.Model_catalog.of_toml_string ~source:"stream-dispatch-test" source with
-  | Ok catalog -> (Llm_provider.Catalog_snapshot.publish (Masc_test_deps.admit_catalogs ~models:(Some (catalog)) ~providers:(None)))
+  | Ok catalog -> (Llm_provider.Catalog_snapshot.publish (Masc_test_deps.admit_catalogs ~models:(Some (catalog))))
   | Error error -> fail error
 
 let run_case ?(callbacks = Persist_callbacks) ?(observer_failure = false)

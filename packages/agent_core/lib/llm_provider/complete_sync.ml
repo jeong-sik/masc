@@ -863,7 +863,7 @@ let complete_http
     (match Completion_attempt.credential config with
      | Error error -> Completion_outcome.after_serialization ~request (Error error, None)
      | Ok credential ->
-       let provider = Provider_registry.provider_name_of_config config in
+       let provider = Provider_config.string_of_provider_kind config.kind in
        let call =
          { net
          ; clock

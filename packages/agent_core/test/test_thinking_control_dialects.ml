@@ -42,7 +42,7 @@ let with_manifest json f =
     let previous = Llm_provider.Catalog_snapshot.current () in
     let catalog=match Llm_provider.Catalog_snapshot.models previous with Some catalog -> catalog | None -> MC.empty in
     Fun.protect ~finally:(fun () -> Llm_provider.Catalog_snapshot.publish previous)
-      (fun () -> (Llm_provider.Catalog_snapshot.publish (Agent_core_test_deps.admit_catalogs ~models:(Some ((MC.with_model_overrides catalog manifest))) ~providers:(None))); f ())
+      (fun () -> (Llm_provider.Catalog_snapshot.publish (Agent_core_test_deps.admit_catalogs ~models:(Some ((MC.with_model_overrides catalog manifest))))); f ())
 ;;
 
 let install_repository_catalog () =
@@ -72,7 +72,7 @@ let with_catalog_toml contents f =
        match MC.load_file path with
        | Error msg -> fail ("custom catalog parse failed: " ^ msg)
        | Ok catalog ->
-         (Llm_provider.Catalog_snapshot.publish (Agent_core_test_deps.admit_catalogs ~models:(Some (catalog)) ~providers:(None)));
+         (Llm_provider.Catalog_snapshot.publish (Agent_core_test_deps.admit_catalogs ~models:(Some (catalog))));
          Fun.protect ~finally:install_repository_catalog f)
 ;;
 

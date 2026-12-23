@@ -119,7 +119,7 @@ let with_model_catalog_content content f =
        match Llm_provider.Model_catalog.load_file path with
        | Error msg -> failf "provider-qualified AGENT_CORE model catalog should load: %s" msg
        | Ok catalog ->
-         (Llm_provider.Catalog_snapshot.publish (Masc_test_deps.admit_catalogs ~models:(Some (catalog)) ~providers:(None)));
+         (Llm_provider.Catalog_snapshot.publish (Masc_test_deps.admit_catalogs ~models:(Some (catalog))));
          f ())
 
 (* Config edits now publish the same catalog-validated state as bootstrap.
@@ -207,7 +207,7 @@ let with_fake_runtime_model_catalog f =
        match Llm_provider.Model_catalog.load_file path with
        | Error msg -> failf "fake AGENT_CORE model catalog should load: %s" msg
        | Ok catalog ->
-         (Llm_provider.Catalog_snapshot.publish (Masc_test_deps.admit_catalogs ~models:(Some (catalog)) ~providers:(None)));
+         (Llm_provider.Catalog_snapshot.publish (Masc_test_deps.admit_catalogs ~models:(Some (catalog))));
          f ())
 
 (* The catalog answers for a model no table describes, once it has a row for

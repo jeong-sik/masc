@@ -749,7 +749,7 @@ let with_world ~keeper_name f =
   |> unwrap
   |> (fun models ->
        Llm_provider.Catalog_snapshot.publish
-         (Masc_test_deps.admit_catalogs ~models:(Some models) ~providers:None));
+         (Masc_test_deps.admit_catalogs ~models:(Some models)));
   let config_path = Filename.concat base_path "runtime.toml" in
   write config_path runtime_toml;
   (match Runtime.init_default_degraded_report ~config_path with

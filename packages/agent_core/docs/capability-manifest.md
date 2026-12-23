@@ -4,10 +4,8 @@ agent_core supports an **external JSON capability manifest** that lets operators
 model deployers describe the capabilities of custom, quantized, or future
 model variants without requiring an agent_core code change.
 
-Provider connection metadata is handled separately by
-[`docs/provider-catalog.md`](provider-catalog.md). Use the provider catalog for
-endpoint/auth/transport/default-model facts, and use this capability manifest
-for model-specific feature and limit facts.
+Provider connection metadata (endpoint, auth, default model) is handled
+separately by the `[[providers]]` rows of `models.toml`.
 
 ## Compose one model catalog
 

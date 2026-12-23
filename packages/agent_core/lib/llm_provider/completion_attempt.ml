@@ -128,7 +128,7 @@ let after_refusal attempt credential refusal =
         "completion_attempt"
         "HTTP 401 from %s (model=%s); invalidated cached refreshable credential and \
          retrying once"
-        (Provider_registry.provider_name_of_config config)
+        (Provider_config.string_of_provider_kind config.kind)
         config.model_id;
       Send_again { attempt with may_renew = false; first = false })
   else (

@@ -63,7 +63,7 @@ let run_case ?(host=false) scenario () =
         | Stale_save | Noop_sink | No_sink | Review -> `OK, body)) in
   let catalog = get (Llm_provider.Model_catalog.of_toml_string ~source:"result-consumer-fixture"
       "[[models]]\nmodel_id = \"result-consumer-fixture\"\nprovider_name = \"fixture\"\nbase = \"openai_chat\"\nmax_context_tokens = 200000\nmax_output_tokens = 128\nsupports_tools = true\nsupports_native_streaming = false\n") in
-  (Llm_provider.Catalog_snapshot.publish (Masc_test_deps.admit_catalogs ~models:(Some (catalog)) ~providers:(None)));
+  (Llm_provider.Catalog_snapshot.publish (Masc_test_deps.admit_catalogs ~models:(Some (catalog))));
   let runtime_path = Filename.concat base_path "runtime.toml" in
   Fs_compat.save_file runtime_path (Printf.sprintf {|[runtime]
 default = "main"

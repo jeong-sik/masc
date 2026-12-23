@@ -513,8 +513,6 @@ let test_agent_clone_run () =
   | Exit -> ()
 ;;
 
-(* ── 16. Structured output via provider-native JSON schema ────── *)
-
 (* ── 20. Context-aware tool ───────────────────────────────────── *)
 
 let test_context_tool () =

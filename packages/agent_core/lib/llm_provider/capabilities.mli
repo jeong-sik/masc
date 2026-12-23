@@ -523,9 +523,6 @@ val for_model_id : string -> capabilities option
     @since 0.209.0 *)
 val capabilities_of_kind : Provider_kind.t -> capabilities
 
-(** Merge Discovery ctx_size into existing capabilities. *)
-val with_context_size : capabilities -> ctx_size:int -> capabilities
-
 (** Pure projection of one admitted catalog row. Bare rows use their own
     declared preset/default. For a scoped row, [provider_entry] and [wire]
     select its admitted provider/wire base. [base] supplies that selection's

@@ -150,7 +150,7 @@ let start_completion
       (request : Llm_transport.completion_request)
   =
   let { Llm_transport.config; messages; tools; _ } = request in
-  let provider = Provider_registry.provider_name_of_config config in
+  let provider = Provider_config.string_of_provider_kind config.kind in
   let model_id = config.model_id in
   Metrics.deliver (fun () -> metrics.on_request_start ~provider ~model_id);
   fun ~latency_ms result ->

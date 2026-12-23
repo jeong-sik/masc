@@ -954,7 +954,4 @@ let capabilities_of_kind (kind : Provider_kind.t) : capabilities =
   capabilities_of_preset preset
 ;;
 
-(** Merge Discovery ctx_size into capabilities. *)
-let with_context_size caps ~ctx_size = { caps with max_context_tokens = Some ctx_size }
-
 let sampling_parameter_to_string = Capability_vocab.sampling_parameter_to_string

@@ -15,7 +15,7 @@ let () =
   | None -> Alcotest.fail "models.toml not found for provider_complete tests"
   | Some path ->
     (match Llm_provider.Model_catalog.load_file path with
-     | Ok catalog -> (Llm_provider.Catalog_snapshot.publish (Agent_core_test_deps.admit_catalogs ~models:(Some (catalog)) ~providers:(None)))
+     | Ok catalog -> (Llm_provider.Catalog_snapshot.publish (Agent_core_test_deps.admit_catalogs ~models:(Some (catalog))))
      | Error msg -> Alcotest.failf "failed to load %s: %s" path msg)
 ;;
 
@@ -1646,7 +1646,7 @@ let with_model_catalog_toml contents f =
   with
   | Error message -> Alcotest.fail message
   | Ok catalog ->
-    (Llm_provider.Catalog_snapshot.publish (Agent_core_test_deps.admit_catalogs ~models:(Some (catalog)) ~providers:(None)));
+    (Llm_provider.Catalog_snapshot.publish (Agent_core_test_deps.admit_catalogs ~models:(Some (catalog))));
     Fun.protect
       ~finally:(fun () ->
         Llm_provider.Catalog_snapshot.publish original)

@@ -127,39 +127,6 @@ let test_mistral_and_kimi_declarations () =
 let catalog ?(kind = "openai_compat") dialect = Printf.sprintf
   "[[providers]]\nid = \"fixture\"\nkind = %S\nbase_url = \"http://127.0.0.1:1\"\nrequest_path = \"/chat/completions\"\nauth = \"none\"\ncapabilities_base = \"openai_chat\"\n[[models]]\nmodel_id = \"same-model\"\nprovider_name = \"fixture\"\nbase = \"openai_chat\"\nsupports_structured_output = true\njson_schema_dialect = %S\n[[targets]]\nid = \"slot\"\nprovider_ref = \"fixture\"\nmodel_id = \"same-model\"\nconnect_timeout_s = 30.0\nbody_timeout_s = 30.0\n" kind dialect
 
-let test_strict_declarations () =
-  let valid = "json_object_schema" in
-  let parsed = get_ok "typed TOML declaration" (Model_catalog.of_toml_string ~source:"dialect declaration" (catalog valid)) in
-  (match Model_catalog.model_entries parsed with
-   | [ row ] -> check bool "TOML carries typed dialect" true
-       (row.json_schema_dialect = Some Capability_vocab.Json_object_schema)
-   | _ -> fail "expected one model");
-  let manifest dialect = `Assoc [ "schema_version", `Int 2; "models", `List [ `Assoc
-    [ "model_id", `String "same-model"; "json_schema_dialect", `String dialect ] ] ] in
-  let provider dialect = `Assoc [ "schema_version", `Int 1; "providers", `List [ `Assoc
-    [ "id", `String "custom"; "kind", `String "openai_compat"
-    ; "base_url", `String "https://example.test"; "request_path", `String "/chat/completions"
-    ; "auth", `Assoc [ "type", `String "none" ]; "capabilities_base", `String "openai_chat"
-    ; "capabilities", `Assoc [ "json_schema_dialect", `String dialect ] ] ] ] in
-  let parsed_manifest = get_ok "typed manifest declaration" (Capability_manifest.of_json (manifest valid)) in
-  (match Capability_manifest.entries parsed_manifest with
-   | [ row ] -> check bool "manifest carries typed dialect" true
-       (row.json_schema_dialect = Some Capability_vocab.Json_object_schema)
-   | _ -> fail "expected one manifest entry");
-  let parsed_provider = get_ok "typed provider override" (Provider_catalog.of_json (provider valid)) in
-  (match Provider_catalog.entries parsed_provider with
-   | [ row ] -> check bool "provider override carries typed dialect" true
-       (Option.map (fun capabilities -> capabilities.Capabilities.json_schema_dialect)
-          row.capabilities = Some Capabilities.Json_object_schema)
-   | _ -> fail "expected one provider");
-  List.iter (fun invalid ->
-    check bool "unknown TOML dialect is an error" true
-      (Result.is_error (Model_catalog.of_toml_string ~source:"dialect declaration" (catalog invalid)));
-    check bool "unknown manifest dialect is an error" true
-      (Result.is_error (Capability_manifest.of_json (manifest invalid)));
-    check bool "unknown provider dialect is an error" true
-      (Result.is_error (Provider_catalog.of_json (provider invalid)))) [ "unknown"; "" ]
-
 let test_exact_frozen_contract () =
   let observe ?kind ?(schema = schema) dialect =
     let snapshot = get_ok "exact snapshot" (EO.load_resolver_snapshot
@@ -187,11 +154,10 @@ let test_exact_frozen_contract () =
   check bool "GLM exact admission keeps the named wire fingerprint" false glm_raw_schema
 
 let () =
-  (Llm_provider.Catalog_snapshot.publish (Agent_core_test_deps.admit_catalogs ~models:(Some ((get_ok "embedded catalog" (Model_catalog.load_default ())))) ~providers:(None)));
-  (Llm_provider.Catalog_snapshot.publish (Agent_core_test_deps.admit_catalogs ~models:(Llm_provider.Catalog_snapshot.models (Llm_provider.Catalog_snapshot.current ())) ~providers:(None)));
+  (Llm_provider.Catalog_snapshot.publish (Agent_core_test_deps.admit_catalogs ~models:(Some ((get_ok "embedded catalog" (Model_catalog.load_default ()))))));
+  (Llm_provider.Catalog_snapshot.publish (Agent_core_test_deps.admit_catalogs ~models:(Llm_provider.Catalog_snapshot.models (Llm_provider.Catalog_snapshot.current ()))));
   run "Cohere schema wire" [ "contract", [
     test_case "Complete sync/SSE reaches the peer with declared shape" `Quick test_complete_sync_and_sse;
     test_case "explicit override and provider isolation" `Quick test_explicit_override_and_provider_isolation;
     test_case "Mistral strict and typed Kimi route separation" `Quick test_mistral_and_kimi_declarations;
-    test_case "strict typed declarations" `Quick test_strict_declarations;
     test_case "exact frozen schema contract" `Quick test_exact_frozen_contract ] ]

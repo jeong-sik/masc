@@ -27,7 +27,7 @@ let initialize_runtime ~base_path (server : Exact_output_fixture.test_server) =
     "[[models]]\nmodel_id = %S\nprovider_name = \"fixture\"\nbase = \"openai_chat\"\nmax_context_tokens = 1048576\nmax_output_tokens = 128\nsupports_tools = true\nsupports_native_streaming = true\n"
     model_id);
   Llm_provider.Model_catalog.load_file catalog_path |> get Fun.id
-  |> (fun models -> Llm_provider.Catalog_snapshot.publish (Masc_test_deps.admit_catalogs ~models:(Some models) ~providers:(None)));
+  |> (fun models -> Llm_provider.Catalog_snapshot.publish (Masc_test_deps.admit_catalogs ~models:(Some models)));
   let path = Filename.concat
     (Filename.concat (Filename.concat base_path Common.masc_dirname) "config")
     "runtime.toml" in

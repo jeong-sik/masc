@@ -68,7 +68,7 @@ let run_refusal ~body_limit () =
     "[[models]]\nmodel_id = %S\nprovider_name = \"fixture\"\nbase = \"openai_chat\"\nmax_context_tokens = 1048576\nmax_output_tokens = 128\nsupports_tools = true\nsupports_native_streaming = false\n"
     model_id);
   (match Llm_provider.Model_catalog.load_file catalog_path with
-   | Ok catalog -> (Llm_provider.Catalog_snapshot.publish (Masc_test_deps.admit_catalogs ~models:(Some (catalog)) ~providers:(None)))
+   | Ok catalog -> (Llm_provider.Catalog_snapshot.publish (Masc_test_deps.admit_catalogs ~models:(Some (catalog))))
    | Error detail -> Alcotest.fail detail);
   let config_path = Filename.concat base_path "runtime.toml" in
   write config_path (Printf.sprintf
@@ -172,7 +172,7 @@ let test_cache_system_prompt_defaults_false_and_forwards_true () =
   (match Llm_provider.Model_catalog.load_file catalog_path with
    | Ok catalog ->
      Llm_provider.Catalog_snapshot.publish
-       (Masc_test_deps.admit_catalogs ~models:(Some catalog) ~providers:None)
+       (Masc_test_deps.admit_catalogs ~models:(Some catalog))
    | Error detail -> Alcotest.fail detail);
   let config_path = Filename.concat base_path "runtime.toml" in
   write config_path (Printf.sprintf

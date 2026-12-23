@@ -57,7 +57,7 @@ let with_runtime f = Eio_main.run (fun env -> Eio.Switch.run (fun sw ->
   let source = Printf.sprintf
     "[[models]]\nmodel_id = %S\nprovider_name = \"fixture\"\nbase = \"openai_chat\"\nmax_context_tokens = 8192\nmax_output_tokens = 128\nsupports_native_streaming = false\n" model_id in
   Llm_provider.Model_catalog.of_toml_string ~source:"review-journal-test" source
-    |> get |> (fun models -> Llm_provider.Catalog_snapshot.publish (Masc_test_deps.admit_catalogs ~models:(Some models) ~providers:(None)));
+    |> get |> (fun models -> Llm_provider.Catalog_snapshot.publish (Masc_test_deps.admit_catalogs ~models:(Some models)));
   f env sw))
 
 let store_of ~base_path = Lane_addon_store.create

@@ -1428,15 +1428,6 @@ let test_frontier_grouped_tool_thinking_provider_contracts () =
     cases
 ;;
 
-(* ── with_context_size ───────────────────────────────── *)
-
-let test_with_context_size () =
-  let c = Capabilities.default_capabilities in
-  let c2 = Capabilities.with_context_size c ~ctx_size:131072 in
-  check (option int) "ctx_size set" (Some 131072) c2.max_context_tokens;
-  check bool "other fields unchanged" false c2.supports_tools
-;;
-
 (* ── Capability manifest ─────────────────────────────── *)
 
 let make_manifest_json ?(base = "default_capabilities") ?(extra_fields = []) model_id =
@@ -1726,8 +1717,8 @@ thinking_control_format = "chat_template_kwargs"
        match Model_catalog.load_file path with
        | Error msg -> Alcotest.failf "model catalog parse error: %s" msg
        | Ok catalog ->
-         (Llm_provider.Catalog_snapshot.publish (Agent_core_test_deps.admit_catalogs ~models:(Some (catalog)) ~providers:(None)));
-         (Llm_provider.Catalog_snapshot.publish (Agent_core_test_deps.admit_catalogs ~models:(Some ((Model_catalog.with_model_overrides catalog manifest))) ~providers:(None)));
+         (Llm_provider.Catalog_snapshot.publish (Agent_core_test_deps.admit_catalogs ~models:(Some (catalog))));
+         (Llm_provider.Catalog_snapshot.publish (Agent_core_test_deps.admit_catalogs ~models:(Some ((Model_catalog.with_model_overrides catalog manifest)))));
          Fun.protect
            ~finally:(fun () -> isolate_ambient_runtime_sources ())
            (fun () ->
@@ -1769,7 +1760,7 @@ thinking_control_token = "<|provider|>"
            Llm_provider.Catalog_snapshot.publish previous_catalog
          in
          Fun.protect ~finally:restore (fun () ->
-           (Llm_provider.Catalog_snapshot.publish (Agent_core_test_deps.admit_catalogs ~models:(Some (catalog)) ~providers:(None)));
+           (Llm_provider.Catalog_snapshot.publish (Agent_core_test_deps.admit_catalogs ~models:(Some (catalog))));
            (match
               Capabilities.for_provider_model_id
                 ~wire:None
@@ -2653,7 +2644,7 @@ reasoning_replay = "preserve_always"
            Llm_provider.Catalog_snapshot.publish previous_catalog
          in
          Fun.protect ~finally:restore (fun () ->
-           (Llm_provider.Catalog_snapshot.publish (Agent_core_test_deps.admit_catalogs ~models:(Some (catalog)) ~providers:(None)));
+           (Llm_provider.Catalog_snapshot.publish (Agent_core_test_deps.admit_catalogs ~models:(Some (catalog))));
            let catalog_caps =
              match Capabilities.for_model_id "parity-model" with
              | Some caps -> caps
@@ -2813,7 +2804,7 @@ accepted_reasoning_efforts = ["high"]
         (fun () ->
           match Model_catalog.load_file path with
           | Error detail -> fail detail
-          | Ok catalog -> (Llm_provider.Catalog_snapshot.publish (Agent_core_test_deps.admit_catalogs ~models:(Some (catalog)) ~providers:(None))); f ()))
+          | Ok catalog -> (Llm_provider.Catalog_snapshot.publish (Agent_core_test_deps.admit_catalogs ~models:(Some (catalog)))); f ()))
 ;;
 
 let test_a_bare_row_outranks_the_provider_base () =
@@ -3120,7 +3111,6 @@ let () =
             `Quick
             test_provider_scoped_catalog_identity_is_exact
         ] )
-    ; "merge", [ test_case "with_context_size" `Quick test_with_context_size ]
     ; ( "manifest"
       , [ test_case
             "explicit composition replaces exact model"

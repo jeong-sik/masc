@@ -422,7 +422,7 @@ output_per_million = %.1f
   let previous = Llm_provider.Catalog_snapshot.current () in
   Fun.protect ~finally:(fun () -> Llm_provider.Catalog_snapshot.publish previous)
     (fun () ->
-      (Llm_provider.Catalog_snapshot.publish (Agent_core_test_deps.admit_catalogs ~models:(Some ((catalog 1.0))) ~providers:(None)));
+      (Llm_provider.Catalog_snapshot.publish (Agent_core_test_deps.admit_catalogs ~models:(Some ((catalog 1.0)))));
       let model = if reported then ["model", `String "priced-http-model"] else [] in
       let usage = `Assoc ["prompt_tokens", `Int 1_000_000; "completion_tokens", `Int 1_000_000] in
       let body = if stream then
@@ -439,7 +439,7 @@ output_per_million = %.1f
               ["role", `String "assistant"; "content", `String "ok"];
               "finish_reason", `String "stop"]]; "usage", usage] @ model)) in
       Eio_main.run (fun env -> try Eio.Switch.run (fun sw ->
-        let on_request () = (Llm_provider.Catalog_snapshot.publish (Agent_core_test_deps.admit_catalogs ~models:(Some ((catalog 10.0))) ~providers:(None))) in
+        let on_request () = (Llm_provider.Catalog_snapshot.publish (Agent_core_test_deps.admit_catalogs ~models:(Some ((catalog 10.0))))) in
         let base_url = if stream then start_sse_server ~sw ~net:env#net ~on_request body
           else start_mock_server ~sw ~net:env#net ~on_request body in
         let config = Provider_config.make ~kind:OpenAI_compat ~provider_id:"http-price"

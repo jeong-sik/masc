@@ -414,9 +414,10 @@ val image_generators_not_callable :
 
 val has_image_generator_of :
   runtimes:Runtime_instance.t list -> ?active_runtime:Runtime_instance.t -> unit -> bool
-(** Whether {!image_generator_candidates_of} without a requested id has a
-    target. It stops at the first target it finds, and looks at every runtime's
-    own image output before any catalog sibling. *)
+(** Whether this surface has a configured image target, including targets
+    whose account cannot currently be called. The handler reports the account
+    fault when it has no callable target. It looks at direct image output before
+    catalog siblings. *)
 
 val has_image_generator : ?active_runtime:Runtime_instance.t -> unit -> bool
 (** {!has_image_generator_of} over the loaded runtime state. *)

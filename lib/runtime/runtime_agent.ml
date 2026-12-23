@@ -1302,7 +1302,7 @@ let image_generators_not_callable ?active_runtime ?requested_runtime_id () =
 ;;
 
 let has_image_generator_of ~(runtimes : Runtime_instance.t list) ?active_runtime () =
-  let runtimes = List.filter is_callable (Option.to_list active_runtime @ runtimes) in
+  let runtimes = Option.to_list active_runtime @ runtimes in
   List.exists (fun rt -> Option.is_some (direct_image_target_of_runtime rt)) runtimes
   || (let siblings =
         derived_sibling_image_targets_of_runtime ~image_models:(catalog_image_models ())

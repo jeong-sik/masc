@@ -630,6 +630,50 @@ let base_receipt : R.t =
 ;;
 
 let () =
+  let intervention = R.Review_effect Tr.Terminal_effect_failed in
+  let prior = R.intervention_disposition intervention in
+  let actions ?(active = true) (receipt : R.t) =
+    let trace_id = receipt.trace_id in
+    let trace = Result.get_ok (Keeper_id.Trace_id.of_string trace_id) in
+    let observation : R.latest_observation =
+      { row = Some (R.observe_row (R.to_json receipt))
+      ; diagnosis = lazy (failwith "action selection does not need a second read") }
+    in
+    let result = R.operator_actions ~trace_id
+        ~turn:(During { number = 1; started_at = 0. })
+        ?failure_precedes_turn:(if active then Some (trace, 1) else None)
+        ~intervention:(if active then Some intervention else None) observation
+    in
+    check "history always keeps the writer's verdict"
+      (result.recorded = Some (R.operator_disposition receipt));
+    result
+  in
+  let failed error =
+    { base_receipt with terminal_reason = Tr.Failed error; runtime_outcome = R.Runtime_failed }
+  in
+  let quota = failed (Agent_core.Error.Api (Agent_core.Retry.RateLimited
+      { message = "quota"; retry_after = None })) in
+  let waiting = failed (KIE.core_error_of_masc_internal_error
+      (KIE.Provider_paths_waiting { runtime_id = "pending"; release_at = 1_700_000_300. })) in
+  let completed = { base_receipt with outcome = `Ok } in
+  List.iter (fun receipt ->
+    let decision = actions receipt in
+    check "receipts cannot acknowledge a live effect on their own"
+      (decision.receipt_current && decision.effective = Some prior
+       && decision.report = Active_report intervention))
+    [ quota; waiting; { waiting with degraded_retry_applied = Some true }
+    ; failed (Agent_core.Error.Config (Agent_core.Error.MissingEnvVar { var_name = "X" }))
+    ; completed; { completed with runtime_outcome = Runtime_not_dispatched } ];
+  let superseding = failed (KIE.core_error_of_masc_internal_error lost_error) in
+  let updated = actions superseding in
+  check "a later tool effect supplies its own cause"
+    (updated.report = Superseded_by_receipt
+     && updated.effective = Some (R.Disp_effect_review_required, R.Reason_tool_correction_lost));
+  check "a committed reset releases the earlier review"
+    ((actions ~active:false completed).effective = Some (R.Disp_pass, R.Reason_healthy))
+;;
+
+let () =
   let scope = "empty-turn" in
   let cause =
     KIE.Fenced_masc

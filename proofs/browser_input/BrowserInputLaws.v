@@ -443,7 +443,7 @@ Qed.
 Definition there (step : nat) (steps : list (nat * step_answer)) : Prop :=
   exists a, In (step, a) steps.
 
-Lemma put_answer : forall steps step new, there step (put_answer step new steps).
+Lemma put_answer_is_there : forall steps step new, there step (put_answer step new steps).
 Proof.
   induction steps as [|[at_ kept] rest IH]; intros step new; cbn.
   - exists new. left. reflexivity.
@@ -472,7 +472,7 @@ Proof.
     - destruct H.
     - apply IH. left. apply put_answer_leaves. exact H.
     - apply IH. destruct H as [H|H].
-      + injection H as -> ->. left. apply put_answer.
+      + injection H as -> ->. left. apply put_answer_is_there.
       + right. exists b. exact H. }
   apply A. right. exists a. exact Hin.
 Qed.
@@ -539,7 +539,7 @@ Proof.
   exists found. split; [reflexivity|]. intros window Hin. revert H.
   destruct (receipts_only found) as [receipts|] eqn:R.
   - destruct (receipts_only_has_no_window _ _ window R Hin).
-  - destruct found as [|e found]; [discriminate R|]. intros H. injection H as <-.
+  - destruct found as [|e found]; [discriminate R|]. rewrite R. intros H. injection H as <-.
     cbn [windows_of]. apply in_flat_map. exists (Window_step window).
     split; [exact Hin | left; reflexivity].
 Qed.

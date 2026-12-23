@@ -25,7 +25,8 @@ let unreleased fields = ("inputReleased",`Bool false)::List.remove_assoc "inputR
 let seen_input = function
   | Rel.Settled (Rel.Released (Rel.Released_by_receipts proven)) -> `Released proven
   | Rel.Settled (Rel.Released (Rel.Completed_by_evidence evidence)) ->
-    `Released (List.map (function Rel.Receipt_step index|Rel.Window_step {index;_}->index) evidence)
+    `Released (List.map (function Rel.Receipt_step index -> index
+      | Rel.Window_step window -> (Masc.Browser_ego_native_window.binding window).step_index) evidence)
   | Rel.Settled Rel.No_hold -> `No_hold
   | Rel.Unconfirmed reason -> `Unconfirmed reason
 let with_claim claim fields=if claim then fields else unreleased fields
@@ -619,7 +620,7 @@ let release_is_judged_from_declared_answers () =
 (* An SDK error is a refusal before the press only when its declared name and kind say so. *)
 let a_refusal_before_the_press_holds_nothing () =
   let refusal kind = obj ["name",str "ElementResolutionError";"kind",str kind] in
-  let refused gesture value = match Rel.answer_of_refusal gesture value with
+  let refused gesture value = match Rel.answer_of_error (Some gesture) value with
     | Rel.Refused_before_press resolution -> Some resolution
     | Rel.Receipt_without_dialog | Rel.Native_window_tail _ | Rel.Unreleased _ -> None in
   List.iter (fun gesture ->
@@ -628,14 +629,14 @@ let a_refusal_before_the_press_holds_nothing () =
     [Rel.Click;Rel.Double_click;Rel.Drag_and_drop];
   List.iter (fun (label,value) ->
     check bool (label ^ " is no answer") true
-      (Rel.answer_of_refusal Rel.Click value=Rel.of_unreleased Rel.Never_returned))
+      (Rel.answer_of_error (Some Rel.Click) value=Rel.of_unreleased Rel.Never_returned))
     ["another error name",obj ["name",str "TimeoutError";"kind",str "transient"];
      "an undeclared kind",obj ["name",str "ElementResolutionError";"kind",str "fatal"];
      "a missing kind",obj ["name",str "ElementResolutionError";"kind",`Null];
      "an extra member",obj ["name",str "ElementResolutionError";"kind",str "permanent";"message",str "x"];
      "a repeated member",`Assoc ["name",str "ElementResolutionError";"name",str "ElementResolutionError"];
      "no error object",`Null];
-  let permanent=Rel.answer_of_refusal Rel.Click (refusal "permanent") in
+  let permanent=Rel.answer_of_error (Some Rel.Click) (refusal "permanent") in
   check bool "a lone refusal leaves nothing to release" true (seen_input (Rel.judge [0,permanent])=`No_hold);
   check bool "a refusal adds no evidence beside released steps" true
     (seen_input (Rel.judge [0,clean;1,permanent])=`Released [0]);
@@ -830,7 +831,10 @@ let native_window_workflow () =
          (match input with
           | Rel.Settled (Released proof) ->
             check int "every returned raw tail remains distinct verified evidence"
-              (if mode="two-raw" then 2 else 1) (List.length (Rel.window_bindings proof))
+              (if mode="two-raw" then 2 else 1) (match proof with
+                | Rel.Completed_by_evidence evidence -> List.length (List.filter (function
+                    | Rel.Window_step _ -> true | Rel.Receipt_step _ -> false) evidence)
+                | Rel.Released_by_receipts _ -> 0)
           | Rel.Settled No_hold|Rel.Unconfirmed _ -> fail (mode ^ " lost verified native completion"))
        | "pre-raw" -> check bool "no holding step entered" true (seen_input input=`No_hold)
        | "start-dialog" -> check bool "real SDK failure before raw call holds nothing" true (seen_input input=`No_hold)

@@ -740,9 +740,7 @@ let parse_generation_record ~path body =
   with Yojson.Json_error _ -> invalid ()
 ;;
 
-(* The CLI reads the keyring before the fallback file
-   (runtime_antigravity_setup.ml clears the destination item so keyring-first
-   reads cannot ignore a freshly copied file). A managed HOME the CLI
+(* The CLI reads the keyring before the fallback file. A managed HOME the CLI
    reauthenticated as another account would therefore resume that account even
    when the fallback file still names the selected one. Refuse a readable
    divergent keychain item the same way a divergent file refuses, and refuse a

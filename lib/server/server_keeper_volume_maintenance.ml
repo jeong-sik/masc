@@ -309,7 +309,7 @@ let workspace_volumes ~(config : Workspace.config) () =
 let sweep ~notices ~now ~inspect ~read_image ~post ~warn_uncertain ~volumes =
   (* A3-2b: the sweep reads the workspace's own durable Keeper metadata and its
      volumes; it never walks a per-person home, so a multi-account host runs it
-     too (docs/design/multi-account-host-maintenance.md section 3). *)
+     too. *)
   if Atomic.compare_and_set notices.busy false true
   then
     Fun.protect

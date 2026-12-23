@@ -1241,7 +1241,7 @@ let add_routes ~transport_sw:sw ~clock router =
                     were never read; it also blocked on a per-connection
                     [Eio.Switch.run] + promise, which the Gluten model
                     forbids.  Subprocesses are now reclaimed explicitly in
-                    {!disconnect} (called from [Connection_close]/[eof]). *)
+                    {!disconnect} (called from [eof]). *)
                  (* Drive the upgraded connection via the shared
                     ws-direct attachment SSOT. The Endpoint reassembles
                     fragments, validates UTF-8, enforces the size caps, and

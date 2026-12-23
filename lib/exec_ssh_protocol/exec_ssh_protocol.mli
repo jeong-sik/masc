@@ -4,11 +4,7 @@
     (encodes requests, parses trailers/probes) and the remote
     [masc-exec-shim] binary (parses requests, emits trailers/probes).
     Pure OCaml, no I/O — the module only transforms strings, so both
-    sides can never drift on the wire format.
-
-    Normative spec:
-    docs/superpowers/specs/2026-08-27-openssh-microvm-exec-design.md §4.2
-    ("Remote shim"). *)
+    sides can never drift on the wire format. *)
 
 (** {1 Error codes}
 

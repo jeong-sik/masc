@@ -1,6 +1,5 @@
 (** Core of the [masc-exec-shim] remote execution shim (Phase 1 SSH remote
-    execution lane, normative spec:
-    docs/superpowers/specs/2026-08-27-openssh-microvm-exec-design.md §4.2).
+    execution lane).
 
     The shim is a tiny synchronous process supervisor that runs on the
     remote Linux host, invoked by sshd as the fixed remote command

@@ -1,11 +1,9 @@
 (** Runtime_agent — config, build, and run entry points
     for Agent Core execution.
 
-    Coordinates {!Runtime_agent_context}, {!Runtime_transport}, and
+    Coordinates {!Runtime_agent_context} and
     {!Runtime_agent_checkpoint}. External callers reach
-    the run/config entry points via [Runtime_agent.X];
-    provider transport internals and transport-local diagnostics are owned by
-    {!Runtime_transport}.
+    the run/config entry points via [Runtime_agent.X].
 
     All model-selection and runtime logic lives in
     {!Runtime_observation} and {!Keeper_turn_driver}.

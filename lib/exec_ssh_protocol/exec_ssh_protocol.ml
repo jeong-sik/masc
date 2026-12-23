@@ -1,6 +1,5 @@
 (* Protocol codec for the Phase 1 SSH remote execution lane.
-   See the .mli — it is the SSOT contract for the wire format.
-   Spec: docs/superpowers/specs/2026-08-27-openssh-microvm-exec-design.md §4.2. *)
+   See the .mli — it is the SSOT contract for the wire format. *)
 
 (* Every wire major this build reads and writes, closed. v2 is v3 without
    [mode] and means [Effect], so a shim and a server one release apart keep

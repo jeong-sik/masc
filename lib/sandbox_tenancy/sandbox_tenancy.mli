@@ -1,6 +1,6 @@
 (** Multi-operator RemoteSSH tenancy, workspace-scoped MicroVM volume naming,
-    and strict sandbox tier priority (`Remote_ssh -> Microvm_firecracker ->
-    Docker_legacy`) with explicit isolation floors and degradation receipts. *)
+    and strict sandbox tier priority (`Tier_remote_ssh ->
+    Tier_microvm_firecracker -> Tier_docker_legacy`) with explicit isolation floors and degradation receipts. *)
 
 type scope =
   | Host_global

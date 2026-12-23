@@ -4,16 +4,11 @@
     [Server_routes_http.ml] does
     [include Server_routes_http_keeper_stream] (as part
     of the route facade), and
-    [server_routes_http_routes_dashboard] does
+    [server_routes_http_routes_keepers] does
     [open Server_routes_http_keeper_stream] to reach
     {!parse_keeper_chat_stream_request} +
     {!handle_keeper_chat_stream} +
-    {!keeper_chat_stream_error_json} unqualified.  The
-    [module Keeper_stream = ...] aliases in 4 sister
-    routing modules are leftover from an earlier
-    refactor and currently have no call sites — they
-    keep working through the type-passthrough but do not
-    add to the surface here.
+    {!keeper_chat_stream_error_json} unqualified.
 
     External surface (4 entries + 1 record):
     - {b stream tunable} ({!sse_dashboard_retry_backoff_ms}) — SSE

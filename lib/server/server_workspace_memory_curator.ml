@@ -1116,7 +1116,7 @@ let wake owner reason =
   if queued then Queued else No_owner
 ;;
 
-(* Keeper_memory_commit_notifications.Current.replace increments snapshot.revision
+(* The Memory store increments snapshot.revision
    monotonically per (keepers_dir, keeper_id, store), while recovery may
    re-dispatch the same revision. Suppress only duplicate wakes for a revision
    that is already in-flight; once in_flight clears at the end of a drain pass,

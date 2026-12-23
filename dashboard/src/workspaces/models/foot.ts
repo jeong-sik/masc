@@ -27,7 +27,7 @@ function keepClear(lines: HTMLElement | null) {
 export function Foot() {
   return html`
     <div className="mdl-foot">
-      <div ref=${keepClear} className="mdl-foot-lines"><${CardNote} spot="foot" /><${ConnectNote} /><${UndoBar} /></div>
+      <div ref=${keepClear} className="mdl-foot-lines"><${CardNote} spot="foot" /><${ConnectNote} /><${UndoBar} hasWayBack=${true} /></div>
     </div>
   `
 }

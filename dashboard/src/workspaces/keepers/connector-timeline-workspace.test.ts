@@ -12,12 +12,14 @@ import { OBSERVER_INSTANCE_HEADER } from '../../lib/observer-protocol'
 import * as changes from '../../test-support/connector-change-wire'
 import { html } from '../../lib/html'
 import { authSession, bumpSessionEpoch, resetAuthStateForTests } from '../../core/auth'
-import { resetObserverStateForTests } from '../../core/observer'
+import * as observer from '../../core/observer'
 import { observedLoading, observedValue, resourceCache } from '../../core/resource-cache'
 import { releaseAllViewStreams } from '../../core/view-stream-slot'
 import { currentRoute, resetRouterForTests } from '../../routes/router'
 import { connectorTimelinePath } from '../../routes/paths'
+import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
 import { makeSignedInSession } from '../../test-support/auth-session'
+import { makeExample } from '../../test-support/model-settings'
 import { renderInShell } from '../../test-support/relay-shell'
 import { RoutedScreen } from '../../test-support/routed-screen'
 import { recentRange, timelinePreferenceKey } from './connector-timeline-preferences'
@@ -193,7 +195,7 @@ describe('Keeper workspace connector timeline', () => {
   beforeEach(() => {
     window.localStorage.clear()
     resetAuthStateForTests()
-    resetObserverStateForTests()
+    observer.resetObserverStateForTests()
     resourceCache.clearAll()
     authSession.value = makeSignedInSession({ role: 'admin' })
     vi.stubGlobal('IntersectionObserver', undefined)
@@ -208,7 +210,7 @@ describe('Keeper workspace connector timeline', () => {
     vi.unstubAllGlobals()
     releaseAllViewStreams()
     resourceCache.clearAll()
-    resetObserverStateForTests()
+    observer.resetObserverStateForTests()
     resetAuthStateForTests()
     resetRouterForTests()
   })
@@ -241,6 +243,37 @@ describe('Keeper workspace connector timeline', () => {
     expect(await view.findByText('#1 · studio revision')).toBeTruthy()
     fireEvent.click(period)
     expect(await view.findByText('#1 · studio revision')).toBeTruthy()
+  })
+
+  it('reads the accounts that answer next again when the model settings change, for an administrator alone', async () => {
+    const listeners = new Set<(frame: observer.ObserverFrame) => void>()
+    const frames = vi.spyOn(observer, 'subscribeObserverFrames').mockImplementation((listener) => {
+      listeners.add(listener)
+      return () => { listeners.delete(listener) }
+    })
+    const change = () => act(async () => {
+      const data = { type: 'workspace_dataset_changed', dataset: 'dashboard_observation', topic: 'runtime_resolved' }
+      for (const listener of [...listeners]) listener({ id: '1', event: data.type, data, raw: JSON.stringify(data) })
+    })
+    let reads = 0
+    network({ extra: (url) => {
+      if (url.searchParams.get('operationName') !== 'modelsScreenQuery') return undefined
+      reads += 1
+      return Response.json({ data: { modelSettings: makeExample() } })
+    } })
+    resetRelayEnvironmentForTest()
+    resetRouterForTests(records)
+    const view = render(html`<${route} />`)
+    await view.findByText('#1 · studio revision')
+    await waitFor(() => expect(reads).toBe(1))
+    await change()
+    await waitFor(() => expect(reads).toBe(2), { timeout: 3000 })
+
+    act(() => { authSession.value = makeSignedInSession({ role: 'worker' }) })
+    await change()
+    await new Promise((resolve) => setTimeout(resolve, 700))
+    expect(reads).toBe(2)
+    frames.mockRestore()
   })
 
   it('lets a summary period replace the day and hour picks, and a later pick replace the period', async () => {

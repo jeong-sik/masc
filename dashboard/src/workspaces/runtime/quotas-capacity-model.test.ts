@@ -188,7 +188,7 @@ describe('computeTurnEconomics', () => {
     const base = readyMetrics({
       runtimes: [{ runtime_id: 'rt-1', entry_count: 10, reading_count: 10, total_input_tokens: 100_000 }],
     })
-    const expected = { kind: 'unavailable', reason: '런타임 기록의 조회 창 길이가 유효하지 않습니다.' }
+    const expected = { kind: 'unavailable', reason: '호출 기록의 조회 창 길이가 유효하지 않습니다.' }
     expect(computeTurnEconomics({ ...base, windowMinutes: 0 }, keeperCosts(2))).toEqual(expected)
     expect(computeTurnEconomics({ ...base, windowMinutes: -60 }, keeperCosts(2))).toEqual(expected)
 

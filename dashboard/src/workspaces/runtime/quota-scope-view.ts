@@ -1,6 +1,5 @@
 import { isUtilizationSpent, isWindowCurrentlySpent } from '../../lib/quota-window'
 import { isJsonRecord } from '../../lib/wire-decode'
-import { formatAccountEmailEntry } from './quota-rest-groups'
 import { holdsCallsBack } from './standing-view'
 import {
   canonicalizeCurrency,
@@ -21,7 +20,6 @@ import {
   type RuntimeStanding,
   type RuntimeLaneSnapshot,
   type RuntimeResolution,
-  type SetupAccountEmail,
 } from './types'
 
 export type QuotaGroupKey = 'credits' | 'healthy_sub' | 'api_ready' | 'unusable'
@@ -83,7 +81,7 @@ export function apiUnreportedBadgeLabel(kind: ApiUnreportedKind): string {
 export function apiUnreportedDescription(kind: ApiUnreportedKind): string {
   switch (kind) {
     case 'local_runtime':
-      return '로컬 서버에서 직접 실행되는 런타임입니다 (원격 크레딧·할당량 없음).'
+      return '로컬 서버에서 직접 실행되는 모델입니다 (원격 크레딧·할당량 없음).'
     case 'balance_unreported':
       return '조회된 잔액 정보가 없습니다.'
     case 'client_managed':
@@ -568,7 +566,7 @@ function usabilityToGroup(usability: ScopeUsability): QuotaGroupKey {
  *  documents are two reads) joins nothing. */
 export function enrichQuotaScopes(params: {
   readonly scopes: readonly ProviderUsageScope[]
-  readonly accountEmails: ReadonlyMap<string, SetupAccountEmail>
+  readonly accountEmails: ReadonlyMap<string, string>
   readonly runtimes: readonly RuntimeResolution[]
   readonly lanes: readonly RuntimeLaneSnapshot[]
   readonly assignments: readonly RuntimeAssignment[]
@@ -613,8 +611,8 @@ export function enrichQuotaScopes(params: {
       : sourceLabel
     const primaryProviderId = scope.providers[0]?.id ?? scope.scope_id
     const accountLines = scope.providers
-      .map((p) => formatAccountEmailEntry(accountEmails.get(p.id)))
-      .filter((line): line is string => line !== null)
+      .map((p) => accountEmails.get(p.id))
+      .filter((login) => login !== undefined)
     const windowBurns = scope.windows.map((w) => analyzeWindowBurn(w, nowUnix))
     const spentBurnsWithElapsed = windowBurns
       .filter((b) => b.spent && b.elapsedSinceStartSec !== null)

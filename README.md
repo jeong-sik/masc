@@ -121,10 +121,11 @@ open the single-use link in the terminal within two minutes.
 | --- | --- |
 | Find out who is working and where an event stopped | **Lanes → Workflows**. Open a patch to inspect its cables, or a Keeper to enter chat. |
 | Connect a service or inspect its inputs and outputs | **Lanes → Add-ons** |
-| Read a conversation, inspect memory or change a Keeper's runtime | **Keepers → Chat, Memory or Config** |
+| Read a conversation, inspect memory or change a Keeper's model | **Keepers → Chat, Memory or Config** |
 | Answer a question, review a submission or follow a Goal | **Work → Inbox, Tasks or Goals** |
 | Read the discussion or reopen a [published revision](docs/design/report-artifacts.md#user-flow) | **Knowledge → Board, Wiki or Artifacts** |
-| Check quota, usage, model routing and logs | **Observability** |
+| Connect an account and set which models are called, and in what order | **Models** |
+| Check quota, usage and logs | **Observability** |
 
 Use **⌘K** or **Ctrl+K** to find a screen. **Settings** holds workspace defaults.
 **Account** holds your own model connections and access tokens.

@@ -3,7 +3,7 @@ import { ApiRequestError } from './core'
 import { authSession, resetAuthStateForTests } from '../core/auth'
 import { makeSignedInSession } from '../test-support/auth-session'
 import { RuntimeTomlRevisionConflict, saveRuntimeTomlConfig, fetchRuntimeTomlConfig,
-  patchRuntimeApiConcurrency, patchRuntimeRouting, patchRuntimeExactSlot, patchRuntimeAssignment, type RuntimeTomlRequestOptions } from './dashboard-runtime'
+  type RuntimeTomlRequestOptions } from './dashboard-runtime'
 import { committedRuntimeTomlConfigFixture } from '../lib/runtime-config-receipt.test-fixture'
 
 const revision = 'a'.repeat(64)
@@ -22,9 +22,6 @@ function reply(body: unknown, status = 409) {
 function committedResponse(durability: 'durable' | 'unconfirmed' = 'durable') {
   const value = committedRuntimeTomlConfigFixture({
     ok: true, path: saveOptions.expectedSourcePath, file_name: 'runtime.toml', source_text: '# saved',
-    provider_protocols: [{ protocol: 'openai-compatible-http', transport: 'endpoint',
-      semantics: 'http_provider', credential_policy: 'optional',
-      provider_fields: [], required_provider_fields: [] }],
   }, { durability, skills: {
     state: 'published', input_source_revision: revision, snapshot_revision: 'snapshot',
     catalog_revision: 'catalog', config_state: 'configured',
@@ -83,11 +80,6 @@ describe('raw runtime.toml revision-checked write', () => {
   it.each([
     ['read', (options: RuntimeTomlRequestOptions) => fetchRuntimeTomlConfig(options)],
     ['raw save', (options: RuntimeTomlRequestOptions) => saveRuntimeTomlConfig('# draft', revision, { ...options, ...saveOptions })],
-    ['routing', (options: RuntimeTomlRequestOptions) => patchRuntimeRouting('default', 'fixture.model', options)],
-    ['exact slot', (options: RuntimeTomlRequestOptions) => patchRuntimeExactSlot('judge', 'append', 'fixture.model', undefined, options)],
-    ['assignment', (options: RuntimeTomlRequestOptions) => patchRuntimeAssignment('keeper', 'fixture.model', {
-      state: 'runtime_config_present', source_revision: revision, assignment: { state: 'missing' },
-    }, options)],
   ] as const)('refuses %s dispatch if beforeDispatch rejects workspace authority', async (_name, request) => {
     const fetchMock = reply(conflict)
     await expect(
@@ -161,7 +153,7 @@ describe('raw runtime.toml revision-checked write', () => {
     await expect(saveRuntimeTomlConfig('# draft\n', revision, saveOptions)).rejects.toBe(failure)
   })
 
-  it('routes runtime config mutators through apiMutate with x-masc-csrf-token and same-origin credentials', async () => {
+  it('sends the raw save with x-masc-csrf-token and same-origin credentials', async () => {
     authSession.value = makeSignedInSession({ role: 'admin', csrfToken: 'csrf-runtime-42' })
     const committed = committedResponse('durable')
     const seenHeaders: Record<string, string>[] = []
@@ -176,17 +168,7 @@ describe('raw runtime.toml revision-checked write', () => {
     vi.stubGlobal('fetch', fetchMock)
 
     await saveRuntimeTomlConfig('# draft\n', revision, saveOptions)
-    await patchRuntimeApiConcurrency('openai.gpt-5', 4, revision)
-    await patchRuntimeRouting('default', 'openai.gpt-5')
-    await patchRuntimeAssignment('keeper-a', 'openai.gpt-5', {
-      state: 'runtime_config_present',
-      source_revision: revision,
-      assignment: { state: 'missing' },
-    })
 
-    expect(fetchMock).toHaveBeenCalledTimes(4)
-    for (const headers of seenHeaders) {
-      expect(headers['x-masc-csrf-token']).toBe('csrf-runtime-42')
-    }
+    expect(seenHeaders.map((headers) => headers['x-masc-csrf-token'])).toEqual(['csrf-runtime-42'])
   })
 })

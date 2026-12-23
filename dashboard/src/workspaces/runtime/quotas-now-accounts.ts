@@ -25,8 +25,10 @@ import {
   type MouseEvent as ReactMouseEvent,
 } from 'react'
 import { isDismissEscape, isEditableTarget, isNonEditableKeyCode, isUnmodifiedKeyDown } from '../../lib/keyboard'
+import { resolveCopy } from '../../lib/copy'
 import { useShortcutSearchTarget } from '../../lib/shortcut-search'
 import { ROUTE } from '../../routes/paths'
+import { jobWords } from '../models/words'
 import type { WorkspaceInspectPayload } from '../types'
 import type { EnrichedQuotaScope } from './quota-scope-view'
 import { formatQuotaInstant } from './quotas-freshness'
@@ -51,7 +53,6 @@ import type {
   RuntimeResolution,
   RuntimeResolvedPayload,
   RuntimeStanding,
-  SetupAccountEmail,
 } from './types'
 import { resolveRuntimeMediaCapabilities } from './types'
 import { contextWindowLabel, runtimeIdentityParts, standingTone } from './runtime-info-format'
@@ -61,7 +62,7 @@ import './quotas-now-accounts.css'
 export interface NowStandingsProps {
   readonly resolved: OverviewRead<RuntimeResolvedPayload>
   readonly accounts: OverviewRead<readonly EnrichedQuotaScope[]>
-  readonly accountEmails: ReadonlyMap<string, SetupAccountEmail>
+  readonly accountEmails: ReadonlyMap<string, string>
   readonly nowUnix: number
   /** This session edits the host's provider config: a block on a missing or
    *  refused key links to that account's key (D1). */
@@ -91,7 +92,7 @@ export function NowLaneLines(props: NowStandingsProps) {
   const openKeepers = () =>
     props.onInspect({
       title: `확인된 계정 없는 Keeper · ${keepers.length}`,
-      subtitle: '배정 lane 에 확인된 계정이 없습니다. 뒤로 밀리거나 막힌 계정도 lane 에 다른 후보가 없으면 호출합니다.',
+      subtitle: 'Keeper가 쓰는 순서에 확인된 계정이 없습니다. 뒤로 밀리거나 막힌 계정도 순서에 다른 계정이 없으면 부릅니다.',
       kind: 'keepers_without_verified_account',
       data: { keepers },
       render: () => html`
@@ -102,13 +103,13 @@ export function NowLaneLines(props: NowStandingsProps) {
     })
   const openExactLanes = () =>
     props.onInspect({
-      title: `확인된 계정 없는 Exact lane · ${exactLanes.length}`,
-      subtitle: 'Librarian·Verifier 같은 Exact lane 에 확인된 계정이 없습니다. 뒤로 밀리거나 막힌 계정도 다른 후보가 없으면 호출합니다.',
+      title: `확인된 계정 없는 내부 작업 · ${exactLanes.length}`,
+      subtitle: '「일 검증」 같은 내부 작업에 확인된 계정이 없습니다. 뒤로 밀리거나 막힌 계정도 다른 계정이 없으면 부릅니다.',
       kind: 'exact_lanes_without_verified_account',
       data: { lanes: exactLanes },
       render: () => html`
         <ul className="qo-drawer-list" data-testid="qo-exact-lanes-without-verified-list">
-          ${exactLanes.map((lane) => html`<li key=${lane}><span className="mono">${lane}</span></li>`)}
+          ${exactLanes.map((lane) => html`<li key=${lane}><span>${resolveCopy(jobWords(lane).name)}</span></li>`)}
         </ul>
       `,
     })
@@ -124,7 +125,7 @@ export function NowLaneLines(props: NowStandingsProps) {
       `}
       ${(exactLanes.length > 0 || exactUnread !== null) && html`
         <p className="qo-keeper-line" data-testid="qo-exact-lane-line">
-          <span className="qo-keeper-line-label">Exact lane</span>
+          <span className="qo-keeper-line-label">내부 작업</span>
           ${exactUnread !== null
             ? html`<span className="qo-now-note" data-testid="qo-exact-lanes-unread">읽지 못했습니다 · ${exactUnread}</span>`
             : html`
@@ -196,9 +197,9 @@ function accountLine(scope: ProviderUsageScope, runtimes: readonly RuntimeResolu
   }
 }
 
-/** A block the operator fixes in the account's settings: a missing or a
- *  refused key (D1). Other blocks have no setting to change. */
-function needsAccountSettings(standing: RuntimeStanding | null): boolean {
+/** A block a person fixes on the Models screen: a missing or a refused key
+ *  (D1). Other blocks have nothing to change there. */
+function fixedOnTheModelsScreen(standing: RuntimeStanding | null): boolean {
   if (standing === null || standing.state !== 'blocked_account') return false
   switch (standing.cause) {
     case 'credential':
@@ -287,13 +288,13 @@ function AccountRow(props: {
   readonly item: EnrichedQuotaScope
   readonly title: string
   readonly nowUnix: number
-  readonly settingsHref: string | null
+  readonly opensModels: boolean
   readonly isKbdActive: boolean
   readonly isOpen: boolean
   readonly onToggleOpen: () => void
   readonly onNavigate: (path: string) => void
 }) {
-  const { item, nowUnix, settingsHref } = props
+  const { item, nowUnix } = props
   const runtimes = item.scopeRuntimes
   return html`
     <div
@@ -366,15 +367,15 @@ function AccountRow(props: {
                 })}
               </ul>
             `
-          : html`<p className="qo-now-note">이 계정을 쓰는 런타임이 없습니다.</p>`}
+          : html`<p className="qo-now-note">이 계정을 쓰는 모델이 없습니다.</p>`}
       </details>
-      ${settingsHref !== null && html`
+      ${props.opensModels && html`
         <button
           type="button"
-          className="btn-ghost qo-now-acct-settings"
-          data-testid=${`qo-now-account-settings-${item.key}`}
-          onClick=${() => props.onNavigate(settingsHref)}
-        >계정 설정</button>
+          className="btn-ghost qo-now-acct-fix"
+          data-testid=${`qo-now-account-fix-${item.key}`}
+          onClick=${() => props.onNavigate(ROUTE.models)}
+        >모델 화면에서 고치기</button>
       `}
     </div>
   `
@@ -424,7 +425,7 @@ export function NowAccountStandings(props: NowStandingsProps) {
       deferred,
       deferredSoonestUntil: isFiltering ? soonestDeferredUntil(deferred) : groups.deferredSoonestUntil,
       unverified: filterGroup(groups.unverified, ['미확인', standingStateLabel('unverified')]),
-      noLane: filterGroup(groups.noLane, ['lane에 안 넣은 계정']),
+      noLane: filterGroup(groups.noLane, ['순서에 없는 계정']),
     }
   }, [groups, isFiltering, normalizedQuery, nowUnix, titles])
 
@@ -560,9 +561,7 @@ export function NowAccountStandings(props: NowStandingsProps) {
       item=${item}
       title=${titles.get(item.key) ?? item.displayName}
       nowUnix=${nowUnix}
-      settingsHref=${props.canManageHost && needsAccountSettings(item.scope.standing)
-        ? `${ROUTE.settings}?key=providers.${encodeURIComponent(item.primaryProviderId)}`
-        : null}
+      opensModels=${props.canManageHost && fixedOnTheModelsScreen(item.scope.standing)}
       isKbdActive=${activeAccountKey === item.key}
       isOpen=${openAccountKeys.has(item.key)}
       onToggleOpen=${() => toggleAccountKey(item.key)}
@@ -586,8 +585,8 @@ export function NowAccountStandings(props: NowStandingsProps) {
                   className="ap-input qo-now-search"
                   data-shortcut-search="true"
                   data-testid="qo-now-search"
-                  aria-label="계정 및 런타임 검색"
-                  placeholder="계정 · 이메일 · 프로바이더 · 모델 검색…"
+                  aria-label="계정과 모델 검색"
+                  placeholder="계정 · 이메일 · 서비스 · 모델 검색…"
                   value=${query}
                   onChange=${(e: ReactChangeEvent<HTMLInputElement>) => setQuery(e.currentTarget.value)}
                   onKeyDown=${handleSearchKeyDown}
@@ -601,7 +600,7 @@ export function NowAccountStandings(props: NowStandingsProps) {
                   data-testid="qo-now-expand-all"
                   aria-pressed=${allExpanded}
                   onClick=${toggleAllDetails}
-                >${allExpanded ? '런타임 모두 접기' : '런타임 모두 펼치기'}</button>
+                >${allExpanded ? '모델 모두 접기' : '모델 모두 펼치기'}</button>
               </div>
               ${isFiltering && matchedCount === 0 && html`
                 <p className="qo-now-note" data-testid="qo-now-empty-filter">검색 조건에 맞는 계정이 없습니다.</p>
@@ -629,7 +628,7 @@ export function NowAccountStandings(props: NowStandingsProps) {
                   open=${isFiltering ? !activeFilterCollapsed.has('deferred') : groupOpen.deferred}
                 >
                   <summary className="qo-now-group-head" data-tone="warn" onClick=${toggleGroup('deferred')}>${deferredHead}</summary>
-                  <p className="qo-now-note">lane 에 다른 후보가 없으면 이 시각 전에도 호출합니다.</p>
+                  <p className="qo-now-note">순서에 다른 계정이 없으면 이 시각 전에도 부릅니다.</p>
                   ${visibleGroups.deferred.map(row)}
                 </details>
               `}
@@ -651,10 +650,10 @@ export function NowAccountStandings(props: NowStandingsProps) {
                   data-testid="qo-now-no-lane"
                   open=${isFiltering ? !activeFilterCollapsed.has('noLane') : groupOpen.noLane}
                 >
-                  <summary className="qo-now-group-head" data-tone="idle" onClick=${toggleGroup('noLane')}>lane에 안 넣은 계정 ${visibleGroups.noLane.length}</summary>
+                  <summary className="qo-now-group-head" data-tone="idle" onClick=${toggleGroup('noLane')}>순서에 없는 계정 ${visibleGroups.noLane.length}</summary>
                   ${exactLanesUnread && html`
                     <p className="qo-now-note" data-testid="qo-now-no-lane-keeper-only">
-                      Exact lane 을 읽지 못해 Keeper lane 만 비교했습니다.
+                      내부 작업의 모델을 읽지 못해 Keeper가 쓰는 순서만 비교했습니다.
                     </p>
                   `}
                   ${visibleGroups.noLane.map(row)}

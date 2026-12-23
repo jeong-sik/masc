@@ -122,13 +122,12 @@ export function setupLoginBasePath(scope: SetupLoginScope = 'personal'): string 
 }
 
 /**
- * Streams `POST /api/v1/setup/accounts/login` (personal) or
- * `POST /api/v1/setup/host-accounts/login` (host, Admin-only) as SSE (`text/event-stream`)
- * with epoch-fenced cancellation and automatic ANSI-stripped OAuth URL & device-code extraction.
+ * Streams `POST /api/v1/setup/accounts/login`, the login of a person's own account, as SSE
+ * (`text/event-stream`) with epoch-fenced cancellation and automatic ANSI-stripped OAuth URL &
+ * device-code extraction.
  */
 export async function streamSetupAccountLogin(params: {
   readonly integrationId: string
-  readonly scope?: SetupLoginScope
   readonly signal?: AbortSignal
   readonly fetchImpl?: typeof fetch
   readonly callbacks: SetupLoginStreamCallbacks
@@ -256,8 +255,7 @@ export async function streamSetupAccountLogin(params: {
   try {
     // Opt into server-side structured `auth_url` / `device_code` SSE hint frames
     // (gated behind `?auth_hints=1` to stay backwards-compatible with legacy clients).
-    const loginBasePath = setupLoginBasePath(params.scope)
-    const res = await fetchImpl(resolveWorkspaceUrl(`${loginBasePath}?auth_hints=1`), {
+    const res = await fetchImpl(resolveWorkspaceUrl(`${setupLoginBasePath()}?auth_hints=1`), {
       method: 'POST',
       credentials: 'same-origin',
       headers: ssePostHeaders(true),

@@ -30,20 +30,6 @@
       "stability": "stable",
       "version_field": "trace_version",
       "notes": "Records run, assistant block, tool execution, hook, and terminal trace events."
-    },
-    {
-      "id": "agent_core.structured_schema.v1",
-      "kind": "ocaml_interface",
-      "owner": "AGENT_CORE",
-      "producer": "Structured output helpers",
-      "consumer": ["agent callers", "provider-native structured output routes"],
-      "wire_or_artifact": "Structured.schema to provider-native JSON Schema",
-      "schema_source": ["lib/structured.mli", "lib/base/types.mli"],
-      "validator": "schema.parse and provider response_format validation",
-      "tests": ["test/test_structured.ml", "test/test_structured_deep.ml"],
-      "stability": "evolving",
-      "version_field": null,
-      "notes": "JsonSchema response_format is the only schema request path; caller-side parse remains authoritative."
     }
   ]
 }

@@ -43,10 +43,6 @@ type detailed_error =
   ; provider_failure : t option
   }
 
-type accept_rejected =
-  | Api_invalid_request
-  | Config_invalid_config of { field : string }
-
 (** Lift an already-projected agent-core error.  Coarse [Api] and [Provider] errors
     remain explicit [Unclassified] provider evidence with no invented binding;
     non-provider domains carry no provider attribution. *)
@@ -75,8 +71,7 @@ val of_response_parse_error
     (timeout/terminal/failure) so operators see which provider the failure
     belongs to; omitted, the error keeps the typed 'unknown' label (#28852). *)
 val core_error_of_http_error
-  :  ?accept_rejected:accept_rejected
-  -> ?provider:string
+  :  ?provider:string
   -> Llm_provider.Http_error.http_error
   -> Error.t
 
@@ -84,8 +79,7 @@ val core_error_of_http_error
     status evidence and the agent-core binding identity. [provider] labels the
     mapped provider errors as in {!core_error_of_http_error}. *)
 val of_http_error
-  :  ?accept_rejected:accept_rejected
-  -> ?provider:string
+  :  ?provider:string
   -> binding:Binding_identity.t
   -> Llm_provider.Http_error.http_error
   -> detailed_error

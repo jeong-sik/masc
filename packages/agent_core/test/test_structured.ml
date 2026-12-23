@@ -4,181 +4,6 @@ open Agent_core
 module Types = Llm_provider.Types
 open Types
 
-(* --- Test schema --- *)
-
-let person_schema : (string * int) Structured.schema =
-  { params =
-      [ { name = "name"
-        ; description = "Person name"
-        ; param_type = String
-        ; required = true
-        }
-      ; { name = "age"
-        ; description = "Person age"
-        ; param_type = Integer
-        ; required = true
-        }
-      ]
-  ; parse =
-      (fun json ->
-        let open Yojson.Safe.Util in
-        try
-          let name = json |> member "name" |> to_string in
-          let age = json |> member "age" |> to_int in
-          Ok (name, age)
-        with
-        | exn -> Error (Printexc.to_string exn))
-  }
-;;
-
-(* --- schema_to_json_schema --- *)
-
-let test_schema_to_json_structure () =
-  let json = Structured.schema_to_json_schema person_schema in
-  let open Yojson.Safe.Util in
-  Alcotest.(check string) "type is object" "object" (json |> member "type" |> to_string);
-  let props = json |> member "properties" in
-  Alcotest.(check string)
-    "name prop type"
-    "string"
-    (props |> member "name" |> member "type" |> to_string);
-  Alcotest.(check string)
-    "age prop type"
-    "integer"
-    (props |> member "age" |> member "type" |> to_string);
-  let required = json |> member "required" |> to_list |> List.map to_string in
-  Alcotest.(check bool) "name required" true (List.mem "name" required);
-  Alcotest.(check bool) "age required" true (List.mem "age" required)
-;;
-
-let test_schema_to_json_schema_structure () =
-  let json = Structured.schema_to_json_schema person_schema in
-  let open Yojson.Safe.Util in
-  Alcotest.(check string) "type" "object" (json |> member "type" |> to_string);
-  Alcotest.(check bool)
-    "no tool wrapper name"
-    true
-    (match member "name" json with
-     | `Null -> true
-     | _ -> false);
-  let props = json |> member "properties" in
-  Alcotest.(check string)
-    "name prop type"
-    "string"
-    (props |> member "name" |> member "type" |> to_string)
-;;
-
-let test_schema_optional_params () =
-  let schema : unit Structured.schema =
-    { params =
-        [ { name = "required_f"; description = "R"; param_type = String; required = true }
-        ; { name = "optional_f"
-          ; description = "O"
-          ; param_type = String
-          ; required = false
-          }
-        ]
-    ; parse = (fun _ -> Ok ())
-    }
-  in
-  let json = Structured.schema_to_json_schema schema in
-  let open Yojson.Safe.Util in
-  let required = json |> member "required" |> to_list |> List.map to_string in
-  Alcotest.(check bool) "required_f in list" true (List.mem "required_f" required);
-  Alcotest.(check bool) "optional_f not in list" false (List.mem "optional_f" required)
-;;
-
-let test_schema_empty_params () =
-  let schema : unit Structured.schema = { params = []; parse = (fun _ -> Ok ()) } in
-  let json = Structured.schema_to_json_schema schema in
-  let open Yojson.Safe.Util in
-  let props = json |> member "properties" |> to_assoc in
-  Alcotest.(check int) "no properties" 0 (List.length props);
-  let required = json |> member "required" |> to_list in
-  Alcotest.(check int) "no required" 0 (List.length required)
-;;
-
-let test_schema_all_param_types () =
-  let schema : unit Structured.schema =
-    { params =
-        [ { name = "s"; description = "string"; param_type = String; required = true }
-        ; { name = "i"; description = "integer"; param_type = Integer; required = true }
-        ; { name = "n"; description = "number"; param_type = Number; required = false }
-        ; { name = "b"; description = "boolean"; param_type = Boolean; required = false }
-        ]
-    ; parse = (fun _ -> Ok ())
-    }
-  in
-  let json = Structured.schema_to_json_schema schema in
-  let open Yojson.Safe.Util in
-  let props = json |> member "properties" in
-  Alcotest.(check string)
-    "string type"
-    "string"
-    (props |> member "s" |> member "type" |> to_string);
-  Alcotest.(check string)
-    "integer type"
-    "integer"
-    (props |> member "i" |> member "type" |> to_string);
-  Alcotest.(check string)
-    "number type"
-    "number"
-    (props |> member "n" |> member "type" |> to_string);
-  Alcotest.(check string)
-    "boolean type"
-    "boolean"
-    (props |> member "b" |> member "type" |> to_string);
-  let required = json |> member "required" |> to_list |> List.map to_string in
-  Alcotest.(check int) "2 required" 2 (List.length required);
-  Alcotest.(check bool) "s required" true (List.mem "s" required);
-  Alcotest.(check bool) "i required" true (List.mem "i" required);
-  Alcotest.(check bool) "n not required" false (List.mem "n" required);
-  Alcotest.(check bool) "b not required" false (List.mem "b" required)
-;;
-
-let test_param_description_preserved () =
-  let schema : unit Structured.schema =
-    { params =
-        [ { name = "x"
-          ; description = "field X description"
-          ; param_type = String
-          ; required = true
-          }
-        ]
-    ; parse = (fun _ -> Ok ())
-    }
-  in
-  let json = Structured.schema_to_json_schema schema in
-  let open Yojson.Safe.Util in
-  let x_desc =
-    json |> member "properties" |> member "x" |> member "description" |> to_string
-  in
-  Alcotest.(check string) "param desc" "field X description" x_desc
-;;
-
-let test_schema_mixed_required () =
-  let schema : unit Structured.schema =
-    { params =
-        [ { name = "a"; description = "A"; param_type = String; required = true }
-        ; { name = "b"; description = "B"; param_type = String; required = false }
-        ; { name = "c"; description = "C"; param_type = Integer; required = true }
-        ; { name = "d"; description = "D"; param_type = Boolean; required = false }
-        ; { name = "e"; description = "E"; param_type = Number; required = true }
-        ]
-    ; parse = (fun _ -> Ok ())
-    }
-  in
-  let json = Structured.schema_to_json_schema schema in
-  let open Yojson.Safe.Util in
-  let required = json |> member "required" |> to_list |> List.map to_string in
-  Alcotest.(check int) "3 required" 3 (List.length required);
-  Alcotest.(check bool) "a required" true (List.mem "a" required);
-  Alcotest.(check bool) "c required" true (List.mem "c" required);
-  Alcotest.(check bool) "e required" true (List.mem "e" required)
-;;
-
-(* --- Extractors --- *)
-
 let make_response ?(stop_reason = EndTurn) content : Types.api_response =
   { id = "m"
   ; model = "m"
@@ -189,8 +14,6 @@ let make_response ?(stop_reason = EndTurn) content : Types.api_response =
   ; telemetry = None
   }
 ;;
-
-(* --- Runner --- *)
 
 let check_private_evidence ~reason ~raw = function
   | Error (Error.Serialization (StructuredOutputParseError evidence) as error) ->
@@ -209,35 +32,6 @@ let check_private_evidence ~reason ~raw = function
            | Io _ | Orchestration _ | Internal _ | Internal_carried _ | Media _) as error) ->
     Alcotest.failf "expected structured evidence, got %s" (Error.to_string error)
   | Ok _ -> Alcotest.fail "invalid response was accepted"
-;;
-
-let test_schema_refusal_retains_response_without_public_detail () =
-  let raw = " {\"name\":123,\"secret\":\"private-model-output\"} " in
-  let schema : unit Structured.schema =
-    { params = []; parse = (fun _ -> Error ("private-schema-detail:" ^ raw)) }
-  in
-  Structured.extract_response ~schema (make_response [Text raw])
-  |> check_private_evidence ~reason:Error.Schema_rejected ~raw
-;;
-
-let test_schema_type_exception_retains_response () =
-  let raw = {|{"name":123}|} in
-  let schema : string Structured.schema =
-    { params = []; parse = (fun json -> Ok Yojson.Safe.Util.(json |> member "name" |> to_string)) }
-  in
-  Structured.extract_response ~schema (make_response [Text raw])
-  |> check_private_evidence ~reason:Error.Schema_type_mismatch ~raw
-;;
-
-let test_schema_json_exception_has_distinct_schema_class () =
-  let raw = {|{"nested":"private-schema-fragment"}|} in
-  let schema : Yojson.Safe.t Structured.schema =
-    { params = []
-    ; parse = (fun json -> Ok (Yojson.Safe.from_string Yojson.Safe.Util.(json |> member "nested" |> to_string)))
-    }
-  in
-  Structured.extract_response ~schema (make_response [Text raw])
-  |> check_private_evidence ~reason:Error.Schema_rejected ~raw
 ;;
 
 let test_long_response_evidence_keeps_utf8_boundary () =
@@ -267,21 +61,6 @@ let check_response_state expected response =
         (Error.to_string error)
   in
   Alcotest.(check bool) "closed response state" true (state = expected);
-  let check_result = function
-    | Error (Error.Serialization (StructuredOutputStateError actual)) ->
-      Alcotest.(check bool) "Result wrapper preserves state" true (actual = expected)
-    | Error ((Api _ | Provider _ | Agent _ | Mcp _ | Config _
-             | Serialization (JsonParseError _ | StructuredOutputParseError _
-                 | VersionMismatch _ | UnknownVariant _)
-             | Io _ | Orchestration _ | Internal _ | Internal_carried _ | Media _) as error) ->
-      Alcotest.failf "wrong error family: %s" (Error.to_string error)
-    | Ok _ -> Alcotest.fail "Result wrapper accepted a nonterminal response"
-  in
-  let parse_calls = ref 0 in
-  let schema : unit Structured.schema =
-    {params=[]; parse=(fun _ -> incr parse_calls; Ok ())} in
-  check_result (Structured.extract_response ~schema response);
-  Alcotest.(check int) "schema parser was not invoked" 0 !parse_calls;
   Alcotest.(check string) "public state has no provider fragments"
     ("Structured output response state: " ^ Error.structured_response_state_label expected)
     (Error.to_string (Error.Serialization (StructuredOutputStateError state)))
@@ -489,9 +268,7 @@ let test_deeply_nested_json_fails_closed_without_stack_overflow () =
    | Invalid error ->
      check_private_evidence ~reason:Error.Invalid_json ~raw (Error error)
    | Ready _ | Awaiting_tool_results | Refused _ | Truncated _ | Interrupted _ ->
-     Alcotest.fail "deeply nested JSON response must return Invalid without Stack_overflow");
-  Structured.extract_response ~schema:person_schema (make_response [ Text raw ])
-  |> check_private_evidence ~reason:Error.Invalid_json ~raw
+     Alcotest.fail "deeply nested JSON response must return Invalid without Stack_overflow")
 ;;
 
 let () =
@@ -509,25 +286,7 @@ let () =
         ; Alcotest.test_case "deeply nested JSON fails closed without Stack_overflow" `Quick test_deeply_nested_json_fails_closed_without_stack_overflow
         ] )
     ; ( "private failure evidence"
-      , [ Alcotest.test_case "schema refusal" `Quick test_schema_refusal_retains_response_without_public_detail
-        ; Alcotest.test_case "schema type exception" `Quick test_schema_type_exception_retains_response
-        ; Alcotest.test_case "schema JSON exception" `Quick test_schema_json_exception_has_distinct_schema_class
-        ; Alcotest.test_case "bounded UTF-8 evidence" `Quick test_long_response_evidence_keeps_utf8_boundary
-        ] )
-    ; ( "schema_to_json_schema"
-      , [ Alcotest.test_case "structure" `Quick test_schema_to_json_structure
-        ; Alcotest.test_case "optional params" `Quick test_schema_optional_params
-        ; Alcotest.test_case
-            "json schema structure"
-            `Quick
-            test_schema_to_json_schema_structure
-        ; Alcotest.test_case "empty params" `Quick test_schema_empty_params
-        ; Alcotest.test_case "all param types" `Quick test_schema_all_param_types
-        ; Alcotest.test_case
-            "parameter description preserved"
-            `Quick
-            test_param_description_preserved
-        ; Alcotest.test_case "mixed required" `Quick test_schema_mixed_required
+      , [ Alcotest.test_case "bounded UTF-8 evidence" `Quick test_long_response_evidence_keeps_utf8_boundary
         ] )
     ]
 ;;

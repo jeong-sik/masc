@@ -402,6 +402,47 @@ let test_tool_choice_roundtrip_all () =
     variants
 ;;
 
+let test_params_to_input_schema_shape () =
+  let param name param_type required =
+    { Types.name; description = name ^ " description"; param_type; required }
+  in
+  let property name type_name =
+    name, `Assoc [ "type", `String type_name; "description", `String (name ^ " description") ]
+  in
+  let check_schema label expected params =
+    Alcotest.(check string)
+      label
+      (Yojson.Safe.to_string expected)
+      (Yojson.Safe.to_string (Types.params_to_input_schema params))
+  in
+  check_schema
+    "every type, in declaration order"
+    (`Assoc
+        [ "type", `String "object"
+        ; ( "properties"
+          , `Assoc
+              [ property "z" "string"
+              ; property "i" "integer"
+              ; property "n" "number"
+              ; property "b" "boolean"
+              ; property "a" "array"
+              ; property "o" "object"
+              ] )
+        ; "required", `List [ `String "z"; `String "i"; `String "a" ]
+        ])
+    [ param "z" Types.String true
+    ; param "i" Types.Integer true
+    ; param "n" Types.Number false
+    ; param "b" Types.Boolean false
+    ; param "a" Types.Array true
+    ; param "o" Types.Object false
+    ];
+  check_schema
+    "no parameters"
+    (`Assoc [ "type", `String "object"; "properties", `Assoc []; "required", `List [] ])
+    []
+;;
+
 let test_tool_param_manual_json_helpers () =
   let params =
     [ { Types.name = "q"
@@ -1322,6 +1363,10 @@ let () =
               Alcotest.(check string) "name" "x" decoded.name;
               Alcotest.(check bool) "required" true decoded.required
             | Error msg -> Alcotest.fail ("tool_param_of_yojson: " ^ msg))
+        ; Alcotest.test_case
+            "parameter list to input schema"
+            `Quick
+            test_params_to_input_schema_shape
         ; Alcotest.test_case
             "manual json helpers"
             `Quick

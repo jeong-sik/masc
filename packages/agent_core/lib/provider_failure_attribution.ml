@@ -38,16 +38,7 @@ type detailed_error =
   ; provider_failure : t option
   }
 
-type accept_rejected =
-  | Api_invalid_request
-  | Config_invalid_config of { field : string }
-
-let invalid_request ?(reason_kind = Retry.Unknown_invalid_request) reason =
-  Error.Api
-    (Retry.InvalidRequest { message = reason; reason = reason_kind })
-;;
-
-let core_error_of_http_error ?(accept_rejected = Api_invalid_request) ?provider err =
+let core_error_of_http_error ?provider err =
   match err with
   | Http_error.HttpError { code; body; retry_after_header } ->
     Error.Api (Retry.classify_refusal ~retry_after_header ~status:code ~body)
@@ -57,11 +48,7 @@ let core_error_of_http_error ?(accept_rejected = Api_invalid_request) ?provider 
     Error.Api (Retry.Connect_failed { message; kind })
   | Http_error.TimeoutError _ -> Error.Provider (Llm_provider.Error.of_http_error ?provider err)
   | Http_error.AcceptRejected { reason } ->
-    (match accept_rejected with
-     | Api_invalid_request ->
-       invalid_request ~reason_kind:Retry.Attempt_rejected reason
-     | Config_invalid_config { field } ->
-       Error.Config (Error.InvalidConfig { field; detail = reason }))
+    Error.Api (Retry.InvalidRequest { message = reason; reason = Retry.Attempt_rejected })
   | Http_error.ProviderFailure { kind = Http_error.Context_overflow { limit }; message } ->
     (* agent-core boundary: a provider-reported context overflow (e.g. glm 1261) is the
        same consumer contract as a ContextWindowExceeded empty turn — only the
@@ -285,9 +272,8 @@ let attribution_of_http_error ~binding = function
     }
 ;;
 
-let of_http_error ?(accept_rejected = Api_invalid_request) ?provider ~binding http_error
-  =
-  { error = core_error_of_http_error ~accept_rejected ?provider http_error
+let of_http_error ?provider ~binding http_error =
+  { error = core_error_of_http_error ?provider http_error
   ; provider_failure = Some (attribution_of_http_error ~binding http_error)
   }
 ;;

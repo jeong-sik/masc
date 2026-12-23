@@ -27,14 +27,15 @@ let statement ~error ~on_cleanup db ~operation sql f =
             on_cleanup ~operation:("finalize " ^ operation) ~detail)
         (fun () -> try f stmt with
           (Sqlite3.Error detail | Sqlite3.SqliteError detail) -> Error (error ~operation ~detail))
-let bind ~error db stmt values =
+let bind_as ~error ~operation db stmt values =
   let rec loop index = function
     | [] -> Ok ()
     | value::rest ->
         let rc=Sqlite3.bind stmt index value in
         if Sqlite3.Rc.is_success rc then loop (index+1) rest
-        else Error (sqlite_error error db "bind" rc) in
+        else Error (sqlite_error error db operation rc) in
   loop 1 values
+let bind ~error db stmt values = bind_as ~error ~operation:"bind" db stmt values
 (* A read opens through Sqlite_file.open_reader with the
    journal the store's writer sets (#36195). *)
 let with_database ?(open_writer = fun path -> Sqlite3.db_open path) ~label ~before_open ~error ~on_cleanup ~close ~journal ~create ~path f =
@@ -72,3 +73,62 @@ let scalar ~error ~on_cleanup db sql =
         Result.map (fun () -> value) (done_ ~error db stmt ~operation:"scalar end")
     | Done -> Error (sqlite_error error db "scalar" Sqlite3.Rc.DONE)
     | Failed rc -> Error (sqlite_error error db "scalar" rc))
+
+let companions_absent path =
+  let rec check = function
+    | [] -> Ok true
+    | suffix :: rest ->
+      (match Unix.lstat (path ^ suffix) with
+       | _ -> Ok false
+       | exception Unix.Unix_error (Unix.ENOENT, _, _) -> check rest
+       | exception Unix.Unix_error (code, fn, arg) ->
+         Error (Printf.sprintf "%s(%s): %s" fn arg (Unix.error_message code)))
+  in
+  check
+    [ Common.sqlite_journal_suffix
+    ; Common.sqlite_wal_suffix
+    ; Common.sqlite_shm_suffix
+    ]
+;;
+
+module type Store_error = sig
+  type t
+
+  val sqlite : operation:string -> detail:string -> t
+end
+
+module Statements (E : Store_error) = struct
+  open Result.Syntax
+
+  let error = E.sqlite
+  let failure db operation rc = sqlite_error error db operation rc
+  let exec db operation sql = exec ~error db ~operation sql
+
+  let with_statement db operation sql f =
+    statement ~error ~on_cleanup:(fun ~operation:_ ~detail:_ -> ()) db ~operation sql f
+  ;;
+
+  let bind db operation stmt values = bind_as ~error ~operation db stmt values
+
+  let table_exists db table_name =
+    with_statement
+      db
+      "check_table"
+      "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?1 LIMIT 1"
+      (fun stmt ->
+         let* () = bind db "bind_table_name" stmt [ Sqlite3.Data.TEXT table_name ] in
+         match step stmt with
+         | Row -> Ok true
+         | Done -> Ok false
+         | Failed rc -> Error (failure db "check_table" rc))
+  ;;
+
+  let int64_pragma db name =
+    let operation = "read_" ^ name in
+    with_statement db operation ("PRAGMA " ^ name) (fun stmt ->
+      match step stmt with
+      | Row -> Ok (Sqlite3.column_int64 stmt 0)
+      | Done -> Error (failure db operation Sqlite3.Rc.DONE)
+      | Failed rc -> Error (failure db operation rc))
+  ;;
+end

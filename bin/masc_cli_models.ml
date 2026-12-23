@@ -134,8 +134,9 @@ let steps_of (order : Schema.order) =
 ;;
 
 (* The accounts the settings came with, while nobody has decided on them.
-   Somebody who changed the order has, and so has somebody who said who answers
-   for the service of one of them: setup says that of those it keeps. *)
+   Somebody who changed the order or made another has, and so has somebody who
+   said who answers for the service of one of them: setup says that of those it
+   keeps. *)
 let first_accounts ~(first : Schema.config) (config : Schema.config) (order : Schema.order) =
   let is_said (account : Schema.provider) =
     List.exists
@@ -147,8 +148,8 @@ let first_accounts ~(first : Schema.config) (config : Schema.config) (order : Sc
          | Only _ | Nobody | Undecided _ -> false)
       config.orders.services
   in
-  match Option.bind first.default_runtime_id (order_called first) with
-  | Some came when List.equal Schema.equal_order_step (steps_of came) (steps_of order) ->
+  match Option.bind first.default_runtime_id (order_called first), config.orders.declared with
+  | Some came, [ _ ] when List.equal Schema.equal_order_step (steps_of came) (steps_of order) ->
     let accounts =
       List.filter
         (fun account -> List.exists (Schema.equal_provider account) first.providers)
@@ -157,7 +158,7 @@ let first_accounts ~(first : Schema.config) (config : Schema.config) (order : Sc
     if List.exists is_said accounts
     then []
     else List.map (fun (account : Schema.provider) -> account.id) accounts
-  | Some _ | None -> []
+  | (Some _ | None), ([] | _ :: _) -> []
 ;;
 
 (* The calls of the order in turn: the account, and the step to ask it by. *)
@@ -200,6 +201,7 @@ let account_json (account : Schema.provider) : Yojson.Safe.t =
     ; "service", text (Runtime_service.name (Schema.service_of_provider account))
     ; "home", nullable text account.account_home
     ; "address", address
+    ; "enabled", `Bool account.enabled
     ]
 ;;
 

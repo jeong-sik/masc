@@ -6,20 +6,20 @@
     not an item here: their values never enter the settings file. *)
 
 type t =
+  | Identity_overrides
   | Groups
   | Runtime
   | Prompt_overrides
-  | Identity_overrides
   | Skills
   | Keepers
   | Patches
   | Lane_addons
-  | Lane_subscriptions
-  | Repositories
   | Candle_policy
   | Live_parameters
+  | Repositories
   | Presets
   | Approval_modes
+  | Lane_subscriptions
   | Channel_bindings
   | Schedules
 
@@ -33,9 +33,19 @@ val to_string : t -> string
 val of_string : string -> t option
 
 val selected_by_default : t -> bool
-(** Whether the box starts ticked. Off for what can open an approval, answer
-    on a channel or run at a time of its own, and for presets, which are saved
-    copies and not the settings in force. *)
+(** Whether the box starts ticked. Off for what can open an approval, for the
+    repository list, whose rows mostly name folders of the machine it was
+    written on, for presets, which are saved copies and not the settings in
+    force, and for everything of {!After_keepers_start}. *)
+
+type round =
+  | First
+  | After_keepers_start
+      (** A row that has no switch and names a Keeper. It is taken only when
+          that Keeper is registered on the receiving server, so an operator
+          starts the Keepers and sends the same file again. *)
+
+val round : t -> round
 
 val compare : t -> t -> int
 (** The order of {!all}. *)

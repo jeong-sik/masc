@@ -359,6 +359,22 @@ type latest_receipt_reading =
   | Latest_receipt_undecodable of { field : string }
   | Receipt_store_unreadable of Dated_jsonl.read_error
 
+type observed_row =
+  { json : Yojson.Safe.t
+  ; lane : runtime_lane_observation Lazy.t
+  }
+
+type latest_observation =
+  { row : observed_row option
+  ; diagnosis : latest_receipt_reading Lazy.t
+  }
+
+(** Capture the store once. [row] has the same lenient fallback as
+    {!latest_json}. [diagnosis] preserves a strict read failure, even if
+    the fallback found a row. Both delayed projections are pure and share
+    the same lane decode. *)
+val observe_latest : Workspace.config -> string -> latest_observation
+
 (** Newest parsed receipt row of [keeper_name]. Malformed JSON rows are
     skipped, as {!latest_json} skips them: both take the store's kept fact, so
     they answer from one row. A store the strict read refuses is

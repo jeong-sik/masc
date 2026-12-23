@@ -172,6 +172,25 @@ let test_a_kept_receipt_is_answered_without_waiting () =
 
 (* The append of a receipt moves the kept one, with no read of the files in
    between. *)
+let test_observation_stays_with_its_row () =
+  with_workspace (fun config ->
+    let empty = Receipt.observe_latest config keeper_name in
+    Receipt.append config (receipt ~ended_at:first);
+    let held = Receipt.observe_latest config keeper_name in
+    Receipt.append config (receipt ~ended_at:second);
+    (match empty.row, Lazy.force empty.diagnosis with
+     | None, Receipt.No_receipt -> ()
+     | _ -> fail "a later append filled an empty observation");
+    match held.row, Lazy.force held.diagnosis with
+    | Some row, Receipt.Latest_receipt summary ->
+      check (option string) "source receipt" (Some first)
+        (Json_util.assoc_string_opt "ended_at" row.json);
+      check string "diagnosis" first summary.latest_ended_at;
+      check bool "both projections share one lane decode" true
+        (Lazy.force row.lane == summary.latest_runtime_lane)
+    | _ -> fail "the first receipt was not captured")
+;;
+
 let test_an_appended_receipt_replaces_the_kept_one () =
   with_workspace (fun config ->
     Receipt.append config (receipt ~ended_at:first);
@@ -219,7 +238,13 @@ let test_a_store_the_strict_read_refuses () =
       "latest_json reads it leniently"
       (Some first)
       (latest_json_ended_at config);
+    let captured = Receipt.observe_latest config keeper_name in
     Sys.remove foreign;
+    (match captured.row, Lazy.force captured.diagnosis with
+     | Some row, Receipt.Receipt_store_unreadable _ ->
+       check (option string) "lenient evidence and strict refusal coexist"
+         (Some first) (Json_util.assoc_string_opt "ended_at" row.json)
+     | _ -> fail "a later repair erased the refusal or lost the source row");
     check_both_readers config "once the name is gone" (Some first))
 ;;
 
@@ -487,6 +512,7 @@ let () =
             "a kept receipt is read without the files"
             `Quick
             test_a_kept_receipt_is_read_without_the_files
+        ; test_case "delayed diagnosis keeps the captured row" `Quick test_observation_stays_with_its_row
         ; test_case
             "an appended receipt replaces the kept one"
             `Quick

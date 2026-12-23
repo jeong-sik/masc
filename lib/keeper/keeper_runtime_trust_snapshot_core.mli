@@ -18,7 +18,8 @@ type raw =
   ; status_attention : Keeper_attention_reason.t option
   (** What {!Keeper_status_bridge.attention_of_surface} decided for the
       Keeper's status surface. *)
-  ; terminal_next_human_action : string option
+  ; terminal : Keeper_turn_terminal.t option
+  ; turn_issue : Keeper_runtime_trust_turn.issue option
   }
 
 (** Why the snapshot shows its disposition. Either the snapshot's own verdict
@@ -28,6 +29,7 @@ type disposition_reason =
   | Healthy
   | Approval_queue_unreadable
   | Pending_operator_decision
+  | Invalid_turn of Keeper_runtime_trust_turn.issue
   | Decision_effect_review
   (** The decision recorded a review action, but there is no matching
       receipt. It cannot supply a receipt disposition or reason. *)

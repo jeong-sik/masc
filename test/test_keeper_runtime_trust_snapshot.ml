@@ -127,7 +127,8 @@ let test_trust_blocker_uses_structured_state () =
       ; runtime_blocker_class = blocker
       ; receipt_operator_disposition = None
       ; status_attention = None
-      ; terminal_next_human_action = None
+      ; terminal = None
+      ; turn_issue = None
       }
   in
   let healthy = decide None in
@@ -193,7 +194,8 @@ let test_trust_relays_only_a_shown_receipt_operator_disposition () =
       ; runtime_blocker_class = None
       ; receipt_operator_disposition = Some fenced_receipt
       ; status_attention = None
-      ; terminal_next_human_action = None
+      ; terminal = None
+      ; turn_issue = None
       }
   in
   let shown = decide (Core.Approval_queue_available 0) in
@@ -441,6 +443,57 @@ let test_decision_review_without_receipt () =
     Alcotest.(check bool) "actionable" true (json |> member "needs_attention" |> to_bool))
     [summary; full];
   check_effect_turn ~turn:8 ~code:"current" (summary, full)
+;;
+
+let test_current_unreadable_turn () =
+  let name = "unreadable-current-action" in
+  with_turn_sources name @@ fun config trace append observe ->
+  let open Yojson.Safe.Util in
+  let check_invalid issue =
+    let summary, full = observe () in
+    List.iter (fun json ->
+      let field key = member key json |> to_string in
+      Alcotest.(check string) "degraded" "Degraded" (field "disposition");
+      Alcotest.(check string) "which verdict failed" issue (field "disposition_reason");
+      Alcotest.(check bool) "not healthy" true (member "needs_attention" json |> to_bool);
+      List.iter (fun key ->
+        Alcotest.(check bool) (key ^ " is unavailable") true (member key json = `Null))
+        [ "operator_disposition"; "operator_disposition_reason"; "next_human_action" ])
+      [summary; full];
+    let compact = Operator_control_snapshot_trust.keeper_runtime_trust_observation
+        ~read_policy:Reuse ~config ~meta:(make_meta name)
+    in
+    Alcotest.(check bool) "this read is not cacheable" true
+      (compact.completeness <> Complete)
+  in
+  let write turn terminal =
+    Masc.Keeper_types_support.append_decision_record config name
+      (`Assoc [ "event", `String "turn"; "ts_unix", `Float (float_of_int turn)
+              ; "trace_id", `String trace; "turn_id", `Int turn
+              ; "terminal_reason", `Assoc terminal ])
+  in
+  write 2 [ "code", `String "success"; "disposition", `String "success"
+          ; "next_action", `String "review_effect_before_retry" ];
+  check_invalid "invalid_decision_terminal";
+  let cause = "effect_review_reason", `String "tool_correction_lost" in
+  write 3 [ "code", `String "tool_correction_lost"; "disposition", `String "tool_correction_lost"
+          ; cause; cause ];
+  check_invalid "invalid_decision_terminal";
+  let kind = "operator_disposition", `String "pass" in
+  let reason = "operator_disposition_reason", `String "healthy" in
+  List.iteri (fun i pair ->
+    append ([ "trace_id", `String trace; "turn_count", `Int (4 + i)
+            ; "terminal_reason_code", `String "opaque"; "outcome", `String "error"
+            ; "ended_at", `String "2026-06-01T00:00:07Z" ] @ pair);
+    check_invalid "invalid_receipt_disposition")
+    [ [ kind; "operator_disposition_reason", `String "config_invalid" ]
+    ; [ kind; reason; reason ] ];
+  write 6 [ "code", `String "success" ];
+  let recovered = Operator_control_snapshot_trust.keeper_runtime_trust_observation
+      ~read_policy:Reuse ~config ~meta:(make_meta name) in
+  Alcotest.(check bool) "the next verified turn recovers" true (recovered.completeness = Complete);
+  Alcotest.(check string) "legacy code still works" "Pass"
+    (member "disposition" recovered.json |> to_string)
 ;;
 
 let test_precision_of_legacy_clock () =
@@ -1588,8 +1641,8 @@ let test_a_damaged_receipt_disposition_relays_nothing () =
        let disposition, reason = relayed () in
        Alcotest.(check bool) "an unknown kind is not relayed" true (disposition = `Null);
        Alcotest.(check string)
-         "the snapshot shows its own verdict"
-         "healthy"
+         "the unreadable pair is not evidence of health"
+         "invalid_receipt_disposition"
          (Yojson.Safe.Util.to_string reason);
        append
          ~ended_at:"2026-06-01T00:01:00Z"
@@ -2199,6 +2252,7 @@ let () =
         ; Alcotest.test_case "a receipt without its terminal code" `Quick test_missing_review_code
         ; Alcotest.test_case "legacy rows use recorded time" `Quick test_older_legacy_decision
         ; Alcotest.test_case "side events do not close a turn" `Quick test_side_events_do_not_close_turns
+        ; Alcotest.test_case "unreadable current evidence stays partial" `Quick test_current_unreadable_turn
         ; Alcotest.test_case "the decision alone carries the review" `Quick test_decision_review_without_receipt
         ; Alcotest.test_case "clock precision on legacy rows" `Quick test_precision_of_legacy_clock
         ; Alcotest.test_case "no decision from duplicate identity" `Quick test_ambiguous_receipt_turn

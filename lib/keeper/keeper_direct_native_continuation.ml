@@ -580,6 +580,7 @@ let prepare ~binding ~front ~runtime_id ~config ~agent_core_checkpoint ~input ~a
        terminal_checkpoint_source := Agent_snapshot);
     Ok () in
   let execution_store = Agent.execution_store ~runtime ~dir ?resume
+      ~first_message:(Keeper_turn_history.front_first_message front)
       ~on_scope_ready ~on_terminal_disposition () in
   Ok {config={config with execution_store=Some execution_store;
                          checkpoint_sink=Some checkpoint_sink};

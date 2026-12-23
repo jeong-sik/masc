@@ -1057,7 +1057,7 @@ let start_unless_stopped ~(stop : unit Eio.Promise.t) start =
     start
 ;;
 
-(* The cwd of a [Native_none] host is an empty folder made for it alone, so
+(* An [Isolated_per_spawn] cwd is an empty folder made for its host alone, so
    it goes with the host, after its child is reaped. *)
 let folders_made_for_host (cwd : Keeper_acp_pool.host_cwd) acp_cwd =
   match cwd with
@@ -2565,19 +2565,34 @@ let seed_past_max_context
 ;;
 
 (* Where a Keeper's host runs. A [Native_none] host gets an empty folder each
-   time it spawns. A [Native_read] or [Native_full] host runs in the Keeper's
-   own folder, by the rule Codex follows ({!Keeper_native_cwd}): never
-   base_path. A posture the caller required has no Keeper file to read a
-   sandbox from, as on the Codex path. *)
-let native_cwd_of_posture ~config_dir ~base_path ~keeper_name ~sandbox_profile
+   time it spawns, except the one a Keeper's own turns run on Muse Code: muse
+   refuses to resume a session whose first cwd is gone, so that host has one
+   empty folder per Keeper. A host whose posture a program requires, such as a
+   Slack guest walk's, may be a throwaway one, and its folder goes with it. A
+   [Native_read] or [Native_full] host runs in the Keeper's own folder, by the
+   rule Codex follows ({!Keeper_native_cwd}): never base_path. A posture the
+   caller required has no Keeper file to read a sandbox from, as on the Codex
+   path. *)
+let native_cwd_of_posture ~config_dir ~temp_dir ~base_path ~keeper_name ~sandbox_profile
+    ~(driver : Acp.driver) ~(posture_source : Runtime_native_tools.posture_source)
     native_posture =
-  match (native_posture : Runtime_native_tools.posture) with
-  | Native_none -> Ok Keeper_acp_pool.Isolated_per_spawn
-  | Native_read | Native_full ->
-    Keeper_native_cwd.resolve ~config_dir ~base_path ~keeper_name ~sandbox_profile
-      Keeper_native_cwd.Acp
+  let keeper_folder resolved =
+    resolved
     |> Result.map (fun dir -> Keeper_acp_pool.Keeper_folder dir)
     |> Result.map_error (config_error ~field:"acp.native_workspace")
+  in
+  match (native_posture : Runtime_native_tools.posture) with
+  | Native_none ->
+    (match driver, posture_source with
+     | Acp.Muse_code, Declared_on_disk ->
+       keeper_folder (Keeper_native_cwd.muse_empty_workspace ~temp_dir ~base_path ~keeper_name)
+     | Acp.Muse_code, Program_defined _
+     | ( (Acp.Antigravity | Acp.Kimi_code | Acp.Mistral_vibe | Acp.Grok_build)
+       , (Declared_on_disk | Program_defined _) ) -> Ok Keeper_acp_pool.Isolated_per_spawn)
+  | Native_read | Native_full ->
+    keeper_folder
+      (Keeper_native_cwd.resolve ~config_dir ~base_path ~keeper_name ~sandbox_profile
+         Keeper_native_cwd.Acp)
 ;;
 
 (* A Muse Code Keeper's host starts with the Keeper's own HOME, kept across
@@ -2731,10 +2746,11 @@ let run_without_lifecycle
   let* ({ Claim.stored = stored_session; plan = claim_plan; _ } as found) =
     Claim.find ~base_path ~keeper_name ~client_kind:Acp ~runtime_id
   in
+  let posture_source =
+    Runtime_native_tools.posture_source_of_required required_native_posture
+  in
   let* { Keeper_native_posture.posture = native_posture; sandbox_profile; _ } =
-    Keeper_native_posture.resolve ~base_path ~keeper_name
-      ~posture_source:(Runtime_native_tools.posture_source_of_required required_native_posture)
-      native_client
+    Keeper_native_posture.resolve ~base_path ~keeper_name ~posture_source native_client
     |> Keeper_official_client_attempt.before_input
          ~input_started:!input_started ~on_input_never_sent
   in
@@ -2747,8 +2763,9 @@ let run_without_lifecycle
   in
   (* Before the session claim, so a refusal leaves no claim to settle. *)
   let* native_cwd =
-    native_cwd_of_posture ~config_dir:(Env_config_core.masc_config_dir_opt ()) ~base_path
-      ~keeper_name ~sandbox_profile native_posture
+    native_cwd_of_posture ~config_dir:(Env_config_core.masc_config_dir_opt ())
+      ~temp_dir:(Filename.get_temp_dir_name ()) ~base_path ~keeper_name ~sandbox_profile
+      ~driver:config.driver ~posture_source native_posture
   in
   let* skills_dirs =
     match native_posture with

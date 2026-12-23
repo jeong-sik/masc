@@ -16,7 +16,8 @@ Extraction "quiz_grade_laws.ml"
   judged
   worth_of
   standing_of
-  may_follow
+  may_open
+  is_waited_for
   wants_a_grade
   once_asked
   object_to

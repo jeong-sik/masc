@@ -100,29 +100,27 @@ Definition standing_of {request : Type} (lines : list (line request)) : standing
 
 (** ---- Which line may be written next ---- *)
 
-Inductive ruling (request : Type) :=
-  | Write_it
+Inductive opening (request : Type) :=
+  | Open_it
   | While_one_waits (which : request)
-  | Not_the_waiting_one
   | Twice.
-Arguments Write_it {request}. Arguments While_one_waits {request}.
-Arguments Not_the_waiting_one {request}. Arguments Twice {request}.
+Arguments Open_it {request}. Arguments While_one_waits {request}. Arguments Twice {request}.
 
-(** [used]: a request of this name, or an objection of the same action, is
-    already in the log, whatever question it was about. *)
-Definition may_follow {request : Type} (same : request -> request -> bool) (used : bool)
-    (lines : list (line request)) (next : line request) : ruling request :=
-  match next with
-  | Asked_for _ | Objected =>
-    match standing_of lines with
-    | Waits_for which => While_one_waits which
-    | Nothing_asked | Failed_for _ | Settled | Only_objected => if used then Twice else Write_it
-    end
-  | Judged which _ | Could_not which =>
-    match standing_of lines with
-    | Waits_for asked => if same asked which then Write_it else Not_the_waiting_one
-    | Nothing_asked | Failed_for _ | Settled | Only_objected => Not_the_waiting_one
-    end
+(** For a request or an objection. [used]: a request of this name, or an
+    objection of the same action, is already in the log, whatever question it
+    was about. *)
+Definition may_open {request : Type} (used : bool) (lines : list (line request)) : opening request :=
+  match standing_of lines with
+  | Waits_for which => While_one_waits which
+  | Nothing_asked | Failed_for _ | Settled | Only_objected => if used then Twice else Open_it
+  end.
+
+(** For what ends a request: a judgment or a failure. *)
+Definition is_waited_for {request : Type} (same : request -> request -> bool) (which : request)
+    (lines : list (line request)) : bool :=
+  match standing_of lines with
+  | Waits_for asked => same asked which
+  | Nothing_asked | Failed_for _ | Settled | Only_objected => false
   end.
 
 (** Whether a grade is asked for now: when the answer arrives, with no line
@@ -231,10 +229,10 @@ Inductive history {id request : Type} (same : request -> request -> bool) (answe
   | It_arrived : forall fits which,
       history same answer (if wants_a_grade answer (@nil (line request)) then asking fits which else [])
   | A_judgment : forall lines which how,
-      history same answer lines -> may_follow same false lines (Judged which how) = Write_it ->
+      history same answer lines -> is_waited_for same which lines = true ->
       history same answer (Judged which how :: lines)
   | A_failure : forall lines which,
-      history same answer lines -> may_follow same false lines (Could_not which) = Write_it ->
+      history same answer lines -> is_waited_for same which lines = true ->
       history same answer (Could_not which :: lines)
   | Another_quiz : forall lines fits which,
       history same answer lines -> wants_a_grade answer lines = true ->
@@ -250,18 +248,18 @@ Definition is_result {request : Type} (same : request -> request -> bool) (which
   match one with Judged this _ | Could_not this => same this which | Asked_for _ | Objected => false end.
 Definition how_many {request : Type} (is : line request -> bool) (lines : list (line request)) : nat :=
   length (filter is lines).
-Definition was_used {request : Type} (same : request -> request -> bool) (lines : list (line request))
-    (next : line request) : bool :=
+Definition may_follow {request : Type} (same : request -> request -> bool) (lines : list (line request))
+    (next : line request) : Prop :=
   match next with
-  | Asked_for which => existsb (is_request same which) lines
-  | Judged _ _ | Could_not _ | Objected => false
+  | Asked_for which => may_open (existsb (is_request same which) lines) lines = Open_it
+  | Judged which _ | Could_not which => is_waited_for same which lines = true
+  | Objected => may_open false lines = Open_it
   end.
 
 Inductive allowed {request : Type} (same : request -> request -> bool) : list (line request) -> Prop :=
   | Nothing_written : allowed same []
   | One_more : forall lines next,
-      allowed same lines -> may_follow same (was_used same lines next) lines next = Write_it ->
-      allowed same (next :: lines).
+      allowed same lines -> may_follow same lines next -> allowed same (next :: lines).
 
 (** ---- What the operator can count on ---- *)
 
@@ -417,7 +415,7 @@ Lemma results_and_requests : forall (request : Type) (same : request -> request 
 Proof.
   intros request same E lines H. induction H as [|lines next H IH M]; intros which; [cbn; lia|].
   specialize (IH which). destruct IH as (IH1 & IH2). unfold how_many in *.
-  destruct next as [this|this how|this|]; unfold may_follow in M; cbn [was_used] in M;
+  destruct next as [this|this how|this|]; unfold may_follow, may_open, is_waited_for in M;
     cbn [filter is_request is_result standing_of].
   - destruct (standing_of lines) as [|w|w| |]; try discriminate M;
       destruct (existsb (is_request same this) lines) eqn:U; try discriminate M;
@@ -430,11 +428,9 @@ Proof.
               by (apply existsb_exists; exists one; exact I);
             rewrite X in U; discriminate U);
       rewrite Z in *; cbn [length] in *; lia.
-  - destruct (standing_of lines) as [|w|w| |]; try discriminate M.
-    destruct (same w this) eqn:Eq; [|discriminate M]. apply E in Eq. subst w.
+  - destruct (standing_of lines) as [|w|w| |]; try discriminate M. apply E in M. subst w.
     destruct (same this which); cbn [length] in IH1, IH2 |- *; lia.
-  - destruct (standing_of lines) as [|w|w| |]; try discriminate M.
-    destruct (same w this) eqn:Eq; [|discriminate M]. apply E in Eq. subst w.
+  - destruct (standing_of lines) as [|w|w| |]; try discriminate M. apply E in M. subst w.
     destruct (same this which); cbn [length] in IH1, IH2 |- *; lia.
   - destruct (standing_of lines) as [|w|w| |]; try discriminate M; cbn [length] in IH1, IH2 |- *; lia.
 Qed.
@@ -444,23 +440,15 @@ Qed.
 Theorem a_result_lands_once :
   forall (request : Type) (same : request -> request -> bool), (forall a b, same a b = true <-> a = b) ->
   forall lines, allowed same lines ->
-    (forall which, how_many (is_result same which) lines <= 1)
-    /\ (forall used which how, may_follow same used lines (Judged which how) = Write_it ->
-          standing_of lines = Waits_for which)
-    /\ (forall used which, may_follow same used lines (Could_not which) = Write_it ->
-          standing_of lines = Waits_for which).
+  forall which,
+    how_many (is_result same which) lines <= 1
+    /\ (is_waited_for same which lines = true <-> standing_of lines = Waits_for which).
 Proof.
-  intros request same E lines H.
-  assert (L : forall which, match standing_of lines with
-      | Waits_for asked => if same asked which then @Write_it request else Not_the_waiting_one
-      | Nothing_asked | Failed_for _ | Settled | Only_objected => Not_the_waiting_one end = Write_it ->
-      standing_of lines = Waits_for which).
-  { intros which M. destruct (standing_of lines) as [|w|w| |]; try discriminate M.
-    destruct (same w which) eqn:Eq; [|discriminate M]. apply E in Eq. rewrite Eq. reflexivity. }
-  repeat split.
-  - intros which. pose proof (results_and_requests request same E lines H which) as (A & B). lia.
-  - intros used which how M. apply L. exact M.
-  - intros used which M. apply L. exact M.
+  intros request same E lines H which. split.
+  - pose proof (results_and_requests request same E lines H which) as (A & B). lia.
+  - unfold is_waited_for. destruct (standing_of lines) as [|w|w| |]; split; intros M; try discriminate M.
+    + apply E in M. rewrite M. reflexivity.
+    + injection M as ->. apply E. reflexivity.
 Qed.
 
 (** The first grade of a written answer is not counted as a changed grade. *)

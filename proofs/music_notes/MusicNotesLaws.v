@@ -51,6 +51,8 @@ Definition pan_control : nat := 10.
 Definition expression_control : nat := 11.
 Definition fine_data_control : nat := 6 * 6 + 2.
 Definition pedal_control : nat := 8 * 8.
+Definition fine_maker_control : nat := 10 * 10 - 2.
+Definition maker_control : nat := 10 * 10 - 1.
 Definition fine_parameter_control : nat := 10 * 10.
 Definition parameter_control : nat := 10 * 10 + 1.
 Definition silence_control : nat := 12 * 10.
@@ -171,6 +173,8 @@ Definition set_control (c : channel) (which value : nat) : channel :=
   let c := with_controls c (put Nat.eqb which value (controls c)) in
   if which =? parameter_control then with_chosen c (value, snd (chosen c))
   else if which =? fine_parameter_control then with_chosen c (fst (chosen c), value)
+  else if (which =? maker_control) || (which =? fine_maker_control)
+  then with_chosen c (most, most)
   else if which =? data_control then enter c true value
   else if which =? fine_data_control then enter c false value
   else c.
@@ -239,11 +243,11 @@ Definition channel_of (s : state) (l : line) : channel :=
 
 (** ---- What the arithmetic is told ---- *)
 
-(** [Begin] names the note, its line, the key that sounds, the velocity and the
-    recording. [End] comes when a note has faded, or stops it at once. *)
+(** [Begin] names the note, its line, the key that was struck, the one that sounds,
+    the velocity and the recording. [End] comes when a note has faded, or stops it at once. *)
 Inductive order :=
   | Moves (l : line) (c : channel)
-  | Begin (n : nat) (l : line) (key velocity which : nat)
+  | Begin (n : nat) (l : line) (struck key velocity which : nat)
   | Let_go (n : nat)
   | Cut_off (n : nat)
   | End (n : nat).
@@ -330,7 +334,7 @@ Fixpoint begin_all (l : line) (struck sounds velocity : nat)
   | [] => ([], [])
   | r :: rest =>
       let (orders, others) := begin_all l struck sounds velocity rest (S n) in
-      (Begin n l sounds velocity (which r) :: orders,
+      (Begin n l struck sounds velocity (which r) :: orders,
        {| number := n; home := l; key := struck; class := its_class r;
           fades := its_fades r; now := Held |} :: others)
   end.
@@ -459,7 +463,7 @@ Definition knows (n : nat) (p : picture) : bool := existsb (Nat.eqb n) (sounding
 Definition obey (p : picture) (o : order) : option picture :=
   match o with
   | Moves l _ => Some {| sounding := sounding p; known := l :: known p |}
-  | Begin n l _ _ _ =>
+  | Begin n l _ _ _ _ =>
       if knows n p then None
       else if existsb (same_line l) (known p)
       then Some {| sounding := n :: sounding p; known := known p |}

@@ -791,7 +791,8 @@ Qed.
 Lemma all_of_in : forall A t (f : N -> option A) n l,
   all_of t f n = Takes l -> forall x, In x l -> exists i, f i = Some x.
 Proof.
-  intros A t f n l H. unfold all_of in H. apply or_refuse_takes in H. exact (each_in _ _ _ _ _ H).
+  intros A t f n l H. unfold all_of in H. apply or_refuse_takes in H.
+  exact (each_in _ _ _ _ _ H).
 Qed.
 
 (** Where everything of a font comes from. *)
@@ -825,7 +826,7 @@ Proof.
   apply and_then_takes in H. destruct H as (b1 & _ & H). cbv beta in H.
   apply and_then_takes in H. destruct H as (g1 & _ & H). cbv beta in H.
   apply and_then_takes in H. destruct H as (m1 & _ & H). cbv beta in H.
-  apply and_then_takes in H. destruct H as (is & His & H). cbv beta in H.
+  apply and_then_takes in H. destruct H as (zs & Hzs & H). cbv beta in H.
   apply and_then_takes in H. destruct H as (n2 & _ & H). cbv beta in H.
   apply and_then_takes in H. destruct H as (b2 & _ & H). cbv beta in H.
   apply and_then_takes in H. destruct H as (g2 & _ & H). cbv beta in H.
@@ -838,7 +839,7 @@ Proof.
   - pose proof (N.Div0.mul_div_le (till samples - from samples) 2) as Hhalf. lia.
   - intros h Hh. destruct (all_of_in _ _ _ _ _ Hhs h Hh) as (i & Hi).
     exists recorded, i. exact Hi.
-  - intros z Hz. destruct (all_of_in _ _ _ _ _ His z Hz) as (i & Hi).
+  - intros z Hz. destruct (all_of_in _ _ _ _ _ Hzs z Hz) as (i & Hi).
     exists n1, b1, g1, m1, i. exact Hi.
   - intros p Hp. destruct (all_of_in _ _ _ _ _ Hps p Hp) as (i & Hi).
     exists n2, b2, g2, m2, i. exact Hi.
@@ -1054,10 +1055,10 @@ Proof.
   destruct (entry (instruments f) i) as [z |]; [| reflexivity].
   cbv zeta. rewrite filter_over.
   destruct (hears (with_all (for_all (parts p)) o) key velocity) eqn:Eo.
-  - apply flat_map_ext. intros [j n]. cbn [fst snd].
+  - apply flat_map_ext. intros [j m]. cbn [fst snd].
     destruct (entry (headers f) j) as [h |]; [| reflexivity].
     rewrite recording_gets, Eo. reflexivity.
-  - apply flat_map_nothing. intros [j n]. cbn [fst snd].
+  - apply flat_map_nothing. intros [j m]. cbn [fst snd].
     destruct (entry (headers f) j) as [h |]; [| reflexivity].
     rewrite recording_gets, Eo. reflexivity.
 Qed.
@@ -1093,7 +1094,8 @@ Lemma word_small : forall byte size i v,
 Proof.
   intros byte size i v Hfile H. unfold is_file in Hfile. unfold word in H.
   destruct (byte i) as [a |] eqn:Ea; [| discriminate].
-  destruct (byte (i + 1)) as [b |] eqn:Eb; [| discriminate]. injection H as <-.
+  destruct (byte (i + 1)) as [b |] eqn:Eb; [| discriminate].
+  assert (v = a + byte_size * b) as -> by congruence.
   apply Hfile in Ea, Eb. unfold byte_size, word_size in *. lia.
 Qed.
 
@@ -1103,7 +1105,8 @@ Proof.
   intros byte size i v Hfile H. unfold number in H.
   destruct (word byte i) as [a |] eqn:Ea; [| discriminate].
   destruct (word byte (i + 2)) as [b |] eqn:Eb; [| discriminate].
-  destruct (b <? most_upper) eqn:Hb; [| discriminate]. injection H as <-.
+  destruct (b <? most_upper) eqn:Hb; [| discriminate].
+  assert (v = a + word_size * b) as -> by congruence.
   apply N.ltb_lt in Hb.
   apply (word_small _ _ _ _ Hfile) in Ea, Eb.
   unfold word_size, too_large, most_upper in *. lia.

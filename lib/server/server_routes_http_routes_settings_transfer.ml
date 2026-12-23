@@ -336,6 +336,18 @@ let opened_secrets field =
   |> Result.map_error Settings_secrets.open_error_to_string
 ;;
 
+(* The server reads references when it starts, and until then a scope that has
+   one refuses the commands of its Keepers. *)
+let waits_for_a_restart = function
+  | Settings_secrets.References _ -> true
+  | Settings_secrets.Env _
+  | Settings_secrets.File _
+  | Settings_secrets.Provider_key _
+  | Settings_secrets.Discord_token _
+  | Settings_secrets.Telegram_token _
+  | Settings_secrets.Slack_app _ -> false
+;;
+
 let secret_row_to_yojson ({ secret; standing } : Secrets.row) =
   let standing =
     match standing with
@@ -347,8 +359,7 @@ let secret_row_to_yojson ({ secret; standing } : Secrets.row) =
     [ "group", `String Settings_secrets.(group_to_string (group secret))
     ; "name", `String (Settings_secrets.name secret)
     ; "standing", `Assoc standing
-    ; "restart_required",
-      `Bool (match secret with Settings_secrets.References _ -> true | _ -> false)
+    ; "restart_required", `Bool (waits_for_a_restart secret)
     ]
 ;;
 

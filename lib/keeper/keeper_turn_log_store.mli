@@ -192,7 +192,7 @@ val confirm_row
 (** Only {!End_moved} is worth reading the tail again for at once. After the
     other two the caller writes no line for this event; whoever writes next
     reads the tail afresh. *)
-type append_error =
+type append_error = Private_jsonl_tail.append_error =
   | End_moved of
       { expected : int
       ; actual : int

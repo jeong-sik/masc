@@ -135,14 +135,8 @@ let decode row =
 ;;
 
 let window path ~from ~previous_row_wanted =
-  match
-    Fs_compat.read_private_jsonl_window_locked_result path ~from ~max_rows:1 ~previous_row_wanted
-  with
-  | Fs_compat.Private_file_succeeded window
-  | Fs_compat.Private_file_succeeded_with_cleanup_failure { value = window; _ } -> Ok window
-  | Fs_compat.Private_file_failed error
-  | Fs_compat.Private_file_failed_with_cleanup_failure { error; _ } ->
-    Error (Read_failed { path; detail = Fs_compat.Private_jsonl_rows.error_to_string error })
+  Private_jsonl_tail.window path ~from ~previous_row_wanted
+  |> Result.map_error (fun detail -> Read_failed { path; detail })
 ;;
 
 let tail_row ~offset ~rows_end row =
@@ -267,51 +261,22 @@ let append ?previous ?prior_facts ~path ~at_end line =
   let open Result.Syntax in
   let prior = if Option.is_some previous then prior_facts else None in
   let* row, row_sha = prepare ?prior line in
-  let dir = Filename.dirname path in
-  (* The offset-checked append does not create its directory. *)
-  match Fs_compat.mkdir_p dir with
-  | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
-  | exception exn -> Error (Directory_unavailable { path = dir; detail = Printexc.to_string exn })
-  | () ->
-    (match
-       Fs_compat.append_private_jsonl_durable_locked_at_end_offset_result
-         ?validate_last_row:(Option.map validate_previous previous) path
-         ~expected_end_offset:at_end row
-     with
-     | exception ((Unix.Unix_error _ | Sys_error _ | End_of_file) as exn) ->
-       Error (Write_failed { path; detail = Printexc.to_string exn })
-     (* The line is on disk. A cleanup failure is about the descriptor, and
-        calling it a write failure would invite a second append. *)
-     | Fs_compat.Private_file_succeeded new_end
-     | Fs_compat.Private_file_succeeded_with_cleanup_failure { value = new_end; _ } ->
-       Ok { new_end; row_sha; at = new_end - String.length row }
-     | Fs_compat.Private_file_failed (Fs_compat.End_offset_mismatch { expected; actual })
-     | Fs_compat.Private_file_failed_with_cleanup_failure
-         { error = Fs_compat.End_offset_mismatch { expected; actual }; _ } ->
-       Error (End_moved { expected; actual })
-     (* The helper says this when the offset it was given is the file's
-        length and the file ends in a fragment. The tail that was read ended
-        at a line break, so the file is not the one that was read. *)
-     | Fs_compat.Private_file_failed Fs_compat.Incomplete_jsonl_tail
-     | Fs_compat.Private_file_failed_with_cleanup_failure
-         { error = Fs_compat.Incomplete_jsonl_tail; _ } ->
-       Error (End_moved { expected = at_end; actual = at_end })
-     | Fs_compat.Private_file_failed
-         (( Fs_compat.Incomplete_jsonl_tail_truncate_failed _
-          | Fs_compat.Existing_jsonl_refused _
-          | Fs_compat.Invalid_jsonl_suffix
-          | Fs_compat.Negative_expected_end_offset _
-          | Fs_compat.Durable_jsonl_append_failed _ ) as error)
-     | Fs_compat.Private_file_failed_with_cleanup_failure
-         { error =
-             ( Fs_compat.Incomplete_jsonl_tail_truncate_failed _
-             | Fs_compat.Existing_jsonl_refused _
-             | Fs_compat.Invalid_jsonl_suffix
-             | Fs_compat.Negative_expected_end_offset _
-             | Fs_compat.Durable_jsonl_append_failed _ ) as error
-         ; _
-         } ->
-       Error (Write_failed { path; detail = Fs_compat.private_jsonl_append_error_to_string error }))
+  match
+    Private_jsonl_tail.append
+      ?validate_last_row:(Option.map validate_previous previous)
+      path
+      ~at_end
+      row
+  with
+  | exception ((Unix.Unix_error _ | Sys_error _ | End_of_file) as exn) ->
+    Error (Write_failed { path; detail = Printexc.to_string exn })
+  | Ok new_end -> Ok { new_end; row_sha; at = new_end - String.length row }
+  | Error (Private_jsonl_tail.End_moved { expected; actual }) ->
+    Error (End_moved { expected; actual })
+  | Error (Private_jsonl_tail.Directory_unavailable { path; detail }) ->
+    Error (Directory_unavailable { path; detail })
+  | Error (Private_jsonl_tail.Write_failed { path; detail }) ->
+    Error (Write_failed { path; detail })
 ;;
 
 let last_row bytes =

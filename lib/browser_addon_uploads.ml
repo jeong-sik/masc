@@ -13,16 +13,13 @@ let locked t f = Mutex.lock t.mutex;Fun.protect ~finally:(fun () -> Mutex.unlock
 let protect f = try f () with
   | (Unix.Unix_error _|Sys_error _) as exn -> Error (Printexc.to_string exn)
 let uploads_label = "upload directory"
-let private_directory ~label path =
-  let* info=Requirement.lstat ~label Requirement.private_directory path in
-  let* ()=Requirement.canonical ~label path in Ok info
 let check t =
-  let* info=private_directory ~label:uploads_label t.directory in
+  let* info=Requirement.lstat_canonical ~label:uploads_label Requirement.private_directory t.directory in
   if info.Unix.st_dev=t.device && info.st_ino=t.inode then Ok ()
   else Error (Requirement.replaced ~label:uploads_label ~path:t.directory
     ~expected:{Requirement.device=t.device;inode=t.inode} ~observed:(Requirement.identity info))
 let create ~directory = protect (fun () ->
-  let* _=private_directory ~label:"browser allocation directory" directory in
+  let* _=Requirement.lstat_canonical ~label:"browser allocation directory" Requirement.private_directory directory in
   let directory=Filename.concat directory "uploads" in
   Unix.mkdir directory 0o700;
   let info=Unix.lstat directory in

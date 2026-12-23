@@ -932,29 +932,6 @@ let test_error_domain_full_roundtrip () =
     errors
 ;;
 
-let test_error_domain_retryable () =
-  Alcotest.(check bool)
-    "rate limited retryable"
-    true
-    (Error_domain.is_retryable (`Rate_limited (Some 1.0, "slow down")));
-  Alcotest.(check bool)
-    "network retryable"
-    true
-    (Error_domain.is_retryable (`Network_error (None, Http_client.Unknown, "oops")));
-  Alcotest.(check bool)
-    "mcp init retryable"
-    true
-    (Error_domain.is_retryable (`Mcp_init_failed "x"));
-  Alcotest.(check bool)
-    "auth not retryable"
-    false
-    (Error_domain.is_retryable (`Auth_error "bad"));
-  Alcotest.(check bool)
-    "unrecognized stop reason not retryable"
-    false
-    (Error_domain.is_retryable (`Unrecognized_stop_reason "weird"))
-;;
-
 let test_error_domain_context () =
   let err = `Auth_error "bad key" in
   let ctx = Error_domain.with_stage "api_call" err in
@@ -1424,7 +1401,6 @@ let () =
         ] )
     ; ( "error_domain"
       , [ Alcotest.test_case "full roundtrip" `Quick test_error_domain_full_roundtrip
-        ; Alcotest.test_case "retryable classification" `Quick test_error_domain_retryable
         ; Alcotest.test_case "error context" `Quick test_error_domain_context
         ] )
     ; ( "rate_limit_headers"

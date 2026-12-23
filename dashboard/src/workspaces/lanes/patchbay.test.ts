@@ -6180,6 +6180,65 @@ describe('PatchbayRack DOM integration', () => {
     })
   }
 
+  it('recovers the server revision after a lost first save response without creating another patch', async () => {
+    const transport = makeMockTransport([])
+    const offline = err({ kind: 'network' as const, status: 0, code: 'network', message: 'offline', retryable: true })
+    vi.mocked(transport.savePatch).mockResolvedValueOnce(offline)
+    const copy = vi.spyOn(clipboard, 'copyToClipboard').mockResolvedValue(true)
+    const click = async (el: Element) => { await act(async () => { fireEvent.click(el) }) }
+    const initial = blankRackSnapshot()
+    await mountRack(initial, { transport })
+    await makeNewPatch()
+    await click(saveButton())
+    const [id, toml, createOnly] = vi.mocked(transport.savePatch).mock.calls[0]!
+    expect(createOnly).toBe(true)
+    const stored = { ...initial.patches[0]!, id, name: id, enabled: false, toml, revision: 'accepted' }
+    vi.mocked(transport.loadSnapshot)
+      .mockResolvedValueOnce(offline)
+      .mockResolvedValueOnce(ok({ ...initial, patches: [...initial.patches, stored] }))
+    await click(q('patchbay-revert-btn')!)
+    await click(q('patchbay-unsaved-copy')!)
+    expect(copy).toHaveBeenCalledWith(toml)
+    expect(q('patchbay-unsaved-save')).toBeNull()
+    await click(q('patchbay-unsaved-discard')!)
+    expect(leavePage()).toBe(true)
+    expect(patchSelect().value).toBe(id)
+    await click(q('patchbay-revert-btn')!)
+    await click(q('patchbay-unsaved-discard')!)
+    expect(leavePage()).toBe(false)
+    expect(patchSelect().value).toBe(id)
+    expect(transport.savePatch).toHaveBeenCalledTimes(1)
+    expect(transport.deletePatch).not.toHaveBeenCalled()
+    await click(powerButton())
+    await click(saveButton())
+    expect(vi.mocked(transport.savePatch).mock.calls[1]).toEqual([id, expect.any(String), false, stored.revision])
+  })
+
+  it.each(['empty', 'other'] as const)('reports a missing draft id without writing when the server returns %s', async mode => {
+    const initial = { ...blankRackSnapshot(), patches: [] }
+    const fresh = mode === 'empty' ? initial : blankRackSnapshot()
+    const transport = makeMockTransport([])
+    vi.mocked(transport.loadSnapshot).mockResolvedValueOnce(ok(fresh))
+    await mountRack(initial, { transport })
+    await connectByDrag()
+    const id = patchSelect().value
+    const mark = toastMarkNow()
+    await act(async () => { fireEvent.click(q('patchbay-revert-btn')!) })
+    expect(q('patchbay-unsaved-ask')?.textContent).toContain(id)
+    await act(async () => { fireEvent.click(q('patchbay-unsaved-discard')!) })
+    expect(transport.loadSnapshot).toHaveBeenCalledTimes(1)
+    expect(transport.savePatch).not.toHaveBeenCalled()
+    expect(transport.deletePatch).not.toHaveBeenCalled()
+    expect(toastsSince(mark)).toContain(id)
+    const other = fresh.patches[0]
+    if (other) {
+      expect(patchSelect().value).toBe(other.id)
+      expect(toastsSince(mark)).toContain(other.id)
+    }
+    expect(cableCount()).toBe(0)
+    expect(leavePage()).toBe(false)
+  })
+
   it('starts a new patch switched off, says so when it is saved, and names the button by what it does', async () => {
     const savedCalls: Array<{ id: string; toml: string }> = []
     const base = makeMockTransport(savedCalls)

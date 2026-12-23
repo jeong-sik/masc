@@ -113,7 +113,7 @@ function gqlGoal(opts: {
     taskId: string
     title: string
     priority: number
-    lifecycle: { __typename: string; assignee?: string | null }
+    lifecycle: { __typename: string; assigneeName?: string | null }
   }[]
   pendingApprovalCount?: number
   activity?: Record<string, unknown>
@@ -274,15 +274,15 @@ function gqlTask(opts: {
   const lifecycle = (() => {
     switch (status) {
       case 'todo': return { __typename: 'TaskTodo', todo: true }
-      case 'claimed': return { __typename: 'TaskClaimed', assignee: opts.assignee ?? 'keeper' }
-      case 'in_progress': return { __typename: 'TaskInProgress', assignee: opts.assignee ?? 'keeper' }
+      case 'claimed': return { __typename: 'TaskClaimed', assigneeName: opts.assignee ?? 'keeper' }
+      case 'in_progress': return { __typename: 'TaskInProgress', assigneeName: opts.assignee ?? 'keeper' }
       case 'awaiting_verification':
         return {
           __typename: 'TaskAwaitingVerification',
-          assignee: opts.assignee ?? 'keeper',
+          assigneeName: opts.assignee ?? 'keeper',
           verificationId: opts.verificationId ?? `vr-${opts.id}`,
         }
-      case 'done': return { __typename: 'TaskDone', assignee: opts.assignee ?? 'keeper' }
+      case 'done': return { __typename: 'TaskDone', assigneeName: opts.assignee ?? 'keeper' }
       case 'cancelled':
         return {
           __typename: 'TaskCancelled',
@@ -682,7 +682,7 @@ describe('workspaces/work', () => {
                 taskId: 'task-42',
                 title: 'Build Goals tab',
                 priority: 1,
-                lifecycle: { __typename: 'TaskInProgress', assignee: 'ws-work' },
+                lifecycle: { __typename: 'TaskInProgress', assigneeName: 'ws-work' },
               },
             ],
           }),

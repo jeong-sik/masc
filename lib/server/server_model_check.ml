@@ -29,6 +29,7 @@ type silence =
   { code : string
   ; message : string
   ; detail : string option
+  ; used_up : bool  (** The account works, and has used up what it may use for now. *)
   }
 
 type answer =
@@ -51,6 +52,7 @@ let silence_of failure =
   { code = Verification.failure_code failure
   ; message = Verification.failure_message failure
   ; detail = Verification.failure_detail failure
+  ; used_up = Verification.usage_limit failure
   }
 ;;
 
@@ -63,6 +65,7 @@ let ask ~env ({ runtime; in_use; account = _ } : Runtime.asked_step) =
       { code = "check_not_started"
       ; message = "The private folder of the check could not be made."
       ; detail = None
+      ; used_up = false
       }
   | private_dir ->
     let started_at = Time_compat.now () in
@@ -93,14 +96,29 @@ let ask ~env ({ runtime; in_use; account = _ } : Runtime.asked_step) =
 
 let text_or_null = Option.fold ~none:`Null ~some:(fun text -> `String text)
 
+let usable_key = "usable"
+
 let answered ~step ~account outcome : Yojson.Safe.t =
+  let usable, said =
+    match outcome with
+    | Ok { model; seconds } -> true, [ "model", text_or_null model; "seconds", `Float seconds ]
+    | Error { code; message; detail; used_up } ->
+      used_up, [ "code", `String code; "message", `String message; "detail", text_or_null detail ]
+  in
   `Assoc
-    ([ "step", `Int step; "account", `String account; "answered", `Bool (Result.is_ok outcome) ]
-     @
-     match outcome with
-     | Ok { model; seconds } -> [ "model", text_or_null model; "seconds", `Float seconds ]
-     | Error { code; message; detail } ->
-       [ "code", `String code; "message", `String message; "detail", text_or_null detail ])
+    ([ "step", `Int step
+     ; "account", `String account
+     ; "answered", `Bool (Result.is_ok outcome)
+     ; usable_key, `Bool usable
+     ]
+     @ said)
+;;
+
+let is_usable answer = Fields.optional_bool_field answer usable_key = Ok (Some true)
+
+let ask_runtime ~env (runtime : Runtime_instance.t) =
+  let account = runtime.provider.id in
+  answered ~step:0 ~account (ask ~env { Runtime.account; runtime; in_use = [] })
 ;;
 
 let not_asked ~step refusals : Yojson.Safe.t =
@@ -108,6 +126,7 @@ let not_asked ~step refusals : Yojson.Safe.t =
     [ "step", `Int step
     ; "account", `Null
     ; "answered", `Bool false
+    ; usable_key, `Bool false
     ; "refusals", `List (List.map Wire.step_refusal_to_yojson refusals)
     ]
 ;;

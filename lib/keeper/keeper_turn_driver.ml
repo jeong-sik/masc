@@ -4344,6 +4344,13 @@ let run_named
               attempted_runtime_ids := next.id :: !attempted_runtime_ids;
               on_retry_runtime next) !pending
           in
+          (* The run's own value is for a candidate that states none and whose
+             model no card speaks for. *)
+          let temperature_of candidate =
+            match Runtime_instance.temperature_of_runtime candidate with
+            | Some _ as own -> own
+            | None -> temperature
+          in
           let model_retry_failover : Agent_core.Agent.Advanced.model_retry_failover option =
             match saved_tool_boundary_is_current, provider_config_transform, output_contract with
             | Some _, None, Provider_default ->
@@ -4387,6 +4394,7 @@ let run_named
                                   model_capabilities_override = config.model_capabilities_override;
                                   model_anthropic_thinking_control_override =
                                     config.model_anthropic_thinking_control_override;
+                                  temperature = temperature_of next;
                                   api_key = config.api_key;
                                   auth_scheme = config.auth_scheme;
                                   credential_source = config.credential_source;
@@ -4452,8 +4460,7 @@ let run_named
                 | Some (Keeper_internal_error.Provider_paths_waiting _) ->
                   Keeper_attempt_dispatch.Rejected_before_dispatch
                 | Some
-                    ( Keeper_internal_error.Official_client_recovery_required _
-                    | Runtime_exhausted _
+                    ( Keeper_internal_error.Runtime_exhausted _
                     | Resumable_cli_session _
                     | Accept_rejected _
                     | Internal_unhandled_exception _
@@ -4594,7 +4601,7 @@ let run_named
                  ceiling instead of cancelling the attempt being watched. *)
               provider_progress_probe =
                 Some (read_provider_progress ~base_path ~keeper_name)
-            ; temperature
+            ; temperature = temperature_of runtime
             ; accept
             ; hooks
             ; approval_gate

@@ -289,8 +289,8 @@ let test_who_ends_each_class () =
     [ "turn_failures"; "provider_runtime_error" ]
     (classes_owned_by KSB.Owner_next_attempt);
   check (list string) "a person"
-    [ "heartbeat_failures"; "runtime_exhausted"; "official_client_recovery_required"
-    ; "turn_configuration_error"; "fiber_unresolved"; "exception"; "sandbox_lane_failed" ]
+    [ "heartbeat_failures"; "runtime_exhausted"; "turn_configuration_error"
+    ; "fiber_unresolved"; "exception"; "sandbox_lane_failed" ]
     (classes_owned_by KSB.Owner_person);
   List.iter
     (fun blocker_class ->

@@ -699,8 +699,7 @@ let failure_kind_of_cause = function
   | User_row_unpersisted _ -> Failure_kind.Server_unavailable
   | Masc (Keeper_internal_error.Accept_rejected _) -> Failure_kind.No_visible_reply
   | Masc
-      ( Keeper_internal_error.Official_client_recovery_required _
-      | Keeper_internal_error.Runtime_exhausted _
+      ( Keeper_internal_error.Runtime_exhausted _
       | Keeper_internal_error.Resumable_cli_session _
       | Keeper_internal_error.Internal_unhandled_exception _
       | Keeper_internal_error.Internal_bridge_exception _

@@ -887,7 +887,7 @@ let codex_error_to_core_error = function
   (* The handshake's account/read refusal. Reported as the request's own
      provider failure; the session-side consequence (the prior settlement
      stands, the claim releases as transient) is decided in
-     [recovery_failure_of_client_error], not here. *)
+     [session_failure_of_client_error], not here. *)
   | Runtime_codex_app_server.Account_read_failed _ as error ->
     Agent_core.Error.Provider
       (Llm_provider.Error.ProviderReportedError
@@ -948,33 +948,33 @@ let codex_error_to_core_error = function
       "Codex host stop escaped the typed checkpoint boundary"
 ;;
 
-let recovery_failure_of_client_error = function
+let session_failure_of_client_error : _ -> Keeper_official_client_session_store.failure = function
   | Runtime_codex_app_server.Reasoning_effort_admission_failed _
   (* Found before thread/start: nothing of the turn was sent. *)
   | Runtime_codex_app_server.Pre_tool_hook_not_in_force _ ->
-    Keeper_official_client_session_store.Pre_dispatch_failed
+    Transient Pre_dispatch_failed
   | Runtime_codex_app_server.Account_read_failed _ ->
     (* The handshake's account/read is refused before thread/resume and
        turn/start are sent: the exchange touched no session, so the prior
        settlement stands and the release path restores it. The refusal of
        the request itself still reaches its caller unchanged. *)
-    Keeper_official_client_session_store.Pre_dispatch_failed
+    Transient Pre_dispatch_failed
   | Runtime_codex_app_server.Spawn_refused refusal ->
-    Keeper_official_client_session_store.recovery_failure_of_spawn_refusal refusal
+    Keeper_official_client_session_store.failure_of_spawn_refusal refusal
   | Runtime_codex_app_server.Turn_interrupted
   | Runtime_codex_app_server.Runtime_shutting_down
   | Runtime_codex_app_server.Process_exited _
   | Runtime_codex_app_server.Turn_input_write_failed _
   | Runtime_codex_app_server.Timeout _ ->
-    Keeper_official_client_session_store.Transport_interrupted
+    Recovery Transport_interrupted
   | Runtime_codex_app_server.Invalid_config _
   | Runtime_codex_app_server.Protocol_error _
   | Runtime_codex_app_server.Rpc_error _
   | Runtime_codex_app_server.Unsupported_server_request _ ->
-    Keeper_official_client_session_store.Protocol_failed
+    Recovery Protocol_failed
   | Runtime_codex_app_server.Subscription_required _
   | Runtime_codex_app_server.Turn_failed _ ->
-    Keeper_official_client_session_store.Provider_rejected
+    Recovery Provider_rejected
   | Runtime_codex_app_server.Context_window_exceeded
       { tool_effect_attempted; _ } ->
     (* Same admission rule as the Claude Code runtime: an input the provider
@@ -984,12 +984,10 @@ let recovery_failure_of_client_error = function
        everything else is a floor-exhausted rejection. Adopting the second
        axis here would widen the fence; that is left as an explicit decision,
        not a silent default. *)
-    Keeper_official_client_session_store.Input_rejected
-      (if tool_effect_attempted
-       then Keeper_official_client_session_store.Effect_fenced
-       else Keeper_official_client_session_store.Bootstrap_floor_exceeded)
-  | Runtime_codex_app_server.Stopped_by_host _ ->
-    Keeper_official_client_session_store.Protocol_failed
+    Recovery
+      (Input_rejected
+         (if tool_effect_attempted then Effect_fenced else Bootstrap_floor_exceeded))
+  | Runtime_codex_app_server.Stopped_by_host _ -> Recovery Protocol_failed
 ;;
 
 (* A Gate continuation may only resume the thread it was captured in. When
@@ -1002,15 +1000,16 @@ let recovery_failure_of_client_error = function
    [Vendor_session_full], as in the Claude Code lane: the Gate operation fails
    for good, whether a tool effect came first stays in the record, and the
    next ordinary turn starts fresh. *)
-let recovery_failure_of_attempt ~thread_mode ~gate_continuation error =
+let session_failure_of_attempt ~thread_mode ~gate_continuation error
+  : Keeper_official_client_session_store.failure
+  =
   match thread_mode, gate_continuation, error with
   | ( Runtime_codex_app_server.Resume _
     , true
     , Runtime_codex_app_server.Context_window_exceeded { tool_effect_attempted; _ } ) ->
-    Keeper_official_client_session_store.Vendor_session_full
-      (if tool_effect_attempted
-       then Keeper_official_client_session_store.Activity_observed
-       else Keeper_official_client_session_store.No_activity_observed)
+    Recovery
+      (Vendor_session_full
+         (if tool_effect_attempted then Activity_observed else No_activity_observed))
   | ((Runtime_codex_app_server.Start | Runtime_codex_app_server.Resume _), (true | false), Runtime_codex_app_server.Invalid_config _)
   | ((Runtime_codex_app_server.Start | Runtime_codex_app_server.Resume _), (true | false), Runtime_codex_app_server.Spawn_refused _)
   | ((Runtime_codex_app_server.Start | Runtime_codex_app_server.Resume _), (true | false), Runtime_codex_app_server.Reasoning_effort_admission_failed _)
@@ -1028,7 +1027,7 @@ let recovery_failure_of_attempt ~thread_mode ~gate_continuation error =
   | ((Runtime_codex_app_server.Start | Runtime_codex_app_server.Resume _), (true | false), Runtime_codex_app_server.Runtime_shutting_down)
   | ((Runtime_codex_app_server.Start | Runtime_codex_app_server.Resume _), (true | false), Runtime_codex_app_server.Process_exited _)
   | ((Runtime_codex_app_server.Start | Runtime_codex_app_server.Resume _), (true | false), Runtime_codex_app_server.Timeout _) ->
-    recovery_failure_of_client_error error
+    session_failure_of_client_error error
 ;;
 
 (* Codex ships its own file tools and neither it nor MASC can switch them
@@ -1721,7 +1720,7 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
         match on_official_execution_ready () with
         | Error error ->
           if not !turn_start_written then on_input_never_sent ();
-          Claim.fails_as claim Keeper_official_client_session_store.Pre_dispatch_failed;
+          Claim.fails_as claim (Transient Pre_dispatch_failed);
           Error error
         | Ok () ->
         (match
@@ -1812,7 +1811,7 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
          ~images
      with
      | Error (Runtime_codex_app_server.Stopped_by_host stop) ->
-       Claim.fails_as claim Keeper_official_client_session_store.Host_hook_failed;
+       Claim.fails_as claim (Recovery Host_hook_failed);
        (match stop, !terminal_error with
         | Host.Terminal_tool_boundary _, _
           when Option.is_some on_official_client_tool_boundary -> settle_host_stop stop
@@ -1851,7 +1850,7 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
            ~account
            config;
        Claim.untouched claim;
-       Claim.fails_as claim Keeper_official_client_session_store.Pre_dispatch_failed;
+       Claim.fails_as claim (Transient Pre_dispatch_failed);
        Error (codex_error_to_core_error error)
      | Error
          (( Runtime_codex_app_server.Invalid_config _
@@ -1884,7 +1883,7 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
            ~account
            config;
        Claim.fails_as claim
-         (recovery_failure_of_attempt ~thread_mode
+         (session_failure_of_attempt ~thread_mode
             ~gate_continuation:(Option.is_some official_client_continuation) error);
        (match !prompt_sent_at, !terminal_http_failure with
         | Some sent, Some (status, received) ->
@@ -1910,7 +1909,7 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
           its confirmed writes here; an earlier in-flight terminal has already
           frozen its own frontier, excluding later results. *)
        close_delivery_frontier ();
-       Claim.fails_as claim Keeper_official_client_session_store.Protocol_failed;
+       Claim.fails_as claim (Recovery Protocol_failed);
        let expected_resumed =
          match thread_mode with
          | Runtime_codex_app_server.Start -> false
@@ -1924,7 +1923,7 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
              (internal_error
                 "Codex app-server reported a thread mode different from the requested session plan")
        in
-       Claim.fails_as claim Keeper_official_client_session_store.Host_hook_failed;
+       Claim.fails_as claim (Recovery Host_hook_failed);
        let* () =
          match !terminal_error with
          | None -> Ok ()
@@ -2149,7 +2148,7 @@ let run ?continuation_channel ?(on_guidance_prepared = fun () -> Ok ()) ?(on_off
          start, carrying the range of its capacity and the retained-result
          carrier in the form the capacity-refusal hook left it; a continuation
          forbids that fresh start. Its overflow ends the turn on the typed
-         error instead ([recovery_failure_of_attempt]). *)
+         error instead ([session_failure_of_attempt]). *)
       ~same_run_retry_authorized:(fun () ->
         (match input_source with
          | Keeper_request_source.Sessionless _ -> false
@@ -2290,8 +2289,8 @@ module For_testing = struct
   ;;
   let native_posture_note = native_posture_note
   let codex_error_to_core_error = codex_error_to_core_error
-  let recovery_failure_of_client_error = recovery_failure_of_client_error
-  let recovery_failure_of_attempt = recovery_failure_of_attempt
+  let session_failure_of_client_error = session_failure_of_client_error
+  let session_failure_of_attempt = session_failure_of_attempt
   let carried_projection ~input_source ~capacity_bytes ?carried_front_seed ?librarian_front
         ?on_carried_front ~turn_start ?on_model_input_window_observation
         ~keeper_name ~runtime_id messages =

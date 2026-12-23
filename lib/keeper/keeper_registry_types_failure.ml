@@ -68,7 +68,6 @@ type failure_reason =
       configuration or process-environment change. Kept separate from
       provider runtime failures so health can require operator action without
       parsing rendered error text. *)
-  | Official_client_recovery_required of Keeper_internal_error.official_client_recovery
   | Fiber_unresolved of fiber_drop_cause
   (** Fiber exited without resolving [done_r].
           Issue #18901: cause payload distinguishes graceful shutdown
@@ -99,8 +98,6 @@ type heartbeat_failure =
   }
 
 let failure_reason_to_string = function
-  | Official_client_recovery_required recovery ->
-    Keeper_internal_error.official_client_recovery_summary recovery
   | Turn_consecutive_failures n -> Printf.sprintf "turn_consecutive_failures(%d)" n
   | Provider_runtime_error { code; detail; runtime_id = _ } ->
     Printf.sprintf "provider_runtime_error(%s:%s)" code detail

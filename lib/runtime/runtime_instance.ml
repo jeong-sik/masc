@@ -26,6 +26,7 @@ type t =
     (** [true] only when an exact catalog [Model_row] answered for this
         HTTP [Agent_core] binding at materialization. *)
   ; client_window : int option
+  ; recommended_temperature : float option
   ; media_capabilities : Llm_provider.Capabilities.media_capabilities
   }
 
@@ -379,16 +380,15 @@ let materialize_binding_with
          let execution = selected.Runtime_adapter.execution in
          let credential_admission = selected.credential_admission in
          let model = Runtime_binding_effort.apply b model in
+         let declarations = Runtime_adapter.declarations construction in
+         let service = service_of_provider provider in
          let client_window =
            match execution with
            | Runtime_execution.Agent_core _ -> None
            | Runtime_execution.Codex_app_server _
            | Runtime_execution.Claude_code _
            | Runtime_execution.Acp _ ->
-             Runtime_service_catalog.max_context
-               (Runtime_adapter.declarations construction)
-               (service_of_provider provider)
-               ~model:model.api_name
+             Runtime_service_catalog.max_context declarations service ~model:model.api_name
          in
          let media_capabilities =
            resolve_media_capabilities
@@ -408,6 +408,11 @@ let materialize_binding_with
            ; quota_scope
            ; has_catalog_model_row = selected.has_catalog_model_row
            ; client_window
+           ; recommended_temperature =
+               Runtime_service_catalog.recommended_temperature
+                 declarations
+                 service
+                 ~model:model.api_name
            ; media_capabilities
            })
            (quota_scope_of_materialized ~provider ~execution ~credential_admission)
@@ -535,6 +540,12 @@ let distinct_quota_scopes (runtimes : t list) : Runtime_quota_window.scope list 
     ~scope:quota_scope_of_runtime
     ~select:(fun rt -> Some (quota_scope_of_runtime rt))
     runtimes
+;;
+
+let temperature_of_runtime (rt : t) =
+  match rt.model.temperature with
+  | Some _ as stated -> stated
+  | None -> rt.recommended_temperature
 ;;
 
 (* The model's declared max output tokens (AGENT_CORE capability catalog SSOT).

@@ -1658,6 +1658,133 @@ let test_attempt_inference_policy_uses_attempt_runtime () =
       (Some false)
       non_thinking_policy.Driver.attempt_preserve_thinking)
 
+let advised_catalog =
+  {|[[providers]]
+id = "own"
+kind = "openai_compat"
+base_url = "http://127.0.0.1:9"
+request_path = "/v1/chat/completions"
+auth = "none"
+capabilities_base = "openai_chat"
+
+[[models]]
+model_id = "advised"
+provider_name = "own"
+base = "openai_chat"
+max_context_tokens = 200000
+max_output_tokens = 128
+supports_tools = true
+supports_native_streaming = false
+recommended_temperature = 1.0
+
+[[models]]
+model_id = "plain"
+provider_name = "own"
+base = "openai_chat"
+max_context_tokens = 200000
+max_output_tokens = 128
+supports_tools = true
+supports_native_streaming = false
+|}
+
+let advised_toml ~endpoint =
+  Printf.sprintf
+    {|
+[runtime]
+default = "silent"
+
+[providers.own]
+display-name = "Own"
+protocol = "openai-compatible-http"
+endpoint = %S
+
+[runtime.orders.silent]
+steps = [{ service = "own", model = "advised" }]
+
+[runtime.orders.stated]
+steps = [{ service = "own", model = "advised", temperature = 0.2 }]
+
+[runtime.orders.unadvised]
+steps = [{ service = "own", model = "plain" }]
+
+[runtime.services.own.models.advised]
+max-context = 200000
+tools-support = true
+streaming = false
+
+[runtime.services.own.models.plain]
+max-context = 200000
+tools-support = true
+streaming = false
+|}
+    endpoint
+
+(* The Keeper's default is one number for every model, and the card of a model
+   can ask for another. A turn names its order, so the number is the step's to
+   say and not the turn's. *)
+let test_a_silent_step_is_sent_what_its_model_recommends () =
+  Eio_main.run
+  @@ fun env ->
+  Eio.Switch.run
+  @@ fun sw ->
+  Masc_test_deps.init_eio_clock ~sw env;
+  let server =
+    Exact_output_fixture.start_server ~sw ~net:env#net ~clock:env#clock
+      (Exact_output_fixture.Reply
+         (Exact_output_fixture.openai_response (`Assoc [ "answer", `String "asked" ])))
+  in
+  with_model_catalog_content advised_catalog (fun () ->
+    with_runtime_config
+      (advised_toml ~endpoint:server.Exact_output_fixture.base_url)
+      (fun () ->
+         let keeper_name = "advised-test" and trace_id = "advised-run" in
+         let base_path = Filename.get_temp_dir_name () in
+         let keeper_default = Masc.Keeper_config.keeper_unified_temperature () in
+         let meta =
+           match
+             Masc_test_deps.meta_of_json_fixture
+               (`Assoc [ "name", `String keeper_name; "trace_id", `String trace_id ])
+           with
+           | Ok meta -> meta
+           | Error detail -> Alcotest.fail detail
+         in
+         let announced order =
+           match
+             Masc.Keeper_unified_turn_pre_dispatch.build_runtime_execution
+               ~meta ~runtime_id:order ~deferred_runtime_lane:None
+           with
+           | Ok execution -> execution.temperature
+           | Error error -> Alcotest.fail (Agent_core.Error.to_string error)
+         in
+         let sent order =
+           match
+             Driver.run_named
+               ~input_source:(Masc.Keeper_request_source.Keeper_history { trace_id })
+               ~raw_trace:None ~walk_owner:Driver.One_shot_walk
+               ~system_prompt:"You are the runtime failover test Keeper."
+               ~runtime_id:order ~keeper_name ~base_path
+               ~media_store:(Tool_blob_media_store.of_base_path ~base_path)
+               ~temperature:keeper_default ~agent_core_tools:[] ~goal:"answer once"
+               ~sw ~net:env#net ()
+           with
+           | Error error ->
+             Alcotest.failf "%s was not answered: %s" order (Agent_core.Error.to_string error)
+           | Ok _ ->
+             (match List.rev (Exact_output_fixture.request_bodies server) with
+              | [] -> Alcotest.failf "%s asked nobody" order
+              | body :: _ ->
+                Yojson.Safe.Util.(
+                  Yojson.Safe.from_string body |> member "temperature" |> to_number))
+         in
+         List.iter
+           (fun (label, order, expected) ->
+              Alcotest.(check (float 1e-9)) label expected (sent order);
+              Alcotest.(check (float 1e-9)) (label ^ ", as announced") expected (announced order))
+           [ "a step that says nothing", "silent", 1.0
+           ; "a step that states one keeps it", "stated", 0.2
+           ; "a model no card speaks for", "unadvised", keeper_default
+           ]))
+
 let test_resolve_assignment_missing () =
   with_runtime_config runtime_toml_with_lane (fun () ->
     match Runtime.resolve_assignment "not.configured" with
@@ -10546,68 +10673,6 @@ let test_attempt_loop_input_capacity_advances_to_measurable_candidate () =
 (* A typed ContextOverflow is a per-candidate capacity bound: a later lane
    candidate with a larger context window can still serve the same turn, so
    the walk must continue instead of treating the 400 mapping as terminal. *)
-(* P0-4: per-candidate Official_client_recovery_required rotates to backup
-   candidates in the lane, and stays terminal only on the last candidate. *)
-let test_attempt_loop_official_client_recovery_rotates_to_backup () =
-  let recovery_err runtime_id =
-    Keeper_internal_error.core_error_of_masc_internal_error
-      (Keeper_internal_error.Official_client_recovery_required
-         { runtime_id
-         ; recovery_id = "rec-lane-failover"
-         ; reason = Keeper_internal_error.Effect_fenced
-         })
-  in
-  let attempts = ref [] in
-  let events = ref [] in
-  let result =
-    Driver.For_testing.attempt_runtime_candidates
-      ~walk_owner:(Driver.Fleet_keeper_turn test_fleet_turn)
-      ~runtime_id:"resilient"
-      ~runtime_id_of:(fun runtime_id -> runtime_id)
-      ~emit_runtime_manifest:(emit_manifest_collector events)
-      ~run_attempt:(fun ~idx:_ ~runtime_id candidate ->
-        attempts := !attempts @ [ runtime_id ];
-        match candidate with
-        | "official.fenced" ->
-          attempt_without_effect (Error (recovery_err runtime_id)) None
-        | "backup.healthy" -> attempt_without_effect (Ok runtime_id) None
-        | other -> Alcotest.failf "unexpected candidate %s" other)
-      [ "official.fenced"; "backup.healthy" ]
-  in
-  (match result with
-   | Ok runtime_id ->
-     Alcotest.(check string) "backup candidate serves the turn" "backup.healthy" runtime_id
-   | Error e ->
-     Alcotest.failf "expected backup failover success, got %s" (Agent_core.Error.to_string e));
-  Alcotest.(check (list string))
-    "official-client recovery rotated to backup candidate"
-    [ "official.fenced"; "backup.healthy" ]
-    !attempts;
-  (* When no backup candidates remain, Official_client_recovery_required stays preserved. *)
-  let last_attempts = ref [] in
-  let last_result =
-    Driver.For_testing.attempt_runtime_candidates
-      ~walk_owner:(Driver.Fleet_keeper_turn test_fleet_turn)
-      ~runtime_id:"resilient"
-      ~runtime_id_of:(fun runtime_id -> runtime_id)
-      ~emit_runtime_manifest:(emit_manifest_collector (ref []))
-      ~run_attempt:(fun ~idx:_ ~runtime_id _ ->
-        last_attempts := !last_attempts @ [ runtime_id ];
-        attempt_without_effect (Error (recovery_err runtime_id)) None)
-      [ "official.only" ]
-  in
-  (match last_result with
-   | Ok _ -> Alcotest.fail "last-candidate recovery refusal unexpectedly succeeded"
-   | Error err ->
-     (match Keeper_internal_error.classify_masc_internal_error err with
-      | Some (Keeper_internal_error.Official_client_recovery_required { runtime_id; _ }) ->
-        Alcotest.(check string) "last-candidate recovery identity preserved"
-          "official.only" runtime_id
-      | _ ->
-        Alcotest.failf "expected Official_client_recovery_required, got %s"
-          (Agent_core.Error.to_string err)));
-  Alcotest.(check (list string)) "single candidate attempted once" [ "official.only" ] !last_attempts
-
 let test_attempt_loop_overflow_tries_next_candidate () =
   let attempts = ref [] in
   let events = ref [] in
@@ -12163,6 +12228,14 @@ tools-support = true
 streaming = true
 |} port port in
   let catalog = {|
+[[providers]]
+id = "primary"
+kind = "openai_compat"
+base_url = "http://127.0.0.1:9"
+request_path = "/v1/chat/completions"
+auth = "none"
+capabilities_base = "openai_chat"
+
 [[models]]
 model_id = "test-model"
 provider_name = "primary"
@@ -12198,6 +12271,7 @@ max_context_tokens = 200000
 max_output_tokens = 4096
 supports_native_streaming = true
 supports_tools = true
+recommended_temperature = 1.0
 |} in
   let reset_timeouts = Masc.Keeper_runtime_resolved.reset_for_tests in
   with_model_catalog_content catalog (fun () ->
@@ -12281,6 +12355,13 @@ supports_tools = true
     let models = List.rev_map (fun body ->
       Yojson.Safe.from_string body |> Yojson.Safe.Util.member "model" |> Yojson.Safe.Util.to_string)
         !requests in
+    List.iter (fun body ->
+      let json = Yojson.Safe.from_string body in
+      let field name = Yojson.Safe.Util.member name json in
+      Alcotest.(check (option (float 1e-9))) "each model is sent its own temperature"
+        (if field "model" = `String "test-next" then Some 1.0 else None)
+        (Yojson.Safe.Util.to_number_option (field "temperature")))
+      !requests;
     let sent = ["test-model"; "test-model"; "test-model"; "test-next"] in
     let owners = [primary.id; primary.id; primary.id; next.id] in
     Alcotest.(check (list string)) "invocation journal retains the original owner"
@@ -13093,6 +13174,10 @@ let () =
             `Quick
             test_attempt_inference_policy_uses_attempt_runtime;
           Alcotest.test_case
+            "a silent step is sent what its model recommends"
+            `Quick
+            test_a_silent_step_is_sent_what_its_model_recommends;
+          Alcotest.test_case
             "prior checkpoint appends current goal once"
             `Quick
             test_prior_checkpoint_appends_current_goal_once;
@@ -13468,10 +13553,6 @@ let () =
             "attempt loop preserves last Agent Core error"
             `Quick
             test_attempt_loop_preserves_last_core_error;
-          Alcotest.test_case
-            "P0-4 official-client recovery refusal rotates to backup lane candidate"
-            `Quick
-            test_attempt_loop_official_client_recovery_rotates_to_backup;
           Alcotest.test_case
             "context overflow tries next lane candidate"
             `Quick

@@ -222,7 +222,10 @@ type runtime_config_write_operation =
       Runtime.exact_lane * string * Runtime.exact_slot_move
   | Runtime_config_assignment of string * string option
   | Runtime_config_fusion of string
-  | Runtime_config_models of Runtime_models_edit.change list
+  | Runtime_config_models of
+      { accounts : string list
+      ; changes : Runtime_models_edit.change list
+      }
   | Runtime_config_account_removal of string
   | Runtime_config_account_added of string
   | Runtime_config_tui_preference of Tui_preference.change
@@ -328,8 +331,9 @@ let runtime_config_write_operation_details =
      | Some id -> [ ("runtime_id", `String id) ])
   | Runtime_config_fusion edit ->
     [ ("operation", `String "fusion"); ("edit", `String edit) ]
-  | Runtime_config_models changes ->
+  | Runtime_config_models { accounts; changes } ->
     [ "operation", `String "models"
+    ; "accounts", `List (List.map (fun account -> `String account) accounts)
     ; "changes", `List (List.map Runtime_models_wire.change_to_yojson changes)
     ]
   | Runtime_config_account_removal integration_id ->

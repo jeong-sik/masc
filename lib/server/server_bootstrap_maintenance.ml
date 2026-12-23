@@ -900,10 +900,6 @@ let start_background_maintenance ~sw ~clock ~net ~env (state : Mcp_server.server
       Server_maintenance_delivery_recovery.pulse ~sw
         ~config:(Mcp_server.workspace_config state) delivery_recovery Goal_effects
     in
-    let owned_job_completions = Keeper_owned_job_completion_wake.create ~config () in
-    let reconcile_owned_job_completions () =
-      Keeper_owned_job_completion_wake.pulse ~sw owned_job_completions
-    in
     let settle_check_runs () =
       match Keeper_check_run_service.global () with
       | None -> ()
@@ -934,7 +930,6 @@ let start_background_maintenance ~sw ~clock ~net ~env (state : Mcp_server.server
     in
     run_steps
       [ "goal_events", reconcile_goal_events
-      ; "owned_job_completions", reconcile_owned_job_completions
       ; "discord_passive_replay", replay_discord_passive
       ; "unread_tool_results", reconcile_unread_tool_results
       ; ( "transition_outboxes"
@@ -955,7 +950,6 @@ let start_background_maintenance ~sw ~clock ~net ~env (state : Mcp_server.server
           , fun () -> project_transition_outboxes Server_transition_outbox_recovery.Maintenance )
         ; "broadcast_mentions", reconcile_broadcast_mentions
         ; "goal_events", reconcile_goal_events
-        ; "owned_job_completions", reconcile_owned_job_completions
         ; "check_runs", settle_check_runs
         ; "keeper_forks", reconcile_forks
         ; "discord_passive_replay", replay_discord_passive

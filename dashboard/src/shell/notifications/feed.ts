@@ -76,16 +76,16 @@ const feedTasksQuery = graphql`
               todo
             }
             ... on TaskClaimed {
-              assignee
+              assigneeName
             }
             ... on TaskInProgress {
-              assignee
+              assigneeName
             }
             ... on TaskAwaitingVerification {
-              assignee
+              assigneeName
             }
             ... on TaskDone {
-              assignee
+              assigneeName
             }
             ... on TaskCancelled {
               cancelledBy
@@ -322,13 +322,13 @@ function mapTaskLifecycle(lifecycle: RelayTaskRow['lifecycle']): {
     case 'TaskTodo':
       return { status: 'Todo', assignee: null }
     case 'TaskClaimed':
-      return { status: 'Claimed', assignee: lifecycle.assignee.trim() || null }
+      return { status: 'Claimed', assignee: lifecycle.assigneeName.trim() || null }
     case 'TaskInProgress':
-      return { status: 'InProgress', assignee: lifecycle.assignee.trim() || null }
+      return { status: 'InProgress', assignee: lifecycle.assigneeName.trim() || null }
     case 'TaskAwaitingVerification':
-      return { status: 'AwaitingVerification', assignee: lifecycle.assignee.trim() || null }
+      return { status: 'AwaitingVerification', assignee: lifecycle.assigneeName.trim() || null }
     case 'TaskDone':
-      return { status: 'Done', assignee: lifecycle.assignee.trim() || null }
+      return { status: 'Done', assignee: lifecycle.assigneeName.trim() || null }
     case 'TaskCancelled':
       return { status: 'Cancelled', assignee: null }
     default: {

@@ -403,7 +403,7 @@ let voice_local_setup_exit ~runtime_config_path_for_base_path base_path ~port
     | real_base_path ->
       Masc_cli_runtime_config_remote.with_client (fun ~clock ->
         match
-          Masc_cli_runtime_config_remote.find ~clock ~base_path:real_base_path ~port
+          Masc_cli_runtime_config_remote.find_to_save ~clock ~base_path:real_base_path ~port
         with
         | Error message -> Error message
         | Ok Masc_cli_runtime_config_remote.No_server -> Ok `Local

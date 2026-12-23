@@ -75,7 +75,6 @@ type operator_disposition_reason =
   | Reason_cancelled
   | Reason_phase_skipped
   | Reason_transcript_corruption
-  | Reason_official_client_recovery_required
   | Reason_official_client_session_refused
   | Reason_provider_attempt_effect_fenced
   | Reason_tool_correction_lost
@@ -98,8 +97,6 @@ let operator_disposition_reason_to_string = function
   | Reason_cancelled -> "cancelled"
   | Reason_phase_skipped -> "phase_skipped"
   | Reason_transcript_corruption -> "transcript_corruption"
-  | Reason_official_client_recovery_required ->
-    Keeper_internal_error.official_client_recovery_required_kind
   | Reason_official_client_session_refused -> "official_client_session_refused"
   | Reason_provider_attempt_effect_fenced ->
     Keeper_internal_error.provider_attempt_effect_fenced_kind
@@ -255,12 +252,6 @@ let operator_disposition (receipt : t)
           leaves that latch standing. An operator repairs the history with a
           checkpoint purge. *)
        Disp_operator_action_required, Reason_transcript_corruption
-     | Keeper_terminal_reason.Official_client_recovery_required ->
-       (* The refusal happened while claiming the local durable session, before
-          provider dispatch. The same session remains held until an operator
-          resolves its recovery, so the receipt must not claim a runtime
-          continuation. *)
-       Disp_operator_action_required, Reason_official_client_recovery_required
      | Keeper_terminal_reason.Official_client_session_refused refusal ->
        (* Refused before provider dispatch because of the vendor session's
           state, so no toml edit changes it (#38402). What follows depends on

@@ -31,14 +31,12 @@ type container_kind =
   | Managed_container
   | Persistent_container
   | Keeper_vm_container
-  | Owned_job_container
   | Turn_container
 
 let container_kind_to_string = function
   | Managed_container -> "managed"
   | Persistent_container -> "persistent"
   | Keeper_vm_container -> "keeper-vm"
-  | Owned_job_container -> "owned-job"
   | Turn_container -> "turn"
 
 let container_kind_of_string word =
@@ -46,14 +44,12 @@ let container_kind_of_string word =
   | "managed" -> Some Managed_container
   | "persistent" -> Some Persistent_container
   | "keeper-vm" -> Some Keeper_vm_container
-  | "owned-job" -> Some Owned_job_container
   | "turn" -> Some Turn_container
   | _ -> None
 
 let managed_container_kind = Managed_container
 let persistent_container_kind = Persistent_container
 let keeper_vm_container_kind = Keeper_vm_container
-let owned_job_container_kind = Owned_job_container
 let turn_container_kind = Turn_container
 
 let process_status_is_timeout = function

@@ -2636,14 +2636,6 @@ let test_keeper_shrinks_history_after_statusless_context_error
                  ~expected:(Some full) ~client_kind:checkpoint.client_kind
                  ~runtime_id:checkpoint.runtime_id
                  ~tool_surface_sha256:checkpoint.tool_surface_sha256));
-         (match Eio_main.run (fun _ ->
-             Keeper_official_client_session_store.resolve_recovery ~base_path
-               ~keeper_name:"claude-fixture" ~expected:full ~recovery_id
-               ~resolution:Keeper_official_client_session_store.Retry_previous
-               ~resolved_by:"test"
-               ~resolved_at:(Unix.gettimeofday ())) with
-          | Error Keeper_official_client_session_store.Retry_previous_unavailable -> ()
-          | Error _ | Ok _ -> fail "a full session offered to resend the same resume");
          (* The next ordinary turn is not held for an operator: it supersedes
             the record and starts a new session. *)
          with_fixture
@@ -6449,7 +6441,7 @@ let test_post_tool_hook_failure_survives_provider_terminal () =
    overflow that exhausted the in-run shrink floor is floor-exceeded. Both
    must stop the next cycle from replaying the same over-capacity input. *)
 let test_context_overflow_maps_to_input_rejected_recovery () =
-  let map = Keeper_claude_code_runtime.For_testing.recovery_failure_of_client_error in
+  let map = Keeper_claude_code_runtime.For_testing.session_failure_of_client_error in
   let overflow ~tool_effect_attempted ~response_emitted =
     Runtime_claude_code.Context_window_exceeded
       { message = "Prompt is too long"; tool_effect_attempted; response_emitted }
@@ -6457,19 +6449,19 @@ let test_context_overflow_maps_to_input_rejected_recovery () =
   check bool "no-activity overflow is floor-exceeded"
     (map (overflow ~tool_effect_attempted:false ~response_emitted:false)
     = Keeper_official_client_session_store.(
-         Input_rejected Bootstrap_floor_exceeded))
+         Recovery (Input_rejected Bootstrap_floor_exceeded)))
     true;
   check bool "response observed is effect-fenced"
     (map (overflow ~tool_effect_attempted:false ~response_emitted:true)
-    = Keeper_official_client_session_store.(Input_rejected Effect_fenced))
+    = Keeper_official_client_session_store.(Recovery (Input_rejected Effect_fenced)))
     true;
   check bool "tool effect observed is effect-fenced"
     (map (overflow ~tool_effect_attempted:true ~response_emitted:false)
-    = Keeper_official_client_session_store.(Input_rejected Effect_fenced))
+    = Keeper_official_client_session_store.(Recovery (Input_rejected Effect_fenced)))
     true;
   check bool "other provider rejections stay generic"
     (map (Runtime_claude_code.Subscription_required "auth required")
-    = Keeper_official_client_session_store.Provider_rejected)
+    = Keeper_official_client_session_store.(Recovery Provider_rejected))
     true;
   let startup_refused ?api_error_status reason =
     Runtime_claude_code.Startup_refused
@@ -6481,19 +6473,19 @@ let test_context_overflow_maps_to_input_rejected_recovery () =
   let to_core = Keeper_claude_code_runtime.For_testing.claude_error_to_core_error in
   check bool "clean pre-init org_config_required_unavailable is Pre_dispatch_failed"
     (map (startup_refused Runtime_claude_code.Org_config_required_unavailable)
-    = Keeper_official_client_session_store.Pre_dispatch_failed)
+    = Keeper_official_client_session_store.(Transient Pre_dispatch_failed))
     true;
   check bool "org_config_required_unavailable with HTTP status stays Provider_rejected"
     (map (startup_refused ~api_error_status:401 Runtime_claude_code.Org_config_required_unavailable)
-    = Keeper_official_client_session_store.Provider_rejected)
+    = Keeper_official_client_session_store.(Recovery Provider_rejected))
     true;
   check bool "org_config_refused stays Provider_rejected"
     (map (startup_refused Runtime_claude_code.Org_config_refused)
-    = Keeper_official_client_session_store.Provider_rejected)
+    = Keeper_official_client_session_store.(Recovery Provider_rejected))
     true;
   check bool "other startup refusal stays Provider_rejected"
     (map (startup_refused (Runtime_claude_code.Other_startup_failure "config_file_invalid"))
-    = Keeper_official_client_session_store.Provider_rejected)
+    = Keeper_official_client_session_store.(Recovery Provider_rejected))
     true;
   (match to_core (startup_refused ~api_error_status:401 Runtime_claude_code.Org_config_required_unavailable) with
    | Agent_core.Error.Provider (Llm_provider.Error.AuthError _) -> ()
@@ -6521,7 +6513,7 @@ let test_context_overflow_maps_to_input_rejected_recovery () =
 (* A Gate continuation's resume refused as full ends the Gate whatever it did
    first; the record keeps whether a response or tool effect came first. *)
 let test_gate_resume_overflow_is_session_full () =
-  let map = Keeper_claude_code_runtime.For_testing.recovery_failure_of_attempt in
+  let map = Keeper_claude_code_runtime.For_testing.session_failure_of_attempt in
   let overflow ~tool_effect_attempted ~response_emitted =
     Runtime_claude_code.Context_window_exceeded
       { message = "Prompt is too long"; tool_effect_attempted; response_emitted }
@@ -6530,22 +6522,22 @@ let test_gate_resume_overflow_is_session_full () =
   check bool "no activity"
     (map ~session_mode:resume ~gate_continuation:true
        (overflow ~tool_effect_attempted:false ~response_emitted:false)
-     = Keeper_official_client_session_store.(Vendor_session_full No_activity_observed))
+     = Keeper_official_client_session_store.(Recovery (Vendor_session_full No_activity_observed)))
     true;
   check bool "after a tool effect"
     (map ~session_mode:resume ~gate_continuation:true
        (overflow ~tool_effect_attempted:true ~response_emitted:false)
-     = Keeper_official_client_session_store.(Vendor_session_full Activity_observed))
+     = Keeper_official_client_session_store.(Recovery (Vendor_session_full Activity_observed)))
     true;
   check bool "after a response"
     (map ~session_mode:resume ~gate_continuation:true
        (overflow ~tool_effect_attempted:false ~response_emitted:true)
-     = Keeper_official_client_session_store.(Vendor_session_full Activity_observed))
+     = Keeper_official_client_session_store.(Recovery (Vendor_session_full Activity_observed)))
     true;
   check bool "an ordinary resume keeps the input fence"
     (map ~session_mode:resume ~gate_continuation:false
        (overflow ~tool_effect_attempted:true ~response_emitted:false)
-     = Keeper_official_client_session_store.(Input_rejected Effect_fenced))
+     = Keeper_official_client_session_store.(Recovery (Input_rejected Effect_fenced)))
     true
 ;;
 
@@ -7165,14 +7157,14 @@ let test_an_unhandled_runtime_exception_is_internal () =
       (Agent_core.Error.to_string core)
 ;;
 
-(* No recovery kind names a host exception. It takes the one whose disposition
-   is Ambiguous -- what the client did is unknown -- so the next claim starts
-   a fresh session rather than resuming one of unknown state. *)
+(* No failure names a host exception. What the client did is unknown, so the
+   next claim starts a fresh session rather than resuming one of unknown
+   state. *)
 let test_an_unhandled_runtime_exception_recovers_as_protocol_failed () =
-  let map = Keeper_claude_code_runtime.For_testing.recovery_failure_of_client_error in
-  check bool "the recovery kind"
+  let map = Keeper_claude_code_runtime.For_testing.session_failure_of_client_error in
+  check bool "the recorded failure"
     (map (Runtime_claude_code.Unhandled_exception "Failure(\"boom\")")
-    = Keeper_official_client_session_store.Protocol_failed)
+    = Keeper_official_client_session_store.(Recovery Protocol_failed))
     true
 ;;
 

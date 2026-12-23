@@ -23,9 +23,9 @@ val request_context_of_last_usage :
     can tell the two apart. Pure: no I/O, no clock. *)
 
 
-val recovery_failure_of_client_error :
+val session_failure_of_client_error :
   Runtime_codex_app_server.error ->
-  Keeper_official_client_session_store.recovery_failure
+  Keeper_official_client_session_store.failure
 (** Which session-store failure a client error settles the claim as. The
     handshake's [account/read] refusal is a pre-dispatch failure -- nothing
     of the exchange touched the session -- while an RPC error on
@@ -165,19 +165,19 @@ module For_testing : sig
   val codex_error_to_core_error :
     Runtime_codex_app_server.error -> Agent_core.Error.t
 
-  (** Typed map from a Codex app-server client error to the durable recovery
-      failure. A typed context overflow becomes [Input_rejected] so the
+  (** Typed map from a Codex app-server client error to the failure the
+      session record keeps. A typed context overflow becomes [Input_rejected] so the
       session admission fence holds instead of auto-replaying. *)
-  val recovery_failure_of_client_error :
-    Runtime_codex_app_server.error -> Keeper_official_client_session_store.recovery_failure
+  val session_failure_of_client_error :
+    Runtime_codex_app_server.error -> Keeper_official_client_session_store.failure
 
   (** A Gate continuation's resume that overflowed is [Vendor_session_full],
       [Activity_observed] when a tool effect came first and
       [No_activity_observed] otherwise; everything else is
-      {!recovery_failure_of_client_error}. *)
-  val recovery_failure_of_attempt :
+      {!session_failure_of_client_error}. *)
+  val session_failure_of_attempt :
     thread_mode:Runtime_codex_app_server.thread_mode -> gate_continuation:bool ->
-    Runtime_codex_app_server.error -> Keeper_official_client_session_store.recovery_failure
+    Runtime_codex_app_server.error -> Keeper_official_client_session_store.failure
 
   val carried_projection
     :  input_source:Keeper_request_source.t ->

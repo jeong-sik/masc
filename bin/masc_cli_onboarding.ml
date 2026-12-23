@@ -1,3 +1,8 @@
+type step =
+  | Journey of { resume : bool }
+  | Sandbox
+  | Connect of string
+
 let executable path =
   try Unix.access path [Unix.X_OK]; true with Unix.Unix_error _ -> false
 
@@ -18,7 +23,13 @@ let rec wait pid =
   | _, (Unix.WSIGNALED _ | Unix.WSTOPPED _) -> 1
   | exception Unix.Unix_error (Unix.EINTR, _, _) -> wait pid
 
-let run ~base_path ~port ~resume ~sandbox_step =
+let step_arguments = function
+  | Journey { resume = false } -> ["--journey"]
+  | Journey { resume = true } -> ["--journey"; "--resume"]
+  | Sandbox -> ["--sandbox-step"]
+  | Connect service -> ["--connect=" ^ service]
+
+let run ~base_path ~port step =
   try
     let binary = Unix.realpath Sys.executable_name in
     match python binary with
@@ -33,9 +44,9 @@ let run ~base_path ~port ~resume ~sandbox_step =
         try Sys.remove path with Sys_error _ -> ()) (fun () ->
         output_string channel Embedded_setup.script;
         close_out channel;
-        let argv = [python; "-B"; path; "--binary"; binary; (if sandbox_step then "--sandbox-step" else "--journey")]
+        let argv = [python; "-B"; path; "--binary"; binary]
+          @ step_arguments step
           @ (match port with None -> [] | Some port -> ["--port"; string_of_int port])
-          @ (if resume then ["--resume"] else [])
           @ (match base_path with Some path -> ["--base-path"; path] | None -> []) in
         Unix.create_process python (Array.of_list argv) Unix.stdin Unix.stdout Unix.stderr
         |> wait)

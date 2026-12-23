@@ -7,7 +7,6 @@ type model =
   { id : string
   ; label : string
   ; max_context : int
-  ; default_reasoning_effort : string option
   ; supports_tools : bool
   ; supports_image_input : bool option
   ; supports_streaming : bool

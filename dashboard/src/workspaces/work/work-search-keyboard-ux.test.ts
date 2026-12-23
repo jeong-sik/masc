@@ -39,7 +39,7 @@ function gqlTaskRow(id: string, title: string, assignee: string, goalId: string 
     createdAt: '',
     lastTransitionAt: '',
     goalId,
-    lifecycle: { __typename: 'TaskInProgress', assignee },
+    lifecycle: { __typename: 'TaskInProgress', assigneeName: assignee },
     unansweredRejection: null,
     flawRejections: [],
     handoff: null,

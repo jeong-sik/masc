@@ -2001,7 +2001,7 @@ sources = []
   let surface tools =
     Keeper_capability_surface.create_with_descriptors
       ~tool_descriptors:(List.map Keeper_lane_addon_descriptor.create tools)
-      ~tool_deny:[] ~sandbox_profile:Keeper_types_profile.Docker ~skill_names:None
+      ~tool_deny:[] ~skill_names:None
       ~global_skill_catalog:Keeper_skill_catalog.empty
       ~skill_inventory:(Keeper_skill_inventory.of_snapshot snapshot) in
   let admitted = surface frozen in
@@ -2819,7 +2819,7 @@ exclude_actor = false
   let descriptor = await_export () in
   let snapshot = Skill_catalog_snapshot.config_unreadable ~detail:"fixture has no Skill sources" in
   let capability_surface = Keeper_capability_surface.create_with_descriptors
-      ~tool_descriptors:[descriptor] ~tool_deny:[] ~sandbox_profile:Keeper_types_profile.Docker
+      ~tool_descriptors:[descriptor] ~tool_deny:[]
       ~skill_names:None ~global_skill_catalog:Keeper_skill_catalog.empty
       ~skill_inventory:(Keeper_skill_inventory.of_snapshot snapshot) in
   let meta = Masc_test_deps.meta_of_json_fixture

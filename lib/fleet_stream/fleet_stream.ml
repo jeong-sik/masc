@@ -1,4 +1,4 @@
-let schema_version = 1
+let schema_version = 2
 let stream_path = "/api/v1/stream/fleet"
 
 module Revision = struct
@@ -51,7 +51,6 @@ type fleet =
   ; fs_failing_count : int
   ; fs_recovering_count : int
   ; fs_turn_configuration_error_count : int
-  ; fs_official_client_recovery_required_count : int
   ; fs_paused_count : int
   ; fs_target_reaction_capacity : int
   ; fs_reaction_capacity_shortfall : int
@@ -59,7 +58,6 @@ type fleet =
   ; fs_running_names : Names.t
   ; fs_executable_names : Names.t
   ; fs_turn_configuration_error_names : Names.t
-  ; fs_official_client_recovery_required_names : Names.t
   ; fs_active_task_owner_without_fiber_count : int
   ; fs_completion_authority_pending_count : int
   ; fs_active_task_owner_scan_error_count : int
@@ -155,10 +153,6 @@ module Key = struct
   let recovering_count = "recovering_count"
   let turn_configuration_error_count = "turn_configuration_error_count"
 
-  let official_client_recovery_required_count =
-    "official_client_recovery_required_count"
-  ;;
-
   let paused_count = "paused_count"
   let target_reaction_capacity = "target_reaction_capacity"
   let reaction_capacity_shortfall = "reaction_capacity_shortfall"
@@ -166,10 +160,6 @@ module Key = struct
   let running_names = "running_names"
   let executable_names = "executable_names"
   let turn_configuration_error_names = "turn_configuration_error_names"
-
-  let official_client_recovery_required_names =
-    "official_client_recovery_required_names"
-  ;;
 
   let active_task_owner_without_fiber_count =
     "active_task_owner_without_fiber_count"
@@ -218,8 +208,6 @@ let fleet_to_json (fleet : fleet) : Yojson.Safe.t =
     ; Key.failing_count, `Int fleet.fs_failing_count
     ; Key.recovering_count, `Int fleet.fs_recovering_count
     ; Key.turn_configuration_error_count, `Int fleet.fs_turn_configuration_error_count
-    ; ( Key.official_client_recovery_required_count
-      , `Int fleet.fs_official_client_recovery_required_count )
     ; Key.paused_count, `Int fleet.fs_paused_count
     ; Key.target_reaction_capacity, `Int fleet.fs_target_reaction_capacity
     ; Key.reaction_capacity_shortfall, `Int fleet.fs_reaction_capacity_shortfall
@@ -228,8 +216,6 @@ let fleet_to_json (fleet : fleet) : Yojson.Safe.t =
     ; Key.executable_names, names_to_json fleet.fs_executable_names
     ; ( Key.turn_configuration_error_names
       , names_to_json fleet.fs_turn_configuration_error_names )
-    ; ( Key.official_client_recovery_required_names
-      , names_to_json fleet.fs_official_client_recovery_required_names )
     ; ( Key.active_task_owner_without_fiber_count
       , `Int fleet.fs_active_task_owner_without_fiber_count )
     ; ( Key.completion_authority_pending_count
@@ -451,9 +437,6 @@ let fleet_of_fields fields : (fleet, decode_error) result =
   let* fs_turn_configuration_error_count =
     Fields.count o Key.turn_configuration_error_count
   in
-  let* fs_official_client_recovery_required_count =
-    Fields.count o Key.official_client_recovery_required_count
-  in
   let* fs_paused_count = Fields.count o Key.paused_count in
   let* fs_target_reaction_capacity = Fields.count o Key.target_reaction_capacity in
   let* fs_reaction_capacity_shortfall =
@@ -464,9 +447,6 @@ let fleet_of_fields fields : (fleet, decode_error) result =
   let* fs_executable_names = Fields.names o Key.executable_names in
   let* fs_turn_configuration_error_names =
     Fields.names o Key.turn_configuration_error_names
-  in
-  let* fs_official_client_recovery_required_names =
-    Fields.names o Key.official_client_recovery_required_names
   in
   let* fs_active_task_owner_without_fiber_count =
     Fields.count o Key.active_task_owner_without_fiber_count
@@ -491,7 +471,6 @@ let fleet_of_fields fields : (fleet, decode_error) result =
     ; fs_failing_count
     ; fs_recovering_count
     ; fs_turn_configuration_error_count
-    ; fs_official_client_recovery_required_count
     ; fs_paused_count
     ; fs_target_reaction_capacity
     ; fs_reaction_capacity_shortfall
@@ -499,7 +478,6 @@ let fleet_of_fields fields : (fleet, decode_error) result =
     ; fs_running_names
     ; fs_executable_names
     ; fs_turn_configuration_error_names
-    ; fs_official_client_recovery_required_names
     ; fs_active_task_owner_without_fiber_count
     ; fs_completion_authority_pending_count
     ; fs_active_task_owner_scan_error_count

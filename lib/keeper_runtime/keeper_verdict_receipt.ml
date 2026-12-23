@@ -45,7 +45,7 @@ let kind (source : Q.stimulus) =
   | Q.Board_signal _ | Q.Board_routing_pending _ | Q.Board_attention _ | Q.Bootstrap
   | Q.Tool_result_ready _ | Q.Schedule_due _ | Q.Connector_attention _
   | Q.Hitl_resolved _ | Q.Ask_answered _ | Q.Task_cancelled _ | Q.Workspace_message _
-  | Q.Delegate_completed _ | Q.Composition_completed _ | Q.Owned_job_completed _ | Q.Check_run_finished _ | Q.Fork_completed _
+  | Q.Delegate_completed _ | Q.Composition_completed _ | Q.Check_run_finished _ | Q.Fork_completed _
   | Q.Patchbay_event _ -> None
 
 let is_verdict (receipt : State.transition_receipt) =

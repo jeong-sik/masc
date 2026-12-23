@@ -53,7 +53,7 @@ def pdf_readiness(ready=False):
 class StepByStep(unittest.TestCase):
     """Cases that walk the journey one screen at a time.
 
-    quick_plan looks for claude on PATH, so a developer's Mac and a CI runner
+    quick_plan looks for a sandbox, so a developer's Mac and a CI runner
     would open these cases on different first screens. They are pinned to a
     computer that has no plan to offer; QuickSetup covers the plan.
     """
@@ -64,18 +64,7 @@ class StepByStep(unittest.TestCase):
         self.addCleanup(plan.stop)
 
 
-def path_without(command, path):
-    """PATH with every directory that holds `command` left out."""
-    return os.pathsep.join(entry for entry in path.split(os.pathsep)
-                           if entry and not os.path.exists(os.path.join(entry, command)))
-
-
 class Journey(StepByStep):
-    def setUp(self):
-        super().setUp()
-        renderer = patch.object(SETUP, 'render', return_value=('fixture.native-model', b'', b''))
-        renderer.start()
-        self.addCleanup(renderer.stop)
     def test_group_session_restarts_old_owner_instead_of_reusing_its_groups(self):
         def receipt(schema, **values):
             return subprocess.CompletedProcess([], 0, json.dumps(dict(schema=schema, **values)))
@@ -303,20 +292,20 @@ class Journey(StepByStep):
 
     def test_group_session_owner_pause_never_prepares_or_reselects_models(self):
         with patch.object(SETUP, 'select_setup_server', return_value=None) as owner, \
-                patch.object(SETUP, 'select_sandbox') as sandbox, patch.object(SETUP, 'wizard') as models:
-            self.assertEqual(SETUP.sandbox_journey('/owned/masc', '/saved', 9123, timeout=10, refresh_owner=True), 1)
+                patch.object(SETUP, 'select_sandbox') as sandbox, patch.object(SETUP, 'connect_models') as models:
+            self.assertEqual(SETUP.sandbox_journey('/owned/masc', '/saved', 9123, refresh_owner=True), 1)
         owner.assert_called_once_with('/owned/masc', '/saved', 9123, require_new_owner=True)
         sandbox.assert_not_called()
         models.assert_not_called()
 
     def test_saved_sandbox_step_never_reselects_models_or_workspace(self):
-        with patch.object(SETUP, 'wizard') as models, \
+        with patch.object(SETUP, 'connect_models') as models, \
                 patch.object(SETUP, 'workspace_check') as workspace, \
                 patch.object(SETUP, 'select_sandbox', return_value=['--sandbox-profile', 'docker']) as sandbox, \
                 patch.object(SETUP, 'open_workspace') as opened, \
                 patch.object(SETUP.subprocess, 'run', return_value=subprocess.CompletedProcess([], 0)) as run, \
                 contextlib.redirect_stderr(io.StringIO()) as printed:
-            self.assertEqual(SETUP.sandbox_journey('/owned/masc', '/saved workspace', 9123, timeout=10), 0)
+            self.assertEqual(SETUP.sandbox_journey('/owned/masc', '/saved workspace', 9123), 0)
         models.assert_not_called()
         workspace.assert_not_called()
         sandbox.assert_called_once_with('/owned/masc', '/saved workspace', port=9123)
@@ -333,11 +322,11 @@ class Journey(StepByStep):
         codes = iter((1, 1))
         with patch.object(SETUP, 'select_sandbox', return_value=['--sandbox-profile', 'docker']), \
                 patch.object(SETUP, 'pick', side_effect=[[0], [1]]) as pick, \
-                patch.object(SETUP, 'connect_model') as models, \
+                patch.object(SETUP, 'connect_models') as models, \
                 patch.object(SETUP.subprocess, 'run',
                              side_effect=lambda *_, **__: subprocess.CompletedProcess([], next(codes))) as run, \
                 contextlib.redirect_stderr(io.StringIO()) as printed:
-            self.assertEqual(SETUP.sandbox_journey('/owned/masc', '/saved', 9123, timeout=10), 1)
+            self.assertEqual(SETUP.sandbox_journey('/owned/masc', '/saved', 9123), 1)
         self.assertEqual([call.args[0][1] for call in run.call_args_list], ['setup', 'setup'])
         self.assertEqual(pick.call_args.args[1], ['Retry setup', 'Finish later'])
         models.assert_not_called()
@@ -348,15 +337,13 @@ class Journey(StepByStep):
         # the model itself, so setup's own check is the first one.
         with patch.object(SETUP, 'select_sandbox', return_value=['--sandbox-profile', 'docker']), \
                 patch.object(SETUP, 'pick') as pick, \
-                patch.object(SETUP, 'connect_model', return_value=0) as models, \
+                patch.object(SETUP, 'model_step', return_value=0) as models, \
                 patch.object(SETUP.subprocess, 'run',
-                             return_value=subprocess.CompletedProcess([], SETUP.SETUP_MODEL_FAILED)) as run, \
-                contextlib.redirect_stderr(io.StringIO()) as printed:
-            self.assertEqual(SETUP.sandbox_journey('/owned/masc', '/saved', 9123, timeout=10), 0)
+                             return_value=subprocess.CompletedProcess([], SETUP.SETUP_MODEL_FAILED)) as run:
+            self.assertEqual(SETUP.sandbox_journey('/owned/masc', '/saved', 9123), 0)
         self.assertEqual([call.args[0][1] for call in run.call_args_list], ['setup'])
-        models.assert_called_once_with('/owned/masc', '/saved', 9123, 10)
+        models.assert_called_once_with('/owned/masc', '/saved', 9123, ask_first=True)
         pick.assert_not_called()
-        self.assertIn('did not pass the check', printed.getvalue())
 
     def test_finished_group_session_exits_old_parent_without_repreparation(self):
         result = subprocess.CompletedProcess([], 0, json.dumps(dict(
@@ -427,10 +414,10 @@ class Journey(StepByStep):
                 patch.object(SETUP, 'workspace_check', side_effect=check), \
                 patch.object(SETUP, 'workspace_port', side_effect=port) as connection, \
                 patch.object(SETUP, 'select_setup_server', side_effect=server), \
-                patch.object(SETUP, 'wizard', return_value=dict(readiness='deferred')), \
+                patch.object(SETUP, 'connect_models', return_value=False), \
                 patch.object(SETUP.subprocess, 'run', return_value=subprocess.CompletedProcess([], 0)), \
                 contextlib.redirect_stderr(io.StringIO()):
-            self.assertEqual(SETUP.journey('/owned/masc', None, None, 10), 0)
+            self.assertEqual(SETUP.journey('/owned/masc', None, None), 0)
         self.assertEqual(events, ['workspace', 'port', 'server', 'save'])
         self.assertEqual(connection.call_args.args, ('/owned/masc', '/chosen-new', 19301))
         self.assertTrue(connection.call_args.kwargs['save'])
@@ -621,27 +608,6 @@ class Journey(StepByStep):
                 self.assertFalse(Path(downloaded.read_text()).exists())
                 self.assertNotIn('fixture-client-version', result.stdout)
 
-    def test_missing_antigravity_uses_installer_then_detects_user_binary_without_path(self):
-        with tempfile.TemporaryDirectory() as home:
-            source = dict(choice='antigravity_acp', command='agy', label='Antigravity ACP')
-            target = Path(home, '.local/bin/agy')
-            def install(*args):
-                target.parent.mkdir(parents=True)
-                target.write_text('#!/bin/sh\necho fixture\n')
-                target.chmod(0o700)
-                return True
-            credentials = type('Credentials', (), {'binary':'/owned/masc'})()
-            # The lookup is masc's; here it answers the way the runtime would
-            # once the installer has written the file, and nothing before.
-            def located(binary, choice, command):
-                self.assertEqual((binary, choice, command), ('/owned/masc', 'antigravity_acp', 'agy'))
-                return str(target) if target.is_file() else None
-            with patch.dict(os.environ, HOME=home), patch.object(SETUP, 'official_client_path', side_effect=located), \
-                    patch.object(SETUP, 'prerequisite_menu', side_effect=install) as action:
-                result = SETUP.prepare_connection('/owned/masc', source, credentials)
-            action.assert_called_once_with('/owned/masc', 'antigravity')
-            self.assertEqual(result['command'], str(target))
-
     def test_prerequisite_runs_only_selected_action_with_terminal_prompts(self):
         catalog = dict(schema='masc.prerequisite_actions.v1', actions=[
             dict(id='vendor_guide', label='Official guide', requires_admin=False,
@@ -713,16 +679,13 @@ class Journey(StepByStep):
                 for key in list(environment):
                     if key.startswith('MASC_') or key.startswith('AGENT_CORE_'):
                         environment.pop(key)
-                # This case walks step 1; with Claude Code on PATH the journey
-                # opens on the quick setup plan instead.
-                environment['PATH'] = path_without('claude', environment.get('PATH', ''))
                 os.chdir(home)  # helper cannot depend on the source checkout
                 os.execve(BINARY, [BINARY, 'setup'], environment)
             captured = b''
             exited = False
             try:
                 deadline = time.monotonic() + 30
-                while b'Your workspace' not in captured and time.monotonic() < deadline:
+                while b'Finish later' not in captured and time.monotonic() < deadline:
                     if select.select([fd], [], [], 0.2)[0]:
                         try:
                             chunk = os.read(fd, 65536)
@@ -731,7 +694,7 @@ class Journey(StepByStep):
                         if not chunk:
                             break
                         captured += chunk
-                self.assertIn(b'Your workspace', captured, captured.decode(errors='replace'))
+                self.assertIn(b'Finish later', captured, captured.decode(errors='replace'))
                 # Esc, not q. Since the picker gained type-to-filter (#35206)
                 # every printable byte types into the query -- a model id can
                 # start with any letter -- and the picker's own hint line says
@@ -770,8 +733,8 @@ class Journey(StepByStep):
         with patch.object(SETUP, 'onboarding_status', return_value=observation()), \
                 patch.object(SETUP, 'pick', return_value=[2]), \
                 patch.object(SETUP, 'workspace_check') as preflight, \
-                patch.object(SETUP, 'wizard') as models, contextlib.redirect_stderr(io.StringIO()):
-            self.assertEqual(SETUP.journey('/bin/masc', None, 8945, 10), 0)
+                patch.object(SETUP, 'connect_models') as models, contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(SETUP.journey('/bin/masc', None, 8945), 0)
         preflight.assert_not_called()
         models.assert_not_called()
 
@@ -796,8 +759,7 @@ class Journey(StepByStep):
             if pid == 0:
                 environment = {key: value for key, value in os.environ.items()
                                if not key.startswith(('MASC_', 'AGENT_CORE_'))}
-                environment.update(HOME=home, XDG_CONFIG_HOME=home + '/config', TERM='dumb',
-                                   PATH=path_without('claude', environment.get('PATH', '')))
+                environment.update(HOME=home, XDG_CONFIG_HOME=home + '/config', TERM='dumb')
                 os.chdir(home)
                 os.execve(BINARY, [BINARY, 'setup', '--port', port], environment)
             captured = b''
@@ -818,18 +780,15 @@ class Journey(StepByStep):
                 self.assertIn(expected, captured, captured.decode(errors='replace'))
 
             try:
-                until(b'Your workspace')
+                until(b'Finish later')
+                if b'Quick setup' in captured:
+                    os.write(fd, b'2\n')
+                    until(b'Your workspace')
                 os.write(fd, b'2\n')
                 until(b'Workspace directory')
                 os.write(fd, str(chosen).encode() + b'\n')
-                until(b'Connect a model')
+                until(SETUP.MODEL_STEP.encode())
                 os.write(fd, b'q\n')
-                # Cancelling the connection question no longer ends the
-                # journey: it offers the workspace back rather than losing it.
-                # Leaving by the second option is what ends setup, and the
-                # exit code is still 1 -- the model connection was not saved.
-                until(b'Connection setup')
-                os.write(fd, b'2\n')
                 deadline = time.monotonic() + 10
                 while time.monotonic() < deadline:
                     waited, status = os.waitpid(pid, os.WNOHANG)
@@ -863,7 +822,7 @@ class Journey(StepByStep):
                 patch.object(SETUP, 'pick', return_value=[2]) as picker, \
                 patch.object(SETUP, 'select_setup_server') as owner, \
                 contextlib.redirect_stderr(io.StringIO()):
-            self.assertEqual(SETUP.journey('/bin/masc', None, None, 10, resume=True), 0)
+            self.assertEqual(SETUP.journey('/bin/masc', None, None, resume=True), 0)
         picker.assert_called_once()
         owner.assert_not_called()
 
@@ -876,12 +835,12 @@ class Journey(StepByStep):
                     patch.object(SETUP, 'workspace_check', return_value=dict(base_path=base)) as preflight, \
                     patch.object(SETUP, 'select_setup_server', return_value=9876), \
                     patch.object(SETUP, 'workspace_port', return_value=9876), \
-                    patch.object(SETUP, 'wizard', return_value=dict(readiness='verified')), \
+                    patch.object(SETUP, 'connect_models', return_value=True), \
                     patch.object(SETUP, 'select_sandbox', return_value=[]), \
                     patch.object(SETUP, 'open_workspace') as opened, \
                     patch.object(SETUP.subprocess, 'run', return_value=subprocess.CompletedProcess([], 0)) as run, \
                     contextlib.redirect_stderr(io.StringIO()) as printed:
-                self.assertEqual(SETUP.journey('/bin/masc', None, 9876, 10), 0)
+                self.assertEqual(SETUP.journey('/bin/masc', None, 9876), 0)
             self.assertEqual(picker.call_args.args[1][0], 'Use ' + base)
             preflight.assert_called_once_with('/bin/masc', base)
             self.assertEqual([call.args[0] for call in run.call_args_list], [
@@ -889,7 +848,7 @@ class Journey(StepByStep):
                 ['/bin/masc', 'setup', '--base-path', base, '--port', '9876', '--no-browser'],
                 ['/bin/masc', 'dashboard', '--base-path', base, '--port', '9876', '--page', 'patchbay']])
             opened.assert_not_called()
-            for step in ('1 · Your workspace', '2 · Connect a model', '4 · Open the Patchbay'):
+            for step in ('1 · Your workspace', '4 · Open the Patchbay'):
                 self.assertIn(step, picker.call_args_list[0].args[0] + printed.getvalue())
             self.assertFalse(Path(base).exists())  # renderer did not mutate workspace
 
@@ -901,7 +860,7 @@ class Journey(StepByStep):
                 patch.object(SETUP, 'select_setup_server', return_value=8945) as owner, \
                 patch.object(SETUP, 'open_workspace', return_value=0) as opened, \
                 patch.object(SETUP, 'pick') as picker:
-            self.assertEqual(SETUP.journey('/bin/masc', None, 8945, 10, resume=True), 0)
+            self.assertEqual(SETUP.journey('/bin/masc', None, 8945, resume=True), 0)
         opened.assert_once_with('/bin/masc', '/workspace', 8945) if hasattr(opened, 'assert_once_with') else opened.assert_called_once_with('/bin/masc', '/workspace', 8945)
         owner.assert_called_once_with('/bin/masc', '/workspace', 8945, resume_existing=True)
         picker.assert_not_called()
@@ -948,7 +907,7 @@ class Journey(StepByStep):
                 patch.object(SETUP, 'workspace_port', return_value=8945), \
                 patch.object(SETUP, 'select_setup_server', return_value=None) as owner, \
                 contextlib.redirect_stderr(io.StringIO()):
-            self.assertEqual(SETUP.journey('/bin/masc', None, 8945, 10), 1)
+            self.assertEqual(SETUP.journey('/bin/masc', None, 8945), 1)
         self.assertEqual([call.args for call in doctor.call_args_list], [('/bin/masc', None), ('/bin/masc', '/chosen')])
         preflight.assert_called_once_with('/bin/masc', '/chosen')
         owner.assert_called_once_with('/bin/masc', '/chosen', 8945)
@@ -960,7 +919,7 @@ class Journey(StepByStep):
                 patch.object(SETUP, 'workspace_port', return_value=8945), \
                 patch.object(SETUP, 'select_setup_server', return_value=None), \
                 contextlib.redirect_stderr(io.StringIO()):
-            self.assertEqual(SETUP.journey('/bin/masc', None, 8945, 10), 1)
+            self.assertEqual(SETUP.journey('/bin/masc', None, 8945), 1)
         doctor.assert_called_once_with('/bin/masc', None)
 
     def test_a_default_no_document_described_is_read_before_it_is_offered(self):
@@ -978,7 +937,7 @@ class Journey(StepByStep):
                 patch.object(SETUP, 'pick') as picker, \
                 patch.object(SETUP, 'workspace_check') as preflight, \
                 contextlib.redirect_stderr(io.StringIO()) as printed:
-            self.assertEqual(SETUP.journey('/bin/masc', None, None, 10), 1)
+            self.assertEqual(SETUP.journey('/bin/masc', None, None), 1)
         self.assertEqual([call.args for call in doctor.call_args_list], [('/bin/masc', None), ('/bin/masc', default)])
         for untouched in (plan, picker, preflight):
             untouched.assert_not_called()
@@ -989,7 +948,7 @@ class Journey(StepByStep):
                 patch.object(SETUP, 'quick_plan', return_value=None) as plan, \
                 patch.object(SETUP, 'pick', return_value=[2]) as picker, \
                 contextlib.redirect_stderr(io.StringIO()) as printed:
-            self.assertEqual(SETUP.journey('/bin/masc', None, None, 10), 0)
+            self.assertEqual(SETUP.journey('/bin/masc', None, None), 0)
         self.assertEqual([call.args for call in doctor.call_args_list], [('/bin/masc', None), ('/bin/masc', default)])
         plan.assert_called_once_with('/bin/masc')
         self.assertEqual(picker.call_args.args[1][0], 'Use ' + default)
@@ -1046,14 +1005,14 @@ class Journey(StepByStep):
         with patch.object(SETUP, 'onboarding_status', return_value=refused) as doctor, \
                 patch.object(SETUP, 'sandbox_journey') as sandbox, \
                 contextlib.redirect_stderr(io.StringIO()):
-            self.assertEqual(SETUP.sandbox_step('/bin/masc', '/broken', 19400, 10), 1)
+            self.assertEqual(SETUP.sandbox_step('/bin/masc', '/broken', 19400), 1)
         doctor.assert_called_once_with('/bin/masc', '/broken')
         sandbox.assert_not_called()
         with patch.object(SETUP, 'onboarding_status', return_value=observation('/saved')) as doctor, \
                 patch.object(SETUP, 'sandbox_journey', return_value=7) as sandbox:
-            self.assertEqual(SETUP.sandbox_step('/bin/masc', '/saved', 9123, 10), 7)
+            self.assertEqual(SETUP.sandbox_step('/bin/masc', '/saved', 9123), 7)
         doctor.assert_called_once_with('/bin/masc', '/saved')
-        sandbox.assert_called_once_with('/bin/masc', '/saved', 9123, timeout=10, refresh_owner=True)
+        sandbox.assert_called_once_with('/bin/masc', '/saved', 9123, refresh_owner=True)
 
     REFUSED_CONFIG = ('Multi_account needs a config.json that decodes: '
                       'auth_config_of_yojson: unknown field "enabled" (google, github, slack, slack_apps)')
@@ -1073,10 +1032,10 @@ class Journey(StepByStep):
                     patch.object(SETUP.subprocess, 'run') as run, \
                     patch.object(SETUP, 'pick') as picker, \
                     patch.object(SETUP, 'workspace_check') as preflight, \
-                    patch.object(SETUP, 'wizard') as models, \
+                    patch.object(SETUP, 'connect_models') as models, \
                     patch.object(SETUP, 'open_workspace') as opened, \
                     contextlib.redirect_stderr(io.StringIO()) as printed:
-                self.assertEqual(SETUP.journey('/bin/masc', '/broken', None, 10, resume=resume), 1)
+                self.assertEqual(SETUP.journey('/bin/masc', '/broken', None, resume=resume), 1)
                 for untouched in (connection, run, picker, preflight, models, opened):
                     untouched.assert_not_called()
                 self.assertIn(self.REFUSED_CONFIG, printed.getvalue())
@@ -1339,7 +1298,7 @@ class Journey(StepByStep):
                 patch.object(SETUP, 'workspace_port', return_value=8945), \
                 patch.object(SETUP, 'native_setup') as setup, \
                 patch.object(SETUP, 'open_workspace') as opened, contextlib.redirect_stderr(io.StringIO()):
-            self.assertEqual(SETUP.journey('/bin/masc', None, 8945, 10, resume=True), 0)
+            self.assertEqual(SETUP.journey('/bin/masc', None, 8945, resume=True), 0)
         self.assertEqual(picker.call_args.args[0], '1 · Your workspace')
         setup.assert_not_called()
         opened.assert_not_called()
@@ -1350,33 +1309,16 @@ class Journey(StepByStep):
                 patch.object(SETUP, 'workspace_check', return_value=dict(base_path='/workspace')), \
                 patch.object(SETUP, 'workspace_port', return_value=8945), \
                 patch.object(SETUP, 'select_setup_server', return_value=8945), \
-                patch.object(SETUP, 'wizard', return_value=dict(readiness='verified')) as models, \
+                patch.object(SETUP, 'connect_models', return_value=True) as models, \
                 patch.object(SETUP, 'select_sandbox', return_value=[]), \
                 patch.object(SETUP, 'open_workspace') as opened, \
                 patch.object(SETUP.subprocess, 'run', side_effect=[subprocess.CompletedProcess([], 0), subprocess.CompletedProcess([], 1)]) as run, \
                 contextlib.redirect_stderr(io.StringIO()):
-            self.assertEqual(SETUP.journey('/bin/masc', None, 8945, 10), 1)
+            self.assertEqual(SETUP.journey('/bin/masc', None, 8945), 1)
         models.assert_called_once()
         opened.assert_not_called()
         # init and setup ran; the dashboard did not.
         self.assertEqual([call.args[0][1] for call in run.call_args_list], ['init', 'setup'])
-
-    def test_official_login_retains_selected_models_and_reverifies(self):
-        spec = dict(choice='claude_code', command='/owned/claude', model='account-model',
-                    max_context=100000, tools=True, streaming=False)
-        runtime = SETUP.render(spec)[0]
-        with patch.object(SETUP, 'configured_inventory', return_value=dict(runtimes=[], setup_revision="a" * 64)), \
-                patch.object(SETUP, 'select_connections', return_value=([runtime], [spec], {runtime: 'Claude'})) as select, \
-                patch.object(SETUP, 'pick', side_effect=[[0], [4]]), \
-                patch.object(SETUP, 'configure_many', side_effect=[SETUP.VerificationError(runtime), dict(readiness='verified')]) as verify, \
-                patch.object(SETUP, 'official_client_info', return_value=dict(path='/owned/claude', login_args=['auth', 'login'])), \
-                patch.object(SETUP.subprocess, 'run', return_value=subprocess.CompletedProcess([], 0)) as login, \
-                contextlib.redirect_stderr(io.StringIO()):
-            self.assertEqual(SETUP.wizard('/bin/masc', '/workspace', 10)['readiness'], 'verified')
-        select.assert_called_once()
-        self.assertEqual(verify.call_count, 2)
-        self.assertEqual(verify.call_args_list[0], verify.call_args_list[1])
-        self.assertEqual(login.call_args.args[0], ['/owned/claude', 'auth', 'login'])
 
     def test_observation_without_an_opening_is_unsupported(self):
         document = dict(schema='masc.onboarding_status.v1', scope='configuration_observation',
@@ -1412,19 +1354,19 @@ class VerifyThenPatchbay(unittest.TestCase):
     SETUP_ARGV = ['/bin/masc', 'setup', '--base-path', '/workspace', '--port', '8945', '--no-browser']
     PATCHBAY_ARGV = ['/bin/masc', 'dashboard', '--base-path', '/workspace', '--port', '8945', '--page', 'patchbay']
 
-    def walk(self, codes, picks=(), readiness='deferred'):
+    def walk(self, codes, picks=(), connected=False):
         with patch.object(SETUP, 'onboarding_status', return_value=self.STATE), \
                 patch.object(SETUP, 'workspace_port', return_value=8945) as connection, \
                 patch.object(SETUP, 'select_setup_server', return_value=8945) as owner, \
                 patch.object(SETUP, 'pick', side_effect=[[choice] for choice in picks]) as picker, \
                 patch.object(SETUP, 'workspace_check') as preflight, \
-                patch.object(SETUP, 'wizard', return_value=dict(readiness=readiness)) as models, \
+                patch.object(SETUP, 'connect_models', return_value=connected) as models, \
                 patch.object(SETUP, 'sandbox_journey', return_value=0) as sandbox, \
                 patch.object(SETUP, 'open_workspace') as opened, \
                 patch.object(SETUP.subprocess, 'run',
                              side_effect=[subprocess.CompletedProcess([], code) for code in codes]) as run, \
                 contextlib.redirect_stderr(io.StringIO()) as printed:
-            code = SETUP.journey('/bin/masc', None, 8945, 10, resume=True)
+            code = SETUP.journey('/bin/masc', None, 8945, resume=True)
         connection.assert_called_once_with('/bin/masc', '/workspace', 8945)
         owner.assert_called_once_with('/bin/masc', '/workspace', 8945, resume_existing=True)
         preflight.assert_not_called()
@@ -1448,12 +1390,10 @@ class VerifyThenPatchbay(unittest.TestCase):
         self.assertEqual(walked['code'], 0)
         self.assertEqual(walked['argvs'], [self.SETUP_ARGV])
         walked['picker'].assert_not_called()
-        walked['models'].assert_called_once_with('/bin/masc', '/workspace', 10, quick_model=None)
-        self.assertIn('saved model did not pass', walked['printed'])
-        self.assertIn('2 · Connect a model', walked['printed'])
-        # A model that passes on the screens goes on to the sandbox.
-        walked = self.walk([SETUP.SETUP_MODEL_FAILED], readiness='verified')
-        walked['sandbox'].assert_called_once_with('/bin/masc', '/workspace', 8945, timeout=10, quick_backend=None)
+        walked['models'].assert_called_once_with('/bin/masc', '/workspace', 8945, ask_first=True)
+        # A model that answers there goes on to the sandbox.
+        walked = self.walk([SETUP.SETUP_MODEL_FAILED], connected=True)
+        walked['sandbox'].assert_called_once_with('/bin/masc', '/workspace', 8945, quick_backend=None)
 
     def test_any_other_failure_offers_a_retry(self):
         walked = self.walk([1, 0, 0], picks=[0])
@@ -1472,26 +1412,26 @@ class VerifyThenPatchbay(unittest.TestCase):
             self.assertEqual(SETUP.onboarding_status('/bin/masc')['opening'], 'verify_then_patchbay')
 
 
-class PickWithNothingMarked(unittest.TestCase):
+class PickSeveral(unittest.TestCase):
     """`pick` with several rows allowed, the real one, in both of its input modes.
 
-    With nothing marked it answers the row under the cursor: the connection
-    pickers cannot act on "nothing".
+    Enter answers what is marked, and the row under the cursor when nothing
+    is: no caller can act on "nothing". An action row is answered, not marked.
     """
 
-    def test_numbered_enter_answers_the_first_row_and_shows_no_marks(self):
-        with patch.object(sys, 'stdin', io.StringIO('\n')), contextlib.redirect_stderr(io.StringIO()) as printed:
-            chosen = SETUP.pick('Title', ['first', 'second'], multiple=True)
-        self.assertEqual(chosen, [0])
-        self.assertNotIn('[x]', printed.getvalue())
-        self.assertNotIn('[ ]', printed.getvalue())
+    def test_a_typed_line_answers_the_marks_or_exactly_what_it_names(self):
+        for typed, marked, chosen in (('', (), [0]), ('', (0, 1), [0, 1]), ('2', (0, 1), [1]), ('2,3', (0,), [1, 2])):
+            with self.subTest(typed=typed, marked=marked), patch.object(sys, 'stdin', io.StringIO(typed + '\n')), \
+                    contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(SETUP.pick('Title', ['first', 'second', 'third'], multiple=True,
+                                            marked=marked, actions=(2,)), chosen)
 
-    def terminal(self, keys):
+    def terminal(self, keys, options=''):
         driver = ("import importlib.util, sys\n"
                   "spec = importlib.util.spec_from_file_location('setup', sys.argv[1])\n"
                   "module = importlib.util.module_from_spec(spec)\n"
                   "spec.loader.exec_module(module)\n"
-                  "chosen = module.pick('Title', ['first', 'second'], multiple=True)\n"
+                  "chosen = module.pick('Title', ['first', 'second', 'third'], multiple=True" + options + ")\n"
                   "print('RESULT', chosen, file=sys.stderr, flush=True)\n")
         pid, fd = pty.fork()
         if pid == 0:
@@ -1536,14 +1476,17 @@ class PickWithNothingMarked(unittest.TestCase):
     def test_a_terminal_that_unmarks_every_row_gets_the_row_under_the_cursor(self):
         self.assertEqual(self.terminal([self.SPACE, self.SPACE, self.DOWN, self.ENTER]), '[1]')
 
+    def test_enter_on_an_action_row_keeps_the_marks_and_space_does_not_mark_it(self):
+        options = ', marked=(0,), actions=(2,)'
+        self.assertEqual(self.terminal([self.ENTER], options), '[0]')
+        self.assertEqual(self.terminal([self.DOWN, self.DOWN, self.SPACE, self.ENTER], options), '[0, 2]')
+
 
 class InvalidWorkspaceDiagnostic(StepByStep):
     """An invalid check is named on screen, and every exit stays open.
 
-    `invalid` is not one condition. A dangling assignment is repaired by saving
-    a selection — runtime-default-set rewrites the staged file and that rewrite
-    is what publishes — while a dangling binding is refused ahead of it, because
-    validate_no_dangling_bindings is materialize_config's first check. Both
+    `invalid` is not one condition. A default that names nothing is repaired by
+    saving what Keepers call, and settings that cannot be read are not. Both
     reach this journey as the same string, so blocking on it would strand the
     repairable ones and close the only way to leave a broken workspace.
     """
@@ -1559,7 +1502,7 @@ class InvalidWorkspaceDiagnostic(StepByStep):
         with patch.object(SETUP, 'onboarding_status', return_value=self.broken()), \
                 patch.object(SETUP, 'pick', return_value=[2]), \
                 contextlib.redirect_stderr(errors):
-            SETUP.journey('masc', '/workspace', None, 30, resume=True)
+            SETUP.journey('masc', '/workspace', None, resume=True)
         self.assertIn('runtime_configuration', errors.getvalue())
         self.assertIn('unreadable', errors.getvalue())
 
@@ -1571,7 +1514,7 @@ class InvalidWorkspaceDiagnostic(StepByStep):
                 patch.object(SETUP, 'pick', return_value=[2]) as pick, \
                 patch.object(SETUP, 'open_workspace') as open_workspace, \
                 contextlib.redirect_stderr(io.StringIO()):
-            code = SETUP.journey('masc', '/workspace', None, 30, resume=True)
+            code = SETUP.journey('masc', '/workspace', None, resume=True)
         self.assertEqual(code, 0)
         open_workspace.assert_not_called()
         self.assertEqual(pick.call_args[0][0], '1 \u00b7 Your workspace')
@@ -1590,7 +1533,7 @@ class InvalidWorkspaceDiagnostic(StepByStep):
                 patch.object(SETUP, 'open_workspace', return_value=0) as open_workspace, \
                 patch.object(SETUP, 'pick') as pick, \
                 contextlib.redirect_stderr(errors):
-            code = SETUP.journey('masc', '/workspace', None, 30, resume=True)
+            code = SETUP.journey('masc', '/workspace', None, resume=True)
         self.assertEqual(code, 0)
         open_workspace.assert_called_once()
         pick.assert_not_called()
@@ -1613,7 +1556,7 @@ class InvalidWorkspaceDiagnostic(StepByStep):
                 patch.object(SETUP, 'open_workspace', return_value=0) as open_workspace, \
                 patch.object(SETUP, 'pick') as pick, \
                 contextlib.redirect_stderr(errors):
-            code = SETUP.journey('masc', '/workspace', None, 30, resume=True)
+            code = SETUP.journey('masc', '/workspace', None, resume=True)
         self.assertEqual(code, 0)
         open_workspace.assert_called_once_with('masc', '/workspace', 61372)
         pick.assert_not_called()
@@ -1626,57 +1569,10 @@ class InvalidWorkspaceDiagnostic(StepByStep):
         with patch.object(SETUP, 'onboarding_status', return_value=state), \
                 patch.object(SETUP, 'pick', return_value=[2]) as pick, \
                 contextlib.redirect_stderr(io.StringIO()):
-            code = SETUP.journey('masc', None, None, 30, resume=True)
+            code = SETUP.journey('masc', None, None, resume=True)
         self.assertEqual(code, 0)
         pick.assert_called_once()
 
-
-class FailedSaveReporting(StepByStep):
-    """A save that died in validation is not the operator deferring the step.
-
-    Both paths leave the wizard without a model connection, but only one of
-    them wrote anything. Reporting a saved workspace and exit 0 for the other
-    makes the last line the operator reads a false one.
-    """
-
-    def run_journey(self, wizard_result):
-        fresh = observation(None, (
-            ('workspace', 'needs_setup'),))
-        errors = io.StringIO()
-        with patch.object(SETUP, 'onboarding_status', return_value=fresh), \
-                patch.object(SETUP, 'pick', return_value=[0]), \
-                patch.object(SETUP, 'workspace_check', return_value={'base_path': '/workspace'}), \
-                patch.object(SETUP, 'workspace_port', return_value=8935), \
-                patch.object(SETUP, 'select_setup_server', return_value=8935), \
-                patch.object(SETUP, 'wizard', return_value=wizard_result), \
-                patch.object(SETUP.subprocess, 'run',
-                             return_value=subprocess.CompletedProcess([], 0)), \
-                contextlib.redirect_stderr(errors):
-            code = SETUP.journey('masc', '/workspace', None, 30, resume=True)
-        return code, errors.getvalue()
-
-    def test_failed_save_is_not_reported_as_saved(self):
-        code, errors = self.run_journey(
-            dict(configured=False, readiness='failed', base_path='/workspace'))
-        self.assertEqual(code, 1)
-        self.assertIn('was not saved', errors)
-        self.assertNotIn('workspace is saved', errors)
-
-    def test_deferred_step_still_reports_the_saved_workspace(self):
-        code, errors = self.run_journey(
-            dict(configured=False, readiness='deferred', base_path='/workspace'))
-        self.assertEqual(code, 0)
-        self.assertIn('workspace is saved', errors)
-
-    def test_usage_limited_save_goes_on_to_the_sandbox_step(self):
-        # The model was saved; only its check was declined for the account's
-        # usage. That is not the operator finishing later.
-        with patch.object(SETUP, 'sandbox_journey', return_value=0) as sandbox:
-            code, errors = self.run_journey(
-                dict(configured=True, readiness='usage_limited', base_path='/workspace'))
-        self.assertEqual(code, 0)
-        sandbox.assert_called_once()
-        self.assertNotIn('workspace is saved', errors)
 
 APPLE_ARGS = ['--sandbox-profile', 'microvm', '--microvm-backend', 'apple_container']
 
@@ -1695,109 +1591,23 @@ def actions_of(*ids):
 
 
 class OfficialClientLookup(unittest.TestCase):
-    """The wizard asks masc where a client runs from and looks for none itself,
-    so its list, its selection and the runtime's verification agree (#37747).
+    """Setup asks masc where a client runs from and how it signs in, and looks
+    for none itself, so step 2 and the runtime use the same program (#37747).
     """
 
-    def receipt(self, path, schema='masc.runtime_client_path.v1', code=0):
-        return completed(json.dumps(dict(schema=schema, client='claude-code', command='claude', path=path)), code)
-
-    def test_the_path_is_masc_s_answer(self):
-        with patch.object(SETUP.subprocess, 'run', return_value=self.receipt('/home/u/.local/bin/claude')) as run:
-            self.assertEqual(SETUP.official_client_path('/owned/masc', 'claude_code', 'claude'),
-                             '/home/u/.local/bin/claude')
-        self.assertEqual(run.call_args.args[0],
-                         ['/owned/masc', 'runtime-client-path', '--client', 'claude-code', '--command', 'claude'])
-        with patch.object(SETUP.subprocess, 'run', return_value=self.receipt(None)):
-            self.assertIsNone(SETUP.official_client_path('/owned/masc', 'claude_code', 'claude'))
-
-    def test_an_http_connection_asks_nothing(self):
-        with patch.object(SETUP.subprocess, 'run') as run:
-            self.assertIsNone(SETUP.official_client_path('/owned/masc', 'openai_compatible', ''))
-            self.assertIsNone(SETUP.official_client_path('/owned/masc', 'ollama', 'ollama'))
-        run.assert_not_called()
-
-    def test_an_answer_that_is_not_the_lookup_s_is_an_error_not_an_absence(self):
-        for broken in (self.receipt(None, code=1), self.receipt(None, schema='other'), completed('not json')):
-            with self.subTest(stdout=broken.stdout, code=broken.returncode), \
-                    patch.object(SETUP.subprocess, 'run', return_value=broken), \
-                    self.assertRaises(SETUP.SetupError):
-                SETUP.official_client_path('/owned/masc', 'claude_code', 'claude')
-
-    def test_sign_in_uses_only_the_matching_lookup_and_the_path_it_returns(self):
-        row = dict(id='account.one', protocol='claude-code', command='claude')
-        inventory = dict(runtimes=[row])
-        receipt = dict(path='/vendor/claude', client='claude-code', command='claude',
-                       schema='masc.runtime_client_path.v1', login_args=['auth', 'login'])
-        def command(**changes):
-            result = completed(json.dumps(dict(receipt, **changes)))
-            with patch.object(SETUP.subprocess, 'run', return_value=result):
-                return SETUP.login_command('/owned/masc', row['id'], [], inventory)
-        self.assertEqual(command(), ['/vendor/claude', 'auth', 'login'])
-        self.assertIsNone(command(path=None))
-        self.assertIsNone(command(login_args=None))
-        self.assertIsNone(command(login_args='login'))
-        self.assertIsNone(command(login_args=[None]))
-        with self.assertRaises(SETUP.SetupError):
-            command(client='codex')
-        with self.assertRaises(SETUP.SetupError):
-            command(command='other')
-        with self.assertRaises(SETUP.SetupError):
-            command(path='relative/claude')
-
-    def test_one_lookup_per_distinct_choice_and_command_in_one_inventory(self):
-        rows = [dict(id='account%d' % n, display_name='Claude', protocol='claude-code',
-                     origin='runtime_config', command='claude', setup_support='new_connection')
-                for n in range(12)]
-        rows.append(dict(rows[0], id='other', command='/custom/claude'))
-        inventory = dict(runtimes=[], integrations=rows)
-        with patch.object(SETUP, 'official_client_path', side_effect=lambda _, choice, cmd: '/vendor/' + choice) as lookup:
-            first = SETUP.connection_sources('/owned/masc', inventory)
-            self.assertEqual(lookup.call_count, 3)
-            self.assertEqual(len([row for row in first if row['choice'] == 'claude_code']), 13)
-            SETUP.connection_sources('/owned/masc', inventory)
-            self.assertEqual(lookup.call_count, 6)
-
-    def test_the_list_says_what_the_lookup_found(self):
-        inventory = dict(runtimes=[], integrations=[
-            dict(id='claude-code', display_name='Claude Code', protocol='claude-code', command='claude',
-                 origin='runtime_config', setup_support='new_connection')])
-        for codex_path in (None, '/home/u/.local/bin/codex'):
-            with self.subTest(codex_path=codex_path):
-                located = {('claude_code', 'claude'): '/home/u/.local/bin/claude',
-                           ('codex', 'codex'): codex_path}
-                with patch.object(SETUP, 'official_client_path',
-                                  side_effect=lambda binary, choice, command: located[(choice, command)]):
-                    sources = SETUP.connection_sources('/owned/masc', inventory)
-                claude = next(source for source in sources if source['choice'] == 'claude_code')
-                self.assertEqual(claude['command_path'], '/home/u/.local/bin/claude')
-                self.assertIn('CLI found', SETUP.source_label(claude))
-                codex = [source for source in sources if source['choice'] == 'codex']
-                if codex_path is None:
-                    self.assertEqual(codex, [])
-                else:
-                    self.assertEqual(len(codex), 1)
-                    self.assertEqual(codex[0]['command_path'], codex_path)
-                    self.assertIn('CLI found', SETUP.source_label(codex[0]))
-                claude['command_path'] = None
-                self.assertIn('CLI needs installation', SETUP.source_label(claude))
-
     @unittest.skipUnless(BINARY, 'requires CI-built native executable')
-    def test_sign_in_uses_the_installed_adapters_without_starting_the_client(self):
+    def test_every_client_step_2_signs_in_has_a_program_and_a_way_to_sign_in(self):
         with tempfile.TemporaryDirectory() as home:
-            executable = Path(home) / 'owned wrapper'
-            executable.write_text('#!/bin/sh\nexit 1\n')
-            executable.chmod(0o700)
-            for choice, args in [('claude_code', ['auth', 'login']),
-                                 ('codex', ['login', '--device-auth']),
-                                 ('mistral_vibe', ['--setup']),
-                                 ('kimi_acp', ['login']),
-                                 ('antigravity_acp', [])]:
-                with self.subTest(choice=choice):
-                    row = dict(id='one', setup_choice=choice, command=str(executable),
-                               protocol=SETUP.CHOICES[choice][0], official_login=True)
-                    self.assertEqual(SETUP.login_command(BINARY, row['id'], [], dict(runtimes=[row])),
-                                     [str(executable), *args])
+            tools = Path(home) / 'tools'
+            tools.mkdir()
+            for client, program, arguments in (
+                    ('claude-code', 'claude', ['auth', 'login']), ('codex', 'codex', ['login', '--device-auth']),
+                    ('mistral-vibe', 'vibe-acp', ['--setup']), ('kimi-code', 'kimi', ['login']),
+                    ('antigravity', 'agy', [])):
+                (tools / program).write_text('#!/bin/sh\nexit 1\n')
+                (tools / program).chmod(0o700)
+                with self.subTest(client=client), patch.dict(os.environ, HOME=home, PATH=str(tools) + ':/usr/bin:/bin'):
+                    self.assertEqual(SETUP.client_program(BINARY, client), (str(tools / program), arguments))
 
     @unittest.skipUnless(BINARY, 'requires CI-built native executable')
     def test_masc_finds_the_client_the_shell_has_not_yet(self):
@@ -1832,95 +1642,34 @@ class OfficialClientLookup(unittest.TestCase):
                               'a custom name is not looked for in the vendor directory')
 
 
-    @unittest.skipUnless(BINARY, 'requires CI-built native executable')
-    def test_a_subcommand_spawns_the_client_the_lookup_finds(self):
-        """The web setup path hands a configured command to these subcommands,
-        which spawn it. With ~/.local/bin off PATH the spawn used to fail as
-        "not found"; the fake client publishes its own effort metadata."""
-        with tempfile.TemporaryDirectory() as home:
-            marker = Path(home, 'spawned')
-            client = Path(home, '.local/bin/codex')
-            client.parent.mkdir(parents=True)
-            client.write_text('''#!/usr/bin/env python3
-import json, os, pathlib, sys
-(pathlib.Path(os.environ['HOME']) / 'spawned').write_text('spawned')
-for line in sys.stdin:
-    request = json.loads(line)
-    method = request['method']
-    if method == 'initialized': continue
-    if method == 'initialize': result = {'userAgent':'journey-fixture/1'}
-    elif method == 'account/read': result = {'account':{'type':'apiKey'}, 'requiresOpenaiAuth':True}
-    elif method == 'model/list': result = {'data':[{
-        'id':'journey-ui-id', 'model':'journey-model', 'displayName':'Journey model', 'isDefault':True,
-        'supportedReasoningEfforts':[
-            {'reasoningEffort':'medium', 'description':'Everyday tasks'},
-            {'reasoningEffort':'future-effort', 'description':'New account-specific level'}],
-        'defaultReasoningEffort':'future-effort'}], 'nextCursor':None}
-    else: raise AssertionError('unexpected operation ' + method)
-    print(json.dumps({'id':request['id'],'result':result}), flush=True)
-''')
-            client.chmod(0o700)
-            env = dict(os.environ, HOME=home, PATH='/usr/bin:/bin')
-            env.pop('CODEX_INSTALL_DIR', None)
-            workspace = Path(home, 'workspace')
-            workspace.mkdir()
-            result = subprocess.run([BINARY, 'runtime-codex-models', '--base-path', str(workspace),
-                                     '--cli-path', 'codex'],
-                                    env=env, cwd=home, capture_output=True, text=True, timeout=60)
-            self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertTrue(marker.is_file(),
-                            'masc did not spawn the client in the vendor directory: ' + result.stderr)
-            receipt = json.loads(result.stdout)
-            self.assertEqual(receipt['models'][0]['id'], 'journey-model')
-            self.assertEqual(receipt['models'][0]['supported_reasoning_efforts'],
-                             ['medium', 'future-effort'])
-            self.assertEqual(receipt['models'][0]['default_reasoning_effort'], 'future-effort')
-
-
 class QuickSetup(unittest.TestCase):
-    """One screen, then straight through: workspace, Claude Code, sandbox, Patchbay.
+    """One screen for the workspace and the sandbox, then the models, then the Patchbay.
 
     A fresh Mac asked eleven questions before its first reply (2026-09-15).
-    The plan is offered only where it has a model to go to, and every step
+    The plan is offered only where it has a sandbox to go to, and every step
     that cannot decide on its own hands back to the screen that step already has.
     """
 
-    def test_without_claude_code_there_is_no_plan(self):
-        with patch.object(SETUP, 'official_client_path', return_value=None) as located, \
-                patch.object(SETUP, 'sandbox_catalog') as catalog:
-            self.assertIsNone(SETUP.quick_plan('masc'))
-        located.assert_called_once_with('masc', 'claude_code', 'claude')
-        catalog.assert_not_called()
-
-    def test_a_lookup_that_cannot_run_offers_no_plan(self):
-        with patch.object(SETUP, 'official_client_path', side_effect=SETUP.SetupError('no masc')), \
-                patch.object(SETUP, 'sandbox_catalog') as catalog:
-            self.assertIsNone(SETUP.quick_plan('masc'))
-        catalog.assert_not_called()
-
     def test_the_plan_goes_to_apple_container_wherever_the_host_supports_it(self):
         catalog = sandbox_catalog_of(sandbox_row('apple_container', 'missing_prerequisite'))
-        with patch.object(SETUP, 'official_client_path', return_value='/bin/claude'), \
-                patch.object(SETUP.subprocess, 'run', return_value=completed(json.dumps(catalog))) as run:
+        with patch.object(SETUP.subprocess, 'run', return_value=completed(json.dumps(catalog))) as run:
             plan = SETUP.quick_plan('masc')
         run.assert_called_once()
         self.assertEqual(run.call_args.args[0], ['masc', 'sandbox-catalog', '--backend', 'apple_container'])
-        self.assertEqual(plan, dict(model='claude-sonnet-5-5', sandbox='apple_container', sandbox_ready=False))
+        self.assertEqual(plan, dict(sandbox='apple_container', sandbox_ready=False))
 
-    def test_elsewhere_the_plan_takes_a_running_docker_or_leaves_the_sandbox_to_step_3(self):
+    def test_elsewhere_the_plan_takes_a_running_docker_and_there_is_none_without_it(self):
         unsupported = sandbox_row('apple_container', 'unsupported_host')
-        for docker, expected in ((sandbox_row('docker', 'service_ready'), 'docker'),
+        for docker, expected in ((sandbox_row('docker', 'service_ready'), dict(sandbox='docker', sandbox_ready=True)),
                                  (sandbox_row('docker', 'probe_failed'), None)):
-            with patch.object(SETUP, 'official_client_path', return_value='/bin/claude'), \
-                    patch.object(SETUP, 'sandbox_catalog', side_effect=[
-                        sandbox_catalog_of(unsupported), sandbox_catalog_of(docker)]) as catalog:
-                self.assertEqual(SETUP.quick_plan('masc')['sandbox'], expected)
+            with patch.object(SETUP, 'sandbox_catalog', side_effect=[
+                    sandbox_catalog_of(unsupported), sandbox_catalog_of(docker)]) as catalog:
+                self.assertEqual(SETUP.quick_plan('masc'), expected)
             self.assertEqual([call.kwargs['backend'] for call in catalog.call_args_list],
                              ['apple_container', 'docker'])
 
     def test_an_unreadable_sandbox_catalog_offers_no_plan(self):
-        with patch.object(SETUP, 'official_client_path', return_value='/bin/claude'), \
-                patch.object(SETUP, 'sandbox_catalog', side_effect=SETUP.SetupError('unreadable')):
+        with patch.object(SETUP, 'sandbox_catalog', side_effect=SETUP.SetupError('unreadable')):
             self.assertIsNone(SETUP.quick_plan('masc'))
 
     def journey(self, choices, plan):
@@ -1930,89 +1679,34 @@ class QuickSetup(unittest.TestCase):
                 patch.object(SETUP, 'workspace_check', return_value=dict(base_path='/workspace')), \
                 patch.object(SETUP, 'workspace_port', return_value=8945), \
                 patch.object(SETUP, 'select_setup_server', return_value=8945), \
-                patch.object(SETUP, 'wizard', return_value=dict(readiness='verified')) as models, \
+                patch.object(SETUP, 'connect_models', return_value=True) as models, \
                 patch.object(SETUP, 'sandbox_journey', return_value=0) as sandbox, \
                 patch.object(SETUP.subprocess, 'run', return_value=subprocess.CompletedProcess([], 0)), \
-                contextlib.redirect_stderr(io.StringIO()) as errors:
-            code = SETUP.journey('/bin/masc', None, 8945, 10)
-        return code, picker, models, sandbox, errors.getvalue()
+                contextlib.redirect_stderr(io.StringIO()):
+            code = SETUP.journey('/bin/masc', None, 8945)
+        return code, picker, models, sandbox
 
-    def test_quick_setup_is_one_question_before_the_patchbay(self):
-        plan = dict(model='claude-sonnet-5', sandbox='apple_container', sandbox_ready=False)
-        code, picker, models, sandbox, errors = self.journey([[0]], plan)
+    PLAN = dict(sandbox='apple_container', sandbox_ready=False)
+
+    def test_quick_setup_is_one_question_beside_the_models(self):
+        code, picker, models, sandbox = self.journey([[0]], self.PLAN)
         self.assertEqual(code, 0)
         self.assertEqual([call.args[0] for call in picker.call_args_list], ['Quick setup'])
-        models.assert_called_once_with('/bin/masc', '/workspace', 10, quick_model='claude-sonnet-5')
-        sandbox.assert_called_once_with('/bin/masc', '/workspace', 8945, timeout=10, quick_backend='apple_container')
-        self.assertIn('Claude Code / claude-sonnet-5', errors)
-        self.assertNotIn('Voice', errors)
-        self.assertIn('Patchbay', errors)
+        models.assert_called_once_with('/bin/masc', '/workspace', 8945, ask_first=False)
+        sandbox.assert_called_once_with('/bin/masc', '/workspace', 8945, quick_backend='apple_container')
 
     def test_choosing_each_step_is_the_journey_as_it_was(self):
-        plan = dict(model='claude-sonnet-5', sandbox='apple_container', sandbox_ready=False)
-        code, picker, models, sandbox, _ = self.journey([[1], [0]], plan)
+        code, picker, models, sandbox = self.journey([[1], [0]], self.PLAN)
         self.assertEqual(code, 0)
         self.assertEqual([call.args[0] for call in picker.call_args_list], ['Quick setup', '1 \u00b7 Your workspace'])
-        models.assert_called_once_with('/bin/masc', '/workspace', 10, quick_model=None)
-        sandbox.assert_called_once_with('/bin/masc', '/workspace', 8945, timeout=10, quick_backend=None)
+        models.assert_called_once_with('/bin/masc', '/workspace', 8945, ask_first=False)
+        sandbox.assert_called_once_with('/bin/masc', '/workspace', 8945, quick_backend=None)
 
     def test_finishing_later_from_the_plan_writes_nothing(self):
-        plan = dict(model='claude-sonnet-5', sandbox=None, sandbox_ready=False)
-        code, picker, models, sandbox, _ = self.journey([[2]], plan)
+        code, _, models, sandbox = self.journey([[2]], self.PLAN)
         self.assertEqual(code, 0)
         models.assert_not_called()
         sandbox.assert_not_called()
-
-    def test_the_quick_model_skips_both_connection_screens_and_is_still_checked(self):
-        runtime = 'fixture.native-model'
-        spec = dict(choice='claude_code', command='/owned/claude', model='claude-sonnet-5',
-                    max_context=200000, tools=True, streaming=False)
-        with patch.object(SETUP, 'render', return_value=(runtime, b'', b'')), \
-                patch.object(SETUP, 'configured_inventory', return_value=dict(runtimes=[], setup_revision='a' * 64)), \
-                patch.object(SETUP, 'quick_connection', return_value=([runtime], [spec], {runtime: 'Claude Code / claude-sonnet-5'})), \
-                patch.object(SETUP, 'select_connections') as screens, \
-                patch.object(SETUP, 'pick') as picker, \
-                patch.object(SETUP, 'configure_many', return_value=dict(readiness='verified')) as verify, \
-                contextlib.redirect_stderr(io.StringIO()):
-            result = SETUP.wizard('/bin/masc', '/workspace', 10, quick_model='claude-sonnet-5')
-        self.assertEqual(result['readiness'], 'verified')
-        screens.assert_not_called()
-        picker.assert_not_called()
-        self.assertEqual(verify.call_args.args[3], [runtime])
-        self.assertTrue(verify.call_args.kwargs['verify'])
-
-    def test_a_quick_model_that_fails_its_check_goes_back_to_the_screens_once(self):
-        runtime = 'fixture.native-model'
-        spec = dict(choice='claude_code', command='/owned/claude', model='claude-sonnet-5',
-                    max_context=200000, tools=True, streaming=False)
-        chosen = ([runtime], [spec], {runtime: 'Claude Code / claude-sonnet-5'})
-        with patch.object(SETUP, 'render', return_value=(runtime, b'', b'')), \
-                patch.object(SETUP, 'configured_inventory', return_value=dict(runtimes=[], setup_revision='a' * 64)), \
-                patch.object(SETUP, 'quick_connection', return_value=chosen) as quick, \
-                patch.object(SETUP, 'select_connections', return_value=([runtime], [spec], dict(chosen[2]))) as screens, \
-                patch.object(SETUP, 'pick', side_effect=[[2], [0]]), \
-                patch.object(SETUP, 'configure_many', side_effect=[SETUP.VerificationError(runtime), dict(readiness='verified')]), \
-                contextlib.redirect_stderr(io.StringIO()):
-            result = SETUP.wizard('/bin/masc', '/workspace', 10, quick_model='claude-sonnet-5')
-        self.assertEqual(result['readiness'], 'verified')
-        quick.assert_called_once()
-        screens.assert_called_once()
-
-    def test_the_quick_connection_needs_claude_code_and_the_model_in_its_catalog(self):
-        claude = dict(choice='claude_code', label='Claude Code')
-        with patch.object(SETUP, 'connection_sources', return_value=[]), contextlib.redirect_stderr(io.StringIO()):
-            self.assertIsNone(SETUP.quick_connection('masc', {}, 10, None, 'claude-sonnet-5'))
-        with patch.object(SETUP, 'connection_sources', return_value=[claude]), \
-                patch.object(SETUP, 'prepare_connection', side_effect=lambda _binary, source, _: source), \
-                patch.object(SETUP, 'source_models', return_value=([dict(id='claude-opus-5-5')], 'catalog')), \
-                contextlib.redirect_stderr(io.StringIO()):
-            self.assertIsNone(SETUP.quick_connection('masc', {}, 10, None, 'claude-sonnet-5'))
-        with patch.object(SETUP, 'connection_sources', return_value=[claude]), \
-                patch.object(SETUP, 'prepare_connection', side_effect=lambda _binary, source, _: source), \
-                patch.object(SETUP, 'source_models', return_value=([dict(id='claude-sonnet-5')], 'catalog')), \
-                patch.object(SETUP, 'resolve_model_spec', return_value=('rid', dict(model='claude-sonnet-5'))):
-            self.assertEqual(SETUP.quick_connection('masc', {}, 10, None, 'claude-sonnet-5'),
-                             (['rid'], [dict(model='claude-sonnet-5')], {'rid': 'Claude Code / claude-sonnet-5'}))
 
     def quick_sandbox(self, catalogs, actions, which, outcome='commands_completed_recheck_required'):
         with patch.object(SETUP, 'sandbox_catalog', side_effect=catalogs) as catalog, \
@@ -2065,7 +1759,7 @@ class QuickSetup(unittest.TestCase):
         with patch.object(SETUP, 'quick_sandbox', return_value=None), \
                 patch.object(SETUP, 'select_sandbox', return_value=None) as screen, \
                 contextlib.redirect_stderr(io.StringIO()):
-            self.assertEqual(SETUP.sandbox_journey('/bin/masc', '/workspace', 8945, timeout=10, quick_backend='apple_container'), 0)
+            self.assertEqual(SETUP.sandbox_journey('/bin/masc', '/workspace', 8945, quick_backend='apple_container'), 0)
         screen.assert_called_once_with('/bin/masc', '/workspace', port=8945)
 
 

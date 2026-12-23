@@ -85,7 +85,7 @@ val settle :
     record, or [None] for an [Unsaved] session. [holding] replaces what the
     record says the session holds, as {!Store.settle_holding} does. *)
 
-val fails_as : t -> Store.recovery_failure -> unit
+val fails_as : t -> Store.failure -> unit
 (** What a failure from here on is recorded as, until another call says
     otherwise. A new claim fails as [Transport_interrupted]. A write the store
     refused stays [State_persistence_failed]: the client returns the refusal
@@ -101,8 +101,8 @@ val run :
   (unit -> ('a, Agent_core.Error.t) result) ->
   ('a, Agent_core.Error.t) result
 (** Runs the turn that holds the claim. A turn that returns an error or raises
-    before the claim has ended gives it up: a failure that can pass is
-    released, and any other waits for recovery ({!Store.failure_disposition}).
+    before the claim has ended gives it up: a {!Store.Transient} failure is
+    released, and a {!Store.Recovery} waits for the next claim to start over.
     A returned error gives it up as {!fails_as} last said. An owner's stop
     counts as [Owner_stopped_turn], also when another exception carries it,
     and any other [Cancelled] as [Transport_interrupted]. Any other exception
@@ -128,8 +128,8 @@ val restart_after_size_refusal :
 (** For a smaller retry in the same run. The attempt that was refused for its
     size left a recovery. A Codex or Claude Code turn that finds one starts
     over with the least it can send
-    ({!Store.Superseding_bootstrap_floor_exceeded}). Resolving it as
-    [Restart_fresh] first lets the retry start over with the range it was cut
-    to. When that cannot be written, the retry sends the least. A refusal
+    ({!Store.Superseding_bootstrap_floor_exceeded}). {!Store.restart_fresh}
+    first lets the retry start over with the range it was cut to. When that
+    cannot be written, the retry sends the least. A refusal
     after a tool effect ([Effect_fenced]) is not retried in the same run and
     is left as it is. *)

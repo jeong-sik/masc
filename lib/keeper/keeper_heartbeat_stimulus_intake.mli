@@ -45,7 +45,6 @@ type stimulus_intake_result =
   | Stimulus_ask_missing of string (** Missing Ask ID. *)
   | Stimulus_ask_not_answered of string (** Open or withdrawn Ask ID. *)
   | Stimulus_fork_unavailable of string * string
-  | Stimulus_job_unavailable of Keeper_owned_job_identity.Job_id.t * Keeper_owned_job_store.error
   | Stimulus_completion_rejection_obsolete
   | Stimulus_completion_rejection_retry_later of string
   | Stimulus_invalid_verdict of string
@@ -60,9 +59,7 @@ val classify_pending_board_event_result
     renders [stim] into zero-or-one pending board events, reading every store
     through the intake's own [config]. An unavailable posts source
     returns [Stimulus_board_unavailable]; established absence is logged,
-    counted and returned as an empty observation. Original job
-    completions instead require the canonical owner and return
-    [Stimulus_job_unavailable] for retention on any source read failure. *)
+    counted and returned as an empty observation. *)
 val pending_board_events_of_stimulus_result
   :  config:Workspace_utils.config
   -> meta_after_triage:keeper_meta
@@ -76,7 +73,6 @@ type event_queue_intake_error =
   | Connector_item_missing of string (** Missing event ID, not a whole-store failure. *)
   | Ask_read_failed of Keeper_ask_store.read_error
   | Fork_result_unavailable of string * string
-  | Job_result_unavailable of Keeper_owned_job_identity.Job_id.t * Keeper_owned_job_store.error
   | Completion_rejection_read_failed of string
   | Invalid_verdict of string
 

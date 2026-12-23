@@ -93,9 +93,6 @@ type failure_class =
   | Transcript_corruption
   (** Stored history failed admission. Nothing was dispatched, and retry is
       forbidden until an operator resets the checkpoint. *)
-  | Official_client_recovery_required
-  (** The durable official-client session refused a local claim and stays
-      held until an operator resolves its recovery. *)
   | Official_client_session_refused of Keeper_official_client_session_refusal.t
   (** An official-client runtime refused the turn before dispatch because of
       the state of its vendor session, not because of a setting (#38402). *)

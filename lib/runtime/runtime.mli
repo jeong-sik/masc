@@ -35,11 +35,12 @@ type config_commit_error =
 (** What a config commit did to the exact-output registry. *)
 type exact_output_registry_application =
   | Exact_output_registry_replaced
-      (** A registry rebuilt from the committed text was published with the
+      (** A registry built from the committed text was published with the
           write. *)
-  | Exact_output_registry_unpublished
-      (** No registry was published, and a commit does not publish the first
-          one: exact lanes stay unavailable until a restart publishes one. *)
+  | Exact_output_registry_unpublished of { reason : string option }
+      (** None is published. [reason] is why the server cannot build one from
+          the committed text, now or at its next boot. [None] leaves nothing to
+          say: the text has no internal job, or this process runs none. *)
   | Exact_output_registry_kept of
       { reason : Runtime_exact_output_registry.publication_error }
       (** The committed text does not rebuild the registry and neither did
@@ -157,9 +158,7 @@ val config_lock_warning_of_yojson : Yojson.Safe.t -> (config_lock_warning, strin
 
 (** The [commit] object of the server's answer to a runtime.toml save: the
     commit's identity, durability and lock warnings, without the
-    configuration text. The server writes it and the TUI and CLI read it back
-    through this one codec. A setup batch answer writes a shorter commit
-    object of its own, with warning codes and no details. *)
+    configuration text. *)
 module Config_commit_wire : sig
   type t = private
     { source_revision : config_source_revision
@@ -560,11 +559,6 @@ module For_testing : sig
       credential refusal table ({!Runtime_credential_refusal}). That table is
       keyed by credential, so every case on one fixture credential shares it. *)
 
-  val with_config_lock_observed_with_release_failure :
-    release_failure:File_lock_eio.durable_lock_error -> runtime_config_path:string ->
-    (unit -> 'a) -> ('a config_lock_receipt, string) result
-  (** Real writer lock and journal admission, with an injected release result. *)
-
   val with_config_lock_with_journal_sync_parent :
     sync_parent:(string -> unit) -> runtime_config_path:string ->
     (unit -> unit) -> (unit, string) result
@@ -653,6 +647,11 @@ val startup_report_to_yojson : unit -> Yojson.Safe.t
 val jobs : unit -> Runtime_schema.exact_output_lane_decl list
 (** The internal jobs of the loaded file. A job does not call the runtimes of a
     step whose model cannot do it. *)
+
+val called_by_jobs : Runtime_schema.config -> (string * string list) list
+(** The same for settings nobody runs yet: each job by its
+    {!Runtime_schema.exact_lane_key}, with the runtimes a server that comes up
+    on them can call for it. *)
 
 val runtimes_and_media : unit -> t list * Runtime_schema.media_overrides
 (** Atomically consistent snapshot of configured runtimes plus optional
@@ -964,11 +963,9 @@ val get_runtime_by_id : string -> t option
     fail fast rather than silently substituting the default. *)
 
 val temperature_of_runtime_id : string -> float option
-(** Per-model [temperature] override ([models.<id>.temperature] in runtime.toml)
-    for the model bound to runtime [id], or [None] when the id is not configured
-    or the model leaves it unset.  Consumed by
-    {!Runtime_inference.resolve_temperature}: a keeper turn uses this value when
-    set and its caller fallback ([turn] temperature) otherwise. *)
+(** {!Runtime_instance.temperature_of_runtime} of the runtime with that id, and
+    [None] for an id that is not configured. A Keeper turn sends it, and its
+    own default ([turn] temperature) when there is none. *)
 
 val reasoning_effort_of_runtime_id : string -> Llm_provider.Reasoning_effort.t option
 (** Per-model [reasoning-effort] from runtime.toml, or [None] when unset or
@@ -1060,9 +1057,13 @@ val save_config_text :
     are synchronously converged even when parent-directory fsync fails; that
     durability-uncertain case returns an [Ok] receipt carrying
     [Durability_unconfirmed], because the replacement is already visible. A
-    fully durable replacement returns an [Ok] receipt carrying [Durable]. Before exact-output registry bootstrap,
-    the same write-stage rules apply to the runtime cache while the registry
-    remains unpublished.
+    fully durable replacement returns an [Ok] receipt carrying [Durable]. While
+    no registry is published, the same write-stage rules apply to the runtime
+    cache, and a server then builds its first registry from the committed text
+    ({!install_first_registry}).
+
+    The first text that loads ends the wait of a server whose boot had none it
+    could use ({!enter_setup_required}).
 
     Refused when the text leaves a Fusion preset seat, enabled or not, naming
     a route a run cannot resolve in the text, unless that seat (same preset,
@@ -1118,15 +1119,17 @@ val edit_models :
     does. Read, comparison and commit share the config write lock. No change
     at all loads the file as it is now, so an edit made by hand takes effect. *)
 
-val connect_account :
+val connect_accounts :
   ?runtime_config_path:string ->
   expected_source_revision:string ->
   (Runtime_schema.config ->
-  (Runtime_models_edit.connection, Runtime_models_edit.refusal list) result) ->
-  (models_edit * Runtime_schema.provider, models_edit_error) result
-(** {!edit_models} for an account the file does not have, which it answers
-    with. The account is made from the settings read under the lock, so its
-    name is free there. *)
+  (Runtime_models_edit.connection, Runtime_models_edit.refusal list) result)
+  list ->
+  Runtime_models_edit.change list ->
+  (models_edit * Runtime_schema.provider list, models_edit_error) result
+(** {!edit_models} with accounts the file does not have, which it connects
+    before the changes and answers with. Each is made from the settings read
+    under the lock, so its name is free there. *)
 
 type asked_step =
   { account : string  (** The account the step calls first. *)
@@ -1163,6 +1166,26 @@ val set_api_concurrency_if_revision :
 (** Change the declared allowance for all capped HTTP bindings sharing the
     runtime's admission endpoint. The configuration revision is checked at
     commit before replacing the file and publishing the scheduler allowance. *)
+
+(** How a server makes the exact-output registry while none is published, as
+    after a boot with a file it could build none from. Each says in [Error] why
+    there can be none. *)
+type first_registry =
+  { left_out :
+      runtimes:t list
+      -> turned_off_ids:string list
+      -> lanes:Runtime_schema.exact_output_lane_decl list
+      -> (string list, string) result
+    (** The slots a registry built from these would go without, in words. It
+        publishes nothing: {!preview_config_text} asks it. *)
+  ; publish : unit -> (unit, string) result
+    (** Build one from the loaded text and publish it. A commit runs it under
+        the config write lock, once its text is loaded. *)
+  }
+
+val install_first_registry : first_registry -> unit
+(** A process that installs none runs no internal job, and its commits leave the
+    registry unpublished. *)
 
 val install_config_commit_observer : (runtime_config_path:string -> unit) -> unit
 (** Install the process-wide observer every {!commit_config_text_locked}
@@ -1240,8 +1263,9 @@ val validate_config_text :
 val preview_config_text :
   ?runtime_config_path:string -> string -> (string list, string) result
 (** Run the same save precondition as {!validate_config_text}. On success,
-    report exact-output slot omissions or an unapplied registry plan as
-    operator-facing warnings. The preview never writes or publishes. *)
+    say in words which exact-output slots the save would leave out, or why the
+    internal jobs would not follow the text. The preview never writes or
+    publishes. *)
 
 val set_runtime_id_for_keeper :
   ?runtime_config_path:string ->

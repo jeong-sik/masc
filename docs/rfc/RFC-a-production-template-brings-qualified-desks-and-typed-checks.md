@@ -51,10 +51,9 @@ related: ["patchbay-stages-first-class-modules-across-bays", "keeper-group-is-a-
 - 결정론 검사(빌드, 타입 검사, 브라우저 검사)를 Keeper 가 자기 작업 폴더에서 돌리면 결과는 Keeper 의 글로 남는다. 어떤 트리를 어떤 하네스로 검사했는지도 Keeper 가 정한다.
 - 도구 잭은 `called`, `succeeded`, `failed` 셋이다(`lib/patchbay_stage/patchbay_first_class.ml:327-329`). 도구 실행이 실패했는지를 말할 뿐, 검사가 무엇을 통과하지 못했는지는 말하지 않는다.
 
-### 1.4 masc 가 이미 가진 세 부품
+### 1.4 masc 가 이미 가진 두 부품
 
 - **제출 때 파일을 잡아 둔다.** Task 를 제출할 때 `artifact:<경로>` 증거는 그 순간의 파일을 사본으로 남긴다. 텍스트는 64 MiB 까지 받고, 큰 것은 내용 주소 블롭 저장소에 통째로 둔다(`lib/workspace/workspace_verification_store.mli:28-60`, `text_artifact_max_bytes`).
-- **격리 작업.** `keeper_job_start` 는 명령을 따로 띄운 Docker 에서 돌린다. 네트워크도, Keeper 신원도, 작업 폴더 마운트도 없다. 체크섬을 확인한 입력 사본만 들어간다(`config/tools/keeper_job_start.toml`). 이미지 내용 식별자를 고정해 두고(`lib/keeper/keeper_owned_job_backend.mli` `preparation`), 끝나면 그 Keeper 를 깨운다(`lib/keeper_runtime/keeper_event_stimulus.ml` `Owned_job_completed`).
 - **원격 실행.** 원격 SSH 프로필 Keeper 의 도구는 runtime.toml 의 `[exec.ssh.endpoints.<이름>]` 상자에서 돈다. masc 는 OpenSSH 로 상자의 실행 shim 을 부르고 결과를 받는다(`lib/keeper/keeper_sandbox_remote.mli` `Openssh`). 어느 상자를 쓸지는 Keeper 선언의 `remote_endpoint` 가 정한다(`lib/keeper/keeper_sandbox_ssh.mli`).
 
 ### 1.5 고리 규칙
@@ -66,7 +65,7 @@ related: ["patchbay-stages-first-class-modules-across-bays", "keeper-group-is-a-
 ### 1.6 Keeper 프로필
 
 - Keeper 는 Docker, microVM, 원격 SSH 세 프로필 가운데 하나로 돈다. 호스트에서 바로 도는 갈래는 없다(`lib/keeper_types_profile_sandbox/keeper_types_profile_sandbox.mli`).
-- 워크스페이스에 Docker 가 없을 수 있다. 지금 격리 작업은 Docker 프로필 Keeper 만 부를 수 있다(`lib/keeper/keeper_owned_job_backend.ml` `prepare`).
+- 워크스페이스에 Docker 가 없을 수 있다.
 - microVM 손님은 Keeper 이름으로 볼륨과 네트워크를 갖는다(`lib/keeper/keeper_sandbox_microvm.mli`). Keeper 없이 도는 microVM 은 없다.
 
 ## 2. 문제
@@ -228,7 +227,7 @@ steps = ["schema", "render", "text-overlap", "provenance"]   # 이 검사가 낼
   - 작업이 끝나면 부른 Keeper 를 깨운다.
 - Keeper 는 명령도, 하네스도 고르지 못한다. 고르는 것은 그룹이 정한 정의 가운데 어느 것을 부를지와 무엇을 검사에 낼지뿐이다. 하네스를 바꾸는 길은 그룹 파일을 바꾸는 것뿐이다. 그룹 저장은 운영자 권한이다.
 - 의존성은 검사 상자나 하네스 묶음에 들어 있어야 한다.
-- 검사 도구는 시작, 상태, 취소 셋을 받는다. 시작은 그룹 구성원이 부른다. 상태와 취소는 그 검사를 부른 Keeper 가 부른다. 그사이 그룹을 떠났어도 된다. 셋 다 프로필과 상관없다. 지금의 `keeper_job_status`·`keeper_job_cancel` 은 Docker 프로필 Keeper 만 부를 수 있어서(`keeper_capability_surface.mli:86-89`) 검사에는 쓰지 않는다.
+- 검사 도구는 시작, 상태, 취소 셋을 받는다. 시작은 그룹 구성원이 부른다. 상태와 취소는 그 검사를 부른 Keeper 가 부른다. 그사이 그룹을 떠났어도 된다. 셋 다 프로필과 상관없다.
 - 운영자도 검사를 끊을 수 있다. 층 3 이 운영자 취소 mutation 을 더한다.
 - 실행 shim 은 시간 한도 없이는 명령을 돌리지 않는다(`lib/keeper/keeper_sandbox_remote.mli` `runner` 의 `timeout_sec`). 그래서 정의의 `timeout_sec` 이 지나면 masc 가 끊는다. 그 실행은 판정이 아니고 `check_invalid` 를 울린다(아래 「판정」). 부른 Keeper 나 운영자는 그 전에도 끊을 수 있다.
 - 검사가 도는 동안 masc 는 그 SSH 연결을 붙들고 있다. 서버가 다시 뜨면 돌던 검사는 끊긴 것으로 적고, 부른 Keeper 를 깨운다.
@@ -388,7 +387,7 @@ steps = ["schema", "render", "text-overlap", "provenance"]   # 이 검사가 낼
 | 반려마다 결함 목록을 반드시 적게 하기 | 지금 모든 판정 권한의 도구가 한 번에 바뀐다. 목록이 없는 반려는 지금처럼 두고, 목록을 적은 반려만 사슬에 넣는다 |
 | 자격 없는 구성원을 그룹 전달·부팅·선언 저장에서 거절하기(이 RFC 앞 판들) | D2. 전달에서 거르면 일이 사라지고, 부팅에서 거르면 연결 하나 빠진 Keeper 의 모든 일이 멈추고, 선언 저장에서 거르면 우회 길이 남는다. 셋 다 헌법 `gates/default`·`gates/order` 를 앞당긴다 |
 | 검사 Keeper 가 자기 작업 폴더에서 그룹 명령을 돌리기 | 명령은 고정돼도 트리와 하네스는 Keeper 손에 있다. `npm run …` 같은 명령은 그 트리의 파일이 실제 명령을 정한다 |
-| 부른 Keeper 의 상자나 격리 작업에서 돌리기 | Keeper 가 그 상자의 도구를 바꿀 수 있어서 판정이 증거가 못 된다. 지금 격리 작업은 Docker 프로필 Keeper 만 부를 수 있다 |
+| 부른 Keeper 의 상자에서 돌리기 | Keeper 가 그 상자의 도구를 바꿀 수 있어서 판정이 증거가 못 된다. |
 | masc 가 띄우는 Docker 검사 작업(이 RFC 앞 판) | masc 호스트에 로컬 Docker 가 있어야 한다. Docker 없는 워크스페이스에서는 검사가 한 번도 돌지 않는다. 운영자가 Docker 없이도 돌아야 한다고 정했다 |
 | 검사마다 새 microVM 을 띄우기 | 격리는 가장 세다. 하지만 microVM 손님은 Keeper 에 묶여 있고, 전송 방식이 하나 더 는다. microVM 상자가 필요하면 sshd 를 띄워 SSH endpoint 로 선언한다 |
 | masc 호스트 프로세스로 돌리기 | 격리가 없다. Keeper 가 만든 페이지가 masc 호스트의 브라우저에서 돈다 |

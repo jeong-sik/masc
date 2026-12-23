@@ -74,8 +74,7 @@ let outcome_json (execution : Keeper_tool_execution.t) =
           outcome "waiting_for_approval" [ ("approval_id", `String approval_id) ]
       | Some
           ( Keeper_tool_execution.External_effect_deferred { approval_id = None }
-          | Keeper_tool_execution.Generic_deferred
-          | Keeper_tool_execution.Owned_job_result_wait _ )
+          | Keeper_tool_execution.Generic_deferred )
       | None ->
           outcome "waiting_for_approval" detail)
   | Tool_result.Failed _ -> (

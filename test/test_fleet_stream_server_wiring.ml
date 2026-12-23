@@ -33,7 +33,6 @@ let fleet_section ~running : Yojson.Safe.t =
       ; "failing_keeper_fiber_count"
       ; "recovering_keeper_fiber_count"
       ; "turn_configuration_error_keeper_count"
-      ; "official_client_recovery_required_keeper_count"
       ; "paused_keeper_count"
       ; "target_reaction_capacity_count"
       ; "reaction_capacity_shortfall_count"
@@ -49,7 +48,6 @@ let fleet_section ~running : Yojson.Safe.t =
       ; "running_keeper_names"
       ; "executable_keeper_names"
       ; "turn_configuration_error_keeper_names"
-      ; "official_client_recovery_required_keeper_names"
       ]
   in
   `Assoc

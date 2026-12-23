@@ -148,6 +148,15 @@ let parse_effort_list ~(path : string) ~(key : string) (raw_values : string list
 
 module Pool = Runtime_schema.Antigravity_pool
 
+let parse_antigravity_pool ~path ~key raw =
+  List.find_opt (fun pool -> String.equal (Pool.name pool) raw) Pool.all
+  |> Option.to_result
+       ~none:
+         (error
+            (path ^ "." ^ key)
+            (Printf.sprintf "expected one of %s" (String.concat ", " (List.map Pool.name Pool.all))))
+;;
+
 let parse_binding_row ~(path : string) ~(table_key : string option) (provider_id : string) (model_id : string) (tbl : Otoml.t)
   : (Runtime_schema.binding list, parse_error list) result
   =
@@ -191,12 +200,7 @@ let parse_binding_row ~(path : string) ~(table_key : string option) (provider_id
     | Error errors -> Error errors
     | Ok None -> Ok None
     | Ok (Some raw) ->
-      (match List.find_opt (fun pool -> String.equal (Pool.name pool) raw) Pool.all with
-       | Some _ as pool -> Ok pool
-       | None ->
-         Error
-           (error (path ^ "." ^ Pool.key)
-              (Printf.sprintf "expected one of %s" (String.concat ", " (List.map Pool.name Pool.all)))))
+      Result.map Option.some (parse_antigravity_pool ~path ~key:Pool.key raw)
   in
   let disable_parallel_tool_use_result =
     typed_find_or "a boolean" path tbl "disable-parallel-tool-use"
@@ -777,31 +781,7 @@ let declared_pools (names : Runtime_acp_client.model_selection Names.t) bindings
   gather Names.empty bindings
 ;;
 
-(* A pre-existing workspace may omit this field. The build's immutable
-   declarations are the only defaults. Never cache workspace overrides. *)
-let bundled_pools =
-  let cached = Atomic.make None in
-  let load () =
-    let open Result.Syntax in
-    let* doc =
-      Shipped_runtime_toml.document ()
-      |> Result.map_error (fun detail -> error "config/runtime.toml" detail)
-    in
-    let* models = Runtime_toml_models.parse_models doc in
-    let declared_models = List.map (fun (m : Runtime_schema.model_spec) -> m.id) models in
-    let* bindings = parse_bindings ~declared_models doc in
-    declared_pools (api_models models) bindings
-  in
-  fun () ->
-    match Atomic.get cached with
-    | Some result -> result
-    | None ->
-      let result = load () in
-      Atomic.set cached (Some result);
-      result
-;;
-
-let resolve_antigravity_pools ~providers ~models bindings =
+let resolve_antigravity_pools ~shipped ~providers ~models bindings =
   let drivers =
     List.fold_left
       (fun ids (p : Runtime_schema.provider) ->
@@ -820,8 +800,8 @@ let resolve_antigravity_pools ~providers ~models bindings =
     let open Result.Syntax in
     let names = api_models models in
     let* declared = declared_pools names bindings in
-    let* bundled = bundled_pools () in
-    let pools = Names.union (fun _ local _ -> Some local) declared bundled in
+    let shipped = Names.of_list (shipped ()) in
+    let pools = Names.union (fun _ local _ -> Some local) declared shipped in
     let resolve binding =
       if not (applies binding) then binding
       else

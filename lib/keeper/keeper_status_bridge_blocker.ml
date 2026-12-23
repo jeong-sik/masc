@@ -17,7 +17,6 @@ type runtime_blocker_class =
   | Blocked_by_turn_failures
   | Blocked_by_runtime_exhaustion
   | Blocked_by_provider_runtime_error
-  | Blocked_by_official_client_recovery
   | Blocked_by_turn_configuration_error
   | Blocked_by_unresolved_fiber
   | Blocked_by_exception
@@ -30,7 +29,6 @@ let runtime_blocker_class_to_string = function
   | Blocked_by_turn_failures -> "turn_failures"
   | Blocked_by_runtime_exhaustion -> "runtime_exhausted"
   | Blocked_by_provider_runtime_error -> "provider_runtime_error"
-  | Blocked_by_official_client_recovery -> "official_client_recovery_required"
   | Blocked_by_turn_configuration_error -> "turn_configuration_error"
   | Blocked_by_unresolved_fiber -> "fiber_unresolved"
   | Blocked_by_exception -> "exception"
@@ -289,12 +287,6 @@ let runtime_blocker_surface_of_failure_reason
                   detail)
          ; signature = None
          })
-  | Keeper_registry.Official_client_recovery_required recovery ->
-    Some
-      { blocker_class = Blocked_by_official_client_recovery
-      ; summary = lazy (Keeper_internal_error.official_client_recovery_summary recovery)
-      ; signature = None
-      }
   | Keeper_registry.Turn_configuration_error { code; field; detail } ->
     Some
       { blocker_class = Blocked_by_turn_configuration_error
@@ -357,16 +349,15 @@ type fault_owner =
    so nothing is wrong. A stalled stream, a refused credit or a run of failed
    turns ends one attempt, and the Keeper's next wake tries again. The other
    classes stay until a person acts: a spent runtime, a broken configuration,
-   a client that needs recovery, a fiber or exception the runtime could not
-   settle, a heartbeat the supervisor must restart, an execution lane whose
-   endpoint stopped answering. *)
+   a fiber or exception the runtime could not settle, a heartbeat the
+   supervisor must restart, an execution lane whose endpoint stopped
+   answering. *)
 let owner_of_class = function
   | Blocked_by_operator_interrupt -> Owner_nobody
   | Blocked_by_turn_failures
   | Blocked_by_provider_runtime_error -> Owner_next_attempt
   | Blocked_by_heartbeat_failures
   | Blocked_by_runtime_exhaustion
-  | Blocked_by_official_client_recovery
   | Blocked_by_turn_configuration_error
   | Blocked_by_unresolved_fiber
   | Blocked_by_sandbox_lane
@@ -391,7 +382,6 @@ let reason_spends_the_runtime = function
   | Keeper_execution_receipt.Reason_cancelled
   | Keeper_execution_receipt.Reason_phase_skipped
   | Keeper_execution_receipt.Reason_transcript_corruption
-  | Keeper_execution_receipt.Reason_official_client_recovery_required
   | Keeper_execution_receipt.Reason_official_client_session_refused
   | Keeper_execution_receipt.Reason_provider_attempt_effect_fenced
   | Keeper_execution_receipt.Reason_tool_correction_lost

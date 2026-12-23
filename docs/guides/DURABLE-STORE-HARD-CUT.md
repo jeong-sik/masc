@@ -298,8 +298,8 @@ such an input needs separate inspection before restarting its writer.
 
 The ledger records which once-only wakes were delivered. While a refused
 ledger row is on disk, a wake the ledger does not show delivered is not
-queued. Connector attention and owned job completions read the whole
-ledger. Ask answers and composition completions read it from the UTC day
+queued. Connector attention reads the whole ledger. Ask answers and
+composition completions read it from the UTC day
 of the answer or submission on. Choosing fresh state for a Keeper's ledger
 loses that record. The next ask answer pass can queue every answered ask
 the Keeper's ask store holds.

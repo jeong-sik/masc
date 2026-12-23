@@ -47,7 +47,7 @@ type context =
   ; trace_id : string option
   ; source_context : Keeper_tool_call_log_context.turn_context option
     (** Immutable context captured for this invocation. None means unavailable;
-        job ownership never substitutes the Keeper current task. *)
+        the Keeper current task never substitutes for it. *)
   ; execution_scope : Keeper_execution_scope_id.t option
     (** The chat execution this call runs for: the one whose turn would end on
         a wait the call asks for. [None] on callers that serve no chat

@@ -248,7 +248,6 @@ let handler_settles_endpoint = function
   | Descriptor.Tool_masc_schedule_dispatch
   | Descriptor.Tool_keeper_fork_dispatch
   | Descriptor.Tool_keeper_check_dispatch
-  | Descriptor.Tool_keeper_job_dispatch
   | Descriptor.Tool_keeper_code_query_dispatch
   | Descriptor.Tool_analyze_image
   | Descriptor.Tool_generate_image

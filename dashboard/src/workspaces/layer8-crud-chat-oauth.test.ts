@@ -170,7 +170,9 @@ function laneCommitResponse(path: string, text: string, revision: string, partia
       provider_fields: [], required_provider_fields: [] }],
   }, {
     durability: partial ? 'unconfirmed' : 'durable',
-    exactOutputRegistry: partial ? { status: 'unpublished', requires_restart: true } : undefined,
+    exactOutputRegistry: partial
+      ? { status: 'unpublished', requires_restart: false, reason: 'verifier_exact has no usable slot' }
+      : undefined,
     skills: { state: 'unchanged', input_source_revision: revision,
       snapshot_revision: 'snapshot', catalog_revision: 'catalog', config_state: 'configured' },
   })
@@ -513,7 +515,7 @@ describe('Layer 8 — Visual Lane CRUD, Chat 3-Block Toggles & Zero-Manual Web O
       expect(runtimeTomlSourceGeneration.peek()).toBe(sourceGenerationBefore + 2)
       const warning = container.querySelector('[role="status"]')?.textContent
       expect(warning).toContain('디스크 기록을 확인하지 못했습니다')
-      expect(warning).toContain('Exact Output 레인은 서버를 다시 시작해야 적용됩니다')
+      expect(warning).toContain('내부 작업은 아직 돌지 않습니다: verifier_exact has no usable slot')
     })
   })
 

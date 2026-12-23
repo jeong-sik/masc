@@ -44,7 +44,7 @@ let inbound_mode_of_stimulus (stimulus : Keeper_event_queue.stimulus)
     , ( Keeper_event_queue.Tool_result_ready _
       | Keeper_event_queue.Delegate_completed _
       | Keeper_event_queue.Composition_completed _
-      | Keeper_event_queue.Owned_job_completed _ | Keeper_event_queue.Check_run_finished _ | Keeper_event_queue.Fork_completed _
+      | Keeper_event_queue.Check_run_finished _ | Keeper_event_queue.Fork_completed _
       | Keeper_event_queue.Schedule_due _
       | Keeper_event_queue.Bootstrap ) ) -> FollowUp
   | ( Keeper_event_queue.Immediate
@@ -125,7 +125,7 @@ let receipt_id_of_payload : Keeper_event_queue.stimulus_payload -> string option
   | Keeper_event_queue.Workspace_message _
   | Keeper_event_queue.Delegate_completed _
   | Keeper_event_queue.Composition_completed _
-  | Keeper_event_queue.Owned_job_completed _ | Keeper_event_queue.Check_run_finished _ | Keeper_event_queue.Fork_completed _
+  | Keeper_event_queue.Check_run_finished _ | Keeper_event_queue.Fork_completed _
   | Keeper_event_queue.Task_outcome _
   | Keeper_event_queue.Patchbay_event _ -> None
 ;;

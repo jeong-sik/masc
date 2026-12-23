@@ -50,7 +50,7 @@ describe('presets at the wire boundary', () => {
       ...committedRuntime, commit: withoutRevision,
     }))).toThrow('report.runtime.commit')
     expect(() => decodePresetRestored(restored('default', {
-      ...committedRuntime, exact_output_registry: { status: 'unpublished', requires_restart: false },
+      ...committedRuntime, exact_output_registry: { status: 'unpublished', requires_restart: true, reason: null },
     }))).toThrow('report.runtime.exact_output_registry')
   })
 

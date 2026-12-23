@@ -107,7 +107,6 @@ type stimulus_payload =
      minutes. *)
   | Composition_completed of composition_completion
   | Fork_completed of fork_completion
-  | Owned_job_completed of owned_job_completion
   (* A group check this Keeper started has ended. Like [Patchbay_event] the
      row carries the one sentence the Keeper reads; the run's record keeps the
      whole result. *)
@@ -221,12 +220,6 @@ and fork_completion =
   ; fk_channel : Keeper_continuation_channel.t
   }
 
-and owned_job_completion =
-  { oj_job_id : Keeper_owned_job_identity.Job_id.t
-  ; oj_source : Keeper_owned_job_identity.source
-  ; oj_channel : Keeper_continuation_channel.t
-  }
-
 and check_run_finish =
   { cr_run_id : string
   ; cr_sentence : string
@@ -330,9 +323,6 @@ let composition_completion_post_id (cc : composition_completion) =
 let fork_completion_post_id completion =
   "keeper-fork:" ^ completion.fk_id ^ ":" ^ completion.fk_receipt
 
-let owned_job_completion_post_id (completion : owned_job_completion) =
-  "keeper-job:" ^ Keeper_owned_job_identity.Job_id.to_string completion.oj_job_id
-
 (* A run ends once, so the run id alone is a complete key. *)
 let check_run_finish_post_id (finish : check_run_finish) =
   "check-run:" ^ finish.cr_run_id
@@ -391,7 +381,7 @@ let scheduled_wake (stimulus : stimulus) =
   | Workspace_message _
   | Delegate_completed _
   | Composition_completed _
-  | Tool_result_ready _ | Owned_job_completed _ | Check_run_finished _ | Fork_completed _ | Patchbay_event _ -> None
+  | Tool_result_ready _ | Check_run_finished _ | Fork_completed _ | Patchbay_event _ -> None
 ;;
 
 let fork_completion (stimulus : stimulus) =
@@ -401,7 +391,7 @@ let fork_completion (stimulus : stimulus) =
   | Connector_attention _ | Hitl_resolved _ | Ask_answered _
   | Completion_authority_rejected _ | Task_outcome _ | Task_cancelled _
   | Workspace_message _ | Delegate_completed _ | Composition_completed _
-  | Schedule_due _ | Tool_result_ready _ | Owned_job_completed _ | Check_run_finished _ | Patchbay_event _ -> None
+  | Schedule_due _ | Tool_result_ready _ | Check_run_finished _ | Patchbay_event _ -> None
 ;;
 
 let validate_fork_completion stimulus =
@@ -433,7 +423,7 @@ let patchbay_event (stimulus : stimulus) =
   | Workspace_message _
   | Delegate_completed _
   | Composition_completed _
-  | Schedule_due _ | Tool_result_ready _ | Owned_job_completed _ | Check_run_finished _ | Fork_completed _ -> None
+  | Schedule_due _ | Tool_result_ready _ | Check_run_finished _ | Fork_completed _ -> None
 ;;
 
 let payload_kind_label = function
@@ -452,7 +442,6 @@ let payload_kind_label = function
   | Composition_completed _ -> "keeper_composition_completed"
   | Tool_result_ready _ -> "tool_result_ready"
   | Fork_completed _ -> "fork_completed"
-  | Owned_job_completed _ -> "owned_job_completed"
   | Check_run_finished _ -> "check_run_finished"
   | Task_outcome _ -> "task_outcome"
   | Patchbay_event _ -> "patchbay_event"
@@ -471,7 +460,7 @@ let connector_attention_channel = function
   | Board_signal _ | Board_routing_pending _ | Board_attention _ | Bootstrap
   | Schedule_due _ | Hitl_resolved _
   | Completion_authority_rejected _ | Task_cancelled _ | Workspace_message _
-  | Delegate_completed _ | Composition_completed _ | Tool_result_ready _ | Owned_job_completed _ | Check_run_finished _
+  | Delegate_completed _ | Composition_completed _ | Tool_result_ready _ | Check_run_finished _
   | Fork_completed _ | Task_outcome _
   | Patchbay_event _ ->
     None
@@ -494,7 +483,6 @@ let continuation_channel_of_payload = function
      rather than wherever its own state last left it. *)
   | Ask_answered answered -> Some answered.channel
   | Fork_completed completion -> Some completion.fk_channel
-  | Owned_job_completed completion -> Some completion.oj_channel
   | Check_run_finished finish -> Some finish.cr_channel
   | Tool_result_ready ready -> Some ready.tr_channel
   | Schedule_due wake -> wake.result_delivery

@@ -1008,12 +1008,13 @@ let test_the_media_seats () =
     (seats (Printf.sprintf "%S" own))
 ;;
 
+let revision text =
+  Runtime.config_source_revision_to_string (Runtime.config_source_revision_of_text text)
+;;
+
 let test_a_file_changed_outside_says_so () =
   with_settings
   @@ fun ~config ~config_path ->
-  let revision text =
-    Runtime.config_source_revision_to_string (Runtime.config_source_revision_of_text text)
-  in
   let before = settings config in
   check string "the text the server runs" (revision settings_text) (before |> member "revision" |> to_string);
   check json "is the one on disk" `Null (member "changedRevision" before);
@@ -1024,6 +1025,25 @@ let test_a_file_changed_outside_says_so () =
     (after |> member "revision" |> to_string);
   check json "and names the text it has not read" (`String (revision edited))
     (member "changedRevision" after)
+;;
+
+let test_a_server_that_waits_names_a_file_it_would_load () =
+  with_settings
+  @@ fun ~config ~config_path ->
+  let started = Runtime_startup_state.get () in
+  Fun.protect ~finally:(fun () -> Runtime_startup_state.set started)
+  @@ fun () ->
+  Runtime.enter_setup_required
+    ~reason:(Runtime_startup_state.Config_invalid { detail = "no order \"gone\"" })
+    ();
+  let named text =
+    write config_path text;
+    settings config |> member "changedRevision"
+  in
+  check json "a file it refuses stays open to the change that corrects it" `Null
+    (named (with_part {|default = "main"|} {|default = "gone"|}));
+  check json "the corrected one is there to be read in" (`String (revision settings_text))
+    (named settings_text)
 ;;
 
 let test_only_the_operator_reads_it () =
@@ -1124,9 +1144,15 @@ command = "vibe-acp"
       (Common.masc_dir_from_base_path ~base_path:config.Workspace.base_path)
       [ Runtime_account_home_layout.clients_dir; "claude" ]
   in
-  sign_in (Filename.concat kept "bobs") ~person:"bob";
-  let connections = read "modelConnections" (answer ~query:connections_query config) in
-  let found source =
+  let older = Filename.concat kept "older-bob" in
+  let newer = Filename.concat kept "bobs" in
+  sign_in older ~person:"bob";
+  sign_in newer ~person:"bob";
+  Unix.utimes older 1. 1.;
+  Unix.utimes newer 2. 2.;
+  let read_now () = read "modelConnections" (answer ~query:connections_query config) in
+  let connections = read_now () in
+  let found ?(connections = connections) source =
     connections
     |> member "found"
     |> to_list
@@ -1141,6 +1167,14 @@ command = "vibe-acp"
   check (list json) "a login made here that nothing uses"
     [ parsed {|["claude-code", "bobs", null, "bob@example.com", []]|} ]
     (found "KEPT_LOGIN");
+  (* The client itself is signed in as the person of those folders now. *)
+  sign_in (folder "bobs own") ~person:"bob";
+  set "CLAUDE_CONFIG_DIR" (Some (folder "bobs own")) (fun () ->
+    let connections = read_now () in
+    check (list json) "the login of a client that no account has"
+      [ parsed {|["claude-code", null, null, "bob@example.com", []]|} ]
+      (found ~connections "OWN_LOGIN");
+    check (list json) "is not offered a second time" [] (found ~connections "KEPT_LOGIN"));
   check (list json) "a key of the environment, once, unless an account has it"
     [ parsed {|["glm-coding", null, "ZAI_API_KEY", null, []]|}
     ; parsed {|["deepseek", null, "DEEPSEEK_API_KEY", null, []]|}
@@ -1275,6 +1309,10 @@ let () =
             "a file changed outside says so"
             `Quick
             test_a_file_changed_outside_says_so
+        ; test_case
+            "a server that waits names a file it would load"
+            `Quick
+            test_a_server_that_waits_names_a_file_it_would_load
         ; test_case "only the operator reads it" `Quick test_only_the_operator_reads_it
         ] )
     ; ( "modelConnections"

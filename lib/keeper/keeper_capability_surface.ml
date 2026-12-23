@@ -3,7 +3,6 @@ type capability_availability =
   | Outside_skill_surface
   | Not_model_invocable
   | Denied_by_profile
-  | Refused_by_sandbox of { detail : string }
   | Node_tools_outside_surface of { tools : string list }
   | Invalid_definition
   | Missing_configured_skill
@@ -73,7 +72,6 @@ let skill_capability ~skill_names ~skill_projection = function
          | Outside_skill_surface
          | Not_model_invocable
          | Denied_by_profile
-         | Refused_by_sandbox _
          | Node_tools_outside_surface _
          | Invalid_definition
          | Missing_configured_skill -> Operator_only)
@@ -123,16 +121,14 @@ let create_with_descriptors_policy
       ~masc_tools
       ~tool_descriptors
       ~tool_deny
-      ~sandbox_profile
       ~skill_names
       ~global_skill_catalog
       ~skill_inventory
   =
-  (* Two reasons take a model-visible tool off this turn: the profile's
-     [tool_deny] names it, or the sandbox profile refuses what it does. Either
-     way it is not listed to the model and not in the dispatch bundle. Its
-     inventory row stays, under the reason, so an operator reading the
-     inventory sees why the tool is absent; a row is not an invocation, and
+  (* The profile's [tool_deny] takes a model-visible tool off this turn. It is
+     not listed to the model and not in the dispatch bundle. Its inventory row
+     stays, under the reason, so an operator reading the inventory sees why
+     the tool is absent; a row is not an invocation, and
      [candidate_invocation_name] answers only for an active candidate. A deny
      entry that names nothing is refused where the profile loads. *)
   let denied descriptor =
@@ -145,81 +141,6 @@ let create_with_descriptors_policy
                   descriptor.Keeper_tool_descriptor.runtime_handler) in
            List.exists (Keeper_tool_deny.matches ~lane_addon ~name) tool_deny)
          (Keeper_tool_descriptor.keeper_model_names descriptor)
-  in
-  (* The owned-job tools are refused when the sandbox profile has no isolated
-     private workspace backend. Like a deny, it applies only to a descriptor
-     the model could otherwise call. *)
-  let sandbox_refusal descriptor =
-    if Keeper_tool_descriptor.keeper_model_names descriptor = [] then None
-    else
-      match descriptor.Keeper_tool_descriptor.runtime_handler with
-      | Keeper_tool_descriptor.Tool_keeper_job_dispatch ->
-        (match sandbox_profile with
-         | Keeper_types_profile_sandbox.Docker -> None
-         | Keeper_types_profile_sandbox.Micro_vm
-         | Keeper_types_profile_sandbox.Remote_ssh ->
-           Some "owned jobs require the Docker profile's isolated private workspace backend")
-      | Keeper_tool_descriptor.Tool_lane_addon _
-      | Keeper_tool_descriptor.Tool_execute
-      | Keeper_tool_descriptor.Tool_search_files
-      | Keeper_tool_descriptor.Tool_read_file
-      | Keeper_tool_descriptor.Tool_edit_file
-      | Keeper_tool_descriptor.Tool_write_file
-      | Keeper_tool_descriptor.Tool_lane_status
-      | Keeper_tool_descriptor.Tool_tools_list
-      | Keeper_tool_descriptor.Tool_capability_search
-      | Keeper_tool_descriptor.Tool_context_status
-      | Keeper_tool_descriptor.Tool_peer_artifact
-      | Keeper_tool_descriptor.Tool_artifact_read
-      | Keeper_tool_descriptor.Tool_skill_validate
-      | Keeper_tool_descriptor.Tool_identity_link
-      | Keeper_tool_descriptor.Tool_identity_resource
-      | Keeper_tool_descriptor.Tool_artifact_draft | Keeper_tool_descriptor.Tool_artifact_publish | Keeper_tool_descriptor.Tool_skill_publish
-      | Keeper_tool_descriptor.Tool_skill_update
-      | Keeper_tool_descriptor.Tool_workspace_memory_read
-      | Keeper_tool_descriptor.Tool_memory_search
-      | Keeper_tool_descriptor.Tool_memory_select
-      | Keeper_tool_descriptor.Tool_memory_retract
-      | Keeper_tool_descriptor.Tool_memory_write
-      | Keeper_tool_descriptor.Tool_constitution_write
-      | Keeper_tool_descriptor.Tool_constitution_read
-      | Keeper_tool_descriptor.Tool_constitution_remove
-      | Keeper_tool_descriptor.Tool_wiki_search
-      | Keeper_tool_descriptor.Tool_wiki_read
-      | Keeper_tool_descriptor.Tool_surface_read
-      | Keeper_tool_descriptor.Tool_surface_post
-      | Keeper_tool_descriptor.Tool_surface_react
-      | Keeper_tool_descriptor.Tool_surface_start_thread
-      | Keeper_tool_descriptor.Tool_surface_slack_session
-      | Keeper_tool_descriptor.Tool_ide_annotate
-      | Keeper_tool_descriptor.Tool_voice_dispatch
-      | Keeper_tool_descriptor.Tool_task_dispatch
-      | Keeper_tool_descriptor.Tool_board_dispatch
-      | Keeper_tool_descriptor.Tool_masc_task_dispatch
-      | Keeper_tool_descriptor.Tool_masc_plan_dispatch
-      | Keeper_tool_descriptor.Tool_masc_run_dispatch
-      | Keeper_tool_descriptor.Tool_masc_agent_dispatch
-      | Keeper_tool_descriptor.Tool_masc_workspace_dispatch
-      | Keeper_tool_descriptor.Tool_masc_misc_dispatch
-      | Keeper_tool_descriptor.Tool_web_search
-      | Keeper_tool_descriptor.Tool_web_fetch
-      | Keeper_tool_descriptor.Tool_browser_tabs
-      | Keeper_tool_descriptor.Tool_browser_read
-      | Keeper_tool_descriptor.Tool_browser_session
-      | Keeper_tool_descriptor.Tool_browser_goto
-      | Keeper_tool_descriptor.Tool_browser_act
-      | Keeper_tool_descriptor.Tool_browser_interact
-      | Keeper_tool_descriptor.Tool_masc_agent_timeline_dispatch
-      | Keeper_tool_descriptor.Tool_masc_schedule_dispatch
-      | Keeper_tool_descriptor.Tool_keeper_fork_dispatch
-      | Keeper_tool_descriptor.Tool_keeper_check_dispatch
-      | Keeper_tool_descriptor.Tool_keeper_code_query_dispatch
-      | Keeper_tool_descriptor.Tool_receipt_wait
-      | Keeper_tool_descriptor.Tool_masc_keeper_dispatch
-      | Keeper_tool_descriptor.Tool_masc_file_dispatch
-      | Keeper_tool_descriptor.Tool_masc_wiki_dispatch
-      | Keeper_tool_descriptor.Tool_analyze_image | Keeper_tool_descriptor.Tool_read_image | Keeper_tool_descriptor.Tool_generate_image
-      | Keeper_tool_descriptor.Tool_music_render -> None
   in
   let in_masc_tools descriptor =
     match masc_tools with
@@ -234,11 +155,9 @@ let create_with_descriptors_policy
   let off_turn_availability descriptor =
     if not (in_masc_tools descriptor)
     then Some Denied_by_profile
-    else
-      match denied descriptor, sandbox_refusal descriptor with
-      | true, _ -> Some Denied_by_profile
-      | false, Some detail -> Some (Refused_by_sandbox { detail })
-      | false, None -> None
+    else if denied descriptor
+    then Some Denied_by_profile
+    else None
   in
   let descriptors =
       (List.filter (fun descriptor -> Keeper_tool_descriptor.keeper_model_names descriptor <> []) tool_descriptors)
@@ -295,7 +214,6 @@ let create_with_descriptors_policy
 let create_with_descriptors
       ~tool_descriptors
       ~tool_deny
-      ~sandbox_profile
       ~skill_names
       ~global_skill_catalog
       ~skill_inventory
@@ -304,7 +222,6 @@ let create_with_descriptors
     ~masc_tools:Keeper_masc_tools.Full
     ~tool_descriptors
     ~tool_deny
-    ~sandbox_profile
     ~skill_names
     ~global_skill_catalog
     ~skill_inventory
@@ -315,7 +232,6 @@ let masc_tools surface = surface.masc_tools
 let create_with_policy
       ~masc_tools
       ~tool_deny
-      ~sandbox_profile
       ~skill_names
       ~global_skill_catalog
       ~skill_inventory
@@ -324,18 +240,16 @@ let create_with_policy
     ~masc_tools
     ~tool_descriptors:(Keeper_tool_descriptor.all_descriptors ())
     ~tool_deny
-    ~sandbox_profile
     ~skill_names
     ~global_skill_catalog
     ~skill_inventory
 ;;
 
-let create ~tool_deny ~sandbox_profile ~skill_names ~global_skill_catalog
+let create ~tool_deny ~skill_names ~global_skill_catalog
     ~skill_inventory =
   create_with_policy
     ~masc_tools:Keeper_masc_tools.Full
     ~tool_deny
-    ~sandbox_profile
     ~skill_names
     ~global_skill_catalog
     ~skill_inventory
@@ -415,7 +329,6 @@ let capability_availability_to_string = function
   | Outside_skill_surface -> "outside_skill_surface"
   | Not_model_invocable -> "not_model_invocable"
   | Denied_by_profile -> "denied_by_profile"
-  | Refused_by_sandbox _ -> "refused_by_sandbox"
   | Node_tools_outside_surface _ -> "node_tools_outside_surface"
   | Invalid_definition -> "invalid_definition"
   | Missing_configured_skill -> "missing_configured_skill"
@@ -436,7 +349,6 @@ let catalog_status_to_string = function
 ;;
 
 let availability_detail_fields = function
-  | Refused_by_sandbox { detail } -> [ "sandbox_refusal", `String detail ]
   | Node_tools_outside_surface { tools } ->
     [ "outside_node_tools", Json_util.json_string_list tools ]
   | Active
@@ -543,12 +455,11 @@ let candidate_description = function
 ;;
 
 (* A name the model could call, so only for an active candidate. A row kept
-   for an operator under another availability -- denied, refused by the
-   sandbox, withheld, outside the Skill selection -- names no invocation. *)
+   for an operator under another availability -- denied, withheld,
+   outside the Skill selection -- names no invocation. *)
 let candidate_invocation_name = function
   | Ordinary_tool { availability = (Not_model_invocable
                                    | Denied_by_profile
-                                   | Refused_by_sandbox _
                                    | Outside_skill_surface
                                    | Node_tools_outside_surface _
                                    | Invalid_definition
@@ -557,7 +468,6 @@ let candidate_invocation_name = function
                   }
   | Skill { availability = (Not_model_invocable
                            | Denied_by_profile
-                           | Refused_by_sandbox _
                            | Outside_skill_surface
                            | Node_tools_outside_surface _
                            | Invalid_definition

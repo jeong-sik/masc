@@ -1575,9 +1575,6 @@ let test_concurrent_execution_opt_ins_are_exact () =
        in the content-addressed vision store, which names a file by the hash of
        its bytes, replaces it atomically and is not pruned on this path. *)
     ; "keeper_image_read"
-    (* A single [Store.load] of the job record; nothing is written and no
-       backend is contacted. *)
-    ; "keeper_job_result"
     ; "keeper_lane_status"
     (* File reads and pure ranking; revalidate serialized by the file lock,
        appends by the per-path mutex, log-once flag an Atomic. *)

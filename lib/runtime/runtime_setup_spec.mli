@@ -113,6 +113,3 @@ val matches_existing_selection : t -> Runtime_schema.config -> bool
     and any explicit effort. Named HTTP selections additionally compare the
     effective context, streaming, image input and HTTP thinking toggle.
     A missing ID can be added. Unspecified settings retain the saved value. *)
-val render_json : rendered -> Yojson.Safe.t
-(** Private native CLI/Python ABI only: TOML may contain credential paths.
-    Web receipts must project only safe runtime/model identities. *)

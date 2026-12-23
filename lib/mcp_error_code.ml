@@ -178,35 +178,26 @@ let all =
    carrying a non-ASCII byte produced a body no client could parse. Header and
    tool names reach these messages straight from the request, so that byte is
    the caller's to choose. *)
-let error_body ?(id = `Null) ?data ~(code : t) message : Yojson.Safe.t =
-  let data = match data with Some data -> [ ("data", data) ] | None -> [] in
-  `Assoc
-    [ ("jsonrpc", `String "2.0")
-    ; ("id", id)
-    ; ( "error"
-      , `Assoc
-          (("code", `Int (to_wire_code code))
-           :: ("message", `String message)
-           :: data) )
-    ]
+let response ?(id = `Null) ?data t message =
+  Mcp_transport_protocol.make_error ?data ~id (to_wire_code t) message
 
 let jsonrpc_error_body (t : t) ~(message : string) : string =
-  Yojson.Safe.to_string (error_body ~code:t message)
+  Yojson.Safe.to_string (response t message)
 
 let jsonrpc_error_body_with_id (t : t) ~(id : Yojson.Safe.t)
     ~(message : string) : string =
-  Yojson.Safe.to_string (error_body ~id ~code:t message)
+  Yojson.Safe.to_string (response ~id t message)
 
 let unsupported_protocol_version_body ~(requested : string)
     ~(supported : string list) : string =
   Yojson.Safe.to_string
-    (error_body
-       ~code:Unsupported_protocol_version
+    (response
        ~data:
          (`Assoc
            [ ("supported", `List (List.map (fun v -> `String v) supported))
            ; ("requested", `String requested)
            ])
+       Unsupported_protocol_version
        (to_wire_message_default Unsupported_protocol_version))
 
 let pp fmt = function

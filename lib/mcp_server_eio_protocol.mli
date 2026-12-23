@@ -22,7 +22,7 @@
     The .ml is 825 lines but only 7 entries reach
     callers.  Internal helpers stay private at this
     boundary
-    ([TP] alias, the [make_response] / [make_error] /
+    ([TP] alias, the [make_response] /
     [is_jsonrpc_v2] / [is_jsonrpc_response] / [get_id] /
     [is_valid_request_id] / [jsonrpc_request_of_yojson]
     re-exports of {!Mcp_transport_protocol},

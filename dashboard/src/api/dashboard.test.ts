@@ -6,7 +6,7 @@ import {
   setGateMode,
 } from './dashboard-gate'
 import {
-  fetchKeeperTurnRecords,
+  decodeTurnRecordsResponse,
   fetchKeeperTurnTranscript,
   parseMemoryOsFactCategory,
 } from './dashboard-turn-records'
@@ -46,7 +46,7 @@ describe('parseMemoryOsFactCategory (SSOT mirror of category_of_string)', () => 
   })
 })
 
-describe('decodeMemoryOsFact via fetchKeeperTurnRecords', () => {
+describe('decodeMemoryOsFact via decodeTurnRecordsResponse', () => {
   const memoryId = (digit: string) => `sha256:${digit.repeat(64)}`
 
   function turnRecordsPayload() {
@@ -108,19 +108,10 @@ describe('decodeMemoryOsFact via fetchKeeperTurnRecords', () => {
     }
   }
 
-  function stubTurnRecords(payload: unknown): void {
-    const fetchMock = vi.fn().mockImplementation(() => Promise.resolve(
-      new Response(JSON.stringify(payload), { status: 200, headers: { 'Content-Type': 'application/json' } }),
-    ))
-    vi.stubGlobal('fetch', fetchMock)
-  }
-
-  it('decodes the exact current fact, provenance, and selection-policy contract', async () => {
+  it('decodes the exact current fact, provenance, and selection-policy contract', () => {
     const payload = turnRecordsPayload()
     payload.memory_os.update_source.kind = 'explicit_retract'
-    stubTurnRecords(payload)
-
-    const result = await fetchKeeperTurnRecords('keeper-alpha')
+    const result = decodeTurnRecordsResponse(payload)!
     expect(result.memory_os.update_source?.kind).toBe('explicit_retract')
     const items = result.memory_os.facts.items
     expect(items).toHaveLength(2)
@@ -132,31 +123,27 @@ describe('decodeMemoryOsFact via fetchKeeperTurnRecords', () => {
     expect(second?.category).toEqual({ tag: 'fact' })
   })
 
-  it('keeps distinct dynamic names including custom through the API', async () => {
+  it('keeps distinct dynamic names including custom through the API', () => {
     const payload = turnRecordsPayload()
     payload.memory_os.facts.items[0]!.category = 'custom'
     payload.memory_os.facts.items[1]!.category = 'architecture_decision'
-    stubTurnRecords(payload)
-    const result = await fetchKeeperTurnRecords('keeper-alpha')
+    const result = decodeTurnRecordsResponse(payload)!
     expect(result.memory_os.facts.items.map(fact => fact.category)).toEqual([
       { tag: 'custom', name: 'custom' },
       { tag: 'custom', name: 'architecture_decision' },
     ])
   })
 
-  it('rejects a delta whose dynamic category differs from its current fact', async () => {
+  it('rejects a delta whose dynamic category differs from its current fact', () => {
     const payload = turnRecordsPayload()
     payload.memory_os.facts.items[0]!.category = 'architecture_decision'
     payload.memory_os.change.added[0] = {
       ...payload.memory_os.change.added[0]!, category: 'deployment_recovery',
     }
-    stubTurnRecords(payload)
-    await expect(fetchKeeperTurnRecords('keeper-alpha')).rejects.toThrow(
-      '유효하지 않은 keeper turn record payload',
-    )
+    expect(decodeTurnRecordsResponse(payload)).toBeNull()
   })
 
-  it('closes a reverse-ordered derived chain with the worklist projection', async () => {
+  it('closes a reverse-ordered derived chain with the worklist projection', () => {
     const payload = turnRecordsPayload()
     const indexedMemoryId = (index: number) => `sha256:${index.toString(16).padStart(64, '0')}`
     const root = {
@@ -200,18 +187,14 @@ describe('decodeMemoryOsFact via fetchKeeperTurnRecords', () => {
       retained: 0,
       invalidated: [],
     })
-    stubTurnRecords(payload)
-
-    const result = await fetchKeeperTurnRecords('keeper-alpha')
+    const result = decodeTurnRecordsResponse(payload)!
     expect(result.memory_os.facts.items).toHaveLength(chainLength + 1)
   })
 
-  it('preserves exact persisted claim bytes instead of trimming them', async () => {
+  it('preserves exact persisted claim bytes instead of trimming them', () => {
     const payload = turnRecordsPayload()
     payload.memory_os.facts.items[0]!.claim = '  exact claim bytes  '
-    stubTurnRecords(payload)
-
-    const result = await fetchKeeperTurnRecords('keeper-alpha')
+    const result = decodeTurnRecordsResponse(payload)!
 
     expect(result.memory_os.facts.items[0]?.claim).toBe('  exact claim bytes  ')
   })
@@ -219,50 +202,34 @@ describe('decodeMemoryOsFact via fetchKeeperTurnRecords', () => {
   // decodeMemoryOsSnapshot closes the memory_os key set with hasExactKeys, so an
   // unexpected key is rejected before its name is ever read. One case covers the
   // arm; naming retired fields one per test asserted the same comparison N times.
-  it('rejects a memory_os projection carrying any key outside the closed set', async () => {
+  it('rejects a memory_os projection carrying any key outside the closed set', () => {
     const payload = turnRecordsPayload()
     Object.assign(payload.memory_os, { unexpected_key: 1 })
-    stubTurnRecords(payload)
-
-    await expect(fetchKeeperTurnRecords('keeper-alpha')).rejects.toThrow(
-      '유효하지 않은 keeper turn record payload',
-    )
+    expect(decodeTurnRecordsResponse(payload)).toBeNull()
   })
 
-  it('rejects keeper identity drift across the response and Memory OS projection', async () => {
+  it('rejects keeper identity drift across the response and Memory OS projection', () => {
     const payload = turnRecordsPayload()
     payload.memory_os.keeper = 'other-keeper'
-    stubTurnRecords(payload)
-
-    await expect(fetchKeeperTurnRecords('keeper-alpha')).rejects.toThrow(
-      '유효하지 않은 keeper turn record payload',
-    )
+    expect(decodeTurnRecordsResponse(payload)).toBeNull()
   })
 
-  it('rejects inconsistent fact counts instead of rendering a misleading store total', async () => {
+  it('rejects inconsistent fact counts instead of rendering a misleading store total', () => {
     const payload = turnRecordsPayload()
     payload.memory_os.facts.shown = 3
-    stubTurnRecords(payload)
-
-    await expect(fetchKeeperTurnRecords('keeper-alpha')).rejects.toThrow(
-      '유효하지 않은 keeper turn record payload',
-    )
+    expect(decodeTurnRecordsResponse(payload)).toBeNull()
   })
 
-  it('rejects an added fact that is not the exact current payload', async () => {
+  it('rejects an added fact that is not the exact current payload', () => {
     const payload = turnRecordsPayload()
     payload.memory_os.change.added[1] = {
       ...payload.memory_os.change.added[1]!,
       claim: 'forged delta claim',
     }
-    stubTurnRecords(payload)
-
-    await expect(fetchKeeperTurnRecords('keeper-alpha')).rejects.toThrow(
-      '유효하지 않은 keeper turn record payload',
-    )
+    expect(decodeTurnRecordsResponse(payload)).toBeNull()
   })
 
-  it('rejects duplicate removed identities in one exact delta', async () => {
+  it('rejects duplicate removed identities in one exact delta', () => {
     const payload = turnRecordsPayload()
     const removed = {
       ...payload.memory_os.facts.items[0]!,
@@ -270,11 +237,7 @@ describe('decodeMemoryOsFact via fetchKeeperTurnRecords', () => {
       current: false,
     }
     Object.assign(payload.memory_os.change, { removed: [removed, removed] })
-    stubTurnRecords(payload)
-
-    await expect(fetchKeeperTurnRecords('keeper-alpha')).rejects.toThrow(
-      '유효하지 않은 keeper turn record payload',
-    )
+    expect(decodeTurnRecordsResponse(payload)).toBeNull()
   })
 
   it.each([
@@ -287,31 +250,22 @@ describe('decodeMemoryOsFact via fetchKeeperTurnRecords', () => {
   ])('rejects retired fact field %s instead of silently stripping it', async (field) => {
     const payload = turnRecordsPayload()
     Object.assign(payload.memory_os.facts.items[0]!, { [field]: 'retired' })
-    stubTurnRecords(payload)
-    await expect(fetchKeeperTurnRecords('keeper-alpha')).rejects.toThrow(
-      '유효하지 않은 keeper turn record payload',
-    )
+    expect(decodeTurnRecordsResponse(payload)).toBeNull()
   })
 
   it.each(['Speculation', '  FACT ', 'topic\n', 'two__words'])(
     'rejects non-canonical category token %s',
-    async (category) => {
+    (category) => {
       const payload = turnRecordsPayload()
       payload.memory_os.facts.items[0]!.category = category
-      stubTurnRecords(payload)
-      await expect(fetchKeeperTurnRecords('keeper-alpha')).rejects.toThrow(
-        '유효하지 않은 keeper turn record payload',
-      )
+      expect(decodeTurnRecordsResponse(payload)).toBeNull()
     },
   )
 
-  it('rejects an empty claim instead of rendering a blank fact', async () => {
+  it('rejects an empty claim instead of rendering a blank fact', () => {
     const payload = turnRecordsPayload()
     Object.assign(payload.memory_os.facts.items[0]!, { claim: '' })
-    stubTurnRecords(payload)
-    await expect(fetchKeeperTurnRecords('keeper-alpha')).rejects.toThrow(
-      '유효하지 않은 keeper turn record payload',
-    )
+    expect(decodeTurnRecordsResponse(payload)).toBeNull()
   })
 
   it.each([
@@ -319,51 +273,37 @@ describe('decodeMemoryOsFact via fetchKeeperTurnRecords', () => {
     `sha256:${'a'.repeat(65)}`,
     `sha256:${'A'.repeat(64)}`,
     `sha256:${'a'.repeat(64)}\n`,
-  ])('rejects non-canonical memory identity %s', async (memoryId) => {
+  ])('rejects non-canonical memory identity %s', (memoryId) => {
     const payload = turnRecordsPayload()
     payload.memory_os.facts.items[0]!.memory_id = memoryId
     payload.memory_os.change.added[0]!.memory_id = memoryId
-    stubTurnRecords(payload)
-    await expect(fetchKeeperTurnRecords('keeper-alpha')).rejects.toThrow(
-      '유효하지 않은 keeper turn record payload',
-    )
+    expect(decodeTurnRecordsResponse(payload)).toBeNull()
   })
 
-  it('rejects removed fact provenance', async () => {
+  it('rejects removed fact provenance', () => {
     const payload = turnRecordsPayload()
     Object.assign(payload.memory_os.facts.items[0]!, {
       source: { trace_id: 'retired', turn: 1 },
     })
-    stubTurnRecords(payload)
-    await expect(fetchKeeperTurnRecords('keeper-alpha')).rejects.toThrow(
-      '유효하지 않은 keeper turn record payload',
-    )
+    expect(decodeTurnRecordsResponse(payload)).toBeNull()
   })
 
-  it('rejects the removed first-seen ISO projection', async () => {
+  it('rejects the removed first-seen ISO projection', () => {
     const payload = turnRecordsPayload()
     Object.assign(payload.memory_os.facts.items[0]!, {
       first_seen_iso: '2026-09-10T00:26:40Z',
     })
-    stubTurnRecords(payload)
-
-    await expect(fetchKeeperTurnRecords('keeper-alpha')).rejects.toThrow(
-      '유효하지 않은 keeper turn record payload',
-    )
+    expect(decodeTurnRecordsResponse(payload)).toBeNull()
   })
 
-  it('rejects removed validity fields', async () => {
+  it('rejects removed validity fields', () => {
     const payload = turnRecordsPayload()
     Object.assign(payload.memory_os.facts.items[1]!, {
       valid_until: 1_789_900_000,
       valid_until_iso: '2026-09-20T10:26:40Z',
       current: true,
     })
-    stubTurnRecords(payload)
-
-    await expect(fetchKeeperTurnRecords('keeper-alpha')).rejects.toThrow(
-      '유효하지 않은 keeper turn record payload',
-    )
+    expect(decodeTurnRecordsResponse(payload)).toBeNull()
   })
 })
 
@@ -773,7 +713,6 @@ describe('setGateMode', () => {
   })
 
   it.each([
-    ['non-object', null],
     ['unsuccessful envelope', { ...completedResponse, ok: false }],
     ['requested mode mismatch', { ...completedResponse, mode: 'manual' }],
     ['unknown recovery status', { ...completedResponse, recovery_status: 'pending' }],

@@ -4,7 +4,6 @@ import { readInlineData } from 'relay-runtime'
 import rosterQuery, {
   type KeepersApiRosterQuery,
 } from '../__generated__/KeepersApiRosterQuery.graphql'
-import { readCacheMode } from '../api/core'
 import { fetchConfiguredKeeperGroups } from '../api/dashboard-shell-groups'
 import { GoalSourceUnavailableError } from '../api/dashboard-goals'
 import { bumpSessionEpoch, resetAuthStateForTests } from './auth'
@@ -50,11 +49,6 @@ describe('Relay schema, artifacts, and transport contract', () => {
   afterEach(() => {
     vi.restoreAllMocks()
     vi.unstubAllGlobals()
-  })
-
-  it('marks /graphql eligible for browser HTTP cache revalidation (no-cache)', () => {
-    expect(readCacheMode('/graphql')).toBe('no-cache')
-    expect(readCacheMode('/graphql?query=%7B__typename%7D')).toBe('no-cache')
   })
 
   it('rotates Relay Environment on sessionEpoch advance so normalized records cannot cross epochs', () => {

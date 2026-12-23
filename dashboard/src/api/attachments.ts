@@ -590,7 +590,7 @@ async function readBlob(response: Response, contentType: string): Promise<Blob |
 
 /**
  * Fetches attachment bytes from a verified same-origin `/api/v1/attachments/<id>`
- * or legacy `/api/v1/media/<64hex>` path with Bearer/cookie auth.
+ * or legacy `/api/v1/media/<64hex>` path with the session cookie.
  */
 export async function fetchAttachmentBlob(
   path: string,
@@ -708,8 +708,8 @@ function dispositionFilename(disposition: string | null): string | null {
 }
 
 /**
- * Triggers an authenticated browser file download using `?download=1` so Bearer
- * token sessions download cleanly without hitting HTTP 401 on raw `<a href>`.
+ * Triggers an authenticated browser file download using `?download=1`, so a
+ * refusal is reported here instead of replacing the page of a raw `<a href>`.
  */
 export async function downloadAttachment(
   att: Pick<AttachmentRef, 'url' | 'id' | 'mime_type' | 'filename'>,

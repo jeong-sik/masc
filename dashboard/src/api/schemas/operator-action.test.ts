@@ -2,58 +2,56 @@ import { describe, expect, it } from 'vitest'
 
 import {
   OperatorActionSchemaDriftError,
-  parseOperatorActionResult,
+  parseOperatorBroadcastConfirmation,
+  parseOperatorBroadcastPreview,
 } from './operator-action'
 
-describe('parseOperatorActionResult', () => {
-  it('accepts a minimal executed result', () => {
-    const out = parseOperatorActionResult({ status: 'ok' })
-    expect(out.status).toBe('ok')
-    expect(out.confirm_required).toBeUndefined()
+const preview = {
+  status: 'ok',
+  confirm_required: true,
+  confirm_token: 'abc123',
+  preview: { action_type: 'broadcast', target_type: 'workspace', payload: { message: 'hello' } },
+}
+
+const rejected = (reason: string) => ({
+  status: 'error',
+  decision: 'confirm',
+  result: {
+    tool_name: 'masc_broadcast',
+    result: { mention: 'alpha', mention_delivery: { kind: 'rejected', reason } },
+  },
+})
+
+describe('the preview of an operator broadcast', () => {
+  it('is read with the token its confirmation needs', () => {
+    expect(parseOperatorBroadcastPreview(preview)).toEqual(preview)
   })
 
-  it('accepts a preview result with a confirm token', () => {
-    const out = parseOperatorActionResult({
-      status: 'preview',
-      confirm_required: true,
-      confirm_token: 'abc123',
-      preview: { summary: 'delete 3 tasks', reason: 'user request' },
-    })
-    expect(out.confirm_required).toBe(true)
-    expect(out.confirm_token).toBe('abc123')
-    expect(out.preview).toEqual({ summary: 'delete 3 tasks', reason: 'user request' })
+  it.each([
+    ['no token', { ...preview, confirm_token: '' }],
+    ['no confirmation to wait for', { ...preview, confirm_required: false }],
+    ['another action', { ...preview, preview: { ...preview.preview, action_type: 'pause' } }],
+    ['no object', null],
+  ])('is refused with %s', (_name, payload) => {
+    expect(() => parseOperatorBroadcastPreview(payload)).toThrow(OperatorActionSchemaDriftError)
+  })
+})
+
+describe('the answer to a confirmed broadcast', () => {
+  it.each([
+    { status: 'ok', decision: 'confirm' },
+    { status: 'ok', decision: 'deny' },
+    { status: 'deferred', decision: 'confirm' },
+    rejected('target_not_configured'),
+  ])('is read: $status $decision', payload => {
+    expect(parseOperatorBroadcastConfirmation(payload)).toEqual(payload)
   })
 
-  it('preserves opaque result and executed_action as unknown', () => {
-    const out = parseOperatorActionResult({
-      status: 'executed',
-      tool_name: 'masc_broadcast',
-      result: { nested: { arbitrary: [1, 2, 3] } },
-      executed_action: 'keeper_message',
-    })
-    expect(out.tool_name).toBe('masc_broadcast')
-    expect(out.result).toEqual({ nested: { arbitrary: [1, 2, 3] } })
-    expect(out.executed_action).toBe('keeper_message')
-  })
-
-  it('throws when status is missing', () => {
-    expect(() => parseOperatorActionResult({})).toThrow(OperatorActionSchemaDriftError)
-  })
-
-  it('throws when status is not a string', () => {
-    expect(() => parseOperatorActionResult({ status: 42 })).toThrow(
-      OperatorActionSchemaDriftError,
-    )
-  })
-
-  it('throws when confirm_required is not a boolean', () => {
-    expect(() => parseOperatorActionResult({ status: 'preview', confirm_required: 'yes' })).toThrow(
-      OperatorActionSchemaDriftError,
-    )
-  })
-
-  it('throws on non-object payload', () => {
-    expect(() => parseOperatorActionResult(null)).toThrow(OperatorActionSchemaDriftError)
-    expect(() => parseOperatorActionResult('oops')).toThrow(OperatorActionSchemaDriftError)
+  it.each([
+    ['a denial that was deferred', { status: 'deferred', decision: 'deny' }],
+    ['a reason nobody named', rejected('too_busy')],
+    ['no decision', { status: 'ok' }],
+  ])('is refused with %s', (_name, payload) => {
+    expect(() => parseOperatorBroadcastConfirmation(payload)).toThrow(OperatorActionSchemaDriftError)
   })
 })

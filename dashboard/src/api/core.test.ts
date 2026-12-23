@@ -1,45 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import {
-  ApiRequestError,
-  apiRequestErrorFromResponse,
-  authHeaders,
-  captureDashboardCredentialOwner,
-  clearStoredToken,
-  currentDashboardActor,
-  currentStoredTokenRevision,
-  dashboardBearerToken,
-  dashboardCredentialOwnerIsCurrent,
-  defaultBoardVoter,
-  extractApiError,
-  get,
-  getPublic,
-  getWithResponse,
-  getStoredToken,
-  getStoredTokenMeta,
-  isLoopbackHostname,
-  post,
-  readCacheMode,
-  runOperatorAction,
-  setStoredToken,
-  subscribeStoredTokenChanges,
-} from './core'
-import { OperatorActionSchemaDriftError } from './schemas/operator-action'
-import {
-  currentCanonicalDashboardActor,
-  resetDashboardSessionActorForTests,
-  setCanonicalDashboardActor,
-} from '../lib/dashboard-session-actor'
-import { DASHBOARD_AGENT_NAME_KEY, persistDashboardActorName, syncDashboardActorName } from '../lib/dashboard-actor'
+import { bumpSessionEpoch, resetAuthStateForTests } from '../core/auth'
+import { ApiRequestError, del, fetchWithTimeout, get, getPublic, isLoopbackHostname, post, valueOrThrow } from './core'
 
 afterEach(() => {
-  resetDashboardSessionActorForTests()
+  vi.useRealTimers()
   vi.unstubAllGlobals()
-  window.sessionStorage?.clear?.()
-  try {
-    window.history.replaceState({}, '', 'http://localhost/')
-  } catch {
-    // Ignore cleanup failures in the test environment.
-  }
+  resetAuthStateForTests()
 })
 
 describe('browser loopback authority', () => {
@@ -58,809 +24,119 @@ describe('browser loopback authority', () => {
   })
 })
 
-describe('scoped JSON response evidence', () => {
-  it('rejects duplicate members when the caller requests an unambiguous response', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => new Response('{"tasks":[{"id":"other","id":"task-1"}]}', { status: 200 })))
-    await expect(getWithResponse('/api/v1/dashboard/gate?scope=fixture', {
-      consumeWithinTimeout: true,
-      rejectDuplicateJsonMembers: true,
-    })).rejects.toMatchObject({ detail: 'invalid JSON response' })
+const answer = (response: () => Response) => {
+  const fetchMock = vi.fn<typeof fetch>(async () => response())
+  vi.stubGlobal('fetch', fetchMock)
+  return fetchMock
+}
+
+/** A request the server never answers: it ends when its signal aborts. */
+const neverAnswers = () => {
+  vi.stubGlobal('fetch', vi.fn<typeof fetch>((_path, init) => new Promise((_resolve, reject) => {
+    init?.signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')), { once: true })
+  })))
+}
+
+const requests = [
+  ['GET', get], ['POST', (path: string) => post(path, { a: 1 })], ['DELETE', del],
+] as const
+
+describe.each(requests)('a %s that returns the value or throws', (method, send) => {
+  it('returns the JSON the server answered', async () => {
+    const fetchMock = answer(() => Response.json({ rev: 1 }))
+    await expect(send('/api/v1/example')).resolves.toEqual({ rev: 1 })
+    expect(fetchMock).toHaveBeenCalledExactlyOnceWith('/api/v1/example', expect.objectContaining({ method }))
   })
 
-  it('accepts a unique JSON response while preserving its headers', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => new Response('{"tasks":[{"id":"task-1"}]}', {
-      status: 200, headers: { 'x-masc-workspace-read': 'matched-v1' },
-    })))
-    const result = await getWithResponse('/api/v1/dashboard/gate?scope=fixture', {
-      consumeWithinTimeout: true,
-      rejectDuplicateJsonMembers: true,
+  it('throws the refusal with its status, code, sentence and body', async () => {
+    const body = { error: 'the workspace moved', code: 'workspace_precondition_failed', head: 4 }
+    answer(() => Response.json(body, { status: 409 }))
+    const error: unknown = await send('/api/v1/example').catch((cause: unknown) => cause)
+    expect(error).toBeInstanceOf(ApiRequestError)
+    expect(error).toMatchObject({
+      method, path: '/api/v1/example', status: 409, timeout: false,
+      errorCode: 'workspace_precondition_failed', detail: 'the workspace moved', responseData: body,
+      message: `${method} /api/v1/example: the workspace moved`,
     })
-    expect(result.data).toEqual({ tasks: [{ id: 'task-1' }] })
-    expect(result.headers.get('x-masc-workspace-read')).toBe('matched-v1')
+  })
+
+  it.each([
+    ['a page', () => new Response('<html></html>', { headers: { 'content-type': 'text/html' } })],
+    ['no body', () => new Response('', { headers: { 'content-type': 'application/json' } })],
+    ['broken JSON', () => new Response('{"rev":', { headers: { 'content-type': 'application/json' } })],
+    ['a bare word', () => Response.json('ok')],
+  ])('does not take %s for an answer', async (_name, response) => {
+    answer(response)
+    await expect(send('/api/v1/example')).rejects.toBeInstanceOf(ApiRequestError)
+  })
+
+  it('says it timed out when the server never answers', async () => {
+    vi.useFakeTimers()
+    neverAnswers()
+    const failed = send('/api/v1/example').catch((cause: unknown) => cause)
+    await vi.runAllTimersAsync()
+    expect(await failed).toMatchObject({ name: 'ApiRequestError', method, timeout: true, status: undefined })
   })
 })
 
-describe('stored token metadata', () => {
-  it('persists token metadata and prefers the managed dev actor', () => {
-    setStoredToken('loopback-dev-token', {
-      source: 'dev',
-      actor: 'dashboard',
-      role: 'admin',
-    })
-
-    expect(getStoredToken()).toBe('loopback-dev-token')
-    expect(getStoredTokenMeta()).toEqual({
-      source: 'dev',
-      actor: 'dashboard',
-      role: 'admin',
-    })
-    expect(currentDashboardActor()).toBe('dashboard')
-    expect(authHeaders()).toMatchObject({
-      Authorization: 'Bearer loopback-dev-token',
-      'X-MASC-Agent': 'dashboard',
-    })
+describe('a request that ended before its answer', () => {
+  it('throws an AbortError when the caller ended it', async () => {
+    neverAnswers()
+    const caller = new AbortController()
+    const read = get('/api/v1/example', { signal: caller.signal })
+    caller.abort()
+    await expect(read).rejects.toMatchObject({ name: 'AbortError' })
   })
 
-  it('clears both the token and metadata together', () => {
-    setStoredToken('manual-token', { source: 'manual' })
-    clearStoredToken()
-
-    expect(getStoredToken()).toBeNull()
-    expect(getStoredTokenMeta()).toBeNull()
-  })
-
-  it('notifies token listeners only when the semantic token state changes', () => {
-    const listener = vi.fn()
-    const unsubscribe = subscribeStoredTokenChanges(listener)
-    const revisionBeforeChanges = currentStoredTokenRevision()
-
-    setStoredToken('manual-token', { source: 'manual' })
-    setStoredToken(' manual-token ', { source: 'manual' })
-    setStoredToken('manual-token', {
-      source: 'dev',
-      actor: 'dashboard',
-      role: 'admin',
-    })
-    clearStoredToken()
-    clearStoredToken()
-    unsubscribe()
-
-    expect(listener).toHaveBeenCalledTimes(3)
-    expect(currentStoredTokenRevision()).toBe(revisionBeforeChanges + 3)
-    expect(listener).toHaveBeenNthCalledWith(1, {
-      token: 'manual-token',
-      meta: { source: 'manual' },
-    })
-    expect(listener).toHaveBeenNthCalledWith(2, {
-      token: 'manual-token',
-      meta: { source: 'dev', actor: 'dashboard', role: 'admin' },
-    })
-    expect(listener).toHaveBeenNthCalledWith(3, {
-      token: null,
-      meta: null,
-    })
-  })
-
-  it('normalizes blank raw storage for shared transport auth', () => {
-    sessionStorage.setItem('masc_bearer_token', '   ')
-
-    expect(dashboardBearerToken()).toBeNull()
-    expect(authHeaders()).not.toHaveProperty('Authorization')
-  })
-
-  it('omits a guessed actor until a manual token has a server-resolved owner', () => {
-    setStoredToken('manual-token', { source: 'manual' })
-
-    expect(authHeaders()).toEqual({ Authorization: 'Bearer manual-token' })
-
-    setCanonicalDashboardActor('codex')
-    expect(authHeaders()).toEqual({
-      Authorization: 'Bearer manual-token',
-      'X-MASC-Agent': 'codex',
-    })
+  it.each(requests)('throws an AbortError when the signed-in session changed under a %s', async (_method, send) => {
+    neverAnswers()
+    const sent = send('/api/v1/example')
+    bumpSessionEpoch()
+    await expect(sent).rejects.toMatchObject({ name: 'AbortError' })
   })
 })
 
-describe('dashboard request actor ownership', () => {
-  afterEach(() => { window.localStorage.removeItem(DASHBOARD_AGENT_NAME_KEY) })
-
-  it('retires an uncredentialed request across same-tab actor A to B to A', () => {
-    window.history.replaceState({}, '', '/')
-    window.localStorage.setItem(DASHBOARD_AGENT_NAME_KEY, 'alice')
-    const owner = captureDashboardCredentialOwner()
-
-    persistDashboardActorName('bob')
-    persistDashboardActorName('alice')
-
-    expect(currentDashboardActor()).toBe('alice')
-    expect(dashboardCredentialOwnerIsCurrent(owner)).toBe(false)
-  })
-
-  it('retires an uncredentialed request when the selected query actor changes and returns', () => {
-    window.history.replaceState({}, '', '/?agent=alice')
-    const owner = captureDashboardCredentialOwner()
-
-    syncDashboardActorName('bob', { rewriteQuery: true })
-    syncDashboardActorName('alice', { rewriteQuery: true })
-
-    expect(currentDashboardActor()).toBe('alice')
-    expect(dashboardCredentialOwnerIsCurrent(owner)).toBe(false)
-  })
-
-  it('retires an owner when browser history changes the query actor and returns', () => {
-    window.history.replaceState({}, '', '/?agent=alice')
-    syncDashboardActorName('alice', { rewriteQuery: true })
-    const owner = captureDashboardCredentialOwner()
-
-    window.history.replaceState({}, '', '/?agent=bob')
-    window.dispatchEvent(new PopStateEvent('popstate'))
-    window.history.replaceState({}, '', '/?agent=alice')
-    window.dispatchEvent(new PopStateEvent('popstate'))
-
-    expect(currentDashboardActor()).toBe('alice')
-    expect(dashboardCredentialOwnerIsCurrent(owner)).toBe(false)
-  })
-
-  it('retires the owner when cross-tab actor changes return to the original before delivery', () => {
-    window.history.replaceState({}, '', '/')
-    window.localStorage.setItem(DASHBOARD_AGENT_NAME_KEY, 'alice')
-    const owner = captureDashboardCredentialOwner()
-
-    // Another tab already returned storage to alice before these events arrive.
-    window.dispatchEvent(new StorageEvent('storage', { key: DASHBOARD_AGENT_NAME_KEY,
-      oldValue: 'alice', newValue: 'bob', storageArea: window.localStorage }))
-    window.dispatchEvent(new StorageEvent('storage', { key: DASHBOARD_AGENT_NAME_KEY,
-      oldValue: 'bob', newValue: 'alice', storageArea: window.localStorage }))
-
-    expect(currentDashboardActor()).toBe('alice')
-    expect(dashboardCredentialOwnerIsCurrent(owner)).toBe(false)
-  })
-
-  it('keeps a request current when another tab changes an overridden actor hint', () => {
-    window.history.replaceState({}, '', '/?agent=alice')
-    const owner = captureDashboardCredentialOwner()
-
-    window.dispatchEvent(new StorageEvent('storage', { key: DASHBOARD_AGENT_NAME_KEY,
-      oldValue: 'alice', newValue: 'bob', storageArea: window.localStorage }))
-
-    expect(currentDashboardActor()).toBe('alice')
-    expect(dashboardCredentialOwnerIsCurrent(owner)).toBe(true)
-  })
-
-  it('ignores unrelated or session-storage changes', () => {
-    window.history.replaceState({}, '', '/')
-    window.localStorage.setItem(DASHBOARD_AGENT_NAME_KEY, 'alice')
-    const owner = captureDashboardCredentialOwner()
-
-    window.dispatchEvent(new StorageEvent('storage', { key: 'unrelated',
-      oldValue: 'a', newValue: 'b', storageArea: window.localStorage }))
-    window.dispatchEvent(new StorageEvent('storage', { key: DASHBOARD_AGENT_NAME_KEY,
-      oldValue: 'alice', newValue: 'bob', storageArea: window.sessionStorage }))
-
-    expect(dashboardCredentialOwnerIsCurrent(owner)).toBe(true)
-  })
-
-  it('retires an owner when another tab clears local storage', () => {
-    window.history.replaceState({}, '', '/')
-    window.localStorage.setItem(DASHBOARD_AGENT_NAME_KEY, 'alice')
-    const owner = captureDashboardCredentialOwner()
-
-    window.dispatchEvent(new StorageEvent('storage', { key: null, storageArea: window.localStorage }))
-
-    expect(dashboardCredentialOwnerIsCurrent(owner)).toBe(false)
-  })
-
-  it('keeps a token-validated actor when its unused local hint changes', () => {
-    window.history.replaceState({}, '', '/')
-    window.localStorage.setItem(DASHBOARD_AGENT_NAME_KEY, 'alice')
-    setStoredToken('manual-token', { source: 'manual' })
-    setCanonicalDashboardActor('verified-actor')
-    const owner = captureDashboardCredentialOwner()
-
-    persistDashboardActorName('bob')
-    persistDashboardActorName('alice')
-
-    expect(currentDashboardActor()).toBe('verified-actor')
-    expect(dashboardCredentialOwnerIsCurrent(owner)).toBe(true)
-  })
-
-  it('keeps the managed token owner through unused hint changes and matching hydration', () => {
-    window.history.replaceState({}, '', '/')
-    window.localStorage.setItem(DASHBOARD_AGENT_NAME_KEY, 'alice')
-    setStoredToken('managed-token', { source: 'dev', actor: 'dashboard', role: 'admin' })
-    const owner = captureDashboardCredentialOwner()
-
-    persistDashboardActorName('bob')
-    persistDashboardActorName('alice')
-    expect(currentDashboardActor()).toBe('dashboard')
-    expect(dashboardCredentialOwnerIsCurrent(owner)).toBe(true)
-
-    setCanonicalDashboardActor('dashboard', { tokenRevision: owner.tokenRevision, rejected: false })
-    expect(dashboardCredentialOwnerIsCurrent(owner)).toBe(true)
-  })
-
-  it('keeps the managed token owner when cross-tab actor hints change', () => {
-    window.history.replaceState({}, '', '/')
-    window.localStorage.setItem(DASHBOARD_AGENT_NAME_KEY, 'alice')
-    setStoredToken('managed-token', { source: 'dev', actor: 'dashboard', role: 'admin' })
-    const owner = captureDashboardCredentialOwner()
-
-    window.localStorage.setItem(DASHBOARD_AGENT_NAME_KEY, 'bob')
-    window.dispatchEvent(new StorageEvent('storage', { key: DASHBOARD_AGENT_NAME_KEY,
-      oldValue: 'alice', newValue: 'bob', storageArea: window.localStorage }))
-    window.localStorage.setItem(DASHBOARD_AGENT_NAME_KEY, 'alice')
-    window.dispatchEvent(new StorageEvent('storage', { key: DASHBOARD_AGENT_NAME_KEY,
-      oldValue: 'bob', newValue: 'alice', storageArea: window.localStorage }))
-
-    expect(currentDashboardActor()).toBe('dashboard')
-    expect(dashboardCredentialOwnerIsCurrent(owner)).toBe(true)
-  })
-
-  it('retires a managed token owner when the canonical actor changes and returns', () => {
-    setStoredToken('managed-token', { source: 'dev', actor: 'dashboard', role: 'admin' })
-    const owner = captureDashboardCredentialOwner()
-
-    setCanonicalDashboardActor('other-actor')
-    setCanonicalDashboardActor(null)
-
-    expect(currentDashboardActor()).toBe('dashboard')
-    expect(dashboardCredentialOwnerIsCurrent(owner)).toBe(false)
-  })
-
-  it('retires managed owners on refusal and later revalidation of the same token', () => {
-    setStoredToken('managed-token', { source: 'dev', actor: 'dashboard', role: 'admin' })
-    const beforeRefusal = captureDashboardCredentialOwner()
-
-    setCanonicalDashboardActor(null, { tokenRevision: beforeRefusal.tokenRevision, rejected: true })
-    expect(dashboardCredentialOwnerIsCurrent(beforeRefusal)).toBe(false)
-    const duringRefusal = captureDashboardCredentialOwner()
-    setCanonicalDashboardActor('dashboard', {
-      tokenRevision: beforeRefusal.tokenRevision, rejected: false, verifiedAfterRefusal: true,
-    })
-
-    expect(dashboardCredentialOwnerIsCurrent(beforeRefusal)).toBe(false)
-    expect(dashboardCredentialOwnerIsCurrent(duringRefusal)).toBe(false)
-    expect(dashboardCredentialOwnerIsCurrent(captureDashboardCredentialOwner())).toBe(true)
-  })
-
-  it('retires a managed owner when the token changes and returns', () => {
-    const meta = { source: 'dev', actor: 'dashboard', role: 'admin' } as const
-    setStoredToken('token-a', meta)
-    const owner = captureDashboardCredentialOwner()
-
-    setStoredToken('token-b', meta)
-    setStoredToken('token-a', meta)
-
-    expect(dashboardCredentialOwnerIsCurrent(owner)).toBe(false)
+describe('valueOrThrow', () => {
+  it('names the deadline only when the caller knows it', () => {
+    const late = { ok: false, error: { kind: 'timeout', status: null, code: null, message: 'late', retryable: true } } as const
+    expect(() => valueOrThrow('GET', '/api/v1/example', late, 5000)).toThrow('GET /api/v1/example: timeout after 5000ms')
+    expect(() => valueOrThrow('GET', '/api/v1/example', late)).toThrow(/^GET \/api\/v1\/example: timeout$/)
   })
 })
 
-describe('post', () => {
-  it('clears the canonical actor immediately when replacing a stored token', () => {
-    setCanonicalDashboardActor('codex')
-
-    setStoredToken('next-token')
-
-    expect(currentCanonicalDashboardActor()).toBeNull()
+describe('a public read', () => {
+  it('goes without the session cookie', async () => {
+    const fetchMock = answer(() => Response.json({ id: 'example' }))
+    await expect(getPublic('/api/v1/published-artifacts/example')).resolves.toEqual({ id: 'example' })
+    expect(fetchMock.mock.calls[0]?.[1]).toMatchObject({ credentials: 'omit', cache: 'no-store' })
   })
 
-  it('clears the canonical actor immediately when clearing a stored token', () => {
-    setCanonicalDashboardActor('codex')
-
-    clearStoredToken()
-
-    expect(currentCanonicalDashboardActor()).toBeNull()
-  })
-
-  it('sends a sanitized actor header without URL encoding', async () => {
-    window.history.replaceState({}, '', '/?agent=dashboard-eager-manta%E3%85%8A')
-
-    const fetchMock = vi.fn().mockResolvedValue(
-      new Response('{}', {
-        status: 200,
-        headers: { 'Content-Type': 'application/json' },
-      }),
-    )
-    vi.stubGlobal('fetch', fetchMock)
-
-    await post('/api/v1/tools/masc_board_comment', { post_id: 'p-123', content: 'hello' })
-
-    expect(fetchMock).toHaveBeenCalledTimes(1)
-    const [, init] = fetchMock.mock.calls[0] as [string, RequestInit]
-    const headers = init.headers as Record<string, string>
-    const actorHeader = headers['X-MASC-Agent'] ?? headers['x-masc-agent']
-    expect(actorHeader).toBe('dashboard-eager-manta')
-    expect(actorHeader).not.toContain('%')
-  })
-
-  it('bypasses browser HTTP cache for dashboard API reads', async () => {
-    const fetchMock = vi.fn().mockResolvedValue(
-      new Response('{"keepers":[]}', {
-        status: 200,
-        headers: { 'Content-Type': 'application/json' },
-      }),
-    )
-    vi.stubGlobal('fetch', fetchMock)
-
-    await get('/api/v1/dashboard/gate')
-
-    const [, init] = fetchMock.mock.calls[0] as [string, RequestInit]
-    expect(init.cache).toBe('no-store')
-  })
-
-  it('lets a GraphQL read revalidate against the server', async () => {
-    const fetchMock = vi.fn().mockResolvedValue(
-      new Response('{"entries":[]}', {
-        status: 200,
-        headers: { 'Content-Type': 'application/json' },
-      }),
-    )
-    vi.stubGlobal('fetch', fetchMock)
-
-    await get('/graphql?query=%7B__typename%7D')
-
-    const [, init] = fetchMock.mock.calls[0] as [string, RequestInit]
-    expect(init.cache).toBe('no-cache')
-  })
-
-  it('leaves every other route on the conservative default', () => {
-    expect(readCacheMode('/api/v1/operator/digest')).toBe('no-store')
-    expect(readCacheMode('/graphql/schema')).toBe('no-store')
-  })
-
-  it('keeps board voter resolution scoped to query params', () => {
-    window.localStorage?.setItem?.('masc_dashboard_agent_name', 'stored-agent')
-    window.history.replaceState({}, '', '/')
-
-    expect(defaultBoardVoter()).toBe('dashboard-user')
-  })
-
-  it('surfaces JSON error messages from failed POST responses', async () => {
-    const fetchMock = vi.fn().mockResolvedValue(
-      new Response('{"status":"error","message":"actor mismatch: payload actor must match authenticated actor"}', {
-        status: 400,
-        statusText: 'Bad Request',
-        headers: { 'Content-Type': 'application/json' },
-      }),
-    )
-    vi.stubGlobal('fetch', fetchMock)
-
-    await expect(post('/api/v1/operator/action', { actor: 'ops-user' })).rejects.toMatchObject({
-      name: 'ApiRequestError',
-      status: 400,
-      detail: 'actor mismatch: payload actor must match authenticated actor',
-      errorCode: 'error',
-      message: 'POST /api/v1/operator/action: actor mismatch: payload actor must match authenticated actor',
-    })
-  })
-
-  it('uses the request actor for operator action headers when query agent differs', async () => {
-    window.history.replaceState({}, '', '/?agent=dashboard-url-actor')
-
-    const fetchMock = vi.fn().mockResolvedValue(
-      new Response('{"status":"ok","result":{}}', {
-        status: 200,
-        headers: { 'Content-Type': 'application/json' },
-      }),
-    )
-    vi.stubGlobal('fetch', fetchMock)
-
-    const controller = new AbortController()
-    await runOperatorAction({
-      actor: 'dashboard-manual-actor',
-      action_type: 'keeper_probe',
-      target_type: 'keeper',
-      target_id: 'keeper-one',
-      payload: {},
-    }, { signal: controller.signal })
-
-    const [, init] = fetchMock.mock.calls[0] as [string, RequestInit]
-    const headers = init.headers as Record<string, string>
-    expect(headers['X-MASC-Agent'] ?? headers['x-masc-agent']).toBe('dashboard-manual-actor')
-    expect(init.signal).toBe(controller.signal)
-  })
-
-  it('surfaces invalid JSON in 200 operator action responses as ApiRequestError', async () => {
-    const fetchMock = vi.fn().mockResolvedValue(
-      new Response('not-json', {
-        status: 200,
-        statusText: 'OK',
-        headers: { 'Content-Type': 'text/plain' },
-      }),
-    )
-    vi.stubGlobal('fetch', fetchMock)
-
-    await expect(runOperatorAction({
-      actor: 'dashboard-manual-actor',
-      action_type: 'keeper_probe',
-      target_type: 'keeper',
-      target_id: 'keeper-one',
-      payload: {},
-    })).rejects.toMatchObject({
-      name: 'ApiRequestError',
-      status: 200,
-      detail: 'invalid JSON response',
-      message: 'POST /api/v1/operator/action: invalid JSON response',
-    })
-  })
-
-  it('surfaces empty JSON in 200 operator action responses as ApiRequestError', async () => {
-    const fetchMock = vi.fn().mockResolvedValue(
-      new Response('', {
-        status: 200,
-        statusText: 'OK',
-        headers: { 'Content-Type': 'application/json' },
-      }),
-    )
-    vi.stubGlobal('fetch', fetchMock)
-
-    await expect(runOperatorAction({
-      actor: 'dashboard-manual-actor',
-      action_type: 'keeper_probe',
-      target_type: 'keeper',
-      target_id: 'keeper-one',
-      payload: {},
-    })).rejects.toMatchObject({
-      name: 'ApiRequestError',
-      status: 200,
-      detail: 'empty JSON response',
-      message: 'POST /api/v1/operator/action: empty JSON response',
-    })
-  })
-
-  it('rejects 200 operator action payloads whose JSON body is still missing the status contract', async () => {
-    const fetchMock = vi.fn().mockResolvedValue(
-      new Response('{"result":{"ok":true}}', {
-        status: 200,
-        statusText: 'OK',
-        headers: { 'Content-Type': 'application/json' },
-      }),
-    )
-    vi.stubGlobal('fetch', fetchMock)
-
-    await expect(runOperatorAction({
-      actor: 'dashboard-manual-actor',
-      action_type: 'keeper_probe',
-      target_type: 'keeper',
-      target_id: 'keeper-one',
-      payload: {},
-    })).rejects.toBeInstanceOf(OperatorActionSchemaDriftError)
+  it('throws the refusal', async () => {
+    answer(() => Response.json({ error: 'gone' }, { status: 404 }))
+    await expect(getPublic('/api/v1/published-artifacts/example')).rejects.toMatchObject({ name: 'ApiRequestError', status: 404 })
   })
 })
 
-describe('typed API errors', () => {
-  it('reads a typed code from a structured REST error object', async () => {
-    const error = await apiRequestErrorFromResponse(
-      'POST',
-      '/api/v1/keepers/alpha/config',
-      new Response(JSON.stringify({
-        error: {
-          code: 'keeper_config_revision_conflict',
-          expected: { state: 'missing' },
-          observed: { state: 'sha256', value: 'a'.repeat(64) },
-        },
-      }), { status: 409 }),
-    )
-
-    expect(error.errorCode).toBe('keeper_config_revision_conflict')
-    expect(error.status).toBe(409)
+describe('fetchWithTimeout', () => {
+  it('hands over the response whatever its status', async () => {
+    answer(() => new Response('no', { status: 500 }))
+    const response = await fetchWithTimeout('/api/v1/example', {}, 1000)
+    expect(response.status).toBe(500)
   })
 
-  it('reads the server refusal code from a top-level `code` field', async () => {
-    const error = await apiRequestErrorFromResponse(
-      'POST',
-      '/api/v1/published-artifacts',
-      new Response(JSON.stringify({
-        error: 'workspace precondition failed',
-        code: 'workspace_precondition_failed',
-      }), { status: 409 }),
-    )
-
-    expect(error.errorCode).toBe('workspace_precondition_failed')
-    expect(error.status).toBe(409)
+  it('keeps the error its reader threw', async () => {
+    answer(() => Response.json({}))
+    const wrong = new Error('not an image')
+    await expect(fetchWithTimeout('/api/v1/example', {}, 1000, async () => { throw wrong })).rejects.toBe(wrong)
   })
 
-  it('preserves reconciliation state and authoritative reload instruction', async () => {
-    const payload = {
-      config_application: { state: 'indeterminate' },
-      runtime_sync: 'not_attempted',
-      authoritative_reload_required: true,
-      error: {
-        code: 'keeper_manifest_reconciliation_required',
-        path: '/workspace/.masc/config/keepers/alpha.toml',
-        observed: { state: 'unreadable', detail: 'injected' },
-      },
-    }
-    const error = await apiRequestErrorFromResponse(
-      'POST',
-      '/api/v1/keepers/alpha/config',
-      new Response(JSON.stringify(payload), { status: 503 }),
-    )
-
-    expect(error.errorCode).toBe('keeper_manifest_reconciliation_required')
-    expect(error.configApplied).toBeUndefined()
-    expect(error.configApplicationState).toBe('indeterminate')
-    expect(error.runtimeSync).toBe('not_attempted')
-    expect(error.authoritativeReloadRequired).toBe(true)
-    expect(error.responseData).toEqual(payload)
-  })
-
-  it('keeps the indeterminate verdict when config_application grows a field', async () => {
-    // The verdict rides the state discriminator. A field-count check flipped
-    // it to undefined the moment the server added anything beside `state` —
-    // the exact moment the operator cannot tell whether the write landed.
-    const error = await apiRequestErrorFromResponse(
-      'POST',
-      '/api/v1/keepers/alpha/config',
-      new Response(JSON.stringify({
-        config_application: { state: 'indeterminate', detail: 'store fsync unconfirmed' },
-        error: { code: 'keeper_manifest_reconciliation_required' },
-      }), { status: 503 }),
-    )
-
-    expect(error.configApplicationState).toBe('indeterminate')
-  })
-
-  it('uses auth_error_code as authority and keeps error prose as detail', async () => {
-    const error = await apiRequestErrorFromResponse(
-      'POST',
-      '/mcp',
-      new Response(JSON.stringify({
-        error: 'stored token belongs to a different actor',
-        auth_error_code: 'actor_mismatch',
-      }), { status: 401 }),
-    )
-
-    expect(error.errorCode).toBe('actor_mismatch')
-    expect(error.authErrorCode).toBe('actor_mismatch')
-    expect(error.detail).toBe('stored token belongs to a different actor')
-  })
-
-  it('reads auth_error_code from the JSON-RPC error data contract', async () => {
-    const error = await apiRequestErrorFromResponse(
-      'POST',
-      '/mcp',
-      new Response(JSON.stringify({
-        jsonrpc: '2.0',
-        id: null,
-        error: {
-          code: -32001,
-          message: 'stored token is no longer valid',
-          data: { auth_error_code: 'invalid_token' },
-        },
-      }), { status: 401 }),
-    )
-
-    expect(error.errorCode).toBe('invalid_token')
-    expect(error.authErrorCode).toBe('invalid_token')
-    expect(error.detail).toBe('stored token is no longer valid')
-  })
-
-  it('does not reinterpret error prose as a typed error code', async () => {
-    const error = await apiRequestErrorFromResponse(
-      'POST',
-      '/mcp',
-      new Response(JSON.stringify({ error: 'invalid_token' }), { status: 401 }),
-    )
-
-    expect(error.errorCode).toBe('invalid_token')
-    expect(error.authErrorCode).toBeUndefined()
-    expect(error.detail).toBe('invalid_token')
-  })
-})
-
-describe('get bootstrap warm-up mapping', () => {
-  it('omits stored credentials and cookies for an explicit public read', async () => {
-    const fetchMock = vi.fn().mockResolvedValue(new Response('{}', { status: 200 }))
-    vi.stubGlobal('fetch', fetchMock)
-    setStoredToken('expired-token', { source: 'manual' })
-    await getPublic('/api/v1/published-artifacts/example')
-    const init = fetchMock.mock.calls[0]?.[1] as RequestInit
-    expect(new Headers(init.headers).has('Authorization')).toBe(false)
-    expect(new Headers(init.headers).has('X-MASC-Agent')).toBe(false)
-    expect(init.credentials).toBe('omit')
-    expect(getStoredToken()).toBe('expired-token')
-  })
-
-  it('forwards captured workspace preconditions without dropping current authentication', async () => {
-    const fetchMock = vi.fn().mockResolvedValue(new Response('{}', { status: 200 }))
-    vi.stubGlobal('fetch', fetchMock)
-    setStoredToken('workspace-read-token')
-    await get('/api/v1/published-artifacts/example?revision=3', { extraHeaders: {
-      'x-masc-expected-base-path': '/workspace-a',
-      'x-masc-expected-masc-root': '/runtime-a',
-    } })
-    expect(fetchMock.mock.calls[0]?.[1]?.headers).toMatchObject({
-      Authorization: 'Bearer workspace-read-token',
-      'x-masc-expected-base-path': '/workspace-a',
-      'x-masc-expected-masc-root': '/runtime-a',
-    })
-  })
-
-  it('preserves upstream abort signals instead of reporting them as timeouts', async () => {
-    const fetchMock = vi.fn().mockImplementation((_path: string, init?: RequestInit) => (
-      new Promise((_resolve, reject) => {
-        const signal = init?.signal as AbortSignal | undefined
-        signal?.addEventListener('abort', () => {
-          reject(new DOMException('superseded request', 'AbortError'))
-        })
-      })
-    ))
-    vi.stubGlobal('fetch', fetchMock)
-
-    const controller = new AbortController()
-    const request = get('/api/v1/dashboard/gate', { signal: controller.signal })
-    controller.abort()
-
-    await expect(request).rejects.toMatchObject({
-      name: 'AbortError',
-    })
-  })
-
-  it('surfaces JSON error messages from failed GET responses', async () => {
-    const fetchMock = vi.fn().mockResolvedValue(
-      new Response('{"error":"computation_timeout","message":"Dashboard Gate timed out after 30s"}', {
-        status: 504,
-        statusText: 'Gateway Timeout',
-        headers: { 'Content-Type': 'application/json' },
-      }),
-    )
-    vi.stubGlobal('fetch', fetchMock)
-
-    await expect(get('/api/v1/dashboard/gate')).rejects.toMatchObject({
-      name: 'ApiRequestError',
-      status: 504,
-      detail: 'Dashboard Gate timed out after 30s',
-      errorCode: 'computation_timeout',
-      message: 'GET /api/v1/dashboard/gate: Dashboard Gate timed out after 30s',
-    })
-  })
-
-  it('passes through gate not-initialized 2xx without fabricating an empty payload', async () => {
-    const fetchMock = vi.fn().mockResolvedValue(
-      new Response('{"error":"not initialized"}', {
-        status: 200,
-        headers: { 'Content-Type': 'application/json' },
-      }),
-    )
-    vi.stubGlobal('fetch', fetchMock)
-
-    const data = await get<{
-      error?: string
-    }>('/api/v1/dashboard/gate')
-
-    expect(data).toEqual({ error: 'not initialized' })
-  })
-
-  it('surfaces invalid JSON in 200 GET responses as ApiRequestError', async () => {
-    const fetchMock = vi.fn().mockResolvedValue(
-      new Response('service unavailable', {
-        status: 200,
-        statusText: 'OK',
-        headers: { 'Content-Type': 'text/plain' },
-      }),
-    )
-    vi.stubGlobal('fetch', fetchMock)
-
-    await expect(get('/api/v1/dashboard/gate')).rejects.toMatchObject({
-      name: 'ApiRequestError',
-      status: 200,
-      detail: 'invalid JSON response',
-      message: 'GET /api/v1/dashboard/gate: invalid JSON response',
-    })
-  })
-
-  it('coalesces concurrent credentialed legacy get() requests while preserving independent caller AbortSignals and read-after-write freshness', async () => {
-    setStoredToken('coalesce-test-token')
-    try {
-      let resolveFirst!: (res: Response) => void
-      let getCalls = 0
-      const fetchMock = vi.fn((_path: RequestInfo | URL, init?: RequestInit) => {
-        if (init?.method === 'POST') {
-          return Promise.resolve(new Response('{"ok":true}', { status: 200, headers: { 'Content-Type': 'application/json' } }))
-        }
-        getCalls += 1
-        if (getCalls === 1) {
-          return new Promise<Response>((resolve, reject) => {
-            resolveFirst = resolve
-            init?.signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')))
-          })
-        }
-        return Promise.resolve(new Response(JSON.stringify({ rev: getCalls }), {
-          status: 200,
-          headers: { 'Content-Type': 'application/json' },
-        }))
-      })
-      vi.stubGlobal('fetch', fetchMock)
-
-      const ac1 = new AbortController()
-      const ac2 = new AbortController()
-      const p1 = get<{ rev: number }>('/api/v1/operator/digest', { signal: ac1.signal })
-      const p2 = get<{ rev: number }>('/api/v1/operator/digest', { signal: ac2.signal })
-      expect(getCalls).toBe(1)
-
-      // Aborting caller 1 must not abort caller 2's shared transport
-      ac1.abort()
-      await expect(p1).rejects.toMatchObject({ name: 'AbortError' })
-
-      // Unsafe mutation invalidates coalescing so post-mutation GET starts a fresh flight
-      await post('/api/v1/dashboard/gate', { title: 'fresh' })
-      const postGet = await get<{ rev: number }>('/api/v1/operator/digest')
-      expect(getCalls).toBe(2)
-      expect(postGet).toEqual({ rev: 2 })
-
-      resolveFirst(new Response('{"rev":1}', { status: 200, headers: { 'Content-Type': 'application/json' } }))
-      expect(await p2).toEqual({ rev: 1 })
-    } finally {
-      clearStoredToken()
-    }
-  })
-
-  it('does not coalesce getWithResponse calls with distinct rejectDuplicateJsonMembers flags', async () => {
-    setStoredToken('coalesce-test-token')
-    try {
-      const fetchMock = vi.fn(() =>
-        Promise.resolve(new Response('{"a":1,"a":2}', { status: 200, headers: { 'Content-Type': 'application/json' } })),
-      )
-      vi.stubGlobal('fetch', fetchMock)
-
-      const pLenient = getWithResponse<{ a: number }>('/api/v1/dashboard/gate', { rejectDuplicateJsonMembers: false })
-      const pStrict = getWithResponse<{ a: number }>('/api/v1/dashboard/gate', { rejectDuplicateJsonMembers: true })
-      expect(fetchMock).toHaveBeenCalledTimes(2)
-      expect((await pLenient).data).toEqual({ a: 2 })
-      await expect(pStrict).rejects.toMatchObject({ name: 'ApiRequestError', detail: 'invalid JSON response' })
-    } finally {
-      clearStoredToken()
-    }
-  })
-})
-
-describe('extractApiError', () => {
-  it('extracts status and path from an ApiRequestError with status', () => {
-    const err = new ApiRequestError({ method: 'GET', path: '/api/v1/dashboard/gate', status: 404, statusText: 'Not Found' })
-    const summary = extractApiError(err, 'fallback')
-    expect(summary.status).toBe(404)
-    expect(summary.path).toBe('/api/v1/dashboard/gate')
-    expect(summary.message).toContain('404')
-    expect(summary.timeout).toBe(false)
-  })
-
-  it('extracts timeout flag from an ApiRequestError with timeout', () => {
-    const err = new ApiRequestError({ method: 'POST', path: '/api/v1/operator/action', timeout: true, timeoutMs: 5000 })
-    const summary = extractApiError(err, 'fallback')
-    expect(summary.timeout).toBe(true)
-    expect(summary.status).toBeNull()
-    expect(summary.path).toBe('/api/v1/operator/action')
-  })
-
-  it('stores structured error codes on ApiRequestError', () => {
-    const err = new ApiRequestError({
-      method: 'GET',
-      path: '/api/v1/dashboard/gate',
-      status: 504,
-      statusText: 'Gateway Timeout',
-      detail: 'Dashboard Gate timed out after 30s',
-      errorCode: 'computation_timeout',
-    })
-    expect(err.errorCode).toBe('computation_timeout')
-  })
-
-  it('returns null status + path for plain Error', () => {
-    const summary = extractApiError(new Error('network down'), 'fallback')
-    expect(summary.message).toBe('network down')
-    expect(summary.status).toBeNull()
-    expect(summary.path).toBeNull()
-    expect(summary.timeout).toBe(false)
-  })
-
-  it('uses fallbackMessage for non-Error thrown values', () => {
-    const summary = extractApiError('string rejection', 'Failed to load')
-    expect(summary.message).toBe('Failed to load')
-    expect(summary.status).toBeNull()
-  })
-
-  it('uses fallbackMessage for undefined', () => {
-    const summary = extractApiError(undefined, 'Failed to load')
-    expect(summary.message).toBe('Failed to load')
+  it('gives an ended caller no answer', async () => {
+    const caller = new AbortController()
+    caller.abort()
+    vi.stubGlobal('fetch', vi.fn<typeof fetch>(async (_path, init) => {
+      init?.signal?.throwIfAborted()
+      return Response.json({})
+    }))
+    await expect(fetchWithTimeout('/api/v1/example', { signal: caller.signal }, 1000)).rejects.toMatchObject({ name: 'AbortError' })
   })
 })

@@ -9,17 +9,14 @@ import {
   makePublishedArtifactDocumentGqlEnvelope,
   makePublishedArtifactsListingGqlEnvelope,
   parseGqlVariables,
-  toGqlPublishedArtifact,
 } from '../test-support/published-artifacts-graphql'
 import nativeInventory from './fixtures/published-artifacts-native.json'
-import { get, getPublic, post } from './core'
+import { post } from './core'
 import {
   ArtifactPublicationSchema,
   ArtifactWorkspaceReadUnattested,
-  captureArtifactWorkspace,
-  fetchPublicArtifact,
   fetchPublishedArtifact,
-  fetchPublishedArtifacts,
+  fetchPublishedArtifactsGql,
   fetchWorkspacePublishedArtifact,
   publishArtifact,
   publishedArtifactDetailQuery,
@@ -32,9 +29,6 @@ vi.mock('./core', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./core')>()
   return {
     ...actual,
-    DEFAULT_POST_TIMEOUT_MS: 30_000,
-    get: vi.fn(),
-    getPublic: vi.fn(),
     post: vi.fn(),
   }
 })
@@ -60,21 +54,6 @@ function gqlJsonResponse(body: unknown, status = 200): Response {
 // Published_artifact.revision_fields emits normalized_artifact_ref_to_json:
 // the content-addressed digest is inside body._blob in every report projection.
 describe('published artifact native wire contract', () => {
-  it('captures the canonical health roots without deriving the MASC root from the base', async () => {
-    vi.mocked(get).mockResolvedValueOnce({ paths: {
-      effective_base_path: '/workspace-a', effective_masc_root: '/separate-runtime-root',
-    } })
-    expect(await captureArtifactWorkspace('/workspace-a')).toEqual({
-      basePath: '/workspace-a', mascRoot: '/separate-runtime-root',
-    })
-  })
-
-  it('refuses incomplete health workspace identity before publication', async () => {
-    vi.mocked(get).mockResolvedValueOnce({ paths: { effective_base_path: '/workspace-a' } })
-    await expect(captureArtifactWorkspace('/workspace-a')).rejects.toThrow()
-    expect(post).not.toHaveBeenCalled()
-  })
-
   it('admits the real catalog, document history and publication envelope via Relay GraphQL', async () => {
     const artifact = nativeInventory.artifacts[0]!
     const history = [artifact, { ...artifact, revision: 1 }]
@@ -101,8 +80,8 @@ describe('published artifact native wire contract', () => {
       }
       return gqlJsonResponse({}, 404)
     }))
-    const listing = await fetchPublishedArtifacts()
-    expect(listing.artifacts).toHaveLength(2)
+    const listing = await fetchPublishedArtifactsGql()
+    expect(listing.ok && listing.value.publishedArtifacts).toHaveLength(2)
     const document = await fetchPublishedArtifact(artifact.id, '2')
     expect(document.artifact.body._blob.sha256).toBe(artifact.body._blob.sha256)
     expect(document.revisions[1]!.body._blob.sha256).toBe(artifact.body._blob.sha256)
@@ -110,12 +89,13 @@ describe('published artifact native wire contract', () => {
     expect(document.media_refs).toEqual(['/api/v1/media/abc'])
     expect(Schema.decodeUnknownSync(ArtifactPublicationSchema)({
       schema: 'masc.published_artifact.v1', artifact, revision_url: `${artifact.url}?revision=2`,
-    }).artifact).toEqual(listing.artifacts[0])
+    }).artifact).toEqual(document.artifact)
   })
 
   it('uses the admitted native digest for shared check resolution and sends same-origin CSRF on check read/mutation', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => gqlJsonResponse(makePublishedArtifactsListingGqlEnvelope(nativeInventory))))
-    const artifact = (await fetchPublishedArtifacts()).artifacts[0]!
+    const artifact = Schema.decodeUnknownSync(ArtifactPublicationSchema)({
+      schema: 'masc.published_artifact.v1', artifact: nativeInventory.artifacts[0], revision_url: '/report?revision=2',
+    }).artifact
     const check = { id: artifact.id, revision: artifact.revision, body_sha256: artifact.body._blob.sha256,
       checked: true, change_id: `check-${'c'.repeat(32)}`, changed_by: 'second-client', changed_at: '2026-10-21T08:44:18Z' }
     const reading = { id: artifact.id, revision: artifact.revision, sha256: artifact.body._blob.sha256 }
@@ -258,21 +238,12 @@ describe('published artifact native wire contract', () => {
     expect(fetchMock).toHaveBeenCalledTimes(2)
   })
 
-  it('refuses an invalid body digest in GraphQL listing payload', async () => {
-    const badArtifact = toGqlPublishedArtifact({
-      ...nativeInventory.artifacts[0]!,
-      body: { _blob: { sha256: 'invalid-digest', bytes: 12 } },
-    })
-    vi.stubGlobal('fetch', vi.fn(async () => gqlJsonResponse({
-      data: {
-        publishedArtifacts: {
-          __typename: 'PublishedArtifactsListing',
-          publishedArtifacts: [badArtifact],
-          diagnostics: [],
-        },
-      },
-    })))
-    await expect(fetchPublishedArtifacts()).rejects.toThrow()
+  it('refuses a document whose body digest is not one', async () => {
+    const artifact = { ...nativeInventory.artifacts[0]!, body: { _blob: { sha256: 'invalid-digest', bytes: 12 } } }
+    vi.stubGlobal('fetch', vi.fn(async () => gqlJsonResponse(makePublishedArtifactDocumentGqlEnvelope({
+      artifact, content: 'body', revisions: [artifact],
+    }))))
+    await expect(fetchPublishedArtifact(artifact.id, String(artifact.revision))).rejects.toThrow()
   })
 
   it('does not bypass a refused artifact read with a static snapshot', async () => {
@@ -282,14 +253,6 @@ describe('published artifact native wire contract', () => {
     await expect(fetchPublishedArtifact(artifact.id, '2')).rejects.toMatchObject({ status: 401 })
     expect(fetchMock).toHaveBeenCalledTimes(1)
     expect(isPublishedArtifactDetailGqlUrl(String(fetchMock.mock.calls[0]?.[0]))).toBe(true)
-  })
-
-  it('uses the explicitly anonymous transport for a public fixed revision', async () => {
-    const artifact = nativeInventory.artifacts[0]!
-    vi.mocked(getPublic).mockResolvedValueOnce({ artifact, content: '# public', revisions: [artifact], shared: true })
-    expect((await fetchPublicArtifact(artifact.id, '2')).artifact.id).toBe(artifact.id)
-    expect(getPublic).toHaveBeenCalledWith(`/api/v1/published-artifacts/${artifact.id}?revision=2`, { signal: undefined })
-    expect(get).not.toHaveBeenCalled()
   })
 
   it('requires workspaceMatched=true attestation on an observed sharing document', async () => {
@@ -338,7 +301,7 @@ describe('published artifact native wire contract', () => {
       }))
     vi.stubGlobal('fetch', fetchMock)
 
-    await expect(fetchPublishedArtifacts()).rejects.toMatchObject({ status: 500, errorCode: 'published_artifacts_unavailable', detail: 'store unavailable' })
+    expect(await fetchPublishedArtifactsGql()).toMatchObject({ ok: false, error: { status: 500, code: 'published_artifacts_unavailable', message: 'store unavailable' } })
     await expect(fetchPublishedArtifact(artifact.id, undefined)).rejects.toMatchObject({ status: 404, errorCode: 'artifact_not_found' })
     await expect(fetchPublishedArtifact(artifact.id, undefined)).rejects.toMatchObject({ status: 400, errorCode: 'invalid_request', detail: 'bad arg' })
     await expect(fetchPublishedArtifact(artifact.id, undefined, undefined, { basePath: '/a', mascRoot: '/b' }))
@@ -364,14 +327,6 @@ describe('published artifact native wire contract', () => {
     }, 'PublishedArtifactDetailQuery').length).toBeLessThanOrEqual(GRAPHQL_GET_URL_LIMIT)
   })
 
-  it('keeps cancellation while refusing an unauthenticated static fallback', async () => {
-    const artifact = nativeInventory.artifacts[0]!, signal = new AbortController().signal
-    const fetchMock = vi.fn<typeof fetch>(async () => gqlJsonResponse({ error: 'Unauthorized' }, 401))
-    vi.stubGlobal('fetch', fetchMock)
-    await expect(fetchPublishedArtifact(artifact.id, '2', signal, undefined, true)).rejects.toMatchObject({ status: 401 })
-    expect(fetchMock).toHaveBeenCalledTimes(1)
-  })
-
   it('toggles per-artifact external sharing via /api/v1/published-artifact-shares', async () => {
     const artifact = nativeInventory.artifacts[0]!
     const workspace = { basePath: '/workspace', mascRoot: '/workspace/.masc' }
@@ -386,7 +341,7 @@ describe('published artifact native wire contract', () => {
       id: artifact.id, shared: true, operation_id: operation.operationId, expected_version: 0,
       expected_artifact_revision: operation.expectedArtifactRevision, expected_artifact_sha256: operation.expectedArtifactSha256,
       expected_workspace: { base_path: workspace.basePath, masc_root: workspace.mascRoot },
-    }, { 'x-masc-expected-base-path': workspace.basePath, 'x-masc-expected-masc-root': workspace.mascRoot }, 30_000, undefined, true)
+    }, { headers: { 'x-masc-expected-base-path': workspace.basePath, 'x-masc-expected-masc-root': workspace.mascRoot } })
   })
 
   it('keeps an old conflict receipt separate from the current sharing state', async () => {

@@ -215,6 +215,9 @@
   ; generated _j module.  The typed SSE library is production-required.
   (atdgen (and :build (>= 4.2.0)))
   (atdgen-runtime (>= 4.2.0))
+  ; The page's audio thread runs the proved music rules as JavaScript
+  ; (tools/music-rules).
+  (js_of_ocaml-compiler (and :build (>= 6.4)))
   ; tools/atd-native-gen reads keeper_chat_wire.atd with the atd library
   ; and writes the native clients' wire types under apps/ (Swift and Kotlin).
   ; Build-time only; the drift rule runs in @check.

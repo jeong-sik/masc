@@ -1,4 +1,4 @@
-(** Fusion — 심의 계산과 durable terminal 투영을 분리한 오케스트레이터.
+(** Fusion — 패널과 심판을 돌려 심의 증거를 만드는 오케스트레이터.
 
     {b 비차단은 호출자 책임}: 본 함수는 동기적이다(패널 N + 심판 1 완성을 기다림,
     ~7× 지연). *)
@@ -8,11 +8,8 @@ type compute_outcome =
   | Compute_denied of Fusion_types.deny_reason
   | Computed of Fusion_types.deliberation_evidence
 
-(** Run panel and judge computation without Board, chat, wake, or run-registry
-    projection. The caller can durably claim the semantic terminal before
-    passing a [Computed] value to {!project}. [on_progress], when supplied,
-    receives process-local panel, judge, and computed stage transitions; it is
-    observation only and is not resumable after restart. *)
+(** Run the panel and the judge of one request. The caller stores the
+    evidence. *)
 val compute
   :  base_dir:string
   -> sw:Eio.Switch.t
@@ -20,8 +17,6 @@ val compute
   -> policy:Fusion_policy.t
   -> topology:Fusion_types.fusion_topology
   -> request:Fusion_types.fusion_request
-  -> ?on_progress:(Fusion_run_registry.progress -> unit)
-  -> unit
   -> compute_outcome
 
 (** Run the configured panel and judge for an operator cable, without a Keeper chat target. *)
@@ -35,17 +30,6 @@ val compute_graph_for_patch :
   (compute_outcome, Fusion_seat_graph.error) result
 (** Run this invocation's input through precisely the selected panel and judge
     cables. Invalid wiring returns before allocating a model call. *)
-
-(** Project one already-computed deliberation to the existing sink. *)
-val project
-  :  ?source_context:Fusion_request_context.t
-  -> registry:Fusion_run_registry.t
-  -> base_dir:string
-  -> topology:Fusion_types.fusion_topology
-  -> channel:Keeper_continuation_channel.t
-  -> request:Fusion_types.fusion_request
-  -> Fusion_types.deliberation_evidence
-  -> (unit, string) result
 
 (** Substitute the direct panel and judge I/O while exercising the same
     policy, topology, accounting and evidence assembly as production. *)
@@ -132,8 +116,6 @@ module For_testing : sig
       -> policy:Fusion_policy.t
       -> topology:Fusion_types.fusion_topology
       -> request:Fusion_types.fusion_request
-      -> ?on_progress:(Fusion_run_registry.progress -> unit)
-      -> unit
       -> compute_outcome
     val compute_for_patch :
       base_dir:string -> sw:Eio.Switch.t -> net:[ `Generic | `Unix ] Eio.Net.ty Eio.Resource.t ->

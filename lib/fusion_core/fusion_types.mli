@@ -94,7 +94,7 @@ val panel_failure_of_yojson : Yojson.Safe.t -> (panel_failure, string) result
 type panel_answer =
   { model : string
       (** 패널 정체성 ({!Fusion_policy.panelist_id}): 라벨 없으면 provider
-          model id, 라벨 있으면 ["label (model)"]. 심판/sink가 이 문자열로 패널을
+          model id, 라벨 있으면 ["label (model)"]. 심판이 이 문자열로 패널을
           지칭한다. 라벨 없는(legacy/단일-occurrence) 패널은 = provider model. *)
   ; answer : string
   ; usage : usage
@@ -204,10 +204,9 @@ type judge_synthesis =
 
 (** {1 심판 실행 관측}
 
-    실제로 실행된 심판 노드의 *사후* record. [panel_outcome]와 구조 동형이라 board
-    증거/대시보드가 패널과 같은 배열 렌더 경로를 재사용한다. JOJ의 N개 1차 심판 + meta
-    구조가 [Result.map fst] 평탄화로 소실되던 것을 보존한다. *관측 데이터*(무엇이
-    실행됐나)이지 *실행 추상*(조립 DSL = purge된 ChainEngine)이 아니다. *)
+    실제로 실행된 심판 노드의 *사후* record. JOJ의 N개 1차 심판 + meta 구조가
+    [Result.map fst] 평탄화로 소실되던 것을 보존한다. *관측 데이터*(무엇이
+    실행됐나)이지 *실행 추상*(어떻게 조립하나)이 아니다. *)
 
 (** 심판 노드의 위상 역할. [First]는 panelist_id를 정체성으로 보존. *)
 type judge_role =
@@ -219,8 +218,8 @@ type judge_role =
   | Final_meta
 [@@deriving yojson, show, eq]
 
-(** 심판 역할의 위상 종류. 정체성을 뺀 것으로, board meta_json 의 ["role"] 필드가
-    나르고 TUI 가 되읽는 어휘다. 양쪽이 같은 닫힌 집합을 쓴다. *)
+(** 심판 역할의 위상 종류. 정체성을 뺀 것으로, 저장된 자리 배선
+    ({!Fusion_seat_graph})의 ["role"] 필드가 쓰는 어휘다. *)
 type judge_role_kind =
   | Judge_single
   | Judge_refine
@@ -364,14 +363,10 @@ type judge_failure =
   | Internal_error of string  (** all_fail_error fallback / 미분류 *)
 [@@deriving yojson, show, eq]
 
-(** [Timeout] 변형인가. {!judge_error_node}의 [timed_out] 파생처럼, 분류는 variant 자체로
-    충분하므로 별도 bool 필드를 두지 않는다. *)
-val judge_failure_is_timeout : judge_failure -> bool
-
-(** sink/로그용 사람-가독 문자열. {!Fusion_agent_core.panel_failure_text}와 대칭. *)
+(** 로그와 증거 파일에 쓰는 사람-가독 문자열. *)
 val judge_failure_text : judge_failure -> string
 
-(** 대시보드 failure_code 키용 정규화 태그(timeout/provider_error/...). *)
+(** 정규화 태그(timeout/provider_error/...). *)
 val judge_failure_tag : judge_failure -> string
 
 (** 성공한 심판 노드 — 역할 + 종합 + 노드별 실측 usage. *)
@@ -382,8 +377,7 @@ type judge_node =
   }
 [@@deriving yojson, show, eq]
 
-(** 격리된 심판 실패 노드. [failure]가 single source of truth: [timed_out]은
-    [judge_failure_is_timeout failure]로 파생 가능해 별도 필드에서 제거했다. *)
+(** 격리된 심판 실패 노드. 타임아웃은 [failure]의 [Timeout]이 말한다. *)
 type judge_error_node =
   { failed_role : judge_role
   ; failure : judge_failure
@@ -439,9 +433,7 @@ type seat_route =
   }
 [@@deriving yojson, show, eq]
 
-(** One completed panel+judge computation before any Board/chat/wake
-    projection. This is the typed payload stored in the common async request's
-    canonical terminal record; projection failures are outside this record. *)
+(** One completed panel+judge computation. The run's evidence file stores it. *)
 type deliberation_evidence =
   { question : string
   ; panel : panel_outcome list

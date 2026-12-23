@@ -393,7 +393,7 @@ Deleting the binding forgets that instance:
 
 ### Run registries
 
-The exact-lane, fusion, verification and Goal verification run registries drop
+The exact-lane, verification and Goal verification run registries drop
 unreadable rows only through compaction, and replay refuses to compact while
 one is on disk. The group check run record (`.masc/keeper-check-runs.jsonl`)
 is never compacted, and while it holds an unreadable row the server removes no

@@ -52,7 +52,6 @@ type waiting_source =
   | Chat_operation_queued
   | Chat_operation_running
   | Hitl_pending
-  | Fusion_running
   | Schedule_waiting
   | Owner_shutdown
   | Operator_pending_confirm
@@ -107,7 +106,6 @@ type next_action =
   | Inspect_keeper_shutdown_record
   | Operator_resolve_hitl
   | Repair_external_attention_store
-  | Await_fusion_completion
   | Operator_confirm_action
   | Repair_schedule_ledger
   | Repair_operator_pending_confirms

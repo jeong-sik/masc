@@ -289,7 +289,6 @@ val broadcast_presence : about:About.t -> Yojson.Safe.t -> unit
 - 다시 보내기는 그 `may_read` 를 `replay_after_for_session` 에 넘긴다(`lib/server/server_account_dashboard_bridge.ml:316`).
 - Keeper 사건 이름 9개 목록과 `event_keeper_name_of` 를 지운다. `operator_*` 이름 목록도 주제로 바뀐다.
 - `Workspace` 사건은 지금 목록을 그대로 쓴다. 목록에 없는 이름은 계속 버린다. 보내는 곳이 없는 세 이름(§1.6)은 목록에서 지운다.
-- `fusion_run_status` 는 모두에게 가던 것이 그 Keeper 를 읽는 사람에게만 간다.
 - 주인은 지금 못 받던 16종과 `agent_core:*` 를 받는다(§6-2). 승인 사건은 §6-3 을 따른다.
 - 대시보드는 사건 `type` 으로 topic 을 나눠, 그 topic 을 구독한 곳에만 넘긴다(`dashboard/src/core/observer.ts:285`). 모든 사건을 받는 구독자가 새 이름을 어떻게 다루는지는 층 3 에서 확인한다.
 
@@ -675,7 +674,7 @@ val broadcast_presence : about:About.t -> Yojson.Safe.t -> unit
 
 - 층 2 의 세션 시험은 고치기 전 코드에서 먼저 돌린다. 실패한 hosted run 을 PR 본문에 적고 나서 고친다.
 - 층 2 는 41개 파일과 훅을 부르는 곳을 바꾼다. 대부분 `~about:Workspace` 한 줄이다. 훅 타입을 바꾸면 컴파일러가 훅을 부르는 곳을 모두 짚는다.
-- 주제를 잘못 고른 곳(Keeper 사건에 `Workspace`)은 컴파일러가 못 잡는다. 층 2 의 세션 시험이 대표 사건 다섯을 본다. 채팅 행, 승인 대기, 데이터셋 사건, `fusion_run_status`, `operator_snapshot` 이다. 나머지는 리뷰가 본다.
+- 주제를 잘못 고른 곳(Keeper 사건에 `Workspace`)은 컴파일러가 못 잡는다. 층 2 의 세션 시험이 대표 사건 넷을 본다. 채팅 행, 승인 대기, 데이터셋 사건, `operator_snapshot` 이다. 나머지는 리뷰가 본다.
 
 ## 5. 운영자에게 보이는 변화
 
@@ -745,7 +744,7 @@ val broadcast_presence : about:About.t -> Yojson.Safe.t -> unit
   - 한 세션의 함수가 멈춰 있어도 다른 세션이 사건을 받는지 본다. 함수가 잠금 밖에서 불린다는 시험이다.
   - 훅으로 보낸 사건도 주제대로 가는지 본다.
 - HTTP: Admin, 주인, Member 를 만든다. 각자 `/mcp?sse_kind=observer`(MCP 세션 id 없이, 그리고 붙여서), `/ag-ui/events`, `/events/presence` 를 연다.
-  - 주인 `kp-` Keeper 의 채팅 행, 승인 대기, `fusion_run_status`, 그 Keeper 범위의 데이터셋 사건을 보낸다. 주인만 받아야 한다.
+  - 주인 `kp-` Keeper 의 채팅 행, 승인 대기, 그 Keeper 범위의 데이터셋 사건을 보낸다. 주인만 받아야 한다.
   - 운영자 Keeper 사건과 `operator_snapshot` 은 Admin 쿠키 세션만 받아야 한다.
   - 끊었다가 Last-Event-ID 로 다시 붙은 세션도 같은 결과여야 한다.
   - 연결한 채로 Admin 을 Worker 로 내린다. 그 세션은 다음 운영자 Keeper 사건과 `operator_snapshot` 을 받지 않아야 한다(D2).
@@ -762,7 +761,7 @@ val broadcast_presence : about:About.t -> Yojson.Safe.t -> unit
   - Admin 이 남의 사람 Keeper 의 `Readers_set` 을 쓰면 거절된다. 꺼진 주인이 쓴 것도 거절된다.
   - 주인 계정이 꺼지면 넣어 둔 Keeper 도 풀에서 빠진다.
   - 사건 길(층 1~3 뒤): 연결한 채로 설정을 끄거나 주인이 빼면, 풀의 세션은 그 Keeper 의 다음 사건을 받지 않는다.
-- 브리지: `check_sse` 표에 `keeper_row_changed`, `fusion_run_status`, Keeper 범위 데이터셋 줄을 더한다. 실시간과 다시 연결 모두 주인만 받는지 본다.
+- 브리지: `check_sse` 표에 `keeper_row_changed`, Keeper 범위 데이터셋 줄을 더한다. 실시간과 다시 연결 모두 주인만 받는지 본다.
 - 실측(골라서 한다): 계정 둘인 scratch 서버에서 Member PAT 로 세 길을 연다. 다른 사람 Keeper 가 턴을 도는 동안 받은 Keeper 사건 수를 센다. 고치기 전과 뒤를 둘 다 적는다.
 
 - MCP(D7). 시험은 고침과 같은 PR 로 낸다. 시험만 담은 커밋에서 먼저 돌려 실패한 run 을 남기고, PR 본문에는 그 run 링크를 적는다.

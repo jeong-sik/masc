@@ -89,7 +89,7 @@ let direct_line_role_to_label = function
   | Tool_call -> "tool_call"
 
 (* A Fusion run's judgement is an assistant row the host writes into the
-   Keeper's lane (Fusion_sink). An operator's reply is one the Discord reply
+   Keeper's lane. An operator's reply is one the Discord reply
    route writes: the Keeper's account posted it and the operator wrote it, so
    its writer is on its row as on a user line. The others are the Keeper's own
    replies and posts. *)

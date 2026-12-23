@@ -4544,12 +4544,6 @@ let dashboard_bridge_rbac_and_sse_matrix () =
             ~worker_sees:true payload)
         [ ( "keeper_row_changed reaches the Keeper's readers"
           , `Assoc [ "type", `String "keeper_row_changed"; "name", `String "member-owned-keeper" ] )
-        ; ( "fusion_run_status reaches the Keeper's readers"
-          , `Assoc
-              [ "type", `String "fusion_run_status"
-              ; "keeper", `String "member-owned-keeper"
-              ; "summary", `String "private fusion answer"
-              ] )
         ; ( "a Keeper-scoped dataset change reaches the Keeper's readers"
           , `Assoc
               [ "type", `String "workspace_dataset_changed"
@@ -7815,16 +7809,6 @@ let hub_keeper_events_reach_only_their_readers () =
                ; exact_attempt = Keeper_approval_queue_rules_types.Exact_unbound
                ; summary_attempt_disposition = Keeper_approval_queue_rules_types.Summary_attempt_ready
                });
-          let registry = Fusion_run_registry.create () in
-          Fusion_run_registry.register_running
-            registry
-            ~run_id:"hub-topic-fusion"
-            ~keeper:owned_name
-            ~preset:"default"
-            ~roster:Fusion_types.preset_roster
-            ~topology:Fusion_types.Simple
-            ~started_at:1.0;
-          Masc.Fusion_sink.broadcast_run_status ~registry ~run_id:"hub-topic-fusion";
           Masc.Workspace_dataset_event.announce
             (Masc.Workspace_dataset_event.Keeper_metrics { keeper = owned_name });
           Masc.Keeper_registry_broadcast.composite_changed ~base_path:t.base ~name:owned_name ~ts_unix:1.0;
@@ -7837,7 +7821,6 @@ let hub_keeper_events_reach_only_their_readers () =
           let owned_events =
             [ "the owner's Keeper chat row", [ "keeper_chat_appended"; owned_name ]
             ; "the owner's Keeper approval", [ "approval:pending"; owned_name ]
-            ; "the owner's Keeper fusion status", [ "fusion_run_status"; owned_name ]
             ; "the owner's Keeper metrics dataset", [ "workspace_dataset_changed"; owned_name ]
             ; "the owner's Keeper composite", [ "keeper_composite_changed"; owned_name ]
             ]

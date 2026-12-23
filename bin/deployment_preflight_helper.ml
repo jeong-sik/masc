@@ -1380,7 +1380,6 @@ let resolve_workspace_cmd =
 let run_registry_cuts =
   [ ( Masc.Exact_lane_run_registry.storage_filename
     , Masc.Exact_lane_run_registry.cut_replay_log )
-  ; Fusion_run_registry.storage_filename, Fusion_run_registry.cut_replay_log
   ; ( Masc.Verification_run_registry.storage_filename
     , Masc.Verification_run_registry.cut_replay_log )
   ; ( Masc.Goal_verification_run_registry.storage_filename

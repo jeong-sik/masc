@@ -201,12 +201,8 @@ type judge_synthesis =
 
 (* 심판 실행 관측 record. [panel_outcome]와 구조 동형 — 실제로 실행된 심판
    노드를 *사후* record로 보존한다. JOJ의 N개 1차 심판 + meta가 orchestrator 내부에서만
-   존재하다 [Result.map fst]로 소실되던 것을, 패널처럼 배열로 board 증거에 남긴다.
-   이것은 *관측 데이터*(무엇이 실행됐나)이지 *실행 추상*(어떻게 조립하나 — purge된
-   ChainEngine node-graph DSL)이 아니다: 대시보드는 위상 이름 없이 이 배열의 shape만으로
-   구조를 렌더한다(1=simple, 2=refine, N+meta=judge-of-judges,
-   grouped firsts+stage_meta+final_meta=staged judge-of-judges). 콤비네이터/그래프 어휘는
-   도입하지 않는다. *)
+   존재하다 [Result.map fst]로 소실되던 것을, 패널처럼 배열로 증거에 남긴다.
+   이것은 *관측 데이터*(무엇이 실행됐나)이지 *실행 추상*(어떻게 조립하나)이 아니다. *)
 type judge_role =
   | Single  (** Simple 위상의 단일 심판. *)
   | Refine_pass  (** Refine/Conditional의 2차(재검토) 심판. *)
@@ -216,9 +212,8 @@ type judge_role =
   | Final_meta  (** staged JOJ의 최종 reducer. *)
 [@@deriving yojson, show, eq]
 
-(* 심판 역할의 위상 종류. 정체성(panelist_id, stage 번호)을 뺀 것이 board meta_json 의
-   ["role"] 필드와 TUI 디코드가 공유하는 어휘다. 양쪽이 이 하나의 닫힌 집합을 쓰므로
-   한쪽만 아는 종류는 그쪽에서 실패하지 다른 것으로 그려지지 않는다. *)
+(* 심판 역할의 위상 종류. 정체성(panelist_id, stage 번호)을 뺀 것이 저장된 자리
+   배선(Fusion_seat_graph)의 ["role"] 필드가 쓰는 어휘다. *)
 type judge_role_kind =
   | Judge_single
   | Judge_refine
@@ -382,11 +377,6 @@ type judge_failure =
   | Internal_error of string
 [@@deriving yojson, show, eq]
 
-let judge_failure_is_timeout = function
-  | Timeout -> true
-  | Provider_error _ | Empty_response _ | Empty_result | Build_error _ | Parse_error _
-  | Panels_unavailable _ | Unknown_route _ | Route_unavailable _ | Internal_error _ -> false
-
 let judge_failure_text = function
   | Timeout -> "timeout"
   | Provider_error detail -> detail
@@ -419,13 +409,12 @@ type judge_error_node =
           패널 실패와 마찬가지로 보고된 사용량을 보존한다. *)
   ; elapsed_s : float option
       (** 이 심판 노드가 시작된 시점부터 실패까지 경과한 시간(초). [None]은
-          clock 미가용으로 관측할 수 없었음을 뜻한다. [timed_out]은
-          [judge_failure_is_timeout failure]로 파생 가능해 별도 필드에서 제거했다. *)
+          clock 미가용으로 관측할 수 없었음을 뜻한다. *)
   }
 [@@deriving yojson, show, eq]
 
 (* 심판 한 명의 실행 결과 — 성공 또는 격리된 실패. [panel_outcome] (Answered/Failed)와
-   구조 동형이라 sink/대시보드가 패널과 같은 배열 렌더 경로를 재사용한다. *)
+   구조 동형이다. *)
 type judge_outcome =
   | Synthesized of judge_node  (** panel [Answered] 대칭. *)
   | Judge_failed of judge_error_node  (** panel [Failed] 대칭. *)

@@ -89,11 +89,18 @@ let test_only_models_that_can_do_it_are_offered () =
         | Written _ -> false)
       (Models_choice.lines settings (Models_choice.start settings purpose))
   in
-  let draws = "x-ai/grok-image-2" in
+  let everywhere model = Models_choice.Everywhere { service = "claude-code"; model } in
+  let draws = "x-ai/grok-image-2" and cannot_see = "glm-5.3" in
   Alcotest.(check bool) "an order needs tools" false
     (is_offered draws (Add (In_order "main")));
   Alcotest.(check bool) "and so does whatever takes the place of its model" false
-    (is_offered draws (Everywhere { service = "claude-code"; model = "claude-opus-5-6" }))
+    (is_offered draws (everywhere "claude-opus-5-6"));
+  Alcotest.(check bool) "the seat that makes images does not" true
+    (is_offered draws (Add (In_seat Makes_images)));
+  Alcotest.(check bool) "a job takes any model" true
+    (is_offered cannot_see (Add (In_job "librarian_exact")));
+  Alcotest.(check bool) "but not in place of one that also reads images" false
+    (is_offered cannot_see (everywhere "claude-haiku-5-5"))
 
 (* A value a step sends along was written for its service. *)
 let test_no_value_goes_to_another_service () =
@@ -270,8 +277,8 @@ let test_a_service_without_an_order_gets_one () =
 
 (* A model the catalog does not know, through a service with a key, and its
    context. *)
-let unknown settings owner =
-  let typed = Models_choice.start settings (Add owner) |> Models_choice.type_text "glm-6" in
+let unknown settings purpose =
+  let typed = Models_choice.start settings purpose |> Models_choice.type_text "glm-6" in
   let is_glm : Models_choice.line -> bool = function
     | Written { service; _ } -> String.equal service.name "glm-coding"
     | Offered _ -> false
@@ -369,6 +376,14 @@ let test_a_number_nobody_touched_is_not_saved () =
     (enter ~opened_with:"4" (Calls_of_account "claude-home") " "
     = Change (Set (Limit_account { account = "claude-home"; max_concurrent = None })))
 
+let described ~tools =
+  Setting
+    (Describe_model
+       {
+         service = "glm-coding"; model = "glm-6"; max_context = 262_000;
+         tools_support = Some tools;
+       })
+
 let glm_6 : spec =
   {
     service = "glm-coding"; model = "glm-6"; effort = None; thinking = None; accounts = None;
@@ -379,16 +394,84 @@ let test_a_model_nobody_knows_is_described_with_the_step () =
   let settings = Fixture.settings in
   Alcotest.check changes "its window goes along, and tools are not a question for an order"
     [
-      Setting
-        (Describe_model
-           {
-             service = "glm-coding"; model = "glm-6"; max_context = 262_000;
-             tools_support = Some true;
-           });
+      described ~tools:true;
       Set_order
         { order = "main"; steps = specs settings "main" @ [ glm_6 ]; max_context = None };
     ]
-    (sent_for settings (unknown settings (In_order "main")))
+    (sent_for settings (unknown settings (Add (In_order "main"))))
+
+let test_a_job_asks_whether_the_model_takes_tools () =
+  let settings = Fixture.settings in
+  let name = "board_attention_exact" in
+  let own =
+    List.map
+      (fun (s : step) -> s.spec)
+      (Models_edit.own_steps
+         (List.find (fun (j : job) -> String.equal j.name name) settings.jobs))
+  in
+  let choice = unknown settings (Add (In_job name)) in
+  Alcotest.(check bool) "nobody said it yet" true
+    (Models_decision.decide settings choice = No_tools);
+  let without = choice |> Models_choice.turn_tools |> Models_choice.turn_tools in
+  Alcotest.check changes "a job can do without them"
+    [
+      described ~tools:false;
+      Set_job_steps { job = name; steps = Some (own @ [ glm_6 ]) };
+    ]
+    (sent_for settings without);
+  let called =
+    on_order settings "main" (fun o ->
+        { o with steps = o.steps @ [ { (List.hd o.steps) with spec = glm_6 } ] })
+  in
+  Alcotest.check changes "nobody is asked once an order calls it"
+    [
+      described ~tools:true;
+      Set_job_steps { job = name; steps = Some (own @ [ glm_6 ]) };
+    ]
+    (sent_for called (unknown called (Add (In_job name))))
+
+let test_a_job_leaves_the_default_order_with_its_steps () =
+  let settings = Fixture.settings in
+  let follows = "workspace_memory_curator" and has_its_own = "board_attention_exact" in
+  Alcotest.check changes "the steps of the order become its own"
+    [ Set_job_steps { job = follows; steps = Some (specs settings "main") } ]
+    (made settings (Leave_default { job = follows; without = [] }));
+  Alcotest.check changes "one with its own has nothing to leave" []
+    (made settings (Leave_default { job = has_its_own; without = [] }));
+  Alcotest.check changes "without any it follows the order again"
+    [ Set_job_steps { job = has_its_own; steps = None } ]
+    (made settings (Follow_default has_its_own));
+  Alcotest.check changes "one that follows it has none to give up" []
+    (made settings (Follow_default follows));
+  Alcotest.(check bool) "and the steps it goes by are the order's alone" true
+    (Models_edit.steps_calling settings ~service:"codex" ~model:"gpt-6.2-sol"
+     = [ at settings "main" 0 ])
+
+let test_a_job_takes_over_only_what_it_can_send () =
+  let warm = ("temperature", `Float 0.2) in
+  let routes = ("provider-only", `List [ `String "z-ai" ]) in
+  let send request (s : step) = { s with spec = { s.spec with request } } in
+  let main (o : order) = String.equal o.name "main" in
+  let steps = (List.find main Fixture.settings.orders).steps in
+  let leaves job ~of_a_router says =
+    let follows (j : job) =
+      if String.equal j.name job then
+        { j with steps = Followed (List.map (send [ warm; routes ]) steps) }
+      else j
+    in
+    let settings = { Fixture.settings with jobs = List.map follows Fixture.settings.jobs } in
+    let own (s : step) =
+      let is_routed = String.equal s.spec.service "glm-coding" in
+      (send (if is_routed then of_a_router else []) s).spec
+    in
+    Alcotest.check changes says
+      [ Set_job_steps { job; steps = Some (List.map own steps) } ]
+      (made settings (Leave_default { job; without = [] }))
+  in
+  leaves "workspace_memory_curator" ~of_a_router:[ routes ]
+    "which providers a router may go to, and nothing of a client's";
+  leaves "verifier_exact" ~of_a_router:[ warm; routes ]
+    "all that an API step says, when it checks finished work"
 
 (* A Keeper whose own order has nobody goes on to the spare one. *)
 let test_an_order_that_answers_for_another () =
@@ -480,5 +563,14 @@ let () =
             test_a_service_without_an_order_gets_one;
           Alcotest.test_case "a model nobody knows" `Quick
             test_a_model_nobody_knows_is_described_with_the_step;
+          Alcotest.test_case "the tools of one for a job" `Quick
+            test_a_job_asks_whether_the_model_takes_tools;
+        ] );
+      ( "an internal job",
+        [
+          Alcotest.test_case "of its own and back" `Quick
+            test_a_job_leaves_the_default_order_with_its_steps;
+          Alcotest.test_case "of what is sent along" `Quick
+            test_a_job_takes_over_only_what_it_can_send;
         ] );
     ]

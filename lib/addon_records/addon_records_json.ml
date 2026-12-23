@@ -224,15 +224,29 @@ let python_space code =
   | 0x2029 | 0x202f | 0x205f | 0x3000 -> true
   | code -> code >= 0x2000 && code <= 0x200a
 
-let is_blank text =
-  let rec go index =
-    index >= String.length text
-    ||
-    let decoded = String.get_utf_8_uchar text index in
-    Uchar.utf_decode_is_valid decoded
-    && python_space (Uchar.to_int (Uchar.utf_decode_uchar decoded))
-    && go (index + Uchar.utf_decode_length decoded) in
-  go 0
+(* How wide the white space at this place is, if there is any. *)
+let space_at text index =
+  let decoded = String.get_utf_8_uchar text index in
+  if Uchar.utf_decode_is_valid decoded && python_space (Uchar.to_int (Uchar.utf_decode_uchar decoded))
+  then Some (Uchar.utf_decode_length decoded) else None
+
+let stripped text =
+  let size = String.length text in
+  let rec first index =
+    if index >= size then size
+    else match space_at text index with Some width -> first (index + width) | None -> index in
+  (* [stop] is the end of the last character that is not white space. *)
+  let rec last stop index =
+    if index >= size then stop
+    else match space_at text index with
+      | Some width -> last stop (index + width)
+      | None ->
+        let next = index + Uchar.utf_decode_length (String.get_utf_8_uchar text index) in
+        last next next in
+  let start = first 0 in
+  String.sub text start (last start start - start)
+
+let is_blank text = String.equal (stripped text) ""
 
 let contains text ~sub =
   let size = String.length sub and limit = String.length text - String.length sub in

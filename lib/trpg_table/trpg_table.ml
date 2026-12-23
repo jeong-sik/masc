@@ -16,3 +16,7 @@ module Narrate = Trpg_narrate
 module Draw = Trpg_draw
 module Words = Trpg_words
 module Ask = Trpg_ask
+module Dice = Trpg_dice
+module Write = Trpg_write
+module Play = Trpg_play
+module Flow = Trpg_flow

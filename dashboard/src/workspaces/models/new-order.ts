@@ -65,7 +65,7 @@ function WindowField({ text, isWrong, onType }: { readonly text: string; readonl
 
 function EverybodyField({ count, isChosen, onChoose }: { readonly count: number; readonly isChosen: boolean; readonly onChoose: (isChosen: boolean) => void }) {
   const areHeld = useAreHeld()
-  const released = releasedWords(useModels().stored)
+  const released = releasedWords(useModels().stored, false)
   return html`
     <label className="mdl-check">
       <input

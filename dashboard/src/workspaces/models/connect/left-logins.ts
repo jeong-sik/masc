@@ -118,8 +118,8 @@ export function LeftLogins({ session, connections, query }: { readonly session: 
     <section className="mdl-connect-part">
       <h3>${say('쓰지 않는 로그인 폴더', 'Login folders nobody uses')}</h3>
       <p className="mdl-hint">${say(
-        '끝내지 못했거나 로그아웃했거나, 위에 이미 있는 로그인입니다. 여기서는 지우기만 합니다.',
-        'A login that was not finished, was signed out of, or is there above already. Here they can only be removed.',
+        '끝내지 못했거나, 로그아웃했거나, 그 프로그램이 이 컴퓨터에 없거나, 위에 이미 있는 로그인입니다. 여기서는 지우기만 합니다.',
+        'A login that was not finished, was signed out of, whose program is not on this computer, or that is there above already. Here they can only be removed.',
       )}</p>
       <ul className="mdl-ways">
         ${rows.map(({ left, found }) => html`<${LeftRow}

@@ -51,7 +51,6 @@ import type {
   RuntimeResolution,
   RuntimeResolvedPayload,
   RuntimeStanding,
-  SetupAccountEmail,
 } from './types'
 import { resolveRuntimeMediaCapabilities } from './types'
 import { contextWindowLabel, runtimeIdentityParts, standingTone } from './runtime-info-format'
@@ -61,7 +60,7 @@ import './quotas-now-accounts.css'
 export interface NowStandingsProps {
   readonly resolved: OverviewRead<RuntimeResolvedPayload>
   readonly accounts: OverviewRead<readonly EnrichedQuotaScope[]>
-  readonly accountEmails: ReadonlyMap<string, SetupAccountEmail>
+  readonly accountEmails: ReadonlyMap<string, string>
   readonly nowUnix: number
   /** This session edits the host's provider config: a block on a missing or
    *  refused key links to that account's key (D1). */

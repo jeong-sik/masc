@@ -45,8 +45,9 @@ import { KEEPER_RETRYING_LABEL, keeperOperatorAction } from '../../api/keeper-di
 import { withObservedTurn, type FleetTurnPreviews } from './fleet-turn-previews'
 import { TURN_RUNNING_PHRASE, turnDoing, turnDoingBrief } from './turn-doing'
 import { otherCallsLabel } from './turn-open-work'
-import { readSetupInventory, runtimeWithAccount } from '../runtime/setup-inventory-read'
+import { callNames, callWords } from '../runtime/model-names'
 import { KeeperAddonChips } from './keeper-addon-chips'
+import { assignedWords } from './keeper-model-words'
 import {
   addonMarksOf,
   addonSubscriptionsFailure,
@@ -189,7 +190,7 @@ export function KeeperRoster(props: KeeperRosterProps) {
   }, [adminLocked, createOpen])
 
   const items: readonly KeeperRosterItem[] = props.roster.kind === 'value' ? props.roster.data : []
-  const setupInventory = readSetupInventory()
+  const names = callNames.value
   const identityConnections = readKeeperIdentityConnections()
   const identityFailure = identityConnectionsFailure(identityConnections)
   const channelBindings = readKeeperChannelBindings()
@@ -377,7 +378,7 @@ export function KeeperRoster(props: KeeperRosterProps) {
             </div>
           </div>
 
-          ${search('Keeper, 그룹, 런타임 검색…')}
+          ${search('Keeper, 그룹, 모델 순서 검색…')}
 
           <div className="kp-modes" ...${modeBar.list} aria-label="로스터 정렬 모드">
             ${ROSTER_MODES.map(option => html`
@@ -452,13 +453,15 @@ export function KeeperRoster(props: KeeperRosterProps) {
                   const waitingCount = waitingUnread ? null : waiting
                   const inactive = k.paused ? COMMON_COPY.paused.ko : !k.keepalive_running ? '자동 실행 꺼짐' : null
                   // A warning or a rest is said before a turn. A row in a turn says
-                  // what the turn is doing, how much waits, and the runtime its
-                  // attempt calls now rather than the lane it was given.
+                  // what the turn is doing, how much waits, and the model it
+                  // calls now rather than the order it was given.
                   const turn = !failing && !resting ? k.active_turn : null
                   const turnPreview = turn?.preview ?? null
                   const doing = turn ? turnDoingBrief(turnPreview) : null
-                  const runtime = runtimeWithAccount(setupInventory, turnPreview?.runtime_id ?? k.runtime_id)
-                  const settled = waiting === null ? runtime : `${waiting} · ${runtime}`
+                  const model = turnPreview?.runtime_id != null ? callWords(names, turnPreview.runtime_id) : assignedWords(names, k)
+                  const restingModel = k.runtime_path_rest?.runtime_id != null
+                    ? callWords(names, k.runtime_path_rest.runtime_id)
+                    : assignedWords(names, k)
                   // A fault the next attempt clears is one word here; its cause is
                   // the provider's, shown with the provider.
                   const blockedSummary = k.attention.state === 'blocked' ? k.attention.summary : null
@@ -469,10 +472,10 @@ export function KeeperRoster(props: KeeperRosterProps) {
                     : blockedSummary !== null
                       ? `⚠ ${blockedSummary}`
                       : resting
-                        ? `⏸ 휴식 · ${runtimeWithAccount(setupInventory, k.runtime_path_rest?.runtime_id ?? k.runtime_id)}`
+                        ? ['⏸ 휴식', restingModel].filter((part) => part !== null).join(' · ')
                         : turn
-                          ? `${turnPreview ? turnDoing(turnPreview).phrase : TURN_RUNNING_PHRASE} · ${settled}`
-                          : [inactive, retrying ? KEEPER_RETRYING_LABEL : null, settled].filter((part) => part !== null).join(' · ')
+                          ? [turnPreview ? turnDoing(turnPreview).phrase : TURN_RUNNING_PHRASE, waiting, model].filter((part) => part !== null).join(' · ')
+                          : [inactive, retrying ? KEEPER_RETRYING_LABEL : null, waiting, model].filter((part) => part !== null).join(' · ')
                   // How long the turn has run comes first on the state line (#55073).
                   // It stands before the state, kept whole, and the state is laid
                   // out in the room that is left: inside the turn's line it would be

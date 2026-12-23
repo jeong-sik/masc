@@ -105,6 +105,10 @@ const PATCHES_REFUSED_CODE = 'guest_path_patches_refused'
 const PATCHES_REFUSED =
   '읽지 못한 패치에 이 Keeper의 손님 길이 있을 수 있습니다. 패치베이의 「설정 오류」에 나온 패치를 고친 뒤 다시 해 보세요.'
 
+/** The server's code for a removal that ended the named grant and not the
+ *  account's older ones. Naming the same grant again finds nothing. */
+const OLDER_GRANTS_LEFT_CODE = 'slack_guest_older_grants_left'
+
 /** The owner's next read depends on the receipt, never on the wording.
  * A fresh list can show the resulting state but cannot identify which
  * reference belongs to an issuance whose answer was lost. */
@@ -118,6 +122,9 @@ export function guestChangeFailure(act: Exclude<SlackGuestAct, 'read'>, error: A
       case 'guest_invitation_reference_failed':
         return { reload: false, message: '초대 관리 ID를 만들지 못해 코드를 발급하지 않았습니다. 다시 시도해도 같으면 서버 관리자에게 문의하세요.' }
     }
+  }
+  if (act === 'revoke' && error.code === OLDER_GRANTS_LEFT_CODE) {
+    return { reload: true, message: '고른 허락은 취소했지만 같은 사람의 예전 허락이 남았습니다. 손님 목록과 「다시 초대할 사람」을 확인하고, 남은 항목을 취소하거나 지우세요.' }
   }
   const message = slackGuestFailureWords(act, error)
   if (error.kind === 'forbidden' || error.kind === 'not_found'

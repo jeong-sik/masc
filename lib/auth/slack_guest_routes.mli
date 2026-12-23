@@ -95,7 +95,9 @@ val list
     holds [keeper] once and nothing else; the body is not read. The answer is
     a 204, a 400 for a grant id or a query that does not parse, a 404 for an
     id that names no live grant of that Keeper (a grant of another Keeper gets
-    the same 404), or a JSON [{"error": ...}]. *)
+    the same 404), or a JSON [{"error": ...}]. The named grant ends first. When
+    it has ended and another could not, [code] is
+    [slack_guest_older_grants_left]: read the list for the ones that stay. *)
 val revoke
   :  t
   -> Authz_browser_request.request

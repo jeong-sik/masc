@@ -175,6 +175,14 @@ let failed error =
   refused status text
 ;;
 
+(* The named grant is gone by then, so a request that names it again finds
+   nothing: the code sends the owner to the list for the ones that stay. *)
+let older_grants_left error =
+  let status, text = error_answer error in
+  R.json status
+    [ error_member, `String text; code_member, `String "slack_guest_older_grants_left" ]
+;;
+
 let path_refusal_to_string = function
   | Not_the_granter -> "the person may not let guests in to this Keeper"
   | Patches_refused ->
@@ -507,13 +515,16 @@ let revoke t request ~grant_id ~query =
        when Engine_name.equal granted_to engine_name ->
        let revoke = Authz_slack_guest.revoke t.login.R.zone ~author:user_id in
        (* The named grant first: it may be the one that admits the person. *)
-       (match
-          List.fold_left
-            (fun done_ id -> Result.bind done_ (fun () -> revoke id))
-            (revoke grant_id)
-            (other_grants_of_account state engine_name grant_id (team_id, slack_user_id))
-        with
-        | Ok () -> { R.status = R.No_content_204; headers = [ no_store ]; body = "" }
-        | Error error -> failed error)
+       (match revoke grant_id with
+        | Error error -> failed error
+        | Ok () ->
+          (match
+             List.fold_left
+               (fun done_ id -> Result.bind done_ (fun () -> revoke id))
+               (Ok ())
+               (other_grants_of_account state engine_name grant_id (team_id, slack_user_id))
+           with
+           | Ok () -> { R.status = R.No_content_204; headers = [ no_store ]; body = "" }
+           | Error error -> older_grants_left error))
      | Some { Gs.subject = E.By_code _ | E.Person _ | E.Channel _; _ } | None -> refused R.Not_found_404 (no_such_grant engine_name grant_id))
 ;;

@@ -361,6 +361,8 @@ let one_of_each : (string * Edit.change list) list =
     , [ set_job "librarian_exact" ~max_output_tokens:(Some 4000) ] )
   ; ( "a job of an add-on, not on yet"
     , [ set_job "operator-quiz/author" ~steps:(Some [ step "own" "small" ]) ~enabled:false ] )
+  ; ( "a job of an add-on that follows the default from the start"
+    , [ set_job "operator-quiz/author" ~steps:None ] )
   ; ( "a model for a media seat"
     , [ Set_media { seat = Reads_images; step = Some (step "own" "big/model:1") } ] )
   ; ( "an account without a word for it"
@@ -489,7 +491,17 @@ let test_a_job_of_an_add_on_outlives_its_last_word () =
     let off = saved ~path ~read "it is turned off" [ set_job grade ~enabled:false ] in
     check bool "it is off" false (follows (read ()));
     let (_ : Runtime.models_edit) = saved ~path ~read "and back on" (Option.get off.undo) in
-    check bool "and follows the default order as before" true (follows (read ())))
+    check bool "and follows the default order as before" true (follows (read ()));
+    let gone =
+      saved
+        ~path
+        ~read
+        "its empty table goes"
+        [ Edit.Forget_job (Option.get (Schema.exact_lane_owner_of_key grade)) ]
+    in
+    check bool "it has no job" false (follows (read ()));
+    let (_ : Runtime.models_edit) = saved ~path ~read "and comes back" (Option.get gone.undo) in
+    check bool "and follows the default order again" true (follows (read ())))
 ;;
 
 (* What cannot run with nothing said of it is not left so. *)

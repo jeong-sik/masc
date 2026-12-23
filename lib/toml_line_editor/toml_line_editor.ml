@@ -965,18 +965,20 @@ let remove_key section_lines ~table ~headers ~key =
      | opening :: rest -> Ok (before @ snd (split_value ~opening rest)))
 ;;
 
+let append_section lines section =
+  match List.rev lines with
+  | [] -> section
+  | last :: _ when String.equal (String.trim last) "" -> lines @ section
+  | _ :: _ -> lines @ ("" :: section)
+;;
+
 (* A file without the [\[path\]] header gets one, unless a header elsewhere
    already opens a table under [key]: the appended line would then define that
    table a second time. *)
 let append_table_section lines ~table ~key ~section =
   if holds_as_table ~table ~headers:lines ~key []
   then Error (held_as_table ~table ~key)
-  else
-    Ok
-      (match List.rev lines with
-       | [] -> section
-       | last :: _ when String.equal (String.trim last) "" -> lines @ section
-       | _ :: _ -> lines @ ("" :: section))
+  else Ok (append_section lines section)
 ;;
 
 let edit_table_text content ~path ~key ~value =
@@ -996,6 +998,14 @@ let edit_table_text content ~path ~key ~value =
     match value with
     | None -> remove_key section ~table ~headers:lines ~key
     | Some text -> replace_or_append_line section ~table ~headers:lines ~key ~line:(assignment text))
+;;
+
+let add_table content ~path =
+  with_table
+    content
+    ~path
+    ~on_missing:(fun lines -> Ok (append_section lines [ Printf.sprintf "[%s]" path ]))
+    ~edit:(fun ~lines:_ section -> Ok section)
 ;;
 
 let edit_table_value content ~path ~key ~value =

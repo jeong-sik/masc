@@ -72,11 +72,9 @@ val rename_preset : string -> from:string -> target:string -> (string, error) re
 type settings =
   { enabled : bool
   ; default_preset : string
-  ; staged_judge_group_size : int
   }
 
 val set_settings : string -> settings -> (string, error) result
-(** [\[fusion\]] 표의 세 값을 preset 과 같은 규칙으로 쓴다. 값이 그대로인 키는 줄이
-    그대로고, 새 키는 표의 마지막 키 뒤에 붙는다. [staged_judge_group_size] 는 기본값과
-    같고 파일에 없으면 새로 쓰지 않는다. [\[fusion\]] 표가 없으면 첫 [fusion] 하위 표
-    앞에, 그것도 없으면 파일 끝에 만든다. *)
+(** [\[fusion\]] 표의 두 값을 preset 과 같은 규칙으로 쓴다. 값이 그대로인 키는 줄이
+    그대로고, 새 키는 표의 마지막 키 뒤에 붙는다. [\[fusion\]] 표가 없으면 첫 [fusion]
+    하위 표 앞에, 그것도 없으면 파일 끝에 만든다. *)

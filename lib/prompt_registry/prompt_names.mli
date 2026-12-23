@@ -99,7 +99,6 @@ val workspace_memory_curator : string
 val workspace_memory_briefing : string
 
 val fusion_judge : string
-val fusion_judge_refine : string
 val fusion_judge_meta : string
 val fusion_judge_output : string
 val mcp_full : string

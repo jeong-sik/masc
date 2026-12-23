@@ -1599,7 +1599,7 @@
  (libraries masc_test_deps masc.fusion_core))
 
 ; 적대 리뷰 #22087 §1 — Fusion_judge.attach_usage가 파싱 실패 시에도 심판 usage를
-; 보존함을 핀한다 (refine degrade 비용 undercount 회귀 방지).
+; 보존함을 핀한다.
 
 (test
  (name test_fusion_judge_usage)

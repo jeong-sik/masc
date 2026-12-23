@@ -507,7 +507,11 @@ let read_terminal_opt ~masc_dir ~run_id ?expected_digest () =
              run_id
              msg)
     in
-    let* record = terminal_record_of_yojson json in
+    let* record =
+      Result.map_error
+        (Printf.sprintf "fusion evidence %s did not decode: %s" path)
+        (terminal_record_of_yojson json)
+    in
     if not (String.equal record.run_id run_id)
     then
       Error

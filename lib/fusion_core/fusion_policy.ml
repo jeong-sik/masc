@@ -38,15 +38,14 @@ type preset =
   { name : string
   ; panels : panel_group list
   ; judge : string
-      (** simple/refine/conditional 심판이자 JOJ의 meta-judge(reducer). *)
+      (** 심의의 결론을 내는 심판. 자리 배선이 1차 심판을 이으면 그 종합을 읽는다. *)
   ; judge_system_prompt : string
   ; judge_max_output_tokens : int option
   ; judge_timeout_s : float option
-      (** 심판(single/refine/meta/stage-meta 및 [jtimeout_s] 없는 1차 심판)의 응답
-          데드라인(초). [None]이면 런타임/provider 설정. *)
+      (** 심판([judge] 및 [jtimeout_s] 없는 1차 심판)의 응답 데드라인(초).
+          [None]이면 런타임/provider 설정. *)
   ; judges : judge_spec list
-      (** JOJ 1차 심판들. 기본 []; simple/refine/conditional은 무시한다.
-          JOJ 위상은 런타임에 >= 2 를 요구한다. *)
+      (** JOJ 1차 심판들. 기본 []. 자리 배선(Fusion_seat_graph)이 이은 것만 돈다. *)
   ; min_answered : int
       (** 심판 실행에 필요한 응답 패널 최소 수 (런타임 quorum). 기본 1. *)
   }
@@ -54,8 +53,6 @@ type preset =
 
 let min_answered_floor = 1
 let default_min_answered = min_answered_floor
-let min_staged_judge_group_size = 2
-let default_staged_judge_group_size = 3
 
 let valid_max_output_tokens = function
   | None -> true
@@ -175,8 +172,7 @@ let preset_duplicate_judge (p : preset) =
   find_dup [] (preset_judge_ids p)
 
 (* 모든 1차 심판의 system prompt(lens)가 비어있지 않은가. 1차 심판의 lens는 행동을
-   정의하므로 코드 default로 채우지 않는다. judges=[]면 vacuously true(simple/refine/
-   conditional은 judges를 안 쓰므로 검증 무관). *)
+   정의하므로 코드 default로 채우지 않는다. judges=[]면 vacuously true. *)
 let preset_judge_prompts_present (p : preset) =
   List.for_all
     (fun (j : judge_spec) -> String.length (String.trim j.jsystem_prompt) > 0)
@@ -192,63 +188,6 @@ let preset_invalid_timeout (p : preset) : float option =
     ; List.map (fun (j : judge_spec) -> j.jtimeout_s) p.judges
     ]
   |> List.find_map (fun v -> if valid_timeout_s v then None else v)
-
-type staged_judge_group_error =
-  | Staged_group_size_below_min of int
-  | Staged_too_few_judges of
-      { group_size : int
-      ; judges : int
-      }
-  | Staged_ragged_judges of
-      { group_size : int
-      ; judges : int
-      }
-[@@deriving show, eq]
-
-let staged_judge_group_error_message = function
-  | Staged_group_size_below_min group_size ->
-    Printf.sprintf "staged_judge_group_size must be >= %d, got %d"
-      min_staged_judge_group_size
-      group_size
-  | Staged_too_few_judges { group_size; judges } ->
-    Printf.sprintf
-      "staged_judge_of_judges requires at least two full groups: group_size=%d \
-       requires >= %d judges, got %d"
-      group_size
-      (group_size * 2)
-      judges
-  | Staged_ragged_judges { group_size; judges } ->
-    Printf.sprintf
-      "staged_judge_of_judges requires judge count divisible by \
-       staged_judge_group_size: group_size=%d, judges=%d"
-      group_size
-      judges
-
-let staged_judge_groups ~group_size judges =
-  let judge_count = List.length judges in
-  if group_size < min_staged_judge_group_size
-  then Error (Staged_group_size_below_min group_size)
-  else if judge_count < group_size * 2
-  then Error (Staged_too_few_judges { group_size; judges = judge_count })
-  else if judge_count mod group_size <> 0
-  then Error (Staged_ragged_judges { group_size; judges = judge_count })
-  else
-    let rec take n acc rest =
-      if n = 0
-      then (List.rev acc, rest)
-      else
-        match rest with
-        | [] -> (List.rev acc, [])
-        | x :: xs -> take (n - 1) (x :: acc) xs
-    in
-    let rec loop acc rest =
-      match rest with
-      | [] -> Ok (List.rev acc)
-      | _ ->
-        let group, rest = take group_size [] rest in
-        loop (group :: acc) rest
-    in
-    loop [] judges
 
 (* 심판은 preset당 1개이므로 그룹들에서 web_tools를 derive한다: req 또는 어느 그룹이든
    web_tools면 심판도 web tool. 단일 그룹이면 req || group.web_tools = 오늘의
@@ -284,8 +223,7 @@ module Validated_preset = struct
   (* 검증 순서는 config 로드 시점과 동일: model presence → 패널 prompt →
      judge model → 패널 정체성 중복 → 패널 max_output_tokens 범위 →
      1차 심판 prompt → 1차 심판 정체성 중복 → 심판 max_output_tokens 범위 → min_answered.
-     judges=[]면 1차 심판 관련 셋은 통과(simple/refine/conditional preset은 기존과 동일
-     결과 = byte-identity). *)
+     judges=[]면 1차 심판 관련 셋은 통과. *)
   let of_preset (p : preset) : (t, invalid) result =
     if not (preset_has_models p) then Error No_panel_models
     else if not (preset_prompts_present p) then Error Missing_prompt
@@ -373,7 +311,6 @@ let with_roster (p : preset) (roster : Fusion_types.roster) =
 type t =
   { enabled : bool
   ; default_preset : string
-  ; staged_judge_group_size : int
   ; presets : Validated_preset.t list
   }
 [@@deriving show, eq]
@@ -404,11 +341,8 @@ let effective_preset ~(policy : t) ~preset ~roster =
            (Validated_preset.invalid_to_string invalid)))
 ;;
 
-(* decide는 enabled/preset/depth의 구조적 판정만 담당한다 — "이 턴이 심의할 가치가
-   있나"는 게이트가 score 비교나 문자열 매칭으로 판정하지 않고, 키퍼(이미 LLM)가
-   판단해 masc_fusion을 호출하는 것으로 표현한다. 따라서 [req.trigger]는
-   발동 이유 라벨일 뿐 적격성 판정에 쓰이지 않는다.
-   size 재검증은 없다 — [find_preset]이 [Validated_preset.t]를 돌려주므로 size는
+(* 구조만 본다: 켜져 있는지, preset 이 있는지, 깊이. 심의할 가치가 있는지는 판정하지
+   않는다. size 재검증은 없다 — [find_preset]이 [Validated_preset.t]를 돌려주므로 size는
    타입으로 증명됨. *)
 let admit ~policy ~preset ~depth =
   match decide_top_level ~policy ~preset with
@@ -417,8 +351,3 @@ let admit ~policy ~preset ~depth =
       match depth with
       | Fusion_types.Fusion_depth.Nested -> Error Fusion_types.Depth_exceeded
       | Fusion_types.Fusion_depth.Top -> Ok ()
-
-let decide ~(policy : t) (req : Fusion_types.fusion_request) : Fusion_types.gate_decision =
-  match admit ~policy ~preset:req.preset ~depth:req.depth with
-  | Error reason -> Fusion_types.Deny reason
-  | Ok () -> Fusion_types.Allow req

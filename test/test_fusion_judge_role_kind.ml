@@ -5,13 +5,7 @@
 open Alcotest
 
 let kinds =
-  [ Fusion_types.Judge_single
-  ; Fusion_types.Judge_refine
-  ; Fusion_types.Judge_first
-  ; Fusion_types.Judge_meta
-  ; Fusion_types.Judge_stage_meta
-  ; Fusion_types.Judge_final_meta
-  ]
+  [ Fusion_types.Judge_single; Fusion_types.Judge_first ]
 ;;
 
 let kind = testable Fusion_types.pp_judge_role_kind Fusion_types.equal_judge_role_kind

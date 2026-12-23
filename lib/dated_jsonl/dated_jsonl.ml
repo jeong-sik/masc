@@ -650,9 +650,17 @@ let path_error source operation path error =
       Io_error { operation; path; detail = Unix.error_message error }
 ;;
 
+let path_inspection_probe = Atomic.make None
+
+let observe_path_inspection path =
+  match Atomic.get path_inspection_probe with
+  | Some (target, notify) when String.equal path target -> notify ()
+  | Some _ | None -> ()
+;;
+
 let inspect_path_result ?(source = Direct) path =
   match Unix.lstat path with
-  | stats -> Ok stats
+  | stats -> observe_path_inspection path; Ok stats
   | exception Unix.Unix_error (error, _, _) -> Error (path_error source Inspect path error)
 ;;
 
@@ -3290,6 +3298,10 @@ module For_testing = struct
       ~finally:(fun () -> ignore (Atomic.compare_and_set file_open_probe probe None))
       f
   ;;
+
+  let with_after_inspection ~path ~inspected f =
+    let previous = Atomic.exchange path_inspection_probe (Some (path, inspected)) in
+    Fun.protect ~finally:(fun () -> Atomic.set path_inspection_probe previous) f
 
   let with_settled_read_contention ~path ~contended ~acquired f =
     let previous = Atomic.exchange settled_lock_probe (Some (path,contended,acquired)) in

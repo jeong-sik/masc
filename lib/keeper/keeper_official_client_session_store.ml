@@ -1678,10 +1678,9 @@ let plan_claim ~expected ~client_kind ~runtime_id =
   Ok { previous_settlement; turn_count; required_tool_surface_sha256 }
 ;;
 
-(* A settled session whose tool surface has moved is not resumable, and it was
-   not recoverable either: [Settled] is a healthy phase, so nothing marks it
-   [Recovery_required], and the resolve endpoint has no id to act on. Every
-   turn ended in config_error until an operator deleted the durable file.
+(* A settled session whose tool surface has moved is not resumable, and
+   refusing it ended every turn in config_error until an operator deleted the
+   durable file.
 
    [plan_claim] already treats a changed [client_kind] or [runtime_id] as a
    fresh session rather than a refusal, on the same reasoning: what the prior

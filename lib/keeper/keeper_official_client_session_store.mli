@@ -393,9 +393,8 @@ val plan_claim :
 
 val reconcile_tool_surface : claim_plan -> tool_surface_sha256:string -> claim_plan
 (** Fold a moved tool surface into the plan. A settled session whose stored
-    digest differs from the prepared one is not resumable and cannot be
-    recovered -- [Settled] never becomes [Recovery_required], so no id exists
-    for the resolve endpoint. Rather than refusing the turn, the plan becomes
+    digest differs from the prepared one is not resumable. Rather than
+    refusing the turn, the plan becomes
     the fresh-session plan [plan_claim] already produces for a changed
     [client_kind] or [runtime_id]: what the prior session settled against no
     longer describes this execution. Every adapter must apply this before
@@ -550,9 +549,8 @@ val require_recovery :
   detail:string ->
   required_at:float ->
   (t, string) result
-(** Convert the exact incomplete claim into an operator-visible failure
-    observation. The next claim may supersede it atomically; an operator may
-    still resolve it first to choose the previous settlement or a fresh start. *)
+(** Record why the exact incomplete claim ended. The next claim opens a fresh
+    session in its place. *)
 
 val release_transient :
   base_path:string ->

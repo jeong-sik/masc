@@ -72,6 +72,7 @@ describe('Settings: the secrets of a move', () => {
         { group: 'keeper_values', name: 'alpha: TOKEN', standing: { kind: 'add' } },
         { group: 'keeper_values', name: 'alpha: KEPT', standing: { kind: 'refused', reason: 'another value is here' } },
         { group: 'connector_tokens', name: 'discord', standing: { kind: 'add' } },
+        { group: 'keeper_values', name: 'alpha: refs.toml', standing: { kind: 'add' }, restart_required: true },
       ],
     })
     answers.apply = jsonResponse({ ok: true, rows: [{ name: 'alpha: TOKEN', outcome: { kind: 'written' } }] })
@@ -91,6 +92,8 @@ describe('Settings: the secrets of a move', () => {
     expect(box('alpha: TOKEN')?.checked).toBe(true)
     expect(box('alpha: KEPT')).toBeNull()
     expect(box('discord')?.checked).toBe(false)
+    expect(box('alpha: refs.toml')?.checked).toBe(false)
+    expect(container.textContent).toContain('서버를 다시 시작할 때까지')
     find<HTMLButtonElement>('settings-secrets-apply')!.click()
     await vi.waitFor(() => expect(container.querySelector('[data-outcome="written"]')).not.toBeNull())
     expect(sent.at(-1)).toEqual({ path: 'apply', body: { file: FILE, passphrase: PASSPHRASE, selected: ['alpha: TOKEN'] } })

@@ -183,6 +183,9 @@ function SecretRows({ group, rows, chosen, locked, choose, outcomes }: {
                 <span className="mono">${row.name}</span>
               </label>
               ${row.standing.kind === 'refused' && html`<div className="ap-error">${row.standing.reason}</div>`}
+              ${row.restartRequired && row.standing.kind === 'add' && html`
+                <div className="set-import-warning">저장 후 서버를 다시 시작할 때까지 이 범위의 Keeper 명령이 실패할 수 있습니다.</div>
+              `}
               ${outcome !== undefined && html`<${OutcomeLine} outcome=${outcome} />`}
             </li>
           `
@@ -235,7 +238,8 @@ export function SettingsSecretsImport() {
     }
     setReading({ kind: 'open', rows: res.value })
     setChosen(new Set(res.value
-      .filter((row) => row.standing.kind === 'add' && row.group !== 'connector_tokens')
+      .filter((row) =>
+        row.standing.kind === 'add' && row.group !== 'connector_tokens' && !row.restartRequired)
       .map((row) => row.name)))
   }
 

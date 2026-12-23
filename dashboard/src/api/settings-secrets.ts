@@ -31,6 +31,7 @@ export interface SecretRow {
   readonly group: SecretGroup
   readonly name: string
   readonly standing: SecretStanding
+  readonly restartRequired: boolean
 }
 
 export interface AppliedSecret {
@@ -67,7 +68,12 @@ function decodeRow(raw: unknown): SecretRow {
   if (!isRecord(raw)) throw new Error('Expected a secret')
   const group = SECRET_GROUPS.find((known) => known === raw.group)
   if (group === undefined) throw new Error('Expected a group this dashboard knows')
-  return { group, name: decodeText(raw.name, 'a name'), standing: decodeStanding(raw.standing) }
+  return {
+    group,
+    name: decodeText(raw.name, 'a name'),
+    standing: decodeStanding(raw.standing),
+    restartRequired: raw.restart_required === true,
+  }
 }
 
 function decodeRows(raw: unknown): readonly SecretRow[] {

@@ -115,6 +115,7 @@ val scope_contents :
     is looked up. *)
 
 val save_references :
+  ?create_only:bool ->
   base_path:string ->
   keeper_name:string ->
   scope:secret_scope ->
@@ -122,7 +123,8 @@ val save_references :
   (unit, string) result
 (** Writes a scope's [refs.toml]. A name that also has a value in [env/] is an
     [Error]: with both, no command of the Keeper would run. The server reads
-    the references when it starts. *)
+    the references when it starts. If [create_only] is true, the write fails
+    when the destination already exists. *)
 
 val env_entry_as_stored : name:string -> value:string -> (string * string, string) result
 (** The name and value {!set_env_entry} would keep, or why it refuses them. *)
@@ -154,6 +156,15 @@ val set_env_entry :
     [secrets/<keeper>/env]. The value is validated with the same single-line
     rules used by local and docker projection. *)
 
+val create_env_entry :
+  base_path:string ->
+  keeper_name:string ->
+  scope:secret_scope ->
+  name:string ->
+  value:string ->
+  (unit, string) result
+(** Like {!set_env_entry}, with atomic refusal if the destination exists. *)
+
 val delete_env_entry :
   base_path:string ->
   keeper_name:string ->
@@ -173,6 +184,15 @@ val set_file_entry :
 (** Persist one projected file secret under [secrets/base/files] or
     [secrets/<keeper>/files]. [container_path] must be an absolute container
     path; traversal components and symlink targets are rejected. *)
+
+val create_file_entry :
+  base_path:string ->
+  keeper_name:string ->
+  scope:secret_scope ->
+  container_path:string ->
+  value:string ->
+  (unit, string) result
+(** Like {!set_file_entry}, with atomic refusal if the destination exists. *)
 
 val read_file_entry :
   base_path:string ->

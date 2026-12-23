@@ -1051,6 +1051,32 @@ tools-support = false
     path
 ;;
 
+let test_references_require_one_password () =
+  with_place (fun place ->
+    let config = Masc.Workspace.default_config place.base in
+    let references =
+      Masc.Settings_secrets.References
+        { scope = Every_keeper; text = "[env]\nTOKEN = \"op://vault/item/field\"\n" }
+    in
+    let secrets = [ references ] in
+    let name = Masc.Settings_secrets.name references in
+    (match Moved_secrets.plan ~config secrets with
+     | [ { standing = Refused reason; _ } ] ->
+       Alcotest.(check string)
+         "missing configuration"
+         "configure [one_password] on this server before importing references"
+         reason
+     | _ -> Alcotest.fail "expected an unconfigured reference to be refused");
+    (match Moved_secrets.apply ~config ~agent:"operator" secrets [ name ] with
+     | [ { outcome = Apply.Refused _; _ } ] -> ()
+     | _ -> Alcotest.fail "expected apply to refuse the reference");
+    let entries =
+      ok "the Keeper can still read its environment"
+        (Secret_store.env_entries_for_keeper ~base_path:place.base ~keeper_name:"alpha")
+    in
+    Alcotest.check named "no reference was installed" [] entries)
+;;
+
 let test_secrets () =
   let set place ~scope ~keeper_name name value =
     ok name (Secret_store.set_env_entry ~base_path:place.base ~keeper_name ~scope ~name ~value)
@@ -1267,6 +1293,10 @@ let () =
             `Quick
             test_apply_rows_of_a_started_keeper
         ; Alcotest.test_case "secret values" `Quick test_secrets
+        ; Alcotest.test_case
+            "references require 1Password configuration"
+            `Quick
+            test_references_require_one_password
         ] )
     ]
 ;;

@@ -43,6 +43,10 @@ let operators ~(config : Workspace.config) keeper =
     then Ok ()
     else
       let* declaration = Safe_ops.read_file_safe path in
+      let* _ =
+        Keeper_toml_loader.parse_toml declaration
+        |> Result.map_error (fun _ -> "this Keeper's declaration could not be read")
+      in
       if Person_keeper_declaration.written_for_a_person declaration
       then
         Error
@@ -157,15 +161,17 @@ let read_slack_apps ~config =
       let stays reason =
         { found with left_out = { name = "slack: " ^ keeper; reason } :: found.left_out }
       in
-      match decision, List.assoc_opt keeper loaded.reservations with
-      | _ when Result.is_error (operators ~config keeper) -> stays "a person's"
-      | Slack.Refused (_ : Slack_app.refusal), _ -> stays "its app file does not start here either"
-      | Slack.Starts (_ : Slack.tokens), None ->
-        stays "its app file has no app id: save the app again on the Slack screen"
-      | Slack.Starts { app_token; bot_token }, Some app_id ->
-        { found with
-          secrets = Secrets.Slack_app { keeper; app_id; app_token; bot_token } :: found.secrets
-        })
+      match operators ~config keeper with
+      | Error reason -> stays reason
+      | Ok () ->
+        (match decision, List.assoc_opt keeper loaded.reservations with
+         | Slack.Refused (_ : Slack_app.refusal), _ -> stays "its app file does not start here either"
+         | Slack.Starts (_ : Slack.tokens), None ->
+           stays "its app file has no app id: save the app again on the Slack screen"
+         | Slack.Starts { app_token; bot_token }, Some app_id ->
+           { found with
+             secrets = Secrets.Slack_app { keeper; app_id; app_token; bot_token } :: found.secrets
+           }))
     loaded.decisions
     nothing
 ;;
@@ -376,7 +382,25 @@ let judge ~(config : Workspace.config) ~contents secret =
            value))
   | Secrets.References { scope; text } ->
     judge_in_scope scope (fun (contents : Store.scope_contents) ->
-      Ok (compared ~here:contents.references text))
+      match compared ~here:contents.references text with
+      | (Same | Refused _) as standing -> Ok standing
+      | Add ->
+        let* refs = Keeper_secret_ref.parse_refs_file text in
+        let* () =
+          List.fold_left
+            (fun checked (name, _) ->
+              let* () = checked in
+              let* stored, _ = Store.env_entry_as_stored ~name ~value:"reference" in
+              let* () = only_as_stored ~given:name stored in
+              if List.mem_assoc name contents.env
+              then Error (Printf.sprintf "%s already has an env value here" name)
+              else Ok ())
+            (Ok ())
+            refs
+        in
+        (match Env_config_secret_refs.op_path (), Env_config_secret_refs.token_file () with
+         | Some op, Some _ when not (Filename.is_relative op) -> Ok Add
+         | _ -> Error "configure [one_password] on this server before importing references"))
   | Secrets.Provider_key { provider; key } -> judge_provider_key ~config ~provider ~key
   | Secrets.Discord_token token ->
     judge_bot_token
@@ -419,13 +443,13 @@ let save ~(config : Workspace.config) secret =
   match secret with
   | Secrets.Env { scope; name; value } ->
     let keeper_name, scope = place_of_scope scope in
-    Store.set_env_entry ~base_path ~keeper_name ~scope ~name ~value
+    Store.create_env_entry ~base_path ~keeper_name ~scope ~name ~value
   | Secrets.File { scope; path; value } ->
     let keeper_name, scope = place_of_scope scope in
-    Store.set_file_entry ~base_path ~keeper_name ~scope ~container_path:path ~value
+    Store.create_file_entry ~base_path ~keeper_name ~scope ~container_path:path ~value
   | Secrets.References { scope; text } ->
     let keeper_name, scope = place_of_scope scope in
-    Store.save_references ~base_path ~keeper_name ~scope text
+    Store.save_references ~create_only:true ~base_path ~keeper_name ~scope text
   | Secrets.Provider_key { provider; key } ->
     Runtime_setup_credentials.save_moved ~base_path ~provider_id:provider ~secret:key
     |> Result.map_error Runtime_setup_credentials.error_message

@@ -650,7 +650,15 @@ let env_entry_as_stored ~name ~value =
     |> Result.map (fun value -> name, value)
 ;;
 
-let set_env_entry ~base_path ~keeper_name ~scope ~name ~value =
+let save_secret_file ~create_only path value =
+  if create_only
+  then
+    Fs_compat.create_file_atomic_staged path value
+    |> Result.map_error Fs_compat.atomic_replace_failure_to_string
+  else Fs_compat.save_file_atomic path value
+;;
+
+let write_env_entry ~create_only ~base_path ~keeper_name ~scope ~name ~value =
   match reject_base_keeper_scope_mutation ~keeper_name ~scope with
   | Error _ as err -> err
   | Ok () ->
@@ -686,7 +694,7 @@ let set_env_entry ~base_path ~keeper_name ~scope ~name ~value =
               (match validate_env_entry_target path with
                | Error _ as err -> err
                | Ok () ->
-                 (match Fs_compat.save_file_atomic path value with
+                 (match save_secret_file ~create_only path value with
                   | Error _ as err -> err
                   | Ok () ->
                     (try
@@ -697,7 +705,10 @@ let set_env_entry ~base_path ~keeper_name ~scope ~name ~value =
                        Error (unix_error_message err fn arg))))))
 ;;
 
-let save_references ~base_path ~keeper_name ~scope text =
+let set_env_entry = write_env_entry ~create_only:false
+let create_env_entry = write_env_entry ~create_only:true
+
+let save_references ?(create_only = false) ~base_path ~keeper_name ~scope text =
   let ( let* ) = Result.bind in
   let* () = reject_base_keeper_scope_mutation ~keeper_name ~scope in
   let root = (secret_root_info_for_scope ~base_path ~keeper_name scope).root in
@@ -717,7 +728,7 @@ let save_references ~base_path ~keeper_name ~scope text =
   let* () = ensure_secret_directory ~label:"root" root in
   let path = Filename.concat root Keeper_secret_ref.refs_file_name in
   let* () = validate_env_entry_target path in
-  let* () = Fs_compat.save_file_atomic path text in
+  let* () = save_secret_file ~create_only path text in
   match Unix.chmod path 0o600 with
   | () -> Ok ()
   | exception Unix.Unix_error (error, fn, arg) -> Error (unix_error_message error fn arg)
@@ -891,7 +902,7 @@ let holds_entry ~base_path ~keeper_name ~scope entry =
       path_exists (path_of_components (Filename.concat root "files") components))
 ;;
 
-let set_file_entry ~base_path ~keeper_name ~scope ~container_path ~value =
+let write_file_entry ~create_only ~base_path ~keeper_name ~scope ~container_path ~value =
   match reject_base_keeper_scope_mutation ~keeper_name ~scope with
   | Error _ as err -> err
   | Ok () ->
@@ -919,7 +930,7 @@ let set_file_entry ~base_path ~keeper_name ~scope ~container_path ~value =
                  (match validate_file_entry_target path with
                   | Error _ as err -> err
                   | Ok () ->
-                    (match Fs_compat.save_file_atomic path value with
+                    (match save_secret_file ~create_only path value with
                      | Error _ as err -> err
                      | Ok () ->
                        (try
@@ -929,6 +940,9 @@ let set_file_entry ~base_path ~keeper_name ~scope ~container_path ~value =
                         | Unix.Unix_error (err, fn, arg) ->
                           Error (unix_error_message err fn arg)))))))
 ;;
+
+let set_file_entry = write_file_entry ~create_only:false
+let create_file_entry = write_file_entry ~create_only:true
 
 let read_file_entry ~base_path ~keeper_name ~scope ~container_path =
   match file_rel_components_of_container_path container_path with

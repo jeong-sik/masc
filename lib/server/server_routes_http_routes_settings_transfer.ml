@@ -292,7 +292,14 @@ let passphrase_of_yojson = function
   | _ -> Error "passphrase must be a text"
 ;;
 
-let on_cpu name work = Domain_pool_ref.submit_cpu_or_inline ~name work
+let secret_transfer_slots = Eio.Semaphore.make 1
+
+let on_cpu name work =
+  Eio.Semaphore.acquire secret_transfer_slots;
+  Fun.protect
+    ~finally:(fun () -> Eio.Semaphore.release secret_transfer_slots)
+    (fun () -> Domain_pool_ref.submit_cpu_or_inline ~name work)
+;;
 
 let export_secrets ~config body =
   let bad result = Result.map_error (fun message -> `Bad_request, message) result in
@@ -304,6 +311,12 @@ let export_secrets ~config body =
       Secrets.read ~config groups)
     |> Result.map_error (fun message -> `Internal_server_error, message)
   in
+  let names = List.map Settings_secrets.name secrets in
+  let* () =
+    if List.compare_lengths names (List.sort_uniq String.compare names) = 0
+    then Ok ()
+    else bad (Error "two secret entries have the same transfer name")
+  in
   let file = on_cpu __FUNCTION__ (fun () -> Settings_secrets.seal passphrase secrets) in
   let left_out_row ({ name; reason } : Secrets.left_out) =
     `Assoc [ "name", `String name; "reason", `String reason ]
@@ -312,8 +325,7 @@ let export_secrets ~config body =
     (`Assoc
         [ "ok", `Bool true
         ; "file", file
-        ; ( "names"
-          , `List (List.map (fun secret -> `String (Settings_secrets.name secret)) secrets) )
+        ; "names", `List (List.map (fun name -> `String name) names)
         ; "left_out", `List (List.map left_out_row left_out)
         ])
 ;;
@@ -335,6 +347,8 @@ let secret_row_to_yojson ({ secret; standing } : Secrets.row) =
     [ "group", `String Settings_secrets.(group_to_string (group secret))
     ; "name", `String (Settings_secrets.name secret)
     ; "standing", `Assoc standing
+    ; "restart_required",
+      `Bool (match secret with Settings_secrets.References _ -> true | _ -> false)
     ]
 ;;
 

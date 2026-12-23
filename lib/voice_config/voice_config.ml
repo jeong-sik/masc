@@ -129,9 +129,7 @@ let config_path () =
   | None, [] -> fallback_voice_config_path ()
 
 let trim_nonempty_json = function
-  | `String value ->
-      let trimmed = String.trim value in
-      if trimmed = "" then None else Some trimmed
+  | `String value -> String_util.trim_nonempty value
   | _ -> None
 
 let require_string ~ctx ~field json =

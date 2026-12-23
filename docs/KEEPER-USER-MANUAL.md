@@ -1574,11 +1574,16 @@ revision; read that publication to inspect it.
 `action: "published"` reads an artifact's latest published source and revision
 history. `action: "open"` joins the shared draft of a Markdown publication,
 including one another author published; an HTML publication has no shared draft.
-`read` returns its blocks. `edit` changes them and takes `expected`, the draft
-revision you last observed. Edits others made to other blocks, or to other lines
-of the same block, are merged; an overlapping edit returns a conflict to resolve
-and send again. `discuss` comments on a block, and `@<Keeper>` in a comment sends
-that Keeper a message.
+An existing draft can be older than the latest publication: compare its
+`base_publication` with the latest revision before editing, because `publish`
+answers `publication_moved` when they differ.
+
+`read` returns the draft's blocks. `edit` changes them and takes `expected`, the
+draft revision you last observed. Edits others made to other blocks, or to other
+lines of the same block, are merged. An overlapping edit returns a conflict:
+resolve it, then send a new `edit` with `expected` set to the returned
+`current_rev` and a fresh `request` id. `discuss` comments on a block, and
+`@<Keeper>` in a comment sends that Keeper a message.
 
 `action: "publish"` with `target` and `draft_revision` publishes that draft as
 the artifact's next revision and moves the draft's `base_publication` to it. If

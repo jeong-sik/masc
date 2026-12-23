@@ -88,8 +88,6 @@ module Addr_map = Map.Make (Addr_key)
 module Int_set = Set.Make (Int)
 module String_set = Set.Make (String)
 
-let is_blank s = String.equal (String.trim s) ""
-
 let normalize_bay_title ~id_s title =
   let trimmed = String.trim title in
   if String.equal trimmed "" then id_s else trimmed
@@ -98,7 +96,7 @@ let validate_cables (cables : cable_edge list) =
   let rec loop seen = function
     | [] -> Ok ()
     | (c : cable_edge) :: rest ->
-        if is_blank c.id then
+        if String_util.is_blank c.id then
           Error Empty_cable_id
         else if String_set.mem c.id seen then
           Error (Duplicate_cable_id c.id)

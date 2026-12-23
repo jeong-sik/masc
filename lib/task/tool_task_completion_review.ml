@@ -5,14 +5,8 @@
 
     @since God file decomposition — extracted from tool_task.ml *)
 
-(* Shared element-level predicate for evidence-ref
-   boundary checks. The masc_transition handoff boundary rejects entries
-   this predicate flags instead of silently dropping them; the
-   keeper_task_done parser (keeper_tool_task_runtime.ml) enforces the same
-   semantics locally on raw JSON for keeper-vocabulary error messages. *)
-let blank_evidence_ref value = String.equal (String.trim value) ""
-
-(* The same boundary rule, one step further: an entry the verification store
+(* The masc_transition handoff boundary rejects a blank evidence ref instead of
+   dropping it. The same rule, one step further: an entry the verification store
    cannot read is refused where the caller can still fix it, instead of being
    snapshotted as [Evidence_invalid_reference] and surfacing later as a
    reviewer REJECT the submitter cannot act on. Live case (2026-08-05):
@@ -41,7 +35,7 @@ let note_evidence_ref_form = Workspace_verification_store.note_reference_form
 let non_empty_trimmed_strings values =
   values
   |> List.filter_map (fun value ->
-         if blank_evidence_ref value then None else Some (String.trim value))
+         if String_util.is_blank value then None else Some (String.trim value))
   |> List.sort_uniq String.compare
 
 (* Contract requirements and current producer claims are separate inputs. *)

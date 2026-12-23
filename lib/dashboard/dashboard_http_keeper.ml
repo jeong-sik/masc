@@ -37,10 +37,6 @@ let keeper_count (config : Workspace.config) : int option =
 let configured_keeper_count (config : Workspace.config) : int =
   List.length (Keeper_meta_store.configured_keeper_names config)
 
-let non_empty_trimmed_string_opt value =
-  let trimmed = String.trim value in
-  if trimmed = "" then None else Some trimmed
-
 (* The [diagnostic] object of a row whose dashboard worker raised. Both the
    degraded row and the name-only row carry it, so they cannot drift apart. *)
 let worker_failure_diagnostic ~(error : string) =
@@ -60,7 +56,7 @@ let degraded_keeper_dashboard_row
   =
   let runtime_trust = Trust.degraded_keeper_trust_json ~error in
   let runtime_id =
-    Keeper_meta_contract.runtime_id_of_meta m |> non_empty_trimmed_string_opt
+    Keeper_meta_contract.runtime_id_of_meta m |> String_util.trim_nonempty
   in
   let runtime_id_json = Json_util.string_opt_to_json runtime_id in
   let diagnostic = worker_failure_diagnostic ~error in

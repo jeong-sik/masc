@@ -25,12 +25,8 @@ let scope ~base_path ~keeper ~memory_id =
   then Ok (media_scope ~base_path ~keeper ~collection:Postcards ~memory_id)
   else Error Invalid_id
 
-let is_scene_revision revision =
-  String.length revision = 64 &&
-  String.for_all (function '0'..'9' | 'a'..'f' -> true | _ -> false) revision
-
 let scene_scope ~base_path ~keeper ~revision =
-  if Keeper_config.validate_name keeper && is_scene_revision revision then
+  if Keeper_config.validate_name keeper && String_util.is_lowercase_sha256_hex revision then
     let scope = media_scope ~base_path ~keeper ~collection:Scenes ~memory_id:revision in
     Ok (scope, Uuidm.(to_string (v5 ns_url revision)))
   else Error Invalid_id

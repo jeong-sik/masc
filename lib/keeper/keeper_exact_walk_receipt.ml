@@ -233,7 +233,7 @@ let rerouted receipt =
 let failure_evidence receipt =
   List.fold_left (fun evidence step -> Failure.combine evidence (step_failure_evidence step))
     Failure.empty receipt.steps
-let valid_digest = String_util.is_lowercase_sha256_hex
+
 let unique values = List.length values=List.length (List.sort_uniq String.compare values)
 let valid_names values = unique values && List.for_all (fun value -> String.trim value<>"") values
 let check condition detail = if condition then Ok () else Error detail
@@ -247,19 +247,19 @@ let validate_flow ~slot_id (h : http_walk) =
   let* ()=check (h.visited>=0 && h.visited<=List.length ids && List.length h.admissions=h.visited
     && List.for_all Fun.id (List.mapi (fun i (v : visit) -> v.ordinal=i+1 && valid_visit v) h.admissions))
     "incomplete or reordered HTTP visits" in
-  let* ()=check (List.for_all (fun (b : binding) -> valid_digest b.catalog_generation
-    && valid_digest b.catalog_evidence && valid_digest b.target) h.declared) "invalid candidate fingerprints" in
+  let* ()=check (List.for_all (fun (b : binding) -> String_util.is_lowercase_sha256_hex b.catalog_generation
+    && String_util.is_lowercase_sha256_hex b.catalog_evidence && String_util.is_lowercase_sha256_hex b.target) h.declared) "invalid candidate fingerprints" in
   let valid_generation (a : attempt) = match a.phase with
     | Fresh | Before_wire -> a.dispatch_count=0 && not a.generation_sent
     | Wire_started | Response_received | Terminal -> a.dispatch_count=1 && a.generation_sent in
   let attempt_ids=List.map (fun (a : attempt) -> a.visit.candidate_id) h.attempts in
   let* ()=check (unique attempt_ids && List.for_all (fun (a : attempt) -> valid_visit a.visit
       && String.trim a.call_id<>"" && valid_generation a
-      && valid_digest a.plan && valid_digest a.body) h.attempts) "invalid generation attempts" in
+      && String_util.is_lowercase_sha256_hex a.plan && String_util.is_lowercase_sha256_hex a.body) h.attempts) "invalid generation attempts" in
   let valid_failed failed = valid_visit (failed_visit failed) && match failed with
     | Rejected _ -> not (List.mem (failed_visit failed).candidate_id attempt_ids)
     | Execution_failed {raw_sha;_} -> List.mem (failed_visit failed).candidate_id attempt_ids
-      && Option.fold ~none:true ~some:valid_digest raw_sha
+      && Option.fold ~none:true ~some:String_util.is_lowercase_sha256_hex raw_sha
       && (match List.find_opt (fun (a : attempt) -> a.visit=(failed_visit failed)) h.attempts,failed with
         | Some attempt,Execution_failed {cause;_} -> attempt.generation_sent=Failure.api_generation_dispatched cause
         | (Some _|None),Rejected _ | None,Execution_failed _ -> false) in
@@ -268,7 +268,7 @@ let validate_flow ~slot_id (h : http_walk) =
     "invalid or unbound advance" in
   let visit_was_sent visit = List.exists (fun (a : attempt) -> a.visit=visit && a.generation_sent) h.attempts in
   let* ()=check (List.for_all (fun (s : semantic) -> valid_visit s.visit
-      && visit_was_sent s.visit && valid_digest s.raw_sha) h.semantic
+      && visit_was_sent s.visit && String_util.is_lowercase_sha256_hex s.raw_sha) h.semantic
       && unique (List.map (fun (s : semantic) -> s.visit.candidate_id) h.semantic)) "invalid semantic visits" in
   let terminal_valid = match h.terminal with
     | Accepted v -> valid_visit v && v.ordinal=h.visited && visit_was_sent v
@@ -351,13 +351,13 @@ let validate_observations (h : http_walk) observations =
       "response status before response observation" in
     let* ()=check (attempt.phase<>Terminal || observation.http_status<>None)
       "terminal response has no observed status" in
-    let* ()=check (Option.fold ~none:true ~some:valid_digest observation.body_sha256
+    let* ()=check (Option.fold ~none:true ~some:String_util.is_lowercase_sha256_hex observation.body_sha256
       && (observation.body_sha256=None || observation.http_status<>None))
       "invalid response body digest or missing response status" in
     let* ()=check (match observation.lifecycle,observation.family,observation.http_status,observation.body_sha256 with
       | None,_,_,_ -> true
       | Some lifecycle,Responses_codec,Some status,Some _ when status>=200 && status<300 ->
-        (match lifecycle with Observed_status (Other_digest digest) -> valid_digest digest
+        (match lifecycle with Observed_status (Other_digest digest) -> String_util.is_lowercase_sha256_hex digest
          | Observed_status (Queued | In_progress | Completed | Failed | Incomplete | Cancelled)
          | Ambiguous_envelope | Unreadable_json -> true)
       | Some _,(Responses_codec | Other_codec),_,_ -> false)

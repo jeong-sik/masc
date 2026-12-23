@@ -9083,11 +9083,6 @@ let gate_connector_unmentioned_typ =
            Schema.enum_value (gate_connector_unmentioned_name v) ~value:v)
          all_of_gate_connector_unmentioned)
 
-(* A connector writes "" for a value it has not observed yet. *)
-let non_blank text =
-  let trimmed = String.trim text in
-  if String.equal trimmed "" then None else Some trimmed
-
 let gate_connector_directory_typ =
   Schema.obj "GateConnectorDirectory"
     ~fields:
@@ -9153,6 +9148,7 @@ let gate_connector_slack_app_phase_typ =
            Schema.enum_value (gate_connector_slack_app_phase_name v) ~value:v)
          all_of_gate_connector_slack_app_phase)
 
+(* A connector writes "" for a value it has not observed yet. *)
 let gate_connector_slack_app_typ =
   Schema.obj "GateConnectorSlackApp"
     ~fields:
@@ -9180,27 +9176,27 @@ let gate_connector_slack_app_typ =
           ~typ:Schema.string
           ~args:Arg.[]
           ~resolve:(fun _ (row : Channel_gate_connector.slack_app_row) ->
-            Option.bind row.bot_user_id non_blank)
+            Option.bind row.bot_user_id String_util.trim_nonempty)
       ; Schema.field "botName"
           ~typ:Schema.string
           ~args:Arg.[]
           ~resolve:(fun _ (row : Channel_gate_connector.slack_app_row) ->
-            Option.bind row.bot_name non_blank)
+            Option.bind row.bot_name String_util.trim_nonempty)
       ; Schema.field "workspaceId"
           ~typ:Schema.string
           ~args:Arg.[]
           ~resolve:(fun _ (row : Channel_gate_connector.slack_app_row) ->
-            Option.bind row.workspace_id non_blank)
+            Option.bind row.workspace_id String_util.trim_nonempty)
       ; Schema.field "workspaceName"
           ~typ:Schema.string
           ~args:Arg.[]
           ~resolve:(fun _ (row : Channel_gate_connector.slack_app_row) ->
-            Option.bind row.workspace_name non_blank)
+            Option.bind row.workspace_name String_util.trim_nonempty)
       ; Schema.field "error"
           ~typ:Schema.string
           ~args:Arg.[]
           ~resolve:(fun _ (row : Channel_gate_connector.slack_app_row) ->
-            Option.bind row.error non_blank)
+            Option.bind row.error String_util.trim_nonempty)
       ; Schema.field "grantedScopes"
           ~typ:(Schema.list (Schema.non_null Schema.string))
           ~args:Arg.[]
@@ -9228,7 +9224,7 @@ let gate_connector_slack_apps_typ =
           ~typ:Schema.string
           ~args:Arg.[]
           ~resolve:(fun _ (s : Channel_gate_connector.slack_apps_status) ->
-            Option.bind s.folder_error non_blank)
+            Option.bind s.folder_error String_util.trim_nonempty)
       ]
 
 type gate_connector_config_phase =
@@ -9269,7 +9265,7 @@ let gate_connector_config_state_typ =
             | Config_enabled | Config_disabled -> None
             | Config_invalid reason ->
               Some
-                (match non_blank reason with
+                (match String_util.trim_nonempty reason with
                  | Some trimmed -> trimmed
                  | None -> "invalid connector configuration"))
       ]
@@ -9323,7 +9319,7 @@ let gate_connector_gateway_typ =
           ~resolve:(fun _ (g : Channel_gate_connector.gateway) ->
             Option.bind (gateway_bot_socket g)
               (fun (socket : Channel_gate_connector.bot_socket) ->
-                Option.bind socket.last_ready_at non_blank))
+                Option.bind socket.last_ready_at String_util.trim_nonempty))
       ; Schema.field "directory"
           ~typ:gate_connector_directory_typ
           ~args:Arg.[]
@@ -9606,7 +9602,7 @@ let gate_connector_typ =
           ~typ:Schema.string
           ~args:Arg.[]
           ~resolve:(fun _ (r : Channel_gate_connector.reading) ->
-            non_blank r.snapshot.error)
+            String_util.trim_nonempty r.snapshot.error)
       ; Schema.field
           ~doc:
             "The connector's binding rows; null for a connector that keeps \
@@ -16740,7 +16736,7 @@ let execution =
                     let keeper_scope =
                       keeper_scope_of_gate_connector_name_scope scope
                     in
-                    let after_id = Option.bind after_id non_blank in
+                    let after_id = Option.bind after_id String_util.trim_nonempty in
                     let limit =
                       Option.value
                         ~default:Keeper_connector_names.default_page_limit limit

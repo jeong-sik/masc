@@ -53,7 +53,6 @@ val emit_task_activity
 
 val task_actor_kind_to_string : task_actor_kind -> string
 (** Canonical wire representation for task activity actors. *)
-val trim_opt : string option -> string option
 val working_agents : config -> string list
 
 (** Exact persisted task-owner comparison. Callers must supply the canonical

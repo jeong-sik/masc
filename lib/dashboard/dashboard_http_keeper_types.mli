@@ -46,6 +46,5 @@ val latest_receipt_ts_of_keeper_rows :
 
 (** {1 Internal metric / list / decision helpers} *)
 
-val nonempty_string_opt : string -> string option
 val decision_tail_max_bytes : int
 (** Maximum bytes one dashboard read takes from a Keeper's active decision log. *)

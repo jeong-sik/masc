@@ -166,8 +166,8 @@ let add_task_unannounced_with_result
   ensure_initialized config;
   let lock_path = backlog_lock_path config in
   let actor = Option.value ~default:"system" created_by in
-  let goal_id = Workspace_task_classify.trim_opt goal_id in
-  let predecessor_task_id = Workspace_task_classify.trim_opt predecessor_task_id in
+  let goal_id = String_util.option_trim goal_id in
+  let predecessor_task_id = String_util.option_trim predecessor_task_id in
   try
     match
       with_file_lock_r config lock_path (fun () ->
@@ -333,7 +333,7 @@ let batch_add_tasks_unannounced_with_result ?created_by config tasks =
          , priority
          , description
          , contract
-         , Workspace_task_classify.trim_opt goal_id ))
+         , String_util.option_trim goal_id ))
       tasks
   in
   let lock_path = backlog_lock_path config in

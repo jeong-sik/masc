@@ -1,13 +1,11 @@
 module Q = Keeper_event_queue
 module P = Keeper_event_queue_transition_laws.VerdictProducer
 
-let blank value = String.equal "" (String.trim value)
-
 let check (source : Q.stimulus) =
   let validate expected task_id verification_id authority producer =
     if not (String.equal source.post_id expected) then
       Error "verdict post does not match its payload"
-    else if blank task_id || blank verification_id
+    else if String_util.is_blank task_id || String_util.is_blank verification_id
          || not (Masc_domain.completion_authority_has_identity authority) then
       Error "incomplete Task verdict identity"
     else if P.admissible (Float.is_finite source.arrived_at) producer then Ok ()
@@ -19,7 +17,7 @@ let check (source : Q.stimulus) =
     validate (Q.task_outcome_post_id row) row.to_task_id row.to_verification_id
       row.to_authority (Some (P.classify String.equal "" raw (String.trim raw)))
   | Q.Completion_authority_rejected row ->
-    if blank row.car_reason then Error "empty Task rejection reason"
+    if String_util.is_blank row.car_reason then Error "empty Task rejection reason"
     else validate (Q.completion_authority_rejection_post_id row)
         row.car_task_id row.car_verification_id row.car_authority None
   | Q.Board_signal _ | Q.Board_routing_pending _ | Q.Board_attention _ | Q.Bootstrap

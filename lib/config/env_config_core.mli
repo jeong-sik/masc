@@ -94,10 +94,6 @@ val get_float_nonneg : default:float -> string -> float
 
 (** {1 String / path helpers} *)
 
-val trim_opt : string option -> string option
-(** [Some s] with whitespace trimmed; [None] when [s] is empty
-    after trim or already [None]. *)
-
 val strip_trailing_slashes : string -> string
 val strip_path_trailing_slashes : string -> string
 

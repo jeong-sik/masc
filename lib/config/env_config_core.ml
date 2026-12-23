@@ -181,12 +181,6 @@ let get_bool_opt ?(ignore_blank_env = false) name =
 
 let get_bool ~default name = Option.value (get_bool_opt name) ~default
 
-let trim_opt = function
-  | Some raw ->
-      let trimmed = String.trim raw in
-      if trimmed = "" then None else Some trimmed
-  | None -> None
-
 let strip_trailing_slashes = Host_address.trim_trailing_slashes
 
 let strip_path_trailing_slashes value =
@@ -201,7 +195,7 @@ let strip_path_trailing_slashes value =
   if trimmed = "" then "" else loop trimmed
 
 let home_dir_opt () =
-  raw_value_opt "HOME" |> trim_opt
+  raw_value_opt "HOME" |> String_util.option_trim
 
 let expand_home_prefix_under ~home value =
   if String.length value >= 2 && value.[0] = '~' && value.[1] = '/' then
@@ -298,7 +292,7 @@ let host_env_key = "MASC_HOST"
 let http_port_env_key = "MASC_HTTP_PORT"
 
 let masc_http_port () =
-  match raw_value_opt http_port_env_key |> trim_opt with
+  match raw_value_opt http_port_env_key |> String_util.option_trim with
   | Some port -> port
   | None ->
     (match Connection_toml.shipped_http_port () with
@@ -312,7 +306,7 @@ let masc_http_port () =
                http_port_env_key)))
 
 let masc_host_opt () =
-  raw_value_opt host_env_key |> trim_opt
+  raw_value_opt host_env_key |> String_util.option_trim
 
 (* [Toml_only]: the name is only where the boot load stores the runtime.toml
    value. A process variable of the same name is not read. *)
@@ -350,7 +344,7 @@ and masc_http_base_url_result () =
 
 and masc_http_base_url_opt () =
   raw_value_opt http_base_url_name
-  |> trim_opt
+  |> String_util.option_trim
   |> Option.map strip_trailing_slashes
 
 (** {1 Core Path / Storage} *)
@@ -361,7 +355,7 @@ and masc_http_base_url_opt () =
    config dir is the one place both sides can name without being told. *)
 let masc_config_dir_of ~xdg_config_home ~home =
   let absolute dir = if Filename.is_relative dir then None else Some dir in
-  match Option.bind (trim_opt xdg_config_home) absolute, trim_opt home with
+  match Option.bind (String_util.option_trim xdg_config_home) absolute, String_util.option_trim home with
   | Some dir, (Some _ | None) -> Some (Filename.concat dir "masc")
   | None, Some home -> Some (Filename.concat (Filename.concat home ".config") "masc")
   | None, None -> None
@@ -505,10 +499,10 @@ let test_fake_docker_path_env = "MASC_TEST_FAKE_DOCKER_PATH"
 let test_allow_real_docker_env = "MASC_TEST_ALLOW_REAL_DOCKER"
 
 let fake_docker_path_opt () =
-  raw_value_opt test_fake_docker_path_env |> trim_opt
+  raw_value_opt test_fake_docker_path_env |> String_util.option_trim
 
 let real_docker_allowed_under_test () =
-  match raw_value_opt test_allow_real_docker_env |> trim_opt with
+  match raw_value_opt test_allow_real_docker_env |> String_util.option_trim with
   | Some v -> String.equal v "1" || String.equal v "true"
   | None -> false
 
@@ -516,7 +510,7 @@ let base_path_prod_guard path =
   if not (running_under_test_executable ()) then path
   else begin
     let allow =
-      match raw_value_opt test_allow_home_base_path_env |> trim_opt with
+      match raw_value_opt test_allow_home_base_path_env |> String_util.option_trim with
       | Some v -> v = "1" || v = "true"
       | None -> false
     in

@@ -16,22 +16,12 @@ let control_name = function
   | Sampling_tools -> "sampling_tools"
   | Temperature -> "temperature"
 
-let provider_error_detail = function
-  | Llm_provider.Http_client.HttpError {code;body;retry_after_header=_} ->
-      Printf.sprintf "HTTP %d: %s" code (Llm_provider.Http_client.refusal_body_text body)
-  | Llm_provider.Http_client.NetworkError {message;kind=_}
-  | Llm_provider.Http_client.Connect_failed {message;kind=_}
-  | Llm_provider.Http_client.TimeoutError {message;phase=_}
-  | Llm_provider.Http_client.ProviderTerminal {message;kind=_}
-  | Llm_provider.Http_client.ProviderFailure {message;kind=_} -> message
-  | Llm_provider.Http_client.AcceptRejected {reason} -> reason
-
 let failure_detail = function
   | Runtime_unavailable detail | Invalid_request detail | Invalid_response detail -> detail
   | Unsupported_controls controls ->
       "Selected runtime cannot enforce sampling controls: "
       ^ String.concat ", " (List.map control_name controls)
-  | Provider_error error -> provider_error_detail error
+  | Provider_error error -> Provider_http_error.to_message error
 
 let route_of_binding = function
   | `Assoc fields -> (match List.assoc_opt "model_route" fields with

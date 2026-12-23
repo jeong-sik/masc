@@ -3,7 +3,7 @@ rfc: "a-patch-cable-runs-a-named-keeper-walk"
 title: "패치 케이블이 이름 붙은 Keeper walk 를 부른다"
 status: Draft
 created: 2026-12-15
-updated: 2026-12-22
+updated: 2026-12-23
 author: claude
 related: ["a-patch-cable-connects-named-jacks-across-modules", "patchbay-stages-first-class-modules-across-bays", "connector-requests-and-human-approval"]
 ---
@@ -223,13 +223,13 @@ val handler : walk_tool -> walk_tool_handler (* masc_web_search 의 처리기 *)
 ### 3.8 기억
 
 - `memory = "none"`: 기억 블록이 없다.
-- `memory = "digest"`: Librarian 이 커밋한 사실의 요약을 넣는다. 8 KiB, escape 전 크기다.
+- `memory = "digest"`: Librarian 이 커밋한 사실의 요약을 넣는다. 크기는 턴의 digest 와 같은 `[memory_os] digest_max_bytes` 이고, escape 전 크기다.
   - 보통 턴의 길(`load_or_compile`)은 Keeper 폴더에 캐시를 쓴다(`keeper_memory_digest.mli:63-70`). walk 는 캐시를 쓰지 않고 읽기만 하는 길을 쓴다.
   - 줄마다 붙는 `memory_id`(`keeper_memory_digest.ml:178`)는 빼고 사실 문장만 넣는다. walk 에는 그 id 를 받는 도구가 없다.
   - 넘친 사실은 빠진 개수만 적는다. 기억 검색 도구를 가리키지 않는다.
   - 넣는 사실과 그 순서는 보통 턴의 요약과 같다(`Keeper_memory_digest.in_digest_order`). 개인 커넥터 대화에서만 본 사실은 보통 턴의 요약에 없고(`Keeper_memory_os_types.is_ordinary`), walk 의 블록에도 없다.
   - 스냅샷이 아직 없는 Keeper 의 walk 는 「기억하는 사실이 없다」는 블록을 받는다.
-  - 판은 블록 글의 sha256 이다. 가져갈 때 한 번 읽어 정하고 영수증에 적는다. 사실과 블록 문구(`config/prompts` 의 `patch_walk_memory.*`)가 같으면 판도 같다. 문구를 바꾸면 판도 바뀐다. 모델이 받은 글과 판이 늘 같아야 해서다.
+  - 판은 블록 글의 sha256 이다. 가져갈 때 한 번 읽어 정하고 영수증에 적는다. 사실, 블록 문구(`config/prompts` 의 `patch_walk_memory.*`), `digest_max_bytes` 가 같으면 판도 같다. 하나라도 바꾸면 판도 바뀐다. 모델이 받은 글과 판이 늘 같아야 해서다.
   - 스냅샷이 깨졌거나 읽기에 실패하면 영수증을 만들지 않는다. 그 케이블의 통과 기록에 거절과 까닭을 남기고, `out.failed` 는 울리지 않는다. 사건 글을 못 읽을 때와 같다(§3.5).
   - 영수증에는 판만 적고 블록 글은 적지 않는다. 영수증은 지우지 않는 기록이라 기억의 사실을 거기 남기지 않는다.
   - 그래서 재시작 뒤 다시 돌릴 때는 그때의 기억으로 블록을 다시 만들어 판을 견준다. 판이 영수증과 같을 때만 다시 돈다. 그 사이 Keeper 가 사실을 새로 적었거나 지웠으면 모델을 부르지 않고 `out.failed`(`walk_error`)로 끝낸다(§3.5). 기억을 못 읽는 동안에는 그 영수증을 가져가지 않고 다음 유지보수 틱에 다시 본다. 답이 이미 저장된 영수증의 복구도 같이 기다린다.

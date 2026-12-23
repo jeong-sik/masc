@@ -134,7 +134,7 @@ health, and dashboard surfaces report the read failure explicitly.
 
 Recall reads the same current snapshot projected by the dashboard and injects
 it as a digest compiled by `Keeper_memory_digest`: the fact seen last first,
-derived or observed, bounded to 8 KiB (`default_max_rendered_bytes`). A fact too
+derived or observed, bounded to `[memory_os] digest_max_bytes`. A fact too
 long for the room that is left is passed over for the next one. The facts left
 out are counted, with a pointer to `keeper_memory_search`. The digest bytes stay identical until the
 snapshot revision advances. A malformed snapshot is reported as unavailable

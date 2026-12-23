@@ -219,6 +219,8 @@ module KeeperMemoryOs : sig
   val facts_max_bytes_toml_key : string
   val read_max_turns_env_key : string
   val read_max_turns_toml_key : string
+  val digest_max_bytes_env_key : string
+  val digest_max_bytes_toml_key : string
 
   val facts_max_bytes : unit -> int
   (** Rendered-byte threshold for requesting a Keeper memory molt. Its default
@@ -229,6 +231,10 @@ module KeeperMemoryOs : sig
   (** The most unread turns one Librarian question carries, a positive count.
       The turns left are asked right after its commit. Default and malformed
       values as {!facts_max_bytes}. *)
+
+  val digest_max_bytes : unit -> int
+  (** The most bytes of its own facts a Keeper turn is given without asking.
+      Default and malformed values as {!facts_max_bytes}. *)
 
   val librarian_config_state : unit -> librarian_config_state
   (** Typed projection of the effective librarian toggle. Blank or absent

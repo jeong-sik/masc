@@ -22,7 +22,7 @@ let inline_text { inline_head; inline_rows; inline_foot } =
 ;;
 
 let suffix = ".memory-digest.json"
-let default_max_rendered_bytes = 8_192
+let max_rendered_bytes = Env_config.KeeperMemoryOs.digest_max_bytes
 
 let path_for_keepers_dir ~keepers_dir ~keeper_id =
   Filename.concat keepers_dir (keeper_id ^ suffix)
@@ -306,7 +306,7 @@ let compile_bounded ~max_bytes ~keeper_id ~revision ~facts =
 ;;
 
 let compile ~keeper_id ~revision ~facts =
-  compile_bounded ~max_bytes:default_max_rendered_bytes ~keeper_id ~revision ~facts
+  compile_bounded ~max_bytes:(max_rendered_bytes ()) ~keeper_id ~revision ~facts
 ;;
 
 let to_json (d : digest) =
@@ -383,10 +383,10 @@ let save_cached_sync path (d : digest) =
 let load_or_compile_with_emitted_facts_if_current ~should_cache
       ~keepers_dir ~keeper_id ~revision ~facts =
   let path = path_for_keepers_dir ~keepers_dir ~keeper_id in
+  let max_bytes = max_rendered_bytes () in
   Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
     let digest, inline, emitted =
-      compile_bounded_with_emitted_facts
-        ~max_bytes:default_max_rendered_bytes ~keeper_id ~revision ~facts
+      compile_bounded_with_emitted_facts ~max_bytes ~keeper_id ~revision ~facts
     in
     (* The epoch hash identifies the source snapshot and the wording of the
        digest's own lines. Inclusion depends on

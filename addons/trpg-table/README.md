@@ -140,8 +140,8 @@ the campaign its `campaign` names.
 A refused action that never reached a write returns `failed_before_effect`.
 If an append or sync failed, `outcome_unknown` means that the log may already
 contain the turn. Read the table and its exported log before deciding whether
-to act again. The worker loads `act-receipts.json`, generated from the same
-extracted decision as native workers by `test/emit_trpg_act_receipts.ml`.
+to act again. The worker imports `lane_worker_wire.py`, generated from the same
+extracted decision as native workers by `test/emit_lane_worker_wire.ml`.
 The host already retains the action ID. When space is tight, the worker may
 omit its copy of that ID and the detailed error to keep the observation.
 If reading the table again fails or the new view cannot fit, the receipt

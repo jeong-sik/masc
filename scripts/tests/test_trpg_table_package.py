@@ -53,8 +53,8 @@ class Install(InstallCase):
         files = package_files(ADDONS)
         package = ADDONS / "trpg-table"
         sources = {path.name: path.read_bytes() for path in package.glob("*.py")}
-        sources.update({name: (ADDONS / name).read_bytes() for name in ("protocol.py", "records.py")})
-        sources.update({name: (package / name).read_bytes() for name in ("lane.toml", "act-receipts.json")})
+        sources.update({name: (ADDONS / name).read_bytes() for name in ("protocol.py", "records.py", "lane_worker_wire.py")})
+        sources["lane.toml"] = (package / "lane.toml").read_bytes()
         self.assertEqual({name for name in files if "/" not in name}, set(sources))
         for name, expected in sources.items():
             self.assertEqual(files[name], expected, name)

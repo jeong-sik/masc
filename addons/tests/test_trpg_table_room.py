@@ -38,6 +38,7 @@ from rules import Abilities, Member  # noqa: E402
 import screen  # noqa: E402
 import server  # noqa: E402
 import replies  # noqa: E402
+from lane_worker_wire import WIDEST_HOST_ID  # noqa: E402
 from protocol import Frame, reply as encode_reply  # noqa: E402
 from trpg_table_scenes import written  # noqa: E402
 import watch  # noqa: E402
@@ -69,7 +70,7 @@ def chose(ask_id: str, choice: str) -> dict[str, object]:
             "answers": [{"question_id": f"{ask_id}-choice", "response": {"kind": "chose", "choice_ids": [choice]}}]}
 
 
-def wire_result(worker, params, *, rpc_id=replies.WIDEST_ID):
+def wire_result(worker, params, *, rpc_id=WIDEST_HOST_ID):
     frame = Frame(rpc_id, worker.max_reply_bytes).call(partial(server.dispatch, worker), params)
     assert frame is not None and frame.endswith(b"\n")
     assert len(frame) <= worker.max_reply_bytes
@@ -95,7 +96,7 @@ class Table:
         return wire_result(self.worker, {"name": name, "arguments": arguments})
 
     def size(self, result: dict) -> int:
-        return len(encode_reply(replies.WIDEST_ID, result))
+        return len(encode_reply(WIDEST_HOST_ID, result))
 
     def act(self, request_id: str, action: dict) -> dict:
         return self.call("lane_act", {"context": CONTEXT, "request_id": request_id, "action": action})[

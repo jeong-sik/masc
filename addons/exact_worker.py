@@ -20,6 +20,7 @@ import tomllib
 from typing import Callable
 import uuid
 
+from lane_worker_wire import WIDEST_HOST_ID
 from protocol import (INPUT_SCHEMA, OUTPUT_SCHEMA, Frame, InvalidInput, encode_output,
                       object_value, serve_tools)
 
@@ -358,8 +359,7 @@ class Worker:
         self.max_reply_bytes = max_reply_bytes
 
     def fits(self, result: dict) -> bool:
-        envelope = {"jsonrpc": "2.0", "id": 2 ** 53, "result": tool_result(result)}
-        return len((encode_output(envelope) + "\n").encode("utf-8")) <= self.max_reply_bytes
+        return Frame(WIDEST_HOST_ID, self.max_reply_bytes).fits(tool_result(result))
 
     def retained_tool(self, record: dict) -> str:
         if "request" in record:

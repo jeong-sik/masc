@@ -144,7 +144,12 @@ module For_testing : sig
     after_append:(unit -> unit) ->
     history_update
 
-  val acp_error_to_core_error : Runtime_acp_client.error -> Agent_core.Error.t
+  val acp_error_to_core_error
+    :  ?response_clock:Keeper_official_client_attempt.Response_clock.t
+    -> Runtime_acp_client.error
+    -> Agent_core.Error.t
+  (** A quota the host dates also records that moment on [response_clock]. *)
+
   val should_evict_persistent_child_on_error : Runtime_acp_client.error -> bool
 
   val native_cwd_of_posture
@@ -176,7 +181,8 @@ module For_testing : sig
     -> Keeper_official_client_session_store.failure
 
   val classify_prompt_error
-    :  is_gate_continuation:bool
+    :  ?response_clock:Keeper_official_client_attempt.Response_clock.t
+    -> is_gate_continuation:bool
     -> activity_observed:bool
     -> Runtime_acp_client.error
     -> Keeper_official_client_session_store.failure * Agent_core.Error.t

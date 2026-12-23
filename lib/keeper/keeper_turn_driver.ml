@@ -4055,6 +4055,7 @@ let run_named
         in
         provider_returned_at := Some
           (Keeper_official_client_attempt.result_time ~now:Unix.gettimeofday acp_attempt);
+        quota_reset_at := acp_attempt.quota_reset_at;
         Option.iter (fun consume -> consume ()) on_deferred_runtime_consumed;
         let acp_result =
           Result.bind acp_attempt.result (fun run_result ->

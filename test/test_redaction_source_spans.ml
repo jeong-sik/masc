@@ -249,6 +249,33 @@ let test_token_incremental_source_spans_and_utf8 () =
   check string "1-byte incremental output matches redact_text"
     (S.redact_text input) (S.render_pieces !all_pieces)
 
+(* A character of UTF-8 whose first byte is a Latin-1 letter, written right
+   behind a token with no space between: an ellipsis, a Korean particle, a
+   middle dot, an accented letter. The mask ends where the token ends, in one
+   pass and when the text arrives byte by byte. *)
+let test_the_character_behind_a_token_stays_whole () =
+  let tokens =
+    [ "sk-abc-123"; "sk_" ^ "test_abc123"; "xoxb-" ^ "1-abc"; "ghp_abcDEF123"; "mpat_id.0af3" ]
+  in
+  let behind = [ "…"; "이에요"; "·끝"; "é"; "“인용”" ] in
+  List.iter (fun token ->
+    List.iter (fun text ->
+      let label = token ^ text in
+      let input = "값 " ^ token ^ text ^ "\n" in
+      let expected = "값 [REDACTED]" ^ text ^ "\n" in
+      check string (label ^ " in one pass") expected (S.redact_text input);
+      check mask_testable (label ^ " owns the token's own bytes")
+        [4, 4 + String.length token, "[REDACTED]"] (masks (S.redact_text_mapped input));
+      let state = R.create_stream_state ~mode:R.Token_incremental R.empty in
+      let streamed = List.concat_map (fun byte ->
+        (R.redact_stream_chunk_mapped state (String.make 1 byte)).pieces)
+        (List.of_seq (String.to_seq input)) in
+      let tail = R.redact_stream_finish_mapped state in
+      check string (label ^ " byte by byte") expected
+        (S.render_pieces (streamed @ tail.pieces)))
+      behind)
+    tokens
+
 let () = run "redaction source spans" ["source authority",[
   test_case "named prefix and Unicode byte offsets" `Quick test_named_prefix_and_unicode;
   test_case "ordered replacements and literal markers" `Quick test_ordered_composition_and_literal_marker;
@@ -257,4 +284,5 @@ let () = run "redaction source spans" ["source authority",[
   test_case "stream watermark and split secret" `Quick test_stream_watermark_across_secret_chunks;
   test_case "bounded exact matches advance the actual cursor" `Quick test_bounded_release_consumes_the_entire_crossing_secret;
   test_case "UTF-8 chunk ownership and bounded release" `Quick test_utf8_chunk_and_bounded_release;
-  test_case "token incremental spans, UTF-8, and PEM+header composition" `Quick test_token_incremental_source_spans_and_utf8]]
+  test_case "token incremental spans, UTF-8, and PEM+header composition" `Quick test_token_incremental_source_spans_and_utf8;
+  test_case "the character behind a token stays whole" `Quick test_the_character_behind_a_token_stays_whole]]

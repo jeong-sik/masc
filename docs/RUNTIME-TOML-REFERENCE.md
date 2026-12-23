@@ -331,7 +331,9 @@ own sign-in and does not update the binary. Below muse 1.4.25 it sends no
 answer's current window and weekly window become the account's usage rows,
 each at the `usedPercent` the CLI states, 100 or more included. A window at
 100 percent or more rests every Muse runtime of the account until that
-window's reset, the way a spent `usage-read` window rests its provider.
+window's reset, the way a spent `usage-read` window rests its provider. A
+prompt the host refuses over a spent subscription rests them too, until the
+reset the refusal states.
 
 `mistral_vibe` takes the Keeper's native tool posture as its own tool
 allowlist (vibe-acp 3.1.0 and 3.1.5, measured offline 2026-11-26). The host

@@ -697,6 +697,13 @@ let jsonrpc_code_of_int = function
   | n -> Jsonrpc_other_code n
 ;;
 
+(* The moment a host dates a spent quota with. One outside the calendar MASC
+   can read back, such as microseconds in the millisecond field, is no date,
+   as in a Claude Code refusal ([Runtime_provider_usage_limits]'s
+   [reset_for_routing]): kept, it would rest the account until the server
+   restarts. *)
+let calendar_moment at = Option.map (fun (_ : Ptime.t) -> at) (Ptime.of_float_s at)
+
 let rpc_error ~method_name ~code ~message ~data =
   let module Retry = Llm_provider.Retry in
   let http_status =
@@ -716,8 +723,21 @@ let rpc_error ~method_name ~code ~message ~data =
     | other -> other
   in
   let refusal =
-    Retry.classify_structured_json ?http_status ~fallback_message:message
-      (Option.value ~default:`Null structured_data)
+    match
+      Retry.classify_structured_json ?http_status ~fallback_message:message
+        (Option.value ~default:`Null structured_data)
+    with
+    | Some (Retry.Signal_hard_quota { message; retry_after; resets_at }) ->
+      let resets_at = Option.bind resets_at calendar_moment in
+      Some (Retry.Signal_hard_quota { message; retry_after; resets_at })
+    | ( Some
+          ( Retry.Signal_context_overflow _
+          | Retry.Signal_request_body_too_large _
+          | Retry.Signal_rate_limited _
+          | Retry.Signal_auth_error _
+          | Retry.Signal_authorization_error _
+          | Retry.Signal_provider_unavailable _ )
+      | None ) as other -> other
   in
   Rpc_error { method_name; code; message; data; refusal }
 ;;
@@ -728,10 +748,17 @@ let image_input_unsupported_detail driver =
     (driver_to_string driver)
 ;;
 
+(* A host decodes a line as UTF-8 before it parses it, and OCaml strings carry
+   no such promise. Muse Code 1.5.1 refuses the whole line for one broken byte
+   anywhere in it (-32700), and Mistral Vibe 3.1.0 skips the line and answers
+   nothing. Broken bytes are sent as U+FFFD ({!wire_line}). What masc measures,
+   and what it looks for in a host's own record, is the text as sent. *)
+let wire_text = Llm_provider.Utf8_sanitize.repair_invalid_utf8
+
 let prompt_text_bytes blocks =
   List.fold_left
     (fun total -> function
-       | Text_block text -> total + String.length text
+       | Text_block text -> total + String.length (wire_text text)
        | Image_block _ -> total)
     0
     blocks
@@ -3026,8 +3053,10 @@ let append_stderr t chunk =
       Buffer.add_string t.stderr_buf keep))
 ;;
 
+let wire_line json = wire_text (Yojson.Safe.to_string json)
+
 let send_json ?before_send ?request_method t json =
-  let line = Yojson.Safe.to_string json in
+  let line = wire_line json in
   let write () =
     if Atomic.get t.closed
     then Error Client_closed
@@ -3066,15 +3095,17 @@ let send_json ?before_send ?request_method t json =
     | Error (exn, bt) -> Printexc.raise_with_backtrace exn bt
 ;;
 
-let fail_all_pending t reason =
+let end_all_pending t response =
   let waiters =
     with_state_lock t (fun () ->
       let list = Hashtbl.fold (fun _ u acc -> u :: acc) t.pending [] in
       Hashtbl.clear t.pending;
       list)
   in
-  List.iter (fun u -> Eio.Promise.resolve u (Rpc_closed reason)) waiters
+  List.iter (fun u -> Eio.Promise.resolve u response) waiters
 ;;
+
+let fail_all_pending t reason = end_all_pending t (Rpc_closed reason)
 
 (* Closes stdin and signals the child; does not wait for it. *)
 let close_internal t =
@@ -3224,6 +3255,19 @@ let handle_permission_request t ~id ~params =
   enqueue_outbound t response
 ;;
 
+let rpc_err_of_object err_obj =
+  let code = Option.value (json_int_opt "code" err_obj) ~default:(-32603) in
+  let message =
+    Option.value (json_string_opt "message" err_obj) ~default:"unknown RPC error"
+  in
+  let data =
+    match json_field "data" err_obj with
+    | Some `Null | None -> None
+    | Some _ as d -> d
+  in
+  Rpc_err (code, message, data)
+;;
+
 let dispatch_incoming_message t msg =
   let has_method = json_string_opt "method" msg in
   let id_field = json_field "id" msg in
@@ -3239,20 +3283,17 @@ let dispatch_incoming_message t msg =
      | None -> ()
      | Some u ->
        (match json_field "error" msg with
-        | Some err_obj ->
-          let code = Option.value (json_int_opt "code" err_obj) ~default:(-32603) in
-          let message =
-            Option.value (json_string_opt "message" err_obj) ~default:"unknown RPC error"
-          in
-          let data =
-            match json_field "data" err_obj with
-            | Some `Null | None -> None
-            | Some _ as d -> d
-          in
-          Eio.Promise.resolve u (Rpc_err (code, message, data))
+        | Some err_obj -> Eio.Promise.resolve u (rpc_err_of_object err_obj)
         | None ->
           let result = Option.value (json_field "result" msg) ~default:`Null in
           Eio.Promise.resolve u (Rpc_ok result)))
+  (* JSON-RPC 2.0 section 5: the id is null when the host could not read the
+     request it refuses. The answer does not say which one that was, and that
+     one would wait for good, so every request that waits ends with it. *)
+  | None, Some `Null ->
+    (match json_field "error" msg with
+     | Some (`Assoc _ as err_obj) -> end_all_pending t (rpc_err_of_object err_obj)
+     | Some _ | None -> ())
   | Some "session/update", None ->
     let params = Option.value (json_field "params" msg) ~default:(`Assoc []) in
     let req_session_id = json_string_opt "sessionId" params in
@@ -3406,8 +3447,8 @@ let rpc_call_with_wait
         ]
     in
     (* What the agent was asked last is part of every failure that follows:
-       there is no silence deadline, so a request ends on an answer, a closed
-       stdout, or the caller's cancel. *)
+       there is no silence deadline, so a request ends on an answer, a refusal
+       that names no request, a closed stdout, or the caller's cancel. *)
     let ended_without_answer ~detail ~stderr_tail =
       Error
         (Process_exited
@@ -3459,7 +3500,7 @@ let rpc_call_decoded
 ;;
 
 let send_json_bounded t ~timeout_s json =
-  let line = Yojson.Safe.to_string json in
+  let line = wire_line json in
   let write_result =
     Eio.Time.with_timeout t.clock timeout_s (fun () ->
       Eio.Mutex.use_rw ~protect:true t.write_mutex (fun () ->
@@ -4986,7 +5027,7 @@ let mark_compaction_journal t ~session_id ~blocks =
   | Kimi_compaction_journal { root; counted_to } ->
     let text =
       match blocks with
-      | [ Text_block text ] -> Some text
+      | [ Text_block text ] -> Some (wire_text text)
       | [] | [ Image_block _ ] | _ :: _ :: _ -> None
     in
     let last = Hashtbl.find_opt counted_to session_id in
@@ -5199,8 +5240,9 @@ let prompt
   in
   (* No silence deadline: an agent that is thinking, running its own tool, or
      waiting on its provider sends nothing, and that is not a failure. The
-     prompt ends when the agent answers, when its stdout closes (the reader
-     fails every pending request), or when the caller cancels this fiber. *)
+     prompt ends when the agent answers, when the host refuses a line it could
+     not read or its stdout closes (the reader then ends every pending
+     request), or when the caller cancels this fiber. *)
   let wait_prompt promise = Ok (Eio.Promise.await promise) in
   let sent = ref false in
   let on_sent () = sent := true; Option.iter (fun f -> f ()) on_prompt_sent in
@@ -5244,7 +5286,9 @@ let prompt
       match quota_evidence with
       | Runtime_kimi_session_log.Non_retryable_quota ->
         (* No reset was stated. Leave the duration to the quota policy. *)
-        Some (Llm_provider.Retry.Signal_hard_quota { message; retry_after = None })
+        Some
+          (Llm_provider.Retry.Signal_hard_quota
+             { message; retry_after = None; resets_at = None })
       | Runtime_kimi_session_log.No_quota_evidence ->
         Llm_provider.Retry.classify_structured_json
           ?http_status:status

@@ -10,7 +10,10 @@
     [error.error_type], [error.status], [error.metadata.error_type],
     [error.details[].reason], [error.details.error_code], and nested JSON
     [error.metadata.raw]), never from free-form prose messages. [codes] holds
-    [error.details.error_code] when [error.details] is one object. *)
+    [error.details.error_code] when [error.details] is one object.
+    [quota_resets_at] is the moment, in Unix seconds, at which a spent quota
+    comes back, from an object that states both the limit and its reset
+    (Muse ACP's [error.quota]). *)
 type error_signals =
   { codes : string list
   ; types : string list
@@ -18,6 +21,7 @@ type error_signals =
   ; detail_reasons : string list
   ; messages : string list
   ; n_ctx : int option
+  ; quota_resets_at : float option
   }
 
 val empty_signals : error_signals
@@ -67,8 +71,8 @@ val signals_of_json : Yojson.Safe.t -> error_signals
     the [error] object, or the top-level object when there is none: its [code],
     [details], [type], [metadata.error_type], [status], [message] and [n_ctx],
     recursing into [metadata.raw] up to depth 2. It does not read
-    [error_code], [error_type] or [kind] and does not merge the outer object,
-    unlike {!signals_of_json}. *)
+    [error_code], [error_type], [kind] or [quota] and does not merge the outer
+    object, unlike {!signals_of_json}. *)
 val http_signals_of_body : string -> error_signals
 
 (** Tokenize up to 16 KiB of ASCII identifier runs ([a-zA-Z0-9_]) returning

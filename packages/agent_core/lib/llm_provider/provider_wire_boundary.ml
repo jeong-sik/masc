@@ -7,6 +7,7 @@ type error_signals =
   ; detail_reasons : string list
   ; messages : string list
   ; n_ctx : int option
+  ; quota_resets_at : float option
   }
 
 let empty_signals =
@@ -16,6 +17,7 @@ let empty_signals =
   ; detail_reasons = []
   ; messages = []
   ; n_ctx = None
+  ; quota_resets_at = None
   }
 ;;
 
@@ -26,6 +28,8 @@ let merge_signals a b =
   ; detail_reasons = a.detail_reasons @ b.detail_reasons
   ; messages = a.messages @ b.messages
   ; n_ctx = (match a.n_ctx with Some _ as v -> v | None -> b.n_ctx)
+  ; quota_resets_at =
+      (match a.quota_resets_at with Some _ as v -> v | None -> b.quota_resets_at)
   }
 ;;
 
@@ -274,6 +278,25 @@ let detail_codes_and_reasons (details : Yojson.Safe.t option) : string list * st
   | Some (`String _ | `Int _ | `Intlit _ | `Float _ | `Bool _ | `Null) | None -> [], []
 ;;
 
+(* Muse ACP states a spent subscription as an object of its own,
+   [error.data.error.quota = {"limitKind":"tierLimit","resetsAtMs":1798416000000}]:
+   the MSP [QuotaDetail] ([muse schema generate-json-schema], Muse Code 1.5.1).
+   The object is the refusal. [limitKind] is an open list, so its value is not
+   matched. The result is in Unix seconds. *)
+let quota_reset_in_fields fields =
+  match List.assoc_opt "quota" fields with
+  | Some (`Assoc quota) ->
+    let limit_kind = Option.bind (List.assoc_opt "limitKind" quota) json_string_opt in
+    let resets_at_ms =
+      Option.bind (List.assoc_opt "resetsAtMs" quota) json_positive_int_opt
+    in
+    (match limit_kind, resets_at_ms with
+     | Some _, Some ms -> Some (float_of_int ms /. 1000.)
+     | None, (Some _ | None) | Some _, None -> None)
+  | Some (`List _ | `String _ | `Int _ | `Intlit _ | `Float _ | `Bool _ | `Null)
+  | None -> None
+;;
+
 let signals_of_object_fields fields : error_signals =
   let detail_codes, detail_reasons =
     detail_codes_and_reasons (List.assoc_opt "details" fields)
@@ -316,7 +339,8 @@ let signals_of_object_fields fields : error_signals =
   in
   let messages = List.filter_map Fun.id [ direct_message; flat_error_message ] in
   let n_ctx = Option.bind (List.assoc_opt "n_ctx" fields) json_positive_int_opt in
-  { codes; types; statuses; detail_reasons; messages; n_ctx }
+  let quota_resets_at = quota_reset_in_fields fields in
+  { codes; types; statuses; detail_reasons; messages; n_ctx; quota_resets_at }
 ;;
 
 let rec extract_signals_from_json ~depth (json : Yojson.Safe.t) : error_signals =
@@ -404,7 +428,16 @@ let rec extract_http_signals_from_json ~depth (json : Yojson.Safe.t) : error_sig
         | None -> []
       in
       let n_ctx = Option.bind (List.assoc_opt "n_ctx" err_obj) json_positive_int_opt in
-      let base = { codes; types; statuses; detail_reasons; messages; n_ctx } in
+      let base =
+        { codes
+        ; types
+        ; statuses
+        ; detail_reasons
+        ; messages
+        ; n_ctx
+        ; quota_resets_at = None
+        }
+      in
       let nested =
         match
           Option.bind metadata_fields (fun mf ->
@@ -575,6 +608,7 @@ let signals_of_machine_tokens ?catalog trimmed tokens =
   ; detail_reasons
   ; messages = (if trimmed = "" then [] else [ trimmed ])
   ; n_ctx = None
+  ; quota_resets_at = None
   }
 ;;
 

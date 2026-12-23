@@ -16,7 +16,8 @@ type t =
       (** A transport failure or a cause that does not prove a refusal. The
           same request may pass later with nothing changed. So may one whose
           quota or billing refusal states when the account may be called
-          again. *)
+          again, and any quota an official client refuses over: its
+          subscription's window passes by itself. *)
   | Auth_refused
       (** The credentials were refused. It may pass after they change. *)
   | Configuration_refused

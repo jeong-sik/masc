@@ -319,6 +319,7 @@ type error_signals = Provider_wire_boundary.error_signals =
   ; detail_reasons : string list
   ; messages : string list
   ; n_ctx : int option
+  ; quota_resets_at : float option
   }
 
 let empty_signals = Provider_wire_boundary.empty_signals
@@ -355,7 +356,8 @@ let signals_indicate_context_overflow (s : error_signals) =
 ;;
 
 let signals_indicate_account_quota (s : error_signals) =
-  List.exists Vendor_error_catalog.is_structured_quota_code s.codes
+  Option.is_some s.quota_resets_at
+  || List.exists Vendor_error_catalog.is_structured_quota_code s.codes
   || List.exists Vendor_error_catalog.is_structured_quota_type s.types
   || List.exists Vendor_error_catalog.is_structured_quota_code s.statuses
   || List.exists Vendor_error_catalog.is_structured_quota_reason s.statuses
@@ -468,6 +470,7 @@ type signal_refusal =
   | Signal_hard_quota of
       { message : string
       ; retry_after : float option
+      ; resets_at : float option
       }
   | Signal_rate_limited of
       { message : string
@@ -491,6 +494,7 @@ let classify_structured_signals
   =
   let retry_after = Option.bind retry_after usable_retry_after in
   let message = message_of_signals ~fallback_message signals in
+  let resets_at = signals.quota_resets_at in
   let classify_non_quota_overflow_fields () =
     if signals_indicate_rate_limit signals
     then Some (Signal_rate_limited { message; retry_after })
@@ -504,21 +508,21 @@ let classify_structured_signals
   in
   let classify_by_fields () =
     if signals_indicate_account_quota signals
-    then Some (Signal_hard_quota { message; retry_after })
+    then Some (Signal_hard_quota { message; retry_after; resets_at })
     else if signals_indicate_context_overflow signals
     then Some (Signal_context_overflow { message; limit = signals.n_ctx })
     else classify_non_quota_overflow_fields ()
   in
   match refusal_http_status_opt http_status with
-  | Some 402 -> Some (Signal_hard_quota { message; retry_after })
+  | Some 402 -> Some (Signal_hard_quota { message; retry_after; resets_at })
   | Some 401 -> Some (Signal_auth_error { message })
   | Some 403 ->
     if signals_indicate_account_quota signals
-    then Some (Signal_hard_quota { message; retry_after })
+    then Some (Signal_hard_quota { message; retry_after; resets_at })
     else Some (Signal_authorization_error { message })
   | Some 429 ->
     if signals_indicate_account_quota signals
-    then Some (Signal_hard_quota { message; retry_after })
+    then Some (Signal_hard_quota { message; retry_after; resets_at })
     else Some (Signal_rate_limited { message; retry_after })
   | Some 413 -> Some (Signal_request_body_too_large { message })
   | Some (400 | 422 as status) ->
@@ -526,7 +530,7 @@ let classify_structured_signals
      | Some (Structured_context_overflow { message; limit }) ->
        Some (Signal_context_overflow { message; limit })
      | Some (Structured_account_quota { message; retry_after }) ->
-       Some (Signal_hard_quota { message; retry_after })
+       Some (Signal_hard_quota { message; retry_after; resets_at })
      | None -> classify_non_quota_overflow_fields ())
   | Some status ->
     (match server_status_class_of_code status with
@@ -614,6 +618,16 @@ let signal_retry_after_opt = function
   | Signal_provider_unavailable _ -> None
 ;;
 
+let signal_resets_at_opt = function
+  | Signal_hard_quota { resets_at; _ } -> resets_at
+  | Signal_rate_limited _
+  | Signal_context_overflow _
+  | Signal_request_body_too_large _
+  | Signal_auth_error _
+  | Signal_authorization_error _
+  | Signal_provider_unavailable _ -> None
+;;
+
 let signal_message_of = function
   | Signal_context_overflow { message; _ }
   | Signal_request_body_too_large { message }
@@ -668,6 +682,8 @@ let classify_text ?http_status ?retry_after (text : string) : signal_refusal opt
         ; Option.bind token_signal signal_retry_after_opt
         ]
     in
+    (* Machine tokens in a text date nothing; only its JSON can. *)
+    let resets_at = Option.bind json_signal signal_resets_at_opt in
     let best_message =
       match json_signal with
       | Some s ->
@@ -681,7 +697,7 @@ let classify_text ?http_status ?retry_after (text : string) : signal_refusal opt
     let merge_statusless () =
       match json_signal with
       | Some (Signal_hard_quota { message; _ }) ->
-        Some (Signal_hard_quota { message; retry_after = best_retry })
+        Some (Signal_hard_quota { message; retry_after = best_retry; resets_at })
       | Some
           ( Signal_context_overflow _
           | Signal_request_body_too_large _
@@ -690,12 +706,12 @@ let classify_text ?http_status ?retry_after (text : string) : signal_refusal opt
           | Signal_authorization_error _
           | Signal_provider_unavailable _ ) ->
         if signal_is_hard_quota token_signal
-        then Some (Signal_hard_quota { message = best_message; retry_after = best_retry })
+        then Some (Signal_hard_quota { message = best_message; retry_after = best_retry; resets_at })
         else json_signal
       | None ->
         (match token_signal with
          | Some (Signal_hard_quota { message; _ }) ->
-           Some (Signal_hard_quota { message; retry_after = best_retry })
+           Some (Signal_hard_quota { message; retry_after = best_retry; resets_at })
          | Some (Signal_rate_limited { message; _ }) ->
            Some (Signal_rate_limited { message; retry_after = best_retry })
          | Some
@@ -708,15 +724,15 @@ let classify_text ?http_status ?retry_after (text : string) : signal_refusal opt
     in
     match effective_status with
     | Some 402 ->
-      Some (Signal_hard_quota { message = best_message; retry_after = best_retry })
+      Some (Signal_hard_quota { message = best_message; retry_after = best_retry; resets_at })
     | Some 401 -> Some (Signal_auth_error { message = best_message })
     | Some 403 ->
       if has_hard_quota
-      then Some (Signal_hard_quota { message = best_message; retry_after = best_retry })
+      then Some (Signal_hard_quota { message = best_message; retry_after = best_retry; resets_at })
       else Some (Signal_authorization_error { message = best_message })
     | Some 429 ->
       if has_hard_quota
-      then Some (Signal_hard_quota { message = best_message; retry_after = best_retry })
+      then Some (Signal_hard_quota { message = best_message; retry_after = best_retry; resets_at })
       else Some (Signal_rate_limited { message = best_message; retry_after = best_retry })
     | Some 413 -> Some (Signal_request_body_too_large { message = best_message })
     | Some (400 | 422 as status) ->

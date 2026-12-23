@@ -173,12 +173,37 @@ let described settings choice line =
   if (not is_refused) && save settings choice line None = Same_as_now then Nothing_new
   else what_is_known settings choice line ~is_refused
 
-let says_facts settings (choice : Models_choice.t) line =
-  Option.is_some choice.question
-  ||
-  match described settings choice line with
-  | Goes_along _ -> true
-  | Nothing_new | Has_to_be_asked -> false
+type facts = {
+  size : int option;
+  uses_tools : bool option;
+  takes_efforts : effort list option;
+  reads_images : bool option;
+}
+
+(* As the open question has it by now. *)
+let answered settings choice line ({ window; tools = said; images = reads } : question) =
+  let stated ability said =
+    match ability with Its_own -> None | Has_to_have -> Some true | Not_known -> said
+  in
+  {
+    size = Models_words.read_tokens window;
+    uses_tools = stated (tools settings choice line) said;
+    takes_efforts = efforts_to_state settings choice line;
+    reads_images = stated (images settings choice line) reads;
+  }
+
+let facts settings (choice : Models_choice.t) line =
+  match choice.question, described settings choice line with
+  | Some asked, _ -> Some (answered settings choice line asked)
+  | None, Goes_along { max_context; tools_support; efforts; images_support } ->
+      Some
+        {
+          size = Some max_context;
+          uses_tools = tools_support;
+          takes_efforts = efforts;
+          reads_images = images_support;
+        }
+  | None, (Nothing_new | Has_to_be_asked) -> None
 
 let decide settings (choice : Models_choice.t) =
   match current settings choice, choice.question with
@@ -188,21 +213,19 @@ let decide settings (choice : Models_choice.t) =
       | Nothing_new -> save settings choice line None
       | Goes_along description -> save settings choice line (Some description)
       | Has_to_be_asked -> Ask_first (ask ~said:(said_so_far choice line) choice))
-  | Some line, Some { window; tools = said; images = reads } -> (
-      let efforts = efforts_to_state settings choice line in
-      let images_support =
-        match images settings choice line with
-        | Its_own -> None
-        | Has_to_have -> Some true
-        | Not_known -> reads
+  | Some line, Some asked -> (
+      let { size; uses_tools; takes_efforts; reads_images } =
+        answered settings choice line asked
       in
-      let with_tools max_context tools_support =
-        save settings choice line
-          (Some { max_context; tools_support; efforts; images_support })
-      in
-      match Models_words.read_tokens window, tools settings choice line, said with
+      match size, tools settings choice line, uses_tools with
       | None, (Its_own | Has_to_have | Not_known), (Some _ | None) -> No_window
-      | Some window, Its_own, (Some _ | None) -> with_tools window None
-      | Some window, Has_to_have, (Some _ | None) -> with_tools window (Some true)
-      | Some window, Not_known, Some _ -> with_tools window said
-      | Some _, Not_known, None -> No_tools)
+      | Some _, Not_known, None -> No_tools
+      | Some max_context, (Its_own | Has_to_have | Not_known), (Some _ | None) ->
+          save settings choice line
+            (Some
+               {
+                 max_context;
+                 tools_support = uses_tools;
+                 efforts = takes_efforts;
+                 images_support = reads_images;
+               }))

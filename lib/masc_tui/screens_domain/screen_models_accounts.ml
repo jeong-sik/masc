@@ -24,7 +24,69 @@ let rec apart : T.piece list -> T.piece list = function
   | ([] | [ _ ]) as pieces -> pieces
   | piece :: rest -> piece :: T.gap 2 :: apart rest
 
-let account_line view (service : service) ~labels ~bars (account : account) =
+let is_aside (service : service) (account : account) =
+  account.enabled && Option.is_none account.place && not service.undecided
+
+(* What an account that does not answer does. A narrow line has it elsewhere. *)
+let state_at_the_end view account =
+  match account_state view account with
+  | Ready, _ -> []
+  | ((Resting | Needs_person | Off) as tone), words ->
+      if is_wide view then [ T.text (Screen_models_steps.ink_of tone) words ] else []
+
+let at_the_end view (service : service) (account : account) =
+  let faint says = T.text Faint (Say.resolve view.lang says) in
+  let heard =
+    if account.enabled then Models_usage.heard ~clock:view.clock account else []
+  in
+  let aside =
+    if is_aside service account then
+      [ Say.make ~ko:"이름을 적은 순서에서만 씁니다" ~en:"Used only where it is named" ]
+    else []
+  in
+  let refused = Option.to_list (Models_standing.refused ~clock:view.clock account) in
+  apart (List.map faint (heard @ aside @ refused) @ state_at_the_end view account)
+
+(* {1 Whose it is} *)
+
+let login_of (account : account) =
+  match account.login with
+  | Some login when not (String.equal login account.label) -> Some login
+  | Some _ | None -> None
+
+let has_logins (service : service) =
+  List.exists (fun a -> Option.is_some (login_of a)) service.accounts
+
+let least_login = 8
+let most_login = 24
+let after_login = 2
+
+(* The number, the name and the dot. *)
+let name_width ~labels = indent + labels + 4
+
+(* The logins get what the windows and the states leave them, and are cut short
+   before any of those is left out. *)
+let login_width view ~labels ~bars services =
+  let services = List.filter has_logins services in
+  let logins (service : service) = List.filter_map login_of service.accounts in
+  let taken service (account : account) =
+    let windows =
+      if account.enabled then Screen_models_bars.width (bars service) account else 0
+    in
+    match state_at_the_end view account with
+    | [] -> windows
+    | _ :: _ as state -> windows + after_login + T.width state
+  in
+  let most =
+    List.concat_map (fun (s : service) -> List.map (taken s) s.accounts) services
+    |> List.fold_left Int.max 0
+  in
+  let room = view.width - name_width ~labels - after_login - most in
+  column ~least:0
+    ~most:(Int.max least_login (Int.min most_login room))
+    (List.concat_map logins services)
+
+let account_line view (service : service) ~labels ~logins ~bars (account : account) =
   let row = Models_rows.Account { service = service.name; account = account.name } in
   let placed = List.filter (fun (a : account) -> Option.is_some a.place) service.accounts in
   let number =
@@ -35,29 +97,20 @@ let account_line view (service : service) ~labels ~bars (account : account) =
   in
   let tone, words = account_state view account in
   let name_ink : T.ink = match tone with Off -> Faint | Ready | Resting | Needs_person -> Plain in
+  let whose =
+    if has_logins service then
+      [
+        T.cell Faint logins (Option.value (login_of account) ~default:"");
+        T.gap after_login;
+      ]
+    else []
+  in
   let before =
     [ T.gap margin; number; T.gap 2; T.cell name_ink labels account.label; T.gap 1; T.dot tone; T.gap 2 ]
+    @ whose
   in
-  let is_aside = Option.is_none account.place && account.enabled && not service.undecided in
-  let aside =
-    if is_aside then
-      [ T.text Faint (say view ~ko:"이름을 적은 순서에서만 씁니다" ~en:"Used only where it is named") ]
-    else []
-  in
-  let refused =
-    match Models_standing.refused ~clock:view.clock account with
-    | None -> []
-    | Some says -> [ T.text Faint (Say.resolve view.lang says) ]
-  in
-  let heard =
-    if account.enabled then
-      List.map
-        (fun says -> T.text Faint (Say.resolve view.lang says))
-        (Models_usage.heard ~clock:view.clock account)
-    else []
-  in
-  let line ?(state = []) ~before windows =
-    let right = apart (heard @ aside @ refused @ state) in
+  let right = at_the_end view service account in
+  let line ~before windows =
     let usage =
       if account.enabled then Screen_models_bars.from_most bars account windows else [ [] ]
     in
@@ -68,9 +121,9 @@ let account_line view (service : service) ~labels ~bars (account : account) =
     | Ready when account.usage <> [] -> line ~before Every
     | Ready -> line ~before:(before @ [ T.text Faint words ]) Every
     | (Resting | Needs_person | Off) as tone ->
-        let state = T.text (Screen_models_steps.ink_of tone) words in
-        if is_wide view then line ~state:[ state ] ~before Every
+        if is_wide view then line ~before Every
         else
+          let state = T.text (Screen_models_steps.ink_of tone) words in
           (* It stands where the window it used up would. *)
           let short = Int.max 0 (Screen_models_bars.slot bars - T.width [ state ]) in
           line ~before:(before @ [ state; T.gap (short + Screen_models_bars.between) ])
@@ -97,8 +150,7 @@ let described_line view (service : service) (offer : offer) =
          T.text Faint (say view ~ko:"직접 적은 모델" ~en:"Written down by hand");
        ])
 
-let service_lines view ~labels (service : service) =
-  let bars = Screen_models_bars.of_service view service in
+let service_lines view ~labels ~logins ~bars (service : service) =
   let start =
     (* Before the first order nothing calls it, so nobody has to say yet. *)
     if service.undecided && view.settings.orders = [] then []
@@ -123,26 +175,41 @@ let service_lines view ~labels (service : service) =
   List.concat
     [
       head;
-      List.concat_map (account_line view service ~labels ~bars) service.accounts;
+      List.concat_map
+        (account_line view service ~labels ~logins ~bars:(bars service))
+        service.accounts;
       List.concat_map
         (fun (o : offer) -> if o.described then described_line view service o else [])
         service.offers;
     ]
 
 let lines view =
-  let off, on = List.partition Models_rows.is_off view.settings.services in
+  let services = view.settings.services in
+  let off, on = List.partition Models_rows.is_off services in
   let labels =
     column ~least:6 ~most:18
       (List.concat_map
          (fun (s : service) -> List.map (fun (a : account) -> a.label) s.accounts)
-         view.settings.services)
+         services)
   in
+  let bars = Screen_models_bars.of_service view ~is_short:(List.exists has_logins services) in
+  let logins = login_width view ~labels ~bars services in
+  let of_service = service_lines view ~labels ~logins ~bars in
   let head =
     title view ~ko:"계정" ~en:"Accounts"
       ~about:
-        (if List.exists Models_rows.takes_turns view.settings.services then
-           [ ("위에 있는 계정부터 씁니다.", "The one on top is used first.") ]
-         else [])
+        (match List.filter Models_rows.takes_turns services with
+         | [] -> []
+         | ranked when List.exists (fun (s : service) -> s.start = By_keeper) ranked ->
+             [
+               ( "한 계정이 안 되면 다음 계정을 씁니다."
+               , "When one cannot answer, the next one is used." );
+             ]
+         | _ :: _ ->
+             [
+               ( "위에 있는 계정부터 쓰고, 안 되면 다음 계정을 씁니다."
+               , "The one on top is used first. When it cannot answer, the next one is." );
+             ])
   in
   let folded =
     match off with
@@ -160,6 +227,6 @@ let lines view =
                    (if count = 1 then "Show 1 service that is off"
                     else Printf.sprintf "Show %d services that are off" count))
         in
-        line :: (if is_open then List.map (service_lines view ~labels) off else [])
+        line :: (if is_open then List.map of_service off else [])
   in
-  (head :: between view) @ spaced view (List.map (service_lines view ~labels) on @ folded)
+  head @ between view @ spaced view (List.map of_service on @ folded)

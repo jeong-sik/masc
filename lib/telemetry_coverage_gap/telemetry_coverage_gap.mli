@@ -12,17 +12,10 @@
     [string_opt_json] None-vs-empty serialiser) are hidden —
     callers consume only the recorder and the reader. *)
 
-type change = {
-  canonical_masc_root : string;
-  source : string;
-  keeper_name : string option;
-}
-
-val subscribe_changed : (change -> unit) -> (unit -> unit)
+val subscribe_changed : (canonical_masc_root:string -> unit) -> (unit -> unit)
 (** Process-local after-attempt read invalidation, including uncertain writes.
     It does not assert that a durable gap exists. The root is resolved before the
-    append attempt. Notification itself performs no I/O and carries no gap
-    row, trace or error text. The callback must not block or yield; release is
+    append attempt. Notification itself performs no I/O and names only the root. The callback must not block or yield; release is
     idempotent. Listener exceptions cannot reclassify the durable append. *)
 
 val failed_notifications : unit -> int

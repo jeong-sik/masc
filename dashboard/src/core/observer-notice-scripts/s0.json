@@ -157,7 +157,7 @@
       "id": "s0.board",
       "at_ms": 50000,
       "change": null,
-      "inputs": [{"kind": "input", "input": {"tag": "Board"}}],
+      "inputs": [{"kind": "board_write"}],
       "frames": [{"kind": "board"}],
       "reads": {}
     },

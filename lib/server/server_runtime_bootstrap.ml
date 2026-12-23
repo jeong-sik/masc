@@ -1645,7 +1645,6 @@ let claim_and_start_keeper_persistence
       ~access
       ~sw
       ~clock
-      ~mono_clock
       ~net
       ~proc_mgr
       state
@@ -1710,7 +1709,6 @@ let claim_and_start_keeper_persistence
       ~claimed_persistence
       ~sw
       ~clock
-      ~mono_clock
       ~net
       ~proc_mgr
       state
@@ -1995,7 +1993,6 @@ let activate_owner_state
       ?(boot_stage = fun _ -> ())
       ~sw
       ~clock
-      ~mono_clock
       ~net
       ~proc_mgr
       (initialized : initialized_owner_state)
@@ -2065,7 +2062,6 @@ let activate_owner_state
     ~access:initialized.access
     ~sw
     ~clock
-    ~mono_clock
     ~net
     ~proc_mgr
     state;
@@ -2326,7 +2322,7 @@ let start_engine ~sw ~runtime_sw ~env ?input_base_path ~accept_store_quarantine 
           ~accept_store_quarantine ~clock ~mono_clock ~net ~domain_mgr ~proc_mgr ~fs ()
       in
       let activated =
-        activate_owner_state ~boot_stage ~sw ~clock ~mono_clock ~net ~proc_mgr initialized
+        activate_owner_state ~boot_stage ~sw ~clock ~net ~proc_mgr initialized
       in
       boot_stage "owner_publication.begin";
       publish_server_state activated.state;

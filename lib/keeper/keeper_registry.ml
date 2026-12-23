@@ -514,10 +514,7 @@ let wakeup_cadence_sleeper_exact (expected : registry_entry) =
                 | None ->
                   (* Consume only an active inter-cycle sleeper. *)
                   if Atomic.compare_and_set current.cadence_sleeping true false
-                  then (
-                    Dashboard_observation_commit.written ~base_path:current.base_path
-                      ~scope:`Workspace `Telemetry;
-                    Cadence_sleeper_signaled)
+                  then Cadence_sleeper_signaled
                   else Cadence_sleeper_awake)
              | (Keeper_state_machine.Offline | Keeper_state_machine.Draining | Keeper_state_machine.Paused | Keeper_state_machine.Stopped | Keeper_state_machine.Crashed | Keeper_state_machine.Restarting) as phase -> Cadence_sleeper_inactive phase))))
 ;;
@@ -1070,8 +1067,7 @@ let prepare_fiber_launch ~base_path name =
    | Some entry ->
      Atomic.set entry.fiber_stop false;
      Keeper_wake_flag.set entry.fiber_wakeup false;
-     if Atomic.exchange entry.cadence_sleeping false then
-       Dashboard_observation_commit.written ~base_path:entry.base_path ~scope:`Workspace `Telemetry;
+     Atomic.set entry.cadence_sleeping false;
      Atomic.set entry.waiting_for_inference false
    | None ->
      (* P3 cleanup: previously this was a silent no-op when the
@@ -1096,8 +1092,7 @@ let prepare_fiber_launch ~base_path name =
 let prepare_fiber_launch_for_lifecycle token (entry : registry_entry) =
   Atomic.set entry.fiber_stop false;
   Keeper_wake_flag.set entry.fiber_wakeup false;
-  if Atomic.exchange entry.cadence_sleeping false then
-    Dashboard_observation_commit.written ~base_path:entry.base_path ~scope:`Workspace `Telemetry;
+  Atomic.set entry.cadence_sleeping false;
   Atomic.set entry.waiting_for_inference false;
   dispatch_event_exact_for_lifecycle token entry Keeper_state_machine.Fiber_started
 ;;

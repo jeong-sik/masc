@@ -58,26 +58,6 @@ let test_goal_callback_cancellation_preserves_result () = fixture (fun config ->
   check int "failed observer is recorded" (failed + 1) (Goal_event_observation.failed_notifications ());
   check int "cancellation neither lost nor replayed the actual event" (before + 1) (goal_events config))
 
-let test_cadence_handshake_notifies_both_transitions () =
-  Eio_mock.Backend.run (fun () ->
-    let clock = Eio_mock.Clock.make () and sleeping = Atomic.make false in
-    let observed = ref [] in
-    let failures = Masc.Keeper_keepalive_signal.failed_cadence_notifications () in
-    let result = Masc.Keeper_keepalive_signal.interruptible_sleep
-      ~cadence_sleeping:sleeping
-      ~on_cadence_sleeping_changed:(fun () ->
-        observed := Atomic.get sleeping :: !observed;
-        raise Exit)
-      ~clock ~stop:(Atomic.make false) ~wakeup:(Masc.Keeper_wake_flag.create ~base_path:"/sleep-test" ~keeper:"sleep-test") (fun () -> 0.0) in
-    check bool "the original zero-duration sleep result is preserved" true
-      (result = Masc.Keeper_keepalive_signal.Timeout);
-    check (list bool) "actual entry and cleanup transitions both notify" [false; true] !observed;
-    check bool "the handshake cleanup is committed" false (Atomic.get sleeping);
-    check int "metadata failures do not replace either transition" (failures + 2)
-      (Masc.Keeper_keepalive_signal.failed_cadence_notifications ());
-    check bool "there is no healthy observation timer" false (Eio_mock.Clock.try_advance clock))
-
 let () = run "telemetry authoritative source writes"
   ["source", [test_case "original writers and scoped metadata" `Quick test_original_writers_notify_their_store;
-              test_case "observer cancellation preserves ledger result" `Quick test_goal_callback_cancellation_preserves_result;
-              test_case "cadence entry and cleanup notify" `Quick test_cadence_handshake_notifies_both_transitions]]
+              test_case "observer cancellation preserves ledger result" `Quick test_goal_callback_cancellation_preserves_result]]

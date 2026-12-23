@@ -593,8 +593,6 @@ let validate_serialized ~base_path ~ledger_path contents =
 ;;
 
 let purge ~base_path ~keeper_name =
-  Keeper_board_attention_change.with_attempt ~base_path ~keeper_name
-    ~source:Keeper_board_attention_change.Partition (fun mark_attempt ->
   let ledger_path = path ~base_path ~keeper_name in
   run_blocking "board-attention-partition-purge" (fun () ->
     let entry = cache_entry ledger_path in
@@ -602,16 +600,12 @@ let purge ~base_path ~keeper_name =
       (* Never replace this entry while another transaction can be waiting on
          its mutex. A failed purge can already have unlinked the old inode. *)
       Atomic.set entry.cached None;
-      mark_attempt ();
       Fs_compat.purge_private_jsonl_durable_locked_result ledger_path
       |> cursor_result ~ledger_path
       |> Result.map (fun _cursor -> ())))
-  )
 ;;
 
 let update ~base_path ~keeper_name decide =
-  Keeper_board_attention_change.with_attempt ~base_path ~keeper_name
-    ~source:Keeper_board_attention_change.Partition (fun mark_attempt ->
   let ledger_path = path ~base_path ~keeper_name in
   run_blocking "board-attention-partition-update" (fun () ->
     let entry = cache_entry ledger_path in
@@ -624,8 +618,7 @@ let update ~base_path ~keeper_name decide =
       | _ :: _ ->
         let* updated = apply_rows view rows in
         let suffix = serialize rows in
-        (mark_attempt ();
-         match
+        (match
            Fs_compat.append_private_jsonl_durable_locked_at_cursor_result
              ledger_path
              ~expected:view.cursor
@@ -636,12 +629,9 @@ let update ~base_path ~keeper_name decide =
          | Ok cursor ->
            Atomic.set entry.cached (Some { updated with cursor });
            Ok result)))
-  )
 ;;
 
 let update_exact ?ready_confirmation ~base_path ~keeper_name decide =
-  Keeper_board_attention_change.with_attempt ~base_path ~keeper_name
-    ~source:Keeper_board_attention_change.Partition (fun mark_attempt ->
   let ledger_path = path ~base_path ~keeper_name in
   run_blocking "board-attention-partition-exact-update" (fun () ->
     let entry = cache_entry ledger_path in
@@ -669,8 +659,7 @@ let update_exact ?ready_confirmation ~base_path ~keeper_name decide =
                ^ "\n")
           | Some _, _ -> Error "Ready confirmation must append its exact Ready row"
         in
-        (mark_attempt ();
-         match
+        (match
            Fs_compat.append_private_jsonl_durable_locked_at_cursor_result
              ledger_path
              ~expected:view.cursor
@@ -681,7 +670,6 @@ let update_exact ?ready_confirmation ~base_path ~keeper_name decide =
          | Ok (cursor, write_outcome) ->
            Atomic.set entry.cached (Some { updated with cursor });
            Ok (result, write_outcome))))
-  )
 ;;
 
 let compare_candidate left right =
@@ -1020,14 +1008,11 @@ let log_released_blocked_root partition =
 ;;
 
 let recover_for_process_start ~now ~base_path ~keeper_name =
-  Keeper_board_attention_change.with_attempt ~base_path ~keeper_name
-    ~source:Keeper_board_attention_change.Partition (fun mark_attempt ->
   let* () = valid_time "partition process-start recovery time" now in
   let ledger_path = path ~base_path ~keeper_name in
   run_blocking "board-attention-partition-process-start" (fun () ->
     let entry = cache_entry ledger_path in
     Stdlib.Mutex.protect entry.mutation_mutex (fun () ->
-      mark_attempt ();
       match
         (* Process-start recovery only: a torn tail from a mid-append crash is
            truncated to the last complete row; general reads keep hard-failing. *)
@@ -1085,8 +1070,7 @@ let recover_for_process_start ~now ~base_path ~keeper_name =
           Atomic.set entry.cached (Some current);
           Ok recovered)
         else
-          (mark_attempt ();
-           match
+          (match
              Fs_compat.rewrite_private_jsonl_durable_locked_at_cursor_result
                ledger_path
                ~expected:snapshot.cursor
@@ -1099,7 +1083,6 @@ let recover_for_process_start ~now ~base_path ~keeper_name =
              let* compacted = apply_rows (empty_view cursor) latest in
              Atomic.set entry.cached (Some compacted);
              Ok recovered)))
-  )
 ;;
 
 (* Caller holds [entry.mutation_mutex]. Returns the number of dropped receipts
@@ -1107,7 +1090,6 @@ let recover_for_process_start ~now ~base_path ~keeper_name =
    any unpruned [Settled] receipt). *)
 let prune_settled_receipts_locked
       ~release_pending_mutual_pin
-      ~mark_attempt
       ~entry
       ~ledger_path
       ~base_path
@@ -1181,7 +1163,6 @@ let prune_settled_receipts_locked
         Atomic.set entry.cached (Some current);
         Ok (0, surviving_ids))
       else (
-        mark_attempt ();
         match
           Fs_compat.rewrite_private_jsonl_durable_locked_at_cursor_result
             ledger_path
@@ -1213,8 +1194,6 @@ let prune_settled_receipts_locked
    otherwise leave one row until the next restart. This applies the same gate
    on a drain, without releasing [Running] roots, which only a restart cuts. *)
 let prune_settled_receipts ~base_path ~keeper_name =
-  Keeper_board_attention_change.with_attempt ~base_path ~keeper_name
-    ~source:Keeper_board_attention_change.Partition (fun mark_attempt ->
   let ledger_path = path ~base_path ~keeper_name in
   run_blocking "board-attention-partition-settled-prune" (fun () ->
     let entry = cache_entry ledger_path in
@@ -1223,12 +1202,10 @@ let prune_settled_receipts ~base_path ~keeper_name =
         fst
         (prune_settled_receipts_locked
            ~release_pending_mutual_pin:false
-           ~mark_attempt
            ~entry
            ~ledger_path
            ~base_path
            ~keeper_name)))
-  )
 ;;
 
 (* Hold [entry.mutation_mutex] across both prunes (lock order: partition then
@@ -1237,8 +1214,6 @@ let prune_settled_receipts ~base_path ~keeper_name =
    [Consumed] row is never removed while its [Settled] receipt remains on disk,
    so a late [Candidate.record] cannot re-insert [Pending] into a mutual pin. *)
 let prune_settled_and_consumed_behind_cursor ~base_path ~keeper_name cursor =
-  Keeper_board_attention_change.with_attempt ~base_path ~keeper_name
-    ~source:Keeper_board_attention_change.Partition (fun mark_attempt ->
   let ledger_path = path ~base_path ~keeper_name in
   run_blocking "board-attention-partition-and-candidate-prune" (fun () ->
     let entry = cache_entry ledger_path in
@@ -1246,7 +1221,6 @@ let prune_settled_and_consumed_behind_cursor ~base_path ~keeper_name cursor =
       let* receipts_removed, surviving_candidate_ids =
         prune_settled_receipts_locked
           ~release_pending_mutual_pin:true
-          ~mark_attempt
           ~entry
           ~ledger_path
           ~base_path
@@ -1260,7 +1234,6 @@ let prune_settled_and_consumed_behind_cursor ~base_path ~keeper_name cursor =
           cursor
       in
       Ok (receipts_removed, candidate_result)))
-  )
 ;;
 
 type claim_error =
@@ -1283,8 +1256,6 @@ let claim_ready_exact
       ~partition_id
       ~generation
   =
-  Keeper_board_attention_change.with_attempt ~base_path ~keeper_name
-    ~source:Keeper_board_attention_change.Partition (fun mark_attempt ->
   let* () = claim_not_written (valid_time "partition claim time" now) in
   let* () = claim_not_written (nonempty "partition claim id" partition_id) in
   let ledger_path = path ~base_path ~keeper_name in
@@ -1306,8 +1277,7 @@ let claim_ready_exact
            in
            let* updated = claim_not_written (apply_rows view [ claimed ]) in
            let suffix = serialize [ claimed ] in
-           (mark_attempt ();
-            match
+           (match
               Fs_compat.append_private_jsonl_durable_locked_at_cursor_result
                 ledger_path
                 ~expected:view.cursor
@@ -1341,7 +1311,6 @@ let claim_ready_exact
               Ok (Some claimed))
          | Running _ | Completed _ | Failed _ | Settled _ | Blocked _ -> Ok None)
       | Some _ -> Ok None))
-  )
 ;;
 
 let transition_running_exact ~base_path ~partition ~worker_epoch decide =

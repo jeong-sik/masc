@@ -76,11 +76,11 @@ related: ["tui-rereads-what-the-notice-names", "health-wire-words-are-one-closed
 1. 사건(event)이 서버 버스에 실린다. 다리(bridge)는 프레임을 그대로 넘기고, 볼 수 있는 사람에게만 보낸다(`server_account_dashboard_bridge.ml:166-172`, 판정 `:137-164`).
    - Board 알림만 예외다. 내용을 지운 불투명 Board 프레임으로 바꿔 보낸다(`:167-168`, 프레임 `:124-131`).
    - Keeper 사건은 그 Keeper 를 읽을 수 있는 사람에게만 간다(`:141-143`, `Server_keeper_event_readers.reads`).
-   - Workspace 사건은 `type` 이 아래 넷일 때만 지나간다(`:144-163`).
-   - 아는 dataset 의 `workspace_dataset_changed`, `tui_v2_dataset_changed`, `workspace_message_delivery_changed`, 내부 agent run(관리자만)이다.
+   - Workspace 사건은 `type` 이 아래 셋일 때만 지나간다(`:144-163`).
+   - 아는 dataset 의 `workspace_dataset_changed`, `tui_v2_dataset_changed`, 내부 agent run(관리자만)이다.
 2. 서버 안에는 이미 타입이 있다.
    - `Server_observation_input.t` 는 사건 이름을 한 번 풀어 만든 닫힌 variant 다(`lib/server/server_observation_input.mli:48-94`). 날 사건을 푸는 곳은 `of_fields`(`server_observation_input.ml:158-230`)와 `of_event`(`:244-251`)다. 밖으로 내보내는 것은 `of_event` 다(`server_observation_input.mli:96`).
-   - 날 사건이 아니라 프로세스 안 hook 으로만 오는 입력도 있다. 승인 감사, Workspace agent 신호, 도구 호출 기록, telemetry 빈칸, 전송 상태, 운영자 판단, Board attention 이다(`server_observation_input.ml:253-286`).
+   - 날 사건이 아니라 프로세스 안 hook 으로만 오는 입력도 있다. 승인 감사, Workspace agent 신호, 도구 호출 기록, telemetry 빈칸이다(`Server_observation_input.subscribe`).
    - `Server_dashboard_observation_broadcast.observations` 는 그 variant 를 `{topic; scope}` 목록으로 바꾼다(`lib/server/server_dashboard_observation_broadcast.ml:9-77`). 와일드카드 갈래가 없다.
    - `topic` 은 ATD 열거형 `dashboard_observation_topic` 이고 이름이 34개다(`lib/sse_event/sse_event.atd:7-42`). `scope` 는 Workspace·Keeper·Operation·Artifact 다(`:49-54`).
    - 입력 없이 바로 쓰는 생산자는 `Dashboard_observation_commit` 을 부른다(`lib/dashboard_observation_commit.ml:37-41`). 예: 디스크 관찰(`lib/server/host_disk_observer.ml:19`), 외부 활동의 Gate 라벨(`lib/external_activity_capture.ml:25-29`), turn 을 열고 닫을 때의 `telemetry`(`lib/keeper/keeper_registry_setup.ml:1384`, `lib/keeper/keeper_registry.ml:133`), Phase 가 바뀔 때의 `attribution`(`lib/dashboard_attribution.ml:33`).
@@ -957,9 +957,6 @@ turn 은 반만 있다.
 - `fiber_wakeup` 이 켜지는 곳: `lib/keeper/keeper_registry.ml:414`, `lib/keeper/keeper_registry_setup.ml:1064`, `lib/keeper/keeper_paused_work_resume_transaction.ml:183`, `lib/keeper/keeper_keepalive.ml:238`, `:1401`.
 - `fiber_wakeup` 이 꺼지는 곳: fiber 를 띄울 때(`keeper_registry.ml:1071`, `:1097`), wake 를 쓰는 기다림(`lib/keeper/keeper_keepalive_signal.ml:423`, 지금은 `Keeper_wake_flag.take wakeup`). 이 기다림은 `~wakeup:reg.fiber_wakeup` 으로 들어온다(`lib/keeper/keeper_supervisor_launch.ml:273`).
 - `cycle_before_turn` 이 켜지는 곳: `lib/keeper/keeper_heartbeat_loop.ml:1953`, `:2363`. 꺼지는 곳: `:1646`, `:2105`, `:2391`.
-- 가까운 신호: 박자 잠(cadence sleeping)이 바뀌면 Workspace `telemetry` 를 직접 커밋한다(`keeper_heartbeat_loop.ml:2350-2353`, `keeper_registry.ml:1072-1073`). 이 커밋에는 Keeper 이름이 없다.
-  - wake 를 쓰는 기다림은 시작할 때 박자 잠을 켜고 알린다(`keeper_keepalive_signal.ml:404-411`). 끝날 때 끄고 알린다(`:451-453`). 그래서 소비 자리(`:423`) 뒤에는 이 신호가 따라온다.
-  - 나머지 자리에서도 따라오는지는 확인하지 않았다.
 - `waiting_for_inference` 는 `lib` 에서 거짓으로만 쓴다(`keeper_registry.ml:1074`, `:1100`, 처음 값 `keeper_registry_setup.ml:594`, `:913`). 참으로 쓰는 곳은 시험 하나다(`test/test_patchbay_runtime.ml:1677`). 운영에서는 늘 거짓이다.
 
 위험:
@@ -975,7 +972,6 @@ turn 은 반만 있다.
 
 - (가) 원자값이 바뀌는 자리에서 프로세스 안 신호를 낸다. 램프 감시가 그 Keeper 의 램프만 다시 계산한다. SSE 프레임은 늘지 않는다. Shell 일꾼이 이미 이런 프로세스 안 구독을 쓴다(`server_dashboard_snapshot_sources.ml:190-195`).
 - (나) 램프는 마지막 입력 때까지만 맞다고 받아들인다. 다시 연결과 틈에서 다시 읽는다.
-- (다) 박자 잠 `telemetry` 커밋마다 모든 구성원 램프를 다시 계산한다. wake 소비 자리 하나는 이 신호가 따라온다(위). 나머지 자리가 모두 따라오는지 먼저 증명해야 한다.
 
 권고는 (가)다.
 
@@ -1027,10 +1023,11 @@ turn 은 반만 있다.
 파일 하나에 단계를 적는다. 단계마다 네 칸이 있다.
 
 0. 상태 변경. 시험 작업 공간에서 그 단계를 일으키는 행동이다. 저장소 함수의 호출로 적는다. 예: 도구 승인 대기를 만들고 끝낸다(`Keeper_tool_approval_registry.await`·`settle`). Gate 대기열에 올린다(`Keeper_approval_queue.submit_pending`). 운영자가 대기열 줄을 취소한다(`Keeper_registry_event_queue.cancel_pending_accepted_result`). 시험이 일으킬 수 없는 단계는 이 칸을 비운다.
-1. 입력. 닫힌 세 갈래 중 하나다.
+1. 입력. 닫힌 네 갈래 중 하나다.
    - `raw_event`: 서버 버스에 실리는 날 사건의 이름과 필드다. Keeper 사건이면 `keeper` 칸에 그 Keeper 를 적는다. 칸이 없으면 Workspace 사건이다.
-   - `input`: 프로세스 안 hook 으로만 오는 입력 값(`Server_observation_input.t`)이다. 승인 감사, Workspace agent 신호, 도구 호출 기록, telemetry 빈칸, 전송 상태, 운영자 판단, Board attention 이 그렇다(`server_observation_input.ml:253-286`).
+   - `input`: 프로세스 안 hook 으로만 오는 입력 값(`Server_observation_input.t`)이다. 승인 감사, Workspace agent 신호, 도구 호출 기록, telemetry 빈칸이 그렇다(`Server_observation_input.subscribe`).
    - `direct_commit`: `Dashboard_observation_commit` 을 바로 부르는 생산자가 내는 이름이다(§2.1). 각본에는 디스크 관찰의 `host_disk`, turn 의 `telemetry`, Phase 전이의 `attribution` 이 나온다.
+   - `board_write`: Board 쓰기다. 서버의 어느 일꾼도 이것을 입력으로 받지 않는다. 그 쓰기의 JSON-RPC 알림이 대시보드로 가고, 각본은 그것을 `board` 프레임으로 적는다.
    - Shell·디스크·램프·케이블 줄 단계는 조건도 적는다. 예: Shell 은 「답이 같다/다르다」, 「케이블 줄이 빠진다/아닌 줄이 빠진다」.
 2. 그 입력에 서버가 내는 프레임. 날 사건이 다리를 지나면 그것도 적는다.
 3. 그 입력으로 답이 바뀌는 읽기 모델 목록. 정답(ground truth)이다. 읽기마다 `computed`(아래 1 로 계산함)와 `declared`(손으로 적음) 중 하나를 붙인다. 어느 읽기가 어느 쪽인지는 아래 표에 있다.
@@ -1042,6 +1039,7 @@ turn 은 반만 있다.
   - `raw_event` 는 `of_event`(`server_observation_input.mli:96`)로 풀어 `observations` 에 넣는다. 안쪽의 `of_fields`(`server_observation_input.ml:158-230`)는 내보내지 않으므로 쓰지 않는다.
   - `input` 은 그 값을 만들어 `observations` 에 바로 넣는다.
   - `direct_commit` 은 그 생산자가 부르는 이름을 2번 칸과 그대로 견준다.
+  - `board_write` 는 넣는 곳이 없다. `board` 프레임이 있는지만 본다(`test/observer_notice_steps.ml` `writes_board`).
   - 날 사건의 프레임은 그 사건이 다리를 지나는지로 정한다. Workspace 사건은 다리의 판정 함수에 묻는다(`observer_event_visible_to`, `server_account_dashboard_bridge.ml:137-164`).
   - 조건이 붙은 단계는 L5·L6 의 비교 함수로 본다.
   - 감시가 내는 프레임은 손으로 적고 `via` 를 붙인다. Shell·도구·telemetry 일꾼의 알림(`via: shell`·`tools`·`telemetry`)과, 램프·케이블 줄 감시의 dataset `patchbay`(`via: patchbay_lamp`·`patchbay_cable_line`)다. 감시는 비교 값이 바뀐 때만 알리고, 이 시험은 감시를 띄우지 않는다. 그래서 `via` 프레임은 1번 칸에서 끌어내지 않는다. 시험은 그 감시가 내는 이름과 범위인지만 본다. 그 알림이 대신하는 답이 바뀌는지는 아래 계산이 본다.
@@ -1271,7 +1269,7 @@ CI 에 거는 것과 PR 본문에만 적는 것을 나눈다.
 
 운영자가 정할 것만 남긴다. 코드가 답한 것은 본문에 옮겼다. 운영자가 답한 것은 그 자리에 답을 적는다.
 
-1. **레지스트리 원자값(§4.6).** (가) 프로세스 안 신호, (나) 마지막 입력까지만 맞다고 받아들임, (다) 박자 잠 `telemetry` 커밋마다 다시 계산 중 무엇인가. 권고는 (가)다. 신호 자리는 스무 곳이다. 답: (가).
+1. **레지스트리 원자값(§4.6).** (가) 프로세스 안 신호, (나) 마지막 입력까지만 맞다고 받아들임 중 무엇인가. 권고는 (가)다. 신호 자리는 스무 곳이다. 답: (가).
 2. **이름 맞춤 시험과 CI(§4.2, §5.2).** 대시보드 시험이 ATD 를 읽을까, GraphQL enum 으로 내보내 Relay 가 타입을 만들게 할까. 권고는 ATD 를 읽는 시험이다. 답: ATD 를 읽는 시험이다. 아래는 PR 마다 도는 검사를 바꾸는 일이라 운영자가 정한다(`docs/constitution.xml:329`). 아래 넷은 아직 답하지 않았다.
    - 대시보드 검사의 경로 조건에 `lib/sse_event/sse_event.atd` 와 `lib/server/server_dashboard_observation_broadcast.ml` 을 넣을까.
    - 대시보드 검사를 필수로 할까(`pr-type-check.yml:41-43`).

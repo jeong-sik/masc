@@ -124,8 +124,8 @@ let check_step script step =
          (List.map
             (fun frame -> Yojson.Safe.to_string (Json.member "event" frame))
             (frames_of "raw" step)));
-    check bool (label "a Board frame comes from a Board input")
-      (List.mem Input.Board observed)
+    check bool (label "a Board frame comes from a Board write")
+      (writes_board step)
       (frames_of "board" step <> [])
   end
 

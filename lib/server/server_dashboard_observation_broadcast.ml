@@ -51,24 +51,15 @@ let observations = function
   | Gate (Installation_asks _) -> workspace [`Installation_asks; `Gate_tool_events]
   | Connector _ -> workspace [`Gate_connector]
   | Store Schedule -> workspace [`Scheduled_automation]
-  (* No read that follows a notice selects the operator's pending
-     confirmations. *)
-  | Store Pending_confirms -> []
   | Store Runtime_config -> workspace [`Runtime_resolved; `Skills; `Tools]
   | Store Skill_catalog -> workspace [`Skills; `Skill_usage; `Tools; `Tool_metrics]
   | Store (Tools | Lane_addon_exports) -> workspace [`Tools; `Tool_metrics]
   | Store Goals -> workspace [`Telemetry]
   | Workspace_agent_signal _ -> workspace [`Ide_presence]
-  | Workspace_messages _ -> []
-  | Board_attention _ -> []
-  | Board -> []
-  | Agent_core { keeper = name; change =
-      Started | Completed | Failed | Cancelled | Yielded | Input_required | Tool_called
-      | Tool_completed | Turn_completed } ->
-      workspace [`Telemetry]
-      @ (match name with Some name -> keeper name [`Keeper_runtime_trace] | None -> [])
+  | Agent_core { keeper = name } ->
+      workspace [`Telemetry] @ keeper name [`Keeper_runtime_trace]
   | Telemetry_sample -> workspace [`Telemetry; `Model_metrics]
-  | Telemetry_gap _ -> workspace [`Telemetry; `Tool_metrics]
+  | Telemetry_gap -> workspace [`Telemetry; `Tool_metrics]
   | Keeper_tool_call { keeper = name } ->
       keeper name [`Keeper_runtime_trace]
       @ workspace [`Tool_metrics; `Gate_tool_events; `Ide_events; `Activity; `Telemetry]

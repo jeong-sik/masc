@@ -340,6 +340,26 @@ let test_cadence_handshake_precedes_duration_resolution () =
        | KKS.Stopped | KKS.Timeout -> false))
 ;;
 
+(* Nobody consumed the sleeper, so the sleep itself takes the handshake back
+   and reports the timeout. *)
+let test_a_cadence_sleep_nobody_wakes_times_out () =
+  Eio_main.run (fun env ->
+    let cadence_sleeping = Atomic.make false in
+    let outcome =
+      KKS.interruptible_sleep
+        ~cadence_sleeping
+        ~clock:(Eio.Stdenv.clock env)
+        ~stop:(Atomic.make false)
+        ~wakeup:(wake_flag false)
+        (fun () -> 0.0)
+    in
+    check bool "the sleep ends as a timeout" true
+      (match outcome with
+       | KKS.Timeout -> true
+       | KKS.Stopped | KKS.Woken -> false);
+    check bool "sleep handshake is cleared" false (Atomic.get cadence_sleeping))
+;;
+
 (* #34653: the provider backoff sleep is not cut short by a wakeup. Every
    stimulus that interrupted it re-ran the same rate-limited call (183 failed
    turns in 41 minutes, median 30 s apart against a declared 600 s). The
@@ -2528,6 +2548,8 @@ let () =
             test_cadence_wake_consumes_only_active_sleep
         ; test_case "cadence handshake precedes duration resolution" `Quick
             test_cadence_handshake_precedes_duration_resolution
+        ; test_case "a cadence sleep nobody wakes times out" `Quick
+            test_a_cadence_sleep_nobody_wakes_times_out
         ; test_case "a path's rest follows the answer, not the cadence" `Quick
             test_path_rest_follows_the_answer_not_the_cadence
         ; test_case "backoff sleep serves a wakeup only after the duration" `Quick

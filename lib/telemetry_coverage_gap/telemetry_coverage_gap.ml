@@ -33,13 +33,7 @@ let class_json = function
   | None -> `Null
   | Some cls -> `String (System_error_class.to_short_tag cls)
 
-type change = {
-  canonical_masc_root : string;
-  source : string;
-  keeper_name : string option;
-}
-
-type listener = { callback : change -> unit }
+type listener = { callback : canonical_masc_root:string -> unit }
 let listeners : listener list Atomic.t = Atomic.make []
 let notification_failures = Atomic.make 0
 let failed_notifications () = Atomic.get notification_failures
@@ -56,9 +50,9 @@ let subscribe_changed callback =
   fun () -> update_listeners (List.filter (fun existing -> existing != listener))
 ;;
 
-let notify_changed change =
+let notify_changed ~canonical_masc_root =
   List.iter (fun listener ->
-    match listener.callback change with
+    match listener.callback ~canonical_masc_root with
     | () -> ()
     | exception _ ->
         (* cancel-guard-ok: commit observations must not replace the writer's outcome,
@@ -110,7 +104,7 @@ let record ~masc_root ~source ~producer ~durable_store ~dashboard_surface
   Fun.protect
     ~finally:(fun () ->
       Atomic.incr record_generation;
-      notify_changed {canonical_masc_root; source; keeper_name})
+      notify_changed ~canonical_masc_root)
     (fun () ->
       match Dated_jsonl.append_notifying_commit store json ~on_committed:ignore with
       | () -> ()

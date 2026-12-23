@@ -28,10 +28,9 @@ let owner_name = "exclusive-create-crash"
 let create ~before_stage ~recovery ~target ~parent content =
   Writer.create_capability_file_exclusive ~before_stage ~recovery ~target ~parent content
 
-let with_writer ~fs directory f =
+let with_writer ~fs ~registry_path ~owner ~leaf directory f =
   Eio.Switch.run @@ fun sw ->
   let root = Filename.concat directory "root" in
-  let registry_path = Filename.concat directory "registry" in
   let recovery = match Fs_compat.Publication_recovery.open_registry ~sw ~fs
       ~registry_root:Eio.Path.(fs / registry_path) with
     | Ok value -> value
@@ -40,10 +39,10 @@ let with_writer ~fs directory f =
   let stat = Eio.Path.stat ~follow:true parent in
   let target = match Fs_compat.capability_publication_target
       ~allowed_root_path:root ~allowed_root_device:stat.dev ~allowed_root_inode:stat.ino
-      ~parent_components:[] ~target_leaf:"result" ~permissions:0o600 with
+      ~parent_components:[] ~target_leaf:leaf ~permissions:0o600 with
     | Ok value -> value
     | Error error -> fail (Fs_compat.capability_publication_target_error_to_string error) in
-  match Fs_compat.Publication_recovery.with_lane ~registry:recovery ~owner:owner_name
+  match Fs_compat.Publication_recovery.with_lane ~registry:recovery ~owner
           (fun recovery -> f ~recovery ~target ~parent) with
   | Ok (Fs_compat.Publication_recovery.Lane_released value) -> value
   | Ok (Fs_compat.Publication_recovery.Lane_release_failed _) -> fail "writer lane release failed"
@@ -51,7 +50,10 @@ let with_writer ~fs directory f =
 
 let child cut directory =
   Eio_main.run @@ fun env ->
-  with_writer ~fs:(Eio.Stdenv.fs env) directory @@ fun ~recovery ~target ~parent ->
+  with_writer ~fs:(Eio.Stdenv.fs env)
+    ~registry_path:(Filename.concat directory "registry")
+    ~owner:owner_name ~leaf:"result" directory
+  @@ fun ~recovery ~target ~parent ->
   let before_stage stage =
     if stage = cut_stage cut then (
       output_char stdout '!'; flush stdout;
@@ -222,13 +224,20 @@ let test_first_lane_creation_survives_sigkill () =
        before it was complete, and the one after it was never started. *)
     for index = max 0 (announced - 2) to announced do
       for attempt = 1 to 2 do
-        let path = Filename.concat directory (Printf.sprintf "root/after-%d-%d" index attempt) in
-        match Fs_compat.create_file_exclusive ~fs:(Eio.Stdenv.fs env)
-                ~owner:(lane_owner index) ~path ~permissions:0o600 "payload" with
-        | Ok () -> check string "published after the creator died" "payload" (Fs_compat.load_file path)
+        let leaf = Printf.sprintf "after-%d-%d" index attempt in
+        let root = Filename.concat directory "root" in
+        match
+          with_writer ~fs:(Eio.Stdenv.fs env) ~registry_path:root
+            ~owner:(lane_owner index) ~leaf directory
+          @@ fun ~recovery ~target ~parent ->
+          Fs_compat.create_capability_file_exclusive ~recovery ~parent ~target "payload"
+        with
+        | Ok () ->
+          check string "published after the creator died" "payload"
+            (Fs_compat.load_file (Filename.concat root leaf))
         | Error error ->
-          failf "owner %s is blocked after its lane creator died (%d owners announced): %s"
-            (lane_owner index) announced (Fs_compat.create_file_error_to_string error)
+          failf "owner %s cannot publish after its lane creator died (%d owners announced): %s"
+            (lane_owner index) announced (Fs_compat.capability_write_error_to_string error)
       done
     done
   done

@@ -10,12 +10,6 @@
 From Stdlib Require Import Bool List.
 Import ListNotations.
 
-(** What a caller is told. *)
-Inductive phase :=
-  | Nothing_done  (** The page was not touched. *)
-  | Partly_done  (** Something was done, and the answer says what. *)
-  | Not_known.  (** Look before the next step. Never send it again. *)
-
 (** ---- A run that gave no result ---- *)
 
 Inductive run_end :=
@@ -32,7 +26,11 @@ Definition nothing_ran (how : run_end) : bool :=
   | Cut_off | Not_readable | Threw => false
   end.
 
-Definition without_a_result (how : run_end) : phase :=
+Inductive told :=
+  | Nothing_done  (** The page was not touched. *)
+  | Not_known.  (** Look before the next step. Never send it again. *)
+
+Definition without_a_result (how : run_end) : told :=
   if nothing_ran how then Nothing_done else Not_known.
 
 (** What really happened, which the host cannot see. *)
@@ -62,32 +60,37 @@ Inductive seen_as : really -> run_end -> Prop :=
 (** What the script says the move itself did. *)
 Inductive word := It_went_through | It_threw | No_word.
 
+Inductive moved :=
+  | Done
+  | Done_in_part  (** The tab is there, and the answer says what went wrong. *)
+  | Move_not_known.
+
 (** [listed]: ego lists the tab after the step. [downloads_read]: what the tab
-    downloaded meanwhile could be read. [None]: the step succeeded. *)
-Definition after_a_move (said : word) (listed downloads_read : bool) : option phase :=
+    downloaded meanwhile could be read. *)
+Definition after_a_move (said : word) (listed downloads_read : bool) : moved :=
   if downloads_read then
     match said with
-    | It_went_through => if listed then None else Some Not_known
-    | It_threw => if listed then Some Partly_done else Some Not_known
-    | No_word => Some Not_known
+    | It_went_through => if listed then Done else Move_not_known
+    | It_threw => if listed then Done_in_part else Move_not_known
+    | No_word => Move_not_known
     end
-  else Some Not_known.
+  else Move_not_known.
 
 (** The same for a tab that the step made. It has a number from then on. *)
-Definition after_a_new_tab (said : word) (listed downloads_read : bool) : option phase :=
+Definition after_a_new_tab (said : word) (listed downloads_read : bool) : moved :=
   if downloads_read then
     match said with
-    | It_went_through => if listed then None else Some Partly_done
-    | It_threw => Some Partly_done
-    | No_word => Some Not_known
+    | It_went_through => if listed then Done else Done_in_part
+    | It_threw => Done_in_part
+    | No_word => Move_not_known
     end
-  else Some Partly_done.
+  else Done_in_part.
 
 (** ---- An edit inside the page ---- *)
 
 (** The page's own script refused the edit. [effect_started] is its word on
     whether it had begun, when it gives one. *)
-Definition after_a_page_refusal (effect_started : option bool) : phase :=
+Definition after_a_page_refusal (effect_started : option bool) : told :=
   match effect_started with
   | Some false => Nothing_done
   | Some true => Not_known
@@ -98,10 +101,15 @@ Definition after_a_page_refusal (effect_started : option bool) : phase :=
 
 (** [finished_one]: a step with an effect ended well. [started_one]: a step with
     an effect was begun. *)
-Definition after_a_stop (finished_one started_one : bool) : phase :=
-  if finished_one then Partly_done
-  else if started_one then Not_known
-  else Nothing_done.
+Inductive stopped :=
+  | After_an_effect  (** Something was done, and the answer says what. *)
+  | In_an_effect  (** An effect was begun and its end is not known. *)
+  | Before_any_effect.
+
+Definition after_a_stop (finished_one started_one : bool) : stopped :=
+  if finished_one then After_an_effect
+  else if started_one then In_an_effect
+  else Before_any_effect.
 
 (** The steps of a stopped command, in order. *)
 Inductive step :=
@@ -187,20 +195,13 @@ Theorem a_run_that_never_began_is_safe_to_repeat :
   /\ without_a_result Space_not_opened = Nothing_done.
 Proof. repeat split. Qed.
 
-(** After a move was sent, a failure never says that nothing was done. *)
-Theorem a_move_that_was_sent_is_never_denied :
-  forall said listed downloads_read,
-    after_a_move said listed downloads_read <> Some Nothing_done
-    /\ after_a_new_tab said listed downloads_read <> Some Nothing_done.
-Proof. intros [| |] [|] [|]; split; discriminate. Qed.
-
 (** A new tab is told to the caller whenever the script said how the move went,
     so no second tab is opened in its place. *)
 Theorem a_new_tab_is_never_forgotten :
   forall said listed downloads_read,
     said <> No_word ->
-    after_a_new_tab said listed downloads_read = None
-    \/ after_a_new_tab said listed downloads_read = Some Partly_done.
+    after_a_new_tab said listed downloads_read = Done
+    \/ after_a_new_tab said listed downloads_read = Done_in_part.
 Proof.
   intros [| |] [|] [|] H; cbn; auto. all: destruct (H eq_refl).
 Qed.
@@ -208,8 +209,8 @@ Qed.
 (** A step counts as done only when nothing threw and ego still lists the tab. *)
 Theorem a_step_is_done_only_with_evidence :
   forall said listed downloads_read,
-    after_a_move said listed downloads_read = None
-    \/ after_a_new_tab said listed downloads_read = None ->
+    after_a_move said listed downloads_read = Done
+    \/ after_a_new_tab said listed downloads_read = Done ->
     said = It_went_through /\ listed = true /\ downloads_read = true.
 Proof.
   intros [| |] [|] [|]; cbn; intros [H|H]; try discriminate H; repeat split.
@@ -219,9 +220,9 @@ Qed.
     the page, and never hides a step that ended well. *)
 Theorem a_stopped_command_tells_the_truth :
   forall steps,
-    (after_a_stop (finished_one steps) (started_one steps) = Nothing_done -> any_touched steps = false)
+    (after_a_stop (finished_one steps) (started_one steps) = Before_any_effect -> any_touched steps = false)
     /\ (finished_one steps = true ->
-        after_a_stop (finished_one steps) (started_one steps) = Partly_done).
+        after_a_stop (finished_one steps) (started_one steps) = After_an_effect).
 Proof.
   intros steps. split.
   - unfold after_a_stop. destruct (finished_one steps); [discriminate|].

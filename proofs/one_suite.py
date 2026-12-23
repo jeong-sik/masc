@@ -123,6 +123,11 @@ def main() -> int:
     proved = compile_all()
     if not (STAGE / "DosSaveLaws.vo").exists():
         return 1
+    timed = run("rocq", "compile", "-time", "-q", "-w", "+deprecated", "-Q", ".", "MascDosSaves", NAME)
+    text = (STAGE / NAME).read_bytes()
+    spent = [(float(m[3]), int(m[1]), int(m[2])) for m in re.finditer(r"Chars (\d+) - (\d+) \[.*?\] ([\d.]+) secs", timed.stdout)]
+    for seconds, a, b in sorted(spent, reverse=True)[:14]:
+        say(f"-- {seconds:.1f}s line {text[:a].count(10) + 1}: " + " ".join(text[a:b].decode().split())[:90])
     listed = (STAGE / "Assumptions.v").read_text().split("From MascDosSaves Require Import Composition.")[0]
     (STAGE / "Listed.v").write_text(listed)
     done = run("rocq", "compile", "-q", "-w", "+deprecated", "-Q", ".", "MascDosSaves", "Listed.v")

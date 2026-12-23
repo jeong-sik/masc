@@ -189,7 +189,7 @@ def resting(at: Models, want: Want) -> Mapping[str, object]:
 
 def replace(at: Models, want: Want) -> None:
     at.person.go("the first step of main", at.step("main", 0))
-    at.person.press("m")
+    at.person.press("e")
     at.pick(want["to"])
 
 
@@ -238,7 +238,7 @@ def disconnect(at: Models, want: Want) -> Mapping[str, object]:
     if at.save(lambda: at.person.press("enter")).status == 400:
         shown.append(lost())
         # Steps go too, and that is agreed to with a key of its own.
-        at.save(lambda: at.person.press("s"))
+        at.save(lambda: at.person.press("y"))
     return {"shown": shown}
 
 
@@ -374,7 +374,7 @@ def fault_window(at: Models, want: Want) -> Mapping[str, object]:
 
 def fault_effort(at: Models, want: Want) -> Mapping[str, object]:
     at.person.go("the first step of main", at.step("main", 0))
-    at.person.press("m")
+    at.person.press("e")
     at.pick(want["to"])
     rows = at.rows()
     return {"marked": [row.strip() for row in rows if "받는 강도" in row],

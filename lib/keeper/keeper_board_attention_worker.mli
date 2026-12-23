@@ -192,9 +192,11 @@ val run :
   (unit, fatal_error) result
 (** Register and run the wake-driven worker until [sw] is cancelled. The clock
     is forwarded to the walk. MASC owns no execution-target policy.
-    Pre-claim exact setup refusals defer and rearm at the maintenance pulse
-    interval; durability errors end this lifecycle instead of awaiting another
-    wake. Exact claim contention schedules one generation-keyed delayed wake on
+    Pre-claim exact setup refusals and ledger errors defer and rearm at the
+    maintenance pulse interval; a ledger error is also reported. A ledger error
+    in process-start recovery, or once a claim may be written, ends this
+    lifecycle instead of awaiting another wake.
+    Exact claim contention schedules one generation-keyed delayed wake on
     the worker switch; it never recursively claims a sibling in the same turn.
     Cancellation performs no partition I/O: process-start recovery returns every
     cut claim, bound or not, to [Ready]. Process recovery
@@ -318,7 +320,9 @@ module For_testing : sig
        keeper_name:string ->
        partition_id:string ->
        generation:Keeper_board_attention_partition.Generation.t ->
-       (Keeper_board_attention_partition.t option, string) result) ->
+       ( Keeper_board_attention_partition.t option
+       , Keeper_board_attention_partition.claim_error )
+       result) ->
     now:(unit -> float) ->
     worker_epoch:Keeper_board_attention_partition.Worker_epoch.t ->
     base_path:string ->
@@ -471,7 +475,11 @@ module For_testing : sig
 
   type drain_error =
     | Pre_claim_setup_unavailable of Keeper_board_attention_exact_flow.setup_error
+    | Pre_claim_ledger_failed of string
+      (** No root was claimed. The worker reports the error and drains again
+          on the next maintenance pulse or Board wake. *)
     | Durable_drain_failed of string
+      (** A claim may be written. The worker stops with [Durable_drain]. *)
 
   val drain_error_to_string : drain_error -> string
 

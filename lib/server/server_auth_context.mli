@@ -123,10 +123,6 @@ val can_read_keeper_sandbox
   -> keeper:string
   -> bool
 
-(** {!can_read_keeper_private} of the caller {!current} binds, as a function of
-    the Keeper's engine name. Without a bound caller it reads no Keeper. *)
-val current_private_reader : unit -> string -> bool
-
 (** Strips single-user auth headers and spoofable actor/token query parameters
     before passing an already {!Auth_gate}-authorized request to shared
     projections. The path is not rewritten: a handler reads the same path

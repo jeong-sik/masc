@@ -913,7 +913,14 @@ let is_http_agent_core (rt : Runtime_instance.t) =
   | Runtime_execution.Acp _ -> false
 ;;
 
-let vision_reader_candidates_of
+let is_callable runtime = Option.is_none (Runtime_credential_state.why_not_callable runtime)
+
+let not_callable_text not_callable =
+  String.concat "; " (List.map (fun (id, why) -> Printf.sprintf "%s: %s" id why) not_callable)
+;;
+
+(* The runtimes that read images, also those of accounts nothing can call. *)
+let image_readers_of
     ~(runtimes : Runtime_instance.t list)
     ~(media : Runtime_schema.media_overrides)
     ?exclude_id
@@ -962,9 +969,23 @@ let vision_reader_candidates_of
     dedupe [] sorted
 ;;
 
+let vision_reader_candidates_of ~runtimes ~media ?exclude_id () =
+  List.filter is_callable (image_readers_of ~runtimes ~media ?exclude_id ())
+;;
+
 let vision_reader_candidates ?exclude_id () =
   let runtimes, media = Runtime.runtimes_and_media () in
   vision_reader_candidates_of ~runtimes ~media ?exclude_id ()
+;;
+
+let vision_readers_not_callable () =
+  let runtimes, media = Runtime.runtimes_and_media () in
+  List.filter_map
+    (fun (runtime : Runtime_instance.t) ->
+       Option.map
+         (fun why -> runtime.id, why)
+         (Runtime_credential_state.why_not_callable runtime))
+    (image_readers_of ~runtimes ~media ())
 ;;
 
 type image_generator_target =
@@ -997,6 +1018,13 @@ let image_generator_target_label = function
   | Runtime_images_endpoint { runtime; _ } -> runtime.id
   | Derived_sibling_images_endpoint { label; _ }
   | Derived_sibling_in_turn { label; _ } -> label
+;;
+
+(* The runtime whose account the request is sent on. *)
+let runtime_of_image_target = function
+  | Runtime_in_turn { runtime; _ } | Runtime_images_endpoint { runtime; _ } -> runtime
+  | Derived_sibling_images_endpoint { source_runtime; _ }
+  | Derived_sibling_in_turn { source_runtime; _ } -> source_runtime
 ;;
 
 let direct_image_target_of_runtime (rt : Runtime_instance.t) : image_generator_target option =
@@ -1168,7 +1196,8 @@ let dedupe_image_targets targets =
   loop [] targets
 ;;
 
-let image_generator_candidates_of
+(* The targets that make images, also those of accounts nothing can call. *)
+let image_makers_of
     ~(runtimes : Runtime_instance.t list)
     ~(media : Runtime_schema.media_overrides)
     ?active_runtime
@@ -1236,13 +1265,35 @@ let image_generator_candidates_of
        @ demoted_siblings)
 ;;
 
+let image_generator_candidates_of
+    ~runtimes
+    ~media
+    ?active_runtime
+    ?requested_runtime_id
+    ()
+  =
+  List.filter
+    (fun target -> is_callable (runtime_of_image_target target))
+    (image_makers_of ~runtimes ~media ?active_runtime ?requested_runtime_id ())
+;;
+
 let image_generator_candidates ?active_runtime ?requested_runtime_id () =
   let runtimes, media = Runtime.runtimes_and_media () in
   image_generator_candidates_of ~runtimes ~media ?active_runtime ?requested_runtime_id ()
 ;;
 
+let image_generators_not_callable ?active_runtime ?requested_runtime_id () =
+  let runtimes, media = Runtime.runtimes_and_media () in
+  List.filter_map
+    (fun target ->
+       Option.map
+         (fun why -> image_generator_target_label target, why)
+         (Runtime_credential_state.why_not_callable (runtime_of_image_target target)))
+    (image_makers_of ~runtimes ~media ?active_runtime ?requested_runtime_id ())
+;;
+
 let has_image_generator_of ~(runtimes : Runtime_instance.t list) ?active_runtime () =
-  let runtimes = Option.to_list active_runtime @ runtimes in
+  let runtimes = List.filter is_callable (Option.to_list active_runtime @ runtimes) in
   List.exists (fun rt -> Option.is_some (direct_image_target_of_runtime rt)) runtimes
   || (let siblings =
         derived_sibling_image_targets_of_runtime ~image_models:(catalog_image_models ())

@@ -99,7 +99,6 @@ val workspace_memory_curator : string
 val workspace_memory_briefing : string
 
 val fusion_judge : string
-val fusion_judge_refine : string
 val fusion_judge_meta : string
 val fusion_judge_output : string
 val mcp_full : string
@@ -350,11 +349,6 @@ val keeper_world_fleet_messages_row : string
 
 (** Event-row titles and previews, rendered at observation-creation time. *)
 
-val keeper_world_event_rows_fusion_title_succeeded : string
-val keeper_world_event_rows_fusion_title_failed : string
-val keeper_world_event_rows_fusion_title_cancelled : string
-val keeper_world_event_rows_fusion_result_lookup : string
-val keeper_world_event_rows_fusion_cancelled_preview : string
 val keeper_world_event_rows_scheduled_wake_title : string
 val keeper_world_event_rows_external_attention_title : string
 val keeper_world_event_rows_ask_title : string

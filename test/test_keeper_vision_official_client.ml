@@ -263,19 +263,7 @@ let test_reasoning_metadata_refusal mode =
     (member "input" params |> Yojson.Safe.Util.to_list
      |> List.exists (fun item -> member "type" item = `String "image"))
 
-let test_claude_admission_failure () =
-  with_fixture "valid" @@ fun ~root ~load:_ ~run ~execute:_ ~capture:_ ~fallback_capture ->
-  let command = Filename.concat root "claude-invalid-auth" in
-  let capture = Filename.concat root "claude-args.json" in
-  write command (Printf.sprintf {|#!/usr/bin/env python3
-import json, sys
-with open(%S, 'w') as out:
-    json.dump(sys.argv[1:], out)
-print('{}', flush=True)
-|} capture);
-  Unix.chmod command 0o700;
-  let fallback = Filename.concat root "valid-codex" in
-  let config_text = Printf.sprintf {|
+let claude_then_codex ~claude ~codex = Printf.sprintf {|
 [providers.claude]
 protocol = "claude-code"
 command = %S
@@ -297,9 +285,22 @@ supports-image-input = true
 max-context = 400000
 [runtime.services.codex.models.vision-request-model.capabilities]
 supports-image-input = true
-|} command fallback in
+|} claude codex
+
+let test_claude_admission_failure () =
+  with_fixture "valid" @@ fun ~root ~load:_ ~run ~execute:_ ~capture:_ ~fallback_capture ->
+  let command = Filename.concat root "claude-invalid-auth" in
+  let capture = Filename.concat root "claude-args.json" in
+  write command (Printf.sprintf {|#!/usr/bin/env python3
+import json, sys
+with open(%S, 'w') as out:
+    json.dump(sys.argv[1:], out)
+print('{}', flush=True)
+|} capture);
+  Unix.chmod command 0o700;
+  let fallback = Filename.concat root "valid-codex" in
   let config_path = Filename.concat root "runtime.toml" in
-  write config_path config_text;
+  write config_path (claude_then_codex ~claude:command ~codex:fallback);
   (match Runtime.init_default ~config_path with Ok () -> () | Error detail -> fail detail);
   (match run () with
    | V.Vo_ok reading -> check string "admission failure advances" "fallback.vision-request-model" reading.runtime_id
@@ -311,6 +312,27 @@ supports-image-input = true
   check bool "Claude never received a model prompt" false (List.mem (`String "--print") args);
   check bool "fallback received actual turn" true
     (List.exists (fun row -> member "method" row = `String "turn/start") (records fallback_capture))
+
+(* Without the key of its file the client is not started, or it would answer on
+   the login of its home. The next account reads the image. *)
+let test_claude_without_the_key_of_its_file () =
+  with_fixture "valid" @@ fun ~root ~load:_ ~run ~execute:_ ~capture:_ ~fallback_capture:_ ->
+  let started = Filename.concat root "claude-started" in
+  let claude = Filename.concat root "claude-without-a-key" in
+  write claude (Printf.sprintf "#!/bin/sh\n: > %s\n" (Filename.quote started));
+  Unix.chmod claude 0o700;
+  let config_path = Filename.concat root "runtime.toml" in
+  write config_path
+    (claude_then_codex ~claude ~codex:(Filename.concat root "valid-codex")
+     ^ "[providers.claude.credentials]\ntype = \"file\"\npath = \"/nowhere/no-such-key\"\n");
+  (match Runtime.init_default_degraded_report ~config_path with
+   | Ok (Runtime.Initialized | Initialized_degraded _) -> ()
+   | Error error -> fail (Runtime.strict_init_error_to_string error));
+  (match run () with
+   | V.Vo_ok reading ->
+     check string "the next account reads it" "fallback.vision-request-model" reading.runtime_id
+   | _ -> fail "an account without its key kept the image from the next one");
+  check bool "the client is not started" false (Sys.file_exists started)
 
 let test_frame_store_in_pool () =
   with_fixture "valid" @@
@@ -393,7 +415,8 @@ let () =
   ; "selection", [test_case "explicit media membership and fallback" `Quick test_selection]
   ; "transport failure", List.map (fun mode -> test_case mode `Quick (fun () -> test_transport_failure mode))
       ["no-account"; "interrupted"; "exit-before-turn"]
-  ; "admission", [test_case "Claude preflight failure advances" `Quick test_claude_admission_failure]
+  ; "admission", [test_case "Claude preflight failure advances" `Quick test_claude_admission_failure;
+                  test_case "Claude without the key of its file" `Quick test_claude_without_the_key_of_its_file]
   ; "effort admission", List.map (fun mode ->
       test_case mode `Quick (fun () -> test_reasoning_metadata_refusal mode))
       ["effort-empty"; "effort-unknown"]

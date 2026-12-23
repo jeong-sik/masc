@@ -531,8 +531,18 @@ let exact_output_registry_stale_to_yojson = function
       ]
 ;;
 
-let passed_over_to_yojson ({ path; message } : Runtime_toml.parse_error) =
-  `Assoc [ "path", `String path; "message", `String message ]
+let passed_over_fields ({ path; message } : Runtime_toml.parse_error) =
+  [ "path", `String path; "message", `String message ]
+;;
+
+let passed_over_to_yojson error = `Assoc (passed_over_fields error)
+
+let account_error at_fault =
+  error_of_account_fault (Runtime_account_admission.by_provider_id at_fault)
+;;
+
+let account_at_fault_to_yojson (at_fault : Runtime_account_admission.at_fault) =
+  `Assoc (passed_over_fields (account_error at_fault) @ [ "called", `Bool at_fault.called ])
 ;;
 
 let passed_over_to_string ({ path; message } : Runtime_toml.parse_error) =
@@ -543,10 +553,14 @@ let startup_degradation_to_yojson
     ~(exact_slots : exact_slot_degradation)
     ~(exact_registry_stale : exact_output_registry_stale option)
     ~(passed_over : order_refusal list)
-    ~(accounts : (string * Runtime_account_fault.t) list)
+    ~(accounts : Runtime_account_admission.at_fault list)
     (degradation : startup_degradation option)
   =
-  let accounts_passed_over = List.map error_of_account_fault accounts in
+  (* One nobody calls leaves the server running with all the file declared. *)
+  let accounts_passed_over =
+    List.filter (fun (at_fault : Runtime_account_admission.at_fault) -> at_fault.called) accounts
+    |> List.map account_error
+  in
   let service_tables_unread, steps_passed_over =
     List.partition
       (fun (refusal : order_refusal) ->
@@ -588,7 +602,7 @@ let startup_degradation_to_yojson
   let causes_json =
     gaps_json
     @ [ "exact_output_registry_stale", exact_output_registry_stale_to_yojson exact_registry_stale
-      ; accounts_passed_over_reason, `List (List.map passed_over_to_yojson accounts_passed_over)
+      ; accounts_passed_over_reason, `List (List.map account_at_fault_to_yojson accounts)
       ; steps_passed_over_reason, `List (List.map passed_over_to_yojson steps_passed_over)
       ; service_tables_unread_reason, `List (List.map passed_over_to_yojson service_tables_unread)
       ]

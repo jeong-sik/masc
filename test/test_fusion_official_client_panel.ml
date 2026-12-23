@@ -921,11 +921,9 @@ let test_walk_stops_at_the_first_answer () =
   | Masc.Fusion_seat.Answered _ -> fail "no candidate answers"
 ;;
 
-(* The message has to name which handle is absent. It did not, and that cost a
-   build cycle: publishing Eio_context.set_env in bin/fusion_run left the text
-   identical, so the clock being the other half was invisible until the code was
-   read. Each arm is asserted separately — a single "some message came back"
-   check would pass with all three arms collapsed into one string. *)
+(* The message has to name which handle is absent. Each arm is asserted
+   separately — a single "some message came back" check would pass with all
+   three arms collapsed into one string. *)
 let detail_for ~env ~clock =
   match
     Masc.Fusion_official_client.For_testing.missing_handle_detail

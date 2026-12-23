@@ -288,8 +288,6 @@ type BoardPostNotFound {
 type BoardPostOrigin {
   turnRef: String
   source: String
-  fusionRunId: String
-  fusionProducer: String
 }
 
 union BoardPostResult = BoardPostFound | BoardPostInvalidPage | BoardPostNotFound | BoardPostUnavailable
@@ -1514,17 +1512,12 @@ type EvidenceBoardPost {
   postId: String!
 }
 
-type EvidenceFusionRun {
-  reference: String!
-  runId: String!
-}
-
 type EvidenceNote {
   reference: String!
   text: String!
 }
 
-union EvidenceReference = EvidenceArtifact | EvidenceBoardPost | EvidenceFusionRun | EvidenceNote | EvidenceTask | EvidenceUnresolvable
+union EvidenceReference = EvidenceArtifact | EvidenceBoardPost | EvidenceNote | EvidenceTask | EvidenceUnresolvable
 
 type EvidenceTask {
   reference: String!
@@ -2718,6 +2711,7 @@ type Keeper implements Node {
   name: String!
   keeperId: String
   observation: KeeperRosterRow!
+  activeTurn: KeeperTurnEntry
 }
 
 type KeeperActiveTurn {
@@ -4024,7 +4018,6 @@ type KeeperRosterDeclared {
 
 type KeeperRosterPage {
   observerInstanceId: String!
-  keepers: [KeeperRosterRow!]!
   members: [Keeper!]!
   count: Int!
   total: Int!
@@ -4292,7 +4285,7 @@ enum KeeperTurnActivity {
   FAILED
 }
 
-union KeeperTurnEntry = KeeperTurnReady | KeeperTurnUnavailable
+union KeeperTurnEntry = KeeperTurnReady | KeeperTurnRefused | KeeperTurnUnavailable
 
 enum KeeperTurnFailureCause {
   AUTHORIZATION_REFUSED
@@ -4410,6 +4403,7 @@ type KeeperTurnReady {
   chatControlToken: String!
   turn: KeeperActiveTurn
   waiting: KeeperTurnWaiting
+  waitingErrors: [KeeperTurnWaitingError!]!
 }
 
 type KeeperTurnRecordRow {
@@ -4425,6 +4419,10 @@ type KeeperTurnRecords {
   keeper: String!
   skippedRows: Int!
   rows: [KeeperTurnRecordRow!]!
+}
+
+type KeeperTurnRefused {
+  keeperName: String!
 }
 
 enum KeeperTurnResponseChannel {
@@ -4454,6 +4452,7 @@ type KeeperTurnUnavailable {
   keeperName: String!
   detail: String!
   waiting: KeeperTurnWaiting
+  waitingErrors: [KeeperTurnWaitingError!]!
 }
 
 type KeeperTurnWaiting {

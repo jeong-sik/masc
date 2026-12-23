@@ -246,7 +246,7 @@ let register_autonomous_inputs index provenance =
      | Approval_request | Approval_resolution | Approval_replay | Approval_replay_correction
      | Approval_continuation -> Ok ())
   | Keeper_chat_delivery_identity.Operation _ | Operation_checkpoint _ | Operation_native _
-  | Fusion_run _ | Workspace_message _ | Connector_message _ | Approval_lifecycle _
+  | Workspace_message _ | Connector_message _ | Approval_lifecycle _
   | Operator_reply _ -> Ok ()
 ;;
 
@@ -414,7 +414,7 @@ let validate_indexed_autonomous_inputs index ~delivery_key inputs =
        | Some Tools_without_input_binding -> Error "autonomous tool rows have no input binding"
        | Some Conflicting_input_bindings -> Error "autonomous turn has conflicting input bindings")
   | Keeper_chat_delivery_identity.Operation _ | Operation_checkpoint _ | Operation_native _
-  | Fusion_run _ | Workspace_message _ | Connector_message _ | Approval_lifecycle _
+  | Workspace_message _ | Connector_message _ | Approval_lifecycle _
   | Operator_reply _ ->
     Error "approval input binding requires an autonomous turn owner"
 ;;

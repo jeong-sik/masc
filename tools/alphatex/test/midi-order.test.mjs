@@ -5,7 +5,7 @@ import { once } from 'node:events'
 import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
-import { importMidiSource, exportMidiSource, midiSourcePattern, orderMidiSourceExpression, validateMidiSource } from '../midi-source.mjs'
+import { editMidiSourceNotes, importMidiSource, exportMidiSource, midiSourcePattern, orderMidiSourceExpression, validateMidiSource } from '../midi-source.mjs'
 import { newEditor, editorCommand, editorAction } from '../sequencer-editor.mjs'
 import { selectedExpression } from '../midi-source-editor.mjs'
 import { saveProject, loadProject } from '../sequencer-files.mjs'
@@ -58,6 +58,18 @@ test('ordered event values and membership follow insert, removal, note retiming 
  assert.ok(!editor.project.orders?.some(order=>order.tick===0&&order.events.includes('0:0')))
  validateMidiSource(editor.project)
  command('undo');command('undo');command('undo');command('undo');assert.deepEqual(editor.project,before)
+})
+
+test('an expression goes before the notes of its tick where a note that ends there was put in',()=>{
+ const source=importMidiSource(smf([[0x87,0x40,0x90,60,96,0,0xb0,64,127,0x87,0x40,0x80,60,45,0,0xff,0x2f,0]]))
+ const {id}=events(source).find(event=>event.bytes?.[0]===0xb0)
+ const filled=editMidiSourceNotes(source,[{kind:'insert',id:'new:before',track:0,channel:0,start:0,duration:960,pitch:60,velocity:80}])
+ const together=project=>events(project).filter(event=>event.tick===960).map(event=>event.bytes)
+ assert.deepEqual(together(filled),[[0x80,60,0],[0x90,60,96],[0xb0,64,127]])
+ let editor=editorCommand(newEditor(filled),'event '+id).editor
+ editor=editorCommand(editor,'event-before '+events(filled).find(event=>event.tick===960).id).editor
+ assert.deepEqual(together(editor.project),[[0xb0,64,127],[0x80,60,0],[0x90,60,96]])
+ assert.deepEqual(midiSourcePattern(editor.project).notes,midiSourcePattern(filled).notes)
 })
 
 test('order-only exports are materialized while malformed permutations, note reorder and source port changes refuse transactionally',()=>{

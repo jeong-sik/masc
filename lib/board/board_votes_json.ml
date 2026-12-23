@@ -33,7 +33,6 @@ let replace_loaded_posts store posts =
   in
   Hashtbl.clear store.posts;
   Hashtbl.clear store.posts_by_turn_ref;
-  Hashtbl.clear store.posts_by_run_id;
   List.iter (fun (post : post) ->
     let id = Post_id.to_string post.id in
     Hashtbl.replace store.posts id (keep_activity id post);

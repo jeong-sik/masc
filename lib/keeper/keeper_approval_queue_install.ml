@@ -66,7 +66,6 @@ let queued_hitl_wake_ids ~base_path ~keeper_name =
             | Keeper_event_queue.Board_routing_pending _ | Keeper_event_queue.Board_signal _
             | Keeper_event_queue.Board_attention _
             | Keeper_event_queue.Bootstrap
-            | Keeper_event_queue.Fusion_completed _
             | Keeper_event_queue.Schedule_due _
             | Keeper_event_queue.Connector_attention _
             | Keeper_event_queue.Ask_answered _

@@ -52,7 +52,6 @@ let create_store_on_binding workspace_binding posts_source_io comments_source_io
   ; last_sweep = Time_compat.now ()
   ; mutex = Eio.Mutex.create ()
   ; persist_mutex = Eio.Mutex.create ()
-  ; origin_create_mutex = Eio.Mutex.create ()
   ; karma_cache = None
   ; hot_post_index = Hot_post_set.empty
   ; updated_post_index = Updated_post_set.empty
@@ -67,7 +66,6 @@ let create_store_on_binding workspace_binding posts_source_io comments_source_io
   ; sub_boards = Hashtbl.create 64
   ; sub_boards_by_slug = Hashtbl.create 64
   ; posts_by_turn_ref = Hashtbl.create 256
-  ; posts_by_run_id = Hashtbl.create 256
   }
 ;;
 
@@ -107,7 +105,7 @@ let require_model_reload_allowed store ~path = match store.deletion_state with
     Error (path, Failure "Pending Board deletion requires fresh-store initialization.")
 ;;
 
-(* Maintain the origin secondary indexes. Shared by the create
+(* Maintain the origin secondary index. Shared by the create
    path (create_fresh) and the load path (load_persisted_posts) so the two
    stay in lockstep — a single maintenance site, not an N-of-M copy. *)
 let index_post_origin store (post : post) =
@@ -117,17 +115,14 @@ let index_post_origin store (post : post) =
     let pid = Post_id.to_string post.id in
     (match o.turn_ref with
      | Some tr -> Hashtbl.replace store.posts_by_turn_ref (Ids.Turn_ref.to_string tr) pid
-     | None -> ());
-    (match o.fusion_run_id with
-     | Some run_id -> Hashtbl.replace store.posts_by_run_id run_id pid
      | None -> ())
 ;;
 
-(* Prune the origin indexes when a post is swept / cap-evicted, mirroring the
-   [comments_by_post] cleanup in the sweeper. Without this the index tables
+(* Prune the origin index when a post is swept / cap-evicted, mirroring the
+   [comments_by_post] cleanup in the sweeper. Without this the index table
    would grow unbounded over the store lifetime (the double-lookup in
-   [find_post_by_*] keeps a stale key from returning a wrong post, but the
-   entry would still leak). Single-valued [remove] matches the single-valued
+   [find_post_by_turn_ref] keeps a stale key from returning a wrong post, but
+   the entry would still leak). Single-valued [remove] matches the single-valued
    [replace] in [index_post_origin]. *)
 let unindex_post_origin store (post : post) =
   match post.origin with
@@ -140,13 +135,6 @@ let unindex_post_origin store (post : post) =
        (match Hashtbl.find_opt store.posts_by_turn_ref key with
         | Some indexed_pid when String.equal indexed_pid pid ->
           Hashtbl.remove store.posts_by_turn_ref key
-        | Some _ | None -> ())
-     | None -> ());
-    (match o.fusion_run_id with
-     | Some run_id ->
-       (match Hashtbl.find_opt store.posts_by_run_id run_id with
-        | Some indexed_pid when String.equal indexed_pid pid ->
-          Hashtbl.remove store.posts_by_run_id run_id
         | Some _ | None -> ())
      | None -> ())
 ;;
@@ -254,8 +242,6 @@ let remove_dependents store removed =
 
 (** {1 Eio-style Locking with Switch.on_release} *)
 
-exception Deferred_persist_observer of exn * Printexc.raw_backtrace
-
 let with_lock store f =
   let result = Eio.Mutex.use_rw ~protect:true store.mutex (fun () ->
     try Ok (f ()) with
@@ -273,7 +259,7 @@ let with_lock store f =
     the held duration covers [f] alone. The acquire-wait sample is therefore
     reported after [f]: an observer exception follows the write instead of
     preventing it. *)
-let with_persist_lock_internal ~defer_settlement store f =
+let with_persist_lock store f =
   let observe f =
     try f (); Ok () with
     | Eio.Cancel.Cancelled _ as exn -> raise exn
@@ -324,21 +310,11 @@ let with_persist_lock_internal ~defer_settlement store f =
   match result, acquire_observation, held_observation with
   | Ok result, Ok (), Ok () -> result
   | Error settlement, (Ok () | Error _), (Ok () | Error _) ->
-    if defer_settlement then raise (Board_posts_source.Reserved_settlement settlement)
-    else Printexc.raise_with_backtrace settlement.exception_ settlement.backtrace
+    Printexc.raise_with_backtrace settlement.exception_ settlement.backtrace
   | Ok _, Error (exn, backtrace), (Ok () | Error _)
   | Ok _, Ok (), Error (exn, backtrace) ->
-    (* [persist_mutex] is already released. Fusion still owns its origin lock:
-       carry reserved observer failures through that lock too, without
-       inventing a write receipt. *)
-    (match defer_settlement, Board_posts_source.reserved_exception (exn, backtrace) with
-     | true, Some (exception_, original_backtrace) ->
-       raise (Deferred_persist_observer (exception_, original_backtrace))
-     | true, None | false, _ -> ());
     Printexc.raise_with_backtrace exn backtrace
 ;;
-
-let with_persist_lock store f = with_persist_lock_internal ~defer_settlement:false store f
 
 (** {1 Expiry} *)
 
@@ -829,39 +805,7 @@ type post_publication_phase =
   | Append_started
   | Post_committed of post_creation
 
-let validate_post_origin_for_author ~author_id (origin : post_origin option)
-  : (post_origin option, board_error) Result.t
-  =
-  match origin with
-  | None -> Ok None
-  | Some o ->
-    (match o.fusion_run_id, o.fusion_producer with
-     | None, None -> Ok (Some o)
-     | Some run_id, Some producer_id when String.trim run_id <> "" ->
-       if String.equal (Agent_id.to_string author_id) (Agent_id.to_string producer_id)
-       then Ok (Some o)
-       else
-         Error
-           (Validation_error
-              (Printf.sprintf
-                 "origin.fusion_producer %S must match post author %S"
-                 (Agent_id.to_string producer_id)
-                 (Agent_id.to_string author_id)))
-     | Some _, None ->
-       Error
-         (Validation_error
-            "origin.fusion_run_id requires matching origin.fusion_producer")
-     | None, Some _ ->
-       Error
-         (Validation_error
-            "origin.fusion_producer requires non-empty origin.fusion_run_id")
-     | Some _, Some _ ->
-       Error
-         (Validation_error "origin.fusion_run_id must not be empty"))
-;;
-
-let create_post_with_audience_internal
-      ~defer_settlement
+let create_post_with_audience
       store
       ~lookup
       ~author
@@ -892,9 +836,6 @@ let create_post_with_audience_internal
   match Agent_id.of_string author with
   | Error e -> Error e
   | Ok author_id ->
-    match validate_post_origin_for_author ~author_id origin with
-    | Error e -> Error e
-    | Ok origin ->
     if ttl_hours < 0
     then Error (Validation_error "ttl_hours must be non-negative")
     else
@@ -974,7 +915,7 @@ let create_post_with_audience_internal
       | Ok post ->
         let post = Board_work.capture_post post in
         let creation = { post; audience; unresolved } in
-        with_persist_lock_internal ~defer_settlement store (fun () ->
+        with_persist_lock store (fun () ->
           (* Capture canonical policy authority before IO. Scoped creation
              retains Posts -> Policy locks through the append; same-store
              persistence alone cannot serialize another store's policy write. *)
@@ -1014,8 +955,6 @@ let create_post_with_audience_internal
   in
   Result.map_error (fun error -> failure (Post_publication_failure.Board_error error)) result
   with
-  | Board_posts_source.Reserved_settlement _ as carrier -> raise carrier
-  | Deferred_persist_observer _ as carrier -> raise carrier
   | (Eio.Cancel.Cancelled _ | Eio.Time.Timeout
      | Out_of_memory | Stack_overflow | Sys.Break) as exn ->
     let backtrace = Printexc.get_raw_backtrace () in
@@ -1024,13 +963,6 @@ let create_post_with_audience_internal
     let backtrace = Printexc.get_raw_backtrace () in
     Board_posts_source.propagate_reserved exn backtrace;
     Error (failure (Post_publication_failure.Raised exn))
-;;
-
-let create_post_with_audience store ~lookup ~author ~content ?title ?body
-      ~post_kind ?meta_json ?visibility ?ttl_hours ?hearth ?thread_id ?origin ?attachment_ids () =
-  create_post_with_audience_internal ~defer_settlement:false store ~lookup ~author
-    ~content ?title ?body ~post_kind ?meta_json ?visibility ?ttl_hours ?hearth
-    ?thread_id ?origin ?attachment_ids ()
 ;;
 
 let create_post store ~lookup ~author ~content ?title ?body ~post_kind ?meta_json
@@ -1055,157 +987,12 @@ let create_post store ~lookup ~author ~content ?title ?body ~post_kind ?meta_jso
   |> Result.map (fun creation -> creation.post)
 ;;
 
-type create_post_once_result =
-  | Post_created of post_creation
-  | Post_already_present of post
-
 type post_edit =
   { edited : post
   ; recorded_audience : audience
   ; unresolved : string list
   ; content_changed : bool
   }
-
-let create_post_once_by_fusion_run_id
-      store
-      ~lookup
-      ~fusion_run_id
-      ~author
-      ~content
-      ~post_kind
-      ?meta_json
-      ~visibility
-      ~ttl_hours
-      ~origin
-      ()
-  =
-  let pre_effect error =
-    Error (Post_publication_failure.before_effect
-      (Post_publication_failure.Board_error error))
-  in
-  let option_equal equal left right =
-    match left, right with
-    | None, None -> true
-    | Some left, Some right -> equal left right
-    | None, Some _ | Some _, None -> false
-  in
-  let origin_equal left right =
-    option_equal Ids.Turn_ref.equal left.turn_ref right.turn_ref
-    && option_equal String.equal left.source right.source
-    && option_equal String.equal left.fusion_run_id right.fusion_run_id
-    && option_equal
-         (fun a b -> String.equal (Agent_id.to_string a) (Agent_id.to_string b))
-         left.fusion_producer right.fusion_producer
-  in
-  let post_kind_equal left right =
-    match left, right with
-    | Human_post, Human_post
-    | Automation_post, Automation_post
-    | System_post, System_post -> true
-    | Human_post, (Automation_post | System_post)
-    | Automation_post, (Human_post | System_post)
-    | System_post, (Human_post | Automation_post) -> false
-  in
-  let visibility_equal left right =
-    match left, right with
-    | Public, Public
-    | Unlisted, Unlisted
-    | Internal, Internal
-    | Direct, Direct -> true
-    | Public, (Unlisted | Internal | Direct)
-    | Unlisted, (Public | Internal | Direct)
-    | Internal, (Public | Unlisted | Direct)
-    | Direct, (Public | Unlisted | Internal) -> false
-  in
-  if String.equal fusion_run_id ""
-  then pre_effect (Validation_error "fusion_run_id must not be empty")
-  else if ttl_hours < 0
-  then pre_effect (Validation_error "ttl_hours must be non-negative")
-  else
-    match origin.fusion_run_id, origin.fusion_producer with
-    | Some origin_run_id, Some _producer_id
-      when String.equal origin_run_id fusion_run_id ->
-      (match
-         Agent_id.of_string author,
-         normalize_post_payload ~content ~post_kind ?meta_json ()
-       with
-       | Error error, _ -> pre_effect error
-       | _, Error (Meta_not_assoc payload) ->
-         pre_effect
-           (Validation_error
-              (Printf.sprintf
-                 "Malformed meta_json: expected JSON object, got %s"
-                 (Yojson.Safe.to_string payload)))
-       | Ok author_id, Ok (title, body, post_kind, meta_json) ->
-         (match validate_post_origin_for_author ~author_id (Some origin) with
-          | Error error -> pre_effect error
-          | Ok _ ->
-         if String.equal body ""
-         then pre_effect (Validation_error "Content cannot be empty")
-         else
-           let result = Eio.Mutex.use_rw ~protect:true store.origin_create_mutex (fun () ->
-             try Ok (
-             maybe_sweep store;
-             let existing_post =
-               with_lock store (fun () ->
-                 match Hashtbl.find_opt store.posts_by_run_id fusion_run_id with
-                 | None -> None
-                 | Some post_id -> Hashtbl.find_opt store.posts post_id)
-             in
-             match existing_post with
-             | Some post ->
-               let exact_replay =
-                 String.equal post.title title
-                 && String.equal post.body body
-                 && post_kind_equal post.post_kind post_kind
-                 && option_equal Yojson.Safe.equal post.meta_json meta_json
-                 && visibility_equal post.visibility visibility
-                 && option_equal origin_equal post.origin (Some origin)
-                 (* [author] is checked via [origin.fusion_producer] above so an
-                    idempotent sink replay still succeeds after post ownership is
-                    transferred via [update_post]. [hearth]/[thread_id] are also
-                    excluded: this creation path never sets them, so a
-                    post-*creation* hearth binding is out-of-band metadata and
-                    must not turn a legitimate replay into an [Already_exists]
-                    conflict. *)
-               in
-               if exact_replay
-               then Ok (Post_already_present post)
-               else
-                 pre_effect
-                   (Already_exists
-                      (Printf.sprintf
-                         "conflicting Fusion Board projection for run_id=%S"
-                         fusion_run_id))
-             | None ->
-               create_post_with_audience_internal ~defer_settlement:true
-                 store ~lookup ~author ~content ~post_kind
-                 ?meta_json ~visibility ~ttl_hours ~origin ()
-               |> Result.map (fun creation -> Post_created creation))
-             with
-             | Board_posts_source.Reserved_settlement settlement ->
-               Error (settlement.exception_, settlement.backtrace)
-             | Deferred_persist_observer (exn, backtrace) -> Error (exn, backtrace)) in
-           match result with
-           | Ok result -> result
-           | Error (exn, backtrace) -> Printexc.raise_with_backtrace exn backtrace))
-    | Some origin_run_id, (None | Some _)
-      when String.equal origin_run_id fusion_run_id ->
-      pre_effect
-        (Validation_error
-           "create_post_once_by_fusion_run_id requires non-empty origin.fusion_producer")
-    | Some origin_run_id, _ ->
-      pre_effect
-        (Validation_error
-           (Printf.sprintf
-              "fusion_run_id mismatch: argument=%S origin=%S"
-              fusion_run_id
-              origin_run_id))
-    | None, _ ->
-      pre_effect
-        (Validation_error
-           "create_post_once_by_fusion_run_id requires typed fusion origin")
-;;
 
 (* Owner-gated in-place edit of an existing post's title/body. The edited content is
    normalized exactly like [create_post], with the existing

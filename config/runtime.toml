@@ -1324,7 +1324,6 @@ supports-multimodal-inputs = true
 # One of several kimi_coding bindings now, so the wizard's pick is named.
 [kimi_coding.kimi-for-coding]
 wizard-default = true
-cache-retention = "1h"
 
 # K2.7 Code Highspeed has no 1M context; the official table gives 262144
 # (https://www.kimi.com/code/docs/en/kimi-code/models.html, checked 2026-11-28).
@@ -1339,7 +1338,6 @@ supports-image-input = true
 supports-multimodal-inputs = true
 
 [kimi_coding.kimi-for-coding-highspeed]
-cache-retention = "1h"
 
 [models.kimi-k3-1-pro]
 api-name = "k3.1-pro"
@@ -1352,7 +1350,6 @@ supports-image-input = true
 supports-multimodal-inputs = true
 
 [kimi_coding.kimi-k3-1-pro]
-cache-retention = "1h"
 
 [models.kimi-k3-1-pro-highspeed]
 api-name = "k3.1-pro-highspeed"
@@ -1365,7 +1362,6 @@ supports-image-input = true
 supports-multimodal-inputs = true
 
 [kimi_coding.kimi-k3-1-pro-highspeed]
-cache-retention = "1h"
 
 [models.kimi-k3-2-flash]
 api-name = "k3.2-flash"
@@ -1378,24 +1374,18 @@ supports-image-input = true
 supports-multimodal-inputs = true
 
 [kimi_coding.kimi-k3-2-flash]
-cache-retention = "1h"
 
 # Kimi Anthropic-compatible Messages wire (/coding/v1/messages) bindings.
 [kimi_coding_anthropic.kimi-for-coding]
 wizard-default = true
-cache-retention = "1h"
 
 [kimi_coding_anthropic.kimi-for-coding-highspeed]
-cache-retention = "1h"
 
 [kimi_coding_anthropic.kimi-k3-1-pro]
-cache-retention = "1h"
 
 [kimi_coding_anthropic.kimi-k3-1-pro-highspeed]
-cache-retention = "1h"
 
 [kimi_coding_anthropic.kimi-k3-2-flash]
-cache-retention = "1h"
 
 # K3 on the same plan, at both windows GET /coding/v1/models lists
 # (1048576 and the 262144 k3-256k, 2026-09-22). Not called that day: the
@@ -1410,7 +1400,6 @@ supports-image-input = true
 supports-multimodal-inputs = true
 
 [kimi_coding.kimi-k3]
-cache-retention = "1h"
 
 [models.kimi-k3-256k]
 api-name = "k3-256k"
@@ -1422,7 +1411,6 @@ supports-image-input = true
 supports-multimodal-inputs = true
 
 [kimi_coding.kimi-k3-256k]
-cache-retention = "1h"
 
 # MiniMax M3 (Ollama Cloud) — chat/runtime binding. No wire schema guarantee:
 # the 2026-08-29 probe found ollama.com cloud ignores json_schema on /v1 and
@@ -2006,17 +1994,14 @@ context_max_entries = 1024
 operator_keepers = "admins"
 
 # ── Fusion 패널+심판 심의 ────────────────────────────────────────────
-# masc_fusion 도구의 out-of-band 심의 루프 설정. 이 seed 는 기본으로 켠다.
-# [fusion] 섹션이 없거나 enabled=false면 masc_fusion 호출은 게이트에서
-# Deny로 즉시 반환되고 모델을 호출하지 않는다.
+# 패치베이의 Fusion 모듈(`fusion:<프리셋>`)이 쓰는 설정. 이 seed 는 기본으로 켠다.
+# [fusion] 섹션이 없거나 enabled=false면 케이블이 부른 심의는 모델을 호출하지
+# 않고 거절된다.
 #
 # 패널/심판 모델 문자열은 위의 <provider>.<model> 런타임 id를 그대로 쓴다.
 # 패널은 하나 이상의 런타임으로 구성하고, 심판은 패널 답변을 종합한다.
 [fusion]
 enabled = true
-default_preset = "trio"
-# staged_judge_of_judges의 고정 reducer group 크기.
-staged_judge_group_size = 3
 
 # 패널 프리셋. 패널 답변은 free text다. 2026-07-01 사고(ollama.com cloud가 json_schema를
 # 조용히 무시 → 패널 전멸) 이후 패널의 provider-native structured output 요구는 제거됐다
@@ -2054,12 +2039,10 @@ answer. Respond with ONLY the requested JSON object, no prose and no code fences
 # 패널/심판에 MASC web_search/web_fetch 도구를 주입할지 여부.
 web_tools = false
 
-# ── JoJ-capable preset (judge-of-judges) ────────────────────────────────────
-# masc_fusion topology="judge_of_judges"는 preset에 1차 심판 >= 2명을 요구한다
-# (fusion_orchestrator.run_judge_of_judges). trio는 단일 judge라 JoJ 호출이 항상
-# "requires >= 2 judges"로 fail-closed된다 → 키퍼가 JoJ topology를 쓸 수 없었다.
-# quorum은 서로 다른 렌즈(evidence/coverage)의 1차 심판 2명을 두고, meta judge(judge=)가
-# 두 종합을 재조정한다. 키퍼 사용: masc_fusion preset="quorum" topology="judge_of_judges".
+# ── 1차 심판을 둔 preset ─────────────────────────────────────────────────────
+# quorum은 서로 다른 렌즈(evidence/coverage)의 1차 심판 2명과, 두 종합을 재조정하는
+# 심판(judge=)을 둔다. 1차 심판은 패치베이에서 자리를 배선한 심의에서만 돈다.
+# 배선이 없는 심의는 judge= 하나가 패널 답변을 바로 종합한다.
 # No panel or judge runtime below needs a supports-structured-output
 # declaration: the wire carries no schema at all (fusion_judge.ml strips the
 # response format before dispatch), and the output contract lives in the
@@ -2067,8 +2050,6 @@ web_tools = false
 # re-probe: ollama.com cloud ignores json_schema on both /v1 and /api/chat).
 # Distinct labels preserve lens identity; keep judges on different models so
 # the lenses stay independent.
-# staged_judge_of_judges는 [fusion].staged_judge_group_size(=3)의 정확한 배수
-# 그룹을 요구하므로 quorum(2 judges)은 비대상 — 별도 preset 필요.
 [fusion.presets.quorum]
 panel = [
   "ollama_cloud.minimax-m3",
@@ -2090,12 +2071,11 @@ one resolved answer. Respond with ONLY the requested JSON object, no prose and n
 """
 web_tools = false
 
-# 1차 심판 — 서로 다른 렌즈로 패널을 독립 종합한다 (JoJ requires >= 2).
+# 1차 심판 — 서로 다른 렌즈로 패널을 독립 종합한다.
 # label이 정체성을 주므로 distinct lens는 distinct identity가 된다 (Duplicate_judge 회피).
 # Panel and judge runtimes need no structured-output declaration — see the
 # preset comment above. Some model families overlap across panel and judge
-# lanes; distinct labels still preserve lens identity for judge-of-judges
-# routing.
+# lanes; distinct labels still preserve lens identity.
 [[fusion.presets.quorum.judges]]
 model = "ollama_cloud.minimax-m3"
 label = "evidence"
@@ -2116,23 +2096,13 @@ spots and unique insights, and prefer the most complete resolution. \
 Respond with ONLY the requested JSON object, no prose and no code fences.
 """
 
-# ── Staged-JoJ-capable preset (staged_judge_of_judges) ───────────────────────
-# staged_judge_of_judges는 judge 수가 [fusion].staged_judge_group_size(=3)의
-# 정확한 배수이면서 group_size*2(=6) 이상이어야 한다 (fusion_policy.staged_judge_groups).
-# 지금까지 충족 preset이 0이라 topology가 도구 스키마에 노출되고도 모든 호출이
-# config 에러로 fail-closed되는 죽은 옵션이었다. council은 6개 lens 심판을
-# 3개씩 2 stage로 나눈다: stage 1 = evidence/coverage/risk, stage 2 =
-# feasibility/simplicity/adversarial. 각 stage meta가 그룹 종합을 만들고 최종
-# meta judge(judge=)가 stage 종합들을 재조정한다. label이 정체성을 주므로
-# 같은 모델이 다른 lens로 반복 등장해도 Duplicate_judge가 아니다 (quorum 주석과
-# 동일 계약). 심판 런타임은 supports-structured-output 선언이 필요 없다 — wire 는
-# schema 를 싣지 않고 계약은 프롬프트 asset(fusion.judge.output)과 strict parser 가
-# 진다(2026-08-29 재실측).
-# 비용/지연: LLM 호출 11회(panel 2 + 1차 심판 6 + stage meta 2 + 최종 meta 1).
-# 실행은 4단 순차 파이프라인(panel → 1차 심판 병렬 → stage meta 병렬 → 최종
-# meta, fusion_orchestrator run_staged_judge_of_judges)이며 각 단의 경과 시간은 관측된다.
-# 키퍼 사용: masc_fusion preset="council" topology="staged_judge_of_judges"
-# (judge_of_judges topology도 동일 preset으로 사용 가능 — 6 lens 병렬 후 meta).
+# ── 렌즈가 여섯인 preset ─────────────────────────────────────────────────────
+# council은 1차 심판 6명(evidence/coverage/risk/feasibility/simplicity/adversarial)과,
+# 그 종합을 재조정하는 심판(judge=)을 둔다. label이 정체성을 주므로 같은 모델이 다른
+# lens로 반복 등장해도 Duplicate_judge가 아니다. 심판 런타임은 supports-structured-output
+# 선언이 필요 없다 — wire 는 schema 를 싣지 않고 계약은 프롬프트 asset(fusion.judge.output)과
+# strict parser 가 진다(2026-08-29 재실측).
+# 비용: 자리를 모두 배선하면 LLM 호출 9회(panel 2 + 1차 심판 6 + 심판 1).
 [fusion.presets.council]
 panel = [
   "ollama_cloud.minimax-m3",
@@ -2145,12 +2115,11 @@ own view.
 """
 judge = "ollama_cloud.ollama-cloud-deepseek-v4-pro"
 judge_system_prompt = """
-You are the meta-judge. You are given stage syntheses, each produced by a group \
-of judges evaluating the same panel of model answers through different lenses. \
-Reconcile them: where the stages agree, state the consensus; where they diverge, \
-adjudicate with reasons; surface any blind spot that a single stage missed. \
-Produce one resolved answer. Respond with ONLY the requested JSON object, no \
-prose and no code fences.
+You are the meta-judge. You are given several independent judge syntheses of the \
+same panel of model answers, each produced through a different evaluative lens. \
+Reconcile them: where the judges agree, state the consensus; where they diverge, \
+adjudicate with reasons; surface any blind spot that a single lens missed. Produce \
+one resolved answer. Respond with ONLY the requested JSON object, no prose and no code fences.
 """
 web_tools = false
 

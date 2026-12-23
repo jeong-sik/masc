@@ -112,6 +112,14 @@ val all_of_rejection_reason : rejection_reason list
 val rejection_reason_name : rejection_reason -> string
 val rejection_reason_of_name : string -> rejection_reason option
 
+type pair_choice = Radio_recording_laws.pair_choice =
+  | PC_both
+  | PC_first
+  | PC_second
+
+val all_of_pair_choice : pair_choice list
+val pair_choice_name : pair_choice -> string
+
 (** {1 Domain records} *)
 
 type reference_track = {
@@ -127,6 +135,11 @@ type candidate_track = {
   id : string;
   artist : string;
   title : string;
+  raw_title : string option;
+      (** A video's full title, when [title] is the song's name taken from it.
+          Editions and inner titles are read from both. *)
+  channel : string option;
+      (** The YouTube channel that publishes a video. A catalogue recording has none. *)
   duration_s : int;
   isrc : isrc option;
   playable : bool;
@@ -170,9 +183,7 @@ val editions_compatible : string -> string -> bool
     {!Radio_recording_laws.editions_compatible}. All editions carrying [Live] or
     [Unplugged] (with or without [Acoustic], and excluding [Cover], [Karaoke],
     [Remix], [Instrumental], [Tempo_shifted]) form one transitive equivalence
-    class. This intentionally fixes the non-transitivity via [Unplugged] in
-    [addons/radio/search.py:253-260], where [{Live}] and [{Live, Acoustic}] were
-    treated as incompatible unless one side also carried [Unplugged]. *)
+    class. *)
 val clean_artist_label : string -> string
 val split_artist_brackets : string -> string * string list
 val split_artist_tokens : string -> string list
@@ -215,9 +226,11 @@ val select_best :
   selection_result
 (** Evaluates all candidates and selects the best accepted match via
     {!Radio_recording_laws.select_winner} using the proved total order
-    [(tier_order, preferred_isrc_order, rank, has_isrc_order, duration_delta_s,
-    id_rank)] where [id_rank] orders monotonically with [String.compare] on
-    [candidate_id] (and input position for duplicate IDs).
+    [(tier_order, preferred_isrc_order, rank, channel_order, has_isrc_order,
+    duration_delta_s, id_rank)] where [channel_order] puts the artist's "Topic"
+    channel first, then a channel named after the artist, and [id_rank] orders
+    monotonically with [String.compare] on [candidate_id] (and input position for
+    duplicate IDs).
 
     If [derive_search_plan] fails with [reason], [winner] is [None] and every
     candidate evaluates to [Rejected { candidate_id; reason }].
@@ -227,3 +240,10 @@ val select_best :
     promoted to [Tier_isrc] with [Isrc_verified]; beyond 15s it falls through
     to non-ISRC matching while retaining accurate [has_isrc] and
     [preferred_isrc] tie-break flags. *)
+
+val settle_pair : duration_s:int -> candidate_track -> candidate_track -> pair_choice
+(** Which of two services' answers for one [duration_s] second track stay, by
+    {!Radio_recording_laws.settle_pair}. Both do if they carry the same ISRC, if
+    one of them has none, or if they are reissues of one recording: as long as
+    each other within 5s and of the same edition. Otherwise the one closer in
+    length to the track stays. *)

@@ -14,8 +14,8 @@ let node_to_yojson = function
   | Seat (T.Panel_seat id) -> `Assoc ["kind",`String "panel"; "id",`String id]
   | Seat (T.Judge_seat role) ->
       let fields = match role with
-        | First id -> ["id",`String id] | Stage_meta index -> ["index",`Int index]
-        | Single | Meta | Refine_pass | Final_meta -> [] in
+        | First id -> ["id",`String id]
+        | Single -> [] in
       `Assoc (["kind",`String "judge"; "role",`String (T.judge_role_kind_label (T.judge_role_kind role))] @ fields)
 
 let node_to_string node = Yojson.Safe.to_string (node_to_yojson node)
@@ -28,14 +28,11 @@ let node_of_yojson = function
        | ["id",`String id; "kind",`String "panel"] when String.trim id<>"" -> Ok (Seat (T.Panel_seat id))
        | ["id",`String id; "kind",`String "judge"; "role",`String "first"] when String.trim id<>"" ->
            Ok (Seat (T.Judge_seat (T.First id)))
-       | ["index",`Int index; "kind",`String "judge"; "role",`String "stage_meta"]
-         when index > 0 -> Ok (Seat (T.Judge_seat (T.Stage_meta index)))
        | ["kind",`String "judge"; "role",`String name] ->
            let* kind = T.judge_role_kind_of_label name in
            (match kind with
-            | Judge_single -> Ok (Seat (T.Judge_seat Single)) | Judge_meta -> Ok (Seat (T.Judge_seat Meta))
-            | Judge_refine -> Ok (Seat (T.Judge_seat Refine_pass)) | Judge_final_meta -> Ok (Seat (T.Judge_seat Final_meta))
-            | Judge_first | Judge_stage_meta -> Error "Fusion judge node lacks its identity")
+            | Judge_single -> Ok (Seat (T.Judge_seat Single))
+            | Judge_first -> Error "Fusion judge node lacks its identity")
        | _ -> Error "invalid or ambiguous Fusion seat node")
   | _ -> Error "Fusion seat node must be an object"
 
@@ -98,9 +95,7 @@ let error_to_string = function
   | Profile_unavailable detail -> detail
   | Policy_denied T.Disabled -> "Fusion policy is disabled"
   | Policy_denied (T.Preset_unknown name) -> Printf.sprintf "unknown Fusion preset %S" name
-  | Policy_denied T.Depth_exceeded -> "nested Fusion computation is disabled"
-  | Policy_denied (T.Roster_invalid detail) -> detail
-  | Unknown_seat seat -> "seat is absent from the effective Fusion preset: " ^ node_to_string (Seat seat)
+  | Unknown_seat seat -> "seat is absent from the Fusion preset: " ^ node_to_string (Seat seat)
   | Invalid_cable c -> "incompatible Fusion cable: " ^ node_to_string c.source ^ " -> " ^ node_to_string c.target
   | Duplicate_cable c -> "duplicate Fusion cable: " ^ node_to_string c.source ^ " -> " ^ node_to_string c.target
   | Cycle node -> "cycle through Fusion seat " ^ node_to_string node
@@ -203,7 +198,6 @@ let validate_preset preset graph =
   let judge_waves = List.filter_map (fun wave -> match List.filter_map step wave with [] -> None | steps -> Some steps) all_waves in
   Ok {preset;panels;judge_waves;terminal}
 
-let validate ?(roster=T.preset_roster) ~policy ~preset graph =
-  let* () = P.decide_top_level ~policy ~preset |> Result.map_error (fun why -> Policy_denied why) in
-  let* effective = P.effective_preset ~policy ~preset ~roster |> Result.map_error (fun why -> Policy_denied why) in
-  validate_preset effective graph
+let validate ~policy ~preset graph =
+  let* admitted = P.admit ~policy ~preset |> Result.map_error (fun why -> Policy_denied why) in
+  validate_preset admitted graph

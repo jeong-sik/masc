@@ -162,7 +162,7 @@ SCENARIOS = [
             "deterministic failure -> source quarantine"
         ),
         "user_outcome": (
-            "one blocked Schedule/Task/Board/Goal/Comment/Fusion source does not "
+            "one blocked Schedule/Task/Board/Goal/Comment source does not "
             "monopolize the Keeper"
         ),
         "evidence": [

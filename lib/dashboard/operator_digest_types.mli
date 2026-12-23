@@ -75,9 +75,6 @@ val summary_of_attention_items : attention_item list -> Yojson.Safe.t
     highest-severity representative. *)
 val dedup_recommendations : recommended_action list -> recommended_action list
 
-val summary_of_recommendations :
-  actor:string -> recommended_action list -> Yojson.Safe.t
-
 (** {1 Target type normalisation} *)
 
 (** Accepts [None] → [Ok "workspace"]; [Some raw] is trimmed + lowercased, and

@@ -31,7 +31,7 @@ The key distinction is:
 | `<resolved-config-root>/keepers/*.toml` | declarative keeper profile defaults | keeper create/up, explicit keeper operations, supervisor reconcile | next supervisor sweep or next keeper create/up | `sweep_dynamic` | running keepers re-sync declarative fields; no standalone file watcher |
 | `<resolved-config-root>/lane-addons/*.toml` | declarative observer installations | independent Lane configuration Pulse | startup, existing maintenance cadence, and owned worker cleanup | `maintenance_dynamic` | malformed declarations preserve their applied installations; complete removal detaches the owned worker and preserves history |
 | `<resolved-config-root>/runtime.toml` | runtime catalog: providers, models (`preserve-thinking`, `thinking-support`, ...), bindings, lanes | server bootstrap (`Runtime.init_default_*`); `POST /api/v1/runtime/setup/resume` (CanAdmin); a committed write through `POST /api/v1/runtime/config/raw`, `/config/routing`, or `/config/assignment` | process restart, the setup resume request, or a committed write | `boot_static` | a hand edit to a model row is not read by a running server until restart or the resume request (2026-11-06, #49298); the resume request re-reads the file and replaces the loaded catalog; a committed write publishes the text it wrote; invalid TOML blocks the runtime load |
-| `<resolved-config-root>/runtime.toml` `[fusion]` | fusion policy | `masc_fusion` handler (`Fusion_config_loader.load`) | next `masc_fusion` request | `request_dynamic` | invalid TOML blocks the fusion policy load |
+| `<resolved-config-root>/runtime.toml` `[fusion]` | fusion policy | `Patchbay_fusion_host` when a cable starts a deliberation (`Fusion_config_loader.load`) | next deliberation | `request_dynamic` | invalid TOML blocks the fusion policy load |
 | `<resolved-config-root>/candle.toml` | explicit Candle payout policy and portrait accessory prices | each Candle request (`Candle_config.load`) | next request | `request_dynamic` | no file means off; enabling requires the complete [payout policy](guides/candle-payout-policy.md), including nonempty grade amounts and matching criteria, explicit sharing/tie/deduction rounding policies and half_life; item prices in `shop.prices_milli` override explicit slot prices in `shop.slot_prices_milli`; items with neither price stay Unpriced; empty, incomplete, unreadable, malformed, unknown-key or overflowing policies disable Candle with a reason without stopping the server |
 | `<base-path>/.masc/operator/places.toml` | the operator's named places that a dashboard device's position is judged against | each place save, delete and position report (`Operator_context_places_file`) | next request | `request_dynamic` | no file means no places; a file that does not parse, has an unknown key, misses a key, repeats a name or holds an out-of-range value is refused whole and never written over; a refusal names the entry and key but no value; written 0600 by the dashboard; kept outside the config root so a Keeper's Docker sandbox does not mount it ([RFC](rfc/RFC-a-keeper-reads-the-operator-situation-from-dashboard-devices.md)) |
 
@@ -122,10 +122,10 @@ Operational meaning:
 - Runtime and lane catalog changes apply at restart, at the setup resume
   request, or through a committed write; a plain file edit does not update the
   next resolve/turn.
-- `[fusion]` is also read from this file by `Fusion_config_loader.load` at
-  `masc_fusion` handler time. Fusion edits therefore take effect on the next
-  `masc_fusion` request, including `staged_judge_group_size`, and invalid
-  `[fusion]` config fails that request closed.
+- `[fusion]` is also read from this file by `Fusion_config_loader.load` when a
+  Patchbay cable starts a deliberation. Fusion edits therefore take effect on
+  the next deliberation, and invalid `[fusion]` config fails that deliberation
+  closed.
 - Configured model identities define the exact Fusion fan-out set.
 - `[maintenance]` belongs to the Keeper runtime settings registry like the
   other registry tables: `jsonl_retention_days`, `pulse_interval_sec` and

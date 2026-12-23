@@ -354,7 +354,7 @@ let rec carried_start_front_to_string = function
 ;;
 
 type carried_front_observer =
-  carried_start_front -> transmitted_bytes:int -> sends_from:int -> unit
+  carried_start_front -> transmitted_bytes:int -> place:Keeper_request_start.place -> unit
 
 let warn_if_sent_on_unknown_start ~keeper_name = function
   | Turn_start_unknown { reason }
@@ -1124,8 +1124,8 @@ let start_range_projection ~input_source ?argument_projection
            (List.fold_left
               (fun total message -> total + measure_message_bytes message)
               0 selected.selected_messages)
-         ~sends_from:
-           (Runtime_model_input_tail_window.sends_from source_openings
+         ~place:
+           (Keeper_request_start.place source_openings
               ~first_atom:
                 selected.selected_projection.Runtime_model_input_tail_window.dropped_atoms))
     on_carried_front;

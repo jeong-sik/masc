@@ -1,9 +1,7 @@
-(* Fusion_sink.mli contract — Keeper_chat_store.append_assistant_message_result
-   must surface a write failure as [Error] instead of swallowing it, so
-   Fusion_sink.emit can propagate a chat-lane append failure (a dropped fusion
-   conclusion + card) rather than reporting Ok. The unit
-   [append_assistant_message] keeps the swallow-and-count behavior for its other
-   callers. *)
+(* Keeper_chat_store.append_assistant_message_result must surface a write
+   failure as [Error] instead of swallowing it, so its caller does not report a
+   row that was not stored. The unit [append_assistant_message] keeps the
+   swallow-and-count behavior for its other callers. *)
 
 module S = Masc.Keeper_chat_store
 

@@ -8,7 +8,7 @@ open Keeper_msg_async_store
 open Keeper_msg_async_lifecycle
 
 let submit_worker_with_ops ops ?request_context ?on_accepted ?on_worker_aborted
-    ?on_worker_settled ~background_sw ~base_path ~caller
+    ~background_sw ~base_path ~caller
     ~(f : request_id:string -> Eio.Switch.t -> worker_outcome)
     ~keeper_name () :
     (submit_outcome, submit_error) result =
@@ -147,7 +147,7 @@ let submit_worker_with_ops ops ?request_context ?on_accepted ?on_worker_aborted
                key
                (Persistence_failed
                   { attempted_status = Acceptance_callback; reason })
-             : worker_settlement option);
+             : status_outcome);
           Error (Acceptance_persistence_failed { request_id; reason })
         | Ok () ->
           let notify_aborted reason =
@@ -169,38 +169,17 @@ let submit_worker_with_ops ops ?request_context ?on_accepted ?on_worker_aborted
                     (Printexc.to_string exn);
                   Error (Printexc.to_string exn))
           in
-          let notify_settled settlement =
-            match on_worker_settled with
-            | None -> ()
-            | Some callback ->
-              Eio.Cancel.protect (fun () ->
-                try callback settlement with
-                | Eio.Cancel.Cancelled _ as exn -> raise exn
-                | exn ->
-                  Otel_metric_store.inc_counter
-                    Keeper_metrics.(to_string LifecycleCallbackFailures)
-                    ~labels:[ "callback", "keeper_msg_async_on_worker_settled" ]
-                    ();
-                  Log.Keeper.error
-                    "keeper_msg_async: on_worker_settled callback failed request_id=%s status=%s error=%s"
-                    request_id
-                    (match settlement with
-                     | Status_settlement { entry; _ } ->
-                       status_to_string entry.status
-                     | Settlement_projection_error _ -> "projection_error")
-                    (Printexc.to_string exn))
-          in
           let persist_abort_status ~attempted_status reason =
-            match notify_aborted reason with
-            | Ok () -> set_status_protected ~ops key attempted_status
-            | Error callback_error ->
-              set_status_protected
-                ~ops
-                key
-                (Persistence_failed
-                   { attempted_status = State_transition (status_to_string attempted_status)
-                   ; reason = callback_error
-                   })
+            let status =
+              match notify_aborted reason with
+              | Ok () -> attempted_status
+              | Error callback_error ->
+                Persistence_failed
+                  { attempted_status = State_transition (status_to_string attempted_status)
+                  ; reason = callback_error
+                  }
+            in
+            ignore (set_status_protected ~ops key status : status_outcome)
           in
           let background_start_failed reason =
             let reason =
@@ -215,29 +194,22 @@ let submit_worker_with_ops ops ?request_context ?on_accepted ?on_worker_aborted
                persistence. *)
             ignore
               (set_status_protected ~ops key (Lost { reason })
-                : worker_settlement option);
+                : status_outcome);
             Error (Background_fork_failed { request_id; reason })
           in
           let worker_started = Atomic.make false in
           (match
           Eio.Fiber.fork_daemon ~sw:background_sw (fun () ->
     Atomic.set worker_started true;
-    let running_settlement =
-      set_status_protected ~ops ~preserve_terminal:true key Running
-    in
-    match running_settlement with
-    | Some (Status_settlement { entry; _ } as settlement)
-      when is_terminal_status entry.status ->
+    match set_status_protected ~ops ~preserve_terminal:true key Running with
+    | Status_now status when is_terminal_status status ->
       (* A failed Running write can durably commit its Persistence_failed
-         marker and remove the runtime row. Project that exact settlement
-         before stopping: falling through to worker admission would
-         misclassify it as runtime cancellation and lose the durable SSOT. *)
-      notify_settled settlement;
+         marker and remove the runtime row. Stop here: falling through to
+         worker admission would misclassify it as runtime cancellation and
+         lose the durable SSOT. *)
       `Stop_daemon
-    | Some (Settlement_projection_error _ as settlement) ->
-      notify_settled settlement;
-      `Stop_daemon
-    | Some (Status_settlement _) | None ->
+    | Status_unresolved -> `Stop_daemon
+    | Status_now _ | Status_unchanged ->
       (* [f] owns any terminal signal it emits on its own side channels while
          it runs (e.g. publish_completion in server_routes_http_keeper_stream's
          process_single_turn). Every catch arm below fires exactly when [f] was
@@ -300,8 +272,7 @@ let submit_worker_with_ops ops ?request_context ?on_accepted ?on_worker_aborted
               (Worker_cancelled
                  { cancelled_by = Operator_request
                  ; reason = operator_cancel_reason
-                 })
-            |> Option.iter notify_settled);
+                 }));
         Eio.Fiber.check ();
         operator_cancelled_status ()
       | Worker_preempted reason ->
@@ -310,17 +281,10 @@ let submit_worker_with_ops ops ?request_context ?on_accepted ?on_worker_aborted
           (fun () ->
             persist_abort_status
               ~attempted_status:(runtime_cancelled_status ())
-              (Worker_cancelled { cancelled_by = Runtime_cancellation; reason })
-            |> Option.iter notify_settled);
+              (Worker_cancelled { cancelled_by = Runtime_cancellation; reason }));
         runtime_cancelled_status ()
       | Worker_already_settled entry ->
         clear_active_switch key;
-        notify_settled
-          (Status_settlement
-             { entry
-             ; durability = Volatile_persistence_failure
-             ; origin = Transition_commit
-             });
         entry.status
       | (Out_of_memory | Stack_overflow | Sys.Break) as exn ->
         clear_active_switch key;
@@ -342,8 +306,7 @@ let submit_worker_with_ops ops ?request_context ?on_accepted ?on_worker_aborted
                  { cancelled_by = Runtime_cancellation
                  ; reason =
                      "keeper_msg worker was cancelled by runtime before terminal result"
-                 })
-            |> Option.iter notify_settled);
+                 }));
         Eio.Fiber.check ();
         Printexc.raise_with_backtrace exn backtrace
       | exn ->
@@ -356,8 +319,9 @@ let submit_worker_with_ops ops ?request_context ?on_accepted ?on_worker_aborted
       Fun.protect
         ~finally:(fun () -> clear_active_switch key)
         (fun () ->
-          set_status_protected ~ops ~preserve_terminal:true key result
-          |> Option.iter notify_settled);
+          ignore
+            (set_status_protected ~ops ~preserve_terminal:true key result
+              : status_outcome));
       `Stop_daemon)
         with
         | () ->
@@ -392,19 +356,19 @@ let submit_worker_with_ops ops ?request_context ?on_accepted ?on_worker_aborted
 let submit_worker_with_request_id = submit_worker_with_ops production_request_ops
 
 let submit_with_ops ops ?request_context ?on_accepted ?on_worker_aborted
-    ?on_worker_settled ~background_sw ~base_path ~caller ~f ~keeper_name () =
+    ~background_sw ~base_path ~caller ~f ~keeper_name () =
   submit_worker_with_ops ops ?request_context ?on_accepted ?on_worker_aborted
-    ?on_worker_settled ~background_sw ~base_path ~caller
+    ~background_sw ~base_path ~caller
     ~f:(fun ~request_id request_sw -> worker_finished (f ~request_id request_sw))
     ~keeper_name ()
 ;;
 
 let submit_with_request_id = submit_with_ops production_request_ops
 
-let submit ?request_context ?on_accepted ?on_worker_aborted ?on_worker_settled
-    ~background_sw ~base_path ~caller ~f ~keeper_name () =
+let submit ?request_context ?on_accepted ?on_worker_aborted ~background_sw
+    ~base_path ~caller ~f ~keeper_name () =
   submit_with_request_id ?request_context ?on_accepted ?on_worker_aborted
-    ?on_worker_settled ~background_sw ~base_path ~caller
+    ~background_sw ~base_path ~caller
     ~f:(fun ~request_id:_ request_sw -> f request_sw)
     ~keeper_name ()
 ;;

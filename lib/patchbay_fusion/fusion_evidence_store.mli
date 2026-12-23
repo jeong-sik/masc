@@ -13,18 +13,17 @@
 
     {b Canonical [run_id] contract (RFC §2.4.4):} For Patchbay-triggered
     deliberations, the deterministic [request_id] (["patchbay-fusion:<64-hex>"])
-    is passed verbatim as [fusion_request.run_id],
-    [Fusion_run_registry.run.run_id], this store's [<run_id>], and
-    [Fusion_run_ref.id].
+    is passed verbatim as the invocation's [run_id], this store's [<run_id>],
+    and [Fusion_run_ref.id].
 
     @stability Evolving *)
 
 (** Schema version stamped onto every persisted evidence JSON file. *)
 val schema_version : int
 
-(** Closed sum naming where a Fusion run delivers its terminal notification. *)
+(** Where a Fusion run delivers its terminal notification: the patch and the
+    cable that asked for it. *)
 type fusion_delivery_target =
-  | Keeper_chat_lane of string
   | Patchbay_signal_target of
       { patch_id : string
       ; cable_id : string

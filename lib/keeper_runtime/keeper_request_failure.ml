@@ -636,7 +636,8 @@ let failure_kind_of_account_refusal = function
   | Keeper_account_refusal.Account_home_unresolved
   | Keeper_account_refusal.Client_needs_native_tools
   | Keeper_account_refusal.Native_posture_not_permitted
-  | Keeper_account_refusal.Account_home_invalid -> Failure_kind.Configuration_refused
+  | Keeper_account_refusal.Account_home_invalid
+  | Keeper_account_refusal.Account_home_unusable -> Failure_kind.Configuration_refused
   | Keeper_account_refusal.Unknown_keeper
   | Keeper_account_refusal.Access_not_published
   | Keeper_account_refusal.Operator_turn_refused

@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<a86a9f40557aff02fea8b46e90c24d3f>>
+ * @generated SignedSource<<c9731e0a38fda403876696adbb145c11>>
  * @lightSyntaxTransform
  */
 
@@ -18,11 +18,6 @@ export type GoalEvidenceReference_evidence$data = {
   readonly __typename: "EvidenceBoardPost";
   readonly postId: string;
   readonly reference: string;
-  readonly " $fragmentType": "GoalEvidenceReference_evidence";
-} | {
-  readonly __typename: "EvidenceFusionRun";
-  readonly reference: string;
-  readonly runId: string;
   readonly " $fragmentType": "GoalEvidenceReference_evidence";
 } | {
   readonly __typename: "EvidenceNote";
@@ -119,21 +114,6 @@ return {
           "alias": null,
           "args": null,
           "kind": "ScalarField",
-          "name": "runId",
-          "storageKey": null
-        }
-      ],
-      "type": "EvidenceFusionRun",
-      "abstractKey": null
-    },
-    {
-      "kind": "InlineFragment",
-      "selections": [
-        (v0/*:: as any*/),
-        {
-          "alias": null,
-          "args": null,
-          "kind": "ScalarField",
           "name": "taskId",
           "storageKey": null
         }
@@ -147,6 +127,6 @@ return {
 };
 })();
 
-(node as any).hash = "9585a0ce21e923e6d3c5a6581e916c0d";
+(node as any).hash = "dcf7fbd1bcdf0c3ccaab75eb3642539e";
 
 export default node;

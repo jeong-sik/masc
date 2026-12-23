@@ -121,9 +121,6 @@ let tag_of_runtime_handler
   | Tool_ide_annotate
   | Tool_voice_dispatch
   | Tool_masc_keeper_dispatch
-  | Tool_masc_fusion_dispatch
-  | Tool_masc_fusion_status
-  | Tool_masc_fusion_decision
   | Tool_masc_file_dispatch
   | Tool_keeper_fork_dispatch
   | Tool_keeper_check_dispatch
@@ -209,9 +206,6 @@ let runtime_schema_for_descriptor
     | Keeper_tool_descriptor.Tool_keeper_check_dispatch
     | Keeper_tool_descriptor.Tool_keeper_job_dispatch
     | Keeper_tool_descriptor.Tool_masc_keeper_dispatch
-    | Keeper_tool_descriptor.Tool_masc_fusion_dispatch
-    | Keeper_tool_descriptor.Tool_masc_fusion_status
-    | Keeper_tool_descriptor.Tool_masc_fusion_decision
     | Keeper_tool_descriptor.Tool_masc_file_dispatch
     | Keeper_tool_descriptor.Tool_masc_wiki_dispatch
     | Keeper_tool_descriptor.Tool_analyze_image | Keeper_tool_descriptor.Tool_read_image | Keeper_tool_descriptor.Tool_generate_image

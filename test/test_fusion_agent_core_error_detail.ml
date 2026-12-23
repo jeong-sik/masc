@@ -44,35 +44,7 @@ let test_panel_failure_detail_rewrites_unknown_provider () =
   Alcotest.(check string)
     "panel failure detail"
     "Provider 'ollama_cloud.kimi-k2-6' timeout phase=http_operation: HTTP operation exceeded wall-clock timeout"
-    detail;
-  Alcotest.(check string)
-    "panel failure code"
-    "provider_error"
-    (Fusion_agent_core.panel_failure_code
-       (Fusion_types.Provider_error "Provider 'unknown' timeout"))
-;;
-
-(* panel_failure_text는 이미 attribution된 detail을 재-attribution 없이
-   그대로 렌더한다 (sink가 panelist 정체성을 provider 슬롯에 다시 입히지 않도록). *)
-let test_panel_failure_text_no_reattribution () =
-  Alcotest.(check string)
-    "provider_error returns detail as-is"
-    "Provider 'claude': boom"
-    (Fusion_agent_core.panel_failure_text
-       (Fusion_types.Provider_error "Provider 'claude': boom"));
-  Alcotest.(check string)
-    "timeout"
-    "timeout"
-    (Fusion_agent_core.panel_failure_text Fusion_types.Timeout);
-  Alcotest.(check string)
-    "bridge error"
-    "Bridge error: env_not_initialized"
-    (Fusion_agent_core.panel_failure_text (Fusion_types.Bridge_error "env_not_initialized"));
-  Alcotest.(check string)
-    "empty response"
-    "empty response (stop_reason=max_tokens)"
-    (Fusion_agent_core.panel_failure_text
-       (Fusion_types.Empty_response "empty response (stop_reason=max_tokens)"))
+    detail
 ;;
 
 let test_empty_response_detail_summarizes_shape () =
@@ -307,10 +279,6 @@ let () =
             "panel failure detail rewrites unknown provider"
             `Quick
             test_panel_failure_detail_rewrites_unknown_provider
-        ; Alcotest.test_case
-            "panel failure text does not re-attribute"
-            `Quick
-            test_panel_failure_text_no_reattribution
         ; Alcotest.test_case
             "empty response detail summarizes shape"
             `Quick

@@ -341,7 +341,6 @@ let slack_block_of_chat_block = function
   | Keeper_chat_blocks.Svg _
   | Keeper_chat_blocks.Voice _
   | Keeper_chat_blocks.Attach _
-  | Keeper_chat_blocks.Fusion _
   | Keeper_chat_blocks.Status _
   | Keeper_chat_blocks.Trace _
   | Keeper_chat_blocks.Thinking _ -> None
@@ -370,7 +369,6 @@ let media_blocks_of_text ?base_url ?(expand_images = true) text =
       | Keeper_chat_blocks.Voice _
       | Keeper_chat_blocks.Attach _
       | Keeper_chat_blocks.Link _
-      | Keeper_chat_blocks.Fusion _
       | Keeper_chat_blocks.Status _
       | Keeper_chat_blocks.Trace _
       | Keeper_chat_blocks.Thinking _ -> None)
@@ -1085,9 +1083,11 @@ type outgoing_file =
   }
 
 type outgoing_reply =
-  { text : string
+  { stage : Keeper_chat_run_signal.reply_stage
+  ; text : string
   ; blocks : Keeper_chat_review.block list
   ; files : outgoing_file list
+  ; unavailable_files : int
   }
 
 let outgoing_file hide (item : Reply_media.item) : outgoing_file =
@@ -1123,6 +1123,7 @@ let adapter_loop_with_transport
     ?now
     ?base_path
     ?upload_files
+    ?(prepare_media = Reply_media.prepare)
     ?base_url
     ?release_reply
     ?(on_upload = fun _ -> ()) ?(on_visible_reply = fun ~answer:_ _ -> ()) ?(on_send_result = fun _ -> ()) () =
@@ -1371,7 +1372,8 @@ let adapter_loop_with_transport
       Option.iter (fun block -> acc_blocks := add_block !acc_blocks block)
         (external_block ())
   in
-  let flush_pending_media ~(prepared : Reply_media.preparation Lazy.t) ~required ~preview ~before_send =
+  let flush_pending_media ~(prepared : Reply_media.preparation Lazy.t) ~refusals
+      ~required ~preview ~before_send =
     let module Upload = Connector_upload in
     let record report =
       arm_reply preview;
@@ -1381,7 +1383,7 @@ let adapter_loop_with_transport
     List.iter (fun reason ->
       remember_file_error ~required (Other reason);
       left_out := Left_out.unread !left_out;
-      record (Upload.refused Slack ~required)) (Reply_media.refusals !acc_media);
+      record (Upload.refused Slack ~required)) refusals;
     let items =
       match Lazy.force prepared with
       | Ok ready -> ready
@@ -2632,10 +2634,11 @@ let adapter_loop_with_transport
         in
         (* Resolve and mask the file set once. The release callback can
            suspend, so the upload must reuse the exact reviewed snapshot. *)
+        let refusals = Reply_media.refusals !acc_media in
         let prepared = lazy (
           match base_path, final.media with
           | Some base_path, Connector_laws.Include_media ->
-            Reply_media.prepare ~base_path ~keeper_name !acc_media
+            prepare_media ~base_path ~keeper_name !acc_media
           | None, _ | Some _, Omit_media -> Ok [])
         in
         let release =
@@ -2646,17 +2649,25 @@ let adapter_loop_with_transport
               | Some (Keeper_chat_blocks.Connector_text text) -> text
               | None | Some (Connector_status _ | Connector_no_visible_reply) -> ""
             in
-            let items = Result.value ~default:[] (Lazy.force prepared) in
+            let items, unprepared =
+              match Lazy.force prepared with
+              | Ok items -> items, 0
+              | Error failure -> [], failure.count
+            in
+            (* Report omissions to the reviewer only when there is something
+               to release. An unavailable file cannot authorize a message. *)
             match text, selected_blocks, items with
             | "", [], [] -> Ok ()
             | _ ->
               let hide = Keeper_chat_review.hide_refs !private_refs in
               request_release review
-                { text = hide text
+                { stage = Keeper_chat_run_signal.reply_stage final.projection
+                ; text = hide text
                 ; blocks =
                     List.map (fun block -> Keeper_chat_review.map_block hide block.shown)
                       selected_blocks
                 ; files = List.map (outgoing_file hide) items
+                ; unavailable_files = List.length refusals + unprepared
                 }
         in
         let event_blocks = List.map (fun block -> block.wire) selected_blocks in
@@ -2671,7 +2682,7 @@ let adapter_loop_with_transport
             let required = match projection with
               | None | Some Keeper_chat_blocks.Connector_no_visible_reply -> true
               | Some (Connector_text _ | Connector_status _) -> false in
-            flush_pending_media ~prepared ~required ~preview ~before_send
+            flush_pending_media ~prepared ~refusals ~required ~preview ~before_send
         in
         let result, receipt =
           match release, projection with
@@ -3280,7 +3291,7 @@ module For_testing = struct
       ?stream_transport ?(begin_post = fun signal -> signal Slack_rest_client.In_flight) ~send_plain
       ~send_blocks ?post_approval ?update_approval ?approval_registry
       ?approval_channel_id ?approval_registration
-      ?set_activity_status ?session_turn ?now ?base_path ?upload_files
+      ?set_activity_status ?session_turn ?now ?base_path ?upload_files ?file_snapshot
       ?base_url ?release_reply ?on_upload ?on_visible_reply ?on_send_result () =
     let approval_context =
       Option.map
@@ -3303,7 +3314,11 @@ module For_testing = struct
       | None -> (fun ~tool_call_id:_ ~approval_id:_ -> true)
       | Some registry -> approval_pending registry ~base_path ~keeper_name
     in
-    adapter_loop_with_transport ~keeper_name ~mentionable ?extra_mentionable
+    let prepare_media = Option.map
+        (fun snapshot ~base_path:_ ~keeper_name:_ -> Reply_media.For_testing.prepare_with_snapshot ~snapshot)
+        file_snapshot
+    in
+    adapter_loop_with_transport ?prepare_media ~keeper_name ~mentionable ?extra_mentionable
       ~events ?stream_transport ~approval_pending:pending
       ~send_plain ~send_blocks
       ~post_approval:(fun ~pending -> if pending () then post_approval else None)

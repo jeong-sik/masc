@@ -37,6 +37,7 @@ module Stored = struct
     | After_history of witness
     | Empty_history
     | Floor
+    | Handoff_list
 
   let witness_json kind { message; digest } =
     `Assoc [ "kind", `String kind; "message", `Int message; "digest", `String digest ]
@@ -48,6 +49,7 @@ module Stored = struct
     | After_history witness -> witness_json "after_history" witness
     | Empty_history -> `Assoc [ "kind", `String "empty_history" ]
     | Floor -> `Assoc [ "kind", `String "floor" ]
+    | Handoff_list -> `Assoc [ "kind", `String "handoff_list" ]
   ;;
 
   let of_json = function
@@ -71,6 +73,7 @@ module Stored = struct
        | Some (`String "after_history") -> with_witness (fun w -> After_history w)
        | Some (`String "empty_history") when exact [ "kind" ] -> Ok Empty_history
        | Some (`String "floor") when exact [ "kind" ] -> Ok Floor
+       | Some (`String "handoff_list") when exact [ "kind" ] -> Ok Handoff_list
        | Some _ | None -> Error "model_input_front: invalid kind or fields")
     | _ -> Error "model_input_front: expected an object"
   ;;
@@ -82,6 +85,7 @@ module Stored = struct
       match front with
       | (At_atom _ | From_first_atom _) when transmitted_atoms > 0 -> Ok ()
       | (After_history _ | Empty_history | Floor) when transmitted_atoms = 0 -> Ok ()
+      | Handoff_list -> Ok ()
       | At_atom _ | From_first_atom _ | After_history _ | Empty_history | Floor ->
         Error "model_input_front: front does not match the carried atom count")
   ;;

@@ -14,14 +14,6 @@ type attention_item = {
   evidence : Yojson.Safe.t;
 }
 
-type recommended_action = {
-  action : Operator_action_catalog.t;
-  target_id : string option;
-  severity : operator_severity;
-  reason : string;
-  suggested_payload : Yojson.Safe.t;
-}
-
 val keeper_attention_summary :
   name:string ->
   reason:Keeper_attention_reason.t ->
@@ -41,14 +33,10 @@ val health_from_attention_items : attention_item list -> string
     answered yet -- leaves health at "ok": it is the runtime working, and an
     amber reading on it spends the operator's attention on nothing. *)
 val compare_attention : attention_item -> attention_item -> int
-val compare_recommendation : recommended_action -> recommended_action -> int
 
 val attention_item_to_yojson : attention_item -> Yojson.Safe.t
-val recommended_action_to_yojson : actor:string -> recommended_action -> Yojson.Safe.t
 
 val summary_of_attention_items : attention_item list -> Yojson.Safe.t
-val dedup_recommendations : recommended_action list -> recommended_action list
-val summary_of_recommendations : actor:string -> recommended_action list -> Yojson.Safe.t
 
 val build_workspace_attention_observation :
   now:float -> Workspace.config -> attention_item list * float option
@@ -67,7 +55,7 @@ val observe :
   'a Operator_pending_confirm.context ->
   (Dashboard_projection_cache.digest_observation, string) result
 (** Read current store/ring inputs once and retain their policy deadlines
-    (active judgment expiry). No actor projection TTL is consulted here. *)
+    (pending confirmation expiry). No actor projection TTL is consulted here. *)
 
 val digest_json :
   ?actor:string ->

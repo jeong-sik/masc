@@ -94,7 +94,7 @@ let check reader ~reference (stimulus : Keeper_event_queue.stimulus) =
        Ok ()
      | Ok (Some _) | Ok None | Error _ -> Error Board_source_unreadable)
   | Schedule_due _ -> schedule reader ~reference stimulus
-  | Bootstrap | Fusion_completed _
+  | Bootstrap
   | Connector_attention _ | Hitl_resolved _ | Ask_answered _
   | Task_outcome _ | Task_cancelled _
   | Workspace_message _ | Delegate_completed _ | Composition_completed _

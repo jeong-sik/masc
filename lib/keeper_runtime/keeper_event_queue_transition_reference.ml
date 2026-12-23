@@ -28,11 +28,11 @@ let transfer ~source_ref ~source_incarnation ~operator_operation_id
     ]
 ;;
 
-type terminal_kind = Fusion | Hitl | Turn
+type terminal_kind = Hitl | Turn
 
 let terminal ~source_ref ~source_incarnation ~operator_operation_id receipt =
   let kind =
-    match receipt with Fusion -> "fusion" | Hitl -> "hitl" | Turn -> "turn_completed"
+    match receipt with Hitl -> "hitl" | Turn -> "turn_completed"
   in
   digest
     [ "kind", `String "source_terminal"

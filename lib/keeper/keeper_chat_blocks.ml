@@ -102,11 +102,6 @@ type attach_block = {
   kind : string option;
 }
 
-type fusion_block = {
-  board_post_id : string;
-  run_id : string;
-}
-
 type status_kind =
   | Continuation_checkpoint
   | Awaiting_gate_approval
@@ -265,7 +260,6 @@ type chat_block =
   | Attach of attach_block
   | Image of image_block
   | Link of link_block
-  | Fusion of fusion_block
   | Status of status_block
   | Trace of trace_block
   | Thinking of thinking_block
@@ -993,12 +987,6 @@ let block_to_yojson = function
       ; ("title", `String title)
       ; ("meta", `String meta)
       ]
-  | Fusion { board_post_id; run_id } ->
-    `Assoc
-      [ ("t", `String "fusion")
-      ; ("board_post_id", `String board_post_id)
-      ; ("run_id", `String run_id)
-      ]
   | Status { kind } ->
     `Assoc
       [ ("t", `String "status")
@@ -1198,15 +1186,6 @@ let block_of_yojson json : chat_block option =
          Option.bind (get_string "title") (fun title ->
            let meta = Option.value (get_string "meta") ~default:title in
            Some (Link { url; title; meta })))
-     | Some "fusion" ->
-       (* board_post_id is the lazy-fetch key and is required (Option.bind
-          rejects its absence); run_id is a display/cross-reference convenience.
-          NDT-OK / sound-partial: allow — a missing run_id degrades only the
-          card's run label, not identity, so "" is sound rather than a
-          permissive default over unknown input (mirrors the link arm above). *)
-       Option.bind (get_string "board_post_id") (fun board_post_id ->
-         let run_id = Option.value (get_string "run_id") ~default:"" in
-         Some (Fusion { board_post_id; run_id }))
      | Some "status" ->
        Option.bind (get_string "kind") (fun label ->
          Option.map (fun kind -> Status { kind }) (status_kind_of_label label))
@@ -1255,7 +1234,7 @@ let with_sent_files ?(attachment_ids = []) content = function
       | Attach data when index < Array.length ids && Result.is_ok (Attachment_store.parse_id ids.(index)) ->
         Attach { data with src = Some (Attachment_store.url_of_id ids.(index)) }
       | Attach _ | Image _ | Text _ | Heading _ | Unordered_list _ | Callout _ | Table _
-      | Chart _ | Code _ | Mermaid _ | Link _ | Voice _ | Status _ | Fusion _ | Svg _
+      | Chart _ | Code _ | Mermaid _ | Link _ | Voice _ | Status _ | Svg _
       | Trace _ | Thinking _ -> file
     in
     Some (text @ List.mapi reference files)

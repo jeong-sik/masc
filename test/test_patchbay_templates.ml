@@ -82,7 +82,6 @@ let test_fusion_template_refusals () =
   let snapshot enabled = Fusion_config.of_toml (Otoml.Parser.from_string
     (Printf.sprintf {|[fusion]
 enabled=%b
-default_preset="custom"
 [fusion.presets.custom]
 panel=["one"]
 panel_system_prompt="panel"
@@ -112,7 +111,7 @@ judge="arbiter"
 judge_system_prompt="Judge lens."
 |} name in
   let names = ["Build.QA"; "Build QA"; "build-qa"] in
-  let config = "[fusion]\nenabled=true\ndefault_preset=\"Build.QA\"\n" ^ String.concat "\n" (List.map profile names) in
+  let config = "[fusion]\nenabled=true\n" ^ String.concat "\n" (List.map profile names) in
   let policy = match Fusion_config.of_toml (Otoml.Parser.from_string config) with
     | Ok value -> value
     | Error errors -> Alcotest.fail (String.concat ", " (List.map Fusion_config.config_error_message errors)) in

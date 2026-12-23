@@ -40,12 +40,6 @@ val worker_cancel_source_to_string :
 
 val same_entry_record : entry -> entry -> bool
 
-val canonical_terminal_error_to_string : canonical_terminal_error -> string
-
-val durable_terminal_entry : durable_terminal_proof -> entry
-
-val persistence_target_to_string : persistence_target -> string
-
 val status_to_string : request_status -> string
 
 val access_rejection_to_json : access_rejection -> Yojson.Safe.t

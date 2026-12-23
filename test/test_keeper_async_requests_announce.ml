@@ -63,22 +63,28 @@ let listed ~base_path ~request_id () =
   | Error _ -> fail "the active inventory could not be read"
 ;;
 
+let rec await_done clock ~base_path request_id =
+  match Async.poll ~base_path ~caller request_id with
+  | Async.Found { status = Async.Done _; _ } -> ()
+  | Async.Found _ | Async.Absent | Async.Unreadable _ | Async.Rejected _ ->
+    Eio.Time.sleep clock 0.01;
+    await_done clock ~base_path request_id
+;;
+
 let test_submission_and_settlement_are_announced () =
   with_temp_base (fun base_path ->
     Eio_main.run
-    @@ fun _env ->
+    @@ fun env ->
     Eio.Switch.run
     @@ fun sw ->
     let request_id = ref "" in
     hearing ~read:(fun () -> listed ~base_path ~request_id:!request_id ()) (fun heard ->
       let started, resolve_started = Eio.Promise.create () in
       let release, resolve_release = Eio.Promise.create () in
-      let settled, resolve_settled = Eio.Promise.create () in
       (* The id is known only once [submit] returns, so the reads heard before
          it are taken again below against the id. *)
       let submitted =
         Async.submit
-          ~on_worker_settled:(fun settlement -> Eio.Promise.resolve resolve_settled settlement)
           ~background_sw:sw
           ~base_path
           ~caller
@@ -98,9 +104,8 @@ let test_submission_and_settlement_are_announced () =
       check bool "and the request is listed" true (listed ~base_path ~request_id:!request_id ());
       heard := [];
       Eio.Promise.resolve resolve_release ();
-      (match Eio.Promise.await settled with
-       | Async.Status_settlement { entry = { status = Async.Done _; _ }; durability = Async.Durable; _ } -> ()
-       | _ -> fail "the request did not settle durably");
+      let clock = Eio.Stdenv.clock env in
+      Eio.Time.with_timeout_exn clock 10. (fun () -> await_done clock ~base_path !request_id);
       (match !heard with
        | last :: _ -> check bool "the last change heard leaves the request unlisted" false last
        | [] -> fail "the settlement was not announced")))

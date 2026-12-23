@@ -91,18 +91,3 @@ let iso_of_unix unix_ts =
   Printf.sprintf "%04d-%02d-%02dT%02d:%02d:%02dZ"
     (tm.Unix.tm_year + 1900) (tm.Unix.tm_mon + 1) tm.Unix.tm_mday
     tm.Unix.tm_hour tm.Unix.tm_min tm.Unix.tm_sec
-
-let record_operator_judgment config ~surface ~target_type ~target_id ~summary ?recommended_action ~fresh_for_sec () =
-  let fixture_confidence =
-    match Operator_judgment.Confidence.of_float 0.91 with
-    | Some confidence -> confidence
-    | None -> Alcotest.fail "fixture confidence 0.91 is out of range"
-  in
-  let now_unix = Unix.gettimeofday () in
-  ignore
-    (Operator_judgment.record config ~surface ~target_type ~target_id ~summary
-       ~confidence:fixture_confidence ?recommended_action ~generated_at:(Masc_domain.now_iso ())
-       ~generated_at_unix:now_unix
-       ~fresh_until:(iso_of_unix (now_unix +. fresh_for_sec))
-       ~fresh_until_unix:(now_unix +. fresh_for_sec)
-       ~keeper_name:"operator-judge" ())

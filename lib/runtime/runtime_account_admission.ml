@@ -2,6 +2,14 @@ open Runtime_schema
 
 type fault = Runtime_account_fault.t
 
+type at_fault =
+  { provider : provider
+  ; fault : fault
+  ; called : bool
+  }
+
+let by_provider_id { provider; fault; called = _ } = provider.id, fault
+
 (* The registry of the jobs reads the address of a runtime it can bind and of no
    other, so an account that could do no job is not at fault for its address. *)
 let fault_of (runtime : Runtime_instance.t) : fault option =
@@ -19,7 +27,23 @@ let fault_of (runtime : Runtime_instance.t) : fault option =
 
 let same_account (left : provider) (right : provider) = String.equal left.id right.id
 
-let faults runtimes =
+(* An order is called whether or not a Keeper is on it. A route that names an
+   order names no runtime, also when a runtime has the same id. *)
+let called_ids ~fusion_seats (config : config) =
+  let is_order id =
+    List.exists (fun (lane : lane_decl) -> String.equal lane.id id) config.lane_decls
+  in
+  List.concat_map lane_runtime_ids config.lane_decls
+  @ List.filter_map
+      (fun (_, route) -> if is_order route then None else Some route)
+      (Runtime_config_text.route_references config fusion_seats)
+  @ List.filter_map (runtime_of_seat config.media) all_of_media_seat
+  @ List.concat_map
+      (fun (job : exact_output_lane_decl) -> if job.enabled then job.slot_ids else [])
+      config.exact_output_lane_decls
+;;
+
+let first_faults runtimes =
   List.fold_left
     (fun found (runtime : Runtime_instance.t) ->
        if List.exists (fun (known, (_ : fault)) -> same_account known runtime.provider) found
@@ -33,24 +57,63 @@ let faults runtimes =
   |> List.rev
 ;;
 
+let faults ~fusion_seats config runtimes =
+  match first_faults runtimes with
+  | [] -> []
+  | _ :: _ as found ->
+    let called_ids = called_ids ~fusion_seats:(fusion_seats ()) config in
+    let is_called provider =
+      List.exists
+        (fun (runtime : Runtime_instance.t) ->
+           same_account provider runtime.provider && List.mem runtime.id called_ids)
+        runtimes
+    in
+    List.map (fun (provider, fault) -> { provider; fault; called = is_called provider }) found
+;;
+
+let left_out faults (runtime : Runtime_instance.t) : Runtime_config_error.drop_reason option =
+  match Runtime_instance.unread runtime with
+  | None -> None
+  | Some why ->
+    let is_called =
+      List.exists
+        (fun { provider; called; fault = _ } -> called && same_account provider runtime.provider)
+        faults
+    in
+    if is_called && Option.is_some (Runtime_instance.resolve_max_context_of_runtime runtime)
+    then None
+    else Some (Account_unread why)
+;;
+
 (* Whether the words the fault comes from are the same in both. *)
-let written_alike (fault : fault) (before : provider) (after : provider) =
-  match fault with
-  | Unread (Key_file _) -> Option.equal equal_credential before.credentials after.credentials
-  | Unread (Home_config _) -> Option.equal String.equal before.account_home after.account_home
-  | Address _ ->
-    equal_transport before.transport after.transport
-    && Option.equal String.equal before.request_path after.request_path
-    && equal_api_format before.api_format after.api_format
-    && Option.equal equal_provider_wire_kind before.wire_kind after.wire_kind
-    && Option.equal String.equal before.catalog_provider after.catalog_provider
+let written_alike before after =
+  let before_provider = before.provider
+  and after_provider = after.provider in
+  match before.fault, after.fault with
+  | Unread (Key_file _), Unread (Key_file _) ->
+    Option.equal equal_credential before_provider.credentials after_provider.credentials
+  | Unread (Home_config _), Unread (Home_config _) ->
+    Option.equal String.equal before_provider.account_home after_provider.account_home
+  | Address _, Address _ ->
+    equal_transport before_provider.transport after_provider.transport
+    && Option.equal String.equal before_provider.request_path after_provider.request_path
+  | Unread (Key_file _), (Unread (Home_config _) | Address _)
+  | Unread (Home_config _), (Unread (Key_file _) | Address _)
+  | Address _, Unread (Key_file _ | Home_config _) -> false
 ;;
 
 let added ~on_disk faults =
-  List.filter
-    (fun (provider, fault) ->
-       match List.find_opt (same_account provider) on_disk with
-       | Some before -> not (written_alike fault before provider)
-       | None -> true)
-    faults
+  match List.filter (fun { called; provider = _; fault = _ } -> called) faults with
+  | [] -> []
+  | _ :: _ as called ->
+    let on_disk = on_disk () in
+    let is_there after =
+      List.exists
+        (fun before ->
+           before.called
+           && same_account before.provider after.provider
+           && written_alike before after)
+        on_disk
+    in
+    List.filter (fun after -> not (is_there after)) called
 ;;

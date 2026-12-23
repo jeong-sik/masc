@@ -29,7 +29,8 @@ import { resourceCache, type Observed } from '../../core/resource-cache'
 import { installationAddressOf, readLaneAddons } from './addon-address'
 import { LANE_ADDONS_CACHE_KEY, type LaneAddonsPayload } from './types'
 import { lastMusicProject, recallMusicDraft, rememberMusicDraft } from './music-drafts'
-import { studioNotePreview, type NoteTiming } from './music-preview'
+import { studioNotePreview, type NoteSound, type NoteTiming } from './music-preview'
+import { swapSong } from './music-song-swap'
 
 /** Where the running Music lane's studio lives, as seen from one address. */
 type Placement =
@@ -169,7 +170,7 @@ export function MusicStudio({ route, installationId }: MusicStudioProps) {
     const url = asset.href
     setError('')
     void Promise.all([import(/* @vite-ignore */ url), loadAlphaTab(), bindMusicStudio(abort.signal)])
-      .then(([module, engine, { command, keeperAccess, recordDiagnostic }]) => {
+      .then(([module, engine, { command, keeperAccess, recordDiagnostic, follow }]) => {
         if (abort.signal.aborted || currentSessionEpoch() !== epoch) return
         cleanup = module.mountStudio(node, {
           project,
@@ -180,11 +181,12 @@ export function MusicStudio({ route, installationId }: MusicStudioProps) {
           remember: (id: string, snapshot: unknown, unsaved: boolean) => {
             if (epoch === currentSessionEpoch()) rememberMusicDraft(id, snapshot, unsaved)
           },
-          previewMidi: (channel: number, program: number, pitch: number, velocity: number, timing?: NoteTiming) =>
-            studioNotePreview(engine, channel, program, pitch, velocity, timing),
+          previewMidi: (channel: number, sound: NoteSound, pitch: number, velocity: number, timing?: NoteTiming) =>
+            studioNotePreview(engine, channel, sound, pitch, velocity, timing),
           command,
           keeperAccess,
           recordDiagnostic,
+          follow,
           playingState: engine.synth.PlayerState.Playing,
           score: (bytes: Uint8Array) => engine.importer.ScoreLoader.loadScoreFromBytes(bytes),
           drawScore: (
@@ -207,6 +209,8 @@ export function MusicStudio({ route, installationId }: MusicStudioProps) {
             return bars
           },
           createSynth: () => new engine.synth.AlphaSynth(new WebAudioSynthOutput(), 320),
+          swapSong: (synth: InstanceType<typeof engine.synth.AlphaSynth>, song: InstanceType<typeof engine.midi.MidiFile>) =>
+            swapSong(engine, synth, song),
           loadSoundFont: loadSoundFontBytes,
           readSmf: (bytes: Uint8Array) => parseSmfBytes(engine, bytes).midiFile,
         })

@@ -923,20 +923,6 @@ let start_background_maintenance ~sw ~clock ~net ~env (state : Mcp_server.server
     let reconcile_unread_tool_results () =
       Keeper_client_tool_outbox_wake.pulse ~sw unread_tool_results
     in
-    (* Every registered Keeper has its Memory writer, and the writer of a
-       Keeper that left the registry is retired (RFC
-       librarian-call-only-proposes §9.5). *)
-    let pulse_memory_writers () =
-      if Runtime_account_access.is_multi_account ()
-      then ()
-      else
-        Option.iter
-          (fun writers ->
-             Librarian_writers.pulse
-               writers
-               (Keeper_memory_writers.registered ~base_path:config.base_path))
-          (Keeper_memory_writers.find ~base_path:config.base_path)
-    in
     (* Each step of a pass has its own boundary. The steps do not depend on
        one another, so a step that raises is logged as that step's failure
        and the steps after it, and the next tick, still run. Without the
@@ -974,7 +960,10 @@ let start_background_maintenance ~sw ~clock ~net ~env (state : Mcp_server.server
         ; "keeper_forks", reconcile_forks
         ; "discord_passive_replay", replay_discord_passive
         ; "unread_tool_results", reconcile_unread_tool_results
-        ; "memory_writers", pulse_memory_writers
+        ; (* Every server sends it: the server of several people runs the
+             operator's Keepers too, and a reader that rests waits for it
+             (RFC librarian-call-only-proposes §9.5). *)
+          "memory_writers", (fun () -> Keeper_memory_writers.pulse ~base_path:config.base_path)
         ; (* A Task move or a webhook delivery whose routing pass did not
              finish is still in its store, and is routed again on this
              tick. With both stores empty this reads each once. The end of

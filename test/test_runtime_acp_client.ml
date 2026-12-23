@@ -3953,10 +3953,13 @@ let test_acp_overflow_shrink_handoff_and_vibe_operator_login () =
     check int "overflow shrink emits exactly 1 compaction epoch across 3 retries"
       1 stats.epoch_count;
     let anchor = Option.get stats.latest_anchor in
-    let hydrated_retry =
-      Keeper_acp_runtime.For_testing.hydrate_start_messages
-        ~keepers_dir ~keeper_id:"k-shrink" ~prefer_handoff:true initial_messages
+    let start ~prefer_handoff =
+      Keeper_acp_start_list.load
+        ~keepers_dir ~keeper_id:"k-shrink" ~prefer_handoff ~initial:initial_messages
+        initial_messages
+      |> Keeper_acp_start_list.messages
     in
+    let hydrated_retry = start ~prefer_handoff:true in
     let contains_sub ~needle haystack =
       let nlen = String.length needle in
       let hlen = String.length haystack in
@@ -3979,10 +3982,7 @@ let test_acp_overflow_shrink_handoff_and_vibe_operator_login () =
     in
     check bool "prefer_handoff:true loads compacted anchor even with existing conversation messages"
       true (has_anchor_msg hydrated_retry);
-    let hydrated_normal =
-      Keeper_acp_runtime.For_testing.hydrate_start_messages
-        ~keepers_dir ~keeper_id:"k-shrink" ~prefer_handoff:false initial_messages
-    in
+    let hydrated_normal = start ~prefer_handoff:false in
     check bool "prefer_handoff:false does not inject anchor over existing messages"
       false (has_anchor_msg hydrated_normal);
 
@@ -7984,69 +7984,7 @@ let test_layer4_classify_prompt_error_usage_context_and_process_config_hash () =
     (List.length
        (List.sort_uniq String.compare
           Llm_provider.Reasoning_effort.
-            [ h_muse None; h_muse (Some Low); h_muse (Some High) ]));
-  (* 6. hydrate_start_messages ~prefer_handoff:true preserves appended before_turn nudges *)
-  let tmp = Filename.temp_dir ~perms:0o700 "masc-acp-l4-nudge-" "" in
-  Fun.protect ~finally:(fun () -> rm_rf tmp) (fun () ->
-    let keepers_dir = Unix.realpath tmp in
-    ignore
-      (Keeper_canonical_turn_store.commit_turn ~input_speaker:None
-         ~keepers_dir
-         ~keeper_id:"k-nudge"
-         ~turn_id:(Ids.Turn_id.of_string "turn-1")
-         ~runtime_kind:Keeper_canonical_turn_store.Acp_cli
-         ~runtime_id:"rt-1"
-         ~user_input:"hello"
-         ~tool_calls_json:(`List [])
-         ~assistant_output:"world"
-         ~usage_json:(`Assoc [])
-         ~created_at:100.0
-         ());
-    let nudge_msg : Agent_core.Types.message =
-      { role = Agent_core.Types.User
-      ; origin = Agent_core.Llm_provider.Types.Conversation
-      ; content = [ Agent_core.Types.Text "before-turn-nudge" ]
-      ; name = None
-      ; tool_call_id = None
-      ; metadata = []
-      }
-    in
-    let sys_carrier_msg : Agent_core.Types.message =
-      { role = Agent_core.Types.System
-      ; origin = Agent_core.Llm_provider.Types.Conversation
-      ; content = [ Agent_core.Types.Text "world-state-carrier" ]
-      ; name = None
-      ; tool_call_id = None
-      ; metadata = []
-      }
-    in
-    let hydrated =
-      Keeper_acp_runtime.For_testing.hydrate_start_messages
-        ~appended_nudges:[ sys_carrier_msg; nudge_msg ]
-        ~keepers_dir
-        ~keeper_id:"k-nudge"
-        ~prefer_handoff:true
-        [ sys_carrier_msg ]
-    in
-    let has_nudge =
-      List.exists
-        (fun (m : Agent_core.Types.message) ->
-           match m.content with
-           | [ Agent_core.Types.Text "before-turn-nudge" ] -> true
-           | _ -> false)
-        hydrated
-    in
-    let sys_carrier_count =
-      List.length
-        (List.filter
-           (fun (m : Agent_core.Types.message) ->
-              match m.content with
-              | [ Agent_core.Types.Text "world-state-carrier" ] -> true
-              | _ -> false)
-           hydrated)
-    in
-    check bool "prefer_handoff preserves before_turn nudges" true has_nudge;
-    check int "prefer_handoff never duplicates system carrier from appended_nudges" 1 sys_carrier_count)
+            [ h_muse None; h_muse (Some Low); h_muse (Some High) ]))
 ;;
 
 let test_layer4_stream_projection_sse_framing_native_tools_and_zero_usage () =

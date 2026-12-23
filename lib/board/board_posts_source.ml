@@ -78,7 +78,7 @@ let failure_to_board_error = function
     let detail = List.map (function
       | Invalid_posts_json { line; detail } -> Printf.sprintf "line %d: invalid JSON: %s" line detail
       | Invalid_posts_row { line } -> Printf.sprintf "line %d: invalid persisted row schema" line) errors in
-    Io_error (String.concat "; " detail)
+    Io_error (Board_paths.(persisted_filename Posts) ^ ": " ^ String.concat "; " detail)
   | Posts_transaction_failed error -> Io_error (Fs_compat.private_jsonl_transaction_error_to_string error)
   | Posts_missing -> Io_error "posts source is missing after this store observed it"
   | Posts_source_binding_mismatch -> Io_error "posts source belongs to another captured workspace"

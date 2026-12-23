@@ -229,6 +229,19 @@ let test_a_spent_account_leaves_the_other_open () =
     (Runtime_quota_window.is_exhausted ~scope:(scope slot_b) ~now)
 ;;
 
+(* As the server comes up, past what it cannot use. *)
+let start ~path label text =
+  Fs_compat.save_file path text;
+  match Runtime.init_default_degraded_report ~config_path:path with
+  | Ok (Runtime.Initialized | Initialized_degraded _) ->
+    Server_runtime_bootstrap.publish_exact_output_registry ()
+  | Error error ->
+    failf "%s kept the server down: %s" label (Runtime.strict_init_error_to_string error)
+;;
+
+let save ~path text = Runtime.validate_config_text ~runtime_config_path:path text
+let no_such_key ~path = Filename.concat (Filename.dirname path) "no-such-key"
+
 (* A key file somebody moved, or an address an older build took, is no change of
    the settings: the server that starts next finds it. The jobs and the chats go
    on with the other accounts, and so does every save but the one that writes
@@ -246,34 +259,30 @@ let test_an_account_at_fault_costs_only_itself () =
       ~lanes:[ lane_id, slots [ slot_a; slot_b; slot_c ] ]
       ()
   in
-  let save text = Runtime.validate_config_text ~runtime_config_path:path text in
   List.iter
     (fun (label, at_fault, slots, named) ->
-       Fs_compat.save_file path at_fault;
-       (match Runtime.init_default_degraded_report ~config_path:path with
-        | Ok (Runtime.Initialized | Initialized_degraded _) ->
-          Server_runtime_bootstrap.publish_exact_output_registry ()
-        | Error error ->
-          failf "%s kept the server down: %s" label (Runtime.strict_init_error_to_string error));
+       start ~path label at_fault;
        let registry = Registry.current () |> require_ok "published registry" in
        check (list string) (label ^ ": the job calls the others") slots
          (selected_slots registry lane_id);
        check (list string) (label ^ ": the server says which account") named
          (List.map
-            (fun fault -> (Runtime_config_error.error_of_account_fault fault).path)
+            (fun at_fault ->
+               (Runtime_config_error.error_of_account_fault
+                  (Runtime_account_admission.by_provider_id at_fault)).path)
             (Runtime.accounts_passed_over ()));
-       (match save (at_fault ^ "\n[runtime.assignments]\nmoved = \"main\"\n") with
+       (match save ~path (at_fault ^ "\n[runtime.assignments]\nmoved = \"main\"\n") with
         | Ok () -> ()
         | Error detail -> failf "%s kept a Keeper where it was: %s" label detail);
        Fs_compat.save_file path (settings ());
-       match save at_fault with
+       match save ~path at_fault with
        | Ok () -> failf "a save wrote %s" label
        | Error detail ->
          List.iter
            (fun key -> check bool (label ^ ": the refusal names " ^ key) true (contains detail key))
            named)
     [ ( "two key files that are not there"
-      , settings ~key_file:(Filename.concat (Filename.dirname path) "no-such-key") ()
+      , settings ~key_file:(no_such_key ~path) ()
       , [ slot_c ]
       , [ "providers.claude_a.credentials"; "providers.claude_b.credentials" ] )
     ; ( "an address with a query"
@@ -281,6 +290,47 @@ let test_an_account_at_fault_costs_only_itself () =
       , [ slot_a; slot_c ]
       , [ "providers.claude_b.endpoint" ] )
     ]
+;;
+
+(* [old] is declared, and no order, job or seat calls it. Its key file is gone
+   and nobody says the window of its model. Neither costs anybody. *)
+let test_an_account_nobody_calls_stops_nobody () =
+  with_fixture @@ fun ~path ->
+  let old = account "old" key_c ~speaks_as:"claude" ~key_file:(no_such_key ~path) in
+  let text = runtime_toml () ^ old.tables ^ "\n[models.unused]\n\n[old.unused]\n" in
+  (match load ~path text with
+   | Ok _ -> ()
+   | Error failure ->
+     failf "a strict load refused it: %s"
+       (Runtime_config_error.to_diagnostic_text ~config_path:path failure));
+  start ~path "an account nobody calls" text;
+  check (list (pair string bool)) "the server says which account" [ "old", false ]
+    (List.map
+       (fun ({ provider; called; fault = _ } : Runtime_account_admission.at_fault) ->
+          provider.id, called)
+       (Runtime.accounts_passed_over ()));
+  check bool "and is not degraded for it" false
+    Yojson.Safe.Util.(Runtime.startup_report_to_yojson () |> member "degraded" |> to_bool)
+;;
+
+(* The file on disk has the account turned off, so its key costs nobody until a
+   save turns it on. *)
+let test_a_save_that_turns_on_an_account_at_fault_is_refused () =
+  with_fixture @@ fun ~path ->
+  let settings extra =
+    runtime_toml
+      ~b:(account "claude_b" key_b ~speaks_as:"claude" ~key_file:(no_such_key ~path) ~extra)
+      ()
+  in
+  let off = settings "enabled = false" in
+  Fs_compat.save_file path off;
+  (match save ~path off with
+   | Ok () -> ()
+   | Error detail -> failf "an account that is off kept a save out: %s" detail);
+  match save ~path (settings "") with
+  | Ok () -> fail "a save turned on an account nothing can call"
+  | Error detail ->
+    check bool "the refusal names the key" true (contains detail "providers.claude_b.credentials")
 ;;
 
 let refused_binding ~path text =
@@ -583,6 +633,10 @@ let () =
             test_a_spent_account_leaves_the_other_open
         ; test_case "an account at fault costs only itself" `Quick
             test_an_account_at_fault_costs_only_itself
+        ; test_case "an account nobody calls stops nobody" `Quick
+            test_an_account_nobody_calls_stops_nobody
+        ; test_case "a save that turns on an account at fault is refused" `Quick
+            test_a_save_that_turns_on_an_account_at_fault_is_refused
         ] )
     ; ( "install check"
       , [ test_case "refuses a slot boot drops" `Quick test_install_check_refuses_a_slot_boot_drops

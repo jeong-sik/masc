@@ -27,15 +27,6 @@ let exact_lane_run_page_default = Retained_lane_runs.page_default
 let exact_lane_run_page_max = Retained_lane_runs.page_max
 let exact_lane_run_detail_prefix = "/api/v1/dashboard/exact-lane-runs/"
 
-let fusion_run_detail_response ~reader ~reads_keeper ~registry ~path =
-  Server_dashboard_fusion_run_projection.detail_response
-    ~reader
-    ~reads_keeper
-    ~generated_at:(Masc_domain.now_iso ())
-    ~registry
-    ~path
-;;
-
 let respond_dashboard_ok ?request reqd =
   Http.Response.json_value ?request ~compress:true
     (`Assoc [ ("ok", `Bool true) ])
@@ -184,7 +175,6 @@ module For_testing = struct
 
   let exact_lane_run_permission = exact_lane_run_permission
   let runtime_probe_read_permission = runtime_probe_read_permission
-  let fusion_run_detail_response = fusion_run_detail_response
 end
 
 (* The tool-quality read index could not be read; carries the index's detail
@@ -304,25 +294,6 @@ let add_routes ~sw ~clock router =
            in
            Http.Response.json_value ~compress:true ~request:req ~extra_headers:(Server_timing.extra_header timing) json reqd
        )
-  (* Add-ons export an individual run with its original Board evidence. *)
-  |> Server_route.prefix_get Server_route.Ready_read_signed_in
-       Server_dashboard_fusion_run_projection.detail_prefix
-       (fun state req reqd ->
-         Server_auth.with_board_access (fun reader _actor ->
-         let status, json =
-           fusion_run_detail_response
-             ~reader
-             ~reads_keeper:(Server_auth_context.current_private_reader ())
-             ~registry:(Fusion_run_registry.global ())
-             ~path:(Http.Request.path req)
-         in
-         Http.Response.json_value
-           ~status:(status :> Httpun.Status.t)
-           ~compress:true
-           ~request:req
-           json
-           reqd
-       ))
   (* One bounded, read-only join of lane admission and retained observations.
      Unlike the paged run endpoint below this always names every standalone
      lanes, including configured lanes with no currently retained run. *)

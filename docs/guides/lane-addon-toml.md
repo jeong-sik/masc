@@ -118,10 +118,7 @@ Docker 이미지도 만든다. `scripts/install-local-build.sh`는 설치 끝에
 `operator_authority = true`가 없는 선언의 `manifest_path`는 심볼릭 링크를 해석한 실제 경로도
 workspace(`<base-path>`) 안에 있어야 한다. workspace 밖의 패키지가 필요한 경우 운영자가 대상
 manifest를 확인한 뒤 설치 선언 최상위에 `operator_authority = true`를 추가한다.
-현재 source 종류는 `snapshot_file`, `msx_capture`, `browser_document`, `lane_output`, `fusion_run`이다.
-`fusion_run`은 정확한 Fusion run ID의 현재 상태와 Board 근거를 호스트에서 캡처한다.
-Fusion 상태 갱신 시 해당 run을 연결한 설치만 다시 관측한다. 모델 계산·인증·기존 전달 수명은 바꾸지 않는다.
-결과는 발표 시점의 보존 캡처이며 Board 카드의 나중 편집을 자동 추적하지 않는다.
+현재 source 종류는 `snapshot_file`, `msx_capture`, `dos_capture`, `browser_document`, `lane_output`이다.
 `lane_output`은 같은 run의 다른 설치가 완료한 출력을 읽는다. `browser_document`는 이미 열린
 정확한 Browser 대상을 요구하며, 선언을 추가한다고 새 세션이나 탭을 만들지 않는다.
 `browser_document`의 `installation_id`에는 문서를 읽을 browser Add-on 설치의 선언 `id`(예: `browser-ego`)를
@@ -148,7 +145,7 @@ Apple에서는 정수 vCPU와 정확한 MiB 단위 메모리를 사용하고 `pi
 
 `runtime = "host_process"`는 설치한 MCP stdio 실행 파일을 호스트에서 실행한다. 운영자만 설치 선언의 최상위에 `operator_authority = true`를 추가할 수 있으며, 이 표시가 있어야 host process가 붙는다.
 기록 grant나 작업 공간 밖 스냅샷에 운영자 읽기 권한이 필요한 선언도 표시가 필요하다. Keeper 전용 선언의 읽기 권한은 표시가 있어도 해당 Keeper로 유지된다.
-Keeper 전용 가시성을 위층 Lane 출력에서만 물려받는 선언도 표시가 필요하다. 그 Keeper의 Fusion run을 직접 읽는 선언은 표시 없이 그 Keeper 권한으로 붙는다.
+한 Keeper만 읽는 선언도 표시가 필요하다. 웹훅이 그 Keeper의 신원을 쓰거나, 그 Keeper만 읽는 위층 Lane 출력을 읽는 선언이다.
 표시가 있는 파일은 운영자 것이다. Keeper나 인증 없는 호출자는 그 파일을 덮어써 저장하거나 Detach로 지울 수 없다.
 표시를 지우면 다음 reconcile에서 host process가 멈춘다. 같은 바퀴에 선언을 적용하지 못해도 멈춘다.
 기존 browser 선언은 setup이 수정하지 않는다. setup 출력에 표시된 파일을 검토한 뒤 운영자가 필요한 표시를 추가한다.

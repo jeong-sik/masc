@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import JZZ from 'jzz'
 import midiFiles from 'jzz-midi-smf'
-import { importMidiSource, exportMidiSource, midiSourcePattern, midiSourceHarmony, midiSourceInfo, editMidiSourceNote, editMidiSourceNotes } from '../midi-source.mjs'
+import { importMidiSource, exportMidiSource, midiSourcePattern, midiSourceInfo, editMidiSourceNote, editMidiSourceNotes } from '../midi-source.mjs'
 midiFiles(JZZ)
 const chunk = (type, data, little = false) => {
   const header = Buffer.alloc(8); header.write(type)
@@ -43,7 +43,6 @@ test('import, JSON save/reopen, harmony and note edits retain an expressive perf
   const before = midiSourcePattern(reopened)
   assert.equal(before.seconds, 1.5)
   assert.equal(before.notes.length, 3)
-  assert.ok(midiSourceHarmony(reopened, 0.25).candidates.includes('CM'))
   assert.deepEqual(before.notes.map(n => n.durationSeconds), [.5,.5,.5])
   const changed = editMidiSourceNote(reopened, { id: before.notes[0].id, pitch: 62, velocity: 111, start: 240, duration: 480 })
   const output = exportMidiSource(changed), reparsed = importMidiSource(output)

@@ -101,12 +101,16 @@ let standing ~keeper_name ~chat_writer route : Patchbay_runtime.connector_standi
 ;;
 
 (* The outbound text and a description of each block and file. *)
-let draft_of_reply ({ text; blocks; files } : Keeper_chat_slack.outgoing_reply) =
+let draft_of_reply ({ text; blocks; files; unavailable_files; stage = _ } : Keeper_chat_slack.outgoing_reply) =
   let file ({ filename; title; content_type; size_bytes; stand_in } : Keeper_chat_slack.outgoing_file) =
     Keeper_chat_review.File
       { name = Some filename; title; media_type = content_type; bytes = size_bytes; stand_in }
   in
-  let parts = List.map file files @ List.map (fun block -> Keeper_chat_review.Block block) blocks in
+  let parts =
+    List.map file files
+    @ List.init unavailable_files (fun _ -> Keeper_chat_review.Unavailable)
+    @ List.map (fun block -> Keeper_chat_review.Block block) blocks
+  in
   Keeper_chat_review.draft ~private_refs:[] ~text ~parts
 ;;
 
@@ -130,7 +134,7 @@ let held_detail = function
 ;;
 
 let release_draft ~ground ~config ~keeper_name ~chat_writer ~operation_id
-    ~message ~route ~tell =
+    ~message ~route =
   match selection ~chat_writer ~route with
   | None -> None
   | Some (writer, required) ->
@@ -139,15 +143,9 @@ let release_draft ~ground ~config ~keeper_name ~chat_writer ~operation_id
       else Patchbay_runtime.guards_connector_answer ~config ~keeper_name ~writer
     in
     let standing () = standing ~keeper_name ~chat_writer route in
-    let refuse held =
-      (match standing () with
-       | Patchbay_runtime.Connector_let_in -> tell answer_not_sent_notice
-       | Connector_unread | Connector_let_out -> ());
-      Error (held_detail held)
-    in
     match guarded with
     | Ok false -> None
-    | Error shut -> Some (fun ~draft:_ -> refuse (Connector_answer_path_shut shut))
+    | Error shut -> Some (fun ~draft:_ -> Error (held_detail (Connector_answer_path_shut shut)))
     | Ok true ->
       Some
         (fun ~draft ->
@@ -156,12 +154,22 @@ let release_draft ~ground ~config ~keeper_name ~chat_writer ~operation_id
                ~writer ~operation_id ~event:(Keeper_chat_review.text message) ~draft ~standing
            with
            | Ok () -> Ok ()
-           | Error held -> refuse held)
+           | Error held -> Error (held_detail held))
 ;;
 
 let release_answer ~ground ~config ~keeper_name ~chat_writer ~operation_id
     ~message ~route ~tell =
   release_draft ~ground ~config ~keeper_name ~chat_writer ~operation_id
-    ~message ~route ~tell
-  |> Option.map (fun release reply -> release ~draft:(draft_of_reply reply))
+    ~message ~route
+  |> Option.map (fun release (reply : Keeper_chat_slack.outgoing_reply) ->
+       match release ~draft:(draft_of_reply reply) with
+       | Ok () -> Ok ()
+       | Error _ as held ->
+         (* A review can suspend. Check the writer again before queuing
+            a private notice. Only the host sees the delivery stage. *)
+         (match standing ~keeper_name ~chat_writer route with
+          | Patchbay_runtime.Connector_let_in ->
+            tell (Keeper_chat_run_signal.withheld_notice reply.stage)
+          | Connector_unread | Connector_let_out -> ());
+         held)
 ;;

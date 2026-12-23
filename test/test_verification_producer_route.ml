@@ -168,7 +168,7 @@ let assert_recorded review =
     check bool "cannot dispatch a file tool" false (Tool_result.is_success result))
     ["tool_read_file"; "tool_search_files"];
   List.iter (fun name -> check bool name true (List.mem name names))
-    ["masc_web_fetch"; "keeper_artifact_read"; "masc_board_post_get"; "masc_fusion_status"]
+    ["masc_web_fetch"; "keeper_artifact_read"; "masc_board_post_get"]
 ;;
 
 let review_recovery = with_task (fun config ->

@@ -32,31 +32,11 @@ let compose_prompt ~question ~panel =
     ; "panel_answers", answers
     ; "output_contract", output_contract () ]
 
-(* REFINE 위상의 2차 심판 프롬프트. [compose_prompt]와 동일한 untrusted-content 방어
-   (escape + <question>/<panel_answers> 태그)에 더해, 1차 심판 종합을 <prior_synthesis>
-   블록으로 lossless 제공한다([render_prior_synthesis] = 7필드 + 닫힌 합 decision 전부 보존,
-   resolved_answer로 collapse하지 않음). prior synthesis도 모델 생성물이라 escape 대상이다.
-   2차 심판은 패널 증거에 비추어 1차 종합을 비판적으로 재검토해 개선본을 *같은* JSON으로
-   낸다 — synthesis_as_panel 같은 가짜 panel_answer 날조 없이(B2 회피). 순수 — 테스트 가능. *)
-let compose_refine_prompt ~question ~panel ~prior =
-  let answers =
-    Fusion_types.answered_of panel
-    |> List.map (fun (a : Fusion_types.panel_answer) ->
-           Printf.sprintf "<panel model=\"%s\">%s</panel>"
-             (String_util.escape_xml a.model)
-             (String_util.escape_xml a.answer))
-    |> String.concat "\n"
-  in
-  render_instruction Prompt_names.fusion_judge_refine
-    [ "question", String_util.escape_xml question
-    ; "panel_answers", answers
-    ; "prior_synthesis", String_util.escape_xml (Fusion_types.render_prior_synthesis prior)
-    ; "output_contract", output_contract () ]
-
-(* JOJ(judge-of-judges) meta 심판 프롬프트. [compose_refine_prompt]와 동형이되
-   1개가 아니라 N개 1차 종합을 [<judge id="...">] 블록으로 각각 lossless 렌더한다([priors]는
-   (정체성, synthesis) 쌍 — id로 어느 1차 심판인지 attribute). meta 심판은 N개 종합을 패널
-   증거에 비추어 reconcile해 하나의 개선본을 *같은* JSON으로 낸다. id/종합 모두 모델 생성물이라
+(* JOJ(judge-of-judges) meta 심판 프롬프트. [compose_prompt]의 질문+패널 블록에 더해,
+   앞 심판들의 종합을 [<judge id="...">] 블록으로 각각 lossless 렌더한다([priors]는
+   (정체성, synthesis) 쌍 — id로 어느 심판인지 attribute). [render_prior_synthesis]가
+   7필드 + 닫힌 합 decision 을 모두 보존한다. meta 심판은 그 종합들을 패널 증거에 비추어
+   reconcile해 하나의 개선본을 *같은* JSON으로 낸다. id/종합 모두 모델 생성물이라
    escape 대상. 순수 — 테스트 가능. *)
 let compose_meta_prompt ~question ~panel ~priors =
   let answers =
@@ -82,9 +62,9 @@ let compose_meta_prompt ~question ~panel ~priors =
     ; "output_contract", output_contract () ]
 
 (* 심판이 응답을 생성한 뒤의 파싱 결과(성공/실패)에 그 호출이 소비한 [usage]를
-   양 분기 모두에 묶는다. 파싱 실패 시 usage를 버리면 orchestrator의 refine degrade
-   경로가 소비 토큰을 0으로 집계해 비용을 undercount한다(적대 리뷰 #22087 §1: 응답은
-   생성됐으나 JSON 파싱 실패 → 토큰은 이미 태움). 순수 — 테스트 가능. *)
+   양 분기 모두에 묶는다. 파싱 실패 시 usage를 버리면 그 심판이 쓴 토큰이 실행
+   합계에서 빠진다(적대 리뷰 #22087 §1: 응답은 생성됐으나 JSON 파싱 실패 → 토큰은
+   이미 태움). 순수 — 테스트 가능. *)
 let attach_usage
     (parsed : (Fusion_types.judge_synthesis, string) result)
     (usage : Fusion_types.usage) :
@@ -265,7 +245,7 @@ let attempt_agent_core ~sw ~net ?max_tokens ?timeout_s ?event_bus ~judge_system_
          ( failure_of_core_error ~runtime_id ~prefix:"judge provider error: " e
          , Fusion_types.zero_usage ))
 
-(* 합성된 프롬프트를 받아 심판 자리를 실행한다. [run]/[run_refine]/[run_meta]가
+(* 합성된 프롬프트를 받아 심판 자리를 실행한다. [run]/[run_meta]가
    서로 다른 [compose_*]로 만든 프롬프트를 넘기는 공유 본체.
 
    [judge_model] 은 자리에 적힌 경로 이름이다(Fusion_seat). 후보를 차례로 시도하고
@@ -361,15 +341,6 @@ let run ~base_dir ~sw ~net ?max_tokens ?timeout_s ~judge_system_prompt ~judge_mo
     result =
   run_composed ~base_dir ~sw ~net ?max_tokens ?timeout_s ~judge_system_prompt ~judge_model
     ~web_tools ~prompt:(compose_prompt ~question ~panel) ?tool_trace
-    ?seat_route ()
-
-let run_refine ~base_dir ~sw ~net ?max_tokens ?timeout_s ~judge_system_prompt ~judge_model
-    ~question ~panel ~prior ~web_tools ?tool_trace ?seat_route () :
-    ( Fusion_types.judge_synthesis * Fusion_types.usage
-    , Fusion_types.judge_failure * Fusion_types.usage )
-    result =
-  run_composed ~base_dir ~sw ~net ?max_tokens ?timeout_s ~judge_system_prompt ~judge_model
-    ~web_tools ~prompt:(compose_refine_prompt ~question ~panel ~prior) ?tool_trace
     ?seat_route ()
 
 let run_meta ~base_dir ~sw ~net ?max_tokens ?timeout_s ~judge_system_prompt ~judge_model

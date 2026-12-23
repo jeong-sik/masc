@@ -183,8 +183,8 @@ let catalog_rows : (string * Keeper_access_scope.column * metadata) list =
   [
     (* Physically removed: masc_interrupt, masc_approve, masc_reject,
        masc_pending_interrupts, masc_branch (masc-checkpoint CLI removed,
-       #4709/#4734), operator_judgment_latest, hat_wear, hat_status,
-       encryption_*, generate_key, tempo*, cost_log, cost_report (#4709/#4757). *)
+       #4709/#4734), hat_wear, hat_status, encryption_*,
+       generate_key, tempo*, cost_log, cost_report (#4709/#4757). *)
     (* Explicit execution metadata for registered tools. *)
     ("masc_status", No_keeper, read_state_tool);
     ("masc_tasks", No_keeper, read_state_tool);
@@ -349,9 +349,6 @@ let catalog_rows : (string * Keeper_access_scope.column * metadata) list =
         "Keeper code-query runtime tool; it asks the turn's language server, so it is \
          callable from a keeper and hidden from the public MCP schema surface."
         read_state_tool );
-    ("masc_fusion", Own_keepers, broadcast_tool);
-    ("masc_fusion_status", Own_keepers, read_state_tool);
-    ("masc_fusion_decision", Own_keepers, broadcast_tool);
     ("masc_wiki_list", No_keeper, read_state_tool);
     ("masc_wiki_read", No_keeper, read_state_tool);
     ("masc_wiki_create", No_keeper, broadcast_tool);

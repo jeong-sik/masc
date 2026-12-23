@@ -15,7 +15,6 @@ let board_attention (stimulus : Q.stimulus) =
   | Q.Board_attention attention -> Some attention
   | Q.Board_routing_pending _ | Q.Board_signal _
   | Q.Bootstrap
-  | Q.Fusion_completed _
   | Q.Schedule_due _
   | Q.Connector_attention _
   | Q.Hitl_resolved _

@@ -229,7 +229,20 @@ path = "/nowhere/no-such-key"
 let test_passed_over_account_refused exe () = with_workspace (fun root ->
   write_runtime_config root unread_key_runtime_toml;
   let output = refuses "an account boot goes past is refused" (run_helper exe root []) in
-  reports output "providers.openai-responses.credentials")
+  reports output "providers.openai-responses.credentials";
+  write_runtime_config root
+    (seed ()
+     ^ {|
+[providers.unused]
+protocol = "openai-compatible-http"
+endpoint = "https://api.openai.com"
+[providers.unused.credentials]
+type = "file"
+path = "/nowhere/no-such-key"
+[models.unused]
+[unused.unused]
+|});
+  ignore (passes "an account nobody calls is no reason to refuse" (run_helper exe root [])))
 
 (* Boot writes this build's runtime.toml where it is missing unless seeding is
    off, so absence alone refuses nothing. *)

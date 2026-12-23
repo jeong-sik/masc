@@ -92,7 +92,7 @@ let assignment_references (assignments : (string * string) list) =
 let media_override_references ~dropped_bindings (media : Runtime_schema.media_overrides) =
   let of_opt key runtime_id =
     match runtime_id, Option.bind runtime_id (Fun.flip List.assoc_opt dropped_bindings) with
-    | None, (Some _ | None) | Some _, Some Passed_over -> []
+    | None, (Some _ | None) | Some _, Some (Passed_over | Account_unread _) -> []
     | ( Some id
       , ( Some
             ( Binding_disabled | Provider_disabled _ | Provider_not_declared _
@@ -112,11 +112,11 @@ let media_override_references ~dropped_bindings (media : Runtime_schema.media_ov
 (* Whether a lane walks on without the candidate, as an exact-output lane does
    with such a slot. The operator turned its binding or provider off, a choice
    written down in runtime.toml, or this server came up past the step that asks
-   for it. Every other reason a binding has no runtime is a typo or a
-   declaration the loader refuses. *)
+   for it or past its account. Every other reason a binding has no runtime is a
+   typo or a declaration the loader refuses. *)
 let walked_past ~(dropped_bindings : (string * drop_reason) list) id =
   match List.assoc_opt id dropped_bindings with
-  | Some (Binding_disabled | Provider_disabled _ | Passed_over) -> true
+  | Some (Binding_disabled | Provider_disabled _ | Passed_over | Account_unread _) -> true
   | Some
       ( Provider_not_declared _ | Model_not_declared _ | Catalog_provider_refused _
       | Execution_unbuildable _ )

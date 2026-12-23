@@ -35,7 +35,13 @@
       71-character id is shown.
     - The working state is the [working_state] of a [Committed] line, [null]
       after a [Started] one.
-    - A unit is named [u1 … uK] in the order given. It shows its [kind]
+    - A turn with no item and no missing part is not shown: its unit holds
+      nothing an answer could rest on. The commit passes it with the rest.
+      The width narrows by the units that hold items (§7.6), so a run of them
+      would keep the question as large however narrow the ask is. One whose
+      outcome is [save_failed] or [stale_save] is shown all the same: the
+      outcome says what became of its messages.
+    - A unit is named [u1 … uK] in the order shown. It shows its [kind]
       ([turn] or [reset]), [closed_at] and its [missing] parts with their
       sizes. A turn also shows its id (the offset of its [Opened] line),
       [runtime], [outcome], the Task as admitted with each Goal's shown

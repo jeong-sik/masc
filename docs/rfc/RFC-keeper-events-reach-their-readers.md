@@ -289,7 +289,6 @@ val broadcast_presence : about:About.t -> Yojson.Safe.t -> unit
 - 다시 보내기는 그 `may_read` 를 `replay_after_for_session` 에 넘긴다(`lib/server/server_account_dashboard_bridge.ml:316`).
 - Keeper 사건 이름 9개 목록과 `event_keeper_name_of` 를 지운다. `operator_*` 이름 목록도 주제로 바뀐다.
 - `Workspace` 사건은 지금 목록을 그대로 쓴다. 목록에 없는 이름은 계속 버린다. 보내는 곳이 없는 세 이름(§1.6)은 목록에서 지운다.
-- `fusion_run_status` 는 모두에게 가던 것이 그 Keeper 를 읽는 사람에게만 간다.
 - 주인은 지금 못 받던 16종과 `agent_core:*` 를 받는다(§6-2). 승인 사건은 §6-3 을 따른다.
 - 대시보드는 사건 `type` 으로 topic 을 나눠, 그 topic 을 구독한 곳에만 넘긴다(`dashboard/src/core/observer.ts:285`). 모든 사건을 받는 구독자가 새 이름을 어떻게 다루는지는 층 3 에서 확인한다.
 
@@ -346,12 +345,6 @@ val broadcast_presence : about:About.t -> Yojson.Safe.t -> unit
   - 셸 출력(`/api/v1/dashboard/execute-output/:keeper`, `lib/server/server_routes_http_routes_dashboard.ml:146`).
 - 도구 결과에 비밀값이 섞이면 풀 전체가 본다. 설정 주석, 사람 Keeper 스위치 설명, changelog 에 이것을 적는다.
 - Keeper composite 의 `secret_projection` 도 같은 판정을 따른다. 이 칸은 비밀값 없이 env 이름과 비밀 폴더·파일 mount 경로를 싣는다(`lib/keeper/keeper_secret_projection.ml:420`). 운영자가 정했다(2026-12-04).
-- fusion run 목록과 상세(`/api/v1/dashboard/fusion-runs`)도 같은 판정을 따른다. 운영자가 정했다(2026-12-04).
-  - 부른 사람이 `Private_read` 로 읽지 못하는 Keeper 의 run 은 목록에 없다.
-  - 그런 run 의 상세는 registry 에 없는 run 과 같은 404 로 답한다. 보드 기록은 붙이지 않는다(`lib/server/server_dashboard_fusion_run_projection.ml`).
-  - 목록도 registry 에 남은 run 의 보드 기록을 지난 기록으로 싣지 않는다. 그래서 목록과 상세가 같은 답을 한다.
-  - registry 에 없는 지난 run 의 보드 기록은 보드 규칙을 따른다.
-  - 목록의 replay 수(읽은 줄, 깨진 줄, 버린 run)는 모든 Keeper 를 합친 수다. Keeper 의 내용이 없어서 모두에게 그대로 보인다.
 
 #### 운영자 Keeper — 설치 설정
 
@@ -501,16 +494,15 @@ val broadcast_presence : about:About.t -> Yojson.Safe.t -> unit
 | `Resolves_keeper` | wake 대상에 `Private_mutate` | `masc_schedule_cancel`, `masc_schedule_note_add` |
 | `Resolves_keeper` | 멈출 Keeper 마다 `Sandbox_or_stop`. 이름 없이 모두를 멈추는 꼴도 Keeper 마다 판정하고, 하나라도 거짓이면 거절한다 | `masc_keeper_sandbox_stop` |
 | `Resolves_keeper` | 실행할 행동마다. 메시지는 `Private_mutate`, 진단은 `Private_read` 다. 복구는 Keeper 를 내렸다 다시 켜므로 `masc_keeper_up` 처럼 `Operator_admin` 이다 | `masc_operator_confirm` |
-| `Resolves_keeper` | 인스턴스가 사람 Keeper 의 fusion run 에 묶였으면 그 Keeper 에 판정한다(D6). 읽는 도구는 `Private_read`, 움직이는 도구는 `Private_mutate` 다 | 읽기: `masc_lane_observe`, `masc_lane_action_status`, `masc_lane_updates`. 움직이기: `masc_lane_attach`, `masc_lane_detach`, `masc_lane_act`, `masc_schedule_lane_act_create`, `masc_schedule_lane_act_update` |
+| `Resolves_keeper` | 사람 Keeper 한 명만 읽는 인스턴스면 그 Keeper 에 판정한다(D6). 읽는 도구는 `Private_read`, 움직이는 도구는 `Private_mutate` 다 | 읽기: `masc_lane_observe`, `masc_lane_action_status`, `masc_lane_updates`. 움직이기: `masc_lane_attach`, `masc_lane_detach`, `masc_lane_act`, `masc_schedule_lane_act_create`, `masc_schedule_lane_act_update` |
 | `Carries_keepers` | 못 읽는 Keeper 의 행을 뺀다(`Private_read`) | `masc_keeper_waiting_inventory`, `masc_schedule_list`, `masc_lane_inspect`·`masc_lane_slice` 의 인스턴스 행, world memory 의 claims·facts·log resource |
-| `Carries_keepers` | 행은 남기고 원문 칸을 뺀다(`Private_read`) | `masc_keeper_status`: 도는지, 언제 돌았는지, 어떻게 맞췄는지만 답하고 뺀 칸의 이름을 `withheld` 로 알린다. 원문이 실리는 칸이 여럿이고 늘어나서, 뺄 칸이 아니라 남길 칸을 적는다. `/api/v1/gate/keeper-status`·`/api/v1/gate/keeper-sandbox-status` 도 같은 답이다. `masc://events` 의 fusion 결정 `reason` |
+| `Carries_keepers` | 행은 남기고 원문 칸을 뺀다(`Private_read`) | `masc_keeper_status`: 도는지, 언제 돌았는지, 어떻게 맞췄는지만 답하고 뺀 칸의 이름을 `withheld` 로 알린다. 원문이 실리는 칸이 여럿이고 늘어나서, 뺄 칸이 아니라 남길 칸을 적는다. `/api/v1/gate/keeper-status`·`/api/v1/gate/keeper-sandbox-status` 도 같은 답이다 |
 | `Carries_keepers` | 행은 남기고 설정·호스트 경로 칸을 뺀다(`Sandbox_or_stop`) | `masc_keeper_audit`, `masc_keeper_status` 의 `sandbox_live`·`execution_context`·`history_internal`·`evidence_dir` |
 | `Carries_keepers` | 선물은 막지 않는다. 받는 Keeper 를 못 읽으면 답에서 그 잔액(`to_balance_milli`)을 뺀다(`Private_read`) | `keeper_candle_gift` |
 
 - `masc_keeper_waiting_inventory` 의 운영자 확인 행은 `CanAdmin` 을 가진 자격만 싣는다. 확인 도구가 `CanAdmin` 이라서다.
 - `masc_keeper_status`·`masc_keeper_audit` 의 `name`(·`names`)은 고르는 인자가 아니라 거르는 인자다. executor 는 이 이름으로 부름 전체를 거절하지 않는다.
 - `masc_keeper_delegate_*` 는 지금도 맡긴 사람만 자기 일을 본다. D7 의 판정은 그 위에 더한다.
-- `masc://events` 의 fusion 결정은 fusion run 목록과 같은 규칙을 따른다(D6).
 
 #### 운영자 Keeper 를 다루는 PAT 효과
 
@@ -668,7 +660,7 @@ val broadcast_presence : about:About.t -> Yojson.Safe.t -> unit
 | 2 | 보내는 곳이 모두 주제를 단다. 옛 보내기 함수와 옛 훅 타입을 지운다. 데이터셋 사건이 주제를 고른다 | `Sse.broadcast*` 를 부르는 41개 파일과 훅을 부르는 곳 | `test/test_server_login_http.ml` 의 Observer·Presence 세션 시험 |
 | 3 | 브리지가 주제로 거른다. 이름 목록, `event_keeper_name_of`, `Account_observers` 를 지운다 | `lib/sse.{ml,mli}`, 브리지, 사람 Keeper 미리보기 턴 | `check_sse` 표 |
 | 4 | 운영 보기는 운영자 Keeper 행에만 사적인 칸을 싣는다. 실행 화면 행은 싣지 않는다(D5) | `lib/operator/operator_view_private_fields.{ml,mli}`(새 파일), `lib/operator/operator_control_snapshot.ml`, `lib/operator/operator_control_snapshot_tool_audit.{ml,mli}`, `lib/dashboard/dashboard_execution_builders.ml` | `test/test_server_dashboard_operator_snapshot_flow.ml`(Admin 의 `/api/v1/operator` 와 SSE 로 내는 요약), `test/test_dashboard_continuity_briefs.ml`(실행 화면 행) |
-| 5 | 공유 풀 판정과 운영자 Keeper 설정. `check_keeper_access` 가 범위마다 풀을 본다. fusion run 목록과 상세도 run 의 Keeper 로 거른다. `[keeper_readers] operator_keepers` 를 runtime 설정과 같이 싣고 저장할 때 검사한다(D6) | `lib/server/server_auth_context.{ml,mli}`, `lib/auth_gate.mli`(`holds` 내보내기), `config/runtime.toml`, 설정 모듈 `lib/runtime/runtime_keeper_readers.{ml,mli}`, `lib/runtime/runtime_toml.ml`(읽기와 저장 검사), `lib/runtime/runtime.ml`(실린 값), `lib/server/server_dashboard_fusion_run_projection.ml` | `test/test_dashboard_fusion_run_projection.ml`(fusion run) |
+| 5 | 공유 풀 판정과 운영자 Keeper 설정. `check_keeper_access` 가 범위마다 풀을 본다. `[keeper_readers] operator_keepers` 를 runtime 설정과 같이 싣고 저장할 때 검사한다(D6) | `lib/server/server_auth_context.{ml,mli}`, `lib/auth_gate.mli`(`holds` 내보내기), `config/runtime.toml`, 설정 모듈 `lib/runtime/runtime_keeper_readers.{ml,mli}`, `lib/runtime/runtime_toml.ml`(읽기와 저장 검사), `lib/runtime/runtime.ml`(실린 값) | — |
 | 6 | 사람 Keeper 스위치. Keeper 기록의 `readers`, `Readers_set` 사건, 주인이 쓰는 HTTP·MCP·대시보드 길, 주인 상태 판정(D6) | `lib/auth/authz_keeper_event.{ml,mli}`, `lib/auth/authz_keeper_state.{ml,mli}`, `lib/auth/authz_keeper.{ml,mli}`, `lib/server/server_auth_context.ml`, `lib/auth_preview_keeper.ml`, `lib/server/server_person_mcp.ml`, 대시보드 개인 Keeper 화면 | `test/test_authz_state.ml`(주인만 쓴다), `test/test_server_login_http.ml`(MCP 도구와 HTTP 길), `test/test_dashboard_execute_output.ml`(주인이 빼면 셸 출력 스트림이 닫힌다) |
 | 7 | PAT 효과 `Manage_operator_keeper`. 판정은 범위가 이 효과를 이름으로 적었을 때만 센다. PAT 를 만드는 길은 Admin 세션에만 이 효과를 준다. `check_keeper_access` 가 운영자 Keeper 에서 이 효과를 Admin 세션처럼 본다. `masc mcp-config` 가 이 효과를 넣는다. 대시보드 토큰 목록이 새 라벨을 읽는다(D7) | `lib/auth/authz_types.{ml,mli}`, `lib/auth/authz_scope_body.ml`, `lib/auth/login_pat_routes.ml`, `lib/auth/authz_local_operator.{ml,mli}`, `lib/server/server_auth_context.ml`, `dashboard/src/accounts/tokens-wire.ts` | PAT 발급(Admin 세션만 이 효과), `all` PAT 에는 효과가 없다, 효과를 든 PAT 와 효과 없는 PAT 의 판정, 주인을 Member 로 내린 뒤의 판정, `Manage_own_keeper` 가 없는 PAT 의 턴을 chat/stream 과 AG-UI 가 거절한다 |
 | 8a | 범위 타입은 도구 목록 아래의 작은 라이브러리 `masc.keeper_access_scope` 에, 부른 쪽 값 넷과 판정은 `masc` 의 `Keeper_access` 에 둔다. `Auth_gate.role_of` 를 내보낸다. HTTP 길은 그대로 `Server_auth_context` 로 묻는다(D7) | `lib/keeper_access_scope/`, `lib/keeper_access.{ml,mli}`, `lib/auth_gate.mli`, `lib/dune`, `lib/server/server_auth_context.{ml,mli}`, `lib/server/server_auth_gate_wrappers.ml` | 없음 |
@@ -682,7 +674,7 @@ val broadcast_presence : about:About.t -> Yojson.Safe.t -> unit
 
 - 층 2 의 세션 시험은 고치기 전 코드에서 먼저 돌린다. 실패한 hosted run 을 PR 본문에 적고 나서 고친다.
 - 층 2 는 41개 파일과 훅을 부르는 곳을 바꾼다. 대부분 `~about:Workspace` 한 줄이다. 훅 타입을 바꾸면 컴파일러가 훅을 부르는 곳을 모두 짚는다.
-- 주제를 잘못 고른 곳(Keeper 사건에 `Workspace`)은 컴파일러가 못 잡는다. 층 2 의 세션 시험이 대표 사건 다섯을 본다. 채팅 행, 승인 대기, 데이터셋 사건, `fusion_run_status`, `operator_snapshot` 이다. 나머지는 리뷰가 본다.
+- 주제를 잘못 고른 곳(Keeper 사건에 `Workspace`)은 컴파일러가 못 잡는다. 층 2 의 세션 시험이 대표 사건 넷을 본다. 채팅 행, 승인 대기, 데이터셋 사건, `operator_snapshot` 이다. 나머지는 리뷰가 본다.
 
 ## 5. 운영자에게 보이는 변화
 
@@ -752,7 +744,7 @@ val broadcast_presence : about:About.t -> Yojson.Safe.t -> unit
   - 한 세션의 함수가 멈춰 있어도 다른 세션이 사건을 받는지 본다. 함수가 잠금 밖에서 불린다는 시험이다.
   - 훅으로 보낸 사건도 주제대로 가는지 본다.
 - HTTP: Admin, 주인, Member 를 만든다. 각자 `/mcp?sse_kind=observer`(MCP 세션 id 없이, 그리고 붙여서), `/ag-ui/events`, `/events/presence` 를 연다.
-  - 주인 `kp-` Keeper 의 채팅 행, 승인 대기, `fusion_run_status`, 그 Keeper 범위의 데이터셋 사건을 보낸다. 주인만 받아야 한다.
+  - 주인 `kp-` Keeper 의 채팅 행, 승인 대기, 그 Keeper 범위의 데이터셋 사건을 보낸다. 주인만 받아야 한다.
   - 운영자 Keeper 사건과 `operator_snapshot` 은 Admin 쿠키 세션만 받아야 한다.
   - 끊었다가 Last-Event-ID 로 다시 붙은 세션도 같은 결과여야 한다.
   - 연결한 채로 Admin 을 Worker 로 내린다. 그 세션은 다음 운영자 Keeper 사건과 `operator_snapshot` 을 받지 않아야 한다(D2).
@@ -769,7 +761,7 @@ val broadcast_presence : about:About.t -> Yojson.Safe.t -> unit
   - Admin 이 남의 사람 Keeper 의 `Readers_set` 을 쓰면 거절된다. 꺼진 주인이 쓴 것도 거절된다.
   - 주인 계정이 꺼지면 넣어 둔 Keeper 도 풀에서 빠진다.
   - 사건 길(층 1~3 뒤): 연결한 채로 설정을 끄거나 주인이 빼면, 풀의 세션은 그 Keeper 의 다음 사건을 받지 않는다.
-- 브리지: `check_sse` 표에 `keeper_row_changed`, `fusion_run_status`, Keeper 범위 데이터셋 줄을 더한다. 실시간과 다시 연결 모두 주인만 받는지 본다.
+- 브리지: `check_sse` 표에 `keeper_row_changed`, Keeper 범위 데이터셋 줄을 더한다. 실시간과 다시 연결 모두 주인만 받는지 본다.
 - 실측(골라서 한다): 계정 둘인 scratch 서버에서 Member PAT 로 세 길을 연다. 다른 사람 Keeper 가 턴을 도는 동안 받은 Keeper 사건 수를 센다. 고치기 전과 뒤를 둘 다 적는다.
 
 - MCP(D7). 시험은 고침과 같은 PR 로 낸다. 시험만 담은 커밋에서 먼저 돌려 실패한 run 을 남기고, PR 본문에는 그 run 링크를 적는다.

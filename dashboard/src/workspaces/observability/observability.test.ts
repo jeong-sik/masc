@@ -11,8 +11,14 @@ import { resetShellStateForTests, viewportWidth } from '../../shell/shell-state'
 import { TopBar } from '../../shell/top-bar'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { parseGraphqlRequest } from '../../test-support/graphql-request'
+import { routed } from '../../test-support/routed-screen'
 import { WORKSPACE_LOADERS } from '../registry'
-import type { SubroutePreloadCause } from '../types'
+import type { SubroutePreloadCause, WorkspaceViewProps } from '../types'
+import { observabilityViews } from './subroutes'
+
+// Load only the runtime code before timing interactions. Pulse tests below
+// still start their own code and reads through the navigation entry.
+await observabilityViews.runtime.preload()
 
 // One read of each source the Pulse tab reads when it mounts: the Pulse
 // bundle, the Keeper roster of the Quotas line and the verification loop.
@@ -162,13 +168,13 @@ describe('/observability/config under ObservabilityWorkspace', () => {
   it('mounts RuntimeConfigTab and highlights 런타임 L1 and 설정 원문 L2 while keeping 4 L1 tabs', async () => {
     authSession.value = makeSignedInSession({ role: 'admin' })
     navigate(ROUTE.runtimeConfig)
+    const { subroute } = currentRoute.peek()
     const { default: Workspace } = await WORKSPACE_LOADERS.observability.load()
     const view = render(
       h('div', {},
         h(TopBar, {}),
-        h(Workspace, {
-          route: currentRoute.value,
-          subroute: currentRoute.value.subroute,
+        routed<Omit<WorkspaceViewProps, 'route'>>(Workspace, {
+          subroute,
           onNavigate: navigate,
           onInspect: vi.fn(),
         }),
@@ -192,7 +198,11 @@ describe('/observability/config under ObservabilityWorkspace', () => {
 
       fireEvent.click(within(configTabs).getByRole('radio', { name: '실시간 파라미터' }))
       expect(currentRoute.peek()).toEqual(resolveRoute('/observability/config?section=params'))
-      expect(within(configTabs).getByRole('radio', { name: '실시간 파라미터' }).getAttribute('aria-checked')).toBe('true')
+      expect(await within(configTabs).findByRole('radio', { name: '실시간 파라미터', checked: true })).toBeTruthy()
+
+      // Navigate without clicking the control. The address drives the selection too.
+      act(() => navigate(ROUTE.runtimeConfig))
+      expect(await within(configTabs).findByRole('radio', { name: 'runtime.toml', checked: true })).toBeTruthy()
     } finally {
       view.unmount()
     }

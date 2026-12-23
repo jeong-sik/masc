@@ -613,22 +613,6 @@ let add_routes ~sw ~clock router =
                    ~sw ~clock state req reqd body_str
                )
              ) request reqd
-       | Keeper_api.Keeper_post_fusion ->
-           let handle state _actor req reqd =
-             Http.Request.read_body_async reqd (fun body_str ->
-               Keeper_api.handle_keeper_fusion_post state req reqd body_str)
-           in
-           (match keeper_name_of_subpath path with
-            | Some keeper ->
-              Server_auth_gate_wrappers.with_keeper_subpath_auth
-                ~scope:Server_auth_context.Private_mutate
-                ~keeper
-                handle
-                request reqd
-            | None ->
-              Server_auth_gate_wrappers.with_tool_auth ~tool_name:"masc_fusion"
-                (fun state req reqd -> handle state "" req reqd)
-                request reqd)
        | Keeper_api.Keeper_post_operator_note ->
            with_subpath_keeper_or_admin
              ~scope:Server_auth_context.Operator_admin

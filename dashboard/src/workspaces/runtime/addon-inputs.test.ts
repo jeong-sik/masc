@@ -204,9 +204,6 @@ describe('changeBody', () => {
     expect(changeBody({ kind: 'replace_source', sourceId: 'dos', source: { kind: 'dos_capture' }, shown: 'e' })).toEqual({
       kind: 'replace_source', source_id: 'dos', fields: { kind: 'dos_capture' },
     })
-    expect(changeBody({ kind: 'replace_source', sourceId: 'fus', source: { kind: 'fusion_run', runId: 'run-42' }, shown: 'e' })).toEqual({
-      kind: 'replace_source', source_id: 'fus', fields: { kind: 'fusion_run', run_id: 'run-42' },
-    })
     expect(changeBody({
       kind: 'add_source',
       sourceId: 'doc',
@@ -243,7 +240,6 @@ describe('suggestedSourceIdForKind / parseNonNegativeInt / sourceSpecFromEntry',
     expect(suggestedSourceIdForKind('snapshot_file', ['snapshot', 'snapshot-2'])).toBe('snapshot-3')
     expect(suggestedSourceIdForKind('msx_capture', [])).toBe('msx')
     expect(suggestedSourceIdForKind('dos_capture', ['dos'])).toBe('dos-2')
-    expect(suggestedSourceIdForKind('fusion_run', [])).toBe('fusion')
     expect(suggestedSourceIdForKind('browser_document', [])).toBe('browser')
   })
 
@@ -260,7 +256,6 @@ describe('suggestedSourceIdForKind / parseNonNegativeInt / sourceSpecFromEntry',
     const file = {
       sources: [
         { source_id: 'snap', kind: 'snapshot_file', path: '/w/a.json' },
-        { source_id: 'fus', kind: 'fusion_run', run_id: 'r-1' },
         { source_id: 'msx', kind: 'msx_capture' },
         {
           source_id: 'doc',
@@ -276,7 +271,6 @@ describe('suggestedSourceIdForKind / parseNonNegativeInt / sourceSpecFromEntry',
       ],
     }
     expect(sourceSpecFromEntry(fileEntryOf(file, 'snap')!)).toEqual({ kind: 'snapshot_file', path: '/w/a.json' })
-    expect(sourceSpecFromEntry(fileEntryOf(file, 'fus')!)).toEqual({ kind: 'fusion_run', runId: 'r-1' })
     expect(sourceSpecFromEntry(fileEntryOf(file, 'msx')!)).toEqual({ kind: 'msx_capture' })
     expect(sourceSpecFromEntry(fileEntryOf(file, 'doc')!)).toEqual({
       kind: 'browser_document',
@@ -366,23 +360,23 @@ describe('AddonInputsSection (non-lane_output editing & removal)', () => {
     }])
   })
 
-  it('prefills an existing fusion_run row via 편집 and submits replace_source with shown CAS', async () => {
-    const fus = { source_id: 'f1', kind: 'fusion_run', run_id: 'run-old' }
-    const { container, calls } = mountSection([fus])
+  it('prefills an existing snapshot_file row via 편집 and submits replace_source with shown CAS', async () => {
+    const snap = { source_id: 's1', kind: 'snapshot_file', path: '/w/old.json' }
+    const { container, calls } = mountSection([snap])
     const editBtn = container.querySelector<HTMLButtonElement>('[data-testid="addon-source-edit"]')!
     fireEvent.click(editBtn)
-    const runInput = container.querySelector<HTMLInputElement>('input[aria-label="Fusion run_id"]')!
-    expect(runInput.value).toBe('run-old')
+    const pathInput = container.querySelector<HTMLInputElement>('input[aria-label="스냅샷 경로"]')!
+    expect(pathInput.value).toBe('/w/old.json')
     const submit = container.querySelector<HTMLButtonElement>('[data-testid="addon-source-submit"]')!
     expect(submit.textContent?.trim()).toBe('소스 바꾸기')
 
-    fireEvent.input(runInput, { target: { value: 'run-new' } })
+    fireEvent.input(pathInput, { target: { value: '/w/new.json' } })
     await act(async () => { submit.click() })
     expect(calls).toEqual([{
       kind: 'replace_source',
-      sourceId: 'f1',
-      source: { kind: 'fusion_run', runId: 'run-new' },
-      shown: fileEntryOf({ sources: [fus] }, 'f1'),
+      sourceId: 's1',
+      source: { kind: 'snapshot_file', path: '/w/new.json' },
+      shown: fileEntryOf({ sources: [snap] }, 's1'),
     }])
   })
 
@@ -879,7 +873,6 @@ describe('visibilityNarrowingNotice (#57275)', () => {
 
     const sToK = visibilityNarrowingNotice({ kind: 'shared' }, cand({ kind: 'keeper', keeper: 'alpha' }))
     expect(sToK).toContain('alpha')
-    expect(sToK).toContain('fusion_run')
     expect(sToK).toContain('operator_authority = true')
 
     const kToOp = visibilityNarrowingNotice({ kind: 'keeper', keeper: 'alpha' }, cand({ kind: 'operator' }))

@@ -506,8 +506,7 @@ export function parseKeeperEntityTab(value: string | undefined): KeeperEntityTab
 export function resolveRoute(rawInput: string): ResolvedRoute {
   const route = normalizeRawInput(rawInput)
   const path = route.pathname.toLowerCase()
-  const legacyFusion = path === '/fusion'
-    || (path === ROUTE.runtimeLanes && route.query.mode?.toLowerCase() === 'fusion')
+  const legacyFusion = path === ROUTE.runtimeLanes && route.query.mode?.toLowerCase() === 'fusion'
   const { pathname, query } = legacyFusion ? normalizeRawInput(patchbayPath()) : route
   const segments = pathname.split('/').filter(Boolean)
   const head = (segments[0] ?? 'lanes').toLowerCase()

@@ -746,7 +746,7 @@ let test_measurement_evidence_is_an_evidence_reference () =
              (Printf.sprintf "evidence %S was refused: %s" evidence
                 (Goal_measurement.error_to_string error)))
     [ "artifact:reports/cases.json"; "note:seven cases passed in CI"; "board:p-123";
-      "fusion:run-9" ]
+      "task:task-9" ]
 ;;
 
 (* The store is read with the same evidence check: a row whose evidence is

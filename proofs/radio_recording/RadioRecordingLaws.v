@@ -3,8 +3,9 @@
     Models edition compatibility, pure-noise YouTube title repair selection,
     cross-script channel alias classification, candidate evaluation (including
     ISRC verification, preferred-ISRC promotion when the reference has no ISRC,
-    cross-script alias capping to Tier_2, and swapped YouTube credits), and
-    deterministic winner selection over a list of candidate facts.
+    cross-script alias capping to Tier_2, and swapped YouTube credits),
+    deterministic winner selection over a list of candidate facts, and which
+    recording stays when two services name different ISRCs.
 
     Text parsing, Unicode NFKC case-folding, and lexicographic ID ranking stay
     in the OCaml caller; this module owns the pure decision rules. *)
@@ -240,6 +241,13 @@ Inductive isrc_relation :=
 | IR_mismatch
 | IR_preferred_match.
 
+(** Whose channel publishes a video. A catalogue recording has no channel and
+    is [CK_other]. *)
+Inductive channel_kind :=
+| CK_topic
+| CK_artist
+| CK_other.
+
 Record thresholds := {
   th_cross_service_max_delta : nat;
   th_youtube_catalog_max_delta : nat;
@@ -283,7 +291,8 @@ Record candidate_facts := {
   cf_raw_title_match : title_match_facts;
   cf_eff_title_match : option title_match_facts;
   cf_swapped_artist_matches : bool;
-  cf_swapped_title_matches : bool
+  cf_swapped_title_matches : bool;
+  cf_channel : channel_kind
 }.
 
 Record accepted_verdict := {
@@ -294,7 +303,8 @@ Record accepted_verdict := {
   av_artist_evidence : artist_evidence;
   av_title_evidence : title_evidence;
   av_has_isrc : bool;
-  av_preferred_isrc : bool
+  av_preferred_isrc : bool;
+  av_channel : channel_kind
 }.
 
 Inductive evaluation :=
@@ -377,7 +387,8 @@ Definition make_verdict
      av_artist_evidence := ae;
      av_title_evidence := te;
      av_has_isrc := has_isrc;
-     av_preferred_isrc := preferred |}.
+     av_preferred_isrc := preferred;
+     av_channel := cf_channel c |}.
 
 Definition match_non_isrc
     (th : thresholds) (r : reference_facts) (c : candidate_facts) (delta : nat) : evaluation :=
@@ -678,6 +689,13 @@ Definition tier_order (t : match_tier) : nat :=
 Definition pref_order (preferred : bool) : nat :=
   if preferred then 0 else 1.
 
+Definition channel_order (k : channel_kind) : nat :=
+  match k with
+  | CK_topic => 0
+  | CK_artist => 1
+  | CK_other => 2
+  end.
+
 Definition has_isrc_order (has_isrc : bool) : nat :=
   if has_isrc then 0 else 1.
 
@@ -694,13 +712,18 @@ Definition better_or_equal (a b : accepted_verdict) : bool :=
     else if Nat.ltb (av_rank a) (av_rank b) then true
     else if Nat.ltb (av_rank b) (av_rank a) then false
     else
-      let ha := has_isrc_order (av_has_isrc a) in
-      let hb := has_isrc_order (av_has_isrc b) in
-      if Nat.ltb ha hb then true
-      else if Nat.ltb hb ha then false
-      else if Nat.ltb (av_duration_delta_s a) (av_duration_delta_s b) then true
-      else if Nat.ltb (av_duration_delta_s b) (av_duration_delta_s a) then false
-      else Nat.leb (av_id_rank a) (av_id_rank b).
+      let ca := channel_order (av_channel a) in
+      let cb := channel_order (av_channel b) in
+      if Nat.ltb ca cb then true
+      else if Nat.ltb cb ca then false
+      else
+        let ha := has_isrc_order (av_has_isrc a) in
+        let hb := has_isrc_order (av_has_isrc b) in
+        if Nat.ltb ha hb then true
+        else if Nat.ltb hb ha then false
+        else if Nat.ltb (av_duration_delta_s a) (av_duration_delta_s b) then true
+        else if Nat.ltb (av_duration_delta_s b) (av_duration_delta_s a) then false
+        else Nat.leb (av_id_rank a) (av_id_rank b).
 
 Theorem tier_isrc_beats_all_other_tiers :
   forall a b,
@@ -736,17 +759,35 @@ Proof.
   rewrite Nat.ltb_irrefl. simpl. split; reflexivity.
 Qed.
 
+(** Among equally good titles, the artist's "Topic" channel holds the recording
+    itself. A video on another channel can have an intro or an outro. *)
+Theorem topic_channel_breaks_same_rank_tie :
+  forall a b,
+    av_tier a = av_tier b ->
+    av_preferred_isrc a = av_preferred_isrc b ->
+    av_rank a = av_rank b ->
+    av_channel a = CK_topic ->
+    av_channel b <> CK_topic ->
+    better_or_equal a b = true /\ better_or_equal b a = false.
+Proof.
+  intros a b Ht Hp Hr Ha Hb.
+  unfold better_or_equal. rewrite Ht, Hp, Hr, Ha.
+  repeat rewrite Nat.ltb_irrefl.
+  destruct (av_channel b); try contradiction; simpl; split; reflexivity.
+Qed.
+
 Theorem has_isrc_breaks_same_rank_tie :
   forall a b,
     av_tier a = av_tier b ->
     av_preferred_isrc a = av_preferred_isrc b ->
     av_rank a = av_rank b ->
+    av_channel a = av_channel b ->
     av_has_isrc a = true ->
     av_has_isrc b = false ->
     better_or_equal a b = true /\ better_or_equal b a = false.
 Proof.
-  intros a b Ht Hp Hr Ha Hb.
-  unfold better_or_equal. rewrite Ht, Hp, Hr, Ha, Hb.
+  intros a b Ht Hp Hr Hc Ha Hb.
+  unfold better_or_equal. rewrite Ht, Hp, Hr, Hc, Ha, Hb.
   repeat rewrite Nat.ltb_irrefl. simpl. split; reflexivity.
 Qed.
 
@@ -768,6 +809,8 @@ Proof.
   destruct (Nat.ltb (pref_order (av_preferred_isrc b)) (pref_order (av_preferred_isrc a))) eqn:H4; [right; reflexivity|].
   destruct (Nat.ltb (av_rank a) (av_rank b)) eqn:H5; [left; reflexivity|].
   destruct (Nat.ltb (av_rank b) (av_rank a)) eqn:H6; [right; reflexivity|].
+  destruct (Nat.ltb (channel_order (av_channel a)) (channel_order (av_channel b))) eqn:C1; [left; reflexivity|].
+  destruct (Nat.ltb (channel_order (av_channel b)) (channel_order (av_channel a))) eqn:C2; [right; reflexivity|].
   destruct (Nat.ltb (has_isrc_order (av_has_isrc a)) (has_isrc_order (av_has_isrc b))) eqn:H7; [left; reflexivity|].
   destruct (Nat.ltb (has_isrc_order (av_has_isrc b)) (has_isrc_order (av_has_isrc a))) eqn:H8; [right; reflexivity|].
   destruct (Nat.ltb (av_duration_delta_s a) (av_duration_delta_s b)) eqn:H9; [left; reflexivity|].
@@ -808,11 +851,13 @@ Proof.
   intros _ _ Hab2 Hbc2.
   eapply lex_step_trans with (xb := av_rank b); [|exact Hab2|exact Hbc2].
   intros _ _ Hab3 Hbc3.
-  eapply lex_step_trans with (xb := has_isrc_order (av_has_isrc b)); [|exact Hab3|exact Hbc3].
+  eapply lex_step_trans with (xb := channel_order (av_channel b)); [|exact Hab3|exact Hbc3].
   intros _ _ Hab4 Hbc4.
-  eapply lex_step_trans with (xb := av_duration_delta_s b); [|exact Hab4|exact Hbc4].
+  eapply lex_step_trans with (xb := has_isrc_order (av_has_isrc b)); [|exact Hab4|exact Hbc4].
   intros _ _ Hab5 Hbc5.
-  apply Nat.leb_le in Hab5. apply Nat.leb_le in Hbc5. apply Nat.leb_le. lia.
+  eapply lex_step_trans with (xb := av_duration_delta_s b); [|exact Hab5|exact Hbc5].
+  intros _ _ Hab6 Hbc6.
+  apply Nat.leb_le in Hab6. apply Nat.leb_le in Hbc6. apply Nat.leb_le. lia.
 Qed.
 
 Definition better_match (a b : accepted_verdict) : accepted_verdict :=
@@ -893,4 +938,76 @@ Proof.
         congruence.
       * exact (IH w c v Hsel Hin Hdec).
       * discriminate Hsel.
+Qed.
+
+(** ---- Two services that name different ISRCs ---- *)
+
+Inductive pair_choice :=
+| PC_both
+| PC_first
+| PC_second.
+
+(** Each service answered on its own for the same YouTube track. Two ISRCs can
+    still name one recording, because a reissue gets its own. Both stay if they
+    are as long as each other and of the same edition. Otherwise one of them is
+    another recording: the one closer in length to the track stays, and the
+    first on a tie. *)
+Definition settle_pair
+    (th : thresholds) (reference_s first_s second_s : nat) (isrcs_differ : bool)
+    (first_ed second_ed : edition_flags) : pair_choice :=
+  if negb isrcs_differ then PC_both
+  else if Nat.leb (abs_diff first_s second_s) (th_cross_service_max_delta th)
+          && editions_compatible first_ed second_ed then PC_both
+  else if Nat.ltb (abs_diff second_s reference_s) (abs_diff first_s reference_s) then PC_second
+  else PC_first.
+
+Theorem pair_stays_whole_iff :
+  forall th reference_s first_s second_s isrcs_differ first_ed second_ed,
+    settle_pair th reference_s first_s second_s isrcs_differ first_ed second_ed = PC_both <->
+    isrcs_differ = false \/
+    (abs_diff first_s second_s <= th_cross_service_max_delta th /\
+     editions_compatible first_ed second_ed = true).
+Proof.
+  intros th reference_s first_s second_s isrcs_differ first_ed second_ed.
+  unfold settle_pair.
+  destruct isrcs_differ; cbn [negb].
+  - destruct (Nat.leb (abs_diff first_s second_s) (th_cross_service_max_delta th)) eqn:Hlen;
+      destruct (editions_compatible first_ed second_ed) eqn:Hed; cbn [andb].
+    + split; [|reflexivity].
+      intros _. right. split; [apply Nat.leb_le; exact Hlen | reflexivity].
+    + split.
+      * destruct (Nat.ltb (abs_diff second_s reference_s) (abs_diff first_s reference_s));
+          intro H; discriminate H.
+      * intros [H | [_ H]]; discriminate H.
+    + split.
+      * destruct (Nat.ltb (abs_diff second_s reference_s) (abs_diff first_s reference_s));
+          intro H; discriminate H.
+      * intros [H | [H _]]; [discriminate H|].
+        apply Nat.leb_le in H. rewrite H in Hlen. discriminate Hlen.
+    + split.
+      * destruct (Nat.ltb (abs_diff second_s reference_s) (abs_diff first_s reference_s));
+          intro H; discriminate H.
+      * intros [H | [_ H]]; discriminate H.
+  - split; [|reflexivity].
+    intros _. left. reflexivity.
+Qed.
+
+Theorem pair_drops_the_farther_one :
+  forall th reference_s first_s second_s isrcs_differ first_ed second_ed,
+    (settle_pair th reference_s first_s second_s isrcs_differ first_ed second_ed = PC_first ->
+     abs_diff first_s reference_s <= abs_diff second_s reference_s) /\
+    (settle_pair th reference_s first_s second_s isrcs_differ first_ed second_ed = PC_second ->
+     abs_diff second_s reference_s < abs_diff first_s reference_s).
+Proof.
+  intros th reference_s first_s second_s isrcs_differ first_ed second_ed.
+  unfold settle_pair.
+  destruct (negb isrcs_differ); [split; intro H; discriminate H|].
+  destruct (Nat.leb (abs_diff first_s second_s) (th_cross_service_max_delta th)
+            && editions_compatible first_ed second_ed);
+    [split; intro H; discriminate H|].
+  destruct (Nat.ltb (abs_diff second_s reference_s) (abs_diff first_s reference_s)) eqn:Hcmp.
+  - split; [intro H; discriminate H|].
+    intros _. apply Nat.ltb_lt. exact Hcmp.
+  - split; [|intro H; discriminate H].
+    intros _. apply Nat.ltb_ge. exact Hcmp.
 Qed.

@@ -306,6 +306,11 @@ let test_keeper_roster_read_error () =
   Alcotest.(check (list string)) "roster recovers" [] (error_messages (read ()));
   Alcotest.(check (list string)) "node recovers" [] (error_messages (read_node ()))
 
+(* What the roster observed of each listed Keeper. *)
+let observations page =
+  Yojson.Safe.Util.(
+    page |> member "members" |> to_list |> List.map (member "observation"))
+
 let test_keepers_roster_rows_ownership_pagination_and_admin_candle_gate () =
   with_workspace @@ fun ~base_path ~config ->
   Masc_test_rbac_fixture.with_fixture ~base_path ~operator_keepers:[ "alpha" ]
@@ -374,7 +379,7 @@ let test_keepers_roster_rows_ownership_pagination_and_admin_candle_gate () =
             halfLifeHours
             keepers { keeper since amountMilli }
           }
-          keepers {
+          members { observation {
             __typename
             ... on KeeperRosterReady {
               name
@@ -421,7 +426,7 @@ let test_keepers_roster_rows_ownership_pagination_and_admin_candle_gate () =
               candleBalanceMilli
               candleAccountRevision
             }
-          }
+          } }
         }
       }|}
   in
@@ -444,7 +449,7 @@ let test_keepers_roster_rows_ownership_pagination_and_admin_candle_gate () =
   Alcotest.(check string) "admin session receives Candle observation"
     "KeeperCandleOff"
     (page |> member "candle" |> member "__typename" |> to_string);
-  let rows = page |> member "keepers" |> to_list in
+  let rows = observations page in
   let find_row name =
     match
       List.find_opt (fun r -> String.equal (r |> member "name" |> to_string) name)
@@ -514,7 +519,7 @@ let test_keepers_roster_rows_ownership_pagination_and_admin_candle_gate () =
           Alcotest.(check bool) (label ^ " row candleAccountRevision is null")
             true
             (r |> member "candleAccountRevision" = `Null))
-        (cpage |> member "keepers" |> to_list))
+        (observations cpage))
     [ ("worker", worker); ("admin PAT", admin_pat_caller) ];
   (* Pagination, observer-instance epoch binding, and authz_head binding *)
   let page1 =
@@ -829,7 +834,7 @@ let test_keeper_context_observation_measured_estimated_and_missing () =
   let query =
     {|{
         keepers(fresh: true) {
-          keepers {
+          members { observation {
             __typename
             ... on KeeperRosterReady {
               name
@@ -845,13 +850,13 @@ let test_keeper_context_observation_measured_estimated_and_missing () =
                 absoluteTurn
               }
             }
-          }
+          } }
         }
       }|}
   in
   let resp = exec_ok ~config query in
   Alcotest.(check (list string)) "no GraphQL errors" [] (error_messages resp);
-  let rows = resp |> member "data" |> member "keepers" |> member "keepers" |> to_list in
+  let rows = resp |> member "data" |> member "keepers" |> observations in
   let context_of name =
     match
       List.find_opt

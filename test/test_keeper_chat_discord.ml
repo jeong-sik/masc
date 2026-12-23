@@ -3078,6 +3078,25 @@ let test_review_replaces_the_reply_with_a_notice () =
     [ (fun ~draft:_ -> Error "sensitive decision"); (fun ~draft:_ -> failwith "sensitive exception") ]
 ;;
 
+let test_review_distinguishes_the_same_link_at_a_checkpoint () =
+  let test outcome expected =
+    let outcomes, reviews, sent, seen =
+      run_reviewed (fun ~draft:_ -> Error "private refusal")
+        [ reply_started; reviewed_link "private link"
+        ; reply_details ~turn_outcome:outcome ""; run_finished ]
+    in
+    check int "one review" 1 (List.length reviews);
+    check (list string) "only the stage-specific notice" [ expected ] sent;
+    check (list (pair bool bool)) "no answer receipt" [ false, true ] seen;
+    check bool "delivery failed" true
+      (match outcomes with [ Error _ ] -> true | _ -> false)
+  in
+  let interim = Masc.Keeper_chat_run_signal.withheld_notice Intermediate in
+  check bool "different outcomes" false (String.equal interim not_sent);
+  test Masc.Keeper_turn_outcome.Continuation_checkpoint interim;
+  test Masc.Keeper_turn_outcome.No_visible_reply not_sent
+;;
+
 let test_review_only_sees_releasable_content () =
   let events =
     [ [reply_started; reply_text "unsettled "; run_finished]
@@ -3273,6 +3292,8 @@ let () =
     [ ( "release"
       , [ test_case "review the selected reply and its rich content once" `Quick test_one_review_before_the_whole_reply
         ; test_case "refusal and reviewer errors send only a notice" `Quick test_review_replaces_the_reply_with_a_notice
+        ; test_case "the same link may be a checkpoint or the final answer" `Quick
+            test_review_distinguishes_the_same_link_at_a_checkpoint
         ; test_case "no review of drafts, statuses or failures" `Quick test_review_only_sees_releasable_content
         ; test_case "a failed run sends one public notice on the original reply" `Quick test_reviewed_run_failure
         ; test_case "no second notice after an unconfirmed write" `Quick test_review_notice_unconfirmed

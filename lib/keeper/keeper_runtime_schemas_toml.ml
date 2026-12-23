@@ -21,9 +21,6 @@
 
 let schema_of_name = Tool_definition_embedded.schema
 
-let fusion = schema_of_name "masc_fusion"
-let fusion_decision = schema_of_name "masc_fusion_decision"
-let fusion_status = schema_of_name "masc_fusion_status"
 let peer_artifact = schema_of_name "keeper_artifact_transfer"
 let artifact_read = schema_of_name "keeper_artifact_read"
 let artifact_draft = schema_of_name "keeper_artifact_draft"
@@ -52,9 +49,6 @@ let schemas =
   ; identity_resource
   ; skill_publish
   ; skill_update
-  ; fusion
-  ; fusion_decision
-  ; fusion_status
   ; file_list
   ; keeper_analyze_image
   ; keeper_image_read

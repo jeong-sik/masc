@@ -285,7 +285,7 @@ let test_strict_request_codec () =
         (List.map
            (function
              | "source_receipt_kind", _ ->
-               "source_receipt_kind", `String "fusion_terminal"
+               "source_receipt_kind", `String "turn_completed"
              | field -> field)
            fields)
     | _ -> assert false

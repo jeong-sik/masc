@@ -4,7 +4,6 @@
 type stimulus_kind =
   | Board_signal
   | Bootstrap
-  | Fusion_completed  (* Async masc_fusion completion wake *)
   | Schedule_due  (* Scheduled automation due wake for a specific keeper *)
   | Connector_attention
       (* Ambient connector message wake *)

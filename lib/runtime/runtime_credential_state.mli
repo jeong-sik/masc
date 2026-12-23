@@ -30,3 +30,8 @@ val for_standing : t -> Runtime_instance.t list -> Runtime_standing.declared_cre
 (** The state as the standing of the account of these runtimes takes it. An
     account whose home cannot be used is [Client_managed] here and has
     [No_login] there. *)
+
+val why_not_callable : Runtime_instance.t -> string option
+(** Why a request to the runtime could only be refused, in words that name no
+    path: its account gives no key, or its home cannot be used. The key of a
+    person's account is read for each call, so it is never the reason here. *)

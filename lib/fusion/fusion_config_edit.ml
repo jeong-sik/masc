@@ -39,21 +39,13 @@ let operation_of_yojson json =
   let rest = List.remove_assoc "kind" fields in
   match kind with
   | "set_settings" ->
-    let* () =
-      exact_keys ~kind ~keys:[ "enabled"; "default_preset"; "staged_judge_group_size" ] rest
-    in
+    let* () = exact_keys ~kind ~keys:[ "enabled" ] rest in
     let* enabled =
       match List.assoc_opt "enabled" rest with
       | Some (`Bool value) -> Ok value
       | _ -> Error "set_settings.enabled must be a boolean"
     in
-    let* default_preset = string_field ~kind "default_preset" rest in
-    let* staged_judge_group_size =
-      match List.assoc_opt "staged_judge_group_size" rest with
-      | Some (`Int value) -> Ok value
-      | _ -> Error "set_settings.staged_judge_group_size must be an integer"
-    in
-    Ok (Set_settings { Fusion_config_writer.enabled; default_preset; staged_judge_group_size })
+    Ok (Set_settings { Fusion_config_writer.enabled })
   | "upsert_preset" ->
     let* () = exact_keys ~kind ~keys:[ "preset" ] rest in
     let* preset =
@@ -98,7 +90,6 @@ type error =
       ; problem : route_problem
       }
   | Name_invalid of string
-  | Default_preset_deleted of string
   | Edit_refused of Fusion_config_writer.error
   | Fusion_invalid of Fusion_config.config_error list
   | Configuration_rejected of string
@@ -123,7 +114,6 @@ let error_code = function
   | Preset_invalid _ -> "preset_invalid"
   | Route_unresolved _ -> "route_unresolved"
   | Name_invalid _ -> "name_invalid"
-  | Default_preset_deleted _ -> "default_preset_deleted"
   | Edit_refused _ -> "edit_refused"
   | Fusion_invalid _ -> "fusion_invalid"
   | Configuration_rejected _ -> "configuration_rejected"
@@ -141,9 +131,6 @@ let error_message = function
     Printf.sprintf "preset %s names %s, whose catalog entry is missing (%s)" preset route
       detail
   | Name_invalid name -> Printf.sprintf "preset name %S is empty or padded with spaces" name
-  | Default_preset_deleted name ->
-    Printf.sprintf
-      "preset %s is the default of an enabled [fusion]; choose another default first" name
   | Edit_refused error -> Fusion_config_writer.error_message error
   | Fusion_invalid errors ->
     "fusion config invalid: "
@@ -166,7 +153,6 @@ let error_to_yojson error =
              | Route_catalog_missing _ -> "route_catalog_missing") )
       ]
     | Name_invalid name -> [ "preset", `String name ]
-    | Default_preset_deleted name -> [ "preset", `String name ]
     | Fusion_invalid errors ->
       [ "messages", `List (List.map (fun e -> `String (Fusion_config.config_error_message e)) errors) ]
     | Configuration_unavailable _ | Configuration_changed | Edit_refused _
@@ -215,22 +201,6 @@ let refused = function
   | Error error -> raise (Refused (Edit_refused error))
 ;;
 
-(* Deleting the default of an enabled [fusion] would leave a file that does
-   not load. Asked of the file read under the lock. *)
-let delete_checked contents name =
-  match Otoml.Parser.from_string_result contents with
-  | Error detail -> raise (Refused (Configuration_unavailable detail))
-  | Ok toml ->
-    (match
-       ( Otoml.find_result toml Otoml.get_boolean [ Runtime_toml_namespace.(key Fusion); "enabled" ]
-       , Otoml.find_result toml Otoml.get_string [ Runtime_toml_namespace.(key Fusion); "default_preset" ] )
-     with
-     | Ok true, Ok default when String.equal default name ->
-       raise (Refused (Default_preset_deleted name))
-     | (Ok _ | Error _), (Ok _ | Error _) ->
-       refused (Fusion_config_writer.delete_preset contents ~name))
-;;
-
 (* The checks that need no lock, then the edit to run under it. An upsert
    reaches the writer as the preset its validation returned. *)
 let prepare = function
@@ -249,7 +219,8 @@ let prepare = function
     else Error (Name_invalid target)
   | Set_settings settings ->
     Ok (fun contents -> refused (Fusion_config_writer.set_settings contents settings))
-  | Delete_preset name -> Ok (fun contents -> delete_checked contents name)
+  | Delete_preset name ->
+    Ok (fun contents -> refused (Fusion_config_writer.delete_preset contents ~name))
 ;;
 
 let check_fusion text =

@@ -5,8 +5,14 @@ export interface NoteTiming {
   tempos: ReadonlyArray<{ tick: number; bpm: number }>
 }
 
+export interface NoteSound {
+  program: number
+  level: number
+  pan: number
+}
+
 export function studioNotePreview(
-  engine: typeof import('@coderline/alphatab'), channel: number, program: number,
+  engine: typeof import('@coderline/alphatab'), channel: number, { program, level, pan }: NoteSound,
   pitch: number, velocity: number, timing?: NoteTiming,
 ) {
   const file = new engine.midi.MidiFile()
@@ -23,6 +29,8 @@ export function studioNotePreview(
   }
   writer.addTempo(0, initialBpm)
   writer.addProgramChange(0, 0, channel, program)
+  writer.addControlChange(0, 0, channel, engine.midi.ControllerType.VolumeCoarse, level)
+  writer.addControlChange(0, 0, channel, engine.midi.ControllerType.PanCoarse, pan)
   writer.addNote(0, 0, duration, pitch, velocity, channel)
   writer.finishTrack(0, duration)
   return file

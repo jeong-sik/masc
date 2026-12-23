@@ -348,7 +348,7 @@ val startup_degradation_to_yojson :
   exact_slots:exact_slot_degradation ->
   exact_registry_stale:exact_output_registry_stale option ->
   passed_over:Runtime_config_error.order_refusal list ->
-  accounts:(string * Runtime_account_fault.t) list ->
+  accounts:Runtime_account_admission.at_fault list ->
   startup_degradation option ->
   Yojson.Safe.t
 (** The one startup report health, the runtime inventory and the dashboard
@@ -356,7 +356,9 @@ val startup_degradation_to_yojson :
     accounts and the steps the server goes past and the service tables nobody
     reads each make it [degraded]; the gaps, the lanes they empty, the accounts,
     the steps and the tables are listed in every shape, and
-    [status_reasons]/[operator_action_reasons] name every cause present. *)
+    [status_reasons]/[operator_action_reasons] name every cause present. An
+    account at fault that nobody calls is listed with [called = false] and is no
+    cause. *)
 
 val load_list :
   config_path:string
@@ -527,8 +529,7 @@ val init_default_strict : config_path:string -> (unit, string) result
 (** Fail-closed startup entry point: {!init_default} plus the capability check
     on the materialized runtime list. Rejects ([Error]) a binding whose model
     the AGENT_CORE catalog does not carry and whose runtime block declares no
-    capabilities of its own. Used by strict validation callers such as fusion
-    run. *)
+    capabilities of its own. *)
 
 val init_default_strict_report :
   config_path:string -> (unit, strict_init_error) result
@@ -641,10 +642,10 @@ val steps_passed_over : unit -> Runtime_config_error.order_refusal list
     the steps its catalog says cannot run, and the tables of services nobody
     knows. The steps of a job that is off are not here. *)
 
-val accounts_passed_over : unit -> (string * Runtime_account_fault.t) list
-(** The accounts of the loaded file something is wrong with, by provider id.
-    Their runtimes are in {!get_runtimes}. A turn goes past one that nothing can
-    call, and the jobs go past every one. *)
+val accounts_passed_over : unit -> Runtime_account_admission.at_fault list
+(** The accounts of the loaded file something is wrong with. A turn goes past one
+    that nothing can call, and the jobs go past every one. The runtimes of one
+    that is called are in {!get_runtimes}. *)
 
 val startup_report_to_yojson : unit -> Yojson.Safe.t
 (** {!startup_degradation_to_yojson} of the file this server runs on. *)
@@ -1385,8 +1386,6 @@ val rename_runtime_lane :
     What the rename does not reach:
     - A Fusion run already in progress resolves each seat when it reaches it,
       so a rename during the run can fail that run's judge.
-    - Routes passed as Fusion tool arguments are not in runtime.toml and are
-      not rewritten.
     - A rewritten seat line loses its trailing comment, as any value
       {!Fusion_config_writer} rewrites does. *)
 

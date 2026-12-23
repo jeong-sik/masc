@@ -106,9 +106,14 @@ jobs:
         # call the same command again. 3 x (420 s + 30 s kill grace) stays
         # under the 25 min step limit. A first-try success runs one apt-get
         # with the same arguments as before.
+        # apt leaves a mirror when it fails, not when it is slow: three
+        # attempts at 80-165 KB/s from azure.archive.ubuntu.com ended a run
+        # (job 157927171966). After a failed attempt, take that mirror out of
+        # the runner's list when the list names another one.
         timeout-minutes: 25
         run: |
           set -uo pipefail
+          mirrors=/etc/apt/apt-mirrors.txt
           for attempt in 1 2 3; do
             if sudo timeout --kill-after=30 420 apt-get install -y --no-install-recommends poppler-utils ffmpeg imagemagick libreoffice-impress python3-venv; then
               exit 0
@@ -117,6 +122,10 @@ jobs:
             fi
             echo "::warning::apt-get install attempt ${attempt}/3 failed with status ${status}; resuming from cached archives"
             sudo dpkg --configure -a || true
+            if grep -qs 'azure\.archive\.ubuntu\.com' "${mirrors}" && grep -qv 'azure\.archive\.ubuntu\.com' "${mirrors}"; then
+              sudo sed -i '/azure\.archive\.ubuntu\.com/d' "${mirrors}"
+              echo "next attempt uses: $(tr '\n\t' '  ' < "${mirrors}")"
+            fi
           done
           echo "::error::apt-get install did not finish in 3 attempts"
           exit 1

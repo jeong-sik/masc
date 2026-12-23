@@ -146,9 +146,6 @@ val dispatch_patchbay_act :
     [perform] can run. Other actions use the package's original schema. A stopped incarnation is recovered by {!retained_action}. *)
 
 val notify_activity : config:Workspace.config -> activity:Lane_addon_sources.activity -> unit
-val notify_fusion_run : run_id:string -> unit
-(** Capture hints for exact-run bindings against the process-wide Fusion registry.
-    No I/O or package callback; work is carried to the owner domain. *)
 val authorize_retained_read
   :  ?keeper_caller:Keeper_access.caller
   -> bindings:Yojson.Safe.t list

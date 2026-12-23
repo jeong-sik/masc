@@ -90,8 +90,6 @@ type t =
       mention_delivery : Masc_domain.message_mention_delivery;
     }
       (** The existing committed message/delivery notification, without text. *)
-  | Operator_judgment of Operator_judgment.surface
-      (** An exact-workspace judgment append attempt; no decision/action text. *)
 
 val of_event : Sse.external_event -> t option
 (** Validate exact wire names and input identities. Unknown or malformed
@@ -112,8 +110,7 @@ val subscribe :
     Instance and visibility selection belong to {!Sse.subscribe_publication_inputs}.
     Non-external observer publications (Schedule, Goal, pending confirms and
     exports included) use that same exact publication boundary. Coverage gaps
-    additionally use their exact after-append hook. Judgment append attempts
-    and Board-attention ledger attempts use their after-attempt hooks,
-    comparing roots resolved before writing and before subscription. Callbacks
-    are synchronous and must not block or yield. Switch release unsubscribes
-    only this listener. *)
+    additionally use their exact after-append hook. Board-attention ledger
+    attempts use their after-attempt hook, comparing roots resolved before
+    writing and before subscription. Callbacks are synchronous and must not
+    block or yield. Switch release unsubscribes only this listener. *)

@@ -80,7 +80,6 @@ let schedule_occurrence_of_witness (witness : projected_disposition_witness) =
         Occurrence_cancelled ("projected cancellation", Terminal_evidence_recorded)
       | Projected_transfer { to_keeper; _ } -> Occurrence_transferred_to to_keeper
       | Projected_turn_completed
-      | Projected_fusion_terminal
       | Projected_hitl_terminal -> Occurrence_completed Terminal_evidence_recorded
     in
     { occurrence_id = witness.post_id
@@ -100,7 +99,6 @@ let schedule_occurrence_of_witness (witness : projected_disposition_witness) =
   | Source_board_signal
   | Source_board_attention
   | Source_bootstrap
-  | Source_fusion_completed
   | Source_connector_attention
   | Source_hitl_resolved
   | Source_ask_answered

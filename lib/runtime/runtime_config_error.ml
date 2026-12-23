@@ -10,6 +10,7 @@ type drop_reason =
       }
   | Execution_unbuildable of string (* adapter's own reason *)
   | Passed_over
+  | Account_unread of Runtime_account_fault.unread
 
 let string_of_drop_reason = function
   | Binding_disabled -> "binding is disabled by runtime.toml"
@@ -18,6 +19,7 @@ let string_of_drop_reason = function
   | Model_not_declared id -> Printf.sprintf "model not found: %s" id
   | Execution_unbuildable reason -> reason
   | Passed_over -> "the step that asks for it cannot run"
+  | Account_unread why -> Runtime_account_fault.unread_to_string why
   | Catalog_provider_refused { provider_id; catalog_provider; refusal } ->
     Runtime_adapter.catalog_provider_refusal_text ~provider_id ~catalog_provider refusal
 ;;
@@ -160,9 +162,9 @@ type load_failure =
    id happens to be referenced by an assignment, route, or lane. Reporting it
    here — at load, over the whole binding list — is what makes the absence
    visible without a reference to hang the message on (masc#28403).
-   [Binding_disabled], [Provider_disabled], [Execution_unbuildable] and
-   [Passed_over] stay non-fatal: a binding MASC cannot run is excluded rather
-   than fatal. *)
+   [Binding_disabled], [Provider_disabled], [Execution_unbuildable],
+   [Passed_over] and [Account_unread] stay non-fatal: a binding MASC cannot run
+   is excluded rather than fatal. *)
 let dangling_reference_reason = function
   | Provider_not_declared id ->
     Some (Printf.sprintf "names provider %S, which has no [providers.%s] row" id id)
@@ -174,7 +176,8 @@ let dangling_reference_reason = function
      beside it is the same choice made twice, and the loader refuses it rather
      than dropping the binding the operator just opted in. *)
   | Catalog_provider_refused _ as reason -> Some (string_of_drop_reason reason)
-  | Binding_disabled | Provider_disabled _ | Execution_unbuildable _ | Passed_over -> None
+  | Binding_disabled | Provider_disabled _ | Execution_unbuildable _ | Passed_over
+  | Account_unread _ -> None
 ;;
 
 let resolution_of ~(dropped_bindings : (string * drop_reason) list)

@@ -75,7 +75,6 @@ let has_kind kind messages =
    renderer never re-derives semantics from a free string. *)
 type assistant_line =
   | Own_line
-  | Fusion_conclusion
   | Operator_reply of Outside_text_writer.identity
 
 type direct_line_role =
@@ -85,18 +84,15 @@ type direct_line_role =
 
 let direct_line_role_to_label = function
   | User (_ : Outside_text_writer.identity) -> "user"
-  | Assistant (Own_line | Fusion_conclusion | Operator_reply _) -> "assistant"
+  | Assistant (Own_line | Operator_reply _) -> "assistant"
   | Tool_call -> "tool_call"
 
-(* A Fusion run's judgement is an assistant row the host writes into the
-   Keeper's lane (Fusion_sink). An operator's reply is one the Discord reply
-   route writes: the Keeper's account posted it and the operator wrote it, so
-   its writer is on its row as on a user line. The others are the Keeper's own
-   replies and posts. *)
+(* An operator's reply is an assistant row the Discord reply route writes: the
+   Keeper's account posted it and the operator wrote it, so its writer is on
+   its row as on a user line. The others are the Keeper's own replies and
+   posts. *)
 let assistant_line (m : Keeper_chat_store.chat_message) =
   match m.delivery_provenance with
-  | Some { Keeper_chat_delivery_identity.delivery_key = Fusion_run (_ : Keeper_chat_delivery_identity.Request_id.t); transcript_slot = _ } ->
-    Fusion_conclusion
   | Some { Keeper_chat_delivery_identity.delivery_key = Operator_reply (_ : Keeper_chat_delivery_identity.Request_id.t); transcript_slot = _ } ->
     Operator_reply (Keeper_surface_read.user_line_writer m)
   | Some
@@ -167,7 +163,6 @@ let operation_request_id :
   | Operation request_id -> Some request_id
   | Operation_checkpoint _
   | Operation_native _
-  | Fusion_run _
   | Workspace_message _
   | Connector_message _
   | Approval_lifecycle _
@@ -221,7 +216,7 @@ let recent_direct_conversation_of_messages
            let speaker_label =
              match role with
              | Operator_reply _ -> Some operator_reply_label
-             | Own_line | Fusion_conclusion -> None
+             | Own_line -> None
            in
            Some { role = Assistant role; speaker_label; content })
       | Keeper_chat_store.Role.Tool ->
@@ -254,9 +249,8 @@ let collect_recent_direct_conversation
   |> recent_direct_conversation_of_messages ?current_input ?limit
 ;;
 
-(* A user line's writer is on its row. A Fusion judgement keeps no record of
-   what the deliberation read. The Keeper's own lines and tool names add
-   none here: text this session wrote after its record started holds only
+(* A user line's writer is on its row. The Keeper's own lines and tool names
+   add none here: text this session wrote after its record started holds only
    writers the record has, and a line from before a history clear is the road
    RFC a-turn-that-read-others-text-asks-before-acting-outward §7 item 8
    holds back. *)
@@ -265,7 +259,6 @@ let writers lines =
     (fun (line : recent_direct_line) ->
       match line.role with
       | User writer -> Outside_text_laws.entry_writers (Outside_text_laws.Embedded [ writer ])
-      | Assistant Fusion_conclusion -> Outside_text_laws.entry_writers (Outside_text_laws.Carried_row None)
       | Assistant (Operator_reply writer) ->
         Outside_text_laws.entry_writers (Outside_text_laws.Embedded [ writer ])
       | Assistant Own_line | Tool_call -> [])
@@ -360,7 +353,6 @@ let sent_to_this_keeper_alone (m : Keeper_chat_store.chat_message) =
       { Keeper_chat_delivery_identity.delivery_key =
           ( Operation (_ : Keeper_chat_delivery_identity.Request_id.t)
           | Operation_checkpoint _ | Operation_native _
-          | Fusion_run (_ : Keeper_chat_delivery_identity.Request_id.t)
           | Connector_message (_ : Keeper_chat_delivery_identity.Request_id.t)
           | Operator_reply (_ : Keeper_chat_delivery_identity.Request_id.t)
           | Approval_lifecycle (_ : Keeper_chat_delivery_identity.Request_id.t)

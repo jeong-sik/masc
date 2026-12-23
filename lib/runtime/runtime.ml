@@ -368,9 +368,9 @@ type materialized_config =
           Q5). *)
   ; order_refusals : order_refusal list
       (** What the file says of models that this server cannot do. *)
-  ; account_faults : (Runtime_schema.provider * Runtime_account_fault.t) list
-      (** The accounts something is wrong with. Their runtimes are in
-          [runtimes], so an order made of one of them alone still loads and
+  ; account_faults : Runtime_account_admission.at_fault list
+      (** The accounts something is wrong with. The runtimes of one that is
+          called are in [runtimes], so an order made of it alone still loads and
           every screen says what is wrong with it; no job calls them. *)
   }
 
@@ -500,8 +500,8 @@ let degrade_loaded_for_missing_catalog
    first takes out what the catalog has no row for. A server that comes up goes
    past a step that cannot run and a job nobody answers. A save goes past the
    ones the file on disk has already, and refuses the ones it adds. An account
-   nothing can call stays in the table for both, and [validate_account_change]
-   refuses the save that adds one. *)
+   that is called and that nothing can call stays in the table for both, and
+   [validate_account_change] refuses the save that adds one. *)
 type purpose =
   | Strict
   | Save of { on_disk : unit -> Runtime_order_admission.judgement }
@@ -551,23 +551,20 @@ let runtimes_that_answer ~purpose cfg runtimes =
   Ok (still_called passed runtimes, passed)
 ;;
 
-let by_provider_id ((provider : Runtime_schema.provider), (fault : Runtime_account_fault.t)) =
-  provider.id, fault
-;;
-
 (* An address that only the jobs cannot be sent to stops no chat, so a strict
    load says nothing of it. *)
 let refuse_unread_accounts account_faults =
   match
     List.filter
-      (fun (_, (fault : Runtime_account_fault.t)) ->
+      (fun ({ provider = _; fault; called } : Runtime_account_admission.at_fault) ->
          match fault with
-         | Unread _ -> true
+         | Unread _ -> called
          | Address _ -> false)
       account_faults
   with
   | [] -> Ok ()
-  | _ :: _ as unread -> Error (Accounts_unusable (List.map by_provider_id unread))
+  | _ :: _ as unread ->
+    Error (Accounts_unusable (List.map Runtime_account_admission.by_provider_id unread))
 ;;
 
 let runtime_ids_of_accounts account_faults runtimes =
@@ -575,16 +572,30 @@ let runtime_ids_of_accounts account_faults runtimes =
     (fun (rt : t) ->
        if
          List.exists
-           (fun ((provider : Runtime_schema.provider), _) ->
-              String.equal provider.id rt.provider.id)
+           (fun (at_fault : Runtime_account_admission.at_fault) ->
+              String.equal at_fault.provider.id rt.provider.id)
            account_faults
        then Some rt.id
        else None)
     runtimes
 ;;
 
+(* What the file says of an account nothing can call is judged once something
+   can. Until then a window or a count it states wrong costs nobody. *)
+let of_read_accounts runtimes =
+  List.filter (fun (rt : t) -> Option.is_none (Runtime_instance.unread rt)) runtimes
+;;
+
+(* The schema does not carry the seats of [fusion]. *)
+let fusion_seats_of_text text () =
+  match Otoml.Parser.from_string_result text with
+  | Error (_ : string) -> []
+  | Ok toml -> Fusion_config.seats_a_run_calls toml
+;;
+
 let materialize_config
     ~purpose
+    ~fusion_seats
     (cfg : Runtime_schema.config)
   : ( materialized_config * Runtime_schema.exact_output_lane_decl list
     , load_failure )
@@ -595,12 +606,21 @@ let materialize_config
      binding makes a runtime the operator declared not exist, and the messages
      below can only describe an id something else referenced. *)
   let* () = validate_no_dangling_bindings ~dropped_bindings in
-  let account_faults = Runtime_account_admission.faults runtimes in
+  let account_faults = Runtime_account_admission.faults ~fusion_seats cfg runtimes in
   let* () =
     match purpose with
     | Strict -> refuse_unread_accounts account_faults
     | Save _ | Boot -> Ok ()
   in
+  let runtimes, left_out =
+    List.partition_map
+      (fun (rt : t) ->
+         match Runtime_account_admission.left_out account_faults rt with
+         | None -> Either.Left rt
+         | Some reason -> Either.Right (rt.id, reason))
+      runtimes
+  in
+  let dropped_bindings = left_out @ dropped_bindings in
   let* runtimes, { Runtime_order_admission.refusals = order_refusals; runtime_ids; jobs } =
     runtimes_that_answer ~purpose cfg runtimes
   in
@@ -722,7 +742,10 @@ let materialize_config
          ~dropped_bindings
          active_exact_output_lanes)
   in
-  let* () = validate_exact_lane_cli_slot_seats ~runtimes active_exact_output_lanes in
+  let read_accounts = of_read_accounts runtimes in
+  let* () =
+    validate_exact_lane_cli_slot_seats ~runtimes:read_accounts active_exact_output_lanes
+  in
   let* () =
     match purpose with
     | Strict ->
@@ -747,7 +770,7 @@ let materialize_config
             | Runtime_execution.Codex_app_server _
             | Runtime_execution.Claude_code _
             | Runtime_execution.Acp _ -> None)
-         runtimes)
+         read_accounts)
     |> Result.map_error (fun disagreements ->
       Admission_allowances_disagree disagreements)
   in
@@ -769,7 +792,7 @@ let materialize_config
                 }
             | Runtime_execution.Official_client, None
             | Runtime_execution.Masc_agent_core, (Some (_ : int) | None) -> None)
-         runtimes)
+         read_accounts)
     |> Result.map_error (fun disagreements ->
       Official_client_seats_disagree disagreements)
   in
@@ -811,7 +834,9 @@ let load_file ~(config_path : string) ~purpose =
     Runtime_toml.read_file config_path
     |> Result.map_error (fun errs -> Toml_unparsable errs)
   in
-  let* materialized = materialize_config ~purpose cfg in
+  let* materialized =
+    materialize_config ~purpose ~fusion_seats:(fusion_seats_of_text text) cfg
+  in
   Ok (config_observation ~path:config_path text, materialized)
 ;;
 
@@ -820,7 +845,12 @@ let load_observation (observation : config_observation) ~purpose =
     Runtime_toml.parse_string observation.source_text
     |> Result.map_error (fun errs -> Toml_unparsable errs)
   in
-  let* materialized = materialize_config ~purpose cfg in
+  let* materialized =
+    materialize_config
+      ~purpose
+      ~fusion_seats:(fusion_seats_of_text observation.source_text)
+      cfg
+  in
   Ok (observation, materialized)
 ;;
 
@@ -838,7 +868,7 @@ let load_list ~config_path =
 ;;
 
 let runtimes_of_config cfg =
-  materialize_config ~purpose:Strict cfg
+  materialize_config ~purpose:Strict ~fusion_seats:(fun () -> []) cfg
   |> Result.map (fun ((loaded : materialized_config), _) -> loaded.runtimes)
 ;;
 
@@ -929,9 +959,8 @@ type loaded_state =
         (* [materialized_config.turned_off_ids] of the loaded text. *)
   ; order_refusals : order_refusal list
         (* [materialized_config.order_refusals] of the loaded text. *)
-  ; account_faults : (string * Runtime_account_fault.t) list
-        (* [materialized_config.account_faults] of the loaded text, by provider
-           id. *)
+  ; account_faults : Runtime_account_admission.at_fault list
+        (* [materialized_config.account_faults] of the loaded text. *)
   ; jobs : Runtime_schema.exact_output_lane_decl list
   }
 
@@ -1202,18 +1231,26 @@ let is_registered_person_runtime (authz : Authz_state.t) (id : string) =
 (* Said once, by the load that finds it: a save made after it does not say it
    again. *)
 let warn_account_faults ~before account_faults =
+  let said_before =
+    List.map
+      (fun (at_fault : Runtime_account_admission.at_fault) ->
+         Runtime_account_admission.by_provider_id at_fault, at_fault.called)
+      before
+  in
   List.iter
-    (fun ((_, (fault : Runtime_account_fault.t)) as found) ->
-       if not (List.mem found before)
+    (fun (at_fault : Runtime_account_admission.at_fault) ->
+       let found = Runtime_account_admission.by_provider_id at_fault in
+       if not (List.mem (found, at_fault.called) said_before)
        then (
          let { path; message } : Runtime_toml.parse_error = error_of_account_fault found in
          Log.Server.warn
            "%s: %s. %s"
            path
            message
-           (match fault with
-            | Unread _ -> "This server goes past the account"
-            | Address _ -> "They go past the account")))
+           (match at_fault.called, at_fault.fault with
+            | false, (Unread _ | Address _) -> "Nobody calls the account"
+            | true, Unread _ -> "This server goes past the account"
+            | true, Address _ -> "They go past the account")))
     account_faults
 ;;
 
@@ -1227,8 +1264,7 @@ let set_loaded
      credentials/catalog facts after a reload. Removed/rebound rows retain no
      global registry entry; in-flight snapshots alone keep their old cells. *)
   let previous = Atomic.get loaded_state_ref in
-  let account_faults = List.map by_provider_id loaded.account_faults in
-  warn_account_faults ~before:previous.account_faults account_faults;
+  warn_account_faults ~before:previous.account_faults loaded.account_faults;
   let preserve = preserve_indexed previous.runtimes in
   let runtimes = List.map preserve loaded.runtimes in
   let rt = preserve loaded.default_runtime in
@@ -1266,7 +1302,7 @@ let set_loaded
           exact_output_lane_decls
     ; turned_off_ids = loaded.turned_off_ids
     ; order_refusals = loaded.order_refusals
-    ; account_faults
+    ; account_faults = loaded.account_faults
     ; jobs = exact_output_lane_decls
     };
   Runtime_typesafeai_policy.publish loaded.typesafeai;
@@ -1525,8 +1561,9 @@ let prepare_degraded_loaded ~config_path ?(called = config_path)
         Ok (loaded, Some degradation)
   in
   let* () =
-    (let* () = validate_runtime_max_context loaded.runtimes in
-     validate_runtime_thinking_requests loaded.runtimes)
+    (let read_accounts = of_read_accounts loaded.runtimes in
+     let* () = validate_runtime_max_context read_accounts in
+     validate_runtime_thinking_requests read_accounts)
     |> Result.map_error (to_diagnostic_text ~config_path:called)
   in
   Ok
@@ -2506,6 +2543,7 @@ let materialize_runtime_config_text ~config_path ?(called = config_path) ?order_
   in
   materialize_config
     ~purpose:(Save { on_disk = judged_orders_on_disk ?order_names ~config_path })
+    ~fusion_seats:(fusion_seats_of_text content)
     cfg
   |> Result.map_error (to_diagnostic_text ~config_path:called)
 ;;
@@ -2849,26 +2887,33 @@ let validate_exact_slot_body_deadline_change ~config_path ~validated =
   | added -> Error (Exact_slot_body_deadlines_absent added)
 ;;
 
-(* An account whose key the file on disk names this way already, or whose
-   address it has already, is not this save's fault, and the server goes past it
-   before the save as after it. The file on disk is read only when an account is
-   at fault. One that cannot be read declares no account, so every fault counts
-   as added. *)
+(* A file on disk that cannot be read or parsed calls no account. *)
+let account_faults_on_disk ~config_path () =
+  match load_file_result config_path with
+  | Error _ -> []
+  | Ok text ->
+    (match Runtime_toml.parse_string text with
+     | Error _ -> []
+     | Ok (config : Runtime_schema.config) ->
+       let runtimes, _ = partition_bindings config config.bindings in
+       Runtime_account_admission.faults
+         ~fusion_seats:(fusion_seats_of_text text)
+         config
+         runtimes)
+;;
+
+(* An account at fault that the file on disk calls already is not this save's
+   fault: the server goes past it before the save as after it. One the save
+   turns on, or puts into an order for the first time, is. *)
 let validate_account_change ~config_path ~validated:((loaded : materialized_config), _, _) =
-  match loaded.account_faults with
+  match
+    Runtime_account_admission.added
+      ~on_disk:(account_faults_on_disk ~config_path)
+      loaded.account_faults
+  with
   | [] -> Ok ()
-  | _ :: _ as faults ->
-    let on_disk =
-      match load_file_result config_path with
-      | Error _ -> []
-      | Ok text ->
-        (match Runtime_toml.parse_string text with
-         | Ok (previous : Runtime_schema.config) -> previous.providers
-         | Error _ -> [])
-    in
-    (match Runtime_account_admission.added ~on_disk faults with
-     | [] -> Ok ()
-     | _ :: _ as added -> Error (Accounts_unusable (List.map by_provider_id added)))
+  | _ :: _ as added ->
+    Error (Accounts_unusable (List.map Runtime_account_admission.by_provider_id added))
 ;;
 
 (* A line editor opens a [\[table\]] header where it finds none. When the

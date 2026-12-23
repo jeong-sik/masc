@@ -167,6 +167,28 @@ let with_runtime f = Eio_main.run (fun env ->
           ignore (Workspace.init scope.config ~agent_name:None);
           f ~env ~sw ~clock ~mock_clock ~state ~scope)))))
 
+let confirmation ~token ~now ~ttl_s : Operator_pending_confirm.pending_confirm = {
+  confirm_token = token; trace_id = "digest-observation-trace";
+  actor_source = Workspace_hooks.Other_actor;
+  actor = "digest-operator"; action_type = "broadcast"; target_type = "workspace";
+  target_id = None; payload = `Assoc []; delegated_tool = "masc_broadcast";
+  created_at = Masc_domain.iso8601_of_unix_seconds now;
+  expires_at = Some (Masc_domain.iso8601_of_unix_seconds (now +. ttl_s))}
+
+let write_confirmations config entries =
+  match Operator_pending_confirm.write_pending_confirms config entries with
+  | Ok () -> () | Error detail -> fail detail
+
+let expiry_unix (entry : Operator_pending_confirm.pending_confirm) =
+  match Option.bind entry.expires_at Masc_domain.parse_iso8601_opt with
+  | Some at -> at | None -> fail "invalid fixture expiry"
+
+(* The count each pending-confirmation attention row reports; no row, no count. *)
+let waiting_confirmations json = Yojson.Safe.Util.(
+  json |> member "attention_items" |> to_list
+  |> List.filter (fun row -> row |> member "kind" = `String "pending_confirm_waiting")
+  |> List.map (fun row -> row |> member "evidence" |> member "count" |> to_int))
+
 let test_actual_cold_read_and_source_deadline () = with_runtime (fun ~env ~sw ~clock ~mock_clock ~state ~scope ->
   let cold = match Server_dashboard_http_core_operator_digest_http.operator_digest_http_json
       ~state ~sw ~clock (Httpun.Request.create `GET "/api/v1/operator/digest") with
@@ -205,30 +227,25 @@ let test_actual_cold_read_and_source_deadline () = with_runtime (fun ~env ~sw ~c
     Yojson.Safe.Util.(initial |> member "observer_instance_id" |> to_string);
   Eio.Fiber.yield ();
   check bool "healthy empty Digest has no timer" false (Eio_mock.Clock.try_advance mock_clock);
-  let now = Time_compat.now () in
-  let confidence = match Operator_judgment.Confidence.of_float 0.91 with
-    | Some value -> value | None -> fail "invalid fixture confidence" in
-  let action = `Assoc ["action_kind", `String "actual-digest-action"] in
-  let judgment = Operator_judgment.record scope.config ~surface:Operator_judgment.Command_namespace
-      ~target_type:Operator_judgment.Workspace ~target_id:None ~summary:"Actual Digest source"
-      ~confidence ~generated_at:(Masc_domain.iso8601_of_unix_seconds now) ~generated_at_unix:now
-      ~fresh_until:(Masc_domain.iso8601_of_unix_seconds (now +. 60.0)) ~fresh_until_unix:(now +. 60.0)
-      ~keeper_name:"digest-source-judge" ~recommended_action:action () in
+  let entry = confirmation ~token:"digest-source" ~now:(Time_compat.now ()) ~ttl_s:60.0 in
+  let expires = expiry_unix entry in
+  write_confirmations scope.config [entry];
+  Sse.broadcast_to_sse_observers ~about:Sse.About.Operators Pending_confirm_invalidation_event.json;
   let changed = ready_after initial in
-  check bool "actual judgment commit reaches the source worker and scoped frame" true
-    Yojson.Safe.Util.(changed |> member "recommended_actions" = `List [action]);
+  check (list int) "actual confirmation commit reaches the source worker and scoped frame" [1]
+    (waiting_confirmations changed);
   let owner = Owner.owner_for_scope ~state scope in
   check (option (float 0.0)) "same read owns the exact recorded deadline"
-    (Some judgment.fresh_until_unix) (Owner.next_deadline_unix owner);
-  Eio_mock.Clock.set_time mock_clock judgment.fresh_until_unix;
+    (Some expires) (Owner.next_deadline_unix owner);
+  Eio_mock.Clock.set_time mock_clock expires;
   let expired = ready_after changed in
-  check bool "the actual deadline retires the old recommended action" true
-    Yojson.Safe.Util.(expired |> member "recommended_actions" = `List []);
+  check (list int) "the actual deadline retires the old attention row" []
+    (waiting_confirmations expired);
   Eio.Fiber.yield ();
   check bool "settled expiry and own output leave no cadence" false (Eio_mock.Clock.try_advance mock_clock))
 
 let test_parameter_cache_is_bound_to_the_original_workspace () =
-  with_runtime (fun ~env:_ ~sw ~clock ~mock_clock ~state ~scope ->
+  with_runtime (fun ~env:_ ~sw ~clock ~mock_clock:_ ~state ~scope ->
     let other_base = Masc_test_deps.setup_test_workspace () in
     Fun.protect ~finally:(fun () -> Masc_test_deps.cleanup_test_workspace other_base) (fun () ->
       let foreign = Workspace.default_config other_base in
@@ -241,50 +258,26 @@ let test_parameter_cache_is_bound_to_the_original_workspace () =
       let other = {scope.config with
         workspace_path = Filename.concat scope.config.base_path "replacement-workspace"} in
       Fs_compat.mkdir_p other.workspace_path;
-      let confidence = match Operator_judgment.Confidence.of_float 0.91 with
-        | Some value -> value | None -> fail "invalid fixture confidence" in
-      let seed config marker =
-        let now = Time_compat.now () in
-        Operator_judgment.record config ~surface:Operator_judgment.Command_namespace
-          ~target_type:Operator_judgment.Workspace ~target_id:None ~summary:marker ~confidence
-          ~generated_at:(Masc_domain.iso8601_of_unix_seconds now) ~generated_at_unix:now
-          ~fresh_until:(Masc_domain.iso8601_of_unix_seconds (now +. 60.0)) ~fresh_until_unix:(now +. 60.0)
-          ~keeper_name:"query-source-judge" ~recommended_action:(`Assoc ["marker", `String marker]) () in
-      let original_judgment = seed scope.config "original workspace" in
+      let now = Time_compat.now () in
+      let original = confirmation ~token:"original-workspace" ~now ~ttl_s:60.0 in
+      write_confirmations scope.config [original];
       let read () = match Server_dashboard_http_core_operator_digest_http.operator_digest_http_json
           ~state ~sw ~clock (Httpun.Request.create `GET "/api/v1/operator/digest?agent_name=same-actor") with
         | Ok json -> json | Error _ -> fail "parameterized Digest read failed" in
       let first = read () in
-      check bool "the first query reads its actual source" true
-        Yojson.Safe.Util.(first |> member "recommended_actions" =
-          `List [`Assoc ["marker", `String "original workspace"]]);
-      (* Both scopes use the same actual ledger. Its latest-by-key selection
-         retains the earlier row at equal generated_at_unix, and this fixture
-         clock does not advance itself. Move to its next representable instant
-         before appending the replacement so the source really selects it. *)
+      check (list int) "the first query reads its actual source" [1] (waiting_confirmations first);
       check string "allowed replacement keeps the same durable source root"
         (Workspace.masc_dir scope.config) (Workspace.masc_dir other);
-      Eio_mock.Clock.set_time mock_clock
-        (Float.next_after original_judgment.generated_at_unix infinity);
-      let replacement_judgment = seed other "replacement workspace" in
-      check bool "the replacement judgment is strictly newer in the source" true
-        (replacement_judgment.generated_at_unix > original_judgment.generated_at_unix);
-      check int "the actual append retains both source records" 2
-        (List.length (Operator_judgment.load_all other));
-      let selected = match Operator_judgment.latest_active other
-          ~surface:Operator_judgment.Command_namespace
-          ~target_type:Operator_judgment.Workspace ~target_id:None with
-        | Some selected -> selected
-        | None -> fail "the replacement judgment was not read from its actual ledger" in
-      check string "the actual source selects the replacement before HTTP reads it"
-        replacement_judgment.judgment_id selected.judgment_id;
+      (* The store changes without an announcement, so a second answer that
+         shows both rows was read by the replacement and not borrowed. *)
+      write_confirmations other
+        [original; confirmation ~token:"replacement-workspace" ~now ~ttl_s:60.0];
       (match Mcp_server.set_workspace_config state other with
        | Ok () -> () | Error _ -> fail "workspace query replacement failed");
       let replacement = Mcp_server.workspace_scope state in
       let second = read () in
-      check bool "the same actor and query cannot borrow another workspace's cache" true
-        Yojson.Safe.Util.(second |> member "recommended_actions" =
-          `List [`Assoc ["marker", `String "replacement workspace"]]);
+      check (list int) "the same actor and query cannot borrow another workspace's cache" [2]
+        (waiting_confirmations second);
       check string "first response retains its captured workspace instance"
         (Server_observer_scope.instance_id scope)
         Yojson.Safe.Util.(first |> member "observer_instance_id" |> to_string);
@@ -308,14 +301,9 @@ let test_actual_partial_retry_after_quiet_repair () =
           ~state ~sw ~clock ~mono_clock:(Eio.Stdenv.mono_clock env) in
     let next_deadline () = Owner.next_deadline_unix (Owner.owner_for_scope ~state scope) in
     let now = Eio.Time.now clock in
-    let confidence = match Operator_judgment.Confidence.of_float 0.91 with
-      | Some value -> value | None -> fail "invalid fixture confidence" in
-    let action = `Assoc ["action_kind", `String "actual-partial-recommendation"] in
-    let judgment = Operator_judgment.record scope.config ~surface:Operator_judgment.Command_namespace
-        ~target_type:Operator_judgment.Workspace ~target_id:None ~summary:"Readable actual judgment"
-        ~confidence ~generated_at:(Masc_domain.iso8601_of_unix_seconds now) ~generated_at_unix:now
-        ~fresh_until:(Masc_domain.iso8601_of_unix_seconds (now +. 900.0)) ~fresh_until_unix:(now +. 900.0)
-        ~keeper_name:"partial-read-judge" ~recommended_action:action () in
+    let entry = confirmation ~token:"partial-read" ~now ~ttl_s:900.0 in
+    let expires = expiry_unix entry in
+    write_confirmations scope.config [entry];
     let broken = Keeper_types_profile.keeper_meta_path scope.config "unread-metadata" in
     (match Fs_compat.save_file_atomic broken "{" with
      | Ok () -> () | Error detail -> fail detail);
@@ -327,8 +315,8 @@ let test_actual_partial_retry_after_quiet_repair () =
        | `String _ -> ()
        | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `List _ | `Assoc _ ->
            fail "actual read error was lost");
-      check bool "readable original judgment rows are retained" true
-        Yojson.Safe.Util.(json |> member "recommended_actions" = `List [action]) in
+      check (list int) "readable original confirmation rows are retained" [1]
+        (waiting_confirmations json) in
     let private_read = read ~private_actor:true () in
     assert_partial private_read;
     check bool "private HTTP does not fabricate canonical ordering" true
@@ -362,7 +350,7 @@ let test_actual_partial_retry_after_quiet_repair () =
     let partial = frame_after cold Partial_frame in
     assert_partial partial;
     check (option (float 0.0)) "the partial read retains the actual authority deadline"
-      (Some judgment.fresh_until_unix) (next_deadline ());
+      (Some expires) (next_deadline ());
     (* No canonical writer, input event, GET refresh or filesystem observer is
        invoked for repair. Only the existing failure-only retry can reread it. *)
     Sys.remove broken;
@@ -377,12 +365,12 @@ let test_actual_partial_retry_after_quiet_repair () =
       (diagnostic recovered "read_completeness" = `String "complete");
     check bool "recovery clears the actual read error" true
       (diagnostic recovered "read_error" = `Null);
-    check bool "recovered source still retains its original active judgment" true
-      Yojson.Safe.Util.(recovered |> member "recommended_actions" = `List [action]);
-    Eio_mock.Clock.set_time mock_clock judgment.fresh_until_unix;
+    check (list int) "recovered source still retains its original confirmation" [1]
+      (waiting_confirmations recovered);
+    Eio_mock.Clock.set_time mock_clock expires;
     let expired = frame_after recovered Ready_frame in
-    check bool "the independent actual authority deadline is still observed" true
-      Yojson.Safe.Util.(expired |> member "recommended_actions" = `List []);
+    check (list int) "the independent actual authority deadline is still observed" []
+      (waiting_confirmations expired);
     Eio.Fiber.yield ();
     check bool "after repair and actual expiry no healthy timer remains" false
       (Eio_mock.Clock.try_advance mock_clock))

@@ -43,10 +43,15 @@ function EffortField({ draft, thinks, isApi, onChange }: FieldProps & { readonly
   const note = thinks.efforts
     ? isTaken ? undefined : say('이 모델이 받지 않는 강도입니다. 다른 것을 고르세요.', 'This model does not take it. Choose another one.')
     : isApi
-      ? say(
-          '이 서버는 이 모델의 추론 강도를 알려 주지 않습니다. 고른 값을 그대로 보냅니다.',
-          'This server does not say which efforts the model takes. What you choose is sent as it is.',
-        )
+      ? draft.listed?.isEffortKnownToSome
+        ? say(
+            '이 모델의 추론 강도를 모르는 계정이 있습니다. 고른 값을 그대로 보냅니다.',
+            'Not every account knows which efforts this model takes. The one you choose is sent as it is.',
+          )
+        : say(
+            '이 서버는 이 모델의 추론 강도를 알려 주지 않습니다. 고른 값을 그대로 보냅니다.',
+            'This server does not say which efforts the model takes. The one you choose is sent as it is.',
+          )
       : say('이 서비스는 받는 강도를 알려 주지 않습니다.', 'This service does not say which ones it takes.')
   return html`
     <${Field} label=${label} note=${note}>

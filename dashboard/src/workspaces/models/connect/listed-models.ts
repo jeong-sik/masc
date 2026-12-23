@@ -14,6 +14,8 @@ export interface ListedModel {
   /** Empty when it takes no effort. */
   readonly efforts: readonly string[] | null
   readonly thinkingSwitch: boolean
+  /** Of what several accounts say together: one of them names the efforts, also where `efforts` is `null` since not all do. */
+  readonly isEffortKnownToSome?: boolean
 }
 
 export type ListedAnswer =

@@ -2773,13 +2773,13 @@ Proof.
   - left. cbn [cf_isrc_rel facts_of_candidate] in Hisrc. unfold isrc_relation_of in Hisrc.
     destruct (c_isrc c) as [offered|]; [|discriminate Hisrc].
     destruct (r_isrc r) as [wanted|].
-    + destruct (same_isrc (Some wanted) (Some offered)) eqn:He; [exact He | discriminate Hisrc].
+    + destruct (same_isrc (Some wanted) (Some offered)); [reflexivity | discriminate Hisrc].
     + destruct (same_isrc preferred (Some offered)); discriminate Hisrc.
   - right. left. cbn [cf_isrc_rel facts_of_candidate] in Hisrc. unfold isrc_relation_of in Hisrc.
     destruct (c_isrc c) as [offered|]; [|discriminate Hisrc].
     destruct (r_isrc r) as [wanted|].
     + destruct (same_isrc (Some wanted) (Some offered)); discriminate Hisrc.
-    + destruct (same_isrc preferred (Some offered)) eqn:He; [exact He | discriminate Hisrc].
+    + destruct (same_isrc preferred (Some offered)); [reflexivity | discriminate Hisrc].
   - right. right. unfold names_agree in Hnames.
     cbn [cf_primary_artist_matches cf_alias_artist_matches cf_raw_title_match cf_eff_title_match
          cf_swapped_artist_matches cf_swapped_title_matches rf_has_channel_alias

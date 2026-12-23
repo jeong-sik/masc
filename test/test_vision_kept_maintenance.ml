@@ -143,7 +143,7 @@ let test_symlinked_store_root_keeps_external_files () =
   Unix.symlink outside dir;
   for _ = 1 to 2 do
     (match Multimodal.Vision_kept_maintenance.run ~consumer_paths:(consumer_paths ~masc_dir) ~dir with
-     | Error (Multimodal.Vision_kept_maintenance.Invalid_store_root rejected) ->
+     | Error (Multimodal.Reference_sweep.Invalid_store_root rejected) ->
        check string "error names the symlinked store" dir rejected.dir;
        check string "error identifies the symlink" "symlinked store root" rejected.detail
      | Error other ->

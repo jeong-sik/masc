@@ -3,16 +3,6 @@
 module String_set = Set.Make (String)
 module String_map = Map.Make (String)
 
-module Key_value_set = Set.Make (struct
-    type t = string * string
-
-    let compare (k1, v1) (k2, v2) =
-      match String.compare k1 k2 with
-      | 0 -> String.compare v1 v2
-      | c -> c
-    ;;
-  end)
-
 let ( let* ) = Result.bind
 
 type glm_code_class =
@@ -40,19 +30,12 @@ type t =
   ; structured_auth_tokens : String_set.t
   ; structured_authorization_tokens : String_set.t
   ; structured_unavailable_tokens : String_set.t
-  ; exact_machine_wire_tokens : String_set.t
-  ; account_quota_key_value_reasons : Key_value_set.t
   ; glm_codes : glm_code_class String_map.t
   ; gemini_cached_content_markers : string list
   }
 
 let normalize_lower s = String.lowercase_ascii (String.trim s)
 let normalize_upper s = String.uppercase_ascii (String.trim s)
-
-let is_ascii_ident_char = function
-  | 'a' .. 'z' | 'A' .. 'Z' | '0' .. '9' | '_' -> true
-  | _ -> false
-;;
 
 let expected_sections =
   [ "context_overflow"
@@ -212,51 +195,6 @@ let parse_lowercase_markers ~section ~field section_toml =
   loop String_set.empty [] items
 ;;
 
-let parse_key_value_reason ~section ~field raw =
-  match String.split_on_char '=' raw with
-  | [ key; value ] ->
-    if String.length key > 0
-       && String.length value > 0
-       && String.for_all is_ascii_ident_char key
-       && String.for_all is_ascii_ident_char value
-    then Ok (String.lowercase_ascii key, value)
-    else
-      Error
-        (Printf.sprintf
-           "vendor error catalog [%s].%s entry %S must have exact ASCII identifier \
-            \"key=VALUE\" format"
-           section
-           field
-           raw)
-  | [] | [ _ ] | _ :: _ :: _ :: _ ->
-    Error
-      (Printf.sprintf
-         "vendor error catalog [%s].%s entry %S must have exact ASCII identifier \
-          \"key=VALUE\" format"
-         section
-         field
-         raw)
-;;
-
-let parse_key_value_reasons ~section ~field section_toml =
-  let* items = parse_non_empty_string_array ~section ~field section_toml in
-  let rec loop seen = function
-    | [] -> Ok seen
-    | raw :: rest ->
-      let* pair = parse_key_value_reason ~section ~field raw in
-      if Key_value_set.mem pair seen
-      then
-        Error
-          (Printf.sprintf
-             "vendor error catalog [%s].%s contains duplicate entry %S"
-             section
-             field
-             raw)
-      else loop (Key_value_set.add pair seen) rest
-  in
-  loop Key_value_set.empty items
-;;
-
 let lowercase_set set =
   String_set.fold
     (fun elt acc -> String_set.add (String.lowercase_ascii elt) acc)
@@ -287,50 +225,6 @@ let rec check_pairwise_disjoint = function
     in
     let* () = check_against rest in
     check_pairwise_disjoint rest
-;;
-
-let check_machine_tokens_backed ~section ~machine_tokens ~structured_lower =
-  let unbacked =
-    String_set.fold
-      (fun tok acc ->
-         if String_set.mem (String.lowercase_ascii tok) structured_lower
-         then acc
-         else tok :: acc)
-      machine_tokens
-      []
-  in
-  match List.rev unbacked with
-  | [] -> Ok ()
-  | first :: _ ->
-    Error
-      (Printf.sprintf
-         "vendor error catalog [%s].machine_wire_tokens entry %S is not matched by any \
-          structured [%s] table"
-         section
-         first
-         section)
-;;
-
-let check_key_value_reasons_backed ~section ~kv_reasons ~structured_reasons =
-  let unbacked =
-    Key_value_set.fold
-      (fun (k, v) acc ->
-         if String_set.mem (String.uppercase_ascii v) structured_reasons
-         then acc
-         else (k ^ "=" ^ v) :: acc)
-      kv_reasons
-      []
-  in
-  match List.rev unbacked with
-  | [] -> Ok ()
-  | first :: _ ->
-    Error
-      (Printf.sprintf
-         "vendor error catalog [%s].key_value_reasons entry %S value is not present in \
-          [%s].structured_reasons"
-         section
-         first
-         section)
 ;;
 
 let build_glm_code_map class_sets =
@@ -377,7 +271,6 @@ let parse_toml (contents : string) : (t, string) result =
         ; "structured_codes"
         ; "structured_types"
         ; "structured_reasons"
-        ; "machine_wire_tokens"
         ]
   in
   let* http_context_overflow_codes =
@@ -414,13 +307,6 @@ let parse_toml (contents : string) : (t, string) result =
       ~normalize:String.uppercase_ascii
       co_tbl
   in
-  let* co_machine_tokens =
-    parse_string_set
-      ~section:"context_overflow"
-      ~field:"machine_wire_tokens"
-      ~normalize:Fun.id
-      co_tbl
-  in
   (* [account_quota] *)
   let* aq_tbl =
     require_section_table
@@ -433,8 +319,6 @@ let parse_toml (contents : string) : (t, string) result =
         ; "structured_codes"
         ; "structured_types"
         ; "structured_reasons"
-        ; "machine_wire_tokens"
-        ; "key_value_reasons"
         ]
   in
   let* http_quota_codes =
@@ -467,44 +351,21 @@ let parse_toml (contents : string) : (t, string) result =
       ~normalize:String.uppercase_ascii
       aq_tbl
   in
-  let* aq_machine_tokens =
-    parse_string_set
-      ~section:"account_quota"
-      ~field:"machine_wire_tokens"
-      ~normalize:Fun.id
-      aq_tbl
-  in
-  let* account_quota_key_value_reasons =
-    parse_key_value_reasons ~section:"account_quota" ~field:"key_value_reasons" aq_tbl
-  in
   (* [rate_limit], [auth_error], [authorization_error], [provider_unavailable] *)
   let parse_token_section section =
     let* tbl =
-      require_section_table
-        toml
-        ~section
-        ~allowed_keys:[ "structured_tokens"; "machine_wire_tokens" ]
+      require_section_table toml ~section ~allowed_keys:[ "structured_tokens" ]
     in
-    let* structured =
-      parse_string_set
-        ~section
-        ~field:"structured_tokens"
-        ~normalize:String.lowercase_ascii
-        tbl
-    in
-    let* machine =
-      parse_string_set ~section ~field:"machine_wire_tokens" ~normalize:Fun.id tbl
-    in
-    Ok (structured, machine)
+    parse_string_set
+      ~section
+      ~field:"structured_tokens"
+      ~normalize:String.lowercase_ascii
+      tbl
   in
-  let* structured_rate_limit_tokens, rl_machine_tokens = parse_token_section "rate_limit" in
-  let* structured_auth_tokens, auth_machine_tokens = parse_token_section "auth_error" in
-  let* structured_authorization_tokens, authz_machine_tokens =
-    parse_token_section "authorization_error"
-  in
-  let* structured_unavailable_tokens, unavail_machine_tokens =
-    parse_token_section "provider_unavailable"
-  in
+  let* structured_rate_limit_tokens = parse_token_section "rate_limit" in
+  let* structured_auth_tokens = parse_token_section "auth_error" in
+  let* structured_authorization_tokens = parse_token_section "authorization_error" in
+  let* structured_unavailable_tokens = parse_token_section "provider_unavailable" in
   (* [glm] *)
   let* glm_tbl =
     require_section_table
@@ -603,70 +464,6 @@ let parse_toml (contents : string) : (t, string) result =
       ; "provider_unavailable", structured_unavailable_tokens
       ]
   in
-  let* () =
-    check_pairwise_disjoint
-      [ "context_overflow.machine_wire_tokens", lowercase_set co_machine_tokens
-      ; "account_quota.machine_wire_tokens", lowercase_set aq_machine_tokens
-      ; "rate_limit.machine_wire_tokens", lowercase_set rl_machine_tokens
-      ; "auth_error.machine_wire_tokens", lowercase_set auth_machine_tokens
-      ; "authorization_error.machine_wire_tokens", lowercase_set authz_machine_tokens
-      ; "provider_unavailable.machine_wire_tokens", lowercase_set unavail_machine_tokens
-      ]
-  in
-  let* () =
-    check_machine_tokens_backed
-      ~section:"context_overflow"
-      ~machine_tokens:co_machine_tokens
-      ~structured_lower:co_structured_lower
-  in
-  let* () =
-    check_machine_tokens_backed
-      ~section:"account_quota"
-      ~machine_tokens:aq_machine_tokens
-      ~structured_lower:aq_structured_lower
-  in
-  let* () =
-    check_machine_tokens_backed
-      ~section:"rate_limit"
-      ~machine_tokens:rl_machine_tokens
-      ~structured_lower:structured_rate_limit_tokens
-  in
-  let* () =
-    check_machine_tokens_backed
-      ~section:"auth_error"
-      ~machine_tokens:auth_machine_tokens
-      ~structured_lower:structured_auth_tokens
-  in
-  let* () =
-    check_machine_tokens_backed
-      ~section:"authorization_error"
-      ~machine_tokens:authz_machine_tokens
-      ~structured_lower:structured_authorization_tokens
-  in
-  let* () =
-    check_machine_tokens_backed
-      ~section:"provider_unavailable"
-      ~machine_tokens:unavail_machine_tokens
-      ~structured_lower:structured_unavailable_tokens
-  in
-  let* () =
-    check_key_value_reasons_backed
-      ~section:"account_quota"
-      ~kv_reasons:account_quota_key_value_reasons
-      ~structured_reasons:structured_quota_reasons
-  in
-  let exact_machine_wire_tokens =
-    List.fold_left
-      String_set.union
-      String_set.empty
-      [ co_machine_tokens
-      ; aq_machine_tokens
-      ; rl_machine_tokens
-      ; auth_machine_tokens
-      ; authz_machine_tokens
-      ; unavail_machine_tokens
-      ]
-  in
   Ok
     { http_context_overflow_codes
     ; http_context_overflow_types
@@ -684,8 +481,6 @@ let parse_toml (contents : string) : (t, string) result =
     ; structured_auth_tokens
     ; structured_authorization_tokens
     ; structured_unavailable_tokens
-    ; exact_machine_wire_tokens
-    ; account_quota_key_value_reasons
     ; glm_codes
     ; gemini_cached_content_markers
     }
@@ -762,14 +557,6 @@ let is_structured_authorization_token ?(catalog = default) value =
 
 let is_structured_unavailable_token ?(catalog = default) value =
   String_set.mem (normalize_lower value) catalog.structured_unavailable_tokens
-;;
-
-let is_exact_machine_wire_token ?(catalog = default) token =
-  String_set.mem token catalog.exact_machine_wire_tokens
-;;
-
-let is_account_quota_key_value_reason ?(catalog = default) key value =
-  Key_value_set.mem (String.lowercase_ascii key, value) catalog.account_quota_key_value_reasons
 ;;
 
 let classify_glm_code ?(catalog = default) code =

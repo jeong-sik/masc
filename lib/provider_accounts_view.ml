@@ -93,10 +93,7 @@ let model_of ~config ~integration id (runtime : Authz_runtime_state.runtime) =
          ~binding:(Runtime_account_runtime.Runtime (Runtime_id.to_string id))
      with
      | Error error -> Unread (unread_of_error error)
-     | Ok binding ->
-       (match Runtime_schema.model_of_binding config binding with
-        | Some _ -> Model binding.model_id
-        | None -> Unread Unread_not_materialized))
+     | Ok binding -> Model binding.model_id)
 ;;
 
 (* What the list says of the key of a key account. A place that was not

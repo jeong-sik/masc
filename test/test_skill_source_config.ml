@@ -9,7 +9,7 @@ let parse_exn text =
 ;;
 
 let test_absent_section_is_empty () =
-  let config = parse_exn "[runtime]\ndefault = \"provider.model\"\n" in
+  let config = parse_exn "[runtime]\ndefault = \"main\"\n" in
   check int "no implicit sources" 0 (List.length config.sources);
   check bool
     "no invented resource read bound"
@@ -336,7 +336,7 @@ let test_available_list_values () =
     available_list_testable
     "no [skills] table lists names"
     Names
-    (parse_exn "[runtime]\ndefault = \"provider.model\"\n").available_list;
+    (parse_exn "[runtime]\ndefault = \"main\"\n").available_list;
   check
     available_list_testable
     "absent key lists names"

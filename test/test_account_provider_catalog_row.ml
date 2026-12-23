@@ -251,12 +251,14 @@ let test_an_account_at_fault_costs_only_itself () =
     ]
 ;;
 
-(* [old] is declared, and no order, job or seat calls it. Its key file is gone
-   and nobody says the window of its model. Neither costs anybody. *)
+(* Only a job that is off names [old], and its key file is gone. That costs
+   nobody. *)
 let test_an_account_nobody_calls_stops_nobody () =
   with_fixture @@ fun ~path ->
   let old = account "old" key_c ~speaks_as:"claude" ~key_file:(no_such_key ~path) in
-  let text = runtime_toml () ^ old.tables ^ "\n[models.unused]\n\n[old.unused]\n" in
+  let text =
+    runtime_toml ~lanes:[ lane_id, "enabled = false\n" ^ steps [ old ] ] () ^ old.tables
+  in
   (match load ~path text with
    | Ok _ -> ()
    | Error failure ->

@@ -3398,61 +3398,6 @@ let test_an_acp_client_with_declared_seats_answers_an_exact_lane () =
       (List.mem "muse_acp.ember" (Runtime.exact_output_cli_runtime_ids runtimes))
 ;;
 
-(* One official client account runs its client processes under one number,
-   so its runtimes declare the same [max-concurrent] (RFC
-   exact-lane-walks-one-slot-list section 3.6). Two numbers on one account
-   are refused, naming each runtime; the same number on both loads. Only
-   binding tables can write two: the runtimes of an order carry the number of
-   their account. *)
-let official_client_account_with_seats ~sonnet ~haiku =
-  String.concat
-    "\n\n"
-    [ String.trim runtime_config
-    ; {|[providers.claude_cli]
-protocol = "claude-code"
-command = "claude"
-
-[models.sonnet]
-api-name = "claude-sonnet-5-5"
-max-context = 400000
-
-[models.haiku]
-api-name = "claude-haiku-5-5"
-max-context = 400000|}
-    ; Printf.sprintf "[claude_cli.sonnet]\nmax-concurrent = %d" sonnet
-    ; Printf.sprintf "[claude_cli.haiku]\nmax-concurrent = %d" haiku
-    ]
-;;
-
-let test_official_client_runtimes_of_one_account_declaring_two_numbers_are_refused () =
-  with_temp_dir "runtime-official-client-seats" @@ fun dir ->
-  let path = Filename.concat dir "runtime.toml" in
-  write_file path (official_client_account_with_seats ~sonnet:2 ~haiku:4);
-  match Runtime.load_list ~config_path:path with
-  | Error (Runtime_config_error.Official_client_seats_disagree [ disagreement ]) ->
-    Alcotest.(check string) "the account" "claude_cli" disagreement.account;
-    Alcotest.(check (list (pair string int)))
-      "each runtime with its number"
-      [ "claude_cli.haiku", 4; "claude_cli.sonnet", 2 ]
-      (List.sort compare disagreement.declarations);
-    let text =
-      Runtime_config_error.to_diagnostic_text ~config_path:path
-        (Runtime_config_error.Official_client_seats_disagree [ disagreement ])
-    in
-    Alcotest.(check bool) "the refusal names the key" true
-      (string_contains text "max-concurrent")
-  | Error failure ->
-    Alcotest.failf "refused for another reason: %s"
-      (Runtime_config_error.to_diagnostic_text ~config_path:path failure)
-  | Ok _ -> Alcotest.fail "one official client account declaring two numbers loaded"
-;;
-
-let test_official_client_runtimes_of_one_account_declaring_one_number_load () =
-  match load_lane_config (official_client_account_with_seats ~sonnet:2 ~haiku:2) with
-  | Error msg -> Alcotest.failf "one number on one account must load: %s" msg
-  | Ok _ -> ()
-;;
-
 (* The size fact of each runtime holds for the output reserve its requests
    carry, so an enabled [librarian_memory] table must declare one. *)
 let test_a_librarian_memory_table_must_declare_its_reserve () =
@@ -3472,7 +3417,7 @@ let test_a_librarian_memory_table_must_declare_its_reserve () =
 let test_an_assignment_names_an_order_of_its_own_name () =
   match load_lane_config runtime_config_order_named_freely with
   | Error msg -> Alcotest.failf "a freely named order must load: %s" msg
-  | Ok (_runtimes, _default, assignments, _media_failover, lanes) ->
+  | Ok (_runtimes, _default, assignments, _media, lanes) ->
     Alcotest.(check (option string))
       "the assignment keeps the order name it was written with"
       (Some "coding")
@@ -3491,7 +3436,7 @@ let test_an_assignment_names_an_order_of_its_own_name () =
 let test_two_orders_may_start_at_the_same_runtime () =
   match load_lane_config runtime_config_two_orders_one_head with
   | Error msg -> Alcotest.failf "two orders sharing a head must load: %s" msg
-  | Ok (_runtimes, _default, _assignments, _media_failover, lanes) ->
+  | Ok (_runtimes, _default, _assignments, _media, lanes) ->
     Alcotest.(check (list string))
       "[fast] keeps its own tail"
       [ "openai.gpt"; "openai.small" ]
@@ -3505,7 +3450,7 @@ let test_two_orders_may_start_at_the_same_runtime () =
 let test_an_order_named_after_its_head_wins () =
   match load_lane_config runtime_config_order_named_after_its_head with
   | Error msg -> Alcotest.failf "an order named like its head must load: %s" msg
-  | Ok (_runtimes, _default, _assignments, _media_failover, lanes) ->
+  | Ok (_runtimes, _default, _assignments, _media, lanes) ->
     Alcotest.(check (list string))
       "the order is taken over the same-named runtime"
       [ "openai.gpt"; "openai.small" ]
@@ -3812,13 +3757,6 @@ let () =
         ; Alcotest.test_case
             "an ACP client with declared seats answers an exact lane" `Quick
             test_an_acp_client_with_declared_seats_answers_an_exact_lane
-        ; Alcotest.test_case
-            "official client runtimes of one account declaring two numbers are refused"
-            `Quick
-            test_official_client_runtimes_of_one_account_declaring_two_numbers_are_refused
-        ; Alcotest.test_case
-            "official client runtimes of one account declaring one number load" `Quick
-            test_official_client_runtimes_of_one_account_declaring_one_number_load
         ; Alcotest.test_case
             "a librarian_memory table must declare its reserve"
             `Quick

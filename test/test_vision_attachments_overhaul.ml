@@ -64,7 +64,7 @@ let json_member key json = Yojson.Safe.Util.member key json
 let json_string key json = json_member key json |> Yojson.Safe.Util.to_string
 let json_int key json = json_member key json |> Yojson.Safe.Util.to_int
 
-(* 1. Unified Capability Authority + Hard Cut of media_failover *)
+(* 1. Unified Capability Authority *)
 
 let test_unified_capability_derivation_and_acp_probe () =
   with_temp_dir "vision-cap-" @@ fun _dir ->
@@ -217,30 +217,6 @@ supports-image-input = false
     ~driver:Runtime_acp_client.Kimi_code ~cli_path:"/fake/bin/kimi-probe-test" true;
   check bool "explicit TOML supports-image-input=false wins over live probe" false
     (Runtime_agent.runtime_accepts_image_input ~runtime:rt_acp_forced_off)
-
-let test_media_failover_hard_cut_refused () =
-  let bad_toml =
-    {|
-[runtime]
-default = "main"
-media_failover = ["p.m"]
-[providers.p]
-protocol = "openai-compatible-http"
-endpoint = "http://127.0.0.1:1/v1"
-[runtime.orders.main]
-steps = [{ service = "p", model = "m" }]
-[runtime.services.p.models.m]
-max-context = 4096
-tools-support = false
-|}
-  in
-  match Runtime_toml.parse_string bad_toml with
-  | Ok _ -> fail "media_failover must be hard-cut refused"
-  | Error errs ->
-    let msg = List.map (fun (e : Runtime_toml.parse_error) -> e.message) errs |> String.concat "\n" in
-    check bool "error explains removal and points to [runtime.media]" true
-      (String_util.contains_substring msg "media_failover was removed"
-       && String_util.contains_substring msg "[runtime.media]")
 
 (* 2. Natural Vision Routing, Tool Gating & Non-Eviction *)
 
@@ -2011,8 +1987,6 @@ let () =
     [ ( "capabilities"
       , [ test_case "unified capability derivation and live ACP probe" `Quick
             test_unified_capability_derivation_and_acp_probe
-        ; test_case "media_failover hard-cut refused" `Quick
-            test_media_failover_hard_cut_refused
         ; test_case "catalog supports_image_input=false never overridden by ACP probe" `Quick
             test_catalog_false_not_overridden_by_acp_probe
         ; test_case "strict vision_reader pin and exact URI host sibling derivation" `Quick

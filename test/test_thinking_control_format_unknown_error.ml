@@ -50,10 +50,7 @@ let parsed_thinking_control_format raw toml =
   | Ok cfg ->
     (match cfg.Runtime_schema.bindings with
      | [ binding ] ->
-       (match
-          Option.bind (Runtime_schema.model_of_binding cfg binding)
-            (fun (model : Runtime_schema.model_spec) -> model.capabilities)
-        with
+       (match binding.Runtime_schema.spec.capabilities with
         | Some caps -> caps.Runtime_schema.thinking_control_format
         | None -> failf "expected capabilities for %S" raw)
      | bindings -> failf "expected one binding for %S, got %d" raw (List.length bindings))

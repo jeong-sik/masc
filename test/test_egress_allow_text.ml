@@ -8,7 +8,7 @@ open Alcotest
 
 let base =
   {|[runtime]
-default = "p.m"
+default = "main"
 
 [egress.keepers.alpha]
 allow = ["api.github.com"]
@@ -179,7 +179,7 @@ let two_keepers ~alder_header =
   String.concat
     "\n"
     [ "[runtime]"
-    ; {|default = "p.m"|}
+    ; {|default = "main"|}
     ; ""
     ; alder_header
     ; {|allow = ["api.github.com"]|}
@@ -311,7 +311,7 @@ wake_prompt = """
 [egress.keepers."alder"]
 allow = ["spoof.example"]
 [runtime.assignments]
-"alder" = "spoof.model"
+"alder" = "spoof"
 """
 |}
     ^ two_keepers ~alder_header:{|[egress.keepers."alder"]|}
@@ -331,7 +331,7 @@ allow = ["spoof.example"]
     (List.length (parse removed).Runtime_schema.egress_allowlists);
   let multiline_assignment =
     {|[runtime]
-default = "p.m"
+default = "main"
 
 [runtime.assignments]
 "alder" = """
@@ -354,7 +354,7 @@ deepseek.chat
    and the result loads. The writers refuse the file instead. *)
 let test_a_value_left_open_is_refused () =
   let source =
-    "[egress.keepers.alpha]\nallow = [\"api.github.com\",\n\n[runtime]\ndefault = \"p.m\"\n"
+    "[egress.keepers.alpha]\nallow = [\"api.github.com\",\n\n[runtime]\ndefault = \"main\"\n"
   in
   let refused what = function
     | Ok produced -> failf "%s: a value left open must be refused, produced:\n%s" what produced
@@ -368,7 +368,7 @@ let test_a_value_left_open_is_refused () =
     (Runtime_config_text.remove_egress_allow_text source ~keeper_name:"alpha");
   match
     Runtime_config_text.edit_runtime_assignment_text source ~keeper_name:"alpha"
-      ~runtime_id:(Some "p.m")
+      ~runtime_id:(Some "main")
   with
   | Error _ -> ()
   | Ok _ -> fail "an assignment must not rewrite a document with a value left open"

@@ -64,10 +64,7 @@ let parse_string_expect_error_entry label ~path ~message s =
 (* The model as the only step of the file calls it. *)
 let called_model (cfg : Schema.config) =
   match cfg.bindings with
-  | [ binding ] ->
-    (match Schema.model_of_binding cfg binding with
-     | Some model -> model
-     | None -> failf "runtime %S calls no model" (Schema.binding_key binding))
+  | [ binding ] -> binding.spec
   | bindings -> failf "one step on one account made %d runtimes" (List.length bindings)
 ;;
 
@@ -239,14 +236,6 @@ let test_dotted_provider_id_fails_closed () =
     "[providers.\"bad.provider\"]\nendpoint = \"http://127.0.0.1:1\"\n"
 ;;
 
-let test_model_id_rejection_names_dotted_charset () =
-  parse_string_expect_error_entry
-    "model id outside the charset names the dotted accepted set"
-    ~path:"models.bad model"
-    ~message:"model id must match [A-Za-z0-9._-]+"
-    "[models.\"bad model\"]\nmax-context = 200000\n"
-;;
-
 let () =
   run "runtime_model_temperature_toml"
     [ ( "valid values"
@@ -281,8 +270,6 @@ let () =
       , [ test_case "dotted model id parses" `Quick test_dotted_model_id_parses
         ; test_case "dotted provider id fails closed" `Quick
             test_dotted_provider_id_fails_closed
-        ; test_case "model id rejection names dotted charset" `Quick
-            test_model_id_rejection_names_dotted_charset
         ] )
     ]
 ;;

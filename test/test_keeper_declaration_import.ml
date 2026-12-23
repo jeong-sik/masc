@@ -75,10 +75,10 @@ sandbox_image = "base"
 
 let runtime = {|# This complete source must not be rewritten by a declaration import.
 [runtime]
-default = "portable.model"
+default = "main"
 [runtime.assignments]
-alpha = "portable.model"
-beta = "other.model"
+alpha = "main"
+beta = "other"
 |}
 
 let test_create_preserves_complete_source () = with_receiver (fun config ->

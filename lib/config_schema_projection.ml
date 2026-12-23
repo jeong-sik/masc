@@ -456,9 +456,7 @@ let category_of_runtime_namespace : Runtime_toml_namespace.t -> config_category 
   | Runtime_toml_namespace.Runtime
   | Runtime_toml_namespace.Fusion -> Cat_routing_failover
   | Runtime_toml_namespace.Providers
-  | Runtime_toml_namespace.Models
   | Runtime_toml_namespace.Media_readers
-  | Runtime_toml_namespace.Model_sets
   | Runtime_toml_namespace.Official_clients -> Cat_runtime_providers
   | Runtime_toml_namespace.Exec
   | Runtime_toml_namespace.Egress

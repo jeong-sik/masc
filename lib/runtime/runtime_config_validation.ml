@@ -237,7 +237,6 @@ let validate_runtime_max_context (runtimes : t list)
              (match Runtime_execution.model_id r.execution with
               | Some model_id -> model_id
               | None -> "<official-client-selected>")
-         ; declared_model = r.model.id
          })
   | None ->
     (match List.find_map client_compact_window_refusal runtimes with
@@ -311,7 +310,6 @@ let validate_runtime_thinking_requests (runtimes : t list)
         (fun refusal ->
            { runtime_id = r.id
            ; execution_model = r.model.api_name
-           ; declared_model = r.model.id
            ; reason =
                (match refusal with
                 | Levels_unsaid reason | Control_unsaid reason | Not_taken reason -> reason

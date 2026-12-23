@@ -15,9 +15,9 @@ let execution_for_binding config binding =
 
 (* The model called by the only binding of the settings. *)
 let only_model (config : Runtime_schema.config) =
-  match List.map (Runtime_schema.model_of_binding config) config.bindings with
-  | [ Some model ] -> model
-  | models -> failf "expected one binding and its model, got %d" (List.length models)
+  match config.bindings with
+  | [ binding ] -> binding.spec
+  | bindings -> failf "expected one binding, got %d" (List.length bindings)
 ;;
 
 (* The end of a step: what it asks for besides its service and its model. *)
@@ -128,7 +128,7 @@ let runpod_binding =
   ; repeat_last_n = None
   ; return_progress = None
   ; effort = None
-  ; spec = None
+  ; spec = qwen_model
   }
 
 let runtime_toml_with_credentials ?(provider_extra = "") ?(step_extra = "") credentials =
@@ -449,45 +449,6 @@ streaming = true
                  ~prefix:"unknown protocol \"future-wire\": expected one of "
                  err.message)
          errors)
-
-(* Only a provider id becomes a top-level table (its bindings), so only a
-   provider id is refused for naming one; test_runtime_toml_namespace
-   covers every name and shows model ids are not refused (#39539). *)
-let test_runtime_toml_rejects_reserved_provider_ids () =
-  let cases =
-    [ ( "provider"
-      , "providers.runtime"
-      , {|
-[providers.runtime]
-display-name = "Reserved"
-protocol = "openai-compatible-http"
-endpoint = "https://example.invalid/v1"
-|} )
-    ]
-  in
-  List.iter
-    (fun (kind, path, content) ->
-       match Runtime_toml.parse_string content with
-       | Ok _ -> failf "expected reserved %s id to fail" kind
-       | Error errors -> check_parse_error_contains errors path "reserved top-level")
-    cases
-;;
-
-let test_runtime_toml_rejects_obsolete_top_level_namespaces () =
-  List.iter
-    (fun namespace ->
-       let content = Printf.sprintf "[%s]\nlegacy = true\n" namespace in
-       match Runtime_toml.parse_string content with
-       | Ok _ -> failf "expected obsolete namespace %s to fail" namespace
-       | Error errors ->
-         check_parse_error
-           errors
-           namespace
-           (Printf.sprintf
-              "obsolete top-level namespace %S is not supported"
-              namespace))
-    [ "system"; "routes"; "profiles" ]
-;;
 
 let test_runtime_toml_accepts_messages_caching_capability () =
   let content =
@@ -1054,7 +1015,6 @@ let test_runtime_adapter_file_credentials () =
     let cfg =
       { Runtime_schema.providers =
           [ { runpod_provider with credentials = Some (File path) } ]
-      ; models = [ qwen_model ]
       ; bindings = [ runpod_binding ]
       ; default_runtime_id = Some "runpod_mtp.qwen"
       ; keeper_assignments = []; media = Runtime_schema.empty_media_overrides; lane_decls = []; orders = Runtime_schema.no_orders
@@ -1108,7 +1068,6 @@ let test_runtime_adapter_file_credentials () =
 let test_runtime_adapter_keeps_auth_out_of_headers () =
   let cfg =
     { Runtime_schema.providers = [ runpod_provider ]
-    ; models = [ qwen_model ]
     ; bindings = [ runpod_binding ]
     ; default_runtime_id = Some "runpod_mtp.qwen"
     ; keeper_assignments = []
@@ -1143,7 +1102,6 @@ let test_runtime_adapter_filters_toml_auth_headers () =
   in
   let cfg =
     { Runtime_schema.providers = [ provider ]
-    ; models = [ qwen_model ]
     ; bindings = [ runpod_binding ]
     ; default_runtime_id = Some "runpod_mtp.qwen"
     ; keeper_assignments = []
@@ -1179,7 +1137,6 @@ let test_runtime_adapter_filters_toml_auth_headers () =
 let provider_cfg () =
   let cfg =
     { Runtime_schema.providers = [ runpod_provider ]
-    ; models = [ qwen_model ]
     ; bindings = [ runpod_binding ]
     ; default_runtime_id = Some "runpod_mtp.qwen"
     ; keeper_assignments = []
@@ -1377,10 +1334,10 @@ thinking_control_format = "ollama_think"
          }
        in
        let model = { qwen_model with capabilities = Some runtime_caps } in
+       let binding = { runpod_binding with spec = model } in
        let cfg =
          { Runtime_schema.providers = [ runpod_provider ]
-         ; models = [ model ]
-         ; bindings = [ runpod_binding ]
+         ; bindings = [ binding ]
          ; default_runtime_id = Some "runpod_mtp.qwen"
          ; keeper_assignments = []
          ; media = Runtime_schema.empty_media_overrides
@@ -1392,7 +1349,7 @@ thinking_control_format = "ollama_think"
          }
        in
        let provider_cfg =
-         match provider_config_for_binding cfg runpod_binding with
+         match provider_config_for_binding cfg binding with
          | Ok provider_cfg -> provider_cfg
          | Error msg -> failf "unexpected adapter error: %s" msg
        in
@@ -1421,10 +1378,10 @@ let glm_vision_binding_config ?(model_id = "glm-unlisted") ~runtime_caps () =
     ; capabilities = Some runtime_caps }
   in
   let binding =
-    { runpod_binding with provider_id = provider.id; model_id = model.id }
+    { runpod_binding with provider_id = provider.id; model_id = model.id; spec = model }
   in
   let cfg =
-    { Runtime_schema.providers = [ provider ]; models = [ model ]
+    { Runtime_schema.providers = [ provider ]
     ; bindings = [ binding ]; default_runtime_id = Some ("glm-coding." ^ model_id)
     ; keeper_assignments = []; media = Runtime_schema.empty_media_overrides; lane_decls = []; orders = Runtime_schema.no_orders
     ; exact_output_lane_decls = []; exec_ssh_endpoints = []; exec_ssh_endpoint_notes = []; browser = Browser_configuration.none; machines = Machine_configuration.default; operator_keeper_readers = Runtime_keeper_readers.Admins; spare_lane_id = None; media_readers = []; typesafeai = Masc_test_deps.shipped_typesafeai ()
@@ -1469,10 +1426,10 @@ let uncatalogued_effort_binding ~runtime_caps =
     }
   in
   let binding =
-    { runpod_binding with provider_id = provider.id; model_id = model.id }
+    { runpod_binding with provider_id = provider.id; model_id = model.id; spec = model }
   in
   let cfg =
-    { Runtime_schema.providers = [ provider ]; models = [ model ]
+    { Runtime_schema.providers = [ provider ]
     ; bindings = [ binding ]; default_runtime_id = Some "opencode_go.opencode-go-uncatalogued-model"
     ; keeper_assignments = []; media = Runtime_schema.empty_media_overrides; lane_decls = []; orders = Runtime_schema.no_orders
     ; exact_output_lane_decls = []; exec_ssh_endpoints = []; exec_ssh_endpoint_notes = []
@@ -1674,7 +1631,6 @@ let test_runtime_adapter_leaves_keep_alive_and_num_ctx_unset_by_default () =
 let runtime_or_fail ?(provider = runpod_provider) () =
   let cfg =
     { Runtime_schema.providers = [ provider ]
-    ; models = [ qwen_model ]
     ; bindings = [ runpod_binding ]
     ; default_runtime_id = Some "runpod_mtp.qwen"
     ; keeper_assignments = []
@@ -1898,7 +1854,6 @@ let test_dispatch_accepts_auth_none_row_without_credentials () =
 let test_runtime_of_binding_preserves_failure_reason () =
   let cfg =
     { Runtime_schema.providers = [ runpod_provider ]
-    ; models = [ qwen_model ]
     ; bindings = [ runpod_binding ]
     ; default_runtime_id = Some "runpod_mtp.qwen"
     ; keeper_assignments = []
@@ -2222,12 +2177,12 @@ let test_dashboard_runtime_probe_groups_models_by_provider () =
   let second_binding =
     { runpod_binding with
       Runtime_schema.model_id = second_model.id
+    ; spec = second_model
     ; is_default = false
     }
   in
   let config =
     { Runtime_schema.providers = [ runpod_provider ]
-    ; models = [ qwen_model; second_model ]
     ; bindings = [ runpod_binding; second_binding ]
     ; default_runtime_id = Some "runpod_mtp.qwen"
     ; keeper_assignments = []
@@ -4776,14 +4731,6 @@ let () =
             "runtime TOML rejects unknown protocol"
             `Quick
             test_runtime_toml_rejects_unknown_protocol
-        ; test_case
-            "runtime TOML rejects reserved provider and model ids"
-            `Quick
-            test_runtime_toml_rejects_reserved_provider_ids
-        ; test_case
-            "runtime TOML rejects obsolete top-level namespaces"
-            `Quick
-            test_runtime_toml_rejects_obsolete_top_level_namespaces
         ; test_case
             "runtime TOML reads uses-messages-caching capability"
             `Quick

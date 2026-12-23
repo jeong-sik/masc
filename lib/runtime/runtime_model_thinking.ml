@@ -81,12 +81,7 @@ let request_at snapshot orders service ~model (account : Schema.provider) ~effor
     Runtime_toml_orders.ask_account ~orders ~service account ~model ~effort ~thinking
     |> Result.map_error Runtime_toml_base.text_of_errors
   in
-  let* spec =
-    Option.to_result
-      ~none:(Printf.sprintf "%s: the step came to no model" account.id)
-      binding.spec
-  in
-  let spec = Runtime_binding_effort.apply binding spec in
+  let spec = Runtime_binding_effort.apply binding binding.spec in
   let+ request = Runtime_adapter.http_request ~declarations:snapshot account spec in
   spec, request
 ;;

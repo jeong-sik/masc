@@ -546,7 +546,6 @@ let parse_exec_endpoints (toml : Otoml.t)
                   (fun (name, tbl) ->
                      match
                        validate_runtime_id_component
-                         ~allow_dot:false
                          ~kind:"exec ssh endpoint"
                          ~path:(Ns.(path Exec) ("ssh.endpoints." ^ name))
                          name

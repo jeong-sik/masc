@@ -204,8 +204,6 @@ endpoint = "https://api.openai.com"
 [providers.unused.credentials]
 type = "file"
 path = "/nowhere/no-such-key"
-[models.unused]
-[unused.unused]
 |});
   ignore (passes "an account nobody calls is no reason to refuse" (run_helper exe root [])))
 

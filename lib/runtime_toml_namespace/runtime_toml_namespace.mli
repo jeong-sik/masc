@@ -1,26 +1,13 @@
-(** The top-level tables of runtime.toml that belong to a reader other than
-    a provider's model bindings.
+(** The top-level tables of runtime.toml. A table that is not here is refused
+    with the file, so a new one is added here before anything reads it.
 
-    A provider's bindings are a top-level table too, named after the provider
-    id ([[codex.gpt-5.6]]). A provider called [voice] would make [[voice.tts]]
-    both its bindings and the voice settings, so no provider may be called by
-    any name here. Model ids never become top-level tables and may use
-    these names.
-
-    Each reader takes its table's name from {!key}, which keeps the spelling
-    in one place and makes a new table something that is added here before
-    anything reads it.
-
-    All top-level runtime.toml tables (including typed runtime settings tables
-    such as [wiki_contents], [maintenance], [transport], [turn], etc.)
-    are declared here as the single source of truth. *)
+    Each reader takes its table's name from {!key}, which keeps the spelling in
+    one place. *)
 
 type t =
-  | Providers  (** the provider catalogue *)
-  | Models  (** model declarations *)
+  | Providers  (** the accounts *)
   | Media_readers  (** external audio/document reader declarations *)
-  | Model_sets  (** shared model lists referenced by providers *)
-  | Runtime  (** default runtime, lanes, assignments *)
+  | Runtime  (** the orders, the services, and what each place asks *)
   | Exec  (** SSH execution endpoints *)
   | Egress  (** per-keeper egress allowances *)
   | Lsp  (** language servers *)

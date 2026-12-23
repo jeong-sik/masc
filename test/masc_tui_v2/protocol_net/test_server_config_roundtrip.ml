@@ -1042,29 +1042,11 @@ let test_connector_runtime_schema_validation_and_hot_sync () =
            (Some "source-chat") (Env_config_imessage.reply_mode_opt ());
          Alcotest.(check (option string)) "live Env_config_imessage poll_interval_sec synced"
            (Some "4.5") (Env_config_imessage.poll_interval_sec_opt ());
-         let noncanonical_req : Wc.patch_request =
-           { target = Wc.Target_runtime
-           ; keeper_name = None
-           ; dry_run = false
-           ; expected_sha256 = Some next_sha
-           ; ops = [ Wc.Set_bool { table = "Slack"; key = "ENABLED"; value = false } ]
-           }
-         in
-         let next_sha =
-           let res =
-             Candle_cfg_api.config_patch_json
-               ~config ~actor:"tui-test" ~caller:None
-               ~body_str:(Yojson.Safe.to_string (Wc.encode_patch_request noncanonical_req))
-               ()
-             |> ok_or_fail "POST /api/v1/config/patch (Slack.ENABLED non-canonical)"
-           in
-           match Wc.decode_patch_response res with
-           | Ok pr ->
-             Alcotest.(check bool) "non-canonical Slack.ENABLED stays Restart_required" true
-               (pr.reload_scope = Wc.Restart_required);
-             pr.new_sha256
-           | Error msg -> Alcotest.fail ("decode_patch_response failed: " ^ msg)
-         in
+         assert_patch_rejected
+           ~expected_sha256:(Some next_sha)
+           "non-canonical Slack.ENABLED"
+           "Slack: MASC reads no such table"
+           [ Wc.Set_bool { table = "Slack"; key = "ENABLED"; value = false } ];
          Alcotest.(check bool) "non-canonical Slack.ENABLED does not re-enable live Slack" true
            (Env_config_slack.connector_state () = Env_config_slack.Disabled);
          let enable_req : Wc.patch_request =

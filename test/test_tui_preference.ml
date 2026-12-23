@@ -87,12 +87,12 @@ let doc_of text =
 let stored key text = Toml.toml_string_opt (doc_of text) (P.Key.doc_path key)
 
 let test_each_change_writes_its_key () =
-  let original = "# reader's note\n[runtime]\ndefault = \"x.y\"\n" in
+  let original = "# reader's note\n[runtime]\ndefault = \"main\"\n" in
   let edited = edit (P.Theme_chosen (Some "ayu-dark")) original in
   check (option string) "theme" (Some "ayu-dark") (stored P.Key.Theme edited);
   check bool "the comment stays" true
     (List.mem "# reader's note" (String.split_on_char '\n' edited));
-  check (option string) "other tables stay" (Some "x.y")
+  check (option string) "other tables stay" (Some "main")
     (Toml.toml_string_opt (doc_of edited) "runtime.default");
   check (option string) "no theme goes back to none" None
     (stored P.Key.Theme (edit (P.Theme_chosen None) edited));
@@ -112,7 +112,7 @@ let test_a_repeated_pick_leaves_the_text_as_it_is () =
   let once change text = edit change text in
   List.iter
     (fun change ->
-       let first = once change "[runtime]\ndefault = \"x.y\"\n" in
+       let first = once change "[runtime]\ndefault = \"main\"\n" in
        check string (P.change_kind change) first (once change first))
     [ P.Chat_visited (keeper "analyst")
     ; P.Theme_chosen (Some "ayu-dark")

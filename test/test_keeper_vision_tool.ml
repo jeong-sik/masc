@@ -269,8 +269,8 @@ let test_provider_for_vision_preserves_configured_max_tokens () =
    | Agent_core.Types.JsonMode
    | Agent_core.Types.JsonSchema _ -> failwith "vision provider must not request a wire format")
 
-(* The 2026-08 fix: vision must NOT force enable_thinking=false. The
-   media_failover fleet is entirely /v1 "none" thinking-control lanes —
+(* The 2026-08 fix: vision must NOT force enable_thinking=false. The models
+   that read images are entirely /v1 "none" thinking-control lanes —
    reasoning-capable models with no wire field to disable thinking — where a
    disable request is fail-closed by the agent_core guard (Disable_not_encodable),
    which broke every image analysis. Leaving enable_thinking=None lets the guard
@@ -476,20 +476,22 @@ supports-image-input = false
 supports-multimodal-inputs = false
 |}
 
-(* Only [p1] reads images, and no order and no seat names it. *)
+(* Only [p1] reads images. No seat names it, and its order is no Keeper's. *)
 let unnamed_vision_runtime_toml =
   no_image_runtime_toml ^ {|
 [providers.p1]
 protocol = "ollama-http"
 endpoint = "https://p1.example/v1"
 
-[models.vision-a]
+[runtime.orders.pictures]
+steps = [{ service = "p1", model = "vision-a" }]
+
+[runtime.services.p1.models.vision-a]
 max-context = 4096
+tools-support = false
 
-[models.vision-a.capabilities]
+[runtime.services.p1.models.vision-a.capabilities]
 supports-image-input = true
-
-[p1.vision-a]
 |}
 
 let init_runtime_or_fail path =
@@ -599,16 +601,9 @@ supports-image-input = true
 supports-multimodal-inputs = true
 |}
 
-(* Vision falls back to every image-capable runtime after explicit
-   media_failover ordering. The uncapped fallback is therefore genuinely
-   reachable even though neither [runtime].default nor media_failover names it. *)
-(* [p4.vision-a] is the image-capable runtime this case wants reached, and it
-   is named in [media_failover] because that is what declares a runtime as an
-   image candidate for a keeper that does not route to it. It used to be
-   reachable by being declared at all, which is the tail #34823 removed: that
-   tail was the set boot does not validate dispatch caps for. The capped
-   [p0.text] stays ahead of it, which is the point -- the vision path must not
-   inherit that cap. *)
+(* [p4.vision-a] is the image-capable runtime this case wants reached. The
+   capped [p0.text] stays ahead of it, which is the point -- the vision path
+   must not inherit that cap. *)
 let uncapped_vision_fallback_runtime_toml =
   {|
 [runtime]

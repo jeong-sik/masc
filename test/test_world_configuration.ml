@@ -38,9 +38,9 @@ deny = []
 
 let runtime = {|# Preserve provider declarations, not only assignments.
 [runtime]
-default = "portable.model"
+default = "main"
 [runtime.assignments]
-alpha = "portable.model"
+alpha = "main"
 [providers.portable]
 protocol = "openai-compatible-http"
 endpoint = "https://provider.invalid/v1"

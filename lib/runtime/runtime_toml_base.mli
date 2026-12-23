@@ -63,8 +63,7 @@ val only_keys :
 (** Refuse every field but the ones listed. *)
 
 val single_row : path:string -> 'a list -> ('a, parse_error list) result
-(** The one row a model or binding table reads as when it lists no
-    [efforts]. *)
+(** The row of a list that holds one. *)
 
 type editor_transport = Runtime_protocol.editor_transport = Endpoint | Command
 
@@ -91,15 +90,10 @@ val transport_of_provider :
 
 module Ns = Runtime_toml_namespace
 
-val obsolete_top_level_namespaces : string list
-
-val reserved_provider_ids : string list
-
-val is_reserved : string -> bool
-
 val validate_runtime_id_component :
-  allow_dot:bool ->
   kind:string -> path:string -> string -> (unit, parse_error list) result
 
-val validate_provider_id :
-  path:string -> string -> (unit, parse_error list) result
+val unread_names : Otoml.t -> parse_error list
+(** What stands at the top of the file and nothing reads: the tables in one
+    refusal that says where an account and a model are written, and the keys in
+    another. *)

@@ -1,18 +1,8 @@
 (** Declarative Runtime TOML parser.
 
-    Parses layers 1-3 plus [[runtime].default] into a self-standing
-    {!Runtime_schema.config}. Reserved top-level namespaces: providers,
-    models, model_sets, runtime, web_search, exec (the [\[exec.ssh.endpoints.*\]] SSH
-    endpoint registry, Phase 1 SSH lane spec §4.2). Dropped routing namespaces
-    system, routes, and profiles are rejected rather than ignored. A top-level
-    table whose name [\[providers\]] declares carries that provider's model
-    bindings as sub-tables; every other top-level table belongs to a different
-    parser and is left alone.
-
-    Routing layers are intentionally NOT parsed (see {!Runtime_toml} mli):
-    Layer 4 aliases, Layer 5 routes/system/profiles, and the
-    strategy/cycle-policy/scoring tables are dropped from
-    {!Runtime_schema}, so this parser neither reads nor populates them. *)
+    Reads the accounts, the services, the orders and the rest of
+    {!Runtime_schema.config}. A top-level table another parser reads is left to
+    it; one that nothing reads is refused. *)
 
 include Runtime_toml_base
 include Runtime_toml_providers
@@ -120,15 +110,6 @@ let parse_runtime_section (toml : Otoml.t) : (runtime_section, parse_error list)
              (match parse_order_name ~path:(Ns.(key Runtime) ^ ".spare") ~key value with
               | Ok spare_lane_id -> { section with spare_lane_id = Some spare_lane_id }, errs
               | Error e -> section, errs @ e)
-           | "media_failover" ->
-             ( section
-             , errs
-               @ error
-                   (Ns.(key Runtime) ^ ".media_failover")
-                   "media_failover was removed: vision and image generation capabilities \
-                    are derived automatically from each runtime's model and transport. \
-                    Remove media_failover from [runtime]; use optional [runtime.media] \
-                    (vision_reader / image_generator) only to pin a non-default fallback runtime." )
            | "media" ->
              (* [Runtime_toml_orders.expand] reads the step of each seat. *)
              section, errs @ media_table_errors ~path:(Ns.(key Runtime) ^ ".media") value
@@ -301,41 +282,12 @@ let parse_addon_exact_output_lanes (toml : Otoml.t)
     not_a_table table_path "[runtime.addon_exact_lanes]"
 ;;
 
-(* What a binding table asks and its account's wire has no field for. A step of
-   an order is asked the same where it is read. A binding whose provider is not
-   declared is not judged here: those are dropped downstream by design, and
-   naming them at this Gate would report the wrong defect. *)
-let validate_ollama_only_binding_fields
-      (providers : Runtime_schema.provider list)
-      (bindings : Runtime_schema.binding list)
-  : parse_error list
-  =
-  List.concat_map
-    (fun (binding : Runtime_schema.binding) ->
-       let provider =
-         List.find_opt
-           (fun (provider : Runtime_schema.provider) -> String.equal provider.id binding.provider_id)
-           providers
-       in
-       match binding.spec, provider with
-       | None, Some provider ->
-         ollama_only_refusals ~path:(Runtime_schema.binding_key binding) provider binding
-       | None, None | Some _, (Some _ | None) -> [])
-    bindings
-;;
-
 (* [admission-priority-run-limit] orders the queue for an account's permits.
    Only an HTTP request admitted through [max-concurrent] waits in that
-   queue: official-client runtimes run outside it, and a binding without
-   [max-concurrent] is not admitted. The provider's own [max-concurrent] is
-   every binding's, also of the bindings an order brings later. A provider
-   nothing of which can use the limit would carry a declaration that orders
-   nothing, so it is refused here, naming the provider. *)
-let validate_priority_run_limit_providers
-      (providers : Runtime_schema.provider list)
-      (bindings : Runtime_schema.binding list)
-  : parse_error list
-  =
+   queue: official-client runtimes run outside it, and an account without
+   [max-concurrent] admits every request at once. On either the declaration
+   would order nothing, so it is refused here, naming the account. *)
+let priority_run_limit_refusals (providers : Runtime_schema.provider list) : parse_error list =
   List.concat_map
     (fun (provider : Runtime_schema.provider) ->
        match provider.admission_priority_run_limit with
@@ -367,15 +319,9 @@ let validate_priority_run_limit_providers
           | Runtime_schema.Gemini_api
           | Runtime_schema.Vertex_gemini_api
           | Runtime_schema.Ollama_api ->
-            if
-              Option.is_some provider.max_concurrent
-              || List.exists
-                   (fun (binding : Runtime_schema.binding) ->
-                      String.equal binding.provider_id provider.id
-                      && Option.is_some binding.max_concurrent)
-                   bindings
+            if Option.is_some provider.max_concurrent
             then []
-            else refuse "neither it nor any of its bindings declares max-concurrent"))
+            else refuse "it declares no max-concurrent"))
     providers
 ;;
 
@@ -672,81 +618,23 @@ let shipped_typesafeai () =
     (parse_typesafeai_entries ~path)
 ;;
 
-let provider_of_binding providers (binding : Runtime_schema.binding) =
-  List.find_opt
-    (fun (provider : Runtime_schema.provider) -> String.equal provider.id binding.provider_id)
-    providers
-;;
-
-(* The table of an account limits all of its runtimes, so a binding of that
-   account may repeat the number and not state another. A number only a binding
-   states holds for the runtimes that state it: on an HTTP account the steps
-   would call past it. The seats of an official client are counted by account,
-   whichever of its tables states them. *)
-let account_limit_refusals providers ~made (declared : Runtime_schema.binding list) =
-  let called (provider : Runtime_schema.provider) =
-    List.exists
-      (fun (binding : Runtime_schema.binding) -> String.equal binding.provider_id provider.id)
-      made
-  in
-  let refusal (binding : Runtime_schema.binding) =
-    match binding.max_concurrent, provider_of_binding providers binding with
-    | None, _ | Some _, None -> []
-    | Some stated, Some provider ->
-      let key = Runtime_number_key.(name Max_concurrent) in
-      let account = Ns.(path Providers) provider.id in
-      let refuse reason =
-        error
-          (dotted [ provider.id; Option.value binding.table_key ~default:binding.model_id; key ])
-          reason
-      in
-      (match provider.max_concurrent, Runtime_schema.service_of_provider provider with
-       | Some limit, _ when Int.equal limit stated -> []
-       | Some limit, _ ->
-         refuse
-           (Printf.sprintf
-              "is %d, and [%s] limits the account to %d; keep the account's and remove this one"
-              stated
-              account
-              limit)
-       | None, Http _ when called provider ->
-         refuse
-           (Printf.sprintf
-              "limits this runtime only, and a step calls the account too; state %s = %d at [%s] \
-               instead"
-              key
-              stated
-              account)
-       | None, (Http _ | Claude_code | Codex | Acp _) -> [])
-  in
-  List.concat_map refusal declared
-;;
-
+(* The table of an account says how many requests run at once on it, whichever of
+   its runtimes they call. *)
 let with_account_limit providers (binding : Runtime_schema.binding) =
-  match binding.max_concurrent with
-  | Some _ -> binding
-  | None ->
-    { binding with
-      max_concurrent =
-        Option.bind
-          (provider_of_binding providers binding)
-          (fun (provider : Runtime_schema.provider) -> provider.max_concurrent)
-    }
+  { binding with
+    max_concurrent =
+      List.find_map
+        (fun (provider : Runtime_schema.provider) ->
+           if String.equal provider.id binding.provider_id then provider.max_concurrent else None)
+        providers
+  }
 ;;
 
 let parse_table ~home (toml : Otoml.t) : (Runtime_schema.config, parse_error list) result =
-  let obsolete_namespaces_result = reject_obsolete_top_level_namespaces toml in
   let providers_result = parse_providers ~home toml in
-  let models_result = parse_models toml in
   let media_readers_result = Runtime_toml_media_readers.parse_media_readers toml in
   let runtime_section_result = parse_runtime_section toml in
   let assignments_result = parse_keeper_assignments toml in
-  let declared_models =
-    match models_result with
-    | Ok models -> List.map (fun (m : Runtime_schema.model_spec) -> m.id) models
-    | Error _ -> []
-  in
-  let bindings_result = parse_bindings ~declared_models toml in
   let exact_output_lanes_result =
     match parse_exact_output_lanes toml, parse_addon_exact_output_lanes toml with
     | Ok builtin, Ok addon -> Ok (builtin @ addon)
@@ -765,13 +653,11 @@ let parse_table ~home (toml : Otoml.t) : (Runtime_schema.config, parse_error lis
     |> Result.map_error (fun message -> error (Ns.key Ns.Keeper_readers) message) in
   let errs = function Ok _ -> [] | Error errs -> errs in
   let all_errors =
-    errs obsolete_namespaces_result
+    unread_names toml
     @ errs providers_result
-    @ errs models_result
     @ errs media_readers_result
     @ errs runtime_section_result
     @ errs assignments_result
-    @ errs bindings_result
     @ errs exact_output_lanes_result
     @ errs exec_ssh_endpoints_result
     @ errs egress_allowlists_result
@@ -787,15 +673,11 @@ let parse_table ~home (toml : Otoml.t) : (Runtime_schema.config, parse_error lis
     let providers =
       extract_after_all_errors_guard ~label:(Ns.(key Providers)) providers_result
     in
-    let models = extract_after_all_errors_guard ~label:(Ns.(key Models)) models_result in
     let media_readers =
       extract_after_all_errors_guard ~label:(Ns.key Ns.Media_readers) media_readers_result
     in
     let keeper_assignments =
       extract_after_all_errors_guard ~label:"assignments" assignments_result
-    in
-    let bindings =
-      extract_after_all_errors_guard ~label:"bindings" bindings_result
     in
     let runtime_section =
       extract_after_all_errors_guard ~label:(Ns.(key Runtime)) runtime_section_result
@@ -830,26 +712,21 @@ let parse_table ~home (toml : Otoml.t) : (Runtime_schema.config, parse_error lis
       extract_after_all_errors_guard ~label:(Ns.key Ns.Keeper_readers) operator_keeper_readers_result
     in
     let ( let* ) = Result.bind in
+    let* () = no_errors (priority_run_limit_refusals providers) in
     let* made =
       Runtime_toml_orders.expand
         ~providers
-        ~declared_bindings:bindings
         ~default:runtime_section.default_runtime_id
         ~jobs:exact_output_lane_decls
         toml
     in
-    let* () = no_errors (account_limit_refusals providers ~made:made.bindings bindings) in
-    let* bindings =
-      bindings @ made.bindings
+    let bindings =
+      made.bindings
       |> List.map (with_account_limit providers)
-      |> resolve_antigravity_pools
-           ~shipped:Runtime_model_services.antigravity_pools
-           ~providers
-           ~models
+      |> with_antigravity_pools ~shipped:Runtime_model_services.antigravity_pools ~providers
     in
-    let config =
+    Ok
       { Runtime_schema.providers
-      ; models
       ; bindings
       ; default_runtime_id = runtime_section.default_runtime_id
       ; spare_lane_id = runtime_section.spare_lane_id
@@ -867,17 +744,7 @@ let parse_table ~home (toml : Otoml.t) : (Runtime_schema.config, parse_error lis
       ; operator_keeper_readers
       ; browser
       ; machines
-      }
-    in
-    (* Cross-table Gates: whether a declaration can take effect depends on
-       another table -- a binding field on its provider's request builder, a
-       provider's run limit on its bindings' permit queue. *)
-    match
-      validate_ollama_only_binding_fields providers bindings
-      @ validate_priority_run_limit_providers providers bindings
-    with
-    | _ :: _ as errors -> Error errors
-    | [] -> Ok config)
+      })
 ;;
 
 (* [home] is what a ["~/"] credential path expands under. It is the one thing
@@ -951,60 +818,6 @@ let parse_string (content : string) : (Runtime_schema.config, parse_error list) 
     unparsable (Otoml.Parser.format_parse_error position message)
   | Duplicate_key_refused message -> unparsable message
   | Otoml_failed message -> unparsable (Printf.sprintf "otoml internal error: %s" message)
-;;
-
-(* The legacy keys this text still carries, dotted paths like
-   ["models.gpt-5.max-prompt-bytes"], for a save to name in its warning.
-   Read straight off the parsed TOML rather than threading a side channel
-   through [parse_toml]: the keys are ignored there, and the reader that has
-   to name them is the caller, which already holds the document. *)
-let ignored_legacy_keys (content : string) : string list =
-  match Otoml.Parser.from_string_result content with
-  | Error _ -> []
-  | Ok toml ->
-    let entries_of = function
-      | Otoml.TomlTable entries | Otoml.TomlInlineTable entries -> entries
-      | Otoml.TomlString _ | Otoml.TomlInteger _ | Otoml.TomlFloat _
-      | Otoml.TomlBoolean _ | Otoml.TomlOffsetDateTime _ | Otoml.TomlLocalDateTime _
-      | Otoml.TomlLocalDate _ | Otoml.TomlLocalTime _ | Otoml.TomlArray _
-      | Otoml.TomlTableArray _ -> []
-    in
-    let model_entries id =
-      match Otoml.find_opt toml Fun.id [ "models"; id ] with
-      | Some tbl -> entries_of tbl
-      | None -> []
-    in
-    let models =
-      match Otoml.find_opt toml Fun.id [ "models" ] with
-      | Some tbl ->
-        List.filter_map
-          (fun (id, _) -> if id <> "" then Some id else None)
-          (entries_of tbl)
-      | None -> []
-    in
-    List.concat_map
-      (fun id ->
-         let caps =
-           match List.assoc_opt "capabilities" (model_entries id) with
-           | Some tbl -> entries_of tbl
-           | None -> []
-         in
-         List.filter_map
-           (fun (key, _) ->
-              if List.mem key legacy_model_keys
-              then Some (Printf.sprintf "models.%s.%s" id key)
-              else if List.mem key legacy_model_capability_keys
-              then Some (Printf.sprintf "models.%s.capabilities.%s" id key)
-              else None)
-           (model_entries id)
-         @ List.filter_map
-              (fun (key, _) ->
-                 if List.mem key legacy_model_capability_keys
-                 then Some (Printf.sprintf "models.%s.capabilities.%s" id key)
-                 else None)
-              caps)
-      models
-    |> List.sort_uniq String.compare
 ;;
 
 (* A duplicate key and an Otoml failure leave as the exceptions

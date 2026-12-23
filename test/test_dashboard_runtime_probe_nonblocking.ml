@@ -288,7 +288,7 @@ let fanout_binding ~provider_id ~is_default =
   ; repeat_last_n = None
   ; return_progress = None
   ; effort = None
-  ; spec = None
+  ; spec = fanout_model
   }
 
 let fanout_runtimes () =
@@ -299,7 +299,6 @@ let fanout_runtimes () =
         [ fanout_provider ~id:"probe_a" ~url:fanout_url_a
         ; fanout_provider ~id:"probe_b" ~url:fanout_url_b
         ]
-    ; models = [ fanout_model ]
     ; bindings = [ binding_a; binding_b ]
     ; default_runtime_id = None
     ; keeper_assignments = []

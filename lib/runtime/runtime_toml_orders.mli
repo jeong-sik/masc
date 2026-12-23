@@ -70,7 +70,6 @@ type expansion =
 
 val expand :
   providers:Runtime_schema.provider list ->
-  declared_bindings:Runtime_schema.binding list ->
   default:string option ->
   jobs:Runtime_schema.exact_output_lane_decl list ->
   Otoml.t ->

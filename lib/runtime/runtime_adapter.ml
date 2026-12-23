@@ -1494,36 +1494,33 @@ let http_model_declares_tools provider spec =
 (* Materialize the exact HTTP binding and its credential authority together. *)
 let materialize_provider_binding_with ~person_account ~construction (cfg : Runtime_schema.config) (binding : Runtime_schema.binding)
     : (provider_materialization, string) result =
-  match Runtime_schema.model_of_binding cfg binding with
-  | None -> Error (Printf.sprintf "model not found: %s" binding.model_id)
-  | Some spec ->
-    let spec = Runtime_binding_effort.apply binding spec in
-    (match Runtime_schema.provider_of_id cfg binding.provider_id with
-     | None -> Error (Printf.sprintf "provider not found: %s" binding.provider_id)
-     | Some provider ->
-       let declarations = Lazy.Mutexed.force construction in
-       (* [provider_config_from_declared_provider] already returns the concrete
-          reason (e.g. "provider ... uses protocol messages-http, which the
-          runtime adapter cannot build a provider_config for ..."); propagate it
-          verbatim instead of collapsing to a generic "resolution failed" that
-          hid which provider/protocol was unmapped. *)
-       provider_config_from_declared_provider
-         ?person_account
-         ~declarations
-         ?binding_max_context:binding.max_context
-         ?keep_alive:binding.keep_alive
-         ?num_ctx:binding.num_ctx
-         ?repeat_penalty:binding.repeat_penalty
-         ?repeat_last_n:binding.repeat_last_n
-         ?return_progress:binding.return_progress
-         ?max_concurrent_requests:binding.max_concurrent
-         ?cache_retention:binding.cache_retention
-         ~provider_only:binding.provider_only
-         ~provider_ignore:binding.provider_ignore
-         ~disable_parallel_tool_use:binding.disable_parallel_tool_use
-         ?max_tokens:binding.max_tokens
-         provider
-         spec)
+  let spec = Runtime_binding_effort.apply binding binding.spec in
+  match Runtime_schema.provider_of_id cfg binding.provider_id with
+  | None -> Error (Printf.sprintf "provider not found: %s" binding.provider_id)
+  | Some provider ->
+    let declarations = Lazy.Mutexed.force construction in
+    (* [provider_config_from_declared_provider] already returns the concrete
+       reason (e.g. "provider ... uses protocol messages-http, which the
+       runtime adapter cannot build a provider_config for ..."); propagate it
+       verbatim instead of collapsing to a generic "resolution failed" that
+       hid which provider/protocol was unmapped. *)
+    provider_config_from_declared_provider
+      ?person_account
+      ~declarations
+      ?binding_max_context:binding.max_context
+      ?keep_alive:binding.keep_alive
+      ?num_ctx:binding.num_ctx
+      ?repeat_penalty:binding.repeat_penalty
+      ?repeat_last_n:binding.repeat_last_n
+      ?return_progress:binding.return_progress
+      ?max_concurrent_requests:binding.max_concurrent
+      ?cache_retention:binding.cache_retention
+      ~provider_only:binding.provider_only
+      ~provider_ignore:binding.provider_ignore
+      ~disable_parallel_tool_use:binding.disable_parallel_tool_use
+      ?max_tokens:binding.max_tokens
+      provider
+      spec
 ;;
 
 let materialize_provider_binding ~construction cfg binding =
@@ -1885,30 +1882,27 @@ let official_execution_materialization result =
 
 let materialize_execution ~construction (cfg : Runtime_schema.config) (binding : Runtime_schema.binding)
     : (execution_materialization, string) result =
-  match Runtime_schema.model_of_binding cfg binding with
-  | None -> Error (Printf.sprintf "model not found: %s" binding.model_id)
-  | Some spec ->
-    let spec = Runtime_binding_effort.apply binding spec in
-    (match Runtime_schema.provider_of_id cfg binding.provider_id with
-     | None -> Error (Printf.sprintf "provider not found: %s" binding.provider_id)
-     | Some provider ->
-       let open Result.Syntax in
-       let* () = validate_official_binding provider spec binding in
-       (match provider.api_format with
-        | Runtime_schema.Codex_app_server_runtime ->
-          official_execution_materialization (codex_app_server_execution provider spec)
-        | Runtime_schema.Claude_code_runtime ->
-          official_execution_materialization (claude_code_execution provider spec)
-        | Runtime_schema.Acp_runtime ->
-          official_execution_materialization (acp_execution provider spec)
-        | Messages_api | Chat_completions_api | Ollama_api | Gemini_api | Vertex_gemini_api ->
-          Result.map
-            (fun (selected : provider_materialization) ->
-              {execution=Runtime_execution.Agent_core
-                  (Runtime_account_access.seal_api selected.provider_config);
-               credential_admission=Some selected.credential_admission;
-               has_catalog_model_row=selected.has_catalog_model_row})
-            (materialize_provider_binding ~construction cfg binding)))
+  let spec = Runtime_binding_effort.apply binding binding.spec in
+  match Runtime_schema.provider_of_id cfg binding.provider_id with
+  | None -> Error (Printf.sprintf "provider not found: %s" binding.provider_id)
+  | Some provider ->
+    let open Result.Syntax in
+    let* () = validate_official_binding provider spec binding in
+    (match provider.api_format with
+     | Runtime_schema.Codex_app_server_runtime ->
+       official_execution_materialization (codex_app_server_execution provider spec)
+     | Runtime_schema.Claude_code_runtime ->
+       official_execution_materialization (claude_code_execution provider spec)
+     | Runtime_schema.Acp_runtime ->
+       official_execution_materialization (acp_execution provider spec)
+     | Messages_api | Chat_completions_api | Ollama_api | Gemini_api | Vertex_gemini_api ->
+       Result.map
+         (fun (selected : provider_materialization) ->
+           {execution=Runtime_execution.Agent_core
+               (Runtime_account_access.seal_api selected.provider_config);
+            credential_admission=Some selected.credential_admission;
+            has_catalog_model_row=selected.has_catalog_model_row})
+         (materialize_provider_binding ~construction cfg binding))
 ;;
 
 let materialize_person_execution
@@ -1920,95 +1914,92 @@ let materialize_person_execution
     (binding : Runtime_schema.binding)
   : (execution_materialization, string) result
   =
-  match Runtime_schema.model_of_binding cfg binding with
-  | None -> Error (Printf.sprintf "model not found: %s" binding.model_id)
-  | Some spec ->
-    let spec = Runtime_binding_effort.apply binding spec in
-    (match Runtime_schema.provider_of_id cfg binding.provider_id with
-     | None -> Error (Printf.sprintf "provider not found: %s" binding.provider_id)
-     | Some provider ->
-       (match provider.credentials with
-        | Some _ ->
+  let spec = Runtime_binding_effort.apply binding binding.spec in
+  match Runtime_schema.provider_of_id cfg binding.provider_id with
+  | None -> Error (Printf.sprintf "provider not found: %s" binding.provider_id)
+  | Some provider ->
+    (match provider.credentials with
+     | Some _ ->
+       Error
+         (Printf.sprintf
+            "provider %S declares credentials and cannot build a person runtime"
+            provider.id)
+     | None ->
+       let open Result.Syntax in
+       (match provider.api_format, account_home with
+        | ( ( Runtime_schema.Codex_app_server_runtime
+            | Runtime_schema.Claude_code_runtime )
+          , None ) ->
           Error
             (Printf.sprintf
-               "provider %S declares credentials and cannot build a person runtime"
-               provider.id)
-        | None ->
-          let open Result.Syntax in
-          (match provider.api_format, account_home with
-           | ( ( Runtime_schema.Codex_app_server_runtime
-               | Runtime_schema.Claude_code_runtime )
-             , None ) ->
-             Error
-               (Printf.sprintf
-                  "provider %S uses protocol %s and requires an account home"
-                  provider.id
-                  provider.protocol)
-           | Runtime_schema.Codex_app_server_runtime, Some home ->
-             let* () = validate_official_binding provider spec binding in
-             official_execution_materialization
-               (codex_app_server_person_execution
-                  ~provider_account_id
-                  ~integration_id
-                  ~account_home:home
-                  provider
-                  spec)
-           | Runtime_schema.Claude_code_runtime, Some home ->
-             let* () = validate_official_binding provider spec binding in
-             official_execution_materialization
-               (claude_code_person_execution
-                  ~provider_account_id
-                  ~integration_id
-                  ~account_home:home
-                  provider
-                  spec)
-           | ( ( Runtime_schema.Messages_api
-               | Runtime_schema.Chat_completions_api
-               | Runtime_schema.Ollama_api
-               | Runtime_schema.Gemini_api )
-             , Some (_ : string) ) ->
-             Error
-               (Printf.sprintf
-                  "provider %S uses HTTP protocol %s and has no CLI account home"
-                  provider.id
-                  provider.protocol)
-           | ( ( Runtime_schema.Messages_api
-               | Runtime_schema.Chat_completions_api
-               | Runtime_schema.Ollama_api
-               | Runtime_schema.Gemini_api )
-             , None ) ->
-             let clean_cfg =
-               { cfg with
-                 providers =
-                   List.map
-                     (fun (p : Runtime_schema.provider) ->
-                        if String.equal p.id provider.id
-                        then { p with account_home = None; headers = None }
-                        else p)
-                     cfg.providers
-               }
-             in
-             Result.map
-               (fun (selected : provider_materialization) ->
-                  { execution =
-                      Runtime_execution.Agent_core
-                        (Runtime_account_access.seal_person_api
-                           ~provider_account_id
-                           selected.provider_config)
-                  ; credential_admission = Some selected.credential_admission
-                  ; has_catalog_model_row = selected.has_catalog_model_row
-                  })
-               (materialize_provider_binding_with
-                  ~person_account:(Some provider_account_id)
-                  ~construction
-                  clean_cfg
-                  binding)
-           | ( ( Runtime_schema.Acp_runtime
-               | Runtime_schema.Vertex_gemini_api )
-             , (None | Some (_ : string)) ) ->
-             Error
-               (Printf.sprintf
-                  "provider %S uses protocol %s and cannot build a person runtime"
-                  provider.id
-                  provider.protocol))))
+               "provider %S uses protocol %s and requires an account home"
+               provider.id
+               provider.protocol)
+        | Runtime_schema.Codex_app_server_runtime, Some home ->
+          let* () = validate_official_binding provider spec binding in
+          official_execution_materialization
+            (codex_app_server_person_execution
+               ~provider_account_id
+               ~integration_id
+               ~account_home:home
+               provider
+               spec)
+        | Runtime_schema.Claude_code_runtime, Some home ->
+          let* () = validate_official_binding provider spec binding in
+          official_execution_materialization
+            (claude_code_person_execution
+               ~provider_account_id
+               ~integration_id
+               ~account_home:home
+               provider
+               spec)
+        | ( ( Runtime_schema.Messages_api
+            | Runtime_schema.Chat_completions_api
+            | Runtime_schema.Ollama_api
+            | Runtime_schema.Gemini_api )
+          , Some (_ : string) ) ->
+          Error
+            (Printf.sprintf
+               "provider %S uses HTTP protocol %s and has no CLI account home"
+               provider.id
+               provider.protocol)
+        | ( ( Runtime_schema.Messages_api
+            | Runtime_schema.Chat_completions_api
+            | Runtime_schema.Ollama_api
+            | Runtime_schema.Gemini_api )
+          , None ) ->
+          let clean_cfg =
+            { cfg with
+              providers =
+                List.map
+                  (fun (p : Runtime_schema.provider) ->
+                     if String.equal p.id provider.id
+                     then { p with account_home = None; headers = None }
+                     else p)
+                  cfg.providers
+            }
+          in
+          Result.map
+            (fun (selected : provider_materialization) ->
+               { execution =
+                   Runtime_execution.Agent_core
+                     (Runtime_account_access.seal_person_api
+                        ~provider_account_id
+                        selected.provider_config)
+               ; credential_admission = Some selected.credential_admission
+               ; has_catalog_model_row = selected.has_catalog_model_row
+               })
+            (materialize_provider_binding_with
+               ~person_account:(Some provider_account_id)
+               ~construction
+               clean_cfg
+               binding)
+        | ( ( Runtime_schema.Acp_runtime
+            | Runtime_schema.Vertex_gemini_api )
+          , (None | Some (_ : string)) ) ->
+          Error
+            (Printf.sprintf
+               "provider %S uses protocol %s and cannot build a person runtime"
+               provider.id
+               provider.protocol)))
 ;;

@@ -60,7 +60,6 @@ type exact_slot_degradation =
 type thinking_request_refusal =
   { runtime_id : string
   ; execution_model : string
-  ; declared_model : string
   ; reason : string
   }
 
@@ -137,8 +136,7 @@ type load_failure =
   | Max_context_absent of
       { runtime_id : string
       ; execution_model : string
-      ; declared_model : string
-      }
+          }
   | Client_compact_window_below_floor of
       { runtime_id : string
       ; declared_window : int
@@ -441,22 +439,21 @@ let to_diagnostic_text ~(config_path : string) : load_failure -> string = functi
       lane_id
       resolution.unresolved_id
       (resolution_suffix resolution)
-  | Max_context_absent { runtime_id; execution_model; declared_model } ->
+  | Max_context_absent { runtime_id; execution_model } ->
     Printf.sprintf
-      "%s: runtime %S (model=%s) has no binding/provider max-context or [models.%s].max-context default \
-       and no AGENT_CORE capability catalog max-context; set a scoped declaration or add \
-       the model to the capability catalog (no silent default — \
+      "%s: runtime %S (model=%s) has no max-context from its account or from the model's table \
+       under [runtime.services], and no AGENT_CORE capability catalog max-context; state it at \
+       one of them or add the model to the capability catalog (no silent default — \
        RFC-0206 §2.1)"
       config_path
       runtime_id
       execution_model
-      declared_model
   | Client_compact_window_below_floor { runtime_id; declared_window; client_floor } ->
     Printf.sprintf
       "%s: runtime %S resolves to max-context = %d, and its Claude Code client \
        takes no --autocompact window below %d tokens. Declare at least \
-       %d where this runtime's max-context comes from (binding, provider or \
-       model table)"
+       %d where this runtime's max-context comes from (the order, the account or \
+       the model's table under [runtime.services])"
       config_path
       runtime_id
       declared_window
@@ -465,17 +462,16 @@ let to_diagnostic_text ~(config_path : string) : load_failure -> string = functi
   | Thinking_requests_inadmissible refusals ->
     let refusal_line (refusal : thinking_request_refusal) =
       Printf.sprintf
-        "- runtime %S (model=%s, [models.%s]): %s"
+        "- runtime %S (model=%s): %s"
         refusal.runtime_id
         refusal.execution_model
-        refusal.declared_model
         refusal.reason
     in
     Printf.sprintf
-      "%s: these runtimes ask for a thinking setting in their model row that \
-       request admission refuses, so every turn on them would fail before it \
-       is sent. Change the row's thinking-support, reasoning-effort or \
-       capabilities table so the request it builds can be carried:\n%s"
+      "%s: these runtimes ask for a thinking setting that request admission \
+       refuses, so every turn on them would fail before it is sent. Change what \
+       the step asks, or the thinking-support or capabilities of the model's \
+       table under [runtime.services]:\n%s"
       config_path
       (String.concat "\n" (List.map refusal_line refusals))
   | Admission_allowances_disagree disagreements ->

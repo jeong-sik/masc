@@ -380,7 +380,6 @@ val model_capabilities_default : model_capabilities
 module Antigravity_pool : sig
   type t = Gemini | Third_party [@@deriving show, eq, enumerate]
 
-  val key : string
   val name : t -> string
 end
 
@@ -481,9 +480,9 @@ type binding =
   ; is_default : bool
   ; wizard_default : bool
   ; antigravity_quota_pool : Antigravity_pool.t option
-    (** The Antigravity binding's effective group for this explicit API
-        model. A workspace declaration applies to its Antigravity aliases
-        before the bundled group. Other drivers never carry a pool. *)
+    (** The pool that this model of an Antigravity account spends, from the
+        services this repository ships. [None] for a model they put in none and
+        for every other client. *)
   ; max_context : int option
     (** Context override for this provider/model binding, before provider and model defaults. *)
   ; max_concurrent : int option
@@ -543,10 +542,8 @@ type binding =
         Overrides [model_spec.reasoning_effort] when set, allowing one model
         declaration to serve multiple effort levels without duplicating
         [[models.<m>-<effort>]] triples. *)
-  ; spec : model_spec option
-    (** The model a step of an order made this binding for. [None] for a
-        binding table, whose model is the row [model_id] names. Read it
-        through {!model_of_binding}. *)
+  ; spec : model_spec
+    (** The model the step asks for, with what the step sends it. *)
   }
 [@@deriving show, eq]
 
@@ -883,7 +880,6 @@ val step_of_seat : media_overrides -> media_seat -> answered_step option
 
 type config =
   { providers : provider list
-  ; models : model_spec list
   ; bindings : binding list
   ; default_runtime_id : string option
   ; spare_lane_id : string option
@@ -957,11 +953,6 @@ val is_job_turned_off : exact_output_lane_decl list -> step_place -> bool
     cannot run is in nobody's way. *)
 
 val provider_of_id : config -> string -> provider option
-val model_of_id : config -> string -> model_spec option
-
-val model_of_binding : config -> binding -> model_spec option
-(** The model a binding runs: the one its step stated, else the [\[models\]]
-    row it names. *)
 
 (** Registry lookup by [\[exec.ssh.endpoints.<name>\]] key. *)
 val exec_ssh_endpoint : config -> string -> Exec_ssh_endpoint.t option

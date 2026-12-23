@@ -447,7 +447,6 @@ let model_capabilities_default =
 module Antigravity_pool = struct
   type t = Gemini | Third_party [@@deriving show, eq, enumerate]
 
-  let key = "antigravity-quota-pool"
   let name = function Gemini -> "gemini" | Third_party -> "3p"
 end
 
@@ -630,9 +629,8 @@ type binding =
         [repeat_penalty] looks back over. *)
   ; return_progress : bool option
   ; effort : Llm_provider.Reasoning_effort.t option
-  ; spec : model_spec option
-    (** The model a step of an order made this binding for. [None] for a
-        binding table, whose model is the row [model_id] names. *)
+  ; spec : model_spec
+    (** The model the step asks for, with what the step sends it. *)
   }
 [@@deriving show, eq]
 
@@ -991,7 +989,6 @@ let step_of_seat (media : media_overrides) seat =
 
 type config =
   { providers : provider list
-  ; models : model_spec list
   ; bindings : binding list
   ; default_runtime_id : string option
   ; spare_lane_id : string option
@@ -1076,16 +1073,6 @@ let is_job_turned_off jobs = function
 
 let provider_of_id (cfg : config) (id : string) : provider option =
   List.find_opt (fun (p : provider) -> String.equal p.id id) cfg.providers
-;;
-
-let model_of_id (cfg : config) (id : string) : model_spec option =
-  List.find_opt (fun (m : model_spec) -> String.equal m.id id) cfg.models
-;;
-
-let model_of_binding (cfg : config) (binding : binding) : model_spec option =
-  match binding.spec with
-  | Some _ as spec -> spec
-  | None -> model_of_id cfg binding.model_id
 ;;
 
 let exec_ssh_endpoint (cfg : config) (name : string) : Exec_ssh_endpoint.t option =

@@ -1544,59 +1544,6 @@ max-context = 1000
   | Ok _ -> fail "an unknown level reached the host"
 ;;
 
-(* Wherever an effort is declared, the host starts with it: the nearest
-   declaration wins, as for the drivers that take it per session. *)
-let test_muse_declared_effort_reaches_the_host () =
-  let parse ~provider_fields ~model_fields ~binding ~binding_fields =
-    Runtime_toml.parse_string
-      (Printf.sprintf
-         {|[providers.p]
-protocol = "acp"
-driver = "muse_code"
-command = "muse"
-%s
-[models.m]
-api-name = "m"
-max-context = 1000
-%s
-[p.%s]
-%s
-[runtime]
-default = "p.%s"
-|} provider_fields model_fields binding binding_fields binding)
-  in
-  let starts_at label expected ?(provider_fields = "") ?(model_fields = "")
-      ?(binding_fields = "") binding =
-    match parse ~provider_fields ~model_fields ~binding ~binding_fields with
-    | Error errs ->
-      failf "%s: %s" label
-        (String.concat "; "
-           (List.map (fun (e : Runtime_toml.parse_error) -> e.path ^ ": " ^ e.message) errs))
-    | Ok cfg ->
-      (match Runtime_instance.partition_bindings cfg cfg.bindings with
-       | [ { execution = Runtime_execution.Acp exec; _ } ], [] ->
-         check (list string) label [ Printf.sprintf "reasoning_effort=%S" expected ]
-           (effort_settings exec)
-       | _, _ -> failf "%s: expected one materialized muse_code runtime" label)
-  in
-  let low = {|effort = "low"|} and model_high = {|reasoning-effort = "high"|} in
-  starts_at "provider effort" "low" ~provider_fields:low "m";
-  starts_at "model effort over the provider's" "high" ~provider_fields:low
-    ~model_fields:model_high "m";
-  starts_at "binding effort over the model's" "none" ~provider_fields:low
-    ~model_fields:model_high ~binding_fields:{|effort = "none"|} "m";
-  starts_at "effort variant of the model" "max" ~model_fields:{|efforts = ["max"]|} "m-max";
-  (* [muse acp] starts with any string there, so MASC has to refuse it. *)
-  match
-    parse ~provider_fields:{|effort = "off"|} ~model_fields:"" ~binding:"m" ~binding_fields:""
-  with
-  | Error (err :: _) ->
-    check string "a level Muse Code does not know is refused at load" "providers.p.effort"
-      err.path
-  | Error [] -> fail "the unknown level was refused without a diagnostic"
-  | Ok _ -> fail "an unknown level reached the host"
-;;
-
 (* A Muse Code host runs every session at the effort it started with, even one
    that offers an effort option: what is set there stays with the session. *)
 let test_muse_session_effort_is_the_one_the_host_started_with () =
@@ -10380,8 +10327,6 @@ let () =
         ; test_case "muse_code row materializes" `Quick test_muse_toml_row
         ; test_case "the Muse host starts at the effort of its step" `Quick
             test_muse_starts_at_the_effort_of_its_step
-        ; test_case "a declared effort reaches the Muse host" `Quick
-            test_muse_declared_effort_reaches_the_host
         ; test_case "unknown driver rejected" `Quick test_unknown_driver_rejected
         ; test_case "typed ACP effort and default model_selection TOML boundary" `Quick
             test_typed_acp_effort_and_model_selection_toml

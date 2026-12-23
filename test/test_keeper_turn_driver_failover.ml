@@ -445,8 +445,8 @@ streaming = true
 supports-image-input = true
 |}
 
-(* A lane that holds two image-capable candidates, with the vision runtimes
-   ([runtime].media_failover) outside it. *)
+(* A lane that holds two image-capable candidates, with the vision reader
+   of [runtime.media] outside it. *)
 let runtime_toml_media_lane_with_two_vision_candidates =
   {|
 [runtime]
@@ -1804,7 +1804,7 @@ let test_assignment_to_lane_id_loads () =
        match load_list_text ~config_path:path with
        | Error msg ->
          Alcotest.failf "a lane-targeted assignment must load: %s" msg
-       | Ok (_runtimes, _default, assignments, _media_failover, lanes) ->
+       | Ok (_runtimes, _default, assignments, _media, lanes) ->
          Alcotest.(check (option string))
            "the assignment keeps its lane target" (Some "resilient")
            (List.assoc_opt "canary" assignments);
@@ -3866,7 +3866,7 @@ let test_lane_media_reroute_prefers_lane_candidate () =
 
 (* An image turn reroutes over its lane only. A lane with no candidate that
    takes the image gets [No_capable_runtime] and walks its own runtime, even
-   though [runtime.media_failover] holds an image-capable runtime; a deferred
+   though [runtime.media] names an image-capable model; a deferred
    lane offers no candidates, because its walk dispatches the frozen suffix
    and would never perform the move. *)
 let test_lane_media_reroute_stays_in_lane () =

@@ -366,8 +366,8 @@ let materialize_binding_with
   =
   if not b.enabled
   then Error Binding_disabled
-  else match provider_of_id cfg b.provider_id, model_of_binding cfg b with
-  | Some provider, Some model ->
+  else match provider_of_id cfg b.provider_id with
+  | Some provider ->
     if not provider.enabled
     then Error (Provider_disabled provider.id)
     else
@@ -379,7 +379,7 @@ let materialize_binding_with
        | Ok selected ->
          let execution = selected.Runtime_adapter.execution in
          let credential_admission = selected.credential_admission in
-         let model = Runtime_binding_effort.apply b model in
+         let model = Runtime_binding_effort.apply b b.spec in
          let declarations = Runtime_adapter.declarations construction in
          let service = service_of_provider provider in
          let client_window =
@@ -418,8 +418,7 @@ let materialize_binding_with
            (quota_scope_of_materialized ~provider ~execution ~credential_admission)
          |> Result.map_error (fun reason -> Execution_unbuildable reason)
        | Error reason -> Error (Execution_unbuildable reason)))
-  | None, _ -> Error (Provider_not_declared b.provider_id)
-  | Some _, None -> Error (Model_not_declared b.model_id)
+  | None -> Error (Provider_not_declared b.provider_id)
 ;;
 
 let materialize_binding ~construction (cfg : config) (b : binding) : (t, drop_reason) result =

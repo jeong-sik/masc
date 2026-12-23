@@ -150,8 +150,7 @@ let as_taken ~key (value : Schema.request_value) : Schema.request_value =
 type stated =
   { path : string
   ; step : Schema.order_step
-  ; model_values : Schema.model_spec
-  ; binding_values : Schema.binding
+  ; values : Schema.binding
   }
 
 (* An effort says how hard to think, and [none] says not to. A switch that
@@ -180,25 +179,15 @@ let thinking_refusals ~path (service : Runtime_service.t) ~effort ~thinking =
     else []
 ;;
 
-(* The values of a step, by the record that carries each to a request. *)
+(* The values of a step, in the records that carry each to a request. *)
 let carried_values ~path (service : Runtime_service.t) model fields =
   let valued keys = Otoml.TomlTable (List.filter (fun (key, _) -> List.mem key keys) fields) in
-  let* model_values =
-    Result.bind
-      (Runtime_toml_models.parse_model_row ~path model (valued model_value_keys))
-      (single_row ~path)
-  in
-  let* binding_values =
-    Result.bind
-      (Runtime_toml_bindings.parse_binding_row
-         ~path
-         ~table_key:None
-         (Runtime_service.name service)
-         model
-         (valued binding_value_keys))
-      (single_row ~path)
-  in
-  Ok (model_values, binding_values)
+  let* spec = Runtime_toml_models.parse_model_row ~path model (valued model_value_keys) in
+  Runtime_toml_bindings.parse_binding_row
+    ~path
+    ~spec
+    (Runtime_service.name service)
+    (valued binding_value_keys)
 ;;
 
 let parse_step ~providers ~path place value =
@@ -238,7 +227,7 @@ let parse_step ~providers ~path place value =
               (request_value ~path:(dotted [ path; key ]) value))
          (List.filter (fun (key, _) -> List.mem key request_keys) fields))
   in
-  let* model_values, binding_values = carried_values ~path service model fields in
+  let* values = carried_values ~path service model fields in
   Ok
     { path
     ; step =
@@ -249,8 +238,7 @@ let parse_step ~providers ~path place value =
         ; accounts
         ; request = List.sort (fun (left, _) (right, _) -> String.compare left right) request
         }
-    ; model_values
-    ; binding_values
+    ; values
     }
 ;;
 
@@ -382,13 +370,13 @@ let reasoning_refusals ~path ~(facts : Schema.model_spec) (step : Schema.order_s
 ;;
 
 let binding_of_account ~cap ~described ~model_id stated (provider : Schema.provider) =
-  let { path; step; model_values; binding_values } = stated in
+  let { path; step; values } = stated in
   (* An undescribed model is the catalog's to describe. An official client
      hands its tools to the model itself, and an HTTP answer reads the catalog
      row. *)
   let facts =
     match (described : Schema.service_model option) with
-    | None -> { model_values with tools_support = true }
+    | None -> { values.spec with tools_support = true }
     | Some model ->
       (match step.service with
        | Http _ -> model.spec
@@ -401,13 +389,13 @@ let binding_of_account ~cap ~described ~model_id stated (provider : Schema.provi
            ~path
            ~described_at:(Services.model_path step.service step.model)
            ~capabilities:facts.capabilities
-           ~top_k:model_values.top_k
-           ~min_p:model_values.min_p
-       @ Runtime_toml_bindings.ollama_only_refusals ~path provider binding_values)
+           ~top_k:values.spec.top_k
+           ~min_p:values.spec.min_p
+       @ Runtime_toml_bindings.ollama_only_refusals ~path provider values)
   in
   let effort, switch = Schema.reasoning_of_step step in
   let spec =
-    { model_values with
+    { values.spec with
       id = model_id
     ; table_id = model_id
     ; api_name = step.model
@@ -426,21 +414,21 @@ let binding_of_account ~cap ~described ~model_id stated (provider : Schema.provi
     }
   in
   Ok
-    { binding_values with
+    { values with
       provider_id = provider.id
     ; model_id
     ; max_context = narrower cap (narrower provider.max_context facts.max_context)
     ; price_input = Option.bind described (fun model -> model.price_input)
     ; price_output = Option.bind described (fun model -> model.price_output)
     ; effort
-    ; spec = Some spec
+    ; spec
     }
 ;;
 
 let ask_account ~(orders : Schema.orders) ~service (account : Schema.provider) ~model ~effort ~thinking =
   let path = account.id in
   let* () = no_errors (thinking_refusals ~path service ~effort ~thinking) in
-  let* model_values, binding_values = carried_values ~path service model [] in
+  let* values = carried_values ~path service model [] in
   let step : Schema.order_step =
     { service; model; effort; thinking; accounts = None; request = [] }
   in
@@ -454,7 +442,7 @@ let ask_account ~(orders : Schema.orders) ~service (account : Schema.provider) ~
     ~cap:orders.context_cap
     ~described
     ~model_id:(model_id_of_step ~window:None step)
-    { path; step; model_values; binding_values }
+    { path; step; values }
     account
 ;;
 
@@ -467,21 +455,18 @@ type made =
 (* Two steps that spell one id ask for one runtime. Two that ask for
    different things under one id would leave the walk calling whichever came
    first. *)
-let add_binding ~declared_ids ~path made (binding : Schema.binding) =
+let add_binding ~path made (binding : Schema.binding) =
   let id = Schema.binding_key binding in
-  if Names.mem id declared_ids
-  then Error (error path (Printf.sprintf "runtime %S is also a table of this file" id))
-  else (
-    match Runtimes.find_opt id made.by_id with
-    | None ->
-      Ok
-        { rev_bindings = binding :: made.rev_bindings
-        ; by_id = Runtimes.add id (binding, path) made.by_id
-        }
-    | Some (earlier, _) when Schema.equal_binding earlier binding -> Ok made
-    | Some (_, made_by) ->
-      Error
-        (error path (Printf.sprintf "comes to runtime %S, which %s asks for with other values" id made_by)))
+  match Runtimes.find_opt id made.by_id with
+  | None ->
+    Ok
+      { rev_bindings = binding :: made.rev_bindings
+      ; by_id = Runtimes.add id (binding, path) made.by_id
+      }
+  | Some (earlier, _) when Schema.equal_binding earlier binding -> Ok made
+  | Some (_, made_by) ->
+    Error
+      (error path (Printf.sprintf "comes to runtime %S, which %s asks for with other values" id made_by))
 ;;
 
 (* The accounts of a step, in the order they are called. *)
@@ -511,7 +496,7 @@ let start_of (step : Schema.order_step) (service : Schema.service option) =
   | Some _, (Some _ | None) | None, None -> Runtime_lane.Fixed
 ;;
 
-let expand_step ~providers ~services ~declared_ids ~window ~cap (made, walked) stated =
+let expand_step ~providers ~services ~window ~cap (made, walked) stated =
   let { path; step; _ } = stated in
   let service =
     List.find_opt
@@ -532,7 +517,7 @@ let expand_step ~providers ~services ~declared_ids ~window ~cap (made, walked) s
          (fun made provider ->
             let* made = made in
             let* binding = binding_of_account ~cap ~described ~model_id stated provider in
-            add_binding ~declared_ids ~path made binding)
+            add_binding ~path made binding)
          (Ok made)
   in
   (* A walk calls a runtime once, so an account an earlier step already
@@ -693,7 +678,7 @@ type expansion =
   ; bindings : Schema.binding list
   }
 
-let expand ~providers ~declared_bindings ~default ~jobs toml =
+let expand ~providers ~default ~jobs toml =
   let orders = parse_orders ~providers toml in
   let jobs = partition_results (List.map (parse_job ~providers toml) jobs) in
   let seats =
@@ -729,15 +714,7 @@ let expand ~providers ~declared_bindings ~default ~jobs toml =
             [runtime.media], and the file has none")
     else Ok ()
   in
-  let expand_steps =
-    expand_steps
-      ~expand_step:
-        (expand_step
-           ~providers
-           ~services
-           ~declared_ids:(Names.of_list (List.map Schema.binding_key declared_bindings)))
-      ~context_cap
-  in
+  let expand_steps = expand_steps ~expand_step:(expand_step ~providers ~services) ~context_cap in
   let* made, declared =
     in_turn
       (expand_order ~providers ~expand_steps)

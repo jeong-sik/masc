@@ -944,22 +944,6 @@ anthropic-thinking-control = "always_adaptive"
       ])
 ;;
 
-(* Only a binding table can ask an official client to suppress parallel tool
-   calls: a step that asks is refused when the file is read. *)
-let a_client_binding_that_suppresses_parallel_calls_is_withheld () =
-  with_installation (fun t ->
-    check_integrations t ~toml:(declared_toml ^ {|
-[models.claude-tool-model]
-api-name = "claude-tool-model"
-max-context = 200000
-tools-support = true
-
-[claude_code.claude-tool-model]
-disable-parallel-tool-use = true
-|})
-      [ "claude_code", [ "claude-sonnet-5" ], [ "claude-tool-model" ] ])
-;;
-
 (* An account [login_id] of the person whose login of [integration] left its
    receipt, as the connect route leaves it, with a Runtime of each of
    [models] on it (plan L2b). The id of a login has the shape of a generated
@@ -1493,41 +1477,6 @@ let the_preview_follows_a_login () =
       "and no integrations"
       401
       (send admin router ~meth:"GET" ~path:Masc.Server_person_integrations.path).status)
-;;
-
-(* Only a binding table can outlive its model: a step names the model it
-   calls. *)
-let a_binding_whose_model_was_removed_is_unavailable () =
-  with_installation (fun t ->
-    let router = Server_login_http.add_person_routes t.routes ~sw:t.sw ~env:t.env ~base_path:t.base
-      ~observer_cursor:no_observer_position t.router in
-    let admin = fresh_browser () in
-    Alcotest.(check int)
-      "the Admin joins" 200
-      (sign_in t admin ~fields:[ "invite", admin_token ] ~user_id:583231).status;
-    let login_id = String.make 64 'e' in
-    connect t ~user_id:(user_of t admin) ~login_id ~integration:"claude_code" [ "claude-sonnet-5" ];
-    declare_providers t ~toml:{|[runtime]
-default = "claude_code.claude-sonnet-5"
-
-[providers.claude_code]
-display-name = "Claude Code"
-protocol = "claude-code"
-command = "claude"
-
-[claude_code."claude-sonnet-5"]
-|};
-    let reply = send admin router ~meth:"GET" ~path:Masc.Auth_preview.provider_accounts_path in
-    Alcotest.(check int) ("the accounts: " ^ reply.body) 200 reply.status;
-    let open Yojson.Safe.Util in
-    Alcotest.(check (list (pair string (option string))))
-      "the Runtime says why it has no model"
-      [ login_id ^ ".claude-sonnet-5", Some "not_materialized" ]
-      (Yojson.Safe.from_string reply.body
-       |> member "runtimes"
-       |> to_list
-       |> List.map (fun row ->
-         member "runtime_id" row |> to_string, member "unread" row |> to_string_option)))
 ;;
 
 (* A PAT through the routes a browser calls (plan C4-10): the person issues
@@ -7870,17 +7819,9 @@ let () =
       , [ Alcotest.test_case "a browser signs in, acts and signs out" `Quick a_browser_signs_in_acts_and_signs_out
         ; Alcotest.test_case "the preview follows a login" `Quick the_preview_follows_a_login
         ; Alcotest.test_case
-            "a binding whose model was removed is unavailable"
-            `Quick
-            a_binding_whose_model_was_removed_is_unavailable
-        ; Alcotest.test_case
             "subscription models pass the execution declaration checks"
             `Quick
             subscription_models_pass_execution_declarations
-        ; Alcotest.test_case
-            "a client binding that suppresses parallel calls is withheld"
-            `Quick
-            a_client_binding_that_suppresses_parallel_calls_is_withheld
         ; Alcotest.test_case
             "preview return_to validation and loopback HTTP diagnostic"
             `Quick

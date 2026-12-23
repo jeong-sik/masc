@@ -1,15 +1,15 @@
 (** Declarative Runtime TOML parser.
 
-    Parses these tables into a self-standing {!Runtime_schema.config}:
+    Parses runtime.toml into a self-standing {!Runtime_schema.config}:
 
-    - [\[providers.*\]] — Layer 1; unknown provider fields are rejected with
+    - [\[providers.<account>\]] — the accounts; unknown fields are rejected with
       their full TOML path
-    - [\[models.*\]] — Layer 2
-    - [<provider>.<model>] binding tables — Layer 3
-    - [model_sets.<name>].models — shared model ids. A provider's
-      [model-set] references one list, materializing its provider × model
-      bindings. Explicit binding tables override the generated defaults.
-    - [\[runtime\].default] — the default Runtime id ([provider.model])
+    - [\[runtime.services.<service>\]] — which accounts of a service answer, and
+      the models it does not describe itself
+    - [\[runtime.orders.<order>\]] — the steps that answer, in order; each step
+      becomes one runtime for each of its accounts
+    - [\[runtime\]] — the default order and the other places that name an order
+      or a step
     - [\[exec.ssh.endpoints.*\]] — SSH remote execution endpoint registry
       (Phase 1 SSH lane, spec §4.2); exposed as
       {!Runtime_schema.config.exec_ssh_endpoints}
@@ -17,11 +17,8 @@
       in source order without selecting or executing a reader; exposed as
       {!Runtime_schema.config.media_readers}
 
-    The routing layers are intentionally NOT parsed: Layer 4 aliases
-    ([<p>.<m>.<a>]), Layer 5 [\[routes\]]/[\[system\]]/[\[profiles\]], and the
-    strategy/cycle-policy/scoring tables are dropped. A Runtime is a single
-    pre-selected (provider × model) binding, so there is no routing
-    indirection to model. *)
+    A table another parser reads is left to it. One that nothing reads
+    ({!Runtime_toml_namespace}) is refused. *)
 
 type parse_error =
   { path : string  (** TOML path where the error occurred *)
@@ -60,12 +57,6 @@ val editor_protocols : editor_protocol list
     Protocols that parse but cannot materialize as a production runtime are
     deliberately absent. *)
 
-val reserved_provider_ids : string list
-(** Names no provider may take. A provider's bindings are a top-level table
-    named after its id, so these are the top-level tables another reader
-    owns, plus the obsolete ones the loader refuses. Editors read this list
-    from the server instead of keeping a copy. *)
-
 val parse_toml : Otoml.t -> (Runtime_schema.config, parse_error list) result
 (** Interpret a parsed document without parsing source again. A non-table root
     is refused. Runtime semantic validation and environment-dependent home
@@ -97,10 +88,3 @@ val parse_typesafeai :
 val shipped_typesafeai : unit -> (Runtime_schema.typesafeai, parse_error list) result
 (** What a runtime.toml without a [\[typesafeai\]] table means: that table of
     the runtime.toml this masc build carries. *)
-
-val ignored_legacy_keys : string -> string list
-(** Dotted paths of the legacy keys this text still carries -- e.g.
-    ["models.gpt-5.max-prompt-bytes"] -- which {!parse_string} now reads past
-    without a value. Empty when the text parses without them or does not
-    parse at all. A save names them in its warning rather than refusing the
-    edit (#45985). *)

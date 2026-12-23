@@ -77,12 +77,6 @@ let parse_thinking_control_format ~(path : string) ~(token : string option) (raw
           leading or trailing whitespace")
 ;;
 
-(* Keys under [models.*.capabilities] a released masc once read and no longer
-   reads. Recognized rather than rejected so a capabilities table written by
-   an older build does not refuse every save of the file (#45985); exact-name
-   matching keeps the misspelt-key typo guard whole. The value is ignored. *)
-let legacy_model_capability_keys = [ "supports-reasoning-budget" ]
-
 let supports_image_input_key = "supports-image-input"
 let supports_image_output_key = "supports-image-output"
 
@@ -123,8 +117,6 @@ let parse_model_capabilities ~(path : string) (tbl : Otoml.t)
       List.concat_map
         (fun (key, _) ->
            if List.mem key keys
-           then []
-           else if List.mem key legacy_model_capability_keys
            then []
            else
              error
@@ -369,31 +361,6 @@ let bounded_number_opt_field
             value))
 ;;
 
-(* Read the optional per-model [reasoning-effort]. Parsed into the typed
-   effort at load time rather than carried as a string: an unknown value is
-   an operator typo, and rejecting it here means no later consumer has to
-   decide what an unparseable effort means. *)
-let reasoning_effort_opt_field ~(path : string) (tbl : Otoml.t)
-  : (Llm_provider.Reasoning_effort.t option, parse_error list) result
-  =
-  match typed_find "a string" path tbl "reasoning-effort" Otoml.get_string with
-  | Error errors -> Error errors
-  | Ok None -> Ok None
-  | Ok (Some raw) ->
-    (match Llm_provider.Reasoning_effort.of_string raw with
-     | Some effort -> Ok (Some effort)
-     | None ->
-       Error
-         [ { path
-           ; message =
-               Printf.sprintf
-                 "reasoning-effort %S is not a known effort; expected one of %s"
-                 raw
-                 Llm_provider.Reasoning_effort.values_for_log
-           }
-         ])
-;;
-
 (* Read the optional per-model [temperature]. A TOML integer (1) or float (1.0)
    both read as a float so an operator is not tripped by "1 vs 1.0". Absent →
    [Ok None] (caller keeps its fallback). Wrong type or out of
@@ -541,121 +508,11 @@ let sampling_capability_errors
     top_k_errors @ min_p_errors
 ;;
 
-(* Every key [parse_model] reads. Any other key fails the load: a misspelt
-   [tools_support = true] would otherwise load as a model without tool
-   support and the keeper would run with an empty tool list. *)
-let reasoning_effort_list_opt_field ~(path : string) ~(key : string) (tbl : Otoml.t)
-  : (Llm_provider.Reasoning_effort.t list option, parse_error list) result
-  =
-  match typed_find "an array of strings" path tbl key (Otoml.get_array Otoml.get_string) with
-  | Error _ as err -> err
-  | Ok None -> Ok None
-  | Ok (Some []) ->
-    Error (error (path ^ "." ^ key) (Printf.sprintf "%s must not be empty" key))
-  | Ok (Some raw_values) ->
-    let field_path = path ^ "." ^ key in
-    let rec loop seen acc = function
-      | [] -> Ok (Some (List.rev acc))
-      | raw :: rest ->
-        (match Llm_provider.Reasoning_effort.of_string raw with
-         | None ->
-           Error
-             (error
-                field_path
-                (Printf.sprintf
-                   "%s contains unknown effort %S; expected one of %s"
-                   key
-                   raw
-                   Llm_provider.Reasoning_effort.values_for_log))
-         | Some effort ->
-           if List.exists (Llm_provider.Reasoning_effort.equal effort) seen
-           then
-             Error
-               (error
-                  field_path
-                  (Printf.sprintf
-                     "%s must not repeat effort %S"
-                     key
-                     (Llm_provider.Reasoning_effort.to_string effort)))
-           else loop (effort :: seen) (effort :: acc) rest)
-    in
-    loop [] [] raw_values
-;;
-
-let model_keys =
-  [ "api-name"
-  ; "model-name"
-  ; Runtime_number_key.(name Max_context)
-  ; "tools-support"
-  ; "thinking-support"
-  ; "preserve-thinking"
-  ; "streaming"
-  ; Runtime_number_key.capabilities_table
-  ; Runtime_number_key.(name Temperature)
-  ; Runtime_number_key.(name Top_p)
-  ; Runtime_number_key.(name Top_k)
-  ; Runtime_number_key.(name Min_p)
-  ; "reasoning-effort"
-  ; "efforts"
-  ; "include-base"
-  ; "reasoning-uncontrolled"
-  ; Runtime_number_key.(name Context_rollover_threshold)
-  ; Runtime_number_key.(name Tail_window_messages)
-  ; Runtime_number_key.(name Compaction_keep_ratio)
-  ; Runtime_number_key.(name Agent_compaction_threshold)
-  ; Runtime_schema.explicit_context_cache_ttl_s_key
-  ]
-;;
-
-(* Keys a released masc once read from [models.*] and no longer reads. They
-   are recognized rather than rejected so an operator's file written by an
-   older build still saves: a save revalidates the whole file, and one dead
-   key anywhere in it would otherwise refuse every unrelated edit (#45985).
-   Recognition is by exact name, not a prefix rule, so a genuinely misspelt
-   key still fails the load with the "unknown key" the typo guard exists to
-   give. The value is ignored -- the semantics moved to [max-context] in
-   18b85e62df -- and [ignored_legacy_model_keys] says it was seen. *)
-let legacy_model_keys = [ "max-prompt-bytes" ]
-
-let model_unknown_key_errors ~path (tbl : Otoml.t) =
-  match tbl with
-  | Otoml.TomlTable entries | Otoml.TomlInlineTable entries ->
-    List.concat_map
-      (fun (key, _) ->
-         if List.mem key model_keys
-         then []
-         else if List.mem key legacy_model_keys
-         then []
-         else
-           error
-             (path ^ "." ^ key)
-             (Printf.sprintf
-                "unknown model key %S; expected one of %s"
-                key
-                (String.concat ", " model_keys)))
-      entries
-  | Otoml.TomlString _ | Otoml.TomlInteger _ | Otoml.TomlFloat _
-  | Otoml.TomlBoolean _ | Otoml.TomlOffsetDateTime _ | Otoml.TomlLocalDateTime _
-  | Otoml.TomlLocalDate _ | Otoml.TomlLocalTime _ | Otoml.TomlArray _
-  | Otoml.TomlTableArray _ ->
-    error path (Printf.sprintf "[%s] must be a TOML table" path)
-;;
-
+(* What a file states of a model, or a step of what its model is sent. The caller
+   hands over the keys it lets its table state. *)
 let parse_model_row ~(path : string) (id : string) (tbl : Otoml.t)
-  : (Runtime_schema.model_spec list, parse_error list) result
+  : (Runtime_schema.model_spec, parse_error list) result
   =
-  match model_unknown_key_errors ~path tbl with
-  | _ :: _ as errors -> Error errors
-  | [] ->
-  let api_name_result =
-    match
-      ( typed_find "a string" path tbl "api-name" Otoml.get_string
-      , typed_find "a string" path tbl "model-name" Otoml.get_string )
-    with
-    | Error errors, _ | _, Error errors -> Error errors
-    | Ok (Some name), Ok _ | Ok None, Ok (Some name) -> Ok name
-    | Ok None, Ok None -> Ok id
-  in
   let max_context_result =
     positive_int_opt_field ~path ~key:Runtime_number_key.(name Max_context) tbl
   in
@@ -684,18 +541,6 @@ let parse_model_row ~(path : string) (id : string) (tbl : Otoml.t)
     let top_p_result = probability_opt_field ~path ~key:Runtime_number_key.(name Top_p) tbl in
     let top_k_result = positive_int_opt_field ~path ~key:Runtime_number_key.(name Top_k) tbl in
     let min_p_result = probability_opt_field ~path ~key:Runtime_number_key.(name Min_p) tbl in
-    let reasoning_effort_result = reasoning_effort_opt_field ~path tbl in
-    let efforts_result = reasoning_effort_list_opt_field ~path ~key:"efforts" tbl in
-    let include_base_result = typed_find "a boolean" path tbl "include-base" Otoml.get_boolean in
-    let reasoning_uncontrolled_result =
-      typed_find_or
-        "a boolean"
-        path
-        tbl
-        "reasoning-uncontrolled"
-        Otoml.get_boolean
-        ~default:false
-    in
     let context_rollover_result = context_rollover_threshold_opt_field ~path tbl in
     let tail_window_result =
       positive_int_opt_field ~path ~key:Runtime_number_key.(name Tail_window_messages) tbl
@@ -709,7 +554,6 @@ let parse_model_row ~(path : string) (id : string) (tbl : Otoml.t)
         tbl
     in
     let ( let* ) = Result.bind in
-    let* api_name = api_name_result in
     let* tools_support = tools_support_result in
     let* thinking_support = thinking_support_result in
     let* preserve_thinking = preserve_thinking_result in
@@ -720,125 +564,31 @@ let parse_model_row ~(path : string) (id : string) (tbl : Otoml.t)
     let* top_p = top_p_result in
     let* top_k = top_k_result in
     let* min_p = min_p_result in
-    let* reasoning_effort = reasoning_effort_result in
-    let* efforts = efforts_result in
-    let* include_base = include_base_result in
-    let* reasoning_uncontrolled = reasoning_uncontrolled_result in
-    let* () =
-      match reasoning_effort, efforts, reasoning_uncontrolled with
-      | Some _, Some _, _ ->
-        Error
-          (error
-             (path ^ ".efforts")
-             "efforts cannot be declared alongside reasoning-effort on the same model")
-      | Some _, None, true ->
-        Error
-          (error
-             (path ^ ".reasoning-uncontrolled")
-             "reasoning-uncontrolled cannot sit on a model that also declares \
-              reasoning-effort: one sends the declared effort, the other sends \
-              no control at all")
-      | None, Some _, true ->
-        Error
-          (error
-             (path ^ ".reasoning-uncontrolled")
-             "reasoning-uncontrolled cannot sit on a model that also declares efforts")
-      | Some _, None, false | None, Some _, false | None, None, (true | false) -> Ok ()
-    in
-    let* () =
-      match include_base, efforts with
-      | Some _, None ->
-        Error (error (path ^ ".include-base") "include-base requires efforts to be declared")
-      | (Some _ | None), Some _ | None, None -> Ok ()
-    in
     let* context_rollover_threshold = context_rollover_result in
     let* tail_window_messages = tail_window_result in
     let* compaction_keep_ratio = keep_ratio_result in
     let* agent_compaction_threshold = agent_compaction_result in
     let* explicit_context_cache_ttl_s = explicit_context_cache_ttl_s_result in
-    match sampling_capability_errors ~path ~described_at:path ~capabilities ~top_k ~min_p with
-    | _ :: _ as errors -> Error errors
-    | [] ->
-      let base_spec : Runtime_schema.model_spec =
-        { Runtime_schema.id
-        ; table_id = id
-        ; api_name
-        ; tools_support
-        ; max_context
-        ; thinking_support
-        ; preserve_thinking
-        ; streaming
-        ; temperature
-        ; top_p
-        ; top_k
-        ; min_p
-        ; reasoning_effort
-        ; thinking_control = (if reasoning_uncontrolled then Uncontrolled else As_supported)
-        ; context_rollover_threshold
-        ; tail_window_messages
-        ; compaction_keep_ratio
-        ; agent_compaction_threshold
-        ; explicit_context_cache_ttl_s
-        ; capabilities
-        }
-      in
-      (match efforts with
-       | None -> Ok [ base_spec ]
-       | Some effort_list ->
-         let expanded =
-           List.map
-             (fun effort ->
-                { base_spec with
-                  id = id ^ "-" ^ Llm_provider.Reasoning_effort.to_string effort
-                ; reasoning_effort = Some effort
-                })
-             effort_list
-         in
-         Ok (if Option.value include_base ~default:false then base_spec :: expanded else expanded)))
-;;
-
-let parse_model id tbl = parse_model_row ~path:(Ns.(path Models) id) id tbl
-
-module Names = Set.Make (String)
-
-let parse_models (toml : Otoml.t)
-  : (Runtime_schema.model_spec list, parse_error list) result
-  =
-  match Otoml.find_opt toml Fun.id [ Ns.(key Models) ] with
-  | None -> Ok []
-  | Some
-      ( Otoml.TomlString _ | Otoml.TomlInteger _ | Otoml.TomlFloat _ | Otoml.TomlBoolean _
-      | Otoml.TomlOffsetDateTime _ | Otoml.TomlLocalDateTime _ | Otoml.TomlLocalDate _
-      | Otoml.TomlLocalTime _ | Otoml.TomlArray _ | Otoml.TomlTableArray _ ) ->
-    Error (error (Ns.(key Models)) "[models] must be a TOML table")
-  | Some (Otoml.TomlTable entries | Otoml.TomlInlineTable entries) ->
-    let ( let* ) = Result.bind in
-    let* groups =
-      partition_results
-        (List.map
-           (fun (id, tbl) ->
-              match
-                validate_runtime_id_component
-                  ~allow_dot:true
-                  ~kind:"model"
-                  ~path:(Ns.(path Models) id)
-                  id
-              with
-              | Error _ as error -> error
-              | Ok () -> parse_model id tbl)
-           entries)
-    in
-    let models = List.concat groups in
-    let rec check_unique seen = function
-      | [] -> Ok models
-      | (m : Runtime_schema.model_spec) :: rest ->
-        if Names.mem m.id seen
-        then
-          Error
-            (error
-               (Ns.(path Models) m.id)
-               (Printf.sprintf "duplicate model id %S after effort expansion" m.id))
-        else check_unique (Names.add m.id seen) rest
-    in
-    check_unique Names.empty models
+    Ok
+      { Runtime_schema.id
+      ; table_id = id
+      ; api_name = id
+      ; tools_support
+      ; max_context
+      ; thinking_support
+      ; preserve_thinking
+      ; streaming
+      ; temperature
+      ; top_p
+      ; top_k
+      ; min_p
+      ; reasoning_effort = None
+      ; thinking_control = As_supported
+      ; context_rollover_threshold
+      ; tail_window_messages
+      ; compaction_keep_ratio
+      ; agent_compaction_threshold
+      ; explicit_context_cache_ttl_s
+      ; capabilities
+      })
 ;;

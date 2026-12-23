@@ -41,34 +41,26 @@ let calls_of client =
    HTTP [Agent_core] rows resolve tool support via {!Runtime_adapter.http_model_declares_tools}
    so catalog rows are never overridden by TOML defaults. *)
 let official_verdict
-      (config : Runtime_schema.config)
       (provider : Runtime_schema.provider)
       (binding : Runtime_schema.binding)
   =
-  match Runtime_schema.model_of_binding config binding with
-  | None -> Error Model_undeclared
-  | Some model ->
-    (match Runtime_verification.model_refusal model with
-     | Some unavailable -> Error (Model_refused unavailable)
-     | None ->
-       Runtime_adapter.validate_official_subscription_declaration provider model binding
-       |> Result.map_error (fun (_ : string) -> Runtime_declaration_invalid))
+  match Runtime_verification.model_refusal binding.spec with
+  | Some unavailable -> Error (Model_refused unavailable)
+  | None ->
+    Runtime_adapter.validate_official_subscription_declaration provider binding.spec binding
+    |> Result.map_error (fun (_ : string) -> Runtime_declaration_invalid)
 ;;
 
 let http_verdict
-      (config : Runtime_schema.config)
       (provider : Runtime_schema.provider)
       (binding : Runtime_schema.binding)
   =
-  match Runtime_schema.model_of_binding config binding with
-  | None -> Error Model_undeclared
-  | Some model ->
-    (match Runtime_adapter.http_model_declares_tools provider model with
-     | Ok true -> Ok ()
-     | Ok false | Error (_ : string) ->
-       (* Fail closed: if provider/catalog resolution rejects the declaration,
-          never fall back to trusting bare TOML tools-support. *)
-       Error (Model_refused Runtime_verification.Tools_not_declared))
+  match Runtime_adapter.http_model_declares_tools provider binding.spec with
+  | Ok true -> Ok ()
+  | Ok false | Error (_ : string) ->
+    (* Fail closed: if provider/catalog resolution rejects the declaration,
+       never fall back to trusting bare TOML tools-support. *)
+    Error (Model_refused Runtime_verification.Tools_not_declared)
 ;;
 
 (* The bindings of the provider in declared order, each on the side its
@@ -89,7 +81,7 @@ let of_config (config : Runtime_schema.config) =
       if Runtime_account_runtime.http_provider_takes_key provider
       then
         let models, withheld =
-          models_and_withheld_by ~verdict:(http_verdict config provider) config provider.id
+          models_and_withheld_by ~verdict:(http_verdict provider) config provider.id
         in
         Some
           { integration_id = provider.id
@@ -105,7 +97,7 @@ let of_config (config : Runtime_schema.config) =
          | Error (_ : Person_login_target.person_refusal) -> None
          | Ok client ->
            let models, withheld =
-             models_and_withheld_by ~verdict:(official_verdict config provider) config provider.id
+             models_and_withheld_by ~verdict:(official_verdict provider) config provider.id
            in
            Some
              { integration_id = provider.id

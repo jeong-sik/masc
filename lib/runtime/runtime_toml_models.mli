@@ -1,6 +1,5 @@
-(** Layer 2 of the Runtime TOML parser: the model tables. It reads each
-    model's capabilities, thinking-control format, sampling bounds and
-    reasoning effort. *)
+(** Layer 2 of the Runtime TOML parser: a model's capabilities, its
+    thinking-control format and its sampling bounds. *)
 
 open Runtime_toml_base
 
@@ -8,10 +7,6 @@ val exact_non_empty_string_opt_field :
   path:string ->
   Otoml.t ->
   string -> (string option, parse_error list) result
-
-val legacy_model_capability_keys : string list
-
-val legacy_model_keys : string list
 
 val thinking_control_format_key : string
 (** The capability that says how a wire switches reasoning on and off. *)
@@ -48,9 +43,5 @@ val sampling_capability_errors :
     of them here. *)
 
 val parse_model_row :
-  path:string -> string -> Otoml.t -> (Runtime_schema.model_spec list, parse_error list) result
-(** Read one model table that stands at [path], under the id given. *)
-
-val parse_models :
-  Otoml.t ->
-  (Runtime_schema.model_spec list, parse_error list) result
+  path:string -> string -> Otoml.t -> (Runtime_schema.model_spec, parse_error list) result
+(** Read the values of a model stated at [path], under the id given. *)

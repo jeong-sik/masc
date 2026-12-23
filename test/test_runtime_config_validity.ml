@@ -474,66 +474,6 @@ let test_deployment_agent_core_model_catalog_modality_priorities_resolve () =
               (caps.modality_priority = expected)))
     rows
 
-(* [reasoning-effort] is the only declared reasoning control official-client
-   runtimes have: Keeper_official_client_host.resolve_reasoning_effort rejects
-   enable_thinking outright. Asserting the parsed variant rather than "parsing
-   succeeded" is what separates a declaration that reached the model spec from
-   one that was accepted and dropped. *)
-let test_model_reasoning_effort_parses_into_the_typed_variant () =
-  let config =
-    "[models.probe]\napi-name = \"gpt-6.1-sol\"\nreasoning-effort = \"ultra\"\n"
-  in
-  match Runtime_toml.parse_string config with
-  | Error _ -> fail "a model declaring a known reasoning-effort must parse"
-  | Ok parsed ->
-    (match parsed.Runtime_schema.models with
-     | [ model ] ->
-       check
-         bool
-         "reasoning-effort ultra reaches the model spec as Ultra"
-         true
-         (model.Runtime_schema.reasoning_effort
-          = Some Llm_provider.Reasoning_effort.Ultra)
-     | _ -> fail "exactly one model must parse")
-
-let test_model_reasoning_effort_rejects_unknown_value_at_load () =
-  let config =
-    "[models.probe]\napi-name = \"probe\"\nreasoning-effort = \"turbo\"\n"
-  in
-  match Runtime_toml.parse_string config with
-  | Ok _ -> fail "an unknown reasoning-effort must be rejected at load"
-  | Error errors ->
-    check
-      bool
-      "the rejection names the offending value"
-      true
-      (List.exists
-         (fun (e : Runtime_toml.parse_error) ->
-            let contains needle =
-              let n = String.length needle in
-              let rec scan i =
-                i + n <= String.length e.message
-                && (String.sub e.message i n = needle || scan (i + 1))
-              in
-              scan 0
-            in
-            contains "turbo")
-         errors)
-
-let test_model_without_reasoning_effort_leaves_it_unset () =
-  let config = "[models.probe]\napi-name = \"probe\"\n" in
-  match Runtime_toml.parse_string config with
-  | Error _ -> fail "a model without reasoning-effort must still parse"
-  | Ok parsed ->
-    (match parsed.Runtime_schema.models with
-     | [ model ] ->
-       check
-         bool
-         "an undeclared reasoning-effort stays None rather than defaulting"
-         true
-         (model.Runtime_schema.reasoning_effort = None)
-     | _ -> fail "exactly one model must parse")
-
 (* What the one service of a text says of its one model. *)
 let described_model_spec (config : Runtime_schema.config) =
   match config.orders.services with
@@ -598,69 +538,6 @@ let test_model_accepted_reasoning_efforts_reject_unknown_value_at_load () =
             in
             contains "turbo")
          errors)
-
-(* [reasoning-uncontrolled] is the other half of the same declaration: on a
-   wire that turns reasoning on when the request carries no control, a row
-   either names an effort or says out loud that it rides the provider's own
-   default. Saying nothing is what Provider_config refuses, so the parsed
-   value has to reach the model spec rather than being accepted and dropped. *)
-let test_model_reasoning_uncontrolled_parses_into_the_spec () =
-  let config =
-    "[models.probe]\napi-name = \"probe\"\nreasoning-uncontrolled = true\n"
-  in
-  match Runtime_toml.parse_string config with
-  | Error _ -> fail "a model declaring reasoning-uncontrolled must parse"
-  | Ok parsed ->
-    (match parsed.Runtime_schema.models with
-     | [ model ] ->
-       check
-         bool
-         "reasoning-uncontrolled true reaches the model spec"
-         true
-         (Runtime_schema.equal_thinking_control Uncontrolled model.thinking_control)
-     | _ -> fail "exactly one model must parse")
-
-let test_model_declaring_both_reasoning_controls_is_rejected () =
-  let config =
-    "[models.probe]\napi-name = \"probe\"\nreasoning-effort = \"low\"\n\
-     reasoning-uncontrolled = true\n"
-  in
-  match Runtime_toml.parse_string config with
-  | Ok _ -> fail "a row declaring both reasoning controls must be refused"
-  | Error errors ->
-    check
-      bool
-      "the refusal names the reasoning-uncontrolled key"
-      true
-      (List.exists
-         (fun (e : Runtime_toml.parse_error) ->
-            e.path = "models.probe.reasoning-uncontrolled")
-         errors)
-
-let test_model_without_reasoning_uncontrolled_stays_silent () =
-  let config = "[models.probe]\napi-name = \"probe\"\n" in
-  match Runtime_toml.parse_string config with
-  | Error _ -> fail "a model without reasoning-uncontrolled must still parse"
-  | Ok parsed ->
-    (match parsed.Runtime_schema.models with
-     | [ model ] ->
-       check
-         bool
-         "an undeclared reasoning-uncontrolled is false, not a declaration"
-         true
-         (Runtime_schema.equal_thinking_control As_supported model.thinking_control)
-     | _ -> fail "exactly one model must parse")
-
-let test_model_with_turn_timeout_fails_to_load () =
-  let config = "[models.probe]\napi-name = \"probe\"\nturn-timeout-s = 900.0\n" in
-  match Runtime_toml.parse_string config with
-  | Error errors ->
-    check bool "the unknown model key is named" true
-      (List.exists
-         (fun (error : Runtime_toml.parse_error) ->
-            String.equal error.path "models.probe.turn-timeout-s")
-         errors)
-  | Ok _ -> fail "a model row with turn-timeout-s must fail to load"
 
 (* An account of each kind, and the models the steps of a job name. *)
 let job_accounts =
@@ -874,23 +751,6 @@ let test_addon_exact_output_lane_tables_are_refused_where_wrong () =
     ; ( "a scalar in place of the tables"
       , "[runtime]\naddon_exact_lanes = 1\n"
       , "runtime.addon_exact_lanes" ) ]
-
-(* A misspelt [tools_support = true] is not [tools-support]; loading it as a
-   model without tool support would give the keeper no tools. *)
-let test_model_rejects_unknown_key () =
-  let config =
-    "[models.sample]\n\
-     api-name = \"sample-model\"\n\
-     tools_support = true\n"
-  in
-  match Runtime_toml.parse_string config with
-  | Error errors ->
-    check bool "unknown model key is named" true
-      (List.exists
-         (fun (error : Runtime_toml.parse_error) ->
-            String.equal error.path "models.sample.tools_support")
-         errors)
-  | Ok _ -> fail "unknown model key must fail config parsing"
 
 (* The capability probe on 2026-08-13 sent 36 requests to the kimi_coding
    models and all 36 came back carrying thinking while nothing declared it, so
@@ -1324,37 +1184,6 @@ let test_runtime_toml_rejects_unknown_runtime_key () =
       (String_util.contains_substring rendered "runtime.defualt");
     check bool "error explains unknown runtime key" true
       (String_util.contains_substring rendered "unknown [runtime] key")
-
-let test_runtime_toml_rejects_removed_media_failover () =
-  let content =
-    "[providers.local]\n\
-     protocol = \"openai-compatible-http\"\n\
-     endpoint = \"http://127.0.0.1:1/v1\"\n\
-     \n\
-     [runtime]\n\
-     default = \"main\"\n\
-     media_failover = [\"local.sample\"]\n\
-     \n\
-     [runtime.orders.main]\n\
-     steps = [{ service = \"local\", model = \"sample\" }]\n\
-     \n\
-     [runtime.services.local.models.sample]\n\
-     max-context = 1024\n\
-     tools-support = false\n"
-  in
-  match Runtime_toml.parse_string content with
-  | Ok _ -> failf "removed [runtime].media_failover should fail parse"
-  | Error errs ->
-    let rendered =
-      errs
-      |> List.map (fun (err : Runtime_toml.parse_error) ->
-        Printf.sprintf "%s: %s" err.path err.message)
-      |> String.concat "\n"
-    in
-    check bool "error mentions runtime.media_failover" true
-      (String_util.contains_substring rendered "runtime.media_failover");
-    check bool "error explains hard cut and replacement" true
-      (String_util.contains_substring rendered "media_failover was removed")
 
 let test_runtime_toml_parses_optional_media_table () =
   let content =
@@ -2086,58 +1915,6 @@ let test_runtimes_on_one_account_that_disagree_are_refused () =
        | Error error -> names_both "the load" (Runtime.strict_init_error_to_string error))
 ;;
 
-let test_runtime_toml_separates_wizard_default_from_runtime_default_marker () =
-  let content =
-    "[providers.local]\n\
-     protocol = \"openai-compatible-http\"\n\
-     endpoint = \"http://127.0.0.1:1/v1\"\n\
-     \n\
-     [models.sample]\n\
-     api-name = \"sample\"\n\
-     max-context = 1024\n\
-     \n\
-     [models.other]\n\
-     api-name = \"other\"\n\
-     max-context = 1024\n\
-     \n\
-     [local.sample]\n\
-     is-default = true\n\
-     \n\
-     [local.other]\n\
-     wizard-default = true\n\
-     \n\
-     [runtime]\n\
-     default = \"local.sample\"\n"
-  in
-  match Runtime_toml.parse_string content with
-  | Error errs ->
-    let rendered =
-      errs
-      |> List.map (fun (err : Runtime_toml.parse_error) ->
-        Printf.sprintf "%s: %s" err.path err.message)
-      |> String.concat "\n"
-    in
-    failf "runtime TOML should parse wizard-default separately:\n%s" rendered
-  | Ok cfg ->
-    let binding id =
-      cfg.Runtime_schema.bindings
-      |> List.find_opt (fun (binding : Runtime_schema.binding) ->
-        String.equal (Runtime_schema.binding_key binding) id)
-      |> function
-      | Some binding -> binding
-      | None -> failf "missing binding %s" id
-    in
-    let runtime_default = binding "local.sample" in
-    let wizard_default = binding "local.other" in
-    check bool "is-default remains runtime/default marker" true
-      runtime_default.Runtime_schema.is_default;
-    check bool "is-default does not imply wizard-default" false
-      runtime_default.Runtime_schema.wizard_default;
-    check bool "wizard-default does not imply is-default" false
-      wizard_default.Runtime_schema.is_default;
-    check bool "wizard-default parsed separately" true
-      wizard_default.Runtime_schema.wizard_default
-
 let render_parse_errors errs =
   errs
   |> List.map (fun (err : Runtime_toml.parse_error) ->
@@ -2224,34 +2001,6 @@ let test_runtime_toml_rejects_a_priority_run_limit_on_an_official_client () =
         max-context = 1024\n")
 ;;
 
-(* A binding declares a closed set of keys. A misspelled key must stop the
-   load at its own path, not load as a binding without that key. *)
-let binding_with_extra line =
-  "[providers.local]\n\
-   protocol = \"openai-compatible-http\"\n\
-   endpoint = \"http://127.0.0.1:1/v1\"\n\
-   \n\
-   [models.sample]\n\
-   api-name = \"sample\"\n\
-   max-context = 1024\n\
-   \n\
-   [local.sample]\n\
-   is-default = true\n"
-  ^ line
-  ^ "\n[runtime]\ndefault = \"local.sample\"\n"
-;;
-
-let test_runtime_toml_rejects_an_unknown_binding_key () =
-  match Runtime_toml.parse_string (binding_with_extra "max-concurent = 2\n") with
-  | Ok _ -> fail "a misspelled key must not load"
-  | Error errs ->
-    check bool "the error names the misspelled key" true
-      (List.exists
-         (fun (err : Runtime_toml.parse_error) ->
-            String.equal err.path "local.sample.max-concurent")
-         errs)
-;;
-
 (* The accepted keys are the keys the parsers read, so a step, its account and
    its model that declare them load and each value lands in its field. A read
    placed after the unknown-key check would refuse its own key and fail here. *)
@@ -2300,72 +2049,6 @@ price-output = 1.5
        check (option int) "repeat-last-n" (Some 64) b.repeat_last_n;
        check (option bool) "return-progress" (Some true) b.return_progress
      | _ -> fail "exactly one binding must parse")
-;;
-
-(* The same of a binding table, which has the markers of a default too. *)
-let test_a_binding_table_accepts_every_key_it_reads () =
-  let extra =
-    "enabled = true\n\
-     wizard-default = false\n\
-     max-concurrent = 2\n\
-     disable-parallel-tool-use = true\n\
-     max-tokens = 128\n\
-     price-input = 0.5\n\
-     price-output = 1.5\n\
-     keep-alive = \"5m\"\n\
-     num-ctx = 4096\n\
-     repeat-penalty = 1.1\n\
-     repeat-last-n = 64\n\
-     return-progress = true\n"
-  in
-  (* The Ollama options (repeat-penalty, repeat-last-n) load only on an
-     ollama-http provider, so this binding is declared on one. *)
-  let toml =
-    "[providers.local]\n\
-     protocol = \"ollama-http\"\n\
-     endpoint = \"http://127.0.0.1:11434\"\n\
-     \n\
-     [models.sample]\n\
-     api-name = \"sample\"\n\
-     max-context = 1024\n\
-     \n\
-     [local.sample]\n\
-     is-default = true\n"
-    ^ extra
-    ^ "\n[runtime]\ndefault = \"local.sample\"\n"
-  in
-  match Runtime_toml.parse_string toml with
-  | Error errs ->
-    fail
-      (String.concat "; "
-         (List.map (fun (e : Runtime_toml.parse_error) -> e.path ^ ": " ^ e.message) errs))
-  | Ok cfg ->
-    (match cfg.Runtime_schema.bindings with
-     | [ (b : Runtime_schema.binding) ] ->
-       check bool "enabled" true b.enabled;
-       check bool "is-default" true b.is_default;
-       check bool "wizard-default" false b.wizard_default;
-       check (option int) "max-concurrent" (Some 2) b.max_concurrent;
-       check bool "disable-parallel-tool-use" true b.disable_parallel_tool_use;
-       check (option int) "max-tokens" (Some 128) b.max_tokens;
-       check (option (float 1e-9)) "price-input" (Some 0.5) b.price_input;
-       check (option (float 1e-9)) "price-output" (Some 1.5) b.price_output;
-       check (option string) "keep-alive" (Some "5m") b.keep_alive;
-       check (option int) "num-ctx" (Some 4096) b.num_ctx;
-       check (option (float 1e-9)) "repeat-penalty" (Some 1.1) b.repeat_penalty;
-       check (option int) "repeat-last-n" (Some 64) b.repeat_last_n;
-       check (option bool) "return-progress" (Some true) b.return_progress
-     | _ -> fail "exactly one binding must parse")
-;;
-
-let test_runtime_toml_rejects_a_table_inside_a_binding () =
-  match Runtime_toml.parse_string (binding_with_extra "max-concurrent = 2\n\n[local.sample.alias]\nname = \"x\"\n") with
-  | Ok _ -> fail "a table inside a binding must not load"
-  | Error errs ->
-    check bool "the error names the nested table" true
-      (List.exists
-         (fun (err : Runtime_toml.parse_error) -> String.equal err.path "local.sample.alias")
-         errs)
 ;;
 
 let test_runtime_toml_rejects_non_positive_max_concurrent () =
@@ -3347,61 +3030,22 @@ let test_non_provider_namespaces_are_not_bindings () =
         (List.map (fun (runtime : Runtime_instance.t) -> runtime.id) runtimes))
 ;;
 
-(* [Provider_not_declared] is unreachable from TOML once the namespace is closed
-   — a table under an undeclared provider is no longer read as a binding at all
-   — so it is exercised at its own boundary rather than left as a variant no
-   test constructs. *)
+(* The parser makes a runtime only of an account the file has, so
+   [Provider_not_declared] is exercised at its own boundary. *)
 let test_of_binding_reports_an_undeclared_provider () =
-  let cfg =
-    { Runtime_schema.providers = []
-    ; models = []
-    ; bindings = []
-    ; default_runtime_id = None
-    ; keeper_assignments = []
-    ; media = Runtime_schema.empty_media_overrides
-    ; lane_decls = []
-    ; orders = Runtime_schema.no_orders
-    ; exact_output_lane_decls = []
-    ; exec_ssh_endpoints = []; exec_ssh_endpoint_notes = []
-    ; browser = Browser_configuration.none; machines = Machine_configuration.default; operator_keeper_readers = Runtime_keeper_readers.Admins; spare_lane_id = None; media_readers = []; typesafeai = Masc_test_deps.shipped_typesafeai ()
-    ; egress_allowlists = []
-    ; lsp_servers = []
-    }
-  in
-  let binding =
-    { Runtime_schema.provider_id = "absent"
-    ; model_id = "whatever"
-    ; table_key = Some "whatever"
-    ; enabled = true
-    ; is_default = false
-    ; wizard_default = false
-    ; antigravity_quota_pool = None
-    ; max_context = None
-    ; max_concurrent = None
-    ; disable_parallel_tool_use = false
-    ; cache_retention = None
-    ; provider_only = []
-    ; provider_ignore = []
-    ; max_tokens = None
-    ; price_input = None
-    ; price_output = None
-    ; keep_alive = None
-    ; num_ctx = None
-  ; repeat_penalty = None
-  ; repeat_last_n = None
-    ; return_progress = None
-    ; effort = None
-    ; spec = None
-    }
-  in
-  match Runtime_instance.of_binding cfg binding with
-  | Ok _ -> fail "binding with an undeclared provider must not materialize"
-  | Error (Runtime_config_error.Provider_not_declared id) ->
-    check string "reports the provider it could not find" "absent" id
-  | Error other ->
-    failf
-      "expected Provider_not_declared, got %s"
-      (Runtime_config_error.string_of_drop_reason other)
+  match
+    Runtime_toml.parse_string (run_limit_config ~run_limit:"1" ~max_concurrent:"max-concurrent = 1")
+  with
+  | Error _ -> fail "the settings must parse"
+  | Ok config ->
+    (match Runtime_instance.of_binding { config with providers = [] } (List.hd config.bindings) with
+     | Ok _ -> fail "binding with an undeclared provider must not materialize"
+     | Error (Runtime_config_error.Provider_not_declared id) ->
+       check string "reports the provider it could not find" "local" id
+     | Error other ->
+       failf
+         "expected Provider_not_declared, got %s"
+         (Runtime_config_error.string_of_drop_reason other))
 ;;
 
 let test_runtime_toml_rejects_non_boolean_enabled () =
@@ -3428,32 +3072,6 @@ let test_runtime_toml_rejects_non_boolean_enabled () =
       (List.exists
          (fun (error : Runtime_toml.parse_error) ->
             String.equal error.path "providers.local.enabled")
-         errors)
-;;
-
-let test_a_binding_table_rejects_non_boolean_enabled () =
-  let runtime_toml =
-    "[providers.local]\n\
-     protocol = \"openai-compatible-http\"\n\
-     endpoint = \"http://127.0.0.1:1/v1\"\n\
-     \n\
-     [models.sample]\n\
-     api-name = \"sample\"\n\
-     max-context = 1024\n\
-     \n\
-     [local.sample]\n\
-     enabled = 0\n\
-     \n\
-     [runtime]\n\
-     default = \"local.sample\"\n"
-  in
-  match Runtime_toml.parse_string runtime_toml with
-  | Ok _ -> failf "a non-boolean enabled field should be rejected"
-  | Error errors ->
-    check bool "binding enabled path" true
-      (List.exists
-         (fun (error : Runtime_toml.parse_error) ->
-            String.equal error.path "local.sample.enabled")
          errors)
 ;;
 
@@ -3493,7 +3111,7 @@ let test_runtime_toml_max_concurrent_flows_to_provider_config () =
         ( runtimes
         , _default
         , _assignments
-        , _media_failover
+        , _media
         , _lanes ) ->
       let expect id expected =
         match
@@ -3558,7 +3176,7 @@ let test_runtime_toml_reasoning_effort_flows_to_provider_config () =
   with_temp_runtime_toml content (fun path ->
     match load_list_text ~config_path:path with
     | Error msg -> failf "runtime TOML should materialize: %s" msg
-    | Ok (runtimes, _default, _assignments, _media_failover, _lanes) ->
+    | Ok (runtimes, _default, _assignments, _media, _lanes) ->
       let effort id =
         match
           List.find_opt (fun (rt : Runtime_instance.t) -> String.equal rt.id id) runtimes
@@ -4935,25 +4553,6 @@ supports-tool-choice = true
     (scoped_account ~http) provider_context order_context service service model_context tools service
 ;;
 
-let binding_table_scoped_config ?(provider_context = "") ?(binding_context = "")
-    ?(model_context = "max-context = 272000") ?(http = false) () =
-  Printf.sprintf
-    {|[providers.scoped]
-%s
-%s
-[models.shared]
-api-name = "scoped-context-fixture"
-%s
-[models.shared.capabilities]
-supports-tool-choice = true
-[scoped.shared]
-%s
-[runtime]
-default = "scoped.shared"
-|}
-    (scoped_account ~http) provider_context model_context binding_context
-;;
-
 let parse_scoped_context text =
   match Runtime_toml.parse_string text with
   | Ok config -> config
@@ -4997,31 +4596,6 @@ let test_the_narrowest_declared_context_reaches_admission () =
     [false; true]
 ;;
 
-let test_context_declaration_precedence_and_http_agreement () =
-  List.iter (fun http ->
-    List.iter (fun (provider_context, binding_context, expected, provenance) ->
-      let runtime = scoped_context_runtime
-        (binding_table_scoped_config ~http ~provider_context ~binding_context ()) in
-      check (option (pair int string)) "resolved scoped declaration"
-        (Some (expected, provenance))
-        (Runtime_instance.resolve_max_context_of_runtime runtime
-         |> Option.map (fun (tokens, source) -> tokens, Runtime_instance.max_context_source_to_string source));
-      match runtime.execution with
-      | Runtime_execution.Agent_core sealed ->
-        let config = Masc_test_deps.api_config sealed in
-        check (option int) "HTTP admission uses the same window" (Some expected) config.max_context;
-        check (option int) "custom capability uses selected window, not model default" (Some expected)
-          (Option.bind (Llm_provider.Provider_config.capabilities_for_config_model config)
-             (fun caps -> caps.Llm_provider.Capabilities.max_context_tokens))
-      | Runtime_execution.Codex_app_server _ -> ()
-      | _ -> fail "unexpected fixture execution owner")
-      ["", "", 272000, "override";
-       "max-context = 400000", "", 400000, "provider_override";
-       "max-context = 400000", "max-context = 1000000", 1000000, "binding_override";
-       "max-context = 400000", "max-context = 128000", 128000, "binding_override"])
-    [false; true]
-;;
-
 let context_account id extra = Printf.sprintf
   "[providers.%s]\nprotocol = \"codex-app-server\"\ncommand = \"codex\"\naccount-home = \"/tmp/shared-context-account\"\n%s\n" id extra
 ;;
@@ -5050,21 +4624,6 @@ let test_same_model_context_windows_coexist () =
   let cfg = match Runtime_toml.parse_string text with
     | Ok cfg -> cfg | Error errs -> failf "coexisting config: %s" (render_parse_errors errs) in
   check string "one model definition" "gpt-6.1-sol" (described_model_spec cfg).api_name;
-  check_three_windows cfg
-;;
-
-(* The old tables: the window of the model's row, the account's over it, and the
-   binding's over both. *)
-let test_one_model_table_serves_three_context_windows () =
-  let text = String.concat "\n"
-    [context_account "standard" ""; context_account "medium" "max-context = 400000";
-     context_account "large" "max-context = 400000";
-     "[models.shared]\napi-name = \"gpt-6.1-sol\"\nmax-context = 272000";
-     "[standard.shared]\n[medium.shared]\n[large.shared]\nmax-context = 1000000";
-     "[runtime]\ndefault = \"standard.shared\""] in
-  let cfg = match Runtime_toml.parse_string text with
-    | Ok cfg -> cfg | Error errs -> failf "coexisting config: %s" (render_parse_errors errs) in
-  check int "one model definition" 1 (List.length cfg.models);
   check_three_windows cfg
 ;;
 
@@ -5550,12 +5109,8 @@ let () =
             test_browser_config_publication_follows_visible_file;
           test_case "same model serves three context windows concurrently" `Quick
             test_same_model_context_windows_coexist;
-          test_case "one model table serves three context windows concurrently" `Quick
-            test_one_model_table_serves_three_context_windows;
           test_case "the narrowest declared context reaches admission" `Quick
             test_the_narrowest_declared_context_reaches_admission;
-          test_case "context declarations resolve by deployment scope" `Quick
-            test_context_declaration_precedence_and_http_agreement;
           test_case "scoped context declarations reject invalid values" `Quick
             test_context_declarations_reject_nonpositive_and_wrong_type;
           test_case "scoped declarations retain real catalog context caps" `Quick
@@ -5606,8 +5161,6 @@ let () =
             test_curator_models_belong_to_the_actual_installation;
           test_case "add-on exact-output lane tables are refused where wrong" `Quick
             test_addon_exact_output_lane_tables_are_refused_where_wrong;
-          test_case "model rejects unknown keys" `Quick
-            test_model_rejects_unknown_key;
           test_case "kimi-for-coding declares the reasoning it returns" `Quick
             test_kimi_for_coding_declares_the_reasoning_it_returns;
           test_case
@@ -5623,8 +5176,6 @@ let () =
             test_runtime_toml_reserves_web_search_namespace;
           test_case "runtime table rejects unknown keys" `Quick
             test_runtime_toml_rejects_unknown_runtime_key;
-          test_case "runtime table rejects removed media_failover" `Quick
-            test_runtime_toml_rejects_removed_media_failover;
           test_case "runtime table parses optional [runtime.media]" `Quick
             test_runtime_toml_parses_optional_media_table;
           test_case
@@ -5691,22 +5242,12 @@ let () =
             test_of_binding_reports_an_undeclared_provider;
           test_case "runtime enabled fields require booleans" `Quick
             test_runtime_toml_rejects_non_boolean_enabled;
-          test_case "a binding table's enabled requires a boolean" `Quick
-            test_a_binding_table_rejects_non_boolean_enabled;
           test_case "atomic runtime getters are consistent after init" `Quick
             test_runtime_atomic_getters_are_consistent_after_init;
           test_case "max-concurrent is optional opt-in" `Quick
             test_runtime_toml_parses_optional_max_concurrent;
-          test_case "wizard-default is separate from runtime default marker" `Quick
-            test_runtime_toml_separates_wizard_default_from_runtime_default_marker;
-          test_case "an unknown binding key is refused" `Quick
-            test_runtime_toml_rejects_an_unknown_binding_key;
-          test_case "a table inside a binding is refused" `Quick
-            test_runtime_toml_rejects_a_table_inside_a_binding;
           test_case "every binding key the parser reads is accepted" `Quick
             test_runtime_toml_accepts_every_binding_key_it_reads;
-          test_case "every key of a binding table is accepted" `Quick
-            test_a_binding_table_accepts_every_key_it_reads;
           test_case "non-positive max-concurrent is rejected" `Quick
             test_runtime_toml_rejects_non_positive_max_concurrent;
           test_case "max-concurrent flows from binding to provider config" `Quick
@@ -5800,33 +5341,12 @@ let () =
             "release-evidence smoke lanes resolve with no environment credential"
             `Quick test_release_evidence_fixture_lanes_resolve_without_environment_credentials
         ; test_case
-            "reasoning-effort parses into the typed variant"
-            `Quick test_model_reasoning_effort_parses_into_the_typed_variant
-        ; test_case
-            "reasoning-effort rejects an unknown value at load"
-            `Quick test_model_reasoning_effort_rejects_unknown_value_at_load
-        ; test_case
             "accepted-reasoning-efforts parse into the typed ladder"
             `Quick test_model_accepted_reasoning_efforts_parse_into_the_typed_list
         ; test_case
             "accepted-reasoning-efforts reject an unknown value at load"
             `Quick
             test_model_accepted_reasoning_efforts_reject_unknown_value_at_load
-        ; test_case
-            "a model without reasoning-effort leaves it unset"
-            `Quick test_model_without_reasoning_effort_leaves_it_unset
-        ; test_case
-            "a model declaring reasoning-uncontrolled reaches the spec"
-            `Quick test_model_reasoning_uncontrolled_parses_into_the_spec
-        ; test_case
-            "a model without reasoning-uncontrolled is not a declaration"
-            `Quick test_model_without_reasoning_uncontrolled_stays_silent
-        ; test_case
-            "a model declaring both reasoning controls is refused"
-            `Quick test_model_declaring_both_reasoning_controls_is_rejected
-        ; test_case
-            "a model row with turn-timeout-s fails to load"
-            `Quick test_model_with_turn_timeout_fails_to_load
         ; test_case
             "load allows a lane that mixes checkpoint owners"
             `Quick test_load_allows_a_lane_that_mixes_checkpoint_owners

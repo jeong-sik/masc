@@ -46,8 +46,7 @@ let block_refusal_code = function
    whatever the token, the channel or Slack's state; they are taken from the
    chat.postMessage error table (https://docs.slack.dev/reference/methods/chat.postMessage,
    read 2026-12-21). Every other code, an unknown one included, refused this
-   time for a cause outside the request. Slack's codes are an open set, so
-   this is the one place a code becomes a typed fact. *)
+   time for a cause outside the request. *)
 let refusal_outcome_of_code = function
   | "fatal_error" | "internal_error" -> May_have_applied
   | "agent_prompt_display_not_allowed" | "attachment_payload_limit_exceeded"

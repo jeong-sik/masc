@@ -197,7 +197,7 @@ let error_name = function
   | Error (X.Keys_unavailable _) -> "keys unavailable"
   | Error (X.Signature_refused Oidc_id_token_signature.Expired) -> "signature expired"
   | Error (X.Signature_refused _) -> "signature other"
-  | Error (X.Claims_refused Oidc_google.Nonce_differs) -> "claims nonce"
+  | Error (X.Claims_refused (Oidc_google.Claim_refused Oidc_claims.Nonce_differs)) -> "claims nonce"
   | Error (X.Claims_refused _) -> "claims other"
 ;;
 
@@ -309,7 +309,7 @@ let errors_are_told_apart () =
       ; X.Token_answer_malformed
       ; X.Keys_unavailable "x"
       ; X.Signature_refused Oidc_id_token_signature.Expired
-      ; X.Claims_refused Oidc_google.Nonce_differs
+      ; X.Claims_refused (Oidc_google.Claim_refused Oidc_claims.Nonce_differs)
       ]
   in
   Alcotest.(check int) "each error has its own text" 8 (List.length (List.sort_uniq String.compare texts));

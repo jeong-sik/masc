@@ -58,32 +58,23 @@ let error_to_string = function
   | Identity_refused error -> Oidc_slack.error_to_string error
 ;;
 
-let json_members body =
-  match Yojson.Safe.from_string body with
-  | exception Yojson.Json_error (_ : string) -> None
-  | `Assoc members -> Some members
-  | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> None
-;;
-
-let string_member name members =
-  match List.assoc_opt name members with
-  | Some (`String value) -> Some value
-  | Some (`Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `List _ | `Assoc _) | None -> None
-;;
-
 let id_token_of_answer ({ status; body; headers = _ } : Login_transport.response) =
-  let members = json_members body in
-  let error_of members = Option.bind members (string_member "error") in
+  let answer = Login_transport.json_object body in
+  let refused () =
+    Error
+      (Token_refused
+         { status; error = Option.bind answer (fun answer -> Json_util.get_string answer "error") })
+  in
   if status <> http_ok
-  then Error (Token_refused { status; error = error_of members })
+  then refused ()
   else (
-    match members with
+    match answer with
     | None -> Error Token_answer_malformed
-    | Some fields ->
-      (match List.assoc_opt "ok" fields with
-       | Some (`Bool false) -> Error (Token_refused { status; error = error_of members })
+    | Some answer ->
+      (match Json_util.assoc_member_opt "ok" answer with
+       | Some (`Bool false) -> refused ()
        | Some (`Bool true) ->
-         (match string_member "id_token" fields with
+         (match Json_util.get_string answer "id_token" with
           | Some token when String.length token <= Login_transport.max_answer_bytes -> Ok token
           | Some _ | None -> Error Token_answer_malformed)
        | Some (`Null | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ | `Assoc _) | None ->
@@ -127,10 +118,7 @@ let rotated : Oidc_slack.error -> bool = function
       | Oidc_id_token_signature.Invalid_expiry
       | Oidc_id_token_signature.Expired )
   | Oidc_slack.Payload_not_an_object
-  | Oidc_slack.Issuer_not_slack
-  | Oidc_slack.Audience_is_a_list
-  | Oidc_slack.Audience_not_this_client
-  | Oidc_slack.Nonce_differs
+  | Oidc_slack.Claim_refused (_ : Oidc_claims.error)
   | Oidc_slack.Team_id_missing
   | Oidc_slack.Team_id_invalid (_ : Authz_id.error)
   | Oidc_slack.User_id_missing
@@ -155,10 +143,7 @@ let keeps_the_jwks : (Oidc_slack.verified_identity, Oidc_slack.error) result -> 
           | Oidc_id_token_signature.Invalid_expiry
           | Oidc_id_token_signature.Expired )
       | Oidc_slack.Payload_not_an_object
-      | Oidc_slack.Issuer_not_slack
-      | Oidc_slack.Audience_is_a_list
-      | Oidc_slack.Audience_not_this_client
-      | Oidc_slack.Nonce_differs
+      | Oidc_slack.Claim_refused (_ : Oidc_claims.error)
       | Oidc_slack.Team_id_missing
       | Oidc_slack.Team_id_invalid (_ : Authz_id.error)
       | Oidc_slack.User_id_missing

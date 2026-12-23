@@ -425,10 +425,18 @@ let run_keeper_cycle
            with
            | Error err -> Error err
            | Ok execution ->
+             (* The heartbeat gives every cycle a batch of settled approvals;
+                an empty one resumes nothing. *)
              let record_writers =
-               match deferred_runtime_lane, hitl_resolutions with
-               | None, None -> Keeper_tool_entry.record_turn_writers
-               | Some _, _ | None, Some _ -> Keeper_tool_entry.record_continuation_writers
+               match
+                 ( deferred_runtime_lane
+                 , Option.fold
+                     ~none:[]
+                     ~some:Keeper_hitl_resolution_batch.resolutions
+                     hitl_resolutions )
+               with
+               | None, [] -> Keeper_tool_entry.record_turn_writers
+               | Some _, _ | None, _ :: _ -> Keeper_tool_entry.record_continuation_writers
              in
              record_writers ~config ~meta
                (Keeper_unified_prompt.autonomous_user_message_writers observation)

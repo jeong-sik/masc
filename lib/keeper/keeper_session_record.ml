@@ -151,31 +151,27 @@ let read_lines ~session_dir =
   Result.map (Option.value ~default:[]) (read_optional_lines ~session_dir)
 ;;
 
-(* A conversation older than its record holds text nobody named, which is what
-   the law says an unrecorded session carries. The line adds that writer and
-   takes none out, wherever it stands in the file. *)
-let event = function
-  | Started -> Laws.New_session
-  | Started_midway -> Laws.Entered (Laws.carried Laws.Unrecorded)
-  | Entered writers -> Laws.Entered writers
-;;
-
-let record_of_lines lines =
-  let rec events acc = function
-    | [] -> Some (List.rev acc)
-    | ((_ : int), Ok line) :: rest -> events (event line :: acc) rest
-    | ((_ : int), Error (_ : string)) :: (_ : (int * (line, string) result) list) -> None
-  in
-  match lines with
-  | ((_ : int), Ok (Started | Started_midway)) :: (_ : (int * (line, string) result) list) ->
-    (match events [] lines with
-     | Some events -> Laws.Recorded (Laws.session_run [] events)
-     | None -> Laws.Unrecorded)
-  | []
-  | ((_ : int), (Ok (Entered (_ : Outside_text_writer.identity list)) | Error (_ : string)))
-    :: (_ : (int * (line, string) result) list) ->
+(* The session after one more line. [Started] says the stored conversation is
+   empty, so it begins the record again whatever came before it.
+   [Started_midway] goes on from what an unrecorded session carries: text
+   nobody named. A line that does not decode, or a writer with no start before
+   it, leaves the session unrecorded until the next start. *)
+let after_line record ((_ : int), line) =
+  match line, record with
+  | Ok Started, (Laws.Recorded (_ : Outside_text_writer.identity list) | Laws.Unrecorded) ->
+    Laws.Recorded (Laws.session_step [] Laws.New_session)
+  | Ok Started_midway, (Laws.Recorded (_ : Outside_text_writer.identity list) | Laws.Unrecorded)
+    ->
+    Laws.Recorded (Laws.carried record)
+  | Ok (Entered writers), Laws.Recorded held ->
+    Laws.Recorded (Laws.session_step held (Laws.Entered writers))
+  | Ok (Entered (_ : Outside_text_writer.identity list)), Laws.Unrecorded
+  | Error (_ : string), (Laws.Recorded (_ : Outside_text_writer.identity list) | Laws.Unrecorded)
+    ->
     Laws.Unrecorded
 ;;
+
+let record_of_lines lines = List.fold_left after_line Laws.Unrecorded lines
 
 let record ~session_dir =
   match read_lines ~session_dir with
@@ -188,18 +184,18 @@ let holds held writer = Laws.mem_identity Authz_types.User_id.equal String.equal
 (* The record is read and the line written under one lock hold, so a clear's
    [Started] cannot fall between them. A read that fails says nothing of the
    lines: the next read may succeed and show a record without these writers,
-   so it refuses. Only lines that read and cannot start a record (no start
-   line first, a line that does not decode) leave it unrecorded for good.
-   [start] gives the first line of a record that is not there yet. *)
+   so it refuses. Lines that read and make no record ({!after_line}) stay as
+   they are. [start] gives the first line of a record that is not there yet; a
+   file with no whole line is one whose first append never returned. *)
 let enter_checked ~session_dir ~start writers =
   under_session_lock ~session_dir (fun path ->
     let open Result.Syntax in
     let* recorded = read_optional_lines ~session_dir in
     let* lines =
       match recorded, start with
-      | Some lines, (Some (_ : unit -> line) | None) -> Ok lines
-      | None, None -> Ok []
-      | None, Some start ->
+      | Some (_ :: _ as lines), (Some (_ : unit -> line) | None) -> Ok lines
+      | (Some [] | None), None -> Ok []
+      | (Some [] | None), Some start ->
         let line = start () in
         let* () = append_unlocked ~path line in
         Ok [ 1, Ok line ]

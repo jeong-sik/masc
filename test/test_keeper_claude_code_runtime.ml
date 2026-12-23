@@ -709,6 +709,7 @@ let with_unified_autonomous_cycle ?(last_turn_id = 0) ~base_path ~cli_path f =
                               ~publication_recovery_provider:
                                 Keeper_publication_recovery_availability.non_runtime_provider
                               ~observation ~turn_input ~turn_decision
+                              ~hitl_resolutions:Keeper_hitl_resolution_batch.empty
                               ~shared_context:!shared_context ()) with
                       | Ok (`Ran result) -> result
                       | Ok (`Busy reason) -> fail (Keeper_owner.autonomous_block_to_string reason)
@@ -3597,6 +3598,48 @@ let test_a_429_after_an_allowed_event_is_a_turn_failure () =
        | route ->
          failf "a 429 after an allowed event routed as %s: %s"
            (Route.route_class_label route) (Agent_core.Error.to_string error)))
+;;
+
+(* The heartbeat hands every cycle a batch of settled approvals, empty when
+   none settled. An empty batch resumes nothing, so a cycle over an empty
+   conversation starts a clean writer record. *)
+let test_a_first_cycle_starts_a_clean_writer_record () =
+  let session ~base_path ~keeper_name =
+    let config = Workspace.default_config base_path in
+    match Keeper_meta_store.read_meta config keeper_name with
+    | Ok (Some meta) ->
+      Keeper_context_core.create_session
+        ~session_id:
+          (Keeper_id.Trace_id.to_string meta.Keeper_meta_contract.runtime.trace_id)
+        ~base_dir:(Keeper_types_support.session_base_dir_ config)
+    | Ok None -> fail "the Keeper meta is gone"
+    | Error detail -> fail detail
+  in
+  run_refused_autonomous_cycle
+    ~seed:(fun ~base_path ~keeper_name ->
+      match
+        Keeper_context_core.save_agent_core_checkpoint_classified
+          ~base_path
+          ~runtime_id:"claude.claude-fixture"
+          ~keeper_name
+          ~session:(session ~base_path ~keeper_name)
+          ~agent_name:keeper_name
+          ~ctx:(Keeper_context_core.create ~eio:true ~system_prompt:"No turn ran yet.")
+      with
+      | Ok (_ : Agent_core.Checkpoint.t * Keeper_checkpoint_store.save_agent_core_outcome) ->
+        ()
+      | Error error ->
+        fail
+          (Keeper_context_core.checkpoint_write_error_to_string
+             ~persistence_error_to_string:Fun.id
+             error))
+    [ Emit (rate_limit_event ~status:"rejected" (an_hour_from_now ())); Emit quota_result ]
+    (fun ~base_path ~keeper_name _ ->
+       let { Keeper_types.session_dir; _ } = session ~base_path ~keeper_name in
+       match Keeper_session_record.read_lines ~session_dir with
+       | Ok ((_, Ok Keeper_session_record.Started) :: _) -> ()
+       | Ok _ -> fail "the first cycle did not start a clean writer record"
+       | Error detail -> fail detail)
 ;;
 
 let test_unrepresentable_reset_is_undated () =
@@ -8499,6 +8542,8 @@ let () =
             (test_dated_quota_refusal_rests_the_keeper 3600)
         ; test_case "a weekly CLI reset survives the retry hint cap" `Quick
             (test_dated_quota_refusal_rests_the_keeper 604800)
+        ; test_case "a first cycle starts a clean writer record" `Quick
+            test_a_first_cycle_starts_a_clean_writer_record
         ; test_case "an unrepresentable reset leaves the quota undated" `Quick
             test_unrepresentable_reset_is_undated
         ; test_case "a 429 after an allowed event is a turn failure" `Quick

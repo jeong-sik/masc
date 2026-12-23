@@ -412,6 +412,8 @@ streaming = false
     let message = Keeper_invocation_contract.direct_message ~media_store:(Agent_core.History.Memory_store.create ()) ~keeper_name ~prompt:goal ~direct_reply:false
         ~turn_instructions:"Preserve this original task." ~channel:"fixture" ~user_blocks:[] ~attachments:[] ()
       |> require "direct message" in
+    (* The resumed conversation is older than its writer record. *)
+    if not fresh then Sys.remove (Keeper_session_record.path ~session_dir);
     let dispatched = Keeper_turn_dispatch_authority.run (fun admission_token ->
       Keeper_turn.handle_keeper_msg_admitted ~operation_id ~admission_token ~input_speaker:speaker
         ~chat_writer:Slack_turn_admission_laws.Not_slack
@@ -425,6 +427,10 @@ streaming = false
      | Keeper_turn.Turn_failed {failure; _} -> fail (Keeper_request_failure.summary failure)
      | Keeper_turn.Turn_settled { result; _ } ->
        if not (Tool_result.is_success result) then fail (Tool_result.message result));
+    check bool "a turn without a writer record starts one midway" true
+      (match Keeper_session_record.read_lines ~session_dir with
+       | Ok ((_, Ok Keeper_session_record.Started_midway) :: _) -> true
+       | Ok _ | Error _ -> false);
     (match Keeper_transition_audit.recent_completed_turns ~keeper_name ~limit:1 with
      | [ turn ] ->
        check bool "accepted direct turn is substantive in the audit" true

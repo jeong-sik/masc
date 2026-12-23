@@ -111,6 +111,3 @@ val write_report_json : write:(string -> unit) -> report -> unit
     cancellation, propagate unchanged; a failure can leave partial output for
     the caller's publication boundary to discard. Run outside measured work,
     after joining the observer's owned operations. *)
-val report_of_json : Yojson.Safe.t -> (report, string) result
-(** Strict versioned inverse: exact fields, closed tags, finite valid clocks,
-    unique ordered event IDs and matching observer/scope identities. *)

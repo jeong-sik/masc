@@ -23,9 +23,8 @@ type errno =
   | Eaddrnotavail
   | Other_errno of Unix.error
 
-(* The only match in the tree that lists every [Unix.error] constructor.  It
-   has no catch-all arm, so an OCaml release that adds a constructor fails to
-   compile here and nowhere else. *)
+(* No catch-all arm, so an OCaml release that adds a constructor fails to
+   compile here. *)
 let errno_of_unix_error (code : Unix.error) =
   match code with
   | Unix.EMFILE -> Emfile

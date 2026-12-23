@@ -2,10 +2,10 @@
 
 import { useId, useState, type ReactNode, type SyntheticEvent } from 'react'
 import { SegmentedControl } from '../../components/primitives/segmented-control'
-import { resolveCopy } from '../../lib/copy'
+import { resolveCopy, type BilingualCopy } from '../../lib/copy'
 import { html } from '../../lib/html'
 import { ShellIcon } from '../../shell/icons'
-import { offerOf, serviceNamed, type Caller, type ModelService, type StepUse } from './model-types'
+import { offerOf, serviceNamed, type Caller, type ModelService, type ModelSettings, type StepUse } from './model-types'
 import { useModels } from './models-view'
 import { accountWords, toneOf } from './standing-words'
 import { useAreHeld } from './saving'
@@ -197,29 +197,31 @@ export function AlsoChanged({ draft, here }: { readonly draft: StepDraft; readon
   )}</p>`
 }
 
+/** The accounts a model was found on, by the names a person gave them. */
+export function foundWords(settings: ModelSettings, { service, foundOn = [] }: StepDraft): BilingualCopy {
+  const labels = (serviceNamed(settings, service)?.accounts ?? []).filter(({ name }) => foundOn.includes(name)).map(({ label }) => label)
+  return { ko: labels.map((label) => `「${label}」`).join(', '), en: labels.map((label) => `“${label}”`).join(', ') }
+}
+
+export const passedWords = ({ ko, en }: BilingualCopy): string => say(
+  `이 모델은 ${ko} 계정에서 찾았습니다. 다른 계정에 없으면 그 계정은 지나갑니다.`,
+  `This model was found on ${en}. An account that does not have it is gone past.`,
+)
+
 /** Says of a model that was found on some accounts what that means for the step: it calls none of them, or others too. */
-export function FoundOn({ draft, picksAccounts }: {
-  readonly draft: StepDraft
-  /** The accounts of the step can be chosen beside this. */
-  readonly picksAccounts: boolean
-}) {
+function FoundOn({ draft }: { readonly draft: StepDraft }) {
   const { stored } = useModels()
-  const apart = foundApart(stored, draft)
-  const labels = (serviceNamed(stored, draft.service)?.accounts ?? []).filter(({ name }) => draft.foundOn?.includes(name)).map(({ label }) => label)
-  const ko = labels.map((label) => `「${label}」`).join(', ')
-  const en = labels.map((label) => `“${label}”`).join(', ')
-  switch (apart) {
+  const words = foundWords(stored, draft)
+  switch (foundApart(stored, draft)) {
     case null:
       return null
     case 'calls_none':
-      return html`<p className="mdl-reach">${picksAccounts
-        ? say(`이 칸은 ${ko} 계정을 부르지 않습니다. 계정에서 고르세요.`, `This step does not call ${en}. Pick it under accounts.`)
-        : say(`이 모델은 ${ko} 계정에서 찾았습니다. 바꾼 칸은 이 계정을 부르지 않습니다.`, `This model was found on ${en}, which the changed steps do not call.`)}</p>`
+      // It names them already, so they are off.
+      return html`<p className="mdl-reach">${draft.foundOn?.every((name) => draft.accounts?.includes(name))
+        ? say(`이 모델을 찾은 ${words.ko} 계정이 꺼져 있습니다. 그 계정을 켜세요.`, `${words.en}, where this model was found, is off. Turn it on.`)
+        : say(`이 칸은 ${words.ko} 계정을 부르지 않습니다. 계정에서 고르세요.`, `This step does not call ${words.en}. Pick it under accounts.`)}</p>`
     case 'calls_others':
-      return html`<p className="mdl-hint">${say(
-        `이 모델은 ${ko} 계정에서 찾았습니다. 다른 계정에 없으면 그 계정은 지나갑니다.`,
-        `This model was found on ${en}. An account that does not have it is gone past.`,
-      )}</p>`
+      return html`<p className="mdl-hint">${passedWords(words)}</p>`
   }
 }
 
@@ -256,7 +258,7 @@ export function StepFields({ draft, use, onChange }: FieldProps & { readonly use
     <${EffortField} draft=${draft} thinks=${thinks} isApi=${service?.kind === 'API'} onChange=${onChange} />
     ${(thinks.thinkingSwitch || draft.thinking !== null) && html`<${ThinkingField} draft=${draft} thinks=${thinks} onChange=${onChange} />`}
     ${hasChoice && html`<${AccountsField} draft=${draft} service=${service} onChange=${onChange} />`}
-    <${FoundOn} draft=${draft} picksAccounts=${hasChoice} />
+    <${FoundOn} draft=${draft} />
     ${draft.request.length > 0 && html`<${RequestField} draft=${draft} onChange=${onChange} />`}
   `
 }

@@ -365,8 +365,7 @@ type stimulus = {
   payload : stimulus_payload;
 }
 
-let scheduled_wake (stimulus : stimulus) =
-  match stimulus.payload with
+let scheduled_wake_of_payload = function
   | Schedule_due wake -> Some wake
   | Board_signal _
   | Board_routing_pending _
@@ -383,6 +382,8 @@ let scheduled_wake (stimulus : stimulus) =
   | Composition_completed _
   | Tool_result_ready _ | Check_run_finished _ | Fork_completed _ | Patchbay_event _ -> None
 ;;
+
+let scheduled_wake (stimulus : stimulus) = scheduled_wake_of_payload stimulus.payload
 
 let fork_completion (stimulus : stimulus) =
   match stimulus.payload with
@@ -407,8 +408,7 @@ let validate_fork_completion stimulus =
   | Some _ | None -> Ok ()
 ;;
 
-let patchbay_event (stimulus : stimulus) =
-  match stimulus.payload with
+let patchbay_event_of_payload = function
   | Patchbay_event event -> Some event
   | Board_signal _
   | Board_routing_pending _
@@ -425,6 +425,8 @@ let patchbay_event (stimulus : stimulus) =
   | Composition_completed _
   | Schedule_due _ | Tool_result_ready _ | Check_run_finished _ | Fork_completed _ -> None
 ;;
+
+let patchbay_event (stimulus : stimulus) = patchbay_event_of_payload stimulus.payload
 
 let payload_kind_label = function
   | Board_signal _ -> "board_signal"

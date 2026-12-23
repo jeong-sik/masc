@@ -479,6 +479,9 @@ val scheduled_wake : stimulus -> scheduled_wake option
     wake kind. Schedule code reads its own wake through this instead of
     matching every queue payload kind. *)
 
+val scheduled_wake_of_payload : stimulus_payload -> scheduled_wake option
+(** {!scheduled_wake} for a payload a turn already took from its row. *)
+
 val fork_completion : stimulus -> fork_completion option
 (** Only the original Keeper can read a fork delivery. Its source cannot
     be transferred to another owner. *)
@@ -490,6 +493,9 @@ val patchbay_event : stimulus -> patchbay_event option
 (** The [Patchbay_event] carried by [stimulus], or [None] for every other
     kind. A reader that counts the patchbay's rows takes them through this
     instead of matching every queue payload kind. *)
+
+val patchbay_event_of_payload : stimulus_payload -> patchbay_event option
+(** {!patchbay_event} for a payload a turn already took from its row. *)
 
 type t
 (** Persistent FIFO queue of stimuli. *)

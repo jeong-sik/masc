@@ -1360,6 +1360,23 @@ describe('PatchbayStageView', () => {
     })
   })
 
+  it('lights the wire at work and says who works, without moving it', async () => {
+    const work = '지금 작업 중: a(3분째)'
+    await mount({
+      patch: patchOf('diamond', DIAMOND_CABLES, DIAMOND_LAYOUT),
+      workByCable: new Map([['f1', work]]),
+    })
+    const f1 = q('pb-stage-wire-f1')!
+    expect(f1.getAttribute('data-at-work')).toBe('true')
+    expect(f1.querySelectorAll('.pb-wire-work, .pb-wire-work-end')).toHaveLength(2)
+    expect(f1.querySelector('title')?.textContent).toContain(work)
+    expect(f1.getAttribute('aria-label')).toContain(work)
+    expect(f1.getAttribute('data-pulsing')).toBe('false')
+    const f2 = q('pb-stage-wire-f2')!
+    expect(f2.getAttribute('data-at-work')).toBe('false')
+    expect(f2.querySelector('.pb-wire-work, .pb-wire-work-end')).toBeNull()
+  })
+
   it('renders live wire pulse packets, endpoint plug rings, focus dimming, card pulse glow, and trigger wizard shortcut', async () => {
     const onHover = vi.fn()
     const onWizard = vi.fn()

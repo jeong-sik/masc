@@ -312,10 +312,12 @@ let passage_line_for_reader ~sanitize (line : Patchbay_passage.t) =
   | Patchbay_passage.Not_delivered _ ->
       line
 
-(* The rows a cable added to Keeper queues that no turn has taken. *)
+(* The rows a cable added to Keeper queues that a queue still holds, and the
+   running turns that took some of them. *)
 type cable_waiting_view = {
   waiting_rows : int;
   waiting_oldest_at : float option;
+  waiting_turns : Patchbay_passage.turn list;
 }
 
 (* What the passage record says a cable did. *)
@@ -860,33 +862,39 @@ let no_passages =
     queues_unread = StringSet.empty;
   }
 
-(* The rows of [keeper_name]'s queue a cable can have added, each as the
-   passage record names a row: the Keeper, the event id and when the row
-   arrived. A cable that wakes on a schedule's tick leaves the row to the
-   scheduler, so the scheduler's row is named by the tick's event id. Only a
-   row some passage line names is counted, and a schedule no cable wakes for
-   has no such line. *)
+(* The rows of [keeper_name]'s queue a cable can have added, by the event id
+   the passage record names each with ({!Patchbay_runtime.cable_event_id}).
+   Only a row some passage line names is counted, and a schedule no cable
+   wakes for has no such line. A row stays in the queue until the turn that
+   took it ends, so the running turn's rows are among them. *)
 let pending_patchbay_rows ~base_path keeper_name =
   match Keeper_registry_event_queue.snapshot_result ~base_path keeper_name with
   | Error _ as error -> error
   | Ok queue ->
+      let turn =
+        Option.bind
+          (Keeper_registry.get ~base_path keeper_name)
+          Patchbay_runtime.cable_turn
+      in
+      let turn_started_at event_id =
+        match turn with
+        | Some (turn : Patchbay_runtime.cable_turn)
+          when List.exists (String.equal event_id) turn.event_ids ->
+            Some turn.turn_started_at
+        | Some _ | None -> None
+      in
       Ok
         (List.filter_map
            (fun (stimulus : Keeper_event_queue.stimulus) ->
-             let event_id =
-               match Keeper_event_queue.patchbay_event stimulus with
-               | Some (event : Keeper_event_queue.patchbay_event) ->
-                   Some event.pe_event_id
-               | None ->
-                   Option.map
-                     (fun (wake : Keeper_event_queue.scheduled_wake) ->
-                       Patchbay_producer.schedule_tick_event_id
-                         ~occurrence_id:wake.occurrence_id)
-                     (Keeper_event_queue.scheduled_wake stimulus)
-             in
              Option.map
-               (fun event_id -> (keeper_name, event_id, stimulus.arrived_at))
-               event_id)
+               (fun event_id : Patchbay_passage.queued_row ->
+                 {
+                   keeper = keeper_name;
+                   event_id;
+                   arrived_at = stimulus.arrived_at;
+                   turn_started_at = turn_started_at event_id;
+                 })
+               (Patchbay_runtime.cable_event_id stimulus.payload))
            (Keeper_event_queue.to_list queue))
   | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
   | exception exn -> Error (Printexc.to_string exn)
@@ -917,8 +925,8 @@ let load_passages ~(config : Workspace_utils.config) : passages =
         rows_waiting = Patchbay_passage_store.waiting ~masc_root ~pending;
         rows_pending =
           List.fold_left
-            (fun rows (keeper, event_id, _arrived_at) ->
-              Patchbay_passage.Row_map.add (keeper, event_id) () rows)
+            (fun rows (row : Patchbay_passage.queued_row) ->
+              Patchbay_passage.Row_map.add (row.keeper, row.event_id) () rows)
             Patchbay_passage.Row_map.empty pending;
         queues_unread;
       }
@@ -945,11 +953,13 @@ let rows_waiting_view (passages : passages) ~row_keepers held =
       else
         Some
           (match held waiting with
-          | None -> { waiting_rows = 0; waiting_oldest_at = None }
+          | None ->
+              { waiting_rows = 0; waiting_oldest_at = None; waiting_turns = [] }
           | Some (held : Patchbay_passage.waiting) ->
               {
                 waiting_rows = held.rows;
                 waiting_oldest_at = Some held.oldest_at;
+                waiting_turns = held.turns;
               })
 
 (* When a cable last delivered and what, and its counts: of the lines under
@@ -3254,6 +3264,19 @@ let make_fields (type ctx)
             ~resolve:(fun _ (u : utility_view) -> u.utility_out_jacks)
         ]
   in
+  let cable_turn_typ =
+    Schema.obj "PatchbayCableTurn"
+      ~fields:
+        [ Schema.field "keeperName"
+            ~typ:(Schema.non_null Schema.string)
+            ~args:Arg.[]
+            ~resolve:(fun _ (t : Patchbay_passage.turn) -> t.worker)
+        ; Schema.field "startedAt"
+            ~typ:(Schema.non_null Schema.float)
+            ~args:Arg.[]
+            ~resolve:(fun _ (t : Patchbay_passage.turn) -> t.started_at)
+        ]
+  in
   let cable_waiting_typ =
     Schema.obj "PatchbayCableWaiting"
       ~fields:
@@ -3265,6 +3288,11 @@ let make_fields (type ctx)
             ~typ:Schema.float
             ~args:Arg.[]
             ~resolve:(fun _ (w : cable_waiting_view) -> w.waiting_oldest_at)
+        ; Schema.field "turns"
+            ~typ:
+              (Schema.non_null (Schema.list (Schema.non_null cable_turn_typ)))
+            ~args:Arg.[]
+            ~resolve:(fun _ (w : cable_waiting_view) -> w.waiting_turns)
         ]
   in
   let cable_passage_typ =

@@ -106,6 +106,7 @@ import {
 import {
   buildFlowSummaryChips,
   cableFlowStateLabel,
+  formatCableWorkKo,
   cableTouches,
   canConnectJacks,
   createEmptyPatch,
@@ -1587,6 +1588,16 @@ export function PatchbayRack(input: PatchbayRackProps) {
     ? lastRead.patches?.find((patch) => patch.id === savedPatchId) ?? null : null
   const activity = useCableActivity(observedPatch, goalScope.visibleCables, epoch, activeWave)
   const { reachedJacks, reachedModules, observedIds } = activity
+  // Only the last read says who works now, so a rack that lost the server lights no cable.
+  const workByCable = useMemo(() => {
+    const said = new Map<string, string>()
+    if (observedPatch === null) return said
+    for (const cable of cables) {
+      const work = formatCableWorkKo(cable, nowSec)
+      if (work !== null) said.set(cable.id, work)
+    }
+    return said
+  }, [observedPatch, cables, nowSec])
   const blockedUtils = useMemo(() => new Set(activeWave?.blockedUtilities ?? []), [activeWave])
 
   const moduleFlowTooltip = useCallback((moduleKey: string, fallback: string): string => {
@@ -6098,6 +6109,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
           hoveredCableId=${hoveredCableId}
           onHoverCable=${setHoveredCableId}
           activity=${activity}
+          workByCable=${workByCable}
           onOpenTriggerWizard=${canMutateWebhooks
             ? () => openWebhookDrawer(webhookDrawerTarget ?? undefined, 'wizard')
             : undefined}
@@ -6352,6 +6364,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
           unsavedCableIds=${unsavedCableIds}
           ghostWire=${ghostWire}
           activity=${activity}
+          workByCable=${workByCable}
           layoutSignature=${layoutSignature}
           onSelectCable=${(id: string) => {
             setOpenPopover(null)

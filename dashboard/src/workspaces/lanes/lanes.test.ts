@@ -779,7 +779,7 @@ function relayPatch(
       gate: null,
       lastSubjectKey: cable.lastSubjectKey ?? null,
       lastFiredAt: cable.lastFiredAt ?? null,
-      passage: { undelivered: [], waiting: cable.waiting ?? { rowCount: 0, oldestAt: null } },
+      passage: { undelivered: [], waiting: { ...(cable.waiting ?? { rowCount: 0, oldestAt: null }), turns: [] } },
     })),
     selfRunningLoop: null,
   }

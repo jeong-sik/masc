@@ -2,7 +2,7 @@
 import { act, cleanup, renderHook } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cablesWithActivity, recordSavedPatch, useCableActivity } from './patchbay-cable-activity'
-import { createEmptyPatch, type PatchbayCable, type PatchbayPatch } from './patchbay-model'
+import { createEmptyPatch, formatCableWorkKo, type PatchbayCable, type PatchbayPatch } from './patchbay-model'
 import { PULSE_HOP_DURATION_MS, traceCablePulse, type SignalWave } from './patchbay-signal-flow'
 
 const direct: PatchbayCable = {
@@ -28,6 +28,25 @@ function watch(initial: PatchbayPatch) {
   )
   return { read: (view: View) => rerender(view), activity: () => result.current, unmount }
 }
+
+describe('a cable at work', () => {
+  it('names each Keeper whose running turn took its row, and for how long', () => {
+    expect(formatCableWorkKo({}, 1_000)).toBeNull()
+    expect(formatCableWorkKo({ turns: [] }, 1_000)).toBeNull()
+    expect(formatCableWorkKo({ turns: null }, 1_000)).toBeNull()
+    expect(formatCableWorkKo({
+      turns: [{ keeperName: 'builder', startedAt: 1_000 - 12 * 60 }, { keeperName: 'reviewer', startedAt: 1_002 }],
+    }, 1_000)).toBe('지금 작업 중: builder(12분째), reviewer(0초째)')
+  })
+
+  it('takes the turns from the read of the same route', () => {
+    const turns = [{ keeperName: 'a', startedAt: 10 }]
+    const rerouted = { ...direct, toJack: 'keeper:b.in.inbox' }
+    expect(cablesWithActivity([{ ...direct, turns }], [{ ...direct, turns: [] }])[0]?.turns).toEqual([])
+    expect(cablesWithActivity([direct], [{ ...direct, turns }])[0]?.turns).toEqual(turns)
+    expect(cablesWithActivity([{ ...rerouted, turns }], [{ ...direct, turns }])[0]?.turns).toBeUndefined()
+  })
+})
 
 describe('observed Patchbay activity', () => {
   beforeEach(() => { vi.useFakeTimers() })

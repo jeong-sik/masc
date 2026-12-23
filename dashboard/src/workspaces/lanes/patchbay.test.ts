@@ -4591,6 +4591,38 @@ describe('PatchbayRack DOM integration', () => {
     return { transport, send, reconnect, resync, synced }
   }
 
+  it('lights a cable from the turn that took its row until a read says the turn ended', async () => {
+    const snapshot = makeFixtureSnapshot()
+    const patch = snapshot.patches[0]!
+    const withTurns = (turns: PatchbayPatch['cables'][number]['turns']): PatchbaySnapshot => ({
+      ...snapshot,
+      patches: [{
+        ...patch,
+        cables: patch.cables.map((cable) => ({ ...cable, turns: cable.id === 'gate-to-review' ? turns : [] })),
+      }],
+    })
+    const next = { current: withTurns([]) }
+    const { transport, send } = await mountListening(
+      withTurns([{ keeperName: 'reviewer-1', startedAt: Date.now() / 1000 - 150 }]), next)
+    const lit = () => [...container.querySelectorAll<SVGGElement>('[data-at-work="true"]')].map((el) => el.dataset.cableId)
+    const sayChanged = () => send(patchbayChanged())
+    expect(lit()).toEqual(['gate-to-review'])
+    expect(container.querySelector('[data-testid="patchbay-cable-gate-to-review"] .pb-cable-hit')?.getAttribute('aria-label'))
+      .toContain('지금 작업 중: reviewer-1(2분째)')
+
+    await sayChanged()
+    await waitFor(() => { expect(lit()).toEqual([]) })
+
+    // Whether that turn still runs is not known while the server does not answer.
+    next.current = withTurns([{ keeperName: 'reviewer-1', startedAt: Date.now() / 1000 }])
+    await sayChanged()
+    await waitFor(() => { expect(lit()).toEqual(['gate-to-review']) })
+    vi.mocked(transport.loadSnapshot).mockResolvedValueOnce(
+      err({ kind: 'network', status: 0, code: 'network', message: 'offline', retryable: true }))
+    await sayChanged()
+    await waitFor(() => { expect(lit()).toEqual([]) })
+  })
+
   it.each(['mount', 'refresh'])('rereads a change received during the %s request', async (phase) => {
     const listeners = new Set<ObserverListener>()
     vi.spyOn(observer, 'subscribeObserverFrames').mockImplementation((listener) => {
@@ -8689,6 +8721,7 @@ describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)',
                       gate: null,
                       lastSubjectKey: 'task-42',
                       lastFiredAt: 1700000123.5,
+                      passage: { waiting: null, undelivered: [] },
                     },
                   ],
                 },
@@ -8726,6 +8759,7 @@ describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)',
                       gate: null,
                       lastSubjectKey: null,
                       lastFiredAt: null,
+                      passage: { waiting: { rowCount: 0, oldestAt: null, turns: [] }, undelivered: [] },
                     },
                   ],
                 },
@@ -8845,6 +8879,7 @@ describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)',
     })
     const [protectedPatch] = res.value.patches
     expect(protectedPatch!.revision).toBe('relay-document')
+    expect(res.value.patches.map((patch) => patch.cables[0]?.turns)).toEqual([null, []])
     expect(protectedPatch!.outsideText).toEqual([{ keeper: 'b-1', writers: ['guest', 'web'], ask: ['runs_code'] }])
     expect(renderPatchToml({ ...protectedPatch!, name: 'Renamed' }))
       .toContain('[[outside_text]]\nkeeper = "b-1"\nwriters = ["guest", "web"]\nask = ["runs_code"]')

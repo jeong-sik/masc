@@ -118,7 +118,8 @@ function RuntimeTomlEditor({ epoch }: { epoch: number }) {
       source_text: source.source_text, generation: readGeneration }
     setPreview(null)
     const now = runtimeTomlDraft.peek()
-    const unsaved = isUnsaved(now) ? now : null
+    // The file can hold the text already: it was saved while the editor was away, and the answer is not here yet.
+    const unsaved = isUnsaved(now) && now?.text !== read.source_text ? now : null
     if (unsaved && (read.source_path !== unsaved.base.source_path || read.source_revision !== unsaved.base.source_revision)) {
       setIncoming(read)
     } else {

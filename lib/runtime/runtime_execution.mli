@@ -26,17 +26,17 @@ type claude_code =
   }
 
 type acp_client =
-  { driver : Runtime_acp_client.driver
+  { driver : Runtime_acp_protocol.driver
   ; cli_path : string
   ; args : string list
   ; strip_env : string list
   ; skills_dirs : string list
-  ; model : Runtime_acp_client.model_selection
+  ; model : Runtime_acp_protocol.model_selection
   ; effort : Llm_provider.Reasoning_effort.t option
       (** What this runtime runs at: its binding's or model's effort, else its
-          provider's ({!Runtime_acp_client.resolve_effective_effort}). *)
+          provider's ({!Runtime_acp_protocol.resolve_effective_effort}). *)
   ; mode : string option
-  ; contributor_mode : Runtime_acp_client.contributor_mode
+  ; contributor_mode : Runtime_acp_protocol.contributor_mode
   ; oauth_source : string option
   }
 

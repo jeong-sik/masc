@@ -41,7 +41,7 @@ val build_direct_runtime_execution
   :  model_choice:Keeper_model_choice.t option
   -> meta:Keeper_meta_contract.keeper_meta
   -> runtime_id:string
-  -> deferred_runtime_lane:Keeper_turn_driver.deferred_runtime_lane option
+  -> deferred_runtime_lane:Keeper_walk_order.deferred_runtime_lane option
   -> (Keeper_turn_runtime_budget.runtime_execution, Agent_core.Error.t) result
 (** Shape a fresh request from the preferred entry while retaining the
     entire assignment's minimum context size. *)
@@ -49,7 +49,7 @@ val build_direct_runtime_execution
 val build_runtime_execution
   :  meta:Keeper_meta_contract.keeper_meta
   -> runtime_id:string
-  -> deferred_runtime_lane:Keeper_turn_driver.deferred_runtime_lane option
+  -> deferred_runtime_lane:Keeper_walk_order.deferred_runtime_lane option
   -> ( Keeper_turn_runtime_budget.runtime_execution
      , Agent_core.Error.t )
      result
@@ -59,8 +59,8 @@ val build_runtime_execution
     The context window is the smallest window among every candidate that can
     serve the turn's prompt. For a lane that is the lane's candidates. When
     [deferred_runtime_lane] is the hint the turn resumes from (its
-    [Keeper_turn_driver.resumed_head] is [runtime_id]), it is
-    [Keeper_turn_driver.resumed_walk_ids] of that hint, the candidates the
+    [Keeper_walk_order.resumed_head] is [runtime_id]), it is
+    [Keeper_walk_order.resumed_walk_ids] of that hint, the candidates the
     walk rotates through.
 
     Failure modes (returned as [Error]):

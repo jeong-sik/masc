@@ -3,34 +3,8 @@
     ([vibe-acp]), and Muse Code ([muse acp]).
 
     Each Keeper owns an isolated persistent child process and loopback HTTP MCP
-    bridge under its own [Eio.Switch.t], amortizing CLI cold start while
-    preventing cross-Keeper crash or stall blast radius. *)
-
-val evict_keeper : keeper_name:string -> Runtime_acp_client.close_outcome
-(** Stop and remove the persistent ACP child owned by [keeper_name], then say
-    how every ACP host started under [keeper_name] since the last call ended,
-    whoever closed it: a turn error, a rollover, a pool slot taken by another
-    host, a turn switch that ended, or this eviction.
-
-    - [Child_not_reaped]: one of them has not ended, here a child that
-      outlived the eviction's reap wait. It may still write in its folders.
-      A folder another of them left is said by a later call. Nothing is
-      logged here; the caller says what is left.
-    - [Host_folders_left]: they all ended, and these folders made for them
-      ({!Runtime_acp_client.start}) stayed; the first host that left any
-      names them.
-    - [Closed]: they all ended with their folders removed, or none was
-      started. *)
-
-val evict_keeper_for_workspace : base_path:string -> keeper_name:string -> unit
-(** Stop and remove any persistent ACP child processes owned by [keeper_name]
-    and clear any armed ACP rollover marker under [base_path] so no marker
-    lingers after keeper teardown/purge. A host of the Keeper that has not
-    ended is logged. *)
-
-val evict_all : unit -> unit
-(** Stop and remove every persistent ACP child process in the pool (used during
-    server shutdown and root-switch teardown). Safe to call multiple times. *)
+    bridge ({!Keeper_acp_host}), amortizing CLI cold start while preventing
+    cross-Keeper crash or stall blast radius. *)
 
 type history_update
 (** Replay material from one completed candidate. The adapter settles its
@@ -49,7 +23,7 @@ val run :
   ?on_official_execution_ready:(unit -> (unit, Agent_core.Error.t) result) ->
   input_limit:Llm_provider.Input_budget.t ->
   (* The declared [max-context] of the runtime this attempt runs on
-     ({!Keeper_turn_driver_try_provider.input_limit_of_runtime}). *)
+     ({!Keeper_turn_input_limit.input_limit_of_runtime}). *)
   input_source:Keeper_request_source.t ->
   keeper_turn_ref:Ids.Turn_ref.t option ->
   (* Only owned Keeper turns use this reference to publish canonical history. *)
@@ -91,7 +65,7 @@ val run :
   ?on_model_input_window_observation:
     (Runtime_model_input_tail_window.window_observation -> unit) ->
   ?carried_front_seed:Keeper_carried_front.seed_reader ->
-  ?librarian_front:Keeper_turn_driver_try_provider.continuity ->
+  ?librarian_front:Keeper_turn_continuity.continuity ->
   ?on_carried_front:
     (Keeper_official_client_host.carried_start_front ->
      transmitted_bytes:int ->
@@ -128,7 +102,7 @@ module For_testing : sig
   (** What a Keeper lane passes {!Runtime_acp_client.start} as
       [on_host_event] for a host it starts under [keeper_name]: the record
       {!evict_keeper} reads. *)
-  val observe_host : keeper_name:string -> Runtime_acp_client.host_event -> unit
+  val observe_host : keeper_name:string -> Runtime_acp_host_folders.host_event -> unit
 
   val prepare_history_update :
     keepers_dir:string ->
@@ -146,11 +120,11 @@ module For_testing : sig
 
   val acp_error_to_core_error
     :  ?response_clock:Keeper_official_client_attempt.Response_clock.t
-    -> Runtime_acp_client.error
+    -> Runtime_acp_error.error
     -> Agent_core.Error.t
   (** A quota the host dates also records that moment on [response_clock]. *)
 
-  val should_evict_persistent_child_on_error : Runtime_acp_client.error -> bool
+  val should_evict_persistent_child_on_error : Runtime_acp_error.error -> bool
 
   val native_cwd_of_posture
     :  config_dir:string option
@@ -158,7 +132,7 @@ module For_testing : sig
     -> base_path:string
     -> keeper_name:string
     -> sandbox_profile:Keeper_types_profile_sandbox.sandbox_profile option
-    -> driver:Runtime_acp_client.driver
+    -> driver:Runtime_acp_protocol.driver
     -> posture_source:Runtime_native_tools.posture_source
     -> Runtime_native_tools.posture
     -> (Keeper_acp_pool.host_cwd, Agent_core.Error.t) result
@@ -177,31 +151,31 @@ module For_testing : sig
       inside [<base-path>/.masc] or [config_dir], or holds one of them. *)
 
   val session_failure_of_acp_error
-    :  Runtime_acp_client.error
+    :  Runtime_acp_error.error
     -> Keeper_official_client_session_store.failure
 
   val classify_prompt_error
     :  ?response_clock:Keeper_official_client_attempt.Response_clock.t
     -> is_gate_continuation:bool
     -> activity_observed:bool
-    -> Runtime_acp_client.error
+    -> Runtime_acp_error.error
     -> Keeper_official_client_session_store.failure * Agent_core.Error.t
 
   val api_usage_of_acp_usage
-    :  driver:Runtime_acp_client.driver
-    -> Runtime_acp_client.usage
+    :  driver:Runtime_acp_protocol.driver
+    -> Runtime_acp_protocol.usage
     -> Agent_core.Types.api_usage
 
   val usage_is_nonzero : Agent_core.Types.api_usage -> bool
 
-  val effective_context_used : Runtime_acp_client.usage -> int option
+  val effective_context_used : Runtime_acp_protocol.usage -> int option
 
   val held_context_of_usage
-    :  Runtime_acp_client.usage
+    :  Runtime_acp_protocol.usage
     -> Runtime_observation.request_context option
 
   val stop_reason_of_acp_stop_reason
-    :  Runtime_acp_client.stop_reason
+    :  Runtime_acp_protocol.stop_reason
     -> Agent_core.Types.stop_reason
 
   val effective_context_limit_tokens
@@ -220,17 +194,17 @@ module For_testing : sig
     -> (int * int) option
 
   val should_fence_tool_call_started
-    :  ?server_isolation:Runtime_acp_client.mcp_server_isolation
+    :  ?server_isolation:Runtime_acp_protocol.mcp_server_isolation
     -> native_posture:Runtime_native_tools.posture
     -> mcp_server_name:string
     -> allowed_tool_names:string list
-    -> Runtime_acp_client.tool_call_identity
+    -> Runtime_acp_protocol.tool_call_identity
     -> bool
 
   val process_config_sha256
     :  native_posture:Runtime_native_tools.posture
     -> skills_dirs:string list
-    -> agent_compaction:Runtime_acp_client.agent_compaction option
+    -> agent_compaction:Runtime_acp_protocol.agent_compaction option
     -> Runtime_execution.acp_client
     -> string
 
@@ -244,7 +218,7 @@ module For_testing : sig
     :  is_gate_continuation:bool
     -> threshold:float option
     -> input_limit:Llm_provider.Input_budget.t
-    -> Runtime_acp_client.session_context option
+    -> Runtime_acp_connection.session_context option
     -> (int * int) option
   val default_keep_ratio : float
 
@@ -298,7 +272,7 @@ module For_testing : sig
     -> keeper_id:string
     -> history_front:Keeper_turn_history.front
     -> initial_messages:Agent_core.Types.message list
-    -> (next_start, compaction_refusal) result
+    -> (Keeper_acp_compaction.next_start, Keeper_acp_compaction.compaction_refusal) result
 
   (** What compacting the list the next fresh session starts from did. *)
   type start_compaction =
@@ -315,7 +289,7 @@ module For_testing : sig
   (** Whether an overflow retry counts its run compacted and compacts nothing
       more in it: when the start's list is compacted as far as it goes, and
       after a clear, since the run's history is from before the clear. *)
-  val run_compacted : start_compaction -> bool
+  val run_compacted : Keeper_acp_compaction.start_compaction -> bool
 
   (** The step after the summary of the history before the rows committed:
       compact the handoff list read after that commit ([handoff]), or keep
@@ -329,7 +303,7 @@ module For_testing : sig
     -> ( Keeper_canonical_turn_store.handoff_context
          , Keeper_canonical_turn_store.store_error )
          result
-    -> start_compaction
+    -> Keeper_acp_compaction.start_compaction
 
   val compact_for_rollover
     :  keepers_dir:string
@@ -346,8 +320,8 @@ module For_testing : sig
 
   val start_unless_stopped
     :  stop:unit Eio.Promise.t
-    -> (unit -> (Runtime_acp_client.t, Runtime_acp_client.error) result)
-    -> (Runtime_acp_client.t, Runtime_acp_client.error) result
+    -> (unit -> (Runtime_acp_connection.t, Runtime_acp_error.error) result)
+    -> (Runtime_acp_connection.t, Runtime_acp_error.error) result
 
   val compact_once_for_overflow
     :  already_compacted:bool ref
@@ -368,7 +342,7 @@ module For_testing : sig
     -> Keeper_compaction.compaction_trigger
 
   val project_stream_for_testing
-    :  ?server_isolation:Runtime_acp_client.mcp_server_isolation
+    :  ?server_isolation:Runtime_acp_protocol.mcp_server_isolation
     -> ?official_turn:int
     -> ?position:Keeper_usage_resolution.cumulative_position
     -> ?on_effect_attempted:(unit -> unit)
@@ -386,7 +360,7 @@ module For_testing : sig
     -> ?on_tool_execution:
          (block_index:int -> tool_call_id:string -> execution_id:Ids.Execution_id.t -> unit)
     -> ?on_event:(Agent_core.Types.sse_event -> unit)
-    -> driver:Runtime_acp_client.driver
+    -> driver:Runtime_acp_protocol.driver
     -> mcp_server_name:string
     -> model:string
     -> session_id:string
@@ -394,7 +368,7 @@ module For_testing : sig
     -> native_posture:Runtime_native_tools.posture
     -> allowed_tool_names:string list
     -> unit
-    -> (Runtime_acp_client.stream_event -> unit)
+    -> (Runtime_acp_protocol.stream_event -> unit)
        * (call_id:string -> tool_name:string -> arguments:Yojson.Safe.t -> bool)
        * (call_id:string -> unit)
        * (stop_reason:Agent_core.Types.stop_reason
@@ -407,14 +381,14 @@ module For_testing : sig
   val reconcile_prepared_tools
     :  ?account_home:string
     -> ?continuation:Keeper_semantic_execution.official_client_checkpoint
-    -> driver:Runtime_acp_client.driver
+    -> driver:Runtime_acp_protocol.driver
     -> native_posture:Runtime_native_tools.posture
     -> claim_plan:Keeper_official_client_session_store.claim_plan
     -> Keeper_official_client_host.prepared_turn
     -> (Keeper_official_client_session_store.claim_plan * string, Agent_core.Error.t) result
 
   val start_mcp_bridge_for_specs
-    :  driver:Runtime_acp_client.driver
+    :  driver:Runtime_acp_protocol.driver
     -> keeper_name:string
     -> sw:Eio.Switch.t
     -> env:Eio_unix.Stdenv.base
@@ -422,7 +396,7 @@ module For_testing : sig
     -> Runtime_official_client_mcp_http.t
 
   val native_posture_note
-    :  driver:Runtime_acp_client.driver
+    :  driver:Runtime_acp_protocol.driver
     -> Runtime_native_tools.posture
     -> (string list, string) result
 

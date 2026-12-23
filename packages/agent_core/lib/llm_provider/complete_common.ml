@@ -211,7 +211,7 @@ let has_no_output ({ content; unreadable_tool_uses; _ } : Types.api_response) =
     A response whose only tool calls could not be read is not empty: the model
     made those calls, and the pipeline answers them. *)
 let ensure_nonempty_completion
-      (result : (Types.api_response, Http_client.http_error) result)
+      (result : (Types.api_response, Http_error.http_error) result)
   =
   match result with
   | Ok ({ stop_reason; _ } as response : Types.api_response) when has_no_output response ->
@@ -219,7 +219,7 @@ let ensure_nonempty_completion
      | Refusal | MaxTokens | ContentFilter | RepetitionTruncation -> result
      | EndTurn | StopToolUse | StopSequence | ContextWindowExceeded
      | PauseTurn | Compaction | UnmatchedToolCalls | Unknown _ ->
-       Error (Http_client.empty_completion_error ~stop_reason))
+       Error (Http_error.empty_completion_error ~stop_reason))
   | Ok _ | Error _ -> result
 ;;
 
@@ -535,7 +535,7 @@ let thinking_control_request_rejection
 (* Operator-facing rejection reason for an unsatisfiable thinking-control
    request, or [None] when the request is admissible. Consumed by the Complete
    path ([request_admission]; [validate_all] wraps its reason in a typed
-   [Http_client.AcceptRejected]). Until 2026-07-21 this was also shared
+   [Http_error.AcceptRejected]). Until 2026-07-21 this was also shared
    with the legacy public OpenAI-compatible body builder
    ([Api_openai.build_openai_body_result*], removed with the rest of the
    `Api`/`Api_openai`/`Streaming`/`Provider_intf` dispatch island), which kept
@@ -670,7 +670,7 @@ let validate_common (config : Provider_config.t) =
 ;;
 
 let accept_rejected result =
-  Result.map_error (fun reason -> Http_client.AcceptRejected { reason }) result
+  Result.map_error (fun reason -> Http_error.AcceptRejected { reason }) result
 ;;
 
 let validate_all_with_thinking_control
@@ -769,14 +769,14 @@ let generation_before_send attempt =
   Option.map (fun attempt () ->
     Generation_dispatch.claim attempt |> Result.map_error (function
       | Generation_dispatch.At_capacity ->
-        Http_client.ProviderFailure
-          { kind = Http_client.Capacity_exhausted
-              { scope = Http_client.Failure_scope_account; retry_after = None; model = None }
+        Http_error.ProviderFailure
+          { kind = Http_error.Capacity_exhausted
+              { scope = Http_error.Failure_scope_account; retry_after = None; model = None }
           ; message = "Shared provider account is at capacity" }
-      | Denied reason -> Http_client.AcceptRejected { reason }
+      | Denied reason -> Http_error.AcceptRejected { reason }
       | Unavailable message ->
-        Http_client.ProviderFailure
-          { kind = Http_client.Unknown_provider_failure { reason = None }; message })) attempt
+        Http_error.ProviderFailure
+          { kind = Http_error.Unknown_provider_failure { reason = None }; message })) attempt
 ;;
 
 type serialized_http_request =
@@ -829,7 +829,7 @@ let serialize_http_request_parts
                Backend_anthropic.request_message_rows artifact)
          | Error rejection ->
            Error
-             (Http_client.AcceptRejected
+             (Http_error.AcceptRejected
                 { reason =
                     Backend_anthropic.required_output_token_error_message config rejection
                 }))
@@ -838,7 +838,7 @@ let serialize_http_request_parts
          | Ok artifact ->
            Ok (Backend_ollama.request_json artifact,
                Backend_ollama.request_output_token_receipt artifact, None)
-         | Error reason -> Error (Http_client.AcceptRejected { reason }))
+         | Error reason -> Error (Http_error.AcceptRejected { reason }))
       | Provider_http_codec.Openai_responses ->
         let artifact = Backend_openai_responses.build_request_artifact
             ~stream ~config ~messages ~tools () in
@@ -854,14 +854,14 @@ let serialize_http_request_parts
          | Ok artifact ->
            Ok (Backend_gemini.request_json artifact,
                Backend_gemini.request_output_token_receipt artifact, None)
-         | Error reason -> Error (Http_client.AcceptRejected { reason }))
+         | Error reason -> Error (Http_error.AcceptRejected { reason }))
       | Provider_http_codec.Glm_chat ->
         let artifact = Backend_glm.build_request_artifact
             ~stream ~config ~messages ~tools () in
         Ok (Backend_glm.request_json artifact,
             Backend_glm.request_output_token_receipt artifact, None)
     with
-    | Invalid_argument reason -> Error (Http_client.AcceptRejected { reason })
+    | Invalid_argument reason -> Error (Http_error.AcceptRejected { reason })
   in
   Result.map (fun (json, output_token_receipt, message_rows) ->
     http_codec, json, output_token_receipt, message_rows) request_result
@@ -919,7 +919,7 @@ let serialize_gemini_cached_http_request
          ~body:(Backend_gemini.request_payload artifact)
          ~message_rows:None
          ~output_token_receipt:(Backend_gemini.request_output_token_receipt artifact))
-  | Error reason -> Error (Http_client.AcceptRejected { reason })
+  | Error reason -> Error (Http_error.AcceptRejected { reason })
 ;;
 
 let serialize_http_request ~stream ~(config : Provider_config.t) ~messages ~tools =
@@ -943,8 +943,8 @@ let encode_final_body ~stream ~http_codec json =
   let with_stream_fields fields =
     Http_request_stream.encode ~fields json
     |> Result.map_error (fun error ->
-      Http_client.AcceptRejected
-        { reason = Http_client.body_injection_error_to_string error })
+      Http_error.AcceptRejected
+        { reason = Stream_request_fields.body_injection_error_to_string error })
   in
   match stream, http_codec with
   | false, ( Provider_http_codec.Anthropic_messages | Ollama_chat | Openai_responses
@@ -971,10 +971,10 @@ let%test "stream encoding refuses a tree that is not an object or not JSON" =
               ~kind ~model_id:"model" ~base_url:"https://example.invalid" ())
        in
        match encode_final_body ~stream:true ~http_codec json with
-       | Error (Http_client.AcceptRejected _) -> true
+       | Error (Http_error.AcceptRejected _) -> true
        | Ok _
        | Error
-           (Http_client.HttpError _ | NetworkError _ | Connect_failed _ | TimeoutError _
+           (Http_error.HttpError _ | NetworkError _ | Connect_failed _ | TimeoutError _
             | ProviderTerminal _ | ProviderFailure _) -> false)
     (List.concat_map
        (fun kind ->
@@ -1177,36 +1177,36 @@ let http_error_diagnostic_body
       (sanitize_url_for_log url)
 ;;
 
-let structured_provider_refusal (refusal : Http_client.http_error) =
+let structured_provider_refusal (refusal : Http_error.http_error) =
   match refusal with
-  | Http_client.HttpError { code; body = Http_client.Received body; retry_after_header } ->
+  | Http_error.HttpError { code; body = Http_error.Received body; retry_after_header } ->
     (match Retry.classify_structured_refusal ~retry_after_header ~status:code ~body with
      | Some (Retry.Structured_context_overflow { message; limit }) ->
-       Http_client.ProviderFailure
-         { kind = Http_client.Context_overflow { limit }; message }
+       Http_error.ProviderFailure
+         { kind = Http_error.Context_overflow { limit }; message }
      | Some (Retry.Structured_account_quota { message; retry_after })
        when code <> 402 ->
        (* Preserve HTTP 402 on the HttpError status path so [PaymentRequired]
           retains its Payment_refused distinction; promote structured 400/403/429
           account-quota envelopes (e.g. OpenCode Go GoUsageLimitError, OpenAI
           insufficient_quota) to typed Hard_quota carrying retry_after. *)
-       Http_client.ProviderFailure
-         { kind = Http_client.Hard_quota { retry_after }; message }
+       Http_error.ProviderFailure
+         { kind = Http_error.Hard_quota { retry_after }; message }
      | Some (Retry.Structured_account_quota _) | None -> refusal)
-  | Http_client.HttpError
-      { body = Http_client.Received_not_json _ | Http_client.Not_received_in_window; _ }
-  | Http_client.NetworkError _ | Http_client.Connect_failed _
-  | Http_client.TimeoutError _
-  | Http_client.AcceptRejected _
-  | Http_client.ProviderTerminal _
-  | Http_client.ProviderFailure _ -> refusal
+  | Http_error.HttpError
+      { body = Http_error.Received_not_json _ | Http_error.Not_received_in_window; _ }
+  | Http_error.NetworkError _ | Http_error.Connect_failed _
+  | Http_error.TimeoutError _
+  | Http_error.AcceptRejected _
+  | Http_error.ProviderTerminal _
+  | Http_error.ProviderFailure _ -> refusal
 ;;
 
-let provider_refusal ~(http_codec : Provider_http_codec.t) (refusal : Http_client.http_error) =
+let provider_refusal ~(http_codec : Provider_http_codec.t) (refusal : Http_error.http_error) =
   match http_codec with
   | Provider_http_codec.Glm_chat ->
     (match refusal with
-     | Http_client.HttpError { body = Http_client.Received body; retry_after_header; code = _ }
+     | Http_error.HttpError { body = Http_error.Received body; retry_after_header; code = _ }
        ->
        let envelope =
          (* [Yojson.Safe.Util] raises on a body whose [error] is not an object
@@ -1223,13 +1223,13 @@ let provider_refusal ~(http_codec : Provider_http_codec.t) (refusal : Http_clien
      (* Only a body that arrived and was kept carries the envelope's code; a
         refusal whose body was not JSON, or whose body the caller's window
         cut, has none to read and keeps the class the status alone supports. *)
-     | Http_client.HttpError
-         { body = Http_client.Received_not_json _ | Http_client.Not_received_in_window; _ }
-     | Http_client.NetworkError _ | Http_client.Connect_failed _
-     | Http_client.TimeoutError _
-     | Http_client.AcceptRejected _
-     | Http_client.ProviderTerminal _
-     | Http_client.ProviderFailure _ -> refusal)
+     | Http_error.HttpError
+         { body = Http_error.Received_not_json _ | Http_error.Not_received_in_window; _ }
+     | Http_error.NetworkError _ | Http_error.Connect_failed _
+     | Http_error.TimeoutError _
+     | Http_error.AcceptRejected _
+     | Http_error.ProviderTerminal _
+     | Http_error.ProviderFailure _ -> refusal)
   | Provider_http_codec.Anthropic_messages
   | Provider_http_codec.Openai_chat
   | Provider_http_codec.Openai_responses
@@ -1288,33 +1288,33 @@ let%test "glm provider_refusal preserves HTTP status on unknown or 5xx/429 codes
       (Provider_config.make ~kind:Provider_config.Glm ~model_id:"glm-5" ~base_url:"u" ())
   in
   let refusal_503 =
-    Http_client.HttpError
+    Http_error.HttpError
       { code = 503
-      ; body = Http_client.Received {|{"error":{"code":"9999","message":"upstream"}}|}
+      ; body = Http_error.Received {|{"error":{"code":"9999","message":"upstream"}}|}
       ; retry_after_header = None
       }
   in
   let refusal_429 =
-    Http_client.HttpError
+    Http_error.HttpError
       { code = 429
-      ; body = Http_client.Received {|{"error":{"code":"9999","message":"rate?"}}|}
+      ; body = Http_error.Received {|{"error":{"code":"9999","message":"rate?"}}|}
       ; retry_after_header = None
       }
   in
   let preserves expected_code expected_body actual =
     match actual with
-    | Http_client.HttpError
-        { code; body = Http_client.Received body; retry_after_header = None } ->
+    | Http_error.HttpError
+        { code; body = Http_error.Received body; retry_after_header = None } ->
       code = expected_code && String.equal body expected_body
-    | Http_client.HttpError
-        { body = Http_client.Received_not_json _ | Http_client.Not_received_in_window; _ }
-    | Http_client.HttpError { retry_after_header = Some _; body = Http_client.Received _; _ }
-    | Http_client.NetworkError _
-    | Http_client.Connect_failed _
-    | Http_client.TimeoutError _
-    | Http_client.AcceptRejected _
-    | Http_client.ProviderTerminal _
-    | Http_client.ProviderFailure _ -> false
+    | Http_error.HttpError
+        { body = Http_error.Received_not_json _ | Http_error.Not_received_in_window; _ }
+    | Http_error.HttpError { retry_after_header = Some _; body = Http_error.Received _; _ }
+    | Http_error.NetworkError _
+    | Http_error.Connect_failed _
+    | Http_error.TimeoutError _
+    | Http_error.AcceptRejected _
+    | Http_error.ProviderTerminal _
+    | Http_error.ProviderFailure _ -> false
   in
   preserves 503 {|{"error":{"code":"9999","message":"upstream"}}|}
     (provider_refusal ~http_codec:codec refusal_503)

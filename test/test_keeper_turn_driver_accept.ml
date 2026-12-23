@@ -97,7 +97,7 @@ let write_file path content =
 
 let test_admitted_continuation_requires_checkpoint () =
   match
-    Masc.Keeper_turn_driver.run_named ~input_source:(Masc.Keeper_request_source.Keeper_history { trace_id = "admitted-continuation" }) ~raw_trace:None ~walk_owner:Masc.Keeper_turn_driver.One_shot_walk
+    Masc.Keeper_turn_driver.run_named ~input_source:(Masc.Keeper_request_source.Keeper_history { trace_id = "admitted-continuation" }) ~raw_trace:None ~walk_owner:Masc.Keeper_walk_owner.One_shot_walk
       ~runtime_id:"unused" ~base_path:"." ~media_store:(Tool_blob_media_store.of_base_path ~base_path:".") ~goal:"continue"
       ~system_prompt:"" ~agent_core_tools:[] ~continue_from_checkpoint:true ()
   with
@@ -182,14 +182,15 @@ let empty_terminal_error stop_reason =
        { provider = "test"; stop_reason; detail = "empty assistant turn" })
 
 let test_empty_terminal_completion_requires_this_attempt_saved_checkpoint () =
-  let module Attempt = Masc.Keeper_turn_driver_try_provider in
+  let module Keeper_provider_stall = Masc.Keeper_provider_stall in
+  let module Keeper_turn_driver_try_provider = Masc.Keeper_turn_driver_try_provider in
   let progress = Progress.create () in
   let saved_count () = Progress.tool_result_saves progress in
   let checkpoint = checkpoint_with_messages [] in
   let decide ~before ?(checkpoint = Some checkpoint)
       ?(observed_provider_turn_ordinal = Some 17)
       ?(stop_reason = Agent_core.Types.EndTurn) () =
-    Attempt.complete_saved_tool_terminal
+    Keeper_turn_driver_try_provider.complete_saved_tool_terminal
       ~tool_results_saved_in_attempt:(saved_count () > before)
       ~observed_provider_turn_ordinal ~checkpoint (Error (empty_terminal_error stop_reason))
   in
@@ -205,7 +206,7 @@ let test_empty_terminal_completion_requires_this_attempt_saved_checkpoint () =
   Progress.record_saved progress Agent_core.Agent.After_tool_results_appended;
   check_decision "this attempt's saved tool result completes" true (decide ~before ());
   let no_ordinal = empty_terminal_error Agent_core.Types.EndTurn in
-  (match Attempt.complete_saved_tool_terminal
+  (match Keeper_turn_driver_try_provider.complete_saved_tool_terminal
        ~tool_results_saved_in_attempt:true ~observed_provider_turn_ordinal:None
        ~checkpoint:(Some checkpoint) (Error no_ordinal) with
    | Error retained -> Alcotest.(check bool) "no observed provider ordinal retains exact original failure"
@@ -239,21 +240,21 @@ let test_empty_terminal_completion_requires_this_attempt_saved_checkpoint () =
   check_decision "context injection cannot reuse earlier tool proof" false
     (decide ~before:next_attempt ());
   let unrelated = Agent_core.Error.Internal "unrelated" in
-  let unchanged = Attempt.complete_saved_tool_terminal
+  let unchanged = Keeper_turn_driver_try_provider.complete_saved_tool_terminal
       ~tool_results_saved_in_attempt:true ~observed_provider_turn_ordinal:(Some 17) ~checkpoint:(Some checkpoint)
       (Error unrelated) in
   (match unchanged with
    | Error actual -> Alcotest.(check bool) "unrelated failure retained" true (actual == unrelated)
    | Ok _ -> Alcotest.fail "unrelated failure was completed");
   let input_error = Agent_core.Error.Agent (Agent_core.Error.InputRequired (input_required_request ())) in
-  (match Attempt.complete_saved_tool_terminal
+  (match Keeper_turn_driver_try_provider.complete_saved_tool_terminal
        ~tool_results_saved_in_attempt:true ~observed_provider_turn_ordinal:None
        ~checkpoint:(Some checkpoint) (Error input_error) with
    | Error retained -> Alcotest.(check bool) "input request without an inference ordinal stays input-required"
        true (retained == input_error)
    | Ok _ -> Alcotest.fail "input required became inference completion");
   let original = run_result () in
-  let unchanged = Attempt.complete_saved_tool_terminal
+  let unchanged = Keeper_turn_driver_try_provider.complete_saved_tool_terminal
       ~tool_results_saved_in_attempt:true ~observed_provider_turn_ordinal:(Some 17) ~checkpoint:(Some checkpoint) (Ok original) in
   (match unchanged with
    | Ok actual -> Alcotest.(check bool) "successful result unchanged" true (actual == original)
@@ -267,7 +268,8 @@ let run_tool_then_empty_with_checkpoint_store store_case () =
   Eio.Switch.run @@ fun sw ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
   let module Core = Agent_core in
-  let module Attempt = Masc.Keeper_turn_driver_try_provider in
+  let module Keeper_provider_stall = Masc.Keeper_provider_stall in
+  let module Keeper_turn_driver_try_provider = Masc.Keeper_turn_driver_try_provider in
   let module Store = Masc.Keeper_checkpoint_store in
   let root = Filename.temp_file "tool-empty-checkpoint-" "" in
   Sys.remove root;
@@ -352,7 +354,7 @@ let run_tool_then_empty_with_checkpoint_store store_case () =
     | Error error -> error
     | Ok _ -> Alcotest.fail "shared SDK silently accepted the empty terminal or failed store" in
   let checkpoint = Core.Agent.checkpoint ~session_id agent in
-  let result = Attempt.complete_saved_tool_terminal
+  let result = Keeper_turn_driver_try_provider.complete_saved_tool_terminal
       ~tool_results_saved_in_attempt:
         (Progress.tool_result_saves progress > before)
       ~observed_provider_turn_ordinal:!observed_provider_turn_ordinal
@@ -1518,9 +1520,10 @@ let with_live_progress_observation test =
 ;;
 
 let live_progress_stalled ~base_path ~keeper_name ~attempt_started_at () =
-  let module Attempt = Masc.Keeper_turn_driver_try_provider in
-  Attempt.provider_lease_stalled
-    ~lease_phase:(Attempt.Provider_active_since attempt_started_at)
+  let module Keeper_provider_stall = Masc.Keeper_provider_stall in
+  let module Keeper_turn_driver_try_provider = Masc.Keeper_turn_driver_try_provider in
+  Keeper_provider_stall.provider_lease_stalled
+    ~lease_phase:(Keeper_provider_stall.Provider_active_since attempt_started_at)
     ~now:(Time_compat.now ()) ~threshold_sec:60.0 ~attempt_started_at
     ~permit_wait:Llm_provider.Provider_admission.Before_any_wait
     ~sample:(Masc.Keeper_turn_driver.For_testing.read_provider_progress
@@ -1863,7 +1866,7 @@ let test_single_user_decoded_person_caller_is_refused () =
     Alcotest.(check bool)
       "Operator keeper refuses decoded person_caller via No_operator_keeper"
       true
-      (err = Keeper_turn_driver.account_refused (Runtime_account_access.No_operator_keeper "operator-keeper"))
+      (err = Keeper_walk_owner.account_refused (Runtime_account_access.No_operator_keeper "operator-keeper"))
 
 let test_55931_rbac_fixture_coexistence () =
   let open Masc in
@@ -1881,7 +1884,7 @@ let test_55931_rbac_fixture_coexistence () =
          ~wake_reason:None
          ~person_caller:None
      with
-     | Ok (Keeper_turn_driver.Fleet_keeper_turn { keeper_name }) ->
+     | Ok (Keeper_walk_owner.Fleet_keeper_turn { keeper_name }) ->
        Alcotest.(check string) "Operator Keeper resolves to Fleet_keeper_turn" "op-fleet" keeper_name
      | Ok _ | Error _ -> Alcotest.fail "expected Fleet_keeper_turn for registered Operator Keeper");
     (* Person Keeper resolves to Person_keeper_turn for its owner, refuses non-owner. *)
@@ -1898,7 +1901,7 @@ let test_55931_rbac_fixture_coexistence () =
          ~wake_reason:None
          ~person_caller:(Some worker_caller)
      with
-     | Ok (Keeper_turn_driver.Person_keeper_turn { owner; engine_name; _ }) ->
+     | Ok (Keeper_walk_owner.Person_keeper_turn { owner; engine_name; _ }) ->
        Alcotest.(check bool) "owner matches worker" true (Authz_types.User_id.equal owner fx.worker_user_id);
        Alcotest.(check string) "engine_name matches" "kp-worker" engine_name
      | Ok _ | Error _ -> Alcotest.fail "expected Person_keeper_turn for owner");
@@ -1943,11 +1946,11 @@ let test_55931_rbac_fixture_coexistence () =
     Alcotest.(check bool)
       "Operator Keeper authorized for host Antigravity"
       true
-      (Result.is_ok (Keeper_turn_account.authorize_host op_req (Runtime_account_access.Acp_client Runtime_acp_client.Antigravity)));
+      (Result.is_ok (Keeper_turn_account.authorize_host op_req (Runtime_account_access.Acp_client Runtime_acp_protocol.Antigravity)));
     Alcotest.(check bool)
       "Person Keeper REFUSED host Antigravity"
       true
-      (Result.is_error (Keeper_turn_account.authorize_host person_req (Runtime_account_access.Acp_client Runtime_acp_client.Antigravity)));
+      (Result.is_error (Keeper_turn_account.authorize_host person_req (Runtime_account_access.Acp_client Runtime_acp_protocol.Antigravity)));
     (* No .masc/accounts directory exists yet -> Operator Keeper MAY use Native_full;
        Person Keeper is STILL refused Native_full. *)
     Alcotest.(check bool)

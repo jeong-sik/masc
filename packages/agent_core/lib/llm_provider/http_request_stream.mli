@@ -8,10 +8,10 @@ type fields =
 val encode
   :  fields:fields
   -> Yojson.Safe.t
-  -> (string, Http_client.body_injection_error) result
+  -> (string, Stream_request_fields.body_injection_error) result
 (** Byte/error equivalent to encoding the input with [Yojson.Safe.to_string]
-    and applying [Http_client.inject_stream_param] or
-    [Http_client.inject_stream_and_options]. Existing top-level streaming
+    and applying [Stream_request_fields.inject_stream_param] or
+    [Stream_request_fields.inject_stream_and_options]. Existing top-level streaming
     fields are replaced in the same order. One difference: a tree nested
     deeper than [Json_util.max_json_nesting_depth] is encoded here, while the
     textual injectors refuse it as [Body_not_json].

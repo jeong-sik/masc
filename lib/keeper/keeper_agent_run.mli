@@ -241,8 +241,8 @@ val run_turn
   -> ?official_task_reference:Keeper_official_task_reference.t
   -> ?on_gate_evidence_admitted:(Agent_core.Checkpoint.t -> (unit, string) result)
   -> ?model_choice:Keeper_model_choice.t
-  -> ?deferred_runtime_lane:Keeper_turn_driver.deferred_runtime_lane
-  -> ?runtime_retry_deferral:Keeper_turn_driver.runtime_retry_deferral
+  -> ?deferred_runtime_lane:Keeper_walk_order.deferred_runtime_lane
+  -> ?runtime_retry_deferral:Keeper_lane_walk.runtime_retry_deferral
   -> ?on_runtime_attempt_failed:
        (runtime_id:string
         -> dispatch:Keeper_attempt_dispatch.t
@@ -256,7 +256,7 @@ val run_turn
   -> ?on_produced_checkpoint:
        (runtime_id:string -> attempt:int -> Keeper_turn_history.t -> unit)
   -> ?on_runtime_lane_terminal_error:
-       (Keeper_turn_driver.lane_terminal_error -> unit)
+       (Keeper_lane_walk.lane_terminal_error -> unit)
        (* Called once per runtime walk that returns a candidate's error as
           the lane's error, with the candidate that produced it. *)
   -> ?on_runtime_selected:(runtime_id:string -> unit)
@@ -302,7 +302,7 @@ val resolve_turn_walk_owner
   -> wake_reason:Keeper_registry.wake_reason option
   -> person_caller:Keeper_chat_operation_payload.person_caller option
   -> chat_writer:Keeper_chat_writer.t Lazy.t
-  -> (Keeper_turn_driver.walk_owner, Agent_core.Error.t) result
+  -> (Keeper_walk_owner.walk_owner, Agent_core.Error.t) result
 (** Resolves the typed turn walk owner and channel in single-user or
     multi-account mode. Disallowed channels and missing/mismatched person
     callers fail closed without constructing a fleet walk owner. A direct

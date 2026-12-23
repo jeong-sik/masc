@@ -59,7 +59,7 @@ let outcome_of_admission = function
   | Error error ->
     Keeper_cleanup_status.Failed (Keeper_owner_registry.command_error_to_string error)
   | Ok (`Busy block) ->
-    Keeper_cleanup_status.Deferred (Keeper_owner.autonomous_block_to_string block)
+    Keeper_cleanup_status.Deferred (Keeper_turn_slot.autonomous_block_to_string block)
   | Ok (`Ran result) -> outcome_of_run result
 ;;
 

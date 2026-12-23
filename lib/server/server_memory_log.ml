@@ -39,7 +39,7 @@ let keeper_turns ~base_path ~now =
   match Keeper_owner_registry.turns_in_flight ~base_path with
   | Some turns ->
     Turn_ages
-      (List.map (fun (turn : Keeper_owner.turn_in_flight) -> now -. turn.started_at) turns)
+      (List.map (fun (turn : Keeper_turn_slot.turn_in_flight) -> now -. turn.started_at) turns)
   | None -> Turns_unknown
 ;;
 

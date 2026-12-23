@@ -4,7 +4,7 @@
 open Alcotest
 open Masc
 module Native = Keeper_direct_native_continuation
-module Owner = Keeper_owner
+module Keeper_operation_runner = Keeper_operation_runner
 module Registry = Keeper_owner_registry
 
 let keeper_name = "native-context-proof"
@@ -175,9 +175,9 @@ let run_phase ~child root =
        "injected-receipt", "resumed-injector"];
     check bool "Core injector updates reach the tool-owned shared object" true
       (Agent_core.Context.get context "injected-receipt" = Some (`String "resumed-injector"));
-    Owner.Operation_succeeded {outcome_ref="shared-context-checkpointed"}
+    Keeper_operation_runner.Operation_succeeded {outcome_ref="shared-context-checkpointed"}
   in
-  let runner : Owner.operation_runner =
+  let runner : Keeper_operation_runner.operation_runner =
     {ready=(fun ~keeper_name:_ -> true); execute;
      on_execution_settled=(fun ~keeper_name:_ ~claimed_operation_id:_ ~operations:_ ~execution ->
        Eio.Promise.resolve resolve_settled execution); on_interrupted_by_restart = (fun ~keeper_name:_ ~operations:_ -> ()); on_queued_operation_cancelled = (fun ~keeper_name:_ ~operations:_ -> ())} in
@@ -194,9 +194,9 @@ let run_phase ~child root =
       ~source:(`Assoc ["kind", `String "fixture"]) ~input |> require "submit operation" |> ignore);
   (match Eio.Time.with_timeout_exn env#clock Exact_output_fixture.fixture_wait_seconds
       (fun () -> Eio.Promise.await settled) with
-   | Owner.Operation_succeeded _ when not child -> ()
-   | Owner.Operation_failed {detail; _} -> fail detail
-   | Owner.Operation_succeeded _ | Owner.Operation_deferred ->
+   | Keeper_operation_runner.Operation_succeeded _ when not child -> ()
+   | Keeper_operation_runner.Operation_failed {detail; _} -> fail detail
+   | Keeper_operation_runner.Operation_succeeded _ | Keeper_operation_runner.Operation_deferred ->
      fail "native context continuation did not complete");
   check int "the resumed tool executes once" 1 !tool_calls;
   check int "the resumed observer executes once" 1 !hook_calls;
@@ -334,8 +334,8 @@ let test_native_input_checkpoint_order ?(fail_before_canonical=false) ~uncertain
     else check bool "canonical and retained input observations agree" true
       (canonical.pending_input = owned_input.pending_input);
     check int "no provider dispatch is needed for either input boundary" 0 !provider_calls;
-    Owner.Operation_succeeded {outcome_ref="input-checkpoint-observed"} in
-  let runner : Owner.operation_runner =
+    Keeper_operation_runner.Operation_succeeded {outcome_ref="input-checkpoint-observed"} in
+  let runner : Keeper_operation_runner.operation_runner =
     {ready=(fun ~keeper_name:_ -> true);execute;
      on_execution_settled=(fun ~keeper_name:_ ~claimed_operation_id:_ ~operations:_ ~execution ->
        Eio.Promise.resolve resolve_settled execution); on_interrupted_by_restart = (fun ~keeper_name:_ ~operations:_ -> ()); on_queued_operation_cancelled = (fun ~keeper_name:_ ~operations:_ -> ())} in
@@ -351,9 +351,9 @@ let test_native_input_checkpoint_order ?(fail_before_canonical=false) ~uncertain
     ~source:(`Assoc ["kind", `String "fixture"]) ~input |> require "submit operation" |> ignore;
   match Eio.Time.with_timeout_exn env#clock Exact_output_fixture.fixture_wait_seconds
       (fun () -> Eio.Promise.await settled) with
-  | Owner.Operation_succeeded _ -> ()
-  | Owner.Operation_failed {detail;_} -> fail detail
-  | Owner.Operation_deferred -> fail "input checkpoint observation deferred"
+  | Keeper_operation_runner.Operation_succeeded _ -> ()
+  | Keeper_operation_runner.Operation_failed {detail;_} -> fail detail
+  | Keeper_operation_runner.Operation_deferred -> fail "input checkpoint observation deferred"
 
 (* What the turn holds when it starts: no history, or the end of one. *)
 type turn_start = No_history | History_end
@@ -418,8 +418,8 @@ let with_claimed_operation turn_start ~reply body =
     Keeper_repetition_scope.save context frame;
     body {turn_sw; net=env#net; root; trace_id=meta.runtime.trace_id; operation; binding;
       before; front; agent_core_checkpoint; provider_cfg; context};
-    Owner.Operation_succeeded {outcome_ref="native-calls-verified"} in
-  let runner:Owner.operation_runner={ready=(fun ~keeper_name:_ -> true);execute;
+    Keeper_operation_runner.Operation_succeeded {outcome_ref="native-calls-verified"} in
+  let runner:Keeper_operation_runner.operation_runner={ready=(fun ~keeper_name:_ -> true);execute;
     on_execution_settled=(fun ~keeper_name:_ ~claimed_operation_id:_ ~operations:_ ~execution ->
       Eio.Promise.resolve resolve_settled execution); on_interrupted_by_restart = (fun ~keeper_name:_ ~operations:_ -> ()); on_queued_operation_cancelled = (fun ~keeper_name:_ ~operations:_ -> ())} in
   Registry.install_from_store ~sw ~operation_runner:(Some runner) workspace
@@ -434,7 +434,7 @@ let with_claimed_operation turn_start ~reply body =
     ~source:(`Assoc ["kind",`String "fixture"]) ~input |> require "submit" |> ignore;
   match Eio.Time.with_timeout_exn env#clock Exact_output_fixture.fixture_wait_seconds
       (fun () -> Eio.Promise.await settled) with
-  | Owner.Operation_succeeded _ -> ()
+  | Keeper_operation_runner.Operation_succeeded _ -> ()
   | Operation_failed {detail;_} -> fail detail
   | Operation_deferred -> fail "cut dispatch deferred"
 

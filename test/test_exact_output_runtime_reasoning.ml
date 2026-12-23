@@ -50,7 +50,7 @@ let test_missing_effort_has_typed_request_rejection () =
       ~declared_headers:projected.declared_headers ~messages
       ~body_timeout_s:projected.body_timeout_s
       ~anthropic_thinking_control:projected.anthropic_thinking_control with
-  | Error (Plan.Provider_request_rejected (Llm_provider.Http_client.AcceptRejected { reason })) ->
+  | Error (Plan.Provider_request_rejected (Llm_provider.Http_error.AcceptRejected { reason })) ->
     Printf.eprintf "typed preflight: Provider_request_rejected(AcceptRejected): %s\n%!" reason
   | Error _ -> fail "missing effort had a different plan rejection"
   | Ok _ -> fail "missing effort unexpectedly reached a plan"

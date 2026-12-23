@@ -188,7 +188,7 @@ let remove_config_folders ~config_dir { walk_base = _; canonical_base } =
 type eviction_failure =
   | Close_raised of string
   | Child_not_reaped
-  | Host_folders_left of Runtime_acp_client.folder_left * Runtime_acp_client.folder_left list
+  | Host_folders_left of Runtime_acp_host_folders.folder_left * Runtime_acp_host_folders.folder_left list
 
 type cleanup_failure =
   | Walk_base_unresolved of removal_error
@@ -207,7 +207,7 @@ let cleanup_failure_to_string = function
     "an ACP host of the walk has not ended: its child was not reaped"
   | Eviction_failed (Host_folders_left (first, rest)) ->
     "ACP host folders left: "
-    ^ String.concat "; " (List.map Runtime_acp_client.folder_left_to_string (first :: rest))
+    ^ String.concat "; " (List.map Runtime_acp_host_folders.folder_left_to_string (first :: rest))
   | Config_folders_left (first, rest) ->
     "config folders left: "
     ^ String.concat "; " (List.map removal_error_to_string (first :: rest))
@@ -291,9 +291,9 @@ let remove_walk_files ~config_dir resolved =
    failure. *)
 let evicted evict =
   match evict () with
-  | Runtime_acp_client.Closed -> Ok ()
-  | Runtime_acp_client.Child_not_reaped -> Error (Eviction_failed Child_not_reaped)
-  | Runtime_acp_client.Host_folders_left (first, rest) ->
+  | Runtime_acp_host_folders.Closed -> Ok ()
+  | Runtime_acp_host_folders.Child_not_reaped -> Error (Eviction_failed Child_not_reaped)
+  | Runtime_acp_host_folders.Host_folders_left (first, rest) ->
     Error (Eviction_failed (Host_folders_left (first, rest)))
   | exception exn ->
     Llm_provider.Reserved_exn.reraise_if_reserved exn;
@@ -307,7 +307,7 @@ let evicted evict =
 let release_review_folders ~config_dir ~keeper_name ~canonical_base =
   Eio.Cancel.protect (fun () ->
     Result.bind
-      (evicted (fun () -> Keeper_acp_runtime.evict_keeper ~keeper_name))
+      (evicted (fun () -> Keeper_acp_host.evict_keeper ~keeper_name))
       (fun () ->
          remove_private_folders ~config_dir ~canonical_base
          |> Result.map_error (fun (first, rest) -> Config_folders_left (first, rest))))
@@ -316,7 +316,7 @@ let release_review_folders ~config_dir ~keeper_name ~canonical_base =
 let clean_up ~config_dir ~keeper_name resolved =
   Eio.Cancel.protect (fun () ->
     Result.bind
-      (evicted (fun () -> Keeper_acp_runtime.evict_keeper ~keeper_name))
+      (evicted (fun () -> Keeper_acp_host.evict_keeper ~keeper_name))
       (fun () -> remove_walk_files ~config_dir resolved))
 ;;
 

@@ -120,10 +120,10 @@ let commit_after_metadata_update ~config = function
                ~from_operation_id:operation_id
                ~to_operation_id:successor_operation_id
            with
-           | Ok Keeper_owner.Shutdown_transition_applied
-           | Ok Keeper_owner.Shutdown_transition_already_applied ->
+           | Ok Keeper_turn_slot.Shutdown_transition_applied
+           | Ok Keeper_turn_slot.Shutdown_transition_already_applied ->
              Ok (Shutdown_superseded operation)
-           | Ok (Keeper_owner.Shutdown_transition_reserved_by_other existing) ->
+           | Ok (Keeper_turn_slot.Shutdown_transition_reserved_by_other existing) ->
              Error (Metadata_committed_admission_owned_by_other existing)
            | Error error ->
              Error

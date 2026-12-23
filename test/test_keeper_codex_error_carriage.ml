@@ -4,7 +4,8 @@
    which class each client error lands in, so the boundary cannot silently
    fall back to [Internal] for a provider-side failure. *)
 
-module Codex = Runtime_codex_app_server
+module Runtime_codex_config = Runtime_codex_config
+module Runtime_codex_error = Runtime_codex_error
 module Map = Masc.Keeper_codex_runtime.For_testing
 
 let class_of (err : Agent_core.Error.t) =
@@ -22,10 +23,10 @@ let class_of (err : Agent_core.Error.t) =
   | Agent_core.Error.Provider (Llm_provider.Error.HardQuota _) -> "provider:hard_quota"
   | Agent_core.Error.Provider (Llm_provider.Error.RateLimit _) -> "provider:rate_limit"
   | Agent_core.Error.Provider
-      (Llm_provider.Error.NetworkError { kind = Llm_provider.Http_client.End_of_file; _ }) ->
+      (Llm_provider.Error.NetworkError { kind = Llm_provider.Http_error.End_of_file; _ }) ->
     "provider:network:end_of_file"
   | Agent_core.Error.Provider
-      (Llm_provider.Error.NetworkError { kind = Llm_provider.Http_client.Unknown; _ }) ->
+      (Llm_provider.Error.NetworkError { kind = Llm_provider.Http_error.Unknown; _ }) ->
     "provider:network:unknown"
   | Agent_core.Error.Provider (Llm_provider.Error.ProviderUnavailable _) ->
     "provider:unavailable"
@@ -71,43 +72,43 @@ let check label error expected =
    [codex_error_to_core_error] (no catch-all) before it can be missed here. *)
 let test_every_variant_lands_in_its_class () =
   check "invalid_config"
-    (Codex.Invalid_config "bad path")
+    (Runtime_codex_error.Invalid_config "bad path")
     "config:codex_app_server";
   check "subscription_required"
-    (Codex.Subscription_required "login")
+    (Runtime_codex_error.Subscription_required "login")
     "provider:auth";
   check "context overflow pre-tool"
-    (Codex.Context_window_exceeded
+    (Runtime_codex_error.Context_window_exceeded
        { message = "full"; tool_effect_attempted = false; response_emitted = false })
     "api:context_overflow";
   check "context overflow post-tool"
-    (Codex.Context_window_exceeded
+    (Runtime_codex_error.Context_window_exceeded
        { message = "full"; tool_effect_attempted = true; response_emitted = false })
     "provider:reported:context_window_exceeded_after_tool_effect";
-  check "spawn_refused" (Codex.Spawn_refused (Process_eio.Executable_not_found "codex")) "provider_refusal:spawn_refused";
+  check "spawn_refused" (Runtime_codex_error.Spawn_refused (Process_eio.Executable_not_found "codex")) "provider_refusal:spawn_refused";
   check "reasoning effort admission failed"
-    (Codex.Reasoning_effort_admission_failed {model="fixture";detail="no advertised tier"})
+    (Runtime_codex_error.Reasoning_effort_admission_failed {model="fixture";detail="no advertised tier"})
     "provider:unavailable";
   (* The lane asks its next candidate, as for any client that cannot hold a
      run to MASC's tools. *)
-  check "thread not isolated" Codex.Thread_not_isolated "required_tools:installed_client";
+  check "thread not isolated" Runtime_codex_error.Thread_not_isolated "required_tools:installed_client";
   (* Split from [Spawn_failed]: a client that died after it
      started is a closed connection, and the pane needs to say so without
      reading the rendered sentence. Rotation is unchanged —
      [Keeper_runtime_attempt] rebuilds the same [ProviderUnavailable]. *)
   check "process_exited"
-    (Codex.Process_exited { detail = "killed"; turn_accepted = false })
+    (Runtime_codex_error.Process_exited { detail = "killed"; turn_accepted = false })
     "masc:runtime_connection_closed";
   check "protocol_error"
-    (Codex.Protocol_error { stage = "turn"; detail = "bad frame" })
+    (Runtime_codex_error.Protocol_error { stage = "turn"; detail = "bad frame" })
     "provider:parse_error";
   check "rpc_error"
-    (Codex.Rpc_error { method_ = "thread/start"; code = Some 3; message = "no"; data = None })
+    (Runtime_codex_error.Rpc_error { method_ = "thread/start"; code = Some 3; message = "no"; data = None })
     "provider:reported:rpc_error";
   (* Typed oversize refusal of turn/start: lowered to the body refusal the
      shrink ladder answers; a generic invalid-params stays a reported error. *)
   check "turn/start input_too_large"
-    (Codex.Rpc_error
+    (Runtime_codex_error.Rpc_error
        { method_ = "turn/start"
        ; code = Some (-32602)
        ; message = "Input exceeds the maximum length"
@@ -121,7 +122,7 @@ let test_every_variant_lands_in_its_class () =
        })
     "api:invalid_request:request_body_refused";
   check "turn/start generic invalid params"
-    (Codex.Rpc_error
+    (Runtime_codex_error.Rpc_error
        { method_ = "turn/start"
        ; code = Some (-32602)
        ; message = "bad"
@@ -129,34 +130,34 @@ let test_every_variant_lands_in_its_class () =
        })
     "provider:reported:rpc_error";
   check "unsupported_server_request"
-    (Codex.Unsupported_server_request "applyPatch")
+    (Runtime_codex_error.Unsupported_server_request "applyPatch")
     "provider:unknown_variant";
   (* Effectful failed turns are fenced out of same-turn retry by
      [Keeper_provider_attempt_effect] at the driver level; the mapping itself
      stays descriptive. *)
   check "turn input write failure"
-    (Codex.Turn_input_write_failed "pipe closed") "provider:unavailable";
+    (Runtime_codex_error.Turn_input_write_failed "pipe closed") "provider:unavailable";
   check "turn_failed"
-    (Codex.Turn_failed
+    (Runtime_codex_error.Turn_failed
        { detail = "stream disconnected before completion"; codex_error_info = None
        ; tool_effect_attempted = false; response_emitted = false })
     "provider:reported:turn_failed";
   check "idle timeout before turn/start rotates"
-    (Codex.Timeout (Runtime_timeout_payload.of_codex ~seconds:300.0 ~turn_accepted:false))
+    (Runtime_codex_error.Timeout (Runtime_timeout_payload.of_codex ~seconds:300.0 ~turn_accepted:false))
     "api:timeout";
   (* Idle after turn/start acceptance is ambiguous: the upstream turn may
      still commit (PR #28192 review P1). *)
   check "idle timeout after turn/start retains timeout evidence"
-    (Codex.Timeout (Runtime_timeout_payload.of_codex ~seconds:300.0 ~turn_accepted:true))
+    (Runtime_codex_error.Timeout (Runtime_timeout_payload.of_codex ~seconds:300.0 ~turn_accepted:true))
     "api:timeout";
   (* Both are the host stopping a running turn. They stay off the rotation
      chain (the carrier is still an agent-core internal error) and carry the
      reason as a value instead of a sentence. *)
   check "turn_interrupted is a typed host stop"
-    Codex.Turn_interrupted
+    Runtime_codex_error.Turn_interrupted
     "masc:host_stopped_turn";
   check "runtime shutdown is a typed host stop"
-    Codex.Runtime_shutting_down
+    Runtime_codex_error.Runtime_shutting_down
     "masc:host_stopped_turn"
 ;;
 
@@ -164,12 +165,12 @@ let test_every_variant_lands_in_its_class () =
    listed so a new one shows up here as well as in the mapping. *)
 let test_codex_error_info_lands_in_its_class () =
   let failed info =
-    Codex.Turn_failed { detail = "fixture"; codex_error_info = Some info
+    Runtime_codex_error.Turn_failed { detail = "fixture"; codex_error_info = Some info
                      ; tool_effect_attempted = false; response_emitted = false }
   in
   List.iter
     (fun (label, info, expected) -> check label (failed info) expected)
-    Codex.Codex_error_info.
+    Runtime_codex_error.Codex_error_info.
       [ "usage limit", Usage_limit_exceeded, "provider:hard_quota"
       ; "session budget", Session_budget_exceeded, "provider:hard_quota"
       ; "rate limit", Rate_limit_exceeded, "provider:rate_limit"
@@ -212,9 +213,9 @@ let test_codex_error_info_lands_in_its_class () =
 let test_usage_limit_routes_to_hard_quota () =
   let error =
     Map.codex_error_to_core_error ~runtime_id:"codex.fixture"
-      (Codex.Turn_failed
+      (Runtime_codex_error.Turn_failed
          { detail = "You've hit your usage limit."
-         ; codex_error_info = Some Codex.Codex_error_info.Usage_limit_exceeded
+         ; codex_error_info = Some Runtime_codex_error.Codex_error_info.Usage_limit_exceeded
          ; tool_effect_attempted = false; response_emitted = false
          })
   in
@@ -239,7 +240,7 @@ let test_host_stop_and_closed_connection_carry_their_fields () =
     Keeper_internal_error.classify_masc_internal_error
       (Map.codex_error_to_core_error ~runtime_id:"codex.fixture" error)
   in
-  (match classify Codex.Runtime_shutting_down with
+  (match classify Runtime_codex_error.Runtime_shutting_down with
    | Some (Keeper_internal_error.Host_stopped_turn { runtime_id; stop }) ->
      Alcotest.(check string) "runtime" "codex_app_server" runtime_id;
      Alcotest.(check bool)
@@ -247,7 +248,7 @@ let test_host_stop_and_closed_connection_carry_their_fields () =
        true
        (stop = Keeper_internal_error.Host_graceful_shutdown)
    | Some _ | None -> Alcotest.fail "host shutdown did not decode");
-  (match classify Codex.Turn_interrupted with
+  (match classify Runtime_codex_error.Turn_interrupted with
    | Some (Keeper_internal_error.Host_stopped_turn { stop; _ }) ->
      Alcotest.(check bool)
        "runtime-reported interrupt"
@@ -255,7 +256,7 @@ let test_host_stop_and_closed_connection_carry_their_fields () =
        (stop = Keeper_internal_error.Runtime_reported_interrupt)
    | Some _ | None -> Alcotest.fail "turn interrupt did not decode");
   match
-    classify (Codex.Process_exited { detail = "stdout closed"; turn_accepted = true })
+    classify (Runtime_codex_error.Process_exited { detail = "stdout closed"; turn_accepted = true })
   with
   | Some
       (Keeper_internal_error.Runtime_connection_closed
@@ -274,7 +275,7 @@ let test_context_overflow_maps_to_input_rejected_recovery () =
   Alcotest.(check bool)
     "pre-tool overflow is floor-exceeded"
     (recovery
-       (Codex.Context_window_exceeded
+       (Runtime_codex_error.Context_window_exceeded
           { message = "full"; tool_effect_attempted = false; response_emitted = false })
      = Masc.Keeper_official_client_session_store.(
          Recovery (Input_rejected Bootstrap_floor_exceeded)))
@@ -282,20 +283,20 @@ let test_context_overflow_maps_to_input_rejected_recovery () =
   Alcotest.(check bool)
     "post-tool overflow is effect-fenced"
     (recovery
-       (Codex.Context_window_exceeded
+       (Runtime_codex_error.Context_window_exceeded
           { message = "full"; tool_effect_attempted = true; response_emitted = false })
      = Masc.Keeper_official_client_session_store.(Recovery (Input_rejected Effect_fenced)))
     true;
   Alcotest.(check bool)
     "turn failures stay generic provider rejections"
     (recovery
-       (Codex.Turn_failed { detail = "stream disconnected"; codex_error_info = None
+       (Runtime_codex_error.Turn_failed { detail = "stream disconnected"; codex_error_info = None
                           ; tool_effect_attempted = false; response_emitted = false })
      = Masc.Keeper_official_client_session_store.(Recovery Provider_rejected))
     true
   ; Alcotest.(check bool)
       "runtime shutdown records transport interruption"
-      (recovery Codex.Runtime_shutting_down
+      (recovery Runtime_codex_error.Runtime_shutting_down
        = Masc.Keeper_official_client_session_store.(Recovery Transport_interrupted))
       true
 ;;
@@ -306,8 +307,8 @@ let test_context_overflow_maps_to_input_rejected_recovery () =
 let test_gate_resume_overflow_is_session_full () =
   let recovery = Map.session_failure_of_attempt in
   let overflow tool_effect_attempted =
-    Codex.Context_window_exceeded { message = "full"; tool_effect_attempted; response_emitted = false } in
-  let resume = Codex.Resume { thread_id = "thread-1" } in
+    Runtime_codex_error.Context_window_exceeded { message = "full"; tool_effect_attempted; response_emitted = false } in
+  let resume = Runtime_codex_config.Resume { thread_id = "thread-1" } in
   Alcotest.(check bool)
     "Gate resume after a tool effect is session-full"
     (recovery ~thread_mode:resume ~gate_continuation:true (overflow true)
@@ -346,9 +347,9 @@ let test_accepted_transport_failure_fences_replay_but_routes_timeout () =
         Alcotest.(check bool) "known effect is not weakened" true
           (Cell.read cell = Effect.Effect_attempted))
       [false; true])
-    [ Codex.Timeout (Runtime_timeout_payload.of_codex ~seconds:300. ~turn_accepted:true)
-    ; Codex.Process_exited { detail = "stdout closed"; turn_accepted = true }
-    ; Codex.Turn_input_write_failed "partial write"
+    [ Runtime_codex_error.Timeout (Runtime_timeout_payload.of_codex ~seconds:300. ~turn_accepted:true)
+    ; Runtime_codex_error.Process_exited { detail = "stdout closed"; turn_accepted = true }
+    ; Runtime_codex_error.Turn_input_write_failed "partial write"
     ];
   List.iter (fun before_dispatch ->
     let cell = Cell.create () in
@@ -357,11 +358,11 @@ let test_accepted_transport_failure_fences_replay_but_routes_timeout () =
       before_dispatch;
     Alcotest.(check bool) "pre-dispatch failure still permits fallback" true
       (Effect.allows_same_turn_retry (Cell.read cell)))
-    [ Codex.Timeout (Runtime_timeout_payload.of_codex ~seconds:300. ~turn_accepted:false)
-    ; Codex.Reasoning_effort_admission_failed
+    [ Runtime_codex_error.Timeout (Runtime_timeout_payload.of_codex ~seconds:300. ~turn_accepted:false)
+    ; Runtime_codex_error.Reasoning_effort_admission_failed
         {model = "fixture"; detail = "model/list timed out"}
     ];
-  let after_dispatch = Codex.Timeout (Runtime_timeout_payload.of_codex ~seconds:300. ~turn_accepted:true) in
+  let after_dispatch = Runtime_codex_error.Timeout (Runtime_timeout_payload.of_codex ~seconds:300. ~turn_accepted:true) in
   match Keeper_runtime_failure_route.route_of_error
           ~boundary:Keeper_runtime_failure_route.Agent_core_execution
           (Map.codex_error_to_core_error ~runtime_id:"codex.fixture" after_dispatch) with

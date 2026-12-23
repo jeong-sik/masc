@@ -200,21 +200,21 @@ supports-image-input = false
   check bool "ACP parse_capabilities reads image=false" false parsed_caps_false.image_prompt;
 
   Runtime_acp_client.record_observed_image_prompt
-    ~driver:Runtime_acp_client.Antigravity ~cli_path:"/fake/bin/agy-probe-test" false;
+    ~driver:Runtime_acp_protocol.Antigravity ~cli_path:"/fake/bin/agy-probe-test" false;
   check (option bool) "observed ACP image_prompt false" (Some false)
     (Runtime_acp_client.observed_image_prompt
-       ~driver:Runtime_acp_client.Antigravity ~cli_path:"/fake/bin/agy-probe-test");
+       ~driver:Runtime_acp_protocol.Antigravity ~cli_path:"/fake/bin/agy-probe-test");
   check bool "ACP probe=false turns effective vision input off" false
     (Runtime_agent.runtime_accepts_image_input ~runtime:rt_agy_acp);
 
   Runtime_acp_client.record_observed_image_prompt
-    ~driver:Runtime_acp_client.Antigravity ~cli_path:"/fake/bin/agy-probe-test" true;
+    ~driver:Runtime_acp_protocol.Antigravity ~cli_path:"/fake/bin/agy-probe-test" true;
   check bool "ACP probe=true enables effective vision input" true
     (Runtime_agent.runtime_accepts_image_input ~runtime:rt_agy_acp);
 
   (* Explicit TOML supports-image-input = false cannot be overridden by live ACP probe *)
   Runtime_acp_client.record_observed_image_prompt
-    ~driver:Runtime_acp_client.Kimi_code ~cli_path:"/fake/bin/kimi-probe-test" true;
+    ~driver:Runtime_acp_protocol.Kimi_code ~cli_path:"/fake/bin/kimi-probe-test" true;
   check bool "explicit TOML supports-image-input=false wins over live probe" false
     (Runtime_agent.runtime_accepts_image_input ~runtime:rt_acp_forced_off)
 
@@ -681,8 +681,8 @@ max-context = 128000
   let postcard_calls = ref 0 in
   let unavailable ~sw:_ ~net:_ ~clock:_ ~config:_ ~dialect:_ _ =
     incr postcard_calls;
-    Error (Llm_provider.Http_client.HttpError
-             { code = 429; body = Llm_provider.Http_client.Received "limited";
+    Error (Llm_provider.Http_error.HttpError
+             { code = 429; body = Llm_provider.Http_error.Received "limited";
                retry_after_header = None })
   in
   check bool "no implicit retry for a private claim" true
@@ -706,7 +706,7 @@ max-context = 128000
        Error (Keeper_generate_image.Dispatch_refused Keeper_generate_image.Outcome_unknown));
   check int "refused reservation never invokes the endpoint" 1 !postcard_calls;
   let no_connection ~sw:_ ~net:_ ~clock:_ ~config:_ ~dialect:_ _ =
-    Error (Llm_provider.Http_client.Connect_failed
+    Error (Llm_provider.Http_error.Connect_failed
              { message = "fixture connection refused"; kind = Connection_refused })
   in
   check bool "only explicit connect failure proves no dispatch" true
@@ -816,11 +816,11 @@ max-context = 128000
   let in_turn_failure error ~sw:_ ~net:_ ~clock:_ ~config:_ ~messages:_ ?tools:_ () = Error error in
   check bool "an indeterminate in-turn connection failure retains the reservation" true
     (render_in_turn ~read_claim ~complete_in_turn:(in_turn_failure
-       (Llm_provider.Http_client.Connect_failed { message = "fixture"; kind = Connection_refused })) =
+       (Llm_provider.Http_error.Connect_failed { message = "fixture"; kind = Connection_refused })) =
      Error Keeper_generate_image.Generation_failed);
   check bool "an in-turn timeout before admission proves no dispatch" true
     (render_in_turn ~read_claim ~complete_in_turn:(in_turn_failure
-       (Llm_provider.Http_client.TimeoutError { message = "fixture"; phase = Queue })) =
+       (Llm_provider.Http_error.TimeoutError { message = "fixture"; phase = Queue })) =
      Error Keeper_generate_image.Provider_not_dispatched);
   let queued_config =
     Llm_provider.Provider_config.make
@@ -893,7 +893,7 @@ let test_codex_and_acp_image_output_decoders () =
       ; "revisedPrompt", `String "sunset over ocean"
       ]
   in
-  (match Runtime_codex_app_server.decode_image_generation_item_for_tests codex_data_uri_item with
+  (match Runtime_codex_item.decode_image_generation_item_for_tests codex_data_uri_item with
    | Some out ->
      check string "codex item_id" "ig-1" out.item_id;
      check string "codex mime_type" "image/png" out.mime_type;
@@ -908,7 +908,7 @@ let test_codex_and_acp_image_output_decoders () =
       ; "result", `String b64
       ]
   in
-  (match Runtime_codex_app_server.decode_image_generation_item_for_tests codex_raw_b64_item with
+  (match Runtime_codex_item.decode_image_generation_item_for_tests codex_raw_b64_item with
    | Some out ->
      check string "codex raw base64 sniffed as image/png" "image/png" out.mime_type;
      check string "codex raw bytes exact" sample_png out.data_bytes
@@ -916,7 +916,7 @@ let test_codex_and_acp_image_output_decoders () =
 
   check bool "non-imageGeneration Codex item returns None" true
     (Option.is_none
-       (Runtime_codex_app_server.decode_image_generation_item_for_tests
+       (Runtime_codex_item.decode_image_generation_item_for_tests
           (`Assoc [ "type", `String "agentMessage"; "text", `String "hi" ])));
 
   let acp_update =
@@ -932,9 +932,9 @@ let test_codex_and_acp_image_output_decoders () =
   in
   match
     Runtime_acp_client.For_testing.parse_session_update
-      ~driver:Runtime_acp_client.Antigravity acp_update
+      ~driver:Runtime_acp_protocol.Antigravity acp_update
   with
-  | Some (Runtime_acp_client.Media_output { mime_type; data_bytes }) ->
+  | Some (Runtime_acp_protocol.Media_output { mime_type; data_bytes }) ->
     check string "ACP image chunk mime_type" "image/png" mime_type;
     check string "ACP image chunk decoded bytes" sample_png data_bytes
   | _ -> fail "expected ACP agent_message_chunk image to decode to Media_output"
@@ -968,7 +968,7 @@ let test_upload_first_ingress_agui_and_history_attachments () =
   let media_store = Agent_core.History.Memory_store.create () in
   let parsed =
     match
-      Server_routes_http_keeper_stream.parse_keeper_chat_stream_request
+      Server_keeper_chat_request.parse_keeper_chat_stream_request
         ~base_path:base_dir ~media_store req_body
     with
     | Ok p -> p
@@ -1358,7 +1358,7 @@ max-context = 128000
   check (option bool) "catalog declares glm-5 non-vision" (Some false)
     (Option.map (fun (c : Llm_provider.Capabilities.capabilities) -> c.supports_image_input) catalog_caps);
   Runtime_acp_client.record_observed_image_prompt
-    ~driver:Runtime_acp_client.Kimi_code
+    ~driver:Runtime_acp_protocol.Kimi_code
     ~cli_path:"/fake/bin/acp-catalog-false-probe"
     true;
   check bool "live ACP probe=true must NOT override catalog supports_image_input=false"
@@ -1699,9 +1699,9 @@ let test_acp_tool_call_update_media_filtering_and_dedup () =
   in
   (match
      Runtime_acp_client.For_testing.parse_session_update
-       ~driver:Runtime_acp_client.Antigravity mcp_read_update
+       ~driver:Runtime_acp_protocol.Antigravity mcp_read_update
    with
-   | Some (Runtime_acp_client.Tool_call_updated { media_outputs; _ }) ->
+   | Some (Runtime_acp_protocol.Tool_call_updated { media_outputs; _ }) ->
      check int "MCP keeper_image_read tool_call_update emits 0 media_outputs"
        0 (List.length media_outputs)
    | _ -> fail "expected Tool_call_updated for MCP read");
@@ -1721,9 +1721,9 @@ let test_acp_tool_call_update_media_filtering_and_dedup () =
   let parsed_media =
     match
       Runtime_acp_client.For_testing.parse_session_update
-        ~driver:Runtime_acp_client.Antigravity gen_update
+        ~driver:Runtime_acp_protocol.Antigravity gen_update
     with
-    | Some (Runtime_acp_client.Tool_call_updated { media_outputs; _ }) ->
+    | Some (Runtime_acp_protocol.Tool_call_updated { media_outputs; _ }) ->
       check int "native generate_image deduplicates content + rawOutput to 1 image"
         1 (List.length media_outputs);
       media_outputs
@@ -1737,7 +1737,7 @@ let test_acp_tool_call_update_media_filtering_and_dedup () =
         | Agent_core.Types.ContentBlockDelta { delta = Agent_core.Types.MediaDelta _; _ } ->
           incr emitted_media
         | _ -> ())
-      ~driver:Runtime_acp_client.Antigravity
+      ~driver:Runtime_acp_protocol.Antigravity
       ~mcp_server_name:"masc"
       ~model:"fixture"
       ~session_id:"sess-media-dedupe"
@@ -1747,14 +1747,14 @@ let test_acp_tool_call_update_media_filtering_and_dedup () =
       ()
   in
   let ev =
-    Runtime_acp_client.Tool_call_updated
+    Runtime_acp_protocol.Tool_call_updated
       { tool_call_id = "tc-gen-1"
       ; title = Some "generate_image"
       ; kind = None
       ; status = None
       ; raw_input = None
       ; raw_output = None
-      ; identity = Some (Runtime_acp_client.Native_tool { name = Some "generate_image"; kind = None; read_paths = None })
+      ; identity = Some (Runtime_acp_protocol.Native_tool { name = Some "generate_image"; kind = None; read_paths = None })
       ; media_outputs = parsed_media
       }
   in
@@ -1857,9 +1857,9 @@ supports-image-output = true
         if !calls = 1
         then
           Error
-            (Llm_provider.Http_client.HttpError
+            (Llm_provider.Http_error.HttpError
                { code = 429
-               ; body = Llm_provider.Http_client.Received "rate limited"
+               ; body = Llm_provider.Http_error.Received "rate limited"
                ; retry_after_header = None
                })
         else
@@ -1890,9 +1890,9 @@ supports-image-output = true
       ~generate_endpoint:(fun ~sw:_ ~net:_ ~clock:_ ~config:_ ~dialect:_ _req ->
         incr calls_400;
         Error
-          (Llm_provider.Http_client.HttpError
+          (Llm_provider.Http_error.HttpError
              { code = 400
-             ; body = Llm_provider.Http_client.Received "safety_system: prompt rejected"
+             ; body = Llm_provider.Http_error.Received "safety_system: prompt rejected"
              ; retry_after_header = None
              }))
       ~args:(`Assoc [ "prompt", `String "blocked" ])
@@ -1911,8 +1911,8 @@ supports-image-output = true
       ~generate_endpoint:(fun ~sw:_ ~net:_ ~clock:_ ~config:_ ~dialect:_ _req ->
         incr calls_to;
         Error
-          (Llm_provider.Http_client.TimeoutError
-             { message = "deadline exceeded"; phase = Llm_provider.Http_client.Wall_clock }))
+          (Llm_provider.Http_error.TimeoutError
+             { message = "deadline exceeded"; phase = Llm_provider.Http_error.Wall_clock }))
       ~args:(`Assoc [ "prompt", `String "slow" ])
       ()
   in
@@ -1926,8 +1926,8 @@ supports-image-output = true
       ~generate_endpoint:(fun ~sw:_ ~net:_ ~clock:_ ~config:_ ~dialect:_ _req ->
         incr calls_big;
         Error
-          (Llm_provider.Http_client.ProviderFailure
-             { kind = Llm_provider.Http_client.Response_body_too_large { limit_bytes = 1024 }
+          (Llm_provider.Http_error.ProviderFailure
+             { kind = Llm_provider.Http_error.Response_body_too_large { limit_bytes = 1024 }
              ; message = "too large"
              }))
       ~args:(`Assoc [ "prompt", `String "huge" ])
@@ -1943,7 +1943,7 @@ supports-image-output = true
     run
       ~generate_endpoint:(fun ~sw:_ ~net:_ ~clock:_ ~config:_ ~dialect:_ _req ->
         incr calls_neg;
-        Error (Llm_provider.Http_client.AcceptRejected { reason = "should not reach" }))
+        Error (Llm_provider.Http_error.AcceptRejected { reason = "should not reach" }))
       ~args:(`Assoc [ "prompt", `String "cat"; "negative_prompt", `String "blurry" ])
       ()
   in
@@ -2002,7 +2002,7 @@ let test_codex_wrapped_base64_and_synthetic_id () =
       ; "result", `String wrapped_b64
       ]
   in
-  match Runtime_codex_app_server.decode_image_generation_item_for_tests item with
+  match Runtime_codex_item.decode_image_generation_item_for_tests item with
   | Some out ->
     check string "missing Codex id gets deterministic indexed synthetic id"
       "image_generation_0" out.item_id;

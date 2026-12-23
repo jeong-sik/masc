@@ -1052,7 +1052,7 @@ let test_a_refused_review_is_asked_again_by_a_sweep () =
    passes admission, so the refusal is what tells the operator. *)
 let outdated_codex ~evaluator_runtime ~on_runtime_attempt_error =
   let error = Masc.Keeper_codex_runtime.For_testing.codex_error_to_core_error
-    ~runtime_id:evaluator_runtime Runtime_codex_app_server.Thread_not_isolated in
+    ~runtime_id:evaluator_runtime Runtime_codex_error.Thread_not_isolated in
   on_runtime_attempt_error ~runtime_id:evaluator_runtime ~attempt:0
     ~dispatch:Runtime_attempt_dispatch.Dispatched error;
   Error error

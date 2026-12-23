@@ -7,11 +7,18 @@ let load_list_text ~config_path =
 ;;
 
 module Runtime_manifest = Masc.Keeper_runtime_manifest
-module Driver = Masc.Keeper_turn_driver
+module Keeper_walk_owner = Masc.Keeper_walk_owner
+module Keeper_walk_order = Masc.Keeper_walk_order
+module Keeper_walk_rest = Masc.Keeper_walk_rest
+module Keeper_lane_walk = Masc.Keeper_lane_walk
+module Keeper_turn_driver = Masc.Keeper_turn_driver
 module Media = Masc.Keeper_turn_media
 module Progress = Masc.Keeper_checkpoint_progress
 module Attempt_checkpoint = Masc.Keeper_attempt_checkpoint
-module Try_provider = Masc.Keeper_turn_driver_try_provider
+module Keeper_turn_input_limit = Masc.Keeper_turn_input_limit
+module Keeper_carried_range = Masc.Keeper_carried_range
+module Keeper_request_view = Masc.Keeper_request_view
+module Keeper_turn_driver_try_provider = Masc.Keeper_turn_driver_try_provider
 module Deferred_store = Masc.Keeper_deferred_runtime_lane_store
 module Agent_run_receipt = Masc.Keeper_agent_run_receipt.For_testing
 module Run_tools_setup = Masc.Keeper_run_tools_setup
@@ -109,12 +116,12 @@ let message ?(role = Agent_core.Types.Assistant) content : Agent_core.Types.mess
   { origin = Llm_provider.Types.Conversation;  role; content; name = None; tool_call_id = None; metadata = [] }
 
 let test_recorder = Runtime_candidate_backpressure.keeper_recorder ~keeper_name:"failover-test"
-let test_fleet_turn = { Driver.keeper_name = "failover-test" }
+let test_fleet_turn = { Keeper_walk_owner.keeper_name = "failover-test" }
 
 let retryable_network_error message =
   Agent_core.Error.Api
     (Agent_core.Retry.NetworkError
-       { message; kind = Llm_provider.Http_client.Unknown })
+       { message; kind = Llm_provider.Http_error.Unknown })
 
 let dispatch_disposition : Masc.Keeper_attempt_dispatch.t Alcotest.testable =
   Alcotest.testable
@@ -129,18 +136,18 @@ let attempt_without_effect result checkpoint =
 ;;
 
 let collecting_deferral continuation deferred =
-  { Driver.continuation; on_deferred = (fun hint -> deferred := hint :: !deferred) }
+  { Keeper_lane_walk.continuation; on_deferred = (fun hint -> deferred := hint :: !deferred) }
 ;;
 
 (* The chat lane's continuation names the operation that would resume; only a
    lane running one can build it. *)
 let resume_chat_operation =
-  Driver.Resume_operation_checkpoint
+  Keeper_lane_walk.Resume_operation_checkpoint
     { operation_id =
         (match Keeper_operation_id.of_string "kmsg-walk-under-test" with
          | Ok operation_id -> operation_id
          | Error detail -> failwith detail)
-    ; start = Driver.From_admitted_input { on_input_restart = (fun () -> false) }
+    ; start = Keeper_lane_walk.From_admitted_input { on_input_restart = (fun () -> false) }
     }
 ;;
 
@@ -154,12 +161,12 @@ let attempt_rejected_before_dispatch error =
 ;;
 
 let accept_empty_no_progress_error scope =
-  Driver.core_error_of_masc_internal_error
-    (Driver.Accept_rejected
+  Keeper_turn_driver.core_error_of_masc_internal_error
+    (Keeper_turn_driver.Accept_rejected
        { scope
        ; model = Some "runtime"
-       ; reason_kind = Some Driver.Accept_no_usable_progress
-       ; response_shape = Some Driver.Accept_response_empty
+       ; reason_kind = Some Keeper_turn_driver.Accept_no_usable_progress
+       ; response_shape = Some Keeper_turn_driver.Accept_response_empty
        ; stop_reason = None
        ; reason = "empty assistant response"
        })
@@ -626,7 +633,7 @@ let test_one_question_changes_the_first_request_basis () =
       |> List.find (fun c -> String.equal (Masc.Keeper_model_choice.label c) "vision_model")
     in
     let first model_choice =
-      Driver.first_request_head ~now:(Unix.gettimeofday ()) ~walk:(Driver.Fresh_walk_by test_recorder)
+      Keeper_walk_order.first_request_head ~now:(Unix.gettimeofday ()) ~walk:(Keeper_walk_owner.Fresh_walk_by test_recorder)
         ~spill:Runtime.Own_assignment_only ~model_choice "resilient"
     in
     Alcotest.(check (option string)) "preferred context basis"
@@ -736,32 +743,32 @@ let with_spare_lane ?(toml = runtime_toml_spare_lane) f =
     Fun.protect ~finally:reset f)
 
 let spare_walk_order ~spill ~walk =
-  match Driver.assignment_walk_order ~spill ~walk ~now:(Unix.gettimeofday ()) "mine" with
+  match Keeper_walk_order.assignment_walk_order ~spill ~walk ~now:(Unix.gettimeofday ()) "mine" with
   | Error _ -> Alcotest.fail "the lane resolves"
   | Ok order -> order
 
 let test_an_operator_walk_goes_on_into_the_spare_lane () =
   with_spare_lane (fun () ->
-    let operator = spare_walk_order ~spill:Runtime.Operator_keeper_spill ~walk:(Driver.Fresh_walk_by test_recorder) in
+    let operator = spare_walk_order ~spill:Runtime.Operator_keeper_spill ~walk:(Keeper_walk_owner.Fresh_walk_by test_recorder) in
     Alcotest.(check (list string)) "own first, then the spare candidates that fit, each once"
-      [ "own_a.wide_model"; "own_b.wide_model"; "spare_c.wide_model" ] operator.Driver.order;
+      [ "own_a.wide_model"; "own_b.wide_model"; "spare_c.wide_model" ] operator.Keeper_walk_order.order;
     Alcotest.(check (list string)) "the declared walk carries the same candidates"
-      [ "own_a.wide_model"; "own_b.wide_model"; "spare_c.wide_model" ] operator.Driver.declared;
-    let own_only = spare_walk_order ~spill:Runtime.Own_assignment_only ~walk:(Driver.Fresh_walk_by test_recorder) in
+      [ "own_a.wide_model"; "own_b.wide_model"; "spare_c.wide_model" ] operator.Keeper_walk_order.declared;
+    let own_only = spare_walk_order ~spill:Runtime.Own_assignment_only ~walk:(Keeper_walk_owner.Fresh_walk_by test_recorder) in
     Alcotest.(check (list string)) "a walk that keeps to its assignment has no spare"
-      [ "own_a.wide_model"; "own_b.wide_model" ] own_only.Driver.order)
+      [ "own_a.wide_model"; "own_b.wide_model" ] own_only.Keeper_walk_order.order)
 
 (* Without [runtime].spare an operator Keeper's walk is the walk it always was. *)
 let test_without_a_spare_an_operator_walk_keeps_its_lane () =
   with_runtime_config runtime_toml_with_lane (fun () ->
     match
-      Driver.assignment_walk_order ~spill:Runtime.Operator_keeper_spill
-        ~walk:(Driver.Fresh_walk_by test_recorder) ~now:(Unix.gettimeofday ()) "resilient"
+      Keeper_walk_order.assignment_walk_order ~spill:Runtime.Operator_keeper_spill
+        ~walk:(Keeper_walk_owner.Fresh_walk_by test_recorder) ~now:(Unix.gettimeofday ()) "resilient"
     with
     | Error _ -> Alcotest.fail "the lane resolves"
     | Ok walk ->
       Alcotest.(check (list string)) "the declared candidates alone"
-        [ "primary.test_model"; "fallback.test_model" ] walk.Driver.order)
+        [ "primary.test_model"; "fallback.test_model" ] walk.Keeper_walk_order.order)
 
 (* A failed attempt that may have had an effect holds the walk on that
    candidate: the walk calls neither its next own candidate nor a spare one. *)
@@ -769,12 +776,12 @@ let test_an_effect_fence_holds_the_walk_before_the_spare () =
   with_spare_lane (fun () ->
     let ids =
       (spare_walk_order ~spill:Runtime.Operator_keeper_spill
-         ~walk:(Driver.Fresh_walk_by test_recorder)).Driver.order
+         ~walk:(Keeper_walk_owner.Fresh_walk_by test_recorder)).Keeper_walk_order.order
     in
     let attempts = ref [] in
     let result =
-      Driver.For_testing.attempt_runtime_candidates
-        ~walk_owner:(Driver.Fleet_keeper_turn test_fleet_turn)
+      Keeper_turn_driver.For_testing.attempt_runtime_candidates
+        ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
         ~allow_retry:(fun ~runtime_id:_ ~attempt:_ _ -> true)
         ~runtime_id:"mine" ~runtime_id_of:Fun.id
         ~emit_runtime_manifest:(fun ?status:_ ?decision:_ _ -> ())
@@ -796,7 +803,7 @@ let test_an_effect_fence_holds_the_walk_before_the_spare () =
    walk whoever hosts it, and a one-shot walk do not. *)
 let test_only_an_operator_turn_spills () =
   let spill_name owner =
-    match Driver.spill_of_walk_owner owner with
+    match Keeper_walk_owner.spill_of_walk_owner owner with
     | Runtime.Operator_keeper_spill -> "operator_keeper_spill"
     | Runtime.Own_assignment_only -> "own_assignment_only"
   in
@@ -811,10 +818,10 @@ let test_only_an_operator_turn_spills () =
     | Error _ -> Alcotest.fail "fixture keeper_id refused"
   in
   Alcotest.(check string) "an operator Keeper's turn" "operator_keeper_spill"
-    (spill_name (Driver.Fleet_keeper_turn test_fleet_turn));
+    (spill_name (Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn));
   Alcotest.(check string) "a person's Keeper turn" "own_assignment_only"
     (spill_name
-       (Driver.Person_keeper_turn
+       (Keeper_walk_owner.Person_keeper_turn
           { owner
           ; keeper_id
           ; engine_name = "person-keeper"
@@ -824,9 +831,9 @@ let test_only_an_operator_turn_spills () =
           }));
   Alcotest.(check string) "a guest's turn of a person's Keeper" "own_assignment_only"
     (spill_name
-       (Driver.Person_keeper_guest_turn { owner; keeper_id; engine_name = "person-keeper" }));
+       (Keeper_walk_owner.Person_keeper_guest_turn { owner; keeper_id; engine_name = "person-keeper" }));
   Alcotest.(check string) "a one-shot walk" "own_assignment_only"
-    (spill_name Driver.One_shot_walk)
+    (spill_name Keeper_walk_owner.One_shot_walk)
 
 (* The walk [run_named] takes is the one its owner allows. The assignment is an
    order of one account, which rests until a time its provider stated; the
@@ -914,7 +921,7 @@ let test_run_named_spills_only_for_an_operator_turn () =
                 ~resets_at:(Unix.gettimeofday () +. spare_run_rest_s)
             | None -> Alcotest.fail "own_a.wide_model has no quota scope");
            let run walk_owner =
-             Driver.run_named
+             Keeper_turn_driver.run_named
                ~input_source:(Masc.Keeper_request_source.Keeper_history { trace_id = "spare-run" })
                ~raw_trace:None ~walk_owner
                ~system_prompt:"You are the runtime failover test Keeper."
@@ -923,12 +930,12 @@ let test_run_named_spills_only_for_an_operator_turn () =
                ~media_store:(Tool_blob_media_store.of_base_path ~base_path:(Filename.get_temp_dir_name ()))
                ~agent_core_tools:[] ~goal:"answer from the spare" ~sw ~net:env#net ()
            in
-           (match run Driver.One_shot_walk with
+           (match run Keeper_walk_owner.One_shot_walk with
             | Ok _ -> Alcotest.fail "a one-shot walk was answered while its only candidate rests"
             | Error (_ : Agent_core.Error.t) -> ());
            Alcotest.(check int) "a one-shot walk does not reach the spare lane" 0
              (Exact_output_fixture.post_count server);
-           (match run (Driver.Fleet_keeper_turn test_fleet_turn) with
+           (match run (Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn) with
             | Ok _ -> ()
             | Error error ->
               Alcotest.failf "the operator turn was not answered: %s" (Agent_core.Error.to_string error));
@@ -994,12 +1001,12 @@ max-context = 200000
     let errors = ref [] and terminal = ref None in
     let before = Exact_output_fixture.post_count server in
     let result =
-      Driver.run_named
+      Keeper_turn_driver.run_named
         ~input_source:(Masc.Keeper_request_source.Keeper_history { trace_id = "native-probe" })
         ~raw_trace:None ~walk_owner ~runtime_id:order ~keeper_name ~base_path
         ?official_client_continuation ?on_request_execution_ready
         ~runtime_retry_deferral:
-          { Driver.continuation = Driver.Restart_cycle
+          { Keeper_lane_walk.continuation = Keeper_lane_walk.Restart_cycle
           ; on_deferred = (fun _ -> Alcotest.fail "this turn cannot defer another candidate") }
         ~media_store:(Tool_blob_media_store.of_base_path ~base_path)
         ~system_prompt:"Test candidate admission." ~goal:"Answer from an admitted candidate."
@@ -1035,12 +1042,12 @@ max-context = 200000
       (Masc.Keeper_official_client_session_store.load ~base_path ~keeper_name = Ok None)
   in
   Masc_test_deps.declare_fixture_keeper ~base_path ~sandbox_profile:None keeper_name;
-  let walk_owner = Driver.Fleet_keeper_turn test_fleet_turn in
+  let walk_owner = Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn in
   let expected = Keeper_account_refusal.Client_needs_native_tools in
   (* A spare with a smaller context than the assignment remains ineligible. *)
   run ~walk_owner ~order:"wide_primary" ~expected ~answered:false ();
   let run = run ~order:"codex" in
-  run ~walk_owner:Driver.One_shot_walk ~expected ~answered:false ();
+  run ~walk_owner:Keeper_walk_owner.One_shot_walk ~expected ~answered:false ();
   (* A continuation belongs to this client alone. Even a callable spare
      cannot replace its refusal or carry the retained checkpoint. *)
   let official_client_continuation : Keeper_semantic_execution.official_client_checkpoint =
@@ -1052,7 +1059,7 @@ max-context = 200000
   in
   run ~official_client_continuation ~walk_owner ~expected ~answered:false ();
   let absent = {official_client_continuation with runtime_id = "unassigned.client"} in
-  (match Driver.run_named
+  (match Keeper_turn_driver.run_named
            ~input_source:(Masc.Keeper_request_source.Keeper_history { trace_id = "absent" })
            ~walk_owner ~runtime_id:"codex" ~keeper_name ~base_path
            ~official_client_continuation:absent
@@ -1114,20 +1121,20 @@ let test_a_spare_candidate_serves_while_every_own_candidate_rests () =
            ~retry_after:(Some 3600.0))
       [ "own_a.wide_model"; "own_b.wide_model" ];
     let now = Unix.gettimeofday () in
-    (match Driver.assignment_walk_rest ~keeper_name:"failover-test" ~spill:Runtime.Operator_keeper_spill ~now "mine" with
-     | Driver.Walk_head_serving { runtime_id } ->
+    (match Keeper_walk_rest.assignment_walk_rest ~keeper_name:"failover-test" ~spill:Runtime.Operator_keeper_spill ~now "mine" with
+     | Keeper_walk_rest.Walk_head_serving { runtime_id } ->
        Alcotest.(check string) "the spare candidate serves" "spare_c.wide_model" runtime_id
-     | Driver.Walk_waits_until _ -> Alcotest.fail "a spare candidate can answer now");
-    (match Driver.assignment_walk_rest ~keeper_name:"failover-test" ~spill:Runtime.Own_assignment_only ~now "mine" with
-     | Driver.Walk_waits_until _ -> ()
-     | Driver.Walk_head_serving _ -> Alcotest.fail "without the spare, every candidate rests");
+     | Keeper_walk_rest.Walk_waits_until _ -> Alcotest.fail "a spare candidate can answer now");
+    (match Keeper_walk_rest.assignment_walk_rest ~keeper_name:"failover-test" ~spill:Runtime.Own_assignment_only ~now "mine" with
+     | Keeper_walk_rest.Walk_waits_until _ -> ()
+     | Keeper_walk_rest.Walk_head_serving _ -> Alcotest.fail "without the spare, every candidate rests");
     Runtime_candidate_backpressure.note_rate_limit ~candidate:(spare_lane_candidate "spare_c.wide_model")
       ~retry_after:(Some 1800.0);
-    match Driver.assignment_walk_rest ~keeper_name:"failover-test" ~spill:Runtime.Operator_keeper_spill ~now:(Unix.gettimeofday ()) "mine" with
-    | Driver.Walk_waits_until { resting_runtime_id; release_at = _; release_basis = _ } ->
+    match Keeper_walk_rest.assignment_walk_rest ~keeper_name:"failover-test" ~spill:Runtime.Operator_keeper_spill ~now:(Unix.gettimeofday ()) "mine" with
+    | Keeper_walk_rest.Walk_waits_until { resting_runtime_id; release_at = _; release_basis = _ } ->
       Alcotest.(check string) "the walk waits for the earliest release" "spare_c.wide_model"
         resting_runtime_id
-    | Driver.Walk_head_serving { runtime_id } ->
+    | Keeper_walk_rest.Walk_head_serving { runtime_id } ->
       Alcotest.failf "every candidate rests, yet %s serves" runtime_id)
 
 (* A failed attempt the Keeper recorded keeps its candidate ahead of the spare
@@ -1138,10 +1145,10 @@ let test_a_marked_own_candidate_stays_ahead_of_the_spare () =
       ~failure:Runtime_candidate_backpressure.Provider_timeout ~recorded_by:test_recorder;
     Alcotest.(check (list string)) "the Keeper's own mark keeps its place"
       [ "own_a.wide_model"; "own_b.wide_model"; "spare_c.wide_model" ]
-      (spare_walk_order ~spill:Runtime.Operator_keeper_spill ~walk:(Driver.Fresh_walk_by test_recorder)).Driver.order;
+      (spare_walk_order ~spill:Runtime.Operator_keeper_spill ~walk:(Keeper_walk_owner.Fresh_walk_by test_recorder)).Keeper_walk_order.order;
     Alcotest.(check (list string)) "another walk sends the marked candidate back"
       [ "own_b.wide_model"; "spare_c.wide_model"; "own_a.wide_model" ]
-      (spare_walk_order ~spill:Runtime.Operator_keeper_spill ~walk:Driver.Every_mark_demotes).Driver.order)
+      (spare_walk_order ~spill:Runtime.Operator_keeper_spill ~walk:Keeper_walk_owner.Every_mark_demotes).Keeper_walk_order.order)
 
 (* The walk that resumes a hint calls the spare candidate, which the hint
    does not name, before the runtime that failed; a spare candidate resting
@@ -1149,14 +1156,14 @@ let test_a_marked_own_candidate_stays_ahead_of_the_spare () =
 let test_a_resumed_operator_walk_reaches_the_failed_runtime_after_the_spare () =
   with_spare_lane (fun () ->
     let hint =
-      Driver.For_testing.make_deferred_runtime_lane ~assignment_id:"mine"
+      Keeper_turn_driver.For_testing.make_deferred_runtime_lane ~assignment_id:"mine"
         ~failed_runtime_id:"own_a.wide_model" ~next_runtime_id:"own_b.wide_model"
         ~later_runtime_ids:[] ~failure:(retryable_network_error "own_a failed")
     in
     let resumed () =
-      Driver.resumed_runtime_lane ~keeper_name:"failover-test" ~spill:Runtime.Operator_keeper_spill
+      Keeper_walk_order.resumed_runtime_lane ~keeper_name:"failover-test" ~spill:Runtime.Operator_keeper_spill
         ~now:(Unix.gettimeofday ()) hint
-      |> Driver.resumed_walk_ids
+      |> Keeper_walk_order.resumed_walk_ids
     in
     Alcotest.(check (list string)) "the hint, the spare, then the failed runtime"
       [ "own_b.wide_model"; "spare_c.wide_model"; "own_a.wide_model" ] (resumed ());
@@ -1170,26 +1177,26 @@ let test_a_resumed_operator_walk_reaches_the_failed_runtime_after_the_spare () =
 let test_a_gate_retry_cannot_restore_a_removed_spare () =
   with_spare_lane (fun () ->
     let hint =
-      Driver.restore_deferred_runtime_lane ~assignment_id:"mine"
+      Keeper_walk_order.restore_deferred_runtime_lane ~assignment_id:"mine"
         ~failed_runtime_id:"own_a.wide_model" ~next_runtime_id:"spare_c.wide_model"
         ~later_runtime_ids:[ "own_b.wide_model" ] ~failure:(retryable_network_error "own_a failed")
     in
     let resume () =
-      Driver.resumed_runtime_lane ~keeper_name:"failover-test" ~spill:Runtime.Operator_keeper_spill
+      Keeper_walk_order.resumed_runtime_lane ~keeper_name:"failover-test" ~spill:Runtime.Operator_keeper_spill
         ~now:(Unix.gettimeofday ()) hint
     in
     Alcotest.(check (list string)) "the saved spare leads while admitted"
       [ "spare_c.wide_model"; "own_b.wide_model"; "own_a.wide_model" ]
-      (Driver.resumed_walk_ids (resume ()));
+      (Keeper_walk_order.resumed_walk_ids (resume ()));
     Runtime_config_text.update_runtime_scalar_text runtime_toml_spare_lane
       ~key:"spare" ~runtime_id:None |> Result.get_ok |> reload_runtime_config;
     Alcotest.(check bool) "only the spare setting changed" true
       (Option.is_some (Runtime.get_runtime_by_id "spare_c.wide_model"));
     let resumed = resume () in
     Alcotest.(check (list string)) "the Gate's saved suffix is intact"
-      [ "spare_c.wide_model"; "own_b.wide_model" ] (Driver.deferred_runtime_ids resumed);
+      [ "spare_c.wide_model"; "own_b.wide_model" ] (Keeper_walk_order.deferred_runtime_ids resumed);
     Alcotest.(check (list string)) "only the surviving suffix leads the resumed walk"
-      [ "own_b.wide_model"; "own_a.wide_model" ] (Driver.resumed_walk_ids resumed))
+      [ "own_b.wide_model"; "own_a.wide_model" ] (Keeper_walk_order.resumed_walk_ids resumed))
 
 (* While an own candidate stands ahead of a spare one, an image turn does not
    lead with that spare candidate. *)
@@ -1266,15 +1273,15 @@ let test_a_gate_retry_follows_the_keepers_current_assignment () =
       |> Result.get_ok in
     let frozen = resume () in
     Alcotest.(check (list string)) "no saved candidate survives, failed one stays last"
-      [ "own_b.wide_model"; "own_a.wide_model" ] (Driver.resumed_walk_ids frozen);
+      [ "own_b.wide_model"; "own_a.wide_model" ] (Keeper_walk_order.resumed_walk_ids frozen);
     reload_runtime_config (assign "own_b");
     let changed = resume () in
     Alcotest.(check string) "Gate follows the new assignment" "own_b"
       changed.assignment_id;
     Alcotest.(check (list string)) "old lane still exists but no longer participates"
-      [ "own_b.wide_model" ] (Driver.resumed_walk_ids changed);
+      [ "own_b.wide_model" ] (Keeper_walk_order.resumed_walk_ids changed);
     Alcotest.(check (list string)) "the previously frozen order has not changed"
-      [ "own_b.wide_model"; "own_a.wide_model" ] (Driver.resumed_walk_ids frozen))
+      [ "own_b.wide_model"; "own_a.wide_model" ] (Keeper_walk_order.resumed_walk_ids frozen))
 
 (* The order the forecast shows is the order the walk takes: the declared
    order, demoted only by quota and backpressure. Nothing is remembered from
@@ -1282,14 +1289,14 @@ let test_a_gate_retry_follows_the_keepers_current_assignment () =
 let test_assignment_walk_order_is_the_declared_order () =
   with_runtime_config runtime_toml_with_lane (fun () ->
     let now = Unix.gettimeofday () in
-    match Driver.assignment_walk_order ~spill:Runtime.Own_assignment_only ~walk:(Driver.Fresh_walk_by test_recorder) ~now "resilient" with
+    match Keeper_walk_order.assignment_walk_order ~spill:Runtime.Own_assignment_only ~walk:(Keeper_walk_owner.Fresh_walk_by test_recorder) ~now "resilient" with
     | Error _ -> Alcotest.fail "the lane resolves"
     | Ok walk ->
-      Alcotest.(check string) "the lane" "resilient" walk.Driver.lane_id;
+      Alcotest.(check string) "the lane" "resilient" walk.Keeper_walk_order.lane_id;
       Alcotest.(check (list string)) "as declared"
-        [ "primary.test_model"; "fallback.test_model" ] walk.Driver.declared;
+        [ "primary.test_model"; "fallback.test_model" ] walk.Keeper_walk_order.declared;
       Alcotest.(check (list string)) "the walk is the declared order"
-        [ "primary.test_model"; "fallback.test_model" ] walk.Driver.order)
+        [ "primary.test_model"; "fallback.test_model" ] walk.Keeper_walk_order.order)
 
 (* A head under 429 backpressure walks behind its sibling. The declaration
    does not move; only the order does, and it says so. *)
@@ -1298,19 +1305,19 @@ let test_assignment_walk_order_demotes_a_resting_head () =
     let head = Option.get (Runtime.get_runtime_by_id "primary.test_model") in
     Runtime_candidate_backpressure.note_rate_limit
       ~candidate:head.Runtime_instance.candidate_backpressure ~retry_after:None;
-    match Driver.assignment_walk_order ~spill:Runtime.Own_assignment_only ~walk:(Driver.Fresh_walk_by test_recorder) ~now:(Unix.gettimeofday ()) "resilient" with
+    match Keeper_walk_order.assignment_walk_order ~spill:Runtime.Own_assignment_only ~walk:(Keeper_walk_owner.Fresh_walk_by test_recorder) ~now:(Unix.gettimeofday ()) "resilient" with
     | Error _ -> Alcotest.fail "the lane resolves"
     | Ok walk ->
       Alcotest.(check (list string)) "the declaration is untouched"
-        [ "primary.test_model"; "fallback.test_model" ] walk.Driver.declared;
+        [ "primary.test_model"; "fallback.test_model" ] walk.Keeper_walk_order.declared;
       Alcotest.(check (list string)) "the resting head walks last"
-        [ "fallback.test_model"; "primary.test_model" ] walk.Driver.order)
+        [ "fallback.test_model"; "primary.test_model" ] walk.Keeper_walk_order.order)
 
 let test_assignment_walk_order_refuses_a_missing_assignment () =
   with_runtime_config runtime_toml_with_lane (fun () ->
-    match Driver.assignment_walk_order ~spill:Runtime.Own_assignment_only ~walk:(Driver.Fresh_walk_by test_recorder) ~now:(Unix.gettimeofday ()) "not.configured" with
-    | Error Driver.Assignment_missing -> ()
-    | Error (Driver.Catalog_unavailable _) -> Alcotest.fail "missing, not unavailable"
+    match Keeper_walk_order.assignment_walk_order ~spill:Runtime.Own_assignment_only ~walk:(Keeper_walk_owner.Fresh_walk_by test_recorder) ~now:(Unix.gettimeofday ()) "not.configured" with
+    | Error Keeper_walk_order.Assignment_missing -> ()
+    | Error (Keeper_walk_order.Catalog_unavailable _) -> Alcotest.fail "missing, not unavailable"
     | Ok _ -> Alcotest.fail "an id that names nothing is refused, not walked")
 
 (* A route is a routing label; the binding a turn opens is the lane's entry
@@ -1433,27 +1440,27 @@ let test_lane_spread_by_keeper_rotates_and_composes_with_backpressure () =
      | `Missing | `Unavailable _ -> Alcotest.fail "spread_pool must resolve");
     let now = Unix.gettimeofday () in
     let gamma_walk =
-      Driver.Fresh_walk_by
+      Keeper_walk_owner.Fresh_walk_by
         (Runtime_candidate_backpressure.keeper_recorder ~keeper_name:"gamma")
     in
     let alpha_walk =
-      Driver.Fresh_walk_by
+      Keeper_walk_owner.Fresh_walk_by
         (Runtime_candidate_backpressure.keeper_recorder ~keeper_name:"alpha")
     in
-    (match Driver.assignment_walk_order ~spill:Runtime.Own_assignment_only ~now ~walk:gamma_walk "spread_pool" with
+    (match Keeper_walk_order.assignment_walk_order ~spill:Runtime.Own_assignment_only ~now ~walk:gamma_walk "spread_pool" with
      | Error _ -> Alcotest.fail "gamma walk resolves"
      | Ok walk ->
        Alcotest.(check (list string)) "gamma declared stays declared order"
-         [ "primary.test_model"; "fallback.test_model" ] walk.Driver.declared;
+         [ "primary.test_model"; "fallback.test_model" ] walk.Keeper_walk_order.declared;
        Alcotest.(check (list string)) "gamma starts on primary"
-         [ "primary.test_model"; "fallback.test_model" ] walk.Driver.order);
-    (match Driver.assignment_walk_order ~spill:Runtime.Own_assignment_only ~now ~walk:alpha_walk "spread_pool" with
+         [ "primary.test_model"; "fallback.test_model" ] walk.Keeper_walk_order.order);
+    (match Keeper_walk_order.assignment_walk_order ~spill:Runtime.Own_assignment_only ~now ~walk:alpha_walk "spread_pool" with
      | Error _ -> Alcotest.fail "alpha walk resolves"
      | Ok walk ->
        Alcotest.(check (list string)) "alpha declared stays declared order"
-         [ "primary.test_model"; "fallback.test_model" ] walk.Driver.declared;
+         [ "primary.test_model"; "fallback.test_model" ] walk.Keeper_walk_order.declared;
        Alcotest.(check (list string)) "alpha rotates to fallback first"
-         [ "fallback.test_model"; "primary.test_model" ] walk.Driver.order);
+         [ "fallback.test_model"; "primary.test_model" ] walk.Keeper_walk_order.order);
     Alcotest.(check (option string))
       "entry_runtime_id_of_route without keeper keeps declared head"
       (Some "primary.test_model")
@@ -1462,11 +1469,11 @@ let test_lane_spread_by_keeper_rotates_and_composes_with_backpressure () =
       "entry_runtime_id_of_route rotates for alpha"
       (Some "fallback.test_model")
       (Runtime.entry_runtime_id_of_route ~keeper_name:"alpha" "spread_pool");
-    (match Driver.assignment_walk_rest ~spill:Runtime.Own_assignment_only ~keeper_name:"alpha" ~now "spread_pool" with
-     | Driver.Walk_head_serving { runtime_id } ->
+    (match Keeper_walk_rest.assignment_walk_rest ~spill:Runtime.Own_assignment_only ~keeper_name:"alpha" ~now "spread_pool" with
+     | Keeper_walk_rest.Walk_head_serving { runtime_id } ->
        Alcotest.(check string) "walk rest reports alpha's rotated serving head"
          "fallback.test_model" runtime_id
-     | Driver.Walk_waits_until _ -> Alcotest.fail "healthy spread_pool must serve");
+     | Keeper_walk_rest.Walk_waits_until _ -> Alcotest.fail "healthy spread_pool must serve");
     (match
        Masc.Keeper_context_runtime.resolve_max_context_resolution_for_keeper_route
          ~keeper_name:"alpha" ~requested_override:None ~route:"spread_pool"
@@ -1484,16 +1491,16 @@ let test_lane_spread_by_keeper_rotates_and_composes_with_backpressure () =
     Runtime_candidate_backpressure.note_rate_limit
       ~candidate:fallback_rt.Runtime_instance.candidate_backpressure ~retry_after:None;
     let after_429 = Unix.gettimeofday () in
-    (match Driver.assignment_walk_order ~spill:Runtime.Own_assignment_only ~now:after_429 ~walk:alpha_walk "spread_pool" with
+    (match Keeper_walk_order.assignment_walk_order ~spill:Runtime.Own_assignment_only ~now:after_429 ~walk:alpha_walk "spread_pool" with
      | Error _ -> Alcotest.fail "alpha walk resolves after 429"
      | Ok walk ->
        Alcotest.(check (list string)) "alpha demotes resting fallback behind healthy primary"
-         [ "primary.test_model"; "fallback.test_model" ] walk.Driver.order);
-    (match Driver.assignment_walk_order ~spill:Runtime.Own_assignment_only ~now:after_429 ~walk:gamma_walk "spread_pool" with
+         [ "primary.test_model"; "fallback.test_model" ] walk.Keeper_walk_order.order);
+    (match Keeper_walk_order.assignment_walk_order ~spill:Runtime.Own_assignment_only ~now:after_429 ~walk:gamma_walk "spread_pool" with
      | Error _ -> Alcotest.fail "gamma walk resolves after 429"
      | Ok walk ->
        Alcotest.(check (list string)) "gamma stays on healthy primary"
-         [ "primary.test_model"; "fallback.test_model" ] walk.Driver.order));
+         [ "primary.test_model"; "fallback.test_model" ] walk.Keeper_walk_order.order));
   (* Resumed walks also preserve per-keeper rotation for Retry_of_tried
      candidates rather than collapsing back onto declared candidates[0]. *)
   let spread_three_toml =
@@ -1537,7 +1544,7 @@ max-concurrent = 1
   in
   with_runtime_config spread_three_toml (fun () ->
     let hint =
-      Driver.restore_deferred_runtime_lane
+      Keeper_walk_order.restore_deferred_runtime_lane
         ~assignment_id:"spread_three"
         ~failed_runtime_id:"fallback.test_model"
         ~next_runtime_id:"fallback.test_model"
@@ -1548,22 +1555,22 @@ max-concurrent = 1
     (* keeper-d rotates [primary; fallback; third] -> [third; primary; fallback],
        so Retry_of_tried stays [third; primary] rather than [primary; third]. *)
     let resumed =
-      Driver.resumed_runtime_lane ~spill:Runtime.Own_assignment_only ~keeper_name:"keeper-d" ~now hint
+      Keeper_walk_order.resumed_runtime_lane ~spill:Runtime.Own_assignment_only ~keeper_name:"keeper-d" ~now hint
     in
     Alcotest.(check (list string))
       "resumed walk preserves keeper-d rotation for Retry_of_tried candidates"
       [ "fallback.test_model"; "third.test_model"; "primary.test_model" ]
-      (Driver.resumed_walk_ids resumed);
+      (Keeper_walk_order.resumed_walk_ids resumed);
     let fallback_rt = Option.get (Runtime.get_runtime_by_id "fallback.test_model") in
     Runtime_candidate_backpressure.note_rate_limit
       ~candidate:fallback_rt.Runtime_instance.candidate_backpressure ~retry_after:None;
     let resumed_resting =
-      Driver.resumed_runtime_lane ~spill:Runtime.Own_assignment_only ~keeper_name:"keeper-d" ~now:(Unix.gettimeofday ()) hint
+      Keeper_walk_order.resumed_runtime_lane ~spill:Runtime.Own_assignment_only ~keeper_name:"keeper-d" ~now:(Unix.gettimeofday ()) hint
     in
     Alcotest.(check (list string))
       "resting deferred head promotes keeper-d's rotated Retry_of_tried head"
       [ "third.test_model"; "primary.test_model"; "fallback.test_model" ]
-      (Driver.resumed_walk_ids resumed_resting))
+      (Keeper_walk_order.resumed_walk_ids resumed_resting))
 
 let test_keeper_dispatch_snapshot_detects_lane_order_change () =
   with_runtime_config (runtime_toml_with_spread_lane ~start:"first") (fun () ->
@@ -1616,7 +1623,7 @@ let test_attempt_inference_policy_uses_attempt_runtime () =
   with_runtime_config runtime_toml_thinking_lane (fun () ->
     (* Runtime candidates resolve their own thinking and temperature policy. *)
     let lane_policy =
-      Driver.For_testing.attempt_inference_policy
+      Keeper_turn_driver.For_testing.attempt_inference_policy
         ~runtime_id:"mixed"
         ~fallback_enable_thinking:None
         ()
@@ -1624,13 +1631,13 @@ let test_attempt_inference_policy_uses_attempt_runtime () =
     Alcotest.(check (option bool))
       "lane id has no runtime thinking policy"
       None
-      lane_policy.Driver.attempt_enable_thinking;
+      lane_policy.Keeper_turn_driver.attempt_enable_thinking;
     Alcotest.(check (option bool))
       "lane id has no preserve thinking policy"
       None
-      lane_policy.Driver.attempt_preserve_thinking;
+      lane_policy.Keeper_turn_driver.attempt_preserve_thinking;
     let thinking_policy =
-      Driver.For_testing.attempt_inference_policy
+      Keeper_turn_driver.For_testing.attempt_inference_policy
         ~runtime_id:"thinking.reasoning_big-thinking-true-preserve-thinking-true-temperature-1"
         ~fallback_enable_thinking:(Some false)
         ()
@@ -1638,13 +1645,13 @@ let test_attempt_inference_policy_uses_attempt_runtime () =
     Alcotest.(check (option bool))
       "thinking candidate enables thinking"
       (Some true)
-      thinking_policy.Driver.attempt_enable_thinking;
+      thinking_policy.Keeper_turn_driver.attempt_enable_thinking;
     Alcotest.(check (option bool))
       "thinking candidate preserves thinking when configured"
       (Some true)
-      thinking_policy.Driver.attempt_preserve_thinking;
+      thinking_policy.Keeper_turn_driver.attempt_preserve_thinking;
     let non_thinking_policy =
-      Driver.For_testing.attempt_inference_policy
+      Keeper_turn_driver.For_testing.attempt_inference_policy
         ~runtime_id:"plain.non_reasoning-thinking-false-preserve-thinking-false"
         ~fallback_enable_thinking:(Some true)
         ()
@@ -1652,11 +1659,11 @@ let test_attempt_inference_policy_uses_attempt_runtime () =
     Alcotest.(check (option bool))
       "non-thinking candidate forces thinking off"
       (Some false)
-      non_thinking_policy.Driver.attempt_enable_thinking;
+      non_thinking_policy.Keeper_turn_driver.attempt_enable_thinking;
     Alcotest.(check (option bool))
       "non-thinking candidate disables preserve thinking"
       (Some false)
-      non_thinking_policy.Driver.attempt_preserve_thinking)
+      non_thinking_policy.Keeper_turn_driver.attempt_preserve_thinking)
 
 let advised_catalog =
   {|[[providers]]
@@ -1758,9 +1765,9 @@ let test_a_silent_step_is_sent_what_its_model_recommends () =
          in
          let sent order =
            match
-             Driver.run_named
+             Keeper_turn_driver.run_named
                ~input_source:(Masc.Keeper_request_source.Keeper_history { trace_id })
-               ~raw_trace:None ~walk_owner:Driver.One_shot_walk
+               ~raw_trace:None ~walk_owner:Keeper_walk_owner.One_shot_walk
                ~system_prompt:"You are the runtime failover test Keeper."
                ~runtime_id:order ~keeper_name ~base_path
                ~media_store:(Tool_blob_media_store.of_base_path ~base_path)
@@ -1904,7 +1911,7 @@ let test_prior_checkpoint_appends_current_goal_once () =
     let agent_ref = ref None in
     let current_goal = "current goal" in
     (match
-       Driver.run_named ~input_source:(Masc.Keeper_request_source.Keeper_history { trace_id = prior_checkpoint.session_id }) ~raw_trace:None ~walk_owner:Masc.Keeper_turn_driver.One_shot_walk
+       Keeper_turn_driver.run_named ~input_source:(Masc.Keeper_request_source.Keeper_history { trace_id = prior_checkpoint.session_id }) ~raw_trace:None ~walk_owner:Masc.Keeper_walk_owner.One_shot_walk
          ~system_prompt:"You are the runtime failover test Keeper."
          ~runtime_id:"primary.test_model"
          ~keeper_name:"prior-checkpoint-current-goal"
@@ -1994,7 +2001,7 @@ let test_text_only_lane_has_no_image_candidate () =
          so a degrade floor value can only come from the decision function. No
          candidate in this lane takes images, so that is what it returns. *)
       let decision_for_image =
-        Driver.For_testing.lane_modality_reroute_decision
+        Keeper_turn_driver.For_testing.lane_modality_reroute_decision
           ~checkpoint_messages:[]
           ~initial_messages:[]
           ~goal_blocks:[ image_block ]
@@ -2032,7 +2039,7 @@ let test_run_named_media_degrade_emits_typed_manifest () =
         ~source:((stored_source ~media_type:"audio/wav" "synthetic-audio"))
     in
     ignore
-      (Driver.run_named ~input_source:(Masc.Keeper_request_source.Keeper_history { trace_id = "media-degrade-keeper" }) ~raw_trace:None ~walk_owner:Masc.Keeper_turn_driver.One_shot_walk
+      (Keeper_turn_driver.run_named ~input_source:(Masc.Keeper_request_source.Keeper_history { trace_id = "media-degrade-keeper" }) ~raw_trace:None ~walk_owner:Masc.Keeper_walk_owner.One_shot_walk
          ~system_prompt:"You are the runtime failover test Keeper."
          ~runtime_id:"resilient"
          ~keeper_name:"media-degrade-keeper"
@@ -2045,7 +2052,7 @@ let test_run_named_media_degrade_emits_typed_manifest () =
          ~sw
          ~net:env#net
          ()
-       : (Driver.named_run_result, Agent_core.Error.t) result);
+       : (Keeper_turn_driver.named_run_result, Agent_core.Error.t) result);
     let degraded =
       (* Manifest rows arrive newest-first here; [List.rev] puts them back in
          emission order so the walk takes the first row the run emitted, not
@@ -2704,7 +2711,7 @@ let h5_request_result ?(first_atom = 0) ?to_wire ~runtime ~project messages =
   let to_wire = match to_wire with
     | Some convert -> convert
     | None -> Agent_core.History.to_wire_message test_media_store in
-  Try_provider.For_testing.request_view
+  Keeper_turn_driver_try_provider.For_testing.request_view
     ~provider_config:config
     ~measure_message_bytes:(fun message -> String.length
       (Yojson.Safe.to_string (Agent_core.Checkpoint.message_to_json message)))
@@ -2712,7 +2719,7 @@ let h5_request_result ?(first_atom = 0) ?to_wire ~runtime ~project messages =
     ~front:(Some { Masc.Keeper_carried_front.first_atom
       ; front = Model_input_front.At_atom digest; source = Masc.Keeper_carried_front.Ledger })
     ~accepted:None ~history_digest_at:(Window.atom_opening_digest messages)
-    ~current_turn_results:Try_provider.Current_turn_verbatim ~base_path:""
+    ~current_turn_results:Keeper_carried_range.Current_turn_verbatim ~base_path:""
     ~turn_boundary:(Masc.Keeper_carried_front.Turn_boundary { end_atom = 0 })
     ~materialize:(fun ~pending:_ _ -> Alcotest.fail "verbatim request unexpectedly materialized demotion")
     ~prepare_request_media:project ~to_wire messages
@@ -2738,7 +2745,7 @@ let h5_request_text (messages : Agent_core.Types.message list) =
   List.concat_map (fun (message : Agent_core.Types.message) -> h5_nested_texts message.content) messages
   |> String.concat "\n"
 
-let h5_request_transmitted (view : Try_provider.request_view) =
+let h5_request_transmitted (view : Keeper_request_view.request_view) =
   match view.transmitted with
   | Ok messages -> messages
   | Error error -> Alcotest.fail
@@ -2758,7 +2765,7 @@ let test_h5_request_selected_and_new_tool_media_preserve_canonical_history () =
   Domain_pool_ref.set (Domain_pool.create ~sw ~domain_count:1 env#domain_mgr);
   let owner_domain = Domain.self () in
   Alcotest.(check bool) "CPU preview really uses another domain" true
-    (Try_provider.For_testing.offload_model_input_cpu Domain.self <> owner_domain);
+    (Keeper_turn_driver_try_provider.For_testing.offload_model_input_cpu Domain.self <> owner_domain);
   with_runtime_config runtime_toml_media_lane_with_global_outside (fun () ->
     let runtime = Option.get (Runtime.get_runtime_by_id "primary.text_model") in
     let reads = ref [] in
@@ -2852,7 +2859,7 @@ let test_h5_request_recomputes_mixed_bundle_and_reuses_reading () =
       let calls = ref 0 in
       let prepare_media = h5_preparer ~read:(h5_reader_counting calls ~answer:(Ok h5_fact_document)) () in
       let project = h5_request_projection ~runtime:frozen ~prepare_media in
-      let to_wire = Try_provider.For_testing.memoize_wire_message test_media_store in
+      let to_wire = Keeper_turn_driver_try_provider.For_testing.memoize_wire_message test_media_store in
       let document = message ~role:Agent_core.Types.User [h5_document_block ()] in
       let original = [document] in
       let native = h5_request_result ~runtime:frozen ~project ~to_wire original |> h5_request_ok in
@@ -3613,7 +3620,7 @@ let run_deferred_lane_with_image ~next_runtime_id ~later_runtime_ids =
         blocks
     in
     let deferred_runtime_lane =
-      Driver.For_testing.make_deferred_runtime_lane
+      Keeper_turn_driver.For_testing.make_deferred_runtime_lane
         ~assignment_id:"resilient"
         ~failed_runtime_id:"previous.test_model"
         ~next_runtime_id
@@ -3621,7 +3628,7 @@ let run_deferred_lane_with_image ~next_runtime_id ~later_runtime_ids =
         ~failure:(retryable_network_error "previous cycle failed")
     in
     let result =
-      Driver.run_named ~input_source:(Masc.Keeper_request_source.Keeper_history { trace_id = "deferred-per-candidate" }) ~raw_trace:None ~walk_owner:Masc.Keeper_turn_driver.One_shot_walk
+      Keeper_turn_driver.run_named ~input_source:(Masc.Keeper_request_source.Keeper_history { trace_id = "deferred-per-candidate" }) ~raw_trace:None ~walk_owner:Masc.Keeper_walk_owner.One_shot_walk
         ~system_prompt:"You are the runtime failover test Keeper."
         ~runtime_id:"resilient"
         ~keeper_name:"deferred-per-candidate"
@@ -3638,7 +3645,7 @@ let run_deferred_lane_with_image ~next_runtime_id ~later_runtime_ids =
                 carries_reference message.content) messages ) :: !observed;
           Ok messages)
         ~on_runtime_attempt:(fun attempt ->
-          current_attempt := Some attempt.Driver.runtime_id)
+          current_attempt := Some attempt.Keeper_turn_driver.runtime_id)
         ~runtime_manifest_context:context
         ~runtime_manifest_append:(fun manifest -> manifests := manifest :: !manifests)
         ~deferred_runtime_lane
@@ -3758,7 +3765,7 @@ let run_checkpoint_lane_turn ~history_messages ~on_manifests =
       }
     in
     match
-      Driver.run_named ~input_source:(Masc.Keeper_request_source.Keeper_history { trace_id = checkpoint_lane_keeper }) ~raw_trace:None ~walk_owner:Masc.Keeper_turn_driver.One_shot_walk
+      Keeper_turn_driver.run_named ~input_source:(Masc.Keeper_request_source.Keeper_history { trace_id = checkpoint_lane_keeper }) ~raw_trace:None ~walk_owner:Masc.Keeper_walk_owner.One_shot_walk
         ~system_prompt:"You are the runtime failover test Keeper."
         ~runtime_id:"checkpoint_lane"
         ~keeper_name:checkpoint_lane_keeper
@@ -3896,13 +3903,13 @@ let test_lane_media_reroute_prefers_lane_candidate () =
           }
       in
       match
-        Driver.For_testing.lane_modality_reroute_decision
+        Keeper_turn_driver.For_testing.lane_modality_reroute_decision
           ~checkpoint_messages:[]
           ~initial_messages:[]
           ~goal_blocks:[ image_block ]
           ~first_candidate
           ~candidates:
-            (Driver.For_testing.modality_reroute_candidates ~walk:(Driver.Fresh_walk_by test_recorder)
+            (Keeper_turn_driver.For_testing.modality_reroute_candidates ~walk:(Keeper_walk_owner.Fresh_walk_by test_recorder)
                ~now:(Unix.gettimeofday ())
                ~deferred_runtime_lane:None
                ~first_candidate
@@ -3939,7 +3946,7 @@ let test_lane_media_reroute_stays_in_lane () =
         }
     in
     let candidates remaining_runtimes =
-      Driver.For_testing.modality_reroute_candidates ~walk:(Driver.Fresh_walk_by test_recorder)
+      Keeper_turn_driver.For_testing.modality_reroute_candidates ~walk:(Keeper_walk_owner.Fresh_walk_by test_recorder)
         ~now:(Unix.gettimeofday ())
         ~deferred_runtime_lane:None
         ~first_candidate:head
@@ -3955,7 +3962,7 @@ let test_lane_media_reroute_stays_in_lane () =
       [ "primary.text_model" ]
       (ids text_only_lane);
     (match
-       Driver.For_testing.lane_modality_reroute_decision
+       Keeper_turn_driver.For_testing.lane_modality_reroute_decision
          ~checkpoint_messages:[]
          ~initial_messages:[]
          ~goal_blocks:[ image_block ]
@@ -3971,12 +3978,12 @@ let test_lane_media_reroute_stays_in_lane () =
       "the turn walks its own runtime and nothing outside the lane"
       [ "primary.text_model" ]
       (ids
-         (Driver.For_testing.attempt_runtimes_for_turn
+         (Keeper_turn_driver.For_testing.attempt_runtimes_for_turn
             ~media_walk:
               (Runtime_agent.media_walk ~candidates:text_only_lane [ image_block ])
             ~lane:[ head ]));
     let deferred =
-      Driver.For_testing.make_deferred_runtime_lane
+      Keeper_turn_driver.For_testing.make_deferred_runtime_lane
         ~assignment_id:"resilient"
         ~failed_runtime_id:"primary.text_model"
         ~next_runtime_id:"lanevision.vision_model"
@@ -3987,7 +3994,7 @@ let test_lane_media_reroute_stays_in_lane () =
       "a deferred lane offers no reroute candidates"
       []
       (ids
-         (Driver.For_testing.modality_reroute_candidates ~walk:(Driver.Fresh_walk_by test_recorder)
+         (Keeper_turn_driver.For_testing.modality_reroute_candidates ~walk:(Keeper_walk_owner.Fresh_walk_by test_recorder)
             ~now:(Unix.gettimeofday ())
             ~deferred_runtime_lane:(Some deferred)
             ~first_candidate:head
@@ -4015,7 +4022,7 @@ let test_lane_media_reroute_walks_past_exhausted_candidate () =
         ~scope:(Runtime_instance.quota_scope_of_runtime lanevision);
       let now = Unix.gettimeofday () in
       let candidates_at now =
-        Driver.For_testing.modality_reroute_candidates ~walk:(Driver.Fresh_walk_by test_recorder)
+        Keeper_turn_driver.For_testing.modality_reroute_candidates ~walk:(Keeper_walk_owner.Fresh_walk_by test_recorder)
           ~now
           ~deferred_runtime_lane:None
           ~first_candidate:head
@@ -4033,7 +4040,7 @@ let test_lane_media_reroute_walks_past_exhausted_candidate () =
           }
       in
       (match
-         Driver.For_testing.lane_modality_reroute_decision
+         Keeper_turn_driver.For_testing.lane_modality_reroute_decision
            ~checkpoint_messages:[]
            ~initial_messages:[]
            ~goal_blocks:[ image_block ]
@@ -4065,7 +4072,7 @@ let test_lane_media_reroute_walks_past_exhausted_candidate () =
         ; "lanevision.vision_model"
         ]
         (ids
-           (Driver.For_testing.attempt_runtimes_for_turn
+           (Keeper_turn_driver.For_testing.attempt_runtimes_for_turn
               ~media_walk
               ~lane:[ head; lanevision; backupvision ]));
       let after_the_cap =
@@ -4086,7 +4093,7 @@ let test_lane_media_reroute_walks_past_exhausted_candidate () =
         ; "backupvision.vision_model"
         ]
         (ids
-           (Driver.For_testing.attempt_runtimes_for_turn
+           (Keeper_turn_driver.For_testing.attempt_runtimes_for_turn
               ~media_walk:[ lanevision ]
               ~lane:[ head; lanevision; backupvision ]));
       Alcotest.(check (list string))
@@ -4096,7 +4103,7 @@ let test_lane_media_reroute_walks_past_exhausted_candidate () =
         ; "backupvision.vision_model"
         ]
         (ids
-           (Driver.For_testing.attempt_runtimes_for_turn
+           (Keeper_turn_driver.For_testing.attempt_runtimes_for_turn
               ~media_walk:
                 (Runtime_agent.media_walk ~candidates
                    [ Agent_core.Types.Text "hello" ])
@@ -4131,14 +4138,14 @@ let test_media_turn_starts_from_the_live_walk_head () =
           }
       in
       let candidates =
-        Driver.For_testing.modality_reroute_candidates ~walk:(Driver.Fresh_walk_by test_recorder)
+        Keeper_turn_driver.For_testing.modality_reroute_candidates ~walk:(Keeper_walk_owner.Fresh_walk_by test_recorder)
           ~now:(Unix.gettimeofday ())
           ~deferred_runtime_lane:None
           ~first_candidate:assigned
           ~remaining_runtimes:[ text_only; backupvision ]
       in
       (match
-         Driver.For_testing.lane_modality_reroute_decision
+         Keeper_turn_driver.For_testing.lane_modality_reroute_decision
            ~checkpoint_messages:[]
            ~initial_messages:[]
            ~goal_blocks:[ image_block ]
@@ -4164,7 +4171,7 @@ let test_media_turn_starts_from_the_live_walk_head () =
         ; "primary.text_model"
         ]
         (ids
-           (Driver.For_testing.attempt_runtimes_for_turn
+           (Keeper_turn_driver.For_testing.attempt_runtimes_for_turn
               ~media_walk
               ~lane:[ assigned; text_only; backupvision ]))))
 
@@ -4224,11 +4231,11 @@ let test_image_turn_degrades_while_its_capable_candidate_rests () =
                ; source = (stored_source ~media_type:"image/png" "image")
                }
            in
-           let walk = Driver.Fresh_walk_by test_recorder in
+           let walk = Keeper_walk_owner.Fresh_walk_by test_recorder in
            (* The lane as [run_agent_turn] holds it: the fresh walk's order. *)
            let lane_at now =
-             match Driver.assignment_walk_order ~spill:Runtime.Own_assignment_only ~now ~walk "resilient" with
-             | Ok { Driver.order; _ } -> List.map runtime order
+             match Keeper_walk_order.assignment_walk_order ~spill:Runtime.Own_assignment_only ~now ~walk "resilient" with
+             | Ok { Keeper_walk_order.order; _ } -> List.map runtime order
              | Error _ -> Alcotest.fail "expected the resilient lane"
            in
            let turn_at now =
@@ -4236,7 +4243,7 @@ let test_image_turn_degrades_while_its_capable_candidate_rests () =
              | [] -> Alcotest.fail "expected a non-empty lane"
              | first_candidate :: remaining_runtimes ->
                let candidates =
-                 Driver.For_testing.modality_reroute_candidates
+                 Keeper_turn_driver.For_testing.modality_reroute_candidates
                    ~walk
                    ~now
                    ~deferred_runtime_lane:None
@@ -4244,7 +4251,7 @@ let test_image_turn_degrades_while_its_capable_candidate_rests () =
                    ~remaining_runtimes
                in
                let decision =
-                 Driver.For_testing.lane_modality_reroute_decision
+                 Keeper_turn_driver.For_testing.lane_modality_reroute_decision
                    ~checkpoint_messages:[]
                    ~initial_messages:[]
                    ~goal_blocks:[ image_block ]
@@ -4252,7 +4259,7 @@ let test_image_turn_degrades_while_its_capable_candidate_rests () =
                    ~candidates
                in
                let attempts =
-                 Driver.For_testing.attempt_runtimes_for_turn
+                 Keeper_turn_driver.For_testing.attempt_runtimes_for_turn
                    ~media_walk:(Runtime_agent.media_walk ~candidates [ image_block ])
                    ~lane:(first_candidate :: remaining_runtimes)
                in
@@ -4299,7 +4306,7 @@ let test_attempt_loop_moves_past_payment_required () =
   let attempts = ref [] in
   let events = ref [] in
   let result =
-    Driver.For_testing.attempt_runtime_candidates ~walk_owner:(Driver.Fleet_keeper_turn test_fleet_turn)
+    Keeper_turn_driver.For_testing.attempt_runtime_candidates ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
       ~runtime_id:"resilient"
       ~runtime_id_of:(fun runtime_id -> runtime_id)
       ~emit_runtime_manifest:(emit_manifest_collector events)
@@ -4335,7 +4342,7 @@ let test_attempt_loop_moves_past_payment_required () =
 let test_attempt_loop_moves_past_missing_candidate () =
   let missing_error =
     match
-      Driver.For_testing.resolve_runtime_candidates [ "runtime.definitely-missing" ]
+      Keeper_turn_driver.For_testing.resolve_runtime_candidates [ "runtime.definitely-missing" ]
     with
     | Error e -> e
     | Ok _ -> Alcotest.fail "missing candidate unexpectedly resolved"
@@ -4343,7 +4350,7 @@ let test_attempt_loop_moves_past_missing_candidate () =
   let attempts = ref [] in
   let events = ref [] in
   let result =
-    Driver.For_testing.attempt_runtime_candidates ~walk_owner:(Driver.Fleet_keeper_turn test_fleet_turn)
+    Keeper_turn_driver.For_testing.attempt_runtime_candidates ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
       ~runtime_id:"resilient"
       ~runtime_id_of:(fun runtime_id -> runtime_id)
       ~emit_runtime_manifest:(emit_manifest_collector events)
@@ -4379,15 +4386,15 @@ let continuation_walk ~continuation_runtime_id ~original_attempt candidates =
   let attempts = ref [] in
   let events = ref [] in
   let result =
-    Driver.For_testing.attempt_runtime_candidates
-      ~walk_owner:(Driver.Fleet_keeper_turn test_fleet_turn)
+    Keeper_turn_driver.For_testing.attempt_runtime_candidates
+      ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
       ~runtime_id:"resilient"
       ~runtime_id_of:(fun runtime_id -> runtime_id)
       ~emit_runtime_manifest:(emit_manifest_collector events)
       ~run_attempt:(fun ~idx:_ ~runtime_id candidate ->
         attempts := !attempts @ [ runtime_id ];
         let admitted =
-          Driver.For_testing.official_continuation_admission
+          Keeper_turn_driver.For_testing.official_continuation_admission
             ~continuation_runtime_id:(Some continuation_runtime_id)
             ~attempt_runtime_id:candidate
             ~checkpoint_owner:Runtime_execution.Official_client
@@ -4424,19 +4431,19 @@ let test_continuation_admission_names_other_runtime () =
   in
   Alcotest.(check bool) "another runtime is refused as bound to another runtime" true
     (refusal_of
-       (Driver.For_testing.official_continuation_admission
+       (Keeper_turn_driver.For_testing.official_continuation_admission
           ~continuation_runtime_id:(Some "claude.original_model")
           ~attempt_runtime_id:"codex.other_model"
           ~checkpoint_owner:Runtime_execution.Official_client)
      = Some Keeper_official_client_session_refusal.Continuation_on_other_runtime);
   Alcotest.(check bool) "the original runtime is admitted" true
-    (Driver.For_testing.official_continuation_admission
+    (Keeper_turn_driver.For_testing.official_continuation_admission
        ~continuation_runtime_id:(Some "claude.original_model")
        ~attempt_runtime_id:"claude.original_model"
        ~checkpoint_owner:Runtime_execution.Official_client
      = Ok ());
   Alcotest.(check bool) "a turn without a continuation is admitted" true
-    (Driver.For_testing.official_continuation_admission
+    (Keeper_turn_driver.For_testing.official_continuation_admission
        ~continuation_runtime_id:None
        ~attempt_runtime_id:"codex.other_model"
        ~checkpoint_owner:Runtime_execution.Masc_agent_core
@@ -4445,7 +4452,7 @@ let test_continuation_admission_names_other_runtime () =
     "the original id now running Agent Core is not a refusal the walk passes"
     true
     (refusal_of
-       (Driver.For_testing.official_continuation_admission
+       (Keeper_turn_driver.For_testing.official_continuation_admission
           ~continuation_runtime_id:(Some "claude.original_model")
           ~attempt_runtime_id:"claude.original_model"
           ~checkpoint_owner:Runtime_execution.Masc_agent_core)
@@ -4484,7 +4491,7 @@ let test_runtime_dedupe_preserves_first_occurrence () =
       | None -> Alcotest.failf "missing runtime %s" id
     in
     let deduped =
-      Driver.For_testing.dedupe_runtimes_preserve_order
+      Keeper_turn_driver.For_testing.dedupe_runtimes_preserve_order
         [
           runtime "lanevision.vision_model";
           runtime "lanevision.vision_model";
@@ -4506,7 +4513,7 @@ let test_attempt_loop_stops_on_nonretryable_failure () =
   let attempts = ref [] in
   let events = ref [] in
   let result =
-    Driver.For_testing.attempt_runtime_candidates ~walk_owner:(Driver.Fleet_keeper_turn test_fleet_turn)
+    Keeper_turn_driver.For_testing.attempt_runtime_candidates ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
       ~runtime_id:"resilient"
       ~runtime_id_of:(fun runtime_id -> runtime_id)
       ~emit_runtime_manifest:(emit_manifest_collector events)
@@ -4557,7 +4564,7 @@ let test_attempt_loop_stops_on_nonretryable_failure () =
 let test_failed_lane_receipt_counts_missing_tail () =
   let last_attempt_index = ref None in
   let result =
-    Driver.For_testing.attempt_runtime_candidates ~walk_owner:(Driver.Fleet_keeper_turn test_fleet_turn)
+    Keeper_turn_driver.For_testing.attempt_runtime_candidates ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
       ~runtime_id:"resilient"
       ~runtime_id_of:Fun.id
       ~emit_runtime_manifest:(fun ?status:_ ?decision:_ _ -> ())
@@ -4597,7 +4604,7 @@ let test_attempt_loop_retries_transport_failure_before_checkpoint () =
   let events = ref [] in
   let checkpoint_progress = Progress.create () in
   let result =
-    Driver.For_testing.attempt_runtime_candidates ~walk_owner:(Driver.Fleet_keeper_turn test_fleet_turn)
+    Keeper_turn_driver.For_testing.attempt_runtime_candidates ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
       ~runtime_id:"resilient"
       ~runtime_id_of:(fun runtime_id -> runtime_id)
       ~emit_runtime_manifest:(emit_manifest_collector events)
@@ -4658,7 +4665,7 @@ let test_cross_owner_fallback_returns_winning_runtime_authority () =
     let primary = runtime "codex.codex" in
     let fallback = runtime "primary.test_model" in
     let result =
-      Driver.For_testing.attempt_runtime_candidates ~walk_owner:(Driver.Fleet_keeper_turn test_fleet_turn)
+      Keeper_turn_driver.For_testing.attempt_runtime_candidates ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
         ~runtime_id:"checkpoint_lane"
         ~runtime_id_of:(fun (runtime : Runtime_instance.t) -> runtime.id)
         ~emit_runtime_manifest:(fun ?status:_ ?decision:_ _ -> ())
@@ -4666,14 +4673,14 @@ let test_cross_owner_fallback_returns_winning_runtime_authority () =
           if String.equal runtime_id primary.id
           then
             attempt_without_effect
-              (Driver.For_testing.selected_runtime_result
+              (Keeper_turn_driver.For_testing.selected_runtime_result
                  ~official_client_settlement:(native_settlement_fixture primary.id)
                  runtime ~lane_attempt_index:idx
                  (Error (retryable_network_error "primary failed")))
               None
           else
             attempt_without_effect
-              (Driver.For_testing.selected_runtime_result
+              (Keeper_turn_driver.For_testing.selected_runtime_result
                  runtime
                  ~lane_attempt_index:idx
                  (Ok (completed_run_result ())))
@@ -4691,7 +4698,7 @@ let test_cross_owner_fallback_returns_winning_runtime_authority () =
       Alcotest.(check string)
         "selected runtime id"
         "primary.test_model"
-        selected.Driver.selected_runtime_id;
+        selected.Keeper_turn_driver.selected_runtime_id;
       Alcotest.(check int)
         "selected context window"
         (Runtime_instance.max_context_of_runtime fallback)
@@ -4714,13 +4721,13 @@ let test_first_candidate_success_keeps_lane_attempt_index_zero () =
       | None -> Alcotest.fail "missing runtime codex.codex"
     in
     let result =
-      Driver.For_testing.attempt_runtime_candidates ~walk_owner:(Driver.Fleet_keeper_turn test_fleet_turn)
+      Keeper_turn_driver.For_testing.attempt_runtime_candidates ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
         ~runtime_id:"checkpoint_lane"
         ~runtime_id_of:(fun (runtime : Runtime_instance.t) -> runtime.id)
         ~emit_runtime_manifest:(fun ?status:_ ?decision:_ _ -> ())
         ~run_attempt:(fun ~idx ~runtime_id:_ (runtime : Runtime_instance.t) ->
           attempt_without_effect
-            (Driver.For_testing.selected_runtime_result
+            (Keeper_turn_driver.For_testing.selected_runtime_result
                ~official_client_settlement:(native_settlement_fixture runtime.id)
                runtime
                ~lane_attempt_index:idx
@@ -4739,7 +4746,7 @@ let test_first_candidate_success_keeps_lane_attempt_index_zero () =
       Alcotest.(check int)
         "no rotation: lane_attempt_index stays 0"
         0
-        selected.Driver.lane_attempt_index)
+        selected.Keeper_turn_driver.lane_attempt_index)
 
 let test_official_protocol_time () =
   let module Attempt = Masc.Keeper_official_client_attempt in
@@ -4777,11 +4784,11 @@ let test_preparation_marker_requires_no_prior_dispatch () =
   let module Internal = Keeper_internal_error in
   let error = Internal.guidance_preparation_unavailable ~field:"managed.guidance" "missing asset" in
   let run ?(probe = false) first =
-    Driver.For_testing.attempt_runtime_candidates ~walk_owner:(Driver.Fleet_keeper_turn test_fleet_turn)
+    Keeper_turn_driver.For_testing.attempt_runtime_candidates ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
       ~runtime_id:"preparation" ~runtime_id_of:Fun.id
       ~emit_runtime_manifest:(fun ?status:_ ?decision:_ _ -> ())
       ~composed_request_of:(fun ~attempt ->
-        if probe && attempt = 0 then Driver.Scope_probe_only else Driver.Not_composed)
+        if probe && attempt = 0 then Keeper_lane_walk.Scope_probe_only else Keeper_lane_walk.Not_composed)
       ~run_attempt:(fun ~idx:_ ~runtime_id _ ->
         if String.equal runtime_id "entered" then
           let cause =
@@ -4845,18 +4852,18 @@ let test_attempt_loop_retries_provider_wire_failure_same_turn () =
     Agent_core.Error.Provider
       (Llm_provider.Error.ProviderWireError
          { provider = "test-provider"
-         ; format = Llm_provider.Http_client.Sse
-         ; kind = Llm_provider.Http_client.Malformed_payload
+         ; format = Llm_provider.Http_error.Sse
+         ; kind = Llm_provider.Http_error.Malformed_payload
          ; detail = "malformed SSE payload"
          })
   in
   let result =
-    Driver.For_testing.attempt_runtime_candidates ~walk_owner:(Driver.Fleet_keeper_turn test_fleet_turn)
+    Keeper_turn_driver.For_testing.attempt_runtime_candidates ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
       ~runtime_id:"resilient"
       ~runtime_id_of:(fun runtime_id -> runtime_id)
       ~emit_runtime_manifest:(emit_manifest_collector events)
       ~retry_deferral:
-        { Driver.continuation = Driver.Restart_cycle
+        { Keeper_lane_walk.continuation = Keeper_lane_walk.Restart_cycle
         ; on_deferred = (fun _ -> incr deferred)
         }
       ~run_attempt:(fun ~idx:_ ~runtime_id candidate ->
@@ -4893,9 +4900,9 @@ let check_effect_disposition_blocks_same_turn_retry label effect_disposition =
   let attempts = ref [] in
   let deferred = ref [] in
   let result =
-    Driver.For_testing.attempt_runtime_candidates ~walk_owner:(Driver.Fleet_keeper_turn test_fleet_turn)
+    Keeper_turn_driver.For_testing.attempt_runtime_candidates ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
       ~allow_retry:(fun ~runtime_id:_ ~attempt:_ _ -> true)
-      ~retry_deferral:(collecting_deferral Driver.Restart_cycle deferred)
+      ~retry_deferral:(collecting_deferral Keeper_lane_walk.Restart_cycle deferred)
       ~runtime_id:"primary.test_model"
       ~runtime_id_of:Fun.id
       ~emit_runtime_manifest:(fun ?status:_ ?decision:_ _ -> ())
@@ -4914,9 +4921,9 @@ let check_effect_disposition_blocks_same_turn_retry label effect_disposition =
   in
   (match result with
    | Error error ->
-     (match Driver.classify_masc_internal_error error with
+     (match Keeper_turn_driver.classify_masc_internal_error error with
       | Some
-          (Driver.Provider_attempt_effect_fenced
+          (Keeper_turn_driver.Provider_attempt_effect_fenced
              { runtime_id = "primary.test_model"
              ; effect_disposition = observed
              ; cause
@@ -4936,7 +4943,7 @@ let check_effect_disposition_blocks_same_turn_retry label effect_disposition =
         Alcotest.failf
           "%s returned wrong typed failure %s"
           label
-          (Driver.kind_of_masc_internal_error other)
+          (Keeper_turn_driver.kind_of_masc_internal_error other)
       | None -> Alcotest.failf "%s dropped the typed effect fence" label)
    | Ok _ -> Alcotest.failf "%s unexpectedly succeeded" label);
   Alcotest.(check (list string))
@@ -4965,8 +4972,8 @@ let test_attempt_loop_fails_closed_without_effect_observation () =
 let check_fence_resumes_on_the_failed_path label effect_disposition ~resumed =
   let deferred = ref [] in
   let result =
-    Driver.For_testing.attempt_runtime_candidates
-      ~walk_owner:(Driver.Fleet_keeper_turn test_fleet_turn)
+    Keeper_turn_driver.For_testing.attempt_runtime_candidates
+      ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
       ~allow_retry:(fun ~runtime_id:_ ~attempt:_ _ -> true)
       ~tool_results_saved:(fun () -> true)
       ~retry_deferral:(collecting_deferral resume_chat_operation deferred)
@@ -4982,8 +4989,8 @@ let check_fence_resumes_on_the_failed_path label effect_disposition ~resumed =
   in
   (match result with
    | Error error ->
-     (match Driver.classify_masc_internal_error error with
-      | Some (Driver.Provider_attempt_effect_fenced _) -> ()
+     (match Keeper_turn_driver.classify_masc_internal_error error with
+      | Some (Keeper_turn_driver.Provider_attempt_effect_fenced _) -> ()
       | Some _ | None ->
         Alcotest.failf "%s lost the typed effect fence" label)
    | Ok _ -> Alcotest.failf "%s unexpectedly succeeded" label);
@@ -4992,7 +4999,7 @@ let check_fence_resumes_on_the_failed_path label effect_disposition ~resumed =
     Alcotest.(check string)
       (label ^ " resumes on the candidate it failed on")
       "primary.test_model"
-      hint.Driver.next_runtime_id
+      hint.Keeper_walk_order.next_runtime_id
   | false, [] -> ()
   | true, hints ->
     Alcotest.failf "%s deferred %d times, expected once" label (List.length hints)
@@ -5027,12 +5034,12 @@ let check_stalled_turn_takes_one_way ~start ~label ~tool_results_saved ~error
   let start =
     match start with
     | Ran_admitted_input ->
-      Driver.From_admitted_input { on_input_restart = (fun () -> incr restarts; true) }
-    | Resumed_runtime_retry -> Driver.From_runtime_retry
-    | Resumed_other_continuation -> Driver.From_other_continuation
+      Keeper_lane_walk.From_admitted_input { on_input_restart = (fun () -> incr restarts; true) }
+    | Resumed_runtime_retry -> Keeper_lane_walk.From_runtime_retry
+    | Resumed_other_continuation -> Keeper_lane_walk.From_other_continuation
   in
   let continuation =
-    Driver.Resume_operation_checkpoint
+    Keeper_lane_walk.Resume_operation_checkpoint
       { operation_id =
           (match Keeper_operation_id.of_string "kmsg-walk-under-test" with
            | Ok operation_id -> operation_id
@@ -5041,8 +5048,8 @@ let check_stalled_turn_takes_one_way ~start ~label ~tool_results_saved ~error
       }
   in
   let _ =
-    Driver.For_testing.attempt_runtime_candidates
-      ~walk_owner:(Driver.Fleet_keeper_turn test_fleet_turn)
+    Keeper_turn_driver.For_testing.attempt_runtime_candidates
+      ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
       ~allow_retry:(fun ~runtime_id:_ ~attempt:_ _ -> true)
       ~tool_results_saved:(fun () -> tool_results_saved)
       ~retry_deferral:(collecting_deferral continuation deferred)
@@ -5101,7 +5108,7 @@ let test_a_resumed_retry_whose_request_was_not_sent_waits_on_its_checkpoint () =
       (Agent_core.Error.Api
          (Agent_core.Retry.Connect_failed
             { message = "failed to resolve hostname"
-            ; kind = Llm_provider.Http_client.Dns_failure
+            ; kind = Llm_provider.Http_error.Dns_failure
             }))
     ~effect_disposition:Masc.Keeper_provider_attempt_effect.No_effect_observed
     ~expected_resumes:1
@@ -5130,7 +5137,7 @@ let test_another_continuation_whose_request_was_not_sent_does_not_wait () =
       (Agent_core.Error.Api
          (Agent_core.Retry.Connect_failed
             { message = "failed to resolve hostname"
-            ; kind = Llm_provider.Http_client.Dns_failure
+            ; kind = Llm_provider.Http_error.Dns_failure
             }))
     ~effect_disposition:Masc.Keeper_provider_attempt_effect.No_effect_observed
     ~expected_resumes:0
@@ -5164,8 +5171,8 @@ let test_no_effect_observed_and_account_busy_rotate_to_backup () =
      candidate #2 without fencing. *)
   let attempts = ref [] in
   let result =
-    Driver.For_testing.attempt_runtime_candidates
-      ~walk_owner:(Driver.Fleet_keeper_turn test_fleet_turn)
+    Keeper_turn_driver.For_testing.attempt_runtime_candidates
+      ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
       ~runtime_id:"resilient"
       ~runtime_id_of:Fun.id
       ~emit_runtime_manifest:(fun ?status:_ ?decision:_ _ -> ())
@@ -5201,7 +5208,7 @@ let test_no_effect_observed_and_account_busy_rotate_to_backup () =
 
 let test_effect_fence_outranks_an_earlier_overflow () =
   let result =
-    Driver.For_testing.attempt_runtime_candidates ~walk_owner:(Driver.Fleet_keeper_turn test_fleet_turn)
+    Keeper_turn_driver.For_testing.attempt_runtime_candidates ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
       ~runtime_id:"resilient"
       ~runtime_id_of:Fun.id
       ~emit_runtime_manifest:(fun ?status:_ ?decision:_ _ -> ())
@@ -5224,9 +5231,9 @@ let test_effect_fence_outranks_an_earlier_overflow () =
   in
   match result with
   | Error error ->
-    (match Driver.classify_masc_internal_error error with
+    (match Keeper_turn_driver.classify_masc_internal_error error with
      | Some
-         (Driver.Provider_attempt_effect_fenced
+         (Keeper_turn_driver.Provider_attempt_effect_fenced
             { runtime_id = "effect-owner.test_model"
             ; effect_disposition =
                 Masc.Keeper_provider_attempt_effect.Effect_attempted
@@ -5236,7 +5243,7 @@ let test_effect_fence_outranks_an_earlier_overflow () =
      | Some other ->
        Alcotest.failf
          "later effect fence was replaced by %s"
-         (Driver.kind_of_masc_internal_error other)
+         (Keeper_turn_driver.kind_of_masc_internal_error other)
      | None -> Alcotest.fail "later effect fence was replaced by the first overflow")
   | Ok _ -> Alcotest.fail "effect-fenced lane unexpectedly succeeded"
 
@@ -5247,7 +5254,7 @@ let test_attempt_loop_blocks_no_progress_when_gate_denies () =
   let checkpoint_after_primary = checkpoint_with_session_id "after-primary" in
   let primary_error = accept_empty_no_progress_error "primary.test_model" in
   let result =
-    Driver.For_testing.attempt_runtime_candidates ~walk_owner:(Driver.Fleet_keeper_turn test_fleet_turn)
+    Keeper_turn_driver.For_testing.attempt_runtime_candidates ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
       ~runtime_id:"resilient"
       ~runtime_id_of:(fun runtime_id -> runtime_id)
       ~emit_runtime_manifest:(emit_manifest_collector events)
@@ -5255,7 +5262,7 @@ let test_attempt_loop_blocks_no_progress_when_gate_denies () =
         gate_calls
         := ( runtime_id,
              attempt,
-             Driver.For_testing.accept_no_progress_should_try_next error )
+             Keeper_turn_driver.For_testing.accept_no_progress_should_try_next error )
            :: !gate_calls;
         false)
       ~run_attempt:(fun ~idx:_ ~runtime_id candidate ->
@@ -5304,11 +5311,11 @@ let test_attempt_loop_blocks_no_progress_when_gate_denies () =
     (List.map (fun (event, _, _) -> event_name event) events)
 
 let accept_no_progress_error ~response_shape ~stop_reason scope =
-  Driver.core_error_of_masc_internal_error
-    (Driver.Accept_rejected
+  Keeper_turn_driver.core_error_of_masc_internal_error
+    (Keeper_turn_driver.Accept_rejected
        { scope
        ; model = Some "runtime"
-       ; reason_kind = Some Driver.Accept_no_usable_progress
+       ; reason_kind = Some Keeper_turn_driver.Accept_no_usable_progress
        ; response_shape
        ; stop_reason
        ; reason = "no usable progress"
@@ -5319,15 +5326,15 @@ let accept_no_progress_error ~response_shape ~stop_reason scope =
 let no_progress_heads =
   [ ( "empty"
     , accept_no_progress_error
-        ~response_shape:(Some Driver.Accept_response_empty)
+        ~response_shape:(Some Keeper_turn_driver.Accept_response_empty)
         ~stop_reason:None )
   ; ( "thinking only"
     , accept_no_progress_error
-        ~response_shape:(Some Driver.Accept_response_thinking_only)
+        ~response_shape:(Some Keeper_turn_driver.Accept_response_thinking_only)
         ~stop_reason:None )
   ; ( "truncated"
     , accept_no_progress_error
-        ~response_shape:(Some Driver.Accept_response_blank_text_only)
+        ~response_shape:(Some Keeper_turn_driver.Accept_response_blank_text_only)
         ~stop_reason:(Some Agent_core.Types.MaxTokens) )
   ]
 
@@ -5348,12 +5355,12 @@ let test_attempt_loop_moves_past_no_progress_by_default () =
        Alcotest.(check bool)
          (shape ^ " is a no-progress answer")
          true
-         (Driver.For_testing.accept_no_progress_should_try_next
+         (Keeper_turn_driver.For_testing.accept_no_progress_should_try_next
             (head_error "primary.test_model"));
        let attempts = ref [] in
        let events = ref [] in
        let result =
-         Driver.For_testing.attempt_runtime_candidates ~walk_owner:(Driver.Fleet_keeper_turn test_fleet_turn)
+         Keeper_turn_driver.For_testing.attempt_runtime_candidates ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
            ~runtime_id:"resilient"
            ~runtime_id_of:(fun runtime_id -> runtime_id)
            ~emit_runtime_manifest:(emit_manifest_collector events)
@@ -5388,7 +5395,7 @@ let test_attempt_loop_does_not_gate_network_retry () =
   let gate_called = ref false in
   let events = ref [] in
   let result =
-    Driver.For_testing.attempt_runtime_candidates ~walk_owner:(Driver.Fleet_keeper_turn test_fleet_turn)
+    Keeper_turn_driver.For_testing.attempt_runtime_candidates ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
       ~runtime_id:"resilient"
       ~runtime_id_of:(fun runtime_id -> runtime_id)
       ~emit_runtime_manifest:(emit_manifest_collector events)
@@ -5431,9 +5438,9 @@ let test_attempt_loop_does_not_gate_network_retry () =
    the Api.RateLimited variant returned by the real provider path. *)
 let rate_limit_error_from_a_429 ?(retry_after_header = None) ~body () =
   Agent_core.Provider_failure_attribution.core_error_of_http_error
-    (Llm_provider.Http_client.HttpError
+    (Llm_provider.Http_error.HttpError
        { code = 429
-       ; body = Llm_provider.Http_client.Received body
+       ; body = Llm_provider.Http_error.Received body
        ; retry_after_header
        })
 ;;
@@ -5451,12 +5458,12 @@ let backpressure_order runtime_ids =
   match runtime_ids with
   | [] -> []
   | next_runtime_id :: later_runtime_ids ->
-    let hint = Driver.For_testing.make_deferred_runtime_lane
+    let hint = Keeper_turn_driver.For_testing.make_deferred_runtime_lane
       ~assignment_id:"quota_lane" ~failed_runtime_id:"previous.test_model"
       ~next_runtime_id ~later_runtime_ids
       ~failure:(retryable_network_error "previous attempt") in
-    Driver.resumed_runtime_lane ~spill:Runtime.Own_assignment_only ~now:(Unix.gettimeofday ()) hint
-    |> Driver.resumed_walk_ids
+    Keeper_walk_order.resumed_runtime_lane ~spill:Runtime.Own_assignment_only ~now:(Unix.gettimeofday ()) hint
+    |> Keeper_walk_order.resumed_walk_ids
     |> List.filter (fun id -> List.mem id runtime_ids)
 ;;
 
@@ -5465,7 +5472,7 @@ let test_http_429_preserves_unknown_scope_and_fallback () =
     Runtime_quota_window.reset_for_testing ();
     Fun.protect ~finally:Runtime_quota_window.reset_for_testing (fun () ->
       let attempts = ref [] in
-      let result = Driver.For_testing.attempt_runtime_candidates ~walk_owner:(Driver.Fleet_keeper_turn test_fleet_turn)
+      let result = Keeper_turn_driver.For_testing.attempt_runtime_candidates ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
         ~runtime_id:"quota_lane" ~runtime_id_of:Fun.id
         ~emit_runtime_manifest:(fun ?status:_ ?decision:_ _ -> ())
         ~run_attempt:(fun ~idx:_ ~runtime_id _ ->
@@ -5515,7 +5522,7 @@ let test_rate_limit_order_never_excludes_and_success_clears () =
     Alcotest.(check (list string)) "all observed candidates remain in declared order"
       ids (backpressure_order ids);
     let attempts = ref [] in
-    let result = Driver.For_testing.attempt_runtime_candidates ~walk_owner:(Driver.Fleet_keeper_turn test_fleet_turn)
+    let result = Keeper_turn_driver.For_testing.attempt_runtime_candidates ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
       ~runtime_id:"quota_lane" ~runtime_id_of:Fun.id
       ~emit_runtime_manifest:(fun ?status:_ ?decision:_ _ -> ())
       ~run_attempt:(fun ~idx:_ ~runtime_id _ ->
@@ -5557,7 +5564,7 @@ let reset_quota_lane_rests () =
 
 let quota_lane_suffix ?(failure = retryable_network_error "previous attempt") = function
   | next_runtime_id :: later_runtime_ids ->
-    Driver.For_testing.make_deferred_runtime_lane
+    Keeper_turn_driver.For_testing.make_deferred_runtime_lane
       ~assignment_id:"quota_lane" ~failed_runtime_id:"previous.test_model"
       ~next_runtime_id ~later_runtime_ids ~failure
   | [] -> Alcotest.fail "a deferred suffix names at least one path"
@@ -5570,8 +5577,8 @@ let rate_limited_route =
 
 let describe_dispatch ~now = function
   | None -> "no provider wait"
-  | Some (Driver.Dispatch_now { runtime_id }) -> "dispatch " ^ runtime_id
-  | Some (Driver.Wait_until { release_at; waiting_on; basis = _ }) ->
+  | Some (Keeper_walk_rest.Dispatch_now { runtime_id }) -> "dispatch " ^ runtime_id
+  | Some (Keeper_walk_rest.Wait_until { release_at; waiting_on; basis = _ }) ->
     Printf.sprintf "wait %.0fs for %s" (release_at -. now) waiting_on
 ;;
 
@@ -5601,7 +5608,7 @@ let attempt_failure : Runtime_candidate_backpressure.attempt_failure option Alco
 let walk_once ?provider_answered ?read_usage_after_account_refusal ?on_attempt_error
     ?(emit_runtime_manifest = fun ?status:_ ?decision:_ _ -> ()) outcomes
     ids =
-  Driver.For_testing.attempt_runtime_candidates ~walk_owner:(Driver.Fleet_keeper_turn test_fleet_turn)
+  Keeper_turn_driver.For_testing.attempt_runtime_candidates ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
     ?provider_answered
     ?read_usage_after_account_refusal
     ?on_attempt_error
@@ -5681,9 +5688,9 @@ let test_failed_attempts_demote_until_the_candidate_answers () =
       let now = Unix.gettimeofday () in
       List.iter
         (fun id ->
-           match Driver.path_rest ~now id with
-           | Driver.Path_serving -> ()
-           | Driver.Path_resting _ -> Alcotest.failf "%s: a failed attempt made the path rest" id)
+           match Keeper_walk_rest.path_rest ~now id with
+           | Keeper_walk_rest.Path_serving -> ()
+           | Keeper_walk_rest.Path_resting _ -> Alcotest.failf "%s: a failed attempt made the path rest" id)
         ["shared_a.test_model"; "shared_b.test_model"];
       let (_ : (unit, Agent_core.Error.t) result) =
         walk_once
@@ -5731,9 +5738,9 @@ let test_a_529_head_is_demoted_and_the_walk_moves_on () =
         [ next; "other.test_model"; head ]
         (backpressure_order ids);
       let now = Unix.gettimeofday () in
-      (match Driver.path_rest ~now head with
-       | Driver.Path_serving -> ()
-       | Driver.Path_resting _ -> Alcotest.fail "a 529 made the path rest instead of demoting it");
+      (match Keeper_walk_rest.path_rest ~now head with
+       | Keeper_walk_rest.Path_serving -> ()
+       | Keeper_walk_rest.Path_resting _ -> Alcotest.fail "a 529 made the path rest instead of demoting it");
       let overloaded_route =
         Keeper_runtime_failure_route.route_of_error
           ~boundary:Keeper_runtime_failure_route.Agent_core_execution
@@ -5742,7 +5749,7 @@ let test_a_529_head_is_demoted_and_the_walk_moves_on () =
       Alcotest.(check string) "a 529 on the last candidate keeps the cadence, not a capacity wait"
         "no provider wait"
         (describe_dispatch ~now
-           (Driver.next_dispatch_after_failure ~spill:Runtime.Own_assignment_only ~now ~route:overloaded_route
+           (Keeper_walk_rest.next_dispatch_after_failure ~spill:Runtime.Own_assignment_only ~now ~route:overloaded_route
               ~assignment_id:"quota_lane" None))))
 ;;
 
@@ -5799,9 +5806,9 @@ let test_access_refusal_rotates_this_turn_and_the_next_turn_tries_the_head () =
            let access_refusal =
              Agent_core.Provider_failure_attribution.core_error_of_http_error
                ~provider:"candidate-access-fixture"
-               (Llm_provider.Http_client.HttpError
+               (Llm_provider.Http_error.HttpError
                   { code
-                  ; body = Llm_provider.Http_client.Received "arbitrary provider denial"
+                  ; body = Llm_provider.Http_error.Received "arbitrary provider denial"
                   ; retry_after_header = None
                   })
            in
@@ -5874,9 +5881,9 @@ let kimi_usages_body ~five_hour_used ~five_hour_reset =
 let kimi_account_refusal () =
   Agent_core.Provider_failure_attribution.core_error_of_http_error
     ~provider:"kimi_coding"
-    (Llm_provider.Http_client.HttpError
+    (Llm_provider.Http_error.HttpError
        { code = 403
-       ; body = Llm_provider.Http_client.Received kimi_usage_limit_403_body
+       ; body = Llm_provider.Http_error.Received kimi_usage_limit_403_body
        ; retry_after_header = None
        })
 ;;
@@ -6008,8 +6015,8 @@ let test_a_403_with_spent_window_promotes_before_report_and_deferral () =
     let reported = ref None and release = ref None in
     let deferred = ref false in
     let result =
-      Driver.For_testing.attempt_runtime_candidates
-        ~walk_owner:(Driver.Fleet_keeper_turn test_fleet_turn)
+      Keeper_turn_driver.For_testing.attempt_runtime_candidates
+        ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
         ~runtime_id:"quota_lane"
         ~runtime_id_of:Fun.id
         ~emit_runtime_manifest:(fun ?status:_ ?decision:_ _ -> ())
@@ -6020,7 +6027,7 @@ let test_a_403_with_spent_window_promotes_before_report_and_deferral () =
           reported := Some err)
         ~tool_results_saved:(fun () -> true)
         ~retry_deferral:
-          { Driver.continuation = resume_chat_operation
+          { Keeper_lane_walk.continuation = resume_chat_operation
           ; on_deferred = (fun _ -> deferred := true)
           }
         ~run_attempt:(fun ~idx:_ ~runtime_id:_ _ ->
@@ -6083,9 +6090,9 @@ let ollama_session_limit_429_body =
 let ollama_rate_limit ?retry_after_header () =
   Agent_core.Provider_failure_attribution.core_error_of_http_error
     ~provider:"ollama_cloud"
-    (Llm_provider.Http_client.HttpError
+    (Llm_provider.Http_error.HttpError
        { code = 429
-       ; body = Llm_provider.Http_client.Received ollama_session_limit_429_body
+       ; body = Llm_provider.Http_error.Received ollama_session_limit_429_body
        ; retry_after_header
        })
 ;;
@@ -6135,15 +6142,15 @@ let test_a_429_without_a_wait_and_a_spent_window_rests_until_its_reset () =
       Alcotest.(check (option (float 0.0))) "the scope rests until the spent window resets"
         (Some resets_at)
         (Runtime_quota_window.active_until ~scope:refused_scope ~now);
-      match Driver.path_rest ~now refused with
-      | Driver.Path_resting { release_at; release_basis } ->
+      match Keeper_walk_rest.path_rest ~now refused with
+      | Keeper_walk_rest.Path_resting { release_at; release_basis } ->
         Alcotest.(check (float 0.0)) "the path rests until the reset, not the throttle floor"
           resets_at release_at;
         Alcotest.(check bool) "the reset the read found is the provider's" true
           (match release_basis with
-           | Driver.Stated_by_provider -> true
-           | Driver.Bounded_by_masc -> false)
-      | Driver.Path_serving -> Alcotest.fail "the refused path serves again")
+           | Keeper_walk_rest.Stated_by_provider -> true
+           | Keeper_walk_rest.Bounded_by_masc -> false)
+      | Keeper_walk_rest.Path_serving -> Alcotest.fail "the refused path serves again")
 ;;
 
 let test_a_429_without_a_wait_and_headroom_rests_only_the_floor () =
@@ -6154,14 +6161,14 @@ let test_a_429_without_a_wait_and_headroom_rests_only_the_floor () =
       Alcotest.(check int) "the usage endpoint is read" 1 (List.length fetched);
       Alcotest.(check bool) "a throttle with headroom is not a spent quota" false
         (Runtime_quota_window.is_exhausted ~scope:refused_scope ~now);
-      match Driver.path_rest ~now refused with
-      | Driver.Path_resting { release_at; release_basis = _ } ->
+      match Keeper_walk_rest.path_rest ~now refused with
+      | Keeper_walk_rest.Path_resting { release_at; release_basis = _ } ->
         Alcotest.(check bool) "the path rests the throttle floor" true
           (Float.compare
              release_at
              (now +. Env_config_keeper.KeeperKeepalive.rate_limit_backoff_floor_sec)
            <= 0)
-      | Driver.Path_serving -> Alcotest.fail "a throttled path serves at once")
+      | Keeper_walk_rest.Path_serving -> Alcotest.fail "a throttled path serves at once")
 ;;
 
 (* Who set a path's release is read from the rest that ends last, because
@@ -6171,8 +6178,8 @@ let test_a_429_without_a_wait_and_headroom_rests_only_the_floor () =
 let test_the_rest_that_ends_last_names_who_set_the_release () =
   let cap = Env_config_keeper.KeeperKeepalive.rate_limit_backoff_cap_sec () in
   let basis_name = function
-    | Driver.Stated_by_provider -> "stated_by_provider"
-    | Driver.Bounded_by_masc -> "bounded_by_masc"
+    | Keeper_walk_rest.Stated_by_provider -> "stated_by_provider"
+    | Keeper_walk_rest.Bounded_by_masc -> "bounded_by_masc"
   in
   List.iter
     (fun (stated_sec, expected, label) ->
@@ -6185,15 +6192,15 @@ let test_the_rest_that_ends_last_names_who_set_the_release () =
              ~candidate:runtime.candidate_backpressure ~retry_after:(Some stated_sec);
            Runtime_quota_window.note_observed_exhausted ~source:Runtime_quota_window.Provider_quota_refused
              ~scope:(Option.get (Runtime.quota_scope_of_runtime_id id));
-           match Driver.path_rest ~now:(Unix.gettimeofday ()) id with
-           | Driver.Path_resting { release_basis; release_at = _ } ->
+           match Keeper_walk_rest.path_rest ~now:(Unix.gettimeofday ()) id with
+           | Keeper_walk_rest.Path_resting { release_basis; release_at = _ } ->
              Alcotest.(check string) label (basis_name expected) (basis_name release_basis)
-           | Driver.Path_serving -> Alcotest.failf "%s: the path serves" label)))
+           | Keeper_walk_rest.Path_serving -> Alcotest.failf "%s: the path serves" label)))
     [ ( cap +. 3600.0
-      , Driver.Stated_by_provider
+      , Keeper_walk_rest.Stated_by_provider
       , "a stated wait past the cap: the provider set the release" )
     ; ( cap /. 2.0
-      , Driver.Bounded_by_masc
+      , Keeper_walk_rest.Bounded_by_masc
       , "a stated wait inside the cap: MASC bounded the release" )
     ]
 ;;
@@ -6238,8 +6245,8 @@ let zai_spent_five_hour_body_without_reset =
 let glm_spent_window_refusal () =
   Agent_core.Provider_failure_attribution.core_error_of_http_error
     ~provider:"glm-coding"
-    (Llm_provider.Http_client.ProviderFailure
-       { kind = Llm_provider.Http_client.Hard_quota { retry_after = None }
+    (Llm_provider.Http_error.ProviderFailure
+       { kind = Llm_provider.Http_error.Hard_quota { retry_after = None }
        ; message =
            "Glm error 1308: Usage limit reached for 5 hour. Your limit will reset at \
             2026-11-06 14:20:44"
@@ -6290,7 +6297,7 @@ let hard_quota_without_a_reset =
 
 let quota_lane_wait ~now =
   describe_dispatch ~now
-    (Driver.next_dispatch_after_failure ~spill:Runtime.Own_assignment_only ~now ~route:hard_quota_without_a_reset
+    (Keeper_walk_rest.next_dispatch_after_failure ~spill:Runtime.Own_assignment_only ~now ~route:hard_quota_without_a_reset
        ~assignment_id:"quota_lane" None)
 ;;
 
@@ -6310,15 +6317,15 @@ let test_a_hard_quota_without_a_reset_waits_for_the_dated_usage_window () =
       walk ~read:(read_usage_with ~fetch) ();
       Alcotest.(check (list string)) "the declared usage endpoint is read once"
         [ "https://127.0.0.1/api/monitor/usage/quota/limit" ] (List.rev !fetched);
-      (match Driver.path_rest ~now glm with
-       | Driver.Path_resting { release_at; release_basis } ->
+      (match Keeper_walk_rest.path_rest ~now glm with
+       | Keeper_walk_rest.Path_resting { release_at; release_basis } ->
          Alcotest.(check (float 0.0)) "GLM rests until its window resets" glm_resets_at
            release_at;
          Alcotest.(check bool) "the reset is the one Z.AI stated" true
            (match release_basis with
-            | Driver.Stated_by_provider -> true
-            | Driver.Bounded_by_masc -> false)
-       | Driver.Path_serving -> Alcotest.fail "the refused path serves again");
+            | Keeper_walk_rest.Stated_by_provider -> true
+            | Keeper_walk_rest.Bounded_by_masc -> false)
+       | Keeper_walk_rest.Path_serving -> Alcotest.fail "the refused path serves again");
       Alcotest.(check string) "the failed cycle waits for GLM, not for the resting head"
         (Printf.sprintf "wait %.0fs for %s" (glm_resets_at -. now) glm)
         (quota_lane_wait ~now))
@@ -6565,7 +6572,7 @@ let test_only_the_candidates_own_failures_are_evidence () =
         (one "shared_b.test_model"
            (Agent_core.Error.Api
               (Agent_core.Retry.Connect_failed
-                 { message = "connection refused"; kind = Llm_provider.Http_client.Connection_refused })));
+                 { message = "connection refused"; kind = Llm_provider.Http_error.Connection_refused })));
       reset_quota_lane_rests ();
       Alcotest.check attempt_failure "a provider overload (HTTP 529)"
         (Some Runtime_candidate_backpressure.Provider_capacity)
@@ -6578,7 +6585,7 @@ let test_only_the_candidates_own_failures_are_evidence () =
            (Agent_core.Error.Provider
               (Llm_provider.Error.Timeout
                  { provider = "shared_a"
-                 ; timeout_phase = Some Llm_provider.Http_client.First_token
+                 ; timeout_phase = Some Llm_provider.Http_error.First_token
                  ; detail = "no first token"
                  })));
       reset_quota_lane_rests ();
@@ -6591,13 +6598,13 @@ let test_only_the_candidates_own_failures_are_evidence () =
         , Agent_core.Error.Provider
             (Llm_provider.Error.Timeout
                { provider = "other"
-               ; timeout_phase = Some Llm_provider.Http_client.Queue
+               ; timeout_phase = Some Llm_provider.Http_error.Queue
                ; detail = "no admission permit"
                })
         ; "local capacity that expired before sending"
         , Agent_core.Error.Api
             (Agent_core.Retry.Timeout
-               { message = "capacity"; phase = Some Llm_provider.Http_client.Capacity_backpressure })
+               { message = "capacity"; phase = Some Llm_provider.Http_error.Capacity_backpressure })
         ; "a model the provider does not serve"
         , Agent_core.Error.Api (Agent_core.Retry.NotFound { message = "no such model" })
         ; "a context overflow is the turn's input"
@@ -6620,11 +6627,11 @@ let test_a_connection_that_did_not_open_keeps_the_order () =
       let peer = Runtime_candidate_backpressure.keeper_recorder ~keeper_name:"peer-keeper" in
       let fresh_order recorder =
         match
-          Driver.assignment_walk_order ~spill:Runtime.Own_assignment_only ~walk:(Driver.Fresh_walk_by recorder)
+          Keeper_walk_order.assignment_walk_order ~spill:Runtime.Own_assignment_only ~walk:(Keeper_walk_owner.Fresh_walk_by recorder)
             ~now:(Unix.gettimeofday ()) "quota_lane"
         with
-        | Ok { Driver.order; _ } -> order
-        | Error (Driver.Assignment_missing | Driver.Catalog_unavailable _) ->
+        | Ok { Keeper_walk_order.order; _ } -> order
+        | Error (Keeper_walk_order.Assignment_missing | Keeper_walk_order.Catalog_unavailable _) ->
           Alcotest.fail "the lane resolves"
       in
       let not_opened kind =
@@ -6642,8 +6649,8 @@ let test_a_connection_that_did_not_open_keeps_the_order () =
       in
       (match
          walk (function
-           | "shared_a.test_model" -> not_opened Llm_provider.Http_client.Dns_failure
-           | "shared_b.test_model" -> not_opened Llm_provider.Http_client.Connection_refused
+           | "shared_a.test_model" -> not_opened Llm_provider.Http_error.Dns_failure
+           | "shared_b.test_model" -> not_opened Llm_provider.Http_error.Connection_refused
            | "other.test_model" -> Ok ()
            | other -> Alcotest.failf "unexpected candidate %s" other)
        with
@@ -6665,7 +6672,7 @@ let test_a_connection_that_did_not_open_keeps_the_order () =
         ~recorded_by:peer;
       let (_ : (unit, Agent_core.Error.t) result) =
         walk_once
-          (fun _ -> not_opened Llm_provider.Http_client.Dns_failure)
+          (fun _ -> not_opened Llm_provider.Http_error.Dns_failure)
           [ "shared_a.test_model" ]
       in
       Alcotest.check attempt_failure "a mark already held stays as it was"
@@ -6681,13 +6688,13 @@ let test_a_connection_that_did_not_open_keeps_the_order () =
             Error
               (Agent_core.Error.Api
                  (Agent_core.Retry.NetworkError
-                    { message = "reset"; kind = Llm_provider.Http_client.Connection_reset }))
+                    { message = "reset"; kind = Llm_provider.Http_error.Connection_reset }))
           | "shared_b.test_model" ->
             Error
               (Agent_core.Error.Provider
                  (Llm_provider.Error.Timeout
                     { provider = "shared_b"
-                    ; timeout_phase = Some Llm_provider.Http_client.First_token
+                    ; timeout_phase = Some Llm_provider.Http_error.First_token
                     ; detail = "no first token"
                     }))
           | "other.test_model" -> Ok ()
@@ -6759,7 +6766,7 @@ let test_a_path_that_only_failed_walks_before_one_told_to_rest () =
       Alcotest.(check string) "and the next dispatch goes to it now"
         ("dispatch " ^ failed)
         (describe_dispatch ~now
-           (Driver.next_dispatch_after_failure ~spill:Runtime.Own_assignment_only ~now ~route:rate_limited_route
+           (Keeper_walk_rest.next_dispatch_after_failure ~spill:Runtime.Own_assignment_only ~now ~route:rate_limited_route
               ~assignment_id:"quota_lane" (Some (quota_lane_suffix [ resting; failed ]))))))
 ;;
 
@@ -7122,20 +7129,20 @@ let test_the_production_answer_test_reads_provider_turns () =
         { turns_used = 0; provider_turn_ordinal = 17 } }
   in
   Alcotest.(check bool) "actual yield ordinal witnesses an answer even when count is zero" true
-    (Driver.For_testing.run_result_answered yielded);
+    (Keeper_turn_driver.For_testing.run_result_answered yielded);
   Alcotest.(check bool) "restored count does not replace the successful ordinal" true
-    (Driver.For_testing.run_result_answered
+    (Keeper_turn_driver.For_testing.run_result_answered
        { yielded with stop_reason = Runtime_agent.Yielded_to_durable_stimulus
            { turns_used = 91; provider_turn_ordinal = 17 } });
   Alcotest.(check bool) "the valid first ordinal zero witnesses a completed response" true
-    (Driver.For_testing.run_result_answered
+    (Keeper_turn_driver.For_testing.run_result_answered
        { yielded with stop_reason = Runtime_agent.Completed { provider_turn_ordinal = 0 } });
   let request : Agent_core.Error.input_required =
     { request_id = "restored-input-only"; participant_name = None
     ; question = "Which repository?"; schema = None; timeout_s = None
     ; created_at = 1_000.0 } in
   Alcotest.(check bool) "a large restored input-required count cannot clear candidate evidence" false
-    (Driver.For_testing.run_result_answered
+    (Keeper_turn_driver.For_testing.run_result_answered
        { yielded with turns = 91
        ; stop_reason = Runtime_agent.InputRequired { turns_used = 91; request } })
 ;;
@@ -7158,25 +7165,25 @@ let test_a_deferred_suffix_waits_only_while_its_walk_head_rests () =
       Runtime_candidate_backpressure.note_rate_limit
         ~candidate:(quota_lane_candidate "shared_b.test_model") ~retry_after:(Some 120.);
       let describe = function
-        | Driver.Walk_head_serving { runtime_id } -> "serving " ^ runtime_id
-        | Driver.Walk_waits_until { release_at; release_basis; resting_runtime_id } ->
+        | Keeper_walk_rest.Walk_head_serving { runtime_id } -> "serving " ^ runtime_id
+        | Keeper_walk_rest.Walk_waits_until { release_at; release_basis; resting_runtime_id } ->
           Printf.sprintf "resting %s for %.0fs (%s)" resting_runtime_id (release_at -. now)
-            (Driver.release_basis_to_wire release_basis)
+            (Keeper_walk_rest.release_basis_to_wire release_basis)
       in
       let all_three = [ "shared_a.test_model"; "shared_b.test_model"; "other.test_model" ] in
       let both_shared = [ "shared_a.test_model"; "shared_b.test_model" ] in
       Alcotest.(check string) "a serving head in walk order takes the input"
         "serving other.test_model"
-        (describe (Driver.deferred_lane_rest ~spill:Runtime.Own_assignment_only ~now (quota_lane_suffix all_three)));
+        (describe (Keeper_walk_rest.deferred_lane_rest ~spill:Runtime.Own_assignment_only ~now (quota_lane_suffix all_three)));
       Alcotest.(check string) "a resting head waits for the earliest promoted release"
         "resting shared_b.test_model for 120s (stated_by_provider)"
-        (describe (Driver.deferred_lane_rest ~spill:Runtime.Own_assignment_only ~now (quota_lane_suffix both_shared)));
+        (describe (Keeper_walk_rest.deferred_lane_rest ~spill:Runtime.Own_assignment_only ~now (quota_lane_suffix both_shared)));
       Runtime_quota_window.note_exhausted ~source:Runtime_quota_window.Provider_quota_refused
         ~scope:(Option.get (Runtime.quota_scope_of_runtime_id "other.test_model"))
         ~resets_at:(now +. 30.);
       Alcotest.(check string) "a stated quota reset is a release too"
         "resting other.test_model for 30s (stated_by_provider)"
-        (describe (Driver.deferred_lane_rest ~spill:Runtime.Own_assignment_only ~now (quota_lane_suffix all_three)));
+        (describe (Keeper_walk_rest.deferred_lane_rest ~spill:Runtime.Own_assignment_only ~now (quota_lane_suffix all_three)));
       (* An unstated rest ends at the throttle floor, and the walk promotes the
          path then (RFC-provider-path-rest §3.3, 2026-11-06): its release
          shortens the wait as a stated one does. *)
@@ -7187,15 +7194,15 @@ let test_a_deferred_suffix_waits_only_while_its_walk_head_rests () =
       Alcotest.(check string) "an unstated rest behind the head shortens the wait to its floor"
         (Printf.sprintf "resting shared_b.test_model for %.0fs (bounded_by_masc)"
            Env_config_keeper.KeeperKeepalive.rate_limit_backoff_floor_sec)
-        (describe (Driver.deferred_lane_rest ~spill:Runtime.Own_assignment_only ~now (quota_lane_suffix both_shared)));
+        (describe (Keeper_walk_rest.deferred_lane_rest ~spill:Runtime.Own_assignment_only ~now (quota_lane_suffix both_shared)));
       Alcotest.(check (list string)) "and at the floor the walk leads with that path"
         [ "shared_b.test_model"; "shared_a.test_model" ]
         (match
-           Driver.assignment_walk_order ~spill:Runtime.Own_assignment_only ~walk:Driver.Every_mark_demotes
+           Keeper_walk_order.assignment_walk_order ~spill:Runtime.Own_assignment_only ~walk:Keeper_walk_owner.Every_mark_demotes
              ~now:(now +. Env_config_keeper.KeeperKeepalive.rate_limit_backoff_floor_sec +. 1.0)
              "quota_lane"
          with
-         | Ok walk -> walk.Driver.order
+         | Ok walk -> walk.Keeper_walk_order.order
          | Error _ -> Alcotest.fail "the lane resolves");
       let decision =
         Masc.Keeper_heartbeat_loop.For_testing.after_failure
@@ -7234,19 +7241,19 @@ let test_a_deferred_suffix_waits_only_while_its_walk_head_rests () =
         both_shared;
       Alcotest.(check string) "a later path releasing with the head leaves the head named"
         "resting shared_a.test_model for 60s (stated_by_provider)"
-        (describe (Driver.deferred_lane_rest ~spill:Runtime.Own_assignment_only ~now (quota_lane_suffix both_shared)))))
+        (describe (Keeper_walk_rest.deferred_lane_rest ~spill:Runtime.Own_assignment_only ~now (quota_lane_suffix both_shared)))))
 ;;
 
 (* The roster row and the forecast write a basis and the TUI reads it back. *)
 let test_a_release_basis_reads_back_from_its_own_spelling () =
   List.iter
     (fun basis ->
-       let wire = Driver.release_basis_to_wire basis in
+       let wire = Keeper_walk_rest.release_basis_to_wire basis in
        Alcotest.(check bool) (wire ^ " reads back") true
-         (Driver.release_basis_of_wire wire = Some basis))
-    [ Driver.Stated_by_provider; Driver.Bounded_by_masc ];
+         (Keeper_walk_rest.release_basis_of_wire wire = Some basis))
+    [ Keeper_walk_rest.Stated_by_provider; Keeper_walk_rest.Bounded_by_masc ];
   Alcotest.(check bool) "another spelling is no basis" true
-    (Driver.release_basis_of_wire "Stated_by_provider" = None)
+    (Keeper_walk_rest.release_basis_of_wire "Stated_by_provider" = None)
 ;;
 
 let test_provider_reset_tied_with_a_local_floor () =
@@ -7255,16 +7262,16 @@ let test_provider_reset_tied_with_a_local_floor () =
     reset_quota_lane_rests ();
     Fun.protect ~finally:reset_quota_lane_rests (fun () ->
       let now = Runtime_candidate_backpressure.mark_attempt_started () in
-      let ends = now +. Driver.rate_limit_rest_sec ~retry_after:None in
+      let ends = now +. Keeper_walk_order.rate_limit_rest_sec ~retry_after:None in
       Runtime_candidate_backpressure.note_rate_limit_at
         ~candidate:(quota_lane_candidate head) ~noted_at:now ~retry_after:None;
       Runtime_quota_window.note_exhausted ~source:Runtime_quota_window.Provider_quota_refused
         ~scope:(Option.get (Runtime.quota_scope_of_runtime_id head)) ~resets_at:ends;
-      match Driver.path_rest ~now head with
-      | Driver.Path_resting { release_at; release_basis = Driver.Stated_by_provider } ->
+      match Keeper_walk_rest.path_rest ~now head with
+      | Keeper_walk_rest.Path_resting { release_at; release_basis = Keeper_walk_rest.Stated_by_provider } ->
         Alcotest.(check (float 0.)) "scope reset" ends release_at
-      | Driver.Path_resting { release_basis = Driver.Bounded_by_masc; _ }
-      | Driver.Path_serving -> Alcotest.fail "provider scope lost a tie to the local floor"))
+      | Keeper_walk_rest.Path_resting { release_basis = Keeper_walk_rest.Bounded_by_masc; _ }
+      | Keeper_walk_rest.Path_serving -> Alcotest.fail "provider scope lost a tie to the local floor"))
 ;;
 
 let test_short_provider_wait_does_not_hide_a_later_throttle () =
@@ -7282,13 +7289,13 @@ let test_short_provider_wait_does_not_hide_a_later_throttle () =
           ~candidate_backpressure_of:(fun _ -> Some candidate) head in
       Alcotest.(check (option (float 0.))) "only the first refusal dated a reset"
         (Some (start +. 10.)) stated;
-      match Driver.path_rest ~now head with
-      | Driver.Path_resting { release_at; release_basis = Driver.Bounded_by_masc } ->
+      match Keeper_walk_rest.path_rest ~now head with
+      | Keeper_walk_rest.Path_resting { release_at; release_basis = Keeper_walk_rest.Bounded_by_masc } ->
         Alcotest.(check (float 0.)) "Keeper retries after both rests"
           (start +. 1. +. Env_config_keeper.KeeperKeepalive.rate_limit_backoff_floor_sec)
           release_at
-      | Driver.Path_resting { release_basis = Driver.Stated_by_provider; _ }
-      | Driver.Path_serving -> Alcotest.fail "the newer throttle was hidden"))
+      | Keeper_walk_rest.Path_resting { release_basis = Keeper_walk_rest.Stated_by_provider; _ }
+      | Keeper_walk_rest.Path_serving -> Alcotest.fail "the newer throttle was hidden"))
 ;;
 
 let test_provider_resets_outlive_the_fallback_cap () =
@@ -7306,18 +7313,18 @@ let test_provider_resets_outlive_the_fallback_cap () =
         ~scope:(Option.get (Runtime.quota_scope_of_runtime_id next))
         ~resets_at:(now +. cap +. 3600.);
       let suffix = quota_lane_suffix [head; next] in
-      (match Driver.deferred_lane_rest ~spill:Runtime.Own_assignment_only ~now suffix with
-       | Driver.Walk_waits_until { release_at; release_basis; resting_runtime_id } ->
+      (match Keeper_walk_rest.deferred_lane_rest ~spill:Runtime.Own_assignment_only ~now suffix with
+       | Keeper_walk_rest.Walk_waits_until { release_at; release_basis; resting_runtime_id } ->
          Alcotest.(check (float 0.01)) "wait until the earliest stated reset"
            (now +. cap +. 3600.) release_at;
          Alcotest.(check string) "the quota path releases first" next resting_runtime_id;
          Alcotest.(check string) "the provider stated that release" "stated_by_provider"
-           (Driver.release_basis_to_wire release_basis)
-       | Driver.Walk_head_serving _ -> Alcotest.fail "both paths are resting");
-      (match Driver.deferred_lane_rest ~spill:Runtime.Own_assignment_only ~now:(now +. cap +. 3601.) suffix with
-       | Driver.Walk_head_serving { runtime_id } ->
+           (Keeper_walk_rest.release_basis_to_wire release_basis)
+       | Keeper_walk_rest.Walk_head_serving _ -> Alcotest.fail "both paths are resting");
+      (match Keeper_walk_rest.deferred_lane_rest ~spill:Runtime.Own_assignment_only ~now:(now +. cap +. 3601.) suffix with
+       | Keeper_walk_rest.Walk_head_serving { runtime_id } ->
          Alcotest.(check string) "the released path takes the continuation" next runtime_id
-       | Driver.Walk_waits_until _ -> Alcotest.fail "the quota path is released")))
+       | Keeper_walk_rest.Walk_waits_until _ -> Alcotest.fail "the quota path is released")))
 ;;
 
 (* The Keeper list publishes the same walk the failed-cycle wait reads, so a
@@ -7413,7 +7420,7 @@ let test_a_failure_without_a_suffix_waits_until_a_fresh_walk_head_serves () =
       let now = Unix.gettimeofday () in
       let decide () =
         describe_dispatch ~now
-          (Driver.next_dispatch_after_failure ~spill:Runtime.Own_assignment_only
+          (Keeper_walk_rest.next_dispatch_after_failure ~spill:Runtime.Own_assignment_only
              ~now ~route:rate_limited_route ~assignment_id:"quota_lane" None)
       in
       Alcotest.(check string) "a serving sibling keeps ordinary cadence"
@@ -7434,14 +7441,14 @@ let test_a_failure_without_a_suffix_waits_until_a_fresh_walk_head_serves () =
       Alcotest.(check string) "last candidate quota cannot outlast the next walk's release"
         (Printf.sprintf "wait %.0fs for shared_b.test_model" floor)
         (describe_dispatch ~now
-          (Driver.next_dispatch_after_failure ~spill:Runtime.Own_assignment_only ~now ~route:last_quota
+          (Keeper_walk_rest.next_dispatch_after_failure ~spill:Runtime.Own_assignment_only ~now ~route:last_quota
             ~assignment_id:"quota_lane" None));
       Runtime_candidate_backpressure.note_candidate_success ~started_at:Float.infinity
         ~candidate:(quota_lane_candidate "shared_a.test_model");
       Alcotest.(check string) "an available sibling is not held by the last quota response"
         "no provider wait"
         (describe_dispatch ~now
-          (Driver.next_dispatch_after_failure ~spill:Runtime.Own_assignment_only ~now ~route:last_quota
+          (Keeper_walk_rest.next_dispatch_after_failure ~spill:Runtime.Own_assignment_only ~now ~route:last_quota
             ~assignment_id:"quota_lane" None))))
 ;;
 
@@ -7465,7 +7472,7 @@ let test_a_fenced_failure_waits_for_the_rest_its_attempt_recorded () =
       in
       let decide ~now =
         describe_dispatch ~now
-          (Driver.next_dispatch_after_failure ~spill:Runtime.Own_assignment_only ~now ~route:fenced
+          (Keeper_walk_rest.next_dispatch_after_failure ~spill:Runtime.Own_assignment_only ~now ~route:fenced
              ~assignment_id:"quota_lane" None)
       in
       Alcotest.(check string) "a fenced failure on a serving path keeps ordinary cadence"
@@ -7476,7 +7483,7 @@ let test_a_fenced_failure_waits_for_the_rest_its_attempt_recorded () =
       Alcotest.(check string) "a fenced failure waits for the quota its attempt recorded"
         "wait 88441s for other.test_model" (decide ~now);
       let rotated =
-        Driver.next_dispatch_after_failure ~spill:Runtime.Own_assignment_only ~now
+        Keeper_walk_rest.next_dispatch_after_failure ~spill:Runtime.Own_assignment_only ~now
           ~route:(Keeper_runtime_failure_route.Rotate_now
                     { rotate = Keeper_runtime_failure_route.Auth_failed })
           ~assignment_id:"quota_lane" None
@@ -7485,9 +7492,9 @@ let test_a_fenced_failure_waits_for_the_rest_its_attempt_recorded () =
         "wait 88441s for other.test_model" (describe_dispatch ~now rotated);
       Alcotest.(check bool) "the wait is the walk's observed rest" true
         (match rotated with
-         | Some (Driver.Wait_until { basis = Driver.Observed_path_rest; _ }) -> true
-         | Some (Driver.Wait_until { basis = Driver.Failure_response | Driver.Retry_floor _ | Driver.Stated_walk_wait _; _ })
-         | Some (Driver.Dispatch_now _) | None -> false);
+         | Some (Keeper_walk_rest.Wait_until { basis = Keeper_walk_rest.Observed_path_rest; _ }) -> true
+         | Some (Keeper_walk_rest.Wait_until { basis = Keeper_walk_rest.Failure_response | Keeper_walk_rest.Retry_floor _ | Keeper_walk_rest.Stated_walk_wait _; _ })
+         | Some (Keeper_walk_rest.Dispatch_now _) | None -> false);
       Alcotest.(check string) "the stated reset ends the wait"
         "no provider wait" (decide ~now:(now +. 88442.0))))
 ;;
@@ -7511,8 +7518,8 @@ let test_delayed_failure_release () =
       let err = Agent_core.Error.Provider
           (Llm_provider.Error.HardQuota
              { provider = id; retry_after = Some 5.; detail = "quota" }) in
-      let result = Driver.For_testing.attempt_runtime_candidates
-          ~walk_owner:(Driver.Fleet_keeper_turn test_fleet_turn)
+      let result = Keeper_turn_driver.For_testing.attempt_runtime_candidates
+          ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
           ~runtime_id:assignment_id ~runtime_id_of:Fun.id
           ~emit_runtime_manifest:(fun ?status:_ ?decision:_ _ -> ())
           ~on_lane_terminal_error:(fun t -> terminal := Some t)
@@ -7520,7 +7527,7 @@ let test_delayed_failure_release () =
           [id] in
       Alcotest.(check bool) "the refusal is terminal" true (Result.is_error result);
       let failure_release_at = match !terminal with
-        | Some { Driver.failure_release_at = Some at; _ } -> at
+        | Some { Keeper_lane_walk.failure_release_at = Some at; _ } -> at
         | None | Some { failure_release_at = None; _ } -> Alcotest.fail "missing release time" in
       let scope = Option.get (Runtime.quota_scope_of_runtime_id id) in
       Alcotest.(check (option (float 0.))) "one deadline for the scope and the result"
@@ -7572,10 +7579,10 @@ let test_a_dated_quota_refusal_is_a_rest () =
         (release_at -. now)
         waiting_on
         (match basis with
-         | Driver.Failure_response -> "failure response"
-         | Driver.Observed_path_rest -> "observed rest"
-         | Driver.Retry_floor _ -> "minimum retry interval"
-         | Driver.Stated_walk_wait _ -> "stated walk wait")
+         | Keeper_walk_rest.Failure_response -> "failure response"
+         | Keeper_walk_rest.Observed_path_rest -> "observed rest"
+         | Keeper_walk_rest.Retry_floor _ -> "minimum retry interval"
+         | Keeper_walk_rest.Stated_walk_wait _ -> "stated walk wait")
   in
   with_runtime_config (runtime_toml_quota_lane_of [ "other.test_model" ]) (fun () ->
     Fun.protect ~finally:Runtime_quota_window.reset_for_testing (fun () ->
@@ -7583,7 +7590,7 @@ let test_a_dated_quota_refusal_is_a_rest () =
       let now = Unix.gettimeofday () in
       let rest route =
         describe_rest ~now
-          (Driver.provider_rest_of_failure ~spill:Runtime.Own_assignment_only ~now ~route ~assignment_id:"quota_lane" None)
+          (Keeper_walk_rest.provider_rest_of_failure ~spill:Runtime.Own_assignment_only ~now ~route ~assignment_id:"quota_lane" None)
       in
       Alcotest.(check string) "a dated quota refusal rests until the stated reset"
         "rest 3600s on quota_lane (failure response)"
@@ -7620,7 +7627,7 @@ let test_a_dated_quota_refusal_is_a_rest () =
       Alcotest.(check string) "a lane whose next walk serves does not rest"
         "no rest"
         (describe_rest ~now
-           (Driver.provider_rest_of_failure ~spill:Runtime.Own_assignment_only ~now ~route:(hard_quota (Some 3600.))
+           (Keeper_walk_rest.provider_rest_of_failure ~spill:Runtime.Own_assignment_only ~now ~route:(hard_quota (Some 3600.))
               ~assignment_id:"quota_lane" None))))
 ;;
 
@@ -7631,8 +7638,8 @@ let test_attempt_context_tracks_remaining_untried_candidates () =
       (Keeper_provider_refusal.Account_busy { provider = "p1"; account_id = "acct-1" })
   in
   let _ =
-    Driver.For_testing.attempt_runtime_candidates
-      ~walk_owner:Driver.One_shot_walk
+    Keeper_turn_driver.For_testing.attempt_runtime_candidates
+      ~walk_owner:Keeper_walk_owner.One_shot_walk
       ~runtime_id:"seat_lane"
       ~runtime_id_of:Fun.id
       ~candidate_dispatchable:(fun _ -> true)
@@ -7649,13 +7656,13 @@ let test_attempt_context_tracks_remaining_untried_candidates () =
     (List.rev !observed);
   let observed_resumed = ref [] in
   let _ =
-    Driver.For_testing.attempt_runtime_candidates
-      ~walk_owner:Driver.One_shot_walk
+    Keeper_turn_driver.For_testing.attempt_runtime_candidates
+      ~walk_owner:Keeper_walk_owner.One_shot_walk
       ~runtime_id:"seat_lane"
       ~runtime_id_of:Fun.id
       ~candidate_dispatchable:(fun _ -> true)
       ~member_of:(fun id ->
-        if String.equal id "already_failed.m" then Driver.Failed_last else Driver.Untried)
+        if String.equal id "already_failed.m" then Keeper_walk_order.Failed_last else Keeper_walk_order.Untried)
       ~on_attempt_context:(fun ~has_remaining_candidates ->
         observed_resumed := has_remaining_candidates :: !observed_resumed)
       ~emit_runtime_manifest:(fun ?status:_ ?decision:_ _ -> ())
@@ -7680,16 +7687,16 @@ let test_seat_contention_rest_of_failure_is_non_fault_backoff () =
       (Keeper_provider_refusal.Key_refused { provider = "openai"; detail = "401" })
   in
   (match
-     Driver.seat_contention_rest_of_failure
+     Keeper_walk_rest.seat_contention_rest_of_failure
        ~now ~error:account_busy ~assignment_id:"lane-a" None
    with
-   | Some { Driver.release_at; waiting_on; basis = Driver.Failure_response } ->
+   | Some { Driver.release_at; waiting_on; basis = Keeper_walk_rest.Failure_response } ->
      Alcotest.(check bool) "rest releases strictly in the future" true (release_at > now);
      Alcotest.(check string) "waiting_on identifies contended account" "acct-seat-1" waiting_on
-   | Some { Driver.basis = Driver.Observed_path_rest | Driver.Retry_floor _ | Driver.Stated_walk_wait _; _ } | None ->
+   | Some { Keeper_walk_rest.basis = Keeper_walk_rest.Observed_path_rest | Keeper_walk_rest.Retry_floor _ | Keeper_walk_rest.Stated_walk_wait _; _ } | None ->
      Alcotest.fail "expected non-fault contention rest for Account_busy without deferred suffix");
   let deferred =
-    Driver.For_testing.make_deferred_runtime_lane
+    Keeper_turn_driver.For_testing.make_deferred_runtime_lane
       ~assignment_id:"lane-a"
       ~failed_runtime_id:"a.m"
       ~next_runtime_id:"b.m"
@@ -7700,19 +7707,19 @@ let test_seat_contention_rest_of_failure_is_non_fault_backoff () =
     "deferred backup suffix does not rest on Account_busy"
     true
     (Option.is_none
-       (Driver.seat_contention_rest_of_failure
+       (Keeper_walk_rest.seat_contention_rest_of_failure
           ~now ~error:account_busy ~assignment_id:"lane-a" (Some deferred)));
   Alcotest.(check bool)
     "Key_refused is not classified as seat contention backoff"
     true
     (Option.is_none
-       (Driver.seat_contention_rest_of_failure
+       (Keeper_walk_rest.seat_contention_rest_of_failure
           ~now ~error:key_refused ~assignment_id:"lane-a" None));
   Alcotest.(check bool)
     "ordinary server error is not classified as seat contention backoff"
     true
     (Option.is_none
-       (Driver.seat_contention_rest_of_failure
+       (Keeper_walk_rest.seat_contention_rest_of_failure
           ~now
           ~error:(Agent_core.Error.Api (Llm_provider.Retry.ServerError { status = 500; message = "err" }))
           ~assignment_id:"lane-a"
@@ -7743,7 +7750,7 @@ let test_a_chat_retry_follows_the_shared_next_dispatch () =
         Agent_core.Error.Api
           (Agent_core.Retry.Connect_failed
              { message = "failed to resolve hostname"
-             ; kind = Llm_provider.Http_client.Dns_failure
+             ; kind = Llm_provider.Http_error.Dns_failure
              })
       in
       let rate_limited =
@@ -7780,7 +7787,7 @@ let test_a_chat_retry_follows_the_shared_next_dispatch () =
         (Printf.sprintf "after the stall interval in %.0fs"
            (Env_config_keeper.KeeperKeepalive.stall_retry_interval_sec ()))
         (not_before
-           (Driver.For_testing.make_deferred_runtime_lane
+           (Keeper_turn_driver.For_testing.make_deferred_runtime_lane
               ~assignment_id:"quota_lane" ~failed_runtime_id:"other.test_model"
               ~next_runtime_id:"other.test_model" ~later_runtime_ids:[] ~failure:not_opened));
       Alcotest.(check string) "a suffix headed by another candidate is claimable at once"
@@ -7792,7 +7799,7 @@ let test_rate_limit_candidate_survives_unchanged_reload_only () =
   with_runtime_config runtime_toml_quota_lane (fun () ->
     let old = Option.get (Runtime.get_runtime_by_id "shared_a.test_model") in
     let run_single runtime ~run_attempt =
-      Driver.For_testing.attempt_runtime_candidates ~walk_owner:(Driver.Fleet_keeper_turn test_fleet_turn)
+      Keeper_turn_driver.For_testing.attempt_runtime_candidates ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
         ~runtime_id:"quota_lane" ~runtime_id_of:(fun (rt : Runtime_instance.t) -> rt.id)
         ~quota_scope_of:(fun rt -> Some (Runtime_instance.quota_scope_of_runtime rt))
         ~candidate_backpressure_of:(fun (rt : Runtime_instance.t) -> Some rt.candidate_backpressure)
@@ -7831,13 +7838,13 @@ let test_rate_limit_candidate_survives_unchanged_reload_only () =
     Alcotest.(check int) "unchanged reload preserves K3 zero-call wait" 0 !k3_calls;
     (match k3_result with
      | Error err ->
-       (match Driver.classify_masc_internal_error err with
-        | Some (Driver.Provider_paths_waiting { runtime_id; release_at = _ }) ->
+       (match Keeper_turn_driver.classify_masc_internal_error err with
+        | Some (Keeper_turn_driver.Provider_paths_waiting { runtime_id; release_at = _ }) ->
           Alcotest.(check string) "preserved wait names resting binding"
             "shared_a.test_model" runtime_id
         | Some other ->
           Alcotest.failf "expected Provider_paths_waiting after unchanged reload, got %s"
-            (Driver.kind_of_masc_internal_error other)
+            (Keeper_turn_driver.kind_of_masc_internal_error other)
         | None ->
           Alcotest.failf "expected typed Provider_paths_waiting after unchanged reload, got %s"
             (Agent_core.Error.to_string err))
@@ -7864,11 +7871,13 @@ let test_rate_limit_candidate_survives_unchanged_reload_only () =
 ;;
 
 let test_direct_retry_owner_revalidates_recovery_and_reassignment () =
-  let module Owner = Masc.Keeper_owner in
+  let module Keeper_owner_error = Masc.Keeper_owner_error in
+  let module Keeper_operation_runner = Masc.Keeper_operation_runner in
+  let module Keeper_owner = Masc.Keeper_owner in
   let module Operation = Keeper_chat_operation in
   let module Semantic = Keeper_semantic_execution in
   let module Continuation = Masc.Keeper_direct_runtime_continuation in
-  let ok = function Ok value -> value | Error error -> Alcotest.fail (Owner.error_to_string error) in
+  let ok = function Ok value -> value | Error error -> Alcotest.fail (Keeper_owner_error.error_to_string error) in
   let string_ok = function Ok value -> value | Error error -> Alcotest.fail error in
   List.iter (fun reassign ->
     let keeper_name = "direct-wait-recovery" in
@@ -7889,19 +7898,19 @@ let test_direct_retry_owner_revalidates_recovery_and_reassignment () =
         ~trace_id:(Keeper_id.Trace_id.of_string "direct-wait-trace" |> string_ok)
         ~turn_count:3 ~sha256:(Agent_core_sha256.hex "original input and completed effects")
         |> Result.get_ok in
-      let runner : Owner.operation_runner =
+      let runner : Keeper_operation_runner.operation_runner =
         { ready=(fun ~keeper_name:_ -> !ready)
         ; execute=(fun ~sw:_ ~keeper_name:_ ~claim ->
             let owner = Eio.Promise.await owner_p in
             let operation = claim () |> ok |> Option.get in
-            let observed = Owner.direct_runtime_retry owner ~operation_id |> ok |> Option.get in
+            let observed = Keeper_owner.direct_runtime_retry owner ~operation_id |> ok |> Option.get in
             Alcotest.(check bool) "checkpoint and completed effects retained" true
               (Keeper_checkpoint_ref.equal checkpoint observed.checkpoint);
             Alcotest.(check string) "current candidate dispatch"
               (if reassign then "other.test_model" else "shared_a.test_model") observed.next_runtime_id;
-            Owner.resume_direct_runtime_retry owner ~operation_id ~observed |> ok;
+            Keeper_owner.resume_direct_runtime_retry owner ~operation_id ~observed |> ok;
             Eio.Promise.resolve resolve_resumed operation.operation_id;
-            Owner.Operation_succeeded {outcome_ref="same-operation-finished"})
+            Keeper_operation_runner.Operation_succeeded {outcome_ref="same-operation-finished"})
         ; on_execution_settled=(fun ~keeper_name:_ ~claimed_operation_id:_ ~operations:_ ~execution:_ -> ()) ; on_interrupted_by_restart = (fun ~keeper_name:_ ~operations:_ -> ()); on_queued_operation_cancelled = (fun ~keeper_name:_ ~operations:_ -> ())}
       in
       let path = Filename.temp_file "direct-retry-owner" ".sqlite3" in
@@ -7910,17 +7919,17 @@ let test_direct_retry_owner_revalidates_recovery_and_reassignment () =
       let meta = Masc_test_deps.meta_of_json_fixture (`Assoc [
         "name", `String keeper_name; "trace_id", `String "direct-wait-trace";
         "activation_mode", `String "manual"]) |> string_ok in
-      let owner = Owner.start ~base_path:(Filename.dirname path) ~sw ~store:{replace=(fun _ -> Ok ()); remove=(fun _ -> Ok ())}
+      let owner = Keeper_owner.start ~base_path:(Filename.dirname path) ~sw ~store:{replace=(fun _ -> Ok ()); remove=(fun _ -> Ok ())}
         ~operation_store_path:path ~session_root:(Filename.concat (Filename.dirname path) "traces") ~now ~operation_runner:(Some runner)
         ~keeper_name ~initial_meta:(Some meta) |> ok in
       Eio.Promise.resolve resolve_owner owner;
-      Owner.submit_operation owner ~operation_id ~source:(`Assoc ["kind", `String "dashboard"])
+      Keeper_owner.submit_operation owner ~operation_id ~source:(`Assoc ["kind", `String "dashboard"])
         ~input:(`Assoc ["message", `String "continue original effects"]) |> ok |> ignore;
-      let operation = Owner.claim_next_operation owner |> ok |> Option.get in
+      let operation = Keeper_owner.claim_next_operation owner |> ok |> Option.get in
       Runtime_candidate_backpressure.note_rate_limit
         ~candidate:(quota_lane_candidate "shared_a.test_model") ~retry_after:(Some 3600.);
       let snapshot = Runtime.keeper_dispatch_snapshot ~keeper_name in
-      let lane = Driver.restore_deferred_runtime_lane ~assignment_id:"shared_a"
+      let lane = Keeper_walk_order.restore_deferred_runtime_lane ~assignment_id:"shared_a"
         ~failed_runtime_id:"shared_a.test_model" ~next_runtime_id:"shared_a.test_model"
         ~later_runtime_ids:[] ~failure:(Agent_core.Error.Internal "refused") in
       let old_deadline = now () +. 3600. in
@@ -7928,29 +7937,29 @@ let test_direct_retry_owner_revalidates_recovery_and_reassignment () =
         ~assignment_id:"shared_a" ~failed_runtime_id:"shared_a.test_model"
         ~next_runtime_id:"shared_a.test_model" ~later_runtime_ids:[] |> string_ok in
       let retry_wait = Continuation.For_testing.retry_wait ~keeper_name ~dispatch_snapshot:snapshot ~lane in
-      Owner.defer_direct_runtime_retry ~retry_wait owner ~operation_id
+      Keeper_owner.defer_direct_runtime_retry ~retry_wait owner ~operation_id
         ~execution_digest:operation.execution_digest ~continuation |> ok |> ignore;
-      Owner.wake_operation_drain owner |> ok;
+      Keeper_owner.wake_operation_drain owner |> ok;
       Alcotest.(check bool) "unrelated wake cannot bypass old rest" false
-        (Owner.operation_projection owner).has_claimable_queued;
+        (Keeper_owner.operation_projection owner).has_claimable_queued;
       let next_order = if reassign then "other" else "shared_a" in
       let next = next_order ^ ".test_model" in
       let refused_at = Float.ceil (now ()) in
       Runtime_candidate_backpressure.note_rate_limit_at ~noted_at:refused_at
         ~candidate:(quota_lane_candidate next) ~retry_after:(Some 7200.);
       if reassign then reload_runtime_config (config next_order);
-      Owner.wake_operation_drain owner |> ok;
-      let replaced = Owner.direct_runtime_retry owner ~operation_id |> ok |> Option.get in
+      Keeper_owner.wake_operation_drain owner |> ok;
+      let replaced = Keeper_owner.direct_runtime_retry owner ~operation_id |> ok |> Option.get in
       Alcotest.(check string) "current route persisted while resting" next_order replaced.assignment_id;
       Alcotest.(check bool) "extension preserves the saved checkpoint" true
         (Keeper_checkpoint_ref.equal checkpoint replaced.checkpoint);
       Alcotest.(check (option (float 0.))) "later release survives the first deadline"
         (Some (refused_at +. 7200.)) replaced.not_before;
       Alcotest.(check (option (float 0.))) "owner wake follows the persisted release"
-        replaced.not_before (Owner.operation_projection owner).next_runtime_retry_wake;
-      Owner.wake_operation_drain owner |> ok;
+        replaced.not_before (Keeper_owner.operation_projection owner).next_runtime_retry_wake;
+      Keeper_owner.wake_operation_drain owner |> ok;
       Alcotest.(check bool) "the same evidence never moves the deadline forward" true
-        (Owner.direct_runtime_retry owner ~operation_id |> ok = Some replaced);
+        (Keeper_owner.direct_runtime_retry owner ~operation_id |> ok = Some replaced);
       ready := true;
       Runtime_candidate_backpressure.note_candidate_success ~started_at:Float.infinity
         ~candidate:(quota_lane_candidate next);
@@ -7961,7 +7970,9 @@ let test_direct_retry_owner_revalidates_recovery_and_reassignment () =
 
 let test_direct_retry_resumes_after_another_operation ~remove_candidate () =
   let open Masc in
-  let module Owner = Keeper_owner in
+  let module Keeper_owner_error = Keeper_owner_error in
+  let module Keeper_operation_runner = Keeper_operation_runner in
+  let module Keeper_owner = Keeper_owner in
   let module Registry = Keeper_owner_registry in
   let module Store = Keeper_checkpoint_store in
   let module Retry = Keeper_direct_runtime_continuation in
@@ -8001,7 +8012,7 @@ let test_direct_retry_resumes_after_another_operation ~remove_candidate () =
   Registry.submit_operation ~base_path ~keeper_name ~operation_id ~source:(`Assoc []) ~input
   |> require "submit original" |> ignore;
   let claim () =
-    let claimed = Owner.claim_next_operation owner |> require "claim" |> Option.get in
+    let claimed = Keeper_owner.claim_next_operation owner |> require "claim" |> Option.get in
     Alcotest.(check bool) "same operation" true
       (Keeper_chat_operation.Operation_id.equal claimed.operation_id operation_id)
   in
@@ -8020,7 +8031,7 @@ let test_direct_retry_resumes_after_another_operation ~remove_candidate () =
   in
   let original = Agent_core.Types.[user_msg message; assistant_msg "Saved result"] in
   save 1 operation_id original;
-  let lane = Driver.restore_deferred_runtime_lane ~assignment_id:"quota_lane"
+  let lane = Keeper_walk_order.restore_deferred_runtime_lane ~assignment_id:"quota_lane"
       ~failed_runtime_id:"shared_a.test_model" ~next_runtime_id:"other.test_model"
       ~later_runtime_ids:[] ~failure:(Agent_core.Error.Internal "hand off saved work") in
   Retry.defer ~base_path ~keeper_name ~operation_id ~session_dir ~session_id
@@ -8031,7 +8042,7 @@ let test_direct_retry_resumes_after_another_operation ~remove_candidate () =
   claim ();
   let load () = Retry.load ~base_path ~keeper_name ~operation_id ~session_dir ~session_id in
   if remove_candidate then (
-    let pending () = Owner.direct_runtime_retry owner ~operation_id
+    let pending () = Keeper_owner.direct_runtime_retry owner ~operation_id
       |> require "read pending retry" |> Option.get in
     let observed = pending () in
     let head () =
@@ -8070,12 +8081,14 @@ let test_direct_retry_resumes_after_another_operation ~remove_candidate () =
   Retry.consume ~base_path ~keeper_name ~operation_id resumed |> require "consume once";
   Alcotest.(check bool) "no pending retry after consumption" true
     (load () |> require "read consumed retry" = None);
-  Owner.succeed_running_operation owner ~operation_id ~outcome_ref:"turn:resumed"
+  Keeper_owner.succeed_running_operation owner ~operation_id ~outcome_ref:"turn:resumed"
   |> require "complete resumed operation" |> ignore
 ;;
 
 let test_direct_retry_retains_turn_entry_dispatch_witness () =
-  let module Owner = Masc.Keeper_owner in
+  let module Keeper_owner_error = Masc.Keeper_owner_error in
+  let module Keeper_operation_runner = Masc.Keeper_operation_runner in
+  let module Keeper_owner = Masc.Keeper_owner in
   let module Semantic = Keeper_semantic_execution in
   let keeper_name = "direct-wait-inflight" in
   let config candidates = runtime_toml_quota_lane_with_shared_credential
@@ -8088,7 +8101,7 @@ let test_direct_retry_retains_turn_entry_dispatch_witness () =
       let checkpoint = Keeper_checkpoint_ref.of_persisted
         ~trace_id:(Keeper_id.Trace_id.of_string "inflight-retry-trace" |> Result.get_ok)
         ~turn_count:1 ~sha256:(Agent_core_sha256.hex "owned effects") |> Result.get_ok in
-      let lane = Driver.restore_deferred_runtime_lane ~assignment_id:"quota_lane"
+      let lane = Keeper_walk_order.restore_deferred_runtime_lane ~assignment_id:"quota_lane"
         ~failed_runtime_id:"shared_a.test_model" ~next_runtime_id:"shared_a.test_model"
         ~later_runtime_ids:["other.test_model"] ~failure:(Agent_core.Error.Internal "refused") in
       List.iter (fun id -> Runtime_candidate_backpressure.note_rate_limit
@@ -8104,13 +8117,13 @@ let test_direct_retry_retains_turn_entry_dispatch_witness () =
       let wait = Masc.Keeper_direct_runtime_continuation.For_testing.retry_wait
         ~keeper_name ~dispatch_snapshot:snapshot ~lane in
       match wait ~now ~observed with
-      | Ok (Owner.Update_retry_wait {replacement; next_wait}) ->
+      | Ok (Keeper_owner.Update_retry_wait {replacement; next_wait}) ->
         Alcotest.(check string) "same-name edit changes durable next candidate" "other.test_model" replacement.next_runtime_id;
         Alcotest.(check bool) "new rest remains explicit" true (Option.is_some replacement.not_before);
         (match next_wait ~now:(now +. 1.) ~observed:replacement with
-         | Ok Owner.Keep_retry_wait -> ()
-         | Ok (Owner.Update_retry_wait _) | Error _ -> Alcotest.fail "unchanged replacement must not extend its deadline")
-      | Ok Owner.Keep_retry_wait | Error _ -> Alcotest.fail "turn-entry witness lost same-name lane change"));
+         | Ok Keeper_owner.Keep_retry_wait -> ()
+         | Ok (Keeper_owner.Update_retry_wait _) | Error _ -> Alcotest.fail "unchanged replacement must not extend its deadline")
+      | Ok Keeper_owner.Keep_retry_wait | Error _ -> Alcotest.fail "turn-entry witness lost same-name lane change"));
   with_runtime_config (config ["shared_a.test_model"; "other.test_model"]) (fun () ->
     let checkpoint = Keeper_checkpoint_ref.of_persisted
       ~trace_id:(Keeper_id.Trace_id.of_string "restart-retry-trace" |> Result.get_ok)
@@ -8151,8 +8164,8 @@ let test_retry_floor_distinguishes_expiry_from_recovery () =
       let err = rate_limit_error_from_a_429
           ~body:{|{"error":{"message":"slow down"},"retry_after":0.25}|} () in
       let terminal = ref None and mark = ref None in
-      let result = Driver.For_testing.attempt_runtime_candidates
-          ~walk_owner:(Driver.Fleet_keeper_turn test_fleet_turn)
+      let result = Keeper_turn_driver.For_testing.attempt_runtime_candidates
+          ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
           ~runtime_id:assignment_id ~runtime_id_of:Fun.id
           ~emit_runtime_manifest:(fun ?status:_ ?decision:_ _ -> ())
           ~on_attempt_error:(fun ~runtime_id:_ ~attempt:_ ~dispatch:_ _ ->
@@ -8163,22 +8176,22 @@ let test_retry_floor_distinguishes_expiry_from_recovery () =
       Alcotest.(check bool) "an actual refusal reached the caller" true (Result.is_error result);
       let noted_at, failure_release_at, route = match !mark, !terminal with
         | Some (B.Unknown_scope_rate_limit {noted_at; retry_after = Some hint}),
-          Some {Driver.failure_release_at = Some floor; lane_error; _} ->
+          Some {Keeper_lane_walk.failure_release_at = Some floor; lane_error; _} ->
           Alcotest.(check (float 0.)) "the wire hint" 0.25 hint;
           noted_at, floor, Route.route_of_error ~boundary:Route.Agent_core_execution lane_error
         | _ -> Alcotest.fail "a 429 should supply both the hint and its retry floor" in
       let at seconds = noted_at +. seconds in
       let interrupt_at now =
-        match Driver.next_dispatch_after_failure ~spill:Runtime.Own_assignment_only ~now ~failure_release_at
+        match Keeper_walk_rest.next_dispatch_after_failure ~spill:Runtime.Own_assignment_only ~now ~failure_release_at
                 ~route ~assignment_id None with
-        | Some (Driver.Wait_until { basis; release_at; _ }) ->
+        | Some (Keeper_walk_rest.Wait_until { basis; release_at; _ }) ->
           Alcotest.(check (float 0.)) "the retry minimum" (at 1.) release_at;
           Loop.For_testing.provider_wait_interrupt ~keeper_name ~dispatch_snapshot
             ~assignment_id ~deferred_runtime_lane:None ~basis
-        | None | Some (Driver.Dispatch_now _) -> Alcotest.fail "no retry floor" in
+        | None | Some (Keeper_walk_rest.Dispatch_now _) -> Alcotest.fail "no retry floor" in
       Alcotest.(check (option (float 0.))) "path release is the provider's own deadline"
         (Some (at 0.25))
-        (Driver.assignment_next_dated_release ~now:(at 0.1) ~spill:Runtime.Own_assignment_only
+        (Keeper_walk_rest.assignment_next_dated_release ~now:(at 0.1) ~spill:Runtime.Own_assignment_only
            assignment_id);
       let before = interrupt_at (at 0.1) in
       Alcotest.(check bool) "a clock tick does not prove recovery" false (before ~now:(at 0.3));
@@ -8207,8 +8220,8 @@ let test_a_short_429_on_a_lone_candidate_sends_an_operator_turn_to_the_spare () 
     let err = rate_limit_error_from_a_429
         ~body:{|{"error":{"message":"slow down"},"retry_after":0.25}|} () in
     let terminal = ref None and mark = ref None in
-    let result = Driver.For_testing.attempt_runtime_candidates
-        ~walk_owner:(Driver.Fleet_keeper_turn test_fleet_turn)
+    let result = Keeper_turn_driver.For_testing.attempt_runtime_candidates
+        ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
         ~runtime_id:assignment_id ~runtime_id_of:Fun.id
         ~emit_runtime_manifest:(fun ?status:_ ?decision:_ _ -> ())
         ~on_attempt_error:(fun ~runtime_id:_ ~attempt:_ ~dispatch:_ _ ->
@@ -8219,28 +8232,28 @@ let test_a_short_429_on_a_lone_candidate_sends_an_operator_turn_to_the_spare () 
     Alcotest.(check bool) "the refusal reached the caller" true (Result.is_error result);
     let noted_at, failure_release_at, route = match !mark, !terminal with
       | Some (B.Unknown_scope_rate_limit { noted_at; retry_after = Some _ }),
-        Some { Driver.failure_release_at = Some floor; lane_error; _ } ->
+        Some { Keeper_lane_walk.failure_release_at = Some floor; lane_error; _ } ->
         noted_at, floor, Route.route_of_error ~boundary:Route.Agent_core_execution lane_error
       | _ -> Alcotest.fail "a 429 should supply both the hint and its retry floor" in
     let now = noted_at +. 0.1 in
     let next spill =
-      Driver.next_dispatch_after_failure ~keeper_name:"failover-test" ~spill ~now
+      Keeper_walk_rest.next_dispatch_after_failure ~keeper_name:"failover-test" ~spill ~now
         ~failure_release_at ~route ~assignment_id None in
     (match next Runtime.Own_assignment_only with
-     | Some (Driver.Wait_until { basis = Driver.Retry_floor _; _ }) -> ()
-     | Some (Driver.Wait_until _ | Driver.Dispatch_now _) | None ->
+     | Some (Keeper_walk_rest.Wait_until { basis = Keeper_walk_rest.Retry_floor _; _ }) -> ()
+     | Some (Keeper_walk_rest.Wait_until _ | Keeper_walk_rest.Dispatch_now _) | None ->
        Alcotest.fail "a walk of its one candidate waits out the retry floor");
     (match next Runtime.Operator_keeper_spill with
      | None -> ()
-     | Some (Driver.Wait_until _ | Driver.Dispatch_now _) ->
+     | Some (Keeper_walk_rest.Wait_until _ | Keeper_walk_rest.Dispatch_now _) ->
        Alcotest.fail "an operator turn keeps the ordinary cadence while a spare candidate serves");
     match
-      Driver.assignment_walk_rest ~keeper_name:"failover-test" ~spill:Runtime.Operator_keeper_spill
+      Keeper_walk_rest.assignment_walk_rest ~keeper_name:"failover-test" ~spill:Runtime.Operator_keeper_spill
         ~now assignment_id
     with
-    | Driver.Walk_head_serving { runtime_id } ->
+    | Keeper_walk_rest.Walk_head_serving { runtime_id } ->
       Alcotest.(check string) "the next turn starts on a spare candidate" "own_b.wide_model" runtime_id
-    | Driver.Walk_waits_until _ -> Alcotest.fail "a spare candidate can answer now")
+    | Keeper_walk_rest.Walk_waits_until _ -> Alcotest.fail "a spare candidate can answer now")
 ;;
 
 let test_provider_wait_follows_dispatch_changes_and_path_recovery () =
@@ -8258,10 +8271,10 @@ let test_provider_wait_follows_dispatch_changes_and_path_recovery () =
         ~candidate:(quota_lane_candidate "shared_a.test_model") ~retry_after:(Some 3600.);
       let original = snapshot () in
       let basis =
-        match Driver.next_dispatch_after_failure ~spill:Runtime.Own_assignment_only ~now ~route:rate_limited_route
+        match Keeper_walk_rest.next_dispatch_after_failure ~spill:Runtime.Own_assignment_only ~now ~route:rate_limited_route
                 ~assignment_id:"shared_a" None with
-        | Some (Driver.Wait_until { basis; _ }) -> basis
-        | Some (Driver.Dispatch_now _) | None -> Alcotest.fail "a refused path must wait"
+        | Some (Keeper_walk_rest.Wait_until { basis; _ }) -> basis
+        | Some (Keeper_walk_rest.Dispatch_now _) | None -> Alcotest.fail "a refused path must wait"
       in
       let interrupt =
         Masc.Keeper_heartbeat_loop.For_testing.provider_wait_interrupt
@@ -8327,7 +8340,7 @@ let test_reassignment_releases_an_actual_provider_sleep () =
           ~keeper_name
           ~dispatch_snapshot:(Runtime.keeper_dispatch_snapshot ~keeper_name)
           ~assignment_id:"shared_a" ~deferred_runtime_lane:None
-          ~basis:Driver.Observed_path_rest
+          ~basis:Keeper_walk_rest.Observed_path_rest
       in
       Eio_main.run (fun env ->
         let module Signal = Masc.Keeper_keepalive_signal in
@@ -8364,8 +8377,8 @@ let test_official_client_rate_limit_survives_unchanged_reload () =
     Runtime_candidate_backpressure.note_rate_limit
       ~candidate:head.Runtime_instance.candidate_backpressure ~retry_after:None;
     let order () =
-      match Driver.assignment_walk_order ~spill:Runtime.Own_assignment_only ~walk:(Driver.Fresh_walk_by test_recorder) ~now:(Unix.gettimeofday ()) "checkpoint_lane" with
-      | Ok walk -> walk.Driver.order
+      match Keeper_walk_order.assignment_walk_order ~spill:Runtime.Own_assignment_only ~walk:(Keeper_walk_owner.Fresh_walk_by test_recorder) ~now:(Unix.gettimeofday ()) "checkpoint_lane" with
+      | Ok walk -> walk.Keeper_walk_order.order
       | Error _ -> Alcotest.fail "the lane resolves"
     in
     Alcotest.(check (list string)) "the resting official client walks last"
@@ -8387,7 +8400,7 @@ let test_rate_limit_credential_rotation_under_same_reference () =
       let toml = runtime_toml_quota_lane_with_shared_credential key in
       with_runtime_config toml (fun () ->
         let old = Option.get (Runtime.get_runtime_by_id "shared_a.test_model") in
-        let result = Driver.For_testing.attempt_runtime_candidates ~walk_owner:(Driver.Fleet_keeper_turn test_fleet_turn)
+        let result = Keeper_turn_driver.For_testing.attempt_runtime_candidates ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
           ~runtime_id:"quota_lane" ~runtime_id_of:(fun (rt : Runtime_instance.t) -> rt.id)
           ~quota_scope_of:(fun rt -> Some (Runtime_instance.quota_scope_of_runtime rt))
           ~candidate_backpressure_of:(fun (rt : Runtime_instance.t) -> Some rt.candidate_backpressure)
@@ -8416,7 +8429,7 @@ let test_attempt_loop_reorders_shared_quota_sibling_same_turn () =
       (fun () ->
          let attempts = ref [] in
          let result =
-           Driver.For_testing.attempt_runtime_candidates ~walk_owner:(Driver.Fleet_keeper_turn test_fleet_turn)
+           Keeper_turn_driver.For_testing.attempt_runtime_candidates ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
              ~runtime_id:"quota_lane"
              ~runtime_id_of:Fun.id
              ~emit_runtime_manifest:(fun ?status:_ ?decision:_ _ -> ())
@@ -8466,7 +8479,7 @@ let test_attempt_quota_scope_survives_runtime_reload () =
          in
          let attempted_scope = Runtime_instance.quota_scope_of_runtime attempted_runtime in
          let result =
-           Driver.For_testing.attempt_runtime_candidates ~walk_owner:(Driver.Fleet_keeper_turn test_fleet_turn)
+           Keeper_turn_driver.For_testing.attempt_runtime_candidates ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
              ~runtime_id:"quota_lane"
              ~runtime_id_of:(fun (runtime : Runtime_instance.t) -> runtime.id)
              ~quota_scope_of:(fun runtime ->
@@ -8521,7 +8534,7 @@ let test_deferred_quota_order_is_frozen_before_predispatch () =
            ~scope:shared_scope
            ~resets_at:500.0;
          let hint =
-           Driver.For_testing.make_deferred_runtime_lane
+           Keeper_turn_driver.For_testing.make_deferred_runtime_lane
              ~assignment_id:"quota_lane"
              ~failed_runtime_id:"previous.test_model"
              ~next_runtime_id:"shared_a.test_model"
@@ -8530,7 +8543,7 @@ let test_deferred_quota_order_is_frozen_before_predispatch () =
              ~failure:(retryable_network_error "previous cycle failed")
          in
          let ordered =
-           Driver.resumed_runtime_lane ~spill:Runtime.Own_assignment_only ~now:100.0 hint
+           Keeper_walk_order.resumed_runtime_lane ~spill:Runtime.Own_assignment_only ~now:100.0 hint
          in
          Alcotest.(check (list string))
            "pre-dispatch and driver share the same reordered suffix"
@@ -8538,7 +8551,7 @@ let test_deferred_quota_order_is_frozen_before_predispatch () =
            ; "shared_a.test_model"
            ; "shared_b.test_model"
            ]
-           (Driver.resumed_walk_ids ordered)))
+           (Keeper_walk_order.resumed_walk_ids ordered)))
 
 (* The endpoints a walk resuming a suffix frozen before [note_after_freeze]
    dispatches to, in order. The provider transform stops the walk at its
@@ -8550,7 +8563,7 @@ let dispatches_of_a_frozen_suffix ~note_after_freeze =
       ~finally:Runtime_quota_window.reset_for_testing
       (fun () ->
          let hint =
-           Driver.For_testing.make_deferred_runtime_lane
+           Keeper_turn_driver.For_testing.make_deferred_runtime_lane
              ~assignment_id:"quota_lane"
              ~failed_runtime_id:"previous.test_model"
              ~next_runtime_id:"shared_a.test_model"
@@ -8559,7 +8572,7 @@ let dispatches_of_a_frozen_suffix ~note_after_freeze =
              ~failure:(retryable_network_error "previous cycle failed")
          in
          let frozen =
-           Driver.resumed_runtime_lane ~spill:Runtime.Own_assignment_only
+           Keeper_walk_order.resumed_runtime_lane ~spill:Runtime.Own_assignment_only
              ~now:(Unix.gettimeofday ())
              hint
          in
@@ -8572,7 +8585,7 @@ let dispatches_of_a_frozen_suffix ~note_after_freeze =
          Masc_test_deps.init_eio_clock ~sw env;
          let transformed_urls = ref [] in
          let result =
-           Driver.run_named ~input_source:(Masc.Keeper_request_source.Keeper_history { trace_id = "deferred-frozen-quota-order" }) ~raw_trace:None ~walk_owner:Masc.Keeper_turn_driver.One_shot_walk
+           Keeper_turn_driver.run_named ~input_source:(Masc.Keeper_request_source.Keeper_history { trace_id = "deferred-frozen-quota-order" }) ~raw_trace:None ~walk_owner:Masc.Keeper_walk_owner.One_shot_walk
              ~system_prompt:"You are the runtime failover test Keeper."
              ~runtime_id:"quota_lane"
              ~keeper_name:"deferred-frozen-quota-order"
@@ -8676,7 +8689,7 @@ streaming = true
    the 2026-11-03 code-reviewer-mother hint, which a restart restored while
    the quota window that demoted B lived only in memory. *)
 let three_account_hint () =
-  Driver.For_testing.make_deferred_runtime_lane
+  Keeper_turn_driver.For_testing.make_deferred_runtime_lane
     ~assignment_id:"three_accounts"
     ~failed_runtime_id:"acct_a.test_model"
     ~next_runtime_id:"acct_b.test_model"
@@ -8702,7 +8715,7 @@ let walk_three_accounts ~trace_id ~answer lane =
   Masc_test_deps.init_eio_clock ~sw env;
   let reached = ref [] in
   let result =
-    Driver.run_named ~input_source:(Masc.Keeper_request_source.Keeper_history { trace_id }) ~raw_trace:None ~walk_owner:Masc.Keeper_turn_driver.One_shot_walk
+    Keeper_turn_driver.run_named ~input_source:(Masc.Keeper_request_source.Keeper_history { trace_id }) ~raw_trace:None ~walk_owner:Masc.Keeper_walk_owner.One_shot_walk
       ~system_prompt:"You are the runtime failover test Keeper."
       ~runtime_id:"three_accounts"
       ~keeper_name:trace_id
@@ -8738,10 +8751,10 @@ let test_a_resumed_walk_goes_on_past_the_hint_and_reaches_the_failed_runtime_las
   with_runtime_config runtime_toml_three_account_lane (fun () ->
     Runtime_quota_window.reset_for_testing ();
     Fun.protect ~finally:Runtime_quota_window.reset_for_testing (fun () ->
-      let lane = Driver.resumed_runtime_lane ~spill:Runtime.Own_assignment_only ~now:(Unix.gettimeofday ()) (three_account_hint ()) in
+      let lane = Keeper_walk_order.resumed_runtime_lane ~spill:Runtime.Own_assignment_only ~now:(Unix.gettimeofday ()) (three_account_hint ()) in
       Alcotest.(check (list string)) "the hint, the rest of the lane, then the failed runtime"
         [ "acct_b.test_model"; "acct_c.test_model"; "acct_a.test_model" ]
-        (Driver.resumed_walk_ids lane);
+        (Keeper_walk_order.resumed_walk_ids lane);
       let reached =
         walk_three_accounts ~trace_id:"resumed-walk-past-the-hint" lane
           ~answer:(function
@@ -8775,12 +8788,12 @@ let test_a_resting_hint_path_does_not_hold_a_serving_lane_candidate () =
       Alcotest.(check string) "the failed cycle does not wait for the resting hint path"
         "dispatch acct_c.test_model"
         (describe_dispatch ~now
-           (Driver.next_dispatch_after_failure ~spill:Runtime.Own_assignment_only ~now ~route:hard_quota
+           (Keeper_walk_rest.next_dispatch_after_failure ~spill:Runtime.Own_assignment_only ~now ~route:hard_quota
               ~assignment_id:"three_accounts" (Some hint)));
-      let lane = Driver.resumed_runtime_lane ~spill:Runtime.Own_assignment_only ~now hint in
+      let lane = Keeper_walk_order.resumed_runtime_lane ~spill:Runtime.Own_assignment_only ~now hint in
       Alcotest.(check (list string)) "the resting hint path moves behind the serving ones"
         [ "acct_c.test_model"; "acct_a.test_model"; "acct_b.test_model" ]
-        (Driver.resumed_walk_ids lane);
+        (Keeper_walk_order.resumed_walk_ids lane);
       Alcotest.(check (list string)) "the next turn dispatches C first"
         [ "C" ]
         (walk_three_accounts ~trace_id:"resting-hint-path" lane ~answer:(fun _ -> stop_the_walk))))
@@ -8800,32 +8813,32 @@ let test_a_chain_of_resumed_walks_ends_when_its_untried_candidates_run_out () =
          fails after its checkpoint, so the walk stops on the first candidate
          it dispatches. *)
       let cycle hint =
-        let lane = Driver.resumed_runtime_lane ~spill:Runtime.Own_assignment_only ~now:(Unix.gettimeofday ()) hint in
+        let lane = Keeper_walk_order.resumed_runtime_lane ~spill:Runtime.Own_assignment_only ~now:(Unix.gettimeofday ()) hint in
         let attempted = ref [] and deferred = ref [] in
         let (_ : (unit, Agent_core.Error.t) result) =
-          Driver.For_testing.attempt_runtime_candidates ~walk_owner:Driver.One_shot_walk
+          Keeper_turn_driver.For_testing.attempt_runtime_candidates ~walk_owner:Keeper_walk_owner.One_shot_walk
             ~allow_retry:(fun ~runtime_id:_ ~attempt:_ _ -> false)
-            ~retry_deferral:(collecting_deferral Driver.Restart_cycle deferred)
-            ~member_of:(Driver.For_testing.resumed_member hint)
+            ~retry_deferral:(collecting_deferral Keeper_lane_walk.Restart_cycle deferred)
+            ~member_of:(Keeper_turn_driver.For_testing.resumed_member hint)
             ~runtime_id:"three_accounts"
             ~runtime_id_of:Fun.id
             ~emit_runtime_manifest:(fun ?status:_ ?decision:_ _ -> ())
             ~run_attempt:(fun ~idx:_ ~runtime_id _ ->
               attempted := !attempted @ [ runtime_id ];
               attempt_without_effect (Error (retryable_network_error "DNS lookup failed")) None)
-            (Driver.resumed_walk_ids lane)
+            (Keeper_walk_order.resumed_walk_ids lane)
         in
         !attempted, !deferred
       in
       let first =
-        Driver.For_testing.make_deferred_runtime_lane
+        Keeper_turn_driver.For_testing.make_deferred_runtime_lane
           ~assignment_id:"three_accounts"
           ~failed_runtime_id:"acct_a.test_model"
           ~next_runtime_id:"acct_b.test_model"
           ~later_runtime_ids:[ "acct_c.test_model" ]
           ~failure:(retryable_network_error "A failed after a checkpoint")
       in
-      let bound = List.length (Driver.deferred_runtime_ids first) + 1 in
+      let bound = List.length (Keeper_walk_order.deferred_runtime_ids first) + 1 in
       let rec chain trace hint =
         if List.length trace >= bound
         then Alcotest.failf "the chain still deferred after %d cycles" (List.length trace)
@@ -8833,7 +8846,7 @@ let test_a_chain_of_resumed_walks_ends_when_its_untried_candidates_run_out () =
           match cycle hint with
           | attempted, [] -> List.rev ((attempted, []) :: trace)
           | attempted, [ next ] ->
-            chain ((attempted, Driver.deferred_runtime_ids next) :: trace) next
+            chain ((attempted, Keeper_walk_order.deferred_runtime_ids next) :: trace) next
           | _, hints -> Alcotest.failf "one walk deferred %d suffixes" (List.length hints)
       in
       Alcotest.(check (list (pair (list string) (list string))))
@@ -8849,7 +8862,7 @@ let test_a_chain_of_resumed_walks_ends_when_its_untried_candidates_run_out () =
    without reaching b or d defers nothing. *)
 let test_a_resumed_walk_that_stops_on_a_tried_candidate_defers_only_its_untried_rest () =
   let hint =
-    Driver.For_testing.make_deferred_runtime_lane
+    Keeper_turn_driver.For_testing.make_deferred_runtime_lane
       ~assignment_id:"lane.resumed"
       ~failed_runtime_id:"runtime.a"
       ~next_runtime_id:"runtime.b"
@@ -8859,10 +8872,10 @@ let test_a_resumed_walk_that_stops_on_a_tried_candidate_defers_only_its_untried_
   let walk ~retries candidates =
     let attempted = ref [] and deferred = ref [] in
     let (_ : (unit, Agent_core.Error.t) result) =
-      Driver.For_testing.attempt_runtime_candidates ~walk_owner:Driver.One_shot_walk
+      Keeper_turn_driver.For_testing.attempt_runtime_candidates ~walk_owner:Keeper_walk_owner.One_shot_walk
         ~allow_retry:(fun ~runtime_id ~attempt:_ _ -> List.mem runtime_id retries)
-        ~retry_deferral:(collecting_deferral Driver.Restart_cycle deferred)
-        ~member_of:(Driver.For_testing.resumed_member hint)
+        ~retry_deferral:(collecting_deferral Keeper_lane_walk.Restart_cycle deferred)
+        ~member_of:(Keeper_turn_driver.For_testing.resumed_member hint)
         ~runtime_id:"lane.resumed"
         ~runtime_id_of:Fun.id
         ~emit_runtime_manifest:(fun ?status:_ ?decision:_ _ -> ())
@@ -8871,8 +8884,8 @@ let test_a_resumed_walk_that_stops_on_a_tried_candidate_defers_only_its_untried_
           attempt_without_effect (Error (retryable_network_error "DNS lookup failed")) None)
         candidates
     in
-    !attempted, List.map (fun (h : Driver.deferred_runtime_lane) ->
-      h.Driver.failed_runtime_id, Driver.deferred_runtime_ids h) !deferred
+    !attempted, List.map (fun (h : Keeper_walk_order.deferred_runtime_lane) ->
+      h.Keeper_walk_order.failed_runtime_id, Keeper_walk_order.deferred_runtime_ids h) !deferred
   in
   Alcotest.(check (pair (list string) (list (pair string (list string)))))
     "the walk stopped on c defers only the untried d"
@@ -8914,7 +8927,7 @@ let test_a_success_leaves_the_next_walk_declared () =
   with_runtime_config runtime_toml_with_lane (fun () ->
     let events = ref [] in
     let result =
-      Driver.For_testing.attempt_runtime_candidates ~walk_owner:(Driver.Fleet_keeper_turn test_fleet_turn)
+      Keeper_turn_driver.For_testing.attempt_runtime_candidates ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
         ~runtime_id:"resilient"
         ~runtime_id_of:(fun runtime_id -> runtime_id)
         ~emit_runtime_manifest:(emit_manifest_collector events)
@@ -8929,11 +8942,11 @@ let test_a_success_leaves_the_next_walk_declared () =
      | Error e ->
        Alcotest.failf "expected candidate success, got %s"
          (Agent_core.Error.to_string e));
-    match Driver.assignment_walk_order ~spill:Runtime.Own_assignment_only ~walk:(Driver.Fresh_walk_by test_recorder) ~now:(Unix.gettimeofday ()) "resilient" with
+    match Keeper_walk_order.assignment_walk_order ~spill:Runtime.Own_assignment_only ~walk:(Keeper_walk_owner.Fresh_walk_by test_recorder) ~now:(Unix.gettimeofday ()) "resilient" with
     | Error _ -> Alcotest.fail "the lane resolves"
     | Ok walk ->
       Alcotest.(check (list string)) "the next walk starts from the declared head"
-        [ "primary.test_model"; "fallback.test_model" ] walk.Driver.order)
+        [ "primary.test_model"; "fallback.test_model" ] walk.Keeper_walk_order.order)
 
 (* #38174, RFC-0458 §3.4 (2026-09-23). A head that timed out once was held
    behind the fallback until it answered, and while the fallback answered it
@@ -8942,17 +8955,17 @@ let test_a_success_leaves_the_next_walk_declared () =
    behind. *)
 let keeper_a = Runtime_candidate_backpressure.keeper_recorder ~keeper_name:"keeper-a"
 let keeper_b = Runtime_candidate_backpressure.keeper_recorder ~keeper_name:"keeper-b"
-let turn_a = { Driver.keeper_name = "keeper-a" }
-let turn_b = { Driver.keeper_name = "keeper-b" }
+let turn_a = { Keeper_walk_owner.keeper_name = "keeper-a" }
+let turn_b = { Keeper_walk_owner.keeper_name = "keeper-b" }
 let lane_head = "primary.test_model"
 let lane_fallback = "fallback.test_model"
 
 let fresh_order_for recorder =
   match
-    Driver.assignment_walk_order ~spill:Runtime.Own_assignment_only ~now:(Unix.gettimeofday ())
-      ~walk:(Driver.Fresh_walk_by recorder) "resilient"
+    Keeper_walk_order.assignment_walk_order ~spill:Runtime.Own_assignment_only ~now:(Unix.gettimeofday ())
+      ~walk:(Keeper_walk_owner.Fresh_walk_by recorder) "resilient"
   with
-  | Ok walk -> walk.Driver.order
+  | Ok walk -> walk.Keeper_walk_order.order
   | Error _ -> Alcotest.fail "the lane resolves"
 ;;
 
@@ -8966,7 +8979,7 @@ let head_timeout () =
 let walk_resilient ~turn ~head_answers order =
   let attempts = ref [] in
   let result =
-    Driver.For_testing.attempt_runtime_candidates ~walk_owner:(Driver.Fleet_keeper_turn turn)
+    Keeper_turn_driver.For_testing.attempt_runtime_candidates ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn turn)
       ~runtime_id:"resilient" ~runtime_id_of:Fun.id
       ~emit_runtime_manifest:(fun ?status:_ ?decision:_ _ -> ())
       ~run_attempt:(fun ~idx:_ ~runtime_id _ ->
@@ -9010,12 +9023,12 @@ let test_the_recorder_walks_the_head_again_on_its_next_cycle () =
     Alcotest.(check (list string)) "keeper-a's next cycle starts from the declared head"
       [ lane_head; lane_fallback ] (fresh_order_for keeper_a);
     let retry =
-      Driver.For_testing.make_deferred_runtime_lane
+      Keeper_turn_driver.For_testing.make_deferred_runtime_lane
         ~assignment_id:"resilient" ~failed_runtime_id:"previous.test_model"
         ~next_runtime_id:lane_head ~later_runtime_ids:[ lane_fallback ]
         ~failure:(head_timeout () |> Result.get_error)
-      |> Driver.resumed_runtime_lane ~spill:Runtime.Own_assignment_only ~now:(Unix.gettimeofday ())
-      |> Driver.resumed_walk_ids
+      |> Keeper_walk_order.resumed_runtime_lane ~spill:Runtime.Own_assignment_only ~now:(Unix.gettimeofday ())
+      |> Keeper_walk_order.resumed_walk_ids
     in
     Alcotest.(check (list string)) "the retry of a failed turn still keeps the head behind"
       [ lane_fallback; lane_head ] retry)
@@ -9069,8 +9082,8 @@ let first_dispatch ~walk_owner ?goal_blocks runtime_id =
   Eio.Switch.run @@ fun sw ->
   Masc_test_deps.init_eio_clock ~sw env;
   let attempts = ref [] in
-  let (_ : (Driver.named_run_result, Agent_core.Error.t) result) =
-    Driver.run_named ~input_source:(Masc.Keeper_request_source.Keeper_history { trace_id = "keeper-a" }) ~raw_trace:None ~walk_owner
+  let (_ : (Keeper_turn_driver.named_run_result, Agent_core.Error.t) result) =
+    Keeper_turn_driver.run_named ~input_source:(Masc.Keeper_request_source.Keeper_history { trace_id = "keeper-a" }) ~raw_trace:None ~walk_owner
       ~system_prompt:"You are the runtime failover test Keeper."
       ~runtime_id
       ~keeper_name:"keeper-a"
@@ -9079,7 +9092,7 @@ let first_dispatch ~walk_owner ?goal_blocks runtime_id =
       ~goal:"walk the lane"
       ?goal_blocks
       ~on_runtime_attempt:(fun attempt ->
-        attempts := !attempts @ [ attempt.Driver.runtime_id ])
+        attempts := !attempts @ [ attempt.Keeper_turn_driver.runtime_id ])
       ~provider_config_transform:(fun _ ->
         Error
           (Agent_core.Error.Config
@@ -9105,13 +9118,13 @@ let test_run_named_dispatches_the_recorders_marked_head_first () =
       ~recorded_by:keeper_a;
     Alcotest.(check string) "keeper-a's turn dispatches the head it saw fail"
       lane_head
-      (first_dispatch ~walk_owner:(Driver.Fleet_keeper_turn turn_a) "resilient");
+      (first_dispatch ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn turn_a) "resilient");
     Alcotest.(check string) "keeper-b's turn dispatches the fallback"
       lane_fallback
-      (first_dispatch ~walk_owner:(Driver.Fleet_keeper_turn turn_b) "resilient");
+      (first_dispatch ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn turn_b) "resilient");
     Alcotest.(check string) "a one-shot walk dispatches the fallback"
       lane_fallback
-      (first_dispatch ~walk_owner:Driver.One_shot_walk "resilient"))
+      (first_dispatch ~walk_owner:Keeper_walk_owner.One_shot_walk "resilient"))
 ;;
 
 let test_run_named_reroutes_an_image_to_the_recorders_marked_candidate () =
@@ -9131,10 +9144,10 @@ let test_run_named_reroutes_an_image_to_the_recorders_marked_candidate () =
     in
     Alcotest.(check string) "keeper-a's image turn starts on the vision candidate it saw fail"
       "lanevision.vision_model"
-      (first_dispatch ~walk_owner:(Driver.Fleet_keeper_turn turn_a) ~goal_blocks "resilient");
+      (first_dispatch ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn turn_a) ~goal_blocks "resilient");
     Alcotest.(check string) "keeper-b's image turn starts on the other vision candidate"
       "backupvision.vision_model"
-      (first_dispatch ~walk_owner:(Driver.Fleet_keeper_turn turn_b) ~goal_blocks "resilient"))
+      (first_dispatch ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn turn_b) ~goal_blocks "resilient"))
 ;;
 
 (* A completion review runs once under a disposable name. A failure it saw
@@ -9143,7 +9156,7 @@ let test_run_named_reroutes_an_image_to_the_recorders_marked_candidate () =
 let test_a_one_shot_walk_records_no_failure () =
   with_runtime_config runtime_toml_with_lane (fun () ->
     let one_shot_walk ids =
-      Driver.For_testing.attempt_runtime_candidates ~walk_owner:Driver.One_shot_walk
+      Keeper_turn_driver.For_testing.attempt_runtime_candidates ~walk_owner:Keeper_walk_owner.One_shot_walk
         ~runtime_id:"resilient" ~runtime_id_of:Fun.id
         ~emit_runtime_manifest:(fun ?status:_ ?decision:_ _ -> ())
         ~run_attempt:(fun ~idx:_ ~runtime_id _ ->
@@ -9174,7 +9187,7 @@ let test_a_one_shot_walks_answer_clears_another_keepers_mark () =
       (head_recorded_by keeper_a);
     let one_shot_attempts = ref [] in
     let result =
-      Driver.For_testing.attempt_runtime_candidates ~walk_owner:Driver.One_shot_walk
+      Keeper_turn_driver.For_testing.attempt_runtime_candidates ~walk_owner:Keeper_walk_owner.One_shot_walk
         ~runtime_id:"resilient" ~runtime_id_of:Fun.id
         ~emit_runtime_manifest:(fun ?status:_ ?decision:_ _ -> ())
         ~run_attempt:(fun ~idx:_ ~runtime_id _ ->
@@ -9207,8 +9220,8 @@ let test_typed_checkpoint_is_the_same_run_retry_authority () =
   let primary_error = retryable_network_error "response-stage failure" in
   let events = ref [] in
   let result =
-    Driver.For_testing.attempt_runtime_candidates
-      ~walk_owner:(Driver.Fleet_keeper_turn test_fleet_turn)
+    Keeper_turn_driver.For_testing.attempt_runtime_candidates
+      ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
       ~runtime_id:"resilient" ~runtime_id_of:Fun.id
       ~emit_runtime_manifest:(emit_manifest_collector events)
       ~allow_retry:(fun ~runtime_id:_ ~attempt:_ _ -> Progress.same_run_retry_allowed progress)
@@ -9231,7 +9244,7 @@ let test_attempt_loop_preserves_last_core_error () =
   let events = ref [] in
   let observed_errors = ref [] in
   let result =
-    Driver.For_testing.attempt_runtime_candidates ~walk_owner:(Driver.Fleet_keeper_turn test_fleet_turn)
+    Keeper_turn_driver.For_testing.attempt_runtime_candidates ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
       ~runtime_id:"resilient"
       ~runtime_id_of:(fun runtime_id -> runtime_id)
       ~emit_runtime_manifest:(emit_manifest_collector events)
@@ -9323,8 +9336,8 @@ let unexpected_candidate id = Alcotest.failf "unexpected candidate %s" id
 let recorded_walk ?allow_retry ?retry_deferral ?on_lane_terminal_error outcomes ids =
   let attempts = ref [] in
   let result =
-    Driver.For_testing.attempt_runtime_candidates
-      ~walk_owner:(Driver.Fleet_keeper_turn test_fleet_turn)
+    Keeper_turn_driver.For_testing.attempt_runtime_candidates
+      ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
       ?allow_retry
       ?retry_deferral
       ?on_lane_terminal_error
@@ -9348,7 +9361,7 @@ let test_wait_during_probe_resumes_on_the_first_available_path () =
       let deferred = ref [] in
       let retry_deferral =
         collecting_deferral
-          (Driver.Resume_operation_checkpoint { operation_id; start = Driver.From_runtime_retry })
+          (Keeper_lane_walk.Resume_operation_checkpoint { operation_id; start = Keeper_lane_walk.From_runtime_retry })
           deferred
       in
       let checked runtime_id =
@@ -9363,11 +9376,11 @@ let test_wait_during_probe_resumes_on_the_first_available_path () =
       in
       let attempts = ref [] in
       let result =
-        Driver.For_testing.attempt_runtime_candidates
-          ~walk_owner:(Driver.Fleet_keeper_turn test_fleet_turn)
+        Keeper_turn_driver.For_testing.attempt_runtime_candidates
+          ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
           ~runtime_id:"quota_lane" ~runtime_id_of:Fun.id ~retry_deferral
           ~emit_runtime_manifest:(fun ?status:_ ?decision:_ _ -> ())
-          ~composed_request_of:(fun ~attempt:_ -> Driver.Scope_probe_only)
+          ~composed_request_of:(fun ~attempt:_ -> Keeper_lane_walk.Scope_probe_only)
           ~on_attempt_error:(fun ~runtime_id ~attempt:_ ~dispatch _ ->
             attempts := (runtime_id, dispatch) :: !attempts)
           ~attempt_continuation:(fun ~dispatch _ ->
@@ -9382,15 +9395,15 @@ let test_wait_during_probe_resumes_on_the_first_available_path () =
         (!attempts = [primary, Masc.Keeper_attempt_dispatch.Rejected_before_dispatch]);
       (match result with
        | Error e ->
-         (match Driver.classify_masc_internal_error e with
-          | Some (Driver.Provider_paths_waiting { runtime_id; release_at }) ->
+         (match Keeper_turn_driver.classify_masc_internal_error e with
+          | Some (Keeper_turn_driver.Provider_paths_waiting { runtime_id; release_at }) ->
             Alcotest.(check string) "earliest runtime" expected runtime_id;
             Alcotest.(check (float 0.001)) "earliest release" (now +. delay) release_at
           | _ -> Alcotest.fail "lost the provider wait")
        | Ok _ -> Alcotest.fail "no path was ready");
       match !deferred with
       | [lane] ->
-        Alcotest.(check string) "resume the saved operation" expected lane.Driver.next_runtime_id;
+        Alcotest.(check string) "resume the saved operation" expected lane.Keeper_walk_order.next_runtime_id;
         Alcotest.(check (list string)) "keep remaining paths" tail lane.later_runtime_ids;
         (match Masc.Keeper_direct_runtime_continuation.For_testing.retry_start ~now lane with
          | After_path_rest at ->
@@ -9412,17 +9425,17 @@ let test_probe_retry_after ?(during_attempt = ignore) ~refusal ~expect_wait () =
       let deferred = ref [] and reported = ref [] in
       let retry_deferral =
         collecting_deferral
-          (Driver.Resume_operation_checkpoint { operation_id; start = Driver.From_runtime_retry })
+          (Keeper_lane_walk.Resume_operation_checkpoint { operation_id; start = Keeper_lane_walk.From_runtime_retry })
           deferred in
       let result =
-        Driver.For_testing.attempt_runtime_candidates
-          ~walk_owner:(Driver.Fleet_keeper_turn test_fleet_turn)
+        Keeper_turn_driver.For_testing.attempt_runtime_candidates
+          ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
           ~runtime_id:"quota_lane" ~runtime_id_of:Fun.id ~retry_deferral
           ~emit_runtime_manifest:(fun ?status:_ ?decision:_ _ -> ())
           ~on_attempt_error:(fun ~runtime_id ~attempt:_ ~dispatch error ->
             reported := (runtime_id, dispatch, error) :: !reported)
           ~composed_request_of:(fun ~attempt ->
-            if attempt = 0 then composition else Driver.Scope_probe_only)
+            if attempt = 0 then composition else Keeper_lane_walk.Scope_probe_only)
           ~run_attempt:(fun ~idx:_ ~runtime_id _ ->
             during_attempt runtime_id;
             attempt_without_effect (Error refusal) None)
@@ -9435,7 +9448,7 @@ let test_probe_retry_after ?(during_attempt = ignore) ~refusal ~expect_wait () =
       match expect_resume, !deferred with
       | false, [] -> ()
       | true, [lane] ->
-        Alcotest.(check string) "first release" primary lane.Driver.next_runtime_id;
+        Alcotest.(check string) "first release" primary lane.Keeper_walk_order.next_runtime_id;
         Alcotest.(check (list string)) "all other waiting bindings remain"
           later lane.later_runtime_ids;
         (match Masc.Keeper_direct_runtime_continuation.For_testing.retry_start ~now lane with
@@ -9445,12 +9458,12 @@ let test_probe_retry_after ?(during_attempt = ignore) ~refusal ~expect_wait () =
          | _ -> Alcotest.fail "expected the stated wait")
       | _ -> Alcotest.fail "only an unsent turn should resume, and only once")
   in
-  run Driver.Scope_probe_only [] expect_wait;
-  run Driver.Scope_probe_only [other] expect_wait;
-  run (Driver.Composed { transmitted_bytes = 20 }) [] false;
-  run Driver.Not_composed [] false;
-  run (Driver.Composed { transmitted_bytes = 20 }) [other] false;
-  run Driver.Not_composed [other] false
+  run Keeper_lane_walk.Scope_probe_only [] expect_wait;
+  run Keeper_lane_walk.Scope_probe_only [other] expect_wait;
+  run (Keeper_lane_walk.Composed { transmitted_bytes = 20 }) [] false;
+  run Keeper_lane_walk.Not_composed [] false;
+  run (Keeper_lane_walk.Composed { transmitted_bytes = 20 }) [other] false;
+  run Keeper_lane_walk.Not_composed [other] false
 ;;
 
 (* The second path became unavailable after selection. A check without
@@ -9466,21 +9479,21 @@ let test_wait_after_dispatch () =
       let on_input_restart () = incr restarted; true in
       let operation_id = Keeper_operation_id.of_string "kmsg-later-wait" |> Result.get_ok in
       let retry_deferral = collecting_deferral
-        (Driver.Resume_operation_checkpoint
+        (Keeper_lane_walk.Resume_operation_checkpoint
            { operation_id; start = From_admitted_input { on_input_restart } })
         deferred
       in
       let result =
-        Driver.For_testing.attempt_runtime_candidates
-          ~walk_owner:(Driver.Fleet_keeper_turn test_fleet_turn)
+        Keeper_turn_driver.For_testing.attempt_runtime_candidates
+          ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
           ~runtime_id:"quota_lane" ~runtime_id_of:Fun.id ~retry_deferral
           ~emit_runtime_manifest:(fun ?status:_ ?decision:_ _ -> ())
           ~on_lane_terminal_error:(fun record -> terminal := Some record)
           ~composed_request_of:(fun ~attempt ->
-            if attempt = 0 then Driver.Composed { transmitted_bytes = 20 }
+            if attempt = 0 then Keeper_lane_walk.Composed { transmitted_bytes = 20 }
             else match probe with
-              | `Preflight -> Driver.Not_composed
-              | `During_check | `Probe_429 -> Driver.Scope_probe_only)
+              | `Preflight -> Keeper_lane_walk.Not_composed
+              | `During_check | `Probe_429 -> Keeper_lane_walk.Scope_probe_only)
           ~run_attempt:(fun ~idx:_ ~runtime_id _ ->
             if String.equal runtime_id sent then attempt_without_effect (Error failure) None
             else
@@ -9506,7 +9519,7 @@ let test_wait_after_dispatch () =
         Alcotest.(check string) "transmitting owner" sent origin_runtime_id;
         Alcotest.(check int) "first attempt" 0 origin_attempt;
         Alcotest.(check bool) "transmission kept" true
-          (last_composed_request = Driver.Composed { transmitted_bytes = 20 });
+          (last_composed_request = Keeper_lane_walk.Composed { transmitted_bytes = 20 });
         Alcotest.(check string) "later check stays visible" waiting runtime_id;
         (match probe with
          | `Preflight | `During_check ->
@@ -9530,7 +9543,7 @@ let test_connection_failure_then_check () =
   and waiting = "shared_b.test_model" in
   let network = Agent_core.Error.Api
     (Agent_core.Retry.Connect_failed
-       { message = "could not resolve"; kind = Llm_provider.Http_client.Dns_failure }) in
+       { message = "could not resolve"; kind = Llm_provider.Http_error.Dns_failure }) in
   let busy = Agent_core.Error.Api
     (Agent_core.Retry.ServerError { status = 503; message = "busy" }) in
   let exercise start ids =
@@ -9538,11 +9551,11 @@ let test_connection_failure_then_check () =
       let operation_id = Keeper_operation_id.of_string "kmsg-dns-check" |> Result.get_ok in
       let deferred = ref [] in
       let retry_deferral =
-        collecting_deferral (Driver.Resume_operation_checkpoint { operation_id; start }) deferred
+        collecting_deferral (Keeper_lane_walk.Resume_operation_checkpoint { operation_id; start }) deferred
       in
       let result =
-        Driver.For_testing.attempt_runtime_candidates
-          ~walk_owner:(Driver.Fleet_keeper_turn test_fleet_turn)
+        Keeper_turn_driver.For_testing.attempt_runtime_candidates
+          ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
           ~runtime_id:"quota_lane" ~runtime_id_of:Fun.id ~retry_deferral
           ~emit_runtime_manifest:(fun ?status:_ ?decision:_ _ -> ())
           ~run_attempt:(fun ~idx:_ ~runtime_id _ ->
@@ -9554,19 +9567,19 @@ let test_connection_failure_then_check () =
             else attempt_without_effect (Error busy) None)
           ids
       in
-      result, List.map (fun lane -> lane.Driver.next_runtime_id) !deferred)
+      result, List.map (fun lane -> lane.Keeper_walk_order.next_runtime_id) !deferred)
   in
   let restarts = ref 0 in
-  let initial = Driver.From_admitted_input { on_input_restart = (fun () -> incr restarts; true) } in
+  let initial = Keeper_lane_walk.From_admitted_input { on_input_restart = (fun () -> incr restarts; true) } in
   let answer, resumed = exercise initial [dns; waiting] in
   Alcotest.(check bool) "DNS failure survives the check" true (answer = Error network);
   Alcotest.(check int) "input restart exactly once" 1 !restarts;
   Alcotest.(check (list string)) "no checkpoint on first attempt" [] resumed;
-  let answer, resumed = exercise Driver.From_runtime_retry [dns; waiting] in
+  let answer, resumed = exercise Keeper_lane_walk.From_runtime_retry [dns; waiting] in
   Alcotest.(check bool) "retry keeps DNS error" true (answer = Error network);
   Alcotest.(check (list string)) "only the unsent path resumes" [dns] resumed;
   List.iter (fun ids ->
-    let _, resumed = exercise Driver.From_runtime_retry ids in
+    let _, resumed = exercise Keeper_lane_walk.From_runtime_retry ids in
     Alcotest.(check (list string)) "an earlier send prevents unsent retry" [] resumed)
     [[sent; dns]; [sent; dns; waiting]]
 ;;
@@ -9580,7 +9593,7 @@ let test_preflight_limit_keeps_runtime_retry () =
       let deferred = ref [] and attempted = ref [] in
       let retry_deferral =
         collecting_deferral
-          (Driver.Resume_operation_checkpoint { operation_id; start = Driver.From_runtime_retry })
+          (Keeper_lane_walk.Resume_operation_checkpoint { operation_id; start = Keeper_lane_walk.From_runtime_retry })
           deferred
       in
       List.iter (fun id ->
@@ -9590,11 +9603,11 @@ let test_preflight_limit_keeps_runtime_retry () =
       let refusal = Agent_core.Error.Provider (Llm_provider.Error.RateLimit
         { provider = "acp"; retry_after = Some 60.; detail = "model group spent" }) in
       let result =
-        Driver.For_testing.attempt_runtime_candidates
-          ~walk_owner:(Driver.Fleet_keeper_turn test_fleet_turn)
+        Keeper_turn_driver.For_testing.attempt_runtime_candidates
+          ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
           ~runtime_id:"quota_lane" ~runtime_id_of:Fun.id ~retry_deferral
           ~emit_runtime_manifest:(fun ?status:_ ?decision:_ _ -> ())
-          ~composed_request_of:(fun ~attempt:_ -> Driver.Not_composed)
+          ~composed_request_of:(fun ~attempt:_ -> Keeper_lane_walk.Not_composed)
           ~run_attempt:(fun ~idx:_ ~runtime_id _ ->
             attempted := runtime_id :: !attempted;
             attempt_rejected_before_dispatch refusal)
@@ -9604,7 +9617,7 @@ let test_preflight_limit_keeps_runtime_retry () =
       Alcotest.(check (list string)) "only the callable candidate" [primary] !attempted;
       match !deferred with
       | [lane] ->
-        Alcotest.(check string) "earliest release" primary lane.Driver.next_runtime_id;
+        Alcotest.(check string) "earliest release" primary lane.Keeper_walk_order.next_runtime_id;
         Alcotest.(check (list string)) "retain the resting sibling" later lane.later_runtime_ids;
         (match Masc.Keeper_direct_runtime_continuation.For_testing.retry_start ~now lane with
          | After_path_rest at ->
@@ -9635,17 +9648,17 @@ let test_probe_wait_expires_while_reporting () =
     let deferred = ref [] in
     let retry_deferral =
       collecting_deferral
-        (Driver.Resume_operation_checkpoint { operation_id; start = Driver.From_runtime_retry })
+        (Keeper_lane_walk.Resume_operation_checkpoint { operation_id; start = Keeper_lane_walk.From_runtime_retry })
         deferred in
     let refusal = Agent_core.Error.Api (Agent_core.Retry.RateLimited
       { retry_after = Some 0.001; message = "short wait" }) in
     let result =
-      Driver.For_testing.attempt_runtime_candidates
-        ~walk_owner:(Driver.Fleet_keeper_turn test_fleet_turn)
+      Keeper_turn_driver.For_testing.attempt_runtime_candidates
+        ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
         ~runtime_id:"quota_lane" ~runtime_id_of:Fun.id ~retry_deferral
         ~emit_runtime_manifest:(fun ?status:_ ?decision:_ _ -> ())
         ~on_attempt_error:(fun ~runtime_id:_ ~attempt:_ ~dispatch:_ _ -> Unix.sleepf 0.005)
-        ~composed_request_of:(fun ~attempt:_ -> Driver.Scope_probe_only)
+        ~composed_request_of:(fun ~attempt:_ -> Keeper_lane_walk.Scope_probe_only)
         ~run_attempt:(fun ~idx:_ ~runtime_id:_ _ -> attempt_without_effect (Error refusal) None)
         [runtime_id] in
     Alcotest.(check bool) "keep the original response" true (result = Error refusal);
@@ -9666,7 +9679,7 @@ let test_client_refusal_after_dated_probe () =
     (Agent_core.Retry.ServerError { status = 503; message = "down" }) in
   let dns = Agent_core.Error.Api
     (Agent_core.Retry.Connect_failed
-       { message = "could not resolve"; kind = Llm_provider.Http_client.Dns_failure }) in
+       { message = "could not resolve"; kind = Llm_provider.Http_error.Dns_failure }) in
   let exercise ?(failure = busy) candidates continuation ~rescheduled =
     with_quota_lane_rests_reset (fun () ->
       let attempted = ref [] in
@@ -9677,16 +9690,16 @@ let test_client_refusal_after_dated_probe () =
       let retry_deferral = collecting_deferral continuation deferred in
       let before = Unix.gettimeofday () in
       let result =
-        Driver.For_testing.attempt_runtime_candidates
-          ~walk_owner:(Driver.Fleet_keeper_turn test_fleet_turn)
+        Keeper_turn_driver.For_testing.attempt_runtime_candidates
+          ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
           ~runtime_id:"quota_lane" ~runtime_id_of:Fun.id ~retry_deferral
           ~emit_runtime_manifest:(fun ?status:_ ?decision:_ _ -> ())
           ~on_lane_terminal_error:(fun record -> terminal := Some record)
           ~composed_request_of:(fun ~attempt ->
             let id = List.nth candidates attempt in
-            if String.equal id sent then Driver.Composed { transmitted_bytes = 20 }
-            else if String.equal id primary then Driver.Scope_probe_only
-            else Driver.Not_composed)
+            if String.equal id sent then Keeper_lane_walk.Composed { transmitted_bytes = 20 }
+            else if String.equal id primary then Keeper_lane_walk.Scope_probe_only
+            else Keeper_lane_walk.Not_composed)
           ~run_attempt:(fun ~idx:_ ~runtime_id _ ->
             attempted := runtime_id :: !attempted;
             if String.equal runtime_id primary then attempt_without_effect (Error quota) None
@@ -9714,14 +9727,14 @@ let test_client_refusal_after_dated_probe () =
       | _ -> Alcotest.fail "the wait must not change the input's continuation policy")
   in
   let operation_id = Keeper_operation_id.of_string "kmsg-probe-client" |> Result.get_ok in
-  let resume = Driver.Resume_operation_checkpoint { operation_id; start = Driver.From_runtime_retry } in
+  let resume = Keeper_lane_walk.Resume_operation_checkpoint { operation_id; start = Keeper_lane_walk.From_runtime_retry } in
   exercise [primary; other] resume ~rescheduled:true;
   exercise [sent; primary; other] resume ~rescheduled:false;
   exercise [primary; sent; other] resume ~rescheduled:false;
   exercise ~failure:dns [primary; sent; other] resume ~rescheduled:true;
   exercise ~failure:dns [sent; primary; other] resume ~rescheduled:true;
   exercise [primary; other] resume_chat_operation ~rescheduled:false;
-  exercise [primary; other] Driver.Restart_cycle ~rescheduled:false
+  exercise [primary; other] Keeper_lane_walk.Restart_cycle ~rescheduled:false
 ;;
 
 let test_unsent_final_candidate_keeps_earlier_and_waiting_rest_waits () =
@@ -9742,7 +9755,7 @@ let test_unsent_final_candidate_keeps_earlier_and_waiting_rest_waits () =
     Agent_core.Error.Api
       (Agent_core.Retry.Connect_failed
          { message = "failed to resolve hostname"
-         ; kind = Llm_provider.Http_client.Dns_failure
+         ; kind = Llm_provider.Http_error.Dns_failure
          })
   in
   (* 1. Earlier candidate learned a dated wait during its probe; last candidate
@@ -9756,15 +9769,15 @@ let test_unsent_final_candidate_keeps_earlier_and_waiting_rest_waits () =
       let deferred = ref [] in
       let retry_deferral =
         collecting_deferral
-          (Driver.Resume_operation_checkpoint { operation_id; start = Driver.From_runtime_retry })
+          (Keeper_lane_walk.Resume_operation_checkpoint { operation_id; start = Keeper_lane_walk.From_runtime_retry })
           deferred
       in
       let result =
-        Driver.For_testing.attempt_runtime_candidates
-          ~walk_owner:(Driver.Fleet_keeper_turn test_fleet_turn)
+        Keeper_turn_driver.For_testing.attempt_runtime_candidates
+          ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
           ~runtime_id:"quota_lane" ~runtime_id_of:Fun.id ~retry_deferral
           ~emit_runtime_manifest:(fun ?status:_ ?decision:_ _ -> ())
-          ~composed_request_of:(fun ~attempt:_ -> Driver.Scope_probe_only)
+          ~composed_request_of:(fun ~attempt:_ -> Keeper_lane_walk.Scope_probe_only)
           ~run_attempt:(fun ~idx:_ ~runtime_id _ ->
             let err =
               if String.equal runtime_id primary then first_err
@@ -9779,7 +9792,7 @@ let test_unsent_final_candidate_keeps_earlier_and_waiting_rest_waits () =
       match !deferred with
       | [ lane ] ->
         Alcotest.(check string) "resume on the earlier waiting candidate" primary
-          lane.Driver.next_runtime_id;
+          lane.Keeper_walk_order.next_runtime_id;
         Alcotest.(check (list string)) "keep all waiting bindings" expected_tail
           lane.later_runtime_ids;
         (match Masc.Keeper_direct_runtime_continuation.For_testing.retry_start ~now lane with
@@ -9801,16 +9814,16 @@ let test_unsent_final_candidate_keeps_earlier_and_waiting_rest_waits () =
     let deferred = ref [] and terminal = ref None in
     let retry_deferral =
       collecting_deferral
-        (Driver.Resume_operation_checkpoint { operation_id; start = Driver.From_runtime_retry })
+        (Keeper_lane_walk.Resume_operation_checkpoint { operation_id; start = Keeper_lane_walk.From_runtime_retry })
         deferred
     in
     let result =
-      Driver.For_testing.attempt_runtime_candidates
-        ~walk_owner:(Driver.Fleet_keeper_turn test_fleet_turn)
+      Keeper_turn_driver.For_testing.attempt_runtime_candidates
+        ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
         ~runtime_id:"quota_lane" ~runtime_id_of:Fun.id ~retry_deferral
         ~on_lane_terminal_error:(fun lane_terminal -> terminal := Some lane_terminal)
         ~emit_runtime_manifest:(fun ?status:_ ?decision:_ _ -> ())
-        ~composed_request_of:(fun ~attempt:_ -> Driver.Scope_probe_only)
+        ~composed_request_of:(fun ~attempt:_ -> Keeper_lane_walk.Scope_probe_only)
         ~run_attempt:(fun ~idx:_ ~runtime_id _ ->
           if String.equal runtime_id other
           then attempt_without_effect (Error payment_error) None
@@ -9826,7 +9839,7 @@ let test_unsent_final_candidate_keeps_earlier_and_waiting_rest_waits () =
      | None -> Alcotest.fail "expected lane terminal error");
     match !deferred with
     | [ lane ] ->
-      Alcotest.(check string) "resume on the waiting sibling" primary lane.Driver.next_runtime_id;
+      Alcotest.(check string) "resume on the waiting sibling" primary lane.Keeper_walk_order.next_runtime_id;
       Alcotest.(check (list string)) "no extra waiting bindings" [] lane.later_runtime_ids;
       (match Masc.Keeper_direct_runtime_continuation.For_testing.retry_start ~now lane with
        | After_path_rest at ->
@@ -9840,17 +9853,17 @@ let test_unsent_final_candidate_keeps_earlier_and_waiting_rest_waits () =
     let deferred = ref [] in
     let retry_deferral =
       collecting_deferral
-        (Driver.Resume_operation_checkpoint { operation_id; start = Driver.From_runtime_retry })
+        (Keeper_lane_walk.Resume_operation_checkpoint { operation_id; start = Keeper_lane_walk.From_runtime_retry })
         deferred
     in
     let result =
-      Driver.For_testing.attempt_runtime_candidates
-        ~walk_owner:(Driver.Fleet_keeper_turn test_fleet_turn)
+      Keeper_turn_driver.For_testing.attempt_runtime_candidates
+        ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
         ~runtime_id:"quota_lane" ~runtime_id_of:Fun.id ~retry_deferral
         ~emit_runtime_manifest:(fun ?status:_ ?decision:_ _ -> ())
         ~composed_request_of:(fun ~attempt ->
-          if attempt = 0 then Driver.Scope_probe_only
-          else Driver.Composed { transmitted_bytes = 20 })
+          if attempt = 0 then Keeper_lane_walk.Scope_probe_only
+          else Keeper_lane_walk.Composed { transmitted_bytes = 20 })
         ~run_attempt:(fun ~idx:_ ~runtime_id _ ->
           let err = if String.equal runtime_id primary then dated_429 else server_503 in
           attempt_without_effect (Error err) None)
@@ -9869,15 +9882,15 @@ let test_unsent_final_candidate_keeps_earlier_and_waiting_rest_waits () =
     let deferred = ref [] and restarts = ref 0 in
     let retry_deferral =
       collecting_deferral
-        (Driver.Resume_operation_checkpoint
+        (Keeper_lane_walk.Resume_operation_checkpoint
            { operation_id
-           ; start = Driver.From_admitted_input { on_input_restart = (fun () -> incr restarts; true) }
+           ; start = Keeper_lane_walk.From_admitted_input { on_input_restart = (fun () -> incr restarts; true) }
            })
         deferred
     in
     let result =
-      Driver.For_testing.attempt_runtime_candidates
-        ~walk_owner:(Driver.Fleet_keeper_turn test_fleet_turn)
+      Keeper_turn_driver.For_testing.attempt_runtime_candidates
+        ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
         ~runtime_id:"quota_lane" ~runtime_id_of:Fun.id ~retry_deferral
         ~emit_runtime_manifest:(fun ?status:_ ?decision:_ _ -> ())
         ~run_attempt:(fun ~idx:_ ~runtime_id _ ->
@@ -9896,12 +9909,12 @@ let test_unsent_final_candidate_keeps_earlier_and_waiting_rest_waits () =
     let deferred = ref [] in
     let retry_deferral =
       collecting_deferral
-        (Driver.Resume_operation_checkpoint { operation_id; start = Driver.From_runtime_retry })
+        (Keeper_lane_walk.Resume_operation_checkpoint { operation_id; start = Keeper_lane_walk.From_runtime_retry })
         deferred
     in
     let result =
-      Driver.For_testing.attempt_runtime_candidates
-        ~walk_owner:(Driver.Fleet_keeper_turn test_fleet_turn)
+      Keeper_turn_driver.For_testing.attempt_runtime_candidates
+        ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
         ~runtime_id:"quota_lane" ~runtime_id_of:Fun.id ~retry_deferral
         ~emit_runtime_manifest:(fun ?status:_ ?decision:_ _ -> ())
         ~run_attempt:(fun ~idx:_ ~runtime_id _ ->
@@ -9914,7 +9927,7 @@ let test_unsent_final_candidate_keeps_earlier_and_waiting_rest_waits () =
     match !deferred with
     | [ lane ] ->
       Alcotest.(check string) "From_runtime_retry resumes on the connect-failed path, not the 300s waiting sibling"
-        other lane.Driver.next_runtime_id;
+        other lane.Keeper_walk_order.next_runtime_id;
       Alcotest.(check (list string)) "no forced waiting sibling tail" [] lane.later_runtime_ids
     | _ -> Alcotest.fail "expected same-path deferral on connect-failed candidate")
 ;;
@@ -10009,7 +10022,7 @@ let test_a_walk_ends_on_the_last_candidate_it_can_call () =
     | Ok () -> Alcotest.fail "no candidate answered")
 ;;
 
-let held_runtime_ids (terminal : Driver.lane_terminal_error) =
+let held_runtime_ids (terminal : Keeper_lane_walk.lane_terminal_error) =
   List.map (fun (held : Keeper_runtime_walk_evidence.held) -> held.runtime_id) terminal.held
 ;;
 
@@ -10033,7 +10046,7 @@ let test_a_walk_that_ends_with_candidates_waiting_names_them_and_their_times () 
       [ "shared_a.test_model"; "other.test_model" ] attempts;
     match !terminal with
     | None -> Alcotest.fail "the walk reported no terminal"
-    | Some (terminal : Driver.lane_terminal_error) ->
+    | Some (terminal : Keeper_lane_walk.lane_terminal_error) ->
       Alcotest.(check string) "the walk ends on the candidate that just failed"
         "other.test_model" terminal.origin_runtime_id;
       Alcotest.(check (list string)) "the uncalled sibling is named"
@@ -10058,7 +10071,7 @@ let test_a_walk_that_ends_on_its_last_candidate_names_none_waiting () =
     in
     match !terminal with
     | None -> Alcotest.fail "the walk reported no terminal"
-    | Some (terminal : Driver.lane_terminal_error) ->
+    | Some (terminal : Keeper_lane_walk.lane_terminal_error) ->
       Alcotest.(check (list string)) "no candidate is left waiting" []
         (held_runtime_ids terminal))
 ;;
@@ -10093,7 +10106,7 @@ let test_a_walk_that_ends_on_a_rate_limit_is_a_failure_though_a_sibling_waits ()
       in
       Alcotest.(check bool) "the turn that ends on the rate limit does not rest" true
         (Option.is_none
-           (Driver.provider_rest_of_failure ~spill:Runtime.Own_assignment_only
+           (Keeper_walk_rest.provider_rest_of_failure ~spill:Runtime.Own_assignment_only
               ~now:(Unix.gettimeofday ()) ~route ~assignment_id:"quota_lane" None))
     | Error error ->
       Alcotest.failf "the walk ended on another error: %s" (Agent_core.Error.to_string error)
@@ -10128,7 +10141,7 @@ let test_a_walk_that_cannot_retry_still_hands_its_suffix_to_waiting_candidates (
     let attempts, (_ : (unit, Agent_core.Error.t) result) =
       recorded_walk
         ~allow_retry:(fun ~runtime_id:_ ~attempt:_ _ -> false)
-        ~retry_deferral:(collecting_deferral Driver.Restart_cycle deferred)
+        ~retry_deferral:(collecting_deferral Keeper_lane_walk.Restart_cycle deferred)
         (function
           | "other.test_model" ->
             Error (retryable_network_error "other failed after a checkpoint")
@@ -10139,7 +10152,7 @@ let test_a_walk_that_cannot_retry_still_hands_its_suffix_to_waiting_candidates (
       [ "other.test_model" ] attempts;
     Alcotest.(check (list (list string))) "the candidates not reached receive the input"
       [ [ "shared_a.test_model"; "shared_b.test_model" ] ]
-      (List.map Driver.deferred_runtime_ids !deferred))
+      (List.map Keeper_walk_order.deferred_runtime_ids !deferred))
 ;;
 
 (* RFC-provider-path-rest §6.1 (K3): a walk whose every candidate is inside
@@ -10149,7 +10162,9 @@ let test_a_walk_that_cannot_retry_still_hands_its_suffix_to_waiting_candidates (
    and preserves a direct chat [From_runtime_retry] checkpoint without
    busy-looping when a wider assignment sibling is serving. *)
 let test_k3_walk_whose_every_candidate_waits_calls_nothing () =
-  let module Owner = Masc.Keeper_owner in
+  let module Keeper_owner_error = Masc.Keeper_owner_error in
+  let module Keeper_operation_runner = Masc.Keeper_operation_runner in
+  let module Keeper_owner = Masc.Keeper_owner in
   let module Semantic = Keeper_semantic_execution in
   let keeper_name = "k3-wait-keeper" in
   let config route =
@@ -10173,8 +10188,8 @@ let test_k3_walk_whose_every_candidate_waits_calls_nothing () =
       let attempt_errors = ref [] in
       let terminal_err = ref None in
       let result =
-        Driver.For_testing.attempt_runtime_candidates
-          ~walk_owner:(Driver.Fleet_keeper_turn test_fleet_turn)
+        Keeper_turn_driver.For_testing.attempt_runtime_candidates
+          ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
           ~on_attempt_error:(fun ~runtime_id ~attempt:_ ~dispatch:_ _ ->
             attempt_errors := runtime_id :: !attempt_errors)
           ~on_lane_terminal_error:(fun terminal -> terminal_err := Some terminal)
@@ -10194,8 +10209,8 @@ let test_k3_walk_whose_every_candidate_waits_calls_nothing () =
         | Ok () -> Alcotest.fail "expected K3 Provider_paths_waiting error"
       in
       let release_at =
-        match Driver.classify_masc_internal_error err with
-        | Some (Driver.Provider_paths_waiting { runtime_id; release_at }) ->
+        match Keeper_turn_driver.classify_masc_internal_error err with
+        | Some (Keeper_turn_driver.Provider_paths_waiting { runtime_id; release_at }) ->
           Alcotest.(check string) "earliest waiting candidate is named"
             "other.test_model" runtime_id;
           Alcotest.(check (float 0.01)) "earliest stated release is carried"
@@ -10203,14 +10218,14 @@ let test_k3_walk_whose_every_candidate_waits_calls_nothing () =
           release_at
         | Some other ->
           Alcotest.failf "expected Provider_paths_waiting, got %s"
-            (Driver.kind_of_masc_internal_error other)
+            (Keeper_turn_driver.kind_of_masc_internal_error other)
         | None ->
           Alcotest.failf "expected typed Provider_paths_waiting, got %s"
             (Agent_core.Error.to_string err)
       in
       (match !terminal_err with
        | Some
-           { Driver.origin_runtime_id
+           { Keeper_lane_walk.origin_runtime_id
            ; origin_attempt
            ; failure_release_at
            ; last_composed_request
@@ -10226,7 +10241,7 @@ let test_k3_walk_whose_every_candidate_waits_calls_nothing () =
          Alcotest.(check (option (float 0.))) "no failed response deadline"
            None failure_release_at;
          Alcotest.(check bool) "no request was composed" true
-           (last_composed_request = Driver.Not_composed);
+           (last_composed_request = Keeper_lane_walk.Not_composed);
          Alcotest.(check (list string)) "every waiting candidate is recorded in held"
            [ "shared_a.test_model"; "other.test_model" ]
            (List.map (fun (h : Keeper_runtime_walk_evidence.held) -> h.runtime_id) held)
@@ -10235,8 +10250,8 @@ let test_k3_walk_whose_every_candidate_waits_calls_nothing () =
       let oneshot_attempts = ref [] in
       let oneshot_errors = ref [] in
       let oneshot_result =
-        Driver.For_testing.attempt_runtime_candidates
-          ~walk_owner:Driver.One_shot_walk
+        Keeper_turn_driver.For_testing.attempt_runtime_candidates
+          ~walk_owner:Keeper_walk_owner.One_shot_walk
           ~on_attempt_error:(fun ~runtime_id ~attempt:_ ~dispatch:_ _ ->
             oneshot_errors := runtime_id :: !oneshot_errors)
           ~runtime_id:"quota_lane"
@@ -10251,11 +10266,11 @@ let test_k3_walk_whose_every_candidate_waits_calls_nothing () =
       Alcotest.(check (list string)) "One_shot_walk emits no attempt error under K3" [] !oneshot_errors;
       (match oneshot_result with
        | Error e ->
-         (match Driver.classify_masc_internal_error e with
-          | Some (Driver.Provider_paths_waiting { runtime_id = "other.test_model"; _ }) -> ()
+         (match Keeper_turn_driver.classify_masc_internal_error e with
+          | Some (Keeper_turn_driver.Provider_paths_waiting { runtime_id = "other.test_model"; _ }) -> ()
           | Some other ->
             Alcotest.failf "One_shot_walk expected Provider_paths_waiting, got %s"
-              (Driver.kind_of_masc_internal_error other)
+              (Keeper_turn_driver.kind_of_masc_internal_error other)
           | None ->
             Alcotest.failf "One_shot_walk expected typed Provider_paths_waiting, got %s"
               (Agent_core.Error.to_string e))
@@ -10271,20 +10286,20 @@ let test_k3_walk_whose_every_candidate_waits_calls_nothing () =
       (* Even though shared_b.test_model is serving in the wider quota_lane,
          K3's Wait_for_stated_release carries its own Stated_walk_wait rest
          while [now < release_at], and expires cleanly at [now >= release_at]. *)
-      (match Driver.provider_rest_of_failure ~spill:Runtime.Own_assignment_only ~now ~route ~assignment_id:"quota_lane" None with
-       | Some { Driver.release_at = r; waiting_on; basis = Driver.Stated_walk_wait _ } ->
+      (match Keeper_walk_rest.provider_rest_of_failure ~spill:Runtime.Own_assignment_only ~now ~route ~assignment_id:"quota_lane" None with
+       | Some { Keeper_walk_rest.release_at = r; waiting_on; basis = Keeper_walk_rest.Stated_walk_wait _ } ->
          Alcotest.(check (float 0.01)) "rest release matches K3" release_at r;
          Alcotest.(check string) "rest names earliest candidate" "other.test_model" waiting_on
-       | Some { Driver.basis = Driver.Failure_response | Driver.Retry_floor _ | Driver.Observed_path_rest; _ }
+       | Some { Keeper_walk_rest.basis = Keeper_walk_rest.Failure_response | Keeper_walk_rest.Retry_floor _ | Keeper_walk_rest.Observed_path_rest; _ }
        | None -> Alcotest.fail "K3 route must yield Stated_walk_wait provider rest");
       Alcotest.(check bool) "expired Wait_for_stated_release yields no rest" true
         (Option.is_none
-           (Driver.provider_rest_of_failure ~spill:Runtime.Own_assignment_only ~now:release_at ~route ~assignment_id:"quota_lane" None));
+           (Keeper_walk_rest.provider_rest_of_failure ~spill:Runtime.Own_assignment_only ~now:release_at ~route ~assignment_id:"quota_lane" None));
       Alcotest.(check bool) "expired Wait_for_stated_release yields no wait without suffix" true
         (Option.is_none
-           (Driver.next_dispatch_after_failure ~spill:Runtime.Own_assignment_only ~now:release_at ~route ~assignment_id:"quota_lane" None));
+           (Keeper_walk_rest.next_dispatch_after_failure ~spill:Runtime.Own_assignment_only ~now:release_at ~route ~assignment_id:"quota_lane" None));
       let narrowed_lane =
-        Driver.restore_deferred_runtime_lane
+        Keeper_walk_order.restore_deferred_runtime_lane
           ~assignment_id:"quota_lane"
           ~failed_runtime_id:"other.test_model"
           ~next_runtime_id:"other.test_model"
@@ -10292,13 +10307,13 @@ let test_k3_walk_whose_every_candidate_waits_calls_nothing () =
           ~failure:err
       in
       (match
-         Driver.next_dispatch_after_failure ~spill:Runtime.Own_assignment_only ~now:release_at ~route
+         Keeper_walk_rest.next_dispatch_after_failure ~spill:Runtime.Own_assignment_only ~now:release_at ~route
            ~assignment_id:"quota_lane" (Some narrowed_lane)
        with
-       | Some (Driver.Dispatch_now { runtime_id }) ->
+       | Some (Keeper_walk_rest.Dispatch_now { runtime_id }) ->
          Alcotest.(check string) "expired Wait_for_stated_release with suffix dispatches now"
            "other.test_model" runtime_id
-       | Some (Driver.Wait_until _) | None ->
+       | Some (Keeper_walk_rest.Wait_until _) | None ->
          Alcotest.fail "expired Wait_for_stated_release with suffix must dispatch immediately");
       Alcotest.(check bool) "expired K3 direct retry is Claimable_now" true
         (match Masc.Keeper_direct_runtime_continuation.For_testing.retry_start
@@ -10331,15 +10346,15 @@ let test_k3_walk_whose_every_candidate_waits_calls_nothing () =
           ~keeper_name ~dispatch_snapshot:snapshot ~lane:narrowed_lane
       in
       (match retry_wait ~now:(now +. 10.0) ~observed with
-       | Ok Owner.Keep_retry_wait -> ()
-       | Ok (Owner.Update_retry_wait _) | Error _ ->
+       | Ok Keeper_owner.Keep_retry_wait -> ()
+       | Ok (Keeper_owner.Update_retry_wait _) | Error _ ->
          Alcotest.fail "K3 retry_wait must keep deadline before release_at despite serving wider sibling");
       (match retry_wait ~now:release_at ~observed with
-       | Ok (Owner.Update_retry_wait { replacement; next_wait = _ }) ->
+       | Ok (Keeper_owner.Update_retry_wait { replacement; next_wait = _ }) ->
          Alcotest.(check (option (float 0.01)))
            "K3 retry_wait becomes claimable once release_at elapses"
            None replacement.not_before
-       | Ok Owner.Keep_retry_wait | Error _ ->
+       | Ok Keeper_owner.Keep_retry_wait | Error _ ->
          Alcotest.fail "K3 retry_wait must clear not_before at release_at");
       let interrupt =
         Masc.Keeper_heartbeat_loop.For_testing.provider_wait_interrupt
@@ -10347,7 +10362,7 @@ let test_k3_walk_whose_every_candidate_waits_calls_nothing () =
           ~dispatch_snapshot:snapshot
           ~assignment_id:"quota_lane"
           ~deferred_runtime_lane:None
-          ~basis:(Driver.Stated_walk_wait [])
+          ~basis:(Keeper_walk_rest.Stated_walk_wait [])
       in
       Alcotest.(check bool) "Stated_walk_wait ignores serving wider sibling while dispatch unchanged"
         false (interrupt ~now);
@@ -10355,10 +10370,10 @@ let test_k3_walk_whose_every_candidate_waits_calls_nothing () =
       Alcotest.(check bool) "reassignment interrupts Stated_walk_wait immediately"
         true (interrupt ~now);
       (match retry_wait ~now:(now +. 10.0) ~observed with
-       | Ok (Owner.Update_retry_wait { replacement; next_wait = _ }) ->
+       | Ok (Keeper_owner.Update_retry_wait { replacement; next_wait = _ }) ->
          Alcotest.(check string) "reassignment rebases K3 retry_wait to new assignment"
            "other" replacement.assignment_id
-       | Ok Owner.Keep_retry_wait | Error _ ->
+       | Ok Keeper_owner.Keep_retry_wait | Error _ ->
          Alcotest.fail "reassignment must rebase K3 retry_wait immediately")));
   (* Direct chat retry preservation under K3: From_runtime_retry keeps its
      checkpoint and defers to After_path_rest; From_admitted_input does not. *)
@@ -10375,8 +10390,8 @@ let test_k3_walk_whose_every_candidate_waits_calls_nothing () =
       recorded_walk
         ~retry_deferral:
           (collecting_deferral
-             (Driver.Resume_operation_checkpoint
-                { operation_id = op_id; start = Driver.From_runtime_retry })
+             (Keeper_lane_walk.Resume_operation_checkpoint
+                { operation_id = op_id; start = Keeper_lane_walk.From_runtime_retry })
              deferred_retry)
         unexpected_candidate
         [ "shared_a.test_model"; "shared_b.test_model" ]
@@ -10385,9 +10400,9 @@ let test_k3_walk_whose_every_candidate_waits_calls_nothing () =
     (match !deferred_retry with
      | [ lane ] ->
        Alcotest.(check string) "deferred head is earliest waiting candidate"
-         "shared_a.test_model" lane.Driver.next_runtime_id;
+         "shared_a.test_model" lane.Keeper_walk_order.next_runtime_id;
        Alcotest.(check (list string)) "deferred tail keeps remaining waiting candidates"
-         [ "shared_b.test_model" ] lane.Driver.later_runtime_ids;
+         [ "shared_b.test_model" ] lane.Keeper_walk_order.later_runtime_ids;
        (match Masc.Keeper_direct_runtime_continuation.For_testing.retry_start ~now lane with
         | Masc.Keeper_direct_runtime_continuation.For_testing.After_path_rest at ->
           Alcotest.(check bool) "direct retry waits until stated release" true
@@ -10402,10 +10417,10 @@ let test_k3_walk_whose_every_candidate_waits_calls_nothing () =
       recorded_walk
         ~retry_deferral:
           (collecting_deferral
-             (Driver.Resume_operation_checkpoint
+             (Keeper_lane_walk.Resume_operation_checkpoint
                 { operation_id = op_id
                 ; start =
-                    Driver.From_admitted_input
+                    Keeper_lane_walk.From_admitted_input
                       { on_input_restart = (fun () -> incr restarts; true) }
                 })
              deferred_admitted)
@@ -10461,12 +10476,12 @@ let test_issue_58306_k3_stated_wait_and_k4_undated_budget_fallback () =
           err
       in
       let rest_release_at, rest_basis =
-        match Driver.provider_rest_of_failure ~spill:Runtime.Own_assignment_only ~now ~route ~assignment_id:"other" None with
-        | Some { Driver.release_at; waiting_on; basis = Driver.Stated_walk_wait _ } ->
+        match Keeper_walk_rest.provider_rest_of_failure ~spill:Runtime.Own_assignment_only ~now ~route ~assignment_id:"other" None with
+        | Some { Driver.release_at; waiting_on; basis = Keeper_walk_rest.Stated_walk_wait _ } ->
           Alcotest.(check string) "K3 rest names waiting runtime" "other.test_model" waiting_on;
           Alcotest.(check (float 0.5)) "K3 rest matches stated reset" (now +. 1800.0) release_at;
-          release_at, Driver.Stated_walk_wait []
-        | Some { Driver.basis = Driver.Failure_response | Driver.Retry_floor _ | Driver.Observed_path_rest; _ } | None ->
+          release_at, Keeper_walk_rest.Stated_walk_wait []
+        | Some { Keeper_walk_rest.basis = Keeper_walk_rest.Failure_response | Keeper_walk_rest.Retry_floor _ | Keeper_walk_rest.Observed_path_rest; _ } | None ->
           Alcotest.fail "K3 route must produce Stated_walk_wait rest"
       in
       let interrupt =
@@ -10539,13 +10554,13 @@ let test_issue_58306_k3_stated_wait_and_k4_undated_budget_fallback () =
       Alcotest.(check bool) "undated PaymentRequired is a visible failure, not silent rest (#31958)"
         true
         (Option.is_none
-           (Driver.provider_rest_of_failure ~spill:Runtime.Own_assignment_only ~now ~route ~assignment_id:"other" None));
-      match Driver.next_dispatch_after_failure ~spill:Runtime.Own_assignment_only ~now ~route ~assignment_id:"other" None with
-      | Some (Driver.Wait_until { release_at; waiting_on = _; basis = Driver.Observed_path_rest }) ->
+           (Keeper_walk_rest.provider_rest_of_failure ~spill:Runtime.Own_assignment_only ~now ~route ~assignment_id:"other" None));
+      match Keeper_walk_rest.next_dispatch_after_failure ~spill:Runtime.Own_assignment_only ~now ~route ~assignment_id:"other" None with
+      | Some (Keeper_walk_rest.Wait_until { release_at; waiting_on = _; basis = Keeper_walk_rest.Observed_path_rest }) ->
         Alcotest.(check bool) "after refusal, heartbeat sleeps until fallback cap" true
           (Float.compare release_at (now +. 59.0) > 0)
-      | Some (Driver.Wait_until { basis = Driver.Failure_response | Driver.Retry_floor _ | Driver.Stated_walk_wait _; _ })
-      | Some (Driver.Dispatch_now _) | None ->
+      | Some (Keeper_walk_rest.Wait_until { basis = Keeper_walk_rest.Failure_response | Keeper_walk_rest.Retry_floor _ | Keeper_walk_rest.Stated_walk_wait _; _ })
+      | Some (Keeper_walk_rest.Dispatch_now _) | None ->
         Alcotest.fail "undated PaymentRequired must schedule Observed_path_rest wait"));
   (* (c) Multi-candidate lane: budget-exhausted primary skips straight to
      healthy fallback without hitting the exhausted primary first. *)
@@ -10558,10 +10573,10 @@ let test_issue_58306_k3_stated_wait_and_k4_undated_budget_fallback () =
         ~scope:(shared_quota_scope ());
       let walk_order =
         match
-          Driver.assignment_walk_order ~spill:Runtime.Own_assignment_only
-            ~walk:(Driver.Fresh_walk_by test_recorder) ~now "quota_lane"
+          Keeper_walk_order.assignment_walk_order ~spill:Runtime.Own_assignment_only
+            ~walk:(Keeper_walk_owner.Fresh_walk_by test_recorder) ~now "quota_lane"
         with
-        | Ok walk -> walk.Driver.order
+        | Ok walk -> walk.Keeper_walk_order.order
         | Error _ -> Alcotest.fail "quota_lane must resolve"
       in
       Alcotest.(check (list string)) "healthy fallback is promoted ahead of budget-exhausted primary"
@@ -10587,8 +10602,8 @@ let test_a_waiting_candidate_is_not_a_remaining_candidate () =
     let seen_by_the_head () =
       let observed = ref [] in
       let (_ : (unit, Agent_core.Error.t) result) =
-        Driver.For_testing.attempt_runtime_candidates
-          ~walk_owner:(Driver.Fleet_keeper_turn test_fleet_turn)
+        Keeper_turn_driver.For_testing.attempt_runtime_candidates
+          ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
           ~runtime_id:"quota_lane"
           ~runtime_id_of:Fun.id
           ~on_attempt_context:(fun ~has_remaining_candidates ->
@@ -10636,7 +10651,7 @@ let input_capacity_error reason =
 let test_attempt_loop_input_capacity_advances_to_measurable_candidate () =
   let attempts = ref [] in
   let result =
-    Driver.For_testing.attempt_runtime_candidates ~walk_owner:(Driver.Fleet_keeper_turn test_fleet_turn)
+    Keeper_turn_driver.For_testing.attempt_runtime_candidates ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
       ~runtime_id:"resilient"
       ~runtime_id_of:(fun runtime_id -> runtime_id)
       ~emit_runtime_manifest:(fun ?status:_ ?decision:_ _ -> ())
@@ -10677,7 +10692,7 @@ let test_attempt_loop_overflow_tries_next_candidate () =
   let attempts = ref [] in
   let events = ref [] in
   let result =
-    Driver.For_testing.attempt_runtime_candidates ~walk_owner:(Driver.Fleet_keeper_turn test_fleet_turn)
+    Keeper_turn_driver.For_testing.attempt_runtime_candidates ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
       ~runtime_id:"resilient"
       ~runtime_id_of:(fun runtime_id -> runtime_id)
       ~emit_runtime_manifest:(emit_manifest_collector events)
@@ -10715,7 +10730,7 @@ let test_attempt_loop_overflow_on_last_candidate_is_terminal () =
   let attempts = ref [] in
   let events = ref [] in
   let result =
-    Driver.For_testing.attempt_runtime_candidates ~walk_owner:(Driver.Fleet_keeper_turn test_fleet_turn)
+    Keeper_turn_driver.For_testing.attempt_runtime_candidates ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
       ~runtime_id:"resilient"
       ~runtime_id_of:(fun runtime_id -> runtime_id)
       ~emit_runtime_manifest:(emit_manifest_collector events)
@@ -10748,7 +10763,7 @@ let test_attempt_loop_exhaustion_preserves_earlier_overflow () =
   let attempt_errors = ref [] in
   let lane_terminal = ref None in
   let result =
-    Driver.For_testing.attempt_runtime_candidates ~walk_owner:(Driver.Fleet_keeper_turn test_fleet_turn)
+    Keeper_turn_driver.For_testing.attempt_runtime_candidates ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
       ~runtime_id:"resilient"
       ~runtime_id_of:(fun runtime_id -> runtime_id)
       ~emit_runtime_manifest:(fun ?status:_ ?decision:_ _ -> ())
@@ -10758,8 +10773,8 @@ let test_attempt_loop_exhaustion_preserves_earlier_overflow () =
       ~composed_request_of:(fun ~attempt ->
         (* The overflowed request was large; the fallback's was small. *)
         match attempt with
-        | 0 -> Driver.Composed { transmitted_bytes = 300_000 }
-        | _ -> Driver.Composed { transmitted_bytes = 1_200 })
+        | 0 -> Keeper_lane_walk.Composed { transmitted_bytes = 300_000 }
+        | _ -> Keeper_lane_walk.Composed { transmitted_bytes = 1_200 })
       ~run_attempt:(fun ~idx:_ ~runtime_id candidate ->
         attempts := !attempts @ [ runtime_id ];
         match candidate with
@@ -10799,7 +10814,7 @@ let test_attempt_loop_exhaustion_preserves_earlier_overflow () =
     !attempt_errors;
   match !lane_terminal with
   | None -> Alcotest.fail "exhausted lane must report which candidate's error it returned"
-  | Some (terminal : Driver.lane_terminal_error) ->
+  | Some (terminal : Keeper_lane_walk.lane_terminal_error) ->
     Alcotest.(check string)
       "the lane error originates from the overflowed first candidate, not \
        the last dispatched fallback"
@@ -10813,7 +10828,7 @@ let test_attempt_loop_exhaustion_preserves_earlier_overflow () =
     Alcotest.(check string)
       "the composed request belongs to the overflow's attempt"
       "300000"
-      (Driver.composed_request_to_string terminal.last_composed_request);
+      (Keeper_lane_walk.composed_request_to_string terminal.last_composed_request);
     Alcotest.(check bool)
       "the reported lane error is the overflow itself"
       true
@@ -10826,7 +10841,7 @@ let test_attempt_loop_midwalk_terminal_outranks_observed_overflow () =
   let attempts = ref [] in
   let lane_terminal = ref None in
   let result =
-    Driver.For_testing.attempt_runtime_candidates ~walk_owner:(Driver.Fleet_keeper_turn test_fleet_turn)
+    Keeper_turn_driver.For_testing.attempt_runtime_candidates ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
       ~runtime_id:"resilient"
       ~runtime_id_of:(fun runtime_id -> runtime_id)
       ~emit_runtime_manifest:(fun ?status:_ ?decision:_ _ -> ())
@@ -10863,7 +10878,7 @@ let test_attempt_loop_midwalk_terminal_outranks_observed_overflow () =
     !attempts;
   match !lane_terminal with
   | None -> Alcotest.fail "a mid-lane stop must report which candidate's error it returned"
-  | Some (terminal : Driver.lane_terminal_error) ->
+  | Some (terminal : Keeper_lane_walk.lane_terminal_error) ->
     Alcotest.(check (pair string int))
       "the lane error originates from the candidate the walk stopped on"
       ("broken.test_model", 1)
@@ -10876,7 +10891,7 @@ let test_attempt_loop_reports_pre_dispatch_refusal_disposition () =
   let attempt_errors = ref [] in
   let lane_terminal = ref None in
   let result =
-    Driver.For_testing.attempt_runtime_candidates ~walk_owner:(Driver.Fleet_keeper_turn test_fleet_turn)
+    Keeper_turn_driver.For_testing.attempt_runtime_candidates ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
       ~runtime_id:"resilient"
       ~runtime_id_of:(fun runtime_id -> runtime_id)
       ~emit_runtime_manifest:(fun ?status:_ ?decision:_ _ -> ())
@@ -10909,7 +10924,7 @@ let test_attempt_loop_reports_pre_dispatch_refusal_disposition () =
     !attempt_errors;
   match !lane_terminal with
   | None -> Alcotest.fail "the lane must report which candidate's error it returned"
-  | Some (terminal : Driver.lane_terminal_error) ->
+  | Some (terminal : Keeper_lane_walk.lane_terminal_error) ->
     Alcotest.(check (pair string int))
       "the lane error originates from the refused tail"
       ("missing.test_model", 1)
@@ -10924,9 +10939,9 @@ let test_checkpoint_denial_defers_exact_frozen_suffix_once () =
          { status = 500; message = "checkpoint-observed failure" })
   in
   let result =
-    Driver.For_testing.attempt_runtime_candidates ~walk_owner:(Driver.Fleet_keeper_turn test_fleet_turn)
+    Keeper_turn_driver.For_testing.attempt_runtime_candidates ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
       ~allow_retry:(fun ~runtime_id:_ ~attempt:_ _ -> false)
-      ~retry_deferral:(collecting_deferral Driver.Restart_cycle deferred)
+      ~retry_deferral:(collecting_deferral Keeper_lane_walk.Restart_cycle deferred)
       ~runtime_id:"lane.frozen"
       ~runtime_id_of:Fun.id
       ~emit_runtime_manifest:(fun ?status:_ ?decision:_ _ -> ())
@@ -10947,18 +10962,18 @@ let test_checkpoint_denial_defers_exact_frozen_suffix_once () =
     Alcotest.(check string)
       "failed runtime"
       "runtime.a"
-      hint.Driver.failed_runtime_id;
+      hint.Keeper_walk_order.failed_runtime_id;
     Alcotest.(check (list string))
       "frozen suffix preserved"
       [ "runtime.b"; "runtime.c"; "runtime.d" ]
-      (Driver.deferred_runtime_ids hint)
+      (Keeper_walk_order.deferred_runtime_ids hint)
   | hints ->
     Alcotest.failf "expected one deferred suffix, got %d" (List.length hints)
 
 let test_deferred_cycle_starts_at_supplied_successor_and_keeps_tail () =
   let attempts = ref [] in
   let result =
-    Driver.For_testing.attempt_runtime_candidates ~walk_owner:(Driver.Fleet_keeper_turn test_fleet_turn)
+    Keeper_turn_driver.For_testing.attempt_runtime_candidates ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
       ~runtime_id:"runtime.b"
       ~runtime_id_of:Fun.id
       ~emit_runtime_manifest:(fun ?status:_ ?decision:_ _ -> ())
@@ -10986,9 +11001,9 @@ let test_deferred_cycle_starts_at_supplied_successor_and_keeps_tail () =
 let test_deferred_cycle_post_checkpoint_replaces_hint_with_tail () =
   let deferred = ref [] in
   let result =
-    Driver.For_testing.attempt_runtime_candidates ~walk_owner:(Driver.Fleet_keeper_turn test_fleet_turn)
+    Keeper_turn_driver.For_testing.attempt_runtime_candidates ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
       ~allow_retry:(fun ~runtime_id:_ ~attempt:_ _ -> false)
-      ~retry_deferral:(collecting_deferral Driver.Restart_cycle deferred)
+      ~retry_deferral:(collecting_deferral Keeper_lane_walk.Restart_cycle deferred)
       ~runtime_id:"runtime.b"
       ~runtime_id_of:Fun.id
       ~emit_runtime_manifest:(fun ?status:_ ?decision:_ _ -> ())
@@ -11005,16 +11020,16 @@ let test_deferred_cycle_post_checkpoint_replaces_hint_with_tail () =
     Alcotest.(check (list string))
       "replacement hint is C,D"
       [ "runtime.c"; "runtime.d" ]
-      (Driver.deferred_runtime_ids hint)
+      (Keeper_walk_order.deferred_runtime_ids hint)
   | hints ->
     Alcotest.failf "expected one replacement hint, got %d" (List.length hints)
 
 let test_single_candidate_checkpoint_failure_has_no_hint () =
   let deferred = ref [] in
   let result =
-    Driver.For_testing.attempt_runtime_candidates ~walk_owner:(Driver.Fleet_keeper_turn test_fleet_turn)
+    Keeper_turn_driver.For_testing.attempt_runtime_candidates ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
       ~allow_retry:(fun ~runtime_id:_ ~attempt:_ _ -> false)
-      ~retry_deferral:(collecting_deferral Driver.Restart_cycle deferred)
+      ~retry_deferral:(collecting_deferral Keeper_lane_walk.Restart_cycle deferred)
       ~runtime_id:"runtime.only"
       ~runtime_id_of:Fun.id
       ~emit_runtime_manifest:(fun ?status:_ ?decision:_ _ -> ())
@@ -11118,7 +11133,7 @@ let same_path_walk ~continuation candidates attempt =
     | Wrote_nothing | Write_failed -> ()
   in
   let result =
-    Driver.For_testing.attempt_runtime_candidates ~walk_owner:(Driver.Fleet_keeper_turn test_fleet_turn)
+    Keeper_turn_driver.For_testing.attempt_runtime_candidates ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
       ~allow_retry:(fun ~runtime_id:_ ~attempt:_ _ ->
         Progress.same_run_retry_allowed progress)
       ~retry_deferral:(collecting_deferral continuation deferred)
@@ -11133,9 +11148,9 @@ let same_path_walk ~continuation candidates attempt =
   result, List.rev !deferred, same_path_manifest_rows events
 ;;
 
-let describe_hint (hint : Driver.deferred_runtime_lane) =
-  Printf.sprintf "%s: %s -> [%s]" hint.Driver.assignment_id hint.Driver.failed_runtime_id
-    (String.concat "; " (Driver.deferred_runtime_ids hint))
+let describe_hint (hint : Keeper_walk_order.deferred_runtime_lane) =
+  Printf.sprintf "%s: %s -> [%s]" hint.Keeper_walk_order.assignment_id hint.Keeper_walk_order.failed_runtime_id
+    (String.concat "; " (Keeper_walk_order.deferred_runtime_ids hint))
 ;;
 
 (* The last candidate of a chat
@@ -11199,7 +11214,7 @@ let test_a_chat_operation_resumes_after_attributed_empty_completion () =
 let test_cooperative_yield_retains_checkpoint () =
   List.iter (fun stop_reason ->
     let stopped = { (completed_run_result ()) with Runtime_agent.stop_reason } in
-    match Try_provider.apply_accept ~runtime_id:"only" ~accept:(fun _ -> false) stopped with
+    match Keeper_turn_driver_try_provider.apply_accept ~runtime_id:"only" ~accept:(fun _ -> false) stopped with
     | Ok observed -> Alcotest.(check bool) "cooperative yield retains its checkpoint"
         true (observed = stopped)
     | Error _ -> Alcotest.fail "cooperative yield became a failure")
@@ -11212,7 +11227,7 @@ let guarded_accept_rejection ?(content = []) stop_reason =
   match Llm_provider.Complete_common.ensure_nonempty_completion (Ok response) with
   | Error _ -> Alcotest.fail "SDK guard erased the typed terminal"
   | Ok response ->
-    (match Try_provider.apply_accept ~runtime_id:"only"
+    (match Keeper_turn_driver_try_provider.apply_accept ~runtime_id:"only"
         ~accept:Keeper_tooling.Response.accepts_response
         { result with response } with
      | Error error -> error
@@ -11221,9 +11236,9 @@ let guarded_accept_rejection ?(content = []) stop_reason =
 
 let test_guarded_empty_max_tokens_resumes_saved_operation () =
   let error = guarded_accept_rejection Llm_provider.Types.MaxTokens in
-  (match Driver.classify_masc_internal_error error with
+  (match Keeper_turn_driver.classify_masc_internal_error error with
    | Some internal ->
-     let json = Driver.masc_internal_error_to_json internal in
+     let json = Keeper_turn_driver.masc_internal_error_to_json internal in
      Alcotest.(check string) "original no-progress reason"
        "no_usable_progress" (string_member "reason_kind" json);
      Alcotest.(check string) "original empty response shape"
@@ -11283,7 +11298,7 @@ let test_guarded_empty_max_tokens_still_requires_saved_operation_progress () =
         Agent_core.Agent.After_tool_results_appended, Wrote_nothing
     ; "tool-results write failed", resume_chat_operation,
         Agent_core.Agent.After_tool_results_appended, Write_failed
-    ; "a heartbeat cycle restarts", Driver.Restart_cycle,
+    ; "a heartbeat cycle restarts", Keeper_lane_walk.Restart_cycle,
         Agent_core.Agent.After_tool_results_appended, Wrote
     ]
 ;;
@@ -11364,8 +11379,8 @@ let test_guarded_empty_truncation_requires_owner_carrier_at_core_boundary () =
 
 let test_unmodeled_empty_response_does_not_replay_candidates () =
   let error = Agent_core.Provider_failure_attribution.core_error_of_http_error ~provider:"fixture"
-    (Llm_provider.Http_client.ProviderFailure
-      {kind=Llm_provider.Http_client.Empty_completion {stop_reason=Llm_provider.Types.Unknown "future_stop"};
+    (Llm_provider.Http_error.ProviderFailure
+      {kind=Llm_provider.Http_error.Empty_completion {stop_reason=Llm_provider.Types.Unknown "future_stop"};
        message="original diagnostic"}) in
   let attempts = ref [] in
   let result, hints, rows = same_path_walk ~continuation:resume_chat_operation ["first";"next"]
@@ -11435,7 +11450,7 @@ let test_no_same_path_hint_unless_every_condition_holds () =
           save Agent_core.Agent.After_tool_results_appended Wrote_nothing;
           bad_gateway )
     ; ( "a heartbeat cycle restarts"
-      , Driver.Restart_cycle
+      , Keeper_lane_walk.Restart_cycle
       , [ "only" ]
       , fun ~save _ ->
           save Agent_core.Agent.After_tool_results_appended Wrote;
@@ -11472,8 +11487,8 @@ let test_no_same_path_hint_unless_every_condition_holds () =
 let test_the_heartbeat_lane_restarts_its_cycle () =
   Alcotest.(check bool) "the autonomous lane restarts instead of resuming" true
     (match Masc.Keeper_unified_turn_execution.lane_retry_continuation with
-     | Driver.Restart_cycle -> true
-     | Driver.Resume_operation_checkpoint _ -> false)
+     | Keeper_lane_walk.Restart_cycle -> true
+     | Keeper_lane_walk.Resume_operation_checkpoint _ -> false)
 ;;
 
 (* §3.4: in a lane of that one path, the wait of a same-path suffix is the
@@ -11493,14 +11508,14 @@ let test_a_same_path_suffix_waits_only_for_a_recorded_rest () =
     Fun.protect ~finally:reset_quota_lane_rests (fun () ->
       let path = "other.test_model" in
       let same_path failure =
-        Driver.For_testing.make_deferred_runtime_lane
+        Keeper_turn_driver.For_testing.make_deferred_runtime_lane
           ~assignment_id:"quota_lane" ~failed_runtime_id:path ~next_runtime_id:path
           ~later_runtime_ids:[] ~failure
       in
       let next ~route failure =
         let now = Unix.gettimeofday () in
         describe_dispatch ~now
-          (Driver.next_dispatch_after_failure ~spill:Runtime.Own_assignment_only ~now ~route ~assignment_id:"quota_lane"
+          (Keeper_walk_rest.next_dispatch_after_failure ~spill:Runtime.Own_assignment_only ~now ~route ~assignment_id:"quota_lane"
              (Some (same_path failure)))
       in
       let server_route =
@@ -11550,7 +11565,7 @@ let test_heartbeat_restart_resumes_deferred_suffix () =
   with_deferred_store (fun base_path ->
     let module Loop = Masc.Keeper_heartbeat_loop.For_testing in
     let hint =
-      Driver.For_testing.make_deferred_runtime_lane
+      Keeper_turn_driver.For_testing.make_deferred_runtime_lane
         ~assignment_id:"lane.restart"
         ~failed_runtime_id:"runtime.a"
         ~next_runtime_id:"runtime.b"
@@ -11565,13 +11580,13 @@ let test_heartbeat_restart_resumes_deferred_suffix () =
        Alcotest.(check (list string))
          "restarted loop starts from the frozen successor"
          [ "runtime.b"; "runtime.c" ]
-         (Driver.deferred_runtime_ids restored);
+         (Keeper_walk_order.deferred_runtime_ids restored);
        Alcotest.(check bool)
          "typed accept rejection survives the restart"
          true
-         (match Driver.classify_masc_internal_error restored.failure with
-          | Some (Driver.Accept_rejected { reason_kind; _ }) ->
-            reason_kind = Some Driver.Accept_no_usable_progress
+         (match Keeper_turn_driver.classify_masc_internal_error restored.failure with
+          | Some (Keeper_turn_driver.Accept_rejected { reason_kind; _ }) ->
+            reason_kind = Some Keeper_turn_driver.Accept_no_usable_progress
           | _ -> false);
        Loop.consume_deferred_lane after restored
      | None -> Alcotest.fail "restarted heartbeat lost the deferred suffix");
@@ -11585,7 +11600,7 @@ let test_heartbeat_restart_resumes_deferred_suffix () =
        Alcotest.(check (list string))
          "restart while the successor runs resumes on it"
          [ "runtime.b"; "runtime.c" ]
-         (Driver.deferred_runtime_ids mid_run)
+         (Keeper_walk_order.deferred_runtime_ids mid_run)
      | None -> Alcotest.fail "restart during the successor's run walked back to runtime.a");
     Loop.settle_deferred_lane after None;
     Alcotest.(check bool)
@@ -11618,7 +11633,7 @@ let test_crashing_cycle_settles_no_suffix () =
     let module Loop = Masc.Keeper_heartbeat_loop.For_testing in
     let keepers_dir = workspace_keepers_dir base_path in
     let hint =
-      Driver.For_testing.make_deferred_runtime_lane
+      Keeper_turn_driver.For_testing.make_deferred_runtime_lane
         ~assignment_id:"lane.restart"
         ~failed_runtime_id:"runtime.a"
         ~next_runtime_id:"runtime.b"
@@ -11673,7 +11688,7 @@ let test_deferred_suffix_is_isolated_between_workspaces () =
     with_deferred_store (fun beta_base ->
     let module Loop = Masc.Keeper_heartbeat_loop.For_testing in
     let hint next =
-      Driver.For_testing.make_deferred_runtime_lane
+      Keeper_turn_driver.For_testing.make_deferred_runtime_lane
         ~assignment_id:"lane.shared"
         ~failed_runtime_id:"runtime.a"
         ~next_runtime_id:next
@@ -11689,7 +11704,7 @@ let test_deferred_suffix_is_isolated_between_workspaces () =
     in
     let next_of base_path =
       Option.map
-        (fun (h : Driver.deferred_runtime_lane) -> h.next_runtime_id)
+        (fun (h : Keeper_walk_order.deferred_runtime_lane) -> h.next_runtime_id)
         (Loop.deferred_lane_for_assignment ~assignment_id:"lane.shared" (slot base_path))
     in
     let alpha = slot alpha_base in
@@ -11725,7 +11740,7 @@ let test_restored_suffix_yields_to_edited_lane () =
       Loop.restore_deferred_lane_slot ~lane_now ~base_path ~keepers_dir ~keeper_name:"backend"
     in
     let hint =
-      Driver.For_testing.make_deferred_runtime_lane
+      Keeper_turn_driver.For_testing.make_deferred_runtime_lane
         ~assignment_id:"lane.edited"
         ~failed_runtime_id:"runtime.a"
         ~next_runtime_id:"runtime.b"
@@ -11770,7 +11785,7 @@ let test_a_restored_suffix_keeps_its_spare_candidates () =
           ~base_path ~keepers_dir ~keeper_name:"backend"
       in
       let hint =
-        Driver.For_testing.make_deferred_runtime_lane ~assignment_id:"mine"
+        Keeper_turn_driver.For_testing.make_deferred_runtime_lane ~assignment_id:"mine"
           ~failed_runtime_id:"own_b.wide_model" ~next_runtime_id:"spare_c.wide_model"
           ~later_runtime_ids:[] ~failure:(retryable_network_error "own_b failed")
       in
@@ -11778,7 +11793,7 @@ let test_a_restored_suffix_keeps_its_spare_candidates () =
       Alcotest.(check (option string)) "the suffix naming a spare candidate survives the restart"
         (Some "spare_c.wide_model")
         (Option.map
-           (fun (restored : Driver.deferred_runtime_lane) -> restored.next_runtime_id)
+           (fun (restored : Keeper_walk_order.deferred_runtime_lane) -> restored.next_runtime_id)
            (Loop.deferred_lane_for_assignment ~assignment_id:"mine" (restore ())))))
 ;;
 
@@ -11799,7 +11814,7 @@ let test_deferred_store_rejects_unknown_schema_without_fallback () =
 
 let test_missing_deferred_successor_is_typed_error () =
   match
-    Driver.For_testing.resolve_runtime_candidates
+    Keeper_turn_driver.For_testing.resolve_runtime_candidates
       [ "runtime.definitely-missing-deferred-successor" ]
   with
   | Error (Agent_core.Error.Provider (Llm_provider.Error.NotFound { detail; _ })) ->
@@ -11848,7 +11863,7 @@ let test_deferred_head_removed_by_reload_rotates () =
     Masc_test_deps.init_eio_clock ~sw env;
     reload_runtime_config runtime_toml_lane_head_removed;
     let deferred_runtime_lane =
-      Driver.For_testing.make_deferred_runtime_lane
+      Keeper_turn_driver.For_testing.make_deferred_runtime_lane
         ~assignment_id:"resilient"
         ~failed_runtime_id:"previous.test_model"
         ~next_runtime_id:"primary.test_model"
@@ -11857,7 +11872,7 @@ let test_deferred_head_removed_by_reload_rotates () =
     in
     let attempts = ref [] in
     let result =
-      Driver.run_named ~input_source:(Masc.Keeper_request_source.Keeper_history { trace_id = "deferred-head-removed" }) ~raw_trace:None ~walk_owner:Masc.Keeper_turn_driver.One_shot_walk
+      Keeper_turn_driver.run_named ~input_source:(Masc.Keeper_request_source.Keeper_history { trace_id = "deferred-head-removed" }) ~raw_trace:None ~walk_owner:Masc.Keeper_walk_owner.One_shot_walk
         ~system_prompt:"You are the runtime failover test Keeper."
         ~runtime_id:"resilient"
         ~keeper_name:"deferred-head-removed"
@@ -11866,7 +11881,7 @@ let test_deferred_head_removed_by_reload_rotates () =
         ~goal:"reach the live candidate"
         ~goal_blocks:[ Agent_core.Types.Text "reach the live candidate" ]
         ~on_runtime_attempt:(fun attempt ->
-          attempts := !attempts @ [ attempt.Driver.runtime_id ])
+          attempts := !attempts @ [ attempt.Keeper_turn_driver.runtime_id ])
         ~deferred_runtime_lane
         ~sw
         ~net:env#net
@@ -11883,7 +11898,7 @@ let test_deferred_head_removed_by_reload_rotates () =
 let test_missing_deferred_head_is_consumed_once () =
   let consumed = ref 0 in
   let result =
-    Driver.For_testing.resolve_runtime_candidate_for_attempt
+    Keeper_turn_driver.For_testing.resolve_runtime_candidate_for_attempt
       ~on_missing:(fun () -> incr consumed)
       "runtime.definitely-missing-deferred-head"
   in
@@ -11912,8 +11927,8 @@ let test_initial_lane_exhaustion_cannot_escape_declared_candidates () =
 let access_error_from_http code =
   Agent_core.Provider_failure_attribution.core_error_of_http_error
     ~provider:"candidate-access-fixture"
-    (Llm_provider.Http_client.HttpError
-       { code; body = Llm_provider.Http_client.Received "candidate access denied"; retry_after_header = None })
+    (Llm_provider.Http_error.HttpError
+       { code; body = Llm_provider.Http_error.Received "candidate access denied"; retry_after_header = None })
 ;;
 
 (* Exercise the lane with both API and official-client error carriage. Codex
@@ -11932,14 +11947,14 @@ let candidate_access_errors =
          { provider = "claude_code"; detail = "access denied" })
   ; "Codex subscription",
     Masc.Keeper_codex_runtime.For_testing.codex_error_to_core_error ~runtime_id:"first"
-      (Runtime_codex_app_server.Subscription_required "login required")
+      (Runtime_codex_error.Subscription_required "login required")
   ]
 ;;
 
 let test_candidate_access_denial_reaches_the_next_declared_runtime () =
   List.iter (fun (label, denied) ->
     let attempts = ref [] in
-    let result = Driver.For_testing.attempt_runtime_candidates ~walk_owner:(Driver.Fleet_keeper_turn test_fleet_turn)
+    let result = Keeper_turn_driver.For_testing.attempt_runtime_candidates ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
       ~runtime_id:"access-lane" ~runtime_id_of:Fun.id
       ~emit_runtime_manifest:(fun ?status:_ ?decision:_ _ -> ())
       ~run_attempt:(fun ~idx:_ ~runtime_id _ ->
@@ -11958,7 +11973,7 @@ let test_access_failover_preserves_effect_and_caller_authority () =
   List.iter (fun (_label, denied) ->
     List.iter (fun disposition ->
       let attempts = ref 0 in
-      let result = Driver.For_testing.attempt_runtime_candidates ~walk_owner:(Driver.Fleet_keeper_turn test_fleet_turn)
+      let result = Keeper_turn_driver.For_testing.attempt_runtime_candidates ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
         ~runtime_id:"access-lane" ~runtime_id_of:Fun.id
         ~emit_runtime_manifest:(fun ?status:_ ?decision:_ _ -> ())
         ~run_attempt:(fun ~idx:_ ~runtime_id _ ->
@@ -11972,8 +11987,8 @@ let test_access_failover_preserves_effect_and_caller_authority () =
       Alcotest.(check int) "effect owner attempted once" 1 !attempts;
       match result with
       | Error error ->
-        (match Driver.classify_masc_internal_error error with
-         | Some (Driver.Provider_attempt_effect_fenced { effect_disposition; _ }) ->
+        (match Keeper_turn_driver.classify_masc_internal_error error with
+         | Some (Keeper_turn_driver.Provider_attempt_effect_fenced { effect_disposition; _ }) ->
            Alcotest.(check bool) "exact effect disposition preserved" true
              (effect_disposition = disposition)
          | _ -> Alcotest.fail "access error lost the effect fence")
@@ -11982,9 +11997,9 @@ let test_access_failover_preserves_effect_and_caller_authority () =
        Masc.Keeper_provider_attempt_effect.Observation_unavailable];
     let attempts = ref 0 in
     let deferred = ref [] in
-    let result = Driver.For_testing.attempt_runtime_candidates ~walk_owner:(Driver.Fleet_keeper_turn test_fleet_turn)
+    let result = Keeper_turn_driver.For_testing.attempt_runtime_candidates ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
       ~allow_retry:(fun ~runtime_id:_ ~attempt:_ _ -> false)
-      ~retry_deferral:(collecting_deferral Driver.Restart_cycle deferred)
+      ~retry_deferral:(collecting_deferral Keeper_lane_walk.Restart_cycle deferred)
       ~runtime_id:"access-lane" ~runtime_id_of:Fun.id
       ~emit_runtime_manifest:(fun ?status:_ ?decision:_ _ -> ())
       ~run_attempt:(fun ~idx:_ ~runtime_id:_ _ ->
@@ -12018,13 +12033,13 @@ let test_exhausted_access_errors_rotate_and_deterministic_requests_remain_termin
        the next declared candidate (attempt_rejected_should_try_next). *)
     :: (access_error_from_http 400, ["first"; "last"])
     :: (Masc.Keeper_codex_runtime.For_testing.codex_error_to_core_error ~runtime_id:"first"
-          (Runtime_codex_app_server.Invalid_config "bad path"), ["first"])
+          (Runtime_codex_error.Invalid_config "bad path"), ["first"])
     :: List.map (fun (_, error) -> error, ["first"; "last"])
          candidate_access_errors
   in
   List.iter (fun (denied, expected) ->
     let attempts = ref [] in
-    let result = Driver.For_testing.attempt_runtime_candidates ~walk_owner:(Driver.Fleet_keeper_turn test_fleet_turn)
+    let result = Keeper_turn_driver.For_testing.attempt_runtime_candidates ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
       ~runtime_id:"access-lane" ~runtime_id_of:Fun.id
       ~emit_runtime_manifest:(fun ?status:_ ?decision:_ _ -> ())
       ~run_attempt:(fun ~idx:_ ~runtime_id _ ->
@@ -12044,7 +12059,7 @@ let test_exhausted_access_errors_rotate_and_deterministic_requests_remain_termin
    provider see it; a refusal after an earlier request went out, and every
    provider answer, stay dispatched. *)
 let test_a_pipeline_refusal_is_not_a_dispatched_attempt () =
-  let dispatch = Driver.For_testing.provider_attempt_dispatch in
+  let dispatch = Keeper_turn_driver.For_testing.provider_attempt_dispatch in
   let pipeline_refusal =
     Agent_core.Error.Api
       (Llm_provider.Retry.InvalidRequest
@@ -12109,7 +12124,7 @@ let test_model_retry_requires_same_endpoint () =
       ~api_key:"" ~base_url:"http://127.0.0.1:1"
       ~request_path:"/v1/chat/completions" ~model_id:"first" ()
   in
-  let matches = Driver.For_testing.model_retry_same_endpoint ~current in
+  let matches = Keeper_turn_driver.For_testing.model_retry_same_endpoint ~current in
   Alcotest.(check bool) "next model at the same endpoint" true
     (matches { current with model_id = "next" });
   Alcotest.(check bool) "different protocol" false
@@ -12284,12 +12299,12 @@ recommended_temperature = 1.0
     let primary = Option.get (Runtime.get_runtime_by_id "primary.test-model") in
     let next = Option.get (Runtime.get_runtime_by_id "primary.test-next") in
     Alcotest.(check bool) "same provider and quota scope" true
-      (Driver.For_testing.model_retry_same_account primary next);
+      (Keeper_turn_driver.For_testing.model_retry_same_account primary next);
     let distinct_quota =
       { next with quota_scope = Runtime_quota_window.scope_of_provider_row ~provider_id:"other" }
     in
     Alcotest.(check bool) "same provider with a different quota scope" false
-      (Driver.For_testing.model_retry_same_account primary distinct_quota);
+      (Keeper_turn_driver.For_testing.model_retry_same_account primary distinct_quota);
     let next_config = match next.execution with
       | Runtime_execution.Agent_core sealed -> Masc_test_deps.api_config sealed
       | _ -> Alcotest.fail "expected a direct HTTP runtime"
@@ -12300,8 +12315,8 @@ recommended_temperature = 1.0
           (Runtime_account_access.seal_person_api ~provider_account_id:account next_config) }
     in
     Alcotest.(check bool) "same provider and quota scope with a different account ID" false
-      (Driver.For_testing.model_retry_same_account primary distinct_account);
-    let admitted = Driver.For_testing.model_retry_candidate_admitted
+      (Keeper_turn_driver.For_testing.model_retry_same_account primary distinct_account);
+    let admitted = Keeper_turn_driver.For_testing.model_retry_candidate_admitted
         ~tool_requirement:Masc.Keeper_required_tools.Required in
     Alcotest.(check bool) "eligible candidate passes credential and tool admission" true
       (admitted next next_config);
@@ -12333,8 +12348,8 @@ recommended_temperature = 1.0
               ~history:(Masc.Keeper_turn_history.Full (checkpoint_with_session_id session_id))
               ~working_context:None ()
           in
-          Driver.run_named ~input_source:(Masc.Keeper_request_source.Keeper_history { trace_id = session_id })
-            ~raw_trace:None ~walk_owner:Driver.One_shot_walk
+          Keeper_turn_driver.run_named ~input_source:(Masc.Keeper_request_source.Keeper_history { trace_id = session_id })
+            ~raw_trace:None ~walk_owner:Keeper_walk_owner.One_shot_walk
             ~keeper_name:session_id ~keeper_turn_ref:turn_ref ~runtime_id:"retry_lane"
             ~base_path:root ~media_store:(Core.History.Memory_store.create ())
             ~goal:"Read a value" ~system_prompt:"Use lookup to read values."
@@ -12406,35 +12421,35 @@ let test_past_input_limit_of_deferral () =
     | Error detail -> Alcotest.fail detail
   in
   let check_policy label expected deferral =
-    let actual = Driver.For_testing.past_input_limit_of_deferral deferral in
+    let actual = Keeper_turn_driver.For_testing.past_input_limit_of_deferral deferral in
     match expected, actual with
-    | Try_provider.Rolls_over, Try_provider.Rolls_over
-    | Try_provider.Runs_to_size_refusal, Try_provider.Runs_to_size_refusal -> ()
-    | Try_provider.Rolls_over, Try_provider.Runs_to_size_refusal ->
+    | Keeper_turn_input_limit.Rolls_over, Keeper_turn_input_limit.Rolls_over
+    | Keeper_turn_input_limit.Runs_to_size_refusal, Keeper_turn_input_limit.Runs_to_size_refusal -> ()
+    | Keeper_turn_input_limit.Rolls_over, Keeper_turn_input_limit.Runs_to_size_refusal ->
       Alcotest.failf "%s: expected Rolls_over, got Runs_to_size_refusal" label
-    | Try_provider.Runs_to_size_refusal, Try_provider.Rolls_over ->
+    | Keeper_turn_input_limit.Runs_to_size_refusal, Keeper_turn_input_limit.Rolls_over ->
       Alcotest.failf "%s: expected Runs_to_size_refusal, got Rolls_over" label
   in
-  check_policy "heartbeat lane rolls over" Try_provider.Rolls_over
-    (Some { Driver.continuation = Driver.Restart_cycle; on_deferred = ignore });
-  check_policy "message op (admitted input) rolls over" Try_provider.Rolls_over
-    (Some { Driver.continuation = resume_chat_operation; on_deferred = ignore });
-  check_policy "message op (runtime retry) rolls over" Try_provider.Rolls_over
+  check_policy "heartbeat lane rolls over" Keeper_turn_input_limit.Rolls_over
+    (Some { Keeper_lane_walk.continuation = Keeper_lane_walk.Restart_cycle; on_deferred = ignore });
+  check_policy "message op (admitted input) rolls over" Keeper_turn_input_limit.Rolls_over
+    (Some { Keeper_lane_walk.continuation = resume_chat_operation; on_deferred = ignore });
+  check_policy "message op (runtime retry) rolls over" Keeper_turn_input_limit.Rolls_over
     (Some
-       { Driver.continuation =
-           Driver.Resume_operation_checkpoint
-             { operation_id; start = Driver.From_runtime_retry }
+       { Keeper_lane_walk.continuation =
+           Keeper_lane_walk.Resume_operation_checkpoint
+             { operation_id; start = Keeper_lane_walk.From_runtime_retry }
        ; on_deferred = ignore
        });
-  check_policy "message op (other continuation) rolls over" Try_provider.Rolls_over
+  check_policy "message op (other continuation) rolls over" Keeper_turn_input_limit.Rolls_over
     (Some
-       { Driver.continuation =
-           Driver.Resume_operation_checkpoint
-             { operation_id; start = Driver.From_other_continuation }
+       { Keeper_lane_walk.continuation =
+           Keeper_lane_walk.Resume_operation_checkpoint
+             { operation_id; start = Keeper_lane_walk.From_other_continuation }
        ; on_deferred = ignore
        });
   check_policy "run without lane continuation runs to size refusal"
-    Try_provider.Runs_to_size_refusal None
+    Keeper_turn_input_limit.Runs_to_size_refusal None
 ;;
 
 type non_rejecting_step =
@@ -12671,10 +12686,10 @@ let test_message_op_rolls_over_and_continues_on_non_rejecting_provider () =
                ~working_context:None ()
            in
            let result =
-             Driver.run_named
+             Keeper_turn_driver.run_named
                ~input_source:(Masc.Keeper_request_source.Keeper_history { trace_id = session_id })
                ~raw_trace:None
-               ~walk_owner:Driver.One_shot_walk
+               ~walk_owner:Keeper_walk_owner.One_shot_walk
                ~keeper_name:session_id
                ~keeper_turn_ref:turn1_ref
                ~runtime_id:"glm_lane"
@@ -12690,7 +12705,7 @@ let test_message_op_rolls_over_and_continues_on_non_rejecting_provider () =
                ~checkpoint_progress:(Checkpoints.progress checkpoints)
                ~cooperative_yield_probe:(fun _ -> Ok Runtime_agent.Continue)
                ~runtime_retry_deferral:
-                 { Driver.continuation = resume_chat_operation; on_deferred = ignore }
+                 { Keeper_lane_walk.continuation = resume_chat_operation; on_deferred = ignore }
                ~on_model_input_window_observation:(fun ~measurement:_ obs ->
                  turn1_window := Some obs)
                ~sw ~net ()
@@ -12698,7 +12713,7 @@ let test_message_op_rolls_over_and_continues_on_non_rejecting_provider () =
            match result with
            | Error error -> Alcotest.fail (Agent_core.Error.to_string error)
            | Ok selected ->
-             (match selected.Driver.run_result.stop_reason with
+             (match selected.Keeper_turn_driver.run_result.stop_reason with
               | Runtime_agent.Rolled_over { peak_tokens; input_limit; _ } ->
                 Alcotest.(check int) "turn 1 peak tokens" 442_312 peak_tokens;
                 Alcotest.(check int) "turn 1 declared input limit" 400_000 input_limit
@@ -12707,11 +12722,11 @@ let test_message_op_rolls_over_and_continues_on_non_rejecting_provider () =
               | Runtime_agent.InputRequired _ ->
                 Alcotest.failf "expected Rolled_over, got %s"
                   (Masc.Keeper_execution_receipt_types.stop_reason_to_string
-                     selected.Driver.run_result.stop_reason));
+                     selected.Keeper_turn_driver.run_result.stop_reason));
              Alcotest.(check bool) "Rolled_over classifies as Continuation_checkpoint" true
                (Masc.Keeper_turn_outcome.equal
                   (Masc.Keeper_turn_outcome.of_result_surface ~response_text:""
-                     selected.Driver.run_result.stop_reason)
+                     selected.Keeper_turn_driver.run_result.stop_reason)
                   Masc.Keeper_turn_outcome.Continuation_checkpoint);
              Alcotest.(check int) "zero subsequent over-limit requests in turn 1" 1
                (List.length !requests);
@@ -12724,13 +12739,13 @@ let test_message_op_rolls_over_and_continues_on_non_rejecting_provider () =
               | Some _ | None ->
                 Alcotest.fail "turn 1 expected full 3-atom history from first atom");
              let ckpt =
-               match selected.Driver.run_result.checkpoint with
+               match selected.Keeper_turn_driver.run_result.checkpoint with
                | Some ckpt -> ckpt
                | None -> Alcotest.fail "turn 1 rollover must retain checkpoint"
              in
              (match
                 Checkpoints.save_closing checkpoints
-                  (Checkpoints.closing_of_stop_reason selected.Driver.run_result.stop_reason)
+                  (Checkpoints.closing_of_stop_reason selected.Keeper_turn_driver.run_result.stop_reason)
                   ckpt
               with
               | Ok (Masc.Keeper_checkpoint_store.Saved _) ->
@@ -12748,10 +12763,10 @@ let test_message_op_rolls_over_and_continues_on_non_rejecting_provider () =
     in
     let turn2_ref = Ids.Turn_ref.make ~trace_id:session_id ~absolute_turn:2 in
     let result2 =
-      Driver.run_named
+      Keeper_turn_driver.run_named
         ~input_source:(Masc.Keeper_request_source.Keeper_history { trace_id = session_id })
         ~raw_trace:None
-        ~walk_owner:Driver.One_shot_walk
+        ~walk_owner:Keeper_walk_owner.One_shot_walk
         ~keeper_name:session_id
         ~keeper_turn_ref:turn2_ref
         ~runtime_id:"glm_lane"
@@ -12766,7 +12781,7 @@ let test_message_op_rolls_over_and_continues_on_non_rejecting_provider () =
         ~hooks:(turn_context_hooks ())
         ~cooperative_yield_probe:(fun _ -> Ok Runtime_agent.Continue)
         ~runtime_retry_deferral:
-          { Driver.continuation = resume_chat_operation; on_deferred = ignore }
+          { Keeper_lane_walk.continuation = resume_chat_operation; on_deferred = ignore }
         ~on_model_input_window_observation:(fun ~measurement:_ obs ->
           turn2_window := Some obs)
         ~sw ~net ()
@@ -12774,16 +12789,16 @@ let test_message_op_rolls_over_and_continues_on_non_rejecting_provider () =
     match result2 with
     | Error error -> Alcotest.fail (Agent_core.Error.to_string error)
     | Ok selected2 ->
-      (match selected2.Driver.run_result.stop_reason with
+      (match selected2.Keeper_turn_driver.run_result.stop_reason with
        | Runtime_agent.Completed _ -> ()
        | Runtime_agent.Rolled_over _
        | Runtime_agent.Yielded_to_durable_stimulus _
        | Runtime_agent.InputRequired _ ->
          Alcotest.failf "expected Completed on turn 2, got %s"
            (Masc.Keeper_execution_receipt_types.stop_reason_to_string
-              selected2.Driver.run_result.stop_reason));
+              selected2.Keeper_turn_driver.run_result.stop_reason));
       Alcotest.(check string) "turn 2 final answer" "completed after rollover"
-        (Llm_provider.Types.text_of_content selected2.Driver.run_result.response.content);
+        (Llm_provider.Types.text_of_content selected2.Keeper_turn_driver.run_result.response.content);
       Alcotest.(check int) "turn 2 sent one shrunk request" 1 (List.length !requests);
       (match !turn2_window with
        | Some
@@ -12808,10 +12823,10 @@ let test_message_op_mid_turn_crossing_and_lane_policies () =
       let tool_calls = ref 0 in
       let tool = make_rollover_lookup_tool tool_calls in
       let result =
-        Driver.run_named
+        Keeper_turn_driver.run_named
           ~input_source:(Masc.Keeper_request_source.Keeper_history { trace_id = keeper_name })
           ~raw_trace:None
-          ~walk_owner:Driver.One_shot_walk
+          ~walk_owner:Keeper_walk_owner.One_shot_walk
           ~keeper_name
           ~runtime_id:"glm_lane"
           ~base_path:root
@@ -12827,10 +12842,10 @@ let test_message_op_mid_turn_crossing_and_lane_policies () =
       result, List.length !requests, !tool_calls
     in
     let msg_deferral =
-      { Driver.continuation = resume_chat_operation; on_deferred = ignore }
+      { Keeper_lane_walk.continuation = resume_chat_operation; on_deferred = ignore }
     in
     let hb_deferral =
-      { Driver.continuation = Driver.Restart_cycle; on_deferred = ignore }
+      { Keeper_lane_walk.continuation = Keeper_lane_walk.Restart_cycle; on_deferred = ignore }
     in
     (match
        run_case ~keeper_name:"msg-op-mid-turn" ~runtime_retry_deferral:msg_deferral
@@ -12839,7 +12854,7 @@ let test_message_op_mid_turn_crossing_and_lane_policies () =
          ; Non_rejecting_tool_call (Some 415_000)
          ]
      with
-     | Ok { Driver.run_result = { stop_reason = Runtime_agent.Rolled_over { peak_tokens; input_limit; _ }; _ }; _ }
+     | Ok { Keeper_turn_driver.run_result = { stop_reason = Runtime_agent.Rolled_over { peak_tokens; input_limit; _ }; _ }; _ }
      , call_count
      , tools_ran ->
        Alcotest.(check int) "mid-turn crossing stops with zero extra calls" 2 call_count;
@@ -12854,7 +12869,7 @@ let test_message_op_mid_turn_crossing_and_lane_policies () =
          ; Non_rejecting_tool_call (Some 450_000)
          ]
      with
-     | Ok { Driver.run_result = { stop_reason = Runtime_agent.Rolled_over { peak_tokens = 442_312; input_limit = 400_000; _ }; _ }; _ }
+     | Ok { Keeper_turn_driver.run_result = { stop_reason = Runtime_agent.Rolled_over { peak_tokens = 442_312; input_limit = 400_000; _ }; _ }; _ }
      , call_count
      , _ ->
        Alcotest.(check int) "heartbeat rollover preserved" 1 call_count
@@ -12866,7 +12881,7 @@ let test_message_op_mid_turn_crossing_and_lane_policies () =
          ; Non_rejecting_final (Some 450_000, "no-lane completed")
          ]
      with
-     | Ok { Driver.run_result = { stop_reason = Runtime_agent.Completed _; response; _ }; _ }
+     | Ok { Keeper_turn_driver.run_result = { stop_reason = Runtime_agent.Completed _; response; _ }; _ }
      , call_count
      , _ ->
        Alcotest.(check int) "no-lane run does not roll over" 2 call_count;
@@ -12880,7 +12895,7 @@ let test_message_op_mid_turn_crossing_and_lane_policies () =
          ; Non_rejecting_final (None, "uncounted completed")
          ]
      with
-     | Ok { Driver.run_result = { stop_reason = Runtime_agent.Completed _; response; _ }; _ }
+     | Ok { Keeper_turn_driver.run_result = { stop_reason = Runtime_agent.Completed _; response; _ }; _ }
      , call_count
      , _ ->
        Alcotest.(check int) "unreported usage does not fabricate counts" 2 call_count;

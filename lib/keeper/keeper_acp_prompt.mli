@@ -35,7 +35,7 @@ type start =
 val start
   :  ?reduce_previous:(unit -> bool)
   -> keeper_name:string
-  -> driver:Runtime_acp_client.driver
+  -> driver:Runtime_acp_protocol.driver
   -> carrier:Keeper_client_tool_outbox.carrier
   -> use_meta_append:bool
   -> started_at:float
@@ -57,7 +57,7 @@ val start
 
 val resume
   :  keeper_name:string
-  -> driver:Runtime_acp_client.driver
+  -> driver:Runtime_acp_protocol.driver
   -> carrier:Keeper_client_tool_outbox.carrier
   -> held:Keeper_official_client_session_store.held_context list
   -> system_notice:string option

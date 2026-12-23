@@ -92,35 +92,35 @@ let agent_core_timeout_observation :
     Some { Keeper_turn_terminal_code.source = Agent_core_provider; phase = Some phase }
   | Agent_core.Error.Provider
       (Llm_provider.Error.NetworkError
-         { kind = Llm_provider.Http_client.Timeout; timeout_phase = None; _ })
+         { kind = Llm_provider.Http_error.Timeout; timeout_phase = None; _ })
   | Agent_core.Error.Provider
-      (Llm_provider.Error.Connect_failed { kind = Llm_provider.Http_client.Timeout; _ }) ->
+      (Llm_provider.Error.Connect_failed { kind = Llm_provider.Http_error.Timeout; _ }) ->
     Some { Keeper_turn_terminal_code.source = Agent_core_provider; phase = None }
   | Agent_core.Error.Provider
       (Llm_provider.Error.NetworkError
          { kind =
-             ( Llm_provider.Http_client.Connection_refused
-             | Llm_provider.Http_client.Dns_failure
-             | Llm_provider.Http_client.Unreachable
-             | Llm_provider.Http_client.Tls_error
-             | Llm_provider.Http_client.Local_resource_exhaustion
-             | Llm_provider.Http_client.Connection_reset
-             | Llm_provider.Http_client.End_of_file
-             | Llm_provider.Http_client.Unknown )
+             ( Llm_provider.Http_error.Connection_refused
+             | Llm_provider.Http_error.Dns_failure
+             | Llm_provider.Http_error.Unreachable
+             | Llm_provider.Http_error.Tls_error
+             | Llm_provider.Http_error.Local_resource_exhaustion
+             | Llm_provider.Http_error.Connection_reset
+             | Llm_provider.Http_error.End_of_file
+             | Llm_provider.Http_error.Unknown )
          ; timeout_phase = None
          ; _
          })
   | Agent_core.Error.Provider
       (Llm_provider.Error.Connect_failed
          { kind =
-             ( Llm_provider.Http_client.Connection_refused
-             | Llm_provider.Http_client.Dns_failure
-             | Llm_provider.Http_client.Unreachable
-             | Llm_provider.Http_client.Tls_error
-             | Llm_provider.Http_client.Local_resource_exhaustion
-             | Llm_provider.Http_client.Connection_reset
-             | Llm_provider.Http_client.End_of_file
-             | Llm_provider.Http_client.Unknown )
+             ( Llm_provider.Http_error.Connection_refused
+             | Llm_provider.Http_error.Dns_failure
+             | Llm_provider.Http_error.Unreachable
+             | Llm_provider.Http_error.Tls_error
+             | Llm_provider.Http_error.Local_resource_exhaustion
+             | Llm_provider.Http_error.Connection_reset
+             | Llm_provider.Http_error.End_of_file
+             | Llm_provider.Http_error.Unknown )
          ; _
          })
   | Agent_core.Error.Provider

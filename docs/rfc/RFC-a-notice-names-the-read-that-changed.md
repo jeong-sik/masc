@@ -115,7 +115,7 @@ related: ["tui-rereads-what-the-notice-names", "health-wire-words-are-one-closed
 
 **① `PatchbayRelayQuery` (Lanes)**
 
-- 읽는 것: 그룹(구성원 램프 포함)·패치·템플릿·Add-on 이다(`lib/graphql_patchbay.ml:470-487`). 램프는 `Patchbay_runtime.keeper_status` 에서 온다(`graphql_patchbay.ml:762-770`).
+- 읽는 것: 그룹(구성원 램프 포함)·패치·템플릿·Add-on 이다(`lib/graphql_patchbay.ml:470-487`). 램프는 `Patchbay_group_rosters.keeper_status` 에서 온다(`graphql_patchbay.ml:762-770`).
   - 그룹 fragment 는 그룹의 검사 정의(`checks`)와 검사 실행(`checkRuns`)도 고른다(`dashboard/src/workspaces/lanes/patchbay-relay.ts:229-269`). 정의는 그룹 파일에서 온다(`graphql_patchbay.ml:3725-3729`).
   - 케이블마다 「케이블이 넣었고 아직 turn 이 가져가지 않은 줄」의 수와 가장 오래된 시각(`passage.waiting`)도 읽는다(`patchbay-relay.ts:338-347`, 매핑 `:910-916`, `:959`, 서버 타입 `lib/patchbay/patchbay_passage.mli:182-185`).
   - 서버는 케이블이 줄을 넣은 모든 Keeper 의 사건 대기열을 읽어 이 수를 센다(`graphql_patchbay.ml:945-966`, `:970-1000`). 그룹 구성원이 아닌 Keeper 도 들어간다. `keeper:<name>` 으로 가는 케이블이 그렇다. 패치베이 사건 줄과, 케이블이 깨우는 일정 tick 줄을 함께 센다(`:953-961`).
@@ -729,7 +729,7 @@ TUI:
 - 마지막으로 알린 램프와 다르면 dataset `patchbay` 를 알린다. 라우팅이 쓰는 길과 같다(`patchbay_runtime.ml:431`).
 - 케이블의 불도 같이 견준다. ① 은 케이블이 넣은 줄을 가져간 turn 이 도는 동안 그 케이블을 켠다(`PatchbayCableWaiting.turns`).
   - 불은 Keeper 가 turn 에 들어간 때와 나온 때 바뀐다. 케이블 끝의 Keeper 가 그룹 구성원이 아니면 이때 바뀌는 램프가 없다. 케이블 줄 감시(서버 2)는 줄이 빠질 때만 알린다. 그래서 램프만 견주면 turn 의 시작을 놓친다.
-  - 견주는 값은 도는 turn 이 가져간 줄의 event id 와 turn 이 시작한 시각이다(`Patchbay_runtime.cable_turns`). registry 가 이미 들고 있는 turn 관찰의 `wake` 에서 읽는다. 새로 저장하는 값은 없다.
+  - 견주는 값은 도는 turn 이 가져간 줄의 event id 와 turn 이 시작한 시각이다(`Patchbay_keeper_delivery.cable_turns`). registry 가 이미 들고 있는 turn 관찰의 `wake` 에서 읽는다. 새로 저장하는 값은 없다.
   - 도는 중에 끼어든 사건은 `wake` 에 없다. 그 사건을 넣은 케이블은 켜지지 않는다.
 
 서버 2 — 케이블 줄 감시:
@@ -1070,7 +1070,7 @@ turn 은 반만 있다.
 | ③ 도구 승인 | `computed` | L1 의 둘째 PR | 시험이 승인 대기를 만들고 끝낸다(`test/test_graphql_keeper_tool_approvals.ml:33-58`) |
 | ④ Gate 대기열 | `computed` | L1 의 둘째 PR | 시험이 대기열에 올리고(`test/test_graphql_dashboard_gate.ml:318`) 결정을 감사에 적는다(`:565`). `waitingSec` 는 시각 칸이다 |
 | ⑤ Pulse Keepers | `computed` | L1 의 둘째 PR | 시험 registry 에 Keeper 를 올리고(`Keeper_registry.For_testing.register`, `test/test_patchbay_runtime.ml:171-182`) turn 을 열고 닫는다(`keeper_registry.mli:260`, `:350`). 질의 선례는 `test/test_graphql_keepers.ml:107-112` 의 `exec_ok` 다 |
-| ① 패치베이 | `computed` | L6 대시보드 앞의 서버 PR | 시험 작업 공간이 k1 만 든 그룹과 k2 로 가는 케이블을 선언한다(`test/observer_notice_computed.ml` 의 `declare_patchbay`). 램프 단계는 Phase 를 옮기고, 케이블 줄 단계는 라우팅(`Patchbay_runtime.emit_trigger`), turn 의 줄 정산(`terminalize_pending_turn_completed_result`), 운영자 취소를 실제로 한다. 서버 1·2 의 PR 은 감시 시험만 넣고 이 계산은 넣지 않았다. 날 파일 단계는 각본에 없다 |
+| ① 패치베이 | `computed` | L6 대시보드 앞의 서버 PR | 시험 작업 공간이 k1 만 든 그룹과 k2 로 가는 케이블을 선언한다(`test/observer_notice_computed.ml` 의 `declare_patchbay`). 램프 단계는 Phase 를 옮기고, 케이블 줄 단계는 라우팅(`Patchbay_routing.emit_trigger`), turn 의 줄 정산(`terminalize_pending_turn_completed_result`), 운영자 취소를 실제로 한다. 서버 1·2 의 PR 은 감시 시험만 넣고 이 계산은 넣지 않았다. 날 파일 단계는 각본에 없다 |
 | ② 디스크 | `declared` | 없음 | 답이 파일 시스템 probe 에서 온다(`keeper_disk_pressure.ml:224-236`). 시험이 디스크 단계를 골라 바꿀 길이 resolver 쪽에 없다. 디스크 관찰자는 `read` 를 인자로 받지만(`host_disk_observer.mli:22-30`) resolver 는 그것을 거치지 않는다. 그래서 디스크 단계는 0번 칸이 비고, 1번·2번 칸은 위의 이름 시험만 본다. 계산 시험은 ② 의 질의를 돌리지 않는다. L4 전의 답에는 바이트가 있어 시험 기계의 디스크 쓰기로도 바뀐다(§3.6) |
 
 계산을 넣는 때: 읽기의 계산은 그 읽기의 알림을 처음 끊는 PR 보다 먼저 main 에 들어간다(처음 끊는 층은 §5.5 의 층별 표).

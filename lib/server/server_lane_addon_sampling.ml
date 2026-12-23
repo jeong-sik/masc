@@ -8,7 +8,7 @@ type failure =
   | Unsupported_controls of control list
   | Invalid_request of string
   | Invalid_response of string
-  | Provider_error of Llm_provider.Http_client.http_error
+  | Provider_error of Llm_provider.Http_error.http_error
 
 let control_name = function
   | Output_limit -> "max_tokens"
@@ -17,14 +17,14 @@ let control_name = function
   | Temperature -> "temperature"
 
 let provider_error_detail = function
-  | Llm_provider.Http_client.HttpError {code;body;retry_after_header=_} ->
-      Printf.sprintf "HTTP %d: %s" code (Llm_provider.Http_client.refusal_body_text body)
-  | Llm_provider.Http_client.NetworkError {message;kind=_}
-  | Llm_provider.Http_client.Connect_failed {message;kind=_}
-  | Llm_provider.Http_client.TimeoutError {message;phase=_}
-  | Llm_provider.Http_client.ProviderTerminal {message;kind=_}
-  | Llm_provider.Http_client.ProviderFailure {message;kind=_} -> message
-  | Llm_provider.Http_client.AcceptRejected {reason} -> reason
+  | Llm_provider.Http_error.HttpError {code;body;retry_after_header=_} ->
+      Printf.sprintf "HTTP %d: %s" code (Llm_provider.Http_error.refusal_body_text body)
+  | Llm_provider.Http_error.NetworkError {message;kind=_}
+  | Llm_provider.Http_error.Connect_failed {message;kind=_}
+  | Llm_provider.Http_error.TimeoutError {message;phase=_}
+  | Llm_provider.Http_error.ProviderTerminal {message;kind=_}
+  | Llm_provider.Http_error.ProviderFailure {message;kind=_} -> message
+  | Llm_provider.Http_error.AcceptRejected {reason} -> reason
 
 let failure_detail = function
   | Runtime_unavailable detail | Invalid_request detail | Invalid_response detail -> detail
@@ -40,11 +40,11 @@ let route_of_binding = function
   | _ -> Error "host sampling requires an object binding"
 
 let route_candidates route =
-  match Keeper_turn_driver.assignment_walk_order ~now:(Time_compat.now ())
-      ~walk:Keeper_turn_driver.Every_mark_demotes ~spill:Runtime.Own_assignment_only route with
+  match Keeper_walk_order.assignment_walk_order ~now:(Time_compat.now ())
+      ~walk:Keeper_walk_owner.Every_mark_demotes ~spill:Runtime.Own_assignment_only route with
   | Ok {order=[];_} -> Error "host model route has no configured candidates"
   | Ok {order;_} -> Ok order
-  | Error refusal -> Error (Keeper_turn_driver.assignment_refusal_to_string refusal)
+  | Error refusal -> Error (Keeper_walk_order.assignment_refusal_to_string refusal)
 
 (* Recorded through the observation writer the walks share: an answer clears
    the candidate's older evidence, an undated quota observation and a
@@ -118,7 +118,7 @@ let response_content (response : L.api_response) =
     | [L.Image {source=(L.Url _ | L.File_id _);_}] -> Error (Invalid_response "MCP sampling requires a base64 image response")
     | (L.Text _)::_ | (L.Thinking _)::_ | (L.ReasoningDetails _)::_ | (L.RedactedThinking _)::_
     | (L.ToolUse _)::_ | (L.ToolResult _)::_ | (L.ToolReference _)::_ | (L.Image {source=(L.Base64 _ | L.Url _ | L.File_id _);_})::_ | (L.Document _)::_ | (L.Audio _)::_ -> Error (Invalid_response "MCP sampling cannot carry multiple or unsupported content blocks")
-    | [] -> Error (Provider_error (Llm_provider.Http_client.empty_completion_error
+    | [] -> Error (Provider_error (Llm_provider.Http_error.empty_completion_error
         ~stop_reason:response.stop_reason))
 
 let native_attempt ~sw ~net ~(runtime : Runtime_instance.t) ~provider (params : S.create_message_params) =
@@ -187,28 +187,28 @@ let invoke ~sw ~net ~store ~route ~request params =
              | Invalid_response _ -> note_answered ~started_at runtime
              | Runtime_unavailable _ | Unsupported_controls _ | Invalid_request _ -> ());
             let stop = match failure with
-              | Provider_error (Llm_provider.Http_client.ProviderFailure
+              | Provider_error (Llm_provider.Http_error.ProviderFailure
                   {kind=Empty_completion {stop_reason};message=_}) ->
                   ["provider_stop_reason", `String (L.stop_reason_to_string stop_reason)]
               | Runtime_unavailable _ | Unsupported_controls _ | Invalid_request _
-              | Invalid_response _ | Provider_error (Llm_provider.Http_client.HttpError _)
-              | Provider_error (Llm_provider.Http_client.NetworkError _ | Llm_provider.Http_client.Connect_failed _)
-              | Provider_error (Llm_provider.Http_client.TimeoutError _)
-              | Provider_error (Llm_provider.Http_client.AcceptRejected _)
-              | Provider_error (Llm_provider.Http_client.ProviderTerminal _)
-              | Provider_error (Llm_provider.Http_client.ProviderFailure
-                  {kind=(Llm_provider.Http_client.Capacity_exhausted _
-                        | Llm_provider.Http_client.Hard_quota _
-                        | Llm_provider.Http_client.Capability_mismatch _
-                        | Llm_provider.Http_client.Cli_policy_invalid _
-                        | Llm_provider.Http_client.Cli_startup_failed _
-                        | Llm_provider.Http_client.Provider_parse_error _
-                        | Llm_provider.Http_client.Provider_wire_error _
-                        | Llm_provider.Http_client.Provider_reported_error _
-                        | Llm_provider.Http_client.Provider_interrupted
-                        | Llm_provider.Http_client.Response_body_too_large _
-                        | Llm_provider.Http_client.Context_overflow _
-                        | Llm_provider.Http_client.Unknown_provider_failure _);_}) -> [] in
+              | Invalid_response _ | Provider_error (Llm_provider.Http_error.HttpError _)
+              | Provider_error (Llm_provider.Http_error.NetworkError _ | Llm_provider.Http_error.Connect_failed _)
+              | Provider_error (Llm_provider.Http_error.TimeoutError _)
+              | Provider_error (Llm_provider.Http_error.AcceptRejected _)
+              | Provider_error (Llm_provider.Http_error.ProviderTerminal _)
+              | Provider_error (Llm_provider.Http_error.ProviderFailure
+                  {kind=(Llm_provider.Http_error.Capacity_exhausted _
+                        | Llm_provider.Http_error.Hard_quota _
+                        | Llm_provider.Http_error.Capability_mismatch _
+                        | Llm_provider.Http_error.Cli_policy_invalid _
+                        | Llm_provider.Http_error.Cli_startup_failed _
+                        | Llm_provider.Http_error.Provider_parse_error _
+                        | Llm_provider.Http_error.Provider_wire_error _
+                        | Llm_provider.Http_error.Provider_reported_error _
+                        | Llm_provider.Http_error.Provider_interrupted
+                        | Llm_provider.Http_error.Response_body_too_large _
+                        | Llm_provider.Http_error.Context_overflow _
+                        | Llm_provider.Http_error.Unknown_provider_failure _);_}) -> [] in
             let diagnostic = Systhread_host.run ~label:__FUNCTION__ (fun () ->
               Lane_addon_store.write_blob store (Yojson.Safe.to_string (`Assoc (
                 ["kind",`String "model_attempt_failure";"runtime_id",`String runtime_id;

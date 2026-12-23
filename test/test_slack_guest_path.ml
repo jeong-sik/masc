@@ -140,7 +140,7 @@ let with_keeper f =
         Ok ()
       in
       let runner =
-        Server_routes_http_keeper_stream.operation_runner ~state ~clock
+        Server_keeper_chat_operation_runner.operation_runner ~state ~clock
           ~turn_reactions:(Reactions.start_with ~post ~sw ~clock)
       in
       let (_ : int) =
@@ -189,7 +189,7 @@ let write keeper ts text =
     Keeper_chat_operation_payload.input_to_json ~message:text ~user_blocks:[]
       ~turn_instructions:None ~surface_context:None ~attachments:[]
   in
-  let ({ existing; _ } : Keeper_owner.operation_acceptance) =
+  let ({ existing; _ } : Keeper_operation_inventory.operation_acceptance) =
     Keeper_owner_registry.submit_operation ~base_path:keeper.config.base_path ~keeper_name
       ~operation_id:(get (Op.Operation_id.of_string ts)) ~source ~input
     |> require Keeper_owner_registry.command_error_to_string
@@ -426,11 +426,11 @@ let a_queued_batch_needs_current_admission_and_an_open_gate () =
 
 let arrives ?(at = keeper_name) keeper =
   match
-    Patchbay_runtime.follow_connector_message ~writer:Guest ~config:keeper.config ~keeper_name:at
+    Patchbay_connector_gate.follow_connector_message ~writer:Guest ~config:keeper.config ~keeper_name:at
       ~arrived:[ "message-1" ]
   with
   | Ok () -> "into the turn"
-  | Error Patchbay_runtime.Connector_path_not_wired -> "no path"
+  | Error Patchbay_connector_gate.Connector_path_not_wired -> "no path"
   | Error Connector_path_unread -> "unreadable"
   | Error (Connector_path_off { patch_id }) -> patch_id ^ " is off"
   | Error (Connector_path_not_vouched { patch_id; reason }) ->
@@ -1098,18 +1098,18 @@ let a_zone_that_cannot_be_read_is_not_a_guest_let_out () =
     save_patch keeper ~name:"guests" ();
     let refused_for standing =
       match
-        Patchbay_runtime.follow_connector_answer ~writer:Guest ~ground:nobody_judges ~config:keeper.config
+        Patchbay_connector_gate.follow_connector_answer ~writer:Guest ~ground:nobody_judges ~config:keeper.config
           ~keeper_name ~operation_id:"answer-1" ~event:"When do we meet?"
           ~draft:"Tomorrow at three." ~standing:(fun () -> standing)
       with
-      | Error (Patchbay_runtime.Connector_answer_refused refusal) -> refusal
-      | Error (Patchbay_runtime.Connector_answer_path_shut _) | Ok () ->
+      | Error (Patchbay_connector_gate.Connector_answer_refused refusal) -> refusal
+      | Error (Patchbay_connector_gate.Connector_answer_path_shut _) | Ok () ->
         fail "the answer was not refused at the send"
     in
     check bool "let out" true
-      (refused_for Patchbay_runtime.Connector_let_out = Patchbay_runtime.Connector_not_receiving);
+      (refused_for Patchbay_connector_gate.Connector_let_out = Patchbay_connector_gate.Connector_not_receiving);
     check bool "not read" true
-      (refused_for Patchbay_runtime.Connector_unread = Patchbay_runtime.Connector_standing_unread))
+      (refused_for Patchbay_connector_gate.Connector_unread = Patchbay_connector_gate.Connector_standing_unread))
 ;;
 
 (* ---- the patch made when a guest is let in ---- *)

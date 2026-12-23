@@ -19,10 +19,10 @@ module AE = Masc.Keeper_agent_error
 module Code = Masc.Keeper_turn_terminal_code
 module EC = Masc.Keeper_error_classify
 module KFR = Keeper_runtime_failure_route
-module KTD = Masc.Keeper_turn_driver
+module Keeper_turn_driver = Masc.Keeper_turn_driver
 module CoreError = Agent_core.Error
 module Retry = Agent_core.Retry
-module Http = Llm_provider.Http_client
+module Http_error = Llm_provider.Http_error
 module Tool_contract = Agent_core.Tool_contract
 
 let typed_wire t = Code.to_wire t
@@ -121,10 +121,10 @@ let api_cases : (string * CoreError.api_error * string) list =
         }
     , "api_error_input_capacity:measurement_unavailable" )
   ; ( "NetworkError"
-    , Retry.NetworkError { message = "ECONNRESET"; kind = Http.Connection_reset }
+    , Retry.NetworkError { message = "ECONNRESET"; kind = Http_error.Connection_reset }
     , "api_error_network" )
   ; ( "Connect_failed"
-    , Retry.Connect_failed { message = "ECONNREFUSED"; kind = Http.Connection_refused }
+    , Retry.Connect_failed { message = "ECONNREFUSED"; kind = Http_error.Connection_refused }
     , "api_error_connect_failed" )
   ; "Timeout", Retry.Timeout { message = "60s"; phase = None }, "api_error_timeout"
   ; ( "TimeoutWithExecutionBudgetProse"
@@ -177,7 +177,7 @@ let core_error_cases : (string * CoreError.t * string) list =
   ; ( "Provider/Connect_failed"
     , CoreError.Provider
         (Llm_provider.Error.Connect_failed
-           { provider = "glm"; kind = Http.Dns_failure; detail = "no such host" })
+           { provider = "glm"; kind = Http_error.Dns_failure; detail = "no such host" })
     , "provider_error_connect_failed:dns_failure" )
   ; ( "Provider/AuthorizationError"
     , CoreError.Provider
@@ -225,15 +225,15 @@ let test_phased_network_error_preserves_typed_timeout () =
     CoreError.Provider
       (Llm_provider.Error.NetworkError
          { provider = "provider"
-         ; kind = Http.Dns_failure
-         ; timeout_phase = Some Http.First_token
+         ; kind = Http_error.Dns_failure
+         ; timeout_phase = Some Http_error.First_token
          ; detail = "resolver timed out during first-token wait"
          })
   in
   match AE.terminal_reason_code_of_core_error_typed error with
   | Code.Agent_core_error
       { wire
-      ; timeout = Some { source = Code.Agent_core_provider; phase = Some Http.First_token }
+      ; timeout = Some { source = Code.Agent_core_provider; phase = Some Http_error.First_token }
       } ->
     Alcotest.(check string)
       "wire remains byte-compatible"
@@ -353,7 +353,7 @@ let test_user_message_of_network_errors () =
     CoreError.Api
       (Retry.NetworkError
          { message = "failed to resolve hostname: ollama.com"
-         ; kind = Http.Dns_failure
+         ; kind = Http_error.Dns_failure
          })
   in
   Alcotest.(check string)
@@ -370,7 +370,7 @@ let test_user_message_of_network_errors () =
     CoreError.Provider
       (Llm_provider.Error.NetworkError
          { provider = "ollama_cloud"
-         ; kind = Http.Dns_failure
+         ; kind = Http_error.Dns_failure
          ; timeout_phase = None
          ; detail = "failed to resolve hostname: ollama.com"
          })
@@ -387,7 +387,7 @@ let test_user_message_of_network_errors () =
     CoreError.Provider
       (Llm_provider.Error.NetworkError
          { provider = "ollama_cloud"
-         ; kind = Http.End_of_file
+         ; kind = Http_error.End_of_file
          ; timeout_phase = None
          ; detail = "End_of_file"
          })
@@ -402,7 +402,7 @@ let test_user_message_of_network_errors () =
     CoreError.Provider
       (Llm_provider.Error.NetworkError
          { provider = "ollama_cloud"
-         ; kind = Http.Connection_reset
+         ; kind = Http_error.Connection_reset
          ; timeout_phase = None
          ; detail = "Unix.Unix_error(Unix.ECONNRESET, \"read\", \"\")"
          })
@@ -448,12 +448,12 @@ let test_user_message_of_network_errors () =
 
 let test_user_message_of_masc_accept_rejected () =
   let err =
-    KTD.core_error_of_masc_internal_error
-      (KTD.Accept_rejected
+    Keeper_turn_driver.core_error_of_masc_internal_error
+      (Keeper_turn_driver.Accept_rejected
          { scope = "runpod_fable5.gemma4-coder-fable5"
          ; model = None
-         ; reason_kind = Some KTD.Accept_no_usable_progress
-         ; response_shape = Some KTD.Accept_response_empty
+         ; reason_kind = Some Keeper_turn_driver.Accept_no_usable_progress
+         ; response_shape = Some Keeper_turn_driver.Accept_response_empty
          ; stop_reason = None
          ; reason =
              "response rejected by accept (runtime=runpod_fable5.gemma4-coder-fable5): \
@@ -588,12 +588,12 @@ let server_error_500 =
 ;;
 
 let generic_accept_rejected_err ~scope =
-  KTD.core_error_of_masc_internal_error
-    (KTD.Accept_rejected
+  Keeper_turn_driver.core_error_of_masc_internal_error
+    (Keeper_turn_driver.Accept_rejected
        { scope
        ; model = None
-       ; reason_kind = Some KTD.Accept_predicate_rejected
-       ; response_shape = Some KTD.Accept_response_mixed_without_deliverable_content
+       ; reason_kind = Some Keeper_turn_driver.Accept_predicate_rejected
+       ; response_shape = Some Keeper_turn_driver.Accept_response_mixed_without_deliverable_content
        ; stop_reason = None
        ; reason =
            "response rejected by accept: predicate failed without accepted \
@@ -627,8 +627,8 @@ let test_server_error_classifies_as_runtime_recoverable () =
 
 let test_receipt_persistence_failure_is_typed () =
   let err =
-    KTD.core_error_of_masc_internal_error
-      (KTD.Receipt_persistence_failed { detail = "disk unavailable" })
+    Keeper_turn_driver.core_error_of_masc_internal_error
+      (Keeper_turn_driver.Receipt_persistence_failed { detail = "disk unavailable" })
   in
   Alcotest.(check bool)
     "typed receipt failure is recognized"
@@ -639,50 +639,50 @@ let test_receipt_persistence_failure_is_typed () =
     false
     (EC.is_receipt_lost_error
        (CoreError.Internal "execution_receipt_append_failed: disk unavailable"));
-  match KTD.classify_masc_internal_error err with
-  | Some (KTD.Receipt_persistence_failed { detail }) ->
+  match Keeper_turn_driver.classify_masc_internal_error err with
+  | Some (Keeper_turn_driver.Receipt_persistence_failed { detail }) ->
     Alcotest.(check string) "detail round-trips" "disk unavailable" detail
   | Some other ->
     Alcotest.failf
       "expected typed receipt failure, got %s"
-      (KTD.kind_of_masc_internal_error other)
+      (Keeper_turn_driver.kind_of_masc_internal_error other)
   | None -> Alcotest.fail "typed receipt failure did not decode"
 ;;
 
 let test_gate_replay_repair_failure_is_typed () =
   let err =
-    KTD.core_error_of_masc_internal_error
-      (KTD.Gate_replay_repair_required
+    Keeper_turn_driver.core_error_of_masc_internal_error
+      (Keeper_turn_driver.Gate_replay_repair_required
          { approval_id = "approval-repair"
          ; operation = "connector_post"
-         ; stage = KTD.Replay_journal
+         ; stage = Keeper_turn_driver.Replay_journal
          ; detail = "journal fsync failed"
          })
   in
-  match KTD.classify_masc_internal_error err with
+  match Keeper_turn_driver.classify_masc_internal_error err with
   | Some
-      (KTD.Gate_replay_repair_required
+      (Keeper_turn_driver.Gate_replay_repair_required
          { approval_id; operation; stage; detail }) ->
     Alcotest.(check string) "approval" "approval-repair" approval_id;
     Alcotest.(check string) "operation" "connector_post" operation;
-    Alcotest.(check bool) "stage" true (stage = KTD.Replay_journal);
+    Alcotest.(check bool) "stage" true (stage = Keeper_turn_driver.Replay_journal);
     Alcotest.(check string) "detail" "journal fsync failed" detail
   | Some other ->
     Alcotest.failf
       "expected typed Gate replay repair, got %s"
-      (KTD.kind_of_masc_internal_error other)
+      (Keeper_turn_driver.kind_of_masc_internal_error other)
   | None -> Alcotest.fail "typed Gate replay repair did not decode"
 ;;
 
 (* The two runtime stops the chat pane used to recognise by
    searching the row for a sentence. *)
 let host_shutdown =
-  KTD.Host_stopped_turn
-    { runtime_id = "codex_app_server"; stop = KTD.Host_graceful_shutdown }
+  Keeper_turn_driver.Host_stopped_turn
+    { runtime_id = "codex_app_server"; stop = Keeper_turn_driver.Host_graceful_shutdown }
 ;;
 
 let connection_closed =
-  KTD.Runtime_connection_closed
+  Keeper_turn_driver.Runtime_connection_closed
     { runtime_id = "codex_app_server"
     ; detail = "stdout closed"
     ; turn_accepted = true
@@ -692,26 +692,26 @@ let connection_closed =
 let test_runtime_stops_round_trip_through_the_codec () =
   List.iter
     (fun error ->
-       let encoded = KTD.masc_internal_error_to_json error in
-       match KTD.parse_masc_internal_error_json encoded with
+       let encoded = Keeper_turn_driver.masc_internal_error_to_json error in
+       match Keeper_turn_driver.parse_masc_internal_error_json encoded with
        | None ->
          Alcotest.failf
            "%s did not decode from its own encoding"
-           (KTD.kind_of_masc_internal_error error)
+           (Keeper_turn_driver.kind_of_masc_internal_error error)
        | Some decoded ->
          Alcotest.(check string)
            "re-encoding is byte-identical"
            (Yojson.Safe.to_string encoded)
-           (Yojson.Safe.to_string (KTD.masc_internal_error_to_json decoded)))
+           (Yojson.Safe.to_string (Keeper_turn_driver.masc_internal_error_to_json decoded)))
     [ host_shutdown
-    ; KTD.Host_stopped_turn
+    ; Keeper_turn_driver.Host_stopped_turn
         { runtime_id = "codex_app_server"
-        ; stop = KTD.Runtime_reported_interrupt
+        ; stop = Keeper_turn_driver.Runtime_reported_interrupt
         }
     ; connection_closed
-    ; KTD.Runtime_connection_closed
+    ; Keeper_turn_driver.Runtime_connection_closed
         { runtime_id = "claude_code"; detail = "exit 1"; turn_accepted = false }
-    ; KTD.Provider_paths_waiting
+    ; Keeper_turn_driver.Provider_paths_waiting
         { runtime_id = "shared_a.test_model"; release_at = 1_700_000_300.5 }
     ]
 ;;
@@ -722,13 +722,13 @@ let test_runtime_stops_round_trip_through_the_codec () =
 let test_the_codec_refuses_what_it_did_not_write () =
   List.iter
     (fun (label, json) ->
-       match KTD.parse_masc_internal_error_json (Yojson.Safe.from_string json) with
+       match Keeper_turn_driver.parse_masc_internal_error_json (Yojson.Safe.from_string json) with
        | None -> ()
        | Some decoded ->
          Alcotest.failf
            "%s was accepted as %s"
            label
-           (KTD.kind_of_masc_internal_error decoded))
+           (Keeper_turn_driver.kind_of_masc_internal_error decoded))
     [ ( "unknown stop spelling"
       , {|{"kind":"host_stopped_turn","runtime_id":"r","stop":"operator_cancel"}|} )
     ; "missing stop", {|{"kind":"host_stopped_turn","runtime_id":"r"}|}
@@ -763,16 +763,16 @@ let test_runtime_stops_keep_their_envelope_in_the_row () =
        Alcotest.(check (option string))
          "no summary displaces the envelope"
          None
-         (KTD.summary_of_masc_internal_error error);
+         (Keeper_turn_driver.summary_of_masc_internal_error error);
        let message =
          AE.user_message_of_core_error
-           (KTD.core_error_of_masc_internal_error error)
+           (Keeper_turn_driver.core_error_of_masc_internal_error error)
        in
        Alcotest.(check bool)
          "the row text still carries the typed failure"
          true
          (Option.is_some
-            (KTD.classify_masc_internal_error_of_string message)))
+            (Keeper_turn_driver.classify_masc_internal_error_of_string message)))
     [ host_shutdown; connection_closed ]
 ;;
 
@@ -780,7 +780,7 @@ let test_runtime_stops_keep_their_envelope_in_the_row () =
    rotation chain as [ProviderUnavailable] before it was typed, and both the
    attempt outcome and the failure route still answer what that answered. *)
 let test_a_closed_connection_rotates_exactly_as_before () =
-  let typed = KTD.core_error_of_masc_internal_error connection_closed in
+  let typed = Keeper_turn_driver.core_error_of_masc_internal_error connection_closed in
   let untyped =
     CoreError.Provider
       (Llm_provider.Error.ProviderUnavailable
@@ -811,7 +811,7 @@ let test_a_closed_connection_rotates_exactly_as_before () =
 
 (* A host stop carried no rotation before it was typed, and carries none now. *)
 let test_a_host_stop_still_rotates_nowhere () =
-  let typed = KTD.core_error_of_masc_internal_error host_shutdown in
+  let typed = Keeper_turn_driver.core_error_of_masc_internal_error host_shutdown in
   Alcotest.(check bool)
     "no attempt outcome"
     true
@@ -824,7 +824,7 @@ let test_a_host_stop_still_rotates_nowhere () =
 
 let test_unmodeled_completion_keeps_its_contract_boundary () =
   let error = Agent_core.Provider_failure_attribution.core_error_of_http_error ~provider:"fixture"
-    (Http.ProviderFailure {kind=Http.Empty_completion {stop_reason=Llm_provider.Types.Unknown "future_stop"};
+    (Http_error.ProviderFailure {kind=Http_error.Empty_completion {stop_reason=Llm_provider.Types.Unknown "future_stop"};
       message="original diagnostic"})
     |> Agent_core.Error_domain.of_core_error |> Agent_core.Error_domain.to_core_error in
   Alcotest.(check bool) "ordinary empty recovery refuses unknown contract" false
@@ -834,7 +834,7 @@ let test_unmodeled_completion_keeps_its_contract_boundary () =
   Alcotest.(check bool) "no whole-runtime server-failure classification" true
     (EC.recoverable_runtime_failure_reason error = None);
   match Masc.Keeper_runtime_attempt.core_error_to_runtime_outcome error with
-  | Some (Runtime_attempt_fsm.Call_err (Http.ProviderTerminal _ as http_error)) ->
+  | Some (Runtime_attempt_fsm.Call_err (Http_error.ProviderTerminal _ as http_error)) ->
     Alcotest.(check bool) "candidate walk stops on the contract boundary" false
       (Runtime_attempt_fsm.should_try_next http_error)
   | _ -> Alcotest.fail "unmodeled empty response must stop candidate replay"

@@ -1,7 +1,8 @@
 open Server_auth
 
 module Http = Http_server_eio
-module Stream = Server_routes_http_keeper_stream
+module Server_keeper_chat_request = Server_keeper_chat_request
+module Server_routes_http_keeper_stream = Server_routes_http_keeper_stream
 
 (* POST /api/v1/keepers/ask-answer
 
@@ -118,7 +119,7 @@ let handle_keeper_ask_answer ~actor state request reqd =
       match parsed with
       | Error message ->
           respond_json_value_with_cors ~status:`Bad_request request reqd
-            (Stream.keeper_chat_stream_error_json message)
+            (Server_keeper_chat_request.keeper_chat_stream_error_json message)
       | Ok (keeper_name, ask_id, submissions, session_id) ->
             Server_auth_gate_wrappers.with_keeper_access
               reqd
@@ -197,7 +198,7 @@ let stream_keeper_ask_followup ~sw:_ ~clock ~base_path ~workspace ~state_ready ~
         | Some output -> Server_sse_response.close output
         | None ->
           respond_json_value_with_cors ~status:`Forbidden request reqd
-            (Stream.keeper_chat_stream_error_json "caller is not authorized for this Keeper"))
+            (Server_keeper_chat_request.keeper_chat_stream_error_json "caller is not authorized for this Keeper"))
       else
         let output = match !response with
           | Some output -> output
@@ -205,7 +206,7 @@ let stream_keeper_ask_followup ~sw:_ ~clock ~base_path ~workspace ~state_ready ~
             let output = Server_sse_response.respond ~sw:stream_sw ~clock
                 ~stalled_after_s:Server_mcp_transport_http_headers.sse_stalled_after_s reqd
                 (Httpun.Response.create
-                   ~headers:(Stream.keeper_chat_stream_request_headers request) `OK) in
+                   ~headers:(Server_routes_http_keeper_stream.keeper_chat_stream_request_headers request) `OK) in
             response := Some output;
             output in
         let json=ask_followup_frame_json ~workspace ~state_ready ~keeper_name ~ask_id:ask.ask_id frame in
@@ -225,7 +226,7 @@ let stream_keeper_ask_followup ~sw:_ ~clock ~base_path ~workspace ~state_ready ~
   match
     if not state_ready then
       respond_json_value_with_cors ~status:`Service_unavailable request reqd
-        (Stream.keeper_chat_stream_error_json "workspace state is not ready")
+        (Server_keeper_chat_request.keeper_chat_stream_error_json "workspace state is not ready")
     else match Keeper_ask_answer_wake.observe_followup
         ~on_started:(fun identity -> send (Followup_started identity))
         ~on_source:(fun identity source -> send (Followup_source (identity,source)))
@@ -235,7 +236,7 @@ let stream_keeper_ask_followup ~sw:_ ~clock ~base_path ~workspace ~state_ready ~
          Keeper, already answered the request. *)
       if not !stream_closed && Option.is_none !response then
         respond_json_value_with_cors ~status:`Service_unavailable request reqd
-          (Stream.keeper_chat_stream_error_json detail)
+          (Server_keeper_chat_request.keeper_chat_stream_error_json detail)
     | Ok followup -> send (Followup_completed
         {answered_at=followup.answered_at;stimulus_id=followup.stimulus_id})
   with
@@ -262,10 +263,10 @@ let handle_keeper_asks_list ~sw ~clock state request reqd =
   match precondition with
   | Error Workspace.Invalid_workspace_precondition ->
     respond_json_value_with_cors ~status:`Bad_request request reqd
-      (Stream.keeper_chat_stream_error_json "expected_base_path and expected_masc_root must each occur once")
+      (Server_keeper_chat_request.keeper_chat_stream_error_json "expected_base_path and expected_masc_root must each occur once")
   | Error Workspace.Workspace_precondition_failed ->
     respond_json_value_with_cors ~status:`Conflict request reqd
-      (Stream.keeper_chat_stream_error_json "workspace precondition failed")
+      (Server_keeper_chat_request.keeper_chat_stream_error_json "workspace precondition failed")
   | Ok _ ->
   let query = Uri.query (Uri.of_string request.Httpun.Request.target) in
   let progress_query = List.filter (fun (key,_) -> key="answer_progress_for") query in
@@ -278,7 +279,7 @@ let handle_keeper_asks_list ~sw ~clock state request reqd =
     | _ -> Error "answer_progress_for must occur once with a nonempty Ask id" in
   match progress_request with
   | Error detail -> respond_json_value_with_cors ~status:`Bad_request request reqd
-      (Stream.keeper_chat_stream_error_json detail)
+      (Server_keeper_chat_request.keeper_chat_stream_error_json detail)
   | Ok answer_progress_for ->
   let stream_request = match List.filter (fun (key,_) -> key="answer_progress_stream") query with
     | [] -> Ok false
@@ -286,7 +287,7 @@ let handle_keeper_asks_list ~sw ~clock state request reqd =
     | _ -> Error "answer_progress_stream requires one true value and an exact answer_progress_for" in
   match stream_request with
   | Error detail -> respond_json_value_with_cors ~status:`Bad_request request reqd
-      (Stream.keeper_chat_stream_error_json detail)
+      (Server_keeper_chat_request.keeper_chat_stream_error_json detail)
   | Ok stream_progress ->
   let paths =
     try
@@ -296,7 +297,7 @@ let handle_keeper_asks_list ~sw ~clock state request reqd =
     | Unix.Unix_error _ -> Error "workspace paths are unavailable" in
   match paths with
   | Error detail -> respond_json_value_with_cors ~status:`Service_unavailable request reqd
-      (Stream.keeper_chat_stream_error_json detail)
+      (Server_keeper_chat_request.keeper_chat_stream_error_json detail)
   | Ok (base_path, workspace) ->
   let state_ready = (Server_startup_state.snapshot ()).state_ready in
   let include_resolved =
@@ -339,7 +340,7 @@ let handle_keeper_asks_list ~sw ~clock state request reqd =
        | Error error -> unavailable error
        | Ok Keeper_ask_store.Missing_log when not (Keeper_registry.is_registered ~base_path keeper_name) ->
          respond_json_value_with_cors ~status:`Not_found request reqd
-           (Stream.keeper_chat_stream_error_json "keeper has no recorded questions")
+           (Server_keeper_chat_request.keeper_chat_stream_error_json "keeper has no recorded questions")
        | Ok ((Keeper_ask_store.Missing_log | Stored_rows _) as snapshot) ->
         let rows = match snapshot with
           | Keeper_ask_store.Missing_log -> []
@@ -348,11 +349,11 @@ let handle_keeper_asks_list ~sw ~clock state request reqd =
         if stream_progress then
           (match answer_progress_for with
            | None -> respond_json_value_with_cors ~status:`Bad_request request reqd
-               (Stream.keeper_chat_stream_error_json "stream requires an exact original Ask")
+               (Server_keeper_chat_request.keeper_chat_stream_error_json "stream requires an exact original Ask")
            | Some ask_id ->
              match List.assoc_opt ask_id rows with
              | None -> respond_json_value_with_cors ~status:`Not_found request reqd
-                 (Stream.keeper_chat_stream_error_json "canonical question is unavailable")
+                 (Server_keeper_chat_request.keeper_chat_stream_error_json "canonical question is unavailable")
              | Some (ask,resolution) -> stream_keeper_ask_followup ~sw ~clock
                  ~base_path ~workspace ~state_ready ~keeper_name ~ask ~resolution request reqd)
         else

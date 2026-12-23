@@ -9,13 +9,13 @@ type lookup_error =
   | Inventory_not_installed of string
   | Owner_not_found of string
   | Owner_unavailable of string
-  | Owner_initialization_failed of Keeper_owner.error
+  | Owner_initialization_failed of Keeper_owner_error.error
   | Inventory_stopping
 
 type command_error =
   | Command_lookup_failed of lookup_error
   | Command_lifecycle_reserved of Keeper_lifecycle_reservation.snapshot
-  | Command_rejected of Keeper_owner.error
+  | Command_rejected of Keeper_owner_error.error
 
 type input_response_error =
   | Response_owner_lookup_failed of lookup_error
@@ -25,7 +25,7 @@ exception Install_failed of install_error
 
 type restart_journal_reader =
   keeper_name:string -> session_root:string ->
-  Keeper_chat_operation_store.restart_native_call ->
+  Keeper_chat_operation_settlement.restart_native_call ->
   (Agent_core.Agent.execution_terminal_disposition option, string) result
 
 type pool =
@@ -38,7 +38,7 @@ type pool =
   ; owners_mu : Eio.Mutex.t
   ; owner_handles : Keeper_owner.t list Atomic.t
   ; stopping : bool Atomic.t
-  ; operation_runner : Keeper_owner.operation_runner option
+  ; operation_runner : Keeper_operation_runner.operation_runner option
   ; mutable restart_journal_reader : restart_journal_reader option
   ; prior_writers : Keeper_owner.prior_writers
   }
@@ -74,7 +74,7 @@ let lookup_error_to_string = function
   | Owner_unavailable keeper_name ->
     Printf.sprintf "Keeper owner unavailable: %s" keeper_name
   | Owner_initialization_failed error ->
-    "Keeper owner initialization failed: " ^ Keeper_owner.error_to_string error
+    "Keeper owner initialization failed: " ^ Keeper_owner_error.error_to_string error
   | Inventory_stopping -> "Keeper owner inventory is stopping"
 ;;
 
@@ -83,7 +83,7 @@ let command_error_to_string = function
   | Command_lifecycle_reserved owner ->
     "Keeper owner command rejected by lifecycle reservation: "
     ^ Keeper_lifecycle_reservation.snapshot_to_string owner
-  | Command_rejected error -> Keeper_owner.error_to_string error
+  | Command_rejected error -> Keeper_owner_error.error_to_string error
 ;;
 
 let input_response_error_to_string = function
@@ -134,7 +134,7 @@ let load_all config =
     loop [] [] names
 ;;
 
-let store_for pool keeper_name : Keeper_owner.store =
+let store_for pool keeper_name : Keeper_meta_commit.store =
   { replace =
       (fun meta ->
          if not (String.equal meta.Keeper_meta_contract.name keeper_name)
@@ -165,14 +165,14 @@ let prepare_operation_store_path pool keeper_name =
       if not (Sys.is_directory keeper_dir)
       then
         Error
-          (Keeper_owner.Store_unavailable
+          (Keeper_owner_error.Store_unavailable
              (Printf.sprintf "Keeper runtime path is not a directory: %s" keeper_dir))
       else Ok path)
   with
   | Eio.Cancel.Cancelled _ as exn -> raise exn
   | exn ->
     Error
-      (Keeper_owner.Store_unavailable
+      (Keeper_owner_error.Store_unavailable
          (Printf.sprintf
             "failed to open Keeper chat operation store %s: %s"
             path
@@ -319,7 +319,7 @@ let start_owner pool ~keeper_name ~initial_meta =
           (try
              Eio.Cancel.protect (fun () ->
                ignore
-                 (Keeper_owner.begin_stopping owner : (unit, Keeper_owner.error) result))
+                 (Keeper_owner.begin_stopping owner : (unit, Keeper_owner_error.error) result))
            with
            | (Eio.Cancel.Cancelled _ | Out_of_memory | Stack_overflow | Sys.Break) as stop_exn ->
              raise stop_exn
@@ -333,7 +333,7 @@ let start_owner pool ~keeper_name ~initial_meta =
 type restart_completion_error =
   | Restart_inventory_stopping
   | Restart_owner_unavailable
-  | Restart_child_active of Keeper_owner.error
+  | Restart_child_active of Keeper_owner_error.error
 
 let settle_restart_owner pool ~journal_terminal ~keeper_name owner =
   if Atomic.get pool.stopping then Error Restart_inventory_stopping
@@ -349,11 +349,11 @@ let settle_restart_owner pool ~journal_terminal ~keeper_name owner =
     | Error error ->
       (* The failed startup actor closes its Store. Preserve the existing child
          drain before removing its receipt lookup from the registry. *)
-      ignore (Keeper_owner.begin_stopping owner : (unit, Keeper_owner.error) result);
+      ignore (Keeper_owner.begin_stopping owner : (unit, Keeper_owner_error.error) result);
       if Option.is_some (Keeper_owner.turn_in_flight owner)
       then Error (Restart_child_active error)
       else (
-        let detail = Keeper_owner.error_to_string error in
+        let detail = Keeper_owner_error.error_to_string error in
         let removed_hook =
           Eio.Mutex.use_rw ~protect:true pool.owners_mu (fun () ->
             match Hashtbl.find_opt pool.owners keeper_name with
@@ -474,7 +474,7 @@ let ensure_owner_in_pool pool ~keeper_name ~initial_meta =
                    "keeper_owner_registry: failed to remove owner projection during rollback: %s"
                    (Printexc.to_string cleanup_exn));
               (try
-                 ignore (Keeper_owner.begin_stopping owner : (unit, Keeper_owner.error) result)
+                 ignore (Keeper_owner.begin_stopping owner : (unit, Keeper_owner_error.error) result)
                with
                | (Eio.Cancel.Cancelled _ | Out_of_memory | Stack_overflow | Sys.Break) as exn ->
                  raise exn
@@ -487,7 +487,7 @@ let ensure_owner_in_pool pool ~keeper_name ~initial_meta =
         let startup_error_of_exn detail =
           if Atomic.get pool.stopping
           then Inventory_stopping
-          else Owner_initialization_failed (Keeper_owner.Store_unavailable detail)
+          else Owner_initialization_failed (Keeper_owner_error.Store_unavailable detail)
         in
         let finalize_failure err =
           Fun.protect
@@ -660,7 +660,7 @@ let install_from_store ~sw ~operation_runner config =
           (match ensure_in_pool pool meta with
            | Ok _ -> start_all (count + 1) rest
            | Error (Owner_initialization_failed error) ->
-             let detail = Keeper_owner.error_to_string error in
+             let detail = Keeper_owner_error.error_to_string error in
              Log.Keeper.error
                "keeper_owner: owner unavailable keeper=%s error=%s"
                meta.name
@@ -793,7 +793,7 @@ let shutdown_operation_id ~base_path ~keeper_name =
 
 let shutdown_fence_error detail =
   Command_rejected
-    (Keeper_owner.Store_unavailable ("shutdown intake fence conflict: " ^ detail))
+    (Keeper_owner_error.Store_unavailable ("shutdown intake fence conflict: " ^ detail))
 ;;
 
 let begin_shutdown ~base_path ~keeper_name ~operation_id =
@@ -806,8 +806,8 @@ let begin_shutdown ~base_path ~keeper_name ~operation_id =
       | Ok owner_result ->
         let owner_id =
           match owner_result with
-          | Keeper_owner.Shutdown_reserved reservation
-          | Keeper_owner.Shutdown_already_reserved reservation ->
+          | Keeper_turn_slot.Shutdown_reserved reservation
+          | Keeper_turn_slot.Shutdown_already_reserved reservation ->
             reservation.operation_id
         in
         let fence_result =
@@ -945,10 +945,10 @@ let transition_shutdown
           Keeper_owner.transition_shutdown owner ~from_operation_id ~to_operation_id
         with
         | Ok
-            (( Keeper_owner.Shutdown_transition_applied
-             | Keeper_owner.Shutdown_transition_already_applied ) as moved) ->
+            (( Keeper_turn_slot.Shutdown_transition_applied
+             | Keeper_turn_slot.Shutdown_transition_already_applied ) as moved) ->
           Ok moved
-        | Ok (Keeper_owner.Shutdown_transition_reserved_by_other owner_id) ->
+        | Ok (Keeper_turn_slot.Shutdown_transition_reserved_by_other owner_id) ->
           (* The fence named [from_operation_id], the successor or nobody, so
              the two records disagree. Nothing is released. *)
           refused
@@ -959,7 +959,7 @@ let transition_shutdown
                 ~intake:(operation_id_label intake_id))
         | Error error ->
           refused
-            ~owner_refusal:(Keeper_owner.error_to_string error)
+            ~owner_refusal:(Keeper_owner_error.error_to_string error)
             ~error_after_put_back:(fun ~intake_id:_ -> Command_rejected error)
       in
       match
@@ -976,7 +976,7 @@ let transition_shutdown
         (match Keeper_owner.shutdown_operation_id owner with
          | Some owner_id
            when Keeper_shutdown_types.Operation_id.equal owner_id intake_id ->
-           Ok (Keeper_owner.Shutdown_transition_reserved_by_other intake_id)
+           Ok (Keeper_turn_slot.Shutdown_transition_reserved_by_other intake_id)
          | (None | Some _) as owner_id ->
            Error
              (handoff_conflict
@@ -1118,12 +1118,12 @@ let with_chat_admission_command ~base_path ~keeper_name run =
 
 let pause_observed_turn ~base_path ~keeper_name ~interrupt_token =
   with_chat_admission_command ~base_path ~keeper_name (fun owner _entry ->
-    Keeper_owner.pause_and_interrupt owner (Keeper_owner.Observed_turn { interrupt_token }))
+    Keeper_owner.pause_and_interrupt owner (Keeper_turn_slot.Observed_turn { interrupt_token }))
 ;;
 
 let pause_running_operation ?expected_control_token ~base_path ~keeper_name operation_id =
   with_chat_admission_command ~base_path ~keeper_name (fun owner _ ->
-    Keeper_owner.pause_and_interrupt ?expected_control_token owner (Keeper_owner.Direct_operation operation_id))
+    Keeper_owner.pause_and_interrupt ?expected_control_token owner (Keeper_turn_slot.Direct_operation operation_id))
 ;;
 
 let stop_matching_operations ~base_path ~keeper_name ~matches ~authorize =
@@ -1138,7 +1138,7 @@ let stop_matching_operations ~base_path ~keeper_name ~matches ~authorize =
 let run_next_operation ?priority_predecessors ~base_path ~keeper_name ~operation_id ~interrupt_token () =
   with_chat_admission_command ~base_path ~keeper_name (fun owner _entry ->
     let observed = Option.map (fun interrupt_token ->
-      Keeper_owner.Observed_turn { interrupt_token }) interrupt_token in
+      Keeper_turn_slot.Observed_turn { interrupt_token }) interrupt_token in
     Keeper_owner.run_next_operation ?priority_predecessors owner ~operation_id ~observed)
 ;;
 
@@ -1156,12 +1156,12 @@ let allocate_turn ~base_path ~keeper_name =
      removed meta is the reducer's [Meta_missing]. *)
   | Ok None ->
     Error
-      (Command_rejected (Keeper_owner.Reducer_rejected Keeper_owner_reducer.Meta_missing))
+      (Command_rejected (Keeper_owner_error.Reducer_rejected Keeper_owner_reducer.Meta_missing))
 ;;
 
 let commit_turn_runtime ~base_path ~keeper_name ~before ~after =
   match Keeper_owner_reducer.turn_runtime_delta_of_snapshots ~before ~after with
-  | Error error -> Error (Command_rejected (Keeper_owner.Reducer_rejected error))
+  | Error error -> Error (Command_rejected (Keeper_owner_error.Reducer_rejected error))
   | Ok delta ->
     apply_meta
       ~base_path
@@ -1298,11 +1298,11 @@ let submit_interactive_operation ~base_path ~keeper_name ~operation_id ~source ~
   with_chat_admission_command ~base_path ~keeper_name (fun owner _entry ->
     let target = match target with
       | None -> None
-      | Some (Direct_operation_id id) -> Some (Keeper_owner.Direct_operation id)
+      | Some (Direct_operation_id id) -> Some (Keeper_turn_slot.Direct_operation id)
       | Some (Observed_turn_token interrupt_token) ->
-        Some (Keeper_owner.Observed_turn { interrupt_token }) in
+        Some (Keeper_turn_slot.Observed_turn { interrupt_token }) in
     Keeper_owner.submit_interactive_operation owner ~operation_id ~source ~input
-      ~intent:{Keeper_owner.control_token; target})
+      ~intent:{Keeper_turn_slot.control_token; target})
   in
   (match result with Ok _ -> Keeper_working_context_signal.changed ~base_path ~keeper_name | Error _ -> ());
   result
@@ -1312,7 +1312,7 @@ let submit_connector_operation ~base_path ~keeper_name ~operation_id ~source ~in
   let result = with_chat_admission_command ~base_path ~keeper_name (fun owner _ ->
     Keeper_owner.submit_connector_operation owner ~operation_id ~source ~input ~offer) in
   (match result with
-   | Ok (Keeper_owner.Ordinary_turn _) -> Keeper_working_context_signal.changed ~base_path ~keeper_name
+   | Ok (Keeper_operation_inventory.Ordinary_turn _) -> Keeper_working_context_signal.changed ~base_path ~keeper_name
    | Ok (Channel_fork _) | Error _ -> ());
   result
 ;;
@@ -1469,8 +1469,8 @@ let begin_stopping_all ~base_path =
         let result = Keeper_owner.begin_stopping owner in
         Log.Keeper.info ?keeper_name:(keeper_name_of owner)
           "keeper_owner: shutdown stopped a running turn lane=%s turn_age_s=%.1f stop_s=%.2f outcome=%s"
-          (Keeper_owner.turn_lane_to_string turn.Keeper_owner.lane)
-          (requested_at -. turn.Keeper_owner.started_at)
+          (Keeper_turn_slot.turn_lane_to_string turn.Keeper_turn_slot.lane)
+          (requested_at -. turn.Keeper_turn_slot.started_at)
           (Unix.gettimeofday () -. requested_at)
           (match result with Ok () -> "ok" | Error _ -> "error");
         result

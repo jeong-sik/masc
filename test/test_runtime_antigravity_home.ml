@@ -1,6 +1,6 @@
 (* A start of Antigravity, by the access the suite publishes first. *)
 let antigravity_host () =
-  Masc_test_deps.host_account (Runtime_account_access.Acp_client Runtime_acp_client.Antigravity)
+  Masc_test_deps.host_account (Runtime_account_access.Acp_client Runtime_acp_protocol.Antigravity)
 
 open Alcotest
 

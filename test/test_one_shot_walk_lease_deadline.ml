@@ -176,7 +176,7 @@ tools-support = true
   let result =
     Keeper_turn_driver_wrappers.run_named_with_masc_tools ~input_source:Masc.Keeper_request_source.(Sessionless Completion_review)
       ~raw_trace:None
-      ~walk_owner:Keeper_turn_driver.One_shot_walk
+      ~walk_owner:Keeper_walk_owner.One_shot_walk
       ~runtime_id:"fixture.fixture-model"
       ~keeper_name:"completion-review-lease-deadline"
       ~base_path ~media_store:(Tool_blob_media_store.of_base_path ~base_path)

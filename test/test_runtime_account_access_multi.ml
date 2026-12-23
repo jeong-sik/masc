@@ -866,7 +866,7 @@ let test_multi_account () =
               [ "registered Operator Keeper", op_turn; "Operator_call", Access.Operator_call ])
           (List.map
              (fun driver -> Access.Acp_client driver)
-             Runtime_acp_client.all_drivers
+             Runtime_acp_protocol.all_drivers
            @ Access.
                [ Api_provider
                ; Files_api

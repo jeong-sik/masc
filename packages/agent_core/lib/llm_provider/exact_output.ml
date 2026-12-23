@@ -156,7 +156,7 @@ type window_output = Exact_output_plan.window_output =
 
 type execution_error_cause =
   | Completion_failed of
-      { error : Http_client.http_error
+      { error : Http_error.http_error
       ; dispatch : generation_dispatch_fact
       }
   | Response_body_deadline_exceeded
@@ -166,7 +166,7 @@ type execution_error_cause =
       ; retry_after_s : float option
       }
   | Provider_context_overflow of
-      { error : Http_client.http_error
+      { error : Http_error.http_error
       ; http_status : int option
       ; dispatch : generation_dispatch_fact
       }
@@ -730,19 +730,19 @@ let candidate_rejection_disposition (receipt : candidate_rejection_receipt) =
 ;;
 
 let refusal_reason = function
-  | Http_client.AcceptRejected { reason } -> reason
-  | Http_client.HttpError { code; body; retry_after_header = _ } ->
-    Printf.sprintf "http %d: %s" code (Http_client.refusal_body_text body)
-  | Http_client.NetworkError { message; kind = _ } -> message
-  | Http_client.Connect_failed { message; kind = _ } -> message
-  | Http_client.TimeoutError { message; phase } ->
-    Printf.sprintf "%s timeout: %s" (Http_client.timeout_phase_to_label phase) message
-  | Http_client.ProviderTerminal { kind = Http_client.Session_conflict; message } ->
+  | Http_error.AcceptRejected { reason } -> reason
+  | Http_error.HttpError { code; body; retry_after_header = _ } ->
+    Printf.sprintf "http %d: %s" code (Http_error.refusal_body_text body)
+  | Http_error.NetworkError { message; kind = _ } -> message
+  | Http_error.Connect_failed { message; kind = _ } -> message
+  | Http_error.TimeoutError { message; phase } ->
+    Printf.sprintf "%s timeout: %s" (Http_error.timeout_phase_to_label phase) message
+  | Http_error.ProviderTerminal { kind = Http_error.Session_conflict; message } ->
     "session conflict: " ^ message
-  | Http_client.ProviderTerminal { kind = Http_client.Other reason; message } ->
+  | Http_error.ProviderTerminal { kind = Http_error.Other reason; message } ->
     reason ^ ": " ^ message
-  | Http_client.ProviderFailure { kind; message } ->
-    Http_client.provider_failure_to_string ~kind ~message
+  | Http_error.ProviderFailure { kind; message } ->
+    Http_error.provider_failure_to_string ~kind ~message
 
 (* The provider a deadline refusal names, rendered for a line a person
    reads. [None] is said as such rather than left blank: a config with no
@@ -902,7 +902,7 @@ let provider_refusal_of_api_error : Retry.api_error -> provider_refusal = functi
 
 let execution_error_cause ~http_status ~dispatch = function
   | Exec.Response_body_deadline_exceeded -> Response_body_deadline_exceeded
-  | Exec.Provider_error (Http_client.HttpError { code; body; retry_after_header }) ->
+  | Exec.Provider_error (Http_error.HttpError { code; body; retry_after_header }) ->
     let api_error = Retry.classify_refusal ~retry_after_header ~status:code ~body in
     Provider_response_refused
       { http_status = code
@@ -910,7 +910,7 @@ let execution_error_cause ~http_status ~dispatch = function
       ; retry_after_s = Retry.retry_after_of_api_error api_error
       }
   | Exec.Provider_error
-      (Http_client.ProviderFailure { kind = Http_client.Context_overflow _; _ } as error) ->
+      (Http_error.ProviderFailure { kind = Http_error.Context_overflow _; _ } as error) ->
     Provider_context_overflow { error; http_status; dispatch }
   (* Empty OpenAI/GLM content is rejected by the provider parser before JSON
      normalization. Its typed stop reason still proves an output limit, or a
@@ -918,8 +918,8 @@ let execution_error_cause ~http_status ~dispatch = function
      refusal of the input whatever the status. Other empty stops keep the
      transport error. *)
   | Exec.Provider_error
-      (Http_client.ProviderFailure
-         { kind = Http_client.Empty_completion { stop_reason }; _ } as error) ->
+      (Http_error.ProviderFailure
+         { kind = Http_error.Empty_completion { stop_reason }; _ } as error) ->
     (match stop_reason with
      | Types.MaxTokens -> Output_limit_reached
      | Types.ContextWindowExceeded -> Window_reached { output = No_output }
@@ -938,21 +938,21 @@ let execution_error_cause ~http_status ~dispatch = function
      typed transport error travels with the cause so a consumer can tell a
      dropped connection from a hard quota or an empty completion. *)
   | Exec.Provider_error
-      (( Http_client.NetworkError _ | Http_client.Connect_failed _ | Http_client.TimeoutError _
-       | Http_client.AcceptRejected _ | Http_client.ProviderTerminal _
-       | Http_client.ProviderFailure
+      (( Http_error.NetworkError _ | Http_error.Connect_failed _ | Http_error.TimeoutError _
+       | Http_error.AcceptRejected _ | Http_error.ProviderTerminal _
+       | Http_error.ProviderFailure
            { kind =
-               ( Http_client.Capacity_exhausted _
-               | Http_client.Hard_quota _
-               | Http_client.Capability_mismatch _
-               | Http_client.Cli_policy_invalid _
-               | Http_client.Cli_startup_failed _
-               | Http_client.Provider_parse_error _
-               | Http_client.Provider_wire_error _
-               | Http_client.Provider_reported_error _
-               | Http_client.Provider_interrupted
-               | Http_client.Response_body_too_large _
-               | Http_client.Unknown_provider_failure _ )
+               ( Http_error.Capacity_exhausted _
+               | Http_error.Hard_quota _
+               | Http_error.Capability_mismatch _
+               | Http_error.Cli_policy_invalid _
+               | Http_error.Cli_startup_failed _
+               | Http_error.Provider_parse_error _
+               | Http_error.Provider_wire_error _
+               | Http_error.Provider_reported_error _
+               | Http_error.Provider_interrupted
+               | Http_error.Response_body_too_large _
+               | Http_error.Unknown_provider_failure _ )
            ; _
            } ) as error) -> Completion_failed { error; dispatch }
   | Exec.Output_normalization_failed Exec.Output_limit_stopped -> Output_limit_reached
@@ -969,8 +969,8 @@ let execution_error_cause ~http_status ~dispatch = function
 
 let%test "a typed context overflow keeps its type without an HTTP status" =
   let error =
-    Http_client.ProviderFailure
-      { kind = Http_client.Context_overflow { limit = Some 8192 }
+    Http_error.ProviderFailure
+      { kind = Http_error.Context_overflow { limit = Some 8192 }
       ; message = "typed overflow"
       }
   in
@@ -990,8 +990,8 @@ let%test "a typed context overflow keeps its type without an HTTP status" =
 
 let%test "a typed context overflow keeps an observed HTTP status and dispatch" =
   let error =
-    Http_client.ProviderFailure
-      { kind = Http_client.Context_overflow { limit = Some 8192 }
+    Http_error.ProviderFailure
+      { kind = Http_error.Context_overflow { limit = Some 8192 }
       ; message = "typed overflow"
       }
   in
@@ -1116,20 +1116,20 @@ let provider_refusal_is_binding_rest = function
   | Timeout -> false
 ;;
 
-let provider_failure_is_binding_rest : Http_client.provider_failure_kind -> bool =
+let provider_failure_is_binding_rest : Http_error.provider_failure_kind -> bool =
   function
-  | Http_client.Capacity_exhausted _ | Http_client.Hard_quota _ -> true
-  | Http_client.Capability_mismatch _
-  | Http_client.Cli_policy_invalid _
-  | Http_client.Cli_startup_failed _
-  | Http_client.Provider_parse_error _
-  | Http_client.Provider_wire_error _
-  | Http_client.Provider_reported_error _
-  | Http_client.Provider_interrupted
-  | Http_client.Response_body_too_large _
-  | Http_client.Empty_completion _
-  | Http_client.Context_overflow _
-  | Http_client.Unknown_provider_failure _ -> false
+  | Http_error.Capacity_exhausted _ | Http_error.Hard_quota _ -> true
+  | Http_error.Capability_mismatch _
+  | Http_error.Cli_policy_invalid _
+  | Http_error.Cli_startup_failed _
+  | Http_error.Provider_parse_error _
+  | Http_error.Provider_wire_error _
+  | Http_error.Provider_reported_error _
+  | Http_error.Provider_interrupted
+  | Http_error.Response_body_too_large _
+  | Http_error.Empty_completion _
+  | Http_error.Context_overflow _
+  | Http_error.Unknown_provider_failure _ -> false
 ;;
 
 (* A transport failure before the generation request was dispatched (DNS,
@@ -1141,23 +1141,23 @@ let execution_cause_is_binding_rest = function
   | Provider_response_refused { refusal; http_status = _ } ->
     provider_refusal_is_binding_rest refusal
   | Provider_context_overflow _ -> false
-  | Completion_failed { error = Http_client.ProviderFailure { kind; message = _ }; dispatch = _ }
+  | Completion_failed { error = Http_error.ProviderFailure { kind; message = _ }; dispatch = _ }
     -> provider_failure_is_binding_rest kind
   | Completion_failed
       { error =
-          Http_client.NetworkError _ | Http_client.Connect_failed _ | Http_client.TimeoutError _
+          Http_error.NetworkError _ | Http_error.Connect_failed _ | Http_error.TimeoutError _
       ; dispatch = No_generation_dispatch
       } -> true
   | Completion_failed
       { error =
-          Http_client.NetworkError _ | Http_client.Connect_failed _ | Http_client.TimeoutError _
+          Http_error.NetworkError _ | Http_error.Connect_failed _ | Http_error.TimeoutError _
       ; dispatch = Generation_dispatch_started
       } -> false
   | Completion_failed
       { error =
-          ( Http_client.HttpError _
-          | Http_client.AcceptRejected _
-          | Http_client.ProviderTerminal _ )
+          ( Http_error.HttpError _
+          | Http_error.AcceptRejected _
+          | Http_error.ProviderTerminal _ )
       ; dispatch = _
       } -> false
   | Response_body_deadline_exceeded
@@ -1659,58 +1659,58 @@ let candidate_rejection_disposition_to_string
 (* Provider failure kinds can themselves contain untrusted strings, including
    values copied from a response body. Keep those out of the cause just as we
    keep the provider message out; only the caller renders the raw body. *)
-let safe_provider_failure_kind_to_string : Http_client.provider_failure_kind -> string =
+let safe_provider_failure_kind_to_string : Http_error.provider_failure_kind -> string =
   function
-  | Http_client.Capacity_exhausted { scope; retry_after = _; model = _ } ->
+  | Http_error.Capacity_exhausted { scope; retry_after = _; model = _ } ->
     let scope =
       match scope with
-      | Http_client.Failure_scope_model -> "model"
-      | Http_client.Failure_scope_account -> "account"
-      | Http_client.Failure_scope_region -> "region"
-      | Http_client.Failure_scope_provider -> "provider"
-      | Http_client.Failure_scope_unknown -> "unknown"
+      | Http_error.Failure_scope_model -> "model"
+      | Http_error.Failure_scope_account -> "account"
+      | Http_error.Failure_scope_region -> "region"
+      | Http_error.Failure_scope_provider -> "provider"
+      | Http_error.Failure_scope_unknown -> "unknown"
     in
     "capacity_exhausted:" ^ scope
-  | Http_client.Hard_quota { retry_after = _ } -> "hard_quota"
-  | Http_client.Capability_mismatch { capability = _ } -> "capability_mismatch"
-  | Http_client.Cli_policy_invalid { tool_name = _; rule = None } -> "cli_policy_invalid"
-  | Http_client.Cli_policy_invalid { tool_name = _; rule = Some rule } ->
+  | Http_error.Hard_quota { retry_after = _ } -> "hard_quota"
+  | Http_error.Capability_mismatch { capability = _ } -> "capability_mismatch"
+  | Http_error.Cli_policy_invalid { tool_name = _; rule = None } -> "cli_policy_invalid"
+  | Http_error.Cli_policy_invalid { tool_name = _; rule = Some rule } ->
     Printf.sprintf "cli_policy_invalid:rule_%d" rule
-  | Http_client.Cli_startup_failed { reason } ->
-    "cli_startup_failed:" ^ Http_client.cli_startup_failure_reason_to_string reason
-  | Http_client.Provider_parse_error { parser = _ } -> "provider_parse_error"
-  | Http_client.Provider_wire_error { format; kind } ->
+  | Http_error.Cli_startup_failed { reason } ->
+    "cli_startup_failed:" ^ Http_error.cli_startup_failure_reason_to_string reason
+  | Http_error.Provider_parse_error { parser = _ } -> "provider_parse_error"
+  | Http_error.Provider_wire_error { format; kind } ->
     Printf.sprintf
       "provider_wire_error:%s:%s"
-      (Http_client.provider_wire_format_to_string format)
-      (Http_client.provider_wire_error_kind_to_string kind)
-  | Http_client.Provider_reported_error { error_type = _ } -> "provider_reported_error"
-  | Http_client.Provider_interrupted -> "provider_interrupted"
-  | Http_client.Response_body_too_large { limit_bytes } ->
+      (Http_error.provider_wire_format_to_string format)
+      (Http_error.provider_wire_error_kind_to_string kind)
+  | Http_error.Provider_reported_error { error_type = _ } -> "provider_reported_error"
+  | Http_error.Provider_interrupted -> "provider_interrupted"
+  | Http_error.Response_body_too_large { limit_bytes } ->
     Printf.sprintf "response_body_too_large:%d" limit_bytes
-  | Http_client.Empty_completion { stop_reason } ->
+  | Http_error.Empty_completion { stop_reason } ->
     "empty_completion:" ^ Types.stop_reason_to_metric_label stop_reason
-  | Http_client.Context_overflow { limit = None } -> "context_overflow"
-  | Http_client.Context_overflow { limit = Some limit } ->
+  | Http_error.Context_overflow { limit = None } -> "context_overflow"
+  | Http_error.Context_overflow { limit = Some limit } ->
     Printf.sprintf "context_overflow:limit_%d" limit
-  | Http_client.Unknown_provider_failure { reason = _ } -> "unknown_provider_failure"
+  | Http_error.Unknown_provider_failure { reason = _ } -> "unknown_provider_failure"
 ;;
 
-let http_error_kind_to_string : Http_client.http_error -> string = function
-  | Http_client.HttpError { code; body = _; retry_after_header = _ } ->
+let http_error_kind_to_string : Http_error.http_error -> string = function
+  | Http_error.HttpError { code; body = _; retry_after_header = _ } ->
     Printf.sprintf "http_status=%d" code
-  | Http_client.NetworkError { kind; message = _ } ->
-    "network_error:" ^ Http_client.network_error_kind_to_string kind
-  | Http_client.Connect_failed { kind; message = _ } ->
-    "connect_failed:" ^ Http_client.network_error_kind_to_string kind
-  | Http_client.TimeoutError { phase; message = _ } ->
-    "timeout:" ^ Http_client.timeout_phase_to_label phase
-  | Http_client.AcceptRejected { reason = _ } -> "accept_rejected"
-  | Http_client.ProviderTerminal { kind = Http_client.Session_conflict; message = _ } ->
+  | Http_error.NetworkError { kind; message = _ } ->
+    "network_error:" ^ Http_error.network_error_kind_to_string kind
+  | Http_error.Connect_failed { kind; message = _ } ->
+    "connect_failed:" ^ Http_error.network_error_kind_to_string kind
+  | Http_error.TimeoutError { phase; message = _ } ->
+    "timeout:" ^ Http_error.timeout_phase_to_label phase
+  | Http_error.AcceptRejected { reason = _ } -> "accept_rejected"
+  | Http_error.ProviderTerminal { kind = Http_error.Session_conflict; message = _ } ->
     "provider_terminal:session_conflict"
-  | Http_client.ProviderTerminal { kind = Http_client.Other _; message = _ } ->
+  | Http_error.ProviderTerminal { kind = Http_error.Other _; message = _ } ->
     "provider_terminal:other"
-  | Http_client.ProviderFailure { kind; message = _ } ->
+  | Http_error.ProviderFailure { kind; message = _ } ->
     safe_provider_failure_kind_to_string kind
 ;;
 

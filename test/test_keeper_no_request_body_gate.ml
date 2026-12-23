@@ -111,7 +111,7 @@ streaming = false
   let response_observed_model_inputs = ref [] in
   let attempt_errors = ref [] in
   let run ?(runtime_id = own_runtime) goal =
-    Keeper_turn_driver.run_named ~input_source:(Masc.Keeper_request_source.Keeper_history { trace_id = "no-body-gate-proof" }) ~raw_trace:None ~walk_owner:Masc.Keeper_turn_driver.One_shot_walk
+    Keeper_turn_driver.run_named ~input_source:(Masc.Keeper_request_source.Keeper_history { trace_id = "no-body-gate-proof" }) ~raw_trace:None ~walk_owner:Masc.Keeper_walk_owner.One_shot_walk
       ~system_prompt:"No body gate fixture."
       ~runtime_id ~keeper_name:"no-body-gate-proof" ~base_path ~media_store:(Tool_blob_media_store.of_base_path ~base_path)
       ~agent_core_tools:[] ~goal ~sw ~net:env#net

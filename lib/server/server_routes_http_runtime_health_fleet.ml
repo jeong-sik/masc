@@ -96,7 +96,7 @@ let keeper_owner_health_json () =
     | Error detail ->
       unread_keeper_census_json detail (unavailable_keeper_owner_json ())
     | Ok keeper_names ->
-    let lane_to_string = Keeper_owner.turn_lane_to_string in
+    let lane_to_string = Keeper_turn_slot.turn_lane_to_string in
     let row keeper_name =
       match
         Keeper_owner_registry.get ~base_path:config.base_path ~keeper_name
@@ -663,7 +663,7 @@ let fd_accountant_snapshot_json () =
     ]
 ;;
 
-let cache_close_counts_json (closed : Llm_provider.Http_client.cache_close_counts) =
+let cache_close_counts_json (closed : Llm_provider.Http_connection.cache_close_counts) =
   `Assoc
     [ "request_failed", `Int closed.request_failed
     ; "request_not_delivered", `Int closed.request_not_delivered

@@ -133,13 +133,13 @@ let after_last_read ~read turns =
 ;;
 
 let read_end ~history { turns; nudges = _ } = function
-  | Keeper_turn_driver_try_provider.No_read_end -> Keeper_turn_driver_try_provider.No_read_end
-  | Keeper_turn_driver_try_provider.Covered { end_atom; working_state } ->
+  | Keeper_turn_continuity.No_read_end -> Keeper_turn_continuity.No_read_end
+  | Keeper_turn_continuity.Covered { end_atom; working_state } ->
     let end_atom =
       Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
         after_last_read ~read:(turns_read_by ~end_atom history) turns)
     in
-    Keeper_turn_driver_try_provider.Covered { end_atom; working_state }
+    Keeper_turn_continuity.Covered { end_atom; working_state }
 ;;
 
 let window_observation (window : Runtime_model_input_tail_window.window_observation) =

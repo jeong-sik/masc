@@ -5,18 +5,18 @@ module For_testing : sig
       twin of [Keeper_codex_runtime.For_testing.codex_error_to_core_error].
       Pinned by [test_keeper_claude_code_runtime]. *)
   val claude_error_to_core_error :
-    Runtime_claude_code.error -> Agent_core.Error.t
+    Runtime_claude_error.error -> Agent_core.Error.t
 
   val claude_error_to_core_error_for_account :
-    account:Runtime_claude_code.authorized_account ->
-    Runtime_claude_code.error ->
+    account:Runtime_claude_account.authorized_account ->
+    Runtime_claude_error.error ->
     Agent_core.Error.t
 
   val observe_stream_native_action :
     turn_count:int ->
     observe:(official_turn:int -> identity:Runtime_native_tools.action_identity ->
       tool_name:string -> unit) ->
-    Runtime_claude_code.stream_event -> unit
+    Runtime_claude_stream_event.stream_event -> unit
   val host_stop_turn_identity : session_id:string -> turn_count:int -> string
   (** Deterministic durable identity used when a dynamic-tool host stop arrives
       before Claude emits its terminal result-frame turn id. *)
@@ -25,7 +25,7 @@ module For_testing : sig
     :  input_source:Keeper_request_source.t ->
     capacity_bytes:int
     -> ?carried_front_seed:Keeper_carried_front.seed_reader
-    -> ?librarian_front:Keeper_turn_driver_try_provider.continuity
+    -> ?librarian_front:Keeper_turn_continuity.continuity
     -> ?on_carried_front:Keeper_official_client_host.carried_front_observer
     -> turn_start:Keeper_carried_front.turn_start
     -> ?on_model_input_window_observation:
@@ -50,20 +50,20 @@ module For_testing : sig
     -> runtime_id:string
     -> Agent_core.Types.message list
     -> (int option * int option, Agent_core.Error.t) result
-  (** Run the projection under [Runtime_claude_code.Resume] and return
+  (** Run the projection under [Runtime_claude_turn.Resume] and return
       the observed next capacity and floor, in bytes. *)
 
   val session_failure_of_client_error
-    :  Runtime_claude_code.error
+    :  Runtime_claude_error.error
     -> Keeper_official_client_session_store.failure
   (** Typed map from a Claude Code client error to the failure the session
       record keeps. A typed context overflow becomes [Input_rejected] so the
       session admission fence can hold instead of auto-replaying. *)
 
   val session_failure_of_attempt
-    :  session_mode:Runtime_claude_code.session_mode
+    :  session_mode:Runtime_claude_turn.session_mode
     -> gate_continuation:bool
-    -> Runtime_claude_code.error
+    -> Runtime_claude_error.error
     -> Keeper_official_client_session_store.failure
   (** The failure an attempt records. A Gate continuation's resume
       refused as a context overflow is [Vendor_session_full], carrying whether
@@ -71,7 +71,7 @@ module For_testing : sig
       {!session_failure_of_client_error}. *)
 
   val request_context_of_request_input
-    :  Runtime_claude_code.request_input
+    :  Runtime_claude_turn.request_input
     -> Runtime_observation.request_context
 
   val completed_turn_response
@@ -79,7 +79,7 @@ module For_testing : sig
     -> turn_id:string
     -> model:string
     -> text:string
-    -> turn_total:Runtime_claude_code.turn_usage option
+    -> turn_total:Runtime_claude_turn.turn_usage option
     -> Agent_core.Types.api_response
 end
 
@@ -97,9 +97,9 @@ val run :
   ?required_native_posture:Runtime_native_tools.posture ->
   ?official_client_continuation:Keeper_semantic_execution.official_client_checkpoint ->
   runtime_id:string ->
-  autocompact_window:Runtime_claude_code.autocompact_window option ->
+  autocompact_window:Runtime_claude_command.autocompact_window option ->
   (* The selected runtime's declared window, passed on start and resume
-     alike ({!Runtime_claude_code.config}). *)
+     alike ({!Runtime_claude_command.config}). *)
   configured_reasoning_effort:Llm_provider.Reasoning_effort.t option ->
   keeper_name:string ->
   ?keeper_turn_id:int ->
@@ -126,7 +126,7 @@ val run :
   ?on_model_input_window_observation:
     (Runtime_model_input_tail_window.window_observation -> unit) ->
   ?carried_front_seed:Keeper_carried_front.seed_reader ->
-  ?librarian_front:Keeper_turn_driver_try_provider.continuity ->
+  ?librarian_front:Keeper_turn_continuity.continuity ->
   ?on_carried_front:Keeper_official_client_host.carried_front_observer ->
   turn_start:Keeper_carried_front.turn_start ->
   history_front:Keeper_turn_history.front ->
@@ -168,7 +168,7 @@ val run :
      backup candidate cannot splice a duplicate reply onto already-streamed
      tokens. *)
   on_event:(Agent_core.Types.sse_event -> unit) option ->
-  account:Runtime_claude_code.authorized_account ->
+  account:Runtime_claude_account.authorized_account ->
   (* The account the CLI starts on ({!Runtime_account_access.authorize}). The
      turn reads the account home, its environment and its quota window from
      this value, not from [config]. *)
@@ -208,7 +208,7 @@ val run :
     starts there, inside the capacity.
 
     [librarian_front] hands over the turn's continuity
-    ({!Keeper_turn_driver_try_provider.read_keeper_continuity}): the Memory
+    ({!Keeper_turn_continuity.read_keeper_continuity}): the Memory
     writer's read end, with the working state it committed carried in place
     of the atoms before it when there is one, and nothing carried for them
     otherwise. It wins when it is at or past the seed that holds, or the
@@ -278,7 +278,7 @@ val run :
     them.
 
     A {!Keeper_request_source.Sessionless} input always starts, as
-    [Runtime_claude_code.Start_unsaved]: the client saves no transcript of
+    [Runtime_claude_turn.Start_unsaved]: the client saves no transcript of
     it in the account home, and a settled session the store holds under
     [base_path] and [keeper_name] is not resumed. When it ends, or fails
     with a transient failure ([Pre_dispatch_failed], [Spawn_resources_busy],

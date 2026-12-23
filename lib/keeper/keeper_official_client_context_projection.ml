@@ -88,7 +88,7 @@ let user_message text : Agent_core.Types.message =
    section ahead of the history ([Keeper_acp_runtime]). The Agent
    Core lane sends the same text as a [User] message, which only that lane's
    wire has. The text names itself a summary to use as context, not as new
-   instructions ([Keeper_turn_driver_try_provider.working_state_text]).
+   instructions ([Keeper_turn_continuity.working_state_text]).
 
    The two carry different tags. The composition check over a request expects
    exactly one per-turn carrier; a working state stamped with the carrier's

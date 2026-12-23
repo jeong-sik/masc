@@ -1,6 +1,6 @@
 (** A transient verification retries when its earliest actual candidate can serve. *)
 val delay_of_paths :
-  retry_interval_sec:float -> now:float -> Keeper_turn_driver.path_rest list -> float
+  retry_interval_sec:float -> now:float -> Keeper_walk_rest.path_rest list -> float
 val delay : retry_interval_sec:float -> now:float -> string list -> float
 
 val provider_rest : string -> Task.Anti_rationalization.provider_rest

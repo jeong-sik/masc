@@ -112,12 +112,12 @@ type cause =
       }
   | Provider_network of
       { provider : string option
-      ; kind : Llm_provider.Http_client.network_error_kind
+      ; kind : Llm_provider.Http_error.network_error_kind
       ; detail : string
       }
   | Provider_connect_failed of
       { provider : string option
-      ; kind : Llm_provider.Http_client.network_error_kind
+      ; kind : Llm_provider.Http_error.network_error_kind
       ; detail : string
       }
   | Provider_rate_limited of
@@ -221,7 +221,7 @@ let cause_of_core_error (error : Agent_core.Error.t) =
   | Agent_core.Error.Api (Agent_core.Retry.Timeout { message; phase }) ->
     Provider_timeout
       { provider = None
-      ; phase = Option.map Llm_provider.Http_client.timeout_phase_to_label phase
+      ; phase = Option.map Llm_provider.Http_error.timeout_phase_to_label phase
       ; detail = message
       }
   | Agent_core.Error.Api (Agent_core.Retry.ContextOverflow { limit; _ }) ->
@@ -236,7 +236,7 @@ let cause_of_core_error (error : Agent_core.Error.t) =
     ->
     Provider_timeout
       { provider = Some provider
-      ; phase = Some (Llm_provider.Http_client.timeout_phase_to_label phase)
+      ; phase = Some (Llm_provider.Http_error.timeout_phase_to_label phase)
       ; detail
       }
   | Agent_core.Error.Provider
@@ -256,7 +256,7 @@ let cause_of_core_error (error : Agent_core.Error.t) =
   | Agent_core.Error.Provider (Llm_provider.Error.Timeout { provider; timeout_phase; detail }) ->
     Provider_timeout
       { provider = Some provider
-      ; phase = Option.map Llm_provider.Http_client.timeout_phase_to_label timeout_phase
+      ; phase = Option.map Llm_provider.Http_error.timeout_phase_to_label timeout_phase
       ; detail
       }
   | Agent_core.Error.Provider (Llm_provider.Error.InvalidConfig { field; detail }) ->
@@ -451,17 +451,17 @@ let provider_network_summary ~provider ~kind ~detail =
     | detail -> who ^ ": " ^ detail
   in
   match kind with
-  | Llm_provider.Http_client.Connection_refused ->
+  | Llm_provider.Http_error.Connection_refused ->
     who ^ " refused the connection; nothing is listening on the runtime endpoint"
-  | Llm_provider.Http_client.Dns_failure -> detail_speaks "could not be resolved"
-  | Llm_provider.Http_client.Unreachable -> detail_speaks "has no network route from this host"
-  | Llm_provider.Http_client.Tls_error -> who ^ " failed the TLS handshake"
-  | Llm_provider.Http_client.Timeout -> who ^ " did not respond in time"
-  | Llm_provider.Http_client.Local_resource_exhaustion ->
+  | Llm_provider.Http_error.Dns_failure -> detail_speaks "could not be resolved"
+  | Llm_provider.Http_error.Unreachable -> detail_speaks "has no network route from this host"
+  | Llm_provider.Http_error.Tls_error -> who ^ " failed the TLS handshake"
+  | Llm_provider.Http_error.Timeout -> who ^ " did not respond in time"
+  | Llm_provider.Http_error.Local_resource_exhaustion ->
     "Local network resources are exhausted; fewer requests at once are needed"
-  | Llm_provider.Http_client.Connection_reset -> who ^ " reset the connection"
-  | Llm_provider.Http_client.End_of_file -> who ^ " closed the connection"
-  | Llm_provider.Http_client.Unknown -> detail_speaks "could not be reached"
+  | Llm_provider.Http_error.Connection_reset -> who ^ " reset the connection"
+  | Llm_provider.Http_error.End_of_file -> who ^ " closed the connection"
+  | Llm_provider.Http_error.Unknown -> detail_speaks "could not be reached"
 ;;
 
 (* A connection that did not open reads like any other network failure, so the
@@ -660,8 +660,8 @@ let failure_kind_of_cause = function
     Failure_kind.No_quota
   | Provider_timeout _ -> Failure_kind.Silent
   | Provider_spawn_refused _ -> Failure_kind.Not_started
-  | Provider_connect_failed { kind = Llm_provider.Http_client.Timeout; _ }
-  | Provider_network { kind = Llm_provider.Http_client.Timeout; _ } ->
+  | Provider_connect_failed { kind = Llm_provider.Http_error.Timeout; _ }
+  | Provider_network { kind = Llm_provider.Http_error.Timeout; _ } ->
     Failure_kind.Silent
   | Provider_connect_failed
       { kind =
@@ -819,7 +819,7 @@ let network_cause_to_yojson ~label ~provider ~kind ~detail =
       , match provider with
         | Some provider -> `String provider
         | None -> `Null )
-    ; "network_kind", `String (Llm_provider.Http_client.network_error_kind_to_string kind)
+    ; "network_kind", `String (Llm_provider.Http_error.network_error_kind_to_string kind)
     ; "detail", `String detail
     ]
 ;;
@@ -1007,7 +1007,7 @@ let network_cause kind fields build =
         (labelled
            kind
            "network_kind"
-           Llm_provider.Http_client.network_error_kind_of_string
+           Llm_provider.Http_error.network_error_kind_of_string
            fields)
         (fun network_kind ->
            Result.map

@@ -12,13 +12,15 @@ open Masc
 
 module Background = Keeper_execute_background.For_testing
 module Outbox = Keeper_client_tool_outbox
-module Store = Keeper_chat_operation_store
+module Keeper_chat_operation_queue = Keeper_chat_operation_queue
+module Keeper_chat_checkpoint_wait = Keeper_chat_checkpoint_wait
+module Keeper_chat_operation_store = Keeper_chat_operation_store
 module Execution = Keeper_semantic_execution
 module Scope = Keeper_execution_scope_id
 module Chat = Keeper_chat_operation
 
 let get = function Ok value -> value | Error detail -> fail detail
-let store_ok = function Ok value -> value | Error error -> fail (Store.error_to_string error)
+let store_ok = function Ok value -> value | Error error -> fail (Keeper_chat_operation_store.error_to_string error)
 let keeper_name = "receipt-owner-reader"
 let owned_request = "request-owned"
 let free_request = "request-free"
@@ -51,7 +53,7 @@ let retain base_path request_id =
 ;;
 
 let store_path base_path =
-  Store.path_for_keeper
+  Keeper_chat_operation_store.path_for_keeper
     ~keepers_runtime_dir:(Common.keepers_runtime_dir_of_base ~base_path)
     ~keeper_name
 ;;
@@ -62,11 +64,11 @@ let task_scope name =
 
 let waiting_task_owning ?(before_admission = Fun.id) base_path requests =
   let path = store_path base_path in
-  let store = Store.open_or_create ~path |> store_ok in
-  Fun.protect ~finally:(fun () -> Store.close store |> store_ok) (fun () ->
+  let store = Keeper_chat_operation_store.open_or_create ~path |> store_ok in
+  Fun.protect ~finally:(fun () -> Keeper_chat_operation_store.close store |> store_ok) (fun () ->
     let operation_id = get (Chat.Operation_id.of_string "waiting-task") in
     ignore
-      (Store.submit
+      (Keeper_chat_operation_queue.submit
          store
          ~now:1.
          ~operation_id
@@ -74,7 +76,7 @@ let waiting_task_owning ?(before_admission = Fun.id) base_path requests =
          ~input:(`Assoc [ "message", `String "wait for a background request" ])
        |> store_ok);
     let claimed =
-      match Store.claim_next store ~now:2. |> store_ok with
+      match Keeper_chat_operation_queue.claim_next store ~now:2. |> store_ok with
       | Some operation -> operation
       | None -> fail "the submitted task was not claimable"
     in
@@ -91,7 +93,7 @@ let waiting_task_owning ?(before_admission = Fun.id) base_path requests =
     in
     before_admission ();
     ignore
-      (Store.defer_direct_checkpoint
+      (Keeper_chat_checkpoint_wait.defer_direct_checkpoint
          ~receipt_waits:(List.map (fun request_id ->
            get (Execution.receipt_obligation ~request_id ~state:Execution.Pending)) requests)
          store

@@ -261,7 +261,7 @@ Claude Code Keeper 턴이 가끔 masc 도구 없이 돈다(#59455). CLI 는 SDK 
 | `poll` 에서 쉼 | 63% | 0% |
 | 도메인 락 대기 (`caml_thread_leave_blocking_section`·`thread_yield` → `__psynch_cvwait`) | 1% | 15% |
 
-- 실패 대기 중 바빴던 system thread 는 Chat operation store 의 sqlite, 체크포인트 객체 읽기, `Keeper_tool_call_index` 해시, 턴 로그 스캔이었다. 이 가운데 main domain 의 스레드에서 돈 것은 Chat operation store 하나다. `Keeper_owner.run_operation_store` 가 `Eio_unix.run_in_systhread` 를 직접 부른다. 나머지 셋은 S2 로 이미 `Systhread_host.run` 을 거친다(`Fs_compat` 파일 읽기, `keeper_tool_call_index.ml` 의 `blocking`, `Fs_compat` 의 비공개 JSONL 트랜잭션).
+- 실패 대기 중 바빴던 system thread 는 Chat operation store 의 sqlite, 체크포인트 객체 읽기, `Keeper_tool_call_index` 해시, 턴 로그 스캔이었다. 이 가운데 main domain 의 스레드에서 돈 것은 Chat operation store 하나다. `Keeper_operation_inventory.run_operation_store` 가 `Eio_unix.run_in_systhread` 를 직접 부른다. 나머지 셋은 S2 로 이미 `Systhread_host.run` 을 거친다(`Fs_compat` 파일 읽기, `keeper_tool_call_index.ml` 의 `blocking`, `Fs_compat` 의 비공개 JSONL 트랜잭션).
 - main domain 의 `poll` 이 0%라는 것은 그 12초 동안 main domain 이 거의 쉬지 않았다는 뜻이다. 15%가 잠금 대기였고, 나머지는 main domain 자신의 일이었다. 그 가운데 큰 것은 Yojson 읽기와 `Safe_ops` 였다. S2b 가 줄일 수 있는 것은 이 잠금 대기 15%까지다. main domain 자신의 일은 S2b 가 옮기지 않는다.
 
 #### 남은 범위

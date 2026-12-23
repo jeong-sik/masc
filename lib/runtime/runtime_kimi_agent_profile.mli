@@ -30,6 +30,6 @@ val surface_revision : string
 val write_masc_only : cwd:string -> mcp_server_name:string option -> (unit, string) result
 (** Write {!masc_only} at {!file_relative_path} under [cwd]. A [none] host's
     [cwd] is an empty folder MASC made for it
-    ([Runtime_acp_client.create_isolated_workspace]), so a [cwd] with anything
+    ([Runtime_acp_host_folders.create_isolated_workspace]), so a [cwd] with anything
     in it is someone else's folder, and that is an [Error] with nothing
     written. The file is only ever created, never replaced. *)

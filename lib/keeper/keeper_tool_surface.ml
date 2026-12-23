@@ -701,7 +701,7 @@ let keeper_clear_body ?judged_keeper ~(config : Workspace.config) args : tool_re
     | Ok (`Busy block) ->
       failure ~class_:Tool_result.Workflow_rejection ~effect_disposition:Tool_result.Proven_pre_effect
         ~code:Tool_args.Conflict
-        ~message:("history not cleared: " ^ Keeper_owner.autonomous_block_to_string block
+        ~message:("history not cleared: " ^ Keeper_turn_slot.autonomous_block_to_string block
           ^ ". Wait for or stop the current turn, then retry the clear.") []
     | Error error ->
       let effect_disposition = match error with

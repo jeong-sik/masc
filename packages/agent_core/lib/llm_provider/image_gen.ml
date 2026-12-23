@@ -461,7 +461,7 @@ let generate
       (req : request)
   =
   match build_request_body ~dialect ~config req with
-  | Error reason -> Error (Http_client.AcceptRejected { reason })
+  | Error reason -> Error (Http_error.AcceptRejected { reason })
   | Ok body ->
     let ignored_options = unsupported_options ~dialect req in
     let url = request_url ~dialect ~config in
@@ -469,7 +469,7 @@ let generate
     let parser_name = "image_gen:" ^ Capabilities.images_api_dialect_to_string dialect in
     let rec dispatch ~allow_auth_retry =
       match Provider_config.resolve_auth_headers config with
-      | Error reason -> Error (Http_client.AcceptRejected { reason })
+      | Error reason -> Error (Http_error.AcceptRejected { reason })
       | Ok auth_headers ->
         let headers = effective_headers @ auth_headers in
         (match
@@ -491,12 +491,12 @@ let generate
            then dispatch ~allow_auth_retry:false
            else
              Error
-               (Http_client.HttpError
+               (Http_error.HttpError
                   { code = resp.status
                   ; body =
-                      Http_client.refusal_body_of_response
+                      Http_error.refusal_body_of_response
                         ~content_type:resp.content_type
-                        (Http_client.Received resp.body)
+                        (Http_error.Received resp.body)
                   ; retry_after_header = resp.retry_after_header
                   })
          | Ok resp when Http_client.is_success_status resp.status ->
@@ -504,18 +504,18 @@ let generate
             | Ok images -> Ok { images; ignored_options }
             | Error message ->
               Error
-                (Http_client.ProviderFailure
+                (Http_error.ProviderFailure
                    { kind = Provider_parse_error { parser = Some parser_name }
                    ; message
                    }))
          | Ok resp ->
            Error
-             (Http_client.HttpError
+             (Http_error.HttpError
                 { code = resp.status
                 ; body =
-                    Http_client.refusal_body_of_response
+                    Http_error.refusal_body_of_response
                       ~content_type:resp.content_type
-                      (Http_client.Received resp.body)
+                      (Http_error.Received resp.body)
                 ; retry_after_header = resp.retry_after_header
                 }))
     in

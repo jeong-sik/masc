@@ -156,8 +156,8 @@ let remove_working_folder cwd =
    plugins of a project to load. *)
 let read ~cli_path ~strip_env =
   let env =
-    Runtime_acp_client.official_client_environment
-      ~driver:Runtime_acp_client.Muse_code
+    Runtime_acp_host_command.official_client_environment
+      ~driver:Runtime_acp_protocol.Muse_code
       ~extra_strip_env:strip_env
   in
   match Filename.temp_dir "masc-muse-usage-" "" |> Unix.realpath with

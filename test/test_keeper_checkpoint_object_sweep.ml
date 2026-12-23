@@ -7,7 +7,9 @@ module Object_store = Masc.Keeper_checkpoint_object_store
 module Checkpoint = Masc.Keeper_checkpoint_store
 module Sweep = Masc.Keeper_checkpoint_object_sweep
 module Retained = Masc.Keeper_retained_checkpoint_sweep
-module Store = Keeper_chat_operation_store
+module Keeper_chat_operation_queue = Keeper_chat_operation_queue
+module Keeper_chat_gate_wait = Keeper_chat_gate_wait
+module Keeper_chat_operation_store = Keeper_chat_operation_store
 module Execution = Keeper_semantic_execution
 module Operation = Keeper_chat_operation
 module Turn_log = Masc.Keeper_turn_log
@@ -16,7 +18,7 @@ module Commit_store = Masc.Librarian_log_store
 module Unread = Masc.Keeper_unread_turn_bundles
 
 let string_ok = function Ok value -> value | Error detail -> fail detail
-let store_ok = function Ok value -> value | Error error -> fail (Store.error_to_string error)
+let store_ok = function Ok value -> value | Error error -> fail (Keeper_chat_operation_store.error_to_string error)
 
 let rec remove_tree path =
   match Unix.lstat path with
@@ -146,13 +148,13 @@ let register root keeper_name =
 let hold_in_gate_preparation root ~keeper_name ~session_id (plan : O.plan) =
   register root keeper_name;
   let path =
-    Store.path_for_keeper
+    Keeper_chat_operation_store.path_for_keeper
       ~keepers_runtime_dir:(Filename.concat root Common.keepers_runtime_dirname)
       ~keeper_name
   in
   mkdir_p (Filename.dirname path);
-  let store = Store.open_or_create ~path |> store_ok in
-  Fun.protect ~finally:(fun () -> Store.close store |> store_ok) (fun () ->
+  let store = Keeper_chat_operation_store.open_or_create ~path |> store_ok in
+  Fun.protect ~finally:(fun () -> Keeper_chat_operation_store.close store |> store_ok) (fun () ->
     let operation_id = Operation.Operation_id.of_string "sweep-gate" |> string_ok in
     let input =
       match Operation.canonical_json (`Assoc [ "message", `String "approve first" ]) with
@@ -160,10 +162,10 @@ let hold_in_gate_preparation root ~keeper_name ~session_id (plan : O.plan) =
       | Error _ -> fail "invalid canonical input fixture"
     in
     ignore
-      (Store.submit store ~now:10. ~operation_id ~source:(`Assoc [ "channel", `String "dashboard" ]) ~input
+      (Keeper_chat_operation_queue.submit store ~now:10. ~operation_id ~source:(`Assoc [ "channel", `String "dashboard" ]) ~input
        |> store_ok);
     let operation =
-      match Store.claim_next store ~now:11. |> store_ok with
+      match Keeper_chat_operation_queue.claim_next store ~now:11. |> store_ok with
       | Some operation -> operation
       | None -> fail "gate operation was not queued"
     in
@@ -181,7 +183,7 @@ let hold_in_gate_preparation root ~keeper_name ~session_id (plan : O.plan) =
       |> string_ok
     in
     ignore
-      (Store.defer_direct_gate_reconciliation store ~now:12. ~operation_id
+      (Keeper_chat_gate_wait.defer_direct_gate_reconciliation store ~now:12. ~operation_id
          ~execution_digest:operation.execution_digest ~binding ~diagnostic:"held in the store"
        |> store_ok))
 

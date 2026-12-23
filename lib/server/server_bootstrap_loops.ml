@@ -2117,7 +2117,7 @@ let start_keeper_loops_owned
               | Error error ->
                 Log.Keeper.error
                   "keeper_owner: shutdown child settlement failed error=%s"
-                  (Keeper_owner.error_to_string error))
+                  (Keeper_owner_error.error_to_string error))
             results);
        cancel_orphan_observation ())
    with

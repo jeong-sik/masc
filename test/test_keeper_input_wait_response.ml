@@ -507,11 +507,15 @@ let test_operation_response_preserves_producer_g ~canonical_intent ~fault () =
   Eio_main.run @@ fun env -> Eio.Switch.run @@ fun sw ->
   Masc_test_deps.init_eio_clock ~sw env;Fs_compat.set_fs env#fs;
   ignore (Server_startup_state.mark_state_ready ());
-  let module Journal=Keeper_chat_operation_store in
+  let module Keeper_chat_operation_queue = Keeper_chat_operation_queue in
+  let module Keeper_chat_input_checkpoint = Keeper_chat_input_checkpoint in
+  let module Keeper_chat_input_wait = Keeper_chat_input_wait in
+  let module Keeper_chat_native_call = Keeper_chat_native_call in
+  let module Keeper_chat_operation_store = Keeper_chat_operation_store in
   let module Semantic=Keeper_semantic_execution in
   let module Native=Keeper_native_call in
   let value=function Ok value -> value | Error detail -> fail detail in
-  let journal_ok result=Result.map_error Journal.error_to_string result |> value in
+  let journal_ok result=Result.map_error Keeper_chat_operation_store.error_to_string result |> value in
   let physical result=Result.map_error Response.installation_error_to_string result |> value in
   let workspace=Workspace.default_config root in
   ignore (Workspace.init workspace ~agent_name:(Some "branch-response-test"));
@@ -534,26 +538,26 @@ let test_operation_response_preserves_producer_g ~canonical_intent ~fault () =
     |> Store.require_confirmed_installation |> Result.get_ok in
   save original;
   let waiting=Semantic.input_wait ~checkpoint:reference ~pending:owned |> value in
-  let path=Journal.path_for_keeper ~keepers_runtime_dir:(Workspace.keepers_runtime_dir workspace) ~keeper_name in
+  let path=Keeper_chat_operation_store.path_for_keeper ~keepers_runtime_dir:(Workspace.keepers_runtime_dir workspace) ~keeper_name in
   Fs_compat.mkdir_p (Filename.dirname path);
   let with_journal f =
-    let journal=Journal.open_or_create ~path |> journal_ok in
-    Fun.protect ~finally:(fun () -> Journal.For_testing.clear_commit_fault ();Journal.close journal |> journal_ok)
+    let journal=Keeper_chat_operation_store.open_or_create ~path |> journal_ok in
+    Fun.protect ~finally:(fun () -> Keeper_chat_operation_store.For_testing.clear_commit_fault ();Keeper_chat_operation_store.close journal |> journal_ok)
       (fun () -> f journal) in
   let operation,recorded,old_receipt=with_journal (fun journal ->
-    Journal.submit journal ~now:1. ~operation_id ~source:(`Assoc []) ~input:(`String "original invocation") |> journal_ok |> ignore;
-    let operation=Journal.claim_next journal ~now:2. |> journal_ok |> Option.get in
+    Keeper_chat_operation_queue.submit journal ~now:1. ~operation_id ~source:(`Assoc []) ~input:(`String "original invocation") |> journal_ok |> ignore;
+    let operation=Keeper_chat_operation_queue.claim_next journal ~now:2. |> journal_ok |> Option.get in
     let call_id="019a0010-1000-7000-8000-000000000051" in
     let locator=Core.Agent.execution_locator_of_yojson (`Assoc ["version",`Int 1;"run_id",`String "execution-run-original-branch-response"]) |> value in
     let call=Native.create ~call_id ~runtime_id:"native.primary" ~operation_digest:operation.execution_digest
       ~api:Native.Continue_from_checkpoint ~seed_checkpoint:reference ~locator |> value in
-    Journal.update_direct_native_call journal ~now:3. ~operation_id ~execution_digest:operation.execution_digest
+    Keeper_chat_native_call.update_direct_native_call journal ~now:3. ~operation_id ~execution_digest:operation.execution_digest
       (Native.Bind {observed=Native.No_native_call;call}) |> journal_ok;
-    Journal.update_direct_input_checkpoint journal ~now:4. ~operation_id ~execution_digest:operation.execution_digest
+    Keeper_chat_native_call.update_direct_input_checkpoint journal ~now:4. ~operation_id ~execution_digest:operation.execution_digest
       ~call_id ~observed:reference ~observed_input:None ~checkpoint:reference |> journal_ok |> ignore;
-    Journal.update_direct_native_call journal ~now:5. ~operation_id ~execution_digest:operation.execution_digest
+    Keeper_chat_native_call.update_direct_native_call journal ~now:5. ~operation_id ~execution_digest:operation.execution_digest
       (Native.Terminal {call_id;disposition={Core.Agent.outcome=Core.Agent.Terminal_succeeded;recovery=Core.Agent.Retire}}) |> journal_ok;
-    Journal.defer_direct_input_wait journal ~now:6. ~operation_id ~execution_digest:operation.execution_digest ~waiting |> journal_ok |> ignore;
+    Keeper_chat_input_wait.defer_direct_input_wait journal ~now:6. ~operation_id ~execution_digest:operation.execution_digest ~waiting |> journal_ok |> ignore;
     if not canonical_intent then operation,None,None else
     let source={original with Core.Checkpoint.messages=original.messages @ [Core.Types.assistant_msg "original operation later source"]} in
     save source;
@@ -561,7 +565,7 @@ let test_operation_response_preserves_producer_g ~canonical_intent ~fault () =
       ~destination:Semantic.Canonical_input ~recorded:None in
     let plan=Response.prepare_installation ~net:env#net ~authority ~response:Core.Hooks.Declined |> physical in
     let intent=Response.planned_intent plan in
-    Journal.prepare_direct_input_response journal ~now:7. ~operation_id ~execution_digest:operation.execution_digest ~intent |> journal_ok;
+    Keeper_chat_input_wait.prepare_direct_input_response journal ~now:7. ~operation_id ~execution_digest:operation.execution_digest ~intent |> journal_ok;
     let receipt=Response.install plan |> physical in
     operation,Some intent,Some receipt) in
   let newer_pending=pending ~run_id:"independent-global-run" ~request_id:"independent-global-question" in
@@ -590,7 +594,7 @@ let test_operation_response_preserves_producer_g ~canonical_intent ~fault () =
      | Ok (`Ran ()) -> () | Ok (`Busy _ | `Interrupted) | Error _ -> fail "independent Producer did not publish G");
     (* Do not expose a successful response before the native branch path exists. *)
     (match Keeper_owner.respond_direct_input_wait owner ~net:env#net ~operation_id ~observed:waiting ~response:Core.Hooks.Declined with
-     | Error (Keeper_owner.Response_owner_error (Keeper_owner.Operation_rejected (Journal.Invalid_input _))) -> ()
+     | Error (Keeper_owner.Response_owner_error (Keeper_owner_error.Operation_rejected (Keeper_chat_operation_store.Invalid_input _))) -> ()
      | Error _ | Ok _ -> fail "public Owner accepted an unsupported branch continuation");
     check bool "guard preserves the original exact waiting operation" true
       (Option.equal Semantic.equal_input_wait (Some waiting) (Keeper_owner.direct_input_wait owner ~operation_id |> prepared));
@@ -609,41 +613,41 @@ let test_operation_response_preserves_producer_g ~canonical_intent ~fault () =
   let check_g journal =
     check string "operation branch never rewrites canonical G" g_bytes (Fs_compat.load_file canonical);
     check bool "operation branch never replaces global input G" true
-      (Journal.input_checkpoint journal ~trace_id:meta.runtime.trace_id |> journal_ok=Journal.Input_observed g);
+      (Keeper_chat_input_checkpoint.input_checkpoint journal ~trace_id:meta.runtime.trace_id |> journal_ok=Keeper_chat_operation_store.Input_observed g);
     let retained=Store.load_retained_exact_snapshot ~session_dir ~reference:g |> Result.get_ok in
     check bool "G keeps other pending context and its complete content" true
       (Keeper_checkpoint_ref.equal (Store.exact_snapshot_reference retained) g) in
   with_journal (fun journal ->
-    Journal.prepare_direct_input_response journal ~now:8. ~operation_id ~execution_digest:operation.execution_digest ~intent:branched |> journal_ok;
-    let actual=Journal.direct_input_response_intent journal ~operation_id |> journal_ok |> Option.get in
+    Keeper_chat_input_wait.prepare_direct_input_response journal ~now:8. ~operation_id ~execution_digest:operation.execution_digest ~intent:branched |> journal_ok;
+    let actual=Keeper_chat_input_wait.direct_input_response_intent journal ~operation_id |> journal_ok |> Option.get in
     Option.iter (fun receipt -> check bool "old canonical receipt cannot match promoted destination" false
       (Semantic.equal_input_response_intent actual (Response.installed_intent receipt))) old_receipt;
     let receipt=Response.install plan |> physical in
     check bool "fresh branch receipt stays bound to its captured authority" true (Response.belongs_to receipt authority);
-    (match fault with None -> () | Some fault -> Journal.For_testing.fail_next_commit fault);
-    let result=Journal.resolve_direct_input_wait journal ~now:9. ~operation_id ~execution_digest:operation.execution_digest
+    (match fault with None -> () | Some fault -> Keeper_chat_operation_store.For_testing.fail_next_commit fault);
+    let result=Keeper_chat_input_wait.resolve_direct_input_wait journal ~now:9. ~operation_id ~execution_digest:operation.execution_digest
       ~installed:(Response.installed_intent receipt) in
     (match fault,result with
-     | None,Ok () -> () | Some _,Error (Journal.Store_unavailable _) -> ()
+     | None,Ok () -> () | Some _,Error (Keeper_chat_operation_store.Store_unavailable _) -> ()
      | (Some _ | None),(Ok () | Error _) -> fail "branch resolution did not preserve actual commit uncertainty");
-    Journal.For_testing.clear_commit_fault ();check_g journal);
+    Keeper_chat_operation_store.For_testing.clear_commit_fault ();check_g journal);
   with_journal (fun journal ->
     check_g journal;
-    let remaining=Journal.direct_input_wait journal ~operation_id |> journal_ok in
+    let remaining=Keeper_chat_input_wait.direct_input_wait journal ~operation_id |> journal_ok in
     (match remaining with
      | None -> ()
      | Some waiting ->
-       let recorded=Journal.direct_input_response_intent journal ~operation_id |> journal_ok in
+       let recorded=Keeper_chat_input_wait.direct_input_response_intent journal ~operation_id |> journal_ok in
        let fresh=Response.authorize ~session_root:(Filename.dirname session_dir) ~operation_id ~waiting
          ~destination:Semantic.Operation_input ~recorded in
        let plan=Response.prepare_installation ~net:env#net ~authority:fresh ~response:Core.Hooks.Declined |> physical in
        let receipt=Response.install plan |> physical in
-       Journal.resolve_direct_input_wait journal ~now:10. ~operation_id ~execution_digest:operation.execution_digest
+       Keeper_chat_input_wait.resolve_direct_input_wait journal ~now:10. ~operation_id ~execution_digest:operation.execution_digest
          ~installed:(Response.installed_intent receipt) |> journal_ok);
-    let branch=Journal.direct_input_branch journal ~operation_id |> journal_ok |> Option.get in
+    let branch=Keeper_chat_input_wait.direct_input_branch journal ~operation_id |> journal_ok |> Option.get in
     check bool "reopened branch preserves exact original wait and consumed C" true
       (Semantic.equal_input_wait branch.origin waiting && Keeper_checkpoint_ref.equal branch.checkpoint branched.candidate);
-    (match Journal.resolve_direct_input_wait journal ~now:11. ~operation_id ~execution_digest:operation.execution_digest
+    (match Keeper_chat_input_wait.resolve_direct_input_wait journal ~now:11. ~operation_id ~execution_digest:operation.execution_digest
         ~installed:branched with
      | Error _ -> () | Ok () -> fail "duplicate branch response was accepted");
     check_g journal)

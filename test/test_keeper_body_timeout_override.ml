@@ -111,7 +111,7 @@ tools-support = false
   let attempt_errors = ref [] in
   let started = Unix.gettimeofday () in
   let result =
-    Keeper_turn_driver.run_named ~input_source:(Masc.Keeper_request_source.Keeper_history { trace_id = "body-timeout-override-proof" }) ~raw_trace:None ~walk_owner:Masc.Keeper_turn_driver.One_shot_walk
+    Keeper_turn_driver.run_named ~input_source:(Masc.Keeper_request_source.Keeper_history { trace_id = "body-timeout-override-proof" }) ~raw_trace:None ~walk_owner:Masc.Keeper_walk_owner.One_shot_walk
       ~system_prompt:"Body timeout override proof."
       ~runtime_id:"silent.sample"
       ~keeper_name:"body-timeout-override-proof"
@@ -136,7 +136,7 @@ tools-support = false
           non-streaming body phase. *)
        | Agent_core.Error.Provider
            (Llm_provider.Error.Timeout
-              { timeout_phase = Some Llm_provider.Http_client.Non_streaming_body; _ })
+              { timeout_phase = Some Llm_provider.Http_error.Non_streaming_body; _ })
          -> ()
        | error ->
          failf

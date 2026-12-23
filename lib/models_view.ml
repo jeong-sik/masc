@@ -158,7 +158,7 @@ type reading =
   }
 
 let read_runtimes ~now runtimes =
-  let read = Standing.reader ~now ~rest_sec:Keeper_turn_driver.rate_limit_rest_sec in
+  let read = Standing.reader ~now ~rest_sec:Keeper_walk_order.rate_limit_rest_sec in
   let readings = Hashtbl.create (List.length runtimes) in
   List.iter
     (fun (runtime : Runtime_instance.t) ->
@@ -205,7 +205,7 @@ let walk_from_the_first ~now readings ids =
        ~now
        ~policy:
          (Keeper_walk
-            { start = Every_mark_demotes; rest_sec = Keeper_turn_driver.rate_limit_rest_sec })
+            { start = Every_mark_demotes; rest_sec = Keeper_walk_order.rate_limit_rest_sec })
        ~quota_scope_of
        ~candidate_backpressure_of
   |> List.map (fun { runtime; _ } -> runtime.id)
@@ -551,7 +551,7 @@ let turn_start ~now ~snapshot ~spare ~readings ~positions ~keeper_name order =
   let place = place_in positions ~order ~spare in
   let walk ~now =
     match
-      Keeper_turn_driver.assignment_walk_order
+      Keeper_walk_order.assignment_walk_order
         ~now
         ~walk:(Fresh_walk_by (Runtime_candidate_backpressure.keeper_recorder ~keeper_name))
         ~spill

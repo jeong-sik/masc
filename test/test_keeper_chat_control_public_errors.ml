@@ -100,13 +100,13 @@ let test_non_success_error_retains_only_public_facts () =
 let test_a_command_that_reached_no_owner_was_not_accepted () =
   let module Shared = Masc.Keeper_chat_public_error in
   let module Registry = Masc.Keeper_owner_registry in
-  let module Owner = Masc.Keeper_owner in
+  let module Keeper_owner_error = Masc.Keeper_owner_error in
   let registry =
     [ Registry.Command_lookup_failed (Registry.Inventory_not_installed diagnostic)
     ; Registry.Command_lookup_failed (Registry.Owner_not_found diagnostic)
     ; Registry.Command_lookup_failed (Registry.Owner_unavailable diagnostic)
     ; Registry.Command_lookup_failed
-        (Registry.Owner_initialization_failed (Owner.Store_unavailable diagnostic)) ] in
+        (Registry.Owner_initialization_failed (Keeper_owner_error.Store_unavailable diagnostic)) ] in
   List.iter (fun cause ->
     let kind = Shared.of_command_error cause in
     check bool "answered as an unavailable owner" true (kind = Public.Owner_unavailable);
@@ -117,14 +117,14 @@ let test_a_command_that_reached_no_owner_was_not_accepted () =
       (error.Public.status = `Service_unavailable);
     check_private_absent (Public.to_json error))
     registry;
-  let store_failure = Registry.Command_rejected (Owner.Store_unavailable diagnostic) in
+  let store_failure = Registry.Command_rejected (Keeper_owner_error.Store_unavailable diagnostic) in
   check bool "a store failure inside the Owner stays possibly admitted" true
     (Shared.of_command_error store_failure = Public.Store_commit_unknown
      && Shared.pre_acceptance (Shared.of_command_error store_failure)
         = Shared.Acceptance_unknown);
   (* #36205: a fenced Owner refuses before it touches the store, so the
      attempt wrote nothing and the client must not resend it blindly. *)
-  let fenced = Registry.Command_rejected (Owner.Store_fenced diagnostic) in
+  let fenced = Registry.Command_rejected (Keeper_owner_error.Store_fenced diagnostic) in
   check bool "a fenced store refusal was not accepted" true
     (Shared.of_command_error fenced = Public.Store_fenced
      && Shared.pre_acceptance (Shared.of_command_error fenced) = Shared.Not_accepted);

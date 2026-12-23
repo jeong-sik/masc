@@ -12,7 +12,7 @@ module Window = Runtime_model_input_tail_window
 module Forecast = Keeper_next_request_forecast
 module Front = Keeper_carried_front
 module Ledger = Keeper_model_input_ledger
-module Driver = Keeper_turn_driver_try_provider
+module Keeper_turn_continuity = Keeper_turn_continuity
 module Point = Keeper_covered_point
 
 let keeper_name = "forecast-tail"
@@ -213,7 +213,7 @@ let read_end ~closed_messages ~first_message =
     }
   in
   let openings = Window.openings_from ~first_message (drop first_message history) in
-  Driver.continuity_of_read
+  Keeper_turn_continuity.continuity_of_read
     (Ok
        (Point.of_view ~trace_id ~openings
           ~unread_lines:(fun ~line:(_ : int) ~within:(_ : Librarian_log.within) ->

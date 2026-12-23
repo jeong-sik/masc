@@ -134,7 +134,7 @@ kimi 2.10.1 과 vibe-acp 3.1.0 을 ACP 로 띄워 쟀다. 질문과 답에 표�
 
 프로그램이 `Native_none` 을 요구한 Codex 실행은 이렇게 돈다.
 
-1. 스레드는 일회용(`Runtime_codex_app_server.Ephemeral`)이고 `thread/start` 에 `isolatedDynamicTools: true`, `environments: []` 를 싣는다.
+1. 스레드는 일회용(`Runtime_codex_config.Ephemeral`)이고 `thread/start` 에 `isolatedDynamicTools: true`, `environments: []` 를 싣는다.
 2. 실행의 지시문은 `baseInstructions` 로 보낸다. Codex 기본 지시문 대신 들어간다. `developerInstructions` 는 빈 글이다.
 3. 도구는 이름, 설명, 스키마만 싣는다.
 4. 답에 `isolatedDynamicTools: true` 가 없으면 `Thread_not_isolated` 로 끝낸다. 턴은 보내지 않는다. Keeper 쪽에서는 `Installed_client_keeps_native_tools` 가 되어 lane 의 다음 후보가 돈다. 오류 글은 Codex 를 올리라고 적는다.

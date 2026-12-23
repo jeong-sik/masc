@@ -535,7 +535,7 @@ let test_keeper_memory_health_filtering_and_totals () =
       ~alerts:[ secret_alert ]
   in
   let server_reader :
-      Graphql_logs_and_keeper_memory.server_memory_health_reader =
+      Graphql_memory_health.server_memory_health_reader =
     { read_fleet =
         (fun ~base_path:_ ->
           `Assoc
@@ -598,7 +598,7 @@ let test_standalone_polymorphic_ctx () =
       (Graphql_logs_and_keeper_memory.make_fields
          ~authorize:(fun ctx ~parent:_ ~field:_ -> Ok ctx))
   in
-  let ctx : Graphql_logs_and_keeper_memory.authorized =
+  let ctx : Graphql_keeper_read_access.authorized =
     { config
     ; caller = Masc_test_deps.operator_caller ()
     ; reads_keeper = Some (fun _ -> true)

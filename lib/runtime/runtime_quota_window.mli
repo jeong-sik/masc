@@ -299,7 +299,7 @@ val scope_of_credential :
 val scope_of_claude_code_home : string option -> scope
 val scope_of_codex_home : string option -> scope
 
-val scope_of_acp_client : driver:Runtime_acp_client.driver -> strip_env:string list -> scope
+val scope_of_acp_client : driver:Runtime_acp_protocol.driver -> strip_env:string list -> scope
 (** Deterministic non-secret quota scope for an ACP official client whose
     credentials live in the host OS keyring (e.g. Mistral Vibe [vibe-acp])
     rather than an explicit credential file or isolated account home. For

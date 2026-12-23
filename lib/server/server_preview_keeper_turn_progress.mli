@@ -29,7 +29,7 @@ val start
     clock, in seconds, for [ts_unix]. [elapsed_s] reads seconds on a clock
     that never goes back; the time between two changes is measured on it. *)
 
-val observe : t -> Runtime_claude_code.stream_event -> unit
+val observe : t -> Runtime_claude_stream_event.stream_event -> unit
 (** Takes the turn's stream events, as its [on_stream_event]. A change is sent
     when {!Server_turn_preview_broadcast.post_interval_s} has passed since the
     last send; until then it waits for a later event. The answer row that ends

@@ -258,7 +258,7 @@ let at_service ?accounts snapshot (config : Schema.config) (service : Runtime_se
         | Some levels -> is_among levels
         | None -> fun level -> not (Effort.equal level None_)
       in
-      let takes level = Runtime_claude_code.takes_effort level && is_said level in
+      let takes level = Runtime_claude_command.takes_effort level && is_said level in
       { efforts = Takes (List.filter takes Effort.all); switch = false }
   | Codex ->
     fun ~model -> { efforts = levels_of_list (levels_of Client.Codex ~model); switch = false }

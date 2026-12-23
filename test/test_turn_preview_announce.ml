@@ -174,7 +174,7 @@ let test_a_burst_is_sent_once_after_the_interval () =
         match Keeper_owner.run_maintenance_if_idle owner observe_turn with
         | Ok (`Ran ()) -> ()
         | Ok (`Busy _) -> fail "the registered Owner should be idle"
-        | Error err -> fail (Keeper_owner.error_to_string err)))
+        | Error err -> fail (Keeper_owner_error.error_to_string err)))
 ;;
 
 (* A person's Keeper turn tells the account observer stream its progress at
@@ -210,7 +210,7 @@ let test_a_person_turn_tells_its_progress_once_an_interval () =
     let progress = start () in
     let observe = Server_preview_keeper_turn_progress.observe progress in
     let delta ordinal text =
-      Runtime_claude_code.Text_delta
+      Runtime_claude_stream_event.Text_delta
         { message_id = None; block = Assistant_block { uuid = "answer"; ordinal }; text }
     in
     let field fields name =
@@ -223,21 +223,21 @@ let test_a_person_turn_tells_its_progress_once_an_interval () =
     in
     let interval = Server_turn_preview_broadcast.post_interval_s in
     let after seconds = elapsed := !elapsed +. seconds in
-    observe Runtime_claude_code.Conversation_compacted;
+    observe Runtime_claude_stream_event.Conversation_compacted;
     check (list (pair string string)) "nothing before the turn starts" [] (sent ());
-    observe (Runtime_claude_code.Turn_started { turn_id = "turn"; model = "model" });
+    observe (Runtime_claude_stream_event.Turn_started { turn_id = "turn"; model = "model" });
     check (list (pair string string)) "the start is told at once" [ "waiting", "" ] (sent ());
     after (interval /. 2.0);
     observe (delta 0 "Hello");
     check (list (pair string string)) "text inside the interval waits" [ "waiting", "" ] (sent ());
     after (interval /. 2.0);
-    observe Runtime_claude_code.Conversation_compacted;
+    observe Runtime_claude_stream_event.Conversation_compacted;
     check (list (pair string string))
       "a later event of the turn tells it"
       [ "waiting", ""; "streaming", "Hello" ]
       (sent ());
     after interval;
-    observe Runtime_claude_code.Conversation_compacted;
+    observe Runtime_claude_stream_event.Conversation_compacted;
     check int "a turn with nothing new tells nothing" 2 (List.length (sent ()));
     let long = String.concat "" (List.init Keeper_turn_preview.tail_bytes (fun _ -> "\234\176\128")) in
     observe (delta 1 long);

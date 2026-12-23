@@ -170,7 +170,7 @@ steps = [{ service = "claude-code", model = "verifier-fixture", accounts = ["for
   if mode = "valid" then (
     let tool = Agent_core.Tool.create ~name:"report_review_verdict" ~description:"Required verifier callback"
       ~parameters:[] (fun _ -> fail "an arbitrary transform must be refused before tool dispatch") in
-    let refused = Keeper_turn_driver.run_named ~input_source:Masc.Keeper_request_source.(Sessionless Completion_review) ~raw_trace:None ~walk_owner:Masc.Keeper_turn_driver.One_shot_walk ~runtime_id:"official.verifier-fixture"
+    let refused = Keeper_turn_driver.run_named ~input_source:Masc.Keeper_request_source.(Sessionless Completion_review) ~raw_trace:None ~walk_owner:Masc.Keeper_walk_owner.One_shot_walk ~runtime_id:"official.verifier-fixture"
       ~keeper_name:"arbitrary-transform-probe" ~base_path:root ~media_store:(Tool_blob_media_store.of_base_path ~base_path:root)
       ~goal:"Reject the unsupported transform." ~system_prompt:"Explicit verifier contract."
       ~tools:[tool] ~agent_core_tools:[tool] ~output_contract:Keeper_turn_driver.Tool_verdict
@@ -248,7 +248,7 @@ steps = [{ service = "claude-code", model = "verifier-fixture", accounts = ["for
   let argv = member "argv" invocation |> Yojson.Safe.Util.to_list in
   let managed = Prompt_registry.render_prompt_template Prompt_names.verification_system [] |> Result.get_ok in
   (* The contract travels in a file the client is told to read, not in argv:
-     [Runtime_claude_code.command] writes it before the spawn and passes
+     [Runtime_claude_command.command] writes it before the spawn and passes
      [--system-prompt-file <path>] so no prompt bytes sit in the process list
      (#36035). This case read argv for the text and so stopped reading the
      contract at all. *)

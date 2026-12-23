@@ -197,35 +197,35 @@ let logged ~keeper_id detail =
    status is the refusal of the key the account runs on (RFC
    a-persons-api-key-is-their-own-provider-account 3.5). Every other status
    is a turn without an answer, as it is on an account of a login. *)
-let claude_failure ~account : Runtime_claude_code.error -> Conversation.failure = function
-  | Runtime_claude_code.Subscription_required _ -> Conversation.Not_signed_in
-  | Runtime_claude_code.Quota_blocked _ -> Conversation.No_quota
-  | Runtime_claude_code.Timeout _ -> Conversation.Silent
-  | Runtime_claude_code.Spawn_refused _ -> Conversation.Not_started
-  | Runtime_claude_code.Invalid_config _ -> Conversation.Configuration_refused
-  | Runtime_claude_code.Turn_failed_with_observation
+let claude_failure ~account : Runtime_claude_error.error -> Conversation.failure = function
+  | Runtime_claude_error.Subscription_required _ -> Conversation.Not_signed_in
+  | Runtime_claude_error.Quota_blocked _ -> Conversation.No_quota
+  | Runtime_claude_error.Timeout _ -> Conversation.Silent
+  | Runtime_claude_error.Spawn_refused _ -> Conversation.Not_started
+  | Runtime_claude_error.Invalid_config _ -> Conversation.Configuration_refused
+  | Runtime_claude_error.Turn_failed_with_observation
       { api_error_status
-      ; api_error_cause = (_ : Runtime_claude_code.api_error_cause option)
+      ; api_error_cause = (_ : Runtime_claude_turn.api_error_cause option)
       ; detail = (_ : string)
       ; tool_effect_attempted = (_ : bool)
       ; response_emitted = (_ : bool)
       }
-  | Runtime_claude_code.Startup_refused
+  | Runtime_claude_error.Startup_refused
       { api_error_status
-      ; reason = (_ : Runtime_claude_code.startup_failure_reason)
+      ; reason = (_ : Runtime_claude_error.startup_failure_reason)
       ; detail = (_ : string)
       } ->
-    if Runtime_claude_code.key_refused account ~api_error_status
+    if Runtime_claude_account.key_refused account ~api_error_status
     then Conversation.Key_refused
     else Conversation.No_answer
-  | Runtime_claude_code.Protocol_error _
-  | Runtime_claude_code.Unsupported_control_request _
-  | Runtime_claude_code.Turn_transport_interrupted _
-  | Runtime_claude_code.Context_window_exceeded _
-  | Runtime_claude_code.Turn_failed _
-  | Runtime_claude_code.Stopped_by_host _
-  | Runtime_claude_code.Process_exited _
-  | Runtime_claude_code.Unhandled_exception _ -> Conversation.No_answer
+  | Runtime_claude_error.Protocol_error _
+  | Runtime_claude_error.Unsupported_control_request _
+  | Runtime_claude_error.Turn_transport_interrupted _
+  | Runtime_claude_error.Context_window_exceeded _
+  | Runtime_claude_error.Turn_failed _
+  | Runtime_claude_error.Stopped_by_host _
+  | Runtime_claude_error.Process_exited _
+  | Runtime_claude_error.Unhandled_exception _ -> Conversation.No_answer
 ;;
 
 (* The detail of a record failure can name a path of the server, so it goes
@@ -238,29 +238,29 @@ let record_error ~keeper_id (failure : Conversation.error) =
 (* A spent subscription reaches Codex as a refused turn that names
    usageLimitExceeded or sessionBudgetExceeded, so it is read before the
    kind of the failure. *)
-let codex_failure (failure : Runtime_codex_app_server.error) : Conversation.failure =
-  if Runtime_codex_app_server.refused_for_spent_usage failure
+let codex_failure (failure : Runtime_codex_error.error) : Conversation.failure =
+  if Runtime_codex_error.refused_for_spent_usage failure
   then Conversation.No_quota
   else (
     match failure with
-    | Runtime_codex_app_server.Subscription_required _ -> Conversation.Not_signed_in
-    | Runtime_codex_app_server.Timeout _ -> Conversation.Silent
-    | Runtime_codex_app_server.Spawn_refused _ -> Conversation.Not_started
-    | Runtime_codex_app_server.Invalid_config _
-    | Runtime_codex_app_server.Thread_not_isolated ->
+    | Runtime_codex_error.Subscription_required _ -> Conversation.Not_signed_in
+    | Runtime_codex_error.Timeout _ -> Conversation.Silent
+    | Runtime_codex_error.Spawn_refused _ -> Conversation.Not_started
+    | Runtime_codex_error.Invalid_config _
+    | Runtime_codex_error.Thread_not_isolated ->
       Conversation.Configuration_refused
-    | Runtime_codex_app_server.Reasoning_effort_admission_failed _
-    | Runtime_codex_app_server.Turn_input_write_failed _
-    | Runtime_codex_app_server.Protocol_error _
-    | Runtime_codex_app_server.Rpc_error _
-    | Runtime_codex_app_server.Account_read_failed _
-    | Runtime_codex_app_server.Unsupported_server_request _
-    | Runtime_codex_app_server.Context_window_exceeded _
-    | Runtime_codex_app_server.Turn_failed _
-    | Runtime_codex_app_server.Stopped_by_host _
-    | Runtime_codex_app_server.Turn_interrupted
-    | Runtime_codex_app_server.Runtime_shutting_down
-    | Runtime_codex_app_server.Process_exited _ -> Conversation.No_answer)
+    | Runtime_codex_error.Reasoning_effort_admission_failed _
+    | Runtime_codex_error.Turn_input_write_failed _
+    | Runtime_codex_error.Protocol_error _
+    | Runtime_codex_error.Rpc_error _
+    | Runtime_codex_error.Account_read_failed _
+    | Runtime_codex_error.Unsupported_server_request _
+    | Runtime_codex_error.Context_window_exceeded _
+    | Runtime_codex_error.Turn_failed _
+    | Runtime_codex_error.Stopped_by_host _
+    | Runtime_codex_error.Turn_interrupted
+    | Runtime_codex_error.Runtime_shutting_down
+    | Runtime_codex_error.Process_exited _ -> Conversation.No_answer)
 ;;
 
 let client_mgr clock =
@@ -344,7 +344,7 @@ let call_claude
   (* A person's account is not asked for a model whose window the client cannot
      take ([Runtime_person_template.question]). *)
   let* autocompact_window =
-    Runtime_claude_code.autocompact_window (Runtime_instance.max_context_of_runtime runtime)
+    Runtime_claude_command.autocompact_window (Runtime_instance.max_context_of_runtime runtime)
     |> Result.map_error (fun detail -> E.Account_runtime_invalid detail)
   in
   let* conversation =
@@ -364,7 +364,7 @@ let call_claude
   let* turn = Conversation.open_turn records conversation |> recorded in
   let cwd = Conversation.cwd turn in
   let config =
-    { (Runtime_claude_code.default_config ~cwd) with
+    { (Runtime_claude_command.default_config ~cwd) with
       cli_path = execution.cli_path
     ; model = execution.model
     ; admission_timeout_s = Float.min admission_window_s execution.timeout_s
@@ -374,8 +374,8 @@ let call_claude
   let* () = native_error config.native in
   let session_mode =
     match Conversation.session_id turn with
-    | None -> Runtime_claude_code.Start
-    | Some session_id -> Runtime_claude_code.Resume { session_id }
+    | None -> Runtime_claude_turn.Start
+    | Some session_id -> Runtime_claude_turn.Resume { session_id }
   in
   let* asked = Conversation.ask turn ~message ~draw ~now_ms |> recorded in
   (* The owner's other screens read the rows as they are written, and the
@@ -403,7 +403,7 @@ let call_claude
       ~account
       ?reasoning_effort:
         (Option.map
-           Runtime_claude_code.cli_admitted_reasoning_effort
+           Runtime_claude_command.cli_admitted_reasoning_effort
            runtime.Runtime_instance.model.reasoning_effort)
       ~session_mode
       ~on_stream_event:(Server_preview_keeper_turn_progress.observe progress)
@@ -416,7 +416,7 @@ let call_claude
     let backtrace = Printexc.get_raw_backtrace () in
     Server_preview_keeper_turn_progress.failed progress;
     Printexc.raise_with_backtrace exn backtrace
-  | Ok (answer : Runtime_claude_code.turn_result) ->
+  | Ok (answer : Runtime_claude_turn.turn_result) ->
     (* The next turn resumes the session this row names, so an answer that is
        not recorded is not given as the answer of the conversation. *)
     (match
@@ -444,7 +444,7 @@ let call_claude
        Server_preview_keeper_turn_progress.failed progress;
        Error E.Answer_unrecorded)
   | Error failure ->
-    logged ~keeper_id (Runtime_claude_code.error_to_string failure);
+    logged ~keeper_id (Runtime_claude_error.error_to_string failure);
     let kind = claude_failure ~account failure in
     (* A [failed] row that is not written leaves the turn with its [asked]
        row alone, which reads as a turn with no recorded answer. *)
@@ -470,7 +470,7 @@ let call_codex
   =
   in_private_dir ~env (fun ~mgr ~clock ~cwd ->
     let config =
-      { (Runtime_codex_app_server.default_config ()) with
+      { (Runtime_codex_config.default_config ()) with
         cli_path = execution.cli_path
       ; model = execution.model
       ; context_window = Some (Runtime_instance.max_context_of_runtime runtime)
@@ -479,7 +479,7 @@ let call_codex
     in
     let* () = native_error config.native in
     Runtime_codex_app_server.run_turn
-      ~thread:Runtime_codex_app_server.Ephemeral
+      ~thread:Runtime_codex_config.Ephemeral
       ?reasoning_effort:runtime.Runtime_instance.model.reasoning_effort
       ~mgr
       ~clock
@@ -488,10 +488,10 @@ let call_codex
       config
       ~prompt:message
       ~images:[]
-    |> Result.map (fun (turn : Runtime_codex_app_server.turn_result) ->
+    |> Result.map (fun (turn : Runtime_codex_turn.turn_result) ->
       { model = turn.model; text = turn.text; recording = None })
     |> Result.map_error (fun failure ->
-      logged ~keeper_id (Runtime_codex_app_server.error_to_string failure);
+      logged ~keeper_id (Runtime_codex_error.error_to_string failure);
       E.of_failure (codex_failure failure) ~silent_after_s:config.admission_timeout_s
         ~in_conversation:false))
 ;;

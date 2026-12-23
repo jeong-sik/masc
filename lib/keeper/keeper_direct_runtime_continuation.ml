@@ -7,7 +7,7 @@ module Snapshot = Keeper_repetition_snapshot
 type admission =
   { checkpoint : Agent_core.Checkpoint.t
   ; observed : Semantic.runtime_retry
-  ; lane : Keeper_turn_driver.deferred_runtime_lane
+  ; lane : Keeper_walk_order.deferred_runtime_lane
   }
 
 let checkpoint admission = admission.checkpoint
@@ -80,7 +80,7 @@ let restore_retry ~keeper_name (retry : Semantic.runtime_retry) =
           ~next_runtime_id ~later_runtime_ids
 
 let restored_lane (retry : Semantic.runtime_retry) =
-  Keeper_turn_driver.restore_deferred_runtime_lane
+  Keeper_walk_order.restore_deferred_runtime_lane
     ~assignment_id:retry.assignment_id ~failed_runtime_id:retry.failed_runtime_id
     ~next_runtime_id:retry.next_runtime_id ~later_runtime_ids:retry.later_runtime_ids
     ~failure:(Agent_core.Error.Internal "restored checkpointed direct runtime continuation")
@@ -88,7 +88,7 @@ let restored_lane (retry : Semantic.runtime_retry) =
 let rec retry_wait ~keeper_name ~dispatch_snapshot ~lane ~now ~observed =
   let current_snapshot = Runtime.keeper_dispatch_snapshot ~keeper_name in
   let dispatch_changed = not (Runtime.same_keeper_dispatch dispatch_snapshot current_snapshot)
-    || not (String.equal (current_assignment keeper_name) lane.Keeper_turn_driver.assignment_id) in
+    || not (String.equal (current_assignment keeper_name) lane.Keeper_walk_order.assignment_id) in
   let* retry, next_lane = if dispatch_changed then
       let* retry = rebase_retry ~keeper_name observed in
       Ok (retry, restored_lane retry)
@@ -112,7 +112,7 @@ let rec retry_wait ~keeper_name ~dispatch_snapshot ~lane ~now ~observed =
       match
         Keeper_runtime_failure_route.route_of_error
           ~boundary:Keeper_runtime_failure_route.Agent_core_execution
-          lane.Keeper_turn_driver.failure
+          lane.Keeper_walk_order.failure
       with
       | Keeper_runtime_failure_route.Wait_for_stated_release { release_at; waiting_on }
         when Float.compare now release_at < 0 ->
@@ -129,29 +129,29 @@ let rec retry_wait ~keeper_name ~dispatch_snapshot ~lane ~now ~observed =
        A change to the walk alone cannot retire that deadline. *)
     Ok Keeper_owner.Keep_retry_wait
   | Some (waiting_on, release_at) ->
-    let { Keeper_turn_driver.release_at = revised; _ } =
-      Keeper_turn_driver.stated_walk_rest ~now ~waiting_on ~release_at (Some lane)
+    let { Keeper_walk_rest.release_at = revised; _ } =
+      Keeper_walk_rest.stated_walk_rest ~now ~waiting_on ~release_at (Some lane)
     in
     if Float.compare revised now <= 0 then update_wait ~not_before:None
     else if Option.equal Float.equal retry.not_before (Some revised) then Ok Keeper_owner.Keep_retry_wait
     else update_wait ~not_before:(Some revised)
   | None ->
     let next_rest =
-      Keeper_turn_driver.deferred_lane_rest ~keeper_name
+      Keeper_walk_rest.deferred_lane_rest ~keeper_name
         ~spill:(Runtime.spill_of_keeper ~keeper_name) ~now next_lane
     in
     match dispatch_changed, next_rest with
-    | false, Keeper_turn_driver.Walk_waits_until { release_at; _ }
+    | false, Keeper_walk_rest.Walk_waits_until { release_at; _ }
       when Option.fold ~none:false ~some:(fun saved -> Float.compare saved release_at >= 0)
              retry.not_before ->
       Ok Keeper_owner.Keep_retry_wait
-    | _, (Keeper_turn_driver.Walk_waits_until _ | Keeper_turn_driver.Walk_head_serving _) ->
+    | _, (Keeper_walk_rest.Walk_waits_until _ | Keeper_walk_rest.Walk_head_serving _) ->
       (* Another request can extend the rest of the very same path. Keep
          the checkpoint and persist the observed absolute release before
          the owner considers the queued operation claimable. *)
       let not_before = match next_rest with
-        | Keeper_turn_driver.Walk_waits_until {release_at; _} -> Some release_at
-        | Keeper_turn_driver.Walk_head_serving _ -> None in
+        | Keeper_walk_rest.Walk_waits_until {release_at; _} -> Some release_at
+        | Keeper_walk_rest.Walk_head_serving _ -> None in
       update_wait ~not_before
 
 let load ~base_path ~keeper_name ~operation_id ~session_dir ~session_id =
@@ -218,7 +218,7 @@ let load ~base_path ~keeper_name ~operation_id ~session_dir ~session_id =
        from the durable retry again so a new assignment owns the dispatch. *)
     let* dispatch_retry = restore_retry ~keeper_name observed in
     let lane = restored_lane dispatch_retry
-      |> Keeper_turn_driver.resumed_runtime_lane ~keeper_name
+      |> Keeper_walk_order.resumed_runtime_lane ~keeper_name
            ~spill:(Runtime.spill_of_keeper ~keeper_name) ~now:(Time_compat.now ()) in
     Ok (Some {checkpoint; observed; lane})
 
@@ -229,7 +229,7 @@ let consume ~base_path ~keeper_name ~operation_id admission =
 (* When a deferred chat retry becomes claimable, and what holds it until then.
    A retry is claimable when the next dispatch the heartbeat would make is
    (RFC-provider-path-rest §3.4). Both lanes read
-   [Keeper_turn_driver.next_dispatch_after_failure], so they answer one failure
+   [Keeper_walk_rest.next_dispatch_after_failure], so they answer one failure
    the same way: a suffix whose walk head serves is claimable now; a resting
    head keeps the retry until its release ([After_path_rest]), and the Owner
    re-reads that rest while the retry cools. Claiming a retry on a resting path
@@ -248,14 +248,14 @@ type retry_start =
   | After_path_rest of float
   | After_stall_interval of float
 
-let retry_start_walking ?keeper_name ~spill ~now (lane : Keeper_turn_driver.deferred_runtime_lane) =
+let retry_start_walking ?keeper_name ~spill ~now (lane : Keeper_walk_order.deferred_runtime_lane) =
   let route =
     Keeper_runtime_failure_route.route_of_error
       ~boundary:Keeper_runtime_failure_route.Agent_core_execution
       lane.failure
   in
   match
-    Keeper_turn_driver.next_dispatch_after_failure
+    Keeper_walk_rest.next_dispatch_after_failure
       ?keeper_name
       ~spill
       ~now
@@ -263,9 +263,9 @@ let retry_start_walking ?keeper_name ~spill ~now (lane : Keeper_turn_driver.defe
       ~assignment_id:lane.assignment_id
       (Some lane)
   with
-  | Some (Keeper_turn_driver.Wait_until { release_at; waiting_on = _; basis = _ }) ->
+  | Some (Keeper_walk_rest.Wait_until { release_at; waiting_on = _; basis = _ }) ->
     After_path_rest release_at
-  | Some (Keeper_turn_driver.Dispatch_now { runtime_id }) ->
+  | Some (Keeper_walk_rest.Dispatch_now { runtime_id }) ->
     if Keeper_runtime_failure_route.route_connection_not_opened route
        && String.equal runtime_id lane.failed_runtime_id
     then
@@ -284,7 +284,7 @@ let not_before_of_start = function
   | After_path_rest at | After_stall_interval at -> Some at
 
 let defer ~base_path ~keeper_name ~operation_id ~session_dir ~session_id ~dispatch_snapshot
-    (lane : Keeper_turn_driver.deferred_runtime_lane) =
+    (lane : Keeper_walk_order.deferred_runtime_lane) =
   let* snapshot = load_owned ~operation_id ~session_dir ~session_id in
   let* () = Checkpoint.retain_exact_snapshot ~session_dir snapshot
     |> Checkpoint.require_confirmed_installation

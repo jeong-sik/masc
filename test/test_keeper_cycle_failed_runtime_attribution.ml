@@ -16,15 +16,16 @@
 open Alcotest
 
 module Types = Masc.Keeper_unified_turn_types
-module Driver = Masc.Keeper_turn_driver
+module Keeper_lane_walk = Masc.Keeper_lane_walk
+module Keeper_turn_driver = Masc.Keeper_turn_driver
 module Dispatch = Masc.Keeper_attempt_dispatch
 
 let malformed_payload_error =
   Agent_core.Error.Provider
     (Llm_provider.Error.ProviderWireError
        { provider = "unknown"
-       ; format = Llm_provider.Http_client.Sse
-       ; kind = Llm_provider.Http_client.Malformed_payload
+       ; format = Llm_provider.Http_error.Sse
+       ; kind = Llm_provider.Http_error.Malformed_payload
        ; detail = "SSE parse failed: json_error: unexpected token"
        })
 ;;
@@ -75,7 +76,7 @@ let terminal_origin : Types.keeper_cycle_failed_terminal_origin testable =
     but the candidate that was actually dispatched and failed is
     "glm-coding.glm-5-turbo". *)
 let real_incident_lane =
-  Driver.For_testing.make_deferred_runtime_lane
+  Keeper_turn_driver.For_testing.make_deferred_runtime_lane
     ~assignment_id:"ollama_cloud.ollama-cloud-deepseek-v4-flash-0731"
     ~failed_runtime_id:"glm-coding.glm-5-turbo"
     ~next_runtime_id:"ollama_cloud.ollama-cloud-deepseek-v4-flash-0731"
@@ -258,12 +259,12 @@ let test_terminal_error_origin_can_differ_from_the_last_dispatched () =
     attribution
       ~lane_runtime_id:"claude_code.claude-sonnet-5"
       ~lane_terminal_error:
-        { Driver.origin_runtime_id = "glm-coding.glm-5.3"
+        { Keeper_lane_walk.origin_runtime_id = "glm-coding.glm-5.3"
         ; origin_attempt = 0
         ; checkpoint_after = None
         ; lane_error = overflow
         ; failure_release_at = None
-        ; last_composed_request = Driver.Not_composed
+        ; last_composed_request = Keeper_lane_walk.Not_composed
         ; held = []
         ; stated_paths = []
         ; checked_waits = []
@@ -293,7 +294,7 @@ let test_terminal_error_origin_can_differ_from_the_last_dispatched () =
     under glm-5-3-first. *)
 let test_a_deferred_cycle_reports_the_deferring_assignment () =
   let entry =
-    Driver.For_testing.make_deferred_runtime_lane
+    Keeper_turn_driver.For_testing.make_deferred_runtime_lane
       ~assignment_id:"glm-5-3-first"
       ~failed_runtime_id:"glm-coding.glm-5-3"
       ~next_runtime_id:"kimi_coding.kimi-for-coding"

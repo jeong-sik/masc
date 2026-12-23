@@ -11,7 +11,7 @@
 
 module Provider_config = Llm_provider.Provider_config
 module Types = Llm_provider.Types
-module Http_client = Llm_provider.Http_client
+module Http_error = Llm_provider.Http_error
 
 let default_model_id = "claude-haiku-5-5"
 let body_timeout_s = 180.0
@@ -68,15 +68,15 @@ let base_config ~api_key ~model_id =
     ()
 ;;
 
-let describe_error (error : Http_client.http_error) =
+let describe_error (error : Http_error.http_error) =
   match error with
-  | Http_client.HttpError { code; _ } -> Printf.sprintf "HTTP %d" code
-  | Http_client.NetworkError _ -> "network error"
-  | Http_client.Connect_failed _ -> "connection failed"
-  | Http_client.TimeoutError _ -> "timeout"
-  | Http_client.AcceptRejected { reason } -> "refused before dispatch: " ^ reason
-  | Http_client.ProviderTerminal { message } -> "provider terminal: " ^ message
-  | Http_client.ProviderFailure { message } -> "provider failure: " ^ message
+  | Http_error.HttpError { code; _ } -> Printf.sprintf "HTTP %d" code
+  | Http_error.NetworkError _ -> "network error"
+  | Http_error.Connect_failed _ -> "connection failed"
+  | Http_error.TimeoutError _ -> "timeout"
+  | Http_error.AcceptRejected { reason } -> "refused before dispatch: " ^ reason
+  | Http_error.ProviderTerminal { message } -> "provider terminal: " ^ message
+  | Http_error.ProviderFailure { message } -> "provider failure: " ^ message
 ;;
 
 let fail label detail =

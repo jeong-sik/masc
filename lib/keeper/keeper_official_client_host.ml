@@ -516,8 +516,8 @@ let carried_start_range_on_source
      lane cut past it is already later. *)
   let librarian_end_atom =
     match librarian_front with
-    | Keeper_turn_driver_try_provider.Covered { end_atom; working_state = _ } -> Some end_atom
-    | Keeper_turn_driver_try_provider.No_read_end -> None
+    | Keeper_turn_continuity.Covered { end_atom; working_state = _ } -> Some end_atom
+    | Keeper_turn_continuity.No_read_end -> None
   in
   let refused_first_atom =
     match seed_read.Keeper_carried_front.refused_start with
@@ -578,9 +578,9 @@ let carried_start_range_on_source
     match past_refused_start, librarian_front with
     | Some (first_atom, front), _ -> Plain (first_atom, front)
     | ( None
-      , Keeper_turn_driver_try_provider.Covered
+      , Keeper_turn_continuity.Covered
           { end_atom; working_state = Some working_state } ) ->
-      let working_state = Keeper_turn_driver_try_provider.working_state_text working_state in
+      let working_state = Keeper_turn_continuity.working_state_text working_state in
       if end_atom >= librarian_must_reach
       then
         (* Without an accepted empty boundary, keep the newest atom so a
@@ -596,13 +596,13 @@ let carried_start_range_on_source
         (* RFC-librarian-lifecycle §4.10, rules 2-4: the seed or the lane's
            own cut opens the range past the read end, and the working state
            still goes in front of it, as on the Agent Core lane
-           ([Keeper_turn_driver_try_provider.Past_librarian_point]). It
+           ([Keeper_carried_range.Past_librarian_point]). It
            covers the atoms before the read end, which the range does not
            hold. The atoms between the read end and the range are the gap
            (rule 3), which the Librarian reads next. *)
         let first_atom, opened_at = seed_or_lane in
         Opened_past_absorbed { first_atom; opened_at; absorbed_through = end_atom; working_state })
-    | None, Keeper_turn_driver_try_provider.Covered { end_atom; working_state = None } ->
+    | None, Keeper_turn_continuity.Covered { end_atom; working_state = None } ->
       if end_atom >= librarian_must_reach
       then
         (* The writer read through [end_atom] and committed no working
@@ -612,7 +612,7 @@ let carried_start_range_on_source
            accepted empty boundary already permits omitting it. *)
         Plain (librarian_first_atom end_atom, Covered { end_atom })
       else plain_seed_or_lane
-    | None, Keeper_turn_driver_try_provider.No_read_end -> plain_seed_or_lane
+    | None, Keeper_turn_continuity.No_read_end -> plain_seed_or_lane
   in
   let carried_messages, first_atom, front =
     match plan with
@@ -857,10 +857,10 @@ let has_accepted_empty_range (carried : carried_start) =
    of that composition. *)
 let compose_librarian_range ~keeper_name ~runtime_id ~compose librarian_front =
   match librarian_front with
-  | Keeper_turn_driver_try_provider.No_read_end
-  | Keeper_turn_driver_try_provider.Covered { working_state = None; end_atom = _ } ->
+  | Keeper_turn_continuity.No_read_end
+  | Keeper_turn_continuity.Covered { working_state = None; end_atom = _ } ->
     compose librarian_front
-  | Keeper_turn_driver_try_provider.Covered { end_atom; working_state = Some _ } ->
+  | Keeper_turn_continuity.Covered { end_atom; working_state = Some _ } ->
     let with_state = compose librarian_front in
     (match with_state with
      | Ok windowed when not (carries_working_state windowed) ->
@@ -873,7 +873,7 @@ let compose_librarian_range ~keeper_name ~runtime_id ~compose librarian_front =
        with_state
      | Ok _ | Error _ ->
        let* alone =
-         compose (Keeper_turn_driver_try_provider.Covered { end_atom; working_state = None })
+         compose (Keeper_turn_continuity.Covered { end_atom; working_state = None })
        in
        let leave_out reason =
          Log.Keeper.warn
@@ -995,7 +995,7 @@ let plan_arguments argument_projection ~measure_message_bytes messages =
         (* [sent_from] is 0: this start range applies its capacity cut after
            the plan, against the planned sizes, so any atom may be sent. *)
         Keeper_model_input_demotion.plan_official_start ?completed_arguments
-          ~min_result_bytes:Keeper_turn_driver_try_provider.aged_result_min_bytes
+          ~min_result_bytes:Keeper_carried_range.aged_result_min_bytes
           ~measure_message_bytes ~demote_before messages)
 ;;
 
@@ -1029,7 +1029,7 @@ let start_range_projection ~input_source ?argument_projection
       history_measurement
   in
   let librarian_front =
-    Option.value librarian_front ~default:Keeper_turn_driver_try_provider.No_read_end
+    Option.value librarian_front ~default:Keeper_turn_continuity.No_read_end
   in
   let plan = plan_arguments argument_projection ~measure_message_bytes messages in
   let source_messages = messages in
@@ -1754,7 +1754,7 @@ type original_capture =
 let retain_original_result producer ~invocation ~call_id ~tool_name ~input
     (original : dynamic_tool_result) =
   let* response = Keeper_client_tool_outbox.host_response producer
-      ~min_result_bytes:Keeper_turn_driver_try_provider.aged_result_min_bytes
+      ~min_result_bytes:Keeper_carried_range.aged_result_min_bytes
       ~success:original.success ~content:original.content
       ~content_blocks:original.content_blocks in
   Keeper_client_tool_outbox.retain_host_result_with_delivery producer

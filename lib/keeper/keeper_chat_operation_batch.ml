@@ -78,7 +78,7 @@ let select head candidates =
       let user_blocks = List.concat_map blocks inputs in
       let input = Payload.input_to_json ~message ~user_blocks ~attachments
         ~turn_instructions:first.turn_instructions ~surface_context:first.surface_context in
-      Ok (Some { Keeper_chat_operation_store.members = List.rev members; input })
+      Ok (Some { Keeper_chat_operation_queue.members = List.rev members; input })
 
 let run_id operation_id = "keeper-operation-run-" ^ Operation.Operation_id.to_string operation_id
 

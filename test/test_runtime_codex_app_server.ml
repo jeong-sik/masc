@@ -440,7 +440,7 @@ let fixture_account ?account_home () =
 (* The folders a full posture's shell may not read, for a fixture turn. The
    client never runs a shell here; the argv carries them. *)
 let fixture_full_shell_boundary =
-  { Runtime_codex_app_server.refused = [ "/fixture/refused" ]
+  { Runtime_codex_config.refused = [ "/fixture/refused" ]
   ; reopened = [ "/fixture/reopened" ]
   }
 ;;
@@ -451,7 +451,7 @@ let full_shell_boundary_of_posture = function
 ;;
 
 let run_fixture ?on_protocol_result ?account_home ?(worker_pool = false) ?isolated_home ?(dynamic_tools = []) ?model ?reasoning_effort
-    ?(thread = Runtime_codex_app_server.Persistent Runtime_codex_app_server.Start) ?(history = [])
+    ?(thread = Runtime_codex_config.Persistent Runtime_codex_config.Start) ?(history = [])
     ?(developer_context = []) ?developer_instructions ?context_window ?(cwd = "/tmp")
     ?(admission_timeout_s = 2.0)
     ?on_thread_ready ?on_thread_ready_delay_s ?on_turn_started_delay_s ?on_stream_event
@@ -479,7 +479,7 @@ let run_fixture ?on_protocol_result ?account_home ?(worker_pool = false) ?isolat
     else Domain_pool_ref.clear_for_tests ();
     let clock = Eio.Stdenv.clock env in
     let config =
-      { (Runtime_codex_app_server.default_config ()) with
+      { (Runtime_codex_config.default_config ()) with
         cli_path = path
       ; model
       ; isolated_home
@@ -539,12 +539,12 @@ let test_protocol_eof_after_turn_write () =
     [init_result; account_chatgpt; thread_result] (fun path ->
       let started = ref false and observations = ref [] in
       let accepted = function
-        | Error (Runtime_codex_app_server.Process_exited { turn_accepted; _ }) -> turn_accepted
-        | Error error -> fail (Runtime_codex_app_server.error_to_string error)
+        | Error (Runtime_codex_error.Process_exited { turn_accepted; _ }) -> turn_accepted
+        | Error error -> fail (Runtime_codex_error.error_to_string error)
         | Ok _ -> fail "expected EOF before turn acknowledgement" in
       let result = run_fixture path
         ~on_context_submission:(function
-          | Runtime_codex_app_server.Turn_start -> started := true
+          | Runtime_codex_wire.Turn_start -> started := true
           | Thread_start | Thread_resume | Thread_inject_items | Dynamic_tool_response -> ())
         ~on_protocol_result:(fun result -> observations := result :: !observations) in
       check bool "the complete request was sent" true !started;
@@ -561,7 +561,7 @@ let dispatch_request index step =
        "arguments", `Assoc ["step", `Int step]]])
 ;;
 
-let dispatch_tool ~execution_mode ~call_effect call : Runtime_codex_app_server.dynamic_tool =
+let dispatch_tool ~execution_mode ~call_effect call : Runtime_codex_turn.dynamic_tool =
   {name = "masc_probe"; description = "Dispatch fixture";
    input_schema = `Assoc ["type", `String "object"];
    loading = Runtime_official_client_tool.Upfront;
@@ -569,7 +569,7 @@ let dispatch_tool ~execution_mode ~call_effect call : Runtime_codex_app_server.d
    execution_mode; call_effect; call}
 ;;
 
-let tool_response content : Runtime_codex_app_server.dynamic_tool_result =
+let tool_response content : Runtime_codex_turn.dynamic_tool_result =
   {success = true; content; content_blocks = None; abort_turn = None; on_response_sent = None}
 ;;
 
@@ -600,7 +600,7 @@ let test_concurrent_tool_does_not_block_status () =
     (fun path ->
       before_fixture_terminal path 2;
       match run_fixture ~dynamic_tools:[tool] path with
-      | Error error -> fail (Runtime_codex_app_server.error_to_string error)
+      | Error error -> fail (Runtime_codex_error.error_to_string error)
       | Ok result ->
         check int "both calls settled" 2 result.dynamic_tool_calls;
         check (list string) "status releases the pending read" ["call-2"; "call-1"]
@@ -608,7 +608,7 @@ let test_concurrent_tool_does_not_block_status () =
 ;;
 
 let test_concurrent_tool_stops_keep_authoritative_outcome ~first ~second
-    ~(expected : Runtime_codex_app_server.host_stop option) () =
+    ~(expected : Runtime_codex_turn.host_stop option) () =
   let second_started, signal_second_started = Eio.Promise.create () in
   let first_written, signal_first_written = Eio.Promise.create () in
   let effects = ref [] and responses = ref [] in
@@ -645,7 +645,7 @@ let test_concurrent_tool_stops_keep_authoritative_outcome ~first ~second
         (List.rev !responses);
       match expected, actual with
       | None, Ok result -> check int "normal provider completion remains available" 2 result.dynamic_tool_calls
-      | Some expected, Error (Runtime_codex_app_server.Stopped_by_host actual) ->
+      | Some expected, Error (Runtime_codex_error.Stopped_by_host actual) ->
         (* This is the same consumer used by Keeper_codex_runtime's settled
            host-stop branch, rather than a test-only outcome projection. *)
         let consumed = Keeper_official_client_host.host_stop_result
@@ -661,17 +661,17 @@ let test_concurrent_tool_stops_keep_authoritative_outcome ~first ~second
            Ok {Runtime_agent.stop_reason = Yielded_to_durable_stimulus _; _} -> ()
          | _ -> fail "the actual Keeper consumer received the wrong authoritative outcome");
         check bool "the exact authoritative stop is preserved" true (actual = expected)
-      | _, Error error -> fail (Runtime_codex_app_server.error_to_string error)
+      | _, Error error -> fail (Runtime_codex_error.error_to_string error)
       | Some _, Ok _ -> fail "the provider completed instead of preserving the host outcome")
 ;;
 
 let test_concurrent_tool_stop_orderings () =
-  let deferred : Runtime_codex_app_server.host_stop =
+  let deferred : Runtime_codex_turn.host_stop =
     Terminal_tool_boundary {tool_name="masc_probe";outcome=Durable_stimulus_deferred} in
-  let completed : Runtime_codex_app_server.host_stop =
+  let completed : Runtime_codex_turn.host_stop =
     Terminal_tool_boundary {tool_name="masc_probe";outcome=Terminal_completed} in
   List.iter (fun effect_disposition ->
-    let failed : Runtime_codex_app_server.host_stop =
+    let failed : Runtime_codex_turn.host_stop =
       Terminal_tool_boundary {tool_name="masc_probe";outcome=Terminal_failed
         {failure_class=Tool_result.Runtime_failure;effect_disposition;
          detail=Keeper_terminal_effect_detail.Tool_failed
@@ -689,12 +689,12 @@ let test_concurrent_tool_stop_orderings () =
 ;;
 
 let outer_protocol_drain_scenarios () =
-  let open Runtime_codex_app_server in
-  let stops : Runtime_codex_app_server.host_stop list =
+  let open Runtime_codex_turn in let open Runtime_codex_error in
+  let stops : Runtime_codex_turn.host_stop list =
     [ Terminal_tool_boundary {tool_name="masc_probe";outcome=Terminal_completed}
     ; Terminal_tool_boundary {tool_name="masc_probe";outcome=Durable_stimulus_deferred} ]
     @ List.map (fun effect_disposition ->
-        Runtime_codex_app_server.Terminal_tool_boundary
+        Runtime_codex_turn.Terminal_tool_boundary
           {tool_name="masc_probe";outcome=Terminal_failed
             {failure_class=Tool_result.Runtime_failure;effect_disposition;
              detail=Keeper_terminal_effect_detail.Tool_failed
@@ -702,9 +702,9 @@ let outer_protocol_drain_scenarios () =
         [Tool_result.Proven_pre_effect; Proven_post_effect; Effect_outcome_unknown] in
   let failures =
     [ {|{"id":"unsupported-request","method":"fixture/unsupported","params":{}}|},
-      Runtime_codex_app_server.Unsupported_server_request "fixture/unsupported"
+      Runtime_codex_error.Unsupported_server_request "fixture/unsupported"
     ; {|{"id":99,"result":{}}|},
-      Runtime_codex_app_server.Protocol_error
+      Runtime_codex_error.Protocol_error
         {stage="turn";detail="received an unsolicited JSON-RPC response"} ] in
   List.concat_map (fun (failure, expected) ->
     List.map (fun stop -> failure, expected, stop) stops) failures
@@ -729,8 +729,8 @@ let run_outer_protocol_error_survives_tool_drain ~failure ~expected ~stop () =
        dispatch_request 1 1; agent_message_delta; failure]
       (fun path ->
         let on_stream_event = function
-          | Runtime_codex_app_server.Text_delta _ -> Eio.Promise.await started
-          | Runtime_codex_app_server.Tool_delivery_closed _ -> Eio.Promise.resolve signal_closed ()
+          | Runtime_codex_turn.Text_delta _ -> Eio.Promise.await started
+          | Runtime_codex_turn.Tool_delivery_closed _ -> Eio.Promise.resolve signal_closed ()
           | _ -> () in
         let result = run_fixture ~dynamic_tools:[tool] ~on_stream_event
           ~on_undelivered_tool_result:(fun receipt -> retained := receipt :: !retained; Ok ()) path in
@@ -739,7 +739,7 @@ let run_outer_protocol_error_survives_tool_drain ~failure ~expected ~stop () =
         (match !retained with
          | [receipt] ->
            check string "original identity retained once" "call-1"
-             receipt.Runtime_codex_app_server.call_id;
+             receipt.Runtime_codex_turn.call_id;
            check string "original bytes retained after protocol failure" "original-after-protocol-failure"
              Yojson.Safe.Util.(receipt.response |> member "result" |> member "contentItems"
                |> to_list |> List.hd |> member "text" |> to_string)
@@ -780,7 +780,7 @@ let test_serial_tool_fences_concurrent_calls () =
     (fun path ->
       before_fixture_terminal path 3;
       let on_stream_event = function
-        | Runtime_codex_app_server.Text_delta { delta; _ } ->
+        | Runtime_codex_turn.Text_delta { delta; _ } ->
           text_deltas := delta :: !text_deltas;
           (match !before_first_settlement with
            | Some _ -> ()
@@ -790,7 +790,7 @@ let test_serial_tool_fences_concurrent_calls () =
              Eio.Promise.resolve signal_release ())
         | _ -> () in
       match run_fixture ~dynamic_tools:[tool] ~on_stream_event path with
-      | Error error -> fail (Runtime_codex_app_server.error_to_string error)
+      | Error error -> fail (Runtime_codex_error.error_to_string error)
       | Ok _ ->
         check (option (list string)) "no successor has run before the first settles"
           (Some []) !before_first_settlement;
@@ -806,7 +806,7 @@ let test_fixture_exposes_stream_observer_failure () =
   with_fixture [init_result; account_chatgpt; thread_result; turn_result;
     agent_message_delta; item_completed; turn_completed] (fun path ->
     let on_stream_event = function
-      | Runtime_codex_app_server.Turn_started _ -> raise failure
+      | Runtime_codex_turn.Turn_started _ -> raise failure
       | Turn_finished _ -> finished := true
       | _ -> () in
     check_raises "fixture rethrows an isolated observer failure" failure
@@ -842,7 +842,7 @@ let test_keeper_names_the_git_author_of_the_turn () =
               wrapper
           with
           | Ok _ -> ()
-          | Error error -> fail (Runtime_codex_app_server.error_to_string error)))))
+          | Error error -> fail (Runtime_codex_error.error_to_string error)))))
 ;;
 
 let test_fixture_preserves_stream_observer_interrupt () =
@@ -851,7 +851,7 @@ let test_fixture_preserves_stream_observer_interrupt () =
     check_raises "stream observer interrupt leaves the runtime unchanged"
       Keeper_registry_types.Operator_interrupt
       (fun () -> ignore (run_fixture path ~on_stream_event:(function
-        | Runtime_codex_app_server.Turn_started _ -> raise Keeper_registry_types.Operator_interrupt
+        | Runtime_codex_turn.Turn_started _ -> raise Keeper_registry_types.Operator_interrupt
         | _ -> ()))))
 ;;
 
@@ -863,7 +863,7 @@ let test_fixture_preserves_stream_observer_cancellation () =
     item_completed; turn_completed] (fun path ->
     (try
        ignore (run_fixture path ~on_stream_event:(function
-         | Runtime_codex_app_server.Turn_started _ ->
+         | Runtime_codex_turn.Turn_started _ ->
            started := true;
            raise (Eio.Cancel.Cancelled reason)
          | Turn_finished _ -> finished := true
@@ -909,8 +909,8 @@ let run_undelivered_fixture ?(queued_effect = false) ?(provider_error = false) ?
               then "exit 0" else line) |> String.concat "\n"))
       end;
       let on_stream_event = function
-        | Runtime_codex_app_server.Text_delta _ -> Eio.Promise.await started
-        | Runtime_codex_app_server.Tool_delivery_closed _ -> Eio.Promise.resolve signal_closed ()
+        | Runtime_codex_turn.Text_delta _ -> Eio.Promise.await started
+        | Runtime_codex_turn.Tool_delivery_closed _ -> Eio.Promise.resolve signal_closed ()
         | _ -> () in
       let result = run_fixture ~dynamic_tools:[tool] ~on_stream_event
         ~on_undelivered_tool_result:retain path in
@@ -918,9 +918,9 @@ let run_undelivered_fixture ?(queued_effect = false) ?(provider_error = false) ?
       check int "effect is executed once" 1 !effects;
       match eof, provider_error, result with
       | false, false, Ok _ -> ()
-      | true, _, Error (Runtime_codex_app_server.Process_exited _) -> ()
+      | true, _, Error (Runtime_codex_error.Process_exited _) -> ()
       | false, true, Error _ -> ()
-      | _, _, Error error -> fail (Runtime_codex_app_server.error_to_string error)
+      | _, _, Error error -> fail (Runtime_codex_error.error_to_string error)
       | _, _, Ok _ -> fail "provider termination cannot claim a successful vendor turn")
 ;;
 
@@ -930,7 +930,7 @@ let test_ended_turn_retains_tool_result ~eof () =
     ~retain:(fun receipt -> retained := receipt :: !retained; Ok ()) ();
   match !retained with
   | [receipt] ->
-    check string "original call identity" "call-1" receipt.Runtime_codex_app_server.call_id;
+    check string "original call identity" "call-1" receipt.Runtime_codex_turn.call_id;
     let text = Yojson.Safe.Util.(receipt.response |> member "result" |> member "contentItems"
       |> to_list |> List.hd |> member "text" |> to_string) in
     check string "completed receipt survives the ended turn" "persisted-effect-receipt" text
@@ -951,7 +951,7 @@ let test_queued_effect_is_not_started_after_vendor_terminal () =
   run_undelivered_fixture ~queued_effect:true ~eof:false
     ~retain:(fun receipt -> retained := receipt :: !retained; Ok ()) ();
   check int "both executed and unattempted receipts survive" 2 (List.length !retained);
-  let queued = List.find (fun (receipt : Runtime_codex_app_server.undelivered_tool_result) ->
+  let queued = List.find (fun (receipt : Runtime_codex_turn.undelivered_tool_result) ->
     receipt.call_id = "call-2") !retained in
   check bool "queued effect is explicitly not executed" false
     Yojson.Safe.Util.(queued.response |> member "result" |> member "success" |> to_bool)
@@ -959,33 +959,33 @@ let test_queued_effect_is_not_started_after_vendor_terminal () =
 
 let test_dispatch_validation_is_process_free () =
   let config =
-    { (Runtime_codex_app_server.default_config ()) with cli_path = "" }
+    { (Runtime_codex_config.default_config ()) with cli_path = "" }
   in
   Eio_main.run (fun env ->
     match
       Runtime_codex_app_server.validate_turn
-        ~thread:(Runtime_codex_app_server.Persistent Runtime_codex_app_server.Start)
+        ~thread:(Runtime_codex_config.Persistent Runtime_codex_config.Start)
         ~cwd:Eio.Path.(Eio.Stdenv.fs env / "/tmp")
         config
         ~prompt:"fixture"
         ~images:[]
     with
-    | Error (Runtime_codex_app_server.Invalid_config "cli_path must not be empty") -> ()
-    | Error error -> fail (Runtime_codex_app_server.error_to_string error)
+    | Error (Runtime_codex_error.Invalid_config "cli_path must not be empty") -> ()
+    | Error error -> fail (Runtime_codex_error.error_to_string error)
     | Ok () -> fail "invalid deterministic client config passed admission")
 ;;
 
 let test_invalid_context_window_is_process_free () =
   Eio_main.run (fun env ->
     List.iter (fun tokens ->
-      let config = { (Runtime_codex_app_server.default_config ()) with
+      let config = { (Runtime_codex_config.default_config ()) with
         context_window = Some tokens } in
       match Runtime_codex_app_server.validate_turn
-        ~thread:(Runtime_codex_app_server.Persistent Runtime_codex_app_server.Start)
+        ~thread:(Runtime_codex_config.Persistent Runtime_codex_config.Start)
         ~cwd:Eio.Path.(Eio.Stdenv.fs env / "/tmp") config
         ~prompt:"fixture" ~images:[] with
-      | Error (Runtime_codex_app_server.Invalid_config "context_window must be positive") -> ()
-      | Error error -> fail (Runtime_codex_app_server.error_to_string error)
+      | Error (Runtime_codex_error.Invalid_config "context_window must be positive") -> ()
+      | Error error -> fail (Runtime_codex_error.error_to_string error)
       | Ok () -> fail "invalid context window reached dispatch") [0; -1])
 ;;
 
@@ -1008,7 +1008,7 @@ let test_dynamic_tool_callback ?(worker_pool = false) ?(content = "MASC_TOOL_RES
   let call_id = ref None in
   let arguments = ref `Null in
   let stream_events = ref [] in
-  let tool : Runtime_codex_app_server.dynamic_tool =
+  let tool : Runtime_codex_turn.dynamic_tool =
     { name = "masc_probe"
     ; description = "Return a deterministic fixture marker"
     ; input_schema =
@@ -1050,13 +1050,13 @@ let test_dynamic_tool_callback ?(worker_pool = false) ?(content = "MASC_TOOL_RES
            ~dynamic_tools:[ tool ]
            ~on_stream_event:(fun event ->
              (match event with
-              | Runtime_codex_app_server.Dynamic_tool_finished _ ->
+              | Runtime_codex_turn.Dynamic_tool_finished _ ->
                 check int "settled worker has not written its buffered result" 0 !response_writes
               | _ -> ());
              stream_events := event :: !stream_events)
            path
        with
-       | Error error -> fail (Runtime_codex_app_server.error_to_string error)
+       | Error error -> fail (Runtime_codex_error.error_to_string error)
        | Ok result ->
          check int "only the exact projectable response records its complete write" expected_writes !response_writes;
          check int "measured tool calls" 1 result.dynamic_tool_calls;
@@ -1065,7 +1065,7 @@ let test_dynamic_tool_callback ?(worker_pool = false) ?(content = "MASC_TOOL_RES
            "arguments"
            {|{"marker":"from-codex"}|}
            (Yojson.Safe.to_string !arguments);
-         let open Runtime_codex_app_server in
+         let open Runtime_codex_turn in
          (match List.rev !stream_events with
           | [ Turn_started { turn_id = "turn-1"; model = "gpt-fixture" }
             ; Text_delta { item_id = Some "message-1"; delta = "MASC_" }
@@ -1101,7 +1101,7 @@ let test_buffered_response_observer_interrupt_keeps_typed_cause () =
     let outcome =
       try `Returned (run_fixture ~dynamic_tools:[tool]
         ~on_stream_event:(function
-          | Runtime_codex_app_server.Dynamic_tool_finished _ ->
+          | Runtime_codex_turn.Dynamic_tool_finished _ ->
             check int "buffered worker has not physically written its response" 0 !response_writes;
             worker_settled := true
           | _ -> ())
@@ -1111,7 +1111,7 @@ let test_buffered_response_observer_interrupt_keeps_typed_cause () =
      | `Raised exn -> check bool "operator interrupt remains typed through physical response settlement"
          true (Keeper_registry_types.is_operator_interrupt exn)
      | `Returned (Error error) -> failf "post-write interrupt became a transport failure: %s"
-         (Runtime_codex_app_server.error_to_string error)
+         (Runtime_codex_error.error_to_string error)
      | `Returned (Ok _) -> fail "response observer operator interrupt disappeared");
     check int "the original effect executes once" 1 !effects;
     check int "one complete physical write invokes the interrupting observer" 1 !response_writes;
@@ -1147,10 +1147,10 @@ let test_native_command_events_stay_distinct_from_dynamic_tools () =
            ~on_stream_event:(fun event -> stream_events := event :: !stream_events)
            path
        with
-       | Error error -> fail (Runtime_codex_app_server.error_to_string error)
+       | Error error -> fail (Runtime_codex_error.error_to_string error)
        | Ok result ->
          check int "no MASC dynamic calls" 0 result.dynamic_tool_calls;
-         let open Runtime_codex_app_server in
+         let open Runtime_codex_turn in
          match List.rev !stream_events with
          | [ Turn_started { turn_id = "turn-1"; model = "gpt-fixture" }
            ; Native_tool_started
@@ -1194,7 +1194,7 @@ let test_turn_returns_before_a_background_child_releases_the_pipes () =
     (fun path ->
        let started = Unix.gettimeofday () in
        match run_fixture path with
-       | Error error -> fail (Runtime_codex_app_server.error_to_string error)
+       | Error error -> fail (Runtime_codex_error.error_to_string error)
        | Ok result ->
          let elapsed = Unix.gettimeofday () -. started in
          check int "no MASC dynamic calls" 0 result.dynamic_tool_calls;
@@ -1206,7 +1206,7 @@ let test_turn_returns_before_a_background_child_releases_the_pipes () =
 
 let test_dynamic_tool_abort_stops_the_provider_loop () =
   let response_writes = ref 0 in
-  let tool : Runtime_codex_app_server.dynamic_tool =
+  let tool : Runtime_codex_turn.dynamic_tool =
     { name = "masc_probe"
     ; description = "Abort the provider loop"
     ; input_schema = `Assoc [ "type", `String "object" ]
@@ -1232,16 +1232,16 @@ let test_dynamic_tool_abort_stops_the_provider_loop () =
     (fun path ->
       match run_fixture ~dynamic_tools:[ tool ] path with
       | Error
-          (Runtime_codex_app_server.Stopped_by_host
+          (Runtime_codex_error.Stopped_by_host
             (Terminal_tool_boundary { tool_name; _ })) ->
         check int "host stop follows complete response write" 1 !response_writes;
         check string "tool" "masc_probe" tool_name
-      | Error error -> fail (Runtime_codex_app_server.error_to_string error)
+      | Error error -> fail (Runtime_codex_error.error_to_string error)
       | Ok _ -> fail "dynamic tool abort did not stop the Codex turn")
 ;;
 
 let test_context_error_records_prior_tool_effect () =
-  let tool : Runtime_codex_app_server.dynamic_tool =
+  let tool : Runtime_codex_turn.dynamic_tool =
     { name = "masc_probe"
     ; description = "Record one deterministic tool effect"
     ; input_schema = `Assoc [ "type", `String "object" ]
@@ -1251,7 +1251,7 @@ let test_context_error_records_prior_tool_effect () =
     ; call_effect = Agent_core.Tool.(Always Effect_possible)
     ; call =
         (fun ~call_id:_ _ ->
-          { Runtime_codex_app_server.success = true
+          { Runtime_codex_turn.success = true
           ; content = "effect applied"
           ; content_blocks = None; abort_turn = None; on_response_sent = None
           })
@@ -1271,10 +1271,10 @@ let test_context_error_records_prior_tool_effect () =
     (fun path ->
        match run_fixture ~dynamic_tools:[ tool ] path with
        | Error
-           (Runtime_codex_app_server.Context_window_exceeded
+           (Runtime_codex_error.Context_window_exceeded
               { message = "context is full"; tool_effect_attempted = true }) ->
          ()
-       | Error error -> fail (Runtime_codex_app_server.error_to_string error)
+       | Error error -> fail (Runtime_codex_error.error_to_string error)
        | Ok _ -> fail "context overflow after a tool effect was not reported")
 ;;
 
@@ -1287,7 +1287,7 @@ let test_read_only_overflow_contract () =
   in
   List.iter (fun terminal ->
     List.iter (fun (call_effect, expected) ->
-      let tool : Runtime_codex_app_server.dynamic_tool =
+      let tool : Runtime_codex_turn.dynamic_tool =
         { name = "masc_probe"; description = "Declared effect fixture"
         ; input_schema = `Assoc [ "type", `String "object" ]
         ; loading = Runtime_official_client_tool.On_demand
@@ -1301,9 +1301,9 @@ let test_read_only_overflow_contract () =
       with_fixture
         [ init_result; account_chatgpt; thread_result; turn_result; tool_call_request; terminal ]
         (fun path -> match run_fixture ~dynamic_tools:[tool] path with
-         | Error (Runtime_codex_app_server.Context_window_exceeded {tool_effect_attempted; _}) ->
+         | Error (Runtime_codex_error.Context_window_exceeded {tool_effect_attempted; _}) ->
            check bool "effect contract reaches both terminal forms" expected tool_effect_attempted
-         | Error error -> fail (Runtime_codex_app_server.error_to_string error)
+         | Error error -> fail (Runtime_codex_error.error_to_string error)
          | Ok _ -> fail "overflow unexpectedly succeeded"))
       [ Agent_core.Tool.Read_only, false; Agent_core.Tool.Effect_possible, true ])
     [ completed_failure; notification_failure
@@ -1315,7 +1315,7 @@ let test_native_effect_before_overflow () =
   let overflow =
     {|{"method":"error","params":{"threadId":"thread-1","turnId":"turn-1","willRetry":false,"error":{"message":"context is full","codexErrorInfo":"contextWindowExceeded"}}}|}
   in
-  let read : Runtime_codex_app_server.dynamic_tool =
+  let read : Runtime_codex_turn.dynamic_tool =
     { name = "masc_probe"; description = "Read before a native action"
     ; input_schema = `Assoc ["type", `String "object"]
     ; loading = Runtime_official_client_tool.On_demand
@@ -1334,9 +1334,9 @@ let test_native_effect_before_overflow () =
       with_fixture
         [init_result; account_chatgpt; thread_result; turn_result; tool_call_request; item; overflow]
         (fun path -> match run_fixture ~dynamic_tools:[read] path with
-         | Error (Runtime_codex_app_server.Context_window_exceeded {tool_effect_attempted; _}) ->
+         | Error (Runtime_codex_error.Context_window_exceeded {tool_effect_attempted; _}) ->
            check bool (method_ ^ " " ^ kind ^ " effect boundary") expected tool_effect_attempted
-         | Error error -> fail (Runtime_codex_app_server.error_to_string error)
+         | Error error -> fail (Runtime_codex_error.error_to_string error)
          | Ok _ -> fail "overflow unexpectedly succeeded"))
       [ "commandExecution", true; "collabAgentToolCall", true;
         "imageGeneration", true; "futureToolItem", true;
@@ -1355,20 +1355,20 @@ let test_completed_compaction_has_a_typed_event () =
     ; item "item/started"; item "item/completed"; item_completed; turn_completed ]
     (fun path ->
       match run_fixture ~on_stream_event:(fun event -> events := event :: !events) path with
-      | Error error -> fail (Runtime_codex_app_server.error_to_string error)
+      | Error error -> fail (Runtime_codex_error.error_to_string error)
       | Ok _ ->
         check int "only completion emits the compaction witness" 1
           (List.length (List.filter (function
-            | Runtime_codex_app_server.Compaction_observed -> true
+            | Runtime_codex_turn.Compaction_observed -> true
             | _ -> false) !events));
         check int "compaction is not classified as a native tool effect" 0
           (List.length (List.filter (function
-            | Runtime_codex_app_server.Native_tool_started _ | Native_tool_finished _ -> true
+            | Runtime_codex_turn.Native_tool_started _ | Native_tool_finished _ -> true
             | _ -> false) !events)))
 ;;
 
 let test_prompt_char_count () =
-  let count = Runtime_codex_app_server.prompt_char_count in
+  let count = Runtime_codex_turn.prompt_char_count in
   List.iter (fun (label, input, expected) ->
     match count input with
     | Ok actual -> check int label expected actual
@@ -1398,7 +1398,7 @@ let test_prompt_char_count () =
 ;;
 
 let test_rpc_input_capacity_data () =
-  let module C = Runtime_codex_app_server in
+  let module Runtime_codex_error = Runtime_codex_error in
   let fields = ["input_error_code", `String "input_too_large";
     "max_chars", `Int 17; "actual_chars", `Int 23] in
   let cases =
@@ -1416,39 +1416,39 @@ let test_rpc_input_capacity_data () =
     let wire = Yojson.Safe.to_string (`Assoc ["id", `Int 4; "error", `Assoc error_fields]) in
     with_fixture [init_result; account_chatgpt; thread_result; wire] (fun path ->
       match run_fixture path with
-      | Error (C.Rpc_error {method_; code; message = actual_message; data = actual_data} as error) ->
+      | Error (Runtime_codex_error.Rpc_error {method_; code; message = actual_message; data = actual_data} as error) ->
         check string (label ^ " method") "turn/start" method_;
         check (option int) (label ^ " code") (Some (-32602)) code;
         check string (label ^ " message") message actual_message;
         check (option string) (label ^ " data preserved")
           (Option.map Yojson.Safe.to_string data) (Option.map Yojson.Safe.to_string actual_data);
-        check bool (label ^ " typed capacity") expected (Option.is_some (C.input_capacity_refusal error));
+        check bool (label ^ " typed capacity") expected (Option.is_some (Runtime_codex_error.input_capacity_refusal error));
         if expected then (
-          let capacity = Option.get (C.input_capacity_refusal error) in
+          let capacity = Option.get (Runtime_codex_error.input_capacity_refusal error) in
           check int "server actual count" 23 capacity.actual_chars;
           check int "server limit, not a baked-in cap" 17 capacity.max_chars;
           List.iter (fun (method_, code) ->
             check bool "other RPC failures do not authorize narrowing" false
-              (Option.is_some (C.input_capacity_refusal
-                (C.Rpc_error {method_; code; message; data}))))
+              (Option.is_some (Runtime_codex_error.input_capacity_refusal
+                (Runtime_codex_error.Rpc_error {method_; code; message; data}))))
             ["thread/start", Some (-32602); "turn/start", Some (-32603);
              "turn/start", None])
-      | Error error -> fail (C.error_to_string error)
+      | Error error -> fail (Runtime_codex_error.error_to_string error)
       | Ok _ -> fail (label ^ " unexpectedly completed"))) cases;
   let data = `Assoc (("input_error_code", `String "input_too_large") :: fields) in
   let message = "Input exceeds the maximum length of 1048576 characters." in
   check bool "duplicate discriminator cannot authorize narrowing" false
-    (Option.is_some (C.input_capacity_refusal
-      (C.Rpc_error {method_ = "turn/start"; code = Some (-32602); message;
+    (Option.is_some (Runtime_codex_error.input_capacity_refusal
+      (Runtime_codex_error.Rpc_error {method_ = "turn/start"; code = Some (-32602); message;
                     data = Some data})));
   let wire = Yojson.Safe.to_string (`Assoc ["id", `Int 4; "error", `Assoc
     ["code", `Int (-32602); "message", `String message; "data", data]]) in
   with_fixture [init_result; account_chatgpt; thread_result; wire] (fun path ->
     match run_fixture path with
-    | Error (C.Protocol_error _ as error) ->
+    | Error (Runtime_codex_error.Protocol_error _ as error) ->
       check bool "duplicate wire keys are rejected before RPC classification" false
-        (Option.is_some (C.input_capacity_refusal error))
-    | Error error -> fail (C.error_to_string error)
+        (Option.is_some (Runtime_codex_error.input_capacity_refusal error))
+    | Error error -> fail (Runtime_codex_error.error_to_string error)
     | Ok _ -> fail "duplicate wire keys unexpectedly accepted")
 ;;
 
@@ -1465,9 +1465,9 @@ let test_developer_context_preserves_authority_and_history () =
           match run_fixture ~thread
             ~developer_instructions:"stable policy"
             ~developer_context:["current fact"]
-            ~history:[{ Runtime_codex_app_server.role = User; text = "prior history" }]
+            ~history:[{ Runtime_codex_turn.role = User; text = "prior history" }]
             ~prompt:"current question" path with
-          | Error error -> fail (Runtime_codex_app_server.error_to_string error)
+          | Error error -> fail (Runtime_codex_error.error_to_string error)
           | Ok _ ->
               let requests = Masc_test_deps.read_file capture_path
                 |> String.split_on_char '\n'
@@ -1477,18 +1477,18 @@ let test_developer_context_preserves_authority_and_history () =
               let request method_ = List.find (fun j -> member "method" j = `String method_) requests
                 |> member "params" in
               let thread_method = match thread with
-                | Runtime_codex_app_server.Ephemeral | Persistent Start -> "thread/start"
+                | Runtime_codex_config.Ephemeral | Persistent Start -> "thread/start"
                 | Persistent (Resume _) -> "thread/resume" in
               check string "stable policy remains separate" "stable policy"
                 (request thread_method |> member "developerInstructions" |> to_string);
               check string "only a resume asks Codex to leave the past turns out"
                 (match thread with
-                 | Runtime_codex_app_server.Ephemeral | Persistent Start -> "null"
+                 | Runtime_codex_config.Ephemeral | Persistent Start -> "null"
                  | Persistent (Resume _) -> "true")
                 (Yojson.Safe.to_string (request thread_method |> member "excludeTurns"));
               check string "only an ephemeral start asks Codex to keep nothing on disk"
                 (match thread with
-                 | Runtime_codex_app_server.Ephemeral -> "true"
+                 | Runtime_codex_config.Ephemeral -> "true"
                  | Persistent Start -> "false"
                  | Persistent (Resume _) -> "null")
                 (Yojson.Safe.to_string (request thread_method |> member "ephemeral"));
@@ -1500,7 +1500,7 @@ let test_developer_context_preserves_authority_and_history () =
                 (last |> member "content" |> to_list |> List.hd |> member "text" |> to_string);
               check string "user prompt unchanged" "current question"
                 (request "turn/start" |> member "input" |> to_list |> List.hd |> member "text" |> to_string))))
-    [ Runtime_codex_app_server.Ephemeral, ["user"; "developer"]
+    [ Runtime_codex_config.Ephemeral, ["user"; "developer"]
     ; Persistent Start, ["user"; "developer"]
     ; Persistent (Resume { thread_id = "thread-1" }), ["developer"] ]
 ;;
@@ -1519,12 +1519,12 @@ let test_history_is_injected_before_turn () =
     ]
     (fun path ->
        let history =
-         [ { Runtime_codex_app_server.role = User; text = "previous user" }
-         ; { Runtime_codex_app_server.role = Assistant; text = "previous assistant" }
+         [ { Runtime_codex_turn.role = User; text = "previous user" }
+         ; { Runtime_codex_turn.role = Assistant; text = "previous assistant" }
          ]
        in
        match run_fixture ~history path with
-       | Error error -> fail (Runtime_codex_app_server.error_to_string error)
+       | Error error -> fail (Runtime_codex_error.error_to_string error)
        | Ok result -> check string "text" "MASC_SUBSCRIPTION_OK" result.text)
 ;;
 
@@ -1549,12 +1549,12 @@ let test_image_reaches_the_turn_input () =
         ]
         (fun path ->
           let image =
-            { Runtime_codex_app_server.media_type = "image/png"
+            { Runtime_codex_turn.media_type = "image/png"
             ; base64_data = "aGVsbG8="
             }
           in
           match run_fixture ~images:[ image ] path with
-          | Error error -> fail (Runtime_codex_app_server.error_to_string error)
+          | Error error -> fail (Runtime_codex_error.error_to_string error)
           | Ok _ ->
             let input =
               Masc_test_deps.read_file capture_path
@@ -1587,24 +1587,24 @@ let test_image_reaches_the_turn_input () =
 let test_unsupported_image_media_type_is_rejected ?(media_type="image/tiff") ?(base64_data="AAAA") ?(expected="image/tiff") () =
   Eio_main.run (fun env ->
     let config =
-      { (Runtime_codex_app_server.default_config ()) with cli_path = "/bin/true" }
+      { (Runtime_codex_config.default_config ()) with cli_path = "/bin/true" }
     in
     let image =
-      { Runtime_codex_app_server.media_type; base64_data }
+      { Runtime_codex_turn.media_type; base64_data }
     in
     match
       Runtime_codex_app_server.validate_turn
-        ~thread:(Runtime_codex_app_server.Persistent Runtime_codex_app_server.Start)
+        ~thread:(Runtime_codex_config.Persistent Runtime_codex_config.Start)
         ~cwd:Eio.Path.(Eio.Stdenv.fs env / "/tmp")
         config
         ~prompt:"x"
         ~images:[ image ]
     with
     | Ok () -> fail "an unsupported media type must not validate"
-    | Error (Runtime_codex_app_server.Invalid_config detail) ->
+    | Error (Runtime_codex_error.Invalid_config detail) ->
       check bool "names the media type" true
         (String_util.contains_substring detail expected)
-    | Error other -> fail (Runtime_codex_app_server.error_to_string other))
+    | Error other -> fail (Runtime_codex_error.error_to_string other))
 ;;
 
 let test_chatgpt_subscription_turn () =
@@ -1612,19 +1612,19 @@ let test_chatgpt_subscription_turn () =
     [ init_result; account_chatgpt; thread_result; turn_result; item_completed; turn_completed ]
     (fun path ->
       match run_fixture path with
-      | Error error -> fail (Runtime_codex_app_server.error_to_string error)
+      | Error error -> fail (Runtime_codex_error.error_to_string error)
       | Ok result ->
         check string "text" "MASC_SUBSCRIPTION_OK" result.text;
         check string "thread" "thread-1" result.thread_id;
         check string "turn" "turn-1" result.turn_id;
         check string "model" "gpt-fixture" result.model;
-        check (option string) "plan" (Some "pro") (match result.subscription with Runtime_codex_app_server.Chatgpt { plan_type; _ } -> Some plan_type | _ -> None);
+        check (option string) "plan" (Some "pro") (match result.subscription with Runtime_codex_config.Chatgpt { plan_type; _ } -> Some plan_type | _ -> None);
         check bool "new thread" false result.resumed)
 ;;
 
 let token_usage =
   testable
-    (fun fmt (usage : Runtime_codex_app_server.token_usage) ->
+    (fun fmt (usage : Runtime_codex_turn.token_usage) ->
        Format.fprintf
          fmt
          "input=%d cached=%d cache_write=%s output=%d reasoning=%d total=%d"
@@ -1639,7 +1639,7 @@ let token_usage =
     ( = )
 ;;
 
-let fixture_last_usage : Runtime_codex_app_server.token_usage =
+let fixture_last_usage : Runtime_codex_turn.token_usage =
   { input_tokens = 1200
   ; cached_input_tokens = 1000
   ; cache_write_input_tokens = Some 0
@@ -1649,7 +1649,7 @@ let fixture_last_usage : Runtime_codex_app_server.token_usage =
   }
 ;;
 
-let fixture_thread_total : Runtime_codex_app_server.token_usage =
+let fixture_thread_total : Runtime_codex_turn.token_usage =
   { input_tokens = 9000
   ; cached_input_tokens = 8000
   ; cache_write_input_tokens = Some 0
@@ -1675,16 +1675,16 @@ let test_token_usage_of_this_turn_reaches_the_result () =
     ]
     (fun path ->
       match run_fixture path with
-      | Error error -> fail (Runtime_codex_app_server.error_to_string error)
+      | Error error -> fail (Runtime_codex_error.error_to_string error)
       | Ok result ->
         (match result.usage with
          | Some
-             (Runtime_codex_app_server.Thread_count
-               { last = Runtime_codex_app_server.Request_usage last; thread_total }) ->
+             (Runtime_codex_turn.Thread_count
+               { last = Runtime_codex_turn.Request_usage last; thread_total }) ->
            check token_usage "last breakdown" fixture_last_usage last;
            check token_usage "thread total" fixture_thread_total thread_total
-         | Some (Runtime_codex_app_server.Thread_count { last = Runtime_codex_app_server.Context_estimate _; _ })
-         | Some Runtime_codex_app_server.Thread_count_replaced
+         | Some (Runtime_codex_turn.Thread_count { last = Runtime_codex_turn.Context_estimate _; _ })
+         | Some Runtime_codex_turn.Thread_count_replaced
          | None -> fail "the turn's request frame was not kept as its count");
         check (option int) "the frame's model window" (Some 272000)
           result.model_context_window;
@@ -1709,16 +1709,16 @@ let test_cache_write_stays_unreported_unless_the_frame_sends_it () =
          ]
          (fun path ->
             match run_fixture path with
-            | Error error -> fail (Runtime_codex_app_server.error_to_string error)
+            | Error error -> fail (Runtime_codex_error.error_to_string error)
             | Ok result ->
               (match result.usage with
                | Some
-                   (Runtime_codex_app_server.Thread_count
-                     { last = Runtime_codex_app_server.Request_usage last; thread_total }) ->
+                   (Runtime_codex_turn.Thread_count
+                     { last = Runtime_codex_turn.Request_usage last; thread_total }) ->
                  check token_usage (label ^ ": last breakdown") expected_last last;
                  check token_usage (label ^ ": thread total") expected_thread_total thread_total
-               | Some (Runtime_codex_app_server.Thread_count { last = Runtime_codex_app_server.Context_estimate _; _ })
-               | Some Runtime_codex_app_server.Thread_count_replaced
+               | Some (Runtime_codex_turn.Thread_count { last = Runtime_codex_turn.Context_estimate _; _ })
+               | Some Runtime_codex_turn.Thread_count_replaced
                | None -> fail (label ^ ": the turn's request frame was not kept as its count"))))
     [ ( "no cacheWriteInputTokens"
       , unreported_cache_write_token_usage_updated
@@ -1747,7 +1747,7 @@ let test_token_usage_of_another_turn_is_not_ours () =
     ]
     (fun path ->
       match run_fixture path with
-      | Error error -> fail (Runtime_codex_app_server.error_to_string error)
+      | Error error -> fail (Runtime_codex_error.error_to_string error)
       | Ok result ->
         check bool "foreign frame ignored" true (Option.is_none result.usage))
 ;;
@@ -1757,7 +1757,7 @@ let test_turn_without_token_usage_reports_none () =
     [ init_result; account_chatgpt; thread_result; turn_result; item_completed; turn_completed ]
     (fun path ->
       match run_fixture path with
-      | Error error -> fail (Runtime_codex_app_server.error_to_string error)
+      | Error error -> fail (Runtime_codex_error.error_to_string error)
       | Ok result -> check bool "no frame, no count" true (Option.is_none result.usage))
 ;;
 
@@ -1777,18 +1777,18 @@ let test_a_compaction_estimate_is_occupancy_not_a_request () =
     ]
     (fun path ->
       match run_fixture path with
-      | Error error -> fail (Runtime_codex_app_server.error_to_string error)
+      | Error error -> fail (Runtime_codex_error.error_to_string error)
       | Ok result ->
         (match result.usage with
          | Some
-             (Runtime_codex_app_server.Thread_count
-               { last = Runtime_codex_app_server.Context_estimate { estimated_tokens }
+             (Runtime_codex_turn.Thread_count
+               { last = Runtime_codex_turn.Context_estimate { estimated_tokens }
                ; thread_total
                }) ->
            check int "the estimate is kept" 45000 estimated_tokens;
            check token_usage "the thread count did not move" fixture_thread_total thread_total
-         | Some (Runtime_codex_app_server.Thread_count { last = Runtime_codex_app_server.Request_usage _; _ })
-         | Some Runtime_codex_app_server.Thread_count_replaced
+         | Some (Runtime_codex_turn.Thread_count { last = Runtime_codex_turn.Request_usage _; _ })
+         | Some Runtime_codex_turn.Thread_count_replaced
          | None -> fail "a compaction estimate was read as a request"))
 ;;
 
@@ -1809,16 +1809,16 @@ let test_a_context_window_fill_replaces_the_turns_count () =
     ]
     (fun path ->
       match run_fixture path with
-      | Error error -> fail (Runtime_codex_app_server.error_to_string error)
+      | Error error -> fail (Runtime_codex_error.error_to_string error)
       | Ok result ->
         (match result.usage with
-         | Some Runtime_codex_app_server.Thread_count_replaced -> ()
-         | Some (Runtime_codex_app_server.Thread_count _) | None ->
+         | Some Runtime_codex_turn.Thread_count_replaced -> ()
+         | Some (Runtime_codex_turn.Thread_count _) | None ->
            fail "a count read after a fill stood for the turn"))
 ;;
 
 let test_frame_shapes_parse_by_their_counts () =
-  let usage ~input ~cached ~output ~total : Runtime_codex_app_server.token_usage =
+  let usage ~input ~cached ~output ~total : Runtime_codex_turn.token_usage =
     { input_tokens = input
     ; cached_input_tokens = cached
     ; cache_write_input_tokens = Some 0
@@ -1829,25 +1829,25 @@ let test_frame_shapes_parse_by_their_counts () =
   in
   let request = usage ~input:1200 ~cached:0 ~output:80 ~total:1280 in
   let label = function
-    | Runtime_codex_app_server.Counted { last = Runtime_codex_app_server.Request_usage _; _ } -> "request"
-    | Runtime_codex_app_server.Counted { last = Runtime_codex_app_server.Context_estimate _; _ } -> "estimate"
-    | Runtime_codex_app_server.Context_window_filled _ -> "fill"
+    | Runtime_codex_turn.Counted { last = Runtime_codex_turn.Request_usage _; _ } -> "request"
+    | Runtime_codex_turn.Counted { last = Runtime_codex_turn.Context_estimate _; _ } -> "estimate"
+    | Runtime_codex_turn.Context_window_filled _ -> "fill"
   in
   check string "an uncached request is a request" "request"
-    (label (Runtime_codex_app_server.frame_usage_of_breakdowns ~last:request ~thread_total:request));
+    (label (Runtime_codex_turn.frame_usage_of_breakdowns ~last:request ~thread_total:request));
   check string "a thread with nothing counted yet is a count, not a fill" "request"
     (label
-       (Runtime_codex_app_server.frame_usage_of_breakdowns
+       (Runtime_codex_turn.frame_usage_of_breakdowns
           ~last:(usage ~input:0 ~cached:0 ~output:0 ~total:0)
           ~thread_total:(usage ~input:0 ~cached:0 ~output:0 ~total:0)));
   check string "only a total in last is an estimate" "estimate"
     (label
-       (Runtime_codex_app_server.frame_usage_of_breakdowns
+       (Runtime_codex_turn.frame_usage_of_breakdowns
           ~last:(usage ~input:0 ~cached:0 ~output:0 ~total:45000)
           ~thread_total:request));
   check string "only a total in the thread count is a fill" "fill"
     (label
-       (Runtime_codex_app_server.frame_usage_of_breakdowns
+       (Runtime_codex_turn.frame_usage_of_breakdowns
           ~last:(usage ~input:0 ~cached:0 ~output:0 ~total:262300)
           ~thread_total:(usage ~input:0 ~cached:0 ~output:0 ~total:272000)))
 ;;
@@ -1864,9 +1864,9 @@ let test_truncated_token_usage_of_this_turn_fails_closed () =
     ]
     (fun path ->
       match run_fixture path with
-      | Error (Runtime_codex_app_server.Protocol_error { stage; _ }) ->
+      | Error (Runtime_codex_error.Protocol_error { stage; _ }) ->
         check string "stage" "thread/tokenUsage/updated" stage
-      | Error error -> fail (Runtime_codex_app_server.error_to_string error)
+      | Error error -> fail (Runtime_codex_error.error_to_string error)
       | Ok _ -> fail "a half-read breakdown was admitted")
 ;;
 
@@ -1884,9 +1884,9 @@ let test_a_breakdown_whose_counts_do_not_nest_fails_closed () =
          ]
          (fun path ->
             match run_fixture path with
-            | Error (Runtime_codex_app_server.Protocol_error { stage; _ }) ->
+            | Error (Runtime_codex_error.Protocol_error { stage; _ }) ->
               check string label "thread/tokenUsage/updated" stage
-            | Error error -> fail (Runtime_codex_app_server.error_to_string error)
+            | Error error -> fail (Runtime_codex_error.error_to_string error)
             | Ok _ -> fail (label ^ " was admitted")))
     [ "an estimate with cached input", estimate_with_cached_input_token_usage_updated
     ; "more reasoning than output", reasoning_over_output_token_usage_updated
@@ -1915,11 +1915,11 @@ let test_prompt_transmission_boundary ?(worker_pool = false) () =
                 item_completed; turn_completed ] in
   with_fixture ~close_before_turn:true lines (fun path ->
     (match run_fixture ~prompt:(String.make 1_100_000 'x') ~on_prompt_sent:report path with
-     | Error (Runtime_codex_app_server.Turn_input_write_failed _ as error) ->
+     | Error (Runtime_codex_error.Turn_input_write_failed _ as error) ->
        check bool "write interruption retains transport recovery phase" true
          (Keeper_codex_runtime.For_testing.session_failure_of_client_error error
           = Keeper_official_client_session_store.(Recovery Transport_interrupted))
-     | Error error -> fail (Runtime_codex_app_server.error_to_string error)
+     | Error error -> fail (Runtime_codex_error.error_to_string error)
      | Ok _ -> fail "incomplete turn input completed");
     check int "incomplete write emits no input" 0 !sent);
   let captured = Filename.temp_file "codex-transmitted-input-" ".jsonl" in
@@ -1950,15 +1950,15 @@ let test_prompt_transmission_boundary ?(worker_pool = false) () =
     (fun path ->
       (match run_fixture ~on_prompt_sent:report path with
        | Error
-           (Runtime_codex_app_server.Turn_failed
+           (Runtime_codex_error.Turn_failed
               { detail = "fixture provider rejection"; codex_error_info = None; _ }) -> ()
-       | Error error -> fail (Runtime_codex_app_server.error_to_string error)
+       | Error error -> fail (Runtime_codex_error.error_to_string error)
        | Ok _ -> fail "provider rejection became success");
       check int "provider rejection keeps transmitted evidence" 2 !sent);
   with_fixture lines (fun path ->
     match run_fixture ~on_prompt_sent:(fun () -> failwith "fixture observer failure") path with
-    | Error (Runtime_codex_app_server.Protocol_error { stage = "prompt sent callback"; _ }) -> ()
-    | Error error -> fail (Runtime_codex_app_server.error_to_string error)
+    | Error (Runtime_codex_error.Protocol_error { stage = "prompt sent callback"; _ }) -> ()
+    | Error error -> fail (Runtime_codex_error.error_to_string error)
     | Ok _ -> fail "observation failure silently continued")
 ;;
 
@@ -1992,21 +1992,21 @@ let test_stalled_turn_write_is_not_a_pre_turn_timeout () =
             path
         in
         match result with
-        | Error (Runtime_codex_app_server.Turn_input_write_failed _ as error) ->
+        | Error (Runtime_codex_error.Turn_input_write_failed _ as error) ->
           check bool "stalled write keeps the transport-uncertain phase" true
             (Keeper_codex_runtime.For_testing.session_failure_of_client_error error
              = Keeper_official_client_session_store.(Recovery Transport_interrupted))
-        | Error (Runtime_codex_app_server.Timeout { seconds; _ } as error) ->
+        | Error (Runtime_codex_error.Timeout { seconds; _ } as error) ->
           fail (Printf.sprintf "stalled write surfaced as a %.3fs timeout: %s" seconds
-                  (Runtime_codex_app_server.error_to_string error))
-        | Error error -> fail (Runtime_codex_app_server.error_to_string error)
+                  (Runtime_codex_error.error_to_string error))
+        | Error error -> fail (Runtime_codex_error.error_to_string error)
         | Ok _ -> fail "stalled turn input completed");
     (* [head -c] leaves exactly [partial_read_bytes] bytes iff the client
        wrote at least that far; a pre-write failure leaves an empty file. *)
     check int "turn/start was partially written before the stall" partial_read_bytes
       (Unix.stat partial_capture_path).Unix.st_size;
     check bool "stalled turn write is never reported as a submission" false
-      (List.mem Runtime_codex_app_server.Turn_start !reported))
+      (List.mem Runtime_codex_wire.Turn_start !reported))
 ;;
 
 (* The turn/start submission catch re-raises [Eio.Time.Timeout] unchanged:
@@ -2024,7 +2024,7 @@ let test_turn_start_eio_timeout_keeps_its_identity () =
         let result =
           run_fixture
             ~on_context_submission:(fun method_ ->
-              if method_ = Runtime_codex_app_server.Turn_start
+              if method_ = Runtime_codex_wire.Turn_start
               then raise Eio.Time.Timeout)
             path
         in
@@ -2034,19 +2034,22 @@ let test_turn_start_eio_timeout_keeps_its_identity () =
              (Printf.sprintf
                 "Eio.Time.Timeout from the submission callback must propagate, \
                  not surface as an error result: %s"
-                (Runtime_codex_app_server.error_to_string error))
+                (Runtime_codex_error.error_to_string error))
          | Ok _ -> fail "Eio.Time.Timeout from the submission callback was swallowed")
       with Eio.Time.Timeout -> ())
 ;;
 
 let test_context_frame_callback () =
-  let module Client = Runtime_codex_app_server in
+  let module Runtime_codex_config = Runtime_codex_config in
+  let module Runtime_codex_turn = Runtime_codex_turn in
+  let module Runtime_codex_error = Runtime_codex_error in
+  let module Runtime_codex_wire = Runtime_codex_wire in
   let success=[init_result;account_chatgpt;thread_result;turn_result;item_completed;turn_completed] in
   let injected=[init_result;account_chatgpt;thread_result;
     {|{"id":4,"result":{}}|}; {|{"id":5,"result":{"turn":{"id":"turn-1"}}}|};item_completed;turn_completed] in
   let escaped = "한글 \"quoted\"\nnext line \\ end" in
-  let history=[{Client.role=Client.User;text=escaped};{Client.role=Client.Assistant;text=escaped}] in
-  let tool : Client.dynamic_tool =
+  let history=[{Runtime_codex_turn.role=Runtime_codex_turn.User;text=escaped};{Runtime_codex_turn.role=Runtime_codex_turn.Assistant;text=escaped}] in
+  let tool : Runtime_codex_turn.dynamic_tool =
     { name="fragment_fixture"; description=escaped
     ; input_schema=`Assoc ["type",`String "object";"description",`String escaped]
     ; loading=Runtime_official_client_tool.On_demand
@@ -2056,17 +2059,17 @@ let test_context_frame_callback () =
     ; call=(fun ~call_id:_ _ -> fail "fragment fixture does not request a tool call") } in
   List.iter (fun thread_mode ->
     let observed=ref [] in
-    let start=match thread_mode with Client.Start -> true | Client.Resume _ -> false in
+    let start=match thread_mode with Runtime_codex_config.Start -> true | Runtime_codex_config.Resume _ -> false in
     with_fixture ~inject_items:start (if start then injected else success) (fun path ->
-      let result=run_fixture ~thread:(Client.Persistent thread_mode) ~history ~prompt:escaped ~developer_instructions:escaped
+      let result=run_fixture ~thread:(Runtime_codex_config.Persistent thread_mode) ~history ~prompt:escaped ~developer_instructions:escaped
           ~dynamic_tools:[tool]
           ~on_context_submission:(fun method_ -> observed:=method_ :: !observed) path in
       check bool "context-bearing transport completes" true (Result.is_ok result);
-      let expected=if start then [Client.Thread_start;Client.Thread_inject_items;Client.Turn_start]
-        else [Client.Thread_resume;Client.Turn_start] in
+      let expected=if start then [Runtime_codex_wire.Thread_start;Runtime_codex_wire.Thread_inject_items;Runtime_codex_wire.Turn_start]
+        else [Runtime_codex_wire.Thread_resume;Runtime_codex_wire.Turn_start] in
       check bool "only context operations are reported, never account/auth traffic" true
         (List.rev !observed=expected)))
-    [Client.Start;Client.Resume {thread_id="thread-1"}];
+    [Runtime_codex_config.Start;Runtime_codex_config.Resume {thread_id="thread-1"}];
   List.iter (fun after_injection ->
     let observed=ref [] in
     with_fixture ~close_before_turn:(not after_injection) ~close_after_injection:after_injection
@@ -2074,12 +2077,12 @@ let test_context_frame_callback () =
       let result=run_fixture ~history:(if after_injection then history else [])
           ~prompt:(String.make 1_100_000 'x')
           ~on_context_submission:(fun method_ -> observed:=method_ :: !observed) path in
-      (match result with Error (Client.Turn_input_write_failed _) -> ()
-       | Error error -> fail (Client.error_to_string error) | Ok _ -> fail "partial turn input completed");
+      (match result with Error (Runtime_codex_error.Turn_input_write_failed _) -> ()
+       | Error error -> fail (Runtime_codex_error.error_to_string error) | Ok _ -> fail "partial turn input completed");
       check bool "partial turn write is never reported" false
-        (List.mem Client.Turn_start !observed);
+        (List.mem Runtime_codex_wire.Turn_start !observed);
       check bool "completed injection survives subsequent turn write failure" after_injection
-        (List.mem Client.Thread_inject_items !observed)))
+        (List.mem Runtime_codex_wire.Thread_inject_items !observed)))
     [false;true];
   with_fixture success (fun path ->
     let result=run_fixture ~admission_timeout_s:1. ~on_context_submission_delay_s:1.5 path in
@@ -2088,14 +2091,14 @@ let test_context_frame_callback () =
   with_fixture success (fun path ->
     try
       ignore (run_fixture ~on_context_submission:(fun method_ ->
-        if method_=Client.Turn_start then raise Sys.Break) path);
+        if method_=Runtime_codex_wire.Turn_start then raise Sys.Break) path);
       fail "reserved callback control after write must not become a retryable spawn failure"
     with Sys.Break -> ());
   let cancelled_after_write=ref false in
   with_fixture success (fun path ->
     (try
        ignore (run_fixture ~on_context_submission:(fun method_ ->
-         if method_=Client.Turn_start then (
+         if method_=Runtime_codex_wire.Turn_start then (
            cancelled_after_write:=true;
            raise (Eio.Cancel.Cancelled (Failure "cancel after completed IPC write")))) path);
        fail "callback cancellation must propagate"
@@ -2141,11 +2144,11 @@ let test_subscription_probe_stops_before_thread () =
       let outcome =
         Eio_main.run (fun env ->
           let config =
-            { (Runtime_codex_app_server.default_config ()) with
+            { (Runtime_codex_config.default_config ()) with
               cli_path = path
             }
           in
-          Runtime_codex_app_server.probe_subscription
+          Runtime_codex_account_probe.probe_subscription
             ~mgr:(Eio.Stdenv.process_mgr env)
             ~clock:(Eio.Stdenv.clock env)
             ~cwd:Eio.Path.(Eio.Stdenv.fs env / "/tmp")
@@ -2153,9 +2156,9 @@ let test_subscription_probe_stops_before_thread () =
             config)
       in
       match outcome with
-      | Error error -> fail (Runtime_codex_app_server.error_to_string error)
+      | Error error -> fail (Runtime_codex_error.error_to_string error)
       | Ok probe ->
-        check (option string) "plan" (Some "pro") (match probe.subscription with Runtime_codex_app_server.Chatgpt { plan_type; _ } -> Some plan_type | _ -> None);
+        check (option string) "plan" (Some "pro") (match probe.subscription with Runtime_codex_config.Chatgpt { plan_type; _ } -> Some plan_type | _ -> None);
         check (option string) "user agent" (Some "fixture/0.147.0") probe.user_agent)
 ;;
 
@@ -2190,7 +2193,7 @@ let test_account_reasoning_effort_admission () =
               check string "resolved model" "gpt-fixture" model;
               check bool "original declaration retained" true (asked = Some requested);
               resolved := effective) path in
-          (match outcome with Ok _ -> () | Error error -> fail (Runtime_codex_app_server.error_to_string error));
+          (match outcome with Ok _ -> () | Error error -> fail (Runtime_codex_error.error_to_string error));
           check bool "observer receives exact admitted wire effort" true (!resolved = Some expected);
           let open Yojson.Safe.Util in
           let requests = captured_requests capture in
@@ -2216,10 +2219,10 @@ let test_account_reasoning_effort_admission () =
        {|{"id":7,"result":{"turn":{"id":"turn-1"}}}|}; item_completed; turn_completed]
       (fun path ->
         let outcome = run_fixture ~reasoning_effort:Llm_provider.Reasoning_effort.Ultra
-          ~thread:(Runtime_codex_app_server.Persistent (Resume {thread_id="thread-1"}))
+          ~thread:(Runtime_codex_config.Persistent (Resume {thread_id="thread-1"}))
           ~developer_context:["current account context"] path in
         (match outcome with Ok result -> check bool "resumed successfully" true result.resumed
-          | Error error -> fail (Runtime_codex_app_server.error_to_string error));
+          | Error error -> fail (Runtime_codex_error.error_to_string error));
         let open Yojson.Safe.Util in
         let requests = captured_requests capture in
         check (list string) "resume effort pages precede context and turn"
@@ -2250,11 +2253,11 @@ let test_reasoning_metadata_refusal_precedes_input () =
             ~on_thread_ready:(fun ~thread_id -> retained_thread := Some thread_id; Ok ())
             ~on_reasoning_effort_resolved:(fun ~model:_ ~requested:_ ~effective:_ -> observed := true)
             ~on_prompt_sent:(fun () -> observed := true) path with
-          | Error (Runtime_codex_app_server.Reasoning_effort_admission_failed _ as error) ->
+          | Error (Runtime_codex_error.Reasoning_effort_admission_failed _ as error) ->
             check bool "refusal is retryable before dispatch" true
               (Keeper_codex_runtime.For_testing.session_failure_of_client_error error
                = Keeper_official_client_session_store.(Transient Pre_dispatch_failed))
-          | Error error -> fail (Runtime_codex_app_server.error_to_string error)
+          | Error error -> fail (Runtime_codex_error.error_to_string error)
           | Ok _ -> fail "unsupported effort was sent");
       check bool "no admission or prompt observation" false !observed;
       check (option string) "refused effort creates no thread to retain"
@@ -2281,11 +2284,11 @@ let test_rate_limits_read_without_turn () =
       {|{"id":3,"result":{"rateLimits":{"limitId":"codex","primary":{"usedPercent":100,"windowDurationMins":300,"resetsAt":1790300000},"secondary":null},"rateLimitsByLimitId":{"codex":{"limitId":"codex","primary":{"usedPercent":100,"windowDurationMins":300,"resetsAt":1790300000},"secondary":{"usedPercent":64,"windowDurationMins":10080,"resetsAt":1790800000}},"codex_other":{"primary":{"usedPercent":3,"windowDurationMins":300}}}}}|}]
       (fun path ->
         let outcome = Eio_main.run (fun env ->
-          let config = { (Runtime_codex_app_server.default_config ()) with cli_path=path; admission_timeout_s=2. } in
-          Runtime_codex_app_server.read_rate_limits ~mgr:(Eio.Stdenv.process_mgr env)
+          let config = { (Runtime_codex_config.default_config ()) with cli_path=path; admission_timeout_s=2. } in
+          Runtime_codex_account_probe.read_rate_limits ~mgr:(Eio.Stdenv.process_mgr env)
             ~clock:(Eio.Stdenv.clock env) ~cwd:Eio.Path.(Eio.Stdenv.fs env / "/tmp")
             ~account:(fixture_account ()) config) in
-        let report = match outcome with Ok report -> report | Error error -> fail (Runtime_codex_app_server.error_to_string error) in
+        let report = match outcome with Ok report -> report | Error error -> fail (Runtime_codex_error.error_to_string error) in
         check string "source" "codex.account_rate_limits_read"
           (Runtime_provider_usage_window.source_to_string report.source);
         let seen =
@@ -2327,24 +2330,24 @@ let test_thread_delete_answers_each_id () =
       ]
       (fun path ->
         let outcome = Eio_main.run (fun env ->
-          let config = { (Runtime_codex_app_server.default_config ()) with cli_path=path; admission_timeout_s=2. } in
-          Runtime_codex_app_server.delete_threads ~mgr:(Eio.Stdenv.process_mgr env)
+          let config = { (Runtime_codex_config.default_config ()) with cli_path=path; admission_timeout_s=2. } in
+          Runtime_codex_account_probe.delete_threads ~mgr:(Eio.Stdenv.process_mgr env)
             ~clock:(Eio.Stdenv.clock env) ~cwd:Eio.Path.(Eio.Stdenv.fs env / "/tmp")
             ~account:(fixture_account ()) config
             [ "thread-kept"; "thread-gone" ]) in
         let answers = match outcome with
           | Ok answers -> answers
-          | Error error -> fail (Runtime_codex_app_server.error_to_string error) in
+          | Error error -> fail (Runtime_codex_error.error_to_string error) in
         let seen =
           List.map
             (fun (thread_id, answer) ->
               ( thread_id
               , match answer with
                 | Ok () -> "deleted"
-                | Error (Runtime_codex_app_server.Rpc_error { method_; code; message; _ }) ->
+                | Error (Runtime_codex_error.Rpc_error { method_; code; message; _ }) ->
                   Printf.sprintf "%s %s %s" method_
                     (Option.fold ~none:"-" ~some:string_of_int code) message
-                | Error error -> Runtime_codex_app_server.error_to_string error ))
+                | Error error -> Runtime_codex_error.error_to_string error ))
             answers
         in
         check (list (pair string string)) "one answer per id, in order"
@@ -2561,18 +2564,18 @@ let test_start_read_of_a_spent_account_rests_nothing () =
 
 let test_thread_resume_skips_history_injection () =
   let history =
-    [ { Runtime_codex_app_server.role = User; text = "already in official thread" } ]
+    [ { Runtime_codex_turn.role = User; text = "already in official thread" } ]
   in
   with_fixture
     [ init_result; account_chatgpt; thread_result; turn_result; item_completed; turn_completed ]
     (fun path ->
        match
          run_fixture
-           ~thread:(Runtime_codex_app_server.Persistent (Resume { thread_id = "thread-1" }))
+           ~thread:(Runtime_codex_config.Persistent (Resume { thread_id = "thread-1" }))
            ~history
            path
        with
-       | Error error -> fail (Runtime_codex_app_server.error_to_string error)
+       | Error error -> fail (Runtime_codex_error.error_to_string error)
        | Ok result ->
          check bool "resumed" true result.resumed;
          check string "thread" "thread-1" result.thread_id)
@@ -2583,7 +2586,7 @@ let test_thread_resume_sends_dynamic_tools () =
   Fun.protect
     ~finally:(fun () -> Sys.remove capture_path)
     (fun () ->
-       let tool : Runtime_codex_app_server.dynamic_tool =
+       let tool : Runtime_codex_turn.dynamic_tool =
          { name = "masc_probe"
          ; description = "Return a deterministic fixture marker"
          ; input_schema = `Assoc [ "type", `String "object" ]
@@ -2603,10 +2606,10 @@ let test_thread_resume_sends_dynamic_tools () =
             match
               run_fixture
                 ~dynamic_tools:[ tool ]
-                ~thread:(Runtime_codex_app_server.Persistent (Resume { thread_id = "thread-1" }))
+                ~thread:(Runtime_codex_config.Persistent (Resume { thread_id = "thread-1" }))
                 path
             with
-            | Error error -> fail (Runtime_codex_app_server.error_to_string error)
+            | Error error -> fail (Runtime_codex_error.error_to_string error)
             | Ok _ -> ());
        let requests =
          In_channel.with_open_bin capture_path (fun input ->
@@ -2644,7 +2647,7 @@ let test_dynamic_tools_clear_what_the_server_needs_to_defer () =
     ~finally:(fun () -> Sys.remove capture_path)
     (fun () ->
        let declare ?(loading = Runtime_official_client_tool.On_demand) name
-         : Runtime_codex_app_server.dynamic_tool =
+         : Runtime_codex_turn.dynamic_tool =
          { name
          ; description = "Return a deterministic fixture marker"
          ; input_schema = `Assoc [ "type", `String "object" ]
@@ -2672,7 +2675,7 @@ let test_dynamic_tools_clear_what_the_server_needs_to_defer () =
          ]
          (fun path ->
             match run_fixture ~dynamic_tools:[ tool; sibling ] path with
-            | Error error -> fail (Runtime_codex_app_server.error_to_string error)
+            | Error error -> fail (Runtime_codex_error.error_to_string error)
             | Ok _ -> ());
        let requests =
          In_channel.with_open_bin capture_path (fun input ->
@@ -2735,11 +2738,11 @@ let test_thread_resume_rejects_identity_mismatch () =
     (fun path ->
        match
          run_fixture
-           ~thread:(Runtime_codex_app_server.Persistent (Resume { thread_id = "thread-1" }))
+           ~thread:(Runtime_codex_config.Persistent (Resume { thread_id = "thread-1" }))
            path
        with
-       | Error (Runtime_codex_app_server.Protocol_error _) -> ()
-       | Error error -> fail (Runtime_codex_app_server.error_to_string error)
+       | Error (Runtime_codex_error.Protocol_error _) -> ()
+       | Error error -> fail (Runtime_codex_error.error_to_string error)
        | Ok _ -> fail "thread/resume admitted a different returned thread id")
 ;;
 
@@ -2751,10 +2754,10 @@ let test_supported_account_modes () =
     with_fixture
       [ init_result; account_result; thread_result; turn_result; item_completed; turn_completed ]
       (fun path -> match run_fixture path with
-        | Error error -> fail (Runtime_codex_app_server.error_to_string error)
+        | Error error -> fail (Runtime_codex_error.error_to_string error)
         | Ok turn ->
           check string "authentication" expected
-            (Runtime_codex_app_server.authentication_to_string turn.subscription);
+            (Runtime_codex_config.authentication_to_string turn.subscription);
           check string "actual turn completed" "MASC_SUBSCRIPTION_OK" turn.text))
     [ `Assoc [ "type", `String "apiKey" ], true, "api_key"
     ; `Null, false, "provider_managed"
@@ -2766,8 +2769,8 @@ let test_malformed_json_fails_closed () =
     [ "not-json"; account_chatgpt; thread_result; turn_result; item_completed; turn_completed ]
     (fun path ->
       match run_fixture path with
-      | Error (Runtime_codex_app_server.Protocol_error _) -> ()
-      | Error error -> fail (Runtime_codex_app_server.error_to_string error)
+      | Error (Runtime_codex_error.Protocol_error _) -> ()
+      | Error error -> fail (Runtime_codex_error.error_to_string error)
       | Ok _ -> fail "malformed JSON incorrectly admitted")
 ;;
 
@@ -2775,8 +2778,8 @@ let test_duplicate_object_keys_fail_closed () =
   let assert_protocol_error label lines =
     with_fixture lines (fun path ->
       match run_fixture path with
-      | Error (Runtime_codex_app_server.Protocol_error _) -> ()
-      | Error error -> fail (label ^ ": " ^ Runtime_codex_app_server.error_to_string error)
+      | Error (Runtime_codex_error.Protocol_error _) -> ()
+      | Error error -> fail (label ^ ": " ^ Runtime_codex_error.error_to_string error)
       | Ok _ -> fail (label ^ ": duplicate key incorrectly admitted"))
   in
   assert_protocol_error
@@ -2805,8 +2808,8 @@ let test_notification_without_params_fails_closed () =
     [ init_result; account_chatgpt; thread_result; turn_result; missing_params ]
     (fun path ->
       match run_fixture path with
-      | Error (Runtime_codex_app_server.Protocol_error _) -> ()
-      | Error error -> fail (Runtime_codex_app_server.error_to_string error)
+      | Error (Runtime_codex_error.Protocol_error _) -> ()
+      | Error error -> fail (Runtime_codex_error.error_to_string error)
       | Ok _ -> fail "notification without params incorrectly admitted")
 ;;
 
@@ -2818,12 +2821,12 @@ let test_server_request_fails_closed () =
     [ init_result; account_chatgpt; thread_result; turn_result; request ]
     (fun path ->
       match run_fixture path with
-      | Error (Runtime_codex_app_server.Unsupported_server_request method_) ->
+      | Error (Runtime_codex_error.Unsupported_server_request method_) ->
         check string
           "method"
           "item/commandExecution/requestApproval"
           method_
-      | Error error -> fail (Runtime_codex_app_server.error_to_string error)
+      | Error error -> fail (Runtime_codex_error.error_to_string error)
       | Ok _ -> fail "unsupported server request incorrectly admitted")
 ;;
 
@@ -2865,7 +2868,7 @@ let test_elicitation_cancel_then_dynamic_tool () =
       Unix.chmod path 0o700;
       warm_fresh_executable path;
       let calls = ref 0 and observed = ref [] in
-      let tool : Runtime_codex_app_server.dynamic_tool =
+      let tool : Runtime_codex_turn.dynamic_tool =
         { name = "masc_probe"; description = "MASC tool after unavailable host input";
           input_schema = `Assoc ["type", `String "object"];
           loading = Runtime_official_client_tool.On_demand;
@@ -2876,7 +2879,7 @@ let test_elicitation_cancel_then_dynamic_tool () =
             { success = true; content = "MASC_TOOL_RESULT"; content_blocks = None; abort_turn = None; on_response_sent = None }) } in
       (match run_fixture ~dynamic_tools:[tool]
         ~on_stream_event:(fun event -> observed := event :: !observed) path with
-       | Error error -> fail (Runtime_codex_app_server.error_to_string error)
+       | Error error -> fail (Runtime_codex_error.error_to_string error)
        | Ok result -> check int "subsequent MASC tool completed" 1 result.dynamic_tool_calls);
       check int "host executed the dynamic tool once" 1 !calls;
       let responses = In_channel.with_open_bin response_path (fun input ->
@@ -2891,7 +2894,7 @@ let test_elicitation_cancel_then_dynamic_tool () =
        | _ -> fail "expected elicitation and dynamic-tool responses");
       check bool "truthful host input unavailable event" true
         (List.exists (function
-          | Runtime_codex_app_server.Elicitation_cancelled
+          | Runtime_codex_turn.Elicitation_cancelled
               { server_name = "fixture-mcp"; reason = Host_input_unavailable; _ } -> true
           | _ -> false) !observed)))
     [ "form", Some (`String "turn-1"); "form", Some `Null; "form", None;
@@ -2910,9 +2913,9 @@ let test_invalid_elicitation_keeps_protocol_error () =
     with_fixture [init_result; account_chatgpt; thread_result; turn_result;
                   Yojson.Safe.to_string request; item_completed; turn_completed]
       (fun path -> match run_fixture path with
-       | Error (Runtime_codex_app_server.Protocol_error {stage; _}) ->
+       | Error (Runtime_codex_error.Protocol_error {stage; _}) ->
          check string "validation stage" "mcpServer/elicitation/request" stage
-       | Error error -> fail (Runtime_codex_app_server.error_to_string error)
+       | Error error -> fail (Runtime_codex_error.error_to_string error)
        | Ok _ -> fail "invalid elicitation passed identity/shape validation"))
     [ change "threadId" (`String "other-thread"); change "turnId" (`String "other-turn");
       change "turnId" (`Int 1); change "mode" (`String "unknown");
@@ -2926,9 +2929,9 @@ let test_invalid_elicitation_keeps_protocol_error () =
 let run_capturing_client_argv ?account_home ?isolated_home ?context_window ?full_shell_boundary ~native () =
   let thread, thread_result =
     match native with
-    | Runtime_native_tools.Native_none -> Runtime_codex_app_server.Ephemeral, isolated_thread_result
+    | Runtime_native_tools.Native_none -> Runtime_codex_config.Ephemeral, isolated_thread_result
     | Runtime_native_tools.Native_read | Runtime_native_tools.Native_full ->
-      Runtime_codex_app_server.(Persistent Start), thread_result
+      Runtime_codex_config.(Persistent Start), thread_result
   in
   let argv_path = Filename.temp_file "codex-native-argv-" ".txt" in
   Fun.protect ~finally:(fun () -> Sys.remove argv_path) (fun () ->
@@ -2949,7 +2952,7 @@ let run_capturing_client_argv ?account_home ?isolated_home ?context_window ?full
 
 let check_admitted = function
   | Ok _ -> ()
-  | Error error -> fail (Runtime_codex_app_server.error_to_string error)
+  | Error error -> fail (Runtime_codex_error.error_to_string error)
 ;;
 
 let apps_override = "features.apps=false"
@@ -3030,7 +3033,7 @@ let test_client_argv_carries_posture_and_sub_agent_overrides () =
    else. Codex refuses such a start with an execution environment, without
    both instruction fields, or with a tool that has a namespace. *)
 let test_native_none_starts_an_isolated_thread () =
-  let tool : Runtime_codex_app_server.dynamic_tool =
+  let tool : Runtime_codex_turn.dynamic_tool =
     { name = "masc_probe"
     ; description = "Return a deterministic fixture marker"
     ; input_schema = `Assoc [ "type", `String "object" ]
@@ -3052,7 +3055,7 @@ let test_native_none_starts_an_isolated_thread () =
       (fun path ->
          check_admitted
            (run_fixture ~native:Runtime_native_tools.Native_none
-              ~thread:Runtime_codex_app_server.Ephemeral ~dynamic_tools:[ tool ]
+              ~thread:Runtime_codex_config.Ephemeral ~dynamic_tools:[ tool ]
               ~developer_instructions:"the run's policy" path));
     let open Yojson.Safe.Util in
     let sent =
@@ -3085,10 +3088,10 @@ let test_a_thread_that_is_not_isolated_gets_no_turn () =
         (fun path ->
            match
              run_fixture ~native:Runtime_native_tools.Native_none
-               ~thread:Runtime_codex_app_server.Ephemeral path
+               ~thread:Runtime_codex_config.Ephemeral path
            with
-           | Error Runtime_codex_app_server.Thread_not_isolated -> ()
-           | Error error -> fail (Runtime_codex_app_server.error_to_string error)
+           | Error Runtime_codex_error.Thread_not_isolated -> ()
+           | Error error -> fail (Runtime_codex_error.error_to_string error)
            | Ok _ -> failf "%s: a turn ran beside Codex's own tools" what);
       check bool (what ^ ": no turn was sent") false
         (List.exists
@@ -3114,12 +3117,12 @@ let test_native_none_is_refused_on_a_kept_thread () =
          (fun mode ->
             match
               run_fixture ~native:Runtime_native_tools.Native_none
-                ~thread:(Runtime_codex_app_server.Persistent mode) path
+                ~thread:(Runtime_codex_config.Persistent mode) path
             with
-            | Error (Runtime_codex_app_server.Invalid_config _) -> ()
-            | Error error -> fail (Runtime_codex_app_server.error_to_string error)
+            | Error (Runtime_codex_error.Invalid_config _) -> ()
+            | Error error -> fail (Runtime_codex_error.error_to_string error)
             | Ok _ -> fail "a kept thread ran under none")
-         [ Runtime_codex_app_server.Start; Resume { thread_id = "thread-1" } ])
+         [ Runtime_codex_config.Start; Resume { thread_id = "thread-1" } ])
 ;;
 
 (* The folder of the client's install that the full profile reads again
@@ -3139,15 +3142,15 @@ let test_executable_folder_names_the_install () =
     ignore (made "standalone/releases/v1/codex-package.json" : string);
     check string "a standalone install reads its version folder"
       (Filename.concat root "standalone/releases/v1")
-      (Runtime_codex_app_server.executable_folder standalone);
+      (Runtime_codex_process.executable_folder standalone);
     let npm = made "npm/node_modules/@openai/codex/bin/codex.js" in
     check string "an npm install reads the folder that holds the platform package"
       (Filename.concat root "npm/node_modules/@openai")
-      (Runtime_codex_app_server.executable_folder npm);
+      (Runtime_codex_process.executable_folder npm);
     let other = made "other/bin/codex" in
     check string "any other executable reads its own folder"
       (Filename.concat root "other/bin")
-      (Runtime_codex_app_server.executable_folder other))
+      (Runtime_codex_process.executable_folder other))
 ;;
 
 let write_capturing_fixture ~argv_path path =
@@ -3228,7 +3231,7 @@ let test_full_profile_reads_a_refused_executable_folder_again () =
     if Sys.file_exists argv_path then Sys.remove argv_path;
     let result =
       run_fixture ~account_home ~native:Runtime_native_tools.Native_full
-        ~full_shell_boundary:(Some { Runtime_codex_app_server.refused; reopened })
+        ~full_shell_boundary:(Some { Runtime_codex_config.refused; reopened })
         cli_path
     in
     let argv =
@@ -3249,10 +3252,10 @@ let test_full_profile_reads_a_refused_executable_folder_again () =
   in
   let run_refused ~label ~account_home ~cli_path refused =
     match run_at ~account_home ~cli_path refused [] with
-    | Error (Runtime_codex_app_server.Invalid_config _), argv ->
+    | Error (Runtime_codex_error.Invalid_config _), argv ->
       check bool (label ^ " stops before spawning") true (Option.is_none argv)
     | Ok _, _ -> fail (label ^ " must fail with Invalid_config")
-    | Error error, _ -> fail (Runtime_codex_app_server.error_to_string error)
+    | Error error, _ -> fail (Runtime_codex_error.error_to_string error)
   in
   with_account_home @@ fun account_home ->
   let carved_expected =
@@ -3364,7 +3367,7 @@ let test_failed_turn_keeps_typed_error_fields () =
     [ init_result; account_chatgpt; thread_result; turn_result; failed ]
     (fun path ->
       match run_fixture path with
-      | Error (Runtime_codex_app_server.Turn_failed { detail; codex_error_info = None; _ }) ->
+      | Error (Runtime_codex_error.Turn_failed { detail; codex_error_info = None; _ }) ->
         check
           bool
           "provider sentence survives"
@@ -3375,7 +3378,7 @@ let test_failed_turn_keeps_typed_error_fields () =
           "typed code survives"
           true
           (Astring.String.is_infix ~affix:"code=context_length_exceeded" detail)
-      | Error error -> fail (Runtime_codex_app_server.error_to_string error)
+      | Error error -> fail (Runtime_codex_error.error_to_string error)
       | Ok _ -> fail "failed turn incorrectly reported as completed")
 ;;
 
@@ -3388,14 +3391,14 @@ let test_failed_turn_uses_official_context_error_enum () =
     (fun path ->
       match run_fixture path with
       | Error
-          (Runtime_codex_app_server.Context_window_exceeded
+          (Runtime_codex_error.Context_window_exceeded
              { message; tool_effect_attempted = false }) ->
         check
           string
           "provider message"
           "ran out of room in the model's context window"
           message
-      | Error error -> fail (Runtime_codex_app_server.error_to_string error)
+      | Error error -> fail (Runtime_codex_error.error_to_string error)
       | Ok _ -> fail "typed context overflow incorrectly reported as completed")
 ;;
 
@@ -3406,10 +3409,10 @@ let test_wrapped_context_error_reaches_overflow () =
       let terminal = failed_turn_terminal ~notification ~message ~info in
       with_fixture [ init_result; account_chatgpt; thread_result; turn_result; terminal ]
         (fun path -> match run_fixture path with
-         | Error (Runtime_codex_app_server.Context_window_exceeded
+         | Error (Runtime_codex_error.Context_window_exceeded
                     { message = observed; tool_effect_attempted = false }) ->
            check string "original provider envelope survives" message observed
-         | Error error -> fail (Runtime_codex_app_server.error_to_string error)
+         | Error error -> fail (Runtime_codex_error.error_to_string error)
          | Ok _ -> fail "wrapped context refusal succeeded"))
       [ None; Some `Null; Some (`String "other") ])
     [ false; true ]
@@ -3439,8 +3442,8 @@ let test_wrapped_context_error_requires_provider_envelope () =
       let terminal = failed_turn_terminal ~notification ~message ~info in
       with_fixture [ init_result; account_chatgpt; thread_result; turn_result; terminal ]
         (fun path -> match run_fixture path with
-         | Error (Runtime_codex_app_server.Turn_failed _) -> ()
-         | Error error -> failf "%s: %s" label (Runtime_codex_app_server.error_to_string error)
+         | Error (Runtime_codex_error.Turn_failed _) -> ()
+         | Error error -> failf "%s: %s" label (Runtime_codex_error.error_to_string error)
          | Ok _ -> failf "%s: refusal succeeded" label)) cases)
     [ false; true ]
 ;;
@@ -3458,12 +3461,12 @@ let test_error_notification_reads_usage_limit () =
     (fun path ->
       match run_fixture path with
       | Error
-          (Runtime_codex_app_server.Turn_failed
+          (Runtime_codex_error.Turn_failed
              { codex_error_info =
-                 Some Runtime_codex_app_server.Codex_error_info.Usage_limit_exceeded
+                 Some Runtime_codex_error.Codex_error_info.Usage_limit_exceeded
              ; _
              }) -> ()
-      | Error error -> fail (Runtime_codex_app_server.error_to_string error)
+      | Error error -> fail (Runtime_codex_error.error_to_string error)
       | Ok _ -> fail "usage limit notification did not fail the turn")
 ;;
 
@@ -3475,11 +3478,11 @@ let test_error_notification_reads_usage_limit () =
 let test_usage_frames_report_the_thread_count_before_a_usage_limit_ends_the_turn () =
   let reported = ref [] in
   let on_stream_event = function
-    | Runtime_codex_app_server.Usage_reported
-        { thread_id; turn_id; model; frame = Runtime_codex_app_server.Counted { thread_total; _ } } ->
+    | Runtime_codex_turn.Usage_reported
+        { thread_id; turn_id; model; frame = Runtime_codex_turn.Counted { thread_total; _ } } ->
       reported := (thread_id ^ "/" ^ turn_id, model, thread_total.input_tokens) :: !reported
-    | Runtime_codex_app_server.Usage_reported
-        { frame = Runtime_codex_app_server.Context_window_filled _; _ } ->
+    | Runtime_codex_turn.Usage_reported
+        { frame = Runtime_codex_turn.Context_window_filled _; _ } ->
       fail "a counted frame was read as a fill"
     | Turn_started _ | Text_delta _ | Thinking_delta _ | Text_completed _ | Thinking_completed _ | Media_output _ | Dynamic_tool_started _ | Dynamic_tool_finished _ | Tool_delivery_closed _
     | Native_tool_started _ | Native_tool_finished _ | Native_tool_progress _ | Elicitation_cancelled _
@@ -3494,12 +3497,12 @@ let test_usage_frames_report_the_thread_count_before_a_usage_limit_ends_the_turn
     (fun path ->
       (match run_fixture ~on_stream_event path with
        | Error
-           (Runtime_codex_app_server.Turn_failed
+           (Runtime_codex_error.Turn_failed
               { codex_error_info =
-                  Some Runtime_codex_app_server.Codex_error_info.Usage_limit_exceeded
+                  Some Runtime_codex_error.Codex_error_info.Usage_limit_exceeded
               ; _
               }) -> ()
-       | Error error -> fail (Runtime_codex_app_server.error_to_string error)
+       | Error error -> fail (Runtime_codex_error.error_to_string error)
        | Ok _ -> fail "usage limit notification did not fail the turn");
       check (list (triple string string int)) "the thread count each frame of this turn stated"
         [ "thread-1/turn-1", "gpt-fixture", 9000
@@ -3524,25 +3527,25 @@ let test_failed_turn_reads_object_and_unknown_error_info () =
   in
   (match run {|{"responseStreamDisconnected":{"httpStatusCode":502}}|} with
    | Error
-       (Runtime_codex_app_server.Turn_failed
+       (Runtime_codex_error.Turn_failed
           { codex_error_info =
               Some
-                (Runtime_codex_app_server.Codex_error_info.Response_stream_disconnected
+                (Runtime_codex_error.Codex_error_info.Response_stream_disconnected
                    { http_status_code = Some 502 })
           ; _
           }) -> ()
-   | Error error -> fail (Runtime_codex_app_server.error_to_string error)
+   | Error error -> fail (Runtime_codex_error.error_to_string error)
    | Ok _ -> fail "stream disconnect reported as completed");
   match run {|"newVendorCode"|} with
   | Error
-      (Runtime_codex_app_server.Turn_failed
+      (Runtime_codex_error.Turn_failed
          { codex_error_info =
              Some
-               (Runtime_codex_app_server.Codex_error_info.Unrecognized
+               (Runtime_codex_error.Codex_error_info.Unrecognized
                   (`String "newVendorCode"))
          ; _
          }) -> ()
-  | Error error -> fail (Runtime_codex_app_server.error_to_string error)
+  | Error error -> fail (Runtime_codex_error.error_to_string error)
   | Ok _ -> fail "unknown error info reported as completed"
 ;;
 
@@ -3595,7 +3598,7 @@ let test_failed_turn_keeps_unnamed_error_scalars () =
     [ init_result; account_chatgpt; thread_result; turn_result; failed ]
     (fun path ->
       match run_fixture path with
-      | Error (Runtime_codex_app_server.Turn_failed { detail; codex_error_info = None; _ }) ->
+      | Error (Runtime_codex_error.Turn_failed { detail; codex_error_info = None; _ }) ->
         check
           bool
           "provider sentence survives"
@@ -3626,7 +3629,7 @@ let test_failed_turn_keeps_unnamed_error_scalars () =
           "message is not repeated as an annotation"
           false
           (Astring.String.is_infix ~affix:"message=" detail)
-      | Error error -> fail (Runtime_codex_app_server.error_to_string error)
+      | Error error -> fail (Runtime_codex_error.error_to_string error)
       | Ok _ -> fail "failed turn incorrectly reported as completed")
 ;;
 
@@ -3637,29 +3640,29 @@ let test_failed_turn_keeps_unnamed_error_scalars () =
    any implementation. *)
 let test_history_bytes_sums_text_only () =
   let messages =
-    [ { Runtime_codex_app_server.role = Runtime_codex_app_server.User
+    [ { Runtime_codex_turn.role = Runtime_codex_turn.User
       ; text = "abcde"
       }
-    ; { Runtime_codex_app_server.role = Runtime_codex_app_server.Assistant
+    ; { Runtime_codex_turn.role = Runtime_codex_turn.Assistant
       ; text = "fghijklmno"
       }
     ]
   in
-  check int "sum of both texts" 15 (Runtime_codex_app_server.history_bytes messages);
-  check int "empty history is zero" 0 (Runtime_codex_app_server.history_bytes []);
+  check int "sum of both texts" 15 (Runtime_codex_turn.history_bytes messages);
+  check int "empty history is zero" 0 (Runtime_codex_turn.history_bytes []);
   (* The role is not part of the payload size: two messages differing only in
      role must measure the same, or the number would drift with the split
      between user and assistant turns rather than with the bytes sent. *)
   check
     int
     "role does not change the size"
-    (Runtime_codex_app_server.history_bytes
-       [ { Runtime_codex_app_server.role = Runtime_codex_app_server.User
+    (Runtime_codex_turn.history_bytes
+       [ { Runtime_codex_turn.role = Runtime_codex_turn.User
          ; text = "same"
          }
        ])
-    (Runtime_codex_app_server.history_bytes
-       [ { Runtime_codex_app_server.role = Runtime_codex_app_server.Assistant
+    (Runtime_codex_turn.history_bytes
+       [ { Runtime_codex_turn.role = Runtime_codex_turn.Assistant
          ; text = "same"
          }
        ])
@@ -3667,7 +3670,7 @@ let test_history_bytes_sums_text_only () =
 
 let test_dynamic_tool_bytes_counts_name_description_and_schema () =
   let tool name description schema =
-    { Runtime_codex_app_server.name
+    { Runtime_codex_turn.name
     ; description
     ; input_schema = schema
     ; loading = Runtime_official_client_tool.On_demand
@@ -3676,7 +3679,7 @@ let test_dynamic_tool_bytes_counts_name_description_and_schema () =
     ; call_effect = Agent_core.Tool.(Always Effect_possible)
     ; call =
         (fun ~call_id:_ _ ->
-          { Runtime_codex_app_server.success = true
+          { Runtime_codex_turn.success = true
           ; content = ""
           ; content_blocks = None; abort_turn = None; on_response_sent = None
           })
@@ -3688,13 +3691,13 @@ let test_dynamic_tool_bytes_counts_name_description_and_schema () =
     int
     "one tool: name + description + serialized schema"
     22
-    (Runtime_codex_app_server.dynamic_tool_bytes [ tool "ab" "cde" schema ]);
-  check int "no tools is zero" 0 (Runtime_codex_app_server.dynamic_tool_bytes []);
+    (Runtime_codex_turn.dynamic_tool_bytes [ tool "ab" "cde" schema ]);
+  check int "no tools is zero" 0 (Runtime_codex_turn.dynamic_tool_bytes []);
   check
     int
     "two tools add up"
     44
-    (Runtime_codex_app_server.dynamic_tool_bytes
+    (Runtime_codex_turn.dynamic_tool_bytes
        [ tool "ab" "cde" schema; tool "xy" "zzz" schema ])
 ;;
 
@@ -3707,9 +3710,9 @@ let test_failed_turn_is_not_completion () =
     (fun path ->
       match run_fixture path with
       | Error
-        (Runtime_codex_app_server.Turn_failed
+        (Runtime_codex_error.Turn_failed
            { detail = "fixture failure"; codex_error_info = None; _ }) -> ()
-      | Error error -> fail (Runtime_codex_app_server.error_to_string error)
+      | Error error -> fail (Runtime_codex_error.error_to_string error)
       | Ok _ -> fail "failed turn incorrectly reported as completed")
 ;;
 
@@ -3727,7 +3730,7 @@ let test_retry_notifications_are_observational () =
        match run_fixture path with
        | Ok turn ->
          check string "completed after retries" "MASC_SUBSCRIPTION_OK" turn.text
-       | Error error -> fail (Runtime_codex_app_server.error_to_string error));
+       | Error error -> fail (Runtime_codex_error.error_to_string error));
   let terminal =
     {|{"method":"error","params":{"willRetry":false,"error":{"message":"provider gave up"}}}|}
   in
@@ -3736,9 +3739,9 @@ let test_retry_notifications_are_observational () =
     (fun path ->
        match run_fixture path with
        | Error
-         (Runtime_codex_app_server.Turn_failed
+         (Runtime_codex_error.Turn_failed
             { detail = "provider gave up"; codex_error_info = None; _ }) -> ()
-       | Error error -> fail (Runtime_codex_app_server.error_to_string error)
+       | Error error -> fail (Runtime_codex_error.error_to_string error)
        | Ok _ -> fail "terminal error notification did not fail the turn")
 ;;
 
@@ -3782,10 +3785,10 @@ let test_mcp_item_is_observed_as_a_tool_item () =
            ~on_stream_event:(fun event -> stream_events := event :: !stream_events)
            path
        with
-       | Error error -> fail (Runtime_codex_app_server.error_to_string error)
+       | Error error -> fail (Runtime_codex_error.error_to_string error)
        | Ok turn ->
          check string "turn completes after the MCP call" "MASC_SUBSCRIPTION_OK" turn.text;
-         let open Runtime_codex_app_server in
+         let open Runtime_codex_turn in
          (match List.rev !stream_events with
           | [ Turn_started { turn_id = "turn-1"; model = "gpt-fixture" }
             ; Native_tool_started
@@ -3815,10 +3818,10 @@ let test_sleep_item_is_not_a_tool () =
            ~on_stream_event:(fun event -> stream_events := event :: !stream_events)
            path
        with
-       | Error error -> fail (Runtime_codex_app_server.error_to_string error)
+       | Error error -> fail (Runtime_codex_error.error_to_string error)
        | Ok turn ->
          check string "turn completes after the sleep" "MASC_SUBSCRIPTION_OK" turn.text;
-         let open Runtime_codex_app_server in
+         let open Runtime_codex_turn in
          (match List.rev !stream_events with
           | [ Turn_started { turn_id = "turn-1"; model = "gpt-fixture" }
             ; Text_delta { item_id = Some "message-1"; delta = "MASC_SUBSCRIPTION_OK" }
@@ -3860,22 +3863,22 @@ let test_worker_encoding_wait_is_bounded () =
               (fun (name, admission_timeout_s) ->
                 let sent = ref 0 in
                 let config =
-                  { (Runtime_codex_app_server.default_config ()) with
+                  { (Runtime_codex_config.default_config ()) with
                     cli_path = path; admission_timeout_s }
                 in
                 let outcome = Runtime_codex_app_server.run_turn
-                    ~thread:(Runtime_codex_app_server.Persistent Runtime_codex_app_server.Start)
+                    ~thread:(Runtime_codex_config.Persistent Runtime_codex_config.Start)
                     ~mgr:(Eio.Stdenv.process_mgr env) ~clock
                     ~cwd:Eio.Path.(Eio.Stdenv.fs env / "/tmp")
                     ~on_prompt_sent:(fun () -> incr sent)
                     ~account:(fixture_account ())
                     config ~prompt:"fixture" ~images:[] in
                 (match outcome with
-                 | Error (Runtime_codex_app_server.Timeout
+                 | Error (Runtime_codex_error.Timeout
                             { seconds; turn_accepted = (Some false | None); _ }) ->
                    check (float 0.001) (name ^ ": admission bound")
                      admission_timeout_s seconds
-                 | Error error -> fail (Runtime_codex_app_server.error_to_string error)
+                 | Error error -> fail (Runtime_codex_error.error_to_string error)
                  | Ok _ -> fail (name ^ ": occupied worker admitted a turn"));
                 check int (name ^ ": no prompt transmission callback") 0 !sent;
                 check string (name ^ ": no request reached the child") ""
@@ -3896,12 +3899,12 @@ let test_worker_rejects_invalid_developer_instructions () =
                  ~on_prompt_sent:(fun () -> incr sent) path with
          (* The client was running: an exception after spawn is a
             runtime-boundary failure, not a spawn refusal (#28072). *)
-         | Error (Runtime_codex_app_server.Protocol_error { stage = "runtime boundary"; detail }) ->
+         | Error (Runtime_codex_error.Protocol_error { stage = "runtime boundary"; detail }) ->
            check string "worker exception keeps the offending field"
              (Printexc.to_string (Failure
                 "codex app-server stdin: refusing invalid UTF-8 payload (field params.developerInstructions)"))
              detail
-         | Error error -> fail (Runtime_codex_app_server.error_to_string error)
+         | Error error -> fail (Runtime_codex_error.error_to_string error)
          | Ok _ -> fail "invalid UTF-8 was sent to the client");
         check int "rejected encoding has no transmission callback" 0 !sent;
         let methods =
@@ -3925,10 +3928,10 @@ let test_handshake_is_bounded_by_admission () =
            path
        with
        | Error
-           (Runtime_codex_app_server.Timeout
+           (Runtime_codex_error.Timeout
               { seconds; turn_accepted = (Some false | None); _ }) ->
          check (float 0.001) "admission timeout" 0.3 seconds
-       | Error error -> fail (Runtime_codex_app_server.error_to_string error)
+       | Error error -> fail (Runtime_codex_error.error_to_string error)
        | Ok _ -> fail "the app-server handshake ran past its admission window")
 ;;
 
@@ -3950,7 +3953,7 @@ let test_silence_after_turn_acceptance_does_not_end_the_turn () =
            path
        with
        | Ok turn -> check string "the turn outlasts the admission window" "MASC_SUBSCRIPTION_OK" turn.text
-       | Error error -> fail (Runtime_codex_app_server.error_to_string error))
+       | Error error -> fail (Runtime_codex_error.error_to_string error))
 ;;
 
 let test_state_callback_timeout_is_typed () =
@@ -3961,9 +3964,9 @@ let test_state_callback_timeout_is_typed () =
         ~on_thread_ready_delay_s:0.75
         path
     with
-    | Error (Runtime_codex_app_server.Timeout { seconds; _ }) ->
+    | Error (Runtime_codex_error.Timeout { seconds; _ }) ->
       check (float 0.001) "exact callback timeout" 0.3 seconds
-    | Error error -> fail (Runtime_codex_app_server.error_to_string error)
+    | Error error -> fail (Runtime_codex_error.error_to_string error)
     | Ok _ -> fail "blocking app-server callback ignored its timeout")
 ;;
 
@@ -3973,13 +3976,13 @@ let test_thread_ready_callback_is_bounded_by_admission () =
       Eio_main.run (fun env ->
         let clock = Eio.Stdenv.clock env in
         let config =
-          { (Runtime_codex_app_server.default_config ()) with
+          { (Runtime_codex_config.default_config ()) with
             cli_path = path
           ; admission_timeout_s = 0.3
           }
         in
         Runtime_codex_app_server.run_turn
-          ~thread:(Runtime_codex_app_server.Persistent Runtime_codex_app_server.Start)
+          ~thread:(Runtime_codex_config.Persistent Runtime_codex_config.Start)
           ~mgr:(Eio.Stdenv.process_mgr env)
           ~clock
           ~cwd:Eio.Path.(Eio.Stdenv.fs env / "/tmp")
@@ -3992,11 +3995,11 @@ let test_thread_ready_callback_is_bounded_by_admission () =
           ~images:[])
     in
     match outcome with
-    | Error (Runtime_codex_app_server.Timeout { seconds; turn_accepted = (Some false | None); _ }) ->
+    | Error (Runtime_codex_error.Timeout { seconds; turn_accepted = (Some false | None); _ }) ->
       check (float 0.001) "admission timeout" 0.3 seconds
-    | Error (Runtime_codex_app_server.Timeout { turn_accepted = Some true; _ }) ->
+    | Error (Runtime_codex_error.Timeout { turn_accepted = Some true; _ }) ->
       fail "pre-dispatch admission timeout was marked turn-accepted"
-    | Error error -> fail (Runtime_codex_app_server.error_to_string error)
+    | Error error -> fail (Runtime_codex_error.error_to_string error)
     | Ok _ -> fail "the thread-ready callback ran past its admission window")
 ;;
 
@@ -4008,13 +4011,13 @@ let test_silence_after_turn_dispatch_does_not_end_the_turn () =
        let outcome =
          Eio_main.run (fun env ->
            let config =
-             { (Runtime_codex_app_server.default_config ()) with
+             { (Runtime_codex_config.default_config ()) with
                cli_path = path
              ; admission_timeout_s = 0.3
              }
            in
            Runtime_codex_app_server.run_turn
-             ~thread:(Runtime_codex_app_server.Persistent Runtime_codex_app_server.Start)
+             ~thread:(Runtime_codex_config.Persistent Runtime_codex_config.Start)
              ~mgr:(Eio.Stdenv.process_mgr env)
              ~clock:(Eio.Stdenv.clock env)
              ~cwd:Eio.Path.(Eio.Stdenv.fs env / "/tmp")
@@ -4025,7 +4028,7 @@ let test_silence_after_turn_dispatch_does_not_end_the_turn () =
        in
        match outcome with
        | Ok turn -> check string "turn completes" "MASC_SUBSCRIPTION_OK" turn.text
-       | Error error -> fail (Runtime_codex_app_server.error_to_string error))
+       | Error error -> fail (Runtime_codex_error.error_to_string error))
 ;;
 
 let test_turn_started_callback_is_bounded_by_admission () =
@@ -4039,21 +4042,21 @@ let test_turn_started_callback_is_bounded_by_admission () =
            path
        with
        | Error
-           (Runtime_codex_app_server.Timeout
+           (Runtime_codex_error.Timeout
               { seconds; turn_accepted = Some true; _ }) ->
          check (float 0.001) "host callback timeout" 0.3 seconds
        | Error
-           (Runtime_codex_app_server.Timeout
+           (Runtime_codex_error.Timeout
               { turn_accepted = (Some false | None); _ }) ->
          fail "accepted turn callback timeout lost dispatch ambiguity"
-       | Error error -> fail (Runtime_codex_app_server.error_to_string error)
+       | Error error -> fail (Runtime_codex_error.error_to_string error)
        | Ok _ -> fail "the host state callback ran past its admission window")
 ;;
 
 let test_post_accept_writes_are_bounded_by_admission () =
   let response_writes = ref 0 in
   let retained = ref [] in
-  let tool : Runtime_codex_app_server.dynamic_tool =
+  let tool : Runtime_codex_turn.dynamic_tool =
     { name = "masc_probe"
     ; description = "Return enough data to fill an unread transport socket"
     ; input_schema = `Assoc [ "type", `String "object" ]
@@ -4086,16 +4089,16 @@ let test_post_accept_writes_are_bounded_by_admission () =
            path
        with
        | Error
-           (Runtime_codex_app_server.Timeout
+           (Runtime_codex_error.Timeout
               { seconds; turn_accepted = Some true; _ }) ->
          check (float 0.001) "post-accept write timeout" 0.3 seconds;
          check int "partial write is not complete delivery" 0 !response_writes;
          check int "the unwritten result has a durable owner" 1 (List.length !retained)
        | Error
-           (Runtime_codex_app_server.Timeout
+           (Runtime_codex_error.Timeout
               { turn_accepted = (Some false | None); _ }) ->
          fail "post-accept write timeout lost dispatch ambiguity"
-       | Error error -> fail (Runtime_codex_app_server.error_to_string error)
+       | Error error -> fail (Runtime_codex_error.error_to_string error)
        | Ok _ -> fail "a post-accept tool write ran past its admission window")
 ;;
 
@@ -4119,12 +4122,12 @@ let test_callback_timeout_origin_is_preserved () =
       (fun () ->
          Eio_main.run (fun env ->
            let config =
-             { (Runtime_codex_app_server.default_config ()) with
+             { (Runtime_codex_config.default_config ()) with
                cli_path = path
              }
            in
            Runtime_codex_app_server.run_turn
-             ~thread:(Runtime_codex_app_server.Persistent Runtime_codex_app_server.Start)
+             ~thread:(Runtime_codex_config.Persistent Runtime_codex_config.Start)
              ~mgr:(Eio.Stdenv.process_mgr env)
              ~clock:(Eio.Stdenv.clock env)
              ~cwd:Eio.Path.(Eio.Stdenv.fs env / "/tmp")
@@ -4146,10 +4149,10 @@ let test_operator_interrupt_callback_keeps_typed_cause () =
     let raised =
       try
         Eio_main.run (fun env ->
-          let config = { (Runtime_codex_app_server.default_config ()) with
+          let config = { (Runtime_codex_config.default_config ()) with
             cli_path = path } in
           Runtime_codex_app_server.run_turn
-            ~thread:(Runtime_codex_app_server.Persistent Runtime_codex_app_server.Start)
+            ~thread:(Runtime_codex_config.Persistent Runtime_codex_config.Start)
             ~mgr:(Eio.Stdenv.process_mgr env)
             ~clock:(Eio.Stdenv.clock env)
             ~cwd:Eio.Path.(Eio.Stdenv.fs env / "/tmp")
@@ -4171,10 +4174,10 @@ let test_terminal_error_notification_uses_official_context_error_enum () =
     (fun path ->
        match run_fixture path with
        | Error
-           (Runtime_codex_app_server.Context_window_exceeded
+           (Runtime_codex_error.Context_window_exceeded
               { message = "context is full"; tool_effect_attempted = false }) ->
          ()
-       | Error error -> fail (Runtime_codex_app_server.error_to_string error)
+       | Error error -> fail (Runtime_codex_error.error_to_string error)
        | Ok _ -> fail "typed terminal context overflow did not fail the turn")
 ;;
 
@@ -4191,7 +4194,7 @@ let test_nonterminal_notifications_do_not_preempt_completion () =
     match run_fixture path with
     | Ok turn ->
       check string "completed after progress" "MASC_SUBSCRIPTION_OK" turn.text
-    | Error error -> fail (Runtime_codex_app_server.error_to_string error)
+    | Error error -> fail (Runtime_codex_error.error_to_string error)
     )
 ;;
 
@@ -4208,7 +4211,7 @@ let test_rate_limit_updates_are_reported_without_changing_the_turn () =
   in
   let reports = ref [] in
   let on_stream_event = function
-    | Runtime_codex_app_server.Usage_windows_reported report -> reports := report :: !reports
+    | Runtime_codex_turn.Usage_windows_reported report -> reports := report :: !reports
     | Turn_started _ | Text_delta _ | Thinking_delta _ | Text_completed _ | Thinking_completed _ | Media_output _ | Dynamic_tool_started _ | Dynamic_tool_finished _ | Tool_delivery_closed _
     | Native_tool_started _ | Native_tool_finished _ | Native_tool_progress _ | Elicitation_cancelled _
     | Usage_reported _ | Compaction_observed
@@ -4220,7 +4223,7 @@ let test_rate_limit_updates_are_reported_without_changing_the_turn () =
     ]
     (fun path ->
        match run_fixture ~on_stream_event path with
-       | Error error -> fail (Runtime_codex_app_server.error_to_string error)
+       | Error error -> fail (Runtime_codex_error.error_to_string error)
        | Ok turn ->
          check string "turn completes" "MASC_SUBSCRIPTION_OK" turn.text;
          (match !reports with
@@ -4254,7 +4257,7 @@ let test_item_output_deltas_are_typed_and_unbounded () =
       match run_fixture path with
       | Ok result ->
         check string "terminal text" "MASC_SUBSCRIPTION_OK" result.text
-      | Error error -> fail (Runtime_codex_app_server.error_to_string error));
+      | Error error -> fail (Runtime_codex_error.error_to_string error));
   let wrong_identity =
     {|{"method":"item/commandExecution/outputDelta","params":{"threadId":"thread-other","turnId":"turn-1","itemId":"command-1","delta":"chunk"}}|}
   in
@@ -4262,8 +4265,8 @@ let test_item_output_deltas_are_typed_and_unbounded () =
     [ init_result; account_chatgpt; thread_result; turn_result; wrong_identity ]
     (fun path ->
       match run_fixture path with
-      | Error (Runtime_codex_app_server.Protocol_error _) -> ()
-      | Error error -> fail (Runtime_codex_app_server.error_to_string error)
+      | Error (Runtime_codex_error.Protocol_error _) -> ()
+      | Error error -> fail (Runtime_codex_error.error_to_string error)
       | Ok _ -> fail "item output delta with the wrong identity was admitted")
 ;;
 
@@ -4298,7 +4301,7 @@ let test_empty_output_delta_does_not_end_the_turn () =
         (fun path ->
           match run_fixture path with
           | Ok result -> check string label "MASC_SUBSCRIPTION_OK" result.text
-          | Error error -> fail (Runtime_codex_app_server.error_to_string error)))
+          | Error error -> fail (Runtime_codex_error.error_to_string error)))
     [ "empty delta", {|""|}
     ; "whitespace delta", {|"   "|}
     ; "newline delta", {|"\n"|}
@@ -4321,7 +4324,7 @@ let test_empty_output_delta_does_not_end_the_turn () =
         (fun path ->
           match run_fixture path with
           | Ok result -> check string label "MASC_SUBSCRIPTION_OK" result.text
-          | Error error -> fail (Runtime_codex_app_server.error_to_string error)))
+          | Error error -> fail (Runtime_codex_error.error_to_string error)))
     [ ( "empty itemId"
       , {|{"method":"item/commandExecution/outputDelta","params":{"threadId":"thread-1","turnId":"turn-1","itemId":"","delta":"chunk"}}|}
       )
@@ -4335,8 +4338,8 @@ let test_empty_output_delta_does_not_end_the_turn () =
         [ init_result; account_chatgpt; thread_result; turn_result; notification ]
         (fun path ->
           match run_fixture path with
-          | Error (Runtime_codex_app_server.Protocol_error _) -> ()
-          | Error error -> fail (Runtime_codex_app_server.error_to_string error)
+          | Error (Runtime_codex_error.Protocol_error _) -> ()
+          | Error error -> fail (Runtime_codex_error.error_to_string error)
           | Ok _ -> fail label))
     [ ( "a non-string delta was admitted", delta "42" )
     ; ( "a delta that is not present was admitted"
@@ -4429,7 +4432,7 @@ let test_declared_cwd_reaches_spawn () =
                  Unix.chmod wrapper 0o700;
                  (match run_fixture ~cwd:workspace wrapper with
                   | Error error ->
-                    fail (Runtime_codex_app_server.error_to_string error)
+                    fail (Runtime_codex_error.error_to_string error)
                   | Ok _ -> ());
                  let input = open_in_bin marker in
                  let observed =
@@ -4462,7 +4465,7 @@ let test_protocol_uses_spawn_cwd_and_named_permissions () =
          ]
          (fun fixture ->
             match run_fixture ~cwd:workspace fixture with
-            | Error error -> fail (Runtime_codex_app_server.error_to_string error)
+            | Error error -> fail (Runtime_codex_error.error_to_string error)
             | Ok _ -> ());
        let requests =
          In_channel.with_open_bin capture_path (fun input ->
@@ -4534,7 +4537,7 @@ let test_native_full_names_the_masc_full_profile () =
                 ~cwd:workspace
                 fixture
             with
-            | Error error -> fail (Runtime_codex_app_server.error_to_string error)
+            | Error error -> fail (Runtime_codex_error.error_to_string error)
             | Ok _ -> ());
        let requests =
          In_channel.with_open_bin capture_path (fun input ->
@@ -4560,8 +4563,8 @@ let test_native_full_names_the_masc_full_profile () =
        match
          run_fixture ~native:Runtime_native_tools.Native_full ~full_shell_boundary:None fixture
        with
-       | Error (Runtime_codex_app_server.Invalid_config _) -> ()
-       | Error error -> fail (Runtime_codex_app_server.error_to_string error)
+       | Error (Runtime_codex_error.Invalid_config _) -> ()
+       | Error error -> fail (Runtime_codex_error.error_to_string error)
        | Ok _ -> fail "a full posture with no refused folders started a thread")
 ;;
 
@@ -4602,7 +4605,7 @@ let test_child_environment_is_allowlisted () =
                  Unix.chmod wrapper 0o700;
                  match run_fixture wrapper with
                  | Error error ->
-                   fail (Runtime_codex_app_server.error_to_string error)
+                   fail (Runtime_codex_error.error_to_string error)
                  | Ok _ -> ())))
 ;;
 
@@ -4641,7 +4644,7 @@ let check_declared_provider_environment ~relative =
           output_string output ("exec " ^ shell_quote fixture ^ " \"$@\"\n");
           close_out output; Unix.chmod wrapper 0o700;
           match run_fixture wrapper with
-          | Error error -> fail (Runtime_codex_app_server.error_to_string error)
+          | Error error -> fail (Runtime_codex_error.error_to_string error)
           | Ok turn -> check string "turn completed" "MASC_SUBSCRIPTION_OK" turn.text));
     let output = open_out config_path in
     output_string output "[model_providers.fixture]\nenv_key = 42\n"; close_out output;
@@ -4688,11 +4691,11 @@ let test_readiness_home_overrides_inherited_home () =
         Masc_test_deps.with_process_env "HOME" (Some "") (fun () ->
           Masc_test_deps.with_process_env "CODEX_HOME" (Some "") (fun () ->
             (match run_fixture ~account_home ~isolated_home wrapper with
-             | Error error -> fail (Runtime_codex_app_server.error_to_string error)
+             | Error error -> fail (Runtime_codex_error.error_to_string error)
              | Ok _ -> ());
             match run_fixture ~account_home ~isolated_home:"relative-readiness-home" wrapper with
-            | Error (Runtime_codex_app_server.Invalid_config _) -> ()
-            | Error error -> fail (Runtime_codex_app_server.error_to_string error)
+            | Error (Runtime_codex_error.Invalid_config _) -> ()
+            | Error error -> fail (Runtime_codex_error.error_to_string error)
             | Ok _ -> fail "relative isolated home was accepted"))))
 ;;
 
@@ -4715,7 +4718,7 @@ let test_account_home_does_not_apply_readiness_overrides () =
           Masc_test_deps.with_process_env "AWS_ACCESS_KEY_ID" (Some "fixture-host-aws-key") (fun () ->
             match run_fixture ~account_home:"/tmp/codex-account-one" wrapper with
             | Ok _ -> ()
-            | Error error -> fail (Runtime_codex_app_server.error_to_string error)))))
+            | Error error -> fail (Runtime_codex_error.error_to_string error)))))
 ;;
 
 let test_account_home_passes_its_declared_provider_key () =
@@ -4753,7 +4756,7 @@ let test_account_home_passes_its_declared_provider_key () =
           Unix.chmod wrapper 0o700;
           match run_fixture ~account_home:home wrapper with
           | Ok _ -> ()
-          | Error error -> fail (Runtime_codex_app_server.error_to_string error))))
+          | Error error -> fail (Runtime_codex_error.error_to_string error))))
 ;;
 
 let write_fixture_file path content =
@@ -4991,7 +4994,7 @@ steps = [%s]
                               let settlement = match Keeper_owner_registry.run_autonomous_turn
                                   ~base_path ~keeper_name:meta.name (fun () -> with_turn run) with
                                 | Ok (`Ran settlement) -> settlement
-                                | Ok (`Busy block) -> fail (Keeper_owner.autonomous_block_to_string block)
+                                | Ok (`Busy block) -> fail (Keeper_turn_slot.autonomous_block_to_string block)
                                 | Ok `Interrupted -> fail "production fixture Owner child was interrupted"
                                 | Error error -> fail (Keeper_owner_registry.command_error_to_string error) in
                               (* Read while the turn's runtime catalog is
@@ -5462,7 +5465,7 @@ let run_keeper_turn ?(tools = []) ?hooks ?context_injector ?model_input_projecti
                       | [] -> None
                       | _ :: _ -> Some (Agent_core.Context.create ())
                     in
-                    Keeper_turn_driver.run_named ~input_source ~walk_owner:Masc.Keeper_turn_driver.One_shot_walk
+                    Keeper_turn_driver.run_named ~input_source ~walk_owner:Masc.Keeper_walk_owner.One_shot_walk
                       ~runtime_id:"main"
                       ~keeper_name
                       ~base_path ~media_store:(Tool_blob_media_store.of_base_path ~base_path)
@@ -5593,7 +5596,7 @@ let test_tool_outbox_reaches_the_next_keeper_turn ?(refuse_input = false) ~refus
   let get = function Ok value -> value | Error detail -> fail detail in
   Fun.protect ~finally:(fun () -> cleanup_tree base_path) (fun () ->
     run_undelivered_fixture ~eof:false
-      ~retain:(fun (receipt : Runtime_codex_app_server.undelivered_tool_result) ->
+      ~retain:(fun (receipt : Runtime_codex_turn.undelivered_tool_result) ->
         Keeper_client_tool_outbox.retain ~origin:(Keeper_continuation_channel.unrouted "test receipt") ~base_path ~keeper_name
           {thread_id=receipt.thread_id;turn_id=receipt.turn_id;call_id=receipt.call_id;
            tool_name=receipt.tool_name;arguments=Keeper_client_tool_outbox.Known receipt.arguments;response=receipt.response}) ();
@@ -5704,14 +5707,14 @@ let test_blank_completion_completes_and_keeps_session () =
     match run_fixture path with
     | Ok turn -> check string "blank final does not erase visible fallback"
         "visible message" turn.text
-    | Error error -> fail (Runtime_codex_app_server.error_to_string error));
+    | Error error -> fail (Runtime_codex_error.error_to_string error));
   (* Neither a terminal frame without a message nor an unfinished blank delta
      is evidence of a completed assistant message. *)
   List.iter (fun frames ->
     with_fixture (handshake @ frames) (fun path ->
       match run_fixture path with
-      | Error (Runtime_codex_app_server.Protocol_error _) -> ()
-      | Error error -> fail (Runtime_codex_app_server.error_to_string error)
+      | Error (Runtime_codex_error.Protocol_error _) -> ()
+      | Error error -> fail (Runtime_codex_error.error_to_string error)
       | Ok _ -> fail "missing completed message was accepted"))
     [[empty_terminal];
      [{|{"method":"item/agentMessage/delta","params":{"threadId":"thread-1","turnId":"turn-1","itemId":"blank","delta":""}}|}; empty_terminal]]
@@ -6490,8 +6493,8 @@ let test_codex_content_delta_after_completion_is_rejected () =
   with_fixture [init_result; account_chatgpt; thread_result; turn_result;
       item_completed; agent_message_delta; turn_completed]
     (fun path -> match run_fixture path with
-      | Error (Runtime_codex_app_server.Protocol_error _) -> ()
-      | Error error -> fail (Runtime_codex_app_server.error_to_string error)
+      | Error (Runtime_codex_error.Protocol_error _) -> ()
+      | Error error -> fail (Runtime_codex_error.error_to_string error)
       | Ok _ -> fail "a closed provider item accepted a late delta")
 ;;
 
@@ -6684,8 +6687,8 @@ let test_native_progress_rejects_wrong_turn_and_malformed_message () =
     with_fixture [init_result;account_chatgpt;thread_result;turn_result;
       native_mcp_call_started;progress;native_mcp_call_completed;item_completed;turn_completed]
       (fun path -> match run_fixture path with
-       | Error (Runtime_codex_app_server.Protocol_error _) -> ()
-       | Error error -> fail (Runtime_codex_app_server.error_to_string error)
+       | Error (Runtime_codex_error.Protocol_error _) -> ()
+       | Error error -> fail (Runtime_codex_error.error_to_string error)
        | Ok _ -> fail "foreign or malformed MCP progress was accepted"))
     ["other-thread","turn-1",`String "message";
      "thread-1","other-turn",`String "message";
@@ -6698,8 +6701,8 @@ let test_codex_reasoning_rejects_wrong_turn () =
      {|{"method":"item/reasoning/summaryTextDelta","params":{"threadId":"thread-1","turnId":"other-turn","itemId":"reasoning-1","summaryIndex":0,"delta":"foreign"}}|};
      item_completed; turn_completed]
     (fun path -> match run_fixture path with
-      | Error (Runtime_codex_app_server.Protocol_error _) -> ()
-      | Error error -> fail (Runtime_codex_app_server.error_to_string error)
+      | Error (Runtime_codex_error.Protocol_error _) -> ()
+      | Error error -> fail (Runtime_codex_error.error_to_string error)
       | Ok _ -> fail "reasoning from another turn entered the active stream")
 ;;
 
@@ -6721,9 +6724,9 @@ let test_agent_message_delta_without_item_id_streams () =
            ~on_stream_event:(fun event -> stream_events := event :: !stream_events)
            path
        with
-       | Error error -> fail (Runtime_codex_app_server.error_to_string error)
+       | Error error -> fail (Runtime_codex_error.error_to_string error)
        | Ok _ ->
-         let open Runtime_codex_app_server in
+         let open Runtime_codex_turn in
          (match List.rev !stream_events with
           | [ Turn_started _
             ; Text_delta { item_id = None; delta = "MASC_" }
@@ -6739,10 +6742,10 @@ let test_completed_message_streams_without_delta () =
   with_fixture [init_result; account_chatgpt; thread_result; turn_result;
       item_completed; turn_completed] (fun path ->
     match run_fixture ~on_stream_event:(fun event -> events := event :: !events) path with
-    | Error error -> fail (Runtime_codex_app_server.error_to_string error)
+    | Error error -> fail (Runtime_codex_error.error_to_string error)
     | Ok _ ->
       match List.rev !events with
-      | [Runtime_codex_app_server.Turn_started _;
+      | [Runtime_codex_turn.Turn_started _;
          Text_delta {item_id=Some "message-1"; delta="MASC_SUBSCRIPTION_OK"};
          Text_completed {item_id=Some "message-1"; source=Item_content};
          Turn_finished {text="MASC_SUBSCRIPTION_OK"}] -> ()
@@ -6762,10 +6765,10 @@ let test_mixed_item_identity_keeps_delta_order () =
         {|{"method":"item/completed","params":{"threadId":"thread-1","turnId":"turn-1","item":{"type":"agentMessage","id":"message-next","text":"NEXT","phase":"commentary"}}}|};
         turn_completed] (fun path ->
       match run_fixture ~on_stream_event:(fun event -> events := event :: !events) path with
-      | Error error -> fail (Runtime_codex_app_server.error_to_string error)
+      | Error error -> fail (Runtime_codex_error.error_to_string error)
       | Ok _ ->
         let text = List.rev !events |> List.filter_map (function
-          | Runtime_codex_app_server.Text_delta {delta; _} -> Some delta | _ -> None)
+          | Runtime_codex_turn.Text_delta {delta; _} -> Some delta | _ -> None)
           |> String.concat "" in
         check string "mixed identity neither repeats nor poisons the next item"
           "MASC_SUBSCRIPTION_OKNEXT" text))
@@ -6788,10 +6791,10 @@ let test_anonymous_completion_closes_current_item () =
         delta None "B"; complete "B" "final_answer"; turn_completed]
       (fun path ->
         match run_fixture ~on_stream_event:(fun event -> events := event :: !events) path with
-        | Error error -> fail (Runtime_codex_app_server.error_to_string error)
+        | Error error -> fail (Runtime_codex_error.error_to_string error)
         | Ok _ ->
             let text = List.rev !events |> List.filter_map (function
-              | Runtime_codex_app_server.Text_delta {delta; _} -> Some delta | _ -> None)
+              | Runtime_codex_turn.Text_delta {delta; _} -> Some delta | _ -> None)
               |> String.concat "" in
             check string "anonymous completion consumes the current item once" "AB" text))
     [None; Some "first-item"]
@@ -6821,10 +6824,10 @@ let test_blank_completion_closes_identity_across_four_messages () =
               delta (Some "n+3") "D"; complete (Some "n+3") "D" "final_answer";
               terminal] (fun path ->
             match run_fixture ~on_stream_event:(fun event -> events := event :: !events) path with
-            | Error error -> fail (Runtime_codex_app_server.error_to_string error)
+            | Error error -> fail (Runtime_codex_error.error_to_string error)
             | Ok result ->
                 let text = List.rev !events |> List.filter_map (function
-                  | Runtime_codex_app_server.Text_delta {delta; _} -> Some delta | _ -> None)
+                  | Runtime_codex_turn.Text_delta {delta; _} -> Some delta | _ -> None)
                   |> String.concat "" in
                 check string "blank completion cannot poison or repeat the next messages"
                   (blank ^ "BCD") text;
@@ -6873,7 +6876,7 @@ module Phase_frames = struct
       with_fixture (handshake @ frames) (fun path ->
         match run_fixture path with
         | Ok turn -> name, Ok turn.text
-        | Error error -> name, Error (Runtime_codex_app_server.error_to_string error))
+        | Error error -> name, Error (Runtime_codex_error.error_to_string error))
     in
     check (list (pair string (result string string))) "reply of each turn"
       (List.map (fun (name, _, expected) -> name, Ok expected) cases)
@@ -9100,10 +9103,10 @@ let test_live_chatgpt_subscription () =
     let result =
       Eio_main.run (fun env ->
         let config =
-          Runtime_codex_app_server.default_config ()
+          Runtime_codex_config.default_config ()
         in
         Runtime_codex_app_server.run_turn
-          ~thread:(Runtime_codex_app_server.Persistent Runtime_codex_app_server.Start)
+          ~thread:(Runtime_codex_config.Persistent Runtime_codex_config.Start)
           ~mgr:(Eio.Stdenv.process_mgr env)
           ~clock:(Eio.Stdenv.clock env)
           ~cwd:Eio.Path.(Eio.Stdenv.fs env / "/tmp")
@@ -9113,11 +9116,11 @@ let test_live_chatgpt_subscription () =
           ~images:[])
     in
     match result with
-    | Error error -> fail (Runtime_codex_app_server.error_to_string error)
+    | Error error -> fail (Runtime_codex_error.error_to_string error)
     | Ok result ->
       check string "live response" "MASC_SUBSCRIPTION_OK" result.text;
       check bool "subscription plan is present" true
-        (match result.subscription with Runtime_codex_app_server.Chatgpt { plan_type; _ } -> String.trim plan_type <> "" | _ -> false)
+        (match result.subscription with Runtime_codex_config.Chatgpt { plan_type; _ } -> String.trim plan_type <> "" | _ -> false)
 ;;
 
 let test_live_dynamic_tool_subscription () =
@@ -9125,7 +9128,7 @@ let test_live_dynamic_tool_subscription () =
   then Alcotest.skip ()
   else
     let tool_calls = ref 0 in
-    let tool : Runtime_codex_app_server.dynamic_tool =
+    let tool : Runtime_codex_turn.dynamic_tool =
       { name = "masc_probe"
       ; description = "Return the exact marker MASC_TOOL_RESULT"
       ; input_schema =
@@ -9143,10 +9146,10 @@ let test_live_dynamic_tool_subscription () =
     let result =
       Eio_main.run (fun env ->
         let config =
-          Runtime_codex_app_server.default_config ()
+          Runtime_codex_config.default_config ()
         in
         Runtime_codex_app_server.run_turn
-          ~thread:(Runtime_codex_app_server.Persistent Runtime_codex_app_server.Start)
+          ~thread:(Runtime_codex_config.Persistent Runtime_codex_config.Start)
           ~mgr:(Eio.Stdenv.process_mgr env)
           ~clock:(Eio.Stdenv.clock env)
           ~cwd:Eio.Path.(Eio.Stdenv.fs env / "/tmp")
@@ -9158,7 +9161,7 @@ let test_live_dynamic_tool_subscription () =
           ~images:[])
     in
     match result with
-    | Error error -> fail (Runtime_codex_app_server.error_to_string error)
+    | Error error -> fail (Runtime_codex_error.error_to_string error)
     | Ok result ->
       check int "live dynamic tool calls" 1 !tool_calls;
       check int "live measured tool calls" 1 result.dynamic_tool_calls;
@@ -9176,22 +9179,22 @@ let test_live_developer_context_comparison () =
       let observed_model = ref None in
       let stable = "Follow the latest developer-provided current marker. Return only that marker. Do not use tools." in
       List.iter (fun arm ->
-        let thread_mode = ref Runtime_codex_app_server.Start in
+        let thread_mode = ref Runtime_codex_config.Start in
         for index = 1 to 10 do
           let marker = Printf.sprintf "CONTEXT_%02d" index in
           let context = "The current marker is " ^ marker ^ "." in
           let developer_instructions, developer_context = match arm with
             | `Rewrite -> Some (stable ^ "\n" ^ context), []
             | `Append -> Some stable, [context] in
-          let config = { (Runtime_codex_app_server.default_config ()) with
+          let config = { (Runtime_codex_config.default_config ()) with
               developer_instructions } in
           match Runtime_codex_app_server.run_turn
               ~mgr:(Eio.Stdenv.process_mgr env) ~clock:(Eio.Stdenv.clock env)
               ~cwd:Eio.Path.(Eio.Stdenv.fs env / Filename.get_temp_dir_name ())
-              ~thread:(Runtime_codex_app_server.Persistent !thread_mode) ~developer_context
+              ~thread:(Runtime_codex_config.Persistent !thread_mode) ~developer_context
               ~account:(fixture_account ()) config
               ~prompt:"Return the current marker." ~images:[] with
-          | Error error -> fail (Runtime_codex_app_server.error_to_string error)
+          | Error error -> fail (Runtime_codex_error.error_to_string error)
           | Ok result ->
               check string "latest developer fact survives resume" marker (String.trim result.text);
               (match !observed_model with
@@ -9202,24 +9205,24 @@ let test_live_developer_context_comparison () =
                  request. *)
               let usage = match result.usage with
                 | Some
-                    (Runtime_codex_app_server.Thread_count
-                      { last = Runtime_codex_app_server.Request_usage usage; _ }) -> `Assoc
+                    (Runtime_codex_turn.Thread_count
+                      { last = Runtime_codex_turn.Request_usage usage; _ }) -> `Assoc
                     [ "input_tokens", `Int usage.input_tokens
                     ; "cache_read_tokens", `Int usage.cached_input_tokens
                     ; "output_tokens", `Int usage.output_tokens
                     ; "reasoning_output_tokens", `Int usage.reasoning_output_tokens ]
                 | Some
-                    (Runtime_codex_app_server.Thread_count
-                      { last = Runtime_codex_app_server.Context_estimate { estimated_tokens }; _ }) ->
+                    (Runtime_codex_turn.Thread_count
+                      { last = Runtime_codex_turn.Context_estimate { estimated_tokens }; _ }) ->
                   `Assoc [ "estimated_context_tokens", `Int estimated_tokens ]
-                | Some Runtime_codex_app_server.Thread_count_replaced | None -> `Null in
+                | Some Runtime_codex_turn.Thread_count_replaced | None -> `Null in
               print_endline (Yojson.Safe.to_string (`Assoc
                 [ "experiment", `String "developer-context-placement"
                 ; "arm", `String (match arm with `Rewrite -> "rewrite" | `Append -> "append")
                 ; "turn", `Int index; "model", `String result.model
                 ; "thread_id", `String result.thread_id; "turn_id", `String result.turn_id
                 ; "usage", usage ]));
-              thread_mode := Runtime_codex_app_server.Resume { thread_id = result.thread_id }
+              thread_mode := Runtime_codex_config.Resume { thread_id = result.thread_id }
         done) [`Rewrite; `Append])
 ;;
 
@@ -9230,10 +9233,10 @@ let test_live_history_injection_subscription () =
     let result =
       Eio_main.run (fun env ->
         let config =
-          Runtime_codex_app_server.default_config ()
+          Runtime_codex_config.default_config ()
         in
         Runtime_codex_app_server.run_turn
-          ~thread:(Runtime_codex_app_server.Persistent Runtime_codex_app_server.Start)
+          ~thread:(Runtime_codex_config.Persistent Runtime_codex_config.Start)
           ~mgr:(Eio.Stdenv.process_mgr env)
           ~clock:(Eio.Stdenv.clock env)
           ~cwd:Eio.Path.(Eio.Stdenv.fs env / "/tmp")
@@ -9247,7 +9250,7 @@ let test_live_history_injection_subscription () =
           ~images:[])
     in
     match result with
-    | Error error -> fail (Runtime_codex_app_server.error_to_string error)
+    | Error error -> fail (Runtime_codex_error.error_to_string error)
     | Ok result -> check string "live history response" "MASC_HISTORY_OK" result.text
 ;;
 
@@ -9434,7 +9437,7 @@ let test_account_read_refusal_stops_before_the_thread () =
       (fun path ->
         (match run_fixture path with
          | Ok _ -> fail "a refused account read still completed a turn"
-         | Error (Runtime_codex_app_server.Account_read_failed
+         | Error (Runtime_codex_error.Account_read_failed
                     { code; message; _ }) ->
              check (option int) "the refusal code rides along" (Some (-32000)) code;
              check string "the refusal message rides along"
@@ -9442,7 +9445,7 @@ let test_account_read_refusal_stops_before_the_thread () =
          | Error other ->
              fail
                ("account refusal classified as something else: "
-                ^ Runtime_codex_app_server.error_to_string other));
+                ^ Runtime_codex_error.error_to_string other));
         let open Yojson.Safe.Util in
         let requests = captured_requests capture in
         check (list string) "nothing is sent past the refused account read"
@@ -9498,13 +9501,13 @@ let test_native_action_observer_keeps_exact_provider_identity () =
     seen := (official_turn, identity, tool_name) :: !seen
   in
   Keeper_codex_runtime.For_testing.observe_stream_native_action ~turn_count:7 ~observe
-    (Runtime_codex_app_server.Native_tool_started
+    (Runtime_codex_turn.Native_tool_started
        { Runtime_native_tools.identity = Some (Call_id "codex-call")
        ; tool_name = Some "Read"
        ; origin = Built_in
        });
   Keeper_codex_runtime.For_testing.observe_stream_native_action ~turn_count:8 ~observe
-    (Runtime_codex_app_server.Native_tool_started
+    (Runtime_codex_turn.Native_tool_started
        { Runtime_native_tools.identity = None
        ; tool_name = Some "Read"
        ; origin = Built_in

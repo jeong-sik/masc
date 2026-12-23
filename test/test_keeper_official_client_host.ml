@@ -2596,7 +2596,7 @@ let test_persist_skips_when_no_checkpoint_exists () =
 
 (* {1 Where a start seed begins (창 RFC §7 (라), §10.4)} *)
 
-module Choice = Keeper_turn_driver_try_provider
+module Keeper_turn_continuity = Keeper_turn_continuity
 
 let msg role text = Agent_core.Types.make_message ~role [ Agent_core.Types.Text text ]
 
@@ -2619,16 +2619,16 @@ let absorbed_end = snd (Runtime_model_input_tail_window.annotate absorbed_messag
 (* The writer's read end after [absorbed_messages], with the working state it
    committed ([state], the fixture's by default). *)
 let absorbed ?(state = working_state) () =
-  Choice.Covered { Choice.end_atom = absorbed_end; working_state = Some state }
+  Keeper_turn_continuity.Covered { Keeper_turn_continuity.end_atom = absorbed_end; working_state = Some state }
 ;;
 
 (* The same read end with no working state. *)
-let read_end_alone end_atom = Choice.Covered { Choice.end_atom; working_state = None }
+let read_end_alone end_atom = Keeper_turn_continuity.Covered { Keeper_turn_continuity.end_atom; working_state = None }
 
 let start_range_runtime = "claude_code.claude-sonnet-5"
 
 let start_range
-      ?(librarian_front = Choice.No_read_end)
+      ?(librarian_front = Keeper_turn_continuity.No_read_end)
       ?(own_first_atom = 0)
       ?(turn_start = Keeper_carried_front.Turn_boundary { end_atom = 0 })
       ?carried_front_seed

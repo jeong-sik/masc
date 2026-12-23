@@ -247,7 +247,7 @@ and masc_internal_error =
   | Internal_unhandled_exception of {
       site : string;
       exn_repr : string;
-      transport_error_kind : Llm_provider.Http_client.network_error_kind option;
+      transport_error_kind : Llm_provider.Http_error.network_error_kind option;
     }
   | Internal_bridge_exception of {
       caller : string;
@@ -321,7 +321,7 @@ let transport_error_kind_json_fields = function
   | None -> []
   | Some kind ->
     [ ( "transport_error_kind"
-      , `String (Llm_provider.Http_client.network_error_kind_to_string kind) )
+      , `String (Llm_provider.Http_error.network_error_kind_to_string kind) )
     ]
 ;;
 
@@ -997,7 +997,7 @@ and parse_masc_internal_error_json (json : Yojson.Safe.t) :
                  (Internal_unhandled_exception
                     { site; exn_repr; transport_error_kind = None })
              | Some raw_kind ->
-               (match Llm_provider.Http_client.network_error_kind_of_string raw_kind with
+               (match Llm_provider.Http_error.network_error_kind_of_string raw_kind with
                 | Some transport_error_kind ->
                   Some
                     (Internal_unhandled_exception

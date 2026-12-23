@@ -12,13 +12,13 @@
 type official_client =
   | Claude_code_client
   | Codex_client
-  | Acp_client of Runtime_acp_client.driver
+  | Acp_client of Runtime_acp_protocol.driver
 
 (* Part of the persisted scope ID: a changed name starts a new history. *)
 let official_client_name = function
   | Claude_code_client -> "claude-code"
   | Codex_client -> "codex-app-server"
-  | Acp_client driver -> "acp:" ^ Runtime_acp_client.driver_to_string driver
+  | Acp_client driver -> "acp:" ^ Runtime_acp_protocol.driver_to_string driver
 ;;
 
 type scope =
@@ -482,18 +482,18 @@ let scope_of_acp_client ~driver ~strip_env =
   let client = Acp_client driver in
   (* The folder a host started now would read its sign-in from. *)
   let operator_folder acp_client =
-    let env = Runtime_acp_client.official_client_environment ~driver ~extra_strip_env:strip_env in
+    let env = Runtime_acp_host_command.official_client_environment ~driver ~extra_strip_env:strip_env in
     Result.to_option (Runtime_acp_home.folder ~env acp_client)
   in
   let home_opt =
     match driver with
-    | Runtime_acp_client.Mistral_vibe -> operator_folder Runtime_acp_home.Mistral_vibe
-    | Runtime_acp_client.Kimi_code -> operator_folder Runtime_acp_home.Kimi_code
-    | Runtime_acp_client.Antigravity ->
+    | Runtime_acp_protocol.Mistral_vibe -> operator_folder Runtime_acp_home.Mistral_vibe
+    | Runtime_acp_protocol.Kimi_code -> operator_folder Runtime_acp_home.Kimi_code
+    | Runtime_acp_protocol.Antigravity ->
       Option.map
         (fun home -> Filename.concat home ".gemini/antigravity-cli")
         (Env_config_core.raw_value_opt "HOME")
-    | Runtime_acp_client.Muse_code | Runtime_acp_client.Grok_build -> None
+    | Runtime_acp_protocol.Muse_code | Runtime_acp_protocol.Grok_build -> None
   in
   match Option.bind home_opt (fun p -> Result.to_option (Runtime_account_home.of_string p)) with
   | Some home -> intern (Official_client_home (client, home))

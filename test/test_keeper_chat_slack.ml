@@ -123,7 +123,7 @@ let test_content_blocks_keep_strict_subteam_mentions () =
     Yojson.Safe.Util.(suppressed |> member "text" |> to_string);
   check string "markdown_of_text defaults to escaping subteam tokens"
     "&lt;!subteam^S01EXR354RF>"
-    (Masc.Keeper_chat_slack.markdown_of_text ~mentionable:[]
+    (Masc.Keeper_chat_slack_text.markdown_of_text ~mentionable:[]
        "<!subteam^S01EXR354RF>")
 
 let test_content_blocks_detects_markdown_image () =
@@ -270,7 +270,7 @@ let test_message_blocks_render_visible_stable_mentions () =
   check bool "broadcast mention is escaped" false
     (contains markdown "<!here>");
   let comment =
-    Masc.Keeper_chat_slack.file_comment_text
+    Masc.Keeper_chat_slack_blocks.file_comment_text
       ~mention_user_ids:[ "U060QL6SV1V"; "S01EXR354RF" ]
       "hi <@U060QL6SV1V> <!subteam^S01EXR354RF> <@U_UNTRUSTED> <!channel>"
   in
@@ -395,10 +395,10 @@ let test_protocol_diagnostic_cannot_mask_final_failure () =
       ]
       ~send_plain:(fun ~content:_ -> Ok ())
       ~send_blocks:(fun ~content:_ ~blocks:_ ->
-        Error (Masc.Keeper_chat_slack.Other "final send failed"))
+        Error (Masc.Keeper_chat_slack_post.Other "final send failed"))
   in
   match outcomes with
-  | [ Error (Masc.Keeper_chat_slack.Other message) ] ->
+  | [ Error (Masc.Keeper_chat_slack_post.Other message) ] ->
     check string "final error wins" "final send failed" message
   | _ -> fail "only the terminal final-send failure settles the callback"
 
@@ -513,7 +513,7 @@ let test_adapter_settles_when_the_bus_closes_without_a_terminal () =
       ~send_blocks:(fun ~content:_ ~blocks:_ -> fail "no terminal event, no send")
   in
   match outcomes with
-  | [ Error (Masc.Keeper_chat_slack.Other message) ] ->
+  | [ Error (Masc.Keeper_chat_slack_post.Other message) ] ->
     check bool "the settlement names the missing terminal" true
       (contains message "without a terminal event")
   | _ -> fail "a closed bus must settle exactly once with an error"
@@ -605,10 +605,10 @@ let test_message_body_preserves_reply_thread () =
     (body |> member "unfurl_media" |> to_bool)
 
 let session_status_name = function
-  | Masc.Keeper_chat_slack.Session_processing -> "processing"
-  | Masc.Keeper_chat_slack.Session_active -> "active"
-  | Masc.Keeper_chat_slack.Session_suspended -> "suspended"
-  | Masc.Keeper_chat_slack.Session_closed -> "closed"
+  | Masc.Keeper_chat_slack_post.Session_processing -> "processing"
+  | Masc.Keeper_chat_slack_post.Session_active -> "active"
+  | Masc.Keeper_chat_slack_post.Session_suspended -> "suspended"
+  | Masc.Keeper_chat_slack_post.Session_closed -> "closed"
 
 let test_native_activity_failure_does_not_affect_delivery () =
   let statuses = ref [] in
@@ -703,30 +703,30 @@ let disposition_testable =
 let test_slack_api_refusal_is_proven_pre_effect () =
   check disposition_testable "invalid_blocks"
     Tool_result.Proven_pre_effect
-    (Masc.Keeper_chat_slack.effect_disposition
+    (Masc.Keeper_chat_slack_post.effect_disposition
        (Slack_rest_client.refusal_of_code "invalid_blocks"))
 
 let test_unproven_slack_failures_stay_unknown () =
   let unknown = Tool_result.Effect_outcome_unknown in
   check disposition_testable "network"
     unknown
-    (Masc.Keeper_chat_slack.effect_disposition
-       (Masc.Keeper_chat_slack.Network
+    (Masc.Keeper_chat_slack_post.effect_disposition
+       (Masc.Keeper_chat_slack_post.Network
           (Masc_http_client.Request_failed
              (Masc_http_client.Pool.Exchange_failed "connection reset"))));
   check disposition_testable "http status"
     unknown
-    (Masc.Keeper_chat_slack.effect_disposition
-       (Masc.Keeper_chat_slack.Http_status { code = 503; body = "" }));
+    (Masc.Keeper_chat_slack_post.effect_disposition
+       (Masc.Keeper_chat_slack_post.Http_status { code = 503; body = "" }));
   check disposition_testable "other"
     unknown
-    (Masc.Keeper_chat_slack.effect_disposition
-       (Masc.Keeper_chat_slack.Other "ok=true but missing 'ts'"));
+    (Masc.Keeper_chat_slack_post.effect_disposition
+       (Masc.Keeper_chat_slack_post.Other "ok=true but missing 'ts'"));
   (* Slack says only these two codes may leave a call partly applied. *)
   List.iter
     (fun error ->
       check disposition_testable error unknown
-        (Masc.Keeper_chat_slack.effect_disposition
+        (Masc.Keeper_chat_slack_post.effect_disposition
            (Slack_rest_client.refusal_of_code error)))
     [ "fatal_error"; "internal_error" ]
 
@@ -749,20 +749,20 @@ let test_slack_refusal_carries_slack_reason () =
          sentence)
   in
   (match measured with
-   | Masc.Keeper_chat_slack.Slack_api { error; messages; outcome = _ } ->
+   | Masc.Keeper_chat_slack_post.Slack_api { error; messages; outcome = _ } ->
      check string "code" "invalid_blocks" error;
      check (list string) "Slack's sentences" [ sentence ] messages
-   | Masc.Keeper_chat_slack.Delivery_withdrawn | Network _ | Http_status _ | Other _ ->
+   | Masc.Keeper_chat_slack_post.Delivery_withdrawn | Network _ | Http_status _ | Other _ ->
      fail "a Slack refusal is Slack_api");
   check bool "the Keeper reads Slack's sentence" true
     (List.mem sentence
-       (String.split_on_char '\n' (Masc.Keeper_chat_slack.keeper_reason measured)));
+       (String.split_on_char '\n' (Masc.Keeper_chat_slack_post.keeper_reason measured)));
   check bool "the log line stays one line" false
-    (String.contains (Format.asprintf "%a" Masc.Keeper_chat_slack.pp_error measured) '\n');
+    (String.contains (Format.asprintf "%a" Masc.Keeper_chat_slack_post.pp_error measured) '\n');
   match refusal {|{"ok":false,"error":"invalid_blocks"}|} with
-  | Masc.Keeper_chat_slack.Slack_api { messages; _ } ->
+  | Masc.Keeper_chat_slack_post.Slack_api { messages; _ } ->
     check (list string) "no sentences" [] messages
-  | Masc.Keeper_chat_slack.Delivery_withdrawn | Network _ | Http_status _ | Other _ ->
+  | Masc.Keeper_chat_slack_post.Delivery_withdrawn | Network _ | Http_status _ | Other _ ->
     fail "a Slack refusal is Slack_api"
 
 (* #57193 and RFC a-slack-app-is-one-keepers-agent §3.4: the channel keeps
@@ -1698,7 +1698,7 @@ let test_a_closed_bus_deletes_the_stream () =
     (stream_calls_of_run
        ~settles:
          (Error
-            (Masc.Keeper_chat_slack.Other
+            (Masc.Keeper_chat_slack_post.Other
                "Keeper turn closed its event bus without a terminal event"))
        [ said 0 "Half an answer "; tool_started 0 "Read" ])
 
@@ -2325,7 +2325,7 @@ let test_a_visual_is_part_of_the_answer () =
 
 let test_rate_limited_stop_reports_cleanup_and_visible_fallback () =
   let run retry_after_sec =
-    let deletion = Error (Masc.Keeper_chat_slack.Other "cannot delete stream") in
+    let deletion = Error (Masc.Keeper_chat_slack_post.Other "cannot delete stream") in
     let visible = ref [] in
     check (list string) "one refused stop, one cleanup and one complete fallback"
       [ "start: text Hello"
@@ -2663,14 +2663,14 @@ let test_stream_plan_mode_and_session_title_builders () =
     (contains plain_start_body "\"task_display_mode\"");
   let status_with_title =
     S.build_session_status_body ~channel:"D123" ~thread_ts:"1710000000.000001"
-      ~title:"오늘 배포 체크" ~status:Masc.Keeper_chat_slack.Session_processing ()
+      ~title:"오늘 배포 체크" ~status:Masc.Keeper_chat_slack_post.Session_processing ()
   in
   check bool "setStatus body includes optional title on session creation" true
     (contains status_with_title "\"status\":\"processing\""
      && contains status_with_title "\"title\":\"오늘 배포 체크\"");
   let status_without_title =
     S.build_session_status_body ~channel:"D123" ~thread_ts:"1710000000.000001"
-      ~status:Masc.Keeper_chat_slack.Session_active ()
+      ~status:Masc.Keeper_chat_slack_post.Session_active ()
   in
   check bool "setStatus body omits title when absent" false
     (contains status_without_title "\"title\"");
@@ -3302,11 +3302,11 @@ let test_production_wiring_task_display_mode_initial_title_and_dm_derivation () 
       ()
   in
   check bool "suspended before processing succeeds" true
-    (direct_sender ~status:Masc.Keeper_chat_slack.Session_suspended = Ok ());
+    (direct_sender ~status:Masc.Keeper_chat_slack_post.Session_suspended = Ok ());
   check bool "first processing succeeds" true
-    (direct_sender ~status:Masc.Keeper_chat_slack.Session_processing = Ok ());
+    (direct_sender ~status:Masc.Keeper_chat_slack_post.Session_processing = Ok ());
   check bool "second processing succeeds" true
-    (direct_sender ~status:Masc.Keeper_chat_slack.Session_processing = Ok ());
+    (direct_sender ~status:Masc.Keeper_chat_slack_post.Session_processing = Ok ());
   check (list (pair string (option string)))
     "non-processing status does not consume pending_initial_title"
     [ "suspended", None
@@ -4613,12 +4613,12 @@ let test_approval_card_waits_for_its_registration () =
       Ok ()
     in
     Eio.Cancel.protect (fun () ->
-      submit (Masc.Keeper_chat_slack.enqueue_approval_update ~ingress ~clock
+      submit (Masc.Keeper_chat_slack_approval.enqueue_approval_update ~ingress ~clock
         ~keeper_name ~token ~opaque_id:message_ts ~authorize:(fun () -> !registration) ~edit));
     (* Queue time counts against each edit's own verification budget.
        An absent hello must not stall unrelated work once per card. *)
     if Option.is_none hello then
-      submit (Masc.Keeper_chat_slack.enqueue_approval_update ~ingress ~clock
+      submit (Masc.Keeper_chat_slack_approval.enqueue_approval_update ~ingress ~clock
         ~keeper_name ~token ~opaque_id:"1700000100.000056"
         ~authorize:(fun () -> !registration) ~edit);
     check (float 0.) "no wait on the submitter" start (Eio.Time.now clock);
@@ -4695,7 +4695,7 @@ let test_approval_card_waits_for_its_registration () =
      in
      let ingress = Connector_ingress_lane.create ~sw ~on_failure () in
      verifying token;
-     submit (Masc.Keeper_chat_slack.enqueue_approval_update ~ingress ~clock
+     submit (Masc.Keeper_chat_slack_approval.enqueue_approval_update ~ingress ~clock
        ~keeper_name ~token ~opaque_id:"shutdown" ~authorize:(fun () -> true)
        ~edit:(fun ~authorize:_ -> fail "the cancelled edit was sent"));
      Eio.Time.sleep clock (limit /. 2.);
@@ -4928,7 +4928,7 @@ let test_approval_rate_limit_releases_prompt_without_retry () =
     ~send_plain:(fun ~content:_ -> Ok ()) ~send_blocks:(fun ~content:_ ~blocks:_ -> Ok ())
     ~approval_channel_id:"D123" ~now:(fun () -> 1000.) ~post_approval
     ~set_activity_status:(fun ~status ->
-      if status = Masc.Keeper_chat_slack.Session_suspended then
+      if status = Masc.Keeper_chat_slack_post.Session_suspended then
         check bool "no Slack control remains while approval is pending" false (registered ());
       Ok ())
     ~update_approval:(fun ~ts:_ ~content:_ ~blocks:_ -> fail "no approval was posted") ();
@@ -5228,7 +5228,7 @@ let test_guest_long_answer_is_reviewed_before_any_page () =
   in
   let denied, outcomes = run (Error "held") in
   check (list string) "no prefix of a held answer" [] denied;
-  check bool "held" true (outcomes = [ Error (Masc.Keeper_chat_slack.Other "held") ]);
+  check bool "held" true (outcomes = [ Error (Masc.Keeper_chat_slack_post.Other "held") ]);
   let delivered, outcomes = run (Ok ()) in
   check bool "uses several messages" true (List.length delivered > 1);
   check string "the complete answer" source (String.concat "" delivered);
@@ -5417,7 +5417,7 @@ let test_a_reply_to_release_leaves_whole () =
   in
   check (list string) "nothing of a reply that is not released" [ asked ] calls;
   check bool "the run settles with why" true
-    (outcomes = [ Error (Masc.Keeper_chat_slack.Other "kept by the test") ])
+    (outcomes = [ Error (Masc.Keeper_chat_slack_post.Other "kept by the test") ])
 
 let test_review_keeps_the_words_and_slack_keeps_the_destinations () =
   with_made_picture @@ fun ~base_path _ ->
@@ -5545,7 +5545,7 @@ let test_guest_upload_uses_the_reviewed_snapshot () =
       Ok ())
     ~on_send_result:(function
       | Ok () -> ()
-      | Error error -> fail (Format.asprintf "%a" Masc.Keeper_chat_slack.pp_error error))
+      | Error error -> fail (Format.asprintf "%a" Masc.Keeper_chat_slack_post.pp_error error))
     ();
   check int "one upload" 1 !uploads;
   check int "one post" 1 !posts
@@ -5583,7 +5583,7 @@ let test_a_waiting_turn_shows_no_status_before_release () =
       in
       check (list string) (made ^ ": none of it goes when it is not released") [ asked ] calls;
       check bool (made ^ ": the run settles with why") true
-        (outcomes = [ Error (Masc.Keeper_chat_slack.Other "kept by the test") ]))
+        (outcomes = [ Error (Masc.Keeper_chat_slack_post.Other "kept by the test") ]))
     [ "a file and a link", [ picture; link_block ], "asked:  + 1 blocks + files [made.png]"
     ; "a file alone", [ picture ], "asked:  + 0 blocks + files [made.png]"
     ; "a link alone", [ link_block ], "asked:  + 1 blocks + files []"
@@ -5693,7 +5693,7 @@ let test_review_exception_settles_without_a_write () =
   check int "one review" 1 !reviews;
   check (list string) "no upload, post or visible receipt" [] calls;
   match outcomes with
-  | [ Error (Masc.Keeper_chat_slack.Other detail) ] ->
+  | [ Error (Masc.Keeper_chat_slack_post.Other detail) ] ->
     check bool "reviewer details are private" false (contains detail "reviewer-only detail")
   | _ -> fail "the interrupted review must settle once as a failure"
 

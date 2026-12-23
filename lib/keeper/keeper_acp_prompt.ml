@@ -1,6 +1,7 @@
 open Result.Syntax
 module Host = Keeper_official_client_host
-module Acp = Runtime_acp_client
+module Runtime_acp_protocol = Runtime_acp_protocol
+module Runtime_acp_client = Runtime_acp_client
 module Outbox = Keeper_client_tool_outbox
 module Fit = Keeper_acp_start_fit
 module Session_store = Keeper_official_client_session_store
@@ -76,7 +77,7 @@ type start =
   }
 
 (* The prompt has one text block. Images have their own validation. *)
-let prompt_bytes prompt = Acp.prompt_text_bytes [ Acp.Text_block prompt ]
+let prompt_bytes prompt = Runtime_acp_client.prompt_text_bytes [ Runtime_acp_protocol.Text_block prompt ]
 
 let with_results carrier (prepared : Host.prepared_turn) =
   match Outbox.carrier_message carrier with
@@ -118,7 +119,7 @@ let start ?(reduce_previous = fun () -> false) ~keeper_name ~driver ~carrier ~us
   let* whole =
     render prepared.messages |> Result.map_error (fun error -> Fit.Failed error)
   in
-  match Acp.check_message_bytes driver ~message_bytes:(prompt_bytes whole.prompt) with
+  match Runtime_acp_protocol.check_message_bytes driver ~message_bytes:(prompt_bytes whole.prompt) with
   | Ok () -> Ok whole
   | Error { max_bytes; _ } ->
     let measured history start =
@@ -165,7 +166,7 @@ let resume ~keeper_name ~driver ~carrier ~held ~system_notice ~goal prepared =
          entry.context = Session_store.Tool_result_receipts && not (List.mem entry held))
       whole.held_context
   in
-  match Acp.check_message_bytes driver ~message_bytes:(prompt_bytes whole.prompt) with
+  match Runtime_acp_protocol.check_message_bytes driver ~message_bytes:(prompt_bytes whole.prompt) with
   | Ok () -> whole
   | Error _ -> if carried () && switch ~keeper_name carrier then render () else whole
 ;;

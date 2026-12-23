@@ -36,7 +36,7 @@ let send t (activity : Keeper_turn_preview.activity) ~elapsed =
     (Keeper_event_topic.of_keeper_name t.engine_name)
 ;;
 
-let observe t (event : Runtime_claude_code.stream_event) =
+let observe t (event : Runtime_claude_stream_event.stream_event) =
   (match event with
    | Turn_started _ -> t.unsent <- true
    | Text_delta { text; _ } ->

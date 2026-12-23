@@ -24,7 +24,7 @@ type measurement_evidence =
 
 type measurement_failure =
   | Unsupported_failure of Input_token_count.error
-  | Transport_failure of Http_client.http_error
+  | Transport_failure of Http_error.http_error
   | Invalid_response_failure of Input_token_count.error
   | Output_token_resolution_failure of Types.required_output_token_error
   | Invalid_request_failure of string
@@ -84,15 +84,15 @@ type 'callback_error outcome =
 let rejection_outcome dispatch = function
   | Measurement_rejected (Unsupported_failure _) -> Measurement_unsupported
   | Measurement_rejected (Invalid_response_failure _) -> Measurement_invalid_response
-  | Measurement_rejected (Transport_failure (Http_client.AcceptRejected _)) ->
+  | Measurement_rejected (Transport_failure (Http_error.AcceptRejected _)) ->
     Measurement_local_invalid
   | Measurement_rejected
       (Transport_failure
-         ( Http_client.HttpError _
-         | Http_client.NetworkError _ | Http_client.Connect_failed _
-         | Http_client.TimeoutError _
-         | Http_client.ProviderTerminal _
-         | Http_client.ProviderFailure _ )) -> Measurement_transport_failed
+         ( Http_error.HttpError _
+         | Http_error.NetworkError _ | Http_error.Connect_failed _
+         | Http_error.TimeoutError _
+         | Http_error.ProviderTerminal _
+         | Http_error.ProviderFailure _ )) -> Measurement_transport_failed
   | Measurement_rejected (Output_token_resolution_failure _ | Invalid_request_failure _)
   | Serving_evidence_rejected _ | Plan_finalization_rejected _ ->
     Measurement_local_invalid

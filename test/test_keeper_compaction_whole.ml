@@ -356,7 +356,8 @@ let test_a_tail_prepares_the_whole_historys_epoch () =
       (prepare ~messages:whole ~eviction))
 
 let test_refusal_rechecks_tail_base () =
-  let module Driver = Keeper_turn_driver_try_provider in
+  let module Keeper_refusal_compaction = Keeper_refusal_compaction in
+  let module Keeper_turn_driver_try_provider = Keeper_turn_driver_try_provider in
   let settle ~changed =
     with_session (fun ~root session_dir ->
       save_turns ~session_dir;
@@ -384,8 +385,8 @@ let test_refusal_rechecks_tail_base () =
       in
       save_other ~session_dir next;
       let committed = ref None in
-      Driver.For_testing.settle_refusal_anchor ~history_front ~keeper_name:keeper
-        ~committed ~pending Driver.Front_stays;
+      Keeper_turn_driver_try_provider.For_testing.settle_refusal_anchor ~history_front ~keeper_name:keeper
+        ~committed ~pending Keeper_refusal_compaction.Front_stays;
       check bool "pending cleared" true (Option.is_none !pending);
       check bool "commit only with unchanged base" (not changed) (Option.is_some !committed);
       match C.latest_anchor ~keepers_dir ~keeper_id:keeper with

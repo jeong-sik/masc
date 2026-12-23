@@ -6,7 +6,7 @@ open Alcotest
 open Masc
 module Native = Keeper_direct_native_continuation
 module Registry = Keeper_owner_registry
-module Owner = Keeper_owner
+module Keeper_operation_runner = Keeper_operation_runner
 module Checkpoint = Keeper_checkpoint_store
 module Projection = Agent_core.Agent.Execution_projection
 
@@ -481,9 +481,9 @@ streaming = false
           (Server_dashboard_http_keeper_execution_history.event_json ~redact_text:Fun.id ~redact_json:Fun.id) events in
       write (Filename.concat root "history-before-settlement.json") (Yojson.Safe.to_string (`List events)));
     if child then Unix._exit (exit_code cut);
-    Owner.Operation_succeeded {outcome_ref="real-ingress-native-recovered"}
+    Keeper_operation_runner.Operation_succeeded {outcome_ref="real-ingress-native-recovered"}
   in
-  let runner : Owner.operation_runner = {ready=(fun ~keeper_name:_ -> true);execute;
+  let runner : Keeper_operation_runner.operation_runner = {ready=(fun ~keeper_name:_ -> true);execute;
     on_execution_settled=(fun ~keeper_name:_ ~claimed_operation_id:_ ~operations:_ ~execution ->
       Eio.Promise.resolve resolve_completed execution); on_interrupted_by_restart = (fun ~keeper_name:_ ~operations:_ -> ()); on_queued_operation_cancelled = (fun ~keeper_name:_ ~operations:_ -> ())} in
   Registry.install_from_store ~sw ~operation_runner:(Some runner) config
@@ -496,7 +496,7 @@ streaming = false
   if child || cut = Settled_result then (
     (match Eio.Time.with_timeout_exn env#clock Exact_output_fixture.fixture_wait_seconds
         (fun () -> Eio.Promise.await completed) with
-     | Owner.Operation_succeeded _ -> ()
+     | Keeper_operation_runner.Operation_succeeded _ -> ()
      | Operation_failed {detail;_} -> fail detail
      | Operation_deferred -> fail "fixture unexpectedly deferred");
     let operation = Registry.exact_operation ~base_path:root ~keeper_name operation_id |> require "final operation" |> Option.get in

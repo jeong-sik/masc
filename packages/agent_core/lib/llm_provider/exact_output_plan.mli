@@ -46,8 +46,8 @@ type output_admission_error =
   | Unsupported_document_input
   | Unsupported_audio_input
   | Unsupported_system_prompt
-  | Provider_request_rejected of Http_client.http_error
-  | Request_serialization_rejected of Http_client.http_error
+  | Provider_request_rejected of Http_error.http_error
+  | Request_serialization_rejected of Http_error.http_error
 
 type finalization_error =
   | Token_measurement_required of Serving_constraint.t

@@ -326,7 +326,7 @@ claim 이 native 호출을 열기 직전의 준비(`keeper_direct_native_continu
 
 - 셋째 사실은 지금 코드 모양일 뿐이고 타입이 막지 않는다. 같은 이미지에서 앞 pool 의 switch 가 끝난 뒤 pool 을 다시 설치하면 깨진다. 시험 프로세스 하나가 pool 을 여러 번 설치한다(`test/test_keeper_native_reconcile_after_dispatch.ml` 126·326·396·481).
 - registry 가 base path 마다 「이 이미지에서 기동 정리를 했다」를 프로세스 메모리에 적는다. 첫 pool 의 Owner 에만 `Prior_writers_exited` 를 넘긴다. 그 밖에는 `Prior_writers_unproven` 이다.
-- Owner 는 뜰 때, 첫 작업을 집기 전에 저장소의 `Active` 호출 id 를 모두 읽어 둔다(`Keeper_chat_operation_store.active_native_calls`). 행이 `queued` 든 `running` 이든 같다. `Prior_writers_exited` 면 첫 기동 정리 명령이 끝날 때, 읽어 둔 호출 가운데 그 정리가 닫지 않았고 claim 이 묶지 않은 것을 메모리 집합에 둔다. 이번 기동이 다시 큐에 넣은 호출과, 앞선 기동이 다시 넣었는데 아직 집히지 않은 호출이 함께 든다.
+- Owner 는 뜰 때, 첫 작업을 집기 전에 저장소의 `Active` 호출 id 를 모두 읽어 둔다(`Keeper_chat_operation_settlement.active_native_calls`). 행이 `queued` 든 `running` 이든 같다. `Prior_writers_exited` 면 첫 기동 정리 명령이 끝날 때, 읽어 둔 호출 가운데 그 정리가 닫지 않았고 claim 이 묶지 않은 것을 메모리 집합에 둔다. 이번 기동이 다시 큐에 넣은 호출과, 앞선 기동이 다시 넣었는데 아직 집히지 않은 호출이 함께 든다.
   - 지금 코드(#52587)는 이번 기동에 `running` 이던 행의 호출만 넣는다(`keeper_owner.ml:1436`, `keeper_chat_operation_store.ml:3557-3580`). 기동 정리가 다시 큐에 넣은 작업이 claim 되기 전에 서버가 또 재기동하면, 그 행은 `queued` 이고 호출은 `Active` 다. 다음 기동은 그 호출을 집합에 넣지 않는다. claim 은 `Resume_writer_exit_unproven` 을 넘기고, 끊긴 Tool 이 있는 작업은 `Effect_outcome_unknown` 으로 실패한다. 모으기 전에 끊긴 턴은 retire 를 받지 못한다(4.4).
   - 집합은 이때 한 번 정하고 그 뒤로는 더하지 않는다. 기동 정리 명령을 다시 불러도 더하지 않는다. 나중에 읽은 `Active` 목록으로 채우면 이 이미지가 묶은 호출이 든다.
   - 집합은 기동 순서에 기대지 않는다. Owner 가 뜬 뒤에 이 이미지가 묶은 새 호출은 읽어 둔 목록에 없다. 읽어 둔 호출을 claim 이 기동 정리보다 먼저 묶으면 Bind 가 그 id 를 목록에서 지운다. 서버는 기동 정리를 끝낸 뒤에 Keeper 를 띄우지만(`server_runtime_bootstrap.ml:1021-1025`, 1155-1164), 그 순서가 바뀌어도 집합에 이 이미지가 묶은 호출은 들지 않는다. 시험으로 고정한다(§8).

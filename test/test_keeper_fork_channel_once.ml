@@ -6,7 +6,7 @@
 open Masc
 open Keeper_fork_lab
 module S = Keeper_fork_store
-module Owner = Keeper_owner
+module Keeper_owner = Keeper_owner
 module Registry = Keeper_owner_registry
 module Chat = Keeper_chat_store
 module Channel = Server_keeper_fork_channel.For_testing
@@ -114,7 +114,7 @@ let once network () =
     check "the revoked message never reaches a model" (!requests = 0);
     check "the channel never gets a reply" (!sent = []);
     check "the failed fork yields the message to ordinary admission"
-      (Keeper_fork.Laws.handed_back row.phase && (Owner.operation_projection owner).queued_count = 2)
+      (Keeper_fork.Laws.handed_back row.phase && (Keeper_owner.operation_projection owner).queued_count = 2)
   | Slack_thread | Discord_channel ->
     check "one model request" (!requests = 1);
     let _, wire = require (Channel.compose ~base_path ~keeper asked decision) in
@@ -132,7 +132,7 @@ let once network () =
     check "the transcript holds the answer once"
       (List.map (fun (m : Chat.chat_message) -> m.content) answers = ["At eight."]);
     check "the Keeper's own queue keeps only its ordinary message"
-      ((Owner.operation_projection owner).queued_count = 1)
+      ((Keeper_owner.operation_projection owner).queued_count = 1)
 ;;
 
 let () =

@@ -407,26 +407,26 @@ let err_json ?detail ~failure_class code =
    the same pixels under a different request/context ceiling. HTTP 413 states
    that cause directly; arbitrary HTTP 400/422 prose must not infer it. *)
 let candidate_capacity_http_error = function
-  | Llm_provider.Http_client.HttpError { code = 413; _ }
-  | Llm_provider.Http_client.ProviderFailure
-      { kind = Llm_provider.Http_client.Context_overflow _; _ } -> true
-  | Llm_provider.Http_client.HttpError _ | Llm_provider.Http_client.NetworkError _ | Llm_provider.Http_client.Connect_failed _
-  | Llm_provider.Http_client.TimeoutError _ | Llm_provider.Http_client.AcceptRejected _
-  | Llm_provider.Http_client.ProviderTerminal _
-  | Llm_provider.Http_client.ProviderFailure
+  | Llm_provider.Http_error.HttpError { code = 413; _ }
+  | Llm_provider.Http_error.ProviderFailure
+      { kind = Llm_provider.Http_error.Context_overflow _; _ } -> true
+  | Llm_provider.Http_error.HttpError _ | Llm_provider.Http_error.NetworkError _ | Llm_provider.Http_error.Connect_failed _
+  | Llm_provider.Http_error.TimeoutError _ | Llm_provider.Http_error.AcceptRejected _
+  | Llm_provider.Http_error.ProviderTerminal _
+  | Llm_provider.Http_error.ProviderFailure
       { kind =
-          ( Llm_provider.Http_client.Capacity_exhausted _
-          | Llm_provider.Http_client.Hard_quota _
-          | Llm_provider.Http_client.Capability_mismatch _
-          | Llm_provider.Http_client.Cli_policy_invalid _
-          | Llm_provider.Http_client.Cli_startup_failed _
-          | Llm_provider.Http_client.Provider_parse_error _
-          | Llm_provider.Http_client.Provider_wire_error _
-          | Llm_provider.Http_client.Provider_reported_error _
-          | Llm_provider.Http_client.Provider_interrupted
-          | Llm_provider.Http_client.Response_body_too_large _
-          | Llm_provider.Http_client.Empty_completion _
-          | Llm_provider.Http_client.Unknown_provider_failure _ )
+          ( Llm_provider.Http_error.Capacity_exhausted _
+          | Llm_provider.Http_error.Hard_quota _
+          | Llm_provider.Http_error.Capability_mismatch _
+          | Llm_provider.Http_error.Cli_policy_invalid _
+          | Llm_provider.Http_error.Cli_startup_failed _
+          | Llm_provider.Http_error.Provider_parse_error _
+          | Llm_provider.Http_error.Provider_wire_error _
+          | Llm_provider.Http_error.Provider_reported_error _
+          | Llm_provider.Http_error.Provider_interrupted
+          | Llm_provider.Http_error.Response_body_too_large _
+          | Llm_provider.Http_error.Empty_completion _
+          | Llm_provider.Http_error.Unknown_provider_failure _ )
       ; _
       } -> false
 
@@ -440,7 +440,7 @@ let candidate_capacity_http_error = function
    answered. *)
 let candidate_policy_http_error err =
   match err with
-  | Llm_provider.Http_client.HttpError { code; _ } ->
+  | Llm_provider.Http_error.HttpError { code; _ } ->
     code >= 400
     && code < 500
     && (not (candidate_capacity_http_error err))
@@ -450,10 +450,10 @@ let candidate_policy_http_error err =
      thinking control, admission declaration) or the caller's wiring. Nothing
      reached an endpoint, so advancing costs no call. If the wiring is what is
      wrong, every candidate refuses it and the last refusal is the outcome. *)
-  | Llm_provider.Http_client.AcceptRejected _ -> true
-  | Llm_provider.Http_client.NetworkError _ | Llm_provider.Http_client.Connect_failed _ | Llm_provider.Http_client.TimeoutError _
-  | Llm_provider.Http_client.ProviderTerminal _
-  | Llm_provider.Http_client.ProviderFailure _ -> false
+  | Llm_provider.Http_error.AcceptRejected _ -> true
+  | Llm_provider.Http_error.NetworkError _ | Llm_provider.Http_error.Connect_failed _ | Llm_provider.Http_error.TimeoutError _
+  | Llm_provider.Http_error.ProviderTerminal _
+  | Llm_provider.Http_error.ProviderFailure _ -> false
 
 let failure_class_of_http_error = function
   | err when candidate_policy_http_error err ->
@@ -679,7 +679,7 @@ let sleep_before_next_candidate ~clock ~attempt_index =
 
 type candidate_failure =
   | Candidate_timeout
-  | Candidate_provider_error of Llm_provider.Http_client.http_error
+  | Candidate_provider_error of Llm_provider.Http_error.http_error
   | Candidate_output_limit
   | Candidate_invalid_output of string
   | Candidate_official_failure of { runtime_id : string; failure : Fusion_official_client.failure }
@@ -693,32 +693,32 @@ type candidate_failure =
 let official_failure_can_advance : Fusion_official_client.failure -> bool = function
   | Missing_reply | Setup_failure _ -> false
   | Acp_failure
-      ( Runtime_acp_client.Spawn_refused _
-      | Runtime_acp_client.Invalid_config _
-      | Runtime_acp_client.Login_missing
-      | Runtime_acp_client.Protocol_error _
-      | Runtime_acp_client.Timeout _
-      | Runtime_acp_client.Process_exited _
-      | Runtime_acp_client.Client_closed
-      | Runtime_acp_client.Message_over_client_limit _ ) -> true
+      ( Runtime_acp_error.Spawn_refused _
+      | Runtime_acp_error.Invalid_config _
+      | Runtime_acp_error.Login_missing
+      | Runtime_acp_error.Protocol_error _
+      | Runtime_acp_error.Timeout _
+      | Runtime_acp_error.Process_exited _
+      | Runtime_acp_error.Client_closed
+      | Runtime_acp_error.Message_over_client_limit _ ) -> true
   | Acp_failure
-      ( Runtime_acp_client.Rpc_error { refusal; _ }
-      | Runtime_acp_client.Host_turn_failed { refusal; _ } ) -> Option.is_some refusal
-  | Claude_admission_failure (Runtime_claude_code.Invalid_config _)
-  | Claude_admission_failure (Runtime_claude_code.Spawn_refused _)
-  | Claude_admission_failure (Runtime_claude_code.Protocol_error _)
-  | Claude_admission_failure (Runtime_claude_code.Subscription_required _)
-  | Claude_admission_failure (Runtime_claude_code.Unsupported_control_request _)
-  | Claude_admission_failure (Runtime_claude_code.Turn_transport_interrupted _)
-  | Claude_admission_failure (Runtime_claude_code.Context_window_exceeded _)
-  | Claude_admission_failure (Runtime_claude_code.Turn_failed _)
-  | Claude_admission_failure (Runtime_claude_code.Turn_failed_with_observation _)
-  | Claude_admission_failure (Runtime_claude_code.Startup_refused _)
-  | Claude_admission_failure (Runtime_claude_code.Stopped_by_host _)
-  | Claude_admission_failure (Runtime_claude_code.Quota_blocked _)
-  | Claude_admission_failure (Runtime_claude_code.Process_exited _)
-  | Claude_admission_failure (Runtime_claude_code.Unhandled_exception _)
-  | Claude_admission_failure (Runtime_claude_code.Timeout _) -> true
+      ( Runtime_acp_error.Rpc_error { refusal; _ }
+      | Runtime_acp_error.Host_turn_failed { refusal; _ } ) -> Option.is_some refusal
+  | Claude_admission_failure (Runtime_claude_error.Invalid_config _)
+  | Claude_admission_failure (Runtime_claude_error.Spawn_refused _)
+  | Claude_admission_failure (Runtime_claude_error.Protocol_error _)
+  | Claude_admission_failure (Runtime_claude_error.Subscription_required _)
+  | Claude_admission_failure (Runtime_claude_error.Unsupported_control_request _)
+  | Claude_admission_failure (Runtime_claude_error.Turn_transport_interrupted _)
+  | Claude_admission_failure (Runtime_claude_error.Context_window_exceeded _)
+  | Claude_admission_failure (Runtime_claude_error.Turn_failed _)
+  | Claude_admission_failure (Runtime_claude_error.Turn_failed_with_observation _)
+  | Claude_admission_failure (Runtime_claude_error.Startup_refused _)
+  | Claude_admission_failure (Runtime_claude_error.Stopped_by_host _)
+  | Claude_admission_failure (Runtime_claude_error.Quota_blocked _)
+  | Claude_admission_failure (Runtime_claude_error.Process_exited _)
+  | Claude_admission_failure (Runtime_claude_error.Unhandled_exception _)
+  | Claude_admission_failure (Runtime_claude_error.Timeout _) -> true
   | Codex_failure error ->
     (match error with
      | Subscription_required _ | Spawn_refused _ | Invalid_config _
@@ -762,21 +762,21 @@ let outcome_of_official_failure ~runtime_id failure =
    Only typed pre-submission or explicit no-effect observations grant that
    receipt. The stateless runner supplies no durable recovery session. *)
 let official_failure_effect : Fusion_official_client.failure -> Tool_result.failure_effect_disposition = function
-  | Setup_failure _ | Claude_admission_failure (Runtime_claude_code.Invalid_config _)
-  | Claude_admission_failure (Runtime_claude_code.Spawn_refused _)
-  | Claude_admission_failure (Runtime_claude_code.Protocol_error _)
-  | Claude_admission_failure (Runtime_claude_code.Subscription_required _)
-  | Claude_admission_failure (Runtime_claude_code.Unsupported_control_request _)
-  | Claude_admission_failure (Runtime_claude_code.Turn_transport_interrupted _)
-  | Claude_admission_failure (Runtime_claude_code.Context_window_exceeded _)
-  | Claude_admission_failure (Runtime_claude_code.Turn_failed _)
-  | Claude_admission_failure (Runtime_claude_code.Turn_failed_with_observation _)
-  | Claude_admission_failure (Runtime_claude_code.Startup_refused _)
-  | Claude_admission_failure (Runtime_claude_code.Stopped_by_host _)
-  | Claude_admission_failure (Runtime_claude_code.Quota_blocked _)
-  | Claude_admission_failure (Runtime_claude_code.Process_exited _)
-  | Claude_admission_failure (Runtime_claude_code.Unhandled_exception _)
-  | Claude_admission_failure (Runtime_claude_code.Timeout _) -> Proven_pre_effect
+  | Setup_failure _ | Claude_admission_failure (Runtime_claude_error.Invalid_config _)
+  | Claude_admission_failure (Runtime_claude_error.Spawn_refused _)
+  | Claude_admission_failure (Runtime_claude_error.Protocol_error _)
+  | Claude_admission_failure (Runtime_claude_error.Subscription_required _)
+  | Claude_admission_failure (Runtime_claude_error.Unsupported_control_request _)
+  | Claude_admission_failure (Runtime_claude_error.Turn_transport_interrupted _)
+  | Claude_admission_failure (Runtime_claude_error.Context_window_exceeded _)
+  | Claude_admission_failure (Runtime_claude_error.Turn_failed _)
+  | Claude_admission_failure (Runtime_claude_error.Turn_failed_with_observation _)
+  | Claude_admission_failure (Runtime_claude_error.Startup_refused _)
+  | Claude_admission_failure (Runtime_claude_error.Stopped_by_host _)
+  | Claude_admission_failure (Runtime_claude_error.Quota_blocked _)
+  | Claude_admission_failure (Runtime_claude_error.Process_exited _)
+  | Claude_admission_failure (Runtime_claude_error.Unhandled_exception _)
+  | Claude_admission_failure (Runtime_claude_error.Timeout _) -> Proven_pre_effect
   | Codex_failure (Invalid_config _ | Subscription_required _ | Spawn_refused _
       | Reasoning_effort_admission_failed _
       | Thread_not_isolated
@@ -788,18 +788,18 @@ let official_failure_effect : Fusion_official_client.failure -> Tool_result.fail
       | Context_window_exceeded { tool_effect_attempted = false; response_emitted = false; _ }
       | Turn_failed_with_observation { tool_effect_attempted = false; response_emitted = false; _ }) -> Proven_pre_effect
   | Acp_failure
-      ( Runtime_acp_client.Invalid_config _
-      | Runtime_acp_client.Login_missing
-      | Runtime_acp_client.Spawn_refused _
-      | Runtime_acp_client.Message_over_client_limit _ ) -> Proven_pre_effect
+      ( Runtime_acp_error.Invalid_config _
+      | Runtime_acp_error.Login_missing
+      | Runtime_acp_error.Spawn_refused _
+      | Runtime_acp_error.Message_over_client_limit _ ) -> Proven_pre_effect
   | Missing_reply
   | Acp_failure
-      ( Runtime_acp_client.Protocol_error _
-      | Runtime_acp_client.Rpc_error _
-      | Runtime_acp_client.Host_turn_failed _
-      | Runtime_acp_client.Timeout _
-      | Runtime_acp_client.Process_exited _
-      | Runtime_acp_client.Client_closed )
+      ( Runtime_acp_error.Protocol_error _
+      | Runtime_acp_error.Rpc_error _
+      | Runtime_acp_error.Host_turn_failed _
+      | Runtime_acp_error.Timeout _
+      | Runtime_acp_error.Process_exited _
+      | Runtime_acp_error.Client_closed )
   | Codex_failure
       ( Turn_input_write_failed _ | Protocol_error _ | Rpc_error _
       | Unsupported_server_request _ | Turn_failed _ | Stopped_by_host _
@@ -968,7 +968,7 @@ let run_candidates_outcome
                 ?tool_use_id ?trace_id ~runtime_id ();
               raise exn)
          with
-       | Error (Llm_provider.Http_client.TimeoutError _ as err) ->
+       | Error (Llm_provider.Http_error.TimeoutError _ as err) ->
             Runtime_candidate_standing.observe_http_error ~now:(Eio.Time.now clock)
               ~candidate:rt.Runtime_instance.candidate_backpressure
               ~quota_scope:(Runtime_instance.quota_scope_of_runtime rt) err;
@@ -977,11 +977,11 @@ let run_candidates_outcome
               ~reason:"timeout" ~duration_ms:0.0 ~success:false ();
             continue_with Candidate_timeout
        | Error
-           (( Llm_provider.Http_client.HttpError _
-            | Llm_provider.Http_client.NetworkError _ | Llm_provider.Http_client.Connect_failed _
-            | Llm_provider.Http_client.AcceptRejected _
-            | Llm_provider.Http_client.ProviderTerminal _
-            | Llm_provider.Http_client.ProviderFailure _ ) as err) ->
+           (( Llm_provider.Http_error.HttpError _
+            | Llm_provider.Http_error.NetworkError _ | Llm_provider.Http_error.Connect_failed _
+            | Llm_provider.Http_error.AcceptRejected _
+            | Llm_provider.Http_error.ProviderTerminal _
+            | Llm_provider.Http_error.ProviderFailure _ ) as err) ->
             Runtime_candidate_standing.observe_http_error ~now:(Eio.Time.now clock)
               ~candidate:rt.Runtime_instance.candidate_backpressure
               ~quota_scope:(Runtime_instance.quota_scope_of_runtime rt) err;
@@ -1230,14 +1230,14 @@ let execution_of_vision_outcome ?handle = function
     let failure_class, code = match failure with
       | Codex_failure (Timeout _)
       | Claude_failure (Timeout _) | Claude_admission_failure (Timeout _)
-      | Acp_failure (Runtime_acp_client.Timeout _) ->
+      | Acp_failure (Runtime_acp_error.Timeout _) ->
         Tool_result.Dependency_unavailable, "timeout"
       | Codex_failure (Subscription_required _)
       | Claude_failure (Subscription_required _)
       | Claude_admission_failure (Subscription_required _)
-      | Acp_failure Runtime_acp_client.Login_missing ->
+      | Acp_failure Runtime_acp_error.Login_missing ->
         Tool_result.Policy_rejection, "provider_error"
-      | Acp_failure (Runtime_acp_client.Invalid_config _)
+      | Acp_failure (Runtime_acp_error.Invalid_config _)
       | Codex_failure (Invalid_config _)
       | Claude_failure (Invalid_config _)
       | Claude_admission_failure (Invalid_config _) ->
@@ -1246,11 +1246,11 @@ let execution_of_vision_outcome ?handle = function
         Tool_result.Dependency_unavailable, "provider_error"
       | Missing_reply | Setup_failure _
       | Acp_failure
-          ( Runtime_acp_client.Spawn_refused _
-          | Runtime_acp_client.Protocol_error _ | Runtime_acp_client.Rpc_error _
-          | Runtime_acp_client.Host_turn_failed _ | Runtime_acp_client.Process_exited _
-          | Runtime_acp_client.Client_closed
-          | Runtime_acp_client.Message_over_client_limit _ )
+          ( Runtime_acp_error.Spawn_refused _
+          | Runtime_acp_error.Protocol_error _ | Runtime_acp_error.Rpc_error _
+          | Runtime_acp_error.Host_turn_failed _ | Runtime_acp_error.Process_exited _
+          | Runtime_acp_error.Client_closed
+          | Runtime_acp_error.Message_over_client_limit _ )
       | Codex_failure
           ( Spawn_refused _ | Reasoning_effort_admission_failed _
           | Thread_not_isolated

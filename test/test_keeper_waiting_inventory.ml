@@ -220,15 +220,15 @@ let test_settled_composition_row_names_what_finished () =
 let with_shutdown_fence config keeper_name operation_id f =
   let base_path = config.Masc.Workspace.base_path in
   (match Keeper_owner_registry.begin_shutdown ~base_path ~keeper_name ~operation_id with
-   | Ok (Masc.Keeper_owner.Shutdown_reserved _) -> ()
-   | Ok (Masc.Keeper_owner.Shutdown_already_reserved _) -> fail "unexpected existing fence"
+   | Ok (Masc.Keeper_turn_slot.Shutdown_reserved _) -> ()
+   | Ok (Masc.Keeper_turn_slot.Shutdown_already_reserved _) -> fail "unexpected existing fence"
    | Error error -> fail (Keeper_owner_registry.command_error_to_string error));
   Fun.protect
     ~finally:(fun () ->
       match Keeper_owner_registry.rollback_shutdown ~base_path ~keeper_name ~operation_id with
-      | Ok Masc.Keeper_owner.Shutdown_rolled_back -> ()
-      | Ok Masc.Keeper_owner.Shutdown_not_reserved
-      | Ok (Masc.Keeper_owner.Shutdown_reserved_by_other _) -> fail "shutdown fence changed"
+      | Ok Masc.Keeper_turn_slot.Shutdown_rolled_back -> ()
+      | Ok Masc.Keeper_turn_slot.Shutdown_not_reserved
+      | Ok (Masc.Keeper_turn_slot.Shutdown_reserved_by_other _) -> fail "shutdown fence changed"
       | Error error -> fail (Keeper_owner_registry.command_error_to_string error))
     f
 ;;
@@ -783,10 +783,10 @@ let test_owner_shutdown_row_is_deferred () =
            ~keeper_name
            ~operation_id
        with
-       | Ok (Masc.Keeper_owner.Shutdown_reserved reservation) ->
+       | Ok (Masc.Keeper_turn_slot.Shutdown_reserved reservation) ->
          check bool "shutdown reservation is idle" true
            (Option.is_none reservation.in_flight)
-       | Ok (Masc.Keeper_owner.Shutdown_already_reserved _) ->
+       | Ok (Masc.Keeper_turn_slot.Shutdown_already_reserved _) ->
          fail "fresh keeper unexpectedly had a shutdown reservation"
        | Error error ->
          fail (Keeper_owner_registry.command_error_to_string error));
@@ -837,9 +837,9 @@ let test_owner_shutdown_row_is_deferred () =
            ~keeper_name
            ~operation_id
        with
-       | Ok Masc.Keeper_owner.Shutdown_rolled_back -> ()
-       | Ok Masc.Keeper_owner.Shutdown_not_reserved
-       | Ok (Masc.Keeper_owner.Shutdown_reserved_by_other _) ->
+       | Ok Masc.Keeper_turn_slot.Shutdown_rolled_back -> ()
+       | Ok Masc.Keeper_turn_slot.Shutdown_not_reserved
+       | Ok (Masc.Keeper_turn_slot.Shutdown_reserved_by_other _) ->
          fail "owned shutdown reservation did not roll back"
        | Error error ->
          fail (Keeper_owner_registry.command_error_to_string error));

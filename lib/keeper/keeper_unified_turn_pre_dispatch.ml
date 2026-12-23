@@ -59,7 +59,7 @@ let build_direct_runtime_execution
       ~model_choice
       ~(meta : keeper_meta)
       ~(runtime_id : string)
-      ~(deferred_runtime_lane : Keeper_turn_driver.deferred_runtime_lane option)
+      ~(deferred_runtime_lane : Keeper_walk_order.deferred_runtime_lane option)
   : ( Keeper_turn_runtime_budget.runtime_execution
     , Agent_core.Error.t )
     result
@@ -76,7 +76,7 @@ let build_direct_runtime_execution
     | Some hint ->
       (* The driver already fixed the binding order. A lane named after
          that binding is a different route, even if it is still live. *)
-      (match Keeper_turn_driver.resumed_walk_ids hint with
+      (match Keeper_walk_order.resumed_walk_ids hint with
        | head :: rest when String.equal head runtime_id -> Ok (head, rest)
        | head :: _ ->
          Error

@@ -45,14 +45,14 @@ let http = function
   | Claude_code | Codex | Mistral_vibe | Kimi_acp | Antigravity_acp -> false
 (* Product choices currently supported by the installer. The runtime
    accepts additional ACP drivers edited directly in runtime.toml. *)
-let acp_choices : (choice * Runtime_acp_client.driver) list =
+let acp_choices : (choice * Runtime_acp_protocol.driver) list =
   [ Mistral_vibe, Mistral_vibe; Kimi_acp, Kimi_code; Antigravity_acp, Antigravity ]
 
 let official_client : choice -> Runtime_official_cli_install.client option = function
   | Claude_code -> Some Claude
   | Codex -> Some Codex
   | (Mistral_vibe | Kimi_acp | Antigravity_acp) as choice ->
-    Option.map Runtime_acp_client.install_client_of_driver (List.assoc_opt choice acp_choices)
+    Option.map Runtime_acp_protocol.install_client_of_driver (List.assoc_opt choice acp_choices)
   | Ollama | Llama_cpp | Vllm | Openai_compatible | Messages | Gemini | Vertex_gemini -> None
 let choice_of_provider (provider : Runtime_schema.provider) =
   let candidate =
@@ -68,7 +68,7 @@ let choice_of_provider (provider : Runtime_schema.provider) =
       Option.bind provider.acp (fun acp ->
         List.find_map
           (fun (choice, driver) ->
-             if Runtime_acp_client.equal_driver driver acp.Runtime_schema.driver
+             if Runtime_acp_protocol.equal_driver driver acp.Runtime_schema.driver
              then Some choice else None)
           acp_choices)
   in
@@ -690,17 +690,17 @@ let render ?include_provider ?(include_model=true) ?wizard_default spec =
         match List.assoc_opt spec.choice acp_choices with
         | None -> []
         | Some driver ->
-          let profile = Runtime_acp_client.profile_of_driver driver in
+          let profile = Runtime_acp_protocol.profile_of_driver driver in
           let arguments = match profile.default_args with
             | [] -> []
             | args -> ["args", `List (List.map (fun arg -> `String arg) args)]
           in
           let credentials = match driver with
-            | Runtime_acp_client.Mistral_vibe ->
+            | Runtime_acp_protocol.Mistral_vibe ->
               ["strip-env", `List [`String Runtime_acp_profile.mistral_key_env]]
             | Kimi_code | Antigravity | Muse_code | Grok_build -> []
           in
-          ("driver", `String (Runtime_acp_client.driver_to_string driver))
+          ("driver", `String (Runtime_acp_protocol.driver_to_string driver))
           :: arguments @ credentials
       in
       ["command",`String c.command]

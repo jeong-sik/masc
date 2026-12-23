@@ -704,14 +704,14 @@ module Drivers = Set.Make (String)
 let api_models models =
   List.fold_left
     (fun names (m : Runtime_schema.model_spec) ->
-       Names.add m.id (Runtime_acp_client.model_selection_of_string m.api_name) names)
+       Names.add m.id (Runtime_acp_protocol.model_selection_of_string m.api_name) names)
     Names.empty models
 ;;
 
 (* The API model a binding calls: its own spec's, else the row it names. *)
 let api_model names (b : Runtime_schema.binding) =
   match b.spec with
-  | Some spec -> Some (Runtime_acp_client.model_selection_of_string spec.api_name)
+  | Some spec -> Some (Runtime_acp_protocol.model_selection_of_string spec.api_name)
   | None -> Names.find_opt b.model_id names
 ;;
 
@@ -761,7 +761,7 @@ let pool_error (b : Runtime_schema.binding) detail =
   Error (error (String.concat "." [ b.provider_id; key; Pool.key ]) detail)
 ;;
 
-let declared_pools (names : Runtime_acp_client.model_selection Names.t) bindings =
+let declared_pools (names : Runtime_acp_protocol.model_selection Names.t) bindings =
   let rec gather pools = function
     | [] -> Ok pools
     | (b : Runtime_schema.binding) :: rest ->

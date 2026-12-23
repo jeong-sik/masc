@@ -932,7 +932,7 @@ let test_dispatch_observer_keeps_actual_runtime () =
     (match Cli_oneshot.run ~observe ~base_dir:dir ~runtime_id:a1 ~system_prompt:""
        ~requirement ~prompt:"Judge this." () with
      | Error (Cli_oneshot.Execution_failed {cause=Masc.Fusion_official_client.Claude_failure
-         (Runtime_claude_code.Quota_blocked _); _}) -> ()
+         (Runtime_claude_error.Quota_blocked _); _}) -> ()
      | Error _ | Ok _ -> fail "default transport must execute the admitted original runtime");
     let replacement = runtime_exn a1 in
     check bool "rebind made a new candidate" false
@@ -1080,7 +1080,7 @@ let test_claude_refusal_usage ~measured ~broken () =
        ~caller:Masc.Fusion_official_client.Operator ~images:[]
        ~base_dir:dir ~runtime ~system_prompt:"" ~prompt:"Judge this." () with
      | Error (Masc.Fusion_official_client.Claude_failure
-                (Runtime_claude_code.Quota_blocked _)) -> ()
+                (Runtime_claude_error.Quota_blocked _)) -> ()
      | Error error -> failf "quota replaced by %s"
          (Masc.Fusion_official_client.failure_detail ~runtime_id:a1 error)
      | Ok _ -> fail "a refusal cannot be an answer");
@@ -1172,7 +1172,7 @@ let test_input_size_refusal_classification () =
       { runtime_id = "claude_code.sonnet"
       ; cause =
           Masc.Fusion_official_client.Claude_failure
-            (Runtime_claude_code.Context_window_exceeded
+            (Runtime_claude_error.Context_window_exceeded
                { message = "prompt too long"
                ; tool_effect_attempted = false
                ; response_emitted = false
@@ -1184,7 +1184,7 @@ let test_input_size_refusal_classification () =
       { runtime_id = "codex.gpt-5.4"
       ; cause =
           Masc.Fusion_official_client.Codex_failure
-            (Runtime_codex_app_server.Context_window_exceeded
+            (Runtime_codex_error.Context_window_exceeded
                { message = "context window exceeded"
                ; tool_effect_attempted = false
                ; response_emitted = false
@@ -1218,13 +1218,13 @@ let test_input_size_refusal_classification () =
    account: the walk goes on to the next slot, the slot is not rested, and
    the size is the lane's to read. *)
 let test_a_message_the_client_would_cut_moves_the_walk_on_without_a_rest () =
-  let over : Runtime_acp_client.message_over_limit =
-    { message_bytes = Runtime_acp_client.antigravity_message_max_bytes + 1
-    ; max_bytes = Runtime_acp_client.antigravity_message_max_bytes
+  let over : Runtime_acp_protocol.message_over_limit =
+    { message_bytes = Runtime_acp_protocol.antigravity_message_max_bytes + 1
+    ; max_bytes = Runtime_acp_protocol.antigravity_message_max_bytes
     }
   in
   let acp_over = Masc.Fusion_official_client.Acp_failure
-      (Runtime_acp_client.Message_over_client_limit over)
+      (Runtime_acp_error.Message_over_client_limit over)
   in
   let failure = Cli_oneshot.Execution_failed { runtime_id = "agy.gemini"; cause = acp_over } in
   check bool "the refusal does not rest the slot" false
@@ -1235,7 +1235,7 @@ let test_a_message_the_client_would_cut_moves_the_walk_on_without_a_rest () =
   check bool "the refusal leaves no standing" true
     (Option.is_none
        (Masc.Fusion_official_client.For_testing.acp_standing_of_error ~now
-          (Runtime_acp_client.Message_over_client_limit over)));
+          (Runtime_acp_error.Message_over_client_limit over)));
   with_runtime (fun () ->
     Eio_main.run @@ fun env ->
     let calls = ref 0 in
@@ -1265,26 +1265,26 @@ let test_codex_session_budget_and_acp_quota_refusal () =
   let codex_session_budget =
     mk_exec "codex.gpt-5-6"
       (Masc.Fusion_official_client.Codex_failure
-         (Runtime_codex_app_server.Turn_failed
+         (Runtime_codex_error.Turn_failed
             { detail = "session budget exceeded"
             ; codex_error_info =
-                Some Runtime_codex_app_server.Codex_error_info.Session_budget_exceeded
+                Some Runtime_codex_error.Codex_error_info.Session_budget_exceeded
             ; tool_effect_attempted = false; response_emitted = false
             }))
   in
   let codex_usage_limit =
     mk_exec "codex.gpt-5-6"
       (Masc.Fusion_official_client.Codex_failure
-         (Runtime_codex_app_server.Turn_failed
+         (Runtime_codex_error.Turn_failed
             { detail = "usage limit exceeded"
             ; codex_error_info =
-                Some Runtime_codex_app_server.Codex_error_info.Usage_limit_exceeded
+                Some Runtime_codex_error.Codex_error_info.Usage_limit_exceeded
             ; tool_effect_attempted = false; response_emitted = false
             }))
   in
   let acp runtime ?(code = -32000) ?data message =
     mk_exec runtime (Masc.Fusion_official_client.Acp_failure
-      (Runtime_acp_client.rpc_error ~method_name:"session/prompt" ~code ~message ~data))
+      (Runtime_acp_error.rpc_error ~method_name:"session/prompt" ~code ~message ~data))
   in
   let provider_code value = `Assoc [ "code", `String value ] in
   let acp_quota = acp "kimi_acp.k3" ~data:(provider_code "exceeded_current_quota_error") "quota" in

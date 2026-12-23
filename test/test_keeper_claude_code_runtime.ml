@@ -529,7 +529,7 @@ let run_keeper_turn ?(tools = []) ?(tools_support = true) ?(initial_messages = [
                     let run () =
                       Result.map
                         (fun selected -> selected.Keeper_turn_driver.run_result)
-                        (Keeper_turn_driver.run_named ~input_source ~walk_owner:Masc.Keeper_turn_driver.One_shot_walk
+                        (Keeper_turn_driver.run_named ~input_source ~walk_owner:Masc.Keeper_walk_owner.One_shot_walk
                            ~runtime_id:(Runtime.get_default_route ())
                            ~keeper_name:"claude-fixture"
                            ~base_path ~media_store:(Tool_blob_media_store.of_base_path ~base_path)
@@ -712,7 +712,7 @@ let with_unified_autonomous_cycle ?(last_turn_id = 0) ~base_path ~cli_path f =
                               ~hitl_resolutions:Keeper_hitl_resolution_batch.empty
                               ~shared_context:!shared_context ()) with
                       | Ok (`Ran result) -> result
-                      | Ok (`Busy reason) -> fail (Keeper_owner.autonomous_block_to_string reason)
+                      | Ok (`Busy reason) -> fail (Keeper_turn_slot.autonomous_block_to_string reason)
                       | Ok `Interrupted -> fail "fixture autonomous child was interrupted"
                       | Error error -> fail (Keeper_owner_registry.command_error_to_string error)
                     in
@@ -3522,7 +3522,7 @@ let test_dated_quota_refusal_rests_the_keeper seconds () =
        (match cycle with
         | Ok (Keeper_unified_turn.Turn_rested { rest; meta; deferred_runtime_lane = _ }) ->
           check (float 0.) "the rest ends at the reset the CLI stated"
-            (float_of_int resets_at) rest.Keeper_turn_driver.release_at;
+            (float_of_int resets_at) rest.Keeper_walk_rest.release_at;
           let scope =
             match Runtime.quota_scope_of_runtime_id "claude.claude-fixture" with
             | Some scope -> scope
@@ -3694,7 +3694,7 @@ let test_only_a_spent_window_is_a_hard_quota () =
     Route.route_of_error
       ~boundary:Route.Agent_core_execution
       (Keeper_claude_code_runtime.For_testing.claude_error_to_core_error
-         (Runtime_claude_code.Quota_blocked
+         (Runtime_claude_error.Quota_blocked
             { api_error_status = Some 429
             ; block
             ; tool_effect_attempted = false
@@ -3702,8 +3702,8 @@ let test_only_a_spent_window_is_a_hard_quota () =
             }))
   in
   let spent resets_at =
-    Runtime_claude_code.Quota_spent
-      { resets_at; windows = [ Runtime_claude_code.Named_window "five_hour" ] }
+    Runtime_claude_turn.Quota_spent
+      { resets_at; windows = [ Runtime_claude_turn.Named_window "five_hour" ] }
   in
   (match route_of (spent (Some (an_hour_from_now ()))) with
    | Route.Retry_after_observed { retry_class = Route.Hard_quota _; retry_after = Some wait } ->
@@ -3713,7 +3713,7 @@ let test_only_a_spent_window_is_a_hard_quota () =
   (match route_of (spent None) with
    | Route.Retry_after_observed { retry_class = Route.Hard_quota _; retry_after = None } -> ()
    | route -> failf "a spent window with no reset routed as %s" (Route.route_class_label route));
-  match route_of Runtime_claude_code.Rate_throttled with
+  match route_of Runtime_claude_turn.Rate_throttled with
   | Route.Retry_after_observed { retry_class = Route.Rate_limited; retry_after = None } -> ()
   | route -> failf "a throttle routed as %s" (Route.route_class_label route)
 ;;
@@ -4113,7 +4113,7 @@ let test_start_authority_is_user_context_not_standing_system () =
   let module Host = Keeper_official_client_host in
   let base_path = temp_workspace () in
   Fun.protect ~finally:(fun () -> cleanup_tree base_path) (fun () ->
-    let librarian_front = Keeper_turn_driver_try_provider.No_read_end in
+    let librarian_front = Keeper_turn_continuity.No_read_end in
     let goal_text = "GOAL revision-current measurement=1/4" in
     let first_event = "Approved task-first vrf-first human_operator operator-first" in
     let new_event = "Rejected task-other vrf-new human_operator operator-second" in
@@ -4238,11 +4238,11 @@ let test_task_callback_keeps_closed_native_owner_and_model_content () =
           let observations = List.rev !snapshots in
           check (list string) "typed task callback survives removal of native content index"
             ["task-register";"task-progress";"task-completed"]
-            (List.map (fun ((o:Runtime_claude_code.native_task_observation),_,_) -> o.uuid) observations);
+            (List.map (fun ((o:Runtime_claude_native_work.native_task_observation),_,_) -> o.uuid) observations);
           check (list bool) "only the actual task terminal seals its observation boundary"
-            [false;false;true] (List.map (fun ((o:Runtime_claude_code.native_task_observation),_,_) ->
+            [false;false;true] (List.map (fun ((o:Runtime_claude_native_work.native_task_observation),_,_) ->
               o.boundary=Task_terminal_observed) observations);
-          List.iter (fun ((o:Runtime_claude_code.native_task_observation),sse,chat) ->
+          List.iter (fun ((o:Runtime_claude_native_work.native_task_observation),sse,chat) ->
             check string "task owns the exact original native call" "parent-agent" o.owner.call_id;
             check int "root occurrence ordinal stays available" 0 o.owner.call_ordinal;
             check int "one native block is already closed" 1
@@ -4385,7 +4385,7 @@ let test_child_callback_binds_original_input_without_root_events () =
                  b.parent_input.ticket.client_uuid group.primary
              | Response_inherited _ | Command_inherited _ -> fail "original explicit parent group required");
             (match b.content.block,b.content.channel with
-             | Runtime_claude_code.Assistant_block {ordinal=1;_},Text_content ->
+             | Runtime_claude_stream_event.Assistant_block {ordinal=1;_},Text_content ->
                  check string "side callback preserves provider body; separate sink redacts it" ("CHILD_" ^ secret) b.content.text
              | Assistant_block {ordinal=2;_},Thinking_content -> check string "provider child thinking remains scoped" "CHILD_THINKING" b.content.text
              | _ -> fail "complete child wire ordinal/channel changed")) bound;
@@ -4448,7 +4448,7 @@ let test_child_and_task_callbacks_share_failed_original_evidence () =
             | Binding.Child_rejected {content;reason} -> Some (content,reason)
             | Child_bound _ -> None) (List.rev !children) in
           check int "both old snapshots retain text/thinking despite refusal" 4 (List.length rejected);
-          List.iter (fun ((content:Runtime_claude_code.complete_child_content),reason) ->
+          List.iter (fun ((content:Runtime_claude_stream_event.complete_child_content),reason) ->
             check bool "shared failed-first authority never adopts later input" true (reason=Binding.Unattributed_assistant);
             check string "refused content retains literal parent" "old-call" content.parent_tool_use_id) rejected;
           let bound=List.filter_map (function Binding.Child_bound bound -> Some bound | Child_rejected _ -> None) !children in
@@ -6288,7 +6288,7 @@ let test_unshrinkable_context_limit_reports_no_effect ~overflow_frames () =
               (Keeper_provider_attempt_effect.to_string attempt.effect_disposition)))
 ;;
 
-(* A blank composition must not reach [Runtime_claude_code.config.system_prompt]
+(* A blank composition must not reach [Runtime_claude_command.config.system_prompt]
    as [None]. [None] means "omit --system-prompt", which since #33072 hands the
    turn Claude Code's built-in coding-agent prompt while masc's tool set and
    [--permission-mode dontAsk] stay in place. The refusal is checked on the
@@ -6492,7 +6492,7 @@ let test_post_tool_hook_failure_survives_provider_terminal () =
 let test_context_overflow_maps_to_input_rejected_recovery () =
   let map = Keeper_claude_code_runtime.For_testing.session_failure_of_client_error in
   let overflow ~tool_effect_attempted ~response_emitted =
-    Runtime_claude_code.Context_window_exceeded
+    Runtime_claude_error.Context_window_exceeded
       { message = "Prompt is too long"; tool_effect_attempted; response_emitted }
   in
   check bool "no-activity overflow is floor-exceeded"
@@ -6509,11 +6509,11 @@ let test_context_overflow_maps_to_input_rejected_recovery () =
     = Keeper_official_client_session_store.(Recovery (Input_rejected Effect_fenced)))
     true;
   check bool "other provider rejections stay generic"
-    (map (Runtime_claude_code.Subscription_required "auth required")
+    (map (Runtime_claude_error.Subscription_required "auth required")
     = Keeper_official_client_session_store.(Recovery Provider_rejected))
     true;
   let startup_refused ?api_error_status reason =
-    Runtime_claude_code.Startup_refused
+    Runtime_claude_error.Startup_refused
       { reason
       ; api_error_status
       ; detail = "startup refused"
@@ -6521,40 +6521,40 @@ let test_context_overflow_maps_to_input_rejected_recovery () =
   in
   let to_core = Keeper_claude_code_runtime.For_testing.claude_error_to_core_error in
   check bool "clean pre-init org_config_required_unavailable is Pre_dispatch_failed"
-    (map (startup_refused Runtime_claude_code.Org_config_required_unavailable)
+    (map (startup_refused Runtime_claude_error.Org_config_required_unavailable)
     = Keeper_official_client_session_store.(Transient Pre_dispatch_failed))
     true;
   check bool "org_config_required_unavailable with HTTP status stays Provider_rejected"
-    (map (startup_refused ~api_error_status:401 Runtime_claude_code.Org_config_required_unavailable)
+    (map (startup_refused ~api_error_status:401 Runtime_claude_error.Org_config_required_unavailable)
     = Keeper_official_client_session_store.(Recovery Provider_rejected))
     true;
   check bool "org_config_refused stays Provider_rejected"
-    (map (startup_refused Runtime_claude_code.Org_config_refused)
+    (map (startup_refused Runtime_claude_error.Org_config_refused)
     = Keeper_official_client_session_store.(Recovery Provider_rejected))
     true;
   check bool "other startup refusal stays Provider_rejected"
-    (map (startup_refused (Runtime_claude_code.Other_startup_failure "config_file_invalid"))
+    (map (startup_refused (Runtime_claude_error.Other_startup_failure "config_file_invalid"))
     = Keeper_official_client_session_store.(Recovery Provider_rejected))
     true;
-  (match to_core (startup_refused ~api_error_status:401 Runtime_claude_code.Org_config_required_unavailable) with
+  (match to_core (startup_refused ~api_error_status:401 Runtime_claude_error.Org_config_required_unavailable) with
    | Agent_core.Error.Provider (Llm_provider.Error.AuthError _) -> ()
    | other -> fail ("expected AuthError for 401 Startup_refused, got: " ^ Agent_core.Error.to_string other));
-  (match to_core (startup_refused ~api_error_status:403 Runtime_claude_code.Org_config_required_unavailable) with
+  (match to_core (startup_refused ~api_error_status:403 Runtime_claude_error.Org_config_required_unavailable) with
    | Agent_core.Error.Provider (Llm_provider.Error.AuthorizationError _) -> ()
    | other -> fail ("expected AuthorizationError for 403 Startup_refused, got: " ^ Agent_core.Error.to_string other));
-  (match to_core (startup_refused ~api_error_status:429 Runtime_claude_code.Org_config_required_unavailable) with
+  (match to_core (startup_refused ~api_error_status:429 Runtime_claude_error.Org_config_required_unavailable) with
    | Agent_core.Error.Provider (Llm_provider.Error.ProviderReportedError { error_type = Some "startup_refused"; _ }) -> ()
    | other -> fail ("expected ProviderReportedError for 429 Startup_refused, got: " ^ Agent_core.Error.to_string other));
-  (match to_core (startup_refused ~api_error_status:500 Runtime_claude_code.Org_config_refused) with
+  (match to_core (startup_refused ~api_error_status:500 Runtime_claude_error.Org_config_refused) with
    | Agent_core.Error.Provider (Llm_provider.Error.ProviderReportedError { error_type = Some "startup_refused"; _ }) -> ()
    | other -> fail ("expected ProviderReportedError for 500 Org_config_refused, got: " ^ Agent_core.Error.to_string other));
-  (match to_core (startup_refused Runtime_claude_code.Org_config_refused) with
+  (match to_core (startup_refused Runtime_claude_error.Org_config_refused) with
    | Agent_core.Error.Provider (Llm_provider.Error.AuthError _) -> ()
    | other -> fail ("expected AuthError for Org_config_refused, got: " ^ Agent_core.Error.to_string other));
-  (match to_core (startup_refused Runtime_claude_code.Org_config_required_unavailable) with
+  (match to_core (startup_refused Runtime_claude_error.Org_config_required_unavailable) with
    | Agent_core.Error.Provider (Llm_provider.Error.ProviderUnavailable _) -> ()
    | other -> fail ("expected ProviderUnavailable for Org_config_required_unavailable, got: " ^ Agent_core.Error.to_string other));
-  (match to_core (startup_refused (Runtime_claude_code.Other_startup_failure "config_file_invalid")) with
+  (match to_core (startup_refused (Runtime_claude_error.Other_startup_failure "config_file_invalid")) with
    | Agent_core.Error.Provider (Llm_provider.Error.ProviderReportedError { error_type = Some "startup_refused"; _ }) -> ()
    | other -> fail ("expected ProviderReportedError for Other_startup_failure, got: " ^ Agent_core.Error.to_string other))
 ;;
@@ -6564,10 +6564,10 @@ let test_context_overflow_maps_to_input_rejected_recovery () =
 let test_gate_resume_overflow_is_session_full () =
   let map = Keeper_claude_code_runtime.For_testing.session_failure_of_attempt in
   let overflow ~tool_effect_attempted ~response_emitted =
-    Runtime_claude_code.Context_window_exceeded
+    Runtime_claude_error.Context_window_exceeded
       { message = "Prompt is too long"; tool_effect_attempted; response_emitted }
   in
-  let resume = Runtime_claude_code.Resume { session_id = "session-1" } in
+  let resume = Runtime_claude_turn.Resume { session_id = "session-1" } in
   check bool "no activity"
     (map ~session_mode:resume ~gate_continuation:true
        (overflow ~tool_effect_attempted:false ~response_emitted:false)
@@ -6596,13 +6596,13 @@ let test_native_action_observer_keeps_exact_provider_identity () =
     seen := (official_turn, identity, tool_name) :: !seen
   in
   Keeper_claude_code_runtime.For_testing.observe_stream_native_action ~turn_count:9 ~observe
-    (Runtime_claude_code.Native_tool_started
+    (Runtime_claude_stream_event.Native_tool_started
        { Runtime_native_tools.identity = Some (Call_id "claude-call")
        ; tool_name = Some "Edit"
        ; origin = Built_in
        });
   Keeper_claude_code_runtime.For_testing.observe_stream_native_action ~turn_count:10 ~observe
-    (Runtime_claude_code.Native_tool_started
+    (Runtime_claude_stream_event.Native_tool_started
        { Runtime_native_tools.identity = Some (Call_id "claude-call-2")
        ; tool_name = None
        ; origin = Built_in
@@ -6658,7 +6658,7 @@ let test_every_posture_names_the_schema_lookup () =
 let test_a_closed_client_connection_is_typed () =
   let core =
     Keeper_claude_code_runtime.For_testing.claude_error_to_core_error
-      (Runtime_claude_code.Process_exited
+      (Runtime_claude_error.Process_exited
          { detail = "stdout closed"; turn_admitted = true })
   in
   (match Keeper_internal_error.classify_masc_internal_error core with
@@ -6671,7 +6671,7 @@ let test_a_closed_client_connection_is_typed () =
    | Some _ | None -> fail "a closed Claude Code connection did not decode");
   match
     Keeper_claude_code_runtime.For_testing.claude_error_to_core_error
-      (Runtime_claude_code.Spawn_refused (Process_eio.Executable_not_found "claude"))
+      (Runtime_claude_error.Spawn_refused (Process_eio.Executable_not_found "claude"))
   with
   | err ->
     (match Keeper_provider_refusal.of_core_error err with
@@ -6685,7 +6685,7 @@ let test_a_closed_client_connection_is_typed () =
 let test_claude_error_cause_priority_to_core_error () =
   let to_core = Keeper_claude_code_runtime.For_testing.claude_error_to_core_error in
   let obs ~api_error_status ~api_error_cause =
-    Runtime_claude_code.Turn_failed_with_observation
+    Runtime_claude_error.Turn_failed_with_observation
       { detail = "refused"
       ; api_error_status
       ; api_error_cause = Some api_error_cause
@@ -6699,14 +6699,14 @@ let test_claude_error_cause_priority_to_core_error () =
     | other -> failf "%s: expected HardQuota, got %s" label (Agent_core.Error.to_string other)
   in
   check_hard_quota "Billing_error 400"
-    ~api_error_status:(Some 400) ~api_error_cause:Runtime_claude_code.Billing_error;
+    ~api_error_status:(Some 400) ~api_error_cause:Runtime_claude_turn.Billing_error;
   check_hard_quota "Billing_error 429"
-    ~api_error_status:(Some 429) ~api_error_cause:Runtime_claude_code.Billing_error;
+    ~api_error_status:(Some 429) ~api_error_cause:Runtime_claude_turn.Billing_error;
   check_hard_quota "Oauth_org_not_allowed 403"
-    ~api_error_status:(Some 403) ~api_error_cause:Runtime_claude_code.Oauth_org_not_allowed;
+    ~api_error_status:(Some 403) ~api_error_cause:Runtime_claude_turn.Oauth_org_not_allowed;
   match
     to_core
-      (obs ~api_error_status:(Some 401) ~api_error_cause:Runtime_claude_code.Billing_error)
+      (obs ~api_error_status:(Some 401) ~api_error_cause:Runtime_claude_turn.Billing_error)
   with
   | Agent_core.Error.Provider (Llm_provider.Error.AuthError { provider = "claude_code"; _ }) -> ()
   | other ->
@@ -6937,7 +6937,7 @@ let run_claude_failover_lane_with_stream
                 Runtime.init_default ~config_path |> Result.get_ok;
                 let outcome =
                   Keeper_turn_driver.run_named ~input_source:(Masc.Keeper_request_source.Keeper_history { trace_id = "claude-fixture" })
-                    ~walk_owner:Masc.Keeper_turn_driver.One_shot_walk
+                    ~walk_owner:Masc.Keeper_walk_owner.One_shot_walk
                     ~runtime_id:"claude_failover"
                     ~keeper_name:"claude-fixture"
                     ~base_path ~media_store:(Tool_blob_media_store.of_base_path ~base_path)
@@ -7191,7 +7191,7 @@ let test_an_unhandled_runtime_exception_is_internal () =
   let exn_repr = "Unix.Unix_error(Unix.EPERM, \"kill\", \"\")" in
   let core =
     Keeper_claude_code_runtime.For_testing.claude_error_to_core_error
-      (Runtime_claude_code.Unhandled_exception exn_repr)
+      (Runtime_claude_error.Unhandled_exception exn_repr)
   in
   match Keeper_internal_error.classify_masc_internal_error core with
   | Some
@@ -7212,7 +7212,7 @@ let test_an_unhandled_runtime_exception_is_internal () =
 let test_an_unhandled_runtime_exception_recovers_as_protocol_failed () =
   let map = Keeper_claude_code_runtime.For_testing.session_failure_of_client_error in
   check bool "the recorded failure"
-    (map (Runtime_claude_code.Unhandled_exception "Failure(\"boom\")")
+    (map (Runtime_claude_error.Unhandled_exception "Failure(\"boom\")")
     = Keeper_official_client_session_store.(Recovery Protocol_failed))
     true
 ;;
@@ -7239,7 +7239,7 @@ let encoded = List.map Keeper_official_client_host.encode_history_message
 (* The Memory writer's read end at [end_atom], with the working state it
    committed. *)
 let read_end_through ~end_atom ~working_state =
-  Keeper_turn_driver_try_provider.Covered { Keeper_turn_driver_try_provider.end_atom; working_state = Some working_state }
+  Keeper_turn_continuity.Covered { Keeper_turn_continuity.end_atom; working_state = Some working_state }
 ;;
 
 let text_of (message : Agent_core.Types.message) =
@@ -7264,7 +7264,7 @@ let test_the_librarian_front_reaches_the_list () =
       ~runtime_id:"claude_code.claude-sonnet-5"
       messages
   in
-  (match project (Keeper_turn_driver_try_provider.Covered { Keeper_turn_driver_try_provider.end_atom = 100; working_state = None }) with
+  (match project (Keeper_turn_continuity.Covered { Keeper_turn_continuity.end_atom = 100; working_state = None }) with
    | Error error -> fail (Agent_core.Error.to_string error)
    | Ok carried ->
      check (list string) "the range starts at the read position"
@@ -7284,7 +7284,7 @@ let test_the_librarian_front_reaches_the_list () =
      (match carried with
       | working :: rest ->
         check string "the working state leads the list"
-          (Keeper_turn_driver_try_provider.working_state_text state)
+          (Keeper_turn_continuity.working_state_text state)
           (text_of working);
         check (list string) "and the atoms it covers are not sent"
           (encoded (List.filteri (fun i _ -> i >= 100) messages))
@@ -7327,7 +7327,7 @@ let test_a_working_state_beside_the_turn_carrier_passes_the_composition_check ()
   with
   | Error error -> fail (Agent_core.Error.to_string error)
   | Ok sent ->
-    let working_state = Keeper_turn_driver_try_provider.working_state_text state in
+    let working_state = Keeper_turn_continuity.working_state_text state in
     check int "the working state is sent" 1
       (List.length (List.filter (fun m -> String.equal (text_of m) working_state) sent));
     let carrier : Agent_core.Types.message =
@@ -7354,7 +7354,7 @@ let test_a_working_state_that_displaces_nothing_goes () =
   let messages = start_seed_history () in
   let measure = Keeper_official_client_host.measure_message_bytes in
   let state = "Fifty asks answered so far." in
-  let working_state = Keeper_turn_driver_try_provider.working_state_text state in
+  let working_state = Keeper_turn_continuity.working_state_text state in
   let pinned : Agent_core.Types.message =
     { origin = Llm_provider.Types.Agent_instruction;  role = System
     ; content = [ Text working_state ]
@@ -7426,7 +7426,7 @@ module Argument_start_fixture = struct
   let source ~base_path ~keeper_name seed =
     Host.create_argument_source ~base_path ~keeper_name
       ~seed:(Some seed) ~replay_prefix:Keeper_replay_prefix.unchanged ~turn_start:(boundary seed)
-  let librarian_front = Keeper_turn_driver_try_provider.Covered { Keeper_turn_driver_try_provider.end_atom = 1; working_state = None }
+  let librarian_front = Keeper_turn_continuity.Covered { Keeper_turn_continuity.end_atom = 1; working_state = None }
   let snapshot () = List.map Agent_core.Checkpoint.message_to_json history
   let reader base_path =
     let schema = Keeper_runtime_schemas_toml.artifact_read in
@@ -8323,8 +8323,8 @@ let test_p0_4_minimal_anchor_only_commits_anchor_despite_librarian_front () =
          ]
        in
        let librarian_front =
-         Keeper_turn_driver_try_provider.Covered
-           { Keeper_turn_driver_try_provider.end_atom = 1
+         Keeper_turn_continuity.Covered
+           { Keeper_turn_continuity.end_atom = 1
            ; working_state = Some "summary"
            }
        in

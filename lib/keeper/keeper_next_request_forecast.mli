@@ -2,10 +2,10 @@
     carry, computed from the same values a turn uses, without a turn.
 
     RFC keeper-context-window-in-tokens §13.4 and §13.6, run forward: the
-    range starts where {!Keeper_turn_driver_try_provider.choose_range_start}
+    range starts where {!Keeper_carried_range.choose_range_start}
     says, over the durable checkpoint with the autonomous wake line appended
     as the newest atom. The Librarian point is the Memory writer's read end
-    the turn driver reads ({!Keeper_turn_driver_try_provider.read_keeper_continuity}); the
+    the turn driver reads ({!Keeper_turn_continuity.read_keeper_continuity}); the
     front beside it is the pair's ledger while the history holds it
     (process-local, absent after a restart until the first response
     observation), else the range the newest response-observed turn record on
@@ -101,7 +101,7 @@ type slot =
 
 (** Where a candidate stands in the walk the next fresh cycle takes: the
     lane as declared, then quota and backpressure demotion
-    ({!Keeper_turn_driver.assignment_walk_order}). Two things the walk does
+    ({!Keeper_walk_order.assignment_walk_order}). Two things the walk does
     are not forecast: a head replaced for an input modality it cannot take,
     and a turn that failed and deferred its input, whose next
     cycle walks the remaining candidates instead; that hint lives in the
@@ -111,7 +111,7 @@ type place =
   ; declared_at : int option
         (** The candidate's index in [walk.declared]; [None] when the walk
             carries an id [declared] does not hold. *)
-  ; rest : Keeper_turn_driver.path_rest
+  ; rest : Keeper_walk_rest.path_rest
         (** Whether the path rests now (RFC-provider-path-rest §3.3). *)
   }
 
@@ -122,7 +122,7 @@ type walk =
             the spare candidates its walk may call. *)
   }
 
-type walk_refusal = Keeper_turn_driver.assignment_refusal
+type walk_refusal = Keeper_walk_order.assignment_refusal
 (** The driver would not dispatch the assignment at all: no lane or runtime
     of that id, or no capability catalog entry for it. *)
 
@@ -172,10 +172,10 @@ val declared_at : declared:string list -> string -> int option
 (** The index of a runtime id in a lane's declaration, [None] when absent. *)
 
 val carry
-  :  ?past_max_context:Keeper_turn_driver_try_provider.past_max_context
-  -> ?held_window:Keeper_turn_driver_try_provider.held_window
+  :  ?past_max_context:Keeper_carried_range.past_max_context
+  -> ?held_window:Keeper_carried_range.held_window
   -> measure:(Agent_core.Types.message -> int)
-  -> continuity:Keeper_turn_driver_try_provider.continuity option
+  -> continuity:Keeper_turn_continuity.continuity option
   -> front:Keeper_carried_front.seed option
   -> accepted:Keeper_carried_front.seed option
   -> turn_start:Keeper_carried_front.turn_start
@@ -183,16 +183,16 @@ val carry
   -> counted_tokens:int option
   -> Agent_core.Types.message list
   -> carried
-(** The pure arithmetic: {!Keeper_turn_driver_try_provider.choose_range_start}
+(** The pure arithmetic: {!Keeper_carried_range.choose_range_start}
     over these values, projected by
-    {!Keeper_turn_driver_try_provider.project_range_start}. The messages are
+    {!Keeper_carried_range.project_range_start}. The messages are
     a whole history: their first is message 0. [counted_tokens]
     rides along only when the range opens on a ledger [front].
     [past_max_context] is the size signal the driver reads at a turn's first
-    request ({!Keeper_turn_driver_try_provider.past_max_context}); omitted,
+    request ({!Keeper_carried_range.past_max_context}); omitted,
     no window moves for size. [held_window] is the window
     the driver holds at that request
-    ({!Keeper_turn_driver_try_provider.held_window}); omitted, nothing is
+    ({!Keeper_carried_range.held_window}); omitted, nothing is
     held. *)
 
 (** What the turn driver reads before a turn's first request, over a history
@@ -207,15 +207,15 @@ type range_reads =
         (** Opening-digest lookup for [messages]. *)
   ; openings : Runtime_model_input_tail_window.openings
         (** The openings [atom_count] and [digest_at] come from. *)
-  ; continuity : Keeper_turn_driver_try_provider.continuity
-        (** {!Keeper_turn_driver_try_provider.read_keeper_continuity}. *)
-  ; continuity_note : Keeper_turn_driver_try_provider.continuity_note option
+  ; continuity : Keeper_turn_continuity.continuity
+        (** {!Keeper_turn_continuity.read_keeper_continuity}. *)
+  ; continuity_note : Keeper_turn_continuity.continuity_note option
         (** Why [continuity] has no read end; not logged. *)
   ; turn_start : Keeper_carried_front.turn_start
   ; boundary_before_history : int option
-        (** {!Keeper_turn_driver_try_provider.turn_starts.boundary_before_history}. *)
+        (** {!Keeper_turn_continuity.turn_starts.boundary_before_history}. *)
   ; continues : Keeper_turn_log_store.continuation
-        (** {!Keeper_turn_driver_try_provider.turn_starts.continues}: whether
+        (** {!Keeper_turn_continuity.turn_starts.continues}: whether
             the last unit on this trace ended with a rolled-over turn. *)
   ; this_turn_start : int option
         (** Where the next turn begins: after every atom of the history

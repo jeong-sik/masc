@@ -18,14 +18,14 @@ type failure_ownership =
 
 type evidence =
   | Http_status of int
-  | Network of Llm_provider.Http_client.network_error_kind
-  | Connect_failed of Llm_provider.Http_client.network_error_kind
+  | Network of Llm_provider.Http_error.network_error_kind
+  | Connect_failed of Llm_provider.Http_error.network_error_kind
   (** The connection did not open, so the request was not sent. Ownership is
       read by the same kind rule as [Network]. *)
-  | Timeout of Llm_provider.Http_client.timeout_phase
+  | Timeout of Llm_provider.Http_error.timeout_phase
   | Accept_rejected
-  | Provider_terminal of Llm_provider.Http_client.provider_terminal_kind
-  | Provider_failure of Llm_provider.Http_client.provider_failure_kind
+  | Provider_terminal of Llm_provider.Http_error.provider_terminal_kind
+  | Provider_failure of Llm_provider.Http_error.provider_failure_kind
   | Provider_configuration
   | Request_validation
   | Response_parse
@@ -77,7 +77,7 @@ val of_response_parse_error
 val core_error_of_http_error
   :  ?accept_rejected:accept_rejected
   -> ?provider:string
-  -> Llm_provider.Http_client.http_error
+  -> Llm_provider.Http_error.http_error
   -> Error.t
 
 (** Central transport-error mapping. Ownership is derived only from closed or
@@ -87,7 +87,7 @@ val of_http_error
   :  ?accept_rejected:accept_rejected
   -> ?provider:string
   -> binding:Binding_identity.t
-  -> Llm_provider.Http_client.http_error
+  -> Llm_provider.Http_error.http_error
   -> detailed_error
 
 val failure_ownership_to_string : failure_ownership -> string

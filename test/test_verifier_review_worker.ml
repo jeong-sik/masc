@@ -388,7 +388,7 @@ let test_bound_scope_before_dispatch_failure_has_safe_retry () = with_workspace 
     let owner=match execution_owner with Some owner -> owner | None -> Alcotest.fail "original owner missing" in
     get (owner.AR.on_execution_ready ~runtime_id:"fixture-reviewer" ~execution:Types_core.Official_session);
     let error=Agent_core.Error.Api (Agent_core.Error.Retry.NetworkError
-      {message="connection failed before dispatch";kind=Llm_provider.Http_client.Connection_refused}) in
+      {message="connection failed before dispatch";kind=Llm_provider.Http_error.Connection_refused}) in
     on_runtime_attempt_error ~runtime_id:"fixture-reviewer" ~attempt:0
       ~dispatch:Runtime_attempt_dispatch.Rejected_before_dispatch error;
     Error error) (fun () ->
@@ -794,7 +794,7 @@ let test_actual_inner_walk_respects_retained_disposition () =
         ?system_prompt:_ ?goal_blocks:_ ~report_tool_schema:_ ~lookup:_ ~on_tool_result:_
         ~attempt_continuation ~on_runtime_attempt_error () ->
       Masc.Keeper_turn_driver.For_testing.attempt_runtime_candidates
-        ~walk_owner:Masc.Keeper_turn_driver.One_shot_walk
+        ~walk_owner:Masc.Keeper_walk_owner.One_shot_walk
         ~runtime_id:evaluator_runtime ~runtime_id_of:Fun.id
         ~quota_scope_of:(fun _ -> None)
         ~candidate_backpressure_of:(fun _ -> None) ~candidate_dispatchable:(fun _ -> true)
@@ -805,7 +805,7 @@ let test_actual_inner_walk_respects_retained_disposition () =
           calls:=runtime_id::!calls;
           record_call ~execution_owner ~runtime_id (Types_core.Native_execution {call_id="call-" ^ runtime_id});
           let result=if idx=0 then Error (Agent_core.Error.Api (Agent_core.Error.Retry.NetworkError
-            {message="lost after dispatch";kind=Llm_provider.Http_client.Connection_reset}))
+            {message="lost after dispatch";kind=Llm_provider.Http_error.Connection_reset}))
           else Ok {AR.selected_runtime_id=runtime_id;evaluator_execution=None;verdict=Some (AR.Approve "checked")} in
           result,None,Masc.Keeper_provider_attempt_effect.No_effect_observed,
           Masc.Keeper_attempt_dispatch.Dispatched)
@@ -855,7 +855,7 @@ let test_provider_paths_waiting_keeps_retained_review_rotating () =
           ~prompt:_ ?system_prompt:_ ?goal_blocks:_ ~report_tool_schema:_ ~lookup:_ ~on_tool_result:_
           ~attempt_continuation ~on_runtime_attempt_error () ->
         Masc.Keeper_turn_driver.For_testing.attempt_runtime_candidates
-          ~walk_owner:Masc.Keeper_turn_driver.One_shot_walk
+          ~walk_owner:Masc.Keeper_walk_owner.One_shot_walk
           ~runtime_id:evaluator_runtime ~runtime_id_of:Fun.id
           ~quota_scope_of:(fun _ -> None)
           ~candidate_backpressure_of:(fun _ -> None) ~candidate_dispatchable:(fun _ -> true)
@@ -863,8 +863,8 @@ let test_provider_paths_waiting_keeps_retained_review_rotating () =
           ~attempt_continuation ~on_attempt_error:on_runtime_attempt_error
           ~emit_runtime_manifest:(fun ?status:_ ?decision:_ _ -> ())
           ~composed_request_of:(fun ~attempt ->
-            if attempt = 0 then Masc.Keeper_turn_driver.Scope_probe_only
-            else Masc.Keeper_turn_driver.Not_composed)
+            if attempt = 0 then Masc.Keeper_lane_walk.Scope_probe_only
+            else Masc.Keeper_lane_walk.Not_composed)
           ~run_attempt:(fun ~idx ~runtime_id _candidate ->
             calls := runtime_id :: !calls;
             let result, dispatch =
@@ -919,14 +919,14 @@ let test_rejected_before_dispatch_keeps_retained_review_rotating () =
           ~prompt:_ ?system_prompt:_ ?goal_blocks:_ ~report_tool_schema:_ ~lookup:_ ~on_tool_result:_
           ~attempt_continuation ~on_runtime_attempt_error () ->
         Masc.Keeper_turn_driver.For_testing.attempt_runtime_candidates
-          ~walk_owner:Masc.Keeper_turn_driver.One_shot_walk
+          ~walk_owner:Masc.Keeper_walk_owner.One_shot_walk
           ~runtime_id:evaluator_runtime ~runtime_id_of:Fun.id
           ~quota_scope_of:(fun _ -> None)
           ~candidate_backpressure_of:(fun _ -> None) ~candidate_dispatchable:(fun _ -> true)
           ~read_usage_after_account_refusal:(fun _ -> ())
           ~attempt_continuation ~on_attempt_error:on_runtime_attempt_error
           ~emit_runtime_manifest:(fun ?status:_ ?decision:_ _ -> ())
-          ~composed_request_of:(fun ~attempt:_ -> Masc.Keeper_turn_driver.Not_composed)
+          ~composed_request_of:(fun ~attempt:_ -> Masc.Keeper_lane_walk.Not_composed)
           ~run_attempt:(fun ~idx ~runtime_id _candidate ->
             calls := runtime_id :: !calls;
             record_call ~execution_owner ~runtime_id

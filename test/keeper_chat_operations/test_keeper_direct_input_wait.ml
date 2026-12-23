@@ -1,10 +1,18 @@
 open Alcotest
-module Store = Keeper_chat_operation_store
+module Keeper_chat_execution_record = Keeper_chat_execution_record
+module Keeper_chat_operation_queue = Keeper_chat_operation_queue
+module Keeper_chat_input_checkpoint = Keeper_chat_input_checkpoint
+module Keeper_chat_input_wait = Keeper_chat_input_wait
+module Keeper_chat_receipts = Keeper_chat_receipts
+module Keeper_chat_checkpoint_wait = Keeper_chat_checkpoint_wait
+module Keeper_chat_native_call = Keeper_chat_native_call
+module Keeper_chat_operation_settlement = Keeper_chat_operation_settlement
+module Keeper_chat_operation_store = Keeper_chat_operation_store
 module Semantic = Keeper_semantic_execution
 module Operation = Keeper_chat_operation
 module Native = Keeper_native_call
 module Agent = Agent_core.Agent
-let ok = function Ok value -> value | Error error -> fail (Store.error_to_string error)
+let ok = function Ok value -> value | Error error -> fail (Keeper_chat_operation_store.error_to_string error)
 let value = function Ok value -> value | Error detail -> fail detail
 let rejected = function Ok _ -> fail "unexpectedly admitted transition" | Error _ -> ()
 let original = Operation.Operation_id.of_string "original-input-wait" |> value
@@ -29,51 +37,51 @@ let rec remove path = match Unix.lstat path with
   | _ -> Unix.unlink path
 let with_path f =
   let root=Filename.temp_dir "direct-input-wait-" "" in
-  Fun.protect ~finally:(fun () -> Store.For_testing.clear_commit_fault ();remove root)
-    (fun () -> f (Filename.concat root Store.database_file))
+  Fun.protect ~finally:(fun () -> Keeper_chat_operation_store.For_testing.clear_commit_fault ();remove root)
+    (fun () -> f (Filename.concat root Keeper_chat_operation_store.database_file))
 let with_store path f =
-  let store=Store.open_or_create ~path |> ok in
-  Fun.protect ~finally:(fun () -> Store.close store |> ok) (fun () -> f store)
+  let store=Keeper_chat_operation_store.open_or_create ~path |> ok in
+  Fun.protect ~finally:(fun () -> Keeper_chat_operation_store.close store |> ok) (fun () -> f store)
 (* Real SQLite admission/native/input transactions. Retained filesystem
    availability and the Owner's canonical-pending comparison are caller
    obligations, not evidence supplied by these opaque reference fixtures. *)
 let admit ?(after_receipt=false) store =
-  Store.submit store ~now:1. ~operation_id:original ~source:(`Assoc []) ~input |> ok |> ignore;
-  let operation=match Store.claim_next store ~now:2. |> ok with Some operation -> operation | None -> fail "original not claimed" in
+  Keeper_chat_operation_queue.submit store ~now:1. ~operation_id:original ~source:(`Assoc []) ~input |> ok |> ignore;
+  let operation=match Keeper_chat_operation_queue.claim_next store ~now:2. |> ok with Some operation -> operation | None -> fail "original not claimed" in
   if after_receipt then (
     let request_id = "arrived-before-input" in
     let obligation = Semantic.receipt_obligation ~request_id ~state:Semantic.Pending |> value in
     let saved = Semantic.Agent_core (checkpoint "prior receipt checkpoint") in
-    Store.defer_direct_checkpoint store ~now:2.1 ~operation_id:original
+    Keeper_chat_checkpoint_wait.defer_direct_checkpoint store ~now:2.1 ~operation_id:original
       ~execution_digest:operation.execution_digest ~checkpoint:saved ~receipt_waits:[obligation]
     |> ok |> ignore;
-    Store.resolve_receipt store ~now:2.2 ~request_id ~resolution:Semantic.Receipt_in_outbox
+    Keeper_chat_receipts.resolve_receipt store ~now:2.2 ~request_id ~resolution:Semantic.Receipt_in_outbox
     |> ok |> ignore;
-    ignore (Store.claim_next store ~now:2.3 |> ok |> Option.get);
-    Store.resume_direct_checkpoint store ~now:2.4 ~operation_id:original ~observed:saved |> ok);
+    ignore (Keeper_chat_operation_queue.claim_next store ~now:2.3 |> ok |> Option.get);
+    Keeper_chat_checkpoint_wait.resume_direct_checkpoint store ~now:2.4 ~operation_id:original ~observed:saved |> ok);
   let call=Native.create ~call_id ~runtime_id:"native.primary" ~operation_digest:operation.execution_digest
     ~api:(Native.New_input {seed_message_count=1}) ~seed_checkpoint:seed ~locator |> value in
-  Store.update_direct_native_call store ~now:3. ~operation_id:original ~execution_digest:operation.execution_digest
+  Keeper_chat_native_call.update_direct_native_call store ~now:3. ~operation_id:original ~execution_digest:operation.execution_digest
     (Native.Bind {observed=Native.No_native_call;call}) |> ok;
-  (match Store.update_direct_input_checkpoint store ~now:4. ~operation_id:original ~execution_digest:operation.execution_digest
+  (match Keeper_chat_native_call.update_direct_input_checkpoint store ~now:4. ~operation_id:original ~execution_digest:operation.execution_digest
       ~call_id ~observed:seed ~observed_input:None ~checkpoint:owned |> ok with
-   | Store.Input_checkpoint_updated -> () | Input_checkpoint_source_changed _ -> fail "fresh input was not published");
+   | Keeper_chat_input_checkpoint.Input_checkpoint_updated -> () | Input_checkpoint_source_changed _ -> fail "fresh input was not published");
   operation
 let retire store operation recovery =
-  Store.update_direct_native_call store ~now:5. ~operation_id:original ~execution_digest:operation.Operation.execution_digest
+  Keeper_chat_native_call.update_direct_native_call store ~now:5. ~operation_id:original ~execution_digest:operation.Operation.execution_digest
     (Native.Terminal {call_id;disposition={Agent.outcome=Agent.Terminal_succeeded;recovery}}) |> ok
-let defer store operation waiting = Store.defer_direct_input_wait store ~now:6. ~operation_id:original
+let defer store operation waiting = Keeper_chat_input_wait.defer_direct_input_wait store ~now:6. ~operation_id:original
   ~execution_digest:operation.Operation.execution_digest ~waiting
-let wait store = Store.direct_input_wait store ~operation_id:original |> ok
-let native store = Store.direct_native_call store ~operation_id:original |> ok
-let current store = match Store.get store original |> ok with Some operation -> operation | None -> fail "original disappeared"
-let semantic store = match Store.semantic_get store (Keeper_execution_scope_id.direct_operation original)
-    |> Result.map_error Store.semantic_error_to_string |> value with
+let wait store = Keeper_chat_input_wait.direct_input_wait store ~operation_id:original |> ok
+let native store = Keeper_chat_native_call.direct_native_call store ~operation_id:original |> ok
+let current store = match Keeper_chat_operation_store.get store original |> ok with Some operation -> operation | None -> fail "original disappeared"
+let semantic store = match Keeper_chat_execution_record.semantic_get store (Keeper_execution_scope_id.direct_operation original)
+    |> Result.map_error Keeper_chat_execution_record.semantic_error_to_string |> value with
   | Some execution -> execution | None -> fail "original semantic execution disappeared"
 let check_wait store = check bool "complete original request survives" true
   (Option.equal Semantic.equal_input_wait (Some waiting) (wait store))
 let check_owner store = check bool "global owned input survives" true
-  ((Store.input_checkpoint store ~trace_id:owned.trace_id |> ok)=Store.Input_observed owned)
+  ((Keeper_chat_input_checkpoint.input_checkpoint store ~trace_id:owned.trace_id |> ok)=Keeper_chat_operation_store.Input_observed owned)
 
 let test_wait_survives_restart_and_time () = with_path @@ fun path ->
   with_store path (fun store ->
@@ -82,18 +90,18 @@ let test_wait_survives_restart_and_time () = with_path @@ fun path ->
     check_wait store;check_owner store;
     check bool "retired native receipt acknowledged with wait" true (native store=Native.No_native_call);
     check bool "original remains nonterminal queued" true ((current store).state=Operation.Queued);
-    check bool "no timeout-derived expiry" false (Store.has_claimable_queued store ~now:1e12 |> ok);
-    rejected (Store.move_queued_to_front store ~now:1e12 ~operation_id:original);
-    rejected (Store.edit_queued store ~operation_id:original ~input:(`String "replacement input"));
+    check bool "no timeout-derived expiry" false (Keeper_chat_operation_queue.has_claimable_queued store ~now:1e12 |> ok);
+    rejected (Keeper_chat_operation_queue.move_queued_to_front store ~now:1e12 ~operation_id:original);
+    rejected (Keeper_chat_operation_queue.edit_queued store ~operation_id:original ~input:(`String "replacement input"));
     check bool "queue controls preserve original input" true ((current store).input=Some input);
-    Store.submit store ~now:7. ~operation_id:other ~source:(`Assoc []) ~input:(`String "independent request") |> ok |> ignore;
-    let independent=match Store.claim_next store ~now:8. |> ok with Some operation -> operation | None -> fail "independent input blocked" in
+    Keeper_chat_operation_queue.submit store ~now:7. ~operation_id:other ~source:(`Assoc []) ~input:(`String "independent request") |> ok |> ignore;
+    let independent=match Keeper_chat_operation_queue.claim_next store ~now:8. |> ok with Some operation -> operation | None -> fail "independent input blocked" in
     check bool "only independent work claims" true (Operation.Operation_id.equal independent.operation_id other);
-    Store.succeed_running store ~now:9. ~operation_id:other ~outcome_ref:"actual independent result" |> ok |> ignore);
+    Keeper_chat_operation_settlement.succeed_running store ~now:9. ~operation_id:other ~outcome_ref:"actual independent result" |> ok |> ignore);
   with_store path (fun store ->
-    check int "restart does not invent interruption of queued wait" 0 (List.length (Store.settle_running_without_executor ~cause:Store.After_process_restart store ~now:1e12 |> ok));
+    check int "restart does not invent interruption of queued wait" 0 (List.length (Keeper_chat_operation_settlement.settle_running_without_executor ~cause:Keeper_chat_operation_settlement.After_process_restart store ~now:1e12 |> ok));
     check_wait store;check_owner store;
-    check bool "restart cannot redispatch unresolved input" true (Store.claim_next store ~now:1e12 |> ok=None);
+    check bool "restart cannot redispatch unresolved input" true (Keeper_chat_operation_queue.claim_next store ~now:1e12 |> ok=None);
     let references=Semantic.continuation_checkpoints (semantic store) in
     check bool "waiting checkpoint retained for original continuation" true
       (List.exists (fun (row:Keeper_checkpoint_ref.t) -> Keeper_checkpoint_ref.equal owned row) references);
@@ -110,34 +118,34 @@ let test_arrived_receipt_cannot_answer_input () = with_path @@ fun path ->
     check bool "receipt-only projection is ready" true
       (Wait.task (current store).state (Wait.awaiting (semantic store).receipt_obligations)
        = Wait.Ready);
-    check bool "input still required" false (Store.has_claimable_queued store ~now:7. |> ok);
-    Store.submit store ~now:8. ~operation_id:other ~source:(`Assoc [])
+    check bool "input still required" false (Keeper_chat_operation_queue.has_claimable_queued store ~now:7. |> ok);
+    Keeper_chat_operation_queue.submit store ~now:8. ~operation_id:other ~source:(`Assoc [])
       ~input:(`String "independent request") |> ok |> ignore;
-    let claimed = Store.claim_next store ~now:9. |> ok |> Option.get in
+    let claimed = Keeper_chat_operation_queue.claim_next store ~now:9. |> ok |> Option.get in
     check bool "only independent work can run" true (Operation.Operation_id.equal claimed.operation_id other);
     check_wait store)
 
 let test_only_retired_native_can_wait () = with_path @@ fun path -> with_store path @@ fun store ->
   let operation=admit store in
-  (match defer store operation waiting with Error Store.Native_call_unsettled -> () | _ -> fail "active call permitted input deferral");
+  (match defer store operation waiting with Error Keeper_chat_operation_store.Native_call_unsettled -> () | _ -> fail "active call permitted input deferral");
   check bool "active refusal records no wait" true (wait store=None);
   retire store operation (Agent.Operator_repair_required Agent.Effect_outcome_unknown);
   let before=native store in
-  (match defer store operation waiting with Error Store.Native_call_unsettled -> () | _ -> fail "unknown effect permitted input deferral");
+  (match defer store operation waiting with Error Keeper_chat_operation_store.Native_call_unsettled -> () | _ -> fail "unknown effect permitted input deferral");
   check bool "unknown effect evidence unchanged" true (Native.equal_state before (native store));
   check bool "unknown effect is not silently queued" true (match (current store).state with Operation.Running _ -> true | _ -> false)
 
 let test_stale_digest_and_checkpoint_refuse () = with_path @@ fun path -> with_store path @@ fun store ->
   let operation=admit store in retire store operation Agent.Retire;
   let before=native store in
-  (match Store.defer_direct_input_wait store ~now:6. ~operation_id:original ~execution_digest:"another digest" ~waiting with
-   | Error (Store.Invalid_input _) -> () | _ -> fail "foreign digest permitted wait");
+  (match Keeper_chat_input_wait.defer_direct_input_wait store ~now:6. ~operation_id:original ~execution_digest:"another digest" ~waiting with
+   | Error (Keeper_chat_operation_store.Invalid_input _) -> () | _ -> fail "foreign digest permitted wait");
   let changed=checkpoint "same-turn different input" in
-  (match Store.update_input_checkpoint store ~observed:(Some owned) ~checkpoint:changed |> ok with
-   | Store.Input_checkpoint_updated -> () | _ -> fail "fixture current input did not advance");
-  (match defer store operation waiting with Error (Store.Invalid_input _) -> () | _ -> fail "stale input authorized wait");
+  (match Keeper_chat_input_checkpoint.update_input_checkpoint store ~observed:(Some owned) ~checkpoint:changed |> ok with
+   | Keeper_chat_input_checkpoint.Input_checkpoint_updated -> () | _ -> fail "fixture current input did not advance");
+  (match defer store operation waiting with Error (Keeper_chat_operation_store.Invalid_input _) -> () | _ -> fail "stale input authorized wait");
   let changed_wait=Semantic.input_wait ~checkpoint:changed ~pending |> value in
-  (match defer store operation changed_wait with Error (Store.Invalid_input _) -> () | _ -> fail "retired native checkpoint was replaced");
+  (match defer store operation changed_wait with Error (Keeper_chat_operation_store.Invalid_input _) -> () | _ -> fail "retired native checkpoint was replaced");
   check bool "identity failures keep native receipt" true (Native.equal_state before (native store));
   check bool "identity failures mint no wait" true (wait store=None)
 
@@ -149,28 +157,28 @@ let test_conflicting_wait_cannot_replace_original () = with_path @@ fun path -> 
   check bool "exact duplicate is only the original observation" true (current store=before);
   let replacement={pending with request={pending.request with question="Changed question with same IDs"}} in
   let conflict=Semantic.input_wait ~checkpoint:owned ~pending:replacement |> value in
-  (match defer store operation conflict with Error (Store.Invalid_input _) -> () | _ -> fail "same IDs replaced canonical question");
+  (match defer store operation conflict with Error (Keeper_chat_operation_store.Invalid_input _) -> () | _ -> fail "same IDs replaced canonical question");
   check_wait store;check bool "conflict preserves original operation" true (current store=before)
 
 let test_cancel_settles_wait_without_forgetting_input () = with_path @@ fun path ->
   with_store path (fun store ->
     let operation=admit store in retire store operation Agent.Retire;
     ignore (defer store operation waiting |> ok);
-    Store.cancel_queued store ~now:7. ~operation_id:original |> ok |> ignore;
+    Keeper_chat_operation_settlement.cancel_queued store ~now:7. ~operation_id:original |> ok |> ignore;
     check bool "cancelled wait is terminal" true (Semantic.is_terminal (semantic store));
     check bool "semantic wait released" true (wait store=None);
     check_owner store);
-  with_store path (fun store -> check_owner store;check bool "cancelled original never reclaims" true (Store.claim_next store ~now:1e12 |> ok=None))
+  with_store path (fun store -> check_owner store;check bool "cancelled original never reclaims" true (Keeper_chat_operation_queue.claim_next store ~now:1e12 |> ok=None))
 
 let test_commit_fault_preserves_actual_state after_commit () = with_path @@ fun path ->
   with_store path (fun store ->
     let operation=admit store in retire store operation Agent.Retire;
-    ignore (Store.take_released_checkpoints store);
-    Store.For_testing.fail_next_commit (if after_commit then Fail_after_commit else Fail_before_commit);
-    (match defer store operation waiting with Error (Store.Store_unavailable _) -> () | _ -> fail "uncertain commit inferred acceptance");
-    Store.For_testing.clear_commit_fault ();
+    ignore (Keeper_chat_operation_store.take_released_checkpoints store);
+    Keeper_chat_operation_store.For_testing.fail_next_commit (if after_commit then Fail_after_commit else Fail_before_commit);
+    (match defer store operation waiting with Error (Keeper_chat_operation_store.Store_unavailable _) -> () | _ -> fail "uncertain commit inferred acceptance");
+    Keeper_chat_operation_store.For_testing.clear_commit_fault ();
     check int "failed acknowledgement grants no retained deletion" 0
-      (List.length (Store.take_released_checkpoints store));
+      (List.length (Keeper_chat_operation_store.take_released_checkpoints store));
     check bool "actual wait follows actual commit" after_commit (Option.is_some (wait store));
     check bool "retire acknowledgement follows the same commit" after_commit (native store=Native.No_native_call);
     check bool "queue state follows the same commit" after_commit
@@ -179,7 +187,7 @@ let test_commit_fault_preserves_actual_state after_commit () = with_path @@ fun 
     check_owner store);
   with_store path (fun store ->
     check bool "actual wait survives actual reopen" after_commit (Option.is_some (wait store));
-    if after_commit then check bool "uncertain committed wait never dispatches" true (Store.claim_next store ~now:1e12 |> ok=None))
+    if after_commit then check bool "uncertain committed wait never dispatches" true (Keeper_chat_operation_queue.claim_next store ~now:1e12 |> ok=None))
 
 let test_semantic_wait_cannot_resume_or_complete () = with_path @@ fun path -> with_store path @@ fun store ->
   let operation=admit store in retire store operation Agent.Retire;
@@ -196,9 +204,9 @@ let test_semantic_wait_cannot_resume_or_complete () = with_path @@ fun path -> w
     (match reconciled.phase with Semantic.Recovering {origin=Semantic.Input_wait restored;_} -> Semantic.equal_input_wait restored waiting | _ -> false);
   rejected (Semantic.input_wait ~checkpoint:owned ~pending:{pending with run_id=""})
 
-let prepare store operation intent = Store.prepare_direct_input_response store ~now:7. ~operation_id:original
+let prepare store operation intent = Keeper_chat_input_wait.prepare_direct_input_response store ~now:7. ~operation_id:original
   ~execution_digest:operation.Operation.execution_digest ~intent
-let respond store operation installed = Store.resolve_direct_input_wait store ~now:7.
+let respond store operation installed = Keeper_chat_input_wait.resolve_direct_input_wait store ~now:7.
   ~operation_id:original ~execution_digest:operation.Operation.execution_digest ~installed
 let consumed=checkpoint "consumed original input response bytes"
 let canonical waiting =
@@ -209,28 +217,28 @@ let test_response_release_goes_behind_waiting_input () = with_path @@ fun path -
   retire store operation Agent.Retire;
   let queued=defer store operation waiting |> ok in
   prepare store operation (canonical waiting) |> ok;
-  check bool "input wait cannot claim" true (Store.claim_next store ~now:7. |> ok=None);
-  Store.submit store ~now:8. ~operation_id:other ~source:(`Assoc []) ~input |> ok |> ignore;
+  check bool "input wait cannot claim" true (Keeper_chat_operation_queue.claim_next store ~now:7. |> ok=None);
+  Keeper_chat_operation_queue.submit store ~now:8. ~operation_id:other ~source:(`Assoc []) ~input |> ok |> ignore;
   let wrong=Semantic.input_wait ~checkpoint:owned ~pending:{pending with run_id="wrong-response-run"} |> value in
   rejected (respond store operation (canonical wrong));
   check_wait store;
   check int64 "wrong response preserves queue position" queued.sequence (current store).sequence;
-  Store.resolve_direct_input_wait store ~now:9. ~operation_id:original
+  Keeper_chat_input_wait.resolve_direct_input_wait store ~now:9. ~operation_id:original
     ~execution_digest:operation.execution_digest ~installed:(canonical waiting) |> ok;
   let third=Operation.Operation_id.of_string "input-response-third" |> value in
-  Store.submit store ~now:10. ~operation_id:third ~source:(`Assoc []) ~input |> ok |> ignore;
+  Keeper_chat_operation_queue.submit store ~now:10. ~operation_id:third ~source:(`Assoc []) ~input |> ok |> ignore;
   rejected (respond store operation (canonical waiting));
   let run now expected =
-    let row=Store.claim_next store ~now |> ok |> Option.get in
+    let row=Keeper_chat_operation_queue.claim_next store ~now |> ok |> Option.get in
     check bool "accepted input response preserves durable queue order" true
       (Operation.Operation_id.equal expected row.operation_id) in
   run 11. other;
-  Store.succeed_running store ~now:12. ~operation_id:other ~outcome_ref:"independent response" |> ok |> ignore;
+  Keeper_chat_operation_settlement.succeed_running store ~now:12. ~operation_id:other ~outcome_ref:"independent response" |> ok |> ignore;
   run 13. original;
-  Store.resume_direct_checkpoint store ~now:14. ~operation_id:original ~observed:(Semantic.Agent_core consumed) |> ok;
-  Store.succeed_running store ~now:15. ~operation_id:original ~outcome_ref:"original response" |> ok |> ignore;
+  Keeper_chat_checkpoint_wait.resume_direct_checkpoint store ~now:14. ~operation_id:original ~observed:(Semantic.Agent_core consumed) |> ok;
+  Keeper_chat_operation_settlement.succeed_running store ~now:15. ~operation_id:original ~outcome_ref:"original response" |> ok |> ignore;
   run 16. third;
-  Store.succeed_running store ~now:17. ~operation_id:third ~outcome_ref:"third response" |> ok |> ignore
+  Keeper_chat_operation_settlement.succeed_running store ~now:17. ~operation_id:third ~outcome_ref:"third response" |> ok |> ignore
 
 let test_response_advances_original_and_input_together () = with_path @@ fun path ->
   with_store path (fun store ->
@@ -239,42 +247,42 @@ let test_response_advances_original_and_input_together () = with_path @@ fun pat
     respond store operation (canonical waiting) |> ok;
     check bool "response removes original wait" true (wait store=None);
     check bool "consumed global input is published" true
-      (Store.input_checkpoint store ~trace_id:owned.trace_id |> ok=Store.Input_observed consumed);
+      (Keeper_chat_input_checkpoint.input_checkpoint store ~trace_id:owned.trace_id |> ok=Keeper_chat_operation_store.Input_observed consumed);
     check bool "same original input is queued" true ((current store).input=Some input);
     rejected (respond store operation (canonical waiting)));
   with_store path (fun store ->
-    let operation=match Store.claim_next store ~now:8. |> ok with Some op -> op | None -> fail "accepted response did not enable original" in
+    let operation=match Keeper_chat_operation_queue.claim_next store ~now:8. |> ok with Some op -> op | None -> fail "accepted response did not enable original" in
     check bool "only original operation becomes claimable" true (Operation.Operation_id.equal original operation.operation_id);
-    Store.resume_direct_checkpoint store ~now:9. ~operation_id:original ~observed:(Semantic.Agent_core consumed) |> ok;
-    Store.succeed_running store ~now:10. ~operation_id:original ~outcome_ref:"actual original continuation" |> ok |> ignore)
+    Keeper_chat_checkpoint_wait.resume_direct_checkpoint store ~now:9. ~operation_id:original ~observed:(Semantic.Agent_core consumed) |> ok;
+    Keeper_chat_operation_settlement.succeed_running store ~now:10. ~operation_id:original ~outcome_ref:"actual original continuation" |> ok |> ignore)
 let test_response_stale_wait_digest_and_input_refuse () = with_path @@ fun path -> with_store path @@ fun store ->
   let operation=admit store in retire store operation Agent.Retire;ignore (defer store operation waiting |> ok);
   prepare store operation (canonical waiting) |> ok;
-  rejected (Store.resolve_direct_input_wait store ~now:7. ~operation_id:original ~execution_digest:"foreign" ~installed:(canonical waiting));
+  rejected (Keeper_chat_input_wait.resolve_direct_input_wait store ~now:7. ~operation_id:original ~execution_digest:"foreign" ~installed:(canonical waiting));
   let wrong=Semantic.input_wait ~checkpoint:owned ~pending:{pending with run_id="another-run"} |> value in
   rejected (respond store operation (canonical wrong));
   rejected (Semantic.input_response_intent ~waiting ~source:owned ~candidate:owned
     ~response:Agent_core.Hooks.Declined ~destination:Semantic.Canonical_input);
   let advanced=checkpoint "later independent owned input" in
-  Store.update_input_checkpoint store ~observed:(Some owned) ~checkpoint:advanced |> ok |> ignore;
+  Keeper_chat_input_checkpoint.update_input_checkpoint store ~observed:(Some owned) ~checkpoint:advanced |> ok |> ignore;
   rejected (respond store operation (canonical waiting));
   check_wait store;check bool "rejected response preserves actual newer input" true
-    (Store.input_checkpoint store ~trace_id:owned.trace_id |> ok=Store.Input_observed advanced)
+    (Keeper_chat_input_checkpoint.input_checkpoint store ~trace_id:owned.trace_id |> ok=Keeper_chat_operation_store.Input_observed advanced)
 let test_response_commit_uncertainty after_commit () = with_path @@ fun path ->
   with_store path (fun store ->
     let operation=admit store in retire store operation Agent.Retire;ignore (defer store operation waiting |> ok);
     prepare store operation (canonical waiting) |> ok;
-    ignore (Store.take_released_checkpoints store);
-    Store.For_testing.fail_next_commit (if after_commit then Fail_after_commit else Fail_before_commit);
-    (match respond store operation (canonical waiting) with Error (Store.Store_unavailable _) -> () | _ -> fail "uncertain response reported acceptance");
-    Store.For_testing.clear_commit_fault ();
-    check int "uncertainty releases no retained file authority" 0 (List.length (Store.take_released_checkpoints store));
+    ignore (Keeper_chat_operation_store.take_released_checkpoints store);
+    Keeper_chat_operation_store.For_testing.fail_next_commit (if after_commit then Fail_after_commit else Fail_before_commit);
+    (match respond store operation (canonical waiting) with Error (Keeper_chat_operation_store.Store_unavailable _) -> () | _ -> fail "uncertain response reported acceptance");
+    Keeper_chat_operation_store.For_testing.clear_commit_fault ();
+    check int "uncertainty releases no retained file authority" 0 (List.length (Keeper_chat_operation_store.take_released_checkpoints store));
     check bool "input commit follows actual transaction" true
-      (Store.input_checkpoint store ~trace_id:owned.trace_id |> ok=Store.Input_observed (if after_commit then consumed else owned));
+      (Keeper_chat_input_checkpoint.input_checkpoint store ~trace_id:owned.trace_id |> ok=Keeper_chat_operation_store.Input_observed (if after_commit then consumed else owned));
     check bool "wait transition follows same commit" after_commit (wait store=None));
   with_store path (fun store ->
     check bool "actual response commit survives reopen" after_commit (wait store=None);
-    check bool "claimability follows actual response commit" after_commit (Store.has_claimable_queued store ~now:8. |> ok))
+    check bool "claimability follows actual response commit" after_commit (Keeper_chat_operation_queue.has_claimable_queued store ~now:8. |> ok))
 
 (* These refs deliberately permit S to extend W. They are journal identity
    fixtures, not proof of a valid physical checkpoint transformation. *)
@@ -285,7 +293,7 @@ let response_source=response_checkpoint 3 "canonical extended original history"
 let response_candidate=response_checkpoint 3 "frozen consumed response"
 let response_intent = Semantic.input_response_intent ~destination:Semantic.Canonical_input ~waiting ~source:response_source
   ~candidate:response_candidate ~response:(Agent_core.Hooks.Answer (`Assoc ["z",`Int 2;"choice",`String "original"])) |> value
-let intent store = Store.direct_input_response_intent store ~operation_id:original |> ok
+let intent store = Keeper_chat_input_wait.direct_input_response_intent store ~operation_id:original |> ok
 let check_intent store = check bool "one exact response intent survives" true
   (Option.equal Semantic.equal_input_response_intent (Some response_intent) (intent store))
 let stage_wait store =
@@ -301,8 +309,8 @@ let test_intent_survives_restart_without_resuming () = with_path @@ fun path ->
     let recorded=semantic store in prepare store operation response_intent |> ok;
     check bool "same intent is the same semantic fact" true (recorded=semantic store);
     check_wait store;check_owner store;
-    check bool "intent cannot expire or claim" true (Store.claim_next store ~now:1e12 |> ok=None);
-    rejected (Store.move_queued_to_front store ~now:9. ~operation_id:original);
+    check bool "intent cannot expire or claim" true (Keeper_chat_operation_queue.claim_next store ~now:1e12 |> ok=None);
+    rejected (Keeper_chat_operation_queue.move_queued_to_front store ~now:9. ~operation_id:original);
     List.iter (fun action -> rejected (Semantic.apply ~now:9. action recorded))
       [Semantic.Begin_execution;Semantic.Resume_checkpoint response_candidate;Semantic.Settle Semantic.Completed];
     let reconciled=Semantic.apply ~now:9. (Semantic.Require_reconciliation "original physical response requires validation") recorded
@@ -310,7 +318,7 @@ let test_intent_survives_restart_without_resuming () = with_path @@ fun path ->
     check bool "diagnostic reconciliation preserves intent" true
       (Option.equal Semantic.equal_input_response_intent recorded.input_response_intent reconciled.input_response_intent));
   with_store path (fun store ->
-    ignore (Store.settle_running_without_executor ~cause:Store.After_process_restart store ~now:1e12 |> ok);
+    ignore (Keeper_chat_operation_settlement.settle_running_without_executor ~cause:Keeper_chat_operation_settlement.After_process_restart store ~now:1e12 |> ok);
     check_wait store;check_intent store;check_owner store;
     check bool "response kind and canonical answer survive journal reopen" true
       (match intent store with Some {response=Agent_core.Hooks.Answer answer;_} ->
@@ -360,28 +368,28 @@ let test_intent_conflicts_and_newer_input_preserve_facts () = with_path @@ fun p
     changed ~waiting ~source:(response_checkpoint 3 "another source") ~candidate:response_candidate ~response:response_intent.response;
     changed ~waiting ~source:response_source ~candidate:(response_checkpoint 3 "another candidate") ~response:response_intent.response;
     changed ~waiting:forged_wait ~source:response_source ~candidate:response_candidate ~response:response_intent.response];
-  rejected (Store.prepare_direct_input_response store ~now:8. ~operation_id:original ~execution_digest:"foreign" ~intent:response_intent);
+  rejected (Keeper_chat_input_wait.prepare_direct_input_response store ~now:8. ~operation_id:original ~execution_digest:"foreign" ~intent:response_intent);
   let newer=response_checkpoint 4 "actual newer published global input" in
-  (match Store.update_input_checkpoint store ~observed:(Some owned) ~checkpoint:newer |> ok with
-   | Store.Input_checkpoint_updated -> () | Input_checkpoint_source_changed _ -> fail "new input fixture did not publish");
+  (match Keeper_chat_input_checkpoint.update_input_checkpoint store ~observed:(Some owned) ~checkpoint:newer |> ok with
+   | Keeper_chat_input_checkpoint.Input_checkpoint_updated -> () | Input_checkpoint_source_changed _ -> fail "new input fixture did not publish");
   rejected (prepare store operation response_intent);
   check_intent store;check_wait store;
   check bool "refusal never overwrites independent newer global input" true
-    (Store.input_checkpoint store ~trace_id:owned.trace_id |> ok=Store.Input_observed newer)
+    (Keeper_chat_input_checkpoint.input_checkpoint store ~trace_id:owned.trace_id |> ok=Keeper_chat_operation_store.Input_observed newer)
 let test_intent_commit_uncertainty after_commit () = with_path @@ fun path ->
   with_store path (fun store ->
-    let operation=stage_wait store in ignore (Store.take_released_checkpoints store);
-    Store.For_testing.fail_next_commit (if after_commit then Fail_after_commit else Fail_before_commit);
+    let operation=stage_wait store in ignore (Keeper_chat_operation_store.take_released_checkpoints store);
+    Keeper_chat_operation_store.For_testing.fail_next_commit (if after_commit then Fail_after_commit else Fail_before_commit);
     (match prepare store operation response_intent with
-     | Error (Store.Store_unavailable _) -> () | _ -> fail "intent commit uncertainty was accepted");
-    Store.For_testing.clear_commit_fault ();
+     | Error (Keeper_chat_operation_store.Store_unavailable _) -> () | _ -> fail "intent commit uncertainty was accepted");
+    Keeper_chat_operation_store.For_testing.clear_commit_fault ();
     check bool "intent reflects actual commit, not acknowledgement" after_commit (Option.is_some (intent store));
-    check int "uncertain intent grants no deletion authority" 0 (List.length (Store.take_released_checkpoints store));
+    check int "uncertain intent grants no deletion authority" 0 (List.length (Keeper_chat_operation_store.take_released_checkpoints store));
     check_wait store;check_owner store);
   with_store path (fun store ->
     check bool "intent actual commit survives reopen" after_commit (Option.is_some (intent store));
     check_wait store;check_owner store;
-    check bool "uncertainty does not enable a continuation" true (Store.claim_next store ~now:9. |> ok=None);
+    check bool "uncertainty does not enable a continuation" true (Keeper_chat_operation_queue.claim_next store ~now:9. |> ok=None);
     List.iter (fun reference -> check bool "retention follows actual commit" after_commit
       (names reference (Semantic.checkpoint_references (semantic store)))) [response_source;response_candidate])
 let test_intent_pins_exact_candidate_for_original () = with_path @@ fun path -> with_store path @@ fun store ->
@@ -393,23 +401,23 @@ let test_intent_pins_exact_candidate_for_original () = with_path @@ fun path -> 
   attempt (response_checkpoint 3 "different source") response_candidate response_intent.response;
   attempt response_source response_candidate Agent_core.Hooks.Timeout;
   check_intent store;check_wait store;check_owner store;
-  ignore (Store.take_released_checkpoints store);
+  ignore (Keeper_chat_operation_store.take_released_checkpoints store);
   respond store operation response_intent |> ok;
   check bool "successful exact resolution retires intent" true (intent store=None);
   check bool "original exact continuation enabled" true
-    (Store.direct_checkpoint store ~operation_id:original |> ok=Some (Semantic.Agent_core response_candidate));
-  let released=Store.take_released_checkpoints store |> List.map Store.released_reference in
+    (Keeper_chat_checkpoint_wait.direct_checkpoint store ~operation_id:original |> ok=Some (Semantic.Agent_core response_candidate));
+  let released=Keeper_chat_operation_store.take_released_checkpoints store |> List.map Keeper_chat_operation_store.released_reference in
   check bool "source released after confirmed original resolution" true (List.exists (Keeper_checkpoint_ref.equal response_source) released);
   check bool "accepted candidate remains live" false (List.exists (Keeper_checkpoint_ref.equal response_candidate) released);
-  let claimed=Store.claim_next store ~now:8. |> ok |> Option.get in
+  let claimed=Keeper_chat_operation_queue.claim_next store ~now:8. |> ok |> Option.get in
   check bool "only the original admitted operation claims" true (Operation.Operation_id.equal claimed.operation_id original)
 let test_cancel_releases_intent_but_keeps_input () = with_path @@ fun path ->
   with_store path (fun store ->
     let operation=stage_wait store in prepare store operation response_intent |> ok;
-    ignore (Store.take_released_checkpoints store);
-    Store.cancel_queued store ~now:8. ~operation_id:original |> ok |> ignore;
+    ignore (Keeper_chat_operation_store.take_released_checkpoints store);
+    Keeper_chat_operation_settlement.cancel_queued store ~now:8. ~operation_id:original |> ok |> ignore;
     check bool "cancellation retires intent" true (intent store=None);
-    let released=Store.take_released_checkpoints store |> List.map Store.released_reference in
+    let released=Keeper_chat_operation_store.take_released_checkpoints store |> List.map Keeper_chat_operation_store.released_reference in
     List.iter (fun reference -> check bool "intent-only evidence released on confirmed cancellation" true
       (List.exists (Keeper_checkpoint_ref.equal reference) released)) [response_source;response_candidate];
     check bool "current input retains its own evidence" false (List.exists (Keeper_checkpoint_ref.equal owned) released);
@@ -630,12 +638,12 @@ let test_branch_settlement_releases_every_checkpoint () = with_path @@ fun path 
     (List.length (Semantic.checkpoint_references failed))
 
 let actual_global store reference = check bool "independent global input remains unchanged" true
-  (Store.input_checkpoint store ~trace_id:owned.trace_id |> ok=Store.Input_observed reference)
-let branch_reference store = Store.direct_input_branch store ~operation_id:original |> ok
+  (Keeper_chat_input_checkpoint.input_checkpoint store ~trace_id:owned.trace_id |> ok=Keeper_chat_operation_store.Input_observed reference)
+let branch_reference store = Keeper_chat_input_wait.direct_input_branch store ~operation_id:original |> ok
 let prepare_branch_with_newer_input store =
   let operation=stage_wait store in prepare store operation response_intent |> ok;
   let newer=response_checkpoint 4 "independent newer global input" in
-  ignore (Store.update_input_checkpoint store ~observed:(Some owned) ~checkpoint:newer |> ok);
+  ignore (Keeper_chat_input_checkpoint.update_input_checkpoint store ~observed:(Some owned) ~checkpoint:newer |> ok);
   operation,newer
 let test_missing_intent_cannot_release () = with_path @@ fun path -> with_store path @@ fun store ->
   let operation = stage_wait store in
@@ -644,7 +652,7 @@ let test_missing_intent_cannot_release () = with_path @@ fun path -> with_store 
   check bool "no unprepared response consumes the wait" true (before = semantic store);
   check_wait store;
   check_owner store;
-  check bool "unprepared response cannot claim" true (Store.claim_next store ~now:9. |> ok = None)
+  check bool "unprepared response cannot claim" true (Keeper_chat_operation_queue.claim_next store ~now:9. |> ok = None)
 
 let test_installed_destination_cannot_follow_promotion () = with_path @@ fun path -> with_store path @@ fun store ->
   let operation, newer = prepare_branch_with_newer_input store in
@@ -681,9 +689,9 @@ let test_branch_store_promotes_exact_intent_and_pins_after_resume () = with_path
       (Option.fold ~none:false ~some:(fun (branch:Semantic.input_branch) -> Semantic.equal_input_wait branch.origin waiting
         && Keeper_checkpoint_ref.equal branch.checkpoint response_candidate) (branch_reference store));
     check bool "branch response consumes prepared intent" true (intent store=None);
-    let claimed=Store.claim_next store ~now:9. |> ok |> Option.get in
+    let claimed=Keeper_chat_operation_queue.claim_next store ~now:9. |> ok |> Option.get in
     check bool "primitive preserves original operation identity" true (Operation.Operation_id.equal claimed.operation_id original);
-    Store.resume_direct_checkpoint store ~now:10. ~operation_id:original ~observed:(Semantic.Agent_core response_candidate) |> ok;
+    Keeper_chat_checkpoint_wait.resume_direct_checkpoint store ~now:10. ~operation_id:original ~observed:(Semantic.Agent_core response_candidate) |> ok;
     List.iter (fun reference -> check bool "branch pins survive actual SQLite resume transaction" true
       (names reference (Semantic.checkpoint_references (semantic store)))) [owned;response_candidate];
     actual_global store newer;newer) in
@@ -695,36 +703,36 @@ let test_branch_store_promotes_exact_intent_and_pins_after_resume () = with_path
 let test_branch_store_promotion_commit_uncertainty after_commit () = with_path @@ fun path ->
   let newer=with_store path (fun store ->
     let operation,newer=prepare_branch_with_newer_input store in
-    ignore (Store.take_released_checkpoints store);
-    Store.For_testing.fail_next_commit (if after_commit then Fail_after_commit else Fail_before_commit);
+    ignore (Keeper_chat_operation_store.take_released_checkpoints store);
+    Keeper_chat_operation_store.For_testing.fail_next_commit (if after_commit then Fail_after_commit else Fail_before_commit);
     (match prepare store operation (branch_intent ()) with
-     | Error (Store.Store_unavailable _) -> () | Error _ | Ok () -> fail "uncertain promotion was acknowledged");
-    Store.For_testing.clear_commit_fault ();
+     | Error (Keeper_chat_operation_store.Store_unavailable _) -> () | Error _ | Ok () -> fail "uncertain promotion was acknowledged");
+    Keeper_chat_operation_store.For_testing.clear_commit_fault ();
     let recorded=intent store |> Option.get in
     check bool "destination reflects actual promotion commit" after_commit (recorded.destination=Semantic.Operation_input);
-    check int "uncertain promotion emits no cleanup authority" 0 (List.length (Store.take_released_checkpoints store));
+    check int "uncertain promotion emits no cleanup authority" 0 (List.length (Keeper_chat_operation_store.take_released_checkpoints store));
     actual_global store newer;newer) in
   with_store path (fun store ->
     actual_global store newer;check_wait store;
     let recorded=intent store |> Option.get in
     check bool "promotion commit survives actual reopen" after_commit (recorded.destination=Semantic.Operation_input);
-    check bool "promotion alone never makes wait claimable" false (Store.has_claimable_queued store ~now:20. |> ok))
+    check bool "promotion alone never makes wait claimable" false (Keeper_chat_operation_queue.has_claimable_queued store ~now:20. |> ok))
 let test_branch_store_resolution_commit_uncertainty after_commit () = with_path @@ fun path ->
   let newer=with_store path (fun store ->
     let operation,newer=prepare_branch_with_newer_input store in prepare store operation (branch_intent ()) |> ok;
-    ignore (Store.take_released_checkpoints store);
-    Store.For_testing.fail_next_commit (if after_commit then Fail_after_commit else Fail_before_commit);
+    ignore (Keeper_chat_operation_store.take_released_checkpoints store);
+    Keeper_chat_operation_store.For_testing.fail_next_commit (if after_commit then Fail_after_commit else Fail_before_commit);
     (match respond store operation (branch_intent ()) with
-     | Error (Store.Store_unavailable _) -> () | Error _ | Ok () -> fail "uncertain branch resolution was acknowledged");
-    Store.For_testing.clear_commit_fault ();
+     | Error (Keeper_chat_operation_store.Store_unavailable _) -> () | Error _ | Ok () -> fail "uncertain branch resolution was acknowledged");
+    Keeper_chat_operation_store.For_testing.clear_commit_fault ();
     check bool "branch reflects actual resolution commit" after_commit (Option.is_some (branch_reference store));
-    check int "uncertain branch resolution emits no cleanup authority" 0 (List.length (Store.take_released_checkpoints store));
+    check int "uncertain branch resolution emits no cleanup authority" 0 (List.length (Keeper_chat_operation_store.take_released_checkpoints store));
     actual_global store newer;newer) in
   with_store path (fun store ->
     actual_global store newer;
     check bool "branch actual commit survives reopen" after_commit (Option.is_some (branch_reference store));
     check bool "wait consumption follows actual branch commit" after_commit (wait store=None);
-    check bool "primitive claimability follows actual branch commit" after_commit (Store.has_claimable_queued store ~now:20. |> ok))
+    check bool "primitive claimability follows actual branch commit" after_commit (Keeper_chat_operation_queue.has_claimable_queued store ~now:20. |> ok))
 let test_branch_destination_codec_and_direction () = with_path @@ fun path -> with_store path @@ fun store ->
   let operation=stage_wait store in prepare store operation response_intent |> ok;
   let json=Semantic.to_json (semantic store) in

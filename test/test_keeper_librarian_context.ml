@@ -143,27 +143,30 @@ let test_duplicate_and_missing_source_rejected () =
     (Context.pockets_to_json [pocket ["s1"; "s1"] "duplicate alias" []]))
 
 let test_pending_snapshot_includes_running_question_without_claiming () = with_store @@ fun directory ->
-  let module Store = Keeper_chat_operation_store in
+  let module Keeper_chat_operation_queue = Keeper_chat_operation_queue in
+  let module Keeper_chat_operation_settlement = Keeper_chat_operation_settlement in
+  let module Keeper_chat_operation_inspection = Keeper_chat_operation_inspection in
+  let module Keeper_chat_operation_store = Keeper_chat_operation_store in
   let module Operation = Keeper_chat_operation in
-  let store_ok = function Ok value -> value | Error error -> fail (Store.error_to_string error) in
+  let store_ok = function Ok value -> value | Error error -> fail (Keeper_chat_operation_store.error_to_string error) in
   let path = Filename.concat directory "operations.sqlite3" in
-  let store = Store.open_or_create ~path |> store_ok in
-  Fun.protect ~finally:(fun () -> ignore (Store.close store)) (fun () ->
+  let store = Keeper_chat_operation_store.open_or_create ~path |> store_ok in
+  Fun.protect ~finally:(fun () -> ignore (Keeper_chat_operation_store.close store)) (fun () ->
     let id name = Operation.Operation_id.of_string name |> ok in
-    let submit name = Store.submit store ~now:1.0 ~operation_id:(id name)
+    let submit name = Keeper_chat_operation_queue.submit store ~now:1.0 ~operation_id:(id name)
       ~source:(`Assoc ["kind", `String "dashboard"])
       ~input:(`Assoc ["message", `String name]) |> store_ok |> ignore in
     submit "completed";
-    ignore (Store.claim_next store ~now:2.0 |> store_ok);
-    Store.succeed_running store ~now:3.0 ~operation_id:(id "completed") ~outcome_ref:"answer" |> store_ok |> ignore;
+    ignore (Keeper_chat_operation_queue.claim_next store ~now:2.0 |> store_ok);
+    Keeper_chat_operation_settlement.succeed_running store ~now:3.0 ~operation_id:(id "completed") ~outcome_ref:"answer" |> store_ok |> ignore;
     submit "running-question";
-    ignore (Store.claim_next store ~now:4.0 |> store_ok);
+    ignore (Keeper_chat_operation_queue.claim_next store ~now:4.0 |> store_ok);
     submit "queued-question";
-    let snapshot = Store.inspect_pending_inputs ~path |> store_ok |> Option.get in
+    let snapshot = Keeper_chat_operation_inspection.inspect_pending_inputs ~path |> store_ok |> Option.get in
     check (list string) "read-only snapshot excludes terminal history but retains active questions"
       ["running-question"; "queued-question"]
       (List.map (fun (op : Operation.t) -> Operation.Operation_id.to_string op.operation_id) snapshot);
-    let inventory = Store.inventory store |> store_ok in
+    let inventory = Keeper_chat_operation_store.inventory store |> store_ok in
     check int "observation does not claim queued input" 1 inventory.queued_count;
     check (option string) "observation does not change running identity" (Some "running-question")
       (Option.map Operation.Operation_id.to_string inventory.running_operation_id))

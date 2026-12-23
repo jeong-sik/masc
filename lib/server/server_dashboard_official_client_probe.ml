@@ -71,7 +71,7 @@ let failed_login_json ~status ~detail =
 let empty_client_json = `Assoc [ "user_agent", `Null ]
 
 let codex_failure_status = function
-  | Runtime_codex_app_server.Invalid_config _ -> "invalid_config"
+  | Runtime_codex_error.Invalid_config _ -> "invalid_config"
   | Spawn_refused _ | Process_exited _ -> "cli_unavailable"
   | Subscription_required _ -> "login_required"
   | Timeout _ -> "timeout"
@@ -94,7 +94,7 @@ let codex_failure_status = function
 ;;
 
 let claude_failure_status = function
-  | Runtime_claude_code.Invalid_config _ -> "invalid_config"
+  | Runtime_claude_error.Invalid_config _ -> "invalid_config"
   | Spawn_refused _ | Process_exited _ -> "cli_unavailable"
   | Subscription_required _ -> "login_required"
   | Timeout _ -> "timeout"
@@ -117,7 +117,7 @@ let claude_failure_status = function
 
 let probe_codex ~mgr ~clock ~process_cwd ~runtime ~runtime_id ~model
     (config : Runtime_execution.codex_app_server) =
-  let probe_config : Runtime_codex_app_server.config =
+  let probe_config : Runtime_codex_config.config =
     { cli_path = config.cli_path
     ; isolated_home = None
     ; model = config.model
@@ -157,7 +157,7 @@ let probe_codex ~mgr ~clock ~process_cwd ~runtime ~runtime_id ~model
       ~client:empty_client_json
   | Ok account ->
   match
-    Runtime_codex_app_server.probe_subscription
+    Runtime_codex_account_probe.probe_subscription
       ~mgr
       ~clock
       ~cwd:process_cwd
@@ -172,20 +172,20 @@ let probe_codex ~mgr ~clock ~process_cwd ~runtime ~runtime_id ~model
       ~login:
         (`Assoc
            [ "status", `String (match measured.subscription with
-               | Runtime_codex_app_server.Provider_managed -> "configured"
-               | Runtime_codex_app_server.Api_key | Runtime_codex_app_server.Amazon_bedrock
-               | Runtime_codex_app_server.Chatgpt _ -> "ready")
+               | Runtime_codex_config.Provider_managed -> "configured"
+               | Runtime_codex_config.Api_key | Runtime_codex_config.Amazon_bedrock
+               | Runtime_codex_config.Chatgpt _ -> "ready")
            ; "authenticated", `Bool (match measured.subscription with
-               | Runtime_codex_app_server.Provider_managed -> false
-               | Runtime_codex_app_server.Api_key | Runtime_codex_app_server.Amazon_bedrock
-               | Runtime_codex_app_server.Chatgpt _ -> true)
+               | Runtime_codex_config.Provider_managed -> false
+               | Runtime_codex_config.Api_key | Runtime_codex_config.Amazon_bedrock
+               | Runtime_codex_config.Chatgpt _ -> true)
            ; "evidence_source", `String "configured_executable_self_report"
-           ; "auth_method", `String (Runtime_codex_app_server.authentication_to_string measured.subscription)
+           ; "auth_method", `String (Runtime_codex_config.authentication_to_string measured.subscription)
            ; "subscription_type", (match measured.subscription with
-               | Runtime_codex_app_server.Chatgpt {plan_type; _} -> `String plan_type
-               | Runtime_codex_app_server.Api_key
-               | Runtime_codex_app_server.Provider_managed
-               | Runtime_codex_app_server.Amazon_bedrock -> `Null)
+               | Runtime_codex_config.Chatgpt {plan_type; _} -> `String plan_type
+               | Runtime_codex_config.Api_key
+               | Runtime_codex_config.Provider_managed
+               | Runtime_codex_config.Amazon_bedrock -> `Null)
            ; "api_provider", `Null
            ])
       ~client:
@@ -199,13 +199,13 @@ let probe_codex ~mgr ~clock ~process_cwd ~runtime ~runtime_id ~model
       ~login:
         (failed_login_json
            ~status:(codex_failure_status probe_error)
-           ~detail:(Runtime_codex_app_server.error_to_string probe_error))
+           ~detail:(Runtime_codex_error.error_to_string probe_error))
       ~client:empty_client_json
 ;;
 
 let probe_claude ~mgr ~clock ~cwd ~process_cwd ~runtime_id ~model
     (config : Runtime_execution.claude_code) =
-  let probe_config : Runtime_claude_code.config =
+  let probe_config : Runtime_claude_command.config =
     { cli_path = config.cli_path
     ; cwd
     ; model = config.model
@@ -245,7 +245,7 @@ let probe_claude ~mgr ~clock ~cwd ~process_cwd ~runtime_id ~model
       ~client:empty_client_json
   | Ok account ->
   match
-    Runtime_claude_code.probe_subscription
+    Runtime_claude_auth_status.probe_subscription
       ~mgr
       ~clock
       ~cwd:process_cwd
@@ -262,9 +262,9 @@ let probe_claude ~mgr ~clock ~cwd ~process_cwd ~runtime_id ~model
            [ "status", `String "ready"
            ; "authenticated", `Bool true
            ; "evidence_source", `String "configured_executable_self_report"
-           ; "auth_method", `String (Runtime_claude_code.authentication_to_string measured.authentication)
+           ; "auth_method", `String (Runtime_claude_account.authentication_to_string measured.authentication)
            ; "subscription_type", Json_encode.string_opt measured.subscription_type
-           ; "api_provider", `String (Runtime_claude_code.api_provider_to_string measured.api_provider)
+           ; "api_provider", `String (Runtime_claude_account.api_provider_to_string measured.api_provider)
            ])
       ~client:empty_client_json
   | Error probe_error ->
@@ -275,7 +275,7 @@ let probe_claude ~mgr ~clock ~cwd ~process_cwd ~runtime_id ~model
       ~login:
         (failed_login_json
            ~status:(claude_failure_status probe_error)
-           ~detail:(Runtime_claude_code.error_to_string probe_error))
+           ~detail:(Runtime_claude_error.error_to_string probe_error))
       ~client:empty_client_json
 ;;
 

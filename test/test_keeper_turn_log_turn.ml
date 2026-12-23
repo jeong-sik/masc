@@ -10,7 +10,8 @@ module Recorder = Masc.Keeper_turn_log_recorder
 module Writer = Masc.Keeper_turn_log_writer
 module Turn = Masc.Keeper_turn_log_turn
 module Store = Masc.Keeper_checkpoint_store
-module Driver = Masc.Keeper_turn_driver_try_provider
+module Keeper_turn_continuity = Masc.Keeper_turn_continuity
+module Keeper_turn_driver_try_provider = Masc.Keeper_turn_driver_try_provider
 module Objects = Agent_core.Checkpoint_objects
 
 let session_id = "trace-1"
@@ -881,7 +882,7 @@ let test_a_turn_not_in_the_log_closes_what_it_saved =
 ;;
 
 (* The driver reads where a request starts from these lines
-   ([Keeper_turn_driver_try_provider.turn_starts]). Turns that saved and
+   ([Keeper_turn_continuity.turn_starts]). Turns that saved and
    failed each end a unit after their messages, so the next turn's request
    has only its own input above the boundary, however many turns failed
    before it. *)
@@ -895,9 +896,9 @@ let test_the_next_request_starts_after_the_failed_turns =
   let boundary_after history =
     let next = history @ [ message User "a asks again" ] in
     match
-      (Driver.turn_starts ~config ~keeper_name ~trace_id:session_id
+      (Keeper_turn_continuity.turn_starts ~config ~keeper_name ~trace_id:session_id
          ~openings:(Runtime_model_input_tail_window.openings next))
-        .Driver.boundary
+        .Keeper_turn_continuity.boundary
     with
     | Masc.Keeper_carried_front.Turn_boundary { end_atom } -> end_atom
     | Masc.Keeper_carried_front.Turn_boundary_unknown { reason } ->
@@ -934,9 +935,9 @@ let test_rollover ~all_saved =
   in
   let boundary_of messages =
     match
-      (Driver.turn_starts ~config ~keeper_name ~trace_id:session_id
+      (Keeper_turn_continuity.turn_starts ~config ~keeper_name ~trace_id:session_id
          ~openings:(Runtime_model_input_tail_window.openings messages))
-        .Driver.boundary
+        .Keeper_turn_continuity.boundary
     with
     | Masc.Keeper_carried_front.Turn_boundary { end_atom } -> end_atom
     | Masc.Keeper_carried_front.Turn_boundary_unknown { reason } ->
@@ -999,7 +1000,7 @@ let test_temporary_reply_is_withdrawn =
       let messages = turn_messages 1 in
       save place ~boundary:Objects.Turn_continues ~turn_count:1 messages;
       Turn.note_open_save turn;
-      let before = Driver.For_testing.checkpoint_before_incomplete_response in
+      let before = Keeper_turn_driver_try_provider.For_testing.checkpoint_before_incomplete_response in
       match before (checkpoint ~turn_count:1 messages) with
       | None -> fail "last assistant answer should be withdrawn"
       | Some cut ->

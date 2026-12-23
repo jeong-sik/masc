@@ -1118,24 +1118,24 @@ let validate_patched_group ~config ~id ~ops ~after_text =
              "group config parse failed: %s"
              (Keeper_group_config.read_error_to_string err))
       | Ok group -> (
-          match Graphql_patchbay.check_group_goals ~config group.goals with
-          | Graphql_patchbay.Group_goals_exist -> (
+          match Graphql_patchbay_groups.check_group_goals ~config group.goals with
+          | Graphql_patchbay_groups.Group_goals_exist -> (
               if not (ops_touch_runtime_key ~ops [ "requires"; "identity" ])
               then Ok []
               else
                 match
-                  Graphql_patchbay.unknown_group_identities
+                  Graphql_patchbay_groups.unknown_group_identities
                     group.required_identities
                 with
                 | [] -> Ok []
                 | _ :: _ as unknown ->
-                    Error (Graphql_patchbay.unknown_group_identities_message unknown))
-          | Graphql_patchbay.Group_goals_missing missing ->
+                    Error (Graphql_patchbay_groups.unknown_group_identities_message unknown))
+          | Graphql_patchbay_groups.Group_goals_missing missing ->
             Error
               (Printf.sprintf
                  "[group].goals names goal ids that do not exist: %s"
                  (String.concat ", " missing))
-          | Graphql_patchbay.Group_goals_unverifiable err ->
+          | Graphql_patchbay_groups.Group_goals_unverifiable err ->
             Error
               (Printf.sprintf
                  "cannot verify [group].goals: %s"
@@ -1276,18 +1276,18 @@ let sync_runtime_connector_hot_reload ~base_path ~actor ~ops ~commit_order commi
           | Field_resolution.Present raw ->
             let trimmed = String.trim raw in
             if String.equal trimmed ""
-            then Some (Server_slack_in_process_gateway.default_trigger_policy ())
+            then Some (Server_slack_trigger_policy.default_trigger_policy ())
             else (
               match Slack_gateway_state.parse_trigger_policy trimmed with
               | Ok parsed -> Some parsed
               | Error _ -> None)
           | Field_resolution.Missing ->
-            Some (Server_slack_in_process_gateway.default_trigger_policy ())
+            Some (Server_slack_trigger_policy.default_trigger_policy ())
           | Field_resolution.Type_mismatch _ -> None
         in
         Option.iter
           (fun parsed ->
-             Server_slack_in_process_gateway.apply_trigger_policy
+             Server_slack_trigger_policy.apply_trigger_policy
                ~commit_order ~clear_override_for_base_path:base_path ~actor parsed)
           policy);
       if touched_discord_policy

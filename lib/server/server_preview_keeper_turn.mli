@@ -24,11 +24,11 @@
 
     {b The call.} One turn of the client of the Runtime:
     - Claude Code: {!Runtime_claude_code.run_turn} in the posture of
-      {!Runtime_claude_code.default_config}: no built-in tool but the lookup
+      {!Runtime_claude_command.default_config}: no built-in tool but the lookup
       of deferred tools, no MCP server of MASC, and the client's own system
       prompt.
     - Codex: {!Runtime_codex_app_server.run_turn} on an [Ephemeral] thread,
-      in the posture of {!Runtime_codex_app_server.default_config}:
+      in the posture of {!Runtime_codex_config.default_config}:
       read-only permissions with no shell, no tool of MASC, and the client's
       own instructions. Codex keeps no rollout or history of the thread.
 
@@ -91,7 +91,7 @@ val max_message_bytes : int
       to a subscription, the key file of a key account is not there
       ([key_missing]) or is not read as a key ([key_unreadable]), the
       provider refused the key of a key account with HTTP 401
-      ([key_refused], {!Runtime_claude_code.key_refused}), or the
+      ([key_refused], {!Runtime_claude_account.key_refused}), or the
       conversation of the Keeper began on another account.
     - 429: the subscription has no quota left.
     - 504: the client did not take the turn within 120 seconds.

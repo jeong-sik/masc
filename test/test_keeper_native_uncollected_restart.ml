@@ -9,7 +9,7 @@
 open Alcotest
 open Masc
 module Native = Keeper_direct_native_continuation
-module Owner = Keeper_owner
+module Keeper_operation_runner = Keeper_operation_runner
 module Registry = Keeper_owner_registry
 
 let keeper_name = "native-uncollected-proof"
@@ -155,9 +155,9 @@ let run_phase ~child root =
            |> require "read the cut call's terminal" with
      | Some {Agent_core.Agent.disposition={outcome=Terminal_cancelled; recovery=Retire}; _} -> ()
      | Some _ | None -> fail "the cut call's journal is not closed Cancelled with Retire");
-    Owner.Operation_succeeded {outcome_ref="cut-turn-answered"}
+    Keeper_operation_runner.Operation_succeeded {outcome_ref="cut-turn-answered"}
   in
-  let runner : Owner.operation_runner =
+  let runner : Keeper_operation_runner.operation_runner =
     {ready=(fun ~keeper_name:_ -> true); execute;
      on_execution_settled=(fun ~keeper_name:_ ~claimed_operation_id:_ ~operations:_ ~execution ->
        Eio.Promise.resolve resolve_settled execution); on_interrupted_by_restart = (fun ~keeper_name:_ ~operations:_ -> ()); on_queued_operation_cancelled = (fun ~keeper_name:_ ~operations:_ -> ())} in
@@ -173,9 +173,9 @@ let run_phase ~child root =
       ~source:(`Assoc ["kind", `String "fixture"]) ~input |> require "submit operation" |> ignore);
   (match Eio.Time.with_timeout_exn env#clock Exact_output_fixture.fixture_wait_seconds
       (fun () -> Eio.Promise.await settled) with
-   | Owner.Operation_succeeded _ when not child -> ()
-   | Owner.Operation_failed {detail; _} -> fail detail
-   | Owner.Operation_succeeded _ | Owner.Operation_deferred ->
+   | Keeper_operation_runner.Operation_succeeded _ when not child -> ()
+   | Keeper_operation_runner.Operation_failed {detail; _} -> fail detail
+   | Keeper_operation_runner.Operation_succeeded _ | Keeper_operation_runner.Operation_deferred ->
      fail "the cut operation did not complete after the restart");
   check int "the restart sends the cut turn's provider request once" 1 !provider_calls;
   check bool "Owner acknowledges the new call" true

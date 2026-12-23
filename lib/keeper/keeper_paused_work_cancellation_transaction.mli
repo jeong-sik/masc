@@ -27,7 +27,7 @@ type success =
   }
 
 type error =
-  | Admission_busy of Keeper_owner.autonomous_block
+  | Admission_busy of Keeper_turn_slot.autonomous_block
   | Owner_unavailable of string
   | Reservation_conflict of Keeper_lifecycle_reservation.snapshot
   | Failed of

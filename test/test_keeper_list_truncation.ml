@@ -504,7 +504,7 @@ let test_delegate_registration_ends_between_queue_and_roster () =
           { name; presence; queue = { queued_count = 1; oldest_queued_age_s = Some 3 } }
       in
       (* Hold the resolved route fixed so only the registration changes. *)
-      let rest = Keeper_turn_driver.Walk_head_serving { runtime_id = "test_provider.test_model" } in
+      let rest = Keeper_walk_rest.Walk_head_serving { runtime_id = "test_provider.test_model" } in
       let roster =
         Keeper_tool_surface_ops.keeper_row_json
           ~request:(Delegate_candidate rest) ~runtime_class:"keeper" config
@@ -734,7 +734,7 @@ let timeout_error =
   Agent_core.Error.Api
     (Llm_provider.Retry.Timeout
        { message = "fixture response body stopped"
-       ; phase = Some Llm_provider.Http_client.Non_streaming_body
+       ; phase = Some Llm_provider.Http_error.Non_streaming_body
        })
 ;;
 

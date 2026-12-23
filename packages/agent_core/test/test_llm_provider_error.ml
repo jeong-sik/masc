@@ -119,7 +119,7 @@ let test_network_error () =
     (Error.to_string
        (Error.NetworkError
           { provider = "local"
-          ; kind = Http_client.Dns_failure
+          ; kind = Http_error.Dns_failure
           ; timeout_phase = None
           ; detail = "lookup failed"
           }))
@@ -146,7 +146,7 @@ let test_timeout_phase () =
     (Error.to_string
        (Error.Timeout
           { provider = "openai"
-          ; timeout_phase = Some (Http_client.Stream_idle Http_client.Streaming_thinking)
+          ; timeout_phase = Some (Http_error.Stream_idle Http_error.Streaming_thinking)
           ; detail = "stalled"
           }))
 ;;
@@ -177,7 +177,7 @@ let test_provider_terminal () =
     (Error.to_string
        (Error.ProviderTerminal
           { provider = "claude_code"
-          ; kind = Http_client.Session_conflict
+          ; kind = Http_error.Session_conflict
           ; detail = "session lease lost"
           }))
 ;;
@@ -256,10 +256,10 @@ let test_http_capacity_failure_mapping () =
   let err =
     Error.of_http_error
       ~provider:"gemini"
-      (Http_client.ProviderFailure
+      (Http_error.ProviderFailure
          { kind =
-             Http_client.Capacity_exhausted
-               { scope = Http_client.Failure_scope_model
+             Http_error.Capacity_exhausted
+               { scope = Http_error.Failure_scope_model
                ; retry_after = Some 7.0
                ; model = Some "gemini-3-pro"
                }
@@ -279,7 +279,7 @@ let test_http_server_error_mapping () =
   let err =
     Error.of_http_error
       ~provider:"openai"
-      (Http_client.HttpError { code = 503; body = Http_client.Received "down"; retry_after_header = None })
+      (Http_error.HttpError { code = 503; body = Http_error.Received "down"; retry_after_header = None })
   in
   match err with
   | Error.ServerError { provider; code; transient; detail } ->
@@ -294,13 +294,13 @@ let test_http_terminal_mapping () =
   let err =
     Error.of_http_error
       ~provider:"claude_code"
-      (Http_client.ProviderTerminal
-         { kind = Http_client.Session_conflict; message = "session lease lost" })
+      (Http_error.ProviderTerminal
+         { kind = Http_error.Session_conflict; message = "session lease lost" })
   in
   match err with
   | Error.ProviderTerminal { provider; kind; detail } ->
     check string "provider" "claude_code" provider;
-    check bool "kind" true (kind = Http_client.Session_conflict);
+    check bool "kind" true (kind = Http_error.Session_conflict);
     check string "detail" "session lease lost" detail
   | _ -> fail "expected ProviderTerminal"
 ;;
@@ -309,17 +309,17 @@ let test_http_network_error_mapping () =
   let err =
     Error.of_http_error
       ~provider:"local"
-      (Http_client.NetworkError { message = "read timed out"; kind = Http_client.Timeout })
+      (Http_error.NetworkError { message = "read timed out"; kind = Http_error.Timeout })
   in
   match err with
   | Error.NetworkError { provider; kind; timeout_phase; detail } ->
     check string "provider" "local" provider;
-    check bool "kind" true (kind = Http_client.Timeout);
+    check bool "kind" true (kind = Http_error.Timeout);
     check
       (option string)
       "timeout phase"
       None
-      (Option.map Http_client.timeout_phase_to_label timeout_phase);
+      (Option.map Http_error.timeout_phase_to_label timeout_phase);
     check string "detail" "read timed out" detail
   | _ -> fail "expected NetworkError"
 ;;
@@ -330,13 +330,13 @@ let test_http_connect_failed_mapping () =
   let err =
     Error.of_http_error
       ~provider:"local"
-      (Http_client.Connect_failed
-         { message = "lookup failed"; kind = Http_client.Dns_failure })
+      (Http_error.Connect_failed
+         { message = "lookup failed"; kind = Http_error.Dns_failure })
   in
   match err with
   | Error.Connect_failed { provider; kind; detail } ->
     check string "provider" "local" provider;
-    check bool "kind" true (kind = Http_client.Dns_failure);
+    check bool "kind" true (kind = Http_error.Dns_failure);
     check string "detail" "lookup failed" detail;
     check
       string
@@ -350,9 +350,9 @@ let test_http_timeout_error_mapping () =
   let err =
     Error.of_http_error
       ~provider:"openai"
-      (Http_client.TimeoutError
+      (Http_error.TimeoutError
          { message = "stream stalled"
-         ; phase = Http_client.Stream_idle Http_client.Streaming_thinking
+         ; phase = Http_error.Stream_idle Http_error.Streaming_thinking
          })
   in
   match err with
@@ -362,13 +362,13 @@ let test_http_timeout_error_mapping () =
       (option string)
       "phase"
       (Some "stream_idle:streaming_thinking")
-      (Option.map Http_client.timeout_phase_to_label timeout_phase);
+      (Option.map Http_error.timeout_phase_to_label timeout_phase);
     check string "detail" "stream stalled" detail
   | _ -> fail "expected Timeout"
 ;;
 
 let test_retry_timeout_phase_mapping () =
-  (* Retry.Timeout carries the transport phase that Http_client.TimeoutError
+  (* Retry.Timeout carries the transport phase that Http_error.TimeoutError
      attached (complete_stream's local catch sets First_token for prefill).
      [of_retry_api_error] must preserve it onto Error.Timeout.timeout_phase:
      a prefill timeout that exhausts retries must still surface as
@@ -379,7 +379,7 @@ let test_retry_timeout_phase_mapping () =
       ~provider:"ollama"
       (Retry.Timeout
          { message = "prefill exceeded first-token budget"
-         ; phase = Some Http_client.First_token
+         ; phase = Some Http_error.First_token
          })
   in
   match err with
@@ -389,7 +389,7 @@ let test_retry_timeout_phase_mapping () =
       (option string)
       "phase"
       (Some "first_token")
-      (Option.map Http_client.timeout_phase_to_label timeout_phase);
+      (Option.map Http_error.timeout_phase_to_label timeout_phase);
     check string "detail" "prefill exceeded first-token budget" detail
   | _ -> fail "expected Timeout"
 ;;
@@ -419,11 +419,11 @@ let test_retry_remaining_variants_mapping () =
       , "context" )
     ; ( Error.of_retry_api_error
           ~provider:"openai"
-          (Retry.NetworkError { message = "tls"; kind = Http_client.Tls_error })
+          (Retry.NetworkError { message = "tls"; kind = Http_error.Tls_error })
       , "network" )
     ; ( Error.of_retry_api_error
           ~provider:"openai"
-          (Retry.Connect_failed { message = "refused"; kind = Http_client.Connection_refused })
+          (Retry.Connect_failed { message = "refused"; kind = Http_error.Connection_refused })
       , "connect_failed" )
     ; ( Error.of_retry_api_error
           ~provider:"openai"
@@ -444,9 +444,9 @@ let test_retry_remaining_variants_mapping () =
          check string "not found detail" "missing model" detail
        | "context", Error.InvalidRequest { reason; _ } ->
          check bool "context reason" true (String.length reason > 0)
-       | "network", Error.NetworkError { kind = Http_client.Tls_error; detail; _ } ->
+       | "network", Error.NetworkError { kind = Http_error.Tls_error; detail; _ } ->
          check string "network detail" "tls" detail
-       | "connect_failed", Error.Connect_failed { kind = Http_client.Connection_refused; detail; _ }
+       | "connect_failed", Error.Connect_failed { kind = Http_error.Connection_refused; detail; _ }
          -> check string "connect failed detail" "refused" detail
        | "timeout", Error.Timeout { detail; _ } ->
          check string "timeout detail" "slow" detail
@@ -456,12 +456,12 @@ let test_retry_remaining_variants_mapping () =
 
 let test_provider_failure_remaining_variants_mapping () =
   let provider_failure ?provider kind message =
-    Error.of_http_error ?provider (Http_client.ProviderFailure { kind; message })
+    Error.of_http_error ?provider (Http_error.ProviderFailure { kind; message })
   in
   let hard_quota =
     provider_failure
       ~provider:"gemini"
-      (Http_client.Hard_quota { retry_after = Some 4.0 })
+      (Http_error.Hard_quota { retry_after = Some 4.0 })
       "billing"
   in
   (match hard_quota with
@@ -473,8 +473,8 @@ let test_provider_failure_remaining_variants_mapping () =
   let capacity_unknown_provider =
     provider_failure
       ~provider:""
-      (Http_client.Capacity_exhausted
-         { scope = Http_client.Failure_scope_account; retry_after = None; model = None })
+      (Http_error.Capacity_exhausted
+         { scope = Http_error.Failure_scope_account; retry_after = None; model = None })
       "account queue"
   in
   (match capacity_unknown_provider with
@@ -486,7 +486,7 @@ let test_provider_failure_remaining_variants_mapping () =
   let mismatch =
     provider_failure
       ~provider:"kimi"
-      (Http_client.Capability_mismatch { capability = None })
+      (Http_error.Capability_mismatch { capability = None })
       "tool stream disabled"
   in
   (match mismatch with
@@ -500,7 +500,7 @@ let test_provider_failure_remaining_variants_mapping () =
   let policy =
     provider_failure
       ~provider:"claude_code"
-      (Http_client.Cli_policy_invalid { tool_name = Some "Read"; rule = Some 3 })
+      (Http_error.Cli_policy_invalid { tool_name = Some "Read"; rule = Some 3 })
       "blocked"
   in
   (match policy with
@@ -514,7 +514,7 @@ let test_provider_failure_remaining_variants_mapping () =
   let startup =
     provider_failure
       ~provider:"codex"
-      (Http_client.Cli_startup_failed { reason = Http_client.Executable_unavailable })
+      (Http_error.Cli_startup_failed { reason = Http_error.Executable_unavailable })
       "permission denied"
   in
   (match startup with
@@ -522,7 +522,7 @@ let test_provider_failure_remaining_variants_mapping () =
      check string "startup detail" "executable_unavailable: permission denied" detail
    | _ -> fail "expected ProviderUnavailable startup failure");
   let parse =
-    provider_failure (Http_client.Provider_parse_error { parser = None }) "bad JSON"
+    provider_failure (Http_error.Provider_parse_error { parser = None }) "bad JSON"
   in
   (match parse with
    | Error.ParseError { detail } ->
@@ -531,25 +531,25 @@ let test_provider_failure_remaining_variants_mapping () =
   let wire =
     provider_failure
       ~provider:"glm"
-      (Http_client.Provider_wire_error
-         { format = Http_client.Sse; kind = Http_client.Malformed_payload })
+      (Http_error.Provider_wire_error
+         { format = Http_error.Sse; kind = Http_error.Malformed_payload })
       "SSE parse failed: bad JSON"
   in
   (match wire with
    | Error.ProviderWireError { provider; format; kind; detail } ->
      check string "wire provider" "glm" provider;
-     check string "wire format" "sse" (Http_client.provider_wire_format_to_string format);
+     check string "wire format" "sse" (Http_error.provider_wire_format_to_string format);
      check
        string
        "wire kind"
        "malformed_payload"
-       (Http_client.provider_wire_error_kind_to_string kind);
+       (Http_error.provider_wire_error_kind_to_string kind);
      check string "wire detail" "SSE parse failed: bad JSON" detail
    | _ -> fail "expected typed ProviderWireError");
   let reported =
     provider_failure
       ~provider:"glm"
-      (Http_client.Provider_reported_error { error_type = Some "rate_limit_exceeded" })
+      (Http_error.Provider_reported_error { error_type = Some "rate_limit_exceeded" })
       "slow down"
   in
   (match reported with
@@ -561,7 +561,7 @@ let test_provider_failure_remaining_variants_mapping () =
   let unknown =
     provider_failure
       ~provider:"unknown-provider"
-      (Http_client.Unknown_provider_failure { reason = Some "exit_status" })
+      (Http_error.Unknown_provider_failure { reason = Some "exit_status" })
       "exited 2"
   in
   match unknown with
@@ -579,7 +579,7 @@ let test_provider_failure_empty_completion_is_its_own_variant () =
        let mapped =
          Error.of_http_error
            ~provider:"openai"
-           (Http_client.empty_completion_error ~stop_reason:expected)
+           (Http_error.empty_completion_error ~stop_reason:expected)
        in
        match mapped with
        | Error.EmptyCompletion { provider; stop_reason; detail } ->
@@ -598,7 +598,7 @@ let test_http_boundary_remaining_variants_mapping () =
   let accept =
     Error.of_http_error
       ~provider:"anthropic"
-      (Http_client.AcceptRejected { reason = "unsupported media type" })
+      (Http_error.AcceptRejected { reason = "unsupported media type" })
   in
   (match accept with
    | Error.InvalidRequest { reason; _ } ->
@@ -607,12 +607,12 @@ let test_http_boundary_remaining_variants_mapping () =
   let terminal_other =
     Error.of_http_error
       ~provider:"codex"
-      (Http_client.ProviderTerminal
-         { kind = Http_client.Other "cancelled"; message = "operator cancelled" })
+      (Http_error.ProviderTerminal
+         { kind = Http_error.Other "cancelled"; message = "operator cancelled" })
   in
   match terminal_other with
   | Error.ProviderTerminal { kind; detail; _ } ->
-    check bool "terminal kind" true (kind = Http_client.Other "cancelled");
+    check bool "terminal kind" true (kind = Http_error.Other "cancelled");
     check string "terminal detail" "operator cancelled" detail
   | _ -> fail "expected ProviderTerminal Other"
 ;;
@@ -637,21 +637,21 @@ let test_is_retryable_matrix () =
   retryable
     (Error.NetworkError
        { provider = "p"
-       ; kind = Http_client.Connection_refused
+       ; kind = Http_error.Connection_refused
        ; timeout_phase = None
        ; detail = "refused"
        });
   not_retryable
     (Error.NetworkError
        { provider = "p"
-       ; kind = Http_client.Tls_error
+       ; kind = Http_error.Tls_error
        ; timeout_phase = None
        ; detail = "tls"
        });
   not_retryable
     (Error.NetworkError
        { provider = "p"
-       ; kind = Http_client.Local_resource_exhaustion
+       ; kind = Http_error.Local_resource_exhaustion
        ; timeout_phase = None
        ; detail = "fd"
        });
@@ -659,9 +659,9 @@ let test_is_retryable_matrix () =
      error (RFC #52028 §2.3): refused may pass, a TLS failure does not. *)
   retryable
     (Error.Connect_failed
-       { provider = "p"; kind = Http_client.Connection_refused; detail = "refused" });
+       { provider = "p"; kind = Http_error.Connection_refused; detail = "refused" });
   not_retryable
-    (Error.Connect_failed { provider = "p"; kind = Http_client.Tls_error; detail = "tls" });
+    (Error.Connect_failed { provider = "p"; kind = Http_error.Tls_error; detail = "tls" });
   retryable (Error.Timeout { provider = "p"; timeout_phase = None; detail = "slow" });
   not_retryable
     (Error.HardQuota { provider = "p"; retry_after = None; detail = "billing" });
@@ -679,8 +679,8 @@ let classification_samples : Error.provider_error list =
   ; Error.ParseError { detail = "d" }
   ; Error.ProviderWireError
       { provider = "p"
-      ; format = Http_client.Sse
-      ; kind = Http_client.Malformed_payload
+      ; format = Http_error.Sse
+      ; kind = Http_error.Malformed_payload
       ; detail = "d"
       }
   ; Error.ProviderReportedError { provider = "p"; error_type = None; detail = "d" }
@@ -697,17 +697,17 @@ let classification_samples : Error.provider_error list =
   ; Error.ServerError { provider = "p"; code = 500; transient = false; detail = "d" }
   ; Error.NetworkError
       { provider = "p"
-      ; kind = Http_client.Connection_refused
-      ; timeout_phase = Some Http_client.Queue
+      ; kind = Http_error.Connection_refused
+      ; timeout_phase = Some Http_error.Queue
       ; detail = "d"
       }
   ; Error.Connect_failed
-      { provider = "p"; kind = Http_client.Connection_refused; detail = "d" }
+      { provider = "p"; kind = Http_error.Connection_refused; detail = "d" }
   ; Error.Timeout { provider = "p"; timeout_phase = None; detail = "d" }
   ; Error.InvalidRequest { provider = "p"; reason = "r" }
   ; Error.NotFound { provider = "p"; detail = "d" }
   ; Error.ProviderTerminal
-      { provider = "p"; kind = Http_client.Session_conflict; detail = "d" }
+      { provider = "p"; kind = Http_error.Session_conflict; detail = "d" }
   ]
 ;;
 
@@ -777,16 +777,16 @@ let test_local_admission_timeout_by_phase () =
   let timeout phase =
     Error.Timeout { provider = "p"; timeout_phase = phase; detail = "d" }
   in
-  let phases_true = [ Http_client.Queue; Http_client.Capacity_backpressure ] in
+  let phases_true = [ Http_error.Queue; Http_error.Capacity_backpressure ] in
   let phases_false =
-    [ Http_client.First_token
-    ; Http_client.Wall_clock
-    ; Http_client.Http_operation
-    ; Http_client.Non_streaming_body
-    ; Http_client.Stream_body
-    ; Http_client.Stream_idle Http_client.Streaming_answer
-    ; Http_client.Provider_step
-    ; Http_client.Unknown_timeout
+    [ Http_error.First_token
+    ; Http_error.Wall_clock
+    ; Http_error.Http_operation
+    ; Http_error.Non_streaming_body
+    ; Http_error.Stream_body
+    ; Http_error.Stream_idle Http_error.Streaming_answer
+    ; Http_error.Provider_step
+    ; Http_error.Unknown_timeout
     ]
   in
   List.iter
@@ -811,9 +811,9 @@ let test_empty_completion_overflow_maps_to_invalid_request () =
   let err =
     Error.of_http_error
       ~provider:"anthropic"
-      (Http_client.ProviderFailure
+      (Http_error.ProviderFailure
          { kind =
-             Http_client.Empty_completion { stop_reason = Types.ContextWindowExceeded }
+             Http_error.Empty_completion { stop_reason = Types.ContextWindowExceeded }
          ; message = "no content blocks"
          })
   in
@@ -837,8 +837,8 @@ let test_empty_completion_other_stop_reason_keeps_its_reason () =
   let err =
     Error.of_http_error
       ~provider:"anthropic"
-      (Http_client.ProviderFailure
-         { kind = Http_client.Empty_completion { stop_reason = Types.MaxTokens }
+      (Http_error.ProviderFailure
+         { kind = Http_error.Empty_completion { stop_reason = Types.MaxTokens }
          ; message = "no content blocks"
          })
   in

@@ -382,12 +382,12 @@ let note ~path ~now reason =
    down, while a patch could not be read, or when a receiver fails with a
    retryable error (such as a queue storage or ledger read failure), the row
    is not passed: [None], and the cursor stays where it is for the next pass
-   ({!Patchbay_runtime.emit_kept}). The rack shows a patch that could not be
+   ({!Patchbay_kept_sources.emit_kept}). The rack shows a patch that could not be
    read. *)
 let ring ~config ~now ~path ~on_disk next (signal : Source.signal) =
   if_unmoved ~path ~on_disk (fun (_ : file option) ->
       match
-        Patchbay_runtime.emit_kept ~config ~now ~happened_at:signal.recorded_at
+        Patchbay_kept_sources.emit_kept ~config ~now ~happened_at:signal.recorded_at
           (envelope_of signal)
       with
       | Error `Server_stopping -> Ok None

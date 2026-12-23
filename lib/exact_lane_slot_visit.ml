@@ -1,5 +1,5 @@
 module Exact = Agent_core.Exact_output
-module Http_client = Llm_provider.Http_client
+module Http_error = Llm_provider.Http_error
 module Outcome = Exact_lane_slot_outcome
 
 type 'rejection http =
@@ -82,12 +82,12 @@ let stop_reason (bodies : 'rejection bodies) (stop : Llm_provider.Types.stop_rea
   | EndTurn | StopToolUse | StopSequence | RepetitionTruncation | PauseTurn | Compaction
   | UnmatchedToolCalls | Unknown _ -> Silent (Unusable bodies.empty_or_partial)
 
-let provider_terminal (kind : Http_client.provider_terminal_kind) : 'rejection Outcome.unanswered =
+let provider_terminal (kind : Http_error.provider_terminal_kind) : 'rejection Outcome.unanswered =
   match kind with
   | Session_conflict -> Silent Unavailable
   | Other _ -> Silent Lost
 
-let provider_failure (bodies : 'rejection bodies) (kind : Http_client.provider_failure_kind)
+let provider_failure (bodies : 'rejection bodies) (kind : Http_error.provider_failure_kind)
   : 'rejection Outcome.unanswered
   =
   match kind with
@@ -105,7 +105,7 @@ let provider_failure (bodies : 'rejection bodies) (kind : Http_client.provider_f
    ([Keeper_exact_walk_failure.of_api_observation] and [of_completion]). The
    same deadline before the request was sent, a deadline on waiting or on an
    idle stream, and one whose phase is unknown are [Lost]. *)
-let timeout_phase (dispatch : Exact.generation_dispatch_fact) (phase : Http_client.timeout_phase)
+let timeout_phase (dispatch : Exact.generation_dispatch_fact) (phase : Http_error.timeout_phase)
   : 'rejection Outcome.unanswered
   =
   match phase, dispatch with
@@ -119,7 +119,7 @@ let timeout_phase (dispatch : Exact.generation_dispatch_fact) (phase : Http_clie
 let http_error
   (bodies : 'rejection bodies)
   (dispatch : Exact.generation_dispatch_fact)
-  (error : Http_client.http_error)
+  (error : Http_error.http_error)
   : 'rejection Outcome.unanswered
   =
   match error with
@@ -148,7 +148,7 @@ let execution (bodies : 'rejection bodies) (cause : Exact.execution_error_cause)
   (* The body deadline of a request that was sent. *)
   | Response_body_deadline_exceeded -> Silent Overdue
 
-let codex_info (info : Runtime_codex_app_server.Codex_error_info.t) : 'rejection Outcome.unanswered =
+let codex_info (info : Runtime_codex_error.Codex_error_info.t) : 'rejection Outcome.unanswered =
   match info with
   | Cyber_policy | Misalignment_policy_violation | Bad_request -> Refused Unsized
   | Usage_limit_exceeded | Rate_limit_exceeded | Server_overloaded | Internal_server_error ->
@@ -167,7 +167,7 @@ let codex_info (info : Runtime_codex_app_server.Codex_error_info.t) : 'rejection
    deadline did not finish in time. The error does not say which. It is
    [Lost], as the idle phases of {!timeout_phase} are. *)
 
-let codex (error : Runtime_codex_app_server.error) : 'rejection Outcome.unanswered =
+let codex (error : Runtime_codex_error.error) : 'rejection Outcome.unanswered =
   match error with
   | Context_window_exceeded { tool_effect_attempted = false; _ } -> Refused (Sized Input_too_large)
   | Context_window_exceeded { tool_effect_attempted = true; _ } -> Refused (Sized Window_reached)
@@ -180,7 +180,7 @@ let codex (error : Runtime_codex_app_server.error) : 'rejection Outcome.unanswer
   | Stopped_by_host _ | Turn_interrupted | Runtime_shutting_down | Process_exited _
   | Timeout _ -> Silent Lost
 
-let claude (error : Runtime_claude_code.error) : 'rejection Outcome.unanswered =
+let claude (error : Runtime_claude_error.error) : 'rejection Outcome.unanswered =
   match error with
   | Context_window_exceeded { tool_effect_attempted; response_emitted; _ } ->
     (match tool_effect_attempted, response_emitted with
@@ -209,7 +209,7 @@ let claude (error : Runtime_claude_code.error) : 'rejection Outcome.unanswered =
 (* JSON-RPC's own refusals: the host did not run the request, so nothing was
    generated. *)
 let acp_request_not_run code =
-  match Runtime_acp_client.jsonrpc_code_of_int code with
+  match Runtime_acp_error.jsonrpc_code_of_int code with
   | Jsonrpc_parse_error | Jsonrpc_invalid_request | Jsonrpc_method_not_found
   | Jsonrpc_invalid_params -> true
   | Jsonrpc_internal_error | Jsonrpc_server_error _ | Jsonrpc_http_status _
@@ -226,7 +226,7 @@ let acp_refusal ~(overflow : Outcome.size_fact) (signal : Llm_provider.Retry.sig
   | Signal_hard_quota _ | Signal_rate_limited _ | Signal_provider_unavailable _ -> Silent Busy
   | Signal_auth_error _ | Signal_authorization_error _ -> Silent Unavailable
 
-let acp (error : Runtime_acp_client.error) : 'rejection Outcome.unanswered =
+let acp (error : Runtime_acp_error.error) : 'rejection Outcome.unanswered =
   match error with
   | Message_over_client_limit _ -> Refused (Sized Input_too_large)
   | Rpc_error { code; refusal = Some signal; _ } when acp_request_not_run code ->

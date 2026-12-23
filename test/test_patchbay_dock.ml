@@ -1,5 +1,6 @@
 module FC = Patchbay_first_class
-module SD = Patchbay_sticky_dock
+module Patchbay_drop_board = Patchbay_drop_board
+module Patchbay_drop_intake = Patchbay_drop_intake
 module Dock = Patchbay_dock
 
 let unwrap = function Ok value -> value | Error detail -> Alcotest.fail detail
@@ -49,16 +50,16 @@ let docked = function
          | Some rejection -> ": " ^ Dock.rejection_to_string rejection)
   | Dock.Refused reason ->
       Alcotest.failf "expected a docked patch, refused: %s"
-        (SD.refusal_reason_to_string reason)
+        (Patchbay_drop_board.refusal_reason_to_string reason)
 
 let asked = function
   | Dock.Needs_answers { questions; rejected } ->
-      ( List.map (fun (question : SD.intake_question) -> question.field_id) questions
+      ( List.map (fun (question : Patchbay_drop_intake.intake_question) -> question.field_id) questions
       , Option.is_some rejected )
   | Dock.Docked _ -> Alcotest.fail "expected questions, got a docked patch"
   | Dock.Refused reason ->
       Alcotest.failf "expected questions, refused: %s"
-        (SD.refusal_reason_to_string reason)
+        (Patchbay_drop_board.refusal_reason_to_string reason)
 
 (* The cables of a document as its TOML would name them. *)
 let wires (doc : Patchbay_toml.patch_doc) =
@@ -82,8 +83,8 @@ let test_a_cable_dropped_on_a_jack_is_added_with_its_default_wake () =
   let doc =
     docked
       (dock (plain "")
-         (SD.Drag_cable_from_jack (out_jack "keeper:scout.out.turn_closed"))
-         (SD.Snap_in_jack (in_jack "keeper:reader.in.inbox")))
+         (Patchbay_drop_board.Drag_cable_from_jack (out_jack "keeper:scout.out.turn_closed"))
+         (Patchbay_drop_board.Snap_in_jack (in_jack "keeper:reader.in.inbox")))
   in
   Alcotest.check wire_list "one cable, firing on any signal"
     [ ("keeper:scout.out.turn_closed -> keeper:reader.in.inbox", "any") ]
@@ -95,8 +96,8 @@ let test_a_module_dropped_on_a_gap_is_mounted_in_its_own_bay () =
   let doc =
     docked
       (dock (plain "")
-         (SD.Drag_module_bound (addr "keeper:scout"))
-         (SD.Snap_bay_gap { insert_index = 0 }))
+         (Patchbay_drop_board.Drag_module_bound (addr "keeper:scout"))
+         (Patchbay_drop_board.Snap_bay_gap { insert_index = 0 }))
   in
   Alcotest.check strings "the card is kept on the rack" [ "keeper:scout" ]
     (List.map FC.module_addr_to_string doc.mounted);
@@ -110,8 +111,8 @@ let test_a_module_dropped_on_a_gap_is_mounted_in_its_own_bay () =
        doc.bays)
 
 let test_a_template_waits_for_its_name_and_then_docks () =
-  let subject = SD.Drag_module_template SD.Tpl_keeper in
-  let target = SD.Snap_bay_gap { insert_index = 0 } in
+  let subject = Patchbay_drop_board.Drag_module_template Patchbay_drop_board.Tpl_keeper in
+  let target = Patchbay_drop_board.Snap_bay_gap { insert_index = 0 } in
   Alcotest.check
     Alcotest.(pair strings bool)
     "with no answer it asks which keeper"
@@ -120,7 +121,7 @@ let test_a_template_waits_for_its_name_and_then_docks () =
   let doc =
     docked
       (dock (plain "") subject target
-         ~answers:[ ("keeper_name", SD.Ans_string "writer") ])
+         ~answers:[ ("keeper_name", Patchbay_drop_intake.Ans_string "writer") ])
   in
   Alcotest.check strings "the named keeper is mounted" [ "keeper:writer" ]
     (List.map FC.module_addr_to_string doc.mounted)
@@ -128,13 +129,13 @@ let test_a_template_waits_for_its_name_and_then_docks () =
 let test_a_card_that_only_sends_refuses_a_cable () =
   match
     dock (plain "")
-      (SD.Drag_cable_from_jack (out_jack "keeper:scout.out.turn_closed"))
-      (SD.Snap_in_card (addr "tool:masc_transition"))
+      (Patchbay_drop_board.Drag_cable_from_jack (out_jack "keeper:scout.out.turn_closed"))
+      (Patchbay_drop_board.Snap_in_card (addr "tool:masc_transition"))
   with
-  | Dock.Refused (SD.Refuse_output_only_target _) -> ()
+  | Dock.Refused (Patchbay_drop_board.Refuse_output_only_target _) -> ()
   | Dock.Refused reason ->
       Alcotest.failf "refused for another reason: %s"
-        (SD.refusal_reason_to_string reason)
+        (Patchbay_drop_board.refusal_reason_to_string reason)
   | Dock.Docked _ | Dock.Needs_answers _ ->
       Alcotest.fail "a tool card took a cable"
 
@@ -143,11 +144,11 @@ let test_a_drag_is_told_which_targets_take_it () =
     unwrap_checks
       (Dock.check_targets ~is_admin:false ~catalog ~peers:[]
          ~subject:
-           (SD.Drag_cable_from_jack (out_jack "keeper:scout.out.turn_closed"))
+           (Patchbay_drop_board.Drag_cable_from_jack (out_jack "keeper:scout.out.turn_closed"))
          ~targets:
-           [ SD.Snap_in_jack (in_jack "keeper:reader.in.inbox")
-           ; SD.Snap_in_card (addr "tool:masc_transition")
-           ; SD.Snap_bay_gap { insert_index = 0 }
+           [ Patchbay_drop_board.Snap_in_jack (in_jack "keeper:reader.in.inbox")
+           ; Patchbay_drop_board.Snap_in_card (addr "tool:masc_transition")
+           ; Patchbay_drop_board.Snap_bay_gap { insert_index = 0 }
            ]
          (plain ""))
   in
@@ -177,8 +178,8 @@ let test_a_splice_keeps_the_old_filter_on_the_half_that_leaves_the_same_jack ()
   let doc =
     docked
       (dock (plain spliced_patch)
-         (SD.Drag_module_bound (addr "utility:hold"))
-         (SD.Snap_cable_splice { cable_id = "task-to-reader" }))
+         (Patchbay_drop_board.Drag_module_bound (addr "utility:hold"))
+         (Patchbay_drop_board.Snap_cable_splice { cable_id = "task-to-reader" }))
   in
   Alcotest.check wire_list
     "the task filter stays where the task leaves; the new half fires on any \
@@ -212,9 +213,9 @@ let wake_of (doc : Patchbay_toml.patch_doc) wire =
 
 let test_a_cable_that_closes_a_loop_asks_how_the_loop_wakes () =
   let subject =
-    SD.Drag_cable_from_jack (out_jack "keeper:reader.out.turn_closed")
+    Patchbay_drop_board.Drag_cable_from_jack (out_jack "keeper:reader.out.turn_closed")
   in
-  let target = SD.Snap_in_jack (in_jack "keeper:scout.in.inbox") in
+  let target = Patchbay_drop_board.Snap_in_jack (in_jack "keeper:scout.in.inbox") in
   Alcotest.check
     Alcotest.(pair strings bool)
     "the drop waits on the loop's questions"
@@ -224,8 +225,8 @@ let test_a_cable_that_closes_a_loop_asks_how_the_loop_wakes () =
     docked
       (dock (plain looped_patch) subject target
          ~answers:
-           [ ("exclude_actor", SD.Ans_bool true)
-           ; ("wake_mode", SD.Ans_string "at_tick")
+           [ ("exclude_actor", Patchbay_drop_intake.Ans_bool true)
+           ; ("wake_mode", Patchbay_drop_intake.Ans_string "at_tick")
            ])
   in
   Alcotest.check
@@ -235,12 +236,12 @@ let test_a_cable_that_closes_a_loop_asks_how_the_loop_wakes () =
     (wake_of doc "keeper:reader.out.turn_closed -> keeper:scout.in.inbox")
 
 let test_a_name_that_closes_a_loop_adds_the_loop_questions () =
-  let subject = SD.Drag_module_template SD.Tpl_keeper in
-  let target = SD.Snap_cable_splice { cable_id = "scout-to-reader" } in
+  let subject = Patchbay_drop_board.Drag_module_template Patchbay_drop_board.Tpl_keeper in
+  let target = Patchbay_drop_board.Snap_cable_splice { cable_id = "scout-to-reader" } in
   let questions, rejected =
     asked
       (dock (plain looped_patch) subject target
-         ~answers:[ ("keeper_name", SD.Ans_string "scout") ])
+         ~answers:[ ("keeper_name", Patchbay_drop_intake.Ans_string "scout") ])
   in
   Alcotest.check Alcotest.bool
     "naming the keeper the cable leaves from is answered with more questions"
@@ -253,9 +254,9 @@ let test_a_name_that_closes_a_loop_adds_the_loop_questions () =
     docked
       (dock (plain looped_patch) subject target
          ~answers:
-           [ ("keeper_name", SD.Ans_string "scout")
-           ; ("exclude_actor", SD.Ans_bool true)
-           ; ("wake_mode", SD.Ans_string "at_tick")
+           [ ("keeper_name", Patchbay_drop_intake.Ans_string "scout")
+           ; ("exclude_actor", Patchbay_drop_intake.Ans_bool true)
+           ; ("wake_mode", Patchbay_drop_intake.Ans_string "at_tick")
            ])
   in
   Alcotest.check Alcotest.int "the cable is cut in two around the keeper" 2
@@ -263,14 +264,14 @@ let test_a_name_that_closes_a_loop_adds_the_loop_questions () =
 
 let test_an_act_cable_asks_an_admin_to_promote_and_refuses_anyone_else () =
   let subject =
-    SD.Drag_cable_from_jack (out_jack "domain:tasks.out.task_submitted")
+    Patchbay_drop_board.Drag_cable_from_jack (out_jack "domain:tasks.out.task_submitted")
   in
-  let target = SD.Snap_in_jack (in_jack "addon:desk/composer.in.act:compose") in
+  let target = Patchbay_drop_board.Snap_in_jack (in_jack "addon:desk/composer.in.act:compose") in
   (match dock (plain "") subject target with
-   | Dock.Refused (SD.Refuse_operator_authority_required _) -> ()
+   | Dock.Refused (Patchbay_drop_board.Refuse_operator_authority_required _) -> ()
    | Dock.Refused reason ->
        Alcotest.failf "refused for another reason: %s"
-         (SD.refusal_reason_to_string reason)
+         (Patchbay_drop_board.refusal_reason_to_string reason)
    | Dock.Docked _ | Dock.Needs_answers _ ->
        Alcotest.fail "a caller who is not an admin wired in.act");
   Alcotest.check
@@ -281,7 +282,7 @@ let test_an_act_cable_asks_an_admin_to_promote_and_refuses_anyone_else () =
   let doc =
     docked
       (dock ~is_admin:true (plain "") subject target
-         ~answers:[ ("confirm_operator_authority", SD.Ans_bool true) ])
+         ~answers:[ ("confirm_operator_authority", Patchbay_drop_intake.Ans_bool true) ])
   in
   Alcotest.check Alcotest.bool "and the patch is promoted with the cable" true
     (Patchbay_toml.has_operator_authority (stored doc) && List.length doc.cables = 1)
@@ -291,23 +292,23 @@ let test_an_act_cable_asks_an_admin_to_promote_and_refuses_anyone_else () =
 let test_an_owned_patch_keeps_its_owner_and_offers_no_promotion () =
   let owned = patch_of "owner = \"alice\"\n" in
   let act_subject =
-    SD.Drag_cable_from_jack (out_jack "domain:tasks.out.task_submitted")
+    Patchbay_drop_board.Drag_cable_from_jack (out_jack "domain:tasks.out.task_submitted")
   in
   (match
      dock ~is_admin:true owned act_subject
-       (SD.Snap_in_jack (in_jack "addon:desk/composer.in.act:compose"))
+       (Patchbay_drop_board.Snap_in_jack (in_jack "addon:desk/composer.in.act:compose"))
    with
-   | Dock.Refused (SD.Refuse_operator_authority_required _) -> ()
+   | Dock.Refused (Patchbay_drop_board.Refuse_operator_authority_required _) -> ()
    | Dock.Refused reason ->
        Alcotest.failf "refused for another reason: %s"
-         (SD.refusal_reason_to_string reason)
+         (Patchbay_drop_board.refusal_reason_to_string reason)
    | Dock.Docked _ | Dock.Needs_answers _ ->
        Alcotest.fail "an admin was offered to promote an owned patch");
   let doc =
     docked
       (dock owned
-         (SD.Drag_cable_from_jack (out_jack "keeper:scout.out.turn_closed"))
-         (SD.Snap_in_jack (in_jack "keeper:reader.in.inbox")))
+         (Patchbay_drop_board.Drag_cable_from_jack (out_jack "keeper:scout.out.turn_closed"))
+         (Patchbay_drop_board.Snap_in_jack (in_jack "keeper:reader.in.inbox")))
   in
   Alcotest.(check bool) "a plain drop keeps the owner" true
     ((stored doc).authority = Patchbay_toml.Owned (Patchbay_toml.Owner.of_string "alice"))
@@ -327,17 +328,17 @@ let test_a_walk_is_put_on_the_stages_and_takes_its_keepers_guests () =
   let walk = addr "walk:answer" in
   let placed =
     docked
-      (dock ~is_admin:true walk_patch (SD.Drag_module_bound walk)
-         (SD.Snap_bay_gap { insert_index = 0 }))
+      (dock ~is_admin:true walk_patch (Patchbay_drop_board.Drag_module_bound walk)
+         (Patchbay_drop_board.Snap_bay_gap { insert_index = 0 }))
   in
   Alcotest.check strings "the walk has a card" [ "walk:answer" ]
     (List.map FC.module_addr_to_string placed.mounted);
   let wired =
     docked
       (dock ~is_admin:true placed
-         (SD.Drag_cable_from_card (addr "keeper:scout"))
-         (SD.Snap_in_card walk)
-         ~answers:[ ("out_port", SD.Ans_string "connector_message") ])
+         (Patchbay_drop_board.Drag_cable_from_card (addr "keeper:scout"))
+         (Patchbay_drop_board.Snap_in_card walk)
+         ~answers:[ ("out_port", Patchbay_drop_intake.Ans_string "connector_message") ])
   in
   Alcotest.check wire_list "the words of the Keeper's guests run it"
     [ ("keeper:scout.out.connector_message -> walk:answer.in.run", "any") ]

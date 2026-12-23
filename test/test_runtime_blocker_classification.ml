@@ -6,7 +6,7 @@ module Kmc = Masc.Keeper_meta_contract
 open Kmc
 
 module KSB = Masc.Keeper_status_bridge_blocker
-module KTD = Masc.Keeper_turn_driver
+module Keeper_turn_driver = Masc.Keeper_turn_driver
 module Reg = Masc.Keeper_registry
 
 (* ── Provider runtime record classification ────────────────────── *)
@@ -122,12 +122,12 @@ let test_provider_timeout_detail_without_code_does_not_map_to_turn_timeout () =
 
 let test_masc_accept_rejected_provider_record_does_not_reparse_detail () =
   let accept_error =
-    KTD.core_error_of_masc_internal_error
-      (KTD.Accept_rejected
+    Keeper_turn_driver.core_error_of_masc_internal_error
+      (Keeper_turn_driver.Accept_rejected
          { scope = "runpod_fable5.gemma4-coder-fable5"
          ; model = Some "runtime"
-         ; reason_kind = Some KTD.Accept_no_usable_progress
-         ; response_shape = Some KTD.Accept_response_empty
+         ; reason_kind = Some Keeper_turn_driver.Accept_no_usable_progress
+         ; response_shape = Some Keeper_turn_driver.Accept_response_empty
          ; stop_reason = None
          ; reason = "shape=empty; stop_reason=end_turn"
          })
@@ -215,7 +215,7 @@ let test_agent_errors_follow_their_decision () =
        let expected = reaches_typed_internal_error agent_error in
        let actual =
          Option.is_some
-           (KTD.classify_masc_internal_error (Agent_core.Error.Agent agent_error))
+           (Keeper_turn_driver.classify_masc_internal_error (Agent_core.Error.Agent agent_error))
        in
        check
          bool

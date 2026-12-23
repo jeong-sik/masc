@@ -8,7 +8,7 @@ open Masc
    recover the distinction from the bare numbers. (#47694) *)
 
 let counted_request () =
-  let usage : Runtime_codex_app_server.token_usage =
+  let usage : Runtime_codex_turn.token_usage =
     { input_tokens = 4200
     ; cached_input_tokens = 3000
     ; cache_write_input_tokens = Some 512
@@ -19,7 +19,7 @@ let counted_request () =
   in
   let context =
     Keeper_codex_runtime.request_context_of_last_usage
-      (Runtime_codex_app_server.Request_usage usage)
+      (Runtime_codex_turn.Request_usage usage)
   in
   check bool "a counted request is measured" true
     (context.Runtime_observation.provenance
@@ -31,7 +31,7 @@ let counted_request () =
 (* #47538: keep the mandatory read count even on an app-server that omits
    [cacheWriteInputTokens]. Only an explicit zero means no writes. *)
 let cache_split_follows_the_reported_write () =
-  let usage cache_write_input_tokens : Runtime_codex_app_server.token_usage =
+  let usage cache_write_input_tokens : Runtime_codex_turn.token_usage =
     { input_tokens = 4200
     ; cached_input_tokens = 3000
     ; cache_write_input_tokens
@@ -42,7 +42,7 @@ let cache_split_follows_the_reported_write () =
   in
   let cache cache_write_input_tokens =
     (Keeper_codex_runtime.request_context_of_last_usage
-       (Runtime_codex_app_server.Request_usage (usage cache_write_input_tokens)))
+       (Runtime_codex_turn.Request_usage (usage cache_write_input_tokens)))
       .Runtime_observation.cache
     |> Option.map (fun (split : Runtime_observation.request_cache) ->
       split.cache_creation_input_tokens, split.cache_read_input_tokens)
@@ -58,7 +58,7 @@ let cache_split_follows_the_reported_write () =
 let compaction_estimate () =
   let context =
     Keeper_codex_runtime.request_context_of_last_usage
-      (Runtime_codex_app_server.Context_estimate
+      (Runtime_codex_turn.Context_estimate
          { estimated_tokens = 45000 })
   in
   check bool "an estimate is an estimate" true

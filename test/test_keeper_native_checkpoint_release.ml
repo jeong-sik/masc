@@ -7,7 +7,7 @@
 open Alcotest
 open Masc
 module Native = Keeper_direct_native_continuation
-module Owner = Keeper_owner
+module Keeper_operation_runner = Keeper_operation_runner
 module Registry = Keeper_owner_registry
 
 let keeper_name = "native-release-proof"
@@ -182,7 +182,7 @@ let run_call ~scenario root =
       Registry.resume_direct_checkpoint ~base_path:root ~keeper_name ~operation_id ~observed
         |> require "resume";
       check_exact "resuming releases the checkpoint the suspension named";
-      Owner.Operation_succeeded {outcome_ref="resumed"}
+      Keeper_operation_runner.Operation_succeeded {outcome_ref="resumed"}
     | (Replace_then_settle | Suspend_then_resume | Removal_fails), _ ->
       (match Native.load ~binding |> require "load native admission" with
        | Native.No_pending -> ()
@@ -204,7 +204,7 @@ let run_call ~scenario root =
            check bool label false (List.mem (sha reference) (retained_files session_dir)))
            ["the retired seed is released", first.seed_checkpoint;
             "the retired latest checkpoint is released", first.checkpoint];
-         Owner.Operation_succeeded {outcome_ref="replaced"}
+         Keeper_operation_runner.Operation_succeeded {outcome_ref="replaced"}
        | Suspend_then_resume ->
          ignore (Registry.defer_direct_checkpoint ~base_path:root ~keeper_name ~operation_id
                    ~execution_digest:operation.execution_digest
@@ -213,15 +213,15 @@ let run_call ~scenario root =
                  |> require "suspend" : Keeper_chat_operation.t);
          check (list string) "the suspension keeps only the checkpoint it names"
            [sha first.checkpoint] (retained_files session_dir);
-         Owner.Operation_deferred
-       | Removal_fails -> Owner.Operation_succeeded {outcome_ref="stuck"})
+         Keeper_operation_runner.Operation_deferred
+       | Removal_fails -> Keeper_operation_runner.Operation_succeeded {outcome_ref="stuck"})
   in
-  let runner : Owner.operation_runner =
+  let runner : Keeper_operation_runner.operation_runner =
     {ready=(fun ~keeper_name:_ -> true); execute;
      on_execution_settled=(fun ~keeper_name:_ ~claimed_operation_id:_ ~operations:_ ~execution ->
        match execution with
-       | Owner.Operation_deferred -> ()
-       | Owner.Operation_succeeded _ | Owner.Operation_failed _ ->
+       | Keeper_operation_runner.Operation_deferred -> ()
+       | Keeper_operation_runner.Operation_succeeded _ | Keeper_operation_runner.Operation_failed _ ->
          Eio.Promise.resolve resolve_settled execution); on_interrupted_by_restart = (fun ~keeper_name:_ ~operations:_ -> ()); on_queued_operation_cancelled = (fun ~keeper_name:_ ~operations:_ -> ())} in
   Registry.install_from_store ~sw ~operation_runner:(Some runner)
     workspace |> require "install Owner" |> ignore;
@@ -235,9 +235,9 @@ let run_call ~scenario root =
     ~source:(`Assoc ["kind", `String "fixture"]) ~input |> require "submit operation" |> ignore;
   (match Eio.Time.with_timeout_exn env#clock Exact_output_fixture.fixture_wait_seconds
       (fun () -> Eio.Promise.await settled) with
-   | Owner.Operation_succeeded _ -> ()
-   | Owner.Operation_failed {detail; _} -> fail detail
-   | Owner.Operation_deferred -> fail "the operation stayed deferred");
+   | Keeper_operation_runner.Operation_succeeded _ -> ()
+   | Keeper_operation_runner.Operation_failed {detail; _} -> fail detail
+   | Keeper_operation_runner.Operation_deferred -> fail "the operation stayed deferred");
   check bool "the Owner acknowledges the retired call" true
     (Keeper_native_call.equal_state Keeper_native_call.No_native_call (read_call ()));
   check (list string) "settlement leaves only what could not be removed"

@@ -853,19 +853,19 @@ let test_transcript_inventory_failure_is_not_empty () =
 let test_preflight_refuses_an_older_chat_operation_journal () =
   with_workspace
   @@ fun config ->
-  let module Store = Keeper_chat_operation_store in
+  let module Keeper_chat_operation_store = Keeper_chat_operation_store in
   let base_path = config.Workspace.base_path in
   let keepers_runtime_dir = Common.keepers_runtime_dir_of_base ~base_path in
-  let journal keeper_name = Store.path_for_keeper ~keepers_runtime_dir ~keeper_name in
+  let journal keeper_name = Keeper_chat_operation_store.path_for_keeper ~keepers_runtime_dir ~keeper_name in
   let create keeper_name =
     let path = journal keeper_name in
     Fs_compat.mkdir_p (Filename.dirname path);
-    match Store.open_or_create ~path with
-    | Error error -> fail (Store.error_to_string error)
+    match Keeper_chat_operation_store.open_or_create ~path with
+    | Error error -> fail (Keeper_chat_operation_store.error_to_string error)
     | Ok store ->
-      (match Store.close store with
+      (match Keeper_chat_operation_store.close store with
        | Ok () -> ()
-       | Error error -> fail (Store.error_to_string error))
+       | Error error -> fail (Keeper_chat_operation_store.error_to_string error))
   in
   create "current";
   create "older";
@@ -879,7 +879,7 @@ let test_preflight_refuses_an_older_chat_operation_journal () =
     (Filename.concat
        (Filename.concat keepers_runtime_dir
           (Common.keeper_runtime_store_dirname Common.Keeper_tool_usage))
-       Store.database_file)
+       Keeper_chat_operation_store.database_file)
     "";
   let scan =
     match D.reader D.Id.Keeper_chat_operations with

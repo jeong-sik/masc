@@ -11,13 +11,16 @@ module Account = Runtime_official_account
 module B = Authz_bootstrap
 module Batch = Masc.Keeper_chat_operation_batch
 module Channel_k = Keeper_continuation_channel
-module Driver = Masc.Keeper_turn_driver
+module Keeper_walk_owner = Masc.Keeper_walk_owner
+module Keeper_turn_driver = Masc.Keeper_turn_driver
 module E = Authz_invite_event
 module Eq = Keeper_event_queue
 module Keeper_registry = Masc.Keeper_registry
 module Op = Keeper_chat_operation
 module Payload = Masc.Keeper_chat_operation_payload
-module Store = Keeper_chat_operation_store
+module Keeper_chat_operation_queue = Keeper_chat_operation_queue
+module Keeper_chat_operation_settlement = Keeper_chat_operation_settlement
+module Keeper_chat_operation_store = Keeper_chat_operation_store
 module Z = Authz_zone
 
 let get = function
@@ -216,8 +219,8 @@ let make_input msg =
 let op_id s = get_text (Op.Operation_id.of_string s)
 
 let accepted = function
-  | Store.Accepted op -> op
-  | Store.Existing _ -> Alcotest.fail "unexpected idempotent replay"
+  | Keeper_chat_operation_queue.Accepted op -> op
+  | Keeper_chat_operation_queue.Existing _ -> Alcotest.fail "unexpected idempotent replay"
 ;;
 
 let test_a2_2_person_turn_seams () =
@@ -535,20 +538,20 @@ let test_a2_2_person_turn_seams () =
 
           (* 4. Keeper_chat_operation_batch non-coalescing across callers and stored_scopes. *)
           let db_path = Filename.concat root "ops.sqlite3" in
-          let op_store = get_text (Store.open_or_create ~path:db_path |> Result.map_error Store.error_to_string) in
+          let op_store = get_text (Keeper_chat_operation_store.open_or_create ~path:db_path |> Result.map_error Keeper_chat_operation_store.error_to_string) in
           Fun.protect
-            ~finally:(fun () -> ignore (Store.close op_store : (unit, Store.error) result))
+            ~finally:(fun () -> ignore (Keeper_chat_operation_store.close op_store : (unit, Keeper_chat_operation_store.error) result))
             (fun () ->
               let submit id_str source msg =
                 accepted
                   (get_text
-                     (Store.submit
+                     (Keeper_chat_operation_queue.submit
                         op_store
                         ~now:1.0
                         ~operation_id:(op_id id_str)
                         ~source
                         ~input:(make_input msg)
-                      |> Result.map_error Store.error_to_string))
+                      |> Result.map_error Keeper_chat_operation_store.error_to_string))
               in
               ignore (submit "op-alice-narrow" src_with_caller "m1");
               ignore (submit "op-alice-full" (make_dashboard_source ~person_caller:(Some caller_alice_full) ()) "m3");
@@ -558,24 +561,24 @@ let test_a2_2_person_turn_seams () =
               let claim_batch label =
                 let head =
                   match
-                    get_text (Store.claim_next ~batch:Batch.select op_store ~now:2.0 |> Result.map_error Store.error_to_string)
+                    get_text (Keeper_chat_operation_queue.claim_next ~batch:Batch.select op_store ~now:2.0 |> Result.map_error Keeper_chat_operation_store.error_to_string)
                   with
                   | Some op -> op
                   | None -> Alcotest.fail ("expected operation for " ^ label)
                 in
                 let members =
                   get_text
-                    (Store.batch_operations op_store ~operation_id:head.operation_id
-                     |> Result.map_error Store.error_to_string)
+                    (Keeper_chat_operation_store.batch_operations op_store ~operation_id:head.operation_id
+                     |> Result.map_error Keeper_chat_operation_store.error_to_string)
                 in
                 ignore
                   (get_text
-                     (Store.succeed_running
+                     (Keeper_chat_operation_settlement.succeed_running
                         op_store
                         ~now:2.5
                         ~operation_id:head.operation_id
                         ~outcome_ref:("done-" ^ label)
-                      |> Result.map_error Store.error_to_string));
+                      |> Result.map_error Keeper_chat_operation_store.error_to_string));
                 List.map (fun (m : Op.t) -> Op.Operation_id.to_string m.operation_id) members
               in
               Alcotest.(check (list string))
@@ -622,7 +625,7 @@ let test_a2_2_person_turn_seams () =
                  ~person_caller)
           in
           let expect_person ~channel ~owner label = function
-            | Ok (Driver.Person_keeper_turn turn) ->
+            | Ok (Keeper_walk_owner.Person_keeper_turn turn) ->
               Alcotest.(check bool)
                 (label ^ ": channel")
                 true
@@ -675,13 +678,14 @@ let test_a2_2_person_turn_seams () =
              person is refused at submit, before anything is queued. A Keeper
              the zone does not name only gets the message's writer, and its
              turn is refused when it opens. *)
-          let module Stream = Server_routes_http_keeper_stream in
+          let module Server_keeper_chat_request = Server_keeper_chat_request in
+          let module Server_keeper_chat_operation_input = Server_keeper_chat_operation_input in
           let route_person ~user_id ~keeper_name =
-            Stream.dashboard_person ~keeper_name ~principal:(Principal.Human user_id)
-              ~pat_binding:Pat_binding.Not_pat Stream.Route_speaker
+            Server_keeper_chat_operation_input.dashboard_person ~keeper_name ~principal:(Principal.Human user_id)
+              ~pat_binding:Pat_binding.Not_pat Server_keeper_chat_request.Route_speaker
           in
           (match route_person ~user_id:alice.user_id ~keeper_name:alice.engine_name with
-           | Ok (Stream.Person_keeper_caller caller) ->
+           | Ok (Server_keeper_chat_operation_input.Person_keeper_caller caller) ->
              check_walk
                "the owner's dashboard message"
                ~keeper_name:alice.engine_name
@@ -689,7 +693,7 @@ let test_a2_2_person_turn_seams () =
                ~wake_reason:(Some Keeper_registry.Chat_request)
                ~person_caller:(Some caller)
                (expect_person ~channel:Channel.Direct ~owner:alice.user_id)
-           | Ok (Stream.Writer _ | Stream.No_person) ->
+           | Ok (Server_keeper_chat_operation_input.Writer _ | Server_keeper_chat_operation_input.No_person) ->
              Alcotest.fail "the owner's dashboard message named no caller"
            | Error e ->
              Alcotest.failf "the owner's dashboard message was refused: %s"
@@ -701,21 +705,21 @@ let test_a2_2_person_turn_seams () =
                (Access.refusal_to_string other)
            | Ok _ -> Alcotest.fail "another person's dashboard message was admitted");
           (match route_person ~user_id:alice.user_id ~keeper_name:"kp-unregistered" with
-           | Ok (Stream.Writer person) ->
+           | Ok (Server_keeper_chat_operation_input.Writer person) ->
              Alcotest.(check bool) "a Keeper the zone does not name gets the writer" true
                (User_id.equal person alice.user_id)
-           | Ok (Stream.Person_keeper_caller _ | Stream.No_person) | Error _ ->
+           | Ok (Server_keeper_chat_operation_input.Person_keeper_caller _ | Server_keeper_chat_operation_input.No_person) | Error _ ->
              Alcotest.fail "a Keeper the zone does not name did not get the writer");
           (match Masc.Keeper_identity.Keeper_id.of_string "kp-other" with
            | None -> Alcotest.fail "kp-other is not a Keeper id"
            | Some other ->
              (match
-                Stream.dashboard_person ~keeper_name:alice.engine_name
+                Server_keeper_chat_operation_input.dashboard_person ~keeper_name:alice.engine_name
                   ~principal:(Principal.Human alice.user_id) ~pat_binding:Pat_binding.Not_pat
-                  (Stream.Sender_keeper other)
+                  (Server_keeper_chat_request.Sender_keeper other)
               with
-              | Ok Stream.No_person -> ()
-              | Ok (Stream.Person_keeper_caller _ | Stream.Writer _) | Error _ ->
+              | Ok Server_keeper_chat_operation_input.No_person -> ()
+              | Ok (Server_keeper_chat_operation_input.Person_keeper_caller _ | Server_keeper_chat_operation_input.Writer _) | Error _ ->
                 Alcotest.fail "a sender Keeper's message named a person"));
           check_walk
             "direct with Proactive_tick refused"
@@ -864,7 +868,7 @@ let test_a2_2_person_turn_seams () =
                     purging Alice's account while Fiber 2 waits in the call queue causes
                     post-wait authorize_account to refuse before launching CLI. *)
               let alice_walk =
-                Driver.Person_keeper_turn
+                Keeper_walk_owner.Person_keeper_turn
                   { owner = alice.user_id
                   ; keeper_id = alice.keeper_id
                   ; engine_name = alice.engine_name
@@ -887,7 +891,7 @@ let test_a2_2_person_turn_seams () =
                   Eio.Fiber.both
                     (fun () ->
                       let res =
-                        Driver.run_named
+                        Keeper_turn_driver.run_named
                           ~input_source:
                             (Masc.Keeper_request_source.Keeper_history { trace_id = "trace-order" })
                           ~raw_trace:None
@@ -933,7 +937,7 @@ let test_a2_2_person_turn_seams () =
 
               (* 7. Eio.Cancel.Cancelled propagates cleanly while queued on call slot. *)
               let bob_walk =
-                Driver.Person_keeper_turn
+                Keeper_walk_owner.Person_keeper_turn
                   { owner = bob.user_id
                   ; keeper_id = bob.keeper_id
                   ; engine_name = bob.engine_name
@@ -957,7 +961,7 @@ let test_a2_2_person_turn_seams () =
                     (fun () ->
                       try
                         ignore
-                          (Driver.run_named
+                          (Keeper_turn_driver.run_named
                              ~input_source:
                                (Masc.Keeper_request_source.Keeper_history { trace_id = "trace-cancel" })
                              ~raw_trace:None
@@ -1204,7 +1208,7 @@ streaming = true
               get_text (Runtime.init_default ~config_path:http_toml_path);
               let run_http_keeper ~keeper_id ~engine_name ~runtime_id ~trace_id =
                 let walk =
-                  Driver.Person_keeper_turn
+                  Keeper_walk_owner.Person_keeper_turn
                     { owner = alice.user_id
                     ; keeper_id
                     ; engine_name
@@ -1213,7 +1217,7 @@ streaming = true
                     ; pat = Pat_binding.Not_pat
                     }
                 in
-                Driver.run_named
+                Keeper_turn_driver.run_named
                   ~input_source:(Masc.Keeper_request_source.Keeper_history { trace_id })
                   ~raw_trace:None
                   ~keeper_name:engine_name
@@ -1250,7 +1254,7 @@ streaming = true
               Alcotest.(check bool)
                 "lane_should_retry rotates past Person_api Key_refused"
                 true
-                (Driver.For_testing.lane_should_retry
+                (Keeper_turn_driver.For_testing.lane_should_retry
                    ~dispatch:Masc.Keeper_attempt_dispatch.Dispatched
                    ~is_last:false
                    ~allow_retry:true
@@ -1292,9 +1296,9 @@ streaming = true
               in
               let tried_candidates = ref [] in
               let rotated_res =
-                Driver.For_testing.attempt_runtime_candidates
+                Keeper_turn_driver.For_testing.attempt_runtime_candidates
                   ~walk_owner:
-                    (Driver.Person_keeper_turn
+                    (Keeper_walk_owner.Person_keeper_turn
                        { owner = alice.user_id
                        ; keeper_id = kp_401
                        ; engine_name = "kp-http-401"
@@ -1423,8 +1427,8 @@ streaming = true
                  && masc_tools ~masc_tools_enabled:true alice.engine_name
                     = Masc.Keeper_masc_tools.Board_reads);
               let delivered ?(effects = Effect_scope.all) tools =
-                Driver.delivers_masc_tools
-                  (Driver.Person_keeper_turn
+                Keeper_walk_owner.delivers_masc_tools
+                  (Keeper_walk_owner.Person_keeper_turn
                      { owner = alice.user_id
                      ; keeper_id = alice.keeper_id
                      ; engine_name = alice.engine_name
@@ -1449,8 +1453,8 @@ streaming = true
                 "a guest's turn of her Keeper gets none of them"
                 [ false; false; false ]
                 (List.map
-                   (Driver.delivers_masc_tools
-                      (Driver.Person_keeper_guest_turn
+                   (Keeper_walk_owner.delivers_masc_tools
+                      (Keeper_walk_owner.Person_keeper_guest_turn
                          { owner = alice.user_id
                          ; keeper_id = alice.keeper_id
                          ; engine_name = alice.engine_name
@@ -1520,7 +1524,7 @@ streaming = true
                   }
                 in
                 let (_ : Patchbay_engine.dispatched_effect list) =
-                  Masc.Patchbay_runtime.emit_trigger ~config:cfg ~now:!now_sec_ref envelope
+                  Masc.Patchbay_routing.emit_trigger ~config:cfg ~now:!now_sec_ref envelope
                 in
                 ()
               in

@@ -15,9 +15,9 @@ type draft =
 
 type drop =
   { draft : draft
-  ; subject : Patchbay_sticky_dock.drag_subject
-  ; target : Patchbay_sticky_dock.snap_target
-  ; answers : (string * Patchbay_sticky_dock.intake_answer) list
+  ; subject : Patchbay_drop_board.drag_subject
+  ; target : Patchbay_drop_board.snap_target
+  ; answers : (string * Patchbay_drop_intake.intake_answer) list
   }
 
 type 'patch drop_outcome =
@@ -26,21 +26,21 @@ type 'patch drop_outcome =
       ; focus : Patchbay_first_class.module_addr option
       }
   | Needs_answers of
-      { questions : Patchbay_sticky_dock.intake_question list
+      { questions : Patchbay_drop_intake.intake_question list
       ; rejected : Patchbay_dock.rejection option
       }
-  | Refused of Patchbay_sticky_dock.refusal_reason
+  | Refused of Patchbay_drop_board.refusal_reason
   | Invalid_draft of string
       (** [toml] is not a patch, or the drop would make one that is not. *)
 
 type drag =
   { dragged_over : draft
-  ; dragged : Patchbay_sticky_dock.drag_subject
-  ; targets : Patchbay_sticky_dock.snap_target list
+  ; dragged : Patchbay_drop_board.drag_subject
+  ; targets : Patchbay_drop_board.snap_target list
   }
 
 type drag_outcome =
-  | Targets_checked of (unit, Patchbay_sticky_dock.refusal_reason) result list
+  | Targets_checked of (unit, Patchbay_drop_board.refusal_reason) result list
       (** One per target, in the order sent. *)
   | Targets_invalid_draft of string
 

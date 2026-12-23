@@ -107,8 +107,8 @@ let test_the_declared_threshold_bounds_the_wait_for_an_admission_permit () =
           let started = Eio.Time.now clock in
           (match Subcall.complete ~sw ~net ~clock ~config ~messages:fixture_messages () with
            | Error
-               (Llm_provider.Http_client.TimeoutError
-                  { phase = Llm_provider.Http_client.Queue; _ }) ->
+               (Llm_provider.Http_error.TimeoutError
+                  { phase = Llm_provider.Http_error.Queue; _ }) ->
              let elapsed = Eio.Time.now clock -. started in
              check
                bool
@@ -116,10 +116,10 @@ let test_the_declared_threshold_bounds_the_wait_for_an_admission_permit () =
                true
                (elapsed >= shortest_declared_threshold_s
                 && elapsed < shortest_declared_threshold_s +. threshold_slack_s)
-           | Error (Llm_provider.Http_client.TimeoutError { phase; _ }) ->
+           | Error (Llm_provider.Http_error.TimeoutError { phase; _ }) ->
              failf
                "the call ended in phase %s, not while waiting for the permit"
-               (Llm_provider.Http_client.timeout_phase_to_label phase)
+               (Llm_provider.Http_error.timeout_phase_to_label phase)
            | Error _ -> fail "the call did not end as a timeout"
            | Ok _ -> fail "a server that never answers completed the call");
           Eio.Switch.fail sw Exit)

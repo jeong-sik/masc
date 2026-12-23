@@ -24,7 +24,7 @@ type invalid_request_reason =
   | Refusal_body_not_received
       (** The provider refused and the body that would have named the cause
           did not arrive before the caller's own window closed
-          ({!Http_client.Not_received_in_window}). Distinct from
+          ({!Http_error.Not_received_in_window}). Distinct from
           {!Unknown_invalid_request}, where the body arrived and named
           nothing this classifier knows: there the provider has spoken, here
           it has not been heard. Retryable for that reason -- the next
@@ -82,17 +82,17 @@ type api_error =
       }
   | NetworkError of
       { message : string
-      ; kind : Http_client.network_error_kind
+      ; kind : Http_error.network_error_kind
       }
   | Connect_failed of
       { message : string
-      ; kind : Http_client.network_error_kind
+      ; kind : Http_error.network_error_kind
       }
-  (** {!Http_client.Connect_failed} carried across: the connection to the
+  (** {!Http_error.Connect_failed} carried across: the connection to the
       origin did not open, so the request was not sent (RFC #52028 §2.3). *)
   | Timeout of
       { message : string
-      ; phase : Http_client.timeout_phase option
+      ; phase : Http_error.timeout_phase option
       }
 
 type server_status_class =
@@ -273,7 +273,7 @@ val classify_structured_json
   -> signal_refusal option
 
 (** [retry_after_header] carries the transport's parsed [Retry-After]
-    response header, if any ({!Http_client.HttpError.retry_after_header}).
+    response header, if any ({!Http_error.HttpError.retry_after_header}).
     Required (not optional-with-default) so every call site states
     explicitly whether header evidence was available, rather than
     silently defaulting to [None]. On the 429 branch it is merged via
@@ -293,5 +293,5 @@ val classify_error
 val classify_refusal
   :  retry_after_header:float option
   -> status:int
-  -> body:Http_client.refusal_body
+  -> body:Http_error.refusal_body
   -> api_error

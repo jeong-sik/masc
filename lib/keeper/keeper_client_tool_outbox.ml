@@ -2,7 +2,8 @@ open Result.Syntax
 
 type entry = { path : string; json : Yojson.Safe.t }
 module Receipt_laws = Keeper_receipt_wait_state_laws
-module Receipt_store = Keeper_chat_operation_store
+module Keeper_chat_receipts = Keeper_chat_receipts
+module Keeper_chat_operation_store = Keeper_chat_operation_store
 
 type delivery_authority =
   | Host_frontier
@@ -10,7 +11,7 @@ type delivery_authority =
   | Turn of
       { journal : string
       ; viewer : Keeper_execution_scope_id.t option
-      ; loaded_owners : Receipt_store.receipt_owners
+      ; loaded_owners : Keeper_chat_receipts.receipt_owners
       }
 
 (* All validated filenames in one snapshot have the same suffix. Keying by
@@ -451,21 +452,21 @@ let call_id_of_entry entry =
 let read_receipt_owners ~path =
   match
     Eio_guard.run_in_systhread ~label:"tool-outbox-receipt-owners" (fun () ->
-      Receipt_store.inspect_receipt_owners ~path)
+      Keeper_chat_receipts.inspect_receipt_owners ~path)
   with
   | Ok owners -> Ok owners
   | Error error ->
     Error
       ("tool outbox receipt owners are unreadable: "
-       ^ Receipt_store.error_to_string error)
+       ^ Keeper_chat_operation_store.error_to_string error)
 
 let entry_owner owners entry =
-  Option.bind (call_id_of_entry entry) (fun request_id -> Receipt_store.receipt_owner owners ~request_id)
+  Option.bind (call_id_of_entry entry) (fun request_id -> Keeper_chat_receipts.receipt_owner owners ~request_id)
 
 let load ~base_path ~keeper_name ~viewer =
   let* snapshot = load_committed ~base_path ~keeper_name in
   let load_turn scope =
-    let journal = Receipt_store.path_for_keeper
+    let journal = Keeper_chat_operation_store.path_for_keeper
         ~keepers_runtime_dir:(Common.keepers_runtime_dir_of_base ~base_path) ~keeper_name in
     let* loaded_owners = read_receipt_owners ~path:journal in
     let visible entry = receipt_visible viewer ~owner:(entry_owner loaded_owners entry) in

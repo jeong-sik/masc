@@ -14,7 +14,10 @@
 
 open Alcotest
 open Masc
-module Stream = Server_routes_http_keeper_stream
+module Server_keeper_chat_live_sinks = Server_keeper_chat_live_sinks
+module Server_keeper_chat_turn = Server_keeper_chat_turn
+module Server_keeper_chat_operation_runner = Server_keeper_chat_operation_runner
+module Server_routes_http_keeper_stream = Server_routes_http_keeper_stream
 module Journal = Keeper_chat_event_log
 module Events = Keeper_chat_events
 
@@ -66,7 +69,7 @@ let kind event = kind_of_json (Ag_ui.event_to_json event)
 let turn_failed = "masc.KEEPER_TURN_FAILED"
 
 let failed_execution detail =
-  Keeper_owner.Operation_failed
+  Keeper_operation_runner.Operation_failed
     { kind = Keeper_chat_operation.Turn_cancelled
     ; detail
     ; issue = None; outcome_ref = None
@@ -100,7 +103,7 @@ let op_id value = Keeper_chat_operation.Operation_id.of_string value |> Result.g
 (* The Owner's settle hook for one claimed, committed operation. *)
 let settle ?(execution = failed_execution "settled") ~base_path ~keeper_name
     (operation : Keeper_chat_operation.t) =
-  Stream.For_testing.on_operation_execution_settled ~base_path ~keeper_name
+  Server_routes_http_keeper_stream.For_testing.on_operation_execution_settled ~base_path ~keeper_name
     ~claimed_operation_id:(Some operation.operation_id) ~operations:[ operation ] ~execution
 
 let frame_positions frames =
@@ -127,7 +130,7 @@ let settled_failure = [ "0:0", turn_failed; "-", "RUN_ERROR" ]
 let test_the_record_builds_the_run_end_once_settled () =
   let id = op_id "op-run-end" in
   let run_end state =
-    Stream.For_testing.operation_run_end ~keeper_name (operation_record keeper_name id state)
+    Server_routes_http_keeper_stream.For_testing.operation_run_end ~keeper_name (operation_record keeper_name id state)
     |> Option.map Ag_ui.event_to_json
   in
   check bool "queued has no end" true (Option.is_none (run_end Queued));
@@ -170,7 +173,7 @@ let test_settle_sends_the_journaled_failure_then_the_record_end () =
     check int "the failure is durable before live delivery" 1 (List.length (error_entries persisted));
     collect ~position event in
   let unregister =
-    Stream.register_operation_live_sink ~base_path ~keeper_name ~operation_id sink
+    Server_keeper_chat_live_sinks.register_operation_live_sink ~base_path ~keeper_name ~operation_id sink
   in
   Fun.protect ~finally:unregister @@ fun () ->
   let operation = failed_operation keeper_name (op_id operation_id) in
@@ -181,7 +184,7 @@ let test_settle_sends_the_journaled_failure_then_the_record_end () =
   (match !received with
    | (_, run_end) :: _ ->
      check (option string) "the run's end is the one the record builds"
-       (Option.map Ag_ui.event_to_sse (Stream.For_testing.operation_run_end ~keeper_name operation))
+       (Option.map Ag_ui.event_to_sse (Server_routes_http_keeper_stream.For_testing.operation_run_end ~keeper_name operation))
        (Some (Ag_ui.event_to_sse run_end));
      check (option string) "RUN_ERROR carries the failure kind"
        (Some "Turn_cancelled")
@@ -202,10 +205,10 @@ let test_a_succeeded_settlement_sends_run_finished () =
   let operation_id = "op-wire-succeeded" in
   let received, sink = collect_sink () in
   let unregister =
-    Stream.register_operation_live_sink ~base_path ~keeper_name ~operation_id sink
+    Server_keeper_chat_live_sinks.register_operation_live_sink ~base_path ~keeper_name ~operation_id sink
   in
   Fun.protect ~finally:unregister @@ fun () ->
-  settle ~execution:(Keeper_owner.Operation_succeeded { outcome_ref = "ref" }) ~base_path ~keeper_name
+  settle ~execution:(Keeper_operation_runner.Operation_succeeded { outcome_ref = "ref" }) ~base_path ~keeper_name
     (operation_record keeper_name (op_id operation_id)
        (Succeeded { completed_at = 43.; outcome_ref = "ref" }));
   check (list (pair string string)) "only RUN_FINISHED, without a position"
@@ -218,9 +221,9 @@ let test_same_request_id_keeps_keeper_wire_audiences_separate () =
   let operation_id = "op-shared-request" in
   let alpha, alpha_sink = collect_sink () in
   let beta, beta_sink = collect_sink () in
-  let unregister_alpha = Stream.register_operation_live_sink ~base_path
+  let unregister_alpha = Server_keeper_chat_live_sinks.register_operation_live_sink ~base_path
       ~keeper_name:"wire-alpha" ~operation_id alpha_sink in
-  let unregister_beta = Stream.register_operation_live_sink ~base_path
+  let unregister_beta = Server_keeper_chat_live_sinks.register_operation_live_sink ~base_path
       ~keeper_name:"wire-beta" ~operation_id beta_sink in
   Fun.protect ~finally:(fun () -> unregister_alpha (); unregister_beta ()) @@ fun () ->
   let settle_keeper keeper_name =
@@ -244,9 +247,9 @@ let test_unregistering_one_keeper_keeps_the_others_sink () =
   let operation_id = "op-shared-unsubscribe" in
   let alpha, alpha_sink = collect_sink () in
   let beta, beta_sink = collect_sink () in
-  let unregister_alpha = Stream.register_operation_live_sink ~base_path
+  let unregister_alpha = Server_keeper_chat_live_sinks.register_operation_live_sink ~base_path
       ~keeper_name:"wire-alpha" ~operation_id alpha_sink in
-  let unregister_beta = Stream.register_operation_live_sink ~base_path
+  let unregister_beta = Server_keeper_chat_live_sinks.register_operation_live_sink ~base_path
       ~keeper_name:"wire-beta" ~operation_id beta_sink in
   Fun.protect ~finally:(fun () -> unregister_alpha (); unregister_beta ()) @@ fun () ->
   unregister_alpha ();
@@ -270,9 +273,9 @@ let test_same_keeper_and_request_id_keep_runtime_roots_separate () =
   let alpha, alpha_sink = collect_sink () in
   let beta, beta_sink = collect_sink () in
   (* The registry's canonical spelling also has to meet settlement's spelling. *)
-  let unregister_alpha = Stream.register_operation_live_sink
+  let unregister_alpha = Server_keeper_chat_live_sinks.register_operation_live_sink
       ~base_path:(Filename.concat root_alpha ".") ~keeper_name ~operation_id alpha_sink in
-  let unregister_beta = Stream.register_operation_live_sink
+  let unregister_beta = Server_keeper_chat_live_sinks.register_operation_live_sink
       ~base_path:root_beta ~keeper_name ~operation_id beta_sink in
   Fun.protect ~finally:(fun () -> unregister_alpha (); unregister_beta ()) @@ fun () ->
   let settle_root base_path =
@@ -309,11 +312,11 @@ let test_settle_sends_the_record_end_when_the_journal_reads_no_frame () =
   append_event journal ~seq:2 ~ts:2. (Events.event_error Events.public_error_message);
   let received, sink = collect_sink () in
   let unregister =
-    Stream.register_operation_live_sink ~base_path ~keeper_name ~operation_id sink
+    Server_keeper_chat_live_sinks.register_operation_live_sink ~base_path ~keeper_name ~operation_id sink
   in
   Fun.protect ~finally:unregister @@ fun () ->
   check (list string) "the journal does not replay"
-    [] (frame_positions (Stream.For_testing.journal_replay_frames ~base_path ~keeper_name
+    [] (frame_positions (Server_routes_http_keeper_stream.For_testing.journal_replay_frames ~base_path ~keeper_name
       ~operation_id ~resume:Server_keeper_chat_replay.Whole_turn));
   settle ~base_path ~keeper_name (failed_operation keeper_name (op_id operation_id));
   check (list (pair string string)) "the record's RUN_ERROR alone, without a position"
@@ -333,7 +336,7 @@ let test_a_sink_that_left_hears_nothing () =
   let operation_id = "op-wire-audience-left" in
   let received, sink = collect_sink () in
   let unregister =
-    Stream.register_operation_live_sink ~base_path ~keeper_name ~operation_id sink
+    Server_keeper_chat_live_sinks.register_operation_live_sink ~base_path ~keeper_name ~operation_id sink
   in
   unregister ();
   settle ~base_path ~keeper_name (failed_operation keeper_name (op_id operation_id));
@@ -357,12 +360,12 @@ let test_production_glue_settles_claimed_operation () =
   in
   let received, sink = collect_sink () in
   let unregister =
-    Stream.register_operation_live_sink ~base_path ~keeper_name
+    Server_keeper_chat_live_sinks.register_operation_live_sink ~base_path ~keeper_name
       ~operation_id:operation_id_string
       sink
   in
   Fun.protect ~finally:unregister @@ fun () ->
-  Stream.For_testing.on_operation_execution_settled
+  Server_routes_http_keeper_stream.For_testing.on_operation_execution_settled
     ~base_path
     ~keeper_name:"wire-glue"
     ~claimed_operation_id:(Some operation_id)
@@ -379,7 +382,7 @@ let test_production_glue_settles_claimed_operation () =
      check bool "RUN_ERROR has no runId" false (Astring.String.is_infix ~affix:"runId" sse)
    | [] -> fail "the glue sent nothing");
   (* Unclaimed settle is a no-op through the same glue. *)
-  Stream.For_testing.on_operation_execution_settled
+  Server_routes_http_keeper_stream.For_testing.on_operation_execution_settled
     ~base_path
     ~keeper_name:"wire-glue"
     ~claimed_operation_id:None
@@ -391,12 +394,15 @@ let test_interrupted_owner_without_subscriber_replays_failure () =
   with_workspace @@ fun base_path ->
   Eio_main.run @@ fun _env ->
   Eio.Switch.run @@ fun sw ->
-  let module Owner = Keeper_owner in
+  let module Keeper_owner_error = Keeper_owner_error in
+  let module Keeper_turn_slot = Keeper_turn_slot in
+  let module Keeper_operation_runner = Keeper_operation_runner in
+  let module Keeper_owner = Keeper_owner in
   let keeper_name = "cancelled-owner" in
   let operation_id_string = "op-interrupted-no-subscriber" in
   let operation_id = match Keeper_chat_operation.Operation_id.of_string operation_id_string with
     | Ok id -> id | Error detail -> fail detail in
-  let owner_ok = function Ok value -> value | Error error -> fail (Owner.error_to_string error) in
+  let owner_ok = function Ok value -> value | Error error -> fail (Keeper_owner_error.error_to_string error) in
   let meta = match Masc_test_deps.meta_of_json_fixture
     (`Assoc [ "name", `String keeper_name; "trace_id", `String "trace-cancelled-owner";
       "activation_mode", `String "manual" ]) with
@@ -415,32 +421,32 @@ let test_interrupted_owner_without_subscriber_replays_failure () =
       (Events.Text_message_start { message_id = "interrupted-message"; role = Events.Assistant });
     Eio.Promise.resolve signal_started ();
     Eio.Promise.await parked;
-    Owner.Operation_succeeded { outcome_ref = "unreachable-before-interrupt" } in
+    Keeper_operation_runner.Operation_succeeded { outcome_ref = "unreachable-before-interrupt" } in
   let on_execution_settled ~keeper_name ~claimed_operation_id ~operations ~execution =
-    Stream.For_testing.on_operation_execution_settled
+    Server_routes_http_keeper_stream.For_testing.on_operation_execution_settled
       ~base_path ~keeper_name ~claimed_operation_id ~operations ~execution;
     Eio.Promise.resolve signal_settled execution in
-  let owner = owner_ok (Owner.start ~base_path ~sw
+  let owner = owner_ok (Keeper_owner.start ~base_path ~sw
     ~store:{ replace = (fun _ -> Ok ()); remove = (fun _ -> Ok ()) }
     ~operation_store_path:(Filename.concat base_path "operations.sqlite3") ~session_root:(Filename.concat (Filename.dirname (Filename.concat base_path "operations.sqlite3")) "traces")
     ~now:(fun () -> 42.)
     ~operation_runner:(Some Owner.{ ready = (fun ~keeper_name:_ -> true);
       execute; on_execution_settled
-      ; on_interrupted_by_restart = (fun ~keeper_name:_ ~operations:_ -> ()); on_queued_operation_cancelled = Stream.For_testing.on_queued_operation_cancelled ~base_path })
+      ; on_interrupted_by_restart = (fun ~keeper_name:_ ~operations:_ -> ()); on_queued_operation_cancelled = Server_routes_http_keeper_stream.For_testing.on_queued_operation_cancelled ~base_path })
     ~keeper_name ~initial_meta:(Some meta)) in
-  ignore (owner_ok (Owner.submit_operation owner ~operation_id
+  ignore (owner_ok (Keeper_owner.submit_operation owner ~operation_id
     ~source:(operation_source keeper_name)
     ~input:(`Assoc [ "message", `String "answer me" ])));
   Eio.Promise.await started;
-  (match fst (owner_ok (Owner.interrupt_turn owner (Owner.Direct_operation operation_id))) with
-   | Owner.Interrupt_result Owner.Operation_interrupt_signalled -> ()
+  (match fst (owner_ok (Keeper_owner.interrupt_turn owner (Keeper_turn_slot.Direct_operation operation_id))) with
+   | Keeper_turn_slot.Interrupt_result Keeper_turn_slot.Operation_interrupt_signalled -> ()
    | _ -> fail "running operation did not accept the interrupt");
   (match Eio.Promise.await settled with
-   | Owner.Operation_failed { kind = Keeper_chat_operation.Turn_cancelled; _ } -> ()
+   | Keeper_operation_runner.Operation_failed { kind = Keeper_chat_operation.Turn_cancelled; _ } -> ()
    | _ -> fail "interrupt did not settle as cancellation");
   let entries = read_journal ~base_path ~keeper_name ~operation_id:operation_id_string in
   check int "cancelled run has one durable error" 1 (List.length (error_entries entries));
-  let frames = Stream.For_testing.journal_replay_frames ~base_path ~keeper_name
+  let frames = Server_routes_http_keeper_stream.For_testing.journal_replay_frames ~base_path ~keeper_name
     ~operation_id:operation_id_string ~resume:(Server_keeper_chat_replay.From_seq 0) in
   (* Seq 1, the route's per-turn message start, has no frame. *)
   check (list string) "the replay starts at the held seq, that event included"
@@ -458,7 +464,7 @@ let test_failed_continuation_after_prior_finished_segment () =
   append_event journal ~seq:1 ~ts:42. (Events.Run_finished { run_id });
   (* The new segment failed before its Run_started reached the journal. *)
   settle ~base_path ~keeper_name (failed_operation keeper_name (op_id operation_id));
-  let frames = Stream.For_testing.journal_replay_frames ~base_path ~keeper_name
+  let frames = Server_routes_http_keeper_stream.For_testing.journal_replay_frames ~base_path ~keeper_name
     ~operation_id ~resume:(Server_keeper_chat_replay.From_seq 1) in
   check (list string) "the replay starts at the held seq, that event included"
     [ "1:0"; "2:0" ] (frame_positions frames);
@@ -470,9 +476,14 @@ let test_registry_shutdown_projects_every_claimed_batch_member () =
   Eio_main.run @@ fun env ->
   if not (Fs_compat.has_fs ()) then Fs_compat.set_fs (Eio.Stdenv.fs env);
   Eio.Switch.run @@ fun sw ->
-  let module Owner = Keeper_owner in
+  let module Keeper_owner_error = Keeper_owner_error in
+  let module Keeper_turn_slot = Keeper_turn_slot in
+  let module Keeper_operation_runner = Keeper_operation_runner in
+  let module Keeper_owner = Keeper_owner in
   let module Registry = Keeper_owner_registry in
-  let module Store = Keeper_chat_operation_store in
+  let module Keeper_chat_operation_queue = Keeper_chat_operation_queue in
+  let module Keeper_chat_operation_settlement = Keeper_chat_operation_settlement in
+  let module Keeper_chat_operation_store = Keeper_chat_operation_store in
   let module Identity = Keeper_chat_delivery_identity in
   let keeper_name = "shutdown-batch" in
   let config = Workspace.default_config base_path in
@@ -482,7 +493,7 @@ let test_registry_shutdown_projects_every_claimed_batch_member () =
              "activation_mode", `String "manual"])
     |> Result.get_ok in
   Keeper_meta_store.replace_snapshot config meta |> Result.get_ok;
-  let owner_ok = function Ok value -> value | Error error -> fail (Owner.error_to_string error) in
+  let owner_ok = function Ok value -> value | Error error -> fail (Keeper_owner_error.error_to_string error) in
   let ids = List.map (fun id -> Keeper_chat_operation.Operation_id.of_string id |> Result.get_ok)
     ["op-shutdown-batch-primary"; "op-shutdown-batch-sibling"] in
   let before_claim, signal_before_claim = Eio.Promise.create () in
@@ -505,19 +516,19 @@ let test_registry_shutdown_projects_every_claimed_batch_member () =
     (* This hook is inside Owner settlement. Its immutable arguments are the
        only Owner facts consumed here; it must not call the actor again. *)
     observed_settlement := Some (operations, execution);
-    Stream.For_testing.on_operation_execution_settled ~base_path ~keeper_name
+    Server_routes_http_keeper_stream.For_testing.on_operation_execution_settled ~base_path ~keeper_name
       ~claimed_operation_id ~operations ~execution in
   Registry.install_from_store ~sw
     ~operation_runner:(Some Owner.{ready=(fun ~keeper_name:_ -> true);
       execute; on_execution_settled
-      ; on_interrupted_by_restart = (fun ~keeper_name:_ ~operations:_ -> ()); on_queued_operation_cancelled = Stream.For_testing.on_queued_operation_cancelled ~base_path }) config
+      ; on_interrupted_by_restart = (fun ~keeper_name:_ ~operations:_ -> ()); on_queued_operation_cancelled = Server_routes_http_keeper_stream.For_testing.on_queued_operation_cancelled ~base_path }) config
   |> Result.map_error Registry.install_error_to_string |> Result.get_ok |> ignore;
   let owner = Registry.get ~base_path ~keeper_name
     |> Result.map_error Registry.lookup_error_to_string |> Result.get_ok in
   let submit id message =
     let input = Keeper_chat_operation_payload.input_to_json ~message ~user_blocks:[]
       ~turn_instructions:None ~surface_context:None ~attachments:[] in
-    Owner.submit_operation owner ~operation_id:id
+    Keeper_owner.submit_operation owner ~operation_id:id
       ~source:(operation_source keeper_name) ~input |> owner_ok |> ignore in
   let primary = List.hd ids and sibling = List.nth ids 1 in
   submit primary "first input";
@@ -539,15 +550,15 @@ let test_registry_shutdown_projects_every_claimed_batch_member () =
     | None -> fail "shutdown returned without invoking the production settle hook" in
   check int "settle hook receives both immutable batch members" 2 (List.length operations);
   (match execution with
-   | Owner.Operation_failed {kind=Keeper_chat_operation.Interrupted_by_restart; _} -> ()
+   | Keeper_operation_runner.Operation_failed {kind=Keeper_chat_operation.Interrupted_by_restart; _} -> ()
    | _ -> fail "shutdown did not settle the batch as interrupted by restart");
-  let store_path = Store.path_for_keeper
+  let store_path = Keeper_chat_operation_store.path_for_keeper
     ~keepers_runtime_dir:(Workspace.keepers_runtime_dir config) ~keeper_name in
-  let store_ok = function Ok value -> value | Error error -> fail (Store.error_to_string error) in
-  let store = store_ok (Store.open_or_create ~path:store_path) in
-  Fun.protect ~finally:(fun () -> ignore (Store.close store)) @@ fun () ->
+  let store_ok = function Ok value -> value | Error error -> fail (Keeper_chat_operation_store.error_to_string error) in
+  let store = store_ok (Keeper_chat_operation_store.open_or_create ~path:store_path) in
+  Fun.protect ~finally:(fun () -> ignore (Keeper_chat_operation_store.close store)) @@ fun () ->
   List.iter (fun id ->
-    let operation = Option.get (store_ok (Store.get store id)) in
+    let operation = Option.get (store_ok (Keeper_chat_operation_store.get store id)) in
     let completed_at = match operation.state with
       | Keeper_chat_operation.Failed {completed_at; failure={kind=Interrupted_by_restart; _}} -> completed_at
       | _ -> fail "a batch member was not durably interrupted by restart" in
@@ -593,9 +604,14 @@ let test_registry_shutdown_keeps_an_answer_being_handed_over () =
   Eio_main.run @@ fun env ->
   if not (Fs_compat.has_fs ()) then Fs_compat.set_fs (Eio.Stdenv.fs env);
   Eio.Switch.run @@ fun sw ->
-  let module Owner = Keeper_owner in
+  let module Keeper_owner_error = Keeper_owner_error in
+  let module Keeper_turn_slot = Keeper_turn_slot in
+  let module Keeper_operation_runner = Keeper_operation_runner in
+  let module Keeper_owner = Keeper_owner in
   let module Registry = Keeper_owner_registry in
-  let module Store = Keeper_chat_operation_store in
+  let module Keeper_chat_operation_queue = Keeper_chat_operation_queue in
+  let module Keeper_chat_operation_settlement = Keeper_chat_operation_settlement in
+  let module Keeper_chat_operation_store = Keeper_chat_operation_store in
   let module Handover = Server_keeper_chat_handover in
   let keeper_name = "shutdown-answered" in
   let config = Workspace.default_config base_path in
@@ -605,7 +621,7 @@ let test_registry_shutdown_keeps_an_answer_being_handed_over () =
              "activation_mode", `String "manual"])
     |> Result.get_ok in
   Keeper_meta_store.replace_snapshot config meta |> Result.get_ok;
-  let owner_ok = function Ok value -> value | Error error -> fail (Owner.error_to_string error) in
+  let owner_ok = function Ok value -> value | Error error -> fail (Keeper_owner_error.error_to_string error) in
   let id = op_id "op-shutdown-answered" in
   let writing, signal_writing = Eio.Promise.create () in
   let stopped, signal_stopped = Eio.Promise.create () in
@@ -635,22 +651,22 @@ let test_registry_shutdown_keeps_an_answer_being_handed_over () =
       | Ok None -> Error "the claimed operation disappeared"
       | Error error -> Error (Registry.command_error_to_string error)
     in
-    Stream.For_testing.operation_execution_of_outcome ~failure_issue:None ~operation_state
+    Server_routes_http_keeper_stream.For_testing.operation_execution_of_outcome ~failure_issue:None ~operation_state
       ~pending_continuation:(fun () -> Ok None)
-      ~outcome:(Some (Stream.Delivered { outcome_ref = "trace-shutdown-answered#1" }))
+      ~outcome:(Some (Server_keeper_chat_turn.Delivered { outcome_ref = "trace-shutdown-answered#1" }))
       ~delivery
   in
   Registry.install_from_store ~sw
     ~operation_runner:(Some Owner.{ready=(fun ~keeper_name:_ -> true); execute
-      ; on_execution_settled = Stream.For_testing.on_operation_execution_settled ~base_path
+      ; on_execution_settled = Server_routes_http_keeper_stream.For_testing.on_operation_execution_settled ~base_path
       ; on_interrupted_by_restart = (fun ~keeper_name:_ ~operations:_ -> ())
-      ; on_queued_operation_cancelled = Stream.For_testing.on_queued_operation_cancelled ~base_path }) config
+      ; on_queued_operation_cancelled = Server_routes_http_keeper_stream.For_testing.on_queued_operation_cancelled ~base_path }) config
   |> Result.map_error Registry.install_error_to_string |> Result.get_ok |> ignore;
   let owner = Registry.get ~base_path ~keeper_name
     |> Result.map_error Registry.lookup_error_to_string |> Result.get_ok in
   let input = Keeper_chat_operation_payload.input_to_json ~message:"answer me" ~user_blocks:[]
     ~turn_instructions:None ~surface_context:None ~attachments:[] in
-  Owner.submit_operation owner ~operation_id:id ~source:(operation_source keeper_name) ~input
+  Keeper_owner.submit_operation owner ~operation_id:id ~source:(operation_source keeper_name) ~input
   |> owner_ok |> ignore;
   Eio.Promise.await writing;
   (match Registry.begin_stopping_all ~base_path with
@@ -661,11 +677,11 @@ let test_registry_shutdown_keeps_an_answer_being_handed_over () =
   (match !fenced_read with
    | Some (Error (Registry.Command_lookup_failed Registry.Inventory_stopping)) -> ()
    | _ -> fail "the child did not run behind the stop fence");
-  let store_ok = function Ok value -> value | Error error -> fail (Store.error_to_string error) in
-  let store = store_ok (Store.open_or_create ~path:(Store.path_for_keeper
+  let store_ok = function Ok value -> value | Error error -> fail (Keeper_chat_operation_store.error_to_string error) in
+  let store = store_ok (Keeper_chat_operation_store.open_or_create ~path:(Keeper_chat_operation_store.path_for_keeper
     ~keepers_runtime_dir:(Workspace.keepers_runtime_dir config) ~keeper_name)) in
-  Fun.protect ~finally:(fun () -> ignore (Store.close store)) @@ fun () ->
-  (match (Option.get (store_ok (Store.get store id))).state with
+  Fun.protect ~finally:(fun () -> ignore (Keeper_chat_operation_store.close store)) @@ fun () ->
+  (match (Option.get (store_ok (Keeper_chat_operation_store.get store id))).state with
    | Keeper_chat_operation.Succeeded _ -> ()
    | state -> fail ("an answered operation was recorded as "
        ^ Keeper_chat_operation.state_to_string state));
@@ -711,7 +727,7 @@ let test_journal_failure_still_sends_the_record_end () =
   Unix.mkdir (Journal.journal_path ~base_dir:base_path ~keeper_name ~operation_id) 0o700;
   let received, sink = collect_sink () in
   let unregister =
-    Stream.register_operation_live_sink ~base_path ~keeper_name ~operation_id sink
+    Server_keeper_chat_live_sinks.register_operation_live_sink ~base_path ~keeper_name ~operation_id sink
   in
   Fun.protect ~finally:unregister @@ fun () ->
   settle ~base_path ~keeper_name (failed_operation keeper_name (op_id operation_id));
@@ -720,28 +736,30 @@ let test_journal_failure_still_sends_the_record_end () =
 
 let test_transcript_failure_preserves_journal_and_live_terminal () =
   with_workspace @@ fun base_path ->
-  let module Store = Keeper_chat_operation_store in
+  let module Keeper_chat_operation_queue = Keeper_chat_operation_queue in
+  let module Keeper_chat_operation_settlement = Keeper_chat_operation_settlement in
+  let module Keeper_chat_operation_store = Keeper_chat_operation_store in
   let module Projection = Keeper_chat_failure_projection in
   let module Identity = Keeper_chat_delivery_identity in
   let keeper_name = "blocked-transcript" and operation_id = "op-blocked-transcript" in
   let id = Keeper_chat_operation.Operation_id.of_string operation_id |> Result.get_ok in
-  let store_ok = function Ok value -> value | Error error -> fail (Store.error_to_string error) in
-  let store = store_ok (Store.open_or_create ~path:(Filename.concat base_path "failure.sqlite3")) in
-  Fun.protect ~finally:(fun () -> ignore (Store.close store)) @@ fun () ->
-  ignore (store_ok (Store.submit store ~now:1. ~operation_id:id
+  let store_ok = function Ok value -> value | Error error -> fail (Keeper_chat_operation_store.error_to_string error) in
+  let store = store_ok (Keeper_chat_operation_store.open_or_create ~path:(Filename.concat base_path "failure.sqlite3")) in
+  Fun.protect ~finally:(fun () -> ignore (Keeper_chat_operation_store.close store)) @@ fun () ->
+  ignore (store_ok (Keeper_chat_operation_queue.submit store ~now:1. ~operation_id:id
     ~source:(operation_source keeper_name) ~input:(`Assoc ["message", `String "accepted input"])));
-  ignore (store_ok (Store.claim_next store ~now:2.));
-  let operation = store_ok (Store.fail_running store ~now:42. ~operation_id:id
+  ignore (store_ok (Keeper_chat_operation_queue.claim_next store ~now:2.));
+  let operation = store_ok (Keeper_chat_operation_settlement.fail_running store ~now:42. ~operation_id:id
     ~kind:Keeper_chat_operation.Turn_cancelled ~detail:"owner shutdown" ~outcome_ref:None) in
   let transcript_path = Keeper_chat_store.chat_path ~base_dir:base_path ~keeper_name in
   (try Unix.mkdir (Filename.dirname transcript_path) 0o700 with
    | Unix.Unix_error (Unix.EEXIST, _, _) -> ());
   Unix.mkdir transcript_path 0o700;
   let received, sink = collect_sink () in
-  let unregister = Stream.register_operation_live_sink
+  let unregister = Server_keeper_chat_live_sinks.register_operation_live_sink
     ~base_path ~keeper_name ~operation_id sink in
   Fun.protect ~finally:unregister @@ fun () ->
-  Stream.For_testing.on_operation_execution_settled ~base_path ~keeper_name
+  Server_routes_http_keeper_stream.For_testing.on_operation_execution_settled ~base_path ~keeper_name
     ~claimed_operation_id:(Some id) ~operations:[operation]
     ~execution:(failed_execution "owner shutdown");
   check (list (pair string string))
@@ -767,7 +785,7 @@ let test_transcript_failure_preserves_journal_and_live_terminal () =
   check int "repair writes one settled-failure transcript" 1 (List.length rows);
   let entries = read_journal ~base_path ~keeper_name ~operation_id in
   check int "transcript recovery does not duplicate the durable terminal" 1 (List.length entries);
-  let persisted = Option.get (store_ok (Store.get store id)) in
+  let persisted = Option.get (store_ok (Keeper_chat_operation_store.get store id)) in
   check bool "recovery leaves the authoritative Failed fact unchanged" true
     (Yojson.Safe.equal (Keeper_chat_operation.to_json operation)
        (Keeper_chat_operation.to_json persisted))
@@ -777,19 +795,21 @@ let test_transcript_failure_preserves_journal_and_live_terminal () =
    a second pass writes nothing. *)
 let test_persist_all_projects_each_failure_once () =
   with_workspace @@ fun base_path ->
-  let module Store = Keeper_chat_operation_store in
+  let module Keeper_chat_operation_queue = Keeper_chat_operation_queue in
+  let module Keeper_chat_operation_settlement = Keeper_chat_operation_settlement in
+  let module Keeper_chat_operation_store = Keeper_chat_operation_store in
   let module Projection = Keeper_chat_failure_projection in
   let module Identity = Keeper_chat_delivery_identity in
   let keeper_name = "persist-all" in
-  let store_ok = function Ok value -> value | Error error -> fail (Store.error_to_string error) in
-  let store = store_ok (Store.open_or_create ~path:(Filename.concat base_path "persist-all.sqlite3")) in
-  Fun.protect ~finally:(fun () -> ignore (Store.close store)) @@ fun () ->
+  let store_ok = function Ok value -> value | Error error -> fail (Keeper_chat_operation_store.error_to_string error) in
+  let store = store_ok (Keeper_chat_operation_store.open_or_create ~path:(Filename.concat base_path "persist-all.sqlite3")) in
+  Fun.protect ~finally:(fun () -> ignore (Keeper_chat_operation_store.close store)) @@ fun () ->
   let failed operation_id now =
     let id = Keeper_chat_operation.Operation_id.of_string operation_id |> Result.get_ok in
-    ignore (store_ok (Store.submit store ~now ~operation_id:id
+    ignore (store_ok (Keeper_chat_operation_queue.submit store ~now ~operation_id:id
       ~source:(operation_source keeper_name) ~input:(`Assoc ["message", `String operation_id])));
-    ignore (store_ok (Store.claim_next store ~now:(now +. 1.)));
-    store_ok (Store.fail_running store ~now:(now +. 2.) ~operation_id:id
+    ignore (store_ok (Keeper_chat_operation_queue.claim_next store ~now:(now +. 1.)));
+    store_ok (Keeper_chat_operation_settlement.fail_running store ~now:(now +. 2.) ~operation_id:id
       ~kind:Keeper_chat_operation.Turn_cancelled ~detail:"owner shutdown" ~outcome_ref:None) in
   let earlier = failed "op-persist-earlier" 10. in
   let later = failed "op-persist-later" 20. in
@@ -828,18 +848,20 @@ let test_persist_all_projects_each_failure_once () =
    projection, and every journal is still recorded. *)
 let test_persist_all_records_journals_when_the_transcript_fails () =
   with_workspace @@ fun base_path ->
-  let module Store = Keeper_chat_operation_store in
+  let module Keeper_chat_operation_queue = Keeper_chat_operation_queue in
+  let module Keeper_chat_operation_settlement = Keeper_chat_operation_settlement in
+  let module Keeper_chat_operation_store = Keeper_chat_operation_store in
   let module Projection = Keeper_chat_failure_projection in
   let keeper_name = "persist-all-blocked" in
-  let store_ok = function Ok value -> value | Error error -> fail (Store.error_to_string error) in
-  let store = store_ok (Store.open_or_create ~path:(Filename.concat base_path "persist-all-blocked.sqlite3")) in
-  Fun.protect ~finally:(fun () -> ignore (Store.close store)) @@ fun () ->
+  let store_ok = function Ok value -> value | Error error -> fail (Keeper_chat_operation_store.error_to_string error) in
+  let store = store_ok (Keeper_chat_operation_store.open_or_create ~path:(Filename.concat base_path "persist-all-blocked.sqlite3")) in
+  Fun.protect ~finally:(fun () -> ignore (Keeper_chat_operation_store.close store)) @@ fun () ->
   let failed operation_id now =
     let id = Keeper_chat_operation.Operation_id.of_string operation_id |> Result.get_ok in
-    ignore (store_ok (Store.submit store ~now ~operation_id:id
+    ignore (store_ok (Keeper_chat_operation_queue.submit store ~now ~operation_id:id
       ~source:(operation_source keeper_name) ~input:(`Assoc ["message", `String operation_id])));
-    ignore (store_ok (Store.claim_next store ~now:(now +. 1.)));
-    store_ok (Store.fail_running store ~now:(now +. 2.) ~operation_id:id
+    ignore (store_ok (Keeper_chat_operation_queue.claim_next store ~now:(now +. 1.)));
+    store_ok (Keeper_chat_operation_settlement.fail_running store ~now:(now +. 2.) ~operation_id:id
       ~kind:Keeper_chat_operation.Turn_cancelled ~detail:"owner shutdown" ~outcome_ref:None) in
   let first = failed "op-blocked-first" 10. in
   let second = failed "op-blocked-second" 20. in
@@ -926,18 +948,20 @@ let test_record_terminal_error_creates_a_missing_journal () =
 
 let test_operation_settlement_retries_and_replays_past_a_live_cursor () =
   with_workspace @@ fun base_path ->
-  let module Store = Keeper_chat_operation_store in
+  let module Keeper_chat_operation_queue = Keeper_chat_operation_queue in
+  let module Keeper_chat_operation_settlement = Keeper_chat_operation_settlement in
+  let module Keeper_chat_operation_store = Keeper_chat_operation_store in
   let keeper_name = "restart-replay" and operation_id = "op-restart-replay" in
   let id = match Keeper_chat_operation.Operation_id.of_string operation_id with
     | Ok id -> id | Error detail -> fail detail in
-  let store_ok = function Ok value -> value | Error error -> fail (Store.error_to_string error) in
-  let store = store_ok (Store.open_or_create ~path:(Filename.concat base_path "restart-replay.sqlite3")) in
-  Fun.protect ~finally:(fun () -> ignore (Store.close store)) (fun () ->
-    ignore (store_ok (Store.submit store ~now:1. ~operation_id:id
+  let store_ok = function Ok value -> value | Error error -> fail (Keeper_chat_operation_store.error_to_string error) in
+  let store = store_ok (Keeper_chat_operation_store.open_or_create ~path:(Filename.concat base_path "restart-replay.sqlite3")) in
+  Fun.protect ~finally:(fun () -> ignore (Keeper_chat_operation_store.close store)) (fun () ->
+    ignore (store_ok (Keeper_chat_operation_queue.submit store ~now:1. ~operation_id:id
       ~source:(`Assoc ["kind",`String "dashboard"]) ~input:(`Assoc ["message",`String "work"])));
-    ignore (store_ok (Store.claim_next store ~now:2.));
-    ignore (store_ok (Store.settle_running_without_executor ~cause:Store.After_process_restart store ~now:3.));
-    let operation = Option.get (store_ok (Store.get store id)) in
+    ignore (store_ok (Keeper_chat_operation_queue.claim_next store ~now:2.));
+    ignore (store_ok (Keeper_chat_operation_settlement.settle_running_without_executor ~cause:Keeper_chat_operation_settlement.After_process_restart store ~now:3.));
+    let operation = Option.get (store_ok (Keeper_chat_operation_store.get store id)) in
     let settlement : Journal.operation_settlement = {operation_id=id;completed_at=3.} in
     let journal = Journal.open_journal ~base_dir:base_path ~keeper_name ~operation_id () in
     let message = Keeper_request_failure.summary {cause=Keeper_request_failure.Server_restarted} in
@@ -953,12 +977,12 @@ let test_operation_settlement_retries_and_replays_past_a_live_cursor () =
      | Ok (Existing_terminal_error {seq=2;ts=3.;_}) -> ()
      | _ -> fail "retry must reuse the durable settlement marker");
     check int "retry appends no duplicate" 3 (List.length (read_journal ~base_path ~keeper_name ~operation_id));
-    let suffix = Stream.For_testing.journal_replay_frames ~base_path ~keeper_name ~operation_id
+    let suffix = Server_routes_http_keeper_stream.For_testing.journal_replay_frames ~base_path ~keeper_name ~operation_id
       ~resume:(Server_keeper_chat_replay.From_seq 50) in
     check int "the client's live cursor is ahead of the journal" 0 (List.length suffix);
     (* The run's end comes from the record, whatever the cursor: a reconnect
        past the repaired journal still ends with it. *)
-    (match Stream.For_testing.operation_run_end ~keeper_name operation with
+    (match Server_routes_http_keeper_stream.For_testing.operation_run_end ~keeper_name operation with
      | Some event ->
          check (option string) "the restart failure ends the run with RUN_ERROR"
            (Some "Interrupted_by_restart")
@@ -969,7 +993,7 @@ let test_operation_settlement_retries_and_replays_past_a_live_cursor () =
      | None -> fail "a cursor beyond the repaired journal lost the run's end");
     (* A whole replay ends with the journaled failure, a turn CUSTOM: the
        run's end still follows it. *)
-    (match List.rev (Stream.For_testing.journal_replay_frames ~base_path ~keeper_name ~operation_id
+    (match List.rev (Server_routes_http_keeper_stream.For_testing.journal_replay_frames ~base_path ~keeper_name ~operation_id
         ~resume:Server_keeper_chat_replay.Whole_turn) with
      | (_, last) :: _ -> check string "the replay ends at the turn's failure" turn_failed (kind last)
      | [] -> fail "the repaired journal does not replay");
@@ -1191,13 +1215,13 @@ let gate_channel () =
 
 let test_projection_mode_covers_every_continuation_channel () =
   let mode_name = function
-    | Stream.For_testing.Adapter_projects -> "adapter"
-    | Stream.For_testing.Recorder_projects -> "recorder"
-    | Stream.For_testing.No_observer_projection -> "none"
+    | Server_routes_http_keeper_stream.For_testing.Adapter_projects -> "adapter"
+    | Server_routes_http_keeper_stream.For_testing.Recorder_projects -> "recorder"
+    | Server_routes_http_keeper_stream.For_testing.No_observer_projection -> "none"
   in
   let check_mode label expected channel =
     check string label (mode_name expected)
-      (mode_name (Stream.For_testing.operation_wire_projection_mode_of_channel channel))
+      (mode_name (Server_routes_http_keeper_stream.For_testing.operation_wire_projection_mode_of_channel channel))
   in
   check_mode "dashboard" Adapter_projects (dashboard_channel ());
   check_mode "gate" Adapter_projects (gate_channel ());
@@ -1236,7 +1260,7 @@ let test_a_queue_cancel_sends_each_member_its_cancelled_end () =
       let received, sink = collect_sink () in
       ( operation_id
       , received
-      , Stream.register_operation_live_sink ~base_path ~keeper_name ~operation_id
+      , Server_keeper_chat_live_sinks.register_operation_live_sink ~base_path ~keeper_name ~operation_id
           sink ))
       ids
   in
@@ -1244,7 +1268,7 @@ let test_a_queue_cancel_sends_each_member_its_cancelled_end () =
     Sse.unsubscribe_external sub_id;
     List.iter (fun (_, _, unregister) -> unregister ()) sinks)
   @@ fun () ->
-  Stream.For_testing.on_queued_operation_cancelled ~base_path ~keeper_name
+  Server_routes_http_keeper_stream.For_testing.on_queued_operation_cancelled ~base_path ~keeper_name
     ~operations:
       (List.map (fun id ->
          operation_record keeper_name (op_id id) (Cancelled { completed_at = 44. }))
@@ -1298,10 +1322,10 @@ let test_a_cancel_after_a_cut_turn_closes_its_items_first () =
   Sse.subscribe_external ~may_read:(fun _ -> true) ~id:sub_id ~callback:(fun ev -> observed := ev :: !observed) ();
   let received, sink = collect_sink () in
   let unregister =
-    Stream.register_operation_live_sink ~base_path ~keeper_name ~operation_id sink
+    Server_keeper_chat_live_sinks.register_operation_live_sink ~base_path ~keeper_name ~operation_id sink
   in
   Fun.protect ~finally:(fun () -> Sse.unsubscribe_external sub_id; unregister ()) (fun () ->
-    Stream.For_testing.on_queued_operation_cancelled ~base_path ~keeper_name
+    Server_routes_http_keeper_stream.For_testing.on_queued_operation_cancelled ~base_path ~keeper_name
       ~operations:[ operation ]);
   check (list (pair string string)) "live: the item ends, then the run's end, no positions"
     (List.map (fun kind -> "-", kind) closing) (received_frames received);
@@ -1316,19 +1340,19 @@ let test_a_cancel_after_a_cut_turn_closes_its_items_first () =
      | Error _ -> false);
   let queued = ref [] in
   ignore
-    (Stream.keeper_chat_idle ~operation:(fun () -> Some operation)
-       ~run_close:(Stream.operation_run_close ~base_path ~keeper_name)
+    (Server_routes_http_keeper_stream.keeper_chat_idle ~operation:(fun () -> Some operation)
+       ~run_close:(Server_keeper_chat_operation_runner.operation_run_close ~base_path ~keeper_name)
        ~queue_run_end:(fun close -> queued := close :: !queued)
      : Server_sse_response.idle);
   (match !queued with
-   | [ { Stream.item_ends; run_end } ] ->
+   | [ { Server_keeper_chat_operation_runner.item_ends; run_end } ] ->
      check (list string) "heartbeat: the same frames" closing
        (List.map kind (item_ends @ [ run_end ]))
    | queued -> failf "the heartbeat queued %d ends" (List.length queued));
-  match Stream.operation_run_close ~base_path ~keeper_name operation with
+  match Server_keeper_chat_operation_runner.operation_run_close ~base_path ~keeper_name operation with
   | None -> fail "a cancelled record has an end"
   | Some close ->
-    (match Stream.For_testing.keeper_chat_step ~replayed:(Hashtbl.create 1) (Run_end close) with
+    (match Server_routes_http_keeper_stream.For_testing.keeper_chat_step ~replayed:(Hashtbl.create 1) (Run_end close) with
      | Send_last frames ->
        check (list string) "after a replay: the same frames, in one last write" closing
          (String.split_on_char '\n' frames
@@ -1370,11 +1394,11 @@ let test_a_rerun_after_a_cut_turn_closes_its_items_live () =
   Sse.subscribe_external ~may_read:(fun _ -> true) ~id:sub_id ~callback:(fun ev -> observed := ev :: !observed) ();
   let received, sink = collect_sink () in
   let unregister =
-    Stream.register_operation_live_sink ~base_path ~keeper_name ~operation_id sink
+    Server_keeper_chat_live_sinks.register_operation_live_sink ~base_path ~keeper_name ~operation_id sink
   in
   Fun.protect ~finally:(fun () -> Sse.unsubscribe_external sub_id; unregister ()) @@ fun () ->
   let events =
-    Stream.For_testing.create_operation_event_bus ~sw ~base_path ~keeper_name
+    Server_routes_http_keeper_stream.For_testing.create_operation_event_bus ~sw ~base_path ~keeper_name
       ~continuation_channel:(discord_channel ()) ~first_seq:3 ~now:(fun () -> 10.0)
       ~journals:[ op_id, journal ] ()
   in
@@ -1388,7 +1412,7 @@ let test_a_rerun_after_a_cut_turn_closes_its_items_live () =
   in
   check (list string) "live frames are the replay's, byte for byte"
     (List.map wire
-       (Stream.For_testing.journal_replay_frames ~base_path ~keeper_name ~operation_id
+       (Server_routes_http_keeper_stream.For_testing.journal_replay_frames ~base_path ~keeper_name ~operation_id
           ~resume:(Server_keeper_chat_replay.From_seq 3)))
     (List.rev_map
        (fun (position, event) ->
@@ -1448,7 +1472,7 @@ let test_a_large_batch_leaves_a_reading_observer_connected () =
     in
     take ());
   let events =
-    Stream.For_testing.create_operation_event_bus ~sw ~base_path ~keeper_name
+    Server_routes_http_keeper_stream.For_testing.create_operation_event_bus ~sw ~base_path ~keeper_name
       ~continuation_channel:(discord_channel ()) ~first_seq:0
       ~journals:[ op_id, journal ] ()
   in
@@ -1484,7 +1508,7 @@ let test_connector_bus_streams_live_observer_events_and_redacts_secrets () =
     ~callback:(fun ev -> sse_received := ev :: !sse_received) ();
   let sink_received = ref [] in
   let unregister_sink =
-    Stream.register_operation_live_sink ~base_path ~keeper_name
+    Server_keeper_chat_live_sinks.register_operation_live_sink ~base_path ~keeper_name
       ~operation_id:op_str (fun ~position ev -> sink_received := (position, ev) :: !sink_received)
   in
   Fun.protect ~finally:(fun () ->
@@ -1492,7 +1516,7 @@ let test_connector_bus_streams_live_observer_events_and_redacts_secrets () =
     unregister_sink ())
   @@ fun () ->
   let events =
-    Stream.For_testing.create_operation_event_bus ~sw ~base_path ~keeper_name
+    Server_routes_http_keeper_stream.For_testing.create_operation_event_bus ~sw ~base_path ~keeper_name
       ~continuation_channel:(discord_channel ()) ~first_seq:0
       ~now:(fun () -> 100.0) ~journals:[ op_id, journal ] ()
   in
@@ -1555,7 +1579,7 @@ let test_connector_bus_streams_live_observer_events_and_redacts_secrets () =
     let j = Journal.open_journal ~base_dir:base_path ~keeper_name ~operation_id:id_str () in
     let before = List.length !sse_received in
     let events =
-      Stream.For_testing.create_operation_event_bus ~sw ~base_path ~keeper_name
+      Server_routes_http_keeper_stream.For_testing.create_operation_event_bus ~sw ~base_path ~keeper_name
         ~continuation_channel:channel ~first_seq:0 ~now:(fun () -> 101.0)
         ~journals:[ id, j ] ()
     in
@@ -1590,7 +1614,7 @@ let test_connector_bus_projects_batch_members_and_settles_interruption () =
     ~callback:(fun ev -> sse_received := ev :: !sse_received) ();
   Fun.protect ~finally:(fun () -> Sse.unsubscribe_external sub_id) @@ fun () ->
   let events =
-    Stream.For_testing.create_operation_event_bus ~sw ~base_path ~keeper_name
+    Server_routes_http_keeper_stream.For_testing.create_operation_event_bus ~sw ~base_path ~keeper_name
       ~continuation_channel:(slack_channel ()) ~first_seq:0
       ~now:(fun () -> 200.0) ~journals ()
   in
@@ -1620,7 +1644,7 @@ let test_connector_bus_projects_batch_members_and_settles_interruption () =
   (* Interrupted before Run_finished: the Owner settles the whole batch, and
      each member's journaled failure closes its open message, fails its turn
      and ends its run. *)
-  Stream.For_testing.on_operation_execution_settled ~base_path ~keeper_name
+  Server_routes_http_keeper_stream.For_testing.on_operation_execution_settled ~base_path ~keeper_name
     ~claimed_operation_id:(Some op_a)
     ~operations:[ failed_operation keeper_name op_a; failed_operation keeper_name op_b ]
     ~execution:(failed_execution "interrupted mid-turn");
@@ -1637,7 +1661,7 @@ let test_connector_bus_projects_batch_members_and_settles_interruption () =
       | _ -> fail "an observer frame has half a position"
     in
     let replayed =
-      Stream.For_testing.journal_replay_frames ~base_path ~keeper_name ~operation_id:op_id
+      Server_routes_http_keeper_stream.For_testing.journal_replay_frames ~base_path ~keeper_name ~operation_id:op_id
         ~resume:Server_keeper_chat_replay.Whole_turn
     in
     check (list string) (op_id ^ " live positions are the replay's, and the run's end has none")
@@ -1660,7 +1684,7 @@ let test_dashboard_and_unrouted_buses_skip_the_recorder_projection () =
     let op_id = Keeper_chat_operation.Operation_id.of_string op_str |> ok_or_fail in
     let journal = Journal.open_journal ~base_dir:base_path ~keeper_name ~operation_id:op_str () in
     let events =
-      Stream.For_testing.create_operation_event_bus ~sw ~base_path ~keeper_name
+      Server_routes_http_keeper_stream.For_testing.create_operation_event_bus ~sw ~base_path ~keeper_name
         ~continuation_channel:channel ~first_seq:0 ~now:(fun () -> 300.0)
         ~journals:[ op_id, journal ] ()
     in
@@ -1684,7 +1708,10 @@ let test_classified_turn_survives_owner_settlement () =
   with_workspace @@ fun base_path ->
   Eio_main.run @@ fun _ ->
   Eio.Switch.run @@ fun sw ->
-  let module Owner = Keeper_owner in
+  let module Keeper_owner_error = Keeper_owner_error in
+  let module Keeper_turn_slot = Keeper_turn_slot in
+  let module Keeper_operation_runner = Keeper_operation_runner in
+  let module Keeper_owner = Keeper_owner in
   let module Notice = Keeper_chat_notice in
   let keeper_name = "classified-owner" and operation_id = "op-effect-committed" in
   let id = op_id operation_id in
@@ -1697,9 +1724,9 @@ let test_classified_turn_survives_owner_settlement () =
   let sub_id = "test-classified-settlement" in
   Sse.subscribe_external ~may_read:(fun _ -> true) ~id:sub_id
     ~callback:(fun event -> observed := event :: !observed) ();
-  let unregister = Stream.register_operation_live_sink ~base_path ~keeper_name ~operation_id sink in
+  let unregister = Server_keeper_chat_live_sinks.register_operation_live_sink ~base_path ~keeper_name ~operation_id sink in
   Fun.protect ~finally:(fun () -> Sse.unsubscribe_external sub_id; unregister ()) @@ fun () ->
-  let owner_ok = function Ok value -> value | Error error -> fail (Owner.error_to_string error) in
+  let owner_ok = function Ok value -> value | Error error -> fail (Keeper_owner_error.error_to_string error) in
   let meta = Masc_test_deps.meta_of_json_fixture
     (`Assoc [ "name", `String keeper_name; "trace_id", `String "classified-trace";
               "activation_mode", `String "manual" ]) |> ok_or_fail in
@@ -1707,42 +1734,42 @@ let test_classified_turn_survives_owner_settlement () =
   let settled, resolve = Eio.Promise.create () in
   let execute ~sw ~keeper_name ~claim =
     let operation = Option.get (owner_ok (claim ())) in
-    let events = Stream.For_testing.create_operation_event_bus ~sw ~base_path ~keeper_name
+    let events = Server_routes_http_keeper_stream.For_testing.create_operation_event_bus ~sw ~base_path ~keeper_name
         ~continuation_channel:(discord_channel ()) ~first_seq:2 ~now:(fun () -> 3.)
         ~journals:[ id, journal ] () in
     Events.reader_gone events;
     Events.publish events started;
     let detail = "private diagnostic" in
     let outcome, failure_issue =
-      Stream.For_testing.publish_turn_failure events ~issue ~message:detail
-        (Some (Stream.Failed { kind = Transcript_persist_failed; detail }))
+      Server_routes_http_keeper_stream.For_testing.publish_turn_failure events ~issue ~message:detail
+        (Some (Server_keeper_chat_turn.Failed { kind = Transcript_persist_failed; detail }))
     in
     Events.close events;
     let resolve_outcome state =
-      Stream.For_testing.operation_execution_of_outcome ~failure_issue
+      Server_routes_http_keeper_stream.For_testing.operation_execution_of_outcome ~failure_issue
         ~operation_state:(fun () -> state)
         ~pending_continuation:(fun () -> Ok None) ~outcome ~delivery:(Error detail)
     in
     (match resolve_outcome (Error "state unavailable") with
-     | Owner.Operation_failed { kind = Store_unavailable; issue = Some Already_done; _ } -> ()
-     | Owner.Operation_failed _ | Owner.Operation_succeeded _ | Owner.Operation_deferred ->
+     | Keeper_operation_runner.Operation_failed { kind = Store_unavailable; issue = Some Already_done; _ } -> ()
+     | Keeper_operation_runner.Operation_failed _ | Keeper_operation_runner.Operation_succeeded _ | Keeper_operation_runner.Operation_deferred ->
        fail "state read failure lost the published effect");
     resolve_outcome (Ok operation.Keeper_chat_operation.state)
   in
   let on_execution_settled ~keeper_name ~claimed_operation_id ~operations ~execution =
-    Stream.For_testing.on_operation_execution_settled
+    Server_routes_http_keeper_stream.For_testing.on_operation_execution_settled
       ~base_path ~keeper_name ~claimed_operation_id ~operations ~execution;
     Eio.Promise.resolve resolve operations
   in
-  let owner = owner_ok (Owner.start ~base_path ~sw
+  let owner = owner_ok (Keeper_owner.start ~base_path ~sw
     ~store:{ replace = (fun _ -> Ok ()); remove = (fun _ -> Ok ()) }
     ~operation_store_path:(Filename.concat base_path "operations.sqlite3")
     ~session_root:(Filename.concat base_path "traces") ~now:(fun () -> 4.)
     ~operation_runner:(Some Owner.{ ready = (fun ~keeper_name:_ -> true); execute; on_execution_settled
       ; on_interrupted_by_restart = (fun ~keeper_name:_ ~operations:_ -> ())
-      ; on_queued_operation_cancelled = Stream.For_testing.on_queued_operation_cancelled ~base_path })
+      ; on_queued_operation_cancelled = Server_routes_http_keeper_stream.For_testing.on_queued_operation_cancelled ~base_path })
     ~keeper_name ~initial_meta:(Some meta)) in
-  ignore (owner_ok (Owner.submit_operation owner ~operation_id:id ~source:(operation_source keeper_name)
+  ignore (owner_ok (Keeper_owner.submit_operation owner ~operation_id:id ~source:(operation_source keeper_name)
     ~input:(`Assoc [ "message", `String "perform the action" ])));
   let operations = Eio.Promise.await settled in
   (match operations with
@@ -1763,7 +1790,7 @@ let test_classified_turn_survives_owner_settlement () =
     (failures (List.rev_map (fun (_, event) -> Ag_ui.event_to_json event) !received));
   check_frames "the observer sees the same public failures" both
     (failures (List.map (Yojson.Safe.Util.member "ag_ui_event") (observer_op_events ~keeper_name !observed)));
-  let replay resume = Stream.For_testing.journal_replay_frames ~base_path ~keeper_name ~operation_id ~resume
+  let replay resume = Server_routes_http_keeper_stream.For_testing.journal_replay_frames ~base_path ~keeper_name ~operation_id ~resume
     |> List.map (fun (_, event) -> Ag_ui.event_to_json event) |> failures in
   check_frames "whole replay keeps distinct segments"
     (("interrupted", Notice.message Notice.interrupted) :: both) (replay Whole_turn);
@@ -1777,26 +1804,28 @@ let test_classified_turn_survives_owner_settlement () =
    An earlier untagged segment cannot be used to guess the settled issue. *)
 let test_recover_classification_without_settlement () =
   with_workspace @@ fun base_path ->
-  let module Store = Keeper_chat_operation_store in
+  let module Keeper_chat_operation_queue = Keeper_chat_operation_queue in
+  let module Keeper_chat_operation_settlement = Keeper_chat_operation_settlement in
+  let module Keeper_chat_operation_store = Keeper_chat_operation_store in
   let module Projection = Keeper_chat_failure_projection in
   let keeper_name = "classified-restart" and operation_id = "op-classified-restart" in
   let id = op_id operation_id and issue = Connector_laws.Already_done in
   let expected = Keeper_chat_notice.message issue in
   let db = Filename.concat base_path "classified-restart.sqlite3" in
-  let ok = function Ok v -> v | Error e -> fail (Store.error_to_string e) in
+  let ok = function Ok v -> v | Error e -> fail (Keeper_chat_operation_store.error_to_string e) in
   let with_store open_store f =
     let store = ok (open_store ~path:db) in
-    Fun.protect ~finally:(fun () -> ok (Store.close store)) (fun () -> f store)
+    Fun.protect ~finally:(fun () -> ok (Keeper_chat_operation_store.close store)) (fun () -> f store)
   in
   let journal = Journal.open_journal ~base_dir:base_path ~keeper_name ~operation_id () in
   append_event journal ~seq:0 ~ts:1.
     (Events.event_error ~issue:Keeper_chat_notice.interrupted "previous turn");
   let path = Journal.journal_path ~base_dir:base_path ~keeper_name ~operation_id in
-  with_store Store.open_or_create (fun store ->
-    ignore (ok (Store.submit store ~now:1. ~operation_id:id ~source:(operation_source keeper_name)
+  with_store Keeper_chat_operation_store.open_or_create (fun store ->
+    ignore (ok (Keeper_chat_operation_queue.submit store ~now:1. ~operation_id:id ~source:(operation_source keeper_name)
       ~input:(`Assoc [ "message", `String "send once" ])));
-    ignore (ok (Store.claim_next store ~now:2.));
-    let failed = ok (Store.fail_running ~issue store ~now:3. ~operation_id:id
+    ignore (ok (Keeper_chat_operation_queue.claim_next store ~now:2.));
+    let failed = ok (Keeper_chat_operation_settlement.fail_running ~issue store ~now:3. ~operation_id:id
       ~kind:Keeper_chat_operation.Turn_exception ~detail:"private incident" ~outcome_ref:None) in
     Unix.rename path (path ^ ".before");
     Unix.mkdir path 0o700;
@@ -1805,11 +1834,11 @@ let test_recover_classification_without_settlement () =
         match Projection.persist ~base_path ~keeper_name failed with
         | Ok (Projection.Projected { transcript = Ok (); journal = Error (Journal_unavailable _) }) -> ()
         | _ -> fail "the interrupted settlement must have no journal receipt"));
-  let operations = with_store Store.open_existing (fun store -> ok (Store.list_failed store)) in
+  let operations = with_store Keeper_chat_operation_store.open_existing (fun store -> ok (Keeper_chat_operation_store.list_failed store)) in
   let recovered = match operations with
     | [ operation ] -> operation
     | _ -> fail "expected one durable failure" in
-  (match Stream.For_testing.operation_run_end ~keeper_name recovered with
+  (match Server_routes_http_keeper_stream.For_testing.operation_run_end ~keeper_name recovered with
    | Some event ->
      let open Yojson.Safe.Util in
      check string "the run warns even without a journal" expected
@@ -1825,7 +1854,7 @@ let test_recover_classification_without_settlement () =
   (match recover () with
    | Journal.Existing_terminal_error { seq = 1; _ } -> ()
    | _ -> fail "recovery duplicated a terminal");
-  match Stream.For_testing.journal_replay_frames ~base_path ~keeper_name ~operation_id
+  match Server_routes_http_keeper_stream.For_testing.journal_replay_frames ~base_path ~keeper_name ~operation_id
           ~resume:(Server_keeper_chat_replay.From_seq 1) with
   | [ _, event ] ->
     let open Yojson.Safe.Util in
@@ -1860,7 +1889,7 @@ let test_connector_bus_masks_internal_event_error_detail () =
     ~callback:(fun ev -> sse_received := ev :: !sse_received) ();
   Fun.protect ~finally:(fun () -> Sse.unsubscribe_external sub_id) @@ fun () ->
   let events =
-    Stream.For_testing.create_operation_event_bus ~sw ~base_path ~keeper_name
+    Server_routes_http_keeper_stream.For_testing.create_operation_event_bus ~sw ~base_path ~keeper_name
       ~continuation_channel:(discord_channel ()) ~first_seq:0 ~now:(fun () -> 400.0)
       ~journals:[ op_id, journal ] ()
   in
@@ -1897,7 +1926,7 @@ let test_connector_delivery_failure_ends_the_run_after_the_turn_finished () =
     ~callback:(fun ev -> sse_received := ev :: !sse_received) ();
   let received, sink = collect_sink () in
   let unregister_sink =
-    Stream.register_operation_live_sink ~base_path ~keeper_name
+    Server_keeper_chat_live_sinks.register_operation_live_sink ~base_path ~keeper_name
       ~operation_id:op_str sink
   in
   Fun.protect ~finally:(fun () ->
@@ -1905,7 +1934,7 @@ let test_connector_delivery_failure_ends_the_run_after_the_turn_finished () =
     unregister_sink ())
   @@ fun () ->
   let events =
-    Stream.For_testing.create_operation_event_bus ~sw ~base_path ~keeper_name
+    Server_routes_http_keeper_stream.For_testing.create_operation_event_bus ~sw ~base_path ~keeper_name
       ~continuation_channel:(discord_channel ()) ~first_seq:0 ~now:(fun () -> 500.0)
       ~journals:[ op_id, journal ] ()
   in
@@ -1914,7 +1943,7 @@ let test_connector_delivery_failure_ends_the_run_after_the_turn_finished () =
   Events.publish events (Events.Text_delta { text = "answer"; response = Events.Server_text });
   Events.publish events (Events.Run_finished { run_id = "r" });
   let operation = failed_operation ~kind:Delivery_failed keeper_name op_id in
-  settle ~execution:(Keeper_owner.Operation_failed
+  settle ~execution:(Keeper_operation_runner.Operation_failed
       { kind = Keeper_chat_operation.Delivery_failed
       ; detail = "DISCORD_BOT_TOKEN is not configured"
       ; issue = None; outcome_ref = None

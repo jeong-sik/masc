@@ -1,0 +1,176 @@
+(** A running host: the lines to and from it, its open calls, its stderr, and its end. *)
+
+(** {1 Persistent client handle} *)
+
+(** The newest [usage_update] of an ACP session: [used] ("tokens currently
+    in context") and [size]. *)
+type session_context =
+  { held_tokens : int
+  ; window_tokens : int option
+  }
+
+type active_turn_hooks =
+  { session_id : string
+  ; permission_policy : Runtime_acp_permission.permission_policy
+  ; mcp_server_name : string option
+  ; tool_calls_by_id : (string, Runtime_acp_tool_call.tool_call_wire) Hashtbl.t
+  ; on_event : Runtime_acp_protocol.stream_event -> unit
+  }
+
+type rpc_response =
+  | Rpc_ok of Yojson.Safe.t
+  | Rpc_err of int * string * Yojson.Safe.t option
+  | Rpc_closed of string
+
+type selection_phase =
+  | Initial_menu of Runtime_acp_protocol.session_info * (string * string option) option
+  | Awaiting_prompt
+  | Selection_changed
+
+type selection_watch =
+  { advance : selection_phase -> Runtime_acp_protocol.config_option list -> selection_phase
+  ; mutable phase : selection_phase
+  ; refuse : unit -> unit
+  }
+
+type usage_journal =
+  | No_usage_journal
+  | Muse_usage_journal of
+      (Runtime_muse_session_log.root, Runtime_muse_session_log.error) result
+
+type kimi_prompt_cursor =
+  { since : Runtime_kimi_session_log.mark
+  ; carried_compactions : int
+  }
+
+type compaction_journal =
+  | No_compaction_journal
+  | Kimi_compaction_journal of
+      { root : (Runtime_kimi_session_log.root, Runtime_kimi_session_log.error) result
+      ; counted_to : (string, kimi_prompt_cursor) Hashtbl.t
+      }
+
+type activity_mark =
+  { seen : Runtime_acp_error.agent_activity
+  ; seen_at_ns : int64
+  }
+
+type t =
+  { driver : Runtime_acp_protocol.driver
+  ; start_effort : Llm_provider.Reasoning_effort.t option
+  ; mutable capabilities : Runtime_acp_protocol.agent_capabilities
+  ; mutable init_latency_ms : int
+  ; managed_schema_root : (string * string) option
+  ; mcp_server_name : string option
+  ; mcp_server_isolation : Runtime_acp_protocol.mcp_server_isolation
+  ; host_saved_media_root : string option
+    (* Where the host saves the files its image tool makes, for a host that
+       returns only their path ({!read_host_saved_image}). *)
+  ; usage_journal : usage_journal
+  ; compaction_journal : compaction_journal
+  ; mutable stderr_secrets : string list
+  ; clock : float Eio.Time.clock_ty Eio.Resource.t
+  ; signal_term : unit -> unit
+  ; signal_close : unit -> unit
+  ; await_reaped : unit -> Runtime_acp_host_folders.close_outcome
+  ; to_stdin : Process_eio.stdin_writer
+  ; write_mutex : Eio.Mutex.t
+  ; outbound_queue : Yojson.Safe.t Eio.Stream.t
+  ; outbound_queued : int Atomic.t
+  ; state_mutex : Stdlib.Mutex.t
+  ; mutable next_id : int
+  ; pending : (int, rpc_response Eio.Promise.u * (Yojson.Safe.t -> unit) option) Hashtbl.t
+  ; selection_watches : (string, selection_watch) Hashtbl.t
+  ; mutable active_turn : active_turn_hooks option
+  ; session_observers : (string, Runtime_acp_protocol.stream_event -> unit) Hashtbl.t
+  ; session_context : (string, session_context) Hashtbl.t
+    (* The newest [usage_update] of each session, kept whether or not a prompt
+       is waiting: Kimi Code sends it after the prompt's response. *)
+  ; mutable cached_available_modes : string list
+  ; mutable cached_available_models : string list
+  ; mutable cached_config_options : Runtime_acp_protocol.config_option list
+  ; activity : activity_mark Atomic.t
+  ; in_flight_external_work : int Atomic.t
+  ; alive : bool Atomic.t
+  ; closed : bool Atomic.t
+  ; stderr_buf : Buffer.t
+  ; stderr_mutex : Stdlib.Mutex.t
+  }
+
+val driver : t -> Runtime_acp_protocol.driver
+
+val mcp_server_isolation : t -> Runtime_acp_protocol.mcp_server_isolation
+(** Effective MCP server isolation proven for this live client handle
+    ({!Single_pinned_server} only when MASC materialized an isolated single-entry
+    [--gemini-dir/config/mcp_config.json]; {!Shared_or_multi_server} otherwise). *)
+
+val capabilities : t -> Runtime_acp_protocol.agent_capabilities
+
+val init_latency_ms : t -> int
+
+val is_alive : t -> bool
+
+(** What [session_id] held at its newest [usage_update], from any frame this
+    client read, during a prompt or after it. Kimi Code answers
+    [session/prompt] first and sends the turn's [usage_update] after it, so a
+    prompt's {!usage} can miss the count this still has. [None] until the
+    session sends a positive [used], and after {!close_session}. *)
+val latest_session_context : t -> session_id:string -> session_context option
+
+val stderr_tail : t -> string
+(** Recent child stderr output, UTF-8-safe bounded and redacted with
+    {!Secret_patterns.redact_text} plus any configured MCP server header
+    secrets. *)
+
+val with_external_activity : t -> (unit -> 'a) -> 'a
+(** Bracket caller-owned work (such as executing a loopback MASC MCP tool call)
+    so the client's activity trace records that the agent is waiting on MASC. *)
+
+val last_activity : t -> Runtime_acp_error.activity_trace
+(** What was last seen on this client and how long ago. *)
+
+val cancel : t -> session_id:string -> unit
+(** Send a best-effort [session/cancel] notification for [session_id]. *)
+
+val close : t -> unit
+(** Gracefully close stdin and stop the persistent child process. Idempotent.
+    Waits for the child as {!close_awaiting_reap} does and logs a child that
+    outlived the wait; a folder left is logged where its removal failed. *)
+
+val close_awaiting_reap : t -> Runtime_acp_host_folders.close_outcome
+(** {!close}, and how the host ended. A later call waits for the same child
+    again. *)
+
+val default_reap_grace_seconds : float
+
+val reap_wait_seconds : float
+
+val with_state_lock : t -> (unit -> 'a) -> 'a
+
+val monotonic_now_ns : unit -> int64
+
+val activity_trace : t -> Runtime_acp_error.activity_trace
+
+val utf8_safe_suffix : max_bytes:int -> string -> string
+
+val redact_stderr_text : ?extra_secrets:string list -> string -> string
+
+val stderr_secrets_of_mcp_server : Runtime_acp_protocol.mcp_http_server option -> String.t list
+
+val register_stderr_secrets : t -> Runtime_acp_protocol.mcp_http_server option -> unit
+
+val append_stderr : t -> string -> unit
+
+val send_json : ?before_send:(unit -> (unit, string) result) -> ?request_method:string -> t -> Yojson.Safe.t -> (unit, Runtime_acp_error.error) result
+
+val fail_all_pending : t -> string -> unit
+
+val close_internal : t -> unit
+
+val dispatch_incoming_message : t -> [> `Assoc of (string * Yojson.Safe.t) list ] -> unit
+
+val log_host_error : t -> Runtime_acp_error.error -> unit
+
+val rpc_call_with_wait : ?before_send:(unit -> (unit, string) result) -> ?on_sent:(unit -> unit) -> ?on_result:(Yojson.Safe.t -> unit) -> t -> method_name:string -> params:Yojson.Safe.t -> decoder:'a Runtime_acp_protocol.json_decoder -> wait:(rpc_response Eio.Promise.t -> (rpc_response, Runtime_acp_error.error) result) -> ('a, Runtime_acp_error.error) result
+
+val rpc_call_decoded : ?before_send:(unit -> (unit, string) result) -> ?on_result:(Yojson.Safe.t -> unit) -> t -> method_name:string -> params:Yojson.Safe.t -> decoder:'a Runtime_acp_protocol.json_decoder -> ('a, Runtime_acp_error.error) result

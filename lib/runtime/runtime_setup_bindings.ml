@@ -30,7 +30,7 @@ let filter_map (config : Runtime_schema.config) f =
 ;;
 
 let acp_wire_model (model : Runtime_schema.model_spec) =
-  match Runtime_acp_client.model_selection_of_string model.api_name with
+  match Runtime_acp_protocol.model_selection_of_string model.api_name with
   | Keep_cli_default -> None
   | Explicit_model name -> Some name
 ;;

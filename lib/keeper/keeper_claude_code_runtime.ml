@@ -204,7 +204,7 @@ let model_input_projection_for_capacity ~input_source
   let finish windowed =
     let windowed =
       match session_mode with
-      | Runtime_claude_code.Start | Runtime_claude_code.Start_unsaved ->
+      | Runtime_claude_turn.Start | Runtime_claude_turn.Start_unsaved ->
         attach_rollover_anchor_if_needed
           ~rollover_anchor
           ~commit_evicted_prefix
@@ -212,11 +212,11 @@ let model_input_projection_for_capacity ~input_source
           ~first_message
           ~offered:messages
           ~windowed
-      | Runtime_claude_code.Resume _ -> windowed
+      | Runtime_claude_turn.Resume _ -> windowed
     in
     let () =
       match session_mode with
-      | Runtime_claude_code.Start | Runtime_claude_code.Start_unsaved ->
+      | Runtime_claude_turn.Start | Runtime_claude_turn.Start_unsaved ->
         observed_capacity :=
           (if minimal_anchor_only
            then Capacity.empty
@@ -227,7 +227,7 @@ let model_input_projection_for_capacity ~input_source
                  ~unbounded_capacity:unbounded_model_input_capacity_bytes
                  ~measure_message_bytes:measure_model_input_message_bytes
                  windowed))
-      | Runtime_claude_code.Resume _ ->
+      | Runtime_claude_turn.Resume _ ->
         (* A Resume sent none of this range, so its overflow says nothing about
            the range's size: the vendor session it resumed is what was full.
            Mirror [Keeper_codex_runtime]: always offer the ladder's own halved
@@ -268,7 +268,7 @@ let record_usage_windows ~quota_scope report =
 
 (* The CLI frame carries Anthropic exclusive counts; the shared constructor
    produces the canonical inclusive api_usage without changing its scope. *)
-let api_usage_of_turn_usage (usage : Runtime_claude_code.turn_usage) =
+let api_usage_of_turn_usage (usage : Runtime_claude_turn.turn_usage) =
   Agent_core.Llm_provider.Backend_anthropic.usage_of_wire_counts
     ~input_tokens:usage.input_tokens
     ~output_tokens:usage.output_tokens
@@ -276,7 +276,7 @@ let api_usage_of_turn_usage (usage : Runtime_claude_code.turn_usage) =
     ~cache_read_input_tokens:usage.cache_read_input_tokens
 ;;
 
-let reported_cache_usage_of_turn_usage (usage : Runtime_claude_code.turn_usage)
+let reported_cache_usage_of_turn_usage (usage : Runtime_claude_turn.turn_usage)
   : Agent_core.Types.reported_cache_usage
   =
   { cache_creation_input_tokens = usage.reported_cache_creation_input_tokens
@@ -325,11 +325,11 @@ let claude_stream_callback ?on_provider_retry ?on_child_content_observation ?on_
   then
     Some
       (function
-        | Runtime_claude_code.Usage_windows_reported report ->
+        | Runtime_claude_stream_event.Usage_windows_reported report ->
           record_usage_windows ~quota_scope report
-        | Runtime_claude_code.Conversation_compacted -> on_compacted ()
-        | Runtime_claude_code.Provider_retry_observed _ -> ()
-        | Runtime_claude_code.Usage_reported { session_id; turn_id; model; usage } ->
+        | Runtime_claude_stream_event.Conversation_compacted -> on_compacted ()
+        | Runtime_claude_stream_event.Provider_retry_observed _ -> ()
+        | Runtime_claude_stream_event.Usage_reported { session_id; turn_id; model; usage } ->
           report_usage ~session_id ~turn_id ~model usage
         | Turn_started _ | Text_delta _ | Thinking_delta _ | Child_content_observed _ | Content_block_stopped _ | Dynamic_tool_started _ | Dynamic_tool_finished _
         | Native_tool_started _ | Native_tool_finished _ | Native_tool_progress _ | Native_task_observed _ | Turn_finished _ -> ())
@@ -349,7 +349,7 @@ let claude_stream_callback ?on_provider_retry ?on_child_content_observation ?on_
       | Some index -> index
       | None ->
           let index = match channel with
-            | Runtime_claude_code.Text_content -> fresh_text_index ()
+            | Runtime_claude_stream_event.Text_content -> fresh_text_index ()
             | Thinking_content ->
                 let index = !next_tool_index in incr next_tool_index; index in
           Hashtbl.add content_indexes (block, channel) index;
@@ -372,23 +372,23 @@ let claude_stream_callback ?on_provider_retry ?on_child_content_observation ?on_
     in
     Some
       (function
-        | Runtime_claude_code.Turn_started { turn_id; model } ->
+        | Runtime_claude_stream_event.Turn_started { turn_id; model } ->
           emit (Agent_core.Types.MessageStart { id = turn_id; model; usage = None })
-        | Runtime_claude_code.Text_delta { message_id; block; text } ->
-          let index = content_index block Runtime_claude_code.Text_content in
+        | Runtime_claude_stream_event.Text_delta { message_id; block; text } ->
+          let index = content_index block Runtime_claude_stream_event.Text_content in
           last_text_index := Some index;
           emit_text ~index
             (Keeper_official_client_text_stream.forward text_stream ~message:message_id text)
-        | Runtime_claude_code.Thinking_delta { block; text; _ } ->
-          let index = content_index block Runtime_claude_code.Thinking_content in
+        | Runtime_claude_stream_event.Thinking_delta { block; text; _ } ->
+          let index = content_index block Runtime_claude_stream_event.Thinking_content in
           emit (Agent_core.Types.ContentBlockDelta
             { index; delta = Agent_core.Types.ThinkingDelta text })
-        | Runtime_claude_code.Child_content_observed content ->
+        | Runtime_claude_stream_event.Child_content_observed content ->
           (* Child content never enters root SSE, content indexes or usage. *)
           Option.iter (fun observe -> observe content) on_child_content_observation
-        | Runtime_claude_code.Content_block_stopped {block; channel} ->
+        | Runtime_claude_stream_event.Content_block_stopped {block; channel} ->
           Option.iter stop_content (Hashtbl.find_opt content_indexes (block, channel))
-        | Runtime_claude_code.Dynamic_tool_started
+        | Runtime_claude_stream_event.Dynamic_tool_started
             { call_id; tool_name; arguments } ->
           Keeper_official_client_text_stream.tool_row text_stream;
           let index = !next_tool_index in
@@ -412,7 +412,7 @@ let claude_stream_callback ?on_provider_retry ?on_child_content_observation ?on_
                    Agent_core.Types.InputJsonSnapshot
                      (Yojson.Safe.to_string arguments)
                })
-        | Runtime_claude_code.Dynamic_tool_finished { call_id } ->
+        | Runtime_claude_stream_event.Dynamic_tool_finished { call_id } ->
           Option.iter
             (fun receipts -> Keeper_official_client_tool_receipts.finish receipts ~call_id)
             receipts;
@@ -421,7 +421,7 @@ let claude_stream_callback ?on_provider_retry ?on_child_content_observation ?on_
                Hashtbl.remove tool_indexes call_id;
                emit (Agent_core.Types.ContentBlockStop { index }))
             (Hashtbl.find_opt tool_indexes call_id)
-        | Runtime_claude_code.Native_tool_started observation ->
+        | Runtime_claude_stream_event.Native_tool_started observation ->
           Option.iter
             (fun observe -> Runtime_native_tools.observe_exact_action ~official_turn:turn_count ~observe observation)
             on_native_action;
@@ -453,15 +453,15 @@ let claude_stream_callback ?on_provider_retry ?on_child_content_observation ?on_
                  ; tool_name = observation.tool_name
                  })
           end
-        | Runtime_claude_code.Native_task_observed observation ->
+        | Runtime_claude_stream_event.Native_task_observed observation ->
           Option.iter (fun observe -> observe observation) on_native_task_observation
-        | Runtime_claude_code.Native_tool_progress {identity; progress} ->
+        | Runtime_claude_stream_event.Native_tool_progress {identity; progress} ->
           Option.iter (fun index ->
             Option.iter (fun observe -> observe ~block_index:index
               ~tool_call_id:(match identity with Runtime_native_tools.Call_id id -> Some id
                 | Provider_step _ -> None) progress) on_native_tool_progress)
             (Hashtbl.find_opt native_tool_indexes identity)
-        | Runtime_claude_code.Native_tool_finished {observation; completion} ->
+        | Runtime_claude_stream_event.Native_tool_finished {observation; completion} ->
           Host.record_raw_native_tool
             ~keeper_name
             ~raw_trace_run
@@ -478,14 +478,14 @@ let claude_stream_callback ?on_provider_retry ?on_child_content_observation ?on_
                     emit (Agent_core.Types.ContentBlockStop { index }))
                  (Hashtbl.find_opt native_tool_indexes identity))
             observation.identity
-        | Runtime_claude_code.Usage_windows_reported report ->
+        | Runtime_claude_stream_event.Usage_windows_reported report ->
           record_usage_windows ~quota_scope report
-        | Runtime_claude_code.Conversation_compacted -> on_compacted ()
-        | Runtime_claude_code.Provider_retry_observed retry ->
+        | Runtime_claude_stream_event.Conversation_compacted -> on_compacted ()
+        | Runtime_claude_stream_event.Provider_retry_observed retry ->
           Option.iter (fun observe -> observe retry) on_provider_retry
-        | Runtime_claude_code.Usage_reported { session_id; turn_id; model; usage } ->
+        | Runtime_claude_stream_event.Usage_reported { session_id; turn_id; model; usage } ->
           report_usage ~session_id ~turn_id ~model usage
-        | Runtime_claude_code.Turn_finished { text } ->
+        | Runtime_claude_stream_event.Turn_finished { text } ->
           Option.iter (fun remainder ->
             let index = match !last_text_index with
               | Some index when not (Hashtbl.mem closed_content index) -> index
@@ -503,9 +503,9 @@ let claude_stream_callback ?on_provider_retry ?on_child_content_observation ?on_
    A spent window waits until the reset it states; a throttle states no
    wait. *)
 let provider_error_of_quota_block ~observed_at ~detail
-  : Runtime_claude_code.quota_block -> Llm_provider.Error.provider_error
+  : Runtime_claude_turn.quota_block -> Llm_provider.Error.provider_error
   = function
-  | Runtime_claude_code.Quota_spent { resets_at; windows = _ } ->
+  | Runtime_claude_turn.Quota_spent { resets_at; windows = _ } ->
     Llm_provider.Error.HardQuota
       { provider = "claude_code"
       ; retry_after =
@@ -514,7 +514,7 @@ let provider_error_of_quota_block ~observed_at ~detail
             resets_at
       ; detail
       }
-  | Runtime_claude_code.Rate_throttled ->
+  | Runtime_claude_turn.Rate_throttled ->
     Llm_provider.Error.RateLimit { provider = "claude_code"; retry_after = None; detail }
 ;;
 
@@ -529,20 +529,20 @@ let runtime_boundary_site = "claude_code.runtime_boundary"
    ([Pre_dispatch_failed]) share this predicate so they cannot diverge. *)
 let startup_refused_is_transient_unavailability ~reason ~api_error_status =
   match reason, api_error_status with
-  | Runtime_claude_code.Org_config_required_unavailable, None -> true
-  | Runtime_claude_code.Org_config_required_unavailable, Some _
-  | ( Runtime_claude_code.Org_config_refused
-    | Runtime_claude_code.Other_startup_failure _ )
+  | Runtime_claude_error.Org_config_required_unavailable, None -> true
+  | Runtime_claude_error.Org_config_required_unavailable, Some _
+  | ( Runtime_claude_error.Org_config_refused
+    | Runtime_claude_error.Other_startup_failure _ )
     , (None | Some _) -> false
 ;;
 
 let claude_error_to_core_error ?response_clock ?account = function
-  | Runtime_claude_code.Invalid_config detail ->
+  | Runtime_claude_error.Invalid_config detail ->
     config_error ~field:"claude_code" detail
-  | Runtime_claude_code.Subscription_required detail ->
+  | Runtime_claude_error.Subscription_required detail ->
     Agent_core.Error.Provider
       (Llm_provider.Error.AuthError { provider = "claude_code"; detail })
-  | Runtime_claude_code.Quota_blocked ({ block; _ } as blocked) ->
+  | Runtime_claude_error.Quota_blocked ({ block; _ } as blocked) ->
     let module Clock = Keeper_official_client_attempt.Response_clock in
     let observed_at =
       match Option.bind response_clock Clock.read with
@@ -551,23 +551,23 @@ let claude_error_to_core_error ?response_clock ?account = function
     (* Preserve the original absolute time alongside the route's relative
        retry hint. Only this selected provider error carries a reset. *)
     (match response_clock, block with
-     | Some clock, Runtime_claude_code.Quota_spent { resets_at = Some at; _ } ->
+     | Some clock, Runtime_claude_turn.Quota_spent { resets_at = Some at; _ } ->
        Clock.record ~quota_reset_at:(float_of_int at) clock observed_at
      | None, _ | Some _, (Quota_spent { resets_at = None; _ } | Rate_throttled) -> ());
     Agent_core.Error.Provider
       (provider_error_of_quota_block
          ~observed_at
-         ~detail:(Runtime_claude_code.error_to_string (Quota_blocked blocked))
+         ~detail:(Runtime_claude_error.error_to_string (Quota_blocked blocked))
          block)
   (* When an account uses a registered API key and Claude reports 401/403,
      preserve a typed [Key_refused] rather than collapsing it with
      subscription sign-in ([Not_signed_in]). *)
-  | Runtime_claude_code.Turn_failed_with_observation
+  | Runtime_claude_error.Turn_failed_with_observation
       { api_error_status = (Some 401 | Some 403) as api_error_status; detail; _ }
-  | Runtime_claude_code.Startup_refused
+  | Runtime_claude_error.Startup_refused
       { api_error_status = (Some 401 | Some 403) as api_error_status; detail; _ }
     when (match account with
-          | Some acc -> Runtime_claude_code.key_refused acc ~api_error_status
+          | Some acc -> Runtime_claude_account.key_refused acc ~api_error_status
           | None -> false) ->
     Keeper_provider_refusal.core_error
       (Keeper_provider_refusal.Key_refused { provider = "claude_code"; detail })
@@ -576,24 +576,24 @@ let claude_error_to_core_error ?response_clock ?account = function
      the existing account-access route asks for operator action after the
      declared candidates are exhausted; a generic provider failure does not.
      Activity still controls the separate effect fence at the caller. *)
-  | Runtime_claude_code.Turn_failed_with_observation
+  | Runtime_claude_error.Turn_failed_with_observation
       { api_error_status = Some 401; detail; _ }
-  | Runtime_claude_code.Startup_refused
+  | Runtime_claude_error.Startup_refused
       { api_error_status = Some 401; detail; _ } ->
     Agent_core.Error.Provider
       (Llm_provider.Error.AuthError { provider = "claude_code"; detail })
-  | Runtime_claude_code.Turn_failed_with_observation
+  | Runtime_claude_error.Turn_failed_with_observation
       { api_error_status = Some 402
       ; tool_effect_attempted = false
       ; response_emitted = false
       ; detail
       ; _
       }
-  | Runtime_claude_code.Turn_failed_with_observation
+  | Runtime_claude_error.Turn_failed_with_observation
       { api_error_cause =
           Some
-            ( Runtime_claude_code.Billing_error
-            | Runtime_claude_code.Oauth_org_not_allowed )
+            ( Runtime_claude_turn.Billing_error
+            | Runtime_claude_turn.Oauth_org_not_allowed )
       ; tool_effect_attempted = false
       ; response_emitted = false
       ; detail
@@ -602,9 +602,9 @@ let claude_error_to_core_error ?response_clock ?account = function
     Agent_core.Error.Provider
       (Llm_provider.Error.HardQuota
          { provider = "claude_code"; retry_after = None; detail })
-  | Runtime_claude_code.Turn_failed_with_observation
+  | Runtime_claude_error.Turn_failed_with_observation
       { api_error_status = None
-      ; api_error_cause = Some Runtime_claude_code.Rate_limit
+      ; api_error_cause = Some Runtime_claude_turn.Rate_limit
       ; tool_effect_attempted = false
       ; response_emitted = false
       ; detail
@@ -613,9 +613,9 @@ let claude_error_to_core_error ?response_clock ?account = function
     Agent_core.Error.Provider
       (Llm_provider.Error.RateLimit
          { provider = "claude_code"; retry_after = None; detail })
-  | Runtime_claude_code.Turn_failed_with_observation
+  | Runtime_claude_error.Turn_failed_with_observation
       { api_error_status = Some 403; detail; _ }
-  | Runtime_claude_code.Startup_refused
+  | Runtime_claude_error.Startup_refused
       { api_error_status = Some 403; detail; _ } ->
     Agent_core.Error.Provider
       (Llm_provider.Error.AuthorizationError { provider = "claude_code"; detail })
@@ -624,15 +624,15 @@ let claude_error_to_core_error ?response_clock ?account = function
      in. The cause decides only then: a result that carries any status keeps
      that status's own reading, so a 400 or a 5xx after an earlier
      authentication diagnostic stays a provider failure. *)
-  | Runtime_claude_code.Turn_failed_with_observation
+  | Runtime_claude_error.Turn_failed_with_observation
       { api_error_status = None
-      ; api_error_cause = Some Runtime_claude_code.Authentication_failed
+      ; api_error_cause = Some Runtime_claude_turn.Authentication_failed
       ; detail
       ; _
       } ->
     Agent_core.Error.Provider
       (Llm_provider.Error.AuthError { provider = "claude_code"; detail })
-  | Runtime_claude_code.Startup_refused
+  | Runtime_claude_error.Startup_refused
       { reason; api_error_status = (Some _ | None) as api_error_status; detail } ->
     if startup_refused_is_transient_unavailability ~reason ~api_error_status
     then
@@ -640,37 +640,37 @@ let claude_error_to_core_error ?response_clock ?account = function
         (Llm_provider.Error.ProviderUnavailable { provider = "claude_code"; detail })
     else
       (match reason, api_error_status with
-       | Runtime_claude_code.Org_config_refused, None ->
+       | Runtime_claude_error.Org_config_refused, None ->
          Agent_core.Error.Provider
            (Llm_provider.Error.AuthError { provider = "claude_code"; detail })
-       | Runtime_claude_code.Org_config_required_unavailable, (None | Some _)
-       | Runtime_claude_code.Org_config_refused, Some _
-       | Runtime_claude_code.Other_startup_failure _, (None | Some _) ->
+       | Runtime_claude_error.Org_config_required_unavailable, (None | Some _)
+       | Runtime_claude_error.Org_config_refused, Some _
+       | Runtime_claude_error.Other_startup_failure _, (None | Some _) ->
          Agent_core.Error.Provider
            (Llm_provider.Error.ProviderReportedError
               { provider = "claude_code"; error_type = Some "startup_refused"; detail }))
-  | Runtime_claude_code.Turn_failed detail
-  | Runtime_claude_code.Turn_failed_with_observation
+  | Runtime_claude_error.Turn_failed detail
+  | Runtime_claude_error.Turn_failed_with_observation
       { api_error_status = Some _
       ; api_error_cause =
           Some
-            ( Runtime_claude_code.Authentication_failed
-            | Runtime_claude_code.Billing_error
-            | Runtime_claude_code.Oauth_org_not_allowed
-            | Runtime_claude_code.Rate_limit
-            | Runtime_claude_code.Other_api_error_cause )
+            ( Runtime_claude_turn.Authentication_failed
+            | Runtime_claude_turn.Billing_error
+            | Runtime_claude_turn.Oauth_org_not_allowed
+            | Runtime_claude_turn.Rate_limit
+            | Runtime_claude_turn.Other_api_error_cause )
           | None
       ; detail
       ; _
       }
-  | Runtime_claude_code.Turn_failed_with_observation
+  | Runtime_claude_error.Turn_failed_with_observation
       { api_error_status = None
       ; api_error_cause =
           Some
-            ( Runtime_claude_code.Billing_error
-            | Runtime_claude_code.Oauth_org_not_allowed
-            | Runtime_claude_code.Rate_limit
-            | Runtime_claude_code.Other_api_error_cause )
+            ( Runtime_claude_turn.Billing_error
+            | Runtime_claude_turn.Oauth_org_not_allowed
+            | Runtime_claude_turn.Rate_limit
+            | Runtime_claude_turn.Other_api_error_cause )
           | None
       ; detail
       ; _
@@ -678,14 +678,14 @@ let claude_error_to_core_error ?response_clock ?account = function
     Agent_core.Error.Provider
       (Llm_provider.Error.ProviderReportedError
          { provider = "claude_code"; error_type = Some "turn_failed"; detail })
-  | Runtime_claude_code.Timeout { seconds; _ } ->
+  | Runtime_claude_error.Timeout { seconds; _ } ->
     Agent_core.Error.Api
       (Agent_core.Retry.Timeout
          { message =
              Printf.sprintf "Claude Code did not finish an admission step within %.3fs" seconds
          ; phase = None
          })
-  | Runtime_claude_code.Spawn_refused refusal ->
+  | Runtime_claude_error.Spawn_refused refusal ->
     Keeper_provider_refusal.core_error
       (Keeper_provider_refusal.Spawn_refused
          { provider = "claude_code"
@@ -695,43 +695,43 @@ let claude_error_to_core_error ?response_clock ?account = function
      client exited or its stdout reached EOF. Rotation is unchanged —
      [Keeper_runtime_attempt.core_error_to_runtime_outcome] rebuilds the
      [ProviderUnavailable] this used to be. *)
-  | Runtime_claude_code.Process_exited { detail; turn_admitted } ->
+  | Runtime_claude_error.Process_exited { detail; turn_admitted } ->
     Keeper_internal_error.core_error_of_masc_internal_error
       (Keeper_internal_error.Runtime_connection_closed
          { runtime_id = "claude_code"; detail; turn_accepted = turn_admitted })
   (* A host-side failure, not the client's reply. As Protocol_error it would
      be filed as a provider parse error although nothing was misread
      (#39768). The lane walk stops on either, so only the label differs. *)
-  | Runtime_claude_code.Unhandled_exception exn_repr ->
+  | Runtime_claude_error.Unhandled_exception exn_repr ->
     Keeper_internal_error.core_error_of_masc_internal_error
       (Keeper_internal_error.Internal_unhandled_exception
          { site = runtime_boundary_site; exn_repr; transport_error_kind = None })
-  | Runtime_claude_code.Turn_transport_interrupted _ as error ->
+  | Runtime_claude_error.Turn_transport_interrupted _ as error ->
     Agent_core.Error.Provider
       (Llm_provider.Error.ProviderUnavailable
          { provider = "claude_code"
-         ; detail = Runtime_claude_code.error_to_string error
+         ; detail = Runtime_claude_error.error_to_string error
          })
-  | Runtime_claude_code.Context_window_exceeded
+  | Runtime_claude_error.Context_window_exceeded
       { message; tool_effect_attempted = false; response_emitted = false } ->
     Agent_core.Error.Api
       (Llm_provider.Retry.ContextOverflow { message; limit = None })
-  | Runtime_claude_code.Context_window_exceeded _ as error ->
+  | Runtime_claude_error.Context_window_exceeded _ as error ->
     Agent_core.Error.Provider
       (Llm_provider.Error.ProviderReportedError
          { provider = "claude_code"
          ; error_type = Some "context_window_exceeded_after_observed_activity"
-         ; detail = Runtime_claude_code.error_to_string error
+         ; detail = Runtime_claude_error.error_to_string error
          })
-  | Runtime_claude_code.Protocol_error { stage; detail } ->
+  | Runtime_claude_error.Protocol_error { stage; detail } ->
     Agent_core.Error.Provider
       (Llm_provider.Error.ParseError
          { detail = Printf.sprintf "%s: %s" stage detail })
-  | Runtime_claude_code.Unsupported_control_request subtype ->
+  | Runtime_claude_error.Unsupported_control_request subtype ->
     Agent_core.Error.Provider
       (Llm_provider.Error.UnknownVariant
          { type_name = "claude_code.control_request"; value = subtype })
-  | Runtime_claude_code.Stopped_by_host _ ->
+  | Runtime_claude_error.Stopped_by_host _ ->
     Agent_core.Error.Internal
       "Claude Code host stop escaped the typed checkpoint boundary"
 ;;
@@ -750,59 +750,59 @@ let claude_error_to_core_error ?response_clock ?account = function
    ([AuthError]), and an invalid binding configuration keeps
    [Config_mismatch]. *)
 let admission_probe_error_to_core_error ?account = function
-  | Runtime_claude_code.Protocol_error { stage; detail } ->
+  | Runtime_claude_error.Protocol_error { stage; detail } ->
     Agent_core.Error.Api
       (Llm_provider.Retry.InvalidRequest
          { message = Printf.sprintf "%s: %s" stage detail
          ; reason = Llm_provider.Retry.Attempt_rejected
          })
-  | (Runtime_claude_code.Spawn_refused _ | Runtime_claude_code.Timeout _) as error ->
+  | (Runtime_claude_error.Spawn_refused _ | Runtime_claude_error.Timeout _) as error ->
     Agent_core.Error.Api
       (Llm_provider.Retry.InvalidRequest
-         { message = Runtime_claude_code.error_to_string error
+         { message = Runtime_claude_error.error_to_string error
          ; reason = Llm_provider.Retry.Attempt_rejected
          })
-  | ( Runtime_claude_code.Invalid_config _
-    | Runtime_claude_code.Subscription_required _
-    | Runtime_claude_code.Unsupported_control_request _
-    | Runtime_claude_code.Turn_transport_interrupted _
-    | Runtime_claude_code.Context_window_exceeded _
-    | Runtime_claude_code.Turn_failed _
-    | Runtime_claude_code.Turn_failed_with_observation _
-    | Runtime_claude_code.Startup_refused _
-    | Runtime_claude_code.Stopped_by_host _
-    | Runtime_claude_code.Quota_blocked _
-    | Runtime_claude_code.Process_exited _
-    | Runtime_claude_code.Unhandled_exception _ ) as error ->
+  | ( Runtime_claude_error.Invalid_config _
+    | Runtime_claude_error.Subscription_required _
+    | Runtime_claude_error.Unsupported_control_request _
+    | Runtime_claude_error.Turn_transport_interrupted _
+    | Runtime_claude_error.Context_window_exceeded _
+    | Runtime_claude_error.Turn_failed _
+    | Runtime_claude_error.Turn_failed_with_observation _
+    | Runtime_claude_error.Startup_refused _
+    | Runtime_claude_error.Stopped_by_host _
+    | Runtime_claude_error.Quota_blocked _
+    | Runtime_claude_error.Process_exited _
+    | Runtime_claude_error.Unhandled_exception _ ) as error ->
     claude_error_to_core_error ?account error
 ;;
 
 let session_failure_of_client_error : _ -> Session_store.failure = function
-  | Runtime_claude_code.Spawn_refused refusal ->
+  | Runtime_claude_error.Spawn_refused refusal ->
     Session_store.failure_of_spawn_refusal refusal
-  | Runtime_claude_code.Process_exited _
-  | Runtime_claude_code.Timeout _
-  | Runtime_claude_code.Turn_transport_interrupted _ -> Recovery Transport_interrupted
-  | Runtime_claude_code.Invalid_config _
-  | Runtime_claude_code.Protocol_error _
-  | Runtime_claude_code.Unsupported_control_request _ -> Recovery Protocol_failed
+  | Runtime_claude_error.Process_exited _
+  | Runtime_claude_error.Timeout _
+  | Runtime_claude_error.Turn_transport_interrupted _ -> Recovery Transport_interrupted
+  | Runtime_claude_error.Invalid_config _
+  | Runtime_claude_error.Protocol_error _
+  | Runtime_claude_error.Unsupported_control_request _ -> Recovery Protocol_failed
   (* No failure names a host exception. What the client did is unknown, as
      after a protocol failure, and the record's detail names the exception. *)
-  | Runtime_claude_code.Unhandled_exception _ -> Recovery Protocol_failed
+  | Runtime_claude_error.Unhandled_exception _ -> Recovery Protocol_failed
   (* Pre-initialize org-config unavailability failed before the CLI opened or
      touched the resumed session and before any input was sent: releasing as
      [Pre_dispatch_failed] restores the previous settled session instead of
      discarding it for a fresh cold start. *)
-  | Runtime_claude_code.Startup_refused { reason; api_error_status; detail = _ } ->
+  | Runtime_claude_error.Startup_refused { reason; api_error_status; detail = _ } ->
     if startup_refused_is_transient_unavailability ~reason ~api_error_status
     then Transient Pre_dispatch_failed
     else Recovery Provider_rejected
-  | Runtime_claude_code.Subscription_required _
-  | Runtime_claude_code.Turn_failed _
-  | Runtime_claude_code.Turn_failed_with_observation _
-  | Runtime_claude_code.Quota_blocked _ ->
+  | Runtime_claude_error.Subscription_required _
+  | Runtime_claude_error.Turn_failed _
+  | Runtime_claude_error.Turn_failed_with_observation _
+  | Runtime_claude_error.Quota_blocked _ ->
     Recovery Provider_rejected
-  | Runtime_claude_code.Context_window_exceeded
+  | Runtime_claude_error.Context_window_exceeded
       { tool_effect_attempted; response_emitted; _ } ->
     (* Same activity axis as [context_overflow_retry_safe] above: an
        observation-free overflow exhausted the in-run shrink floor; observed
@@ -813,7 +813,7 @@ let session_failure_of_client_error : _ -> Session_store.failure = function
          (if tool_effect_attempted || response_emitted
           then Effect_fenced
           else Bootstrap_floor_exceeded))
-  | Runtime_claude_code.Stopped_by_host _ -> Recovery Protocol_failed
+  | Runtime_claude_error.Stopped_by_host _ -> Recovery Protocol_failed
 ;;
 
 (* A Gate continuation may only resume the session it was captured in. When
@@ -830,33 +830,33 @@ let session_failure_of_attempt ~session_mode ~gate_continuation error
   : Session_store.failure
   =
   match session_mode, gate_continuation, error with
-  | ( Runtime_claude_code.Resume _
+  | ( Runtime_claude_turn.Resume _
     , true
-    , Runtime_claude_code.Context_window_exceeded
+    , Runtime_claude_error.Context_window_exceeded
         { tool_effect_attempted; response_emitted; _ } ) ->
     Recovery
       (Vendor_session_full
          (if tool_effect_attempted || response_emitted
           then Activity_observed
           else No_activity_observed))
-  | ( ( Runtime_claude_code.Start | Runtime_claude_code.Start_unsaved
-      | Runtime_claude_code.Resume _ )
+  | ( ( Runtime_claude_turn.Start | Runtime_claude_turn.Start_unsaved
+      | Runtime_claude_turn.Resume _ )
     , (true | false)
-    , ( Runtime_claude_code.Invalid_config _
-      | Runtime_claude_code.Spawn_refused _
-      | Runtime_claude_code.Protocol_error _
-      | Runtime_claude_code.Subscription_required _
-      | Runtime_claude_code.Unsupported_control_request _
-      | Runtime_claude_code.Turn_transport_interrupted _
-      | Runtime_claude_code.Context_window_exceeded _
-      | Runtime_claude_code.Turn_failed _
-      | Runtime_claude_code.Turn_failed_with_observation _
-      | Runtime_claude_code.Startup_refused _
-      | Runtime_claude_code.Stopped_by_host _
-      | Runtime_claude_code.Quota_blocked _
-      | Runtime_claude_code.Process_exited _
-      | Runtime_claude_code.Unhandled_exception _
-      | Runtime_claude_code.Timeout _ ) ) ->
+    , ( Runtime_claude_error.Invalid_config _
+      | Runtime_claude_error.Spawn_refused _
+      | Runtime_claude_error.Protocol_error _
+      | Runtime_claude_error.Subscription_required _
+      | Runtime_claude_error.Unsupported_control_request _
+      | Runtime_claude_error.Turn_transport_interrupted _
+      | Runtime_claude_error.Context_window_exceeded _
+      | Runtime_claude_error.Turn_failed _
+      | Runtime_claude_error.Turn_failed_with_observation _
+      | Runtime_claude_error.Startup_refused _
+      | Runtime_claude_error.Stopped_by_host _
+      | Runtime_claude_error.Quota_blocked _
+      | Runtime_claude_error.Process_exited _
+      | Runtime_claude_error.Unhandled_exception _
+      | Runtime_claude_error.Timeout _ ) ) ->
     session_failure_of_client_error error
 ;;
 
@@ -882,7 +882,7 @@ let guard_pre_dispatch_phase ~phase (failure : Session_store.failure)
 (* Same inclusive convention as [api_usage_of_turn_usage], for the input side
    of the newest request only. Preserve each reported component even when
    the other is missing. *)
-let request_context_of_request_input (input : Runtime_claude_code.request_input)
+let request_context_of_request_input (input : Runtime_claude_turn.request_input)
   : Runtime_observation.request_context
   =
   { input_tokens =
@@ -951,7 +951,7 @@ module For_testing = struct
         ~turn_start ?on_model_input_window_observation ~keeper_name ~runtime_id messages
     =
     model_input_projection_for_capacity ~input_source
-      ~session_mode:Runtime_claude_code.Start
+      ~session_mode:Runtime_claude_turn.Start
       ~capacity_bytes
       ~observed_capacity:(ref Capacity.empty)
       ?on_model_input_window_observation
@@ -975,7 +975,7 @@ module For_testing = struct
     let observed_capacity = ref Capacity.empty in
     let* _ =
       model_input_projection_for_capacity ~input_source
-        ~session_mode:(Runtime_claude_code.Resume { session_id = "test-session" })
+        ~session_mode:(Runtime_claude_turn.Resume { session_id = "test-session" })
         ~capacity_bytes
         ~observed_capacity
         ~turn_start
@@ -1021,16 +1021,16 @@ let note_uncertainty_beyond_masc_tools ~built_ins ~declared_servers effect_cell 
      tokens.
    - A tool call wrapping a MASC tool is judged by its handler. *)
 let observe_stream_effect ~built_ins ~live_stream_consumer ~streamed_user_text
-    ~effect_cell (event : Runtime_claude_code.stream_event) =
+    ~effect_cell (event : Runtime_claude_stream_event.stream_event) =
   match event with
-  | Runtime_claude_code.Text_delta { text; _ } ->
+  | Runtime_claude_stream_event.Text_delta { text; _ } ->
     if live_stream_consumer && not (String.equal text "")
     then (
       streamed_user_text := true;
       Effect_cell.unobserved effect_cell)
-  | Runtime_claude_code.Native_tool_started
+  | Runtime_claude_stream_event.Native_tool_started
       { Runtime_native_tools.origin = Runtime_native_tools.Mcp_wrapper; _ } -> ()
-  | Runtime_claude_code.Native_tool_started
+  | Runtime_claude_stream_event.Native_tool_started
       { Runtime_native_tools.origin = Runtime_native_tools.Built_in; tool_name; _ } ->
     (match built_ins, tool_name with
      | Runtime_native_tools.Granted names, Some name ->
@@ -1038,26 +1038,26 @@ let observe_stream_effect ~built_ins ~live_stream_consumer ~streamed_user_text
      | Runtime_native_tools.Granted _, None
      | Runtime_native_tools.Client_default, (Some _ | None) ->
        Effect_cell.attempted effect_cell)
-  | Runtime_claude_code.Turn_started _
-  | Runtime_claude_code.Thinking_delta _
-  | Runtime_claude_code.Child_content_observed _
-  | Runtime_claude_code.Content_block_stopped _
-  | Runtime_claude_code.Dynamic_tool_started _
-  | Runtime_claude_code.Dynamic_tool_finished _
-  | Runtime_claude_code.Native_tool_finished _
-  | Runtime_claude_code.Native_tool_progress _
-  | Runtime_claude_code.Native_task_observed _
-  | Runtime_claude_code.Usage_windows_reported _
-  | Runtime_claude_code.Provider_retry_observed _
-  | Runtime_claude_code.Conversation_compacted
-  | Runtime_claude_code.Usage_reported _
-  | Runtime_claude_code.Turn_finished _ -> ()
+  | Runtime_claude_stream_event.Turn_started _
+  | Runtime_claude_stream_event.Thinking_delta _
+  | Runtime_claude_stream_event.Child_content_observed _
+  | Runtime_claude_stream_event.Content_block_stopped _
+  | Runtime_claude_stream_event.Dynamic_tool_started _
+  | Runtime_claude_stream_event.Dynamic_tool_finished _
+  | Runtime_claude_stream_event.Native_tool_finished _
+  | Runtime_claude_stream_event.Native_tool_progress _
+  | Runtime_claude_stream_event.Native_task_observed _
+  | Runtime_claude_stream_event.Usage_windows_reported _
+  | Runtime_claude_stream_event.Provider_retry_observed _
+  | Runtime_claude_stream_event.Conversation_compacted
+  | Runtime_claude_stream_event.Usage_reported _
+  | Runtime_claude_stream_event.Turn_finished _ -> ()
 ;;
 
 (* Only a positive HTTP-status witness from the submitted turn is an
    observed provider rejection. A startup refusal or the CLI's own quota
    verdict without that status cannot establish it. *)
-let provider_http_failure_status (error : Runtime_claude_code.error) =
+let provider_http_failure_status (error : Runtime_claude_error.error) =
   match error with
   | Turn_failed_with_observation { api_error_status; _ }
   | Quota_blocked { api_error_status; _ } ->
@@ -1078,7 +1078,7 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
     ~context_overflow_retry_safe
     ~on_official_client_tool_boundary ~on_official_client_result_handoff ~on_native_action ~on_native_tool_progress ~on_native_tool_completion ~on_native_task_observation ~on_child_content_observation
     ~on_provider_retry ~on_usage_report ~on_tool_execution ~on_failed_execution
-    ~(account : Runtime_claude_code.authorized_account) ~(config : Runtime_execution.claude_code) =
+    ~(account : Runtime_claude_account.authorized_account) ~(config : Runtime_execution.claude_code) =
   on_results_ready None;
   context_overflow_retry_safe := false;
   match Eio_context.get_env_opt (), Eio_context.get_clock_opt () with
@@ -1200,10 +1200,10 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
     let session_mode =
       match input_source, claim_plan.previous_settlement with
       | Keeper_request_source.Sessionless _, (None | Some _) ->
-        Runtime_claude_code.Start_unsaved
-      | Keeper_request_source.Keeper_history _, None -> Runtime_claude_code.Start
+        Runtime_claude_turn.Start_unsaved
+      | Keeper_request_source.Keeper_history _, None -> Runtime_claude_turn.Start
       | Keeper_request_source.Keeper_history _, Some { session_id; _ } ->
-        Runtime_claude_code.Resume { session_id }
+        Runtime_claude_turn.Resume { session_id }
     in
     let turn_count = claim_plan.turn_count in
     let* historical_task_message = match official_task_reference with
@@ -1300,7 +1300,7 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
         []
       | Keeper_request_source.Keeper_history _, _ :: _, _ :: _ -> mcp_servers
     in
-    let process_config : Runtime_claude_code.config =
+    let process_config : Runtime_claude_command.config =
       { cli_path = config.cli_path
       ; mcp_servers
       ; cwd = native_cwd
@@ -1320,7 +1320,7 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
     let process_cwd = Eio.Path.(Eio.Stdenv.fs env / native_cwd) in
     let* admitted_subscription =
       (match
-         Runtime_claude_code.probe_subscription
+         Runtime_claude_auth_status.probe_subscription
            ~mgr:process_mgr
            ~clock
            ~cwd:process_cwd
@@ -1383,7 +1383,7 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
         prepared.messages in
     (* Claude Code resumes with the system prompt it recorded at the session's
        first launch ([--system-prompt-snapshot on], pinned by
-       [Runtime_claude_code.command]): every later
+       [Runtime_claude_command.command]): every later
        request and resume sends that record as-is until the conversation is
        compacted, whatever [--system-prompt-file] holds. What changes per turn
        or per operation -- the context carrier's blocks, the Librarian working
@@ -1398,13 +1398,13 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
     let composed_context = prepared.composed_context in
     let prompt, held_context =
       match session_mode with
-      | Runtime_claude_code.Start | Runtime_claude_code.Start_unsaved ->
+      | Runtime_claude_turn.Start | Runtime_claude_turn.Start_unsaved ->
         ( Host.start_prompt prepared
             (prompt_after_retained_results ~retained_message
                (initial_turn_prompt ~session_started_at:started_at ~history ~goal))
         , Host.start_held_context ~turn_observation:prepared.turn_observation
             ?composed_context prepared.messages )
-      | Runtime_claude_code.Resume { session_id } ->
+      | Runtime_claude_turn.Resume { session_id } ->
         let goal =
           Keeper_turn_bridge.prepend_resume_handoff
             ~input_source
@@ -1434,17 +1434,17 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
     let report_transmitted_input () =
       on_transmitted_model_input
         (match session_mode with
-         | Runtime_claude_code.Start | Runtime_claude_code.Start_unsaved ->
+         | Runtime_claude_turn.Start | Runtime_claude_turn.Start_unsaved ->
            Host.Whole_input_transmitted prepared.messages
-         | Runtime_claude_code.Resume _ -> Host.Held_by_client_session)
+         | Runtime_claude_turn.Resume _ -> Host.Held_by_client_session)
     in
     (* A resume file only takes effect once the conversation is compacted and
        the client records a new prompt. It keeps out what the resume prompt
        carries, so that record never holds a stale copy of it. *)
     let system_file_messages =
       match session_mode with
-      | Runtime_claude_code.Start | Runtime_claude_code.Start_unsaved -> system_messages
-      | Runtime_claude_code.Resume _ ->
+      | Runtime_claude_turn.Start | Runtime_claude_turn.Start_unsaved -> system_messages
+      | Runtime_claude_turn.Resume _ ->
         prepared.messages
         |> List.filter_map (fun (message : Agent_core.Types.message) ->
           match message.role with
@@ -1482,7 +1482,7 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
        that admission directly, independent of a bare HTTP catalog row.
        The same admitted value feeds raw trace and native argv. *)
     let effective_reasoning_effort =
-      Option.map Runtime_claude_code.cli_admitted_reasoning_effort
+      Option.map Runtime_claude_command.cli_admitted_reasoning_effort
         prepared.reasoning_effort
     in
     (match prepared.reasoning_effort, effective_reasoning_effort with
@@ -1550,8 +1550,8 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
       Claim.take found
         ~session:
           (match session_mode with
-           | Runtime_claude_code.Start_unsaved -> Claim.Unsaved
-           | Runtime_claude_code.Start | Runtime_claude_code.Resume _ -> Claim.Saved)
+           | Runtime_claude_turn.Start_unsaved -> Claim.Unsaved
+           | Runtime_claude_turn.Start | Runtime_claude_turn.Resume _ -> Claim.Saved)
         ~tool_surface_sha256 ~context_frontier ~raw_trace_run
     in
     (* Set when the client reports it compacted the conversation this turn. *)
@@ -1588,15 +1588,15 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
        tools=%d tool_surface_bytes=%d upfront_tools=%d upfront_bytes=%d"
       runtime_label
       (match session_mode with
-       | Runtime_claude_code.Start -> "start"
-       | Runtime_claude_code.Start_unsaved -> "start_unsaved"
-       | Runtime_claude_code.Resume _ -> "resume")
+       | Runtime_claude_turn.Start -> "start"
+       | Runtime_claude_turn.Start_unsaved -> "start_unsaved"
+       | Runtime_claude_turn.Resume _ -> "resume")
       (String.length prompt)
-      (Option.fold ~none:0 ~some:String.length client_config.Runtime_claude_code.system_prompt)
+      (Option.fold ~none:0 ~some:String.length client_config.Runtime_claude_command.system_prompt)
       (List.length dynamic_tools)
-      (Runtime_claude_code.dynamic_tool_bytes dynamic_tools)
+      (Runtime_claude_tool_calls.dynamic_tool_bytes dynamic_tools)
       (List.length upfront_tools)
-      (Runtime_claude_code.dynamic_tool_bytes upfront_tools);
+      (Runtime_claude_tool_calls.dynamic_tool_bytes upfront_tools);
     let started_at = Time_compat.now () in
     let settle_host_stop ~latest_request_input stop =
       match (Claim.held claim).Session_store.phase with
@@ -1700,9 +1700,9 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
             ~on_usage_report
             ~position:
               (match session_mode with
-               | Runtime_claude_code.Start | Runtime_claude_code.Start_unsaved ->
+               | Runtime_claude_turn.Start | Runtime_claude_turn.Start_unsaved ->
                  Keeper_usage_resolution.Fresh
-               | Runtime_claude_code.Resume _ -> Keeper_usage_resolution.Resumed)
+               | Runtime_claude_turn.Resume _ -> Keeper_usage_resolution.Resumed)
             ~on_compacted:(fun () -> compacted := true)
             on_event
         in
@@ -1758,7 +1758,7 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
              ~images
         in
         (match client_result with
-         | Error (Runtime_claude_code.Stopped_by_host { stop; latest_request_input }) ->
+         | Error (Runtime_claude_error.Stopped_by_host { stop; latest_request_input }) ->
            Claim.fails_as claim (Recovery Host_hook_failed);
            (match stop, !terminal_error with
             | Host.Terminal_tool_boundary _, _
@@ -1769,20 +1769,20 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
             | ( Host.Terminal_tool_boundary _
               , None ) -> settle_host_stop ~latest_request_input stop)
          | Error
-             (( Runtime_claude_code.Invalid_config _
-              | Runtime_claude_code.Spawn_refused _
-              | Runtime_claude_code.Protocol_error _
-              | Runtime_claude_code.Subscription_required _
-              | Runtime_claude_code.Unsupported_control_request _
-              | Runtime_claude_code.Turn_transport_interrupted _
-              | Runtime_claude_code.Context_window_exceeded _
-              | Runtime_claude_code.Turn_failed _
-              | Runtime_claude_code.Turn_failed_with_observation _
-              | Runtime_claude_code.Startup_refused _
-              | Runtime_claude_code.Quota_blocked _
-              | Runtime_claude_code.Process_exited _
-              | Runtime_claude_code.Unhandled_exception _
-              | Runtime_claude_code.Timeout _ ) as error) ->
+             (( Runtime_claude_error.Invalid_config _
+              | Runtime_claude_error.Spawn_refused _
+              | Runtime_claude_error.Protocol_error _
+              | Runtime_claude_error.Subscription_required _
+              | Runtime_claude_error.Unsupported_control_request _
+              | Runtime_claude_error.Turn_transport_interrupted _
+              | Runtime_claude_error.Context_window_exceeded _
+              | Runtime_claude_error.Turn_failed _
+              | Runtime_claude_error.Turn_failed_with_observation _
+              | Runtime_claude_error.Startup_refused _
+              | Runtime_claude_error.Quota_blocked _
+              | Runtime_claude_error.Process_exited _
+              | Runtime_claude_error.Unhandled_exception _
+              | Runtime_claude_error.Timeout _ ) as error) ->
            (* A refused Resume sends the vendor's own conversation and the
               resume prompt, and shrinking history changes neither: the
               overflow is that conversation, or retained receipts in the
@@ -1794,19 +1794,19 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
               typed overflow instead of respawning the same refused input. *)
            context_overflow_retry_safe :=
              (match session_mode, official_client_continuation, error with
-              | Runtime_claude_code.Resume _, Some _, _ -> false
-              | ( ( Runtime_claude_code.Start | Runtime_claude_code.Start_unsaved
-                  | Runtime_claude_code.Resume _ )
+              | Runtime_claude_turn.Resume _, Some _, _ -> false
+              | ( ( Runtime_claude_turn.Start | Runtime_claude_turn.Start_unsaved
+                  | Runtime_claude_turn.Resume _ )
                 , (Some _ | None)
-                , Runtime_claude_code.Context_window_exceeded
+                , Runtime_claude_error.Context_window_exceeded
                     { tool_effect_attempted = false; response_emitted = false; _ } ) ->
                 true
-              | ((Runtime_claude_code.Start | Runtime_claude_code.Start_unsaved), (Some _ | None), Runtime_claude_code.Context_window_exceeded { tool_effect_attempted = false; response_emitted = true;_})
-              | ((Runtime_claude_code.Start | Runtime_claude_code.Start_unsaved), (Some _ | None), Runtime_claude_code.Context_window_exceeded { tool_effect_attempted = true; response_emitted = _;_})
-              | ((Runtime_claude_code.Start | Runtime_claude_code.Start_unsaved), (Some _ | None), (Runtime_claude_code.Invalid_config _ | (Runtime_claude_code.Spawn_refused _ | (Runtime_claude_code.Protocol_error _ | (Runtime_claude_code.Subscription_required _ | (Runtime_claude_code.Unsupported_control_request _ | (Runtime_claude_code.Turn_transport_interrupted _ | (Runtime_claude_code.Turn_failed _ | (Runtime_claude_code.Turn_failed_with_observation _ | (Runtime_claude_code.Startup_refused _ | (Runtime_claude_code.Stopped_by_host _ | (Runtime_claude_code.Quota_blocked _ | (Runtime_claude_code.Process_exited _ | (Runtime_claude_code.Unhandled_exception _ | Runtime_claude_code.Timeout _))))))))))))))
-              | (Runtime_claude_code.Resume _, None, Runtime_claude_code.Context_window_exceeded { tool_effect_attempted = false; response_emitted = true;_})
-              | (Runtime_claude_code.Resume _, None, Runtime_claude_code.Context_window_exceeded { tool_effect_attempted = true; response_emitted = _;_})
-              | (Runtime_claude_code.Resume _, None, (Runtime_claude_code.Invalid_config _ | (Runtime_claude_code.Spawn_refused _ | (Runtime_claude_code.Protocol_error _ | (Runtime_claude_code.Subscription_required _ | (Runtime_claude_code.Unsupported_control_request _ | (Runtime_claude_code.Turn_transport_interrupted _ | (Runtime_claude_code.Turn_failed _ | (Runtime_claude_code.Turn_failed_with_observation _ | (Runtime_claude_code.Startup_refused _ | (Runtime_claude_code.Stopped_by_host _ | (Runtime_claude_code.Quota_blocked _ | (Runtime_claude_code.Process_exited _ | (Runtime_claude_code.Unhandled_exception _ | Runtime_claude_code.Timeout _)))))))))))))) -> false);
+              | ((Runtime_claude_turn.Start | Runtime_claude_turn.Start_unsaved), (Some _ | None), Runtime_claude_error.Context_window_exceeded { tool_effect_attempted = false; response_emitted = true;_})
+              | ((Runtime_claude_turn.Start | Runtime_claude_turn.Start_unsaved), (Some _ | None), Runtime_claude_error.Context_window_exceeded { tool_effect_attempted = true; response_emitted = _;_})
+              | ((Runtime_claude_turn.Start | Runtime_claude_turn.Start_unsaved), (Some _ | None), (Runtime_claude_error.Invalid_config _ | (Runtime_claude_error.Spawn_refused _ | (Runtime_claude_error.Protocol_error _ | (Runtime_claude_error.Subscription_required _ | (Runtime_claude_error.Unsupported_control_request _ | (Runtime_claude_error.Turn_transport_interrupted _ | (Runtime_claude_error.Turn_failed _ | (Runtime_claude_error.Turn_failed_with_observation _ | (Runtime_claude_error.Startup_refused _ | (Runtime_claude_error.Stopped_by_host _ | (Runtime_claude_error.Quota_blocked _ | (Runtime_claude_error.Process_exited _ | (Runtime_claude_error.Unhandled_exception _ | Runtime_claude_error.Timeout _))))))))))))))
+              | (Runtime_claude_turn.Resume _, None, Runtime_claude_error.Context_window_exceeded { tool_effect_attempted = false; response_emitted = true;_})
+              | (Runtime_claude_turn.Resume _, None, Runtime_claude_error.Context_window_exceeded { tool_effect_attempted = true; response_emitted = _;_})
+              | (Runtime_claude_turn.Resume _, None, (Runtime_claude_error.Invalid_config _ | (Runtime_claude_error.Spawn_refused _ | (Runtime_claude_error.Protocol_error _ | (Runtime_claude_error.Subscription_required _ | (Runtime_claude_error.Unsupported_control_request _ | (Runtime_claude_error.Turn_transport_interrupted _ | (Runtime_claude_error.Turn_failed _ | (Runtime_claude_error.Turn_failed_with_observation _ | (Runtime_claude_error.Startup_refused _ | (Runtime_claude_error.Stopped_by_host _ | (Runtime_claude_error.Quota_blocked _ | (Runtime_claude_error.Process_exited _ | (Runtime_claude_error.Unhandled_exception _ | Runtime_claude_error.Timeout _)))))))))))))) -> false);
            (* A provider can reject after the prompt was sent but before any
               response or MCP tool effect. Preserve the typed no-effect fact so
               failover is allowed for that narrow case.
@@ -1817,36 +1817,36 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
               transport uncertainty without downgrading an observed effect,
               under a posture whose effects can bypass MASC. *)
            (match error with
-            | Runtime_claude_code.Startup_refused _ ->
+            | Runtime_claude_error.Startup_refused _ ->
               (* Refused before [initialize] finished, so nothing was written. *)
               if not !streamed_user_text then Effect_cell.quiet effect_cell;
               if not !input_write_started then on_input_never_sent ()
-            | Runtime_claude_code.Turn_failed_with_observation
+            | Runtime_claude_error.Turn_failed_with_observation
                 { tool_effect_attempted = false; response_emitted = false; _ }
-            | Runtime_claude_code.Quota_blocked
+            | Runtime_claude_error.Quota_blocked
                 { tool_effect_attempted = false; response_emitted = false; _ }
-            | Runtime_claude_code.Context_window_exceeded
+            | Runtime_claude_error.Context_window_exceeded
                 { tool_effect_attempted = false; response_emitted = false; _ } ->
               if not !streamed_user_text then Effect_cell.quiet effect_cell
-            | Runtime_claude_code.Turn_transport_interrupted _
-            | Runtime_claude_code.Process_exited { turn_admitted = true; _ } ->
+            | Runtime_claude_error.Turn_transport_interrupted _
+            | Runtime_claude_error.Process_exited { turn_admitted = true; _ } ->
               note_uncertainty_beyond_masc_tools
                  ~built_ins
                  ~declared_servers:process_config.mcp_servers
                  effect_cell
-            | Runtime_claude_code.Turn_failed_with_observation _
-            | Runtime_claude_code.Quota_blocked _
-            | Runtime_claude_code.Context_window_exceeded _
-            | Runtime_claude_code.Process_exited { turn_admitted = false; _ }
-            | Runtime_claude_code.Invalid_config _
-            | Runtime_claude_code.Spawn_refused _
-            | Runtime_claude_code.Protocol_error _
-            | Runtime_claude_code.Subscription_required _
-            | Runtime_claude_code.Unsupported_control_request _
-            | Runtime_claude_code.Turn_failed _
-            | Runtime_claude_code.Stopped_by_host _
-            | Runtime_claude_code.Unhandled_exception _
-            | Runtime_claude_code.Timeout _ ->
+            | Runtime_claude_error.Turn_failed_with_observation _
+            | Runtime_claude_error.Quota_blocked _
+            | Runtime_claude_error.Context_window_exceeded _
+            | Runtime_claude_error.Process_exited { turn_admitted = false; _ }
+            | Runtime_claude_error.Invalid_config _
+            | Runtime_claude_error.Spawn_refused _
+            | Runtime_claude_error.Protocol_error _
+            | Runtime_claude_error.Subscription_required _
+            | Runtime_claude_error.Unsupported_control_request _
+            | Runtime_claude_error.Turn_failed _
+            | Runtime_claude_error.Stopped_by_host _
+            | Runtime_claude_error.Unhandled_exception _
+            | Runtime_claude_error.Timeout _ ->
               (* This arm covers every failure in this or-pattern, not only
                  the time-out. Without a write of the turn input the client cannot
                  have acted on it, so a retained review may move to its next
@@ -1884,8 +1884,8 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
            Claim.fails_as claim (Recovery Protocol_failed);
            let expected_resumed =
              match session_mode with
-             | Runtime_claude_code.Start | Runtime_claude_code.Start_unsaved -> false
-             | Runtime_claude_code.Resume _ -> true
+             | Runtime_claude_turn.Start | Runtime_claude_turn.Start_unsaved -> false
+             | Runtime_claude_turn.Resume _ -> true
            in
            let* () =
              if Bool.equal expected_resumed turn.resumed
@@ -1990,7 +1990,7 @@ let run ?continuation_channel ?(on_guidance_prepared = fun () -> Ok ()) ?(on_off
     ?on_native_action
     ?on_usage_report
     ?on_tool_execution
-    ~event_bus ~raw_trace ?live_stream_consumer ~on_event ~(account : Runtime_claude_code.authorized_account)
+    ~event_bus ~raw_trace ?live_stream_consumer ~on_event ~(account : Runtime_claude_account.authorized_account)
     ~(config : Runtime_execution.claude_code) () =
   let first_message = Keeper_turn_history.front_first_message history_front in
   let live_stream_consumer =
@@ -2118,16 +2118,16 @@ let run ?continuation_channel ?(on_guidance_prepared = fun () -> Ok ()) ?(on_off
             ~model_input_projection_for:(fun ~minimal_anchor_only ~history_prefix session_mode ->
               let observed callback =
                 match session_mode with
-                | Runtime_claude_code.Start | Runtime_claude_code.Start_unsaved -> callback
-                | Runtime_claude_code.Resume _ -> None
+                | Runtime_claude_turn.Start | Runtime_claude_turn.Start_unsaved -> callback
+                | Runtime_claude_turn.Resume _ -> None
               in
               Some
                 (fun ~tools ->
                   let argument_projection = match session_mode with
-                    | Runtime_claude_code.Start | Runtime_claude_code.Start_unsaved ->
+                    | Runtime_claude_turn.Start | Runtime_claude_turn.Start_unsaved ->
                       Option.bind argument_source (fun source ->
                         Host.argument_projection source ~tools ~history_prefix)
-                    | Runtime_claude_code.Resume _ -> None in
+                    | Runtime_claude_turn.Resume _ -> None in
                   model_input_projection_for_capacity ~input_source
                    ?argument_projection
                    ~session_mode

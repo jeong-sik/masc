@@ -100,9 +100,9 @@ let test_named_provider_input_refusals () =
     ; "quota cannot become a named size refusal", refused E.Rate_limited, []
     ; "invalid answer cannot become a named size refusal", E.Invalid_json_output, []
     ];
-  let module Http = Agent_core.Llm_provider.Http_client in
-  let context_error = Http.ProviderFailure
-    {kind=Http.Context_overflow {limit=None};message="fixture"} in
+  let module Http_error = Agent_core.Llm_provider.Http_error in
+  let context_error = Http_error.ProviderFailure
+    {kind=Http_error.Context_overflow {limit=None};message="fixture"} in
   Alcotest.(check (list string)) "an unsent context failure is not a provider refusal" []
     (List.map I.to_string (Runtime.For_testing.cause_input_refusals
       (E.Completion_failed {error=context_error;dispatch=E.No_generation_dispatch})));
@@ -124,10 +124,10 @@ let test_native_context_receipt_flags () =
   let module Shared = Keeper_exact_walk_failure in
   let runtime_id = Fixture.cli_primary_runtime in
   let codex tool_effect_attempted = Fusion_official_client.Codex_failure
-    (Runtime_codex_app_server.Context_window_exceeded
+    (Runtime_codex_error.Context_window_exceeded
       {message="original Codex context refusal";tool_effect_attempted;response_emitted=false}) in
   let claude tool_effect_attempted response_emitted = Fusion_official_client.Claude_failure
-    (Runtime_claude_code.Context_window_exceeded
+    (Runtime_claude_error.Context_window_exceeded
       {message="original Claude context refusal";tool_effect_attempted;response_emitted}) in
   List.iter (fun (cause,expected) ->
     let failure=Keeper_lane_cli_oneshot.Execution_failed {runtime_id;cause} in
@@ -244,7 +244,7 @@ let () =
     Alcotest.test_case name `Quick
       (test_callback ~base_path ~registry ~keeper_id:name ~first_overflow ~status ~expected) in
   let codex_error data = Fusion_official_client.Codex_failure
-    (Runtime_codex_app_server.Rpc_error
+    (Runtime_codex_error.Rpc_error
       { method_ = "turn/start"; code = Some (-32602);
         message = "Input exceeds the maximum length of 1048576 characters.";
         data }) in

@@ -100,7 +100,7 @@ type responses_truncation =
 val responses_truncation_to_string : responses_truncation -> string
 val responses_truncation_of_string : string -> responses_truncation option
 
-type acp_driver = Runtime_acp_client.driver =
+type acp_driver = Runtime_acp_protocol.driver =
   | Antigravity
   | Kimi_code
   | Mistral_vibe
@@ -115,7 +115,7 @@ type acp_options =
   ; skills_dirs : string list
   ; effort : Llm_provider.Reasoning_effort.t option
   ; mode : string option
-  ; contributor_mode : Runtime_acp_client.contributor_mode
+  ; contributor_mode : Runtime_acp_protocol.contributor_mode
         (** [contributor-mode] — [Contributor_off] when the key is absent.
             Valid only for driver [muse_code]. *)
   }

@@ -105,7 +105,7 @@ let own_login config logins (service : Services.t) =
       | [ (_, Ok login) ] -> Signed_in (signed_in logins service (Own_login None) known login)
       | [ (_, Error Environment_credential) ] ->
         nameless
-          (Runtime_claude_code.environment_credential
+          (Runtime_claude_account.environment_credential
              (Runtime_official_account.Current new_account.account_home))
       | [ (_, Error Invalid_email) ] -> nameless None
       | [ (_, Error Not_reported) ] ->

@@ -1455,7 +1455,7 @@ let test_registered_post_context () =
     Keeper_continuation_channel.slack ~sender_team_id:(Some bot.team_id) ~team_id:(Some bot.team_id)
       ~channel_id:"CSOURCE" ~thread_ts:(Some "1600000000.000200") ~user_id:"U1" |> Result.get_ok in
   let root = "1700000000.000100" in
-  let blocks = Masc.Keeper_chat_slack.message_blocks_of_text ~mention_user_ids:[] "report" in
+  let blocks = Masc.Keeper_chat_slack_blocks.message_blocks_of_text ~mention_user_ids:[] "report" in
   post "slack" "CTARGET" "report" ~continuation_channel ~blocks
     ~slack_send:(fun ~thread_ts ~channel:_ ~content:_ ~blocks:_ ~mention_user_ids:_ ->
       check (option string) "new root" None thread_ts;
@@ -1877,11 +1877,12 @@ let test_slack_reaction_goes_through_the_keepers_own_app () =
    as Proven_pre_effect without invoking Slack HTTP. *)
 let check_slack_post_receipts ~base_path ~config ~meta =
   let module Replay = Masc.Keeper_connector_post_replay in
-  let module Slack = Masc.Keeper_chat_slack in
+  let module Keeper_chat_slack_blocks = Masc.Keeper_chat_slack_blocks in
+  let module Keeper_chat_slack = Masc.Keeper_chat_slack in
   let post ?thread_ts ?blocks ~ts content =
     let blocks = match blocks with
       | Some blocks -> blocks
-      | None -> Slack.message_blocks_of_text ~mention_user_ids:[] content in
+      | None -> Keeper_chat_slack_blocks.message_blocks_of_text ~mention_user_ids:[] content in
     let input = Replay.connector_post_gate_input ~connector:"slack" ~channel_id:"COTHER99"
         ~content ~mention_user_ids:[] ?thread_ts ~blocks () in
     let replay = match Replay.connector_post_replay_of_gate_input input with
@@ -1967,18 +1968,19 @@ let test_slack_post_replay_revalidates_route_after_approval () =
         | Error _ -> fail "claim_keeper_hello for alice failed");
        (* One Markdown block and a picture per paragraph exceed Slack's
           limit. The gate must pin exactly the list the live sender uses. *)
-       let module Slack = Masc.Keeper_chat_slack in
+       let module Keeper_chat_slack_blocks = Masc.Keeper_chat_slack_blocks in
+       let module Keeper_chat_slack = Masc.Keeper_chat_slack in
        let content =
          List.init SP.max_rich_blocks (fun i -> Printf.sprintf "![plot](https://example.org/%d.png)" i)
          |> String.concat "\n\n"
        in
-       let generated = Slack.message_blocks_of_text ~mention_user_ids:[] content in
+       let generated = Keeper_chat_slack_blocks.message_blocks_of_text ~mention_user_ids:[] content in
        check bool "the full image list overflows the file-message limit" true
          (Result.is_error (SP.slack_file_message_blocks_fit generated));
        check bool "explicit blocks cannot use the generated-content allowance" true
          (Result.is_error (SP.blocks_of_args ~surface:"slack" (`Assoc ["blocks", `List generated])));
        let expected =
-         Slack.For_testing.build_message_body ~channel:"COTHER99" ~content ~blocks:generated ()
+         Keeper_chat_slack.For_testing.build_message_body ~channel:"COTHER99" ~content ~blocks:generated ()
          |> Yojson.Safe.from_string |> Yojson.Safe.Util.member "blocks" |> Yojson.Safe.Util.to_list
        in
        let queued_result =
@@ -2036,7 +2038,7 @@ let test_slack_post_replay_revalidates_route_after_approval () =
        check bool "own-app replay completed" true
          (own_app_result.disposition = Tool_result.Completed ());
        check bool "own-app replay invoked sender" true !sent_while_own_app;
-       let expected_chat = Slack.posted_document expected |> Masc.Keeper_chat_blocks.parse_text_to_blocks in
+       let expected_chat = Keeper_chat_slack_blocks.posted_document expected |> Masc.Keeper_chat_blocks.parse_text_to_blocks in
        check bool "history matches the approved document" true
          (Store.load ~base_dir:base_path ~keeper_name:meta.name
           |> List.exists (fun (row : Store.chat_message) ->
@@ -2763,7 +2765,7 @@ let test_slack_files_args_and_replay () =
              (List.length other)));
   check string "a file comment escapes mentions it was not given"
     "<@U123ABC>\n&lt;!channel&gt; &lt;@U999&gt; a&amp;b"
-    (Masc.Keeper_chat_slack.file_comment_text ~mention_user_ids:[ "U123ABC" ]
+    (Masc.Keeper_chat_slack_blocks.file_comment_text ~mention_user_ids:[ "U123ABC" ]
        "<!channel> <@U999> a&b");
   check bool "48 own blocks fit beside files" true
     (Result.is_ok

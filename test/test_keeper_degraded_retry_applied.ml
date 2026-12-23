@@ -32,7 +32,8 @@ open Alcotest
 
 module EC = Masc.Keeper_error_classify
 module Receipt_finalize = Masc.Keeper_agent_run_receipt
-module Driver = Masc.Keeper_turn_driver
+module Keeper_walk_order = Masc.Keeper_walk_order
+module Keeper_turn_driver = Masc.Keeper_turn_driver
 
 let deferred_lane_to next_runtime =
   Some { EC.next_runtime; fallback_reason = EC.Rate_limit }
@@ -129,7 +130,7 @@ let test_receipt_keeps_the_hints_own_reason () =
    turn did not start on. *)
 let test_lane_walk_leads_with_the_deferred_head () =
   let lane =
-    Driver.For_testing.make_deferred_runtime_lane
+    Keeper_turn_driver.For_testing.make_deferred_runtime_lane
       ~assignment_id:"assignment-1"
       ~failed_runtime_id:"glm-coding.glm-5-turbo"
       ~next_runtime_id:"ollama_cloud.ollama-cloud-deepseek-v4-flash-0731"
@@ -140,7 +141,7 @@ let test_lane_walk_leads_with_the_deferred_head () =
     (list string)
     "the lane the driver walks leads with the runtime the hint names"
     [ "ollama_cloud.ollama-cloud-deepseek-v4-flash-0731"; "kimi.kimi-k3" ]
-    (Driver.deferred_runtime_ids lane)
+    (Keeper_walk_order.deferred_runtime_ids lane)
 ;;
 
 let () =

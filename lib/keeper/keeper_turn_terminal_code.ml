@@ -13,7 +13,7 @@ type timeout_source =
    the string parse as the persistence-boundary fallback. *)
 type agent_core_timeout =
   { source : timeout_source
-  ; phase : Llm_provider.Http_client.timeout_phase option
+  ; phase : Llm_provider.Http_error.timeout_phase option
   }
 
 type t =

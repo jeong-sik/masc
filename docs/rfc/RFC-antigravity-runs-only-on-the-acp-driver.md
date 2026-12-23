@@ -18,7 +18,7 @@ related: ["keeper-context-window-in-tokens"]
 - 결정(운영자, 2026-12-06): 새 세션의 시작 메시지는 한도 안에 들게 지난 대화의 범위를 줄인다. 오래된 대화부터 빼고, 줄일 수 없는 부분만으로 넘을 때만 거절한다. 4.3 이 그 설계다.
 - 범위:
   - masc: Antigravity driver(CLI·ACP 둘 다)가 메시지 하나의 바이트를 재고, 한도를 넘으면 보내기 전에 거절한다(4.3).
-  - masc: Antigravity 를 부르는 길을 ACP driver(`Runtime_acp_client.Antigravity`) 하나로 줄인다.
+  - masc: Antigravity 를 부르는 길을 ACP driver(`Runtime_acp_protocol.Antigravity`) 하나로 줄인다.
   - masc: Antigravity CLI 레인(`Keeper_antigravity_runtime`, `Runtime_antigravity*`)을 지운다. hard cut 이다. 옛 설정을 읽는 변환기는 만들지 않는다.
   - 운영 설정: `antigravity_61706117.*` 후보를 쓰는 레인 2개와 그 레인을 쓰는 Keeper 6명을 `antigravity_acp.*` 후보로 옮긴다.
   - agent_core, 다른 ACP driver(Kimi Code, Mistral Vibe, Muse Code)는 바꾸지 않는다.
@@ -184,10 +184,10 @@ ACP 만의 크기 계산을 따로 두지 않는다. Agent Core 레인이 이미
 
 | 부품 | 내용 |
 |---|---|
-| 한도 | `Runtime_acp_client.antigravity_message_max_bytes` = 191,579. `agy` 가 남기는 192,000 바이트에서 감싸는 부분 420(앞 15, 뒤 405: 잰 값 중 가장 큰 것)과 1 을 뺐다. 이 크기 이하면 단계가 191,999 바이트를 넘지 않아 아무것도 잘리지 않는다. |
+| 한도 | `Runtime_acp_protocol.antigravity_message_max_bytes` = 191,579. `agy` 가 남기는 192,000 바이트에서 감싸는 부분 420(앞 15, 뒤 405: 잰 값 중 가장 큰 것)과 1 을 뺐다. 이 크기 이하면 단계가 191,999 바이트를 넘지 않아 아무것도 잘리지 않는다. |
 | 재는 것 | MASC 가 보내는 메시지 하나의 바이트 수. CLI 는 stdin 에 쓰는 프롬프트 전체다. ACP 는 `session/prompt` 한 번에 실린 text 블록의 합이다. |
 | 거절하는 곳 | CLI: `Runtime_antigravity.validate_turn`. 프로세스를 띄우기 전이다. ACP: `Runtime_acp_client.validate_prompt_blocks`. `session/prompt` 를 보내기 전이다. 둘 다 `Message_over_client_limit { message_bytes; max_bytes }` 로 거절한다. |
-| 적용 범위 | ACP driver profile 의 새 칸 `message_limit`. Antigravity 는 `Keeps_messages_through { max_bytes }` 다. Kimi Code, Mistral Vibe, Muse Code 는 `Message_limit_not_measured` 다. 재지 않은 호스트는 거절하지 않는다. 두 driver 모두 `Runtime_acp_client.check_message_bytes` 로 잰다. CLI driver 는 ACP profile 의 Antigravity 값을 읽는다. |
+| 적용 범위 | ACP driver profile 의 새 칸 `message_limit`. Antigravity 는 `Keeps_messages_through { max_bytes }` 다. Kimi Code, Mistral Vibe, Muse Code 는 `Message_limit_not_measured` 다. 재지 않은 호스트는 거절하지 않는다. 두 driver 모두 `Runtime_acp_protocol.check_message_bytes` 로 잰다. CLI driver 는 ACP profile 의 Antigravity 값을 읽는다. |
 
 왜 토큰이 아니라 바이트인가:
 - `agy` 는 모델과 tokenizer 가 보기 전에 바이트로 자른다.

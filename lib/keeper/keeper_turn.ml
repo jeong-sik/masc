@@ -75,7 +75,7 @@ let direct_owner_conversation
       ~(config : Workspace.config)
       ~(meta : keeper_meta)
       ~direct_message
-      ~(operation_start : Keeper_turn_driver.operation_start)
+      ~(operation_start : Keeper_lane_walk.operation_start)
   : Keeper_world_observation_message_scope.recent_direct_line list
   =
   let direct_reply = Keeper_invocation_contract.direct_message_direct_reply direct_message in
@@ -193,7 +193,7 @@ let resolve_direct_turn_runtime_id ~meta ~resume_lane ~gate_resume =
   | Some checkpoint -> Ok checkpoint.runtime_id
   | None -> match resume_lane with
     | None -> resolve_turn_runtime_id meta
-    | Some lane -> Ok (Keeper_turn_driver.resumed_head lane)
+    | Some lane -> Ok (Keeper_walk_order.resumed_head lane)
 
 (* A failed official-client Gate continuation cannot be suspended again: its
    lane returns no checkpoint and its session is no longer settled. It ends
@@ -598,10 +598,10 @@ let run_keeper_invocation_turn_admitted_inner
          when the turn fails before it saves anything. A runtime retry's
          checkpoint was checked and saved by its [load] above; a native,
          Gate or official checkpoint continuation has no way back. *)
-      let operation_start : Keeper_turn_driver.operation_start =
+      let operation_start : Keeper_lane_walk.operation_start =
         match native_resume, direct_resume with
         | None, None ->
-          Keeper_turn_driver.From_admitted_input
+          Keeper_lane_walk.From_admitted_input
             { on_input_restart =
                 (fun () ->
                   let admitted =
@@ -610,10 +610,10 @@ let run_keeper_invocation_turn_admitted_inner
                   admitted)
             }
         | None, Some (Keeper_agent_run.Runtime_continuation _) ->
-          Keeper_turn_driver.From_runtime_retry
+          Keeper_lane_walk.From_runtime_retry
         | Some _, (None | Some _)
         | None, Some (Keeper_agent_run.Checkpoint_continuation _ | Keeper_agent_run.Gate_continuation _) ->
-          Keeper_turn_driver.From_other_continuation in
+          Keeper_lane_walk.From_other_continuation in
       let person_caller = source.person_caller in
       let connector_recall () =
         match continuation_channel, native_resume, direct_resume,
@@ -718,7 +718,7 @@ let run_keeper_invocation_turn_admitted_inner
          a-turn-that-read-others-text-asks-before-acting-outward §3.5). *)
       let record_writers =
         match operation_start with
-        | Keeper_turn_driver.From_admitted_input _ -> Keeper_tool_entry.record_turn_writers
+        | Keeper_lane_walk.From_admitted_input _ -> Keeper_tool_entry.record_turn_writers
         | From_runtime_retry | From_other_continuation ->
           Keeper_tool_entry.record_continuation_writers
       in
@@ -973,8 +973,8 @@ let run_keeper_invocation_turn_admitted_inner
                                       ?model_choice
                                       ?deferred_runtime_lane:resume_lane
                                       ~runtime_retry_deferral:
-                                        { Keeper_turn_driver.continuation =
-                                            Keeper_turn_driver.Resume_operation_checkpoint
+                                        { Keeper_lane_walk.continuation =
+                                            Keeper_lane_walk.Resume_operation_checkpoint
                                               { operation_id
                                               ; start = operation_start
                                               }

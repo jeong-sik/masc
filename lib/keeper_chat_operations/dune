@@ -17,6 +17,19 @@
   keeper_chat_operation_schema
   keeper_chat_operation_statement
   keeper_chat_operation_store
+  keeper_chat_execution_record
+  keeper_chat_operation_queue
+  keeper_chat_input_checkpoint
+  keeper_chat_input_wait
+  keeper_chat_retry_wait
+  keeper_chat_receipts
+  keeper_chat_checkpoint_wait
+  keeper_chat_preparation_wait
+  keeper_chat_gate_wait
+  keeper_chat_native_call
+  keeper_chat_operation_settlement
+  keeper_chat_request_history
+  keeper_chat_operation_inspection
   keeper_chat_operation_stored_row
   keeper_chat_request_index
   keeper_native_call

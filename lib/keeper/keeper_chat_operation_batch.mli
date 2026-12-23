@@ -2,7 +2,7 @@
     reply destination and per-turn instructions agree. The normal queue batches
     only a contiguous compatible prefix, so another conversation remains ahead
     of messages admitted after it. The store excludes continuations. *)
-val select : Keeper_chat_operation_store.batch_selector
+val select : Keeper_chat_operation_queue.batch_selector
 
 val member_blocks : message:string -> user_blocks:Keeper_multimodal_input.user_input_block list ->
   Keeper_multimodal_input.user_input_block list

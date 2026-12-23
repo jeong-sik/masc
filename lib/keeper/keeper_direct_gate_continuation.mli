@@ -8,12 +8,12 @@ val source_reference : admission -> Keeper_checkpoint_ref.t option
 val load : config:Workspace.config -> meta:Keeper_meta_contract.keeper_meta ->
   operation_id:Keeper_chat_operation.Operation_id.t -> session_dir:string ->
   (admission option, string) result
-val runtime_lane : admission -> Keeper_turn_driver.deferred_runtime_lane option
+val runtime_lane : admission -> Keeper_walk_order.deferred_runtime_lane option
 type yield_source =
   | Captured_agent_core of Keeper_turn_history.snapshot
   | Returned_agent_core of Keeper_turn_history.t
   | Returned_official_client of { settled_session : Keeper_official_client_session_store.t; frame : Keeper_repetition_snapshot.t }
-val suspend : source:(yield_source, string) result -> ?runtime_lane:Keeper_turn_driver.deferred_runtime_lane -> config:Workspace.config -> keeper_name:string ->
+val suspend : source:(yield_source, string) result -> ?runtime_lane:Keeper_walk_order.deferred_runtime_lane -> config:Workspace.config -> keeper_name:string ->
   operation_id:Keeper_chat_operation.Operation_id.t -> session_dir:string -> session_id:string ->
   approval_ids:string list -> unit -> (bool, string) result
 val reconcile : config:Workspace.config -> meta:Keeper_meta_contract.keeper_meta -> (unit, string) result
@@ -72,5 +72,5 @@ val finish_run : config:Workspace.config -> keeper_name:string ->
 
 module For_testing : sig
   val resume_runtime_lane : keeper_name:string -> Keeper_semantic_execution.runtime_retry ->
-    (Keeper_turn_driver.deferred_runtime_lane, string) result
+    (Keeper_walk_order.deferred_runtime_lane, string) result
 end

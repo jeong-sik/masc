@@ -1669,7 +1669,7 @@ let test_owner_inventory_stopping_completes_the_cycle () =
   check string "owner stopping ends the cycle without a turn" "without_turn"
     (name
        (status
-          (Keeper_owner_registry.Command_rejected Keeper_owner.Owner_stopping)));
+          (Keeper_owner_registry.Command_rejected Keeper_owner_error.Owner_stopping)));
   check string "owner not found is an owner rejection" "owner_rejected"
     (name
        (status
@@ -1677,7 +1677,7 @@ let test_owner_inventory_stopping_completes_the_cycle () =
              (Keeper_owner_registry.Owner_not_found "keeper-a"))));
   check string "owner closed is an owner rejection" "owner_rejected"
     (name
-       (status (Keeper_owner_registry.Command_rejected Keeper_owner.Owner_closed)))
+       (status (Keeper_owner_registry.Command_rejected Keeper_owner_error.Owner_closed)))
 ;;
 
 let test_owner_inventory_stopping_refreshes_work_heartbeat () =
@@ -2224,7 +2224,7 @@ let test_a_reaction_that_left_its_batch_sleeps_to_the_boundary () =
     ; "no turn", L.Turn_cycle_without_turn, false
     ; "lifecycle blocked", L.Turn_cycle_lifecycle_blocked, false
     ; "owner rejected", L.Turn_cycle_owner_rejected, false
-    ; "owner busy", L.Turn_cycle_busy Keeper_owner.Admission_paused, false
+    ; "owner busy", L.Turn_cycle_busy Keeper_turn_slot.Admission_paused, false
     ; "rested", L.Turn_cycle_rested, false
     ]
   in

@@ -2,7 +2,8 @@ open Alcotest
 open Masc
 module T = Agent_core.Types
 module Host = Keeper_official_client_host
-module Choice = Keeper_turn_driver_try_provider
+module Keeper_turn_continuity = Keeper_turn_continuity
+module Keeper_carried_range = Keeper_carried_range
 
 (* History in these fixtures holds media by reference; every agent, runtime
    config and projector here reads the bytes back from this store. *)
@@ -45,7 +46,7 @@ let current = command 'c'
 let raw_history = raw_seed @ [text T.User "Use the earlier commands."] @ exchange "current" current
 let completed_before = snd (Runtime_model_input_tail_window.annotate raw_seed)
 let turn_start = Keeper_carried_front.Turn_boundary {end_atom=completed_before}
-let progress = Choice.Covered {Choice.end_atom=1; working_state=None}
+let progress = Keeper_turn_continuity.Covered {Keeper_turn_continuity.end_atom=1; working_state=None}
 let measure = Host.measure_message_bytes
 let size messages = List.fold_left (fun sum message -> sum+measure message) 0 messages
 
@@ -177,8 +178,8 @@ let test_storage_failure_restores_raw_and_recuts_to_actual_capacity () = with_ba
    opens. Its working state is as large as alpha's command: beside beta's
    raw command it does not fit a capacity the stored arguments fit. *)
 let summarized =
-  Choice.Covered
-    { Choice.end_atom = snd (Runtime_model_input_tail_window.annotate (List.take 3 raw_seed))
+  Keeper_turn_continuity.Covered
+    { Keeper_turn_continuity.end_atom = snd (Runtime_model_input_tail_window.annotate (List.take 3 raw_seed))
     ; working_state = Some (String.make (String.length (Yojson.Safe.to_string alpha)) 's') }
 
 let test_failed_materialization_repeats_summary_choice_without_displacing_atoms () = with_base @@ fun good_base ->
@@ -217,7 +218,7 @@ let is_marker body = match Tool_output.decode_from_agent_core body with
   | Tool_output.Not_marker | Tool_output.Invalid_marker _ -> false
 
 let test_finished_turn_results_leave_as_markers_from_the_floor () = with_base @@ fun base ->
-  let floor = Choice.aged_result_min_bytes in
+  let floor = Keeper_carried_range.aged_result_min_bytes in
   let seed = text T.User "The Librarian read this."
              :: (result_exchange "below" (floor-1) @ result_exchange "at" floor) in
   let history = seed @ [text T.User "Go on."] @ result_exchange "now" (floor*2) in

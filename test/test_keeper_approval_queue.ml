@@ -3065,24 +3065,26 @@ let test_rejection_leaves_the_store_once_its_wake_was_delivered () =
    resumes; a missing one fails that operation and stops the Keeper's other
    Gate waits. *)
 let defer_direct_gate_on ~base_path ~keeper_name ~approval_id =
-  let module Store = Keeper_chat_operation_store in
+  let module Keeper_chat_operation_queue = Keeper_chat_operation_queue in
+  let module Keeper_chat_gate_wait = Keeper_chat_gate_wait in
+  let module Keeper_chat_operation_store = Keeper_chat_operation_store in
   let module Execution = Keeper_semantic_execution in
   let module Operation = Keeper_chat_operation in
   let string_ok = function Ok value -> value | Error detail -> Alcotest.fail detail in
   let store_ok = function
     | Ok value -> value
-    | Error error -> Alcotest.fail (Store.error_to_string error)
+    | Error error -> Alcotest.fail (Keeper_chat_operation_store.error_to_string error)
   in
   let path =
-    Store.path_for_keeper
+    Keeper_chat_operation_store.path_for_keeper
       ~keepers_runtime_dir:
         (Masc.Workspace.keepers_runtime_dir (Masc.Workspace.default_config base_path))
       ~keeper_name
   in
   ensure_dir (Filename.dirname path);
-  let store = Store.open_or_create ~path |> store_ok in
+  let store = Keeper_chat_operation_store.open_or_create ~path |> store_ok in
   Fun.protect
-    ~finally:(fun () -> Store.close store |> store_ok)
+    ~finally:(fun () -> Keeper_chat_operation_store.close store |> store_ok)
     (fun () ->
        let operation_id = Operation.Operation_id.of_string "gate-wait-op" |> string_ok in
        let input =
@@ -3091,7 +3093,7 @@ let defer_direct_gate_on ~base_path ~keeper_name ~approval_id =
          | Error _ -> Alcotest.fail "invalid canonical input fixture"
        in
        ignore
-         (Store.submit
+         (Keeper_chat_operation_queue.submit
             store
             ~now:10.
             ~operation_id
@@ -3099,7 +3101,7 @@ let defer_direct_gate_on ~base_path ~keeper_name ~approval_id =
             ~input
           |> store_ok);
        let operation =
-         match Store.claim_next store ~now:11. |> store_ok with
+         match Keeper_chat_operation_queue.claim_next store ~now:11. |> store_ok with
          | Some operation -> operation
          | None -> Alcotest.fail "gate operation was not queued"
        in
@@ -3128,7 +3130,7 @@ let defer_direct_gate_on ~base_path ~keeper_name ~approval_id =
          |> string_ok
        in
        ignore
-         (Store.defer_direct_gate
+         (Keeper_chat_gate_wait.defer_direct_gate
             store
             ~now:12.
             ~operation_id

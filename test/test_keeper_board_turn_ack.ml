@@ -227,11 +227,11 @@ data: [DONE]
   (* A later phase holds a chat turn in the slot: each queued hold is taken
      by the next chat the Owner starts. *)
   let holds = Queue.create () in
-  let operation_runner : Keeper_owner.operation_runner =
+  let operation_runner : Keeper_operation_runner.operation_runner =
     { ready = (fun ~keeper_name:_ -> true)
     ; execute =
         (fun ~sw:_ ~keeper_name:_ ~claim ->
-          let operation = claim () |> get Keeper_owner.error_to_string in
+          let operation = claim () |> get Keeper_owner_error.error_to_string in
           let operation = match operation with
             | Some operation -> operation
             | None -> failwith "queued chat was not claimable" in
@@ -240,7 +240,7 @@ data: [DONE]
              Eio.Promise.resolve signal_held ();
              Eio.Promise.await release_held
            | None -> ignore (Eio.Promise.try_resolve signal_chat_started operation.operation_id));
-          Keeper_owner.Operation_succeeded { outcome_ref = "chat-after-board" })
+          Keeper_operation_runner.Operation_succeeded { outcome_ref = "chat-after-board" })
     ; on_execution_settled =
         (fun ~keeper_name:_ ~claimed_operation_id:_ ~operations:_ ~execution:_ -> ())
     ; on_interrupted_by_restart = (fun ~keeper_name:_ ~operations:_ -> ()); on_queued_operation_cancelled = (fun ~keeper_name:_ ~operations:_ -> ())

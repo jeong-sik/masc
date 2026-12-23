@@ -26,7 +26,7 @@ val select :
     answers [true] for, in the order of the step list. Never [Ok []]. *)
 
 val outcome_of_admission :
-  ( [< `Ran of ('report option, string) result | `Busy of Keeper_owner.autonomous_block ]
+  ( [< `Ran of ('report option, string) result | `Busy of Keeper_turn_slot.autonomous_block ]
     , Keeper_owner_registry.command_error )
     result ->
   'report Keeper_cleanup_status.outcome

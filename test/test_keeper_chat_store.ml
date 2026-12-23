@@ -927,7 +927,7 @@ let test_direct_owner_context_excludes_connector_turns () =
         |> Result.get_ok |> ignore;
         let context ?(input_operations = [ operation_id, "current request" ]) ?(user_blocks = [])
             ?(operation_start =
-              Masc.Keeper_turn_driver.From_admitted_input { on_input_restart = (fun () -> false) })
+              Masc.Keeper_lane_walk.From_admitted_input { on_input_restart = (fun () -> false) })
             ~direct_reply ~channel () =
           let direct_message =
             Masc.Keeper_invocation_contract.direct_message
@@ -982,7 +982,7 @@ let test_direct_owner_context_excludes_connector_turns () =
           (fun operation_start ->
              let resumed = context ~operation_start ~direct_reply:true ~channel:"" () in
              check_contains ~name:"keep original request on resume" ~needle:"current request" resumed)
-          [ Masc.Keeper_turn_driver.From_runtime_retry; From_other_continuation ];
+          [ Masc.Keeper_lane_walk.From_runtime_retry; From_other_continuation ];
         Alcotest.(check bool) "owner direct receives recent transcript" true
           (String_util.contains_substring
              owner_context

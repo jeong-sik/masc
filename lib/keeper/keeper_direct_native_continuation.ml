@@ -166,7 +166,7 @@ let reconcile_terminal binding (call : Native.t) =
    outside Store transactions and registry locks. It never asks this Owner's
    mailbox to answer its own startup recovery command. *)
 let journal_terminal ~runtime ~base_path ~keeper_name ~session_root
-    (observed : Keeper_chat_operation_store.restart_native_call) =
+    (observed : Keeper_chat_operation_settlement.restart_native_call) =
   let call = observed.call in
   let session_id = Keeper_id.Trace_id.to_string call.seed_checkpoint.trace_id in
   let binding : binding =

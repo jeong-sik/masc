@@ -1089,8 +1089,8 @@ let with_shutdown_reservation ~base_path ~keeper_name f =
        ~keeper_name
        ~operation_id
    with
-   | Ok (Keeper_owner.Shutdown_reserved _) -> ()
-   | Ok (Keeper_owner.Shutdown_already_reserved _) ->
+   | Ok (Keeper_turn_slot.Shutdown_reserved _) -> ()
+   | Ok (Keeper_turn_slot.Shutdown_already_reserved _) ->
      Alcotest.fail "fresh transfer fixture already had a shutdown reservation"
    | Error error ->
      Alcotest.fail (Keeper_owner_registry.command_error_to_string error));
@@ -1102,9 +1102,9 @@ let with_shutdown_reservation ~base_path ~keeper_name f =
           ~keeper_name
           ~operation_id
       with
-      | Ok Keeper_owner.Shutdown_rolled_back -> ()
-      | Ok Keeper_owner.Shutdown_not_reserved
-      | Ok (Keeper_owner.Shutdown_reserved_by_other _) ->
+      | Ok Keeper_turn_slot.Shutdown_rolled_back -> ()
+      | Ok Keeper_turn_slot.Shutdown_not_reserved
+      | Ok (Keeper_turn_slot.Shutdown_reserved_by_other _) ->
         Alcotest.fail "transfer fixture did not own its shutdown reservation"
       | Error error ->
         Alcotest.fail (Keeper_owner_registry.command_error_to_string error))
@@ -1154,7 +1154,7 @@ let test_source_shutdown_fences_transfer_before_receipt () =
    | Error
        { cause =
            Transaction.Admission_busy
-             (Keeper_owner.Shutdown_requested actual)
+             (Keeper_turn_slot.Shutdown_requested actual)
        ; reservation_release = None
        }
      when Keeper_shutdown_types.Operation_id.equal actual operation_id -> ()

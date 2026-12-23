@@ -1116,7 +1116,9 @@ let arguments_obey_each_provider_wire_bound () = with_demotion_store @@ fun stor
 
 (* Exercise the Keeper safety wrapper with provenance minted by the actual
    Anthropic producer, real stored references, and the final provider wire. *)
-module Signed_provider = Masc.Keeper_turn_driver_try_provider
+module Keeper_carried_range = Masc.Keeper_carried_range
+module Keeper_request_view = Masc.Keeper_request_view
+module Keeper_turn_driver_try_provider = Masc.Keeper_turn_driver_try_provider
 
 let signed_argument_config () =
   let open Agent_core.Llm_provider in
@@ -1190,7 +1192,7 @@ let signed_argument_result ?frozen_arguments ?materialize ?current_turn_results 
     | Some materialize -> materialize
     | None -> fun ~pending projected ->
       (Demotion.materialize ~store ~addresses ~pending projected).messages in
-  Signed_provider.For_testing.request_view
+  Keeper_turn_driver_try_provider.For_testing.request_view
     ~prepare_request_media
     ~to_wire:(Agent_core.History.to_wire_message (Agent_core.History.Memory_store.create ()))
     ?completed_arguments ?finished_turn_results
@@ -1201,7 +1203,7 @@ let signed_argument_result ?frozen_arguments ?materialize ?current_turn_results 
       ; source = Masc.Keeper_carried_front.Ledger })
     ~accepted:None ~history_digest_at:(Window.atom_opening_digest messages)
     ~current_turn_results:(Option.value current_turn_results
-      ~default:(Signed_provider.Current_turn_demoted { refused_atom_count = atom_count }))
+      ~default:(Keeper_carried_range.Current_turn_demoted { refused_atom_count = atom_count }))
     ~base_path
     ~turn_boundary:(Masc.Keeper_carried_front.Turn_boundary {end_atom = atom_count})
     ~materialize
@@ -1262,12 +1264,12 @@ let signed_call_keeps_its_own_arguments () = with_signed_argument_store @@ fun ~
   let views =
     [ signed_argument_view ~base_path ~store ~config source
     ; signed_argument_view
-        ~current_turn_results:Signed_provider.Current_turn_verbatim
-        ~finished_turn_results:Signed_provider.Finished_turns_as_markers
+        ~current_turn_results:Keeper_carried_range.Current_turn_verbatim
+        ~finished_turn_results:Keeper_carried_range.Finished_turns_as_markers
         ~base_path ~store ~config source
     ]
   in
-  List.iter (fun (view : Signed_provider.request_view) ->
+  List.iter (fun (view : Keeper_request_view.request_view) ->
     Alcotest.(check bool) "changing the signed message forces argument protection" true
       view.argument_prefix_protected;
     let inputs = assert_signed_argument_wire ~config ~reasoning_index:1 view.carried in
@@ -1930,10 +1932,12 @@ let projection_reuses_candidate_measurements () =
    refused again. After a size refusal the compositions demote every tool
    result the refused request carried, and the same candidate is asked once
    more. *)
-module Try_provider = Masc.Keeper_turn_driver_try_provider
+module Keeper_carried_range = Masc.Keeper_carried_range
+module Keeper_size_refusal_ladder = Masc.Keeper_size_refusal_ladder
+module Keeper_turn_driver_try_provider = Masc.Keeper_turn_driver_try_provider
 
 let demoted_after_refusal messages =
-  Try_provider.Current_turn_demoted
+  Keeper_carried_range.Current_turn_demoted
     { refused_atom_count = snd (Window.annotate messages) }
 ;;
 
@@ -1947,7 +1951,7 @@ let compose ~base_path ~front ~current_turn_results ~turn_end messages =
     | Some digest -> digest
     | None -> Alcotest.fail "the front is an atom of the history"
   in
-  Try_provider.For_testing.compose_carried_model_input
+  Keeper_turn_driver_try_provider.For_testing.compose_carried_model_input
     ~measure_message_bytes
     ~measure_wire_bytes:stored_wire_bytes
     ~accepted:None ~front:
@@ -1970,9 +1974,9 @@ let bytes_of messages =
 (* What the refusal path asks of the refused range: would demoting its tool
    results change it. *)
 let demotion_after_refusal ~base_path ~front ~turn_end messages =
-  Try_provider.For_testing.current_turn_demotion
+  Keeper_turn_driver_try_provider.For_testing.current_turn_demotion
     ~refused:
-      (compose ~base_path ~front ~current_turn_results:Try_provider.Current_turn_verbatim
+      (compose ~base_path ~front ~current_turn_results:Keeper_carried_range.Current_turn_verbatim
          ~turn_end messages)
     ~demoted:
       (compose ~base_path ~front ~current_turn_results:(demoted_after_refusal messages)
@@ -2018,17 +2022,17 @@ let oversized_newest_atom_is_demoted_after_refusal () =
   Alcotest.(check int)
     "each of the newest atom's results is demoted"
     (List.length newest_bodies)
-    (List.length composed.Try_provider.planned.Demotion.pending);
+    (List.length composed.Keeper_carried_range.planned.Demotion.pending);
   Alcotest.(check int)
     "the denominator is still the whole history"
     3
-    composed.Try_provider.history_atom_count;
+    composed.Keeper_carried_range.history_atom_count;
   let outcome =
     Demotion.materialize
       ~store
       ~addresses:(Demotion.create_address_memo ())
-      ~pending:composed.Try_provider.planned.Demotion.pending
-      composed.Try_provider.projection.Window.messages
+      ~pending:composed.Keeper_carried_range.planned.Demotion.pending
+      composed.Keeper_carried_range.projection.Window.messages
   in
   Alcotest.(check int) "a healthy store reverts nothing" 0 outcome.Demotion.reverted;
   let transmitted = markers outcome.Demotion.messages in
@@ -2056,20 +2060,20 @@ let an_ordinary_composition_demotes_nothing () =
   in
   let composed =
     compose ~base_path:(Filename.temp_dir "demote" "") ~front:2
-      ~current_turn_results:Try_provider.Current_turn_verbatim ~turn_end messages
+      ~current_turn_results:Keeper_carried_range.Current_turn_verbatim ~turn_end messages
   in
   Alcotest.(check int) "nothing is demoted" 0
-    (List.length composed.Try_provider.planned.Demotion.pending);
+    (List.length composed.Keeper_carried_range.planned.Demotion.pending);
   (* A range that starts mid-history goes out with the window's synthetic
      preamble in front of it, so the request is the newest atom verbatim plus
      that one message — not the atom's bytes alone. *)
-  let projected = composed.Try_provider.projection.Window.messages in
+  let projected = composed.Keeper_carried_range.projection.Window.messages in
   let newest = List.filter (fun m -> not (List.mem m earlier)) messages in
   let preamble = List.filter (fun m -> not (List.mem m newest)) projected in
   Alcotest.(check int) "one preamble rides with the range"
     (List.length newest + 1) (List.length projected);
   Alcotest.(check int) "the newest atom goes whole beside the preamble"
-    (newest_bytes + bytes_of preamble) composed.Try_provider.transmitted_bytes
+    (newest_bytes + bytes_of preamble) composed.Keeper_carried_range.transmitted_bytes
 ;;
 
 (* A refused atom with nothing demotable in it gives the resend nothing to
@@ -2085,11 +2089,11 @@ let an_atom_without_demotable_body_demotes_nothing () =
       ~turn_end:1 messages
   in
   Alcotest.(check int) "and a demoting composition plans nothing" 0
-    (List.length composed.Try_provider.planned.Demotion.pending);
+    (List.length composed.Keeper_carried_range.planned.Demotion.pending);
   Alcotest.(check int)
     "the newest atom is what is transmitted"
     (List.length newest + 1 (* the preamble: the kept head is an assistant *))
-    (List.length composed.Try_provider.projection.Window.messages)
+    (List.length composed.Keeper_carried_range.projection.Window.messages)
 ;;
 
 (* Without a blob store there is nothing a marker could reference. *)
@@ -2102,7 +2106,7 @@ let demotion_after_refusal_requires_a_blob_store () =
       ~turn_end:2 messages
   in
   Alcotest.(check int) "nothing is planned without a store" 0
-    (List.length composed.Try_provider.planned.Demotion.pending)
+    (List.length composed.Keeper_carried_range.planned.Demotion.pending)
 ;;
 
 (* A provider that refuses any request carrying more than [window] bytes,
@@ -2112,13 +2116,13 @@ let demotion_after_refusal_requires_a_blob_store () =
    the resend composes under that decision. [window] is the fake provider's
    limit, not anything masc measures. *)
 type sent =
-  { mutable compositions : Try_provider.composed list
+  { mutable compositions : Keeper_carried_range.composed list
   ; mutable demoted_through : int list
   }
 
 let drive ?(gate = fun () -> true) ?(refuse_resend = false) ~base_path ~front ~turn_end
       ~window messages =
-  let results = ref Try_provider.Current_turn_verbatim in
+  let results = ref Keeper_carried_range.Current_turn_verbatim in
   let sent = { compositions = []; demoted_through = [] } in
   let overflow =
     Agent_core.Error.Api
@@ -2130,17 +2134,17 @@ let drive ?(gate = fun () -> true) ?(refuse_resend = false) ~base_path ~front ~t
     in
     sent.compositions <- composed :: sent.compositions;
     let refused_after_demotion = refuse_resend && List.length sent.compositions > 1 in
-    if composed.Try_provider.transmitted_bytes > window || refused_after_demotion
+    if composed.Keeper_carried_range.transmitted_bytes > window || refused_after_demotion
     then Error overflow
     else Ok composed
   in
   let outcome =
-    Try_provider.current_turn_demotion_sequence
+    Keeper_size_refusal_ladder.current_turn_demotion_sequence
       ~same_run_retry_authorized:gate
       ~demotable:(fun () -> demotion_after_refusal ~base_path ~front ~turn_end messages)
       ~demote:(fun _error ~refused_atom_count ->
         sent.demoted_through <- refused_atom_count :: sent.demoted_through;
-        results := Try_provider.Current_turn_demoted { refused_atom_count })
+        results := Keeper_carried_range.Current_turn_demoted { refused_atom_count })
       ~first:attempt
       ~resend:attempt
       ()
@@ -2166,19 +2170,19 @@ let a_refused_turn_resends_its_results_as_markers_once () =
   (match List.rev sent.compositions with
    | [ refused; resent ] ->
      Alcotest.(check int) "the refused request carried the current turn verbatim" 0
-       (List.length refused.Try_provider.planned.Demotion.pending);
+       (List.length refused.Keeper_carried_range.planned.Demotion.pending);
      Alcotest.(check bool) "the refused request was over the window" true
-       (refused.Try_provider.transmitted_bytes > window);
+       (refused.Keeper_carried_range.transmitted_bytes > window);
      Alcotest.(check int) "the range is not narrowed"
-       refused.Try_provider.projection.Window.dropped_atoms
-       resent.Try_provider.projection.Window.dropped_atoms;
+       refused.Keeper_carried_range.projection.Window.dropped_atoms
+       resent.Keeper_carried_range.projection.Window.dropped_atoms;
      (* The earlier turns' bodies are too small for a marker to shorten, so
         every planned demotion is one of this turn's results. *)
      Alcotest.(check int) "every current-turn result goes as a marker"
        (List.length newest_bodies)
-       (List.length resent.Try_provider.planned.Demotion.pending);
+       (List.length resent.Keeper_carried_range.planned.Demotion.pending);
      Alcotest.(check bool) "the resend fits the window" true
-       (resent.Try_provider.transmitted_bytes <= window)
+       (resent.Keeper_carried_range.transmitted_bytes <= window)
    | _ -> Alcotest.fail "two compositions");
   match outcome with
   | Ok accepted ->
@@ -2187,8 +2191,8 @@ let a_refused_turn_resends_its_results_as_markers_once () =
         (Demotion.materialize
            ~store:(Tool_blob_store.create ~base_path)
            ~addresses:(Demotion.create_address_memo ())
-           ~pending:accepted.Try_provider.planned.Demotion.pending
-           accepted.Try_provider.projection.Window.messages)
+           ~pending:accepted.Keeper_carried_range.planned.Demotion.pending
+           accepted.Keeper_carried_range.projection.Window.messages)
           .Demotion.messages
     in
     Alcotest.(check int) "the accepted request names each current-turn body by marker"
@@ -2227,7 +2231,7 @@ let no_resend_after_a_checkpoint_or_another_error () =
   Alcotest.(check int) "asked once after a durable checkpoint" 1 (List.length sent.compositions);
   let asked = ref 0 in
   let rate_limited =
-    Try_provider.current_turn_demotion_sequence
+    Keeper_size_refusal_ladder.current_turn_demotion_sequence
       ~same_run_retry_authorized:(fun () -> true)
       ~demotable:(fun () -> Some 3)
       ~demote:(fun _ ~refused_atom_count:_ -> Alcotest.fail "a rate limit demoted")
@@ -2255,7 +2259,7 @@ let compose_from_the_oldest_atom ?completed_arguments ?finished_turn_results ?im
       ?same_turn_result_as_pointer
       ?(measure_wire_bytes = stored_wire_bytes) ~base_path ~current_turn_results ~turn_boundary
       messages =
-  Try_provider.For_testing.compose_carried_model_input
+  Keeper_turn_driver_try_provider.For_testing.compose_carried_model_input
     ?completed_arguments
     ?finished_turn_results
     ?images
@@ -2282,10 +2286,10 @@ let letter i = Char.chr (Char.code 'a' + i)
    whose last request sent nothing as a marker. The turn boundary, or the
    refusal, decides the same way in both. *)
 let with_and_without_a_window_that_stays
-      (test : ?held_window:Try_provider.held_window -> unit -> unit) () =
+      (test : ?held_window:Keeper_carried_range.held_window -> unit -> unit) () =
   test ();
   test
-    ~held_window:{ Try_provider.window_opened_at = 0; markers_before = 0; working_state = None }
+    ~held_window:{ Keeper_carried_range.window_opened_at = 0; markers_before = 0; working_state = None }
     ()
 ;;
 
@@ -2296,7 +2300,7 @@ let with_and_without_a_window_that_stays
 let a_refusal_demotes_every_result_it_carried ?held_window () =
   let under_the_floor = String.make 1_000 'g' in
   Alcotest.(check bool) "one earlier body is under the finished-turn floor" true
-    (String.length under_the_floor < Try_provider.For_testing.aged_result_min_bytes);
+    (String.length under_the_floor < Keeper_turn_driver_try_provider.For_testing.aged_result_min_bytes);
   let earlier_bodies =
     [ String.make 20_000 'e'; String.make 21_000 'f'; under_the_floor ]
   in
@@ -2314,13 +2318,13 @@ let a_refusal_demotes_every_result_it_carried ?held_window () =
     compose_with (Masc.Keeper_carried_front.Turn_boundary { end_atom = turn_start })
   in
   Alcotest.(check int) "the range still opens on the earlier turns" 0
-    composed.Try_provider.projection.Window.dropped_atoms;
+    composed.Keeper_carried_range.projection.Window.dropped_atoms;
   Alcotest.(check int) "the demotion reaches the refused request's end"
-    (snd (Window.annotate messages)) composed.Try_provider.demote_before;
+    (snd (Window.annotate messages)) composed.Keeper_carried_range.demote_before;
   Alcotest.(check int) "every result of the refused request is planned"
     (List.length earlier_bodies + List.length newest_bodies)
-    (List.length composed.Try_provider.planned.Demotion.pending);
-  let carried = markers composed.Try_provider.projection.Window.messages in
+    (List.length composed.Keeper_carried_range.planned.Demotion.pending);
+  let carried = markers composed.Keeper_carried_range.projection.Window.messages in
   List.iter
     (fun body ->
        Alcotest.(check bool) "an earlier-turn body leaves" false
@@ -2337,8 +2341,8 @@ let a_refusal_demotes_every_result_it_carried ?held_window () =
     compose_with (Masc.Keeper_carried_front.Turn_boundary_unknown { reason = "unreadable" })
   in
   Alcotest.(check int) "an unknown boundary plans the same demotions"
-    (List.length composed.Try_provider.planned.Demotion.pending)
-    (List.length unknown.Try_provider.planned.Demotion.pending)
+    (List.length composed.Keeper_carried_range.planned.Demotion.pending)
+    (List.length unknown.Keeper_carried_range.planned.Demotion.pending)
 ;;
 
 (* RFC-0363 §6 test 1 across a turn boundary: the next turn's first request
@@ -2357,7 +2361,7 @@ let a_sent_result_stays_as_sent_when_the_turn_boundary_moves () =
   let base_path = Filename.temp_dir "demote" "" in
   let compose_at messages ~completed_before =
     compose_from_the_oldest_atom ~base_path
-      ~current_turn_results:Try_provider.Current_turn_verbatim
+      ~current_turn_results:Keeper_carried_range.Current_turn_verbatim
       ~turn_boundary:(Masc.Keeper_carried_front.Turn_boundary { end_atom = completed_before })
       messages
   in
@@ -2370,11 +2374,11 @@ let a_sent_result_stays_as_sent_when_the_turn_boundary_moves () =
       ~completed_before:(Window.first_atom_at_or_after next_turn ~message_index:(List.length this_turn))
   in
   Alcotest.(check int) "the last request demoted nothing" 0
-    (List.length last.Try_provider.planned.Demotion.pending);
+    (List.length last.Keeper_carried_range.planned.Demotion.pending);
   Alcotest.(check int) "the next request demotes nothing" 0
-    (List.length next.Try_provider.planned.Demotion.pending);
-  let sent = last.Try_provider.projection.Window.messages in
-  let carried = next.Try_provider.projection.Window.messages in
+    (List.length next.Keeper_carried_range.planned.Demotion.pending);
+  let sent = last.Keeper_carried_range.projection.Window.messages in
+  let carried = next.Keeper_carried_range.projection.Window.messages in
   Alcotest.(check bool) "the next request opens with exactly what the last one sent" true
     (List.filteri (fun index _ -> index < List.length sent) carried = sent);
   Alcotest.(check int) "and carries the new atom after it"
@@ -2383,7 +2387,7 @@ let a_sent_result_stays_as_sent_when_the_turn_boundary_moves () =
 
 (* --- Results of turns that ended go as markers (RFC-tool-results-age-out-of-context) --- *)
 
-let as_markers = Try_provider.Finished_turns_as_markers
+let as_markers = Keeper_carried_range.Finished_turns_as_markers
 
 let finished_turns_through end_atom = Masc.Keeper_carried_front.Turn_boundary { end_atom }
 
@@ -2411,10 +2415,10 @@ let a_body_the_lane_does_not_send_asks_for_no_resend () =
       ~turn_boundary:(finished_turns_through 0) messages
   in
   let resend measure_wire_bytes =
-    Try_provider.For_testing.current_turn_demotion
-      ~refused:(compose ~measure_wire_bytes Try_provider.Current_turn_verbatim)
+    Keeper_turn_driver_try_provider.For_testing.current_turn_demotion
+      ~refused:(compose ~measure_wire_bytes Keeper_carried_range.Current_turn_verbatim)
       ~demoted:
-        (compose ~measure_wire_bytes (Try_provider.Current_turn_demoted { refused_atom_count }))
+        (compose ~measure_wire_bytes (Keeper_carried_range.Current_turn_demoted { refused_atom_count }))
   in
   Alcotest.(check (option int)) "anthropic: no resend" None (resend anthropic);
   Alcotest.(check (option int)) "the stored JSON would resend" (Some refused_atom_count)
@@ -2423,13 +2427,13 @@ let a_body_the_lane_does_not_send_asks_for_no_resend () =
 
 (* The composition's messages with their markers written to a store under
    [base_path], the way one provider attempt sends them. *)
-let materialized ~base_path (composed : Try_provider.composed) =
+let materialized ~base_path (composed : Keeper_carried_range.composed) =
   let outcome =
     Demotion.materialize
       ~store:(Tool_blob_store.create ~base_path)
       ~addresses:(Demotion.create_address_memo ())
-      ~pending:composed.Try_provider.planned.Demotion.pending
-      composed.Try_provider.projection.Window.messages
+      ~pending:composed.Keeper_carried_range.planned.Demotion.pending
+      composed.Keeper_carried_range.projection.Window.messages
   in
   Alcotest.(check int) "a healthy store reverts nothing" 0 outcome.Demotion.reverted;
   outcome.Demotion.messages
@@ -2493,22 +2497,22 @@ let a_repeat_in_the_running_turn_leaves_as_a_pointer () =
   let messages = turn_with_a_repeat () in
   let compose ?same_turn_result_as_pointer () =
     compose_from_the_oldest_atom ?same_turn_result_as_pointer ~base_path:""
-      ~current_turn_results:Try_provider.Current_turn_verbatim
+      ~current_turn_results:Keeper_carried_range.Current_turn_verbatim
       ~turn_boundary:(Masc.Keeper_carried_front.Turn_boundary { end_atom = 0 })
       messages
   in
   let off = compose () in
   Alcotest.(check (list string)) "no tool declares it: both results ride whole"
     [ repeated_body; repeated_body ]
-    (markers off.Try_provider.projection.Window.messages);
+    (markers off.Keeper_carried_range.projection.Window.messages);
   let on = compose ~same_turn_result_as_pointer:(String.equal repeated_tool) () in
   Alcotest.(check (list string)) "the first rides whole and the repeat points at it"
     [ repeated_body; pointer_to_the_first ]
-    (markers on.Try_provider.projection.Window.messages);
-  Alcotest.(check int) "the range opens where it did" off.Try_provider.projection.Window.dropped_atoms
-    on.Try_provider.projection.Window.dropped_atoms;
-  Alcotest.(check int) "the history has the same atoms" off.Try_provider.history_atom_count
-    on.Try_provider.history_atom_count
+    (markers on.Keeper_carried_range.projection.Window.messages);
+  Alcotest.(check int) "the range opens where it did" off.Keeper_carried_range.projection.Window.dropped_atoms
+    on.Keeper_carried_range.projection.Window.dropped_atoms;
+  Alcotest.(check int) "the history has the same atoms" off.Keeper_carried_range.history_atom_count
+    on.Keeper_carried_range.history_atom_count
 ;;
 
 let a_repeat_is_whole_when_its_original_atom_is_omitted () =
@@ -2516,21 +2520,21 @@ let a_repeat_is_whole_when_its_original_atom_is_omitted () =
   let first_result_atom = Window.first_atom_at_or_after messages ~message_index:1 in
   let second_result_atom = Window.first_atom_at_or_after messages ~message_index:3 in
   let compose ~first_atom ~dropped_current_turn_atoms =
-    Try_provider.For_testing.compose_carried_model_input
+    Keeper_turn_driver_try_provider.For_testing.compose_carried_model_input
       ~same_turn_result_as_pointer:(String.equal repeated_tool)
       ~dropped_current_turn_atoms
       ~measure_message_bytes
       ~measure_wire_bytes:stored_wire_bytes
       ~front:None ~accepted:None
       ~history_digest_at:(Window.atom_opening_digest messages)
-      ~current_turn_results:Try_provider.Current_turn_verbatim
+      ~current_turn_results:Keeper_carried_range.Current_turn_verbatim
       ~base_path:""
       ~turn_boundary:(Masc.Keeper_carried_front.Turn_boundary { end_atom = first_atom })
       messages
   in
   let check label composed =
     Alcotest.(check (list string)) label [ repeated_body ]
-      (markers composed.Try_provider.projection.Window.messages)
+      (markers composed.Keeper_carried_range.projection.Window.messages)
   in
   check "the carried range starts after the original result"
     (compose ~first_atom:second_result_atom ~dropped_current_turn_atoms:[]);
@@ -2547,14 +2551,14 @@ let a_pointer_stays_after_its_turn_ended () =
   let turn_start = Window.first_atom_at_or_after messages ~message_index:(List.length ended) in
   let base_path = Filename.temp_dir "demote" "" in
   let composed =
-    compose_from_the_oldest_atom ~finished_turn_results:Try_provider.Finished_turns_as_markers
+    compose_from_the_oldest_atom ~finished_turn_results:Keeper_carried_range.Finished_turns_as_markers
       ~same_turn_result_as_pointer:(String.equal repeated_tool) ~base_path
-      ~current_turn_results:Try_provider.Current_turn_verbatim
+      ~current_turn_results:Keeper_carried_range.Current_turn_verbatim
       ~turn_boundary:(Masc.Keeper_carried_front.Turn_boundary { end_atom = turn_start })
       messages
   in
   Alcotest.(check int) "only the first result is planned as a marker" 1
-    (List.length composed.Try_provider.planned.Demotion.pending);
+    (List.length composed.Keeper_carried_range.planned.Demotion.pending);
   match markers (materialized ~base_path composed) with
   | [ first; repeat ] ->
     (match Tool_output.decode_from_agent_core first with
@@ -2606,14 +2610,14 @@ let finished_turn_results_leave_as_markers ?held_window () =
   let composed =
     compose_from_the_oldest_atom ?held_window ~completed_arguments
       ~finished_turn_results:as_markers
-      ~base_path ~current_turn_results:Try_provider.Current_turn_verbatim
+      ~base_path ~current_turn_results:Keeper_carried_range.Current_turn_verbatim
       ~turn_boundary:(finished_turns_through turn_start) messages
   in
   Alcotest.(check int) "the demotion stops at the turn boundary" turn_start
-    composed.Try_provider.demote_before;
+    composed.Keeper_carried_range.demote_before;
   Alcotest.(check int) "each ended call's arguments and result are planned"
     (2 * List.length earlier_bodies)
-    (List.length composed.Try_provider.planned.Demotion.pending);
+    (List.length composed.Keeper_carried_range.planned.Demotion.pending);
   let sent = materialized ~base_path composed in
   let carried = markers sent in
   List.iter
@@ -2674,7 +2678,7 @@ let finished_turn_results_leave_as_markers ?held_window () =
   let later =
     compose_from_the_oldest_atom ?held_window ~completed_arguments
       ~finished_turn_results:as_markers
-      ~base_path ~current_turn_results:Try_provider.Current_turn_verbatim
+      ~base_path ~current_turn_results:Keeper_carried_range.Current_turn_verbatim
       ~turn_boundary:(finished_turns_through turn_start) later_messages
     |> materialized ~base_path
   in
@@ -2685,7 +2689,7 @@ let finished_turn_results_leave_as_markers ?held_window () =
 (* A result goes as a marker from [aged_result_min_bytes] on; a smaller one
    stays readable. *)
 let results_below_the_floor_stay_in_the_prompt () =
-  let floor = Try_provider.For_testing.aged_result_min_bytes in
+  let floor = Keeper_turn_driver_try_provider.For_testing.aged_result_min_bytes in
   let bodies =
     [ String.make (floor - 1) 'a'; String.make floor 'b'; String.make (floor + 1) 'c' ]
   in
@@ -2697,11 +2701,11 @@ let results_below_the_floor_stay_in_the_prompt () =
   let base_path = Filename.temp_dir "demote" "" in
   let composed =
     compose_from_the_oldest_atom ~finished_turn_results:as_markers ~base_path
-      ~current_turn_results:Try_provider.Current_turn_verbatim
+      ~current_turn_results:Keeper_carried_range.Current_turn_verbatim
       ~turn_boundary:(finished_turns_through turn_start) messages
   in
   Alcotest.(check int) "the floor and the sizes above it are planned" 2
-    (List.length composed.Try_provider.planned.Demotion.pending);
+    (List.length composed.Keeper_carried_range.planned.Demotion.pending);
   let carried = markers (materialized ~base_path composed) in
   Alcotest.(check bool) "one byte under the floor stays" true
     (List.exists (String.equal (List.nth bodies 0)) carried);
@@ -2714,7 +2718,7 @@ let results_below_the_floor_stay_in_the_prompt () =
 (* The floor checks the whole result, as it checks a string result: a result
    whose text is split over small blocks is as large as their sum. *)
 let structured_bodies_below_the_floor_stay_in_the_prompt () =
-  let floor = Try_provider.For_testing.aged_result_min_bytes in
+  let floor = Keeper_turn_driver_try_provider.For_testing.aged_result_min_bytes in
   let under = String.make (floor - 1) 'u' in
   let at = String.make floor 'v' in
   let first_half = String.make (floor / 2) 'h' and second_half = String.make (floor / 2) 'i' in
@@ -2732,11 +2736,11 @@ let structured_bodies_below_the_floor_stay_in_the_prompt () =
   let base_path = Filename.temp_dir "demote" "" in
   let composed =
     compose_from_the_oldest_atom ~finished_turn_results:as_markers ~base_path
-      ~current_turn_results:Try_provider.Current_turn_verbatim
+      ~current_turn_results:Keeper_carried_range.Current_turn_verbatim
       ~turn_boundary:(finished_turns_through turn_start) messages
   in
   Alcotest.(check int) "both bodies at the floor and both halves of the split result are planned" 4
-    (List.length composed.Try_provider.planned.Demotion.pending);
+    (List.length composed.Keeper_carried_range.planned.Demotion.pending);
   let carried = List.concat_map result_texts (materialized ~base_path composed) in
   Alcotest.(check int) "one byte under the floor, both bodies stay" 2
     (List.length (List.filter (String.equal under) carried));
@@ -2783,7 +2787,7 @@ let a_finished_turn_result_changes_once_and_its_marker_stays () =
   let request ?held_window messages ~finished_prefix =
     let composed =
       compose_from_the_oldest_atom ?held_window ~finished_turn_results:as_markers ~base_path
-        ~current_turn_results:Try_provider.Current_turn_verbatim
+        ~current_turn_results:Keeper_carried_range.Current_turn_verbatim
         ~turn_boundary:
           (finished_turns_through
              (Window.first_atom_at_or_after messages ~message_index:(List.length finished_prefix)))
@@ -2794,9 +2798,9 @@ let a_finished_turn_result_changes_once_and_its_marker_stays () =
   let in_a, sent_in_a = request (old_turn @ turn_a) ~finished_prefix:old_turn in
   (* The window stays where it opened and keeps the markers of the request
      before, as the ledger's last request records them. *)
-  let held_after (last : Try_provider.composed) =
-    { Try_provider.window_opened_at = 0
-    ; markers_before = last.Try_provider.demote_before
+  let held_after (last : Keeper_carried_range.composed) =
+    { Keeper_carried_range.window_opened_at = 0
+    ; markers_before = last.Keeper_carried_range.demote_before
     ; working_state = None
     }
   in
@@ -2809,9 +2813,9 @@ let a_finished_turn_result_changes_once_and_its_marker_stays () =
       ~finished_prefix:(old_turn @ turn_a)
   in
   Alcotest.(check int) "turn A's request rewrites the old turn's two results" 2
-    (List.length in_a.Try_provider.planned.Demotion.pending);
+    (List.length in_a.Keeper_carried_range.planned.Demotion.pending);
   Alcotest.(check int) "turn B's request adds turn A's two" 4
-    (List.length in_b.Try_provider.planned.Demotion.pending);
+    (List.length in_b.Keeper_carried_range.planned.Demotion.pending);
   Alcotest.(check bool) "the old turn's markers are the same bytes in turn B" true
     (take (List.length old_turn) sent_in_b = take (List.length old_turn) sent_in_a);
   (* The old turn's four messages, then turn A's call: all unchanged. The
@@ -2844,13 +2848,13 @@ let a_window_that_stays_keeps_what_it_sent_as_markers () =
   let planned ?held_window turn_boundary =
     let composed =
       compose_from_the_oldest_atom ?held_window ~finished_turn_results:as_markers ~base_path
-        ~current_turn_results:Try_provider.Current_turn_verbatim ~turn_boundary messages
+        ~current_turn_results:Keeper_carried_range.Current_turn_verbatim ~turn_boundary messages
     in
-    ( composed.Try_provider.demote_before
-    , List.length composed.Try_provider.planned.Demotion.pending )
+    ( composed.Keeper_carried_range.demote_before
+    , List.length composed.Keeper_carried_range.planned.Demotion.pending )
   in
   let held ~markers_before =
-    { Try_provider.window_opened_at = 0; markers_before; working_state = None }
+    { Keeper_carried_range.window_opened_at = 0; markers_before; working_state = None }
   in
   let unknown = Masc.Keeper_carried_front.Turn_boundary_unknown { reason = "unreadable" } in
   Alcotest.(check (pair int int)) "an unknown boundary keeps the old turn's two markers"
@@ -2868,7 +2872,7 @@ let a_window_that_stays_keeps_what_it_sent_as_markers () =
     (turn_start, 2)
     (planned ~held_window:(held ~markers_before:0) (finished_turns_through turn_start));
   let opened_elsewhere =
-    { Try_provider.window_opened_at = 1; markers_before = refused_end; working_state = None }
+    { Keeper_carried_range.window_opened_at = 1; markers_before = refused_end; working_state = None }
   in
   Alcotest.(check (pair int int)) "a range that opens elsewhere reads the turn boundary alone"
     (turn_start, 2)
@@ -2886,10 +2890,10 @@ let finished_turns_stay_verbatim_unless_they_can_be_read_back () =
   in
   let compose_with ?finished_turn_results ~base_path turn_boundary =
     compose_from_the_oldest_atom ?finished_turn_results ~base_path
-      ~current_turn_results:Try_provider.Current_turn_verbatim ~turn_boundary messages
+      ~current_turn_results:Keeper_carried_range.Current_turn_verbatim ~turn_boundary messages
   in
-  let planned (composed : Try_provider.composed) =
-    List.length composed.Try_provider.planned.Demotion.pending
+  let planned (composed : Keeper_carried_range.composed) =
+    List.length composed.Keeper_carried_range.planned.Demotion.pending
   in
   let base_path = Filename.temp_dir "demote" "" in
   let unknown =
@@ -2897,17 +2901,17 @@ let finished_turns_stay_verbatim_unless_they_can_be_read_back () =
       (Masc.Keeper_carried_front.Turn_boundary_unknown { reason = "unreadable" })
   in
   Alcotest.(check int) "an unknown turn boundary plans nothing" 0 (planned unknown);
-  Alcotest.(check int) "and applies no boundary" 0 unknown.Try_provider.demote_before;
+  Alcotest.(check int) "and applies no boundary" 0 unknown.Keeper_carried_range.demote_before;
   let no_store =
     compose_with ~finished_turn_results:as_markers ~base_path:""
       (finished_turns_through turn_start)
   in
   Alcotest.(check int) "no store plans nothing" 0 (planned no_store);
-  Alcotest.(check int) "and applies no boundary" 0 no_store.Try_provider.demote_before;
+  Alcotest.(check int) "and applies no boundary" 0 no_store.Keeper_carried_range.demote_before;
   let not_asked = compose_with ~base_path (finished_turns_through turn_start) in
   Alcotest.(check int) "a caller that does not ask gets every result as sent" 0
     (planned not_asked);
-  Alcotest.(check int) "with no boundary applied" 0 not_asked.Try_provider.demote_before;
+  Alcotest.(check int) "with no boundary applied" 0 not_asked.Keeper_carried_range.demote_before;
   let asked = compose_with ~finished_turn_results:as_markers ~base_path (finished_turns_through turn_start) in
   Alcotest.(check int) "asked, with a known boundary and a store, it plans the result" 1
     (planned asked)
@@ -2919,7 +2923,7 @@ let finished_turns_stay_verbatim_unless_they_can_be_read_back () =
 let the_ledger_reads_a_turn_as_markers_only_when_they_are_written () =
   let left ~finished_turn_results ~base_path turn_boundary =
     match
-      Try_provider.finished_turn_for_ledger ~finished_turn_results ~base_path ~turn_boundary
+      Keeper_carried_range.finished_turn_for_ledger ~finished_turn_results ~base_path ~turn_boundary
     with
     | Masc.Keeper_model_input_ledger.Left_as_markers -> true
     | Masc.Keeper_model_input_ledger.Carried_whole -> false
@@ -2933,13 +2937,13 @@ let the_ledger_reads_a_turn_as_markers_only_when_they_are_written () =
   Alcotest.(check bool) "no store leaves the turn whole" false
     (left ~finished_turn_results:as_markers ~base_path:"" known);
   Alcotest.(check bool) "a caller that keeps results whole" false
-    (left ~finished_turn_results:Try_provider.Finished_turns_verbatim ~base_path:"/store" known)
+    (left ~finished_turn_results:Keeper_carried_range.Finished_turns_verbatim ~base_path:"/store" known)
 ;;
 
 (* The driver asks for markers only for a Keeper that can read them back. *)
 let only_a_keeper_with_a_reader_asks_for_markers () =
   let asks reader_available =
-    Try_provider.finished_turn_results_for ~reader_available = as_markers
+    Keeper_carried_range.finished_turn_results_for ~reader_available = as_markers
   in
   Alcotest.(check bool) "with a reader" true (asks true);
   Alcotest.(check bool) "without a reader" false (asks false)
@@ -3005,11 +3009,11 @@ let rec pixels_and_texts blocks =
     ([], [])
 ;;
 
-let carried_pixels_and_texts (composed : Try_provider.composed) =
+let carried_pixels_and_texts (composed : Keeper_carried_range.composed) =
   pixels_and_texts
     (List.concat_map
        (fun (m : Types.message) -> m.content)
-       composed.Try_provider.projection.Window.messages)
+       composed.Keeper_carried_range.projection.Window.messages)
 ;;
 
 (* The finished-turn images go as handles made from their [Stored] values,
@@ -3024,7 +3028,7 @@ let finished_turn_images_go_as_handles () =
   let turn_end = snd (Window.annotate ended) in
   let compose ?images turn_boundary messages =
     compose_from_the_oldest_atom ?images ~base_path:""
-      ~current_turn_results:Try_provider.Current_turn_verbatim ~turn_boundary messages
+      ~current_turn_results:Keeper_carried_range.Current_turn_verbatim ~turn_boundary messages
   in
   let handled = compose ~images:Image_handle.Images_as_handles (finished_turns_through turn_end) messages in
   let pixels, texts = carried_pixels_and_texts handled in
@@ -3042,7 +3046,7 @@ let finished_turn_images_go_as_handles () =
     compose ~images:Image_handle.Images_as_handles (finished_turns_through turn_end)
       (messages @ [ assistant "Both read again." ])
   in
-  let carried (composed : Try_provider.composed) = composed.Try_provider.projection.Window.messages in
+  let carried (composed : Keeper_carried_range.composed) = composed.Keeper_carried_range.projection.Window.messages in
   Alcotest.(check bool) "the next request carries the same messages before the appended one" true
     (List.filteri (fun index _ -> index < List.length (carried handled)) (carried next) = carried handled);
   let unknown =
@@ -3088,7 +3092,7 @@ let a_repeated_image_goes_once () =
   let turn_end = snd (Window.annotate ended) in
   let compose messages =
     compose_from_the_oldest_atom ~images:Image_handle.Images_as_handles ~base_path:""
-      ~current_turn_results:Try_provider.Current_turn_verbatim
+      ~current_turn_results:Keeper_carried_range.Current_turn_verbatim
       ~turn_boundary:(finished_turns_through turn_end) messages
   in
   let composed = compose (ended @ running) in
@@ -3105,7 +3109,7 @@ let a_repeated_image_goes_once () =
   in
   Alcotest.(check (list string)) "the repeats name the result, or no result for a message body"
     expected (List.filter (fun text -> List.mem text expected) texts);
-  let carried (composed : Try_provider.composed) = composed.Try_provider.projection.Window.messages in
+  let carried (composed : Keeper_carried_range.composed) = composed.Keeper_carried_range.projection.Window.messages in
   let next = compose (ended @ running @ [ screen_call "s6"; screen_result "s6" y ]) in
   Alcotest.(check bool) "a repeat appended later leaves the messages before it" true
     (List.filteri (fun index _ -> index < List.length (carried composed)) (carried next)
@@ -3126,16 +3130,16 @@ let the_newest_atom_keeps_its_results () =
   let base_path = Filename.temp_dir "demote" "" in
   let composed =
     compose_from_the_oldest_atom ~finished_turn_results:as_markers ~base_path
-      ~current_turn_results:Try_provider.Current_turn_verbatim
+      ~current_turn_results:Keeper_carried_range.Current_turn_verbatim
       ~turn_boundary:(finished_turns_through atom_count) messages
   in
   Alcotest.(check int) "the boundary stops before the newest atom" (atom_count - 1)
-    composed.Try_provider.demote_before;
+    composed.Keeper_carried_range.demote_before;
   Alcotest.(check int) "only the older result is planned" 1
-    (List.length composed.Try_provider.planned.Demotion.pending);
+    (List.length composed.Keeper_carried_range.planned.Demotion.pending);
   Alcotest.(check bool) "the newest result is in the prompt as it is" true
     (List.exists (String.equal (List.nth bodies 1))
-       (markers composed.Try_provider.projection.Window.messages))
+       (markers composed.Keeper_carried_range.projection.Window.messages))
 ;;
 
 (* The resend that answers a size refusal demotes every result of the refused
@@ -3153,13 +3157,13 @@ let a_refusal_resend_ignores_the_finished_turn_setting () =
       ~turn_boundary:(finished_turns_through turn_start) messages
   in
   let plain = resend () and asked = resend ~finished_turn_results:as_markers () in
-  Alcotest.(check int) "the same boundary" plain.Try_provider.demote_before
-    asked.Try_provider.demote_before;
+  Alcotest.(check int) "the same boundary" plain.Keeper_carried_range.demote_before
+    asked.Keeper_carried_range.demote_before;
   Alcotest.(check int) "the same demotions"
-    (List.length plain.Try_provider.planned.Demotion.pending)
-    (List.length asked.Try_provider.planned.Demotion.pending);
-  Alcotest.(check int) "the same bytes" plain.Try_provider.transmitted_bytes
-    asked.Try_provider.transmitted_bytes
+    (List.length plain.Keeper_carried_range.planned.Demotion.pending)
+    (List.length asked.Keeper_carried_range.planned.Demotion.pending);
+  Alcotest.(check int) "the same bytes" plain.Keeper_carried_range.transmitted_bytes
+    asked.Keeper_carried_range.transmitted_bytes
 ;;
 
 (* A request that carried the ended turns as markers is not itself a reason
@@ -3177,8 +3181,8 @@ let a_request_with_only_markers_has_nothing_left_to_demote () =
       ~turn_boundary:(finished_turns_through turn_start) messages
   in
   Alcotest.(check (option int)) "the ended turn's result is already a marker" None
-    (Try_provider.For_testing.current_turn_demotion
-       ~refused:(compose_under Try_provider.Current_turn_verbatim)
+    (Keeper_turn_driver_try_provider.For_testing.current_turn_demotion
+       ~refused:(compose_under Keeper_carried_range.Current_turn_verbatim)
        ~demoted:(compose_under (demoted_after_refusal messages)))
 ;;
 
@@ -3225,9 +3229,9 @@ let still_oversized_after_demotion_is_transmitted_demoted () =
       ~current_turn_results:(demoted_after_refusal messages) ~turn_end:1 messages
   in
   Alcotest.(check int) "both results were demoted" 2
-    (List.length composed.Try_provider.planned.Demotion.pending);
+    (List.length composed.Keeper_carried_range.planned.Demotion.pending);
   Alcotest.(check bool) "the demoted view is smaller than the raw atom" true
-    (composed.Try_provider.transmitted_bytes < bytes_of newest)
+    (composed.Keeper_carried_range.transmitted_bytes < bytes_of newest)
 ;;
 
 (* A front measured at an atom this history does not have names no atom of
@@ -3236,7 +3240,7 @@ let still_oversized_after_demotion_is_transmitted_demoted () =
 let a_front_the_history_shrank_under_starts_over () =
   let _, messages, _ = oversized_newest_history () in
   let composed =
-    Try_provider.For_testing.compose_carried_model_input
+    Keeper_turn_driver_try_provider.For_testing.compose_carried_model_input
       ~measure_message_bytes
       ~measure_wire_bytes:stored_wire_bytes
       ~accepted:None ~front:
@@ -3246,16 +3250,16 @@ let a_front_the_history_shrank_under_starts_over () =
            ; source = Masc.Keeper_carried_front.Ledger
            })
       ~history_digest_at:(Window.atom_opening_digest messages)
-      ~current_turn_results:Try_provider.Current_turn_verbatim
+      ~current_turn_results:Keeper_carried_range.Current_turn_verbatim
       ~base_path:""
       ~turn_boundary:(Masc.Keeper_carried_front.Turn_boundary { end_atom = 0 })
       messages
   in
   Alcotest.(check bool) "everything goes, from the turn start at atom 0" true
-    (composed.Try_provider.origin = Masc.Keeper_carried_front.Turn_start { end_atom = 0 });
-  Alcotest.(check int) "nothing dropped" 0 composed.Try_provider.projection.Window.dropped_atoms;
+    (composed.Keeper_carried_range.origin = Masc.Keeper_carried_front.Turn_start { end_atom = 0 });
+  Alcotest.(check int) "nothing dropped" 0 composed.Keeper_carried_range.projection.Window.dropped_atoms;
   Alcotest.(check bool) "the dropped seed is on record, with the missing atom as its reason" true
-    (match composed.Try_provider.outlived_seed with
+    (match composed.Keeper_carried_range.outlived_seed with
      | Some (_, Masc.Keeper_carried_front.Front_atom_missing) -> true
      | Some (_, Masc.Keeper_carried_front.Front_message_differs) | None -> false)
 ;;
@@ -3266,7 +3270,7 @@ let a_front_the_history_shrank_under_starts_over () =
 let a_front_that_opens_with_another_message_starts_over () =
   let _, messages, _ = oversized_newest_history () in
   let composed =
-    Try_provider.For_testing.compose_carried_model_input
+    Keeper_turn_driver_try_provider.For_testing.compose_carried_model_input
       ~measure_message_bytes
       ~measure_wire_bytes:stored_wire_bytes
       ~accepted:None ~front:
@@ -3276,7 +3280,7 @@ let a_front_that_opens_with_another_message_starts_over () =
            ; source = Masc.Keeper_carried_front.Ledger
            })
       ~history_digest_at:(Window.atom_opening_digest messages)
-      ~current_turn_results:Try_provider.Current_turn_verbatim
+      ~current_turn_results:Keeper_carried_range.Current_turn_verbatim
       ~base_path:""
       ~turn_boundary:(Masc.Keeper_carried_front.Turn_boundary { end_atom = 0 })
       messages
@@ -3284,10 +3288,10 @@ let a_front_that_opens_with_another_message_starts_over () =
   Alcotest.(check bool) "atom 1 exists" true
     (Option.is_some (Window.atom_opening_digest messages 1));
   Alcotest.(check bool) "everything goes, from the turn start at atom 0" true
-    (composed.Try_provider.origin = Masc.Keeper_carried_front.Turn_start { end_atom = 0 });
-  Alcotest.(check int) "nothing dropped" 0 composed.Try_provider.projection.Window.dropped_atoms;
+    (composed.Keeper_carried_range.origin = Masc.Keeper_carried_front.Turn_start { end_atom = 0 });
+  Alcotest.(check int) "nothing dropped" 0 composed.Keeper_carried_range.projection.Window.dropped_atoms;
   Alcotest.(check bool) "the dropped seed is on record, with the other message as its reason" true
-    (match composed.Try_provider.outlived_seed with
+    (match composed.Keeper_carried_range.outlived_seed with
      | Some (_, Masc.Keeper_carried_front.Front_message_differs) -> true
      | Some (_, Masc.Keeper_carried_front.Front_atom_missing) | None -> false)
 ;;

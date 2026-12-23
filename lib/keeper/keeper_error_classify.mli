@@ -142,7 +142,7 @@ val recoverable_runtime_failure_reason :
     [Keeper_agent_run] for both halves of the receipt's degraded-retry
     report. *)
 val degraded_retry_of_deferred_lane :
-  Keeper_turn_driver.deferred_runtime_lane -> degraded_retry
+  Keeper_walk_order.deferred_runtime_lane -> degraded_retry
 
 val is_provider_timeout_error : Agent_core.Error.t -> bool
 (** True when [err] is a typed provider-timeout class failure. Live caller:

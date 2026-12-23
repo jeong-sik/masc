@@ -8,10 +8,10 @@ type 'e within_error =
   | Compose_failed of 'e
 
 type 'e failure =
-  | Over of Runtime_acp_client.message_over_limit
+  | Over of Runtime_acp_protocol.message_over_limit
   | Failed of 'e
 
-let over ~max_bytes (measure : measure) : Runtime_acp_client.message_over_limit =
+let over ~max_bytes (measure : measure) : Runtime_acp_protocol.message_over_limit =
   { message_bytes = measure.message_bytes; max_bytes }
 ;;
 

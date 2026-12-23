@@ -23,7 +23,7 @@ let test_every_eager_outcome_reason_is_declared () =
     ; KVT.Vo_invalid_structured_response "{}"
     ; KVT.Vo_official_failure
         { runtime_id = "official.vision"
-        ; failure = Masc.Fusion_official_client.Codex_failure Runtime_codex_app_server.Turn_interrupted
+        ; failure = Masc.Fusion_official_client.Codex_failure Runtime_codex_error.Turn_interrupted
         }
     ; KVT.Vo_provider
         { failure_class = Tool_result.Runtime_failure

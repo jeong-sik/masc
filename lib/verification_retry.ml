@@ -1,7 +1,7 @@
 let delay_of_paths ~retry_interval_sec ~now paths =
   let delay = function
-    | Keeper_turn_driver.Path_serving -> retry_interval_sec
-    | Keeper_turn_driver.Path_resting { release_at; release_basis = _ } ->
+    | Keeper_walk_rest.Path_serving -> retry_interval_sec
+    | Keeper_walk_rest.Path_resting { release_at; release_basis = _ } ->
       Float.max retry_interval_sec (release_at -. now)
   in
   match paths with
@@ -11,7 +11,7 @@ let delay_of_paths ~retry_interval_sec ~now paths =
 
 let delay ~retry_interval_sec ~now runtime_ids =
   delay_of_paths ~retry_interval_sec ~now
-    (List.map (Keeper_turn_driver.path_rest ~now) runtime_ids)
+    (List.map (Keeper_walk_rest.path_rest ~now) runtime_ids)
 
 (* [Stated_by_provider] is the latest rest on the path ending at a time the
    provider stated ([path_rest]): a quota window with its reset, a rate limit
@@ -20,11 +20,11 @@ let delay ~retry_interval_sec ~now runtime_ids =
    not answer it. The stores are stamped in epoch time when the walk records a
    refusal, and are read here against the same clock. *)
 let provider_rest runtime_id : Task.Anti_rationalization.provider_rest =
-  match Keeper_turn_driver.path_rest ~now:(Time_compat.now ()) runtime_id with
-  | Keeper_turn_driver.Path_resting
-      { release_at = _; release_basis = Keeper_turn_driver.Stated_by_provider } ->
+  match Keeper_walk_rest.path_rest ~now:(Time_compat.now ()) runtime_id with
+  | Keeper_walk_rest.Path_resting
+      { release_at = _; release_basis = Keeper_walk_rest.Stated_by_provider } ->
     Task.Anti_rationalization.Rests_until_stated_end
-  | Keeper_turn_driver.Path_resting
-      { release_at = _; release_basis = Keeper_turn_driver.Bounded_by_masc }
-  | Keeper_turn_driver.Path_serving -> Task.Anti_rationalization.No_stated_rest
+  | Keeper_walk_rest.Path_resting
+      { release_at = _; release_basis = Keeper_walk_rest.Bounded_by_masc }
+  | Keeper_walk_rest.Path_serving -> Task.Anti_rationalization.No_stated_rest
 ;;

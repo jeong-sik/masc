@@ -142,7 +142,7 @@ val read_codex_after_spent_usage_refusal :
   clock:_ Eio.Time.clock ->
   cwd:Eio.Fs.dir_ty Eio.Path.t ->
   scope:Runtime_quota_window.scope ->
-  account:Runtime_codex_app_server.authorized_account ->
+  account:Runtime_codex_config.authorized_account ->
   (* The account the refused turn was authorized on. The read starts its CLI
      on this account. *)
   Runtime_execution.codex_app_server ->

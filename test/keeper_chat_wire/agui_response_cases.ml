@@ -15,7 +15,8 @@
 
 module E = Masc.Keeper_chat_events
 module Op = Keeper_chat_operation
-module Stream = Server_routes_http_keeper_stream
+module Server_keeper_chat_operation_runner = Server_keeper_chat_operation_runner
+module Server_routes_http_keeper_stream = Server_routes_http_keeper_stream
 module W = Keeper_chat_wire.Keeper_chat_wire_t
 open Agui_turn_events
 
@@ -260,14 +261,14 @@ let response case : (string, string) result =
         let* () = write_journal ~base_path operation events in
         let queue = Server_sse_pump.Queue.create ~max_queued_events:64 in
         Ok
-          (Stream.For_testing.serve_accepted_chat
+          (Server_routes_http_keeper_stream.For_testing.serve_accepted_chat
              ~send:(fun bytes -> Buffer.add_string written bytes; Server_sse_response.Written)
              ~closed:Eio.Fiber.await_cancel ~queue ~head_frame:head
              ~replay:(fun () ->
-               Stream.For_testing.journal_replay_frames ~base_path ~keeper_name
+               Server_routes_http_keeper_stream.For_testing.journal_replay_frames ~base_path ~keeper_name
                  ~operation_id:operation_id_text ~resume:Whole_turn)
              ~run_end:(fun () ->
-               Stream.operation_run_close ~base_path ~keeper_name operation))))
+               Server_keeper_chat_operation_runner.operation_run_close ~base_path ~keeper_name operation))))
   in
   match ending with
   | Some Finished -> Ok (Buffer.contents written)

@@ -1397,13 +1397,13 @@ let with_mock_server ~port handler f =
 ;;
 
 let http_error_msg = function
-  | Http_client.HttpError { code; _ } -> Printf.sprintf "HTTP %d" code
-  | Http_client.NetworkError { message; _ } -> "NetworkError: " ^ message
-  | Http_client.Connect_failed { message; _ } -> "Connect_failed: " ^ message
-  | Http_client.TimeoutError { message; _ } -> "TimeoutError: " ^ message
-  | Http_client.AcceptRejected { reason } -> "AcceptRejected: " ^ reason
-  | Http_client.ProviderTerminal { message; _ } -> "ProviderTerminal: " ^ message
-  | Http_client.ProviderFailure { message; _ } -> "ProviderFailure: " ^ message
+  | Http_error.HttpError { code; _ } -> Printf.sprintf "HTTP %d" code
+  | Http_error.NetworkError { message; _ } -> "NetworkError: " ^ message
+  | Http_error.Connect_failed { message; _ } -> "Connect_failed: " ^ message
+  | Http_error.TimeoutError { message; _ } -> "TimeoutError: " ^ message
+  | Http_error.AcceptRejected { reason } -> "AcceptRejected: " ^ reason
+  | Http_error.ProviderTerminal { message; _ } -> "ProviderTerminal: " ^ message
+  | Http_error.ProviderFailure { message; _ } -> "ProviderFailure: " ^ message
 ;;
 
 let test_image_gen_http_loopback () =
@@ -1496,7 +1496,7 @@ let test_image_gen_http_loopback () =
          ~dialect:Cap.Openai_images_v1
          (Image_gen.make_request "too big for 1 KiB cap")
      with
-     | Error (Http_client.ProviderFailure { kind = Response_body_too_large { limit_bytes = 1024 }; _ }) ->
+     | Error (Http_error.ProviderFailure { kind = Response_body_too_large { limit_bytes = 1024 }; _ }) ->
        ()
      | Error err -> fail ("expected Response_body_too_large(1024), got: " ^ http_error_msg err)
      | Ok _ -> fail "expected tight max_response_bytes cap to reject >10 MiB body");
@@ -1510,7 +1510,7 @@ let test_image_gen_http_loopback () =
          ~dialect:Cap.Openai_images_v1
          (Image_gen.make_request "invalid cap")
      with
-     | Error (Http_client.AcceptRejected _) -> ()
+     | Error (Http_error.AcceptRejected _) -> ()
      | Error err -> fail ("expected AcceptRejected for 0 cap, got: " ^ http_error_msg err)
      | Ok _ -> fail "expected 0 max_response_bytes to be rejected");
 

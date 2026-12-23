@@ -875,7 +875,8 @@ let test_slack_control_recovery_respects_authority_and_rate_limits () =
 
 let test_slack_owner_submission_uses_the_posted_message () =
   with_slack_owner @@ fun clock config fixture _link ->
-  let module Gateway = Server_slack_in_process_gateway in
+  let module Server_slack_gateway_app = Server_slack_gateway_app in
+  let module Server_slack_in_process_gateway = Server_slack_in_process_gateway in
   let module Gw = Slack_gateway_state in
   let open Yojson.Safe.Util in
   let base_path = config.Workspace.base_path and keeper_name = "alpha" in
@@ -903,7 +904,7 @@ let test_slack_owner_submission_uses_the_posted_message () =
   Eio.Switch.run @@ fun sw ->
   let ingress = Connector_ingress_lane.create ~sw ~on_failure:(fun _ -> fail "ingress failed") () in
   let context_cache = Slack_context_cache.create ~max_entries:1 () in
-  let app : Gateway.gateway_app = { keeper_name; team_id = "T1"; bot_token = "test-bot-token" } in
+  let app : Server_slack_gateway_app.gateway_app = { keeper_name; team_id = "T1"; bot_token = "test-bot-token" } in
   let event ~ts selected =
     let state = `Assoc [ "values", `Assoc [ to_string block_id,
       `Assoc [ to_string (member "action_id" menu),
@@ -920,7 +921,7 @@ let test_slack_owner_submission_uses_the_posted_message () =
   let broken_ui = ref false and recovered = ref [] in
   let last_notice_authority = ref None in
   let submit ~ts selected =
-    Gateway.For_testing.submit_event ~app ~bot_user_id:"UALPHABOT" ~context_cache
+    Server_slack_in_process_gateway.For_testing.submit_event ~app ~bot_user_id:"UALPHABOT" ~context_cache
       ~edit_message:(fun ~channel_id ~ts ~text ~blocks ->
         edits := (channel_id, ts, Slack_ask_choice.first_action_id (`List blocks)) :: !edits;
         if !broken_ui && blocks <> [] then Error "edit unavailable"
@@ -938,7 +939,7 @@ let test_slack_owner_submission_uses_the_posted_message () =
   let options = member "options" menu |> to_list in
   let attempts = ref 0 in
   let failed_after_ack host =
-    let after_ack = Gateway.For_testing.after_question_ack
+    let after_ack = Server_slack_in_process_gateway.For_testing.after_question_ack
         ~app ~clock ~bot_user_id:(Some "UALPHABOT")
         ~post_ephemeral:(fun ~authorize ~channel_id ~user_id ?thread_ts ~text () ->
           if authorize () then notices := (channel_id, user_id, thread_ts, text) :: !notices;

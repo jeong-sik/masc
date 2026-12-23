@@ -890,7 +890,7 @@ let test_slack_enabled_route_persists_bool_and_hot_toggles () =
                          Slack_gateway_state.All)
                   in
                   let apply commit_order policy =
-                    Server_slack_in_process_gateway.apply_trigger_policy ~commit_order
+                    Server_slack_trigger_policy.apply_trigger_policy ~commit_order
                       ~clear_override_for_base_path:dir policy
                   in
                   let expect label expected =

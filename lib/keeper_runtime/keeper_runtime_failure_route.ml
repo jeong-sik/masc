@@ -389,7 +389,7 @@ let route_of_provider_error (p : Llm_provider.Error.provider_error) =
   (* The provider reported a structured failure of its own for this attempt
      (a CLI-adapter turn failure, an RPC error, a post-activity context-window
      report). [Runtime_attempt_fsm.should_try_next] already rotates on every
-     [Http_client.ProviderFailure] kind; calling this class terminal disagreed with
+     [Http_error.ProviderFailure] kind; calling this class terminal disagreed with
      a walk that was already moving on (task-1642, census
      "provider:reported_error" rotates=true). Unlike the wire-format defects
      below, the same bytes do not have to arrive again: a different candidate
@@ -403,24 +403,24 @@ let route_of_provider_error (p : Llm_provider.Error.provider_error) =
      generation stopped never arrived, which is what a dropped transport looks
      like. *)
   | Llm_provider.Error.ProviderWireError
-      { kind = Llm_provider.Http_client.Incomplete_stream; _ } ->
+      { kind = Llm_provider.Http_error.Incomplete_stream; _ } ->
     observe_retry Network_transient
   (* The bytes that did arrive broke this provider's declared wire format.
      The same path sends the same bytes again, but the next candidate is a
      different provider attempt with its own stream, and the walk already
-     rotates on every [Http_client.ProviderFailure] kind. *)
+     rotates on every [Http_error.ProviderFailure] kind. *)
   | Llm_provider.Error.ProviderWireError
       { kind =
-          ( Llm_provider.Http_client.Malformed_payload
-          | Llm_provider.Http_client.Unknown_event
-          | Llm_provider.Http_client.Oversized_payload )
+          ( Llm_provider.Http_error.Malformed_payload
+          | Llm_provider.Http_error.Unknown_event
+          | Llm_provider.Http_error.Oversized_payload )
       ; _
       } ->
     rotate Provider_wire_defect
   (* [ParseError] and [UnknownVariant] are our own reading of the reply,
      which every candidate reaches; [ProviderTerminal] is a condition the
      provider ended its stream on (a session conflict among them). The walk
-     carries all three as [Http_client.ProviderTerminal] and stops. *)
+     carries all three as [Http_error.ProviderTerminal] and stops. *)
   | Llm_provider.Error.ParseError _
   | Llm_provider.Error.UnknownVariant _
   | Llm_provider.Error.ProviderTerminal _ ->

@@ -4011,7 +4011,7 @@ let test_network_failure_before_dispatch_is_every_binding_resting () =
   | Error (EO.Flow_exact_execution_failed failure) ->
     (match failure.cause.cause with
      | EO.Completion_failed
-         { error = Http_client.Connect_failed _ | Http_client.TimeoutError _
+         { error = Http_error.Connect_failed _ | Http_error.TimeoutError _
          ; dispatch = EO.No_generation_dispatch
          } -> ()
      | other ->
@@ -4088,7 +4088,7 @@ let spent_quota_429_body =
 let check_hard_quota_cause label (cause : EO.execution_error_cause) =
   match cause with
   | EO.Completion_failed
-      { error = Http_client.ProviderFailure { kind = Http_client.Hard_quota _; _ }; _ } -> ()
+      { error = Http_error.ProviderFailure { kind = Http_error.Hard_quota _; _ }; _ } -> ()
   | other ->
     failf "%s was not a hard quota: %s" label (EO.execution_error_cause_to_string other)
 ;;
@@ -4716,8 +4716,8 @@ let test_guarded_flow_holds_nonfinal_success_status () =
            { cause =
                EO.Completion_failed
                  { error =
-                     Http_client.ProviderFailure
-                       { kind = Http_client.Provider_interrupted; _ }
+                     Http_error.ProviderFailure
+                       { kind = Http_error.Provider_interrupted; _ }
                  ; dispatch = EO.Generation_dispatch_started
                  }
            ; _
@@ -4908,8 +4908,8 @@ let test_glm_quota_code_is_a_hard_quota_that_advances_once () =
     ~assert_cause:(function
       | EO.Completion_failed
           { error =
-              Http_client.ProviderFailure
-                { kind = Http_client.Hard_quota { retry_after = None }; _ }
+              Http_error.ProviderFailure
+                { kind = Http_error.Hard_quota { retry_after = None }; _ }
           ; _
           } -> ()
       | _ -> fail "a GLM quota code lost its typed hard-quota cause")
@@ -5071,12 +5071,12 @@ let test_sent_timeout_advances_once_to_successor deadline () =
      (match deadline, cause with
       | ( Header_deadline
         , EO.Completion_failed
-            { error = Http_client.TimeoutError { phase = Http_client.Http_operation; _ }
+            { error = Http_error.TimeoutError { phase = Http_error.Http_operation; _ }
             ; _
             } )
       | ( Total_deadline
         , EO.Completion_failed
-            { error = Http_client.TimeoutError { phase = Http_client.Wall_clock; _ }; _ } )
+            { error = Http_error.TimeoutError { phase = Http_error.Wall_clock; _ }; _ } )
         -> ()
       | (Header_deadline | Total_deadline), _ ->
         fail "the first candidate did not end on its sent-request deadline");

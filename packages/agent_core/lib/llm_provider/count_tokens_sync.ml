@@ -41,7 +41,7 @@ let post_count_request
     Provider_config.resolve_auth_headers config
     |> Result.map_error (fun reason ->
       Count_failed
-        ( Input_token_count.Transport (Http_client.AcceptRejected { reason })
+        ( Input_token_count.Transport (Http_error.AcceptRejected { reason })
         , Measurement_before_dispatch ))
   in
   let filtered_headers =
@@ -76,10 +76,10 @@ let post_count_request
       then Ok response.body
       else
         Error
-          (Http_client.HttpError
+          (Http_error.HttpError
              { code = response.status
              ; body =
-                 Http_client.refusal_body_of_response
+                 Http_error.refusal_body_of_response
                    ~content_type:response.content_type
                    receipt.body_receipt
              ; retry_after_header = response.retry_after_header
@@ -111,7 +111,7 @@ let count_anthropic_staged
      | exception Invalid_argument reason ->
        Error
          (Count_failed
-            ( Input_token_count.Transport (Http_client.AcceptRejected { reason })
+            ( Input_token_count.Transport (Http_error.AcceptRejected { reason })
             , Measurement_before_dispatch ))
      | body ->
        post_count_request
@@ -161,7 +161,7 @@ let build_gemini_count_tokens_body
       Backend_gemini.request_json
       (Backend_gemini.build_request_artifact_result ~config ~messages ~tools ())
   with
-  | Error reason -> Error (Http_client.AcceptRejected { reason })
+  | Error reason -> Error (Http_error.AcceptRejected { reason })
   | Ok (`Assoc fields) ->
     let body =
       match Vertex_endpoint.parse_base_url target.base_url with
@@ -179,9 +179,9 @@ let build_gemini_count_tokens_body
        back the tree, so this encoding is the first write. *)
     (match Yojson.Safe.to_string body with
      | encoded -> Ok encoded
-     | exception Yojson.Json_error reason -> Error (Http_client.AcceptRejected { reason }))
+     | exception Yojson.Json_error reason -> Error (Http_error.AcceptRejected { reason }))
   | Ok (`List _ | `String _ | `Int _ | `Intlit _ | `Float _ | `Bool _ | `Null) ->
-    Error (Http_client.AcceptRejected { reason = "Gemini request body is not a JSON object" })
+    Error (Http_error.AcceptRejected { reason = "Gemini request body is not a JSON object" })
 ;;
 
 let gemini_count_tokens_body ~config ~messages ~tools =

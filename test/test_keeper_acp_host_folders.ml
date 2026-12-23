@@ -224,7 +224,7 @@ let expect_answer (outcome : Keeper_official_client_attempt.outcome) =
   | Error error -> failf "the turn failed: %s" (Agent_core.Error.to_string error)
 ;;
 
-let run_turn ?(driver = Runtime_acp_client.Antigravity) ?effort
+let run_turn ?(driver = Runtime_acp_protocol.Antigravity) ?effort
       ?(scenario = "answer") ?(check_attempt = expect_answer) ?host
       ?input_source ?on_guidance_prepared ?hooks ?on_memory_capacity_refusal ?fork_history
       ?(on_transmitted_model_input=ignore)
@@ -237,10 +237,10 @@ let run_turn ?(driver = Runtime_acp_client.Antigravity) ?effort
     ; args = [ script; cwd_marker; (if lock then "lock" else "keep"); scenario ]
     ; strip_env = []
     ; skills_dirs = []
-    ; model = Runtime_acp_client.keep_cli_default
+    ; model = Runtime_acp_protocol.keep_cli_default
     ; effort
     ; mode = None
-    ; contributor_mode = Runtime_acp_client.default_contributor_mode
+    ; contributor_mode = Runtime_acp_protocol.default_contributor_mode
     ; oauth_source = None
     }
   in
@@ -313,20 +313,20 @@ let run_turn ?(driver = Runtime_acp_client.Antigravity) ?effort
              ~sw
              (fun () ->
                 turn ();
-                Keeper_acp_runtime.evict_keeper ~keeper_name))
+                Keeper_acp_host.evict_keeper ~keeper_name))
        | Turn_switch ->
          check bool "no root switch, so the turn makes its own host" true
            (Option.is_none (Eio_context.get_root_switch_opt ()));
          turn ();
-         Keeper_acp_runtime.evict_keeper ~keeper_name)
+         Keeper_acp_host.evict_keeper ~keeper_name)
 ;;
 
 let outcome_label = function
-  | Runtime_acp_client.Closed -> "closed"
-  | Runtime_acp_client.Child_not_reaped -> "child not reaped"
-  | Runtime_acp_client.Host_folders_left (first, rest) ->
+  | Runtime_acp_host_folders.Closed -> "closed"
+  | Runtime_acp_host_folders.Child_not_reaped -> "child not reaped"
+  | Runtime_acp_host_folders.Host_folders_left (first, rest) ->
     "folders left: "
-    ^ String.concat ", " (List.map Runtime_acp_client.folder_left_to_string (first :: rest))
+    ^ String.concat ", " (List.map Runtime_acp_host_folders.folder_left_to_string (first :: rest))
 ;;
 
 (* The folder made for a [Native_none] host goes with it: the eviction
@@ -372,7 +372,7 @@ let test_a_sessionless_run_saves_in_a_home_of_its_own host_switch () =
       Eio_main.run (fun env ->
         ignore
           (run_turn
-             ~driver:Runtime_acp_client.Mistral_vibe
+             ~driver:Runtime_acp_protocol.Mistral_vibe
              ~input_source
              ~env
              ~base_path
@@ -412,7 +412,7 @@ let test_only_a_keepers_turn_keeps_its_muse_home host_switch () =
       Eio_main.run (fun env ->
         ignore
           (run_turn
-             ~driver:Runtime_acp_client.Muse_code
+             ~driver:Runtime_acp_protocol.Muse_code
              ~input_source
              ~env
              ~base_path
@@ -461,11 +461,11 @@ let test_an_isolated_host_folder_left_is_named host_switch () =
                host_switch)
       in
       match outcome with
-      | Runtime_acp_client.Host_folders_left ({ path; detail = _ }, []) ->
+      | Runtime_acp_host_folders.Host_folders_left ({ path; detail = _ }, []) ->
         check string "the eviction names the host's folder" (read_file cwd_marker) path
-      | Runtime_acp_client.Host_folders_left (_, _ :: _)
-      | Runtime_acp_client.Closed
-      | Runtime_acp_client.Child_not_reaped ->
+      | Runtime_acp_host_folders.Host_folders_left (_, _ :: _)
+      | Runtime_acp_host_folders.Closed
+      | Runtime_acp_host_folders.Child_not_reaped ->
         failf "expected the host's folder left, got %s" (outcome_label outcome)))
 ;;
 
@@ -482,7 +482,7 @@ let test_the_keepers_folder_stays host_switch () =
           ~base_path
           ~keeper_name
           ~sandbox_profile:None
-          ~driver:Runtime_acp_client.Antigravity
+          ~driver:Runtime_acp_protocol.Antigravity
           ~posture_source:(Runtime_native_tools.Program_defined Native_read)
           Runtime_native_tools.Native_read
       with
@@ -525,7 +525,7 @@ let test_the_next_muse_host_runs_in_the_same_folder host_switch () =
       let folder_of_a_host () =
         let outcome =
           run_turn
-            ~driver:Runtime_acp_client.Muse_code
+            ~driver:Runtime_acp_protocol.Muse_code
             ~env
             ~base_path
             ~keeper_name
@@ -556,7 +556,7 @@ let test_a_muse_host_starts_at_the_runtimes_effort host_switch () =
     Eio_main.run (fun env ->
       ignore
         (run_turn
-           ~driver:Runtime_acp_client.Muse_code
+           ~driver:Runtime_acp_protocol.Muse_code
            ~effort:Llm_provider.Reasoning_effort.Low
            ~env
            ~base_path
@@ -566,7 +566,7 @@ let test_a_muse_host_starts_at_the_runtimes_effort host_switch () =
            ~lock:false
            ~posture:Runtime_native_tools.Native_none
            host_switch
-         : Runtime_acp_client.close_outcome);
+         : Runtime_acp_host_folders.close_outcome);
       let started =
         Yojson.Safe.from_file (cwd_marker ^ ".argv")
         |> Yojson.Safe.Util.to_list
@@ -593,15 +593,15 @@ let test_declared_folders_stay_out_of_private_folders () =
   let declared skills_dirs =
     Keeper_acp_runtime.For_testing.declared_skills_dirs ~config_dir:(Some config_dir)
       ~base_path
-      { driver = Runtime_acp_client.Mistral_vibe
+      { driver = Runtime_acp_protocol.Mistral_vibe
       ; cli_path = "vibe"
       ; args = []
       ; strip_env = []
       ; skills_dirs
-      ; model = Runtime_acp_client.keep_cli_default
+      ; model = Runtime_acp_protocol.keep_cli_default
       ; effort = None
       ; mode = None
-      ; contributor_mode = Runtime_acp_client.default_contributor_mode
+      ; contributor_mode = Runtime_acp_protocol.default_contributor_mode
       ; oauth_source = None
       }
   in
@@ -626,21 +626,25 @@ let events marker =
 ;;
 
 let test_cancelled_admission () =
-  let module C = Runtime_acp_client in
-  let unwrap = function Ok v -> v | Error why -> fail (C.error_to_string why) in
+  let module Runtime_acp_protocol = Runtime_acp_protocol in
+  let module Runtime_acp_error = Runtime_acp_error in
+  let module Runtime_acp_connection = Runtime_acp_connection in
+  let module Runtime_acp_session = Runtime_acp_session in
+  let module Runtime_acp_client = Runtime_acp_client in
+  let unwrap = function Ok v -> v | Error why -> fail (Runtime_acp_error.error_to_string why) in
   with_keeper "cancelled-fork" (fun ~config_dir:_ ~base_path ~script ~cwd_marker ->
     Eio_main.run (fun env -> Eio.Switch.run (fun sw ->
       let clock = env#clock in
-      let proc_mgr = C.foreground_process_mgr ~clock () in
+      let proc_mgr = Runtime_acp_client.foreground_process_mgr ~clock () in
       let config =
-        { (C.default_config ~driver:Antigravity ~cwd:base_path) with cli_path="python3"
+        { (Runtime_acp_protocol.default_config ~driver:Antigravity ~cwd:base_path) with cli_path="python3"
         ; args=[script; cwd_marker; "keep"; "fork"] } in
-      let client = unwrap (C.start ~fs:env#fs ~sw ~clock ~proc_mgr ~config
+      let client = unwrap (Runtime_acp_client.start ~fs:env#fs ~sw ~clock ~proc_mgr ~config
           ~native_posture:Runtime_native_tools.Native_none ()) in
-      let session = unwrap (C.new_session client ~cwd:base_path ()) in
+      let session = unwrap (Runtime_acp_session.new_session client ~cwd:base_path ()) in
       let writes = ref 0 in
       let prompt before_send =
-        C.prompt client ~session_id:session.session_id ~blocks:[Text_block "fixture"]
+        Runtime_acp_client.prompt client ~session_id:session.session_id ~blocks:[Text_block "fixture"]
           ~before_send ~on_prompt_sent:(fun () -> incr writes) () in
       (* Even a non-cancellable observation may return after cancellation.
          It cannot turn a cancelled wait into a write. *)
@@ -663,7 +667,7 @@ let test_cancelled_admission () =
       check int "lock can still admit a new prompt" 1 !writes;
       check (list string) "only one prompt"
         ["initialize"; "session/new"; "session/prompt"] (List.map fst (events cwd_marker));
-      C.close client)))
+      Runtime_acp_connection.close client)))
 ;;
 
 let selected_time (outcome : Keeper_official_client_attempt.outcome) =
@@ -750,7 +754,7 @@ let test_capacity host_switch ~sessionless request () =
                      |> Access.with_fork_history history in
         let prior = if not (Access.attach_previous access) then "FORK-REFERENCE"
           else if request = Local_limit then
-            "FORK-PRIOR" ^ String.make Runtime_acp_client.antigravity_message_max_bytes 'z'
+            "FORK-PRIOR" ^ String.make Runtime_acp_protocol.antigravity_message_max_bytes 'z'
           else "FORK-PRIOR" in
         Agent_core.Hooks.AdjustParams {Agent_core.Hooks.default_turn_params with
           extra_system_context=Some ("FORK-CURRENT " ^ prior)} in
@@ -857,13 +861,13 @@ let test_a_fresh_start_sends_every_turn_memory_has_not_read () =
            ~scenario:"capacity"
            ~initial_messages:history
            ~librarian_front:
-             (Keeper_turn_driver_try_provider.Covered
+             (Keeper_turn_continuity.Covered
                 { end_atom = atoms_read; working_state = None })
            ~on_carried_front:(fun _ ~transmitted_bytes:_ ~sends_from ->
              starts := sends_from :: !starts)
            ~on_model_input_window_observation:(fun window -> windows := window :: !windows)
            Turn_switch
-         : Runtime_acp_client.close_outcome));
+         : Runtime_acp_host_folders.close_outcome));
     let prompts = In_channel.with_open_bin (cwd_marker ^ ".prompts") In_channel.input_lines in
     let sends prompt turn =
       ( turn
@@ -905,7 +909,7 @@ let test_host_recheck host_switch ~before_first () =
       let open Authz_types in
       let runtime_id = "host-folders.agy" in
       let request = Accounts.Operator_keeper_turn {keeper_name; runtime_id = Some runtime_id} in
-      let host = Accounts.authorize_host_for request (Accounts.Acp_client Runtime_acp_client.Antigravity)
+      let host = Accounts.authorize_host_for request (Accounts.Acp_client Runtime_acp_protocol.Antigravity)
                  |> Result.get_ok in
       let assign_person () =
         let zone = fixture.zone and user_id = fixture.worker_user_id in
@@ -1104,7 +1108,7 @@ max-context = 200000
                Keeper_turn_driver.run_named
                  ~input_source:(Keeper_request_source.Keeper_history { trace_id = keeper_name })
                  ~raw_trace:None
-                 ~walk_owner:Keeper_turn_driver.One_shot_walk
+                 ~walk_owner:Keeper_walk_owner.One_shot_walk
                  ~runtime_id:(Runtime.get_default_route ())
                  ~keeper_name
                  ~base_path
@@ -1117,7 +1121,7 @@ max-context = 200000
                  ()
              in
              check string "the eviction" "closed"
-               (outcome_label (Keeper_acp_runtime.evict_keeper ~keeper_name));
+               (outcome_label (Keeper_acp_host.evict_keeper ~keeper_name));
              let refusal =
                match turn with
                | Ok _ -> fail "a refused prompt was answered"

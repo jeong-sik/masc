@@ -1378,8 +1378,8 @@ let test_finalize_unknown_block_type_fails_closed () =
 let test_map_http_error_http () =
   let err =
     Streaming.map_http_error
-      (Llm_provider.Http_client.HttpError
-         { code = 429; body = Llm_provider.Http_client.Received "rate limited"; retry_after_header = None })
+      (Llm_provider.Http_error.HttpError
+         { code = 429; body = Llm_provider.Http_error.Received "rate limited"; retry_after_header = None })
   in
   match err with
   | Error.Api (Retry.RateLimited _) -> ()
@@ -1389,7 +1389,7 @@ let test_map_http_error_http () =
 let test_map_http_error_network () =
   let err =
     Streaming.map_http_error
-      (Llm_provider.Http_client.NetworkError
+      (Llm_provider.Http_error.NetworkError
          { message = "connection refused"; kind = Unknown })
   in
   match err with
@@ -1401,7 +1401,7 @@ let test_map_http_error_network () =
 let test_map_http_error_provider_parse_failure () =
   let err =
     Streaming.map_http_error
-      (Llm_provider.Http_client.ProviderFailure
+      (Llm_provider.Http_error.ProviderFailure
          { kind = Provider_parse_error { parser = Some "sse" }
          ; message = "SSE parse failed: bad json"
          })
@@ -1420,7 +1420,7 @@ let test_map_http_error_empty_completion_is_its_own_variant () =
     (fun expected ->
        let err =
          Streaming.map_http_error
-           (Llm_provider.Http_client.empty_completion_error ~stop_reason:expected)
+           (Llm_provider.Http_error.empty_completion_error ~stop_reason:expected)
        in
        match err with
        | Error.Provider (Llm_provider.Error.EmptyCompletion { detail; _ }) ->

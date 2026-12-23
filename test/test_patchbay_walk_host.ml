@@ -300,7 +300,7 @@ let test_one_event_runs_one_walk () =
   save_patch ~base_path text;
   let patch = read_patch text in
   let walk = walk_named patch "lookup" in
-  let exits = Masc.Patchbay_runtime.walk_exits ~config in
+  let exits = Masc.Patchbay_routing.walk_exits ~config in
   let task_id = create_task config "Ship the importer" in
   let envelope = task_event ~event_id:"ev-1" ~task_id in
   let given = ref [] in
@@ -486,7 +486,7 @@ let test_a_patch_saved_while_a_result_goes_out () =
   in
   save_patch ~base_path (told "watcher");
   let walk = walk_named (read_patch (told "watcher")) "lookup" in
-  let exits = Masc.Patchbay_runtime.walk_exits ~config in
+  let exits = Masc.Patchbay_routing.walk_exits ~config in
   let not_sent ~patch_id =
     Result.map
       (fun reading ->

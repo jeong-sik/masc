@@ -99,7 +99,7 @@ val submit_keeper_msg
   -> ?continuation_channel:Keeper_continuation_channel.t
   -> _ context
   -> message:Keeper_invocation_contract.direct_message
-  -> (string * Keeper_owner.operation_acceptance, tool_result) result
+  -> (string * Keeper_operation_inventory.operation_acceptance, tool_result) result
 
 module For_testing : sig
   val reset_keeper_list_cache : unit -> unit

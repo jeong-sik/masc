@@ -8,18 +8,18 @@ type evidence =
 type bound =
   { ticket : Input.ticket
   ; evidence : evidence
-  ; observation : Runtime_claude_code.native_task_observation
+  ; observation : Runtime_claude_native_work.native_task_observation
   }
 
 type bound_parent =
   { ticket : Input.ticket
   ; evidence : evidence
-  ; parent : Runtime_claude_code.native_agent_parent_witness
+  ; parent : Runtime_claude_native_work.native_agent_parent_witness
   }
 
 type bound_child =
   { parent_input : bound_parent
-  ; content : Runtime_claude_code.complete_child_content
+  ; content : Runtime_claude_stream_event.complete_child_content
   }
 
 type rejection =
@@ -38,7 +38,7 @@ type rejection =
 type child_observation =
   | Child_bound of bound_child
   | Child_rejected of
-      { content : Runtime_claude_code.complete_child_content
+      { content : Runtime_claude_stream_event.complete_child_content
       ; reason : rejection
       }
 
@@ -136,7 +136,7 @@ let bind_owner t ~(invocation : Input.ticket) ~call_envelope_uuid ~call_ordinal 
   | Awaiting_ticket, Ok _ -> Error Missing_ticket
   | Conflicted, Ok _ -> Error Conflicting_invocation
 
-let bind_task t (observation : Runtime_claude_code.native_task_observation) =
+let bind_task t (observation : Runtime_claude_native_work.native_task_observation) =
   let owner = observation.owner in
   let open Result.Syntax in
   let* ticket, evidence = bind_owner t ~invocation:owner.invocation
@@ -144,14 +144,14 @@ let bind_task t (observation : Runtime_claude_code.native_task_observation) =
     ~call_id:owner.call_id in
   Ok {ticket; evidence; observation}
 
-let bind_parent t (parent : Runtime_claude_code.native_agent_parent_witness) =
+let bind_parent t (parent : Runtime_claude_native_work.native_agent_parent_witness) =
   let open Result.Syntax in
   let* ticket, evidence = bind_owner t ~invocation:parent.invocation
     ~call_envelope_uuid:parent.call_envelope_uuid ~call_ordinal:parent.call_ordinal
     ~call_id:parent.call_id in
   Ok {ticket; evidence; parent}
 
-let bind_child t (content : Runtime_claude_code.complete_child_content) =
+let bind_child t (content : Runtime_claude_stream_event.complete_child_content) =
   let open Result.Syntax in
   let* () = check_invocation t content.invocation in
   let* parent = match content.parent_occurrence with

@@ -115,7 +115,7 @@ val account : 'client authorized -> 'client Runtime_official_account.t
 
 (** A client that starts on an account of the host. *)
 type host_client =
-  | Acp_client of Runtime_acp_client.driver
+  | Acp_client of Runtime_acp_protocol.driver
   | Api_provider
       (** An Agent_core Runtime of the runtime table: see {!api_sealed}. *)
   | Files_api

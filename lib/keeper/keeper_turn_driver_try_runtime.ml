@@ -1,7 +1,7 @@
 (** Typed retry projection helpers for the live named-runtime lane.
 
     Candidate iteration is owned by
-    {!Keeper_turn_driver.attempt_runtime_candidates}. This module only maps
+    {!Keeper_lane_walk.attempt_runtime_candidates}. This module only maps
     structured AGENT_CORE errors into the provider-attempt facts that its retry
     predicate consumes. *)
 

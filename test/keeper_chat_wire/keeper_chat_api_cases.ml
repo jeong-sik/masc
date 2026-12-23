@@ -4,7 +4,7 @@
 open Masc
 
 module Events = Keeper_chat_events
-module Stream = Server_routes_http_keeper_stream
+module Server_keeper_chat_request = Server_keeper_chat_request
 module Operation_id = Keeper_owner.Chat_operation.Operation_id
 
 let or_fail = function
@@ -297,7 +297,7 @@ let responses () =
     ])
 ;;
 
-let admission_json : Stream.admission_intent -> Yojson.Safe.t = function
+let admission_json : Server_keeper_chat_request.admission_intent -> Yojson.Safe.t = function
   | Queue_only -> `Null
   | Interactive { control_token; target } ->
     let turn, operation =
@@ -316,7 +316,7 @@ let admission_json : Stream.admission_intent -> Yojson.Safe.t = function
 ;;
 
 let parse_request ~base_path ~media_store body : Yojson.Safe.t =
-  match Stream.parse_keeper_chat_stream_request ~base_path ~media_store body with
+  match Server_keeper_chat_request.parse_keeper_chat_stream_request ~base_path ~media_store body with
   | Error detail -> `Assoc [ "error", `String detail ]
   | Ok payload ->
     let since_seq =

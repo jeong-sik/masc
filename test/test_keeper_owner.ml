@@ -2,9 +2,14 @@ open Alcotest
 open Masc
 
 module Reducer = Keeper_owner_reducer
-module Owner = Keeper_owner
+module Keeper_owner_error = Keeper_owner_error
+module Keeper_turn_slot = Keeper_turn_slot
+module Keeper_operation_inventory = Keeper_operation_inventory
+module Keeper_operation_runner = Keeper_operation_runner
+module Keeper_meta_commit = Keeper_meta_commit
+module Keeper_owner = Keeper_owner
 module Owner_registry = Keeper_owner_registry
-module Chat_operation = Owner.Chat_operation
+module Chat_operation = Keeper_owner.Chat_operation
 
 (* Prompts moved from code into config/prompts; load them so rendered rows show
    the intended text. Matches the other prompt-rendering tests. *)
@@ -123,7 +128,7 @@ let reducer_ok = function
 
 let owner_ok = function
   | Ok value -> value
-  | Error error -> fail (Owner.error_to_string error)
+  | Error error -> fail (Keeper_owner_error.error_to_string error)
 ;;
 
 let noop_execution_settled ~keeper_name:_ ~claimed_operation_id:_ ~operations:_ ~execution:_ =
@@ -149,7 +154,7 @@ let start_owner_with_executor_ready
   Unix.unlink path;
   Eio.Switch.on_release sw (fun () ->
     if Sys.file_exists path then Unix.unlink path);
-  Owner.start ~base_path:(Filename.dirname path)
+  Keeper_owner.start ~base_path:(Filename.dirname path)
     ~sw
     ~store
     ~operation_store_path:path ~session_root:(Filename.concat (Filename.dirname path) "traces")
@@ -208,7 +213,7 @@ let operation_input text = `Assoc [ "message", `String text ]
    mailbox before the forking fiber resumes, so once a read sent after it
    returns, the Owner holds the request behind the busy slot. *)
 let await_request_kept owner =
-  ignore (owner_ok (Owner.list_queued_operations owner ~after_sequence:None ~limit:1))
+  ignore (owner_ok (Keeper_owner.list_queued_operations owner ~after_sequence:None ~limit:1))
 ;;
 
 let test_operation_payload_preserves_connector_route () =
@@ -336,7 +341,7 @@ let rec await_terminal owner operation_id remaining =
   if remaining = 0
   then fail "operation did not become terminal"
   else
-    match owner_ok (Owner.exact_operation owner operation_id) with
+    match owner_ok (Keeper_owner.exact_operation owner operation_id) with
     | Some operation when Chat_operation.is_terminal operation.state -> operation
     | Some _ | None ->
       Eio.Fiber.yield ();
@@ -490,12 +495,12 @@ let test_actor_concurrent_commands_are_exact () =
   in
   let commands =
     List.init 1_000 (fun _ () ->
-      ignore (owner_ok (Owner.apply_meta owner (usage_commit initial))))
+      ignore (owner_ok (Keeper_owner.apply_meta owner (usage_commit initial))))
   in
   let pause () =
     ignore
       (owner_ok
-         (Owner.apply_meta
+         (Keeper_owner.apply_meta
             owner
             (Pause
                { reason =
@@ -505,7 +510,7 @@ let test_actor_concurrent_commands_are_exact () =
                })))
   in
   Eio.Fiber.all (pause :: commands);
-  let projection = owner_ok (Owner.exact_projection owner) in
+  let projection = owner_ok (Keeper_owner.exact_projection owner) in
   let meta = Option.get projection.meta in
   check int "concurrent deltas are exact" 1_000 meta.runtime.usage.total_turns;
   check bool "concurrent pause is preserved" true meta.paused
@@ -518,7 +523,7 @@ let test_mailbox_backpressures_without_drop () =
   let release_replace, resolve_release_replace = Eio.Promise.create () in
   let first_replace = Atomic.make true in
   let store =
-    { Owner.replace =
+    { Keeper_meta_commit.replace =
         (fun _ ->
            if Atomic.compare_and_set first_replace true false
            then (
@@ -545,7 +550,7 @@ let test_mailbox_backpressures_without_drop () =
   let submit index () =
     ignore
       (owner_ok
-         (Owner.apply_meta
+         (Keeper_owner.apply_meta
             owner
             (Set_current_task
                { task_id = (if index mod 2 = 0 then Some fixture_task_id else None)
@@ -563,13 +568,13 @@ let test_mailbox_backpressures_without_drop () =
   done;
   check int
     "bounded mailbox reaches its exact capacity"
-    Owner.mailbox_capacity
-    (Owner.For_testing.mailbox_depth owner);
+    Keeper_owner.mailbox_capacity
+    (Keeper_owner.For_testing.mailbox_depth owner);
   check int "no blocked command was dropped" 0 (Atomic.get completed);
   Eio.Promise.resolve resolve_release_replace ();
   Eio.Promise.await all_completed;
   check int "all producers completed after capacity released" 130 (Atomic.get completed);
-  check int "mailbox drained" 0 (Owner.For_testing.mailbox_depth owner)
+  check int "mailbox drained" 0 (Keeper_owner.For_testing.mailbox_depth owner)
 ;;
 
 (* A caller cancelled after it handed a command over stays until the owner has
@@ -608,7 +613,7 @@ let test_a_cancelled_caller_stays_until_its_command_is_answered () =
        Eio.Cancel.sub (fun context ->
          Eio.Promise.resolve resolve_cancel_context context;
          ignore
-           (Owner.apply_meta owner (assign_task "committed")))
+           (Keeper_owner.apply_meta owner (assign_task "committed")))
      with
      | Eio.Cancel.Cancelled _ -> Atomic.set caller_unwound true);
     Eio.Promise.resolve resolve_caller_done ());
@@ -640,7 +645,7 @@ let test_a_cancelled_caller_stays_until_its_command_is_answered () =
     bool
     "the command committed before its caller returned"
     true
-    (holds_fixture_task (Option.get (Owner.projection owner).meta))
+    (holds_fixture_task (Option.get (Keeper_owner.projection owner).meta))
 ;;
 
 let test_store_failure_fences_mutations () =
@@ -658,48 +663,48 @@ let test_store_failure_fences_mutations () =
       ~initial_meta:(Some (make_meta "store-failure")))
   in
   (match
-     Owner.apply_meta
+     Keeper_owner.apply_meta
        owner
        (assign_task "must-not-publish")
    with
-   | Error (Owner.Store_unavailable "disk unavailable") -> ()
-   | Error error -> fail ("wrong store error: " ^ Owner.error_to_string error)
+   | Error (Keeper_owner_error.Store_unavailable "disk unavailable") -> ()
+   | Error error -> fail ("wrong store error: " ^ Keeper_owner_error.error_to_string error)
    | Ok _ -> fail "store failure was reported as success");
   check bool
     "failed persistence leaves projection unchanged"
     false
-    (holds_fixture_task (Option.get (Owner.projection owner).meta));
+    (holds_fixture_task (Option.get (Keeper_owner.projection owner).meta));
   (match
-     Owner.apply_meta
+     Keeper_owner.apply_meta
        owner
        (assign_task "must-remain-fenced")
    with
-   | Error (Owner.Store_fenced "disk unavailable") -> ()
-   | Error error -> fail ("wrong fenced store error: " ^ Owner.error_to_string error)
+   | Error (Keeper_owner_error.Store_fenced "disk unavailable") -> ()
+   | Error error -> fail ("wrong fenced store error: " ^ Keeper_owner_error.error_to_string error)
    | Ok _ -> fail "store-fenced owner accepted another mutation");
   (* The metadata persistence fault is its own slot now (#36203). A drain wake
      touches only the operation store, which is healthy here, so it returns Ok;
      the metadata fault does not clear on operation-store activity, proven by
      the next meta commit still being refused. *)
-  (match Owner.wake_operation_drain owner with
+  (match Keeper_owner.wake_operation_drain owner with
    | Ok () -> ()
    | Error error ->
-     fail ("operation drain was blocked by a metadata persistence fault: " ^ Owner.error_to_string error));
+     fail ("operation drain was blocked by a metadata persistence fault: " ^ Keeper_owner_error.error_to_string error));
   (match
-     Owner.apply_meta
+     Keeper_owner.apply_meta
        owner
        (assign_task "still-fenced-after-drain")
    with
-   | Error (Owner.Store_fenced "disk unavailable") -> ()
-   | Error error -> fail ("metadata fault was not preserved: " ^ Owner.error_to_string error)
+   | Error (Keeper_owner_error.Store_fenced "disk unavailable") -> ()
+   | Error error -> fail ("metadata fault was not preserved: " ^ Keeper_owner_error.error_to_string error)
    | Ok _ -> fail "operation drain cleared the metadata persistence fault");
-  match Owner.exact_projection owner with
+  match Keeper_owner.exact_projection owner with
   | Ok projection ->
     check bool
       "store fence keeps exact projection readable"
       false
       (holds_fixture_task (Option.get projection.meta))
-  | Error error -> fail ("store fence blocked exact projection: " ^ Owner.error_to_string error)
+  | Error error -> fail ("store fence blocked exact projection: " ^ Keeper_owner_error.error_to_string error)
 ;;
 
 let test_visible_post_publish_failure_is_not_durable_success () =
@@ -733,32 +738,32 @@ let test_visible_post_publish_failure_is_not_durable_success () =
 let test_identity_and_delete_guards () =
   Eio_main.run @@ fun _env ->
   Eio.Switch.run @@ fun sw ->
-  let store = { Owner.replace = (fun _ -> Ok ()); remove = (fun _ -> Ok ()) } in
+  let store = { Keeper_meta_commit.replace = (fun _ -> Ok ()); remove = (fun _ -> Ok ()) } in
   let empty =
     owner_ok (start_owner ~sw ~store ~keeper_name:"empty" ~initial_meta:None)
   in
-  (match Owner.apply_meta empty (Create (make_meta "other")) with
-   | Error (Owner.Reducer_rejected (Reducer.Keeper_identity_mismatch _)) -> ()
-  | Error error -> fail ("wrong identity error: " ^ Owner.error_to_string error)
+  (match Keeper_owner.apply_meta empty (Create (make_meta "other")) with
+   | Error (Keeper_owner_error.Reducer_rejected (Reducer.Keeper_identity_mismatch _)) -> ()
+  | Error error -> fail ("wrong identity error: " ^ Keeper_owner_error.error_to_string error)
   | Ok _ -> fail "owner accepted metadata for another Keeper");
-  ignore (owner_ok (Owner.apply_meta empty (Create (make_meta "empty"))));
+  ignore (owner_ok (Keeper_owner.apply_meta empty (Create (make_meta "empty"))));
   let stale_digest =
-    Keeper_meta_json.Snapshot_digest.of_meta (Option.get (Owner.projection empty).meta)
+    Keeper_meta_json.Snapshot_digest.of_meta (Option.get (Keeper_owner.projection empty).meta)
   in
   ignore
     (owner_ok
-       (Owner.apply_meta
+       (Keeper_owner.apply_meta
           empty
           (assign_task "changed-before-delete")));
-  (match Owner.apply_meta empty (Delete_if_snapshot stale_digest) with
-   | Error (Owner.Reducer_rejected Reducer.Snapshot_changed) -> ()
-   | Error error -> fail ("wrong stale delete error: " ^ Owner.error_to_string error)
+  (match Keeper_owner.apply_meta empty (Delete_if_snapshot stale_digest) with
+   | Error (Keeper_owner_error.Reducer_rejected Reducer.Snapshot_changed) -> ()
+   | Error error -> fail ("wrong stale delete error: " ^ Keeper_owner_error.error_to_string error)
    | Ok _ -> fail "stale snapshot authority deleted newer metadata");
   let expected_digest =
-    Keeper_meta_json.Snapshot_digest.of_meta (Option.get (Owner.projection empty).meta)
+    Keeper_meta_json.Snapshot_digest.of_meta (Option.get (Keeper_owner.projection empty).meta)
   in
-  ignore (owner_ok (Owner.apply_meta empty (Delete_if_snapshot expected_digest)));
-  check bool "delete clears metadata" true (Option.is_none (Owner.projection empty).meta)
+  ignore (owner_ok (Keeper_owner.apply_meta empty (Delete_if_snapshot expected_digest)));
+  check bool "delete clears metadata" true (Option.is_none (Keeper_owner.projection empty).meta)
 ;;
 
 (* A Keeper's memory health row measures the Librarian gap on the
@@ -787,28 +792,28 @@ let test_memory_health_hears_a_new_trace_or_meta () =
   let path = Filename.concat base_path "operations.sqlite3" in
   let owner =
     owner_ok
-      (Owner.start ~base_path ~sw
-         ~store:{ Owner.replace = (fun _ -> Ok ()); remove = (fun _ -> Ok ()) }
+      (Keeper_owner.start ~base_path ~sw
+         ~store:{ Keeper_meta_commit.replace = (fun _ -> Ok ()); remove = (fun _ -> Ok ()) }
          ~operation_store_path:path ~session_root:(Filename.concat base_path "traces")
          ~now:(fun () -> 42.0) ~operation_runner:None
          ~keeper_name:"heard" ~initial_meta:None)
   in
-  let current () = Option.get (Owner.projection owner).meta in
-  ignore (owner_ok (Owner.apply_meta owner (Create (make_meta "heard"))));
+  let current () = Option.get (Keeper_owner.projection owner).meta in
+  ignore (owner_ok (Keeper_owner.apply_meta owner (Create (make_meta "heard"))));
   told_as "a created meta" [ runtime_keepers_dir, "heard" ] (take ());
-  ignore (owner_ok (Owner.apply_meta owner (assign_task "same-trace")));
-  ignore (owner_ok (Owner.apply_meta owner (usage_commit (current ()))));
+  ignore (owner_ok (Keeper_owner.apply_meta owner (assign_task "same-trace")));
+  ignore (owner_ok (Keeper_owner.apply_meta owner (usage_commit (current ()))));
   told_as "changes that keep the trace say nothing" [] (take ());
   let next_trace_id =
     match Keeper_id.Trace_id.of_string "trace-heard-next" with
     | Ok trace_id -> trace_id
     | Error detail -> fail detail
   in
-  ignore (owner_ok (Owner.apply_meta owner (usage_commit ~next_trace_id (current ()))));
+  ignore (owner_ok (Keeper_owner.apply_meta owner (usage_commit ~next_trace_id (current ()))));
   told_as "a new trace" [ runtime_keepers_dir, "heard" ] (take ());
   ignore
     (owner_ok
-       (Owner.apply_meta owner
+       (Keeper_owner.apply_meta owner
           (Delete_if_snapshot (Keeper_meta_json.Snapshot_digest.of_meta (current ())))));
   told_as "a removed meta" [ runtime_keepers_dir, "heard" ] (take ())
 ;;
@@ -826,7 +831,7 @@ let test_a_command_the_mailbox_took_as_the_owner_closed_is_enqueued () =
   let closed, close = Eio.Promise.create () in
   let outcome =
     Eio.Fiber.fork_promise ~sw (fun () ->
-      Owner.For_testing.enqueue_unless_closed mailbox "handed over" ~closed)
+      Keeper_owner.For_testing.enqueue_unless_closed mailbox "handed over" ~closed)
   in
   Eio.Promise.resolve close ();
   check string "the command queued first leaves first" "already queued" (Eio.Stream.take mailbox);
@@ -845,7 +850,7 @@ let test_a_command_the_full_mailbox_never_took_is_closed () =
   let closed, close = Eio.Promise.create () in
   let outcome =
     Eio.Fiber.fork_promise ~sw (fun () ->
-      Owner.For_testing.enqueue_unless_closed mailbox "never taken" ~closed)
+      Keeper_owner.For_testing.enqueue_unless_closed mailbox "never taken" ~closed)
   in
   Eio.Promise.resolve close ();
   (match Eio.Promise.await_exn outcome with
@@ -886,7 +891,7 @@ let test_shutdown_releases_full_mailbox_requests () =
   let results = Eio.Stream.create max_int in
   let submit index () =
     let result =
-      Owner.apply_meta
+      Keeper_owner.apply_meta
         owner
         (assign_task (string_of_int index))
     in
@@ -902,13 +907,13 @@ let test_shutdown_releases_full_mailbox_requests () =
   done;
   check int
     "mailbox is full before shutdown"
-    Owner.mailbox_capacity
-    (Owner.For_testing.mailbox_depth owner);
+    Keeper_owner.mailbox_capacity
+    (Keeper_owner.For_testing.mailbox_depth owner);
   Eio.Promise.resolve resolve_close_owner_scope ();
   for _ = 1 to 130 do
     match Eio.Stream.take results with
-    | Error Owner.Owner_closed -> ()
-    | Error error -> fail ("wrong shutdown error: " ^ Owner.error_to_string error)
+    | Error Keeper_owner_error.Owner_closed -> ()
+    | Error error -> fail ("wrong shutdown error: " ^ Keeper_owner_error.error_to_string error)
     | Ok _ -> fail "shutdown race reported an uncommitted command as successful"
   done;
   Eio.Promise.await owner_scope_done
@@ -925,24 +930,24 @@ let test_stopping_rejects_new_commands () =
       ~keeper_name:"stopping"
       ~initial_meta:(Some (make_meta "stopping")))
   in
-  ignore (owner_ok (Owner.begin_stopping owner));
+  ignore (owner_ok (Keeper_owner.begin_stopping owner));
   (match
-     Owner.apply_meta
+     Keeper_owner.apply_meta
        owner
        (assign_task "rejected")
    with
-   | Error (Owner.Reducer_rejected Reducer.Owner_stopping) -> ()
-   | Error error -> fail ("wrong stopping error: " ^ Owner.error_to_string error)
+   | Error (Keeper_owner_error.Reducer_rejected Reducer.Owner_stopping) -> ()
+   | Error error -> fail ("wrong stopping error: " ^ Keeper_owner_error.error_to_string error)
    | Ok _ -> fail "stopping owner accepted metadata mutation");
   match
-    Owner.submit_operation
+    Keeper_owner.submit_operation
       owner
       ~operation_id:(operation_id "kmsg-stopping")
       ~source:operation_source
       ~input:(operation_input "rejected")
   with
-  | Error Owner.Owner_stopping -> ()
-  | Error error -> fail ("wrong operation stopping error: " ^ Owner.error_to_string error)
+  | Error Keeper_owner_error.Owner_stopping -> ()
+  | Error error -> fail ("wrong operation stopping error: " ^ Keeper_owner_error.error_to_string error)
   | Ok _ -> fail "stopping owner accepted a chat operation"
 ;;
 
@@ -959,7 +964,7 @@ let test_stopping_cancels_and_joins_active_child () =
   in
   let operation_executor ~sw:child_sw ~keeper_name:_ ~claim =
     match claim () with
-    | Error error -> fail (Owner.error_to_string error)
+    | Error error -> fail (Keeper_owner_error.error_to_string error)
     | Ok None -> fail "active-child test did not claim its operation"
     | Ok (Some _) ->
       Keeper_turn_preview_owner.note_turn_ref original_turn;
@@ -983,15 +988,15 @@ let test_stopping_cancels_and_joins_active_child () =
   let operation_id = operation_id "kmsg-stopping-active-child" in
   ignore
     (owner_ok
-       (Owner.submit_operation
+       (Keeper_owner.submit_operation
           owner
           ~operation_id
           ~source:operation_source
           ~input:(operation_input "cancel me")));
   Eio.Promise.await child_started;
-  ignore (owner_ok (Owner.begin_stopping owner));
+  ignore (owner_ok (Keeper_owner.begin_stopping owner));
   Eio.Promise.await child_released;
-  let operation = Option.get (owner_ok (Owner.exact_operation owner operation_id)) in
+  let operation = Option.get (owner_ok (Keeper_owner.exact_operation owner operation_id)) in
   (match operation.state with
    | Chat_operation.Failed { failure = { kind; outcome_ref; _ }; _ } ->
      check (option string) "cancelled operation retains the original producer turn"
@@ -1005,7 +1010,7 @@ let test_stopping_cancels_and_joins_active_child () =
        ("stopping returned before terminal persistence: "
         ^ Chat_operation.state_to_string state));
   match !settled with
-  | Some (settled_keeper, Some claimed_id, Owner.Operation_failed { kind; detail; _ })
+  | Some (settled_keeper, Some claimed_id, Keeper_operation_runner.Operation_failed { kind; detail; _ })
     ->
     check string "settle hook keeper" "stopping-active-child" settled_keeper;
     check
@@ -1024,8 +1029,8 @@ let test_stopping_cancels_and_joins_active_child () =
       "Keeper owner stopped the active turn"
       detail
   | Some (_, None, _) -> fail "settle hook fired without a claimed operation id"
-  | Some (_, _, Owner.Operation_succeeded _) -> fail "cancelled turn settled as success"
-  | Some (_, _, Owner.Operation_deferred) -> fail "cancelled turn settled as deferred"
+  | Some (_, _, Keeper_operation_runner.Operation_succeeded _) -> fail "cancelled turn settled as success"
+  | Some (_, _, Keeper_operation_runner.Operation_deferred) -> fail "cancelled turn settled as deferred"
   | None -> fail "settle hook did not fire before stop completed"
 ;;
 
@@ -1041,12 +1046,12 @@ let test_stopping_keeps_a_result_the_runner_returned () =
   let settled = ref None in
   let operation_executor ~sw:_ ~keeper_name:_ ~claim =
     match claim () with
-    | Error error -> fail (Owner.error_to_string error)
+    | Error error -> fail (Keeper_owner_error.error_to_string error)
     | Ok None -> fail "answered-child test did not claim its operation"
     | Ok (Some _) ->
       Eio.Promise.resolve resolve_child_started ();
       (match Eio.Fiber.await_cancel () with
-       | exception Eio.Cancel.Cancelled _ -> Owner.Operation_succeeded { outcome_ref }
+       | exception Eio.Cancel.Cancelled _ -> Keeper_operation_runner.Operation_succeeded { outcome_ref }
        | _ -> fail "the child was never cancelled")
   in
   let owner =
@@ -1064,18 +1069,18 @@ let test_stopping_keeps_a_result_the_runner_returned () =
   let operation_id = operation_id "kmsg-stopping-answered-child" in
   ignore
     (owner_ok
-       (Owner.submit_operation owner ~operation_id ~source:operation_source
+       (Keeper_owner.submit_operation owner ~operation_id ~source:operation_source
           ~input:(operation_input "answer me")));
   Eio.Promise.await child_started;
-  ignore (owner_ok (Owner.begin_stopping owner));
-  let operation = Option.get (owner_ok (Owner.exact_operation owner operation_id)) in
+  ignore (owner_ok (Keeper_owner.begin_stopping owner));
+  let operation = Option.get (owner_ok (Keeper_owner.exact_operation owner operation_id)) in
   (match operation.state with
    | Chat_operation.Succeeded { outcome_ref = recorded; _ } ->
      check string "the operation keeps the answered turn" outcome_ref recorded
    | state -> fail ("an answered operation was recorded as " ^ Chat_operation.state_to_string state));
   match !settled with
-  | Some (Owner.Operation_succeeded _) -> ()
-  | Some (Owner.Operation_failed _ | Owner.Operation_deferred) ->
+  | Some (Keeper_operation_runner.Operation_succeeded _) -> ()
+  | Some (Keeper_operation_runner.Operation_failed _ | Keeper_operation_runner.Operation_deferred) ->
     fail "the settle hook was told the answered operation did not succeed"
   | None -> fail "settle hook did not fire before stop completed"
 ;;
@@ -1096,23 +1101,23 @@ let test_stopping_cancels_and_joins_autonomous_child () =
   in
   Eio.Fiber.fork ~sw (fun () ->
     let result =
-      Owner.run_autonomous_turn owner (fun () ->
+      Keeper_owner.run_autonomous_turn owner (fun () ->
         Eio.Promise.resolve resolve_child_started ();
         Eio.Promise.await never)
     in
     Eio.Stream.add caller_result result);
   Eio.Promise.await child_started;
-  ignore (owner_ok (Owner.begin_stopping owner));
+  ignore (owner_ok (Keeper_owner.begin_stopping owner));
   (match Eio.Stream.take caller_result with
-   | Error Owner.Owner_stopping -> ()
-   | Error error -> fail ("wrong stopped-child error: " ^ Owner.error_to_string error)
+   | Error Keeper_owner_error.Owner_stopping -> ()
+   | Error error -> fail ("wrong stopped-child error: " ^ Keeper_owner_error.error_to_string error)
    | Ok (`Ran _) -> fail "stopped autonomous child reported success"
    | Ok `Interrupted -> fail "stopping was reported as an operator interrupt"
    | Ok (`Busy _) -> fail "admitted autonomous child became busy");
   check bool
     "stopping clears autonomous projection"
     true
-    (Option.is_none (Owner.turn_in_flight owner))
+    (Option.is_none (Keeper_owner.turn_in_flight owner))
 ;;
 
 (* Cross-lane exclusion. The autonomous-vs-autonomous case is pinned above;
@@ -1138,12 +1143,12 @@ let test_chat_lane_holder_blocks_autonomous_admission () =
   let release, resolve_release = Eio.Promise.create () in
   let execute ~sw:_ ~keeper_name:_ ~claim =
     (match claim () with
-     | Error error -> fail (Owner.error_to_string error)
+     | Error error -> fail (Keeper_owner_error.error_to_string error)
      | Ok None -> fail "chat runner did not find its FIFO head"
      | Ok (Some _) -> ());
     Eio.Promise.resolve resolve_chat_started ();
     Eio.Promise.await release;
-    Owner.Operation_succeeded { outcome_ref = "turn:cross-lane" }
+    Keeper_operation_runner.Operation_succeeded { outcome_ref = "turn:cross-lane" }
   in
   let owner =
     owner_ok
@@ -1157,14 +1162,14 @@ let test_chat_lane_holder_blocks_autonomous_admission () =
   in
   ignore
     (owner_ok
-       (Owner.submit_operation
+       (Keeper_owner.submit_operation
           owner
           ~operation_id:(operation_id "kmsg-cross-lane")
           ~source:operation_source
           ~input:(operation_input "held")));
   Eio.Promise.await chat_started;
-  (match Owner.turn_in_flight owner with
-   | Some { lane = Owner.Chat_operation; _ } -> ()
+  (match Keeper_owner.turn_in_flight owner with
+   | Some { lane = Keeper_turn_slot.Chat_operation; _ } -> ()
    | Some { lane = _; _ } -> fail "chat operation did not take the turn lane"
    | None -> fail "no turn in flight while the chat runner was executing");
   let autonomous_ran = ref false in
@@ -1172,25 +1177,25 @@ let test_chat_lane_holder_blocks_autonomous_admission () =
   Eio.Fiber.fork ~sw (fun () ->
     Eio.Stream.add
       autonomous
-      (Owner.run_autonomous_turn owner (fun () ->
-         (match Owner.turn_in_flight owner with
-          | Some { lane = Owner.Autonomous; _ } -> ()
+      (Keeper_owner.run_autonomous_turn owner (fun () ->
+         (match Keeper_owner.turn_in_flight owner with
+          | Some { lane = Keeper_turn_slot.Autonomous; _ } -> ()
           | Some { lane = _; _ } | None ->
             fail "the autonomous child ran outside its own turn lane");
          autonomous_ran := true)));
   await_request_kept owner;
   check bool "the request waits while the chat operation holds the turn" false !autonomous_ran;
-  (match Owner.turn_in_flight owner with
-   | Some { lane = Owner.Chat_operation; _ } -> ()
+  (match Keeper_owner.turn_in_flight owner with
+   | Some { lane = Keeper_turn_slot.Chat_operation; _ } -> ()
    | Some { lane = _; _ } -> fail "the waiting request took the chat operation's lane"
    | None -> fail "the chat operation lost the turn while a request waited");
   Eio.Promise.resolve resolve_release ();
   match Eio.Stream.take autonomous with
   | Ok (`Ran ()) -> ()
   | Ok (`Busy block) ->
-    fail ("the waiting request was sent away: " ^ Owner.autonomous_block_to_string block)
+    fail ("the waiting request was sent away: " ^ Keeper_turn_slot.autonomous_block_to_string block)
   | Ok `Interrupted -> fail "nothing interrupted the waiting request"
-  | Error error -> fail ("the waiting request failed: " ^ Owner.error_to_string error)
+  | Error error -> fail ("the waiting request failed: " ^ Keeper_owner_error.error_to_string error)
 ;;
 
 let test_operation_lifecycle_is_durable_and_projected () =
@@ -1207,7 +1212,7 @@ let test_operation_lifecycle_is_durable_and_projected () =
   let operation_id = operation_id "kmsg-operation-lifecycle" in
   let accepted =
     owner_ok
-      (Owner.submit_operation
+      (Keeper_owner.submit_operation
          owner
          ~operation_id
          ~source:operation_source
@@ -1215,26 +1220,26 @@ let test_operation_lifecycle_is_durable_and_projected () =
   in
   check bool "first submission is new" false accepted.existing;
   check int "acceptance includes exact queued count" 1 accepted.queued_count;
-  let queued_projection = Owner.operation_projection owner in
+  let queued_projection = Keeper_owner.operation_projection owner in
   check int "queued projection publishes after commit" 1 queued_projection.queued_count;
   check bool "queued input is ready" true queued_projection.has_claimable_queued;
   check bool
     "queued projection has no running operation"
     true
     (Option.is_none queued_projection.running_operation_id);
-  let exact = Option.get (owner_ok (Owner.exact_operation owner operation_id)) in
+  let exact = Option.get (owner_ok (Keeper_owner.exact_operation owner operation_id)) in
   (match exact.state with
    | Chat_operation.Queued -> ()
    | state -> fail ("wrong accepted state: " ^ Chat_operation.state_to_string state));
-  let running = Option.get (owner_ok (Owner.claim_next_operation owner)) in
+  let running = Option.get (owner_ok (Keeper_owner.claim_next_operation owner)) in
   (match running.state with
    | Chat_operation.Running _ -> ()
    | state -> fail ("wrong claimed state: " ^ Chat_operation.state_to_string state));
   check bool
     "only one operation can be running"
     true
-    (Option.is_none (owner_ok (Owner.claim_next_operation owner)));
-  let running_projection = Owner.operation_projection owner in
+    (Option.is_none (owner_ok (Keeper_owner.claim_next_operation owner)));
+  let running_projection = Keeper_owner.operation_projection owner in
   check int "claim drains queued projection" 0 running_projection.queued_count;
   check bool "claimed input is no longer claimable" false running_projection.has_claimable_queued;
   check bool
@@ -1246,14 +1251,14 @@ let test_operation_lifecycle_is_durable_and_projected () =
        running_projection.running_operation_id);
   let succeeded =
     owner_ok
-      (Owner.succeed_running_operation owner ~operation_id ~outcome_ref:"turn:42")
+      (Keeper_owner.succeed_running_operation owner ~operation_id ~outcome_ref:"turn:42")
   in
   (match succeeded.state with
    | Chat_operation.Succeeded { outcome_ref; _ } ->
      check string "outcome reference retained" "turn:42" outcome_ref
    | state -> fail ("wrong terminal state: " ^ Chat_operation.state_to_string state));
   check bool "terminal input is scrubbed" true (Option.is_none succeeded.input);
-  let terminal_projection = Owner.operation_projection owner in
+  let terminal_projection = Keeper_owner.operation_projection owner in
   check int "terminal projection is durable" 1 terminal_projection.terminal_count;
   check bool
     "terminal projection clears running identity"
@@ -1261,7 +1266,7 @@ let test_operation_lifecycle_is_durable_and_projected () =
     (Option.is_none terminal_projection.running_operation_id);
   let replay =
     owner_ok
-      (Owner.submit_operation
+      (Keeper_owner.submit_operation
          owner
          ~operation_id
          ~source:operation_source
@@ -1300,7 +1305,7 @@ let operator_pause updated_at =
 ;;
 
 let start_owner_in ~sw ~base_path ~store (meta : Keeper_meta_contract.keeper_meta) =
-  Owner.start ~sw ~base_path ~store
+  Keeper_owner.start ~sw ~base_path ~store
     ~operation_store_path:(Filename.concat base_path (meta.name ^ ".sqlite3"))
     ~session_root:(Filename.concat base_path "traces")
     ~now:(fun () -> 42.0) ~operation_runner:None
@@ -1315,10 +1320,10 @@ let test_a_token_rotation_announces_the_keeper_turns () =
   Fun.protect ~finally:(fun () -> Masc_test_deps.cleanup_test_workspace base_path) (fun () ->
   Eio_main.run @@ fun _env ->
   Eio.Switch.run @@ fun sw ->
-  let accepting = { Owner.replace = (fun _ -> Ok ()); remove = (fun _ -> Ok ()) } in
+  let accepting = { Keeper_meta_commit.replace = (fun _ -> Ok ()); remove = (fun _ -> Ok ()) } in
   let meta = make_meta "turn-announce" in
   let owner = start_owner_in ~sw ~base_path ~store:accepting meta in
-  let before = Owner.chat_control_token owner in
+  let before = Keeper_owner.chat_control_token owner in
   let tokens_when_heard = ref [] in
   let id = Printf.sprintf "keeper-owner-turn-changed-%d" (Unix.getpid ()) in
   Sse.subscribe_external ~may_read:(fun _ -> true) ~id
@@ -1329,17 +1334,17 @@ let test_a_token_rotation_announces_the_keeper_turns () =
       with
       | Some kind, Some name
         when String.equal kind Keeper_turn_broadcast.changed_event && String.equal name meta.name ->
-        tokens_when_heard := Owner.chat_control_token owner :: !tokens_when_heard
+        tokens_when_heard := Keeper_owner.chat_control_token owner :: !tokens_when_heard
       | (Some _ | None), (Some _ | None) -> ())
     ();
   Fun.protect ~finally:(fun () -> Sse.unsubscribe_external id) (fun () ->
-    ignore (owner_ok (Owner.apply_meta owner (operator_pause "turn-pause")));
+    ignore (owner_ok (Keeper_owner.apply_meta owner (operator_pause "turn-pause")));
     (match !tokens_when_heard with
      | [ heard ] ->
        check bool "the announcement follows the new token" true
-         (not (String.equal heard before) && String.equal heard (Owner.chat_control_token owner))
+         (not (String.equal heard before) && String.equal heard (Keeper_owner.chat_control_token owner))
      | heard -> failf "a pause announced %d turn changes" (List.length heard));
-    ignore (owner_ok (Owner.apply_meta owner (operator_pause "turn-pause-again")));
+    ignore (owner_ok (Keeper_owner.apply_meta owner (operator_pause "turn-pause-again")));
     check int "a write that keeps the pause keeps the token and announces nothing" 1
       (List.length !tokens_when_heard)))
 ;;
@@ -1349,7 +1354,7 @@ let test_metadata_writes_announce_the_keeper_row () =
   Fun.protect ~finally:(fun () -> Masc_test_deps.cleanup_test_workspace base_path) (fun () ->
   Eio_main.run @@ fun _env ->
   Eio.Switch.run @@ fun sw ->
-  let accepting = { Owner.replace = (fun _ -> Ok ()); remove = (fun _ -> Ok ()) } in
+  let accepting = { Keeper_meta_commit.replace = (fun _ -> Ok ()); remove = (fun _ -> Ok ()) } in
   let initial = make_meta "row-announce" in
   let owner = start_owner_in ~sw ~base_path ~store:accepting initial in
   let removed = make_meta "row-announce-removed" in
@@ -1362,30 +1367,30 @@ let test_metadata_writes_announce_the_keeper_row () =
     if String.equal name initial.name then
       paused_when_heard :=
         Option.map (fun (meta : Keeper_meta_contract.keeper_meta) -> meta.paused)
-          (Owner.projection owner).meta
+          (Keeper_owner.projection owner).meta
         :: !paused_when_heard
   in
   hearing_row_changes ~base_path ~on_heard (fun heard ->
-    ignore (owner_ok (Owner.apply_meta owner (operator_pause "row-pause")));
+    ignore (owner_ok (Keeper_owner.apply_meta owner (operator_pause "row-pause")));
     check (list string) "a committed write announces its Keeper" [ initial.name ] !heard;
-    ignore (owner_ok (Owner.apply_meta owner (Reducer.Resume { updated_at = "row-resume" })));
+    ignore (owner_ok (Keeper_owner.apply_meta owner (Reducer.Resume { updated_at = "row-resume" })));
     check (list string) "each committed write announces" [ initial.name; initial.name ] !heard;
     check (list (option bool)) "each announcement follows the Owner's projection"
       [ Some true; Some false ] (List.rev !paused_when_heard);
-    owner_ok (Owner.begin_stopping owner);
+    owner_ok (Keeper_owner.begin_stopping owner);
     check int "a transition that persists nothing announces nothing" 2 (List.length !heard);
     heard := [];
     let digest = Keeper_meta_json.Snapshot_digest.of_meta removed in
-    ignore (owner_ok (Owner.apply_meta removing (Reducer.Delete_if_snapshot digest)));
+    ignore (owner_ok (Keeper_owner.apply_meta removing (Reducer.Delete_if_snapshot digest)));
     check (list string) "a removal announces its Keeper" [ removed.name ] !heard;
     heard := [];
-    (match Owner.apply_meta fenced (operator_pause "row-fenced") with
-     | Error (Owner.Store_unavailable _) -> ()
+    (match Keeper_owner.apply_meta fenced (operator_pause "row-fenced") with
+     | Error (Keeper_owner_error.Store_unavailable _) -> ()
      | _ -> fail "a refused write was accepted");
     check (list string) "the failure that fences the store announces, since the file may have changed"
       [ failing.name ] !heard;
-    (match Owner.apply_meta fenced (operator_pause "row-fenced-again") with
-     | Error (Owner.Store_fenced _) -> ()
+    (match Keeper_owner.apply_meta fenced (operator_pause "row-fenced-again") with
+     | Error (Keeper_owner_error.Store_fenced _) -> ()
      | _ -> fail "a fenced store accepted a write");
     check (list string) "a fenced store announces nothing more" [ failing.name ] !heard))
 ;;
@@ -1400,20 +1405,20 @@ let test_raised_metadata_write_announces_the_keeper_row () =
   let pause = match Reducer.apply_meta state (operator_pause "row-raised") with
     | Ok transition -> transition | Error error -> fail (Reducer.error_to_string error) in
   let raised = Failure "write outcome unknown" in
-  let store : Owner.store =
+  let store : Keeper_meta_commit.store =
     { replace = (fun _ -> raise raised); remove = (fun _ -> fail "unexpected remove") } in
   hearing_row_changes ~base_path (fun heard ->
-    (match Owner.For_testing.commit_metadata_transition ~base_path ~keeper_name:initial.name
+    (match Keeper_owner.For_testing.commit_metadata_transition ~base_path ~keeper_name:initial.name
        store pause with
      | _ -> fail "the write exception did not propagate"
      | exception exn when exn == raised -> ());
     check (list string) "a write that raised announces its Keeper" [ initial.name ] !heard;
     let scope_cancel = Failure "owner scope cancelled during persistence" in
     (match Eio.Cancel.sub (fun context ->
-       let store : Owner.store =
+       let store : Keeper_meta_commit.store =
          { replace = (fun _ -> Eio.Cancel.cancel context scope_cancel; raise raised)
          ; remove = (fun _ -> fail "unexpected remove") } in
-       Owner.For_testing.commit_metadata_transition ~base_path ~keeper_name:initial.name
+       Keeper_owner.For_testing.commit_metadata_transition ~base_path ~keeper_name:initial.name
          store pause) with
      | _ -> fail "the write exception was lost during scope cancellation"
      | exception exn when exn == raised -> ());
@@ -1436,27 +1441,27 @@ let test_creating_or_removing_the_meta_announces_the_roster () =
       | Some _ | None -> ())
     ();
   Fun.protect ~finally:(fun () -> Sse.unsubscribe_external id) (fun () ->
-    let accepting = { Owner.replace = (fun _ -> Ok ()); remove = (fun _ -> Ok ()) } in
+    let accepting = { Keeper_meta_commit.replace = (fun _ -> Ok ()); remove = (fun _ -> Ok ()) } in
     let meta = make_meta "roster-announce" in
     let owner =
       owner_ok (start_owner ~sw ~store:accepting ~keeper_name:meta.name ~initial_meta:None) in
-    ignore (owner_ok (Owner.apply_meta owner (Reducer.Create meta)));
+    ignore (owner_ok (Keeper_owner.apply_meta owner (Reducer.Create meta)));
     check int "creating the meta announces the roster" 1 !heard;
-    ignore (owner_ok (Owner.apply_meta owner (operator_pause "roster-pause")));
+    ignore (owner_ok (Keeper_owner.apply_meta owner (operator_pause "roster-pause")));
     check int "changing the meta does not" 1 !heard;
-    let stored = match (Owner.projection owner).meta with
+    let stored = match (Keeper_owner.projection owner).meta with
       | Some stored -> stored | None -> fail "the created meta is gone" in
     let digest = Keeper_meta_json.Snapshot_digest.of_meta stored in
-    ignore (owner_ok (Owner.apply_meta owner (Reducer.Delete_if_snapshot digest)));
+    ignore (owner_ok (Keeper_owner.apply_meta owner (Reducer.Delete_if_snapshot digest)));
     check int "removing the meta announces the roster" 2 !heard;
     let state = match Reducer.create ~keeper_name:meta.name None with
       | Ok state -> state | Error error -> fail (Reducer.error_to_string error) in
     let create = match Reducer.apply_meta state (Reducer.Create meta) with
       | Ok transition -> transition | Error error -> fail (Reducer.error_to_string error) in
     let raised = Failure "create outcome unknown" in
-    let store : Owner.store =
+    let store : Keeper_meta_commit.store =
       { replace = (fun _ -> raise raised); remove = (fun _ -> fail "unexpected remove") } in
-    (match Owner.For_testing.commit_metadata_transition
+    (match Keeper_owner.For_testing.commit_metadata_transition
        ~base_path:(Filename.get_temp_dir_name ()) ~keeper_name:meta.name store create with
      | _ -> fail "the create exception did not propagate"
      | exception exn when exn == raised -> ());
@@ -1465,8 +1470,8 @@ let test_creating_or_removing_the_meta_announces_the_roster () =
     let fenced = owner_ok (start_owner ~sw
       ~store:{ replace = (fun _ -> Error "unconfirmed"); remove = (fun _ -> Ok ()) }
       ~keeper_name:refused.name ~initial_meta:None) in
-    (match Owner.apply_meta fenced (Reducer.Create refused) with
-     | Error (Owner.Store_unavailable _) -> ()
+    (match Keeper_owner.apply_meta fenced (Reducer.Create refused) with
+     | Error (Keeper_owner_error.Store_unavailable _) -> ()
      | _ -> fail "a refused create was accepted");
     check int "the failure that fences a create announces the roster" 4 !heard)
 ;;
@@ -1490,38 +1495,38 @@ let test_gate_wait_releases_owner_without_repeated_children () =
     let operation : Chat_operation.t = match owner_ok (claim ()) with
       | Some value -> value | None -> fail "waiting operation was incorrectly scheduled" in
     check bool "same Gate operation" true (Chat_operation.Operation_id.equal operation_id operation.operation_id);
-    match owner_ok (Owner.direct_gate_state owner ~operation_id) with
+    match owner_ok (Keeper_owner.direct_gate_state owner ~operation_id) with
     | None ->
-      Owner.defer_direct_gate owner ~operation_id ~execution_digest:operation.execution_digest ~waiting
+      Keeper_owner.defer_direct_gate owner ~operation_id ~execution_digest:operation.execution_digest ~waiting
         |> owner_ok |> ignore;
-      Owner.Operation_deferred
+      Keeper_operation_runner.Operation_deferred
     | Some {resolution=None; _} -> fail "unresolved wait re-entered its child"
     | Some {waiting; resolution=Some resolution} ->
-      Owner.resume_direct_gate owner ~operation_id ~waiting ~resolution |> owner_ok;
-      Owner.discharge_direct_gate owner ~operation_id ~obligation |> owner_ok;
-      Owner.Operation_succeeded {outcome_ref="original-gate-complete"} in
+      Keeper_owner.resume_direct_gate owner ~operation_id ~waiting ~resolution |> owner_ok;
+      Keeper_owner.discharge_direct_gate owner ~operation_id ~obligation |> owner_ok;
+      Keeper_operation_runner.Operation_succeeded {outcome_ref="original-gate-complete"} in
   let on_execution_settled ~keeper_name:_ ~claimed_operation_id:_ ~operations:_ ~execution =
     match execution with
-    | Owner.Operation_deferred -> Eio.Promise.resolve resolve_waiting ()
-    | Owner.Operation_succeeded _ -> Eio.Promise.resolve resolve_finished ()
-    | Owner.Operation_failed {detail; _} -> fail detail in
+    | Keeper_operation_runner.Operation_deferred -> Eio.Promise.resolve resolve_waiting ()
+    | Keeper_operation_runner.Operation_succeeded _ -> Eio.Promise.resolve resolve_finished ()
+    | Keeper_operation_runner.Operation_failed {detail; _} -> fail detail in
   let owner = start_owner_with_executor ~on_execution_settled ~sw
     ~store:{replace=(fun _ -> Ok ()); remove=(fun _ -> Ok ())}
     ~operation_executor:(Some execute) ~keeper_name:"gate-wait-owner"
     ~initial_meta:(Some (make_meta "gate-wait-owner")) () |> owner_ok in
   Eio.Promise.resolve resolve_owner owner;
-  Owner.submit_operation owner ~operation_id ~source:operation_source ~input:(operation_input "original Gate task")
+  Keeper_owner.submit_operation owner ~operation_id ~source:operation_source ~input:(operation_input "original Gate task")
     |> owner_ok |> ignore;
   Eio.Promise.await waiting_p;
   check int "waiting did not launch another child" 1 !attempts;
-  let projection = Owner.operation_projection owner in
+  let projection = Keeper_owner.operation_projection owner in
   check int "approval wait remains queued" 1 projection.queued_count;
   check bool "approval wait cannot request a yield" false projection.has_claimable_queued;
-  (match owner_ok (Owner.run_autonomous_turn owner (fun () -> "independent work")) with
+  (match owner_ok (Keeper_owner.run_autonomous_turn owner (fun () -> "independent work")) with
    | `Ran value -> check string "waiting released Owner" "independent work" value
    | `Interrupted -> fail "nothing interrupted the independent work"
    | `Busy _ -> fail "Gate waiting retained Owner slot");
-  Owner.resolve_direct_gate owner ~operation_id
+  Keeper_owner.resolve_direct_gate owner ~operation_id
     ~resolution:{Keeper_semantic_execution.obligation; decision=Keeper_semantic_execution.Gate_approved}
     |> owner_ok |> ignore;
   Eio.Promise.await finished_p;
@@ -1563,18 +1568,18 @@ let test_an_interrupt_ends_a_turn_waiting_on_its_own_owner () =
          (fun () ->
             turn
             := Some
-                 (Owner.run_autonomous_turn owner (fun () ->
+                 (Keeper_owner.run_autonomous_turn owner (fun () ->
                     Eio.Promise.resolve wait_started ();
-                    ignore (Owner.await_idle_after_shutdown owner))))
+                    ignore (Keeper_owner.await_idle_after_shutdown owner))))
          (fun () ->
             Eio.Promise.await waiting;
-            match Owner.turn_in_flight owner with
+            match Keeper_owner.turn_in_flight owner with
             | None -> fail "the turn took the slot without publishing a token to aim at"
             | Some in_flight ->
               ignore
-                (Owner.pause_and_interrupt
+                (Keeper_owner.pause_and_interrupt
                    owner
-                   (Owner.Observed_turn { interrupt_token = in_flight.interrupt_token })));
+                   (Keeper_turn_slot.Observed_turn { interrupt_token = in_flight.interrupt_token })));
        Ok ())
    with
    | Ok () -> ()
@@ -1585,7 +1590,7 @@ let test_an_interrupt_ends_a_turn_waiting_on_its_own_owner () =
    | Some (Ok (`Busy _)) -> fail "the owner never admitted the turn"
    | Some (Error _) -> fail "the owner refused the turn"
    | None -> fail "the turn produced no outcome");
-  check bool "the slot is free again" true (Option.is_none (Owner.turn_in_flight owner))
+  check bool "the slot is free again" true (Option.is_none (Keeper_owner.turn_in_flight owner))
 ;;
 
 (* A cancelled caller leaves an answer that waits for the child, and not only
@@ -1613,7 +1618,7 @@ let test_a_cancelled_caller_leaves_a_stop_that_waits_for_the_child () =
   let turn_done, resolve_turn_done = Eio.Promise.create () in
   Eio.Fiber.fork ~sw (fun () ->
     ignore
-      (Owner.run_autonomous_turn owner (fun () ->
+      (Keeper_owner.run_autonomous_turn owner (fun () ->
          Eio.Promise.resolve resolve_child_started ();
          (* The stop fails the child switch; only the case ends this child. *)
          Eio.Cancel.protect (fun () -> Eio.Promise.await release_child)));
@@ -1625,7 +1630,7 @@ let test_a_cancelled_caller_leaves_a_stop_that_waits_for_the_child () =
     (try
        Eio.Cancel.sub (fun context ->
          Eio.Promise.resolve resolve_cancel_context context;
-         ignore (Owner.begin_stopping owner))
+         ignore (Keeper_owner.begin_stopping owner))
      with
      | Eio.Cancel.Cancelled _ -> ());
     Eio.Promise.resolve resolve_caller_left ());
@@ -1633,7 +1638,7 @@ let test_a_cancelled_caller_leaves_a_stop_that_waits_for_the_child () =
   let left =
     Eio.Time.with_timeout clock turn_unwind_budget_s (fun () ->
       (* The owner commits the stop in the step that parks the answer. *)
-      while not (Owner.projection owner).stopping do
+      while not (Keeper_owner.projection owner).stopping do
         Eio.Time.sleep clock 0.001
       done;
       Eio.Cancel.cancel context (Failure "cancel while the stop waits for the child");
@@ -1645,7 +1650,7 @@ let test_a_cancelled_caller_leaves_a_stop_that_waits_for_the_child () =
    | Ok () -> ()
    | Error `Timeout -> fail "a caller of a stop waiting for the child could not leave");
   Eio.Promise.await turn_done;
-  check bool "the slot is free again" true (Option.is_none (Owner.turn_in_flight owner))
+  check bool "the slot is free again" true (Option.is_none (Keeper_owner.turn_in_flight owner))
 ;;
 
 let test_cooling_retry_readiness_refreshes_on_wake () =
@@ -1657,34 +1662,34 @@ let test_cooling_retry_readiness_refreshes_on_wake () =
       ~operation_executor:None ~keeper_name:"cooling-readiness"
       ~initial_meta:(Some (make_meta "cooling-readiness")) () |> owner_ok in
   let operation_id = operation_id "kmsg-cooling-readiness" in
-  Owner.submit_operation owner ~operation_id ~source:operation_source
+  Keeper_owner.submit_operation owner ~operation_id ~source:operation_source
     ~input:(operation_input "resume after provider backoff") |> owner_ok |> ignore;
-  let operation = Owner.claim_next_operation owner |> owner_ok |> Option.get in
+  let operation = Keeper_owner.claim_next_operation owner |> owner_ok |> Option.get in
   let checkpoint = Keeper_checkpoint_ref.of_persisted
       ~trace_id:(Keeper_id.Trace_id.of_string "cooling-readiness" |> Result.get_ok)
       ~turn_count:1 ~sha256:(Agent_core_sha256.hex "cooling checkpoint") |> Result.get_ok in
   let continuation = Keeper_semantic_execution.runtime_retry ~not_before:(Some 100.0)
       ~checkpoint ~assignment_id:"original-lane" ~failed_runtime_id:"primary.test_model"
       ~next_runtime_id:"alternate.test_model" ~later_runtime_ids:[] |> Result.get_ok in
-  Owner.defer_direct_runtime_retry owner ~operation_id
+  Keeper_owner.defer_direct_runtime_retry owner ~operation_id
     ~execution_digest:operation.execution_digest ~continuation |> owner_ok |> ignore;
-  let cooling = Owner.operation_projection owner in
+  let cooling = Keeper_owner.operation_projection owner in
   check int "cooling input is retained" 1 cooling.queued_count;
   check bool "cooling input is not ready" false cooling.has_claimable_queued;
   check bool "cooling input cannot be claimed" true
-    (Option.is_none (Owner.claim_next_operation owner |> owner_ok));
-  (match Owner.run_autonomous_turn owner (fun () ->
-       Owner.wake_operation_drain owner |> owner_ok;
+    (Option.is_none (Keeper_owner.claim_next_operation owner |> owner_ok));
+  (match Keeper_owner.run_autonomous_turn owner (fun () ->
+       Keeper_owner.wake_operation_drain owner |> owner_ok;
        check bool "early wake does not request a yield" false
-         (Owner.operation_projection owner).has_claimable_queued;
+         (Keeper_owner.operation_projection owner).has_claimable_queued;
        now := 100.0;
-       Owner.wake_operation_drain owner |> owner_ok;
+       Keeper_owner.wake_operation_drain owner |> owner_ok;
        check bool "due wake publishes readiness while autonomous slot is held" true
-         (Owner.operation_projection owner).has_claimable_queued) |> owner_ok with
+         (Keeper_owner.operation_projection owner).has_claimable_queued) |> owner_ok with
    | `Ran () -> ()
    | `Interrupted -> fail "nothing interrupted the cooling-retry turn"
    | `Busy _ -> fail "cooling retry prevented autonomous progress");
-  let resumed = Owner.claim_next_operation owner |> owner_ok |> Option.get in
+  let resumed = Keeper_owner.claim_next_operation owner |> owner_ok |> Option.get in
   check bool "wake preserves original execution identity" true
     (Chat_operation.Operation_id.equal operation_id resumed.operation_id)
 ;;
@@ -1702,12 +1707,12 @@ let test_claim_observes_extended_retry_before_timer ?(priority = `Normal) () =
       ~operation_executor:None ~keeper_name:"retry-before-wake"
       ~initial_meta:(Some (make_meta "retry-before-wake")) () |> owner_ok in
   let submit id =
-    Owner.submit_operation owner ~operation_id:id ~source:operation_source
+    Keeper_owner.submit_operation owner ~operation_id:id ~source:operation_source
       ~input:(operation_input "resume after provider backoff") |> owner_ok |> ignore
   in
   let original = operation_id "kmsg-extended-before-wake" in
   submit original;
-  let claim () = Owner.claim_next_operation owner |> owner_ok |> Option.get in
+  let claim () = Keeper_owner.claim_next_operation owner |> owner_ok |> Option.get in
   let operation = claim () in
   let checkpoint = Keeper_checkpoint_ref.of_persisted
       ~trace_id:(Keeper_id.Trace_id.of_string "retry-before-wake" |> Result.get_ok)
@@ -1717,9 +1722,9 @@ let test_claim_observes_extended_retry_before_timer ?(priority = `Normal) () =
       ~next_runtime_id:"alternate.test_model" ~later_runtime_ids:[] |> Result.get_ok in
   let continuation = retry 100. and replacement = retry 200. in
   let retry_wait ~now:_ ~observed:_ =
-    Ok (Owner.Update_retry_wait {replacement; next_wait=(fun ~now:_ ~observed:_ -> Ok Owner.Keep_retry_wait)})
+    Ok (Keeper_owner.Update_retry_wait {replacement; next_wait=(fun ~now:_ ~observed:_ -> Ok Keeper_owner.Keep_retry_wait)})
   in
-  Owner.defer_direct_runtime_retry ~retry_wait owner ~operation_id:original
+  Keeper_owner.defer_direct_runtime_retry ~retry_wait owner ~operation_id:original
     ~execution_digest:operation.execution_digest ~continuation |> owner_ok |> ignore;
   (* A message can reach the owner before the retry timer does. *)
   now := 100.;
@@ -1727,16 +1732,16 @@ let test_claim_observes_extended_retry_before_timer ?(priority = `Normal) () =
   submit other;
   (match priority with
    | `Normal -> ()
-   | `End -> ignore (Owner.move_queued_operation_to_end owner other |> owner_ok)
-   | `Next -> ignore (Owner.run_next_operation owner ~operation_id:other ~observed:None |> owner_ok));
+   | `End -> ignore (Keeper_owner.move_queued_operation_to_end owner other |> owner_ok)
+   | `Next -> ignore (Keeper_owner.run_next_operation owner ~operation_id:other ~observed:None |> owner_ok));
   check bool "the independent message is claimed first" true
     (Chat_operation.Operation_id.equal (claim ()).operation_id other);
-  let pending = Owner.direct_runtime_retry owner ~operation_id:original |> owner_ok |> Option.get in
+  let pending = Keeper_owner.direct_runtime_retry owner ~operation_id:original |> owner_ok |> Option.get in
   check bool "the checkpoint survives the extended wait" true
     (Keeper_semantic_execution.equal_runtime_retry replacement pending);
   check (option (float 0.)) "next wake uses the later deadline" (Some 200.)
-    (Owner.operation_projection owner).next_runtime_retry_wake;
-  ignore (Owner.succeed_running_operation owner ~operation_id:other ~outcome_ref:"turn:ok" |> owner_ok);
+    (Keeper_owner.operation_projection owner).next_runtime_retry_wake;
+  ignore (Keeper_owner.succeed_running_operation owner ~operation_id:other ~outcome_ref:"turn:ok" |> owner_ok);
   now := 200.;
   check bool "the original becomes claimable at the new deadline" true
     (Chat_operation.Operation_id.equal (claim ()).operation_id original)
@@ -1755,10 +1760,10 @@ let test_mixed_retry_release_order () =
       ~operation_executor:None ~keeper_name:"retry-mixed-order"
       ~initial_meta:(Some (make_meta "retry-mixed-order")) () |> owner_ok in
   let submit id =
-    Owner.submit_operation owner ~operation_id:id ~source:operation_source
+    Keeper_owner.submit_operation owner ~operation_id:id ~source:operation_source
       ~input:(operation_input "shared deadline") |> owner_ok |> ignore in
   let take id =
-    let claimed = Owner.claim_next_operation owner |> owner_ok |> Option.get in
+    let claimed = Keeper_owner.claim_next_operation owner |> owner_ok |> Option.get in
     check string "previous queue order" (Chat_operation.Operation_id.to_string id)
       (Chat_operation.Operation_id.to_string claimed.operation_id);
     claimed.execution_digest in
@@ -1766,7 +1771,7 @@ let test_mixed_retry_release_order () =
   submit input;
   let restart = Keeper_semantic_execution.input_restart ~attempt:1 ~earliest_start:100.
     |> Result.get_ok in
-  Owner.defer_direct_input_restart owner ~operation_id:input ~execution_digest:(take input)
+  Keeper_owner.defer_direct_input_restart owner ~operation_id:input ~execution_digest:(take input)
     ~restart |> owner_ok |> ignore;
   let defer name =
     let id = operation_id name in
@@ -1778,24 +1783,24 @@ let test_mixed_retry_release_order () =
         ~checkpoint ~assignment_id:"lane" ~failed_runtime_id:"one"
         ~next_runtime_id:"two" ~later_runtime_ids:[] |> Result.get_ok in
     let rec retry_wait ~now ~observed:_ =
-      if now < 100. then Ok Owner.Keep_retry_wait
-      else Ok (Owner.Update_retry_wait {replacement=retry None; next_wait=retry_wait}) in
-    Owner.defer_direct_runtime_retry ~retry_wait owner ~operation_id:id
+      if now < 100. then Ok Keeper_owner.Keep_retry_wait
+      else Ok (Keeper_owner.Update_retry_wait {replacement=retry None; next_wait=retry_wait}) in
+    Keeper_owner.defer_direct_runtime_retry ~retry_wait owner ~operation_id:id
       ~execution_digest:(take id) ~continuation:(retry (Some 100.)) |> owner_ok |> ignore;
     id, retry None in
   let b, saved = defer "kmsg-b-older" in
   let a, _ = defer "kmsg-a-newer" in
   let fresh = operation_id "kmsg-fresh" in
   submit fresh;
-  let finish id = ignore (Owner.succeed_running_operation owner ~operation_id:id
+  let finish id = ignore (Keeper_owner.succeed_running_operation owner ~operation_id:id
       ~outcome_ref:"ok" |> owner_ok) in
   now := 100.;
   ignore (take fresh); finish fresh;
   ignore (take input);
-  ignore (Owner.begin_direct_input_restart owner ~operation_id:input |> owner_ok);
+  ignore (Keeper_owner.begin_direct_input_restart owner ~operation_id:input |> owner_ok);
   finish input;
   ignore (take b);
-  Owner.resume_direct_runtime_retry owner ~operation_id:b ~observed:saved |> owner_ok;
+  Keeper_owner.resume_direct_runtime_retry owner ~operation_id:b ~observed:saved |> owner_ok;
   finish b;
   ignore (take a)
 ;;
@@ -1813,9 +1818,9 @@ let test_batch_commit_recovery after_commit () =
       ~operation_executor:None ~keeper_name:"retry-recovery"
       ~initial_meta:(Some (make_meta "retry-recovery")) () |> owner_ok in
   let defer id extend =
-    Owner.submit_operation owner ~operation_id:id ~source:operation_source
+    Keeper_owner.submit_operation owner ~operation_id:id ~source:operation_source
       ~input:(operation_input "retry after an uncertain transaction") |> owner_ok |> ignore;
-    let row = Owner.claim_next_operation owner |> owner_ok |> Option.get in
+    let row = Keeper_owner.claim_next_operation owner |> owner_ok |> Option.get in
     let checkpoint = Keeper_checkpoint_ref.of_persisted
         ~trace_id:(Keeper_id.Trace_id.of_string "retry-recovery" |> Result.get_ok)
         ~turn_count:1 ~sha256:(Agent_core_sha256.hex
@@ -1823,18 +1828,18 @@ let test_batch_commit_recovery after_commit () =
     let retry not_before = Keeper_semantic_execution.runtime_retry ~not_before
         ~checkpoint ~assignment_id:"lane" ~failed_runtime_id:"one"
         ~next_runtime_id:"two" ~later_runtime_ids:[] |> Result.get_ok in
-    let keep ~now:_ ~observed:_ = Ok Owner.Keep_retry_wait in
+    let keep ~now:_ ~observed:_ = Ok Keeper_owner.Keep_retry_wait in
     let wait ~now ~observed:_ =
-      if now < 100. then Ok Owner.Keep_retry_wait
+      if now < 100. then Ok Keeper_owner.Keep_retry_wait
       else
         let next_wait ~now ~observed:_ =
-          if now < 200. then Ok Owner.Keep_retry_wait
-          else Ok (Owner.Update_retry_wait {replacement=retry (Some 300.); next_wait=keep})
+          if now < 200. then Ok Keeper_owner.Keep_retry_wait
+          else Ok (Keeper_owner.Update_retry_wait {replacement=retry (Some 300.); next_wait=keep})
         in
-        Ok (Owner.Update_retry_wait
+        Ok (Keeper_owner.Update_retry_wait
           {replacement=retry (if extend then Some 200. else None); next_wait})
     in
-    Owner.defer_direct_runtime_retry ~retry_wait:wait owner ~operation_id:id
+    Keeper_owner.defer_direct_runtime_retry ~retry_wait:wait owner ~operation_id:id
       ~execution_digest:row.execution_digest ~continuation:(retry (Some 100.)) |> owner_ok |> ignore in
   let a = operation_id "kmsg-recover-a" and b = operation_id "kmsg-recover-b" in
   defer a true; defer b false;
@@ -1842,22 +1847,22 @@ let test_batch_commit_recovery after_commit () =
   let module Fault = Keeper_chat_operation_store.For_testing in
   Fun.protect ~finally:Fault.clear_commit_fault (fun () ->
     Fault.fail_next_commit (if after_commit then Fail_after_commit else Fail_before_commit);
-    match Owner.claim_next_operation owner with
+    match Keeper_owner.claim_next_operation owner with
     | Error _ -> ()
     | Ok _ -> fail "uncertain claim reported success");
   now := 101.;
-  let claimed = Owner.claim_next_operation owner |> owner_ok |> Option.get in
+  let claimed = Keeper_owner.claim_next_operation owner |> owner_ok |> Option.get in
   check bool "the released peer wins" true (Chat_operation.Operation_id.equal b claimed.operation_id);
-  let observed = Owner.direct_runtime_retry owner ~operation_id:b |> owner_ok |> Option.get in
-  Owner.resume_direct_runtime_retry owner ~operation_id:b ~observed |> owner_ok;
-  ignore (Owner.succeed_running_operation owner ~operation_id:b ~outcome_ref:"peer" |> owner_ok);
+  let observed = Keeper_owner.direct_runtime_retry owner ~operation_id:b |> owner_ok |> Option.get in
+  Keeper_owner.resume_direct_runtime_retry owner ~operation_id:b ~observed |> owner_ok;
+  ignore (Keeper_owner.succeed_running_operation owner ~operation_id:b ~outcome_ref:"peer" |> owner_ok);
   now := 200.;
   check bool "recovered callback extends the wait a second time" true
-    (Owner.claim_next_operation owner |> owner_ok = None);
+    (Keeper_owner.claim_next_operation owner |> owner_ok = None);
   check (option (float 0.)) "the second extension is durable" (Some 300.)
-    (Owner.operation_projection owner).next_runtime_retry_wake;
+    (Keeper_owner.operation_projection owner).next_runtime_retry_wake;
   now := 300.;
-  let resumed = Owner.claim_next_operation owner |> owner_ok |> Option.get in
+  let resumed = Keeper_owner.claim_next_operation owner |> owner_ok |> Option.get in
   check bool "original runs after the second deadline" true
     (Chat_operation.Operation_id.equal resumed.operation_id a)
 ;;
@@ -1874,11 +1879,11 @@ let test_retry_read_failure_recovers_and_rearms_after_deadline () =
   let executor ~sw:_ ~keeper_name:_ ~claim =
     let owner = Eio.Promise.await owner_p in
     let operation = claim () |> owner_ok |> Option.get in
-    let observed = Owner.direct_runtime_retry owner
+    let observed = Keeper_owner.direct_runtime_retry owner
       ~operation_id:operation.Chat_operation.operation_id |> owner_ok |> Option.get in
-    Owner.resume_direct_runtime_retry owner ~operation_id:operation.operation_id ~observed |> owner_ok;
+    Keeper_owner.resume_direct_runtime_retry owner ~operation_id:operation.operation_id ~observed |> owner_ok;
     Eio.Promise.resolve resolve_resumed (operation.operation_id, Eio.Time.now env#clock);
-    Owner.Operation_succeeded {outcome_ref="recovered-retry-completed"}
+    Keeper_operation_runner.Operation_succeeded {outcome_ref="recovered-retry-completed"}
   in
   let owner = start_owner_with_executor_ready ~now:(fun () -> !now)
       ~operation_ready:(fun ~keeper_name:_ -> !ready) ~sw
@@ -1887,23 +1892,23 @@ let test_retry_read_failure_recovers_and_rearms_after_deadline () =
       ~initial_meta:(Some (make_meta "retry-read-recovery")) () |> owner_ok in
   Eio.Promise.resolve resolve_owner owner;
   let operation_id = operation_id "kmsg-retry-read-recovery" in
-  Owner.submit_operation owner ~operation_id ~source:operation_source
+  Keeper_owner.submit_operation owner ~operation_id ~source:operation_source
     ~input:(operation_input "resume after store recovery") |> owner_ok |> ignore;
-  let operation = Owner.claim_next_operation owner |> owner_ok |> Option.get in
+  let operation = Keeper_owner.claim_next_operation owner |> owner_ok |> Option.get in
   let checkpoint = Keeper_checkpoint_ref.of_persisted
     ~trace_id:(Keeper_id.Trace_id.of_string "retry-read-recovery" |> Result.get_ok)
     ~turn_count:1 ~sha256:(Agent_core_sha256.hex "owned retry checkpoint") |> Result.get_ok in
   let continuation = Keeper_semantic_execution.runtime_retry ~not_before:(Some 100.) ~checkpoint
     ~assignment_id:"original-lane" ~failed_runtime_id:"primary.test_model"
     ~next_runtime_id:"alternate.test_model" ~later_runtime_ids:[] |> Result.get_ok in
-  let retry_wait ~now:_ ~observed:_ = Ok Owner.Keep_retry_wait in
-  Owner.defer_direct_runtime_retry ~retry_wait owner ~operation_id
+  let retry_wait ~now:_ ~observed:_ = Ok Keeper_owner.Keep_retry_wait in
+  Keeper_owner.defer_direct_runtime_retry ~retry_wait owner ~operation_id
     ~execution_digest:operation.execution_digest ~continuation |> owner_ok |> ignore;
   (* The Owner announces its waiting inventory when the store fence is raised. *)
   let subscriber = "retry-read-recovery" in
   Sse.subscribe_external ~may_read:(fun _ -> true) ~id:subscriber
     ~callback:(fun (_ : Sse.external_event) ->
-      if (Owner.operation_projection owner).store_unavailable && Option.is_none !failed_at then (
+      if (Keeper_owner.operation_projection owner).store_unavailable && Option.is_none !failed_at then (
         failed_at := Some (Eio.Time.now env#clock);
         (* The cached retry deadline expires during the failed observation.
            Recovery must still wait a positive interval instead of busy looping. *)
@@ -1935,11 +1940,11 @@ let test_cooling_retry_rearms_earliest ~earlier_added_second () =
   let executor ~sw:_ ~keeper_name:_ ~claim =
     let owner = Eio.Promise.await owner_p in
     let operation = claim () |> owner_ok |> Option.get in
-    let observed = Owner.direct_runtime_retry owner
+    let observed = Keeper_owner.direct_runtime_retry owner
       ~operation_id:operation.Chat_operation.operation_id |> owner_ok |> Option.get in
-    Owner.resume_direct_runtime_retry owner ~operation_id:operation.operation_id ~observed |> owner_ok;
+    Keeper_owner.resume_direct_runtime_retry owner ~operation_id:operation.operation_id ~observed |> owner_ok;
     Eio.Promise.resolve resolve_resumed (operation.operation_id, Eio.Time.now clock);
-    Owner.Operation_succeeded {outcome_ref="earliest-retry-completed"}
+    Keeper_operation_runner.Operation_succeeded {outcome_ref="earliest-retry-completed"}
   in
   let owner = start_owner_with_executor_ready ~now:(fun () -> Eio.Time.now clock)
     ~operation_ready:(fun ~keeper_name:_ -> !ready) ~sw
@@ -1954,15 +1959,15 @@ let test_cooling_retry_rearms_earliest ~earlier_added_second () =
     ~trace_id:(Keeper_id.Trace_id.of_string "earliest-retry" |> Result.get_ok)
     ~turn_count:1 ~sha256:(Agent_core_sha256.hex "earliest retry checkpoint") |> Result.get_ok in
   let defer operation_id deadline =
-    Owner.submit_operation owner ~operation_id ~source:operation_source
+    Keeper_owner.submit_operation owner ~operation_id ~source:operation_source
       ~input:(operation_input "preserve this retry") |> owner_ok |> ignore;
-    let claimed = Owner.claim_next_operation owner |> owner_ok |> Option.get in
+    let claimed = Keeper_owner.claim_next_operation owner |> owner_ok |> Option.get in
     check bool "fixture claims its own original input" true
       (Chat_operation.Operation_id.equal operation_id claimed.operation_id);
     let continuation = Keeper_semantic_execution.runtime_retry ~not_before:(Some deadline)
       ~checkpoint ~assignment_id:"original-lane" ~failed_runtime_id:"primary.test_model"
       ~next_runtime_id:"alternate.test_model" ~later_runtime_ids:[] |> Result.get_ok in
-    Owner.defer_direct_runtime_retry owner ~operation_id
+    Keeper_owner.defer_direct_runtime_retry owner ~operation_id
       ~execution_digest:claimed.execution_digest ~continuation |> owner_ok |> ignore
   in
   defer first (if earlier_added_second then later else earlier);
@@ -1996,12 +2001,12 @@ let test_retry_deadline_crossing_automatically_wakes () =
   let executor ~sw:_ ~keeper_name:_ ~claim =
     let owner = Eio.Promise.await owner_p in
     let operation = claim () |> owner_ok |> Option.get in
-    let observed = Owner.direct_runtime_retry owner
+    let observed = Keeper_owner.direct_runtime_retry owner
         ~operation_id:operation.Chat_operation.operation_id |> owner_ok |> Option.get in
-    Owner.resume_direct_runtime_retry owner ~operation_id:operation.operation_id
+    Keeper_owner.resume_direct_runtime_retry owner ~operation_id:operation.operation_id
       ~observed |> owner_ok;
     Eio.Promise.resolve resolve_resumed operation.operation_id;
-    Owner.Operation_succeeded { outcome_ref = "deadline-crossing-completed" }
+    Keeper_operation_runner.Operation_succeeded { outcome_ref = "deadline-crossing-completed" }
   in
   let owner = start_owner_with_executor_ready ~now
       ~operation_ready:(fun ~keeper_name:_ -> !ready) ~sw
@@ -2010,9 +2015,9 @@ let test_retry_deadline_crossing_automatically_wakes () =
       ~initial_meta:(Some (make_meta "deadline-crossing")) () |> owner_ok in
   Eio.Promise.resolve resolve_owner owner;
   let operation_id = operation_id "kmsg-deadline-crossing" in
-  Owner.submit_operation owner ~operation_id ~source:operation_source
+  Keeper_owner.submit_operation owner ~operation_id ~source:operation_source
     ~input:(operation_input "resume when ready") |> owner_ok |> ignore;
-  let operation = Owner.claim_next_operation owner |> owner_ok |> Option.get in
+  let operation = Keeper_owner.claim_next_operation owner |> owner_ok |> Option.get in
   let checkpoint = Keeper_checkpoint_ref.of_persisted
       ~trace_id:(Keeper_id.Trace_id.of_string "deadline-crossing" |> Result.get_ok)
       ~turn_count:1 ~sha256:(Agent_core_sha256.hex "deadline checkpoint") |> Result.get_ok in
@@ -2023,7 +2028,7 @@ let test_retry_deadline_crossing_automatically_wakes () =
   (* Defer writes at 42, then projects at 42. The clock crosses the deadline
      before re-arming. A second scan at 100 would lose this wake entirely. *)
   reads_before_deadline := Some 2;
-  Owner.defer_direct_runtime_retry owner ~operation_id
+  Keeper_owner.defer_direct_runtime_retry owner ~operation_id
     ~execution_digest:operation.execution_digest ~continuation |> owner_ok |> ignore;
   let actual = Eio.Time.with_timeout_exn env#clock 2.0 (fun () ->
       Eio.Promise.await resumed) in
@@ -2057,37 +2062,37 @@ let test_runtime_deferred_child_keeps_same_operation_and_drains () =
     check (option json) "original input survives each claim" (Some input) operation.input;
     check json "original channel survives each claim" source operation.source;
     attempts := operation.operation_id :: !attempts;
-    match owner_ok (Owner.direct_runtime_retry owner ~operation_id:operation.operation_id) with
+    match owner_ok (Keeper_owner.direct_runtime_retry owner ~operation_id:operation.operation_id) with
     | None ->
-      ignore (owner_ok (Owner.defer_direct_runtime_retry owner
+      ignore (owner_ok (Keeper_owner.defer_direct_runtime_retry owner
         ~operation_id:operation.operation_id ~execution_digest:operation.execution_digest ~continuation));
       Eio.Promise.resolve resolve_replay (claim ());
-      Owner.Operation_deferred
+      Keeper_operation_runner.Operation_deferred
     | Some observed ->
       check bool "frozen alternate runtime survives" true
         (Keeper_semantic_execution.equal_runtime_retry continuation observed);
-      owner_ok (Owner.resume_direct_runtime_retry owner ~operation_id:operation.operation_id ~observed);
-      Owner.Operation_succeeded {outcome_ref="alternate-runtime-completed"}
+      owner_ok (Keeper_owner.resume_direct_runtime_retry owner ~operation_id:operation.operation_id ~observed);
+      Keeper_operation_runner.Operation_succeeded {outcome_ref="alternate-runtime-completed"}
   in
   let on_execution_settled ~keeper_name:_ ~claimed_operation_id:_ ~operations:_ ~execution =
     match execution with
-    | Owner.Operation_deferred -> ()
-    | Owner.Operation_succeeded _ -> Eio.Promise.resolve resolve_settled ()
-    | Owner.Operation_failed {detail; _} -> fail detail in
+    | Keeper_operation_runner.Operation_deferred -> ()
+    | Keeper_operation_runner.Operation_succeeded _ -> Eio.Promise.resolve resolve_settled ()
+    | Keeper_operation_runner.Operation_failed {detail; _} -> fail detail in
   let owner = start_owner_with_executor ~on_execution_settled ~sw
       ~store:{replace=(fun _ -> Ok ()); remove=(fun _ -> Ok ())}
       ~operation_executor:(Some execute) ~keeper_name:"direct-resume"
       ~initial_meta:(Some (make_meta "direct-resume")) () |> owner_ok in
   Eio.Promise.resolve resolve_owner owner;
   let id = operation_id "kmsg-direct-runtime-resume" in
-  ignore (owner_ok (Owner.submit_operation owner ~operation_id:id ~source ~input));
+  ignore (owner_ok (Keeper_owner.submit_operation owner ~operation_id:id ~source ~input));
   check bool "a deferred child cannot reclaim its own continuation" true
     (owner_ok (Eio.Promise.await replay) = None);
   Eio.Promise.await settled;
   check int "deferred and completed children" 2 (List.length !attempts);
   check bool "both children claim the same original operation" true
     (List.for_all (Chat_operation.Operation_id.equal id) !attempts);
-  let operation = match owner_ok (Owner.exact_operation owner id) with
+  let operation = match owner_ok (Keeper_owner.exact_operation owner id) with
     | Some operation -> operation | None -> fail "completed operation disappeared" in
   match operation.state with
   | Chat_operation.Succeeded {outcome_ref; _} ->
@@ -2106,9 +2111,9 @@ let test_only_current_chat_child_can_claim use_retired =
      | None -> old_claim := Some claim
      | Some _ -> Eio.Promise.resolve start (); Eio.Promise.await release);
     match claim () with
-    | Ok (Some _) -> Owner.Operation_succeeded {outcome_ref="current-chat-child"}
+    | Ok (Some _) -> Keeper_operation_runner.Operation_succeeded {outcome_ref="current-chat-child"}
     | Ok None | Error _ ->
-      Owner.Operation_failed {kind=Chat_operation.No_queued_operation;
+      Keeper_operation_runner.Operation_failed {kind=Chat_operation.No_queued_operation;
         detail="lost the selected row";issue = None; outcome_ref=None}
   in
   let name = if use_retired then "retired-chat-child" else "manual-chat-claim" in
@@ -2119,7 +2124,7 @@ let test_only_current_chat_child_can_claim use_retired =
       ~initial_meta:(Some (make_meta name)) () |> owner_ok in
   let submit label =
     let id = operation_id label in
-    Owner.submit_operation owner ~operation_id:id ~source:operation_source
+    Keeper_owner.submit_operation owner ~operation_id:id ~source:operation_source
       ~input:(operation_input label) |> owner_ok |> ignore;
     id in
   let first = submit "kmsg-owner-first-executor" in
@@ -2127,8 +2132,8 @@ let test_only_current_chat_child_can_claim use_retired =
   let second = submit "kmsg-owner-second-executor" in
   Eio.Promise.await started;
   let outside = if use_retired then (Option.get !old_claim) ()
-    else Owner.claim_next_operation owner in
-  let before = Owner.operation_projection owner in
+    else Keeper_owner.claim_next_operation owner in
+  let before = Keeper_owner.operation_projection owner in
   Eio.Promise.resolve resume ();
   check bool "outside claim refused" true (owner_ok outside = None);
   check bool "no row left running for the wrong child" true
@@ -2153,20 +2158,20 @@ let test_operation_executor_claims_latest_input_and_drains_fifo () =
       Eio.Promise.await allow_first_claim);
     match claim () with
     | Error error ->
-      Owner.Operation_failed
+      Keeper_operation_runner.Operation_failed
         { kind = Chat_operation.Store_unavailable
-        ; detail = Owner.error_to_string error
+        ; detail = Keeper_owner_error.error_to_string error
         ; issue = None; outcome_ref = None
         }
     | Ok None ->
-      Owner.Operation_failed
+      Keeper_operation_runner.Operation_failed
         { kind = Chat_operation.No_queued_operation
         ; detail = "missing FIFO head"
         ; issue = None; outcome_ref = None
         }
     | Ok (Some (operation : Chat_operation.t)) ->
       seen_inputs := operation.input :: !seen_inputs;
-      Owner.Operation_succeeded
+      Keeper_operation_runner.Operation_succeeded
         { outcome_ref =
             "turn:" ^ Chat_operation.Operation_id.to_string operation.operation_id
         }
@@ -2185,7 +2190,7 @@ let test_operation_executor_claims_latest_input_and_drains_fifo () =
   let second_id = operation_id "kmsg-operation-executor-second" in
   ignore
     (owner_ok
-       (Owner.submit_operation
+       (Keeper_owner.submit_operation
           owner
           ~operation_id:first_id
           ~source:operation_source
@@ -2193,13 +2198,13 @@ let test_operation_executor_claims_latest_input_and_drains_fifo () =
   Eio.Promise.await executor_started;
   ignore
     (owner_ok
-       (Owner.edit_queued_operation
+       (Keeper_owner.edit_queued_operation
           owner
           ~operation_id:first_id
           ~input:(operation_input "latest")));
   ignore
     (owner_ok
-       (Owner.submit_operation
+       (Keeper_owner.submit_operation
           owner
           ~operation_id:second_id
           ~source:operation_source
@@ -2227,9 +2232,9 @@ let test_owner_coalesces_compatible_messages_and_preserves_other_conversations (
     if !calls = [] then (Eio.Promise.resolve resolve_started (); Eio.Promise.await release);
     match claim () with
     | Ok (Some operation) -> calls := operation :: !calls;
-      Owner.Operation_succeeded { outcome_ref = "shared-turn" }
+      Keeper_operation_runner.Operation_succeeded { outcome_ref = "shared-turn" }
     | Ok None -> fail "no queued work"
-    | Error error -> fail (Owner.error_to_string error) in
+    | Error error -> fail (Keeper_owner_error.error_to_string error) in
   let owner = owner_ok (start_owner_with_executor ~sw
     ~store:{ replace = (fun _ -> Ok ()); remove = (fun _ -> Ok ()) }
     ~operation_executor:(Some execute) ~keeper_name:"batch-owner"
@@ -2246,7 +2251,7 @@ let test_owner_coalesces_compatible_messages_and_preserves_other_conversations (
   let payload message user_blocks = Keeper_chat_operation_payload.input_to_json
     ~message ~user_blocks ~turn_instructions:None ~surface_context:None ~attachments:[] in
   let ids = List.map operation_id ["batch-one"; "batch-two"; "batch-other-actor"; "batch-other-thread"] in
-  let submit index actor thread text blocks = ignore (owner_ok (Owner.submit_operation owner
+  let submit index actor thread text blocks = ignore (owner_ok (Keeper_owner.submit_operation owner
     ~operation_id:(List.nth ids index) ~source:(source actor thread) ~input:(payload text blocks))) in
   let image = Keeper_multimodal_input.User_image (Url_ref {value="https://example.com/image.png"; mime_type=None}) in
   submit 0 "alice" "keeper:batch" "one" [image];
@@ -2264,7 +2269,7 @@ let test_owner_coalesces_compatible_messages_and_preserves_other_conversations (
   check string "ordered text" "one\n\ntwo" input.message;
   check bool "mixed media and text preserve order" true (input.user_blocks = [User_text "one"; image; User_text "two"]);
   check int "each original request belongs to same execution" 2
-    (List.length (owner_ok (Owner.batch_operations owner (List.nth ids 1))))
+    (List.length (owner_ok (Keeper_owner.batch_operations owner (List.nth ids 1))))
 ;;
 
 let test_interactive_enter_preserves_queue_order_until_explicit_run_next () =
@@ -2289,25 +2294,25 @@ let test_interactive_enter_preserves_queue_order_until_explicit_run_next () =
   let input message = Keeper_chat_operation_payload.input_to_json ~message
     ~user_blocks:[] ~turn_instructions:None ~surface_context:None ~attachments:[] in
   let submit operation_id actor =
-    ignore (owner_ok (Owner.submit_operation owner ~operation_id
+    ignore (owner_ok (Keeper_owner.submit_operation owner ~operation_id
       ~source:(source actor) ~input:(input "queued"))) in
   submit older "alice";
   submit other "bob";
-  let _, receipt = owner_ok (Owner.submit_interactive_operation owner
+  let _, receipt = owner_ok (Keeper_owner.submit_interactive_operation owner
     ~operation_id:newer ~source:(source "alice") ~input:(input "newer")
-    ~intent:{control_token=Owner.chat_control_token owner; target=None}) in
+    ~intent:{control_token=Keeper_owner.chat_control_token owner; target=None}) in
   check bool "Enter is admitted without an interrupt" true
-    (receipt.outcome = Owner.Applied && receipt.interrupt = None);
+    (receipt.outcome = Keeper_turn_slot.Applied && receipt.interrupt = None);
   let queue () =
-    owner_ok (Owner.list_queued_operations owner ~after_sequence:None ~limit:10)
+    owner_ok (Keeper_owner.list_queued_operations owner ~after_sequence:None ~limit:10)
     |> List.map (fun (operation : Chat_operation.t) -> operation.operation_id)
   in
   check (list string) "new Enter stays behind every older producer"
     (List.map Chat_operation.Operation_id.to_string [older; other; newer])
     (List.map Chat_operation.Operation_id.to_string (queue ()));
-  (match Owner.run_next_operation owner ~operation_id:newer ~observed:None with
-   | Ok (Owner.Run_next_applied _) -> ()
-   | Ok Owner.Run_next_paused | Error _ -> fail "explicit run-next was refused");
+  (match Keeper_owner.run_next_operation owner ~operation_id:newer ~observed:None with
+   | Ok (Keeper_turn_slot.Run_next_applied _) -> ()
+   | Ok Keeper_turn_slot.Run_next_paused | Error _ -> fail "explicit run-next was refused");
   check (list string) "explicit run-next moves only the selected message"
     (List.map Chat_operation.Operation_id.to_string [newer; older; other])
     (List.map Chat_operation.Operation_id.to_string (queue ()))
@@ -2343,29 +2348,29 @@ let test_batch_member_interrupt_before_wire_binding ~interactive () =
     ~turn_instructions:None ~surface_context:None ~attachments:[] in
   let leader = operation_id "member-interrupt-leader" and follower = operation_id "member-interrupt-follower"
   and next = operation_id "member-interrupt-next" in
-  ignore (owner_ok (Owner.submit_operation owner ~operation_id:leader ~source ~input:(input "first")));
+  ignore (owner_ok (Keeper_owner.submit_operation owner ~operation_id:leader ~source ~input:(input "first")));
   Eio.Promise.await before_claim;
-  ignore (owner_ok (Owner.submit_operation owner ~operation_id:follower ~source ~input:(input "second")));
+  ignore (owner_ok (Keeper_owner.submit_operation owner ~operation_id:follower ~source ~input:(input "second")));
   Eio.Promise.resolve release_claim ();
   check bool "shared owner started" true (Chat_operation.Operation_id.equal leader (Eio.Stream.take started));
   if interactive then (
-    let _, receipt = owner_ok (Owner.submit_interactive_operation owner ~operation_id:next ~source ~input:(input "next")
-      ~intent:{control_token = Owner.chat_control_token owner; target = Some (Direct_operation follower)}) in
+    let _, receipt = owner_ok (Keeper_owner.submit_interactive_operation owner ~operation_id:next ~source ~input:(input "next")
+      ~intent:{control_token = Keeper_owner.chat_control_token owner; target = Some (Direct_operation follower)}) in
     check bool "interactive follower signal resolves durable owner" true
-      (receipt.interrupt = Some Owner.Operation_interrupt_signalled))
+      (receipt.interrupt = Some Keeper_turn_slot.Operation_interrupt_signalled))
   else (
-    let receipt, _ = owner_ok (Owner.pause_and_interrupt owner (Direct_operation follower)) in
-    (match receipt with Owner.Interrupt_result Operation_interrupt_signalled -> () | _ -> fail "follower Esc did not stop shared owner"));
+    let receipt, _ = owner_ok (Keeper_owner.pause_and_interrupt owner (Direct_operation follower)) in
+    (match receipt with Keeper_turn_slot.Interrupt_result Operation_interrupt_signalled -> () | _ -> fail "follower Esc did not stop shared owner"));
   List.iter (fun id -> ignore (await_terminal owner id 1_000)) [leader; follower];
   if not interactive then (
-    ignore (owner_ok (Owner.submit_operation owner ~operation_id:next ~source ~input:(input "next"))));
+    ignore (owner_ok (Keeper_owner.submit_operation owner ~operation_id:next ~source ~input:(input "next"))));
   check bool "independent successor started" true (Chat_operation.Operation_id.equal next (Eio.Stream.take started));
-  let token = Owner.chat_control_token owner in
-  let stale, after = owner_ok (Owner.pause_and_interrupt owner (Direct_operation follower)) in
-  (match stale with Owner.Interrupt_result (Operation_not_current _) -> () | _ -> fail "settled member interrupted another execution");
+  let token = Keeper_owner.chat_control_token owner in
+  let stale, after = owner_ok (Keeper_owner.pause_and_interrupt owner (Direct_operation follower)) in
+  (match stale with Keeper_turn_slot.Interrupt_result (Operation_not_current _) -> () | _ -> fail "settled member interrupted another execution");
   check string "stale member does not change control authority" token after;
-  check bool "successor remains unpaused" false (Option.get (Owner.projection owner).meta).paused;
-  ignore (owner_ok (Owner.pause_and_interrupt owner (Direct_operation next)));
+  check bool "successor remains unpaused" false (Option.get (Keeper_owner.projection owner).meta).paused;
+  ignore (owner_ok (Keeper_owner.pause_and_interrupt owner (Direct_operation next)));
   ignore (await_terminal owner next 1_000)
 ;;
 
@@ -2377,9 +2382,9 @@ let test_operation_executor_exception_is_terminal_and_next_runs () =
     incr execution_count;
     match claim () with
     | Error error ->
-      Owner.Operation_failed
+      Keeper_operation_runner.Operation_failed
         { kind = Chat_operation.Store_unavailable
-        ; detail = Owner.error_to_string error
+        ; detail = Keeper_owner_error.error_to_string error
         ; issue = None; outcome_ref = None
         }
     | Ok None -> failwith "missing FIFO head"
@@ -2387,7 +2392,7 @@ let test_operation_executor_exception_is_terminal_and_next_runs () =
       if !execution_count = 1
       then failwith "synthetic child exception"
       else
-        Owner.Operation_succeeded
+        Keeper_operation_runner.Operation_succeeded
           { outcome_ref =
               "turn:" ^ Chat_operation.Operation_id.to_string operation.operation_id
           }
@@ -2406,14 +2411,14 @@ let test_operation_executor_exception_is_terminal_and_next_runs () =
   let second_id = operation_id "kmsg-operation-exception-second" in
   ignore
     (owner_ok
-       (Owner.submit_operation
+       (Keeper_owner.submit_operation
           owner
           ~operation_id:first_id
           ~source:operation_source
           ~input:(operation_input "first")));
   ignore
     (owner_ok
-       (Owner.submit_operation
+       (Keeper_owner.submit_operation
           owner
           ~operation_id:second_id
           ~source:operation_source
@@ -2440,9 +2445,9 @@ let test_operator_interrupt_settles_as_typed_cancel () =
   let operation_executor ~sw:_ ~keeper_name:_ ~claim =
     match claim () with
     | Error error ->
-      Owner.Operation_failed
+      Keeper_operation_runner.Operation_failed
         { kind = Chat_operation.Store_unavailable
-        ; detail = Owner.error_to_string error
+        ; detail = Keeper_owner_error.error_to_string error
         ; issue = None; outcome_ref = None
         }
     | Ok None -> failwith "missing FIFO head"
@@ -2465,7 +2470,7 @@ let test_operator_interrupt_settles_as_typed_cancel () =
   let operation_id = operation_id "kmsg-operator-interrupt" in
   ignore
     (owner_ok
-       (Owner.submit_operation
+       (Keeper_owner.submit_operation
           owner
           ~operation_id
           ~source:operation_source
@@ -2493,14 +2498,14 @@ let test_exact_operation_interrupt_cannot_cancel_its_replacement () =
   let second_id = operation_id "kmsg-exact-interrupt-second" in
   let operation_executor ~sw:_ ~keeper_name:_ ~claim =
     match claim () with
-    | Error error -> fail (Owner.error_to_string error)
+    | Error error -> fail (Keeper_owner_error.error_to_string error)
     | Ok None -> fail "exact-interrupt runner did not claim an operation"
     | Ok (Some operation) ->
         Eio.Stream.add started operation.Chat_operation.operation_id;
         if Chat_operation.Operation_id.equal operation.operation_id first_id
         then Eio.Promise.await release_first
         else Eio.Fiber.await_cancel ();
-        Owner.Operation_succeeded { outcome_ref = "done" }
+        Keeper_operation_runner.Operation_succeeded { outcome_ref = "done" }
   in
   let owner =
     owner_ok
@@ -2516,7 +2521,7 @@ let test_exact_operation_interrupt_cannot_cancel_its_replacement () =
     (fun operation_id ->
       ignore
         (owner_ok
-           (Owner.submit_operation owner ~operation_id ~source:operation_source
+           (Keeper_owner.submit_operation owner ~operation_id ~source:operation_source
               ~input:(operation_input "wait"))))
     [ first_id; second_id ];
   check bool "first operation started" true
@@ -2526,29 +2531,29 @@ let test_exact_operation_interrupt_cannot_cancel_its_replacement () =
   check bool "replacement operation started" true
     (Chat_operation.Operation_id.equal (Eio.Stream.take started) second_id);
   let interrupt_operation operation_id =
-    match fst (owner_ok (Owner.interrupt_turn owner (Owner.Direct_operation operation_id))) with
-    | Owner.Interrupt_result result -> result
-    | Owner.Pending_admission_paused -> fail "a running owner reported a paused pending admission"
+    match fst (owner_ok (Keeper_owner.interrupt_turn owner (Keeper_turn_slot.Direct_operation operation_id))) with
+    | Keeper_turn_slot.Interrupt_result result -> result
+    | Keeper_turn_slot.Pending_admission_paused -> fail "a running owner reported a paused pending admission"
   in
   (match interrupt_operation first_id with
-   | Owner.Operation_not_current { running_operation_id = Some running } ->
+   | Keeper_turn_slot.Operation_not_current { running_operation_id = Some running } ->
        check bool "stale interrupt observes replacement identity" true
          (Chat_operation.Operation_id.equal running second_id)
-   | Owner.Operation_interrupt_signalled ->
+   | Keeper_turn_slot.Operation_interrupt_signalled ->
        fail "stale interrupt signalled the replacement operation"
-   | Owner.Operation_not_current { running_operation_id = None } ->
+   | Keeper_turn_slot.Operation_not_current { running_operation_id = None } ->
        fail "replacement lost its running identity"
-   | Owner.Operation_settling -> fail "a finished operation was reported as settling"
-   | Owner.Operation_maintenance_running -> fail "a finished operation was reported as maintenance running"
-   | Owner.Operation_slot_held_by_autonomous_turn -> fail "a finished operation was reported as held by an autonomous turn"
-   | Owner.Operation_interrupt_failed detail -> fail detail);
+   | Keeper_turn_slot.Operation_settling -> fail "a finished operation was reported as settling"
+   | Keeper_turn_slot.Operation_maintenance_running -> fail "a finished operation was reported as maintenance running"
+   | Keeper_turn_slot.Operation_slot_held_by_autonomous_turn -> fail "a finished operation was reported as held by an autonomous turn"
+   | Keeper_turn_slot.Operation_interrupt_failed detail -> fail detail);
   (match interrupt_operation second_id with
-   | Owner.Operation_interrupt_signalled -> ()
-   | Owner.Operation_not_current _ -> fail "exact replacement was not current"
-   | Owner.Operation_settling -> fail "the running replacement was reported as settling"
-   | Owner.Operation_maintenance_running -> fail "the running replacement was reported as maintenance running"
-   | Owner.Operation_slot_held_by_autonomous_turn -> fail "the running replacement was reported as held by an autonomous turn"
-   | Owner.Operation_interrupt_failed detail -> fail detail);
+   | Keeper_turn_slot.Operation_interrupt_signalled -> ()
+   | Keeper_turn_slot.Operation_not_current _ -> fail "exact replacement was not current"
+   | Keeper_turn_slot.Operation_settling -> fail "the running replacement was reported as settling"
+   | Keeper_turn_slot.Operation_maintenance_running -> fail "the running replacement was reported as maintenance running"
+   | Keeper_turn_slot.Operation_slot_held_by_autonomous_turn -> fail "the running replacement was reported as held by an autonomous turn"
+   | Keeper_turn_slot.Operation_interrupt_failed detail -> fail detail);
   let terminal = await_terminal owner second_id 1_000 in
   match terminal.state with
   | Chat_operation.Failed { failure = { kind; _ }; _ } ->
@@ -2571,15 +2576,15 @@ let next_started ~clock stream =
 ;;
 
 let observed_token owner =
-  match Owner.turn_in_flight owner with
-  | Some (turn : Owner.turn_in_flight) -> turn.interrupt_token
+  match Keeper_owner.turn_in_flight owner with
+  | Some (turn : Keeper_turn_slot.turn_in_flight) -> turn.interrupt_token
   | None -> fail "no turn in flight to observe"
 ;;
 
 let interrupt_turn ?expected_control_token owner target =
-  match fst (owner_ok (Owner.interrupt_turn ?expected_control_token owner target)) with
-  | Owner.Interrupt_result result -> result
-  | Owner.Pending_admission_paused -> fail "expected interrupt result, got pending admission paused"
+  match fst (owner_ok (Keeper_owner.interrupt_turn ?expected_control_token owner target)) with
+  | Keeper_turn_slot.Interrupt_result result -> result
+  | Keeper_turn_slot.Pending_admission_paused -> fail "expected interrupt result, got pending admission paused"
 ;;
 
 (* The Owner loop releases the slot after a settle whose store commit runs in
@@ -2587,7 +2592,7 @@ let interrupt_turn ?expected_control_token owner target =
    atomic spends its budget in microseconds, before that commit returns. *)
 let await_slot_released ~clock owner =
   let rec loop () =
-    if Option.is_some (Owner.turn_in_flight owner)
+    if Option.is_some (Keeper_owner.turn_in_flight owner)
     then (
       Eio.Time.sleep clock slot_release_poll_s;
       loop ())
@@ -2615,7 +2620,7 @@ let test_autonomous_operator_interrupt_is_a_typed_outcome () =
   in
   Eio.Fiber.fork ~sw (fun () ->
     let result =
-      Owner.run_autonomous_turn owner (fun () ->
+      Keeper_owner.run_autonomous_turn owner (fun () ->
         Eio.Promise.resolve resolve_child_started ();
         (* Mirrors the keepalive cycle: the body sees the interrupt at a
            cancellation point and returns normally anyway. *)
@@ -2626,16 +2631,16 @@ let test_autonomous_operator_interrupt_is_a_typed_outcome () =
   Eio.Promise.await child_started;
   let token = observed_token owner in
   (match interrupt_turn owner (Observed_turn { interrupt_token = token }) with
-   | Owner.Operation_interrupt_signalled -> ()
+   | Keeper_turn_slot.Operation_interrupt_signalled -> ()
    | _ -> fail "interrupt was not signalled");
   (match Eio.Stream.take caller_result with
    | Ok `Interrupted -> ()
    | Ok (`Ran ()) -> fail "an interrupted autonomous turn reported success"
    | Ok (`Busy _) -> fail "an interrupted autonomous turn reported busy"
-   | Error error -> fail ("interrupt surfaced as an error: " ^ Owner.error_to_string error));
+   | Error error -> fail ("interrupt surfaced as an error: " ^ Keeper_owner_error.error_to_string error));
   check bool "the interrupt releases the turn slot" true
-    (Option.is_none (Owner.turn_in_flight owner));
-  (match Owner.run_autonomous_turn owner (fun () -> 42) with
+    (Option.is_none (Keeper_owner.turn_in_flight owner));
+  (match Keeper_owner.run_autonomous_turn owner (fun () -> 42) with
    | Ok (`Ran 42) -> ()
    | Ok (`Ran _) | Ok `Interrupted | Ok (`Busy _) | Error _ ->
      fail "the Owner did not admit the next autonomous turn")
@@ -2660,14 +2665,14 @@ let test_chat_interrupt_cancels_the_turn_and_the_queue_continues () =
   let first = operation_id "stop-first" and second = operation_id "stop-second"
   and third = operation_id "stop-third" and fourth = operation_id "stop-fourth"
   and fifth = operation_id "stop-fifth" in
-  List.iter (fun operation_id -> ignore (owner_ok (Owner.submit_operation owner
+  List.iter (fun operation_id -> ignore (owner_ok (Keeper_owner.submit_operation owner
     ~operation_id ~source:operation_source ~input:(operation_input "wait"))))
     [first; second; third; fourth];
   check bool "first started" true
     (Chat_operation.Operation_id.equal first (next_started ~clock started));
   let first_token = observed_token owner in
   (match interrupt_turn owner (Observed_turn { interrupt_token = first_token }) with
-   | Owner.Operation_interrupt_signalled -> () | _ -> fail "stop was not signalled");
+   | Keeper_turn_slot.Operation_interrupt_signalled -> () | _ -> fail "stop was not signalled");
   let terminal = await_terminal owner first 1_000 in
   (match terminal.state with
    | Chat_operation.Failed { failure = { kind; _ }; _ } ->
@@ -2681,35 +2686,35 @@ let test_chat_interrupt_cancels_the_turn_and_the_queue_continues () =
   check bool "the successor carries its own token" false
     (Keeper_interrupt_token.equal first_token (observed_token owner));
   (match interrupt_turn owner (Observed_turn { interrupt_token = first_token }) with
-   | Owner.Operation_not_current _ -> () | _ -> fail "a finished turn's token named its successor");
+   | Keeper_turn_slot.Operation_not_current _ -> () | _ -> fail "a finished turn's token named its successor");
   (match interrupt_turn owner (Direct_operation first) with
-   | Owner.Operation_not_current _ -> () | _ -> fail "settled execution was signalled");
+   | Keeper_turn_slot.Operation_not_current _ -> () | _ -> fail "settled execution was signalled");
   (* [third] is queued ahead of [fourth]; run-next puts [fourth] first and,
      given the observed turn's token, stops [second] in the same command. *)
-  (match owner_ok (Owner.run_next_operation owner ~operation_id:fourth
+  (match owner_ok (Keeper_owner.run_next_operation owner ~operation_id:fourth
                      ~observed:(Some (Observed_turn { interrupt_token = observed_token owner }))) with
-   | Owner.Run_next_applied { signalled = true; interrupt_error = None } -> ()
-   | Owner.Run_next_applied _ -> fail "run-next did not signal the observed turn"
-   | Owner.Run_next_paused -> fail "run-next was refused without an operator pause");
+   | Keeper_turn_slot.Run_next_applied { signalled = true; interrupt_error = None } -> ()
+   | Keeper_turn_slot.Run_next_applied _ -> fail "run-next did not signal the observed turn"
+   | Keeper_turn_slot.Run_next_paused -> fail "run-next was refused without an operator pause");
   (match (await_terminal owner second 1_000).state with
    | Chat_operation.Failed { failure = { kind = Chat_operation.Turn_cancelled; _ }; _ } -> ()
    | _ -> fail "run-next did not settle the observed turn as cancelled");
   check bool "the prioritized input starts before the one queued ahead of it" true
     (Chat_operation.Operation_id.equal fourth (next_started ~clock started));
   (* Only an operator's explicit pause closes admission. *)
-  ignore (owner_ok (Owner.apply_meta owner
+  ignore (owner_ok (Keeper_owner.apply_meta owner
     (Pause { reason = Keeper_latched_reason.Operator_paused { operator_actor = Directive }; updated_at = "manual" })));
-  (match Owner.run_autonomous_turn owner (fun () -> fail "paused autonomy ran") with
-   | Ok (`Busy Owner.Admission_paused) -> () | _ -> fail "autonomy bypassed the operator pause");
-  ignore (owner_ok (Owner.submit_operation owner
+  (match Keeper_owner.run_autonomous_turn owner (fun () -> fail "paused autonomy ran") with
+   | Ok (`Busy Keeper_turn_slot.Admission_paused) -> () | _ -> fail "autonomy bypassed the operator pause");
+  ignore (owner_ok (Keeper_owner.submit_operation owner
     ~operation_id:fifth ~source:operation_source ~input:(operation_input "wait")));
-  (match Owner.run_next_operation owner ~operation_id:fifth ~observed:None with
-   | Ok Owner.Run_next_paused -> () | _ -> fail "run-next bypassed the operator pause");
+  (match Keeper_owner.run_next_operation owner ~operation_id:fifth ~observed:None with
+   | Ok Keeper_turn_slot.Run_next_paused -> () | _ -> fail "run-next bypassed the operator pause");
   (* Wind the fixture down. The fourth input still executes under the test
      switch, which cannot close around it; the operator pause keeps the third
      and fifth queued once it settles. *)
   (match interrupt_turn owner (Direct_operation fourth) with
-   | Owner.Operation_interrupt_signalled -> () | _ -> fail "fourth stop was not signalled");
+   | Keeper_turn_slot.Operation_interrupt_signalled -> () | _ -> fail "fourth stop was not signalled");
   ignore (await_terminal owner fourth 1_000);
   for _ = 1 to 10 do Eio.Fiber.yield () done;
   check bool "the operator pause keeps the queue closed after the stop" true
@@ -2723,32 +2728,32 @@ let test_interactive_admission_respects_stop_authority () =
     ~store:{replace = (fun _ -> Ok ()); remove = (fun _ -> Ok ())}
     ~operation_executor:None ~keeper_name:"interactive-admission"
     ~initial_meta:(Some (make_meta "interactive-admission")) ()) in
-  let original_token = Owner.chat_control_token owner in
-  let pause actor = ignore (owner_ok (Owner.apply_meta owner
+  let original_token = Keeper_owner.chat_control_token owner in
+  let pause actor = ignore (owner_ok (Keeper_owner.apply_meta owner
     (Pause {reason = Keeper_latched_reason.Operator_paused {operator_actor = actor}; updated_at = "pause"}))) in
-  let submit name token = owner_ok (Owner.submit_interactive_operation owner
+  let submit name token = owner_ok (Keeper_owner.submit_interactive_operation owner
     ~operation_id:(operation_id name) ~source:operation_source ~input:(operation_input name)
     ~intent:{control_token = token; target = None}) in
   let pending = operation_id "stop-target" in
-  let _, stop_token = owner_ok (Owner.pause_and_interrupt ~expected_control_token:original_token owner (Direct_operation pending)) in
+  let _, stop_token = owner_ok (Keeper_owner.pause_and_interrupt ~expected_control_token:original_token owner (Direct_operation pending)) in
   check bool "accepted stop invalidates captured Enter" false (String.equal original_token stop_token);
   let admitted, stale = submit "interactive-before-stop" original_token in
   check bool "stale Enter is durably queued" false admitted.existing;
-  check bool "stale Enter has no control effect" true (stale.outcome = Owner.Stale_control && not stale.resumed && stale.interrupt = None);
-  check bool "stop does not pause admission" false (Option.get (Owner.projection owner).meta).paused;
+  check bool "stale Enter has no control effect" true (stale.outcome = Keeper_turn_slot.Stale_control && not stale.resumed && stale.interrupt = None);
+  check bool "stop does not pause admission" false (Option.get (Keeper_owner.projection owner).meta).paused;
   let _, applied = submit "interactive-after-stop" stop_token in
-  check bool "new Enter applies with current authority" true (applied.outcome = Owner.Applied && not applied.resumed);
+  check bool "new Enter applies with current authority" true (applied.outcome = Keeper_turn_slot.Applied && not applied.resumed);
   check bool "admission preserves authority" true (String.equal stop_token applied.chat_control_token);
   let later_pending = operation_id "stop-later" in
-  let _, later_stop = owner_ok (Owner.pause_and_interrupt ~expected_control_token:applied.chat_control_token owner (Direct_operation later_pending)) in
+  let _, later_stop = owner_ok (Keeper_owner.pause_and_interrupt ~expected_control_token:applied.chat_control_token owner (Direct_operation later_pending)) in
   let replay, receipt = submit "interactive-after-stop" later_stop in
   check bool "reconnect retains durable request" true replay.existing;
-  check bool "reconnect preserves authority" true (receipt.outcome = Owner.Replayed && not receipt.resumed);
-  check bool "replay preserves stop authority" true (String.equal later_stop (Owner.chat_control_token owner));
+  check bool "reconnect preserves authority" true (receipt.outcome = Keeper_turn_slot.Replayed && not receipt.resumed);
+  check bool "replay preserves stop authority" true (String.equal later_stop (Keeper_owner.chat_control_token owner));
   pause Directive;
-  let _, manual = submit "interactive-manual-pause" (Owner.chat_control_token owner) in
-  check bool "Enter cannot release manual pause" true (manual.outcome = Owner.Paused && not manual.resumed);
-  check bool "manual latch remains paused" true (Option.get (Owner.projection owner).meta).paused
+  let _, manual = submit "interactive-manual-pause" (Keeper_owner.chat_control_token owner) in
+  check bool "Enter cannot release manual pause" true (manual.outcome = Keeper_turn_slot.Paused && not manual.resumed);
+  check bool "manual latch remains paused" true (Option.get (Keeper_owner.projection owner).meta).paused
 ;;
 
 let test_stop_before_interactive_admission_retains_message () =
@@ -2759,24 +2764,24 @@ let test_stop_before_interactive_admission_retains_message () =
     ~operation_executor:None ~keeper_name:"stop-before-admission"
     ~initial_meta:(Some (make_meta "stop-before-admission")) ()) in
   let pending = operation_id "not-yet-admitted" in
-  let captured = Owner.chat_control_token owner in
-  let result, stopped = owner_ok (Owner.pause_and_interrupt ~expected_control_token:captured owner (Direct_operation pending)) in
-  (match result with Owner.Pending_admission_paused -> () | _ -> fail "pending admission was not paused");
+  let captured = Keeper_owner.chat_control_token owner in
+  let result, stopped = owner_ok (Keeper_owner.pause_and_interrupt ~expected_control_token:captured owner (Direct_operation pending)) in
+  (match result with Keeper_turn_slot.Pending_admission_paused -> () | _ -> fail "pending admission was not paused");
   check bool "pending stop does not write durable metadata" true (!persisted = None);
   check bool "pending stop invalidates earlier POST" false (String.equal captured stopped);
-  check bool "stop does not invent a submitted operation" true (owner_ok (Owner.exact_operation owner pending) = None);
-  let accepted, receipt = owner_ok (Owner.submit_interactive_operation owner ~operation_id:pending
+  check bool "stop does not invent a submitted operation" true (owner_ok (Keeper_owner.exact_operation owner pending) = None);
+  let accepted, receipt = owner_ok (Keeper_owner.submit_interactive_operation owner ~operation_id:pending
     ~source:operation_source ~input:(operation_input "preserved input")
     ~intent:{control_token = captured; target = None}) in
   check bool "late POST is retained, not discarded" false accepted.existing;
-  check bool "late POST cannot undo Esc" true (receipt.outcome = Owner.Stale_control && not receipt.resumed && receipt.interrupt = None);
+  check bool "late POST cannot undo Esc" true (receipt.outcome = Keeper_turn_slot.Stale_control && not receipt.resumed && receipt.interrupt = None);
   check bool "late POST stays queued" true (accepted.operation.state = Chat_operation.Queued);
-  let refused, token = owner_ok (Owner.pause_and_interrupt ~expected_control_token:captured owner
+  let refused, token = owner_ok (Keeper_owner.pause_and_interrupt ~expected_control_token:captured owner
     (Direct_operation (operation_id "other-pending"))) in
-  (match refused with Owner.Interrupt_result (Operation_not_current _) -> () | _ -> fail "stale control paused another admission");
+  (match refused with Keeper_turn_slot.Interrupt_result (Operation_not_current _) -> () | _ -> fail "stale control paused another admission");
   check string "refused stop changes no authority" stopped token;
-  let result, refreshed = owner_ok (Owner.pause_and_interrupt ~expected_control_token:stopped owner (Direct_operation pending)) in
-  (match result with Owner.Pending_admission_paused -> () | _ -> fail "known queued request cannot be stopped");
+  let result, refreshed = owner_ok (Keeper_owner.pause_and_interrupt ~expected_control_token:stopped owner (Direct_operation pending)) in
+  (match result with Keeper_turn_slot.Pending_admission_paused -> () | _ -> fail "known queued request cannot be stopped");
   check bool "queued stop also advances authority" false (String.equal stopped refreshed)
 ;;
 
@@ -2788,15 +2793,15 @@ let test_pending_stop_cannot_pause_different_active_child () =
     ~operation_executor:(Some (fun ~sw:_ ~keeper_name:_ ~claim ->
       ignore (owner_ok (claim ())); Eio.Stream.add started (); Eio.Fiber.await_cancel ()))
     ~keeper_name:"different-active-admission" ~initial_meta:(Some (make_meta "different-active-admission")) ()) in
-  ignore (owner_ok (Owner.submit_operation owner ~operation_id:(operation_id "active-other")
+  ignore (owner_ok (Keeper_owner.submit_operation owner ~operation_id:(operation_id "active-other")
     ~source:operation_source ~input:(operation_input "working")));
   Eio.Stream.take started;
-  let captured = Owner.chat_control_token owner in
-  let result, token = owner_ok (Owner.pause_and_interrupt ~expected_control_token:captured owner
+  let captured = Keeper_owner.chat_control_token owner in
+  let result, token = owner_ok (Keeper_owner.pause_and_interrupt ~expected_control_token:captured owner
     (Direct_operation (operation_id "not-submitted"))) in
-  (match result with Owner.Interrupt_result (Operation_not_current _) -> () | _ -> fail "unknown request affected active successor");
+  (match result with Keeper_turn_slot.Interrupt_result (Operation_not_current _) -> () | _ -> fail "unknown request affected active successor");
   check string "active successor keeps control token" captured token;
-  check bool "active successor remains unpaused" false (Option.get (Owner.projection owner).meta).paused;
+  check bool "active successor remains unpaused" false (Option.get (Keeper_owner.projection owner).meta).paused;
   (* The refusal deliberately leaves this child working. End only that fixture
      execution so the enclosing switch can finish after the assertions. *)
   ignore (interrupt_turn owner (Direct_operation (operation_id "active-other")));
@@ -2819,18 +2824,18 @@ let test_stale_chat_interrupt_cannot_cancel_a_successor () =
     ~operation_executor:(Some operation_executor) ~keeper_name:"stale-chat-stop"
     ~initial_meta:(Some (make_meta "stale-chat-stop")) ()) in
   let first = operation_id "stale-first" and second = operation_id "stale-second" in
-  List.iter (fun operation_id -> ignore (owner_ok (Owner.submit_operation owner
+  List.iter (fun operation_id -> ignore (owner_ok (Keeper_owner.submit_operation owner
     ~operation_id ~source:operation_source ~input:(operation_input "wait")))) [first; second];
   check bool "first started" true
     (Chat_operation.Operation_id.equal first (next_started ~clock started));
   let stale = observed_token owner in
   (match interrupt_turn owner (Direct_operation first) with
-   | Owner.Operation_interrupt_signalled -> () | _ -> fail "first stop was not signalled");
+   | Keeper_turn_slot.Operation_interrupt_signalled -> () | _ -> fail "first stop was not signalled");
   ignore (await_terminal owner first 1_000);
   check bool "second started" true
     (Chat_operation.Operation_id.equal second (next_started ~clock started));
   (match interrupt_turn owner (Observed_turn { interrupt_token = stale }) with
-   | Owner.Operation_not_current _ -> () | _ -> fail "stale token cancelled the successor");
+   | Keeper_turn_slot.Operation_not_current _ -> () | _ -> fail "stale token cancelled the successor");
   ignore (interrupt_turn owner (Direct_operation second));
   ignore (await_terminal owner second 1_000)
 ;;
@@ -2849,7 +2854,7 @@ let test_chat_interrupt_during_settle_has_nothing_to_cancel () =
     let operation = match owner_ok (claim ()) with
       | Some operation -> operation | None -> fail "expected claim" in
     Eio.Stream.add started operation.Chat_operation.operation_id;
-    Owner.Operation_succeeded { outcome_ref = "ok" }
+    Keeper_operation_runner.Operation_succeeded { outcome_ref = "ok" }
   in
   let runner =
     Owner.
@@ -2865,7 +2870,7 @@ let test_chat_interrupt_during_settle_has_nothing_to_cancel () =
   Unix.unlink path;
   Eio.Switch.on_release sw (fun () ->
     if Sys.file_exists path then Unix.unlink path);
-  let owner = owner_ok (Owner.start ~base_path:(Filename.dirname path) ~sw
+  let owner = owner_ok (Keeper_owner.start ~base_path:(Filename.dirname path) ~sw
     ~keeper_name:"settle-stop"
     ~store:{ replace = (fun _ -> Ok ()); remove = (fun _ -> Ok ()) }
     ~operation_store_path:path ~session_root:(Filename.concat (Filename.dirname path) "traces")
@@ -2873,7 +2878,7 @@ let test_chat_interrupt_during_settle_has_nothing_to_cancel () =
     ~operation_runner:(Some runner)
     ~initial_meta:(Some (make_meta "settle-stop"))) in
   let only = operation_id "settle-only" in
-  ignore (owner_ok (Owner.submit_operation owner
+  ignore (owner_ok (Keeper_owner.submit_operation owner
     ~operation_id:only ~source:operation_source ~input:(operation_input "wait")));
   check bool "started" true
     (Chat_operation.Operation_id.equal only (next_started ~clock started));
@@ -2888,13 +2893,13 @@ let test_chat_interrupt_during_settle_has_nothing_to_cancel () =
     Eio.Promise.resolve resolve_interrupted (observed, direct));
   Eio.Promise.resolve allow_release ();
   (match Eio.Promise.await interrupted with
-   | Owner.Operation_not_current _, Owner.Operation_not_current _ -> ()
+   | Keeper_turn_slot.Operation_not_current _, Keeper_turn_slot.Operation_not_current _ -> ()
    | _ -> fail "an interrupt cancelled or retained the already settled execution");
   ignore (await_terminal owner only 1_000);
   (match interrupt_turn owner (Observed_turn { interrupt_token = token }) with
-   | Owner.Operation_not_current _ -> () | _ -> fail "a released slot reported settling");
+   | Keeper_turn_slot.Operation_not_current _ -> () | _ -> fail "a released slot reported settling");
   (match interrupt_turn owner (Direct_operation only) with
-   | Owner.Operation_not_current _ -> () | _ -> fail "a settled operation reported settling")
+   | Keeper_turn_slot.Operation_not_current _ -> () | _ -> fail "a settled operation reported settling")
 ;;
 
 (* When the durable settle fails (a broken store), the slot is still released
@@ -2921,7 +2926,7 @@ let test_chat_stop_after_a_failed_settle_names_nothing_current () =
     (* The claim has committed; the next commit is this execution's settle. *)
     Keeper_chat_operation_store.For_testing.fail_next_commit
       Keeper_chat_operation_store.For_testing.Fail_before_commit;
-    Owner.Operation_succeeded { outcome_ref = "never durable" }
+    Keeper_operation_runner.Operation_succeeded { outcome_ref = "never durable" }
   in
   Fun.protect
     ~finally:Keeper_chat_operation_store.For_testing.clear_commit_fault
@@ -2932,7 +2937,7 @@ let test_chat_stop_after_a_failed_settle_names_nothing_current () =
          ~initial_meta:(Some (make_meta "failed-settle")) ()) in
        owner_cell := Some owner;
        let only = operation_id "failed-settle-only" in
-       ignore (owner_ok (Owner.submit_operation owner
+       ignore (owner_ok (Keeper_owner.submit_operation owner
          ~operation_id:only ~source:operation_source ~input:(operation_input "settle fails")));
        check bool "started" true
          (Chat_operation.Operation_id.equal only (next_started ~clock started));
@@ -2940,13 +2945,13 @@ let test_chat_stop_after_a_failed_settle_names_nothing_current () =
        let token = match !token_cell with
          | Some token -> token | None -> fail "the executor observed no token" in
        (match interrupt_turn owner (Direct_operation only) with
-        | Owner.Operation_not_current { running_operation_id = Some running }
+        | Keeper_turn_slot.Operation_not_current { running_operation_id = Some running }
           when Chat_operation.Operation_id.equal running only -> ()
-        | Owner.Operation_settling ->
+        | Keeper_turn_slot.Operation_settling ->
           fail "a released slot was reported as settling from the durable projection alone"
         | _ -> fail "a failed settle's operation was not reported as not current");
        match interrupt_turn owner (Observed_turn { interrupt_token = token }) with
-       | Owner.Operation_not_current { running_operation_id = Some running }
+       | Keeper_turn_slot.Operation_not_current { running_operation_id = Some running }
          when Chat_operation.Operation_id.equal running only -> ()
        | _ -> fail "a released slot's token still named something")
 ;;
@@ -2963,16 +2968,16 @@ let test_background_maintenance_defers_to_queued_chat () =
     ~store:{ replace = (fun _ -> Ok ()); remove = (fun _ -> Ok ()) }
     ~operation_executor:None ~keeper_name:"maintenance-queued"
     ~initial_meta:(Some (make_meta "maintenance-queued")) ()) in
-  ignore (owner_ok (Owner.submit_operation owner
+  ignore (owner_ok (Keeper_owner.submit_operation owner
     ~operation_id:(operation_id "maintenance-queued-op") ~source:operation_source
     ~input:(operation_input "user waiting")));
-  (match Owner.run_maintenance_if_idle ~defer_to_chat:true owner
+  (match Keeper_owner.run_maintenance_if_idle ~defer_to_chat:true owner
       (fun () -> fail "maintenance ran ahead of queued chat") with
    | Ok (`Busy _) -> ()
    | Ok (`Ran _) -> fail "background maintenance took the slot"
-   | Error error -> fail (Owner.error_to_string error));
+   | Error error -> fail (Keeper_owner_error.error_to_string error));
   (* Existing explicit maintenance remains usable for queue operations. *)
-  match Owner.run_maintenance_if_idle owner (fun () -> 7) with
+  match Keeper_owner.run_maintenance_if_idle owner (fun () -> 7) with
   | Ok (`Ran 7) -> ()
   | _ -> fail "explicit maintenance no longer admits its transaction"
 ;;
@@ -2989,27 +2994,27 @@ let test_chat_stop_leaves_a_maintenance_run_alone () =
   let outcome = Eio.Stream.create 1 in
   Eio.Fiber.fork ~sw (fun () ->
     Eio.Stream.add outcome
-      (Owner.run_maintenance_if_idle owner (fun () ->
+      (Keeper_owner.run_maintenance_if_idle owner (fun () ->
          Eio.Promise.resolve mark_started ();
          Eio.Promise.await release;
          "transaction committed")));
   Eio.Promise.await started;
-  (match Owner.turn_in_flight owner with
-   | Some { lane = Owner.Maintenance; _ } -> ()
+  (match Keeper_owner.turn_in_flight owner with
+   | Some { lane = Keeper_turn_slot.Maintenance; _ } -> ()
    | _ -> fail "the maintenance run does not hold the slot");
   let token = observed_token owner in
   (match interrupt_turn owner (Observed_turn { interrupt_token = token }) with
-   | Owner.Operation_maintenance_running -> ()
+   | Keeper_turn_slot.Operation_maintenance_running -> ()
    | _ -> fail "a chat stop reached a maintenance run");
   (match interrupt_turn owner (Direct_operation (operation_id "maintenance-stop-op")) with
-   | Owner.Operation_not_current _ -> ()
+   | Keeper_turn_slot.Operation_not_current _ -> ()
    | _ -> fail "an operation id named a maintenance slot");
   Eio.Promise.resolve allow_release ();
   (match Eio.Stream.take outcome with
    | Ok (`Ran "transaction committed") -> ()
    | Ok (`Ran _) | Ok (`Busy _) -> fail "the maintenance run did not complete as it would have"
-   | Error error -> fail (Owner.error_to_string error));
-  check bool "the slot is released after the run" true (Option.is_none (Owner.turn_in_flight owner))
+   | Error error -> fail (Keeper_owner_error.error_to_string error));
+  check bool "the slot is released after the run" true (Option.is_none (Keeper_owner.turn_in_flight owner))
 ;;
 
 (* Esc pressed again while the first stop is still tearing the child down
@@ -3031,7 +3036,7 @@ let test_second_stop_during_teardown_still_signals () =
        Eio.Cancel.protect (fun () ->
          Eio.Promise.resolve mark_tearing_down ();
          Eio.Promise.await release));
-    Owner.Operation_failed
+    Keeper_operation_runner.Operation_failed
       { kind = Chat_operation.Turn_cancelled
       ; detail = Keeper_registry_types.operator_interrupt_detail
       ; issue = None; outcome_ref = None
@@ -3042,15 +3047,15 @@ let test_second_stop_during_teardown_still_signals () =
     ~operation_executor:(Some operation_executor) ~keeper_name:"second-stop"
     ~initial_meta:(Some (make_meta "second-stop")) ()) in
   let only = operation_id "second-stop-only" in
-  ignore (owner_ok (Owner.submit_operation owner
+  ignore (owner_ok (Keeper_owner.submit_operation owner
     ~operation_id:only ~source:operation_source ~input:(operation_input "wait")));
   check bool "started" true (Chat_operation.Operation_id.equal only (next_started ~clock started));
   let token = observed_token owner in
   (match interrupt_turn owner (Observed_turn { interrupt_token = token }) with
-   | Owner.Operation_interrupt_signalled -> () | _ -> fail "first stop was not signalled");
+   | Keeper_turn_slot.Operation_interrupt_signalled -> () | _ -> fail "first stop was not signalled");
   Eio.Promise.await tearing_down;
   (match interrupt_turn owner (Observed_turn { interrupt_token = token }) with
-   | Owner.Operation_interrupt_signalled -> () | _ -> fail "second stop during teardown was refused");
+   | Keeper_turn_slot.Operation_interrupt_signalled -> () | _ -> fail "second stop during teardown was refused");
   Eio.Promise.resolve allow_release ();
   (match (await_terminal owner only 1_000).state with
    | Chat_operation.Failed { failure = { kind = Chat_operation.Turn_cancelled; _ }; _ } -> ()
@@ -3088,7 +3093,7 @@ let run_observed_control_with_request_owned_stalled_http ~interactive =
       check bool "only interactive Enter admits successor" true interactive;
       check bool "intended message consumed" true (Chat_operation.Operation_id.equal operation.operation_id queued);
       successor_started := true;
-      Owner.Operation_succeeded {outcome_ref="new-answer"})
+      Keeper_operation_runner.Operation_succeeded {outcome_ref="new-answer"})
     else (
     (* This HTTP task belongs to the enclosing request, not the inner model
        switch. The fixture stalls on an actual body read, not a timer in f. *)
@@ -3109,30 +3114,30 @@ let run_observed_control_with_request_owned_stalled_http ~interactive =
      with exn when Keeper_registry_types.is_operator_interrupt exn -> ());
     (* Mirror execute_keeper_stream_tool_streaming: an inner interruption can
        become a returned failure while the outer request waits for children. *)
-    Owner.Operation_failed {kind=Chat_operation.Turn_cancelled;
+    Keeper_operation_runner.Operation_failed {kind=Chat_operation.Turn_cancelled;
       detail=Keeper_registry_types.operator_interrupt_detail;issue = None; outcome_ref=None})
   in
   let owner = owner_ok (start_owner_with_executor ~sw:outer
     ~store:{replace=(fun _ -> Ok ());remove=(fun _ -> Ok ())}
     ~operation_executor:(Some operation_executor) ~keeper_name:"observed-http"
     ~initial_meta:(Some (make_meta "observed-http")) ()) in
-  ignore (owner_ok (Owner.submit_operation owner
+  ignore (owner_ok (Keeper_owner.submit_operation owner
     ~operation_id:first ~source:operation_source ~input:(operation_input "wait")));
   Eio.Promise.await turn_ready;
   Eio.Promise.await body_started;
   if interactive then (
-    let acceptance, receipt = owner_ok (Owner.submit_interactive_operation owner
+    let acceptance, receipt = owner_ok (Keeper_owner.submit_interactive_operation owner
       ~operation_id:queued ~source:operation_source ~input:(operation_input "new question")
-      ~intent:{control_token=Owner.chat_control_token owner;
+      ~intent:{control_token=Keeper_owner.chat_control_token owner;
         target=Some (Observed_turn { interrupt_token = observed_token owner })}) in
     check bool "Enter persists a new operation" false acceptance.existing;
     check bool "Enter signals the exact running owner" true
-      (receipt.outcome=Owner.Applied
-       && receipt.interrupt = Some Owner.Operation_interrupt_signalled && not receipt.resumed);
-    check bool "Enter leaves consumption open" false (Option.get (Owner.projection owner).meta).paused)
+      (receipt.outcome=Keeper_turn_slot.Applied
+       && receipt.interrupt = Some Keeper_turn_slot.Operation_interrupt_signalled && not receipt.resumed);
+    check bool "Enter leaves consumption open" false (Option.get (Keeper_owner.projection owner).meta).paused)
   else
-    (match fst (owner_ok (Owner.pause_and_interrupt owner (Observed_turn { interrupt_token = observed_token owner }))) with
-     | Owner.Interrupt_result Operation_interrupt_signalled -> () | _ -> fail "observed turn was not stopped");
+    (match fst (owner_ok (Keeper_owner.pause_and_interrupt owner (Observed_turn { interrupt_token = observed_token owner }))) with
+     | Keeper_turn_slot.Interrupt_result Operation_interrupt_signalled -> () | _ -> fail "observed turn was not stopped");
   let cancelled = Eio.Fiber.first
     (fun () -> Eio.Promise.await http_cancelled; true)
     (fun () -> Eio.Time.sleep env#clock 2.0; false) in
@@ -3147,8 +3152,8 @@ let run_observed_control_with_request_owned_stalled_http ~interactive =
     match operation.Chat_operation.state with
     | Chat_operation.Succeeded _ -> ()
     | _ -> fail "interactive successor did not answer");
-  check bool "real teardown releases owner slot" true (Owner.turn_in_flight owner = None);
-  check int "queue is settled" 0 (Owner.operation_projection owner).queued_count
+  check bool "real teardown releases owner slot" true (Keeper_owner.turn_in_flight owner = None);
+  check int "queue is settled" 0 (Keeper_owner.operation_projection owner).queued_count
 ;;
 
 let test_observed_stop_cancels_request_owned_stalled_http () =
@@ -3187,9 +3192,9 @@ let test_operator_interrupt_combined_shape_settles_as_typed_cancel () =
   let operation_executor ~sw:_ ~keeper_name:_ ~claim =
     match claim () with
     | Error error ->
-      Owner.Operation_failed
+      Keeper_operation_runner.Operation_failed
         { kind = Chat_operation.Store_unavailable
-        ; detail = Owner.error_to_string error
+        ; detail = Keeper_owner_error.error_to_string error
         ; issue = None; outcome_ref = None
         }
     | Ok None -> failwith "missing FIFO head"
@@ -3216,7 +3221,7 @@ let test_operator_interrupt_combined_shape_settles_as_typed_cancel () =
   let operation_id = operation_id "kmsg-operator-interrupt-combined" in
   ignore
     (owner_ok
-       (Owner.submit_operation
+       (Keeper_owner.submit_operation
           owner
           ~operation_id
           ~source:operation_source
@@ -3242,10 +3247,10 @@ let test_paused_owner_preserves_queue_until_resume () =
   let operation_executor ~sw:_ ~keeper_name:_ ~claim =
     incr execution_count;
     match claim () with
-    | Error error -> fail (Owner.error_to_string error)
+    | Error error -> fail (Keeper_owner_error.error_to_string error)
     | Ok None -> fail "resumed owner did not claim its queued operation"
     | Ok (Some (operation : Chat_operation.t)) ->
-      Owner.Operation_succeeded
+      Keeper_operation_runner.Operation_succeeded
         { outcome_ref =
             "turn:" ^ Chat_operation.Operation_id.to_string operation.operation_id
         }
@@ -3262,7 +3267,7 @@ let test_paused_owner_preserves_queue_until_resume () =
   in
   ignore
     (owner_ok
-       (Owner.apply_meta
+       (Keeper_owner.apply_meta
           owner
           (Pause
              { reason =
@@ -3273,7 +3278,7 @@ let test_paused_owner_preserves_queue_until_resume () =
   let operation_id = operation_id "kmsg-paused-operation" in
   let accepted =
     owner_ok
-      (Owner.submit_operation
+      (Keeper_owner.submit_operation
          owner
          ~operation_id
          ~source:operation_source
@@ -3287,7 +3292,7 @@ let test_paused_owner_preserves_queue_until_resume () =
         ^ Chat_operation.state_to_string state));
   Eio.Fiber.yield ();
   check int "paused owner starts no chat child" 0 !execution_count;
-  ignore (owner_ok (Owner.apply_meta owner (Resume { updated_at = "resumed" })));
+  ignore (owner_ok (Keeper_owner.apply_meta owner (Resume { updated_at = "resumed" })));
   let terminal = await_terminal owner operation_id 1_000 in
   (match terminal.state with
    | Chat_operation.Succeeded _ -> ()
@@ -3313,13 +3318,13 @@ let test_pause_rechecks_pending_claim_admission () =
     Eio.Promise.resolve resolve_claim_returned ();
     match result with
     | Ok None ->
-      Owner.Operation_failed
+      Keeper_operation_runner.Operation_failed
         { kind = Chat_operation.No_queued_operation
         ; detail = "pause closed chat-operation admission"
         ; issue = None; outcome_ref = None
         }
     | Ok (Some (operation : Chat_operation.t)) ->
-      Owner.Operation_failed
+      Keeper_operation_runner.Operation_failed
         { kind = Chat_operation.Turn_exception
         ; detail =
             "paused owner incorrectly claimed "
@@ -3327,9 +3332,9 @@ let test_pause_rechecks_pending_claim_admission () =
         ; issue = None; outcome_ref = None
         }
     | Error error ->
-      Owner.Operation_failed
+      Keeper_operation_runner.Operation_failed
         { kind = Chat_operation.Store_unavailable
-        ; detail = Owner.error_to_string error
+        ; detail = Keeper_owner_error.error_to_string error
         ; issue = None; outcome_ref = None
         }
   in
@@ -3346,7 +3351,7 @@ let test_pause_rechecks_pending_claim_admission () =
   let operation_id = operation_id "kmsg-pause-pending-claim" in
   ignore
     (owner_ok
-       (Owner.submit_operation
+       (Keeper_owner.submit_operation
           owner
           ~operation_id
           ~source:operation_source
@@ -3354,7 +3359,7 @@ let test_pause_rechecks_pending_claim_admission () =
   Eio.Promise.await executor_started;
   ignore
     (owner_ok
-       (Owner.apply_meta
+       (Keeper_owner.apply_meta
           owner
           (Pause
              { reason =
@@ -3364,7 +3369,7 @@ let test_pause_rechecks_pending_claim_admission () =
              })));
   Eio.Promise.resolve resolve_allow_claim ();
   Eio.Promise.await claim_returned;
-  let observed = Option.get (owner_ok (Owner.exact_operation owner operation_id)) in
+  let observed = Option.get (owner_ok (Keeper_owner.exact_operation owner operation_id)) in
   (match observed.state with
    | Chat_operation.Queued -> ()
    | state ->
@@ -3381,9 +3386,9 @@ let test_startup_requeues_exact_native_call () =
   Fun.protect ~finally:(fun () -> if Sys.file_exists path then Unix.unlink path) (fun () ->
     let operation_id = operation_id "kmsg-native-restart" in
     let seed = Keeper_chat_operation_store.open_or_create ~path |> Result.get_ok in
-    ignore (Keeper_chat_operation_store.submit seed ~now:10. ~operation_id
+    ignore (Keeper_chat_operation_queue.submit seed ~now:10. ~operation_id
       ~source:operation_source ~input:(operation_input "retain original native input") |> Result.get_ok);
-    let operation = Keeper_chat_operation_store.claim_next seed ~now:11. |> Result.get_ok |> Option.get in
+    let operation = Keeper_chat_operation_queue.claim_next seed ~now:11. |> Result.get_ok |> Option.get in
     let checkpoint = Keeper_checkpoint_ref.of_persisted
       ~trace_id:(Keeper_id.Trace_id.of_string "native-owner-trace" |> Result.get_ok)
       ~turn_count:1 ~sha256:(Agent_core_sha256.hex "exact owner seed") |> Result.get_ok in
@@ -3393,60 +3398,60 @@ let test_startup_requeues_exact_native_call () =
       ~call_id:"019a0010-1000-7000-8000-000000000010" ~runtime_id:"native.primary"
       ~operation_digest:operation.execution_digest ~api:(Keeper_native_call.New_input {seed_message_count=0})
       ~seed_checkpoint:checkpoint ~locator |> Result.get_ok in
-    Keeper_chat_operation_store.update_direct_native_call seed ~now:12. ~operation_id
+    Keeper_chat_native_call.update_direct_native_call seed ~now:12. ~operation_id
       ~execution_digest:operation.execution_digest
       (Keeper_native_call.Bind {observed=Keeper_native_call.No_native_call; call}) |> Result.get_ok;
     Keeper_chat_operation_store.close seed |> Result.get_ok;
     Eio.Switch.run @@ fun sw ->
-    let owner = Owner.start ~base_path:(Filename.dirname path) ~sw
+    let owner = Keeper_owner.start ~base_path:(Filename.dirname path) ~sw
       ~store:{replace=(fun _ -> Ok ()); remove=(fun _ -> Ok ())}
       ~operation_store_path:path ~session_root:(Filename.concat (Filename.dirname path) "traces") ~now:(fun () -> 20.) ~operation_runner:None
       ~keeper_name:"native-restart"
       ~initial_meta:(Some (make_meta "native-restart")) |> owner_ok in
-    check int "witnessed native operation not interrupted" 0 (List.length (Owner.failed_operations_at_start owner));
+    check int "witnessed native operation not interrupted" 0 (List.length (Keeper_owner.failed_operations_at_start owner));
     let writer label expected =
-      match Owner.native_call_writer owner ~call_id:call.call_id |> owner_ok, expected with
-      | Owner.Writer_exited, Owner.Writer_exited | Owner.Writer_unproven, Owner.Writer_unproven -> ()
-      | Owner.Writer_exited, Owner.Writer_unproven | Owner.Writer_unproven, Owner.Writer_exited ->
+      match Keeper_owner.native_call_writer owner ~call_id:call.call_id |> owner_ok, expected with
+      | Keeper_owner.Writer_exited, Keeper_owner.Writer_exited | Keeper_owner.Writer_unproven, Keeper_owner.Writer_unproven -> ()
+      | Keeper_owner.Writer_exited, Keeper_owner.Writer_unproven | Keeper_owner.Writer_unproven, Keeper_owner.Writer_exited ->
         fail label in
-    writer "a call settlement has not requeued is not proven exited" Owner.Writer_unproven;
+    writer "a call settlement has not requeued is not proven exited" Keeper_owner.Writer_unproven;
     (* The Owner keeps an Active call Running until its journal has been read.
        A journal that holds no terminal puts the operation back in the queue. *)
     check int "a journal without a terminal interrupts nothing" 0
-      (List.length (Owner.complete_restart_settlement owner ~prior_writers:Owner.Prior_writers_exited
+      (List.length (Keeper_owner.complete_restart_settlement owner ~prior_writers:Keeper_owner.Prior_writers_exited
          ~journal_terminal:(fun _ -> Ok None) |> owner_ok));
-    let resumed = Owner.claim_next_operation owner |> owner_ok |> Option.get in
+    let resumed = Keeper_owner.claim_next_operation owner |> owner_ok |> Option.get in
     check bool "Owner claims original operation" true (Chat_operation.Operation_id.equal operation_id resumed.operation_id);
     check bool "Owner preserves input" true (operation.input = resumed.input);
-    let observed = Owner.direct_native_call owner ~operation_id |> owner_ok in
+    let observed = Keeper_owner.direct_native_call owner ~operation_id |> owner_ok in
     check bool "Owner restores exact native witness" true
       (Keeper_native_call.equal_state observed (Keeper_native_call.Active call));
-    writer "a call requeued after its writers exited answers Writer_exited" Owner.Writer_exited;
-    Owner.bind_direct_native_call owner ~operation_id ~execution_digest:operation.execution_digest
+    writer "a call requeued after its writers exited answers Writer_exited" Keeper_owner.Writer_exited;
+    Keeper_owner.bind_direct_native_call owner ~operation_id ~execution_digest:operation.execution_digest
       ~observed ~call |> owner_ok;
-    writer "binding the resumed call makes this process its writer" Owner.Writer_unproven;
+    writer "binding the resumed call makes this process its writer" Keeper_owner.Writer_unproven;
     let advanced_checkpoint = Keeper_checkpoint_ref.of_persisted
       ~trace_id:checkpoint.trace_id ~turn_count:2
       ~sha256:(Agent_core_sha256.hex "native progress after restart") |> Result.get_ok in
-    Owner.checkpoint_direct_native_call owner ~operation_id ~execution_digest:operation.execution_digest
+    Keeper_owner.checkpoint_direct_native_call owner ~operation_id ~execution_digest:operation.execution_digest
       ~call_id:call.call_id ~observed:checkpoint ~checkpoint:advanced_checkpoint |> owner_ok;
-    (match Owner.checkpoint_direct_native_call owner ~operation_id
+    (match Keeper_owner.checkpoint_direct_native_call owner ~operation_id
        ~execution_digest:operation.execution_digest ~call_id:call.call_id
        ~observed:checkpoint ~checkpoint:advanced_checkpoint with
-     | Error (Owner.Operation_rejected (Keeper_chat_operation_store.Invalid_input _)) -> ()
-     | Error error -> fail ("stale callback fenced Owner: " ^ Owner.error_to_string error)
+     | Error (Keeper_owner_error.Operation_rejected (Keeper_chat_operation_store.Invalid_input _)) -> ()
+     | Error error -> fail ("stale callback fenced Owner: " ^ Keeper_owner_error.error_to_string error)
      | Ok () -> fail "stale callback was accepted");
-    (match Owner.direct_native_call owner ~operation_id |> owner_ok with
+    (match Keeper_owner.direct_native_call owner ~operation_id |> owner_ok with
      | Keeper_native_call.Active current ->
        check bool "stale callback keeps committed checkpoint" true
          (Keeper_checkpoint_ref.equal current.checkpoint advanced_checkpoint)
      | _ -> fail "stale callback changed active native state");
-    Owner.terminal_direct_native_call owner ~operation_id ~execution_digest:operation.execution_digest
+    Keeper_owner.terminal_direct_native_call owner ~operation_id ~execution_digest:operation.execution_digest
       ~call_id:call.call_id ~disposition:{Agent_core.Agent.outcome=Agent_core.Agent.Terminal_succeeded;
         recovery=Agent_core.Agent.Retire} |> owner_ok;
-    ignore (Owner.succeed_running_operation owner ~operation_id ~outcome_ref:"native-owner-receipt" |> owner_ok);
+    ignore (Keeper_owner.succeed_running_operation owner ~operation_id ~outcome_ref:"native-owner-receipt" |> owner_ok);
     check bool "Owner receipt retires native witness" true
-      (Keeper_native_call.equal_state Keeper_native_call.No_native_call (Owner.direct_native_call owner ~operation_id |> owner_ok)))
+      (Keeper_native_call.equal_state Keeper_native_call.No_native_call (Keeper_owner.direct_native_call owner ~operation_id |> owner_ok)))
 ;;
 
 let test_startup_settlement_with_unproven_writers_keeps_calls_unproven () =
@@ -3456,9 +3461,9 @@ let test_startup_settlement_with_unproven_writers_keeps_calls_unproven () =
   Fun.protect ~finally:(fun () -> if Sys.file_exists path then Unix.unlink path) (fun () ->
     let operation_id = operation_id "kmsg-native-restart-unproven" in
     let seed = Keeper_chat_operation_store.open_or_create ~path |> Result.get_ok in
-    ignore (Keeper_chat_operation_store.submit seed ~now:10. ~operation_id
+    ignore (Keeper_chat_operation_queue.submit seed ~now:10. ~operation_id
       ~source:operation_source ~input:(operation_input "native input") |> Result.get_ok);
-    let operation = Keeper_chat_operation_store.claim_next seed ~now:11. |> Result.get_ok |> Option.get in
+    let operation = Keeper_chat_operation_queue.claim_next seed ~now:11. |> Result.get_ok |> Option.get in
     let checkpoint = Keeper_checkpoint_ref.of_persisted
       ~trace_id:(Keeper_id.Trace_id.of_string "native-owner-unproven-trace" |> Result.get_ok)
       ~turn_count:1 ~sha256:(Agent_core_sha256.hex "unproven seed") |> Result.get_ok in
@@ -3468,26 +3473,26 @@ let test_startup_settlement_with_unproven_writers_keeps_calls_unproven () =
       ~call_id:"019a0010-1000-7000-8000-000000000011" ~runtime_id:"native.primary"
       ~operation_digest:operation.execution_digest ~api:(Keeper_native_call.New_input {seed_message_count=0})
       ~seed_checkpoint:checkpoint ~locator |> Result.get_ok in
-    Keeper_chat_operation_store.update_direct_native_call seed ~now:12. ~operation_id
+    Keeper_chat_native_call.update_direct_native_call seed ~now:12. ~operation_id
       ~execution_digest:operation.execution_digest
       (Keeper_native_call.Bind {observed=Keeper_native_call.No_native_call; call}) |> Result.get_ok;
     Keeper_chat_operation_store.close seed |> Result.get_ok;
     Eio.Switch.run @@ fun sw ->
-    let owner = Owner.start ~base_path:(Filename.dirname path) ~sw
+    let owner = Keeper_owner.start ~base_path:(Filename.dirname path) ~sw
       ~store:{replace=(fun _ -> Ok ()); remove=(fun _ -> Ok ())}
       ~operation_store_path:path ~session_root:(Filename.concat (Filename.dirname path) "traces")
       ~now:(fun () -> 20.) ~operation_runner:None
       ~keeper_name:"native-restart-unproven"
       ~initial_meta:(Some (make_meta "native-restart-unproven")) |> owner_ok in
     check int "the call is requeued, not interrupted" 0
-      (List.length (Owner.complete_restart_settlement owner ~prior_writers:Owner.Prior_writers_unproven
+      (List.length (Keeper_owner.complete_restart_settlement owner ~prior_writers:Keeper_owner.Prior_writers_unproven
          ~journal_terminal:(fun _ -> Ok None) |> owner_ok));
-    let resumed = Owner.claim_next_operation owner |> owner_ok |> Option.get in
+    let resumed = Keeper_owner.claim_next_operation owner |> owner_ok |> Option.get in
     check bool "Owner claims the requeued operation" true
       (Chat_operation.Operation_id.equal operation_id resumed.operation_id);
-    match Owner.native_call_writer owner ~call_id:call.call_id |> owner_ok with
-    | Owner.Writer_unproven -> ()
-    | Owner.Writer_exited -> fail "a pool that may share this process with the writer proved it exited")
+    match Keeper_owner.native_call_writer owner ~call_id:call.call_id |> owner_ok with
+    | Keeper_owner.Writer_unproven -> ()
+    | Keeper_owner.Writer_exited -> fail "a pool that may share this process with the writer proved it exited")
 ;;
 
 let with_native_restart_store name f =
@@ -3504,9 +3509,9 @@ let with_native_restart_store name f =
 let seed_active_native_call ~path ~name ~call_id ~requeued =
   let operation_id = operation_id ("kmsg-" ^ name) in
   let seed = Keeper_chat_operation_store.open_or_create ~path |> Result.get_ok in
-  ignore (Keeper_chat_operation_store.submit seed ~now:10. ~operation_id
+  ignore (Keeper_chat_operation_queue.submit seed ~now:10. ~operation_id
     ~source:operation_source ~input:(operation_input "native input") |> Result.get_ok);
-  let operation = Keeper_chat_operation_store.claim_next seed ~now:11. |> Result.get_ok |> Option.get in
+  let operation = Keeper_chat_operation_queue.claim_next seed ~now:11. |> Result.get_ok |> Option.get in
   let checkpoint = Keeper_checkpoint_ref.of_persisted
     ~trace_id:(Keeper_id.Trace_id.of_string (name ^ "-trace") |> Result.get_ok)
     ~turn_count:1 ~sha256:(Agent_core_sha256.hex (name ^ " seed")) |> Result.get_ok in
@@ -3515,19 +3520,19 @@ let seed_active_native_call ~path ~name ~call_id ~requeued =
   let call = Keeper_native_call.create ~call_id ~runtime_id:"native.primary"
     ~operation_digest:operation.execution_digest ~api:(Keeper_native_call.New_input {seed_message_count=0})
     ~seed_checkpoint:checkpoint ~locator |> Result.get_ok in
-  Keeper_chat_operation_store.update_direct_native_call seed ~now:12. ~operation_id
+  Keeper_chat_native_call.update_direct_native_call seed ~now:12. ~operation_id
     ~execution_digest:operation.execution_digest
     (Keeper_native_call.Bind {observed=Keeper_native_call.No_native_call; call}) |> Result.get_ok;
   if requeued then
     check int "the earlier restart interrupts nothing" 0
-      (List.length (Keeper_chat_operation_store.settle_running_without_executor seed
-         ~cause:Keeper_chat_operation_store.After_process_restart ~now:13. |> Result.get_ok));
+      (List.length (Keeper_chat_operation_settlement.settle_running_without_executor seed
+         ~cause:Keeper_chat_operation_settlement.After_process_restart ~now:13. |> Result.get_ok));
   Keeper_chat_operation_store.close seed |> Result.get_ok;
   operation, call
 ;;
 
 let start_restart_owner ~sw ~path ~name =
-  Owner.start ~base_path:(Filename.dirname path) ~sw
+  Keeper_owner.start ~base_path:(Filename.dirname path) ~sw
     ~store:{replace=(fun _ -> Ok ()); remove=(fun _ -> Ok ())}
     ~operation_store_path:path ~session_root:(Filename.concat (Filename.dirname path) "traces")
     ~now:(fun () -> 20.) ~operation_runner:None
@@ -3535,9 +3540,9 @@ let start_restart_owner ~sw ~path ~name =
 ;;
 
 let check_native_call_writer owner (call : Keeper_native_call.t) label expected =
-  match Owner.native_call_writer owner ~call_id:call.call_id |> owner_ok, expected with
-  | Owner.Writer_exited, Owner.Writer_exited | Owner.Writer_unproven, Owner.Writer_unproven -> ()
-  | Owner.Writer_exited, Owner.Writer_unproven | Owner.Writer_unproven, Owner.Writer_exited ->
+  match Keeper_owner.native_call_writer owner ~call_id:call.call_id |> owner_ok, expected with
+  | Keeper_owner.Writer_exited, Keeper_owner.Writer_exited | Keeper_owner.Writer_unproven, Keeper_owner.Writer_unproven -> ()
+  | Keeper_owner.Writer_exited, Keeper_owner.Writer_unproven | Keeper_owner.Writer_unproven, Keeper_owner.Writer_exited ->
     fail label
 ;;
 
@@ -3551,22 +3556,22 @@ let test_startup_proves_the_writers_of_a_call_an_earlier_restart_requeued () =
   Eio.Switch.run @@ fun sw ->
   let owner = start_restart_owner ~sw ~path ~name:"requeued-twice" in
   check_native_call_writer owner call
-    "an inherited call was proven before settlement" Owner.Writer_unproven;
+    "an inherited call was proven before settlement" Keeper_owner.Writer_unproven;
   let journal_reads = ref 0 in
   check int "nothing was Running, so nothing is interrupted" 0
-    (List.length (Owner.complete_restart_settlement owner ~prior_writers:Owner.Prior_writers_exited
+    (List.length (Keeper_owner.complete_restart_settlement owner ~prior_writers:Keeper_owner.Prior_writers_exited
        ~journal_terminal:(fun _ -> incr journal_reads; Ok None) |> owner_ok));
   check int "the journal of a Queued operation is not read again" 0 !journal_reads;
   check_native_call_writer owner call
-    "a call still queued from an earlier restart was not proven exited" Owner.Writer_exited;
-  let resumed = Owner.claim_next_operation owner |> owner_ok |> Option.get in
+    "a call still queued from an earlier restart was not proven exited" Keeper_owner.Writer_exited;
+  let resumed = Keeper_owner.claim_next_operation owner |> owner_ok |> Option.get in
   check bool "Owner claims the requeued operation" true
     (Chat_operation.Operation_id.equal operation.operation_id resumed.operation_id);
-  let observed = Owner.direct_native_call owner ~operation_id:operation.operation_id |> owner_ok in
-  Owner.bind_direct_native_call owner ~operation_id:operation.operation_id
+  let observed = Keeper_owner.direct_native_call owner ~operation_id:operation.operation_id |> owner_ok in
+  Keeper_owner.bind_direct_native_call owner ~operation_id:operation.operation_id
     ~execution_digest:operation.execution_digest ~observed ~call |> owner_ok;
   check_native_call_writer owner call
-    "binding the resumed call left it proven exited" Owner.Writer_unproven
+    "binding the resumed call left it proven exited" Keeper_owner.Writer_unproven
 ;;
 
 let test_startup_keeps_an_earlier_requeued_call_unproven_without_writer_evidence () =
@@ -3576,10 +3581,10 @@ let test_startup_keeps_an_earlier_requeued_call_unproven_without_writer_evidence
   Eio.Switch.run @@ fun sw ->
   let owner = start_restart_owner ~sw ~path ~name:"requeued-unproven" in
   check int "nothing is interrupted" 0
-    (List.length (Owner.complete_restart_settlement owner ~prior_writers:Owner.Prior_writers_unproven
+    (List.length (Keeper_owner.complete_restart_settlement owner ~prior_writers:Keeper_owner.Prior_writers_unproven
        ~journal_terminal:(fun _ -> Ok None) |> owner_ok));
   check_native_call_writer owner call
-    "a pool that may share this process with the writer proved it exited" Owner.Writer_unproven
+    "a pool that may share this process with the writer proved it exited" Keeper_owner.Writer_unproven
 ;;
 
 (* The evidence covers calls no claim in this process has bound. A claim that
@@ -3591,17 +3596,17 @@ let test_a_call_bound_before_settlement_stays_unproven () =
       ~call_id:"019a0010-1000-7000-8000-000000000014" ~requeued:true in
   Eio.Switch.run @@ fun sw ->
   let owner = start_restart_owner ~sw ~path ~name:"bound-before-settlement" in
-  let resumed = Owner.claim_next_operation owner |> owner_ok |> Option.get in
+  let resumed = Keeper_owner.claim_next_operation owner |> owner_ok |> Option.get in
   check bool "Owner claims the requeued operation" true
     (Chat_operation.Operation_id.equal operation.operation_id resumed.operation_id);
-  let observed = Owner.direct_native_call owner ~operation_id:operation.operation_id |> owner_ok in
-  Owner.bind_direct_native_call owner ~operation_id:operation.operation_id
+  let observed = Keeper_owner.direct_native_call owner ~operation_id:operation.operation_id |> owner_ok in
+  Keeper_owner.bind_direct_native_call owner ~operation_id:operation.operation_id
     ~execution_digest:operation.execution_digest ~observed ~call |> owner_ok;
   check int "the settlement has nothing to interrupt" 0
-    (List.length (Owner.complete_restart_settlement owner ~prior_writers:Owner.Prior_writers_exited
+    (List.length (Keeper_owner.complete_restart_settlement owner ~prior_writers:Keeper_owner.Prior_writers_exited
        ~journal_terminal:(fun _ -> Ok None) |> owner_ok));
   check_native_call_writer owner call
-    "a call this process bound before settlement was admitted as exited" Owner.Writer_unproven
+    "a call this process bound before settlement was admitted as exited" Keeper_owner.Writer_unproven
 ;;
 
 (* The operator cancels an operation restart settlement put back in the queue.
@@ -3613,13 +3618,13 @@ let test_cancel_ends_an_operation_restart_settlement_requeued () =
   Eio.Switch.run @@ fun sw ->
   let owner = start_restart_owner ~sw ~path ~name:"cancel-requeued" in
   check int "a journal without a terminal interrupts nothing" 0
-    (List.length (Owner.complete_restart_settlement owner ~prior_writers:Owner.Prior_writers_exited
+    (List.length (Keeper_owner.complete_restart_settlement owner ~prior_writers:Keeper_owner.Prior_writers_exited
        ~journal_terminal:(fun _ -> Ok None) |> owner_ok));
-  (match Owner.cancel_queued_operation owner operation.operation_id |> owner_ok with
+  (match Keeper_owner.cancel_queued_operation owner operation.operation_id |> owner_ok with
    | { Chat_operation.state = Chat_operation.Cancelled _; _ } -> ()
    | cancelled ->
      fail ("the requeued operation is " ^ Chat_operation.state_to_string cancelled.state));
-  (match Owner.direct_native_call owner ~operation_id:operation.operation_id |> owner_ok with
+  (match Keeper_owner.direct_native_call owner ~operation_id:operation.operation_id |> owner_ok with
    | Keeper_native_call.Terminal_unacknowledged (closed, disposition) ->
      check bool "the receipt names the cut-off call" true (Keeper_native_call.equal closed call);
      check bool "the call is closed as an unknown effect" true
@@ -3627,7 +3632,7 @@ let test_cancel_ends_an_operation_restart_settlement_requeued () =
    | Keeper_native_call.No_native_call | Keeper_native_call.Active _ ->
      fail "the cancel left the call open or dropped its receipt");
   check bool "the cancelled operation is never claimed" true
-    (Option.is_none (Owner.claim_next_operation owner |> owner_ok))
+    (Option.is_none (Keeper_owner.claim_next_operation owner |> owner_ok))
 ;;
 
 (* The journal of an inherited call cannot be read. The operation ends there
@@ -3639,18 +3644,18 @@ let test_restart_settlement_ends_an_operation_whose_journal_is_unreadable () =
   Eio.Switch.run @@ fun sw ->
   let owner = start_restart_owner ~sw ~path ~name:"unreadable-journal" in
   let next = operation_id "kmsg-unreadable-journal-next" in
-  ignore (owner_ok (Owner.submit_operation owner ~operation_id:next ~source:operation_source
+  ignore (owner_ok (Keeper_owner.submit_operation owner ~operation_id:next ~source:operation_source
     ~input:(operation_input "runs after the unread call")));
-  (match Owner.complete_restart_settlement owner ~prior_writers:Owner.Prior_writers_exited
+  (match Keeper_owner.complete_restart_settlement owner ~prior_writers:Keeper_owner.Prior_writers_exited
            ~journal_terminal:(fun _ -> Error "journal unreadable") |> owner_ok with
    | [failed] ->
      check bool "the failed operation is the one whose journal was unreadable" true
        (Chat_operation.Operation_id.equal failed.operation_id operation.operation_id)
    | [] | _ :: _ :: _ -> fail "the settlement did not fail exactly the unread operation");
-  (match (Option.get (owner_ok (Owner.exact_operation owner operation.operation_id))).state with
+  (match (Option.get (owner_ok (Keeper_owner.exact_operation owner operation.operation_id))).state with
    | Chat_operation.Failed {failure={kind=Chat_operation.Interrupted_by_restart; _}; _} -> ()
    | state -> fail ("the unread operation is " ^ Chat_operation.state_to_string state));
-  (match Owner.direct_native_call owner ~operation_id:operation.operation_id |> owner_ok with
+  (match Keeper_owner.direct_native_call owner ~operation_id:operation.operation_id |> owner_ok with
    | Keeper_native_call.Terminal_unacknowledged (closed, disposition) ->
      check bool "the receipt names the unread call" true (Keeper_native_call.equal closed call);
      check bool "the call is closed as an unknown effect" true
@@ -3658,8 +3663,8 @@ let test_restart_settlement_ends_an_operation_whose_journal_is_unreadable () =
    | Keeper_native_call.No_native_call | Keeper_native_call.Active _ ->
      fail "the unread call was left open");
   check_native_call_writer owner call
-    "a closed call was admitted as resumable" Owner.Writer_unproven;
-  let claimed = Owner.claim_next_operation owner |> owner_ok |> Option.get in
+    "a closed call was admitted as resumable" Keeper_owner.Writer_unproven;
+  let claimed = Keeper_owner.claim_next_operation owner |> owner_ok |> Option.get in
   check bool "the Keeper's next operation is claimed" true
     (Chat_operation.Operation_id.equal next claimed.operation_id)
 ;;
@@ -3687,19 +3692,19 @@ let test_a_failed_claim_closes_the_inherited_call_and_the_next_operation_runs ()
       Eio.Stream.add claims claimed.operation_id;
       if Chat_operation.Operation_id.equal claimed.operation_id operation.operation_id
       then (
-        writer_at_claim := Some (Owner.native_call_writer owner ~call_id:call.call_id);
-        Owner.Operation_failed
+        writer_at_claim := Some (Keeper_owner.native_call_writer owner ~call_id:call.call_id);
+        Keeper_operation_runner.Operation_failed
           { kind = Chat_operation.Turn_exception
           ; detail = "the inherited call's journal could not be read"
           ; issue = None; outcome_ref = None })
-      else Owner.Operation_succeeded { outcome_ref = "next" }
+      else Keeper_operation_runner.Operation_succeeded { outcome_ref = "next" }
     | Ok (Some _), None | Ok None, _ | Error _, _ ->
-      Owner.Operation_failed
+      Keeper_operation_runner.Operation_failed
         { kind = Chat_operation.Store_unavailable; detail = "claim did not yield an operation"
         ; issue = None; outcome_ref = None }
   in
   let owner =
-    Owner.start ~base_path:(Filename.dirname path) ~sw
+    Keeper_owner.start ~base_path:(Filename.dirname path) ~sw
       ~store:{replace=(fun _ -> Ok ()); remove=(fun _ -> Ok ())}
       ~operation_store_path:path ~session_root:(Filename.concat (Filename.dirname path) "traces")
       ~now:(fun () -> 20.)
@@ -3710,11 +3715,11 @@ let test_a_failed_claim_closes_the_inherited_call_and_the_next_operation_runs ()
       ~initial_meta:(Some (make_meta "failed-claim")) |> owner_ok in
   owner_cell := Some owner;
   check int "nothing was Running, so nothing is interrupted" 0
-    (List.length (Owner.complete_restart_settlement owner ~prior_writers:Owner.Prior_writers_exited
+    (List.length (Keeper_owner.complete_restart_settlement owner ~prior_writers:Keeper_owner.Prior_writers_exited
        ~journal_terminal:(fun _ -> Ok None) |> owner_ok));
   let next = operation_id "kmsg-failed-claim-next" in
   ready := true;
-  ignore (owner_ok (Owner.submit_operation owner ~operation_id:next ~source:operation_source
+  ignore (owner_ok (Keeper_owner.submit_operation owner ~operation_id:next ~source:operation_source
     ~input:(operation_input "runs after the failed claim")));
   let take what =
     try Eio.Time.with_timeout_exn env#clock fixture_start_deadline_s (fun () ->
@@ -3726,15 +3731,15 @@ let test_a_failed_claim_closes_the_inherited_call_and_the_next_operation_runs ()
   check bool "the Keeper's next operation is claimed" true
     (Chat_operation.Operation_id.equal next (take "the next claim"));
   (match !writer_at_claim with
-   | Some (Ok Owner.Writer_exited) -> ()
-   | Some (Ok Owner.Writer_unproven) ->
+   | Some (Ok Keeper_owner.Writer_exited) -> ()
+   | Some (Ok Keeper_owner.Writer_unproven) ->
      fail "the claim did not see the inherited call's writers as exited"
-   | Some (Error error) -> fail (Owner.error_to_string error)
+   | Some (Error error) -> fail (Keeper_owner_error.error_to_string error)
    | None -> fail "the claim did not ask for the inherited call's writer");
-  (match (Option.get (owner_ok (Owner.exact_operation owner operation.operation_id))).state with
+  (match (Option.get (owner_ok (Keeper_owner.exact_operation owner operation.operation_id))).state with
    | Chat_operation.Failed {failure={kind=Chat_operation.Turn_exception; _}; _} -> ()
    | state -> fail ("the failed claim left its operation " ^ Chat_operation.state_to_string state));
-  (match Owner.direct_native_call owner ~operation_id:operation.operation_id |> owner_ok with
+  (match Keeper_owner.direct_native_call owner ~operation_id:operation.operation_id |> owner_ok with
    | Keeper_native_call.Terminal_unacknowledged (closed, disposition) ->
      check bool "the receipt names the inherited call" true (Keeper_native_call.equal closed call);
      check bool "the call is closed as an unknown effect" true
@@ -3758,44 +3763,44 @@ let test_operation_id_interrupt_leaves_an_autonomous_slot_holder_alone () =
   (* No settlement reads the journal here, so the inherited row stays Running
      and no child of this process holds it. *)
   let owner = start_restart_owner ~sw ~path ~name:"autonomous-slot-holder" in
-  (match (Owner.operation_projection owner).running_operation_id with
+  (match (Keeper_owner.operation_projection owner).running_operation_id with
    | Some running ->
      check bool "the inherited row is running" true
        (Chat_operation.Operation_id.equal running stuck_id)
    | None -> fail "the inherited row is not running");
-  check bool "no child holds the slot" true (Option.is_none (Owner.turn_in_flight owner));
+  check bool "no child holds the slot" true (Option.is_none (Keeper_owner.turn_in_flight owner));
   let autonomous_started, resolve_autonomous_started = Eio.Promise.create () in
   let release_autonomous, resolve_release_autonomous = Eio.Promise.create () in
   let autonomous_result = Eio.Stream.create 1 in
   Eio.Fiber.fork ~sw (fun () ->
     Eio.Stream.add autonomous_result
-      (Owner.run_autonomous_turn owner (fun () ->
+      (Keeper_owner.run_autonomous_turn owner (fun () ->
          Eio.Promise.resolve resolve_autonomous_started ();
          try Eio.Promise.await release_autonomous; `Completed with
          | exn when Keeper_registry_types.is_operator_interrupt exn -> `Cancelled)));
   Eio.Promise.await autonomous_started;
-  (match Owner.turn_in_flight owner with
-   | Some { lane = Owner.Autonomous; _ } -> ()
-   | Some { lane = Owner.Chat_operation | Owner.Maintenance; _ } | None ->
+  (match Keeper_owner.turn_in_flight owner with
+   | Some { lane = Keeper_turn_slot.Autonomous; _ } -> ()
+   | Some { lane = Keeper_turn_slot.Chat_operation | Keeper_turn_slot.Maintenance; _ } | None ->
      fail "the autonomous cycle does not hold the slot");
-  (match interrupt_turn owner (Owner.Direct_operation stuck_id) with
-   | Owner.Operation_slot_held_by_autonomous_turn -> ()
-   | Owner.Operation_interrupt_signalled -> fail "the operation id cancelled the autonomous cycle"
-   | Owner.Operation_not_current _ | Owner.Operation_settling | Owner.Operation_maintenance_running
-   | Owner.Operation_interrupt_failed _ ->
+  (match interrupt_turn owner (Keeper_turn_slot.Direct_operation stuck_id) with
+   | Keeper_turn_slot.Operation_slot_held_by_autonomous_turn -> ()
+   | Keeper_turn_slot.Operation_interrupt_signalled -> fail "the operation id cancelled the autonomous cycle"
+   | Keeper_turn_slot.Operation_not_current _ | Keeper_turn_slot.Operation_settling | Keeper_turn_slot.Operation_maintenance_running
+   | Keeper_turn_slot.Operation_interrupt_failed _ ->
      fail "the operation id stop did not report the autonomous slot holder");
   check bool "the autonomous cycle keeps the slot" true
-    (Option.is_some (Owner.turn_in_flight owner));
-  (match fst (owner_ok (Owner.interrupt_turn owner
-     (Owner.Observed_turn { interrupt_token = observed_token owner }))) with
-   | Owner.Interrupt_result Owner.Operation_interrupt_signalled -> ()
-   | Owner.Interrupt_result _ | Owner.Pending_admission_paused ->
+    (Option.is_some (Keeper_owner.turn_in_flight owner));
+  (match fst (owner_ok (Keeper_owner.interrupt_turn owner
+     (Keeper_turn_slot.Observed_turn { interrupt_token = observed_token owner }))) with
+   | Keeper_turn_slot.Interrupt_result Keeper_turn_slot.Operation_interrupt_signalled -> ()
+   | Keeper_turn_slot.Interrupt_result _ | Keeper_turn_slot.Pending_admission_paused ->
      fail "the observed-turn stop no longer reaches the autonomous cycle");
   (match Eio.Stream.take autonomous_result with
    | Ok (`Ran `Cancelled) | Ok `Interrupted -> ()
    | Ok (`Ran `Completed) -> fail "the observed-turn stop did not cancel the cycle"
    | Ok (`Busy _) -> fail "the autonomous cycle was refused the slot"
-   | Error error -> fail ("autonomous cycle failed: " ^ Owner.error_to_string error));
+   | Error error -> fail ("autonomous cycle failed: " ^ Keeper_owner_error.error_to_string error));
   Eio.Promise.resolve resolve_release_autonomous ()
 ;;
 
@@ -3820,7 +3825,7 @@ let test_restart_settlement_reports_what_it_did () =
     Eio.Switch.run @@ fun sw ->
     let owner = start_restart_owner ~sw ~path ~name in
     let since_seq = (Log.Ring.bounds ()).total - 1 in
-    ignore (Owner.complete_restart_settlement owner ~prior_writers:Owner.Prior_writers_exited
+    ignore (Keeper_owner.complete_restart_settlement owner ~prior_writers:Keeper_owner.Prior_writers_exited
               ~journal_terminal |> owner_ok : Chat_operation.t list);
     match restart_settlement_observations ~keeper_name:name ~since_seq with
     | [level, fields] ->
@@ -3857,7 +3862,7 @@ let test_startup_interrupts_running_without_requeue () =
          |> Result.map_error Keeper_chat_operation_store.error_to_string
          |> Result.get_ok
        in
-       Keeper_chat_operation_store.submit
+       Keeper_chat_operation_queue.submit
          seed
          ~now:10.0
          ~operation_id
@@ -3865,14 +3870,14 @@ let test_startup_interrupts_running_without_requeue () =
          ~input:(operation_input "running at crash")
        |> Result.get_ok
        |> ignore;
-       Keeper_chat_operation_store.claim_next seed ~now:11.0
+       Keeper_chat_operation_queue.claim_next seed ~now:11.0
        |> Result.get_ok
        |> ignore;
        Keeper_chat_operation_store.close seed |> Result.get_ok;
        Eio.Switch.run @@ fun sw ->
        let owner =
          owner_ok
-           (Owner.start ~base_path:(Filename.dirname path)
+           (Keeper_owner.start ~base_path:(Filename.dirname path)
               ~sw
               ~store:{ replace = (fun _ -> Ok ()); remove = (fun _ -> Ok ()) }
               ~operation_store_path:path ~session_root:(Filename.concat (Filename.dirname path) "traces")
@@ -3881,7 +3886,7 @@ let test_startup_interrupts_running_without_requeue () =
               ~keeper_name:"interrupted-restart"
               ~initial_meta:(Some (make_meta "interrupted-restart")))
        in
-       let settled = Option.get (owner_ok (Owner.exact_operation owner operation_id)) in
+       let settled = Option.get (owner_ok (Keeper_owner.exact_operation owner operation_id)) in
        (match settled.state with
         | Chat_operation.Failed { failure = { kind; _ }; _ } ->
           check string
@@ -3890,7 +3895,7 @@ let test_startup_interrupts_running_without_requeue () =
             (Chat_operation.failure_kind_to_string kind)
         | state -> fail ("restart did not interrupt Running: " ^ Chat_operation.state_to_string state));
        check bool "interrupted input is scrubbed" true (Option.is_none settled.input);
-       (match Owner.failed_operations_at_start owner with
+       (match Keeper_owner.failed_operations_at_start owner with
         | [ interrupted ] ->
           check bool "the owner names the operation the restart cut off" true
             (Chat_operation.Operation_id.equal interrupted.operation_id operation_id)
@@ -3899,7 +3904,7 @@ let test_startup_interrupts_running_without_requeue () =
        check bool
          "restart never requeues Running"
          true
-         (Option.is_none (owner_ok (Owner.claim_next_operation owner))))
+         (Option.is_none (owner_ok (Keeper_owner.claim_next_operation owner))))
 ;;
 
 (* A restart hands the runner only the turns it cut off. An older Failed row
@@ -3921,21 +3926,21 @@ let test_startup_hands_the_runner_only_what_it_interrupted () =
        let seed = store_ok (Keeper_chat_operation_store.open_or_create ~path) in
        ignore
          (store_ok
-            (Keeper_chat_operation_store.submit seed ~now:1.0 ~operation_id:older
+            (Keeper_chat_operation_queue.submit seed ~now:1.0 ~operation_id:older
                ~source:operation_source ~input:(operation_input "failed earlier")));
-       ignore (store_ok (Keeper_chat_operation_store.claim_next seed ~now:2.0));
+       ignore (store_ok (Keeper_chat_operation_queue.claim_next seed ~now:2.0));
        ignore
          (store_ok
-            (Keeper_chat_operation_store.fail_running seed ~now:3.0 ~operation_id:older
+            (Keeper_chat_operation_settlement.fail_running seed ~now:3.0 ~operation_id:older
                ~kind:Chat_operation.Turn_exception ~detail:"earlier failure" ~outcome_ref:None));
        ignore
          (store_ok
-            (Keeper_chat_operation_store.submit seed ~now:10.0 ~operation_id:cut_off
+            (Keeper_chat_operation_queue.submit seed ~now:10.0 ~operation_id:cut_off
                ~source:operation_source ~input:(operation_input "running at crash")));
-       ignore (store_ok (Keeper_chat_operation_store.claim_next seed ~now:11.0));
+       ignore (store_ok (Keeper_chat_operation_queue.claim_next seed ~now:11.0));
        store_ok (Keeper_chat_operation_store.close seed);
        let handed = ref [] in
-       let runner : Owner.operation_runner =
+       let runner : Keeper_operation_runner.operation_runner =
          { ready = (fun ~keeper_name:_ -> false)
          ; execute = (fun ~sw:_ ~keeper_name:_ ~claim:_ -> fail "a restart runs no turn")
          ; on_execution_settled = noop_execution_settled
@@ -3947,7 +3952,7 @@ let test_startup_hands_the_runner_only_what_it_interrupted () =
        Eio.Switch.run @@ fun sw ->
        let owner =
          owner_ok
-           (Owner.start ~base_path:(Filename.dirname path)
+           (Keeper_owner.start ~base_path:(Filename.dirname path)
               ~sw
               ~store:{ replace = (fun _ -> Ok ()); remove = (fun _ -> Ok ()) }
               ~operation_store_path:path
@@ -3958,7 +3963,7 @@ let test_startup_hands_the_runner_only_what_it_interrupted () =
               ~initial_meta:(Some (make_meta "restart-hook")))
        in
        check int "both Failed rows stay for the restart projection" 2
-         (List.length (Owner.failed_operations_at_start owner));
+         (List.length (Keeper_owner.failed_operations_at_start owner));
        match !handed with
        | [ (keeper_name, [ (operation : Chat_operation.t) ]) ] ->
          check string "hook keeper" "restart-hook" keeper_name;
@@ -4036,7 +4041,7 @@ let test_registry_start_leaves_a_failure_row_for_a_restart_interrupted_request (
          |> Result.map_error Keeper_chat_operation_store.error_to_string
          |> Result.get_ok
        in
-       Keeper_chat_operation_store.submit
+       Keeper_chat_operation_queue.submit
          seed
          ~now:10.0
          ~operation_id
@@ -4044,14 +4049,14 @@ let test_registry_start_leaves_a_failure_row_for_a_restart_interrupted_request (
          ~input:(operation_input "running at crash")
        |> Result.get_ok
        |> ignore;
-       Keeper_chat_operation_store.submit seed ~now:10.5 ~operation_id:member_id
+       Keeper_chat_operation_queue.submit seed ~now:10.5 ~operation_id:member_id
          ~source ~input:(operation_input "second input at crash")
        |> Result.get_ok |> ignore;
        let batch _ candidates =
-         Ok (Some { Keeper_chat_operation_store.members =
+         Ok (Some { Keeper_chat_operation_queue.members =
            List.map (fun (op : Chat_operation.t) -> op.operation_id) candidates;
            input = operation_input "combined request" }) in
-       Keeper_chat_operation_store.claim_next ~batch seed ~now:11.0 |> Result.get_ok |> ignore;
+       Keeper_chat_operation_queue.claim_next ~batch seed ~now:11.0 |> Result.get_ok |> ignore;
        Keeper_chat_operation_store.close seed |> Result.get_ok;
        (* The run the crash cut off had journaled its start and nothing after. *)
        let journal =
@@ -4194,11 +4199,11 @@ let test_registry_start_preserves_failure_without_an_undecodable_route () =
          |> Result.map_error Keeper_chat_operation_store.error_to_string
          |> Result.get_ok
        in
-       Keeper_chat_operation_store.submit seed ~now:10.0 ~operation_id ~source
+       Keeper_chat_operation_queue.submit seed ~now:10.0 ~operation_id ~source
          ~input:(operation_input "running at crash")
        |> Result.get_ok
        |> ignore;
-       Keeper_chat_operation_store.claim_next seed ~now:11.0 |> Result.get_ok |> ignore;
+       Keeper_chat_operation_queue.claim_next seed ~now:11.0 |> Result.get_ok |> ignore;
        Keeper_chat_operation_store.close seed |> Result.get_ok;
        let start () =
          Eio.Switch.run (fun sw ->
@@ -4233,7 +4238,9 @@ let test_registry_replays_all_failed_facts_without_erasing_output () =
     remove_tree base_path) @@ fun () ->
   Eio_main.run @@ fun env ->
   if not (Fs_compat.has_fs ()) then Fs_compat.set_fs (Eio.Stdenv.fs env);
-  let module Store = Keeper_chat_operation_store in
+  let module Keeper_chat_operation_queue = Keeper_chat_operation_queue in
+  let module Keeper_chat_operation_settlement = Keeper_chat_operation_settlement in
+  let module Keeper_chat_operation_store = Keeper_chat_operation_store in
   let module Journal = Keeper_chat_event_log in
   let module Identity = Keeper_chat_delivery_identity in
   let keeper_name = "failed-projection-owner" in
@@ -4249,19 +4256,19 @@ let test_registry_replays_all_failed_facts_without_erasing_output () =
     ~conversation_id:None ~external_message_id:None ~workspace_id:None
     ~extra_mentions:[] ~sender_keeper:None ~user_row_origin:Keeper_chat_store.Needs_append
     |> Result.get_ok in
-  let path = Store.path_for_keeper
+  let path = Keeper_chat_operation_store.path_for_keeper
     ~keepers_runtime_dir:(Workspace.keepers_runtime_dir config) ~keeper_name in
   (try Unix.mkdir (Filename.dirname path) 0o755 with
    | Unix.Unix_error (Unix.EEXIST, _, _) -> ());
-  let store_ok = function Ok value -> value | Error error -> fail (Store.error_to_string error) in
-  let seed = store_ok (Store.open_or_create ~path) in
-  let facts = Fun.protect ~finally:(fun () -> ignore (Store.close seed)) @@ fun () ->
+  let store_ok = function Ok value -> value | Error error -> fail (Keeper_chat_operation_store.error_to_string error) in
+  let seed = store_ok (Keeper_chat_operation_store.open_or_create ~path) in
+  let facts = Fun.protect ~finally:(fun () -> ignore (Keeper_chat_operation_store.close seed)) @@ fun () ->
     List.mapi (fun index kind ->
       let operation_id = operation_id ("kmsg-failed-" ^ Chat_operation.failure_kind_to_string kind) in
-      ignore (store_ok (Store.submit seed ~now:1. ~operation_id ~source
+      ignore (store_ok (Keeper_chat_operation_queue.submit seed ~now:1. ~operation_id ~source
         ~input:(operation_input "retain this accepted request")));
-      ignore (store_ok (Store.claim_next seed ~now:2.));
-      store_ok (Store.fail_running seed ~now:(10. +. float_of_int index)
+      ignore (store_ok (Keeper_chat_operation_queue.claim_next seed ~now:2.));
+      store_ok (Keeper_chat_operation_settlement.fail_running seed ~now:(10. +. float_of_int index)
         ~operation_id ~kind ~detail:"private producer diagnostic" ~outcome_ref:None))
       Chat_operation.all_failure_kinds in
   let cancelled = List.find (fun (operation : Chat_operation.t) -> match operation.state with
@@ -4305,10 +4312,10 @@ let test_registry_replays_all_failed_facts_without_erasing_output () =
   let check_recovered () =
     start ();
     check_transcripts ();
-    let store = store_ok (Store.open_or_create ~path) in
-    Fun.protect ~finally:(fun () -> ignore (Store.close store)) @@ fun () ->
+    let store = store_ok (Keeper_chat_operation_store.open_or_create ~path) in
+    Fun.protect ~finally:(fun () -> ignore (Keeper_chat_operation_store.close store)) @@ fun () ->
     List.iter (fun (original : Chat_operation.t) ->
-      let persisted = Option.get (store_ok (Store.get store original.operation_id)) in
+      let persisted = Option.get (store_ok (Keeper_chat_operation_store.get store original.operation_id)) in
       check bool "startup does not rewrite an immutable failure or its clock" true
         (Yojson.Safe.equal (Chat_operation.to_json original) (Chat_operation.to_json persisted));
       let completed_at = match persisted.state with
@@ -4381,7 +4388,7 @@ let test_registry_start_ends_every_batch_member_journal_after_a_restart () =
        in
        List.iter
          (fun (operation_id, text) ->
-            Keeper_chat_operation_store.submit
+            Keeper_chat_operation_queue.submit
               seed
               ~now:10.0
               ~operation_id
@@ -4393,11 +4400,11 @@ let test_registry_start_ends_every_batch_member_journal_after_a_restart () =
        let batch _head _candidates =
          Ok
            (Some
-              { Keeper_chat_operation_store.members = [ leader; follower ]
+              { Keeper_chat_operation_queue.members = [ leader; follower ]
               ; input = operation_input "shared batch"
               })
        in
-       Keeper_chat_operation_store.claim_next ~batch seed ~now:11.0
+       Keeper_chat_operation_queue.claim_next ~batch seed ~now:11.0
        |> Result.get_ok
        |> ignore;
        check int "the batch has two members" 2
@@ -4458,7 +4465,7 @@ let test_startup_queued_waits_for_runner_readiness () =
        in
        List.iter
          (fun (operation_id, input) ->
-            Keeper_chat_operation_store.submit
+            Keeper_chat_operation_queue.submit
               seed
               ~now:10.0
               ~operation_id
@@ -4474,11 +4481,11 @@ let test_startup_queued_waits_for_runner_readiness () =
        let executed = ref [] in
        let execute ~sw:_ ~keeper_name:_ ~claim =
          match claim () with
-         | Error error -> fail (Owner.error_to_string error)
+         | Error error -> fail (Keeper_owner_error.error_to_string error)
          | Ok None -> fail "ready operation runner did not find its FIFO head"
          | Ok (Some (operation : Chat_operation.t)) ->
            executed := operation.operation_id :: !executed;
-           Owner.Operation_succeeded
+           Keeper_operation_runner.Operation_succeeded
              { outcome_ref =
                  "turn:"
                  ^ Chat_operation.Operation_id.to_string operation.operation_id
@@ -4487,7 +4494,7 @@ let test_startup_queued_waits_for_runner_readiness () =
        Eio.Switch.run @@ fun sw ->
        let owner =
          owner_ok
-           (Owner.start ~base_path:(Filename.dirname path)
+           (Keeper_owner.start ~base_path:(Filename.dirname path)
               ~sw
               ~store:{ replace = (fun _ -> Ok ()); remove = (fun _ -> Ok ()) }
               ~operation_store_path:path ~session_root:(Filename.concat (Filename.dirname path) "traces")
@@ -4504,17 +4511,17 @@ let test_startup_queued_waits_for_runner_readiness () =
               ~initial_meta:(Some (make_meta "ready-after-registration")))
        in
        let first_before =
-         Option.get (owner_ok (Owner.exact_operation owner first_id))
+         Option.get (owner_ok (Keeper_owner.exact_operation owner first_id))
        in
        let second_before =
-         Option.get (owner_ok (Owner.exact_operation owner second_id))
+         Option.get (owner_ok (Keeper_owner.exact_operation owner second_id))
        in
        (match first_before.state, second_before.state with
         | Chat_operation.Queued, Chat_operation.Queued -> ()
         | _ -> fail "startup claimed Queued operations before runner readiness");
        check int "executor did not run before readiness" 0 (List.length !executed);
        ready := true;
-       ignore (owner_ok (Owner.wake_operation_drain owner));
+       ignore (owner_ok (Keeper_owner.wake_operation_drain owner));
        let first = await_terminal owner first_id 1_000 in
        let second = await_terminal owner second_id 1_000 in
        (match first.state, second.state with
@@ -4543,7 +4550,7 @@ let test_a_read_under_a_failed_reopen_keeps_the_cause () =
     if Sys.file_exists path then Unix.unlink path);
   let owner =
     owner_ok
-      (Owner.start ~base_path:(Filename.dirname path)
+      (Keeper_owner.start ~base_path:(Filename.dirname path)
          ~sw
          ~store:{ replace = (fun _ -> Ok ()); remove = (fun _ -> Ok ()) }
          ~operation_store_path:path ~session_root:(Filename.concat (Filename.dirname path) "traces")
@@ -4557,13 +4564,13 @@ let test_a_read_under_a_failed_reopen_keeps_the_cause () =
      landed. Everything after it meets the fence before touching the store,
      so it is [Store_fenced]: nothing was written (#36205). *)
   let detail_of label = function
-    | Error (Owner.Store_unavailable detail) -> detail
-    | Error error -> fail (label ^ ": wrong error: " ^ Owner.error_to_string error)
+    | Error (Keeper_owner_error.Store_unavailable detail) -> detail
+    | Error error -> fail (label ^ ": wrong error: " ^ Keeper_owner_error.error_to_string error)
     | Ok _ -> fail (label ^ ": the fenced store answered")
   in
   let fence_of label = function
-    | Error (Owner.Store_fenced detail) -> detail
-    | Error error -> fail (label ^ ": wrong error: " ^ Owner.error_to_string error)
+    | Error (Keeper_owner_error.Store_fenced detail) -> detail
+    | Error error -> fail (label ^ ": wrong error: " ^ Keeper_owner_error.error_to_string error)
     | Ok _ -> fail (label ^ ": the fenced store answered")
   in
   Fun.protect
@@ -4573,7 +4580,7 @@ let test_a_read_under_a_failed_reopen_keeps_the_cause () =
          Keeper_chat_operation_store.For_testing.Fail_before_commit;
        ignore
          (detail_of "fencing submit"
-            (Owner.submit_operation owner ~operation_id:fenced ~source:operation_source
+            (Keeper_owner.submit_operation owner ~operation_id:fenced ~source:operation_source
                ~input:(operation_input "fences the store"))
           : string);
        (* The file goes while the fence is up, so the next mutation's reopen
@@ -4581,19 +4588,19 @@ let test_a_read_under_a_failed_reopen_keeps_the_cause () =
        Unix.unlink path;
        let reopen_failure =
          fence_of "reopen"
-           (Owner.submit_operation owner ~operation_id:(operation_id "kmsg-after-unlink")
+           (Keeper_owner.submit_operation owner ~operation_id:(operation_id "kmsg-after-unlink")
               ~source:operation_source ~input:(operation_input "attempts the reopen"))
        in
        check bool "the reopen failure names something other than the closure" true
          (reopen_failure <> "database handle is closed");
-       let read = fence_of "read" (Owner.exact_operation owner fenced) in
+       let read = fence_of "read" (Keeper_owner.exact_operation owner fenced) in
        check string "a read under the closed handle repeats the cause"
          reopen_failure read;
        (* The sharper half: the read must not have replaced the recorded
           fault with its own symptom. *)
        let after_read =
          fence_of "submit after read"
-           (Owner.submit_operation owner ~operation_id:(operation_id "kmsg-after-read")
+           (Keeper_owner.submit_operation owner ~operation_id:(operation_id "kmsg-after-read")
               ~source:operation_source ~input:(operation_input "reads the fault back"))
        in
        check string "the cause survives the read" reopen_failure after_read)
@@ -4617,54 +4624,54 @@ let test_operation_store_failure_is_retried_at_the_next_mutation () =
        Keeper_chat_operation_store.For_testing.fail_next_commit
          Keeper_chat_operation_store.For_testing.Fail_before_commit;
        (match
-          Owner.submit_operation
+          Keeper_owner.submit_operation
             owner
             ~operation_id:rolled_back
             ~source:operation_source
             ~input:(operation_input "must rollback")
         with
-        | Error (Owner.Store_unavailable _) -> ()
-        | Error error -> fail ("wrong operation store error: " ^ Owner.error_to_string error)
+        | Error (Keeper_owner_error.Store_unavailable _) -> ()
+        | Error error -> fail ("wrong operation store error: " ^ Keeper_owner_error.error_to_string error)
         | Ok _ -> fail "operation commit failure was acknowledged");
        check bool
          "pre-commit failure leaves no operation"
          true
-         (Option.is_none (owner_ok (Owner.exact_operation owner rolled_back)));
+         (Option.is_none (owner_ok (Keeper_owner.exact_operation owner rolled_back)));
        check bool "the failure is published as an unavailable store" true
-         (Owner.operation_projection owner).Owner.store_unavailable;
+         (Keeper_owner.operation_projection owner).Keeper_operation_inventory.store_unavailable;
        (* The store itself is healthy again -- the injected failure rolled
           back -- and no child holds the handle, so the next mutation is the
           moment the Owner reopens and proceeds. No wake is needed: none
           would come until the next keepalive start. *)
        (match
-          Owner.apply_meta
+          Keeper_owner.apply_meta
             owner
             (assign_task "recovers-on-use")
         with
         | Ok _ -> ()
         | Error error ->
-          fail ("metadata mutation did not recover the operation store: " ^ Owner.error_to_string error));
+          fail ("metadata mutation did not recover the operation store: " ^ Keeper_owner_error.error_to_string error));
        check bool "recovery clears the unavailable flag" false
-         (Owner.operation_projection owner).Owner.store_unavailable;
+         (Keeper_owner.operation_projection owner).Keeper_operation_inventory.store_unavailable;
        match
-         Owner.submit_operation owner ~operation_id:(operation_id "kmsg-after-recovery")
+         Keeper_owner.submit_operation owner ~operation_id:(operation_id "kmsg-after-recovery")
            ~source:operation_source ~input:(operation_input "admitted after recovery")
        with
        | Ok _ -> ()
        | Error error ->
-         fail ("submission after recovery was refused: " ^ Owner.error_to_string error))
+         fail ("submission after recovery was refused: " ^ Keeper_owner_error.error_to_string error))
 ;;
 
 let expect_store_unavailable = function
-  | Error (Owner.Store_unavailable _) -> ()
-  | Error error -> fail ("unexpected Owner error: " ^ Owner.error_to_string error)
+  | Error (Keeper_owner_error.Store_unavailable _) -> ()
+  | Error error -> fail ("unexpected Owner error: " ^ Keeper_owner_error.error_to_string error)
   | Ok _ -> fail "unavailable store unexpectedly admitted work"
 ;;
 
 (* A command the fence refuses before it touches the store wrote nothing. *)
 let expect_store_fenced = function
-  | Error (Owner.Store_fenced _) -> ()
-  | Error error -> fail ("unexpected Owner error: " ^ Owner.error_to_string error)
+  | Error (Keeper_owner_error.Store_fenced _) -> ()
+  | Error error -> fail ("unexpected Owner error: " ^ Keeper_owner_error.error_to_string error)
   | Ok _ -> fail "fenced store unexpectedly admitted work"
 ;;
 
@@ -4674,7 +4681,7 @@ let inject_operation_failure owner id =
     (fun () ->
       Keeper_chat_operation_store.For_testing.fail_next_commit
         Keeper_chat_operation_store.For_testing.Fail_before_commit;
-      Owner.submit_operation owner ~operation_id:id ~source:operation_source
+      Keeper_owner.submit_operation owner ~operation_id:id ~source:operation_source
         ~input:(operation_input "rolled back input")
       |> expect_store_unavailable)
 ;;
@@ -4687,7 +4694,7 @@ let test_idle_wake_recovers_store_and_answers_queued_chat () =
   let execute ~sw:_ ~keeper_name:_ ~claim =
     let operation = Option.get (owner_ok (claim ())) in
     executed := operation.Chat_operation.operation_id :: !executed;
-    Owner.Operation_succeeded { outcome_ref = "answer:recovered-queue" }
+    Keeper_operation_runner.Operation_succeeded { outcome_ref = "answer:recovered-queue" }
   in
   let owner = owner_ok (start_owner_with_executor_ready ~sw
     ~store:{replace=(fun _ -> Ok ()); remove=(fun _ -> Ok ())}
@@ -4696,11 +4703,11 @@ let test_idle_wake_recovers_store_and_answers_queued_chat () =
     ~initial_meta:(Some (make_meta "recovered-queue")) ()) in
   let queued = operation_id "kmsg-recovery-queued" in
   let failed = operation_id "kmsg-recovery-rolled-back" in
-  ignore (owner_ok (Owner.submit_operation owner ~operation_id:queued
+  ignore (owner_ok (Keeper_owner.submit_operation owner ~operation_id:queued
     ~source:operation_source ~input:(operation_input "please answer")));
   inject_operation_failure owner failed;
   ready := true;
-  ignore (owner_ok (Owner.wake_operation_drain owner));
+  ignore (owner_ok (Keeper_owner.wake_operation_drain owner));
   let answered = await_terminal owner queued 1_000 in
   (match answered.state with
    | Chat_operation.Succeeded {outcome_ref; _} ->
@@ -4710,8 +4717,8 @@ let test_idle_wake_recovers_store_and_answers_queued_chat () =
     [Chat_operation.Operation_id.to_string queued]
     (List.map Chat_operation.Operation_id.to_string !executed);
   check bool "failed submission was not replayed" true
-    (Option.is_none (owner_ok (Owner.exact_operation owner failed)));
-  ignore (owner_ok (Owner.wake_operation_drain owner));
+    (Option.is_none (owner_ok (Keeper_owner.exact_operation owner failed)));
+  ignore (owner_ok (Keeper_owner.wake_operation_drain owner));
   check int "healthy wake does not rerun a terminal operation" 1 (List.length !executed)
 ;;
 
@@ -4719,7 +4726,7 @@ let with_recovery_store ~sw ~keeper_name ~runner f =
   let path = Filename.temp_file "keeper-owner-recovery-" ".sqlite3" in
   Unix.unlink path;
   Eio.Switch.on_release sw (fun () -> if Sys.file_exists path then Unix.unlink path);
-  let owner = owner_ok (Owner.start ~base_path:(Filename.dirname path) ~sw
+  let owner = owner_ok (Keeper_owner.start ~base_path:(Filename.dirname path) ~sw
     ~store:{replace=(fun _ -> Ok ()); remove=(fun _ -> Ok ())}
     ~operation_store_path:path ~session_root:(Filename.concat (Filename.dirname path) "traces") ~now:(fun () -> 42.)
     ~operation_runner:runner ~keeper_name
@@ -4740,12 +4747,12 @@ let test_recovery_keeps_integrity_failure_fenced () =
         | Sqlite3.Rc.OK -> ()
         | rc -> fail (Sqlite3.Rc.to_string rc) in
       execute "CREATE TABLE foreign_contract (value TEXT)";
-      Owner.wake_operation_drain owner |> expect_store_fenced;
+      Keeper_owner.wake_operation_drain owner |> expect_store_fenced;
       execute "DROP TABLE foreign_contract";
       (* Even after the bytes have been repaired, a detected integrity failure
          needs explicit lifecycle reconciliation, not availability retry. *)
-      Owner.wake_operation_drain owner |> expect_store_fenced;
-      Owner.submit_operation owner ~operation_id:(operation_id "kmsg-after-integrity")
+      Keeper_owner.wake_operation_drain owner |> expect_store_fenced;
+      Keeper_owner.submit_operation owner ~operation_id:(operation_id "kmsg-after-integrity")
         ~source:operation_source ~input:(operation_input "must remain fenced")
       |> expect_store_fenced;
       (* The metadata store is healthy, so a metadata commit lands even while
@@ -4753,16 +4760,16 @@ let test_recovery_keeps_integrity_failure_fenced () =
          The two fault slots are independent: the commit does not clear the
          operation fault, and operation commands stay refused. *)
       (match
-         Owner.apply_meta owner (assign_task "meta-commits-through-op-fence")
+         Keeper_owner.apply_meta owner (assign_task "meta-commits-through-op-fence")
        with
        | Ok _ -> ()
        | Error error ->
          fail
            ("metadata commit was blocked by an operation integrity fault: "
-            ^ Owner.error_to_string error));
+            ^ Keeper_owner_error.error_to_string error));
       check bool "the operation store stays fenced after the meta commit" true
-        (Owner.operation_projection owner).Owner.store_unavailable;
-      Owner.submit_operation owner ~operation_id:(operation_id "kmsg-still-fenced")
+        (Keeper_owner.operation_projection owner).Keeper_operation_inventory.store_unavailable;
+      Keeper_owner.submit_operation owner ~operation_id:(operation_id "kmsg-still-fenced")
         ~source:operation_source ~input:(operation_input "operation path stays fenced")
       |> expect_store_fenced)
 ;;
@@ -4801,26 +4808,26 @@ let test_owner_lifts_an_availability_fence_without_a_command () =
       (* The store file is gone, so the recovery this submission runs fails
          and leaves the fence up. *)
       Unix.rename path away;
-      Owner.submit_operation owner ~operation_id:(operation_id "kmsg-self-recovery-refused")
+      Keeper_owner.submit_operation owner ~operation_id:(operation_id "kmsg-self-recovery-refused")
         ~source:operation_source ~input:(operation_input "refused while fenced")
       |> expect_store_fenced;
       check bool "the failed recovery leaves the fence up" true
-        (Owner.operation_projection owner).Owner.store_unavailable;
+        (Keeper_owner.operation_projection owner).Keeper_operation_inventory.store_unavailable;
       (* The store heals. No client command follows. *)
       Unix.rename away path;
       heard := 0;
       Eio.Time.sleep env#clock 0.05;
       check bool "the fence stays up until the Owner's own wake is due" true
-        (Owner.operation_projection owner).Owner.store_unavailable;
+        (Keeper_owner.operation_projection owner).Keeper_operation_inventory.store_unavailable;
       Eio_mock.Clock.advance clock;
       Eio.Time.with_timeout_exn env#clock 2.0 (fun () ->
-        while (Owner.operation_projection owner).Owner.store_unavailable do
+        while (Keeper_owner.operation_projection owner).Keeper_operation_inventory.store_unavailable do
           Eio.Time.sleep env#clock 0.01
         done);
       check bool "the lift is announced to waiting-inventory readers" true (!heard > 0);
       ignore
         (owner_ok
-           (Owner.submit_operation owner ~operation_id:(operation_id "kmsg-self-recovery-after")
+           (Keeper_owner.submit_operation owner ~operation_id:(operation_id "kmsg-self-recovery-after")
               ~source:operation_source ~input:(operation_input "accepted after the lift"))))
 ;;
 
@@ -4831,7 +4838,7 @@ let rec await_child_slot_empty owner remaining =
   if remaining = 0
   then fail "child slot did not empty"
   else
-    match Owner.turn_in_flight owner with
+    match Keeper_owner.turn_in_flight owner with
     | None -> ()
     | Some _ ->
       Eio.Fiber.yield ();
@@ -4856,7 +4863,7 @@ let test_recovery_settles_an_orphaned_child_row_without_replay () =
     executed := operation.Chat_operation.operation_id :: !executed;
     ignore (Eio.Promise.try_resolve resolve_started () : bool);
     Eio.Promise.await release;
-    Owner.Operation_succeeded {outcome_ref="external-effect-already-completed"} in
+    Keeper_operation_runner.Operation_succeeded {outcome_ref="external-effect-already-completed"} in
   let on_execution_settled ~keeper_name:_ ~claimed_operation_id ~operations:_ ~execution =
     settled := (claimed_operation_id, execution) :: !settled in
   with_recovery_store ~sw ~keeper_name:"recovery-active"
@@ -4864,29 +4871,29 @@ let test_recovery_settles_an_orphaned_child_row_without_replay () =
       ; on_interrupted_by_restart = noop_interrupted_by_restart; on_queued_operation_cancelled = noop_queued_operation_cancelled})
     (fun owner _path ->
       let original = operation_id "kmsg-recovery-active" in
-      ignore (owner_ok (Owner.submit_operation owner ~operation_id:original
+      ignore (owner_ok (Keeper_owner.submit_operation owner ~operation_id:original
         ~source:operation_source ~input:(operation_input "run once")));
       Eio.Promise.await started;
       inject_operation_failure owner (operation_id "kmsg-active-rollback");
-      let active_wake = Owner.wake_operation_drain owner in
+      let active_wake = Keeper_owner.wake_operation_drain owner in
       Eio.Promise.resolve resolve_release ();
       active_wake |> expect_store_fenced;
       await_child_slot_empty owner 1_000;
       check int "the refused settlement projected nothing" 0 (List.length !settled);
-      ignore (owner_ok (Owner.wake_operation_drain owner));
+      ignore (owner_ok (Keeper_owner.wake_operation_drain owner));
       check bool "the store is available again in the same wake" false
-        (Owner.operation_projection owner).Owner.store_unavailable;
-      let durable = Option.get (owner_ok (Owner.exact_operation owner original)) in
+        (Keeper_owner.operation_projection owner).Keeper_operation_inventory.store_unavailable;
+      let durable = Option.get (owner_ok (Keeper_owner.exact_operation owner original)) in
       (match durable.state with
        | Chat_operation.Failed
            { failure = { Chat_operation.kind = Chat_operation.Store_unavailable; _ }; _ } -> ()
        | _ -> fail "the orphaned row did not fail as Store_unavailable");
       (match !settled with
-       | [ (Some id, Owner.Operation_failed { kind = Chat_operation.Store_unavailable; _ }) ]
+       | [ (Some id, Keeper_operation_runner.Operation_failed { kind = Chat_operation.Store_unavailable; _ }) ]
          when Chat_operation.Operation_id.equal id original -> ()
        | _ -> fail "the recovered failure was not projected once through the runner");
       let next = operation_id "kmsg-after-orphan" in
-      ignore (owner_ok (Owner.submit_operation owner ~operation_id:next
+      ignore (owner_ok (Keeper_owner.submit_operation owner ~operation_id:next
         ~source:operation_source ~input:(operation_input "new work")));
       ignore (await_terminal owner next 1_000 : Chat_operation.t);
       check (list string) "the orphaned child ran once, then only the new request"
@@ -4921,12 +4928,12 @@ let test_recovery_closes_an_active_native_call_instead_of_running_it () =
       ~call_id:"019a0010-1000-7000-8000-000000000030" ~runtime_id:"native.primary"
       ~operation_digest:operation.execution_digest ~api:(Keeper_native_call.New_input {seed_message_count=0})
       ~seed_checkpoint:checkpoint ~locator |> Result.get_ok in
-    Owner.bind_direct_native_call owner ~operation_id:operation.operation_id
+    Keeper_owner.bind_direct_native_call owner ~operation_id:operation.operation_id
       ~execution_digest:operation.execution_digest ~observed:Keeper_native_call.No_native_call ~call
     |> owner_ok;
     ignore (Eio.Promise.try_resolve resolve_started () : bool);
     Eio.Promise.await release;
-    Owner.Operation_succeeded {outcome_ref="native-call-effect-already-completed"} in
+    Keeper_operation_runner.Operation_succeeded {outcome_ref="native-call-effect-already-completed"} in
   let on_execution_settled ~keeper_name:_ ~claimed_operation_id ~operations:_ ~execution =
     settled := (claimed_operation_id, execution) :: !settled in
   with_recovery_store ~sw ~keeper_name:"recovery-native-call"
@@ -4935,21 +4942,21 @@ let test_recovery_closes_an_active_native_call_instead_of_running_it () =
     (fun owner _path ->
       owner_ref := Some owner;
       let original = operation_id "kmsg-recovery-native-call" in
-      ignore (owner_ok (Owner.submit_operation owner ~operation_id:original
+      ignore (owner_ok (Keeper_owner.submit_operation owner ~operation_id:original
         ~source:operation_source ~input:(operation_input "run the native call once")));
       Eio.Promise.await started;
       inject_operation_failure owner (operation_id "kmsg-native-call-rollback");
-      let active_wake = Owner.wake_operation_drain owner in
+      let active_wake = Keeper_owner.wake_operation_drain owner in
       Eio.Promise.resolve resolve_release ();
       active_wake |> expect_store_fenced;
       await_child_slot_empty owner 1_000;
-      ignore (owner_ok (Owner.wake_operation_drain owner));
-      let durable = Option.get (owner_ok (Owner.exact_operation owner original)) in
+      ignore (owner_ok (Keeper_owner.wake_operation_drain owner));
+      let durable = Option.get (owner_ok (Keeper_owner.exact_operation owner original)) in
       (match durable.state with
        | Chat_operation.Failed
            { failure = { Chat_operation.kind = Chat_operation.Store_unavailable; _ }; _ } -> ()
        | _ -> fail "the row with an active native call did not fail as Store_unavailable");
-      (match owner_ok (Owner.direct_native_call owner ~operation_id:original) with
+      (match owner_ok (Keeper_owner.direct_native_call owner ~operation_id:original) with
        | Keeper_native_call.Terminal_unacknowledged
            (_, { Agent_core.Agent.recovery =
                    Agent_core.Agent.Operator_repair_required Agent_core.Agent.Effect_outcome_unknown
@@ -4959,11 +4966,11 @@ let test_recovery_closes_an_active_native_call_instead_of_running_it () =
        | Keeper_native_call.Active _ | Keeper_native_call.No_native_call ->
          fail "the active native call was not closed as an unknown effect");
       (match !settled with
-       | [ (Some id, Owner.Operation_failed { kind = Chat_operation.Store_unavailable; _ }) ]
+       | [ (Some id, Keeper_operation_runner.Operation_failed { kind = Chat_operation.Store_unavailable; _ }) ]
          when Chat_operation.Operation_id.equal id original -> ()
        | _ -> fail "the recovered failure was not projected once through the runner");
       let next = operation_id "kmsg-after-native-call" in
-      ignore (owner_ok (Owner.submit_operation owner ~operation_id:next
+      ignore (owner_ok (Keeper_owner.submit_operation owner ~operation_id:next
         ~source:operation_source ~input:(operation_input "new work")));
       ignore (await_terminal owner next 1_000 : Chat_operation.t);
       check (list string) "the native call ran once, then only the new request"
@@ -4987,41 +4994,41 @@ let test_availability_recovers_under_an_autonomous_child () =
       let autonomous_result = Eio.Stream.create 1 in
       Eio.Fiber.fork ~sw (fun () ->
         let result =
-          Owner.run_autonomous_turn owner (fun () ->
+          Keeper_owner.run_autonomous_turn owner (fun () ->
             Eio.Promise.resolve resolve_started ();
             Eio.Promise.await release)
         in
         Eio.Stream.add autonomous_result result);
       Eio.Promise.await started;
-      (match Owner.turn_in_flight owner with
-       | Some { lane = Owner.Autonomous; _ } -> ()
+      (match Keeper_owner.turn_in_flight owner with
+       | Some { lane = Keeper_turn_slot.Autonomous; _ } -> ()
        | Some _ -> fail "the fenced turn is not the autonomous lane"
        | None -> fail "the autonomous child was not in flight");
       inject_operation_failure owner (operation_id "kmsg-autonomous-rollback");
       check bool "the fault fenced the operation store" true
-        (Owner.operation_projection owner).Owner.store_unavailable;
-      (match Owner.wake_operation_drain owner with
+        (Keeper_owner.operation_projection owner).Keeper_operation_inventory.store_unavailable;
+      (match Keeper_owner.wake_operation_drain owner with
        | Ok () -> ()
        | Error error ->
          fail
            ("availability recovery was refused under an autonomous child: "
-            ^ Owner.error_to_string error));
+            ^ Keeper_owner_error.error_to_string error));
       check bool "the drain reopened the store under the autonomous child" false
-        (Owner.operation_projection owner).Owner.store_unavailable;
+        (Keeper_owner.operation_projection owner).Keeper_operation_inventory.store_unavailable;
       (match
-         Owner.apply_meta owner (assign_task "recovered-under-autonomous")
+         Keeper_owner.apply_meta owner (assign_task "recovered-under-autonomous")
        with
        | Ok _ -> ()
        | Error error ->
          fail
            ("the autonomous cycle's meta commit was still fenced after recovery: "
-            ^ Owner.error_to_string error));
+            ^ Keeper_owner_error.error_to_string error));
       Eio.Promise.resolve resolve_release ();
       match Eio.Stream.take autonomous_result with
       | Ok (`Ran ()) -> ()
       | Ok (`Busy _) -> fail "the autonomous child reported itself busy"
       | Ok `Interrupted -> fail "nothing interrupted the autonomous child"
-      | Error error -> fail (Owner.error_to_string error))
+      | Error error -> fail (Keeper_owner_error.error_to_string error))
 ;;
 
 let test_keeper_owners_do_not_cross_block () =
@@ -5054,13 +5061,13 @@ let test_keeper_owners_do_not_cross_block () =
   in
   Eio.Fiber.fork ~sw (fun () ->
     ignore
-      (Owner.apply_meta
+      (Keeper_owner.apply_meta
          first
          (assign_task "blocked")));
   Eio.Promise.await blocked;
   let accepted =
     owner_ok
-      (Owner.submit_operation
+      (Keeper_owner.submit_operation
          second
          ~operation_id:(operation_id "kmsg-independent-second")
          ~source:operation_source
@@ -5080,12 +5087,12 @@ let test_owner_linearizes_autonomous_and_chat_children () =
   let second_ran_before_chat = ref None in
   let operation_executor ~sw:_ ~keeper_name:_ ~claim =
     match claim () with
-    | Error error -> fail (Owner.error_to_string error)
+    | Error error -> fail (Keeper_owner_error.error_to_string error)
     | Ok None -> fail "chat operation disappeared before Owner claim"
     | Ok (Some (operation : Chat_operation.t)) ->
       second_ran_before_chat := Some !second_ran;
       Eio.Promise.resolve resolve_operation_started ();
-      Owner.Operation_succeeded
+      Keeper_operation_runner.Operation_succeeded
         { outcome_ref =
             "turn:" ^ Chat_operation.Operation_id.to_string operation.operation_id
         }
@@ -5103,21 +5110,21 @@ let test_owner_linearizes_autonomous_and_chat_children () =
   let autonomous_result = Eio.Stream.create 1 in
   Eio.Fiber.fork ~sw (fun () ->
     let result =
-      Owner.run_autonomous_turn owner (fun () ->
+      Keeper_owner.run_autonomous_turn owner (fun () ->
         Eio.Promise.resolve resolve_autonomous_started ();
         Eio.Promise.await release_autonomous;
         42)
     in
     Eio.Stream.add autonomous_result result);
   Eio.Promise.await autonomous_started;
-  (match Owner.turn_in_flight owner with
-   | Some { lane = Owner.Autonomous; _ } -> ()
+  (match Keeper_owner.turn_in_flight owner with
+   | Some { lane = Keeper_turn_slot.Autonomous; _ } -> ()
    | Some _ -> fail "Owner projected the wrong active turn lane"
    | None -> fail "Owner did not project the autonomous child");
   let operation_id = operation_id "kmsg-single-turn-owner" in
   let accepted =
     owner_ok
-      (Owner.submit_operation
+      (Keeper_owner.submit_operation
          owner
          ~operation_id
          ~source:operation_source
@@ -5135,29 +5142,29 @@ let test_owner_linearizes_autonomous_and_chat_children () =
   Eio.Fiber.fork ~sw (fun () ->
     Eio.Stream.add
       second_result
-      (Owner.run_autonomous_turn owner (fun () ->
+      (Keeper_owner.run_autonomous_turn owner (fun () ->
          second_ran := true;
          43)));
   await_request_kept owner;
   check bool "the second request waits behind the running child" false !second_ran;
-  (match Owner.run_autonomous_turn owner (fun () -> fail "busy child ran") with
-   | Ok (`Busy (Owner.Turn_busy (Some { lane = Owner.Autonomous; _ }))) -> ()
+  (match Keeper_owner.run_autonomous_turn owner (fun () -> fail "busy child ran") with
+   | Ok (`Busy (Keeper_turn_slot.Turn_busy (Some { lane = Keeper_turn_slot.Autonomous; _ }))) -> ()
    | Ok (`Busy _) -> fail "busy result projected the wrong lane"
    | Ok (`Ran _) -> fail "Owner admitted two autonomous children"
    | Ok `Interrupted -> fail "nothing interrupted the refused autonomous lane"
-   | Error error -> fail (Owner.error_to_string error));
-  (match Owner.run_maintenance_if_idle owner (fun () -> fail "busy maintenance ran") with
-   | Ok (`Busy (Owner.Turn_busy (Some { lane = Owner.Autonomous; _ }))) -> ()
+   | Error error -> fail (Keeper_owner_error.error_to_string error));
+  (match Keeper_owner.run_maintenance_if_idle owner (fun () -> fail "busy maintenance ran") with
+   | Ok (`Busy (Keeper_turn_slot.Turn_busy (Some { lane = Keeper_turn_slot.Autonomous; _ }))) -> ()
    | Ok (`Busy _) -> fail "maintenance busy result projected the wrong lane"
    | Ok (`Ran _) -> fail "Owner admitted maintenance beside autonomous"
-   | Error error -> fail (Owner.error_to_string error));
+   | Error error -> fail (Keeper_owner_error.error_to_string error));
   Eio.Promise.resolve resolve_release_autonomous ();
   (match Eio.Stream.take autonomous_result with
    | Ok (`Ran 42) -> ()
    | Ok (`Ran value) -> failf "wrong autonomous result: %d" value
    | Ok (`Busy _) -> fail "first autonomous child was reported busy"
    | Ok `Interrupted -> fail "first autonomous child was reported interrupted"
-   | Error error -> fail (Owner.error_to_string error));
+   | Error error -> fail (Keeper_owner_error.error_to_string error));
   Eio.Promise.await operation_started;
   let terminal = await_terminal owner operation_id 1_000 in
   (match terminal.state with
@@ -5172,10 +5179,10 @@ let test_owner_linearizes_autonomous_and_chat_children () =
    | Ok (`Ran 43) -> ()
    | Ok (`Ran value) -> failf "wrong second autonomous result: %d" value
    | Ok (`Busy block) ->
-     fail ("the waiting request was sent away: " ^ Owner.autonomous_block_to_string block)
+     fail ("the waiting request was sent away: " ^ Keeper_turn_slot.autonomous_block_to_string block)
    | Ok `Interrupted -> fail "nothing interrupted the waiting request"
-   | Error error -> fail (Owner.error_to_string error));
-  check bool "Owner clears active turn projection" true (Option.is_none (Owner.turn_in_flight owner))
+   | Error error -> fail (Keeper_owner_error.error_to_string error));
+  check bool "Owner clears active turn projection" true (Option.is_none (Keeper_owner.turn_in_flight owner))
 ;;
 
 let test_unready_chat_queue_does_not_block_autonomous () =
@@ -5198,20 +5205,20 @@ let test_unready_chat_queue_does_not_block_autonomous () =
   let operation_id = operation_id "kmsg-unready-chat-owner" in
   ignore
     (owner_ok
-       (Owner.submit_operation
+       (Keeper_owner.submit_operation
           owner
           ~operation_id
           ~source:operation_source
           ~input:(operation_input "remain queued")));
-  (match Owner.run_autonomous_turn owner (fun () -> 7) with
+  (match Keeper_owner.run_autonomous_turn owner (fun () -> 7) with
    | Ok (`Ran value) -> check int "autonomous callback ran" 7 value
    | Ok `Interrupted -> fail "nothing interrupted the autonomous callback"
    | Ok (`Busy block) ->
      fail
        ("unclaimable chat queue blocked autonomous work: "
-        ^ Owner.autonomous_block_to_string block)
-   | Error error -> fail (Owner.error_to_string error));
-  let observed = Option.get (owner_ok (Owner.exact_operation owner operation_id)) in
+        ^ Keeper_turn_slot.autonomous_block_to_string block)
+   | Error error -> fail (Keeper_owner_error.error_to_string error));
+  let observed = Option.get (owner_ok (Keeper_owner.exact_operation owner operation_id)) in
   match observed.state with
   | Chat_operation.Queued -> ()
   | state ->
@@ -5250,13 +5257,13 @@ let test_queue_cancel_hands_the_committed_batch_to_the_runner () =
   let operation_id = operation_id "kmsg-queue-cancel-hook" in
   ignore
     (owner_ok
-       (Owner.submit_operation
+       (Keeper_owner.submit_operation
           owner
           ~operation_id
           ~source:operation_source
           ~input:(operation_input "cancel before it runs")));
   check int "a queued operation calls no hook" 0 (List.length !hooked);
-  let cancelled = owner_ok (Owner.cancel_queued_operation owner operation_id) in
+  let cancelled = owner_ok (Keeper_owner.cancel_queued_operation owner operation_id) in
   (match !hooked with
    | [ [ (operation : Chat_operation.t) ] ] ->
      check bool "the hook got the cancelled operation" true
@@ -5269,7 +5276,7 @@ let test_queue_cancel_hands_the_committed_batch_to_the_runner () =
    | batches ->
      failf "one batch of one operation by the time the cancel answered, got %d batches"
        (List.length batches));
-  (match Owner.cancel_queued_operation owner operation_id with
+  (match Keeper_owner.cancel_queued_operation owner operation_id with
    | Ok _ -> fail "a cancelled operation was cancelled again"
    | Error _ -> ());
   check int "a cancel that commits nothing calls no hook" 1 (List.length !hooked)
@@ -5296,12 +5303,12 @@ let test_queue_cancel_waits_for_the_publishing_child () =
   let execute ~sw:_ ~keeper_name:_ ~claim =
     let owner = Eio.Promise.await owner_p in
     let operation : Chat_operation.t = owner_ok (claim ()) |> Option.get in
-    Owner.defer_direct_runtime_retry owner ~operation_id:operation.operation_id
+    Keeper_owner.defer_direct_runtime_retry owner ~operation_id:operation.operation_id
       ~execution_digest:operation.execution_digest ~continuation |> owner_ok |> ignore;
     Eio.Promise.resolve resolve_deferred ();
     Eio.Promise.await release;
     last_frame_published := true;
-    Owner.Operation_deferred
+    Keeper_operation_runner.Operation_deferred
   in
   let on_queued_operation_cancelled ~keeper_name:_ ~operations =
     check bool "child publishes before the run end" true !last_frame_published;
@@ -5315,21 +5322,21 @@ let test_queue_cancel_waits_for_the_publishing_child () =
       ~initial_meta:(Some (make_meta keeper_name)) () |> owner_ok in
   Eio.Promise.resolve resolve_owner owner;
   let id = operation_id "kmsg-cancel-deferred-child" in
-  Owner.submit_operation owner ~operation_id:id ~source:operation_source
+  Keeper_owner.submit_operation owner ~operation_id:id ~source:operation_source
     ~input:(operation_input "defer once") |> owner_ok |> ignore;
   Eio.Promise.await deferred;
   Eio.Fiber.fork ~sw (fun () ->
     let cancelled =
       match Eio.Cancel.sub (fun context ->
         Eio.Promise.resolve resolve_cancel_context context;
-        Owner.cancel_queued_operation owner id)
+        Keeper_owner.cancel_queued_operation owner id)
       with
       | Ok _ | Error _ -> false
       | exception Eio.Cancel.Cancelled _ -> true
     in
     Eio.Promise.resolve resolve_caller_left cancelled);
   let context = Eio.Promise.await cancel_context in
-  let still_queued = Owner.exact_operation owner id |> owner_ok |> Option.get in
+  let still_queued = Keeper_owner.exact_operation owner id |> owner_ok |> Option.get in
   check bool "no terminal record while the child still publishes" true
     (Chat_operation.state_name still_queued.state = Chat_operation.State_name.Queued);
   Eio.Cancel.cancel context (Failure "cancel while waiting for the publishing child");
@@ -5348,7 +5355,7 @@ let test_queue_cancel_waits_for_the_publishing_child () =
        (Chat_operation.state_name operation.state = Chat_operation.State_name.Cancelled)
    | Ok operations -> failf "expected one projected operation, got %d" (List.length operations)
    | Error `Timeout -> fail "the Owner did not finish the command after the caller left");
-  let cancelled = Owner.exact_operation owner id |> owner_ok |> Option.get in
+  let cancelled = Keeper_owner.exact_operation owner id |> owner_ok |> Option.get in
   check bool "the cancellation stayed committed" true
     (Chat_operation.state_name cancelled.state = Chat_operation.State_name.Cancelled)
 ;;
@@ -5370,50 +5377,50 @@ let test_owner_shutdown_linearizes_and_awaits_child () =
   Eio.Fiber.fork ~sw (fun () ->
     Eio.Stream.add
       child_result
-      (Owner.run_autonomous_turn owner (fun () ->
+      (Keeper_owner.run_autonomous_turn owner (fun () ->
          Eio.Promise.resolve resolve_child_started ();
          Eio.Promise.await release_child)));
   Eio.Promise.await child_started;
   let shutdown_id = Keeper_shutdown_types.Operation_id.generate () in
-  (match owner_ok (Owner.begin_shutdown owner ~operation_id:shutdown_id) with
-   | Owner.Shutdown_reserved
+  (match owner_ok (Keeper_owner.begin_shutdown owner ~operation_id:shutdown_id) with
+   | Keeper_turn_slot.Shutdown_reserved
        { operation_id = reserved
-       ; in_flight = Some { lane = Owner.Autonomous; _ }
+       ; in_flight = Some { lane = Keeper_turn_slot.Autonomous; _ }
        } ->
      check bool
        "shutdown reserves the requested operation"
        true
        (Keeper_shutdown_types.Operation_id.equal reserved shutdown_id)
-   | Owner.Shutdown_reserved _ -> fail "shutdown lost the active Owner child"
-   | Owner.Shutdown_already_reserved _ -> fail "fresh Owner was already reserved");
+   | Keeper_turn_slot.Shutdown_reserved _ -> fail "shutdown lost the active Owner child"
+   | Keeper_turn_slot.Shutdown_already_reserved _ -> fail "fresh Owner was already reserved");
   check bool
     "shutdown projection publishes the reservation"
     true
     (Option.exists
        (Keeper_shutdown_types.Operation_id.equal shutdown_id)
-       (Owner.shutdown_operation_id owner));
-  (match Owner.run_maintenance_if_idle owner (fun () -> fail "shutdown admitted turn") with
-   | Ok (`Busy (Owner.Shutdown_requested reserved)) ->
+       (Keeper_owner.shutdown_operation_id owner));
+  (match Keeper_owner.run_maintenance_if_idle owner (fun () -> fail "shutdown admitted turn") with
+   | Ok (`Busy (Keeper_turn_slot.Shutdown_requested reserved)) ->
      check bool
        "new turn sees typed shutdown owner"
        true
        (Keeper_shutdown_types.Operation_id.equal reserved shutdown_id)
-   | Ok (`Busy (Owner.Turn_busy _ | Owner.Admission_paused)) -> fail "shutdown was reported as ordinary busy"
+   | Ok (`Busy (Keeper_turn_slot.Turn_busy _ | Keeper_turn_slot.Admission_paused)) -> fail "shutdown was reported as ordinary busy"
    | Ok (`Ran _) -> fail "shutdown admitted a new turn"
-   | Error error -> fail (Owner.error_to_string error));
+   | Error error -> fail (Keeper_owner_error.error_to_string error));
   (match
-     Owner.submit_operation
+     Keeper_owner.submit_operation
        owner
        ~operation_id:(operation_id "kmsg-shutdown-rejected")
        ~source:operation_source
        ~input:(operation_input "must reject")
    with
-   | Error Owner.Owner_stopping -> ()
-   | Error error -> fail (Owner.error_to_string error)
+   | Error Keeper_owner_error.Owner_stopping -> ()
+   | Error error -> fail (Keeper_owner_error.error_to_string error)
    | Ok _ -> fail "shutdown accepted a new operation");
   let idle_joined = Atomic.make false in
   Eio.Fiber.fork ~sw (fun () ->
-    owner_ok (Owner.await_idle_after_shutdown owner);
+    owner_ok (Keeper_owner.await_idle_after_shutdown owner);
     Atomic.set idle_joined true);
   Eio.Fiber.yield ();
   check bool "shutdown join waits for the preceding child" false (Atomic.get idle_joined);
@@ -5422,19 +5429,19 @@ let test_owner_shutdown_linearizes_and_awaits_child () =
    | Ok (`Ran ()) -> ()
    | Ok `Interrupted -> fail "admitted child was reported interrupted"
    | Ok (`Busy _) -> fail "admitted child became busy"
-   | Error error -> fail (Owner.error_to_string error));
+   | Error error -> fail (Keeper_owner_error.error_to_string error));
   while not (Atomic.get idle_joined) do
     Eio.Fiber.yield ()
   done;
-  (match owner_ok (Owner.rollback_shutdown owner ~operation_id:shutdown_id) with
-   | Owner.Shutdown_rolled_back -> ()
-   | Owner.Shutdown_not_reserved -> fail "shutdown reservation disappeared"
-   | Owner.Shutdown_reserved_by_other _ -> fail "shutdown owner changed");
-  match Owner.run_maintenance_if_idle owner (fun () -> 7) with
+  (match owner_ok (Keeper_owner.rollback_shutdown owner ~operation_id:shutdown_id) with
+   | Keeper_turn_slot.Shutdown_rolled_back -> ()
+   | Keeper_turn_slot.Shutdown_not_reserved -> fail "shutdown reservation disappeared"
+   | Keeper_turn_slot.Shutdown_reserved_by_other _ -> fail "shutdown owner changed");
+  match Keeper_owner.run_maintenance_if_idle owner (fun () -> 7) with
   | Ok (`Ran 7) -> ()
   | Ok (`Ran _) -> fail "wrong post-rollback value"
   | Ok (`Busy _) -> fail "rollback did not reopen Owner turns"
-  | Error error -> fail (Owner.error_to_string error)
+  | Error error -> fail (Keeper_owner_error.error_to_string error)
 ;;
 
 let test_owner_shutdown_restore_and_transition_are_typed () =
@@ -5450,54 +5457,54 @@ let test_owner_shutdown_restore_and_transition_are_typed () =
   in
   let first = Keeper_shutdown_types.Operation_id.generate () in
   let successor = Keeper_shutdown_types.Operation_id.generate () in
-  (match owner_ok (Owner.restore_shutdown owner ~operation_id:first) with
-   | Owner.Shutdown_restored -> ()
-   | Owner.Shutdown_already_restored | Owner.Shutdown_restore_conflict _ ->
+  (match owner_ok (Keeper_owner.restore_shutdown owner ~operation_id:first) with
+   | Keeper_turn_slot.Shutdown_restored -> ()
+   | Keeper_turn_slot.Shutdown_already_restored | Keeper_turn_slot.Shutdown_restore_conflict _ ->
      fail "fresh shutdown restore failed");
-  (match owner_ok (Owner.restore_shutdown owner ~operation_id:successor) with
-   | Owner.Shutdown_restore_conflict existing ->
+  (match owner_ok (Keeper_owner.restore_shutdown owner ~operation_id:successor) with
+   | Keeper_turn_slot.Shutdown_restore_conflict existing ->
      check bool
        "restore conflict preserves existing owner"
        true
        (Keeper_shutdown_types.Operation_id.equal existing first)
-   | Owner.Shutdown_restored | Owner.Shutdown_already_restored ->
+   | Keeper_turn_slot.Shutdown_restored | Keeper_turn_slot.Shutdown_already_restored ->
      fail "restore overwrote a different shutdown owner");
   (match
      owner_ok
-       (Owner.transition_shutdown
+       (Keeper_owner.transition_shutdown
           owner
           ~from_operation_id:first
           ~to_operation_id:(Some successor))
    with
-   | Owner.Shutdown_transition_applied -> ()
-   | Owner.Shutdown_transition_already_applied
-   | Owner.Shutdown_transition_reserved_by_other _ ->
+   | Keeper_turn_slot.Shutdown_transition_applied -> ()
+   | Keeper_turn_slot.Shutdown_transition_already_applied
+   | Keeper_turn_slot.Shutdown_transition_reserved_by_other _ ->
      fail "shutdown successor transition failed");
   (match
      owner_ok
-       (Owner.transition_shutdown
+       (Keeper_owner.transition_shutdown
           owner
           ~from_operation_id:first
           ~to_operation_id:(Some successor))
    with
-   | Owner.Shutdown_transition_already_applied -> ()
-   | Owner.Shutdown_transition_applied
-   | Owner.Shutdown_transition_reserved_by_other _ ->
+   | Keeper_turn_slot.Shutdown_transition_already_applied -> ()
+   | Keeper_turn_slot.Shutdown_transition_applied
+   | Keeper_turn_slot.Shutdown_transition_reserved_by_other _ ->
      fail "shutdown successor replay was not idempotent");
   match
     owner_ok
-      (Owner.transition_shutdown
+      (Keeper_owner.transition_shutdown
          owner
          ~from_operation_id:successor
          ~to_operation_id:None)
   with
-  | Owner.Shutdown_transition_applied ->
+  | Keeper_turn_slot.Shutdown_transition_applied ->
     check bool
       "terminal transition clears shutdown projection"
       true
-      (Option.is_none (Owner.shutdown_operation_id owner))
-  | Owner.Shutdown_transition_already_applied
-  | Owner.Shutdown_transition_reserved_by_other _ ->
+      (Option.is_none (Keeper_owner.shutdown_operation_id owner))
+  | Keeper_turn_slot.Shutdown_transition_already_applied
+  | Keeper_turn_slot.Shutdown_transition_reserved_by_other _ ->
     fail "terminal shutdown transition failed"
 ;;
 
@@ -5518,16 +5525,16 @@ let test_autonomous_children_of_distinct_owners_do_not_cross_block () =
   let second = start "turn-owner-second" in
   Eio.Fiber.fork ~sw (fun () ->
     ignore
-      (Owner.run_autonomous_turn first (fun () ->
+      (Keeper_owner.run_autonomous_turn first (fun () ->
          Eio.Promise.resolve resolve_first_started ();
          Eio.Promise.await release_first)));
   Eio.Promise.await first_started;
-  (match Owner.run_autonomous_turn second (fun () -> 7) with
+  (match Keeper_owner.run_autonomous_turn second (fun () -> 7) with
    | Ok (`Ran 7) -> ()
    | Ok (`Ran value) -> failf "wrong second Owner result: %d" value
    | Ok `Interrupted -> fail "nothing interrupted the second Keeper's autonomous child"
    | Ok (`Busy _) -> fail "one Keeper blocked another Keeper's autonomous child"
-   | Error error -> fail (Owner.error_to_string error));
+   | Error error -> fail (Keeper_owner_error.error_to_string error));
   Eio.Promise.resolve resolve_release_first ()
 ;;
 
@@ -5581,7 +5588,7 @@ let test_same_process_recreate_reopens_purged_operation_store () =
          Filename.concat keeper_dir Keeper_chat_operation_store.database_file
        in
        let persisted = ref None in
-       let store : Owner.store =
+       let store : Keeper_meta_commit.store =
          { replace = (fun meta -> persisted := Some meta; Ok ())
          ; remove = (fun _meta -> persisted := None; Ok ())
          }
@@ -5589,7 +5596,7 @@ let test_same_process_recreate_reopens_purged_operation_store () =
        let meta = make_meta keeper_name in
        let owner =
          owner_ok
-           (Owner.start ~base_path:(Filename.dirname operation_store_path)
+           (Keeper_owner.start ~base_path:(Filename.dirname operation_store_path)
               ~sw
               ~store
               ~operation_store_path
@@ -5602,18 +5609,18 @@ let test_same_process_recreate_reopens_purged_operation_store () =
        let digest = Keeper_meta_json.Snapshot_digest.of_meta meta in
        (match
           owner_ok
-            (Owner.apply_meta owner (Reducer.Delete_if_snapshot digest))
+            (Keeper_owner.apply_meta owner (Reducer.Delete_if_snapshot digest))
         with
         | None -> ()
         | Some _ -> fail "purge fixture retained Keeper metadata");
        remove_tree keeper_dir;
-       (match owner_ok (Owner.apply_meta owner (Reducer.Create meta)) with
+       (match owner_ok (Keeper_owner.apply_meta owner (Reducer.Create meta)) with
         | Some recreated -> check string "recreated Keeper" keeper_name recreated.name
         | None -> fail "same-process recreation did not restore Keeper metadata");
        let operation_id = operation_id "kmsg-same-process-recreate" in
        ignore
          (owner_ok
-            (Owner.submit_operation
+            (Keeper_owner.submit_operation
                owner
                ~operation_id
                ~source:operation_source
@@ -5625,7 +5632,7 @@ let test_same_process_recreate_reopens_purged_operation_store () =
        check bool
          "fresh operation is readable"
          true
-         (Option.is_some (owner_ok (Owner.exact_operation owner operation_id))))
+         (Option.is_some (owner_ok (Keeper_owner.exact_operation owner operation_id))))
 ;;
 
 (* #52839: the number is durable before [allocate_turn] returns, so an Owner
@@ -5763,7 +5770,7 @@ let test_root_inventory_loads_and_extends_exactly_once () =
        (match Owner_registry.create_meta ~base_path first with
         | Error
             (Owner_registry.Command_rejected
-              (Owner.Reducer_rejected Reducer.Meta_already_exists)) ->
+              (Keeper_owner_error.Reducer_rejected Reducer.Meta_already_exists)) ->
           ()
         | Error error -> fail ("wrong duplicate create error: " ^ Owner_registry.command_error_to_string error)
         | Ok _ -> fail "duplicate create replaced existing owner metadata");
@@ -6129,9 +6136,9 @@ let test_agent_delegate_submits_owner_operation_without_waiting ?(with_artifact=
            ~keeper_name:meta.name ~delivery_key:other_key ~turn_ref
            ~content:"SAME-TURN-WRONG-OPERATION" () |> Result.get_ok |> ignore;
          let owner = Owner_registry.get ~base_path ~keeper_name:meta.name |> Result.get_ok in
-         ignore (owner_ok (Owner.claim_next_operation owner));
+         ignore (owner_ok (Keeper_owner.claim_next_operation owner));
          check_cancel_refused "Running";
-         ignore (owner_ok (Owner.succeed_running_operation owner ~operation_id
+         ignore (owner_ok (Keeper_owner.succeed_running_operation owner ~operation_id
            ~outcome_ref:(Ids.Turn_ref.to_string turn_ref)));
          check_cancel_refused "Succeeded";
          let read caller = Keeper_tool_surface_ops.keeper_delegate_status_body
@@ -6233,7 +6240,7 @@ let test_agent_delegate_submits_owner_operation_without_waiting ?(with_artifact=
        in
        check_woken_notice "Queued" (asker_read ());
        let owner = Owner_registry.get ~base_path ~keeper_name:meta.name |> Result.get_ok in
-       ignore (owner_ok (Owner.claim_next_operation owner));
+       ignore (owner_ok (Keeper_owner.claim_next_operation owner));
        check_woken_notice "Running" (asker_read ());
        (* An MCP client or an HTTP route names itself with a string. Giving the
           registered asker's name does not make its delegate the asker's: the
@@ -6275,8 +6282,8 @@ let test_agent_delegate_submits_owner_operation_without_waiting ?(with_artifact=
          in
          let request =
            { request with
-             Server_routes_http_keeper_stream.channel = source.channel
-           ; sender = Server_routes_http_keeper_stream.request_sender_of_source source
+             Server_keeper_chat_request.channel = source.channel
+           ; sender = Server_keeper_chat_request.request_sender_of_source source
            }
          in
          Server_routes_http_keeper_stream.For_testing.chat_speaker_of_request request
@@ -6782,7 +6789,7 @@ let test_telegram_poll_receipt_is_persisted_owner_operation () =
     let operation_id=Option.get !seen_id in
     let path=Keeper_chat_operation_store.path_for_keeper
       ~keepers_runtime_dir:(Workspace.keepers_runtime_dir config) ~keeper_name:meta.name in
-    match Keeper_chat_operation_store.inspect_durable_records ~path with
+    match Keeper_chat_operation_inspection.inspect_durable_records ~path with
     | Ok(Stored_durable_records {chat_operations=[operation];_}) ->
       check string "SQLite stores original event operation" operation_id (Chat_operation.Operation_id.to_string operation.operation_id);
       let source=match Keeper_chat_operation_payload.source_of_json operation.source with Ok v->v | Error detail->fail detail in
@@ -6835,7 +6842,7 @@ let test_telegram_claim_pins_owner_across_cursor_failure () =
     let count keeper_name=
       let path=Keeper_chat_operation_store.path_for_keeper
         ~keepers_runtime_dir:(Workspace.keepers_runtime_dir config) ~keeper_name in
-      match Keeper_chat_operation_store.inspect_durable_records ~path with
+      match Keeper_chat_operation_inspection.inspect_durable_records ~path with
       | Ok(Stored_durable_records {chat_operations;_})->List.length chat_operations
       | Ok Missing_durable_store->0
       | Error error->fail(Keeper_chat_operation_store.error_to_string error) in
@@ -7115,7 +7122,7 @@ let test_owner_projection_replacement_and_root_isolation () =
     let other_root = Filename.concat base_path "other-root" in
     Unix.mkdir other_root 0o755;
     let initial = make_meta "projection-replacement" in
-    let store = { Owner.replace = (fun _ -> Ok ()); remove = (fun _ -> Ok ()) } in
+    let store = { Keeper_meta_commit.replace = (fun _ -> Ok ()); remove = (fun _ -> Ok ()) } in
     let first =
       owner_ok (start_owner ~sw ~store ~keeper_name:initial.name ~initial_meta:(Some initial))
     in
@@ -7145,13 +7152,13 @@ let test_owner_projection_replacement_and_root_isolation () =
         remove base_path first;
         check int "late cleanup preserves the initially identical replacement" 0
           (meta_at base_path).runtime.usage.total_turns;
-        ignore (owner_ok (Owner.apply_meta second (usage_commit initial)));
+        ignore (owner_ok (Keeper_owner.apply_meta second (usage_commit initial)));
         check int "lookup reads the Owner's latest projection" 1
           (meta_at (base_path ^ "/./")).runtime.usage.total_turns;
         check int "same name in another root retains its own Owner" 0
           (meta_at other_root).runtime.usage.total_turns;
         let digest = Keeper_meta_json.Snapshot_digest.of_meta (meta_at base_path) in
-        ignore (owner_ok (Owner.apply_meta second (Reducer.Delete_if_snapshot digest)));
+        ignore (owner_ok (Keeper_owner.apply_meta second (Reducer.Delete_if_snapshot digest)));
         (match Keeper_owner_projection.lookup ~base_path ~keeper_name:initial.name with
          | Owner_projection { meta = None; _ } -> ()
          | Owner_projection { meta = Some _; _ } -> fail "lookup retained deleted metadata"
@@ -7171,7 +7178,7 @@ let test_owner_projection_concurrent_writers_preserve_other_keys () =
   let base_path = temp_dir () in
   Fun.protect ~finally:(fun () -> remove_tree base_path) (fun () ->
     Eio.Switch.run @@ fun sw ->
-    let store = { Owner.replace = (fun _ -> Ok ()); remove = (fun _ -> Ok ()) } in
+    let store = { Keeper_meta_commit.replace = (fun _ -> Ok ()); remove = (fun _ -> Ok ()) } in
     let start name updated_at =
       let initial = { (make_meta name) with updated_at } in
       owner_ok (start_owner ~sw ~store ~keeper_name:name ~initial_meta:(Some initial))
@@ -7405,7 +7412,7 @@ let blocking_chat_runner ~order ~started ~release ~sw:_ ~keeper_name:_ ~claim =
   order := ("chat:" ^ id) :: !order;
   Eio.Stream.add started id;
   Eio.Stream.take release;
-  Owner.Operation_succeeded { outcome_ref = "turn:" ^ id }
+  Keeper_operation_runner.Operation_succeeded { outcome_ref = "turn:" ^ id }
 ;;
 
 
@@ -7416,9 +7423,9 @@ let within ~clock label f =
 
 let expect_autonomous_ran label = function
   | Ok (`Ran ()) -> ()
-  | Ok (`Busy block) -> fail (label ^ " was sent away: " ^ Owner.autonomous_block_to_string block)
+  | Ok (`Busy block) -> fail (label ^ " was sent away: " ^ Keeper_turn_slot.autonomous_block_to_string block)
   | Ok `Interrupted -> fail (label ^ " was reported interrupted")
-  | Error error -> fail (label ^ " failed: " ^ Owner.error_to_string error)
+  | Error error -> fail (label ^ " failed: " ^ Keeper_owner_error.error_to_string error)
 ;;
 
 let start_alternation_owner ~sw ~order ~started ~release name =
@@ -7435,7 +7442,7 @@ let start_alternation_owner ~sw ~order ~started ~release name =
 let submit_message owner id =
   ignore
     (owner_ok
-       (Owner.submit_operation
+       (Keeper_owner.submit_operation
           owner
           ~operation_id:(operation_id id)
           ~source:operation_source
@@ -7463,7 +7470,7 @@ let test_waiting_autonomous_turn_takes_the_slot_after_one_chat_turn () =
   Eio.Fiber.fork ~sw (fun () ->
     Eio.Stream.add
       autonomous
-      (Owner.run_autonomous_turn owner (fun () ->
+      (Keeper_owner.run_autonomous_turn owner (fun () ->
          order := "autonomous" :: !order)));
   await_request_kept owner;
   submit_message owner "kmsg-second";
@@ -7502,7 +7509,7 @@ let test_maintenance_keeps_the_last_line () =
   Eio.Fiber.fork ~sw (fun () ->
     Eio.Stream.add
       maintenance
-      (Owner.run_maintenance_if_idle owner (fun () ->
+      (Keeper_owner.run_maintenance_if_idle owner (fun () ->
          Eio.Promise.resolve resolve_maintenance_started ();
          Eio.Promise.await release_maintenance)));
   within ~clock "the maintenance run" (fun () -> Eio.Promise.await maintenance_started);
@@ -7511,13 +7518,13 @@ let test_maintenance_keeps_the_last_line () =
   Eio.Fiber.fork ~sw (fun () ->
     Eio.Stream.add
       autonomous
-      (Owner.run_autonomous_turn owner (fun () -> order := "autonomous" :: !order)));
+      (Keeper_owner.run_autonomous_turn owner (fun () -> order := "autonomous" :: !order)));
   await_request_kept owner;
   Eio.Promise.resolve resolve_release_maintenance ();
   (match within ~clock "the maintenance result" (fun () -> Eio.Stream.take maintenance) with
    | Ok (`Ran ()) -> ()
-   | Ok (`Busy block) -> fail ("maintenance was sent away: " ^ Owner.autonomous_block_to_string block)
-   | Error error -> fail (Owner.error_to_string error));
+   | Ok (`Busy block) -> fail ("maintenance was sent away: " ^ Keeper_turn_slot.autonomous_block_to_string block)
+   | Error error -> fail (Keeper_owner_error.error_to_string error));
   expect_autonomous_ran
     "the waiting autonomous turn"
     (within ~clock "the waiting autonomous turn" (fun () -> Eio.Stream.take autonomous));
@@ -7550,7 +7557,7 @@ let test_autonomous_turn_that_admits_nothing_is_still_its_lines_turn () =
   Eio.Fiber.fork ~sw (fun () ->
     Eio.Stream.add
       empty
-      (Owner.run_autonomous_turn owner (fun () ->
+      (Keeper_owner.run_autonomous_turn owner (fun () ->
          order := "autonomous:empty" :: !order;
          Eio.Promise.resolve resolve_empty_started ();
          Eio.Promise.await release_empty)));
@@ -7563,7 +7570,7 @@ let test_autonomous_turn_that_admits_nothing_is_still_its_lines_turn () =
   Eio.Fiber.fork ~sw (fun () ->
     Eio.Stream.add
       second
-      (Owner.run_autonomous_turn owner (fun () -> order := "autonomous:second" :: !order)));
+      (Keeper_owner.run_autonomous_turn owner (fun () -> order := "autonomous:second" :: !order)));
   await_request_kept owner;
   Eio.Promise.resolve resolve_release_empty ();
   expect_autonomous_ran
@@ -7595,21 +7602,21 @@ let test_held_autonomous_offer_hears_a_shutdown_reservation () =
   Eio.Fiber.fork ~sw (fun () ->
     Eio.Stream.add
       autonomous
-      (Owner.run_autonomous_turn owner (fun () ->
+      (Keeper_owner.run_autonomous_turn owner (fun () ->
          fail "an autonomous turn started under a shutdown reservation")));
   await_request_kept owner;
   let shutdown_id = Keeper_shutdown_types.Operation_id.generate () in
-  ignore (owner_ok (Owner.begin_shutdown owner ~operation_id:shutdown_id));
+  ignore (owner_ok (Keeper_owner.begin_shutdown owner ~operation_id:shutdown_id));
   (match within ~clock "the offer's answer" (fun () -> Eio.Stream.take autonomous) with
-   | Ok (`Busy (Owner.Shutdown_requested reserved)) ->
+   | Ok (`Busy (Keeper_turn_slot.Shutdown_requested reserved)) ->
      check bool "the offer names the reservation" true
        (Keeper_shutdown_types.Operation_id.equal reserved shutdown_id)
-   | Ok (`Busy block) -> fail ("the offer heard the wrong block: " ^ Owner.autonomous_block_to_string block)
+   | Ok (`Busy block) -> fail ("the offer heard the wrong block: " ^ Keeper_turn_slot.autonomous_block_to_string block)
    | Ok (`Ran ()) -> fail "the offer ran under a shutdown reservation"
    | Ok `Interrupted -> fail "nothing interrupted the offer"
-   | Error error -> fail (Owner.error_to_string error));
-  (match Owner.turn_in_flight owner with
-   | Some { lane = Owner.Chat_operation; _ } -> ()
+   | Error error -> fail (Keeper_owner_error.error_to_string error));
+  (match Keeper_owner.turn_in_flight owner with
+   | Some { lane = Keeper_turn_slot.Chat_operation; _ } -> ()
    | Some _ | None -> fail "the reservation ended the running chat turn");
   Eio.Stream.add release ()
 ;;
@@ -7629,7 +7636,7 @@ let test_cancelled_autonomous_offer_never_starts () =
      Eio.Switch.run (fun offer_sw ->
        Eio.Fiber.fork ~sw:offer_sw (fun () ->
          ignore
-           (Owner.run_autonomous_turn owner (fun () ->
+           (Keeper_owner.run_autonomous_turn owner (fun () ->
               order := "autonomous" :: !order)));
        await_request_kept owner;
        Eio.Switch.fail offer_sw Exit)
@@ -7665,10 +7672,10 @@ let operator_next_turn_goes_to_chat name run_next =
   Eio.Fiber.fork ~sw (fun () ->
     Eio.Stream.add
       autonomous
-      (Owner.run_autonomous_turn owner (fun () ->
+      (Keeper_owner.run_autonomous_turn owner (fun () ->
          order := "autonomous" :: !order)));
   await_request_kept owner;
-  run_next owner (Owner.Observed_turn { interrupt_token = observed_token owner });
+  run_next owner (Keeper_turn_slot.Observed_turn { interrupt_token = observed_token owner });
   check string "the operator's message takes the next turn" "kmsg-operator"
     (next_started ~clock started);
   check (list string) "the parked autonomous turn has not run yet"
@@ -7702,12 +7709,12 @@ let test_run_next_revokes_an_unspent_claim () =
         Eio.Promise.resolve start ();
         Eio.Promise.await after_interrupt;
         Eio.Promise.resolve record_attempt (claim ()));
-      Owner.Operation_failed {kind=Chat_operation.Turn_cancelled;
+      Keeper_operation_runner.Operation_failed {kind=Chat_operation.Turn_cancelled;
         detail="interrupted before claim";issue = None; outcome_ref=None})
     else (
       let row : Chat_operation.t = Option.get (owner_ok (claim ())) in
       order := Chat_operation.Operation_id.to_string row.operation_id :: !order;
-      Owner.Operation_succeeded {outcome_ref="live-chat-child"})
+      Keeper_operation_runner.Operation_succeeded {outcome_ref="live-chat-child"})
   in
   let name = "slot-revoke" in
   let owner = start_owner_with_executor ~sw
@@ -7716,12 +7723,12 @@ let test_run_next_revokes_an_unspent_claim () =
       ~initial_meta:(Some (make_meta name)) () |> owner_ok in
   submit_message owner "kmsg-previous";
   within ~clock "first child starts" (fun () -> Eio.Promise.await started);
-  let observed = Owner.Observed_turn {interrupt_token=observed_token owner} in
+  let observed = Keeper_turn_slot.Observed_turn {interrupt_token=observed_token owner} in
   submit_message owner "kmsg-promoted";
-  (match owner_ok (Owner.run_next_operation owner
+  (match owner_ok (Keeper_owner.run_next_operation owner
                     ~operation_id:(operation_id "kmsg-promoted") ~observed:(Some observed)) with
-   | Owner.Run_next_applied {signalled=true;interrupt_error=None} -> ()
-   | Owner.Run_next_applied _ | Owner.Run_next_paused -> fail "run-next failed to signal");
+   | Keeper_turn_slot.Run_next_applied {signalled=true;interrupt_error=None} -> ()
+   | Keeper_turn_slot.Run_next_applied _ | Keeper_turn_slot.Run_next_paused -> fail "run-next failed to signal");
   Eio.Promise.resolve resume ();
   let retired = within ~clock "protected request answered" (fun () -> Eio.Promise.await attempted) in
   check bool "a signalled executor cannot take the promoted operation" true
@@ -7751,7 +7758,7 @@ let test_next_chat_waits_for_child_release () =
         Eio.Promise.await finish;
         released := true)
     else second_started := Some after_release;
-    Owner.Operation_succeeded { outcome_ref = id }
+    Keeper_operation_runner.Operation_succeeded { outcome_ref = id }
   in
   let on_execution_settled ~keeper_name:_ ~claimed_operation_id ~operations:_ ~execution =
     if Option.equal Chat_operation.Operation_id.equal claimed_operation_id (Some (operation_id second))
@@ -7769,14 +7776,14 @@ let test_next_chat_waits_for_child_release () =
     Eio.Promise.await releasing;
     submit_message owner second;
     let state id =
-      let row = Owner.exact_operation owner (operation_id id) |> owner_ok |> Option.get in
+      let row = Keeper_owner.exact_operation owner (operation_id id) |> owner_ok |> Option.get in
       row.Chat_operation.state
     in
     match state first, state second with
     | Chat_operation.Running _, Chat_operation.Queued -> ()
     | _ -> fail "the second chat must remain queued while the first adapter releases");
   (match Eio.Promise.await settled with
-   | Owner.Operation_succeeded { outcome_ref } -> check string "the next chat runs" second outcome_ref
+   | Keeper_operation_runner.Operation_succeeded { outcome_ref } -> check string "the next chat runs" second outcome_ref
    | _ -> fail "the next chat did not finish successfully");
   check (option bool) "child release precedes entry to the next executor" (Some true) !second_started
 ;;
@@ -7790,10 +7797,10 @@ let test_teardown_cannot_claim_work () =
     if !first then (
       first := false;
       Eio.Switch.on_release sw (fun () -> Eio.Promise.resolve record_attempt (claim ()));
-      Owner.Operation_succeeded {outcome_ref="unclaimed"})
+      Keeper_operation_runner.Operation_succeeded {outcome_ref="unclaimed"})
     else (
       ignore (Option.get (owner_ok (claim ())));
-      Owner.Operation_succeeded {outcome_ref="claimed"})
+      Keeper_operation_runner.Operation_succeeded {outcome_ref="claimed"})
   in
   let name = "teardown-claim" in
   let owner = start_owner_with_executor ~sw
@@ -7813,30 +7820,30 @@ let test_run_next_gives_chat_the_next_turn () =
     submit_message owner "kmsg-operator";
     match
       owner_ok
-        (Owner.run_next_operation
+        (Keeper_owner.run_next_operation
            owner
            ~operation_id:(operation_id "kmsg-operator")
            ~observed:(Some target))
     with
-    | Owner.Run_next_applied { signalled = true; interrupt_error = None } -> ()
-    | Owner.Run_next_applied _ -> fail "run-next did not interrupt the running turn"
-    | Owner.Run_next_paused -> fail "run-next was refused without an operator pause")
+    | Keeper_turn_slot.Run_next_applied { signalled = true; interrupt_error = None } -> ()
+    | Keeper_turn_slot.Run_next_applied _ -> fail "run-next did not interrupt the running turn"
+    | Keeper_turn_slot.Run_next_paused -> fail "run-next was refused without an operator pause")
 ;;
 
 let test_interrupting_message_gives_chat_the_next_turn () =
   operator_next_turn_goes_to_chat "slot-interrupting-message" (fun owner target ->
     let _, receipt =
       owner_ok
-        (Owner.submit_interactive_operation
+        (Keeper_owner.submit_interactive_operation
            owner
            ~operation_id:(operation_id "kmsg-operator")
            ~source:operation_source
            ~input:(operation_input "kmsg-operator")
-           ~intent:{ control_token = Owner.chat_control_token owner; target = Some target })
+           ~intent:{ control_token = Keeper_owner.chat_control_token owner; target = Some target })
     in
     check bool "the message is applied and interrupts the running turn" true
-      (receipt.outcome = Owner.Applied
-       && receipt.interrupt = Some Owner.Operation_interrupt_signalled))
+      (receipt.outcome = Keeper_turn_slot.Applied
+       && receipt.interrupt = Some Keeper_turn_slot.Operation_interrupt_signalled))
 ;;
 
 (* A message that interrupts nothing only joins the queue, so the lines keep
@@ -7858,32 +7865,32 @@ let message_that_interrupts_nothing_keeps_alternation name target_of =
   Eio.Fiber.fork ~sw (fun () ->
     Eio.Stream.add
       autonomous
-      (Owner.run_autonomous_turn owner (fun () ->
+      (Keeper_owner.run_autonomous_turn owner (fun () ->
          order := "autonomous" :: !order)));
   await_request_kept owner;
   let queued = operation_id "kmsg-queued" in
   let _, receipt =
     owner_ok
-      (Owner.submit_interactive_operation
+      (Keeper_owner.submit_interactive_operation
          owner
          ~operation_id:queued
          ~source:operation_source
          ~input:(operation_input "kmsg-queued")
-         ~intent:{ control_token = Owner.chat_control_token owner; target = target_of queued })
+         ~intent:{ control_token = Keeper_owner.chat_control_token owner; target = target_of queued })
   in
   (* A named target that is not the running turn comes back as skipped,
      so the client can say why nothing was cut; no target, no report. *)
   let named = Option.is_some (target_of queued) in
   check bool "the message is applied without interrupting" true
-    (receipt.outcome = Owner.Applied
+    (receipt.outcome = Keeper_turn_slot.Applied
      && (match receipt.interrupt with
          | None -> not named
-         | Some (Owner.Operation_not_current _) -> named
+         | Some (Keeper_turn_slot.Operation_not_current _) -> named
          | Some
-             ( Owner.Operation_interrupt_signalled | Owner.Operation_settling
-             | Owner.Operation_maintenance_running
-             | Owner.Operation_slot_held_by_autonomous_turn
-             | Owner.Operation_interrupt_failed _ ) -> false));
+             ( Keeper_turn_slot.Operation_interrupt_signalled | Keeper_turn_slot.Operation_settling
+             | Keeper_turn_slot.Operation_maintenance_running
+             | Keeper_turn_slot.Operation_slot_held_by_autonomous_turn
+             | Keeper_turn_slot.Operation_interrupt_failed _ ) -> false));
   Eio.Stream.add release ();
   expect_autonomous_ran
     "the parked autonomous turn"
@@ -7903,7 +7910,7 @@ let test_message_without_target_keeps_alternation () =
 
 let test_message_naming_itself_keeps_alternation () =
   message_that_interrupts_nothing_keeps_alternation "slot-self-steer" (fun queued ->
-    Some (Owner.Direct_operation queued))
+    Some (Keeper_turn_slot.Direct_operation queued))
 ;;
 
 (* A request the Owner keeps behind a busy slot hears an operator pause at
@@ -7921,19 +7928,19 @@ let test_kept_request_hears_an_operator_pause () =
   Eio.Fiber.fork ~sw (fun () ->
     Eio.Stream.add
       autonomous
-      (Owner.run_autonomous_turn owner (fun () ->
+      (Keeper_owner.run_autonomous_turn owner (fun () ->
          fail "an autonomous turn started under an operator pause")));
   await_request_kept owner;
-  ignore (owner_ok (Owner.apply_meta owner
+  ignore (owner_ok (Keeper_owner.apply_meta owner
     (Pause { reason = Keeper_latched_reason.Operator_paused { operator_actor = Directive }; updated_at = "manual" })));
   (match within ~clock "the request's answer" (fun () -> Eio.Stream.take autonomous) with
-   | Ok (`Busy Owner.Admission_paused) -> ()
-   | Ok (`Busy block) -> fail ("the request heard the wrong block: " ^ Owner.autonomous_block_to_string block)
+   | Ok (`Busy Keeper_turn_slot.Admission_paused) -> ()
+   | Ok (`Busy block) -> fail ("the request heard the wrong block: " ^ Keeper_turn_slot.autonomous_block_to_string block)
    | Ok (`Ran ()) -> fail "the request ran under an operator pause"
    | Ok `Interrupted -> fail "nothing interrupted the request"
-   | Error error -> fail (Owner.error_to_string error));
-  (match Owner.turn_in_flight owner with
-   | Some { lane = Owner.Chat_operation; _ } -> ()
+   | Error error -> fail (Keeper_owner_error.error_to_string error));
+  (match Keeper_owner.turn_in_flight owner with
+   | Some { lane = Keeper_turn_slot.Chat_operation; _ } -> ()
    | Some _ | None -> fail "the pause ended the running chat turn");
   Eio.Stream.add release ()
 ;;
@@ -7953,20 +7960,20 @@ let test_kept_request_hears_the_owner_stopping () =
   Eio.Fiber.fork ~sw (fun () ->
     Eio.Stream.add
       autonomous
-      (Owner.run_autonomous_turn owner (fun () ->
+      (Keeper_owner.run_autonomous_turn owner (fun () ->
          fail "an autonomous turn started on a stopping Owner")));
   await_request_kept owner;
   let stopped = Eio.Stream.create 1 in
-  Eio.Fiber.fork ~sw (fun () -> Eio.Stream.add stopped (Owner.begin_stopping owner));
+  Eio.Fiber.fork ~sw (fun () -> Eio.Stream.add stopped (Keeper_owner.begin_stopping owner));
   (match within ~clock "the request's answer" (fun () -> Eio.Stream.take autonomous) with
-   | Error Owner.Owner_stopping -> ()
-   | Error error -> fail ("the request heard the wrong error: " ^ Owner.error_to_string error)
-   | Ok (`Busy block) -> fail ("the request heard a block: " ^ Owner.autonomous_block_to_string block)
+   | Error Keeper_owner_error.Owner_stopping -> ()
+   | Error error -> fail ("the request heard the wrong error: " ^ Keeper_owner_error.error_to_string error)
+   | Ok (`Busy block) -> fail ("the request heard a block: " ^ Keeper_turn_slot.autonomous_block_to_string block)
    | Ok (`Ran ()) -> fail "the request ran on a stopping Owner"
    | Ok `Interrupted -> fail "nothing interrupted the request");
   match within ~clock "the stop" (fun () -> Eio.Stream.take stopped) with
   | Ok () -> ()
-  | Error error -> fail ("the stop failed: " ^ Owner.error_to_string error)
+  | Error error -> fail ("the stop failed: " ^ Keeper_owner_error.error_to_string error)
 ;;
 
 (* RFC a-keeper-takes-every-waiting-message-in-one-turn 4.1-3: the chores
@@ -7997,7 +8004,7 @@ let test_chores_clock_runs_while_the_request_waits () =
          ~stop:(Atomic.make false)
          ~chores
          (fun () ->
-            Owner.run_autonomous_turn owner (fun () -> order := "autonomous" :: !order))));
+            Keeper_owner.run_autonomous_turn owner (fun () -> order := "autonomous" :: !order))));
   within ~clock "three chores rounds while the request waits" (fun () ->
     Eio.Promise.await three_rounds);
   check (list string) "the request is still waiting" [ "chat:kmsg-held" ] (List.rev !order);
@@ -8056,55 +8063,55 @@ let test_input_writer_is_bound_to_child_and_predecessor () =
       ~sha256:(Agent_core_sha256.hex bytes) |> function
     | Ok reference -> reference | Error _ -> fail "checkpoint identity" in
   let refused label = function
-    | Error (Owner.Operation_rejected (Keeper_chat_operation_store.Invalid_input _)) -> ()
+    | Error (Keeper_owner_error.Operation_rejected (Keeper_chat_operation_store.Invalid_input _)) -> ()
     | Ok _ | Error _ -> fail label in
-  refused "idle caller captured a writer" (Owner.begin_input_checkpoint owner ~trace_id);
+  refused "idle caller captured a writer" (Keeper_owner.begin_input_checkpoint owner ~trace_id);
   let started, start = Eio.Promise.create () in
   let release, release_child = Eio.Promise.create () in
   let finished, finish = Eio.Promise.create () in
   Eio.Fiber.fork ~sw (fun () ->
-    let result = Owner.run_autonomous_turn owner (fun () ->
+    let result = Keeper_owner.run_autonomous_turn owner (fun () ->
       Eio.Promise.resolve start ();
       Eio.Promise.await release) in
     Eio.Promise.resolve finish result);
   Eio.Promise.await started;
   refused "outside fiber borrowed the active child's writer"
-    (Owner.begin_input_checkpoint owner ~trace_id);
+    (Keeper_owner.begin_input_checkpoint owner ~trace_id);
   Eio.Promise.resolve release_child ();
   (match Eio.Promise.await finished with
    | Ok (`Ran ()) -> ()
    | Ok (`Busy _ | `Interrupted) | Error _ -> fail "isolated child did not finish");
   let leaked = ref None in
-  (match Owner.run_autonomous_turn owner (fun () ->
-     let writer = Owner.begin_input_checkpoint owner ~trace_id |> owner_ok in
-     let stale = Owner.begin_input_checkpoint owner ~trace_id |> owner_ok in
-     let writer = Owner.advance_autonomous_input_checkpoint owner ~writer ~checkpoint:(checkpoint "wait") |> owner_ok in
+  (match Keeper_owner.run_autonomous_turn owner (fun () ->
+     let writer = Keeper_owner.begin_input_checkpoint owner ~trace_id |> owner_ok in
+     let stale = Keeper_owner.begin_input_checkpoint owner ~trace_id |> owner_ok in
+     let writer = Keeper_owner.advance_autonomous_input_checkpoint owner ~writer ~checkpoint:(checkpoint "wait") |> owner_ok in
      leaked := Some writer;
      refused "same child reused an old predecessor"
-       (Owner.advance_autonomous_input_checkpoint owner ~writer:stale ~checkpoint:(checkpoint "stale"));
+       (Keeper_owner.advance_autonomous_input_checkpoint owner ~writer:stale ~checkpoint:(checkpoint "stale"));
      refused "autonomous writer borrowed direct lane authority"
-       (Owner.advance_direct_input_checkpoint owner ~writer ~operation_id:(operation_id "unowned")
+       (Keeper_owner.advance_direct_input_checkpoint owner ~writer ~operation_id:(operation_id "unowned")
          ~execution_digest:"unowned" ~call_id:"unowned" ~observed:(checkpoint "wait") ~checkpoint:(checkpoint "wrong lane"));
-     ignore (Owner.advance_autonomous_input_checkpoint owner ~writer ~checkpoint:(checkpoint "consumed") |> owner_ok)) with
+     ignore (Keeper_owner.advance_autonomous_input_checkpoint owner ~writer ~checkpoint:(checkpoint "consumed") |> owner_ok)) with
    | Ok (`Ran ()) -> ()
    | Ok (`Busy _ | `Interrupted) | Error _ -> fail "autonomous writer did not execute");
   let writer = Option.get !leaked in
   refused "outside caller reused a former child"
-    (Owner.advance_autonomous_input_checkpoint owner ~writer ~checkpoint:(checkpoint "after child"));
-  (match Owner.run_autonomous_turn owner (fun () ->
+    (Keeper_owner.advance_autonomous_input_checkpoint owner ~writer ~checkpoint:(checkpoint "after child"));
+  (match Keeper_owner.run_autonomous_turn owner (fun () ->
      refused "new child borrowed an old token"
-       (Owner.advance_autonomous_input_checkpoint owner ~writer ~checkpoint:(checkpoint "new child"));
-     let current = Owner.begin_input_checkpoint owner ~trace_id |> owner_ok in
+       (Keeper_owner.advance_autonomous_input_checkpoint owner ~writer ~checkpoint:(checkpoint "new child"));
+     let current = Keeper_owner.begin_input_checkpoint owner ~trace_id |> owner_ok in
      check bool "new child observes consumed evidence" true
        (Option.equal Keeper_checkpoint_ref.equal (Some (checkpoint "consumed"))
-         (Owner.input_checkpoint_reference current))) with
+         (Keeper_owner.input_checkpoint_reference current))) with
    | Ok (`Ran ()) -> ()
    | Ok (`Busy _ | `Interrupted) | Error _ -> fail "second child did not execute");
-  (match Owner.run_maintenance_if_idle owner (fun () ->
-     refused "maintenance captured an input writer" (Owner.begin_input_checkpoint owner ~trace_id)) with
+  (match Keeper_owner.run_maintenance_if_idle owner (fun () ->
+     refused "maintenance captured an input writer" (Keeper_owner.begin_input_checkpoint owner ~trace_id)) with
    | Ok (`Ran ()) -> ()
    | Ok (`Busy _) | Error _ -> fail "maintenance did not execute");
-  ignore (Owner.begin_stopping owner |> owner_ok)
+  ignore (Keeper_owner.begin_stopping owner |> owner_ok)
 ;;
 
 let test_owner_preparation_wait_and_explicit_retry ?(generic_failure=false)
@@ -8131,11 +8138,11 @@ let test_owner_preparation_wait_and_explicit_retry ?(generic_failure=false)
   let failure = Keeper_internal_error.guidance_preparation_unavailable
       ~field:"keeper.test_guidance" "missing managed asset" in
   let check_original owner =
-    let current = Owner.exact_operation owner id |> owner_ok |> Option.get in
+    let current = Keeper_owner.exact_operation owner id |> owner_ok |> Option.get in
     check bool "Owner retains exact original input" true (current.input=Some input);
     check bool "Owner retains exact checkpoint" true
       (Option.equal Keeper_semantic_execution.equal_gate_checkpoint (Some checkpoint)
-        (Owner.direct_checkpoint owner ~operation_id:id |> owner_ok)) in
+        (Keeper_owner.direct_checkpoint owner ~operation_id:id |> owner_ok)) in
   let execute ~sw:_ ~keeper_name:_ ~claim =
     let owner = Eio.Promise.await owner_p in
     let operation : Chat_operation.t = claim () |> owner_ok |> Option.get in
@@ -8143,33 +8150,33 @@ let test_owner_preparation_wait_and_explicit_retry ?(generic_failure=false)
       incr attempts;
       match !attempts with
       | 1 ->
-        Owner.defer_direct_checkpoint owner ~operation_id:id ~execution_digest:operation.execution_digest
+        Keeper_owner.defer_direct_checkpoint owner ~operation_id:id ~execution_digest:operation.execution_digest
           ~checkpoint |> owner_ok |> ignore;
-        Owner.Operation_deferred
+        Keeper_operation_runner.Operation_deferred
       | 2 ->
         check_original owner;
-        Owner.resume_direct_checkpoint owner ~operation_id:id ~observed:checkpoint |> owner_ok;
+        Keeper_owner.resume_direct_checkpoint owner ~operation_id:id ~observed:checkpoint |> owner_ok;
         let generic_config = Agent_core.Error.Config
             (Agent_core.Error.InvalidConfig {field="unrelated";detail="not a preparation witness"}) in
-        (match Owner.wait_direct_preparation owner ~operation_id:id
+        (match Keeper_owner.wait_direct_preparation owner ~operation_id:id
             ~execution_digest:operation.execution_digest ~observed:checkpoint ~failure:generic_config with
          | Error _ -> () | Ok _ -> fail "generic Config error gained preparation retry authority");
         if generic_failure then
-          Owner.Operation_failed {kind=Chat_operation.Turn_exception;
+          Keeper_operation_runner.Operation_failed {kind=Chat_operation.Turn_exception;
             detail=Agent_core.Error.to_string generic_config;issue = None; outcome_ref=None}
         else (
         Option.iter Keeper_chat_operation_store.For_testing.fail_next_commit fault;
-        let retained = Owner.wait_direct_preparation owner ~operation_id:id
+        let retained = Keeper_owner.wait_direct_preparation owner ~operation_id:id
             ~execution_digest:operation.execution_digest ~observed:checkpoint ~failure in
         (match fault,retained with
          | Some Keeper_chat_operation_store.For_testing.Fail_before_commit, Error _ -> ()
          | _,result -> result |> owner_ok |> ignore);
         let operation_state () =
-          Owner.exact_operation owner id |> Result.map_error Owner.error_to_string
+          Keeper_owner.exact_operation owner id |> Result.map_error Keeper_owner_error.error_to_string
           |> fun result -> Result.bind result (function Some operation -> Ok operation.Chat_operation.state
             | None -> Error "original operation disappeared") in
         let pending_continuation () =
-          Owner.direct_checkpoint owner ~operation_id:id |> Result.map_error Owner.error_to_string
+          Keeper_owner.direct_checkpoint owner ~operation_id:id |> Result.map_error Keeper_owner_error.error_to_string
           |> Result.map (Option.map (function
               | Keeper_semantic_execution.Official_client checkpoint -> Keeper_direct_gate_continuation.Bound_official_client checkpoint
               | Agent_core checkpoint -> Bound_checkpoint checkpoint)) in
@@ -8178,37 +8185,37 @@ let test_owner_preparation_wait_and_explicit_retry ?(generic_failure=false)
         Server_routes_http_keeper_stream.For_testing.operation_execution_of_outcome
           ~failure_issue:None
           ~operation_state ~pending_continuation
-          ~outcome:(Some (Server_routes_http_keeper_stream.Failed
+          ~outcome:(Some (Server_keeper_chat_turn.Failed
             {kind=Turn_failed;detail="typed preparation could not commit its wait"}))
           ~delivery:(Error "preparation failed"))
       | 3 ->
-        let preceding = Owner.exact_operation owner queued |> owner_ok |> Option.get in
+        let preceding = Keeper_owner.exact_operation owner queued |> owner_ok |> Option.get in
         check bool "waiting input completes before the preparation retry" true
           (match preceding.state with
            | Chat_operation.Succeeded _ -> true
            | Chat_operation.Queued | Chat_operation.Running _ | Chat_operation.Failed _ | Chat_operation.Cancelled _ -> false);
         check_original owner;
-        Owner.resume_direct_checkpoint owner ~operation_id:id ~observed:checkpoint |> owner_ok;
-        Owner.enter_direct_preparation owner ~operation_id:id ~execution_digest:operation.execution_digest |> owner_ok;
-        Owner.Operation_succeeded {outcome_ref="original resumed once"}
+        Keeper_owner.resume_direct_checkpoint owner ~operation_id:id ~observed:checkpoint |> owner_ok;
+        Keeper_owner.enter_direct_preparation owner ~operation_id:id ~execution_digest:operation.execution_digest |> owner_ok;
+        Keeper_operation_runner.Operation_succeeded {outcome_ref="original resumed once"}
       | _ -> fail "preparation wait automatically retried")
     else if Chat_operation.Operation_id.equal other operation.operation_id then (
       check_original owner;
       Eio.Promise.resolve independent_started_resolver ();
       Eio.Promise.await release_independent;
-      Owner.Operation_succeeded {outcome_ref="independent finished"})
+      Keeper_operation_runner.Operation_succeeded {outcome_ref="independent finished"})
     else (
       check bool "input admitted during preparation wait claims first" true
         (Chat_operation.Operation_id.equal queued operation.operation_id);
       check int "preparation retry has not overtaken waiting input" 2 !attempts;
       check_original owner;
-      Owner.Operation_succeeded {outcome_ref="queued input finished"}) in
+      Keeper_operation_runner.Operation_succeeded {outcome_ref="queued input finished"}) in
   let path = Filename.temp_file "keeper-owner-preparation-" ".sqlite3" in
   Unix.unlink path;
   Eio.Switch.on_release sw (fun () ->
     Keeper_chat_operation_store.For_testing.clear_preparation_retry_read_fault ();
     if Sys.file_exists path then Unix.unlink path);
-  let owner = Owner.start ~base_path:(Filename.dirname path) ~sw
+  let owner = Keeper_owner.start ~base_path:(Filename.dirname path) ~sw
       ~store:{replace=(fun _ -> Ok ());remove=(fun _ -> Ok ())}
       ~operation_store_path:path ~session_root:(Filename.concat (Filename.dirname path) "traces")
       ~now:(fun () -> 42.) ~keeper_name:"preparation-owner"
@@ -8223,27 +8230,27 @@ let test_owner_preparation_wait_and_explicit_retry ?(generic_failure=false)
           | Some current when Chat_operation.Operation_id.equal current queued -> Eio.Promise.resolve queued_finished_resolver ()
           | Some _ | None -> ()); on_interrupted_by_restart = noop_interrupted_by_restart; on_queued_operation_cancelled = noop_queued_operation_cancelled}) |> owner_ok in
   Eio.Promise.resolve owner_resolver owner;
-  Owner.submit_operation owner ~operation_id:id ~source:operation_source ~input |> owner_ok |> ignore;
+  Keeper_owner.submit_operation owner ~operation_id:id ~source:operation_source ~input |> owner_ok |> ignore;
   Eio.Promise.await blocked;
   if generic_failure then (
     check bool "generic Config settlement has no preparation wait" true
-      (Option.is_none (Owner.direct_preparation_wait owner ~operation_id:id |> owner_ok));
-    let terminal = Owner.exact_operation owner id |> owner_ok |> Option.get in
+      (Option.is_none (Keeper_owner.direct_preparation_wait owner ~operation_id:id |> owner_ok));
+    let terminal = Keeper_owner.exact_operation owner id |> owner_ok |> Option.get in
     check string "generic failure follows its terminal path" "failed" (Chat_operation.state_to_string terminal.state);
     check bool "terminal generic failure releases original input" true (Option.is_none terminal.input);
-    (match Owner.retry_direct_preparation owner ~operation_id:id
+    (match Keeper_owner.retry_direct_preparation owner ~operation_id:id
         ~expected_revision:0L ~execution_digest:terminal.execution_digest with
      | Error _ -> () | Ok _ -> fail "generic failure acquired preparation retry authority");
     check int "generic failure was never automatically dispatched again" 2 !attempts;
-    Owner.begin_stopping owner |> owner_ok |> ignore)
+    Keeper_owner.begin_stopping owner |> owner_ok |> ignore)
   else (
-  let waiting = Owner.direct_preparation_wait owner ~operation_id:id |> owner_ok |> Option.get in
+  let waiting = Keeper_owner.direct_preparation_wait owner ~operation_id:id |> owner_ok |> Option.get in
   check int "no automatic retry after child settlement" 2 !attempts;
   check_original owner;
-  Owner.submit_operation owner ~operation_id:other ~source:operation_source
+  Keeper_owner.submit_operation owner ~operation_id:other ~source:operation_source
     ~input:(operation_input "Independent steering") |> owner_ok |> ignore;
   Eio.Promise.await independent_started;
-  Owner.submit_operation owner ~operation_id:queued ~source:operation_source
+  Keeper_owner.submit_operation owner ~operation_id:queued ~source:operation_source
     ~input:(operation_input "Input admitted before preparation retry") |> owner_ok |> ignore;
   check int "new admission does not retry blocked operation" 2 !attempts;
   (* An injected retry fault fences the Owner store, and the Owner reopens it
@@ -8256,23 +8263,23 @@ let test_owner_preparation_wait_and_explicit_retry ?(generic_failure=false)
     Eio.Promise.resolve release_independent_resolver ();
     Eio.Promise.await independent;
     Eio.Promise.await queued_finished);
-  (match Owner.retry_direct_preparation owner ~operation_id:id
+  (match Keeper_owner.retry_direct_preparation owner ~operation_id:id
       ~expected_revision:(Int64.pred waiting.revision) ~execution_digest:waiting.execution_digest with
    | Error _ -> () | Ok _ -> fail "stale retry was admitted");
   Option.iter Keeper_chat_operation_store.For_testing.fail_next_commit retry_fault;
   if retry_readback_failure then Keeper_chat_operation_store.For_testing.fail_next_preparation_retry_read ();
-  let retried = Owner.retry_direct_preparation owner ~operation_id:id
+  let retried = Keeper_owner.retry_direct_preparation owner ~operation_id:id
       ~expected_revision:waiting.revision ~execution_digest:waiting.execution_digest in
   (match retry_fault,retry_readback_failure,retried with
    | Some Keeper_chat_operation_store.For_testing.Fail_before_commit, _, Error _ ->
      check bool "retry rollback keeps exact wait" true
-       (Owner.direct_preparation_wait owner ~operation_id:id |> owner_ok = Some waiting);
-     Owner.wake_operation_drain owner |> owner_ok;
+       (Keeper_owner.direct_preparation_wait owner ~operation_id:id |> owner_ok = Some waiting);
+     Keeper_owner.wake_operation_drain owner |> owner_ok;
      check_original owner;
      check int "retry rollback cannot dispatch" 2 !attempts;
-     Owner.retry_direct_preparation owner ~operation_id:id
+     Keeper_owner.retry_direct_preparation owner ~operation_id:id
        ~expected_revision:waiting.revision ~execution_digest:waiting.execution_digest |> owner_ok |> ignore
-   | Some Keeper_chat_operation_store.For_testing.Fail_after_commit, true, Error (Owner.Store_unavailable _ as error) ->
+   | Some Keeper_chat_operation_store.For_testing.Fail_after_commit, true, Error (Keeper_owner_error.Store_unavailable _ as error) ->
      check bool "public store failure preserves unknown acceptance" true
        (Keeper_chat_public_error.pre_acceptance
          (Keeper_chat_public_error.of_command_error (Owner_registry.Command_rejected error))
@@ -8280,21 +8287,21 @@ let test_owner_preparation_wait_and_explicit_retry ?(generic_failure=false)
      check int "unconfirmed response did not start another child" 2 !attempts;
      check_original owner;
      check bool "the committed retry exposes no second preparation wait" true
-       (Option.is_none (Owner.direct_preparation_wait owner ~operation_id:id |> owner_ok));
-     (match Owner.retry_direct_preparation owner ~operation_id:id
+       (Option.is_none (Keeper_owner.direct_preparation_wait owner ~operation_id:id |> owner_ok));
+     (match Keeper_owner.retry_direct_preparation owner ~operation_id:id
          ~expected_revision:waiting.revision ~execution_digest:waiting.execution_digest with
       | Error _ -> () | Ok _ -> fail "uncertainty authorized a fresh stale retry");
-     Owner.wake_operation_drain owner |> owner_ok
+     Keeper_owner.wake_operation_drain owner |> owner_ok
    | _,_,result -> result |> owner_ok |> ignore);
   if holds_slot_through_retry then Eio.Promise.resolve release_independent_resolver ();
   Eio.Promise.await independent;
   Eio.Promise.await queued_finished;
   Eio.Promise.await finished;
   check int "explicit retry runs original operation exactly once" 3 !attempts;
-  let terminal = Owner.exact_operation owner id |> owner_ok |> Option.get in
+  let terminal = Keeper_owner.exact_operation owner id |> owner_ok |> Option.get in
   check bool "successful continuation releases original input" true (Option.is_none terminal.input);
   check string "original operation completes" "succeeded" (Chat_operation.state_to_string terminal.state);
-  Owner.begin_stopping owner |> owner_ok |> ignore)
+  Keeper_owner.begin_stopping owner |> owner_ok |> ignore)
 ;;
 
 (* A task that ended its turn on a background request is not claimed until the
@@ -8327,21 +8334,21 @@ let test_owner_receipt_wait_holds_the_claim_until_the_receipt_arrives () =
       incr attempts;
       match !attempts with
       | 1 ->
-        Owner.defer_direct_checkpoint ~receipt_waits:[wait] owner ~operation_id:id
+        Keeper_owner.defer_direct_checkpoint ~receipt_waits:[wait] owner ~operation_id:id
           ~execution_digest:operation.execution_digest ~checkpoint |> owner_ok |> ignore;
         Eio.Promise.resolve deferred_resolver ();
-        Owner.Operation_deferred
+        Keeper_operation_runner.Operation_deferred
       | 2 ->
-        Owner.resume_direct_checkpoint owner ~operation_id:id ~observed:checkpoint |> owner_ok;
-        Owner.enter_direct_preparation owner ~operation_id:id
+        Keeper_owner.resume_direct_checkpoint owner ~operation_id:id ~observed:checkpoint |> owner_ok;
+        Keeper_owner.enter_direct_preparation owner ~operation_id:id
           ~execution_digest:operation.execution_digest |> owner_ok;
-        Owner.Operation_succeeded {outcome_ref="resumed after its receipt"}
+        Keeper_operation_runner.Operation_succeeded {outcome_ref="resumed after its receipt"}
       | _ -> fail "the waiting task was claimed again")
-    else Owner.Operation_succeeded {outcome_ref="independent finished"} in
+    else Keeper_operation_runner.Operation_succeeded {outcome_ref="independent finished"} in
   let path = Filename.temp_file "keeper-owner-receipt-wait-" ".sqlite3" in
   Unix.unlink path;
   Eio.Switch.on_release sw (fun () -> if Sys.file_exists path then Unix.unlink path);
-  let owner = Owner.start ~base_path:(Filename.dirname path) ~sw
+  let owner = Keeper_owner.start ~base_path:(Filename.dirname path) ~sw
       ~store:{replace=(fun _ -> Ok ());remove=(fun _ -> Ok ())}
       ~operation_store_path:path ~session_root:(Filename.concat (Filename.dirname path) "traces")
       ~now:(fun () -> 42.) ~keeper_name:"receipt-wait-owner"
@@ -8355,32 +8362,32 @@ let test_owner_receipt_wait_holds_the_claim_until_the_receipt_arrives () =
             Eio.Promise.resolve independent_resolver ()
           | Some _ | None -> ()); on_interrupted_by_restart = noop_interrupted_by_restart; on_queued_operation_cancelled = noop_queued_operation_cancelled}) |> owner_ok in
   Eio.Promise.resolve owner_resolver owner;
-  Owner.submit_operation owner ~operation_id:id ~source:operation_source ~input |> owner_ok |> ignore;
+  Keeper_owner.submit_operation owner ~operation_id:id ~source:operation_source ~input |> owner_ok |> ignore;
   Eio.Promise.await deferred;
-  Owner.wake_operation_drain owner |> owner_ok;
-  Owner.submit_operation owner ~operation_id:other ~source:operation_source
+  Keeper_owner.wake_operation_drain owner |> owner_ok;
+  Keeper_owner.submit_operation owner ~operation_id:other ~source:operation_source
     ~input:(operation_input "Independent steering") |> owner_ok |> ignore;
   Eio.Promise.await independent;
   check int "the slot freed and the drain woke, but the waiting task was not claimed" 1 !attempts;
-  let unrelated = Owner.receipt_arrived owner ~request_id:"request-unrelated"
+  let unrelated = Keeper_owner.receipt_arrived owner ~request_id:"request-unrelated"
       ~resolution:Keeper_semantic_execution.Receipt_in_outbox |> owner_ok in
   check bool "a notice for another request finds no owner" true
-    (unrelated = Keeper_chat_operation_store.Receipt_without_owner);
-  Owner.wake_operation_drain owner |> owner_ok;
+    (unrelated = Keeper_chat_receipts.Receipt_without_owner);
+  Keeper_owner.wake_operation_drain owner |> owner_ok;
   check int "and starts nothing" 1 !attempts;
-  let arrived = Owner.receipt_arrived owner ~request_id
+  let arrived = Keeper_owner.receipt_arrived owner ~request_id
       ~resolution:Keeper_semantic_execution.Receipt_in_outbox |> owner_ok in
   check bool "the notice for its request resolves the entry" true
-    (arrived = Keeper_chat_operation_store.Receipt_resolved);
+    (arrived = Keeper_chat_receipts.Receipt_resolved);
   Eio.Promise.await finished;
   check int "the Owner claimed the task once after the receipt arrived" 2 !attempts;
-  let terminal = Owner.exact_operation owner id |> owner_ok |> Option.get in
+  let terminal = Keeper_owner.exact_operation owner id |> owner_ok |> Option.get in
   check string "the task completes" "succeeded" (Chat_operation.state_to_string terminal.state);
-  let late = Owner.receipt_arrived owner ~request_id
+  let late = Keeper_owner.receipt_arrived owner ~request_id
       ~resolution:Keeper_semantic_execution.Receipt_in_outbox |> owner_ok in
   check bool "a notice after the task ended finds no owner" true
-    (late = Keeper_chat_operation_store.Receipt_without_owner);
-  Owner.begin_stopping owner |> owner_ok |> ignore
+    (late = Keeper_chat_receipts.Receipt_without_owner);
+  Keeper_owner.begin_stopping owner |> owner_ok |> ignore
 ;;
 
 (* #53995: An uncaught exception inside one Keeper's owner or turn child fiber
@@ -8395,7 +8402,7 @@ let test_per_keeper_bulkhead_isolates_uncaught_fault () =
   Eio.Switch.run (fun pool_sw ->
     let faulty =
       owner_ok
-        (Owner.start_supervised
+        (Keeper_owner.start_supervised
            ~on_bulkhead_fault:(fun owner exn ->
              Eio.Promise.resolve mark_faulted (owner, exn))
            ~sw:pool_sw
@@ -8413,7 +8420,7 @@ let test_per_keeper_bulkhead_isolates_uncaught_fault () =
     in
     let sibling =
       owner_ok
-        (Owner.start_supervised
+        (Keeper_owner.start_supervised
            ~on_bulkhead_fault:(fun _owner exn ->
              failf "sibling bulkhead unexpectedly faulted: %s" (Printexc.to_string exn))
            ~sw:pool_sw
@@ -8426,9 +8433,9 @@ let test_per_keeper_bulkhead_isolates_uncaught_fault () =
            ~keeper_name:"sibling-keeper"
            ~initial_meta:(Some (make_meta "sibling-keeper")))
     in
-    (match Owner.apply_meta faulty (assign_task "trigger-crash") with
-     | Error Owner.Owner_closed -> ()
-     | Error other -> failf "expected Owner_closed after bulkhead fault, got %s" (Owner.error_to_string other)
+    (match Keeper_owner.apply_meta faulty (assign_task "trigger-crash") with
+     | Error Keeper_owner_error.Owner_closed -> ()
+     | Error other -> failf "expected Owner_closed after bulkhead fault, got %s" (Keeper_owner_error.error_to_string other)
      | Ok _ -> fail "faulty keeper unexpectedly succeeded");
     let faulted_owner, caught = Eio.Promise.await faulty_faulted in
     check bool "bulkhead observer received the exact faulted owner" true
@@ -8436,11 +8443,11 @@ let test_per_keeper_bulkhead_isolates_uncaught_fault () =
     check bool "bulkhead observer saw the exact uncaught exception" true
       (caught = Simulated_keeper_crash);
     let sibling_meta =
-      owner_ok (Owner.apply_meta sibling (assign_task "sibling-survives"))
+      owner_ok (Keeper_owner.apply_meta sibling (assign_task "sibling-survives"))
     in
     check bool "sibling keeper remains healthy on the same pool switch" true
       (holds_fixture_task (Option.get sibling_meta));
-    Owner.begin_stopping sibling |> owner_ok |> ignore)
+    Keeper_owner.begin_stopping sibling |> owner_ok |> ignore)
 ;;
 
 (* Registry-level bulkhead quarantine: quarantining a faulted owner removes only
@@ -8683,12 +8690,12 @@ let test_registry_startup_failure_never_poisons_mutex_and_unavailable_recovers (
          | None -> fail "record_failed_operations hook did not run"
          | Some ghost ->
            check bool "started owner marked stopping after record_failed_operations exn" true
-             (Owner.projection ghost).Keeper_owner_reducer.stopping;
-           (match Owner.run_autonomous_turn ghost (fun () -> ()) with
-            | Error Owner.Owner_stopping -> ()
+             (Keeper_owner.projection ghost).Keeper_owner_reducer.stopping;
+           (match Keeper_owner.run_autonomous_turn ghost (fun () -> ()) with
+            | Error Keeper_owner_error.Owner_stopping -> ()
             | Error err ->
               fail ("expected Owner_stopping after record_failed_operations exn, got "
-                    ^ Owner.error_to_string err)
+                    ^ Keeper_owner_error.error_to_string err)
             | Ok _ -> fail "started owner leaked alive on pool.sw after exception"));
         (match Owner_registry.For_testing.ensure_in_pool ~base_path rec_fail_meta with
          | Ok _ -> ()
@@ -8718,12 +8725,12 @@ let test_registry_startup_failure_never_poisons_mutex_and_unavailable_recovers (
          | None -> fail "record_failed_operations cancel hook did not run"
          | Some ghost ->
            check bool "started owner marked stopping after record_failed_operations cancel" true
-             (Owner.projection ghost).Keeper_owner_reducer.stopping;
-           (match Owner.run_autonomous_turn ghost (fun () -> ()) with
-            | Error Owner.Owner_stopping -> ()
+             (Keeper_owner.projection ghost).Keeper_owner_reducer.stopping;
+           (match Keeper_owner.run_autonomous_turn ghost (fun () -> ()) with
+            | Error Keeper_owner_error.Owner_stopping -> ()
             | Error err ->
               fail ("expected Owner_stopping after record_failed_operations cancel, got "
-                    ^ Owner.error_to_string err)
+                    ^ Keeper_owner_error.error_to_string err)
             | Ok _ -> fail "started owner leaked alive on pool.sw after cancellation"));
         (match Owner_registry.For_testing.ensure_in_pool ~base_path rec_cancel_meta with
          | Ok _ -> ()

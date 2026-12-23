@@ -8,7 +8,7 @@
 type runtime_sync =
   | Lane_restarted
       (** The lane was stopped and started again on the updated meta. *)
-  | Deferred_until_turn_end of Keeper_owner.turn_in_flight
+  | Deferred_until_turn_end of Keeper_turn_slot.turn_in_flight
       (** A turn held the keeper's slot, so the lane was left running. The
           owner already carries the published profile: the turn in flight
           finishes on the meta it was admitted with and the next admitted
@@ -118,7 +118,7 @@ val config_revision_conflict_code : string
     only sees JSON.) *)
 
 type lane_swap_refusal =
-  | Swap_turn_in_flight of Keeper_owner.turn_in_flight
+  | Swap_turn_in_flight of Keeper_turn_slot.turn_in_flight
       (** A turn holds the slot; the lane was not touched. *)
   | Swap_failed of Keeper_types_profile.tool_result
       (** The shutdown reservation itself failed. *)

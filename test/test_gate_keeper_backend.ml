@@ -22,7 +22,7 @@ let stream_payload_exn
       ?(channel_user_id = "")
       ?(channel_user_name = "")
       ?(channel_workspace_id = "")
-      ?(sender = Server_routes_http_keeper_stream.Route_speaker)
+      ?(sender = Server_keeper_chat_request.Route_speaker)
       ~name
       ~message
       ()
@@ -44,7 +44,7 @@ let stream_payload_exn
     | Error error ->
       fail (Keeper_invocation_contract.request_error_to_string error)
   in
-  { Server_routes_http_keeper_stream.name = name
+  { Server_keeper_chat_request.name = name
   ; request_id =
       (match Keeper_owner.Chat_operation.Operation_id.of_string "kmsg-gate-test" with
        | Ok operation_id -> operation_id
@@ -60,7 +60,7 @@ let stream_payload_exn
   ; sender
   ; attachments
   ; direct_message
-  ; admission_intent = Server_routes_http_keeper_stream.Queue_only
+  ; admission_intent = Server_keeper_chat_request.Queue_only
   ; since_seq = Server_keeper_chat_replay.Whole_turn
   }
 
@@ -349,7 +349,7 @@ let test_parse_keeper_chat_stream_request_accepts_connector_context () =
   let body =
     {|{"request_id":"kmsg-connector","name":"luna","message":"hello","channel":"discord","channel_user_id":"user-42","channel_user_name":"Alice","channel_workspace_id":"workspace-9"}|}
   in
-  match Server_routes_http_keeper_stream.parse_keeper_chat_stream_request ~media_store:test_media_store body with
+  match Server_keeper_chat_request.parse_keeper_chat_stream_request ~media_store:test_media_store body with
   | Ok payload ->
       check string "channel" "discord" payload.channel;
       check string "user id" "user-42" payload.channel_user_id;
@@ -377,7 +377,7 @@ let test_chat_input_preserves_text_whitespace () =
   in
   List.iter
     (fun body ->
-       match Server_routes_http_keeper_stream.parse_keeper_chat_stream_request ~media_store:test_media_store body with
+       match Server_keeper_chat_request.parse_keeper_chat_stream_request ~media_store:test_media_store body with
        | Error detail -> fail detail
        | Ok payload ->
            check string "chat message retained" text payload.message;
@@ -402,7 +402,7 @@ let test_chat_input_preserves_text_whitespace () =
 
 let test_blank_chat_input_still_rejected () =
   let body = {|{"request_id":"kmsg-blank","name":"luna","message":"  \n\t "}|} in
-  (match Server_routes_http_keeper_stream.parse_keeper_chat_stream_request ~media_store:test_media_store body with
+  (match Server_keeper_chat_request.parse_keeper_chat_stream_request ~media_store:test_media_store body with
    | Error _ -> ()
    | Ok _ -> fail "blank message without media should be rejected");
   match Keeper_multimodal_input.parse_user_blocks
@@ -412,7 +412,7 @@ let test_blank_chat_input_still_rejected () =
 
 let test_parse_keeper_chat_stream_request_rejects_unknown_field () =
   let body = {|{"request_id":"kmsg-unknown","name":"luna","message":"hello","unexpected":true}|} in
-  match Server_routes_http_keeper_stream.parse_keeper_chat_stream_request ~media_store:test_media_store body with
+  match Server_keeper_chat_request.parse_keeper_chat_stream_request ~media_store:test_media_store body with
   | Ok _ -> fail "expected an undeclared field to be rejected"
   | Error err ->
     check bool "unknown field is named" true (string_contains err "unexpected")
@@ -420,14 +420,14 @@ let test_parse_keeper_chat_stream_request_rejects_unknown_field () =
 
 let test_parse_keeper_chat_stream_request_requires_request_id () =
   let body = {|{"name":"luna","message":"hello"}|} in
-  match Server_routes_http_keeper_stream.parse_keeper_chat_stream_request ~media_store:test_media_store body with
+  match Server_keeper_chat_request.parse_keeper_chat_stream_request ~media_store:test_media_store body with
   | Ok _ -> fail "expected request_id to be required"
   | Error err -> check string "missing id error" "request_id is required" err
 ;;
 
 let test_parse_keeper_chat_stream_request_rejects_duplicate_field () =
   let body = {|{"request_id":"kmsg-duplicate","name":"luna","name":"other","message":"hello"}|} in
-  match Server_routes_http_keeper_stream.parse_keeper_chat_stream_request ~media_store:test_media_store body with
+  match Server_keeper_chat_request.parse_keeper_chat_stream_request ~media_store:test_media_store body with
   | Ok _ -> fail "expected duplicate fields to be rejected"
   | Error err ->
     check string "duplicate field error"
@@ -436,7 +436,7 @@ let test_parse_keeper_chat_stream_request_rejects_duplicate_field () =
 
 let test_parse_keeper_chat_stream_request_rejects_wrong_field_type () =
   let body = {|{"request_id":"kmsg-type","name":"luna","message":"hello","channel":42}|} in
-  match Server_routes_http_keeper_stream.parse_keeper_chat_stream_request ~media_store:test_media_store body with
+  match Server_keeper_chat_request.parse_keeper_chat_stream_request ~media_store:test_media_store body with
   | Ok _ -> fail "expected wrong field type to be rejected"
   | Error err -> check string "wrong type error" "channel must be a string" err
 ;;
@@ -445,7 +445,7 @@ let test_parse_keeper_chat_stream_request_rejects_partial_connector_context () =
   let body =
     {|{"request_id":"kmsg-partial","name":"luna","message":"hello","channel":"discord"}|}
   in
-  match Server_routes_http_keeper_stream.parse_keeper_chat_stream_request ~media_store:test_media_store body with
+  match Server_keeper_chat_request.parse_keeper_chat_stream_request ~media_store:test_media_store body with
   | Ok _ -> fail "expected partial connector context to be rejected"
   | Error err ->
       check string "validation message"
@@ -456,7 +456,7 @@ let test_parse_keeper_chat_stream_request_accepts_copilot_context () =
   let body =
     {|{"request_id":"kmsg-copilot","name":"luna","message":"hello","channel":"copilot","channel_workspace_id":"session-7","turn_instructions":"focus on overview"}|}
   in
-  match Server_routes_http_keeper_stream.parse_keeper_chat_stream_request ~media_store:test_media_store body with
+  match Server_keeper_chat_request.parse_keeper_chat_stream_request ~media_store:test_media_store body with
   | Ok payload ->
       check string "channel" "copilot" payload.channel;
       check string "workspace id" "session-7" payload.channel_workspace_id;
@@ -469,7 +469,7 @@ let test_parse_keeper_chat_stream_request_formats_surface_context () =
   let body =
     {|{"request_id":"kmsg-surface","name":"luna","message":"hello","channel":"copilot","channel_workspace_id":"session-7","surface_context":{"label":"Overview","route":"/overview","scene":"fleet view","fields":[{"k":"run","v":"2/5"},{"k":"alert","v":"1"}]}}|}
   in
-  match Server_routes_http_keeper_stream.parse_keeper_chat_stream_request ~media_store:test_media_store body with
+  match Server_keeper_chat_request.parse_keeper_chat_stream_request ~media_store:test_media_store body with
   | Ok payload ->
       check string "channel" "copilot" payload.channel;
       check (option string) "turn instructions" None payload.turn_instructions;
@@ -480,12 +480,12 @@ let test_parse_keeper_chat_stream_request_accepts_attachment_only_user_blocks ()
   let body =
     {|{"request_id":"kmsg-attachment","name":"luna","message":"","attachments":[{"id":"att-img","type":"image","name":"screen.png","size":1024,"mime_type":"image/png","data":"data:image/png;base64,YWJjMTIz"}],"user_blocks":[{"type":"image","attachment_id":"att-img","name":"screen.png","mime_type":"image/png","size":1024}]}|}
   in
-  match Server_routes_http_keeper_stream.parse_keeper_chat_stream_request ~media_store:test_media_store body with
+  match Server_keeper_chat_request.parse_keeper_chat_stream_request ~media_store:test_media_store body with
   | Ok payload -> (
       check string "fallback message" "[image attached: screen.png]" payload.message;
       check int "attachment preserved" 1 (List.length payload.attachments);
       match payload.user_blocks with
-      | [ Server_routes_http_keeper_stream.User_image (Attached media) ] ->
+      | [ Server_keeper_chat_request.User_image (Attached media) ] ->
           check string "attachment id" "att-img" media.attachment_id;
           check string "mime type" "image/png" media.mime_type;
           check (option int) "size" (Some 1024) media.size
@@ -496,7 +496,7 @@ let test_parse_keeper_chat_stream_request_rejects_unknown_user_block_type () =
   let body =
     {|{"request_id":"kmsg-block","name":"luna","message":"hello","user_blocks":[{"type":"tool_result","text":"nope"}]}|}
   in
-  match Server_routes_http_keeper_stream.parse_keeper_chat_stream_request ~media_store:test_media_store body with
+  match Server_keeper_chat_request.parse_keeper_chat_stream_request ~media_store:test_media_store body with
   | Ok _ -> fail "expected unknown user block type to be rejected"
   | Error err ->
       check string "validation message"
@@ -511,7 +511,7 @@ let test_parse_keeper_chat_stream_request_rejects_duplicate_attachment_id () =
   let body =
     {|{"request_id":"kmsg-dup-id","name":"luna","message":"compare these","attachments":[{"id":"att-img","type":"image","name":"one.png","size":1,"mime_type":"image/png","data":"abc"},{"id":"att-img","type":"image","name":"two.png","size":1,"mime_type":"image/png","data":"def"}],"user_blocks":[{"type":"image","attachment_id":"att-img","name":"one.png","mime_type":"image/png","size":1}]}|}
   in
-  match Server_routes_http_keeper_stream.parse_keeper_chat_stream_request ~media_store:test_media_store body with
+  match Server_keeper_chat_request.parse_keeper_chat_stream_request ~media_store:test_media_store body with
   | Ok _ -> fail "expected a duplicate attachment id to be rejected"
   | Error err ->
       check bool "duplicated id is named" true
@@ -524,11 +524,11 @@ let test_parse_keeper_chat_stream_request_rejects_orphan_attachment () =
   let body =
     {|{"request_id":"kmsg-orphan","name":"luna","message":"look at this","attachments":[{"id":"att-img","type":"image","name":"screen.png","size":1024,"mime_type":"image/png","data":"data:image/png;base64,YWJjMTIz"}]}|}
   in
-  match Server_routes_http_keeper_stream.parse_keeper_chat_stream_request ~media_store:test_media_store body with
+  match Server_keeper_chat_request.parse_keeper_chat_stream_request ~media_store:test_media_store body with
   | Error err -> fail ("expected unreferenced attachment to synthesize media block: " ^ err)
   | Ok payload -> (
       match payload.user_blocks with
-      | [ Server_routes_http_keeper_stream.User_image (Attached media) ] ->
+      | [ Server_keeper_chat_request.User_image (Attached media) ] ->
           check string "synthesized attachment id" "att-img" media.attachment_id;
           check string "synthesized mime type" "image/png" media.mime_type
       | _ -> fail "expected one synthesized image user block")
@@ -538,12 +538,12 @@ let test_parse_keeper_chat_stream_request_rejects_orphan_attachment_with_empty_u
   let body =
     {|{"request_id":"kmsg-orphan-empty","name":"luna","message":"look at this","attachments":[{"id":"att-img","type":"image","name":"screen.png","size":1024,"mime_type":"image/png","data":"data:image/png;base64,YWJjMTIz"}],"user_blocks":[{"type":"text","text":"look at this"}]}|}
   in
-  match Server_routes_http_keeper_stream.parse_keeper_chat_stream_request ~media_store:test_media_store body with
+  match Server_keeper_chat_request.parse_keeper_chat_stream_request ~media_store:test_media_store body with
   | Error err -> fail ("expected unreferenced attachment alongside text block to synthesize: " ^ err)
   | Ok payload -> (
       match payload.user_blocks with
-      | [ Server_routes_http_keeper_stream.User_text "look at this"
-        ; Server_routes_http_keeper_stream.User_image (Attached media) ] ->
+      | [ Server_keeper_chat_request.User_text "look at this"
+        ; Server_keeper_chat_request.User_image (Attached media) ] ->
           check string "synthesized attachment id" "att-img" media.attachment_id
       | _ -> fail "expected text block followed by synthesized image block")
 
@@ -551,12 +551,12 @@ let test_parse_keeper_chat_stream_request_names_every_orphan_attachment () =
   let body =
     {|{"request_id":"kmsg-orphans","name":"luna","message":"hello","attachments":[{"id":"att-one","type":"image","name":"one.png","size":1,"mime_type":"image/png","data":"YWJj"},{"id":"att-two","type":"image","name":"two.png","size":1,"mime_type":"image/png","data":"ZGVm"}],"user_blocks":[{"type":"image","attachment_id":"att-two","name":"two.png","mime_type":"image/png","size":1}]}|}
   in
-  match Server_routes_http_keeper_stream.parse_keeper_chat_stream_request ~media_store:test_media_store body with
+  match Server_keeper_chat_request.parse_keeper_chat_stream_request ~media_store:test_media_store body with
   | Error err -> fail ("expected missing attachment to be appended without duplicating referenced one: " ^ err)
   | Ok payload -> (
       match payload.user_blocks with
-      | [ Server_routes_http_keeper_stream.User_image (Attached first)
-        ; Server_routes_http_keeper_stream.User_image (Attached second) ] ->
+      | [ Server_keeper_chat_request.User_image (Attached first)
+        ; Server_keeper_chat_request.User_image (Attached second) ] ->
           check string "explicitly referenced block stays first" "att-two" first.attachment_id;
           check string "unreferenced attachment synthesized after" "att-one" second.attachment_id
       | _ -> fail "expected two image blocks in order [att-two; att-one]")
@@ -565,7 +565,7 @@ let test_parse_keeper_chat_stream_request_accepts_duplicate_attachment_reference
   let body =
     {|{"request_id":"kmsg-dup-ref","name":"luna","message":"compare these","attachments":[{"id":"att-img","type":"image","name":"screen.png","size":1024,"mime_type":"image/png","data":"data:image/png;base64,YWJjMTIz"}],"user_blocks":[{"type":"image","attachment_id":"att-img","name":"screen.png","mime_type":"image/png","size":1024},{"type":"image","attachment_id":"att-img","name":"screen.png","mime_type":"image/png","size":1024}]}|}
   in
-  match Server_routes_http_keeper_stream.parse_keeper_chat_stream_request ~media_store:test_media_store body with
+  match Server_keeper_chat_request.parse_keeper_chat_stream_request ~media_store:test_media_store body with
   | Ok payload ->
       check int "attachment preserved" 1 (List.length payload.attachments);
       check int "both references kept" 2 (List.length payload.user_blocks)
@@ -575,7 +575,7 @@ let test_parse_keeper_chat_stream_request_accepts_request_without_attachments ()
   let body =
     {|{"request_id":"kmsg-plain","name":"luna","message":"hello"}|}
   in
-  match Server_routes_http_keeper_stream.parse_keeper_chat_stream_request ~media_store:test_media_store body with
+  match Server_keeper_chat_request.parse_keeper_chat_stream_request ~media_store:test_media_store body with
   | Ok payload ->
       check int "no attachments" 0 (List.length payload.attachments);
       check int "no user blocks" 0 (List.length payload.user_blocks)
@@ -2887,7 +2887,7 @@ let test_keeper_stream_journal_and_bus_redact_a_secret_split_across_deltas () =
         ; MessageStop
         ]
     in
-    let (_ : Server_routes_http_keeper_stream.keeper_stream_bridge_state) =
+    let (_ : Server_keeper_chat_turn.keeper_stream_bridge_state) =
       publish_stream_events bridge_state
         (Keeper_stream_text_redaction.Scoped.flush stream_text)
     in
@@ -4060,7 +4060,7 @@ let test_canonical_reply_payload_keeps_empty_typed_reply () =
   with
   | Error error ->
     fail
-      (Server_routes_http_keeper_stream.canonical_reply_payload_error_to_string
+      (Server_keeper_chat_reply.canonical_reply_payload_error_to_string
          error)
   | Ok canonical ->
     check string "empty reply stays empty" "" canonical.visible_reply;
@@ -4069,7 +4069,9 @@ let test_canonical_reply_payload_keeps_empty_typed_reply () =
          Keeper_turn_outcome.Visible_reply)
 
 let test_continuation_preserves_completed_delivery_without_completing_operation () =
-  let module Stream = Server_routes_http_keeper_stream in
+  let module Server_keeper_chat_reply = Server_keeper_chat_reply in
+  let module Server_keeper_chat_turn = Server_keeper_chat_turn in
+  let module Server_routes_http_keeper_stream = Server_routes_http_keeper_stream in
   let turn_ref = Ids.Turn_ref.make ~trace_id:"continuation-with-delivery" ~absolute_turn:2 in
   let receipt = `Assoc ["kind", `String "dashboard"] in
   let payload = `Assoc
@@ -4078,10 +4080,10 @@ let test_continuation_preserves_completed_delivery_without_completing_operation 
         `String (Keeper_turn_outcome.to_label Keeper_turn_outcome.Continuation_checkpoint)
       ; Keeper_turn_outcome.turn_ref_wire_key, Ids.Turn_ref.to_yojson turn_ref
       ; Keeper_surface_post.delivery_target_wire_key, receipt ] in
-  let canonical = match Stream.For_testing.canonical_reply_payload_of_body
+  let canonical = match Server_routes_http_keeper_stream.For_testing.canonical_reply_payload_of_body
       ~redact_text:Fun.id (Yojson.Safe.to_string payload) with
     | Ok value -> value
-    | Error error -> fail (Stream.canonical_reply_payload_error_to_string error) in
+    | Error error -> fail (Server_keeper_chat_reply.canonical_reply_payload_error_to_string error) in
   check bool "delivery evidence does not replace continuation outcome" true
     (canonical.turn_outcome = Keeper_turn_outcome.Continuation_checkpoint);
   check bool "completed surface post remains available to event projection" true
@@ -4090,23 +4092,23 @@ let test_continuation_preserves_completed_delivery_without_completing_operation 
   check bool "polling retains completed delivery evidence" true
     (Yojson.Safe.Util.member Keeper_surface_post.delivery_target_wire_key polled = receipt);
   check bool "continuation remains a valid direct reply" true
-    (Stream.For_testing.direct_reply_terminal_error
+    (Server_routes_http_keeper_stream.For_testing.direct_reply_terminal_error
        (Some canonical.payload_json) canonical.visible_reply = None);
   let checkpoint : Keeper_semantic_execution.official_client_checkpoint =
     { client_kind = Codex; runtime_id = "codex.test"; session_id = "original-thread";
       turn_id = "yielded-turn"; tool_surface_sha256 = String.make 64 'a';
       frame = Keeper_repetition_snapshot.empty } in
-  let execution = Stream.For_testing.operation_execution_of_outcome
+  let execution = Server_routes_http_keeper_stream.For_testing.operation_execution_of_outcome
       ~failure_issue:None
       ~operation_state:(fun () -> Ok Keeper_chat_operation.Queued)
       ~pending_continuation:(fun () -> Ok (Some
         (Keeper_direct_gate_continuation.Bound_official_client checkpoint)))
-      ~outcome:(Some (Stream.Delivered {outcome_ref=Ids.Turn_ref.to_string turn_ref}))
+      ~outcome:(Some (Server_keeper_chat_turn.Delivered {outcome_ref=Ids.Turn_ref.to_string turn_ref}))
       ~delivery:(Ok ()) in
   match execution with
-  | Keeper_owner.Operation_deferred -> ()
-  | Keeper_owner.Operation_succeeded _ -> fail "surface delivery completed unfinished operation"
-  | Keeper_owner.Operation_failed _ -> fail "valid continuation delivery became failure"
+  | Keeper_operation_runner.Operation_deferred -> ()
+  | Keeper_operation_runner.Operation_succeeded _ -> fail "surface delivery completed unfinished operation"
+  | Keeper_operation_runner.Operation_failed _ -> fail "valid continuation delivery became failure"
 
 let test_canonical_reply_payload_redacts_reply_and_preserves_evidence () =
   let turn_ref =
@@ -4142,7 +4144,7 @@ let test_canonical_reply_payload_redacts_reply_and_preserves_evidence () =
   with
   | Error error ->
     fail
-      (Server_routes_http_keeper_stream.canonical_reply_payload_error_to_string
+      (Server_keeper_chat_reply.canonical_reply_payload_error_to_string
          error)
   | Ok canonical ->
     check string "visible reply is redacted without changing whitespace"
@@ -4153,7 +4155,7 @@ let test_canonical_reply_payload_redacts_reply_and_preserves_evidence () =
       (json_string_field "reply" (Some (Yojson.Safe.from_string canonical.poll_body)));
     check string "stream chunk reassembly keeps the same redacted text"
       canonical.visible_reply
-      (String.concat "" (Server_routes_http_keeper_stream.split_keeper_reply_chunks
+      (String.concat "" (Server_keeper_chat_reply.split_keeper_reply_chunks
          canonical.visible_reply));
     check bool "turn_ref identity is preserved" true
       (Ids.Turn_ref.equal turn_ref canonical.turn_ref);
@@ -4182,33 +4184,33 @@ let test_canonical_reply_payload_rejects_noncanonical_success_bodies () =
     | Error error when accepts error -> ()
     | Error error ->
       failf "%s: unexpected error %s" label
-        (Server_routes_http_keeper_stream.canonical_reply_payload_error_to_string
+        (Server_keeper_chat_reply.canonical_reply_payload_error_to_string
            error)
     | Ok _ -> failf "%s: malformed success body was accepted" label
   in
   assert_error "invalid JSON"
     (function
-      | Server_routes_http_keeper_stream.Malformed_reply_json _ -> true
+      | Server_keeper_chat_reply.Malformed_reply_json _ -> true
       | _ -> false)
     "not-json";
   assert_error "non-object JSON"
     (function
-      | Server_routes_http_keeper_stream.Reply_payload_not_object -> true
+      | Server_keeper_chat_reply.Reply_payload_not_object -> true
       | _ -> false)
     {|"raw text"|};
   assert_error "duplicate reply field"
     (function
-      | Server_routes_http_keeper_stream.Duplicate_payload_field "reply" -> true
+      | Server_keeper_chat_reply.Duplicate_payload_field "reply" -> true
       | _ -> false)
     {|{"reply":"a","reply":"b","turn_outcome":"visible_reply","turn_ref":"trace#1"}|};
   assert_error "unknown outcome"
     (function
-      | Server_routes_http_keeper_stream.Unknown_turn_outcome -> true
+      | Server_keeper_chat_reply.Unknown_turn_outcome -> true
       | _ -> false)
     {|{"reply":"ok","turn_outcome":"guessed","turn_ref":"trace#1"}|};
   assert_error "invalid turn ref"
     (function
-      | Server_routes_http_keeper_stream.Invalid_turn_ref -> true
+      | Server_keeper_chat_reply.Invalid_turn_ref -> true
       | _ -> false)
     {|{"reply":"ok","turn_outcome":"visible_reply","turn_ref":"invalid"}|}
 
@@ -4318,7 +4320,7 @@ let canonical_empty_reply_for_outcome outcome =
   | Ok canonical -> canonical
   | Error error ->
     fail
-      (Server_routes_http_keeper_stream.canonical_reply_payload_error_to_string
+      (Server_keeper_chat_reply.canonical_reply_payload_error_to_string
          error)
 
 let test_redacted_reply_rewrite_preserves_typed_no_visible_outcome () =
@@ -4664,7 +4666,7 @@ let test_chat_speaker_of_request_sender_keeper_is_keeper () =
   in
   let payload =
     stream_payload_exn ~name:"luna" ~message:"please review" ~channel:"agent"
-      ~sender:(Server_routes_http_keeper_stream.Sender_keeper keeper_id) ()
+      ~sender:(Server_keeper_chat_request.Sender_keeper keeper_id) ()
   in
   let speaker = Server_routes_http_keeper_stream.For_testing.chat_speaker_of_request payload in
   check (option string) "keeper speaker id" (Some "masc-the-leader") speaker.speaker_id;
@@ -4686,7 +4688,7 @@ let test_chat_speaker_of_request_agent_channel_without_sender_is_owner () =
 let test_chat_speaker_of_request_agent_session_is_agent_session () =
   let payload =
     stream_payload_exn ~name:"luna" ~message:"please review" ~channel:"agent"
-      ~sender:(Server_routes_http_keeper_stream.Agent_session "codex-session") ()
+      ~sender:(Server_keeper_chat_request.Agent_session "codex-session") ()
   in
   let speaker = Server_routes_http_keeper_stream.For_testing.chat_speaker_of_request payload in
   check (option string) "agent session speaker id" (Some "codex-session") speaker.speaker_id;
@@ -4733,18 +4735,18 @@ let test_request_sender_of_source () =
     | Error detail -> fail detail
   in
   let sender ~surface ~sender_keeper =
-    Server_routes_http_keeper_stream.request_sender_of_source
+    Server_keeper_chat_request.request_sender_of_source
       (decoded ~surface ~sender_keeper)
   in
   check bool "agent surface without a sender Keeper is an agent session" true
     (sender ~surface:Surface_ref.Agent ~sender_keeper:None
-     = Server_routes_http_keeper_stream.Agent_session "codex-session");
+     = Server_keeper_chat_request.Agent_session "codex-session");
   check bool "agent surface with a sender Keeper is that Keeper" true
     (sender ~surface:Surface_ref.Agent ~sender_keeper:(Some keeper_id)
-     = Server_routes_http_keeper_stream.Sender_keeper keeper_id);
+     = Server_keeper_chat_request.Sender_keeper keeper_id);
   check bool "dashboard surface is the route's own speaker" true
     (sender ~surface:(Surface_ref.Dashboard { session_id = None }) ~sender_keeper:None
-     = Server_routes_http_keeper_stream.Route_speaker)
+     = Server_keeper_chat_request.Route_speaker)
 
 (* The speaker the turn stamps on its User message comes from
    the same typed request as the chat row's speaker, case for case. *)
@@ -4788,7 +4790,7 @@ let test_input_speaker_of_request_matches_chat_speaker () =
     ; ( "sender keeper"
       , not_slack
       , stream_payload_exn ~name:"luna" ~message:"please review" ~channel:"agent"
-          ~sender:(Server_routes_http_keeper_stream.Sender_keeper keeper_id) ()
+          ~sender:(Server_keeper_chat_request.Sender_keeper keeper_id) ()
       , Keeper_input_speaker.Person (Keeper_input_speaker.Keeper keeper_id) )
     ; ( "agent channel without sender"
       , not_slack
@@ -4797,7 +4799,7 @@ let test_input_speaker_of_request_matches_chat_speaker () =
     ; ( "agent session"
       , not_slack
       , stream_payload_exn ~name:"luna" ~message:"please review" ~channel:"agent"
-          ~sender:(Server_routes_http_keeper_stream.Agent_session "codex-session") ()
+          ~sender:(Server_keeper_chat_request.Agent_session "codex-session") ()
       , Keeper_input_speaker.Person (Keeper_input_speaker.Agent_session "codex-session") )
     ]
   in

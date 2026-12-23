@@ -118,7 +118,7 @@ let standing_of ~now ~credential (group : group) =
       (fun (rt : Runtime_instance.t) ->
          fst
            (Runtime_standing.runtime ~now
-              ~rest_sec:Keeper_turn_driver.rate_limit_rest_sec reading
+              ~rest_sec:Keeper_walk_order.rate_limit_rest_sec reading
               rt.candidate_backpressure))
       group.runtimes
   in

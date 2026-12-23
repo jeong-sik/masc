@@ -21,11 +21,11 @@ let writer_of (who : Auth_gate.authenticated) =
   else None
 ;;
 
-let undelivered_json (cable : Patchbay_runtime.undelivered_cable) =
+let undelivered_json (cable : Patchbay_keeper_delivery.undelivered_cable) =
   `Assoc
-    [ "cable_id", `String cable.Patchbay_runtime.cable_id
-    ; "to", `String (Patchbay_first_class.in_jack_to_string cable.Patchbay_runtime.to_jack)
-    ; "reason", `String (Patchbay_passage.not_delivered_to_string cable.Patchbay_runtime.reason)
+    [ "cable_id", `String cable.Patchbay_keeper_delivery.cable_id
+    ; "to", `String (Patchbay_first_class.in_jack_to_string cable.Patchbay_keeper_delivery.to_jack)
+    ; "reason", `String (Patchbay_passage.not_delivered_to_string cable.Patchbay_keeper_delivery.reason)
     ]
 ;;
 
@@ -35,7 +35,7 @@ let undelivered_json (cable : Patchbay_runtime.undelivered_cable) =
 let patch_json ~base_path ~trusted ~writer (doc : T.patch_doc) =
   let reading = Runtime_account_access.reading_of_trusted trusted in
   let undelivered =
-    Patchbay_runtime.undelivered_cables ~config:(Workspace.default_config base_path) ~reading doc
+    Patchbay_keeper_delivery.undelivered_cables ~config:(Workspace.default_config base_path) ~reading doc
   in
   let editable =
     match writer with
@@ -43,7 +43,7 @@ let patch_json ~base_path ~trusted ~writer (doc : T.patch_doc) =
     | Some caller ->
       Result.is_ok
         (T.authorize_write
-           ~receiver:(Patchbay_runtime.keeper_receiver_in reading)
+           ~receiver:(Patchbay_keeper_delivery.keeper_receiver_in reading)
            ~caller
            ~existing:(Some doc)
            ~candidate:doc)

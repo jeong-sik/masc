@@ -90,13 +90,13 @@ module For_testing : sig
     run_result:('ok, Agent_core.Error.t) result ->
     gate_ending
   val resolve_direct_turn_runtime_id : meta:Keeper_meta_contract.keeper_meta ->
-    resume_lane:Keeper_turn_driver.deferred_runtime_lane option ->
+    resume_lane:Keeper_walk_order.deferred_runtime_lane option ->
     gate_resume:Keeper_direct_gate_continuation.admission option -> (string, string) result
   val direct_owner_conversation :
     config:Workspace.config ->
     meta:Keeper_meta_contract.keeper_meta ->
     direct_message:Keeper_invocation_contract.direct_message ->
-    operation_start:Keeper_turn_driver.operation_start ->
+    operation_start:Keeper_lane_walk.operation_start ->
     Keeper_world_observation_message_scope.recent_direct_line list
   (** The recent conversation an owner's direct turn shows, read once before
       its writers go on the session record. *)

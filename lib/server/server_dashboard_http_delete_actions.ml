@@ -914,7 +914,7 @@ let purge_keeper_artifacts config ~keeper_name ~remove_configuration context =
      [request_cancel] only accepts a request from the lane's owner domain. *)
   let remove_artifacts () =
     Keeper_request_start.forget ~config ~keeper_name;
-    Keeper_acp_runtime.evict_keeper_for_workspace
+    Keeper_acp_host.evict_keeper_for_workspace
       ~base_path:config.Workspace.base_path
       ~keeper_name;
     let artifacts =

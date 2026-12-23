@@ -139,7 +139,7 @@ let test_a_request_sent_again_opens_its_connection_and_restores_reuse () =
     Masc_test_deps.init_eio_clock ~sw env;
     let cfg = provider_cfg provider in
     run_once ~sw ~net cfg;
-    Llm_provider.Http_client.with_new_connections (fun () -> run_once ~sw ~net cfg);
+    Llm_provider.Http_connection.with_new_connections (fun () -> run_once ~sw ~net cfg);
     let cache = Health.provider_connection_cache_json () in
     Alcotest.(check int) "the second run opened its own connection" 2 (count "created_total" cache);
     Alcotest.(check int) "and left the idle one alone" 0 (count "reused_total" cache);
@@ -261,7 +261,7 @@ let test_health_tells_a_reused_connection's_closes_from_a_new_one's () =
      | Ok _ -> ()
      | Error _ -> Alcotest.fail "the first request is answered");
     (match get closes_after_first with
-     | Error (Llm_provider.Http_client.NetworkError _) -> ()
+     | Error (Llm_provider.Http_error.NetworkError _) -> ()
      | Ok _ | Error _ -> Alcotest.fail "the reused connection the server closed fails");
     (match get answers_close with
      | Ok _ -> ()

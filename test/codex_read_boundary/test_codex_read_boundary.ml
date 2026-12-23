@@ -13,7 +13,11 @@
    called and no login is read. *)
 open Alcotest
 
-module Client = Runtime_codex_app_server
+module Runtime_codex_config = Runtime_codex_config
+module Runtime_codex_turn = Runtime_codex_turn
+module Runtime_codex_error = Runtime_codex_error
+module Runtime_codex_process = Runtime_codex_process
+module Runtime_codex_app_server = Runtime_codex_app_server
 module Provider = Codex_stand_in_provider
 
 (* A catalog name of codex-cli 0.179.0, the version the test workflow
@@ -168,8 +172,8 @@ let run_turn ?(model = model) ?(account_config = account_config) ?(dynamic_tools
         (account_config ~base_url:(Provider.base_url provider));
       let clock = Eio.Stdenv.clock env in
       let config =
-        { (Client.default_config ()) with
-          Client.cli_path
+        { (Runtime_codex_config.default_config ()) with
+          Runtime_codex_config.cli_path
         ; isolated_home = Some layout.codex_home
         ; model = Some model
         ; native
@@ -180,8 +184,8 @@ let run_turn ?(model = model) ?(account_config = account_config) ?(dynamic_tools
       let ended =
         Eio.Time.with_timeout clock turn_time_limit_s (fun () ->
           Ok
-            (Client.run_turn
-               ~thread:Client.Ephemeral
+            (Runtime_codex_app_server.run_turn
+               ~thread:Runtime_codex_config.Ephemeral
                ~dynamic_tools
                ~mgr:(Eio.Stdenv.process_mgr env)
                ~clock
@@ -195,8 +199,8 @@ let run_turn ?(model = model) ?(account_config = account_config) ?(dynamic_tools
        | (_ :: _ as failures), _ ->
          Error ("the stand-in provider failed: " ^ String.concat "; " failures)
        | [], Error `Timeout -> Error "the turn did not end in time"
-       | [], Ok (Error error) -> Error (Client.error_to_string error)
-       | [], Ok (Ok (_ : Client.turn_result)) -> Ok ()))
+       | [], Ok (Error error) -> Error (Runtime_codex_error.error_to_string error)
+       | [], Ok (Ok (_ : Runtime_codex_turn.turn_result)) -> Ok ()))
 ;;
 
 (* One turn in which the model calls [name] with [arguments]. *)
@@ -360,7 +364,7 @@ let test_a_run_with_no_native_tool_is_offered_masc_tools_only () =
       let run ~model ~native =
         let requests = ref [] in
         let heard = ref 0 in
-        let tool : Client.dynamic_tool =
+        let tool : Runtime_codex_turn.dynamic_tool =
           { name = masc_tool
           ; description = "Record a verdict."
           ; input_schema = `Assoc [ "type", `String "object" ]
@@ -447,7 +451,7 @@ let test_a_run_with_no_native_tool_is_offered_masc_tools_only () =
 let install_folder cli_path =
   match Runtime_official_cli_install.spawn_path Runtime_official_cli_install.Codex ~command:cli_path with
   | Ok path when not (Filename.is_relative path) ->
-    Filename.dirname (Client.executable_folder (Unix.realpath path))
+    Filename.dirname (Runtime_codex_process.executable_folder (Unix.realpath path))
   | Ok path -> fail ("the Codex executable was not found: " ^ path)
   | Error error -> fail (Runtime_official_cli_install.path_error_message error)
 ;;
@@ -470,7 +474,7 @@ let test_the_full_posture_shell_reads_no_refused_folder () =
       in
       Fun.protect ~finally (fun () ->
         let boundary =
-          { Client.refused = [ layout.outside; layout.private_dir; parent ]
+          { Runtime_codex_config.refused = [ layout.outside; layout.private_dir; parent ]
           ; reopened = [ layout.user_home ]
           }
         in

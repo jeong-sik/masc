@@ -23,7 +23,7 @@ type declared_lane_failure =
    become [turn_state.deferred_runtime_lane] below and start the next cycle on
    that path again. Read by a test,
    because the only caller of [run] is production.  *)
-let lane_retry_continuation = Keeper_turn_driver.Restart_cycle
+let lane_retry_continuation = Keeper_lane_walk.Restart_cycle
 
 (* The paused agent's question is logged cut to this many bytes. *)
 let input_required_question_log_max_bytes = 80
@@ -130,7 +130,7 @@ type ctx =
   ; tool_authority : Keeper_turn_tool_authority.t
   ; shared_context : Agent_core.Context.t option
   ; trajectory_acc : Trajectory.accumulator
-  ; deferred_runtime_lane : Keeper_turn_driver.deferred_runtime_lane option
+  ; deferred_runtime_lane : Keeper_walk_order.deferred_runtime_lane option
   ; on_deferred_runtime_consumed : (unit -> unit) option
   }
 
@@ -218,7 +218,7 @@ let run (ctx : ctx)
    (* The candidate error the walk returned as the lane's error, with the
       candidate that produced it. Written once per walk that ends on a
       candidate's error. *)
-   let lane_terminal_error_ref : Keeper_turn_driver.lane_terminal_error option ref =
+   let lane_terminal_error_ref : Keeper_lane_walk.lane_terminal_error option ref =
      ref None
    in
    (* The candidate that produced the walk's result, written once when the
@@ -299,7 +299,7 @@ let run (ctx : ctx)
                     the lane from here and decides for itself. *)
                  ?deferred_runtime_lane
                  ~runtime_retry_deferral:
-                   { Keeper_turn_driver.continuation = lane_retry_continuation
+                   { Keeper_lane_walk.continuation = lane_retry_continuation
                    ; on_deferred = (fun hint -> deferred_runtime_lane_ref := Some hint)
                    }
                  ~on_runtime_attempt_failed:
@@ -403,7 +403,7 @@ let run (ctx : ctx)
               { answering_runtime_id = !answering_runtime_id_ref
               ; terminal_origin_runtime_id =
                   Option.map
-                    (fun (terminal : Keeper_turn_driver.lane_terminal_error) ->
+                    (fun (terminal : Keeper_lane_walk.lane_terminal_error) ->
                        terminal.origin_runtime_id)
                     !lane_terminal_error_ref
               }));

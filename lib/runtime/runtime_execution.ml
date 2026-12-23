@@ -13,15 +13,15 @@ type claude_code =
   }
 
 type acp_client =
-  { driver : Runtime_acp_client.driver
+  { driver : Runtime_acp_protocol.driver
   ; cli_path : string
   ; args : string list
   ; strip_env : string list
   ; skills_dirs : string list
-  ; model : Runtime_acp_client.model_selection
+  ; model : Runtime_acp_protocol.model_selection
   ; effort : Llm_provider.Reasoning_effort.t option
   ; mode : string option
-  ; contributor_mode : Runtime_acp_client.contributor_mode
+  ; contributor_mode : Runtime_acp_protocol.contributor_mode
   ; oauth_source : string option
   }
 
@@ -38,7 +38,7 @@ let same_account_selection left right =
   | Codex_app_server left, Codex_app_server right ->
     Runtime_account_access.same left.account_home right.account_home
   | Acp left, Acp right ->
-    Runtime_acp_client.equal_driver left.driver right.driver
+    Runtime_acp_protocol.equal_driver left.driver right.driver
     && Option.equal String.equal left.oauth_source right.oauth_source
   | Agent_core _, Agent_core _ -> true
   | ( Agent_core _
@@ -72,15 +72,15 @@ let model_id = function
   | Claude_code config -> config.model
   | Acp config ->
     (match config.model with
-     | Runtime_acp_client.Keep_cli_default -> None
-     | Runtime_acp_client.Explicit_model m -> Some m)
+     | Runtime_acp_protocol.Keep_cli_default -> None
+     | Runtime_acp_protocol.Explicit_model m -> Some m)
 ;;
 
 let label = function
   | Agent_core _ -> "agent_core"
   | Codex_app_server _ -> "codex_app_server"
   | Claude_code _ -> "claude_code"
-  | Acp config -> "acp_" ^ Runtime_acp_client.driver_to_string config.driver
+  | Acp config -> "acp_" ^ Runtime_acp_protocol.driver_to_string config.driver
 ;;
 
 let checkpoint_owner = function

@@ -148,7 +148,7 @@ type dataset =
           written ([PatchbayGroup.checkRuns]), when the retention pass removes
           passage day files (the rack counts the passage lines), when a Slack
           guest of a Keeper is let in or out or the account of a person changes
-          ({!Patchbay_runtime.subscribe_connector_paths_changed}), and
+          ({!Patchbay_connector_gate.subscribe_connector_paths_changed}), and
           on every write that invalidates the Keeper declaration snapshots
           [Query.patchbay] reads: a Keeper's settings, its group seat, its
           creation or removal, or a group file the config editor writes. The

@@ -87,7 +87,7 @@ let with_owner_inventory config f =
 (* ------------------------------------------------------------------ *)
 
 module KIE = Keeper_internal_error
-module Http = Llm_provider.Http_client
+module Http_error = Llm_provider.Http_error
 
 let masc error = Tr.Failed (KIE.core_error_of_masc_internal_error error)
 let api error = Tr.Failed (Agent_core.Error.Api error)
@@ -335,36 +335,36 @@ let corpus : (string * Tr.t) list =
     , api (Agent_core.Retry.ServerError { status = 502; message = "" }) )
   ; "api_error_timeout", api (Agent_core.Retry.Timeout { message = "60s"; phase = None })
   ; ( "api_error_network"
-    , api (Agent_core.Retry.NetworkError { message = "ECONNRESET"; kind = Http.Connection_reset })
+    , api (Agent_core.Retry.NetworkError { message = "ECONNRESET"; kind = Http_error.Connection_reset })
     )
   ; ( "api_error_connect_failed"
     , api
         (Agent_core.Retry.Connect_failed
-           { message = "ECONNREFUSED"; kind = Http.Connection_refused }) )
+           { message = "ECONNREFUSED"; kind = Http_error.Connection_refused }) )
   ; ( "api_error_context_overflow"
     , api (Agent_core.Retry.ContextOverflow { message = "ctx"; limit = Some 8192 }) )
   ; ( "provider_error_connect_failed:connection_refused"
     , provider
         (Llm_provider.Error.Connect_failed
-           { provider = "glm"; kind = Http.Connection_refused; detail = "refused" }) )
+           { provider = "glm"; kind = Http_error.Connection_refused; detail = "refused" }) )
   ; ( "provider_error_connect_failed:timeout"
     , provider
         (Llm_provider.Error.Connect_failed
-           { provider = "glm"; kind = Http.Timeout; detail = "connect timed out" }) )
+           { provider = "glm"; kind = Http_error.Timeout; detail = "connect timed out" }) )
   ; ( "provider_error_timeout:http_operation"
     , provider
         (Llm_provider.Error.Timeout
-           { provider = "glm"; timeout_phase = Some Http.Http_operation; detail = "deadline" }) )
+           { provider = "glm"; timeout_phase = Some Http_error.Http_operation; detail = "deadline" }) )
   ; ( "provider_error_network:timeout"
     , provider
         (Llm_provider.Error.NetworkError
-           { provider = "glm"; kind = Http.Timeout; timeout_phase = None; detail = "timed out" }) )
+           { provider = "glm"; kind = Http_error.Timeout; timeout_phase = None; detail = "timed out" }) )
   ; ( "provider_error_network:connection_reset:first_token"
     , provider
         (Llm_provider.Error.NetworkError
            { provider = "glm"
-           ; kind = Http.Connection_reset
-           ; timeout_phase = Some Http.First_token
+           ; kind = Http_error.Connection_reset
+           ; timeout_phase = Some Http_error.First_token
            ; detail = "reset"
            }) )
   ; "provider_error_parse", provider (Llm_provider.Error.ParseError { detail = "bad json" })
@@ -3802,8 +3802,8 @@ let () =
        (Agent_core.Error.Provider
           (Llm_provider.Error.NetworkError
              { provider = "p"
-             ; kind = Llm_provider.Http_client.Connection_reset
-             ; timeout_phase = Some Llm_provider.Http_client.First_token
+             ; kind = Llm_provider.Http_error.Connection_reset
+             ; timeout_phase = Some Llm_provider.Http_error.First_token
              ; detail = "first byte"
              }))
      = Keeper_turn_failure_cause.Timed_out);
@@ -3811,7 +3811,7 @@ let () =
     (cause
        (Agent_core.Error.Api
           (Agent_core.Retry.NetworkError
-             { message = "EMFILE"; kind = Llm_provider.Http_client.Local_resource_exhaustion }))
+             { message = "EMFILE"; kind = Llm_provider.Http_error.Local_resource_exhaustion }))
      = Keeper_turn_failure_cause.Internal);
   check "a stop reason the agent could not read is an unreadable response"
     (cause (Agent_core.Error.Agent (Agent_core.Error.UnrecognizedStopReason { reason = "pause" }))

@@ -1,4 +1,7 @@
-module Acp = Runtime_acp_client
+module Runtime_acp_protocol = Runtime_acp_protocol
+module Runtime_acp_connection = Runtime_acp_connection
+module Runtime_acp_session = Runtime_acp_session
+module Runtime_acp_client = Runtime_acp_client
 
 (* The count a session's next prompt compares its first count with. A host
    that reports only [used] shows a compaction as a count lower than the one
@@ -17,7 +20,7 @@ let prior_context_used = function
 ;;
 
 type t =
-  { mutable info : Acp.session_info
+  { mutable info : Runtime_acp_protocol.session_info
   ; mutable baseline : baseline
   }
 
@@ -56,7 +59,7 @@ let start slot ~close ~open_session =
   Result.map (fun info -> attach slot info No_count) (open_session ())
 ;;
 
-let resume slot (info : Acp.session_info) =
+let resume slot (info : Runtime_acp_protocol.session_info) =
   let baseline =
     match info.replayed_context_used with
     | Some n when n > 0 -> Counted n
@@ -75,17 +78,17 @@ let baseline session = session.baseline
 let observe_latest session latest =
   match session.baseline, latest with
   | Count_lost, _ | (No_count | Counted _), None -> ()
-  | (No_count | Counted _), Some { Acp.held_tokens; _ } ->
+  | (No_count | Counted _), Some { Runtime_acp_connection.held_tokens; _ } ->
     session.baseline <- Counted held_tokens
 ;;
 
 let reconfigure client session ~mode ~model ?effort () =
-  Acp.reconfigure_session client session.info ~mode ~model ?effort ()
+  Runtime_acp_session.reconfigure_session client session.info ~mode ~model ?effort ()
   |> Result.map (fun info -> session.info <- info)
 ;;
 
 let observe_metadata ~driver session event =
-  session.info <- Acp.session_after_event ~driver session.info event
+  session.info <- Runtime_acp_session.session_after_event ~driver session.info event
 ;;
 
 let completed session = function
@@ -99,7 +102,7 @@ let stopped session count =
 
 (* What a turn's settlement knows about the host compacting the session. *)
 type compaction_reading =
-  | Prompt_compaction of Acp.context_compaction
+  | Prompt_compaction of Runtime_acp_client.context_compaction
   | No_prompt_compaction
   (* The prompt's compaction never came back: the host stopped the turn before
      the prompt returned, or the prompt returned an error. *)
@@ -109,11 +112,11 @@ type compaction_reading =
 
 let compaction_reading ~baseline_at_start = function
   | None -> No_prompt_compaction
-  | Some Acp.Not_compacted ->
+  | Some Runtime_acp_client.Not_compacted ->
     (match baseline_at_start with
      | Count_lost -> Session_count_lost
-     | No_count | Counted _ -> Prompt_compaction Acp.Not_compacted)
-  | Some ((Acp.Compacted | Acp.Compaction_unknown _) as compaction) ->
+     | No_count | Counted _ -> Prompt_compaction Runtime_acp_client.Not_compacted)
+  | Some ((Runtime_acp_client.Compacted | Runtime_acp_client.Compaction_unknown _) as compaction) ->
     Prompt_compaction compaction
 ;;
 
@@ -121,15 +124,15 @@ let compaction_reading ~baseline_at_start = function
    whole World State again: the host compacted the session during the turn, or
    masc cannot rule it out. *)
 let settlement_clears_held ~keeper_name ~session_id = function
-  | Prompt_compaction Acp.Not_compacted -> false
-  | Prompt_compaction Acp.Compacted -> true
-  | Prompt_compaction (Acp.Compaction_unknown unknown) ->
+  | Prompt_compaction Runtime_acp_client.Not_compacted -> false
+  | Prompt_compaction Runtime_acp_client.Compacted -> true
+  | Prompt_compaction (Runtime_acp_client.Compaction_unknown unknown) ->
     Log.Keeper.warn
       ~keeper_name
       "ACP session %s may have compacted; the next turn sends the whole World State \
        again: %s"
       session_id
-      (Acp.compaction_unknown_to_string unknown);
+      (Runtime_acp_client.compaction_unknown_to_string unknown);
     true
   | No_prompt_compaction ->
     Log.Keeper.warn

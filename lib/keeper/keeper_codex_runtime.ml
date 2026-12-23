@@ -31,17 +31,17 @@ let project_messages ~started_at messages =
        | Agent_core.Types.User ->
          let text = Host.encode_start_message ~started_at message in
          loop developer
-           ({ Runtime_codex_app_server.role = User; text } :: history)
+           ({ Runtime_codex_turn.role = User; text } :: history)
            rest
        | Agent_core.Types.Assistant ->
          let text = Host.encode_start_message ~started_at message in
          loop developer
-           ({ Runtime_codex_app_server.role = Assistant; text } :: history)
+           ({ Runtime_codex_turn.role = Assistant; text } :: history)
            rest
        | Agent_core.Types.Tool ->
          let text = Host.encode_start_message ~started_at message in
          loop developer
-           ({ Runtime_codex_app_server.role = User; text } :: history)
+           ({ Runtime_codex_turn.role = User; text } :: history)
            rest)
   in
   loop [] [] messages
@@ -231,7 +231,7 @@ let carried_model_input_projection ~input_source
   let finish sent =
     let sent =
       match thread_mode with
-      | Runtime_codex_app_server.Start ->
+      | Runtime_codex_config.Start ->
         attach_rollover_anchor_if_needed
           ~rollover_anchor
           ~commit_evicted_prefix
@@ -239,10 +239,10 @@ let carried_model_input_projection ~input_source
           ~first_message
           ~offered:messages
           ~windowed:sent
-      | Runtime_codex_app_server.Resume _ -> sent
+      | Runtime_codex_config.Resume _ -> sent
     in
     (match thread_mode with
-     | Runtime_codex_app_server.Start ->
+     | Runtime_codex_config.Start ->
        if minimal_anchor_only
        then observed_next_shrink_capacity_bytes := None
        else
@@ -251,7 +251,7 @@ let carried_model_input_projection ~input_source
            ~capacity_bytes
            ~observed_next_shrink_capacity_bytes
            sent
-     | Runtime_codex_app_server.Resume _ ->
+     | Runtime_codex_config.Resume _ ->
        (* A Resume sent none of this range, so its overflow says nothing
           about the range's size: the thread it resumed is what was full.
           Sizing the retry from the range would open the fresh thread that
@@ -289,7 +289,7 @@ let carried_model_input_projection ~input_source
 
 let codex_dynamic_tool ~observe_effect_attempted ~observe_successful_tool_completion
     (tool : Host.dynamic_tool) :
-    Runtime_codex_app_server.dynamic_tool =
+    Runtime_codex_turn.dynamic_tool =
   let tool =
     Keeper_official_client_attempt.fence_effect_capable_call ~observe_effect_attempted tool
   in
@@ -364,10 +364,10 @@ let forgotten_threads ~keeper_name ~visited ~final =
 let delete_forgotten_threads ~keeper_name ~mgr ~clock ~cwd ~account config = function
   | [] -> ()
   | thread_ids ->
-    (match Runtime_codex_app_server.delete_threads ~mgr ~clock ~cwd ~account config thread_ids with
+    (match Runtime_codex_account_probe.delete_threads ~mgr ~clock ~cwd ~account config thread_ids with
      | Error error ->
        Log.Keeper.warn ~keeper_name "Codex thread delete for %d thread(s) failed: %s"
-         (List.length thread_ids) (Runtime_codex_app_server.error_to_string error)
+         (List.length thread_ids) (Runtime_codex_error.error_to_string error)
      | Ok results ->
        List.iter
          (function
@@ -375,7 +375,7 @@ let delete_forgotten_threads ~keeper_name ~mgr ~clock ~cwd ~account config = fun
              Log.Keeper.info ~keeper_name "Codex thread %s deleted" thread_id
            | thread_id, Error error ->
              Log.Keeper.warn ~keeper_name "Codex thread %s delete failed: %s" thread_id
-               (Runtime_codex_app_server.error_to_string error))
+               (Runtime_codex_error.error_to_string error))
          results)
 ;;
 
@@ -429,7 +429,7 @@ let delete_forgotten_threads_after_turn ~keeper_name ~clock ~cwd ~account config
          (Printexc.to_string exn))
 ;;
 
-let reported_cache_usage_of_token_usage (usage : Runtime_codex_app_server.token_usage)
+let reported_cache_usage_of_token_usage (usage : Runtime_codex_turn.token_usage)
   : Agent_core.Types.reported_cache_usage
   =
   { cache_creation_input_tokens = usage.cache_write_input_tokens
@@ -444,15 +444,15 @@ let reported_cache_usage_of_token_usage (usage : Runtime_codex_app_server.token_
    its size is the occupancy, and it has no cache split and no response
    behind it. The app-server always reports request reads. Writes are
    optional and do not affect the read count. *)
-let request_context_of_last_usage : Runtime_codex_app_server.last_usage -> Runtime_observation.request_context =
+let request_context_of_last_usage : Runtime_codex_turn.last_usage -> Runtime_observation.request_context =
   function
-  | Runtime_codex_app_server.Request_usage usage ->
+  | Runtime_codex_turn.Request_usage usage ->
     { input_tokens = usage.input_tokens
     ; cache = Some (reported_cache_usage_of_token_usage usage)
     ; output_tokens = Some usage.output_tokens
     ; provenance = Turn_input_provenance.Measured_request
     }
-  | Runtime_codex_app_server.Context_estimate { estimated_tokens } ->
+  | Runtime_codex_turn.Context_estimate { estimated_tokens } ->
     { input_tokens = estimated_tokens
     ; cache = None
     ; output_tokens = None
@@ -465,7 +465,7 @@ let request_context_of_last_usage : Runtime_codex_app_server.last_usage -> Runti
    includes reasoning, so both copy across and the cache fields fill the
    canonical record's cache slots. An unreported cache write counts as none
    for spend; {!reported_cache_usage_of_token_usage} keeps it unreported. *)
-let api_usage_of_token_usage (usage : Runtime_codex_app_server.token_usage)
+let api_usage_of_token_usage (usage : Runtime_codex_turn.token_usage)
   : Agent_core.Types.api_usage
   =
   { input_tokens = usage.input_tokens
@@ -485,16 +485,16 @@ let codex_stream_callback ?on_native_tool_progress ?on_native_tool_completion ?r
      identity the completion hook also writes for a Codex turn) and the
      thread it counts. The app-server's own total is kept beside it; for a
      context-window fill it is the window Codex wrote in place of the count. *)
-  let report_usage ~thread_id ~turn_id ~model (frame : Runtime_codex_app_server.frame_usage) =
+  let report_usage ~thread_id ~turn_id ~model (frame : Runtime_codex_turn.frame_usage) =
     let count, vendor_total_tokens =
       match frame with
-      | Runtime_codex_app_server.Counted { thread_total; last = _ } ->
+      | Runtime_codex_turn.Counted { thread_total; last = _ } ->
         ( Keeper_client_usage_report.Running_count
             (Keeper_client_usage_report.counts_of_usage
                (api_usage_of_token_usage thread_total)
                ~reported:(reported_cache_usage_of_token_usage thread_total))
         , thread_total.total_tokens )
-      | Runtime_codex_app_server.Context_window_filled { context_window } ->
+      | Runtime_codex_turn.Context_window_filled { context_window } ->
         Keeper_client_usage_report.Count_replaced, context_window
     in
     Option.iter
@@ -515,9 +515,9 @@ let codex_stream_callback ?on_native_tool_progress ?on_native_tool_completion ?r
   | None, None, None, None, None, None ->
     Some
       (function
-        | Runtime_codex_app_server.Usage_windows_reported report ->
+        | Runtime_codex_turn.Usage_windows_reported report ->
           record_usage_windows ~quota_scope report
-        | Runtime_codex_app_server.Usage_reported { thread_id; turn_id; model; frame } ->
+        | Runtime_codex_turn.Usage_reported { thread_id; turn_id; model; frame } ->
           report_usage ~thread_id ~turn_id ~model frame
         | Turn_started _ | Text_delta _ | Thinking_delta _ | Text_completed _ | Thinking_completed _ | Media_output _ | Dynamic_tool_started _ | Dynamic_tool_finished _ | Tool_delivery_closed _
         | Native_tool_started _ | Native_tool_finished _ | Native_tool_progress _ | Elicitation_cancelled _
@@ -566,12 +566,12 @@ let codex_stream_callback ?on_native_tool_progress ?on_native_tool_completion ?r
     in
     Some
       (function
-        | Runtime_codex_app_server.Turn_started { turn_id; model } ->
+        | Runtime_codex_turn.Turn_started { turn_id; model } ->
           emit (Agent_core.Types.MessageStart { id = turn_id; model; usage = None })
-        | Runtime_codex_app_server.Text_delta { item_id; delta } ->
+        | Runtime_codex_turn.Text_delta { item_id; delta } ->
           emit_text ~index:(text_index item_id)
             (Keeper_official_client_text_stream.forward text_stream ~message:item_id delta)
-        | Runtime_codex_app_server.Thinking_delta { item_id; part; delta } ->
+        | Runtime_codex_turn.Thinking_delta { item_id; part; delta } ->
           let key = item_id, part in
           let index = match Hashtbl.find_opt thinking_indexes key with
             | Some index -> index
@@ -582,11 +582,11 @@ let codex_stream_callback ?on_native_tool_progress ?on_native_tool_completion ?r
                 index in
           emit (Agent_core.Types.ContentBlockDelta
             { index; delta = Agent_core.Types.ThinkingDelta delta })
-        | Runtime_codex_app_server.Text_completed {item_id; source} ->
+        | Runtime_codex_turn.Text_completed {item_id; source} ->
           let key = match item_id with Some _ -> item_id | None -> !current_text in
           let index = match Hashtbl.find_opt text_indexes key with
             | Some _ as found -> found
-            | None when source = Runtime_codex_app_server.Adopted_anonymous_content ->
+            | None when source = Runtime_codex_turn.Adopted_anonymous_content ->
                 let found = Hashtbl.find_opt text_indexes None in
                 Option.iter (fun index ->
                   Hashtbl.remove text_indexes None;
@@ -596,9 +596,9 @@ let codex_stream_callback ?on_native_tool_progress ?on_native_tool_completion ?r
           Option.iter stop_content index;
           if key = !current_text then current_text := None;
           if key = None then Hashtbl.remove text_indexes None
-        | Runtime_codex_app_server.Thinking_completed {item_id; part} ->
+        | Runtime_codex_turn.Thinking_completed {item_id; part} ->
           Option.iter stop_content (Hashtbl.find_opt thinking_indexes (item_id, part))
-        | Runtime_codex_app_server.Media_output media ->
+        | Runtime_codex_turn.Media_output media ->
           let index = !next_tool_index in
           incr next_tool_index;
           emit
@@ -620,7 +620,7 @@ let codex_stream_callback ?on_native_tool_progress ?on_native_tool_completion ?r
                      }
                });
           emit (Agent_core.Types.ContentBlockStop { index })
-        | Runtime_codex_app_server.Dynamic_tool_started
+        | Runtime_codex_turn.Dynamic_tool_started
             { call_id; tool_name; arguments } ->
           Keeper_official_client_text_stream.tool_row text_stream;
           let index = !next_tool_index in
@@ -643,20 +643,20 @@ let codex_stream_callback ?on_native_tool_progress ?on_native_tool_completion ?r
                    Agent_core.Types.InputJsonSnapshot
                      (Yojson.Safe.to_string arguments)
                })
-        | Runtime_codex_app_server.Tool_delivery_closed {pending_tool_calls} ->
+        | Runtime_codex_turn.Tool_delivery_closed {pending_tool_calls} ->
           Option.iter (fun active ->
             ignore (Host.observe_raw_trace ~keeper_name ~stage:Host.Tool_finish (fun () ->
               Agent_core.Raw_trace.record_hook_invoked active
                 ~hook_name:"codex_tool_delivery_closed" ~hook_decision:"retain_for_next_turn"
                 ~hook_detail:(string_of_int pending_tool_calls) ()))) raw_trace_run
-        | Runtime_codex_app_server.Dynamic_tool_finished { call_id } ->
+        | Runtime_codex_turn.Dynamic_tool_finished { call_id } ->
           Option.iter (fun receipts -> Keeper_official_client_tool_receipts.finish receipts ~call_id) receipts;
           Option.iter
             (fun index ->
                Hashtbl.remove tool_indexes call_id;
                emit (Agent_core.Types.ContentBlockStop { index }))
             (Hashtbl.find_opt tool_indexes call_id)
-        | Runtime_codex_app_server.Native_tool_started observation ->
+        | Runtime_codex_turn.Native_tool_started observation ->
           Option.iter
             (fun observe -> Runtime_native_tools.observe_exact_action ~official_turn:turn_count ~observe observation)
             on_native_action;
@@ -683,12 +683,12 @@ let codex_stream_callback ?on_native_tool_progress ?on_native_tool_completion ?r
                ; tool_id = Runtime_native_tools.call_id observation
                ; tool_name = observation.tool_name
                })
-        | Runtime_codex_app_server.Native_tool_progress {item_id; progress} ->
+        | Runtime_codex_turn.Native_tool_progress {item_id; progress} ->
           Option.iter (fun index ->
             Option.iter (fun observe -> observe ~block_index:index ~tool_call_id:(Some item_id) progress)
               on_native_tool_progress)
             (Hashtbl.find_opt native_tool_indexes (Runtime_native_tools.Call_id item_id))
-        | Runtime_codex_app_server.Native_tool_finished {observation; completion} ->
+        | Runtime_codex_turn.Native_tool_finished {observation; completion} ->
           Host.record_raw_native_tool
             ~keeper_name
             ~raw_trace_run
@@ -705,18 +705,18 @@ let codex_stream_callback ?on_native_tool_progress ?on_native_tool_completion ?r
                     emit (Agent_core.Types.ContentBlockStop { index }))
                  (Hashtbl.find_opt native_tool_indexes identity))
             observation.identity
-        | Runtime_codex_app_server.Elicitation_cancelled
-            { server_name; mode = _; reason = Runtime_codex_app_server.Host_input_unavailable } ->
+        | Runtime_codex_turn.Elicitation_cancelled
+            { server_name; mode = _; reason = Runtime_codex_turn.Host_input_unavailable } ->
           Log.Keeper.info ~keeper_name
             "Codex MCP request cancelled: host input unavailable (server=%s); the user did not decline it"
             server_name
-        | Runtime_codex_app_server.Usage_windows_reported report ->
+        | Runtime_codex_turn.Usage_windows_reported report ->
           record_usage_windows ~quota_scope report
-        | Runtime_codex_app_server.Usage_reported { thread_id; turn_id; model; frame } ->
+        | Runtime_codex_turn.Usage_reported { thread_id; turn_id; model; frame } ->
           report_usage ~thread_id ~turn_id ~model frame
-        | Runtime_codex_app_server.Compaction_observed ->
+        | Runtime_codex_turn.Compaction_observed ->
           Log.Keeper.info ~keeper_name "Codex context compaction completed"
-        | Runtime_codex_app_server.Turn_finished { text } ->
+        | Runtime_codex_turn.Turn_finished { text } ->
           Option.iter (fun remainder ->
             let index = match !last_text_index with
               | Some index when not (Hashtbl.mem closed_content index) -> index
@@ -735,7 +735,7 @@ let codex_stream_callback ?on_native_tool_progress ?on_native_tool_completion ?r
    budget refusal is the hard quota the Claude Code runtime reports as
    [Quota_blocked]; without this, a Codex head out of weekly usage rotated as
    a generic provider failure every cycle and left no quota evidence.
-   Which failures spend the account is [Runtime_codex_app_server.refused_for_spent_usage],
+   Which failures spend the account is [Runtime_codex_error.refused_for_spent_usage],
    the rule the one-shot CLI path reads too.
    [retry_after] stays [None]: the turn error carries no reset time. *)
 let turn_failure_to_provider_error error ~detail codex_error_info =
@@ -744,16 +744,16 @@ let turn_failure_to_provider_error error ~detail codex_error_info =
     Llm_provider.Error.NetworkError
       { provider; kind; timeout_phase = None; detail }
   in
-  if Runtime_codex_app_server.refused_for_spent_usage error
+  if Runtime_codex_error.refused_for_spent_usage error
   then Llm_provider.Error.HardQuota { provider; retry_after = None; detail }
   else
   match codex_error_info with
-  | Some Runtime_codex_app_server.Codex_error_info.Rate_limit_exceeded ->
+  | Some Runtime_codex_error.Codex_error_info.Rate_limit_exceeded ->
     Llm_provider.Error.RateLimit { provider; retry_after = None; detail }
   (* An overloaded server is the provider's capacity, the class a 529 and a
      capacity refusal read as (#38290), not an outage. Both walk to the next
      candidate; the class names why in the candidate evidence. *)
-  | Some Runtime_codex_app_server.Codex_error_info.Server_overloaded ->
+  | Some Runtime_codex_error.Codex_error_info.Server_overloaded ->
     Llm_provider.Error.CapacityExhausted
       { scope = Llm_provider.Error.CapacityProvider
       ; affected = [ provider ]
@@ -761,53 +761,53 @@ let turn_failure_to_provider_error error ~detail codex_error_info =
       ; detail
       }
   | Some
-      ( Runtime_codex_app_server.Codex_error_info.Internal_server_error
-      | Runtime_codex_app_server.Codex_error_info.Response_too_many_failed_attempts _ )
+      ( Runtime_codex_error.Codex_error_info.Internal_server_error
+      | Runtime_codex_error.Codex_error_info.Response_too_many_failed_attempts _ )
     ->
     Llm_provider.Error.ProviderUnavailable { provider; detail }
   | Some
-      ( Runtime_codex_app_server.Codex_error_info.Http_connection_failed _
-      | Runtime_codex_app_server.Codex_error_info.Response_stream_connection_failed _ )
+      ( Runtime_codex_error.Codex_error_info.Http_connection_failed _
+      | Runtime_codex_error.Codex_error_info.Response_stream_connection_failed _ )
     ->
-    network Llm_provider.Http_client.Unknown
-  | Some (Runtime_codex_app_server.Codex_error_info.Response_stream_disconnected _) ->
-    network Llm_provider.Http_client.End_of_file
-  | Some Runtime_codex_app_server.Codex_error_info.Unauthorized ->
+    network Llm_provider.Http_error.Unknown
+  | Some (Runtime_codex_error.Codex_error_info.Response_stream_disconnected _) ->
+    network Llm_provider.Http_error.End_of_file
+  | Some Runtime_codex_error.Codex_error_info.Unauthorized ->
     Llm_provider.Error.AuthError { provider; detail }
   (* Answered above: these two are the spent-usage refusal. *)
   | Some
-      ( Runtime_codex_app_server.Codex_error_info.Usage_limit_exceeded
-      | Runtime_codex_app_server.Codex_error_info.Session_budget_exceeded )
+      ( Runtime_codex_error.Codex_error_info.Usage_limit_exceeded
+      | Runtime_codex_error.Codex_error_info.Session_budget_exceeded )
   | Some
-      ( Runtime_codex_app_server.Codex_error_info.Bad_request
-      | Runtime_codex_app_server.Codex_error_info.Cyber_policy
-      | Runtime_codex_app_server.Codex_error_info.Misalignment_policy_violation
-      | Runtime_codex_app_server.Codex_error_info.Thread_rollback_failed
-      | Runtime_codex_app_server.Codex_error_info.Sandbox_error
-      | Runtime_codex_app_server.Codex_error_info.Other
-      | Runtime_codex_app_server.Codex_error_info.Active_turn_not_steerable _
-      | Runtime_codex_app_server.Codex_error_info.Unrecognized _ )
+      ( Runtime_codex_error.Codex_error_info.Bad_request
+      | Runtime_codex_error.Codex_error_info.Cyber_policy
+      | Runtime_codex_error.Codex_error_info.Misalignment_policy_violation
+      | Runtime_codex_error.Codex_error_info.Thread_rollback_failed
+      | Runtime_codex_error.Codex_error_info.Sandbox_error
+      | Runtime_codex_error.Codex_error_info.Other
+      | Runtime_codex_error.Codex_error_info.Active_turn_not_steerable _
+      | Runtime_codex_error.Codex_error_info.Unrecognized _ )
   | None ->
     Llm_provider.Error.ProviderReportedError
       { provider; error_type = Some "turn_failed"; detail }
 ;;
 
 let codex_error_to_core_error ~runtime_id = function
-  | Runtime_codex_app_server.Invalid_config detail ->
+  | Runtime_codex_error.Invalid_config detail ->
     config_error ~field:"codex_app_server" detail
-  | Runtime_codex_app_server.Subscription_required detail ->
+  | Runtime_codex_error.Subscription_required detail ->
     Agent_core.Error.Provider
       (Llm_provider.Error.AuthError { provider = "codex_app_server"; detail })
-  | Runtime_codex_app_server.Context_window_exceeded
+  | Runtime_codex_error.Context_window_exceeded
       { message; tool_effect_attempted = false } ->
     Agent_core.Error.Api
       (Llm_provider.Retry.ContextOverflow { message; limit = None })
-  | Runtime_codex_app_server.Context_window_exceeded _ as error ->
+  | Runtime_codex_error.Context_window_exceeded _ as error ->
     Agent_core.Error.Provider
       (Llm_provider.Error.ProviderReportedError
          { provider = "codex_app_server"
          ; error_type = Some "context_window_exceeded_after_tool_effect"
-         ; detail = Runtime_codex_app_server.error_to_string error
+         ; detail = Runtime_codex_error.error_to_string error
          })
   (* Provider- and transport-side failures carry typed constructors so the
      lane rotation chain ([core_error_to_runtime_outcome] returns [None] for
@@ -815,7 +815,7 @@ let codex_error_to_core_error ~runtime_id = function
      Mirrors [claude_error_to_core_error] / [runtime_error_to_core_error]
      (antigravity). No catch-all: a new client error variant must decide
      its rotation class at compile time. *)
-  | Runtime_codex_app_server.Spawn_refused refusal ->
+  | Runtime_codex_error.Spawn_refused refusal ->
     Keeper_provider_refusal.core_error
       (Keeper_provider_refusal.Spawn_refused
          { provider = "codex_app_server"
@@ -827,30 +827,30 @@ let codex_error_to_core_error ~runtime_id = function
      ("Provider 'codex_app_server' unavailable: stdout closed"). The typed
      value says it instead; [Keeper_runtime_attempt.core_error_to_runtime_outcome]
      rebuilds the same provider error so rotation is unchanged. *)
-  | Runtime_codex_app_server.Process_exited { detail; turn_accepted } ->
+  | Runtime_codex_error.Process_exited { detail; turn_accepted } ->
     Keeper_internal_error.core_error_of_masc_internal_error
       (Keeper_internal_error.Runtime_connection_closed
          { runtime_id = "codex_app_server"; detail; turn_accepted })
   (* The run takes every tool from MASC and this Codex would have offered its
      own. Nothing reached a model, and another candidate can still run it. *)
-  | Runtime_codex_app_server.Thread_not_isolated as error ->
+  | Runtime_codex_error.Thread_not_isolated as error ->
     Keeper_required_tools.to_core_error
       { runtime_id
       ; reason =
           Keeper_required_tools.Installed_client_keeps_native_tools
-            (Runtime_codex_app_server.error_to_string error)
+            (Runtime_codex_error.error_to_string error)
       }
-  | (Runtime_codex_app_server.Turn_input_write_failed _
-    | Runtime_codex_app_server.Reasoning_effort_admission_failed _) as error ->
+  | (Runtime_codex_error.Turn_input_write_failed _
+    | Runtime_codex_error.Reasoning_effort_admission_failed _) as error ->
     Agent_core.Error.Provider
       (Llm_provider.Error.ProviderUnavailable
          { provider = "codex_app_server"
-         ; detail = Runtime_codex_app_server.error_to_string error })
-  | Runtime_codex_app_server.Protocol_error { stage; detail } ->
+         ; detail = Runtime_codex_error.error_to_string error })
+  | Runtime_codex_error.Protocol_error { stage; detail } ->
     Agent_core.Error.Provider
       (Llm_provider.Error.ParseError
          { detail = Printf.sprintf "%s: %s" stage detail })
-  | Runtime_codex_app_server.Rpc_error { method_; code; message; _ } as error ->
+  | Runtime_codex_error.Rpc_error { method_; code; message; _ } as error ->
     (* The app-server refuses a turn/start whose input text exceeds its own
        character limit with invalid_params (-32602) and typed data
        (input_error_code = "input_too_large"), before any tool runs
@@ -861,11 +861,11 @@ let codex_error_to_core_error ~runtime_id = function
        signal this type names; the app-server's own code is a generic
        invalid-params, and the size fact is the typed data the parser already
        witnessed. *)
-    (match Runtime_codex_app_server.input_capacity_refusal error with
+    (match Runtime_codex_error.input_capacity_refusal error with
      | Some _ ->
        Agent_core.Error.Api
          (Agent_core.Retry.InvalidRequest
-            { message = Runtime_codex_app_server.error_to_string error
+            { message = Runtime_codex_error.error_to_string error
             ; reason =
                 Agent_core.Retry.Request_body_refused_by_provider { status = 413 }
             })
@@ -881,7 +881,7 @@ let codex_error_to_core_error ~runtime_id = function
                   (Option.fold ~none:"" ~some:(Printf.sprintf " (code %d)") code)
                   message
             }))
-  | Runtime_codex_app_server.Unsupported_server_request method_ ->
+  | Runtime_codex_error.Unsupported_server_request method_ ->
     Agent_core.Error.Provider
       (Llm_provider.Error.UnknownVariant
          { type_name = "codex_app_server.server_request"; value = method_ })
@@ -889,19 +889,19 @@ let codex_error_to_core_error ~runtime_id = function
      provider failure; the session-side consequence (the prior settlement
      stands, the claim releases as transient) is decided in
      [session_failure_of_client_error], not here. *)
-  | Runtime_codex_app_server.Account_read_failed _ as error ->
+  | Runtime_codex_error.Account_read_failed _ as error ->
     Agent_core.Error.Provider
       (Llm_provider.Error.ProviderReportedError
          { provider = "codex_app_server"
          ; error_type = Some "account_read_failed"
-         ; detail = Runtime_codex_app_server.error_to_string error
+         ; detail = Runtime_codex_error.error_to_string error
          })
   (* Effectful failed turns are fenced out of same-turn retry by
      [Keeper_provider_attempt_effect] at the driver level, so this mapping
      stays purely descriptive of what the provider reported. *)
-  | Runtime_codex_app_server.Turn_failed { detail; codex_error_info; _ } as error ->
+  | Runtime_codex_error.Turn_failed { detail; codex_error_info; _ } as error ->
     Agent_core.Error.Provider (turn_failure_to_provider_error error ~detail codex_error_info)
-  | Runtime_codex_app_server.Timeout { seconds; turn_accepted = (Some false | None); _ } ->
+  | Runtime_codex_error.Timeout { seconds; turn_accepted = (Some false | None); _ } ->
     (* Codex producers always set [Some]; [None] is unreachable here and maps
        like [Some false] to keep the match total. *)
     Agent_core.Error.Api
@@ -915,7 +915,7 @@ let codex_error_to_core_error ~runtime_id = function
   (* Keep timeout evidence available to candidate backpressure for the next
      turn. [observe_failed_dispatch] records the ambiguous dispatch separately,
      so the driver's effect fence still forbids replay within this turn. *)
-  | Runtime_codex_app_server.Timeout { seconds; turn_accepted = Some true; _ } ->
+  | Runtime_codex_error.Timeout { seconds; turn_accepted = Some true; _ } ->
     Agent_core.Error.Api
       (Agent_core.Retry.Timeout
          { message =
@@ -932,51 +932,51 @@ let codex_error_to_core_error ~runtime_id = function
      [core_error_to_runtime_outcome] reads as [None] — and carry the stop as
      a typed value, so the chat pane reads what to draw from the value, not
      from the sentence. *)
-  | Runtime_codex_app_server.Turn_interrupted ->
+  | Runtime_codex_error.Turn_interrupted ->
     Keeper_internal_error.core_error_of_masc_internal_error
       (Keeper_internal_error.Host_stopped_turn
          { runtime_id = "codex_app_server"
          ; stop = Keeper_internal_error.Runtime_reported_interrupt
          })
-  | Runtime_codex_app_server.Runtime_shutting_down ->
+  | Runtime_codex_error.Runtime_shutting_down ->
     Keeper_internal_error.core_error_of_masc_internal_error
       (Keeper_internal_error.Host_stopped_turn
          { runtime_id = "codex_app_server"
          ; stop = Keeper_internal_error.Host_graceful_shutdown
          })
-  | Runtime_codex_app_server.Stopped_by_host _ ->
+  | Runtime_codex_error.Stopped_by_host _ ->
     Agent_core.Error.Internal
       "Codex host stop escaped the typed checkpoint boundary"
 ;;
 
 let session_failure_of_client_error : _ -> Keeper_official_client_session_store.failure = function
-  | Runtime_codex_app_server.Reasoning_effort_admission_failed _
+  | Runtime_codex_error.Reasoning_effort_admission_failed _
   (* Found in the thread/start answer: no turn was sent. *)
-  | Runtime_codex_app_server.Thread_not_isolated ->
+  | Runtime_codex_error.Thread_not_isolated ->
     Transient Pre_dispatch_failed
-  | Runtime_codex_app_server.Account_read_failed _ ->
+  | Runtime_codex_error.Account_read_failed _ ->
     (* The handshake's account/read is refused before thread/resume and
        turn/start are sent: the exchange touched no session, so the prior
        settlement stands and the release path restores it. The refusal of
        the request itself still reaches its caller unchanged. *)
     Transient Pre_dispatch_failed
-  | Runtime_codex_app_server.Spawn_refused refusal ->
+  | Runtime_codex_error.Spawn_refused refusal ->
     Keeper_official_client_session_store.failure_of_spawn_refusal refusal
-  | Runtime_codex_app_server.Turn_interrupted
-  | Runtime_codex_app_server.Runtime_shutting_down
-  | Runtime_codex_app_server.Process_exited _
-  | Runtime_codex_app_server.Turn_input_write_failed _
-  | Runtime_codex_app_server.Timeout _ ->
+  | Runtime_codex_error.Turn_interrupted
+  | Runtime_codex_error.Runtime_shutting_down
+  | Runtime_codex_error.Process_exited _
+  | Runtime_codex_error.Turn_input_write_failed _
+  | Runtime_codex_error.Timeout _ ->
     Recovery Transport_interrupted
-  | Runtime_codex_app_server.Invalid_config _
-  | Runtime_codex_app_server.Protocol_error _
-  | Runtime_codex_app_server.Rpc_error _
-  | Runtime_codex_app_server.Unsupported_server_request _ ->
+  | Runtime_codex_error.Invalid_config _
+  | Runtime_codex_error.Protocol_error _
+  | Runtime_codex_error.Rpc_error _
+  | Runtime_codex_error.Unsupported_server_request _ ->
     Recovery Protocol_failed
-  | Runtime_codex_app_server.Subscription_required _
-  | Runtime_codex_app_server.Turn_failed _ ->
+  | Runtime_codex_error.Subscription_required _
+  | Runtime_codex_error.Turn_failed _ ->
     Recovery Provider_rejected
-  | Runtime_codex_app_server.Context_window_exceeded
+  | Runtime_codex_error.Context_window_exceeded
       { tool_effect_attempted; _ } ->
     (* Same admission rule as the Claude Code runtime: an input the provider
        proved over capacity must not be auto-replayed next cycle. The Codex
@@ -988,7 +988,7 @@ let session_failure_of_client_error : _ -> Keeper_official_client_session_store.
     Recovery
       (Input_rejected
          (if tool_effect_attempted then Effect_fenced else Bootstrap_floor_exceeded))
-  | Runtime_codex_app_server.Stopped_by_host _ -> Recovery Protocol_failed
+  | Runtime_codex_error.Stopped_by_host _ -> Recovery Protocol_failed
 ;;
 
 (* A Gate continuation may only resume the thread it was captured in. When
@@ -1005,29 +1005,29 @@ let session_failure_of_attempt ~thread_mode ~gate_continuation error
   : Keeper_official_client_session_store.failure
   =
   match thread_mode, gate_continuation, error with
-  | ( Runtime_codex_app_server.Resume _
+  | ( Runtime_codex_config.Resume _
     , true
-    , Runtime_codex_app_server.Context_window_exceeded { tool_effect_attempted; _ } ) ->
+    , Runtime_codex_error.Context_window_exceeded { tool_effect_attempted; _ } ) ->
     Recovery
       (Vendor_session_full
          (if tool_effect_attempted then Activity_observed else No_activity_observed))
-  | ((Runtime_codex_app_server.Start | Runtime_codex_app_server.Resume _), (true | false), Runtime_codex_app_server.Invalid_config _)
-  | ((Runtime_codex_app_server.Start | Runtime_codex_app_server.Resume _), (true | false), Runtime_codex_app_server.Spawn_refused _)
-  | ((Runtime_codex_app_server.Start | Runtime_codex_app_server.Resume _), (true | false), Runtime_codex_app_server.Reasoning_effort_admission_failed _)
-  | ((Runtime_codex_app_server.Start | Runtime_codex_app_server.Resume _), (true | false), Runtime_codex_app_server.Thread_not_isolated)
-  | ((Runtime_codex_app_server.Start | Runtime_codex_app_server.Resume _), (true | false), Runtime_codex_app_server.Account_read_failed _)
-  | ((Runtime_codex_app_server.Start | Runtime_codex_app_server.Resume _), (true | false), Runtime_codex_app_server.Turn_input_write_failed _)
-  | ((Runtime_codex_app_server.Start | Runtime_codex_app_server.Resume _), (true | false), Runtime_codex_app_server.Protocol_error _)
-  | ((Runtime_codex_app_server.Start | Runtime_codex_app_server.Resume _), (true | false), Runtime_codex_app_server.Rpc_error _)
-  | ((Runtime_codex_app_server.Start | Runtime_codex_app_server.Resume _), (true | false), Runtime_codex_app_server.Subscription_required _)
-  | ((Runtime_codex_app_server.Start | Runtime_codex_app_server.Resume _), (true | false), Runtime_codex_app_server.Unsupported_server_request _)
-  | ((Runtime_codex_app_server.Start | Runtime_codex_app_server.Resume _), (true | false), Runtime_codex_app_server.Context_window_exceeded _)
-  | ((Runtime_codex_app_server.Start | Runtime_codex_app_server.Resume _), (true | false), Runtime_codex_app_server.Turn_failed _)
-  | ((Runtime_codex_app_server.Start | Runtime_codex_app_server.Resume _), (true | false), Runtime_codex_app_server.Stopped_by_host _)
-  | ((Runtime_codex_app_server.Start | Runtime_codex_app_server.Resume _), (true | false), Runtime_codex_app_server.Turn_interrupted)
-  | ((Runtime_codex_app_server.Start | Runtime_codex_app_server.Resume _), (true | false), Runtime_codex_app_server.Runtime_shutting_down)
-  | ((Runtime_codex_app_server.Start | Runtime_codex_app_server.Resume _), (true | false), Runtime_codex_app_server.Process_exited _)
-  | ((Runtime_codex_app_server.Start | Runtime_codex_app_server.Resume _), (true | false), Runtime_codex_app_server.Timeout _) ->
+  | ((Runtime_codex_config.Start | Runtime_codex_config.Resume _), (true | false), Runtime_codex_error.Invalid_config _)
+  | ((Runtime_codex_config.Start | Runtime_codex_config.Resume _), (true | false), Runtime_codex_error.Spawn_refused _)
+  | ((Runtime_codex_config.Start | Runtime_codex_config.Resume _), (true | false), Runtime_codex_error.Reasoning_effort_admission_failed _)
+  | ((Runtime_codex_config.Start | Runtime_codex_config.Resume _), (true | false), Runtime_codex_error.Thread_not_isolated)
+  | ((Runtime_codex_config.Start | Runtime_codex_config.Resume _), (true | false), Runtime_codex_error.Account_read_failed _)
+  | ((Runtime_codex_config.Start | Runtime_codex_config.Resume _), (true | false), Runtime_codex_error.Turn_input_write_failed _)
+  | ((Runtime_codex_config.Start | Runtime_codex_config.Resume _), (true | false), Runtime_codex_error.Protocol_error _)
+  | ((Runtime_codex_config.Start | Runtime_codex_config.Resume _), (true | false), Runtime_codex_error.Rpc_error _)
+  | ((Runtime_codex_config.Start | Runtime_codex_config.Resume _), (true | false), Runtime_codex_error.Subscription_required _)
+  | ((Runtime_codex_config.Start | Runtime_codex_config.Resume _), (true | false), Runtime_codex_error.Unsupported_server_request _)
+  | ((Runtime_codex_config.Start | Runtime_codex_config.Resume _), (true | false), Runtime_codex_error.Context_window_exceeded _)
+  | ((Runtime_codex_config.Start | Runtime_codex_config.Resume _), (true | false), Runtime_codex_error.Turn_failed _)
+  | ((Runtime_codex_config.Start | Runtime_codex_config.Resume _), (true | false), Runtime_codex_error.Stopped_by_host _)
+  | ((Runtime_codex_config.Start | Runtime_codex_config.Resume _), (true | false), Runtime_codex_error.Turn_interrupted)
+  | ((Runtime_codex_config.Start | Runtime_codex_config.Resume _), (true | false), Runtime_codex_error.Runtime_shutting_down)
+  | ((Runtime_codex_config.Start | Runtime_codex_config.Resume _), (true | false), Runtime_codex_error.Process_exited _)
+  | ((Runtime_codex_config.Start | Runtime_codex_config.Resume _), (true | false), Runtime_codex_error.Timeout _) ->
     session_failure_of_client_error error
 ;;
 
@@ -1069,56 +1069,56 @@ let native_posture_note = function
    it back to MASC. Preserve that uncertainty before mapping its failure into
    provider evidence. Setup failures submitted no turn and remain rotatable. *)
 let failed_before_turn_start = function
-  | Runtime_codex_app_server.Timeout { turn_accepted = (Some false | None); _ } -> true
+  | Runtime_codex_error.Timeout { turn_accepted = (Some false | None); _ } -> true
   (* [turn_accepted = false] on an exit is the same fence as on a time-out:
      the client died during initialize, account/read or thread/start, before
      any complete turn/start frame was written (#59302). *)
-  | Runtime_codex_app_server.Process_exited { turn_accepted = false; _ } -> true
+  | Runtime_codex_error.Process_exited { turn_accepted = false; _ } -> true
   (* Read from the thread/start answer, so no turn/start was written. *)
-  | Runtime_codex_app_server.Thread_not_isolated -> true
+  | Runtime_codex_error.Thread_not_isolated -> true
   (* A protocol or RPC failure is only pre-turn when the caller has not
      written turn/start yet; the fence at the call site ([turn_start_written])
      is what proves nothing was sent. The same failure after turn/start stays
      dispatched because that fence fails. *)
-  | Runtime_codex_app_server.Protocol_error _
-  | Runtime_codex_app_server.Rpc_error _ -> true
-  | Runtime_codex_app_server.Timeout { turn_accepted = Some true; _ }
-  | Runtime_codex_app_server.Process_exited { turn_accepted = true; _ }
-  | Runtime_codex_app_server.Turn_input_write_failed _
-  | Runtime_codex_app_server.Reasoning_effort_admission_failed _
-  | Runtime_codex_app_server.Account_read_failed _
-  | Runtime_codex_app_server.Invalid_config _
-  | Runtime_codex_app_server.Spawn_refused _
-  | Runtime_codex_app_server.Subscription_required _
-  | Runtime_codex_app_server.Unsupported_server_request _
-  | Runtime_codex_app_server.Context_window_exceeded _
-  | Runtime_codex_app_server.Turn_failed _
-  | Runtime_codex_app_server.Stopped_by_host _
-  | Runtime_codex_app_server.Turn_interrupted
-  | Runtime_codex_app_server.Runtime_shutting_down -> false
+  | Runtime_codex_error.Protocol_error _
+  | Runtime_codex_error.Rpc_error _ -> true
+  | Runtime_codex_error.Timeout { turn_accepted = Some true; _ }
+  | Runtime_codex_error.Process_exited { turn_accepted = true; _ }
+  | Runtime_codex_error.Turn_input_write_failed _
+  | Runtime_codex_error.Reasoning_effort_admission_failed _
+  | Runtime_codex_error.Account_read_failed _
+  | Runtime_codex_error.Invalid_config _
+  | Runtime_codex_error.Spawn_refused _
+  | Runtime_codex_error.Subscription_required _
+  | Runtime_codex_error.Unsupported_server_request _
+  | Runtime_codex_error.Context_window_exceeded _
+  | Runtime_codex_error.Turn_failed _
+  | Runtime_codex_error.Stopped_by_host _
+  | Runtime_codex_error.Turn_interrupted
+  | Runtime_codex_error.Runtime_shutting_down -> false
 ;;
 
 let observe_failed_dispatch ~observe_transport_uncertain = function
-  | Runtime_codex_app_server.Turn_input_write_failed _
-  | Runtime_codex_app_server.Timeout { turn_accepted = Some true; _ }
-  | Runtime_codex_app_server.Process_exited { turn_accepted = true; _ } ->
+  | Runtime_codex_error.Turn_input_write_failed _
+  | Runtime_codex_error.Timeout { turn_accepted = Some true; _ }
+  | Runtime_codex_error.Process_exited { turn_accepted = true; _ } ->
     observe_transport_uncertain ()
-  | Runtime_codex_app_server.Timeout { turn_accepted = (Some false | None); _ }
-  | Runtime_codex_app_server.Process_exited { turn_accepted = false; _ }
-  | Runtime_codex_app_server.Reasoning_effort_admission_failed _
-  | Runtime_codex_app_server.Thread_not_isolated
-  | Runtime_codex_app_server.Account_read_failed _
-  | Runtime_codex_app_server.Invalid_config _
-  | Runtime_codex_app_server.Spawn_refused _
-  | Runtime_codex_app_server.Protocol_error _
-  | Runtime_codex_app_server.Rpc_error _
-  | Runtime_codex_app_server.Subscription_required _
-  | Runtime_codex_app_server.Unsupported_server_request _
-  | Runtime_codex_app_server.Context_window_exceeded _
-  | Runtime_codex_app_server.Turn_failed _
-  | Runtime_codex_app_server.Stopped_by_host _
-  | Runtime_codex_app_server.Turn_interrupted
-  | Runtime_codex_app_server.Runtime_shutting_down -> ()
+  | Runtime_codex_error.Timeout { turn_accepted = (Some false | None); _ }
+  | Runtime_codex_error.Process_exited { turn_accepted = false; _ }
+  | Runtime_codex_error.Reasoning_effort_admission_failed _
+  | Runtime_codex_error.Thread_not_isolated
+  | Runtime_codex_error.Account_read_failed _
+  | Runtime_codex_error.Invalid_config _
+  | Runtime_codex_error.Spawn_refused _
+  | Runtime_codex_error.Protocol_error _
+  | Runtime_codex_error.Rpc_error _
+  | Runtime_codex_error.Subscription_required _
+  | Runtime_codex_error.Unsupported_server_request _
+  | Runtime_codex_error.Context_window_exceeded _
+  | Runtime_codex_error.Turn_failed _
+  | Runtime_codex_error.Stopped_by_host _
+  | Runtime_codex_error.Turn_interrupted
+  | Runtime_codex_error.Runtime_shutting_down -> ()
 ;;
 
 let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_prepared ~on_official_execution_ready ~on_failed_execution ~input_source ~result_scope ~media_store ~official_task_reference ~composed_context ~accepts_image_input ~on_session_settled ~on_results_ready ~turn_start_written ~on_input_never_sent ~retained_results ~minimal_anchor_only_latched ~rollover_eviction_active ~required_native_posture ~official_client_continuation ~runtime_id ~context_window ~configured_reasoning_effort ~quota_scope ~keeper_name ~keeper_turn_id
@@ -1128,7 +1128,7 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
     ~context_injector ~context ~terminal_effect_state ~event_bus ~raw_trace ~on_event
     ~observe_effect_attempted ~observe_successful_tool_completion ~observe_transport_uncertain
     ~on_tool_execution ~on_official_client_tool_boundary ~on_official_client_result_handoff ~on_native_action ~on_native_tool_completion ~on_native_tool_progress
-    ~on_usage_report ~(account : Runtime_codex_app_server.authorized_account)
+    ~on_usage_report ~(account : Runtime_codex_config.authorized_account)
     ~(config : Runtime_execution.codex_app_server) =
   on_results_ready None;
   match Eio_context.get_env_opt (), Eio_context.get_clock_opt () with
@@ -1248,14 +1248,14 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
     let thread, thread_mode, session =
       match native_posture, claim_plan.previous_settlement with
       | Runtime_native_tools.Native_none, (Some _ | None) ->
-        Runtime_codex_app_server.Ephemeral, Runtime_codex_app_server.Start, Claim.Unsaved
+        Runtime_codex_config.Ephemeral, Runtime_codex_config.Start, Claim.Unsaved
       | (Runtime_native_tools.Native_read | Runtime_native_tools.Native_full), None ->
-        ( Runtime_codex_app_server.Persistent Runtime_codex_app_server.Start
-        , Runtime_codex_app_server.Start
+        ( Runtime_codex_config.Persistent Runtime_codex_config.Start
+        , Runtime_codex_config.Start
         , Claim.Saved )
       | (Runtime_native_tools.Native_read | Runtime_native_tools.Native_full), Some { session_id; _ } ->
-        let resume = Runtime_codex_app_server.Resume { thread_id = session_id } in
-        Runtime_codex_app_server.Persistent resume, resume, Claim.Saved
+        let resume = Runtime_codex_config.Resume { thread_id = session_id } in
+        Runtime_codex_config.Persistent resume, resume, Claim.Saved
     in
     let turn_count = claim_plan.turn_count in
     let* historical_task_message = match official_task_reference with
@@ -1325,8 +1325,8 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
         let* developer_messages, history =
           project_messages ~started_at
             (match thread_mode with
-             | Runtime_codex_app_server.Start -> prepared.messages
-             | Runtime_codex_app_server.Resume _ ->
+             | Runtime_codex_config.Start -> prepared.messages
+             | Runtime_codex_config.Resume _ ->
                (* Runtime_codex_app_server drops history on Resume. Only
                   non-carried System messages can enter developerInstructions;
                   formatting the held conversation here would allocate it again. *)
@@ -1345,8 +1345,8 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
         let context_frontier : Keeper_official_client_session_store.context_frontier =
           { message_count = List.length snapshot_messages;
             delivery = (match thread_mode with
-              | Runtime_codex_app_server.Start -> Prepared_start_context
-              | Runtime_codex_app_server.Resume _ -> Held_by_vendor_session);
+              | Runtime_codex_config.Start -> Prepared_start_context
+              | Runtime_codex_config.Resume _ -> Held_by_vendor_session);
             acknowledged_turn = None; held_context = [] } in
         (* [None] here means "send no developerInstructions": [optional_field]
            omits the member and the app-server runs the thread on Codex's own
@@ -1369,16 +1369,16 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
       ~system_prompt:prepared.system_prompt ~posture_notes
       ~assembly:composed_context
       ~previously_held:(match thread_mode with
-        | Runtime_codex_app_server.Start -> None
-        | Runtime_codex_app_server.Resume _ -> Some previously_held) in
+        | Runtime_codex_config.Start -> None
+        | Runtime_codex_config.Resume _ -> Some previously_held) in
     let system_receipt = system_plan.full_receipt in
     let prompt, held_context =
       match thread_mode with
-      | Runtime_codex_app_server.Start ->
+      | Runtime_codex_config.Start ->
         Host.start_prompt prepared prompt,
         Host.start_held_context ~turn_observation:prepared.turn_observation
           ?composed_context prepared.messages
-      | Runtime_codex_app_server.Resume { thread_id } ->
+      | Runtime_codex_config.Resume { thread_id } ->
         let goal =
           Keeper_turn_bridge.prepend_resume_handoff
             ~input_source
@@ -1440,8 +1440,8 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
       match
         on_transmitted_model_input
           (match thread_mode with
-           | Runtime_codex_app_server.Start -> Host.Whole_input_transmitted prepared.messages
-           | Runtime_codex_app_server.Resume _ -> Host.Held_by_client_session)
+           | Runtime_codex_config.Start -> Host.Whole_input_transmitted prepared.messages
+           | Runtime_codex_config.Resume _ -> Host.Held_by_client_session)
       with
       | () -> ()
       | exception exn ->
@@ -1462,7 +1462,7 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
       match native_posture with
       | Runtime_native_tools.Native_full ->
         Some
-          { Runtime_codex_app_server.refused =
+          { Runtime_codex_config.refused =
               List.map Fs_compat.realpath_lenient
                 (Common.masc_dir_from_base_path ~base_path
                  :: Runtime_official_account.home (Runtime_account_access.account account)
@@ -1472,7 +1472,7 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
       | Runtime_native_tools.Native_read | Runtime_native_tools.Native_none -> None
     in
     let client_config =
-      { Runtime_codex_app_server.cli_path = config.cli_path
+      { Runtime_codex_config.cli_path = config.cli_path
       ; isolated_home = None
       ; model = config.model
       ; context_window
@@ -1545,17 +1545,17 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
        upfront_tools=%d upfront_bytes=%d"
       runtime_label
       (match thread_mode with
-       | Runtime_codex_app_server.Start -> "start"
-       | Runtime_codex_app_server.Resume _ -> "resume")
+       | Runtime_codex_config.Start -> "start"
+       | Runtime_codex_config.Resume _ -> "resume")
       (String.length prompt)
       (Option.fold ~none:0 ~some:String.length client_config.developer_instructions)
       (List.fold_left (fun bytes text -> bytes + String.length text) 0 developer_context)
       (List.length history)
-      (Runtime_codex_app_server.history_bytes history)
+      (Runtime_codex_turn.history_bytes history)
       (List.length dynamic_tools)
-      (Runtime_codex_app_server.dynamic_tool_bytes dynamic_tools)
+      (Runtime_codex_turn.dynamic_tool_bytes dynamic_tools)
       (List.length upfront_tools)
-      (Runtime_codex_app_server.dynamic_tool_bytes upfront_tools);
+      (Runtime_codex_turn.dynamic_tool_bytes upfront_tools);
     let* () =
       (match
          Runtime_codex_app_server.validate_turn
@@ -1699,8 +1699,8 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
           ~on_usage_report
           ~position:
             (match thread_mode with
-             | Runtime_codex_app_server.Start -> Keeper_usage_resolution.Fresh
-             | Runtime_codex_app_server.Resume _ -> Keeper_usage_resolution.Resumed)
+             | Runtime_codex_config.Start -> Keeper_usage_resolution.Fresh
+             | Runtime_codex_config.Resume _ -> Keeper_usage_resolution.Resumed)
           on_event
         in
         let on_stream_event event =
@@ -1708,7 +1708,7 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
              contract. Keep their effects fenced, including a completed item
              whose start was not observed. *)
           (match event with
-           | Runtime_codex_app_server.Native_tool_started _
+           | Runtime_codex_turn.Native_tool_started _
            | Native_tool_finished _ -> observe_effect_attempted ()
            | Tool_delivery_closed _ -> close_delivery_frontier ()
            | Compaction_observed -> settled_held_context := system_plan.persistent_context
@@ -1717,7 +1717,7 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
                 earlier in this turn still invalidates its other context
                 receipts. *)
              (match frame with
-              | Runtime_codex_app_server.Counted { last = Context_estimate _; _ }
+              | Runtime_codex_turn.Counted { last = Context_estimate _; _ }
               | Context_window_filled _ -> settled_held_context := [ system_receipt ]
               | Counted { last = Request_usage _; _ } -> ())
            | Native_tool_progress _ | Turn_started _ | Text_delta _ | Thinking_delta _ | Text_completed _ | Thinking_completed _ | Media_output _ | Dynamic_tool_started _
@@ -1763,12 +1763,12 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
          ~history
          ~developer_context
          ~on_undelivered_tool_result:
-           (fun (receipt : Runtime_codex_app_server.undelivered_tool_result) ->
+           (fun (receipt : Runtime_codex_turn.undelivered_tool_result) ->
              (* Every later request re-reads a retained receipt until a
                 completed turn acknowledges it, so it names large bytes by blob
                 address, as a host receipt does. *)
              let* response = Keeper_client_tool_outbox.codex_response ~base_path
-                 ~min_result_bytes:Keeper_turn_driver_try_provider.aged_result_min_bytes
+                 ~min_result_bytes:Keeper_carried_range.aged_result_min_bytes
                  receipt.response in
              let receipt : Keeper_client_tool_outbox.receipt =
                {thread_id=receipt.thread_id;turn_id=receipt.turn_id;call_id=receipt.call_id;
@@ -1802,7 +1802,7 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
            confirmed_tool_calls := call_id :: !confirmed_tool_calls)
          ~on_stream_event
          ~on_thread_ready:(fun ~thread_id -> Claim.mark_active claim ~session_id:thread_id)
-         ~on_context_submission:(fun (method_ : Runtime_codex_app_server.context_submission_method) ->
+         ~on_context_submission:(fun (method_ : Runtime_codex_wire.context_submission_method) ->
            match method_ with
            | Thread_start | Thread_resume -> thread_request_transmitted := true
            | Thread_inject_items | Turn_start | Dynamic_tool_response -> ())
@@ -1818,7 +1818,7 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
          ~prompt
          ~images
      with
-     | Error (Runtime_codex_app_server.Stopped_by_host stop) ->
+     | Error (Runtime_codex_error.Stopped_by_host stop) ->
        Claim.fails_as claim (Recovery Host_hook_failed);
        (match stop, !terminal_error with
         | Host.Terminal_tool_boundary _, _
@@ -1828,8 +1828,8 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
         | ( Host.Terminal_tool_boundary _
           , None ) -> settle_host_stop stop)
      | Error
-           ( ( Runtime_codex_app_server.Rpc_error _
-             | Runtime_codex_app_server.Account_read_failed _ )
+           ( ( Runtime_codex_error.Rpc_error _
+             | Runtime_codex_error.Account_read_failed _ )
              as error )
        when not !thread_request_transmitted ->
        (* Setup-stage refusal (initialize, account/read): no thread request
@@ -1847,7 +1847,7 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
           records for a setup refusal, or the attempt still reads as
           dispatched even though its session went back as pre-dispatch. *)
        if not !turn_start_written then on_input_never_sent ();
-       if Runtime_codex_app_server.refused_for_spent_usage error
+       if Runtime_codex_error.refused_for_spent_usage error
        then
          read_usage_after_quota_refusal
            ~keeper_name ~quota_scope ~clock
@@ -1858,29 +1858,29 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
        Claim.fails_as claim (Transient Pre_dispatch_failed);
        Error (codex_error_to_core_error ~runtime_id error)
      | Error
-         (( Runtime_codex_app_server.Invalid_config _
-          | Runtime_codex_app_server.Spawn_refused _
-          | Runtime_codex_app_server.Reasoning_effort_admission_failed _
-          | Runtime_codex_app_server.Thread_not_isolated
-          | Runtime_codex_app_server.Account_read_failed _
-          | Runtime_codex_app_server.Turn_input_write_failed _
-          | Runtime_codex_app_server.Protocol_error _
-          | Runtime_codex_app_server.Rpc_error _
-          | Runtime_codex_app_server.Subscription_required _
-          | Runtime_codex_app_server.Unsupported_server_request _
-          | Runtime_codex_app_server.Context_window_exceeded _
-          | Runtime_codex_app_server.Turn_failed _
-          | Runtime_codex_app_server.Turn_interrupted
-          | Runtime_codex_app_server.Runtime_shutting_down
-          | Runtime_codex_app_server.Process_exited _
-          | Runtime_codex_app_server.Timeout _ ) as error) ->
+         (( Runtime_codex_error.Invalid_config _
+          | Runtime_codex_error.Spawn_refused _
+          | Runtime_codex_error.Reasoning_effort_admission_failed _
+          | Runtime_codex_error.Thread_not_isolated
+          | Runtime_codex_error.Account_read_failed _
+          | Runtime_codex_error.Turn_input_write_failed _
+          | Runtime_codex_error.Protocol_error _
+          | Runtime_codex_error.Rpc_error _
+          | Runtime_codex_error.Subscription_required _
+          | Runtime_codex_error.Unsupported_server_request _
+          | Runtime_codex_error.Context_window_exceeded _
+          | Runtime_codex_error.Turn_failed _
+          | Runtime_codex_error.Turn_interrupted
+          | Runtime_codex_error.Runtime_shutting_down
+          | Runtime_codex_error.Process_exited _
+          | Runtime_codex_error.Timeout _ ) as error) ->
        observe_failed_dispatch ~observe_transport_uncertain error;
        (* An admission step timed out or the app-server exited, and no
           turn/start was written, so a retained review may move to its next
           slot (#59302). *)
        if failed_before_turn_start error && not !turn_start_written
        then on_input_never_sent ();
-       if Runtime_codex_app_server.refused_for_spent_usage error
+       if Runtime_codex_error.refused_for_spent_usage error
        then
          read_usage_after_quota_refusal
            ~keeper_name ~quota_scope ~clock
@@ -1917,8 +1917,8 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
        Claim.fails_as claim (Recovery Protocol_failed);
        let expected_resumed =
          match thread_mode with
-         | Runtime_codex_app_server.Start -> false
-         | Runtime_codex_app_server.Resume _ -> true
+         | Runtime_codex_config.Start -> false
+         | Runtime_codex_config.Resume _ -> true
        in
        let* () =
          if Bool.equal expected_resumed turn.resumed
@@ -1944,15 +1944,15 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
           that restarted from zero. *)
        let spend, reported_cache_usage, request_context =
          match turn.usage with
-         | Some (Runtime_codex_app_server.Thread_count { last; thread_total }) ->
+         | Some (Runtime_codex_turn.Thread_count { last; thread_total }) ->
            ( Some (api_usage_of_token_usage thread_total)
            , Some (reported_cache_usage_of_token_usage thread_total)
            , Some (request_context_of_last_usage last) )
-         | Some Runtime_codex_app_server.Thread_count_replaced | None -> None, None, None
+         | Some Runtime_codex_turn.Thread_count_replaced | None -> None, None, None
        in
        let media_blocks =
          List.map
-           (fun (media : Runtime_codex_app_server.media_output) ->
+           (fun (media : Runtime_codex_turn.media_output) ->
               Agent_core.Types.Image
                 { media_type = media.mime_type
                 ; source =
@@ -2074,7 +2074,7 @@ let run ?continuation_channel ?(on_guidance_prepared = fun () -> Ok ()) ?(on_off
     ?on_native_tool_completion
     ?on_native_action
     ?on_usage_report
-    ~event_bus ~raw_trace ~on_event ~(account : Runtime_codex_app_server.authorized_account)
+    ~event_bus ~raw_trace ~on_event ~(account : Runtime_codex_config.authorized_account)
     ~(config : Runtime_execution.codex_app_server) () =
   let first_message = Keeper_turn_history.front_first_message history_front in
   let quota_scope =
@@ -2226,14 +2226,14 @@ let run ?continuation_channel ?(on_guidance_prepared = fun () -> Ok ()) ?(on_off
              lane sent. As on the Claude Code lane. *)
           ~project_history:(fun ~minimal_anchor_only ~thread_mode ~history_prefix ~tools ->
             let argument_projection = match thread_mode with
-              | Runtime_codex_app_server.Start ->
+              | Runtime_codex_config.Start ->
                 Option.bind argument_source (fun source ->
                   Host.argument_projection source ~tools ~history_prefix)
-              | Runtime_codex_app_server.Resume _ -> None in
+              | Runtime_codex_config.Resume _ -> None in
             let observed callback =
               match thread_mode with
-              | Runtime_codex_app_server.Start -> callback
-              | Runtime_codex_app_server.Resume _ -> None
+              | Runtime_codex_config.Start -> callback
+              | Runtime_codex_config.Resume _ -> None
             in
             carried_model_input_projection ~input_source
               ?argument_projection
@@ -2306,7 +2306,7 @@ module For_testing = struct
         ?on_carried_front ~turn_start ?on_model_input_window_observation
         ~keeper_name ~runtime_id messages =
     carried_model_input_projection ~input_source
-      ~thread_mode:Runtime_codex_app_server.Start
+      ~thread_mode:Runtime_codex_config.Start
       ~measure_message_bytes:measure_model_input_message_bytes
       ~capacity_bytes
       ~observed_next_shrink_capacity_bytes:(ref None)

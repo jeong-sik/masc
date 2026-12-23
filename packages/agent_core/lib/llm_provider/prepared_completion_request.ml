@@ -151,7 +151,7 @@ let measure_prepared ?connection_cache ?clock ?timeout_s ~next_stage ?permit_wai
   in
   let deadline_exceeded ~parameter ~seconds ~phase ~stage =
     transport_failure
-      (Http_client.TimeoutError
+      (Http_error.TimeoutError
          { message =
              Printf.sprintf
                "%s deadline exceeded after %.17gs %s (Prepared_completion_request.measure)"
@@ -165,18 +165,18 @@ let measure_prepared ?connection_cache ?clock ?timeout_s ~next_stage ?permit_wai
     deadline_exceeded
       ~parameter
       ~seconds
-      ~phase:Http_client.Queue
+      ~phase:Http_error.Queue
       ~stage:"before a provider admission permit was granted for the count-tokens request"
   in
   match Complete_common.validate_all config with
-  | Error (Http_client.AcceptRejected { reason }) ->
+  | Error (Http_error.AcceptRejected { reason }) ->
     Error (Count_tokens_sync.Invalid_completion_request reason)
   | Error
-      ( ( Http_client.HttpError _
-        | Http_client.NetworkError _ | Http_client.Connect_failed _
-        | Http_client.TimeoutError _
-        | Http_client.ProviderTerminal _
-        | Http_client.ProviderFailure _ ) as error ) -> transport_failure error
+      ( ( Http_error.HttpError _
+        | Http_error.NetworkError _ | Http_error.Connect_failed _
+        | Http_error.TimeoutError _
+        | Http_error.ProviderTerminal _
+        | Http_error.ProviderFailure _ ) as error ) -> transport_failure error
   | Ok () ->
     (match next_stage with
      | Completion { call_window } ->
@@ -203,13 +203,13 @@ let measure_prepared ?connection_cache ?clock ?timeout_s ~next_stage ?permit_wai
              permit_wait_expired ~parameter:"call_timeout_s" ~seconds:call_timeout_s
            | Error Provider_admission.Permit_granted_as_deadline_passed ->
              exceeded
-               ~phase:Http_client.Queue
+               ~phase:Http_error.Queue
                ~stage:
                  "with a provider admission permit for the count-tokens request granted as \
                   the deadline passed"
            | Error Provider_admission.Work_expired ->
              exceeded
-               ~phase:Http_client.Non_streaming_body
+               ~phase:Http_error.Non_streaming_body
                ~stage:"during the count-tokens round trip"))
      | Stream { admission_window; first_event_timeout_s } ->
        (* Ahead of a stream the caller's bounds are the stream's. The
@@ -230,14 +230,14 @@ let measure_prepared ?connection_cache ?clock ?timeout_s ~next_stage ?permit_wai
             deadline_exceeded
               ~parameter:"first_event_timeout_s"
               ~seconds:first_event_timeout_s
-              ~phase:Http_client.First_token
+              ~phase:Http_error.First_token
               ~stage:"during the count-tokens round trip, before the stream's first token"
           in
           let admission_expired admission_timeout_s =
             deadline_exceeded
               ~parameter:"admission_timeout_s"
               ~seconds:admission_timeout_s
-              ~phase:Http_client.Queue
+              ~phase:Http_error.Queue
               ~stage:
                 "during the count-tokens round trip, which the admission budget spans ahead \
                  of the stream"
@@ -280,7 +280,7 @@ let measure_prepared ?connection_cache ?clock ?timeout_s ~next_stage ?permit_wai
                     deadline_exceeded
                       ~parameter:"admission_timeout_s"
                       ~seconds:admission_timeout_s
-                      ~phase:Http_client.Queue
+                      ~phase:Http_error.Queue
                       ~stage:
                         "with a provider admission permit for the count-tokens request granted \
                          as the deadline passed"

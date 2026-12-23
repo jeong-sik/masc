@@ -11,7 +11,7 @@ module KRA = Masc.Keeper_runtime_attempt
 let retry_after_of_outcome = function
   | Some
       (Runtime_attempt_fsm.Call_err
-         (Llm_provider.Http_client.HttpError { code = 429; retry_after_header; _ })) ->
+         (Llm_provider.Http_error.HttpError { code = 429; retry_after_header; _ })) ->
     Some retry_after_header
   | _ -> None
 
@@ -32,7 +32,7 @@ let test_429_without_hint_stays_none () =
 
 let test_account_refusal_roundtrip () =
   let body =
-    Llm_provider.Http_client.Received
+    Llm_provider.Http_error.Received
       {|{"error":{"code":"key_limit_exceeded","message":"limit reached"}}|}
   in
   List.iter
@@ -41,10 +41,10 @@ let test_account_refusal_roundtrip () =
          Llm_provider.Retry.classify_refusal ~retry_after_header:(Some 60.) ~status ~body
        in
        match KRA.core_error_to_runtime_outcome (Agent_core.Error.Api api) with
-       | Some (Runtime_attempt_fsm.Call_err (Llm_provider.Http_client.HttpError
+       | Some (Runtime_attempt_fsm.Call_err (Llm_provider.Http_error.HttpError
            { code = 402; retry_after_header = Some 60.; _ })) ->
          Alcotest.(check int) "only a 402 replays as a payment refusal" 402 status
-       | Some (Runtime_attempt_fsm.Call_err (Llm_provider.Http_client.ProviderFailure
+       | Some (Runtime_attempt_fsm.Call_err (Llm_provider.Http_error.ProviderFailure
            { kind = Hard_quota { retry_after = Some 60. }; message = "limit reached" })) ->
          Alcotest.(check bool) "structured quota stays distinct from 402" true (status <> 402)
        | _ -> Alcotest.failf "lost quota evidence when replaying HTTP %d" status)
@@ -58,8 +58,8 @@ let test_account_refusal_roundtrip () =
 let timeout_phase_label_of_outcome = function
   | Some
       (Runtime_attempt_fsm.Call_err
-         (Llm_provider.Http_client.TimeoutError { phase; _ })) ->
-    Some (Llm_provider.Http_client.timeout_phase_to_label phase)
+         (Llm_provider.Http_error.TimeoutError { phase; _ })) ->
+    Some (Llm_provider.Http_error.timeout_phase_to_label phase)
   | _ -> None
 
 let api_timeout phase =
@@ -70,26 +70,26 @@ let test_timeout_threads_phase () =
   Alcotest.(check (option string))
     "a queue-phase timeout stays a queue-phase timeout"
     (Some
-       (Llm_provider.Http_client.timeout_phase_to_label
-          Llm_provider.Http_client.Queue))
+       (Llm_provider.Http_error.timeout_phase_to_label
+          Llm_provider.Http_error.Queue))
     (timeout_phase_label_of_outcome
        (KRA.core_error_to_runtime_outcome
-          (api_timeout (Some Llm_provider.Http_client.Queue))))
+          (api_timeout (Some Llm_provider.Http_error.Queue))))
 
 let test_timeout_without_phase_is_unknown () =
   Alcotest.(check (option string))
     "an unattributed timeout lands on Unknown_timeout, not a network kind"
     (Some
-       (Llm_provider.Http_client.timeout_phase_to_label
-          Llm_provider.Http_client.Unknown_timeout))
+       (Llm_provider.Http_error.timeout_phase_to_label
+          Llm_provider.Http_error.Unknown_timeout))
     (timeout_phase_label_of_outcome (KRA.core_error_to_runtime_outcome (api_timeout None)))
 
 let provider_wire_error () =
   Agent_core.Error.Provider
     (Llm_provider.Error.ProviderWireError
        { provider = "test-provider"
-       ; format = Llm_provider.Http_client.Sse
-       ; kind = Llm_provider.Http_client.Malformed_payload
+       ; format = Llm_provider.Http_error.Sse
+       ; kind = Llm_provider.Http_error.Malformed_payload
        ; detail = "malformed SSE payload"
        })
 
@@ -103,31 +103,31 @@ let provider_reported_error () =
 
 let test_provider_wire_failure_is_next_candidate_eligible () =
   match KRA.core_error_to_runtime_outcome (provider_wire_error ()) with
-  | Some (Runtime_attempt_fsm.Call_err (Llm_provider.Http_client.ProviderFailure error)) ->
+  | Some (Runtime_attempt_fsm.Call_err (Llm_provider.Http_error.ProviderFailure error)) ->
     (match error.kind with
-     | Llm_provider.Http_client.Provider_wire_error
-         { format = Llm_provider.Http_client.Sse
-         ; kind = Llm_provider.Http_client.Malformed_payload
+     | Llm_provider.Http_error.Provider_wire_error
+         { format = Llm_provider.Http_error.Sse
+         ; kind = Llm_provider.Http_error.Malformed_payload
          } ->
        Alcotest.(check bool)
          "typed wire failure tries the next lane candidate"
          true
          (Runtime_attempt_fsm.should_try_next
-            (Llm_provider.Http_client.ProviderFailure error))
+            (Llm_provider.Http_error.ProviderFailure error))
      | _ -> Alcotest.fail "wire failure kind was not preserved")
   | _ -> Alcotest.fail "wire failure did not map to ProviderFailure"
 
 let test_provider_reported_failure_is_next_candidate_eligible () =
   match KRA.core_error_to_runtime_outcome (provider_reported_error ()) with
-  | Some (Runtime_attempt_fsm.Call_err (Llm_provider.Http_client.ProviderFailure error)) ->
+  | Some (Runtime_attempt_fsm.Call_err (Llm_provider.Http_error.ProviderFailure error)) ->
     (match error.kind with
-     | Llm_provider.Http_client.Provider_reported_error
+     | Llm_provider.Http_error.Provider_reported_error
          { error_type = Some "overloaded" } ->
        Alcotest.(check bool)
          "provider-reported failure tries the next lane candidate"
          true
          (Runtime_attempt_fsm.should_try_next
-            (Llm_provider.Http_client.ProviderFailure error))
+            (Llm_provider.Http_error.ProviderFailure error))
      | _ -> Alcotest.fail "provider-reported kind was not preserved")
   | _ -> Alcotest.fail "provider-reported failure did not map to ProviderFailure"
 

@@ -512,7 +512,7 @@ let test_owned_turn_survives_bound_read_refusal_and_recovery () =
     (match Eio.Promise.await finished with
      | Ok (`Ran ()) -> ()
      | Ok (`Busy _) -> Alcotest.fail "original maintenance lost its slot"
-     | Error error -> Alcotest.fail (Keeper_owner.error_to_string error));
+     | Error error -> Alcotest.fail (Keeper_owner_error.error_to_string error));
     (match poll () with
      | Ok json ->
        let row = find_row json in
@@ -553,7 +553,7 @@ let test_run_next_ownership_and_started_boundary () =
       | Ok owner -> owner | Error e -> Alcotest.fail (Keeper_owner_registry.lookup_error_to_string e) in
     let order () = match Keeper_owner.list_queued_operations owner ~after_sequence:None ~limit:10 with
       | Ok rows -> List.map (fun (row:Keeper_chat_operation.t) -> Keeper_chat_operation.Operation_id.to_string row.operation_id) rows
-      | Error e -> Alcotest.fail (Keeper_owner.error_to_string e) in
+      | Error e -> Alcotest.fail (Keeper_owner_error.error_to_string e) in
     let request ?predecessors id = Yojson.Safe.to_string (`Assoc
       (["name",`String name;"request_id",`String id;"interrupt_token",`Null]
        @ match predecessors with

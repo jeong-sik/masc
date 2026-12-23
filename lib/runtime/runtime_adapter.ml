@@ -1103,14 +1103,14 @@ let validate_agent_compaction_threshold (provider : Runtime_schema.provider)
     (match provider.api_format with
      | Runtime_schema.Acp_runtime ->
        (match provider.acp with
-        | Some options when Runtime_acp_client.takes_compaction_point options.driver -> Ok ()
+        | Some options when Runtime_acp_host_command.takes_compaction_point options.driver -> Ok ()
         | Some options ->
           Error
             (Printf.sprintf
                "model %S declares agent-compaction-threshold, but the %s host takes no \
                 compaction point"
                spec.id
-               (Runtime_acp_client.driver_to_string options.driver))
+               (Runtime_acp_protocol.driver_to_string options.driver))
         (* [acp_execution] refuses a provider without ACP options. *)
         | None -> Ok ())
      | Messages_api | Chat_completions_api | Ollama_api | Gemini_api | Vertex_gemini_api
@@ -1600,7 +1600,7 @@ let codex_app_server_execution (provider : Runtime_schema.provider)
        { cli_path
        ; account_home
        ; model = Some spec.api_name
-       ; timeout_s = Runtime_codex_app_server.default_admission_timeout_s
+       ; timeout_s = Runtime_codex_config.default_admission_timeout_s
        })
 ;;
 
@@ -1626,7 +1626,7 @@ let codex_app_server_person_execution
              ~integration_id
              ~account_home:home
        ; model = Some spec.api_name
-       ; timeout_s = Runtime_codex_app_server.default_admission_timeout_s
+       ; timeout_s = Runtime_codex_config.default_admission_timeout_s
        })
 ;;
 
@@ -1665,7 +1665,7 @@ let claude_code_execution_of ~cli_path ~account_home ~(spec : Runtime_schema.mod
     { cli_path
     ; account_home
     ; model = Some spec.api_name
-    ; timeout_s = Runtime_claude_code.default_admission_timeout_s
+    ; timeout_s = Runtime_claude_command.default_admission_timeout_s
     }
 ;;
 
@@ -1748,7 +1748,7 @@ let acp_execution (provider : Runtime_schema.provider)
   | Cli command ->
     let make_acp_execution (options : Runtime_schema.acp_options) ~oauth_source =
       let open Result.Syntax in
-      let install_client = Runtime_acp_client.install_client_of_driver options.driver in
+      let install_client = Runtime_acp_protocol.install_client_of_driver options.driver in
       let+ cli_path = official_cli_path install_client ~command in
       Runtime_execution.Acp
         { driver = options.driver
@@ -1756,9 +1756,9 @@ let acp_execution (provider : Runtime_schema.provider)
         ; args = options.args
         ; strip_env = options.strip_env
         ; skills_dirs = options.skills_dirs
-        ; model = Runtime_acp_client.model_selection_of_string spec.api_name
+        ; model = Runtime_acp_protocol.model_selection_of_string spec.api_name
         ; effort =
-            Runtime_acp_client.resolve_effective_effort
+            Runtime_acp_protocol.resolve_effective_effort
               ?model_effort:spec.reasoning_effort
               ?provider_effort:options.effort
               ()

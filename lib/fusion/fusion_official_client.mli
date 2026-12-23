@@ -42,8 +42,8 @@ module For_testing : sig
   (** The host account an ACP host of a run for [caller] starts on, or why
       the host keeps it. *)
 
-  val claude_usage : Runtime_claude_code.turn_usage -> Fusion_types.usage
-  val codex_usage : Runtime_codex_app_server.turn_usage -> Fusion_types.usage
+  val claude_usage : Runtime_claude_turn.turn_usage -> Fusion_types.usage
+  val codex_usage : Runtime_codex_turn.turn_usage -> Fusion_types.usage
   (** Account for vendor cache conventions and refuse replaced thread estimates. *)
 
   val missing_handle_detail : env_present:bool -> clock_present:bool -> string option
@@ -52,7 +52,7 @@ module For_testing : sig
       test driving the real globals could reach these arms in only one order. *)
 
   val claude_quota_standing
-    :  Runtime_claude_code.quota_block
+    :  Runtime_claude_turn.quota_block
     -> Runtime_candidate_standing.observation
   (** What a blocked Claude Code panel turn records about its candidate: a
       spent window is a hard quota until its stated reset, a throttle is a
@@ -60,7 +60,7 @@ module For_testing : sig
 
   val acp_standing_of_error
     :  now:float
-    -> Runtime_acp_client.error
+    -> Runtime_acp_error.error
     -> Runtime_candidate_standing.observation option
   (** Standing observation recorded on ACP RPC failures carrying hard quota,
       rate-limit, or auth refusals. *)
@@ -117,7 +117,7 @@ val run_panelist
     global accessor for the MASC base path, so callers thread it down. An ACP
     panelist (Muse Code among them) is the exception: its session's working
     directory is a fresh empty [0700] directory created for the call
-    ({!Runtime_acp_client.create_isolated_workspace}) and removed when the
+    ({!Runtime_acp_host_folders.create_isolated_workspace}) and removed when the
     call ends, so it does not start in the operator's runtime state directory.
     This is a working coordinate, not a filesystem confinement guarantee. The
     client's managed read policy remains separate. A directory that cannot be
@@ -161,7 +161,7 @@ type host_tool_grant =
     (** Every call the host asks about is refused. *)
   | Host_image_generation
     (** On Grok Build, only the host's own image tool
-        ({!Runtime_acp_client.Allow_host_image_generation}); Grok saves the
+        ({!Runtime_acp_permission.Allow_host_image_generation}); Grok saves the
         picture and answers with its path, and the file is read into
         [media_outputs]. Another ACP host names tools without Grok's
         structured name, so it gets {!No_host_tool}. *)
@@ -171,16 +171,16 @@ type acp_host =
   { grok_host_use : Runtime_grok_home.host_use
       (** What a Grok Build host's agent profile offers; other drivers
           ignore it. *)
-  ; permission_policy : Runtime_acp_client.permission_policy
+  ; permission_policy : Runtime_acp_permission.permission_policy
       (** How the run's prompt answers the host's permission requests. *)
   }
 
-val acp_host : driver:Runtime_acp_client.driver -> host_tool_grant -> acp_host
+val acp_host : driver:Runtime_acp_protocol.driver -> host_tool_grant -> acp_host
 (** Both fields come from one match. {!Host_image_generation} on Grok Build
     gets {!Runtime_grok_home.Image_generation}, whose profile offers
-    [image_gen] alone, and {!Runtime_acp_client.Allow_host_image_generation},
+    [image_gen] alone, and {!Runtime_acp_permission.Allow_host_image_generation},
     which admits it. Every other pair gets {!Runtime_grok_home.Answer_only}
-    and {!Runtime_acp_client.Deny_all}: the host keeps its own tools, because
+    and {!Runtime_acp_permission.Deny_all}: the host keeps its own tools, because
     what it does with an empty list was not measured, and every call it asks
     about is refused. *)
 
@@ -190,10 +190,10 @@ type failure =
   | Setup_failure of string
       (** A setup cause without runtime attribution. The renderer adds the
           runtime ID supplied by the caller exactly once. *)
-  | Codex_failure of Runtime_codex_app_server.error
-  | Claude_failure of Runtime_claude_code.error
-  | Claude_admission_failure of Runtime_claude_code.error
-  | Acp_failure of Runtime_acp_client.error
+  | Codex_failure of Runtime_codex_error.error
+  | Claude_failure of Runtime_claude_error.error
+  | Claude_admission_failure of Runtime_claude_error.error
+  | Acp_failure of Runtime_acp_error.error
 
 val failure_detail : runtime_id:string -> failure -> string
 (** The adapter's own failure text, naming [runtime_id] once. A

@@ -106,6 +106,6 @@ val prepare : home:string -> use:host_use -> (string, string) result
     {!settings_relative_path} and {!agent_profile} at
     {!agent_profile_file} under [home], and return the profile's path for
     [grok agent --agent-profile]. [home] is an empty folder MASC made for this
-    host ([Runtime_acp_client.create_isolated_workspace]); a [home] with
+    host ([Runtime_acp_host_folders.create_isolated_workspace]); a [home] with
     anything in it is an [Error] with nothing written. Folders are created
     [0700], files [0600], and nothing is replaced. *)

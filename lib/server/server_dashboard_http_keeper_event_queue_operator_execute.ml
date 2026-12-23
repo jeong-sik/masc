@@ -722,7 +722,7 @@ let run_under_owner_maintenance ~base_path ~keeper_name run =
   match Keeper_owner_registry.run_maintenance_if_idle ~base_path ~keeper_name run with
   | Ok (`Ran result) -> result
   | Ok (`Busy block) ->
-    Error ("keeper owner is busy: " ^ Keeper_owner.autonomous_block_to_string block)
+    Error ("keeper owner is busy: " ^ Keeper_turn_slot.autonomous_block_to_string block)
   | Error error ->
     Error
       ("keeper owner unavailable: "

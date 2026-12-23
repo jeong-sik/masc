@@ -10,9 +10,13 @@
 open Alcotest
 open Masc
 
-module Owner = Keeper_owner
-module Chat_operation = Owner.Chat_operation
-module Store = Keeper_chat_operation_store
+module Keeper_owner_error = Keeper_owner_error
+module Keeper_turn_slot = Keeper_turn_slot
+module Keeper_operation_runner = Keeper_operation_runner
+module Keeper_owner = Keeper_owner
+module Chat_operation = Keeper_owner.Chat_operation
+module Keeper_chat_native_call = Keeper_chat_native_call
+module Keeper_chat_operation_store = Keeper_chat_operation_store
 module Native = Keeper_native_call
 module Agent = Agent_core.Agent
 
@@ -37,7 +41,7 @@ let make_meta name =
 
 let owner_ok = function
   | Ok value -> value
-  | Error error -> fail (Owner.error_to_string error)
+  | Error error -> fail (Keeper_owner_error.error_to_string error)
 ;;
 
 (* The Owner catches child exceptions. Report them to the parent first, while
@@ -104,7 +108,7 @@ let make_call (operation : Chat_operation.t) =
    does, leaving it Active. *)
 let bind_active_call owner (operation : Chat_operation.t) =
   owner_ok
-    (Owner.bind_direct_native_call
+    (Keeper_owner.bind_direct_native_call
        owner
        ~operation_id:operation.operation_id
        ~execution_digest:operation.execution_digest
@@ -125,7 +129,7 @@ let wait_until ~clock ~what condition =
 ;;
 
 let operation_of owner id =
-  match owner_ok (Owner.exact_operation owner id) with
+  match owner_ok (Keeper_owner.exact_operation owner id) with
   | Some operation -> operation
   | None -> fail "operation is missing"
 ;;
@@ -136,7 +140,7 @@ let await_terminal ~clock owner id =
   operation_of owner id
 ;;
 
-let native_state owner id = owner_ok (Owner.direct_native_call owner ~operation_id:id)
+let native_state owner id = owner_ok (Keeper_owner.direct_native_call owner ~operation_id:id)
 
 let failure_of (operation : Chat_operation.t) =
   match operation.state with
@@ -154,18 +158,18 @@ let check_unresolved operation =
 ;;
 
 let cancelled_by_turn =
-  Owner.Operation_failed
+  Keeper_operation_runner.Operation_failed
     { kind = Chat_operation.Turn_cancelled; detail = cancelled_message; issue = None; outcome_ref = None }
 ;;
 
 let interrupt_running owner id =
-  match fst (owner_ok (Owner.interrupt_turn owner (Owner.Direct_operation id))) with
-  | Owner.Interrupt_result Owner.Operation_interrupt_signalled -> ()
-  | Owner.Interrupt_result
-      ( Owner.Operation_not_current _ | Owner.Operation_settling
-      | Owner.Operation_maintenance_running | Owner.Operation_slot_held_by_autonomous_turn
-      | Owner.Operation_interrupt_failed _ )
-  | Owner.Pending_admission_paused ->
+  match fst (owner_ok (Keeper_owner.interrupt_turn owner (Keeper_turn_slot.Direct_operation id))) with
+  | Keeper_turn_slot.Interrupt_result Keeper_turn_slot.Operation_interrupt_signalled -> ()
+  | Keeper_turn_slot.Interrupt_result
+      ( Keeper_turn_slot.Operation_not_current _ | Keeper_turn_slot.Operation_settling
+      | Keeper_turn_slot.Operation_maintenance_running | Keeper_turn_slot.Operation_slot_held_by_autonomous_turn
+      | Keeper_turn_slot.Operation_interrupt_failed _ )
+  | Keeper_turn_slot.Pending_admission_paused ->
     fail "the interrupt did not reach the running child"
 ;;
 
@@ -190,7 +194,7 @@ let fresh_store_path ~sw =
 
 let start_owner ~sw ~path ~name ~runner =
   owner_ok
-    (Owner.start ~base_path:(Filename.dirname path)
+    (Keeper_owner.start ~base_path:(Filename.dirname path)
        ~sw
        ~store:{ replace = (fun _ -> Ok ()); remove = (fun _ -> Ok ()) }
        ~operation_store_path:path ~session_root:(Filename.concat (Filename.dirname path) "traces")
@@ -212,7 +216,7 @@ let runner ~ready execute =
 let submit owner id text =
   ignore
     (owner_ok
-       (Owner.submit_operation
+       (Keeper_owner.submit_operation
           owner
           ~operation_id:id
           ~source:operation_source
@@ -244,7 +248,7 @@ let test_interrupted_active_call_settles_and_keeps_the_owner_available () =
       bound := true;
       (* The interrupt fails this child's switch. *)
       Eio.Fiber.await_cancel ())
-    else Owner.Operation_succeeded { outcome_ref = "later" }
+    else Keeper_operation_runner.Operation_succeeded { outcome_ref = "later" }
   in
   let owner =
     start_owner ~sw ~path:(fresh_store_path ~sw) ~name:"open-native-interrupt"
@@ -262,10 +266,10 @@ let test_interrupted_active_call_settles_and_keeps_the_owner_available () =
   let settled = await_terminal ~clock owner stuck in
   check bool "the interrupted operation fails as cancelled" true
     (failed_kind settled = Chat_operation.Turn_cancelled);
-  check bool "the Owner is not fenced" false (Owner.operation_projection owner).store_unavailable;
+  check bool "the Owner is not fenced" false (Keeper_owner.operation_projection owner).store_unavailable;
   check bool "the unknown effect stays on record for an operator" true
     (is_unknown_effect (native_state owner stuck));
-  (match owner_ok (Owner.cancel_queued_operation owner cancelled) with
+  (match owner_ok (Keeper_owner.cancel_queued_operation owner cancelled) with
    | { Chat_operation.state = Chat_operation.Cancelled _; _ } -> ()
    | operation -> fail ("queued cancel left " ^ Chat_operation.state_to_string operation.state));
   ready := true;
@@ -358,13 +362,13 @@ let test_reported_failure_closes_the_call_and_the_queue_moves () =
     then (
       first := false;
       bind_active_call (Option.get !owner_cell) operation;
-      Owner.Operation_failed
+      Keeper_operation_runner.Operation_failed
         { kind = Chat_operation.Turn_exception
         ; detail = "continuation could not be loaded"
         ; issue = Some (Connector_laws.Explain Timeout)
         ; outcome_ref = None
         })
-    else Owner.Operation_succeeded { outcome_ref = "later" }
+    else Keeper_operation_runner.Operation_succeeded { outcome_ref = "later" }
   in
   let owner =
     start_owner ~sw ~path:(fresh_store_path ~sw) ~name:"open-native-reported-failure"
@@ -380,7 +384,7 @@ let test_reported_failure_closes_the_call_and_the_queue_moves () =
     (failed_kind settled = Chat_operation.Turn_exception);
   check_unresolved settled;
   check bool "the unknown effect stays on record" true (is_unknown_effect (native_state owner id));
-  check bool "the Owner is not fenced" false (Owner.operation_projection owner).store_unavailable;
+  check bool "the Owner is not fenced" false (Keeper_owner.operation_projection owner).store_unavailable;
   let ran = await_terminal ~clock owner next in
   check bool "the next queued operation ran" true
     (match ran.state with
@@ -403,7 +407,7 @@ let test_recorded_disposition_settles_as_before () =
     let owner = Option.get !owner_cell in
     bind_active_call owner operation;
     owner_ok
-      (Owner.terminal_direct_native_call
+      (Keeper_owner.terminal_direct_native_call
          owner
          ~operation_id:operation.operation_id
          ~execution_digest:operation.execution_digest
@@ -436,7 +440,7 @@ let test_success_without_a_disposition_is_not_recorded () =
       | Some operation -> operation
       | None -> fail "the executor claimed nothing" in
     bind_active_call (Option.get !owner_cell) operation;
-    Owner.Operation_succeeded { outcome_ref = "claimed" }
+    Keeper_operation_runner.Operation_succeeded { outcome_ref = "claimed" }
   in
   let owner =
     start_owner ~sw ~path:(fresh_store_path ~sw) ~name:"open-native-success"
@@ -449,7 +453,7 @@ let test_success_without_a_disposition_is_not_recorded () =
   check bool "recorded as an invariant failure, not a success" true
     (failed_kind settled = Chat_operation.Turn_invariant);
   check_unresolved settled;
-  check bool "the Owner is not fenced" false (Owner.operation_projection owner).store_unavailable;
+  check bool "the Owner is not fenced" false (Keeper_owner.operation_projection owner).store_unavailable;
   check bool "the unknown effect stays on record" true (is_unknown_effect (native_state owner id))
 ;;
 
@@ -468,13 +472,13 @@ let test_success_over_an_unknown_effect_receipt_is_not_recorded () =
     let owner = Option.get !owner_cell in
     bind_active_call owner operation;
     owner_ok
-      (Owner.terminal_direct_native_call
+      (Keeper_owner.terminal_direct_native_call
          owner
          ~operation_id:operation.operation_id
          ~execution_digest:operation.execution_digest
          ~call_id
          ~disposition:unknown_effect_disposition);
-    Owner.Operation_succeeded { outcome_ref = "claimed" }
+    Keeper_operation_runner.Operation_succeeded { outcome_ref = "claimed" }
   in
   let owner =
     start_owner ~sw ~path:(fresh_store_path ~sw) ~name:"open-native-unknown-success"
@@ -487,7 +491,7 @@ let test_success_over_an_unknown_effect_receipt_is_not_recorded () =
   check bool "recorded as an invariant failure, not a success" true
     (failed_kind settled = Chat_operation.Turn_invariant);
   check_unresolved settled;
-  check bool "the Owner is not fenced" false (Owner.operation_projection owner).store_unavailable;
+  check bool "the Owner is not fenced" false (Keeper_owner.operation_projection owner).store_unavailable;
   check bool "the unknown effect stays on record" true (is_unknown_effect (native_state owner id))
 ;;
 
@@ -495,7 +499,7 @@ let test_success_over_an_unknown_effect_receipt_is_not_recorded () =
    the read that follows it. With no Running row left, the next recovery
    must still project both members of this execution exactly once. *)
 let test_recovery_projects_committed_batch fault () =
-  let module Fault = Store.For_testing in
+  let module Fault = Keeper_chat_operation_store.For_testing in
   Eio_main.run @@ fun env ->
   Eio.Switch.run @@ fun sw ->
   Eio.Switch.on_release sw Fault.clear_commit_fault;
@@ -541,7 +545,7 @@ let test_recovery_projects_committed_batch fault () =
   let enqueue operation_id message =
     let input = Keeper_chat_operation_payload.input_to_json ~message ~user_blocks:[]
       ~turn_instructions:None ~surface_context:None ~attachments:[] in
-    Owner.submit_operation owner ~operation_id ~source ~input
+    Keeper_owner.submit_operation owner ~operation_id ~source ~input
   in
   ignore (owner_ok (enqueue head "first"));
   ignore (owner_ok (enqueue member "second"));
@@ -549,17 +553,17 @@ let test_recovery_projects_committed_batch fault () =
   let subscriber = "open-native-batch" in
   Sse.subscribe_external ~may_read:(fun _ -> true) ~id:subscriber
     ~callback:(fun (_ : Sse.external_event) ->
-      if !executed <> [] && Option.is_none (Owner.turn_in_flight owner)
+      if !executed <> [] && Option.is_none (Keeper_owner.turn_in_flight owner)
       then ignore (Eio.Promise.try_resolve notify_finished (Ok ()))) ();
   Eio.Switch.on_release sw (fun () -> Sse.unsubscribe_external subscriber);
   ready := true;
-  owner_ok (Owner.wake_operation_drain owner);
+  owner_ok (Keeper_owner.wake_operation_drain owner);
   (match Eio.Time.with_timeout_exn env#clock settle_deadline_s
            (fun () -> Eio.Promise.await finished) with
    | Ok () -> ()
    | Error (exn, trace) -> Printexc.raise_with_backtrace exn trace);
   check bool "child settlement left the store fenced" true
-    (Owner.operation_projection owner).store_unavailable;
+    (Keeper_owner.operation_projection owner).store_unavailable;
   check bool "no premature projection" true (!projected = []);
   let expected_kind = match fault with
     | `Child_batch -> Chat_operation.Turn_cancelled
@@ -569,13 +573,13 @@ let test_recovery_projects_committed_batch fault () =
       (match recovery with
        | `Recovery_commit -> Fault.fail_next_recovery_commit Fail_after_commit
        | `Recovery_inventory -> Fault.fail_next_inventory_read ());
-      (match Owner.wake_operation_drain owner with
-       | Error (Owner.Store_fenced _) -> ()
-       | Error error -> fail (Owner.error_to_string error)
+      (match Keeper_owner.wake_operation_drain owner with
+       | Error (Keeper_owner_error.Store_fenced _) -> ()
+       | Error error -> fail (Keeper_owner_error.error_to_string error)
        | Ok () -> fail "recovery acknowledged the injected failure");
       Chat_operation.Store_unavailable
   in
-  let durable = owner_ok (Owner.batch_operations owner head) in
+  let durable = owner_ok (Keeper_owner.batch_operations owner head) in
   let leader = match durable with
     | [first; second]
       when Chat_operation.Operation_id.equal first.operation_id head
@@ -587,18 +591,18 @@ let test_recovery_projects_committed_batch fault () =
     check_unresolved op) durable;
   check bool "the effect remains unknown" true (is_unknown_effect (native_state owner head));
   let recover () =
-    owner_ok (Owner.wake_operation_drain owner);
-    check bool "the store is available" false (Owner.operation_projection owner).store_unavailable;
+    owner_ok (Keeper_owner.wake_operation_drain owner);
+    check bool "the store is available" false (Keeper_owner.operation_projection owner).store_unavailable;
     check bool "the batch ran once" true (!executed = [head]);
     check bool "the runner received the exact committed batch once" true
-      (!projected = [Some head, durable, Owner.Operation_failed (failure_of leader)])
+      (!projected = [Some head, durable, Keeper_operation_runner.Operation_failed (failure_of leader)])
   in
   recover ();
   (* A later outage must not project earlier failures again. *)
   Fault.fail_next_commit Fail_before_commit;
   (match enqueue (operation_id "open-native-unrelated") "unrelated" with
-   | Error (Owner.Store_unavailable _) -> ()
-   | Error error -> fail (Owner.error_to_string error)
+   | Error (Keeper_owner_error.Store_unavailable _) -> ()
+   | Error error -> fail (Keeper_owner_error.error_to_string error)
    | Ok _ -> fail "the unrelated submission did not roll back");
   recover ()
 ;;
@@ -631,21 +635,21 @@ let test_stopping_owner_leaves_the_active_call_for_restart_recovery () =
    owner_cell := Some owner;
    submit owner id "stopped mid call";
    wait_until ~clock ~what:"the native call to bind" (fun () -> !bound);
-   ignore (owner_ok (Owner.begin_stopping owner));
+   ignore (owner_ok (Keeper_owner.begin_stopping owner));
    wait_until ~clock ~what:"the slot to release" (fun () ->
-     Option.is_none (Owner.turn_in_flight owner)));
-  let store = match Store.open_existing ~path with
+     Option.is_none (Keeper_owner.turn_in_flight owner)));
+  let store = match Keeper_chat_operation_store.open_existing ~path with
     | Ok store -> store
-    | Error error -> fail (Store.error_to_string error) in
+    | Error error -> fail (Keeper_chat_operation_store.error_to_string error) in
   Fun.protect
-    ~finally:(fun () -> ignore (Store.close store : (unit, Store.error) result))
+    ~finally:(fun () -> ignore (Keeper_chat_operation_store.close store : (unit, Keeper_chat_operation_store.error) result))
     (fun () ->
        check bool "the operation stays running" true
-         (match Store.get store id with
+         (match Keeper_chat_operation_store.get store id with
           | Ok (Some { Chat_operation.state = Chat_operation.Running _; _ }) -> true
           | Ok _ | Error _ -> false);
        check bool "the native call stays active" true
-         (match Store.direct_native_call store ~operation_id:id with
+         (match Keeper_chat_native_call.direct_native_call store ~operation_id:id with
           | Ok (Native.Active _) -> true
           | Ok (Native.No_native_call | Native.Terminal_unacknowledged _) | Error _ -> false))
 ;;
@@ -661,7 +665,7 @@ let test_owned_input_wait ?response fixture () =
   if not (Fs_compat.has_fs ()) then Fs_compat.set_fs (Eio.Stdenv.fs env);
   let root = Filename.temp_dir "owner-input-wait-" "" in
   Fun.protect ~finally:(fun () -> Fs_compat.remove_tree root) @@ fun () ->
-  let path = Filename.concat root Store.database_file in
+  let path = Filename.concat root Keeper_chat_operation_store.database_file in
   let name = "owned-input-wait" in
   let meta = make_meta name in
   let session_root = Filename.concat root "traces" in
@@ -691,10 +695,10 @@ let test_owned_input_wait ?response fixture () =
               ~session_id:(Keeper_id.Trace_id.to_string meta.runtime.trace_id)
             |> Result.get_ok |> Keeper_checkpoint_store.exact_snapshot_checkpoint in
           check bool "response resumed with consumed pending" true (source.pending_input=None);
-          let observed=owner_ok (Owner.direct_checkpoint owner ~operation_id:id) |> Option.get in
-          owner_ok (Owner.resume_direct_checkpoint owner ~operation_id:id ~observed)
+          let observed=owner_ok (Keeper_owner.direct_checkpoint owner ~operation_id:id) |> Option.get in
+          owner_ok (Keeper_owner.resume_direct_checkpoint owner ~operation_id:id ~observed)
         end;
-        Owner.Operation_succeeded {outcome_ref="actual original or independent result"}
+        Keeper_operation_runner.Operation_succeeded {outcome_ref="actual original or independent result"}
       end
       else begin
         first := false;
@@ -719,17 +723,17 @@ let test_owned_input_wait ?response fixture () =
         let call = Native.create ~call_id ~runtime_id:"native.primary" ~operation_digest:operation.execution_digest
             ~api:(Native.New_input {seed_message_count=1}) ~seed_checkpoint:seed_reference ~locator
           |> Result.get_ok in
-        owner_ok (Owner.bind_direct_native_call owner ~operation_id:id
+        owner_ok (Keeper_owner.bind_direct_native_call owner ~operation_id:id
           ~execution_digest:operation.execution_digest ~observed:Native.No_native_call ~call);
-        let writer = owner_ok (Owner.begin_input_checkpoint owner ~trace_id:meta.runtime.trace_id) in
+        let writer = owner_ok (Keeper_owner.begin_input_checkpoint owner ~trace_id:meta.runtime.trace_id) in
         let checkpoint = {seed with Agent_core.Checkpoint.pending_input=(match fixture with
           | Consumed_input -> None
           | Owned_wait | Missing_retained | Corrupt_retained | Changed_retained | Foreign_scope -> Some pending)} in
         let reference = retain checkpoint in
         owned := Some reference;
-        ignore (owner_ok (Owner.advance_direct_input_checkpoint owner ~writer ~operation_id:id
+        ignore (owner_ok (Keeper_owner.advance_direct_input_checkpoint owner ~writer ~operation_id:id
           ~execution_digest:operation.execution_digest ~call_id ~observed:seed_reference ~checkpoint:reference));
-        owner_ok (Owner.terminal_direct_native_call owner ~operation_id:id ~execution_digest:operation.execution_digest
+        owner_ok (Keeper_owner.terminal_direct_native_call owner ~operation_id:id ~execution_digest:operation.execution_digest
           ~call_id ~disposition:{Agent.outcome=Agent.Terminal_succeeded;recovery=Agent.Retire});
         (* A readable old pending canonical cannot substitute for retained evidence. *)
         let canonical = {checkpoint with pending_input=Some pending} in
@@ -774,31 +778,31 @@ let test_owned_input_wait ?response fixture () =
              ; {pending.request with created_at=2.}
              ] in
            List.iter (fun request ->
-             (match Owner.defer_direct_input_wait owner ~operation_id:id ~request with
-              | Error (Owner.Operation_rejected (Store.Invalid_input _)) -> ()
-              | Error error -> fail (Owner.error_to_string error)
+             (match Keeper_owner.defer_direct_input_wait owner ~operation_id:id ~request with
+              | Error (Keeper_owner_error.Operation_rejected (Keeper_chat_operation_store.Invalid_input _)) -> ()
+              | Error error -> fail (Keeper_owner_error.error_to_string error)
               | Ok _ -> fail "mismatched visible request published a wait");
              check bool "request refusal leaves the original operation unchanged" true
                (operation_of owner id=original_operation);
              check bool "request refusal preserves the complete native receipt" true
                (Native.equal_state original_native (native_state owner id));
              check bool "request refusal publishes no waiting continuation" true
-               (owner_ok (Owner.direct_input_wait owner ~operation_id:id)=None);
+               (owner_ok (Keeper_owner.direct_input_wait owner ~operation_id:id)=None);
              check bool "request refusal preserves the original input relation" true
-               ((owner_ok (Owner.current_input_checkpoint owner)).observation=Store.Input_observed reference);
+               ((owner_ok (Keeper_owner.current_input_checkpoint owner)).observation=Keeper_chat_operation_store.Input_observed reference);
              check string "request refusal preserves canonical bytes" canonical_bytes
                (Fs_compat.load_file canonical_path);
              check string "request refusal preserves retained bytes" retained_bytes
                (Fs_compat.load_file retained)) requests
          | Consumed_input | Missing_retained | Corrupt_retained | Changed_retained | Foreign_scope -> ());
-        let result = Owner.defer_direct_input_wait owner ~operation_id:id ~request:pending.request in
+        let result = Keeper_owner.defer_direct_input_wait owner ~operation_id:id ~request:pending.request in
         Eio.Promise.resolve notify_finished (Ok result);
         match fixture with
-        | Owned_wait -> ignore (owner_ok result); Owner.Operation_deferred
+        | Owned_wait -> ignore (owner_ok result); Keeper_operation_runner.Operation_deferred
         | Consumed_input | Missing_retained | Corrupt_retained | Changed_retained | Foreign_scope ->
           ready := false;
           ignore (Eio.Promise.await hold);
-          Owner.Operation_failed {kind=Chat_operation.Turn_invariant;detail="fixture rejection observed";issue = None; outcome_ref=None}
+          Keeper_operation_runner.Operation_failed {kind=Chat_operation.Turn_invariant;detail="fixture rejection observed";issue = None; outcome_ref=None}
       end in
     let owner = start_owner ~sw ~path ~name ~runner:(runner ~ready execute) in
     owner_cell := Some owner;
@@ -808,41 +812,41 @@ let test_owned_input_wait ?response fixture () =
       | Error (exn, trace) -> Printexc.raise_with_backtrace exn trace in
     (match fixture,result with
      | Owned_wait,Ok _ ->
-       let waiting = owner_ok (Owner.direct_input_wait owner ~operation_id:id) |> Option.get in
+       let waiting = owner_ok (Keeper_owner.direct_input_wait owner ~operation_id:id) |> Option.get in
        check bool "question comes from exact owned bytes" true
          (Yojson.Safe.equal (Agent_core.Agent_input_request.pending_to_json pending)
             (Agent_core.Agent_input_request.pending_to_json waiting.pending));
        check bool "same original checkpoint" true (Keeper_checkpoint_ref.equal (Option.get !owned) waiting.checkpoint);
        check bool "retirement acknowledged with wait" true (native_state owner id=Native.No_native_call);
-       (match Owner.defer_direct_input_wait owner ~operation_id:id ~request:pending.request with
-        | Error (Owner.Operation_rejected (Store.Invalid_input _)) -> ()
-        | Error error -> fail (Owner.error_to_string error) | Ok _ -> fail "outside fiber acquired child authority");
+       (match Keeper_owner.defer_direct_input_wait owner ~operation_id:id ~request:pending.request with
+        | Error (Keeper_owner_error.Operation_rejected (Keeper_chat_operation_store.Invalid_input _)) -> ()
+        | Error error -> fail (Keeper_owner_error.error_to_string error) | Ok _ -> fail "outside fiber acquired child authority");
        submit owner later "independent input";
        ignore (await_terminal ~clock:env#clock owner later);
        check bool "original remains queued after child settlement" true
          ((operation_of owner id).state=Chat_operation.Queued);
        check bool "unresolved wait does not become claimable" false
-         (Owner.operation_projection owner).has_claimable_queued;
+         (Keeper_owner.operation_projection owner).has_claimable_queued;
        (match response with
         | None -> ()
         | Some response ->
           let before=operation_of owner id in
           let invalid={waiting.pending with request={waiting.pending.request with question="another question"}} in
           let invalid=Keeper_semantic_execution.input_wait ~checkpoint:waiting.checkpoint ~pending:invalid |> Result.get_ok in
-          (match Owner.respond_direct_input_wait owner ~net:env#net ~operation_id:id ~observed:invalid ~response with
-           | Error (Owner.Response_owner_error (Owner.Operation_rejected (Store.Invalid_input _))) -> ()
-           | Error error -> fail (Owner.input_response_error_to_string error) | Ok _ -> fail "foreign canonical question acquired response authority");
+          (match Keeper_owner.respond_direct_input_wait owner ~net:env#net ~operation_id:id ~observed:invalid ~response with
+           | Error (Keeper_owner.Response_owner_error (Keeper_owner_error.Operation_rejected (Keeper_chat_operation_store.Invalid_input _))) -> ()
+           | Error error -> fail (Keeper_owner.input_response_error_to_string error) | Ok _ -> fail "foreign canonical question acquired response authority");
           check bool "refused question preserves original wait" true
             (Option.equal Keeper_semantic_execution.equal_input_wait (Some waiting)
-              (owner_ok (Owner.direct_input_wait owner ~operation_id:id)));
-          let busy=Owner.run_maintenance_if_idle owner (fun () ->
-            Owner.respond_direct_input_wait owner ~net:env#net ~operation_id:id ~observed:waiting ~response)
+              (owner_ok (Keeper_owner.direct_input_wait owner ~operation_id:id)));
+          let busy=Keeper_owner.run_maintenance_if_idle owner (fun () ->
+            Keeper_owner.respond_direct_input_wait owner ~net:env#net ~operation_id:id ~observed:waiting ~response)
             |> owner_ok in
           (match busy with `Ran (Ok (`Busy _)) -> ()
            | `Ran (Ok `Accepted | Error _) | `Busy _ -> fail "busy response was not rejected before effects");
-          (match Owner.respond_direct_input_wait owner ~net:env#net ~operation_id:id ~observed:waiting ~response with
+          (match Keeper_owner.respond_direct_input_wait owner ~net:env#net ~operation_id:id ~observed:waiting ~response with
            | Ok `Accepted -> () | Ok (`Busy _) -> fail "idle response was busy"
-           | Error error -> fail (Owner.input_response_error_to_string error));
+           | Error error -> fail (Keeper_owner.input_response_error_to_string error));
           let after=await_terminal ~clock:env#clock owner id in
           check bool "same original operation succeeds and redacts terminal input" true
             (after.input=None && Chat_operation.Operation_id.equal after.operation_id before.operation_id
@@ -860,25 +864,25 @@ let test_owned_input_wait ?response fixture () =
                 { (Agent_core.Types.user_msg "[Input timed out] Which original choice?")
                   with origin=Agent_core.Types.Recovery_instruction }] in
           check bool "response uses canonical question and does not append original prompt again" true (consumed.messages=expected);
-          (match Owner.respond_direct_input_wait owner ~net:env#net ~operation_id:id ~observed:waiting ~response with
-           | Error (Owner.Response_owner_error (Owner.Operation_rejected (Store.Invalid_input _))) -> ()
-           | Error error -> fail (Owner.input_response_error_to_string error) | Ok _ -> fail "duplicate response was accepted");
+          (match Keeper_owner.respond_direct_input_wait owner ~net:env#net ~operation_id:id ~observed:waiting ~response with
+           | Error (Keeper_owner.Response_owner_error (Keeper_owner_error.Operation_rejected (Keeper_chat_operation_store.Invalid_input _))) -> ()
+           | Error error -> fail (Keeper_owner.input_response_error_to_string error) | Ok _ -> fail "duplicate response was accepted");
           let unchanged=Keeper_checkpoint_store.load_agent_core_exact_snapshot ~session_dir
               ~session_id:(Keeper_id.Trace_id.to_string meta.runtime.trace_id) |> Result.get_ok in
           check bool "duplicate preserves exact consumed bytes" true
             (Keeper_checkpoint_ref.equal (Keeper_checkpoint_store.exact_snapshot_reference snapshot)
               (Keeper_checkpoint_store.exact_snapshot_reference unchanged)))
      | (Consumed_input | Missing_retained | Corrupt_retained | Changed_retained | Foreign_scope),
-         Error (Owner.Operation_rejected (Store.Invalid_input _)) ->
+         Error (Keeper_owner_error.Operation_rejected (Keeper_chat_operation_store.Invalid_input _)) ->
        check bool "refusal leaves original running" true (is_running (operation_of owner id));
-       check bool "refusal mints no wait" true (owner_ok (Owner.direct_input_wait owner ~operation_id:id)=None);
+       check bool "refusal mints no wait" true (owner_ok (Keeper_owner.direct_input_wait owner ~operation_id:id)=None);
        check bool "refusal preserves native receipt" true (match native_state owner id with
          | Native.Terminal_unacknowledged _ -> true | No_native_call | Active _ -> false);
        check bool "refusal preserves exact input owner" true
-         ((owner_ok (Owner.current_input_checkpoint owner)).observation=Store.Input_observed (Option.get !owned));
+         ((owner_ok (Keeper_owner.current_input_checkpoint owner)).observation=Keeper_chat_operation_store.Input_observed (Option.get !owned));
        Eio.Promise.resolve release ()
      | (Owned_wait | Consumed_input | Missing_retained | Corrupt_retained | Changed_retained | Foreign_scope),Error error ->
-       fail (Owner.error_to_string error)
+       fail (Keeper_owner_error.error_to_string error)
      | (Consumed_input | Missing_retained | Corrupt_retained | Changed_retained | Foreign_scope),Ok _ ->
        fail "unavailable or foreign input was accepted"));
   (match fixture with
@@ -889,16 +893,16 @@ let test_owned_input_wait ?response fixture () =
          fail "unresolved input was redispatched after restart")) in
        (match response with
         | Some _ -> check bool "accepted response stays consumed after actual Owner reopen" true
-            (owner_ok (Owner.direct_input_wait owner ~operation_id:id)=None)
+            (owner_ok (Keeper_owner.direct_input_wait owner ~operation_id:id)=None)
         | None ->
        check bool "original wait survives actual Owner reopen" true
-         (Option.is_some (owner_ok (Owner.direct_input_wait owner ~operation_id:id)));
-       check bool "restarted wait remains blocked" false (Owner.operation_projection owner).has_claimable_queued;
-       ignore (owner_ok (Owner.cancel_queued_operation owner id));
+         (Option.is_some (owner_ok (Keeper_owner.direct_input_wait owner ~operation_id:id)));
+       check bool "restarted wait remains blocked" false (Keeper_owner.operation_projection owner).has_claimable_queued;
+       ignore (owner_ok (Keeper_owner.cancel_queued_operation owner id));
        check bool "cancellation settles original wait" true
-         (owner_ok (Owner.direct_input_wait owner ~operation_id:id)=None);
+         (owner_ok (Keeper_owner.direct_input_wait owner ~operation_id:id)=None);
        check bool "cancellation preserves global input fact" true
-         ((owner_ok (Owner.current_input_checkpoint owner)).observation=Store.Input_observed (Option.get !owned))))
+         ((owner_ok (Keeper_owner.current_input_checkpoint owner)).observation=Keeper_chat_operation_store.Input_observed (Option.get !owned))))
    | Consumed_input | Missing_retained | Corrupt_retained | Changed_retained | Foreign_scope -> ())
 ;;
 

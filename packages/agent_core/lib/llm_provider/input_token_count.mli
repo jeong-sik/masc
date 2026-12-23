@@ -24,7 +24,7 @@ type error =
       { protocol : protocol
       ; model_id : string
       }
-  | Transport of Http_client.http_error
+  | Transport of Http_error.http_error
   | Invalid_response of
       { protocol : protocol
       ; model_id : string
@@ -46,5 +46,5 @@ val decode_response
 val decode_transport_result
   :  protocol:protocol
   -> model_id:string
-  -> (string, Http_client.http_error) result
+  -> (string, Http_error.http_error) result
   -> (count, error) result

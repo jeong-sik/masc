@@ -196,11 +196,11 @@ let parse_acp_options ~home ~(path : string) (tbl : Otoml.t)
       | Ok None ->
         Error (error (path ^ ".driver") "driver is required for protocol acp")
       | Ok (Some raw) ->
-        (match Runtime_acp_client.driver_of_string raw with
+        (match Runtime_acp_protocol.driver_of_string raw with
          | Some driver -> Ok driver
          | None ->
            let valid =
-             List.map Runtime_acp_client.driver_to_string Runtime_acp_client.all_drivers
+             List.map Runtime_acp_protocol.driver_to_string Runtime_acp_protocol.all_drivers
              |> String.concat ", "
            in
            Error
@@ -233,7 +233,7 @@ let parse_acp_options ~home ~(path : string) (tbl : Otoml.t)
          | Error _ as err -> err
          | Ok None -> Ok None
          | Ok (Some raw) ->
-           (match Runtime_acp_client.effort_of_driver_string ~driver raw with
+           (match Runtime_acp_protocol.effort_of_driver_string ~driver raw with
             | Some _ as effort -> Ok effort
             | None ->
               Error
@@ -241,24 +241,24 @@ let parse_acp_options ~home ~(path : string) (tbl : Otoml.t)
                    (path ^ ".effort")
                    (Printf.sprintf
                       "effort must be one of %s; got %S"
-                      (Runtime_acp_client.effort_values_for_log ~driver)
+                      (Runtime_acp_protocol.effort_values_for_log ~driver)
                       raw))))
     in
     let mode_result = optional_trimmed_string ~path tbl "mode" in
     let contributor_mode_result =
       match driver_result with
-      | Error _ -> Ok Runtime_acp_client.default_contributor_mode
+      | Error _ -> Ok Runtime_acp_protocol.default_contributor_mode
       | Ok driver ->
         (match typed_find "a string" path tbl "contributor-mode" Otoml.get_string with
          | Error _ as err -> err
-         | Ok None -> Ok Runtime_acp_client.default_contributor_mode
+         | Ok None -> Ok Runtime_acp_protocol.default_contributor_mode
          | Ok (Some raw) ->
-           (match Runtime_acp_client.contributor_mode_of_string raw with
+           (match Runtime_acp_protocol.contributor_mode_of_string raw with
             | None ->
               let valid =
                 List.map
-                  Runtime_acp_client.contributor_mode_to_string
-                  Runtime_acp_client.all_contributor_modes
+                  Runtime_acp_protocol.contributor_mode_to_string
+                  Runtime_acp_protocol.all_contributor_modes
                 |> String.concat ", "
               in
               Error
@@ -266,7 +266,7 @@ let parse_acp_options ~home ~(path : string) (tbl : Otoml.t)
                    (path ^ ".contributor-mode")
                    (Printf.sprintf "contributor-mode must be one of %s; got %S" valid raw))
             | Some declared ->
-              (match Runtime_acp_client.validate_contributor_mode ~driver declared with
+              (match Runtime_acp_protocol.validate_contributor_mode ~driver declared with
                | Ok () -> Ok declared
                | Error detail -> Error (error (path ^ ".contributor-mode") detail))))
     in
@@ -856,8 +856,8 @@ let parse_provider ~home (id : string) (tbl : Otoml.t)
             Option.fold
               ~none:(Ok ())
               ~some:(fun tokens ->
-                Runtime_claude_code.autocompact_window tokens
-                |> Result.map (fun (_ : Runtime_claude_code.autocompact_window) -> ()))
+                Runtime_claude_command.autocompact_window tokens
+                |> Result.map (fun (_ : Runtime_claude_command.autocompact_window) -> ()))
               max_context
             |> Result.map_error (error (path ^ "." ^ max_context_key))
           | Codex_app_server_runtime | Acp_runtime | Messages_api | Chat_completions_api

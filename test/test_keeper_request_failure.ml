@@ -34,11 +34,11 @@ let test_api_network_becomes_provider_network () =
     "an agent-core transport failure names the transport"
     (Krf.Provider_network
        { provider = None
-       ; kind = Llm_provider.Http_client.Connection_refused
+       ; kind = Llm_provider.Http_error.Connection_refused
        ; detail = "refused"
        })
     (Krf.of_core_error
-       (network_error Llm_provider.Http_client.Connection_refused "refused")).Krf.cause
+       (network_error Llm_provider.Http_error.Connection_refused "refused")).Krf.cause
 ;;
 
 (* RFC #52028 §2.3: a connection that did not open keeps its own cause, so the
@@ -49,13 +49,13 @@ let test_api_connect_failed_becomes_provider_connect_failed () =
     "an agent-core connect failure names the connection that did not open"
     (Krf.Provider_connect_failed
        { provider = None
-       ; kind = Llm_provider.Http_client.Connection_refused
+       ; kind = Llm_provider.Http_error.Connection_refused
        ; detail = "refused"
        })
     (Krf.of_core_error
        (Agent_core.Error.Api
           (Agent_core.Retry.Connect_failed
-             { message = "refused"; kind = Llm_provider.Http_client.Connection_refused })))
+             { message = "refused"; kind = Llm_provider.Http_error.Connection_refused })))
       .Krf.cause
 ;;
 
@@ -65,14 +65,14 @@ let test_provider_connect_failed_keeps_its_provider () =
     "a provider connect failure keeps the provider that failed"
     (Krf.Provider_connect_failed
        { provider = Some "glm"
-       ; kind = Llm_provider.Http_client.Dns_failure
+       ; kind = Llm_provider.Http_error.Dns_failure
        ; detail = "no such host"
        })
     (Krf.of_core_error
        (Agent_core.Error.Provider
           (Llm_provider.Error.Connect_failed
              { provider = "glm"
-             ; kind = Llm_provider.Http_client.Dns_failure
+             ; kind = Llm_provider.Http_error.Dns_failure
              ; detail = "no such host"
              })))
       .Krf.cause
@@ -84,14 +84,14 @@ let test_provider_network_keeps_its_provider () =
     "a provider transport failure keeps the provider that failed"
     (Krf.Provider_network
        { provider = Some "codex_app_server"
-       ; kind = Llm_provider.Http_client.End_of_file
+       ; kind = Llm_provider.Http_error.End_of_file
        ; detail = "stdout closed"
        })
     (Krf.of_core_error
        (Agent_core.Error.Provider
           (Llm_provider.Error.NetworkError
              { provider = "codex_app_server"
-             ; kind = Llm_provider.Http_client.End_of_file
+             ; kind = Llm_provider.Http_error.End_of_file
              ; detail = "stdout closed"
              ; timeout_phase = None
              })))
@@ -274,17 +274,17 @@ let every_cause =
   ; Krf.Masc (Kie.Receipt_persistence_failed { detail = "disk full" })
   ; Krf.Provider_network
       { provider = Some "ollama_cloud"
-      ; kind = Llm_provider.Http_client.Dns_failure
+      ; kind = Llm_provider.Http_error.Dns_failure
       ; detail = "no such host"
       }
   ; Krf.Provider_network
-      { provider = None; kind = Llm_provider.Http_client.Unknown; detail = "" }
+      { provider = None; kind = Llm_provider.Http_error.Unknown; detail = "" }
   ; Krf.Provider_network
-      { provider = Some "glm"; kind = Llm_provider.Http_client.Unreachable; detail = "" }
+      { provider = Some "glm"; kind = Llm_provider.Http_error.Unreachable; detail = "" }
   ; Krf.Provider_connect_failed
-      { provider = Some "glm"; kind = Llm_provider.Http_client.Tls_error; detail = "handshake" }
+      { provider = Some "glm"; kind = Llm_provider.Http_error.Tls_error; detail = "handshake" }
   ; Krf.Provider_connect_failed
-      { provider = None; kind = Llm_provider.Http_client.Dns_failure; detail = "" }
+      { provider = None; kind = Llm_provider.Http_error.Dns_failure; detail = "" }
   ; Krf.Provider_rate_limited
       { provider = Some "ollama_cloud"; retry_after = Some 12.5; detail = "concurrent requests" }
   ; Krf.Provider_rate_limited
@@ -546,7 +546,7 @@ let test_account_refused_driver_and_redaction () =
        check_no_leak ("account refusal " ^ Keeper_account_refusal.to_wire refusal) summary)
     Keeper_account_refusal.all;
   let core_err =
-    Masc.Keeper_turn_driver.account_refused
+    Masc.Keeper_walk_owner.account_refused
       (Runtime_account_access.Home_unresolved "/Users/alice/.masc/accounts/p1/home")
   in
   let projected = Krf.of_core_error core_err in

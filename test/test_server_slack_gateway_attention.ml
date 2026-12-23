@@ -8,7 +8,7 @@
    event from the pending projection. *)
 
 open Alcotest
-module G = Server_slack_in_process_gateway
+module Server_slack_in_process_gateway = Server_slack_in_process_gateway
 module A = Masc.Keeper_external_attention
 
 let rec remove_tree path =
@@ -37,7 +37,7 @@ let pending ~base_path ~keeper_name =
 let record ~base_path ?(team_id = Some "T1") ?(thread_ts = None)
     ?(user_name = Some "user-one") ?(channel_name = None) ~ts ~route ~urgency ()
   =
-  G.For_testing.record_external_attention ~base_dir:base_path
+  Server_slack_in_process_gateway.For_testing.record_external_attention ~base_dir:base_path
     ~keeper_name:"alpha" ~team_id ~channel_id:"C1" ~channel_name ~thread_ts ~ts
     ~user_id:"U1" ~user_name ~content:"hello keeper"
     ~mentions_bot:(urgency = A.Mention) ~route ~urgency
@@ -161,13 +161,13 @@ let test_resolve_event_identity_maps_author_names () =
       ; files = []; conversation = None; team_id = None; sender_team_id = None; context_entities = []
       }
   in
-  (match G.For_testing.resolve_event_identity ~user_directory:directory event with
+  (match Server_slack_in_process_gateway.For_testing.resolve_event_identity ~user_directory:directory event with
    | Slack_gateway_state.Message_create { user_id; user_name; ts; _ } ->
      check string "identity key untouched" "U09L0RHPW7P" user_id;
      check string "dedup key untouched" "1786524720.554309" ts;
      check (option string) "author label resolved" (Some "Vincent") user_name
    | _ -> fail "message event mapped to another variant");
-  (match G.For_testing.resolve_event_identity event with
+  (match Server_slack_in_process_gateway.For_testing.resolve_event_identity event with
    | Slack_gateway_state.Message_create { user_name; _ } ->
      check (option string) "no directory keeps the raw absence" None user_name
    | _ -> fail "message event mapped to another variant");
@@ -188,7 +188,7 @@ let test_resolve_event_identity_maps_author_names () =
       ; sender_team_id = None
       }
   in
-  match G.For_testing.resolve_event_identity ~user_directory:directory mention with
+  match Server_slack_in_process_gateway.For_testing.resolve_event_identity ~user_directory:directory mention with
   | Slack_gateway_state.App_mention { user_id; user_name; _ } ->
     check string "mention identity key untouched" "U09L0RHPW7P" user_id;
     check (option string) "mention author label resolved" (Some "Vincent") user_name

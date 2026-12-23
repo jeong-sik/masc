@@ -161,9 +161,9 @@ let path_state ~base_path engine_name =
   if not read
   then Routes.Path_unreadable (refused_files scan)
   else (
-    match Patchbay_runtime.connector_path_shut ~keeper_name scan.T.active_patches with
+    match Patchbay_connector_gate.connector_path_shut ~keeper_name scan.T.active_patches with
     | None -> Routes.Path_open
-    | Some Patchbay_runtime.Connector_path_unread -> Path_unreadable (refused_files scan)
+    | Some Patchbay_connector_gate.Connector_path_unread -> Path_unreadable (refused_files scan)
     | Some Connector_path_not_wired ->
       (* {!opened} saves no path while a file is refused. *)
       (match refused_files scan with

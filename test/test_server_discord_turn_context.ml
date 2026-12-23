@@ -1216,7 +1216,7 @@ let test_a_channel_name_cannot_open_a_host_line () =
 let test_connector_replay_uses_the_accepted_files () =
   let module Payload = Masc.Keeper_chat_operation_payload in
   let module Contract = Masc.Keeper_invocation_contract in
-  let module Stream = Server_routes_http_keeper_stream in
+  let module Server_routes_http_keeper_stream = Server_routes_http_keeper_stream in
   with_transcript "discord-accepted-attachments" (fun base_path ->
     with_env "DISCORD_BOT_TOKEN" "" @@ fun () ->
     Adopted_workspace.with_adopted (Some base_path) @@ fun () ->
@@ -1229,7 +1229,7 @@ let test_connector_replay_uses_the_accepted_files () =
     let input = Payload.input_to_json ~message:("unprojected operation caption " ^ old_secret)
         ~user_blocks:[] ~turn_instructions:None ~surface_context:None ~attachments:[] in
     let replay admissions =
-      Stream.For_testing.connector_turn_payload ~base_path ~keeper_name
+      Server_routes_http_keeper_stream.For_testing.connector_turn_payload ~base_path ~keeper_name
         ~operation_id ~clock:(Eio.Stdenv.clock env) ~received_at:1_766_000_000.
         ~source:(ok (Payload.with_connector_attachments ~source:original admissions)) ~input
     in

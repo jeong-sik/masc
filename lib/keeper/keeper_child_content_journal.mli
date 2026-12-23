@@ -15,7 +15,7 @@ type record = private { seq : int; recorded_at : float; observation : Keeper_chi
 (** [recorded_at] is the local append clock, not provider reception time or
     an ordering proof against root chat events. Sequence is local to this store. *)
 type commit = Appended of record | Replayed of record
-type issue = { observation_id : string; ordinal : int; channel : Runtime_claude_code.content_channel;
+type issue = { observation_id : string; ordinal : int; channel : Runtime_claude_stream_event.content_channel;
   error : error option; cleanup_failure : cleanup_failure list }
 type t
 type publication

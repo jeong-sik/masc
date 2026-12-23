@@ -39,13 +39,13 @@ val handle :
     forked on [sw]; its failure is logged and does not fail [sw]. The
     operation a turn submits names [principal], the one the route's gate
     verified, and a person as
-    {!Server_routes_http_keeper_stream.dashboard_person} decides with the
+    {!Server_keeper_chat_operation_input.dashboard_person} decides with the
     PAT [pat_binding] the request came with. *)
 
 module For_testing : sig
   type item =
     | Live of Ag_ui.event  (** From the operation's live sink. *)
-    | Run_end of Server_routes_http_keeper_stream.run_close  (** From the heartbeat. *)
+    | Run_end of Server_keeper_chat_operation_runner.run_close  (** From the heartbeat. *)
 
   type mode =
     | Live_frames  (** The response made the operation: it sends live frames. *)

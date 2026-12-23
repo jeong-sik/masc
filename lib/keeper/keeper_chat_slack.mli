@@ -20,119 +20,6 @@
 
     @since 2.145.0 *)
 
-(** The agent-session states a turn can set. *)
-type session_status = Slack_chat_stream.session_status =
-  | Session_processing
-  | Session_active
-  | Session_suspended
-  | Session_closed
-
-type error = Slack_rest_client.error =
-  | Delivery_withdrawn
-  | Network of Masc_http_client.failure
-  | Http_status of { code : int; body : string }
-  | Slack_api of
-      { error : string
-      ; messages : string list
-      ; outcome : Slack_rest_client.refusal_outcome
-      }
-      (** Slack's [ok=false]: its [error] code, its
-          [response_metadata.messages] (the sentences that say which part of
-          the request it refused and why), and whether part of the call may
-          have been applied. *)
-  | Other of string
-
-val pp_error : Format.formatter -> error -> unit
-(** One line. For [Slack_api], the code only: log lines and delivery records
-    read this. *)
-
-val keeper_reason : error -> string
-(** What the Keeper reads when a send fails: {!pp_error}, and for [Slack_api]
-    each of Slack's sentences on its own line under it, then a line saying
-    part of the call may have been applied when that is Slack's answer. *)
-
-val effect_disposition : error -> Tool_result.failure_effect_disposition
-(** [effect_disposition error] states what the Slack transport proves about
-    the requested send, by {!Slack_rest_client.send_effect}. A request that
-    never left (a connect that failed or was held back), an HTTP 429, and a
-    [Slack_api] refusal that applied nothing are
-    {!Tool_result.Proven_pre_effect}: the send stays correctable inside the
-    provider turn. [May_have_applied] ([fatal_error], [internal_error]), a
-    timeout or an exchange that failed after the connect, any other non-2xx
-    status and an unreadable answer are
-    {!Tool_result.Effect_outcome_unknown}. *)
-
-val post_message_with_blocks_ts :
-  ?on_post:(Slack_rest_client.post_state -> unit) ->
-  ?authorize:(unit -> bool) ->
-  ?wait:Slack_rest_client.rate_limit_wait ->
-  ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
-  ?timeout_sec:float -> ?thread_ts:string -> token:string -> channel:string ->
-  content:string -> blocks:Yojson.Safe.t list -> unit -> (string, error) result
-(** Posts a host-generated interactive message and returns its message id.
-    [wait] defaults to [Wait_once]. A private approval uses [Return_at_once]
-    so a rate limit cannot replay the request after authorization changes. *)
-
-val send_message_with_blocks :
-  ?on_post:(Slack_rest_client.post_state -> unit) ->
-  ?authorize:(unit -> bool) ->
-  ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
-  ?timeout_sec:float ->
-  ?thread_ts:string ->
-  ?allow_subteam:bool ->
-  ?mention_user_ids:string list ->
-  ?mentionable:string list ->
-  token:string -> channel:string -> content:string -> blocks:Yojson.Safe.t list -> unit ->
-  (string option, error) result
-(** [send_message_with_blocks ~token ~channel ~content ~blocks] posts to
-    [chat.postMessage] with the given Block Kit [blocks]. Stable Slack ids in
-    [mention_user_ids] are emitted both in the accessible fallback and the
-    visible blocks assembled by the caller. The escaped fallback can use up
-    to 40,000 characters, including the mentions. A [<@ID>] written in [content]
-    stays a mention in the fallback when [ID] is in [mentionable] (nobody by
-    default). Strict [<!subteam^S...>] tokens stay intact in [content] only
-    when [allow_subteam] is [true] ([false] by default). If the message
-    includes a chart, its accessible description can contain literal ids.
-    In that case the fallback escapes all inline mentions. Explicit recipients
-    and mentions in authored Markdown blocks are unaffected. Logs errors via
-    [Log.Keeper.warn]. [Some ts] identifies the posted message. [None]
-    means Slack accepted the message without returning its timestamp. *)
-
-val markdown_of_text :
-  ?allow_subteam:bool -> mentionable:string list -> string -> string
-(** [text] redacted for Slack's [markdown_text]. A [<@ID>] stays a mention
-    when [ID] is a valid Slack user id in [mentionable]; strict
-    [<!subteam^S...>] user-group tokens stay intact only when [allow_subteam]
-    is [true] ([false] by default). Every other [<@...>] and [<!...>] is
-    escaped and shows as text. *)
-
-val message_blocks_of_text :
-  mention_user_ids:string list -> string -> Yojson.Safe.t list
-(** Prepend one visible mrkdwn mention section ([<@U...>] / [<!subteam^S...>])
-    to {!content_blocks_of_text} (keeping those validated ids and strict
-    subteam mentions intact). Ids must already have passed the surface-post
-    validator. *)
-
-val limit_blocks_for_slack : Yojson.Safe.t list -> Yojson.Safe.t list
-(** Fit generated chat.postMessage blocks to the message limit, with a
-    final notice for omissions. Apply before approval. Explicit and file
-    posts must instead validate the entire list. *)
-
-val with_figures : figures:string list -> string -> string
-(** Append native tables and charts after Slack wire rendering. Figures
-    containing link or invitation codes stay out of conversation. *)
-
-val posted_document : Yojson.Safe.t list -> string
-(** The visible document for the chat receipt. Markdown images already
-    render in chat, so omit the corresponding Slack image blocks. *)
-
-val file_comment_text : mention_user_ids:string list -> string -> string
-(** The comment of a message that shares files without blocks: the
-    [mention_user_ids] mentions on the first line ([<@U...>] /
-    [<!subteam^S...>]), then [content] redacted with every unallowed [<@...>]
-    and [<!...>] escaped so only validated mentions and strict subteam tokens
-    reach Slack. *)
-
 val stream_recipient :
   direct_messages_team_id:string option ->
   team_id:string option ->
@@ -181,21 +68,6 @@ type outgoing_reply =
       (** Distinct read and masking failures. No private metadata or diagnostics. *)
   }
 
-val enqueue_approval_update :
-  ingress:Connector_ingress_lane.t ->
-  keeper_name:string ->
-  clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
-  token:string ->
-  opaque_id:string ->
-  authorize:(unit -> bool) ->
-  edit:(authorize:(unit -> bool) -> (unit, 'error) result) ->
-  (unit, Connector_ingress_lane.submit_error) result
-(** Queue only the visual edit of an already settled card on its Keeper's
-    lane. [Ok ()] acknowledges the handoff. The verification budget starts
-    at handoff. A ready app needs no wait, even after a long queue delay.
-    [authorize] must check the original registration,
-    actor and destination, including on every HTTP attempt by [edit]. *)
-
 val adapter_loop :
   authorize:(unit -> bool) ->
   clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
@@ -216,7 +88,7 @@ val adapter_loop :
   release_reply:(outgoing_reply -> (unit, string) result) option ->
   ?on_upload:(Connector_upload.t -> unit) ->
   ?on_visible_reply:(answer:Ids.Turn_ref.t option -> (unit, Connector_laws.failed_reply) result -> unit) ->
-  ?on_send_result:((unit, error) result -> unit) ->
+  ?on_send_result:((unit, Keeper_chat_slack_post.error) result -> unit) ->
   unit ->
   unit
 (** [authorize] rechecks the live recipient and Keeper app before sending
@@ -388,7 +260,7 @@ module For_testing : sig
     channel:string ->
     thread_ts:string ->
     ?title:string ->
-    status:session_status ->
+    status:Keeper_chat_slack_post.session_status ->
     unit ->
     string
   (** Pure agents.sessions.setStatus JSON builder used to prove session status
@@ -400,9 +272,9 @@ module For_testing : sig
 
   val make_initial_title_status_sender :
     ?initial_session_title:string ->
-    send:(?title:string -> status:session_status -> unit -> (unit, error) result) ->
+    send:(?title:string -> status:Keeper_chat_slack_post.session_status -> unit -> (unit, Keeper_chat_slack_post.error) result) ->
     unit ->
-    (status:session_status -> (unit, error) result)
+    (status:Keeper_chat_slack_post.session_status -> (unit, Keeper_chat_slack_post.error) result)
   (** Production once-only initial session title consumption wrapper used by
       {!adapter_loop}. *)
 
@@ -430,9 +302,9 @@ module For_testing : sig
         ts:string ->
         chunks:Slack_chat_stream.chunk list ->
         blocks:Yojson.Safe.t list ->
-        session_status:session_status ->
+        session_status:Keeper_chat_slack_post.session_status ->
         (unit, Slack_chat_stream.error) result
-    ; delete_stream : ts:string -> (unit, error) result
+    ; delete_stream : ts:string -> (unit, Keeper_chat_slack_post.error) result
     }
 
   val adapter_loop :
@@ -440,19 +312,19 @@ module For_testing : sig
     ?mentionable:string list ->
     ?extra_mentionable:(unit -> string list) ->
     events:Keeper_chat_events.t ->
-    ?stream_transport:stream_transport ->
+    ?stream_transport:Keeper_chat_slack_stream.stream_transport ->
     ?begin_post:((Slack_rest_client.post_state -> unit) -> unit) ->
-    send_plain:(content:string -> (unit, error) result) ->
-    send_blocks:(content:string -> blocks:Yojson.Safe.t list -> (unit, error) result) ->
+    send_plain:(content:string -> (unit, Keeper_chat_slack_post.error) result) ->
+    send_blocks:(content:string -> blocks:Yojson.Safe.t list -> (unit, Keeper_chat_slack_post.error) result) ->
     ?post_approval:
       (wait:Slack_rest_client.rate_limit_wait ->
-       content:string -> blocks:Yojson.Safe.t list -> (string, error) result) ->
+       content:string -> blocks:Yojson.Safe.t list -> (string, Keeper_chat_slack_post.error) result) ->
     ?update_approval:
-      (ts:string -> content:string -> blocks:Yojson.Safe.t list -> (unit, error) result) ->
+      (ts:string -> content:string -> blocks:Yojson.Safe.t list -> (unit, Keeper_chat_slack_post.error) result) ->
     ?approval_registry:Keeper_tool_approval_registry.t ->
     ?approval_channel_id:string ->
     ?approval_registration:string ->
-    ?set_activity_status:(status:session_status -> (unit, error) result) ->
+    ?set_activity_status:(status:Keeper_chat_slack_post.session_status -> (unit, Keeper_chat_slack_post.error) result) ->
     ?session_turn:Slack_session_turn.t ->
     ?now:(unit -> float) ->
     ?base_path:string ->
@@ -465,7 +337,7 @@ module For_testing : sig
     ?release_reply:(outgoing_reply -> (unit, string) result) ->
     ?on_upload:(Connector_upload.t -> unit) ->
     ?on_visible_reply:(answer:Ids.Turn_ref.t option -> (unit, Connector_laws.failed_reply) result -> unit) ->
-    ?on_send_result:((unit, error) result -> unit) ->
+    ?on_send_result:((unit, Keeper_chat_slack_post.error) result -> unit) ->
     unit ->
     unit
   (** Test seam for the outbound transport. Without [stream_transport] the

@@ -197,9 +197,9 @@ let test_running_sweep_does_not_mutate_volumes () =
             List.iter
               (fun (keeper, owner) ->
                  match Keeper_owner.turn_in_flight owner with
-                 | Some { lane = Keeper_owner.Maintenance; _ } ->
+                 | Some { lane = Keeper_turn_slot.Maintenance; _ } ->
                    maintenance_admissions := keeper :: !maintenance_admissions
-                 | Some { lane = Keeper_owner.Autonomous | Keeper_owner.Chat_operation; _ }
+                 | Some { lane = Keeper_turn_slot.Autonomous | Keeper_turn_slot.Chat_operation; _ }
                  | None -> ())
               owners) ();
         Eio.Switch.on_release owners_sw (fun () -> Sse.unsubscribe_external subscriber);

@@ -11,9 +11,11 @@
 open Alcotest
 open Masc
 
-module Owner = Keeper_owner
+module Keeper_owner_error = Keeper_owner_error
+module Keeper_operation_runner = Keeper_operation_runner
+module Keeper_owner = Keeper_owner
 module Registry = Keeper_owner_registry
-module Chat_operation = Owner.Chat_operation
+module Chat_operation = Keeper_owner.Chat_operation
 module Outbox = Keeper_client_tool_outbox
 module Background = Keeper_execute_background.For_testing
 
@@ -23,7 +25,7 @@ let get = function Ok value -> value | Error detail -> fail detail
 
 let owner_ok = function
   | Ok value -> value
-  | Error error -> fail (Owner.error_to_string error)
+  | Error error -> fail (Keeper_owner_error.error_to_string error)
 ;;
 
 let command_ok = function
@@ -153,18 +155,18 @@ let start_waiting_task ?hold_resume ~sw ~clock (config : Workspace.config) ~requ
               ~checkpoint
               ~receipt_waits:waits));
       Eio.Promise.resolve deferred_resolver ();
-      Owner.Operation_deferred
+      Keeper_operation_runner.Operation_deferred
     | 2 ->
       Eio.Promise.resolve resumed_resolver ();
       Option.iter Eio.Promise.await hold_resume;
       let owner = Registry.get ~base_path ~keeper_name |> Result.get_ok in
-      Owner.resume_direct_checkpoint owner ~operation_id:id ~observed:checkpoint |> owner_ok;
-      Owner.enter_direct_preparation
+      Keeper_owner.resume_direct_checkpoint owner ~operation_id:id ~observed:checkpoint |> owner_ok;
+      Keeper_owner.enter_direct_preparation
         owner
         ~operation_id:id
         ~execution_digest:operation.execution_digest
       |> owner_ok;
-      Owner.Operation_succeeded { outcome_ref = "resumed with its receipt" }
+      Keeper_operation_runner.Operation_succeeded { outcome_ref = "resumed with its receipt" }
     | _ -> fail "the task was claimed a third time"
   in
   let runner =
@@ -189,7 +191,7 @@ let start_waiting_task ?hold_resume ~sw ~clock (config : Workspace.config) ~requ
      |> Result.map_error Registry.install_error_to_string
      |> get);
   let owner = Registry.get ~base_path ~keeper_name |> Result.get_ok in
-  Owner.submit_operation
+  Keeper_owner.submit_operation
     owner
     ~operation_id:id
     ~source:(`Assoc [ "kind", `String "dashboard" ])
@@ -544,9 +546,9 @@ let test_a_late_sweep_after_the_receipt_was_consumed_writes_nothing () =
       (outbox_has config ~viewer:Outbox.Every_receipt request_id);
     let writes = ref 0 in
     (match settle_lost config ~request_id ~writes with
-     | Keeper_chat_operation_store.Receipt_without_owner -> ()
-     | Keeper_chat_operation_store.Receipt_resolved
-     | Keeper_chat_operation_store.Receipt_already_arrived ->
+     | Keeper_chat_receipts.Receipt_without_owner -> ()
+     | Keeper_chat_receipts.Receipt_resolved
+     | Keeper_chat_receipts.Receipt_already_arrived ->
        fail "a settled execution still owned the request");
     check int "the late sweep wrote nothing" 0 !writes;
     check bool "so no receipt is left for an unrelated run" false
@@ -572,9 +574,9 @@ let test_a_late_sweep_while_the_resumed_run_works_writes_nothing () =
                ~viewer:(Outbox.Owner_and_unowned task.scope))));
     let writes = ref 0 in
     (match settle_lost config ~request_id ~writes with
-     | Keeper_chat_operation_store.Receipt_already_arrived -> ()
-     | Keeper_chat_operation_store.Receipt_resolved
-     | Keeper_chat_operation_store.Receipt_without_owner ->
+     | Keeper_chat_receipts.Receipt_already_arrived -> ()
+     | Keeper_chat_receipts.Receipt_resolved
+     | Keeper_chat_receipts.Receipt_without_owner ->
        fail "the arrived wait was not reported as arrived");
     check int "the late sweep wrote nothing" 0 !writes;
     check bool "so no receipt is left for an unrelated run" false
@@ -593,9 +595,9 @@ let test_overlapping_sweeps_write_one_receipt () =
     let resolved = ref 0 in
     let sweep () =
       match settle_lost config ~request_id ~writes with
-      | Keeper_chat_operation_store.Receipt_resolved -> incr resolved
-      | Keeper_chat_operation_store.Receipt_already_arrived
-      | Keeper_chat_operation_store.Receipt_without_owner -> ()
+      | Keeper_chat_receipts.Receipt_resolved -> incr resolved
+      | Keeper_chat_receipts.Receipt_already_arrived
+      | Keeper_chat_receipts.Receipt_without_owner -> ()
     in
     Eio.Fiber.both sweep sweep;
     await ~clock task.finished;

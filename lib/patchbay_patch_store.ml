@@ -130,7 +130,7 @@ let load_patch_one ~config_root ~id :
 (* The Keepers of a group as the routing engine's rosters name them now. *)
 let group_members_now ~(config : Workspace_utils.config) ~config_root =
   let groups =
-    Patchbay_runtime.load_group_members ~base_path:config.base_path
+    Patchbay_group_rosters.load_group_members ~base_path:config.base_path
       ~config_root
   in
   fun group ->
@@ -428,7 +428,7 @@ let submit ~publish ~(config : Workspace_utils.config)
                     | Ok (candidate, rule_input) -> (
                         match
                           Patchbay_toml.authorize_write
-                            ~receiver:Patchbay_runtime.keeper_receiver ~caller
+                            ~receiver:Patchbay_keeper_delivery.keeper_receiver ~caller
                             ~existing ~candidate
                         with
                         | Error auth_err ->
@@ -452,7 +452,7 @@ let submit ~publish ~(config : Workspace_utils.config)
                                 ~group_members:
                                   (group_members_now ~config ~config_root)
                                 ~is_operator_keeper
-                                ~receiver:Patchbay_runtime.keeper_receiver
+                                ~receiver:Patchbay_keeper_delivery.keeper_receiver
                                 candidate)
                             with
                             | Error (Patchbay_toml.Save_rejected reason) ->

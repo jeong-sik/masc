@@ -978,7 +978,7 @@ let references_in_chat_operation_store ~mode ~ownership_root path =
        Ok Live_reference_set.empty
      | Error reason -> Error (Durable_source_read_failed { path; reason })
      | Ok false ->
-       (match Keeper_chat_operation_store.inspect_durable_records ~path with
+       (match Keeper_chat_operation_inspection.inspect_durable_records ~path with
      | Error error ->
        Error
          (Durable_source_parse_failed
@@ -986,12 +986,12 @@ let references_in_chat_operation_store ~mode ~ownership_root path =
             ; line = 1
             ; detail = Keeper_chat_operation_store.error_to_string error
             })
-     | Ok Keeper_chat_operation_store.Missing_durable_store ->
+     | Ok Keeper_chat_operation_inspection.Missing_durable_store ->
        Error
          (Durable_source_read_failed
             { path; reason = "durable source disappeared during scan" })
      | Ok
-         (Keeper_chat_operation_store.Stored_durable_records
+         (Keeper_chat_operation_inspection.Stored_durable_records
            { chat_operations; batch_member_inputs; semantic_executions; input_checkpoints = _; input_history = _ }) ->
        let fold_json result json =
          Result.bind result (fun references ->
@@ -1605,7 +1605,7 @@ let scan_live_references ~mode ~base_path ~scope =
           then Ok references
           else
             (match
-               Keeper_chat_operation_store.inspect_outstanding ~path:db_path
+               Keeper_chat_operation_inspection.inspect_outstanding ~path:db_path
              with
              | Error error ->
                Error
@@ -1616,8 +1616,8 @@ let scan_live_references ~mode ~base_path ~scope =
                         Keeper_chat_operation_store.error_to_string error
                     })
              | Ok
-                 ( Keeper_chat_operation_store.Missing_store
-                 | Keeper_chat_operation_store.Stored_operations _ ) ->
+                 ( Keeper_chat_operation_inspection.Missing_store
+                 | Keeper_chat_operation_inspection.Stored_operations _ ) ->
                Error
                  (Durable_source_parse_failed
                     { path

@@ -4,7 +4,7 @@
     It reads [goal_events.jsonl] from where it stopped
     ({!Patchbay_goal_source.read}), and hands each row that rings to the
     engine as a {!Patchbay_producer.Goal_recorded} event through
-    {!Patchbay_runtime.emit_trigger}. Then [goal:<id>.out.*] and
+    {!Patchbay_routing.emit_trigger}. Then [goal:<id>.out.*] and
     [domain:goals.out.*] jacks ring.
 
     What it has read lives in its own file,

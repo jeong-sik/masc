@@ -663,7 +663,7 @@ let run_cmd ?schema_observation ?(record_default = false) ?(previous_owner = Ref
   let shutdown_watchdog : Masc.Shutdown.watchdog option Atomic.t = Atomic.make None in
   let request_shutdown signal =
     Masc.Shutdown.mark_shutting_down ();
-    Runtime_codex_app_server.mark_shutting_down ();
+    Runtime_codex_process.mark_shutting_down ();
     if Option.is_none (Atomic.get pending_shutdown_signal) then
       Atomic.set pending_shutdown_signal (Some signal)
   in
@@ -1508,8 +1508,8 @@ let runtime_config_path_for_base_path base_path =
 
 (* A subscription runtime signs in through its own CLI. This asks whether it is
    signed in *right now*, reusing the same login checks the server's official-
-   client probe uses -- [Runtime_claude_code.probe_subscription] /
-   [Runtime_codex_app_server.probe_subscription], which measure the login
+   client probe uses -- [Runtime_claude_auth_status.probe_subscription] /
+   [Runtime_codex_account_probe.probe_subscription], which measure the login
    without submitting a model turn.
 
    Output contract (stdout first word, then exit code) so a shell caller can
@@ -2003,7 +2003,7 @@ let runtime_probe_cmd_exit base_path runtime_id =
           | Runtime_execution.Acp exec ->
               print_string "unsupported\n";
               Printf.eprintf "runtime %S (acp:%s) exposes no login probe\n"
-                runtime_id (Runtime_acp_client.driver_to_string exec.driver);
+                runtime_id (Runtime_acp_protocol.driver_to_string exec.driver);
               3
           | Runtime_execution.Claude_code exec ->
               (match runtime_probe_account ~base_path exec.account_home with
@@ -2014,14 +2014,14 @@ let runtime_probe_cmd_exit base_path runtime_id =
                 Float.min runtime_probe_subscription_timeout_s exec.timeout_s
               in
               let config =
-                { (Runtime_claude_code.default_config ~cwd:base_path) with
+                { (Runtime_claude_command.default_config ~cwd:base_path) with
                   cli_path = exec.cli_path
                 ; model = exec.model
                 ; admission_timeout_s = bound
                 }
               in
               (match
-                 Runtime_claude_code.probe_subscription
+                 Runtime_claude_auth_status.probe_subscription
                    ~mgr:(Posix_spawn_process_mgr.foreground_mgr
                      ~clock:(Eio.Stdenv.clock env)
                      ~grace_seconds:Process_eio.child_exit_grace_seconds)
@@ -2033,12 +2033,12 @@ let runtime_probe_cmd_exit base_path runtime_id =
                | Ok sub ->
                    Printf.printf
                      "configured authentication=%s api_provider=%s\n"
-                     (Runtime_claude_code.authentication_to_string sub.authentication)
-                     (Runtime_claude_code.api_provider_to_string sub.api_provider);
+                     (Runtime_claude_account.authentication_to_string sub.authentication)
+                     (Runtime_claude_account.api_provider_to_string sub.api_provider);
                    0
                | Error e ->
                    print_string "not-authenticated\n";
-                   Printf.eprintf "%s\n" (Runtime_claude_code.error_to_string e);
+                   Printf.eprintf "%s\n" (Runtime_claude_error.error_to_string e);
                    1))
           | Runtime_execution.Codex_app_server exec ->
               (match runtime_probe_account ~base_path exec.account_home with
@@ -2049,14 +2049,14 @@ let runtime_probe_cmd_exit base_path runtime_id =
                 Float.min runtime_probe_subscription_timeout_s exec.timeout_s
               in
               let config =
-                { (Runtime_codex_app_server.default_config ()) with
+                { (Runtime_codex_config.default_config ()) with
                   cli_path = exec.cli_path
                 ; model = exec.model
                 ; admission_timeout_s = bound
                 }
               in
               (match
-                 Runtime_codex_app_server.probe_subscription
+                 Runtime_codex_account_probe.probe_subscription
                    ~mgr:(Posix_spawn_process_mgr.foreground_mgr
                      ~clock:(Eio.Stdenv.clock env)
                      ~grace_seconds:Process_eio.child_exit_grace_seconds)
@@ -2067,12 +2067,12 @@ let runtime_probe_cmd_exit base_path runtime_id =
                with
                | Ok result ->
                    Printf.printf "configured authentication=%s\n"
-                     (Runtime_codex_app_server.authentication_to_string result.subscription);
+                     (Runtime_codex_config.authentication_to_string result.subscription);
                    0
                | Error e ->
                    print_string "not-authenticated\n";
                    Printf.eprintf "%s\n"
-                     (Runtime_codex_app_server.error_to_string e);
+                     (Runtime_codex_error.error_to_string e);
                    1))))
 
 let runtime_probe_id =

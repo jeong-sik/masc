@@ -1,7 +1,8 @@
 module Schema = Gql_field_error.Schema
 module Arg = Schema.Arg
 module FC = Patchbay_first_class
-module SD = Patchbay_sticky_dock
+module Patchbay_drop_board = Patchbay_drop_board
+module Patchbay_drop_intake = Patchbay_drop_intake
 
 type draft =
   { patch_id : string
@@ -10,9 +11,9 @@ type draft =
 
 type drop =
   { draft : draft
-  ; subject : SD.drag_subject
-  ; target : SD.snap_target
-  ; answers : (string * SD.intake_answer) list
+  ; subject : Patchbay_drop_board.drag_subject
+  ; target : Patchbay_drop_board.snap_target
+  ; answers : (string * Patchbay_drop_intake.intake_answer) list
   }
 
 type 'patch drop_outcome =
@@ -21,20 +22,20 @@ type 'patch drop_outcome =
       ; focus : FC.module_addr option
       }
   | Needs_answers of
-      { questions : SD.intake_question list
+      { questions : Patchbay_drop_intake.intake_question list
       ; rejected : Patchbay_dock.rejection option
       }
-  | Refused of SD.refusal_reason
+  | Refused of Patchbay_drop_board.refusal_reason
   | Invalid_draft of string
 
 type drag =
   { dragged_over : draft
-  ; dragged : SD.drag_subject
-  ; targets : SD.snap_target list
+  ; dragged : Patchbay_drop_board.drag_subject
+  ; targets : Patchbay_drop_board.snap_target list
   }
 
 type drag_outcome =
-  | Targets_checked of (unit, SD.refusal_reason) result list
+  | Targets_checked of (unit, Patchbay_drop_board.refusal_reason) result list
   | Targets_invalid_draft of string
 
 (* ------------------------------------------------------------------------- *)
@@ -44,7 +45,7 @@ type drag_outcome =
 
 (* Restated so that a template added to the engine does not compile here
    until it has a name. *)
-type template = SD.module_template =
+type template = Patchbay_drop_board.module_template =
   | Tpl_keeper
   | Tpl_group
   | Tpl_goal
@@ -83,16 +84,16 @@ type refusal_code =
 [@@deriving enumerate]
 
 let refusal_code_of = function
-  | SD.Refuse_output_only_target _ -> Output_only_target
-  | SD.Refuse_no_compatible_ports _ -> No_compatible_ports
-  | SD.Refuse_incompatible_payload_refs _ -> Incompatible_payload_refs
-  | SD.Refuse_operator_authority_required _ -> Operator_authority_required
-  | SD.Refuse_turnless_cycle _ -> Turnless_cycle
-  | SD.Refuse_out_of_bounds_dock _ -> Out_of_bounds
-  | SD.Refuse_invalid_patch_layout _ -> Invalid_layout
-  | SD.Refuse_cable_not_found _ -> Cable_not_found
-  | SD.Refuse_duplicate_cable _ -> Duplicate_cable
-  | SD.Refuse_invalid_subject_target_pair _ -> Invalid_pair
+  | Patchbay_drop_board.Refuse_output_only_target _ -> Output_only_target
+  | Patchbay_drop_board.Refuse_no_compatible_ports _ -> No_compatible_ports
+  | Patchbay_drop_board.Refuse_incompatible_payload_refs _ -> Incompatible_payload_refs
+  | Patchbay_drop_board.Refuse_operator_authority_required _ -> Operator_authority_required
+  | Patchbay_drop_board.Refuse_turnless_cycle _ -> Turnless_cycle
+  | Patchbay_drop_board.Refuse_out_of_bounds_dock _ -> Out_of_bounds
+  | Patchbay_drop_board.Refuse_invalid_patch_layout _ -> Invalid_layout
+  | Patchbay_drop_board.Refuse_cable_not_found _ -> Cable_not_found
+  | Patchbay_drop_board.Refuse_duplicate_cable _ -> Duplicate_cable
+  | Patchbay_drop_board.Refuse_invalid_subject_target_pair _ -> Invalid_pair
 
 let refusal_code_name = function
   | Output_only_target -> "OUTPUT_ONLY_TARGET"
@@ -129,20 +130,20 @@ let subject_of bound template from_jack from_card =
        [ Option.map
            (fun raw ->
              Result.map
-               (fun addr -> SD.Drag_module_bound addr)
+               (fun addr -> Patchbay_drop_board.Drag_module_bound addr)
                (FC.parse_module_addr raw))
            bound
-       ; Option.map (fun tpl -> Ok (SD.Drag_module_template tpl)) template
+       ; Option.map (fun tpl -> Ok (Patchbay_drop_board.Drag_module_template tpl)) template
        ; Option.map
            (fun raw ->
              Result.map
-               (fun jack -> SD.Drag_cable_from_jack jack)
+               (fun jack -> Patchbay_drop_board.Drag_cable_from_jack jack)
                (FC.parse_out_jack raw))
            from_jack
        ; Option.map
            (fun raw ->
              Result.map
-               (fun addr -> SD.Drag_cable_from_card addr)
+               (fun addr -> Patchbay_drop_board.Drag_cable_from_card addr)
                (FC.parse_module_addr raw))
            from_card
        ])
@@ -156,23 +157,23 @@ let target_of bay_gap bay_slot cable_splice in_jack in_card =
   one_of ~input:"PatchbayDockTargetInput"
     (List.filter_map Fun.id
        [ Option.map
-           (fun insert_index -> Ok (SD.Snap_bay_gap { insert_index }))
+           (fun insert_index -> Ok (Patchbay_drop_board.Snap_bay_gap { insert_index }))
            bay_gap
        ; Option.map
            (fun { bay_index; slot_index } ->
-             Ok (SD.Snap_bay_slot { bay_index; slot_index }))
+             Ok (Patchbay_drop_board.Snap_bay_slot { bay_index; slot_index }))
            bay_slot
        ; Option.map
-           (fun cable_id -> Ok (SD.Snap_cable_splice { cable_id }))
+           (fun cable_id -> Ok (Patchbay_drop_board.Snap_cable_splice { cable_id }))
            cable_splice
        ; Option.map
            (fun raw ->
-             Result.map (fun jack -> SD.Snap_in_jack jack) (FC.parse_in_jack raw))
+             Result.map (fun jack -> Patchbay_drop_board.Snap_in_jack jack) (FC.parse_in_jack raw))
            in_jack
        ; Option.map
            (fun raw ->
              Result.map
-               (fun addr -> SD.Snap_in_card addr)
+               (fun addr -> Patchbay_drop_board.Snap_in_card addr)
                (FC.parse_module_addr raw))
            in_card
        ])
@@ -182,10 +183,10 @@ let answer_of field_id text number flag items =
     (fun answer -> (field_id, answer))
     (one_of ~input:"PatchbayDockAnswerInput"
        (List.filter_map Fun.id
-          [ Option.map (fun value -> Ok (SD.Ans_string value)) text
-          ; Option.map (fun value -> Ok (SD.Ans_int value)) number
-          ; Option.map (fun value -> Ok (SD.Ans_bool value)) flag
-          ; Option.map (fun value -> Ok (SD.Ans_string_list value)) items
+          [ Option.map (fun value -> Ok (Patchbay_drop_intake.Ans_string value)) text
+          ; Option.map (fun value -> Ok (Patchbay_drop_intake.Ans_int value)) number
+          ; Option.map (fun value -> Ok (Patchbay_drop_intake.Ans_bool value)) flag
+          ; Option.map (fun value -> Ok (Patchbay_drop_intake.Ans_string_list value)) items
           ]))
 
 let template_arg =
@@ -259,7 +260,7 @@ let answer_arg =
 (* ------------------------------------------------------------------------- *)
 
 type 'payload question =
-  { asked : SD.intake_question
+  { asked : Patchbay_drop_intake.intake_question
   ; payload : 'payload
   }
 
@@ -270,7 +271,7 @@ type text_kind =
   }
 
 type select_kind =
-  { options : SD.intake_option list
+  { options : Patchbay_drop_intake.intake_option list
   ; default_key : string option
   }
 
@@ -290,7 +291,7 @@ type 'patch docked =
   }
 
 type waiting =
-  { waiting_on : SD.intake_question list
+  { waiting_on : Patchbay_drop_intake.intake_question list
   ; waiting_rejected : Patchbay_dock.rejection option
   }
 
@@ -298,15 +299,15 @@ let question_fields () =
   [ Schema.field "fieldId"
       ~typ:(Schema.non_null Schema.string)
       ~args:Arg.[]
-      ~resolve:(fun _ question -> question.asked.SD.field_id)
+      ~resolve:(fun _ question -> question.asked.Patchbay_drop_intake.field_id)
   ; Schema.field "prompt"
       ~typ:(Schema.non_null Schema.string)
       ~args:Arg.[]
-      ~resolve:(fun _ question -> question.asked.SD.prompt_ko)
+      ~resolve:(fun _ question -> question.asked.Patchbay_drop_intake.prompt_ko)
   ; Schema.field "required"
       ~typ:(Schema.non_null Schema.bool)
       ~args:Arg.[]
-      ~resolve:(fun _ question -> question.asked.SD.required)
+      ~resolve:(fun _ question -> question.asked.Patchbay_drop_intake.required)
   ]
 
 let string_list_typ () =
@@ -318,17 +319,17 @@ let make_fields (type ctx patch)
     ~(dock : ctx -> drop -> (patch drop_outcome, Gql_field_error.t) result)
     ~(check_targets : ctx -> drag -> (drag_outcome, Gql_field_error.t) result) :
     (ctx, unit) Schema.field list =
-  let option_typ : (ctx, SD.intake_option option) Schema.typ =
+  let option_typ : (ctx, Patchbay_drop_intake.intake_option option) Schema.typ =
     Schema.obj "PatchbayDockOption"
       ~fields:
         [ Schema.field "key"
             ~typ:(Schema.non_null Schema.string)
             ~args:Arg.[]
-            ~resolve:(fun _ (option : SD.intake_option) -> option.key)
+            ~resolve:(fun _ (option : Patchbay_drop_intake.intake_option) -> option.key)
         ; Schema.field "label"
             ~typ:(Schema.non_null Schema.string)
             ~args:Arg.[]
-            ~resolve:(fun _ (option : SD.intake_option) -> option.label)
+            ~resolve:(fun _ (option : Patchbay_drop_intake.intake_option) -> option.label)
         ]
   in
   let text_typ : (ctx, text_kind question option) Schema.typ =
@@ -422,23 +423,23 @@ let make_fields (type ctx patch)
   let as_list = Schema.add_type question_typ list_typ in
   let as_flag = Schema.add_type question_typ flag_typ in
   let as_authority = Schema.add_type question_typ authority_typ in
-  let question_view (asked : SD.intake_question) =
+  let question_view (asked : Patchbay_drop_intake.intake_question) =
     match asked.kind with
-    | SD.Q_ident { placeholder; suggestions } ->
+    | Patchbay_drop_intake.Q_ident { placeholder; suggestions } ->
         as_text { asked; payload = { placeholder; suggestions; slug = false } }
-    | SD.Q_slug { placeholder; suggestions } ->
+    | Patchbay_drop_intake.Q_slug { placeholder; suggestions } ->
         as_text { asked; payload = { placeholder; suggestions; slug = true } }
-    | SD.Q_select_one { options; default_key } ->
+    | Patchbay_drop_intake.Q_select_one { options; default_key } ->
         as_select { asked; payload = { options; default_key } }
-    | SD.Q_positive_int { min_value; default_value } ->
+    | Patchbay_drop_intake.Q_positive_int { min_value; default_value } ->
         as_number
           { asked
           ; payload = { min_number = min_value; default_number = default_value }
           }
-    | SD.Q_string_list { min_items; default_items } ->
+    | Patchbay_drop_intake.Q_string_list { min_items; default_items } ->
         as_list { asked; payload = { min_items; default_items } }
-    | SD.Q_bool { default_value } -> as_flag { asked; payload = default_value }
-    | SD.Q_confirm_operator_authority { detail } ->
+    | Patchbay_drop_intake.Q_bool { default_value } -> as_flag { asked; payload = default_value }
+    | Patchbay_drop_intake.Q_confirm_operator_authority { detail } ->
         as_authority { asked; payload = detail }
   in
   let refusal_code_typ : (ctx, refusal_code option) Schema.typ =
@@ -511,7 +512,7 @@ let make_fields (type ctx patch)
             ~resolve:(fun _ waiting -> waiting.waiting_rejected)
         ]
   in
-  let refused_typ : (ctx, SD.refusal_reason option) Schema.typ =
+  let refused_typ : (ctx, Patchbay_drop_board.refusal_reason option) Schema.typ =
     Schema.obj "PatchbayDockRefused"
       ~doc:"The target does not take what is dropped."
       ~fields:
@@ -522,7 +523,7 @@ let make_fields (type ctx patch)
         ; Schema.field "detail"
             ~typ:(Schema.non_null Schema.string)
             ~args:Arg.[]
-            ~resolve:(fun _ reason -> SD.refusal_reason_to_string reason)
+            ~resolve:(fun _ reason -> Patchbay_drop_board.refusal_reason_to_string reason)
         ]
   in
   let result_typ : (ctx, [ `PatchbayDockResult ]) Schema.abstract_typ =
@@ -532,7 +533,7 @@ let make_fields (type ctx patch)
   let as_waiting = Schema.add_type result_typ waiting_typ in
   let as_refused = Schema.add_type result_typ refused_typ in
   let as_invalid_draft = Schema.add_type result_typ invalid_draft_typ in
-  let check_typ : (ctx, (unit, SD.refusal_reason) result option) Schema.typ =
+  let check_typ : (ctx, (unit, Patchbay_drop_board.refusal_reason) result option) Schema.typ =
     Schema.obj "PatchbayDockTargetCheck"
       ~doc:
         "Whether one target takes what is dragged. Both fields are null when \
@@ -540,20 +541,20 @@ let make_fields (type ctx patch)
       ~fields:
         [ Schema.field "refusal" ~typ:refusal_code_typ
             ~args:Arg.[]
-            ~resolve:(fun _ (check : (unit, SD.refusal_reason) result) ->
+            ~resolve:(fun _ (check : (unit, Patchbay_drop_board.refusal_reason) result) ->
               match check with
               | Ok () -> None
               | Error reason -> Some (refusal_code_of reason))
         ; Schema.field "detail" ~typ:Schema.string
             ~args:Arg.[]
-            ~resolve:(fun _ (check : (unit, SD.refusal_reason) result) ->
+            ~resolve:(fun _ (check : (unit, Patchbay_drop_board.refusal_reason) result) ->
               match check with
               | Ok () -> None
-              | Error reason -> Some (SD.refusal_reason_to_string reason))
+              | Error reason -> Some (Patchbay_drop_board.refusal_reason_to_string reason))
         ]
   in
   let checks_typ :
-      (ctx, (unit, SD.refusal_reason) result list option) Schema.typ =
+      (ctx, (unit, Patchbay_drop_board.refusal_reason) result list option) Schema.typ =
     Schema.obj "PatchbayDockTargets"
       ~fields:
         [ Schema.field "checks" ~doc:"One per target, in the order sent."

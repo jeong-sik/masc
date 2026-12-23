@@ -145,7 +145,7 @@ streaming = false
         | Stale_save | Noop_sink | Review -> Some sink)
       ?agent_core_checkpoint:checkpoint ~continue_from_checkpoint:(Option.is_some checkpoint)
       ?cooperative_yield_probe:probe
-      ~raw_trace:None ~walk_owner:Keeper_turn_driver.One_shot_walk ~sw ~net:env#net () in
+      ~raw_trace:None ~walk_owner:Keeper_walk_owner.One_shot_walk ~sw ~net:env#net () in
   let selected_source = match scenario with
     | Deferred ->
       let receipt_id = match original_ids with

@@ -12,7 +12,7 @@ type client =
 (* A run whose program asks for [none] is kept without the client's own tools
    by every client: Claude Code leaves them out, an ACP client has them
    switched off or asks MASC first, and Codex starts a thread that holds
-   MASC's tools only ({!Runtime_codex_app_server.config.native}). Codex starts
+   MASC's tools only ({!Runtime_codex_config.config.native}). Codex starts
    such a thread fresh and never resumes it. An ordinary turn resumes one, so
    a Keeper that declares [none] runs at [read] on Codex. *)
 let keeps_declared_none = function
@@ -41,7 +41,7 @@ let claude_code config =
 ;;
 
 let acp (config : Runtime_execution.acp_client) =
-  let label = "ACP(" ^ Runtime_acp_client.driver_to_string config.driver ^ ")" in
+  let label = "ACP(" ^ Runtime_acp_protocol.driver_to_string config.driver ^ ")" in
   client label Runtime_native_tools.Native_none (Runtime_execution.Acp config)
 ;;
 

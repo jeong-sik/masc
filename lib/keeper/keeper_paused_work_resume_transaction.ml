@@ -124,7 +124,7 @@ let read_meta config keeper_name =
      | Ok projection -> Ok projection.meta
      | Error error ->
        Error
-         (Durable_meta_read_failed (Keeper_owner.error_to_string error)))
+         (Durable_meta_read_failed (Keeper_owner_error.error_to_string error)))
 ;;
 
 let validate_identity (receipt : Keeper_paused_work_disposition_receipt.t)

@@ -115,7 +115,7 @@ let offer t reading ~announce : Last_announced.outcome =
 let queue_of ~base_path keeper =
   Result.map
     (List.map (fun (row : Patchbay_passage.queued_row) -> row.event_id))
-    (Graphql_patchbay.pending_patchbay_rows ~base_path keeper)
+    (Graphql_cable_passages.pending_patchbay_rows ~base_path keeper)
 
 (* The first computation after the server starts reads every day file of the
    record. A computation cut off by its timeout keeps nothing, so the next try

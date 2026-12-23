@@ -32,7 +32,7 @@ Keeper 가 답을 끝내도 받은 메시지에는 👀 만 남는다. 끝났는
 - **[사실]** Keeper 는 Slack 이 쓴 `text` 칸을 사람 멘션만 바꿔서 읽는다(`lib/gate/slack_gateway_state.ml:651`). `&lt;`, `<url|label>`, `<#C…|name>`, `<!here>` 는 Slack 표기 그대로 간다.
 - **[사실]** 👀 는 큐가 받으면 달고 다시 바꾸지 않는다. `reactions.remove` 를 부르는 코드가 없다.
 - **[사실]** 사람의 `reaction_added` 는 지표 하나만 올린다(`server_slack_in_process_gateway.ml:2067-2070`).
-- **[사실]** 답 글은 통째로 Slack `markdown` 블록 하나로 간다(`Keeper_chat_slack.content_blocks_of_text`). 마크다운 표·제목·목록은 그려진다. ` ```chart ` 울타리 차트는 JSON 코드로 보였다(`keeper_chat_blocks.ml` 의 `fenced_chat_block`). R2a 부터는 Slack 차트로 그린다(§3.6).
+- **[사실]** 답 글은 통째로 Slack `markdown` 블록 하나로 간다(`Keeper_chat_slack_blocks.content_blocks_of_text`). 마크다운 표·제목·목록은 그려진다. ` ```chart ` 울타리 차트는 JSON 코드로 보였다(`keeper_chat_blocks.ml` 의 `fenced_chat_block`). R2a 부터는 Slack 차트로 그린다(§3.6).
 - **[사실]** Keeper 가 블록에 넣은 버튼을 누르면 ack 하고 버린다(`slack_gateway_state.ml:846`).
 - **[사실]** Slack 은 다른 앱에 웹 검색 API 를 주지 않는다. masc 의 `WebSearch`·`WebFetch` 는 Slack 턴에서도 쓸 수 있지만 도구 검색을 거쳐야 보인다(`defer_loading = true`).
 - **[사실]** Slack 은 앱 메시지의 링크를 기본으로 모두 가져가 펼친다. LLM 이 쓴 메시지는 펼침을 끄라고 권한다(security 문서, prompt injection 절). masc 는 어디서도 끄지 않는다.
@@ -149,7 +149,7 @@ PR #60317(가지 `feat/slack-llm-posts-do-not-unfurl`).
 | 만드는 곳 | 거쳐 가는 길 |
 |---|---|
 | `Slack_rest_client.build_post_message_request` | Fork 채널 글(`server_keeper_fork_channel.ml`) |
-| `Keeper_chat_slack.build_message_body` | 스트림이 안 될 때의 답, `keeper_surface_post` 블록 글, 도구 승인 글 |
+| `Keeper_chat_slack_post.build_message_body` | 스트림이 안 될 때의 답, `keeper_surface_post` 블록 글, 도구 승인 글 |
 
 까닭: 프롬프트 주입으로 Keeper 가 비밀을 URL 에 넣으면, Slack 이 그 URL 을 가져가는 순간 밖으로 샌다.
 스트림 메시지는 Slack 이 이미 펼침을 끈다(chat.startStream 문서).

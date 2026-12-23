@@ -14,7 +14,7 @@ type timeout_source =
     [None] on values rehydrated from persisted wire strings. *)
 type agent_core_timeout =
   { source : timeout_source
-  ; phase : Llm_provider.Http_client.timeout_phase option
+  ; phase : Llm_provider.Http_error.timeout_phase option
   }
 
 type t =

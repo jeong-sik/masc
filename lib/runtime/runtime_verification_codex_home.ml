@@ -11,7 +11,7 @@ let credentials_store_key = "cli_auth_credentials_store"
 let credentials_store_file = "file"
 
 (* Feature keys the private home turns off. A readiness client runs no hook.
-   [apps] is not listed: Runtime_codex_app_server.client_argv turns it off
+   [apps] is not listed: Runtime_codex_process.client_argv turns it off
    for every Codex client, and [cli_overrides] repeats each key listed here
    as another -c. *)
 let disabled_features =

@@ -208,14 +208,14 @@ module Make (_ : GATE) : sig
          content:string ->
          blocks:Yojson.Safe.t list ->
          mention_user_ids:string list ->
-         (string option, Keeper_chat_slack.error) result) ->
+         (string option, Keeper_chat_slack_post.error) result) ->
       ?slack_question_edit:Keeper_ask_slack_message.edit ->
       ?slack_files_send:
         (channel_id:string ->
          thread_ts:string option ->
          message:Slack_rest_client.upload_message ->
          files:Slack_rest_client.upload_file_spec list ->
-         (string list, Keeper_chat_slack.error) result) ->
+         (string list, Keeper_chat_slack_post.error) result) ->
       connector_post_replay ->
       Keeper_tool_execution.t
     (** Discord senders report text chunks via [on_posted]. Only the final

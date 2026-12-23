@@ -15,11 +15,11 @@ let msg = Alcotest.(check string)
 let test_simple_variants () =
   msg "AcceptRejected -> reason verbatim" "no transport injected"
     (Provider_http_error.to_message
-       (Llm_provider.Http_client.AcceptRejected
+       (Llm_provider.Http_error.AcceptRejected
           { reason = "no transport injected" }));
   msg "HttpError short body -> HTTP code: body" "HTTP 503: upstream down"
     (Provider_http_error.to_message
-       (Llm_provider.Http_client.HttpError
+       (Llm_provider.Http_error.HttpError
           { code = 503; body = Received "upstream down"; retry_after_header = None }))
 
 let test_http_body_truncation () =
@@ -31,9 +31,9 @@ let test_http_body_truncation () =
   in
   msg "HTTP body > max_body_length truncated with ellipsis" expected
     (Provider_http_error.to_message
-       (Llm_provider.Http_client.HttpError
+       (Llm_provider.Http_error.HttpError
           { code = 500
-          ; body = Llm_provider.Http_client.Received body
+          ; body = Llm_provider.Http_error.Received body
           ; retry_after_header = None
           }))
 

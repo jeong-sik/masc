@@ -27,7 +27,7 @@ let cli_binding (runtime : Runtime_instance.t) =
     | Claude_code config ->
       [ text config.cli_path
       ; text (Runtime_account_access.prompt_route_fingerprint config.account_home)
-      ; effort (Option.map Runtime_claude_code.cli_admitted_reasoning_effort model_effort)
+      ; effort (Option.map Runtime_claude_command.cli_admitted_reasoning_effort model_effort)
       ]
     | Codex_app_server config ->
       [ text config.cli_path
@@ -35,15 +35,15 @@ let cli_binding (runtime : Runtime_instance.t) =
       ; effort model_effort
       ]
     | Acp config ->
-      let module Acp = Runtime_acp_client in
+      let module Runtime_acp_protocol = Runtime_acp_protocol in
       [ text config.cli_path
       ; strings config.args
       ; strings (List.sort_uniq String.compare config.strip_env)
-      ; text (Acp.contributor_mode_to_string config.contributor_mode)
+      ; text (Runtime_acp_protocol.contributor_mode_to_string config.contributor_mode)
       ; optional Fun.id config.oauth_source
       ; effort config.effort
       ; text
-          (Acp.resolve_mode_for_posture ~driver:config.driver
+          (Runtime_acp_protocol.resolve_mode_for_posture ~driver:config.driver
              ~posture:Runtime_native_tools.Native_none ~configured_mode:config.mode)
       ]
   in

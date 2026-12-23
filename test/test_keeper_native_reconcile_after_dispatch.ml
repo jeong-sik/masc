@@ -118,10 +118,10 @@ let run_case ~how root =
          | exception Dispatch_aborted -> true) in
     Eio.Promise.resolve resolve_observed
       {call_before; call_after=read (); raised_dispatch_aborted};
-    Keeper_owner.Operation_failed
+    Keeper_operation_runner.Operation_failed
       {kind=Keeper_chat_operation.Turn_cancelled; detail="fixture finished"; issue = None; outcome_ref=None}
   in
-  let runner : Keeper_owner.operation_runner =
+  let runner : Keeper_operation_runner.operation_runner =
     {ready=(fun ~keeper_name:_ -> true); execute;
      on_execution_settled=(fun ~keeper_name:_ ~claimed_operation_id:_ ~operations:_ ~execution:_ -> ()); on_interrupted_by_restart = (fun ~keeper_name:_ ~operations:_ -> ()); on_queued_operation_cancelled = (fun ~keeper_name:_ ~operations:_ -> ())} in
   Registry.install_from_store ~sw ~operation_runner:(Some runner)
@@ -164,7 +164,9 @@ let test_raising_dispatch () =
     check_reconciled observation;
     check bool "the original exception continues" true observation.raised_dispatch_aborted)
 
-module Store = Keeper_chat_operation_store
+module Keeper_chat_operation_queue = Keeper_chat_operation_queue
+module Keeper_chat_native_call = Keeper_chat_native_call
+module Keeper_chat_operation_store = Keeper_chat_operation_store
 module Operation = Keeper_chat_operation
 module Identity = Keeper_chat_delivery_identity
 module Journal = Keeper_chat_event_log
@@ -205,17 +207,17 @@ let prepare_boot_journal ?(keeper_name=keeper_name) ?(session_id=session_id)
       (Exact_output_fixture.Reply_with (fun _ _ -> ignore (Atomic.fetch_and_add provider_calls 1); `OK, final_reply)) in
   let provider_cfg = Llm_provider.Provider_config.make ~kind:Llm_provider.Provider_config.OpenAI_compat
       ~provider_id:"fixture" ~model_id ~base_url:server.base_url ~request_path:"/v1/chat/completions" () in
-  let path = Store.path_for_keeper ~keepers_runtime_dir:(Common.keepers_runtime_dir_of_base ~base_path:root) ~keeper_name in
+  let path = Keeper_chat_operation_store.path_for_keeper ~keepers_runtime_dir:(Common.keepers_runtime_dir_of_base ~base_path:root) ~keeper_name in
   Eio.Path.mkdirs ~exists_ok:true ~perm:0o700 Eio.Path.(env#fs / Filename.dirname path);
-  let store = Store.open_or_create ~path |> require "boot Store" in
-  Fun.protect ~finally:(fun () -> Store.close store |> require "close previous Store") @@ fun () ->
+  let store = Keeper_chat_operation_store.open_or_create ~path |> require "boot Store" in
+  Fun.protect ~finally:(fun () -> Keeper_chat_operation_store.close store |> require "close previous Store") @@ fun () ->
   List.iter (fun (id, text) ->
-    Store.submit store ~now:1. ~operation_id:id ~source:(boot_source ~keeper_name ()) ~input:(boot_input text)
+    Keeper_chat_operation_queue.submit store ~now:1. ~operation_id:id ~source:(boot_source ~keeper_name ()) ~input:(boot_input text)
     |> require "submit original batch member" |> ignore)
     [operation_id, goal; boot_peer_id, "Keep the second original request."];
-  let operation = Store.claim_next ~batch:Keeper_chat_operation_batch.select store ~now:2.
+  let operation = Keeper_chat_operation_queue.claim_next ~batch:Keeper_chat_operation_batch.select store ~now:2.
     |> require "claim original batch" |> Option.get in
-  let members = Store.batch_operations store ~operation_id |> require "original member inputs" in
+  let members = Keeper_chat_operation_store.batch_operations store ~operation_id |> require "original member inputs" in
   check int "the production selector froze both original requests" 2 (List.length members);
   let session_dir = Filename.concat (Keeper_fs.session_store_path workspace) session_id in
   let dir = Eio.Path.(env#fs / session_dir / "native-executions" / call_id) in
@@ -235,9 +237,9 @@ let prepare_boot_journal ?(keeper_name=keeper_name) ?(session_id=session_id)
         let call = Keeper_native_call.create ~call_id ~runtime_id ~operation_digest:operation.execution_digest
             ~api:(Keeper_native_call.New_input {seed_message_count=List.length checkpoint.messages})
             ~seed_checkpoint ~locator |> require "published native identity" in
-        Store.update_direct_native_call store ~now:3. ~operation_id ~execution_digest:operation.execution_digest
+        Keeper_chat_native_call.update_direct_native_call store ~now:3. ~operation_id ~execution_digest:operation.execution_digest
           (Keeper_native_call.Bind {observed=Keeper_native_call.No_native_call; call})
-        |> Result.map_error Store.error_to_string)
+        |> Result.map_error Keeper_chat_operation_store.error_to_string)
       ~on_terminal_disposition:(fun _ -> Error "fixture lost the Owner terminal receipt") () in
   let config = Runtime_agent.default_config ~media_store:(Agent_core.History.Memory_store.create ())
       ~name:keeper_name ~provider_cfg ~system_prompt:"Answer once." ~tools:[] in
@@ -251,10 +253,10 @@ let prepare_boot_journal ?(keeper_name=keeper_name) ?(session_id=session_id)
   check bool "the retained checkpoint contains the exact original input" true
     (List.exists (fun (entry : Agent_core.Types.message) ->
       entry.role = Agent_core.Types.User && entry.content = [Agent_core.Types.Text message]) checkpoint.messages);
-  let initial = match Store.direct_native_call store ~operation_id |> require "published Active call" with
+  let initial = match Keeper_chat_native_call.direct_native_call store ~operation_id |> require "published Active call" with
     | Keeper_native_call.Active call -> call
     | No_native_call | Terminal_unacknowledged _ -> fail "previous application did not retain Active" in
-  Store.update_direct_native_call store ~now:4. ~operation_id ~execution_digest:operation.execution_digest
+  Keeper_chat_native_call.update_direct_native_call store ~now:4. ~operation_id ~execution_digest:operation.execution_digest
     (Keeper_native_call.Checkpoint {call_id; observed=initial.checkpoint; checkpoint=latest})
     |> require "retain final input without acknowledging terminal";
   let original_call = Keeper_native_call.advance initial ~observed:initial.checkpoint ~checkpoint:latest
@@ -264,7 +266,7 @@ let prepare_boot_journal ?(keeper_name=keeper_name) ?(session_id=session_id)
   let terminal = Agent.read_execution_terminal projection |> require "canonical terminal" |> Option.get in
   check bool "Core committed the successful retirable terminal" true (terminal.disposition = succeeded_retired);
   if unknown_receipt then
-    Store.update_direct_native_call store ~now:5. ~operation_id ~execution_digest:operation.execution_digest
+    Keeper_chat_native_call.update_direct_native_call store ~now:5. ~operation_id ~execution_digest:operation.execution_digest
       (Keeper_native_call.Terminal {call_id; disposition=Keeper_native_call.unknown_effect_disposition})
     |> require "retain pre-existing unknown-effect receipt";
   operation, members, original_call, session_dir, provider_calls
@@ -319,10 +321,10 @@ let test_boot_terminal_settlement ~with_runner ~unknown_receipt ~failed_commit (
   check bool "the next application installs Owner before its runtime" true
     (Option.is_none (Runtime_agent_execution_runtime.get ()));
   let dispatched = ref 0 in
-  let runner : Keeper_owner.operation_runner =
+  let runner : Keeper_operation_runner.operation_runner =
     {ready=(fun ~keeper_name:_ -> true);
      execute=(fun ~sw:_ ~keeper_name:_ ~claim:_ -> incr dispatched;
-       Keeper_owner.Operation_failed {kind=Operation.Turn_invariant;detail="unexpected boot dispatch";issue = None; outcome_ref=None});
+       Keeper_operation_runner.Operation_failed {kind=Operation.Turn_invariant;detail="unexpected boot dispatch";issue = None; outcome_ref=None});
      on_execution_settled=(fun ~keeper_name:_ ~claimed_operation_id:_ ~operations:_ ~execution:_ -> ()); on_interrupted_by_restart = (fun ~keeper_name:_ ~operations:_ -> ()); on_queued_operation_cancelled = (fun ~keeper_name:_ ~operations:_ -> ())} in
   Registry.install_from_store ~sw ~operation_runner:(if with_runner then Some runner else None)
     workspace |> require "install before runtime" |> ignore;
@@ -341,8 +343,8 @@ let test_boot_terminal_settlement ~with_runner ~unknown_receipt ~failed_commit (
   Runtime_agent_execution_runtime.initialize ~sw ~domain_mgr:env#domain_mgr ~domain_count:1
     |> require "next application runtime";
   let runtime = Runtime_agent_execution_runtime.get () |> Option.get in
-  if failed_commit then Store.For_testing.fail_next_commit Store.For_testing.Fail_before_commit;
-  Fun.protect ~finally:Store.For_testing.clear_commit_fault @@ fun () ->
+  if failed_commit then Keeper_chat_operation_store.For_testing.fail_next_commit Keeper_chat_operation_store.For_testing.Fail_before_commit;
+  Fun.protect ~finally:Keeper_chat_operation_store.For_testing.clear_commit_fault @@ fun () ->
   let completed = Native.complete_restart_settlements ~runtime ~base_path:root |> require "production startup completion" in
   check int "a late failure excludes only its exact Owner" (if failed_commit then 1 else 2) completed;
   if failed_commit then (
@@ -350,17 +352,17 @@ let test_boot_terminal_settlement ~with_runner ~unknown_receipt ~failed_commit (
      | Error (Registry.Owner_unavailable _) -> ()
      | Error _ | Ok _ -> fail "late SQL failure did not fence this Keeper");
     (match Keeper_owner.exact_operation owner operation_id with
-     | Error Keeper_owner.Owner_closed -> ()
+     | Error Keeper_owner_error.Owner_closed -> ()
      | Error _ | Ok _ -> fail "failed startup actor still owns a live Store");
     Registry.get ~base_path:root ~keeper_name:"healthy-boot-sibling" |> require "healthy sibling remains available" |> ignore;
-    let path = Store.path_for_keeper ~keepers_runtime_dir:(Common.keepers_runtime_dir_of_base ~base_path:root) ~keeper_name in
-    let stored = Store.open_existing ~path |> require "inspect refused settlement" in
-    Fun.protect ~finally:(fun () -> Store.close stored |> require "close inspection") @@ fun () ->
+    let path = Keeper_chat_operation_store.path_for_keeper ~keepers_runtime_dir:(Common.keepers_runtime_dir_of_base ~base_path:root) ~keeper_name in
+    let stored = Keeper_chat_operation_store.open_existing ~path |> require "inspect refused settlement" in
+    Fun.protect ~finally:(fun () -> Keeper_chat_operation_store.close stored |> require "close inspection") @@ fun () ->
     check bool "failed commit preserves the original Running input" true
-      ((Store.get stored operation_id |> require "retained operation") = Some original);
+      ((Keeper_chat_operation_store.get stored operation_id |> require "retained operation") = Some original);
     check bool "failed commit preserves exact native identity" true
       (Keeper_native_call.equal_state (Keeper_native_call.Active original_call)
-        (Store.direct_native_call stored ~operation_id |> require "retained call")))
+        (Keeper_chat_native_call.direct_native_call stored ~operation_id |> require "retained call")))
   else (
     let expected = if unknown_receipt then Keeper_native_call.unknown_effect_disposition else succeeded_retired in
     let current_call = Registry.direct_native_call ~base_path:root ~keeper_name ~operation_id |> require "settled receipt" in
@@ -388,10 +390,10 @@ let test_late_boot_terminal_settlement ~before_ready ~unknown_receipt ~failed_co
   let original, members, original_call, _, provider_calls =
     prepare_boot_journal env ~root ~workspace ~unknown_receipt in
   let dispatched = ref 0 in
-  let runner : Keeper_owner.operation_runner =
+  let runner : Keeper_operation_runner.operation_runner =
     {ready=(fun ~keeper_name:_ -> true);
      execute=(fun ~sw:_ ~keeper_name:_ ~claim:_ -> incr dispatched;
-       Keeper_owner.Operation_failed {kind=Operation.Turn_invariant;detail="unexpected late boot dispatch";issue = None; outcome_ref=None});
+       Keeper_operation_runner.Operation_failed {kind=Operation.Turn_invariant;detail="unexpected late boot dispatch";issue = None; outcome_ref=None});
      on_execution_settled=(fun ~keeper_name:_ ~claimed_operation_id:_ ~operations:_ ~execution:_ -> ()); on_interrupted_by_restart = (fun ~keeper_name:_ ~operations:_ -> ()); on_queued_operation_cancelled = (fun ~keeper_name:_ ~operations:_ -> ())} in
   check int "the first inventory has no metadata Owners" 0
     (Registry.install_from_store ~sw ~operation_runner:(if before_ready then Some runner else None)
@@ -412,7 +414,7 @@ let test_late_boot_terminal_settlement ~before_ready ~unknown_receipt ~failed_co
   Runtime_agent_execution_runtime.initialize ~sw ~domain_mgr:env#domain_mgr ~domain_count:1
     |> require "late application runtime";
   let runtime = Runtime_agent_execution_runtime.get () |> Option.get in
-  Fun.protect ~finally:Store.For_testing.clear_commit_fault @@ fun () ->
+  Fun.protect ~finally:Keeper_chat_operation_store.For_testing.clear_commit_fault @@ fun () ->
   let completed =
     if failed_commit then
       Registry.complete_restart_settlements ~base_path:root
@@ -420,7 +422,7 @@ let test_late_boot_terminal_settlement ~before_ready ~unknown_receipt ~failed_co
           let result = Native.journal_terminal ~runtime ~base_path:root
               ~keeper_name:observed_name ~session_root observed in
           (* Target the late completion transaction, after Owner.start's SQL. *)
-          Store.For_testing.fail_next_commit Store.For_testing.Fail_before_commit;
+          Keeper_chat_operation_store.For_testing.fail_next_commit Keeper_chat_operation_store.For_testing.Fail_before_commit;
           result)
     else Native.complete_restart_settlements ~runtime ~base_path:root in
   check int "readiness snapshots only the Owners already registered" (if before_ready then 1 else 0)
@@ -434,14 +436,14 @@ let test_late_boot_terminal_settlement ~before_ready ~unknown_receipt ~failed_co
      | Error _ | Ok _ -> fail "failed late settlement was reported as creation success");
     check bool "failed late settlement did not publish new metadata" true
       ((Keeper_meta_store.read_meta workspace keeper_name |> require "failed creation meta") = None);
-    let path = Store.path_for_keeper ~keepers_runtime_dir:(Common.keepers_runtime_dir_of_base ~base_path:root) ~keeper_name in
-    let store = Store.open_existing ~path |> require "failed late Store" in
-    Fun.protect ~finally:(fun () -> Store.close store |> require "close failed late Store") @@ fun () ->
+    let path = Keeper_chat_operation_store.path_for_keeper ~keepers_runtime_dir:(Common.keepers_runtime_dir_of_base ~base_path:root) ~keeper_name in
+    let store = Keeper_chat_operation_store.open_existing ~path |> require "failed late Store" in
+    Fun.protect ~finally:(fun () -> Keeper_chat_operation_store.close store |> require "close failed late Store") @@ fun () ->
     check bool "late SQL failure preserves the original Running input and source" true
-      ((Store.get store operation_id |> require "late original operation") = Some original);
+      ((Keeper_chat_operation_store.get store operation_id |> require "late original operation") = Some original);
     check bool "late SQL failure preserves the original native call" true
       (Keeper_native_call.equal_state (Keeper_native_call.Active original_call)
-        (Store.direct_native_call store ~operation_id |> require "late original call")))
+        (Keeper_chat_native_call.direct_native_call store ~operation_id |> require "late original call")))
   else (
     created |> require "late metadata creation" |> ignore;
     let expected = if unknown_receipt then Keeper_native_call.unknown_effect_disposition else succeeded_retired in

@@ -603,12 +603,12 @@ let cancelled_or_restarted_delegation_wakes_the_asker () =
       |> Result.get_ok
     in
     ignore
-      (Keeper_chat_operation_store.submit store ~now:1. ~operation_id:op_id
+      (Keeper_chat_operation_queue.submit store ~now:1. ~operation_id:op_id
          ~source ~input:(`Assoc [ "message", `String "delegated task" ])
        |> Result.get_ok);
-    ignore (Keeper_chat_operation_store.claim_next store ~now:2. |> Result.get_ok);
+    ignore (Keeper_chat_operation_queue.claim_next store ~now:2. |> Result.get_ok);
     let failed_op =
-      Keeper_chat_operation_store.fail_running store ~now:3. ~operation_id:op_id
+      Keeper_chat_operation_settlement.fail_running store ~now:3. ~operation_id:op_id
         ~kind:Keeper_chat_operation.Turn_cancelled
         ~detail:"operator interrupt"
         ~outcome_ref:None

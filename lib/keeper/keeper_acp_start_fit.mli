@@ -3,7 +3,7 @@
 
     A fresh session carries the history it continues in its opening message.
     agy keeps one message whole only through
-    {!Runtime_acp_client.antigravity_message_max_bytes} and cuts a larger one
+    {!Runtime_acp_protocol.antigravity_message_max_bytes} and cuts a larger one
     without refusing it (#41906), so a message over that size is refused
     before it is sent. The history range a start would otherwise carry comes
     from the window rule, which knows nothing of that size. This module
@@ -25,7 +25,7 @@ type 'e within_error =
   | Compose_failed of 'e
 
 type 'e failure =
-  | Over of Runtime_acp_client.message_over_limit
+  | Over of Runtime_acp_protocol.message_over_limit
       (** The smallest message composed is still over the limit. *)
   | Failed of 'e
 

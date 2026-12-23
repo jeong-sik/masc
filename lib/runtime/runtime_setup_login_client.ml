@@ -10,7 +10,7 @@ type browser = Host_browser | Idle_command of string
 type login =
   | Native of { client : native; account_home : string }
   | Acp_keyring of
-      { driver : Runtime_acp_client.driver
+      { driver : Runtime_acp_protocol.driver
       ; host : Runtime_account_access.host_account
       }
 (* A login and the browser decided for its sign-in. Whatever makes a login
@@ -52,9 +52,9 @@ let native_client = function
 let installation : client -> Runtime_official_cli_install.client = function
   | Codex -> Codex
   | Claude -> Claude
-  | Mistral_vibe -> Runtime_acp_client.install_client_of_driver Mistral_vibe
-  | Kimi_code -> Runtime_acp_client.install_client_of_driver Kimi_code
-  | Antigravity_acp -> Runtime_acp_client.install_client_of_driver Antigravity
+  | Mistral_vibe -> Runtime_acp_protocol.install_client_of_driver Mistral_vibe
+  | Kimi_code -> Runtime_acp_protocol.install_client_of_driver Kimi_code
+  | Antigravity_acp -> Runtime_acp_protocol.install_client_of_driver Antigravity
 
 let of_choice choice =
   Option.bind (Runtime_setup_spec.official_client choice) (fun selected ->
@@ -71,7 +71,7 @@ let of_service : Runtime_service.t -> client option = function
 let official_client : Runtime_service.t -> Runtime_official_cli_install.client option = function
   | Codex -> Some Codex
   | Claude_code -> Some Claude
-  | Acp driver -> Some (Runtime_acp_client.install_client_of_driver driver)
+  | Acp driver -> Some (Runtime_acp_protocol.install_client_of_driver driver)
   | Http _ -> None
 
 type operator_refusal = Inherited_home | Unsupported_connection
@@ -127,9 +127,9 @@ let login_of ~account_request ~runtime_root ~account_id ~client ~account =
   match client with
   | Codex -> native_home ~runtime_root ~account_id ~client:Codex_home account
   | Claude -> native_home ~runtime_root ~account_id ~client:Claude_home account
-  | Mistral_vibe -> host_keyring ~account_request ~driver:Runtime_acp_client.Mistral_vibe account
-  | Kimi_code -> host_keyring ~account_request ~driver:Runtime_acp_client.Kimi_code account
-  | Antigravity_acp -> host_keyring ~account_request ~driver:Runtime_acp_client.Antigravity account
+  | Mistral_vibe -> host_keyring ~account_request ~driver:Runtime_acp_protocol.Mistral_vibe account
+  | Kimi_code -> host_keyring ~account_request ~driver:Runtime_acp_protocol.Kimi_code account
+  | Antigravity_acp -> host_keyring ~account_request ~driver:Runtime_acp_protocol.Antigravity account
 
 let prepare ~account_request ~browser ~runtime_root ~account_id ~client ~account =
   Result.map (fun login -> { login; browser })
@@ -162,19 +162,19 @@ let terminal_sign_in (provider : Runtime_schema.provider) =
 let argv ~cli_path t =
   let client = match t.login with
     | Native {client; _} -> installation (native_client client)
-    | Acp_keyring {driver; _} -> Runtime_acp_client.install_client_of_driver driver
+    | Acp_keyring {driver; _} -> Runtime_acp_protocol.install_client_of_driver driver
   in
   cli_path :: login_arguments client
 
 let client_environment = function
   | Native {client=Codex_home; account_home} ->
-    Runtime_codex_app_server.login_environment ~account_home
-    |> Result.map_error Runtime_codex_app_server.error_to_string
+    Runtime_codex_process.login_environment ~account_home
+    |> Result.map_error Runtime_codex_error.error_to_string
   | Native {client=Claude_home; account_home} ->
-    Runtime_claude_code.login_environment ~account_home
-    |> Result.map_error Runtime_claude_code.error_to_string
+    Runtime_claude_auth_status.login_environment ~account_home
+    |> Result.map_error Runtime_claude_error.error_to_string
   | Acp_keyring { driver; _ } ->
-    Ok (Runtime_acp_client.official_client_environment ~driver ~extra_strip_env:[])
+    Ok (Runtime_acp_host_command.official_client_environment ~driver ~extra_strip_env:[])
 
 (* The variable that names the command an official client runs to open a
    link. Claude Code 2.1.326 runs the file it names, with the link as its one
@@ -245,45 +245,45 @@ type home_account =
 
 (* Subscription_required is the client's own answer that no account is
    signed in; every other error means the answer never came. *)
-let codex_account : (Runtime_codex_app_server.probe_result, Runtime_codex_app_server.error) result -> _ =
+let codex_account : (Runtime_codex_config.probe_result, Runtime_codex_error.error) result -> _ =
   function
-  | Ok { subscription = Runtime_codex_app_server.Chatgpt _ | Api_key; user_agent = _ } -> Ok Signed_in
+  | Ok { subscription = Runtime_codex_config.Chatgpt _ | Api_key; user_agent = _ } -> Ok Signed_in
   | Ok { subscription = Provider_managed | Amazon_bedrock; user_agent = _ } ->
     Ok (Not_signed_in "Codex did not report authentication for this selected login account.")
-  | Error (Runtime_codex_app_server.Subscription_required _ as error) ->
-    Ok (Not_signed_in (Runtime_codex_app_server.error_to_string error))
+  | Error (Runtime_codex_error.Subscription_required _ as error) ->
+    Ok (Not_signed_in (Runtime_codex_error.error_to_string error))
   | Error
       (( Invalid_config _ | Spawn_refused _ | Reasoning_effort_admission_failed _
        | Thread_not_isolated | Turn_input_write_failed _ | Protocol_error _ | Rpc_error _
        | Account_read_failed _ | Unsupported_server_request _ | Context_window_exceeded _
        | Turn_failed _ | Stopped_by_host _ | Turn_interrupted | Runtime_shutting_down
        | Process_exited _ | Timeout _ ) as error) ->
-    Error (Runtime_codex_app_server.error_to_string error)
+    Error (Runtime_codex_error.error_to_string error)
 
-let claude_account : (Runtime_claude_code.subscription, Runtime_claude_code.error) result -> _ =
+let claude_account : (Runtime_claude_account.subscription, Runtime_claude_error.error) result -> _ =
   function
-  | Ok { Runtime_claude_code.authentication = Claude_ai | Api_key | OAuth_token; _ } -> Ok Signed_in
-  | Ok { Runtime_claude_code.authentication = Third_party; _ } ->
+  | Ok { Runtime_claude_account.authentication = Claude_ai | Api_key | OAuth_token; _ } -> Ok Signed_in
+  | Ok { Runtime_claude_account.authentication = Third_party; _ } ->
     Ok (Not_signed_in "Claude did not report authentication for this selected login account.")
-  | Error (Runtime_claude_code.Subscription_required _ as error) ->
-    Ok (Not_signed_in (Runtime_claude_code.error_to_string error))
+  | Error (Runtime_claude_error.Subscription_required _ as error) ->
+    Ok (Not_signed_in (Runtime_claude_error.error_to_string error))
   | Error
       (( Invalid_config _ | Spawn_refused _ | Protocol_error _ | Unsupported_control_request _
        | Turn_transport_interrupted _ | Context_window_exceeded _ | Turn_failed _
        | Turn_failed_with_observation _ | Startup_refused _ | Stopped_by_host _ | Quota_blocked _
        | Process_exited _ | Unhandled_exception _ | Timeout _ ) as error) ->
-    Error (Runtime_claude_code.error_to_string error)
+    Error (Runtime_claude_error.error_to_string error)
 
 let observe_home ~mgr ~clock ~cwd ~cli_path ~account_request client ~account_home =
   match client with
   | Codex_home ->
     let* account = authorize ~account_request ~client:Codex ~account_home in
-    let config = { (Runtime_codex_app_server.default_config ()) with cli_path } in
-    codex_account (Runtime_codex_app_server.probe_subscription ~mgr ~clock ~cwd ~account config)
+    let config = { (Runtime_codex_config.default_config ()) with cli_path } in
+    codex_account (Runtime_codex_account_probe.probe_subscription ~mgr ~clock ~cwd ~account config)
   | Claude_home ->
     let* account = authorize ~account_request ~client:Claude_code ~account_home in
-    let config = { (Runtime_claude_code.default_config ~cwd:account_home) with cli_path } in
-    claude_account (Runtime_claude_code.probe_subscription ~mgr ~clock ~cwd ~account config)
+    let config = { (Runtime_claude_command.default_config ~cwd:account_home) with cli_path } in
+    claude_account (Runtime_claude_auth_status.probe_subscription ~mgr ~clock ~cwd ~account config)
 
 let observe ~mgr ~clock ~cwd ~cli_path ~account_request t = match t.login with
   | Native {client; account_home} ->
@@ -292,7 +292,7 @@ let observe ~mgr ~clock ~cwd ~cli_path ~account_request t = match t.login with
      | Ok Signed_in -> Ok Authenticated
      | Ok (Not_signed_in detail) | Error detail -> Error detail)
   | Acp_keyring { driver; host = _ } ->
-    let install_client = Runtime_acp_client.install_client_of_driver driver in
+    let install_client = Runtime_acp_protocol.install_client_of_driver driver in
     let* spawn_path =
       Runtime_official_cli_install.spawn_path install_client ~command:cli_path
       |> Result.map_error Runtime_official_cli_install.path_error_message
@@ -301,7 +301,7 @@ let observe ~mgr ~clock ~cwd ~cli_path ~account_request t = match t.login with
      | Ok (Unix.WEXITED 0, _, _) -> Ok Login_completed
      | Ok ((Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _), _, _) | Error _ ->
        Error
-         (Runtime_acp_client.driver_label driver
+         (Runtime_acp_protocol.driver_label driver
           ^ " CLI did not report a healthy version after setup."))
 
 let publish ~workspace ~integration_id ~cli_path t = match t.login with
@@ -309,4 +309,4 @@ let publish ~workspace ~integration_id ~cli_path t = match t.login with
     Runtime_setup_accounts.register_home ~workspace ~integration_id ~cli_path ~account_home
     |> Result.map_error Runtime_setup_accounts.error_message
   | Acp_keyring { driver; _ } ->
-    Error (Runtime_acp_client.driver_label driver ^ " stores credentials in the host OS keyring/CLI store and publishes no separate setup credential copy.")
+    Error (Runtime_acp_protocol.driver_label driver ^ " stores credentials in the host OS keyring/CLI store and publishes no separate setup credential copy.")

@@ -3,7 +3,12 @@
     The tests inject provider outcomes while using the live composition and
     recovery policies; they do not execute a provider transport. *)
 
-module Try_provider = Masc.Keeper_turn_driver_try_provider
+module Keeper_turn_continuity = Masc.Keeper_turn_continuity
+module Keeper_turn_input_limit = Masc.Keeper_turn_input_limit
+module Keeper_carried_range = Masc.Keeper_carried_range
+module Keeper_refusal_compaction = Masc.Keeper_refusal_compaction
+module Keeper_size_refusal_ladder = Masc.Keeper_size_refusal_ladder
+module Keeper_turn_driver_try_provider = Masc.Keeper_turn_driver_try_provider
 module Ledger = Masc.Keeper_model_input_ledger
 module Front = Masc.Keeper_carried_front
 module Window = Runtime_model_input_tail_window
@@ -74,19 +79,19 @@ let request ~digest_at ~first_atom ~atom_count : Ledger.request =
    accepts at most [limit] atoms. *)
 
 let absorbed_at ~point =
-  Try_provider.Covered { Try_provider.end_atom = point; working_state = None }
+  Keeper_turn_continuity.Covered { Keeper_turn_continuity.end_atom = point; working_state = None }
 ;;
 
 let librarian_turn ?(refusal = overflow) ?(refuses = fun ~atoms:_ -> false)
       ?(held = ref None) ?(on_turn_start = fun _ (_ : Front.seed) -> ())
-      ?(settle_anchor = fun (_ : Try_provider.held_front_answer) -> ())
+      ?(settle_anchor = fun (_ : Keeper_refusal_compaction.held_front_answer) -> ())
       ~point ~accepted ~limit ~boundary history =
   let continuity = absorbed_at ~point in
   let digest_at = Window.atom_opening_digest history in
   let atom_count = List.length history in
   let last = ref None and sent = ref [] in
   let outcome =
-    Try_provider.turn_boundary_resend_sequence
+    Keeper_size_refusal_ladder.turn_boundary_resend_sequence
       ~same_run_retry_authorized:(fun () -> true)
       ~refused_range:(fun () -> !last)
       ~turn_start_front:(fun () ->
@@ -102,17 +107,17 @@ let librarian_turn ?(refusal = overflow) ?(refuses = fun ~atoms:_ -> false)
       ~on_turn_start
       ~attempt:(fun () ->
         let composed =
-          Try_provider.For_testing.compose_carried_model_input
+          Keeper_turn_driver_try_provider.For_testing.compose_carried_model_input
             ~continuity ~measure_message_bytes:(fun _ -> 1) ~measure_wire_bytes:(fun _ -> None)
             ~front:None
             ~accepted:(match !held with Some _ as held -> held | None -> accepted)
-            ~history_digest_at:digest_at ~current_turn_results:Try_provider.Current_turn_verbatim
+            ~history_digest_at:digest_at ~current_turn_results:Keeper_carried_range.Current_turn_verbatim
             ~base_path:""
             ~turn_boundary:(Front.Turn_boundary { end_atom = boundary })
             history
         in
-        let first_atom = composed.Try_provider.projection.Window.dropped_atoms in
-        last := Some (composed.Try_provider.origin, first_atom);
+        let first_atom = composed.Keeper_carried_range.projection.Window.dropped_atoms in
+        last := Some (composed.Keeper_carried_range.origin, first_atom);
         sent := first_atom :: !sent;
         let atoms = atom_count - first_atom in
         if atoms > limit || refuses ~atoms then Error refusal else Ok first_atom)
@@ -244,14 +249,14 @@ let anchored_turn ~base_path ~keeper_name ~pending ~committed ~carried ~refusal 
       history =
   librarian_turn ~refusal ~refuses
     ~on_turn_start:(fun _ (front : Front.seed) ->
-      Try_provider.For_testing.prepare_refusal_anchor ~base_path ~keeper_name
+      Keeper_turn_driver_try_provider.For_testing.prepare_refusal_anchor ~base_path ~keeper_name
         ~trigger:
           (Masc.Keeper_compaction.Provider_context_overflow { provider_limit_tokens = None })
         ~pending
         ~eviction:{ Masc.Keeper_compaction_atom.prefix = front.first_atom; later = [] }
         history;
       carried := Option.map Masc.Keeper_compaction.prepared_anchor !pending)
-    ~settle_anchor:(Try_provider.For_testing.settle_refusal_anchor
+    ~settle_anchor:(Keeper_turn_driver_try_provider.For_testing.settle_refusal_anchor
       ~history_front:Masc.Keeper_turn_history.starts_whole ~keeper_name ~committed ~pending)
     ~point:2 ~accepted:None ~limit ~boundary:8 history
 ;;
@@ -345,9 +350,9 @@ let accepted_at ?(source = Front.Turn_record { turn = 1 }) history first_atom : 
 ;;
 
 let past_point_start = function
-  | Try_provider.Past_librarian_point { accepted; _ } -> Some accepted.Front.first_atom
-  | Try_provider.From_covered _
-  | Try_provider.From_seed _ | Try_provider.From_turn_boundary _ -> None
+  | Keeper_carried_range.Past_librarian_point { accepted; _ } -> Some accepted.Front.first_atom
+  | Keeper_carried_range.From_covered _
+  | Keeper_carried_range.From_seed _ | Keeper_carried_range.From_turn_boundary _ -> None
 ;;
 
 (* Rule 7: an accepted start opens at most at the turn boundary, so the
@@ -364,18 +369,18 @@ let past_point_start = function
 let test_a_resumed_turn_names_no_start () =
   let opening =
     testable
-      (fun fmt (opening : Try_provider.this_turn_opening) ->
+      (fun fmt (opening : Keeper_turn_continuity.this_turn_opening) ->
          Format.pp_print_string fmt
            (match opening with
-            | Try_provider.Opened_before_its_input -> "opened before its input"
-            | Try_provider.Opened_after_its_input -> "opened after its input"))
+            | Keeper_turn_continuity.Opened_before_its_input -> "opened before its input"
+            | Keeper_turn_continuity.Opened_after_its_input -> "opened after its input"))
       ( = )
   in
   check opening "a turn that records its input opened before it"
-    Try_provider.Opened_before_its_input
+    Keeper_turn_continuity.Opened_before_its_input
     (Masc.Keeper_run_prompt.this_turn_opening Masc.Keeper_run_prompt.Record_user_turn);
   check opening "a resumed checkpoint's turn opened after it"
-    Try_provider.Opened_after_its_input
+    Keeper_turn_continuity.Opened_after_its_input
     (Masc.Keeper_run_prompt.this_turn_opening
        Masc.Keeper_run_prompt.Skip_already_checkpointed_user_turn)
 ;;
@@ -384,12 +389,12 @@ let test_an_accepted_start_is_bounded_by_the_turn_boundary () =
   let history = exchanges ~from:0 10 in
   let continuity = absorbed_at ~point:2 in
   let start ?source ~this_turn_start accepted =
-    (Try_provider.choose_range_start ~past_max_context:None ~held_window:None
+    (Keeper_carried_range.choose_range_start ~past_max_context:None ~held_window:None
        ~continuity:(Some continuity) ~front:None
        ~accepted:(Some (accepted_at ?source history accepted))
        ~history_digest_at:(Window.atom_opening_digest history)
        ~turn_boundary:(Front.Turn_boundary { end_atom = 8 }) ~this_turn_start)
-      .Try_provider.start
+      .Keeper_carried_range.start
     |> past_point_start
   in
   let began_at_14 = Some 14 in
@@ -420,11 +425,11 @@ let test_an_accepted_start_is_bounded_by_the_turn_boundary () =
    front rule 1 held is at the turn boundary 8. This turn began at 14. *)
 let entry_rung ?(authorized = true) ?(refused = Some 8) ?(this_turn = Some 14)
       ?(held = ref (Some (accepted_at (exchanges ~from:0 10) 8)))
-      ?(settle_anchor = fun (_ : Try_provider.held_front_answer) -> ())
+      ?(settle_anchor = fun (_ : Keeper_refusal_compaction.held_front_answer) -> ())
       ~first ~resend () =
   let resends = ref 0 and told = ref 0 in
   let outcome =
-    Try_provider.this_turn_start_resend_sequence
+    Keeper_size_refusal_ladder.this_turn_start_resend_sequence
       ~same_run_retry_authorized:(fun () -> authorized)
       ~refused_first_atom:(fun () -> refused)
       ~this_turn_front:(fun () -> Option.map (accepted_at (exchanges ~from:0 10)) this_turn)
@@ -502,11 +507,11 @@ let test_no_resend_after_a_refusal_not_about_size () =
 let test_a_refused_resend_gives_the_front_back_only_when_not_about_size () =
   let answer_t =
     testable
-      (fun fmt (answer : Try_provider.held_front_answer) ->
+      (fun fmt (answer : Keeper_refusal_compaction.held_front_answer) ->
          Format.pp_print_string fmt
            (match answer with
-            | Try_provider.Front_stays -> "front stays"
-            | Try_provider.Front_given_back -> "front given back"))
+            | Keeper_refusal_compaction.Front_stays -> "front stays"
+            | Keeper_refusal_compaction.Front_given_back -> "front given back"))
       ( = )
   in
   let settled = ref [] in
@@ -518,7 +523,7 @@ let test_a_refused_resend_gives_the_front_back_only_when_not_about_size () =
   check bool "the resend's refusal is the turn's error" true (outcome = Error unattributed_refusal);
   check int "one resend" 1 resends;
   check (option int) "the front goes back to the boundary" (Some 8) held;
-  check (list answer_t) "the summary is dropped with it" [ Try_provider.Front_given_back ] !settled;
+  check (list answer_t) "the summary is dropped with it" [ Keeper_refusal_compaction.Front_given_back ] !settled;
   settled := [];
   let outcome, resends, _, held =
     entry_rung ~settle_anchor ~first:(fun () -> Error overflow) ~resend:(fun () -> Error overflow) ()
@@ -526,13 +531,13 @@ let test_a_refused_resend_gives_the_front_back_only_when_not_about_size () =
   check bool "the size refusal is the turn's error" true (outcome = Error overflow);
   check int "one resend, and nothing after" 1 resends;
   check (option int) "the front stays where this turn began" (Some 14) held;
-  check (list answer_t) "the summary commits with it" [ Try_provider.Front_stays ] !settled;
+  check (list answer_t) "the summary commits with it" [ Keeper_refusal_compaction.Front_stays ] !settled;
   settled := [];
   let outcome, _, _, _ =
     entry_rung ~settle_anchor ~first:(fun () -> Error overflow) ~resend:(fun () -> Ok 14) ()
   in
   check (result int reject) "the accepted resend is the turn's answer" (Ok 14) outcome;
-  check (list answer_t) "an accepted resend commits it" [ Try_provider.Front_stays ] !settled
+  check (list answer_t) "an accepted resend commits it" [ Keeper_refusal_compaction.Front_stays ] !settled
 ;;
 
 (* The pair table sits behind an Eio mutex. *)
@@ -540,7 +545,7 @@ let test_memory_feedback_precedes_history_recovery () =
   List.iter (fun error ->
     let calls = ref 0 and reductions = ref 0 in
     let attempt () = incr calls; if !calls=1 then Error error else Ok "reduced evidence" in
-    let result = Try_provider.memory_capacity_retry_sequence
+    let result = Keeper_size_refusal_ladder.memory_capacity_retry_sequence
       ~same_run_retry_authorized:(fun () -> true)
       ~on_memory_capacity_refusal:(fun ~refusal ->
         check bool "the exact typed refusal reaches the memory producer" true (refusal=error);
@@ -553,7 +558,7 @@ let test_memory_feedback_precedes_history_recovery () =
     [overflow;body_refused_by_provider];
   List.iter (fun (authorized,error) ->
     let calls = ref 0 in
-    let result = Try_provider.memory_capacity_retry_sequence
+    let result = Keeper_size_refusal_ladder.memory_capacity_retry_sequence
       ~same_run_retry_authorized:(fun () -> authorized)
       ~on_memory_capacity_refusal:(fun ~refusal:_ -> fail "unauthorized memory retry")
       ~on_projection_failure:(fun () -> fail "no projection was attempted")
@@ -568,7 +573,7 @@ let test_memory_receipt_failure_fences_enclosing_recovery () =
     let projection_failed = ref false and attempts = ref 0 and notifications = ref 0 in
     let authorized () = not !projection_failed in
     let attempt () : (string, Agent_core.Error.t) result =
-      Try_provider.memory_capacity_retry_sequence
+      Keeper_size_refusal_ladder.memory_capacity_retry_sequence
         ~same_run_retry_authorized:authorized
         ~on_memory_capacity_refusal:(fun ~refusal ->
           incr notifications;
@@ -576,7 +581,7 @@ let test_memory_receipt_failure_fences_enclosing_recovery () =
           Error "receipt unavailable")
         ~on_projection_failure:(fun () -> projection_failed := true)
         ~attempt:(fun () -> incr attempts; Error error) () in
-    let boundary_resend () = Try_provider.turn_boundary_resend_sequence
+    let boundary_resend () = Keeper_size_refusal_ladder.turn_boundary_resend_sequence
       ~same_run_retry_authorized:authorized
       ~refused_range:(fun () -> Some (Front.Covered { end_atom = 2 }, 2))
       ~turn_start_front:(fun () -> fail "receipt failure reached boundary selection")
@@ -586,7 +591,7 @@ let test_memory_receipt_failure_fences_enclosing_recovery () =
       ~hold_front:(fun _ -> fail "receipt failure mutated a retry front")
       ~on_turn_start:(fun _ _ -> fail "receipt failure announced a boundary resend")
       ~attempt () in
-    let result = Try_provider.current_turn_demotion_sequence
+    let result = Keeper_size_refusal_ladder.current_turn_demotion_sequence
       ~same_run_retry_authorized:authorized
       ~demotable:(fun () -> fail "receipt failure reached current-turn demotion")
       ~demote:(fun _ ~refused_atom_count:_ -> fail "receipt failure demoted current tool results")
@@ -635,12 +640,12 @@ let input_limit_of ?(kind = Llm_provider.Provider_config.OpenAI_compat) ?max_tok
         ?max_tokens
         ()
     in
-    Try_provider.input_limit_of_provider_config cfg)
+    Keeper_turn_input_limit.input_limit_of_provider_config cfg)
 ;;
 
 let signal_over ?(input_limit = input_limit_of (Some 3_000)) ?(turn_boundary = boundary_8)
       ?continuity ~history ledger =
-  Try_provider.past_max_context ~input_limit ~finished_turn:Ledger.Carried_whole ~continuity
+  Keeper_carried_range.past_max_context ~input_limit ~finished_turn:Ledger.Carried_whole ~continuity
     ~history_digest_at:(Window.atom_opening_digest history) ~turn_boundary ledger
 ;;
 
@@ -717,11 +722,11 @@ let test_the_size_signal_reads_the_ledger_and_the_declaration () =
 ;;
 
 let opens = function
-  | Try_provider.From_seed seed -> seed.Front.first_atom
-  | Try_provider.Past_librarian_point { accepted; _ } -> accepted.Front.first_atom
-  | Try_provider.From_covered { Try_provider.end_atom; _ } -> end_atom
-  | Try_provider.From_turn_boundary (Front.Turn_boundary { end_atom }) -> end_atom
-  | Try_provider.From_turn_boundary (Front.Turn_boundary_unknown _) -> -1
+  | Keeper_carried_range.From_seed seed -> seed.Front.first_atom
+  | Keeper_carried_range.Past_librarian_point { accepted; _ } -> accepted.Front.first_atom
+  | Keeper_carried_range.From_covered { Keeper_turn_continuity.end_atom; _ } -> end_atom
+  | Keeper_carried_range.From_turn_boundary (Front.Turn_boundary { end_atom }) -> end_atom
+  | Keeper_carried_range.From_turn_boundary (Front.Turn_boundary_unknown _) -> -1
 ;;
 
 let test_the_size_signal_moves_only_a_window_that_stays () =
@@ -730,13 +735,13 @@ let test_the_size_signal_moves_only_a_window_that_stays () =
   let signal = signal_over ~history (window_ledger ~history ~first_atom:4 grown_turns) in
   check bool "the signal is on" true (Option.is_some signal);
   let start ?continuity ?front ?accepted past_max_context =
-    let { Try_provider.start; _ } =
-      Try_provider.choose_range_start ~past_max_context ~held_window:None
+    let { Keeper_carried_range.start; _ } =
+      Keeper_carried_range.choose_range_start ~past_max_context ~held_window:None
         ~continuity:(Option.map (fun point -> absorbed_at ~point) continuity)
         ~front ~accepted ~history_digest_at:digest_at ~turn_boundary:boundary_8
         ~this_turn_start:None
     in
-    opens start, Front.origin_to_string (Try_provider.range_start_origin start)
+    opens start, Front.origin_to_string (Keeper_carried_range.range_start_origin start)
   in
   let at = pair int string in
   let ledger_4 = accepted_at ~source:Front.Ledger history 4 in
@@ -758,7 +763,7 @@ let test_the_size_signal_moves_only_a_window_that_stays () =
     (start ~front:(accepted_at ~source:Front.This_turn_start_after_refusal history 10) signal);
   (* A later request of the same turn holds the front the first request
      moved, and the point yields to it. *)
-  let held = Option.map (fun (s : Try_provider.past_max_context) -> s.moved_to) signal in
+  let held = Option.map (fun (s : Keeper_carried_range.past_max_context) -> s.moved_to) signal in
   check at "the rest of the turn opens at the held front"
     (8, "turn_start_at_max_context")
     (start ~continuity:2 ?accepted:held None);
@@ -766,7 +771,7 @@ let test_the_size_signal_moves_only_a_window_that_stays () =
   let forecast =
     Masc.Keeper_next_request_forecast.carry ?past_max_context:signal
       ~measure:(Masc.Keeper_context_core.message_measurer ())
-      ~continuity:(Some Try_provider.No_read_end) ~front:(Some ledger_4) ~accepted:None
+      ~continuity:(Some Keeper_turn_continuity.No_read_end) ~front:(Some ledger_4) ~accepted:None
       ~turn_start:boundary_8 ~this_turn_start:None
       ~counted_tokens:(Some 2_400) history
   in
@@ -781,17 +786,17 @@ let test_the_size_signal_moves_only_a_window_that_stays () =
 let test_a_window_that_stays_holds_behind_the_librarian_point () =
   let history = exchanges ~from:0 10 in
   let held at =
-    Some { Try_provider.window_opened_at = at; markers_before = 0; working_state = None }
+    Some { Keeper_carried_range.window_opened_at = at; markers_before = 0; working_state = None }
   in
   let start ~held_window ~point accepted =
-    let { Try_provider.start; _ } =
-      Try_provider.choose_range_start ~past_max_context:None ~held_window
+    let { Keeper_carried_range.start; _ } =
+      Keeper_carried_range.choose_range_start ~past_max_context:None ~held_window
         ~continuity:(Some (absorbed_at ~point)) ~front:None
         ~accepted:(Some (accepted_at history accepted))
         ~history_digest_at:(Window.atom_opening_digest history) ~turn_boundary:boundary_8
         ~this_turn_start:None
     in
-    opens start, Front.origin_to_string (Try_provider.range_start_origin start)
+    opens start, Front.origin_to_string (Keeper_carried_range.range_start_origin start)
   in
   let at = pair int string in
   check at "a window held at the accepted start stays behind the point"
@@ -813,7 +818,7 @@ let test_the_size_signal_moves_to_the_librarian_point () =
   let ledger = window_ledger ~history ~first_atom:4 grown_turns in
   let target ~point =
     Option.map
-      (fun (signal : Try_provider.past_max_context) ->
+      (fun (signal : Keeper_carried_range.past_max_context) ->
          signal.moved_to.Front.first_atom, Front.source_to_string signal.moved_to.Front.source)
       (signal_over ~continuity:(absorbed_at ~point) ~history ledger)
   in
@@ -825,10 +830,10 @@ let test_the_size_signal_moves_to_the_librarian_point () =
     (target ~point:2);
   let choose ?past_max_context ~held_at ~point accepted =
     let choice =
-      Try_provider.choose_range_start ~past_max_context
+      Keeper_carried_range.choose_range_start ~past_max_context
         ~held_window:
           (Some
-             { Try_provider.window_opened_at = held_at
+             { Keeper_carried_range.window_opened_at = held_at
              ; markers_before = 0
              ; working_state = None
              })
@@ -836,14 +841,14 @@ let test_the_size_signal_moves_to_the_librarian_point () =
         ~history_digest_at:(Window.atom_opening_digest history) ~turn_boundary:boundary_8
         ~this_turn_start:None
     in
-    ( opens choice.Try_provider.start
+    ( opens choice.Keeper_carried_range.start
     , Option.map (fun (seed : Front.seed) -> seed.first_atom) choice.moved_at_max_context )
   in
   let moved = pair int (option int) in
   let signal = signal_over ~continuity:(absorbed_at ~point:6) ~history ledger in
   check moved "the turn's first request opens at the point and names it to hold" (6, Some 6)
     (choose ?past_max_context:signal ~held_at:4 ~point:6 (accepted_at history 4));
-  let held_front = (Option.get signal).Try_provider.moved_to in
+  let held_front = (Option.get signal).Keeper_carried_range.moved_to in
   check moved "the rest of the turn opens there while the Librarian reads on" (6, None)
     (choose ~held_at:6 ~point:7 held_front)
 ;;
@@ -853,8 +858,8 @@ let test_a_window_holds_only_while_the_size_signal_watches () =
   let history = exchanges ~from:0 10 in
   let held ?(opens_turn = true) ?(input_limit = input_limit_of (Some 400_000)) ledger =
     Option.map
-      (fun (held : Try_provider.held_window) -> held.window_opened_at)
-      (Try_provider.held_window ~opens_turn ~input_limit ~finished_turn:Ledger.Carried_whole
+      (fun (held : Keeper_carried_range.held_window) -> held.window_opened_at)
+      (Keeper_carried_range.held_window ~opens_turn ~input_limit ~finished_turn:Ledger.Carried_whole
          ~history_digest_at:(Window.atom_opening_digest history) ledger)
   in
   let at = option int in
@@ -874,8 +879,8 @@ let test_a_window_holds_only_while_the_size_signal_watches () =
        (window_ledger ~history:(exchanges ~from:100 10) ~first_atom:4 grown_turns));
   check at "it keeps the boundary its last request sent markers below" (Some 6)
     (Option.map
-       (fun (held : Try_provider.held_window) -> held.markers_before)
-       (Try_provider.held_window ~opens_turn:false ~input_limit:None
+       (fun (held : Keeper_carried_range.held_window) -> held.markers_before)
+       (Keeper_carried_range.held_window ~opens_turn:false ~input_limit:None
           ~finished_turn:Ledger.Carried_whole
           ~history_digest_at:(Window.atom_opening_digest history)
           (window_ledger ~demote_before:6 ~history ~first_atom:4 grown_turns)))
@@ -893,14 +898,14 @@ let test_the_signal_reads_the_turn_in_hand_as_the_next_turn_will_send_it () =
   in
   let peak finished_turn =
     Option.map
-      (fun (signal : Try_provider.past_max_context) -> signal.peak_tokens)
-      (Try_provider.past_max_context ~input_limit:(input_limit_of (Some 3_000)) ~finished_turn
+      (fun (signal : Keeper_carried_range.past_max_context) -> signal.peak_tokens)
+      (Keeper_carried_range.past_max_context ~input_limit:(input_limit_of (Some 3_000)) ~finished_turn
          ~continuity:None ~history_digest_at ~turn_boundary:boundary_8 ledger)
   in
   let held finished_turn =
     Option.map
-      (fun (held : Try_provider.held_window) -> held.window_opened_at)
-      (Try_provider.held_window ~opens_turn:true ~input_limit:(input_limit_of (Some 400_000))
+      (fun (held : Keeper_carried_range.held_window) -> held.window_opened_at)
+      (Keeper_carried_range.held_window ~opens_turn:true ~input_limit:(input_limit_of (Some 400_000))
          ~finished_turn ~history_digest_at ledger)
   in
   check (option int) "carried whole, the last count plus the 900 a turn grew passes the limit"
@@ -944,7 +949,7 @@ let rolled_tool_round ~id ~payload : Types.message list =
 ;;
 
 let rolled_history () =
-  let body tag = tag ^ ":" ^ String.make (Try_provider.aged_result_min_bytes + 1024) 'A' in
+  let body tag = tag ^ ":" ^ String.make (Keeper_carried_range.aged_result_min_bytes + 1024) 'A' in
   let read_round = rolled_tool_round ~id:"call-read" ~payload:(body "read") in
   let last_round = rolled_tool_round ~id:"call-unread" ~payload:(body "unread") in
   exchanges ~from:0 1 @ [ text_message Types.User "ask 2" ] @ read_round @ last_round, read_round,
@@ -969,18 +974,18 @@ let carried_result composed id =
        match message.tool_call_id with
        | Some call when String.equal call id -> tool_result_of message
        | Some _ | None -> None)
-    composed.Try_provider.projection.Window.messages
+    composed.Keeper_carried_range.projection.Window.messages
 ;;
 
 let compose_continuation ?compaction_anchor ?continuity ?past_max_context ?accepted ~base_path
       ~front history
   =
   let measure = Masc.Keeper_context_core.message_measurer () in
-  Try_provider.For_testing.compose_carried_model_input ?compaction_anchor ?continuity
-    ?past_max_context ~finished_turn_results:Try_provider.Finished_turns_as_markers
+  Keeper_turn_driver_try_provider.For_testing.compose_carried_model_input ?compaction_anchor ?continuity
+    ?past_max_context ~finished_turn_results:Keeper_carried_range.Finished_turns_as_markers
     ~measure_message_bytes:measure ~measure_wire_bytes:(fun message -> Some (measure message))
     ~front:(Some front) ~accepted ~history_digest_at:(Window.atom_opening_digest history)
-    ~current_turn_results:Try_provider.Current_turn_verbatim ~base_path ~turn_boundary:boundary_4
+    ~current_turn_results:Keeper_carried_range.Current_turn_verbatim ~base_path ~turn_boundary:boundary_4
     history
 ;;
 
@@ -997,7 +1002,7 @@ let test_a_continuing_turn_reads_the_rolled_turn_as_markers_and_its_last_round_w
          compose_continuation ~base_path ~front:(accepted_at ~source:Front.Ledger history 0) history
        in
        check int "the range carries the earlier turn" 0
-         composed.Try_provider.projection.Window.dropped_atoms;
+         composed.Keeper_carried_range.projection.Window.dropped_atoms;
        check bool "the read round's result goes as a marker" true
          (carried_result composed "call-read" <> tool_result_of (List.nth read_round 1));
        check (option string) "the unread round's result goes whole"
@@ -1014,7 +1019,7 @@ let test_a_window_move_keeps_the_last_round_and_brings_the_anchor () =
   let history_digest_at = Window.atom_opening_digest history in
   let ledger = window_ledger ~history ~first_atom:2 [ true, 2_000; false, 3_100 ] in
   let signal ?continuity () =
-    Try_provider.past_max_context ~input_limit:(input_limit_of (Some 3_000))
+    Keeper_carried_range.past_max_context ~input_limit:(input_limit_of (Some 3_000))
       ~finished_turn:Ledger.Carried_whole ~continuity ~history_digest_at ~turn_boundary:boundary_4
       ledger
   in
@@ -1050,29 +1055,29 @@ let test_a_window_move_keeps_the_last_round_and_brings_the_anchor () =
        check (option int) "the window moves to the unread round" (Some 4)
          (Option.map
             (fun (seed : Front.seed) -> seed.first_atom)
-            no_point.Try_provider.moved_at_max_context);
+            no_point.Keeper_carried_range.moved_at_max_context);
        check int "the request opens at the unread round" 4
-         no_point.Try_provider.projection.Window.dropped_atoms;
+         no_point.Keeper_carried_range.projection.Window.dropped_atoms;
        check (option string) "the unread round's result stays whole"
          (tool_result_of (List.nth last_round 1)) (carried_result no_point "call-unread");
-       check bool "with no Librarian point the anchor rides" true no_point.Try_provider.anchor_ahead;
+       check bool "with no Librarian point the anchor rides" true no_point.Keeper_carried_range.anchor_ahead;
        (* The Librarian read to atom 1, before the window; the turn record
           accepted the window's start, atom 2. *)
        let stale =
          moved
            ~continuity:
-             (Try_provider.Covered
-                { Try_provider.end_atom = 1; working_state = Some "the work before the window" })
+             (Keeper_turn_continuity.Covered
+                { Keeper_turn_continuity.end_atom = 1; working_state = Some "the work before the window" })
            ~accepted:front ()
        in
        check int "a working state before the window does not stop the move" 4
-         stale.Try_provider.projection.Window.dropped_atoms;
+         stale.Keeper_carried_range.projection.Window.dropped_atoms;
        check bool "under that working state the anchor rides too" true
-         stale.Try_provider.anchor_ahead;
+         stale.Keeper_carried_range.anchor_ahead;
        let forecast =
          Masc.Keeper_next_request_forecast.carry ?past_max_context:(signal ())
            ~measure:(Masc.Keeper_context_core.message_measurer ())
-           ~continuity:(Some Try_provider.No_read_end) ~front:(Some front) ~accepted:None
+           ~continuity:(Some Keeper_turn_continuity.No_read_end) ~front:(Some front) ~accepted:None
            ~turn_start:boundary_4 ~this_turn_start:None ~counted_tokens:(Some 3_100) history
        in
        check int "the forecast opens where the request does" 4 forecast.first_atom)
@@ -1227,43 +1232,43 @@ let test_p0_1b_current_turn_tool_demotion_preview_and_round_drop () =
     ~finally:(fun () -> Fs_compat.remove_tree base_path)
     (fun () ->
        let baseline =
-         Try_provider.For_testing.compose_carried_model_input
+         Keeper_turn_driver_try_provider.For_testing.compose_carried_model_input
            ~measure_message_bytes:measure
            ~measure_wire_bytes:wire_measure
            ~front:None
            ~accepted:None
            ~history_digest_at:digest_at
-           ~current_turn_results:Try_provider.Current_turn_verbatim
+           ~current_turn_results:Keeper_carried_range.Current_turn_verbatim
            ~base_path
            ~turn_boundary:(Front.Turn_boundary { end_atom = 0 })
            closed_messages
        in
        let with_blob_demotion =
-         Try_provider.For_testing.compose_carried_model_input
+         Keeper_turn_driver_try_provider.For_testing.compose_carried_model_input
            ~in_turn_demotion:
-             (Try_provider.For_testing.Demote_closed_current_turn_tools
+             (Keeper_turn_driver_try_provider.For_testing.Demote_closed_current_turn_tools
                 { refused_atom_count = 3 })
            ~measure_message_bytes:measure
            ~measure_wire_bytes:wire_measure
            ~front:None
            ~accepted:None
            ~history_digest_at:digest_at
-           ~current_turn_results:Try_provider.Current_turn_verbatim
+           ~current_turn_results:Keeper_carried_range.Current_turn_verbatim
            ~base_path
            ~turn_boundary:(Front.Turn_boundary { end_atom = 0 })
            closed_messages
        in
        let with_preview_fallback =
-         Try_provider.For_testing.compose_carried_model_input
+         Keeper_turn_driver_try_provider.For_testing.compose_carried_model_input
            ~in_turn_demotion:
-             (Try_provider.For_testing.Demote_and_preview_closed_current_turn_tools
+             (Keeper_turn_driver_try_provider.For_testing.Demote_and_preview_closed_current_turn_tools
                 { refused_atom_count = 3 })
            ~measure_message_bytes:measure
            ~measure_wire_bytes:wire_measure
            ~front:None
            ~accepted:None
            ~history_digest_at:digest_at
-           ~current_turn_results:Try_provider.Current_turn_verbatim
+           ~current_turn_results:Keeper_carried_range.Current_turn_verbatim
            ~base_path:""
            ~turn_boundary:(Front.Turn_boundary { end_atom = 0 })
            closed_messages
@@ -1293,7 +1298,7 @@ let test_p0_1b_current_turn_tool_demotion_preview_and_round_drop () =
           multiple drop steps without drifting first_atom (composed.projection.dropped_atoms
           stays at the true opening atom, never shifting onto User goal or dropped atoms). *)
        let droppable_step1 =
-         Try_provider.For_testing.droppable_current_turn_tool_atoms
+         Keeper_turn_driver_try_provider.For_testing.droppable_current_turn_tool_atoms
            ~first_atom:0
            ~already_dropped:[]
            closed_messages
@@ -1317,7 +1322,7 @@ let test_p0_1b_current_turn_tool_demotion_preview_and_round_drop () =
          | Error err -> fail (Masc.Keeper_compaction.store_error_to_string err)
        in
        let dropped_step1 =
-         Try_provider.For_testing.compose_carried_model_input
+         Keeper_turn_driver_try_provider.For_testing.compose_carried_model_input
            ~compaction_anchor:anchor
            ~dropped_current_turn_atoms:droppable_step1
            ~measure_message_bytes:measure
@@ -1325,7 +1330,7 @@ let test_p0_1b_current_turn_tool_demotion_preview_and_round_drop () =
            ~front:None
            ~accepted:None
            ~history_digest_at:digest_at
-           ~current_turn_results:Try_provider.Current_turn_verbatim
+           ~current_turn_results:Keeper_carried_range.Current_turn_verbatim
            ~base_path
            ~turn_boundary:(Front.Turn_boundary { end_atom = 0 })
            closed_messages
@@ -1336,7 +1341,7 @@ let test_p0_1b_current_turn_tool_demotion_preview_and_round_drop () =
          (List.exists Window.is_compaction_anchor dropped_step1.projection.Window.messages);
        (* Step 2: compute next droppable atoms using dropped_step1.projection.dropped_atoms *)
        let droppable_step2 =
-         Try_provider.For_testing.droppable_current_turn_tool_atoms
+         Keeper_turn_driver_try_provider.For_testing.droppable_current_turn_tool_atoms
            ~first_atom:dropped_step1.projection.Window.dropped_atoms
            ~already_dropped:droppable_step1
            closed_messages
@@ -1344,7 +1349,7 @@ let test_p0_1b_current_turn_tool_demotion_preview_and_round_drop () =
        check (list int) "step 2 drops atom 2 (round 2) without shifting past it" [ 2 ]
          droppable_step2;
        let dropped_step2 =
-         Try_provider.For_testing.compose_carried_model_input
+         Keeper_turn_driver_try_provider.For_testing.compose_carried_model_input
            ~compaction_anchor:anchor
            ~dropped_current_turn_atoms:(droppable_step1 @ droppable_step2)
            ~measure_message_bytes:measure
@@ -1352,7 +1357,7 @@ let test_p0_1b_current_turn_tool_demotion_preview_and_round_drop () =
            ~front:None
            ~accepted:None
            ~history_digest_at:digest_at
-           ~current_turn_results:Try_provider.Current_turn_verbatim
+           ~current_turn_results:Keeper_carried_range.Current_turn_verbatim
            ~base_path
            ~turn_boundary:(Front.Turn_boundary { end_atom = 0 })
            closed_messages
@@ -1367,14 +1372,14 @@ let test_p0_1b_current_turn_tool_demotion_preview_and_round_drop () =
        let prefixed_messages = exchanges ~from:0 2 @ closed_messages in
        let prefixed_digest = Window.atom_opening_digest prefixed_messages in
        let pref_drop1 =
-         Try_provider.For_testing.droppable_current_turn_tool_atoms
+         Keeper_turn_driver_try_provider.For_testing.droppable_current_turn_tool_atoms
            ~first_atom:4
            ~already_dropped:[]
            prefixed_messages
        in
        check (list int) "prefixed step 1 drops atom 5 (never atom 4 User goal)" [ 5 ] pref_drop1;
        let pref_composed1 =
-         Try_provider.For_testing.compose_carried_model_input
+         Keeper_turn_driver_try_provider.For_testing.compose_carried_model_input
            ~compaction_anchor:anchor
            ~dropped_current_turn_atoms:pref_drop1
            ~measure_message_bytes:measure
@@ -1382,7 +1387,7 @@ let test_p0_1b_current_turn_tool_demotion_preview_and_round_drop () =
            ~front:None
            ~accepted:None
            ~history_digest_at:prefixed_digest
-           ~current_turn_results:Try_provider.Current_turn_verbatim
+           ~current_turn_results:Keeper_carried_range.Current_turn_verbatim
            ~base_path
            ~turn_boundary:(Front.Turn_boundary { end_atom = 4 })
            prefixed_messages
@@ -1390,7 +1395,7 @@ let test_p0_1b_current_turn_tool_demotion_preview_and_round_drop () =
        check int "prefixed step 1 projection.dropped_atoms stays at true front 4" 4
          pref_composed1.projection.Window.dropped_atoms;
        let pref_drop2 =
-         Try_provider.For_testing.droppable_current_turn_tool_atoms
+         Keeper_turn_driver_try_provider.For_testing.droppable_current_turn_tool_atoms
            ~first_atom:pref_composed1.projection.Window.dropped_atoms
            ~already_dropped:pref_drop1
            prefixed_messages
@@ -1401,12 +1406,12 @@ let test_p0_1b_current_turn_tool_demotion_preview_and_round_drop () =
 (* P1-6: token-vs-byte conversion helper + mixed-size first failover jumping to
    From_turn_boundary commits a durable Keeper_compaction anchor and projects it. *)
 let test_p1_6_token_to_byte_conversion_and_mixed_size_first_failover_anchor () =
-  check int "zero tokens -> 0 bytes" 0 (Try_provider.For_testing.compaction_bytes_of_tokens 0);
-  check int "negative tokens clamp to 0" 0 (Try_provider.For_testing.compaction_bytes_of_tokens (-42));
+  check int "zero tokens -> 0 bytes" 0 (Keeper_turn_driver_try_provider.For_testing.compaction_bytes_of_tokens 0);
+  check int "negative tokens clamp to 0" 0 (Keeper_turn_driver_try_provider.For_testing.compaction_bytes_of_tokens (-42));
   check int "128k tokens -> 512k bytes" 512_000
-    (Try_provider.For_testing.compaction_bytes_of_tokens 128_000);
+    (Keeper_turn_driver_try_provider.For_testing.compaction_bytes_of_tokens 128_000);
   check int "max_int saturates without wraparound" max_int
-    (Try_provider.For_testing.compaction_bytes_of_tokens max_int);
+    (Keeper_turn_driver_try_provider.For_testing.compaction_bytes_of_tokens max_int);
   let history = exchanges ~from:0 10 in
   let digest_at = Window.atom_opening_digest history in
   let base_path = Filename.temp_dir "masc-p1-6-failover-" "" in
@@ -1438,14 +1443,14 @@ let test_p1_6_token_to_byte_conversion_and_mixed_size_first_failover_anchor () =
        in
        check int "persisted anchor epoch matches" anchor.epoch_id persisted.epoch_id;
        let composed =
-         Try_provider.For_testing.compose_carried_model_input
+         Keeper_turn_driver_try_provider.For_testing.compose_carried_model_input
            ~compaction_anchor:persisted
            ~measure_message_bytes:(Masc.Keeper_context_core.message_measurer ())
            ~measure_wire_bytes:(fun _ -> None)
            ~front:None
            ~accepted:None
            ~history_digest_at:digest_at
-           ~current_turn_results:Try_provider.Current_turn_verbatim
+           ~current_turn_results:Keeper_carried_range.Current_turn_verbatim
            ~base_path
            ~turn_boundary:(Front.Turn_boundary { end_atom = 6 })
            history

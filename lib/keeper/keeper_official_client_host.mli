@@ -521,7 +521,7 @@ type carried_start_front =
           when that is later still). The range starts where [opened_at] puts
           it, and the working state goes in front of it, as the Agent Core
           lane carries it ahead of
-          {!Keeper_turn_driver_try_provider.Past_librarian_point}
+          {!Keeper_carried_range.Past_librarian_point}
           (RFC-librarian-lifecycle §4.10, rules 2-4). The atoms between
           [end_atom] and the range are in neither; the Librarian reads them
           next. *)
@@ -564,7 +564,7 @@ val carried_start_range
   :  keeper_name:string
   -> runtime_id:string
   -> carried_front_seed:Keeper_carried_front.seed_reader option
-  -> librarian_front:Keeper_turn_driver_try_provider.continuity
+  -> librarian_front:Keeper_turn_continuity.continuity
   -> own_first_atom:int
   -> turn_start:Keeper_carried_front.turn_start
   -> Agent_core.Types.message list
@@ -586,7 +586,7 @@ val carried_start_range
     has [turn_start] 0.
 
     [librarian_front] is the turn's continuity, read once for every lane
-    ({!Keeper_turn_driver_try_provider.read_keeper_continuity}): the writer's
+    ({!Keeper_turn_continuity.read_keeper_continuity}): the writer's
     read end with its working state, the read end alone, or none. That read
     end opens the range when it is at or past the seed that holds, or the
     lane's own cut when no seed holds, so a writer that read less than the
@@ -642,8 +642,8 @@ val windowed_projection : windowed_range -> Runtime_model_input_tail_window.proj
 val compose_librarian_range
   :  keeper_name:string
   -> runtime_id:string
-  -> compose:(Keeper_turn_driver_try_provider.continuity -> (windowed_range, Agent_core.Error.t) result)
-  -> Keeper_turn_driver_try_provider.continuity
+  -> compose:(Keeper_turn_continuity.continuity -> (windowed_range, Agent_core.Error.t) result)
+  -> Keeper_turn_continuity.continuity
   -> (windowed_range, Agent_core.Error.t) result
 (** Compose and window the range from the turn's read end, with [compose]
     doing both the way the lane does them.
@@ -700,7 +700,7 @@ val start_range_projection :
   reserved_bytes:int ->
   ?on_model_input_window_observation:(Runtime_model_input_tail_window.window_observation -> unit) ->
   ?carried_front_seed:Keeper_carried_front.seed_reader ->
-  ?librarian_front:Keeper_turn_driver_try_provider.continuity ->
+  ?librarian_front:Keeper_turn_continuity.continuity ->
   ?on_carried_front:carried_front_observer ->
   turn_start:Keeper_carried_front.turn_start ->
   first_message:int ->
@@ -740,7 +740,7 @@ val start_range_projection :
     finished-turn tool results are planned before measuring capacity. A result
     can be planned only when its atom is below the completed-turn boundary and
     its text is at least
-    {!Keeper_turn_driver_try_provider.aged_result_min_bytes} bytes, the floor
+    {!Keeper_carried_range.aged_result_min_bytes} bytes, the floor
     the Agent Core request uses; {!Keeper_model_input_demotion.plan} then
     plans it only where its marker makes the message smaller. The current
     turn's results stay verbatim. The boundary was verified on the turn's

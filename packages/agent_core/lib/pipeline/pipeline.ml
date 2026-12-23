@@ -51,7 +51,7 @@ let retryable_stream_failure = function
   | Error.Provider (Llm_provider.Error.Timeout
       { timeout_phase = Some (First_token | Stream_body | Stream_idle _); _ }) -> true
   | Error.Api (Llm_provider.Retry.NetworkError { kind; _ }) ->
-    Llm_provider.Http_client.network_error_kind_loses_connection kind
+    Llm_provider.Http_error.network_error_kind_loses_connection kind
   | _ -> false
 [@@warning "-4"] (* New failure variants must not opt in to replay. *)
 ;;
@@ -159,7 +159,7 @@ let stage_route
       let first = dispatch provider_config initial strategy in
       let fixed = { prep with Agent_turn.narrower = [] } in
       let resend ?on_retry_attempt provider =
-        Llm_provider.Http_client.with_new_connections (fun () ->
+        Llm_provider.Http_connection.with_new_connections (fun () ->
           dispatch ?on_retry_attempt provider fixed strategy)
       in
       let failover second =

@@ -111,7 +111,7 @@ candidates = ["native.no_tools", "good.tool-fixture"]
   (match
      Keeper_turn_driver.run_named
        ~input_source:(Masc.Keeper_request_source.Keeper_history { trace_id = "client-without-tools" })
-       ~raw_trace:None ~walk_owner:Masc.Keeper_turn_driver.One_shot_walk
+       ~raw_trace:None ~walk_owner:Masc.Keeper_walk_owner.One_shot_walk
        ~runtime_id:"client_without_tools_fixture" ~keeper_name:"client-without-tools"
        ~base_path:root ~media_store:(Tool_blob_media_store.of_base_path ~base_path:root)
        ~system_prompt:"Tool requirement dispatch fixture." ~goal:"Answer the request."
@@ -139,7 +139,7 @@ let test_required_candidate_delivery () =
   @@ fun { env; sw; root; unsupported; supported; tool; native_marker = _ } ->
   let errors = ref [] in
   let run ?provider_config_transform ?output_contract ~tool_requirement ~tools runtime_id =
-    Keeper_turn_driver.run_named ~input_source:(Masc.Keeper_request_source.Keeper_history { trace_id = "required-tools-proof" }) ~raw_trace:None ~walk_owner:Masc.Keeper_turn_driver.One_shot_walk ~runtime_id ~keeper_name:"required-tools-proof"
+    Keeper_turn_driver.run_named ~input_source:(Masc.Keeper_request_source.Keeper_history { trace_id = "required-tools-proof" }) ~raw_trace:None ~walk_owner:Masc.Keeper_walk_owner.One_shot_walk ~runtime_id ~keeper_name:"required-tools-proof"
       ~base_path:root ~media_store:(Tool_blob_media_store.of_base_path ~base_path:root) ~system_prompt:"Tool requirement dispatch fixture."
       ~goal:"Answer the request." ~tools ~agent_core_tools:tools ~tool_requirement
       ?provider_config_transform ?output_contract
@@ -209,7 +209,7 @@ let test_required_candidate_delivery () =
   let invalid_schema_result =
     Keeper_turn_driver_wrappers.run_named_with_masc_tools
       ~input_source:(Masc.Keeper_request_source.Keeper_history { trace_id = "invalid-schema-wrapper" })
-      ~raw_trace:None ~walk_owner:Masc.Keeper_turn_driver.One_shot_walk
+      ~raw_trace:None ~walk_owner:Masc.Keeper_walk_owner.One_shot_walk
       ~runtime_id:binding ~keeper_name:"invalid-schema-wrapper"
       ~base_path:root ~media_store:(Tool_blob_media_store.of_base_path ~base_path:root)
       ~system_prompt:"Invalid schema fixture." ~goal:"Answer the request."
@@ -229,7 +229,7 @@ let test_required_candidate_delivery () =
   check int "invalid schema never dispatches" 0 !rejected_dispatches;
   let wrapper_attempts = ref [] in
   ignore
-    (Keeper_turn_driver_wrappers.run_named_with_masc_tools ~input_source:(Masc.Keeper_request_source.Keeper_history { trace_id = "required-tools-wrapper" }) ~raw_trace:None ~walk_owner:Masc.Keeper_turn_driver.One_shot_walk
+    (Keeper_turn_driver_wrappers.run_named_with_masc_tools ~input_source:(Masc.Keeper_request_source.Keeper_history { trace_id = "required-tools-wrapper" }) ~raw_trace:None ~walk_owner:Masc.Keeper_walk_owner.One_shot_walk
        ~runtime_id:binding ~keeper_name:"required-tools-wrapper"
        ~base_path:root ~media_store:(Tool_blob_media_store.of_base_path ~base_path:root) ~system_prompt:"Wrapper requirement fixture."
        ~goal:"Answer the request."
@@ -330,7 +330,7 @@ let test_frozen_runtime_media_survives_registry_replacement () =
       Ok provider in
     (match Keeper_turn_driver.run_named
        ~input_source:(Keeper_request_source.Keeper_history {trace_id="frozen-media-proof"})
-       ~raw_trace:None ~walk_owner:Keeper_turn_driver.One_shot_walk
+       ~raw_trace:None ~walk_owner:Keeper_walk_owner.One_shot_walk
        ~runtime_id:image_runtime ~keeper_name:"frozen-media-proof" ~base_path:root ~media_store
        ~system_prompt:"Keep the selected runtime's input contract."
        ~goal:"Inspect the image." ~goal_blocks:[image] ~tools:[image_tool] ~agent_core_tools:[image_tool]
@@ -537,7 +537,7 @@ explicit-full-keeper = "native_fallback_fixture"
   let run_for ~errors keeper_name =
     Keeper_turn_driver.run_named
       ~input_source:(Keeper_request_source.Keeper_history { trace_id = keeper_name })
-      ~raw_trace:None ~walk_owner:Keeper_turn_driver.One_shot_walk
+      ~raw_trace:None ~walk_owner:Keeper_walk_owner.One_shot_walk
       ~runtime_id:"native_fallback_fixture" ~keeper_name
       ~base_path:root ~media_store:(Tool_blob_media_store.of_base_path ~base_path:root)
       ~system_prompt:"Native posture failover fixture."
@@ -632,7 +632,7 @@ explicit-full-keeper = "native_fallback_fixture"
   (match
      Keeper_turn_driver.run_named
        ~input_source:(Keeper_request_source.Keeper_history { trace_id = "sole-codex-keeper" })
-       ~raw_trace:None ~walk_owner:Keeper_turn_driver.One_shot_walk
+       ~raw_trace:None ~walk_owner:Keeper_walk_owner.One_shot_walk
        ~runtime_id:"sole_codex_fixture" ~keeper_name:"sole-codex-keeper"
        ~base_path:root ~media_store:(Tool_blob_media_store.of_base_path ~base_path:root)
        ~system_prompt:"Native posture failover fixture."
@@ -659,7 +659,7 @@ explicit-full-keeper = "native_fallback_fixture"
   (match
      Keeper_turn_driver.run_named
        ~input_source:(Keeper_request_source.Keeper_history { trace_id = "unset-native-all-unclosed" })
-       ~raw_trace:None ~walk_owner:Keeper_turn_driver.One_shot_walk
+       ~raw_trace:None ~walk_owner:Keeper_walk_owner.One_shot_walk
        ~runtime_id:"all_unclosed_fixture" ~keeper_name:"unset-native-keeper"
        ~base_path:root ~media_store:(Tool_blob_media_store.of_base_path ~base_path:root)
        ~system_prompt:"Native posture failover fixture."
@@ -702,7 +702,7 @@ explicit-full-keeper = "native_fallback_fixture"
       ~next_runtime_id:"codex.codex-fixture"
       ~later_runtime_ids:[]
       ~failure:(Agent_core.Error.Internal "prior transient failure")
-    |> Keeper_turn_driver.resumed_runtime_lane
+    |> Keeper_walk_order.resumed_runtime_lane
          ~keeper_name:"unset-native-keeper"
          ~spill:Runtime.Own_assignment_only
          ~now:1000.0
@@ -711,9 +711,9 @@ explicit-full-keeper = "native_fallback_fixture"
   (match
      Keeper_turn_driver.run_named
        ~input_source:(Keeper_request_source.Keeper_history { trace_id = "unset-native-deferred" })
-       ~raw_trace:None ~walk_owner:Keeper_turn_driver.One_shot_walk
+       ~raw_trace:None ~walk_owner:Keeper_walk_owner.One_shot_walk
        ~deferred_runtime_lane:resumed_hint
-       ~runtime_id:(Keeper_turn_driver.resumed_head resumed_hint)
+       ~runtime_id:(Keeper_walk_order.resumed_head resumed_hint)
        ~keeper_name:"unset-native-keeper"
        ~base_path:root ~media_store:(Tool_blob_media_store.of_base_path ~base_path:root)
        ~system_prompt:"Native posture failover fixture."

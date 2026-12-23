@@ -36,7 +36,7 @@ val load : binding:binding -> (admission, string) result
 val journal_terminal :
   runtime:Agent_core.Agent.execution_runtime ->
   base_path:string -> keeper_name:string -> session_root:string ->
-  Keeper_chat_operation_store.restart_native_call ->
+  Keeper_chat_operation_settlement.restart_native_call ->
   (Agent_core.Agent.execution_terminal_disposition option, string) result
 (** Read the supplied exact call's canonical terminal using the application's
     runtime in Eio context. Never looks up an Owner or mutates either journal.

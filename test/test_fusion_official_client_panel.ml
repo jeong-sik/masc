@@ -622,18 +622,18 @@ let test_client_timeouts_project_to_timeout () =
   check bool "Claude turn timeout" true
     (is_timeout
        (Masc.Fusion_official_client.Claude_failure
-          (Runtime_claude_code.Timeout (Runtime_timeout_payload.of_seconds 3.0))));
+          (Runtime_claude_error.Timeout (Runtime_timeout_payload.of_seconds 3.0))));
   check bool "Claude admission timeout" true
     (is_timeout
        (Masc.Fusion_official_client.Claude_admission_failure
-          (Runtime_claude_code.Timeout (Runtime_timeout_payload.of_seconds 3.0))));
+          (Runtime_claude_error.Timeout (Runtime_timeout_payload.of_seconds 3.0))));
   check bool "Codex timeout" true
     (is_timeout
        (Masc.Fusion_official_client.Codex_failure
-          (Runtime_codex_app_server.Timeout
+          (Runtime_codex_error.Timeout
              (Runtime_timeout_payload.of_codex ~seconds:3.0 ~turn_accepted:false))));
   let turn_failed =
-    Masc.Fusion_official_client.Claude_failure (Runtime_claude_code.Turn_failed "boom")
+    Masc.Fusion_official_client.Claude_failure (Runtime_claude_error.Turn_failed "boom")
   in
   (match project turn_failed with
    | Fusion_types.Provider_error _ -> ()
@@ -643,7 +643,7 @@ let test_client_timeouts_project_to_timeout () =
   let detail =
     Masc.Fusion_official_client.failure_detail ~runtime_id:official_client_runtime
       (Masc.Fusion_official_client.Claude_failure
-         (Runtime_claude_code.Timeout (Runtime_timeout_payload.of_seconds 3.0)))
+         (Runtime_claude_error.Timeout (Runtime_timeout_payload.of_seconds 3.0)))
   in
   check bool "the detail line names the runtime" true
     (String.starts_with ~prefix:(official_client_runtime ^ ": ") detail);
@@ -1148,16 +1148,16 @@ let test_a_claude_throttle_is_not_a_spent_quota () =
   let standing = Masc.Fusion_official_client.For_testing.claude_quota_standing in
   check bool "a spent window is a hard quota until its reset" true
     (standing
-       (Runtime_claude_code.Quota_spent
-          { resets_at = Some 1786356000; windows = [ Runtime_claude_code.Named_window "seven_day" ] })
+       (Runtime_claude_turn.Quota_spent
+          { resets_at = Some 1786356000; windows = [ Runtime_claude_turn.Named_window "seven_day" ] })
      = Runtime_candidate_standing.Hard_quota { source = Runtime_quota_window.Provider_quota_refused; resets_at = Some 1786356000. });
   check bool "a spent window with no reset is a hard quota with no time" true
     (standing
-       (Runtime_claude_code.Quota_spent
-          { resets_at = None; windows = [ Runtime_claude_code.Unnamed_window ] })
+       (Runtime_claude_turn.Quota_spent
+          { resets_at = None; windows = [ Runtime_claude_turn.Unnamed_window ] })
      = Runtime_candidate_standing.Hard_quota { source = Runtime_quota_window.Provider_quota_refused; resets_at = None });
   check bool "a throttle is a rate limit with no stated wait" true
-    (standing Runtime_claude_code.Rate_throttled
+    (standing Runtime_claude_turn.Rate_throttled
      = Runtime_candidate_standing.Rate_limited { retry_after = None })
 ;;
 
@@ -1207,7 +1207,7 @@ let test_a_claude_429_without_events_throttles_only_the_candidate () =
     (match in_eio_context (fun () -> Masc.Fusion_official_client.run_with_images
        ~caller:Masc.Fusion_official_client.Unnamed ~images:[] ~base_dir ~runtime:selected ~system_prompt:"" ~prompt:"ping" ()) with
      | Error (Masc.Fusion_official_client.Claude_failure
-         (Runtime_claude_code.Quota_blocked { block = Runtime_claude_code.Rate_throttled; _ })) -> ()
+         (Runtime_claude_error.Quota_blocked { block = Runtime_claude_turn.Rate_throttled; _ })) -> ()
      | Error failure -> fail (Masc.Fusion_official_client.failure_detail
          ~runtime_id:official_client_runtime failure)
      | Ok _ -> fail "a 429 completed the panel turn");
@@ -1278,7 +1278,7 @@ let test_claude_cause_priority_standing () =
          ~caller:Masc.Fusion_official_client.Unnamed ~images:[] ~base_dir ~runtime:selected
          ~system_prompt:"" ~prompt:"ping" ()) with
        | Error (Masc.Fusion_official_client.Claude_failure
-           (Runtime_claude_code.Turn_failed_with_observation
+           (Runtime_claude_error.Turn_failed_with_observation
               { api_error_status; api_error_cause; _ })) ->
          check (option int) (label ^ " status") (Some expected_status) api_error_status;
          check bool (label ^ " cause") true (api_error_cause = Some expected_cause)
@@ -1302,13 +1302,13 @@ let test_claude_cause_priority_standing () =
     ~assistant_json:billing_assistant
     ~result_json:(result_with ~status:400 ~text:"billing refused" ())
     ~expected_status:400
-    ~expected_cause:Runtime_claude_code.Billing_error
+    ~expected_cause:Runtime_claude_turn.Billing_error
     ~check_standing:(check_payment_refused "Billing_error 400");
   run_case ~label:"Billing_error 429"
     ~assistant_json:billing_assistant
     ~result_json:(result_with ~status:429 ~text:"billing refused" ())
     ~expected_status:429
-    ~expected_cause:Runtime_claude_code.Billing_error
+    ~expected_cause:Runtime_claude_turn.Billing_error
     ~check_standing:(fun selected now ->
       check_payment_refused "Billing_error 429" selected now;
       match Runtime_candidate_backpressure.candidate_backpressure ~now
@@ -1320,7 +1320,7 @@ let test_claude_cause_priority_standing () =
     ~assistant_json:billing_assistant
     ~result_json:(result_with ~status:401 ~text:"unauthorized" ())
     ~expected_status:401
-    ~expected_cause:Runtime_claude_code.Billing_error
+    ~expected_cause:Runtime_claude_turn.Billing_error
     ~check_standing:(fun selected now ->
       check bool "Billing_error 401 leaves quota window open" false
         (Window.is_exhausted ~scope:selected.Runtime_instance.quota_scope ~now);
@@ -1335,28 +1335,28 @@ let test_claude_cause_priority_standing () =
                     ~status:403
                     ~text:"Claude Code can't use your Claude subscription" ())
     ~expected_status:403
-    ~expected_cause:Runtime_claude_code.Oauth_org_not_allowed
+    ~expected_cause:Runtime_claude_turn.Oauth_org_not_allowed
     ~check_standing:(check_payment_refused "Oauth_org_not_allowed 403")
 ;;
 
 let test_official_client_usage_preserves_vendor_cache_conventions () =
   let module Usage = Masc.Fusion_official_client.For_testing in
   let claude = Usage.claude_usage
-      { Runtime_claude_code.input_tokens = 100; output_tokens = 7;
+      { Runtime_claude_turn.input_tokens = 100; output_tokens = 7;
         cache_creation_input_tokens = 20; cache_read_input_tokens = 50;
         reported_cache_creation_input_tokens = Some 20;
         reported_cache_read_input_tokens = Some 50 } in
   check int "Claude exclusive input adds both cache components" 170 claude.Fusion_types.input_tokens;
   check int "Claude reported output unchanged" 7 claude.output_tokens;
-  let tokens = { Runtime_codex_app_server.input_tokens = 100; cached_input_tokens = 50;
+  let tokens = { Runtime_codex_turn.input_tokens = 100; cached_input_tokens = 50;
     cache_write_input_tokens = Some 20; output_tokens = 7; reasoning_output_tokens = 3; total_tokens = 107 } in
-  let codex = Usage.codex_usage (Runtime_codex_app_server.Thread_count
+  let codex = Usage.codex_usage (Runtime_codex_turn.Thread_count
       {last = Request_usage tokens; thread_total = tokens}) in
   check int "Codex inclusive input does not double count cache" 100 codex.Fusion_types.input_tokens;
   check int "Codex inclusive output does not double count reasoning" 7 codex.output_tokens;
   check bool "replaced counter is not charged as an observed total" true
     (Fusion_types.equal_usage Fusion_types.zero_usage
-      (Usage.codex_usage Runtime_codex_app_server.Thread_count_replaced))
+      (Usage.codex_usage Runtime_codex_turn.Thread_count_replaced))
 ;;
 
 (* The ordinary host omits the model list and never answers its prompt.
@@ -1558,7 +1558,7 @@ let test_exact_slot_refuses_an_unselectable_model () =
   match result with
   | Error
       (Masc.Fusion_official_client.Acp_failure
-        (Runtime_acp_client.Protocol_error { stage = "session/set_model"; _ })) -> ()
+        (Runtime_acp_error.Protocol_error { stage = "session/set_model"; _ })) -> ()
   | Error failure ->
     failf "expected model selection refusal, got %s"
       (Masc.Fusion_official_client.failure_detail ~runtime_id:agy_runtime failure)
@@ -1597,7 +1597,7 @@ let test_guarded_acp_updates () =
     check int (scenario ^ " model refusals") (if expected then 0 else 1) !refused;
     match expected, result with
     | true, Ok { text = "answer"; model = observed; _ } when String.equal model observed -> ()
-    | false, Error (Masc.Fusion_official_client.Acp_failure (Runtime_acp_client.Protocol_error _)) -> ()
+    | false, Error (Masc.Fusion_official_client.Acp_failure (Runtime_acp_error.Protocol_error _)) -> ()
     | _, Error failure ->
       failf "%s: %s" scenario (Masc.Fusion_official_client.failure_detail ~runtime_id:agy_runtime failure)
     | _, Ok _ -> failf "%s accepted the wrong model" scenario)
@@ -1635,11 +1635,11 @@ let test_acp_host_by_grant_and_driver () =
     | Runtime_grok_home.Answer_only -> "answer only"
   in
   let policy_name = function
-    | Runtime_acp_client.Allow_all -> "allow all"
-    | Runtime_acp_client.Allow_masc_mcp_only _ -> "masc mcp only"
-    | Runtime_acp_client.Allow_read_and_masc_mcp _ -> "read and masc mcp"
-    | Runtime_acp_client.Allow_host_image_generation -> "host image generation"
-    | Runtime_acp_client.Deny_all -> "deny all"
+    | Runtime_acp_permission.Allow_all -> "allow all"
+    | Runtime_acp_permission.Allow_masc_mcp_only _ -> "masc mcp only"
+    | Runtime_acp_permission.Allow_read_and_masc_mcp _ -> "read and masc mcp"
+    | Runtime_acp_permission.Allow_host_image_generation -> "host image generation"
+    | Runtime_acp_permission.Deny_all -> "deny all"
   in
   let seen ~driver grant =
     let host = F.acp_host ~driver grant in
@@ -1647,7 +1647,7 @@ let test_acp_host_by_grant_and_driver () =
   in
   List.iter
     (fun driver ->
-       let label = Runtime_acp_client.show_driver driver in
+       let label = Runtime_acp_protocol.show_driver driver in
        check (pair string string)
          (label ^ ": no host tool refuses every call")
          ("answer only", "deny all")
@@ -1655,12 +1655,12 @@ let test_acp_host_by_grant_and_driver () =
        check (pair string string)
          (label ^ ": an image run gets the image tool only on Grok Build")
          (match driver with
-          | Runtime_acp_client.Grok_build -> "image generation", "host image generation"
+          | Runtime_acp_protocol.Grok_build -> "image generation", "host image generation"
           | Runtime_acp_client.(Antigravity | Kimi_code | Mistral_vibe | Muse_code) ->
             "answer only", "deny all")
          (seen ~driver F.Host_image_generation))
-    Runtime_acp_client.all_drivers;
-  let host = F.acp_host ~driver:Runtime_acp_client.Grok_build F.Host_image_generation in
+    Runtime_acp_protocol.all_drivers;
+  let host = F.acp_host ~driver:Runtime_acp_protocol.Grok_build F.Host_image_generation in
   let offered =
     match Runtime_grok_home.allowed_tools host.F.grok_host_use with
     | None -> fail "an image run's Grok profile lists its tools"
@@ -1672,10 +1672,10 @@ let test_acp_host_by_grant_and_driver () =
        check bool
          (name ^ ", offered in an image run, is admitted by its policy")
          true
-         (Runtime_acp_client.should_allow_tool_call
+         (Runtime_acp_permission.should_allow_tool_call
             ~policy:host.F.permission_policy
-            (Runtime_acp_client.Native_tool
-               { name = Some name; kind = Some Runtime_acp_client.Tool_other; read_paths = None })))
+            (Runtime_acp_protocol.Native_tool
+               { name = Some name; kind = Some Runtime_acp_protocol.Tool_other; read_paths = None })))
     offered
 ;;
 

@@ -6,7 +6,7 @@ open Alcotest
 open Masc
 module Start_list = Keeper_acp_start_list
 module Store = Keeper_canonical_turn_store
-module Try = Keeper_turn_driver_try_provider
+module Keeper_turn_continuity = Keeper_turn_continuity
 module Types = Agent_core.Types
 
 let keeper_id = "acp-start-list"
@@ -90,10 +90,10 @@ let start ?(initial = history) ~keepers_dir messages =
 
 let read_end_at ?(history = history) handoff end_atom =
   match
-    Start_list.read_end ~history handoff (Try.Covered { end_atom; working_state = Some "state" })
+    Start_list.read_end ~history handoff (Keeper_turn_continuity.Covered { end_atom; working_state = Some "state" })
   with
-  | Try.Covered { end_atom; working_state = Some "state" } -> end_atom
-  | Try.Covered { working_state = None | Some _; _ } | Try.No_read_end ->
+  | Keeper_turn_continuity.Covered { end_atom; working_state = Some "state" } -> end_atom
+  | Keeper_turn_continuity.Covered { working_state = None | Some _; _ } | Keeper_turn_continuity.No_read_end ->
     fail "a read end keeps its working state"
 ;;
 
@@ -122,9 +122,9 @@ let test_the_range_opens_after_the_last_turn_read () =
     ];
   check int "the history names none of the rows, so all of them go" 0
     (read_end_at ~history:(history_turn "u#1") handoff 3);
-  match Start_list.read_end ~history handoff Try.No_read_end with
-  | Try.No_read_end -> ()
-  | Try.Covered _ -> fail "a start with no read end got one"
+  match Start_list.read_end ~history handoff Keeper_turn_continuity.No_read_end with
+  | Keeper_turn_continuity.No_read_end -> ()
+  | Keeper_turn_continuity.Covered _ -> fail "a start with no read end got one"
 ;;
 
 let test_the_list_keeps_system_context_and_nudges () =

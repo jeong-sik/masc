@@ -1218,7 +1218,7 @@ let levels_that_go_out (request : Llm_provider.Provider_config.t) =
         ~tools:[]
     with
     | Ok body -> says (Effort.to_string level) (Yojson.Safe.from_string body)
-    | Error (_ : Llm_provider.Http_client.http_error) -> false
+    | Error (_ : Llm_provider.Http_error.http_error) -> false
   in
   let is_none level = Effort.equal level None_ in
   match capabilities.supports_reasoning, capabilities.accepted_reasoning_efforts with

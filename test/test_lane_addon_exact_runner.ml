@@ -323,10 +323,10 @@ let test_original_incomplete_responses_body_stays_unobserved () =
     check bool "a body deadline cannot be a terminal response" true
       (Result.is_error (Receipt.of_json terminal_body_deadline));
     let module EO=Agent_core.Exact_output in
-    let module Http=Agent_core.Llm_provider.Http_client in
+    let module Http_error = Agent_core.Llm_provider.Http_error in
     let network_failure=Keeper_exact_walk_failure.(api_observation
       (EO.Completion_failed {dispatch=EO.Generation_dispatch_started;
-        error=Http.NetworkError {message="synthetic connection reset";kind=Http.Connection_reset}})
+        error=Http_error.NetworkError {message="synthetic connection reset";kind=Http_error.Connection_reset}})
       |> api_observation_to_yojson) in
     let replaced=ref false in
     let rec replace_deadline = function
@@ -1377,7 +1377,7 @@ supports-image-input = true
             on_refusal runtime.id Fusion_official_client.Turn_rerouted;
             if late_answer then Ok (Yojson.Safe.to_string question)
             else Error (Fusion_official_client.Codex_failure
-              (Runtime_codex_app_server.Protocol_error {stage="model/rerouted";detail="fixture"})))
+              (Runtime_codex_error.Protocol_error {stage="model/rerouted";detail="fixture"})))
           else Ok (Yojson.Safe.to_string question)
       in
       let guard = route_guard (fixture_runtime first).model.api_name slots in
@@ -1857,7 +1857,7 @@ let test_terminal_cli_dispatch_receipt () =
   let slot = cli_slot id in
   let fail_on runtime_id = Keeper_lane_cli_oneshot.Execution_failed
     {runtime_id;cause=Fusion_official_client.Codex_failure
-      (Runtime_codex_app_server.Protocol_error {stage="turn";detail="fixture"})} in
+      (Runtime_codex_error.Protocol_error {stage="turn";detail="fixture"})} in
   let failed = Walk.Failed {slot;failure=Exact_lane_slots.Cli_failed
     {runtime_id=id;failure=fail_on id}} in
   let old declared walk =

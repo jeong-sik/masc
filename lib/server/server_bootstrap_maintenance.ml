@@ -504,7 +504,7 @@ let start_background_maintenance ~sw ~clock ~net ~env (state : Mcp_server.server
     match
       Keeper_check_run_service.boot ~base_path:config.Workspace.base_path
         ~on_change:(fun () -> Workspace_dataset_event.announce Workspace_dataset_event.Patchbay)
-        ~publish_end:(Patchbay_runtime.publish_check_end ~config)
+        ~publish_end:(Patchbay_kept_sources.publish_check_end ~config)
     with
     | Ok (_ : Keeper_check_run_service.t) -> ()
     | Error `Already_installed -> Log.Server.warn "check run service was already installed"
@@ -549,7 +549,7 @@ let start_background_maintenance ~sw ~clock ~net ~env (state : Mcp_server.server
   Eio.Fiber.fork ~sw (fun () -> Patchbay_runtime.recover_walks ~config);
   (* A Task move or a webhook delivery the previous server committed and did
      not route is routed here. *)
-  Patchbay_runtime.recover_sources ~config;
+  Patchbay_kept_sources.recover_sources ~config;
   (* Goal ledger rows ring goal:<id> jacks. The producer reads now, after
      every ledger write, and after each maintenance pass over the Goal
      outbox (stages RFC section 7.3). *)
@@ -963,7 +963,7 @@ let start_background_maintenance ~sw ~clock ~net ~env (state : Mcp_server.server
              tick. With both stores empty this reads each once. The end of
              an add-on act or a deliberation that its host listed and has
              not published is published again here too. *)
-          "patchbay_sources", (fun () -> Patchbay_runtime.recover_sources ~config)
+          "patchbay_sources", (fun () -> Patchbay_kept_sources.recover_sources ~config)
         ];
       (try
          Sse.cleanup_stale ();

@@ -114,7 +114,7 @@ let dispatch ?carried_front_seed ?(initial_messages = covered @ [msg T.User pend
     ?(agent_core_tools = []) ?(on_error = fun () -> ()) ?this_turn_opening
     ~sw ~net ~base_path () =
   let errors = ref [] in
-  (match Keeper_turn_driver.run_named ~input_source:(Masc.Keeper_request_source.Keeper_history { trace_id = trace_id }) ~raw_trace:None ~walk_owner:Masc.Keeper_turn_driver.One_shot_walk ~system_prompt:"Continuity dispatch fixture."
+  (match Keeper_turn_driver.run_named ~input_source:(Masc.Keeper_request_source.Keeper_history { trace_id = trace_id }) ~raw_trace:None ~walk_owner:Masc.Keeper_walk_owner.One_shot_walk ~system_prompt:"Continuity dispatch fixture."
       ~runtime_id:"continuity" ~keeper_name ~base_path ~media_store:(Tool_blob_media_store.of_base_path ~base_path)
       ?carried_front_seed ~initial_messages ~agent_core_tools ?this_turn_opening
       ~goal:"Report progress."
@@ -304,7 +304,7 @@ let test_a_refused_boundary_without_a_read_end_resends_from_where_this_turn_bega
   let initial_messages = three_completed_exchanges @ failed_turn @ [ msg T.User pending ] in
   open_turn_log ~config (three_completed_exchanges @ failed_turn);
   let (_ : (string * Agent_core.Error.t) list) =
-    dispatch ~initial_messages ~this_turn_opening:Keeper_turn_driver_try_provider.Opened_before_its_input
+    dispatch ~initial_messages ~this_turn_opening:Keeper_turn_continuity.Opened_before_its_input
       ~sw ~net ~base_path () in
   check int "the refused peer is asked twice" 2 (Fixture.post_count refused);
   check int "the next peer is not reached" 0 (Fixture.post_count accepted);
@@ -380,7 +380,7 @@ let test_a_refused_boundary_demotes_before_it_moves_past_the_failed_turn () =
   let initial_messages = three_completed_exchanges @ failed_turn @ [ msg T.User pending ] in
   open_turn_log ~config (three_completed_exchanges @ failed_turn);
   let (_ : (string * Agent_core.Error.t) list) =
-    dispatch ~initial_messages ~this_turn_opening:Keeper_turn_driver_try_provider.Opened_before_its_input
+    dispatch ~initial_messages ~this_turn_opening:Keeper_turn_continuity.Opened_before_its_input
       ~agent_core_tools:[ artifact_reader ~base_path ] ~sw ~net ~base_path () in
   check int "the refused peer is asked twice" 2 (Fixture.post_count refused);
   check int "the next peer is not reached" 0 (Fixture.post_count accepted);

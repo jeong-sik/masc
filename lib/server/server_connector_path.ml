@@ -7,7 +7,7 @@ let no_connector_path_notice = "지금은 이 Keeper가 이 요청을 받을 수
 let answer_not_sent_notice = Keeper_chat_run_signal.answer_not_sent_notice
 
 let shut_detail ~what ~jack = function
-  | Patchbay_runtime.Connector_path_not_wired ->
+  | Patchbay_connector_gate.Connector_path_not_wired ->
     Printf.sprintf
       "%s, and no patch wires this Keeper's %s; the connector-path template does"
       what jack
@@ -50,12 +50,12 @@ let open_selected ~config ~keeper_name ~chat_writer ~route ~pending_continuation
         (shut_detail ~what:"a channel request was held" ~jack:"out.connector_message" shut)
     in
     let follow ~arrived =
-      Patchbay_runtime.follow_connector_message ~config ~keeper_name ~writer ~arrived
+      Patchbay_connector_gate.follow_connector_message ~config ~keeper_name ~writer ~arrived
       |> Result.map_error refused
     in
     let selected =
       if required then Ok true
-      else Patchbay_runtime.follows_connector_message ~config ~keeper_name ~writer
+      else Patchbay_connector_gate.follows_connector_message ~config ~keeper_name ~writer
     in
     match selected with
     | Error shut -> Error (refused shut)
@@ -84,7 +84,7 @@ let open_turn ~config ~keeper_name ~chat_writer ~route ~pending_continuation mem
 
 (* Re-read the actor the queue admitted, including their role. Discord's
    adapter checks its own installation and destination at each send. *)
-let standing ~keeper_name ~chat_writer route : Patchbay_runtime.connector_standing =
+let standing ~keeper_name ~chat_writer route : Patchbay_connector_gate.connector_standing =
   match Keeper_chat_writer.of_route ~keeper_name (Some route) with
   | Slack_turn_admission_laws.Zone_unreadable -> Connector_unread
   | Guest -> if chat_writer = Slack_turn_admission_laws.Guest then Connector_let_in
@@ -115,7 +115,7 @@ let draft_of_reply ({ text; blocks; files; unavailable_files; stage = _ } : Keep
 ;;
 
 let held_detail = function
-  | Patchbay_runtime.Connector_answer_path_shut shut ->
+  | Patchbay_connector_gate.Connector_answer_path_shut shut ->
     shut_detail ~what:"a channel answer was held" ~jack:"out.connector_answer"
       shut
   | Connector_answer_refused (Review_blocked reason) ->
@@ -140,7 +140,7 @@ let release_draft ~ground ~config ~keeper_name ~chat_writer ~operation_id
   | Some (writer, required) ->
     let guarded =
       if required then Ok true
-      else Patchbay_runtime.guards_connector_answer ~config ~keeper_name ~writer
+      else Patchbay_connector_gate.guards_connector_answer ~config ~keeper_name ~writer
     in
     let standing () = standing ~keeper_name ~chat_writer route in
     match guarded with
@@ -150,7 +150,7 @@ let release_draft ~ground ~config ~keeper_name ~chat_writer ~operation_id
       Some
         (fun ~draft ->
            match
-             Patchbay_runtime.follow_connector_answer ~ground ~config ~keeper_name
+             Patchbay_connector_gate.follow_connector_answer ~ground ~config ~keeper_name
                ~writer ~operation_id ~event:(Keeper_chat_review.text message) ~draft ~standing
            with
            | Ok () -> Ok ()
@@ -168,7 +168,7 @@ let release_answer ~ground ~config ~keeper_name ~chat_writer ~operation_id
          (* A review can suspend. Check the writer again before queuing
             a private notice. Only the host sees the delivery stage. *)
          (match standing ~keeper_name ~chat_writer route with
-          | Patchbay_runtime.Connector_let_in ->
+          | Patchbay_connector_gate.Connector_let_in ->
             tell (Keeper_chat_run_signal.withheld_notice reply.stage)
           | Connector_unread | Connector_let_out -> ());
          held)

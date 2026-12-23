@@ -107,21 +107,21 @@ let transport_of_sync sync_response =
 ;;
 
 let string_of_http_error = function
-  | Http_client.HttpError { code; body; _ } ->
-    Printf.sprintf "HTTP %d: %s" code (Http_client.refusal_body_text body)
+  | Http_error.HttpError { code; body; _ } ->
+    Printf.sprintf "HTTP %d: %s" code (Http_error.refusal_body_text body)
   | NetworkError { message; _ } -> message
   | Connect_failed { message; _ } -> message
   | TimeoutError { message; _ } -> message
   | AcceptRejected { reason } -> reason
   | ProviderTerminal { message; _ } -> message
   | ProviderFailure { kind; message } ->
-    Http_client.provider_failure_to_string ~kind ~message
+    Http_error.provider_failure_to_string ~kind ~message
 ;;
 
 let check_typed_empty_completion expected = function
   | Error
-      (Http_client.ProviderFailure
-         { kind = Http_client.Empty_completion { stop_reason }; _ }) ->
+      (Http_error.ProviderFailure
+         { kind = Http_error.Empty_completion { stop_reason }; _ }) ->
     check bool "typed stop reason" true (stop_reason = expected)
   | Ok _ -> fail "expected empty completion error, got Ok"
   | Error err ->
@@ -601,8 +601,8 @@ let test_shared_model_provider_outcomes ~stream () =
   in
   let good = complete Provider_config.OpenAI_compat (Ok (make_response ~usage:(make_usage ()) ())) in
   let failed = complete Provider_config.Anthropic
-      (Error (Http_client.HttpError
-        { code = 429; body = Http_client.Received "busy"; retry_after_header = None })) in
+      (Error (Http_error.HttpError
+        { code = 429; body = Http_error.Received "busy"; retry_after_header = None })) in
   let rows = Metrics.Aggregating.snapshot agg in
   check int "one entry per provider" 2 (List.length rows);
   let verify provider errors latency tokens =
@@ -652,8 +652,8 @@ let test_metric_delivery ~stream () =
   check bool "response preserved" true (Result.is_ok success.result);
   check bool "provenance preserved" true
     (success.request_provenance = Completion_outcome.External_unobserved);
-  let err = Http_client.HttpError
-      { code = 429; body = Http_client.Received "busy"; retry_after_header = None } in
+  let err = Http_error.HttpError
+      { code = 429; body = Http_error.Received "busy"; retry_after_header = None } in
   let failure = run metrics (Error err) in
   check bool "typed provider failure preserved" true (failure.result = Error err);
   check (list string) "independent observations"
@@ -704,8 +704,8 @@ let test_complete_transport_failure_is_one_shot () =
       incr attempts;
       { Llm_transport.response =
           Error
-            (Http_client.HttpError
-               { code = 500; body = Http_client.Received "temporary"; retry_after_header = None })
+            (Http_error.HttpError
+               { code = 500; body = Http_error.Received "temporary"; retry_after_header = None })
       ; latency_ms = Some 3
       })
   in
@@ -719,7 +719,7 @@ let test_complete_transport_failure_is_one_shot () =
        ~metrics
        ()).Llm_provider.Completion_outcome.result
    with
-   | Error (Http_client.HttpError { code = 500; body = Http_client.Received "temporary"; _ }) -> ()
+   | Error (Http_error.HttpError { code = 500; body = Http_error.Received "temporary"; _ }) -> ()
    | Error err -> failf "unexpected typed error: %s" (string_of_http_error err)
    | Ok _ -> fail "expected provider failure");
   check int "one provider attempt" 1 !attempts;

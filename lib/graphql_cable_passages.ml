@@ -1,0 +1,400 @@
+module StringSet = Set.Make (String)
+
+(* Why a line of the passage record delivered nothing. *)
+type undelivered_reason =
+  | Reason_receiver_refused
+  | Reason_keeper_absent
+  | Reason_operator_patch_required
+  | Reason_owner_mismatch
+  | Reason_patch_owner_inactive
+  | Reason_addon_not_live
+  | Reason_addon_ambiguous
+  | Reason_goal_links_unread
+  | Reason_no_group_member
+  | Reason_self_running_loop
+  | Reason_no_pointer
+  | Reason_group_members_unread
+  | Reason_keeper_owner_unread
+  | Reason_quorum_short
+  | Reason_gate_unread
+  | Reason_gate_shut
+  | Reason_writer_filtered
+[@@deriving enumerate]
+
+let undelivered_reason_of : Patchbay_passage.undelivered -> undelivered_reason =
+  function
+  | Patchbay_passage.Receiver_refused -> Reason_receiver_refused
+  | Patchbay_passage.Withheld Patchbay_passage.Keeper_absent ->
+      Reason_keeper_absent
+  | Patchbay_passage.Withheld Patchbay_passage.Operator_patch_required ->
+      Reason_operator_patch_required
+  | Patchbay_passage.Withheld Patchbay_passage.Owner_mismatch ->
+      Reason_owner_mismatch
+  | Patchbay_passage.Withheld Patchbay_passage.Patch_owner_inactive ->
+      Reason_patch_owner_inactive
+  | Patchbay_passage.Withheld Patchbay_passage.Addon_not_live ->
+      Reason_addon_not_live
+  | Patchbay_passage.Withheld Patchbay_passage.Addon_ambiguous ->
+      Reason_addon_ambiguous
+  | Patchbay_passage.Withheld Patchbay_passage.Goal_links_unread ->
+      Reason_goal_links_unread
+  | Patchbay_passage.Withheld Patchbay_passage.No_group_member ->
+      Reason_no_group_member
+  | Patchbay_passage.Withheld Patchbay_passage.Self_running_loop ->
+      Reason_self_running_loop
+  | Patchbay_passage.Withheld Patchbay_passage.No_pointer -> Reason_no_pointer
+  | Patchbay_passage.Withheld Patchbay_passage.Group_members_unread ->
+      Reason_group_members_unread
+  | Patchbay_passage.Withheld Patchbay_passage.Keeper_owner_unread ->
+      Reason_keeper_owner_unread
+  | Patchbay_passage.Withheld Patchbay_passage.Quorum_short ->
+      Reason_quorum_short
+  | Patchbay_passage.Withheld Patchbay_passage.Gate_unread ->
+      Reason_gate_unread
+  | Patchbay_passage.Withheld Patchbay_passage.Gate_shut -> Reason_gate_shut
+  | Patchbay_passage.Withheld Patchbay_passage.Writer_filtered -> Reason_writer_filtered
+
+let undelivered_reason_name = function
+  | Reason_receiver_refused -> "RECEIVER_REFUSED"
+  | Reason_keeper_absent -> "KEEPER_ABSENT"
+  | Reason_operator_patch_required -> "OPERATOR_PATCH_REQUIRED"
+  | Reason_owner_mismatch -> "OWNER_MISMATCH"
+  | Reason_patch_owner_inactive -> "PATCH_OWNER_INACTIVE"
+  | Reason_addon_not_live -> "ADDON_NOT_LIVE"
+  | Reason_addon_ambiguous -> "ADDON_AMBIGUOUS"
+  | Reason_goal_links_unread -> "GOAL_LINKS_UNREAD"
+  | Reason_no_group_member -> "NO_GROUP_MEMBER"
+  | Reason_self_running_loop -> "SELF_RUNNING_LOOP"
+  | Reason_no_pointer -> "NO_POINTER"
+  | Reason_group_members_unread -> "GROUP_MEMBERS_UNREAD"
+  | Reason_keeper_owner_unread -> "KEEPER_OWNER_UNREAD"
+  | Reason_quorum_short -> "QUORUM_SHORT"
+  | Reason_gate_unread -> "GATE_UNREAD"
+  | Reason_gate_shut -> "GATE_SHUT"
+  | Reason_writer_filtered -> "WRITER_FILTERED"
+
+(* What became of one passage line. Why an undelivered line delivered
+   nothing is [undelivered_reason]. *)
+type passage_line_outcome =
+  | Line_delivered
+  | Line_already_held
+  | Line_undelivered
+[@@deriving enumerate]
+
+let passage_line_outcome_of : Patchbay_passage.outcome -> passage_line_outcome =
+  function
+  | Patchbay_passage.Delivered _ -> Line_delivered
+  | Patchbay_passage.Already_held _ -> Line_already_held
+  | Patchbay_passage.Refused _ | Patchbay_passage.Not_delivered _ ->
+      Line_undelivered
+
+let passage_line_outcome_name = function
+  | Line_delivered -> "DELIVERED"
+  | Line_already_held -> "ALREADY_HELD"
+  | Line_undelivered -> "UNDELIVERED"
+
+let passage_line_keeper (line : Patchbay_passage.t) =
+  match line.receiver with
+  | Patchbay_passage.Keeper { name; wake = _ }
+  | Patchbay_passage.Connector_turn { keeper = name }
+  | Patchbay_passage.Connector_reply { keeper = name } ->
+      Some name
+  | Patchbay_passage.Addon_refresh _
+  | Patchbay_passage.Addon_act _
+  | Patchbay_passage.Fusion _
+  | Patchbay_passage.Walk _
+  | Patchbay_passage.Cable_end _ ->
+      None
+
+let passage_line_refusal (line : Patchbay_passage.t) =
+  match line.outcome with
+  | Patchbay_passage.Refused { detail } -> Some detail
+  | Patchbay_passage.Delivered _
+  | Patchbay_passage.Already_held _
+  | Patchbay_passage.Not_delivered _ ->
+      None
+
+(* A line as its reader may see it: what a receiver said when it refused can
+   name a host path. *)
+let passage_line_for_reader ~sanitize (line : Patchbay_passage.t) =
+  match line.outcome with
+  | Patchbay_passage.Refused { detail } ->
+      {
+        line with
+        Patchbay_passage.outcome =
+          Patchbay_passage.Refused { detail = sanitize detail };
+      }
+  | Patchbay_passage.Delivered _
+  | Patchbay_passage.Already_held _
+  | Patchbay_passage.Not_delivered _ ->
+      line
+
+(* The rows a cable added to Keeper queues that a queue still holds, and the
+   running turns that took some of them. *)
+type cable_waiting_view = {
+  waiting_rows : int;
+  waiting_oldest_at : float option;
+  waiting_turns : Patchbay_passage.turn list;
+}
+
+(* What the passage record says a cable did. *)
+type cable_passage_view = {
+  delivered_count : int;
+  already_held_count : int;
+  undelivered : Patchbay_passage.undelivered_count list;
+  cable_waiting : cable_waiting_view option;
+      (* [None]: the queue of a Keeper the cable added a row for, or the day
+         file that names the row, was not read. *)
+}
+
+(* A line of a cable's log with what the Keeper's queue says of the row the
+   line added, read when the log is asked for. *)
+type passage_line_view = {
+  passage_line : Patchbay_passage.t;
+  in_queue : bool option;
+      (* [None]: the line added no row to a Keeper's queue, or that queue was
+         not read. *)
+}
+
+type cable_lines_view = {
+  newest_lines : passage_line_view list;
+  lines_total : int;
+  lines_waiting : cable_waiting_view option;
+      (* The cable's rows as [cable_waiting] counts them. A line older than
+         [newest_lines] can have a row in a queue too. *)
+  lines_unread_queues : string list;
+      (* The Keepers the cable added a row for whose queue was not read. *)
+}
+
+(* What the passage record and the Keepers' queues say about every cable,
+   read once for an answer. *)
+type passages = {
+  passage_reading : (Patchbay_passage_store.reading, string) result;
+  rows_waiting : (Patchbay_passage.waitings, string) result;
+  rows_pending : unit Patchbay_passage.Row_map.t;
+      (* The rows the queues that were read hold, by Keeper and event id. *)
+  queues_unread : StringSet.t;
+      (* The Keepers whose queue was not read. *)
+}
+
+(* For a patch that never ran: a shipped template. *)
+let no_passages =
+  {
+    passage_reading =
+      Ok
+        {
+          Patchbay_passage_store.tallies = Patchbay_passage.no_tallies;
+          oldest_at = None;
+          unreadable_lines = 0;
+        };
+    rows_waiting = Ok Patchbay_passage.no_waiting;
+    rows_pending = Patchbay_passage.Row_map.empty;
+    queues_unread = StringSet.empty;
+  }
+
+(* The rows of [keeper_name]'s queue a cable can have added, by the event id
+   the passage record names each with ({!Patchbay_keeper_delivery.cable_event_id}).
+   Only a row some passage line names is counted, and a schedule no cable
+   wakes for has no such line. A row stays in the queue until the turn that
+   took it ends, so the running turn's rows are among them. *)
+let pending_patchbay_rows ~base_path keeper_name =
+  match Keeper_registry_event_queue.snapshot_result ~base_path keeper_name with
+  | Error _ as error -> error
+  | Ok queue ->
+      let turn =
+        Option.bind
+          (Keeper_registry.get ~base_path keeper_name)
+          Patchbay_keeper_delivery.cable_turn
+      in
+      let turn_started_at event_id =
+        match turn with
+        | Some (turn : Patchbay_keeper_delivery.cable_turn)
+          when List.exists (String.equal event_id) turn.event_ids ->
+            Some turn.turn_started_at
+        | Some _ | None -> None
+      in
+      Ok
+        (List.filter_map
+           (fun (stimulus : Keeper_event_queue.stimulus) ->
+             Option.map
+               (fun event_id : Patchbay_passage.queued_row ->
+                 {
+                   keeper = keeper_name;
+                   event_id;
+                   arrived_at = stimulus.arrived_at;
+                   turn_started_at = turn_started_at event_id;
+                 })
+               (Patchbay_keeper_delivery.cable_event_id stimulus.payload))
+           (Keeper_event_queue.to_list queue))
+  | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
+  | exception exn -> Error (Printexc.to_string exn)
+
+let load_passages ~(config : Workspace_utils.config) : passages =
+  let masc_root = Workspace.masc_dir config in
+  match Patchbay_passage_store.read ~masc_root ~now:(Time_compat.now ()) with
+  | Error _ as passage_reading -> { no_passages with passage_reading }
+  | Ok reading ->
+      (* Only a Keeper some cable added a row for can hold a cable's row. *)
+      let keepers =
+        StringSet.of_list (Patchbay_passage.row_keepers reading.tallies)
+      in
+      let pending, queues_unread =
+        StringSet.fold
+          (fun keeper (pending, unread) ->
+            match pending_patchbay_rows ~base_path:config.base_path keeper with
+            | Ok rows -> (List.rev_append rows pending, unread)
+            | Error detail ->
+                Log.Keeper.warn
+                  "graphql_patchbay: keeper queue not read keeper=%s: %s"
+                  keeper detail;
+                (pending, StringSet.add keeper unread))
+          keepers ([], StringSet.empty)
+      in
+      {
+        passage_reading = Ok reading;
+        rows_waiting = Patchbay_passage_store.waiting ~masc_root ~pending;
+        rows_pending =
+          List.fold_left
+            (fun rows (row : Patchbay_passage.queued_row) ->
+              Patchbay_passage.Row_map.add (row.keeper, row.event_id) () rows)
+            Patchbay_passage.Row_map.empty pending;
+        queues_unread;
+      }
+
+(* The Keepers a line under the cable id with [ends] added a row for. *)
+let row_keepers_at (reading : Patchbay_passage_store.reading) ~patch_id
+    ~cable_id ~ends =
+  Option.fold ~none:[]
+    ~some:(fun (tally : Patchbay_passage.tally) -> tally.row_keepers)
+    (Patchbay_passage.tally_at reading.tallies ~patch_id ~cable_id ~ends)
+
+(* The rows [held] finds among those still waiting. [None] when the queues
+   were not read, or the queue of one of [row_keepers] was not: a row may
+   wait there uncounted. *)
+let rows_waiting_view (passages : passages) ~row_keepers held =
+  match passages.rows_waiting with
+  | Error _ -> None
+  | Ok waiting ->
+      if
+        List.exists
+          (fun keeper -> StringSet.mem keeper passages.queues_unread)
+          row_keepers
+      then None
+      else
+        Some
+          (match held waiting with
+          | None ->
+              { waiting_rows = 0; waiting_oldest_at = None; waiting_turns = [] }
+          | Some (held : Patchbay_passage.waiting) ->
+              {
+                waiting_rows = held.rows;
+                waiting_oldest_at = Some held.oldest_at;
+                waiting_turns = held.turns;
+              })
+
+(* When a cable last delivered and what, and its counts: of the lines under
+   its id that were written with the two ends it has now
+   ({!Patchbay_passage.tally_of}). A cable whose end was moved, or that took
+   the id of a removed one, does not answer for the lines written before.
+   Two cables under one id with the same two ends are the same cable: an end
+   moved back, or a cable made again with the ends of the removed one,
+   answers for those lines again. All three are [None] when the record was
+   not read. *)
+let project_cable_passage (passages : passages) ~patch_id
+    ~(cable : Patchbay_signal.cable) =
+  match passages.passage_reading with
+  | Error _ -> (None, None, None)
+  | Ok reading ->
+      let tally = Patchbay_passage.tally_of reading.tallies ~patch_id cable in
+      let cable_waiting =
+        rows_waiting_view passages
+          ~row_keepers:
+            (Option.fold tally ~none:[]
+               ~some:(fun (t : Patchbay_passage.tally) -> t.row_keepers))
+          (fun waiting -> Patchbay_passage.waiting_of waiting ~patch_id cable)
+      in
+      let last =
+        Option.bind tally (fun (t : Patchbay_passage.tally) ->
+            t.last_delivered)
+      in
+      ( Option.map snd last,
+        Option.map fst last,
+        Some
+          {
+            delivered_count =
+              Option.fold tally ~none:0
+                ~some:(fun (t : Patchbay_passage.tally) -> t.delivered);
+            already_held_count =
+              Option.fold tally ~none:0
+                ~some:(fun (t : Patchbay_passage.tally) -> t.already_held);
+            undelivered =
+              Option.fold tally ~none:[]
+                ~some:(fun (t : Patchbay_passage.tally) -> t.undelivered);
+            cable_waiting;
+          } )
+
+(* Whether the row [line] added is in the Keeper's queue. [None] when the
+   line added no row to a Keeper's queue, or that queue was not read. *)
+let line_in_queue (passages : passages) (line : Patchbay_passage.t) =
+  match line.receiver with
+  | Patchbay_passage.Addon_refresh _
+  | Patchbay_passage.Addon_act _
+  | Patchbay_passage.Fusion _
+  | Patchbay_passage.Walk _
+  | Patchbay_passage.Connector_turn _
+  | Patchbay_passage.Connector_reply _
+  | Patchbay_passage.Cable_end _ ->
+      None
+  | Patchbay_passage.Keeper { name; wake = _ } -> (
+      match line.outcome with
+      | Patchbay_passage.Already_held _
+      | Patchbay_passage.Refused _
+      | Patchbay_passage.Not_delivered _ ->
+          None
+      | Patchbay_passage.Delivered _ ->
+          if StringSet.mem name passages.queues_unread then None
+          else
+            Some
+              (Patchbay_passage.Row_map.mem
+                 (name, line.envelope.event_id)
+                 passages.rows_pending))
+
+(* The newest lines under a cable id written with [ends], then what the
+   Keepers' queues hold of the rows those lines added. The queues are read
+   after the lines, so the second read asks every Keeper a line names. *)
+let view_cable_lines ~(config : Workspace_utils.config) ~patch_id ~cable_id
+    ~ends ~limit =
+  match
+    Patchbay_passage_store.cable_lines_at
+      ~masc_root:(Workspace.masc_dir config)
+      ~now:(Time_compat.now ()) ~patch_id ~cable_id ~ends ~limit
+  with
+  | Error detail -> Error detail
+  | Ok (lines : Patchbay_passage_store.cable_lines) -> (
+      let passages = load_passages ~config in
+      match passages.passage_reading with
+      | Error detail -> Error detail
+      | Ok reading ->
+          let row_keepers =
+            row_keepers_at reading ~patch_id ~cable_id ~ends
+          in
+          Ok
+            {
+              newest_lines =
+                List.map
+                  (fun passage_line ->
+                    {
+                      passage_line;
+                      in_queue = line_in_queue passages passage_line;
+                    })
+                  lines.newest;
+              lines_total = lines.total;
+              lines_waiting =
+                rows_waiting_view passages ~row_keepers (fun waiting ->
+                    Patchbay_passage.waiting_at waiting ~patch_id ~cable_id
+                      ~ends);
+              lines_unread_queues =
+                List.filter
+                  (fun keeper -> StringSet.mem keeper passages.queues_unread)
+                  row_keepers;
+            })

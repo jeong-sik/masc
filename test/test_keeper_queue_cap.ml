@@ -43,7 +43,7 @@ let deadline_slack_s = 5.0
 let queue_timeout = function
   | Agent_core.Error.Provider
       (Llm_provider.Error.Timeout
-         { timeout_phase = Some Llm_provider.Http_client.Queue; _ }) -> true
+         { timeout_phase = Some Llm_provider.Http_error.Queue; _ }) -> true
   | _ -> false
 ;;
 
@@ -133,7 +133,7 @@ provider_call_deadline_sec = %g
         env#clock
         (declared_deadline_s +. Exact_output_fixture.fixture_wait_seconds)
         (fun () ->
-           Keeper_turn_driver.run_named ~input_source:(Masc.Keeper_request_source.Keeper_history { trace_id = "queue-cap-proof" }) ~raw_trace:None ~walk_owner:Masc.Keeper_turn_driver.One_shot_walk
+           Keeper_turn_driver.run_named ~input_source:(Masc.Keeper_request_source.Keeper_history { trace_id = "queue-cap-proof" }) ~raw_trace:None ~walk_owner:Masc.Keeper_walk_owner.One_shot_walk
              ~system_prompt:"Queue cap proof."
              ~runtime_id:"busy.busy-model"
              ~keeper_name:"queue-cap-proof"

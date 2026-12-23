@@ -28,7 +28,7 @@ related: ["librarian-lifecycle", "keeper-context-window-in-tokens", "tool-result
 
 - **턴**: Keeper 실행 한 번이다. 턴 번호(`absolute_turn`)가 붙고, 끝나면 턴 기록(`Turn_record`) 하나를 남긴다. heartbeat 는 턴을 하나씩 돌린다. 프로세스가 턴 중간에 끝나면 그 턴은 기록을 남기지 못한다.
 - **턴 로그 단위**: Keeper 턴 로그(`Keeper_turn_log`)의 `Closed` 줄이나 `Reset` 줄 하나다. 턴은 끝나면 결과와 상관없이 `Closed` 를 쓴다. 실패한 턴은 `Errored` 로 닫는다. 턴 중간에 끝난 프로세스의 턴은 다음 프로세스가 `Process_exited` 로 닫는다.
-- **턴 경계**: 턴 로그의 마지막 단위가 끝난 자리의 atom 이다(`Keeper_turn_driver_try_provider.turn_starts`). 턴 로그를 읽지 못하거나 마지막 단위가 다른 trace 의 것이면 경계를 모른다(`Turn_boundary_unknown`).
+- **턴 경계**: 턴 로그의 마지막 단위가 끝난 자리의 atom 이다(`Keeper_turn_continuity.turn_starts`). 턴 로그를 읽지 못하거나 마지막 단위가 다른 trace 의 것이면 경계를 모른다(`Turn_boundary_unknown`).
 - **이번 턴의 시작**: 턴 로그에서 아직 닫히지 않은 `Opened` 줄의 기준 자리다(`turn_starts` 의 `this_turn`). 그 자리의 atom 이 이번 턴 입력(user 메시지)이다. resume 처럼 run 이 `Opened` 를 이번 턴 입력 뒤에 쓰면 이번 턴의 시작을 모른다(`Opened_after_its_input`).
 - **run 중간 거절**: 같은 턴에서 앞 요청이 응답을 받은 뒤, 뒤 요청이 거절된 것이다. 턴의 첫 요청이 거절된 것은 **첫 요청 거절**이라 부른다.
 - **규칙 N(이름)**: RFC-librarian-lifecycle §4.10 의 번호 목록이다. 이 RFC 가 부르는 것은 규칙 1(경계 재전송), 규칙 2(받아들여진 시작점), 규칙 4(gap 블록), 규칙 5(Librarian 이 따라잡으면 돌아옴), 규칙 6(이번 턴 강등), 규칙 7(경계 상한), 규칙 8(이번 턴 시작 재전송)이다. 다른 RFC 의 번호에는 문서 이름을 붙인다.

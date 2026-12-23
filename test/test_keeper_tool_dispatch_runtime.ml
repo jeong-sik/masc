@@ -5978,15 +5978,17 @@ let with_counted_tool_call_server ~tool_name ~prompt_tokens f =
   result, !provider_call_count
 ;;
 
-module Try_provider = Masc.Keeper_turn_driver_try_provider
+module Keeper_turn_continuity = Masc.Keeper_turn_continuity
+module Keeper_turn_input_limit = Masc.Keeper_turn_input_limit
+module Keeper_carried_range = Masc.Keeper_carried_range
 
 let rollover_history =
-  Try_provider.Keeper_history { trace_id = "rollover-trace"; continuity = Try_provider.No_read_end }
+  Keeper_turn_continuity.Keeper_history { trace_id = "rollover-trace"; continuity = Keeper_turn_continuity.No_read_end }
 ;;
 
 let declared_window max_context () =
   Option.bind max_context (fun max_context ->
-    Try_provider.input_limit_of_provider_config
+    Keeper_turn_input_limit.input_limit_of_provider_config
       (Llm_provider.Provider_config.make ~kind:Llm_provider.Provider_config.OpenAI_compat
          ~model_id:"rollover-model" ~base_url:"http://127.0.0.1:1" ~max_context ()))
 ;;
@@ -5996,12 +5998,12 @@ let declared_window max_context () =
    whether it read a ledger), every AfterTurn tells the watch its count, then
    Agent Core runs the tools and asks at the boundary. *)
 let rollover_probe ?(request_input = rollover_history)
-      ?(past_input_limit = Try_provider.Rolls_over)
+      ?(past_input_limit = Keeper_turn_input_limit.Rolls_over)
       ?(continues = Masc.Keeper_turn_log_store.No_rolled_over_turn) ?(opening_on_ledger = true)
       ~max_context ~watch inner =
-  Try_provider.watch_invocation_started watch;
-  Try_provider.watch_composed watch ~opens_turn:true ~on_ledger:opening_on_ledger;
-  Try_provider.closing_at_input_limit ~keeper_name:"rollover-keeper" ~runtime_id:"rollover-runtime"
+  Keeper_turn_input_limit.watch_invocation_started watch;
+  Keeper_turn_input_limit.watch_composed watch ~opens_turn:true ~on_ledger:opening_on_ledger;
+  Keeper_turn_input_limit.closing_at_input_limit ~keeper_name:"rollover-keeper" ~runtime_id:"rollover-runtime"
     ~request_input ~past_input_limit ~continues ~input_limit:(declared_window max_context) ~watch
     (Some inner)
 ;;
@@ -6018,7 +6020,7 @@ let run_under_rollover_probe
       ~prompt_tokens
       ()
   =
-  let watch = Try_provider.rollover_watch () in
+  let watch = Keeper_turn_input_limit.rollover_watch () in
   let answered_turns = ref [] in
   let tool =
     Agent_core.Tool.create ~name:"rollover_probe" ~description:"Return one local tool result"
@@ -6040,7 +6042,7 @@ let run_under_rollover_probe
                Some
                  (function
                    | Agent_core.Hooks.AfterTurn { turn; response; _ } ->
-                     Try_provider.watch_answered watch
+                     Keeper_turn_input_limit.watch_answered watch
                        ~input_tokens:
                          (Option.map
                             (fun (usage : Agent_core.Types.api_usage) -> usage.input_tokens)
@@ -6135,11 +6137,11 @@ let test_the_rollover_closes_nothing_it_cannot_count () =
        completes "no declared window, no rollover" ~max_context:None
          [ Some 380_000; Some 401_000 ];
        completes "a completion review does not roll over"
-         ~request_input:(Try_provider.Sessionless Masc.Keeper_request_source.Completion_review) ~max_context:(Some 400_000)
+         ~request_input:(Keeper_turn_continuity.Sessionless Masc.Keeper_request_source.Completion_review) ~max_context:(Some 400_000)
          [ Some 380_000; Some 401_000 ];
        (* A run with no lane continuation has no next turn to hand off to. *)
        completes "a run with no lane continuation does not roll over"
-         ~past_input_limit:Try_provider.Runs_to_size_refusal ~max_context:(Some 400_000)
+         ~past_input_limit:Keeper_turn_input_limit.Runs_to_size_refusal ~max_context:(Some 400_000)
          [ Some 380_000; Some 401_000 ])
 ;;
 
@@ -6188,8 +6190,8 @@ let test_a_continuing_turn_rolls_over_again_only_when_the_size_signal_could_not_
    restored response: the count the watch held belongs to another
    invocation, and the boundary closes nothing. *)
 let test_a_boundary_before_any_answer_of_its_invocation_closes_nothing () =
-  let watch = Try_provider.rollover_watch () in
-  Try_provider.watch_answered watch ~input_tokens:(Some 401_000);
+  let watch = Keeper_turn_input_limit.rollover_watch () in
+  Keeper_turn_input_limit.watch_answered watch ~input_tokens:(Some 401_000);
   match
     rollover_probe ~max_context:(Some 400_000) ~watch (fun _ -> Ok Runtime_agent.Continue)
   with
@@ -6204,7 +6206,7 @@ let test_a_boundary_before_any_answer_of_its_invocation_closes_nothing () =
      | Ok Runtime_agent.Continue -> ()
      | Ok (Runtime_agent.Yield _) -> fail "a restored response's boundary rolled the turn over"
      | Error error -> fail (Agent_core.Error.to_string error));
-    Try_provider.watch_answered watch ~input_tokens:(Some 401_000);
+    Keeper_turn_input_limit.watch_answered watch ~input_tokens:(Some 401_000);
     (match
        probe
          { Agent_core.Agent.Advanced.turn = 2
@@ -6221,18 +6223,18 @@ let test_a_boundary_before_any_answer_of_its_invocation_closes_nothing () =
    window must check the switched binding's input limit and must not let the
    initial runtime's ledger suppress rollover via R7. *)
 let test_mid_attempt_failover_uses_active_binding_input_limit () =
-  let watch = Try_provider.rollover_watch () in
+  let watch = Keeper_turn_input_limit.rollover_watch () in
   let active_runtime = ref "wide-runtime" in
   let active_window = ref (Some 1_000_000) in
-  Try_provider.watch_invocation_started watch;
-  Try_provider.watch_composed watch ~opens_turn:true ~on_ledger:true;
+  Keeper_turn_input_limit.watch_invocation_started watch;
+  Keeper_turn_input_limit.watch_composed watch ~opens_turn:true ~on_ledger:true;
   match
-    Try_provider.closing_at_input_limit
+    Keeper_turn_input_limit.closing_at_input_limit
       ~keeper_name:"rollover-keeper"
       ~runtime_id:"wide-runtime"
       ~active_runtime_id:(fun () -> !active_runtime)
       ~request_input:rollover_history
-      ~past_input_limit:Try_provider.Rolls_over
+      ~past_input_limit:Keeper_turn_input_limit.Rolls_over
       ~continues:Masc.Keeper_turn_log_store.Continues_a_rolled_over_turn
       ~input_limit:(fun () -> declared_window !active_window ())
       ~watch
@@ -6245,14 +6247,14 @@ let test_mid_attempt_failover_uses_active_binding_input_limit () =
       ; checkpoint_stage = Agent_core.Agent.After_tool_results_appended
       }
     in
-    Try_provider.watch_answered watch ~input_tokens:(Some 442_312);
+    Keeper_turn_input_limit.watch_answered watch ~input_tokens:(Some 442_312);
     (match probe boundary with
      | Ok Runtime_agent.Continue -> ()
      | Ok (Runtime_agent.Yield _) -> fail "442,312 fits inside the initial 1,000,000 window"
      | Error error -> fail (Agent_core.Error.to_string error));
     active_runtime := "glm-runtime";
     active_window := Some 400_000;
-    Try_provider.watch_answered watch ~input_tokens:(Some 442_312);
+    Keeper_turn_input_limit.watch_answered watch ~input_tokens:(Some 442_312);
     (match probe { boundary with turn = 2 } with
      | Ok
          (Runtime_agent.Yield
@@ -6293,37 +6295,37 @@ let test_opens_turn_for_request_handles_equal_boundary_after_rollover () =
       .Ledger.ledger
   in
   check bool "equal boundary without rollover does not open a turn" false
-    (Try_provider.opens_turn_for_request
+    (Keeper_carried_range.opens_turn_for_request
        ~continues:Masc.Keeper_turn_log_store.No_rolled_over_turn
        ~first_composition_in_attempt:true ~turn_context:true ~turn_boundary:(Some 2)
        (Some ledger));
   check bool "equal boundary opens the first request after a rollover" true
-    (Try_provider.opens_turn_for_request
+    (Keeper_carried_range.opens_turn_for_request
        ~continues:Masc.Keeper_turn_log_store.Continues_a_rolled_over_turn
        ~first_composition_in_attempt:true ~turn_context:true ~turn_boundary:(Some 2)
        (Some ledger));
   check bool "later composition in the same attempt does not reopen the turn" false
-    (Try_provider.opens_turn_for_request
+    (Keeper_carried_range.opens_turn_for_request
        ~continues:Masc.Keeper_turn_log_store.Continues_a_rolled_over_turn
        ~first_composition_in_attempt:false ~turn_context:true ~turn_boundary:(Some 2)
        (Some ledger));
   check bool "post-tool request without turn context does not open a turn" false
-    (Try_provider.opens_turn_for_request
+    (Keeper_carried_range.opens_turn_for_request
        ~continues:Masc.Keeper_turn_log_store.Continues_a_rolled_over_turn
        ~first_composition_in_attempt:true ~turn_context:false ~turn_boundary:(Some 2)
        (Some ledger));
   check bool "advanced boundary opens a turn without rollover marker" true
-    (Try_provider.opens_turn_for_request
+    (Keeper_carried_range.opens_turn_for_request
        ~continues:Masc.Keeper_turn_log_store.No_rolled_over_turn
        ~first_composition_in_attempt:false ~turn_context:true ~turn_boundary:(Some 3)
        (Some ledger));
   check bool "no ledger follows turn_context when true" true
-    (Try_provider.opens_turn_for_request
+    (Keeper_carried_range.opens_turn_for_request
        ~continues:Masc.Keeper_turn_log_store.No_rolled_over_turn
        ~first_composition_in_attempt:true ~turn_context:true ~turn_boundary:(Some 2)
        None);
   check bool "no ledger follows turn_context when false" false
-    (Try_provider.opens_turn_for_request
+    (Keeper_carried_range.opens_turn_for_request
        ~continues:Masc.Keeper_turn_log_store.Continues_a_rolled_over_turn
        ~first_composition_in_attempt:true ~turn_context:false ~turn_boundary:(Some 2)
        None)
@@ -8065,7 +8067,7 @@ let test_direct_gate_current_history_resume ?(through_cycle=false) ?(failed_prod
         output_string channel "retention destination is not a directory";
         close_out channel);
       let runtime_lane = if runtime_failure then Some
-        (Masc.Keeper_turn_driver.restore_deferred_runtime_lane ~assignment_id:"frozen-direct-assignment"
+        (Masc.Keeper_walk_order.restore_deferred_runtime_lane ~assignment_id:"frozen-direct-assignment"
           ~failed_runtime_id:"primary.fixture" ~next_runtime_id:"alternate.fixture"
           ~later_runtime_ids:["final.fixture"]
           ~failure:(Agent_core.Error.Internal "fixture typed runtime failure")) else None in

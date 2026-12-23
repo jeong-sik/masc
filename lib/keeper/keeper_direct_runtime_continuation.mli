@@ -8,14 +8,14 @@
     Missing original bytes never authorize reconstruction or replay. *)
 type admission
 val checkpoint : admission -> Agent_core.Checkpoint.t
-val lane : admission -> Keeper_turn_driver.deferred_runtime_lane
+val lane : admission -> Keeper_walk_order.deferred_runtime_lane
 val load : base_path:string -> keeper_name:string -> operation_id:Keeper_chat_operation.Operation_id.t ->
   session_dir:string -> session_id:string -> (admission option, string) result
 val consume : base_path:string -> keeper_name:string -> operation_id:Keeper_chat_operation.Operation_id.t ->
   admission -> (unit, string) result
 val defer : base_path:string -> keeper_name:string -> operation_id:Keeper_chat_operation.Operation_id.t ->
   session_dir:string -> session_id:string -> dispatch_snapshot:Runtime.keeper_dispatch_snapshot ->
-  Keeper_turn_driver.deferred_runtime_lane -> (unit, string) result
+  Keeper_walk_order.deferred_runtime_lane -> (unit, string) result
 
 module For_testing : sig
   val current_assignment : string -> string
@@ -35,9 +35,9 @@ module For_testing : sig
     | After_path_rest of float
     | After_stall_interval of float
 
-  val retry_start : now:float -> Keeper_turn_driver.deferred_runtime_lane -> retry_start
+  val retry_start : now:float -> Keeper_walk_order.deferred_runtime_lane -> retry_start
   val restore_retry : keeper_name:string -> Keeper_semantic_execution.runtime_retry ->
     (Keeper_semantic_execution.runtime_retry, string) result
   val retry_wait : keeper_name:string -> dispatch_snapshot:Runtime.keeper_dispatch_snapshot ->
-    lane:Keeper_turn_driver.deferred_runtime_lane -> Keeper_owner.runtime_retry_wait
+    lane:Keeper_walk_order.deferred_runtime_lane -> Keeper_owner.runtime_retry_wait
 end

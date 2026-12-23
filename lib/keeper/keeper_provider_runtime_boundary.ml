@@ -104,9 +104,9 @@ type t =
    matches are exhaustive and total, so a new constructor on either side is
    a compile error here. *)
 let stream_production_of_agent_core :
-      Llm_provider.Http_client.stream_production -> stream_production
+      Llm_provider.Http_error.stream_production -> stream_production
   = function
-  | Llm_provider.Http_client.Streaming_answer -> Streaming_answer
+  | Llm_provider.Http_error.Streaming_answer -> Streaming_answer
   | Streaming_thinking -> Streaming_thinking
   | Streaming_tool_call -> Streaming_tool_call
   | Streaming_heartbeat -> Streaming_heartbeat
@@ -116,9 +116,9 @@ let stream_production_of_agent_core :
 ;;
 
 let timeout_phase_of_agent_core_phase :
-      Llm_provider.Http_client.timeout_phase -> timeout_phase
+      Llm_provider.Http_error.timeout_phase -> timeout_phase
   = function
-  | Llm_provider.Http_client.First_token -> First_token
+  | Llm_provider.Http_error.First_token -> First_token
   | Http_operation -> Http_operation
   | Non_streaming_body -> Non_streaming_body
   | Stream_body -> Stream_body

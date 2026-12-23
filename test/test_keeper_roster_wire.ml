@@ -608,14 +608,14 @@ let contains ~sub text =
 let test_infinite_release_time () =
   let rest =
     Keeper_roster_row.walk_rest_to_json
-      (Keeper_turn_driver.Walk_waits_until
+      (Keeper_walk_rest.Walk_waits_until
          { release_at = Float.infinity
-         ; release_basis = Keeper_turn_driver.Bounded_by_masc
+         ; release_basis = Keeper_walk_rest.Bounded_by_masc
          ; resting_runtime_id = "test_provider.test_model"
          })
   in
   let open Yojson.Safe.Util in
-  check string "still resting" Keeper_turn_driver.walk_rest_resting_wire
+  check string "still resting" Keeper_walk_rest.walk_rest_resting_wire
     (rest |> member "status" |> to_string);
   check bool "release time left out" false
     (List.mem_assoc "release_at" (to_assoc rest));
@@ -1507,7 +1507,7 @@ let test_active_turn_follows_the_owner () =
       with
       | Ok (`Ran ()) -> ()
       | Ok (`Busy _) -> fail (keeper_name ^ " owner was busy")
-      | Error error -> fail (Keeper_owner.error_to_string error));
+      | Error error -> fail (Keeper_owner_error.error_to_string error));
     Eio.Promise.await entered;
     match Keeper_owner.turn_in_flight owner with
     | Some turn ->

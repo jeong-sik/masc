@@ -1,7 +1,7 @@
 (** Error_domain tests — roundtrip conversion. *)
 
 open Agent_core
-module Http_client = Llm_provider.Http_client
+module Http_error = Llm_provider.Http_error
 module Retry = Llm_provider.Retry
 
 (* ── Roundtrip: core_error -> poly -> core_error ───────────── *)
@@ -110,9 +110,9 @@ let test_to_string_each_variant () =
     ; `Server_error (503, "unavailable")
     ; `Provider_server_error ("openai", 500, false, "fatal server error")
     ; `Provider_unavailable ("gemini", "backend down")
-    ; `Network_error (None, Http_client.Unknown, "connection refused")
+    ; `Network_error (None, Http_error.Unknown, "connection refused")
     ; `Provider_timeout (None, "3s elapsed")
-    ; `Streaming_timeout (Http_client.Stream_body, "stream body elapsed", None)
+    ; `Streaming_timeout (Http_error.Stream_body, "stream body elapsed", None)
     ; `Overloaded
     ; `Invalid_request (Llm_provider.Retry.Unknown_invalid_request, "bad body")
     ; `Tool_exec_failed ("search", "crash")
@@ -150,10 +150,10 @@ let test_all_variants_convert () =
     ; `Server_error (500, "x")
     ; `Provider_server_error ("p", 500, true, "x")
     ; `Provider_unavailable ("p", "x")
-    ; `Network_error (None, Http_client.Unknown, "x")
+    ; `Network_error (None, Http_error.Unknown, "x")
     ; `Provider_timeout (None, "x")
     ; `Streaming_timeout
-        (Http_client.Stream_idle Http_client.Streaming_thinking, "idle", None)
+        (Http_error.Stream_idle Http_error.Streaming_thinking, "idle", None)
     ; `Overloaded
     ; `Invalid_request (Llm_provider.Retry.Unknown_invalid_request, "x")
     ; `Tool_exec_failed ("t", "d")
@@ -221,11 +221,11 @@ let test_roundtrip_api_server_error () =
 
 let test_roundtrip_api_network_error () =
   let orig =
-    Error.Api (Retry.NetworkError { message = "conn refused"; kind = Http_client.Dns_failure })
+    Error.Api (Retry.NetworkError { message = "conn refused"; kind = Http_error.Dns_failure })
   in
   let poly = Error_domain.of_core_error orig in
   (match poly with
-   | `Network_error (None, Http_client.Dns_failure, "conn refused") -> ()
+   | `Network_error (None, Http_error.Dns_failure, "conn refused") -> ()
    | _ -> Alcotest.fail "expected Network_error preserving kind");
   let back = Error_domain.to_core_error poly in
   Alcotest.(check bool) "roundtrip is exact" true (orig = back);
@@ -233,7 +233,7 @@ let test_roundtrip_api_network_error () =
     Error.Provider
       (Llm_provider.Error.NetworkError
          { provider = "openai"
-         ; kind = Http_client.Tls_error
+         ; kind = Http_error.Tls_error
          ; timeout_phase = None
          ; detail = "cert mismatch"
          })
@@ -287,10 +287,10 @@ let test_roundtrip_connect_failed () =
       (Llm_provider.Error.Connect_failed { provider = "p"; kind = Tls_error; detail = "alert" })
   in
   (match Error_domain.of_core_error api with
-   | `Connect_failed (None, Http_client.Dns_failure, "no route") -> ()
+   | `Connect_failed (None, Http_error.Dns_failure, "no route") -> ()
    | _ -> Alcotest.fail "the Retry connect failure lost its family, kind or text");
   (match Error_domain.of_core_error provider with
-   | `Connect_failed (Some "p", Http_client.Tls_error, "alert") -> ()
+   | `Connect_failed (Some "p", Http_error.Tls_error, "alert") -> ()
    | _ -> Alcotest.fail "the provider connect failure lost its family, kind or text");
   Alcotest.(check bool) "Retry family round trip is exact" true
     (Error_domain.to_core_error (Error_domain.of_core_error api) = api);
@@ -317,18 +317,18 @@ let test_roundtrip_api_timeout () =
 let test_roundtrip_api_timeout_preserves_phase () =
   let orig =
     Error.Api
-      (Retry.Timeout { message = "prefill"; phase = Some Http_client.First_token })
+      (Retry.Timeout { message = "prefill"; phase = Some Http_error.First_token })
   in
   let poly = Error_domain.of_core_error orig in
   (match poly with
-   | `Streaming_timeout (Http_client.First_token, "prefill", _) -> ()
+   | `Streaming_timeout (Http_error.First_token, "prefill", _) -> ()
    | _ -> Alcotest.fail "expected Streaming_timeout with First_token");
   let back = Error_domain.to_core_error poly in
   (* It arrived as an API error with no provider, so it goes back as one. It
      used to be handed back as a provider error named "unknown", which was the
      only way the phase survived rendering. *)
   (match back with
-   | Error.Api (Retry.Timeout { phase = Some Http_client.First_token; message = "prefill" })
+   | Error.Api (Retry.Timeout { phase = Some Http_error.First_token; message = "prefill" })
      -> ()
    | _ -> Alcotest.fail "roundtrip lost the API timeout it started as");
   (* The phase is the point: a rendered timeout that does not say which phase
@@ -343,15 +343,15 @@ let test_roundtrip_api_timeout_preserves_phase () =
 let test_roundtrip_api_timeout_preserves_non_streaming_phase () =
   let orig =
     Error.Api
-      (Retry.Timeout { message = "headers"; phase = Some Http_client.Http_operation })
+      (Retry.Timeout { message = "headers"; phase = Some Http_error.Http_operation })
   in
   let poly = Error_domain.of_core_error orig in
   (match poly with
-   | `Provider_timeout (Some Http_client.Http_operation, "headers") -> ()
+   | `Provider_timeout (Some Http_error.Http_operation, "headers") -> ()
    | _ -> Alcotest.fail "expected Provider_timeout with Http_operation phase");
   let back = Error_domain.to_core_error poly in
   match back with
-  | Error.Api (Retry.Timeout { phase = Some Http_client.Http_operation; message }) ->
+  | Error.Api (Retry.Timeout { phase = Some Http_error.Http_operation; message }) ->
     Alcotest.(check string) "message" "headers" message
   | _ -> Alcotest.fail "roundtrip lost non-streaming timeout phase"
 ;;
@@ -361,13 +361,13 @@ let test_roundtrip_provider_streaming_timeout () =
     Error.Provider
       (Llm_provider.Error.Timeout
          { provider = "openai"
-         ; timeout_phase = Some Http_client.Stream_body
+         ; timeout_phase = Some Http_error.Stream_body
          ; detail = "stream body cap"
          })
   in
   let poly = Error_domain.of_core_error orig in
   (match poly with
-   | `Streaming_timeout (Http_client.Stream_body, "stream body cap", Some "openai") ->
+   | `Streaming_timeout (Http_error.Stream_body, "stream body cap", Some "openai") ->
      ()
    | _ -> Alcotest.fail "expected Streaming_timeout carrying its provider");
   let back = Error_domain.to_core_error poly in
@@ -375,7 +375,7 @@ let test_roundtrip_provider_streaming_timeout () =
   | Error.Provider
       (Llm_provider.Error.Timeout
          { provider = "openai"
-         ; timeout_phase = Some Http_client.Stream_body
+         ; timeout_phase = Some Http_error.Stream_body
          ; detail = "stream body cap"
          })
     ->
@@ -383,13 +383,13 @@ let test_roundtrip_provider_streaming_timeout () =
       Error.Provider
         (Llm_provider.Error.Timeout
            { provider = "openai"
-           ; timeout_phase = Some Http_client.First_token
+           ; timeout_phase = Some Http_error.First_token
            ; detail = "awaiting first token"
            })
       |> Error_domain.of_core_error
     in
     (match first_token with
-     | `Streaming_timeout (Http_client.First_token, "awaiting first token", Some "openai")
+     | `Streaming_timeout (Http_error.First_token, "awaiting first token", Some "openai")
        -> ()
      | _ -> Alcotest.fail "expected First_token Streaming_timeout")
   | _ -> Alcotest.fail "roundtrip mismatch for streaming Timeout"
@@ -734,11 +734,11 @@ let test_provider_roundtrip_all_via_to_sdk () =
     ; `Server_error (500, "x")
     ; `Provider_server_error ("openai", 500, false, "fatal")
     ; `Provider_unavailable ("gemini", "offline")
-    ; `Network_error (None, Http_client.Unknown, "x")
-    ; `Network_error (Some "openai", Http_client.Dns_failure, "x")
+    ; `Network_error (None, Http_error.Unknown, "x")
+    ; `Network_error (Some "openai", Http_error.Dns_failure, "x")
     ; `Provider_timeout (None, "x")
-    ; `Streaming_timeout (Http_client.Stream_body, "x", Some "openai")
-    ; `Streaming_timeout (Http_client.Stream_body, "x", None)
+    ; `Streaming_timeout (Http_error.Stream_body, "x", Some "openai")
+    ; `Streaming_timeout (Http_error.Stream_body, "x", None)
     ; `Overloaded
     ; `Invalid_request (Llm_provider.Retry.Unknown_invalid_request, "x")
     ]

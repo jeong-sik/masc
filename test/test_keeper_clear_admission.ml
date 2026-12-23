@@ -60,13 +60,13 @@ max-context = 200000
   if prior_input_unavailable then begin
     (* Establish the actual unavailable prior-history basis before an Owner
        opens its journal; never rewrite a live writer or input capability. *)
-    let module Store = Keeper_chat_operation_store in
-    let path = Store.path_for_keeper ~keepers_runtime_dir:(Workspace.keepers_runtime_dir config)
+    let module Keeper_chat_operation_store = Keeper_chat_operation_store in
+    let path = Keeper_chat_operation_store.path_for_keeper ~keepers_runtime_dir:(Workspace.keepers_runtime_dir config)
       ~keeper_name:meta.name in
     Fs_compat.mkdir_p (Filename.dirname path);
-    let store = Store.open_or_create ~path
-      |> Result.map_error Store.error_to_string |> require_ok in
-    Store.close store |> Result.map_error Store.error_to_string |> require_ok;
+    let store = Keeper_chat_operation_store.open_or_create ~path
+      |> Result.map_error Keeper_chat_operation_store.error_to_string |> require_ok in
+    Keeper_chat_operation_store.close store |> Result.map_error Keeper_chat_operation_store.error_to_string |> require_ok;
     let db = Sqlite3.db_open ~mode:`NO_CREATE path in
     Fun.protect ~finally:(fun () ->
       check bool "close prior-history fixture" true (Sqlite3.db_close db)) (fun () ->
@@ -91,7 +91,7 @@ max-context = 200000
   if install_owner then start_owner ();
   let restart () =
     (match Keeper_owner_registry.begin_stopping_all ~base_path with
-     | Ok results -> List.iter (function Ok () -> () | Error error -> fail (Keeper_owner.error_to_string error)) results
+     | Ok results -> List.iter (function Ok () -> () | Error error -> fail (Keeper_owner_error.error_to_string error)) results
      | Error error -> fail (Keeper_owner_registry.lookup_error_to_string error));
     (match !owner_stop with
      | Some (resolve_stop,ended) -> Eio.Promise.resolve resolve_stop (); Eio.Promise.await ended
@@ -802,7 +802,7 @@ let test_partial_clear_requires_fresh_maintenance_authority () =
        |> Result.map_error Keeper_owner_registry.command_error_to_string |> require_ok in
      (match Keeper_owner_registry.commit_history_clear ~base_path:config.base_path ~keeper_name:meta.name
        ~writer:fresh ~receipt:(Option.get !old_receipt) with
-      | Error (Keeper_owner_registry.Command_rejected (Keeper_owner.Operation_rejected (Keeper_chat_operation_store.Invalid_input detail))) ->
+      | Error (Keeper_owner_registry.Command_rejected (Keeper_owner_error.Operation_rejected (Keeper_chat_operation_store.Invalid_input detail))) ->
          check string "fresh authority rejects the original receipt"
            "history clear receipt no longer belongs to its original maintenance child and trace" detail
        | Error error -> fail (Keeper_owner_registry.command_error_to_string error)
@@ -813,7 +813,7 @@ let test_partial_clear_requires_fresh_maintenance_authority () =
         wrapper refuses before the Owner's receipt/trace guard above. *)
      (match Keeper_owner_registry.commit_history_clear ~base_path:config.base_path ~keeper_name:meta.name
        ~writer:(Option.get !old_writer) ~receipt:(Option.get !old_receipt) with
-     | Error (Keeper_owner_registry.Command_rejected (Keeper_owner.Operation_rejected (Keeper_chat_operation_store.Invalid_input detail))) ->
+     | Error (Keeper_owner_registry.Command_rejected (Keeper_owner_error.Operation_rejected (Keeper_chat_operation_store.Invalid_input detail))) ->
         check string "another maintenance child cannot reuse the old authority"
           "history clear publication requires its inherited maintenance child" detail
       | Error error -> fail (Keeper_owner_registry.command_error_to_string error)

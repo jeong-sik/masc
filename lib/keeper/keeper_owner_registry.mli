@@ -14,19 +14,19 @@ type lookup_error =
   | Inventory_not_installed of string
   | Owner_not_found of string
   | Owner_unavailable of string
-  | Owner_initialization_failed of Keeper_owner.error
+  | Owner_initialization_failed of Keeper_owner_error.error
   | Inventory_stopping
 
 type command_error =
   | Command_lookup_failed of lookup_error
   | Command_lifecycle_reserved of Keeper_lifecycle_reservation.snapshot
-  | Command_rejected of Keeper_owner.error
+  | Command_rejected of Keeper_owner_error.error
 
 exception Install_failed of install_error
 
 val install_from_store
   :  sw:Eio.Switch.t
-  -> operation_runner:Keeper_owner.operation_runner option
+  -> operation_runner:Keeper_operation_runner.operation_runner option
   -> Workspace.config
   -> (int, install_error) result
 (** Load each valid persisted Keeper independently and start exactly one owner
@@ -65,7 +65,7 @@ val clear_unavailable
 val complete_restart_settlements :
   base_path:string ->
   journal_terminal:(keeper_name:string -> session_root:string ->
-    Keeper_chat_operation_store.restart_native_call ->
+    Keeper_chat_operation_settlement.restart_native_call ->
     (Agent_core.Agent.execution_terminal_disposition option, string) result) ->
   (int, install_error) result
 (** Retain the canonical reader for this BasePath pool's lifetime and snapshot
@@ -82,7 +82,7 @@ val complete_restart_settlements :
 val operation_projection
   :  base_path:string
   -> keeper_name:string
-  -> (Keeper_owner.operation_projection, lookup_error) result
+  -> (Keeper_operation_inventory.operation_projection, lookup_error) result
 (** Lock-free immutable operation inventory for routine read models. *)
 
 val wake_operation_drain
@@ -95,7 +95,7 @@ val run_autonomous_turn
   :  base_path:string
   -> keeper_name:string
   -> (unit -> 'a)
-  -> ([ `Ran of 'a | `Busy of Keeper_owner.autonomous_block | `Interrupted ], command_error) result
+  -> ([ `Ran of 'a | `Busy of Keeper_turn_slot.autonomous_block | `Interrupted ], command_error) result
 (** Request one autonomous turn from the Keeper's Owner
     ({!Keeper_owner.run_autonomous_turn}). *)
 
@@ -104,7 +104,7 @@ val run_maintenance_if_idle
   -> base_path:string
   -> keeper_name:string
   -> (unit -> 'a)
-  -> ([ `Ran of 'a | `Busy of Keeper_owner.autonomous_block ], command_error) result
+  -> ([ `Ran of 'a | `Busy of Keeper_turn_slot.autonomous_block ], command_error) result
 (** Submit one exclusive maintenance attempt to the Keeper's Owner mailbox.
     [defer_to_chat] reserves priority for queued/running chat; default false
     preserves explicit maintenance transactions. *)
@@ -118,26 +118,26 @@ val begin_shutdown
   :  base_path:string
   -> keeper_name:string
   -> operation_id:Keeper_shutdown_types.Operation_id.t
-  -> (Keeper_owner.begin_shutdown_result, command_error) result
+  -> (Keeper_turn_slot.begin_shutdown_result, command_error) result
 
 val rollback_shutdown
   :  base_path:string
   -> keeper_name:string
   -> operation_id:Keeper_shutdown_types.Operation_id.t
-  -> (Keeper_owner.rollback_shutdown_result, command_error) result
+  -> (Keeper_turn_slot.rollback_shutdown_result, command_error) result
 
 val restore_shutdown
   :  base_path:string
   -> keeper_name:string
   -> operation_id:Keeper_shutdown_types.Operation_id.t
-  -> (Keeper_owner.restore_shutdown_result, command_error) result
+  -> (Keeper_turn_slot.restore_shutdown_result, command_error) result
 
 val transition_shutdown
   :  base_path:string
   -> keeper_name:string
   -> from_operation_id:Keeper_shutdown_types.Operation_id.t
   -> to_operation_id:Keeper_shutdown_types.Operation_id.t option
-  -> (Keeper_owner.transition_shutdown_result, command_error) result
+  -> (Keeper_turn_slot.transition_shutdown_result, command_error) result
 (** Hand admission from [from_operation_id] to [to_operation_id] in both the
     Owner and the intake fence. [Shutdown_transition_reserved_by_other] means
     both records name that other operation. When the two disagree, or the
@@ -287,10 +287,10 @@ val defer_direct_checkpoint : base_path:string -> keeper_name:string -> operatio
   receipt_waits:Keeper_semantic_execution.receipt_obligation list -> (Keeper_owner.Chat_operation.t, command_error) result
 val receipt_arrived : base_path:string -> keeper_name:string -> request_id:string ->
   resolution:Keeper_semantic_execution.receipt_resolution ->
-  (Keeper_chat_operation_store.receipt_resolution_outcome, command_error) result
+  (Keeper_chat_receipts.receipt_resolution_outcome, command_error) result
 val settle_lost_receipt : base_path:string -> keeper_name:string -> request_id:string ->
   retain:(unit -> (unit, string) result) ->
-  (Keeper_chat_operation_store.receipt_resolution_outcome, command_error) result
+  (Keeper_chat_receipts.receipt_resolution_outcome, command_error) result
 (** See {!Keeper_owner.settle_lost_receipt}. *)
 type input_response_error =
   | Response_owner_lookup_failed of lookup_error
@@ -301,7 +301,7 @@ val input_response_error_to_string : input_response_error -> string
 val respond_direct_input_wait : base_path:string -> keeper_name:string -> net:Eio_context.eio_net ->
   operation_id:Keeper_chat_operation.Operation_id.t -> observed:Keeper_semantic_execution.input_wait ->
   response:Agent_core.Hooks.elicitation_response ->
-  ([ `Accepted | `Busy of Keeper_owner.autonomous_block ], input_response_error) result
+  ([ `Accepted | `Busy of Keeper_turn_slot.autonomous_block ], input_response_error) result
 (** Explicit response under an exclusive original Owner maintenance child. Busy
     means no response effects began. Acceptance consumes the exact wait/input
     witness and enables only the original operation continuation. Partial file
@@ -341,9 +341,9 @@ val begin_direct_input_restart : base_path:string -> keeper_name:string ->
 
 val pause_observed_turn : base_path:string -> keeper_name:string ->
   interrupt_token:Keeper_interrupt_token.t ->
-  (Keeper_owner.pause_result * string, command_error) result
+  (Keeper_turn_slot.pause_result * string, command_error) result
 val pause_running_operation : ?expected_control_token:string -> base_path:string -> keeper_name:string ->
-  Keeper_chat_operation.Operation_id.t -> (Keeper_owner.pause_result * string, command_error) result
+  Keeper_chat_operation.Operation_id.t -> (Keeper_turn_slot.pause_result * string, command_error) result
 
 val stop_matching_operations
   :  base_path:string
@@ -359,17 +359,17 @@ val run_next_operation : ?priority_predecessors:Keeper_chat_operation.Operation_
   operation_id:Keeper_chat_operation.Operation_id.t ->
   interrupt_token:Keeper_interrupt_token.t option ->
   unit ->
-  (Keeper_owner.run_next_result, command_error) result
+  (Keeper_turn_slot.run_next_result, command_error) result
 
 type interactive_target =
   | Observed_turn_token of Keeper_interrupt_token.t
   | Direct_operation_id of Keeper_owner.Chat_operation.Operation_id.t
-val submit_interactive_operation : base_path:string -> keeper_name:string -> operation_id:Keeper_owner.Chat_operation.Operation_id.t -> source:Yojson.Safe.t -> input:Yojson.Safe.t -> control_token:string -> target:interactive_target option -> (Keeper_owner.operation_acceptance * Keeper_owner.interactive_receipt, command_error) result
+val submit_interactive_operation : base_path:string -> keeper_name:string -> operation_id:Keeper_owner.Chat_operation.Operation_id.t -> source:Yojson.Safe.t -> input:Yojson.Safe.t -> control_token:string -> target:interactive_target option -> (Keeper_operation_inventory.operation_acceptance * Keeper_turn_slot.interactive_receipt, command_error) result
 
 val submit_connector_operation :
   base_path:string -> keeper_name:string -> operation_id:Keeper_chat_operation.Operation_id.t ->
   source:Yojson.Safe.t -> input:Yojson.Safe.t -> offer:Keeper_fork_admission.offer option ->
-  (Keeper_owner.connector_acceptance, command_error) result
+  (Keeper_operation_inventory.connector_acceptance, command_error) result
 
 val submit_operation
   :  base_path:string
@@ -377,7 +377,7 @@ val submit_operation
   -> operation_id:Keeper_chat_operation.Operation_id.t
   -> source:Yojson.Safe.t
   -> input:Yojson.Safe.t
-  -> (Keeper_owner.operation_acceptance, command_error) result
+  -> (Keeper_operation_inventory.operation_acceptance, command_error) result
 
 val list_queued_operations
   :  base_path:string
@@ -410,7 +410,7 @@ val all_projections
   -> (Keeper_owner_reducer.projection list, lookup_error) result
 (** Lock-free fleet projection. *)
 
-val turns_in_flight : base_path:string -> Keeper_owner.turn_in_flight list option
+val turns_in_flight : base_path:string -> Keeper_turn_slot.turn_in_flight list option
 (** The turn each installed Owner runs now, one entry per running turn, read
     from each Owner's published slot without waiting on the Owner. A stopping
     inventory is still read. [None] when no inventory is installed for
@@ -418,7 +418,7 @@ val turns_in_flight : base_path:string -> Keeper_owner.turn_in_flight list optio
 
 val begin_stopping_all
   :  base_path:string
-  -> ((unit, Keeper_owner.error) result list, lookup_error) result
+  -> ((unit, Keeper_owner_error.error) result list, lookup_error) result
 (** Fence the BasePath inventory, concurrently stop every Owner, and return
     after each active child has joined its terminal persistence attempt. The
     fence refuses every lookup except the native call receipt commands above. *)
@@ -486,7 +486,7 @@ val reconcile_direct_gate_binding : base_path:string -> keeper_name:string -> op
 
 val direct_preparation_wait : base_path:string -> keeper_name:string ->
   operation_id:Keeper_chat_operation.Operation_id.t ->
-  (Keeper_chat_operation_store.preparation_wait_observation option,command_error) result
+  (Keeper_chat_preparation_wait.preparation_wait_observation option,command_error) result
 val wait_direct_preparation : base_path:string -> keeper_name:string ->
   operation_id:Keeper_chat_operation.Operation_id.t -> execution_digest:string ->
   observed:Keeper_semantic_execution.gate_checkpoint -> failure:Agent_core.Error.t ->

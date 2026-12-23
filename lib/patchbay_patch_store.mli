@@ -44,7 +44,7 @@ val group_members_now :
   Patchbay_first_class.slug ->
   string list
 (** Applied to [~config ~config_root], reads the groups' rosters once
-    ({!Patchbay_runtime.load_group_members}). The function it returns names
+    ({!Patchbay_group_rosters.load_group_members}). The function it returns names
     the Keepers of a group by those rosters, and [[]] for a group with no
     roster. *)
 

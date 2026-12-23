@@ -91,12 +91,12 @@ let group context ~name content =
     |> Result.map_error Keeper_group_config.read_error_to_string
   in
   let coming, missing =
-    Graphql_patchbay.unknown_group_identities group.required_identities
+    Graphql_patchbay_groups.unknown_group_identities group.required_identities
     |> List.partition (fun service ->
       in_file context Item.Identity_overrides (service ^ toml_suffix))
   in
   match missing, coming with
-  | _ :: _, _ -> Error (Graphql_patchbay.unknown_group_identities_message missing)
+  | _ :: _, _ -> Error (Graphql_patchbay_groups.unknown_group_identities_message missing)
   | [], [] -> Ok { arrival; notes = [] }
   | [], _ :: _ -> Ok { arrival; notes = [ Needs_services coming ] }
 ;;

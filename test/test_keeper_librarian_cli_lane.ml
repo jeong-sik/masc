@@ -113,7 +113,7 @@ let test_execution_failure_names_cli_slot_once () =
   in
   check_once
     (Masc.Fusion_official_client.Codex_failure
-       (Runtime_codex_app_server.Invalid_config "synthetic failure"));
+       (Runtime_codex_error.Invalid_config "synthetic failure"));
   check_once
     (Masc.Fusion_official_client.Setup_failure "synthetic failure")
 ;;
@@ -611,16 +611,17 @@ let test_incomplete_reply_exposes_typed_body_deadline () =
   with_eio @@ fun ~sw ~net ~clock ~base_path:_ ->
   let first = Fixture.start_server ~sw ~net ~clock
     (Fixture.Incomplete_reply {|{"choices":[|}) in
-  let module Http = Agent_core.Llm_provider.Http_client in
-  let result = Http.post_sync_once_with_evidence ~net ~clock
+  let module Http_error = Agent_core.Llm_provider.Http_error in
+  let module Http_client = Agent_core.Llm_provider.Http_client in
+  let result = Http_client.post_sync_once_with_evidence ~net ~clock
     ~connect_timeout_s:Fixture.fixture_post_connect_timeout_seconds
     ~body_timeout_s:1.0
     ~url:(first.base_url ^ "/v1/chat/completions")
     ~headers:[ "content-type", "application/json" ] ~body:"{}" () in
   check int "typed transport control sent one POST" 1 (Fixture.post_count first);
   match result with
-  | Error (Http.Response_received_error
-             { status = 200; error = Http.TimeoutError { phase = Http.Wall_clock; _ } }) -> ()
+  | Error (Http_client.Response_received_error
+             { status = 200; error = Http_error.TimeoutError { phase = Http_error.Wall_clock; _ } }) -> ()
   | Ok _ | Error _ -> fail "expected HTTP200 headers followed by typed total body deadline"
 ;;
 

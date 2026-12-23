@@ -253,7 +253,7 @@ let keeper_failure_cause reason = fst (Keeper_status_bridge.failure_observation 
    MASC's own floor or cap, fixed when the rest was noted, so the time does
    not move between reads. *)
 let runtime_path_rest ~keeper_name ~now assignment_id =
-  Keeper_turn_driver.assignment_walk_rest ~keeper_name
+  Keeper_walk_rest.assignment_walk_rest ~keeper_name
     ~spill:(Runtime.spill_of_keeper ~keeper_name) ~now assignment_id
 
 let runtime_path_rest_json ~keeper_name ~now assignment_id =
@@ -275,7 +275,7 @@ type keeper_list_row_shape =
    is that owner's reading. *)
 type keeper_row_request =
   | List_row of keeper_list_row_shape
-  | Delegate_candidate of Keeper_turn_driver.walk_rest
+  | Delegate_candidate of Keeper_walk_rest.walk_rest
 
 type effective_reading =
   | Effective_absent
@@ -576,7 +576,7 @@ let delegate_roster config keeper_name =
          | `Missing | `Unavailable _ -> None
          | `Lane lane ->
            let rest =
-             Keeper_turn_driver.resolved_lane_walk_rest ~keeper_name
+             Keeper_walk_rest.resolved_lane_walk_rest ~keeper_name
                ~spill:Runtime.Operator_keeper_spill ~now:(Time_compat.now ()) lane
            in
            Option.bind rest (fun rest ->
@@ -784,7 +784,7 @@ let operation_id_of_invocation_ref invocation_ref =
      to the caller. The recipient records the request as an agent session
      under that name, neither the operator's nor a Keeper's: the Agent
      surface without a sender Keeper says so
-     ([Server_routes_http_keeper_stream.request_sender_of_source]). *)
+     ([Server_keeper_chat_request.request_sender_of_source]). *)
 type submitter =
   | Own_turn of Keeper_dispatch_ref.Turn_caller.t
   | Named_caller of string
@@ -916,7 +916,7 @@ let target_turn_age_fields ~now ~base_path ~keeper_name =
 
 let tool_result_of_operation_acceptance
       ?(extra = [])
-      (acceptance : Keeper_owner.operation_acceptance)
+      (acceptance : Keeper_operation_inventory.operation_acceptance)
   =
   tool_result_ok_data
     (`Assoc
@@ -1108,8 +1108,8 @@ let operation_reference_arg args =
 let owner_command_error_data error =
   let class_ =
     match error with
-    | Keeper_owner_registry.Command_rejected (Keeper_owner.Operation_rejected error) ->
-      if Keeper_owner.operation_error_kind error = Keeper_owner.Operation_not_queued
+    | Keeper_owner_registry.Command_rejected (Keeper_owner_error.Operation_rejected error) ->
+      if Keeper_owner_error.operation_error_kind error = Keeper_owner_error.Operation_not_queued
       then Tool_result.Workflow_rejection
       else Tool_result.Runtime_failure
     | Command_rejected

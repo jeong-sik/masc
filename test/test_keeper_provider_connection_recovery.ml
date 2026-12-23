@@ -1,14 +1,16 @@
 open Alcotest
 
-module Recovery = Masc.Keeper_turn_driver_try_provider
-module Http = Llm_provider.Http_client
+module Keeper_turn_driver_try_provider = Masc.Keeper_turn_driver_try_provider
+module Http_error = Llm_provider.Http_error
+module Http_connection = Llm_provider.Http_connection
+module Http_client = Llm_provider.Http_client
 
 let network kind = Agent_core.Error.Api (Agent_core.Retry.NetworkError {kind; message="fixture"})
 
 let test_lost_connection_reconnects () =
   List.iter (fun kind ->
     let observed = ref [] in
-    let result = Recovery.connection_recovery_sequence
+    let result = Keeper_turn_driver_try_provider.connection_recovery_sequence
       ~same_run_retry_authorized:(fun () -> true)
       ~attempt:(fun () -> Error (network kind), None, "failed")
       ~on_reconnect:(fun value -> observed := value :: !observed)
@@ -16,12 +18,12 @@ let test_lost_connection_reconnects () =
     check bool "fresh response, checkpoint and usage survive" true
       (result = (Ok "done", Some "fresh checkpoint", "fresh usage"));
     check bool "the exact transport cause is observed" true (!observed = [kind]))
-    [Http.Connection_reset; End_of_file; Timeout; Unreachable]
+    [Http_error.Connection_reset; End_of_file; Timeout; Unreachable]
 ;;
 
 let test_progress_fences_reconnect () =
-  let failed = Error (network Http.End_of_file), Some "saved progress", "usage" in
-  let result = Recovery.connection_recovery_sequence
+  let failed = Error (network Http_error.End_of_file), Some "saved progress", "usage" in
+  let result = Keeper_turn_driver_try_provider.connection_recovery_sequence
     ~same_run_retry_authorized:(fun () -> false)
     ~attempt:(fun () -> failed)
     ~on_reconnect:(fun _ -> fail "progress cannot reconnect")
@@ -31,11 +33,11 @@ let test_progress_fences_reconnect () =
 
 let test_non_connection_failures_remain () =
   let errors = List.map network
-    [Http.Connection_refused; Dns_failure; Tls_error; Local_resource_exhaustion; Unknown]
+    [Http_error.Connection_refused; Dns_failure; Tls_error; Local_resource_exhaustion; Unknown]
     @ [Agent_core.Error.Config (Agent_core.Error.InvalidConfig {field="fixture"; detail="fixture"})] in
   List.iter (fun error ->
     let failed = Error error, None, () in
-    let result = Recovery.connection_recovery_sequence
+    let result = Keeper_turn_driver_try_provider.connection_recovery_sequence
       ~same_run_retry_authorized:(fun () -> fail "not a lost connection")
       ~attempt:(fun () -> failed)
       ~on_reconnect:(fun _ -> fail "not a lost connection")
@@ -52,21 +54,21 @@ let connect_failed kind =
 let test_connect_failed_does_not_reconnect () =
   List.iter (fun kind ->
     let failed = Error (connect_failed kind), None, () in
-    let result = Recovery.connection_recovery_sequence
+    let result = Keeper_turn_driver_try_provider.connection_recovery_sequence
       ~same_run_retry_authorized:(fun () -> fail "a connection that never opened")
       ~attempt:(fun () -> failed)
       ~on_reconnect:(fun _ -> fail "a connection that never opened")
       ~reconnect:(fun () -> fail "a connection that never opened") () in
     check bool "the connect failure is returned unchanged" true (result == failed))
-    [Http.End_of_file; Connection_reset; Tls_error; Connection_refused]
+    [Http_error.End_of_file; Connection_reset; Tls_error; Connection_refused]
 ;;
 
 let test_fresh_failure_is_not_replayed () =
   let reconnects = ref 0 in
-  let fresh_failure = Error (network Http.Connection_reset), Some "fresh state", "usage" in
-  let result = Recovery.connection_recovery_sequence
+  let fresh_failure = Error (network Http_error.Connection_reset), Some "fresh state", "usage" in
+  let result = Keeper_turn_driver_try_provider.connection_recovery_sequence
     ~same_run_retry_authorized:(fun () -> true)
-    ~attempt:(fun () -> Error (network Http.End_of_file), None, "old usage")
+    ~attempt:(fun () -> Error (network Http_error.End_of_file), None, "old usage")
     ~on_reconnect:(fun _ -> incr reconnects)
     ~reconnect:(fun () -> fresh_failure) () in
   check int "one transport transition, without another loop" 1 !reconnects;
@@ -75,8 +77,8 @@ let test_fresh_failure_is_not_replayed () =
 
 let test_progress_during_request_revokes_reconnect () =
   let authorized = ref true in
-  let failed = Error (network Http.End_of_file), None, () in
-  let result = Recovery.connection_recovery_sequence
+  let failed = Error (network Http_error.End_of_file), None, () in
+  let result = Keeper_turn_driver_try_provider.connection_recovery_sequence
     ~same_run_retry_authorized:(fun () -> !authorized)
     ~attempt:(fun () -> authorized := false; failed)
     ~on_reconnect:(fun _ -> fail "stream/checkpoint progress already revoked recovery")
@@ -164,12 +166,12 @@ let leave_idle_connections ~sw ~net ~mono_clock ~base_url =
   | None -> fail "the cache was installed on this domain"
   | Some cache ->
     let get () =
-      match Http.get_sync ~cache ~sw ~net ~url:(base_url ^ "/idle") ~headers:[] () with
+      match Http_client.get_sync ~cache ~sw ~net ~url:(base_url ^ "/idle") ~headers:[] () with
       | Ok _ -> ()
       | Error _ -> fail "the request that leaves an idle connection failed"
     in
     Eio.Fiber.both get get;
-    check int "idle connections" 2 (Http.cache_stats cache).total_idle
+    check int "idle connections" 2 (Http_connection.cache_stats cache).total_idle
 ;;
 
 (* A Keeper's first model request, through the HTTP client. The provider sends
@@ -255,7 +257,7 @@ streaming = true
       Masc.Keeper_turn_driver.run_named
         ~input_source:(Masc.Keeper_request_source.Keeper_history { trace_id = "connection-recovery" })
         ~raw_trace:None
-        ~walk_owner:Masc.Keeper_turn_driver.One_shot_walk
+        ~walk_owner:Masc.Keeper_walk_owner.One_shot_walk
         ~system_prompt:"Answer once."
         ~runtime_id:"loopback.sample-model"
         ~keeper_name:"connection-recovery"

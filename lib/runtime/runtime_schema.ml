@@ -133,7 +133,7 @@ let responses_truncation_of_string =
   Llm_provider.Provider_config.responses_truncation_of_string
 ;;
 
-type acp_driver = Runtime_acp_client.driver =
+type acp_driver = Runtime_acp_protocol.driver =
   | Antigravity
   | Kimi_code
   | Mistral_vibe
@@ -148,7 +148,7 @@ type acp_options =
   ; skills_dirs : string list
   ; effort : Llm_provider.Reasoning_effort.t option
   ; mode : string option
-  ; contributor_mode : Runtime_acp_client.contributor_mode
+  ; contributor_mode : Runtime_acp_protocol.contributor_mode
   }
 [@@deriving show, eq]
 

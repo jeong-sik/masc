@@ -27,7 +27,7 @@ Vibe 는 묻지 않고 실행하는 호출이 있다. 그래서 `none` 인 Keepe
 
 ### 1.1 수준이 Vibe 에 닿지 않는다
 
-- `Runtime_acp_client.build_argv` 의 `Mistral_vibe` 갈래는 `cli_path :: base_args` 다.
+- `Runtime_acp_host_command.build_argv` 의 `Mistral_vibe` 갈래는 `cli_path :: base_args` 다.
 - `build_environment` 는 driver profile 의 고정값만 더한다. Vibe 의 고정값은 비어 있다(`env_set = []`).
 - MASC 는 허락 요청에만 수준을 적용한다(`permission_policy_of_posture`, `should_allow_tool_call`).
 - Vibe 는 내장 도구 호출을 자기 판정기로 먼저 정한다. 허용 명령 목록 같은 규칙이 호출마다 적용된다(3.1.5 `vibe/app_server/_runtime.py` 의 `_rust_tool_modes` 설명). 판정기가 허락한 호출은 클라이언트에 묻지 않는다.

@@ -189,7 +189,7 @@ let test_configured_effort model () =
             ~messages:[Provider.Types.user_msg "Weather?"] ~tools:[]) in
       match serialized with
       | Ok artifact -> Yojson.Safe.from_string artifact.body
-      | Error (Provider.Http_client.AcceptRejected {reason}) -> fail reason
+      | Error (Provider.Http_error.AcceptRejected {reason}) -> fail reason
       | Error _ -> fail "Kimi Coding request serialization failed" in
     let default = provider_config model in
     let check_effort label expected body =
@@ -233,12 +233,12 @@ let request_effort label config =
   match admitted_request config with
   | Ok artifact ->
     Yojson.Safe.from_string artifact.body |> J.member "reasoning_effort" |> J.to_string_option
-  | Error (Provider.Http_client.AcceptRejected {reason}) -> failf "%s was refused: %s" label reason
+  | Error (Provider.Http_error.AcceptRejected {reason}) -> failf "%s was refused: %s" label reason
   | Error _ -> failf "%s: Kimi Coding request serialization failed" label
 
 let refused_in_admission label config =
   match admitted_request config with
-  | Error (Provider.Http_client.AcceptRejected _) -> ()
+  | Error (Provider.Http_error.AcceptRejected _) -> ()
   | Ok _ -> failf "%s was admitted" label
   | Error _ -> failf "%s failed outside admission" label
 

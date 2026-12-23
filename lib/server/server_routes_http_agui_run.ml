@@ -3,7 +3,11 @@
    the run reads the client's last user message and answers with
    MESSAGES_SNAPSHOT built from the transcript rows. *)
 
-module Stream = Server_routes_http_keeper_stream
+module Server_keeper_chat_live_sinks = Server_keeper_chat_live_sinks
+module Server_keeper_chat_request = Server_keeper_chat_request
+module Server_keeper_chat_operation_input = Server_keeper_chat_operation_input
+module Server_keeper_chat_operation_runner = Server_keeper_chat_operation_runner
+module Server_routes_http_keeper_stream = Server_routes_http_keeper_stream
 module Wire = Keeper_chat_wire.Keeper_chat_wire_t
 
 let path_prefix = "/api/v1/ag-ui/keepers/"
@@ -25,7 +29,7 @@ let keeper_of_path path =
 
 type item =
   | Live of Ag_ui.event
-  | Run_end of Stream.run_close
+  | Run_end of Server_keeper_chat_operation_runner.run_close
 
 type mode =
   | Live_frames
@@ -209,7 +213,7 @@ let error_json message = `Assoc [ "error", `Assoc [ "message", `String message ]
 let respond_sse ~sw ~clock ?idle request reqd =
   Server_sse_response.respond ~sw ~clock
     ~stalled_after_s:Server_mcp_transport_http_headers.sse_stalled_after_s ?idle reqd
-    (Httpun.Response.create ~headers:(Stream.keeper_chat_stream_request_headers request) `OK)
+    (Httpun.Response.create ~headers:(Server_routes_http_keeper_stream.keeper_chat_stream_request_headers request) `OK)
 ;;
 
 (* [sw] lives as long as the server, so a failure of one response is logged
@@ -253,7 +257,7 @@ let close_without_turn ~sw ~clock ~state ~keeper_name ~run_id ~notice request re
 let operation_source ~thread_id ~(principal : Authz_types.Principal.t) ~person =
   let open Result.Syntax in
   let* continuation_channel = Keeper_continuation_channel.dashboard ~thread_id in
-  Stream.source_encoder_of_person person
+  Server_keeper_chat_operation_input.source_encoder_of_person person
     ~submitted_by:(Auth_gate.actor_of_principal principal) ~thread_id ~continuation_channel
     ~surface:(Surface_ref.Dashboard { session_id = None })
     ~channel:"" ~channel_user_id:"" ~channel_user_name:"" ~channel_workspace_id:""
@@ -270,14 +274,14 @@ let submit ~state ~base_path ~keeper_name ~thread_id ~principal ~pat_binding ~op
     ~text =
   let open Result.Syntax in
   let* person =
-    Stream.dashboard_person ~keeper_name ~principal ~pat_binding Stream.Route_speaker
+    Server_keeper_chat_operation_input.dashboard_person ~keeper_name ~principal ~pat_binding Server_keeper_chat_request.Route_speaker
     |> Result.map_error (fun refusal -> `Caller refusal)
   in
   let* source =
     operation_source ~thread_id ~principal ~person
     |> Result.map_error (fun detail -> `Input detail)
   in
-  let* () = Stream.admit_to_unstarted_keeper ~state ~base_path ~keeper_name operation_id in
+  let* () = Server_routes_http_keeper_stream.admit_to_unstarted_keeper ~state ~base_path ~keeper_name operation_id in
   Keeper_owner_registry.submit_operation ~base_path ~keeper_name ~operation_id ~source
     ~input:(operation_input ~text)
   |> Result.map_error (fun error -> `Owner error)
@@ -425,7 +429,7 @@ let public_error_frame ~keeper_name ~incident_id kind ~detail =
 
 let refusal_frame ~keeper_name ~operation_id = function
   | (`Input _ | `Owner _ | `Caller _ | `Not_started) as refusal ->
-    Stream.submit_refusal_frame ~keeper_name ~operation_id refusal
+    Server_routes_http_keeper_stream.submit_refusal_frame ~keeper_name ~operation_id refusal
   | `Gone ->
     public_error_frame ~keeper_name ~incident_id:operation_id Unknown_operation
       ~detail:"the operation the message names is no longer held"
@@ -450,7 +454,7 @@ type turn =
    its live frames. An operation already there sends the snapshot and end
    now when it settled, or once it settles (RFC D3 「이벤트 순서」). *)
 let serve_accepted ~response ~queue ~base_path ~keeper_name ~thread_id turn
-    (acceptance : Keeper_owner.operation_acceptance) =
+    (acceptance : Keeper_operation_inventory.operation_acceptance) =
   let operation = acceptance.operation in
   let operation_key = Keeper_chat_operation.Operation_id.to_string turn.operation_id in
   let rows () =
@@ -461,7 +465,7 @@ let serve_accepted ~response ~queue ~base_path ~keeper_name ~thread_id turn
     Ag_ui.run_started ~thread_id ~run_id:turn.run_id
       ~acceptance:
         { operation_id = operation_key
-        ; state = Stream.operation_run_state operation.state
+        ; state = Server_routes_http_keeper_stream.operation_run_state operation.state
         ; queued_count = acceptance.queued_count
         ; interactive = None
         }
@@ -483,7 +487,7 @@ let serve_accepted ~response ~queue ~base_path ~keeper_name ~thread_id turn
          dropped connection does: the operation goes on, and the client gets
          its end by sending the message again (RFC D3 「못 하는 것」). *)
       Log.Keeper.warn ~keeper_name "agui run stream closed operation=%s: the client was %d events behind"
-        operation_key Stream.keeper_chat_max_queued_events
+        operation_key Server_routes_http_keeper_stream.keeper_chat_max_queued_events
   in
   let opened events =
     match Server_sse_response.send response (sse events) with
@@ -493,7 +497,7 @@ let serve_accepted ~response ~queue ~base_path ~keeper_name ~thread_id turn
   match acceptance.existing with
   | false -> if opened (head @ rows ()) then pump Live_frames
   | true ->
-    (match Stream.operation_run_close ~base_path ~keeper_name operation with
+    (match Server_keeper_chat_operation_runner.operation_run_close ~base_path ~keeper_name operation with
      | Some { run_end; item_ends = _ } ->
        send_all response (head @ rows () @ [ Ag_ui.with_run_id ~run_id:turn.run_id run_end ])
      | None -> if opened head then pump (Settled_rows rows))
@@ -505,23 +509,23 @@ let stream_turn ~sw ~clock ~state ~principal ~pat_binding ~keeper_name ~joining 
   let thread_id = Ag_ui.keeper_thread_id keeper_name in
   let operation_key = Keeper_chat_operation.Operation_id.to_string turn.operation_id in
   let queue =
-    Server_sse_pump.Queue.create ~max_queued_events:Stream.keeper_chat_max_queued_events
+    Server_sse_pump.Queue.create ~max_queued_events:Server_routes_http_keeper_stream.keeper_chat_max_queued_events
   in
   let response =
     respond_sse ~sw ~clock request reqd
       ~idle:(fun () ->
-        Stream.keeper_chat_idle
+        Server_routes_http_keeper_stream.keeper_chat_idle
           ~operation:(fun () ->
-            Stream.read_operation ~base_path ~keeper_name ~operation_id:operation_key
+            Server_routes_http_keeper_stream.read_operation ~base_path ~keeper_name ~operation_id:operation_key
               turn.operation_id)
-          ~run_close:(Stream.operation_run_close ~base_path ~keeper_name)
+          ~run_close:(Server_keeper_chat_operation_runner.operation_run_close ~base_path ~keeper_name)
           ~queue_run_end:(fun close -> Server_sse_pump.Queue.push queue (Run_end close)))
   in
   fork_response ~sw ~keeper_name ~run_id:turn.run_id response (fun stream_sw ->
     (* Registered before the submit, so every event of a new operation reaches
        this response. *)
     let unregister =
-      Stream.register_operation_live_sink ~base_path ~keeper_name ~operation_id:operation_key
+      Server_keeper_chat_live_sinks.register_operation_live_sink ~base_path ~keeper_name ~operation_id:operation_key
         (fun ~position:_ event -> Server_sse_pump.Queue.push queue (Live event))
     in
     Eio.Switch.on_release stream_sw unregister;
@@ -577,7 +581,7 @@ let handle ~sw ~clock ~principal ~pat_binding state request reqd =
               (match resolve ~base_path ~keeper_name ~client_operation_id ~message_id ~text with
                | Error (`Owner error) ->
                  refuse
-                   (Stream.submit_refusal_frame ~keeper_name ~operation_id:client_key
+                   (Server_routes_http_keeper_stream.submit_refusal_frame ~keeper_name ~operation_id:client_key
                       (`Owner error))
                | Error (`Store detail) ->
                  refuse
@@ -608,7 +612,7 @@ let handle ~sw ~clock ~principal ~pat_binding state request reqd =
 module For_testing = struct
   type nonrec item = item =
     | Live of Ag_ui.event
-    | Run_end of Stream.run_close
+    | Run_end of Server_keeper_chat_operation_runner.run_close
 
   type nonrec mode = mode =
     | Live_frames

@@ -3,7 +3,7 @@
     keeper-context-window-in-tokens §10.4, §13.4, §13.6).
 
     Where a request starts is chosen in one place,
-    {!Keeper_turn_driver_try_provider.choose_range_start}: where the
+    {!Keeper_carried_range.choose_range_start}: where the
     Keeper's Memory writer has read to in this history ({!Covered}), else a
     seed this history still holds, else where the last completed turn on
     this history ended ({!Turn_start}). The read end yields to a later start
@@ -80,7 +80,7 @@ type seed =
   }
 
 (** Where a request with no absorbed point and no seed starts (RFC
-    keeper-context-window-in-tokens §13.4), as {!Keeper_turn_driver_try_provider.turn_start}
+    keeper-context-window-in-tokens §13.4), as {!Keeper_attempt_context.turn_start}
     reads it from the keeper's turn log and checks it against the history in
     hand. *)
 type turn_start =
@@ -110,7 +110,7 @@ type origin =
           end (RFC librarian-lifecycle §4.10, rule 2): the newest
           response-observed turn record, or a front this turn held after a
           size refusal or the size signal. Which of the two a request took
-          is its {!Keeper_turn_driver_try_provider.range_start}. *)
+          is its {!Keeper_carried_range.range_start}. *)
   | Covered of { end_atom : int }
       (** Where the Keeper's Memory writer has read to in this history
           (RFC librarian-call-only-proposes §11.1): the atoms before

@@ -142,9 +142,9 @@ let restore_admission ~config ~ownerless_policy ~keeper_name ~operation_id =
       ~keeper_name
       ~operation_id
   with
-  | Ok Keeper_owner.Shutdown_restored
-  | Ok Keeper_owner.Shutdown_already_restored -> Ok ()
-  | Ok (Keeper_owner.Shutdown_restore_conflict existing) ->
+  | Ok Keeper_turn_slot.Shutdown_restored
+  | Ok Keeper_turn_slot.Shutdown_already_restored -> Ok ()
+  | Ok (Keeper_turn_slot.Shutdown_restore_conflict existing) ->
     Error
       (Printf.sprintf
          "shutdown admission restore conflict: keeper=%s durable=%s existing=%s"
@@ -1019,11 +1019,11 @@ let recover_claimed
            ~from_operation_id:operation.operation_id
            ~to_operation_id:successor_operation_id
        with
-       | Ok Keeper_owner.Shutdown_transition_applied
-       | Ok Keeper_owner.Shutdown_transition_already_applied ->
+       | Ok Keeper_turn_slot.Shutdown_transition_applied
+       | Ok Keeper_turn_slot.Shutdown_transition_already_applied ->
          reclaim_settled_record ~config recovered;
          Ok recovered
-       | Ok (Keeper_owner.Shutdown_transition_reserved_by_other existing) ->
+       | Ok (Keeper_turn_slot.Shutdown_transition_reserved_by_other existing) ->
          if abandoned_boot_replay recovered
          then (
            (* The admission reservation belongs to a later operation; this

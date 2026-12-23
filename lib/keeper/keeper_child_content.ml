@@ -16,7 +16,7 @@ type attribution =
   | Parent_input_refused of Binding.rejection
 type view =
   { origin : origin; observation_id : string; envelope_uuid : string; ordinal : int
-  ; channel : Runtime_claude_code.content_channel; parent_tool_use_id : string
+  ; channel : Runtime_claude_stream_event.content_channel; parent_tool_use_id : string
   ; parent_occurrence : parent_occurrence option; message_id : string option
   ; model : string; text : string; attribution : attribution }
 type error = Invalid_view of string | Malformed_json of string
@@ -118,7 +118,7 @@ let to_json value =
     "invocation",obj ["receiver_generation",str invocation.receiver_generation;
       "session_id",str invocation.session_id;"client_uuid",str invocation.client_uuid]];
     "observation_id",str value.observation_id;"envelope_uuid",str value.envelope_uuid;
-    "ordinal",`Int value.ordinal;"channel",str (match value.channel with Runtime_claude_code.Text_content -> "text" | Thinking_content -> "thinking");
+    "ordinal",`Int value.ordinal;"channel",str (match value.channel with Runtime_claude_stream_event.Text_content -> "text" | Thinking_content -> "thinking");
     "parent_tool_use_id",str value.parent_tool_use_id;"model",str value.model;"text",str value.text;
     "attribution",attribution_to_json value.attribution]
     @ optional "parent_occurrence" parent_to_json value.parent_occurrence
@@ -234,8 +234,8 @@ let of_json json =
   let* envelope_uuid=string_member "child" "envelope_uuid" raw in
   let* ordinal=int_member "child" "ordinal" raw in
   let* channel_wire=string_member "child" "channel" raw in
-  let* channel=match channel_wire with "text" -> Ok Runtime_claude_code.Text_content
-    | "thinking" -> Ok Runtime_claude_code.Thinking_content | _ -> Error (Malformed_json "unknown channel") in
+  let* channel=match channel_wire with "text" -> Ok Runtime_claude_stream_event.Text_content
+    | "thinking" -> Ok Runtime_claude_stream_event.Thinking_content | _ -> Error (Malformed_json "unknown channel") in
   let* parent_tool_use_id=string_member "child" "parent_tool_use_id" raw in
   let* parent_occurrence=optional_member "child" "parent_occurrence" parent_of_json raw in
   let* message_id=optional_member "child" "message_id" (string "message_id") raw in
@@ -263,10 +263,10 @@ let prepare ~keeper_name ~source ~attempt ~redact_text observation =
   let ticket=content.invocation in
   let origin={keeper_name;source;attempt;invocation={Runtime_native_tasks.receiver_generation=ticket.receiver_generation;
     session_id=ticket.session_id;client_uuid=ticket.client_uuid}} in
-  let parent_occurrence=Option.map (fun (parent:Runtime_claude_code.native_agent_parent_witness) ->
+  let parent_occurrence=Option.map (fun (parent:Runtime_claude_native_work.native_agent_parent_witness) ->
     {call_id=parent.call_id;call_envelope_uuid=parent.call_envelope_uuid;call_ordinal=parent.call_ordinal}) content.parent_occurrence in
   let* envelope_uuid,ordinal=match content.block with
-    | Runtime_claude_code.Assistant_block {uuid;ordinal} -> Ok (uuid,ordinal)
+    | Runtime_claude_stream_event.Assistant_block {uuid;ordinal} -> Ok (uuid,ordinal)
     | Partial_block _ -> Error (Invalid_view "complete child uses partial block") in
   let* observation=validate {origin;observation_id=content.observation_id;envelope_uuid;ordinal;
     channel=content.channel;parent_tool_use_id=content.parent_tool_use_id;parent_occurrence;

@@ -8,7 +8,7 @@
 type t =
   | Claude_code
   | Codex
-  | Acp of Runtime_acp_client.driver
+  | Acp of Runtime_acp_protocol.driver
   | Http of string
       (** The AGENT_CORE catalog provider an HTTP account speaks as, or the
           account's own id for a server the catalog does not know. *)

@@ -8,7 +8,7 @@ open Alcotest
 open Masc
 module T = Agent_core.Types
 module Front = Keeper_carried_front
-module Driver = Keeper_turn_driver_try_provider
+module Keeper_turn_continuity = Keeper_turn_continuity
 module Window = Runtime_model_input_tail_window
 
 let keeper_name = "turn-start"
@@ -92,9 +92,9 @@ let reset_after_open config =
 ;;
 
 let starts config messages =
-  Driver.turn_starts ~config ~keeper_name ~trace_id ~openings:(Window.openings messages)
-let turn_start config messages = (starts config messages).Driver.boundary
-let this_turn config messages = (starts config messages).Driver.this_turn
+  Keeper_turn_continuity.turn_starts ~config ~keeper_name ~trace_id ~openings:(Window.openings messages)
+let turn_start config messages = (starts config messages).Keeper_turn_continuity.boundary
+let this_turn config messages = (starts config messages).Keeper_turn_continuity.this_turn
 
 let check_boundary label expected = function
   | Front.Turn_boundary { end_atom } -> check int label expected end_atom
@@ -127,22 +127,22 @@ let test_a_tail_reads_the_start_from_the_whole_history_count =
   start config ~trace_id ~closed_messages:(List.length completed);
   open_turn config ~trace_id ~closed_messages:(List.length (completed @ failed));
   let on_tail first_message =
-    Driver.turn_starts ~config ~keeper_name ~trace_id
+    Keeper_turn_continuity.turn_starts ~config ~keeper_name ~trace_id
       ~openings:
         (Window.openings_from ~first_message
            (List.filteri (fun index _ -> index >= first_message) resumed))
   in
   check_boundary "a tail that starts inside the completed turn counts atoms from its own start"
-    1 (on_tail 1).Driver.boundary;
+    1 (on_tail 1).Keeper_turn_continuity.boundary;
   check_boundary "a tail that starts at the completed turn's end starts at its first atom"
-    0 (on_tail (List.length completed)).Driver.boundary;
+    0 (on_tail (List.length completed)).Keeper_turn_continuity.boundary;
   check_unknown "a tail that starts past the completed turn's end cannot name its start"
-    (on_tail (List.length completed + 1)).Driver.boundary;
+    (on_tail (List.length completed + 1)).Keeper_turn_continuity.boundary;
   check (option int) "this turn began at the tail's atom after the failed turn"
     (Some (List.length failed))
-    (on_tail (List.length completed)).Driver.this_turn;
+    (on_tail (List.length completed)).Keeper_turn_continuity.this_turn;
   check (option int) "a tail that starts past where this turn began cannot name it" None
-    (on_tail (List.length resumed)).Driver.this_turn
+    (on_tail (List.length resumed)).Keeper_turn_continuity.this_turn
 ;;
 
 let test_a_rewritten_closed_message_keeps_the_start =

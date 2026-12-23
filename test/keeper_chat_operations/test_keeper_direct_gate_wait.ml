@@ -1,8 +1,12 @@
 open Alcotest
-module Store = Keeper_chat_operation_store
+module Keeper_chat_operation_queue = Keeper_chat_operation_queue
+module Keeper_chat_retry_wait = Keeper_chat_retry_wait
+module Keeper_chat_gate_wait = Keeper_chat_gate_wait
+module Keeper_chat_operation_settlement = Keeper_chat_operation_settlement
+module Keeper_chat_operation_store = Keeper_chat_operation_store
 module Operation = Keeper_chat_operation
 module Semantic = Keeper_semantic_execution
-let ok = function Ok value -> value | Error error -> fail (Store.error_to_string error)
+let ok = function Ok value -> value | Error error -> fail (Keeper_chat_operation_store.error_to_string error)
 let require = function Ok value -> value | Error _ -> fail "invalid fixture"
 let rejected = function Error _ -> () | Ok _ -> fail "invalid transition accepted"
 let id value = Operation.Operation_id.of_string value |> require
@@ -39,116 +43,116 @@ let rec remove path = match Unix.lstat path with
   | _ -> Unix.unlink path
 let with_path f =
   let root = Filename.temp_dir "gate-wait-" "" in
-  Fun.protect ~finally:(fun () -> Store.For_testing.clear_commit_fault (); remove root)
-    (fun () -> f (Filename.concat root Store.database_file))
+  Fun.protect ~finally:(fun () -> Keeper_chat_operation_store.For_testing.clear_commit_fault (); remove root)
+    (fun () -> f (Filename.concat root Keeper_chat_operation_store.database_file))
 let with_store path f =
-  let store = Store.open_or_create ~path |> ok in
-  Fun.protect ~finally:(fun () -> Store.close store |> ok) (fun () -> f store)
-let claim store = Store.claim_next store ~now:2. |> ok
+  let store = Keeper_chat_operation_store.open_or_create ~path |> ok in
+  Fun.protect ~finally:(fun () -> Keeper_chat_operation_store.close store |> ok) (fun () -> f store)
+let claim store = Keeper_chat_operation_queue.claim_next store ~now:2. |> ok
 let admit store =
-  Store.submit store ~now:1. ~operation_id:original ~source ~input |> ok |> ignore;
+  Keeper_chat_operation_queue.submit store ~now:1. ~operation_id:original ~source ~input |> ok |> ignore;
   match claim store with Some value -> value | None -> fail "original input not claimed"
-let suspend store operation = Store.defer_direct_gate store ~now:3. ~operation_id:original
+let suspend store operation = Keeper_chat_gate_wait.defer_direct_gate store ~now:3. ~operation_id:original
     ~execution_digest:operation.Operation.execution_digest ~waiting |> ok
-let get store = match Store.get store original |> ok with Some value -> value | None -> fail "original operation lost"
+let get store = match Keeper_chat_operation_store.get store original |> ok with Some value -> value | None -> fail "original operation lost"
 
 let test_gate_release_goes_behind_waiting_input decision () = with_path (fun path -> with_store path (fun store ->
   let operation=admit store in
   ignore (suspend store operation);
-  check bool "unresolved gate cannot claim" true (Store.claim_next store ~now:4. |> ok=None);
-  Store.submit store ~now:5. ~operation_id:other ~source ~input |> ok |> ignore;
+  check bool "unresolved gate cannot claim" true (Keeper_chat_operation_queue.claim_next store ~now:4. |> ok=None);
+  Keeper_chat_operation_queue.submit store ~now:5. ~operation_id:other ~source ~input |> ok |> ignore;
   let resolution={Semantic.obligation;decision} in
-  Store.resolve_direct_gate store ~now:6. ~operation_id:original ~resolution |> ok |> ignore;
+  Keeper_chat_gate_wait.resolve_direct_gate store ~now:6. ~operation_id:original ~resolution |> ok |> ignore;
   let third=id "gate-release-third" in
-  Store.submit store ~now:7. ~operation_id:third ~source ~input |> ok |> ignore;
-  Store.resolve_direct_gate store ~now:8. ~operation_id:original ~resolution |> ok |> ignore;
+  Keeper_chat_operation_queue.submit store ~now:7. ~operation_id:third ~source ~input |> ok |> ignore;
+  Keeper_chat_gate_wait.resolve_direct_gate store ~now:8. ~operation_id:original ~resolution |> ok |> ignore;
   let run now expected =
-    let row=Store.claim_next store ~now |> ok |> Option.get in
+    let row=Keeper_chat_operation_queue.claim_next store ~now |> ok |> Option.get in
     check bool "gate release preserves durable queue order" true
       (Operation.Operation_id.equal expected row.operation_id) in
   run 9. other;
-  Store.succeed_running store ~now:10. ~operation_id:other ~outcome_ref:"independent result" |> ok |> ignore;
+  Keeper_chat_operation_settlement.succeed_running store ~now:10. ~operation_id:other ~outcome_ref:"independent result" |> ok |> ignore;
   run 11. original;
-  Store.resume_direct_gate store ~now:12. ~operation_id:original ~waiting ~resolution |> ok;
-  Store.discharge_direct_gate store ~now:13. ~operation_id:original ~obligation |> ok;
-  Store.succeed_running store ~now:14. ~operation_id:original ~outcome_ref:"resolved original" |> ok |> ignore;
+  Keeper_chat_gate_wait.resume_direct_gate store ~now:12. ~operation_id:original ~waiting ~resolution |> ok;
+  Keeper_chat_gate_wait.discharge_direct_gate store ~now:13. ~operation_id:original ~obligation |> ok;
+  Keeper_chat_operation_settlement.succeed_running store ~now:14. ~operation_id:original ~outcome_ref:"resolved original" |> ok |> ignore;
   run 15. third;
-  Store.succeed_running store ~now:16. ~operation_id:third ~outcome_ref:"third result" |> ok |> ignore))
+  Keeper_chat_operation_settlement.succeed_running store ~now:16. ~operation_id:third ~outcome_ref:"third result" |> ok |> ignore))
 
 let test_wait_restart_resolution decision () = with_path (fun path ->
   with_store path (fun store ->
     let operation = admit store in
-    Store.For_testing.fail_next_commit Store.For_testing.Fail_after_commit;
+    Keeper_chat_operation_store.For_testing.fail_next_commit Keeper_chat_operation_store.For_testing.Fail_after_commit;
     suspend store operation |> ignore;
     let before_priority = get store in
-    (match Store.move_queued_to_front store ~now:4. ~operation_id:original with
-     | Error (Store.Invalid_input _) -> ()
+    (match Keeper_chat_operation_queue.move_queued_to_front store ~now:4. ~operation_id:original with
+     | Error (Keeper_chat_operation_store.Invalid_input _) -> ()
      | _ -> fail "priority bypassed an unresolved approval");
     check bool "priority refusal preserves the original approval and input" true (get store = before_priority);
-    check bool "unresolved wait is not claimable" false (Store.has_claimable_queued store ~now:4. |> ok);
+    check bool "unresolved wait is not claimable" false (Keeper_chat_operation_queue.has_claimable_queued store ~now:4. |> ok);
     check bool "no repeated waiting child" true (claim store = None);
-    Store.submit store ~now:4. ~operation_id:other ~source ~input:(`String "independent work") |> ok |> ignore;
+    Keeper_chat_operation_queue.submit store ~now:4. ~operation_id:other ~source ~input:(`String "independent work") |> ok |> ignore;
     let independent = match claim store with Some value -> value | None -> fail "independent work was blocked" in
     check bool "later independent input claims" true (Operation.Operation_id.equal other independent.operation_id);
-    Store.succeed_running store ~now:5. ~operation_id:other ~outcome_ref:"independent-result" |> ok |> ignore);
+    Keeper_chat_operation_settlement.succeed_running store ~now:5. ~operation_id:other ~outcome_ref:"independent-result" |> ok |> ignore);
   with_store path (fun store ->
-    Store.settle_running_without_executor ~cause:Store.After_process_restart store ~now:6. |> ok |> ignore;
+    Keeper_chat_operation_settlement.settle_running_without_executor ~cause:Keeper_chat_operation_settlement.After_process_restart store ~now:6. |> ok |> ignore;
     check bool "complete original input survives owner restart" true ((get store).input = Some input);
-    let restored = Store.direct_gate_state store ~operation_id:original |> ok in
+    let restored = Keeper_chat_gate_wait.direct_gate_state store ~operation_id:original |> ok in
     check bool "the Gate wait survives SQLite restart" true
       (match restored with Some state -> Semantic.equal_gate_wait state.waiting waiting | None -> false);
     let wrong = Semantic.gate_obligation ~approval_id:"unrelated-approval" ~tool_name:obligation.tool_name
       ~input_hash:obligation.input_hash |> require in
-    rejected (Store.resolve_direct_gate store ~now:7. ~operation_id:original
+    rejected (Keeper_chat_gate_wait.resolve_direct_gate store ~now:7. ~operation_id:original
       ~resolution:{Semantic.obligation=wrong; decision});
     check bool "unrelated resolution cannot schedule original request" true (claim store = None);
     let resolution = {Semantic.obligation; decision} in
-    Store.For_testing.fail_next_commit Store.For_testing.Fail_after_commit;
-    Store.resolve_direct_gate store ~now:8. ~operation_id:original ~resolution |> ok |> ignore;
+    Keeper_chat_operation_store.For_testing.fail_next_commit Keeper_chat_operation_store.For_testing.Fail_after_commit;
+    Keeper_chat_gate_wait.resolve_direct_gate store ~now:8. ~operation_id:original ~resolution |> ok |> ignore;
     let operation = match claim store with Some value -> value | None -> fail "exact resolution did not requeue original input" in
     check bool "same original request resumes" true (Operation.Operation_id.equal original operation.operation_id);
     let changed = Semantic.gate_wait ~checkpoint:(checkpoint "another invocation") ~obligations:[obligation] |> require in
-    rejected (Store.resume_direct_gate store ~now:9. ~operation_id:original ~waiting:changed ~resolution);
-    Store.For_testing.fail_next_commit Store.For_testing.Fail_after_commit;
-    Store.resume_direct_gate store ~now:9. ~operation_id:original ~waiting ~resolution |> ok;
-    rejected (Store.succeed_running store ~now:10. ~operation_id:original ~outcome_ref:"premature-success");
-    Store.discharge_direct_gate store ~now:11. ~operation_id:original ~obligation |> ok;
-    Store.succeed_running store ~now:12. ~operation_id:original ~outcome_ref:"actual-original-result" |> ok |> ignore))
+    rejected (Keeper_chat_gate_wait.resume_direct_gate store ~now:9. ~operation_id:original ~waiting:changed ~resolution);
+    Keeper_chat_operation_store.For_testing.fail_next_commit Keeper_chat_operation_store.For_testing.Fail_after_commit;
+    Keeper_chat_gate_wait.resume_direct_gate store ~now:9. ~operation_id:original ~waiting ~resolution |> ok;
+    rejected (Keeper_chat_operation_settlement.succeed_running store ~now:10. ~operation_id:original ~outcome_ref:"premature-success");
+    Keeper_chat_gate_wait.discharge_direct_gate store ~now:11. ~operation_id:original ~obligation |> ok;
+    Keeper_chat_operation_settlement.succeed_running store ~now:12. ~operation_id:original ~outcome_ref:"actual-original-result" |> ok |> ignore))
 
 let test_runtime_failure_retains_gate_obligations () = with_path (fun path -> with_store path (fun store ->
   let operation = admit store in
   suspend store operation |> ignore;
   let resolution = {Semantic.obligation; decision=Semantic.Gate_approved} in
-  Store.resolve_direct_gate store ~now:4. ~operation_id:original ~resolution |> ok |> ignore;
+  Keeper_chat_gate_wait.resolve_direct_gate store ~now:4. ~operation_id:original ~resolution |> ok |> ignore;
   let operation = match claim store with Some value -> value | None -> fail "resolved original missing" in
-  Store.resume_direct_gate store ~now:5. ~operation_id:original ~waiting ~resolution |> ok;
+  Keeper_chat_gate_wait.resume_direct_gate store ~now:5. ~operation_id:original ~waiting ~resolution |> ok;
   let continuation = Semantic.runtime_retry ~not_before:None ~checkpoint:(checkpoint "replay and failed provider")
       ~assignment_id:"frozen" ~failed_runtime_id:"first" ~next_runtime_id:"alternate" ~later_runtime_ids:[] |> require in
-  Store.defer_direct_runtime_retry store ~now:6. ~operation_id:original
+  Keeper_chat_retry_wait.defer_direct_runtime_retry store ~now:6. ~operation_id:original
     ~execution_digest:operation.execution_digest ~continuation |> ok |> ignore;
   check bool "runtime fallback retains exact Gate effect identity" true
-    ((Store.direct_gate_obligations store ~operation_id:original |> ok) = [obligation]);
+    ((Keeper_chat_gate_wait.direct_gate_obligations store ~operation_id:original |> ok) = [obligation]);
   check bool "runtime fallback retains original request" true ((get store).input = Some input)))
 
 let test_unconfirmed_checkpoint_survives_restart () = with_path (fun path ->
   with_store path (fun store ->
     let operation = admit store in
-    Store.For_testing.fail_next_commit Store.For_testing.Fail_after_commit;
-    Store.defer_direct_gate_reconciliation store ~now:3. ~operation_id:original
+    Keeper_chat_operation_store.For_testing.fail_next_commit Keeper_chat_operation_store.For_testing.Fail_after_commit;
+    Keeper_chat_gate_wait.defer_direct_gate_reconciliation store ~now:3. ~operation_id:original
       ~execution_digest:operation.execution_digest
       ~binding:(Semantic.gate_binding ~preparation ~approval_ids:[obligation.approval_id] ~obligations:[obligation]
         ~runtime_suffix:None |> require)
       ~diagnostic:"retained checkpoint could not be installed" |> ok |> ignore;
     check bool "checkpoint-less request is nonclaimable" true (claim store = None));
   with_store path (fun store ->
-    Store.settle_running_without_executor ~cause:Store.After_process_restart store ~now:6. |> ok |> ignore;
+    Keeper_chat_operation_settlement.settle_running_without_executor ~cause:Keeper_chat_operation_settlement.After_process_restart store ~now:6. |> ok |> ignore;
     check bool "full original input survives restart" true ((get store).input = Some input);
     check bool "exact effect identity survives restart" true
-      ((Store.direct_gate_obligations store ~operation_id:original |> ok) = [obligation]);
-    rejected (Store.resolve_direct_gate store ~now:7. ~operation_id:original
+      ((Keeper_chat_gate_wait.direct_gate_obligations store ~operation_id:original |> ok) = [obligation]);
+    rejected (Keeper_chat_gate_wait.resolve_direct_gate store ~now:7. ~operation_id:original
       ~resolution:{Semantic.obligation; decision=Semantic.Gate_approved});
     check bool "approval alone cannot manufacture a checkpoint" true (claim store = None);
-    Store.submit store ~now:8. ~operation_id:other ~source ~input:(`String "independent work") |> ok |> ignore;
+    Keeper_chat_operation_queue.submit store ~now:8. ~operation_id:other ~source ~input:(`String "independent work") |> ok |> ignore;
     check bool "independent work remains claimable" true
       (match claim store with Some operation -> Operation.Operation_id.equal other operation.operation_id | None -> false)))
 
@@ -162,23 +166,23 @@ let test_fresh_gate_and_runtime_retry_restart () = with_path (fun path ->
     ~obligations:[obligation] ~runtime_retry:retry);
   with_store path (fun store ->
     let operation = admit store in
-    Store.defer_direct_gate store ~now:3. ~operation_id:original ~execution_digest:operation.execution_digest
+    Keeper_chat_gate_wait.defer_direct_gate store ~now:3. ~operation_id:original ~execution_digest:operation.execution_digest
       ~waiting |> ok |> ignore;
     check bool "runtime retry cannot bypass pending Gate" true (claim store = None));
   with_store path (fun store ->
-    Store.settle_running_without_executor ~cause:Store.After_process_restart store ~now:4. |> ok |> ignore;
-    let observed = match Store.direct_gate_state store ~operation_id:original |> ok with
+    Keeper_chat_operation_settlement.settle_running_without_executor ~cause:Keeper_chat_operation_settlement.After_process_restart store ~now:4. |> ok |> ignore;
+    let observed = match Keeper_chat_gate_wait.direct_gate_state store ~operation_id:original |> ok with
       | Some state -> state | None -> fail "simultaneous obligations lost on restart" in
     check bool "frozen checkpoint and runtime assignment survive restart" true
       (Semantic.equal_gate_wait waiting observed.waiting);
     check bool "original input retained" true ((get store).input=Some input);
     check bool "restart does not bypass Gate" true (claim store = None);
     let resolution = {Semantic.obligation; decision=Semantic.Gate_approved} in
-    Store.resolve_direct_gate store ~now:5. ~operation_id:original ~resolution |> ok |> ignore;
+    Keeper_chat_gate_wait.resolve_direct_gate store ~now:5. ~operation_id:original ~resolution |> ok |> ignore;
     ignore (claim store);
-    Store.resume_direct_gate store ~now:6. ~operation_id:original ~waiting ~resolution |> ok;
+    Keeper_chat_gate_wait.resume_direct_gate store ~now:6. ~operation_id:original ~waiting ~resolution |> ok;
     check bool "Gate effect identity survives runtime admission" true
-      ((Store.direct_gate_obligations store ~operation_id:original |> ok) = [obligation])))
+      ((Keeper_chat_gate_wait.direct_gate_obligations store ~operation_id:original |> ok) = [obligation])))
 
 let test_unbound_gate_and_runtime_survive_restart () = with_path (fun path ->
   let runtime_suffix = Semantic.runtime_suffix ~assignment_id:"frozen-original" ~failed_runtime_id:"first"
@@ -187,12 +191,12 @@ let test_unbound_gate_and_runtime_survive_restart () = with_path (fun path ->
     ~runtime_suffix:(Some runtime_suffix) |> require in
   with_store path (fun store ->
     let operation = admit store in
-    Store.defer_direct_gate_reconciliation store ~now:3. ~operation_id:original
+    Keeper_chat_gate_wait.defer_direct_gate_reconciliation store ~now:3. ~operation_id:original
       ~execution_digest:operation.execution_digest ~binding ~diagnostic:"Gate authority unavailable" |> ok |> ignore);
   with_store path (fun store ->
-    Store.settle_running_without_executor ~cause:Store.After_process_restart store ~now:4. |> ok |> ignore;
+    Keeper_chat_operation_settlement.settle_running_without_executor ~cause:Keeper_chat_operation_settlement.After_process_restart store ~now:4. |> ok |> ignore;
     check bool "unbound Gate and frozen suffix survive restart" true
-      ((Store.direct_gate_binding store ~operation_id:original |> ok) = Some binding);
+      ((Keeper_chat_gate_wait.direct_gate_binding store ~operation_id:original |> ok) = Some binding);
     check bool "original task attachments and channel retained" true ((get store).input=Some input);
     check bool "no model claim without binding authority" true (claim store = None)))
 
@@ -205,10 +209,10 @@ let test_refused_binding_reads_as_input_not_corruption () = with_path (fun path 
     ~obligations:[obligation] ~runtime_suffix:None |> require in
   with_store path (fun store ->
     let operation = admit store in
-    (match Store.defer_direct_gate_reconciliation store ~now:3. ~operation_id:original
+    (match Keeper_chat_gate_wait.defer_direct_gate_reconciliation store ~now:3. ~operation_id:original
              ~execution_digest:operation.Operation.execution_digest ~binding ~diagnostic:"" with
-     | Error (Store.Invalid_input _) -> ()
-     | Error error -> fail ("a refused binding reported " ^ Store.error_to_string error)
+     | Error (Keeper_chat_operation_store.Invalid_input _) -> ()
+     | Error error -> fail ("a refused binding reported " ^ Keeper_chat_operation_store.error_to_string error)
      | Ok _ -> fail "a blank diagnostic was accepted");
     check bool "the claimed operation survives a refused binding" true ((get store) = operation)))
 
@@ -227,40 +231,40 @@ let test_exact_source_reconciliation_after_restart () = with_path (fun path ->
       ~preparation:(preparation_source native_wait.checkpoint)
       ~approval_ids:[obligation.approval_id] ~obligations:[] ~runtime_suffix:None |> require in
     let wrong_binding = Semantic.gate_binding_with_wait ~binding:wrong_binding ~waiting:native_wait |> require in
-    (match Store.defer_direct_gate_reconciliation store ~now:3. ~operation_id:original
+    (match Keeper_chat_gate_wait.defer_direct_gate_reconciliation store ~now:3. ~operation_id:original
        ~execution_digest:operation.execution_digest ~binding:wrong_binding ~diagnostic:"wrong native scope" with
-     | Error (Store.Invalid_input _) -> ()
-     | Error error -> fail ("wrong scope poisoned store: " ^ Store.error_to_string error)
+     | Error (Keeper_chat_operation_store.Invalid_input _) -> ()
+     | Error error -> fail ("wrong scope poisoned store: " ^ Keeper_chat_operation_store.error_to_string error)
      | Ok _ -> fail "another operation's native scope was persisted");
     check bool "rejected binding preserves the original running operation" true
       ((get store) = operation);
-    Store.defer_direct_gate_reconciliation store ~now:3. ~operation_id:original
+    Keeper_chat_gate_wait.defer_direct_gate_reconciliation store ~now:3. ~operation_id:original
       ~execution_digest:operation.execution_digest ~binding ~diagnostic:"retention fsync was not confirmed" |> ok |> ignore);
   with_store path (fun store ->
-    Store.settle_running_without_executor ~cause:Store.After_process_restart store ~now:4. |> ok |> ignore;
-    let observed = Store.direct_gate_binding store ~operation_id:original |> ok |> Option.get in
+    Keeper_chat_operation_settlement.settle_running_without_executor ~cause:Keeper_chat_operation_settlement.After_process_restart store ~now:4. |> ok |> ignore;
+    let observed = Keeper_chat_gate_wait.direct_gate_binding store ~operation_id:original |> ok |> Option.get in
     check bool "exact source survives SQLite restart" true
       (Option.fold ~none:false ~some:(Semantic.equal_gate_wait waiting) observed.unconfirmed_wait);
-    rejected (Store.reconcile_direct_gate_binding store ~now:5. ~operation_id:original
+    rejected (Keeper_chat_gate_wait.reconcile_direct_gate_binding store ~now:5. ~operation_id:original
       ~binding:unrecorded ~waiting);
     let other_wait = Semantic.gate_wait ~checkpoint:(checkpoint "different bytes")
       ~obligations:[obligation] |> require in
-    rejected (Store.reconcile_direct_gate_binding store ~now:5. ~operation_id:original ~binding ~waiting:other_wait);
+    rejected (Keeper_chat_gate_wait.reconcile_direct_gate_binding store ~now:5. ~operation_id:original ~binding ~waiting:other_wait);
     check bool "unproven source cannot make the original claimable" true (claim store = None);
-    Store.For_testing.fail_next_commit Store.For_testing.Fail_after_commit;
-    Store.reconcile_direct_gate_binding store ~now:6. ~operation_id:original ~binding ~waiting |> ok;
+    Keeper_chat_operation_store.For_testing.fail_next_commit Keeper_chat_operation_store.For_testing.Fail_after_commit;
+    Keeper_chat_gate_wait.reconcile_direct_gate_binding store ~now:6. ~operation_id:original ~binding ~waiting |> ok;
     check bool "confirmed retention alone does not bypass approval" true (claim store = None);
-    Store.submit store ~now:7. ~operation_id:other ~source ~input:(`String "independent peer request") |> ok |> ignore;
+    Keeper_chat_operation_queue.submit store ~now:7. ~operation_id:other ~source ~input:(`String "independent peer request") |> ok |> ignore;
     let peer = claim store |> Option.get in
     check bool "independent peer progresses during approval wait" true (Operation.Operation_id.equal peer.operation_id other);
-    Store.succeed_running store ~now:8. ~operation_id:other ~outcome_ref:"peer-effect-receipt" |> ok |> ignore;
+    Keeper_chat_operation_settlement.succeed_running store ~now:8. ~operation_id:other ~outcome_ref:"peer-effect-receipt" |> ok |> ignore;
     let resolution = {Semantic.obligation; decision=Semantic.Gate_approved} in
-    Store.resolve_direct_gate store ~now:9. ~operation_id:original ~resolution |> ok |> ignore;
+    Keeper_chat_gate_wait.resolve_direct_gate store ~now:9. ~operation_id:original ~resolution |> ok |> ignore;
     let resumed = claim store |> Option.get in
     check bool "same original input is resumed" true (resumed.input = Some input);
-    Store.resume_direct_gate store ~now:10. ~operation_id:original ~waiting ~resolution |> ok;
-    Store.discharge_direct_gate store ~now:11. ~operation_id:original ~obligation |> ok;
-    Store.succeed_running store ~now:12. ~operation_id:original ~outcome_ref:"original-exact-resume" |> ok |> ignore))
+    Keeper_chat_gate_wait.resume_direct_gate store ~now:10. ~operation_id:original ~waiting ~resolution |> ok;
+    Keeper_chat_gate_wait.discharge_direct_gate store ~now:11. ~operation_id:original ~obligation |> ok;
+    Keeper_chat_operation_settlement.succeed_running store ~now:12. ~operation_id:original ~outcome_ref:"original-exact-resume" |> ok |> ignore))
 
 let test_unprepared_source_reconciliation_after_restart () = with_path (fun path ->
   let preparation : Semantic.gate_preparation = preparation_source waiting.checkpoint in
@@ -268,12 +272,12 @@ let test_unprepared_source_reconciliation_after_restart () = with_path (fun path
     ~obligations:[] ~runtime_suffix:None |> require in
   with_store path (fun store ->
     let operation = admit store in
-    Store.defer_direct_gate_reconciliation store ~now:3. ~operation_id:original
+    Keeper_chat_gate_wait.defer_direct_gate_reconciliation store ~now:3. ~operation_id:original
       ~execution_digest:operation.execution_digest ~binding ~diagnostic:"authority unavailable before source preparation"
       |> ok |> ignore);
   with_store path (fun store ->
-    Store.settle_running_without_executor ~cause:Store.After_process_restart store ~now:4. |> ok |> ignore;
-    let observed = Store.direct_gate_binding store ~operation_id:original |> ok |> Option.get in
+    Keeper_chat_operation_settlement.settle_running_without_executor ~cause:Keeper_chat_operation_settlement.After_process_restart store ~now:4. |> ok |> ignore;
+    let observed = Keeper_chat_gate_wait.direct_gate_binding store ~operation_id:original |> ok |> Option.get in
     check bool "original preparation survives SQLite restart without a wait" true
       (observed.preparation = preparation && observed.unconfirmed_wait = None);
     let wrong_reference = Keeper_checkpoint_ref.of_persisted
@@ -281,11 +285,11 @@ let test_unprepared_source_reconciliation_after_restart () = with_path (fun path
       ~turn_count:3 ~sha256:(Agent_core_sha256.hex "input and effect references") |> require in
     let wrong_session = Semantic.gate_wait ~checkpoint:wrong_reference
       ~obligations:[obligation] |> require in
-    rejected (Store.reconcile_direct_gate_binding store ~now:5. ~operation_id:original ~binding:observed ~waiting:wrong_session);
+    rejected (Keeper_chat_gate_wait.reconcile_direct_gate_binding store ~now:5. ~operation_id:original ~binding:observed ~waiting:wrong_session);
     check bool "wrong original identity cannot schedule replay" true (claim store = None);
-    Store.reconcile_direct_gate_binding store ~now:6. ~operation_id:original ~binding:observed ~waiting |> ok;
+    Keeper_chat_gate_wait.reconcile_direct_gate_binding store ~now:6. ~operation_id:original ~binding:observed ~waiting |> ok;
     check bool "repaired source still requires approval" true (claim store = None);
-    Store.resolve_direct_gate store ~now:7. ~operation_id:original
+    Keeper_chat_gate_wait.resolve_direct_gate store ~now:7. ~operation_id:original
       ~resolution:{Semantic.obligation;decision=Semantic.Gate_approved} |> ok |> ignore;
     let resumed = claim store |> Option.get in
     check bool "repaired source schedules the same complete original input" true

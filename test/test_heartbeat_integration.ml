@@ -2153,8 +2153,8 @@ let test_operator_update_supersedes_exact_blocked_shutdown () =
            ~keeper_name:blocked.keeper_name
            ~operation_id:blocked.operation_id
        with
-       | Masc.Keeper_owner.Shutdown_reserved _ -> ()
-       | Masc.Keeper_owner.Shutdown_already_reserved _ ->
+       | Masc.Keeper_turn_slot.Shutdown_reserved _ -> ()
+       | Masc.Keeper_turn_slot.Shutdown_already_reserved _ ->
          fail "fixture admission was already reserved");
       let token =
         match
@@ -2236,8 +2236,8 @@ let test_operator_update_supersedes_exact_blocked_shutdown () =
            ~keeper_name:corrupt_owner_name
            ~operation_id:corrupt_owner_blocked.operation_id
        with
-       | Masc.Keeper_owner.Shutdown_reserved _ -> ()
-       | Masc.Keeper_owner.Shutdown_already_reserved _ ->
+       | Masc.Keeper_turn_slot.Shutdown_reserved _ -> ()
+       | Masc.Keeper_turn_slot.Shutdown_already_reserved _ ->
          fail "corrupt-owner fixture admission was already reserved");
       let corrupt_owner_token =
         match
@@ -2312,8 +2312,8 @@ let test_operator_update_supersedes_exact_blocked_shutdown () =
            ~keeper_name:reconciling.keeper_name
            ~operation_id:reconciling.operation_id
        with
-       | Masc.Keeper_owner.Shutdown_reserved _ -> ()
-       | Masc.Keeper_owner.Shutdown_already_reserved _ ->
+       | Masc.Keeper_turn_slot.Shutdown_reserved _ -> ()
+       | Masc.Keeper_turn_slot.Shutdown_already_reserved _ ->
          fail "reconciliation fixture admission was already reserved");
       let reconciling_token =
         match
@@ -2384,9 +2384,9 @@ let test_operator_update_supersedes_exact_blocked_shutdown () =
            ~keeper_name:blocked.keeper_name
            ~operation_id:blocked.operation_id
        with
-       | Masc.Keeper_owner.Shutdown_restored -> ()
-       | Masc.Keeper_owner.Shutdown_already_restored
-       | Masc.Keeper_owner.Shutdown_restore_conflict _ ->
+       | Masc.Keeper_turn_slot.Shutdown_restored -> ()
+       | Masc.Keeper_turn_slot.Shutdown_already_restored
+       | Masc.Keeper_turn_slot.Shutdown_restore_conflict _ ->
          fail "crash-window admission fixture could not be restored");
       let retry_token =
         match
@@ -2444,7 +2444,7 @@ let test_operator_update_supersedes_exact_blocked_shutdown () =
            ~base_path:config.base_path
            ~keeper_name:conflict.keeper_name
            ~operation_id:conflict.operation_id
-          : Masc.Keeper_owner.begin_shutdown_result);
+          : Masc.Keeper_turn_slot.begin_shutdown_result);
       let conflict_token =
         match
           Shutdown_supersession.preflight
@@ -2514,7 +2514,7 @@ let test_operator_update_supersedes_exact_blocked_shutdown () =
            ~base_path:config.base_path
            ~keeper_name:live_name
            ~operation_id:live_blocked.operation_id
-          : Masc.Keeper_owner.begin_shutdown_result);
+          : Masc.Keeper_turn_slot.begin_shutdown_result);
       let profile_defaults =
         { Keeper_profile_defaults.empty_keeper_profile_defaults with
           sandbox_profile = Some live_meta.sandbox_profile
@@ -3448,9 +3448,9 @@ let test_terminal_shutdown_recovery_releases_admission () =
            ~keeper_name:terminal.keeper_name
            ~operation_id:terminal.operation_id
        with
-       | Masc.Keeper_owner.Shutdown_restored -> ()
-       | Masc.Keeper_owner.Shutdown_already_restored
-       | Masc.Keeper_owner.Shutdown_restore_conflict _ ->
+       | Masc.Keeper_turn_slot.Shutdown_restored -> ()
+       | Masc.Keeper_turn_slot.Shutdown_already_restored
+       | Masc.Keeper_turn_slot.Shutdown_restore_conflict _ ->
          fail "terminal recovery fixture could not restore exact admission");
       (match
          Shutdown_runtime.recover_operation_with_corrupt_owner_fence
@@ -3608,9 +3608,9 @@ let test_unsupported_shutdown_schema_retains_exact_fence () =
               ~from_operation_id:current_operation.operation_id
               ~to_operation_id:(Some fence.operation_id)
           with
-          | Masc.Keeper_owner.Shutdown_transition_applied -> ()
-          | Masc.Keeper_owner.Shutdown_transition_already_applied
-          | Masc.Keeper_owner.Shutdown_transition_reserved_by_other _ ->
+          | Masc.Keeper_turn_slot.Shutdown_transition_applied -> ()
+          | Masc.Keeper_turn_slot.Shutdown_transition_already_applied
+          | Masc.Keeper_turn_slot.Shutdown_transition_reserved_by_other _ ->
             fail "current operation did not hand admission to its corrupt sibling")
        | _ -> fail "corrupt owner fence cardinality changed");
       check
@@ -3769,9 +3769,9 @@ let test_dashboard_purge_resolution_is_fail_closed () =
            ~keeper_name:persisted.name
            ~operation_id:existing_operation.operation_id
        with
-       | Masc.Keeper_owner.Shutdown_restored -> ()
-       | Masc.Keeper_owner.Shutdown_already_restored
-       | Masc.Keeper_owner.Shutdown_restore_conflict _ ->
+       | Masc.Keeper_turn_slot.Shutdown_restored -> ()
+       | Masc.Keeper_turn_slot.Shutdown_already_restored
+       | Masc.Keeper_turn_slot.Shutdown_restore_conflict _ ->
          fail "existing cleanup fixture could not restore admission");
       (match Dashboard_purge.submit ~config ~actor:"operator" target with
        | Error (Shutdown_runtime.Existing_operation_intent_mismatch operation) ->
@@ -4609,8 +4609,8 @@ let test_keeper_shutdown_finalizes_idle_operation () =
            ~keeper_name:meta.name
            ~operation_id
        with
-       | Masc.Keeper_owner.Shutdown_reserved _ -> ()
-       | Masc.Keeper_owner.Shutdown_already_reserved _ ->
+       | Masc.Keeper_turn_slot.Shutdown_reserved _ -> ()
+       | Masc.Keeper_turn_slot.Shutdown_already_reserved _ ->
          fail "fresh shutdown finalization fixture was already reserved");
       (match Shutdown_store.persist_new ~config operation with
        | Ok () -> ()
@@ -4639,8 +4639,8 @@ let test_keeper_shutdown_finalizes_idle_operation () =
            ~keeper_name:meta.name
            ~operation_id
        with
-       | Masc.Keeper_owner.Shutdown_reserved _ -> ()
-       | Masc.Keeper_owner.Shutdown_already_reserved _ ->
+       | Masc.Keeper_turn_slot.Shutdown_reserved _ -> ()
+       | Masc.Keeper_turn_slot.Shutdown_already_reserved _ ->
          fail "finalized shutdown did not release its admission fence");
       (match Shutdown_finalize.run ~config ~entry:None finalized with
        | Ok _ -> ()
@@ -4974,9 +4974,9 @@ let test_dashboard_keeper_purge_finalizes_artifacts_and_receipt () =
            ~keeper_name:meta.name
            ~operation_id
        with
-       | Masc.Keeper_owner.Shutdown_restored -> ()
-       | Masc.Keeper_owner.Shutdown_already_restored
-       | Masc.Keeper_owner.Shutdown_restore_conflict _ ->
+       | Masc.Keeper_turn_slot.Shutdown_restored -> ()
+       | Masc.Keeper_turn_slot.Shutdown_already_restored
+       | Masc.Keeper_turn_slot.Shutdown_restore_conflict _ ->
          fail "dashboard purge fixture could not restore admission");
       Shutdown_finalize.register_remove_pending_confirms_by_target
         (fun _config ~target_type:_ ~target_id:_ -> Ok 0);

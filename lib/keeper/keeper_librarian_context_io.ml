@@ -55,7 +55,7 @@ let capture_with_queue_state ~base_path ~keepers_dir ~keeper_name =
      inputs. It cannot chase a growing/reordered cursor, claim a row, or wait
      for the Owner mailbox. Running questions remain unresolved context. *)
   let chats_raw_empty, chats =
-    match Keeper_chat_operation_store.inspect_pending_inputs ~path with
+    match Keeper_chat_operation_inspection.inspect_pending_inputs ~path with
     | Ok (Some chat_operations) ->
       chat_operations = [], List.map Context.source_of_chat chat_operations
     | Ok None -> failures := "chat store not yet available" :: !failures; false, []

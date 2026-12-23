@@ -1,6 +1,7 @@
 module Store = Keeper_fork_store
 module Laws = Keeper_fork_laws
-module Chat = Keeper_chat_operation_store
+module Keeper_chat_operation_inspection = Keeper_chat_operation_inspection
+module Keeper_chat_operation_store = Keeper_chat_operation_store
 module Channel = Keeper_continuation_channel
 
 let room (operation:Keeper_chat_operation.t) =
@@ -73,17 +74,17 @@ let returned_before ~path (row : Store.row) address =
       | Ok (Some fork) -> Ok (Int64.compare fork.ticket row.ticket < 0)
       | Ok None -> Ok false
       | Error error -> Error (Store.describe error) in
-  match Chat.inspect_pending_inputs ~path with
+  match Keeper_chat_operation_inspection.inspect_pending_inputs ~path with
   | Ok None -> Ok false
-  | Error error -> Error (Chat.error_to_string error)
+  | Error error -> Error (Keeper_chat_operation_store.error_to_string error)
   | Ok (Some ops) ->
     List.fold_left (fun found op ->
       Result.bind found (fun found -> if found then Ok true else earlier op)) (Ok false) ops
 ;;
 
 let pending_turn store address =
-  match Chat.inspect_pending_inputs ~path:(Chat.path store) with
+  match Keeper_chat_operation_inspection.inspect_pending_inputs ~path:(Keeper_chat_operation_store.path store) with
   | Ok (Some rows) -> Ok (in_room address rows)
-  | Ok None -> Error (Chat.Store_unavailable "chat operations disappeared during channel intake")
+  | Ok None -> Error (Keeper_chat_operation_store.Store_unavailable "chat operations disappeared during channel intake")
   | Error _ as error -> error
 ;;

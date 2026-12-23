@@ -13,8 +13,8 @@ type provider_error =
   | ParseError of { detail : string }
   | ProviderWireError of
       { provider : string
-      ; format : Http_client.provider_wire_format
-      ; kind : Http_client.provider_wire_error_kind
+      ; format : Http_error.provider_wire_format
+      ; kind : Http_error.provider_wire_error_kind
       ; detail : string
       }
   (** The accepted provider response violated its declared wire contract.
@@ -79,21 +79,21 @@ type provider_error =
       }
   | NetworkError of
       { provider : string
-      ; kind : Http_client.network_error_kind
-      ; timeout_phase : Http_client.timeout_phase option
+      ; kind : Http_error.network_error_kind
+      ; timeout_phase : Http_error.timeout_phase option
       ; detail : string
       }
   | Connect_failed of
       { provider : string
-      ; kind : Http_client.network_error_kind
+      ; kind : Http_error.network_error_kind
       ; detail : string
       }
   (** The connection to the provider did not open, so the request was not
-      sent ({!Http_client.Connect_failed}, RFC #52028 §2.3). No deadline phase:
+      sent ({!Http_error.Connect_failed}, RFC #52028 §2.3). No deadline phase:
       a deadline stays [Timeout]. *)
   | Timeout of
       { provider : string
-      ; timeout_phase : Http_client.timeout_phase option
+      ; timeout_phase : Http_error.timeout_phase option
       ; detail : string
       }
   | InvalidRequest of
@@ -106,7 +106,7 @@ type provider_error =
       }
   | ProviderTerminal of
       { provider : string
-      ; kind : Http_client.provider_terminal_kind
+      ; kind : Http_error.provider_terminal_kind
       ; detail : string
       }
 
@@ -117,7 +117,7 @@ and capacity_scope =
   | CapacityProvider
   | CapacityUnknown
 
-val provider_terminal_reason : Http_client.provider_terminal_kind -> string
+val provider_terminal_reason : Http_error.provider_terminal_kind -> string
 (** Display and wire label of a provider terminal kind: ["session_conflict"],
     or the provider's own subtype for [Other]. *)
 
@@ -125,9 +125,9 @@ val to_string : provider_error -> string
 val is_retryable : provider_error -> bool
 val capacity_scope_to_string : capacity_scope -> string
 val of_retry_api_error : ?provider:string -> Retry.api_error -> provider_error
-val of_http_error : ?provider:string -> Http_client.http_error -> provider_error
+val of_http_error : ?provider:string -> Http_error.http_error -> provider_error
 
-val timeout_phase_is_local_admission : Http_client.timeout_phase option -> bool
+val timeout_phase_is_local_admission : Http_error.timeout_phase option -> bool
 (** [true] for [Queue] and [Capacity_backpressure]: the wait expired in MASC's
     own permit queue or local capacity gate, before anything reached the
     provider. [None] and every other phase are [false]. *)

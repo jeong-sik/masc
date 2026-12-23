@@ -9,7 +9,7 @@
 
 (** The names outside the patch that a docked module may bind to. *)
 type catalog =
-  { addons : Patchbay_sticky_dock.addon_catalog_entry list
+  { addons : Patchbay_drop_board.addon_catalog_entry list
   ; keepers : string list
   ; groups : Patchbay_first_class.slug list
   ; goals : string list
@@ -26,7 +26,7 @@ val context :
   catalog:catalog ->
   peers:Patchbay_toml.patch_doc list ->
   Patchbay_toml.patch_doc ->
-  Patchbay_sticky_dock.patch_context
+  Patchbay_drop_board.patch_context
 
 (** Whether each of [targets] takes [subject], in the order given. A drag
     latches only onto the targets that answer [Ok]. *)
@@ -34,10 +34,10 @@ val check_targets :
   is_admin:bool ->
   catalog:catalog ->
   peers:Patchbay_toml.patch_doc list ->
-  subject:Patchbay_sticky_dock.drag_subject ->
-  targets:Patchbay_sticky_dock.snap_target list ->
+  subject:Patchbay_drop_board.drag_subject ->
+  targets:Patchbay_drop_board.snap_target list ->
   Patchbay_toml.patch_doc ->
-  (unit, Patchbay_sticky_dock.refusal_reason) result list
+  (unit, Patchbay_drop_board.refusal_reason) result list
 
 (** Why the answers sent with a drop did not dock it. *)
 type rejection =
@@ -46,7 +46,7 @@ type rejection =
       { field_id : string
       ; detail : string
       }
-  | Answers_refused of Patchbay_sticky_dock.refusal_reason
+  | Answers_refused of Patchbay_drop_board.refusal_reason
       (** The answers name a drop the patch does not take. *)
 
 val rejection_to_string : rejection -> string
@@ -58,7 +58,7 @@ type outcome =
       }
       (** The document after the drop. It is not stored. *)
   | Needs_answers of
-      { questions : Patchbay_sticky_dock.intake_question list
+      { questions : Patchbay_drop_intake.intake_question list
       ; rejected : rejection option
       }
       (** The drop is allowed and waits on [questions]. [rejected] says why the
@@ -66,7 +66,7 @@ type outcome =
           were sent. [questions] can be longer than the list the answers were
           written for: answers that close a loop add the questions about how
           the loop wakes. *)
-  | Refused of Patchbay_sticky_dock.refusal_reason
+  | Refused of Patchbay_drop_board.refusal_reason
       (** The target does not take this subject. *)
 
 (** Drops [subject] on [target].
@@ -81,8 +81,8 @@ val dock :
   is_admin:bool ->
   catalog:catalog ->
   peers:Patchbay_toml.patch_doc list ->
-  subject:Patchbay_sticky_dock.drag_subject ->
-  target:Patchbay_sticky_dock.snap_target ->
-  answers:(string * Patchbay_sticky_dock.intake_answer) list ->
+  subject:Patchbay_drop_board.drag_subject ->
+  target:Patchbay_drop_board.snap_target ->
+  answers:(string * Patchbay_drop_intake.intake_answer) list ->
   Patchbay_toml.patch_doc ->
   (outcome, string) result

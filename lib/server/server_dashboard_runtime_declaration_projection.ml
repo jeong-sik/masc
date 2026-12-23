@@ -153,9 +153,9 @@ let runtime_request_config_json (rt : Runtime_instance.t) =
   | Runtime_execution.Acp config ->
     `Assoc
       [ "source", `String "official-client-runtime"
-      ; "execution", `String ("acp_" ^ Runtime_acp_client.driver_to_string config.driver)
-      ; "driver", `String (Runtime_acp_client.driver_to_string config.driver)
-      ; "model", `String (Runtime_acp_client.model_selection_to_string config.model)
+      ; "execution", `String ("acp_" ^ Runtime_acp_protocol.driver_to_string config.driver)
+      ; "driver", `String (Runtime_acp_protocol.driver_to_string config.driver)
+      ; "model", `String (Runtime_acp_protocol.model_selection_to_string config.model)
       ; ( "effort"
         , Json_encode.string_opt
             (Option.map Llm_provider.Reasoning_effort.to_string config.effort) )

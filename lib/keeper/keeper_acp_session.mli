@@ -14,29 +14,29 @@ val close_current : slot -> close:(string -> unit) -> unit
 
 val start :
   slot -> close:(string -> unit) ->
-  open_session:(unit -> (Runtime_acp_client.session_info, 'e) result) -> (t, 'e) result
+  open_session:(unit -> (Runtime_acp_protocol.session_info, 'e) result) -> (t, 'e) result
 (** A successful new session starts with an empty baseline. If opening fails,
     the previous session stays detached. Slot operations are serialized by
     the owning child's turn mutex. *)
 
-val resume : slot -> Runtime_acp_client.session_info -> t
+val resume : slot -> Runtime_acp_protocol.session_info -> t
 (** Attach the vendor session after a successful resume or load. A positive
     replayed count takes precedence. Without it, only a matching detached
     session supplies its last baseline, including a count lost at a Gate. *)
 
-val info : t -> Runtime_acp_client.session_info
+val info : t -> Runtime_acp_protocol.session_info
 val baseline : t -> baseline
 val prior_context_used : baseline -> int option
 
-val observe_latest : t -> Runtime_acp_client.session_context option -> unit
+val observe_latest : t -> Runtime_acp_connection.session_context option -> unit
 (** A late host count may refresh the preceding completed prompt. It cannot
     restore a count lost when a Gate stopped a prompt. *)
 
 val reconfigure :
-  Runtime_acp_client.t -> t -> mode:string -> model:Runtime_acp_client.model_selection ->
-  ?effort:Llm_provider.Reasoning_effort.t -> unit -> (unit, Runtime_acp_client.error) result
+  Runtime_acp_connection.t -> t -> mode:string -> model:Runtime_acp_protocol.model_selection ->
+  ?effort:Llm_provider.Reasoning_effort.t -> unit -> (unit, Runtime_acp_error.error) result
 
-val observe_metadata : driver:Runtime_acp_client.driver -> t -> Runtime_acp_client.stream_event -> unit
+val observe_metadata : driver:Runtime_acp_protocol.driver -> t -> Runtime_acp_protocol.stream_event -> unit
 val completed : t -> int option -> unit
 val stopped : t -> int option -> unit
 

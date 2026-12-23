@@ -78,7 +78,7 @@ let test_every_service_connects () =
               match row.service with
               | Claude_code -> Claude
               | Codex -> Codex
-              | Acp driver -> Runtime_acp_client.install_client_of_driver driver
+              | Acp driver -> Runtime_acp_protocol.install_client_of_driver driver
               | Http _ -> assert false
             in
             check string "a client starts by the name it installs under"

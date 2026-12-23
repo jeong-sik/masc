@@ -1,7 +1,7 @@
 module Http = Http_server_eio
 module Operation = Keeper_owner.Chat_operation
 module Operation_id = Operation.Operation_id
-module Owner = Keeper_owner
+module Keeper_owner_error = Keeper_owner_error
 module Registry = Keeper_owner_registry
 module Public_error = Server_keeper_chat_public_error
 module Direct_history = Keeper_direct_request_history
@@ -125,18 +125,18 @@ let api_error_of_command_error error =
     | Command_lookup_failed (Owner_initialization_failed _) -> Public_error.Owner_unavailable
     | Command_lookup_failed Inventory_stopping -> Public_error.Owner_stopping
     | Command_lifecycle_reserved _ -> Public_error.Owner_stopping
-    | Command_rejected (Owner.Operation_rejected operation_error) ->
-      (match Owner.operation_error_kind operation_error with
+    | Command_rejected (Keeper_owner_error.Operation_rejected operation_error) ->
+      (match Keeper_owner_error.operation_error_kind operation_error with
        | Invalid_operation_input -> Public_error.Invalid_input
        | Unknown_operation -> Public_error.Unknown_operation
        | Operation_not_queued -> Public_error.Not_queued
        | Operation_idempotency_conflict -> Public_error.Idempotency_conflict
        | Operation_native_call_unsettled -> Public_error.Native_call_unsettled
        | Operation_store_unavailable -> Public_error.Store_commit_unknown)
-    | Command_rejected (Owner.Store_fenced _) -> Public_error.Store_fenced
-    | Command_rejected (Owner.Store_unavailable _ | Owner.Reducer_rejected _) ->
+    | Command_rejected (Keeper_owner_error.Store_fenced _) -> Public_error.Store_fenced
+    | Command_rejected (Keeper_owner_error.Store_unavailable _ | Keeper_owner_error.Reducer_rejected _) ->
       Public_error.Store_commit_unknown
-    | Command_rejected (Owner.Owner_stopping | Owner.Owner_closed) -> Public_error.Owner_stopping
+    | Command_rejected (Keeper_owner_error.Owner_stopping | Keeper_owner_error.Owner_closed) -> Public_error.Owner_stopping
   in
   public_error kind (Registry.command_error_to_string error)
 ;;

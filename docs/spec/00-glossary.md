@@ -530,7 +530,7 @@ status: reference
     (`Stated_by_provider`). 시각을 말하지 않은 rate limit은 기록 시각 + 바닥 시간(60초),
     시각 없는 quota 관측은 기록 시각 + cap(900초)에 풀린다. 이 시각은 MASC가 정한다
     (`Bounded_by_masc`). 증거가 여럿이면 가장 늦은 시각과 그 시각을 정한 쪽이
-    `release_basis`가 된다(`Keeper_turn_driver.runtime_path_rest`).
+    `release_basis`가 된다(`Keeper_walk_rest.runtime_path_rest`).
   - 실패한 시도는 휴식이 아니다. 그 경로를 후보가 답할 때까지 뒤로 미룰 뿐, 발송을
     기다리게 하지 않는다.
   - 완료 검증도 같은 저장소를 읽는다. 검증 루프는 한 후보의 실패를

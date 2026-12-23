@@ -35,7 +35,7 @@ type stop_observation =
   ; operation : Keeper_chat_operation.t
   ; native_call : Keeper_native_call.state
   ; registry_bind : (unit, Registry.command_error) result
-  ; owner_bind : (unit, Keeper_owner.error) result
+  ; owner_bind : (unit, Keeper_owner_error.error) result
   }
 
 (* The recovery decides the settlement. *)
@@ -167,13 +167,13 @@ let stop_while_dispatching env ~root ~workspace ~session_dir ~cancel_hook ~settl
     | Ok _ -> fail "the provider request that never completes answered"
     | Error _ ->
       read_back ();
-      Keeper_owner.Operation_failed
+      Keeper_operation_runner.Operation_failed
         {kind=Keeper_chat_operation.Turn_exception; detail="dispatch failed"; issue = None; outcome_ref=None}
     | exception exn ->
       read_back ();
       raise exn
   in
-  let runner : Keeper_owner.operation_runner =
+  let runner : Keeper_operation_runner.operation_runner =
     {ready=(fun ~keeper_name:_ -> true); execute;
      on_execution_settled=(fun ~keeper_name:_ ~claimed_operation_id:_ ~operations:_ ~execution:_ -> ()); on_interrupted_by_restart = (fun ~keeper_name:_ ~operations:_ -> ()); on_queued_operation_cancelled = (fun ~keeper_name:_ ~operations:_ -> ())} in
   Registry.install_from_store ~sw ~operation_runner:(Some runner)
@@ -427,11 +427,11 @@ let test_stop_records_the_cancelled_terminal ?(cancel_hook=false) ?(settled_tool
        | Error (Registry.Command_lifecycle_reserved _ | Registry.Command_rejected _) -> false);
     check bool "the stopping Owner itself refuses to bind a native call" true
       (match stopped.owner_bind with
-       | Error Keeper_owner.Owner_stopping -> true
+       | Error Keeper_owner_error.Owner_stopping -> true
        | Ok ()
-       | Error (Keeper_owner.Reducer_rejected _ | Keeper_owner.Operation_rejected _
-               | Keeper_owner.Store_unavailable _ | Keeper_owner.Store_fenced _
-               | Keeper_owner.Owner_closed) -> false);
+       | Error (Keeper_owner_error.Reducer_rejected _ | Keeper_owner_error.Operation_rejected _
+               | Keeper_owner_error.Store_unavailable _ | Keeper_owner_error.Store_fenced _
+               | Keeper_owner_error.Owner_closed) -> false);
     check bool "the next process finds it settled, not requeued for a dead journal" true
       (failed_kind restarted = Some Keeper_chat_operation.Interrupted_by_restart))
 

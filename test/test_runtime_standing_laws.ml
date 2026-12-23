@@ -516,8 +516,8 @@ let test_result_clock_across_publications () =
   check (option (float 0.)) "older answer cannot become the last answer" (Some 35.) (last ());
   let limit now =
     Standing.observe_http_error ~now ~candidate ~quota_scope:scope
-      (Llm_provider.Http_client.HttpError
-         { code = 429; body = Llm_provider.Http_client.Received "{}"; retry_after_header = Some 90. })
+      (Llm_provider.Http_error.HttpError
+         { code = 429; body = Llm_provider.Http_error.Received "{}"; retry_after_header = Some 90. })
   in
   limit 29.;
   check bool "a delayed HTTP refusal cannot reinstate the hold" true

@@ -1,5 +1,5 @@
 (* A blank composed developer-instructions string must not reach
-   [Runtime_codex_app_server.config.developer_instructions] as [None]. [None]
+   [Runtime_codex_config.config.developer_instructions] as [None]. [None]
    means "omit developerInstructions": the app-server starts the thread on
    Codex's own default instructions while masc's tool surface stays attached,
    a failure that looks like it is working. The refusal is checked on the
@@ -331,7 +331,9 @@ let test_missing_native_guidance_refuses_before_spawn () =
 ;;
 
 let test_core_checkpoint_survives_codex_guidance_failure () =
-  let module Owner = Keeper_owner in
+  let module Keeper_owner_error = Keeper_owner_error in
+  let module Keeper_operation_runner = Keeper_operation_runner in
+  let module Keeper_owner = Keeper_owner in
   let module Semantic = Keeper_semantic_execution in
   let module Operation = Keeper_chat_operation in
   let base_path = temp_workspace () in
@@ -353,7 +355,7 @@ let test_core_checkpoint_survives_codex_guidance_failure () =
       let capture_path = Filename.concat base_path "requests.jsonl" in
       let cli_path = fixture_script ~base_path ~capture_path in
       with_direct_attempt ~base_path ~cli_path (fun ~sw ~attempt ->
-        let require = function Ok value -> value | Error error -> fail (Owner.error_to_string error) in
+        let require = function Ok value -> value | Error error -> fail (Keeper_owner_error.error_to_string error) in
         let id = Operation.Operation_id.of_string "core-checkpoint-codex-guidance" |> Result.get_ok in
         let trace_id = Keeper_id.Trace_id.of_string "original-core-trace" |> Result.get_ok in
         let reference = Keeper_checkpoint_ref.of_persisted ~trace_id ~turn_count:1
@@ -369,27 +371,27 @@ let test_core_checkpoint_survives_codex_guidance_failure () =
         let require_settlement = function Ok () -> () | Error detail -> fail detail in
         let attempts = ref 0 and entries = ref 0 and transmissions = ref 0 in
         let assert_original owner =
-          let original = Owner.exact_operation owner id |> require |> Option.get in
+          let original = Keeper_owner.exact_operation owner id |> require |> Option.get in
           check bool "original operation input is retained" true (original.input=Some input);
           check bool "original cooperative checkpoint is retained" true
             (Option.equal Semantic.equal_gate_checkpoint (Some checkpoint)
-              (Owner.direct_checkpoint owner ~operation_id:id |> require)) in
+              (Keeper_owner.direct_checkpoint owner ~operation_id:id |> require)) in
         let execute ~sw:_ ~keeper_name:_ ~claim =
           let owner = Eio.Promise.await owner_p in
           let operation : Operation.t = claim () |> require |> Option.get in
           incr attempts;
           match !attempts with
           | 1 ->
-            Owner.defer_direct_checkpoint owner ~operation_id:id ~execution_digest:operation.execution_digest
+            Keeper_owner.defer_direct_checkpoint owner ~operation_id:id ~execution_digest:operation.execution_digest
               ~checkpoint |> require |> ignore;
-            Owner.Operation_deferred
+            Keeper_operation_runner.Operation_deferred
           | 2 | 3 ->
             assert_original owner;
             let run = attempt ~system_prompt:"current keeper instructions"
                 ~on_guidance_prepared:(fun () ->
                   incr entries;
-                  Owner.resume_direct_checkpoint owner ~operation_id:id ~observed:checkpoint
-                  |> Result.map_error (fun error -> Agent_core.Error.Internal (Owner.error_to_string error)))
+                  Keeper_owner.resume_direct_checkpoint owner ~operation_id:id ~observed:checkpoint
+                  |> Result.map_error (fun error -> Agent_core.Error.Internal (Keeper_owner_error.error_to_string error)))
                 ~on_transmitted_model_input:(fun _ -> incr transmissions) () in
             (match !attempts,run.Keeper_codex_runtime.outcome.result with
              | 2, Error error ->
@@ -398,18 +400,18 @@ let test_core_checkpoint_survives_codex_guidance_failure () =
                check int "failed guidance does not consume the checkpoint" 0 !entries;
                check int "failed guidance transmits no input" 0 !transmissions;
                check bool "failed guidance spawns no app-server" false (Sys.file_exists capture_path);
-               Owner.wait_direct_preparation owner ~operation_id:id
+               Keeper_owner.wait_direct_preparation owner ~operation_id:id
                  ~execution_digest:operation.execution_digest ~observed:checkpoint ~failure:error
                  |> require |> ignore;
-               Owner.Operation_deferred
-             | 3, Ok _ -> Owner.Operation_succeeded {outcome_ref="original Core continuation completed"}
+               Keeper_operation_runner.Operation_deferred
+             | 3, Ok _ -> Keeper_operation_runner.Operation_succeeded {outcome_ref="original Core continuation completed"}
              | _, Error error -> fail (Agent_core.Error.to_string error)
              | _, Ok _ -> fail "missing guidance unexpectedly dispatched Codex")
           | _ -> fail "blocked Core checkpoint was automatically retried" in
         let meta = Masc_test_deps.meta_of_json_fixture (`Assoc [
           "name",`String "codex-blank-prompt";"trace_id",`String "codex-blank-prompt";
           "activation_mode",`String "manual"]) |> Result.get_ok in
-        let owner = Owner.start ~base_path ~sw ~keeper_name:meta.name ~initial_meta:(Some meta)
+        let owner = Keeper_owner.start ~base_path ~sw ~keeper_name:meta.name ~initial_meta:(Some meta)
             ~store:{replace=(fun _ -> Ok ());remove=(fun _ -> Ok ())}
             ~operation_store_path:(Filename.concat base_path "operations.sqlite3")
             ~session_root:(Filename.concat base_path "traces") ~now:(fun () -> 42.)
@@ -428,25 +430,25 @@ let test_core_checkpoint_survives_codex_guidance_failure () =
                     (if attempt < 3 then publish_blocked else publish_finished)
                     (Error (Printf.sprintf "Codex checkpoint attempt %d failed: %s" attempt detail))); on_interrupted_by_restart = (fun ~keeper_name:_ ~operations:_ -> ()); on_queued_operation_cancelled = (fun ~keeper_name:_ ~operations:_ -> ())}) |> require in
         Eio.Promise.resolve publish_owner owner;
-        Owner.submit_operation owner ~operation_id:id ~source:(`Assoc ["surface",`String "test"])
+        Keeper_owner.submit_operation owner ~operation_id:id ~source:(`Assoc ["surface",`String "test"])
           ~input |> require |> ignore;
         Eio.Promise.await blocked |> require_settlement;
-        let waiting = Owner.direct_preparation_wait owner ~operation_id:id |> require |> Option.get in
+        let waiting = Keeper_owner.direct_preparation_wait owner ~operation_id:id |> require |> Option.get in
         assert_original owner;
         check bool "waiting checkpoint keeps its Core identity" true
           (Semantic.equal_gate_checkpoint checkpoint waiting.waiting.checkpoint);
-        Owner.wake_operation_drain owner |> require;
+        Keeper_owner.wake_operation_drain owner |> require;
         check int "ordinary drain cannot retry missing guidance" 2 !attempts;
         Prompt_registry.set_markdown_dir original_prompt_dir;
-        Owner.retry_direct_preparation owner ~operation_id:id ~expected_revision:waiting.revision
+        Keeper_owner.retry_direct_preparation owner ~operation_id:id ~expected_revision:waiting.revision
           ~execution_digest:waiting.execution_digest |> require |> ignore;
         Eio.Promise.await finished |> require_settlement;
         check int "explicit retry enters Codex once" 1 !entries;
         check int "explicit retry transmits the original operation once" 1 !transmissions;
         check int "only one explicit retry ran" 3 !attempts;
-        let completed = Owner.exact_operation owner id |> require |> Option.get in
+        let completed = Keeper_owner.exact_operation owner id |> require |> Option.get in
         check string "same operation completes" "succeeded" (Operation.state_to_string completed.state);
-        Owner.begin_stopping owner |> require |> ignore))
+        Keeper_owner.begin_stopping owner |> require |> ignore))
 ;;
 
 (* An app-server that never answers [initialize] was never sent turn/start, so

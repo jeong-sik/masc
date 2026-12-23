@@ -960,7 +960,7 @@ let test_a_kimi_prompt_reads_its_compactions_from_the_session_record () =
         let clock = Eio.Stdenv.clock env in
         let proc_mgr = Runtime_acp_client.foreground_process_mgr ~clock ~grace_seconds:1.0 () in
         let cfg =
-          { (Runtime_acp_client.default_config ~driver:Runtime_acp_client.Kimi_code ~cwd:home) with
+          { (Runtime_acp_protocol.default_config ~driver:Runtime_acp_protocol.Kimi_code ~cwd:home) with
             cli_path = "python3"
           ; args = [ mock_script ]
           }
@@ -969,26 +969,26 @@ let test_a_kimi_prompt_reads_its_compactions_from_the_session_record () =
           let client =
             match Runtime_acp_client.start ~sw ~proc_mgr ~clock ~config:cfg ~keeps_session:true () with
             | Ok c -> c
-            | Error err -> failf "start failed: %s" (Runtime_acp_client.error_to_string err)
+            | Error err -> failf "start failed: %s" (Runtime_acp_error.error_to_string err)
           in
-          Fun.protect ~finally:(fun () -> Runtime_acp_client.close client) (fun () ->
+          Fun.protect ~finally:(fun () -> Runtime_acp_connection.close client) (fun () ->
             let session =
-              match Runtime_acp_client.new_session client ~cwd:home () with
+              match Runtime_acp_session.new_session client ~cwd:home () with
               | Ok s -> s
               | Error err ->
-                failf "new_session failed: %s" (Runtime_acp_client.error_to_string err)
+                failf "new_session failed: %s" (Runtime_acp_error.error_to_string err)
             in
             let prompt ~prior text =
               match
                 Runtime_acp_client.prompt
                   client
                   ~session_id:session.session_id
-                  ~blocks:[ Runtime_acp_client.Text_block text ]
+                  ~blocks:[ Runtime_acp_protocol.Text_block text ]
                   ~prior_context_used:prior
                   ()
               with
               | Ok result -> result.Runtime_acp_client.context_compaction
-              | Error err -> failf "prompt failed: %s" (Runtime_acp_client.error_to_string err)
+              | Error err -> failf "prompt failed: %s" (Runtime_acp_error.error_to_string err)
             in
             (* The count rose past the previous prompt's: only the record shows
                the compaction. *)
@@ -1006,7 +1006,7 @@ let test_a_kimi_prompt_reads_its_compactions_from_the_session_record () =
                Runtime_acp_client.prompt
                  client
                  ~session_id:session.session_id
-                 ~blocks:[ Runtime_acp_client.Text_block "compact and fail" ]
+                 ~blocks:[ Runtime_acp_protocol.Text_block "compact and fail" ]
                  ~prior_context_used:70000
                  ()
              with
@@ -1026,12 +1026,12 @@ let test_a_kimi_prompt_reads_its_compactions_from_the_session_record () =
                Runtime_acp_client.prompt
                  client
                  ~session_id:session.session_id
-                 ~blocks:[ Runtime_acp_client.Text_block "weekly after a compact" ]
+                 ~blocks:[ Runtime_acp_protocol.Text_block "weekly after a compact" ]
                  ~prior_context_used:30000
                  ()
              with
              | Error
-                 (Runtime_acp_client.Host_turn_failed
+                 (Runtime_acp_error.Host_turn_failed
                     { code
                     ; message
                     ; refusal = Some (Llm_provider.Retry.Signal_hard_quota { retry_after = None; _ })
@@ -1045,7 +1045,7 @@ let test_a_kimi_prompt_reads_its_compactions_from_the_session_record () =
              | Error err ->
                failf
                  "expected a hard quota without a stated reset, got %s"
-                 (Runtime_acp_client.error_to_string err)
+                 (Runtime_acp_error.error_to_string err)
              | Ok _ -> fail "a prompt the host recorded as failed was read as an answer");
             check
               string
@@ -1061,19 +1061,19 @@ let test_a_kimi_prompt_reads_its_compactions_from_the_session_record () =
                Runtime_acp_client.prompt
                  client
                  ~session_id:session.session_id
-                 ~blocks:[ Runtime_acp_client.Text_block "throttle" ]
+                 ~blocks:[ Runtime_acp_protocol.Text_block "throttle" ]
                  ~prior_context_used:32000
                  ()
              with
              | Error
-                 (Runtime_acp_client.Host_turn_failed
+                 (Runtime_acp_error.Host_turn_failed
                     { refusal = Some (Llm_provider.Retry.Signal_rate_limited _); _ }) -> ()
              | Error err ->
-               failf "expected an ordinary throttle, got %s" (Runtime_acp_client.error_to_string err)
+               failf "expected an ordinary throttle, got %s" (Runtime_acp_error.error_to_string err)
              | Ok _ -> fail "the host's throttle was read as an answer");
             let defer_failure () =
               match Runtime_acp_client.prompt client ~session_id:session.session_id
-                      ~blocks:[ Runtime_acp_client.Text_block "defer-record" ] () with
+                      ~blocks:[ Runtime_acp_protocol.Text_block "defer-record" ] () with
               | Error _ -> ()
               | Ok _ -> fail "expected RPC failure for first prompt"
             in
@@ -1084,19 +1084,19 @@ let test_a_kimi_prompt_reads_its_compactions_from_the_session_record () =
             check string "one pair for two calls cannot establish a quota even at the deadline"
               "compacted" (compaction_name (prompt ~prior:32000 "continue-after-defer unrecorded"));
             (match Runtime_acp_client.prompt client ~session_id:session.session_id
-                     ~blocks:[ Runtime_acp_client.Text_block "weekly" ] () with
-             | Error (Runtime_acp_client.Host_turn_failed
+                     ~blocks:[ Runtime_acp_protocol.Text_block "weekly" ] () with
+             | Error (Runtime_acp_error.Host_turn_failed
                  { refusal = Some (Llm_provider.Retry.Signal_hard_quota _); _ }) -> ()
              | Error err -> failf "expected quota on the next distinct prompt: %s"
-                              (Runtime_acp_client.error_to_string err)
+                              (Runtime_acp_error.error_to_string err)
              | Ok _ -> fail "a fresh prompt with its own quota must still fail");
             (* The host records the text it was sent, U+FFFD for the broken byte. *)
             (match Runtime_acp_client.prompt client ~session_id:session.session_id
-                     ~blocks:[ Runtime_acp_client.Text_block "weekly \x80" ] () with
-             | Error (Runtime_acp_client.Host_turn_failed
+                     ~blocks:[ Runtime_acp_protocol.Text_block "weekly \x80" ] () with
+             | Error (Runtime_acp_error.Host_turn_failed
                  { refusal = Some (Llm_provider.Retry.Signal_hard_quota _); _ }) -> ()
              | Error err -> failf "expected quota on a prompt with a broken byte: %s"
-                              (Runtime_acp_client.error_to_string err)
+                              (Runtime_acp_error.error_to_string err)
              | Ok _ -> fail "the host's record of a repaired prompt was not found");
             defer_failure ();
             let flush_next = "continue-after-defer unrecorded flush-next" in

@@ -392,11 +392,11 @@ let assemble_hooks
                 ~keeper_name:meta.name
             with
             | Error error -> Error (Keeper_owner_registry.lookup_error_to_string error)
-            | Ok (projection : Keeper_owner.operation_projection) ->
+            | Ok (projection : Keeper_operation_inventory.operation_projection) ->
               Keeper_waiting_operations.waiting_of_projection
-                ~store_unavailable:projection.Keeper_owner.store_unavailable
-                ~queued_count:projection.Keeper_owner.queued_count
-                ~has_claimable_queued:projection.Keeper_owner.has_claimable_queued)
+                ~store_unavailable:projection.Keeper_operation_inventory.store_unavailable
+                ~queued_count:projection.Keeper_operation_inventory.queued_count
+                ~has_claimable_queued:projection.Keeper_operation_inventory.has_claimable_queued)
           ~on_unavailable:(fun detail ->
             Log.Keeper.warn ~keeper_name:meta.name
               "waiting chat requests unavailable; this round carries none: %s" detail)

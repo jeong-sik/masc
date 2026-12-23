@@ -497,16 +497,18 @@ let test_slack_sender () =
     (Outside.accepts review (L.Masc_person installation.worker_user_id));
   check bool "the guest cannot approve the request" false
     (Outside.accepts review (L.Slack_account (Some team, user)));
-  (* The judge never answers for a session a guest wrote in, whoever opened
-     the turn. *)
+  (* The judge never answers in a turn a guest opened. In another turn the
+     guest's text still asks, and the judge answers as for a stranger's. *)
   set_mode installation Keeper_gate_mode.Auto_judge;
   List.iter
-    (fun (label, turn) ->
+    (fun (label, turn, answerer) ->
       match Outside.check turn ~identity_tool_index ~tool_name ~input with
-      | Ask review -> check bool label true (Outside.answerer review = L.Asks_person)
+      | Ask review -> check bool label true (Outside.answerer review = answerer)
       | Reject detail -> fail detail
       | Run -> fail "a guest's text must ask")
-    [ "the guest's own turn", turn; "a later turn", restart ~continuation:None () ];
+    [ "a person answers the guest's own turn", turn, L.Asks_person
+    ; "the judge answers a later turn", restart ~continuation:None (), L.Asks_judge
+    ];
   set_mode installation Keeper_gate_mode.Manual;
   let on_check = ref Fun.id in
   let observed_origin route =

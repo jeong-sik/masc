@@ -23,14 +23,16 @@ val all_playgrounds_prefix : string
 val sanitize_keeper_name : string -> string
 (** Sanitize a keeper name into a filesystem-safe component.
 
-    First strips the [keeper-...-agent] canonical wrapper so that both
-    ["keeper-X-agent"] and ["X"] resolve to the same directory. Allows
-    [A-Za-z0-9._-] and replaces everything else with [_]. Empty input
+    Allows [A-Za-z0-9._-] and replaces everything else with [_]. Empty input
     and the special path components [.] / [..] are mapped to [_] /
     [__] so traversal segments can never appear as directory names. *)
 
 val bundle_root : string -> string
 (** Relative path [".masc/playground/<safe_name>/"] (trailing slash). *)
+
+val docker_bundle_root : string -> string
+(** Relative path [".masc/playground/docker/<safe_name>/"] (trailing slash),
+    where a Keeper with the Docker sandbox has its bundle. *)
 
 type playground_file_path =
   { keeper_name : string

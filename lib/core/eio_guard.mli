@@ -100,6 +100,7 @@ val create_yield_meter : ?interval:int -> unit -> yield_meter
     configured interval is reached. *)
 val yield_step : yield_meter -> unit
 
-(** Number of times this meter has actually yielded. Counts yield points
-    reached, regardless of whether an Eio scheduler is running. *)
+(** Number of actual [Eio.Fiber.yield] calls this meter has performed.
+    Outside an Eio runtime no yield happens and the count stays 0, so
+    removing the yield call is visible as a count that stops advancing. *)
 val yield_count : yield_meter -> int

@@ -203,6 +203,9 @@ let yield_step meter =
     if Atomic.compare_and_set meter.steps current next then next = 0 else bump ()
   in
   if bump () then (
-    Atomic.incr meter.yields;
-    yield_if_ready())
+    match execution_context () with
+    | Eio_fiber ->
+      Atomic.incr meter.yields;
+      Eio.Fiber.yield ()
+    | Non_eio -> ())
 ;;

@@ -29,7 +29,7 @@ let test_no_op_outside_eio () =
   for _ = 1 to 2000 do
     EG.yield_step m
   done;
-  check int "yield_count after 2000 default-interval steps" 2 (EG.yield_count m)
+  check int "yield_count outside Eio runtime" 0 (EG.yield_count m)
 
 let test_default_interval_contract () =
   check int "P0 fair-yield interval" 1000 EG.default_fair_yield_interval
@@ -42,7 +42,7 @@ let test_custom_interval_outside_eio () =
   for _ = 1 to 21 do     (* 3 full batches of 7 *)
     EG.yield_step m
   done;
-  check int "yield_count after 3 batches of 7" 3 (EG.yield_count m)
+  check int "yield_count outside Eio runtime (interval 7)" 0 (EG.yield_count m)
 
 (* ── 2. no exception inside Eio runtime ── *)
 
@@ -54,6 +54,7 @@ let test_no_exception_in_eio () =
   for _ = 1 to 2000 do
     EG.yield_step m
   done;
+  check int "yield_count inside Eio runtime" 2 (EG.yield_count m);
   EG.disable ()
 
 (* ── 3. interval fires → sibling fiber gets scheduled ── *)

@@ -28,7 +28,8 @@
 
 import { announceRuntimeTomlWritten, announceRuntimeTomlWriteUncertain } from '../../lib/runtime-toml-source-generation'
 import { html } from '../../lib/html'
-import { isEditableTarget, isImeComposing, isUnmodifiedKeyDown } from '../../lib/keyboard'
+import { isEditableTarget, isImeComposing } from '../../lib/keyboard'
+import { listNavDelta, nextNavIndex } from '../../lib/list-keyboard-shortcuts'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type SyntheticEvent } from 'react'
 import { graphql } from 'relay-runtime'
 import type {
@@ -205,23 +206,13 @@ export function PresetsPanel({ canEdit, catalog, onPromptsChanged }: PresetsPane
         if (input.value !== '') input.select()
         return
       }
-      if (!isUnmodifiedKeyDown(event) || visiblePresets.length === 0) return
-      const inNavContainer = event.target instanceof Element
-        && event.target.closest('[role="tablist"], [role="menu"], [role="listbox"], [role="radiogroup"], .vlist') !== null
-      const isDown = event.code === 'KeyJ' || (!inNavContainer && event.key === 'ArrowDown')
-      const isUp = event.code === 'KeyK' || (!inNavContainer && event.key === 'ArrowUp')
-      const isHome = !inNavContainer && event.key === 'Home'
-      const isEnd = !inNavContainer && event.key === 'End'
-      if (!isDown && !isUp && !isHome && !isEnd) return
+      const action = listNavDelta(event, { arrows: 'outside-vlist', homeEnd: 'outside-vlist' })
+      if (action === null || action === 'enter' || visiblePresets.length === 0) return
       event.preventDefault()
       const currentIdx = selected === null ? -1 : visiblePresets.findIndex((p) => p.name === selected)
-      const nextIdx = isHome
-        ? 0
-        : isEnd
-          ? visiblePresets.length - 1
-          : isDown
-            ? (currentIdx === -1 ? 0 : Math.min(visiblePresets.length - 1, currentIdx + 1))
-            : (currentIdx === -1 ? visiblePresets.length - 1 : Math.max(0, currentIdx - 1))
+      const nextIdx = action === 'home' ? 0
+        : action === 'end' ? visiblePresets.length - 1
+          : nextNavIndex(currentIdx, visiblePresets.length, action)
       const nextPreset = visiblePresets[nextIdx]
       if (!nextPreset || nextPreset.name === selected) return
       setSelected(nextPreset.name)

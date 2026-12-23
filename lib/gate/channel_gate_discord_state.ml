@@ -294,19 +294,8 @@ let read_status ~audit_limit =
   let startup_error = Atomic.get startup_error_ref in
   let startup_ok = Option.is_none startup_error in
   let connector_state = Env_config_discord.connector_state () in
-  let enabled =
-    match connector_state with
-    | Env_config_discord.Enabled -> true
-    | Env_config_discord.Disabled | Env_config_discord.Invalid_configuration _ -> false
-  in
-  let config_state =
-    match startup_error, connector_state with
-    | Some detail, _ -> Channel_gate_connector.Config_invalid detail
-    | None, Env_config_discord.Invalid_configuration detail ->
-      Channel_gate_connector.Config_invalid detail
-    | None, Env_config_discord.Disabled -> Channel_gate_connector.Config_disabled
-    | None, Env_config_discord.Enabled -> Channel_gate_connector.Config_enabled
-  in
+  let enabled = connector_state = Env_config_discord.Enabled in
+  let config_state = Channel_gate_connector.config_state_of_switch ?startup_error connector_state in
   let unavailable_reason = Env_config_discord.unavailable_reason () in
   let credential_source = Env_config_discord.credential_source () in
   let token_present = Option.is_some (bot_token_opt ()) in

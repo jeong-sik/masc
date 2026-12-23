@@ -222,10 +222,7 @@ let imessage_reply_mode_of : reply_mode -> Channel_gate_connector.imessage_reply
 
 let read_status ~audit_limit =
   let setting = Env_config_imessage.connector_state () in
-  let config_state : Channel_gate_connector.config_state = match setting with
-    | Enabled -> Config_enabled
-    | Disabled -> Config_disabled
-    | Invalid_configuration reason -> Config_invalid reason in
+  let config_state = Channel_gate_connector.config_state_of_switch setting in
   let enabled = setting = Env_config_imessage.Enabled in
   let unavailable_reason = Env_config_imessage.unavailable_reason_of_state setting in
   let startup_error = Atomic.get startup_error in

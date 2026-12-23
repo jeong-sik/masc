@@ -7,6 +7,7 @@
   adopted_workspace
   config_boot_overrides
   connection_toml
+  connector_config
   env_config
   env_config_core
   h2_response_limits

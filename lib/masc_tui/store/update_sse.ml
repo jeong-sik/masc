@@ -839,7 +839,6 @@ let apply_observation_changed ~now (m : Model.t)
   let e = m.epoch in
   match payload.topic with
   | `Logs -> (m, [])
-  | `Health -> (m, [ get_cmd e Cmd.Get_dashboard_shell ])
   (* The server published a Shell that says something new. *)
   | `Shell -> (m, [ get_cmd e Cmd.Get_dashboard_shell ])
   | `Runtime_probe -> reread_runtime_probe m

@@ -380,7 +380,7 @@ let test_source_to_change_worker_without_output_feedback () =
             Sse.broadcast_to_sse_observers ~about:Sse.About.Workspace
               (`Assoc ["type", `String "operator_snapshot"]);
             Dataset.announce_dashboard_observation
-              ~scope:`Workspace `Health;
+              ~scope:`Workspace `Logs;
             Eio.Stream.add read count);
         Eio.Promise.await never))
       (fun () ->

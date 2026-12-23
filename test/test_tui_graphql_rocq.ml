@@ -53,15 +53,14 @@ let test_publication () =
   let mono_clock = Eio.Stdenv.mono_clock env in
   let decoder = Observer.create_stream_decoder () in
   let signal = Eio.Condition.create () and count = ref 0 in
-  let available = ref false in
-  let coverage = function
-    | Server_rocq_source_events.Available -> available := true
-    | Starting | Stopped | Unavailable _ -> available := false
+  let available () =
+    Yojson.Safe.Util.member "status" (Server_rocq_source_events.health_json ())
+    = `String "ok"
   in
   let callback (event : Masc.Sse.external_event) =
     Observer.feed_chunk decoder event.ext_frame |> List.iter (fun (delivery : Observer.delivery) ->
       match delivery.decoded with
-      | Event (Observation_changed {topic = `Verification_rocq; scope = `Workspace}) when !available ->
+      | Event (Observation_changed {topic = `Verification_rocq; scope = `Workspace}) when available () ->
         incr count;
         Eio.Condition.broadcast signal
       | _ -> ())
@@ -79,7 +78,7 @@ let test_publication () =
   Masc.Sse.subscribe_external ~may_read:(fun _ -> true) ~id ~callback ();
   Eio.Switch.on_release sw (fun () -> Masc.Sse.unsubscribe_external id);
   Server_dashboard_observation_broadcast.install ~state ~sw ~mono_clock;
-  (match refresh (fun () -> Server_rocq_source_events.start ~sw ~mono_clock ~report:coverage) with
+  (match refresh (fun () -> Server_rocq_source_events.start ~sw ~mono_clock) with
    | R.Not_run [_] -> () | _ -> fail "publication has not happened");
   write "artifacts/rocq/next" report;
   let publish () = Unix.rename (path "artifacts/rocq/next") (path "artifacts/rocq/verified.json") in

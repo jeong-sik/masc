@@ -2200,14 +2200,9 @@
  (modules test_workspace_task_observation)
  (libraries masc_test_deps))
 
-; Exercise the private immutable state with its production source and interface
-; without publishing it from masc.server.
-(copy_files ../lib/server/server_full_health_refresh_state.ml)
-(copy_files ../lib/server/server_full_health_refresh_state.mli)
-
 (test
  (name test_server_runtime_bootstrap)
- (modules test_server_runtime_bootstrap server_full_health_refresh_state)
+ (modules test_server_runtime_bootstrap)
  (libraries
   masc_test_deps
   masc_test_rbac_fixture
@@ -3001,19 +2996,11 @@
 
 (include stanzas/test_fleet_stream.inc)
 
-(include stanzas/test_fleet_stream_health_section.inc)
-
-(include stanzas/test_fleet_stream_hub.inc)
-
-(include stanzas/test_fleet_stream_loopback.inc)
 (include stanzas/test_server_sse_response.inc)
 (include stanzas/test_server_mcp_listen_stream.inc)
 
 (include stanzas/test_server_sse_pump.inc)
 
-(include stanzas/test_fleet_stream_server_wiring.inc)
-
-(include stanzas/bench_fleet_stream.inc)
 (include stanzas/bench_systhread_host_fs_compat.inc)
 (include stanzas/bench_systhread_host_spawn.inc)
 (include stanzas/bench_sse_pump_throughput.inc)
@@ -3145,7 +3132,6 @@
 (include stanzas/test_keeper_latched_reason.inc)
 
 (include stanzas/test_keeper_execution_join.inc)
-(include stanzas/test_full_health_wakeup.inc)
 (include stanzas/test_proactive_refresh_changes.inc)
 (include stanzas/test_server_observation_input.inc)
 (include stanzas/test_server_observation_refresh.inc)

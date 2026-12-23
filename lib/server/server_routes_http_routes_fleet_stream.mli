@@ -1,40 +1,35 @@
 (** The fleet events of {!Fleet_stream} as Server-Sent Events.
 
-    - [GET] {!Fleet_stream.stream_path} — the first frame is the [Snapshot] the server
-      holds, and every later frame is the next change or outage. A frame's [id]
-      is the event's revision. The response writes its keepalive comment
-      after a quiet interval ({!Server_sse_response.respond}), so a reader
-      can tell a quiet fleet from a dead connection.
+    [GET] {!Fleet_stream.stream_path} — the connection's first scan is the first
+    frame ([Snapshot], or [Unavailable_snapshot] when that scan failed). After
+    that a frame is sent when a later scan differs from what this connection
+    was told. A frame's [id] is its position in the connection, from 1.
+
+    The fleet is scanned only while a connection is open: once when it opens,
+    then again when a source of the reading changes. Connections that ask at
+    the same moment share one scan. The response writes its keepalive comment
+    after a quiet interval ({!Server_sse_response.respond}), so a reader can
+    tell a quiet fleet from a dead connection.
 
     The route takes the same read authorization as the other operator reads
-    ([with_ready_read_signed_in]), so a client that sends [expected_base_path] and
+    ({!Server_route.Read_auth}). A client that sends [expected_base_path] and
     [expected_masc_root] is refused before the first frame when the server
-    holds another workspace.
+    holds another workspace, and a connection ends when its workspace is
+    replaced. *)
 
-    {!Server_sse_pump} decides what each connection is sent and when it is
-    closed, and {!Server_sse_response} writes each frame and waits for it. *)
+val can_change_the_reading : Server_observation_input.t -> bool
+(** The inputs after which a scan can answer differently. *)
 
-val frame : Fleet_stream.event -> string
-(** The SSE frame for one event. Its [id] is the event's revision. *)
-
-val serve :
-  ?scope_is_current:(unit -> bool) ->
-  ?scope_replaced:unit Eio.Promise.t ->
-  ?request:Httpun.Request.t ->
+val follow :
   sw:Eio.Switch.t ->
-  clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
-  subscribe:(on_event:(Fleet_stream.event -> unit) -> unit -> unit) ->
-  stalled_after_s:float ->
-  max_queued_events:int ->
-  Http_reqd.t ->
+  clock:float Eio.Time.clock_ty Eio.Resource.t ->
+  changes:unit Eio.Stream.t ->
+  scan:(unit -> Fleet_stream.fleet) ->
+  send:(string -> unit) ->
   unit
-(** Answers one request with the stream: the response head, then what
-    {!Server_sse_pump.run} sends until the client is gone, falls behind or
-    accepts no frame within [stalled_after_s], and the end of the response. Returns once the stream runs in [sw].
-    Authorization is the caller's: {!add_routes} puts this behind it, with the
-    server's hub and limits. Exposed so tests and the bench drive the code the
-    server runs, over a real socket. Headers admitted in the request fiber are
-    forwarded on the stream response; they attest only that admission. *)
+(** One connection: scans now and after each entry of [changes], and gives
+    [send] the frames the outcomes owe it. A scan that raises or runs out of
+    time is told once and retried. Runs as a daemon of [sw]. *)
 
 val add_routes :
   sw:Eio.Switch.t ->

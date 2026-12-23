@@ -136,7 +136,7 @@ def discover_keeper_names(base_path: Path) -> list[str]:
 
 
 def read_health(base_url: str) -> dict:
-    with urllib.request.urlopen(f"{base_url}/health?full=1", timeout=10) as resp:
+    with urllib.request.urlopen(f"{base_url}/health", timeout=10) as resp:
         return json.loads(resp.read())
 
 

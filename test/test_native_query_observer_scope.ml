@@ -35,12 +35,12 @@ let with_workspace f =
                 |> Server_connector_changes.add_routes ~sw ~clock
                 |> Server_model_metrics_stream.add_routes ~sw ~clock
                 |> Server_tool_metrics_series_stream.add_routes ~sw ~clock
-                |> Server_routes_http_routes_log_stream.add_routes ~sw ~clock in
+                |> Server_routes_http_routes_log_stream.add_routes ~sw ~clock
+                |> Server_routes_http_routes_fleet_stream.add_routes ~sw ~clock in
               f ~state ~clock ~router ~fx))))))
 ;;
 
-let request ?body router path headers =
-  let output = Buffer.create 2048 in
+let request ?body ?(output = Buffer.create 2048) router path headers =
   let connection = Httpun.Server_connection.create (fun reqd ->
     Http_server_eio.Router.dispatch router (Httpun.Reqd.request reqd) (Http_reqd.of_httpun reqd)) in
   let fields = List.map (fun (name, value) -> name ^ ": " ^ value ^ "\r\n") headers
@@ -127,6 +127,23 @@ let test_admitted_streams_attest_and_retire () = with_workspace (fun ~state ~clo
     (Sse.external_subscriber_count_with_prefix "tool-series:"))
 ;;
 
+(* The fleet stream names no Keeper, so it takes any member and asks for no
+   original scope. The workspace it was opened on still ends it. *)
+let test_the_fleet_stream_sends_a_scan_and_retires () = with_workspace (fun ~state ~clock ~router ~fx ->
+  let path = Fleet_stream.stream_path in
+  let status, _, _ = request router path [] in
+  check int "an anonymous reader is refused" 401 status;
+  let output = Buffer.create 2048 in
+  let status, _, drain = request ~output router path (Masc_test_rbac_fixture.worker_headers fx) in
+  check int "a member reads it" 200 status;
+  let rec until holds = if not (holds (drain ())) then (Eio.Fiber.yield (); until holds) in
+  Eio.Time.with_timeout_exn clock 10. (fun () ->
+    until (fun _closed ->
+      String_util.contains_substring (Buffer.contents output) {|"event":"snapshot"|}));
+  replace state;
+  Eio.Time.with_timeout_exn clock 2. (fun () -> until Fun.id))
+;;
+
 let test_scope_owner_cannot_borrow_the_current_scope () = with_workspace (fun ~state ~clock:_ ~router:_ ~fx:_ ->
   let original = Server_observer_scope.instance_id (Mcp_server.workspace_scope state) in
   let request = Httpun.Request.create
@@ -169,4 +186,5 @@ let () = run "native query original observer scope" [Server_connector_change_cas
   test_case "private catalog reader and workspace-bound POST" `Quick test_connector_scope;
   test_case "all three actual routes require original scope" `Quick test_all_routes_require_original_instance;
   test_case "admitted streams attest and retire" `Quick test_admitted_streams_attest_and_retire;
+  test_case "the fleet stream sends a scan and retires" `Quick test_the_fleet_stream_sends_a_scan_and_retires;
   test_case "captured owner survives no same-path replacement" `Quick test_scope_owner_cannot_borrow_the_current_scope]]

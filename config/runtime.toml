@@ -315,11 +315,6 @@ pulse_interval_sec = 60.0
 # therefore synced no more often than its own sync_interval allows. Read when
 # the server starts.
 repo_sync_interval_sec = 300.0
-# Seconds a single /health?full=1 cache refresh attempt may take, at least 1.
-full_health_refresh_timeout_sec = 20.0
-# Consecutive /health?full=1 refresh failures before the critical counter
-# fires, at least 1.
-full_health_critical_failure_threshold = 5
 # Seconds between schedule runner due-row polls, at least 1. Stale detection
 # is derived as four times this interval.
 schedule_runner_interval_sec = 15.0

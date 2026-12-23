@@ -36,7 +36,7 @@ let retry_ceiling_s = 60.0
 let next_retry delay = Float.min retry_ceiling_s (delay *. 2.0)
 
 let start_with ~sw ~clock ~sleep_until ~sleep_retry
-    ~(state : Mcp_server.server_state) ~read ~invalidate ~observation_changed ~restore =
+    ~(state : Mcp_server.server_state) ~read ~invalidate ~observation_changed =
   let wake = Eio.Stream.create 1 in
   let wake_mu = Stdlib.Mutex.create () in
   let source_generation = Atomic.make 0 in
@@ -109,7 +109,7 @@ let start_with ~sw ~clock ~sleep_until ~sleep_retry
   Operator_pending_confirm.install_change_observer observer;
   Eio.Switch.on_release sw (fun () ->
     ignore (Operator_pending_confirm.replace_change_observer_if_current
-      ~current:observer ~replacement:restore));
+      ~current:observer ~replacement:(fun ~base_path:_ -> ())));
   let await_next scope next ~on_armed =
     Eio.Fiber.first
       (fun () -> Eio.Promise.await (Mcp_server.workspace_scope_replaced scope); `Replaced)
@@ -213,22 +213,20 @@ let read_storage config =
 (* A reader woken by the publication reads the operator snapshot, which is
    cached for a while; dropping it first makes that read compute the change
    (RFC-0480 §3.4). *)
-let invalidate_with ~enqueue ~restore ~base_path =
+let invalidate_with ~enqueue ~base_path =
   Operator_control_snapshot_cache.invalidate_snapshot_cache ();
-  enqueue ~base_path;
-  restore ~base_path
+  enqueue ~base_path
 ;;
 
 let start ~sw ~clock ~mono_clock ~state =
   let publish ~base_path:_ =
     Sse.broadcast_to_sse_observers ~about:Sse_about.Operators Pending_confirm_invalidation_event.json in
   let enqueue = Server_workspace_invalidation.start ~sw ~mono_clock ~publish in
-  let restore = Server_routes_http_runtime.invalidate_full_health_snapshot_for_workspace in
-  let invalidate ~base_path = invalidate_with ~enqueue ~restore ~base_path in
+  let invalidate ~base_path = invalidate_with ~enqueue ~base_path in
   start_with ~sw ~clock
     ~sleep_until:(fun ~on_armed at -> Wall_deadline.sleep_until ~on_armed at) ~state
     ~sleep_retry:(Eio.Time.Mono.sleep mono_clock) ~read:read_storage ~invalidate
-    ~observation_changed:invalidate ~restore
+    ~observation_changed:invalidate
 ;;
 
 module For_testing = struct
@@ -238,11 +236,11 @@ module For_testing = struct
     start_with ~sw ~clock
       ~sleep_until:(fun ~on_armed at -> on_armed (); sleep_until at)
       ~sleep_retry:(Eio.Time.sleep clock) ~state ~read ~invalidate
-      ~observation_changed:(fun ~base_path:_ -> ()) ~restore:invalidate
+      ~observation_changed:(fun ~base_path:_ -> ())
 
   let start_with_observation ~sleep_until ~sleep_retry ~sw ~clock ~state ~read ~invalidate ~observation_changed =
     start_with ~sw ~clock ~sleep_until ~sleep_retry
-      ~state ~read ~invalidate ~observation_changed ~restore:invalidate
+      ~state ~read ~invalidate ~observation_changed
 
   let start ~sw ~clock ~state ~read ~invalidate =
     start_with_sleep ~sleep_until:(Eio.Time.sleep_until clock)

@@ -38384,11 +38384,11 @@ let () =
                    [
                      ("type", `String "workspace_dataset_changed");
                      ("dataset", `String "dashboard_observation");
-                     ("topic", `String "health");
+                     ("topic", `String "logs");
                      ("scope", `String "workspace");
                    ])
                 (function
-                  | Wire_observer.Observation_changed { topic = `Health; _ } -> true
+                  | Wire_observer.Observation_changed { topic = `Logs; _ } -> true
                   | _ -> false);
               check_ok "schedule_store_invalidated maps to Schedule_store_changed"
                 (`Assoc [ ("type", `String "schedule_store_invalidated") ])

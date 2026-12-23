@@ -23,10 +23,9 @@ let test_request_authority () =
 module Server_routes_http_runtime = struct
   include Runtime_under_test
 
-  let make_health_json ?listener ?section_timings_ref request =
+  let make_health_json ?listener request =
     Runtime_under_test.make_health_json
       ?listener
-      ?section_timings_ref
       ~request_authority:(test_request_authority ())
       request
   ;;
@@ -37,17 +36,6 @@ module Server_routes_http_runtime = struct
       ~request_authority:(test_request_authority ())
       request
   ;;
-
-  module For_testing = struct
-    include Runtime_under_test.For_testing
-
-    let refresh_full_health_snapshot_now ?listener request =
-      Runtime_under_test.For_testing.refresh_full_health_snapshot_now
-        ?listener
-        ~request_authority:(test_request_authority ())
-        request
-    ;;
-  end
 end
 
 let () = Mirage_crypto_rng_unix.use_default ()
@@ -3500,767 +3488,52 @@ let test_health_response_default_is_light_probe () =
   Alcotest.(check bool) "default health skips reaction ledger" true
     (json |> member "keeper_reaction_ledger" = `Null)
 
-let test_health_response_full_query_uses_snapshot_cache () =
-  with_temp_dir "health-full-snapshot-cache" (fun dir ->
+(* Nothing holds a full body: each request measures the sections itself, so a
+   log line written after one answer is counted in the next. *)
+let test_full_health_is_measured_when_it_is_asked () =
+  with_temp_dir "health-full" (fun dir ->
       ignore (make_base_path_config_root dir);
       Adopted_workspace.with_adopted (Some dir) @@ fun () ->
       let previous_state = Server_auth.For_testing.snapshot_server_state () in
-      let previous_task_mutation_hook =
-        Atomic.get Workspace_hooks.on_task_mutation_fn
-      in
       Config_dir_resolver.reset ();
-      Server_routes_http_runtime.For_testing.reset_full_health_snapshot ();
       Fun.protect
         ~finally:(fun () ->
-          Server_auth.For_testing.restore_server_state @@ previous_state;
-          Atomic.set
-            Workspace_hooks.on_task_mutation_fn
-            previous_task_mutation_hook;
-          Config_dir_resolver.reset ();
-          Server_routes_http_runtime.For_testing.reset_full_health_snapshot ())
+          Server_auth.For_testing.restore_server_state previous_state;
+          Config_dir_resolver.reset ())
         (fun () ->
-          Server_auth.For_testing.restore_server_state @@ Some (Mcp_server.For_testing.create_state ~base_path:dir);
-          let request = Httpun.Request.create `GET "/health?full=1" in
-          let first =
-            Server_routes_http_runtime.make_health_response_json request
-          in
+          Server_auth.For_testing.restore_server_state
+            (Some (Mcp_server.For_testing.create_state ~base_path:dir));
           let open Yojson.Safe.Util in
+          let request = Httpun.Request.create `GET Server_health_paths.full in
+          let logged json = json |> member "logs" |> member "total_entries" |> to_int in
+          let first = Server_routes_http_runtime.make_health_response_json request in
+          check_unique_object_keys "$" first;
+          check_otel_health_shape "full health" first;
           Alcotest.(check string) "full health detail" "full"
             (first |> member "health_detail" |> to_string);
-          check_otel_health_shape "full health" first;
-          Alcotest.(check bool) "full health includes snapshot metadata" true
-            (match first |> member "full_health_snapshot" with
-             | `Assoc _ -> true
-             | _ -> false);
-          let first_snapshot_status =
-            first |> member "full_health_snapshot" |> member "status"
-            |> to_string
-          in
-          Alcotest.(check bool) "first full health status is bounded" true
-            (List.mem first_snapshot_status
-               [ "warming"; "ready"; "stale"; "error" ]);
-          Alcotest.(check bool)
-            "full health response keeps reaction ledger shape"
-            true
-            (match first |> member "keeper_reaction_ledger" with
-             | `Assoc _ -> true
-             | _ -> false);
-          Alcotest.(check bool)
-            "full health response keeps recovery activation shape"
-            true
-            (match first |> member "publication_recovery_activation" with
-             | `Assoc _ -> true
-             | _ -> false);
-          Server_routes_http_runtime.For_testing.refresh_full_health_snapshot_now
-            request;
-          let refreshed =
-            Server_routes_http_runtime.make_health_response_json request
-          in
-          check_unique_object_keys "$" refreshed;
-          Alcotest.(check string) "cached health retains waiting inventory"
+          Alcotest.(check string) "the waiting inventory's section"
             "masc.health.keeper_waiting_inventory.v1"
-            (refreshed |> member "keeper_waiting_inventory" |> member "schema" |> to_string);
-          (* RFC-0484 §3.3: the probe the TUI reads on every refresh serves
-             the snapshot's operator rollup, the same values the full
-             response carries, without a second copy of any key. *)
-          let probe =
-            Server_routes_http_runtime.make_health_response_json
-              (Httpun.Request.create `GET "/health")
+            (first |> member "keeper_waiting_inventory" |> member "schema" |> to_string);
+          Alcotest.(check string) "the Skill catalog's section" "masc.skill_catalog.v1"
+            (first |> member "skill_catalog" |> member "schema" |> to_string);
+          let timed =
+            first |> member "section_timings" |> to_list
+            |> List.map (fun timing -> timing |> member "name" |> to_string)
           in
-          check_unique_object_keys "$" probe;
-          Alcotest.(check string) "the probe is still the probe" "probe"
-            (probe |> member "health_detail" |> to_string);
-          List.iter (fun key ->
-            Alcotest.(check string) ("the probe carries the snapshot's " ^ key)
-              (refreshed |> member key |> Yojson.Safe.to_string)
-              (probe |> member key |> Yojson.Safe.to_string))
-            Server_health_rollup.operator_field_names;
-          List.iter (fun listener ->
-            let timed = timed_health_body ~listener request in
-            Alcotest.(check string) "timed full response retains full detail" "full"
-              (timed |> member "health_detail" |> to_string);
-            Alcotest.(check string) "request timing preserves inventory snapshot"
-              (refreshed |> member "keeper_waiting_inventory" |> Yojson.Safe.to_string)
-              (timed |> member "keeper_waiting_inventory" |> Yojson.Safe.to_string);
-            List.iter (fun key ->
-              Alcotest.(check string) ("request timing preserves cached " ^ key)
-                (refreshed |> member "full_health_snapshot" |> member key |> Yojson.Safe.to_string)
-                (timed |> member "full_health_snapshot" |> member key |> Yojson.Safe.to_string))
-              ["computed_at_unix"; "duration_ms"; "section_timings";
-               "refresh_worker_submissions_total"; "refresh_worker_joins_total"])
-            ["http/1.1"; "h2"];
-          Alcotest.(check string) "refreshed snapshot is ready" "ready"
-            (refreshed |> member "full_health_snapshot" |> member "status"
-           |> to_string);
-          Alcotest.(check bool) "ready snapshot has no stale reason" true
-            (refreshed |> member "full_health_snapshot"
-             |> member "stale_reason" = `Null);
-          Alcotest.(check bool) "ready snapshot has no stale age" true
-            (refreshed |> member "full_health_snapshot"
-             |> member "stale_age_ms" = `Null);
-          Alcotest.(check bool)
-            "refreshed full health keeps reaction ledger"
-            true
-            (match refreshed |> member "keeper_reaction_ledger" with
-             | `Assoc _ -> true
-             | _ -> false);
-          Alcotest.(check string)
-            "refreshed full health keeps recovery activation"
-            "unavailable"
-            (refreshed |> member "publication_recovery_activation"
-             |> member "status" |> to_string);
-          Server_dashboard_http_execution_surfaces
-          .install_task_mutation_cache_invalidation
-            ~invalidate_full_health_snapshot:
-              Server_routes_http_runtime.invalidate_full_health_snapshot
-            ();
-          (Atomic.get Workspace_hooks.on_task_mutation_fn) ();
-          let invalidated =
-            Server_routes_http_runtime.make_health_response_json request
-          in
-          Alcotest.(check string)
-            "invalidation preserves the last measured fleet inventory"
-            (refreshed |> member "keeper_waiting_inventory" |> Yojson.Safe.to_string)
-            (invalidated |> member "keeper_waiting_inventory" |> Yojson.Safe.to_string);
-          Alcotest.(check string)
-            "the fallback skill_catalog keeps its schema"
-            "masc.skill_catalog.v1"
-            (invalidated |> member "skill_catalog" |> member "schema"
-             |> to_string);
-          Alcotest.(check string)
-            "invalidated observation reports stale"
-            "stale"
-            (invalidated |> member "full_health_snapshot" |> member "status"
-             |> to_string);
-          Alcotest.(check bool)
-            "invalidated snapshot requests refresh"
-            true
-            (invalidated |> member "full_health_snapshot"
-             |> member "refresh_requested" |> to_bool);
-          Alcotest.(check bool) "invalidation retains a last-good observation" true
-            (invalidated |> member "full_health_snapshot"
-             |> member "last_good_available" |> to_bool);
-          Alcotest.(check string) "invalidation retains measurement time"
-            (refreshed |> member "full_health_snapshot" |> member "computed_at_unix"
-             |> Yojson.Safe.to_string)
-            (invalidated |> member "full_health_snapshot" |> member "computed_at_unix"
-             |> Yojson.Safe.to_string);
-          Alcotest.(check string) "invalidation explains freshness loss" "invalidated"
-            (invalidated |> member "full_health_snapshot" |> member "stale_reason"
-             |> to_string);
-          (Atomic.get Workspace_hooks.on_task_mutation_fn) ();
-          let invalidated_again =
-            Server_routes_http_runtime.make_health_response_json request
-          in
-          Alcotest.(check string) "repeated invalidation keeps first stale timestamp"
-            (invalidated |> member "full_health_snapshot" |> member "stale_since_ts"
-             |> Yojson.Safe.to_string)
-            (invalidated_again |> member "full_health_snapshot" |> member "stale_since_ts"
-             |> Yojson.Safe.to_string);
-          Alcotest.(check int)
-            "full health publishes its bounded wake coalescing window"
-            100
-            (invalidated |> member "full_health_snapshot"
-             |> member "refresh_wakeup_coalesce_ms" |> to_int)))
-
-let test_full_health_refresh_timing_uses_dedicated_budget () =
-  let interval_sec, timeout_sec, ttl_sec =
-    Server_routes_http_runtime.For_testing.full_health_refresh_timing ()
-  in
-  Alcotest.(check (float 0.001)) "full health timeout uses dedicated budget"
-    Env_config_runtime.Dashboard.full_health_refresh_timeout_sec
-    timeout_sec;
-  Alcotest.(check bool) "shell full budget remains configured" true
-    (Env_config_runtime.Dashboard.shell_timeout_sec () > 0.0);
-  Alcotest.(check bool) "full health timeout is positive" true
-    (timeout_sec >= 1.0);
-  Alcotest.(check bool) "full health interval exceeds timeout" true
-    (interval_sec > timeout_sec);
-  Alcotest.(check bool) "snapshot ttl covers refresh interval" true
-    (ttl_sec >= interval_sec *. 2.0);
-  Alcotest.(check (float 0.0001))
-    "full health wake coalescing has a 100ms hard bound"
-    0.1
-    (Server_routes_http_runtime.For_testing
-     .full_health_refresh_wakeup_coalesce_sec ())
-
-let test_full_health_refresh_worker_survives_waiter_cancellation () =
-  Server_routes_http_runtime.For_testing.reset_full_health_snapshot ();
-  Eio.Switch.run (fun sw ->
-      let worker_started, resolve_worker_started = Eio.Promise.create () in
-      let release_worker, resolve_release_worker = Eio.Promise.create () in
-      let first_waiter_done, resolve_first_waiter_done = Eio.Promise.create () in
-      let second_waiter_done, resolve_second_waiter_done = Eio.Promise.create () in
-      let compute_count = ref 0 in
-      let compute () =
-        incr compute_count;
-        Eio.Promise.resolve resolve_worker_started ();
-        Eio.Promise.await release_worker;
-        Ok []
-      in
-      Eio.Fiber.fork ~sw (fun () ->
-          let outcome =
-            Eio.Fiber.first
-              (fun () ->
-                 Server_routes_http_runtime.For_testing
-                 .run_full_health_refresh_worker ~sw ~compute;
-                 `Completed)
-              (fun () ->
-                 Eio.Promise.await worker_started;
-                 `Caller_cancelled)
-          in
-          Eio.Promise.resolve resolve_first_waiter_done outcome);
-      (match Eio.Promise.await first_waiter_done with
-       | `Caller_cancelled -> ()
-       | `Completed -> Alcotest.fail "first waiter unexpectedly completed");
-      Eio.Fiber.fork ~sw (fun () ->
-          Server_routes_http_runtime.For_testing.run_full_health_refresh_worker
-            ~sw
-            ~compute:(fun () -> Alcotest.fail "joined waiter submitted a worker");
-          Eio.Promise.resolve resolve_second_waiter_done ());
-      let submissions, joins, active, generation, snapshot_present,
-          refresh_requested =
-        Server_routes_http_runtime.For_testing.full_health_refresh_worker_stats ()
-      in
-      Alcotest.(check int) "one worker submitted" 1 submissions;
-      Alcotest.(check int) "second waiter joined" 1 joins;
-      Alcotest.(check bool) "worker survives caller cancellation" true active;
-      Alcotest.(check int) "no invalidation yet" 0 generation;
-      Alcotest.(check bool) "snapshot is not published early" false snapshot_present;
-      Alcotest.(check bool) "no retry requested" false refresh_requested;
-      Eio.Promise.resolve resolve_release_worker ();
-      Eio.Promise.await second_waiter_done;
-      let submissions, joins, active, _, snapshot_present, refresh_requested =
-        Server_routes_http_runtime.For_testing.full_health_refresh_worker_stats ()
-      in
-      Alcotest.(check int) "compute ran exactly once" 1 !compute_count;
-      Alcotest.(check int) "submission count stays one" 1 submissions;
-      Alcotest.(check int) "join count stays one" 1 joins;
-      Alcotest.(check bool) "worker settles" false active;
-      Alcotest.(check bool) "late worker publishes current result" true snapshot_present;
-      Alcotest.(check bool) "settled result needs no retry" false refresh_requested)
-
-let test_full_health_refresh_worker_settles_on_owner_switch_cancellation () =
-  let module Refresh = Server_routes_http_runtime.For_testing in
-  let exception Worker_switch_cancelled in
-  Refresh.reset_full_health_snapshot ();
-  Fun.protect ~finally:Refresh.reset_full_health_snapshot (fun () ->
-      Server_routes_http_runtime.invalidate_full_health_snapshot ();
-      Eio.Switch.run (fun outer_sw ->
-          let worker_started, resolve_worker_started = Eio.Promise.create () in
-          let blocked, _ = Eio.Promise.create () in
-          let joined_outcome, resolve_joined_outcome = Eio.Promise.create () in
-          let owner_cancelled =
-            try
-              Eio.Switch.run (fun worker_sw ->
-                  Eio.Fiber.fork ~sw:outer_sw (fun () ->
-                      Eio.Promise.await worker_started;
-                      let outcome =
-                        try
-                          Refresh.run_full_health_refresh_worker ~sw:outer_sw
-                            ~compute:(fun () ->
-                              Alcotest.fail "joined waiter started a second worker");
-                          `Completed
-                        with Eio.Cancel.Cancelled _ | Worker_switch_cancelled ->
-                          `Cancelled
-                      in
-                      Eio.Promise.resolve resolve_joined_outcome outcome);
-                  Eio.Fiber.fork ~sw:worker_sw (fun () ->
-                      Eio.Promise.await worker_started;
-                      Eio.Fiber.yield ();
-                      Eio.Switch.fail worker_sw Worker_switch_cancelled);
-                  Refresh.run_full_health_refresh_worker ~sw:worker_sw
-                    ~compute:(fun () ->
-                      Eio.Promise.resolve resolve_worker_started ();
-                      Eio.Promise.await blocked;
-                      Ok []));
-              false
-            with Worker_switch_cancelled -> true
-          in
-          Alcotest.(check bool) "worker switch cancellation propagates" true owner_cancelled;
-          Alcotest.(check bool) "joined waiter is released on worker cancellation" true
-            (Eio.Promise.await joined_outcome = `Cancelled);
-          let submissions, joins, active, _, snapshot_present, requested =
-            Refresh.full_health_refresh_worker_stats ()
-          in
-          Alcotest.(check int) "cancelled worker submitted once" 1 submissions;
-          Alcotest.(check int) "joined waiter counted once" 1 joins;
-          Alcotest.(check bool) "cancelled worker clears active ownership" false active;
-          Alcotest.(check bool) "cancelled worker publishes no snapshot" false snapshot_present;
-          Alcotest.(check bool) "cancelled worker preserves prior refresh request" true requested;
-          Refresh.run_full_health_refresh_worker ~sw:outer_sw
-            ~compute:(fun () -> Ok []);
-          let submissions, _, active, _, snapshot_present, requested =
-            Refresh.full_health_refresh_worker_stats ()
-          in
-          Alcotest.(check int) "successor worker submits cleanly" 2 submissions;
-          Alcotest.(check bool) "successor worker settles" false active;
-          Alcotest.(check bool) "successor worker publishes snapshot" true snapshot_present;
-          Alcotest.(check bool) "successor worker clears request flag" false requested))
-
-let test_full_health_refresh_state_preserves_independent_direct_and_worker_flight () =
-  let module Refresh_state = Server_full_health_refresh_state in
-  let state = Refresh_state.empty |> Refresh_state.request in
-  let plan =
-    match Refresh_state.admit state with
-    | Refresh_state.Start plan -> plan
-    | Refresh_state.Join _ -> Alcotest.fail "expected cold start plan"
-  in
-  let state_with_worker, worker =
-    Refresh_state.start ~now:10.0 ~completion:() plan
-  in
-  let state_both_in_flight =
-    Refresh_state.begin_direct ~now:25.0 state_with_worker
-  in
-  let after_direct_cancel =
-    Refresh_state.cancel_direct ~was_requested:false state_both_in_flight
-  in
-  (match after_direct_cancel.flight with
-   | Refresh_state.In_flight (Some started_at) ->
-       Alcotest.(check (float 0.0001))
-         "cancel_direct restores active worker started_at"
-         10.0
-         started_at
-   | Refresh_state.In_flight None | Refresh_state.Idle ->
-       Alcotest.fail "expected active worker flight timestamp after direct cancel");
-  let after_worker_cancel, dirty =
-    match Refresh_state.cancel_worker ~id:worker.id state_both_in_flight with
-    | Some result -> result
-    | None -> Alcotest.fail "expected active worker cancellation to succeed"
-  in
-  Alcotest.(check bool) "uninvalidated worker is not dirty" false dirty;
-  Alcotest.(check bool)
-    "worker cancel restores pre-existing request flag"
-    true
-    after_worker_cancel.requested;
-  (match after_worker_cancel.flight with
-   | Refresh_state.In_flight (Some started_at) ->
-       Alcotest.(check (float 0.0001))
-         "cancel_worker preserves concurrent direct refresh started_at"
-         25.0
-         started_at
-   | Refresh_state.In_flight None | Refresh_state.Idle ->
-       Alcotest.fail "expected direct refresh flight timestamp after worker cancel");
-  let after_both_cancel =
-    Refresh_state.cancel_direct ~was_requested:false after_worker_cancel
-  in
-  (match after_both_cancel.flight with
-   | Refresh_state.Idle -> ()
-   | Refresh_state.In_flight _ ->
-       Alcotest.fail "expected Idle flight after both worker and direct cancel")
-
-let test_full_health_refresh_worker_publishes_dirty_observation ~has_last_good =
-  let module Refresh = Server_routes_http_runtime.For_testing in
-  let open Yojson.Safe.Util in
-  Refresh.reset_full_health_snapshot ();
-  Fun.protect ~finally:Refresh.reset_full_health_snapshot (fun () ->
-      let request = Httpun.Request.create `GET "/health?full=1" in
-      let read () = Server_routes_http_runtime.make_health_response_json request in
-      let metadata json = json |> member "full_health_snapshot" in
-      let measured_fields n = ["audit_measurement", `Int n] in
-      Eio.Switch.run (fun sw ->
-          if has_last_good then
-            Refresh.run_full_health_refresh_worker ~sw
-              ~compute:(fun () -> Ok (measured_fields 0));
-          let worker_started, resolve_worker_started = Eio.Promise.create () in
-          let release_worker, resolve_release_worker = Eio.Promise.create () in
-          let worker_done, resolve_worker_done = Eio.Promise.create () in
-          Eio.Fiber.fork ~sw (fun () ->
-              Refresh.run_full_health_refresh_worker ~sw ~compute:(fun () ->
-                  Eio.Promise.resolve resolve_worker_started ();
-                  Eio.Promise.await release_worker;
-                  Ok (measured_fields 1));
-              Eio.Promise.resolve resolve_worker_done ());
-          Eio.Promise.await worker_started;
-          let before_invalidation = Unix.gettimeofday () in
-          Server_routes_http_runtime.invalidate_full_health_snapshot ();
-          let after_invalidation = Unix.gettimeofday () in
-          (* Further mutations must not move the first stale timestamp. *)
-          Server_routes_http_runtime.invalidate_full_health_snapshot ();
-          Eio.Promise.resolve resolve_release_worker ();
-          Eio.Promise.await worker_done;
-          let submissions, joins, active, generation, snapshot_present, requested =
-            Refresh.full_health_refresh_worker_stats ()
-          in
-          let prior_submissions = if has_last_good then 1 else 0 in
-          Alcotest.(check int) "dirty worker submitted once" (prior_submissions + 1) submissions;
-          Alcotest.(check int) "dirty worker had no join" 0 joins;
-          Alcotest.(check bool) "dirty worker settles" false active;
-          Alcotest.(check int) "each invalidation advances generation" 2 generation;
-          Alcotest.(check bool) "dirty success publishes a measured observation" true snapshot_present;
-          Alcotest.(check bool) "dirty success retains successor request" true requested;
-          let first = read () in
-          let first_metadata = metadata first in
-          Alcotest.(check int) "new scan replaces the older fields" 1
-            (first |> member "audit_measurement" |> to_int);
-          Alcotest.(check string) "dirty success is explicitly stale" "stale"
-            (first_metadata |> member "status" |> to_string);
-          Alcotest.(check string) "reason is invalidation, not compute failure" "invalidated"
-            (first_metadata |> member "stale_reason" |> to_string);
-          Alcotest.(check bool) "completed scan is a measured observation" true
-            (first_metadata |> member "last_good_available" |> to_bool);
-          Alcotest.(check bool) "successful scan has no fabricated error" true
-            (first_metadata |> member "error" = `Null);
-          let first_stale_at = first_metadata |> member "stale_since_ts" |> to_float in
-          Alcotest.(check bool) "staleness uses the first actual invalidation time" true
-            (before_invalidation <= first_stale_at && first_stale_at <= after_invalidation);
-          Alcotest.(check bool) "observation retains its completed measurement time" true
-            (first_metadata |> member "computed_at_unix" |> to_float >= after_invalidation);
-          Refresh.run_full_health_refresh_worker ~sw ~compute:(fun () ->
-              Server_routes_http_runtime.invalidate_full_health_snapshot ();
-              Ok (measured_fields 2));
-          let second = read () in
-          Alcotest.(check int) "a second dirty success still advances the observation" 2
-            (second |> member "audit_measurement" |> to_int);
-          Alcotest.(check string) "continuous invalidation stays stale" "stale"
-            (second |> metadata |> member "status" |> to_string);
-          Alcotest.(check (float 0.0)) "success without freshness cannot reset stale age"
-            first_stale_at (second |> metadata |> member "stale_since_ts" |> to_float);
-          let failed = Proactive_refresh.Raised (Failure "after measured dirty scan") in
-          Refresh.run_full_health_refresh_worker ~sw ~compute:(fun () -> Error failed);
-          let after_failure = read () in
-          Alcotest.(check int) "failed successor keeps newest measured fields" 2
-            (after_failure |> member "audit_measurement" |> to_int);
-          Alcotest.(check string) "failed successor keeps measured timestamp"
-            (second |> metadata |> member "computed_at_unix" |> Yojson.Safe.to_string)
-            (after_failure |> metadata |> member "computed_at_unix" |> Yojson.Safe.to_string);
-          Alcotest.(check (float 0.0)) "failure keeps the same stale horizon"
-            first_stale_at (after_failure |> metadata |> member "stale_since_ts" |> to_float);
-          Refresh.run_full_health_refresh_worker ~sw
-            ~compute:(fun () -> Ok (measured_fields 3));
-          let fresh = read () in
-          let _, _, active, generation, snapshot_present, requested =
-            Refresh.full_health_refresh_worker_stats ()
-          in
-          Alcotest.(check bool) "fresh successor settles" false active;
-          Alcotest.(check int) "fresh successor uses the latest generation" 3 generation;
-          Alcotest.(check bool) "fresh successor publishes" true snapshot_present;
-          Alcotest.(check bool) "fresh successor clears retry" false requested;
-          Alcotest.(check int) "current observation replaces stale scan" 3
-            (fresh |> member "audit_measurement" |> to_int);
-          Alcotest.(check string) "only uninvalidated success is ready" "ready"
-            (fresh |> metadata |> member "status" |> to_string);
-          Alcotest.(check bool) "fresh success ends the stale period" true
-            (fresh |> metadata |> member "stale_since_ts" = `Null);
-          Alcotest.(check bool) "fresh success clears failure evidence" true
-            (fresh |> metadata |> member "error" = `Null)))
-
-let test_full_health_returned_failure_preserves_observation ~has_last_good ~dirty =
-  let module Refresh = Server_routes_http_runtime.For_testing in
-  Refresh.reset_full_health_snapshot ();
-  Fun.protect ~finally:Refresh.reset_full_health_snapshot (fun () ->
-      let request = Httpun.Request.create `GET "/health?full=1" in
-      if has_last_good then Refresh.refresh_full_health_snapshot_now request;
-      let before = Server_routes_http_runtime.make_health_response_json request in
-      let open Yojson.Safe.Util in
-      let metadata json = json |> member "full_health_snapshot" in
-      Alcotest.(check bool) "seed is a last-good observation exactly when requested"
-        has_last_good (before |> metadata |> member "last_good_available" |> to_bool);
-      let failure = Proactive_refresh.Raised (Failure "returned refresh failure") in
-      Eio.Switch.run (fun sw ->
-          Refresh.run_full_health_refresh_worker ~sw ~compute:(fun () ->
-              if dirty then Server_routes_http_runtime.invalidate_full_health_snapshot ();
-              Error failure);
-          let _, _, active, _, _, requested = Refresh.full_health_refresh_worker_stats () in
-          Alcotest.(check bool) "returned failure settles worker" false active;
-          Alcotest.(check bool) "dirty failed result retains successor request" dirty requested;
-          let after = Server_routes_http_runtime.make_health_response_json request in
-          Alcotest.(check bool) "failure preserves last-good availability"
-            has_last_good (after |> metadata |> member "last_good_available" |> to_bool);
-          Alcotest.(check string) "failed compute remains visible"
-            (Proactive_refresh.failure_message failure)
-            (after |> metadata |> member "error" |> to_string);
-          Alcotest.(check string) "failed compute is stale with a prior measurement"
-            (if has_last_good then "stale" else "error")
-            (after |> metadata |> member "status" |> to_string);
-          if has_last_good then begin
-            Alcotest.(check string) "failure preserves measured component fields"
-              (before |> member "keeper_reaction_ledger" |> Yojson.Safe.to_string)
-              (after |> member "keeper_reaction_ledger" |> Yojson.Safe.to_string);
-            Alcotest.(check string) "failure preserves measurement timestamp"
-              (before |> metadata |> member "computed_at_unix" |> Yojson.Safe.to_string)
-              (after |> metadata |> member "computed_at_unix" |> Yojson.Safe.to_string)
-          end;
-          Refresh.run_full_health_refresh_worker ~sw ~compute:(fun () -> Error failure);
-          let repeated = Server_routes_http_runtime.make_health_response_json request in
-          Alcotest.(check string) "repeated returned failures retain first stale time"
-            (after |> metadata |> member "stale_since_ts" |> Yojson.Safe.to_string)
-            (repeated |> metadata |> member "stale_since_ts" |> Yojson.Safe.to_string);
-          Refresh.run_full_health_refresh_worker ~sw ~compute:(fun () -> Ok []);
-          let recovered = Server_routes_http_runtime.make_health_response_json request in
-          Alcotest.(check string) "successful successor restores current observation" "ready"
-            (recovered |> metadata |> member "status" |> to_string);
-          Alcotest.(check bool) "successful successor clears error" true
-            (recovered |> metadata |> member "error" = `Null);
-          Alcotest.(check bool) "successful successor clears stale time" true
-            (recovered |> metadata |> member "stale_since_ts" = `Null)))
-
-let test_full_health_returned_failure_after_wait_timeout () =
-  let module Refresh = Server_routes_http_runtime.For_testing in
-  Refresh.reset_full_health_snapshot ();
-  Fun.protect ~finally:Refresh.reset_full_health_snapshot (fun () ->
-      let request = Httpun.Request.create `GET "/health?full=1" in
-      Refresh.refresh_full_health_snapshot_now request;
-      let timeout = Proactive_refresh.Timed_out
-        { label = "full_health_snapshot"; phase = Proactive_refresh.Refresh;
-          timeout_s = 16.0; elapsed_s = 17.0 }
-      in
-      Eio.Switch.run (fun sw ->
-          Refresh.run_full_health_refresh_worker ~sw ~compute:(fun () ->
-              Refresh.mark_full_health_refresh_wait_failure timeout;
-              Server_routes_http_runtime.invalidate_full_health_snapshot ();
-              Error (Proactive_refresh.Raised (Failure "late returned failure"))));
-      let _, _, active, _, _, requested = Refresh.full_health_refresh_worker_stats () in
-      Alcotest.(check bool) "timed-out worker eventually settles" false active;
-      Alcotest.(check bool) "invalidation still requests a successor" true requested;
-      let after = Server_routes_http_runtime.make_health_response_json request in
-      let open Yojson.Safe.Util in
-      let metadata = after |> member "full_health_snapshot" in
-      Alcotest.(check bool) "timeout keeps last-good observation" true
-        (metadata |> member "last_good_available" |> to_bool);
-      Alcotest.(check string) "failed attempt keeps its already recorded timeout"
-        (Proactive_refresh.failure_message timeout)
-        (metadata |> member "error" |> to_string))
-
-let test_full_health_critical_failure_edge_and_recovery () =
-  let module Refresh = Server_routes_http_runtime.For_testing in
-  Refresh.reset_full_health_snapshot ();
-  Fun.protect ~finally:Refresh.reset_full_health_snapshot (fun () ->
-      let threshold = Env_config_runtime.Dashboard.full_health_critical_failure_threshold in
-      let critical_total () =
-        Otel_metric_store.metric_value_or_zero
-          "masc_full_health_refresh_critical_total"
-          ~labels:[ "reason", "consecutive_failures" ] ()
-      in
-      let before = critical_total () in
-      let check_alerts label expected =
-        Alcotest.(check (float 0.)) label expected (critical_total () -. before)
-      in
-      let failure = Proactive_refresh.Raised (Failure "critical refresh outage") in
-      let timeout = Proactive_refresh.Timed_out
-        { label = "full_health_snapshot"; phase = Proactive_refresh.Refresh;
-          timeout_s = 16.0; elapsed_s = 17.0 }
-      in
-      Eio.Switch.run (fun sw ->
-          let fail_refresh () =
-            Refresh.run_full_health_refresh_worker ~sw ~compute:(fun () -> Error failure)
-          in
-          Refresh.run_full_health_refresh_worker ~sw ~compute:(fun () ->
-              Refresh.mark_full_health_refresh_wait_failure timeout;
-              Refresh.mark_full_health_refresh_wait_failure timeout;
-              Error failure);
-          check_alerts "waiter and late failure count as one failed attempt"
-            (if threshold = 1 then 1. else 0.);
-          for _ = 2 to threshold - 1 do fail_refresh () done;
-          if threshold > 1 then begin
-            check_alerts "no critical alert before the configured edge" 0.;
-            fail_refresh ()
-          end;
-          check_alerts "one critical alert at the configured edge" 1.;
-          fail_refresh ();
-          check_alerts "further outage failures do not repeat the alert" 1.;
-          Refresh.run_full_health_refresh_worker ~sw ~compute:(fun () -> Ok []);
-          for _ = 1 to threshold - 1 do fail_refresh () done;
-          check_alerts "success starts a new failure streak" 1.;
-          fail_refresh ();
-          check_alerts "a later outage has its own critical edge" 2.))
-
-let test_full_health_dirty_success_after_wait_timeout () =
-  let module Refresh = Server_routes_http_runtime.For_testing in
-  let open Yojson.Safe.Util in
-  Refresh.reset_full_health_snapshot ();
-  Fun.protect ~finally:Refresh.reset_full_health_snapshot (fun () ->
-      let request = Httpun.Request.create `GET "/health?full=1" in
-      let timeout = Proactive_refresh.Timed_out
-        { label = "full_health_snapshot"; phase = Proactive_refresh.Refresh;
-          timeout_s = 16.0; elapsed_s = 17.0 }
-      in
-      let failed_stale_since = ref `Null in
-      Eio.Switch.run (fun sw ->
-          Refresh.run_full_health_refresh_worker ~sw ~compute:(fun () ->
-              Refresh.mark_full_health_refresh_wait_failure timeout;
-              let failed = Server_routes_http_runtime.make_health_response_json request in
-              failed_stale_since := failed |> member "full_health_snapshot" |> member "stale_since_ts";
-              Server_routes_http_runtime.invalidate_full_health_snapshot ();
-              Ok ["audit_measurement", `Int 4]));
-      let _, _, active, _, snapshot_present, requested = Refresh.full_health_refresh_worker_stats () in
-      Alcotest.(check bool) "late success settles the timed-out worker" false active;
-      Alcotest.(check bool) "late success supplies a real observation" true snapshot_present;
-      Alcotest.(check bool) "late invalidated success still needs a successor" true requested;
-      let after = Server_routes_http_runtime.make_health_response_json request in
-      let metadata = after |> member "full_health_snapshot" in
-      Alcotest.(check int) "late measured fields replace the error placeholder" 4
-        (after |> member "audit_measurement" |> to_int);
-      Alcotest.(check string) "compute success is still stale" "stale"
-        (metadata |> member "status" |> to_string);
-      Alcotest.(check string) "remaining problem is invalidation" "invalidated"
-        (metadata |> member "stale_reason" |> to_string);
-      Alcotest.(check bool) "successful compute clears the timeout error" true
-        (metadata |> member "error" = `Null);
-      Alcotest.(check bool) "success supplies measured data" true
-        (metadata |> member "last_good_available" |> to_bool);
-      Alcotest.(check string) "success without freshness preserves the failure's stale horizon"
-        (Yojson.Safe.to_string !failed_stale_since)
-        (metadata |> member "stale_since_ts" |> Yojson.Safe.to_string))
-
-(* Every field the full computation produces is in the [/health?full=1]
-   response, once. A section used to reach the response only when its name was
-   also in the rollup's list, so [runtime_truth] and [server_hibernation] were
-   computed on every refresh and left out (#53985). *)
-let test_full_health_response_carries_every_computed_field () =
-  Server_routes_http_runtime.For_testing.reset_full_health_snapshot ();
-  let request = Httpun.Request.create `GET "/health?full=1" in
-  Server_routes_http_runtime.For_testing.refresh_full_health_snapshot_now request;
-  let computed =
-    Yojson.Safe.Util.keys (Server_routes_http_runtime.make_health_json request)
-  in
-  let response =
-    Yojson.Safe.Util.keys (Server_routes_http_runtime.make_health_response_json request)
-  in
-  Alcotest.(check (list string)) "no computed field is left out" []
-    (List.filter (fun name -> not (List.mem name response)) computed);
-  Alcotest.(check bool) "the Memory writers' section is answered" true
-    (List.mem "librarian" response);
-  Alcotest.(check (list string)) "no key is answered twice" []
-    (List.filter
-       (fun name -> List.length (List.filter (String.equal name) response) > 1)
-       response)
-
-let test_full_health_refresh_timeout_preserves_last_snapshot () =
-  Server_routes_http_runtime.For_testing.reset_full_health_snapshot ();
-  let request = Httpun.Request.create `GET "/health?full=1" in
-  Server_routes_http_runtime.For_testing.refresh_full_health_snapshot_now request;
-  let before = Server_routes_http_runtime.make_health_response_json request in
-  let open Yojson.Safe.Util in
-  let before_reaction_ledger = before |> member "keeper_reaction_ledger" in
-  let timeout_failure =
-    Proactive_refresh.Timed_out
-      { label = "full_health_snapshot"
-      ; phase = Proactive_refresh.Refresh
-      ; timeout_s = 16.0
-      ; elapsed_s = 17.0
-      }
-  in
-  Server_routes_http_runtime.For_testing.mark_full_health_snapshot_failure
-    timeout_failure;
-  let after = Server_routes_http_runtime.make_health_response_json request in
-  Alcotest.(check string) "timeout marks snapshot stale" "stale"
-    (after |> member "full_health_snapshot" |> member "status" |> to_string);
-  Alcotest.(check bool) "timeout marks timed out component" true
-    (after |> member "full_health_snapshot" |> member "component_timed_out"
-     |> to_bool);
-  Alcotest.(check bool) "timeout keeps last-good marker" true
-    (after |> member "full_health_snapshot" |> member "last_good_available"
-     |> to_bool);
-  Alcotest.(check string)
-    "timeout error is surfaced"
-    (Proactive_refresh.failure_message timeout_failure)
-    (after |> member "full_health_snapshot" |> member "error" |> to_string);
-  Alcotest.(check string) "timeout stale reason" "last_good_refresh_timeout"
-    (after |> member "full_health_snapshot" |> member "stale_reason" |> to_string);
-  Alcotest.(check bool) "timeout stale age is surfaced" true
-    (match after |> member "full_health_snapshot" |> member "stale_age_ms" with
-     | `Int age -> age >= 0
-     | _ -> false);
-  Alcotest.(check bool) "timeout records stale-since timestamp" true
-    (match after |> member "full_health_snapshot" |> member "stale_since_ts" with
-     | `Float _ | `Int _ -> true
-     | _ -> false);
-  Alcotest.(check string) "timeout preserves previous heavy fields"
-    (Yojson.Safe.to_string before_reaction_ledger)
-    (after |> member "keeper_reaction_ledger" |> Yojson.Safe.to_string)
-
-let test_full_health_cold_refresh_timeout_is_timeout_not_error () =
-  Server_routes_http_runtime.For_testing.reset_full_health_snapshot ();
-  let request = Httpun.Request.create `GET "/health?full=1" in
-  let _before = Server_routes_http_runtime.make_health_response_json request in
-  let timeout_failure =
-    Proactive_refresh.Timed_out
-      { label = "full_health_snapshot"
-      ; phase = Proactive_refresh.Refresh
-      ; timeout_s = 16.0
-      ; elapsed_s = 17.0
-      }
-  in
-  Server_routes_http_runtime.For_testing.mark_full_health_snapshot_failure
-    timeout_failure;
-  let after = Server_routes_http_runtime.make_health_response_json request in
-  let open Yojson.Safe.Util in
-  Alcotest.(check string) "cold timeout status" "timeout"
-    (after |> member "full_health_snapshot" |> member "status" |> to_string);
-  Alcotest.(check bool) "cold timeout marks metadata timeout" true
-    (after |> member "full_health_snapshot" |> member "component_timed_out"
-     |> to_bool);
-  Alcotest.(check bool) "cold timeout has no last good" false
-    (after |> member "full_health_snapshot" |> member "last_good_available"
-     |> to_bool);
-  Alcotest.(check string) "cold timeout stale reason" "refresh_timeout"
-    (after |> member "full_health_snapshot" |> member "stale_reason" |> to_string);
-  Alcotest.(check bool) "cold timeout stale age is surfaced" true
-    (match after |> member "full_health_snapshot" |> member "stale_age_ms" with
-     | `Int age -> age >= 0
-     | _ -> false);
-  (* The fleet stream reads this same body. A cold refresh that timed out has
-     no reading to tell and is not a fleet of zeros. It is a scan that ran out
-     of time, and the stream reports it as one. *)
-  match Fleet_stream_health_section.fleet_of_health_fields (to_assoc after) with
-  | Ok _ -> Alcotest.fail "a timed-out cold refresh read as a fleet reading"
-  | Error (Fleet_stream_health_section.Scan_failed Fleet_stream.Scan_timed_out) -> ()
-  | Error (Fleet_stream_health_section.Scan_failed Fleet_stream.Scan_failed) ->
-    Alcotest.fail "a timed-out cold refresh read as a failed scan"
-  | Error Fleet_stream_health_section.Not_measured ->
-    Alcotest.fail "a timed-out cold refresh read as not measured"
-  | Error (Fleet_stream_health_section.Unreadable detail) -> Alcotest.fail detail
-
-(* After a refresh that timed out, the fleet section is still the last good
-   scan, and only the snapshot beside it says so: it is stale, it still names
-   when the last good refresh ran, and it gives the timeout as the reason
-   (#38499). The section itself still reads as a fleet. *)
-let test_a_last_good_snapshot_says_it_is_stale () =
-  Server_routes_http_runtime.For_testing.reset_full_health_snapshot ();
-  let request = Httpun.Request.create `GET "/health?full=1" in
-  Server_routes_http_runtime.For_testing.refresh_full_health_snapshot_now request;
-  let before = Server_routes_http_runtime.make_health_response_json request in
-  let open Yojson.Safe.Util in
-  Alcotest.(check string) "a just-refreshed snapshot is ready" "ready"
-    (before |> member "full_health_snapshot" |> member "status" |> to_string);
-  let measured_at =
-    before |> member "full_health_snapshot" |> member "computed_at_unix"
-    |> to_number
-  in
-  Server_routes_http_runtime.For_testing.mark_full_health_snapshot_failure
-    (Proactive_refresh.Timed_out
-       { label = "full_health_snapshot"
-       ; phase = Proactive_refresh.Refresh
-       ; timeout_s = 16.0
-       ; elapsed_s = 17.0
-       });
-  let after = Server_routes_http_runtime.make_health_response_json request in
-  Alcotest.(check string) "the snapshot is stale" "stale"
-    (after |> member "full_health_snapshot" |> member "status" |> to_string);
-  Alcotest.(check (float 0.)) "measured when the last good refresh ran"
-    measured_at
-    (after |> member "full_health_snapshot" |> member "computed_at_unix" |> to_number);
-  Alcotest.(check string) "the server's reason" "last_good_refresh_timeout"
-    (after |> member "full_health_snapshot" |> member "stale_reason" |> to_string);
-  match Fleet_stream_health_section.fleet_of_health_fields (to_assoc after) with
-  | Ok _ -> ()
-  | Error err -> Alcotest.fail (Fleet_stream_health_section.error_to_string err)
-
-(* With no snapshot yet the health body carries the fleet section as the
-   "warming" placeholder. The fleet stream reads that exact body as no
-   reading, so a renamed placeholder key fails here rather than turning every
-   rebuild into an unreadable section. *)
-let test_a_rebuilding_snapshot_has_no_fleet_reading () =
-  Server_routes_http_runtime.For_testing.reset_full_health_snapshot ();
-  let request = Httpun.Request.create `GET "/health?full=1" in
-  let body = Server_routes_http_runtime.make_health_response_json request in
-  match Fleet_stream_health_section.fleet_of_health_fields (Yojson.Safe.Util.to_assoc body) with
-  | Error Fleet_stream_health_section.Not_measured -> ()
-  | Ok _ -> Alcotest.fail "a snapshot being rebuilt read as a fleet reading"
-  | Error (Fleet_stream_health_section.Scan_failed _) ->
-    Alcotest.fail "a snapshot being rebuilt read as a failed scan"
-  | Error (Fleet_stream_health_section.Unreadable detail) -> Alcotest.fail detail
+          Alcotest.(check (list string)) "each timed section is in the body" []
+            (List.filter (fun name -> member name first = `Null) timed);
+          Alcotest.(check bool) "the Memory writers' section is timed" true
+            (List.mem "librarian" timed);
+          Log.set_level Log.Info;
+          Log.emit Log.Warn ~module_name:"HealthTest" "written between two answers";
+          List.iter
+            (fun listener ->
+               let next = timed_health_body ~listener request in
+               Alcotest.(check string) "a timed answer keeps the full detail" "full"
+                 (next |> member "health_detail" |> to_string);
+               Alcotest.(check bool) "the next answer counts the new line" true
+                 (logged next > logged first))
+            [ "http/1.1"; "h2" ]))
 
 let test_health_response_survives_deleted_cwd () =
   with_temp_dir "health-deleted-cwd" (fun dir ->
@@ -5098,13 +4371,11 @@ let with_health_routes f =
   let previous_state = Server_auth.For_testing.snapshot_server_state () in
   let previous_startup = Server_startup_state.snapshot () in
   Config_dir_resolver.reset ();
-  Server_routes_http_runtime.For_testing.reset_full_health_snapshot ();
   Fun.protect
     ~finally:(fun () ->
       Server_auth.For_testing.restore_server_state previous_state;
       Server_startup_state.For_testing.restore previous_startup;
-      Config_dir_resolver.reset ();
-      Server_routes_http_runtime.For_testing.reset_full_health_snapshot ())
+      Config_dir_resolver.reset ())
     (fun () ->
        let state = Mcp_server.For_testing.create_state ~base_path:dir in
        ignore (Workspace.init (Mcp_server.workspace_config state) ~agent_name:None);
@@ -5192,10 +4463,8 @@ let test_health_answers_a_reader_in_full () =
          Alcotest.(check int) (who ^ ": full status") 200 full_status;
          Alcotest.(check string) (who ^ ": full detail") "full"
            (full |> member "health_detail" |> to_string);
-         match full |> member "full_health_snapshot" with
-         | `Assoc _ -> ()
-         | json ->
-           Alcotest.failf "%s: full_health_snapshot is %s" who (Yojson.Safe.to_string json))
+         Alcotest.(check bool) (who ^ ": the full body carries the rollup") true
+           (List.mem "overall_status" (json_keys full)))
        else
          Alcotest.(check int) (who ^ ": /health?full=1 requires Admin session (403)") 403 full_status)
     readers
@@ -5328,39 +4597,6 @@ let test_public_ready_follows_the_readiness_probe () =
     (after_json |> member "ready" |> to_bool);
   Alcotest.(check string) "readiness reports ready phase after startup flag" "ready"
     (after_json |> member "phase" |> to_string)
-;;
-
-let test_only_a_reader_gets_the_rollup_and_asks_for_a_refresh () =
-  with_health_routes @@ fun routes ->
-  let module Refresh = Server_routes_http_runtime.For_testing in
-  let refresh_requested () =
-    let (_ : int), (_ : int), (_ : bool), (_ : int), (_ : bool), requested =
-      Refresh.full_health_refresh_worker_stats ()
-    in
-    requested
-  in
-  let get ?headers path = health_answer ?headers routes.health_router path in
-  let admin = Masc_test_rbac_fixture.admin_headers routes.rbac in
-  Refresh.refresh_full_health_snapshot_now (Httpun.Request.create `GET Server_health_paths.full);
-  let (_ : int), (_ : (string * string) list), reader_body =
-    get ~headers:admin Server_health_paths.health
-  in
-  Alcotest.(check bool) "a reader's probe carries the rollup" true
-    (List.mem "overall_status" (json_keys (health_json "reader" reader_body)));
-  check_public_health ~name:"no credential, with a snapshot held"
-    (get Server_health_paths.health);
-  Refresh.reset_full_health_snapshot ();
-  let unauth_full_status, (_ : (string * string) list), (_ : string) =
-    get Server_health_paths.full
-  in
-  Alcotest.(check int) "no credential asking for full body is 401" 401 unauth_full_status;
-  Alcotest.(check bool) "a request without admin access asks for no refresh" false
-    (refresh_requested ());
-  let status, (_ : (string * string) list), (_ : string) =
-    get ~headers:admin Server_health_paths.full
-  in
-  Alcotest.(check int) "an admin's full body" 200 status;
-  Alcotest.(check bool) "an admin asks for the refresh" true (refresh_requested ())
 ;;
 
 let test_startup_state_lazy_inventory_does_not_publish_readiness () =
@@ -5639,58 +4875,6 @@ let test_create_server_state_preserves_raw_input_base_path () =
         (Some raw_input) (Server_startup_state.input_base_path ());
       Alcotest.(check (option string)) "the adopted workspace is the effective root"
         (Some dir) (Adopted_workspace.root ()))
-
-let full_health_invalidation_generation () =
-  let _, _, _, generation, _, _ =
-    Server_routes_http_runtime.For_testing.full_health_refresh_worker_stats ()
-  in
-  generation
-
-(* #39307: boot hangs the full-health invalidation on the Skill publication
-   CAS, so a Skill publication from any path clears the cached
-   /health?full=1. Removing that line from create_server_state fails this. *)
-let test_create_server_state_invalidates_health_on_skill_publication () =
-  with_server_state_dir "startup-skill-health-invalidation" (fun dir ->
-      let repo = Filename.concat dir "repo" in
-      mkdir_p repo;
-      ignore (make_config_root repo);
-      with_cwd repo @@ fun () ->
-      Eio_main.run @@ fun env ->
-      Fs_compat.set_fs (Eio.Stdenv.fs env);
-      let clock, mono_clock, net, _domain_mgr, proc_mgr, fs =
-        Server_runtime_bootstrap.init_runtime_context env
-      in
-      Eio.Switch.run @@ fun sw ->
-      ignore
-        (Server_runtime_bootstrap.create_server_state ~sw ~base_path:dir ~clock
-           ~mono_clock ~net ~proc_mgr ~fs ());
-      let before = full_health_invalidation_generation () in
-      (match
-         Server_skill_snapshot_runtime.refresh_from_observation ~base_path:dir
-           (Runtime.config_observation
-              ~path:(Filename.concat dir "runtime.toml")
-              "[skills]\n[[skills.sources]]\nid = \"rejected-source\"\n\
-               anchor = \"base-path\"\npath = \"../escape\"\naccess = \"read-only\"\n")
-       with
-       (* The text differs from what boot published, so this publishes. *)
-       | Ok _ -> ()
-       | Error error ->
-         Alcotest.fail (Server_skill_snapshot_runtime.error_to_string error));
-      Alcotest.(check bool) "the publication invalidated the cached full health"
-        true
-        (full_health_invalidation_generation () > before))
-
-(* An observer can fire outside Eio (a test, a systhread). Its invalidation
-   and a subsequent Eio invalidation both retain their generation. *)
-let test_full_health_invalidation_outside_eio_keeps_the_wakeup () =
-  let before = full_health_invalidation_generation () in
-  Server_routes_http_runtime.invalidate_full_health_snapshot ();
-  Alcotest.(check int) "outside Eio the cache is still invalidated" (before + 1)
-    (full_health_invalidation_generation ());
-  Eio_main.run @@ fun _env ->
-  Server_routes_http_runtime.invalidate_full_health_snapshot ();
-  Alcotest.(check int) "inside Eio the wakeup still works" (before + 2)
-    (full_health_invalidation_generation ())
 
 let test_prompt_markdown_dir_ignores_repo_seed_prompts () =
   with_temp_dir "startup-prompts" (fun dir ->
@@ -7198,57 +6382,8 @@ let () =
             test_health_listener_label_names_the_request_protocol;
           Alcotest.test_case "request timings retain probe shape" `Quick
             test_health_request_timing_keeps_probe_shape;
-          Alcotest.test_case "full health query uses snapshot cache" `Quick
-            test_health_response_full_query_uses_snapshot_cache;
-          Alcotest.test_case "full health refresh timeout is independent"
-            `Quick
-            test_full_health_refresh_timing_uses_dedicated_budget;
-          Alcotest.test_case
-            "full health worker survives waiter cancellation" `Quick
-            test_full_health_refresh_worker_survives_waiter_cancellation;
-          Alcotest.test_case
-            "full health worker settles on owner switch cancellation" `Quick
-            test_full_health_refresh_worker_settles_on_owner_switch_cancellation;
-          Alcotest.test_case
-            "full health refresh state preserves direct and worker flight" `Quick
-            test_full_health_refresh_state_preserves_independent_direct_and_worker_flight;
-          Alcotest.test_case "dirty success after waiter timeout retains stale observation" `Quick
-            test_full_health_dirty_success_after_wait_timeout;
-          Alcotest.test_case
-            "cold dirty full health worker publishes stale measurement" `Quick
-            (fun () -> test_full_health_refresh_worker_publishes_dirty_observation ~has_last_good:false);
-          Alcotest.test_case
-            "warm dirty full health worker advances stale measurement" `Quick
-            (fun () -> test_full_health_refresh_worker_publishes_dirty_observation ~has_last_good:true);
-          Alcotest.test_case "cold returned failure" `Quick
-            (fun () -> test_full_health_returned_failure_preserves_observation
-                ~has_last_good:false ~dirty:false);
-          Alcotest.test_case "cold dirty returned failure" `Quick
-            (fun () -> test_full_health_returned_failure_preserves_observation
-                ~has_last_good:false ~dirty:true);
-          Alcotest.test_case "returned failure retains last observation" `Quick
-            (fun () -> test_full_health_returned_failure_preserves_observation
-                ~has_last_good:true ~dirty:false);
-          Alcotest.test_case "dirty returned failure retains last observation" `Quick
-            (fun () -> test_full_health_returned_failure_preserves_observation
-                ~has_last_good:true ~dirty:true);
-          Alcotest.test_case "returned failure after waiter timeout is recorded once" `Quick
-            test_full_health_returned_failure_after_wait_timeout;
-          Alcotest.test_case "full health critical edge resets after recovery" `Quick
-            test_full_health_critical_failure_edge_and_recovery;
-          Alcotest.test_case
-            "full health response carries every computed field" `Quick
-            test_full_health_response_carries_every_computed_field;
-          Alcotest.test_case
-            "full health refresh timeout preserves last snapshot" `Quick
-            test_full_health_refresh_timeout_preserves_last_snapshot;
-          Alcotest.test_case
-            "full health cold refresh timeout is timeout" `Quick
-            test_full_health_cold_refresh_timeout_is_timeout_not_error;
-          Alcotest.test_case "a rebuilding snapshot has no fleet reading" `Quick
-            test_a_rebuilding_snapshot_has_no_fleet_reading;
-          Alcotest.test_case "a last good snapshot says it is stale" `Quick
-            test_a_last_good_snapshot_says_it_is_stale;
+          Alcotest.test_case "full health is measured when it is asked" `Quick
+            test_full_health_is_measured_when_it_is_asked;
           Alcotest.test_case "health response survives deleted cwd" `Quick
             test_health_response_survives_deleted_cwd;
           Alcotest.test_case "readiness false before init" `Quick
@@ -7281,9 +6416,6 @@ let () =
           Alcotest.test_case "public ready follows the readiness probe" `Quick
             test_public_ready_follows_the_readiness_probe;
           Alcotest.test_case
-            "only a reader gets the rollup and asks for a refresh" `Quick
-            test_only_a_reader_gets_the_rollup_and_asks_for_a_refresh;
-          Alcotest.test_case
             "lazy inventory stays blocking until explicit readiness"
             `Quick
             test_startup_state_lazy_inventory_does_not_publish_readiness;
@@ -7313,12 +6445,6 @@ let () =
           Alcotest.test_case
             "create_server_state preserves raw input base path"
             `Quick test_create_server_state_preserves_raw_input_base_path;
-          Alcotest.test_case
-            "create_server_state invalidates health on a Skill publication"
-            `Quick test_create_server_state_invalidates_health_on_skill_publication;
-          Alcotest.test_case
-            "full health invalidation outside Eio keeps the wakeup"
-            `Quick test_full_health_invalidation_outside_eio_keeps_the_wakeup;
           Alcotest.test_case
             "prompt markdown dir ignores repo seed prompts"
             `Quick test_prompt_markdown_dir_ignores_repo_seed_prompts;

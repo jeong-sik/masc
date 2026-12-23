@@ -3,7 +3,7 @@
  *
  * - `MasterDetail` (42%/58%) + `VirtualList` for bounded DOM (<1,200 nodes).
  * - Strict closed-sum `goal_phase` badges (rejecting legacy `status` field).
- * - Strict `decodeGoalConfirmation()` reading `verification.completion.verdict` + `/health?full=1` `runtime_instance_id`.
+ * - Strict `decodeGoalConfirmation()` reading `verification.completion.verdict` + `/health` `runtime_instance_id`.
  * - Goal writes require both a matching RBAC role and a server that supports the operation.
  * - Per-effect `AbortController` guards detail confirmation fetches against selection races.
  * - Verification verdicts strictly scoped to the selected Goal's linked tasks (zero unrelated fallback).

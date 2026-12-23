@@ -1753,8 +1753,7 @@ end
 
 module Workspace_message_changes = Server_workspace_invalidation.Make (Workspace_message_change)
 
-let install_workspace_message_mutation_invalidation
-      ~state ~sw ~mono_clock ~invalidate_full_health_snapshot () =
+let install_workspace_message_mutation_invalidation ~state ~sw ~mono_clock =
   let enqueue = Workspace_message_changes.start ~sw ~mono_clock
       ~publish:(fun change ->
         (* This is a committed store hint, not an operation's response. Keep
@@ -1774,11 +1773,7 @@ let install_workspace_message_mutation_invalidation
   let callback config ~request_id ~mention_delivery =
     (* No filesystem lookup or fanout while the message write settles. *)
     Dashboard_workspace.invalidate config;
-    enqueue {Workspace_message_change.request_id; mention_delivery};
-    try invalidate_full_health_snapshot () with
-    | Eio.Cancel.Cancelled _ as exn -> raise exn
-    | exn -> Log.Keeper.warn "workspace message full-health invalidation failed: %s"
-        (Printexc.to_string exn)
+    enqueue {Workspace_message_change.request_id; mention_delivery}
   in
   let previous = Atomic.exchange Workspace_hooks.on_workspace_message_mutation_fn callback in
   Eio.Switch.on_release sw (fun () ->
@@ -1788,7 +1783,6 @@ let install_workspace_message_mutation_invalidation
 let start_keeper_loops_owned
       ~claimed_persistence
       ~workspace_scope
-      ~invalidate_full_health_snapshot
       ~sw
       ~clock
       ~mono_clock
@@ -2067,9 +2061,7 @@ let start_keeper_loops_owned
   register_lane_fleet_backend ();
   Atomic.set Workspace_hooks.confirm_workspace_mention_fn confirm_workspace_mention;
   Workspace_broadcast.set_on_broadcast_mention broadcast_mention_handler;
-  install_workspace_message_mutation_invalidation ~state ~sw ~mono_clock
-    ~invalidate_full_health_snapshot
-    ();
+  install_workspace_message_mutation_invalidation ~state ~sw ~mono_clock;
   let workspace_config = Mcp_server.workspace_config state in
   fork_logged_fiber
     ~sw
@@ -2429,7 +2421,6 @@ let start_keeper_loops_owned
 
 let start_keeper_loops
       ~claimed_persistence
-      ~invalidate_full_health_snapshot
       ~sw
       ~clock
       ~mono_clock
@@ -2454,7 +2445,6 @@ let start_keeper_loops
         start_keeper_loops_owned
           ~claimed_persistence
           ~workspace_scope
-          ~invalidate_full_health_snapshot
           ~sw
           ~clock
           ~mono_clock

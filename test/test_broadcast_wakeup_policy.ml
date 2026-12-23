@@ -2454,12 +2454,11 @@ let test_explicit_fleet_and_plain_announcement () =
     (count_delivery_rows ~base_path:config.base_path ~keeper_name:"all" ~request_id:receipt.request_id)
 ;;
 
-let test_workspace_message_mutation_invalidates_workspace_and_health () =
+let test_workspace_message_mutation_invalidates_the_workspace () =
   with_workspace_env @@ fun env config ->
   Eio.Switch.run @@ fun sw ->
   let state = Mcp_server.For_testing.create_state ~base_path:config.base_path in
   let unrelated_projection = ref 0 in
-  let full_health_invalidations = ref 0 in
   let read key counter =
     Dashboard_cache.get_or_compute key ~ttl:120.0 (Pool_work.cpu ~name:__FUNCTION__ (fun () ->
       incr counter;
@@ -2487,17 +2486,13 @@ let test_workspace_message_mutation_invalidates_workspace_and_health () =
       Dashboard_cache.invalidate_all ())
     (fun () ->
       Broadcast_wakeup.install_workspace_message_mutation_invalidation
-        ~state ~sw ~mono_clock:(Eio.Stdenv.mono_clock env)
-        ~invalidate_full_health_snapshot:(fun () ->
-          incr full_health_invalidations)
-        ();
+        ~state ~sw ~mono_clock:(Eio.Stdenv.mono_clock env);
       (Atomic.get Workspace_hooks.on_workspace_message_mutation_fn)
         config
-        ~request_id:"wmsg-00health00000001"
+        ~request_id:"wmsg-00message0000001"
         ~mention_delivery:Masc_domain.Mention_accepted;
       ignore (read "unrelated:message-mutation" unrelated_projection);
       check int "unrelated projection preserved" 1 !unrelated_projection;
-      check int "full health invalidated once" 1 !full_health_invalidations;
       ignore (Eio.Stream.take received);
       check (list string) "full log starts empty" [] (recent ~posted_only:false);
       check (list string) "post view starts empty" [] (recent ~posted_only:true);
@@ -2822,6 +2817,6 @@ let () =
         ; test_case "explicit fleet, Keeper and operator announcements stay ambient" `Quick
             test_explicit_fleet_and_plain_announcement
         ; test_case "message mutation invalidates workspace and health" `Quick
-            test_workspace_message_mutation_invalidates_workspace_and_health
+            test_workspace_message_mutation_invalidates_the_workspace
         ] )
     ]

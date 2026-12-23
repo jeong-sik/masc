@@ -107,7 +107,7 @@ function mountCandleTab(opts: {
     if (isCandleTabLedgerRead(input, init)) {
       return jsonResponse({ data: gqlCandleLedgerReady(opts.ledgerOverrides ?? {}) })
     }
-    if (url === '/health?full=1') {
+    if (url === '/health') {
       return jsonResponse({ paths: { effective_base_path: '/work', effective_masc_root: '/work/.masc' } })
     }
     if (isGoalCandleObservationRead(input, init)) {

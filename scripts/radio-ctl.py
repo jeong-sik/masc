@@ -139,7 +139,7 @@ class RadioOperatorClient:
         except OSError:
             raise RadioCtlError("Cannot read local operator session; run masc login") from None
         self.headers = {"Cookie": f"__Host-masc_session={cookie}"}
-        health = self.http("/health?full=1")
+        health = self.http("/health")
         if (health.get("paths") or {}).get("effective_base_path") != str(self.base):
             raise RadioCtlError("Target MASC server is serving a different workspace")
         csrf = self.http("/auth/session").get("csrf_token")

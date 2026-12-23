@@ -61,9 +61,9 @@ let test_no_provider_takes_a_table_another_reader_owns () =
           (refused_at ("providers." ^ name) errors))
     names
 
-(* Written out by hand. The loop above reads the same sources as the loader,
-   so it would stay green if a table dropped out of the variant or the
-   registry; these are the names #39539 found loading as providers. *)
+(* Written out by hand. The loop above reads the same variant as the loader,
+   so it would stay green if a table dropped out of it; these are the names
+   #39539 found loading as providers. *)
 let test_the_names_that_loaded_as_providers_are_refused () =
   List.iter
     (fun name ->

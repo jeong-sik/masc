@@ -14,14 +14,12 @@ type t =
 
 let ( let* ) = Result.bind
 
-(* [one_password] is read by its own leaf and is not a namespace table. *)
-let is_one_password name =
-  String.starts_with ~prefix:(name ^ ".") Env_config_secret_refs.op_toml_key
-;;
-
 (* Where a server listens, its certificates, and where it finds [op] and the
    token of 1Password are its own: they name addresses and files of one machine. *)
-let table_stays name = is_one_password name || Table.of_key name = Some Table.Transport
+let table_stays name =
+  let table = Table.of_key name in
+  table = Some Table.One_password || table = Some Table.Transport
+;;
 
 type section =
   { table : string option  (** The top-level table; [None] above the first header. *)

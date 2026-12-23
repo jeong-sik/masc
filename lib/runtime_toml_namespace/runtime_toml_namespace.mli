@@ -11,9 +11,9 @@
     in one place and makes a new table something that is added here before
     anything reads it.
 
-    All top-level runtime.toml tables (including typed runtime settings tables
-    such as [wiki_contents], [maintenance], [transport], [turn], etc.)
-    are declared here as the single source of truth. *)
+    The tables of the typed runtime settings ([maintenance], [transport],
+    [turn]) are here too: a setting whose table is missing would leave its name
+    free for a provider. *)
 
 type t =
   | Providers  (** the provider catalogue *)
@@ -69,13 +69,16 @@ type t =
   | Board  (** board persistence settings *)
   | Process_memory_log  (** the server's periodic memory log line *)
   | Official_clients  (** what MASC writes into an official client host's own home *)
-  | Slack_socket  (** how often a Slack Socket Mode connection pings to prove it is alive *)
+  | Slack_socket  (** how long a Slack Socket Mode connection waits before it reconnects *)
   | Discord_files  (** Discord file download and upload deadlines *)
   | Slack_files  (** how long a Slack file may take to come in or go out *)
   | Slack_events  (** how long a read from Slack may take before an event is acknowledged *)
   | Slack_caches  (** how long Slack users.info answers stay and how many viewing contexts are kept *)
   | Patch_walks  (** how many patch walks run at once and how long their answers stay *)
   | Graphql_hive  (** the GraphQL Hive target and the settings of each Hive feature *)
+  | Keeper_oauth  (** a Keeper's login to a remote MCP service *)
+  | Mcp_client  (** the name MASC gives itself to a remote MCP service *)
+  | One_password  (** where the server finds [op] and the token it reads secrets with *)
 [@@deriving enumerate]
 (* [all] is generated, so a table added to [t] is in it. *)
 

@@ -1935,6 +1935,7 @@ export async function saveRuntimeSetupCredential(
   providerId: string,
   secret: string,
   sourceRevision: string,
+  options: { readonly timeoutMs?: number } = {},
 ) {
   const epoch = currentSessionEpoch()
   const result = await apiMutate<unknown>('POST', '/api/v1/setup/credential', {
@@ -1942,6 +1943,7 @@ export async function saveRuntimeSetupCredential(
     secret,
     source_revision: sourceRevision,
   }, {
+    ...options,
     decode: (raw) => {
       if (!isRecord(raw) || raw.ok !== true) {
         throw new Error('Expected a credential save receipt')

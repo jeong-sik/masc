@@ -277,14 +277,14 @@ let write_repository { config; agent = _; config_root = _ } { name = id; here; t
   let base_path = config.base_path in
   let store () =
     let* repository = Settings_repository.of_text ~id text |> refuse in
-    let* (_ : Repo_manager_types.repository) =
-      match here with
-      | None -> Repo_store.add ~base_path repository |> refuse
-      | Some (_ : string) ->
-        let* now = Repo_store.find ~base_path id |> refuse in
-        Repo_store.update ~base_path id { repository with status = now.status } |> refuse
-    in
-    Ok Written
+    match here with
+    | None ->
+      let* (_ : Repo_manager_types.repository) = Repo_store.add ~base_path repository |> refuse in
+      Ok Written
+    | Some judged ->
+      let matches now = String.equal (Settings_repository.to_text ~base_path now) judged in
+      let* updated = Repo_store.update_if_current ~base_path id ~matches repository |> refuse in
+      Ok (if Option.is_some updated then Written else Conflict)
   in
   settled (store ())
 ;;

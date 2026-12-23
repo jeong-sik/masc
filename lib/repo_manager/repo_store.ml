@@ -408,39 +408,37 @@ let update_status ~base_path id status =
       if not !found then Error (Printf.sprintf "Repository not found: %s" id)
       else write_all ~base_path updated)
 
-let update ~base_path id (repo : repository) =
+let update_with ~base_path id (repo : repository) choose =
   let* () = validate_git_arguments repo in
   if String.trim repo.local_path = "" then
     Stdlib.Error "Repository local_path must be non-empty"
   else
     with_store_lock ~base_path (fun () ->
       let* repos = load_all ~base_path in
-      let now = now_unix_seconds () in
-      let result : (repository, string) Stdlib.result ref =
-        ref (Stdlib.Error (Printf.sprintf "Repository not found: %s" id))
-      in
-      let updated =
-        List.map
-          (fun (r : repository) ->
-            if String.equal r.id id then
-              let normalised =
-                {
-                  repo with
-                  id;
-                  created_at = r.created_at;
-                  updated_at = now;
-                }
-              in
-              result := Stdlib.Ok normalised;
-              normalised
-            else r)
-          repos
-      in
-      match !result with
-      | Stdlib.Error _ as error -> error
-      | Stdlib.Ok persisted ->
-        let* () = write_all ~base_path updated in
-        Ok persisted)
+      match List.find_opt (fun (r : repository) -> String.equal r.id id) repos with
+      | None -> Ok None
+      | Some current ->
+        match choose current with
+        | None -> Ok None
+        | Some repo ->
+          let persisted =
+            { repo with id; created_at = current.created_at; updated_at = now_unix_seconds () }
+          in
+          let updated =
+            List.map (fun (r : repository) -> if String.equal r.id id then persisted else r) repos
+          in
+          let* () = write_all ~base_path updated in
+          Ok (Some persisted))
+
+let update ~base_path id repo =
+  let* result = update_with ~base_path id repo (fun _ -> Some repo) in
+  match result with
+  | Some persisted -> Ok persisted
+  | None -> Error (Printf.sprintf "Repository not found: %s" id)
+
+let update_if_current ~base_path id ~matches (repo : repository) =
+  update_with ~base_path id repo (fun current ->
+    if matches current then Some { repo with status = current.status } else None)
 
 let local_path ~base_path repo =
   if Filename.is_relative repo.local_path then

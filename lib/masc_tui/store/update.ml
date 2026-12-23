@@ -280,6 +280,7 @@ let apply_server_health ~now (m : Model.t)
           nav = { m.nav with overlay };
         }
         |> Update_session.mark_starting_check_in_flight
+        |> Option.fold ~none:Fun.id ~some:Update_models.in_workspace workspace
       in
       let guard_cmd =
         Cmd.Update_workspace_guard { instance_id; workspace_sha256 }
@@ -375,6 +376,7 @@ let apply_voice_event ~now (m : Model.t) = function
         && (not (Model.sidebar_has_focus m))
         && (not (Model.is_keeper_config_active m && Config_store.is_editing_field m.config))
         && (not (Model.personal_memory_confirming m))
+        && (not (Model.models_types_text m))
         && (not (Model.is_too_small_viewport m.viewport))
         && not (Model.equal_breakpoint m.breakpoint Model.Micro)
       in
@@ -531,8 +533,9 @@ let step_raw ~now (m : Model.t) = function
       let next1, starting_cmds =
         Update_session.retry_server_starting ~now { next0 with keeper_context }
       in
+      let next1, models_cmds = Update_models.wake next1 in
       ( next1,
-        starting_cmds
+        starting_cmds @ models_cmds
         @ Rbac_policy.filter_cmds next0.auth_session
           (List.map
              (fun (keeper, provider, attempt_id) ->
@@ -938,6 +941,7 @@ let leave_old_epoch ~now ~(before : Model.t) (after : Model.t) =
         unbind_armed = None;
       }
       |> Model.disarm_keeper_stop
+      |> Update_models.lost
     in
     if outcome_unknown then
       Model.with_toast ~now ~level:Model.Toast_warning
@@ -1215,6 +1219,9 @@ let reserve_first_reads ~now (m : Model.t) flat_cmds =
                Runtime_store.map_tool_usage (Tool_usage.reserve ~read query) m.runtime
              in
              { m with runtime }
+         | Cmd.Get_model_settings ->
+             { m with
+               runtime = Runtime_store.map_models (Models_store.reserve read) m.runtime }
          | Cmd.Get_keeper_sandbox { keeper } ->
              (* Refresh can invalidate the selection before this pass.
                 The authorized command still owns the response. *)

@@ -1,0 +1,233 @@
+(* The Models screen inside the app: when its settings are read, that a change
+   goes out and comes back, and which keys stay the app's. *)
+
+open Masc_tui_core
+open Masc_tui_keymap
+open Masc_tui_protocol
+open Masc_tui_store
+module Fixture = Tui_models_fixture
+
+let now = Clock.Mono.of_ns 10_000_000_000L
+
+let on_screen ?(auth_session = Rbac.admin_session) () =
+  let m = Model.initial ~auth_session ~cols:120 ~rows:40 () in
+  {
+    m with
+    nav = { m.nav with workspace = Nav.Runtime };
+    freshness = { m.freshness with last_wall_unix = Fixture.now };
+  }
+
+let step msg m =
+  let m, cmds = Update.step ~now m msg in
+  (m, Cmd.flatten cmds)
+
+let reply answer (m : Model.t) = step (Msg.Http_reply { epoch = m.epoch; reply = answer }) m
+let settings_come settings = reply (Msg.Reply_model_settings (Ok settings))
+let opened () = fst (settings_come Fixture.settings (on_screen ()))
+
+let press key m =
+  step (Msg.Key_event { key; mods = { ctrl = false; alt = false; shift = false } }) m
+
+let letter text = press (Keymap.Input.Char text)
+let notice event (m : Model.t) =
+  step
+    (Msg.Sse_event
+       {
+         epoch = m.epoch;
+         event =
+           Msg.Sse_observer_delivery
+             { cursor = Some 1; decoded = Wire_observer.Event event };
+       })
+    m
+
+let reads cmds =
+  List.length
+    (List.filter
+       (function
+         | Cmd.Http_get { req = Cmd.Get_model_settings; _ } -> true
+         | _ -> false)
+       cmds)
+
+let writes cmds =
+  List.filter_map
+    (function
+      | Cmd.Http_post { req = Cmd.Post_models { expected_revision; changes }; _ } ->
+          Some (expected_revision, changes)
+      | _ -> None)
+    cmds
+
+let sent =
+  Alcotest.list
+    (Alcotest.testable
+       (fun ppf (expected_revision, changes) ->
+         Yojson.Safe.pretty_print ppf (Wire_models_write.body ~expected_revision changes))
+       ( = ))
+
+(* Account 1 of the first service goes after account 2. *)
+let change (m : Model.t) =
+  let m, _ = press Keymap.Input.Tab m in
+  let m, _ = press Keymap.Input.Down m in
+  let m, cmds = letter ">" m in
+  match writes cmds with
+  | [ (revision, changes) ] -> (m, revision, changes)
+  | _ -> Alcotest.fail "one key sends one change"
+
+let undo = Wire_models_write.undo_of_answer [ `Assoc [ ("change", `String "set_service") ] ]
+
+let saved revision =
+  reply (Msg.Reply_models (Ok (Saved { revision; undo = Some undo; warnings = [] })))
+
+let test_opening_reads_the_settings () =
+  let asked auth_session =
+    reads
+      (Cmd.flatten (View_fetches.fetches_for_current_view (on_screen ~auth_session ())))
+  in
+  Alcotest.(check int) "an operator's screen reads them once" 1 (asked Rbac.admin_session);
+  Alcotest.(check int) "nobody else asks for them" 0 (asked Rbac.worker_session)
+
+let test_a_change_and_back () =
+  let m, revision, _ = change (opened ()) in
+  Alcotest.(check string) "made on what was read" "r1" revision;
+  let m, cmds = saved "r2" m in
+  Alcotest.(check int) "what was saved is read" 1 (reads cmds);
+  let m, _ = settings_come { Fixture.settings with revision = "r2" } m in
+  let _, cmds = letter "u" m in
+  Alcotest.check sent "the server's own undo goes back as it came"
+    [ ("r2", Undo undo) ] (writes cmds)
+
+let test_somebody_saved_first () =
+  let m, _, changes = change (opened ()) in
+  let m, cmds = reply (Msg.Reply_models (Ok Revision_conflict)) m in
+  Alcotest.(check int) "the newer settings are read" 1 (reads cmds);
+  let _, cmds = settings_come { Fixture.settings with revision = "r9" } m in
+  Alcotest.check sent "the same change is made on them" [ ("r9", changes) ] (writes cmds)
+
+let test_a_new_connection () =
+  let m, _, _ = change (opened ()) in
+  let m, _ = step (Msg.Server_start_result (Ok ())) m in
+  match m.runtime.models.save.progress with
+  | Stopped { why = Unknown _; _ } -> ()
+  | Stopped
+      { why = Refused _ | Overtaken | File_changed | Obstacle _ | Not_saved _; _ }
+  | Quiet | Sending _ | Rereading _ | Settling _ ->
+      Alcotest.fail "an answer that cannot come any more is not waited for"
+
+let test_something_comes_back () =
+  let m = opened () in
+  let due = Option.get m.runtime.models.wake_at in
+  let tick wall_unix = step (Msg.Tick { wall_unix }) in
+  let _, early = tick (due -. 1.0) m in
+  Alcotest.(check int) "nothing is read before" 0 (reads early);
+  let m, on_time = tick (due +. 1.0) m in
+  Alcotest.(check int) "read when it is due" 1 (reads on_time);
+  let _, later = tick (due +. 2.0) m in
+  Alcotest.(check int) "and only once" 0 (reads later)
+
+let test_a_notice () =
+  let resolved = Wire_observer.Observation_changed { topic = `Runtime_resolved; scope = `Workspace } in
+  let _, cmds = notice resolved (opened ()) in
+  Alcotest.(check int) "the screen in front reads again" 1 (reads cmds);
+  let away (m : Model.t) = { m with nav = { m.nav with workspace = Nav.Work } } in
+  let hidden, cmds = notice resolved (away (opened ())) in
+  Alcotest.(check int) "a hidden one does not" 0 (reads cmds);
+  let back = { hidden with nav = { hidden.nav with workspace = Nav.Runtime } } in
+  Alcotest.(check int) "but it does when it is opened again" 1
+    (reads (Cmd.flatten (View_fetches.fetches_for_current_view back)))
+
+(* The Keepers listed to be moved, when that list is in front. *)
+let listed (m : Model.t) =
+  match Models_store.over m.runtime.models with
+  | Some (settings, Keepers finder) ->
+      List.map
+        (fun (k : Wire_models.keeper) -> k.name)
+        (Models_panel.keepers settings finder)
+  | Some (_, (Model _ | Orders _ | Menu _ | Value _)) | None -> []
+
+let test_from_a_keeper () =
+  let at_a_keeper =
+    let m = Model.initial ~auth_session:Rbac.admin_session ~cols:120 ~rows:40 () in
+    {
+      m with
+      nav = { m.nav with workspace = Nav.Keepers; pane_index = 1 };
+      fleet = Fleet_store.select_keeper "triage" m.fleet;
+    }
+  in
+  let m, cmds =
+    step
+      (Msg.Key_event
+         {
+           key = Keymap.Input.Char "l";
+           mods = { ctrl = true; alt = false; shift = false };
+         })
+      at_a_keeper
+  in
+  Alcotest.(check int) "the settings are read" 1 (reads cmds);
+  let m, _ = settings_come Fixture.settings m in
+  Alcotest.(check (option string)) "and that Keeper is in front" (Some "triage")
+    (List.nth_opt (listed m) 0);
+  let m, _ = press Keymap.Input.Escape m in
+  Alcotest.(check bool) "one Esc closes the list" true
+    (listed m = [] && Model.models_in_front m);
+  let m, _ = press Keymap.Input.Escape m in
+  Alcotest.(check bool) "the next one goes back to the Keeper" true
+    (Nav.equal_workspace m.nav.workspace Nav.Keepers)
+
+let test_text_and_keys () =
+  let m = opened () in
+  let typing, _ = letter "+" m in
+  let typing, _ = letter "6" typing in
+  let typing, _ = step (Msg.Paste_text "-astra\n") typing in
+  Alcotest.(check bool) "a digit and a paste are text here" true
+    (match typing.runtime.models.panel with
+     | Some (Model { query = "6-astra"; _ }) -> true
+     | Some (Model _ | Keepers _ | Orders _ | Menu _ | Value _) | None -> false);
+  Alcotest.(check bool) "and the app does not act on them" true
+    (Nav.equal_workspace typing.nav.workspace Nav.Runtime);
+  let list, _ = press Keymap.Input.Escape typing in
+  let elsewhere, _ = letter "1" list in
+  Alcotest.(check bool) "on the list a digit is the app's again" true
+    (Nav.equal_workspace elsewhere.nav.workspace Nav.Pulse)
+
+(* What was copied can be a key, and the message field would send it. *)
+let test_a_paste_stays_out_of_the_message () =
+  let paste m = fst (step (Msg.Paste_text "copied") m) in
+  let message (m : Model.t) = (Drafts.current_draft m.drafts).text in
+  let over panel (m : Model.t) =
+    { m with runtime = { m.runtime with models = Models_store.show panel m.runtime.models } }
+  in
+  let goes_nowhere what m =
+    let m = paste m in
+    Alcotest.(check string) what "" (message m);
+    Alcotest.(check bool) "and the screen says so" true
+      (Option.is_some m.runtime.models.told)
+  in
+  let m = opened () in
+  goes_nowhere "a menu takes no text" (over (Models_panel.open_menu Fixture.settings (Order "main")) m);
+  let search = over (Models_panel.find_keeper "") m in
+  goes_nowhere "a search takes none while the keys go to the sidebar"
+    { search with nav = { search.nav with sidebar_open = Some true; sidebar_focused = true } };
+  Alcotest.(check string) "over the list it is a message" "copied" (message (paste m))
+
+let () =
+  let case name test = Alcotest.test_case name `Quick test in
+  Alcotest.run "update models"
+    [
+      ( "reading",
+        [
+          case "when it is opened" test_opening_reads_the_settings;
+          case "when something comes back" test_something_comes_back;
+          case "after a notice" test_a_notice;
+          case "from a Keeper" test_from_a_keeper;
+        ] );
+      ( "saving",
+        [
+          case "a change and back" test_a_change_and_back;
+          case "after somebody else" test_somebody_saved_first;
+          case "over a connection that is gone" test_a_new_connection;
+        ] );
+      ( "keys",
+        [
+          case "text, and the app's own" test_text_and_keys;
+          case "a paste" test_a_paste_stays_out_of_the_message;
+        ] );
+    ]

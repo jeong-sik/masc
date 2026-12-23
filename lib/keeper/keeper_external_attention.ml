@@ -647,19 +647,9 @@ let recorded_item_by_event_id events event_id =
 module String_map = Map.Make (String)
 module String_set = Set.Make (String)
 
-let is_ascii_upper_or_digit = function
-  | 'A' .. 'Z' | '0' .. '9' -> true
-  | _ -> false
-
-let is_valid_slack_user_id value =
-  let length = String.length value in
-  length >= 2
-  && (value.[0] = 'U' || value.[0] = 'W')
-  && String.for_all is_ascii_upper_or_digit value
-
 let add_valid_slack_user acc id =
   let trimmed = String.trim id in
-  if is_valid_slack_user_id trimmed then String_set.add trimmed acc else acc
+  if Keeper_surface_post.valid_slack_user_id trimmed then String_set.add trimmed acc else acc
 
 let slack_attention_user_ids ~channel_id events =
   List.fold_left

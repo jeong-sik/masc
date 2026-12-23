@@ -520,10 +520,6 @@ val pricing_source : t -> Pricing.source
 type capability_source = Model_capability | Provider_default_capability
 
 val resolve_request_capabilities : t -> Capabilities.capabilities * capability_source
-
-(** Derive the closed bidirectional {!Capabilities.media_capabilities} view
-    directly from {!resolve_request_capabilities} and [config]'s wire/path. *)
-val media_capabilities : t -> Capabilities.media_capabilities
 (** One capability resolution for request admission, observation and runtime
     projection. Explicit declarations and frozen model policies answer first.
     Missing model facts use the typed wire's existing request defaults. An
@@ -533,7 +529,6 @@ val media_capabilities : t -> Capabilities.media_capabilities
     conservative. Other undeclared native models retain their wire defaults
     and conservative tool-choice flags. A frozen absence never reopens catalog
     or registry state. *)
-
 
 val with_request_policy : Capabilities.request_policy -> t -> t
 (** Attach an already selected policy, preserving existing provider identity

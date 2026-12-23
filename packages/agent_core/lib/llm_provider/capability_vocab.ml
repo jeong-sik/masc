@@ -879,19 +879,6 @@ let cache_session_wire_of_string raw =
   | normalized -> List.assoc_opt normalized cache_session_wire_table
 ;;
 
-let cache_session_wire_to_string = function
-  | No_cache_session_wire -> "none"
-  | Openrouter_session_id -> "openrouter_session_id"
-  | Prompt_cache_key -> "prompt_cache_key"
-;;
-
-let%test "cache_session_wire round-trips through to_string and of_string" =
-  List.for_all
-    (fun (_raw, wire) ->
-       cache_session_wire_of_string (cache_session_wire_to_string wire) = Some wire)
-    cache_session_wire_table
-;;
-
 let prompt_cache_wire_table =
   [ "none", No_prompt_cache_wire
   ; "openrouter_top_level_cache_control", Openrouter_top_level_cache_control
@@ -906,20 +893,6 @@ let prompt_cache_wire_of_string raw =
   match normalize raw with
   | "" -> None
   | normalized -> List.assoc_opt normalized prompt_cache_wire_table
-;;
-
-let prompt_cache_wire_to_string = function
-  | No_prompt_cache_wire -> "none"
-  | Openrouter_top_level_cache_control -> "openrouter_top_level_cache_control"
-  | Kimi_prompt_cache_options -> "kimi_prompt_cache_options"
-  | Gemini_explicit_cached_content -> "gemini_explicit_cached_content"
-;;
-
-let%test "prompt_cache_wire round-trips through to_string and of_string" =
-  List.for_all
-    (fun (_raw, wire) ->
-       prompt_cache_wire_of_string (prompt_cache_wire_to_string wire) = Some wire)
-    prompt_cache_wire_table
 ;;
 
 let cache_retention_table =
@@ -945,62 +918,6 @@ let%test "cache_retention round-trips through to_string and of_string" =
     (fun (_raw, retention) ->
        cache_retention_of_string (cache_retention_to_string retention) = Some retention)
     cache_retention_table
-;;
-
-let media_carrier_table =
-  [ "inline_base64", Inline_base64
-  ; "remote_url", Remote_url
-  ; "provider_file_id", Provider_file_id
-  ; "provider_file_uri", Provider_file_uri
-  ]
-;;
-
-let media_carrier_of_string raw =
-  match normalize raw with
-  | "" -> None
-  | normalized -> List.assoc_opt normalized media_carrier_table
-;;
-
-let media_carrier_to_string = function
-  | Inline_base64 -> "inline_base64"
-  | Remote_url -> "remote_url"
-  | Provider_file_id -> "provider_file_id"
-  | Provider_file_uri -> "provider_file_uri"
-;;
-
-let tool_result_media_mode_table =
-  [ "unsupported", Tool_media_unsupported
-  ; "inline_in_tool_result", Inline_in_tool_result
-  ; "native_function_response_parts", Native_function_response_parts
-  ; "hoisted_user_followup", Hoisted_user_followup
-  ]
-;;
-
-let tool_result_media_mode_of_string raw =
-  match normalize raw with
-  | "" -> None
-  | normalized -> List.assoc_opt normalized tool_result_media_mode_table
-;;
-
-let tool_result_media_mode_to_string = function
-  | Tool_media_unsupported -> "unsupported"
-  | Inline_in_tool_result -> "inline_in_tool_result"
-  | Native_function_response_parts -> "native_function_response_parts"
-  | Hoisted_user_followup -> "hoisted_user_followup"
-;;
-
-let images_api_dialect_table =
-  [ "openai_images_v1", Openai_images_v1
-  ; "zai_images_v4", Zai_images_v4
-  ; "xai_images_v1", Xai_images_v1
-  ; "gemini_imagen_predict", Gemini_imagen_predict
-  ]
-;;
-
-let images_api_dialect_of_string raw =
-  match normalize raw with
-  | "" -> None
-  | normalized -> List.assoc_opt normalized images_api_dialect_table
 ;;
 
 let images_api_dialect_to_string = function
@@ -1040,20 +957,6 @@ let image_output_contract_to_string = function
   | In_turn_codex_item -> "in_turn_codex_item"
   | In_turn_acp_chunk -> "in_turn_acp_chunk"
   | Endpoint_images_api dialect -> images_api_dialect_to_string dialect
-;;
-
-let%test "media_carrier round-trips through to_string and of_string" =
-  List.for_all
-    (fun (_raw, carrier) ->
-       media_carrier_of_string (media_carrier_to_string carrier) = Some carrier)
-    media_carrier_table
-;;
-
-let%test "tool_result_media_mode round-trips through to_string and of_string" =
-  List.for_all
-    (fun (_raw, mode) ->
-       tool_result_media_mode_of_string (tool_result_media_mode_to_string mode) = Some mode)
-    tool_result_media_mode_table
 ;;
 
 let%test "image_output_contract round-trips through to_string and of_string" =

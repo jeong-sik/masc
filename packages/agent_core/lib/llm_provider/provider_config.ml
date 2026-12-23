@@ -1094,14 +1094,6 @@ let validate_request_path (config : t) =
   else Ok ()
 ;;
 
-let media_capabilities (config : t) : Capabilities.media_capabilities =
-  let caps, _source = resolve_request_capabilities config in
-  Capabilities.media_capabilities_of_capabilities
-    ~wire:config.kind
-    ~responses_api:(request_path_targets_responses_api config.request_path)
-    caps
-;;
-
 (* Structured-output tier admission (agent-core boundary / masc#25550 audit finding P4).
    The tier is read from the resolved model/provider capability, never from
    provider identity. [config.kind] used to gate this (GLM hard-denied, three

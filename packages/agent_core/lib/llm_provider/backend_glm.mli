@@ -122,13 +122,3 @@ val parse_response_with_json
   -> string
   -> (Yojson.Safe.t * api_response, Backend_openai_parse.parse_error) result
 
-(** Extract [reasoning_content] from Glm response body and prepend
-    as a {!Types.Thinking} content block to the parsed response. *)
-val extract_reasoning_content : api_response -> string -> api_response
-
-(** Parse a GLM SSE streaming chunk using the resolved typed reasoning
-    dialect. Delegates to {!Openai_wire.parse_openai_sse_chunk}. *)
-val parse_stream_chunk
-  :  streaming_reasoning:Reasoning_dialect.streaming_reasoning
-  -> string
-  -> Openai_wire.openai_sse_parse_result

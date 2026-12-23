@@ -152,10 +152,10 @@ steps = [
   { service = "spare", model = "tool-fixture" },
 ]
 [runtime.orders.claude_judges]
-steps = [{ service = "claude", model = "tool-fixture" }]
+steps = [{ service = "claude-code", model = "tool-fixture" }]
 [runtime.services.codex.models.tool-fixture]
 max-context = 200000
-[runtime.services.claude.models.tool-fixture]
+[runtime.services.claude-code.models.tool-fixture]
 max-context = 200000
 |}
       client

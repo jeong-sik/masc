@@ -1264,29 +1264,18 @@ let response_tests =
 
 (* ===== Late_response classifier (#13059) ===== *)
 
-(* Behavioural regression for the cancellation-vs-late-write race.
-   Before #13059 a top-level handler [exception] arm caught
-   [Eio.Cancel.Cancelled] and converted it into a 500 — that 500
-   write itself would fail because the underlying writer was already
-   in "invalid state" / "closed", and the *secondary* failure shadowed
-   the original cancellation.  The fix re-raises [Cancelled] and
-   downgrades the two well-known late-response failure shapes to a
-   warning.  The classifier below is the SSOT for "what counts as a
-   recognised late-response failure" — these tests pin its truth
-   table so a future refactor cannot silently widen or narrow it. *)
-
 let test_late_response_classifies_invalid_state_failure () =
-  let exn =
-    Failure "httpun.Reqd.respond_with_string: invalid state, response already written"
-  in
-  match Masc.Http_reqd.Late_response.classify_write_failure exn with
-  | Some msg ->
-    Alcotest.(check bool) "preserves the original message" true (String.length msg > 0);
-    Alcotest.(check bool)
-      "message is the failure payload"
-      true
-      (String.starts_with msg ~prefix:"httpun.Reqd.respond_with_string: invalid state")
-  | None -> Alcotest.fail "expected Some _ for httpun invalid state failure"
+  List.iter
+    (fun message ->
+       Alcotest.(check (option string)) message (Some message)
+         (Masc.Http_reqd.Late_response.classify_write_failure (Failure message)))
+    [ "httpun.Reqd.respond_with_string: invalid state, currently handling error"
+    ; "httpun.Reqd.respond_with_streaming: invalid state, currently handling error"
+    ; "h2.Reqd.respond_with_string: invalid state, currently handling error"
+    ; "h2.Reqd.respond_with_streaming: invalid state, currently handling error"
+    ; "h2.Reqd.respond_with_*: response already sent"
+    ; "h2.Reqd.respond_with_streaming: response already started"
+    ]
 ;;
 
 let test_late_response_classifies_closed_writer_failure () =

@@ -154,7 +154,7 @@ function sameChoices(base: RoleSnapshot, snapshot: RoleSnapshot, proposed: RoleP
     return row.slots.every(id => {
       const before = base.catalog.find(rt => rt.id === id)
       const after = snapshot.catalog.find(rt => rt.id === id)
-      return !!before && !!after && !blockedReason(after, role, reserve)
+      return !!before && !!after && !blockedReason(after, role, reserve, row.inUse)
         && JSON.stringify(identity(before)) === JSON.stringify(identity(after))
     })
   })

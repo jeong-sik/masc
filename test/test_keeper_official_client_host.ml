@@ -1726,11 +1726,10 @@ let test_extra_system_context_keeps_typed_provenance () =
       true
       (carrier.origin = Agent_core.Types.System_context);
     (match
-       Keeper_agent_prompt_metrics.provider_content_messages
+       Keeper_agent_prompt_metrics.provider_content_of_transmitted
          ~outside_context_present:false
          ~prompt_context_present:true
-         ~projection_input:messages
-         ~projected_messages:messages
+         ~messages
      with
      | Error failure ->
        fail

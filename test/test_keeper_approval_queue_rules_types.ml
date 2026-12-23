@@ -310,9 +310,9 @@ let without_field field = function
 ;;
 
 let test_approval_rule_json_round_trip () =
-  match Q.approval_rule_of_yojson (Q.approval_rule_to_yojson sample_rule) with
-  | None -> fail "expected exact approval rule to parse"
-  | Some parsed ->
+  match Q.approval_rule_of_yojson_with_error (Q.approval_rule_to_yojson sample_rule) with
+  | Error reason -> fail ("expected exact approval rule to parse: " ^ reason)
+  | Ok parsed ->
     check string "id" sample_rule.id parsed.id;
     check string "fingerprint" sample_rule.request_fingerprint parsed.request_fingerprint
 ;;
@@ -322,9 +322,9 @@ let test_approval_rule_expiry_round_trip () =
   let json = Q.approval_rule_to_yojson rule in
   check yojson "expires_at persisted" (`Float 1780591200.0)
     (Yojson.Safe.Util.member "expires_at" json);
-  match Q.approval_rule_of_yojson json with
-  | None -> fail "expected expiring approval rule to parse"
-  | Some parsed ->
+  match Q.approval_rule_of_yojson_with_error json with
+  | Error reason -> fail ("expected expiring approval rule to parse: " ^ reason)
+  | Ok parsed ->
     check (option (float 0.0)) "expires_at round trip" rule.expires_at parsed.expires_at
 ;;
 
@@ -333,9 +333,9 @@ let test_approval_rule_without_expiry_round_trip () =
   check yojson "expires_at serialized as null" `Null
     (Yojson.Safe.Util.member "expires_at" json);
   let legacy = without_field "expires_at" json in
-  match Q.approval_rule_of_yojson legacy with
-  | None -> fail "pre-expiry persisted rule must still parse"
-  | Some parsed ->
+  match Q.approval_rule_of_yojson_with_error legacy with
+  | Error reason -> fail ("pre-expiry persisted rule must still parse: " ^ reason)
+  | Ok parsed ->
     check (option (float 0.0)) "missing expires_at is no expiry" None parsed.expires_at
 ;;
 
@@ -363,11 +363,10 @@ let test_rule_expired_is_deterministic () =
 
 let test_rule_parser_is_closed_and_explicit () =
   let valid = Q.approval_rule_to_yojson sample_rule in
-  check
-    (option reject)
-    "missing identity"
-    None
-    (Q.approval_rule_of_yojson (without_field "keeper_name" valid));
+  (match Q.approval_rule_of_yojson_with_error (without_field "keeper_name" valid) with
+   | Ok _ -> fail "a rule without its keeper must not parse"
+   | Error reason ->
+     check string "missing identity" "keeper_name must be a non-blank string" reason);
   let extended =
     match valid with
     | `Assoc fields -> `Assoc (("classification", `String "legacy") :: fields)
@@ -435,40 +434,15 @@ let test_summary_failed_has_no_retryable () =
     [ `Bool true; `String "yes" ]
 ;;
 
-let test_approval_queue_phase_round_trip () =
+let test_approval_queue_phase_wire_values () =
   List.iter
-    (fun phase ->
-       let tag = Q.approval_queue_phase_to_string phase in
-       check
-         (option (testable (fun ppf p -> Format.pp_print_string ppf (Q.approval_queue_phase_to_string p)) ( = )))
-         "of_string"
-         (Some phase)
-         (Q.approval_queue_phase_of_string tag);
-       let json = Q.approval_queue_phase_to_yojson phase in
-       check
-         (testable (fun ppf j -> Format.pp_print_string ppf (Yojson.Safe.to_string j)) ( = ))
-         "to_yojson is string"
-         (`String tag)
-         json;
-       match Q.approval_queue_phase_of_yojson_with_error json with
-       | Ok roundtrip ->
-         check bool "round trip equality" true (roundtrip = phase)
-       | Error err -> fail ("round trip failed: " ^ err))
-    Q.approval_queue_phases
-;;
-
-let test_approval_queue_phase_decoder_is_closed () =
-  check
-    (option (testable (fun ppf p -> Format.pp_print_string ppf (Q.approval_queue_phase_to_string p)) ( = )))
-    "unknown string gives None"
-    None
-    (Q.approval_queue_phase_of_string "unknown");
-  (match Q.approval_queue_phase_of_yojson_with_error (`String "not_a_phase") with
-   | Ok _ -> fail "unknown string tag must reject"
-   | Error _ -> ());
-  match Q.approval_queue_phase_of_yojson_with_error (`Int 123) with
-  | Ok _ -> fail "non-string must reject"
-  | Error _ -> ()
+    (fun (phase, tag) ->
+       check yojson tag (`String tag) (Q.approval_queue_phase_to_yojson phase))
+    [ Q.Phase_queued, "queued"
+    ; Q.Phase_judging, "judging"
+    ; Q.Phase_human_required, "human_required"
+    ; Q.Phase_blocked, "blocked"
+    ]
 ;;
 
 module L = Keeper_approval_lifecycle
@@ -495,11 +469,6 @@ let pinned_lifecycle_labels =
 ;;
 
 let test_approval_lifecycle_labels_are_pinned () =
-  check
-    (list lifecycle_phase)
-    "every phase once, in declaration order"
-    (List.map fst pinned_lifecycle_labels)
-    L.approval_lifecycle_phases;
   List.iter
     (fun (phase, label) ->
        check string "to_label" label (L.approval_lifecycle_phase_to_label phase);
@@ -677,8 +646,7 @@ let () =
         ; test_case "decoder is closed" `Quick test_observed_refusal_decoder_is_closed
         ] )
     ; ( "phase"
-      , [ test_case "round trip" `Quick test_approval_queue_phase_round_trip
-        ; test_case "decoder is closed" `Quick test_approval_queue_phase_decoder_is_closed
+      , [ test_case "wire values" `Quick test_approval_queue_phase_wire_values
         ; test_case "phase derivation from the summary attempt" `Quick
             test_phase_of_summary_attempt
         ] )

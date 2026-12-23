@@ -7595,7 +7595,8 @@ frequency = "FM 98.7"
             {"id": "ytLabel0001", "title": "아침", "channel": "하늘 - Topic", "duration": 184},
             {"id": self.track["id"], "title": "먼 바다", "channel": "하늘 - Topic", "duration": 182},
         ]
-        with patch("search.asyncio.create_subprocess_exec") as spawn:
+        with patch("search.asyncio.create_subprocess_exec") as spawn, \
+                patch.object(self.worker.search, "_credits", return_value=[("하늘", "아침"), ("하늘", "먼 바다")]):
             spawn.return_value.returncode = 0
             spawn.return_value.communicate.return_value = ("\n".join(map(json.dumps, batch)).encode(), b"")
             songs = await self.call("host-b", "radio_search", query="하늘 - 아침", channel="cinema", limit=1)

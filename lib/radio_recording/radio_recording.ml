@@ -18,17 +18,6 @@ type source_kind = L.source_kind =
   | Vault
 [@@deriving enumerate]
 
-type edition_marker =
-  | Live
-  | Unplugged
-  | Cover
-  | Karaoke
-  | Remix
-  | Acoustic
-  | Instrumental
-  | Tempo_shifted
-[@@deriving enumerate]
-
 type match_tier = L.match_tier =
   | Tier_isrc
   | Tier_1
@@ -77,16 +66,6 @@ let source_kind_name = function
   | Soundcloud -> "soundcloud"
   | Local -> "local"
   | Vault -> "vault"
-
-let edition_marker_name = function
-  | Live -> "live"
-  | Unplugged -> "unplugged"
-  | Cover -> "cover"
-  | Karaoke -> "karaoke"
-  | Remix -> "remix"
-  | Acoustic -> "acoustic"
-  | Instrumental -> "instrumental"
-  | Tempo_shifted -> "tempo_shifted"
 
 let match_tier_name = function
   | Tier_isrc -> "tier_isrc"
@@ -259,6 +238,10 @@ let candidate rank (c : candidate_track) : L.candidate =
     c_seconds = c.duration_s;
     c_isrc = c.isrc;
     c_playable = c.playable }
+
+let split_upload ~title ~uploader =
+  let artist, song = L.artist_and_song normal (text title) (text uploader) in
+  (L.show artist, L.show song)
 
 let derive_search_plan r =
   match L.plan_for normal (reference r) with

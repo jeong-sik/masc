@@ -166,6 +166,13 @@ export function TaskInspectionNotice(props: {
   readonly taskId: string
   readonly observation: Observed<TaskInspection>
   readonly onRetry: () => void
+  /** What this reader's deletion of the task left behind, in the server's
+   *  words. A copy of the backlog that could not be written is here and not in
+   *  the deletion record. */
+  readonly unfinished: readonly string[]
+  /** Null for a reader who may not delete tasks. */
+  readonly onFinishCleanup: (() => void) | null
+  readonly busy: boolean
 }) {
   const { taskId, observation } = props
   const id = html`<span className="mono">${taskId}</span>`
@@ -193,13 +200,18 @@ export function TaskInspectionNotice(props: {
         case 'backlog':
         case 'archive':
           return null
-        case 'deletion_recorded':
+        case 'deletion_recorded': {
+          const left = found.cleanup === 'required' || props.unfinished.length > 0
           return html`
             <div className="wk-notice wk-notice--warn" role="status" data-testid="task-deletion-recorded">
               이 링크가 가리키는 Task(${id})는 삭제되었습니다.
-              삭제 요청 ${formatRelativeTime(found.requestedAt)} · 뒤처리 ${found.cleanup === 'verified' ? '끝남' : '남음'}
+              삭제 요청 ${formatRelativeTime(found.requestedAt)} · 뒤처리 ${left ? '남음' : '끝남'}${props.unfinished.map((reason) => ` · ${reason}`).join('')}
+              ${left && props.onFinishCleanup !== null && html`
+                <button type="button" className="btn-ghost wk-btn-compact" disabled=${props.busy} onClick=${props.onFinishCleanup}>뒤처리 다시 하기</button>
+              `}
             </div>
           `
+        }
         case 'not_observed':
           return html`
             <div className="wk-notice wk-notice--warn" role="status" data-testid="task-not-observed">

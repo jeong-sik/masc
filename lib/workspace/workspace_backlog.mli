@@ -166,9 +166,3 @@ val repair_backlog_copies_result :
     the recovery copy write of {!write_backlog_result} and
     {!repair_backlog_copies_result}. Production never sets it. *)
 val between_backlog_copy_writes_hook : (unit -> unit) Atomic.t
-
-type copy_consistency = Copies_consistent | Copies_unavailable of string list
-(** Compare recovery and configured local mirrors once against a primary snapshot.
-    Caller holds the backlog lock so the observation cannot mix commit revisions. *)
-val observe_copy_consistency :
-  Workspace_utils_backend_setup.config -> Masc_domain.backlog -> copy_consistency

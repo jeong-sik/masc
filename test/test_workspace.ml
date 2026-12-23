@@ -2818,6 +2818,14 @@ let stored_descriptions config =
   List.map (fun (task : Masc_domain.task) -> task.description)
     (Workspace.read_backlog config).tasks
 
+let check_recovery_copy_is_current label config =
+  let copy =
+    Fs_compat.load_file (backlog_recovery_path config)
+    |> Yojson.Safe.from_string
+    |> Masc_domain.backlog_of_yojson
+  in
+  Alcotest.(check bool) label true (copy = Ok (Workspace.read_backlog config))
+
 (* Two fibers of one process share [node_id]. The second takes over the
    first's expired lease and commits; the first must not write its stale
    snapshot over that commit, nor delete the second's lock on release. *)
@@ -3256,11 +3264,7 @@ let test_backlog_commit_settles_when_cancelled_after_primary () =
       1 !hook_calls;
     Alcotest.(check (list string)) "the primary commit is stored"
       [ "committed" ] (stored_descriptions config);
-    (match Workspace.observe_copy_consistency config (Workspace.read_backlog config) with
-     | Workspace.Copies_consistent -> ()
-     | Workspace.Copies_unavailable errors ->
-       Alcotest.failf "the recovery copy was left behind the commit: %s"
-         (String.concat "; " errors));
+    check_recovery_copy_is_current "the recovery copy holds the commit" config;
     Alcotest.(check int) "the committed observer ran once" 1 !observer_calls;
     Alcotest.(check int) "after_commit ran once" 1 !after_commit_calls;
     Alcotest.(check bool)
@@ -3306,13 +3310,7 @@ let test_backlog_repair_settles_when_cancelled_after_copies () =
     Alcotest.(check int) "the committed observer ran once" 1 !observer_calls;
     Alcotest.(check bool)
       "the observer completed despite the cancellation" true !observer_completed;
-    (match
-       Workspace.observe_copy_consistency config (Workspace.read_backlog config)
-     with
-     | Workspace.Copies_consistent -> ()
-     | Workspace.Copies_unavailable errors ->
-       Alcotest.failf "the recovery copy was left behind the repair: %s"
-         (String.concat "; " errors));
+    check_recovery_copy_is_current "the recovery copy holds the repair" config;
     Alcotest.(check bool) "the cancellation was sent" true !cancel_sent)
 
 (* What separates a malformed backlog from an absent one: the decode was

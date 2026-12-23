@@ -736,13 +736,11 @@ let test_dashboard_task_delete_rejects_invalid_task_id () =
        check bool ("invalid task_id ok=false for " ^ bad_id) false
          (body |> member "ok" |> to_bool))
     [ ""; "   "; "../bad" ];
-  (match Masc.Workspace.deletion_receipts_r config with
-   | Ok { receipts = []; _ } -> ()
-   | Ok _ -> fail "rejected task deletes must not record receipts"
-   | Error message -> fail ("deletion_receipts_r failed: " ^ message));
-  (match Masc.Workspace.read_backlog_r config with
-   | Ok _ -> ()
-   | Error message -> fail ("read_backlog_r failed after invalid delete: " ^ message))
+  match Masc.Workspace.read_backlog_r config with
+  | Ok backlog ->
+    check int "rejected task deletes record no receipt" 0
+      (List.length backlog.task_deletion_receipts)
+  | Error message -> fail ("read_backlog_r failed after invalid delete: " ^ message)
 ;;
 
 let test_dashboard_delete_preserves_applied_pending_and_refused () =

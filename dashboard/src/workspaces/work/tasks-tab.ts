@@ -67,6 +67,7 @@ import {
 import {
   inspectedTask, loadTaskInspection, taskInspectionKey, TaskInspectionNotice, type TaskInspection,
 } from './task-inspection'
+import { deleteTask } from './task-deletion'
 import { TaskFlawRejectionsSection } from './task-flaw-rejections'
 import { TaskHistorySection } from './task-history-section'
 import { fetchTaskVerifications, type TaskVerificationReport } from './task-verifications-read'
@@ -431,6 +432,8 @@ export function TasksTab(props: TasksTabProps) {
   const [deleteAskedFor, setDeleteAskedFor] = useState<string | null>(null)
   const deleteButtonRef = useRef<HTMLButtonElement>(null)
   const [feedback, setFeedback] = useState<{ kind: 'err' | 'warn'; message: string } | null>(null)
+  // What the last deletion could not finish, until its cleanup ends.
+  const [leftBehind, setLeftBehind] = useState<{ readonly taskId: string; readonly reasons: readonly string[] } | null>(null)
   const mountedRef = useRef(true)
 
   useEffect(() => {
@@ -457,6 +460,7 @@ export function TasksTab(props: TasksTabProps) {
   useEffect(() => {
     setBusyAction(null)
     setFeedback(null)
+    setLeftBehind(null)
   }, [epoch])
 
   // Per-task verification history (surfaces verdicts even for unlinked/goalless tasks)
@@ -808,19 +812,34 @@ export function TasksTab(props: TasksTabProps) {
     await loadTaskSources('manual')
   }
 
-  const handleDeleteTask = async (task: TaskItem) => {
+  // Deletes the task, or finishes the cleanup of one that is already deleted.
+  const handleDeleteTask = async (taskId: string, failure: string) => {
     if (!canManageWorkspaceContent(authSession.peek())) return
     setBusyAction('delete')
     setFeedback(null)
-    const res = await apiMutate<unknown>('POST', '/api/v1/dashboard/tasks/delete', { task_id: task.id })
+    const res = await deleteTask(taskId)
     if (!isEpochCurrent(epoch)) return
     setBusyAction(null)
     if (!res.ok) {
-      setFeedback({ kind: 'err', message: `Task 삭제 실패: ${res.error.message}` })
+      setFeedback({ kind: 'err', message: `${failure}: ${res.error.message}` })
       return
     }
     setFeedback(null)
-    pushShellToast(`Task ${task.id} 삭제 완료`, 'success')
+    const { unfinished } = res.value
+    if (unfinished.length === 0) {
+      setLeftBehind(null)
+      pushShellToast(`Task ${taskId} 삭제 완료`, 'success')
+    } else {
+      setLeftBehind({ taskId, reasons: unfinished })
+      pushShellToast(`Task ${taskId}는 지웠지만 뒤처리가 남았습니다 · ${unfinished.join(' · ')}`, 'error')
+      // The list no longer holds the task, so its link is where the cleanup
+      // that is left can be seen and asked for again. A reader who has opened
+      // something else since stays there.
+      const stillHere = selectedTaskKeyRef.current === null || selectedTaskKeyRef.current === taskId
+      if (mountedRef.current && stillHere && props.entityId !== taskId) {
+        props.onNavigate(entityPath(ROUTE.workTasks, taskId))
+      }
+    }
     resourceCache.invalidateTopic('tasks')
     await loadTaskSources('manual')
   }
@@ -1288,7 +1307,7 @@ export function TasksTab(props: TasksTabProps) {
                         disabled=${busyAction !== null}
                         onClick=${() => {
                           setDeleteAskedFor(null)
-                          void handleDeleteTask(selectedTask)
+                          void handleDeleteTask(selectedTask.id, 'Task 삭제 실패')
                         }}
                       >
                         삭제 확인
@@ -1487,10 +1506,14 @@ export function TasksTab(props: TasksTabProps) {
       : unlistedTaskId !== null
         ? html`
             <div className="wk-detail-pad">
+              ${feedback && html`<div className=${`wk-notice wk-notice--${feedback.kind}`} role="alert">${feedback.message}</div>`}
               <${TaskInspectionNotice}
                 taskId=${unlistedTaskId}
                 observation=${inspectionObs}
                 onRetry=${() => void loadTaskInspection(unlistedTaskId, 'manual')}
+                unfinished=${leftBehind?.taskId === unlistedTaskId ? leftBehind.reasons : []}
+                onFinishCleanup=${canAdminTask ? () => void handleDeleteTask(unlistedTaskId, '뒤처리를 다시 하지 못했습니다') : null}
+                busy=${busyAction !== null}
               />
             </div>
           `

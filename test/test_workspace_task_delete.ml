@@ -192,6 +192,12 @@ let test_backlog_failure_does_not_touch_links () =
     Alcotest.(check string) "links untouched" original (Fs_compat.load_file links))
 ;;
 
+let only_receipt config =
+  match (Workspace.read_backlog config).task_deletion_receipts with
+  | [ receipt ] -> receipt
+  | receipts -> Alcotest.failf "expected one deletion receipt, got %d" (List.length receipts)
+;;
+
 let test_retry_repairs_failed_recovery_copy () =
   List.iter (fun damage_links -> with_temp_config (fun config ->
     ignore (Workspace.init config ~agent_name:(Some "tester"));
@@ -206,20 +212,14 @@ let test_retry_repairs_failed_recovery_copy () =
      | Ok (Workspace.Task_delete_cleanup_failed (_::_)) -> ()
      | _ -> Alcotest.fail "failed postcommit recovery write must be visible");
     let revision = (Workspace.read_backlog config).version in
-    let receipt = match Workspace.deletion_receipts_r (Workspace.default_config config.base_path) with
-      | Ok {receipts=[receipt]; copies} ->
-        if not damage_links then (
-          Alcotest.(check bool) "domain acknowledgement survived failed recovery write" true
-            (receipt.phase = Masc_domain.Cleanup_verified);
-          match copies with Workspace_backlog.Copies_unavailable (_::_) -> ()
-          | _ -> Alcotest.fail "failed recovery must not appear fully settled");
-        receipt
-      | _ -> Alcotest.fail "partial deletion lost durable receipt" in
+    let receipt = only_receipt (Workspace.default_config config.base_path) in
+    if not damage_links then
+      Alcotest.(check bool) "domain acknowledgement survived failed recovery write" true
+        (receipt.phase = Masc_domain.Cleanup_verified);
     Unix.rmdir recovery;
-    (match Workspace.retry_task_deletion_r (Workspace.default_config config.base_path)
-      ~deletion_id:receipt.deletion_id with
+    (match Workspace.delete_task_r (Workspace.default_config config.base_path) ~task_id:target with
      | Ok Workspace.Task_already_absent -> ()
-     | _ -> Alcotest.fail "restored recovery target must settle on exact retry");
+     | _ -> Alcotest.fail "restored recovery target must settle when the deletion is asked again");
     Alcotest.(check string) "recovery matches committed primary after retry"
       (Fs_compat.load_file primary) (Fs_compat.load_file recovery);
     Alcotest.(check int) "only domain cleanup acknowledgement changes revision" (revision + if damage_links then 1 else 0) (Workspace.read_backlog config).version))
@@ -310,21 +310,17 @@ let test_deletion_receipt_survives_reload () =
      | Ok (Workspace.Task_delete_cleanup_failed _) -> ()
      | _ -> Alcotest.fail "expected pending cleanup");
     let fresh = Workspace.default_config config.base_path in
-    let receipt = match Workspace.deletion_receipts_r fresh with
-      | Ok {receipts=[receipt]; _} -> receipt
-      | _ -> Alcotest.fail "durable deletion receipt missing on reload" in
+    let receipt = only_receipt fresh in
     (match receipt.phase with
      | Masc_domain.Cleanup_required (_::_) -> ()
      | _ -> Alcotest.fail "failed cleanup must retain its cause");
     write_string links original;
-    (match Workspace.retry_task_deletion_r fresh ~deletion_id:receipt.deletion_id with
+    (match Workspace.delete_task_r fresh ~task_id:target with
      | Ok Workspace.Task_already_absent -> ()
-     | _ -> Alcotest.fail "exact deletion retry failed");
-    (match Workspace.deletion_receipts_r (Workspace.default_config config.base_path) with
-     | Ok {receipts=[stored]; copies=Workspace_backlog.Copies_consistent} ->
-       Alcotest.(check string) "same durable identity" receipt.deletion_id stored.deletion_id;
-       Alcotest.(check bool) "cleanup verified on reload" true (stored.phase=Cleanup_verified)
-     | _ -> Alcotest.fail "settled deletion not observable after reload"))
+     | _ -> Alcotest.fail "asking for the deletion again did not finish its cleanup");
+    let stored = only_receipt (Workspace.default_config config.base_path) in
+    Alcotest.(check string) "same durable identity" receipt.deletion_id stored.deletion_id;
+    Alcotest.(check bool) "cleanup verified on reload" true (stored.phase = Masc_domain.Cleanup_verified))
 ;;
 
 let test_contradictory_receipt_preserves_source () =
@@ -339,33 +335,9 @@ let test_contradictory_receipt_preserves_source () =
     let raw = Yojson.Safe.to_string (`Assoc (("task_deletion_receipts", `List [bad]) ::
       List.remove_assoc "task_deletion_receipts" fields)) in
     write_string path raw;
-    (match Workspace.deletion_receipts_r config with Error _ -> ()
+    (match Workspace.read_backlog_r config with Error _ -> ()
      | Ok _ -> Alcotest.fail "contradictory receipt accepted");
     Alcotest.(check string) "invalid primary is not repaired by observation" raw (Fs_compat.load_file path))
-;;
-
-let test_old_deletion_cannot_remove_reused_task_identity () =
-  with_temp_config (fun config ->
-    ignore (Workspace.init config ~agent_name:(Some "tester"));
-    let target = make_task config "original" in
-    let original = List.hd (Workspace.read_backlog config).tasks in
-    (match Workspace.delete_task_r config ~task_id:target with
-     | Ok Workspace.Task_deleted -> () | _ -> Alcotest.fail "delete failed");
-    let receipt = match Workspace.deletion_receipts_r config with
-      | Ok {receipts=[receipt]; _} -> receipt | _ -> Alcotest.fail "missing identity" in
-    let backlog = Workspace.read_backlog config in
-    Workspace.write_backlog config {backlog with tasks=[{original with title="new identity owner"}]};
-    link config "new-goal" target;
-    let primary = Fs_compat.load_file (Workspace.backlog_path config) in
-    let links = Fs_compat.load_file (Workspace_goal_index.goal_task_links_path config) in
-    (match Workspace.retry_task_deletion_r config ~deletion_id:receipt.deletion_id with
-     | Error (Workspace.Task_identity_reused id) -> Alcotest.(check string) "collision identity" target id
-     | _ -> Alcotest.fail "old deletion acted on a new Task");
-    (match Workspace.retry_task_deletion_r config ~deletion_id:"unknown-deletion" with
-     | Error (Workspace.Unknown_deletion _) -> ()
-     | _ -> Alcotest.fail "unknown deletion accepted");
-    Alcotest.(check string) "new Task primary preserved" primary (Fs_compat.load_file (Workspace.backlog_path config));
-    Alcotest.(check string) "new Task links preserved" links (Fs_compat.load_file (Workspace_goal_index.goal_task_links_path config)))
 ;;
 
 let test_delete_rejects_invalid_task_id_without_corrupting_backlog () =
@@ -383,10 +355,6 @@ let test_delete_rejects_invalid_task_id_without_corrupting_backlog () =
     let after = Workspace.read_backlog config in
     Alcotest.(check int) "invalid deletes did not bump backlog version" before.version after.version;
     Alcotest.(check int) "no deletion receipts written" 0 (List.length after.task_deletion_receipts);
-    (match Workspace.deletion_receipts_r config with
-     | Ok { receipts = []; _ } -> ()
-     | Ok _ -> Alcotest.fail "expected empty deletion receipts"
-     | Error message -> Alcotest.fail ("deletion_receipts_r failed: " ^ message));
     List.iter
       (fun bad_id ->
         let backlog_json = Workspace.read_backlog config |> Masc_domain.backlog_to_yojson in
@@ -416,7 +384,6 @@ let () =
     "Workspace task delete"
     [ ( "delete"
       , [ Alcotest.test_case "rejects invalid task_id without corrupting backlog" `Quick test_delete_rejects_invalid_task_id_without_corrupting_backlog
-        ; Alcotest.test_case "old deletion identity cannot remove a new Task" `Quick test_old_deletion_cannot_remove_reused_task_identity
         ; Alcotest.test_case "deletion receipt survives a fresh store read" `Quick test_deletion_receipt_survives_reload
         ; Alcotest.test_case "contradictory receipt is rejected without rewriting" `Quick test_contradictory_receipt_preserves_source
         ; Alcotest.test_case "deletion retires only its pending repair obligations" `Quick test_delete_retires_only_its_pending_rejections

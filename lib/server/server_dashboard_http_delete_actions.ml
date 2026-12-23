@@ -1572,43 +1572,6 @@ let add_delete_action_routes router =
          )
        )
 
-  |> Server_route.get (Server_route.Token_permission Masc_domain.CanReadState) "/api/v1/dashboard/tasks/deletions" (fun state _agent_name req reqd ->
-           match Workspace.deletion_receipts_r (Mcp_server.workspace_config state) with
-           | Error message -> respond_error ~status:`Internal_server_error ~request:req reqd message
-           | Ok observation ->
-             let copies_state, copy_errors = match observation.copies with
-               | Workspace_backlog.Copies_consistent -> "consistent", []
-               | Workspace_backlog.Copies_unavailable errors -> "unavailable", errors in
-             Http.Response.json_value ~request:req
-               (`Assoc ["receipts", `List (List.map Masc_domain.task_deletion_receipt_to_yojson observation.receipts);
-                 "copies", `Assoc ["state", `String copies_state;
-                   "errors", `List (List.map (fun error -> `String error) copy_errors)]]) reqd)
-
-  |> Server_route.post (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/dashboard/tasks/deletions/retry" (fun state _agent_name req reqd ->
-           Http.Request.read_body_async reqd (fun body_str ->
-             try
-               let json = Yojson.Safe.from_string body_str in
-               match Safe_ops.json_string_opt "deletion_id" json with
-               | None -> respond_error ~request:req reqd (invalid_request "deletion_id")
-               | Some deletion_id ->
-                 match Workspace.retry_task_deletion_r (Mcp_server.workspace_config state) ~deletion_id with
-                 | Error (Workspace.Unknown_deletion _) ->
-                   respond_error ~status:`Not_found ~request:req reqd "unknown deletion identity"
-                 | Error (Workspace.Task_identity_reused task_id) ->
-                   respond_error ~status:`Conflict ~request:req reqd
-                     ("deletion identity conflicts with a live Task: " ^ task_id)
-                 | Error (Workspace.Deletion_storage_error error) ->
-                   respond_error ~status:`Internal_server_error ~request:req reqd
-                     (Masc_domain.masc_error_to_string error)
-                 | Ok outcome ->
-                   let errors = match outcome with
-                     | Workspace.Task_deleted | Workspace.Task_already_absent -> []
-                     | Workspace.Task_delete_cleanup_failed errors -> errors in
-                   Http.Response.json_value ~request:req
-                     (`Assoc ["deletion_id", `String deletion_id; "ok", `Bool (errors=[]);
-                       "errors", `List (List.map (fun error -> `String error) errors)]) reqd
-             with Yojson.Json_error _ -> respond_error ~request:req reqd (invalid_request "deletion_id")))
-
   |> Server_route.post (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/dashboard/tasks/delete" (fun state _agent_name req reqd ->
          Http.Request.read_body_async reqd (fun body_str ->
            try

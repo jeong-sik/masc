@@ -267,7 +267,7 @@ let draw_right_pane grid ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t)
     Rect.make ~x:rect.x ~y:(rect.y + 1) ~w:rect.w ~h:(Int.max 0 (rect.h - 1))
   in
   let say_lines ~ko ~en =
-    Chat_transcript.wrap_plain_lines ~width:body_r.w
+    Chat_tool_output.wrap_plain_lines ~width:body_r.w
       (Ops_common.say model ~ko ~en)
     |> List.iteri (fun i line ->
            if i < body_r.h then
@@ -396,7 +396,7 @@ let draw_right_pane grid ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t)
                     block_opt
                 in
                 let rows =
-                  Chat_transcript.prompt_diff_rows ~width:body_r.w ~lang:model.lang
+                  Chat_secrets.prompt_diff_rows ~width:body_r.w ~lang:model.lang
                     ~selected_block diff
                 in
                 let vis_h = Int.max 1 body_r.h in

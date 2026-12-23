@@ -188,8 +188,8 @@ let draw_kpi_line grid ~(rect : Rect.t) ~y ~(theme : Theme.t) ~bg ~label
              value)
     end
 
-let scrub_secrets_in_text = Chat_transcript.scrub_secrets_in_text
-let scrub_json_secrets = Chat_transcript.scrub_json_secrets
+let scrub_secrets_in_text = Chat_secrets.scrub_secrets_in_text
+let scrub_json_secrets = Chat_secrets.scrub_json_secrets
 
 let draw_hrule grid ~(rect : Rect.t) ~y ~(theme : Theme.t) ~bg ?title () =
   Card.draw_hairline ~pad_x:0 ?label:title ~bg grid ~rect ~y ~theme
@@ -343,7 +343,7 @@ let format_milli_string raw =
       else trimmed ^ " mC"
 
 let rewrite_masc_links_for_markdown =
-  Chat_transcript.rewrite_masc_links_for_markdown
+  Chat_tool_output.rewrite_masc_links_for_markdown
 
 let keeper_has_attention (attn : Attention.t) name =
   List.exists
@@ -504,12 +504,12 @@ let keeper_turn_summary ~(model : Model.t) (k : Wire_fleet.keeper_summary) =
   | Some turn ->
       let activity =
         match turn.preview with
-        | Some _ -> [ Chat_transcript.active_turn_short_activity turn ]
+        | Some _ -> [ Chat_live_phase.active_turn_short_activity turn ]
         | None -> []
       in
       let elapsed =
         Option.to_list
-          (Chat_transcript.live_turn_elapsed ~model ~keeper:k.name turn)
+          (Chat_live_phase.live_turn_elapsed ~model ~keeper:k.name turn)
       in
       Say.resolve model.lang
         (Say.concat ~sep:" · " ((turn_lane_label turn.lane :: activity) @ elapsed))

@@ -1308,8 +1308,8 @@ let interrupt_turn ~now (m : Model.t) =
       , [] )
   | Some keeper ->
       let active_turn = Fleet_store.active_turn_for ~keeper m.fleet in
-      (match Chat_transcript.explicit_interrupt_target ~model:m ~keeper active_turn with
-      | Some target when Chat_transcript.interrupt_target_pending ~model:m ~keeper target ->
+      (match Chat_live_phase.explicit_interrupt_target ~model:m ~keeper active_turn with
+      | Some target when Chat_live_phase.interrupt_target_pending ~model:m ~keeper target ->
           ( Model.with_toast ~now ~level:Model.Toast_info
               (Say.make
                  ~ko:("이미 중단 요청을 전송했습니다: " ^ keeper)

@@ -146,7 +146,7 @@ let chat_interrupt (m : Model.t) =
     match Model.selected_keeper_name m with
     | None -> None
     | Some keeper ->
-        (match Chat_transcript.escape_interrupt_target ~model:m ~keeper with
+        (match Chat_live_phase.escape_interrupt_target ~model:m ~keeper with
          | Some (`Turn_token _) when narrow_zoom m -> None
          | Some target -> Some (keeper, target)
          | None -> None)

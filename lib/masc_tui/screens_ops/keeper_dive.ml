@@ -156,7 +156,7 @@ let build_history_thinking_rows ~(theme : Theme.t) ~(lang : Say.lang)
               ~text_fg:theme.status_ai ~attrs:Attr.bold ~bg_rgb:base_bg ()
           in
           let think_lines =
-            Chat_transcript.thinking_body_lines ~theme ~width text
+            Chat_tool_output.thinking_body_lines ~theme ~width text
           in
           hdr
           :: List.map
@@ -179,14 +179,14 @@ let build_history_thinking_rows ~(theme : Theme.t) ~(lang : Say.lang)
               render_visible ~is_partial:true ~mode text))
 
 let delegate_card_spans ~(theme : Theme.t) ~(lang : Say.lang) ~bg ~width
-    (del : Chat_transcript.delegate_summary) =
+    (del : Chat_tool_groups.delegate_summary) =
   let action_lbl =
     match del.kind with
-    | Chat_transcript.Delegate_invoke ->
+    | Chat_tool_groups.Delegate_invoke ->
         say_in lang ~ko:"위임" ~en:"Delegate"
-    | Chat_transcript.Delegate_status ->
+    | Chat_tool_groups.Delegate_status ->
         say_in lang ~ko:"위임 조회" ~en:"Delegate status"
-    | Chat_transcript.Delegate_cancel ->
+    | Chat_tool_groups.Delegate_cancel ->
         say_in lang ~ko:"위임 취소" ~en:"Delegate cancel"
   in
   let target_suffix =
@@ -249,7 +249,7 @@ let tool_group_row ~(lang : Say.lang) ~(theme : Theme.t) ?right_meta ~count
     say_in lang ~ko:(Printf.sprintf "도구 호출 %d회" count)
       ~en:(Printf.sprintf "%d tool calls" count)
   in
-  let histogram = Chat_transcript.summarize_tool_histogram ~lang items in
+  let histogram = Chat_tool_groups.summarize_tool_histogram ~lang items in
   let text =
     if String.equal histogram "" then label
     else label ^ Typography.sep_dot ^ histogram
@@ -276,7 +276,7 @@ let preview_tool_output_rows ~(theme : Theme.t) ~(lang : Say.lang)
     | Slash.Tools_full -> (200, false)
   in
   let shown, hidden =
-    Chat_transcript.tool_output_display_lines ~theme ~tools_mode ~width raw
+    Chat_tool_output.tool_output_display_lines ~theme ~tools_mode ~width raw
   in
   if shown = [] && hidden = 0 then []
   else
@@ -318,11 +318,11 @@ let preview_tool_output_rows ~(theme : Theme.t) ~(lang : Say.lang)
     else body_rows
 
 let render_tool_detail_rows ~(theme : Theme.t) ~(lang : Say.lang) ~width
-    (sections : Chat_transcript.tool_detail_section list) =
+    (sections : Chat_tool_groups.tool_detail_section list) =
   let inset_bg = theme.surface_0 in
   List.concat_map
     (function
-      | Chat_transcript.Tool_section_label { text; tone } ->
+      | Chat_tool_groups.Tool_section_label { text; tone } ->
           let fg =
             match tone with
             | Some t -> Theme.status_color theme t
@@ -334,9 +334,9 @@ let render_tool_detail_rows ~(theme : Theme.t) ~(lang : Say.lang) ~width
               ~text_fg:fg ~attrs:Attr.bold ~bg_rgb:inset_bg
               ~full_bleed_bg:true ();
           ]
-      | Chat_transcript.Tool_section_payload { raw; tools_mode } ->
+      | Chat_tool_groups.Tool_section_payload { raw; tools_mode } ->
           preview_tool_output_rows ~theme ~lang ~tools_mode ~width raw
-      | Chat_transcript.Tool_section_notice { text; tone } ->
+      | Chat_tool_groups.Tool_section_notice { text; tone } ->
           let fg =
             match tone with
             | Some t -> Theme.status_color theme t
@@ -478,12 +478,12 @@ let history_layout_of ~(model : Model.t) ~keeper_name ~width =
     lang = model.lang;
     tz_offset_sec = model.tz_offset_sec;
     origin_mode = model.fleet.chat_origin_mode;
-    tools_mode = Chat_transcript.tools_mode model;
+    tools_mode = Chat_tool_groups.tools_mode model;
     thinking_mode = model.fleet.chat_thinking_mode;
     runtimes = Runtime_store.runtime_options model.runtime;
     cut_replies = Fleet_store.cut_replies_by_row ~keeper:keeper_name model.fleet;
     retained_image_height =
-      Chat_transcript.retained_image_height ~model ~keeper:keeper_name ~width;
+      Chat_media.retained_image_height ~model ~keeper:keeper_name ~width;
     document_pages = model.fleet.document_pages;
     tool_result = ks.tool_result;
     tool_results = ks.tool_results;
@@ -501,7 +501,7 @@ let build_history_tool_card ~(theme : Theme.t) ~(lang : Say.lang)
         false
   in
   let sections =
-    Chat_transcript.project_tool_details ~tools_mode ~args ~inline_result
+    Chat_tool_groups.project_tool_details ~tools_mode ~args ~inline_result
       ~execution_id ~tool_running ~keeper_state
   in
   let chevron =
@@ -515,7 +515,7 @@ let build_history_tool_card ~(theme : Theme.t) ~(lang : Say.lang)
     | Some _ | None -> Option.value inline_result ~default:""
   in
   let del_opt =
-    Chat_transcript.extract_delegate_summary ~tool_name:tname
+    Chat_tool_groups.extract_delegate_summary ~tool_name:tname
       ~raw_json:raw_for_header
   in
   let default_rail, spans =
@@ -617,7 +617,7 @@ let build_history_rows ~(layout : history_layout)
   in
   let rec loop prev_minute acc = function
     | [] -> List.rev acc
-    | Chat_transcript.Grouped (first, related) :: rest ->
+    | Chat_tool_groups.Grouped (first, related) :: rest ->
         let calls = first :: related in
         let items =
           List.map
@@ -642,7 +642,7 @@ let build_history_rows ~(layout : history_layout)
         in
         let acc = if acc = [] then acc else blank_row ~bg_rgb:base_bg :: acc in
         loop (Some hhmm) (row :: acc) rest
-    | Chat_transcript.Single (msg : Wire_fleet.chat_message) :: rest ->
+    | Chat_tool_groups.Single (msg : Wire_fleet.chat_message) :: rest ->
         let hhmm =
           Ops_common.format_hhmm ~tz_offset_sec msg.ts_unix
         in
@@ -654,7 +654,7 @@ let build_history_rows ~(layout : history_layout)
           | Wire_fleet.Role_user | Wire_fleet.Role_peer _
           | Wire_fleet.Role_assistant | Wire_fleet.Role_system
           | Wire_fleet.Role_request_failure ->
-              Chat_transcript.document_embeds_for_message ~lang
+              Chat_media.document_embeds_for_message ~lang
                 ~height:layout.retained_image_height
                 ~document_pages:layout.document_pages ~content:msg.content
                 msg.retained_images
@@ -889,7 +889,7 @@ let build_history_rows ~(layout : history_layout)
               @ cut_reply_rows
         in
         let media_rows =
-          Chat_transcript.retained_image_rows ~theme ~lang ~width
+          Chat_media.retained_image_rows ~theme ~lang ~width
             ~height:layout.retained_image_height
             ~document_pages:layout.document_pages remaining_media
           |> List.map (fun (line : Markdown.rendered_line) ->
@@ -899,7 +899,7 @@ let build_history_rows ~(layout : history_layout)
         loop (Some hhmm) (List.rev_append (spacing @ msg_rows @ media_rows) acc) rest
   in
   loop None []
-    (Chat_transcript.history_tool_groups ~tools_mode messages)
+    (Chat_tool_groups.history_tool_groups ~tools_mode messages)
 
 (* The history rows of the keepers whose chat was drawn last, one keeper per
    slot. A frame asks for the rows of one keeper and gets them back without
@@ -1099,7 +1099,7 @@ let build_stream_rows ~(theme : Theme.t) ~(model : Model.t) ~keeper_name ~width
              ~prefix_fg:theme.status_ai ~prefix_attrs:Attr.bold ~text:label
              ~text_fg:theme.status_ai ~attrs:Attr.bold ~bg_rgb:base_bg ());
         let think_lines =
-          Chat_transcript.thinking_body_lines ~theme ~width buf.thinking
+          Chat_tool_output.thinking_body_lines ~theme ~width buf.thinking
         in
         List.iter
           (fun (line : Markdown.rendered_line) ->
@@ -1110,14 +1110,14 @@ let build_stream_rows ~(theme : Theme.t) ~(model : Model.t) ~keeper_name ~width
           think_lines
   end;
   (* 2. Collapsible Elevated Tool Cards (surface_2 header + recessed surface_0 preview) *)
-  let tools_mode = Chat_transcript.tools_mode model in
+  let tools_mode = Chat_tool_groups.tools_mode model in
   let keeper_state =
     Keeper_context_store.get_keeper ~keeper:keeper_name model.keeper_context
   in
   if sp.show_tools then
     List.iter
       (function
-        | Chat_transcript.Grouped (first, related) ->
+        | Chat_tool_groups.Grouped (first, related) ->
             let calls = first :: related in
             let items =
               List.map
@@ -1128,7 +1128,7 @@ let build_stream_rows ~(theme : Theme.t) ~(model : Model.t) ~keeper_name ~width
             push
               (tool_group_row ~lang:model.lang ~theme
                  ~count:(List.length calls) items)
-        | Chat_transcript.Single (tc : Fleet_store.active_tool_call) ->
+        | Chat_tool_groups.Single (tc : Fleet_store.active_tool_call) ->
         let tool_running =
           match tc.tool_state with
           | Fleet_store.Tool_pending | Fleet_store.Tool_result_pending _ -> true
@@ -1166,7 +1166,7 @@ let build_stream_rows ~(theme : Theme.t) ~(model : Model.t) ~keeper_name ~width
                 , theme.text_secondary ))
         in
         let sections =
-          Chat_transcript.project_tool_details ~tools_mode ~args:tc.args_preview
+          Chat_tool_groups.project_tool_details ~tools_mode ~args:tc.args_preview
             ~inline_result:tc.output_preview ~execution_id:tc.execution_id
             ~tool_running ~keeper_state
         in
@@ -1176,7 +1176,7 @@ let build_stream_rows ~(theme : Theme.t) ~(model : Model.t) ~keeper_name ~width
         in
         let bg = Color.of_rgb theme.surface_2 in
         let del_opt =
-          Chat_transcript.extract_delegate_summary ~tool_name:tc.tool_name
+          Chat_tool_groups.extract_delegate_summary ~tool_name:tc.tool_name
             ~raw_json:(Option.value tc.args_preview ~default:"")
         in
         let spans =
@@ -1215,7 +1215,7 @@ let build_stream_rows ~(theme : Theme.t) ~(model : Model.t) ~keeper_name ~width
              ~full_bleed_bg:true spans);
         push_all
           (render_tool_detail_rows ~theme ~lang:model.lang ~width sections))
-      (Chat_transcript.stream_tool_groups ~tools_mode buf.tools);
+      (Chat_tool_groups.stream_tool_groups ~tools_mode buf.tools);
   (* 3. Live Assistant Text Delta *)
   if sp.show_text then begin
     let fg = theme.text_secondary in
@@ -1235,10 +1235,10 @@ let build_stream_rows ~(theme : Theme.t) ~(model : Model.t) ~keeper_name ~width
   (* 3b. Live Streamed Images / Attachments (KEEPER_ATTACHMENT & KEEPER_MEDIA_DELTA) *)
   if sp.show_attachments then begin
     let height =
-      Chat_transcript.retained_image_height ~model ~keeper:keeper_name ~width
+      Chat_media.retained_image_height ~model ~keeper:keeper_name ~width
     in
     let media_rows =
-      Chat_transcript.retained_image_rows ~theme ~lang:model.lang ~width ~height
+      Chat_media.retained_image_rows ~theme ~lang:model.lang ~width ~height
         ~document_pages:model.fleet.document_pages buf.attachments
       |> List.map (fun (line : Markdown.rendered_line) ->
              make_row ~prefix:"  " ~prefix_fg:theme.text_muted ~bg_rgb:base_bg
@@ -1264,7 +1264,7 @@ let build_pending_tx_rows ~(theme : Theme.t) ~(model : Model.t) ~keeper ~width
     (items : Chat_transcript.pending_tx_projection list) =
   let base_bg = theme.surface_2 in
   let retained_height =
-    Chat_transcript.retained_image_height ~model ~keeper ~width
+    Chat_media.retained_image_height ~model ~keeper ~width
   in
   List.concat_map
     (fun (item : Chat_transcript.pending_tx_projection) ->
@@ -1362,7 +1362,7 @@ let build_pending_tx_rows ~(theme : Theme.t) ~(model : Model.t) ~keeper ~width
             let imgs =
               List.map Wire_fleet.retained_image_of_attachment tx.attachments
             in
-            Chat_transcript.retained_image_rows ~theme ~lang:model.lang ~width
+            Chat_media.retained_image_rows ~theme ~lang:model.lang ~width
               ~height:retained_height
               ~document_pages:model.fleet.document_pages imgs
             |> List.map (fun (line : Markdown.rendered_line) ->
@@ -1441,8 +1441,8 @@ let build_progress_rows ~(theme : Theme.t) ~(model : Model.t) ~rail_rgb
   | Some { Wire_fleet.open_activities = Some (_ :: _ as activities); _ } ->
       List.concat_map
         (function
-          | Chat_transcript.Progress_single activity -> [ activity_row ~indent:"  " activity ]
-          | Chat_transcript.Progress_batch { size; members } ->
+          | Chat_tool_groups.Progress_single activity -> [ activity_row ~indent:"  " activity ]
+          | Chat_tool_groups.Progress_batch { size; members } ->
               let running = List.length members in
               let header_text =
                 if size > running then
@@ -1466,7 +1466,7 @@ let build_progress_rows ~(theme : Theme.t) ~(model : Model.t) ~rail_rgb
               :: List.map
                    (activity_row ~indent:("  " ^ Glyph.to_utf8 Glyph.Tree_pipe ^ " "))
                    members)
-        (Chat_transcript.progress_pieces activities)
+        (Chat_tool_groups.progress_pieces activities)
   | Some { Wire_fleet.open_activities = Some [] | None; _ } | None -> []
 
 let short_turn_ref_tag (turn : Wire_fleet.active_turn) =
@@ -1499,7 +1499,7 @@ let build_active_turn_rows ~(theme : Theme.t) ~(model : Model.t) ~keeper ~width
     if is_failed then theme.status_attention else theme.status_active
   in
   let tail_rows =
-    match Chat_transcript.active_turn_preview_tail turn with
+    match Chat_live_phase.active_turn_preview_tail turn with
     | None -> []
     | Some tail ->
         let snippet =
@@ -1515,14 +1515,14 @@ let build_active_turn_rows ~(theme : Theme.t) ~(model : Model.t) ~keeper ~width
   (* The open work shows while the turn runs, whether or not the header
      above it does: the status strip names one thing, these rows name each. *)
   let progress_rows = build_progress_rows ~theme ~model ~rail_rgb turn in
-  if not (Chat_transcript.show_active_turn_summary ~model ~keeper turn) then
+  if not (Chat_live_phase.show_active_turn_summary ~model ~keeper turn) then
     progress_rows @ tail_rows
   else
     let summary =
       Printf.sprintf "%s · %s"
         (Ops_common.say model ~ko:"현재 작업" ~en:"Active turn")
         (Say.resolve model.lang
-           (Chat_transcript.active_turn_detail_summary
+           (Chat_live_phase.active_turn_detail_summary
               ~open_work_rendered:(not (List.is_empty progress_rows)) turn))
     in
     let hdr_text =
@@ -1760,7 +1760,7 @@ let draw_keeper_status_strip grid ~(rect : Rect.t) ~(theme : Theme.t)
     let activity =
       Option.map
         (Composer.activity_runs ~theme ~bg ~lang:model.lang
-           ~animate:(not (Chat_transcript.reduce_motion model)))
+           ~animate:(not (Chat_live_phase.reduce_motion model)))
         activity
     in
     let voice_error =
@@ -2753,7 +2753,7 @@ let render_work_sandbox_tab grid ~(rect : Rect.t) ~(theme : Theme.t)
           | Ok (`Book book) ->
               Keeper_shop_receipt.draw grid ~rect ~theme ~lang:model.lang book
           | Ok (`Wardrobe (Observed.Value { data; freshness; _ }, request_available)) ->
-              Keeper_wardrobe.draw ~time:(if Chat_transcript.reduce_motion model then None
+              Keeper_wardrobe.draw ~time:(if Chat_live_phase.reduce_motion model then None
                   else Some model.freshness.last_wall_unix) ~name ~theme ~lang:model.lang ~preview:model.work.preview_item
                 ~portrait_style:model.work.portrait_style ~scene:model.work.wardrobe_scene
                 ~memory_scene:(Option.bind model.work.memory_scene (fun (request, state) ->
@@ -3846,7 +3846,7 @@ let render_tabs_body ?history_rows ~embedded ~name ~tab ~(model : Model.t) ~cach
         Masc_tui_screens_core.Render_util.draw_locked_panel grid ~cache ~rect
           ~theme ~model ~title:(Nav.keeper_tab_label tab) ~reason
     | Rbac.Allowed ->
-    let turn_state = Chat_transcript.fresh_turn_state ~model ~keeper:name in
+    let turn_state = Chat_live_phase.fresh_turn_state ~model ~keeper:name in
     let keeper_opt =
       Fleet_store.find_keeper ~name model.fleet
       |> Option.map (fun (keeper : Wire_fleet.keeper_summary) ->
@@ -3865,7 +3865,7 @@ let render_tabs_body ?history_rows ~embedded ~name ~tab ~(model : Model.t) ~cach
     in
     let chat_activity, header_activity =
       if Nav.equal_keeper_tab tab Nav.Keeper_chat then
-        Chat_transcript.live_chat_phase_badges ~model ~keeper:name
+        Chat_live_phase.live_chat_phase_badges ~model ~keeper:name
       else None, None
     in
     let has_attn = Ops_common.keeper_has_attention model.attention name in
@@ -3894,7 +3894,7 @@ let render_tabs_body ?history_rows ~embedded ~name ~tab ~(model : Model.t) ~cach
     in
     let tools_mode_pill =
       if Nav.equal_keeper_tab tab Nav.Keeper_chat then
-        match Chat_transcript.tools_mode model with
+        match Chat_tool_groups.tools_mode model with
         | Slash.Tools_compact -> None
         | Slash.Tools_results ->
             Some (Ops_common.say model ~ko:"도구: 결과 펼침" ~en:"Tools: results")
@@ -3969,13 +3969,13 @@ let render_tabs_body ?history_rows ~embedded ~name ~tab ~(model : Model.t) ~cach
           name
     in
     let has_running_turn =
-      Option.is_some (Chat_transcript.escape_interrupt_target ~model ~keeper:name)
+      Option.is_some (Chat_live_phase.escape_interrupt_target ~model ~keeper:name)
     in
     let can_explicit_interrupt =
       let turn = Fleet_store.active_turn_for ~keeper:name model.fleet in
-      match Chat_transcript.explicit_interrupt_target ~model ~keeper:name turn with
+      match Chat_live_phase.explicit_interrupt_target ~model ~keeper:name turn with
       | Some target ->
-          not (Chat_transcript.interrupt_target_pending ~model ~keeper:name target)
+          not (Chat_live_phase.interrupt_target_pending ~model ~keeper:name target)
       | None -> false
     in
     let trace_sec =

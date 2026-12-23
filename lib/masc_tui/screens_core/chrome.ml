@@ -1984,7 +1984,7 @@ let render_toast_pill grid ~(body_rect : Rect.t) ~(theme : Theme.t)
           | Model.Toast_error -> (Glyph.Live_failing, Theme.Status_critical)
         in
         let msg =
-          Chat_transcript.scrub_secrets_in_text
+          Chat_secrets.scrub_secrets_in_text
             (Say.resolve model.lang toast.message)
           |> Text_util.sanitize_single_line
         in

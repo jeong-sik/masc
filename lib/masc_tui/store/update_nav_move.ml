@@ -1301,7 +1301,7 @@ let apply_move (m : Model.t) dir =
                                        ks)
                                 in
                                 let rows =
-                                  Chat_transcript.prompt_diff_rows ~width:pane.w
+                                  Chat_secrets.prompt_diff_rows ~width:pane.w
                                     ~lang:m.lang ~selected_block diff
                                 in
                                 max 0 (List.length rows - body_pane_h))
@@ -1432,7 +1432,7 @@ let apply_move (m : Model.t) dir =
                                                Wire_turn_records.transcript_line) ->
                                           acc
                                           + List.length
-                                              (Chat_transcript.wrap_plain_lines
+                                              (Chat_tool_output.wrap_plain_lines
                                                  ~width:wrap_w l.content))
                                         0 xs
                                 in
@@ -1541,7 +1541,7 @@ let apply_move (m : Model.t) dir =
                     | None -> 0
                     | Some call ->
                         let lines =
-                          Chat_transcript.flattened_tool_call_lines ks call
+                          Chat_tool_output.flattened_tool_call_lines ks call
                         in
                         let header_rows =
                           if

@@ -2041,7 +2041,7 @@ let hydrate_chat_tool_results ?(allow_next_page = false) ?keeper (m : Model.t) =
     | Some k -> if chat_tab_shown ~keeper:k m then Some k else None
     | None -> active_chat_keeper m
   in
-  match (target_opt, Chat_transcript.tools_mode m) with
+  match (target_opt, Chat_tool_groups.tools_mode m) with
   | None, _ | Some _, Masc_tui_keymap.Slash.Tools_compact -> (m, [])
   | Some keeper, (Masc_tui_keymap.Slash.Tools_results | Masc_tui_keymap.Slash.Tools_full)
     when not

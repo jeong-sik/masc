@@ -171,16 +171,16 @@ let render_queue_context_drawer grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
             let rows_acc = ref [] in
             let push_runs runs = rows_acc := runs :: !rows_acc in
             let push style txt = push_runs [ style, txt ] in
-            let overview = Chat_transcript.keeper_work_overview ~model ~keeper in
+            let overview = Chat_live_phase.keeper_work_overview ~model ~keeper in
             if overview <> [] then begin
               push (Typography.anchor ~bg theme)
                 (Say.resolve lang (Say.make ~ko:"Keeper 작업" ~en:"Keeper work"));
               List.iter
                 (function
-                  | Chat_transcript.Work_status status ->
+                  | Chat_live_phase.Work_status status ->
                       push_runs (Composer.activity_runs ~theme ~bg ~lang
-                        ~animate:(not (Chat_transcript.reduce_motion model)) status)
-                  | Chat_transcript.Work_detail line -> push pri_st (Say.resolve lang line))
+                        ~animate:(not (Chat_live_phase.reduce_motion model)) status)
+                  | Chat_live_phase.Work_detail line -> push pri_st (Say.resolve lang line))
                 overview;
               push pri_st ""
             end;

@@ -10,7 +10,7 @@ type render_frame =
 let drain_budget_ns = 3_000_000L
 let voice_tick_interval_ns = 100_000_000L
 let progress_animation_interval_ns =
-  Int64.div 1_000_000_000L (Int64.of_int Chat_transcript.animation_frames_per_second)
+  Int64.div 1_000_000_000L (Int64.of_int Chat_live_phase.animation_frames_per_second)
 let progress_elapsed_interval_ns = 1_000_000_000L
 let probe_timeout_s = 0.15
 let probe_grace_s = 2.0
@@ -831,7 +831,7 @@ let next_minute_tick ~now_ns ~wall_unix ~last_minute =
   (minute_due, cur_min, next_deadline_ns)
 
 let progress_refresh_interval m =
-  if Chat_transcript.reduce_motion m then progress_elapsed_interval_ns
+  if Chat_live_phase.reduce_motion m then progress_elapsed_interval_ns
   else progress_animation_interval_ns
 
 let visible_harness_or_keeper_progress_interval (m : Model.t) =
@@ -843,7 +843,7 @@ let visible_harness_or_keeper_progress_interval (m : Model.t) =
         modal.submitting || Option.is_some modal.note_prefill_id
     | _ -> false) [@warning "-4"]
   then
-    if Chat_transcript.reduce_motion m then None else Some progress_animation_interval_ns
+    if Chat_live_phase.reduce_motion m then None else Some progress_animation_interval_ns
   else
     let harness_reading =
       Option.is_none m.nav.overlay
@@ -869,11 +869,11 @@ let visible_harness_or_keeper_progress_interval (m : Model.t) =
     (* Only a glyph with an animation frame needs a presentation clock. *)
     let keeper_working =
       (match Option.bind keeper (fun keeper ->
-            Chat_transcript.live_chat_phase_badge ~model:m ~keeper) with
+            Chat_live_phase.live_chat_phase_badge ~model:m ~keeper) with
       | Some (Glyph.Live_working_frame _, _, _) -> true
       | Some _ | None -> false) [@warning "-4"]
     in
-    if Memory_scene_view.has_visible_painting m && not (Chat_transcript.reduce_motion m)
+    if Memory_scene_view.has_visible_painting m && not (Chat_live_phase.reduce_motion m)
     then Some progress_animation_interval_ns
     else if harness_reading || keeper_working then Some (progress_refresh_interval m)
     else None

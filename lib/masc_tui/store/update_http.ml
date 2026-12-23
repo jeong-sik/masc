@@ -35,7 +35,7 @@ let api_error_code_is target = function
 let handle_ma_own_provider_forbidden ~now ~source ~context ~toast err
     (m : Model.t) =
   let detail =
-    Chat_transcript.scrub_secrets_in_text (Msg.http_error_detail err)
+    Chat_secrets.scrub_secrets_in_text (Msg.http_error_detail err)
   in
   let summary =
     Say.concat ~sep:": " [ context; Msg.http_error_summary err ]
@@ -58,7 +58,7 @@ let handle_ma_own_provider_forbidden ~now ~source ~context ~toast err
 let handle_ma_own_keeper_forbidden ~now ~source ~context ~toast err
     (m : Model.t) =
   let detail =
-    Chat_transcript.scrub_secrets_in_text (Msg.http_error_detail err)
+    Chat_secrets.scrub_secrets_in_text (Msg.http_error_detail err)
   in
   let summary =
     Say.concat ~sep:": " [ context; Msg.http_error_summary err ]
@@ -584,7 +584,7 @@ let apply_http_reply ~now (m : Model.t) reply =
                       ~ko:(Printf.sprintf "%s 검증 완료 (%s)" provider_account_id resp.runtime_id)
                       ~en:(Printf.sprintf "Verified %s (%s)" provider_account_id resp.runtime_id) )
               | Check.Refused { code; message } ->
-                  let reason = Chat_transcript.scrub_secrets_in_text message |> Text_util.sanitize_single_line in
+                  let reason = Chat_secrets.scrub_secrets_in_text message |> Text_util.sanitize_single_line in
                   let code = Check.code_name code in
                   ( Model.Toast_warning
                   , Say.make
@@ -957,7 +957,7 @@ let apply_http_reply ~now (m : Model.t) reply =
       if not matches_selection then (m, [])
       else if Observed.is_value m.personal_keepers.keepers then
         let detail =
-          Chat_transcript.scrub_secrets_in_text (Msg.http_error_detail err)
+          Chat_secrets.scrub_secrets_in_text (Msg.http_error_detail err)
         in
         let summary =
           Say.concat ~sep:": "
@@ -1132,7 +1132,7 @@ let apply_http_reply ~now (m : Model.t) reply =
   | Msg.Reply_auth_keeper_turn
       { keeper_id; message = _; result = Error (Msg.Http_error { status = 403; _ } as err) } ->
       let detail =
-        Chat_transcript.scrub_secrets_in_text (Msg.http_error_detail err)
+        Chat_secrets.scrub_secrets_in_text (Msg.http_error_detail err)
       in
       let personal_keepers =
         Personal_keepers_store.finish_turn_error ~keeper_id ~reason:detail
@@ -1179,7 +1179,7 @@ let apply_http_reply ~now (m : Model.t) reply =
       in
       let detail =
         if conversation_changed then Say.resolve m.lang conflict_notice
-        else Chat_transcript.scrub_secrets_in_text (Msg.http_error_detail err)
+        else Chat_secrets.scrub_secrets_in_text (Msg.http_error_detail err)
       in
       let should_reload_conv =
         Option.equal String.equal
@@ -3458,7 +3458,7 @@ let apply_http_reply ~now (m : Model.t) reply =
   | Msg.Reply_action_ack { label; ack_scope; for_modal; result } ->
       Update_action_ack.apply ~now ~label ~ack_scope ~for_modal result m
   | Msg.Reply_mcp_action_refused { modal; reason } ->
-      let detail = Chat_transcript.scrub_secrets_in_text reason |> Text_util.sanitize_single_line in
+      let detail = Chat_secrets.scrub_secrets_in_text reason |> Text_util.sanitize_single_line in
       let short = Masc_tui_term.Grapheme.truncate_to_width ~max_width:200 ~ellipsis:"..." detail in
       let summary = Say.make ~ko:("요청 거절: " ^ short) ~en:("Request refused: " ^ short) in
       let inline_modal = Option.map (fun (current : Model.inline_modal_state) ->
@@ -4364,7 +4364,7 @@ let apply_http_reply ~now (m : Model.t) reply =
                   mcp_tools_list =
                     settle_failed
                       ~reason:
-                        (Chat_transcript.scrub_secrets_in_text
+                        (Chat_secrets.scrub_secrets_in_text
                            (Msg.http_error_detail err))
                       ~retryable:false x.mcp_tools_list;
                 })
@@ -4400,7 +4400,7 @@ let apply_http_reply ~now (m : Model.t) reply =
                 match res.content_texts with
                 | first :: _ -> first
                 | [] -> "tool returned isError=true"))
-            |> Chat_transcript.scrub_secrets_in_text
+            |> Chat_secrets.scrub_secrets_in_text
           in
           ( Model.Toast_error
           , Say.make
@@ -4421,7 +4421,7 @@ let apply_http_reply ~now (m : Model.t) reply =
       else Update_nav.open_inspector next insp
   | Msg.Reply_mcp_tools_call { rpc_id; tool_name; result = Error err } ->
       let clean_err =
-        Chat_transcript.scrub_secrets_in_text (Msg.http_error_detail err)
+        Chat_secrets.scrub_secrets_in_text (Msg.http_error_detail err)
       in
       let owns_modal = mcp_call_owns_modal ~rpc_id m in
       let inline_modal =
@@ -4718,7 +4718,7 @@ let apply_http_reply ~now (m : Model.t) reply =
       if not matches_selected then (m, [])
       else
         let clean_err =
-          Chat_transcript.scrub_secrets_in_text (Msg.http_error_detail err)
+          Chat_secrets.scrub_secrets_in_text (Msg.http_error_detail err)
         in
         match err with
         | Msg.Http_error { status = 401 | 403; _ } ->
@@ -4858,7 +4858,7 @@ let apply_http_reply ~now (m : Model.t) reply =
       if not matches_dive then (m, [])
       else
         let clean_err =
-          Chat_transcript.scrub_secrets_in_text (Msg.http_error_detail err)
+          Chat_secrets.scrub_secrets_in_text (Msg.http_error_detail err)
         in
         match err with
         | Msg.Http_error { status = 401 | 403 | 404; _ } ->
@@ -5046,7 +5046,7 @@ let apply_http_reply ~now (m : Model.t) reply =
         else
           let detail =
             match res.runtime_validation with
-            | Some r -> " — " ^ Chat_transcript.scrub_secrets_in_text r
+            | Some r -> " — " ^ Chat_secrets.scrub_secrets_in_text r
             | None -> ""
           in
           ( Model.Toast_warning
@@ -5189,7 +5189,7 @@ let apply_http_reply ~now (m : Model.t) reply =
         ~ko:(Say.resolve Say.Lang_ko label) ~en:(Say.resolve Say.Lang_en label) err
   | Msg.Reply_lane_addon_operator { instance_id; mode_label; result = Ok json } ->
       let raw_s =
-        Chat_transcript.scrub_secrets_in_text (Yojson.Safe.to_string json)
+        Chat_secrets.scrub_secrets_in_text (Yojson.Safe.to_string json)
       in
       let preview =
         Masc_tui_term.Grapheme.truncate_to_width ~max_width:120 raw_s

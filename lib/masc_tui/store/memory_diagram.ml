@@ -550,8 +550,8 @@ let chrome_body_rect (m : Model.t) =
                 | Some name -> name
                 | None -> Drafts.target_keeper_key sized_model.drafts)
           in
-          let phase = Chat_transcript.live_chat_phase ~model:sized_model ~keeper in
-          let pending_tx = Chat_transcript.composer_pending_tx_of_phase phase in
+          let phase = Chat_live_phase.live_chat_phase ~model:sized_model ~keeper in
+          let pending_tx = Chat_live_phase.composer_pending_tx_of_phase phase in
           let comp_st : Composer.state =
             {
               target_keeper = keeper;

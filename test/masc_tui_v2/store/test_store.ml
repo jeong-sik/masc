@@ -7247,7 +7247,7 @@ let test_p1_chat_transcript_ssot_exact_bounds () =
     {|{"target":{"kind":"keeper","name":"@worker-alpha"},"prompt":"Verify diff","artifacts":["a","b"]}|}
   in
   (match
-     Chat_transcript.extract_delegate_summary ~tool_name:"masc_keeper_delegate"
+     Chat_tool_groups.extract_delegate_summary ~tool_name:"masc_keeper_delegate"
        ~raw_json:del_json
    with
   | Some d ->
@@ -7263,7 +7263,7 @@ let test_p1_chat_transcript_ssot_exact_bounds () =
     {|{"operations":[{"target":{"kind":"keeper","name":"worker-a"},"operation_id":"op-1"},{"target":{"kind":"keeper","name":"worker-b"},"operation_id":"op-2"}]}|}
   in
   (match
-     Chat_transcript.extract_delegate_summary
+     Chat_tool_groups.extract_delegate_summary
        ~tool_name:"masc_keeper_delegate_status_many" ~raw_json:status_many_json
    with
   | Some d ->
@@ -7277,7 +7277,7 @@ let test_p1_chat_transcript_ssot_exact_bounds () =
     {|{"target":"Bearer\tsecret_tok_999","operation_id":"sk-ant-api03-secret_op_111","prompt":"Bearer\njwt_leak_222 and api_key:\nplain_api_secret_333"}|}
   in
   (match
-     Chat_transcript.extract_delegate_summary ~tool_name:"masc_keeper_delegate"
+     Chat_tool_groups.extract_delegate_summary ~tool_name:"masc_keeper_delegate"
        ~raw_json:secret_del_json
    with
   | Some d ->
@@ -7311,7 +7311,7 @@ let test_p1_chat_transcript_ssot_exact_bounds () =
   List.iter
     (fun (label, input, expected) ->
       Alcotest.(check string) label expected
-        (Chat_transcript.scrub_secrets_in_text input))
+        (Chat_secrets.scrub_secrets_in_text input))
     [
       ("scrub Bearer+tab", "Bearer\tsecret_tok_999", "Bearer [redacted]");
       ("scrub Bearer+LF", "Bearer\njwt_leak_222", "Bearer [redacted]");
@@ -7425,7 +7425,7 @@ let test_p1_chat_transcript_ssot_exact_bounds () =
     ]
   in
   let grouped_items =
-    Chat_transcript.history_tool_groups ~tools_mode:Slash.Tools_compact
+    Chat_tool_groups.history_tool_groups ~tools_mode:Slash.Tools_compact
       grouped_msgs
   in
   Alcotest.(check int)
@@ -8611,9 +8611,9 @@ let test_agui_chat_stream_lifecycle_15_bugs () =
   Alcotest.(check bool) "idle send uses honest Mode_direct (no 조향)" true
     (Drafts.equal_delivery_mode tx_a.mode Drafts.Mode_direct);
   Alcotest.(check bool) "phase is Phase_sending" true
-    (Chat_transcript.equal_live_chat_phase
-       (Chat_transcript.live_chat_phase ~model:m2 ~keeper:"alpha-leader")
-       Chat_transcript.Phase_sending);
+    (Chat_live_phase.equal_live_chat_phase
+       (Chat_live_phase.live_chat_phase ~model:m2 ~keeper:"alpha-leader")
+       Chat_live_phase.Phase_sending);
 
   (* BUG-12: Chunk_accepted updates chat_control_token & transitions to Pending_processing *)
   let m3, _ =
@@ -8658,9 +8658,9 @@ let test_agui_chat_stream_lifecycle_15_bugs () =
          })
   in
   Alcotest.(check bool) "phase -> Phase_thinking" true
-    (Chat_transcript.equal_live_chat_phase
-       (Chat_transcript.live_chat_phase ~model:m4 ~keeper:"alpha-leader")
-       Chat_transcript.Phase_thinking);
+    (Chat_live_phase.equal_live_chat_phase
+       (Chat_live_phase.live_chat_phase ~model:m4 ~keeper:"alpha-leader")
+       Chat_live_phase.Phase_thinking);
   let m5, _ =
     Update.step ~now:t1 m4
       (Msg.Chat_stream_chunk
@@ -8683,9 +8683,9 @@ let test_agui_chat_stream_lifecycle_15_bugs () =
          })
   in
   Alcotest.(check bool) "phase -> Phase_tool_running" true
-    (Chat_transcript.equal_live_chat_phase
-       (Chat_transcript.live_chat_phase ~model:m5 ~keeper:"alpha-leader")
-       (Chat_transcript.Phase_tool_running "masc_status"));
+    (Chat_live_phase.equal_live_chat_phase
+       (Chat_live_phase.live_chat_phase ~model:m5 ~keeper:"alpha-leader")
+       (Chat_live_phase.Phase_tool_running "masc_status"));
   let m6, _ =
     Update.step ~now:t1 m5
       (Msg.Chat_stream_chunk
@@ -8726,9 +8726,9 @@ let test_agui_chat_stream_lifecycle_15_bugs () =
          })
   in
   Alcotest.(check bool) "phase -> Phase_streaming" true
-    (Chat_transcript.equal_live_chat_phase
-       (Chat_transcript.live_chat_phase ~model:m7 ~keeper:"alpha-leader")
-       Chat_transcript.Phase_streaming);
+    (Chat_live_phase.equal_live_chat_phase
+       (Chat_live_phase.live_chat_phase ~model:m7 ~keeper:"alpha-leader")
+       Chat_live_phase.Phase_streaming);
 
   (* BUG-9 & BUG-4: Submitting Follow_up B while A is streaming does NOT wipe A's stream,
      pending_txs_for_keeper is chronological [A; B], and active_tx_for_keeper stays A *)
@@ -8810,9 +8810,9 @@ let test_agui_chat_stream_lifecycle_15_bugs () =
         (Option.is_none (List.assoc_opt "interrupt_token" fields))
   | _ -> Alcotest.fail "expected Post_keeper_turn_interrupt with request_id");
   Alcotest.(check bool) "interrupt sets Phase_interrupting (not premature stream error)" true
-    (Chat_transcript.equal_live_chat_phase
-       (Chat_transcript.live_chat_phase ~model:m_int ~keeper:"alpha-leader")
-       Chat_transcript.Phase_interrupting);
+    (Chat_live_phase.equal_live_chat_phase
+       (Chat_live_phase.live_chat_phase ~model:m_int ~keeper:"alpha-leader")
+       Chat_live_phase.Phase_interrupting);
   Alcotest.(check (option string)) "no premature last_error before server ack" None
     (Fleet_store.String_map.find "alpha-leader" m_int.fleet.chat_streams).last_error;
 
@@ -8840,7 +8840,7 @@ let test_agui_chat_stream_lifecycle_15_bugs () =
     | None -> []
   in
   Alcotest.(check bool) "repeated reply text keeps the open operation visible"
-    false (Chat_transcript.stream_reply_already_persisted hist_old buf_done_a);
+    false (Chat_live_phase.stream_reply_already_persisted hist_old buf_done_a);
 
   (* Two operations may produce the same reply. *)
   let buf_turn2_ok : Fleet_store.chat_stream_buffer =
@@ -8860,7 +8860,7 @@ let test_agui_chat_stream_lifecycle_15_bugs () =
   in
   Alcotest.(check bool)
     "back-to-back 'OK' with different operation_id does NOT prematurely vanish"
-    false (Chat_transcript.stream_reply_already_persisted hist_turn1_ok buf_turn2_ok);
+    false (Chat_live_phase.stream_reply_already_persisted hist_turn1_ok buf_turn2_ok);
   let hist_turn2_ok =
     hist_turn1_ok
     @ [
@@ -8870,7 +8870,7 @@ let test_agui_chat_stream_lifecycle_15_bugs () =
   in
   Alcotest.(check bool)
     "matching operation_id persists Turn 2's 'OK' cleanly"
-    true (Chat_transcript.stream_reply_already_persisted hist_turn2_ok buf_turn2_ok);
+    true (Chat_live_phase.stream_reply_already_persisted hist_turn2_ok buf_turn2_ok);
 
   (* BUG-8: Now B starts executing (RUN_STARTED) and takes over chat_streams;
      a late RUN_ERROR from older A MUST NOT clobber B's active stream! *)
@@ -9099,9 +9099,9 @@ let test_agui_chat_stream_lifecycle_15_bugs () =
   Alcotest.(check bool) "Accepted_queued sets has_active_chat_stream = false" false
     (Fleet_store.has_active_chat_stream ~keeper:"alpha-leader" m_q_acc.fleet);
   Alcotest.(check bool) "Accepted_queued phase is Phase_queued 1" true
-    (Chat_transcript.equal_live_chat_phase
-       (Chat_transcript.live_chat_phase ~model:m_q_acc ~keeper:"alpha-leader")
-       (Chat_transcript.Phase_queued 1));
+    (Chat_live_phase.equal_live_chat_phase
+       (Chat_live_phase.live_chat_phase ~model:m_q_acc ~keeper:"alpha-leader")
+       (Chat_live_phase.Phase_queued 1));
   let m_q_esc, cmds_q_esc =
     Update.step ~now:t0 m_q_acc (Msg.Key_event (key Keymap.Input.Escape))
   in
@@ -14954,8 +14954,8 @@ let test_reopen_keeper_queue_and_reconcile () =
   let running = exact Running queued in
   Alcotest.(check bool) "the detached queue starts on the exact running read" true
     (tx_state running = Drafts.Pending_processing &&
-     Chat_transcript.equal_live_chat_phase (Chat_transcript.live_chat_phase ~model:running ~keeper:"alpha")
-       Chat_transcript.Phase_awaiting_turn);
+     Chat_live_phase.equal_live_chat_phase (Chat_live_phase.live_chat_phase ~model:running ~keeper:"alpha")
+       Chat_live_phase.Phase_awaiting_turn);
   Alcotest.(check bool) "running can also be the first observed status of a send" true
     (tx_state (exact Running detached) = Drafts.Pending_processing);
   Alcotest.(check bool) "a delayed queue read cannot rewind processing" true
@@ -20488,7 +20488,7 @@ let test_ux_sweep_12_fixes () =
        (Attention.current_filtered_item ~query:"" m_gr_pulse.attention))
 
 let test_live_chat_activity_uses_open_content_and_tool_receipts () =
-  let open Chat_transcript in
+  let open Chat_live_phase in
   let keeper = "alpha-leader" and request_id = "activity-request" in
   let model = Model.initial ~auth_session:Rbac.admin_session ~cols:56 ~rows:20 () in
   let model =
@@ -20797,15 +20797,15 @@ let test_active_turn_preview_visibility_and_queued_followup () =
   in
   (* 1. Autonomous running turn without queued messages projects Phase_turn_running
      and Section_active_turn, without hijacking Esc away from Keepers Focus Mode back. *)
-  let phase0 = Chat_transcript.live_chat_phase ~model:m0 ~keeper in
+  let phase0 = Chat_live_phase.live_chat_phase ~model:m0 ~keeper in
   Alcotest.(check bool) "running autonomous turn reports Phase_turn_running" true
-    (Chat_transcript.equal_live_chat_phase phase0
-       (Chat_transcript.Phase_turn_running
+    (Chat_live_phase.equal_live_chat_phase phase0
+       (Chat_live_phase.Phase_turn_running
           { turn = active_turn_no_tail; queued_count = 0 }));
   Alcotest.(check bool)
     "autonomous Phase_turn_running does not hijack Esc (is_phase_interruptible=false)"
     false
-    (Chat_transcript.is_phase_interruptible phase0);
+    (Chat_live_phase.is_phase_interruptible phase0);
   let m0_esc, cmds_m0_esc =
     Update.step ~now:t0
       { m0 with drafts = Drafts.set_focus false m0.drafts }
@@ -20892,12 +20892,12 @@ let test_active_turn_preview_visibility_and_queued_followup () =
          | Cmd.Http_get { req = Cmd.Get_keeper_turns; _ } -> true
          | _ -> false)
        (Cmd.flatten cmds_acc));
-  let phase2 = Chat_transcript.live_chat_phase ~model:m2 ~keeper in
+  let phase2 = Chat_live_phase.live_chat_phase ~model:m2 ~keeper in
   Alcotest.(check bool)
     "queued follow-up behind active turn keeps Phase_turn_running with queued_count=1"
     true
-    (Chat_transcript.equal_live_chat_phase phase2
-       (Chat_transcript.Phase_turn_running
+    (Chat_live_phase.equal_live_chat_phase phase2
+       (Chat_live_phase.Phase_turn_running
           { turn = active_turn_no_tail; queued_count = 1 }));
   (* Esc while queued behind an autonomous turn still exits Focus Mode cleanly. *)
   let m2_esc, cmds_m2_esc =
@@ -20992,9 +20992,9 @@ let test_active_turn_preview_visibility_and_queued_followup () =
        (Cmd.flatten cmds_int));
   Alcotest.(check bool) "Ctrl+X transitions observed turn into Phase_interrupting"
     true
-    (Chat_transcript.equal_live_chat_phase
-       (Chat_transcript.live_chat_phase ~model:m_int ~keeper)
-       Chat_transcript.Phase_interrupting);
+    (Chat_live_phase.equal_live_chat_phase
+       (Chat_live_phase.live_chat_phase ~model:m_int ~keeper)
+       Chat_live_phase.Phase_interrupting);
   Alcotest.(check bool) "Ctrl+X keeps queued follow-up tx intact in Queued" true
     (match Drafts.active_tx_for_keeper ~keeper m_int.drafts with
     | Some { state = Drafts.Queued; _ } -> true
@@ -21259,9 +21259,9 @@ let test_active_turn_preview_visibility_and_queued_followup () =
   in
   Alcotest.(check bool) "active stream with settled tools awaits the response"
     true
-    (Chat_transcript.equal_live_chat_phase
-       (Chat_transcript.live_chat_phase ~model:m_stream_wait ~keeper)
-       Chat_transcript.Phase_awaiting_turn);
+    (Chat_live_phase.equal_live_chat_phase
+       (Chat_live_phase.live_chat_phase ~model:m_stream_wait ~keeper)
+       Chat_live_phase.Phase_awaiting_turn);
   (* 10. Accepted_running emits Get_keeper_turns for live preview during wait. *)
   let _, cmds_acc_run =
     Update.step ~now:t1 m1
@@ -21456,7 +21456,7 @@ let test_turn_preview_updates_keep_owner_and_skip_fleet_reads () =
   let active model name = Fleet_store.active_turn_for ~keeper:name model.Model.fleet in
   let presenting model name =
     Option.bind (active model name)
-      (fun turn -> Chat_transcript.live_turn_elapsed ~model ~keeper:name turn)
+      (fun turn -> Chat_live_phase.live_turn_elapsed ~model ~keeper:name turn)
     |> Option.is_some
   in
   let check_preview label expected model name =
@@ -21491,7 +21491,7 @@ let test_turn_preview_updates_keep_owner_and_skip_fleet_reads () =
   Alcotest.(check bool) "the reread retains the previous turn without fresh-read authority" true
     (match rereading.fleet.turns with
      | Observed.Value { freshness = Observed.Stale; reading = Observed.Reading _; _ } ->
-         Option.is_none (Chat_transcript.fresh_turn_state ~model:rereading ~keeper)
+         Option.is_none (Chat_live_phase.fresh_turn_state ~model:rereading ~keeper)
          && Option.is_some (active rereading keeper)
      | Observed.Value { freshness = Observed.Fresh; _ }
      | Observed.Value { freshness = Observed.Stale;
@@ -21526,11 +21526,11 @@ let test_turn_preview_updates_keep_owner_and_skip_fleet_reads () =
       Alcotest.(check int) "the invalidated answer dispatches exactly one follow-up" 1
         read_count;
       Alcotest.(check bool) "the older response cannot grant fresh authority" true
-        (Option.is_none (Chat_transcript.fresh_turn_state ~model:awaiting ~keeper));
+        (Option.is_none (Chat_live_phase.fresh_turn_state ~model:awaiting ~keeper));
       let recovered, extra = reply_step awaiting [ a; other ] in
       Alcotest.(check bool) "the follow-up restores visible Keeper authority" true
         (not (has_fleet_read extra)
-         && Option.is_some (Chat_transcript.fresh_turn_state ~model:recovered ~keeper)))
+         && Option.is_some (Chat_live_phase.fresh_turn_state ~model:recovered ~keeper)))
     [ "keeper_turn_changed"; "keeper_turn_preview_changed" ];
   let repeated, repeat_cmds = refresh rereading in
   Alcotest.(check bool) "repeated notices retain display and defer the next read" true
@@ -21546,7 +21546,7 @@ let test_turn_preview_updates_keep_owner_and_skip_fleet_reads () =
   let first_answer, followup_cmds = reply_step repeated [ a; other ] in
   Alcotest.(check bool) "the older answer launches the deferred read" true
     (has_fleet_read followup_cmds && first_answer.fleet.turns_background_refresh
-     && Option.is_none (Chat_transcript.fresh_turn_state ~model:first_answer ~keeper));
+     && Option.is_none (Chat_live_phase.fresh_turn_state ~model:first_answer ~keeper));
   let beta_changed model =
     frame model (`Assoc [ "type", `String "keeper_turn_changed"; "name", `String "beta" ])
   in
@@ -21572,17 +21572,17 @@ let test_turn_preview_updates_keep_owner_and_skip_fleet_reads () =
   let old_answer = reply ending [ a; other ] in
   Alcotest.(check bool) "an old answer revives neither the changed Keeper nor authority" true
     (presenting old_answer keeper && not (presenting old_answer "beta")
-     && Option.is_none (Chat_transcript.fresh_turn_state ~model:old_answer ~keeper));
+     && Option.is_none (Chat_live_phase.fresh_turn_state ~model:old_answer ~keeper));
   let fresh_answer, settled_cmds = reply_step old_answer [ a; other ] in
   Alcotest.(check bool) "the follow-up settles once and restores display and authority" true
     (not (has_fleet_read settled_cmds) && not (Observed.is_loading fresh_answer.fleet.turns)
      && presenting fresh_answer keeper && presenting fresh_answer "beta"
-     && Option.is_some (Chat_transcript.fresh_turn_state ~model:fresh_answer ~keeper));
+     && Option.is_some (Chat_live_phase.fresh_turn_state ~model:fresh_answer ~keeper));
   let during_followup, _ = beta_changed first_answer in
   let older_followup = reply during_followup [ a; other ] in
   Alcotest.(check bool) "notice during the queued read survives that read's old answer" true
     (presenting older_followup keeper && not (presenting older_followup "beta")
-     && Option.is_none (Chat_transcript.fresh_turn_state ~model:older_followup ~keeper));
+     && Option.is_none (Chat_live_phase.fresh_turn_state ~model:older_followup ~keeper));
   let hidden = { rereading with nav = { rereading.nav with workspace = Nav.Knowledge } } in
   let after_gap, hidden_gap_cmds = Update.step ~now:t2 hidden (Msg.Stream_gap 1) in
   Alcotest.(check bool) "a hidden stream gap clears continuity without requesting turns" true
@@ -21615,7 +21615,7 @@ let test_turn_preview_updates_keep_owner_and_skip_fleet_reads () =
     (Observed.is_stale old_queued.fleet.turns
      && not (presenting old_queued keeper) && not (presenting old_queued "beta"));
   Alcotest.(check bool) "a successful answer restores fresh-read authority" true
-    (Option.is_some (Chat_transcript.fresh_turn_state
+    (Option.is_some (Chat_live_phase.fresh_turn_state
         ~model:(reply retrying [ a; other ]) ~keeper));
   Alcotest.(check (option string)) "the preview preserves the authoritative turn reference"
     (Some "trace#1") (Option.bind (active running keeper) (fun turn -> turn.turn_ref));
@@ -21651,11 +21651,11 @@ let test_turn_preview_updates_keep_owner_and_skip_fleet_reads () =
   let before_resync, resync_cmds = reply_step gap [ a; other ] in
   Alcotest.(check bool) "the invalidated answer launches one fresh read" true
     (has_fleet_read resync_cmds && Observed.is_stale before_resync.fleet.turns
-     && Option.is_none (Chat_transcript.fresh_turn_state ~model:before_resync ~keeper));
+     && Option.is_none (Chat_live_phase.fresh_turn_state ~model:before_resync ~keeper));
   let resynced, resynced_cmds = reply_step before_resync [ a; other ] in
   Alcotest.(check bool) "the gap recovery restores fresh authority and settles" true
     (not (has_fleet_read resynced_cmds)
-     && Option.is_some (Chat_transcript.fresh_turn_state ~model:resynced ~keeper));
+     && Option.is_some (Chat_live_phase.fresh_turn_state ~model:resynced ~keeper));
   let hidden = { delayed with nav = { delayed.nav with workspace = Nav.Knowledge } } in
   let _, hidden_gap_cmds = Update.step ~now:t2 hidden (Msg.Stream_gap 1) in
   Alcotest.(check bool) "the background fleet waits until its view is opened"
@@ -21914,9 +21914,9 @@ let test_interrupt_reply_and_stream_completion_are_request_scoped () =
   in
   Alcotest.(check bool) "the new local stream supplies the running phase"
     true
-    (Chat_transcript.equal_live_chat_phase
-       (Chat_transcript.live_chat_phase ~model:m_second_running ~keeper)
-       Chat_transcript.Phase_awaiting_turn);
+    (Chat_live_phase.equal_live_chat_phase
+       (Chat_live_phase.live_chat_phase ~model:m_second_running ~keeper)
+       Chat_live_phase.Phase_awaiting_turn);
   Alcotest.(check bool) "an earlier pending interruption cannot block the current target"
     true
     (List.exists
@@ -27648,7 +27648,7 @@ let test_compact_chat_phase_preserves_wait_and_turn_freshness () =
     Fleet_store.apply_turns ~observed_at:t0 [row] base.fleet
   in
   let badge_matches m glyph tone =
-    match snd (Chat_transcript.live_chat_phase_badges ~model:m ~keeper) with
+    match snd (Chat_live_phase.live_chat_phase_badges ~model:m ~keeper) with
     | Some (observed_glyph, observed_tone, _) -> observed_glyph = glyph && observed_tone = tone
     | None -> false
   in
@@ -27659,8 +27659,8 @@ let test_compact_chat_phase_preserves_wait_and_turn_freshness () =
   in
   let m = { base with fleet = draining } in
   Alcotest.(check bool) "a draining chat is awaiting its response" true
-    (Chat_transcript.equal_live_chat_phase (Chat_transcript.live_chat_phase ~model:m ~keeper)
-       Chat_transcript.Phase_awaiting_turn);
+    (Chat_live_phase.equal_live_chat_phase (Chat_live_phase.live_chat_phase ~model:m ~keeper)
+       Chat_live_phase.Phase_awaiting_turn);
   Alcotest.(check bool) "confirmed idle does not signal active work from the draining stream" true
     (badge_matches m Glyph.Live_idle Theme.Status_active);
   let prefill = open_response (Wire_fleet.Channel_prefill { processed_tokens = 8; total_tokens = 16 }) 95.0 in
@@ -27676,11 +27676,11 @@ let test_compact_chat_phase_preserves_wait_and_turn_freshness () =
   let fleet = with_stream observed in
   let preparing_model = { base with fleet } in
   Alcotest.(check bool) "the active stream still owns its waiting phase" true
-    (Chat_transcript.equal_live_chat_phase
-       (Chat_transcript.live_chat_phase ~model:preparing_model ~keeper)
-       Chat_transcript.Phase_awaiting_turn);
+    (Chat_live_phase.equal_live_chat_phase
+       (Chat_live_phase.live_chat_phase ~model:preparing_model ~keeper)
+       Chat_live_phase.Phase_awaiting_turn);
   Alcotest.(check bool) "live prefill supplies the status strip while the stream is waiting" true
-    (match snd (Chat_transcript.live_chat_phase_badges ~model:preparing_model ~keeper) with
+    (match snd (Chat_live_phase.live_chat_phase_badges ~model:preparing_model ~keeper) with
      | Some (_, tone, _) -> tone = Theme.Status_ai
      | None -> false);
   Alcotest.(check bool) "a stale prefill cannot replace the stream wait" true
@@ -27846,10 +27846,10 @@ let test_wire_reads_the_open_work () =
   let shape activities =
     List.map
       (function
-        | Chat_transcript.Progress_single _ -> "single"
-        | Chat_transcript.Progress_batch { size; members } ->
+        | Chat_tool_groups.Progress_single _ -> "single"
+        | Chat_tool_groups.Progress_batch { size; members } ->
             Printf.sprintf "batch %d of %d" (List.length members) size)
-      (Chat_transcript.progress_pieces activities)
+      (Chat_tool_groups.progress_pieces activities)
   in
   Alcotest.(check (list string)) "a batch gathers its calls" [ "single"; "batch 2 of 3"; "single" ]
     (shape [ thinking; a; lone; b ]);
@@ -34147,7 +34147,7 @@ let () =
               (* 1. Space + Ctrl+O non-deadlock parity + mode toasts *)
               let m_sp, _ = Update.step ~now:t0 m0 (Msg.Key_event (char_key " ")) in
               Alcotest.(check bool) "Space expands chat_tools_mode to Tools_full" true
-                (Slash.equal_tools_mode (Chat_transcript.tools_mode m_sp)
+                (Slash.equal_tools_mode (Chat_tool_groups.tools_mode m_sp)
                    Slash.Tools_full);
               Alcotest.(check bool) "Space sets chat_turn_details_expanded=true" true
                 m_sp.fleet.chat_turn_details_expanded;
@@ -34159,7 +34159,7 @@ let () =
               Alcotest.(check bool)
                 "Ctrl+O after Space never deadlocks (cycles to Tools_compact)"
                 true
-                (Slash.equal_tools_mode (Chat_transcript.tools_mode m_co)
+                (Slash.equal_tools_mode (Chat_tool_groups.tools_mode m_co)
                    Slash.Tools_compact);
               Alcotest.(check bool)
                 "Ctrl+O to Tools_compact clears chat_turn_details_expanded"
@@ -34171,7 +34171,7 @@ let () =
               in
               Alcotest.(check bool)
                 "/tools compact after Space returns to Tools_compact" true
-                (Slash.equal_tools_mode (Chat_transcript.tools_mode m_slash_cmp)
+                (Slash.equal_tools_mode (Chat_tool_groups.tools_mode m_slash_cmp)
                    Slash.Tools_compact
                  && not m_slash_cmp.fleet.chat_turn_details_expanded);
               let m_res_mode, _ =
@@ -34179,14 +34179,14 @@ let () =
                   (Msg.Key_event (char_key ~ctrl:true "o"))
               in
               Alcotest.(check bool) "Ctrl+O compact -> results" true
-                (Slash.equal_tools_mode (Chat_transcript.tools_mode m_res_mode)
+                (Slash.equal_tools_mode (Chat_tool_groups.tools_mode m_res_mode)
                    Slash.Tools_results);
               let m_sp_collapse, _ =
                 Update.step ~now:t1 m_res_mode (Msg.Key_event (char_key " "))
               in
               Alcotest.(check bool) "Space from Tools_results collapses to Tools_compact"
                 true
-                (Slash.equal_tools_mode (Chat_transcript.tools_mode m_sp_collapse)
+                (Slash.equal_tools_mode (Chat_tool_groups.tools_mode m_sp_collapse)
                    Slash.Tools_compact);
               (* 2. Bounded on-demand /tool-result hydration (max 6 most recent) + in-flight & keeper guards *)
               let mk_tool_msg idx : Wire_fleet.chat_message =
@@ -35079,7 +35079,7 @@ let () =
               in
               let ks_tall = Keeper_context_store.get_keeper ~keeper kc_tall in
               let total_detail_lines =
-                List.length (Chat_transcript.flattened_tool_call_lines ks_tall tall_call)
+                List.length (Chat_tool_output.flattened_tool_call_lines ks_tall tall_call)
               in
               let m_tall0 =
                 {
@@ -35175,7 +35175,7 @@ let () =
                 |> Keeper_context_store.get_keeper ~keeper
               in
               let secs_retry =
-                Chat_transcript.project_tool_details
+                Chat_tool_groups.project_tool_details
                   ~tools_mode:Slash.Tools_results ~args:None ~inline_result:None
                   ~execution_id:(Some "exec-pend") ~tool_running:false
                   ~keeper_state:ks_retry_inflight
@@ -35185,12 +35185,12 @@ let () =
                 true
                 (List.exists
                    (function
-                     | Chat_transcript.Tool_section_notice { text; _ } ->
+                     | Chat_tool_groups.Tool_section_notice { text; _ } ->
                          String.equal
                            (Say.resolve Say.Lang_en text)
                            "Loading result…"
-                     | Chat_transcript.Tool_section_label _
-                     | Chat_transcript.Tool_section_payload _ ->
+                     | Chat_tool_groups.Tool_section_label _
+                     | Chat_tool_groups.Tool_section_payload _ ->
                          false)
                    secs_retry));
           Alcotest.test_case
@@ -37249,7 +37249,7 @@ let () =
               in
               Alcotest.(check bool)
                 "stream_reply_already_persisted recognizes persisted observer op" true
-                (Chat_transcript.stream_reply_already_persisted [ persisted_row ]
+                (Chat_live_phase.stream_reply_already_persisted [ persisted_row ]
                    obs_done);
               let m_persisted =
                 {
@@ -37551,12 +37551,12 @@ let () =
               Alcotest.(check bool)
                 "handed-off observer buffer is not a local interrupt target" true
                 (Option.is_none
-                   (Chat_transcript.explicit_interrupt_target ~model:m_obs2
+                   (Chat_live_phase.explicit_interrupt_target ~model:m_obs2
                       ~keeper None));
               Alcotest.(check bool)
                 "handed-off observer buffer is not an Esc interrupt target" true
                 (Option.is_none
-                   (Chat_transcript.escape_interrupt_target ~model:m_obs2 ~keeper));
+                   (Chat_live_phase.escape_interrupt_target ~model:m_obs2 ~keeper));
               Alcotest.(check bool)
                 "handed-off observer buffer is not steerable as own direct stream" true
                 (match Update_nav.resolve_steer ~keeper m_obs2 with
@@ -37997,7 +37997,7 @@ let () =
               Alcotest.(check bool)
                 "3-member batch stream retires when primary Terminal_result is in history"
                 true
-                (Chat_transcript.stream_reply_already_persisted
+                (Chat_live_phase.stream_reply_already_persisted
                    [ primary_persisted ] buf_batch);
               (* (g) Terminal_effect_settled (wire label "external_effect_completed")
                  connector turn ignores discarded diagnostic prose and retires cleanly
@@ -38064,7 +38064,7 @@ let () =
               Alcotest.(check bool)
                 "tool-only stream retires once its persisted tool row lands in history"
                 true
-                (Chat_transcript.stream_reply_already_persisted
+                (Chat_live_phase.stream_reply_already_persisted
                    [ persisted_tool_row ] buf_tool_only);
               (* (e) seen_positions stays bounded at Fleet_store.max_seen_positions by pruning oldest. *)
               let overflow = 10 in

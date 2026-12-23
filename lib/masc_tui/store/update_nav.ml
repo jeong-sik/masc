@@ -2469,7 +2469,7 @@ let palette_entries (m : Model.t) : palette_entry list =
 
 let discord_sources_in_history ~keeper (m : Model.t) =
   let single_line text =
-    text |> Chat_transcript.scrub_secrets_in_text
+    text |> Chat_secrets.scrub_secrets_in_text
     |> String.map (function '\r' | '\n' | '\t' -> ' ' | c -> c)
     |> Masc_tui_term.Grapheme.truncate_to_width ~max_width:100
   in
@@ -5421,12 +5421,12 @@ let btw_max_scroll (m : Model.t) =
         let padded_w = max 1 (inner_w - (2 * pad_x)) in
         let md_h = max 1 (inner_h - 2) in
         let theme = Theme.of_preset m.theme_preset in
-        let scrubbed = Chat_transcript.scrub_secrets_in_text body in
+        let scrubbed = Chat_secrets.scrub_secrets_in_text body in
         markdown_max_scroll ~theme ~width:padded_w ~height:md_h scrubbed
 
 let queue_intro_rows (m : Model.t) ~keeper =
   let overview_rows =
-    match Chat_transcript.keeper_work_overview ~model:m ~keeper with
+    match Chat_live_phase.keeper_work_overview ~model:m ~keeper with
     | [] -> 0
     | rows -> List.length rows + 2
   in
@@ -5525,9 +5525,9 @@ let wiki_preview_max_scroll ~bp ~theme ~lang (frame : Wiki_card_layout.frame)
         | None -> 0)
 
 let wrap_lines ~width text =
-  Chat_transcript.wrap_plain_lines ~width:(max 1 width) text
+  Chat_tool_output.wrap_plain_lines ~width:(max 1 width) text
 
-let wrap_prefixed_lines = Chat_transcript.wrap_prefixed_lines
+let wrap_prefixed_lines = Chat_tool_output.wrap_prefixed_lines
 
 type line_tone =
   | Line_plain
@@ -5555,7 +5555,7 @@ let harness_verdict_detail_lines ~width (m : Model.t) : styled_line list =
   let say ~ko ~en = Say.resolve m.lang (Say.make ~ko ~en) in
   (match m.work.harness_read with
   | Observed.Failed { reason; _ } ->
-      let reason = Chat_transcript.scrub_secrets_in_text reason in
+      let reason = Chat_secrets.scrub_secrets_in_text reason in
       push_all
         (wrap_lines ~width:w
            (say ~ko:("조회 실패 · [r] 다시 읽기 · " ^ reason)
@@ -5602,7 +5602,7 @@ let harness_verdict_detail_lines ~width (m : Model.t) : styled_line list =
       | Some r ->
           push_all
             (wrap_lines ~width:w
-               ("Fallback reason: " ^ Chat_transcript.scrub_secrets_in_text r))
+               ("Fallback reason: " ^ Chat_secrets.scrub_secrets_in_text r))
       | None -> push "Fallback reason: none");
       let hash_valid = Wire_verification.is_valid_notes_hash v.notes_hash in
       push ~tone:(if hash_valid then Line_ok else Line_warn)
@@ -5645,12 +5645,12 @@ let harness_verdict_detail_lines ~width (m : Model.t) : styled_line list =
       if c.recent_fallback_reasons <> [] then (
         push "Recent fallback reasons:";
         List.iter
-          (fun r -> push ("  · " ^ Chat_transcript.scrub_secrets_in_text r))
+          (fun r -> push ("  · " ^ Chat_secrets.scrub_secrets_in_text r))
           c.recent_fallback_reasons);
       if not (String.equal (String.trim hh.scope_note) "") then
         push_all
           (wrap_lines ~width:w
-             ("Scope: " ^ Chat_transcript.scrub_secrets_in_text hh.scope_note))
+             ("Scope: " ^ Chat_secrets.scrub_secrets_in_text hh.scope_note))
   | None -> ());
   List.rev !lines
 
@@ -5676,7 +5676,7 @@ let addon_catalog_preview_lines ~width (p : Wire_runtime.addon_package_preview)
     List.iter (fun s -> push s)
       (wrap_lines ~width:w
          ("Command: "
-          ^ Chat_transcript.scrub_secrets_in_text (String.concat " " p.command)));
+          ^ Chat_secrets.scrub_secrets_in_text (String.concat " " p.command)));
   push ~tone:Line_accent
     (Printf.sprintf "Exported tools (%d):" (List.length p.exported_tools));
   List.iter (fun t -> push ("  · " ^ t)) p.exported_tools;
@@ -6048,7 +6048,7 @@ let keeper_logs_lines ~width ~name (ks : Keeper_context_store.keeper_state) :
       (match ks.metrics with
       | Observed.Failed { reason; _ } ->
           push ~tone:Line_error
-            ("  [error] " ^ Chat_transcript.scrub_secrets_in_text reason)
+            ("  [error] " ^ Chat_secrets.scrub_secrets_in_text reason)
       | Observed.Loading _ | Observed.Unreported | Observed.Absent ->
           push "  (loading Query.keeperMetrics...)"
       | Observed.Value { data = snap; _ } ->
@@ -6090,7 +6090,7 @@ let keeper_logs_lines ~width ~name (ks : Keeper_context_store.keeper_state) :
       (match ks.sandbox_logs with
       | Observed.Failed { reason; _ } ->
           push ~tone:Line_error
-            ("  [error] " ^ Chat_transcript.scrub_secrets_in_text reason)
+            ("  [error] " ^ Chat_secrets.scrub_secrets_in_text reason)
       | Observed.Loading _ | Observed.Unreported | Observed.Absent ->
           push "  (loading /api/v1/gate/keeper-sandbox-logs...)"
       | Observed.Value { data = sl; _ } ->
@@ -6100,7 +6100,7 @@ let keeper_logs_lines ~width ~name (ks : Keeper_context_store.keeper_state) :
                sl.tail);
           Option.iter
             (fun r ->
-              push ("  Reason: " ^ Chat_transcript.scrub_secrets_in_text r))
+              push ("  Reason: " ^ Chat_secrets.scrub_secrets_in_text r))
             sl.reason;
           if sl.instances = [] then push "  (no sandbox instances reported)"
           else
@@ -6118,10 +6118,10 @@ let keeper_logs_lines ~width ~name (ks : Keeper_context_store.keeper_state) :
                 Option.iter
                   (fun e ->
                     push ~tone:Line_error
-                      ("  error: " ^ Chat_transcript.scrub_secrets_in_text e))
+                      ("  error: " ^ Chat_secrets.scrub_secrets_in_text e))
                   inst.error;
                 let stdout_clean =
-                  Chat_transcript.scrub_secrets_in_text inst.stdout
+                  Chat_secrets.scrub_secrets_in_text inst.stdout
                 in
                 if not (String.equal (String.trim stdout_clean) "") then (
                   push ~tone:Line_ok "  [stdout]";
@@ -6129,7 +6129,7 @@ let keeper_logs_lines ~width ~name (ks : Keeper_context_store.keeper_state) :
                     (fun ln -> push_all (wrap_lines ~width:w ("  " ^ ln)))
                     (String.split_on_char '\n' stdout_clean));
                 let stderr_clean =
-                  Chat_transcript.scrub_secrets_in_text inst.stderr
+                  Chat_secrets.scrub_secrets_in_text inst.stderr
                 in
                 if not (String.equal (String.trim stderr_clean) "") then (
                   push ~tone:Line_warn "  [stderr]";
@@ -6628,19 +6628,19 @@ let tool_inspector_lines ~width ~theme (m : Model.t) ~tool_name :
         (Say.resolve lang (Say.make ~ko:"실행 중…" ~en:"Executing…"))
   | Observed.Failed { reason; _ } ->
       push_kv ~tone:Line_error ~prefix:"MCP Err: "
-        (Chat_transcript.scrub_secrets_in_text reason)
+        (Chat_secrets.scrub_secrets_in_text reason)
   | Observed.Value { data = res; _ } when String.equal res.tool_name tool_name ->
       let out_body =
         match (res.raw_error, res.content_texts, res.structured_json) with
-        | Some e, _, _ -> "ERR: " ^ Chat_transcript.scrub_secrets_in_text e
+        | Some e, _, _ -> "ERR: " ^ Chat_secrets.scrub_secrets_in_text e
         | None, (_ :: _ as texts), _ ->
             let prefix = if res.is_error then "ERR: " else "OK: " in
             prefix
-            ^ Chat_transcript.scrub_secrets_in_text (String.concat "\n" texts)
+            ^ Chat_secrets.scrub_secrets_in_text (String.concat "\n" texts)
         | None, [], Some j ->
             let prefix = if res.is_error then "ERR: " else "OK: " in
             prefix
-            ^ Chat_transcript.scrub_secrets_in_text
+            ^ Chat_secrets.scrub_secrets_in_text
                 (Yojson.Safe.pretty_to_string j)
         | None, [], None -> if res.is_error then "ERR" else "OK (empty)"
       in
@@ -6760,7 +6760,7 @@ let skill_inspector_lines ~width (m : Model.t) ~reference : styled_line list =
               (fun d ->
                 push_all ~tone:Line_warn
                   (wrap_prefixed_lines ~width:w ~prefix:"  [DIAG] "
-                     (Chat_transcript.scrub_secrets_in_text d)))
+                     (Chat_secrets.scrub_secrets_in_text d)))
               shown_diags;
             if folded && diag_n > 6 then
               push_all ~tone:Line_accent
@@ -6776,7 +6776,7 @@ let skill_inspector_lines ~width (m : Model.t) ~reference : styled_line list =
                               "  ▸ … +%d more diagnostics — [Space] expand"
                               (diag_n - 4))))));
       push ~tone:Line_section "SKILL.md Source";
-      let clean_src = Chat_transcript.scrub_secrets_in_text loaded.source_text in
+      let clean_src = Chat_secrets.scrub_secrets_in_text loaded.source_text in
       List.iter
         (fun raw_ln -> push_all (wrap_lines ~width:w raw_ln))
         (String.split_on_char '\n' clean_src);
@@ -6818,7 +6818,7 @@ let exact_run_inspector_lines ~width (m : Model.t) ~run_id : styled_line list =
         | None -> ()
         | Some j ->
             let pretty =
-              Chat_transcript.scrub_secrets_in_text
+              Chat_secrets.scrub_secrets_in_text
                 (Yojson.Safe.pretty_to_string j)
             in
             let wrapped =
@@ -6929,10 +6929,10 @@ let runtime_pp_detail_lines ~width (m : Model.t) : styled_line list =
             (Printf.sprintf "%s · Surface: %s · Vars: %s" p.category
                p.operator_surface vars);
           push_kv ~prefix:"Description: "
-            (Chat_transcript.scrub_secrets_in_text p.description);
+            (Chat_secrets.scrub_secrets_in_text p.description);
           let body_wrapped =
             String.split_on_char '\n'
-              (Chat_transcript.scrub_secrets_in_text p.effective)
+              (Chat_secrets.scrub_secrets_in_text p.effective)
             |> List.concat_map (wrap_lines ~width:w)
           in
           let body_n = List.length body_wrapped in
@@ -6974,7 +6974,7 @@ let runtime_pp_detail_lines ~width (m : Model.t) : styled_line list =
           push_kv ~prefix:"Preset: "
             (Printf.sprintf "%s (%s)" pm.name pm.created_at);
           push_kv ~prefix:"Description: "
-            (Chat_transcript.scrub_secrets_in_text pm.description);
+            (Chat_secrets.scrub_secrets_in_text pm.description);
           push_all
             (wrap_lines ~width:w
                (Printf.sprintf
@@ -6997,10 +6997,10 @@ let runtime_pp_detail_lines ~width (m : Model.t) : styled_line list =
                           (Say.make
                              ~ko:
                                ("프리셋 상세 조회 실패: "
-                               ^ Chat_transcript.scrub_secrets_in_text reason)
+                               ^ Chat_secrets.scrub_secrets_in_text reason)
                              ~en:
                                ("Preset detail failed: "
-                               ^ Chat_transcript.scrub_secrets_in_text reason))))
+                               ^ Chat_secrets.scrub_secrets_in_text reason))))
               | Observed.Value _ | Observed.Absent | Observed.Unreported ->
                   push
                     (Say.resolve lang
@@ -7012,7 +7012,7 @@ let runtime_pp_detail_lines ~width (m : Model.t) : styled_line list =
                 (Printf.sprintf "%s%s" d.saved_settings_status
                    (match d.saved_settings_reason with
                    | Some r ->
-                       " (" ^ Chat_transcript.scrub_secrets_in_text r ^ ")"
+                       " (" ^ Chat_secrets.scrub_secrets_in_text r ^ ")"
                    | None -> ""));
               push_kv ~prefix:"  default_prompts: "
                 (Printf.sprintf "%s (%d changes)" d.default_prompts_status
@@ -7049,17 +7049,17 @@ let runtime_pp_detail_lines ~width (m : Model.t) : styled_line list =
             (Printf.sprintf "%s (%s)" p.key
                (if p.has_override then "overridden" else "default"));
           push_kv ~prefix:"Current: "
-            (Chat_transcript.scrub_secrets_in_text
+            (Chat_secrets.scrub_secrets_in_text
                (Yojson.Safe.to_string p.current));
           push_kv ~prefix:"Default: "
-            (Chat_transcript.scrub_secrets_in_text
+            (Chat_secrets.scrub_secrets_in_text
                (Yojson.Safe.to_string p.default));
           push_kv ~prefix:"Type: " (Option.value p.value_type ~default:"unknown");
           push_kv ~prefix:"Choices: "
             (if p.choices = [] then "free-form"
              else String.concat ", " p.choices);
           push_kv ~prefix:"Description: "
-            (Chat_transcript.scrub_secrets_in_text
+            (Chat_secrets.scrub_secrets_in_text
                (Option.value p.description ~default:"—")))
   | Runtime_store.Sec_async_requests -> (
       (match Observed.to_option rt.async_requests with
@@ -7081,7 +7081,7 @@ let runtime_pp_detail_lines ~width (m : Model.t) : styled_line list =
           Option.iter
             (fun e ->
               push_kv ~tone:Line_error ~prefix:"Error: "
-                (Chat_transcript.scrub_secrets_in_text e))
+                (Chat_secrets.scrub_secrets_in_text e))
             error_detail
       | None -> ());
       match Runtime_store.selected_async_request rt with
@@ -7123,7 +7123,7 @@ let runtime_pp_detail_lines ~width (m : Model.t) : styled_line list =
           | Some pv ->
               let pv_wrapped =
                 String.split_on_char '\n'
-                  (Chat_transcript.scrub_secrets_in_text pv)
+                  (Chat_secrets.scrub_secrets_in_text pv)
                 |> List.concat_map (wrap_lines ~width:w)
               in
               let pv_n = List.length pv_wrapped in
@@ -7733,17 +7733,17 @@ let work_detail_max_scroll (m : Model.t) =
                   Printf.sprintf "**%s:** %s\n\n**%s:** %s"
                     (Say.resolve m.lang
                        (Say.make ~ko:"성공 조건" ~en:"Success Measure"))
-                    (Chat_transcript.rewrite_masc_links_for_markdown g.measure)
+                    (Chat_tool_output.rewrite_masc_links_for_markdown g.measure)
                     (Say.resolve m.lang
                        (Say.make ~ko:"측정 절차" ~en:"Procedure"))
-                    (Chat_transcript.rewrite_masc_links_for_markdown g.procedure)
+                    (Chat_tool_output.rewrite_masc_links_for_markdown g.procedure)
                 in
                 y := !y + md_h;
                 markdown_max_scroll ~theme ~width:content.w ~height:md_h md_src
               end
               else if md_avail >= 1 then begin
                 let md_src =
-                  Chat_transcript.rewrite_masc_links_for_markdown
+                  Chat_tool_output.rewrite_masc_links_for_markdown
                     (g.measure ^ " · " ^ g.procedure)
                 in
                 y := !y + md_avail;
@@ -7889,7 +7889,7 @@ let work_detail_max_scroll (m : Model.t) =
                 let q_max =
                   if q_h >= 1 then
                     markdown_max_scroll ~theme ~width:w ~height:q_h
-                      (Chat_transcript.rewrite_masc_links_for_markdown
+                      (Chat_tool_output.rewrite_masc_links_for_markdown
                          (Model.tool_approval_markdown ~lang:m.lang ta))
                   else 0
                 in
@@ -7937,7 +7937,7 @@ let work_detail_max_scroll (m : Model.t) =
                   match q_opt with
                   | Some q ->
                       Printf.sprintf "%s**%s**\n\n%s" ctx_md q.header
-                        (Chat_transcript.rewrite_masc_links_for_markdown
+                        (Chat_tool_output.rewrite_masc_links_for_markdown
                            q.prompt)
                   | None -> ctx_md
                 in
@@ -7961,7 +7961,7 @@ let work_detail_max_scroll (m : Model.t) =
                 if md_h <= 0 then 0
                 else
                   markdown_max_scroll ~theme ~width:w ~height:md_h
-                    (Chat_transcript.rewrite_masc_links_for_markdown
+                    (Chat_tool_output.rewrite_masc_links_for_markdown
                        (g.measure ^ "\n\n" ^ g.procedure)))))
   | Nav.Work_harness ->
       let _, right_rect =
@@ -8052,7 +8052,7 @@ let work_detail_max_scroll (m : Model.t) =
                 else
                   let theme = Theme.of_preset m.theme_preset in
                   markdown_max_scroll ~theme ~width:content.w ~height:md_h
-                    (Chat_transcript.rewrite_masc_links_for_markdown desc)))
+                    (Chat_tool_output.rewrite_masc_links_for_markdown desc)))
   | Nav.Work_schedules -> (
       match Work_store.schedule_detail_row ~history:zoomed m.work with
       | None -> 0
@@ -8236,8 +8236,8 @@ let runtime_tools_quality_pane0_max_scroll (m : Model.t) =
 let runtime_preview_warning_lines ~width runtime =
   Runtime_store.raw_preview_warnings runtime
   |> List.concat_map (fun warning ->
-       Chat_transcript.scrub_secrets_in_text warning
-       |> Chat_transcript.wrap_plain_lines ~width:(max 1 width))
+       Chat_secrets.scrub_secrets_in_text warning
+       |> Chat_tool_output.wrap_plain_lines ~width:(max 1 width))
 
 let runtime_detail_max_scroll (m : Model.t) =
   let bp = ui_bp m in
@@ -8661,7 +8661,7 @@ let infra_detail_max_scroll (m : Model.t) =
               match entry with
               | Infra_store.Entry_log e ->
                   let msg_lines =
-                    Chat_transcript.wrap_plain_lines
+                    Chat_tool_output.wrap_plain_lines
                       ~width:(max 1 (content.w - 2))
                       e.message
                   in
@@ -8682,13 +8682,13 @@ let infra_detail_max_scroll (m : Model.t) =
                   let detail_lines =
                     match ev.detail with
                     | Some d when not (String.equal (String.trim d) "") ->
-                        Chat_transcript.wrap_plain_lines
+                        Chat_tool_output.wrap_plain_lines
                           ~width:(max 1 (content.w - 2))
                           d
                     | Some _ | None -> []
                   in
                   let sum_lines =
-                    Chat_transcript.wrap_plain_lines
+                    Chat_tool_output.wrap_plain_lines
                       ~width:(max 1 (content.w - 2))
                       ev.summary
                   in
@@ -9222,7 +9222,7 @@ let task_dive_scroll_bounds (m : Model.t) (tk : Wire_tasks.task) : int * int =
           let actual_h = max 0 (min (desc_h - hdr) (body_bot - !y)) in
           y := !y + actual_h;
           markdown_max_scroll ~theme ~width:content.w ~height:actual_h
-            (Chat_transcript.rewrite_masc_links_for_markdown d)
+            (Chat_tool_output.rewrite_masc_links_for_markdown d)
       | Some _ | None -> 0
     in
     let verif_max =
@@ -9350,9 +9350,9 @@ let goal_dive_measure_max_scroll ~goal_id (m : Model.t) =
           let md_src =
             Printf.sprintf "**%s:** %s\n\n**%s:** %s"
               (Say.resolve m.lang (Say.make ~ko:"성공 조건" ~en:"Measure"))
-              (Chat_transcript.rewrite_masc_links_for_markdown g.measure)
+              (Chat_tool_output.rewrite_masc_links_for_markdown g.measure)
               (Say.resolve m.lang (Say.make ~ko:"측정 절차" ~en:"Procedure"))
-              (Chat_transcript.rewrite_masc_links_for_markdown g.procedure)
+              (Chat_tool_output.rewrite_masc_links_for_markdown g.procedure)
           in
           markdown_max_scroll ~theme ~width:content.w ~height:md_h md_src
 

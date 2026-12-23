@@ -193,7 +193,7 @@ let render_ask_answer_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
               | Some err ->
                   draw_banner ~tone:Theme.Status_critical
                     (Printf.sprintf "✕ %s"
-                       (Chat_transcript.scrub_secrets_in_text
+                       (Chat_secrets.scrub_secrets_in_text
                           (Say.resolve lang err)))
               | None -> ()));
           (* 2. Question Progress Chips Row *)

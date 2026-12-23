@@ -72,17 +72,18 @@ describe('Keeper creation asks for a name', () => {
       field('keeper', 'max_context_override', { type: 'integer', unit: 'tokens', range: { min: null, min_exclusive: false, max: null, max_exclusive: false } }, 32768),
     ])
     const { view, create, onCreated } = form()
-    expect(await view.findByText('기본인 「main」 순서를 따릅니다.')).toBeTruthy()
+    expect(await view.findByText('기본 순서를 따름 (main)')).toBeTruthy()
     expect(view.getAllByRole('textbox')).toEqual([view.getByLabelText('이름')])
     expect(view.queryByRole('combobox')).toBeNull()
-    expect(view.getByText('모델 순서').closest('details')?.open).toBe(false)
+    expect(view.queryByText('review')).toBeNull()
 
     create()
     await waitFor(() => expect(onCreated).toHaveBeenCalledTimes(1))
     expect(postConfigPatchApi).toHaveBeenLastCalledWith(expect.objectContaining({ dryRun: false, changes: [] }))
 
+    fireEvent.click(view.getByRole('button', { name: '다른 순서로 바꾸기' }))
     fireEvent.click(view.getByText('review'))
-    expect(view.getByText('「review」 순서를 따릅니다.')).toBeTruthy()
+    expect(view.getByRole('group', { name: '모델 순서' }).textContent).toContain('review')
     create()
     await waitFor(() => expect(onCreated).toHaveBeenCalledTimes(2))
     expect(onCreated).toHaveBeenLastCalledWith('keeper-alpha')
@@ -99,8 +100,9 @@ describe('Keeper creation asks for a name', () => {
     schema([order])
     const { view } = form()
     expect(await view.findByText('아직 기본 순서가 없습니다. 모델 화면에서 먼저 정하세요.')).toBeTruthy()
+    fireEvent.click(view.getByRole('button', { name: '순서 고르기' }))
     fireEvent.click(view.getByText('main'))
-    expect(view.getByText('「main」 순서를 따릅니다.')).toBeTruthy()
+    expect(view.getByRole('group', { name: '모델 순서' }).textContent).toContain('main')
   })
 
   it('links a missing name to the prompt, keeps the dialog open and focuses the name for correction', async () => {

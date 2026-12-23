@@ -342,6 +342,12 @@
   channel. Check what the command did before retrying. A Keeper without an
   ID can still use foreground Execute (#62079).
 
+### Known issues
+
+- New workspace messages are not saved when `.masc` is on a network drive or a shared folder whose file system lacks either of two things: a rename that never replaces a file (`RENAME_NOREPLACE` on Linux, `RENAME_EXCL` on macOS), or open file description locks (`F_OFD_SETLK`). The save ends in an error; there is no fallback. This comes from reading the code and was not tried on NFS or SMB. Keep `.masc` on a disk of the computer that runs MASC (#61616, #61618, #61801).
+- When the Gate mode is `Auto` or `Always allow`, the Auto Judge may misread who sent an earlier message if a Slack guest typed a fake sender header in it. This can affect approvals in later turns that the guest did not open. Set the Gate mode to `Manual` to have a person answer these approvals (#61451).
+- Approval cards in the Keeper chat can move while you click (a request is resolved elsewhere, or an older one arrives), so check the card before approving. Invisible or text-direction characters are not marked everywhere in an approval, including in the Work Inbox (#62185).
+
 ### Added
 
 - Answer a Keeper’s recorded Slack question with buttons or a selection menu. The registered owner submits multiple choices together. The dashboard remains available when a question exceeds Block Kit limits (#61427).
@@ -663,50 +669,26 @@
   makes the order and moves the Keeper, and one Undo takes both back. Before a
   save that would shrink the context of an order or of Keepers, the page says
   from what size to what size, and says it again after the save (#62177).
+- The Keeper chat lists the approvals that Keeper waits on a person for, above
+  the message box, with what each request would do and buttons to approve or
+  refuse it. Typing `/승인` or `/거절` in the message box answers the request
+  that was on top when typing began, and is not sent to the Keeper. A Gate
+  request takes its reason as `/거절 <reason>`; a held tool call is refused
+  without one (#62185).
 
 ### Changed
 
 - A Slack chat turn's writer is judged once, when the server prepares the turn, by the Rocq-proved admission table; the speaker kind, the turn owner and the principal all read that one judgment, and a batch's members use the head's. A guest speaks as the new `guest` speaker kind (`speaker=guest{…}`, JSON `"kind":"guest"`) with a `Nobody` principal. An operator Keeper's direct Slack turn is now refused when the writer's link or grant is gone, or when the account zone cannot be read; a person Keeper's guest turn is still refused until guests enter the chat queue. A channel's first mention carries its writer's Slack name (#61430).
-- RFC `a-slack-guest-speaks-in-the-keepers-chat-queue`: the gate's channel team and a person Keeper's guest turn move to the layer that queues guests; the guest example patch leaves with the patchbay guest jacks; the autonomous turn that continues a guest conversation after the owner answers its ask is listed as an accepted value; a channel grant still admits a guest whose own grant was revoked (#61432).
 - Keeper conversations distinguish timeouts, full context, interrupted replies and actions whose results need checking. Slack shows private tool approval details only in the registered owner's direct conversation with an Operator Keeper (#61446).
 - A Slack guest's message enters its Keeper's chat queue the way the owner's does: it gets 👀, runs as a queued Keeper turn, and its mark turns to ⏳, ✅ or ❌ with that turn. A guest's message is never offered to a fork. On a person's Keeper a guest opens that Keeper's turn on the owner's own Runtime with nobody as its principal, and is refused on a Runtime another person lent the owner. A channel grant is judged in the gateway's own workspace, so it also admits a guest in a Slack Connect channel (#61451).
 - Slack and Discord replies can include Keeper-generated files and recorded voice clips. Checkpoints send eligible attachments. Approval prompts explain when files were withheld. Approving an action does not send those files automatically. Retries discard media from abandoned attempts. Uploads and tool captures still need an explicit file post (#61457).
-- Index observed models and current bindings once per setup list while preserving selection order (#61468).
-- Share one immutable parse of the embedded model catalog across runtime readers and OCaml domains (#61471).
 - The Patchbay walk laws read Slack guest cables as a path through the Keeper's connector turn and connector answer jacks. A walk's answer can no longer reach a guest, and a walk that reviews guest answers must borrow the guests' Keeper. The GraphQL enum `PatchbayWalkLaw` loses its seven `GUEST_*` values and `REPLY_NOT_FROM_GUEST_WALK`, and gains `CONNECTOR_MESSAGE_ELSEWHERE`, `CONNECTOR_TURN_OTHER_INPUT`, `CONNECTOR_ANSWER_ELSEWHERE`, `CONNECTOR_REPLY_OTHER_INPUT`, `CONNECTOR_REVIEWER_ELSEWHERE`, `CONNECTOR_MESSAGE_TWICE`, `CONNECTOR_ANSWER_TWICE` and `CONNECTOR_PATH_UNPAIRED` (#61507).
-- Read and write runtime verification reports with one typed codec across account and setup callers (#61513).
-- Expose `scrollToIndex` on `VirtualListHandle`, migrate all virtual-list callers off DOM transform-matrix parsing, and delete `dashboard/src/lib/vlist-scroll.ts` (#61530).
-- Consolidate duplicated dashboard list keyboard navigation (`listNavDelta`, `shouldIgnoreListShortcut`, `nextNavIndex`) into `dashboard/src/lib/list-keyboard-shortcuts.ts` and `/` search focus handlers into `dashboard/src/lib/shortcut-search.ts` (`useShortcutSearchTarget`, `useShortcutSearchInput`), fixing missing modal dialog guards in `ToolsTab` (#61531).
-- Expose structured `primaryLabel`, `planSummary`, `displayLabel`, and `bottleneckDisplayLabel` fields on `quotas-overview-model` instead of re-parsing formatted display strings in `quotas-overview`, and split `dashboard/src/lib/artifact-html-foundation.ts` into focused theme, SVG contrast, chart synthesis, and preview modules (#61532).
-- Derive runtime config schema categories exhaustively from `Runtime_toml_namespace.t` and share URL-query secret redaction (`Secret_patterns`) and unset display predicates (`Keeper_runtime_setting_registry`) as single sources of truth (#61536).
-- Share typed provider usage-history projections (`Runtime_provider_usage_history_projection` / `Server_provider_usage_history.read_response`) and unify keeper memory health snapshot projection in `Keeper_memory_health_snapshot` across HTTP and GraphQL readers (#61537).
-- Delegate `runtime.toml` `thinking-control-format` validation to `Llm_provider.Capability_vocab`, encode `World_pack` bundles via `World_pack.bundle_to_yojson`, type `Candle_exchange_mcp.tool` instead of string matching, and unify elapsed reset-window classification on `Wire_runtime.is_window_reset_elapsed` across `Wire_runtime`, `Runtime_store`, `Screen_pulse`, and `Cmd_executor` (#61538).
-- Content-address generated `[models.<model_key>]` tables in `Runtime_setup_spec` by model declaration fields alone so multiple accounts sharing a model reuse one table instead of duplicating per account, validating exhaustive field parity (`model_matches_spec` / `same_model_declaration`) and rejecting conflicting model tables (`Model_conflict` / `Model_declared`) (#61540).
-- Parse `[runtime.assignments]` in `Wire_runtime.decode_runtime_config_raw_meta` via `Otoml` instead of a hand-rolled line scanner (#61540).
-- Use the same verified read and write rules for resource conflicts and the running tool planner (#61545).
-- Extract the workspace Wiki GraphQL types, queries (`wikiIndex`, `wikiPages`, `wikiLog`, `wikiLint`, `wikiPage`, `wikiSearch`), `saveWikiPage` mutation, and `WikiPage` Node loader from `lib/graphql_api.ml` into standalone polymorphic `lib/graphql_wiki.{mli,ml}` while preserving byte-for-byte `schema.graphql` parity (#61551).
-- Extract Discord and Slack surface tool runtime handlers (`keeper_surface_{read,post,react,start_thread,slack_session}` and connector replay helpers) from `lib/keeper/keeper_tool_in_process_runtime.ml` into private module `lib/keeper/keeper_tool_surface_runtime.{mli,ml}`, preserving `Keeper_tool_in_process_runtime.mli` unchanged (#61552).
-- Split the 6,087-line `addons/radio/store.py` into 8 focused repository and schema modules (`store_schema.py`, `store_tracks.py`, `store_segments.py`, `store_readings.py`, `store_panel.py`, `store_shifts.py`, `store_newsroom.py`, and slim 685-line `store.py`) while preserving all `RadioStore` methods and module re-exports (#61553).
-- Updated the Slack and Discord guides and Keeper skills with per-Keeper ownership, invitations, interaction setup, files, delivery states and the connector timeline (#61569).
-- Share one collection of valid duration samples between tool statistics and other latency readers (#61575).
-- Validate a measured duration once before projecting it into tool, time, caller and total statistics (#61578).
-- Reuse a Task window when the selected directories, file cursors and event boundaries still match (#61581).
-- Read approval-wait, Keeper turn and model latency percentiles through the shared measured-sample selector instead of three separate copies (#61581).
 - GraphQL `patchbay` `outJacks` lists the jacks of each sub-board, and of each schedule that sends to the Patchbay and that the caller may read (#61585).
-- Consolidate BigInt rational arithmetic helpers (`reduceRational`, `addRational`, `subRational`, `cmpRational`, `absRational`, `floorDiv`, `rationalToNumber`, `rationalToFraction`) in `tools/alphatex/exact-time.mjs` with full negative-divisor and zero-denominator guards, removing duplicated copies from `practice-evaluation.mjs`. (#61588)
-- Export `umpClockMax` from `tools/alphatex/ump-source.mjs` with null-prototype `CLOCK_BY_KIND` lookup and replace `command.slice` / hardcoded clock limits in `tools/alphatex/ump-editor.mjs` with `TIME_COMMAND_MODE` and `umpClockMax(kind)`. (#61588)
-- Replace naive substring rewriting in `scripts/install-radio.py:_render_manifest` with a lexical TOML root-table rewriter and full round-trip verification of untouched root keys. (#61588)
 - GraphQL `PatchbayInPort` gains `CONNECTOR_TURN` and `CONNECTOR_REPLY` and loses `GUEST_REPLY`, `PatchbayOutPort` gains `CONNECTOR_MESSAGE` and `CONNECTOR_ANSWER` and loses `GUEST_MESSAGE`, and `PatchbayCable` gains `review` (#61590).
-- Extract the Verification Requests (`Query.verificationRequests`), Skills Catalog (`Query.skills`), and World Memory (`Query.worldMemory`) GraphQL schema types and field resolvers out of `lib/graphql_api.ml` into standalone `lib/graphql_world_memory_and_skills.{mli,ml}` with byte-for-byte `schema.graphql` parity. (#61591)
-- Extract pure constants, types, port/wiring helpers, and stateless gate-builder/port-label UI builders out of `dashboard/src/workspaces/lanes/patchbay-rack.ts` into `dashboard/src/workspaces/lanes/patchbay-rack-helpers.ts`, preserving `PatchbayRack`, `PatchbayRackProps`, and `storageFailureMessage` exports with unit tests. (#61593)
-- Split `addons/radio/air.py` (`6,212 -> 368` lines) into `air_playback.py`, `air_signals.py`, `air_shifts.py`, `air_playout.py`, `air_breaks.py`, `air_live_actions.py`, and `air.py`, preserving full `AirEngine` method parity, `"radio.air"` logger names, module re-exports, and dynamic `air.AIR_TICK_SECONDS` / `air.subprocess.Popen` test patchability. (#61595)
 - The dashboard and the terminal UI read published artifacts through
   `PublishedArtifact` (`publishedArtifacts`, `publishedArtifact` and
   `selectedRevision`) instead of `artifacts` and `artifact`. The rows they
   show are unchanged (#61607).
-- Read directory entry types in batches and inspect links and unknown entries through the filesystem capability (#61613).
-- Use the same bounded file lock admission for storage updates and report the actual lock duration after release (#61617).
-- Read storage values and Keeper checkpoints to their measured length and reuse the written descriptor for file versions (#61620).
 - The Keeper roster is one typed row that REST, MCP and GraphQL all read. A
   declaration file whose name is not a Keeper name, such as
   `keepers/Foo.toml`, stops declaring a Keeper and does not start one at boot.
@@ -719,8 +701,6 @@
   terminal UI of this version cannot list repositories on an older server
   (#61635).
 - Choosing a model in a chat asks every account that answers with it before another model answers. It used to move one account forward and leave the others behind the model that was not chosen (#61640).
-- Keep the requested provider and model as the token aggregation key and attach only reported response models and observed request modes to usage traces (#61644).
-- Keep bounded observations in a uniform reservoir and retain the exact maximum across discarded samples (#61660).
 - `masc-alphatex --export-midi` writes a track for each part (SMF format 1) and goes on to a second MIDI port when a score needs more than fifteen channels beside the drums (#61666).
 - `masc_keeper_status` answers by what the caller may read of the Keeper.
   Without private read the answer
@@ -737,7 +717,6 @@
 - GraphQL `BoardAttachment`, `BoardAttachmentMediaKind` and
   `BoardAttachmentOrigin` are now `Attachment`, `AttachmentMediaKind` and
   `AttachmentOrigin`. Keeper conversations use the same store (#61686).
-- CI 에서 고른 시험을 25개씩 한 번의 `dune build` 로 돌려요. 묶음이 통과하지 않으면 하나씩 다시 돌려 실패한 시험을 적어요. (#61689)
 - A Slack guest's message opens a turn only when an enabled patch wires the Keeper's guest path. Without one the message gets ❌ and the guest is told once that the Keeper takes no guests now. Each message that opens a turn leaves one line in the passage record of its cable (#61691).
 - A person's own patch may wire the guest path of that person's own Keeper. Until now a guest jack needed an operator's patch, so the owner of a person's Keeper could not open it to guests. Each guest message asks again whose Keeper it is and whether the patch's owner is active (#61692).
 - `masc_my_patch_jacks` gives each port `own_keeper_only`, true when a person's patch may name it only at that person's own Keeper. The guest jacks have it, and are no longer `operator_only` (#61692).
@@ -751,9 +730,7 @@
 - A server whose catalog refuses a step of the file starts, logs the step and goes past it. It does not start on an order that has no other step. The deployment check refuses such a file before the running server stops (#61702).
 - An official client's window keeps to what the catalog says the client takes of the model, also where a `[<account>.<model>]` table states more (#61702).
 - The preview of an account removal answers what the removal itself would (#61702).
-- Verify that private Slack registrations survive queue recovery, remain distinct and stay out of public conversations and schedules. The shared route codec ships with #61821 (#61703).
 - GitHub·Atlassian 같은 외부 서비스의 읽기 도구를 겹쳐 실행해요. 옆 호출이 토큰을 갱신한 뒤 늦게 거절된 호출은 같은 로그인의 새 토큰으로 한 번 다시 보내요. (#61706)
-- Check that background work, model receipts and paused operations omit private Slack registrations while replay keeps the original authority. The shared projections ship with #61821 (#61708).
 - GraphQL `Repository.id` is now the global id (`ID!`). The key in
   `repositories.toml` is `Repository.repositoryId`. A tab opened before the
   upgrade shows the global id until it is reloaded (#61709).
@@ -763,9 +740,6 @@
 - Usage reporting needs one more `[graphql_hive]` key,
   `usage_client_max_bytes`. Without it usage reporting is off, and the start
   log and the card name the key (#61715).
-- Require compatible recorded material before two timed radio starts can agree under the verified comparison (#61728).
-- Report the expected and observed material for a timed radio disagreement, with one TOML vocabulary for replay and the live observer (#61729).
-- Use one SQLite session and nested transaction policy for all station stores, including unread invitations (#61732).
 - A step of an official client in `[runtime.orders]` is refused when the file is read if it states a value the client does not take, such as `temperature` (#61737)
 - The warning about capability lines ignored for a catalogued model says to
   delete them from `runtime.toml` (#61738).
@@ -787,21 +761,8 @@
 - The warning about ignored capability lines adds when to keep them: a binding of
   the same model to a provider the catalog has no row for still reads them
   (#61761).
-- Share one absolute deadline across remote catalog pages, discovery and the requested tool operation (#61765).
-- Reuse compiled tool header paths and look up sibling arguments in one pass (#61766).
-- Apply the same missing, present and duplicate field rules to Keeper tool receipts, retained records and volume observations (#61767).
-- Skip message and lease reads for compact dashboards and report observed lease counts in full views (#61770).
-- Fit dashboard task lines to the available byte budget without re-rendering each preceding row (#61772).
-- Recover workspace membership without enumerating message history or advancing sequence numbers (#61774).
-- Reuse one workspace observation for the dashboard overview, roster and task sections (#61778).
-- Resolve requested message filenames in one directory pass outside the serving fiber (#61799).
 - The descriptions of `Execute`, `keeper_memory_search` and `keeper_artifact_read` are shorter and say when to filter, search, page or pipe a large stored result (#61805).
 - The `radio` skill opens with a 14 KB body and keeps the rest in one reference file for each job, so every part arrives in a single read (#61805).
-- Document how one Keeper handles connector turns, writer filters, tool approvals and optional reply reviews. Consolidate the earlier Slack routing proposals (#61821).
-- Compute carried release names and digests once from the bundled package catalog (#61833).
-- Reuse unchanged Lane configuration inputs and track missing or invalid package dependencies (#61835).
-- Codex, Claude Code and the ACP hosts hold their session claim through one
-  module, `Keeper_official_client_claim` (#61844).
 - **Radio**: only `masc-radio-recording` says which Apple Music or Spotify
   recording is the same song as a YouTube track. The Python copy of that choice
   is gone. While the program is missing or silent the track keeps the recordings
@@ -828,16 +789,6 @@
   with different codes. The Python copies of those rules are gone. The proved
   order puts the artist's "Topic" channel first among equally good titles, and
   exact ties go to the smaller id (#61896).
-- Keep ordered record and quiz validation stack safe while stopping at the first error (#61904).
-- Use the shared ordered validator for Lane schemas, requests and action records (#61905).
-- Share ordered result traversal across Keeper stores, workspace memory and GraphQL log decoding (#61906).
-- Preserve failing indices while validating runtime bindings and usage windows in a single pass (#61907).
-- Retain bounded machine PCM samples without copying the whole audio history on every update (#61910).
-- Share the rolling byte buffer used by process output capture and machine audio (#61911).
-- Retain bounded dashboard output tails and the original byte counts for each task (#61912).
-- Calculate TRPG projections from one campaign read and bound recovery by the number of supplied entries (#61918).
-- Reuse measured quiz frame sizes only for identical retained bytes and read each stored extent directly (#61920).
-- Reuse verification of unchanged quiz bodies within the same log revision (#61922).
 - A request to Kimi Code asks it to keep the prompt cache for an hour, unless
   the step or the binding states another `cache-retention`. The shipped settings
   no longer repeat the value on each Kimi binding (#61934).
@@ -870,18 +821,6 @@
   when the step states none, in place of the Keeper's own default. The catalog
   says it for fourteen models of Ollama Cloud, OpenRouter and OpenCode Go
   (#61976).
-- **Radio**: `masc-radio-recording` reads titles and credits with functions
-  extracted from Rocq. Handwritten OCaml only gives them the characters with
-  their Unicode properties, the compatibility form (NFKC) of a text and the
-  order of the ids. The protocol stays the same, and so do the answers on real
-  titles (#61985).
-- Classify a failed effect, a lost correction and a fenced provider attempt under one typed review decision (#61987).
-- Exercise Pulse reads with complete Relay results for idle sources and preserve explicit failures (#61992).
-- Read Keeper receipt details and the strict failure diagnosis from one observation per roster row (#61994).
-- Use Rocq’s lifecycle phases and conditions directly in Keeper transitions without copying each event’s state (#62002).
-- Preserve the exact Keeper turn that began after a failure so old and new actions can be distinguished (#62003).
-- Read the first queued Keeper signal without copying or consuming the backlog (#62005).
-- Exercise the selected Keeper and planning fields in Relay and finish scheduled React updates before reading their effects (#62007).
 - An installation without a terminal that finds several logins or keys says whom
   Keepers call already and asks them, instead of saying that nothing was
   connected. With `--wizard` it ends in an error only when Keepers call none of
@@ -894,15 +833,12 @@
   into artist and song. The search had a rule of its own for this. A search
   leaves out the videos whose titles `masc-radio-recording` did not read, and
   the next search asks again (#62025).
-- The Slack setup guide and connector RFC now explain how app-specific OAuth and a one-time DM code both register the same fixed Keeper owner, and how guest invitations differ (#62029).
 - When a Keeper restarts and a `Blocked` Board post goes back to waiting for its
   judgment, the server log keeps why and when it was blocked, in a
   `board_attention_partition_released` line (#62030).
 - The deployment check refuses a `runtime.toml` whose enabled Fusion has a seat on
   a model of an account that cannot be read. Before, the file passed and that
   seat failed in the run (#62036).
-- The Slack rollout checklist covers queued requests and approval buttons after the same account reconnects to its original app (#62037).
-- Slack regression tests now exercise old tool approval buttons after the owner reconnects to the same app by DM code, including a late response after timeout (#62040).
 - GraphQL `KeeperToolApproval.keeper` and `KeeperAsk.keeper` answer the `Keeper` instead of its name. `keeperName` gives the name (#62049).
 - The Patchbay shows the open patch's saved description under its name (#62053).
 - The Slack guests card leads with who the Keeper's app answers now, lists the owner with the guests, and folds the explanations and the unused invitations (#62053).
@@ -921,13 +857,11 @@
 - The Lane Add-on action form refuses a blank required text whose schema has a
   minimum length. Before, the server refused it after the send (#62068).
 - `scripts/install-trpg-table.py` prints the `steps` to add to `runtime.toml` for the jobs of the table, in place of `slots` (#62073).
-- What an autosave of the shared DOS machine may write over, and which game a restart brings back, is decided by rules proved in Rocq (`proofs/dos_saves`). They hold when a write fails and when the server goes down in the middle (#62075).
 - A Lane Add-on names its own commands, members and choices: the Dashboard's
   action form shows the `title` and `description` of the package's action
   schema, and a `oneOf` of constants as a list of named choices. The quiz, the
   camera and the role-play table carry their Korean names. A package that gives
   no title is shown by its wire names (#62076).
-- Whether everything a browser command pressed was let go (`inputReadiness`) is decided by rules proved in Rocq (`proofs/browser_input`). The answers are the same as before (#62078).
 - Settings export now writes one file from the items an administrator ticks:
   Keepers, groups, `runtime.toml`, prompts, Skills, patches, Lane Add-ons and
   more. It names the inline provider keys, provider headers and repository
@@ -936,7 +870,6 @@
   build from before this change refuses such a record and does not start. To go
   back to one, stop the server and move the session records its deploy check
   names aside; those Keepers then start new sessions (#62086).
-- Which Space of the ego browser a worker opens, makes or claims is decided by rules proved in Rocq (`proofs/browser_space`). A Space of the operator is claimed only when the installation named its number, as before (#62089).
 - A call held by a Patchbay `[[outside_text]]` row follows the workspace
   approval mode. `Manual` leaves it to a person. `Auto` and `Always allow` let
   the Auto Judge answer first and hand over what it cannot decide. A session
@@ -948,7 +881,6 @@
   asked about nearly every call. Text read from the web, printed by a network
   command or handed over by another Keeper is recorded as `unknown`, so these
   templates do not ask after it. Installed patches do not change (#62091).
-- What the browser worker says of a command that failed (nothing done, partly done, or not known) and whether a task may still be used after its end was asked for are decided by rules proved in Rocq (`proofs/browser_outcome`). The answers are the same as before (#62092).
 - A Keeper turn is given up to 32 KiB of the Keeper's own facts, 8 KiB before.
   `[memory_os] digest_max_bytes` in runtime.toml sets the size, also for a patch
   walk with `memory = "digest"`. A turn carries about 9,000 more tokens on
@@ -959,17 +891,10 @@
 - `/api/v1/stream/fleet` is schema 3. It scans the fleet only while a client is
   connected, and sends counts, the status and whether an operator has to act.
   It no longer sends Keeper names (#62094).
-- How the operator quiz grades an answer, when it asks for a grade again, and when an objection is taken are decided by rules proved in Rocq (`proofs/quiz_grades`). As before, every answer is graded, waits for its grade, or is shown as failed; an answer whose grade request was not written waits until the next quiz asks for it (#62097).
-- What the server does when a caller asks for an ego browser Space by name is decided by rules proved in Rocq (`proofs/browser_opening`). An installation that the operator started is still never stopped for a caller, and a name still never gets a second controller (#62098).
-- Which record an add-on reads next, and where a new session starts reading, are decided by rules proved in Rocq (`proofs/record_reading`). Reading still ends when everything the operator granted was read, and no file is read twice (#62099).
-- Which save a call to the shared DOS or MSX machine names, whether a new save fits, and what a page of the list shows are decided by rules proved in Rocq (`proofs/machine_saves`). Nothing is deleted or restored without its name, as before (#62108).
-- Which keys the shared MSX machine presses, how it changes the disk in its drive, and when the board hears of a new game are decided by rules proved in Rocq (`proofs/msx_play`). The keys of a call still all go down or none does, and the game from before a disk change is still in the backup (#62110).
-- How one operator quiz goes on is decided by rules proved in Rocq (`proofs/quiz_course`): what is asked of the host next, how a request the author refused is made smaller, and which of the author's questions are asked. A quiz still ends with a question or with the reason why there is none (#62112).
 - A person picks how hard a model thinks when they check it, in Account → Model Accounts and in the TUI. The model comes from a list and is no longer typed. Where there is none, the form says whether the list is not read, the service left the settings, or no model of it can be called. The effort is one of those the model takes; where nobody says which it takes, any can be tried, and the form says so. A model that only turns thinking on and off has that switch. What nobody picks is sent as `null` (#62115).
 - `models` of `GET /api/v1/auth/integrations` is a list of `{"model", "efforts", "thinking_switch"}` in place of names. `efforts` is `null` where nobody says which efforts the model takes, and empty where there is none to pick. `personIntegrations` has the same in GraphQL, as `PersonModel` with `thinkingSwitch` (#62115).
 - Each entry of `runtimes` in `GET /api/v1/auth/provider-accounts` and `masc_my_runtimes` always has `model`, `effort`, `thinking` and `unread`. `model` is no longer `null` when the Runtime cannot be used now, and `unread` is `null` when it can. `ProviderRuntime` in GraphQL has the same four fields (#62115).
 - The account pages, and what the server answers when it refuses a sign-in, a key, a check of a model or a turn of a personal Keeper, speak of accounts, models and services in place of runtimes, lanes and providers. Refusals of access that the Keepers of the operator share keep their words, and so does the ledger of accounts. The tab 제공자 계정 is now 모델 계정, Model Accounts in English. The names in the model select of a personal Keeper carry the effort, so two of one model can be told apart, and a model that cannot be called any more keeps its name (#62115).
-- Which of the author's questions the operator quiz asks is decided by rules proved in Rocq (`proofs/quiz_questions`). A question with choices can be answered, a question in words says what its answer must state, and every quote stands in a record that was read (#62116).
 - Codex can judge a task completion. A `verifier_exact` step or slot that names
   Codex is called and no longer dropped, and first-run setup with a Codex
   runtime writes it there too. The review runs like a patch walk on Codex, on a
@@ -989,9 +914,6 @@
   folders made for it are removed. Each review left an empty folder under
   `official-clients` in the user config directory. Those of an earlier version
   stay (#62119).
-- The scores of the operator quiz are counted by rules proved in Rocq (`proofs/quiz_grades`). A missed question still counts as learned only when the first answer on a later day is right (#62123).
-- The rule for whose requests a worker's page answers is proved in `proofs/page_access`, apart from the camera's own rules, so that every worker with a page can ask it (#62129).
-- The server that keeps a Lane worker's replies within `max_reply_bytes` moved from the operator quiz worker to `lib/lane_worker_server`, for the TRPG worker to use too (#62156).
 - The Models page tells accounts of the same name apart by their login, names
   the change that Undo took back, and says before it asks an account whether
   that uses a little of a limit or costs a little money (#62177).
@@ -1737,7 +1659,7 @@
 - A goal shows the time and the turn of the same last activity, with fractions of a second when they matter. A turn number written twice is left out, as on the Keeper page (#62135).
 - One impossible time in a Keeper's records no longer fails its whole trust view. An approval, transition, turn outcome or runtime failure with such a time is dated by when it was observed and marked as an observation. Observations come after the dated events, and the list still shows only its first 12 entries (#62136).
 - A tool result whose priority the operator changed keeps one queue entry when it is announced again (#62139).
-- When a turn fails after it may have acted outside, the tool results it carried no longer start the same turn again by themselves. They stay unread for the next message or a new registration (#62140).
+- When a turn fails after it may have acted outside, the tool results it took from its queue no longer start a turn by themselves. They stay unread for the next turn or a new registration (#62140).
 - A tool result with an invalid receipt ID is refused before the queue is written. It used to be stored, and the queue could not be opened again. A queue that already holds such an ID is not repaired: it stays refused until an operator repairs the file or moves it aside with `--accept-store-quarantine` (#62142).
 - The Exact worker creates work only for JSON-RPC 2.0 requests and answers malformed ones with the standard error codes (#62144).
 - An add-on worker checks that its reply fits `max_reply_bytes`, caller ID included, before it saves a result (#62145).
@@ -1791,13 +1713,6 @@
 
 ### Performance
 
-- Count tool waves in one pass for ordered offsets and index sizes for interleaved calls (#61542).
-- Narrow conflict searches to ordered predecessor candidates while preserving the tool that must settle first (#61543).
-- Balance the work of combining earlier calls when a tool touches many resources (#61544).
-- Skip resource indexes when the claims establish a group of readers or a common writer (#61546).
-- Read each matching list of earlier calls once when a tool repeats a resource key (#61547).
-- Avoid the pairwise claim scan for two calls with many independent writes and reuse covered predecessor lists in either order (#61548).
-- Search ancestor resources only in namespaces occupied by the group and retain the original claims for exact conflict checks (#61549).
 - Listing the Keepers that still have queued work asks the disk in one job instead of about 390 trips to a system thread. With 61 Keepers a listing took 30-87 ms before and about 4 ms after; the dashboard, health and recovery loops all take it (#61629).
 - A committed change is matched to its workspace by comparing the two paths as text first, and only a different spelling asks the disk. The dashboard's two listeners had resolved four real paths for every change, 9,964 in two minutes on a running server. A dashboard notice that still waits for its turn takes in later changes to the same thing, and other work runs between two notices (#61630).
 - Model metrics are aggregated on a pool worker instead of the server's own domain, where 11-19 ms of CPU was spent each time a turn completed with the page open. Streams that wake on the same write share one aggregation, and the next instant at which the window changes is read back instead of searched for in every row (#61654).
@@ -1909,6 +1824,11 @@
   request after writing in the conversation. The Rocq proof compares that
   identity check with the general manager check using separate account
   lookups. It leaves both approval policies unchanged (#62096).
+- RFC `a-slack-guest-speaks-in-the-keepers-chat-queue`: the gate's channel team and a person Keeper's guest turn move to the layer that queues guests; the guest example patch leaves with the patchbay guest jacks; the autonomous turn that continues a guest conversation after the owner answers its ask is listed as an accepted value; a channel grant still admits a guest whose own grant was revoked (#61432).
+- Updated the Slack and Discord guides and Keeper skills with per-Keeper ownership, invitations, interaction setup, files, delivery states and the connector timeline (#61569).
+- Document how one Keeper handles connector turns, writer filters, tool approvals and optional reply reviews. Consolidate the earlier Slack routing proposals (#61821).
+- The Slack setup guide and connector RFC now explain how app-specific OAuth and a one-time DM code both register the same fixed Keeper owner, and how guest invitations differ (#62029).
+- The Slack rollout checklist covers queued requests and approval buttons after the same account reconnects to its original app (#62037).
 
 ### Internal
 
@@ -1923,6 +1843,98 @@
   snapshot removed in #62094. The events that screens follow are the same
   (#62133).
 - The TRPG table and Music Studio workers run the same request loop as the Exact worker (#62146).
+- Index observed models and current bindings once per setup list while preserving selection order (#61468).
+- Share one immutable parse of the embedded model catalog across runtime readers and OCaml domains (#61471).
+- Read and write runtime verification reports with one typed codec across account and setup callers (#61513).
+- Expose `scrollToIndex` on `VirtualListHandle`, migrate all virtual-list callers off DOM transform-matrix parsing, and delete `dashboard/src/lib/vlist-scroll.ts` (#61530).
+- Consolidate duplicated dashboard list keyboard navigation (`listNavDelta`, `shouldIgnoreListShortcut`, `nextNavIndex`) into `dashboard/src/lib/list-keyboard-shortcuts.ts` and `/` search focus handlers into `dashboard/src/lib/shortcut-search.ts` (`useShortcutSearchTarget`, `useShortcutSearchInput`), fixing missing modal dialog guards in `ToolsTab` (#61531).
+- Expose structured `primaryLabel`, `planSummary`, `displayLabel`, and `bottleneckDisplayLabel` fields on `quotas-overview-model` instead of re-parsing formatted display strings in `quotas-overview`, and split `dashboard/src/lib/artifact-html-foundation.ts` into focused theme, SVG contrast, chart synthesis, and preview modules (#61532).
+- Derive runtime config schema categories exhaustively from `Runtime_toml_namespace.t` and share URL-query secret redaction (`Secret_patterns`) and unset display predicates (`Keeper_runtime_setting_registry`) as single sources of truth (#61536).
+- Share typed provider usage-history projections (`Runtime_provider_usage_history_projection` / `Server_provider_usage_history.read_response`) and unify keeper memory health snapshot projection in `Keeper_memory_health_snapshot` across HTTP and GraphQL readers (#61537).
+- Delegate `runtime.toml` `thinking-control-format` validation to `Llm_provider.Capability_vocab`, encode `World_pack` bundles via `World_pack.bundle_to_yojson`, type `Candle_exchange_mcp.tool` instead of string matching, and unify elapsed reset-window classification on `Wire_runtime.is_window_reset_elapsed` across `Wire_runtime`, `Runtime_store`, `Screen_pulse`, and `Cmd_executor` (#61538).
+- Content-address generated `[models.<model_key>]` tables in `Runtime_setup_spec` by model declaration fields alone so multiple accounts sharing a model reuse one table instead of duplicating per account, validating exhaustive field parity (`model_matches_spec` / `same_model_declaration`) and rejecting conflicting model tables (`Model_conflict` / `Model_declared`) (#61540).
+- Parse `[runtime.assignments]` in `Wire_runtime.decode_runtime_config_raw_meta` via `Otoml` instead of a hand-rolled line scanner (#61540).
+- Use the same verified read and write rules for resource conflicts and the running tool planner (#61545).
+- Extract the workspace Wiki GraphQL types, queries (`wikiIndex`, `wikiPages`, `wikiLog`, `wikiLint`, `wikiPage`, `wikiSearch`), `saveWikiPage` mutation, and `WikiPage` Node loader from `lib/graphql_api.ml` into standalone polymorphic `lib/graphql_wiki.{mli,ml}` while preserving byte-for-byte `schema.graphql` parity (#61551).
+- Extract Discord and Slack surface tool runtime handlers (`keeper_surface_{read,post,react,start_thread,slack_session}` and connector replay helpers) from `lib/keeper/keeper_tool_in_process_runtime.ml` into private module `lib/keeper/keeper_tool_surface_runtime.{mli,ml}`, preserving `Keeper_tool_in_process_runtime.mli` unchanged (#61552).
+- Split the 6,087-line `addons/radio/store.py` into 8 focused repository and schema modules (`store_schema.py`, `store_tracks.py`, `store_segments.py`, `store_readings.py`, `store_panel.py`, `store_shifts.py`, `store_newsroom.py`, and slim 685-line `store.py`) while preserving all `RadioStore` methods and module re-exports (#61553).
+- Share one collection of valid duration samples between tool statistics and other latency readers (#61575).
+- Validate a measured duration once before projecting it into tool, time, caller and total statistics (#61578).
+- Reuse a Task window when the selected directories, file cursors and event boundaries still match (#61581).
+- Read approval-wait, Keeper turn and model latency percentiles through the shared measured-sample selector instead of three separate copies (#61581).
+- Consolidate BigInt rational arithmetic helpers (`reduceRational`, `addRational`, `subRational`, `cmpRational`, `absRational`, `floorDiv`, `rationalToNumber`, `rationalToFraction`) in `tools/alphatex/exact-time.mjs` with full negative-divisor and zero-denominator guards, removing duplicated copies from `practice-evaluation.mjs`. (#61588)
+- Export `umpClockMax` from `tools/alphatex/ump-source.mjs` with null-prototype `CLOCK_BY_KIND` lookup and replace `command.slice` / hardcoded clock limits in `tools/alphatex/ump-editor.mjs` with `TIME_COMMAND_MODE` and `umpClockMax(kind)`. (#61588)
+- Replace naive substring rewriting in `scripts/install-radio.py:_render_manifest` with a lexical TOML root-table rewriter and full round-trip verification of untouched root keys. (#61588)
+- Extract the Verification Requests (`Query.verificationRequests`), Skills Catalog (`Query.skills`), and World Memory (`Query.worldMemory`) GraphQL schema types and field resolvers out of `lib/graphql_api.ml` into standalone `lib/graphql_world_memory_and_skills.{mli,ml}` with byte-for-byte `schema.graphql` parity. (#61591)
+- Extract pure constants, types, port/wiring helpers, and stateless gate-builder/port-label UI builders out of `dashboard/src/workspaces/lanes/patchbay-rack.ts` into `dashboard/src/workspaces/lanes/patchbay-rack-helpers.ts`, preserving `PatchbayRack`, `PatchbayRackProps`, and `storageFailureMessage` exports with unit tests. (#61593)
+- Split `addons/radio/air.py` (`6,212 -> 368` lines) into `air_playback.py`, `air_signals.py`, `air_shifts.py`, `air_playout.py`, `air_breaks.py`, `air_live_actions.py`, and `air.py`, preserving full `AirEngine` method parity, `"radio.air"` logger names, module re-exports, and dynamic `air.AIR_TICK_SECONDS` / `air.subprocess.Popen` test patchability. (#61595)
+- Read directory entry types in batches and inspect links and unknown entries through the filesystem capability (#61613).
+- Use the same bounded file lock admission for storage updates and report the actual lock duration after release (#61617).
+- Read storage values and Keeper checkpoints to their measured length and reuse the written descriptor for file versions (#61620).
+- Keep the requested provider and model as the token aggregation key and attach only reported response models and observed request modes to usage traces (#61644).
+- Keep bounded observations in a uniform reservoir and retain the exact maximum across discarded samples (#61660).
+- CI 에서 고른 시험을 25개씩 한 번의 `dune build` 로 돌려요. 묶음이 통과하지 않으면 하나씩 다시 돌려 실패한 시험을 적어요. (#61689)
+- Verify that private Slack registrations survive queue recovery, remain distinct and stay out of public conversations and schedules. The shared route codec ships with #61821 (#61703).
+- Check that background work, model receipts and paused operations omit private Slack registrations while replay keeps the original authority. The shared projections ship with #61821 (#61708).
+- Require compatible recorded material before two timed radio starts can agree under the verified comparison (#61728).
+- Report the expected and observed material for a timed radio disagreement, with one TOML vocabulary for replay and the live observer (#61729).
+- Use one SQLite session and nested transaction policy for all station stores, including unread invitations (#61732).
+- Share one absolute deadline across remote catalog pages, discovery and the requested tool operation (#61765).
+- Reuse compiled tool header paths and look up sibling arguments in one pass (#61766).
+- Apply the same missing, present and duplicate field rules to Keeper tool receipts, retained records and volume observations (#61767).
+- Skip message and lease reads for compact dashboards and report observed lease counts in full views (#61770).
+- Fit dashboard task lines to the available byte budget without re-rendering each preceding row (#61772).
+- Recover workspace membership without enumerating message history or advancing sequence numbers (#61774).
+- Reuse one workspace observation for the dashboard overview, roster and task sections (#61778).
+- Resolve requested message filenames in one directory pass outside the serving fiber (#61799).
+- Compute carried release names and digests once from the bundled package catalog (#61833).
+- Reuse unchanged Lane configuration inputs and track missing or invalid package dependencies (#61835).
+- Codex, Claude Code and the ACP hosts hold their session claim through one
+  module, `Keeper_official_client_claim` (#61844).
+- Keep ordered record and quiz validation stack safe while stopping at the first error (#61904).
+- Use the shared ordered validator for Lane schemas, requests and action records (#61905).
+- Share ordered result traversal across Keeper stores, workspace memory and GraphQL log decoding (#61906).
+- Preserve failing indices while validating runtime bindings and usage windows in a single pass (#61907).
+- Retain bounded machine PCM samples without copying the whole audio history on every update (#61910).
+- Share the rolling byte buffer used by process output capture and machine audio (#61911).
+- Retain bounded dashboard output tails and the original byte counts for each task (#61912).
+- Calculate TRPG projections from one campaign read and bound recovery by the number of supplied entries (#61918).
+- Reuse measured quiz frame sizes only for identical retained bytes and read each stored extent directly (#61920).
+- Reuse verification of unchanged quiz bodies within the same log revision (#61922).
+- **Radio**: `masc-radio-recording` reads titles and credits with functions
+  extracted from Rocq. Handwritten OCaml only gives them the characters with
+  their Unicode properties, the compatibility form (NFKC) of a text and the
+  order of the ids. The protocol stays the same, and so do the answers on real
+  titles (#61985).
+- Classify a failed effect, a lost correction and a fenced provider attempt under one typed review decision (#61987).
+- Exercise Pulse reads with complete Relay results for idle sources and preserve explicit failures (#61992).
+- Read Keeper receipt details and the strict failure diagnosis from one observation per roster row (#61994).
+- Use Rocq’s lifecycle phases and conditions directly in Keeper transitions without copying each event’s state (#62002).
+- Preserve the exact Keeper turn that began after a failure so old and new actions can be distinguished (#62003).
+- Read the first queued Keeper signal without copying or consuming the backlog (#62005).
+- Exercise the selected Keeper and planning fields in Relay and finish scheduled React updates before reading their effects (#62007).
+- Slack regression tests now exercise old tool approval buttons after the owner reconnects to the same app by DM code, including a late response after timeout (#62040).
+- What an autosave of the shared DOS machine may write over, and which game a restart brings back, is decided by rules proved in Rocq (`proofs/dos_saves`). They hold when a write fails and when the server goes down in the middle (#62075).
+- Whether everything a browser command pressed was let go (`inputReadiness`) is decided by rules proved in Rocq (`proofs/browser_input`). The answers are the same as before (#62078).
+- Which Space of the ego browser a worker opens, makes or claims is decided by rules proved in Rocq (`proofs/browser_space`). A Space of the operator is claimed only when the installation named its number, as before (#62089).
+- What the browser worker says of a command that failed (nothing done, partly done, or not known) and whether a task may still be used after its end was asked for are decided by rules proved in Rocq (`proofs/browser_outcome`). The answers are the same as before (#62092).
+- How the operator quiz grades an answer, when it asks for a grade again, and when an objection is taken are decided by rules proved in Rocq (`proofs/quiz_grades`). As before, every answer is graded, waits for its grade, or is shown as failed; an answer whose grade request was not written waits until the next quiz asks for it (#62097).
+- What the server does when a caller asks for an ego browser Space by name is decided by rules proved in Rocq (`proofs/browser_opening`). An installation that the operator started is still never stopped for a caller, and a name still never gets a second controller (#62098).
+- Which record an add-on reads next, and where a new session starts reading, are decided by rules proved in Rocq (`proofs/record_reading`). Reading still ends when everything the operator granted was read, and no file is read twice (#62099).
+- Which save a call to the shared DOS or MSX machine names, whether a new save fits, and what a page of the list shows are decided by rules proved in Rocq (`proofs/machine_saves`). Nothing is deleted or restored without its name, as before (#62108).
+- Which keys the shared MSX machine presses, how it changes the disk in its drive, and when the board hears of a new game are decided by rules proved in Rocq (`proofs/msx_play`). The keys of a call still all go down or none does, and the game from before a disk change is still in the backup (#62110).
+- How one operator quiz goes on is decided by rules proved in Rocq (`proofs/quiz_course`): what is asked of the host next, how a request the author refused is made smaller, and which of the author's questions are asked. A quiz still ends with a question or with the reason why there is none (#62112).
+- Which of the author's questions the operator quiz asks is decided by rules proved in Rocq (`proofs/quiz_questions`). A question with choices can be answered, a question in words says what its answer must state, and every quote stands in a record that was read (#62116).
+- The scores of the operator quiz are counted by rules proved in Rocq (`proofs/quiz_grades`). A missed question still counts as learned only when the first answer on a later day is right (#62123).
+- The rule for whose requests a worker's page answers is proved in `proofs/page_access`, apart from the camera's own rules, so that every worker with a page can ask it (#62129).
+- The server that keeps a Lane worker's replies within `max_reply_bytes` moved from the operator quiz worker to `lib/lane_worker_server`, for the TRPG worker to use too (#62156).
+- Count tool waves in one pass for ordered offsets and index sizes for interleaved calls (#61542).
+- Narrow conflict searches to ordered predecessor candidates while preserving the tool that must settle first (#61543).
+- Balance the work of combining earlier calls when a tool touches many resources (#61544).
+- Skip resource indexes when the claims establish a group of readers or a common writer (#61546).
+- Read each matching list of earlier calls once when a tool repeats a resource key (#61547).
+- Avoid the pairwise claim scan for two calls with many independent writes and reuse covered predecessor lists in either order (#61548).
+- Search ancestor resources only in namespaces occupied by the group and retain the original claims for exact conflict checks (#61549).
 
 ## [0.88.0] - 2026-12-21
 

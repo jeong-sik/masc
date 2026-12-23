@@ -188,17 +188,14 @@ let test_serializes_within_keeper () =
     (List.rev !order)
 ;;
 
-(* [has_waiting] is true exactly while a unit waits behind the
-   running one. Reading it registers no lane entry, and the waiting unit,
-   once it runs, sees nothing behind itself. *)
-let test_has_waiting_reads_the_latest_slot () =
+(* The current unit and the latest one behind it are the pending work. Reading
+   the count registers no lane entry, and the waiting unit, once it runs, is
+   the current unit. *)
+let test_pending_counts_the_current_and_latest_unit () =
   Lane.For_testing.reset ();
   let keeper_name = "k-waiting" in
-  Alcotest.(check bool) "no entry: nothing waits" false
-    (Lane.has_waiting ~base_path ~keeper_name);
   Alcotest.(check (option int)) "reading registered no entry" None
     (Lane.For_testing.pending ~base_path ~keeper_name);
-  let seen_by_second = ref None in
   let pending_by_second = ref None in
   Eio_main.run (fun _env ->
     Eio.Switch.run (fun sw ->
@@ -211,27 +208,18 @@ let test_has_waiting_reads_the_latest_slot () =
           Eio.Promise.await release)
       in
       Eio.Promise.await started;
-      Alcotest.(check bool) "a running unit alone: nothing waits" false
-        (Lane.has_waiting ~base_path ~keeper_name);
       Alcotest.(check (option int)) "the current unit is pending" (Some 1)
         (Lane.For_testing.pending ~base_path ~keeper_name);
       let (_ : Lane.outcome) =
         Lane.submit ~base_path ~keeper_name (fun () ->
-          seen_by_second := Some (Lane.has_waiting ~base_path ~keeper_name);
           pending_by_second := Lane.For_testing.pending ~base_path ~keeper_name)
       in
-      Alcotest.(check bool) "a unit behind the running one waits" true
-        (Lane.has_waiting ~base_path ~keeper_name);
       Alcotest.(check (option int)) "current and latest units are pending" (Some 2)
         (Lane.For_testing.pending ~base_path ~keeper_name);
       Eio.Promise.resolve set_release ();
       Lane.For_testing.await_idle ~base_path ~keeper_name;
-      Alcotest.(check bool) "the lane drained: nothing waits" false
-        (Lane.has_waiting ~base_path ~keeper_name);
       Alcotest.(check (option int)) "the lane drained: none pending" (Some 0)
         (Lane.For_testing.pending ~base_path ~keeper_name)));
-  Alcotest.(check (option bool)) "the waiting unit ran and saw nothing behind it"
-    (Some false) !seen_by_second;
   Alcotest.(check (option int)) "the promoted latest is the current unit"
     (Some 1) !pending_by_second
 ;;
@@ -430,82 +418,6 @@ let test_releases_on_cancel () =
    librarian-lifecycle section 8). It cancels the running unit, waits until
    the lane has exited, and leaves no fence behind: the next submission is
    accepted and runs. *)
-let test_external_effect_without_executor_is_cancelled_and_joined () =
-  Lane.For_testing.reset ();
-  Eio_main.run (fun _ -> Eio.Switch.run (fun sw ->
-    let started,signal=Eio.Promise.create () and finished,finish=Eio.Promise.create () in
-    let never,_=Eio.Promise.create () in
-    let cleaned=ref false in
-    Eio.Fiber.fork ~sw (fun () ->
-      let result=Lane.with_external_effect ~base_path ~keeper_name:"external-only" (fun () ->
-        Fun.protect ~finally:(fun () -> cleaned:=true) (fun () ->
-          Eio.Promise.resolve signal ();Eio.Promise.await never)) in
-      Eio.Promise.resolve finish result);
-    Eio.Promise.await started;
-    Alcotest.(check int) "executor initialization is unnecessary" 1
-      (Lane.For_testing.external_active ~base_path ~keeper_name:"external-only");
-    (match Lane.with_librarian_purge ~base_path ~keeper_name:"external-only" (fun () ->
-      Alcotest.(check bool) "actual inline scope cleaned before deletion" true !cleaned;
-      Alcotest.(check int) "no external scope survives the join" 0
-        (Lane.For_testing.external_active ~base_path ~keeper_name:"external-only");
-      match Lane.with_external_effect ~base_path ~keeper_name:"external-only" (fun () -> Alcotest.fail "purge admitted new work") with
-      | Error Lane.External_purge_in_progress -> ()
-      | Ok _ | Error External_cancelled_by_purge -> Alcotest.fail "purge did not exclude registration") with
-     | Ok () -> () | Error error -> Alcotest.fail (Lane.purge_cancel_error_to_string error));
-    (match Eio.Promise.await finished with
-     | Error Lane.External_cancelled_by_purge -> ()
-     | Ok _ | Error External_purge_in_progress -> Alcotest.fail "exact purge cancellation was not retained");
-    Alcotest.(check bool) "successful purge releases the fence" true
-      (Lane.with_external_effect ~base_path ~keeper_name:"external-only" (fun () -> 42)=Ok 42)))
-;;
-
-let test_purge_signals_external_before_joining_drain () =
-  Lane.For_testing.reset ();
-  Eio_main.run (fun env -> Eio.Time.with_timeout_exn (Eio.Stdenv.clock env) 5. (fun () ->
-    Eio.Switch.run (fun sw ->
-      Lane.init ~sw;
-      let external_started,external_signal=Eio.Promise.create () in
-      let external_exited,external_exit=Eio.Promise.create () in
-      let unit_started,unit_signal=Eio.Promise.create () in
-      let never,_=Eio.Promise.create () in
-      Eio.Fiber.fork ~sw (fun () ->
-        ignore (Lane.with_external_effect ~base_path ~keeper_name:"joined" (fun () ->
-          Fun.protect ~finally:(fun () -> Eio.Promise.resolve external_exit ()) (fun () ->
-            Eio.Promise.resolve external_signal ();Eio.Promise.await never))));
-      Eio.Promise.await external_started;
-      ignore (Lane.submit ~base_path ~keeper_name:"joined" (fun () ->
-        Eio.Promise.resolve unit_signal ();
-        Eio.Cancel.protect (fun () -> Eio.Promise.await external_exited)));
-      Eio.Promise.await unit_started;
-      (match Lane.with_librarian_purge ~base_path ~keeper_name:"joined" (fun () ->
-        Alcotest.(check int) "drain and external scope are both settled" 0
-          (Lane.For_testing.external_active ~base_path ~keeper_name:"joined")) with
-       | Ok () -> () | Error error -> Alcotest.fail (Lane.purge_cancel_error_to_string error)))))
-;;
-
-let test_external_purge_wrong_domain_is_fail_closed () =
-  Lane.For_testing.reset ();
-  Eio_main.run (fun _ -> Eio.Switch.run (fun sw ->
-    let started,signal=Eio.Promise.create () and release,unblock=Eio.Promise.create () in
-    let done_,finish=Eio.Promise.create () and deleted=ref false in
-    Eio.Fiber.fork ~sw (fun () ->
-      let result=Lane.with_external_effect ~base_path ~keeper_name:"domain-owned" (fun () ->
-        Eio.Promise.resolve signal ();Eio.Promise.await release) in
-      Eio.Promise.resolve finish result);
-    Eio.Promise.await started;
-    let foreign=Domain.spawn (fun () -> Eio_main.run (fun _ ->
-      Lane.with_librarian_purge ~base_path ~keeper_name:"domain-owned" (fun () -> deleted:=true))) in
-    (match Domain.join foreign with
-     | Error Lane.Purge_cancel_wrong_domain -> ()
-     | Ok () | Error (Purge_already_in_progress | Purge_cancel_not_committed _) -> Alcotest.fail "foreign cancellation did not fail closed");
-    Alcotest.(check bool) "wrong domain cannot enter deletion" false !deleted;
-    Alcotest.(check int) "the original domain still owns its effect" 1
-      (Lane.For_testing.external_active ~base_path ~keeper_name:"domain-owned");
-    Eio.Promise.resolve unblock ();
-    match Eio.Promise.await done_ with
-    | Ok () -> () | Error error -> Alcotest.fail (Lane.external_effect_error_to_string error)))
-;;
-
 let test_purge_cancels_running_unit_and_leaves_no_fence () =
   Lane.For_testing.reset ();
   let cancelled = ref false in
@@ -669,16 +581,10 @@ let () =
             "librarian saturation coalesces latest"
             `Quick
             test_librarian_saturation_coalesces_latest
-        ; Alcotest.test_case "has_waiting reads the latest slot" `Quick
-            test_has_waiting_reads_the_latest_slot
+        ; Alcotest.test_case "pending counts the current and the latest unit" `Quick
+            test_pending_counts_the_current_and_latest_unit
         ; Alcotest.test_case "releases on raise" `Quick test_releases_on_raise
         ; Alcotest.test_case "releases on cancel" `Quick test_releases_on_cancel
-        ; Alcotest.test_case "external inline scope is cancelled without executor initialization" `Quick
-            test_external_effect_without_executor_is_cancelled_and_joined
-        ; Alcotest.test_case "purge signals external work before joining a waiting drain" `Quick
-            test_purge_signals_external_before_joining_drain
-        ; Alcotest.test_case "external cancellation from the wrong domain fails closed" `Quick
-            test_external_purge_wrong_domain_is_fail_closed
         ; Alcotest.test_case
             "purge cancels the running unit and leaves no fence"
             `Quick

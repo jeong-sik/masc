@@ -285,7 +285,7 @@ type KeeperRosterPage {
 ```
 
 - `KeeperRosterRow` 의 세 멤버는 그대로 `observation` 이 된다. 목록과 `node(id:)` 가 같은 `Keeper` 레코드를 준다. 감싸는 타입을 두는 까닭은 §4 의 마지막 대안에 있다.
-- `keepers` 를 제자리에서 `[Keeper!]!` 로 바꾸지 않는다. TUI(`keepers_roster_graphql_query.ml`)와 Dashboard(`keepers-api.ts`, `pulse-data.ts`, `keeper-roster-names.ts`)의 query 가 `... on KeeperRosterReady` 로 이 필드를 고르기 때문이다. §3.6 의 순서를 따른다.
+- `keepers` 를 제자리에서 `[Keeper!]!` 로 바꾸지 않는다. 이 필드를 고르던 옛 query 가 깨지기 때문이다. §3.6 의 순서를 따른다. TUI(`keepers_roster_graphql_query.ml`)와 Dashboard(`keepers-api.ts`, `pulse-data.ts`, `keeper-roster-names.ts`)는 새 필드 `members` 를 읽는다. 남은 일은 `keepers` 를 지우는 것이다.
 - 행은 서버의 타입 있는 레코드에서 나온다. REST JSON 과 GraphQL 이 그 레코드를 읽는다. `roster_row_of_json` 은 지운다. 모르는 값은 기본값이 아니라 `KeeperRosterUnreadable` 이나 오류다.
 - 권한은 `keepers` 와 같다(`CanBroadcast`). 진행 중인 턴은 위 결정대로 `reads_keeper` 를 따로 받는다.
 - `chatControlToken` 은 §6 의 1번이다.

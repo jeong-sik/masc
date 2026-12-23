@@ -6022,7 +6022,7 @@ let send_async ~clock browser router ~meth ~path ?(headers = []) ?(body = "") ()
    - D4: GET /health?full=1 requires Admin session (401 anon, 403 Worker/PAT/Player);
          invalid bearer on GET /health yields 401 (no anonymous fallback);
          host-affecting routes (connector/bind, lane-addons/attach, repositories DELETE,
-         msx/load, logs/stream, setup/host-accounts/login) deny Worker and Admin PAT with 403;
+         logs/stream, setup/host-accounts/login) deny Worker and Admin PAT with 403;
          #55931 Person Keeper private reads/writes deny Admin (403) and admit Owner, while
          sandbox telemetry admits both Admin and Owner and denies unrelated Worker (403). *)
 let unified_rbac_d1_d2_d3_d4_matrix () =
@@ -6412,7 +6412,6 @@ let unified_rbac_d1_d2_d3_d4_matrix () =
             [ "POST", "/api/v1/gate/connector/bind"
             ; "POST", "/api/v1/lane-addons/attach"
             ; "DELETE", "/api/v1/repositories/repo-1"
-            ; "POST", "/api/v1/msx/load"
             ; "GET", "/api/v1/dashboard/logs/stream"
             ; "POST", "/api/v1/setup/host-accounts/login"
             ];

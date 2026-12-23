@@ -2,7 +2,6 @@ type t = { msx_enabled : bool; dos_enabled : bool }
 [@@deriving show, eq]
 type activity = Enabled | Disabled | Unobserved
 let default = { msx_enabled = true; dos_enabled = true }
-let activity_to_wire = function Enabled -> "on" | Disabled -> "off" | Unobserved -> "unobserved"
 open Result.Syntax
 let table ~path ~keys = function
   | None -> Ok []

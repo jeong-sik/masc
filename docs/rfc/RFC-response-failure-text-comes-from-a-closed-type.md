@@ -17,7 +17,7 @@ related: ["0106", "0126", "0518", "typed-route-auth"]
 - 먼저 있는 변경:
   - #51902 가 ingress 의 500 을 `Http_error_body` 의 고정 문구로 바꾸고 예외는 `Log.Http.error` 로 남긴다.
   - 열린 PR #52174 가 workspace route 의 Git 읽기 실패를 같은 식으로 고친다.
-  - 로컬 커밋 `10d9b799ab37`(올리지 않음)이 #51908 의 REST 인증 거절을 고친다. `/mcp` 거절은 고치지 않는다(§6 의 L2a).
+  - 로컬 커밋 `10d9b799ab37`(올리지 않음)이 #51908 의 REST 인증 거절을 고친다. `/mcp` 거절은 고치지 않는다(§5 의 L2a).
 - 먼저 있는 결정:
   - RFC-0106: `Eio.Cancel.Cancelled` 는 switch 경계까지 가야 한다.
   - 헌법 `build_and_ci`: 기능 고장과 연결되지 않는 검사를 만들지 않는다. 실제 API·프로토콜·보안·자원 경계의 권위 있는 제한값만 검사한다.
@@ -26,7 +26,7 @@ related: ["0106", "0126", "0518", "typed-route-auth"]
 
 ## 0. 요약
 
-route 의 catch-all 이 `Printexc.to_string exn` 을 응답에 싣는다. 예외 글에는 서버의 파일 경로와 OS 오류가 들어갈 수 있다. 같은 원인을 이슈와 PR 다섯 개가 자리마다 따로 다뤘다(§1.1). 그 뒤에도 확인한 자리만 16곳(9개 파일)이 남았다. 예외 글 14곳과, 인증 거절이 저장소 오류 글을 싣는 2곳이다(부록 A).
+route 의 catch-all 이 `Printexc.to_string exn` 을 응답에 싣는다. 예외 글에는 서버의 파일 경로와 OS 오류가 들어갈 수 있다. 같은 원인을 이슈와 PR 다섯 개가 자리마다 따로 다뤘다(§1.1). 그 뒤에도 확인한 자리만 14곳(8개 파일)이 남았다. 예외 글 12곳과, 인증 거절이 저장소 오류 글을 싣는 2곳이다(부록 A).
 
 자리마다 고치면 다시 생긴다. 응답을 만드는 함수가 `string` 과 `Yojson.Safe.t` 를 받고, 예외를 글로 바꾸는 식은 한 줄이라서다.
 
@@ -36,7 +36,7 @@ route 의 catch-all 이 `Printexc.to_string exn` 을 응답에 싣는다. 예외
 2. 서버 안에서 난 실패의 진단은 로그로만 보내고, 응답에는 그 로그 줄을 찾는 `incident_id` 를 싣는다(R2).
 3. 예외는 글로 꺼낼 수 없는 `Diagnostic.t` 로만 응답 경로에 들어간다. `private_failure` 를 일반화한 `Server_refusal.Private` 만 그 값을 읽는다(§3).
 4. 운영자 진단 화면(C)에 예외 글을 둘지는 운영자가 정한다(§4).
-5. 남은 자리는 L1~L4 층으로 고치고, L4 가 typed tree 로 새 자리를 잡는다(§6).
+5. 남은 자리는 L1~L4 층으로 고치고, L4 가 typed tree 로 새 자리를 잡는다(§5).
 
 ## 1. 사건
 
@@ -58,14 +58,14 @@ route 의 catch-all 이 `Printexc.to_string exn` 을 응답에 싣는다. 예외
 
 | 묶음 | 뜻 | 자리 |
 |---|---|---|
-| A1 | 오류 응답(4xx·5xx·JSON-RPC error)이나 실패 항목에 예외 글이 실린다. 직접 읽어 확인했다 | 14곳, 7개 파일 |
+| A1 | 오류 응답(4xx·5xx·JSON-RPC error)이나 실패 항목에 예외 글이 실린다. 직접 읽어 확인했다 | 12곳, 6개 파일 |
 | A2 | 인증 거절이 저장소 오류 글(`masc_error_to_string`)을 싣는다. 직접 읽어 확인했다 | 2곳, 2개 파일 |
 | B | 타입이 정해진 실패 값이 예외 글을 `string` 필드로 담는다. 응답까지 끝까지 따라가지 못했다 | 21곳, 3개 파일 |
 | C | 운영자 진단 화면의 필드(`last_error` 등)가 예외 글을 보여 준다 | 18곳, 15개 파일 |
 | D | 본문은 고정 문구지만 예외 글이 로그에도 남지 않는다 | 1곳 |
 | 미확인 | `Error (Printexc.to_string exn)` 이 응답에 닿는지 따라가지 못했다 | 6곳, 5개 파일 |
 
-A1 의 일곱 파일 가운데 넷은 #51903 의 목록에 없었다(`server_routes_http_dashboard_handlers.ml`, `server_routes_http_keeper_control.ml`, `server_mcp_transport_http.ml`, `server_routes_http_routes_msx.ml`). 그 가운데 `/api/v1/keepers/turns` 는 `Public_read` 라 기본 설정에서 인증 없이 열린다.
+A1 의 여섯 파일 가운데 셋은 #51903 의 목록에 없었다(`server_routes_http_dashboard_handlers.ml`, `server_routes_http_keeper_control.ml`, `server_mcp_transport_http.ml`). 그 가운데 `/api/v1/keepers/turns` 는 `Public_read` 라 기본 설정에서 인증 없이 열린다.
 
 A2 는 `Printexc.to_string` 이 아니라 아래 층이 돌려준 오류 글이다. REST 거절은 #51908 이다. `/mcp` 거절도 같은 글을 401 JSON-RPC `error.message` 로 싣는다. 둘 다 bearer 를 실은 요청이 저장소 읽기에 실패할 때 경로가 나간다.
 
@@ -92,7 +92,7 @@ A2 는 `Printexc.to_string` 이 아니라 아래 층이 돌려준 오류 글이�
 
 - 예외는 `Diagnostic.t` 로만 응답 경로에 들어간다. `Diagnostic.t` 에는 글로 꺼내는 함수가 없다.
 - 실패 응답은 route 의 닫힌 실패 타입과 `Diagnostic.t` 를 받는 `Server_refusal.Private` 로 만든다.
-- 남는 탈출구는 `Printexc.to_string` 을 직접 불러 아무 `string` 자리에 넣는 것이다. L4 검사가 이 흐름을 잡는다(§6).
+- 남는 탈출구는 `Printexc.to_string` 을 직접 불러 아무 `string` 자리에 넣는 것이다. L4 검사가 이 흐름을 잡는다(§5).
 
 ### 3.2 `.mli` 초안
 
@@ -186,7 +186,7 @@ module Turns_refusal = Server_refusal.Private (Turns_failure)
 | 응답 | 모양 |
 |---|---|
 | HTTP 4xx·5xx 본문 | `Private.respond`. 본문 `{"error", "code", "incident_id"}` |
-| HTTP 2xx 안의 실패 항목(link preview 의 `errors`, msx receipt 의 `message`) | 항목마다 `{"code", "incident_id"}`. 진단은 `Private.record` 로 로그에 남긴다 |
+| HTTP 2xx 안의 실패 항목(link preview 의 `errors`) | 항목마다 `{"code", "incident_id"}`. 진단은 `Private.record` 로 로그에 남긴다 |
 | JSON-RPC `error` | `message` 는 `F.sentence`, `data` 에 `{"code", "incident_id"}`. `code` 숫자는 지금의 `Mcp_error_code` 를 그대로 쓴다 |
 | SSE 실패 이벤트 | 이벤트의 글은 `F.sentence`, `code`·`incident_id` 필드를 더한다 |
 | 저장되는 실패 기록(receipt, operation) | 닫힌 사유와 `incident_id` 만 저장한다. 진단은 저장하지 않는다 |
@@ -208,25 +208,7 @@ C 는 dashboard projection 이 실패를 보여 주는 필드다(`snapshot_error
 
 결정 전까지 L2·L3 은 C 자리를 바꾸지 않는다.
 
-## 5. `msx.ml:446` 의 Cancelled
-
-`server_routes_http_routes_msx.ml:446` 은 MSX checkpoint worker 에서 `Eio.Cancel.Cancelled _ as exn` 을 잡아 `Checkpoint_receipt.Unknown (Printexc.to_string exn)` 으로 바꾼다. 다시 던지지 않는다. :447 은 다른 예외를 같은 값으로 바꾼다.
-
-지금 코드에서 읽은 사실:
-
-- 이 `try` 는 `Eio.Cancel.protect` 안에 있다(:432). 그래서 HTTP 호출자의 문맥이 취소돼도 이 갈래에 닿지 않는다. 닿는 것은 worker 안쪽 하위 문맥에서 난 `Cancelled` 다. `Cancel_safe.is_internal_race_cancel` 이 같은 경우를 「하위 문맥에서 온 취소」로 판정한다.
-- 바로 뒤의 `Checkpoint_receipt.settle` 도 같은 `protect` 안에서 돈다. 취소된 문맥에서 저장이 다시 끊기지는 않는다.
-- 이 갈래에 실제로 닿는 경로는 확인하지 않았다.
-
-정하는 것:
-
-1. 두 갈래 모두 receipt 에 `Unknown` 을 닫힌 사유로 남긴다. `Worker_cancelled` 와 `Worker_raised` 다. 예외 글은 `Private.record` 로 로그에만 남긴다.
-2. `Cancelled` 갈래는 receipt 를 정리한 뒤 같은 backtrace 로 다시 던진다(RFC-0106). 정리를 먼저 하는 이유는 receipt 가 `pending` 으로 남지 않게 하려는 것이다. 지금 주석(「HTTP 호출자가 기다림을 멈춰도 worker 가 발행한다」)이 지키려는 것이 이것이다.
-3. 다시 던진 `Cancelled` 는 `Executor_pool_ref.submit_strict` 에서 `Work_failed` 로 돌아온다. 그 응답은 §3.4 의 고정 문장 500 이다. 지금은 `strict_submit_error_to_string failure` 를 그대로 싣는다(:469).
-
-확인: worker 가 `Eio.Fiber.first` 의 진 쪽 하위 문맥에서 `Cancelled` 를 내는 시험을 L2c 에 둔다. receipt 는 `Unknown Worker_cancelled` 로 정리되고, 본문에는 예외 글이 없다. 그 경로를 시험으로 만들 수 없으면 `Cancelled` 갈래를 지우고 `Cancel_safe.protect` 로 바꾼다.
-
-## 6. 층
+## 5. 층
 
 L0 이 Draft 인 동안 L1 부터 같은 native stack 으로 묶는다(헌법 `work_unit`).
 
@@ -236,9 +218,9 @@ L0 이 Draft 인 동안 L1 부터 같은 native stack 으로 묶는다(헌법 `w
 | L1 | `Server_refusal` 에 `Diagnostic`·`Sentence`·`Incident_id`·`Failure`·`Private` 를 더한다. `keeper_memory_history_resolution.ml` 의 `private_failure` 를 이 모듈로 옮긴다 | 경로가 든 `Sys_error` 로 만든 `Diagnostic.t` 를 넘긴 응답에 그 경로가 없고 `code`·`incident_id` 가 있다. 로그 한 줄에 같은 `incident_id` 와 경로가 있다. 옮긴 route 의 응답 모양은 그대로다 |
 | L2a | A2: 인증 거절. 첫 커밋은 `10d9b799ab37` 이고, 분류를 `Server_refusal` 로 옮겨 `/mcp` 도 같이 쓴다(아래 「L2a」) | bearer 를 실은 요청이 저장소 읽기에 실패하면 REST 503 본문과 `/mcp` 401 `error.message` 에 경로가 없다. 거절 로그 줄 하나에 같은 `incident_id` 와 원문이 있다. 상태 코드와 `auth_error_code` 는 그대로다. 고치기 전 코드에서는 `/mcp` 시험이 실패한다 |
 | L2b | A1: `routes_activity`(4곳), `dashboard_http_keeper_api_post`(1곳), `dashboard_handlers`(1곳), `keeper_control`(1곳) | route 마다 예외를 내는 입력을 넣는다. 본문에 예외 글이 없고 정한 상태·`code` 가 온다. 고치기 전 코드에서는 같은 시험이 실패한다 |
-| L2c | A1·D: `link_preview`(3곳, `Preview_error of string` 을 닫힌 사유로), `mcp_transport_http`(2곳), `routes_msx`(2곳, §5), `oauth_http`(1곳, 로그만 더한다) | L2b 와 같다. link preview 는 cache 에 저장된 실패 항목에도 예외 글이 없다. MCP 는 JSON-RPC `error.data.incident_id` 와 로그 한 줄이 짝이 된다. oauth 는 본문이 그대로이고 로그에 예외 글이 남는다 |
+| L2c | A1·D: `link_preview`(3곳, `Preview_error of string` 을 닫힌 사유로), `mcp_transport_http`(2곳), `oauth_http`(1곳, 로그만 더한다) | L2b 와 같다. link preview 는 cache 에 저장된 실패 항목에도 예외 글이 없다. MCP 는 JSON-RPC `error.data.incident_id` 와 로그 한 줄이 짝이 된다. oauth 는 본문이 그대로이고 로그에 예외 글이 남는다 |
 | L3 | B: `Keeper_request_failure.Raised.exn`, `skill_editor` 의 `Write_failed`·`Source_root_create_failed`·`Recovery_operation_failed`·`Package_directory_remove_failed`, `dashboard_dev_token` 의 `detail`. 미확인 6곳을 먼저 끝까지 따라가 A·B·로그로 다시 나눈다 | 묶음마다 응답과 저장된 기록에 예외 글이 없다. 저장 모양은 hard cut 이다(헌법 `legacy_residue`) |
-| L4 | typed-tree 검사(아래) | L3 head 에서 위반 0. `origin/main` 에 돌리면 A1 가운데 함수 안에서 응답 함수에 닿는 9곳(`routes_activity` 4, `keeper_api_post` 1, `dashboard_handlers` 1, `keeper_control` 1, `mcp_transport_http` 2)을 찾는다. A1 의 나머지 5곳과 A2 는 아래 4 의 흐름이라 찾지 못하는 것이 맞다 |
+| L4 | typed-tree 검사(아래) | L3 head 에서 위반 0. `origin/main` 에 돌리면 A1 가운데 함수 안에서 응답 함수에 닿는 9곳(`routes_activity` 4, `keeper_api_post` 1, `dashboard_handlers` 1, `keeper_control` 1, `mcp_transport_http` 2)을 찾는다. A1 의 나머지 3곳과 A2 는 아래 4 의 흐름이라 찾지 못하는 것이 맞다 |
 | L5 | §4 에서 안 2 를 고르면 C 를 고친다 | C 필드에 예외 글이 없고 `incident_id` 가 로그와 짝이 된다 |
 
 ### L2a: 인증 거절 (#51908 과 `/mcp`)
@@ -270,7 +252,7 @@ L0 이 Draft 인 동안 L1 부터 같은 native stack 으로 묶는다(헌법 `w
 2. 이 커밋을 L2a 의 첫 커밋으로 쓴다. L1 위로 다시 올린 뒤 같은 층에서 셋을 더한다.
    - `auth_refusal_text` 를 `Server_refusal` 로 옮기고 `.mli` 에 낸다. `server_error : string option` 은 `Diagnostic.t option` 이 된다.
    - `auth_failure_of_masc_error` 가 같은 분류를 쓴다. `auth_failure.message` 는 분류의 문장이 되고, 원문은 `Diagnostic.t` 로 `record_mcp_auth_reject` 의 로그 줄에만 간다.
-   - REST 와 `/mcp` 의 거절 로그 줄에 `incident_id` 를 남긴다. REST 본문에도 싣는다. JSON-RPC 쪽은 §8 의 4 를 따른다.
+   - REST 와 `/mcp` 의 거절 로그 줄에 `incident_id` 를 남긴다. REST 본문에도 싣는다. JSON-RPC 쪽은 §7 의 4 를 따른다.
 3. L2a 를 L2b 보다 먼저 두는 이유: A2 는 bearer 하나로 닿고, 고칠 커밋이 이미 있다.
 
 ### L4 검사와 RFC-0106 P3
@@ -289,11 +271,11 @@ L0 이 Draft 인 동안 L1 부터 같은 native stack 으로 묶는다(헌법 `w
    - 응답 함수는 해석된 경로로 선언한다. 바탕은 `Http_server_eio.Response` 의 함수, `Server_sse_response.send`, `Server_refusal.json`, `Server_mcp_transport_http_respond.respond_mcp_error`, `Keeper_chat_events.publish` 다.
    - 인자를 응답 함수에 넘기는 함수도 응답 함수로 친다. 이 요약은 더 늘지 않을 때까지 넓힌다. `Server_auth.respond_json_value_with_cors`, 지역 함수 `bad_request`(`routes_activity.ml:477`), `stream_post_sse_json` → `send_post_sse` → `Server_sse_response.send`(`mcp_transport_http.ml:175`)가 여기에 든다.
 3. 위반 0 을 기준으로 한다. 기준선 파일도, 예외 개수 예산도 두지 않는다. 그래서 #40298 이 지운 「예외 허용 개수 예산」과 모양이 다르다. 로그 인자와 서버 안 상태의 `Printexc.to_string` 은 응답 함수에 닿지 않으니 위반이 아니다.
-4. 이 검사는 값이 함수 밖으로 나가는 흐름을 보지 못한다. 함수의 반환값이나 생성자에 담겨 다른 함수의 응답 함수에 닿는 흐름이다. A1 의 `link_preview` 3곳과 `msx` 2곳, A2, B 전부, 아래 층의 `Error detail` 이 그렇다. 이 흐름은 L2a·L2c·L3 이 생성자를 닫힌 사유로 바꿔 닫는다.
+4. 이 검사는 값이 함수 밖으로 나가는 흐름을 보지 못한다. 함수의 반환값이나 생성자에 담겨 다른 함수의 응답 함수에 닿는 흐름이다. A1 의 `link_preview` 3곳, A2, B 전부, 아래 층의 `Error detail` 이 그렇다. 이 흐름은 L2a·L2c·L3 이 생성자를 닫힌 사유로 바꿔 닫는다.
 
-어디서 돌릴지는 운영자가 정한다(§8 의 2).
+어디서 돌릴지는 운영자가 정한다(§7 의 2).
 
-## 7. 하지 않는 것
+## 6. 하지 않는 것
 
 - `lib/server`·`lib/dashboard` 밖의 `Printexc.to_string`(1,089곳, 448개 파일). 도구 결과(`Tool_result`)에 실리는 예외 글이 여기에 있다. 이 RFC 의 `Diagnostic` 을 쓸 수 있지만 따로 다룬다.
 - `Server_refusal.json` 의 문장 인자를 `Sentence.t` 로 바꾸는 일(60곳, 18개 파일). 검증 문장은 요청 값을 담아 R3 에 맞는다. 바꾸는 이득이 이 RFC 의 문제와 다르다.
@@ -302,7 +284,7 @@ L0 이 Draft 인 동안 L1 부터 같은 native stack 으로 묶는다(헌법 `w
 - workspace route. #52174 가 다룬다.
 - 예외 글을 지우거나 가리는 장치(R5).
 
-## 8. 운영자가 정할 것
+## 7. 운영자가 정할 것
 
 1. **C 를 허용하나.** §4 의 안 1·안 2. 결정 전까지 C 는 바뀌지 않는다.
 2. **L4 검사를 어디서 돌리나.** 헌법은 보안 경계의 검사를 허용한다. #40298 은 bulk source-style lint 를 release gate 에서 뺐다. L4 는 흐름을 증명하는 범주라 source-style lint 와 다르다. 다만 gate 로 둘지는 운영자 결정이다.
@@ -313,11 +295,11 @@ L0 이 Draft 인 동안 L1 부터 같은 native stack 으로 묶는다(헌법 `w
 
 ## 부록 A. 자리 표
 
-셈: `rg -n 'Printexc.to_string' lib/server lib/dashboard` 는 266곳(101개 파일)이다(`807a5e46ab99`). A1·B·C·D·미확인 표가 그 가운데 60곳이다. A2 의 2곳은 `masc_error_to_string` 자리라 이 셈 밖이다. `server_routes_http_routes_workspace.ml` 의 8곳은 #52174 가 다루는 파일이라 표에 넣지 않았다. 나머지 198곳은 로그 호출의 인자이거나 서버 안 상태(시작 인계, bootstrap, gateway)다. 줄마다 끝까지 따라가지 않았고, 근처에 응답을 만드는 코드가 없는 것을 보고 나눴다.
+셈: `rg -n 'Printexc.to_string' lib/server lib/dashboard` 는 266곳(101개 파일)이다(`807a5e46ab99`). A1·B·C·D·미확인 표가 그 가운데 58곳이다. A2 의 2곳은 `masc_error_to_string` 자리라 이 셈 밖이다. `server_routes_http_routes_workspace.ml` 의 8곳은 #52174 가 다루는 파일이라 표에 넣지 않았다. 나머지는 로그 호출의 인자이거나 서버 안 상태(시작 인계, bootstrap, gateway)다. 줄마다 끝까지 따라가지 않았고, 근처에 응답을 만드는 코드가 없는 것을 보고 나눴다.
 
 인증은 `Route_access` 의 종류다. 「확인 못함」은 route 등록까지 따라가지 못한 것이다.
 
-### A1. 오류 응답이나 실패 항목에 예외 글이 실린다 (14곳, 7개 파일)
+### A1. 오류 응답이나 실패 항목에 예외 글이 실린다 (12곳, 6개 파일)
 
 | 파일:줄 | route | 인증 | 응답 |
 |---|---|---|---|
@@ -333,8 +315,6 @@ L0 이 Draft 인 동안 L1 부터 같은 native stack 으로 묶는다(헌법 `w
 | `lib/server/server_routes_http_keeper_control.ml:155` | `GET /api/v1/keepers/turns` | `Public_read` | 500 `{error: "keeper name census failed: <예외>"}` |
 | `lib/server/server_mcp_transport_http.ml:705` | `POST /mcp`, 응답을 SSE 로 보내는 중 | `Self_authenticated Mcp_transport` | SSE 의 JSON-RPC error `Internal error: <예외>`. 이 갈래는 로그를 남기지 않는다 |
 | `lib/server/server_mcp_transport_http.ml:716` | `POST /mcp` | 같음 | JSON-RPC error `Internal error: <예외>`. 로그 없음 |
-| `lib/server/server_routes_http_routes_msx.ml:446` | `POST /api/v1/msx/save`, `/api/v1/msx/restore`(`operation_id` 가 있을 때) | `Tool` | 200 receipt `message`(:369). 저장된 receipt 를 `POST /api/v1/msx/checkpoint-operation`(`Read_auth`)이 다시 읽는다 |
-| `lib/server/server_routes_http_routes_msx.ml:447` | 같음 | 같음 | 같음 |
 
 ### A2. 인증 거절이 저장소 오류 글을 싣는다 (2곳, 2개 파일)
 

@@ -381,6 +381,12 @@ describe('proseHoldsSecret', () => {
     '{"password":12345678}',
     '{"credentials":{"user":"a","pin":"hunter2"}}',
     "{'password':'hunter2'} 를 보내요",
+    '"mysql --password=hunter2 -e ..." 를 돌립니다',
+    'mysql --password hunter2 를 돌립니다',
+    '{"_password":"hunter2"}',
+    '{"2fa_secret":"JBSWY3DP"}',
+    '[x] {\\\\\\"password\\\\\\":\\\\\\"hunter2\\\\\\"}',
+    'Run Execute on AUTH="Bearer abcdef123456" ./call.sh?',
   ])('finds the one in %j', (text) => {
     expect(proseHoldsSecret(text)).toBe(true)
   })
@@ -391,6 +397,7 @@ describe('proseHoldsSecret', () => {
     '{channel} 값이 채워지지 않은 채 보내려 합니다.',
     'path=/a/b keep=1 token_count=3 인 명령이에요.',
     '비밀번호 password 를 묻는 글이에요.',
+    'Run Execute on curl -H "Authorization: [REDACTED]" --password [REDACTED]?',
   ])('finds none in %j', (text) => {
     expect(proseHoldsSecret(text)).toBe(false)
   })

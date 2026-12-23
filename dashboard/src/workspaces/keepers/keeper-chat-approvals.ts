@@ -228,14 +228,15 @@ function WaitedFor({ askedAt }: { readonly askedAt: number }) {
   return html`<span className="kp-waiting-age">${formatDuration(Math.max(0, nowSecondsSignal.value - askedAt))}째 대기</span>`
 }
 
-/** A sentence about the request. The server redacts what it says of a held tool call, but not what the Auto Judge
- *  wrote, so a note of the judge that holds a secret is hidden whole until the operator asks for it. */
-function Note({ text, mayHoldSecret }: { readonly text: string; readonly mayHoldSecret: boolean }) {
-  const [hidden, setHidden] = useState(() => mayHoldSecret && proseHoldsSecret(text))
+/** A sentence about the request: the question of a held call, or what the Auto Judge wrote. The server redacts some
+ *  secrets of the first and none of the second, so one that still holds a secret is hidden whole until the operator
+ *  asks for it. */
+function Note({ text }: { readonly text: string }) {
+  const [hidden, setHidden] = useState(() => proseHoldsSecret(text))
   return html`
     <div className="kp-approval-note">
       ${hidden ? html`
-        판정 글에 민감값이 있어 가렸습니다.
+        이 글에 민감값이 있어 가렸습니다.
         <button type="button" className="btn-ghost ap-fast-btn" onClick=${() => setHidden(false)}>글 표시</button>
       ` : drawnText(text)}
     </div>
@@ -477,8 +478,8 @@ export function KeeperChatApprovals(props: {
                           if (isImeComposing(e)) return
                           if (e.key === 'Enter') {
                             e.preventDefault()
-                            // A second Enter on 거절 lands here, on a reason that may be an old one.
-                            press(() => sendReason(row))()
+                            // A second or a held Enter on 거절 lands here, on a reason that may be an old one.
+                            if (!e.repeat) press(() => sendReason(row))()
                           } else if (e.key === 'Escape') {
                             e.preventDefault()
                             e.stopPropagation()
@@ -505,7 +506,7 @@ export function KeeperChatApprovals(props: {
                     </div>
                   `
                 : html`<div className="kp-block-status" role="status">${request ? '판정 결과를' : '요청 내용을'} 읽는 중…</div>`)}
-              ${notes.map((note, i) => note && html`<${Note} key=${`${i}:${note}`} text=${note} mayHoldSecret=${row.kind === 'gate'} />`)}
+              ${notes.map((note, i) => note && html`<${Note} key=${`${i}:${note}`} text=${note} />`)}
               ${request && request.sources.length > 0 && html`
                 <div className="kp-block-status">이 대화에서 읽은 글: ${request.sources.join(' · ')}</div>
               `}

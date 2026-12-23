@@ -326,6 +326,8 @@ describe('approvals in the Keeper chat', () => {
     fireEvent.click(button(card('appr-1'), /^거절 보내기/))
     fireEvent.keyDown(view.getByLabelText('거절 이유'), { key: 'Enter' })
     stopped = null
+    skew += 1000
+    fireEvent.keyDown(view.getByLabelText('거절 이유'), { key: 'Enter', repeat: true })
     await act(async () => { await Promise.resolve() })
     expect(decisions()).toEqual([])
     click(button(card('appr-1'), /^거절 보내기/))
@@ -422,6 +424,13 @@ describe('approvals in the Keeper chat', () => {
     expect(card('appr-1')!.textContent).not.toContain('ghiJKL')
     fireEvent.click(button(card('appr-1'), /글 표시/))
     expect(card('appr-1')!.textContent).toContain('sk-ant-api03-abcDEF_ghiJKL 를 넣어요')
+  })
+
+  it('hides a question of a held call that holds a secret the server left', () => {
+    pendingApprovals.value = [tool('ap-1', 100, { question: 'Run Execute on AUTH="Bearer abcdef123456" ./call.sh?', because: '코드를 실행해요' })]
+    const { card } = open()
+    expect(card('ap-1')!.textContent).not.toContain('abcdef123456')
+    expect(card('ap-1')!.textContent).toContain('코드를 실행해요')
   })
 
   it('writes the code of an unseen character in the original that 민감값 표시 opens', () => {

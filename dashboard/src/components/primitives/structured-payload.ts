@@ -132,13 +132,17 @@ export function isSecretJsonValue(raw: string): boolean {
   return SECRET_VALUE_TOKEN_RES.some((re) => re.test(s))
 }
 
-// A name and what is given to it: `NAME=value`, `Name: value`, and a JSON field however its quotes are written.
-const NAMED_VALUE_RE = /(?<![\w-])([A-Za-z][\w-]*)\\?["']?\s*[:=]\s*\S/g
+// A name and what is given to it: `NAME=value`, `Name: value`, `--name=value`, `--name value`, and a JSON field
+// however its quotes are written. A value the server has already masked is not one.
+const NAMED_VALUE_RE = /(?<![\w-])-*(\w[\w-]*)[\\"'`*]*\s*[:=]\s*(?!\[REDACTED\])\S/g
+const FLAG_VALUE_RE = /(?<![\w-])--(\w[\w-]*)\s+(?!\[REDACTED\])\S/g
 
 /** Whether prose holds a secret, by its shape or by the name it is given to. It says nothing of where the secret
  *  ends: a pattern that stops one character early would leave the rest of a key in the open. */
 export function proseHoldsSecret(text: string): boolean {
-  return isSecretJsonValue(text) || [...text.matchAll(NAMED_VALUE_RE)].some(([, name]) => isSecretJsonKey(name!))
+  return isSecretJsonValue(text) || [NAMED_VALUE_RE, FLAG_VALUE_RE].some((re) => (
+    [...text.matchAll(re)].some(([, name]) => isSecretJsonKey(name!))
+  ))
 }
 
 export function formatJsonPath(parentPath: string, key: string | number): string {

@@ -1873,6 +1873,10 @@
   overflow-wrap: anywhere;
 }
 
+.kp-approval-note button {
+  margin-inline-start: var(--sp-2);
+}
+
 .kp-call-gap {
   margin-inline: var(--sp-1);
   color: var(--warn);

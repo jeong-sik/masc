@@ -34,25 +34,6 @@ val docker_bundle_root : string -> string
 (** Relative path [".masc/playground/docker/<safe_name>/"] (trailing slash),
     where a Keeper with the Docker sandbox has its bundle. *)
 
-type playground_file_path =
-  { keeper_name : string
-  ; relative_path : string
-  }
-
-val parse_playground_file_path
-  :  base_path:string
-  -> abs_path:string
-  -> playground_file_path option
-(** Parse an absolute path below a local or Docker keeper playground.
-
-    Accepted layouts:
-    - [.masc/playground/<keeper>/<relative_path>]
-    - [.masc/playground/docker/<keeper>/<relative_path>]
-
-    Empty relative paths and [.] / [..] segments are rejected. This is a
-    structural parser only; callers enforcing an I/O boundary must pass
-    realpath-resolved inputs and separately check the filesystem kind. *)
-
 val parse_bundle_relative_repo_path : string -> (string * string) option
 (** [parse_bundle_relative_repo_path rel] parses [repos/<repo_id>/<rel>], a
     path relative to one keeper's bundle root, into [(repo_id, rel)].
@@ -77,9 +58,3 @@ val bundle_repos_dirname : string
     [Config_dir_resolver]. Same spelling, different concept — one names
     the clone directory inside one keeper's bundle, the other a store
     under the server base path. They are two constants. *)
-
-val bundle_relative_repo_path : repo_id:string -> string -> string
-(** [bundle_relative_repo_path ~repo_id rel] is the bundle-relative path of
-    [rel] inside [repo_id]'s clone — the inverse of
-    {!parse_bundle_relative_repo_path}. Building it here keeps the [repos]
-    segment spelled in one place. *)

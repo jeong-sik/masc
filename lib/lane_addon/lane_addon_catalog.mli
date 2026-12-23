@@ -67,5 +67,3 @@ val to_json : t -> Yojson.Safe.t
     [{"state","unverified";"detail",reason}]. A row without an answer carries
     no ["image"] field, so a reader written before the question was asked
     still decodes the catalog. *)
-
-val of_json : Yojson.Safe.t -> (t, string) result

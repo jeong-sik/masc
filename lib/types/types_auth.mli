@@ -53,28 +53,11 @@ type agent_role =
 val agent_role_to_string : agent_role -> string
 (** ["worker"] / ["admin"] / ["player"]. *)
 
-val agent_role_of_string : string -> (agent_role, string) result
-(** Inverse of {!agent_role_to_string}; returns
-    [Error "Unknown agent role: <s>"] for unrecognised inputs. *)
-
-val agent_role_to_yojson : agent_role -> Yojson.Safe.t
-(** Serialises as [\`String "worker"] / [\`String "admin"] /
-    [\`String "player"]. *)
-
 val all_agent_roles : agent_role list
 (** Every role, in declaration order. *)
 
 val valid_agent_role_strings : string list
 (** [List.map agent_role_to_string all_agent_roles]. *)
-
-val agent_role_of_yojson : Yojson.Safe.t -> (agent_role, string) result
-(** Accepts only [\`String _].  Non-string inputs yield an [Error]
-    string that names both the contract (the set of accepted role
-    strings derived from {!valid_agent_role_strings}) and the
-    canonical {!Json_util.kind_name} of the value actually received
-    (e.g. ["int"] / ["object"] / ["null"]) so operators can
-    distinguish a wrong-type bug from a wrong-shape bug without
-    re-dumping the full payload. *)
 
 (** {1 Agent credential} *)
 

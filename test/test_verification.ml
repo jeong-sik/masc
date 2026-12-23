@@ -2855,17 +2855,13 @@ let create_evidence_request ~base_path ~request_id ~artifact_path =
   in
   Fs_compat.mkdir_p (Filename.dirname profile_path);
   Fs_compat.save_file profile_path "[keeper]\nsandbox_profile = \"docker\"\nsandbox_image = \"base\"\n";
-  let submitted_evidence =
-    match
-      Playground_paths.parse_playground_file_path
-        ~base_path
-        ~abs_path:artifact_path
-    with
-    | Some { keeper_name = "omega"; relative_path } ->
-      [ "artifact:" ^ relative_path; "note:producer summary" ]
-    | Some _ | None ->
-      [ "artifact:../outside-worker-playground"; "note:producer summary" ]
+  let own_playground = Filename.concat base_path ".masc/playground/docker/omega" in
+  let artifact =
+    if String.equal (Filename.dirname artifact_path) own_playground
+    then Filename.basename artifact_path
+    else "../outside-worker-playground"
   in
+  let submitted_evidence = [ "artifact:" ^ artifact; "note:producer summary" ] in
   let evidence_snapshot =
     captured_evidence_json
       ~base_path

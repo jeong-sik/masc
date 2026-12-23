@@ -633,18 +633,7 @@ modules = ["keeper:a"]
       [ "keeper:na" ];
       [ "keeper:archivist" ];
     ]
-    (bay_module_strings hybrid);
-  let json = BL.layout_to_yojson hybrid in
-  match json with
-  | `Assoc fields ->
-      Alcotest.(check bool) "json has bays" true (List.mem_assoc "bays" fields);
-      Alcotest.(check bool)
-        "json has placements" true
-        (List.mem_assoc "placements" fields);
-      Alcotest.(check bool)
-        "json has cables" true
-        (List.mem_assoc "cables" fields)
-  | _ -> Alcotest.fail "expected JSON object from layout_to_yojson"
+    (bay_module_strings hybrid)
 
 (* A created Task is heard where a submitted one is (the heard-at law gives
    both the creator or submitter and that Keeper's groups), so the grammar

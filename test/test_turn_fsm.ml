@@ -631,7 +631,7 @@ let test_failure_payload_invariance_on_terminal_stutter_and_failures () =
       (F.transition_action_label act)
 ;;
 
-let test_state_predicates_partition_and_symbol_sets () =
+let test_state_symbols () =
   let states : F.any_state list =
     [ F.Any F.Idle; F.Any F.Phase_gating; F.Any F.Runtime_routing
     ; F.Any F.Awaiting_provider; F.Any F.Streaming; F.Any F.Awaiting_tool_result
@@ -641,37 +641,7 @@ let test_state_predicates_partition_and_symbol_sets () =
   Alcotest.(check (list string)) "audit names omit failure details"
     [ "idle"; "phase_gating"; "runtime_routing"; "awaiting_provider"; "streaming"
     ; "awaiting_tool"; "completing"; "done"; "failed"; "cancelled" ]
-    (List.map F.any_state_symbol states);
-  let expected_classes : (F.any_state * (bool * bool * bool)) list =
-    [ F.Any F.Idle, (true, false, false)
-    ; F.Any F.Phase_gating, (false, true, false)
-    ; F.Any F.Runtime_routing, (false, true, false)
-    ; F.Any F.Awaiting_provider, (false, true, false)
-    ; F.Any F.Streaming, (false, true, false)
-    ; F.Any F.Awaiting_tool_result, (false, true, false)
-    ; F.Any F.Completing, (false, true, false)
-    ; F.Any F.Done, (false, false, true)
-    ; ( F.Any (F.Failed (F.Failure_runtime_unavailable { base = "a"; resolved = None }))
-      , (false, false, true) )
-    ; F.Any (F.Failed (F.Failure_provider_error { kind = "k"; detail = "d" })), (false, false, true)
-    ; ( F.Any (F.Failed (F.Failure_receipt_lost { primary_error = "e"; fallback_path = None }))
-      , (false, false, true) )
-    ; F.Any (F.Failed (F.Failure_runtime_error "r")), (false, false, true)
-    ; ( F.Any (F.Failed (F.Failure_unexpected_exception { exn = "X"; backtrace = None }))
-      , (false, false, true) )
-    ; F.Any (F.Cancelled F.Cancelled_supervisor_stop), (false, false, true)
-    ; F.Any (F.Cancelled F.Cancelled_external), (false, false, true)
-    ; F.Any (F.Cancelled F.Cancelled_provider_timeout), (false, false, true)
-    ; F.Any (F.Cancelled F.Cancelled_input_required), (false, false, true)
-    ]
-  in
-  List.iter
-    (fun (F.Any s, (exp_idle, exp_active, exp_terminal)) ->
-       let lbl = F.turn_state_label s in
-       Alcotest.(check bool) ("is_idle " ^ lbl) exp_idle (F.is_idle s);
-       Alcotest.(check bool) ("is_active " ^ lbl) exp_active (F.is_active s);
-       Alcotest.(check bool) ("is_terminal " ^ lbl) exp_terminal (F.is_terminal s))
-    expected_classes
+    (List.map F.any_state_symbol states)
 ;;
 
 let test_lane_observations () =
@@ -704,7 +674,7 @@ let () =
       ; Alcotest.test_case "failure_reason labels match docs" `Quick test_failure_reason_labels_documented
       ; Alcotest.test_case "exhaustive 1445 matrix and laws parity" `Quick test_exhaustive_1445_matrix_and_laws_parity
       ; Alcotest.test_case "failure payload invariance on terminal stutter" `Quick test_failure_payload_invariance_on_terminal_stutter_and_failures
-      ; Alcotest.test_case "state predicates partition and symbol sets" `Quick test_state_predicates_partition_and_symbol_sets
+      ; Alcotest.test_case "state symbols" `Quick test_state_symbols
       ]
     ]
 ;;

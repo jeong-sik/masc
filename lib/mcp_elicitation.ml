@@ -41,11 +41,6 @@ type gate_outcome =
   | Ask of pending
   | Refuse of { message : string; decision : decision option }
 
-let decision_to_string = function
-  | Accept -> "accept"
-  | Decline -> "decline"
-  | Cancel -> "cancel"
-
 let decision_of_string = function
   | "accept" -> Ok Accept
   | "decline" -> Ok Decline

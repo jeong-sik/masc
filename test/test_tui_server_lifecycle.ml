@@ -314,30 +314,6 @@ let test_last_line_of_text () =
   Alcotest.check last_line_testable "only blanks" L.Said_nothing
     (L.last_line_of_text "\n \n")
 
-(* Nothing answering is the only reading that calls for a server, and one
-   spawn is the whole session's budget: a refresh also fails for reasons a new
-   server would not fix, and a second masc on this port would only fail to
-   bind.
-
-   The reading, not the message, is what decides. A port with nothing on it
-   refuses each request separately, so the refresh completes with every
-   surface in error rather than throwing -- which is the shape a first install
-   produces, and the shape that reached no server start while this was keyed
-   on a thrown refresh instead. *)
-let test_start_is_due_only_when_nothing_answered () =
-  Alcotest.(check bool)
-    "nothing answered starts one" true
-    (L.start_due ~contact:L.Nothing_answered ~already_attempted:false);
-  Alcotest.(check bool)
-    "a second failed poll does not start another" false
-    (L.start_due ~contact:L.Nothing_answered ~already_attempted:true);
-  Alcotest.(check bool)
-    "a server that answered needs none" false
-    (L.start_due ~contact:L.Server_reached ~already_attempted:false);
-  Alcotest.(check bool)
-    "no reading yet starts nothing" false
-    (L.start_due ~contact:L.Undecided ~already_attempted:false)
-
 (* The command handed to an operator whose TUI could not find the binary has
    to start a server. Bare [masc] on a terminal is the front door and opens
    the TUI, so without [start] the advice loops the operator back to the
@@ -405,8 +381,6 @@ let () =
         ] );
       ( "start_due",
         [
-          Alcotest.test_case "only when nothing answered" `Quick
-            test_start_is_due_only_when_nothing_answered;
           Alcotest.test_case "the manual command starts a server" `Quick
             test_manual_command_starts_a_server;
         ] );

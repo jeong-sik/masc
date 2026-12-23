@@ -1,24 +1,5 @@
 (* On-demand background server startup. The server outlives its caller. *)
 
-(* What a completed refresh found at the port, in the vocabulary this
-   decision is made in. The client reads it off the status the refresh left
-   behind rather than off which message carried it: a refused connection is
-   a handled per-surface error, so it arrives as a completed refresh whose
-   every surface failed, not as a thrown one. Keeping the vocabulary here
-   and the status in the caller is what lets the rule run under a test with no
-   TTY and no render state. *)
-type contact =
-  | Nothing_answered
-  | Server_reached
-  | Undecided
-      (** Still connecting, booting or reconnecting: the port has not
-          answered the question yet either way. *)
-
-let start_due ~contact ~already_attempted =
-  match contact with
-  | Nothing_answered -> not already_attempted
-  | Server_reached | Undecided -> false
-
 type discovery =
   | Sibling of string
   | On_path of string

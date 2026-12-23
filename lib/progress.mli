@@ -12,17 +12,6 @@ type progress = {
   estimated_remaining : float option;
 }
 
-type validation_error =
-  | TaskIdEmpty
-  | TaskIdTooLong of int
-  | TaskIdInvalidChars
-  | ProgressOutOfRange of float
-
-(** {1 Validation} *)
-
-val validate_progress : float -> (float, validation_error) result
-val validation_error_to_string : validation_error -> string
-
 (** {1 JSON serialization} *)
 
 val progress_to_jsonrpc : progress -> Yojson.Safe.t

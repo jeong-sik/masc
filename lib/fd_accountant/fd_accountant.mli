@@ -18,7 +18,6 @@ type resource_error =
   | Storage_space_exhausted
 
 val kind_to_string : kind -> string
-val kind_of_string : string -> kind option
 val all_kinds : kind list
 val all_resource_errors : resource_error list
 val resource_error_to_string : resource_error -> string
@@ -33,10 +32,6 @@ val install_observers :
 val observe : kind:kind -> (unit -> 'a) -> 'a
 (** [observe ~kind f] increments the active-scope count, invokes [f]
     immediately, and decrements the count on every return/exception path. *)
-
-val acquire_lifetime_observation : kind:kind -> unit -> (unit -> unit)
-(** Begin an observation whose lifetime outlives its acquiring call. The
-    returned release callback is idempotent and never blocks. *)
 
 val active_count : kind:kind -> int
 

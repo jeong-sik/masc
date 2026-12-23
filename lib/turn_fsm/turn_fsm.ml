@@ -91,10 +91,6 @@ let state_to_laws : type a. a turn_state -> Laws.turn_state = function
   | Failed reason -> Laws.Ts_failed (failure_reason_to_laws reason)
   | Cancelled reason -> Laws.Ts_cancelled (cancel_reason_to_laws reason)
 
-let is_active state = Laws.is_active (state_to_laws state)
-let is_terminal state = Laws.is_terminal (state_to_laws state)
-let is_idle state = Laws.is_idle (state_to_laws state)
-
 let cancel_reason_label = function
   | Cancelled_supervisor_stop -> "supervisor_stop"
   | Cancelled_external -> "external_cancel"
@@ -121,29 +117,6 @@ let turn_state_label : type a. a turn_state -> string = function
   | Awaiting_tool_result -> state_symbol Awaiting_tool_result
   | Completing -> state_symbol Completing
   | Done -> state_symbol Done
-
-let pp_failure_reason fmt = function
-  | Failure_runtime_unavailable { base; resolved } ->
-      let resolved = match resolved with Some value -> value | None -> "-" in
-      Format.pp_print_string fmt
-        (Printf.sprintf "runtime_unavailable(base=%s,resolved=%s)"
-           base
-           resolved)
-  | Failure_provider_error { kind; detail } ->
-      Format.pp_print_string fmt
-        (Printf.sprintf "provider_error(kind=%s,detail=%s)" kind detail)
-  | Failure_receipt_lost { primary_error; fallback_path } ->
-      let fallback_path =
-        match fallback_path with Some value -> value | None -> "-"
-      in
-      Format.pp_print_string fmt
-        (Printf.sprintf "receipt_lost(err=%s,fallback=%s)"
-           primary_error
-           fallback_path)
-  | Failure_runtime_error msg ->
-      Format.pp_print_string fmt (Printf.sprintf "runtime_error(%s)" msg)
-  | Failure_unexpected_exception { exn; _ } ->
-      Format.pp_print_string fmt (Printf.sprintf "unexpected_exception(%s)" exn)
 
 type transition_action =
   | StartTurn

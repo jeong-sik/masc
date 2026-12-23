@@ -442,13 +442,3 @@ let sanitize_terminal_text text =
       ~replace:(Buffer.add_string output);
     Buffer.contents output
 ;;
-
-(* A text whose line breaks are its own shape, read whole rather than as one
-   row: each LF stays a break and every line goes through the same escape
-   table as a single row, so a tab, a carriage return or an ESC is drawn as
-   its visible [\xNN] and never reaches the terminal as a control byte. *)
-let sanitize_terminal_lines text =
-  String.split_on_char '\n' text
-  |> List.map sanitize_terminal_text
-  |> String.concat "\n"
-;;

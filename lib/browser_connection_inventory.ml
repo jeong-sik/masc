@@ -8,20 +8,6 @@ type issue =
   | Duplicate_ego_space of {space_id:int; instances:string list}
   | Ego_user_owned_space of {instance_id:string; space:string; observed_at:float}
   | Ego_space_missing of {instance_id:string; space:string; space_id:int; observed_at:float}
-let issue_message = function
-  | Source_unavailable {instance_id;message} | Source_unreadable {instance_id;message}
-  | Source_unready {instance_id;message} -> "Browser worker " ^ instance_id ^ ": " ^ message
-  | Duplicate_client {client_id;instances} ->
-      "Browser client " ^ B.client_id_to_string client_id ^ " is reported by multiple workers: "
-      ^ String.concat ", " instances
-  | Duplicate_ego_space {space_id;instances} ->
-      Printf.sprintf "Ego Space %d is reported by conflicting browser controllers: %s" space_id (String.concat ", " instances)
-  | Ego_user_owned_space {instance_id;space;_} ->
-      Printf.sprintf "Browser worker %s: ego task space %S is user-owned, so the live ego lane refuses it; take_over with lane=live and no clientId reclaims it after the operator asks to continue"
-        instance_id space
-  | Ego_space_missing {instance_id;space;space_id;_} ->
-      Printf.sprintf "Browser worker %s: ego no longer lists task space %d (%S), so its connection ended and no replacement was opened; take_over with lane=live and no clientId asks the worker to open its configured Space again, which works only when the worker names the Space rather than its number"
-        instance_id space_id space
 let issue_to_json issue =
   let source kind instance_id message = `Assoc ["kind",`String kind;
     "instanceId",`String instance_id;"message",`String message] in
@@ -39,75 +25,7 @@ let issue_to_json issue =
   | Duplicate_ego_space {space_id;instances} -> `Assoc ["kind",`String "duplicate_ego_space";
       "spaceId",`Int space_id;"instances",`List (List.map (fun id -> `String id) instances)]
 let issues_to_json issues = `List (List.map issue_to_json issues)
-open Result.Syntax
-let issue_of_json value =
-  let* fields=match value with `Assoc fields -> Ok fields | _ -> Error "inventory issue must be an object" in
-  let exact names=if List.sort String.compare (List.map fst fields)=List.sort String.compare names
-    then Ok () else Error "invalid or duplicate inventory issue fields" in
-  let text key=match List.assoc_opt key fields with
-    | Some (`String value) when String.trim value<>"" -> Ok value
-    | None|Some _ -> Error ("invalid inventory issue " ^ key) in
-  let instances ()=match List.assoc_opt "instances" fields with
-    | Some (`List values) ->
-      let rec decode acc = function
-        | [] -> Ok (List.rev acc)
-        | `String value::rest when String.trim value<>"" && not (List.mem value acc) -> decode (value::acc) rest
-        | _::_ -> Error "invalid or duplicate inventory issue instances" in
-      decode [] values
-    | None|Some _ -> Error "invalid inventory issue instances" in
-  let* kind=text "kind" in
-  match kind with
-  | "unavailable"|"unreadable"|"unready" ->
-      let* ()=exact ["kind";"instanceId";"message"] in
-      let* instance_id=text "instanceId" in let* message=text "message" in
-      (match kind with
-       | "unavailable" -> Ok (Source_unavailable {instance_id;message})
-       | "unreadable" -> Ok (Source_unreadable {instance_id;message})
-       | "unready" -> Ok (Source_unready {instance_id;message})
-       | _ -> Error "unknown inventory issue kind")
-  | "duplicate_client" ->
-      let* ()=exact ["kind";"clientId";"instances"] in
-      let* raw=text "clientId" in let* client_id=B.client_id_of_string raw in
-      let* instances=instances () in
-      (match instances with _::_::_ -> Ok (Duplicate_client {client_id;instances})
-       | []|[_] -> Error "duplicate client issue requires multiple instances")
-  | "duplicate_ego_space" ->
-      let* ()=exact ["kind";"spaceId";"instances"] in
-      let* space_id=match List.assoc_opt "spaceId" fields with
-        | Some (`Int id) ->
-            Browser_configuration.validate_space_id id |> Result.map (fun () -> id)
-        | None|Some _ -> Error "invalid inventory issue Space ID" in
-      let* instances=instances () in
-      (match instances with _::_ -> Ok (Duplicate_ego_space {space_id;instances})
-       | [] -> Error "duplicate Space issue requires controller instances")
-  | "ego_user_owned_space" ->
-      let* ()=exact ["kind";"instanceId";"space";"observedAt"] in
-      let* instance_id=text "instanceId" in
-      let* space=text "space" in
-      let* observed_at=match List.assoc_opt "observedAt" fields with
-        | Some (`Float value) when Float.is_finite value && value >= 0. -> Ok value
-        | None|Some _ -> Error "invalid inventory issue observation time" in
-      Ok (Ego_user_owned_space {instance_id;space;observed_at})
-  | "ego_space_missing" ->
-      let* ()=exact ["kind";"instanceId";"space";"spaceId";"observedAt"] in
-      let* instance_id=text "instanceId" in
-      let* space=text "space" in
-      let* space_id=match List.assoc_opt "spaceId" fields with
-        | Some (`Int id) when id > 0 -> Ok id
-        | None|Some _ -> Error "invalid inventory issue Space ID" in
-      let* observed_at=match List.assoc_opt "observedAt" fields with
-        | Some (`Float value) when Float.is_finite value && value >= 0. -> Ok value
-        | None|Some _ -> Error "invalid inventory issue observation time" in
-      Ok (Ego_space_missing {instance_id;space;space_id;observed_at})
-  | _ -> Error "unknown inventory issue kind"
 
-let issues_of_json = function
-  | `List values ->
-      let rec decode acc = function
-        | [] -> Ok (List.rev acc)
-        | value::rest -> let* issue=issue_of_json value in decode (issue::acc) rest in
-      decode [] values
-  | _ -> Error "inventory issues must be an array"
 type observation = {instance_id:string; published:Browser_addon_observation.published}
 type decision = Selected of S.selected | Refused of S.error | Incomplete | Worker_scope_required
 type t = {client_rows:Yojson.Safe.t list; issues:issue list; browse:decision}

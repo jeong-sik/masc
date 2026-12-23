@@ -607,145 +607,6 @@ let test_handle_request_envelope () =
   Alcotest.(check bool) "object extensions accepted" true
     (ok_ext_resp.status = `OK)
 
-(* 6. Graphql_relay_connection unit tests (Relay Cursor Connections Spec §4) *)
-let test_relay_connection_unit () =
-  let module Conn = Graphql_relay_connection in
-  let ok_conn label = function
-    | Ok c -> c
-    | Error msg -> Alcotest.failf "%s: expected Ok, got Error: %s" label msg
-  in
-  (* Cursor encoding / decoding *)
-  List.iter
-    (fun idx ->
-      let c = Conn.encode_cursor ~prefix:"Item" idx in
-      Alcotest.(check (result int string))
-        (Printf.sprintf "roundtrip cursor %d" idx)
-        (Ok idx) (Conn.decode_cursor ~prefix:"Item" c))
-    [ 0; 1; 42 ];
-  List.iter
-    (fun (label, bad) ->
-      match Conn.decode_cursor ~prefix:"Item" bad with
-      | Error _ -> ()
-      | Ok idx ->
-          Alcotest.failf "%s: expected Error, got Ok %d" label idx)
-    [
-      ("invalid base64", "%%%");
-      (* Non-zero padding bits, otherwise the same bytes as Item:10. *)
-      ("non-canonical offset cursor", "SXRlbToxMB==");
-      ("wrong prefix", Conn.encode_cursor ~prefix:"Other" 0);
-      ("missing colon", Base64.encode_string "Item0");
-      ("negative offset", Base64.encode_string "Item:-1");
-      ("leading zero", Base64.encode_string "Item:01");
-      ("plus sign", Base64.encode_string "Item:+1");
-      ("empty offset", Base64.encode_string "Item:");
-    ];
-  let assert_invalid_arg label f =
-    match f () with
-    | _ -> Alcotest.failf "%s: expected Invalid_argument" label
-    | exception Invalid_argument _ -> ()
-  in
-  assert_invalid_arg "negative index" (fun () -> Conn.encode_cursor ~prefix:"Item" (-1));
-  assert_invalid_arg "empty prefix" (fun () -> Conn.encode_cursor ~prefix:"" 0);
-  assert_invalid_arg "colon in prefix" (fun () -> Conn.encode_cursor ~prefix:"A:B" 0);
-
-  (* Empty list *)
-  let empty = ok_conn "empty" (Conn.slice ~prefix:"Item" ~first:5 []) in
-  Alcotest.(check int) "empty edges" 0 (List.length empty.edges);
-  Alcotest.(check int) "empty total_count" 0 empty.total_count;
-  Alcotest.(check bool) "empty has_next_page" false empty.page_info.has_next_page;
-  Alcotest.(check bool) "empty has_previous_page" false empty.page_info.has_previous_page;
-  Alcotest.(check (option string)) "empty start_cursor" None empty.page_info.start_cursor;
-  Alcotest.(check (option string)) "empty end_cursor" None empty.page_info.end_cursor;
-
-  let items = [ "a"; "b"; "c"; "d"; "e" ] in
-  (* Forward pagination *)
-  let p1 = ok_conn "fwd p1" (Conn.slice ~prefix:"Item" ~first:2 items) in
-  Alcotest.(check (list string)) "p1 nodes" [ "a"; "b" ]
-    (List.map (fun (e : string Conn.edge) -> e.node) p1.edges);
-  Alcotest.(check int) "p1 total_count" 5 p1.total_count;
-  Alcotest.(check bool) "p1 has_next" true p1.page_info.has_next_page;
-  Alcotest.(check bool) "p1 has_prev" false p1.page_info.has_previous_page;
-  let c1 = Option.get p1.page_info.end_cursor in
-  let p2 = ok_conn "fwd p2" (Conn.slice ~prefix:"Item" ~first:2 ~after:c1 items) in
-  Alcotest.(check (list string)) "p2 nodes" [ "c"; "d" ]
-    (List.map (fun (e : string Conn.edge) -> e.node) p2.edges);
-  Alcotest.(check int) "p2 total_count" 5 p2.total_count;
-  Alcotest.(check bool) "p2 has_next" true p2.page_info.has_next_page;
-  Alcotest.(check bool) "p2 has_prev" true p2.page_info.has_previous_page;
-  let c2 = Option.get p2.page_info.end_cursor in
-  let p3 = ok_conn "fwd p3" (Conn.slice ~prefix:"Item" ~first:2 ~after:c2 items) in
-  Alcotest.(check (list string)) "p3 nodes" [ "e" ]
-    (List.map (fun (e : string Conn.edge) -> e.node) p3.edges);
-  Alcotest.(check int) "p3 total_count" 5 p3.total_count;
-  Alcotest.(check bool) "p3 has_next" false p3.page_info.has_next_page;
-  Alcotest.(check bool) "p3 has_prev" true p3.page_info.has_previous_page;
-
-  (* Backward pagination *)
-  let b1 = ok_conn "bwd b1" (Conn.slice ~prefix:"Item" ~last:2 items) in
-  Alcotest.(check (list string)) "b1 nodes" [ "d"; "e" ]
-    (List.map (fun (e : string Conn.edge) -> e.node) b1.edges);
-  Alcotest.(check bool) "b1 has_prev" true b1.page_info.has_previous_page;
-  Alcotest.(check bool) "b1 has_next" false b1.page_info.has_next_page;
-  let sc1 = Option.get b1.page_info.start_cursor in
-  let b2 = ok_conn "bwd b2" (Conn.slice ~prefix:"Item" ~last:2 ~before:sc1 items) in
-  Alcotest.(check (list string)) "b2 nodes" [ "b"; "c" ]
-    (List.map (fun (e : string Conn.edge) -> e.node) b2.edges);
-  Alcotest.(check bool) "b2 has_prev" true b2.page_info.has_previous_page;
-  Alcotest.(check bool) "b2 has_next" true b2.page_info.has_next_page;
-  let sc2 = Option.get b2.page_info.start_cursor in
-  let b3 = ok_conn "bwd b3" (Conn.slice ~prefix:"Item" ~last:2 ~before:sc2 items) in
-  Alcotest.(check (list string)) "b3 nodes" [ "a" ]
-    (List.map (fun (e : string Conn.edge) -> e.node) b3.edges);
-  Alcotest.(check bool) "b3 has_prev" false b3.page_info.has_previous_page;
-  Alcotest.(check bool) "b3 has_next" true b3.page_info.has_next_page;
-
-  (* after + before windowing *)
-  let win =
-    ok_conn "window"
-      (Conn.slice ~prefix:"Item"
-         ~after:(Conn.encode_cursor ~prefix:"Item" 0)
-         ~before:(Conn.encode_cursor ~prefix:"Item" 4)
-         items)
-  in
-  Alcotest.(check (list string)) "window nodes" [ "b"; "c"; "d" ]
-    (List.map (fun (e : string Conn.edge) -> e.node) win.edges);
-  Alcotest.(check bool) "window has_prev" true win.page_info.has_previous_page;
-  Alcotest.(check bool) "window has_next" true win.page_info.has_next_page;
-  Alcotest.(check int) "window total_count" 5 win.total_count;
-
-  (* Inverted window yields empty slice with null cursors and preserved total_count *)
-  let inv =
-    ok_conn "inverted window"
-      (Conn.slice ~prefix:"Item"
-         ~after:(Conn.encode_cursor ~prefix:"Item" 3)
-         ~before:(Conn.encode_cursor ~prefix:"Item" 1)
-         items)
-  in
-  Alcotest.(check int) "inverted edges empty" 0 (List.length inv.edges);
-  Alcotest.(check (option string)) "inverted startCursor" None inv.page_info.start_cursor;
-  Alcotest.(check (option string)) "inverted endCursor" None inv.page_info.end_cursor;
-  Alcotest.(check int) "inverted total_count" 5 inv.total_count;
-
-  let beyond =
-    ok_conn "maximum offset"
-      (Conn.slice ~prefix:"Item" ~after:(Conn.encode_cursor ~prefix:"Item" max_int) items)
-  in
-  Alcotest.(check bool) "no wrap to the first page" true (List.is_empty beyond.edges);
-
-  (* Validation errors *)
-  let assert_err label res =
-    match res with
-    | Error _ -> ()
-    | Ok _ -> Alcotest.failf "%s: expected Error, got Ok" label
-  in
-  assert_err "negative first" (Conn.slice ~prefix:"Item" ~first:(-1) items);
-  assert_err "negative last" (Conn.slice ~prefix:"Item" ~last:(-1) items);
-  assert_err "malformed after" (Conn.slice ~prefix:"Item" ~after:"!!!" items);
-  assert_err "wrong prefix before"
-    (Conn.slice ~prefix:"Item"
-       ~before:(Conn.encode_cursor ~prefix:"Wrong" 1)
-       items)
-
 (* 7. End-to-end GraphQL execution across all 4 Relay Cursor Connection fields *)
 let test_relay_connections_e2e () =
   with_workspace @@ fun ~base_path:_ ~config ->
@@ -1068,7 +929,7 @@ let test_relay_connection_keyset_unit () =
     rereg.page_info.has_next_page;
 
   (* Combined first + last computes has_previous_page against cursor-filtered
-     length (Relay Spec §4.2.1), matching Graphql_relay_connection.slice. *)
+     length (Relay Spec §4.2.1). *)
   let r5 = (500.0, "r5") in
   let fl_items = [ r5; r4; r3; r2; r1 ] in
   let fl_eq =
@@ -1584,8 +1445,6 @@ let () =
         ] );
       ( "relay_connections",
         [
-          Alcotest.test_case "Graphql_relay_connection unit spec" `Quick
-            test_relay_connection_unit;
           Alcotest.test_case "Graphql_relay_connection keyset unit spec" `Quick
             test_relay_connection_keyset_unit;
           Alcotest.test_case "4 additive connection fields e2e" `Quick

@@ -96,5 +96,3 @@ val mounted_of_toml :
 val render_bays_toml : bay_pin list -> string
 (** Render [\[\[bays\]\]] entries. A blank title is written as the bay's [id],
     so what {!bays_of_toml} reads back is what was rendered. *)
-
-val layout_to_yojson : rack_layout -> Yojson.Safe.t

@@ -56,7 +56,6 @@ val state_symbol : _ turn_state -> string
 
 val turn_state_label : _ turn_state -> string
 
-val pp_failure_reason : Format.formatter -> failure_reason -> unit
 type transition_action =
   | StartTurn
   | PhaseGateSkip
@@ -123,7 +122,3 @@ val assert_transition_allowed :
   to_state:_ turn_state ->
   unit ->
   (transition_action, transition_violation) result
-
-val is_active : _ turn_state -> bool
-val is_terminal : _ turn_state -> bool
-val is_idle : _ turn_state -> bool

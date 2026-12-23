@@ -6,25 +6,6 @@
     to observe and reap the child, not to tie its lifetime to the caller.
     [stop] is an explicit operation for the owner of that handle. *)
 
-(** {1 When a server is due}
-
-    A refresh completes with a reading of the port. Nothing answering is the
-    case a first install produces, and it is the case an interactive client
-    reacts to. *)
-
-type contact =
-  | Nothing_answered  (** Every request this refresh made failed. *)
-  | Server_reached  (** At least one answered. *)
-  | Undecided
-      (** Connecting, booting or reconnecting: no reading yet. *)
-
-val start_due : contact:contact -> already_attempted:bool -> bool
-(** Whether to start a server now. True only when nothing answered and this
-    session has not already spawned one: a refresh fails for reasons a new
-    server would not fix, and a second [masc] on the same port would only
-    fail to bind. The caller derives [contact] from its connection status, so
-    this rule tests without a TTY or a render state. *)
-
 type discovery =
   | Sibling of string
       (** The [masc] file next to the running client binary (how install.sh

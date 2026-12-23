@@ -296,10 +296,8 @@ let test_multi_worker_inventory () =
   let duplicated=report [first;observation "duplicate" [ego];second] in
   check (list string) "every duplicate identity is excluded, other choices retained"
     [Lane.client_id_to_string another.client_id] (ids duplicated);
-  let issues=match I.issues_of_json (member "inventoryIssues" duplicated) with
-    | Ok issues -> issues | Error detail -> fail detail in
   check bool "duplicate issue carries the original owners" true
-    (issues=[I.Duplicate_client {client_id=ego.client_id;instances=["duplicate";"first"]};
+    (member "inventoryIssues" duplicated=I.issues_to_json [I.Duplicate_client {client_id=ego.client_id;instances=["duplicate";"first"]};
       I.Duplicate_ego_space {space_id=51;instances=["duplicate";"first"]}]);
   let second_ego={(client "3" Lane.Ego_task_space) with browser=Lane.Ego_lite;space=Some {id=52;name="Second Goal"}} in
   let independent=report [first;observation "second Goal" [second_ego]] in
@@ -308,14 +306,8 @@ let test_multi_worker_inventory () =
   let alias={second_ego with space=ego.space} in
   let aliased=report [first;observation "alias" [alias]] in
   check (list string) "native Space aliases exclude every conflicting client" [] (ids aliased);
-  check bool "native Space conflict carries producer identities and round trips" true
-    (I.issues_of_json (member "inventoryIssues" aliased)=Ok [I.Duplicate_ego_space {space_id=51;instances=["alias";"first"]}]);
-  check bool "unready issue wire round trip" true
-    (I.issues_of_json (I.issues_to_json [issue])=Ok [issue]);
-  List.iter (fun value -> check bool "unreadable issue metadata is not valid success" true
-    (Result.is_error (I.issues_of_json value)))
-    [`List [`Assoc ["kind",`String "unknown"]];
-     `List [`Assoc ["kind",`String "unready";"kind",`String "unready";"instanceId",`String "x";"message",`String "bad"]]]
+  check bool "native Space conflict carries producer identities" true
+    (member "inventoryIssues" aliased=I.issues_to_json [I.Duplicate_ego_space {space_id=51;instances=["alias";"first"]}])
 
 let test_ego_user_owned_inventory () =
   let module I=Masc.Browser_connection_inventory in
@@ -335,12 +327,9 @@ let test_ego_user_owned_inventory () =
   let report=I.to_json (I.build ~observations:[refused] ~issues:[]) in
   let issue=I.Ego_user_owned_space {instance_id="ego-worker";space="masc-keepers";observed_at=1793617161.} in
   check bool "a user-owned Space refusal is reported, not silent" true
-    (I.issues_of_json (member "inventoryIssues" report)=Ok [issue]);
+    (member "inventoryIssues" report=I.issues_to_json [issue]);
   check bool "the worker answered whole, so the refusal does not make the inventory incomplete" true
     (member "inventoryComplete" report=`Bool true);
-  check bool "the refusal names the Space and the recovery" true
-    (String.equal (I.issue_message issue)
-       "Browser worker ego-worker: ego task space \"masc-keepers\" is user-owned, so the live ego lane refuses it; take_over with lane=live and no clientId reclaims it after the operator asks to continue");
   let code name=member "automatic" report |> member name |> member "error" |> member "code" in
   check bool "automatic selection says there is no browser, not that the answer is missing" true
     (code "browse"=`String "no_available_browser");
@@ -353,17 +342,8 @@ let test_ego_user_owned_inventory () =
      && member "automatic" mixed |> member "browse" |> member "data" |> member "clientId"
        =`String (Lane.client_id_to_string another.client_id));
   check bool "the refusal is still listed beside the chosen client" true
-    (I.issues_of_json (member "inventoryIssues" mixed)=Ok [I.Ego_user_owned_space
+    (member "inventoryIssues" mixed=I.issues_to_json [I.Ego_user_owned_space
       {instance_id="both";space="masc-keepers";observed_at=1793617161.}]);
-  check bool "user-owned issue wire round trip" true
-    (I.issues_of_json (I.issues_to_json [issue])=Ok [issue]);
-  List.iter (fun value -> check bool "invalid user-owned issue metadata is refused" true
-    (Result.is_error (I.issues_of_json value)))
-    [`List [`Assoc ["kind",`String "ego_user_owned_space";"instanceId",`String "w";"space",`String "s"]];
-     `List [`Assoc ["kind",`String "ego_user_owned_space";"instanceId",`String "w";"space",`String "s";
-       "observedAt",`Float (-1.)]];
-     `List [`Assoc ["kind",`String "ego_user_owned_space";"instanceId",`String "w";"space",`String "";
-       "observedAt",`Float 2.]]];
   (* A connection that ended because ego no longer lists its Space is the
      same kind of answered lane fact. *)
   let missing=Masc.Browser_addon_observation.Ego_space_missing
@@ -371,19 +351,9 @@ let test_ego_user_owned_inventory () =
   let ended=I.to_json (I.build ~observations:[observation "ego-worker" [] [missing]] ~issues:[]) in
   let issue=I.Ego_space_missing {instance_id="ego-worker";space="masc-keepers";space_id=12;observed_at=1793617161.} in
   check bool "a missing Space is reported, not silent" true
-    (I.issues_of_json (member "inventoryIssues" ended)=Ok [issue]);
+    (member "inventoryIssues" ended=I.issues_to_json [issue]);
   check bool "a missing Space does not make the inventory incomplete" true
-    (member "inventoryComplete" ended=`Bool true);
-  check bool "the issue names the Space, the ended connection and the recovery" true
-    (String.equal (I.issue_message issue)
-       "Browser worker ego-worker: ego no longer lists task space 12 (\"masc-keepers\"), so its connection ended and no replacement was opened; take_over with lane=live and no clientId asks the worker to open its configured Space again, which works only when the worker names the Space rather than its number");
-  check bool "missing issue wire round trip" true
-    (I.issues_of_json (I.issues_to_json [issue])=Ok [issue]);
-  let row extra=`List [`Assoc (["kind",`String "ego_space_missing";"instanceId",`String "w";"space",`String "s";
-    "observedAt",`Float 2.] @ extra)] in
-  List.iter (fun value -> check bool "invalid missing issue metadata is refused" true
-    (Result.is_error (I.issues_of_json value)))
-    [row []; row ["spaceId",`Int 0]; row ["spaceId",`String "12"]; row ["spaceId",`Int 12;"ids",`List []]]
+    (member "inventoryComplete" ended=`Bool true)
 
 let () = run "browser selection" ["policy",[
   test_case "native Space absence is distinct from transport disconnection" `Quick test_space_presence;

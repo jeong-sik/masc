@@ -52,8 +52,6 @@ val of_events
     verdict in the window answers. Events after [window_end] cannot
     answer a rejection in that window. *)
 
-val to_json : t -> Yojson.Safe.t
-
 type reading =
   { loop : t
   ; unreadable_rows : int

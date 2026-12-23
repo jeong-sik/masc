@@ -118,12 +118,6 @@ val response :
 val jsonrpc_error_body : t -> message:string -> string
 (** {!response} with a null id, as text. *)
 
-val jsonrpc_error_body_with_id :
-  t -> id:Yojson.Safe.t -> message:string -> string
-(** {!response} with the caller's [id], as text.
-    For a rejection raised after the request id has been read, which JSON-RPC
-    2.0 §5 requires to echo it -- see {!allows_null_request_id}. *)
-
 val unsupported_protocol_version_body :
   requested:string -> supported:string list -> string
 (** [unsupported_protocol_version_body ~requested ~supported] returns the

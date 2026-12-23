@@ -48,24 +48,10 @@ module Task_id : sig
   val to_string : t -> string
 end
 
-(** {1 Filesystem paths} *)
-
-module Safe_path : sig
-  val validate_relative : string -> (string, string) result
-  (** Reject empty paths, absolute paths, and any segment containing
-      [..]. Returns the unchanged input on success. *)
-
-  val sanitize_filename : string -> string
-  (** Replace path separators, [..] sequences, and characters outside
-      [a-zA-Z0-9_.\-] with [_]. *)
-end
-
 (** {1 Numeric validation} *)
 
 module Safe_float : sig
   val validate : float -> name:string -> float
   (** Map [NaN] / [Inf] to [0.0] with a WARN log; pass through
       otherwise. *)
-
-  val clamp : float -> min:float -> max:float -> float
 end

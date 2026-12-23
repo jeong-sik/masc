@@ -139,7 +139,7 @@ let test_accept_resume_proceeds_once () =
 
 let test_decline_and_cancel_refuse () =
   List.iter
-    (fun action ->
+    (fun (action, expected) ->
       E.reset_store_for_test ();
       let pending =
         match
@@ -162,10 +162,9 @@ let test_decline_and_cancel_refuse () =
           ~request_state:(Some pending.id)
           ~input_responses:(Some answer)
       with Refuse { decision = Some decision; _ } ->
-        check string_ "refusal preserves the user's action" action
-          (E.decision_to_string decision)
+        Alcotest.(check bool) "refusal preserves the user's action" true (decision = expected)
       | _ -> Alcotest.fail (Printf.sprintf "%s did not refuse" action))
-    [ "decline"; "cancel" ]
+    [ "decline", E.Decline; "cancel", E.Cancel ]
 
 let test_unknown_state_and_state_only_resume_refuse () =
   E.reset_store_for_test ();

@@ -12,25 +12,6 @@ type progress = {
   estimated_remaining: float option;  (** seconds *)
 }
 
-(** Validation error types *)
-type validation_error =
-  | TaskIdEmpty
-  | TaskIdTooLong of int  (** max 256 chars *)
-  | TaskIdInvalidChars
-  | ProgressOutOfRange of float
-
-(** Validate progress: 0.0 ~ 1.0 *)
-let validate_progress p =
-  if p < 0.0 || p > 1.0 then Error (ProgressOutOfRange p)
-  else Ok p
-
-(** Convert validation error to message *)
-let validation_error_to_string = function
-  | TaskIdEmpty -> "task_id cannot be empty"
-  | TaskIdTooLong n -> Printf.sprintf "task_id too long (%d chars, max 256)" n
-  | TaskIdInvalidChars -> "task_id contains invalid characters (ASCII 32-126 only)"
-  | ProgressOutOfRange p -> Printf.sprintf "progress out of range: %.2f (must be 0.0-1.0)" p
-
 (** Convert progress to JSON-RPC notification *)
 let progress_to_jsonrpc p =
   let params = [

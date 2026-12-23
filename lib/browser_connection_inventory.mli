@@ -14,9 +14,7 @@ val breaks_completeness : issue -> bool
     not break inventory completeness; a worker that did not answer, an
     unreadable answer or a duplicate controller does. The server and the
     TUI agree through this one predicate. *)
-val issue_message : issue -> string
 val issues_to_json : issue list -> Yojson.Safe.t
-val issues_of_json : Yojson.Safe.t -> (issue list, string) result
 type observation = {instance_id:string; published:Browser_addon_observation.published}
 type t
 val build : observations:observation list -> issues:issue list -> t

@@ -1349,24 +1349,25 @@ type 'prepared ready_selection =
       ; prepared : (string * 'prepared) option
       }
 
-(* A storage error before a claim leaves every root as it was, so a later
-   drain does the same work again. After a claim the root can be [Running]
-   under this worker, and only a restart cuts a [Running] root. *)
+(* A ledger error before a claim leaves no root [Running], and the steps that
+   came before it can be repeated, so a later drain starts over. After a claim
+   the root can be [Running] under this worker, and only a restart cuts a
+   [Running] root. *)
 type drain_error =
   | Pre_claim_setup_unavailable of Exact_flow.setup_error
-  | Pre_claim_storage_unavailable of string
+  | Pre_claim_ledger_failed of string
   | Durable_drain_failed of string
 
-let pre_claim_storage result =
-  Result.map_error (fun detail -> Pre_claim_storage_unavailable detail) result
+let pre_claim_ledger result =
+  Result.map_error (fun detail -> Pre_claim_ledger_failed detail) result
 ;;
 
 let drain_error_to_string = function
   | Pre_claim_setup_unavailable error ->
     "Board attention exact setup unavailable before claim: "
     ^ setup_error_detail error
-  | Pre_claim_storage_unavailable detail ->
-    "Board attention storage unavailable before claim: " ^ detail
+  | Pre_claim_ledger_failed detail ->
+    "Board attention ledger failed before claim: " ^ detail
   | Durable_drain_failed detail -> detail
 ;;
 
@@ -1381,7 +1382,7 @@ let prepare_next_ready
       candidates
   =
   let* partitions =
-    Partition.load ~base_path ~keeper_name |> pre_claim_storage
+    Partition.load ~base_path ~keeper_name |> pre_claim_ledger
   in
   let ready_lane_free, ready_needs_lane =
     List.fold_right
@@ -1539,13 +1540,12 @@ let process_next_with_claim_ready_exact_current_typed
       ~prepare
       ~execute
   =
-  let durable r = Result.map_error (fun detail -> Durable_drain_failed detail) r in
   (* The prunes and the candidate read run as one seam; a test can install
      a hook that fires immediately before the first prune, landing an owner
      settlement in exactly the gap the read position defines. *)
-  let* candidates = pre_claim_storage (prunes_and_read ~base_path ~keeper_name ()) in
+  let* candidates = pre_claim_ledger (prunes_and_read ~base_path ~keeper_name ()) in
   let* (_ : int) =
-    pre_claim_storage (Partition.ensure_roots ~base_path ~keeper_name candidates)
+    pre_claim_ledger (Partition.ensure_roots ~base_path ~keeper_name candidates)
   in
   let selected_generation_is_ready ~partition_id ~generation =
     let* partitions = Partition.load ~base_path ~keeper_name in
@@ -1616,12 +1616,17 @@ let process_next_with_claim_ready_exact_current_typed
           ~keeper_name
           ~partition_id
           ~generation
+        |> Result.map_error (function
+          | Partition.Claim_not_written detail -> Pre_claim_ledger_failed detail
+          | Partition.Claim_may_be_written detail -> Durable_drain_failed detail)
       in
       match claimed with
-      | Some partition -> process_selected prepared partition
+      | Some partition ->
+        process_selected prepared partition
+        |> Result.map_error (fun detail -> Durable_drain_failed detail)
       | None ->
         let* remains_ready =
-          selected_generation_is_ready ~partition_id ~generation
+          selected_generation_is_ready ~partition_id ~generation |> pre_claim_ledger
         in
         if not remains_ready
         then Ok (Rescan_later { keeper_name; partition_id; generation })
@@ -1629,12 +1634,11 @@ let process_next_with_claim_ready_exact_current_typed
         then claim_selected (attempts_remaining - 1)
         else Ok (Contended { keeper_name; partition_id; generation })
     in
-    durable
-      (match Keeper_board_attention_admission.acquire_singleton ~base_path ~candidate_id with
-       | None -> Ok (Rescan_later { keeper_name; partition_id; generation })
-       | Some token ->
-         Fun.protect ~finally:(fun () -> Keeper_board_attention_admission.release token)
-           (fun () -> claim_selected 3))
+    (match Keeper_board_attention_admission.acquire_singleton ~base_path ~candidate_id with
+     | None -> Ok (Rescan_later { keeper_name; partition_id; generation })
+     | Some token ->
+       Fun.protect ~finally:(fun () -> Keeper_board_attention_admission.release token)
+         (fun () -> claim_selected 3))
 ;;
 
 let process_next_with_claim_ready_exact_current
@@ -1999,7 +2003,7 @@ let drain_available_current_typed
       ~execute
   =
   let* waiting =
-    deliver_failed_roots ~base_path ~keeper_name |> pre_claim_storage
+    deliver_failed_roots ~base_path ~keeper_name |> pre_claim_ledger
   in
   drain_available_with_process
     ~waiting
@@ -2251,7 +2255,7 @@ let run
                  (drain_error_to_string (Pre_claim_setup_unavailable error));
                schedule_deferred_rearm deferred_rearm;
                await ()
-             | Error (Pre_claim_storage_unavailable _ as error) ->
+             | Error (Pre_claim_ledger_failed _ as error) ->
                observe_error ~base_path ~keeper_name (drain_error_to_string error);
                schedule_deferred_rearm deferred_rearm;
                await ()
@@ -2299,7 +2303,7 @@ module For_testing = struct
   let wake_admission_of_meta_read = wake_admission_of_meta_read
   type nonrec drain_error = drain_error =
     | Pre_claim_setup_unavailable of Exact_flow.setup_error
-    | Pre_claim_storage_unavailable of string
+    | Pre_claim_ledger_failed of string
     | Durable_drain_failed of string
   let drain_error_to_string = drain_error_to_string
 end

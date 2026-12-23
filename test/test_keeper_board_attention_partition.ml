@@ -142,7 +142,8 @@ let claim ~base_path ~worker_epoch ~now =
          ~base_path
          ~keeper_name:"alpha"
          ~partition_id:target.partition_id
-         ~generation:target.generation)
+         ~generation:target.generation
+       |> Result.map_error P.claim_error_to_string)
   with
   | Some partition -> partition
   | None -> Alcotest.fail "exact Ready target lost its claim"
@@ -417,7 +418,8 @@ let test_exact_claim_never_claims_a_ready_sibling () =
           ~base_path
           ~keeper_name:"alpha"
           ~partition_id:first_partition.partition_id
-          ~generation:first_partition.generation)
+          ~generation:first_partition.generation
+        |> Result.map_error P.claim_error_to_string)
      : P.t option);
   let stale_worker = P.Worker_epoch.generate () in
   Alcotest.(check bool)
@@ -432,7 +434,8 @@ let test_exact_claim_never_claims_a_ready_sibling () =
              ~base_path
              ~keeper_name:"alpha"
              ~partition_id:first_partition.partition_id
-             ~generation:first_partition.generation)));
+             ~generation:first_partition.generation
+           |> Result.map_error P.claim_error_to_string)));
   (match
      ok "load after stale target conflict" (P.load ~base_path ~keeper_name:"alpha")
      |> List.find_opt (fun (partition : P.t) ->
@@ -449,7 +452,8 @@ let test_exact_claim_never_claims_a_ready_sibling () =
          ~base_path
          ~keeper_name:"alpha"
          ~partition_id:second_partition.partition_id
-         ~generation:second_partition.generation)
+         ~generation:second_partition.generation
+       |> Result.map_error P.claim_error_to_string)
   with
   | Some claimed ->
     Alcotest.(check string)
@@ -457,6 +461,42 @@ let test_exact_claim_never_claims_a_ready_sibling () =
       second_partition.partition_id
       claimed.partition_id
   | None -> Alcotest.fail "explicitly reselected sibling was not claimed"
+;;
+
+(* The lock file has permissions that every transaction refuses, so the claim
+   fails at its first read. The root stays [Ready] and is claimable after the
+   repair. *)
+let test_a_claim_that_cannot_read_the_ledger_is_not_written () =
+  with_temp_base "board-attention-partition-claim-error" @@ fun base_path ->
+  let pending = candidate ~id:"candidate-claim-error" ~recorded_at:1.0 () in
+  let ready =
+    match roots ~base_path [ pending ] with
+    | [ partition ] -> partition
+    | _ -> Alcotest.fail "claim-error fixture did not create one root"
+  in
+  let claim () =
+    P.claim_ready_exact
+      ~now:2.0
+      ~worker_epoch:(P.Worker_epoch.generate ())
+      ~base_path
+      ~keeper_name:"alpha"
+      ~partition_id:ready.partition_id
+      ~generation:ready.generation
+  in
+  let lock_path =
+    Fs_compat.private_jsonl_lock_path (P.ledger_path ~base_path ~keeper_name:"alpha")
+  in
+  Unix.chmod lock_path 0o644;
+  (match claim () with
+   | Error (P.Claim_not_written _) -> ()
+   | Error (P.Claim_may_be_written detail) ->
+     Alcotest.failf "a refused read was reported as a possible write: %s" detail
+   | Ok _ -> Alcotest.fail "the refused ledger was claimed");
+  Unix.chmod lock_path 0o600;
+  match claim () with
+  | Ok (Some { state = P.Running _; _ }) -> ()
+  | Ok (Some _ | None) -> Alcotest.fail "the root was not claimable after the repair"
+  | Error error -> Alcotest.fail (P.claim_error_to_string error)
 ;;
 
 let test_generation_advances_only_for_state_transition () =
@@ -478,7 +518,8 @@ let test_generation_advances_only_for_state_transition () =
            ~base_path
            ~keeper_name:"alpha"
            ~partition_id:ready.partition_id
-           ~generation:ready.generation)
+           ~generation:ready.generation
+         |> Result.map_error P.claim_error_to_string)
     with
     | Some partition -> partition
     | None -> Alcotest.fail "generation fixture lost its Ready target"
@@ -2454,6 +2495,10 @@ let () =
             "current root restoration rejects a purged candidate"
             `Quick
             test_current_root_restore_rejects_a_purged_candidate
+        ; Alcotest.test_case
+            "a claim that cannot read the ledger is not written"
+            `Quick
+            test_a_claim_that_cannot_read_the_ledger_is_not_written
         ; Alcotest.test_case
             "the state transition table names every pair"
             `Quick

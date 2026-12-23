@@ -2220,6 +2220,81 @@ let test_worker_rechecks_admission_after_prepare () =
         | _ -> Alcotest.fail "prepare-to-claim race did not preserve batch ownership")))
 ;;
 
+let wait_until ~clock what condition =
+  let rec poll () =
+    if not (condition ())
+    then (
+      Eio.Time.sleep clock 0.01;
+      poll ())
+  in
+  match Eio.Time.with_timeout clock 30.0 (fun () -> poll (); Ok ()) with
+  | Ok () -> ()
+  | Error `Timeout -> Alcotest.failf "timed out waiting for %s" what
+;;
+
+(* The whole worker runs, with no network, so each drain ends at preparation
+   and leaves its root [Ready]. The second root can only come from a drain
+   that ran after the reported ledger error. *)
+let test_worker_outlives_a_ledger_error_before_a_claim () =
+  run_eio (fun ~sw:_ ~net:_ ~clock ->
+    with_temp_base "board-worker-ledger-error" (fun base_path ->
+      let first = candidate "ledger-error-first" in
+      let second = candidate "ledger-error-second" in
+      let keeper_name = first.keeper_name in
+      let record candidate =
+        match Candidate.record ~base_path candidate with
+        | Candidate.Recorded _ -> ()
+        | Candidate.Duplicate _ -> Alcotest.fail "fresh candidate duplicated"
+        | Candidate.Record_error detail -> Alcotest.fail detail
+      in
+      let roots () =
+        match Partition.load ~base_path ~keeper_name with
+        | Ok roots -> List.length roots
+        | Error detail -> Alcotest.fail detail
+      in
+      let error_reported () =
+        match Keeper_registry.get ~base_path keeper_name with
+        | Some (entry : Keeper_registry.registry_entry) -> Option.is_some entry.last_error
+        | None -> Alcotest.fail "the Keeper is not registered"
+      in
+      let wake () =
+        match Keeper_board_attention_worker_wake.request ~base_path ~keeper_name with
+        | Ok
+            ( Keeper_board_attention_worker_wake.Signaled
+            | Keeper_board_attention_worker_wake.Coalesced ) -> ()
+        | Ok Keeper_board_attention_worker_wake.Not_registered ->
+          Alcotest.fail "the worker had already stopped"
+        | Error detail -> Alcotest.fail detail
+      in
+      let lock_path =
+        Fs_compat.private_jsonl_lock_path (Partition.path ~base_path ~keeper_name)
+      in
+      Fun.protect ~finally:Keeper_registry.For_testing.clear (fun () ->
+        ignore
+          (admission_meta (Workspace.default_config base_path) keeper_name
+           : Keeper_meta_contract.keeper_meta);
+        record first;
+        match
+          Eio.Fiber.first
+            (fun () ->
+              Eio.Switch.run (fun sw ->
+                `Ended (Worker.run ~sw ~clock ~net:None ~base_path ~keeper_name)))
+            (fun () ->
+              wait_until ~clock "the first root" (fun () -> roots () = 1);
+              Unix.chmod lock_path 0o644;
+              wake ();
+              wait_until ~clock "the reported error" error_reported;
+              Unix.chmod lock_path 0o600;
+              record second;
+              wake ();
+              wait_until ~clock "the second root" (fun () -> roots () = 2);
+              `Drained_again)
+        with
+        | `Drained_again -> ()
+        | `Ended (Ok ()) -> Alcotest.fail "the worker returned without an error"
+        | `Ended (Error fatal) -> Alcotest.fail (Worker.fatal_error_to_string fatal))))
+;;
+
 let test_cancelled_normal_batch_retains_owner_recovery () =
   run_eio_with_http_pool (fun ~sw ~net ~clock ->
     with_board_admission_workspace (fun config ->
@@ -3158,6 +3233,8 @@ let () =
             test_detached_normal_admission_revalidates_owner
         ; Alcotest.test_case "normal duplicate payloads use exact persisted signal groups" `Quick
             test_normal_duplicate_payloads_use_persisted_signal_groups
+        ; Alcotest.test_case "the worker outlives a ledger error before a claim" `Quick
+            test_worker_outlives_a_ledger_error_before_a_claim
         ; Alcotest.test_case "cancelled normal batch retains owner recovery" `Quick
             test_cancelled_normal_batch_retains_owner_recovery
         ; Alcotest.test_case "worker skips reserved oldest for other Ready work" `Quick

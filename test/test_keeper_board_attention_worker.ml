@@ -1040,7 +1040,7 @@ let test_storage_error_before_claim_leaves_the_candidate_for_the_next_drain () =
         Alcotest.fail "a drain without a claim reached execution")
   in
   (match drain () with
-   | Error (W.For_testing.Pre_claim_storage_unavailable _) -> ()
+   | Error (W.For_testing.Pre_claim_ledger_failed _) -> ()
    | Error (W.For_testing.Pre_claim_setup_unavailable _) ->
      Alcotest.fail "the drain passed the refused ledger"
    | Error (W.For_testing.Durable_drain_failed detail) ->
@@ -1085,7 +1085,7 @@ let test_setup_error_stops_before_claim_without_hot_retry () =
        (W.For_testing.drain_error_to_string err)
    | Error
        ( W.For_testing.Pre_claim_setup_unavailable _
-       | W.For_testing.Pre_claim_storage_unavailable _
+       | W.For_testing.Pre_claim_ledger_failed _
        | W.For_testing.Durable_drain_failed _ ) ->
      Alcotest.fail "unexpected drain_error variant on pre-claim Network_unavailable"
    | Ok
@@ -1181,7 +1181,8 @@ let test_claim_generation_change_discards_without_sibling_selection () =
             ~base_path
             ~keeper_name:"alpha"
             ~partition_id:partition.partition_id
-            ~generation:partition.generation)
+            ~generation:partition.generation
+          |> Result.map_error P.claim_error_to_string)
      with
      | Some _ -> ()
      | None -> Alcotest.fail "competitor did not win prepared target");
@@ -3228,7 +3229,8 @@ let test_consumed_completed_crash_settles_without_duplicate_delivery () =
            ~base_path
            ~keeper_name:"alpha"
            ~partition_id:claim_target.partition_id
-           ~generation:claim_target.generation)
+           ~generation:claim_target.generation
+         |> Result.map_error P.claim_error_to_string)
     with
     | Some partition -> partition
     | None -> Alcotest.fail "existing Consumed root was not claimable"
@@ -3574,7 +3576,8 @@ let fail_a_root ~base_path (persisted : A.candidate) =
            ~base_path
            ~keeper_name:"alpha"
            ~partition_id:ready.partition_id
-           ~generation:ready.generation)
+           ~generation:ready.generation
+         |> Result.map_error P.claim_error_to_string)
     with
     | Some claimed -> claimed
     | None -> Alcotest.fail "the Ready root was not claimed"

@@ -634,6 +634,17 @@ Proof.
   - cbn in M, Hgone. subst m pl. cbn [fold_left]. apply IH; reflexivity.
 Qed.
 
+Definition written_down (now : save) (run : option autosave * world) : Prop :=
+  fst run = Some Saved -> autosave_file (snd run) = Some now /\ mark (snd run) = true.
+
+Lemma saved_is_written_down : forall w g now fates,
+  careful w -> playing w = Some g ->
+  written_down now (follow (after_run (has g) false) fates (moved now w)).
+Proof.
+  intros [a p m pl last] g now fates H Hg. cbn in Hg. subst pl.
+  destruct g as [at0 own0 agreed0 [k mk]]. split_cases; unfold written_down; settle.
+Qed.
+
 (** A game that said it was saved comes back exactly there. *)
 Theorem a_saved_game_comes_back :
   forall calls a p g now fates,
@@ -644,13 +655,15 @@ Theorem a_saved_game_comes_back :
       playing (fold_left after [Run now false fates; Server_stops; Server_starts true] w) = Some g'
       /\ now_at g' = now.
 Proof.
-  intros calls a p g now fates w Hg.
-  pose proof (careful_history calls a p) as H. fold w in H. clearbody w.
-  destruct w as [a' p' m pl last]. cbn in Hg. subst pl.
-  destruct g as [at0 own0 agreed0 [k mk]]. revert H.
-  split_cases; intros H Hs;
-    first [ eexists; split; reflexivity
-          | exfalso; settle ].
+  intros calls a p g now fates w Hg Hs.
+  pose proof (saved_is_written_down w g now fates (careful_history calls a p) Hg Hs) as [A M].
+  assert (E : after w (Run now false fates)
+              = snd (follow (after_run (has g) false) fates (moved now w))).
+  { unfold after. rewrite Hg. reflexivity. }
+  cbn [fold_left]. rewrite E. revert A M.
+  generalize (snd (follow (after_run (has g) false) fates (moved now w))) as w1.
+  intros [a1 p1 m1 pl1 last1] A M. cbn in A, M. subst a1 m1.
+  eexists. split; reflexivity.
 Qed.
 
 (** When the mark cannot be taken away, the eject is refused and the game stays

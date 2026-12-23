@@ -127,7 +127,6 @@ let validate_shell_ir_paths
            "cd masc" on every microvm keeper for a checkout its own prompt
            listed -- 145 tool_execute rejections on 2026-09-22. *)
         validate_path_value ~requires_existing_dir:(is_cd && requires_existing_dir) value)
-      ~limit:16
       shell_ir
   in
   let rec validate_redirects = function

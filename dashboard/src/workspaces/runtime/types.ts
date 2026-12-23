@@ -679,6 +679,8 @@ export interface LaneAddonInstanceRow {
     readonly presentation?: {
       readonly description: string | null
       readonly readings: readonly LaneAddonReadingSpec[]
+      /** Absent when the package declares no row action; parsed by `addon-row-actions.ts`. */
+      readonly actions?: unknown
     }
     /** Wire values the rack model parses (`addon-rack.ts`); nothing reads them before that. */
     readonly outputs?: unknown
@@ -715,6 +717,8 @@ export interface LaneAddonInstanceRow {
   readonly rows_count: number
   readonly observation_pending?: boolean
   readonly action_schema: Record<string, unknown> | null
+  /** The server's verdict on each declared row action; null while no action schema is advertised. */
+  readonly row_actions?: unknown
   readonly host_requests?: {
     readonly cycles?: number
     readonly waiting?: readonly { readonly request_id: string; readonly reason: Record<string, unknown> }[]

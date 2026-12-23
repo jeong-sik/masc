@@ -1175,7 +1175,10 @@ Keeper는 쓰던 모델로 계속 답합니다. 사람들이 자기 계정으로
 
 - **새 순서를 만들고 Keeper를 그 순서로 옮깁니다.** 서버를 멈추지 않습니다. 옛 표와
   `slots`를 적은 내부 작업은 그대로 남습니다. 기본 순서를 바꾸면 「Candle 보상」과 「함께
-  쓰는 기억 정리」도 켜집니다. 저장이 `is also a table of this file`로 거절되면 아래 길을
+  쓰는 기억 정리」도 켜집니다. 순서 이름은 옛 레인과 다르게 짓습니다. 같으면
+  `a lane of [runtime.lanes] has this name`으로 거절됩니다. 0.88.0 기본 파일의 레인은
+  `coding`, `reviewer-failover`, `go-deepseek-then-glm`, `fusion-judge`입니다. 고른 모델과
+  이름이 같은 옛 표가 있으면 `is also a table of this file`로 거절됩니다. 그때는 아래 길을
   씁니다.
 - **0.89.0의 기본 파일에서 다시 시작합니다.** 옛 표가 없어지고 모두 화면에서 고칩니다. 이
   컴퓨터에 있는 로그인은 그대로 씁니다. 차례는 아래와 같습니다.
@@ -1188,7 +1191,8 @@ Keeper는 쓰던 모델로 계속 답합니다. 사람들이 자기 계정으로
    다른 곳을 표 이름과 함께 보여 줍니다. 0.88.0보다 먼저 만든 파일이면 그때의 기본값도
    섞여 나옵니다. `ln`이 `File exists`로 끝나면 옛 파일을 이미 옆에 둔 것이고,
    `runtime.toml`은 바뀌지 않습니다. `runtime.toml`이 링크이면 보통 파일로 바뀌므로, `C`에
-   링크가 가리키는 파일의 폴더를 적고 실행합니다.
+   링크가 가리키는 파일의 폴더를 적고 실행합니다. 이 명령은 `v0.89.0` 태그가 나온 뒤부터
+   됩니다.
 
    ```sh
    # [새로-1]
@@ -1214,10 +1218,10 @@ Keeper는 쓰던 모델로 계속 답합니다. 사람들이 자기 계정으로
    - 3-7에서 적은 `[runtime.services]` 표는 그대로 옮깁니다.
    - 사람들이 자기 로그인이나 API 키를 연결해 쓰는 서버라면, 그 서비스의
      `[providers.<이름>]` 표와 딸린 표를 옛 파일에서 이름 그대로 옮기고 `model-set` 줄은
-     뺍니다. `[providers.glm-coding]`에는 `max-concurrent = 4`를 더합니다. 0.88.0 기본
-     파일이 모델마다 적던 값이니, 고쳐 썼다면 그 값을 적습니다. 그 표의
-     `admission-priority-run-limit`는 이 값이 있어야 해서, 없으면 3번의 검사가 파일을
-     거절합니다. Claude Code와 Codex는 새 파일에 이미 있으니
+     뺍니다. `[providers.glm-coding]`에는 `max-concurrent = 4`를 더합니다. 그 계정을
+     동시에 부르는 수입니다. 0.88.0 기본 파일이 모델마다 적던 값이니, 고쳐 썼다면 그 값을
+     적습니다. 그 표의 `admission-priority-run-limit`는 이 값이 있어야 해서, 없으면 3번의
+     검사가 파일을 거절합니다. Claude Code와 Codex는 새 파일에 이미 있으니
      `[providers.claude-code]`와 `[providers.codex]`의 이름만 옛 이름으로 바꿉니다. 0.88.0
      기본 파일에서는 `claude_code`와 `codex_subscription`이었습니다. 옛 이름이 없으면 그
      사람들의 계정으로 도는 Keeper가 답하지 못합니다.

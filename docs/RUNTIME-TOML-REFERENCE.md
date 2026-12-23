@@ -32,9 +32,10 @@ Related documents, so this one does not repeat them:
   [guides/minimax-responses.md](guides/minimax-responses.md)
 - Environment variables the server reads at boot: [ENV-CONTRACT.md](ENV-CONTRACT.md)
 
-An unknown key in any of these tables refuses the file. The server also reads files
-that say which model answers in `[models]`, `[<account>.<model>]` and `[runtime.lanes]`
-tables. Their keys, and what refuses them, are in
+An unknown key in any of these tables refuses the file. A table of another name under
+`[runtime]`, such as `[runtime.order.main]`, is passed over without a word. The server
+also reads files that say which model answers in `[models]`, `[<account>.<model>]` and
+`[runtime.lanes]` tables. Their keys, and what refuses them, are in
 [this page as of 0.88.0](https://github.com/jeong-sik/masc/blob/v0.88.0/docs/RUNTIME-TOML-REFERENCE.md).
 That page leaves out three:
 
@@ -77,9 +78,9 @@ Everywhere else a written `kind` is refused — see §9.
 ## 2. `[providers.<account>]` — an account
 
 One table is one account: one login, one key or one server. The id is the
-operator's to choose, and the other tables name the account by it. Two logins at
-one service are two tables. An id that is also a top-level table of this file
-(`runtime`, `exec`, `voice`, …) is refused (#39539).
+operator's to choose, out of letters, digits, `-` and `_`, and the other tables name
+the account by it. Two logins at one service are two tables. An id that is also a
+top-level table of this file (`runtime`, `exec`, `voice`, …) is refused (#39539).
 
 ### Required
 
@@ -135,6 +136,7 @@ accounts that have a Gemini key. Without it, the account is a service of its own
 | `args`, `strip-env` | string arrays | empty | `acp` only: arguments of the client, and environment variables taken from it |
 | `skills-dirs` | array of absolute paths | empty | `acp` only: skill folders the client also gets |
 | `mode` | string | not sent | `acp` only: the session mode asked of the client |
+| `effort` | a level, as in a step (§4) | not sent | `acp` only: the effort of the steps that state none |
 | `contributor-mode` | `on`\|`off` | `off` | `muse_code` only |
 
 `connect-timeout-s` and `exact-body-timeout-s` are written with a decimal point:
@@ -795,7 +797,7 @@ max-context = 400000
 | --- | --- | --- | --- |
 | `service` | string | **required** | the service that answers (§2) |
 | `model` | string | **required** | the model id the service takes |
-| `effort` | `none`\|`minimal`\|`low`\|`medium`\|`high`\|`xhigh`\|`max`\|`ultra` | nothing is sent and the service does what it does on its own | how hard to reason; one the model takes at that service. `none` turns reasoning off: at an HTTP service by the switch of its wire, at a client when the model lists it |
+| `effort` | `none`\|`minimal`\|`low`\|`medium`\|`high`\|`xhigh`\|`max`\|`ultra` | the `effort` of an `acp` account that states one (§2); at any other, nothing is sent and the service does what it does on its own | how hard to reason; one the model takes at that service. `none` turns reasoning off: at an HTTP service by the switch of its wire, at a client when the model lists it |
 | `thinking` | bool | nothing is sent | HTTP only: the switch by itself, for a model without levels. Refused beside an `effort` that says the opposite |
 | `accounts` | array of account ids | the accounts of the service (§3) | who answers this step alone, in this order and from the first one. An empty array is refused |
 
@@ -1075,7 +1077,7 @@ the Models screen, run `masc setup` or `masc runtime-resume` once, or restart th
 | `messages-http` with neither a catalog row nor a `kind` | nothing says which dialect it speaks |
 | `catalog-provider` naming no catalog row, beside the account's own catalog row id, spelling a row alias, or beside `kind` | `Catalog_provider_refused` (`Names_no_row`, `Beside_own_row`, `Names_alias`, `Beside_kind`): the row must be named unambiguously (§2); checked for an account that is on and that a step calls |
 | credentials on `codex-app-server` or `vertex-gemini`; `env`/`inline` credentials on `claude-code` or `acp` | the client or Google's default credentials own the login (§2) |
-| missing or unknown `driver` on `acp`; ACP-exclusive keys (`driver`, `args`, `strip-env`, `skills-dirs`, `mode`, `contributor-mode`) on another protocol | ACP options belong exclusively to `protocol = "acp"` |
+| missing or unknown `driver` on `acp`; ACP-exclusive keys (`driver`, `args`, `strip-env`, `skills-dirs`, `effort`, `mode`, `contributor-mode`) on another protocol | ACP options belong exclusively to `protocol = "acp"` |
 | `account-home` outside `claude-code`/`codex-app-server` | the key belongs only to Claude Code and Codex |
 | `healthcheck.path` not starting with `/` | must be absolute |
 | `healthcheck.url` that is not an absolute `https://` URL, or holds whitespace | the probe sends the account's key, and the installer hands curl the string as written |
@@ -1094,7 +1096,7 @@ the Models screen, run `masc setup` or `masc runtime-resume` once, or restart th
 | no `[runtime].default`; a `default`, a `spare` or an assignment whose name nothing has | a Keeper without an order has nobody to call |
 | `[runtime].max-context` in a file without steps | there is no window to narrow |
 | an unknown job name; `enabled = false` on `hitl_auto_judge` or `board_attention_exact`; `librarian_memory` on without `max_output_tokens` | §6 |
-| `slots` or `thinking` beside `steps` in a job's table | a step names its model and says how it thinks |
+| `slots` or `thinking` beside `steps` in a job's table, or `thinking` in one that follows the default order | a step names its model and says how it thinks |
 | an official client in a step of a job that is on, whose account declares no `max-concurrent` | `Exact_lane_cli_slot_seats_undeclared`: the job cannot bound the client processes it starts (§6) |
 | the step of a media seat that no account that is on answers | nobody to call |
 | `efforts` beside `reasoning-effort` in `[models.<id>]` | `efforts cannot be declared alongside reasoning-effort on the same model` |

@@ -48,6 +48,16 @@ const keeperFields = new Map<string, FieldCopy>([
     label: 'microVM 백엔드',
     description: 'microVM 전용입니다. macOS 기본값은 apple_container이며 다른 서버에서는 필수입니다.',
   }],
+  ['keeper.microvm_memory', { label: 'microVM 메모리', description: 'microVM 전용입니다. 2g, 512m처럼 적으세요. 비우면 워크스페이스 기본값을 씁니다.' }],
+  ['keeper.microvm_cpus', { label: 'microVM CPU 수', description: 'microVM 전용입니다. 비우면 워크스페이스 기본값을 씁니다.' }],
+  ['keeper.observation_run', {
+    label: '관찰 실행 상자',
+    description: '승인 판정 전에 명령을 돌려 볼 상자를 고르세요. Docker에서는 쓸 수 없습니다.',
+  }],
+  ['keeper.always_allow', {
+    label: '도구 승인 생략',
+    description: '켜면 이 Keeper의 도구 호출이 승인을 기다리지 않습니다.',
+  }],
   ['keeper.remote_endpoint', { label: '원격 SSH 연결', description: 'remote_ssh에서 사용할 runtime.toml의 연결 이름입니다.' }],
   ['keeper.tools.native', { label: 'CLI 내장 도구', description: '공식 CLI에서 끄기, 읽기 전용 또는 전체 사용을 선택하세요.' }],
   ['keeper.tools.masc_enabled', { label: 'MASC 도구 사용', description: '워크스페이스 도구에 대한 접근을 허용합니다.' }],
@@ -61,6 +71,8 @@ const keeperFields = new Map<string, FieldCopy>([
     label: '추론 통계를 다음 턴에 포함',
     description: '워크스페이스의 모델 오류율, 응답 지연, 토큰 사용량을 요약합니다. 기본 집계 기간은 24시간입니다.',
   }],
+  ['keeper.telemetry_feedback_window_hours', { label: '추론 통계 집계 기간 (시간)', description: '추론 통계에 넣을 최근 시간입니다.' }],
+  ['keeper.meter', { label: '사용량 표시줄', description: 'Keeper가 한 턴의 요청마다 자기 회차, 토큰, 비용을 봅니다.' }],
 ])
 
 export function keeperFieldCopy(field: ConfigFieldSpec): FieldCopy {

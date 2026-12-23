@@ -54,12 +54,11 @@ type t =
   ; loaded : Profile.keeper_profile_defaults
   }
 
-let owned_by_person = "owned_by_person"
-
 let written_for_a_person content =
   match Keeper_toml_loader.parse_toml content with
   | Ok doc ->
-    Option.value (Keeper_toml_loader.toml_bool_opt doc ("keeper." ^ owned_by_person)) ~default:false
+    Keeper_toml_loader.toml_bool_opt doc (Keeper_toml_key.full_name Owned_by_person)
+    |> Option.value ~default:false
   | Error _ -> false
 ;;
 
@@ -74,7 +73,7 @@ let render ~keeper_id { activation_mode; instructions } =
     (Otoml.TomlTable
        [ ( "keeper"
          , Otoml.TomlTable
-             [ owned_by_person, Otoml.TomlBoolean true
+             [ snd (Keeper_toml_key.table_and_key Owned_by_person), Otoml.TomlBoolean true
              ; ( "activation_mode"
                , Otoml.TomlString (Keeper_activation_mode.to_string activation_mode) )
              ; "sandbox_profile", Otoml.TomlString sandbox_profile

@@ -3,73 +3,6 @@ include Keeper_types_profile_sandbox
 include Keeper_types_profile_defaults
 include Keeper_types_profile_toml_normalizers
 
-type keeper_toml_field_kind =
-  | Field_string
-  | Field_bool
-  | Field_int
-  | Field_string_array
-
-(* One list carries both what a keeper TOML key may be called and what it may
-   hold. [detect_unknown_keeper_toml_keys] reads the names and
-   [validate_known_keeper_field_types] reads the kinds, so a key cannot be
-   accepted as known while having no declared type.
-
-   That combination is what makes the loader's conflation reachable: for a key
-   nothing type-checks, [Keeper_toml_loader.toml_string_list] returns [[]] and
-   [toml_bool_opt] returns [None] for a wrong-typed value exactly as they do
-   for an absent one, and the profile keeps a default the file did not ask for
-   (#26622). Declaring the kind here is what keeps that unreachable. *)
-let keeper_toml_fields =
-  [ "name", Field_string
-  ; "group", Field_string
-  ; "instructions", Field_string
-  ; "activation_mode", Field_string
-  ; "mention_targets", Field_string_array
-  ; "board_interests", Field_string_array
-  ; "sandbox_profile", Field_string
-  ; "sandbox_image", Field_string
-  ; "network_mode", Field_string
-  ; "remote_endpoint", Field_string
-  ; "microvm_backend", Field_string
-  ; "microvm_memory", Field_string
-  ; "microvm_cpus", Field_int
-  ; "observation_run", Field_string
-  ; "max_context_override", Field_int
-  ; "telemetry_feedback_enabled", Field_bool
-  ; "telemetry_feedback_window_hours", Field_int
-  ; "always_allow", Field_bool
-  ; "voice_always_allow", Field_bool
-    (* The [keeper.tools] key is declared, so any
-       other key in that table is unknown and fails the load rather than
-       being a silently ignored sibling. A prefix rule would accept
-       [tools.nativ] and leave the runtime on its default posture without a
-       word, which is what naming them here prevents. *)
-  ; "tools.native", Field_string
-  ; "tools.masc_enabled", Field_bool
-    (* Sits in the same [keeper.tools] table as [tools.native] and
-       is declared for the same reason: an unlisted sibling fails the load
-       rather than being read as no selection at all. *)
-  ; "tools.attached_allow", Field_string_array
-    (* Per-keeper deny over the ordinary built-ins, by model-visible name.
-       Sits in the same [keeper.tools] table; [defer_loading] is global and
-       per tool, so a keeper that must not see spawn/delegate at all had no
-       axis until this one. *)
-  ; "tools.deny", Field_string_array
-  ; "skills.names", Field_string_array
-    (* [true] puts the meter line on every Agent Core request of a turn
-       (docs/rfc/RFC-keeper-sees-a-meter-each-step.md). Absent or [false]
-       carries none. *)
-  ; "meter", Field_bool
-    (* Not in the profile: the log says who owns a Keeper. The server writes it
-       in a person's definition, and only the first boot reads it
-       ([Person_keeper_declaration.written_for_a_person]). *)
-  ; "owned_by_person", Field_bool
-  ]
-
-let keeper_toml_field_names = List.map fst keeper_toml_fields
-
-let canonical_keeper_toml_key_names = keeper_toml_field_names
-
 (* The one table whose keys an operator chooses: each is a server name. A
    misspelled table name does not start with this and is still unknown. *)
 let mcp_server_key_prefix = "keeper.tools.mcp_servers."
@@ -82,15 +15,12 @@ let declared_mcp_server_name key =
   else None
 ;;
 
-(** One current-key detector shared by profile loading and config audit. *)
 let detect_unknown_keeper_toml_keys (doc : Keeper_toml_loader.toml_doc) =
-  let known =
-    List.map (fun key -> "keeper." ^ key) canonical_keeper_toml_key_names
-  in
   doc
   |> List.map fst
   |> List.filter (fun key ->
-    (not (List.mem key known)) && Option.is_none (declared_mcp_server_name key))
+    Option.is_none (Keeper_toml_key.of_full_name key)
+    && Option.is_none (declared_mcp_server_name key))
   |> dedupe_keep_order
 
 let toml_value_kind = function
@@ -109,68 +39,47 @@ let toml_value_kind = function
   | Keeper_toml_loader.Toml_local_time _ -> "local time"
 ;;
 
-let keeper_toml_field_kind_expectation = function
-  | Field_string ->
-    ( "string"
-    , Keeper_toml_loader.(
-        function
-        | Toml_string _ -> true
-        | Toml_int _ | Toml_float _ | Toml_bool _ | Toml_string_array _ | Toml_array _
-        | Toml_table _ | Toml_inline_table _ | Toml_table_array _ | Toml_offset_datetime _
-        | Toml_local_datetime _ | Toml_local_date _ | Toml_local_time _ -> false) )
-  | Field_bool ->
-    ( "boolean"
-    , Keeper_toml_loader.(
-        function
-        | Toml_bool _ -> true
-        | Toml_string _ | Toml_int _ | Toml_float _ | Toml_string_array _ | Toml_array _
-        | Toml_table _ | Toml_inline_table _ | Toml_table_array _ | Toml_offset_datetime _
-        | Toml_local_datetime _ | Toml_local_date _ | Toml_local_time _ -> false) )
-  | Field_int ->
-    ( "integer"
-    , Keeper_toml_loader.(
-        function
-        | Toml_int _ -> true
-        | Toml_string _ | Toml_float _ | Toml_bool _ | Toml_string_array _ | Toml_array _
-        | Toml_table _ | Toml_inline_table _ | Toml_table_array _ | Toml_offset_datetime _
-        | Toml_local_datetime _ | Toml_local_date _ | Toml_local_time _ -> false) )
-  | Field_string_array ->
-    ( "string array"
-    , Keeper_toml_loader.(
-        function
-        | Toml_string_array _ -> true
-        | Toml_string _ | Toml_int _ | Toml_float _ | Toml_bool _ | Toml_array _
-        | Toml_table _ | Toml_inline_table _ | Toml_table_array _ | Toml_offset_datetime _
-        | Toml_local_datetime _ | Toml_local_date _ | Toml_local_time _ -> false) )
+let key_kind_of_value : Keeper_toml_loader.toml_value -> Keeper_toml_key.kind option = function
+  | Toml_string _ -> Some String
+  | Toml_bool _ -> Some Bool
+  | Toml_int _ -> Some Int
+  | Toml_string_array _ -> Some String_array
+  | Toml_float _ | Toml_array _ | Toml_table _ | Toml_inline_table _ | Toml_table_array _
+  | Toml_offset_datetime _ | Toml_local_datetime _ | Toml_local_date _ | Toml_local_time _ ->
+    None
 ;;
 
+let key_kind_word : Keeper_toml_key.kind -> string = function
+  | String -> "string"
+  | Bool -> "boolean"
+  | Int -> "integer"
+  | String_array -> "string array"
+;;
+
+(* [Keeper_toml_loader] answers for a wrong-typed value exactly as it does for
+   an absent key, so a wrong type is refused here, before any read (#26622). *)
 let validate_known_keeper_field_types doc =
-  let expected key =
-    let bare_key = String.sub key 7 (String.length key - 7) in
-    Option.map
-      keeper_toml_field_kind_expectation
-      (List.assoc_opt bare_key keeper_toml_fields)
+  let mismatch (name, value) =
+    Option.bind (Keeper_toml_key.of_full_name name) (fun key ->
+      let expected = Keeper_toml_key.kind key in
+      if key_kind_of_value value = Some expected
+      then None
+      else
+        Some
+          (Printf.sprintf
+             "%s must be a TOML %s, got %s"
+             name
+             (key_kind_word expected)
+             (toml_value_kind value)))
   in
-  doc
-  |> List.find_map (fun (key, value) ->
-       if String.starts_with key ~prefix:"keeper."
-       then
-         match expected key with
-         | Some (expected_kind, accepts) when not (accepts value) ->
-           Some
-             (Printf.sprintf
-                "%s must be a TOML %s, got %s"
-                key
-                expected_kind
-                (toml_value_kind value))
-         | Some _ | None -> None
-       else None)
-  |> function None -> Ok () | Some error -> Error error
+  match List.find_map mismatch doc with
+  | None -> Ok ()
+  | Some error -> Error error
 ;;
 
 let profile_defaults_of_toml (doc : Keeper_toml_loader.toml_doc)
     : (keeper_profile_defaults, string) result =
-  let k key = "keeper." ^ key in
+  let k = Keeper_toml_key.full_name in
   let str key = Keeper_toml_loader.toml_string_opt doc (k key) in
   let bool_ key = Keeper_toml_loader.toml_bool_opt doc (k key) in
   let int_ key = Keeper_toml_loader.toml_int_opt doc (k key) in
@@ -197,26 +106,25 @@ let profile_defaults_of_toml (doc : Keeper_toml_loader.toml_doc)
           (Printf.sprintf
              "unknown keeper TOML keys: %s; accepted keys: %s"
              (String.concat ", " fields)
-             (String.concat ", " (List.map (fun key -> "keeper." ^ key)
-                                    canonical_keeper_toml_key_names)))
+             (String.concat ", " (List.map k Keeper_toml_key.all)))
   in
   (* Do not use [strs] alone here: it maps an absent array and an explicit []
      to the same value. The profile contract gives those opposite meanings. *)
   let skill_names =
-    if has "skills.names"
-    then Some (strs "skills.names" |> dedupe_keep_order)
+    if has Skills_names
+    then Some (strs Skills_names |> dedupe_keep_order)
     else None
   in
   (* Same absent-versus-empty rule as [skills.names]: an absent array is
      every attached tool, an explicit [] is none of them. *)
   let attached_tool_allow =
-    if has "tools.attached_allow"
-    then Some (strs "tools.attached_allow" |> dedupe_keep_order)
+    if has Tools_attached_allow
+    then Some (strs Tools_attached_allow |> dedupe_keep_order)
     else None
   in
   (* Unlike [tools.attached_allow], absent and explicit [] mean the same thing
      here -- deny nothing -- so a plain list carries no lost distinction. *)
-  let tool_deny = strs "tools.deny" |> dedupe_keep_order in
+  let tool_deny = strs Tools_deny |> dedupe_keep_order in
   let* mcp_servers =
     List.fold_left
       (fun declared (key, value) ->
@@ -242,14 +150,14 @@ let profile_defaults_of_toml (doc : Keeper_toml_loader.toml_doc)
   in
   let* () = validate_known_keeper_field_types doc in
   let* sandbox_profile =
-    closed "sandbox_profile" sandbox_profile_of_string ~invalid:(fun raw ->
+    closed Sandbox_profile sandbox_profile_of_string ~invalid:(fun raw ->
       Printf.sprintf
         "invalid sandbox_profile '%s' (allowed: %s)"
         raw
         (String.concat ", " valid_sandbox_profile_strings))
   in
   let* network_mode =
-    closed "network_mode" network_mode_of_string ~invalid:(fun raw ->
+    closed Network_mode network_mode_of_string ~invalid:(fun raw ->
       Printf.sprintf
         "invalid network_mode '%s' (allowed: %s)"
         raw
@@ -276,7 +184,7 @@ let profile_defaults_of_toml (doc : Keeper_toml_loader.toml_doc)
      typo, not an override, so the load rejects it with a named error
      instead of silently carrying a value nothing will read. No legacy TOML
      exists to break: the key itself was introduced by the SSH lane. *)
-  let remote_endpoint = str "remote_endpoint" in
+  let remote_endpoint = str Remote_endpoint in
   let* () =
     match sandbox_profile, remote_endpoint with
     | Some Remote_ssh, _ -> Ok ()
@@ -294,7 +202,7 @@ let profile_defaults_of_toml (doc : Keeper_toml_loader.toml_doc)
      keeper did not ask for -- the point of the key is that the isolation is
      the declared one. *)
   let* microvm_backend =
-    match sandbox_profile, str "microvm_backend" with
+    match sandbox_profile, str Microvm_backend with
     | (None | Some (Docker | Micro_vm | Remote_ssh)), None -> Ok None
     | Some Micro_vm, Some raw ->
         (match Keeper_microvm_backend.of_string raw with
@@ -318,7 +226,7 @@ let profile_defaults_of_toml (doc : Keeper_toml_loader.toml_doc)
      one is: a file without a profile is refused when its keeper boots
      (sandbox_profile is required). *)
   let* observation_run =
-    closed "observation_run" observation_run_of_string ~invalid:(fun raw ->
+    closed Observation_run observation_run_of_string ~invalid:(fun raw ->
       Printf.sprintf
         "observation_run_unknown: keeper.observation_run = %S is not \
          one of: %s"
@@ -334,18 +242,18 @@ let profile_defaults_of_toml (doc : Keeper_toml_loader.toml_doc)
     | Some _, None | None, _ -> Ok ()
   in
   let* native_tool_posture =
-    closed "tools.native" Runtime_native_tools.of_string ~invalid:(fun raw ->
+    closed Tools_native Runtime_native_tools.of_string ~invalid:(fun raw ->
       Printf.sprintf
         "invalid keeper.tools.native '%s' (allowed: %s)"
         raw
         (String.concat ", " Runtime_native_tools.valid_posture_strings))
   in
   let* activation_mode =
-    closed "activation_mode" Keeper_activation_mode.of_string ~invalid:(fun _ ->
+    closed Activation_mode Keeper_activation_mode.of_string ~invalid:(fun _ ->
       "keeper.activation_mode must be manual, on_demand, or autonomous")
   in
   let* sandbox_image =
-    match str "sandbox_image" with
+    match str Sandbox_image with
     | None -> Ok None
     | Some name ->
       (match Keeper_sandbox_image_catalog.name_error ~field:"keeper.sandbox_image" name with
@@ -353,7 +261,7 @@ let profile_defaults_of_toml (doc : Keeper_toml_loader.toml_doc)
        | Some detail -> Error ("sandbox_image_invalid: " ^ detail))
   in
   let* max_context_override =
-    match int_ "max_context_override" with
+    match int_ Max_context_override with
     | None -> Ok None
     | Some value ->
       Keeper_config.validate_max_context_override_value value
@@ -370,27 +278,31 @@ let profile_defaults_of_toml (doc : Keeper_toml_loader.toml_doc)
       parse raw
       |> Result.map Option.some
       |> Result.map_error (fun detail ->
-        Printf.sprintf "%s_invalid: keeper.%s: %s" key key detail)
+        Printf.sprintf
+          "%s_invalid: %s: %s"
+          (snd (Keeper_toml_key.table_and_key key))
+          (k key)
+          detail)
   in
   let* microvm_memory =
     guest_dimension
-      "microvm_memory"
+      Microvm_memory
       Keeper_microvm_guest_size.memory_of_string
-      (str "microvm_memory")
+      (str Microvm_memory)
   in
   let* microvm_cpus =
-    guest_dimension "microvm_cpus" Keeper_microvm_guest_size.cpus_of_int (int_ "microvm_cpus")
+    guest_dimension Microvm_cpus Keeper_microvm_guest_size.cpus_of_int (int_ Microvm_cpus)
   in
-  let group = normalize_keeper_group (str "group") in
+  let group = normalize_keeper_group (str Group) in
   Ok
     {
       id = None;
       manifest_path = None;
       group;
-      instructions = str "instructions";
+      instructions = str Instructions;
       activation_mode;
-      mention_targets = strs "mention_targets";
-      board_interests = normalize_board_interests (strs "board_interests");
+      mention_targets = strs Mention_targets;
+      board_interests = normalize_board_interests (strs Board_interests);
       sandbox_profile;
       sandbox_image;
       network_mode;
@@ -400,27 +312,15 @@ let profile_defaults_of_toml (doc : Keeper_toml_loader.toml_doc)
       microvm_cpus;
       observation_run;
       max_context_override;
-      telemetry_feedback_enabled = bool_ "telemetry_feedback_enabled";
-      telemetry_feedback_window_hours = int_ "telemetry_feedback_window_hours";
-      always_allow = bool_ "always_allow";
-      voice_always_allow = bool_ "voice_always_allow";
-      masc_tools_enabled = bool_ "tools.masc_enabled";
+      telemetry_feedback_enabled = bool_ Telemetry_feedback_enabled;
+      telemetry_feedback_window_hours = int_ Telemetry_feedback_window_hours;
+      always_allow = bool_ Always_allow;
+      voice_always_allow = bool_ Voice_always_allow;
+      masc_tools_enabled = bool_ Tools_masc_enabled;
       native_tool_posture;
       skill_names;
       attached_tool_allow;
       tool_deny;
       mcp_servers;
-      meter = bool_ "meter";
+      meter = bool_ Meter;
     }
-
-(** Fields actually read by [profile_defaults_of_toml] from the [[keeper]]
-    TOML table.  Keep this a subset of [canonical_keeper_toml_key_names] —
-    the assertion below fails if a field is parsed into the record without
-    being declared known first. *)
-let parsed_field_key_names = keeper_toml_field_names
-
-let () =
-  assert (
-    List.for_all
-      (fun key -> List.mem key canonical_keeper_toml_key_names)
-      parsed_field_key_names)

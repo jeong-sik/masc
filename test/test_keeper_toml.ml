@@ -604,7 +604,7 @@ let test_profile_rejects_a_typo_in_the_tools_table () =
     ]
 
 (* Each declared kind must reject a value of another kind. Paired with
-   [keeper_toml_fields], where a key cannot exist without a kind, this covers a
+   [Keeper_toml_key.kind], where a key cannot exist without a kind, this covers a
    newly added key too: it has to pick one of these four, and each is shown to
    fail the load rather than fall through to [Keeper_toml_loader], where a
    wrong-typed value and an absent one produce the same default (#26622). *)

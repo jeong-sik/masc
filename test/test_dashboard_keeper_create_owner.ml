@@ -247,7 +247,7 @@ let test_a_create_boot_would_refuse_is_refused () =
     Alcotest.(check bool) "its definition is written" true (definition_exists ~config name))
 ;;
 
-let sandbox_image_kind ~config target =
+let keeper_field ~config target full_key =
   match
     Config_schema_projection.read ~base_path:config.Workspace.base_path ~target ()
   with
@@ -258,10 +258,41 @@ let sandbox_image_kind ~config target =
          (fun (category : Config_schema_projection.category_spec) -> category.fields)
          schema.Config_schema_projection.categories
        |> List.find_opt (fun (field : Config_schema_projection.field_spec) ->
-         String.equal field.full_key "keeper.sandbox_image")
+         String.equal field.full_key full_key)
      with
-     | Some field -> field.kind
-     | None -> Alcotest.fail "the schema has no keeper.sandbox_image")
+     | Some field -> field
+     | None -> Alcotest.fail ("the schema has no " ^ full_key))
+;;
+
+let sandbox_image_kind ~config target =
+  (keeper_field ~config target "keeper.sandbox_image").kind
+;;
+
+let test_a_switch_the_file_sets_is_shown () =
+  with_fixture (fun ~config fx ->
+    let name = "always-allowed" in
+    let always_allow =
+      `Assoc
+        [ "op", `String "set_bool"
+        ; "table", `String "keeper"
+        ; "key", `String "always_allow"
+        ; "value", `Bool true
+        ]
+    in
+    Alcotest.(check int) "a Keeper is created" 200
+      (status_of
+         (create
+            ~changes:(always_allow :: bootable)
+            ~config
+            ~caller:(Some (admin_caller fx))
+            ~dry_run:false
+            name));
+    match
+      (keeper_field ~config (Config_schema_projection.Target_keeper name) "keeper.always_allow")
+        .current_value
+    with
+    | Config_schema_projection.Val_bool true -> ()
+    | _ -> Alcotest.fail "the settings do not show the switch the file sets")
 ;;
 
 (* The create dialog picks from the names this binary ships. An existing
@@ -379,6 +410,10 @@ let () =
             "a new Keeper picks a shipped image"
             `Quick
             test_a_new_keeper_picks_a_shipped_image
+        ; Alcotest.test_case
+            "the settings show a switch the file sets"
+            `Quick
+            test_a_switch_the_file_sets_is_shown
         ] )
     ; ( "snapshots"
       , [ Alcotest.test_case

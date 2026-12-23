@@ -1597,41 +1597,33 @@ let keeper_schema_fields ~doc ~is_create ~assigned_runtime_opt ~runtime_choices 
     then Prov_keeper
     else Prov_default
   in
-  let field ~cat ~table ~key ~kind ?(writable = true) ~default_value ~reload ~secret
-      ~description () =
-    let full_key = table ^ "." ^ key in
-    let current_value =
-      match lookup full_key with
-      | Some v -> toml_value_to_field_value ~secret v
-      | None ->
-        if secret
-        then secret_state_value ~configured:false ~source:"unset"
-        else default_value
-    in
-    ( cat
-    , { table
-      ; key
-      ; full_key
-      ; env = None
-      ; kind
-      ; current_value
-      ; default_value = if secret then Val_null else default_value
-      ; provenance = prov_of full_key
-      ; value_state = (if Option.is_some (lookup full_key) then Written_unshipped else Inherited)
-      ; shipped_value = None
-      ; reload_scope = reload
-      ; secret
-      ; writable
-      ; description
-      ; meta = None
-      } )
+  let field ~cat ~kind ?(writable = true) ?(default_value = Val_null) ?(reload = Next_turn)
+      ~description toml_key =
+    let table, key = Keeper_toml_key.table_and_key toml_key in
+    let full_key = Keeper_toml_key.full_name toml_key in
+    let written = lookup full_key in
+    Some
+      ( cat
+      , { table
+        ; key
+        ; full_key
+        ; env = None
+        ; kind
+        ; current_value =
+            (match written with
+             | Some value -> toml_value_to_field_value ~secret:false value
+             | None -> default_value)
+        ; default_value
+        ; provenance = prov_of full_key
+        ; value_state = (if Option.is_some written then Written_unshipped else Inherited)
+        ; shipped_value = None
+        ; reload_scope = reload
+        ; secret = false
+        ; writable
+        ; description
+        ; meta = None
+        } )
   in
-  let activation_enums =
-    List.map Keeper_activation_mode.to_string Keeper_activation_mode.all
-  in
-  let sandbox_enums = Sandbox_profile.valid_sandbox_profile_strings in
-  let network_enums = Sandbox_profile.valid_network_mode_strings in
-  let microvm_enums = Keeper_microvm_backend.valid_strings in
   let runtime_assignment_field =
     let written = (not is_create) && Option.is_some assigned_runtime_opt in
     let prov = if written then Prov_project else Prov_default in
@@ -1662,97 +1654,124 @@ let keeper_schema_fields ~doc ~is_create ~assigned_runtime_opt ~runtime_choices 
       ; meta = None
       } )
   in
-  [ field ~cat:Cat_keepers_autonomy ~table:"keeper" ~key:"name" ~kind:Config_field_kind.Line
-      ~writable:is_create ~default_value:Val_null ~reload:Restart_required ~secret:false
-      ~description:"Canonical Keeper identifier matching filename <name>.toml" ()
-  ; runtime_assignment_field
-  ; field ~cat:Cat_keepers_autonomy ~table:"keeper" ~key:"group" ~kind:Config_field_kind.Line
-      ~writable:true ~default_value:Val_null ~reload:Next_turn ~secret:false
-      ~description:
-        "Group id: the file name of groups/<id>.toml in the config directory. The group file has to exist; blank removes the Keeper from its group"
-      ()
-  ; field ~cat:Cat_keepers_autonomy ~table:"keeper" ~key:"activation_mode"
-      ~kind:(Config_field_kind.enum_of_choices_or_invalid "activation_mode" activation_enums)
-      ~default_value:
-        (Val_string (Keeper_activation_mode.to_string Keeper_activation_mode.default))
-      ~reload:Next_turn ~secret:false ~description:"Owner activation and initiative policy" ()
-  ; field ~cat:Cat_keepers_autonomy ~table:"keeper" ~key:"instructions"
-      ~kind:Config_field_kind.Text ~default_value:(Val_string "") ~reload:Next_turn
-      ~secret:false
-      ~description:"Per-Keeper system instructions appended to the shared Keeper prompt" ()
-  ; field ~cat:Cat_keepers_autonomy ~table:"keeper" ~key:"mention_targets"
-      ~kind:Config_field_kind.String_list ~default_value:(Val_string_list []) ~reload:Next_turn
-      ~secret:false ~description:"Aliases and @mention targets this Keeper responds to" ()
-  ; field ~cat:Cat_keepers_autonomy ~table:"keeper" ~key:"board_interests"
-      ~kind:Config_field_kind.String_list ~default_value:(Val_string_list []) ~reload:Next_turn
-      ~secret:false ~description:"Board topics/hearths this Keeper subscribes to" ()
-  ; field ~cat:Cat_runtime_providers ~table:"keeper" ~key:"max_context_override"
-      ~kind:
-        (Config_field_kind.Integer
-           { min_inclusive = None
-           ; max_inclusive = None
-           ; unit = Some Shared_types.Number_unit.Tokens
-           })
-      ~default_value:Val_null ~reload:Next_turn ~secret:false
-      ~description:"Optional context window token override for this Keeper" ()
-  ; field ~cat:Cat_sandbox_infra ~table:"keeper" ~key:"sandbox_profile"
-      ~kind:(Config_field_kind.enum_of_choices_or_invalid "sandbox_profile" sandbox_enums)
-      ~default_value:
-        (* A new Keeper has no profile until the operator picks one: boot
-           refuses one without, so showing docker there would show a value
-           nothing writes. *)
-        (if is_create
-         then Val_null
-         else Val_string (Sandbox_profile.sandbox_profile_to_string Sandbox_profile.Docker))
-      ~reload:Next_turn ~secret:false
-      ~description:"Execution isolation backend (docker | microvm | remote_ssh)" ()
-  ; field ~cat:Cat_sandbox_infra ~table:"keeper" ~key:"network_mode"
-      ~kind:(Config_field_kind.enum_of_choices_or_invalid "network_mode" network_enums)
-      ~default_value:
-        (Val_string (Sandbox_profile.network_mode_to_string Sandbox_profile.Network_none))
-      ~reload:Next_turn ~secret:false
-      ~description:"Sandbox outbound network boundary (none | inherit | policy)" ()
-  ; field ~cat:Cat_sandbox_infra ~table:"keeper" ~key:"sandbox_image"
-      ~kind:sandbox_image_kind ~default_value:Val_null ~reload:Next_turn ~secret:false
-      ~description:"Container or microVM image reference" ()
-  ; field ~cat:Cat_sandbox_infra ~table:"keeper" ~key:"microvm_backend"
-      ~kind:(Config_field_kind.enum_of_choices_or_invalid "microvm_backend" microvm_enums)
-      ~default_value:Val_null ~reload:Next_turn ~secret:false
-      ~description:
-        "Hypervisor runtime for microvm profile (apple_container | microsandbox | nerdctl_kata)"
-      ()
-  ; field ~cat:Cat_sandbox_infra ~table:"keeper" ~key:"remote_endpoint"
-      ~kind:Config_field_kind.Line ~default_value:Val_null ~reload:Next_turn ~secret:false
-      ~description:"Named SSH endpoint from runtime.toml [exec.ssh.endpoints.<name>]" ()
-  ; field ~cat:Cat_sandbox_infra ~table:"keeper.tools" ~key:"native"
-      ~kind:
-        (Config_field_kind.enum_of_choices_or_invalid
-           "keeper.tools.native"
-           Runtime_native_tools.valid_posture_strings)
-      ~default_value:Val_null ~reload:Next_turn ~secret:false
-      ~description:"Built-in official CLI native-tool posture (none | read | full)" ()
-  ; field ~cat:Cat_sandbox_infra ~table:"keeper.tools" ~key:"masc_enabled"
-      ~kind:Config_field_kind.Boolean ~default_value:(Val_bool true) ~reload:Next_turn
-      ~secret:false ~description:"Expose MASC workspace tools to this Keeper" ()
-  ; field ~cat:Cat_sandbox_infra ~table:"keeper.tools" ~key:"deny"
-      ~kind:Config_field_kind.String_list ~default_value:(Val_string_list []) ~reload:Next_turn
-      ~secret:false ~description:"Model-visible built-in tool names denied for this Keeper" ()
-  ; field ~cat:Cat_sandbox_infra ~table:"keeper.tools" ~key:"attached_allow"
-      ~kind:Config_field_kind.String_list ~default_value:(Val_string_list []) ~reload:Next_turn
-      ~secret:false
-      ~description:"Explicitly allowed attached connector/addon tools for this Keeper" ()
-  ; field ~cat:Cat_keepers_autonomy ~table:"keeper.skills" ~key:"names"
-      ~kind:Config_field_kind.String_list ~default_value:(Val_string_list []) ~reload:Next_turn
-      ~secret:false ~description:"Ordered skill package names loaded into this Keeper's context"
-      ()
-  ; field ~cat:Cat_economy_connectors ~table:"keeper" ~key:"voice_always_allow"
-      ~kind:Config_field_kind.Boolean ~default_value:(Val_bool false) ~reload:Hot_reload
-      ~secret:false ~description:"Allow voice bridge calls without per-turn confirmation" ()
-  ; field ~cat:Cat_observability_ops ~table:"keeper" ~key:"telemetry_feedback_enabled"
-      ~kind:Config_field_kind.Boolean ~default_value:(Val_bool false) ~reload:Next_turn
-      ~secret:false ~description:"Include recent tool/turn telemetry summary in Keeper context"
-      ()
-  ]
+  let row (key : Keeper_toml_key.t) =
+    let enum choices =
+      Config_field_kind.enum_of_choices_or_invalid (Keeper_toml_key.full_name key) choices
+    in
+    let whole_number ?min_inclusive unit =
+      Config_field_kind.Integer { min_inclusive; max_inclusive = None; unit = Some unit }
+    in
+    match key with
+    | Name ->
+      field key ~cat:Cat_keepers_autonomy ~kind:Config_field_kind.Line ~writable:is_create
+        ~reload:Restart_required
+        ~description:"Canonical Keeper identifier matching filename <name>.toml"
+    | Group ->
+      field key ~cat:Cat_keepers_autonomy ~kind:Config_field_kind.Line
+        ~description:
+          "Group id: the file name of groups/<id>.toml in the config directory. The group file has to exist; blank removes the Keeper from its group"
+    | Activation_mode ->
+      field key ~cat:Cat_keepers_autonomy
+        ~kind:(enum (List.map Keeper_activation_mode.to_string Keeper_activation_mode.all))
+        ~default_value:
+          (Val_string (Keeper_activation_mode.to_string Keeper_activation_mode.default))
+        ~description:"Owner activation and initiative policy"
+    | Instructions ->
+      field key ~cat:Cat_keepers_autonomy ~kind:Config_field_kind.Text
+        ~default_value:(Val_string "")
+        ~description:"Per-Keeper system instructions appended to the shared Keeper prompt"
+    | Mention_targets ->
+      field key ~cat:Cat_keepers_autonomy ~kind:Config_field_kind.String_list
+        ~default_value:(Val_string_list [])
+        ~description:"Aliases and @mention targets this Keeper responds to"
+    | Board_interests ->
+      field key ~cat:Cat_keepers_autonomy ~kind:Config_field_kind.String_list
+        ~default_value:(Val_string_list [])
+        ~description:"Board topics/hearths this Keeper subscribes to"
+    | Max_context_override ->
+      field key ~cat:Cat_runtime_providers
+        ~kind:(whole_number Shared_types.Number_unit.Tokens)
+        ~description:"Optional context window token override for this Keeper"
+    | Sandbox_profile ->
+      field key ~cat:Cat_sandbox_infra ~kind:(enum Sandbox_profile.valid_sandbox_profile_strings)
+        ~default_value:
+          (* A new Keeper has no profile until the operator picks one: boot
+             refuses one without, so showing docker there would show a value
+             nothing writes. *)
+          (if is_create
+           then Val_null
+           else Val_string (Sandbox_profile.sandbox_profile_to_string Sandbox_profile.Docker))
+        ~description:"Execution isolation backend (docker | microvm | remote_ssh)"
+    | Network_mode ->
+      field key ~cat:Cat_sandbox_infra ~kind:(enum Sandbox_profile.valid_network_mode_strings)
+        ~default_value:
+          (Val_string (Sandbox_profile.network_mode_to_string Sandbox_profile.Network_none))
+        ~description:"Sandbox outbound network boundary (none | inherit | policy)"
+    | Sandbox_image ->
+      field key ~cat:Cat_sandbox_infra ~kind:sandbox_image_kind
+        ~description:"Container or microVM image reference"
+    | Microvm_backend ->
+      field key ~cat:Cat_sandbox_infra ~kind:(enum Keeper_microvm_backend.valid_strings)
+        ~description:
+          "Hypervisor runtime for microvm profile (apple_container | microsandbox | nerdctl_kata)"
+    | Microvm_memory ->
+      field key ~cat:Cat_sandbox_infra ~kind:Config_field_kind.Line
+        ~description:
+          "MicroVM guest memory: a whole number followed by m or g. Unset uses the workspace default"
+    | Microvm_cpus ->
+      field key ~cat:Cat_sandbox_infra
+        ~kind:(whole_number ~min_inclusive:1 Shared_types.Number_unit.Count)
+        ~description:"MicroVM guest CPU count. Unset uses the workspace default"
+    | Remote_endpoint ->
+      field key ~cat:Cat_sandbox_infra ~kind:Config_field_kind.Line
+        ~description:"Named SSH endpoint from runtime.toml [exec.ssh.endpoints.<name>]"
+    | Observation_run ->
+      field key ~cat:Cat_sandbox_infra ~kind:(enum Sandbox_profile.valid_observation_run_strings)
+        ~description:
+          "Box a command runs in before the judge is asked (observe | guest_local). Not for the docker profile"
+    | Always_allow ->
+      field key ~cat:Cat_sandbox_infra ~kind:Config_field_kind.Boolean
+        ~default_value:(Val_bool false)
+        ~description:"Run this Keeper's tool calls without the approval queue"
+    | Tools_native ->
+      field key ~cat:Cat_sandbox_infra ~kind:(enum Runtime_native_tools.valid_posture_strings)
+        ~description:"Built-in official CLI native-tool posture (none | read | full)"
+    | Tools_masc_enabled ->
+      field key ~cat:Cat_sandbox_infra ~kind:Config_field_kind.Boolean
+        ~default_value:(Val_bool true) ~description:"Expose MASC workspace tools to this Keeper"
+    | Tools_deny ->
+      field key ~cat:Cat_sandbox_infra ~kind:Config_field_kind.String_list
+        ~default_value:(Val_string_list [])
+        ~description:"Model-visible built-in tool names denied for this Keeper"
+    | Tools_attached_allow ->
+      field key ~cat:Cat_sandbox_infra ~kind:Config_field_kind.String_list
+        ~default_value:(Val_string_list [])
+        ~description:"Explicitly allowed attached connector/addon tools for this Keeper"
+    | Skills_names ->
+      field key ~cat:Cat_keepers_autonomy ~kind:Config_field_kind.String_list
+        ~default_value:(Val_string_list [])
+        ~description:"Ordered skill package names loaded into this Keeper's context"
+    | Voice_always_allow ->
+      field key ~cat:Cat_economy_connectors ~kind:Config_field_kind.Boolean
+        ~default_value:(Val_bool false) ~reload:Hot_reload
+        ~description:"Allow voice bridge calls without per-turn confirmation"
+    | Telemetry_feedback_enabled ->
+      field key ~cat:Cat_observability_ops ~kind:Config_field_kind.Boolean
+        ~default_value:(Val_bool false)
+        ~description:"Include recent tool/turn telemetry summary in Keeper context"
+    | Telemetry_feedback_window_hours ->
+      field key ~cat:Cat_observability_ops ~kind:(whole_number Shared_types.Number_unit.Count)
+        ~description:"Hours of telemetry the summary covers"
+    | Meter ->
+      field key ~cat:Cat_observability_ops ~kind:Config_field_kind.Boolean
+        ~default_value:(Val_bool false)
+        ~description:"Show the Keeper its own round, token and cost meter on every request of a turn"
+    | Owned_by_person ->
+      (* The server writes it into a person's definition, which this editor
+         does not open ([open_target]). *)
+      None
+  in
+  runtime_assignment_field :: List.filter_map row Keeper_toml_key.all
 ;;
 
 let keeper_schema ~base_path ~is_create ~keeper_name_opt =

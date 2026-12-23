@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { parseRuntimeResolvedResponse } from '../../api/schemas/runtime-resolved'
-import { resolveRuntimeMediaCapabilities, type RuntimeResolution } from './types'
+import { resolveRuntimeMediaCapabilities } from './types'
 import { UNVERIFIED } from './runtime-standing.test-fixture'
 
 describe('Runtime derived Vision / Image Gen capabilities', () => {
@@ -67,7 +67,7 @@ describe('Runtime derived Vision / Image Gen capabilities', () => {
     })
 
     expect(parsed.media).toEqual({ vision_reader: null, image_generator: 'openai.gpt-4o' })
-    const map = new Map<string, RuntimeResolution>(parsed.runtimes.map((r) => [r.id, r]))
+    const map = new Map(parsed.runtimes.map((r) => [r.id, r]))
     expect(resolveRuntimeMediaCapabilities(map.get('openai.gpt-4o'))).toEqual({ visionInput: true, imageOutput: true })
     expect(resolveRuntimeMediaCapabilities(map.get('anthropic.sonnet'))).toEqual({ visionInput: true, imageOutput: false })
   })

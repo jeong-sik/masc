@@ -1,0 +1,14 @@
+/* The parts of the Models screen as they stand among the Keepers, without the frame of that screen. */
+.kp-models { display: flex; flex-direction: column; gap: var(--sp-2); min-width: 0; color: var(--fg-1); font-size: var(--fs-13); line-height: 1.5; }
+.kp-models :where(p, ul, ol) { margin: 0; padding: 0; list-style: none; }
+.kp-models-link { flex: none; color: var(--info-fg); font-size: var(--fs-12); }
+
+.kp-orders { display: flex; flex-direction: column; gap: var(--sp-1); min-width: 0; }
+.kp-order { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px var(--sp-3); padding: var(--sp-2) var(--sp-3); border: 0; border-radius: var(--radius-md); background: var(--button-ghost-bg); color: var(--fg-3); font: inherit; font-size: var(--fs-12); text-align: start; cursor: pointer; }
+.kp-order:hover { background: var(--button-ghost-bg-hover); }
+.kp-order[aria-pressed="true"] { background: var(--selection-bg); box-shadow: inset 0 0 0 1px var(--selection-border); }
+.kp-order[aria-disabled="true"] { cursor: default; }
+.kp-order-name { color: var(--fg-1); font-weight: 600; overflow-wrap: anywhere; }
+.kp-order-models { display: flex; flex-wrap: wrap; gap: 0 var(--sp-3); min-width: 0; }
+
+:where(:root:has(.ap-shell[data-mobile="true"])) .kp-order { min-block-size: var(--mobile-touch-target-min); }

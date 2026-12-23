@@ -35,6 +35,7 @@ import { currentRoute, navigate as goTo, resetRouterForTests, type ResolvedRoute
 import { refreshMusicInstallation } from '../../api/music'
 import { currentSessionEpoch } from '../../core/auth'
 import { makePlayerSession, makeSignedInSession, makeSignedOutSession } from '../../test-support/auth-session'
+import { makeSettings } from '../../test-support/model-settings'
 import { isRuntimeResolvedGqlUrl, runtimeResolvedGqlBody } from '../../test-support/runtime-resolved-graphql'
 import {
   isLaneAddonsRelayUrl,
@@ -137,16 +138,8 @@ function emptyKeeperEfficiencyGql(): Response {
   })
 }
 
-function emptySetupInventoryGql(): Response {
-  return jsonResponse({
-    data: {
-      setupInventory: {
-        defaultRuntimeId: null,
-        integrations: [],
-        accountEmails: [],
-      },
-    },
-  })
+function emptyModelSettingsGql(): Response {
+  return jsonResponse({ data: { modelSettings: makeSettings() } })
 }
 
 function emptyQuotasKeeperCostsGql(): Response {
@@ -679,8 +672,8 @@ describe('workspaces/runtime', () => {
         }))
       }
       const operation = graphqlOperation(url, init)
-      if (operation === 'SetupInventoryReadQuery') {
-        return emptySetupInventoryGql()
+      if (operation === 'modelsScreenQuery') {
+        return emptyModelSettingsGql()
       }
       if (operation === 'QuotasTabKeeperCostsQuery') {
         return emptyQuotasKeeperCostsGql()
@@ -908,8 +901,8 @@ describe('workspaces/runtime', () => {
           },
         })
       }
-      if (operation === 'SetupInventoryReadQuery') {
-        return emptySetupInventoryGql()
+      if (operation === 'modelsScreenQuery') {
+        return emptyModelSettingsGql()
       }
       if (operation === 'QuotasTabKeeperCostsQuery') {
         return emptyQuotasKeeperCostsGql()
@@ -1002,7 +995,7 @@ describe('workspaces/runtime', () => {
       }
       if (isProviderUsageHistoryGqlUrl(url)) return jsonResponse(providerUsageHistoryUnavailableGqlBody('no history'))
       const operation = graphqlOperation(url, init)
-      if (operation === 'SetupInventoryReadQuery') return emptySetupInventoryGql()
+      if (operation === 'modelsScreenQuery') return emptyModelSettingsGql()
       if (operation === 'QuotasTabKeeperCostsQuery') return emptyQuotasKeeperCostsGql()
       if (operation === 'QuotasTabRuntimeMetricsQuery') return emptyRuntimeMetricsGql()
       return jsonResponse({})
@@ -4385,8 +4378,8 @@ describe('workspaces/runtime', () => {
     expect(requests.some(({ url }) => url.includes('/api/v1/runtime/resolved'))).toBe(false)
     await flushUi(30)
 
-    // Worker never hits admin-only setup/inventory or runtime/config/raw
-    expect(requests.some(({ url, operation }) => url.includes('/api/v1/setup/inventory') || operation === 'SetupInventoryReadQuery')).toBe(false)
+    // Worker never reads the model settings or runtime/config/raw
+    expect(requests.some(({ operation }) => operation === 'modelsScreenQuery')).toBe(false)
     expect(requests.some(requestedRawConfig)).toBe(false)
 
     // A worker's own provider login lives in Account → 모델 계정 (provider-accounts-tab.test.ts):
@@ -4398,7 +4391,7 @@ describe('workspaces/runtime', () => {
     expect([...container.querySelectorAll('button')].some((b) => b.textContent?.trim() === 'Re-auth')).toBe(false)
     expect(requests.some(({ url }) => url.includes('/api/v1/setup/accounts/login'))).toBe(false)
 
-    // Signed-out / probing mount NEVER hits /api/v1/setup/inventory, /api/v1/runtime/config/raw, or /api/v1/setup/accounts/login
+    // Signed-out / probing mount NEVER hits /api/v1/runtime/config/raw, or /api/v1/setup/accounts/login
     authSession.value = makeSignedOutSession({ google: true, github: false })
     bumpSessionEpoch()
     const signedOutSeen: string[] = []
@@ -4450,9 +4443,6 @@ describe('workspaces/runtime', () => {
       }
       if (isProviderUsageHistoryGqlUrl(url)) {
         return jsonResponse(providerUsageHistoryFromLegacy({ state: 'unavailable', reason: 'disabled' }))
-      }
-      if (operation === 'SetupInventoryReadQuery') {
-        return jsonResponse({ data: { setupInventory: { defaultRuntimeId: null, integrations: 'oops', accountEmails: [] } } })
       }
       if (operation === 'RuntimeToolSeriesQuery') {
         return jsonResponse({ data: { toolSeries: { generatedAt: 1_700_003_600, windowSince: 1_699_920_000, total: null, buckets: {}, topByTime: [] } } })
@@ -4506,9 +4496,6 @@ describe('workspaces/runtime', () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       const operation = graphqlOperation(url, init)
-      if (operation === 'SetupInventoryReadQuery') {
-        return jsonResponse({ data: { setupInventory: { defaultRuntimeId: null, integrations: [null], accountEmails: [] } } })
-      }
       if (readsRawConfig(operation)) {
         return jsonResponse({ data: { runtimeConfigRaw: { path: '/ws/runtime.toml', sourceRevision: 'rev-1', sourceText: '' } } })
       }
@@ -4597,29 +4584,7 @@ describe('workspaces/runtime', () => {
           },
         })
       }
-      if (operation === 'SetupInventoryReadQuery') {
-        return jsonResponse({
-          data: {
-            setupInventory: {
-              defaultRuntimeId: null,
-              integrations: [{
-                integrationId: 'openai',
-                displayName: 'OpenAI',
-                protocol: 'openai',
-                origin: 'AGENT_CORE_CATALOG',
-                setupSupport: 'NEW_CONNECTION',
-                enabled: true,
-                credentialKind: 'FILE',
-                hostLogin: 'UNAVAILABLE',
-                configuredRuntimeIds: [],
-                apiKeyWritable: false,
-                httpCatalogModelsAvailable: true,
-              }],
-              accountEmails: [],
-            },
-          },
-        })
-      }
+      if (operation === 'modelsScreenQuery') return emptyModelSettingsGql()
       if (operation === 'QuotasTabKeeperCostsQuery') {
         return emptyQuotasKeeperCostsGql()
       }
@@ -4725,7 +4690,7 @@ describe('workspaces/runtime', () => {
     render(html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="quotas" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await vi.waitFor(() => {
       expect(requests.some(({ url }) => isProviderUsageHistoryGqlUrl(url))).toBe(true)
-      expect(requests.some(({ operation }) => operation === 'SetupInventoryReadQuery')).toBe(true)
+      expect(requests.some(({ operation }) => operation === 'modelsScreenQuery')).toBe(true)
     })
     expect(container.querySelector('[data-testid="provider-usage-mode-notice"]')).toBeNull()
     // Quotas manages no credentials: no personal accounts read.
@@ -4739,7 +4704,7 @@ describe('workspaces/runtime', () => {
       expect(container.querySelector('[data-testid="personal-provider-accounts-section"]')).not.toBeNull()
     })
 
-    // 2. Worker: Quotas skips CanAdmin setup/inventory & raw config; Tools locks Skills editor; Addons locks Attach/Detach & Ask-Answer (D4); Efficiency skips exact-lane-runs
+    // 2. Worker: Quotas skips the CanAdmin model settings & raw config; Tools locks Skills editor; Addons locks Attach/Detach & Ask-Answer (D4); Efficiency skips exact-lane-runs
     requests.length = 0
     render(null, { container })
     resourceCache.clearAll()
@@ -4756,7 +4721,7 @@ describe('workspaces/runtime', () => {
       expect(container.querySelector('[data-testid="runtime-quotas-tab"]')).not.toBeNull()
     })
     expect(requests.some(({ url }) => url.includes('/api/v1/runtime/resolved'))).toBe(false)
-    expect(requests.some(({ url, operation }) => url.includes('/api/v1/setup/inventory') || operation === 'SetupInventoryReadQuery')).toBe(false)
+    expect(requests.some(({ operation }) => operation === 'modelsScreenQuery')).toBe(false)
     expect(requests.some(requestedRawConfig)).toBe(false)
 
     // The Worker's own accounts open on Account.
@@ -4766,7 +4731,7 @@ describe('workspaces/runtime', () => {
       expect(requests.some(({ operation }) => operation === 'ProviderAccountsReadQuery')).toBe(true)
       expect(container.querySelector('[data-testid="personal-provider-accounts-section"]')).not.toBeNull()
     })
-    expect(requests.some(({ url, operation }) => url.includes('/api/v1/setup/inventory') || operation === 'SetupInventoryReadQuery')).toBe(false)
+    expect(requests.some(({ operation }) => operation === 'modelsScreenQuery')).toBe(false)
     expect(requests.some(requestedRawConfig)).toBe(false)
 
     render(null, { container })
@@ -5006,7 +4971,7 @@ describe('workspaces/runtime', () => {
         return jsonResponse(providerUsageHistoryFromLegacy({ state: 'unavailable', reason: 'no history' }))
       }
       const operation = graphqlOperation(url, init)
-      if (operation === 'SetupInventoryReadQuery') return emptySetupInventoryGql()
+      if (operation === 'modelsScreenQuery') return emptyModelSettingsGql()
       if (operation === 'QuotasTabKeeperCostsQuery') return emptyQuotasKeeperCostsGql()
       if (operation === 'QuotasTabRuntimeMetricsQuery') return emptyRuntimeMetricsGql()
       return jsonResponse({})
@@ -5065,7 +5030,7 @@ describe('workspaces/runtime', () => {
       return jsonResponse(runtimeAccountsForbiddenGqlBody(ACCOUNTS_REFUSAL))
     }
     const operation = graphqlOperation(url, init)
-    if (operation === 'SetupInventoryReadQuery') return emptySetupInventoryGql()
+    if (operation === 'modelsScreenQuery') return emptyModelSettingsGql()
     if (operation === 'QuotasTabKeeperCostsQuery') return emptyQuotasKeeperCostsGql()
     if (operation === 'QuotasTabRuntimeMetricsQuery') return emptyRuntimeMetricsGql()
     return jsonResponse({})
@@ -5128,7 +5093,7 @@ describe('workspaces/runtime', () => {
     }
     if (isRuntimeAccountsGqlUrl(url)) return jsonResponse(runtimeAccountsGqlBody([]))
     if (isProviderUsageHistoryGqlUrl(url)) return jsonResponse(providerUsageHistoryUnavailableGqlBody('no history'))
-    if (operation === 'SetupInventoryReadQuery') return emptySetupInventoryGql()
+    if (operation === 'modelsScreenQuery') return emptyModelSettingsGql()
     if (operation === 'QuotasTabKeeperCostsQuery') return emptyQuotasKeeperCostsGql()
     if (operation === 'QuotasTabRuntimeMetricsQuery') return emptyRuntimeMetricsGql()
     return jsonResponse({})
@@ -5197,7 +5162,7 @@ describe('workspaces/runtime', () => {
         } } })
       }
       if (isProviderUsageHistoryGqlUrl(url)) return jsonResponse(providerUsageHistoryUnavailableGqlBody('no history'))
-      if (operation === 'SetupInventoryReadQuery') return emptySetupInventoryGql()
+      if (operation === 'modelsScreenQuery') return emptyModelSettingsGql()
       if (operation === 'QuotasTabKeeperCostsQuery') return emptyQuotasKeeperCostsGql()
       if (operation === 'QuotasTabRuntimeMetricsQuery') return emptyRuntimeMetricsGql()
       return jsonResponse({})
@@ -5258,7 +5223,7 @@ describe('workspaces/runtime', () => {
       }
       if (isProviderUsageHistoryGqlUrl(url)) return jsonResponse(providerUsageHistoryUnavailableGqlBody('no history'))
       const operation = graphqlOperation(url, init)
-      if (operation === 'SetupInventoryReadQuery') return emptySetupInventoryGql()
+      if (operation === 'modelsScreenQuery') return emptyModelSettingsGql()
       if (operation === 'QuotasTabKeeperCostsQuery') return emptyQuotasKeeperCostsGql()
       if (operation === 'QuotasTabRuntimeMetricsQuery') return emptyRuntimeMetricsGql()
       return jsonResponse({})
@@ -5313,7 +5278,7 @@ describe('workspaces/runtime', () => {
       }
       if (isProviderUsageHistoryGqlUrl(url)) return jsonResponse(providerUsageHistoryUnavailableGqlBody('no history'))
       const operation = graphqlOperation(url, init)
-      if (operation === 'SetupInventoryReadQuery') return emptySetupInventoryGql()
+      if (operation === 'modelsScreenQuery') return emptyModelSettingsGql()
       if (operation === 'QuotasTabKeeperCostsQuery') return emptyQuotasKeeperCostsGql()
       if (operation === 'QuotasTabRuntimeMetricsQuery') return emptyRuntimeMetricsGql()
       // The now tab's open Exact lane runs (D13): none.
@@ -5369,7 +5334,7 @@ describe('workspaces/runtime', () => {
       }
       if (isProviderUsageHistoryGqlUrl(url)) return jsonResponse(providerUsageHistoryUnavailableGqlBody('no history'))
       const operation = graphqlOperation(url, init)
-      if (operation === 'SetupInventoryReadQuery') return emptySetupInventoryGql()
+      if (operation === 'modelsScreenQuery') return emptyModelSettingsGql()
       if (operation === 'QuotasTabKeeperCostsQuery') return emptyQuotasKeeperCostsGql()
       if (operation === 'QuotasTabRuntimeMetricsQuery') return emptyRuntimeMetricsGql()
       return jsonResponse({})
@@ -5513,7 +5478,7 @@ describe('workspaces/runtime', () => {
         return jsonResponse(providerUsageHistoryFromLegacy({ state: 'unavailable', reason: 'no history' }))
         }
         const operation = graphqlOperation(url, init)
-        if (operation === 'SetupInventoryReadQuery') return emptySetupInventoryGql()
+        if (operation === 'modelsScreenQuery') return emptyModelSettingsGql()
         if (operation === 'QuotasTabKeeperCostsQuery') return emptyQuotasKeeperCostsGql()
         if (operation === 'QuotasTabRuntimeMetricsQuery') return emptyRuntimeMetricsGql()
         return jsonResponse({})
@@ -5587,7 +5552,7 @@ describe('workspaces/runtime', () => {
         return jsonResponse(providerUsageHistoryFromLegacy({ state: 'unavailable', reason: 'no history' }))
         }
         const operation = graphqlOperation(url, init)
-        if (operation === 'SetupInventoryReadQuery') return emptySetupInventoryGql()
+        if (operation === 'modelsScreenQuery') return emptyModelSettingsGql()
         if (operation === 'QuotasTabKeeperCostsQuery') return emptyQuotasKeeperCostsGql()
         if (operation === 'QuotasTabRuntimeMetricsQuery') return emptyRuntimeMetricsGql()
         return jsonResponse({})
@@ -6970,7 +6935,7 @@ describe('workspaces/runtime', () => {
       if (isRuntimeAccountsGqlUrl(url)) return jsonResponse(runtimeAccountsGqlBody([]))
       if (isProviderUsageHistoryGqlUrl(url)) return jsonResponse(providerUsageHistoryUnavailableGqlBody('no history'))
       const operation = graphqlOperation(url, init)
-      if (operation === 'SetupInventoryReadQuery') return emptySetupInventoryGql()
+      if (operation === 'modelsScreenQuery') return emptyModelSettingsGql()
       if (operation === 'QuotasTabKeeperCostsQuery') return emptyQuotasKeeperCostsGql()
       if (operation === 'QuotasTabRuntimeMetricsQuery') {
         runtimeMetricsCalls.push(url)

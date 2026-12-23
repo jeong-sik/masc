@@ -595,8 +595,7 @@
 }
 
 /* Compact Table View for Settings Inspector */
-.set-field-controls > :is(.ap-select, .kp-runtime-target),
-.set-field-controls .kp-runtime-target select {
+.set-field-controls > .ap-select {
   max-width: 100%;
   min-width: 0;
 }

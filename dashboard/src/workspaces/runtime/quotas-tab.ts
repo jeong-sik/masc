@@ -61,7 +61,7 @@ import {
 import { followReads } from '../../core/observer-notice'
 import { RefreshButton } from '../../components/primitives'
 import { restClockDelayMs, someRestIsOver } from './quota-rest-groups'
-import { loadSetupInventory, SETUP_INVENTORY_KEY } from './setup-inventory-read'
+import { loadModelSettings, loginsOf, modelSettings } from './model-names'
 import { loadGraphqlHiveStatus, readGraphqlHiveStatus } from './graphql-hive-status-read'
 import {
   canReadOperatorAccounts,
@@ -98,8 +98,6 @@ import {
   type ProviderUsageHistoryResponse,
   type RuntimeAccountsPayload,
   type RuntimeResolvedPayload,
-  type SetupAccountEmail,
-  type SetupInventoryPayload,
   type WorkspaceViewProps,
 } from './types'
 import { parseQuotasView, QUOTAS_VIEWS, quotasPath, ROUTE, type QuotasView } from '../../routes/paths'
@@ -474,7 +472,7 @@ export function QuotasTab(props: WorkspaceViewProps) {
   const runtimeMetricsObs = resourceCache.observeKeepingLastValue<RuntimeMetrics24hSnapshot>('runtime:metrics:24h').value
   const keeperCostsObs = resourceCache.observe<KeeperCostsPayload>(QUOTAS_KEEPER_COSTS_KEY).value
   const gatewaySpendObs = resourceCache.observe<KeeperGatewaySpendPayload>(QUOTAS_GATEWAY_SPEND_KEY).value
-  const hostInventoryObs = resourceCache.observe<SetupInventoryPayload>(SETUP_INVENTORY_KEY).value
+  const settings = modelSettings.value
   const laneRunsObs = readRunningLaneRuns()
   const hiveObs = readGraphqlHiveStatus()
 
@@ -510,7 +508,7 @@ export function QuotasTab(props: WorkspaceViewProps) {
       jobs.push(
         accountsLoad,
         loadProviderUsageHistory(providerDays, reason),
-        loadSetupInventory(reason),
+        loadModelSettings(reason),
         loadGraphqlHiveStatus(reason),
         resourceCache.fetch<RuntimeMetrics24hSnapshot>(
           'runtime:metrics:24h',
@@ -585,7 +583,6 @@ export function QuotasTab(props: WorkspaceViewProps) {
       'provider_standing',
       'quota',
       'provider_accounts',
-      'setup_inventory',
       'dataset_invalidation',
       ...RUNTIME_ACCOUNTS_TOPICS,
     ])
@@ -654,14 +651,7 @@ export function QuotasTab(props: WorkspaceViewProps) {
     }, delayMs)
     return () => window.clearTimeout(timer)
   }, [restEnds, clockLooks, providerDays, session.kind, epoch, canManageHost])
-  const accountEmails = useMemo(
-    () => new Map<string, SetupAccountEmail>(
-      hostInventoryObs.kind === 'value' && Array.isArray(hostInventoryObs.data.account_emails)
-        ? hostInventoryObs.data.account_emails.map((row) => [row.integration_id, row] as const)
-        : [],
-    ),
-    [hostInventoryObs],
-  )
+  const accountEmails = useMemo(() => loginsOf(settings), [settings])
 
   const historyData: ProviderUsageHistoryResponse | null =
     historyObs.kind === 'value' ? historyObs.data : null

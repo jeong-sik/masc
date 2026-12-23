@@ -1,28 +1,6 @@
-(** Issue #8575: SSOT for the [event] string emitted by
-    {!Keeper_event_publisher.publish_keeper_lifecycle}.
-
-    The supervisor, keepalive, and durable dashboard cleanup boundary emit
-    thirteen distinct event names through that function. The docstring on
-    [Keeper_event_publisher.publish_keeper_lifecycle] previously listed only five
-    of them, so operators reading the doc subscribed to the
-    phase-derived events ([started] / [stopped] / [crashed] /
-    [restarted] / [dead]) and silently missed the cleanup /
-    recovery events ([reconciled] / [supervisor_cleaned] /
-    [admission_denied]) — exactly
-    the events that signal supervisor recovery actions where
-    observability matters most.
-
-    This module pins the vocabulary in one place. The custom-event
-    Variant covers verbs that do not map 1:1 to a phase; the
-    phase-derived event names come from
-    {!Keeper_state_machine.phase_to_string} on the four lifecycle
-    phases that fire a wire event ([Stopped] / [Crashed] /
-    [Running]).
-
-    NOTE (#22071): a previously-cited emit-site coverage test
-    ([test/test_types.ml :: lifecycle_events_ssot]) does not exist —
-    keep this vocabulary aligned with the supervisor/keepalive call
-    sites by hand. *)
+(** The [event] names {!Keeper_event_publisher.publish_keeper_lifecycle} sends:
+    {!to_string} of each of {!all_custom_events}, and
+    {!Keeper_state_machine.phase_to_string} of a phase sent as {!Phase_event}. *)
 
 (** Custom (non-phase-derived) keeper lifecycle events. Each verb
     captures an action distinct from a phase noun:
@@ -67,23 +45,9 @@ let all_custom_events : t list =
 
 (** {1 Unified lifecycle event sum type (#8856 / #8605 family)}
 
-    [publish_keeper_lifecycle] previously took [event:string ?phase] --
-    a typo at any of the supervisor/keepalive call sites silently
-    landed on the bus as a garbage event name. (A runtime SSOT test in
-    [test_types.ml :: lifecycle_events_ssot] was cited here but does
-    not exist — #22071.)
-
-    This sum type unifies the two pre-existing typed vocabularies
-    ([t] for the custom verbs, [Keeper_state_machine.phase] for the
-    4 phase-derived names) so the wire string is computed inside
-    [Keeper_event_publisher.publish_keeper_lifecycle] from a fully-typed argument.
-    A typo at the call site is now a build error.
-
-    Note: importing [Keeper_state_machine] here breaks the
-    "dependency-free" claim in the module-level docstring above. The
-    trade-off is intentional -- the type-level coupling is essentially
-    free (no runtime FSM behaviour pulled in) and gives compile-time
-    typo elimination for the entire wire vocabulary. *)
+    {!Keeper_event_publisher.publish_keeper_lifecycle} takes this type and
+    computes the wire string from it, so a misspelt event name does not
+    compile. *)
 (* The legacy [?phase:_ ~event:_] surface allowed a Custom verb to
    carry a phase context (e.g. ~event:"started" ~phase:Running emits
    event="started" phase="running" on the wire). The [Custom_event]

@@ -1,6 +1,6 @@
-(** Keeper lifecycle event SSOT — see [.ml] header for context.
-
-    Issue #8575. *)
+(** The [event] names of a Keeper lifecycle event: {!to_string} of each of
+    {!all_custom_events}, and {!Keeper_state_machine.phase_to_string} of a phase
+    sent as {!Phase_event}. *)
 
 type t =
   | Started

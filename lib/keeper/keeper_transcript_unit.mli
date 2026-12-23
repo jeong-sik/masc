@@ -101,7 +101,8 @@ val validate_provider_transcript
   -> (unit, provider_transcript_error) result
 
 val interrupted_tool_result_content : string
-(** SSOT for the body of a synthesized closer. States that the call was issued,
+(** The body of a closer this module writes when it repairs a history. A call
+    that Agent Core settles itself carries Agent Core's own text. States that the call was issued,
     that no result was recorded, and that whether it took effect is unknown —
     masc has no durable per-tool-call effect receipt to consult. It names no
     cause: a process death, a person's stop and a cancelled lane leave the

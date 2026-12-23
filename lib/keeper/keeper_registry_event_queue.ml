@@ -2,8 +2,8 @@
 
     Extracted from keeper_registry.ml (lines 1854-1900) as part of the
     godfile decomp campaign. Each [registry_entry] holds its Keeper's
-    [event_queue] cell ({!Keeper_event_queue_cells}). The durable v2 envelope
-    is the mutation authority; these wrappers publish its pending projection
+    [event_queue] cell ({!Keeper_event_queue_cells}). The durable state
+    ({!Keeper_event_queue_schema.state}) is the mutation authority; these wrappers publish its pending projection
     to that cell only after commit, under the queue owner lock. No coupling to
     the central registry Atomic state primitive. *)
 

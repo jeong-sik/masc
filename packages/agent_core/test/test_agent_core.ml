@@ -248,11 +248,6 @@ let test_extend_tools_places_by_order () =
     (Tool_set.names (Agent.tools between))
 ;;
 
-let test_version_info () =
-  Alcotest.(check string) "version" Agent_core.Version.version Agent_core.version;
-  Alcotest.(check string) "name" "agent_core" Agent_core.name
-;;
-
 let () =
   run
     "Agent Core"
@@ -276,7 +271,6 @@ let () =
             test_extend_tools_places_by_order
         ; test_case "a widened tool reaches the next request" `Quick
             test_a_widened_tool_reaches_the_next_request
-        ; test_case "version info" `Quick test_version_info
         ] )
     ]
 ;;

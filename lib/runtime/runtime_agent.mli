@@ -110,9 +110,6 @@ type config = Runtime_agent_context.config = {
   tool_approval : Agent_core.Hooks.tool_approval_callback option;
   event_bus : Agent_core.Event_bus.t option;
   session_id : string option;
-  description : string option;
-      (** Human-facing display text only. Runtime logic must not parse identity
-          or capability policy out of this field. *)
   runtime_id : string option;
       (** Typed catalog identity used by runtime logic. [None] means the caller
           did not supply a catalog identity, so [name] is used. *)

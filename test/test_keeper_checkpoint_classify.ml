@@ -2,8 +2,7 @@
     whatever the rendered detail string says: a missing checkpoint is decided
     by the typed owned-file read before agent core runs, so any [core_error]
     it sees is a real I/O, serialization or agent-core fault. Cold-start
-    absence is covered end to end by [load_agent_core] and
-    [load_agent_core_history_file]. *)
+    absence is covered end to end by [load_agent_core]. *)
 
 module Store = Masc.Keeper_checkpoint_store
 

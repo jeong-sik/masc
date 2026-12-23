@@ -8,16 +8,6 @@
 open Agent_core
 open Alcotest
 
-let card_interfaces =
-  Agent_card.create_supported_interface
-    ~url:"https://test-agent.example/a2a"
-    ~protocol_binding:"JSONRPC"
-    ~protocol_version:"1.0"
-    ()
-  |> Result.get_ok
-  |> fun interface -> Agent_card.supported_interfaces interface []
-;;
-
 (* ── Mock server helpers ──────────────────────────────────────── *)
 
 let escape_json_string s =
@@ -630,17 +620,6 @@ let test_schema_to_json () =
     (json |> member "properties" |> member "x" |> member "type" |> to_string)
 ;;
 
-let test_agent_card () =
-  Eio_main.run
-  @@ fun env ->
-  Eio.Switch.run
-  @@ fun _sw ->
-  let url = "http://127.0.0.1:21019" in
-  let agent = make_agent ~net:env#net url in
-  let card = Agent.card ~supported_interfaces:card_interfaces agent in
-  check string "card name" "cov-agent" card.name
-;;
-
 (* ── 20. Context-aware tool ───────────────────────────────────── *)
 
 let test_context_tool () =
@@ -688,7 +667,6 @@ let () =
       , [ test_case "text completion" `Quick test_basic_text
         ; test_case "openai compat" `Quick test_openai_compat
         ; test_case "agent clone" `Quick test_agent_clone_run
-        ; test_case "agent card" `Quick test_agent_card
         ] )
     ; ( "tools"
       , [ test_case "tool call loop" `Quick test_tool_call_loop

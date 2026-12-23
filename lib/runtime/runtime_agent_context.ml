@@ -89,11 +89,6 @@ type config =
   ; tool_approval : Agent_core.Hooks.tool_approval_callback option
   ; event_bus : Agent_core.Event_bus.t option
   ; session_id : string option
-  ; description : string option
-    (** Human-facing label only. Logic must not parse it: the executing
-        runtime's identity travels in {!field-runtime_id}
-        (this field used to smuggle
-        ["runtime:<id>/runtime"] for a downstream re-parse). *)
   ; runtime_id : string option
     (** The executing runtime's id, typed. [None] for callers that are
         not dispatching on behalf of a configured runtime. *)
@@ -176,7 +171,6 @@ let default_config
   ; tool_approval = None
   ; event_bus = None
   ; session_id = None
-  ; description = None
   ; runtime_id = None
   ; input_runtime = None
   ; execution_actor = None
@@ -287,7 +281,6 @@ let agent_options ~(config : config) ~transport : Agent_core.Agent.options =
   ; context_injector = config.context_injector
   ; event_bus = config.event_bus
   ; tool_approval = config.tool_approval
-  ; description = config.description
   ; on_run_complete = config.on_run_complete
   ; transport
   }

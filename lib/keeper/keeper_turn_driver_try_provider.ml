@@ -4087,8 +4087,6 @@ let run_try_provider_attempt ?continuation_checkpoint ~(state : attempt_state) (
               Option.map
                 (fun (gate : Keeper_tool_approval_gate.t) -> gate.tool_approval)
                 ctx.approval_gate
-          ; description =
-              Some (Printf.sprintf "runtime:%s/runtime" ctx.runtime_id)
           ; runtime_id = Some ctx.runtime_id
           ; input_runtime = ctx.input_runtime
           ; execution_actor = (if String.trim ctx.keeper_name = "" then None else Some ctx.keeper_name)

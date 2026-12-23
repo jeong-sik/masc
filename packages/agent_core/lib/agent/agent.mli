@@ -96,7 +96,6 @@ type options = Agent_types.options =
   ; elicitation : Hooks.elicitation_callback option
   ; tool_approval : Hooks.tool_approval_callback option
     (** Closed synchronous exact-tool approval callback. *)
-  ; description : string option
   ; periodic_callbacks : periodic_callback list
   ; on_run_complete : (bool -> unit) option
   ; transport : Llm_provider.Llm_transport.t option
@@ -151,12 +150,10 @@ val options : t -> options
 val provider_config : t -> Llm_provider.Provider_config.t option
 val media_store : t -> History.media_store
 val net : t -> [ `Generic | `Unix ] Eio.Net.ty Eio.Resource.t
-val description : t -> string option
 
 (** {1 Defaults} *)
 
 val default_options : options
-val agent_core_version : string
 
 (** {1 Construction} *)
 
@@ -212,16 +209,6 @@ val create
     This also applies to callers on other fibers. The caller coordinates
     any shared checkpoint sink. *)
 val clone : ?copy_context:bool -> t -> t
-
-(** {1 Agent Card} *)
-
-(** Build a discovery card with the exact caller-owned interface authority.
-    The authority is mandatory and non-empty; AGENT_CORE never invents an endpoint,
-    protocol binding, or protocol version. *)
-val card
-  :  supported_interfaces:Agent_card.supported_interfaces
-  -> t
-  -> Agent_card.agent_card
 
 (** {1 Execution} *)
 

@@ -79,7 +79,6 @@
   test_modality
   test_inline_reasoning_split
   test_capabilities
-  test_agent_card
   test_agent_lifecycle
   test_invocation_ownership
   test_agent_pipeline
@@ -190,7 +189,6 @@
   test_modality
   test_inline_reasoning_split
   test_capabilities
-  test_agent_card
   test_agent_lifecycle
   test_invocation_ownership
   test_agent_pipeline

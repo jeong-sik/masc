@@ -524,12 +524,19 @@ val stimulus_identity : stimulus -> stimulus_identity
 module Stimulus_identity_set : Set.S with type elt = stimulus_identity
 module Stimulus_identity_map : Map.S with type key = stimulus_identity
 
+val of_list : stimulus list -> t
+(** Preserve the list's order, including repeated ids. *)
+
 val to_list : t -> stimulus list
 (** Return the FIFO contents. *)
 
 val peek : t -> stimulus option
 (** The first pending FIFO item in constant time. This does not select
     a ready item by urgency, start a turn or acknowledge a source. *)
+
+val find_by_post_id : t -> post_id -> stimulus option
+(** Return the first matching FIFO item without building a remainder queue.
+    Sources sharing an id may differ in urgency or authority. *)
 
 val dequeue : t -> (stimulus * t) option
 (** [dequeue q] returns the first item and a new queue without it.

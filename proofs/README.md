@@ -1883,7 +1883,9 @@ that the next pass runs or that a stored summary is accurate.
 queue used by a Keeper. `Fifo.peek` returns the same first item as
 `Fifo.dequeue` without removing or reversing any items. The proofs cover
 construction from a list, FIFO order, size, rotation and preservation of
-the first pending item across an append. OCaml keeps the representation
+the first pending item across an append. `Fifo.find_first` agrees with
+searching the full FIFO even if multiple arrivals match. The registry
+uses this lookup when reconciling a retried post. OCaml keeps the representation
 abstract and uses its standard list primitives. The size is the length
 of a materializable list. The first pending item carries no claim about
 readiness, admission, urgency or acknowledgement.

@@ -4,6 +4,7 @@ From MascQueueOperation Require Import QueueOperationLaws.
 (* A queue in memory has a representable list length. The count starts
    at that length and changes by exactly one per insertion or removal.
    Use native tail-recursive traversals, including when the back rotates. *)
+Extract Inlined Constant List.find => "Stdlib.List.find_opt".
 Extract Inlined Constant List.length => "Stdlib.List.length".
 Extract Inlined Constant List.rev_append => "Stdlib.List.rev_append".
 Extract Inlined Constant List.app => "Stdlib.List.append".
@@ -16,4 +17,4 @@ Set Extraction Output Directory ".".
 Extraction Language OCaml.
 Extraction "keeper_queue_operation_laws.ml" available keep accepts retired PausedAck.reconcile
   Snapshot.retained Snapshot.exact
-  Fifo.of_list Fifo.view Fifo.enqueue Fifo.peek Fifo.dequeue.
+  Fifo.of_list Fifo.view Fifo.enqueue Fifo.peek Fifo.find_first Fifo.dequeue.

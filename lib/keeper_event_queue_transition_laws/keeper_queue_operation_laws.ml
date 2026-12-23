@@ -21,6 +21,8 @@ let existsb f =
   | a :: l0 -> (||) (f a) (existsb0 l0)
   in existsb0
 
+
+
 type issuer =
 | Operator
 | Scheduled
@@ -186,6 +188,24 @@ module Fifo =
 
   let peek q =
     hd_error q.front
+
+  (** val find_back :
+      ('a1 -> bool) -> 'a1 list -> 'a1 option -> 'a1 option **)
+
+  let find_back accept =
+    let rec find_back0 accept0 xs found =
+      match xs with
+      | [] -> found
+      | x :: rest ->
+        find_back0 accept0 rest (if accept0 x then Some x else found)
+    in find_back0 accept
+
+  (** val find_first : ('a1 -> bool) -> 'a1 t -> 'a1 option **)
+
+  let find_first accept q =
+    match Stdlib.List.find_opt accept q.front with
+    | Some x -> Some x
+    | None -> find_back accept q.back_rev None
 
   (** val dequeue : 'a1 t -> ('a1 * 'a1 t) option **)
 

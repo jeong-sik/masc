@@ -56,6 +56,10 @@ val extract_media_refs : format -> string -> string list
     workspace media digests ([/api/v1/media/<sha256>], and for {!Markdown}
     also [![[media:<sha256>]]] / [![[media:<sha256>|caption]]] outside code
     fences and inline code spans). Sorted and deduplicated. *)
+val required : string -> (string * Yojson.Safe.t) list -> (string, string) result
+(** The text of the field of that name. A field that is omitted, blank, not
+    valid UTF-8 or another JSON kind is an error. *)
+
 val request_of_json : Yojson.Safe.t -> (request, string) result
 val to_json : t -> Yojson.Safe.t
 val of_json : Yojson.Safe.t -> (t, string) result

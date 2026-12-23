@@ -310,7 +310,8 @@ const tasks = {
       await head.locator('.kp-models p').first().waitFor()
       said[`the head of ${name}`] = (await read(head)).join(' ')
       await click(page.getByTestId('keeper-meta-menu'))
-      await click(page.locator('.kp-tabs').getByText('설정', { exact: true }))
+      // The tabs of a Keeper stand in the bar at the top.
+      await click(page.locator('a[data-subtab="settings"]'))
       const card = page.getByTestId('keeper-order-card')
       await card.locator('p:not([role="status"])').first().waitFor()
       said[`the settings of ${name}`] = (await read(card)).join(' ')

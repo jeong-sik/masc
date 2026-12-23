@@ -97,3 +97,6 @@ let trimmed_nonblank value =
 
 let normalize_keeper_group = trimmed_nonblank
 let normalize_remote_endpoint = trimmed_nonblank
+
+let default_telemetry_feedback_window_hours = 24
+let max_telemetry_feedback_window_hours = 7 * 24

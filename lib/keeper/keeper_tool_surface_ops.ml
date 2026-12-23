@@ -243,21 +243,7 @@ let keeper_list_error_row_json ?persisted_meta ?profile_group ~runtime_class con
        (keeper_unreadable_row ?persisted_meta ?profile_group ~runtime_class config name
           (Keeper_roster_row.Meta_unreadable err)))
 
-(* Some live failures establish a person's next action before a receipt
-   exists. Keep the cause and the intervention in a single projection. *)
-let keeper_failure_observation (failure : Keeper_registry.failure_reason)
-  : string * Keeper_execution_receipt.intervention option =
-  match failure with
-  | Turn_consecutive_failures _ -> "turn", None
-  | Provider_runtime_error _ -> "provider", None
-  | Turn_effect_review { reason; _ } ->
-    Keeper_turn_disposition.effect_review_kind, Some (Review_effect reason)
-  | Turn_configuration_error _ -> "configuration", Some Repair_configuration
-  | Fiber_unresolved _ -> "fiber", None
-  | Exception _ -> "exception", None
-  | Operator_interrupt -> "operator_interrupt", None
-
-let keeper_failure_cause reason = fst (keeper_failure_observation reason)
+let keeper_failure_cause reason = fst (Keeper_status_bridge.failure_observation reason)
 
 (* Whether the Keeper's next dispatch would wait on a resting runtime path (a
    provider quota window or a rate limit). It reads the walk the heartbeat
@@ -407,7 +393,7 @@ let ready_row ~runtime_class ~now config ~name (meta : keeper_meta) ~group
   let last_failure, intervention =
     match registry_entry with
     | Some { Keeper_registry.last_failure_reason = Some reason; last_failure_at; _ } ->
-      let cause, action = keeper_failure_observation reason in
+      let cause, action = Keeper_status_bridge.failure_observation reason in
       let at_unix = Option.bind last_failure_at Finite_float.of_float in
       Some { Keeper_roster_row.cause; at_unix }, action
     | Some { Keeper_registry.heartbeat_failure = Some heartbeat; _ } ->

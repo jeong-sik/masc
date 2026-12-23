@@ -4,12 +4,11 @@ open Server_dashboard_http_composite_recommendations
 let keeper_field = "keeper"
 let secret_projection_field = "secret_projection"
 
-let enrich_composite_snapshot_json
-      ~(config : Workspace.config)
-      (entry : Keeper_registry.registry_entry)
-      json
-  =
+let dashboard_keeper_composite_json ~(config : Workspace.config)
+    (entry : Keeper_registry.registry_entry) =
   let keeper_name = entry.name in
+  let snapshot = Keeper_composite_observer.observe entry in
+  let json = Keeper_composite_observer.snapshot_to_json snapshot in
   match json with
   | `Assoc fields ->
     let fields =
@@ -23,10 +22,13 @@ let enrich_composite_snapshot_json
               || String.equal name "recommended_actions"))
         fields
     in
-    let execution =
-      composite_execution_receipt_json ~config ~keeper_name
+    let observation = observe_execution ~config ~keeper_name in
+    let trace_id = Keeper_id.Trace_id.to_string entry.meta.runtime.trace_id in
+    let attention =
+      composite_runtime_attention ~trace_id ~failure:entry.last_failure_reason
+        ~snapshot ~execution:observation
     in
-    let attention = composite_runtime_attention ~snapshot:json ~execution in
+    let execution = execution_json observation in
     let recommended_actions =
       composite_recommended_actions_json ~keeper_name ~snapshot:json ~execution ~attention
     in
@@ -46,14 +48,4 @@ let enrich_composite_snapshot_json
          ; secret_projection_field, secret_projection
          ])
   | other -> other
-;;
-
-let dashboard_keeper_composite_json
-      ~(config : Workspace.config)
-      (entry : Keeper_registry.registry_entry)
-  : Yojson.Safe.t
-  =
-  Keeper_composite_observer.observe entry
-  |> Keeper_composite_observer.snapshot_to_json
-  |> enrich_composite_snapshot_json ~config entry
 ;;

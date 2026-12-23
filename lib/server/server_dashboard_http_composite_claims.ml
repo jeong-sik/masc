@@ -9,12 +9,12 @@
 let json_member = Server_dashboard_http_json_utils.json_member
 let json_string key json = Json_util.get_string json key
 let json_float key json = Json_util.get_float json key
-let json_bool key json = Json_util.get_bool json key
 
 let compact_receipt_error_json = Server_dashboard_compact_receipt_json.compact_receipt_error_json
 let compact_receipt_runtime_json = Server_dashboard_compact_receipt_json.compact_receipt_runtime_json
 
-let json_number = Server_dashboard_http_json_utils.json_number
+module Receipt = Keeper_execution_receipt
+module Observer = Keeper_composite_observer
 
 let composite_config_drift_json ~config ~keeper_name =
   match Keeper_meta_store.read_meta config keeper_name with
@@ -55,11 +55,18 @@ let composite_config_drift_json ~config ~keeper_name =
       ]
 ;;
 
-let composite_execution_receipt_json ~(config : Workspace.config) ~keeper_name =
+type execution =
+  { receipt : Yojson.Safe.t option
+  ; disposition : Receipt.operator_disposition option
+  ; fields : (string * Yojson.Safe.t) list
+  }
+
+let observe_execution ~(config : Workspace.config) ~keeper_name =
   let config_drift = composite_config_drift_json ~config ~keeper_name in
-  match Keeper_execution_receipt.latest_json config keeper_name with
+  let receipt = Receipt.latest_json config keeper_name in
+  let disposition = Option.bind receipt Receipt.receipt_operator_disposition in
+  let fields = match receipt with
   | None ->
-    `Assoc
       [ "latest_receipt_present", `Bool false
       ; "runtime_lane_observation", `Null
       ; "recorded_at", `Null
@@ -77,7 +84,12 @@ let composite_execution_receipt_json ~(config : Workspace.config) ~keeper_name =
       ]
   | Some receipt ->
     let action_radius = json_member "action_radius" receipt in
-    `Assoc
+    let kind, reason = match disposition with
+      | Some (kind, reason) ->
+        `String (Receipt.operator_disposition_kind_to_string kind),
+        `String (Receipt.operator_disposition_reason_to_string reason)
+      | None -> `Null, `Null
+    in
       [ "latest_receipt_present", `Bool true
       ; ( "runtime_lane_observation"
         , Keeper_execution_receipt.runtime_lane_observation_of_receipt_json receipt
@@ -86,11 +98,8 @@ let composite_execution_receipt_json ~(config : Workspace.config) ~keeper_name =
       ; "outcome", Json_util.string_opt_to_json (json_string "outcome" receipt)
       ; ( "terminal_reason_code"
         , Json_util.string_opt_to_json (json_string "terminal_reason_code" receipt) )
-      ; ( "operator_disposition"
-        , Json_util.string_opt_to_json (json_string "operator_disposition" receipt) )
-      ; ( "operator_disposition_reason"
-        , Json_util.string_opt_to_json (json_string "operator_disposition_reason" receipt)
-        )
+      ; "operator_disposition", kind
+      ; "operator_disposition_reason", reason
       ; "model_used", `Null
       ; "stop_reason", Json_util.string_opt_to_json (json_string "stop_reason" receipt)
       ; ( "completion_contract_result"
@@ -101,125 +110,83 @@ let composite_execution_receipt_json ~(config : Workspace.config) ~keeper_name =
       ; "runtime", compact_receipt_runtime_json receipt
       ; "config_drift", config_drift
       ]
-;;
-
-let lower_string_opt =
-  Option.map (fun value -> String.lowercase_ascii (String.trim value))
-;;
-
-let string_opt_is_any value candidates =
-  match lower_string_opt value with
-  | Some value -> List.mem value candidates
-  | None -> false
-;;
-
-let string_opt_present value =
-  match Option.map String.trim value with
-  | Some value -> value <> ""
-  | None -> false
-;;
-
-let json_string_eq key json expected =
-  match json_string key json with
-  | Some value -> String.equal value expected
-  | None -> false
-;;
-
-let composite_latest_activity_epoch snapshot execution =
-  let live_turn_progress_epoch =
-    match json_member "live_turn" snapshot with
-    | `Assoc _ as live_turn -> json_number "last_progress_at" live_turn
-    | _ -> None
   in
-  let last_outcome_epoch =
-    match json_member "last_outcome" snapshot with
-    | `Assoc _ as last_outcome -> json_number "ended_at" last_outcome
-    | _ -> None
-  in
-  let receipt_epoch =
-    match json_string "recorded_at" execution with
-    | Some raw -> Masc_domain.parse_iso8601_opt raw
-    | None -> None
-  in
-  [ live_turn_progress_epoch; last_outcome_epoch; receipt_epoch ]
-  |> List.filter_map Fun.id
-  |> function
-  | [] -> None
-  | first :: rest -> Some (List.fold_left max first rest)
+  { receipt; disposition; fields }
 ;;
 
-let composite_snapshot_is_idle snapshot =
-  let decision = json_member "decision" snapshot in
-  let runtime = json_member "runtime" snapshot in
-  json_string_eq "turn_phase" snapshot "idle"
-  && json_string_eq "stage" decision "undecided"
-  && json_string_eq "state" runtime "idle"
-;;
+let execution_json execution = `Assoc execution.fields
 
-let composite_execution_config_blocked execution =
-  string_opt_is_any
-    (json_string "operator_disposition_reason" execution)
-    [ "config_invalid"; "authorization_refused" ]
-;;
-
-let composite_execution_config_drift execution =
-  match json_member "config_drift" execution with
-  | `Assoc _ as config_drift ->
-    Option.value ~default:false (json_bool "runtime_override" config_drift)
-  | _ -> false
+let composite_execution_receipt_json ~config ~keeper_name =
+  `Assoc (observe_execution ~config ~keeper_name).fields
 ;;
 
 let keeper_activation_readiness_json = Server_dashboard_fleet_readiness.keeper_activation_readiness_json
 
-let composite_execution_blocked execution =
-  (match json_string "terminal_reason_code" execution with
-      | Some terminal ->
-        not (String.equal terminal "")
-        && Keeper_turn_disposition.requires_attention
-             (Keeper_turn_disposition.of_wire terminal)
-      | None -> false)
-  ||
-  match json_member "error" execution with
-  | `Assoc _ as error -> string_opt_present (json_string "kind" error)
-  | _ -> false
+let requires_attention disposition receipt =
+  Option.exists (fun (kind, _) -> Receipt.needs_operator_broadcast kind) disposition
+  || Option.exists (fun code ->
+       Keeper_turn_disposition.requires_attention (Keeper_turn_disposition.of_wire code))
+       (Json_util.get_string_nonempty receipt "terminal_reason_code")
+  || Option.is_some (Json_util.get_string_nonempty (json_member "error" receipt) "kind")
 ;;
 
-let composite_execution_receipt_present execution =
-  Option.value ~default:false (json_bool "latest_receipt_present" execution)
+let composite_execution_blocked receipt =
+  requires_attention (Receipt.receipt_operator_disposition receipt) receipt
 ;;
 
-let composite_execution_receipt_epoch execution =
-  match json_string "recorded_at" execution with
-  | Some raw -> Masc_domain.parse_iso8601_opt raw
-  | None -> None
+let receipt_time receipt =
+  match Keeper_row_facts.unique_member "recorded_at" receipt with
+  | Some (`String at) -> Masc_domain.parse_iso8601_opt at
+  | None | Some (`Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null) -> None
 ;;
 
-let composite_live_turn_started_epoch snapshot =
-  match json_member "live_turn" snapshot with
-  | `Assoc _ as live_turn -> json_number "started_at" live_turn
-  | _ -> None
+let receipt_is_current ~trace_id (snapshot : Observer.snapshot) receipt =
+  (* A delayed append can arrive after another turn has started. The
+     Keeper turn number is stable across this reordering. A legacy row
+     with no comparable identity can only use the observed times. *)
+  let module Row = Keeper_row_facts in
+  let compatible = Row.belongs_to_trace ~trace_id receipt in
+  let timing () =
+    let since ts = Option.exists (fun at -> at >= ts) (receipt_time receipt) in
+    match snapshot.live_turn, snapshot.last_outcome with
+    | Some live, _ -> since live.started_at
+    | None, Some last -> since last.ended_at
+    | None, None -> true
+  in
+  compatible &&
+  match Row.turn_number "turn_count" receipt with
+  | Some n when Option.is_some (Row.trace_id receipt) ->
+    (match snapshot.live_turn, snapshot.last_outcome with
+     | Some live, _ -> n = live.turn_id
+     | None, Some last -> n >= last.turn_id
+     | None, None -> true)
+  | Some _ -> timing ()
+  | None ->
+    (* Only an absent or explicitly null number is unnumbered. A
+       repeated key, wrong type or negative number is invalid evidence. *)
+    let unnumbered =
+      match receipt with
+      | `Assoc fields ->
+        not (List.mem_assoc "turn_count" fields)
+        || Row.unique_member "turn_count" receipt = Some `Null
+      | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null | `String _ -> false
+    in
+    unnumbered && timing ()
 ;;
 
-let composite_live_turn_last_progress_epoch snapshot =
-  match json_member "live_turn" snapshot with
-  | `Assoc _ as live_turn -> json_number "last_progress_at" live_turn
-  | _ -> None
+let last_activity (snapshot : Observer.snapshot) receipt =
+  [ Option.map (fun (turn : Observer.live_turn) -> turn.last_progress_at) snapshot.live_turn
+  ; Option.map (fun (turn : Observer.last_outcome) -> turn.ended_at) snapshot.last_outcome
+  ; Option.bind receipt receipt_time ]
+  |> List.filter_map Fun.id
+  |> function
+  | [] -> None
+  | first :: rest -> Some (List.fold_left Float.max first rest)
 ;;
 
-let composite_execution_current_for_runtime_state ~snapshot ~execution =
-  if not (composite_execution_receipt_present execution)
-  then true
-  else (
-    let is_live = Option.value ~default:false (json_bool "is_live" snapshot) in
-    if not is_live
-    then true
-    else
-      match
-        ( composite_live_turn_started_epoch snapshot,
-          composite_execution_receipt_epoch execution )
-      with
-      | Some live_started_at, Some receipt_at -> receipt_at >= live_started_at
-      | _ -> false)
+let idle (snapshot : Observer.snapshot) =
+  snapshot.ktc_turn_phase = Keeper_registry.Packed Turn_idle
+  && snapshot.kdp_decision = Keeper_registry.Packed Decision_undecided
 ;;
 
 (* The closed set of [runtime_attention.state] wire values.
@@ -246,11 +213,33 @@ let runtime_attention_state_to_wire = function
   | Attention_offline -> "offline"
 ;;
 
+type response =
+  | Inspect_effect
+  | Inspect_setup
+  | Inspect_operator_action
+  | Inspect_stop
+  | Inspect_idle
+  | Inspect_stall
+  | No_response
+
+let response_to_blocker (disposition : Receipt.operator_disposition option) =
+  match disposition with
+  | Some (Disp_effect_review_required, _) -> Inspect_effect
+  | Some (Disp_operator_action_required, reason)
+    when reason = Reason_config_invalid || reason = Reason_authorization_refused -> Inspect_setup
+  | Some ((Disp_operator_action_required | Disp_unknown | Disp_pass
+          | Disp_fail_open_next_runtime | Disp_retry_later | Disp_pass_next_model
+          | Disp_user_cancelled | Disp_skipped), _)
+  | None -> Inspect_operator_action
+;;
+
+type blocker_source = Registry_failure | Execution_receipt
+
 type composite_runtime_attention =
   { cra_is_live : bool
   ; cra_fiber_stop_requested : bool
   ; cra_idle_attention : bool
-  ; cra_blocked : bool
+  ; cra_blocker_source : blocker_source option
   ; cra_execution_current : bool
   ; cra_stale_execution_receipt : bool
   ; cra_live_turn_started_at : float option
@@ -258,79 +247,61 @@ type composite_runtime_attention =
   ; cra_needs_attention : bool
   ; cra_reason : string option
   ; cra_state : runtime_attention_state
+  ; cra_response : response
   }
 
-let composite_runtime_attention ~snapshot ~execution =
-  let is_live = Option.value ~default:false (json_bool "is_live" snapshot) in
-  let fiber_stop_requested =
-    Option.value ~default:false (json_bool "fiber_stop_flag" snapshot)
+let composite_runtime_attention ~trace_id ~failure ~(snapshot : Observer.snapshot) ~execution =
+  let is_live = snapshot.is_live in
+  let fiber_stop_requested = snapshot.fiber_stop_flag in
+  let current_receipt = match execution.receipt with
+    | Some row as receipt when receipt_is_current ~trace_id snapshot row -> receipt
+    | Some _ | None -> None
   in
-  let latest = composite_latest_activity_epoch snapshot execution in
-  let now = Unix.gettimeofday () in
+  let execution_current = Option.is_some current_receipt in
+  let stale_execution_receipt = Option.is_some execution.receipt && not execution_current in
+  let intervention =
+    Option.bind failure (fun reason -> snd (Keeper_status_bridge.failure_observation reason))
+  in
+  let blocker_source, disposition =
+    match intervention with
+    | Some action -> Some Registry_failure, Some (Receipt.intervention_disposition action)
+    | None when Option.exists (requires_attention execution.disposition) current_receipt ->
+      Some Execution_receipt, execution.disposition
+    | None -> None, None
+  in
   let stale_long_enough =
-    match latest with
-    | Some ts -> now -. ts >= 600.0
+    match last_activity snapshot current_receipt with
+    | Some ts -> snapshot.ts -. ts >= 600.0
     | None -> not is_live
   in
-  let idle_attention =
-    is_live && composite_snapshot_is_idle snapshot && stale_long_enough
-  in
-  let execution_current =
-    composite_execution_current_for_runtime_state ~snapshot ~execution
-  in
-  let stale_execution_receipt =
-    composite_execution_receipt_present execution && not execution_current
-  in
-  let blocked = execution_current && composite_execution_blocked execution in
-  let stale_without_live_turn = (not is_live) && stale_long_enough in
-  let needs_attention =
-    blocked || fiber_stop_requested || stale_without_live_turn || idle_attention
-  in
-  let execution_reason =
-    if not execution_current
-    then None
-    else if not blocked
-    then None
-    else
-      (match json_string "operator_disposition_reason" execution with
-       | Some value -> String_util.trim_nonempty value
-       | _ ->
-         (match json_string "terminal_reason_code" execution with
-          | Some value -> String_util.trim_nonempty value
-          | _ when needs_attention && composite_execution_config_drift execution ->
-            Some "keeper_runtime_override_drift"
-          | _ -> Some "runtime_blocked"))
-  in
-  let reason =
-    match execution_reason with
-    | Some _ as reason -> reason
-    | None when fiber_stop_requested -> Some "fiber_stop_requested"
-    | None when idle_attention -> Some "idle_composite"
-    | None when stale_without_live_turn -> Some "not_live"
-    | None -> None
-  in
-  let state =
-    if blocked
-    then Attention_blocked
-    else if fiber_stop_requested
-    then Attention_stop_requested
-    else if idle_attention
-    then Attention_idle_stale
-    else if stale_without_live_turn
-    then Attention_stale
-    else Attention_ok
+  let idle_attention = is_live && idle snapshot && stale_long_enough in
+  let state, reason, response =
+    if Option.is_some blocker_source then
+      let reason = match disposition with
+        | Some (_, reason) -> Receipt.operator_disposition_reason_to_string reason
+        | None ->
+          Option.bind current_receipt (fun row -> Json_util.get_string_nonempty row "terminal_reason_code")
+          |> Option.value ~default:"runtime_blocked"
+      in
+      Attention_blocked, Some reason, response_to_blocker disposition
+    else if fiber_stop_requested then
+      Attention_stop_requested, Some "fiber_stop_requested", Inspect_stop
+    else if idle_attention then Attention_idle_stale, Some "idle_composite", Inspect_idle
+    else if not is_live && stale_long_enough then Attention_stale, Some "not_live", Inspect_stall
+    else Attention_ok, None, No_response
   in
   { cra_is_live = is_live
   ; cra_fiber_stop_requested = fiber_stop_requested
   ; cra_idle_attention = idle_attention
-  ; cra_blocked = blocked
+  ; cra_blocker_source = blocker_source
   ; cra_execution_current = execution_current
   ; cra_stale_execution_receipt = stale_execution_receipt
-  ; cra_live_turn_started_at = composite_live_turn_started_epoch snapshot
-  ; cra_live_turn_last_progress_at = composite_live_turn_last_progress_epoch snapshot
-  ; cra_needs_attention = needs_attention
+  ; cra_live_turn_started_at = Option.map (fun (t : Observer.live_turn) -> t.started_at) snapshot.live_turn
+  ; cra_live_turn_last_progress_at = Option.map (fun (t : Observer.live_turn) -> t.last_progress_at) snapshot.live_turn
+  ; cra_needs_attention = response <> No_response
   ; cra_reason = reason
   ; cra_state = state
+  ; cra_response = response
   }
 ;;
 
@@ -338,9 +309,14 @@ let composite_runtime_attention_json attention ~snapshot =
   `Assoc
     [ "state", `String (runtime_attention_state_to_wire attention.cra_state)
     ; "needs_attention", `Bool attention.cra_needs_attention
-    ; "blocked", `Bool attention.cra_blocked
+    ; "blocked", `Bool (Option.is_some attention.cra_blocker_source)
     ; "fiber_stop_requested", `Bool attention.cra_fiber_stop_requested
     ; "reason", Json_util.string_opt_to_json attention.cra_reason
+    ; ( "next_human_action"
+      , match attention.cra_response with
+        | Inspect_effect -> `String Keeper_turn_disposition.effect_review_action
+        | Inspect_setup | Inspect_operator_action | Inspect_stop | Inspect_idle
+        | Inspect_stall | No_response -> `Null )
     ; "raw_phase", Json_util.string_opt_to_json (json_string "phase" snapshot)
     ; "is_live", `Bool attention.cra_is_live
     ; "execution_current", `Bool attention.cra_execution_current
@@ -351,12 +327,11 @@ let composite_runtime_attention_json attention ~snapshot =
       Json_util.float_opt_to_json attention.cra_live_turn_last_progress_at
     ; ( "source"
       , `String
-          (if attention.cra_blocked
-           then "execution_receipt"
-           else if attention.cra_stale_execution_receipt
-           then "live_turn"
-           else if attention.cra_fiber_stop_requested
-           then "registry_fiber_stop"
-           else "composite_snapshot") )
+          (match attention.cra_blocker_source with
+           | Some Registry_failure -> "registry_failure"
+           | Some Execution_receipt -> "execution_receipt"
+           | None when attention.cra_fiber_stop_requested -> "registry_fiber_stop"
+           | None when attention.cra_stale_execution_receipt && attention.cra_is_live -> "live_turn"
+           | None -> "composite_snapshot") )
     ]
 ;;

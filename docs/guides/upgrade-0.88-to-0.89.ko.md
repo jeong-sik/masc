@@ -314,15 +314,19 @@ PY
    ```
 
    `복사했습니다`가 나와야 합니다. 원래 것은 `.masc.before-move`로 남습니다. 복사하다
-   멈췄으면 `.masc`는 그대로이니 `NEW`를 새 경로로 바꿔 다시 실행합니다.
+   멈췄으면 `.masc`는 그대로이니 `NEW`를 새 경로로 바꿔 다시 실행합니다. 「이미
+   있습니다」가 나오는데 `.masc`가 없으면 복사를 마친 뒤에 멈춘 것입니다. `NEW`는 그대로
+   두고 `mkdir -m 700 "$M"`을 실행한 뒤 3번으로 갑니다.
 3. 빈 `.masc`에 새 폴더를 마운트합니다. Linux에서는 `sudo mount --bind "$NEW" "$M"`입니다.
    컴퓨터를 다시 켜도 서버보다 먼저 마운트되게 해 둡니다. 작업 공간이 이미 이 컴퓨터의
    디스크에 있고 `.masc`만 링크였다면 마운트하지 않고 `rmdir "$M" && mv "$NEW" "$M"`으로
    제자리에 둡니다. 링크로 잇지는 않습니다. 0.89.0으로 올릴 수 없습니다.
 4. [찾기-4]를 다시 실행하고, **0.88.0을 켜서 시작하는지 봅니다.** 시작하면 1-1로 갑니다.
    그때부터 `.masc.before-move`는 옛 기록이므로 다시 쓰지 않습니다. 시작하지 않으면
-   서버를 멈추고 마운트를 푼 뒤, `rmdir "$M" && mv "$M.before-move" "$M"`으로 되돌리고
-   0.88.0에 머뭅니다.
+   서버를 멈추고 아래처럼 되돌린 뒤 0.88.0에 머뭅니다.
+   - 마운트했다면 마운트를 풀고 `rmdir "$M" && mv "$M.before-move" "$M"`을 실행합니다.
+   - 마운트하지 않고 제자리에 뒀다면 `mv "$M" "$NEW" && mv "$M.before-move" "$M"`을
+     실행합니다. 복사본은 `NEW`로 돌아갑니다.
 
 같은 경로에 복사본을 놓으면 0.88.0이 시작하는 것은 확인했습니다. 마운트한 상태로는
 시험하지 못했으니 4번을 건너뛰지 마세요.
@@ -628,6 +632,9 @@ PY
 `복사했습니다`가 나와야 합니다. 「계정 기록이 없습니다」가 나오면 넘어갑니다. 「복사하지
 못했습니다」가 나오면 서버를 켜는 사용자와 `XDG_CONFIG_HOME`이 맞는지 보고 다시
 실행합니다.
+
+[백업-1]과 [백업-4]는 전에 만든 백업을 덮어씁니다. 아래에서 기록을 고쳤거나 0.89.0을 켰다면,
+되돌리기를 끝내기 전에는 다시 실행하지 않습니다. 0.88.0의 백업이 없어집니다.
 
 백업에는 자격 증명이 들어 있습니다. 공유 폴더에 두지 마세요. 되돌아가려면 이 백업들이
 모두 있어야 하고, 백업한 때와 같은 경로와 같은 사용자여야 합니다.
@@ -1248,6 +1255,12 @@ curl -fsS -X POST "$SERVER/api/v1/keepers/$KEEPER/memory/act" \
    (
      set -e
      ACCOUNTS="${BACKUP%.tar}-accounts.jsonl"
+     check() {
+       if [ -e "$1.masc-0.89.0" ] && [ -e "$2" ] &&
+          ! cmp -s "$2" "$1" && ! cmp -s "$2" "$1.masc-0.89.0"; then
+         echo "이미 있습니다: $1.masc-0.89.0" >&2; exit 1
+       fi
+     }
      put() {
        if [ -e "$2" ] && [ ! -e "$1.masc-0.89.0" ]; then
          cp -p "$2" "$1.masc-0.89.0.new"
@@ -1257,6 +1270,8 @@ curl -fsS -X POST "$SERVER/api/v1/keepers/$KEEPER/memory/act" \
        mv "$2.masc-new" "$2"
      }
      { IFS= read -r STORE; IFS= read -r RECORD; } < "$ACCOUNTS.paths"
+     check "$ACCOUNTS" "$STORE"
+     check "$ACCOUNTS.record" "$RECORD"
      put "$ACCOUNTS" "$STORE"
      put "$ACCOUNTS.record" "$RECORD"
      echo "되돌렸습니다: $STORE"
@@ -1265,6 +1280,11 @@ curl -fsS -X POST "$SERVER/api/v1/keepers/$KEEPER/memory/act" \
 
    `되돌렸습니다`가 나와야 합니다. 지금 저장소는 백업 옆에 이름 끝에 `.masc-0.89.0`을 붙여
    남깁니다. 중간에 멈췄으면 그대로 다시 실행합니다.
+
+   「이미 있습니다」가 나오면 전에 되돌릴 때 남긴 파일이 있다는 뜻이고, 이번에는 아무것도
+   바꾸지 않았습니다. 백업 옆에서 이름이 `-accounts.jsonl.masc-0.89.0`과
+   `-accounts.jsonl.record.masc-0.89.0`으로 끝나는 두 파일을 겹치지 않는 다른 이름으로
+   옮기고 다시 실행합니다.
 3. 0.89.0을 설치했다면 0.88.0을 다시 설치합니다. 처음 설치할 때와 같은 `--prefix`를
    씁니다. `--force`는 실행 파일을 바꾸고 작업 공간의 설정은 그대로 둡니다.
 
@@ -1288,8 +1308,9 @@ curl -fsS -X POST "$SERVER/api/v1/keepers/$KEEPER/memory/act" \
    masc auth service-credential revoke --base-path "$BASE" --credential '<ID>'
    ```
 
-   나머지는 서버를 켠 뒤 바로 합니다. 개인 토큰(PAT)은 대시보드에서 폐기하고, 사람의 권한은
-   [계정 서버 설정](account-server-setup.md)의 방법으로 거둡니다.
+   나머지는 서버를 켠 뒤 바로 합니다. 개인 토큰(PAT)은 토큰의 주인만 대시보드에서 폐기할 수
+   있습니다. 다른 사람의 토큰은 그 사람에게 폐기를 부탁하거나, 관리자가 그 멤버를 막습니다.
+   관리자 권한과 허용 목록은 [계정 서버 설정](account-server-setup.md)의 방법으로 거둡니다.
 5. 평소처럼 서버를 시작합니다.
 
 백업 없이 0.88.0으로 돌아가면 손님 턴이 있던 Keeper의 턴 목록(#61430), 손님 길 패치

@@ -248,6 +248,165 @@ let effect_receipt ~trace ~turn ~ended_at ~reason ~code =
   ]
 ;;
 
+let with_composite name test =
+  with_turn_sources name @@ fun config trace append _ ->
+  let entry () = Option.get (Masc.Keeper_registry.get ~base_path:config.base_path name) in
+  let read () =
+    Server_dashboard_http_composite_enrich.dashboard_keeper_composite_json ~config (entry ())
+  in
+  let live ~stop =
+    let observation_token = Masc.Keeper_turn_observation_token.fresh () in
+    Masc.Keeper_registry.mark_turn_started ~observation_token ~turn_id:7
+      ~base_path:config.base_path ~wake:Masc.Keeper_registry.Proactive_tick name;
+    Atomic.set (entry ()).fiber_stop stop
+  in
+  test trace append live read
+;;
+
+let composite_failure ~trace ~turn ~at ~code fields =
+  [ "trace_id", `String trace; "turn_count", `Int turn
+  ; "ended_at", `String at; "recorded_at", `String at
+  ; "outcome", `String (Receipt.outcome_kind_to_receipt_tag `Error)
+  ; "terminal_reason_code", `String code ] @ fields
+;;
+
+let config_action =
+  [ "operator_disposition", `String "operator_action_required"
+  ; "operator_disposition_reason", `String "config_invalid" ]
+;;
+
+let test_composite_refuses_malformed () =
+  with_composite "invalid-claim" @@ fun trace append _ read ->
+  let open Yojson.Safe.Util in
+  List.iter (fun fields ->
+    append (composite_failure ~trace ~turn:1 ~at:"2026-01-01T00:00:00Z" ~code:"opaque" fields);
+    let state = read () in
+    let execution = member "execution" state in
+    List.iter (fun key ->
+      Alcotest.(check bool) ("no partial claim " ^ key) true (member key execution = `Null))
+      ["operator_disposition"; "operator_disposition_reason"];
+    Alcotest.(check string) "keep the recorded code as diagnostic data" "opaque"
+      (state |> member "runtime_attention" |> member "reason" |> to_string))
+    [ [ "operator_disposition", `String "pass"; "operator_disposition_reason", `String "config_invalid" ]
+    ; ("operator_disposition_reason", `String "config_invalid") :: config_action ]
+;;
+
+let test_composite_stop () =
+  with_composite "stopping" @@ fun trace append live read ->
+  append (composite_failure ~trace ~turn:6 ~at:"2026-01-01T00:00:00Z" ~code:"opaque" config_action);
+  live ~stop:true;
+  let open Yojson.Safe.Util in
+  let state = read () in
+  let attention = member "runtime_attention" state in
+  Alcotest.(check bool) "previous receipt" false (member "execution_current" attention |> to_bool);
+  Alcotest.(check string) "stop controls attention" "stop_requested" (member "state" attention |> to_string);
+  Alcotest.(check string) "stop controls the source" "registry_fiber_stop" (member "source" attention |> to_string)
+;;
+
+let test_composite_identity ~current () =
+  with_composite (if current then "precise" else "delayed") @@ fun trace append live read ->
+  live ~stop:false;
+  let open Yojson.Safe.Util in
+  let started = read () |> member "live_turn" |> member "started_at" |> to_float in
+  let turn, at =
+    if current then 7, Float.floor started -. 1. else 6, Float.ceil started +. 1.
+  in
+  append (composite_failure ~trace ~turn ~at:(Masc_domain.iso8601_of_unix_seconds at)
+      ~code:"opaque" config_action);
+  let attention = read () |> member "runtime_attention" in
+  Alcotest.(check bool) "Keeper turn identity outranks wall-clock order" current
+    (member "execution_current" attention |> to_bool);
+  Alcotest.(check bool) "only the current receipt can block" current
+    (member "blocked" attention |> to_bool)
+;;
+
+let test_composite_retired () =
+  with_composite "new-owner" @@ fun _ append _ read ->
+  append (composite_failure ~trace:"retired" ~turn:7 ~at:"2026-01-01T00:00:00Z"
+      ~code:"opaque" config_action);
+  let open Yojson.Safe.Util in
+  let state = read () in
+  Alcotest.(check bool) "keep the prior receipt" true
+    (state |> member "execution" |> member "latest_receipt_present" |> to_bool);
+  Alcotest.(check bool) "a different trace has no current action" false
+    (state |> member "runtime_attention" |> member "blocked" |> to_bool)
+;;
+
+let test_composite_live_intervention () =
+  let name = "inspect-before-append" in
+  with_turn_sources name @@ fun config trace append _ ->
+  let module Registry = Masc.Keeper_registry in
+  let base_path = config.base_path in
+  let read () =
+    let entry = Option.get (Registry.get ~base_path name) in
+    Server_dashboard_http_composite_enrich.dashboard_keeper_composite_json ~config entry
+  in
+  let open Yojson.Safe.Util in
+  let failure = Registry.Turn_effect_review
+    { reason = Terminal_effect_failed; runtime_id = None; code = "terminal_effect_failed"
+    ; detail = "unknown outcome" }
+  in
+  Registry.set_failure_reason ~base_path name (Some failure);
+  let check_live () =
+    let state = read () in
+    let attention = member "runtime_attention" state in
+    Alcotest.(check string) "the registry owns the intervention"
+      "registry_failure" (member "source" attention |> to_string);
+    Alcotest.(check string) "effect review is available before a receipt"
+      "review_effect_before_retry" (member "next_human_action" attention |> to_string);
+    Alcotest.(check (list string)) "no recovery or diagnostic turn"
+      [Masc.Operator_action_catalog.to_string Keeper_probe]
+      (state |> member "recommended_actions" |> to_list
+       |> List.map (fun item -> member "action_type" item |> to_string))
+  in
+  check_live ();
+  append (composite_failure ~trace ~turn:1 ~at:"2026-01-01T00:00:00Z"
+            ~code:"opaque" config_action);
+  check_live ();
+  Registry.set_failure_reason ~base_path name None;
+  Alcotest.(check string) "clearing the intervention reveals the receipt"
+    "execution_receipt" (read () |> member "runtime_attention" |> member "source" |> to_string)
+;;
+
+let test_composite_invalid_turn () =
+  with_composite "bad-turn" @@ fun trace append live read ->
+  live ~stop:false;
+  let open Yojson.Safe.Util in
+  let started = read () |> member "live_turn" |> member "started_at" |> to_float in
+  let at = Masc_domain.iso8601_of_unix_seconds (Float.ceil started +. 1.) in
+  let row = composite_failure ~trace ~turn:7 ~at ~code:"opaque" config_action in
+  let other = List.remove_assoc "turn_count" row in
+  List.iter (fun fields ->
+    append fields;
+    Alcotest.(check bool) "a timestamp cannot repair a malformed turn identity" false
+      (read () |> member "runtime_attention" |> member "execution_current" |> to_bool))
+    [ ("turn_count", `Int 7) :: row
+    ; ("turn_count", `String "7") :: other
+    ; ("turn_count", `Int (-1)) :: other ];
+  List.iter (fun fields ->
+    append fields;
+    Alcotest.(check bool) "a legacy receipt can use its timestamp" true
+      (read () |> member "runtime_attention" |> member "execution_current" |> to_bool))
+    [other; ("turn_count", `Null) :: other]
+;;
+
+let test_composite_effect () =
+  with_composite "inspect-effect" @@ fun trace append _ read ->
+  append (effect_receipt ~trace ~turn:2 ~ended_at:"2026-01-01T00:00:00Z"
+    ~reason:"terminal_effect_failed" ~code:"success");
+  let open Yojson.Safe.Util in
+  let state = read () in
+  let attention = member "runtime_attention" state in
+  Alcotest.(check bool) "a recorded effect can require review without an error envelope" true
+    (member "blocked" attention |> to_bool);
+  let actions =
+    state |> member "recommended_actions" |> to_list
+    |> List.map (fun item -> member "action_type" item |> to_string)
+  in
+  Alcotest.(check (list string)) "only inspect the effect"
+    [Masc.Operator_action_catalog.to_string Keeper_probe] actions
+;;
+
 let check_effect_turn ~turn ~code (summary, full) =
   let open Yojson.Safe.Util in
   List.iter
@@ -2281,6 +2440,14 @@ let () =
         ; Alcotest.test_case "detail cache isolates traces" `Quick (test_trust_cache ~compact:false)
         ; Alcotest.test_case "compact cache isolates traces" `Quick (test_trust_cache ~compact:true)
         ; Alcotest.test_case "current decision events" `Quick test_current_decision_events
+        ; Alcotest.test_case "composite rejects malformed claims" `Quick test_composite_refuses_malformed
+        ; Alcotest.test_case "composite follows the stop request" `Quick test_composite_stop
+        ; Alcotest.test_case "composite accepts matching turn" `Quick (test_composite_identity ~current:true)
+        ; Alcotest.test_case "composite ignores delayed receipt" `Quick (test_composite_identity ~current:false)
+        ; Alcotest.test_case "composite rejects retired trace" `Quick test_composite_retired
+        ; Alcotest.test_case "composite reads the live intervention" `Quick test_composite_live_intervention
+        ; Alcotest.test_case "composite rejects corrupted turn IDs" `Quick test_composite_invalid_turn
+        ; Alcotest.test_case "composite requires effect inspection" `Quick test_composite_effect
         ; Alcotest.test_case "action on equal timestamps" `Quick test_terminal_event_wins_equal_times
         ; Alcotest.test_case "same-second approval requests" `Quick test_parallel_approval_events
         ; Alcotest.test_case "direct turn completion and fractional tool times" `Quick test_tool_then_receipt

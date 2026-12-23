@@ -37,6 +37,12 @@ type runtime_blocker_surface = Keeper_status_bridge_blocker.runtime_blocker_surf
 val runtime_blocker_signature : runtime_blocker_surface -> string option
 (** The log signature behind a human-readable diagnosis. *)
 
+
+(** A single registry observation for the roster and fleet recommendations.
+    A typed intervention can arrive before its durable receipt. *)
+val failure_observation :
+  Keeper_registry.failure_reason -> string * Keeper_execution_receipt.intervention option
+
 (** [latest_receipt] is read only for [Turn_consecutive_failures], whose
     count carries no cause; the summary then names the newest receipt's
     terminal reason when that receipt is a failed turn. *)

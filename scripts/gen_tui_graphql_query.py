@@ -88,20 +88,6 @@ DEFAULT_TARGETS: tuple[Target, ...] = (
         description="planning",
     ),
     Target(
-        atd=REPO_ROOT / "lib/masc_tui/protocol/verification_runs_graphql.atd",
-        mli=REPO_ROOT / "lib/masc_tui/protocol/verification_runs_graphql_query.mli",
-        ml=REPO_ROOT / "lib/masc_tui/protocol/verification_runs_graphql_query.ml",
-        operation_name="TuiVerificationRunsQuery",
-        description="verification runs",
-    ),
-    Target(
-        atd=REPO_ROOT / "lib/masc_tui/protocol/goal_verification_runs_graphql.atd",
-        mli=REPO_ROOT / "lib/masc_tui/protocol/goal_verification_runs_graphql_query.mli",
-        ml=REPO_ROOT / "lib/masc_tui/protocol/goal_verification_runs_graphql_query.ml",
-        operation_name="TuiGoalVerificationRunsQuery",
-        description="goal verification runs",
-    ),
-    Target(
         atd=REPO_ROOT / "lib/masc_tui/protocol/mcp_clients_graphql.atd",
         mli=REPO_ROOT / "lib/masc_tui/protocol/mcp_clients_graphql_query.mli",
         ml=REPO_ROOT / "lib/masc_tui/protocol/mcp_clients_graphql_query.ml",

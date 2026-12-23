@@ -710,7 +710,6 @@ let populated_model ?(cols = 140) ?(rows = 40) ?(lang = Say.Lang_en)
                 ];
             cost_state = Format_val.Subscription_zero;
             standing = verified_standing;
-            account_fact_noted_at = None;
           };
           {
             scope = "openai";
@@ -736,27 +735,20 @@ let populated_model ?(cols = 140) ?(rows = 40) ?(lang = Say.Lang_en)
                 ];
             cost_state = Format_val.Amount 42.0;
             standing = verified_standing;
-            account_fact_noted_at = None;
           };
         ];
     }
   in
   let runtime_resolved : Wire_runtime.runtime_resolved_snapshot =
     {
-      generated_at_iso = "2026-11-22T00:00:00Z";
-      provider_admission = [];
-      config_path = Some "config/runtime.toml";
-      default_route = Some "lane-primary";
       lanes =
         [
           {
             id = "lane-primary";
-            declared = true;
             runtime_ids = [ "claude-sonnet-4"; "gpt-5" ];
           };
           {
             id = "lane-fallback";
-            declared = true;
             runtime_ids = [ "gpt-5" ];
           };
         ];
@@ -768,9 +760,7 @@ let populated_model ?(cols = 140) ?(rows = 40) ?(lang = Say.Lang_en)
             provider = "anthropic";
             model = Some "claude-sonnet-4";
             declared_reasoning_effort = None;
-            transport = Some "https";
             is_local = false;
-            is_default = true;
             credential_state = None;
             supports_image_input = None;
             supports_image_output = None;
@@ -781,15 +771,12 @@ let populated_model ?(cols = 140) ?(rows = 40) ?(lang = Say.Lang_en)
             provider = "openai";
             model = Some "gpt-5";
             declared_reasoning_effort = None;
-            transport = Some "https";
             is_local = false;
-            is_default = false;
             credential_state = None;
             supports_image_input = None;
             supports_image_output = None;
           };
         ];
-      media = None;
     }
   in
   let tools =
@@ -1108,21 +1095,21 @@ let populated_model ?(cols = 140) ?(rows = 40) ?(lang = Say.Lang_en)
       sections =
         [
           {
-            id = "models";
-            category = Wire_config.Cat_providers_models;
-            title = "Models";
+            id = "economy_connectors";
+            category = Wire_config.Cat_voice_integrations;
+            title = "Voice & Integrations";
             fields =
               [
                 {
-                  table = "models";
-                  key = "default_lane";
-                  full_key = "models.default_lane";
-                  label = "Default Lane";
+                  table = "voice";
+                  key = "voice_id";
+                  full_key = "voice.voice_id";
+                  label = "Voice";
                   env = None;
-                  description = Some "Primary runtime lane";
+                  description = Some "Speaking voice";
                   kind = Wire_config.Field_string;
-                  value = Wire_config.Val_string "lane-primary";
-                  default_value = Some (Wire_config.Val_string "lane-primary");
+                  value = Wire_config.Val_string "calm";
+                  default_value = Some (Wire_config.Val_string "calm");
                   provenance = Wire_config.Prov_default;
                   value_state = Wire_config.Inherited;
                   shipped_value = None;
@@ -1236,11 +1223,11 @@ let test_axis_a_screen_dive_matrix () =
       ("Keepers/WideSplit", with_ws Nav.Keepers base);
       ("Keepers/Compact", with_ws Nav.Keepers base_compact);
       ("Keepers/Zoomed", with_ws ~zoomed:true Nav.Keepers base);
-      ( "Runtime/Quotas/Wide"
+      ( "Runtime/Models/Wide"
       , {
           (with_ws Nav.Runtime base) with
           runtime =
-            Runtime_store.set_tab Nav.Runtime_quotas_credits base.runtime;
+            Runtime_store.set_tab Nav.Runtime_models base.runtime;
         } );
       ( "Runtime/Efficiency/Wide"
       , {
@@ -1248,11 +1235,11 @@ let test_axis_a_screen_dive_matrix () =
           runtime =
             Runtime_store.set_tab Nav.Runtime_efficiency_spend base.runtime;
         } );
-      ( "Runtime/Failover/Wide"
+      ( "Runtime/JobRuns/Wide"
       , {
           (with_ws Nav.Runtime base) with
           runtime =
-            Runtime_store.set_tab Nav.Runtime_failover_lanes base.runtime;
+            Runtime_store.set_tab Nav.Runtime_job_runs base.runtime;
         } );
       ( "Runtime/Tools/Wide"
       , {
@@ -1482,7 +1469,10 @@ let test_axis_a_screen_dive_matrix () =
                 when Nav.equal_workspace m.nav.workspace Nav.Pulse
                      || Model.is_in_keeper_chat m
                      || (Nav.equal_workspace m.nav.workspace Nav.Keepers
-                         && m.nav.zoomed && Model.can_zoom_current_view m) ->
+                         && m.nav.zoomed && Model.can_zoom_current_view m)
+                     || (Nav.equal_workspace m.nav.workspace Nav.Runtime
+                         && Nav.equal_runtime_tab m.runtime.active_tab
+                              Nav.Runtime_models) ->
                   Alcotest.(check bool)
                     (tag ^ " Pulse/Keeper-Chat/Zoomed-Keepers '/' never traps invisible filter")
                     false m'.nav.filter_focused;
@@ -1565,8 +1555,6 @@ let test_axis_a_screen_dive_matrix () =
                   Nav.equal_runtime_tab m.runtime.active_tab
                     Nav.Runtime_connectors
                   || Nav.equal_runtime_tab m.runtime.active_tab
-                       Nav.Runtime_failover_lanes
-                  || Nav.equal_runtime_tab m.runtime.active_tab
                        Nav.Runtime_addons_browser
               | Nav.Infra ->
                   Nav.equal_infra_tab m.infra.active_tab
@@ -1583,10 +1571,7 @@ let test_axis_a_screen_dive_matrix () =
               | _ -> false)
               && not (has_cmd (function Cmd.Http_post _ -> true | _ -> false) cmds)
             in
-            if runtime_tab Nav.Runtime_failover_lanes then
-              Alcotest.(check bool) (tag ^ " 'n' opens only lane creation") true
-                (expected_form Nav.Runtime_lane_create)
-            else if runtime_tab Nav.Runtime_addons_browser then
+            if runtime_tab Nav.Runtime_addons_browser then
               Alcotest.(check bool) (tag ^ " 'n' opens add-on attachment with no catalog selection") true
                 (expected_form Nav.Addon_attach_form)
             else if not is_valid_n then
@@ -1676,11 +1661,6 @@ let test_axis_b_overlay_isolation_matrix () =
           (with_overlay Nav.Palette bg) with
           palette = { mode = Model.Palette_keepers; query = ""; selected = 0 };
         } );
-      ( "Overlay/Palette/Models"
-      , {
-          (with_overlay Nav.Palette bg) with
-          palette = { mode = Model.Palette_models; query = ""; selected = 0 };
-        } );
       ( "Overlay/Settings/WideTree"
       , {
           (with_overlay (Nav.Settings Nav.Settings_general_ui) bg) with
@@ -1767,7 +1747,7 @@ let test_axis_b_overlay_isolation_matrix () =
       ("Ctrl+A", char_key ~ctrl:true "a");
     ]
   in
-  Alcotest.(check int) "Axis B states" 32 (List.length states);
+  Alcotest.(check int) "Axis B states" 31 (List.length states);
   Alcotest.(check int) "Axis B isolation keys" 14 (List.length iso_keys);
   List.iter
     (fun (sname, (m : Model.t)) ->
@@ -1925,16 +1905,12 @@ let test_journeys_slash_palette_filter () =
          | _ -> false)
        cmds_th);
 
-  (* J3: /keeper, /model arg completion & @ mention completion *)
+  (* J3: /keeper arg completion & @ mention completion *)
   record_case ();
   let m_kp, _ = type_str m_empty "/keeper b" in
   let m_kp_tab, _ = step m_kp (mk_key Keymap.Input.Tab) in
   Alcotest.(check string) "J3 /keeper b + Tab completes beta" "/keeper beta"
     (Drafts.current_draft m_kp_tab.drafts).text;
-  let m_md, _ = type_str m_empty "/model gp" in
-  let m_md_tab, _ = step m_md (mk_key Keymap.Input.Tab) in
-  Alcotest.(check string) "J3 /model gp + Tab completes gpt-5" "/model gpt-5"
-    (Drafts.current_draft m_md_tab.drafts).text;
   let m_at, _ = type_str m_empty "@al" in
   let m_at_tab, _ = step m_at (mk_key Keymap.Input.Tab) in
   Alcotest.(check string) "J3 @al + Tab completes '@alpha '" "@alpha "
@@ -2037,12 +2013,6 @@ let test_journeys_slash_palette_filter () =
 
   (* J9: Runtime & Infra filter wiring *)
   record_case ();
-  let rt_q = Runtime_store.set_filter "openai" base.runtime in
-  Alcotest.(check int) "J9 Runtime Quotas filter narrows accounts to 1" 1
-    (List.length (Runtime_store.filtered_accounts rt_q));
-  let rt_l = Runtime_store.set_filter "fallback" base.runtime in
-  Alcotest.(check int) "J9 Runtime Failover filter narrows lanes to 1" 1
-    (List.length (Runtime_store.filtered_lanes rt_l));
   let rt_c = Runtime_store.set_filter "discord" base.runtime in
   Alcotest.(check int) "J9 Runtime Connectors filter narrows connectors to 1" 1
     (List.length (Runtime_store.filtered_connectors rt_c));
@@ -2348,60 +2318,6 @@ let test_journeys_tab_multipane_dives_safety () =
     "J14 Keepers split pane 1 ']' advances embedded dive tab (Chat -> Trace)" true
     (Nav.equal_keeper_tab m_kp_tab.fleet.keeper_dive_tab Nav.Keeper_trace);
 
-  (* J15: Runtime Quotas independent pane 0 scroll + pane 1 credits *)
-  record_case ();
-  let m_rq =
-    let many_windows : Wire_runtime.provider_usage_windows =
-      {
-        accounts =
-          List.init 40 (fun i : Wire_runtime.account_usage ->
-              {
-                scope = "anthropic";
-                scope_id = Printf.sprintf "anth-%02d" i;
-                credential_source = Wire_runtime.Source_provider_row "anthropic";
-                runtime_ids = [];
-                credential_state = None;
-                providers =
-                  [
-                    {
-                      id = Printf.sprintf "anthropic-%02d" i;
-                      display_name = Printf.sprintf "Anthropic %02d" i;
-                    };
-                  ];
-                state =
-                  Wire_runtime.Account_reported
-                    [
-                      {
-                        limit_id = Some "5h";
-                        source = None;
-                        kind = Wire_runtime.Window_five_hour;
-                        role = Wire_runtime.Role_gates_model_calls;
-                        utilization = Wire_runtime.Util_percent (10 + (i mod 80));
-                        resets_at_unix = Some 1700018000.0;
-                        observed_at_unix = 1700000000.0;
-                      };
-                    ];
-                cost_state = Format_val.Subscription_zero;
-                standing = verified_standing;
-                account_fact_noted_at = None;
-              });
-      }
-    in
-    {
-      base with
-      nav = { base.nav with workspace = Nav.Runtime };
-      runtime =
-        base.runtime
-        |> Runtime_store.apply_usage_windows ~observed_at:t0 many_windows
-        |> Runtime_store.set_tab Nav.Runtime_quotas_credits;
-    }
-  in
-  let m_rq_sc, _ = step m_rq (mk_key Keymap.Input.Down) in
-  Alcotest.(check bool) "J15 Quotas pane 0 Down scrolls quota_scroll_offset" true
-    (m_rq_sc.runtime.quota_scroll_offset > 0);
-  let m_rq_p1, _ = step m_rq_sc (mk_key Keymap.Input.Tab) in
-  Alcotest.(check int) "J15 Quotas pane 1 = credits" 1 m_rq_p1.nav.pane_index;
-
   (* J16: Wiki detail scroll reset + auto-fetch + Wiki [e] empty guard *)
   record_case ();
   let m_kw =
@@ -2706,7 +2622,7 @@ let test_journeys_tab_multipane_dives_safety () =
     {
       base with
       nav = { base.nav with workspace = Nav.Runtime };
-      runtime = Runtime_store.set_tab Nav.Runtime_failover_lanes base.runtime;
+      runtime = Runtime_store.set_tab Nav.Runtime_job_runs base.runtime;
     }
   in
   let m_rt_ko_f, _ = step m_rt_ko (char_key "ㄹ") in
@@ -3436,9 +3352,9 @@ let mk_keeper_rich_schema ~keeper : Wire_config.config_schema =
             ];
         };
         {
-          id = "runtime";
-          category = Wire_config.Cat_providers_models;
-          title = "Runtime";
+          id = "voice";
+          category = Wire_config.Cat_voice_integrations;
+          title = "Voice";
           fields =
             [
               mk_f ~table:"runtime" ~key:"temperature" ~label:"Temperature"
@@ -4237,37 +4153,6 @@ let test_pillar2_scroll_bounds_all_surfaces () =
   Alcotest.(check int) "Knowledge > Wiki pane 1 Down at End clamps cleanly"
     m_wiki_end.knowledge.detail_scroll_offset
     m_wiki_dn.knowledge.detail_scroll_offset;
-  (* 5. Runtime > Failover Lanes fixture, reused by the Dive surfaces below *)
-  let many_lanes =
-    List.init 8 (fun i : Wire_runtime.failover_lane ->
-        {
-          id = Printf.sprintf "lane-%02d" i;
-          declared = true;
-          runtime_ids =
-            List.init 5 (fun j -> Printf.sprintf "slot-%02d-%d" i j);
-        })
-  in
-  let m_lanes =
-    let rr : Wire_runtime.runtime_resolved_snapshot =
-      {
-        generated_at_iso = "2026-11-22T00:00:00Z";
-        provider_admission = [];
-        config_path = None;
-        default_route = Some "lane-00";
-        lanes = many_lanes;
-        runtimes = [];
-        media = None;
-      }
-    in
-    {
-      base with
-      nav = { base.nav with workspace = Nav.Runtime; pane_index = 0 };
-      runtime =
-        base.runtime
-        |> Runtime_store.set_tab Nav.Runtime_failover_lanes
-        |> Runtime_store.apply_runtime_resolved ~observed_at:t0 rr;
-    }
-  in
   (* 6. Queue_context (Ctrl+T) scrolls cleanly bounded *)
   let many_scheds =
     List.init 80 (fun i ->
@@ -4912,87 +4797,6 @@ let test_pillar2_scroll_bounds_all_surfaces () =
   let m_mv_home, _ = step m_mv_end (mk_key Keymap.Input.Home) in
   Alcotest.(check int) "Overlay/Media_viewer Home resets detail_scroll_offset to 0"
     0 m_mv_home.knowledge.detail_scroll_offset;
-  (* 10a. 5 Runtime > Quotas pane 0: 20 windows (> 14-row 52% sub_rect) *)
-  let twenty_quota_accts : Wire_runtime.account_usage list =
-    List.init 20 (fun i : Wire_runtime.account_usage ->
-        {
-          scope = Printf.sprintf "qprov-%02d" i;
-          scope_id = Printf.sprintf "qacct-%02d" i;
-          credential_source = Wire_runtime.Source_provider_row (Printf.sprintf "qacct-%02d" i);
-          runtime_ids = [];
-          credential_state = None;
-          providers =
-            [
-              {
-                id = Printf.sprintf "qprov-%02d" i;
-                display_name = Printf.sprintf "QuotaProv-%02d" i;
-              };
-            ];
-          state =
-            Wire_runtime.Account_reported
-              [
-                {
-                  limit_id = Some "5h";
-                  source = None;
-                  kind = Wire_runtime.Window_five_hour;
-                  role = Wire_runtime.Role_gates_model_calls;
-                  utilization = Wire_runtime.Util_percent (90 - (i * 3));
-                  resets_at_unix = Some 1700018000.0;
-                  observed_at_unix = 1700000000.0;
-                };
-              ];
-          cost_state = Format_val.Subscription_zero;
-          standing = verified_standing;
-          account_fact_noted_at = None;
-        })
-  in
-  let m_quotas0 =
-    {
-      base with
-      nav = { base.nav with workspace = Nav.Runtime; pane_index = 0 };
-      runtime =
-        base.runtime
-        |> Runtime_store.set_tab Nav.Runtime_quotas_credits
-        |> Runtime_store.apply_usage_windows ~observed_at:t0
-             { accounts = twenty_quota_accts };
-    }
-  in
-  assert_scroll_exact ~label:"Runtime > Quotas pane 0 (20 windows)"
-    ~get_off:(fun m -> m.runtime.quota_scroll_offset)
-    m_quotas0;
-  (* 10b. 5 Runtime > Failover Lanes pane 1: 18 slots (> ~10-row 52% insp_rect) *)
-  let big_lane_rr : Wire_runtime.runtime_resolved_snapshot =
-    {
-      generated_at_iso = "2026-11-22T00:00:00Z";
-      provider_admission = [];
-      config_path = None;
-      default_route = Some "lane-big";
-      lanes =
-        [
-          {
-            id = "lane-big";
-            declared = true;
-            runtime_ids =
-              List.init 18 (fun i -> Printf.sprintf "big-slot-%02d" i);
-          };
-        ];
-      runtimes = [];
-      media = None;
-    }
-  in
-  let m_lane_p1 =
-    {
-      base with
-      nav = { base.nav with workspace = Nav.Runtime; pane_index = 1 };
-      runtime =
-        base.runtime
-        |> Runtime_store.set_tab Nav.Runtime_failover_lanes
-        |> Runtime_store.apply_runtime_resolved ~observed_at:t0 big_lane_rr;
-    }
-  in
-  assert_scroll_exact ~label:"Runtime > Failover Lanes pane 1 (18 slots)"
-    ~get_off:(fun m -> m.runtime.detail_scroll_offset)
-    m_lane_p1;
   (* 10c. Keeper_work_candle with Done & Cancelled tasks (matches Ops_common.task_assignee_opt) *)
   let done_and_cancel_tasks =
     List.init 25 (fun i ->
@@ -5650,7 +5454,6 @@ let test_pillar2_scroll_bounds_all_surfaces () =
         |> Knowledge_store.apply_artifacts ~observed_at:t0 many_artifacts
         |> Knowledge_store.apply_artifact_detail ~observed_at:t0
              first_art_detail;
-      runtime = m_lanes.runtime;
       infra = Infra_store.apply_log_snapshot dive_logs base.infra;
       incidents = dive_inc;
     }
@@ -10001,22 +9804,7 @@ let test_batch_f2_live_contextual_hotkeys_preserved () =
   Alcotest.(check bool) "[C] on Work > Inbox jumps to Keepers > Keeper_chat"
     true
     (Nav.equal_workspace m_inbox_c.nav.workspace Nav.Keepers
-     && Nav.equal_keeper_tab m_inbox_c.fleet.keeper_dive_tab Nav.Keeper_chat);
-
-  (* 4. [R] on Runtime > Failover Lanes opens Lane_rename_form for the selected named lane. *)
-  let m_lanes =
-    {
-      m0 with
-      nav =
-        { m0.nav with workspace = Nav.Runtime; overlay = None; inspector = None };
-      runtime = { m0.runtime with active_tab = Nav.Runtime_failover_lanes };
-    }
-  in
-  let m_lanes_r, _ = step m_lanes (char_key ~shift:true "R") in
-  Alcotest.(check bool)
-    "[R] on Runtime > Failover Lanes opens Lane_rename_form" true
-    (Option.equal Nav.equal_overlay m_lanes_r.nav.overlay
-       (Some (Nav.Inline_action (Nav.Lane_rename_form { lane = "lane-primary" }))))
+     && Nav.equal_keeper_tab m_inbox_c.fleet.keeper_dive_tab Nav.Keeper_chat)
 
 let test_r2_pr6_styled_lines_zoom_and_dispatch () =
   let is_tone expected (ln : Update_nav.styled_line) =
@@ -10458,7 +10246,7 @@ let () =
         ] );
       ( "axis_b_overlay_focus_x_isolation"
       , [
-          Alcotest.test_case "32 states x 14 isolation keys (448 cases)" `Quick
+          Alcotest.test_case "31 states x 14 isolation keys (434 cases)" `Quick
             test_axis_b_overlay_isolation_matrix;
         ] );
       ( "stateful_journeys"

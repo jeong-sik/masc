@@ -1,0 +1,576 @@
+(* A change of the Models screen is saved on the settings it was made on, and
+   one that is not saved stays with its reason and with what was chosen. *)
+
+open Masc_tui_core
+open Masc_tui_protocol
+open Masc_tui_store
+open Wire_models
+open Wire_models_write
+module Fixture = Tui_models_fixture
+
+let observed_at = Clock.Mono.of_ns 1_000_000_000L
+
+let read ?(from = Models_store.empty) settings =
+  Models_store.arrived ~now:Fixture.now ~observed_at settings from
+
+let opened settings = fst (read settings)
+
+let request =
+  Alcotest.testable
+    (fun ppf (request : Models_save.request) ->
+      match request with
+      | Read -> Format.pp_print_string ppf "read the settings"
+      | Write { expected_revision; changes } ->
+          Yojson.Safe.pretty_print ppf (body ~expected_revision changes))
+    ( = )
+
+let requests = Alcotest.list request
+
+let order_named (settings : Wire_models.t) name =
+  List.find (fun (o : order) -> String.equal o.name name) settings.orders
+
+let specs settings name =
+  List.map (fun (s : step) -> s.spec) (order_named settings name).steps
+
+let at settings order step : Models_edit.at =
+  { owner = In_order order; step; was = List.nth (specs settings order) step }
+
+(* The settings after somebody saved [steps] for [name]. *)
+let saved_as revision ~name ~specs:wanted (settings : Wire_models.t) =
+  let every = List.concat_map (fun (o : order) -> o.steps) settings.orders in
+  let step spec = List.find (fun (s : step) -> equal_spec s.spec spec) every in
+  let orders =
+    List.map
+      (fun (o : order) ->
+        if String.equal o.name name then { o with steps = List.map step wanted } else o)
+      settings.orders
+  in
+  { settings with revision; orders }
+
+let writes ?(on = "r1") changes : Models_save.request list =
+  [ Write { expected_revision = on; changes = Edit changes } ]
+
+let steps_of ?(max_context = None) order steps = Set_order { order; steps; max_context }
+
+let undo_json : Yojson.Safe.t list =
+  [ `Assoc [ ("change", `String "set_order"); ("anything", `List [ `Int 1; `Null ]) ] ]
+
+let saved ?(undo = Some undo_json) revision =
+  Ok
+    (Wire_models_answer.Saved
+       { revision; undo = Option.map undo_of_answer undo; warnings = [] })
+
+let first_later settings : Models_save.action =
+  Change (Move_step { at = at settings "main" 0; by = Later })
+
+let swapped settings =
+  match specs settings "main" with
+  | first :: second :: rest -> second :: first :: rest
+  | [] | [ _ ] -> Alcotest.fail "the fixture's order has three steps"
+
+let why (store : Models_store.t) =
+  match store.save.progress with
+  | Stopped { why; _ } -> Some why
+  | Quiet | Sending _ | Rereading _ | Settling _ -> None
+
+(* The step that was first, at the end of the order. *)
+let first_at_the_end settings =
+  match specs settings "main" with
+  | first :: rest -> rest @ [ first ]
+  | [] -> Alcotest.fail "the fixture's order has three steps"
+
+let test_undo_goes_back_as_it_came () =
+  let settings = Fixture.settings in
+  let store, sent = Models_store.ask (first_later settings) (opened settings) in
+  Alcotest.check requests "the change is sent at once"
+    (writes [ steps_of "main" (swapped settings) ])
+    sent;
+  let store, sent = Models_store.answered (saved "r2") store in
+  Alcotest.check requests "the settings are read again" [ Models_save.Read ] sent;
+  let settings = saved_as "r2" ~name:"main" ~specs:(swapped settings) settings in
+  let store, sent = read ~from:store settings in
+  Alcotest.check requests "nothing else is sent" [] sent;
+  let store, sent = Models_store.ask Take_back store in
+  Alcotest.check requests "the server's own changes go back, on the new revision"
+    [ Write { expected_revision = "r2"; changes = Undo (undo_of_answer undo_json) } ]
+    sent;
+  let store, _ = Models_store.answered (saved ~undo:None "r3") store in
+  Alcotest.(check bool) "a save that cannot be taken back offers nothing" true
+    (store.save.undo = None);
+  let store, _ = read ~from:store { settings with revision = "r3" } in
+  let _, sent = Models_store.ask Take_back store in
+  Alcotest.check requests "and sends nothing" [] sent
+
+let test_undo_asks_before_it_writes_over_a_later_change () =
+  let settings = Fixture.settings in
+  let back on : Models_save.request list =
+    [ Write { expected_revision = on; changes = Undo (undo_of_answer undo_json) } ]
+  in
+  let store, _ = Models_store.ask (first_later settings) (opened settings) in
+  let store, _ = Models_store.answered (saved "r2") store in
+  let settings = saved_as "r2" ~name:"main" ~specs:(swapped settings) settings in
+  let store, _ = read ~from:store settings in
+  let theirs =
+    saved_as "r9" ~name:"main" ~specs:(List.rev (specs settings "main")) settings
+  in
+  let store, _ = read ~from:store theirs in
+  let store, sent = Models_store.ask Take_back store in
+  Alcotest.check requests "it goes back on what the save left" (back "r2") sent;
+  let store, _ = Models_store.answered (Ok Revision_conflict) store in
+  let store, sent = read ~from:store theirs in
+  Alcotest.check requests "nothing is written over their change" [] sent;
+  Alcotest.(check bool) "the person is asked" true (why store = Some Overtaken);
+  let _, sent = Models_store.go_on store in
+  Alcotest.check requests "and may still take it back" (back "r9") sent
+
+let test_a_conflict_sends_the_same_change_again () =
+  let settings = Fixture.settings in
+  let store, _ = Models_store.ask (first_later settings) (opened settings) in
+  let store, sent = Models_store.answered (Ok Revision_conflict) store in
+  Alcotest.check requests "the settings are read" [ Models_save.Read ] sent;
+  let elsewhere =
+    saved_as "r9" ~name:"reviewers"
+      ~specs:(List.rev (specs settings "reviewers"))
+      settings
+  in
+  let store, sent = read ~from:store elsewhere in
+  Alcotest.check requests "somebody changed another order: it is sent on theirs"
+    (writes ~on:"r9" [ steps_of "main" (swapped settings) ])
+    sent;
+  let _, sent = Models_store.answered (saved "r10") store in
+  Alcotest.check requests "and saved" [ Models_save.Read ] sent
+
+let test_a_conflict_on_the_same_order_asks () =
+  let settings = Fixture.settings in
+  let store, _ = Models_store.ask (first_later settings) (opened settings) in
+  let store, _ = Models_store.answered (Ok Revision_conflict) store in
+  let theirs =
+    match specs settings "main" with
+    | first :: _ :: rest -> first :: rest
+    | [] | [ _ ] -> Alcotest.fail "the fixture's order has three steps"
+  in
+  let settings = saved_as "r9" ~name:"main" ~specs:theirs settings in
+  let store, sent = read ~from:store settings in
+  Alcotest.check requests "nothing is written over their change" [] sent;
+  let store, sent = Models_store.go_on store in
+  Alcotest.check requests "until the person says so"
+    (writes ~on:"r9" [ steps_of "main" (List.rev theirs) ])
+    sent;
+  let store, _ = Models_store.answered (Ok (Refused [])) store in
+  let store, sent = Models_store.let_go store in
+  Alcotest.check requests "letting go sends nothing" [] sent;
+  Alcotest.(check bool) "and forgets it" true (store.save.progress = Quiet)
+
+let test_a_conflict_that_changed_nothing_ends () =
+  let settings = Fixture.settings in
+  let store, _ = Models_store.ask (first_later settings) (opened settings) in
+  let store, _ = Models_store.answered (Ok Revision_conflict) store in
+  let store, sent = read ~from:store settings in
+  Alcotest.check requests "the same revision would be refused again" [] sent;
+  Alcotest.(check bool) "so it waits for the person" true
+    (why store = Some (Not_saved None))
+
+let changed revision : Wire_models.file = Unread { revision; is_running = true }
+
+let test_a_file_changed_outside_is_read_first () =
+  let settings = { Fixture.settings with file = changed "r5" } in
+  let store, sent = Models_store.ask (first_later settings) (opened settings) in
+  Alcotest.check requests "nothing is saved on a file the server has not read" [] sent;
+  let store, sent = Models_store.go_on store in
+  Alcotest.check requests "the server is told to read it" (writes ~on:"r5" []) sent;
+  let store, _ = Models_store.answered (saved ~undo:(Some []) "r5") store in
+  let _, sent =
+    read ~from:store { settings with revision = "r5"; file = Running }
+  in
+  Alcotest.check requests "and then what was held is sent"
+    (writes ~on:"r5" [ steps_of "main" (swapped settings) ])
+    sent
+
+let test_a_file_that_cannot_be_used_is_read_again () =
+  let settings = { Fixture.settings with file = changed "r5" } in
+  let store, _ = Models_store.ask (first_later settings) (opened settings) in
+  let store, _ = Models_store.go_on store in
+  let store, sent = Models_store.answered (Ok (Refused [])) store in
+  Alcotest.check requests "what was held is not sent on it" [] sent;
+  let corrected = { settings with file = changed "r6" } in
+  let store, _ = read ~from:store corrected in
+  let store, sent = Models_store.go_on store in
+  Alcotest.check requests "the corrected file is read" (writes ~on:"r6" []) sent;
+  let store, _ = Models_store.answered (saved ~undo:(Some []) "r6") store in
+  let _, sent =
+    read ~from:store { settings with revision = "r6"; file = Running }
+  in
+  Alcotest.check requests "and what was held follows"
+    (writes ~on:"r6" [ steps_of "main" (swapped settings) ])
+    sent
+
+let test_changes_wait_for_each_other () =
+  let settings = Fixture.settings in
+  let store, _ = Models_store.ask (first_later settings) (opened settings) in
+  let was = List.nth (specs settings "main") 0 in
+  let store, sent =
+    Models_store.ask
+      (Change (Move_step { at = { owner = In_order "main"; step = 1; was }; by = Later }))
+      store
+  in
+  Alcotest.check requests "the second one waits" [] sent;
+  let store, _ = Models_store.answered (saved "r2") store in
+  let store, sent = read ~from:store settings in
+  Alcotest.check requests "a read that left before the save does not have it" [] sent;
+  let last = first_at_the_end settings in
+  let settings = saved_as "r2" ~name:"main" ~specs:(swapped settings) settings in
+  let _, sent = read ~from:store settings in
+  Alcotest.check requests "it is made on what the first one left"
+    (writes ~on:"r2" [ steps_of "main" last ])
+    sent
+
+let test_a_refusal_lands_on_its_line_with_the_choice () =
+  let settings = Fixture.settings in
+  let choice =
+    Models_choice.start settings (Add (In_order "reviewers"))
+    |> Models_choice.type_text "gpt-6.2-sol"
+    |> Models_choice.turn_manner settings 5
+  in
+  match Models_decision.decide settings choice with
+  | Save edit ->
+      let store = Models_store.show (Model choice) (opened settings) in
+      let store, _ = Models_store.save_from (Model choice) edit store in
+      Alcotest.(check bool) "the list closes while it is saved" true (store.panel = None);
+      let refusal =
+        Wire_models_answer.Effort_not_taken
+          {
+            place = { owner = Some (In_order "reviewers"); step = Some 3 };
+            takes = [ Effort_low ];
+          }
+      in
+      let store, sent = Models_store.answered (Ok (Refused [ refusal ])) store in
+      Alcotest.check requests "nothing is sent" [] sent;
+      Alcotest.(check bool) "the person stands where the step would be" true
+        (store.place.row = Some (Step (at settings "reviewers" 2)));
+      Alcotest.(check bool) "with what was chosen, and why it was not saved" true
+        (store.panel = Some (Model choice)
+        && store.refused = Some { refusals = [ refusal ]; is_earlier = false });
+      let goes_on change = Models_store.show (Model (change choice)) store in
+      Alcotest.(check (list bool)) "it is said of that model, and not of the next one"
+        [ true; false ]
+        (List.map
+           (fun (store : Models_store.t) -> Option.is_some store.refused)
+           [
+             goes_on (Models_choice.turn_manner settings 1);
+             goes_on (Models_choice.move settings 1);
+           ]);
+      let left = Models_store.(move 1 (close store)) in
+      let read_again, sent = read ~from:left settings in
+      Alcotest.check requests "nothing goes out by itself" [] sent;
+      Alcotest.(check bool) "once it is closed it does not come back" true
+        (read_again.panel = None && read_again.refused = None
+        && read_again.place.row = left.place.row)
+  | Ask_first _ | Same_as_now | Nothing_chosen | No_window | No_tools ->
+      Alcotest.fail "a model of the catalog can be saved"
+
+(* Turning off its only account leaves an order with nobody. *)
+let test_a_refusal_of_a_whole_order_lands_on_its_name () =
+  let off = Models_edit.Set (Enable_account { account = "workshop"; enabled = false }) in
+  let store, _ = Models_store.ask (Change off) (opened Fixture.settings) in
+  let place : Wire_models_answer.place = { owner = Some (In_order "spare"); step = None } in
+  let store, _ = Models_store.answered (Ok (Refused [ Nobody_answers { place } ])) store in
+  Alcotest.(check bool) "the refusal names no step" true (store.place.row = Some (Order "spare"))
+
+(* The server counts the steps as they were sent. *)
+let test_a_refusal_of_a_moved_step_lands_on_that_step () =
+  let settings = Fixture.settings in
+  let refused_at step (store : Models_store.t) =
+    let refusal =
+      Wire_models_answer.Effort_not_taken
+        { place = { owner = Some (In_order "main"); step = Some step }; takes = [] }
+    in
+    (fst (Models_store.answered (Ok (Refused [ refusal ])) store)).place.row
+  in
+  let moved = fst (Models_store.ask (first_later settings) (opened settings)) in
+  Alcotest.(check bool) "the first step was sent as the second" true
+    (refused_at 1 moved = Some (Step (at settings "main" 0)));
+  let without = Models_edit.Remove_step (at settings "main" 0) in
+  let removed = fst (Models_store.ask (Change without) (opened settings)) in
+  Alcotest.(check bool) "the second one was sent as the first" true
+    (refused_at 0 removed = Some (Step (at settings "main" 1)))
+
+let refused_step : Wire_models_answer.refusal =
+  Effort_not_taken
+    { place = { owner = Some (In_order "main"); step = Some 1 }; takes = [ Effort_low ] }
+
+let another_effort settings =
+  let at = at settings "main" 0 in
+  let choice =
+    Models_choice.turn_manner settings 1 (Models_choice.start settings (Change at))
+  in
+  match Models_decision.decide settings choice with
+  | Save edit -> (Models_panel.Model choice, edit)
+  | Ask_first _ | Same_as_now | Nothing_chosen | No_window | No_tools ->
+      Alcotest.fail "another effort is a change"
+
+let test_a_refused_change_does_not_take_the_next_one_along () =
+  let settings = Fixture.settings in
+  let panel, edit = another_effort settings in
+  let store, _ = Models_store.save_from panel edit (opened settings) in
+  let reviewers = at settings "reviewers" 0 in
+  let store, sent =
+    Models_store.ask (Change (Move_step { at = reviewers; by = Later })) store
+  in
+  Alcotest.check requests "the second change waits" [] sent;
+  let store, sent = Models_store.answered (Ok (Refused [ refused_step ])) store in
+  let reversed =
+    match specs settings "reviewers" with
+    | first :: second :: rest -> second :: first :: rest
+    | [] | [ _ ] -> Alcotest.fail "the fixture's order has three steps"
+  in
+  Alcotest.check requests "and is sent all the same"
+    (writes [ steps_of "reviewers" reversed ])
+    sent;
+  Alcotest.(check bool) "while the first one is open again with its reason" true
+    (store.panel = Some panel
+    && store.refused = Some { refusals = [ refused_step ]; is_earlier = false })
+
+(* What is open was chosen later, so it stays. *)
+let test_a_refusal_does_not_close_what_was_opened_since () =
+  let settings = Fixture.settings in
+  let panel, edit = another_effort settings in
+  let store, _ = Models_store.save_from panel edit (opened settings) in
+  let writing = Models_panel.find_keeper "writer" in
+  let store, _ =
+    Models_store.answered (Ok (Refused [ refused_step ])) (Models_store.show writing store)
+  in
+  Alcotest.(check bool) "the search is still there" true (store.panel = Some writing);
+  Alcotest.(check bool) "and says it is about an earlier change" true
+    (store.refused = Some { refusals = [ refused_step ]; is_earlier = true })
+
+let test_the_cursor_goes_along_until_the_person_moves () =
+  let settings = Fixture.settings in
+  let first = Models_rows.Line (Step (at settings "main" 0)) in
+  let on_first = Models_store.stand_on first (opened settings) in
+  let lands specs store =
+    let store, _ = Models_store.answered (saved "r2") store in
+    fst (read ~from:store (saved_as "r2" ~name:"main" ~specs settings))
+  in
+  let asked = fst (Models_store.ask (first_later settings) on_first) in
+  let step_of (store : Models_store.t) = Option.bind store.place.row Models_rows.step in
+  Alcotest.(check bool) "it stays on the step that moved" true
+    (step_of (lands (swapped settings) asked)
+    = Some { (at settings "main" 0) with step = 1 });
+  let more = List.nth (specs settings "긴 글") 1 in
+  let longer = specs settings "main" @ [ more ] in
+  let add = Models_edit.Add_step { owner = In_order "main"; call = { spec = more; describe = None } } in
+  let adding = fst (Models_store.ask (Change add) on_first) in
+  Alcotest.(check bool) "it goes to a step that was added" true
+    (step_of (lands longer adding) = Some { owner = In_order "main"; step = 3; was = more });
+  let elsewhere = Models_store.move 5 adding in
+  Alcotest.(check bool) "and stays where the person went meanwhile" true
+    ((lands longer elsewhere).place.row = elsewhere.place.row)
+
+let test_the_cursor_stays_beside_a_step_that_says_the_same () =
+  let with_values = List.hd (specs Fixture.settings "quick-answers") in
+  let plain = { with_values with request = [] } in
+  let has revision specs =
+    let of_order (o : order) =
+      if String.equal o.name "quick-answers" then
+        let like = List.hd o.steps in
+        { o with steps = List.map (fun spec -> { like with spec }) specs }
+      else o
+    in
+    { Fixture.settings with revision; orders = List.map of_order Fixture.settings.orders }
+  in
+  let settings = has "r1" [ plain; with_values ] in
+  let second = at settings "quick-answers" 1 in
+  let store = Models_store.stand_on (Line (Step second)) (opened settings) in
+  let store, _ = Models_store.ask (Change (Drop_values second)) store in
+  let store, _ = Models_store.answered (saved "r2") store in
+  let store, _ = read ~from:store (has "r2" [ plain; plain ]) in
+  Alcotest.(check bool) "it is on the step whose values went" true
+    (store.place.row = Some (Step { second with was = plain }))
+
+let test_an_unknown_window_is_asked_for () =
+  let settings = Fixture.settings in
+  let choice = Models_choice.start settings (Change (at settings "main" 2)) in
+  let store, _ =
+    Models_store.save_from (Model choice)
+      (Change_step
+         { at = at settings "main" 2; call = { spec = List.hd (specs settings "main"); describe = None } })
+      (opened settings)
+  in
+  let refusal =
+    Wire_models_answer.Unknown_window
+      {
+        place = { owner = Some (In_order "main"); step = Some 2 };
+        service = "glm-coding";
+        model = "glm-6";
+      }
+  in
+  let store, _ = Models_store.answered (Ok (Refused [ refusal ])) store in
+  Alcotest.(check bool) "the question is open" true
+    (match store.panel with
+     | Some (Model choice) -> Option.is_some choice.question
+     | Some (Keepers _ | Orders _ | Menu _ | Value _) | None -> false)
+
+let test_a_file_leaves_the_undo_as_it_is () =
+  let settings = Fixture.settings in
+  let store, _ = Models_store.ask (first_later settings) (opened settings) in
+  let store, _ = Models_store.answered (saved "r2") store in
+  let settings = saved_as "r2" ~name:"main" ~specs:(swapped settings) settings in
+  let store, _ = read ~from:store { settings with file = changed "r5" } in
+  let store, _ = Models_store.ask Read_file store in
+  let store, _ = Models_store.answered (saved ~undo:(Some []) "r5") store in
+  let store, _ = read ~from:store { settings with revision = "r5" } in
+  let _, sent = Models_store.ask Take_back store in
+  Alcotest.check requests "the save before it can still be taken back"
+    [ Write { expected_revision = "r2"; changes = Undo (undo_of_answer undo_json) } ]
+    sent
+
+(* As when a key is pressed twice before the first answer is there. *)
+let test_a_save_that_changes_nothing_leaves_the_undo () =
+  let settings = Fixture.settings in
+  let store, _ = Models_store.ask (first_later settings) (opened settings) in
+  let store, _ = Models_store.answered (saved "r2") store in
+  let settings = saved_as "r2" ~name:"main" ~specs:(swapped settings) settings in
+  let store, _ = read ~from:store settings in
+  let as_it_is : Models_save.action = Change (Set (Set_default { order = "main" })) in
+  let store, _ = Models_store.ask as_it_is store in
+  let store, _ = Models_store.answered (saved ~undo:(Some []) "r2") store in
+  let store, _ = read ~from:store settings in
+  let _, sent = Models_store.ask Take_back store in
+  Alcotest.check requests "the save before it can still be taken back"
+    [ Write { expected_revision = "r2"; changes = Undo (undo_of_answer undo_json) } ]
+    sent
+
+let test_no_answer_is_looked_up () =
+  let settings = Fixture.settings in
+  let store, _ = Models_store.ask (first_later settings) (opened settings) in
+  let reason = Say.literal "timed out" in
+  let store, sent =
+    Models_store.answered (Error { reason; may_be_saved = true }) store
+  in
+  let is_known store =
+    match why store with
+    | Some (Unknown { since; _ }) -> Some since
+    | Some (Refused _ | Overtaken | File_changed | Obstacle _ | Not_saved _) | None -> None
+  in
+  Alcotest.check requests "the settings are read before anything is said of it"
+    [ Models_save.Read ] sent;
+  Alcotest.(check bool) "until then nobody knows" true (is_known store = Some Not_read);
+  let same, _ = read ~from:store settings in
+  Alcotest.(check bool) "it was not saved when they are as before" true
+    (is_known same = Some As_before);
+  let _, sent = Models_store.go_on same in
+  Alcotest.check requests "and the person can send it again"
+    (writes [ steps_of "main" (swapped settings) ])
+    sent;
+  let theirs =
+    saved_as "r9" ~name:"reviewers" ~specs:(List.rev (specs settings "reviewers")) settings
+  in
+  Alcotest.(check bool) "somebody else's change does not answer it" true
+    (is_known (fst (read ~from:store theirs)) = Some Moved_on);
+  let saved = saved_as "r2" ~name:"main" ~specs:(swapped settings) settings in
+  let store, sent = read ~from:store saved in
+  Alcotest.check requests "nothing is sent when the settings have it" [] sent;
+  Alcotest.(check bool) "and it is said to be saved" true
+    (store.save.progress = Quiet && Option.is_some store.save.said)
+
+let test_another_workspace_starts_empty () =
+  let server ?(process = "first") masc_root : Wire_common.workspace_identity =
+    { instance_id = Some process; base_path = "/w"; masc_root; workspace_sha256 = None }
+  in
+  let here = Models_store.in_workspace (server "/w/.masc") (opened Fixture.settings) in
+  let store =
+    fst (Models_store.ask (first_later Fixture.settings) here)
+    |> Models_store.show (Models_panel.find_keeper "writer")
+  in
+  let is_kept (after : Models_store.t) =
+    after.save = store.save && after.panel = store.panel && after.place = store.place
+  in
+  Alcotest.(check bool) "another process of its server is not another workspace" true
+    (is_kept (Models_store.in_workspace (server ~process:"second" "/w/.masc") store));
+  let elsewhere = Models_store.in_workspace (server "/elsewhere/.masc") store in
+  Alcotest.(check bool) "nothing of the one before is left" true
+    (Models_store.rows elsewhere = []
+    && elsewhere.save = Models_save.quiet
+    && elsewhere.asked = [] && elsewhere.panel = None);
+  let _, sent = Models_store.answered (saved "r2") elsewhere in
+  Alcotest.check requests "and an answer about it does nothing" [] sent
+
+(* What a provider says of an allowance is over then, whoever it is. *)
+let test_it_reads_again_when_an_allowance_starts_over () =
+  let settings = Fixture.settings in
+  let only_usage (a : account) = { a with standing = None } in
+  let quiet (s : service) = { s with accounts = List.map only_usage s.accounts } in
+  let store =
+    opened { settings with orders = []; keepers = []; services = List.map quiet settings.services }
+  in
+  Alcotest.(check (option (float 0.0))) "at 13:40" (Some (Fixture.now +. (30.0 *. 60.0)))
+    store.wake_at
+
+let test_it_reads_once_when_something_comes_back () =
+  let store = opened Fixture.settings in
+  let before = Fixture.now +. 60.0 and after = Fixture.now +. (31.0 *. 60.0) in
+  Alcotest.(check bool) "nothing comes back yet" true
+    (Models_store.due ~now:before store = None);
+  match Models_store.due ~now:after store with
+  | None -> Alcotest.fail "an account is back at 13:40"
+  | Some store ->
+      Alcotest.(check bool) "it is said once" true
+        (Models_store.due ~now:after store = None)
+
+let () =
+  Alcotest.run "models save"
+    [
+      ( "one change",
+        [
+          Alcotest.test_case "undo" `Quick test_undo_goes_back_as_it_came;
+          Alcotest.test_case "undo after somebody else's change" `Quick
+            test_undo_asks_before_it_writes_over_a_later_change;
+          Alcotest.test_case "a conflict elsewhere" `Quick
+            test_a_conflict_sends_the_same_change_again;
+          Alcotest.test_case "a conflict on the same order" `Quick
+            test_a_conflict_on_the_same_order_asks;
+          Alcotest.test_case "a conflict that changed nothing" `Quick
+            test_a_conflict_that_changed_nothing_ends;
+          Alcotest.test_case "a file changed outside" `Quick
+            test_a_file_changed_outside_is_read_first;
+          Alcotest.test_case "a file that cannot be used" `Quick
+            test_a_file_that_cannot_be_used_is_read_again;
+          Alcotest.test_case "a file read after a save" `Quick
+            test_a_file_leaves_the_undo_as_it_is;
+          Alcotest.test_case "a save that changes nothing" `Quick
+            test_a_save_that_changes_nothing_leaves_the_undo;
+          Alcotest.test_case "no answer" `Quick test_no_answer_is_looked_up;
+        ] );
+      ( "several changes",
+        [
+          Alcotest.test_case "wait" `Quick test_changes_wait_for_each_other;
+          Alcotest.test_case "and the cursor" `Quick
+            test_the_cursor_goes_along_until_the_person_moves;
+          Alcotest.test_case "a step like the one before it" `Quick
+            test_the_cursor_stays_beside_a_step_that_says_the_same;
+        ] );
+      ( "a refusal",
+        [
+          Alcotest.test_case "on its line" `Quick
+            test_a_refusal_lands_on_its_line_with_the_choice;
+          Alcotest.test_case "of a whole order" `Quick
+            test_a_refusal_of_a_whole_order_lands_on_its_name;
+          Alcotest.test_case "of a step that moved" `Quick
+            test_a_refusal_of_a_moved_step_lands_on_that_step;
+          Alcotest.test_case "with another change behind it" `Quick
+            test_a_refused_change_does_not_take_the_next_one_along;
+          Alcotest.test_case "with something else open" `Quick
+            test_a_refusal_does_not_close_what_was_opened_since;
+          Alcotest.test_case "asks for the window" `Quick
+            test_an_unknown_window_is_asked_for;
+        ] );
+      ( "reading",
+        [
+          Alcotest.test_case "when something comes back" `Quick
+            test_it_reads_once_when_something_comes_back;
+          Alcotest.test_case "when an allowance starts over" `Quick
+            test_it_reads_again_when_an_allowance_starts_over;
+          Alcotest.test_case "in another workspace" `Quick
+            test_another_workspace_starts_empty;
+        ] );
+    ]

@@ -45,7 +45,7 @@ Dashboard의 **New TOML / Edit TOML**과 Keeper의 선언 편집 도구도 같�
 ### 서버가 가진 패키지
 
 `package = "candle-appraiser"`처럼 이름을 적으면 서버 빌드가 함께 가진 패키지를 쓴다.
-이름은 일곱이다.
+이름은 여덟이다.
 
 | 이름 | 실행 방식 | 싣는 파일 |
 |---|---|---|
@@ -55,6 +55,7 @@ Dashboard의 **New TOML / Edit TOML**과 Keeper의 선언 편집 도구도 같�
 | `camera` | `host_process`, `masc-addon-worker camera` | `addons/camera/lane.toml` |
 | `operator-quiz` | `host_process`, `masc-addon-worker operator-quiz` | `addons/operator-quiz/lane.toml`과 `schemas/` 아래 `.json` 파일 |
 | `signal-triggers` | `host_process`, `masc-addon-worker signal-triggers` | `addons/signal-triggers/lane.toml` |
+| `trpg-table` | `host_process`, `masc-addon-worker trpg-table` | `addons/trpg-table/lane.toml`과 `schemas/` 아래 `.json`, `skills/` 아래 `.md` 파일 |
 
 서버는 이름을 `<base-path>/.masc/packages/<이름>-<revision>-<digest>/` 폴더로 바꿔 읽는다.
 `<revision>`은 그 서버 빌드가 가진 manifest의 값이다.
@@ -64,7 +65,7 @@ Dashboard의 **New TOML / Edit TOML**과 Keeper의 선언 편집 도구도 같�
 
 `masc carried-addon-setup --base-path <base-path>`가 그 폴더를 쓴다. 컨테이너 패키지는 manifest가 적은
 Docker 이미지도 만든다. `scripts/install-local-build.sh`는 설치 끝에 이 명령을 부른다.
-`--declared`를 주면 workspace의 선언이 `package`로 부르는 package와 `masc-addon-worker`가 도는 네 package를
+`--declared`를 주면 workspace의 선언이 `package`로 부르는 package와 `masc-addon-worker`가 도는 다섯 package를
 설치한다. 선언은 서버와 같은 규칙으로 읽고, 폴더가 아직 없어도 이름은 센다. 릴리스 설치(`scripts/install.sh`)는
 설치마다 이렇게 부른다.
 
@@ -90,8 +91,8 @@ Docker 이미지도 만든다. `scripts/install-local-build.sh`는 설치 끝에
 - DOS·MSX `host_process` 패키지는 `--host-packages`를 줄 때만 쓴다. `scripts/install-local-build.sh`는 DOS·MSX
   worker를 masc 옆에 깐 실행에서만 이 옵션을 준다. 옵션이 없으면 이름만 한 줄 적고 건너뛴다.
   worker를 깔지 않은 설치가 새 패키지를 옛 worker와 짝짓지 않게 하려는 것이다.
-- `webhook`·`camera`·`operator-quiz`·`signal-triggers`는 옵션 없이 쓴다. 이 넷을 도는 `masc-addon-worker`는 설치마다 같은 빌드에서 masc 옆에 깔린다.
-- 이 넷은 `--declared`에서도 선언이 없어도 쓴다. 그래서 대시보드에서 처음 만든 webhook·신호 모듈도 폴더를 찾는다.
+- `webhook`·`camera`·`operator-quiz`·`signal-triggers`·`trpg-table`은 옵션 없이 쓴다. 이 다섯을 도는 `masc-addon-worker`는 설치마다 같은 빌드에서 masc 옆에 깔린다.
+- 이 다섯은 `--declared`에서도 선언이 없어도 쓴다. 그래서 대시보드에서 처음 만든 webhook·신호 모듈도 폴더를 찾는다.
 
 - 폴더가 없으면 패키지가 설치되지 않았다고 거절한다.
 - 파일이 빠졌거나, 더 있거나, 바이트가 다르면 그 파일 이름을 적어 거절한다.
@@ -506,7 +507,7 @@ max_output_tokens = 8192
 - CLI slot 이 부르는 계정은 `[providers.<계정>]` 에 `max-concurrent` 를 적는다. CLI slot 하나는 이 기계에서 뜨는 프로세스라서, lane 은 적힌 수만큼만 띄운다. 없으면 로드가 거절된다.
 - add-on lane 은 필수가 아니다. `enabled = false` 로 꺼도 서버는 시작하고, 그 lane 은 `Exact_lane_off` 로 답한다.
 - `runtime.toml` 은 설치 선언보다 먼저 읽힌다. 그래서 선언에 없는 이름의 표도 로드된다. 선언된 출력에 표가 없으면 그 lane 은 `Exact_lane_unconfigured` 로 답한다.
-- 계정을 제거하면 이 표의 slot 도 함께 빠지고, 켜진 lane 을 비우는 제거는 거절된다. 칸이 `accounts` 에 적은 계정은 그 칸을 먼저 고쳐야 제거된다. prompt preset 은 이 표의 `steps`, `enabled`, `max_output_tokens` 를 저장하고 되돌린다.
+- 계정을 제거하면 이 표의 slot 도 함께 빠지고, 켜진 lane 을 비우는 제거는 거절된다. 칸이 `accounts` 에 적은 계정은 그 칸을 먼저 고쳐야 제거된다. prompt preset 은 `slots` 를 쓰는 표를 저장하고 되돌리며, `steps` 를 쓰는 표는 건드리지 않는다.
 
 ### 플러그인의 역할별 모델 배정
 

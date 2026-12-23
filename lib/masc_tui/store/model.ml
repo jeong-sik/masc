@@ -2382,36 +2382,6 @@ let detail_pane_focused ~detail_index m =
   if is_zoomed_active m then body_has_focus m
   else pane_focused m detail_index
 
-(* The preset whose detail the keys go to. *)
-let preset_detail_takes_keys m =
-  if
-    keys_reach_body m
-    && Option.is_none (active_inspector m)
-    && (m.nav.pane_index >= 1 || is_zoomed_active m)
-    && Nav.equal_workspace m.nav.workspace Nav.Runtime
-    && Nav.equal_runtime_tab m.runtime.active_tab Nav.Runtime_tools_usage
-    && Runtime_store.equal_tools_subview m.runtime.tools_subview
-         Runtime_store.Tools_prompts_presets
-    && Runtime_store.equal_prompts_presets_section m.runtime.pp_section
-         Runtime_store.Sec_presets
-  then Runtime_store.selected_preset_manifest m.runtime
-  else None
-
-let asks_to_restore_preset m =
-  match m.runtime.preset_restore with
-  | Some (asked, Runtime_store.Restore_asked) ->
-      Option.exists
-        (fun (preset : Wire_runtime.preset_manifest) ->
-          String.equal preset.name asked)
-        (preset_detail_takes_keys m)
-  | Some
-      ( _
-      , ( Runtime_store.Restore_sent | Runtime_store.Restore_failed _
-        | Runtime_store.Restore_unknown _ | Runtime_store.Restore_unread _
-        | Runtime_store.Restore_done _ ) )
-  | None ->
-      false
-
 let active_focus_label m =
   let pane_prefix ~ko ~en =
     let n = focusable_pane_count m in

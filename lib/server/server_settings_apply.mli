@@ -1,5 +1,5 @@
 (** Writes the chosen documents of a settings file here
-    (RFC a-servers-settings-move-in-one-file-and-arrive-switched-off, 4.2).
+    (RFC a-servers-settings-move-in-one-file, 4.2).
 
     Each document goes through the save its own screen uses. Nothing is rolled
     back: the documents belong to several stores with locks of their own, so

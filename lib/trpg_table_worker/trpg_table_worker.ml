@@ -48,7 +48,7 @@ let random env count = Eio.Buf_read.take count (Eio.Buf_read.of_flow ~max_size:c
    came from the seed, so a short one could be found by trying each. *)
 let seed env () = match random env 8 with
   | bytes -> Ok (Int64.to_int (Int64.shift_right_logical (String.get_int64_be bytes 0) 2))
-  | exception (End_of_file | Eio.Io _ as raised) ->
+  | exception (End_of_file | Eio.Io _ | Unix.Unix_error _ as raised) ->
     Error ("the system gave no random number for the dice: " ^ Printexc.to_string raised)
 
 let run options (env : Eio_unix.Stdenv.base) =

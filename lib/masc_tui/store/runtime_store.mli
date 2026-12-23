@@ -106,18 +106,6 @@ type prompts_presets_section =
   | Sec_params
   | Sec_async_requests
 
-(** What the detail of a preset says of restoring it, beside what it holds. *)
-type preset_restore =
-  | Restore_asked  (** One more [a] in the detail restores it. *)
-  | Restore_sent  (** No other restore goes out before its answer comes. *)
-  | Restore_failed of string  (** It was not restored, and why. *)
-  | Restore_unknown of string
-      (** Nothing says whether it was restored, and what came in place of an
-          answer. *)
-  | Restore_unread of string
-      (** It was restored, and why its report could not be read. *)
-  | Restore_done of Wire_runtime.preset_restore_report
-
 type tool_family_group = {
   family : string option;
   tools : Wire_runtime.tool_catalog_entry list;
@@ -244,9 +232,6 @@ type t = {
   presets_auth_denied : bool;
   pending_preset_select : string option;
   preset_detail : (string * Wire_runtime.preset_detail) Observed.t;
-  preset_restore : (string * preset_restore) option;
-    (** The preset the last restore was of. After a step nothing is asked unless
-        {!Model.asks_to_restore_preset} holds. *)
   runtime_params : Wire_runtime.runtime_params_snapshot Observed.t;
   runtime_params_absent : bool;
   pp_customized_only : bool;
@@ -812,8 +797,6 @@ val apply_preset_detail :
   t ->
   t
 val preset_detail_for : name:string -> t -> Wire_runtime.preset_detail option
-val restore_out : t -> string option
-(** The preset whose restore the server has not answered yet. *)
 val apply_runtime_params :
   observed_at:Clock.Mono.t -> Wire_runtime.runtime_params_snapshot -> t -> t
 val filtered_prompts : t -> Wire_runtime.prompt_item list

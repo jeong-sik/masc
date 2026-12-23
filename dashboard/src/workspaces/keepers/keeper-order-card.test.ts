@@ -27,14 +27,15 @@ afterEach(() => {
   resetRelayEnvironmentForTest()
 })
 
-function serve(settings: ModelSettings) {
+/** `saved` is what the settings are once something was written. */
+function serve(settings: ModelSettings, saved = settings) {
   const sent: unknown[] = []
   vi.stubGlobal('fetch', vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
     if (String(url).includes('/api/v1/runtime/models')) {
       sent.push(JSON.parse(String(init?.body)))
       return json({ ok: true, revision: 'r2', undo: [{ change: 'assign', keepers: ['planner'], order: null }], warnings: [] })
     }
-    return json(String(url).includes('modelsScreenQuery') ? { data: { modelSettings: settings } } : {})
+    return json(String(url).includes('modelsScreenQuery') ? { data: { modelSettings: sent.length > 0 ? saved : settings } } : {})
   }))
   return sent
 }
@@ -100,6 +101,32 @@ it('leads to the Models screen while there is no order, and offers to read again
   const failed = render(html`<${KeeperOrderCard} keeperName="planner" />`)
   expect((await failed.findByRole('alert')).textContent).toContain('no settings')
   expect(failed.getByRole('button', { name: '다시 읽기' })).toBeTruthy()
+})
+
+it('says why there is no order while the settings file gives the models the old way, where they are, and what answered last', async () => {
+  const lastAnswered = { runtimeId: 'claude.opus', model: 'opus', effort: 'high', at: 0 }
+  serve(makeSettings({ defaultOrder: null, keepers: [makeKeeper('planner', null, { followsDefault: true, outsideOrders: true, lastAnswered })] }))
+  const view = render(html`<${KeeperOrderCard} keeperName="planner" />`)
+  expect(words(await view.findByTestId('models-old-ways'))).toContain('Keeper는 지금 쓰는 모델을 그대로 씁니다.')
+  expect(view.getByRole('link', { name: 'runtime.toml 열기' }).getAttribute('href')).toBe('#/settings?section=toml')
+  expect(view.getByText(/^마지막 답: .*opus high$/)).toBeTruthy()
+  expect(view.queryByText(/아직 모델 순서가 없습니다/)).toBeNull()
+})
+
+it.each<[string, boolean, number]>([
+  ['takes a save back with U while the line about it is there', false, 2],
+  ['leaves U alone once that line is closed, as nothing says any more what it would take back', true, 1],
+])('%s', async (_, isClosed, writes) => {
+  const sent = serve(makeExample(), makeExample({ revision: 'r2', keepers: [makeKeeper('planner', 'review')] }))
+  const view = render(html`<${KeeperOrderCard} keeperName="planner" />`)
+  const { list } = await openList(view)
+  fireEvent.click(list.getByRole('button'))
+  const line = await view.findByTestId('models-undo')
+  await waitFor(() => expect(within(line).getByRole('button', { name: /^되돌리기/ }).getAttribute('aria-disabled')).toBe('false'))
+  if (isClosed) fireEvent.click(within(line).getByRole('button', { name: '닫기' }))
+  fireEvent.keyDown(document.body, { key: 'u', code: 'KeyU' })
+  await waitFor(() => expect(modelsLine.now.value).toBeNull())
+  expect(sent).toHaveLength(writes)
 })
 
 it('reads again when an account that rests is due back', async () => {

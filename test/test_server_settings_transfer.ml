@@ -351,13 +351,13 @@ let test_plan () =
         rows
     in
     Alcotest.(check bool)
-      "the Keeper waits for its group and says it may use every tool"
+      "the Keeper needs its group"
       true
-      ((row "alpha.toml").notes = [ Plan.Needs_group "lab"; Plan.Allows_every_tool ]);
+      ((row "alpha.toml").notes = [ Plan.Needs_group "lab" ]);
     Alcotest.(check bool)
-      "the patch arrives off"
+      "nothing is changed on the way"
       true
-      ((row "line.toml").changes = [ Masc.Settings_arrival.Patch_enabled false ]);
+      (List.for_all (fun (row : Plan.row) -> row.changes = []) rows);
     Alcotest.(check bool)
       "a preview writes nothing"
       false
@@ -416,13 +416,12 @@ let test_apply () =
       "chosen in any order, the group goes first"
       [ "lab.toml", "written"; "alpha.toml", "written"; "line.toml", "written" ]
       (apply (List.rev empty));
-    (* A test process takes every name for one that is registered here. *)
     Alcotest.(check string)
-      "the declaration arrives whole, and the next boot does not start it"
-      (member ^ "activation_mode = \"manual\"\n")
+      "the declaration is the one of the file"
+      member
       (read second.config_root "keepers/alpha.toml");
     (match Patchbay_toml.parse_stored ~id:"line" (read second.config_root "patches/line.toml") with
-     | Ok patch -> Alcotest.(check bool) "the patch arrives off" false patch.enabled
+     | Ok patch -> Alcotest.(check bool) "the patch is on, as it was" true patch.enabled
      | Error error -> Alcotest.fail (Patchbay_toml.parse_error_to_string error));
     Alcotest.check
       named
@@ -652,17 +651,24 @@ let test_a_preset_with_a_persons_words () =
            |> List.sort compare)))
 ;;
 
-(* An import writes declarations and starts no Keeper. What counts at once waits
-   until the operator has started the one it names. *)
-let test_a_declared_keeper_is_not_a_started_one () =
+(* An import starts no Keeper, and what names one goes in with its declaration. *)
+let test_rows_come_with_their_keeper () =
   let module Tools = Masc.Keeper_tool_approval_mode in
-  let declare place =
-    put place.config_root "keepers/alpha.toml" keeper;
-    put place.config_root "keepers/beta.toml" keeper
-  in
-  let bundle =
+  let mode keeper = Capture.approval_name (Capture.Keeper_tools keeper) in
+  let files, rows_alone =
     with_place (fun first ->
-      declare first;
+      put first.config_root "keepers/alpha.toml" keeper;
+      put first.config_root "keepers/beta.toml" keeper;
+      put
+        first.config_root
+        Masc.Lane_addon_subscription.filename
+        "[[subscriptions]]\nkeeper_name = \"beta\"\nrun_id = \"world\"\ninstallation_id = \
+         \"clock\"\noutput_id = \"ticks\"\nwake = false\n";
+      put
+        first.config_root
+        "patches/line.toml"
+        "[patch]\nname = \"Line\"\ndescription = \"\"\nenabled = true\noperator_authority = \
+         true\n[[outside_text]]\nkeeper = \"beta\"\nwriters = [\"web\"]\nask = [\"hands_off\"]\n";
       let registry = Tools.create () in
       List.iter
         (fun keeper_name ->
@@ -673,27 +679,99 @@ let test_a_declared_keeper_is_not_a_started_one () =
           in
           ())
         [ "alpha"; "beta" ];
-      (captured first [ Item.Approval_modes ]).bundle)
+      ( (captured
+            first
+            [ Item.Keepers; Item.Patches; Item.Approval_modes; Item.Lane_subscriptions ])
+           .bundle
+      , (captured first [ Item.Approval_modes ]).bundle ))
   in
   with_place (fun second ->
-    declare second;
-    Masc_test_rbac_fixture.with_fixture
-      ~base_path:second.base
-      ~operator_keepers:[ "alpha" ]
-      (fun (_ : Masc_test_rbac_fixture.t) ->
-        let config = Masc.Workspace.default_config second.base in
-        let mode keeper = Capture.approval_name (Capture.Keeper_tools keeper) in
-        let rows = Plan.plan ~config ~bundled_skills:[] bundle in
-        let standing keeper =
-          List.find_map
-            (fun (row : Plan.row) ->
-              if String.equal (Bundle.Document_name.to_string row.name) (mode keeper)
-              then Some (standing_word row)
-              else None)
-            rows
-        in
-        Alcotest.(check (option string)) "the started one" (Some "change") (standing "alpha");
-        Alcotest.(check (option string)) "the declared one" (Some "refused") (standing "beta")))
+    Masc_test_deps.with_workspace second.base (fun () ->
+      put second.config_root "keepers/alpha.toml" keeper;
+      (* Only alpha was ever started here. *)
+      Masc_test_rbac_fixture.with_fixture
+        ~base_path:second.base
+        ~operator_keepers:[ "alpha" ]
+        (fun (_ : Masc_test_rbac_fixture.t) ->
+          let config = Masc.Workspace.default_config second.base in
+          let rows = Plan.plan ~config ~bundled_skills:[] in
+          let of_beta (row : Plan.row) =
+            String.equal (Bundle.Document_name.to_string row.name) (mode "beta")
+          in
+          (match List.find_opt of_beta (rows rows_alone) with
+           | Some { standing = Plan.Refused reason; _ } ->
+             Alcotest.(check string)
+               "a row is not kept for a name that no Keeper has"
+               "its Keeper beta is neither here nor in the file"
+               reason
+           | Some _ | None -> Alcotest.fail "expected the row of beta to be refused");
+          let apply rows =
+            Apply.apply
+              ~config
+              ~agent:"operator"
+              ~keeper_caller:Masc.Keeper_access.Operator_keeper_turn
+              ~bundled_skills:[]
+              files
+              (List.map
+                 (fun (row : Plan.row) ->
+                   { Apply.item = row.item
+                   ; name = Bundle.Document_name.to_string row.name
+                   ; seen = row.seen
+                   })
+                 rows)
+            |> List.map (fun (applied : Apply.applied) ->
+              Item.to_string applied.chosen.item, outcome_word applied)
+          in
+          let written_first = rows files in
+          Alcotest.check
+            named
+            "without its declaration the row does not go in"
+            [ "approval_modes", "refused" ]
+            (apply (List.filter of_beta written_first));
+          let told_of name (row : Plan.row) =
+            String.equal (Bundle.Document_name.to_string row.name) name
+            || row.item = Item.Lane_subscriptions
+            || row.item = Item.Patches
+          in
+          Alcotest.check
+            named
+            "with it, one apply writes all of them"
+            [ "keepers", "written"
+            ; "patches", "written"
+            ; "approval_modes", "written"
+            ; "lane_subscriptions", "written"
+            ]
+            (apply
+               (List.filter
+                  (fun row -> told_of "beta.toml" row || of_beta row)
+                  written_first));
+          (match
+             Patchbay_toml.parse_stored ~id:"line" (read second.config_root "patches/line.toml")
+           with
+           | Ok patch ->
+             Alcotest.(check (pair bool int))
+               "the approval rule of a Keeper that was never started is on"
+               (true, 1)
+               (patch.enabled, List.length patch.outside_text)
+           | Error error -> Alcotest.fail (Patchbay_toml.parse_error_to_string error));
+          Alcotest.(check (list string))
+            "the subscription is saved for a Keeper that was never started"
+            [ "beta" ]
+            (ok "subscriptions" (Masc.Lane_addon_subscription.configured ~config)
+             |> List.map (fun (row : Masc.Lane_addon_subscription.subscription) ->
+               row.keeper_name));
+          (* The import set the registry of this process. *)
+          let (_ : Tools.set_outcome) =
+            ok
+              "approval mode"
+              (Tools.set
+                 (Tools.shared ())
+                 ~base_path:second.base
+                 ~actor:"operator"
+                 ~keeper_name:"beta"
+                 Tools.Auto)
+          in
+          ())))
 ;;
 
 (* Most Keepers have no row: the preview compares with the default they are on,
@@ -780,7 +858,6 @@ ask = ["hands_off"]
     put second.config_root "patches/line.toml" ruled;
     let plan () = Plan.plan ~config ~bundled_skills:[] bundle in
     let rows = plan () in
-    let starts (row : Plan.row) = List.mem Plan.Starts_at_once row.notes in
     Alcotest.check
       named
       "a patch may lose its approval rules, and that shows as a change"
@@ -788,10 +865,6 @@ ask = ["hands_off"]
       (List.map
          (fun (row : Plan.row) -> Bundle.Document_name.to_string row.name, standing_word row)
          rows);
-    Alcotest.(check (list bool))
-      "a policy that nothing holds back says so"
-      [ false; true ]
-      (List.map starts rows);
     Alcotest.check
       named
       "both are written"
@@ -935,16 +1008,16 @@ let test_apply_folders_and_rows () =
       "and none of the folder it replaced"
       false
       (Sys.file_exists (Filename.concat second.masc_root "skills/mine/notes.md"));
-    Alcotest.(check (result bool string))
-      "the Add-on arrives off"
-      (Ok false)
-      (Masc.Lane_addon_config.source_enabled (read second.config_root "lane-addons/observer.toml"));
+    Alcotest.(check string)
+      "the Add-on is the one of the file"
+      addon
+      (read second.config_root "lane-addons/observer.toml");
     let arrived = ok "repository" (Repo_store.find ~base_path "tool") in
     Alcotest.(check string)
       "the checkout is below this base path"
       (Filename.concat base_path "repos/tool")
       (Repo_store.local_path ~base_path arrived);
-    Alcotest.(check bool) "and does not sync by itself" false arrived.auto_sync;
+    Alcotest.(check bool) "and syncs by itself, as it did" true arrived.auto_sync;
     Alcotest.(check bool)
       "the preset is whole"
       true
@@ -1053,7 +1126,7 @@ let schedule_wake place ~id ~recurrence =
   | Error error -> Alcotest.fail (Schedule_service.service_error_to_string error)
 ;;
 
-let test_apply_rows_of_a_started_keeper () =
+let test_apply_rows_of_a_keeper () =
   let subscription name : Masc.Lane_addon_subscription.subscription =
     { keeper_name = "alpha"
     ; run_id = "world"
@@ -1098,7 +1171,7 @@ let test_apply_rows_of_a_started_keeper () =
       in
       Alcotest.check
         named
-        "a row waits for its Keeper"
+        "a row does not come without its Keeper"
         [ "channel_bindings", "refused"
         ; "daily", "refused"
         ; "lane_subscriptions", "refused"
@@ -1276,6 +1349,75 @@ let test_references_require_one_password () =
              (Secret_store.env_entries_for_keeper ~base_path:place.base ~keeper_name:"alpha"))))
 ;;
 
+let test_runtime_comes_before_its_key () =
+  let bundle, secrets =
+    with_place (fun first ->
+      let key = Filename.concat first.base "fixture.key" in
+      put first.base "fixture.key" "fixture-key\n";
+      Unix.chmod key 0o600;
+      put first.config_root "runtime.toml" (with_key_file key);
+      let found =
+        ok
+          "read"
+          (Moved_secrets.read
+             ~config:(Masc.Workspace.default_config first.base)
+             [ Masc.Settings_secrets.Provider_keys ])
+      in
+      (captured first [ Item.Runtime ]).bundle, found.secrets)
+  in
+  with_place (fun second ->
+    Masc_test_deps.with_process_env
+      "XDG_CONFIG_HOME"
+      (Some (Filename.concat second.base "xdg"))
+      (fun () ->
+        let config = Masc.Workspace.default_config second.base in
+        put second.config_root "runtime.toml" runtime;
+        let row () =
+          match Plan.plan ~config ~bundled_skills:[] bundle with
+          | [ row ] -> row
+          | rows -> Alcotest.failf "%d rows for runtime.toml" (List.length rows)
+        in
+        let missing = [ Plan.Accounts_not_ready [ "fixture", Plan.Key_file ] ] in
+        let first = row () in
+        Alcotest.(check bool) "the account is named" true (first.notes = missing);
+        Alcotest.check
+          names
+          "the configuration is saved without its key"
+          [ "written" ]
+          (Apply.apply
+             ~config
+             ~agent:"operator"
+             ~keeper_caller:Masc.Keeper_access.Operator_keeper_turn
+             ~bundled_skills:[]
+             bundle
+             [ { Apply.item = first.item
+               ; name = Bundle.Document_name.to_string first.name
+               ; seen = first.seen
+               }
+             ]
+           |> List.map outcome_word);
+        Alcotest.(check bool) "and still says so" true ((row ()).notes = missing);
+        Alcotest.(check bool)
+          "a save on the settings screen still refuses an account without its key"
+          true
+          (Result.is_error
+             (Runtime.validate_config_text
+                ~runtime_config_path:(Filename.concat second.config_root "runtime.toml")
+                (with_key_file "/fixture/missing.key")));
+        (match
+           Moved_secrets.apply
+             ~config
+             ~agent:"operator"
+             secrets
+             (List.map Masc.Settings_secrets.name secrets)
+         with
+         | [ { outcome = Apply.Written; _ } ] -> ()
+         | _ -> Alcotest.fail "expected the key to be written");
+        let last = row () in
+        Alcotest.(check string) "the key is where the file says" "same" (standing_word last);
+        Alcotest.(check bool) "and nothing is missing" true (last.notes = [])))
+;;
+
 let test_secrets () =
   let set place ~scope ~keeper_name name value =
     ok name (Secret_store.set_env_entry ~base_path:place.base ~keeper_name ~scope ~name ~value)
@@ -1345,12 +1487,21 @@ let test_secrets () =
         | [ row ] -> row
         | rows -> Alcotest.failf "%d rows for runtime.toml" (List.length rows)
       in
+      let without_key = runtime_row () in
+      Alcotest.(check string)
+        "runtime.toml goes in before the key of its account"
+        "change"
+        (match without_key.standing with
+         | Plan.Refused reason -> reason
+         | Plan.Add | Plan.Same | Plan.Change _ -> standing_word without_key);
       Alcotest.(check bool)
-        "without its key the account is named as not ready, or the file is refused"
+        "and names that account"
         true
-        (let row = runtime_row () in
-         List.mem (Plan.Accounts_not_ready [ "fixture", Plan.Key_file ]) row.notes
-         || String.equal (standing_word row) "refused");
+        (without_key.notes = [ Plan.Accounts_not_ready [ "fixture", Plan.Key_file ] ]);
+      Alcotest.(check bool)
+        "the key is read from where the import puts it"
+        true
+        (without_key.changes = [ Masc.Settings_arrival.Key_files_of_this_server [ "fixture" ] ]);
       Alcotest.check
         named
         "the rest is written"
@@ -1381,7 +1532,7 @@ let test_secrets () =
          |> List.sort compare);
       let row = runtime_row () in
       Alcotest.(check string)
-        "runtime.toml can be saved now"
+        "runtime.toml can still be saved"
         "change"
         (match row.standing with
          | Plan.Refused reason -> reason
@@ -1390,19 +1541,7 @@ let test_secrets () =
         "and reads the key from this server's file"
         true
         (row.changes = [ Masc.Settings_arrival.Key_files_of_this_server [ "fixture" ] ]
-         && not
-              (List.exists
-                 (function
-                   | Plan.Accounts_not_ready (_ : (string * Plan.missing) list) -> true
-                   | Plan.Needs_group _
-                   | Plan.Needs_services _
-                   | Plan.Allows_every_tool
-                   | Plan.Everyone_reads_transcripts
-                   | Plan.Approval_rules_off
-                   | Plan.Runs_without_asking
-                   | Plan.Starts_at_once
-                   | Plan.Already_registered -> false)
-                 row.notes));
+         && row.notes = []);
       let apply (row : Plan.row) =
         Apply.apply
           ~config
@@ -1507,9 +1646,9 @@ let () =
             `Quick
             test_an_edit_during_the_apply
         ; Alcotest.test_case
-            "a declared Keeper is not a started one"
+            "rows come with their Keeper"
             `Quick
-            test_a_declared_keeper_is_not_a_started_one
+            test_rows_come_with_their_keeper
         ; Alcotest.test_case
             "an approval mode over the default"
             `Quick
@@ -1527,10 +1666,14 @@ let () =
             `Quick
             test_the_saves_compare_again
         ; Alcotest.test_case
-            "rows that name a started Keeper"
+            "rows that name a Keeper"
             `Quick
-            test_apply_rows_of_a_started_keeper
+            test_apply_rows_of_a_keeper
         ; Alcotest.test_case "secret values" `Quick test_secrets
+        ; Alcotest.test_case
+            "runtime.toml comes before its key"
+            `Quick
+            test_runtime_comes_before_its_key
         ; Alcotest.test_case
             "references require 1Password configuration"
             `Quick

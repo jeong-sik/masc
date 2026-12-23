@@ -1,6 +1,6 @@
 /**
  * Moving settings between servers
- * (RFC a-servers-settings-move-in-one-file-and-arrive-switched-off):
+ * (RFC a-servers-settings-move-in-one-file):
  * what can go into the settings file (GET /api/v1/settings/transfer/items),
  * the file itself (POST /api/v1/settings/transfer/export), what a file would do
  * on this server (POST /api/v1/settings/transfer/preview), and writing the
@@ -39,9 +39,6 @@ export type ItemHolding =
 
 export interface TransferItem {
   readonly item: SettingsItem
-  readonly selectedByDefault: boolean
-  /** Its rows are taken only after their Keepers run on the other server. */
-  readonly afterKeepersStart: boolean
   readonly holding: ItemHolding
 }
 
@@ -73,9 +70,7 @@ export type Standing =
 
 /** How the written document would differ from the one in the file. */
 export type ArrivalChange =
-  | { readonly kind: 'patch_enabled' | 'addon_enabled' | 'auto_sync'; readonly enabled: boolean }
   | { readonly kind: 'next_due'; readonly dueAt: string }
-  | { readonly kind: 'activation_mode'; readonly mode: string | null }
   | { readonly kind: 'goals_dropped'; readonly goals: readonly string[] }
   | { readonly kind: 'tables_of_this_server'; readonly tables: readonly string[] }
   | { readonly kind: 'key_files_of_this_server'; readonly providers: readonly string[] }
@@ -86,17 +81,8 @@ export type AccountNotReady =
   | { readonly provider: string; readonly missing: 'environment'; readonly variable: string }
   | { readonly provider: string; readonly missing: 'login' }
 
-/** What the operator should look at before taking the document. */
-export type PlanNote =
-  | { readonly kind: 'needs_group'; readonly group: string }
-  | { readonly kind: 'needs_services'; readonly services: readonly string[] }
-  | { readonly kind: 'allows_every_tool' }
-  | { readonly kind: 'everyone_reads_transcripts' }
-  | { readonly kind: 'approval_rules_off' }
-  | { readonly kind: 'runs_without_asking' }
-  | { readonly kind: 'already_registered' }
-  | { readonly kind: 'starts_at_once' }
-  | { readonly kind: 'accounts_not_ready'; readonly accounts: readonly AccountNotReady[] }
+/** What the operator should know of a document. */
+export type PlanNote = { readonly kind: 'accounts_not_ready'; readonly accounts: readonly AccountNotReady[] }
 
 export interface PlanRow {
   readonly item: SettingsItem
@@ -139,12 +125,6 @@ function decodeHolding(row: Record<string, unknown>): ItemHolding {
   throw new Error('Expected how many documents the item holds')
 }
 
-function decodeRound(raw: unknown): boolean {
-  if (raw === 'first') return false
-  if (raw === 'after_keepers_start') return true
-  throw new Error('Expected the round of the item')
-}
-
 function decodeItemName(raw: unknown): SettingsItem {
   const item = SETTINGS_ITEMS.find((known) => known === raw)
   if (item === undefined) throw new Error('Expected a settings item this dashboard knows')
@@ -152,13 +132,8 @@ function decodeItemName(raw: unknown): SettingsItem {
 }
 
 function decodeItem(row: unknown): TransferItem {
-  if (!isRecord(row) || typeof row.selected_by_default !== 'boolean') throw new Error('Expected a settings item')
-  return {
-    item: decodeItemName(row.item),
-    selectedByDefault: row.selected_by_default,
-    afterKeepersStart: decodeRound(row.round),
-    holding: decodeHolding(row),
-  }
+  if (!isRecord(row)) throw new Error('Expected a settings item')
+  return { item: decodeItemName(row.item), holding: decodeHolding(row) }
 }
 
 function decodeItems(raw: unknown): readonly TransferItem[] {
@@ -217,15 +192,8 @@ function decodeStanding(raw: unknown): Standing {
 function decodeChange(raw: unknown): ArrivalChange {
   if (!isRecord(raw)) throw new Error('Expected how the document changes')
   switch (raw.kind) {
-    case 'patch_enabled':
-    case 'addon_enabled':
-    case 'auto_sync':
-      if (typeof raw.enabled !== 'boolean') throw new Error('Expected whether the switch is on')
-      return { kind: raw.kind, enabled: raw.enabled }
     case 'next_due':
       return { kind: raw.kind, dueAt: decodeText(raw.due_at, 'when it is next due') }
-    case 'activation_mode':
-      return { kind: raw.kind, mode: raw.mode === null ? null : decodeText(raw.mode, 'a mode') }
     case 'goals_dropped':
       return { kind: raw.kind, goals: decodeTexts(raw.goals, 'Goal ids') }
     case 'key_files_of_this_server':
@@ -252,24 +220,8 @@ function decodeAccountNotReady(raw: unknown): AccountNotReady {
 }
 
 function decodeNote(raw: unknown): PlanNote {
-  if (!isRecord(raw)) throw new Error('Expected what to look at')
-  switch (raw.kind) {
-    case 'accounts_not_ready':
-      return { kind: raw.kind, accounts: decodeList(raw.accounts, 'the accounts', decodeAccountNotReady) }
-    case 'needs_group':
-      return { kind: raw.kind, group: decodeText(raw.group, 'a group') }
-    case 'needs_services':
-      return { kind: raw.kind, services: decodeTexts(raw.services, 'services') }
-    case 'allows_every_tool':
-    case 'everyone_reads_transcripts':
-    case 'approval_rules_off':
-    case 'already_registered':
-    case 'starts_at_once':
-    case 'runs_without_asking':
-      return { kind: raw.kind }
-    default:
-      throw new Error('Expected a known point to look at')
-  }
+  if (!isRecord(raw) || raw.kind !== 'accounts_not_ready') throw new Error('Expected a known note')
+  return { kind: raw.kind, accounts: decodeList(raw.accounts, 'the accounts', decodeAccountNotReady) }
 }
 
 function decodePlanRow(row: unknown): PlanRow {
@@ -280,7 +232,7 @@ function decodePlanRow(row: unknown): PlanRow {
     standing: decodeStanding(row.standing),
     seen: row.seen === null ? null : decodeText(row.seen, 'what the row was compared with'),
     changes: decodeList(row.changes, 'the changes', decodeChange),
-    notes: decodeList(row.notes, 'the points to look at', decodeNote),
+    notes: decodeList(row.notes, 'the notes', decodeNote),
   }
 }
 

@@ -123,7 +123,7 @@ export const NAV_L2_SEGMENT_COPY = Object.freeze({
   quotas: { ko: '한도 · 실행', en: 'Limits & Live' },
   efficiency: { ko: '비용 · 캐시', en: 'Cost & Cache' },
   'job-runs': { ko: '내부 작업 기록', en: 'Internal Job Runs' },
-  tools: { ko: '도구 · 연동', en: 'Tools & Integrations' },
+  tools: { ko: '도구', en: 'Tools' },
   prompts: { ko: '프롬프트', en: 'Prompts' },
   sandboxes: { ko: '샌드박스', en: 'Sandboxes' },
   repos: { ko: '저장소', en: 'Repos' },

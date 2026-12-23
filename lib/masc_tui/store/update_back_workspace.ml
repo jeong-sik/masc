@@ -66,13 +66,7 @@ let unpin_memory (m : Model.t) =
 let back_from_zoom (m : Model.t) =
   (* In a Keeper dive the comparison belongs to the zoomed detail. In
      Knowledge the comparison stays pinned when leaving zoom. *)
-  if Model.asks_to_restore_preset m then
-    ( { m with
-        nav = { m.nav with pane_index = 0 };
-        runtime = { m.runtime with preset_restore = None };
-      }
-    , [] )
-  else if
+  if
     Nav.equal_workspace m.nav.workspace Nav.Keepers
     && Nav.equal_keeper_tab m.fleet.keeper_dive_tab Nav.Keeper_memory
     && Knowledge_store.is_memory_diff_pinned m.knowledge

@@ -26,7 +26,6 @@ import {
 import { resetRelayEnvironmentForTest } from '../core/relay-environment'
 import { saveRuntimeSetupCredential } from '../api/dashboard-runtime'
 import { runtimeTomlSourceGeneration } from '../lib/runtime-toml-source-generation'
-import { RuntimeWorkspace } from './runtime/index'
 import { makeSignedInSession, makeSignedOutSession } from '../test-support/auth-session'
 import { RoutedScreen } from '../test-support/routed-screen'
 import {
@@ -722,7 +721,7 @@ describe('Layer 8 — Chat 3-Block Toggles & Zero-Manual Web OAuth', () => {
     expect(container.textContent).not.toContain('outdated receipt read')
   })
 
-  it('(C-2 & C-3) Keeper OAuth loads keepers via /gate/keepers & shell groups fallback, strict postMessage, GitHub complete+attach, Config callback URL, and Account return_to', async () => {
+  it('(C-2 & C-3) Keeper settings files an app with its callback URL, takes only its own popup message, chains the GitHub attach, and Account keeps return_to', async () => {
     const popupMock = { closed: false, close: vi.fn(), location: { href: '' } }
     vi.spyOn(window, 'open').mockImplementation(() => popupMock as unknown as Window)
 
@@ -796,29 +795,10 @@ describe('Layer 8 — Chat 3-Block Toggles & Zero-Manual Web OAuth', () => {
       return jsonResponse({})
     }) as typeof fetch
 
-    render(
-      html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
-      { container },
-    )
-    await flushUi(40)
-
-    const oauthTab = [...container.querySelectorAll('button')].find((b) =>
-      b.textContent?.includes('Keeper OAuth'),
-    ) as HTMLButtonElement
-    oauthTab.click()
-    await vi.waitFor(() => {
-      const sel = container.querySelector('select[aria-label="OAuth 대상 Keeper"]') as HTMLSelectElement | null
-      expect(sel).not.toBeNull()
-      expect(sel?.value).toBe('sangsu')
-    })
-
-    // Real keeper selector populated via /api/v1/gate/keepers with 'sangsu' (NEVER hardcoded 'default'!)
-    const keeperSelect = container.querySelector('select[aria-label="OAuth 대상 Keeper"]') as HTMLSelectElement
-    expect(keeperSelect).not.toBeNull()
-    expect(keeperSelect.value).toBe('sangsu')
-
+    render(html`<${RoutedScreen} screen=${KeeperConfigTab} keeperName="sangsu" ownership=${{ kind: 'operator' }} onMutated=${vi.fn()} />`, { container })
     // Guided Custom OAuth App drawer shows callback URL and POSTs /api/v1/keepers/oauth/client
     const ui = within(container)
+    fireEvent.click(await ui.findByTestId('keeper-config-mode-connections'))
     fireEvent.click(await ui.findByRole('button', { name: /미연결 서비스/ }))
     fireEvent.click(await ui.findByRole('button', { name: 'Slack 앱 설정' }))
     const clientForm = await ui.findByRole('form', { name: 'Slack 앱 설정' })
@@ -826,12 +806,8 @@ describe('Layer 8 — Chat 3-Block Toggles & Zero-Manual Web OAuth', () => {
     fireEvent.input(within(clientForm).getByLabelText('OAuth Client ID'), { target: { value: 'my-slack-client-id' } })
     fireEvent.click(within(clientForm).getByRole('button', { name: '공용 앱 저장' }))
     await vi.waitFor(() => expect(clientBodies).toEqual([{ provider: 'slack', client_id: 'my-slack-client-id', scopes: '' }]))
-    expect(keeperSelect.disabled).toBe(true)
-    fireEvent.change(keeperSelect, { target: { value: 'code-reviewer-sister' } })
-    expect(keeperSelect.value).toBe('sangsu')
     releaseClient()
-    await vi.waitFor(() => expect(keeperSelect.disabled).toBe(false))
-    expect(clientForm.isConnected).toBe(false)
+    await vi.waitFor(() => expect(clientForm.isConnected).toBe(false))
 
     // Open the Slack popup and wait for the current server attempt to complete.
     fireEvent.click(await ui.findByRole('button', { name: 'Slack 연결' }))
@@ -863,16 +839,7 @@ describe('Layer 8 — Chat 3-Block Toggles & Zero-Manual Web OAuth', () => {
     await flushUi(60)
     expect(githubStreamCalled).toBe(true)
     expect(oauthLoginBodies).toContainEqual({ provider: 'github' })
-    expect(container.querySelector('[data-testid="tools-oauth-device-code"]')!.textContent).toBe('GHAB-5678')
-
-    // KeeperConfigTab also exposes guided OAuth App drawer WITH copyable Callback URL
-    render(null, { container })
-    render(html`<${RoutedScreen} screen=${KeeperConfigTab} keeperName="sangsu" ownership=${{ kind: 'operator' }} onMutated=${vi.fn()} />`, { container })
-    fireEvent.click(await ui.findByTestId('keeper-config-mode-connections'))
-    fireEvent.click(await ui.findByRole('button', { name: 'Slack 앱 설정' }))
-    expect((await ui.findByRole('form', { name: 'Slack 앱 설정' })).textContent).toContain(
-      'http://127.0.0.1:8935/oauth/callback',
-    )
+    expect(ui.getByTestId('keeper-config-oauth-flow').textContent).toContain('GHAB-5678')
 
     // Flow 3: AccountWorkspace sign-in link preserves ?return_to=%2Fdashboard%23account
     authSession.value = makeSignedOutSession({ google: true, github: true, local_operator: false })
@@ -925,12 +892,6 @@ describe('Layer 8 — Chat 3-Block Toggles & Zero-Manual Web OAuth', () => {
       return jsonResponse({})
     }) as typeof fetch
 
-    render(html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
-    await vi.waitFor(() => {
-      const tab = [...container.querySelectorAll('button')].find((b) => b.textContent?.includes('Keeper OAuth'))
-      if (!tab) throw new Error('OAuth tab not ready')
-      tab.click()
-    })
     async function checkCallbackPrecedence() {
       const ui = within(container)
       fireEvent.click(await ui.findByRole('button', { name: /미연결 서비스/ }))
@@ -946,14 +907,12 @@ describe('Layer 8 — Chat 3-Block Toggles & Zero-Manual Web OAuth', () => {
         await vi.waitFor(() => expect(clientForm.isConnected).toBe(false))
       }
     }
-    await checkCallbackPrecedence()
-    render(null, { container })
     render(html`<${RoutedScreen} screen=${KeeperConfigTab} keeperName="sangsu" ownership=${{ kind: 'operator' }} onMutated=${vi.fn()} />`, { container })
     fireEvent.click(within(container).getByTestId('keeper-config-mode-connections'))
     await checkCallbackPrecedence()
   })
 
-  it('uses the filed app by default and sends a selected registration name only for that login on both screens', async () => {
+  it('uses the filed app by default and sends a selected registration name only for that login', async () => {
     const requests: unknown[] = []
     vi.spyOn(window, 'open').mockReturnValue(null)
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -1011,14 +970,6 @@ describe('Layer 8 — Chat 3-Block Toggles & Zero-Manual Web OAuth', () => {
         { provider: 'workspace' }, { provider: 'workspace', oauth: { client_name: 'MASC Work' } }, { provider: 'linear' },
       ]))
     }
-    render(html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
-    await vi.waitFor(() => {
-      const tab = [...container.querySelectorAll('button')].find(b => b.textContent?.includes('Keeper OAuth'))
-      if (!tab) throw new Error('OAuth tab not ready')
-      tab.click()
-    })
-    await connect()
-    render(null, { container })
     render(html`<${RoutedScreen} screen=${KeeperConfigTab} keeperName="sangsu" ownership=${{ kind: 'operator' }} onMutated=${vi.fn()} />`, { container })
     fireEvent.click(within(container).getByTestId('keeper-config-mode-connections'))
     await connect()
@@ -1066,12 +1017,6 @@ describe('Layer 8 — Chat 3-Block Toggles & Zero-Manual Web OAuth', () => {
       return jsonResponse({})
     }) as typeof fetch
 
-    render(html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
-    await vi.waitFor(() => {
-      const tab = [...container.querySelectorAll('button')].find((b) => b.textContent?.includes('Keeper OAuth'))
-      if (!tab) throw new Error('OAuth tab not ready')
-      tab.click()
-    })
     async function checkGuides() {
       const ui = within(container)
       fireEvent.click(await ui.findByRole('button', { name: /미연결 서비스/ }))
@@ -1106,14 +1051,12 @@ describe('Layer 8 — Chat 3-Block Toggles & Zero-Manual Web OAuth', () => {
         await vi.waitFor(() => expect(clientForm.isConnected).toBe(false))
       }
     }
-    await checkGuides()
-    render(null, { container })
     render(html`<${RoutedScreen} screen=${KeeperConfigTab} keeperName="sangsu" ownership=${{ kind: 'operator' }} onMutated=${vi.fn()} />`, { container })
     fireEvent.click(within(container).getByTestId('keeper-config-mode-connections'))
     await checkGuides()
   })
 
-  it.each(['Keeper', 'Tools'])('%s keeps Google app scopes until explicitly edited on manual entry and JSON import', async screen => {
+  it('keeps Google app scopes until explicitly edited on manual entry and JSON import', async () => {
     const callback = 'http://127.0.0.1:8935/api/v1/keepers/oauth/callback'
     const web = { client_id: 'web-app', client_secret: 'rotated-secret', redirect_uris: [callback] }
     const saved: unknown[] = []
@@ -1137,13 +1080,8 @@ describe('Layer 8 — Chat 3-Block Toggles & Zero-Manual Web OAuth', () => {
       return jsonResponse({})
     }) as typeof fetch
     const ui = within(container)
-    if (screen === 'Keeper') {
-      render(html`<${RoutedScreen} screen=${KeeperConfigTab} keeperName="sangsu" ownership=${{ kind: 'operator' }} onMutated=${vi.fn()} />`, { container })
-      fireEvent.click(await ui.findByTestId('keeper-config-mode-connections'))
-    } else {
-      render(html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
-      fireEvent.click(await ui.findByRole('tab', { name: 'Keeper OAuth' }))
-    }
+    render(html`<${RoutedScreen} screen=${KeeperConfigTab} keeperName="sangsu" ownership=${{ kind: 'operator' }} onMutated=${vi.fn()} />`, { container })
+    fireEvent.click(await ui.findByTestId('keeper-config-mode-connections'))
     fireEvent.click(await ui.findByRole('button', { name: /미연결 서비스/ }))
     // Re-entering the same ID with an untouched scope field must leave any
     // limits on the saved app intact, even without a JSON file.
@@ -1208,329 +1146,54 @@ describe('Layer 8 — Chat 3-Block Toggles & Zero-Manual Web OAuth', () => {
     ])
   })
 
-  it('retires a failed OAuth lookup on a successful retry for the same Keeper', async () => {
-    let reads = 0
-    let answer!: (reply: Response) => void
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = new URL(String(input), window.location.origin)
-      if (isKeepersRosterGqlUrl(url.toString())) return jsonResponse(makeKeepersRosterGqlEnvelope({ keepers: [{ name: 'studio' }] }))
-      if (url.pathname === '/api/v1/keepers/oauth/attached-tools') {
-        if (++reads === 1) return jsonResponse({ error: { message: 'service unavailable' } }, 503)
-        return new Promise<Response>(resolve => { answer = resolve })
-      }
-      const relay = parseGraphqlRequest(url, init)
-      const operation = relay?.op ?? null
-      if (operation === 'RuntimeToolSeriesQuery') return jsonResponse(toolSeriesGqlBody(relay?.vars))
-      if (operation === 'ToolsTabDashboardToolsQuery') return jsonResponse(emptyDashboardToolsGql())
-      return jsonResponse({})
-    }) as typeof fetch
-    render(html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
-    const ui = within(container)
-    fireEvent.click(await ui.findByText('Keeper OAuth'))
-    expect((await ui.findByText('service unavailable')).closest('[role="alert"]')).not.toBeNull()
-    const retry = ui.getByRole('button', { name: '조회' })
-    retry.focus()
-    fireEvent.click(retry)
-    await vi.waitFor(() => expect(retry.getAttribute('aria-busy')).toBe('true'))
-    fireEvent.click(retry)
-    expect(reads).toBe(2)
-    answer(jsonResponse({ providers: [] }))
-    await ui.findByText('연결 가능한 OAuth 제공자가 없습니다.')
-    expect(ui.queryByText(/service unavailable/)).toBeNull()
-    expect(document.activeElement).toBe(retry)
-  })
-
-  it('sends a service held under another account to Keeper settings rather than acting on default', async () => {
-    const held = (account: string) => ({ account, tool_count: 2, discovered_at: 1 })
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = new URL(String(input), window.location.origin)
-      if (isKeepersRosterGqlUrl(url.toString())) return jsonResponse(makeKeepersRosterGqlEnvelope({ keepers: [{ name: 'studio' }] }))
-      if (url.pathname === '/api/v1/keepers/oauth/attached-tools') {
-        return jsonResponse({ providers: [
-          { provider: 'slack', provider_label: 'Slack', attached: false, enabled: true, accounts: [held('work')] },
-          { provider: 'google', provider_label: 'Google', attached: true, enabled: false, tools: ['a'], accounts: [held('default'), held('work')] },
-          { provider: 'notion', provider_label: 'Notion', attached: true, enabled: true, tools: ['a'], accounts: [held('default')] },
-        ] })
-      }
-      const relay = parseGraphqlRequest(url, init)
-      const operation = relay?.op ?? null
-      if (operation === 'RuntimeToolSeriesQuery') return jsonResponse(toolSeriesGqlBody(relay?.vars))
-      if (operation === 'ToolsTabDashboardToolsQuery') return jsonResponse(emptyDashboardToolsGql())
-      return jsonResponse({})
-    }) as typeof fetch
-    render(html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
-    const ui = within(container)
-    fireEvent.click(await ui.findByText('Keeper OAuth'))
-    // Held only under work: connected, with the service's switch, and no login for default.
-    expect(await ui.findByRole('button', { name: 'Slack 끄기' })).toBeTruthy()
-    expect(ui.queryByRole('button', { name: 'Slack 연결' })).toBeNull()
-    expect(ui.queryByRole('button', { name: /미연결 서비스/ })).toBeNull()
-    // Several accounts: detaching is per account, which Keeper settings does.
-    expect(ui.getByRole('button', { name: 'Google 켜기' })).toBeTruthy()
-    expect(ui.queryByRole('button', { name: 'Google 연결 해제' })).toBeNull()
-    for (const [label, provider] of [['Slack', 'slack'], ['Google', 'google']]) {
-      expect(ui.getByRole('link', { name: `${label} 계정 관리 · Keeper 설정` }).getAttribute('href'))
-        .toBe(`#/keepers/studio/config?section=oauth&provider=${provider}`)
-    }
-    // Default alone: as before.
-    expect(ui.getByRole('button', { name: 'Notion 연결 해제' })).toBeTruthy()
-    expect(ui.queryByRole('link', { name: /Notion 계정 관리/ })).toBeNull()
-  })
-
-  it('reloads the Keeper list and the new default when Tools stays open across a session change', async () => {
-    let roster = ['first-session']
-    const reads: string[] = []
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = new URL(String(input), window.location.origin)
-      if (isKeepersRosterGqlUrl(url.toString())) {
-        return jsonResponse(makeKeepersRosterGqlEnvelope({ keepers: roster.map(name => ({ name })) }))
-      }
-      if (url.pathname === '/api/v1/keepers/oauth/attached-tools') {
-        reads.push(url.searchParams.get('keeper')!)
-        return jsonResponse({ providers: [] })
-      }
-      const relay = parseGraphqlRequest(url, init)
-      const operation = relay?.op ?? null
-      if (operation === 'RuntimeToolSeriesQuery') return jsonResponse(toolSeriesGqlBody(relay?.vars))
-      if (operation === 'ToolsTabDashboardToolsQuery') return jsonResponse(emptyDashboardToolsGql())
-      return jsonResponse({})
-    }) as typeof fetch
-    // Keep the same workspace instance so its own epoch handling is exercised.
-    const show = () => render(html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
-    show()
-    const ui = within(container)
-    fireEvent.click(await ui.findByText('Keeper OAuth'))
-    const picker = async () => await ui.findByRole('combobox', { name: 'OAuth 대상 Keeper' }) as HTMLSelectElement
-    expect((await picker()).value).toBe('first-session')
-    roster = ['new-session', 'second-choice']
-    await act(async () => { bumpSessionEpoch() })
-    show()
-    await vi.waitFor(() => expect(reads).toEqual(['first-session', 'new-session']))
-    const select = await picker()
-    expect(select.value).toBe('new-session')
-    expect(Array.from(select.options, option => option.value)).toEqual(roster)
-  })
-
-  async function startKeeperInputBeforeRoster() {
-    let answer!: (names: string[]) => void
-    const pending = new Promise<string[]>(resolve => { answer = resolve })
-    const reads: string[] = []
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = new URL(String(input), window.location.origin)
-      if (isKeepersRosterGqlUrl(url.toString())) {
-        return jsonResponse(makeKeepersRosterGqlEnvelope({ keepers: (await pending).map(name => ({ name })) }))
-      }
-      if (url.pathname === '/api/v1/keepers/oauth/attached-tools') {
-        reads.push(url.searchParams.get('keeper')!)
-        return jsonResponse({ providers: [] })
-      }
-      const relay = parseGraphqlRequest(url, init)
-      const operation = relay?.op ?? null
-      if (operation === 'RuntimeToolSeriesQuery') return jsonResponse(toolSeriesGqlBody(relay?.vars))
-      if (operation === 'ToolsTabDashboardToolsQuery') return jsonResponse(emptyDashboardToolsGql())
-      return jsonResponse({})
-    }) as typeof fetch
-    render(html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
-    const ui = within(container)
-    fireEvent.click(await ui.findByText('Keeper OAuth'))
-    const target = { name: 'OAuth 대상 Keeper' }
-    const field = await ui.findByRole('textbox', target) as HTMLInputElement
-    field.focus()
-    const deliver = async (names: string[]) => {
-      await act(async () => { answer(names) })
-    }
-    return { ui, field, target, reads, deliver }
-  }
-
-  it.each([
-    { prefix: 'san', keeper: 'sangsu', roster: ['alice', 'sangsu'] },
-    { prefix: 'alice', keeper: 'alice-admin', roster: ['alice'] },
-  ])('does not read an unfinished Keeper name ($prefix) when the list arrives', async ({ prefix, keeper, roster }) => {
-    const { ui, field, target, reads, deliver } = await startKeeperInputBeforeRoster()
-    fireEvent.input(field, { target: { value: prefix } })
-    await deliver(roster)
-    expect(reads).toEqual([])
-    expect(document.activeElement).toBe(field)
-    expect(field.value).toBe(prefix)
-    fireEvent.input(field, { target: { value: ' ' + keeper + ' ' } })
-    fireEvent.submit(field.closest('form')!)
-    const select = await ui.findByRole('combobox', target) as HTMLSelectElement
-    expect(select.value).toBe(keeper)
-    expect(document.activeElement).toBe(select)
-    expect(reads).toEqual([keeper])
-    fireEvent.change(select, { target: { value: 'alice' } })
-    expect(Array.from(select.options).filter(option => option.value === keeper)).toHaveLength(1)
-    fireEvent.change(select, { target: { value: keeper } })
-    expect(reads).toEqual([keeper, 'alice', keeper])
-  })
-
-  it('leaves focus at the new control when the Keeper list arrives after submit', async () => {
-    const { ui, field, target, reads, deliver } = await startKeeperInputBeforeRoster()
-    fireEvent.input(field, { target: { value: 'sangsu' } })
-    fireEvent.submit(field.closest('form')!)
-    const tab = ui.getByText('Keeper OAuth')
-    tab.focus()
-    await deliver(['alice'])
-    expect((await ui.findByRole('combobox', target) as HTMLSelectElement).value).toBe('sangsu')
-    expect(document.activeElement).toBe(tab)
-    expect(new Set(reads)).toEqual(new Set(['sangsu']))
-  })
-
-  it('returns from an empty draft to the roster without querying its first name', async () => {
-    const { ui, field, target, reads, deliver } = await startKeeperInputBeforeRoster()
-    fireEvent.input(field, { target: { value: 'sa' } })
-    fireEvent.input(field, { target: { value: '' } })
-    await deliver(['alice', 'sangsu'])
-    fireEvent.click(ui.getByRole('button', { name: '목록에서 선택' }))
-    const select = ui.getByRole('combobox', target) as HTMLSelectElement
-    expect(select.value).toBe('')
-    expect(document.activeElement).toBe(select)
-    fireEvent.click(ui.getByText('Tools 카탈로그'))
-    await act(async () => { fireEvent.click(ui.getByText('Keeper OAuth')) })
-    expect(reads).toEqual([])
-    const reopened = ui.getByRole('combobox', target) as HTMLSelectElement
-    expect(reopened.value).toBe('')
-    fireEvent.change(reopened, { target: { value: 'sangsu' } })
-    expect(reads).toEqual(['sangsu'])
-  })
-
-  it.each([
-    { names: ['alice', 'sangsu'] },
-    { names: ['alice'] },
-  ])('keeps a pasted OAuth target when the roster arrives later ($names)', async ({ names }) => {
-    let answerRoster!: (response: Response) => void
-    const roster = new Promise<Response>(resolve => { answerRoster = resolve })
-    const switches: string[] = []
-    const disconnected: string[] = []
-    const reads: string[] = []
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = String(input)
-      if (isKeepersRosterGqlUrl(url)) return roster
-      if (url.startsWith('/api/v1/keepers/oauth/attached-tools?')) {
-        reads.push(new URL(url, window.location.origin).searchParams.get('keeper')!)
-        return jsonResponse({ providers: [{ provider: 'slack', provider_label: 'Slack', attached: true, enabled: true }] })
-      }
-      if (url.endsWith('/identity-switch')) switches.push(url)
-      if (url === '/api/v1/keepers/oauth/disconnect') disconnected.push(JSON.parse(String(init?.body)).keeper)
-      const relay = parseGraphqlRequest(url, init)
-      const operation = relay?.op ?? null
-      if (operation === 'RuntimeToolSeriesQuery') return jsonResponse(toolSeriesGqlBody(relay?.vars))
-      if (operation === 'ToolsTabDashboardToolsQuery') return jsonResponse(emptyDashboardToolsGql())
-      return jsonResponse({})
-    }) as typeof fetch
-    render(html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
-    const ui = within(container)
-    fireEvent.click(await ui.findByText('Keeper OAuth'))
-    const field = await ui.findByRole('textbox', { name: 'OAuth 대상 Keeper' })
-    fireEvent.input(field, { target: { value: ' sangsu ' } })
-    fireEvent.submit(field.closest('form')!)
-    await ui.findByRole('button', { name: 'Slack 끄기' })
-    fireEvent.input(field, { target: { value: 'sangsu  ' } })
-    fireEvent.click(ui.getByRole('button', { name: 'Slack 끄기' }))
-    await vi.waitFor(() => expect(switches).toEqual(['/api/v1/keepers/sangsu/identity-switch']))
-    answerRoster(jsonResponse(makeKeepersRosterGqlEnvelope({ keepers: names.map(name => ({ name })) })))
-    const select = await ui.findByRole('combobox', { name: 'OAuth 대상 Keeper' }) as HTMLSelectElement
-    expect(select.value).toBe('sangsu')
-    fireEvent.click(await ui.findByRole('button', { name: 'Slack 연결 해제' }))
-    await vi.waitFor(() => expect(disconnected).toEqual(['sangsu']))
-    expect(new Set(reads)).toEqual(new Set(['sangsu']))
-  })
-
   it('switching Keepers cancels the old OAuth flow and ignores a late attached-tools read', async () => {
     const popup = { closed: false, location: { href: '' }, close: vi.fn() }
     vi.spyOn(window, 'open').mockReturnValue(popup as unknown as Window)
-    let delayAlpha = false
-    let finishAlpha: ((response: Response) => void) | undefined
-    const reads: string[] = []
+    let finishBeta: ((response: Response) => void) | undefined
     const provider = (name: string) => ({ provider: 'slack', provider_label: name, attached: false, enabled: true })
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
-      if (isKeepersRosterGqlUrl(url)) return jsonResponse(makeKeepersRosterGqlEnvelope({ keepers: [{ name: 'alpha' }, { name: 'beta' }] }))
       if (url.startsWith('/api/v1/keepers/oauth/attached-tools?')) {
         const keeper = new URL(url, window.location.origin).searchParams.get('keeper')!
-        reads.push(keeper)
-        if (keeper === 'alpha' && delayAlpha) return new Promise<Response>((resolve) => { finishAlpha = resolve })
+        if (keeper === 'beta') return new Promise<Response>((resolve) => { finishBeta = resolve })
         return jsonResponse({ providers: [provider(`provider-${keeper}`)] })
       }
       if (url === '/api/v1/keepers/alpha/oauth-login') {
         return jsonResponse({ authorize_url: 'https://example.invalid/authorize', attempt_id: 'attempt-alpha' })
       }
-      const relay = parseGraphqlRequest(url, init)
-      const operation = relay?.op ?? null
-      if (operation === 'RuntimeToolSeriesQuery') return jsonResponse(toolSeriesGqlBody(relay?.vars))
-      if (operation === 'ToolsTabDashboardToolsQuery') return jsonResponse(emptyDashboardToolsGql())
       return jsonResponse({})
     }) as typeof fetch
-    const click = (text: string) => {
-      const found = [...container.querySelectorAll('button')].find((b) => b.textContent?.trim() === text)
-      if (!found) throw new Error(`Missing button: ${text}`)
-      found.click()
-    }
-    render(html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
-    await vi.waitFor(() => {
-      const tab = [...container.querySelectorAll('button')].find((b) => b.textContent?.includes('Keeper OAuth'))
-      if (!tab) throw new Error('OAuth tab not ready')
-      tab.click()
-    })
+    const screen = (keeperName: string) =>
+      html`<${RoutedScreen} screen=${KeeperConfigTab} keeperName=${keeperName} ownership=${{ kind: 'operator' }} onMutated=${vi.fn()} />`
+    const { rerender } = render(screen('alpha'), { container })
     const ui = within(container)
+    fireEvent.click(await ui.findByTestId('keeper-config-mode-connections'))
     fireEvent.click(await ui.findByRole('button', { name: /미연결 서비스/ }))
     fireEvent.click(await ui.findByRole('button', { name: 'provider-alpha 연결' }))
-    await vi.waitFor(() => expect(container.querySelector('[data-testid="tools-oauth-active-flow"]')).not.toBeNull())
-    delayAlpha = true
-    click('조회')
-    await vi.waitFor(() => expect(finishAlpha).toBeDefined())
+    await vi.waitFor(() => expect(ui.queryByTestId('keeper-config-oauth-flow')).not.toBeNull())
 
-    const select = container.querySelector<HTMLSelectElement>('select[aria-label="OAuth 대상 Keeper"]')!
-    select.value = 'beta'
-    select.dispatchEvent(new Event('change', { bubbles: true }))
-    fireEvent.click(await ui.findByRole('button', { name: /미연결 서비스/ }))
-    await vi.waitFor(() => expect(container.textContent).toContain('provider-beta'))
-    finishAlpha!(jsonResponse({ providers: [provider('stale-provider-alpha')] }))
-    window.dispatchEvent(new MessageEvent('message', {
-      origin: window.location.origin,
-      source: popup as unknown as Window,
-      data: { type: 'masc:oauth-complete', ok: true, keeper: 'alpha', provider: 'slack' },
-    }))
-    await flushUi()
+    rerender(screen('beta'))
+    await vi.waitFor(() => expect(finishBeta).toBeDefined())
     expect(popup.close).toHaveBeenCalledOnce()
-    expect(container.querySelector('[data-testid="tools-oauth-active-flow"]')).toBeNull()
-    expect(container.textContent).toContain('provider-beta')
-    expect(container.textContent).not.toContain('stale-provider-alpha')
-    expect(reads).toEqual(['alpha', 'alpha', 'beta'])
+    expect(ui.queryByTestId('keeper-config-oauth-flow')).toBeNull()
+
+    rerender(screen('gamma'))
+    fireEvent.click(await ui.findByRole('button', { name: /미연결 서비스/ }))
+    await ui.findByRole('button', { name: 'provider-gamma 연결' })
+    await act(async () => { finishBeta!(jsonResponse({ providers: [provider('late-provider-beta')] })) })
+    expect(ui.queryByRole('button', { name: 'provider-gamma 연결' })).not.toBeNull()
+    expect(container.textContent).not.toContain('late-provider-beta')
   })
 
-  it('(C-4) Keeper OAuth edge cases: configured Keeper fallback, current attempt status, and incomplete GitHub SSE', async () => {
+  it('(C-4) Keeper OAuth edge cases: current attempt status, and incomplete GitHub SSE', async () => {
     const popupMock = { closed: false, close: vi.fn(), location: { href: '' } }
     vi.spyOn(window, 'open').mockImplementation(() => popupMock as unknown as Window)
     let popupStatus: 'callback_admitted' | 'failed' = 'callback_admitted'
     let popupStatusReads = 0
 
-    // 1) Configured Keepers with unreadable groups can still appear in the picker.
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    // 1) A popup signal waits for the current attempt's terminal server response.
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
-      const relay = parseGraphqlRequest(url, init)
-      const operation = relay?.op ?? null
-      if (operation === 'RuntimeToolSeriesQuery') {
-        return jsonResponse(toolSeriesGqlBody(relay?.vars))
-      }
-      if (operation === 'ToolsTabDashboardToolsQuery') return jsonResponse(emptyDashboardToolsGql())
-      if (isKeepersRosterGqlUrl(url)) return jsonResponse(makeKeepersRosterGqlEnvelope({ keepers: [] }))
-      if (url.startsWith('/graphql?query=') && operation === 'DashboardShellGroupsQuery') {
-        return jsonResponse({
-          data: {
-            keeperGroups: {
-              __typename: 'KeeperGroupsSnapshot',
-              configuredKeeperNames: ['e-masc-the-leader', 'sangsu', 'code-reviewer-sister'],
-              groups: [
-                { name: 'core', keepers: ['e-masc-the-leader', 'sangsu'] },
-              ],
-            },
-          },
-        })
-      }
-      if (url.startsWith('/api/v1/keepers/oauth/attached-tools')) {
-        return jsonResponse({ keeper: 'e-masc-the-leader', providers: [] })
-      }
       if (url === '/api/v1/keepers/sangsu/oauth-login') {
         return jsonResponse({
           authorize_url: 'https://slack.com/oauth/v2/authorize?state=st-2',
@@ -1544,29 +1207,6 @@ describe('Layer 8 — Chat 3-Block Toggles & Zero-Manual Web OAuth', () => {
       return jsonResponse({})
     }) as typeof fetch
 
-    render(
-      html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
-      { container },
-    )
-    await flushUi(40)
-    const oauthTab = [...container.querySelectorAll('button')].find((b) =>
-      b.textContent?.includes('Keeper OAuth'),
-    ) as HTMLButtonElement
-    oauthTab.click()
-    // The selector renders once the roster read answers; a fixed flush lost
-    // that race about one run in three.
-    await vi.waitFor(() => {
-      const sel = container.querySelector('select[aria-label="OAuth 대상 Keeper"]') as HTMLSelectElement | null
-      expect(sel?.value).toBe('e-masc-the-leader')
-    })
-    const keeperSelect = container.querySelector('select[aria-label="OAuth 대상 Keeper"]') as HTMLSelectElement
-    expect([...keeperSelect.options].map((o) => o.value)).toEqual([
-      'e-masc-the-leader',
-      'sangsu',
-      'code-reviewer-sister',
-    ])
-
-    // 2) A popup signal waits for the current attempt's terminal server response.
     const popupStates: ActiveKeeperOAuthFlow[] = []
     let popupSettled: boolean | null = null
     const popupHandle = startKeeperOAuthPopupFlow({
@@ -1597,7 +1237,7 @@ describe('Layer 8 — Chat 3-Block Toggles & Zero-Manual Web OAuth', () => {
       popupHandle.cancel()
     }
 
-    // 3) GitHub SSE EOF without event: complete fails cleanly and does NOT chain /oauth-login
+    // 2) GitHub SSE EOF without event: complete fails cleanly and does NOT chain /oauth-login
     let attachCalled = false
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       if (String(input).includes('/oauth-login')) attachCalled = true

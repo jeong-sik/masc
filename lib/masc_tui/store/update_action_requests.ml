@@ -788,7 +788,23 @@ let entity_approve_or_assign ~now (m : Model.t) =
                   with
                   | Rbac.Denied reason -> rbac_denied_toast ~now reason m
                   | Rbac.Allowed ->
-                      restore_preset_on_second_press ~now ~name:p.name m)
+                      ( Model.with_toast ~now ~level:Model.Toast_info
+                          (Say.make
+                             ~ko:
+                               ("프리셋 복원 중 (자동 백업 _autosave): "
+                                ^ p.name)
+                             ~en:
+                               ("Restoring preset (autosaving _autosave): "
+                                ^ p.name))
+                          m
+                      , [
+                          Cmd.Http_post
+                            {
+                              epoch = m.epoch;
+                              req =
+                                Cmd.Post_preset_restore { name = p.name };
+                            };
+                        ] ))
               | None -> (m, [])
             else
               let keeper_default =

@@ -11,8 +11,7 @@
     wardrobe gift windows and shop receipts; personal memory and its
     retraction; Keeper interrupt, boot, pause, resume, shutdown and wake;
     unbinding an OAuth provider or a connector target
-    ([unbind_on_second_press] and [restore_preset_on_second_press] send their
-    POST on the second press); tools mode
+    ([unbind_on_second_press] sends its POST on the second press); tools mode
     and turn details; and the toasts that refuse an action. *)
 
 open Masc_tui_core
@@ -101,13 +100,6 @@ val dispatch_keeper_resume :
   now:Clock.Mono.t -> name:string -> Model.t -> Model.t * Cmd.t list
 
 val dispatch_keeper_shutdown :
-  now:Clock.Mono.t -> name:string -> Model.t -> Model.t * Cmd.t list
-
-val restore_preset :
-  now:Clock.Mono.t -> name:string -> Model.t -> Model.t * Cmd.t list
-(** Sends nothing while the server has not answered the last one. *)
-
-val restore_preset_on_second_press :
   now:Clock.Mono.t -> name:string -> Model.t -> Model.t * Cmd.t list
 
 val unbind_on_second_press :

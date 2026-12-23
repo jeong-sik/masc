@@ -1804,7 +1804,6 @@ let render_footer grid ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t)
           || Model.has_active_memory_reading model
           || Option.is_some model.knowledge.armed_vote
           || Option.is_some model.keeper_stop_armed
-          || Model.asks_to_restore_preset model
           || Option.is_some model.personal_keepers.delete_armed_conv_id
           || Option.is_some model.quit_armed_at
           || Option.is_some model.knowledge.pending_wiki_edit_slug

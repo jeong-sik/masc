@@ -132,41 +132,13 @@ let enum name name_of all =
   Schema.enum name ~values:(List.map (fun v -> Schema.enum_value (name_of v) ~value:v) all)
 ;;
 
-let job_lack () = enum "ModelJobLack" job_lack_name View.all_of_job_lack
-
 let source_name source = found_source_name (found_source source)
 let by_name by = connect_by_name (connect_by by)
 
-let req typ = Schema.non_null typ
-let all typ = req (Schema.list (req typ))
-let field name typ resolve = Schema.field name ~typ ~args:[] ~resolve:(fun _ v -> resolve v)
-
-let request_value () =
-  Schema.obj "ModelRequestValue"
-    ~fields:
-      [ field "key" (req Schema.string) fst
-      ; field "valueJson" (req Schema.string) (fun (_, value) ->
-          Yojson.Safe.to_string (Runtime_models_wire.request_value_to_yojson value))
-      ]
-;;
-
-let asked_fields ~request_value asks =
-  let asked name typ value = field name typ (fun source -> value (asks source)) in
-  [ asked "service" (req Schema.string) (fun (step : Runtime_schema.order_step) ->
-      Runtime_service.name step.service)
-  ; asked "model" (req Schema.string) (fun (step : Runtime_schema.order_step) -> step.model)
-  ; asked "effort" Schema.string (fun (step : Runtime_schema.order_step) ->
-      Option.map Effort.to_string step.effort)
-  ; asked "thinking" Schema.bool (fun (step : Runtime_schema.order_step) -> step.thinking)
-  ; asked
-      "ownAccounts"
-      (Schema.list (req Schema.string))
-      (fun (step : Runtime_schema.order_step) -> step.accounts)
-  ; asked "request" (all request_value) (fun (step : Runtime_schema.order_step) -> step.request)
-  ]
-;;
-
-let types ~standing ~failed_attempt ~request_value ~job_lack =
+let types ~standing ~failed_attempt =
+  let req typ = Schema.non_null typ in
+  let all typ = req (Schema.list (req typ)) in
+  let field name typ resolve = Schema.field name ~typ ~args:[] ~resolve:(fun _ v -> resolve v) in
   let string = Schema.string
   and int = Schema.int
   and float = Schema.float
@@ -177,6 +149,14 @@ let types ~standing ~failed_attempt ~request_value ~job_lack =
         [ field "step" (req int) (fun (at : View.position) -> at.step)
         ; field "account" (req string) (fun (at : View.position) -> at.account)
         ; field "runtimeId" (req string) (fun (at : View.position) -> at.runtime_id)
+        ]
+  in
+  let request_type =
+    Schema.obj "ModelRequestValue"
+      ~fields:
+        [ field "key" (req string) fst
+        ; field "valueJson" (req string) (fun (_, value) ->
+            Yojson.Safe.to_string (Runtime_models_wire.request_value_to_yojson value))
         ]
   in
   let call_type =
@@ -193,11 +173,19 @@ let types ~standing ~failed_attempt ~request_value ~job_lack =
   let step_type =
     Schema.obj "ModelStep"
       ~fields:
-        (asked_fields ~request_value (fun (step : View.step) -> step.asks)
-         @ [ field "window" int (fun (step : View.step) -> step.window)
-           ; field "calls" (all call_type) (fun (step : View.step) -> step.calls)
-           ; field "refusal" string (fun (step : View.step) -> step.refusal)
-           ])
+        [ field "service" (req string) (fun (step : View.step) ->
+            Runtime_service.name step.asks.service)
+        ; field "model" (req string) (fun (step : View.step) -> step.asks.model)
+        ; field "effort" string (fun (step : View.step) ->
+            Option.map Effort.to_string step.asks.effort)
+        ; field "thinking" bool (fun (step : View.step) -> step.asks.thinking)
+        ; field "ownAccounts" (Schema.list (req string)) (fun (step : View.step) ->
+            step.asks.accounts)
+        ; field "request" (all request_type) (fun (step : View.step) -> step.asks.request)
+        ; field "window" int (fun (step : View.step) -> step.window)
+        ; field "calls" (all call_type) (fun (step : View.step) -> step.calls)
+        ; field "refusal" string (fun (step : View.step) -> step.refusal)
+        ]
   in
   let order_type =
     Schema.obj "ModelOrder"
@@ -222,7 +210,10 @@ let types ~standing ~failed_attempt ~request_value ~job_lack =
         ; field "maxOutputTokens" int (fun (job : View.job) -> job.max_output_tokens)
         ; field "followsDefault" (req bool) (fun (job : View.job) -> job.follows_default)
         ; field "steps" (all step_type) (fun (job : View.job) -> job.steps)
-        ; field "lacks" job_lack (fun (job : View.job) -> job.lacks)
+        ; field
+            "lacks"
+            (enum "ModelJobLack" job_lack_name View.all_of_job_lack)
+            (fun (job : View.job) -> job.lacks)
         ; field "answersNow" position_type (fun (job : View.job) -> job.answers_now)
         ; field "resumesAt" float (fun (job : View.job) -> job.resumes_at)
         ]

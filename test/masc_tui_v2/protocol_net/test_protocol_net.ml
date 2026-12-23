@@ -10150,26 +10150,16 @@ let test_wave4_layer3_wire_codecs () =
                     "lanes": [{ "laneId": "verifier_exact" }]
                   },
                   "directory": "/tmp/.masc/presets/baseline",
-                  "savedSettings": { "status": "DIFFERS", "reason": null },
-                  "jobsBackToDefault": [
-                    { "job": "librarian_exact", "onNow": false, "lacks": null },
-                    { "job": "verifier_exact", "onNow": true, "lacks": "ABLE_ACCOUNT" }
-                  ],
+                  "savedSettings": { "status": "MATCHES", "reason": null },
                   "defaultPrompts": { "status": "MATCHES", "changes": [] }
                 }
               }
             }|}))
   in
-  Alcotest.(check string) "preset detail saved_settings" "differs"
+  Alcotest.(check string) "preset detail saved_settings" "matches"
     pdet.saved_settings_status;
   Alcotest.(check (list string)) "preset detail lane_ids" [ "verifier_exact" ]
     pdet.lane_ids;
-  Alcotest.(check bool) "a job a restore turns on again and one it stops" true
-    (pdet.jobs_back_to_default
-    = Some
-        [ { Wire_runtime.job = "librarian_exact"; on_now = false; lacks = None }
-        ; { job = "verifier_exact"; on_now = true; lacks = Some Lacks_able_account }
-        ]);
   let prep =
     expect_ok "decode_preset_restore_report"
       (Wire_runtime.decode_preset_restore_report
@@ -10180,20 +10170,15 @@ let test_wave4_layer3_wire_codecs () =
                 "restored": "baseline",
                 "autosave": "_autosave",
                 "prompt_overrides": { "applied": ["a"], "skipped": [] },
-                "instructions": {
-                  "applied": ["alpha"],
-                  "skipped": [{ "key": "beta", "reason": "no keeper TOML" }]
-                },
-                "runtime": { "status": "committed", "comments_lost": true }
+                "instructions": { "applied": ["alpha"], "skipped": [] },
+                "runtime": { "status": "committed" },
+                "skipped_lanes": [],
+                "skipped_assignments": []
               }
             }|}))
   in
-  Alcotest.(check bool) "preset restore says that comments went" true
-    (prep.runtime_outcome
-    = Wire_runtime.Preset_runtime_committed { comments_lost = true });
-  Alcotest.(check (list (pair string string))) "and what it skipped"
-    [ ("beta", "no keeper TOML") ]
-    prep.skipped;
+  Alcotest.(check string) "preset restore runtime_status" "committed"
+    prep.runtime_status;
   (* 6. Runtime params *)
   let params =
     expect_ok "decode_runtime_params"

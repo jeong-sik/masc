@@ -1,22 +1,22 @@
 // @vitest-environment jsdom
 import { html } from '../../lib/html'
-import { render } from '@testing-library/react'
+import { fireEvent, render } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { authSession, resetAuthStateForTests } from '../../core'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { SETTINGS_ITEMS } from '../../api/settings-transfer'
 import { SettingsExportPanel } from './settings-export-panel'
+import { readMoveFile } from './settings-move-file'
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
 }
 
-const TICKED = ['groups', 'keepers', 'patches']
+const PASSPHRASE = 'correct horse battery'
+const SEALED = { kind: 'masc.settings_secrets', sealed: 'fixture' }
 
 const itemRow = (item: string) => ({
   item,
-  selected_by_default: TICKED.includes(item),
-  round: item === 'schedules' ? 'after_keepers_start' : 'first',
   documents: item === 'patches' ? null : 3,
   error: item === 'patches' ? 'patches broken.toml does not read' : null,
 })
@@ -28,11 +28,12 @@ const bundle = {
   left_out: [{ path: 'keepers/someone.toml', reason: 'persons_own' }],
 }
 
-describe('Settings: the file that moves settings to another server', () => {
+describe('Settings: the one file that moves to another server', () => {
   let container: HTMLDivElement
   let originalFetch: typeof globalThis.fetch
-  let exported: unknown[]
+  let sent: { path: string; body: unknown }[]
   let answer: () => Response
+  let downloaded: Blob[]
 
   beforeEach(() => {
     originalFetch = globalThis.fetch
@@ -40,7 +41,13 @@ describe('Settings: the file that moves settings to another server', () => {
     authSession.value = makeSignedInSession({ role: 'admin' })
     container = document.createElement('div')
     document.body.appendChild(container)
-    exported = []
+    sent = []
+    downloaded = []
+    vi.stubGlobal('URL', Object.assign(URL, {
+      createObjectURL: (blob: Blob) => { downloaded.push(blob); return 'blob:fixture' },
+      revokeObjectURL: () => {},
+    }))
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
     answer = () => jsonResponse({
       ok: true,
       bundle,
@@ -48,12 +55,14 @@ describe('Settings: the file that moves settings to another server', () => {
       lock_warnings: [],
     })
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      if (String(input) === '/api/v1/settings/transfer/items') {
-        return jsonResponse({ ok: true, items: SETTINGS_ITEMS.map(itemRow) })
-      }
-      if (String(input) === '/api/v1/settings/transfer/export') {
-        exported.push(JSON.parse(String(init?.body)))
-        return answer()
+      const path = String(input).replace('/api/v1/settings/transfer/', '')
+      if (path === 'items') return jsonResponse({ ok: true, items: SETTINGS_ITEMS.map(itemRow) })
+      sent.push({ path, body: JSON.parse(String(init?.body)) })
+      if (path === 'export') return answer()
+      if (path === 'secrets/export') {
+        return jsonResponse({
+          ok: true, file: SEALED, names: ['alpha: TOKEN'], left_out: [{ name: 'gone', reason: 'it belongs to no Keeper' }],
+        })
       }
       return jsonResponse({ error: 'unexpected' }, 404)
     }) as typeof fetch
@@ -63,47 +72,80 @@ describe('Settings: the file that moves settings to another server', () => {
     render(null, { container })
     container.remove()
     globalThis.fetch = originalFetch
+    vi.unstubAllGlobals()
     vi.restoreAllMocks()
   })
 
   const box = (item: string) => container.querySelector<HTMLInputElement>(`input[data-item="${item}"]`)!
   const make = () => container.querySelector<HTMLButtonElement>('[data-testid="settings-export-make"]')!
 
+  const type = (testId: string, value: string) =>
+    fireEvent.input(container.querySelector<HTMLInputElement>(`[data-testid="${testId}"]`)!, { target: { value } })
+
   const open = async () => {
     render(html`<${SettingsExportPanel} />`, { container })
     await vi.waitFor(() => expect(box('groups')).not.toBeNull())
   }
 
-  it('starts from the ticked items, sends the choice, and names secrets before the download', async () => {
+  const seal = async () => {
+    type('settings-export-passphrase', PASSPHRASE)
+    type('settings-export-passphrase-again', PASSPHRASE)
+    await vi.waitFor(() => expect(make().disabled).toBe(false))
+  }
+
+  it('starts with everything ticked and downloads settings and secrets as one file', async () => {
     await open()
-    expect(box('groups').checked).toBe(true)
-    expect(box('schedules').checked).toBe(false)
+    const boxes = [...container.querySelectorAll<HTMLInputElement>('input[data-item]')]
+    expect(boxes.filter((input) => !input.checked).map((input) => input.dataset.item)).toEqual(['patches'])
     // An item that does not read cannot go, and says why.
-    expect(box('patches').checked).toBe(false)
     expect(box('patches').disabled).toBe(true)
     expect(container.textContent).toContain('patches broken.toml does not read')
 
-    box('groups').click()
-    box('schedules').click()
-    await vi.waitFor(() => expect(box('schedules').checked).toBe(true))
+    // Before the file is made: the passphrase does not cover the settings.
+    expect(container.querySelector('[data-testid="settings-export-open-part"]')?.textContent)
+      .toContain('암호는 비밀값 부분만 묶습니다. 설정 부분은')
+
+    type('settings-export-passphrase', PASSPHRASE)
+    type('settings-export-passphrase-again', 'something else')
+    await vi.waitFor(() => expect(container.textContent).toContain('두 암호가 다릅니다.'))
+    expect(make().disabled).toBe(true)
+    await seal()
     make().click()
     await vi.waitFor(() => expect(container.querySelector('[data-testid="settings-export-made"]')).not.toBeNull())
-    expect(exported).toEqual([{ items: ['keepers', 'schedules'] }])
-    expect(container.textContent).toContain('runtime.toml 의 fixture 키')
+    expect(sent).toEqual([
+      { path: 'export', body: { items: SETTINGS_ITEMS.filter((item) => item !== 'patches') } },
+      {
+        path: 'secrets/export',
+        body: { groups: ['keeper_values', 'provider_keys', 'connector_tokens'], passphrase: PASSPHRASE },
+      },
+    ])
+    expect(downloaded).toHaveLength(1)
+    expect(readMoveFile(await downloaded[0]!.text())).toEqual({ settings: bundle, secrets: SEALED })
+    const openSecrets = [...container.querySelectorAll('details')].find((one) => one.textContent?.includes('runtime.toml 의 fixture 키'))
+    expect(openSecrets?.open).toBe(true)
     expect(container.textContent).toContain('keepers/someone.toml')
+    expect(container.textContent).toContain('gone')
+  })
 
-    // Another choice makes the finished file old.
-    box('groups').click()
-    await vi.waitFor(() => expect(make()).not.toBeNull())
-    expect(container.querySelector('[data-testid="settings-export-made"]')).toBeNull()
+  it('asks for no passphrase when no secret goes', async () => {
+    await open()
+    box('keeper_values').click()
+    box('provider_keys').click()
+    box('connector_tokens').click()
+    await vi.waitFor(() => expect(container.querySelector('[data-testid="settings-export-passphrase"]')).toBeNull())
+    make().click()
+    await vi.waitFor(() => expect(downloaded).toHaveLength(1))
+    expect(sent.map(({ path }) => path)).toEqual(['export'])
+    expect(readMoveFile(await downloaded[0]!.text())).toEqual({ settings: bundle, secrets: undefined })
   })
 
   it('shows why the server refused the file', async () => {
     answer = () => jsonResponse({ ok: false, error: 'keepers broken.toml does not read' }, 422)
     await open()
+    await seal()
     make().click()
     await vi.waitFor(() => expect(container.querySelector('[role="alert"]')).not.toBeNull())
-    expect(container.querySelector('[data-testid="settings-export-download"]')).toBeNull()
+    expect(downloaded).toEqual([])
     expect(make().disabled).toBe(false)
   })
 })

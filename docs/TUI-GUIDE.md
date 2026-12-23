@@ -571,9 +571,8 @@ Six 1st-class sub-tabs (`[` / `]`, and Left Navigation Sidebar `b`):
      (GraphQL `Query.gateToolEvents`), and per-keeper waiting inventory
      (GraphQL `Query.keeperWaitingInventory`).
    - **Prompts & Presets**: 4-section manager (`< / >`) for system
-     **Prompts** (`e` override, `x` reset), **Presets** (`n` create, `x`
-     delete, `a` opens the detail and asks, a second `a` there restores),
-     **Runtime Params** (`e` set, `x` clear; the list is
+     **Prompts** (`e` override, `x` reset), **Presets** (`n` create, `a`
+     restore, `x` delete), **Runtime Params** (`e` set, `x` clear; the list is
      GraphQL `Query.runtimeParams`), and live
      **Async Requests** (GraphQL `Query.asyncRequests`).
 5. **Connectors**: dedicated 3-pane screen (`Tab` switches panes). Left top:

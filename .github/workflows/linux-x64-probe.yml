@@ -68,7 +68,6 @@ jobs:
           cp _build/default/bin/main_eio.exe build/bin/main_eio.exe
 
       # A TUI that does not compile yet must not hold up the dashboard tasks.
-      # The Models screen of the TUI is not in this commit.
       - name: Build the TUI
         if: false
         continue-on-error: true

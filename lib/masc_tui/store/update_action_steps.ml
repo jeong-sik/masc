@@ -952,63 +952,6 @@ let unbind_on_second_press ~now ~target ~ask ~sent ~req (m : Model.t) =
         { m with unbind_armed = Some (target, now) }
     , [] )
 
-(* The server keeps one state from before a restore. A second restore sent while
-   the first is still at work would leave nothing of the state from before both. *)
-let restore_preset ~now ~name (m : Model.t) =
-  match Runtime_store.restore_out m.runtime with
-  | Some out ->
-      ( Model.with_toast ~now ~level:Model.Toast_warning
-          (Say.make
-             ~ko:("앞의 복원이 아직 끝나지 않았습니다: " ^ out)
-             ~en:("The last restore is not done yet: " ^ out))
-          m
-      , [] )
-  | None ->
-      let runtime =
-        { m.runtime with
-          preset_restore = Some (name, Runtime_store.Restore_sent) }
-      in
-      ( Model.with_toast ~now ~level:Model.Toast_info
-          (Say.make
-             ~ko:("프리셋 복원 중 (자동 백업 _autosave): " ^ name)
-             ~en:("Restoring preset (autosaving _autosave): " ^ name))
-          { m with runtime }
-      , [
-          Cmd.Http_post
-            { epoch = m.epoch; req = Cmd.Post_preset_restore { name } };
-        ] )
-
-(* [a] restores a preset. The first press opens its detail, which says what a
-   restore does and asks. The request goes out on a second press there, once the
-   detail is read. *)
-let restore_preset_on_second_press ~now ~name (m : Model.t) =
-  let on_top preset_restore =
-    { m.runtime with preset_restore; detail_scroll_offset = 0 }
-  in
-  if
-    Option.is_some (Runtime_store.restore_out m.runtime)
-    || Model.asks_to_restore_preset m
-       && Option.is_some (Runtime_store.preset_detail_for ~name m.runtime)
-  then restore_preset ~now ~name { m with runtime = on_top m.runtime.preset_restore }
-  else
-    let opened =
-      { m with
-        nav = { m.nav with pane_index = 1; sidebar_focused = false };
-        runtime = on_top (Some (name, Runtime_store.Restore_asked));
-      }
-    in
-    if Model.asks_to_restore_preset opened then
-      ( opened
-      , [ Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_preset_show { name } } ]
-      )
-    else
-      ( Model.with_toast ~now ~level:Model.Toast_warning
-          (Say.make
-             ~ko:"상세를 띄울 자리가 없습니다. 창을 넓혀 주세요"
-             ~en:"There is no room for the detail. Widen the window")
-          m
-      , [] )
-
 let dispatch_keeper_smart_wake ~now ~name (m : Model.t) =
   match Fleet_store.find_keeper ~name m.fleet with
   | Some k when k.paused -> dispatch_keeper_resume ~now ~name m

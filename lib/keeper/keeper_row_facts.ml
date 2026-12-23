@@ -148,3 +148,39 @@ let belongs_to_trace ~trace_id:expected = function
      | None -> not (List.mem_assoc "trace_id" fields))
   | _ -> false
 ;;
+
+type reference_turn =
+  | During of { number : int; started_at : float }
+  | After of { number : int; ended_at : float }
+
+let belongs_to_turn ~trace_id:expected ~reference ~number_key ~observed_at row =
+  let by_time () =
+    match reference with
+    | None -> true
+    | Some turn ->
+      let boundary = match turn with
+        | During { started_at; _ } -> started_at
+        | After { ended_at; _ } -> ended_at
+      in
+      Option.exists (fun at -> Float.is_finite at && at >= boundary) (observed_at row)
+  in
+  belongs_to_trace ~trace_id:expected row &&
+  match turn_number number_key row with
+  | Some n ->
+    let matches =
+      match reference with
+      | Some (During { number; _ }) -> n = number
+      | Some (After { number; _ }) -> n >= number
+      | None -> true
+    in
+    matches && (Option.is_some (trace_id row) || by_time ())
+  | None ->
+    (* [unique_member] rejects a repeated key even when its copies agree. *)
+    let unnumbered =
+      match row with
+      | `Assoc fields ->
+        not (List.mem_assoc number_key fields) || unique_member number_key row = Some `Null
+      | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null | `String _ -> false
+    in
+    unnumbered && by_time ()
+;;

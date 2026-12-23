@@ -140,8 +140,7 @@ the campaign its `campaign` names.
 A refused action that never reached a write returns `failed_before_effect`.
 If an append or sync failed, `outcome_unknown` means that the log may already
 contain the turn. Read the table and its exported log before deciding whether
-to act again. The worker loads `act-receipts.json`, generated from the same
-extracted decision as native workers by `test/emit_trpg_act_receipts.ml`.
+to act again.
 The host already retains the action ID. When space is tight, the worker may
 omit its copy of that ID and the detailed error to keep the observation.
 If reading the table again fails or the new view cannot fit, the receipt
@@ -165,7 +164,8 @@ tracks, the party with its hit points and what it carries, the scene being
 played with each choice and what it rolls, gains and costs, the choice each
 seat took and its dice, the round before, the epilogue, and what the table
 waits for. The
-package lays out every line (`screen.py`), and the worker tells the page how:
+package lays out every line (`lib/trpg_table/trpg_screen.ml`), and the worker
+tells the page how:
 how many columns a line has, which letters take two of them, and which
 letters are a rule or a bar of hit points, which the page draws its own way.
 The page puts each letter on the column the package counted for it, so a line
@@ -232,7 +232,7 @@ is when the page lists the campaigns again. The worker is the log's only writer,
 checks two things only: the file is shorter than it was, or the last line it
 read is no longer where it was. A rewrite that keeps the length and that
 line in place goes unnoticed by the screen and by the table alike, which
-read the log the same way (`records.py`). The stream names the edition when
+read the log the same way (`lib/addon_records`). The stream names the edition when
 it connects and whenever it changes, and the page drops the frames it holds
 of another one. A page that was showing a replay keeps its place if the new
 edition reaches it; otherwise it goes live.
@@ -390,28 +390,25 @@ the dice of a check.
 
 ## Install and wiring
 
-`scripts/install-trpg-table.py` publishes the package into a workspace and
-writes its declaration. It prints the plan and writes nothing until
-`--write`:
+The masc server carries this package. Copy
+[the example declaration](../../docs/examples/lane-addons/trpg-table.toml) to
+`<workspace>/.masc/config/lane-addons/`, then write the package:
 
 ```sh
-python3 scripts/install-trpg-table.py --base-path <workspace> --write
+masc carried-addon-setup --base-path <workspace> --declared
 ```
 
-- The package is published as it is in the repository, under
-  `<workspace>/.masc/packages/trpg-table/<digest>/`, with the shared modules
-  its worker imports beside it.
-- The worker runs as a host process. The package directory is the worker and
-  its log is a plain file in the state directory the host names. The
-  declaration carries `operator_authority = true`, which a host process needs.
-- Without `--player` no patch is written: the preset's cables are the wiring.
-  A player on the rack needs neither the Skill nor instructions of its own,
-  because its group carries them. With `--player <keeper>` the installer
-  writes a cable from `scene` to that Keeper's inbox instead, for a workspace
-  that wires nothing on the rack. Such a player has no group to learn from.
-  Each `--player` is a Keeper with a declaration under `config/keepers/`. A
-  player has no schedule of its own: a cable wakes it when a scene is
-  narrated. So it is created on demand and selects this package's Skill:
+- The worker is `masc-addon-worker trpg-table`, which every install puts
+  beside masc. It runs as a host process and carries this folder's rulesets,
+  prompts and page in its own bytes. A changed file takes effect with a new
+  build.
+- The declaration carries `operator_authority = true`, which a host process
+  needs. Its log is a plain file in the state directory the host names.
+- The preset's cables are the wiring. A player on the rack needs neither the
+  Skill nor instructions of its own, because its group carries them.
+- A player outside the preset's groups is woken by a cable from `scene` to its
+  inbox, drawn on the Patchbay. It has no schedule and no group to learn from,
+  so it is created on demand and selects this package's Skill:
 
   ```sh
   masc keeper-create --base-path <workspace> --name <keeper> --activation-mode on_demand \
@@ -422,24 +419,10 @@ python3 scripts/install-trpg-table.py --base-path <workspace> --write
   The command goes through the running server. `--sandbox-profile` is `docker`,
   `microvm` or `remote_ssh`: the first two need `--sandbox-image`, `remote_ssh`
   needs `--remote-endpoint`, and `microvm` on Linux needs `--microvm-backend`.
-  `--network-mode` is `none`, `inherit` or `policy`. When a player has no
-  declaration, the plan names the same command with the workspace filled in.
-- The plan lists what `--write` would refuse. `--write` writes nothing when
-  anything is refused.
-- `--update-existing` moves a declaration this installer wrote to the current
-  package revision. A declaration someone edited by hand is refused, and so
-  is `--run-id` when the declaration already names another.
-- `config/keepers`, `config/patches` and `config/lane-addons` are read under
-  one config root: `<workspace>/.masc/config`, or what `--config-dir` names.
-- The worker needs Python 3.11 or later, from the `python3` on the server's
-  `PATH`.
-- The manifest is refused unless it runs as a host process that keeps state:
-  no `image`, one `{state_dir}` argument, and only `max_reply_bytes` under
-  `[resources]`.
+  `--network-mode` is `none`, `inherit` or `policy`.
 
-Bind the models of the narration and of the pictures next to the
-installation's declaration. The plan ends with these tables; the installer
-does not edit `runtime.toml`. The same model may do both:
+Bind the models of the narration and of the pictures in `runtime.toml`. The
+same model may do both:
 
 ```toml
 [runtime.addon_exact_lanes.trpg-table.narrate]
@@ -456,9 +439,9 @@ it answers spends most of the share on thinking: measured, each picture it
 answered took 8,570 to 13,964 tokens, and one in ten ran out at 16384 before
 answering.
 
-The declaration the installer writes runs two model outputs at once
+The example declaration runs two model outputs at once
 (`max_exact_in_flight = 2`), so a picture never holds the next narration
-back. `--update-existing` adds that line to a declaration written before it.
+back.
 
 ## Pictures
 
@@ -468,11 +451,10 @@ then written with a `picture_requested`, and the worker lists the oldest open
 picture beside the narration as the `draw` exact output.
 
 - The model reads the premise, the theme and that scene's text, and answers
-  with shapes on a grid 160 wide and 90 high (`pictures.py`, `prompts/draw.md`).
-  `schemas/draw.json` is `pictures.SCHEMA` written out; the worker refuses to
-  start when they differ.
-- The host checks the shapes, kinds, counts and ranges. The worker checks the
-  rest: a colour written `#rrggbb`, a point's y inside the grid, a rectangle
+  with shapes on a grid 160 wide and 90 high (`lib/trpg_table/trpg_picture.ml`,
+  `prompts/draw.md`).
+- The host checks the shapes, kinds, counts and ranges by `schemas/draw.json`.
+  The worker checks the rest: a colour written `#rrggbb`, a point's y inside the grid, a rectangle
   that ends inside the grid. A picture request sets `"unconfigured": "refuse"`,
   so when the `draw` lane is unconfigured, turned off, or has no admitted
   slots in `runtime.toml`, the host immediately refuses it as `not_allowed`

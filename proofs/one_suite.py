@@ -74,7 +74,7 @@ def compile_all() -> bool:
     failed = 0
     while True:
         began = time.monotonic()
-        done = run("rocq", "compile", "-q", "-w", "+deprecated", "-Q", ".", "MascTrpgScreen", NAME)
+        done = run("rocq", "compile", "-q", "-w", "+deprecated", "-Q", ".", "MascTrpgCampaigns", NAME)
         if done.returncode == 0:
             say(done.stdout.strip())
             say(f"== compiled in {time.monotonic() - began:.0f}s, {failed} proofs cut")
@@ -123,25 +123,25 @@ def main() -> int:
     proved = compile_all()
     if not (STAGE / "TrpgCampaignsLaws.vo").exists():
         return 1
-    timed = run("rocq", "compile", "-time", "-q", "-w", "+deprecated", "-Q", ".", "MascTrpgScreen", NAME)
+    timed = run("rocq", "compile", "-time", "-q", "-w", "+deprecated", "-Q", ".", "MascTrpgCampaigns", NAME)
     text = (STAGE / NAME).read_bytes()
     spent = [(float(m[3]), int(m[1]), int(m[2])) for m in re.finditer(r"Chars (\d+) - (\d+) \[.*?\] ([\d.]+) secs", timed.stdout)]
     for seconds, a, b in sorted(spent, reverse=True)[:14]:
         say(f"-- {seconds:.1f}s line {text[:a].count(10) + 1}: " + " ".join(text[a:b].decode().split())[:90])
-    listed = (STAGE / "Assumptions.v").read_text().split("From MascTrpgScreen Require Import Composition.")[0]
+    listed = (STAGE / "Assumptions.v").read_text().split("From MascTrpgCampaigns Require Import Composition.")[0]
     (STAGE / "Listed.v").write_text(listed)
-    done = run("rocq", "compile", "-q", "-w", "+deprecated", "-Q", ".", "MascTrpgScreen", "Listed.v")
+    done = run("rocq", "compile", "-q", "-w", "+deprecated", "-Q", ".", "MascTrpgCampaigns", "Listed.v")
     say(f"== assumptions: exit {done.returncode}, closed {done.stdout.count('Closed under the global context')}")
     if done.returncode or "Axioms:" in done.stdout:
         say((done.stdout + done.stderr)[-3000:])
-    done = run("rocq", "compile", "-q", "-w", "+deprecated", "-Q", ".", "MascTrpgScreen", "Extract.v")
+    done = run("rocq", "compile", "-q", "-w", "+deprecated", "-Q", ".", "MascTrpgCampaigns", "Extract.v")
     say(f"== extraction: exit {done.returncode}\n{done.stdout[-3000:]}\n{done.stderr[-3000:]}")
     if done.returncode:
         return 1
-    for name in ("trpg_screen_laws.ml", "trpg_screen_laws.mli"):
+    for name in ("trpg_campaigns_laws.ml", "trpg_campaigns_laws.mli"):
         shutil.copy(STAGE / name, OUT / name)
-    say("== Obj.magic: " + str((STAGE / "trpg_screen_laws.ml").read_text().count("Obj.magic")))
-    for name in ("trpg_screen_laws.mli", "trpg_screen_laws.ml"):
+    say("== Obj.magic: " + str((STAGE / "trpg_campaigns_laws.ml").read_text().count("Obj.magic")))
+    for name in ("trpg_campaigns_laws.mli", "trpg_campaigns_laws.ml"):
         done = run("ocamlopt", "-w", "+4+32+69", "-w", "+33+37", "-warn-error", "+a", "-c", name)
         say(f"== ocamlopt {name}: exit {done.returncode}\n{done.stderr[-4000:]}")
     return 0 if proved else 1

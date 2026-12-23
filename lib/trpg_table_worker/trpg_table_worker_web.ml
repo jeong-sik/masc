@@ -160,6 +160,8 @@ let written (site : Site.t) frames = function
                               "listed", `Int listed ]) ]
   | Laws.List_changed listed -> [ event "list" (`Assoc [ "listed", `Int listed ]) ]
   | Laws.Frames (first, last) ->
+    (* Of the very lines that [served] counted: nothing runs in between, and
+       they were folded once when they were read, so no frame is missing. *)
     (match Frames.page frames ~campaign:None ~after:(first - 1) ~most:(last - first + 1) with
      | Ok page -> List.mapi (fun at frame -> event ~seq:(first + at) "frame" frame) page.shown
      | Error (Frames.Unreadable _ | Frames.No_campaign _) -> [])

@@ -7,7 +7,7 @@
 (test
  (name test_browser_ego_input_release)
  (modules test_browser_ego_input_release)
- (libraries masc alcotest))
+ (libraries masc masc.browser_input_laws alcotest yojson))
 
 (rule
  (alias runtest-test_browser_ego_target)

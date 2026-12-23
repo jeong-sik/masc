@@ -245,6 +245,29 @@ let test_every_registered_schema_has_catalog_permission () =
     missing
 ;;
 
+(* A module publishes the flags of its tools when it starts, and it is linked
+   here only when something names it. *)
+let _ = Tool_control.dispatch
+let _ = Mcp_tool_runtime.dispatch
+
+let test_registration_keeps_the_catalog_policy () =
+  init ();
+  List.iter
+    (fun name ->
+       let row = List.assoc name Tool_catalog.explicit_metadata in
+       let registered =
+         Tool_catalog.registered_metadata name
+         |> expect_some ~label:(name ^ " Tool_catalog metadata")
+       in
+       Alcotest.(check (option bool)) (name ^ " reads only") (Some true) row.readonly;
+       Alcotest.(check (option bool)) (name ^ " read-only flag") row.readonly
+         registered.readonly;
+       Alcotest.(check (option bool)) (name ^ " MCP context flag")
+         row.mcp_context_required registered.mcp_context_required)
+    [ "masc_config"; "masc_get_metrics"; "masc_ask_status"; "masc_pause_status"
+    ; "masc_agent_timeline" ]
+;;
+
 let test_browser_actions_have_mutating_dispatch_authority () =
   init ();
   List.iter (fun name ->
@@ -409,6 +432,8 @@ let () =
             "every registered schema has catalog permission"
             `Quick
             test_every_registered_schema_has_catalog_permission
+        ; Alcotest.test_case "registration keeps the catalog policy" `Quick
+            test_registration_keeps_the_catalog_policy
         ; test_case
             "BrowserAct has mutating dispatch authority"
             `Quick

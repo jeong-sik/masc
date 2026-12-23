@@ -89,6 +89,7 @@ export const modelsScreenQueryNode = graphql`
             observedAt
           }
           maxConcurrent
+          listsModels
         }
         offers {
           model

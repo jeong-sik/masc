@@ -1,6 +1,7 @@
 /** One step while a person is choosing it, and how it is drawn before the server has answered for it. */
 
 import type { Change } from './changes'
+import type { ListedModel } from './connect/listed-models'
 import {
   accountsFor,
   everyStep,
@@ -30,6 +31,8 @@ type Said = { readonly [Key in keyof Described]: NonNullable<Described[Key]> }
 export interface ModelRef {
   readonly service: string
   readonly model: string
+  /** What an account said of the model when it was asked for its list. It goes for one that the settings do not have. */
+  readonly listed?: ListedModel | null
 }
 
 export interface StepDraft extends ModelRef {
@@ -43,7 +46,10 @@ export interface StepDraft extends ModelRef {
   readonly described: Described | null
 }
 
-const toSay = (offer: ModelOffer | undefined): Described | null => (typeof offer?.window === 'number' ? null : { window: null, tools: null })
+function toSay(offer: ModelOffer | undefined, listed: ListedModel | null = null): Described | null {
+  if (typeof offer?.window === 'number') return null
+  return { window: listed?.window ?? null, tools: listed?.takesTools ?? null }
+}
 
 export function draftOf(settings: ModelSettings, step: ModelStep): StepDraft {
   return {
@@ -60,9 +66,9 @@ export function draftOf(settings: ModelSettings, step: ModelStep): StepDraft {
 /** What is known of how hard a model can think. `efforts` is empty for one that takes none, and `null` when nobody has named them. */
 export type Thinks = Pick<ModelOffer, 'efforts' | 'thinkingSwitch'>
 
-/** Of a name its service does not list, the service says what goes for such names. */
-export const howItThinks = (settings: ModelSettings, service: string, model: string): Thinks =>
-  offerOf(settings, service, model) ?? { efforts: serviceNamed(settings, service)?.unknownModelEfforts, thinkingSwitch: false }
+/** Of a name nobody has listed, its service says what goes for such names. */
+export const howItThinks = (settings: ModelSettings, { service, model, listed }: ModelRef): Thinks =>
+  offerOf(settings, service, model) ?? listed ?? { efforts: serviceNamed(settings, service)?.unknownModelEfforts, thinkingSwitch: false }
 
 /** Whether a model takes an effort. One nobody has named the efforts of is not refused here, and no effort at all is how a switch is off. */
 export function takesEffort({ efforts, thinkingSwitch }: Thinks, effort: string): boolean {
@@ -74,17 +80,19 @@ export function takesEffort({ efforts, thinkingSwitch }: Thinks, effort: string)
  * it. The accounts and the request values are of a service, and stay while the
  * new model is called through the same one.
  */
-export function withModel(settings: ModelSettings, before: StepDraft | null, service: string, model: string): StepDraft {
-  const offer = offerOf(settings, service, model)
+export function withModel(settings: ModelSettings, before: StepDraft | null, ref: ModelRef): StepDraft {
+  const { service, model, listed = null } = ref
+  const thinks = howItThinks(settings, ref)
   const isSameService = before?.service === service
   return {
     service,
     model,
-    effort: before !== null && before.effort !== null && takesEffort(howItThinks(settings, service, model), before.effort) ? before.effort : null,
-    thinking: offer?.thinkingSwitch ? before?.thinking ?? null : null,
+    listed,
+    effort: before !== null && before.effort !== null && takesEffort(thinks, before.effort) ? before.effort : null,
+    thinking: thinks.thinkingSwitch ? before?.thinking ?? null : null,
     accounts: isSameService ? before.accounts : null,
     request: isSameService ? before.request : [],
-    described: toSay(offer),
+    described: toSay(offerOf(settings, service, model), listed),
   }
 }
 
@@ -107,13 +115,14 @@ export function isDescribedByHand(offer: ModelOffer | undefined): boolean {
 
 /**
  * Whether the model uses tools, or `null` when the person has to say. An
- * official client brings its own, a service that lists the model has said it,
- * and no Keeper can do without them.
+ * official client brings its own, a service or an account that lists the model
+ * has said it, and no Keeper can do without them.
  */
 export function usesTools(settings: ModelSettings, draft: StepDraft, uses: readonly StepUse[]): boolean | null {
   if (serviceNamed(settings, draft.service)?.kind !== 'API') return true
   const offer = offerOf(settings, draft.service, draft.model)
   if (offer && !offer.described) return offer.takesTools
+  if (!offer && typeof draft.listed?.takesTools === 'boolean') return draft.listed.takesTools
   return uses.includes('order') || callersOf(settings, draft.service, draft.model).some(({ kind }) => kind === 'order') ? true : null
 }
 
@@ -134,7 +143,7 @@ export const withDraft = (drafts: readonly StepDraft[], at: number, next: StepDr
 
 /** Adds a model at the end. One that is there already has been described there. */
 export function withAdded(settings: ModelSettings, drafts: readonly StepDraft[], ref: ModelRef): readonly StepDraft[] {
-  const added = withModel(settings, null, ref.service, ref.model)
+  const added = withModel(settings, null, ref)
   const same = drafts.find(callsOf(ref))
   return [...drafts, same ? { ...added, described: same.described } : added]
 }
@@ -171,8 +180,9 @@ export function describeChanges(before: ModelSettings, steps: readonly ModelStep
     const isApi = serviceNamed(before, service)?.kind === 'API'
     const offer = offerOf(before, service, model)
     const had = new Set(everyStep(before).filter((step) => callsOf(draft)(step) && !step.refusal).map((step) => step.effort ?? null))
-    const isNewEffort = isApi && !howItThinks(before, service, model).efforts && calls.some((step) => typeof step.effort === 'string' && !had.has(step.effort))
+    const isNewEffort = isApi && !howItThinks(before, draft).efforts && calls.some((step) => typeof step.effort === 'string' && !had.has(step.effort))
     const said = saidOf(draft)
+    const readsImages = offer ? null : draft.listed?.takesImages
     if (!said && !isNewEffort) return []
     return [{
       change: 'describe_model',
@@ -181,14 +191,15 @@ export function describeChanges(before: ModelSettings, steps: readonly ModelStep
       max_context: said?.window ?? (offer?.described ? offer.window ?? null : null),
       ...(isApi && { tools_support: said?.tools ?? offer?.takesTools ?? true }),
       ...(isNewEffort && { efforts: ALL_EFFORTS }),
+      ...(isApi && typeof readsImages === 'boolean' && { images_support: readsImages }),
     }]
   })
 }
 
-function withOffer(service: ModelService, model: string, { window, tools }: Said): ModelService {
+function withOffer(service: ModelService, { model, listed }: ModelRef, { window, tools }: Said): ModelService {
   const known = service.offers.find((offer) => offer.model === model)
   const offer: ModelOffer = {
-    ...(known ?? { model, efforts: service.unknownModelEfforts, thinkingSwitch: false, takesImages: null, makesImages: null }),
+    ...(known ?? { model, efforts: service.unknownModelEfforts, thinkingSwitch: false, takesImages: null, ...listed, makesImages: null }),
     window,
     takesTools: tools,
     described: true,
@@ -205,7 +216,7 @@ export function drawDescribed(settings: ModelSettings, drafts: readonly StepDraf
     const said = saidOf(draft)
     return said === null ? drawn : {
       ...drawn,
-      services: drawn.services.map((service) => (service.name === draft.service ? withOffer(service, draft.model, said) : service)),
+      services: drawn.services.map((service) => (service.name === draft.service ? withOffer(service, draft, said) : service)),
     }
   }, settings)
 }

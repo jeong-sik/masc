@@ -41,7 +41,7 @@ export function replaceModel(before: ModelSettings, { service, model }: ModelRef
   const isOld = (step: ModelStep) => step.service === service && step.model === model
   const swapIn = (settings: ModelSettings) => (step: ModelStep): ModelStep => {
     if (!isOld(step)) return step
-    const kept = withModel(settings, draftOf(settings, step), to.service, to.model)
+    const kept = withModel(settings, draftOf(settings, step), to)
     return drawStep(settings, {
       ...kept,
       effort: sets.effort === undefined ? step.effort ?? null : sets.effort,

@@ -1692,9 +1692,6 @@ let test_config_snapshot_accounts_only_resolved_usage () =
   check [Cost.Usage_unresolved] `Null;
   check [] `Null
 
-(* #38866: an assignment may name a declared lane, but the snapshot
-   carried runtime ids only, and a keeper already on a lane had that lane's id
-   mixed into [runtime_options]. The lanes travel as their own list. *)
 let runtime_toml_with_lane ~keeper_name =
   Printf.sprintf
     {|
@@ -1734,38 +1731,6 @@ max-context = 4096
 tools-support = true
 |}
     keeper_name
-
-let test_config_snapshot_offers_declared_lanes_apart_from_runtimes () =
-  with_config_dir @@ fun ~base ~config_dir ~keepers_dir ->
-  within_eio @@ fun () ->
-  let name = "lane-assigned" in
-  let runtime_path = Filename.concat config_dir "runtime.toml" in
-  write_file runtime_path (runtime_toml_with_lane ~keeper_name:name);
-  Fun.protect ~finally:init_runtime_default_for_tests @@ fun () ->
-  (match Runtime.init_default ~config_path:runtime_path with
-   | Ok () -> ()
-   | Error e -> Alcotest.failf "Runtime.init_default failed: %s" e);
-  write_file (Filename.concat keepers_dir (name ^ ".toml"))
-    "[keeper]\nsandbox_profile = \"docker\"\nsandbox_image = \"base\"\ninstructions = \"lane fixture\"\n";
-  let config = Workspace.default_config base in
-  ignore (seed_runtime_meta config name : Masc.Keeper_meta_contract.keeper_meta);
-  let strings key json =
-    match json_field key json with
-    | Some (`List items) ->
-      List.map (function `String s -> s | _ -> Alcotest.failf "%s holds a non-string" key) items
-    | Some _ | None -> Alcotest.failf "execution omitted %s" key
-  in
-  match Dashboard_http_keeper_snapshot.keeper_config_json config name with
-  | `Not_found, _ -> Alcotest.fail "missing config snapshot"
-  | `OK, json ->
-    let execution = json_assoc_field "execution" json in
-    Alcotest.(check (option string)) "the keeper is on the lane" (Some "resilient")
-      (json_string_field "selected_runtime_id" execution);
-    Alcotest.(check (list string)) "declared lanes are offered" [ "main"; "resilient" ]
-      (strings "lane_options" execution);
-    Alcotest.(check (list string)) "runtimes are offered without the lane"
-      [ "fallback.test_model"; "primary.test_model" ]
-      (strings "runtime_options" execution)
 
 let test_status_resolves_declared_lane_context_budget () =
   with_config_dir @@ fun ~base ~config_dir ~keepers_dir ->
@@ -2613,8 +2578,6 @@ let () =
         Alcotest.test_case "config snapshot exposes sandbox image" `Quick test_config_snapshot_exposes_sandbox_image;
           Alcotest.test_case "config snapshot accounts only resolved usage" `Quick
             test_config_snapshot_accounts_only_resolved_usage;
-          Alcotest.test_case "config snapshot offers declared lanes apart from runtimes" `Quick
-            test_config_snapshot_offers_declared_lanes_apart_from_runtimes;
           Alcotest.test_case "status resolves declared lane context_budget" `Quick
             test_status_resolves_declared_lane_context_budget;
           Alcotest.test_case

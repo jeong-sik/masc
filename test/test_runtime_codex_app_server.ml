@@ -5148,10 +5148,7 @@ let test_a_production_turn_reads_the_end_of_its_history ~cut_off () =
      in the store. *)
   let run ~reads_whole =
     let base_path = temp_workspace "masc-production-history-tail-" in
-    Fun.protect
-      ~finally:(fun () ->
-        Ledger.Table.For_testing.reset ();
-        cleanup_tree base_path)
+    Fun.protect ~finally:(fun () -> cleanup_tree base_path)
     @@ fun () ->
     with_projection_models [ "projection-http-fixture" ]
     @@ fun () ->
@@ -5164,6 +5161,8 @@ let test_a_production_turn_reads_the_end_of_its_history ~cut_off () =
       , {|{"id":"tail","model":"projection-http-fixture","choices":[{"index":0,"message":{"role":"assistant","content":"Read."},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}|} )
     in
     let with_turn run =
+      Fun.protect ~finally:Ledger.Table.For_testing.reset
+      @@ fun () ->
       Closed_turns_fixture.save ~keeper_name ~session_dir ~session_id:trace_id history turn_ends;
       ignore
         (Masc_test_deps.write_closed_turn_log

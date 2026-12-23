@@ -1304,7 +1304,7 @@ Proof.
   { intros W. destruct sitting_down as [| m rest]; [discriminate W |]. exists m.
     split; [left; reflexivity | apply U; left; reflexivity]. }
   constructor; cbn; auto; try (intros W E; rewrite E in W; discriminate W);
-    try (intros N; exfalso; apply N; reflexivity).
+    try (intros N; exfalso; apply N; reflexivity); try (intros x []; fail).
 Qed.
 
 (** From the open to the end, every table stays one that goes on. *)

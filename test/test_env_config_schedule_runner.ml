@@ -1,7 +1,6 @@
 (** Unit tests for [Env_config_runtime_services.ScheduleRunner].
 
-    The knob is read once at module load (same shape as the sibling
-    knobs in the file), so the pinnable contract is the value itself:
+    Pins the poll cadence contract:
 
     - the poll cadence honors the floor ([>= 1.0]) even when the env
       var sets a lower value
@@ -12,8 +11,7 @@ open Masc
 
 let test_interval_floor () =
   (* Non-vacuous: exercises the clamp directly, so deleting [Float.max 1.0]
-     from the code turns the sub-floor case red. The module-load
-     [interval_sec] cannot test this — it is read once before the test runs. *)
+     from the code turns the sub-floor case red. *)
   Alcotest.(check (float 0.001))
     "a sub-floor interval clamps up to the floor"
     1.0
@@ -58,12 +56,12 @@ let test_interval_default () =
     Alcotest.(check bool)
       "env override is honored (value unchanged at runtime)"
       true
-      (Env_config_runtime_services.ScheduleRunner.interval_sec >= 1.0)
+      (Env_config_runtime_services.ScheduleRunner.interval_sec_live () >= 1.0)
   | None ->
     Alcotest.(check (float 0.001))
       "unset env yields the documented default"
       15.0
-      Env_config_runtime_services.ScheduleRunner.interval_sec
+      (Env_config_runtime_services.ScheduleRunner.interval_sec_live ())
 ;;
 
 let () =

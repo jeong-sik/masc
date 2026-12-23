@@ -1422,7 +1422,7 @@ let handle_write
          clock this call runs on. *)
       (* The cadence the production runner loop sleeps on:
          [MASC_SCHEDULE_RUNNER_INTERVAL_SEC], which
-         [Server_schedule_runner_policy.interval_sec] also reads. *)
+         [Server_schedule_runner_policy.interval_sec_live] also reads. *)
       let runner_tick_sec = Env_config_runtime_services.ScheduleRunner.interval_sec_live () in
       match target with
       | New_row { schedule_id } ->

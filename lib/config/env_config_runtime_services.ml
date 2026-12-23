@@ -140,9 +140,8 @@ module ScheduleRunner = struct
      non-finite fallback below, so the two never drift. *)
   let default_interval_sec () = Shipped_runtime_toml.float interval_toml_key
 
-  (* Exposed as a pure function so the floor contract is testable in-process:
-     [interval_sec] is read once at module load, so a test cannot exercise the
-     clamp by setting a sub-floor env var. *)
+  (* Exposed as a pure function so the floor and non-finite guards are directly
+     testable in-process. *)
   let clamp_interval_sec value =
     (* [Float.max] passes nan through and treats +inf as the max, so a
        non-finite env value would reach [Eio.Time.sleep] and stall the
@@ -153,8 +152,6 @@ module ScheduleRunner = struct
 
   let interval_sec_live () =
     clamp_interval_sec (get_float ~default:(default_interval_sec ()) interval_env)
-
-  let interval_sec = interval_sec_live ()
 end
 
 (** {1 Operator Snapshot Cache Configuration} *)
@@ -193,8 +190,6 @@ module Operator = struct
     get_bool
       ~default:(Shipped_runtime_toml.bool cache_background_revalidate_toml_key)
       cache_background_revalidate_env
-
-  let cache_background_revalidate = cache_background_revalidate_live ()
 
   let keeper_list_cache_ttl_env = "MASC_KEEPER_LIST_CACHE_TTL_S"
   let keeper_list_cache_ttl_toml_key = "operator.keeper_list_cache_ttl_sec"

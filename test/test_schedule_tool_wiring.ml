@@ -2415,7 +2415,7 @@ let test_a_call_gives_exactly_one_due_input () =
 let test_create_refuses_an_interval_below_the_runner_tick () =
   with_config
   @@ fun config ->
-  let runner_tick_sec = Env_config_runtime_services.ScheduleRunner.interval_sec in
+  let runner_tick_sec = Env_config_runtime_services.ScheduleRunner.interval_sec_live () in
   let minimum = int_of_float (Float.ceil runner_tick_sec) in
   let create interval_sec =
     dispatch_exn config Tool_schemas_schedule.Create_request
@@ -2451,7 +2451,7 @@ let test_create_refuses_an_interval_below_the_runner_tick () =
 let test_create_and_update_refuse_expiry_before_reachable_due () =
   with_config
   @@ fun config ->
-  let tick = Env_config_runtime_services.ScheduleRunner.interval_sec in
+  let tick = Env_config_runtime_services.ScheduleRunner.interval_sec_live () in
   let create_with expires_at =
     dispatch_exn config Tool_schemas_schedule.Create_request
       (wake_args

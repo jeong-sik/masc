@@ -9,7 +9,6 @@ open Result.Syntax
 module String_set = Set_util.StringSet
 
 let flush_interval_sec = Env_config.Board.flush_interval_sec
-let flusher_inbox_capacity = Env_config.Board.flusher_inbox_capacity
 
 (** Monotonic count of sweep/flush schedule messages skipped because the
     bounded flusher inbox had no room for the whole batch. *)

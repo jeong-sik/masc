@@ -149,19 +149,6 @@ module Sse_connect_guard = struct
      all. Whether the default should be off is a separate decision from where
      the value is read. *)
 
-  (** Minimum interval between SSE reconnects for one session (seconds).
-      [<= 0.0] disables the per-session cooldown. *)
-  let reconnect_min_interval_seconds =
-    Env_setting.Float_knob.get Sse_reconnect_min_interval_s
-
-  (** Sliding window over which reconnects are counted (seconds).
-      [<= 0.0] disables the window limit. *)
-  let connect_window_seconds = Env_setting.Float_knob.get Sse_connect_window_s
-
-  (** Reconnects admitted inside one window. [<= 0] disables the window
-      limit. *)
-  let connect_max_in_window = Env_setting.Int_knob.get Sse_connect_max_in_window
-
   (* The transport reads these per check, after boot applies runtime.toml.
      Preserve finite negative values because they disable the check. *)
   module Re_read = struct
@@ -560,8 +547,6 @@ module Board = struct
       @ops_class operator *)
   let flusher_inbox_capacity_live () =
     max flusher_inbox_min_capacity (Env_setting.Int_knob.get Board_flusher_inbox_capacity)
-
-  let flusher_inbox_capacity = flusher_inbox_capacity_live ()
 end
 
 (** {1 Tool Surface Configuration} *)
@@ -872,8 +857,6 @@ module Workspace_file = struct
       (get_int_nonneg
          ~default:(Env_setting.Int_knob.default Workspace_file_max_read_bytes)
          (Env_setting.Int_knob.env_name Workspace_file_max_read_bytes))
-
-  let max_read_bytes = max_read_bytes_live ()
 end
 
 module Server_gc = struct

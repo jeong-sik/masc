@@ -83,7 +83,7 @@ type action =
   | Close_doc_tab
   | Step_context_item of cycle_dir
   | Find_or_show_facts
-  | Toggle_unreported
+  | Upvote_board_target
   | Unbind_connector
   | Entity_approve_or_assign
   | Entity_reject_or_cancel

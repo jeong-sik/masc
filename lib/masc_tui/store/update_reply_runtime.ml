@@ -2,38 +2,25 @@ open Masc_tui_core
 open Masc_tui_protocol
 
 type form =
-  | Lane_create
-  | Lane_edit of string
-  | Lane_delete of string
   | Preset
-  | Routing
   | Declaration
   | Addon_action
   | Browser
 
-(* Keep the mapping exhaustive in one place. Lane replies identify
-   an operation and an ID. Only pending lane forms can settle. *)
+(* Keep the mapping exhaustive in one place. *)
 let matches form kind =
   match form, kind with
-  | Lane_create, Nav.Runtime_lane_create
   | Preset, Nav.Preset_create_form
-  | Routing, (Nav.Default_route_edit | Nav.Lane_rename_form _)
   | Declaration, Nav.Addon_decl_form _
   | Addon_action, Nav.Addon_act_form _
   | Browser, Nav.Browser_interact_form _ -> true
-  | Lane_edit id, Nav.Runtime_lane_edit { lane_id; _ }
-  | Lane_delete id, Nav.Runtime_lane_delete { lane_id; _ } ->
-      String.equal id lane_id
-  | (Lane_create | Lane_edit _ | Lane_delete _ | Preset | Routing
-    | Declaration | Addon_action | Browser),
-    ( Nav.Runtime_lane_create | Nav.Runtime_lane_edit _ | Nav.Runtime_lane_delete _
-      | Nav.Btw_query | Nav.Default_route_edit | Nav.Lane_rename_form _
-      | Nav.Addon_decl_form _ | Nav.Addon_act_form _ | Nav.Browser_interact_form _
+  | (Preset | Declaration | Addon_action | Browser),
+    ( Nav.Btw_query | Nav.Addon_decl_form _ | Nav.Addon_act_form _ | Nav.Browser_interact_form _
       | Nav.Gate_reject _ | Nav.Verification_reject _ | Nav.Harness_overrule _
       | Nav.Task_cancel _ | Nav.Goal_drop _ | Nav.Schedule_form | Nav.Connector_form
       | Nav.Repo_add_form | Nav.Board_new_post | Nav.Board_goal_proposal
       | Nav.Goal_confirmation_proof | Nav.Memory_act_form | Nav.Wiki_edit_form
-      | Nav.Runtime_assign_form | Nav.Setup_account_key_form
+      | Nav.Setup_account_key_form
       | Nav.Setup_login_start_form | Nav.Ma_provider_login_form
       | Nav.Ma_provider_key_add_form | Nav.Ma_provider_key_replace_form _
       | Nav.Ma_provider_key_remove_confirm _ | Nav.Ma_provider_verify_form _
@@ -69,125 +56,6 @@ let fail ~now ~source ~context form err m =
   in
   Model.with_toast ~now ~level:Model.Toast_error (Msg.http_error_summary err) next, cmds
 
-let lane_success ~now ~lane_id ~operation ~form ~deleting ~submitting (m : Model.t) =
-  let leave_detail =
-    deleting && m.nav.zoomed
-    && Nav.equal_workspace m.nav.workspace Nav.Runtime
-    && Nav.equal_runtime_tab m.runtime.active_tab Nav.Runtime_failover_lanes
-  in
-  let nav =
-    let nav0 =
-      if leave_detail then { m.nav with zoomed = false; pre_zoom_pane_index = None }
-      else m.nav
-    in
-    if not submitting then nav0
-    else
-      match nav0.overlay with
-      | Some (Nav.Inline_action k) when matches form k ->
-          { nav0 with overlay = nav0.return_overlay; return_overlay = None }
-      | Some
-          ( Nav.Inline_action _
-          | Nav.Palette
-          | Nav.Account
-          | Nav.Settings _
-          | Nav.Incidents
-          | Nav.Queue_context _
-          | Nav.Ask_answer
-          | Nav.Help
-          | Nav.System_gate _ )
-      | None ->
-          nav0
-  in
-  let infra = if leave_detail then { m.infra with show_raw_json = false } else m.infra in
-  let inline_modal = if submitting then None else m.inline_modal in
-  let toast_msg =
-    match operation with
-    | `Create ->
-        Say.make
-          ~ko:("레인 생성 완료: " ^ lane_id)
-          ~en:("Lane created: " ^ lane_id)
-    | `Update ->
-        Say.make
-          ~ko:("레인 후보 업데이트 완료: " ^ lane_id)
-          ~en:("Lane updated: " ^ lane_id)
-    | `Delete ->
-        Say.make
-          ~ko:("레인 삭제 완료: " ^ lane_id)
-          ~en:("Lane deleted: " ^ lane_id)
-  in
-  let next =
-    { m with nav; infra; inline_modal }
-    |> Model.with_toast ~now ~level:Model.Toast_success toast_msg
-  in
-  ( next
-  , [
-      Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_runtime_resolved };
-      Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_runtime_config_raw };
-      Cmd.Http_get
-        { epoch = m.epoch; req = Cmd.Get_runtime_probe { force = false } };
-    ] )
-
-let lane_failure ~now ~lane_id ~operation ~form ~submitting err m =
-  let is_conflict =
-    match err with
-    | Msg.Http_error { status = 409; _ } -> true
-    | Msg.Http_error _ | Msg.Transport _ | Msg.Workspace_mismatch _
-    | Msg.Decode_error _ ->
-        false
-  in
-  let detail =
-    if is_conflict then
-      "Revision conflict (409): runtime.toml changed; refresh and retry ("
-      ^ Msg.http_error_detail err ^ ")"
-    else Msg.http_error_detail err
-  in
-  let m = if submitting then form_error form detail m else m in
-  let ctx_say =
-    match operation with
-    | `Create ->
-        Say.make
-          ~ko:("레인 생성: " ^ lane_id)
-          ~en:("Create lane: " ^ lane_id)
-    | `Update ->
-        Say.make
-          ~ko:("레인 편집: " ^ lane_id)
-          ~en:("Edit lane: " ^ lane_id)
-    | `Delete ->
-        Say.make
-          ~ko:("레인 삭제: " ^ lane_id)
-          ~en:("Delete lane: " ^ lane_id)
-  in
-  let next, inc_cmds =
-    Update_incident.record_http_incident ~now ~source:(Health.Source_runtime "lanes")
-      ~context:ctx_say err m
-  in
-  let refresh_cmds =
-    if is_conflict then
-      [
-        Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_runtime_config_raw };
-        Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_runtime_resolved };
-      ]
-    else []
-  in
-  ( Model.with_toast ~now ~level:Model.Toast_error
-      (Msg.http_error_summary err) next
-  , inc_cmds @ refresh_cmds )
-
-let lane ~now ~lane_id ~operation result (m : Model.t) =
-  let form, deleting =
-    match operation with
-    | `Create -> Lane_create, false
-    | `Update -> Lane_edit lane_id, false
-    | `Delete -> Lane_delete lane_id, true
-  in
-  let submitting =
-    Option.exists (fun (modal : Model.inline_modal_state) ->
-      modal.submitting && matches form modal.kind) m.inline_modal
-  in
-  match result with
-  | Ok () -> lane_success ~now ~lane_id ~operation ~form ~deleting ~submitting m
-  | Error err -> lane_failure ~now ~lane_id ~operation ~form ~submitting err m
-
 let preset ~now ~label result (m : Model.t) =
   match result with
   | Error err -> fail ~now ~source:Health.Source_client_http ~context:label Preset err m
@@ -202,28 +70,6 @@ let preset ~now ~label result (m : Model.t) =
       ( close Preset { m with runtime }
         |> Model.with_toast ~now ~level:Model.Toast_success label
       , [ Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_presets } ] )
-
-let routing ~now ~label result (m : Model.t) =
-  match result with
-  | Error err ->
-      fail ~now ~source:(Health.Source_runtime "routing") ~context:label Routing err m
-  | Ok () ->
-      let runtime =
-        {
-          m.runtime with
-          runtime_resolved = Observed.invalidate m.runtime.runtime_resolved;
-          runtime_config_raw = Observed.invalidate m.runtime.runtime_config_raw;
-        }
-      in
-      let refetch =
-        [
-          Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_runtime_resolved };
-          Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_runtime_config_raw };
-        ]
-      in
-      ( close Routing { m with runtime }
-        |> Model.with_toast ~now ~level:Model.Toast_success label
-      , refetch )
 
 let declaration ~now ~file_name result (m : Model.t) =
   match result with

@@ -3,9 +3,7 @@
 
     [retain_exact_snapshot] writes the head of an exact snapshot, and the
     objects it names, under the checkpoint lock; [retain_exact_snapshot_with]
-    takes the head writer as an argument. [find_exact_snapshot_for_retention]
-    finds the snapshot a reference names, in the retained copy first and then
-    in the canonical and the history files. [load_retained_exact_snapshot]
+    takes the head writer as an argument. [load_retained_exact_snapshot]
     and [load_retained_snapshot] read a retained head under the session lock;
     the second also returns a head written under an earlier
     [checkpoint_version] as [Retained_superseded]. [release_retained] removes
@@ -59,13 +57,6 @@ val load_retained_snapshot :
 val load_retained_head :
   session_dir:string -> reference:Keeper_checkpoint_ref.t ->
   (retained_head retained, checkpoint_cas_error) result
-
-val find_exact_snapshot_for_retention :
-  session_dir:string ->
-  reference:Keeper_checkpoint_ref.t ->
-  (exact_checkpoint_snapshot,
-   checkpoint_cas_error)
-  result
 
 val retain_exact_snapshot_with :
   write_checkpoint_bytes:(on_durable_commit:(unit -> unit) ->

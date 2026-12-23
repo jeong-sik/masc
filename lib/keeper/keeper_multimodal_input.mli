@@ -67,13 +67,6 @@ val hydrate_attachments :
     filling canonical metadata so persisted chat history rows carry complete
     [attachments] arrays without inline base64. *)
 
-val validate_attachment_references :
-  attachments:Keeper_chat_store.attachment list ->
-  user_input_block list ->
-  (unit, string) result
-(** Fail closed when an [attachments] entry is not referenced by any
-    [user_blocks] media block. *)
-
 val fallback_message :
   attachments:Keeper_chat_store.attachment list -> user_input_block list -> string
 (** Text fallback for the existing string-only keeper turn path. Nonblank text

@@ -569,15 +569,6 @@ let keeper_for_mention_target_in metas ~mention_target =
             (matches |> List.map fst |> String.concat ",")))
 ;;
 
-let persisted_keeper_for_mention_target config ~mention_target =
-  if Option.is_none (Keeper_identity.Keeper_id.of_string mention_target)
-  then Ok None
-  else
-    Result.bind
-      (persisted_effective_metas ~on_undecodable:Skip_undecodable_meta config)
-      (fun metas -> keeper_for_mention_target_in metas ~mention_target)
-;;
-
 let configured_keeper_names config =
   Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ @@ fun () ->
   Keeper_types_profile.discover_keepers_toml

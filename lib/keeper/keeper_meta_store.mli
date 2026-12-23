@@ -128,18 +128,6 @@ val keeper_for_mention_target_in :
   mention_target:string ->
   ((string * Keeper_meta_contract.keeper_meta) option, string) result
 
-(** Resolve an exact configured [mention_target] against effective metadata.
-    The canonical filename and the same TOML-overlaid metadata snapshot are
-    returned together so delivery and pending-message classification use one
-    authority. Duplicate claims, configuration errors, and metadata read
-    failures are explicit errors. This is {!keeper_for_mention_target_in} over
-    {!persisted_effective_metas}, so a mention target that is not a Keeper id
-    reads no file. *)
-val persisted_keeper_for_mention_target :
-  Workspace.config ->
-  mention_target:string ->
-  ((string * Keeper_meta_contract.keeper_meta) option, string) result
-
 (** List keeper names declared in TOML config (overlay sources). *)
 val configured_keeper_names : Workspace.config -> string list
 

@@ -77,7 +77,7 @@ let test_keeper () =
       changes
       label
       expected
-      (arrived (Arrival.keeper ~here ~registered autonomous)).changes
+      (arrived (Arrival.keeper ~here ~registered ~name:"alpha.toml" autonomous)).changes
   in
   check "a name never registered here waits for its start" ~here:None ~registered:false [];
   check
@@ -98,7 +98,7 @@ let test_keeper () =
   Alcotest.(check string)
     "the rest of the declaration is untouched"
     (keeper None)
-    (arrived (Arrival.keeper ~here:(Some None) ~registered:true autonomous)).text
+    (arrived (Arrival.keeper ~here:(Some None) ~registered:true ~name:"alpha.toml" autonomous)).text
 ;;
 
 (* A patch file with no [enabled] is on. *)

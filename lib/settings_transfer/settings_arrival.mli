@@ -31,8 +31,13 @@ val runtime : here:string option -> string -> (t, string) result
     of its own, where no line edit can take it out. *)
 
 val keeper :
-  here:Keeper_activation_mode.t option option -> registered:bool -> string -> (t, string) result
-(** [here] is the mode the declaration of that name has on this server, and
+  here:Keeper_activation_mode.t option option ->
+  registered:bool ->
+  name:string ->
+  string ->
+  (t, string) result
+(** [name] is the file name, which has to agree with the name declared in the
+    text. [here] is the mode the declaration of that name has on this server, and
     [None] when there is none. A new declaration of a name that is
     [registered] here is written [manual]: the server starts a registered
     Keeper at its next boot. [Error] for a declaration written for a

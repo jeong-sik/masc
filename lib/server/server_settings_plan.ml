@@ -38,6 +38,7 @@ let unchanged ?(notes = []) text = { arrival = { Arrival.text; changes = [] }; n
 
 type context =
   { config : Workspace.config
+  ; runtime_config_path : string
   ; bundle : Bundle.t
   ; groups_here : (string list, string) result Lazy.t
   }
@@ -105,7 +106,7 @@ let first_setting_error (report : Keeper_runtime_config.validation_report) =
 
 (* The two checks of the raw runtime.toml save, in its order. The second alone
    accepts a file the next boot refuses. *)
-let check_runtime text =
+let check_runtime context text =
   let* report = Keeper_runtime_config.validate_source_text text in
   let* () =
     if Keeper_runtime_config.validation_report_is_valid report
@@ -113,13 +114,13 @@ let check_runtime text =
     else
       Error (Option.value (first_setting_error report) ~default:"a Keeper runtime setting is invalid")
   in
-  Runtime.validate_config_text text
+  Runtime.validate_config_text ~runtime_config_path:context.runtime_config_path text
 ;;
 
-let runtime ~here_text ~name content =
+let runtime context ~here_text ~name content =
   let* () = the_only_name Config_dir_resolver.runtime_toml_filename name in
   let* arrival = Arrival.runtime ~here:here_text content in
-  let* () = check_runtime arrival.text in
+  let* () = check_runtime context arrival.text in
   let* parsed =
     Runtime_toml.parse_string arrival.text
     |> Result.map_error (fun errors ->
@@ -139,8 +140,8 @@ let prompt_override ~name content =
   Prompt_registry.saved_override_text name content |> Result.map unchanged
 ;;
 
-let keeper_defaults content =
-  Keeper_types_profile.materialization_defaults_of_content ~path:"keeper.toml" content
+let keeper_defaults ~name content =
+  Keeper_types_profile.materialization_defaults_of_content ~path:name content
   |> Result.map_error Keeper_types_profile.keeper_toml_load_error_to_string
 ;;
 
@@ -178,12 +179,12 @@ let keeper context ~here_text ~name content =
     match here_text with
     | None -> Ok None
     | Some text ->
-      keeper_defaults text
+      keeper_defaults ~name text
       |> Result.map (fun (defaults : Keeper_types_profile.keeper_profile_defaults) ->
         Some defaults.activation_mode)
   in
-  let* arrival = Arrival.keeper ~here ~registered content in
-  let* defaults = keeper_defaults arrival.text in
+  let* arrival = Arrival.keeper ~here ~registered ~name content in
+  let* defaults = keeper_defaults ~name arrival.text in
   let* group_note = group_note context defaults in
   let allows =
     match defaults.always_allow with
@@ -245,7 +246,7 @@ let writer context (here : Capture.here) = function
   | Item.Identity_overrides ->
     Writer (fun ~here_text:_ ~name content -> identity_override ~name content)
   | Item.Groups -> Writer (fun ~here_text:_ ~name content -> group context ~name content)
-  | Item.Runtime -> Writer runtime
+  | Item.Runtime -> Writer (runtime context)
   | Item.Prompt_overrides ->
     Writer (fun ~here_text:_ ~name content -> prompt_override ~name content)
   | Item.Keepers -> Writer (keeper context)
@@ -357,13 +358,16 @@ let plan_section context ~bundled_skills (section : Bundle.section) =
      | Writer write -> List.map (plan_document section.item here write) section.documents)
 ;;
 
-let plan ~config ~bundled_skills (bundle : Bundle.t) =
+let plan ~(config : Workspace.config) ~bundled_skills (bundle : Bundle.t) =
   let groups_here =
     lazy
       (Capture.read_here ~config ~bundled_skills Item.Groups
        |> Result.map (fun (here : Capture.here) -> List.map fst here.documents)
        |> Result.map_error Capture.error_to_string)
   in
-  let context = { config; bundle; groups_here } in
+  let runtime_config_path =
+    Config_dir_resolver.runtime_toml_path_for_base_path ~base_path:config.base_path
+  in
+  let context = { config; runtime_config_path; bundle; groups_here } in
   List.concat_map (plan_section context ~bundled_skills) bundle.sections
 ;;

@@ -170,9 +170,9 @@ let runtime ~here incoming =
 
 let activation_mode_key = "activation_mode"
 
-let keeper ~here ~registered incoming =
+let keeper ~here ~registered ~name incoming =
   let* declared =
-    Keeper_types_profile.materialization_defaults_of_content ~path:"keeper.toml" incoming
+    Keeper_types_profile.materialization_defaults_of_content ~path:name incoming
     |> Result.map_error Keeper_types_profile.keeper_toml_load_error_to_string
   in
   let* () =

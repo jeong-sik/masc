@@ -26,6 +26,7 @@
   masc.lane_worker_server
   masc.page_access_laws
   masc.result_list
+  masc.string_util
   masc.tool_types
   masc.trpg_answer_laws
   masc.trpg_campaigns_laws

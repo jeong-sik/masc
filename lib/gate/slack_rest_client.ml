@@ -1373,30 +1373,14 @@ let parse_get_upload_url_response ~status ~body =
    | Some _, (Some _ | None) | None, (Some _ | None) ->
      Error (Other "ok=true but missing 'upload_url' or 'file_id'"))
 
-let media_type_name_max_length = 127
-
-let is_restricted_media_type_char = function
-  | 'a' .. 'z' | 'A' .. 'Z' | '0' .. '9' -> true
-  | '!' | '#' | '$' | '&' | '-' | '^' | '_' | '.' | '+' -> true
-  | _ -> false
-
-let is_restricted_media_type_name name =
-  let length = String.length name in
-  length > 0
-  && length <= media_type_name_max_length
-  && (match name.[0] with
-      | 'a' .. 'z' | 'A' .. 'Z' | '0' .. '9' -> true
-      | _ -> false)
-  && String.for_all is_restricted_media_type_char name
-
 let validate_upload_content_type value =
   let trimmed = String.trim value in
   if String.equal trimmed "" then Ok "application/octet-stream"
   else
     match String.split_on_char '/' trimmed with
     | [ type_name; subtype_name ]
-      when is_restricted_media_type_name type_name
-           && is_restricted_media_type_name subtype_name ->
+      when Http_field.is_media_type_name type_name
+           && Http_field.is_media_type_name subtype_name ->
       Ok trimmed
     | [] | [ _ ] | _ :: _ :: _ ->
       Error "Slack upload content_type must be type/subtype (RFC 6838)"

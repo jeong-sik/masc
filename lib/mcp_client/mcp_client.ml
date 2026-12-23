@@ -192,28 +192,12 @@ let cached_tools t =
 
 open Result.Syntax
 
-(* One header name compared without regard to case, because HTTP says so and
-   the two servers this has been pointed at disagree about capitalisation. *)
-let header_value headers name =
-  let wanted = String.lowercase_ascii name in
-  List.find_map
-    (fun (key, value) ->
-      if String.equal (String.lowercase_ascii key) wanted then Some value else None)
-    headers
-
 let bearer_challenge_parameters headers =
   let module Challenge = Masc_http_client.Www_authenticate in
-  let parameter params wanted =
-    List.find_map
-      (fun (key, value) ->
-        if String.equal (String.lowercase_ascii key) wanted then Some value else None)
-      params
-  in
   let candidates =
-    headers
-    |> List.concat_map (fun (name, value) ->
-         if not (String.equal (String.lowercase_ascii name) "www-authenticate") then []
-         else match Challenge.parse value with
+    Http_field.values "www-authenticate" headers
+    |> List.concat_map (fun value ->
+         match Challenge.parse value with
            | Error _ -> []
            | Ok challenges ->
              List.filter_map
@@ -227,7 +211,7 @@ let bearer_challenge_parameters headers =
   in
   let selected =
     match List.find_opt
-            (fun params -> parameter params "error" = Some "insufficient_scope")
+            (fun params -> Http_field.value "error" params = Some "insufficient_scope")
             candidates with
     | Some _ as selected -> selected
     | None -> List.nth_opt candidates 0
@@ -235,7 +219,9 @@ let bearer_challenge_parameters headers =
   match selected with
   | None -> None, None, None
   | Some params ->
-    parameter params "error", parameter params "scope", parameter params "resource_metadata"
+    ( Http_field.value "error" params
+    , Http_field.value "scope" params
+    , Http_field.value "resource_metadata" params )
 
 let member key json =
   match json with
@@ -340,13 +326,7 @@ let refusal response =
       }
   else
     let headers = response.Masc_http_client.headers in
-    let www_authenticate =
-      List.filter_map
-        (fun (name, value) ->
-          if String.equal (String.lowercase_ascii name) "www-authenticate"
-          then Some value else None)
-        headers
-    in
+    let www_authenticate = Http_field.values "www-authenticate" headers in
     let bearer_error, required_scope, resource_metadata =
       bearer_challenge_parameters headers
     in
@@ -534,7 +514,7 @@ let connect_legacy ~client_info ~user_agent ~post ~url ~authorization () =
       Error (malformed "the initialize answer carries no protocolVersion")
   in
   let session =
-    header_value response.Masc_http_client.headers "mcp-session-id"
+    Http_field.value "mcp-session-id" response.Masc_http_client.headers
   in
   let connected =
     { opening with session; protocol_version; offers = Mcp_client_offer.features_of_result result }

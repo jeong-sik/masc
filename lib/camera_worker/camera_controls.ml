@@ -29,12 +29,8 @@ let headers response =
     "Connection", "close" ]
   @ (if response.status = 405 then [ "Allow", "GET, POST" ] else [])
 
-let values headers name =
-  List.filter_map (fun (key, value) ->
-    if String.equal (String.lowercase_ascii key) name then Some value else None) headers
-
 let answered ~port why ~target headers =
-  let given = values headers in
+  let given name = Http_field.values name headers in
   Access.answered [ Printf.sprintf "127.0.0.1:%d" port ] why
     { path = target; host = given "host"; origin = given "origin"; site = given "sec-fetch-site";
       mode = given "sec-fetch-mode"; destination = given "sec-fetch-dest"; user = given "sec-fetch-user" }
@@ -61,8 +57,8 @@ let step preview ~port ~meth ~target ~headers =
     if not (answered ~port Access.Act ~target headers) then Respond (empty 403)
     else if not (String.equal target "/event") then Respond (empty 404)
     else
-      (match values headers "content-type", values headers "transfer-encoding",
-             values headers "content-length" with
+      (match Http_field.values "content-type" headers, Http_field.values "transfer-encoding" headers,
+             Http_field.values "content-length" headers with
        | content_type :: _, [], [ length ] when String.equal (media_type content_type) "application/json" ->
          (match int_of_string_opt (String.trim length) with
           | Some bytes when bytes >= 1 && bytes <= max_event_bytes -> Read_event bytes

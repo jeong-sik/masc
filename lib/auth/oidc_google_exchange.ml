@@ -23,12 +23,6 @@ type cache =
 
 let cache () = { mutex = Mutex.create (); discovery = None; jwks = None }
 
-let header name headers =
-  List.find_map
-    (fun (key, value) -> if String.equal (String.lowercase_ascii key) name then Some value else None)
-    headers
-;;
-
 let is_digits text = String.length text > 0 && String.for_all (fun c -> c >= '0' && c <= '9') text
 
 (* RFC 9111 section 5.2: a comma-separated list of [token [ "=" value ]]. *)
@@ -37,7 +31,7 @@ let is_digits text = String.length text > 0 && String.for_all (fun c -> c >= '0'
 let max_cache_seconds = 86_400
 
 let cache_lifetime_ms headers =
-  match header "cache-control" headers with
+  match Http_field.value "cache-control" headers with
   | None -> None
   | Some value ->
     let directives =

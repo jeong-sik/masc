@@ -22,12 +22,8 @@ let accepted delivery payload = {delivery;payload;context=Plain}
 
 let named = function Some id -> Named id | None -> Unnamed
 
-let header_values name headers =
-  List.filter_map (fun (key, value) ->
-    if String.equal (String.lowercase_ascii key) name then Some value else None) headers
-
 let one_header name headers =
-  match header_values name headers with
+  match Http_field.values name headers with
   | [value] when value <> "" -> Ok value
   | [] | [_] | _ :: _ :: _ -> Error Invalid_authentication
 
@@ -35,7 +31,7 @@ let first_auth_header names headers =
   let rec find = function
     | [] -> Error Invalid_authentication
     | name :: rest ->
-        (match header_values name headers with
+        (match Http_field.values name headers with
          | [] -> find rest
          | [value] when value <> "" -> Ok (name, value)
          | [_] | _ :: _ :: _ -> Error Invalid_authentication)
@@ -51,7 +47,7 @@ let first_delivery_id names headers =
   let rec find = function
     | [] -> None
     | name :: rest ->
-        (match header_values name headers with
+        (match Http_field.values name headers with
          | [] -> find rest
          | [value] when valid_id value -> Some value
          | [_] | _ :: _ :: _ -> find rest)
@@ -147,7 +143,7 @@ let timestamp_ms_in_window ~now ~tolerance ms =
    A single delivery must use one complete family. Do not splice them. *)
 let standard_headers headers =
   let present prefix =
-    List.exists (fun field -> header_values (prefix ^ field) headers <> [])
+    List.exists (fun field -> Http_field.values (prefix ^ field) headers <> [])
       ["id"; "timestamp"; "signature"]
   in
   let* prefix = match present "webhook-", present "svix-" with
@@ -222,7 +218,7 @@ let verify_stripe inbound ~now ~tolerance headers body =
   | [] | [_] | _ :: _ :: _ -> Error Invalid_authentication
 
 let slack_signed_body headers body =
-  match header_values "content-type" headers with
+  match Http_field.values "content-type" headers with
   | [kind] when Lane_webhook_http.media_type kind = "application/x-www-form-urlencoded" ->
       let* input = payload_result (Lane_webhook_slack.decode_form body) in
       (match input with
@@ -301,7 +297,7 @@ let header_or_body_id names headers data =
 
 let verify_hmac_sha256 inbound headers body =
   let* _header, raw_sig =
-    match header_values "sentry-hook-signature" headers, header_values "x-sentry-hook-signature" headers with
+    match Http_field.values "sentry-hook-signature" headers, Http_field.values "x-sentry-hook-signature" headers with
     | _ :: _, _ :: _ -> Error Invalid_authentication
     | _ :: _, [] | [], _ ->
         (* Keep the existing custom SHA256 header aliases. Native Vercel
@@ -320,7 +316,7 @@ let verify_hmac_sha256 inbound headers body =
 
 let authenticate_token ~aliases inbound headers =
   let* candidate =
-    match header_values "authorization" headers with
+    match Http_field.values "authorization" headers with
     | [raw] ->
         (match strip_prefix_ci ~prefix:"bearer " raw with
          | Some token when token <> "" -> Ok token

@@ -139,16 +139,21 @@ let login_email_reaches_the_saved_provider () = fixture (fun root _ ->
     let account_home = match Accounts.resolve ~workspace ~integration_id ~cli_path reference |> account_ok with
       | Accounts.Native_home {account_home} -> account_home in
     let provider = { (saved_provider account_home) with Runtime_schema.id = integration_id; api_format } in
+    let read_email () =
+      match Runtime_account_email.observe_providers ~read:Runtime_account_email.read_account [ provider ] with
+      | [ row ] ->
+        Result.map (fun (account : Runtime_account_email.account) -> account.email)
+          row.Runtime_account_email.email
+      | rows -> fail (Printf.sprintf "expected one row, got %d" (List.length rows)) in
     check bool "nothing is read before the client signs in" true
-      (Runtime_account_email.of_provider provider = Some (Error Runtime_account_email.Source_unavailable));
+      (read_email () = Error Runtime_account_email.Source_unavailable);
     let path = Filename.concat (Login.home_dir login) relative in
     Fs_compat.mkdir_p (Filename.dirname path);
     Auth.save_private_text_file path body;
-    match Runtime_account_email.of_provider provider with
-    | Some (Ok email) -> check string "the saved provider reads the login's own file" expected
+    match read_email () with
+    | Ok email -> check string "the saved provider reads the login's own file" expected
                            (Runtime_account_email.to_string email)
-    | Some (Error missing) -> fail (Runtime_account_email.missing_to_string missing)
-    | None -> fail "a native provider runs on an account")
+    | Error missing -> fail (Runtime_account_email.missing_to_string missing))
     [ Login.Codex, "codex-email", Runtime_schema.Codex_app_server_runtime, "auth.json",
       Printf.sprintf {|{"auth_mode":"chatgpt","tokens":{"id_token":%S}}|}
         (id_token {|{"email":"codex@example.com"}|}), "codex@example.com";

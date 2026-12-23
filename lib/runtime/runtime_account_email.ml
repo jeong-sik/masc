@@ -65,14 +65,6 @@ let id_token_claims = function
      | _ -> Error Source_unrecognized)
   | _ -> Error Source_unrecognized
 
-let email_in_id_token path json =
-  let* token = at path json in
-  match token with
-  | None -> Error Not_reported
-  | Some token ->
-    let* claims = id_token_claims token in
-    email_at [ "email" ] claims
-
 (* A plan label is the client's own word for the account's plan (for example
    Codex [promax] or Claude [claude_max]), shown as reported. It is display
    text only, so it passes the same displayable-text check as an email. *)
@@ -156,14 +148,6 @@ let claude_account bytes =
           ~login:(fun organization person -> Claude_login { organization; person })
     }
 
-let of_codex_auth bytes =
-  let* json = parse bytes in
-  email_in_id_token [ "tokens"; "id_token" ] json
-
-let of_claude_account bytes =
-  let* json = parse bytes in
-  email_at [ "oauthAccount"; "emailAddress" ] json
-
 (* The reader that names the account generation reads the email too, so the
    email shown and the account selected come from one parse. *)
 let of_google_oauth bytes =
@@ -226,7 +210,6 @@ let login_stamp_is_settled ~now stamp =
 let login_cache_max_entries = 32
 let login_cache_mu = Stdlib.Mutex.create ()
 
-let email_login_cache : (string, login_file_stamp * t) Hashtbl.t = Hashtbl.create 8
 let account_login_cache : (string, login_file_stamp * account) Hashtbl.t = Hashtbl.create 8
 
 (* A regular file only: opening a FIFO would block the reading thread. The
@@ -284,14 +267,6 @@ type login_source =
   | Claude_account of string
   | Google_oauth of string
 
-let read_source = function
-  | Codex_auth path ->
-    read_login_file_cached ~cache:email_login_cache ~tag:"codex_email" path of_codex_auth
-  | Claude_account path ->
-    read_login_file_cached ~cache:email_login_cache ~tag:"claude_email" path of_claude_account
-  | Google_oauth path ->
-    read_login_file_cached ~cache:email_login_cache ~tag:"google_email" path of_google_oauth
-
 let resolve_provider (provider : Runtime_schema.provider) =
   let native path source =
     match path with
@@ -322,9 +297,6 @@ let resolve_provider (provider : Runtime_schema.provider) =
   | (Acp_runtime), (Some (Runtime_schema.Env _ | Inline _) | None) -> None
   | (Messages_api | Chat_completions_api | Ollama_api | Gemini_api | Vertex_gemini_api), _ ->
     None
-
-let of_provider provider =
-  Option.map (fun selected -> Result.bind selected read_source) (resolve_provider provider)
 
 let has_no_login_file provider =
   match resolve_provider provider with

@@ -32,20 +32,14 @@ type missing =
 
 val missing_to_string : missing -> string
 
-val of_codex_auth : string -> (t, missing) result
-val of_claude_account : string -> (t, missing) result
 val of_google_oauth : string -> (t, missing) result
-(** Each reads the bytes of one client's login file. A key that appears twice
+(** Reads the bytes of an Antigravity login file. A key that appears twice
     in one object is [Source_unrecognized]; [null] reads as absent. *)
 
 type login_source
 (** One resolved file and client-specific interpretation. A shared path alone
     cannot combine different clients' login formats. This is display metadata,
     not account identity, credentials, routing or admission authority. *)
-
-val read_source : login_source -> (t, missing) result
-(** Read and interpret that selected source once, with the existing regular-file
-    restriction and IO/error/cancellation boundary. No process cache is used. *)
 
 type login
 (** Whom the client signs in as, for telling that two homes hold one login and
@@ -69,7 +63,10 @@ type account = {
 }
 
 val read_account : login_source -> (account, missing) result
-(** {!read_source} plus the plan labels, from the same single read. *)
+(** Read and interpret that selected source: a regular file only. A key that
+    appears twice in one object is [Source_unrecognized]; [null] reads as
+    absent. An account read from a file whose stamp has settled is reused until
+    the stamp changes. *)
 
 type 'a observation = {
   integration_id : string;
@@ -84,15 +81,14 @@ val observe_providers :
     shared only within that invocation. Provider order and separate rows remain.
     Providers with no client account remain absent; environment-credential and
     unavailable-source rows retain their own refusal without invoking [read].
-    Reader exceptions, including cancellation, propagate without retry. *)
+    Reader exceptions, including cancellation, propagate without retry.
 
-val of_provider : Runtime_schema.provider -> (t, missing) result option
-(** Reads, now, the login file of the account a declared provider runs on. A
+    The source is the login file of the account a declared provider runs on. A
     Codex or Claude Code provider runs on its [account-home], or
     without one on the home it inherits from this server's environment; the
     file is found there the way that client finds it. An Antigravity provider
-    has an account only with a file credential. [None] for a provider with no
-    account: an HTTP provider, or Antigravity with an env or inline credential.
+    has an account only with a file credential. A provider with no account is
+    an HTTP provider, or Antigravity with an env or inline credential.
     A native client whose environment names no home is [Source_unavailable].
     Claude Code on the inherited home is [Environment_credential] while
     {!Runtime_claude_account.runs_on_environment_credential} holds, and so is
@@ -103,12 +99,13 @@ val of_provider : Runtime_schema.provider -> (t, missing) result option
     login file's email whatever the environment holds. *)
 
 val has_no_login_file : Runtime_schema.provider -> bool
-(** Whether the file {!of_provider} reads is known not to exist. Both a missing
+(** Whether the login file of the provider's account, found as in
+    {!observe_providers}, is known not to exist. Both a missing
     file and one that cannot be read are [Source_unavailable] there; only the
     first says that nobody is signed in. *)
 
 val read_home : Runtime_account_home_layout.client -> account_home:string -> (account, missing) result
 (** {!read_account} of the login file a provider declaring [account_home]
-    would read, as {!of_provider} finds it: Codex's [auth.json] in the home,
+    would read, as {!observe_providers} finds it: Codex's [auth.json] in the home,
     Claude Code's account file there. A named home is given none of the
     server's CLI credentials, so it is never [Environment_credential]. *)

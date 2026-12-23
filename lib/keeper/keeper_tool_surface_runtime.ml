@@ -1878,12 +1878,12 @@ module Make (Gate : GATE) = struct
     | None -> false
   ;;
 
-  (* The writer's workspace of a thread message that names none, from
+  (* Who wrote a thread message that names no workspace, or reacted, from
      [users.info]. All lookups of one read share one Slack call's time limit,
      so a thread of many writers adds at most that much to the read; a writer
      asked after it runs out, or whose lookup fails, keeps no workspace and no
      link can find them. [unfilled] lists those writers with the reason. *)
-  let slack_writer_team_lookup ~base_dir ~token ~authorize =
+  let slack_account_lookup ~base_dir ~token ~authorize =
     let clock = Eio_context.get_clock_opt () in
     let deadline =
       Option.map
@@ -1899,7 +1899,7 @@ module Make (Gate : GATE) = struct
       if not (Hashtbl.mem reported_miss user_id) then (
         Hashtbl.replace reported_miss user_id ();
         missed := (user_id, reason) :: !missed);
-      None
+      Slack_user_kind.Unknown
     in
     let lookup_user_info ~user_id =
       match Hashtbl.find_opt info_cache user_id with
@@ -1924,13 +1924,12 @@ module Make (Gate : GATE) = struct
               Hashtbl.replace info_cache user_id (Ok info);
               Ok info))
     in
-    let team_of ~user_id =
+    let kind_of ~user_id =
       match lookup_user_info ~user_id with
       | Error reason -> miss user_id reason
       | Ok info ->
         (match Slack_user_kind.of_user_info info with
-         | Slack_user_kind.Person { team_id } -> Some team_id
-         | Slack_user_kind.Bot -> None
+         | (Slack_user_kind.Person _ | Slack_user_kind.Bot) as kind -> kind
          | Slack_user_kind.Unknown ->
            miss user_id "users.info left out is_bot or team_id")
     in
@@ -1954,7 +1953,7 @@ module Make (Gate : GATE) = struct
           (* The name seen before stands in where this lookup names no one. *)
           Keeper_connector_names.recall ~base_dir ~connector ~scope ~id:user_id
     in
-    team_of, user_name_of, fun () -> List.rev !missed
+    kind_of, user_name_of, fun () -> List.rev !missed
   ;;
 
   (* One page of Slack messages for a Keeper: the channel chosen as for a
@@ -1989,11 +1988,11 @@ module Make (Gate : GATE) = struct
             Keeper_surface_post.record_observed_slack_channel_users
               ~keeper_name:meta.name ~channel_id
               (Keeper_slack_thread_read.observed_user_ids page);
-            let team_of, user_name_of, unfilled =
-              slack_writer_team_lookup ~base_dir ~token ~authorize
+            let kind_of, user_name_of, unfilled =
+              slack_account_lookup ~base_dir ~token ~authorize
             in
-            let page = Keeper_slack_thread_read.with_writer_teams ~team_of page in
-            let read_writers = Keeper_slack_thread_read.page_writers ~team_of page in
+            let page = Keeper_slack_thread_read.with_writer_teams ~kind_of page in
+            let read_writers = Keeper_slack_thread_read.page_writers ~kind_of page in
             (match unfilled () with
              | [] -> ()
              | (user_id, reason) :: _ as missed ->
@@ -2023,7 +2022,7 @@ module Make (Gate : GATE) = struct
                 (Outside_text_writer.writer
                    facts
                    principal
-                   (Keeper_slack_thread_read.message_writer message))
+                   (Keeper_slack_thread_read.message_writer ~kind_of message))
             in
             Keeper_tool_execution.success
               (Yojson.Safe.to_string

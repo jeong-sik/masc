@@ -22,33 +22,39 @@ val error_code_of_rest_error : Slack_rest_client.error -> Tool_args.error_code
     the Keeper as it came. *)
 
 val with_writer_teams :
-  team_of:(user_id:string -> string option) ->
+  kind_of:(user_id:string -> Slack_user_kind.t) ->
   Slack_rest_client.conversations_replies_ok ->
   Slack_rest_client.conversations_replies_ok
-(** Each person's message that names no workspace takes the one [team_of]
+(** Each person's message that names no workspace takes the one [kind_of]
     gives for its writer. The pages of [conversations.replies] document no
     workspace on a message, so the tool runtime passes a [users.info]
-    lookup. [team_of] is asked at most once for each writer in the page,
+    lookup. [kind_of] is asked at most once for each writer in the page,
     and only for a message with a non-blank [user_id], no [bot_id] and no
-    workspace of its own. A message that names one keeps it, and a lookup
-    that gives [None] leaves the message without one. *)
+    workspace of its own. A message that names one keeps it, and the message
+    of a bot or of an account Slack did not describe stays without one. *)
 
-val message_writer : Slack_rest_client.history_message -> Outside_text_writer.identity
+val message_writer :
+  kind_of:(user_id:string -> Slack_user_kind.t) ->
+  Slack_rest_client.history_message ->
+  Outside_text_writer.identity
 (** The writer of one message's text and files
-    ({!Outside_text_writer.slack_writer}). *)
+    ({!Outside_text_writer.slack_writer}). [kind_of] is asked when the message
+    names an account and neither a bot nor a workspace: a bot's is
+    [Bot_app] with the bot's user id, and an account Slack did not describe
+    is a [Slack_account] without a workspace. *)
 
 val page_writers :
-  team_of:(user_id:string -> string option) ->
+  kind_of:(user_id:string -> Slack_user_kind.t) ->
   Slack_rest_client.conversations_replies_ok ->
   Outside_text_writer.identity list
 (** The writers of what a page shows ({!result_fields}), one or more per
     message. A message's text and files are its writer's
     ({!Outside_text_writer.slack_writer}). A reaction's name is the person
     who reacted, though it sits under the message: each listed user is a
-    Slack account, and a reaction whose [count] exceeds its listed users
-    adds [Unknown_writer] for those Slack left out. A reacting person takes
-    the workspace that person's own message on the page names, and
-    otherwise the one [team_of] gives, asked at most once a person. Call it
+    Slack account or a bot, and a reaction whose [count] exceeds its listed
+    users adds [Unknown_writer] for those Slack left out. A reacting person
+    takes the workspace that person's own message on the page names, and
+    otherwise what [kind_of] gives, asked at most once a reacting account. Call it
     on the page {!with_writer_teams} filled. *)
 
 val observed_user_ids : Slack_rest_client.conversations_replies_ok -> string list

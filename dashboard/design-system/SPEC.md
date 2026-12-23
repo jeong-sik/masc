@@ -99,7 +99,7 @@
 
 | 카테고리 | 토큰 | 값 | 규칙 |
 |----------|------|----|------|
-| **4px Spacing Scale** | `--sp-0` .. `--sp-6`, `--grid-unit` | `2px, 4px, 8px, 12px, 16px, 24px, 32px`, `8px` | 레이아웃 CSS에서 오프그리드 px 리터럴(`1,2,3,5,6,10px`) 금지 (`source.test.ts` 강제) |
+| **4px Spacing Scale** | `--sp-0` .. `--sp-6`, `--grid-unit` | `2px, 4px, 8px, 12px, 16px, 24px, 32px`, `8px` | 레이아웃 CSS에서 오프그리드 px 리터럴(`1,2,3,5,6,10px`) 금지 |
 | **Control Heights** | `--ctrl-h-sm`, `--ctrl-h-md`, `--ctrl-h-lg` | `26px`, `32px`, `40px` | density 배율(`--density-scale`) 적용 시에도 최소 `26px` 이상 유지 |
 | **Motion** | `--t-fast`, `--t-med`, `--t-slow`, `--enter-duration`, `--enter-easing`, `--ease`, `--ease-out`, `--ease-in`, `--ease-inout` | `120ms`, `200ms`, `320ms`, `var(--t-fast)`, `var(--ease-out)` | `prefers-reduced-motion: reduce` 및 `:root[data-reduce-motion="on"]` 시 즉시 해제 |
 | **Scroll Shadows** | `--scroll-shadow` | Dark `oklch(0 0 0 / 0.36)`, Light `oklch(0.200 0.010 70 / 0.14)` | `.ap-scroll-shadow` / `.ap-scroll-shadow-x` 에지 오버플로 암시 |
@@ -209,7 +209,7 @@ Home과 End는 처음과 끝으로 이동한다. Enter 또는 Space를 누를 �
 3. `pnpm --dir dashboard tokens:build`를 실행해 2개 artifact를 생성한다:
    - `dashboard/src/styles/tokens.generated.css` (`:root` + theme override + Tailwind v4 `@theme inline`)
    - `dashboard/design-system/tokens/build/tokens.json` (DTCG 2025.10)
-4. `pnpm --dir dashboard exec vitest run design-system/tokens/source.test.ts`로 raw hex 0건, 중복 0건, 오프그리드 spacing 0건을 검증한다.
+4. `pnpm --dir dashboard exec vitest run design-system/tokens/source.test.ts`로 토큰 이름이 겹치지 않는지 확인한다.
 
 ### 6.2 Hardcoded color / off-grid spacing 금지
 

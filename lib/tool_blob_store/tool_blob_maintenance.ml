@@ -385,20 +385,10 @@ let add_references
          ; offset = 0
          ; detail
          })
+  (* However its preview is escaped: rows written before previews kept their
+     UTF-8 (#60643) hold the same reference in other bytes. *)
   | Tool_output.Decoded reference ->
-    let canonical =
-      Tool_output.encode_for_agent_core (Tool_output.Stored reference)
-    in
-    if String.equal text canonical
-    then Ok (Live_reference_set.add (Artifact reference) references)
-    else
-      Error
-        (Malformed_artifact_reference
-           { path
-           ; line
-           ; offset = 0
-           ; detail = "artifact marker is not in canonical wire form"
-           })
+    Ok (Live_reference_set.add (Artifact reference) references)
 ;;
 
 type route_scan_context =
@@ -815,7 +805,7 @@ let references_in_file ?context ~mode ~ownership_root path =
                   with
                   | Yojson.Json_error detail ->
                     (* The registered durable sources admit JSON documents,
-                       JSONL rows, or an exact canonical marker row. A row we
+                       JSONL rows, or a row that is one marker. A row we
                        cannot decode is not evidence of an empty reference set. *)
                     (match Tool_output.decode_from_agent_core line with
                      | Tool_output.Not_marker ->

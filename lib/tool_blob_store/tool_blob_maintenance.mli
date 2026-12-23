@@ -39,7 +39,7 @@
     unreferenced in the new complete scan. The offline deployment helper runs
     it only while holding the BasePath process lease, so two complete offline
     scans are required. Record sources must decode as JSON documents,
-    JSONL rows, or exact canonical marker rows; blank rows carry no references.
+    JSONL rows, or rows that are one marker; blank rows carry no references.
     Retained payload sources accept raw bytes and scan their exact tool blob
     markers; a complete JSON payload also exposes its structured references.
     A lock file below a store ({!Fs_compat.is_lock_name}) holds no record and

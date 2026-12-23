@@ -347,6 +347,7 @@
 - New workspace messages are not saved when `.masc` is on a network drive or a shared folder whose file system lacks either of two things: a rename that never replaces a file (`RENAME_NOREPLACE` on Linux, `RENAME_EXCL` on macOS), or open file description locks (`F_OFD_SETLK`). The save ends in an error; there is no fallback. This comes from reading the code and was not tried on NFS or SMB. Keep `.masc` on a disk of the computer that runs MASC (#61616, #61618, #61801).
 - When the Gate mode is `Auto` or `Always allow`, the Auto Judge may misread who sent an earlier message if a Slack guest typed a fake sender header in it. This can affect approvals in later turns that the guest did not open. Set the Gate mode to `Manual` to have a person answer these approvals (#61451).
 - Approval cards in the Keeper chat can move while you click (a request is resolved elsewhere, or an older one arrives), so check the card before approving. Invisible or text-direction characters are not marked everywhere in an approval, including in the Work Inbox (#62185).
+- Changing the real path of `.masc` (replacing a symlink, or moving the workspace) makes the containerized Candle appraiser, DOS and MSX Add-ons start with empty state. The old volumes are not deleted. If you need that state, keep the path (#PRNUM).
 
 ### Added
 

@@ -1540,7 +1540,7 @@ module Audit_rows = struct
   let store config =
     Dated_jsonl.open_store
       (Dated_jsonl.Store.at
-         (Masc.Workspace_utils.dated_store_root config)
+         (Workspace_utils.dated_store_root config)
          Dated_jsonl.Store.Root.Audit)
   ;;
 

@@ -1524,7 +1524,10 @@ let open_inline_modal (m : Model.t) kind =
         in
         { modal with fields }
     | Nav.Ma_provider_verify_form { provider_account_id; integration_id } ->
-        let models = Account_store.models_of ~integration_id m.account in
+        let models =
+          Account_check_form.to_choose (Account_store.offer_of ~integration_id m.account)
+          |> Result.value ~default:[]
+        in
         let offered = List.map (fun (entry : Wire_account.person_model) -> entry.model) models in
         let checked =
           Account_store.runtimes_for_account ~provider_account_id m.account

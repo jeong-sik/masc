@@ -384,16 +384,23 @@ let unread_reason = function
   | Wire_account.Unread_not_materialized ->
       Say.make ~ko:"지금 부를 수 없음" ~en:"cannot be called now"
 
-let integration_by_id ~integration_id t =
-  List.find_opt
-    (fun (it : Wire_account.person_integration) ->
-      String.equal it.integration_id integration_id)
-    (integrations_list t)
+type offer =
+  | Offer_unread
+  | Offer_no_service
+  | Offer of Wire_account.person_model list
 
-let models_of ~integration_id t =
-  match integration_by_id ~integration_id t with
-  | Some { models; _ } -> models
-  | None -> []
+let offer_of ~integration_id t =
+  match Observed.to_option t.integrations with
+  | None -> Offer_unread
+  | Some snap -> (
+      match
+        List.find_opt
+          (fun (it : Wire_account.person_integration) ->
+            String.equal it.integration_id integration_id)
+          snap.integrations
+      with
+      | None -> Offer_no_service
+      | Some { models; _ } -> Offer models)
 
 let index_of_row ~rows row =
   let rec go i = function

@@ -1350,9 +1350,22 @@ let test_a_check_asks_for_what_was_chosen () =
   asks "the switch" [ next; field; next ] (Some ("switch", None, Some true));
   asks "another model drops the effort of the last one" [ field; next; field; next; next ]
     (Some ("plain", None, None));
-  asks "a name that is not in the list is not sent" [ char_key "x" ] None;
+  asks "typing changes nothing, as each value is chosen from a list"
+    [ next; field; next; char_key "x"; field; char_key "x"; key_of Keymap.Input.Backspace ]
+    (Some ("switch", None, Some true));
   check bool "no form where the service has no model" true
-    (Option.is_none (presses [ char_key "v" ] (overlay [])).inline_modal)
+    (Option.is_none (presses [ char_key "v" ] (overlay [])).inline_modal);
+  let why offer =
+    match Account_check_form.to_choose offer with
+    | Ok (_ : Wire_account.person_model list) -> fail "there is nothing to choose"
+    | Error why -> Say.resolve Say.Lang_en why
+  in
+  let offer integration_id = Account_store.offer_of ~integration_id (overlay []).account in
+  check int "a list not read, a service taken out and no model are told apart" 3
+    (List.length
+       (List.sort_uniq String.compare
+          [ why (Account_store.offer_of ~integration_id:"provider" Account_store.empty)
+          ; why (offer "taken-out"); why (offer "provider") ]))
 
 let test_provider_verification_lifetime () =
   let open Alcotest in

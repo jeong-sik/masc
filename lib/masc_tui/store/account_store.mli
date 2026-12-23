@@ -157,11 +157,15 @@ val runtime_name : Wire_account.provider_runtime -> Say.t
 
 val unread_reason : Wire_account.runtime_unread_reason -> Say.t
 
-val integration_by_id :
-  integration_id:string -> t -> Wire_account.person_integration option
+(** What the server offers a person of one service. *)
+type offer =
+  | Offer_unread  (** The list of services is not read. *)
+  | Offer_no_service
+      (** The list is read and the service is not in it: it was taken out of the
+          settings after the account was connected. *)
+  | Offer of Wire_account.person_model list
 
-val models_of : integration_id:string -> t -> Wire_account.person_model list
-(** The models to offer of a service; none while the list is not read. *)
+val offer_of : integration_id:string -> t -> offer
 
 val move_selection : rows:account_row list -> delta:int -> t -> t
 (** Move the cursor [delta] rows within [rows], clamped to the ends. *)

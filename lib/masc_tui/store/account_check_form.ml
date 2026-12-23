@@ -14,10 +14,23 @@ let up_to_service = ""
 let on = "on"
 let off = "off"
 
-let no_model =
-  Say.make
-    ~ko:"이 서비스의 모델 가운데 이 계정으로 부를 수 있는 것이 없습니다"
-    ~en:"None of the models of this service can be called with this account"
+let to_choose = function
+  | Account_store.Offer (_ :: _ as models) -> Ok models
+  | Account_store.Offer [] ->
+      Error
+        (Say.make
+           ~ko:"이 서비스의 모델 가운데 이 계정으로 부를 수 있는 것이 없습니다"
+           ~en:"None of the models of this service can be called with this account")
+  | Account_store.Offer_no_service ->
+      Error
+        (Say.make
+           ~ko:"이 계정의 서비스가 이 서버의 설정에서 빠졌습니다"
+           ~en:"The service of this account is no longer set up on this server")
+  | Account_store.Offer_unread ->
+      Error
+        (Say.make
+           ~ko:"이 서비스의 모델을 읽지 못했습니다. 계정 화면에서 [r]로 다시 읽으세요"
+           ~en:"The models of this service are not read. Press [r] on the account screen to read them")
 
 let find ~models name =
   List.find_opt
@@ -63,16 +76,21 @@ let fields ~models name =
     ~required:true name
   :: Option.fold ~none:[] ~some:of_entry (find ~models name)
 
-let efforts_offered ~models modal =
-  Option.fold ~none:[] ~some:efforts_of
+let is_field key = List.exists (String.equal key) [ model_key; effort_key; thinking_key ]
+
+let offered_of_model ~models modal of_entry =
+  Option.fold ~none:[] ~some:of_entry
     (find ~models (Model.modal_field_value ~key:model_key modal))
 
 let choices ~models ~key modal =
   if String.equal key model_key then
     List.map (fun (entry : Wire_account.person_model) -> entry.model) models
   else if String.equal key effort_key then
-    up_to_service :: efforts_offered ~models modal
-  else if String.equal key thinking_key then [ up_to_service; on; off ]
+    up_to_service :: offered_of_model ~models modal efforts_of
+  else if String.equal key thinking_key then
+    up_to_service
+    :: offered_of_model ~models modal (fun (entry : Wire_account.person_model) ->
+           if entry.thinking_switch then [ on; off ] else [])
   else []
 
 let choose ~models ~key next (modal : Model.inline_modal_state) =

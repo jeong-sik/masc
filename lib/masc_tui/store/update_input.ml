@@ -1302,20 +1302,16 @@ let dispatch_account_overlay_key ~now (m : Model.t)
                    ~rows:(Operator_accounts.visible_rows m) m.account
                with
                | Some { provider_account_id; integration_id; _ } -> (
-                   let warn say =
-                     (Model.with_toast ~now ~level:Model.Toast_warning say m, [])
-                   in
-                   match Account_store.integration_by_id ~integration_id m.account with
-                   | Some { models = _ :: _; _ } ->
+                   match
+                     Account_check_form.to_choose
+                       (Account_store.offer_of ~integration_id m.account)
+                   with
+                   | Ok (_ : Wire_account.person_model list) ->
                        Update_nav.open_inline_modal m
                          (Nav.Ma_provider_verify_form
                             { provider_account_id; integration_id })
-                   | Some { models = []; _ } -> warn Account_check_form.no_model
-                   | None ->
-                       warn
-                         (Say.make
-                            ~ko:"이 서비스의 모델을 아직 읽지 않았습니다 ([r] 새로고침)"
-                            ~en:"The models of this service are not read yet ([r] refresh)"))
+                   | Error why ->
+                       (Model.with_toast ~now ~level:Model.Toast_warning why m, []))
                | None ->
                    ( Model.with_toast ~now ~level:Model.Toast_warning
                        (Say.make ~ko:"검증할 계정을 선택하세요"
@@ -2730,13 +2726,16 @@ let dispatch_keymap_on_screen (m : Model.t) norm =
   | (Some _ | None) as dispatched -> dispatched
 
 let edit_modal_field (m : Model.t) (modal : Model.inline_modal_state) (value, cursor) =
-  let runtime =
-    if Nav.equal_inline_action_kind modal.kind Nav.Skill_create_form then
-      { m.runtime with skill_editor_preview = Observed.absent }
-    else m.runtime
-  in
-  let inline_modal = Some (Model.modal_update_active_field (fun _ -> value) modal) in
-  { m with runtime; inline_modal; nav = { m.nav with modal_edit_cursor = cursor } }, []
+  match List.nth_opt modal.fields modal.active_field with
+  | Some field when Account_check_form.is_field field.key -> (m, [])
+  | Some _ | None ->
+      let runtime =
+        if Nav.equal_inline_action_kind modal.kind Nav.Skill_create_form then
+          { m.runtime with skill_editor_preview = Observed.absent }
+        else m.runtime
+      in
+      let inline_modal = Some (Model.modal_update_active_field (fun _ -> value) modal) in
+      { m with runtime; inline_modal; nav = { m.nav with modal_edit_cursor = cursor } }, []
 
 let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
   let norm = Keymap.normalize_key_event ev in
@@ -3362,16 +3361,21 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
                                   , [] ))
                         | Some Discord_reply_store.Content | None -> None)
                     | Nav.Discord_reply_form _, None -> None
-                    | Nav.Ma_provider_verify_form { integration_id; _ }, Some { key; value; _ } ->
-                        let models = Account_store.models_of ~integration_id m.account in
-                        cycle_in
-                          (Account_check_form.choices ~models ~key modal)
-                          (String.trim value)
-                        |> Option.map (fun next ->
-                               let inline_modal =
-                                 Some (Account_check_form.choose ~models ~key next modal)
-                               in
-                               ({ m with inline_modal }, []))
+                    | Nav.Ma_provider_verify_form { integration_id; _ }, Some { key; value; _ } -> (
+                        match
+                          Account_check_form.to_choose
+                            (Account_store.offer_of ~integration_id m.account)
+                        with
+                        | Error (_ : Say.t) -> None
+                        | Ok models ->
+                            cycle_in
+                              (Account_check_form.choices ~models ~key modal)
+                              (String.trim value)
+                            |> Option.map (fun next ->
+                                   let inline_modal =
+                                     Some (Account_check_form.choose ~models ~key next modal)
+                                   in
+                                   ({ m with inline_modal }, [])))
                     | Nav.Ma_provider_verify_form _, None -> None
                     | ( Nav.Ma_keeper_assign_form _
                       , Some { key = "ma_runtime_id"; value; _ } ) -> (

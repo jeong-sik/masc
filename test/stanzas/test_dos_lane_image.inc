@@ -1,6 +1,7 @@
-; Dos_lane program images — the check that keeps the core's loader exceptions
-; from reaching a caller, run beside the real loader.
 (test
  (name test_dos_lane_image)
  (modules test_dos_lane_image)
- (libraries alcotest unix masc.dos_lane masc.machine_configuration ocaml-dos.dosmachine))
+ (action (run %{test} --verbose))
+ (preprocess (pps ppx_enumerate))
+ (libraries alcotest unix yojson masc.masc_core masc.machine_controller_contract masc.machine_pad_laws
+  masc.lane_addon_call_context))

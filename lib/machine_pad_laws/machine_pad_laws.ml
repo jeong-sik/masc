@@ -115,27 +115,27 @@ type standing =
 | Checked_seat
 | Named_only
 
-(** val seat_refusal : eyes -> string -> refusal option **)
+(** val caller_seat : eyes -> standing -> string -> seat **)
 
-let seat_refusal e who =
-  match e.seat_of who with
-  | Connected -> None
-  | Departed -> Some Caller_left
-  | Seat_unreadable why -> Some (Not_known why)
+let caller_seat e s who =
+  match s with
+  | Checked_seat -> e.seat_of who
+  | Named_only ->
+    (match e.account_of who with
+     | No_accounts -> Connected
+     | No_such_account -> Connected
+     | Browser_account -> e.seat_of who
+     | Other_account -> Connected
+     | Expired_account -> Connected
+     | Accounts_unreadable why -> Seat_unreadable why)
 
 (** val caller_refusal : eyes -> standing -> string -> refusal option **)
 
 let caller_refusal e s who =
-  match s with
-  | Checked_seat -> seat_refusal e who
-  | Named_only ->
-    (match e.account_of who with
-     | No_accounts -> None
-     | No_such_account -> None
-     | Browser_account -> seat_refusal e who
-     | Other_account -> None
-     | Expired_account -> None
-     | Accounts_unreadable why -> Some (Not_known why))
+  match caller_seat e s who with
+  | Connected -> None
+  | Departed -> Some Caller_left
+  | Seat_unreadable why -> Some (Not_known why)
 
 (** val recipient_refusal : eyes -> ask -> refusal option **)
 
@@ -263,3 +263,53 @@ let after_call before who a = function
    | Hand_to name -> Some name
    | Hand_misnamed _ -> before)
 | Nothing_happened -> before
+
+type whose =
+| Nobodys
+| Yours
+| Left_behind
+| Anothers
+
+type screen = { here : bool; turn_now : whose option; can_move : bool }
+
+type screen_answer =
+| Shown of screen
+| Not_shown of string
+
+(** val turn_for : eyes -> pad -> string -> whose **)
+
+let turn_for e now who =
+  match now with
+  | Some holder ->
+    if (=) holder who
+    then Yours
+    else (match gone e holder with
+          | Some _ -> Left_behind
+          | None -> Anothers)
+  | None -> Nobodys
+
+(** val open_to_you : whose -> bool **)
+
+let open_to_you = function
+| Nobodys -> true
+| Yours -> true
+| Left_behind -> true
+| Anothers -> false
+
+(** val screen_for :
+    eyes -> standing -> string -> pad option -> screen_answer **)
+
+let screen_for e s who game =
+  let turn =
+    match game with
+    | Some now -> Some (turn_for e now who)
+    | None -> None
+  in
+  (match caller_seat e s who with
+   | Connected ->
+     Shown { here = true; turn_now = turn; can_move =
+       (match turn with
+        | Some t -> open_to_you t
+        | None -> false) }
+   | Departed -> Shown { here = false; turn_now = turn; can_move = false }
+   | Seat_unreadable why -> Not_shown why)

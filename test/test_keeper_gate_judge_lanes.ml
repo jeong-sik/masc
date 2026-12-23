@@ -171,7 +171,7 @@ let human_request config keeper_name =
   let base_path = config.Masc.Workspace.base_path in
   let input = `Assoc [ "call", `String "publish"; "writers", `List [ `String "first" ] ] in
   let route = Keeper_continuation_channel.dashboard ~thread_id:"original" |> get Fun.id in
-  { (request ~base_path ~keeper_name ~operation:Gate.outside_text_gate_operation input) with
+  { (request ~base_path ~keeper_name ~operation:(Gate.scoped_review_operation Person_only) input) with
     continuation_channel = Some route }
 ;;
 
@@ -665,7 +665,7 @@ let test_human_duplicate_wake_during_review ~resuming () =
 (* The same review, asked while the Gate mode lets the judge answer first. *)
 let judged_request config keeper_name =
   { (human_request config keeper_name) with
-    operation = Gate.outside_text_auto_gate_operation }
+    operation = Gate.scoped_review_operation Judge_first }
 ;;
 
 let park (call : Gate.request) =
@@ -701,9 +701,34 @@ let test_judge_is_asked_where_the_mode_lets_it () =
         Alcotest.(check bool) (Mode.to_string mode ^ " asks the judge") asked
           (reached_the_judge entry);
         check_waits_for_person ~base_path "a judge that cannot start leaves a person" entry;
-        let person = pending ~base_path (park (human_request config keeper_name)) in
+        let another = `Assoc [ "call", `String "another" ] in
+        let person =
+          pending ~base_path (park { (human_request config keeper_name) with input = another })
+        in
         check_untouched "a person-only review" person))
     [ Mode.Auto_judge, true; Always_allow, true; Manual, false ]
+;;
+
+(* A row that waited for a person under Manual goes to the judge when the mode
+   lets it, and the same call under the other operation is the same question. *)
+let test_mode_change_moves_the_waiting_row () =
+  with_workspace (fun config keeper_name ->
+    let set mode = ignore (Mode.set config ~actor:"operator" mode |> get Fun.id) in
+    let call = judged_request config keeper_name in
+    let base_path = call.base_path in
+    let recover () = ignore (Gate.request_operator_auto_judge_recovery ~base_path |> get Fun.id) in
+    set Mode.Always_allow;
+    recover ();
+    set Mode.Manual;
+    let id = park call in
+    check_untouched "Manual leaves it to a person" (pending ~base_path id);
+    Alcotest.(check string) "one call has one question" id
+      (park (human_request config keeper_name));
+    set Mode.Always_allow;
+    recover ();
+    let entry = pending ~base_path id in
+    Alcotest.(check bool) "Always Allow asks the judge" true (reached_the_judge entry);
+    check_waits_for_person ~base_path "a judge that cannot start leaves a person" entry)
 ;;
 
 let test_judge_answer_runs_once () =
@@ -779,6 +804,8 @@ let () =
     ; ( "scoped review the judge may answer"
       , [ Alcotest.test_case "every mode but Manual asks the judge" `Quick
             test_judge_is_asked_where_the_mode_lets_it
+        ; Alcotest.test_case "a mode change moves the row that waits" `Quick
+            test_mode_change_moves_the_waiting_row
         ; Alcotest.test_case "the judge's answer runs one call" `Quick test_judge_answer_runs_once
         ; Alcotest.test_case "a person answers what the judge left" `Quick
             test_a_person_answers_what_the_judge_left ] )

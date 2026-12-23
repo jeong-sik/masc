@@ -356,9 +356,10 @@ let gate review ?cycle_grant ~causal_context ~on_deferred () =
   let request : Gate.request =
     { keeper_name; base_path; input
     ; operation =
-        (match review.answerer with
-         | Law.Asks_judge -> Gate.outside_text_auto_gate_operation
-         | Law.Asks_person | Law.No_question -> Gate.outside_text_gate_operation)
+        Gate.scoped_review_operation
+          (match review.answerer with
+           | Law.Asks_judge -> Judge_first
+           | Law.Asks_person | Law.No_question -> Person_only)
     ; call_summary = Some (redact (review.tool_name ^ " · " ^ because review))
     ; causal_context
     ; task_id = Option.map Keeper_id.Task_id.to_string turn.meta.current_task_id

@@ -70,7 +70,7 @@ let auto_judge_retry_error_to_string = function
     Keeper_approval_queue_result.storage_error_to_string detail
   | Retry_not_auto_judge keeper_name ->
     Printf.sprintf
-      "Auto Judge retry requires auto_judge mode on the workspace lane and on the approval's own lane for keeper %s"
+      "The current Gate modes leave this approval of keeper %s to a person, so Auto Judge cannot retry it"
       keeper_name
   | Retry_not_blocked approval_id ->
     "approval summary is not blocked or is already active: " ^ approval_id

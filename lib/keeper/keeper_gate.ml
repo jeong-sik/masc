@@ -400,10 +400,34 @@ let review_channel (request : request) =
   | Some _ -> None
 ;;
 
-let review_reason (request : request) =
-  match scoped_review request.operation with
+let review_reason operation =
+  match scoped_review operation with
   | Some Judge_first -> Judge_requested
   | Some Person_only | None -> Human_requested
+;;
+
+(* The same call may already wait under the other review operation, from
+   before the Gate mode changed. That row says who answers it. *)
+let waiting_operation (request : request) = function
+  | Ok
+      { Keeper_approval_queue_result.disposition =
+          Keeper_approval_queue_result.Pending_deduplicated
+      ; approval_id
+      } ->
+    (match
+       Keeper_approval_queue.get_pending_entry_for_workspace
+         ~base_path:request.base_path
+         ~id:approval_id
+     with
+     | Ok (Some entry) -> entry.Keeper_approval_queue_rules_types.tool_name
+     | Ok None | Error _ -> request.operation)
+  | Ok
+      { disposition =
+          ( Keeper_approval_queue_result.Pending_created _
+          | Keeper_approval_queue_result.Folded_onto_unconsumed_grant )
+      ; _
+      }
+  | Error _ -> request.operation
 ;;
 
 let review_grant_unavailable error =
@@ -418,7 +442,7 @@ let review_grant_unavailable error =
 let defer_review ~authorize ~channel (request : request) =
   let module Grants = Keeper_approval_queue_grant in
   let submitted = submit request in
-  let reason = review_reason request in
+  let reason = review_reason (waiting_operation request submitted) in
   let pending () = Ok (deferred_submission request reason submitted) in
   match submitted with
   | Error _ | Ok { disposition = Pending_created _ | Pending_deduplicated; _ } -> pending ()

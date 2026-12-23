@@ -7998,7 +7998,7 @@ let test_direct_gate_current_history_resume ?(through_cycle=false) ?(failed_prod
           ~session_dir:"unused-with-no-gate" ~session_id:"unused-with-no-gate" ~approval_ids:[] () |> require "no Gate transition");
       let human_review = match one_shot with Some `Human_review -> true | Some `Ordinary | None -> false in
       let one_shot = Option.is_some one_shot in
-      let operation = if human_review then Masc.Keeper_gate.outside_text_gate_operation else "unreplayed_operation" in
+      let operation = if human_review then Masc.Keeper_gate.(scoped_review_operation Person_only) else "unreplayed_operation" in
       let one_shot_request : Masc.Keeper_gate.request =
         {keeper_name; operation; call_summary=None;
          input=`Assoc ["message", `String "Exact one-shot input"];

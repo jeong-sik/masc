@@ -833,9 +833,15 @@ let test_no_chat () =
   in
   held ();
   held ();
+  (* The judge would answer a new question now. The one a person already has
+     stays the only one, so one call never holds two approvals. *)
+  set_mode installation Keeper_gate_mode.Auto_judge;
+  held ();
   match !ids with
-  | [Some a; Some b] -> check string "only one pending call" a b
-  | _ -> fail "the two holds need durable approvals"
+  | [Some a; Some b; Some c] ->
+    check string "only one pending call" a b;
+    check string "a mode change opens no second question" a c
+  | _ -> fail "every hold needs a durable approval"
 ;;
 
 let () =

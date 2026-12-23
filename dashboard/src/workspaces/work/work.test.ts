@@ -5727,7 +5727,7 @@ describe('workspaces/work', () => {
           previous_mode: 'auto_judge',
           actor: 'admin',
           changed_at: '2026-12-07T06:00:01Z',
-          recovery_status: 'not_requested',
+          recovery_status: (reqBody.mode ?? 'manual') === 'manual' ? 'not_requested' : 'completed',
           recovery_error: null,
           started: 0,
           queued: 0,

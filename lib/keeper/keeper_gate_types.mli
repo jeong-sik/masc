@@ -40,19 +40,20 @@ val filesystem_write_gate_operation : string
 val tool_execute_gate_operation : string
 val network_read_gate_operation : string
 val connector_post_gate_operation : string
-val outside_text_gate_operation : string
-val outside_text_auto_gate_operation : string
 
+(** Who may answer an outside-text review. *)
 type scoped_review =
-  | Person_only (** {!outside_text_gate_operation}: only a person answers. *)
+  | Person_only (** Only a person answers. *)
   | Judge_first
-      (** {!outside_text_auto_gate_operation}: the Auto Judge answers, and a
-          person answers what it leaves. *)
+      (** The Auto Judge answers, and a person answers what it leaves. *)
+
+val scoped_review_operation : scoped_review -> string
+(** The reserved operation a review is asked and stored under. It keeps who may
+    answer through queue recovery. *)
 
 val scoped_review : string -> scoped_review option
-(** The reserved operations of the scoped review path. The operation itself
-    persists who may answer through queue recovery. [None] for every operation
-    the ordinary Gate decides. *)
+(** Reads {!scoped_review_operation} back. [None] for every operation the
+    ordinary Gate decides. *)
 
 val is_scoped_review : string -> bool
 val connector_reaction_gate_operation : string

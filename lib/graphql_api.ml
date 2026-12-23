@@ -676,7 +676,6 @@ type goal_links_entry = {
 }
 
 type goal_links_table = {
-  keeper_metas : Keeper_meta_contract.keeper_meta list;
   (* Why the Keeper names could not be read. Every [linked_keeper_names] is
      empty then. *)
   keeper_names_unread : string option;
@@ -1250,21 +1249,6 @@ let project_goal_links config pending_approvals_lookup load_tasks =
                       StringMap.empty tasks
                     |> StringMap.map List.rev
                   in
-                  (* Only a Keeper that holds a linked task can be a Goal's
-                     Keeper, so the rest of the fleet is not read. *)
-                  let assignees =
-                    StringMap.fold
-                      (fun _ linked_tasks acc ->
-                        List.fold_left
-                          (fun acc (task : Masc_domain.task) ->
-                            match
-                              Masc_domain.task_performer_of_status task.task_status
-                            with
-                            | Some assignee -> StringSet.add assignee acc
-                            | None -> acc)
-                          acc linked_tasks)
-                      tasks_by_goal_id StringSet.empty
-                  in
                   let keeper_names, keeper_names_unread =
                     match Keeper_meta_store.keeper_names_result config with
                     | Ok names -> (names, None)
@@ -1272,20 +1256,7 @@ let project_goal_links config pending_approvals_lookup load_tasks =
                         Log.Keeper.warn "graphql goals: keeper names unread: %s" detail;
                         ([], Some detail)
                   in
-                  let keeper_metas =
-                    keeper_names
-                    |> List.filter (fun keeper_name -> StringSet.mem keeper_name assignees)
-                    |> List.filter_map (fun keeper_name ->
-                           match Keeper_meta_store.read_meta config keeper_name with
-                           | Ok (Some meta) -> Some meta
-                           | Ok None | Error _ -> None)
-                  in
-                  let keeper_name_set =
-                    List.fold_left
-                      (fun acc (meta : Keeper_meta_contract.keeper_meta) ->
-                        StringSet.add meta.name acc)
-                      StringSet.empty keeper_metas
-                  in
+                  let keeper_name_set = StringSet.of_list keeper_names in
                   let approvals_by_goal_id =
                     List.fold_left
                       (fun acc approval_json ->
@@ -1343,35 +1314,27 @@ let project_goal_links config pending_approvals_lookup load_tasks =
                           acc)
                       all_goal_ids StringMap.empty
                   in
-                  Ok { keeper_metas; keeper_names_unread; entries }))
+                  Ok { keeper_names_unread; entries }))
 
-let read_keeper_runtime_trust_safe ~config
-    ~(meta : Keeper_meta_contract.keeper_meta) =
-  try Keeper_runtime_trust_snapshot.snapshot_json ~config ~meta with
-  | Eio.Cancel.Cancelled _ as exn -> raise exn
-  | exn ->
-      `Assoc
-        [ ("snapshot_status", `String "unavailable")
-        ; ("snapshot_error", `String (Printexc.to_string exn))
-        ; ("latest_causal_event", `Null)
-        ; ("causal_timeline", `List [])
-        ]
+(* When a Keeper last wrote its decision record, with the turn when the row
+   names it. Almost every tool call, and a turn's end, writes a row, so this
+   follows the Keeper's newest work closely. The server holds the row in memory
+   once read. *)
+let read_keeper_decision_event config keeper_name =
+  let module Timeline = Keeper_runtime_trust_timeline in
+  Option.bind
+    (Keeper_runtime_trust_snapshot.latest_decision_json ~config ~keeper_name)
+    (fun row ->
+      Timeline.json_float_opt_member "ts_unix" row
+      |> Option.map (fun ts -> (ts, Timeline.json_int_opt_member "turn_id" row)))
 
 let project_goal_activity config goal_links_lookup =
   match Lazy.force goal_links_lookup with
   | Error detail -> Ok (fun _goal -> Activity_unavailable detail)
   | Ok table ->
       let now_ts = Time_compat.now () in
-      let keeper_metas_by_name =
-        List.fold_left
-          (fun acc (meta : Keeper_meta_contract.keeper_meta) ->
-            StringMap.update meta.name
-              (function Some _ as existing -> existing | None -> Some meta)
-              acc)
-          StringMap.empty table.keeper_metas
-      in
       (* Only Keepers linked to at least one Goal can contribute to any Goal's
-         activity lookup; load their latest receipt and runtime trust snapshot
+         activity lookup; load their latest receipt and decision event
          together off the main Eio domain. *)
       let linked_keeper_names =
         StringMap.fold
@@ -1380,7 +1343,7 @@ let project_goal_activity config goal_links_lookup =
           table.entries StringSet.empty
         |> StringSet.elements
       in
-      let latest_receipts_by_keeper, runtime_trust_by_keeper =
+      let latest_receipts_by_keeper, decision_events_by_keeper =
         match linked_keeper_names with
         | [] -> (StringMap.empty, StringMap.empty)
         | _ :: _ ->
@@ -1395,25 +1358,15 @@ let project_goal_activity config goal_links_lookup =
                            acc)
                        StringMap.empty
                 in
-                let trusts =
+                let decision_events =
                   List.fold_left
                     (fun acc keeper_name ->
-                      match StringMap.find_opt keeper_name keeper_metas_by_name with
+                      match read_keeper_decision_event config keeper_name with
                       | None -> acc
-                      | Some meta ->
-                          let trust = read_keeper_runtime_trust_safe ~config ~meta in
-                          StringMap.add keeper_name trust acc)
+                      | Some event -> StringMap.add keeper_name event acc)
                     StringMap.empty linked_keeper_names
                 in
-                (receipts, trusts))
-      in
-      let runtime_trust_of keeper_name =
-        StringMap.find_opt keeper_name runtime_trust_by_keeper
-      in
-      let trust_latest_event json =
-        match Json_util.assoc_member_opt "latest_causal_event" json with
-        | Some (`Assoc _ as event) -> Some event
-        | Some _ | None -> None
+                (receipts, decision_events))
       in
       let timestamped source values =
         values
@@ -1429,11 +1382,11 @@ let project_goal_activity config goal_links_lookup =
                  StringMap.find_opt keeper_name latest_receipts_by_keeper
                  |> Option.map (fun receipt -> (keeper_name, receipt)))
         in
-        let direct_runtime_trusts =
+        let decision_events =
           entry.linked_keeper_names
           |> List.filter_map (fun keeper_name ->
-                 runtime_trust_of keeper_name
-                 |> Option.map (fun trust -> (keeper_name, trust)))
+                 StringMap.find_opt keeper_name decision_events_by_keeper
+                 |> Option.map (fun (ts, turn) -> (ts, keeper_name, turn)))
         in
         let task_values =
           List.map Masc_domain.task_last_transition_at entry.linked_tasks
@@ -1450,10 +1403,9 @@ let project_goal_activity config goal_links_lookup =
                  Json_util.get_string receipt "ended_at")
         in
         let runtime_values =
-          direct_runtime_trusts
-          |> List.filter_map (fun (_, trust) ->
-                 Option.bind (trust_latest_event trust) (fun ev ->
-                     Json_util.get_string ev "ts"))
+          List.map
+            (fun (ts, _, _) -> Masc_domain.iso8601_of_unix_seconds ts)
+            decision_events
         in
         let candidates =
           timestamped Gas_task task_values
@@ -1494,17 +1446,9 @@ let project_goal_activity config goal_links_lookup =
                             , keeper_name
                             , Json_util.get_int receipt "turn_count" )))
             in
-            let runtime_refs =
-              direct_runtime_trusts
-              |> List.filter_map (fun (keeper_name, trust) ->
-                     Option.bind (trust_latest_event trust) (fun ev ->
-                         Json_util.get_float ev "ts_unix")
-                     |> Option.map (fun ts ->
-                            (ts, keeper_name, Json_util.get_int trust "turn_id")))
-            in
             let latest_keeper_ref, latest_turn_ref =
               match
-                receipt_refs @ runtime_refs
+                receipt_refs @ decision_events
                 |> List.sort (fun (l, _, _) (r, _, _) -> Float.compare r l)
               with
               | [] -> (None, None)

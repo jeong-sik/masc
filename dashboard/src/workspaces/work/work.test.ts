@@ -1790,7 +1790,7 @@ describe('workspaces/work', () => {
       const url = String(input)
       if (isKeeperToolApprovalsRead(url)) {
         reads.approvals += 1
-        return jsonResponse({ data: keeperToolApprovalsData([{ approvalId: 'ap-raw', keeper: 'k1' }]) })
+        return jsonResponse({ data: keeperToolApprovalsData([{ approvalId: 'ap-raw', keeperName: 'k1' }]) })
       }
       if (isKeeperAsksOpenRead(url)) {
         reads.asks += 1
@@ -2160,8 +2160,8 @@ describe('workspaces/work', () => {
       if (isKeeperToolApprovalsRead(url)) {
         return jsonResponse({
           data: keeperToolApprovalsData([
-            { approvalId: 'call-a', toolCallId: 'call-1', keeper: 'reviewer', tool: 'tool_execute', askedAt: 1_782_522_200 },
-            { approvalId: 'call-b', toolCallId: 'call-2', keeper: 'reviewer', tool: 'tool_execute', askedAt: 1_782_522_300 },
+            { approvalId: 'call-a', toolCallId: 'call-1', keeperName: 'reviewer', tool: 'tool_execute', askedAt: 1_782_522_200 },
+            { approvalId: 'call-b', toolCallId: 'call-2', keeperName: 'reviewer', tool: 'tool_execute', askedAt: 1_782_522_300 },
           ]),
         })
       }
@@ -2228,7 +2228,7 @@ describe('workspaces/work', () => {
     })
     const reads: string[] = []
     let approvalBody: unknown = {
-      data: keeperToolApprovalsData([{ approvalId: 'approval-ready', toolCallId: 'call-ready', keeper: 'fixture-sender', tool: 'fixture-tool' }]),
+      data: keeperToolApprovalsData([{ approvalId: 'approval-ready', toolCallId: 'call-ready', keeperName: 'fixture-sender', tool: 'fixture-tool' }]),
     }
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
@@ -2412,9 +2412,9 @@ describe('workspaces/work', () => {
       if (isKeeperToolApprovalsRead(url)) {
         return jsonResponse({
           data: keeperToolApprovalsData([
-            { approvalId: 'one', toolCallId: 't1', keeper: 'k', tool: 'shell-one', args: source },
-            { approvalId: 'three', toolCallId: 't3', keeper: 'k', tool: 'shell-ambiguous', args: ambiguous },
-            { approvalId: 'four', toolCallId: 't4', keeper: 'k', tool: 'shell-nested', args: nested },
+            { approvalId: 'one', toolCallId: 't1', keeperName: 'k', tool: 'shell-one', args: source },
+            { approvalId: 'three', toolCallId: 't3', keeperName: 'k', tool: 'shell-ambiguous', args: ambiguous },
+            { approvalId: 'four', toolCallId: 't4', keeperName: 'k', tool: 'shell-nested', args: nested },
           ]),
         })
       }
@@ -2479,7 +2479,7 @@ describe('workspaces/work', () => {
           data: keeperToolApprovalsData(cases.map(({ tool, args }, i) => ({
             approvalId: String(i),
             toolCallId: String(i),
-            keeper: 'k',
+            keeperName: 'k',
             tool,
             args,
           }))),
@@ -2515,7 +2515,7 @@ describe('workspaces/work', () => {
             {
               approvalId: 'appr-77',
               toolCallId: 'tc-77',
-              keeper: 'code-reviewer-sister',
+              keeperName: 'code-reviewer-sister',
               tool: 'masc_shell_exec',
               args: '{"cmd":"git status"}',
               question: 'Allow shell command?',
@@ -3299,7 +3299,7 @@ describe('workspaces/work', () => {
       if (isKeeperToolApprovalsRead(url)) {
         return Promise.resolve(jsonResponse({
           data: keeperToolApprovalsData([{
-            approvalId: 'appr-new', toolCallId: 'tc-new', keeper: 'fixture-sender', tool: 'fixture-tool',
+            approvalId: 'appr-new', toolCallId: 'tc-new', keeperName: 'fixture-sender', tool: 'fixture-tool',
             askedAt: nowSec - 60, timeoutSec: 600,
           }]),
         }))
@@ -3510,8 +3510,8 @@ describe('workspaces/work', () => {
       const url = String(input)
       if (isKeeperToolApprovalsRead(url)) {
         const waits = [
-          { approvalId: 'apr-a', toolCallId: 'tc-a', keeper: 'sangsu', tool: 'tool-a', askedAt: 1_700_000_000 },
-          { approvalId: 'apr-b', toolCallId: 'tc-b', keeper: 'sangsu', tool: 'tool-b', askedAt: 1_700_000_100 },
+          { approvalId: 'apr-a', toolCallId: 'tc-a', keeperName: 'sangsu', tool: 'tool-a', askedAt: 1_700_000_000 },
+          { approvalId: 'apr-b', toolCallId: 'tc-b', keeperName: 'sangsu', tool: 'tool-b', askedAt: 1_700_000_100 },
         ]
         return jsonResponse({ data: keeperToolApprovalsData(decided ? waits.slice(1) : waits) })
       }
@@ -5202,7 +5202,7 @@ describe('workspaces/work', () => {
         return jsonResponse({
           data: keeperToolApprovalsData([{
             approvalId: 'apr-local-1',
-            keeper: 'sangsu',
+            keeperName: 'sangsu',
             toolCallId: 'tc-local-1',
             tool: 'bash',
             args: '{"cmd":"pwd"}',

@@ -7283,6 +7283,11 @@ let keeper_tool_approval_typ =
           ~args:Arg.[]
           ~resolve:(fun _ (p : Keeper_tool_approval_registry.pending) ->
             p.keeper_name)
+      ; Schema.field "keeperName"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (p : Keeper_tool_approval_registry.pending) ->
+            p.keeper_name)
       ; Schema.field "toolCallId"
           ~typ:(Schema.non_null Schema.string)
           ~args:Arg.[]

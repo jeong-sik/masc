@@ -1908,6 +1908,9 @@ let make_bundle (type ctx)
         ; Schema.field "keeper" ~typ:(Schema.non_null Schema.string)
             ~args:Arg.[]
             ~resolve:(fun _ (r : ask_row_view) -> r.ask_keeper)
+        ; Schema.field "keeperName" ~typ:(Schema.non_null Schema.string)
+            ~args:Arg.[]
+            ~resolve:(fun _ (r : ask_row_view) -> r.ask_keeper)
         ; Schema.field "askedAt" ~typ:(Schema.non_null Schema.float)
             ~args:Arg.[]
             ~resolve:(fun _ (r : ask_row_view) -> r.ask.asked_at)

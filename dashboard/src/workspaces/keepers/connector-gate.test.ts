@@ -282,7 +282,7 @@ describe('connector timeline Gate decisions', () => {
     { status: 503, code: 'tool_approval_reviewer_unauthorized', button: '거절', message: '접수 여부' },
   ])('keeps the tool question actionable after $status $code', async ({ status, code, button, message }) => {
     const view = mountCards({ approvalError: { status, code }, approvals: [{
-      id: 'tool:1', approvalId: 'a1', keeper: 'studio', tool: 'write', toolCallId: 't1',
+      id: 'tool:1', approvalId: 'a1', keeperName: 'studio', tool: 'write', toolCallId: 't1',
       args: '{}', question: 'Proceed?', because: '', askedAt: 700, timeoutSec: 60,
     }] })
     fireEvent.click(await view.findByRole('button', { name: button }))
@@ -293,7 +293,7 @@ describe('connector timeline Gate decisions', () => {
 
   it('distinguishes a tool decision without a waiting call and discloses recorded history coverage', async () => {
     const view = mountCards({ approvals: [{
-      id: 'tool:1', approvalId: 'a1', keeper: 'studio', tool: 'write', toolCallId: 't1',
+      id: 'tool:1', approvalId: 'a1', keeperName: 'studio', tool: 'write', toolCallId: 't1',
       args: '{}', question: 'Proceed?', because: '', askedAt: 700, timeoutSec: 60,
     }] })
     fireEvent.click(await view.findByRole('button', { name: '이번만 승인' }))
@@ -304,7 +304,7 @@ describe('connector timeline Gate decisions', () => {
   it('links an open AskUser to its own Inbox question', async () => {
     const askId = 'ask123'
     const view = mountCards({ asks: [{
-      askId, keeper: 'studio', context: null, taskId: null, goalId: null, askedAt: 400,
+      askId, keeperName: 'studio', context: null, taskId: null, goalId: null, askedAt: 400,
       questions: [{ questionId: 'q1', header: '의견', prompt: '의견을 남겨 주세요.', mode: 'SINGLE',
         freeText: { allowed: true, hint: null }, choices: [] }],
       resolution: { __typename: 'KeeperAskOpen', open: true },

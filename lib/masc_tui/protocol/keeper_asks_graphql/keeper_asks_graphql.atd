@@ -61,7 +61,7 @@ type keeper_ask_resolution = [
 
 type keeper_ask = {
   ask_id <json name="askId"> : string;
-  keeper : string;
+  keeper <json name="keeperName"> : string;
   asked_at <json name="askedAt"> : float;
   context : string nullable;
   questions : keeper_ask_question list;

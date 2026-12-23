@@ -12,7 +12,7 @@ const query = graphql`
         returned
         asks {
           askId
-          keeper
+          keeperName
           askedAt
           taskId
           goalId

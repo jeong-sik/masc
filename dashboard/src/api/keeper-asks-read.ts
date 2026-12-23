@@ -41,7 +41,7 @@ const keeperAsksOpenQuery = graphql`
       ... on KeeperAsksList {
         asks {
           askId
-          keeper
+          keeperName
           askedAt
           pushedToOperator
           context
@@ -207,7 +207,7 @@ export function mapRelayOpenKeeperAsksResult(
         }
         if (!open) continue
         const askId = asNonEmptyString(row.askId)
-        const keeper = asNonEmptyString(row.keeper)
+        const keeper = asNonEmptyString(row.keeperName)
         if (!askId || !keeper) continue
 
         const rawQuestions = Array.isArray(row.questions as unknown) ? row.questions : []

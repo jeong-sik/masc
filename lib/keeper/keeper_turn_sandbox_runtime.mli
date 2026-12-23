@@ -378,7 +378,7 @@ val exec_argv :
   (string list, string) result
 (** The argv that runs [command_argv] inside the turn-scoped container.
 
-    Exactly what {!run_exec_with_status_split} blocks on, handed over instead
+    Exactly what {!run_exec_observed} blocks on, handed over instead
     of run: the same container, the same uid, the same rewritten paths. *)
 
 val run_exec_observed :
@@ -391,35 +391,14 @@ val run_exec_observed :
   cwd:string ->
   command_argv:string list ->
   (Process_eio.completion * string * string * Process_output_capture.files option, string) result
-(** One submission. A deadline denotes expiry of the local transport,
-    without asserting that the payload stopped in the guest. *)
-
-val run_exec_with_status_split :
-  ?stdin_content:string ->
-  ?on_stdout_chunk:(string -> unit) ->
-  ?on_stderr_chunk:(string -> unit) ->
-  ?timeout_sec:float ->
-  t ->
-  cwd:string ->
-  command_argv:string list ->
-  (Unix.process_status * string * string, string) result
 (** Check the cached container before dispatch. Once submitted, the command
-    runs once. Its status and both streams go back to Shell IR even if the
-    container subsequently stops. *)
+    runs once. Its completion and both streams go back to Shell IR even if the
+    container subsequently stops. A deadline denotes expiry of the local
+    transport, without asserting that the payload stopped in the guest.
 
-val run_exec_with_output_files :
-  ?stdin_content:string ->
-  ?on_stdout_chunk:(string -> unit) ->
-  ?on_stderr_chunk:(string -> unit) ->
-  ?timeout_sec:float ->
-  capture_dir:string ->
-  t ->
-  cwd:string ->
-  command_argv:string list ->
-  (Unix.process_status * string * string * Process_output_capture.files option, string) result
-(** The same single dispatch as {!run_exec_with_status_split}, with private
-    output files from that submission. Capture errors preserve the process
-    status. Cancellation closes and retains partial files before propagating. *)
+    With [capture_dir] the submission also writes private output files. Capture
+    errors preserve the process status. Cancellation closes and retains partial
+    files before propagating. *)
 
 type exec_pipeline_stage = {
   command_argv : string list;
@@ -435,22 +414,12 @@ val run_exec_pipeline_observed :
   cwd:string ->
   stages:exec_pipeline_stage list ->
   (Process_eio.completion * string * string, string) result
-(** Retain the transport completion of a non-empty Docker pipeline. *)
-
-val run_exec_pipeline_with_status :
-  ?stdin_content:string ->
-  ?on_stdout_chunk:(string -> unit) ->
-  ?on_stderr_chunk:(string -> unit) ->
-  ?timeout_sec:float ->
-  t ->
-  cwd:string ->
-  stages:exec_pipeline_stage list ->
-  (Unix.process_status * string * string, string) result
 (** Execute [stages] as a streaming argv pipeline inside the turn-scoped
-    container. Each stage is a separate [docker exec -i] process and adjacent
-    stages are connected by host-side process pipes. Only the first stage
-    receives the optional [stdin_content]. The runtime checks one
-    container before launch. No stage is replayed on a later status. *)
+    container and retain its transport completion. Each stage is a separate
+    [docker exec -i] process and adjacent stages are connected by host-side
+    process pipes. Only the first stage receives the optional [stdin_content].
+    The runtime checks one container before launch. No stage is replayed on a
+    later status. An empty [stages] is an [Error]. *)
 
 val teardown_keeper_sandbox_by_name :
   ?timeout_sec:float ->
@@ -460,9 +429,15 @@ val teardown_keeper_sandbox_by_name :
   ?microvm_backend:Keeper_microvm_backend.t ->
   unit ->
   (unit, string) result
-(** {!teardown_keeper_sandbox} for callers that hold the keeper's name and
-    typed backend -- shutdown finalization, which runs after the registry
-    entry is gone. A remote-SSH Keeper owns no local container;
+(** Remove the keeper-lifetime containers of [keeper_name]: the microvm guest
+    and the persistent Docker containers, if any. Turn cleanup deliberately
+    leaves both running (the guest boot and the container start are paid
+    once per keeper, not per turn); this is the remove path, run at keeper
+    shutdown finalization, after the registry entry is gone. A missing
+    container is a successful teardown. The MicroVM identity snapshot is
+    released only after its guest has stopped and been deleted.
+
+    A remote-SSH Keeper owns no local container;
     Docker and microVM teardown target only their declared runtime.
     Apple teardown observes the stable trim and repair helper names but never
     removes them without workspace ownership. Before removing an Apple guest,
@@ -505,20 +480,6 @@ val remove_keeper_volumes_by_name :
     have no established removal spelling, so they return [Error] naming the
     volume left behind, as does a [Micro_vm] keeper with no
     [microvm_backend]. *)
-
-val teardown_keeper_sandbox :
-  ?timeout_sec:float ->
-  config:Workspace.config ->
-  meta:Keeper_meta_contract.keeper_meta ->
-  unit ->
-  (unit, string) result
-(** Remove the keeper-lifetime containers for [meta]: the microvm guest and
-    the persistent Docker containers, if any. Turn cleanup deliberately
-    leaves both running (the guest boot and the container start are paid
-    once per keeper, not per turn); this is the remove path, run at keeper
-    shutdown finalization. A missing container is a successful teardown.
-    The MicroVM identity snapshot is released only after its guest has
-    stopped and been deleted. *)
 
 type policy_network_removal =
   Keeper_turn_sandbox_runtime_teardown.policy_network_removal =

@@ -12,6 +12,10 @@ let with_temp_dir prefix f =
     ~finally:(fun () -> try Fs_compat.remove_tree dir with _ -> ())
     (fun () -> f dir)
 
+let append_batch ~path ~(header : Log.batch_header) ~changes ~committed_at =
+  Result.bind (Log.prepare_batch ~path ~header) (fun (_ : Log.seq) ->
+    Log.commit_prepared_batch ~path ~batch_id:header.batch_id ~changes ~committed_at)
+
 let make_change ~seq ~batch_id ~fact_id ~summary : Log.change_entry =
   { seq
   ; batch_id
@@ -189,7 +193,7 @@ let test_file_crash_recovery_aborts_incomplete () =
       ]
     in
     (match
-       Log.append_batch
+       append_batch
          ~path
          ~header:header_ok
          ~changes:changes_ok
@@ -284,7 +288,7 @@ let test_file_crash_recovery_aborts_incomplete () =
       make_change ~seq:2 ~batch_id:"batch-stale" ~fact_id:"f-stale" ~summary:"stale"
     in
     (match
-       Log.append_batch
+       append_batch
          ~path
          ~header:stale_header
          ~changes:[ stale_change ]
@@ -313,7 +317,7 @@ let test_free_text_line_breaks_read_back () =
       make_change ~seq:1 ~batch_id:"b-claim" ~fact_id:"claim:c1" ~summary
     in
     (match
-       Log.append_batch
+       append_batch
          ~path
          ~header
          ~changes:[ change ]

@@ -680,15 +680,12 @@ let test_tool_only_continuations_do_not_fabricate_assistant_rows () =
       let tool_calls =
         [ { K.call_id = "call-1"; execution_id = None; call_name = "Read"; args = {|{"path":"x"}|} } ]
       in
-      (match
-         K.append_user_and_tool_calls_result ~base_dir ~keeper_name
-           ~user_content:"inspect x" ~user_attachments:[] ~tool_calls ()
-       with
-       | Ok () -> ()
-       | Error error -> Alcotest.fail error);
-      (match K.append_tool_calls_result ~base_dir ~keeper_name ~tool_calls () with
-       | Ok () -> ()
-       | Error error -> Alcotest.fail error);
+      K.append_user_message ~base_dir ~keeper_name ~content:"inspect x" ();
+      for _ = 1 to 2 do
+        match K.append_tool_calls_result ~base_dir ~keeper_name ~tool_calls () with
+        | Ok () -> ()
+        | Error error -> Alcotest.fail error
+      done;
       let history = K.load ~base_dir ~keeper_name in
       Alcotest.(check (list string)) "only durable user/tool rows"
         [ "user"; "tool"; "tool" ]

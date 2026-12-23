@@ -3,7 +3,7 @@ open Masc
 
 module Outcome = Keeper_cache_outcome
 module Reading = Keeper_cache_outcome_reading
-module H = Keeper_hooks_agent_core
+module Cost_events = Keeper_hooks_agent_core_cost_events
 module Snapshot = Keeper_provider_input_snapshot
 module T = Agent_core.Types
 
@@ -38,7 +38,7 @@ let row
     }
   in
   let json =
-    H.cost_event_payload
+    (Cost_events.assemble_cost_event_payload
       ~agent_name:agent
       ~task_id:None
       ~trace_id
@@ -53,7 +53,7 @@ let row
       ~cache_creation_input_tokens:30
       ~cache_read_input_tokens:60
       ~telemetry
-      ()
+      ()).Cost_events.payload
   in
   match json with
   | `Assoc fields ->

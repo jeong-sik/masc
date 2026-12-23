@@ -118,7 +118,7 @@ let raw
    build adds would be. *)
 let undecodable_observation ~masc_root ~turn ~ordinal ~run () =
   let payload =
-    Keeper_hooks_agent_core.cost_event_payload
+    (Keeper_hooks_agent_core_cost_events.assemble_cost_event_payload
       ~agent_name:keeper
       ~task_id:(Some "task-lost")
       ~trace_id:trace
@@ -133,7 +133,7 @@ let undecodable_observation ~masc_root ~turn ~ordinal ~run () =
         (Keeper_spend_observation.Agent_core_response
            { response_id = ""; ordinal; model = "glm-fixture"; usage = Some (sample 100) })
       ~runtime_attempt:(run, "glm-coding.fixture", 0)
-      ()
+      ()).Keeper_hooks_agent_core_cost_events.payload
   in
   match payload with
   | `Assoc fields ->
@@ -234,7 +234,7 @@ let raw_on_day ~masc_root ~ts ~agent ~turn ~run ~input =
   in
   mkdir_p month_dir;
   let row =
-    Keeper_hooks_agent_core.cost_event_payload
+    (Keeper_hooks_agent_core_cost_events.assemble_cost_event_payload
       ~agent_name:agent
       ~task_id:None
       ~trace_id:trace
@@ -249,7 +249,7 @@ let raw_on_day ~masc_root ~ts ~agent ~turn ~run ~input =
         (Keeper_spend_observation.Agent_core_response
            { response_id = ""; ordinal = 1; model = "glm-fixture"; usage = Some (sample input) })
       ~runtime_attempt:(run, "glm-coding.fixture", 0)
-      ()
+      ()).Keeper_hooks_agent_core_cost_events.payload
   in
   Out_channel.with_open_gen [ Open_append; Open_creat ] 0o644
     (Filename.concat month_dir (String.sub key 8 2 ^ ".jsonl"))

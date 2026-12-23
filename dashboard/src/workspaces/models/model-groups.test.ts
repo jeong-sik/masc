@@ -1,8 +1,10 @@
 import { expect, it } from 'vitest'
-import { makeAccount, makeOffer, makeService, makeSettings } from '../../test-support/model-settings'
+import { makeAccount, makeOffer, makeOrder, makeService, makeSettings, makeStep } from '../../test-support/model-settings'
 import type { ListedModel } from './connect/listed-models'
 import type { Listings } from './listings'
 import { groupsFor, type ModelRow } from './model-groups'
+import { placesOfModel } from './parts'
+import { foundApartAt } from './replace-edit'
 import { foundApart, withModel } from './step-draft'
 
 const model = (name: string, over: Partial<ListedModel> = {}): ListedModel =>
@@ -39,4 +41,13 @@ it('knows of a model found on an account whether the step calls that account', (
   expect(foundApart(aside, { ...found('b'), accounts: ['b'] })).toBeNull()
   expect(foundApart(aside, { ...found('b'), accounts: ['a', 'b'] })).toBe('calls_others')
   expect(foundApart(aside, found('a', 'b'))).toBeNull()
+})
+
+it('knows it of each step a found model replaces another in: within a service a step keeps the accounts it names', () => {
+  const aside = makeSettings({
+    services: [makeService('box', [makeAccount('a', 0), makeAccount('b', null)], { kind: 'API' })],
+    orders: [makeOrder('main', [['b'], ['a'], null].map((ownAccounts) => makeStep('box', 'sol', { ownAccounts })))],
+  })
+  const nova = withModel(aside, null, { service: 'box', model: 'nova', listed: model('nova'), foundOn: ['b'] })
+  expect(placesOfModel(aside, 'box', 'sol').map((place) => foundApartAt(aside, place, nova))).toEqual([null, 'calls_none', 'calls_none'])
 })

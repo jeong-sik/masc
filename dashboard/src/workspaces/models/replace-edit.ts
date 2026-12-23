@@ -4,7 +4,7 @@ import { stepBody, type ReplacementBody } from './changes'
 import type { Edit } from './edit'
 import { everyStep, offerOf, type ModelSettings, type ModelStep } from './model-types'
 import { placesOfModel, type ModelPlace, type Part } from './parts'
-import { describeChanges, draftOf, drawDescribed, drawStep, withModel, type ModelRef, type StepDraft } from './step-draft'
+import { describeChanges, draftOf, drawDescribed, drawStep, foundApart, withModel, type ModelRef, type StepDraft } from './step-draft'
 
 /** What the steps take over. A key that is left out keeps what each step has, but no request value goes to another service. */
 export interface Replacing {
@@ -35,6 +35,10 @@ export function mergedBy(edit: Edit, settings: ModelSettings): number {
   const drawn = edit.draw(settings)
   return drawn ? everyStep(settings).length - everyStep(drawn).length : 0
 }
+
+/** How a step goes with the accounts the new model was found on. Within its service it keeps the accounts it names. */
+export const foundApartAt = (settings: ModelSettings, { step }: ModelPlace, to: StepDraft): ReturnType<typeof foundApart> =>
+  foundApart(settings, withModel(settings, draftOf(settings, step), to))
 
 /** `before` is what the person sees now: the places are listed from it, and taking it back writes each of those lists again. */
 export function replaceModel(before: ModelSettings, { service, model }: ModelRef, to: StepDraft, sets: Replacing): Edit {

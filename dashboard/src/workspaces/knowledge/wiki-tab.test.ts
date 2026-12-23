@@ -7,7 +7,7 @@ import { html } from '../../lib/html'
 import { viewportWidth } from '../../shell/shell-state'
 import { render, act, fireEvent } from '@testing-library/react'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import { authSession, resetAuthStateForTests } from '../../core/auth'
+import { authSession, bumpSessionEpoch, resetAuthStateForTests } from '../../core/auth'
 import { resetObserverStateForTests } from '../../core/observer'
 import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
 import { resourceCache } from '../../core/resource-cache'
@@ -53,6 +53,7 @@ describe('WikiTab body links', () => {
   beforeEach(() => {
     resetAuthStateForTests()
     authSession.value = makeSignedInSession({ role: 'admin' })
+    bumpSessionEpoch()
     resetObserverStateForTests()
     resetRelayEnvironmentForTest()
     resourceCache.clearAll()
@@ -522,6 +523,80 @@ describe('WikiTab body links', () => {
       expectedRevision: 1,
     })
     expect(container.querySelector('.kn-conflict-box')).not.toBeNull()
+  })
+
+  it('keeps unsaved Wiki drafts while another screen is open, and settles a save that ends there', async () => {
+    let answerSave: (response: Response) => void = () => undefined
+    await openWikiWithPageA([], 'Body of page A')
+    const readPages = globalThis.fetch
+    globalThis.fetch = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      if (parseGraphqlReq(String(input), init)?.op === 'WikiTabSaveMutation') {
+        return new Promise<Response>((resolve) => { answerSave = resolve })
+      }
+      return readPages(input, init)
+    }) as typeof fetch
+    const button = (text: string) => [...container.querySelectorAll<HTMLButtonElement>('button')]
+      .find((b) => b.textContent?.includes(text))!
+    const body = () => container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Markdown 본문 편집기"]')
+    const type = (el: HTMLInputElement | HTMLTextAreaElement, value: string) => act(() => {
+      el.value = value
+      el.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    const asksBeforeLeaving = () => {
+      const event = new Event('beforeunload', { cancelable: true })
+      window.dispatchEvent(event)
+      return event.defaultPrevented
+    }
+    const leave = () => act(() => { render(null, { container }) })
+    // As the menu does: the address names no page.
+    const comeBack = async () => {
+      act(() => {
+        render(html`<${RoutedScreen} screen=${KnowledgeWorkspace} subroute="wiki" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+      })
+      await settle()
+    }
+
+    // Page B is the second in the list, so finding it open again is not the list's default.
+    act(() => [...container.querySelectorAll<HTMLButtonElement>('.kn-row-btn')]
+      .find((row) => row.textContent?.includes('Page B'))!.click())
+    await settle()
+    act(() => button('CAS 편집').click())
+    await settle()
+    expect(asksBeforeLeaving()).toBe(false)
+    type(body()!, 'Unsaved body of page B')
+    await settle()
+    expect(asksBeforeLeaving()).toBe(true)
+
+    leave()
+    expect(asksBeforeLeaving()).toBe(true)
+    await comeBack()
+    expect(body()?.value).toBe('Unsaved body of page B')
+
+    act(() => button('CAS 저장').click())
+    await settle()
+    leave()
+    const saved = pageData('page-b', 'Unsaved body of page B', [])
+    saved.revision = 2
+    answerSave(jsonResponse({
+      data: {
+        saveWikiPage: {
+          __typename: 'SaveWikiPageSuccess', action: 'UPDATED', slug: 'page-b', revision: 2, savedPage: saved,
+        },
+      },
+    }))
+    await settle()
+    expect(asksBeforeLeaving()).toBe(false)
+    await comeBack()
+    expect(body()).toBeNull()
+
+    act(() => button('+ 새 페이지').click())
+    await settle()
+    type(container.querySelector<HTMLInputElement>('#wiki-slug')!, 'new-guide')
+    await settle()
+    leave()
+    expect(asksBeforeLeaving()).toBe(true)
+    await comeBack()
+    expect(container.querySelector<HTMLInputElement>('#wiki-slug')?.value).toBe('new-guide')
   })
 
   it('preserves a new Wiki page draft when switching to an existing tab and guards closing it', async () => {

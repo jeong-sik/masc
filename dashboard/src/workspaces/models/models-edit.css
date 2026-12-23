@@ -41,6 +41,7 @@
 /* Where one row is not enough, the two that end the edit go down together. */
 .mdl-acts-end { display: flex; gap: var(--sp-2); margin-inline-start: auto; }
 .mdl-reach { color: var(--fg-2); font-size: var(--fs-12); line-height: 1.5; }
+.mdl-reach[data-tone="rest"] { color: var(--warn-fg); }
 
 .mdl-new-name { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2) var(--sp-3); padding-block-end: var(--sp-3); }
 .mdl-new-name label:not(.mdl-label) { font-size: var(--fs-14); font-weight: 650; }
@@ -193,7 +194,8 @@
 @keyframes mdl-late { from, to { visibility: hidden; } }
 
 /* ── Replacing a model ── */
-.mdl-overlay { position: fixed; z-index: var(--z-modal); inset: 0; display: grid; place-items: center; padding: var(--sp-4); background: var(--scrim, rgb(0 0 0 / 50%)); }
+/* It is held at the top: it grows as more is chosen, and what a person is about to press must not move away. */
+.mdl-overlay { position: fixed; z-index: var(--z-modal); inset: 0; display: grid; place-items: start center; padding: clamp(var(--sp-4), 8dvh, 96px) var(--sp-4) var(--sp-4); background: var(--scrim, rgb(0 0 0 / 50%)); }
 .mdl-dialog, .mdl-dialog > form { display: flex; flex-direction: column; gap: var(--sp-4); }
 .mdl-dialog { inline-size: min(760px, 100%); max-block-size: 100%; overflow-y: auto; padding: var(--sp-4); border: 1px solid var(--line-2); border-radius: var(--radius-lg); background: var(--bg-2); color: var(--fg-1); font-size: var(--fs-13); box-shadow: var(--shadow-2); }
 .mdl-dialog :is(h2, p, ul, ol) { margin: 0; }

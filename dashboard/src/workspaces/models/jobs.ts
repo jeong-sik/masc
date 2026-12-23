@@ -156,7 +156,8 @@ function SeatRow({ media: { seat: kind, step } }: { readonly media: ModelMediaSe
               type="button" className="btn-ghost" aria-disabled=${!canChange} onClick=${() => save(setSeat(seat, open.was, null), close)}
             >${say('비우기', 'Clear')}</button>`}
             onClose=${close}
-            onSave=${([draft]: readonly StepDraft[], save: Save) => { if (draft) save(setSeat(seat, open.was, draft), close) }}
+            edit=${([draft]: readonly StepDraft[]) => (draft ? setSeat(seat, open.was, draft) : null)}
+            onSave=${(edit: Edit, save: Save) => save(edit, close)}
           />
         `}
         ${seat !== null && html`<${CardNote} spot=${`seat ${seat}`} />`}

@@ -42,6 +42,10 @@ val timeline_call : Yojson.Safe.t -> (timeline_call, string) result
     outside the calendar. Such an event is dated [observed_at_unix], is marked
     [observation_only], and says in its summary that the time was unreadable. *)
 
+val dated : observed_at_unix:float -> summary:string -> float option -> float * bool * string
+(** The time, the [observation_only] mark and the summary of an event, from the
+    time its own row records. *)
+
 val live_pending_approval_timeline_event :
   observed_at_unix:float -> Yojson.Safe.t -> Yojson.Safe.t
 
@@ -58,7 +62,8 @@ val decision_timeline_event :
 
 val transition_timeline_event : observed_at_unix:float -> Yojson.Safe.t -> Yojson.Safe.t
 
-val receipt_timeline_event : ?next_human_action:string -> Yojson.Safe.t -> Yojson.Safe.t option
+val receipt_timeline_event :
+  ?next_human_action:string -> observed_at_unix:float -> Yojson.Safe.t -> Yojson.Safe.t
 
 val blocker_timeline_event :
   ?task_id:string ->

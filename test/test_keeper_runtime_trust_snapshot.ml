@@ -1960,7 +1960,7 @@ let test_runtime_summary () =
     ; "outcome", `String (Receipt.outcome_kind_to_receipt_tag `Ok) ]
   in
   let check extras severity label =
-    let event = Option.get (Timeline.receipt_timeline_event (`Assoc (extras @ fields))) in
+    let event = Timeline.receipt_timeline_event ~observed_at_unix:1_700_000_100. (`Assoc (extras @ fields)) in
     Alcotest.(check string) "runtime evidence controls severity" severity (member "severity" event |> to_string);
     Alcotest.(check bool) ("summary ends with runtime=" ^ label) true
       (String.ends_with ~suffix:("runtime=" ^ label) (member "summary" event |> to_string))
@@ -1977,7 +1977,7 @@ let test_receipt_severity ~outcomes ~expected () =
   let fields = List.map (fun outcome ->
     "outcome", `String (Receipt.outcome_kind_to_receipt_tag outcome)) outcomes in
   let row = `Assoc (("ended_at", `String "2026-06-01T00:00:00Z") :: fields) in
-  let event = Option.get (Timeline.receipt_timeline_event row) in
+  let event = Timeline.receipt_timeline_event ~observed_at_unix:1_700_000_100. row in
   let open Yojson.Safe.Util in
   Alcotest.(check string) "the timeline can only confirm a unique outcome" expected
     (member "severity" event |> to_string)
@@ -2127,6 +2127,46 @@ let test_impossible_approval_clocks_stay_visible () =
     Alcotest.(check bool) "an impossible audit time is not shown as a date" true
       (json |> member "approval" |> member "latest_event_at" = `Null))
     [ K.summary_json ~config ~meta; full ]
+;;
+
+(* One record gives a turn both its outcome and its reason. A clock that
+   cannot be read must not leave one of them out. *)
+let test_impossible_turn_clocks_stay_visible () =
+  let open Yojson.Safe.Util in
+  let rows full =
+    member "causal_timeline" full |> to_list
+    |> List.map (fun row -> member "kind" row |> to_string, row)
+    |> List.sort (fun (a, _) (b, _) -> String.compare a b)
+  in
+  let undated label expected full =
+    let rows = rows full in
+    Alcotest.(check (list string)) label expected (List.map fst rows);
+    List.iter (fun (kind, row) ->
+      Alcotest.(check bool) (kind ^ " is only an observation") true
+        (member "observation_only" row |> to_bool);
+      Alcotest.(check bool) (kind ^ " says its time was unreadable") true
+        (String.ends_with ~suffix:"recorded time unreadable" (member "summary" row |> to_string)))
+      rows
+  in
+  let review = "review_effect_before_retry" in
+  (with_turn_sources "impossible-receipt-clock" @@ fun _ trace append observe ->
+   append (effect_receipt ~trace ~turn:3 ~ended_at:"no such time"
+     ~reason:"terminal_effect_failed" ~code:"opaque");
+   let _, full = observe () in
+   undated "a receipt keeps its row and its reason" [ "execution_receipt"; "terminal_reason" ] full;
+   Alcotest.(check (list (option string))) "both still name the action" [ Some review; Some review ]
+     (List.map (fun (_, row) -> member "next_human_action" row |> to_string_option) (rows full)));
+  with_turn_sources "impossible-decision-clock" @@ fun config trace _ observe ->
+  write_file (Masc.Keeper_types_support.keeper_decision_log_path config "impossible-decision-clock")
+    (Yojson.Safe.to_string
+       (`Assoc
+           [ "event", `String "turn"; "trace_id", `String trace; "turn_id", `Int 3
+           ; "ts_unix", `Float 1e18
+           ; "outcome", `String (Keeper_decision_outcome.to_string Success)
+           ; "terminal_reason", Masc.Keeper_turn_terminal.(to_json (success ())) ])
+     ^ "\n");
+  let _, full = observe () in
+  undated "a decision keeps its outcome and its reason" [ "decision"; "terminal_reason" ] full
 ;;
 
 let test_terminal_event_wins_equal_times () =
@@ -3856,6 +3896,8 @@ let () =
         ; Alcotest.test_case "same-second approval requests" `Quick test_parallel_approval_events
         ; Alcotest.test_case "approvals with impossible clocks stay visible" `Quick
             test_impossible_approval_clocks_stay_visible
+        ; Alcotest.test_case "turns with impossible clocks stay visible" `Quick
+            test_impossible_turn_clocks_stay_visible
         ; Alcotest.test_case "direct turn completion and fractional tool times" `Quick test_tool_then_receipt
         ; Alcotest.test_case "turn boundary at equal timestamps" `Quick (test_calls_tie_across_turns 0.)
         ; Alcotest.test_case "turn boundary at equal subsecond timestamps" `Quick (test_calls_tie_across_turns 0.125)

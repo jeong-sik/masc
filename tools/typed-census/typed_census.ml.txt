@@ -28,8 +28,13 @@ let sites = ch "sites" and defs = ch "defs"
 (* 나눌 파일의 모듈 이름. 이 모듈에 정의된 이름을 가리키는 자리를 바이트 위치까지 적는다. *)
 let targets = String.split_on_char ',' (Option.value ~default:"" (Sys.getenv_opt "SPLIT_TARGETS"))
 let is_target cu = List.exists (fun t -> t <> "" && (cu = t || ends cu ("__" ^ t))) targets
+let names = match Sys.getenv_opt "NAMES_FILE" with
+  | None -> Hashtbl.create 1
+  | Some f -> let t = Hashtbl.create 4096 in
+    In_channel.with_open_bin f In_channel.input_all |> String.split_on_char '\n' |> List.iter (fun n -> if n <> "" then Hashtbl.replace t n ()); t
+let named kind name = kind = "v" && Hashtbl.mem names name
 let site src (l : Location.t) kind cu id name =
-  if is_target cu && not l.loc_ghost then
+  if (is_target cu || named kind name) && not l.loc_ghost then
     row sites [ src; string_of_int l.loc_start.pos_cnum; string_of_int l.loc_end.pos_cnum; kind; cu; string_of_int id; name ]
 let () =
   let files = In_channel.input_all stdin |> String.split_on_char '\n' |> List.filter (( <> ) "") in
@@ -154,7 +159,7 @@ let () =
                | Some (cu, id) -> row exports [ me; vd.val_name.txt; string_of_int id; at vd.val_loc ] | None -> ()) | _ -> ()) s.sig_items
        | _ -> ());
       let def_rows origin (sg : Types.signature) =
-        let d kind uid name parent (l : Location.t) = match uid_key uid with
+        let d kind uid name parent (l : Location.t) = if is_target me || named kind name then match uid_key uid with
           | Some (cu, id) -> row defs [ cu; origin; kind; string_of_int id; name; parent; string_of_int l.loc_start.pos_lnum; string_of_int l.loc_end.pos_lnum ] | None -> () in
         List.iter (fun (i : Types.signature_item) -> match i with
           | Sig_value (id, vd, _) -> d "v" vd.val_uid (Ident.name id) "" vd.val_loc
@@ -167,7 +172,7 @@ let () =
           | Sig_typext (id, e, _, _) -> d "c" e.ext_uid (Ident.name id) "exn" e.ext_loc
           | Sig_module (id, _, md, _, _) -> d "m" md.md_uid (Ident.name id) "" md.md_loc
           | _ -> ()) sg in
-      if is_target me then (match cmt.cmt_annots with
+      if is_target me || Hashtbl.length names > 0 then (match cmt.cmt_annots with
         | Implementation s -> def_rows "ml" s.str_type | Interface s -> def_rows "mli" s.sig_type | _ -> ());
       Hashtbl.iter (fun (k, cu, id, n) c -> row refs [ me; k; cu; string_of_int id; n; string_of_int c ]) tally) files;
   List.iter close_out [ refs; exports; fragile; dropped; handlers; strcmp; polyeq; globals; units; includes; sigs; sites; defs ]

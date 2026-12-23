@@ -24,7 +24,6 @@ type decoder =
   | Tool_request_inventory
   | Tool_request_owner
   | Tool_request_payload
-  | Tool_request_exact_reads
 
 let decoder_name = function
   | Json -> "Yojson.Safe.from_string"
@@ -40,7 +39,6 @@ let decoder_name = function
   | Tool_request_inventory -> "Lane_addon_store.tool_request_owner_entry"
   | Tool_request_owner -> "Lane_addon_tool_request_owner.Published_reader.read"
   | Tool_request_payload -> "consumer original request payload"
-  | Tool_request_exact_reads -> "consumer Exact reads of the original"
 
 type tool_request_reader = scope:string -> request_id:string ->
   (Lane_addon_tool_request_owner.retained option, string) result
@@ -51,21 +49,10 @@ type tool_request_records_reader = scope:string ->
   (Lane_addon_tool_request_owner.Record.t list, string) result
 type tool_request_archive_reader = scope:string -> date:string -> request_id:string ->
   (Lane_addon_tool_request_owner.Record.t option, string) result
-type deleted_record = Deleted_open | Deleted_terminal of Lane_addon_exact.final | Deleted_unknown
-type exact_proof = No_proof | Proof of Yojson.Safe.t | Unreadable_proof of string
-type exact_files =
-  { record : Yojson.Safe.t option
-  ; deleted : deleted_record option
-  ; proof : exact_proof
-  ; store : Lane_addon_store.t
-  }
-type exact_reader = declaration_id:string -> Lane_addon_exact.identity -> (exact_files, string) result
 type payload_verdict =
   | Payload_valid
   | Body_unreadable of string
   | Payload_invalid of string
-  | Consumer_stops_on_exact of { detail : string; scopes : string list; paths : string list }
-  | Exact_root_differs of string
 type original = {
   record : Lane_addon_tool_request_owner.Record.t;
   restore : unit -> (Lane_addon_tool_request_owner.retained, string) result;
@@ -73,8 +60,7 @@ type original = {
 
 type payload_validator = read:tool_request_reader -> read_scope:tool_request_scope_reader ->
   read_records:tool_request_records_reader -> read_body:request_body_reader ->
-  read_archive:tool_request_archive_reader ->
-  read_exact:exact_reader -> original -> payload_verdict
+  read_archive:tool_request_archive_reader -> original -> payload_verdict
 
 type refusal =
   { path : string
@@ -484,7 +470,7 @@ let read_slot_observations ~after_read store ~root report ~declaration_id =
 (* What the Exact scan does with one record stored under its own key. *)
 type record_judgment =
   | Record_gone
-  | Record_kept of Yojson.Safe.t
+  | Record_kept
   | Record_deleted of refusal
 
 (* One record with its proof link: the record, the link, then the record
@@ -507,12 +493,11 @@ let judge_record ~after_read store ~root ~observations { record_path; first; key
   let read_second proof =
     match
       read_file ~after_read ~delete ~path:record_path (fun second ->
-        let+ () = decoded Exact_record (Exact.check_retained_record ~store ~first ~proof ~second) in
-        second)
+        decoded Exact_record (Exact.check_retained_record ~store ~first ~proof ~second))
     with
     | Gone -> Ok Record_gone
     | Unreadable refusal -> Ok (Record_deleted refusal)
-    | Read second -> Ok (Record_kept second)
+    | Read () -> Ok Record_kept
   in
   let* left = left_at link in
   match left with
@@ -531,69 +516,8 @@ let check_record ~after_read store ~root ~observations report record =
   let+ judgment = judge_record ~after_read store ~root ~observations record in
   match judgment with
   | Record_gone -> report
-  | Record_kept _ -> counted report
+  | Record_kept -> counted report
   | Record_deleted refusal -> refused report refusal
-
-(* What the record the Exact scan deletes at an original's path shows of that
-   original: a record of another request, or one whose shape cannot be read,
-   shows nothing. *)
-let deleted_state ~key ~found first =
-  if not (Exact.Retained_key.equal key found) then Deleted_unknown
-  else
-    match Exact.retained_final first with
-    | Ok None -> Deleted_open
-    | Ok (Some final) -> Deleted_terminal final
-    | Error _ -> Deleted_unknown
-
-(* The Exact files of one original as the Exact scan leaves them (RFC
-   exact-request-skips-a-slot-that-refused-its-input 3.3, item 5). The record
-   at the original's path is judged as the Exact scan judges it, so a record
-   it deletes is absent here and so is the proof link deleted with it. A
-   record the startup sweep stops at is deleted unread, so it shows nothing of
-   the original; such a link is unreadable. The
-   proof link the original's request names is read otherwise, even when no
-   kept record names it: whether the Exact scan finds such a link depends on
-   the other records of the declaration. A link that names another store root
-   stops the check. *)
-let read_exact ~after_read store ~root ~declaration_id identity =
-  let key = Exact.Retained_key.of_identity ~declaration_id identity in
-  let stored = Lane_addon_store.exact_request_path ~declaration_id ~request_id:key.Exact.Retained_key.request_id in
-  let group = Filename.basename (Filename.dirname stored) and name = Filename.basename stored in
-  let record_path = Filename.concat root stored in
-  let* left = left_at record_path in
-  let* record, deleted, gone =
-    match left with
-    | Nothing_left -> Ok (None, None, [])
-    | Entry_refused _ -> Ok (None, Some Deleted_unknown, [ record_path ])
-    | File_left ->
-      (match read_first ~after_read ~group ~name record_path with
-       | Gone -> Ok (None, None, [])
-       | Unreadable refusal -> Ok (None, Some Deleted_unknown, refusal.delete)
-       | Read ({ key = found; first; _ } as keyed) ->
-         let+ judgment = judge_record ~after_read store ~root ~observations:[] keyed in
-         (match judgment with
-          | Record_gone -> None, None, []
-          | Record_kept second -> Some second, None, []
-          | Record_deleted refusal -> None, Some (deleted_state ~key ~found first), refusal.delete))
-  in
-  let path = Filename.concat root (Exact.Retained_key.proof_path key) in
-  let+ proof =
-    if List.mem path gone
-    then Ok No_proof
-    else
-      let* left = left_at path in
-      match left with
-      | Nothing_left -> Ok No_proof
-      | Entry_refused detail -> Ok (Unreadable_proof detail)
-      | File_left ->
-        (match read_file ~after_read ~delete:record_alone ~path Result.ok with
-         | Gone -> Ok No_proof
-         | Unreadable { detail; _ } -> Ok (Unreadable_proof detail)
-         | Read json ->
-           let+ () = same_store store ~path (Exact.proof_store_roots json) in
-           Proof json)
-  in
-  { record; deleted; proof; store }
 
 let link_name key = Filename.basename (Exact.Retained_key.proof_path key)
 
@@ -718,14 +642,8 @@ let scope_namespaces =
 let scope_group_directories ~root ~group namespaces =
   List.map (fun namespace -> Filename.concat root (Filename.concat namespace group)) namespaces
 
-(* The directories of one tool request scope below the store root, its
-   settled originals included. *)
-let scope_store_directories ~root scope =
-  scope_group_directories ~root ~group:(Lane_addon_store.digest scope)
-    (scope_namespaces @ [ Lane_addon_store.tool_request_archive_directory ])
-
 let scan_with ?(validate_tool_request=(fun () ~read:_ ~read_scope:_ ~read_records:_ ~read_body:_ ~read_archive:_
-    ~read_exact:_ original ->
+    original ->
       match original.restore () with Ok _ -> Payload_valid | Error detail -> Body_unreadable detail))
     ~after_read store ~base_path =
   let root = Lane_addon_store.directory ~masc_dir:(Common.masc_dir_from_base_path ~base_path) in
@@ -758,7 +676,6 @@ let scan_with ?(validate_tool_request=(fun () ~read:_ ~read_scope:_ ~read_record
           Error (path ^ ": " ^ operation ^ ": " ^ Unix.error_message error) in
       let read_body_bytes ~scope ~request_digest =
         read_text (Filename.concat root (Lane_addon_store.tool_request_body_path ~scope ~request_digest)) in
-      let read_exact=read_exact ~after_read archive_store ~root in
       (* Discovery reads a scope as a whole and fails it on one record it
          cannot read, so fresh state deletes the scope: its owner records and
          its request bodies. *)
@@ -868,17 +785,11 @@ let scan_with ?(validate_tool_request=(fun () ~read:_ ~read_scope:_ ~read_record
                           (Record.scope record) (Record.request_id record) (Record.request_digest record) detail } in
                 (match
                    validate_tool_request ~read ~read_scope ~read_records ~read_body ~read_archive
-                     ~read_exact original
+                     original
                  with
                  | Payload_valid -> Ok (counted report)
                  | Body_unreadable detail -> Ok (refuse Tool_request_owner detail (delete path))
-                 | Payload_invalid detail -> Ok (refuse Tool_request_payload detail (delete path))
-                 | Consumer_stops_on_exact { detail; scopes; paths } ->
-                   Ok (refuse Tool_request_exact_reads detail
-                         (List.filter exists
-                            (List.concat_map (scope_store_directories ~root) scopes
-                             @ List.map (Filename.concat root) paths)))
-                 | Exact_root_differs detail -> Error detail)))
+                 | Payload_invalid detail -> Ok (refuse Tool_request_payload detail (delete path)))))
   in
   Result.map finish report
 

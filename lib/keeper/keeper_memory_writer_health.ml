@@ -263,6 +263,7 @@ let request_json : Request_start.standing -> Yojson.Safe.t = function
       ; ( "cause"
         , match (unresolved : Request_start.unresolved) with
           | Other_trace -> `Assoc [ "kind", `String "other_trace" ]
+          | Handoff_list -> `Assoc [ "kind", `String "handoff_list" ]
           | Reset_between { offset } ->
             `Assoc [ "kind", `String "reset_between"; "offset", `Int offset ]
           | Log_end_unread -> `Assoc [ "kind", `String "log_end_unread" ]

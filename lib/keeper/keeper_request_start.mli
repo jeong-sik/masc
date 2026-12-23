@@ -22,13 +22,19 @@ type log_end =
       request. *)
   | Unread (** The tail of the turn log could not be read. *)
 
-type t =
-  { trace_id : string
-  ; sends_from : int
+type start =
+  | From_message of int
   (** The request sends every message from this message number of the
       whole history on, and leaves out the one just before it
       ({!Runtime_model_input_tail_window.sends_from}). The number of the
       list's first message when it sends the whole list. *)
+  | From_handoff_list
+  (** An ACP session's start sent its handoff list ({!Keeper_acp_start_list}),
+      whose messages have no number in the history. *)
+
+type t =
+  { trace_id : string
+  ; sends_from : start
   ; log_end : log_end
   }
 
@@ -38,7 +44,7 @@ val of_request
   :  config:Workspace.config
   -> keeper_name:string
   -> trace_id:string
-  -> sends_from:int
+  -> sends_from:start
   -> t
 
 (** Replaces [keeper_name]'s start. *)
@@ -52,6 +58,7 @@ val forget : config:Workspace.config -> keeper_name:string -> unit
 (** Why a start and a read end cannot be compared. *)
 type unresolved =
   | Other_trace (** The writer read another trace. *)
+  | Handoff_list (** The request started {!From_handoff_list}. *)
   | Reset_between of { offset : int }
   (** A [Reset] line at byte [offset] of the turn log lies after the older
       of the two. *)

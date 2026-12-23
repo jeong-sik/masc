@@ -3447,7 +3447,8 @@ let bounded_model_input_projection
               Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
                 Keeper_request_start.of_request
                   ~config:(Workspace.default_config ctx.base_path)
-                  ~keeper_name:ctx.keeper_name ~trace_id ~sends_from))
+                  ~keeper_name:ctx.keeper_name ~trace_id
+                  ~sends_from:(Keeper_request_start.From_message sends_from)))
            (input_trace_id ctx.request_input)
      | Error _, (Ok _ | Error _) | Ok _, Error _ -> ());
     let* projected = result in

@@ -7,6 +7,7 @@ module Session_store = Keeper_official_client_session_store
 module Claim = Keeper_official_client_claim
 module Acp = Runtime_acp_client
 module Session = Keeper_acp_session
+module Start_list = Keeper_acp_start_list
 module Muse_log = Runtime_muse_session_log
 
 let config_error = Host.config_error
@@ -136,67 +137,6 @@ let clear_rollover_marker ~base_path ~keeper_id =
 
 let prefer_handoff_for_start ~planned_fresh_rollover ~force_fresh_retry =
   planned_fresh_rollover || force_fresh_retry
-;;
-
-let is_non_carried_message (m : Agent_core.Types.message) =
-  m.role <> Agent_core.Types.System && not (Host.is_carried_on_resume m)
-;;
-
-(* The list a Start composes from. The turn's own list, with any canonical
-   turns it lacks appended, keeps the turn's message numbers, so it starts at
-   the turn's first message. A handoff list comes from the canonical turn
-   store, not the checkpoint, and is numbered from 0. *)
-type start_list =
-  | Start_from_handoff of Agent_core.Types.message list
-  | Start_from_turn of Agent_core.Types.message list
-
-let start_list_messages = function
-  | Start_from_handoff messages | Start_from_turn messages -> messages
-;;
-
-let hydrate_start_list ?(appended_nudges = []) ~keepers_dir ~keeper_id ~prefer_handoff messages =
-  if prefer_handoff
-  then (
-    match
-      Keeper_canonical_turn_store.load_handoff_context ~keepers_dir ~keeper_id
-      |> Result.map (fun handoff ->
-        Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
-          Keeper_canonical_turn_store.handoff_messages handoff))
-    with
-    | Ok (_ :: _ as handoff_messages) ->
-      let carried_system =
-        List.filter
-          (fun (m : Agent_core.Types.message) ->
-             m.role = Agent_core.Types.System || Host.is_carried_on_resume m)
-          messages
-      in
-      let safe_nudges = List.filter is_non_carried_message appended_nudges in
-      Start_from_handoff (carried_system @ handoff_messages @ safe_nudges)
-    | Ok [] | Error _ ->
-      (match
-         Keeper_canonical_hydrate.missing_turns
-           ~keepers_dir
-           ~keeper_id
-           ~existing_messages:messages
-       with
-       | Ok [] -> Start_from_turn messages
-       | Ok extra_msgs -> Start_from_turn (messages @ extra_msgs)
-       | Error _ -> Start_from_turn messages))
-  else (
-    match
-      Keeper_canonical_hydrate.missing_turns
-        ~keepers_dir
-        ~keeper_id
-        ~existing_messages:messages
-    with
-    | Ok [] -> Start_from_turn messages
-    | Ok extra_msgs -> Start_from_turn (messages @ extra_msgs)
-    | Error err ->
-      Log.Keeper.warn
-        ~keeper_name:keeper_id
-        "canonical handoff context load skipped for ACP start: %s"
-        (Keeper_canonical_turn_store.store_error_to_string err);
-      Start_from_turn messages)
 ;;
 
 (* One table for a provider refusal, whether the host answered the request with
@@ -2101,7 +2041,7 @@ let first_atom_with_row
 (* What the fresh session after a rollover or an overflow retry starts from
    decides the list both ACP producers compact. That start sends the handoff
    list when it holds anything, else the run's message history
-   ({!hydrate_start_list}). The history is [initial_messages], never a
+   ({!Start_list.load}). The history is [initial_messages], never a
    projected start window: a boundary covers everything before it, so the
    turns in front of the window would count as archived and the watermark
    would prune their rows. *)
@@ -2407,15 +2347,6 @@ let effective_held_for_resume ~resume_system_notice previously_held =
       previously_held
 ;;
 
-let rec drop_prefix n xs =
-  if n <= 0
-  then xs
-  else (
-    match xs with
-    | [] -> []
-    | _ :: rest -> drop_prefix (n - 1) rest)
-;;
-
 (* ── Main Keeper ACP turn execution ───────────────────────────────────────── *)
 
 (* A profile masc writes for the host is part of the session's tool surface:
@@ -2461,9 +2392,9 @@ let reconcile_prepared_tools ?account_home ?continuation ~driver ~native_posture
       Ok (Session_store.reconcile_tool_surface claim_plan ~tool_surface_sha256, tool_surface_sha256)
 ;;
 
-(* The start range a fresh session sent, as the host composed it. Kept until
-   the prompt answers so the agent's count is written against that very
-   range. *)
+(* The range of the turn's list a fresh session sent, as the host composed
+   it. Kept until the prompt answers so the agent's count is written against
+   that very range. A handoff list's range is none of the history's. *)
 type sent_start =
   { openings : Runtime_model_input_tail_window.openings
   ; sends_from : int
@@ -2863,14 +2794,6 @@ let run_without_lifecycle
     reconcile_prepared_tools ?account_home:config.oauth_source ?continuation:official_client_continuation
       ~driver:config.driver ~native_posture ~claim_plan prepared
   in
-  let initial_non_carried_count =
-    List.length (List.filter is_non_carried_message initial_messages)
-  in
-  let before_turn_nudges =
-    prepared.messages
-    |> List.filter is_non_carried_message
-    |> drop_prefix initial_non_carried_count
-  in
   let system_guard =
     Host.canonical_system_guard
       ~raw_system_prompt:prepared.system_prompt
@@ -2879,7 +2802,7 @@ let run_without_lifecycle
   in
   let { Keeper_canonical_source.message_count; sha256 = snapshot_sha256 } =
     Keeper_canonical_source.of_turn ~history_front ~system_guard ~initial_messages
-      ~nudges:before_turn_nudges
+      ~nudges:(Start_list.nudges_after ~initial:initial_messages prepared.messages)
   in
   let prepared =
     match posture_notes with
@@ -2961,60 +2884,97 @@ let run_without_lifecycle
       | None -> capacity_bytes
       | Some budget -> Int.min capacity_bytes (reserved_bytes + budget)
     in
+    let project
+          ~first_message ~carried_front_seed ~librarian_front ~turn_start ~on_window ~on_front messages
+      =
+      Host.start_range_projection
+        ~input_source
+        ?argument_projection:
+          (Option.bind argument_source (fun source ->
+             Host.argument_projection source ~tools:prepared.tools ~history_prefix:[]))
+        ~capacity_bytes:start_capacity_bytes
+        ~unbounded_capacity_bytes
+        ~reserved_bytes
+        ?on_model_input_window_observation:on_window
+        ?carried_front_seed
+        ?librarian_front
+        ~on_carried_front:on_front
+        ~turn_start
+        ~first_message
+        ~base_path
+        ~keeper_name
+        ~runtime_id
+        ~finish
+        messages
+    in
+    let observe_front front ~transmitted_bytes ~sends_from =
+      Option.iter (fun observe -> observe front ~transmitted_bytes ~sends_from) on_carried_front
+    in
     let start =
-      hydrate_start_list
-        ~appended_nudges:before_turn_nudges
+      Start_list.load
         ~keepers_dir
         ~keeper_id:keeper_name
         ~prefer_handoff
+        ~initial:initial_messages
         messages
     in
-    let hydrated = start_list_messages start in
-    let first_message =
-      match start with
-      | Start_from_turn _ -> Keeper_turn_history.front_first_message history_front
-      | Start_from_handoff _ -> 0
-    in
-    (* The same list the host composes from, so atom positions agree. *)
-    let source_messages = Runtime_model_input_tail_window.for_compaction_replay hydrated in
-    let openings = Runtime_model_input_tail_window.openings_from ~first_message source_messages in
-    let carried_front_seed =
-      match Keeper_request_source.trace_id input_source with
-      | None -> carried_front_seed
-      | Some session_id ->
-        seed_past_max_context
-          ~keeper_name
-          ~runtime_id
-          ~session_id
-          ~input_limit
-          ~librarian_front
-          ~turn_start
-          ~openings
-          carried_front_seed
-    in
-    let on_carried_front front ~transmitted_bytes ~sends_from =
-      sent_start := Some { openings; sends_from };
-      Option.iter (fun observe -> observe front ~transmitted_bytes ~sends_from) on_carried_front
-    in
-    Host.start_range_projection
-      ~input_source
-      ?argument_projection:
-        (Option.bind argument_source (fun source ->
-           Host.argument_projection source ~tools:prepared.tools ~history_prefix:[]))
-      ~capacity_bytes:start_capacity_bytes
-      ~unbounded_capacity_bytes
-      ~reserved_bytes
-      ?on_model_input_window_observation
-      ?carried_front_seed
-      ?librarian_front
-      ~on_carried_front
-      ~turn_start
-      ~first_message
-      ~base_path
-      ~keeper_name
-      ~runtime_id
-      ~finish
-      hydrated
+    match start with
+    | Start_list.From_turn messages ->
+      let first_message = Keeper_turn_history.front_first_message history_front in
+      (* The same list the host composes from, so atom positions agree. *)
+      let openings =
+        Runtime_model_input_tail_window.openings_from
+          ~first_message
+          (Runtime_model_input_tail_window.for_compaction_replay messages)
+      in
+      let carried_front_seed =
+        match Keeper_request_source.trace_id input_source with
+        | None -> carried_front_seed
+        | Some session_id ->
+          seed_past_max_context
+            ~keeper_name
+            ~runtime_id
+            ~session_id
+            ~input_limit
+            ~librarian_front
+            ~turn_start
+            ~openings
+            carried_front_seed
+      in
+      project
+        ~first_message
+        ~carried_front_seed
+        ~librarian_front
+        ~turn_start
+        ~on_window:on_model_input_window_observation
+        ~on_front:(fun front ~transmitted_bytes ~sends_from ->
+          sent_start := Some { openings; sends_from };
+          observe_front
+            front
+            ~transmitted_bytes
+            ~sends_from:(Keeper_request_start.From_message sends_from))
+        messages
+    | Start_list.From_handoff handoff ->
+      (* The recorded fronts and the size ledger hold places in the history.
+         This list has none, so neither is read or written for it. *)
+      project
+        ~first_message:0
+        ~carried_front_seed:None
+        ~librarian_front:
+          (Option.map (Start_list.read_end ~history:initial_messages handoff) librarian_front)
+        ~turn_start:Start_list.turn_start
+        ~on_window:
+          (Option.map
+             (fun observe window -> observe (Start_list.window_observation window))
+             on_model_input_window_observation)
+        ~on_front:(fun front ~transmitted_bytes ~sends_from:_ ->
+          (* A fit before this one may have composed the turn's list. *)
+          sent_start := None;
+          observe_front
+            front
+            ~transmitted_bytes
+            ~sends_from:Keeper_request_start.From_handoff_list)
+        (Start_list.messages start)
   in
   let* messages =
     if is_resume
@@ -4549,10 +4509,6 @@ module For_testing = struct
   ;;
   let prefer_handoff_for_start = prefer_handoff_for_start
   let start_unless_stopped = start_unless_stopped
-  let hydrate_start_messages ?appended_nudges ~keepers_dir ~keeper_id ~prefer_handoff messages =
-    start_list_messages
-      (hydrate_start_list ?appended_nudges ~keepers_dir ~keeper_id ~prefer_handoff messages)
-  ;;
   let compact_once_for_overflow = compact_once_for_overflow
   let overflow_trigger = overflow_trigger
 

@@ -25,6 +25,8 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24"
@@ -35,11 +37,17 @@ jobs:
           cargo fmt --check
           cargo clippy --release --locked --all-targets -- -D warnings
           cargo test --release --locked
+      # Homebrew has the newest FluidSynth only, and a new one can sound different:
+      # the reverb of 2.6.4 starts 4 ms later than that of 2.6.0.
       - name: Compare with FluidSynth
         working-directory: tools/sound
+        env:
+          LAST_COMPARED: 2.6.4
         run: |
           brew install fluid-synth
-          fluidsynth --version
+          fluidsynth --version | tee version.txt
+          grep -qF "$LAST_COMPARED" version.txt ||
+            echo "::warning::This FluidSynth is not $LAST_COMPARED. If the comparison fails, look there first."
           cargo build --release --locked --target wasm32-unknown-unknown --features fluidsynth-pitch
           node tests/like_fluidsynth.mjs \
             target/wasm32-unknown-unknown/release/masc_sound.wasm \

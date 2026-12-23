@@ -29,7 +29,8 @@ const RARE = 200
 const LEAST_ALIKE = 0.9
 const MOST_LEVEL = 1
 const WINDOW = 1500
-// A window quieter than this, in decibels under full scale, is not compared.
+// A window in which both are quieter than this, in decibels under full scale,
+// is not compared.
 const QUIET = -80
 
 const AT_ONCE = 4
@@ -70,7 +71,7 @@ function fluidsynth(font, messages, blocks) {
   try {
     const [midi, wave] = [join(folder, 'song.mid'), join(folder, 'song.raw')]
     writeFileSync(midi, file(messages, blocks))
-    const how = ['-niq', '-R', '0', '-C', '0', '-g', '0.2', '-r', String(RATE)]
+    const how = ['-niq', '-g', '0.2', '-r', String(RATE)]
     const many = ['-o', 'synth.polyphony=4096']
     const as = ['-T', 'raw', '-O', 'float', '-F', wave]
     execFileSync('fluidsynth', [...how, ...many, ...as, font, midi], { stdio: 'ignore' })
@@ -182,6 +183,11 @@ const SCENES = {
   'a chord of soft and loud': [[43, 1], [55, 30], [62, 64], [67, 90], [74, 127]].flatMap(
     ([key, velocity]) => [on(0, key, velocity), off(300, key)],
   ),
+  'a room': [
+    ...[set(0, 91, 127), on(1, 60, 100), off(40, 60), set(300, 91, 0), on(301, 60, 100)],
+    off(340, 60),
+  ],
+  'a chorus': [set(0, 93, 127), on(1, 60, 100), off(400, 60), set(700, 93, 0)],
   'hats that end each other': [[0, 46], [150, 42], [200, 46], [300, 44], [400, 49]].map(
     ([at, key]) => [at, 0x99, key, 100],
   ),
@@ -210,7 +216,7 @@ function controllers(program) {
 const decibels = (energy) => 10 * Math.log10(Math.max(energy / (2 * WINDOW), 1e-30))
 
 /** How alike the waves of a window are and how much louder ours is, or nothing
- *  for a window without a sound. */
+ *  for a window without a sound in either. */
 function compare(theirs, ours, frame) {
   let [both, there, here] = [0, 0, 0]
   for (let i = 2 * frame; i < 2 * (frame + WINDOW); i++) {
@@ -219,7 +225,7 @@ function compare(theirs, ours, frame) {
     here += ours[i] * ours[i]
   }
   assert.ok(Number.isFinite(both + there + here), `no number at frame ${frame}`)
-  if (decibels(there) < QUIET) return null
+  if (decibels(Math.max(there, here)) < QUIET) return null
   const alike = both / Math.sqrt(Math.max(there * here, 1e-30))
   return [alike, decibels(here) - decibels(there)]
 }
@@ -263,7 +269,10 @@ if (!isMainThread) {
     assert.ok(notes.length > all.length * 6, `${name}: only ${notes.length} windows had sound`)
     wrong.push(...judge(`${name}, every instrument`, notes))
     const moved = [0, 33, 48, 73].map((program) => listen(font, controllers(program)))
-    wrong.push(...judge(`${name}, controllers`, (await Promise.all(moved)).flat()))
+    const scenes = (await Promise.all(moved)).flat()
+    const least = moved.length * Object.keys(SCENES).length * 6
+    assert.ok(scenes.length > least, `${name}: only ${scenes.length} windows of the scenes had sound`)
+    wrong.push(...judge(`${name}, controllers`, scenes))
   }
   assert.deepEqual(wrong, [])
 }

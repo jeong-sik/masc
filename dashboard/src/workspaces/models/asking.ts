@@ -1,0 +1,72 @@
+/**
+ * Puts a question to the models of some steps, to see whether they answer. It uses up a little of what an account has
+ * left, so a person presses for it. What came of it stands where it was pressed until they close it. Leaving the screen
+ * ends it: the server stops the question that is out and asks no more.
+ */
+
+import { useEffect, useRef, useState } from 'react'
+import { stepBody } from './changes'
+import { checkSteps, type CheckedStep, type CheckEnd, type StepAnswer } from './connect/check-steps'
+import type { ModelOrder } from './model-types'
+import { say } from './words'
+
+export interface Asked {
+  readonly steps: readonly CheckedStep[]
+  /** The answers so far, by the number of the step. */
+  readonly answers: ReadonlyMap<number, StepAnswer>
+  /** `null` while answers are still to come. */
+  readonly end: CheckEnd | null
+}
+
+export interface Asking {
+  /** `null` when nothing was asked, or what came of it was closed. */
+  readonly asked: Asked | null
+  readonly ask: (steps: readonly CheckedStep[]) => void
+  /** Waits for no more answers. Those that came stay. */
+  readonly stop: () => void
+  readonly close: () => void
+}
+
+/** The steps of an order that can be asked, each with its own number in the order. The server has said already why it goes past another one. */
+export const stepsToAsk = ({ name, steps }: ModelOrder): readonly CheckedStep[] =>
+  steps.flatMap((step, at): readonly CheckedStep[] => (step.refusal ? [] : [{ body: stepBody(step), place: { kind: 'order', name, step: at } }]))
+
+/** Said before models are asked, since that is not for nothing. */
+export const costWords = (count: number): string => (count === 1
+  ? say('모델을 한 번 부르므로 한도를 조금 씁니다', 'Calls the model once, which uses a little of the allowance')
+  : say(`모델 ${count}개를 한 번씩 부르므로 한도를 조금 씁니다`, `Calls each of the ${count} models once, which uses a little of the allowance`))
+
+/** Once nobody waits any more. With no answer there is nothing left to say. */
+const ended = (now: Asked, end: CheckEnd): Asked | null => (end.kind === 'stopped' && now.answers.size === 0 ? null : { ...now, end })
+
+export function useAsking(): Asking {
+  const [asked, setAsked] = useState<Asked | null>(null)
+  const out = useRef<AbortController | null>(null)
+  const cut = () => {
+    out.current?.abort()
+    out.current = null
+  }
+  useEffect(() => cut, [])
+  return {
+    asked,
+    ask(steps) {
+      cut()
+      const mine = new AbortController()
+      out.current = mine
+      const put = (change: (now: Asked) => Asked | null) => { if (out.current === mine) setAsked((now) => now && change(now)) }
+      setAsked({ steps, answers: new Map(), end: null })
+      void checkSteps(steps, {
+        signal: mine.signal,
+        onAnswer: ({ at, answer }) => put((now) => ({ ...now, answers: new Map(now.answers).set(at, answer) })),
+      }).then((end) => put((now) => ended(now, end)))
+    },
+    stop() {
+      cut()
+      setAsked((now) => now && ended(now, { kind: 'stopped' }))
+    },
+    close() {
+      cut()
+      setAsked(null)
+    },
+  }
+}

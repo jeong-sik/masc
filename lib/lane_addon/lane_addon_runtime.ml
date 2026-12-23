@@ -1994,7 +1994,11 @@ let run ~sw ~read_browser_document backend m e =
             if e.stopping then (
               match e.connection with None -> e.state <- fail_state e failure
               | Some _ -> stop_entry ~sw ~backend m e)
-            else failed m e failure
+            else (
+              (* Attach has already logged this instance as attached. *)
+              Log.Misc.warn "Lane Add-on instance %s (package %s) did not start: %s" e.instance_id e.package.id
+                (Lifecycle.failure_to_string failure);
+              failed m e failure)
         | Ok c ->
             let export_owner =
               match e.configuration, e.visibility, e.source_access with

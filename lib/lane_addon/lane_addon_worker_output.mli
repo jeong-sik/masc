@@ -4,7 +4,12 @@
     one [LaneAddon] system-log entry. The entry's details name the
     installation and the running instance, so the line can be found again
     after the server restarts (the daily system-log file is restored into
-    the log ring at startup). *)
+    the log ring at startup).
+
+    A worker sets the level of a line by beginning it with a syslog priority
+    in angle brackets, as sd-daemon(3) does: ["<0>"] to ["<3>"] is an error,
+    ["<4>"] a warning, ["<5>"] and ["<6>"] information, ["<7>"] debug. The
+    prefix is not kept in the message. A line without one is information. *)
 
 (** Where a worker runs. *)
 type worker =

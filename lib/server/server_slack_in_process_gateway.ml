@@ -75,14 +75,7 @@ type trigger_policy_load_error = Connector_trigger_policy.load_error =
   | Runtime_toml_invalid of { path : string; detail : string }
   | Trigger_policy_invalid of { path : string; detail : string }
 
-let trigger_policy_load_error_to_string = function
-  | Runtime_toml_unreadable { path; detail } ->
-    Printf.sprintf "cannot read %s: %s" path detail
-  | Runtime_toml_invalid { path; detail } ->
-    Printf.sprintf "invalid TOML in %s: %s" path detail
-  | Trigger_policy_invalid { path; detail } ->
-    Printf.sprintf "invalid slack.trigger_policy in %s: %s" path detail
-;;
+let trigger_policy_load_error_to_string = Policy_load.load_error_to_string
 
 let load_trigger_policy_from_toml ~path = Policy_load.load_from_toml ~path
 
@@ -90,34 +83,22 @@ let load_trigger_policy_from_toml ~path = Policy_load.load_from_toml ~path
    this key. A missing file, a missing key and a blank value all mean unset. *)
 let resolved_trigger_policy () = Policy_load.resolve ()
 
-let resolved_trigger_policy_for_base_path ~base_path =
-  let path = Config_dir_resolver.runtime_toml_path_for_base_path ~base_path in
-  match load_trigger_policy_from_toml ~path with
-  | Error _ as error -> error
-  | Ok (Trigger_policy_loaded policy) -> Ok policy
-  | Ok (Runtime_toml_missing | Trigger_policy_missing) -> Ok (default_trigger_policy ())
-;;
-
 let trigger_policy_sync_mu = Cross_context_mutex.create ()
-let last_slack_policy_commit_order : Runtime.config_commit_order option ref = ref None
-let last_slack_override_clear_order : Runtime.config_commit_order option ref = ref None
+let policy_order = Server_config_commit_fence.create ()
+let override_clear_order = Server_config_commit_fence.create ()
 
 let apply_trigger_policy ?commit_order ?clear_override_for_base_path ?actor policy =
   Cross_context_mutex.with_lock trigger_policy_sync_mu (fun () ->
-    let apply_in_order latest apply =
-      match commit_order, !latest with
-      | Some order, Some prev when Runtime.compare_config_commit_order order prev < 0 -> ()
-      | _ ->
-        Option.iter (fun order -> latest := Some order) commit_order;
-        apply ()
+    let apply_in_order fence apply =
+      if Server_config_commit_fence.admits fence commit_order then apply ()
     in
-    apply_in_order last_slack_policy_commit_order (fun () ->
+    apply_in_order policy_order (fun () ->
       Connector_trigger_params.set_slack_configured policy);
     (* A later enable reads the committed default but never clears an
        override. A pending explicit policy edit must still do that once. *)
     Option.iter
       (fun base_path ->
-         apply_in_order last_slack_override_clear_order (fun () ->
+         apply_in_order override_clear_order (fun () ->
            Runtime_params.clear ~base_path ?actor Connector_trigger_params.slack))
       clear_override_for_base_path)
 ;;
@@ -2630,14 +2611,6 @@ type supervisor = {
   context_cache : Slack_context_cache.t;
 }
 
-exception Keeper_app_stopped
-
-type fiber_controller = {
-  generation : int;
-  cancel : unit -> unit;
-  done_p : unit Eio.Promise.t;
-}
-
 type supervisor_state =
   | Never_started
   | Running of supervisor
@@ -2655,15 +2628,13 @@ let approval_ingress () =
     | Never_started | Stopped -> None)
 ;;
 
-let keeper_controllers : (string, fiber_controller) Hashtbl.t = Hashtbl.create 8
-let next_controller_gen = Atomic.make 0
-let last_enabled_commit_order : Runtime.config_commit_order option ref = ref None
+let keeper_controllers : (string, Server_gateway_fiber.t) Hashtbl.t = Hashtbl.create 8
+let enabled_order = Server_config_commit_fence.create ()
 
 (* Serialize owner-domain lifecycle transitions ([start_gateways],
-   [set_enabled], app reload, reconciliation and stop) without poisoning
-   the mutex on exception or failing outside an Eio fiber in unit tests. *)
+   [set_enabled], app reload, reconciliation and stop). *)
 let with_lifecycle_lock f =
-  if Eio_guard.is_eio_fiber () then Eio.Mutex.use_ro lifecycle_mu f else f ()
+  Server_gateway_fiber.with_lifecycle_lock lifecycle_mu f
 
 let detach_all_controllers_locked ~force_stopped =
   (if force_stopped then supervisor_state := Stopped
@@ -2688,23 +2659,23 @@ let release_host_runtime (host : host_runtime) =
         detach_all_controllers_locked ~force_stopped:true
       | Running _ | Never_started | Stopped -> [])
   in
-  (* Runs inside [Eio.Switch.on_release]: cancel only, never await [done_p]. *)
-  List.iter (fun ctrl -> ctrl.cancel ()) controllers
+  (* Runs inside [Eio.Switch.on_release]: cancel only, never await. *)
+  List.iter Server_gateway_fiber.cancel controllers
 
 let stop_all_controllers () =
   let controllers =
     Stdlib.Mutex.protect controller_mu (fun () ->
       detach_all_controllers_locked ~force_stopped:false)
   in
-  List.iter (fun ctrl -> ctrl.cancel ()) controllers;
-  List.iter (fun ctrl -> Eio.Promise.await ctrl.done_p) controllers
+  List.iter Server_gateway_fiber.cancel controllers;
+  List.iter Server_gateway_fiber.await controllers
 
 let cancel_all_controllers_nowait () =
   let controllers =
     Stdlib.Mutex.protect controller_mu (fun () ->
       detach_all_controllers_locked ~force_stopped:true)
   in
-  List.iter (fun ctrl -> ctrl.cancel ()) controllers
+  List.iter Server_gateway_fiber.cancel controllers
 
 let stop_keeper_controller ~keeper_name =
   let previous =
@@ -2715,8 +2686,8 @@ let stop_keeper_controller ~keeper_name =
   in
   Option.iter
     (fun ctrl ->
-       ctrl.cancel ();
-       Eio.Promise.await ctrl.done_p)
+       Server_gateway_fiber.cancel ctrl;
+       Server_gateway_fiber.await ctrl)
     previous
 
 type launch =
@@ -2773,84 +2744,27 @@ let run_keeper_gateway_on_switch ~is_stopped ~sw ~env ~state ~ingress ~clock
 
 let start_supervised_keeper_gateway (sup : supervisor) launch =
   let keeper_name, _ = assignment launch in
-  if Option.is_some (Eio.Switch.get_error sup.sw) then ()
-  else begin
+  let live () = Option.is_none (Eio.Switch.get_error sup.sw) in
+  if live () then begin
     stop_keeper_controller ~keeper_name;
-    if Option.is_some (Eio.Switch.get_error sup.sw) then ()
-    else begin
-      let generation = Atomic.fetch_and_add next_controller_gen 1 + 1 in
-      let stopped = Atomic.make false in
-      let cancel_fn : (unit -> unit) option Atomic.t = Atomic.make None in
-      let done_p, resolve_done = Eio.Promise.create () in
-      let resolved = Atomic.make false in
-      let finish_once () =
-        if Atomic.compare_and_set resolved false true then
-          Eio.Promise.resolve resolve_done ()
-      in
-      let cancel () =
-        Atomic.set stopped true;
-        match Atomic.exchange cancel_fn None with
-        | Some fn -> fn ()
-        | None -> ()
-      in
-      let controller = { generation; cancel; done_p } in
-      Stdlib.Mutex.protect controller_mu (fun () ->
-        Hashtbl.replace keeper_controllers keeper_name controller);
-      let is_stopped () = Atomic.get stopped in
-      let clear_if_current () =
-        Stdlib.Mutex.protect controller_mu (fun () ->
-          match Hashtbl.find_opt keeper_controllers keeper_name with
-          | Some current when current.generation = generation ->
-            Hashtbl.remove keeper_controllers keeper_name
-          | Some _ | None -> ())
-      in
-      try
-        Eio.Fiber.fork ~sw:sup.sw (fun () ->
-          Fun.protect
-            ~finally:(fun () ->
-              clear_if_current ();
-              finish_once ())
-            (fun () ->
-              if is_stopped () then ()
-              else
-                try
-                  Eio.Switch.run (fun child_sw ->
-                    Eio.Switch.on_release child_sw (fun () -> Atomic.set cancel_fn None);
-                    Atomic.set cancel_fn
-                      (Some
-                         (fun () ->
-                            match Eio.Switch.get_error child_sw with
-                            | Some _ -> ()
-                            | None -> Eio.Switch.fail child_sw Keeper_app_stopped));
-                    if is_stopped () then Eio.Switch.fail child_sw Keeper_app_stopped;
-                    (* Yield after wiring the child switch so hot-reload callers return
-                       immediately instead of waiting for opening network I/O. *)
-                    Eio.Fiber.yield ();
-                    if is_stopped () then Eio.Switch.fail child_sw Keeper_app_stopped;
-                    run_keeper_gateway_on_switch ~is_stopped ~sw:child_sw ~env:sup.env
-                      ~state:sup.state ~ingress:sup.ingress ~clock:sup.clock
-                      ~gateway_base_path:sup.gateway_base_path
-                      ~context_cache:sup.context_cache launch)
-                with
-                | Keeper_app_stopped ->
-                  Log.Server.info "stopped the Slack app of keeper=%s" keeper_name
-                | Eio.Exn.Multiple exns as multi
-                  when List.exists (fun (ex, _) -> ex == Keeper_app_stopped) exns ->
-                  if
-                    List.exists
-                      (fun (ex, _) ->
-                         match ex with Eio.Cancel.Cancelled _ -> true | _ -> false)
-                      exns
-                  then raise multi
-                  else Log.Server.info "stopped the Slack app of keeper=%s" keeper_name
-                | Eio.Cancel.Cancelled _ as e -> raise e))
-      with
-      | exn ->
-        let bt = Printexc.get_raw_backtrace () in
-        clear_if_current ();
-        finish_once ();
-        Printexc.raise_with_backtrace exn bt
-    end
+    if live () then
+      Server_gateway_fiber.start ~sw:sup.sw
+        ~register:(fun fiber ->
+          Stdlib.Mutex.protect controller_mu (fun () ->
+            Hashtbl.replace keeper_controllers keeper_name fiber))
+        ~unregister:(fun fiber ->
+          Stdlib.Mutex.protect controller_mu (fun () ->
+            match Hashtbl.find_opt keeper_controllers keeper_name with
+            | Some current when current == fiber ->
+              Hashtbl.remove keeper_controllers keeper_name
+            | Some _ | None -> ()))
+        ~on_stopped:(fun () ->
+          Log.Server.info "stopped the Slack app of keeper=%s" keeper_name)
+        (fun ~sw ~is_stopped ->
+          run_keeper_gateway_on_switch ~is_stopped ~sw ~env:sup.env
+            ~state:sup.state ~ingress:sup.ingress ~clock:sup.clock
+            ~gateway_base_path:sup.gateway_base_path
+            ~context_cache:sup.context_cache launch)
   end
 
 let reload_keeper_app_locked ~state (checked : Server_slack_app_token_check.checked) =
@@ -2980,16 +2894,8 @@ let start_supervisor_for_host (host : host_runtime) =
 let set_enabled ?commit_order ~enabled () =
   Eio_context.run_on_owner_domain (fun () ->
     with_lifecycle_lock (fun () ->
-      let superseded =
-        match commit_order, !last_enabled_commit_order with
-        | Some order, Some prev -> Runtime.compare_config_commit_order order prev < 0
-        | Some _, None | None, (Some _ | None) -> false
-      in
-      if superseded then Ok ()
+      if not (Server_config_commit_fence.admits enabled_order commit_order) then Ok ()
       else begin
-        (match commit_order with
-         | Some order -> last_enabled_commit_order := Some order
-         | None -> ());
         if enabled then begin
           Env_config_slack.configure_connector Env_config_slack.Enabled;
           let host_opt =
@@ -3004,7 +2910,7 @@ let set_enabled ?commit_order ~enabled () =
             Error "Slack gateway host switch is shutting down"
           | Some host -> (
             let base_path = (Mcp_server.workspace_config host.state).Workspace.base_path in
-            match resolved_trigger_policy_for_base_path ~base_path with
+            match Policy_load.resolve_for_base_path ~base_path with
             | Error error ->
               let detail = trigger_policy_load_error_to_string error in
               State.record_startup_error detail;
@@ -3069,7 +2975,7 @@ let start_gateways ~sw ~env ~state =
     Stdlib.Mutex.protect controller_mu (fun () -> host_runtime_ref := Some host);
     Eio.Switch.on_release sw (fun () -> release_host_runtime host);
     let base_path = (Mcp_server.workspace_config state).Workspace.base_path in
-    match resolved_trigger_policy_for_base_path ~base_path with
+    match Policy_load.resolve_for_base_path ~base_path with
     | Error error ->
       let detail = trigger_policy_load_error_to_string error in
       Stdlib.Mutex.protect controller_mu (fun () -> supervisor_state := Stopped);

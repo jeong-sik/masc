@@ -228,192 +228,73 @@ let refresh_self_chat_guid ~db_path =
      | Ok None | Error _ -> ())
 ;;
 
-exception Gateway_stopped
-
 type host_runtime = {
   sw : Eio.Switch.t;
   env : Eio_unix.Stdenv.base;
   state : Mcp_server.server_state;
 }
 
-type fiber_controller = {
-  generation : int;
-  host_sw : Eio.Switch.t;
-  cancel : unit -> unit;
-  done_p : unit Eio.Promise.t;
-}
-
-let controller_mu = Stdlib.Mutex.create ()
-let lifecycle_mu = Eio.Mutex.create ()
-let host_runtime_ref : host_runtime option ref = ref None
-let active_controller : fiber_controller option ref = ref None
-let next_controller_gen = Atomic.make 0
-let last_enabled_commit_order : Runtime.config_commit_order option ref = ref None
-let last_config_commit_order : Runtime.config_commit_order option ref = ref None
-
-let with_lifecycle_lock f =
-  if Eio_guard.is_eio_fiber () then Eio.Mutex.use_ro lifecycle_mu f else f ()
-;;
-
-let release_host_runtime (host : host_runtime) =
-  let controller =
-    Stdlib.Mutex.protect controller_mu (fun () ->
-      (match !host_runtime_ref with
-       | Some current when current == host -> host_runtime_ref := None
-       | Some _ | None -> ());
-      match !active_controller with
-      | Some ctrl when ctrl.host_sw == host.sw ->
-        active_controller := None;
-        Some ctrl
-      | Some _ | None -> None)
-  in
-  Option.iter (fun ctrl -> ctrl.cancel ()) controller
-;;
-
-let stop_controller () =
-  let previous =
-    Stdlib.Mutex.protect controller_mu (fun () ->
-      let prev = !active_controller in
-      active_controller := None;
-      prev)
-  in
-  Option.iter
-    (fun ctrl ->
-       ctrl.cancel ();
-       Eio.Promise.await ctrl.done_p)
-    previous
-;;
+let controller =
+  Server_gateway_controller.create ~label:"iMessage"
+    ~switch_of:(fun (host : host_runtime) -> host.sw)
 
 let start_supervised_poll (host : host_runtime) ~db_path ~reply_mode ~poll_interval ~initial_cursor =
-  if Option.is_some (Eio.Switch.get_error host.sw) then ()
-  else begin
-    stop_controller ();
-    if Option.is_some (Eio.Switch.get_error host.sw) then ()
-    else begin
-      let clock = Eio.Stdenv.clock host.env in
-      let dispatch_for_delivery delivery =
-        Gate_keeper_backend.accept_connector ~delivery ~clock
-          ~config:(Mcp_server.workspace_config host.state)
+  Server_gateway_controller.run controller host (fun () ->
+    let clock = Eio.Stdenv.clock host.env in
+    let dispatch_for_delivery delivery =
+      Gate_keeper_backend.accept_connector ~delivery ~clock
+        ~config:(Mcp_server.workspace_config host.state)
+    in
+    Log.Server.info
+      "imessage: starting in-process gateway (reply_mode=%s interval=%gs cursor=%d)"
+      (State.reply_mode_to_string reply_mode)
+      poll_interval initial_cursor;
+    fun ~sw:child_sw ~is_stopped ->
+      let rec loop cursor =
+        Eio.Switch.check child_sw;
+        Eio.Time.sleep clock poll_interval;
+        if is_stopped () then ()
+        else begin
+          (* Self-chat mode needs a target; the conversation may not exist
+             when the server boots, so keep looking rather than deciding
+             once at startup that replies are impossible forever. *)
+          refresh_self_chat_guid ~db_path;
+          match
+            Eio_guard.run_in_systhread ~label:"imessage-chat-db-poll" (fun () ->
+              Db.read_new_batch ~db_path ~after_rowid:cursor)
+          with
+          | Error read_error ->
+            if not (is_stopped ()) then (
+              State.record_poll_error (Db.error_to_string read_error);
+              loop cursor)
+          | Ok batch ->
+            if not (is_stopped ()) then begin
+              let cursor, stopped_reason =
+                Db.process_batch ~cursor ~persist:write_cursor
+                  ~handle:(fun row ->
+                    match handle_row ~dispatch_for_delivery ~row with
+                    | Consume -> Ok ()
+                    | Retry reason -> Error reason)
+                  batch
+              in
+              (match stopped_reason with
+               | None -> State.record_poll_ok ~cursor_rowid:cursor
+               | Some reason ->
+                 State.record_poll_error reason;
+                 Log.Server.warn
+                   "imessage: batch stopped at cursor %d (%s)" cursor reason);
+              loop cursor
+            end
+        end
       in
-      Log.Server.info
-        "imessage: starting in-process gateway (reply_mode=%s interval=%gs cursor=%d)"
-        (State.reply_mode_to_string reply_mode)
-        poll_interval initial_cursor;
-      let generation = Atomic.fetch_and_add next_controller_gen 1 + 1 in
-      let stopped = Atomic.make false in
-      let cancel_fn : (unit -> unit) option Atomic.t = Atomic.make None in
-      let done_p, resolve_done = Eio.Promise.create () in
-      let resolved = Atomic.make false in
-      let finish_once () =
-        if Atomic.compare_and_set resolved false true then
-          Eio.Promise.resolve resolve_done ()
-      in
-      let cancel () =
-        Atomic.set stopped true;
-        match Atomic.exchange cancel_fn None with
-        | Some fn -> fn ()
-        | None -> ()
-      in
-      let controller = { generation; host_sw = host.sw; cancel; done_p } in
-      Stdlib.Mutex.protect controller_mu (fun () ->
-        active_controller := Some controller);
-      let is_stopped () = Atomic.get stopped in
-      let clear_if_current () =
-        Stdlib.Mutex.protect controller_mu (fun () ->
-          match !active_controller with
-          | Some current when current.generation = generation ->
-            active_controller := None
-          | Some _ | None -> ())
-      in
-      try
-        Eio.Fiber.fork ~sw:host.sw (fun () ->
-          Fun.protect
-            ~finally:(fun () ->
-              clear_if_current ();
-              finish_once ())
-            (fun () ->
-              if is_stopped () then ()
-              else
-                try
-                  Eio.Switch.run (fun child_sw ->
-                    Eio.Switch.on_release child_sw (fun () -> Atomic.set cancel_fn None);
-                    Atomic.set cancel_fn
-                      (Some
-                         (fun () ->
-                            match Eio.Switch.get_error child_sw with
-                            | Some _ -> ()
-                            | None -> Eio.Switch.fail child_sw Gateway_stopped));
-                    if is_stopped () then Eio.Switch.fail child_sw Gateway_stopped;
-                    Eio.Fiber.yield ();
-                    if is_stopped () then Eio.Switch.fail child_sw Gateway_stopped
-                    else begin
-                      let rec loop cursor =
-                        Eio.Switch.check child_sw;
-                        Eio.Time.sleep clock poll_interval;
-                        if is_stopped () then ()
-                        else begin
-                          (* Self-chat mode needs a target; the conversation may not exist
-                             when the server boots, so keep looking rather than deciding
-                             once at startup that replies are impossible forever. *)
-                          refresh_self_chat_guid ~db_path;
-                          match
-                            Eio_guard.run_in_systhread ~label:"imessage-chat-db-poll" (fun () ->
-                              Db.read_new_batch ~db_path ~after_rowid:cursor)
-                          with
-                          | Error read_error ->
-                            if not (is_stopped ()) then (
-                              State.record_poll_error (Db.error_to_string read_error);
-                              loop cursor)
-                          | Ok batch ->
-                            if not (is_stopped ()) then begin
-                              let cursor, stopped_reason =
-                                Db.process_batch ~cursor ~persist:write_cursor
-                                  ~handle:(fun row ->
-                                    match handle_row ~dispatch_for_delivery ~row with
-                                    | Consume -> Ok ()
-                                    | Retry reason -> Error reason)
-                                  batch
-                              in
-                              (match stopped_reason with
-                               | None -> State.record_poll_ok ~cursor_rowid:cursor
-                               | Some reason ->
-                                 State.record_poll_error reason;
-                                 Log.Server.warn
-                                   "imessage: batch stopped at cursor %d (%s)" cursor reason);
-                              loop cursor
-                            end
-                        end
-                      in
-                      try loop initial_cursor with
-                      | Eio.Cancel.Cancelled _ as e -> raise e
-                      | exn ->
-                        if not (is_stopped ()) then begin
-                          let detail = Printexc.to_string exn in
-                          State.record_poll_error ("gateway crashed: " ^ detail);
-                          Log.Server.error "imessage: in-process gateway crashed: %s" detail
-                        end
-                    end)
-                with
-                | Gateway_stopped ->
-                  Log.Server.info "stopped in-process iMessage gateway"
-                | Eio.Exn.Multiple exns as multi
-                  when List.exists (fun (ex, _) -> ex == Gateway_stopped) exns ->
-                  if
-                    List.exists
-                      (fun (ex, _) ->
-                         match ex with Eio.Cancel.Cancelled _ -> true | _ -> false)
-                      exns
-                  then raise multi
-                  else Log.Server.info "stopped in-process iMessage gateway"
-                | Eio.Cancel.Cancelled _ as e -> raise e))
-      with
+      try loop initial_cursor with
+      | Eio.Cancel.Cancelled _ as e -> raise e
       | exn ->
-        let bt = Printexc.get_raw_backtrace () in
-        clear_if_current ();
-        finish_once ();
-        Printexc.raise_with_backtrace exn bt
-    end
-  end
+        if not (is_stopped ()) then begin
+          let detail = Printexc.to_string exn in
+          State.record_poll_error ("gateway crashed: " ^ detail);
+          Log.Server.error "imessage: in-process gateway crashed: %s" detail
+        end)
 ;;
 
 let start_for_host_if_enabled (host : host_runtime) =
@@ -462,18 +343,9 @@ let start_for_host_if_enabled (host : host_runtime) =
              Ok ())))
 ;;
 
-let check_commit_order_superseded cell commit_order =
-  let superseded =
-    match commit_order, !cell with
-    | Some order, Some prev -> Runtime.compare_config_commit_order order prev < 0
-    | Some _, None | None, (Some _ | None) -> false
-  in
-  if not superseded then
-    (match commit_order with
-     | Some order -> cell := Some order
-     | None -> ());
-  superseded
-;;
+(* The settings of the section have their own fence: a reload of them and a
+   switch on or off are committed apart. *)
+let config_order = Server_config_commit_fence.create ()
 
 let effective_base_path ~base_path ~host_opt =
   match base_path with
@@ -492,12 +364,10 @@ let reload_disk_imessage_config ~base_path =
 
 let set_enabled ?commit_order ?base_path ~enabled () =
   Eio_context.run_on_owner_domain (fun () ->
-    with_lifecycle_lock (fun () ->
-      if check_commit_order_superseded last_enabled_commit_order commit_order then Ok ()
+    Server_gateway_controller.exclusively controller (fun () ->
+      if not (Server_gateway_controller.admits controller commit_order) then Ok ()
       else if enabled then begin
-        let host_opt =
-          Stdlib.Mutex.protect controller_mu (fun () -> !host_runtime_ref)
-        in
+        let host_opt = Server_gateway_controller.host controller in
         let validated =
           match effective_base_path ~base_path ~host_opt with
           | None -> Ok ()
@@ -506,10 +376,10 @@ let set_enabled ?commit_order ?base_path ~enabled () =
              | Ok (_disk_state, runtime_cfg) ->
                (* Enabling also reads the full section. Fence delayed edits
                   even when the active controller already has these settings. *)
-               if not (check_commit_order_superseded last_config_commit_order commit_order)
+               if Server_config_commit_fence.admits config_order commit_order
                   && Env_config_imessage.runtime_config () <> runtime_cfg
                then (
-                 stop_controller ();
+                 Server_gateway_controller.stop controller;
                  State.record_not_started ();
                  Env_config_imessage.configure_runtime_config runtime_cfg);
                Ok ()
@@ -519,7 +389,7 @@ let set_enabled ?commit_order ?base_path ~enabled () =
                in
                Env_config_imessage.configure_connector
                  (Env_config_imessage.Invalid_configuration detail);
-               stop_controller ();
+               Server_gateway_controller.stop controller;
                State.record_startup_error detail;
                State.record_not_started ();
                Log.Server.error
@@ -533,29 +403,23 @@ let set_enabled ?commit_order ?base_path ~enabled () =
           Error detail
         | Ok () ->
           Env_config_imessage.configure_connector Env_config_imessage.Enabled;
-          (match host_opt with
-           | None ->
-             State.clear_startup_error ();
-             Gate_connector_announce.changed ~connector_id:State.connector_id;
-             Ok ()
-           | Some host when Option.is_some (Eio.Switch.get_error host.sw) ->
-             Gate_connector_announce.changed ~connector_id:State.connector_id;
-             Error "iMessage gateway host switch is shutting down"
-           | Some host ->
-             let already_running =
-               Stdlib.Mutex.protect controller_mu (fun () -> Option.is_some !active_controller)
-             in
-             let res =
-               if already_running then (
-                 State.clear_startup_error ();
-                 Ok ())
-               else start_for_host_if_enabled host
-             in
-             Gate_connector_announce.changed ~connector_id:State.connector_id;
-             res)
+          let clear_startup_error () =
+            State.clear_startup_error ();
+            Ok ()
+          in
+          let res =
+            Server_gateway_controller.on_live_host controller
+              ~no_host:clear_startup_error
+              (fun host ->
+                 if Server_gateway_controller.is_running controller
+                 then clear_startup_error ()
+                 else start_for_host_if_enabled host)
+          in
+          Gate_connector_announce.changed ~connector_id:State.connector_id;
+          res
       end else begin
         Env_config_imessage.configure_connector Env_config_imessage.Disabled;
-        stop_controller ();
+        Server_gateway_controller.stop controller;
         State.clear_startup_error ();
         State.record_not_started ();
         Gate_connector_announce.changed ~connector_id:State.connector_id;
@@ -565,14 +429,12 @@ let set_enabled ?commit_order ?base_path ~enabled () =
 
 let reload_config ?commit_order ?base_path ?runtime_config () =
   Eio_context.run_on_owner_domain (fun () ->
-    with_lifecycle_lock (fun () ->
-      if check_commit_order_superseded last_config_commit_order commit_order then Ok ()
+    Server_gateway_controller.exclusively controller (fun () ->
+      if not (Server_config_commit_fence.admits config_order commit_order) then Ok ()
       else begin
-        let host_opt =
-          Stdlib.Mutex.protect controller_mu (fun () -> !host_runtime_ref)
-        in
+        let host_opt = Server_gateway_controller.host controller in
         (* An in-flight poll must finish persisting its cursor to the old path. *)
-        stop_controller ();
+        Server_gateway_controller.stop controller;
         State.record_not_started ();
         Option.iter Env_config_imessage.configure_runtime_config runtime_config;
         (* When recovering from Invalid_configuration (e.g. an invalid
@@ -608,26 +470,19 @@ let reload_config ?commit_order ?base_path ?runtime_config () =
           Gate_connector_announce.changed ~connector_id:State.connector_id;
           Error detail
         | Env_config_imessage.Enabled ->
-          match host_opt with
-          | None ->
-            State.clear_startup_error ();
-            Gate_connector_announce.changed ~connector_id:State.connector_id;
-            Ok ()
-          | Some host when Option.is_some (Eio.Switch.get_error host.sw) ->
-            Gate_connector_announce.changed ~connector_id:State.connector_id;
-            Error "iMessage gateway host switch is shutting down"
-          | Some host ->
-            let res = start_for_host_if_enabled host in
-            Gate_connector_announce.changed ~connector_id:State.connector_id;
-            res
+          let res =
+            Server_gateway_controller.on_live_host controller
+              ~no_host:(fun () ->
+                State.clear_startup_error ();
+                Ok ())
+              start_for_host_if_enabled
+          in
+          Gate_connector_announce.changed ~connector_id:State.connector_id;
+          res
       end))
 ;;
 
 let start ~sw ~env ~state =
-  with_lifecycle_lock (fun () ->
-    stop_controller ();
-    let host = { sw; env; state } in
-    Stdlib.Mutex.protect controller_mu (fun () -> host_runtime_ref := Some host);
-    Eio.Switch.on_release sw (fun () -> release_host_runtime host);
+  Server_gateway_controller.start controller { sw; env; state } (fun host ->
     ignore (start_for_host_if_enabled host : (unit, string) result))
 ;;

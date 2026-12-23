@@ -50,16 +50,31 @@ module Make (C : CONNECTOR) = struct
                     Error (Trigger_policy_invalid { path; detail })))))
   ;;
 
-  let resolve () =
-    let resolution = Config_dir_resolver.resolve () in
-    let toml_path =
-      Filename.concat
-        resolution.Config_dir_resolver.config_root.path
-        Config_dir_resolver.runtime_toml_filename
-    in
-    match load_from_toml ~path:toml_path with
+  let resolve_at path =
+    match load_from_toml ~path with
     | Error _ as error -> error
     | Ok (Trigger_policy_loaded policy) -> Ok policy
     | Ok (Runtime_toml_missing | Trigger_policy_missing) -> Ok (C.default ())
+  ;;
+
+  let resolve () =
+    let resolution = Config_dir_resolver.resolve () in
+    resolve_at
+      (Filename.concat
+         resolution.Config_dir_resolver.config_root.path
+         Config_dir_resolver.runtime_toml_filename)
+  ;;
+
+  let resolve_for_base_path ~base_path =
+    resolve_at (Config_dir_resolver.runtime_toml_path_for_base_path ~base_path)
+  ;;
+
+  let load_error_to_string = function
+    | Runtime_toml_unreadable { path; detail } ->
+      Printf.sprintf "cannot read %s: %s" path detail
+    | Runtime_toml_invalid { path; detail } ->
+      Printf.sprintf "invalid TOML in %s: %s" path detail
+    | Trigger_policy_invalid { path; detail } ->
+      Printf.sprintf "invalid %s.trigger_policy in %s: %s" C.table path detail
   ;;
 end

@@ -54,14 +54,7 @@ type trigger_policy_load_error = Connector_trigger_policy.load_error =
   | Runtime_toml_invalid of { path : string; detail : string }
   | Trigger_policy_invalid of { path : string; detail : string }
 
-let trigger_policy_load_error_to_string = function
-  | Runtime_toml_unreadable { path; detail } ->
-    Printf.sprintf "cannot read %s: %s" path detail
-  | Runtime_toml_invalid { path; detail } ->
-    Printf.sprintf "invalid TOML in %s: %s" path detail
-  | Trigger_policy_invalid { path; detail } ->
-    Printf.sprintf "invalid discord.trigger_policy in %s: %s" path detail
-;;
+let trigger_policy_load_error_to_string = Policy_load.load_error_to_string
 
 let load_trigger_policy_from_toml ~path = Policy_load.load_from_toml ~path
 
@@ -69,34 +62,22 @@ let load_trigger_policy_from_toml ~path = Policy_load.load_from_toml ~path
    this key. A missing file, a missing key and a blank value all mean unset. *)
 let resolved_trigger_policy () = Policy_load.resolve ()
 
-let resolved_trigger_policy_for_base_path ~base_path =
-  let path = Config_dir_resolver.runtime_toml_path_for_base_path ~base_path in
-  match load_trigger_policy_from_toml ~path with
-  | Error _ as error -> error
-  | Ok (Trigger_policy_loaded policy) -> Ok policy
-  | Ok (Runtime_toml_missing | Trigger_policy_missing) -> Ok (default_trigger_policy ())
-;;
-
 let trigger_policy_sync_mu = Cross_context_mutex.create ()
-let last_discord_policy_commit_order : Runtime.config_commit_order option ref = ref None
-let last_discord_override_clear_order : Runtime.config_commit_order option ref = ref None
+let policy_order = Server_config_commit_fence.create ()
+let override_clear_order = Server_config_commit_fence.create ()
 
 let apply_trigger_policy ?commit_order ?clear_override_for_base_path ?actor policy =
   Cross_context_mutex.with_lock trigger_policy_sync_mu (fun () ->
-    let apply_in_order latest apply =
-      match commit_order, !latest with
-      | Some order, Some prev when Runtime.compare_config_commit_order order prev < 0 -> ()
-      | _ ->
-        Option.iter (fun order -> latest := Some order) commit_order;
-        apply ()
+    let apply_in_order fence apply =
+      if Server_config_commit_fence.admits fence commit_order then apply ()
     in
-    apply_in_order last_discord_policy_commit_order (fun () ->
+    apply_in_order policy_order (fun () ->
       Connector_trigger_params.set_discord_configured policy);
     (* A later enable reads the committed default but never clears an
        override. A pending explicit policy edit must still do that once. *)
     Option.iter
       (fun base_path ->
-         apply_in_order last_discord_override_clear_order (fun () ->
+         apply_in_order override_clear_order (fun () ->
            Runtime_params.clear ~base_path ?actor Connector_trigger_params.discord))
       clear_override_for_base_path)
 ;;
@@ -1966,8 +1947,6 @@ end
 (* Supervised lifecycle & Start                                     *)
 (* ---------------------------------------------------------------- *)
 
-exception Gateway_stopped
-
 type host_runtime = {
   sw : Eio.Switch.t;
   env : Eio_unix.Stdenv.base;
@@ -1976,56 +1955,9 @@ type host_runtime = {
   mutable ingress : Connector_ingress_lane.t option;
 }
 
-type fiber_controller = {
-  generation : int;
-  host_sw : Eio.Switch.t;
-  cancel : unit -> unit;
-  done_p : unit Eio.Promise.t;
-}
-
-let controller_mu = Stdlib.Mutex.create ()
-let lifecycle_mu = Eio.Mutex.create ()
-let host_runtime_ref : host_runtime option ref = ref None
-let active_controller : fiber_controller option ref = ref None
-let next_controller_gen = Atomic.make 0
-let last_enabled_commit_order : Runtime.config_commit_order option ref = ref None
-
-(* Serialize owner-domain lifecycle transitions ([start], [set_enabled],
-   [reload_credentials]) without poisoning the mutex on exception or failing
-   outside an Eio fiber in unit tests. *)
-let with_lifecycle_lock f =
-  if Eio_guard.is_eio_fiber () then Eio.Mutex.use_ro lifecycle_mu f else f ()
-;;
-
-let release_host_runtime (host : host_runtime) =
-  let controller =
-    Stdlib.Mutex.protect controller_mu (fun () ->
-      (match !host_runtime_ref with
-       | Some current when current == host -> host_runtime_ref := None
-       | Some _ | None -> ());
-      match !active_controller with
-      | Some ctrl when ctrl.host_sw == host.sw ->
-        active_controller := None;
-        Some ctrl
-      | Some _ | None -> None)
-  in
-  (* Runs inside [Eio.Switch.on_release]: cancel only, never await [done_p]. *)
-  Option.iter (fun ctrl -> ctrl.cancel ()) controller
-;;
-
-let stop_controller () =
-  let previous =
-    Stdlib.Mutex.protect controller_mu (fun () ->
-      let prev = !active_controller in
-      active_controller := None;
-      prev)
-  in
-  Option.iter
-    (fun ctrl ->
-       ctrl.cancel ();
-       Eio.Promise.await ctrl.done_p)
-    previous
-;;
+let controller =
+  Server_gateway_controller.create ~label:"Discord"
+    ~switch_of:(fun (host : host_runtime) -> host.sw)
 
 let ensure_ingress (host : host_runtime) =
   match host.ingress with
@@ -2102,161 +2034,86 @@ let respond_to_interaction ~clock ~token ~base_path interaction =
 ;;
 
 let start_supervised_gateway (host : host_runtime) ~token =
-  if Option.is_some (Eio.Switch.get_error host.sw) then ()
-  else begin
-    stop_controller ();
-    if Option.is_some (Eio.Switch.get_error host.sw) then ()
-    else begin
-      (* An override left on the params surface outlives a restart, so what this
-         gateway judges by is the param, not [configured] alone. *)
-      let policy = current_trigger_policy () in
-      let ingress = ensure_ingress host in
-      let capture ~keeper_name =
-        let snapshot = Runtime.keeper_dispatch_snapshot ~keeper_name in
-        fun () -> Runtime.same_keeper_dispatch snapshot (Runtime.keeper_dispatch_snapshot ~keeper_name)
+  Server_gateway_controller.run controller host (fun () ->
+    (* An override left on the params surface outlives a restart, so what this
+       gateway judges by is the param, not [configured] alone. *)
+    let policy = current_trigger_policy () in
+    let ingress = ensure_ingress host in
+    let capture ~keeper_name =
+      let snapshot = Runtime.keeper_dispatch_snapshot ~keeper_name in
+      fun () -> Runtime.same_keeper_dispatch snapshot (Runtime.keeper_dispatch_snapshot ~keeper_name)
+    in
+    let menu = Model_menu.create ~now:(fun () -> Eio.Time.now host.clock)
+                 ~capture ~available:Keeper_model_choice.available in
+    let models_for_config config =
+      let select ~model_choice ~delivery =
+        Gate_keeper_backend.accept_connector_with_model
+          ~model_choice ~delivery ~clock:host.clock ~config
       in
-      let menu = Model_menu.create ~now:(fun () -> Eio.Time.now host.clock)
-                   ~capture ~available:Keeper_model_choice.available in
-      let models_for_config config =
-        let select ~model_choice ~delivery =
-          Gate_keeper_backend.accept_connector_with_model
-            ~model_choice ~delivery ~clock:host.clock ~config
-        in
-        Some { menu; select; post = post_reply }
-      in
-      let current_installation config () =
-        State.current_installation ~base_path:config.Workspace.base_path ~token
-      in
-      let dispatch_for_config config delivery =
-        Gate_keeper_backend.accept_connector ~delivery ~clock:host.clock ~config
-      in
-      let policy_label = Discord_gateway_state.trigger_policy_to_string policy in
-      Log.Server.info
-        "starting in-process Discord gateway (policy=%s, intents=%d)"
-        policy_label
-        (Gw.intents_bitmask default_intents);
-      let generation = Atomic.fetch_and_add next_controller_gen 1 + 1 in
-      let stopped = Atomic.make false in
-      let cancel_fn : (unit -> unit) option Atomic.t = Atomic.make None in
-      let done_p, resolve_done = Eio.Promise.create () in
-      let resolved = Atomic.make false in
-      let finish_once () =
-        if Atomic.compare_and_set resolved false true then
-          Eio.Promise.resolve resolve_done ()
-      in
-      let cancel () =
-        Atomic.set stopped true;
-        match Atomic.exchange cancel_fn None with
-        | Some fn -> fn ()
-        | None -> ()
-      in
-      let controller = { generation; host_sw = host.sw; cancel; done_p } in
-      Stdlib.Mutex.protect controller_mu (fun () ->
-        active_controller := Some controller);
-      let is_stopped () = Atomic.get stopped in
-      let clear_if_current () =
-        Stdlib.Mutex.protect controller_mu (fun () ->
-          match !active_controller with
-          | Some current when current.generation = generation ->
-            active_controller := None
-          | Some _ | None -> ())
-      in
+      Some { menu; select; post = post_reply }
+    in
+    let current_installation config () =
+      State.current_installation ~base_path:config.Workspace.base_path ~token
+    in
+    let dispatch_for_config config delivery =
+      Gate_keeper_backend.accept_connector ~delivery ~clock:host.clock ~config
+    in
+    let policy_label = Discord_gateway_state.trigger_policy_to_string policy in
+    Log.Server.info
+      "starting in-process Discord gateway (policy=%s, intents=%d)"
+      policy_label
+      (Gw.intents_bitmask default_intents);
+    fun ~sw:child_sw ~is_stopped ->
       try
-        Eio.Fiber.fork ~sw:host.sw (fun () ->
-          Fun.protect
-            ~finally:(fun () ->
-              clear_if_current ();
-              finish_once ())
-            (fun () ->
-              if is_stopped () then ()
-              else
-                try
-                  Eio.Switch.run (fun child_sw ->
-                    Eio.Switch.on_release child_sw (fun () -> Atomic.set cancel_fn None);
-                    Atomic.set cancel_fn
-                      (Some
-                         (fun () ->
-                            match Eio.Switch.get_error child_sw with
-                            | Some _ -> ()
-                            | None -> Eio.Switch.fail child_sw Gateway_stopped));
-                    if is_stopped () then Eio.Switch.fail child_sw Gateway_stopped;
-                    (* Yield after wiring the child switch so hot-reload callers return
-                       immediately instead of waiting for opening network I/O. *)
-                    Eio.Fiber.yield ();
-                    if is_stopped () then Eio.Switch.fail child_sw Gateway_stopped
-                    else begin
-                      try
-                        Gw.run
-                          ~sw:child_sw ~env:host.env ~token
-                          ~intents:default_intents
-                          ~trigger_policy:current_trigger_policy
-                          ~on_phase_change:(fun () ->
-                            Gate_connector_announce.changed ~connector_id:State.connector_id)
-                          ~on_interaction:(fun interaction ->
-                            let config = Mcp_server.workspace_config host.state in
-                            respond_to_interaction ~clock:host.clock ~token ~base_path:config.base_path interaction)
-                          ~on_event:(fun ev ->
-                            let config = Mcp_server.workspace_config host.state in
-                            submit_triggered_event
-                              ~current_installation:(current_installation config)
-                              ~models:(models_for_config config)
-                              ~passive_owner ingress
-                              ~dispatch_for_delivery:(dispatch_for_config config)
-                              ~base_dir:config.base_path
-                              ev;
-                            (* READY must be admitted first: [accept_control_event] publishes
-                               the authoritative guild ids that the refresh worker consumes. *)
-                            (match ev with
-                             | Gw.Ready _ ->
-                               request_directory_refresh
-                                 ~sw:child_sw ~clock:host.clock ~base_dir:config.base_path
-                             | Gw.Message_create _ | Gw.Reaction_add _ | Gw.Thread_tracked _
-                             | Gw.Threads_bulk_tracked _ | Gw.Thread_removed _ | Gw.Ignored _ ->
-                               ()))
-                          ~on_ambient:(fun ev ->
-                            let config = Mcp_server.workspace_config host.state in
-                            submit_ambient_event
-                              ~current_installation:(current_installation config)
-                              ~models:(models_for_config config)
-                              ~passive_owner ingress
-                              ~dispatch_for_delivery:(dispatch_for_config config)
-                              ~base_dir:config.base_path
-                              ev)
-                          ()
-                      with
-                      | Eio.Cancel.Cancelled _ as e -> raise e
-                      | exn ->
-                        if not (is_stopped ()) then
-                          Log.Server.error
-                            "in-process Discord gateway crashed: %s"
-                            (Printexc.to_string exn)
-                    end)
-                with
-                | Gateway_stopped ->
-                  Log.Server.info "stopped in-process Discord gateway"
-                | Eio.Exn.Multiple exns as multi
-                  when List.exists (fun (ex, _) -> ex == Gateway_stopped) exns ->
-                  if
-                    List.exists
-                      (fun (ex, _) ->
-                         match ex with Eio.Cancel.Cancelled _ -> true | _ -> false)
-                      exns
-                  then raise multi
-                  else Log.Server.info "stopped in-process Discord gateway"
-                | Eio.Cancel.Cancelled _ as e -> raise e))
+        Gw.run
+          ~sw:child_sw ~env:host.env ~token
+          ~intents:default_intents
+          ~trigger_policy:current_trigger_policy
+          ~on_phase_change:(fun () ->
+            Gate_connector_announce.changed ~connector_id:State.connector_id)
+          ~on_interaction:(fun interaction ->
+            let config = Mcp_server.workspace_config host.state in
+            respond_to_interaction ~clock:host.clock ~token ~base_path:config.base_path interaction)
+          ~on_event:(fun ev ->
+            let config = Mcp_server.workspace_config host.state in
+            submit_triggered_event
+              ~current_installation:(current_installation config)
+              ~models:(models_for_config config)
+              ~passive_owner ingress
+              ~dispatch_for_delivery:(dispatch_for_config config)
+              ~base_dir:config.base_path
+              ev;
+            (* READY must be admitted first: [accept_control_event] publishes
+               the authoritative guild ids that the refresh worker consumes. *)
+            (match ev with
+             | Gw.Ready _ ->
+               request_directory_refresh
+                 ~sw:child_sw ~clock:host.clock ~base_dir:config.base_path
+             | Gw.Message_create _ | Gw.Reaction_add _ | Gw.Thread_tracked _
+             | Gw.Threads_bulk_tracked _ | Gw.Thread_removed _ | Gw.Ignored _ ->
+               ()))
+          ~on_ambient:(fun ev ->
+            let config = Mcp_server.workspace_config host.state in
+            submit_ambient_event
+              ~current_installation:(current_installation config)
+              ~models:(models_for_config config)
+              ~passive_owner ingress
+              ~dispatch_for_delivery:(dispatch_for_config config)
+              ~base_dir:config.base_path
+              ev)
+          ()
       with
+      | Eio.Cancel.Cancelled _ as e -> raise e
       | exn ->
-        let bt = Printexc.get_raw_backtrace () in
-        clear_if_current ();
-        finish_once ();
-        Printexc.raise_with_backtrace exn bt
-    end
-  end
+        if not (is_stopped ()) then
+          Log.Server.error
+            "in-process Discord gateway crashed: %s"
+            (Printexc.to_string exn))
 ;;
 
 let start_for_host_if_enabled ?commit_order (host : host_runtime) =
   let base_path = (Mcp_server.workspace_config host.state).Workspace.base_path in
-  match resolved_trigger_policy_for_base_path ~base_path with
+  match Policy_load.resolve_for_base_path ~base_path with
   | Error error ->
     let detail = trigger_policy_load_error_to_string error in
     State.record_startup_error detail;
@@ -2294,56 +2151,36 @@ let start_for_host_if_enabled ?commit_order (host : host_runtime) =
 
 let set_enabled ?commit_order ~enabled () =
   Eio_context.run_on_owner_domain (fun () ->
-    with_lifecycle_lock (fun () ->
-      let superseded =
-        match commit_order, !last_enabled_commit_order with
-        | Some order, Some prev -> Runtime.compare_config_commit_order order prev < 0
-        | Some _, None | None, (Some _ | None) -> false
-      in
-      if superseded then Ok ()
+    Server_gateway_controller.exclusively controller (fun () ->
+      if not (Server_gateway_controller.admits controller commit_order) then Ok ()
       else begin
-        (match commit_order with
-         | Some order -> last_enabled_commit_order := Some order
-         | None -> ());
-        if enabled then begin
-          Env_config_discord.configure_connector Env_config_discord.Enabled;
-          let host_opt =
-            Stdlib.Mutex.protect controller_mu (fun () -> !host_runtime_ref)
-          in
-          match host_opt with
-          | None ->
-            Gate_connector_announce.changed ~connector_id:State.connector_id;
+        let result =
+          if enabled then begin
+            Env_config_discord.configure_connector Env_config_discord.Enabled;
+            Server_gateway_controller.on_live_host controller
+              ~no_host:(fun () -> Ok ())
+              (fun host ->
+                 if Server_gateway_controller.is_running controller then (
+                   State.clear_startup_error ();
+                   Ok ())
+                 else start_for_host_if_enabled ?commit_order host)
+          end else begin
+            Env_config_discord.configure_connector Env_config_discord.Disabled;
+            Server_gateway_controller.stop controller;
+            State.clear_identity ();
+            State.clear_startup_error ();
             Ok ()
-          | Some host when Option.is_some (Eio.Switch.get_error host.sw) ->
-            Gate_connector_announce.changed ~connector_id:State.connector_id;
-            Error "Discord gateway host switch is shutting down"
-          | Some host ->
-            let already_running =
-              Stdlib.Mutex.protect controller_mu (fun () -> Option.is_some !active_controller)
-            in
-            let res =
-              if already_running then (
-                State.clear_startup_error ();
-                Ok ())
-              else start_for_host_if_enabled ?commit_order host
-            in
-            Gate_connector_announce.changed ~connector_id:State.connector_id;
-            res
-        end else begin
-          Env_config_discord.configure_connector Env_config_discord.Disabled;
-          stop_controller ();
-          State.clear_identity ();
-          State.clear_startup_error ();
-          Gate_connector_announce.changed ~connector_id:State.connector_id;
-          Ok ()
-        end
+          end
+        in
+        Gate_connector_announce.changed ~connector_id:State.connector_id;
+        result
       end))
 ;;
 
 let reload_credentials () =
   Eio_context.run_on_owner_domain (fun () ->
-    with_lifecycle_lock (fun () ->
-      stop_controller ();
+    Server_gateway_controller.exclusively controller (fun () ->
+      Server_gateway_controller.stop controller;
       State.clear_identity ();
       match Env_config_discord.connector_state () with
       | Env_config_discord.Disabled | Env_config_discord.Invalid_configuration _ ->
@@ -2352,24 +2189,16 @@ let reload_credentials () =
         (match bot_token_opt () with
          | None -> Ok ()
          | Some _ ->
-           let host_opt =
-             Stdlib.Mutex.protect controller_mu (fun () -> !host_runtime_ref)
-           in
-           match host_opt with
-           | None -> Ok ()
-           | Some host when Option.is_some (Eio.Switch.get_error host.sw) ->
-             Error "Discord gateway host switch is shutting down"
-           | Some host ->
-             let res = start_for_host_if_enabled host in
-             Gate_connector_announce.changed ~connector_id:State.connector_id;
-             res)))
+           Server_gateway_controller.on_live_host controller
+             ~no_host:(fun () -> Ok ())
+             (fun host ->
+                let res = start_for_host_if_enabled host in
+                Gate_connector_announce.changed ~connector_id:State.connector_id;
+                res))))
 ;;
 
 let start ~sw ~env ~clock ~state =
-  with_lifecycle_lock (fun () ->
-    stop_controller ();
-    let host = { sw; env; clock; state; ingress = None } in
-    Stdlib.Mutex.protect controller_mu (fun () -> host_runtime_ref := Some host);
-    Eio.Switch.on_release sw (fun () -> release_host_runtime host);
-    ignore (start_for_host_if_enabled host : (unit, string) result))
+  Server_gateway_controller.start controller
+    { sw; env; clock; state; ingress = None }
+    (fun host -> ignore (start_for_host_if_enabled host : (unit, string) result))
 ;;

@@ -84,7 +84,7 @@ function Voter({ role, base, seats, onChange, index, search }: Props & { readonl
       ${disabled && html`<small className="arp-warning">${route?.enabled === false
         ? '사용을 중지한 경로입니다.' : '앞 검수자의 경로가 꺼져 있습니다.'}</small>`}
       ${groups.length > 0 && !matches.length && html`<small>이 역할에 맞는 검색 결과가 없습니다.</small>`}
-      ${!groups.length && html`<small>이 역할에 맞는 연결이 없습니다. 런타임 설정을 확인해 주세요.</small>`}
+      ${!groups.length && html`<small>이 역할에 맞는 연결이 없습니다. 모델 화면에서 계정과 모델을 확인하세요.</small>`}
       ${[...selected].filter(Boolean).map(reason => html`<small key=${reason} className="arp-warning">${reason}</small>`)}
       ${status === 'deferred' && html`<small className="arp-warning">첫 연결이 대기 중입니다. 대체 연결을 확인해 주세요.</small>`}
       ${!disabled && slots.length > 0 && html`
@@ -128,7 +128,7 @@ export function RoleFields(props: Props) {
         <h4 id=${id}>${role.title}<span className="ap-badge">읽기 전용</span></h4>
         <p>${role.task}</p>
         <p>${order === 'steps' ? '단계별 모델 순서(steps)' : '기본 모델 순서'}를 따릅니다.
-          각 단계의 계정과 추론 설정은 런타임 설정에서 변경해 주세요.</p>
+          각 단계의 계정과 추론 설정은 모델 화면에서 바꾸세요.</p>
         ${role.seats.slice(0, seats.length).map((key, i) => {
           const calls = base.admitted.get(key) ?? []
           return html`<div key=${key} className="arp-seat">
@@ -152,7 +152,7 @@ export function RoleFields(props: Props) {
         <p className="arp-warning">기존 ${seats.length}개 모델 중 ${limit}개만 이 설치에서 허용됩니다.
           ${limit ? '권한을 복원하거나 새 의뢰에 쓸 인원을 골라 주세요.' : '플러그인 설치 설정에서 이 역할을 다시 허용해 주세요.'}</p>
         <small>기존 팀 · ${base.panel.plan[role.id]?.map(v => seatLabel(base, v.slots, v.model)).join(' + ')}</small>
-        ${enabledCount < limit && html`<small>사용 중지된 검수 경로는 런타임에서 다시 켤 수 있습니다.</small>`}
+        ${enabledCount < limit && html`<small>꺼 둔 검수 경로는 설정 → 고급의 runtime.toml 원문에서 다시 켤 수 있습니다.</small>`}
         ${limit > 0 && html`<div className="arp-modes" role="group" aria-label=${role.title + ' 인원 조정'}>
           ${role.seats.map((key, i) => html`<button key=${key} type="button" disabled=${i >= enabledCount} onClick=${() => resize(i + 1)}>
             ${i ? (i + 1) + '개 합의로 변경' : '한 모델로 변경'}
@@ -207,11 +207,11 @@ export function RoleFields(props: Props) {
       </div>
       <p>${role.task}</p>
       ${disabledAt > 0 && (disabledAt === orderedAt
-        ? html`<small>추가 검수자의 단계별 모델 순서는 런타임 설정에서 변경해 주세요.</small>`
-        : html`<small>추가 검수 경로가 꺼져 있어요. 런타임에서 다시 켜면 인원을 늘릴 수 있습니다.</small>`)}
+        ? html`<small>추가 검수자의 단계별 모델 순서는 모델 화면에서 바꾸세요.</small>`
+        : html`<small>추가 검수 경로가 꺼져 있습니다. 설정 → 고급의 runtime.toml 원문에서 다시 켜면 인원을 늘릴 수 있습니다.</small>`)}
       ${multi && available > 0 && available < enabledCount && html`
         <small>현재 조건을 충족하는 서로 다른 모델은 최대 ${available}개입니다.</small>`}
-      ${!applied && html`<p className="arp-warning">저장된 연결과 실행 경로가 다릅니다. 런타임에서 적용 상태를 확인해 주세요.</p>`}
+      ${!applied && html`<p className="arp-warning">저장된 연결과 지금 부르는 연결이 다릅니다. 모델 화면에서 계정의 상태를 확인하세요.</p>`}
       ${drift && html`
         <p className="arp-warning">저장한 배정과 현재 모델 경로가 다릅니다. 일치할 때까지 이 역할의 검수가 보류됩니다.</p>
         ${active && applied && unchanged && (!savedPin || props.pinned) && html`

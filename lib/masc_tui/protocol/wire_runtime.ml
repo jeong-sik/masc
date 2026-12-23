@@ -6267,7 +6267,7 @@ type preset_restore_report = {
   runtime_outcome : preset_runtime_outcome;
   overrides_applied_count : int;
   instructions_applied_count : int;
-  skipped_count : int;
+  skipped : (string * string) list;
 }
 
 let encode_preset_save ~name ~description =
@@ -6449,6 +6449,11 @@ let preset_runtime_outcome rep =
   | other ->
       Error (Printf.sprintf "runtime.status: a restore does not end in %S" other)
 
+let preset_restore_skip json =
+  let* key = required_nonblank_string json "key" in
+  let* reason = required_nonblank_string json "reason" in
+  Ok (key, reason)
+
 let decode_preset_restore_report json =
   let* _, body = unwrap_v2_or_raw json in
   let* rep =
@@ -6464,32 +6469,27 @@ let decode_preset_restore_report json =
     | Ok None | Error _ -> "_autosave"
   in
   let* runtime_outcome = preset_runtime_outcome rep in
-  let part_counts key =
-    match optional_object_field rep key with
-    | Ok (Some obj) ->
-        let app =
-          match optional_list_field obj "applied" with
-          | Ok xs -> List.length xs
-          | Error _ -> 0
-        in
-        let skp =
-          match optional_list_field obj "skipped" with
-          | Ok xs -> List.length xs
-          | Error _ -> 0
-        in
-        (app, skp)
-    | Ok None | Error _ -> (0, 0)
+  let part name =
+    let* part = required_object_field rep name in
+    let* applied = required_list_field part "applied" in
+    let* skipped = required_list_field part "skipped" in
+    let* skipped =
+      decode_list (name ^ ".skipped") preset_restore_skip skipped
+    in
+    Ok (List.length applied, skipped)
   in
-  let ov_app, ov_skp = part_counts "prompt_overrides" in
-  let in_app, in_skp = part_counts "instructions" in
+  let* overrides_applied_count, overrides_skipped = part "prompt_overrides" in
+  let* instructions_applied_count, instructions_skipped =
+    part "instructions"
+  in
   Ok
     {
       restored;
       autosave;
       runtime_outcome;
-      overrides_applied_count = ov_app;
-      instructions_applied_count = in_app;
-      skipped_count = ov_skp + in_skp;
+      overrides_applied_count;
+      instructions_applied_count;
+      skipped = overrides_skipped @ instructions_skipped;
     }
 
 type runtime_param_item = {

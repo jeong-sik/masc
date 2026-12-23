@@ -32446,16 +32446,132 @@ let () =
                 (match m_pr_new.inline_modal with
                 | Some { kind = Nav.Preset_create_form; _ } -> true
                 | _ -> false);
-              let _, cmds_pr_restore = press "a" m_show_beta in
-              Alcotest.(check bool) "[a] on Sec_presets restores selected preset beta"
-                true
-                (List.exists
-                   (function
-                     | Cmd.Http_post
-                         { req = Cmd.Post_preset_restore { name = "beta" }; _ } ->
-                         true
-                     | _ -> false)
-                   cmds_pr_restore);
+              (* The first [a] opens the detail, which asks. The second restores. *)
+              let restores_beta =
+                List.exists (function
+                  | Cmd.Http_post
+                      { req = Cmd.Post_preset_restore { name = "beta" }; _ } ->
+                      true
+                  | _ -> false)
+              in
+              let detail_says needle m =
+                List.exists
+                  (fun (line : Update_nav.styled_line) ->
+                    Text_util.contains_ci ~needle line.text)
+                  (Update_nav.runtime_pp_detail_lines ~width:200 m)
+              in
+              let asks = detail_says "한 번 더 누르면 복원합니다" in
+              let answered (m : Model.t) reply =
+                fst
+                  (Update.step ~now:t0 m
+                     (Msg.Http_reply { epoch = m.epoch; reply }))
+              in
+              let m_opened, cmds_opened = press "a" m_show_beta in
+              Alcotest.(check (pair int bool))
+                "the first [a] goes to the detail and restores nothing" (1, false)
+                (m_opened.nav.pane_index, restores_beta cmds_opened);
+              Alcotest.(check bool) "[a] restores nothing before the detail is read"
+                false
+                (restores_beta (snd (press "a" m_opened)));
+              let m_asked =
+                answered m_opened
+                  (Msg.Reply_preset_detail
+                     {
+                       name = "beta";
+                       result =
+                         Ok
+                           {
+                             Wire_runtime.name = "beta";
+                             description = "second";
+                             created_at = "2026-11-24T01:00:00Z";
+                             directory = "/w/.masc/presets/beta";
+                             saved_settings_status = "differs";
+                             saved_settings_reason = None;
+                             default_prompts_status = "matches";
+                             default_prompts_changes_count = 0;
+                             override_keys = [ "k1"; "k2" ];
+                             keeper_files = [ "alice"; "bob" ];
+                             assignments = [];
+                             lane_ids = [];
+                             jobs_back_to_default = Some [];
+                           };
+                     })
+              in
+              Alcotest.(check bool) "the detail asks" true (asks m_asked);
+              let m_left, _ =
+                Update.step ~now:t0 m_asked
+                  (Msg.Key_event (key Keymap.Input.Escape))
+              in
+              let m_again, cmds_again = press "a" m_left in
+              Alcotest.(check (triple bool bool bool))
+                "Esc takes the question back, and the next [a] asks anew"
+                (false, false, true)
+                (asks m_left, restores_beta cmds_again, asks m_again);
+              let m_sent, cmds_sent = press "a" m_asked in
+              Alcotest.(check (pair bool bool)) "the second [a] restores beta"
+                (true, false)
+                (restores_beta cmds_sent, asks m_sent);
+              let why =
+                "runtime.exact_output_lanes.librarian_exact: no account that is \
+                 on answers step 1, so connect one of codex or turn it on"
+              in
+              let m_failed =
+                answered m_sent
+                  (Msg.Reply_preset_restore
+                     {
+                       name = "beta";
+                       result =
+                         Error
+                           (Msg.Http_error
+                              {
+                                status = 422;
+                                body = "";
+                                api_error =
+                                  Some
+                                    {
+                                      code =
+                                        Wire_common.Other_code
+                                          "model_settings_refused";
+                                      message = why;
+                                      field = None;
+                                      expected_instance = None;
+                                      observed_instance = None;
+                                      observed_workspace_sha256 = None;
+                                    };
+                              });
+                     })
+              in
+              Alcotest.(check (pair bool bool))
+                "the whole reason stays in the detail, over a refresh too"
+                (true, true)
+                ( detail_says why m_failed
+                , detail_says why (fst (press "r" m_failed)) );
+              let m_done =
+                answered m_sent
+                  (Msg.Reply_preset_restore
+                     {
+                       name = "beta";
+                       result =
+                         Ok
+                           {
+                             Wire_runtime.restored = "beta";
+                             autosave = "_autosave";
+                             runtime_outcome =
+                               Wire_runtime.Preset_runtime_committed
+                                 { comments_lost = false };
+                             overrides_applied_count = 2;
+                             instructions_applied_count = 1;
+                             skipped = [ ("bob", "no keeper TOML") ];
+                           };
+                     })
+              in
+              Alcotest.(check (pair bool bool))
+                "a skipped Keeper is a warning, and the detail says why"
+                (true, true)
+                ( (match m_done.toast with
+                  | Some { level = Model.Toast_warning; _ } -> true
+                  | Some _ | None -> false)
+                , detail_says "bob: no keeper TOML" m_done );
               let m_p403, _ =
                 Update.step ~now:t0 m_pr
                   (Msg.Http_reply

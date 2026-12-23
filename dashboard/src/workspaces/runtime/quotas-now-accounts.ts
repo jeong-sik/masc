@@ -196,9 +196,9 @@ function accountLine(scope: ProviderUsageScope, runtimes: readonly RuntimeResolu
   }
 }
 
-/** A block the operator fixes in the account's settings: a missing or a
- *  refused key (D1). Other blocks have no setting to change. */
-function needsAccountSettings(standing: RuntimeStanding | null): boolean {
+/** A block a person fixes on the Models screen: a missing or a refused key
+ *  (D1). Other blocks have nothing to change there. */
+function fixedOnTheModelsScreen(standing: RuntimeStanding | null): boolean {
   if (standing === null || standing.state !== 'blocked_account') return false
   switch (standing.cause) {
     case 'credential':
@@ -287,13 +287,13 @@ function AccountRow(props: {
   readonly item: EnrichedQuotaScope
   readonly title: string
   readonly nowUnix: number
-  readonly settingsHref: string | null
+  readonly opensModels: boolean
   readonly isKbdActive: boolean
   readonly isOpen: boolean
   readonly onToggleOpen: () => void
   readonly onNavigate: (path: string) => void
 }) {
-  const { item, nowUnix, settingsHref } = props
+  const { item, nowUnix } = props
   const runtimes = item.scopeRuntimes
   return html`
     <div
@@ -368,13 +368,13 @@ function AccountRow(props: {
             `
           : html`<p className="qo-now-note">이 계정을 쓰는 런타임이 없습니다.</p>`}
       </details>
-      ${settingsHref !== null && html`
+      ${props.opensModels && html`
         <button
           type="button"
-          className="btn-ghost qo-now-acct-settings"
-          data-testid=${`qo-now-account-settings-${item.key}`}
-          onClick=${() => props.onNavigate(settingsHref)}
-        >계정 설정</button>
+          className="btn-ghost qo-now-acct-fix"
+          data-testid=${`qo-now-account-fix-${item.key}`}
+          onClick=${() => props.onNavigate(ROUTE.models)}
+        >모델 화면에서 고치기</button>
       `}
     </div>
   `
@@ -560,9 +560,7 @@ export function NowAccountStandings(props: NowStandingsProps) {
       item=${item}
       title=${titles.get(item.key) ?? item.displayName}
       nowUnix=${nowUnix}
-      settingsHref=${props.canManageHost && needsAccountSettings(item.scope.standing)
-        ? `${ROUTE.settings}?key=providers.${encodeURIComponent(item.primaryProviderId)}`
-        : null}
+      opensModels=${props.canManageHost && fixedOnTheModelsScreen(item.scope.standing)}
       isKbdActive=${activeAccountKey === item.key}
       isOpen=${openAccountKeys.has(item.key)}
       onToggleOpen=${() => toggleAccountKey(item.key)}

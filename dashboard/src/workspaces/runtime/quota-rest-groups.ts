@@ -9,12 +9,6 @@ export interface ReleaseSummary {
   readonly hasPassed: boolean
 }
 
-export function causeBadgeStyle(tone: 'warn' | 'bad') {
-  return tone === 'bad'
-    ? { background: 'var(--err-soft)', border: '1px solid var(--err-border)', color: 'var(--err-fg)' }
-    : { background: 'var(--warn-soft)', border: '1px solid var(--warn-border)', color: 'var(--warn-fg)' }
-}
-
 function pad2(n: number): string {
   return String(n).padStart(2, '0')
 }

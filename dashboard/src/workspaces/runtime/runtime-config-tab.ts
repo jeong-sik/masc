@@ -1,3 +1,4 @@
+import { createTwoFilesPatch } from 'diff'
 import { html } from '../../lib/html'
 import { useEffect, useRef, useState, type SyntheticEvent } from 'react'
 import {
@@ -14,12 +15,11 @@ import { UnifiedDiffView } from '../../components/common/unified-diff'
 import { SegmentedControl } from '../../components/primitives/segmented-control'
 import { authSession, canAccessAdmin, isEpochCurrent, sessionEpoch } from '../../core'
 import { announceRuntimeTomlWriteUncertain, runtimeTomlSourceGeneration } from '../../lib/runtime-toml-source-generation'
-import { navigate, type ResolvedRoute } from '../../routes/router'
+import { navigate } from '../../routes/router'
 import { pushShellToast } from '../../shell/shell-state'
-import { buildLaneUnifiedDiff } from './lane-toml-editor'
 import { idleJobsNotice } from './runtime-info-format'
 import { RuntimeParamsPanel } from './runtime-params-panel'
-import { ROUTE } from '../../routes/paths'
+import { ROUTE, RUNTIME_TOML_PATH } from '../../routes/paths'
 
 interface RuntimeSource extends RuntimeTomlCurrentSource {
   generation: number
@@ -32,31 +32,27 @@ function canEditRuntime() {
   return canAccessAdmin(authSession.peek())
 }
 
-/** `route` is the address the workspace is drawn for. */
-export function RuntimeConfigTab({ route }: { readonly route: ResolvedRoute }) {
-  const session = authSession.value
-  const epoch = sessionEpoch.value
-  return canAccessAdmin(session)
-    ? html`<${RuntimeConfiguration} key=${epoch} route=${route} epoch=${epoch} />`
-    : html`<p className="ap-muted">워크스페이스 관리자 권한으로 런타임 설정을 열 수 있습니다.</p>`
+function textDiff(before: string, after: string, file: string): string {
+  return createTwoFilesPatch(`a/${file}`, `b/${file}`, before, after, 'current', 'proposed', { context: 3 })
 }
 
 type ConfigSection = 'toml' | 'params'
 
-function RuntimeConfiguration({ route, epoch }: { readonly route: ResolvedRoute; readonly epoch: number }) {
-  const inObservabilityConfig = route.workspace === 'observability' && route.subroute === 'config'
-  const inSettings = route.workspace === 'settings'
-    && (route.query.section === 'toml' || route.query.section === 'params')
-  const configIsActive = inObservabilityConfig || inSettings
-  const openParams = configIsActive && route.query.section === 'params'
-  const [section, setSection] = useState<ConfigSection>(openParams ? 'params' : 'toml')
-  const [opened, setOpened] = useState({ toml: !openParams, params: openParams })
+/** `section` is the one the address names. */
+export function RuntimeConfigTab({ section }: { readonly section: ConfigSection }) {
+  const session = authSession.value
+  const epoch = sessionEpoch.value
+  return canAccessAdmin(session)
+    ? html`<${RuntimeConfiguration} key=${epoch} section=${section} epoch=${epoch} />`
+    : html`<p className="ap-muted">워크스페이스 관리자 권한으로 런타임 설정을 열 수 있습니다.</p>`
+}
+
+function RuntimeConfiguration({ section, epoch }: { readonly section: ConfigSection; readonly epoch: number }) {
+  // A section stays mounted once opened, so a look at the other one keeps its unsaved text.
+  const [opened, setOpened] = useState({ toml: section === 'toml', params: section === 'params' })
   useEffect(() => {
-    if (!configIsActive) return
-    const next = openParams ? 'params' : 'toml'
-    setSection(next)
-    setOpened((previous) => previous[next] ? previous : { ...previous, [next]: true })
-  }, [configIsActive, openParams])
+    setOpened((previous) => previous[section] ? previous : { ...previous, [section]: true })
+  }, [section])
 
   return html`
     <div className="px-4 pt-4 sm:px-6">
@@ -64,15 +60,7 @@ function RuntimeConfiguration({ route, epoch }: { readonly route: ResolvedRoute;
         ariaLabel="런타임 설정"
         value=${section}
         options=${[{ value: 'toml', label: 'runtime.toml' }, { value: 'params', label: '실시간 파라미터' }]}
-        onChange=${(next: ConfigSection) => {
-          setSection(next)
-          setOpened((previous) => previous[next] ? previous : { ...previous, [next]: true })
-          if (inSettings) {
-            navigate(next === 'params' ? `${ROUTE.settings}?section=params` : `${ROUTE.settings}?section=toml`)
-          } else if (inObservabilityConfig) {
-            navigate(next === 'params' ? `${ROUTE.runtimeConfig}?section=params` : ROUTE.runtimeConfig)
-          }
-        }} />
+        onChange=${(next: ConfigSection) => navigate(next === 'params' ? `${ROUTE.settings}?section=params` : RUNTIME_TOML_PATH)} />
     </div>
     ${opened.toml && html`
       <div hidden=${section !== 'toml'}><${RuntimeTomlEditor} epoch=${epoch} /></div>
@@ -235,7 +223,7 @@ function RuntimeTomlEditor({ epoch }: { epoch: number }) {
       ${base && incoming && html`
         <section aria-label="원문 변경 비교">
           <p>편집을 시작한 뒤 저장된 변경입니다. 초안에 반영한 뒤 최신 원문을 저장 기준으로 선택하세요.</p>
-          <${UnifiedDiffView} diffText=${buildLaneUnifiedDiff(base.source_text, incoming.source_text, incoming.source_path)} language=${languageTagOfPath(incoming.source_path) ?? undefined} />
+          <${UnifiedDiffView} diffText=${textDiff(base.source_text, incoming.source_text, incoming.source_path)} language=${languageTagOfPath(incoming.source_path) ?? undefined} />
           <button type="button" className="btn-ghost" disabled=${busy !== null || incoming.generation !== generation}
             onClick=${() => adoptSource(incoming)}>최신 원문을 저장 기준으로 사용</button>
         </section>
@@ -257,7 +245,7 @@ function RuntimeTomlEditor({ epoch }: { epoch: number }) {
           ${preview.runtime_validation && html`<p role="alert">${preview.runtime_validation}</p>`}
           ${preview.validation.issues.map((issue, index) => html`<p key=${index}><code>${issue.key}</code> ${issue.detail}</p>`)}
           ${preview.exact_output_warnings.map((warning, index) => html`<p key=${index}>${warning}</p>`)}
-          <${UnifiedDiffView} diffText=${buildLaneUnifiedDiff(base.source_text, draft, base.source_path)} language=${languageTagOfPath(base.source_path) ?? undefined} />
+          <${UnifiedDiffView} diffText=${textDiff(base.source_text, draft, base.source_path)} language=${languageTagOfPath(base.source_path) ?? undefined} />
         </section>
       `}
     </section>

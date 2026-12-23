@@ -178,14 +178,9 @@ function formatRuntimeRelease(epochMs: number): string {
   return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
 }
 
-function runtimeAlertHref(alert: RuntimeAlertRow): string {
-  switch (alert.kind) {
-    case 'account_needs_person':
-    case 'outside_mac_login': return ROUTE.runtimeQuotas
-    case 'no_callable_candidate':
-    case 'verifier_lane_blocked': return ROUTE.runtimeLanes
-  }
-}
+/** The screen that shows every subject of an alert. The server's own notice opens the same one
+ *  (`dashboard_path`, server_runtime_alerts.ml). */
+const RUNTIME_ALERT_HREF = ROUTE.models
 
 function runtimeAlertTitle(alert: RuntimeAlertRow): string {
   switch (alert.kind) {
@@ -254,7 +249,6 @@ export class NotificationDiffer {
     if (prev === null || prev.instanceId !== feed.instanceId) {
       if (next.size === 0) return []
       const subjects = Array.from(next.keys()).sort()
-      const first = feed.alerts[0]!
       return [{
         id: `runtime:open:${feed.instanceId}:${subjects.join('\u0000')}`,
         kind: 'runtime',
@@ -264,7 +258,7 @@ export class NotificationDiffer {
           280,
         ),
         at: observedAt,
-        href: runtimeAlertHref(first),
+        href: RUNTIME_ALERT_HREF,
       }]
     }
     const seeds: ShellNotificationSeed[] = []
@@ -276,7 +270,7 @@ export class NotificationDiffer {
         title: runtimeAlertTitle(alert),
         body: clipNotificationText(runtimeAlertBody(alert), 280),
         at: observedAt,
-        href: runtimeAlertHref(alert),
+        href: RUNTIME_ALERT_HREF,
       })
     }
     // An account that the Mac login alert names is still refused: its own alert
@@ -291,7 +285,7 @@ export class NotificationDiffer {
         title: runtimeAlertClearedTitle(alert),
         body: '런타임 알림이 풀렸습니다.',
         at: observedAt,
-        href: runtimeAlertHref(alert),
+        href: RUNTIME_ALERT_HREF,
       })
     }
     return seeds

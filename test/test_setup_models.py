@@ -2,19 +2,30 @@
 """Step 2 of `masc setup`: one screen connects the models of a computer.
 
 A test types what a person types, a line for each time setup waits. The input
-ends there, so a screen too many is an error. A stand-in for `masc` answers
-(fixtures/stand_in_masc.py).
+ends there, so a screen too many is an error. Without --binary a stand-in for
+`masc` answers (fixtures/stand_in_masc.py); with it, the last class runs the
+same screen against the real executable, in a scratch workspace and HOME.
 """
 import contextlib
 import importlib.util
 import io
 import json
+import os
 from pathlib import Path
 import shutil
+import subprocess
 import sys
 import tempfile
+import tomllib
 import unittest
 from unittest.mock import patch
+
+from setup_cli_fixtures import ModelServer, signed_in_client
+
+BINARY = None
+if len(sys.argv) > 2 and sys.argv[1] == '--binary':
+    BINARY = str(Path(sys.argv.pop(2)).resolve())
+    sys.argv.pop(1)
 
 HERE = Path(__file__).resolve().parent
 MODULE = importlib.util.spec_from_file_location('setup', HERE.parent / 'scripts/install-runtime-setup.py')
@@ -34,6 +45,7 @@ def service(name, label, by, step=None, client=None, installed=None):
     return {'service': name, 'label': label, 'by': by, 'client': client, 'installed': installed,
             'billing': 'LOCAL' if step is None else 'API_KEY' if by == 'KEY' else 'SUBSCRIPTION',
             'page': 'https://example.com/' + label, 'command': None, 'connected': 0,
+            'variable': name.upper() + '_API_KEY' if by == 'KEY' else None,
             'suggested': None if step is None else {'model': step['model'], 'effort': step['effort']}}
 
 
@@ -106,7 +118,7 @@ class Screen(unittest.TestCase):
 
     def workspace(self, **said):
         (self.root / 'workspace.json').write_text(json.dumps(dict({
-            'revision': 'first', 'services': SERVICES, 'found': [], 'silent': {}, 'used_up': [],
+            'revision': 'first', 'services': SERVICES, 'found': [], 'jobs': [], 'silent': {}, 'used_up': [],
             'refusals': [], 'served': [], 'serving': {'context': 32768, 'tools': True}, 'calls': [],
             # How many answers each check gives before the server stops, and whether it is away at each look.
             'stops': [], 'away': []},
@@ -221,6 +233,14 @@ class OneStop(Screen):
                 self.workspace(found=[login('claude-code', 'claude-code'), login('codex', 'codex')], silent=silent,
                                used_up=['claude-code'])
                 self.connect('')
+
+    def test_a_job_that_nobody_connected_can_do_names_who_can(self):
+        for follows, named in ((True, self.assertIn), (False, self.assertNotIn)):
+            with self.subTest(follows=follows):
+                self.workspace(accounts=[account('codex')], default=dict(
+                    first_settings()['default'], steps=[CODEX], firstAccounts=[]), jobs=[
+                        {'name': 'verifier_exact', 'followsDefault': follows, 'lacks': 'ABLE_ACCOUNT'}])
+                named('Claude Code', self.connect(''))
 
     def test_settings_a_person_made_are_asked_and_not_replaced(self):
         made = {'order': 'work', 'contextLimit': 200000, 'steps': [CLAUDE], 'firstAccounts': []}
@@ -337,6 +357,39 @@ class Refusals(Screen):
                 self.assertEqual(self.calls('models', 'connect'), [])
 
 
+class WithoutAScreen(Screen):
+    """`masc setup --connect`, which the installer runs for --provider."""
+
+    def connect_service(self, name):
+        with typing(self, []):
+            return SETUP.connect_service(self.masc, self.root, PORT, name)
+
+    def test_a_service_gets_in_with_its_variable_or_login_and_is_asked(self):
+        for name, way, step in (('openrouter', [{'variable': 'OPENROUTER_API_KEY'}], OPENROUTER),
+                                ('claude-code', [], CLAUDE)):
+            for silent, status in ({}, 0), ({name: 'timed_out'}, 3):
+                with self.subTest(name, status=status):
+                    self.workspace(silent=silent)
+                    self.assertEqual(self.connect_service(name), status)
+                    accounts, changes = self.saved()
+                    self.assertEqual([wanted['with'] for wanted in accounts], way)
+                    self.assertEqual([change['steps'] for change in changes['set_order']], [[step]])
+                    self.assertEqual(self.asked(), [[(step['model'], name)]])
+
+    def test_an_installation_that_reaches_no_model_asks_none(self):
+        self.workspace()
+        with patch.dict(os.environ, MASC_INSTALL_NO_PING='1'):
+            self.assertEqual(self.connect_service('openrouter'), 0)
+        self.assertEqual((len(self.calls('models', 'connect')), self.asked()), (1, []))
+
+    def test_what_a_person_has_to_choose_or_start_is_not_connected(self):
+        self.workspace(found=[ollama('tiny', 'other')])
+        for name in ('ollama', 'nobody'):
+            with self.subTest(name), self.assertRaises(SETUP.Refused):
+                self.connect_service(name)
+        self.assertEqual(self.calls('models', 'connect'), [])
+
+
 class OwnServer(Screen):
     def test_an_address_with_a_password_in_it_goes_nowhere(self):
         self.workspace()
@@ -369,6 +422,71 @@ class OwnServer(Screen):
         self.assertEqual([change for change in order['changes'] if change['change'] != 'disconnect_account'], [
             dict(tiny, change='describe_model', max_context=32768, tools_support=True),
             {'change': 'set_order', 'order': 'main', 'steps': [tiny], 'max_context': None}])
+
+
+@unittest.skipUnless(BINARY, '--binary names the executable')
+class RealExecutable(unittest.TestCase):
+    def setUp(self):
+        assert BINARY is not None
+        self.masc = BINARY
+        temporary = tempfile.TemporaryDirectory(prefix='masc-setup-models-')
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name).resolve()
+        self.base, self.home = self.root / 'workspace', self.root / 'home'
+        self.home.mkdir()
+        environment = patch.dict(os.environ, {
+            'HOME': str(self.home), 'XDG_CONFIG_HOME': str(self.root / 'config'),
+            'PATH': f'{self.root / "bin"}:/usr/bin:/bin'}, clear=True)
+        environment.start()
+        self.addCleanup(environment.stop)
+        subprocess.run([self.masc, 'init', '--base-path', str(self.base)], check=True,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+    def connect(self, *keys, secrets=()):
+        with typing(self, keys, secrets) as screen:
+            goes_on = SETUP.connect_models(self.masc, self.base, PORT)
+            screen.seek(0)
+            self.assertIs(goes_on, True, screen.read())
+        settings = tomllib.loads((self.base / '.masc/config/runtime.toml').read_text())['runtime']
+        return settings['orders'][settings['default']]['steps']
+
+    def test_enter_is_all_it_takes_with_a_signed_in_client(self):
+        signed_in_client(self.root / 'bin/claude', self.home)
+        self.assertEqual(self.connect(''), [CLAUDE])
+
+    def test_enter_keeps_a_client_that_runs_on_a_key(self):
+        signed_in_client(self.root / 'bin/claude', self.home)
+        os.environ['ANTHROPIC_API_KEY'] = KEY
+        self.assertEqual(self.connect(''), [CLAUDE])
+
+    def test_an_account_somebody_kept_stays_after_it_signs_out(self):
+        for name in ('claude', 'codex'):
+            signed_in_client(self.root / 'bin' / name, self.home)
+        self.assertEqual(self.connect(''), [CLAUDE, CODEX])
+        (self.home / '.codex/auth.json').unlink()
+        self.assertEqual(self.connect(''), [CLAUDE, CODEX])
+
+    def test_a_step_that_somebody_gave_to_another_account_stays(self):
+        # As the Models screen leaves it: the Codex this workspace came with is off, and a second one is on.
+        signed_in_client(self.root / 'bin/claude', self.home)
+        settings = self.base / '.masc/config/runtime.toml'
+        came = settings.read_text()
+        start = came.index('[providers.codex]\n')
+        table = came[start:came.index('\n\n', start)]
+        second = table.replace('providers.codex', 'providers.codex-2').replace('"Codex"', '"Codex 2"')
+        settings.write_text(came.replace(
+            table, f'{table}\nenabled = false\n\n{second}\naccount-home = "{self.root / "second"}"'))
+        self.assertEqual(self.connect(''), [CLAUDE, CODEX])
+
+    def test_a_server_of_ones_own_answers_keepers(self):
+        server = ModelServer()
+        self.addCleanup(server.close)
+        found = json.loads(subprocess.run(
+            [self.masc, 'models', 'found', '--base-path', str(self.base), '--port', str(PORT)],
+            check=True, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE).stdout)
+        own = next(index for index, row in enumerate(found['services'], 1) if row['by'] == 'ADDRESS')
+        [step] = self.connect(str(own), server.address, secrets=[''])
+        self.assertEqual(step['model'], server.MODEL)
 
 
 if __name__ == '__main__':

@@ -1038,13 +1038,12 @@ and whose scope names `use_tool`, `manage_operator_keeper` and
 run on is refused with the ids it can take, and nothing is written. A person's
 Keeper takes its runtime through `masc_my_keeper_assign`.
 
-The seed includes an opt-in `reviewer-failover` lane with Codex, Z.AI and
-Antigravity candidates on separate providers. Existing workspaces retain their
-own configuration: adding the lane to the seed does not change a running
-Keeper's assignment. Any keyed HTTP provider declared in `runtime.toml` must
-include an explicit `[providers.<id>.credentials]` block (`type = "env", key = "..."`);
-omitting it fails runtime config load at startup. See
-[reviewer quota recovery](operations/reviewer-quota-recovery.md)
+A new workspace has one order of models, `main`, and a Keeper without a line in
+that table follows it. To have some Keepers call other models, make another order
+and name it as their assignment. Any keyed HTTP provider declared in
+`runtime.toml` must include an explicit `[providers.<id>.credentials]` block
+(`type = "env", key = "..."`); omitting it fails runtime config load at startup.
+See [reviewer quota recovery](operations/reviewer-quota-recovery.md)
 for safe application and verification.
 
 ### Give a lane more than one candidate

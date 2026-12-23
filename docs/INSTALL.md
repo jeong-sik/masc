@@ -210,10 +210,10 @@ version's assets, and installer fixes are recorded in the release notes with
 their source commit. The binary tag is not changed. A missing or mismatched
 checksum stops the install.
 
-`--no-wizard` skips model selection. `--provider <id>` selects a configured
-provider for automation. On a terminal, `masc setup` connects the logins and API
-keys of this computer. For a key in an environment variable it stores the
-variable's name, never its value.
+`--no-wizard` leaves the models alone. In automation, `--provider <service>`
+connects one model service with the login or key the computer has. On a terminal,
+`masc setup` connects the logins and API keys of this computer. For a key in an
+environment variable it stores the variable's name, never its value.
 
 ## First-install wizard
 
@@ -225,22 +225,31 @@ choices; enter `1,3` to select multiple items, or `q` to cancel.
 | Situation | Behaviour |
 |---|---|
 | First install on a terminal | Install the workspace, then run `masc setup` if setup did not open; configure model connections and sandbox before the first conversation |
-| Piped input/automation, one usable source | Selects that source; reports a connectivity probe separately |
-| Piped input/automation, no usable source or several | Automatic mode leaves selection pending; forced `--wizard` requires `--provider` |
-| `--provider <id>` | Selects that configured provider, including in an existing workspace |
-| `--no-wizard` | Skips model selection; cannot be combined with `--provider` |
-| Regular upgrade with existing configuration | Preserves selections; use `--wizard` to choose again |
+| Without a terminal, one login or key on the computer | Connects it and asks it one short question |
+| Without a terminal, no login or key, or several | Connects none and prints what it found; with `--wizard` the install ends in an error |
+| `--provider <service>` | Connects that service without a screen. In a workspace whose Keepers already call models, it is called after them |
+| `--no-wizard` | Leaves the models alone; cannot be combined with `--provider` |
+| Regular upgrade with existing configuration | Keeps the existing settings. A workspace with a model as its default needs the order migration below before setup. |
+
+For a workspace from v0.88.0 or earlier, check `[runtime].default` before using
+`--provider`, `--wizard`, or `masc setup`. If it names a model directly, write its
+steps under `[runtime.orders.<name>]` and point `default` to that order name. See
+the [runtime order example](RUNTIME-TOML-REFERENCE.md). Until then,
+setup leaves the model settings unchanged. Once the order is valid, `--provider`
+adds the service after the existing steps without replacing the default.
 
 ```bash
 bash /tmp/masc-install.sh --version "$TAG" \
   --base-path "$HOME/masc-workspace" --wizard
 ```
 
-`masc setup` checks the selected model before preparing the sandbox. A
-scripted install with `--provider` checks connectivity for that provider.
-`--dry-run` previews the selection, and `MASC_INSTALL_NO_PING=1` skips that
-connectivity check on a non-interactive install. `--sandbox` is used with
-`--team` to configure the new team's Keepers.
+`<service>` is a name that `masc models found` prints, such as `claude-code` or
+`deepseek`. A service that takes a key reads it from the variable its own tools
+use, such as `DEEPSEEK_API_KEY`. If it is not set, the install ends in an error
+once the files are in place; set it and run `masc setup --connect <service>`,
+which does this step alone. `--dry-run` says what would be connected, and
+`MASC_INSTALL_NO_PING=1` leaves out the question, for an install that reaches no
+model. `--sandbox` is used with `--team` to configure the new team's Keepers.
 
 ## Default installed contents
 
@@ -256,14 +265,14 @@ connectivity check on a non-interactive install. `--sandbox` is used with
 
 ### The model catalog
 
-The model catalog is built into the binary. List a provider's models and
-context limits with `masc runtime-model-list --provider <id>` and
-`masc runtime-model-info <model> --provider <id>`. ACP choices come from the
-client bindings in the built-in `runtime.toml`. Listing a model does not verify
-account access.
+The model catalog is built into the binary. It says how much text each model of
+a service takes in one request, which effort levels it has and what it costs. The
+**Models** screen lists the models of a service where you add one to an order. A
+model on the list is not proof that your account may use it.
 
-Declare a model the catalog does not have in `runtime.toml`, under
-`[models.<id>]` and `[models.<id>.capabilities]`.
+Describe a model the catalog does not have on the same screen, or in
+`runtime.toml` under
+[`[runtime.services.<service>.models."<model>"]`](RUNTIME-TOML-REFERENCE.md#runtimeservicesservicemodelsmodel).
 
 The **installed binary** provisions the built-in skills (including `browser-lanes`)
 and no Keeper: create the first one on the Patchbay once a model and an
@@ -288,12 +297,17 @@ They are outside this installation and verification scope.
   `OPENROUTER_API_KEY`;
 - the models of a server that answers on this computer, such as Ollama.
 
-Logins and keys start marked, and local models do not. Enter connects what is
+Logins and keys start marked. A local model, an account that was switched off
+and a second way to the same login or key do not. Enter connects what is
 marked. **Connect something else…** lists every service: an official client is
 installed if it is missing and signed in there, a key is typed where it is not
 shown, and a server of your own takes its address and then its key, if it needs
 one. **Later** leaves the settings as they are; a Keeper does not start until a
 model is connected.
+
+A new workspace has Claude Code and Codex in its order already. One of them that
+is not installed or signed in here, or whose mark you take away, is left out of
+the order, and setup names it.
 
 Everything you chose is saved at once. Keepers call the accounts in the order of
 the list, and the next one when one does not answer. In a workspace whose
@@ -307,6 +321,11 @@ and prints what came back. One answer is enough to go on, and so is an account
 whose limit is used up for now. An account that did not answer stays connected
 and setup says why. When no account answers, the screen stays and starts with
 what would help: a sign-in, another key, or asking again.
+
+MASC does some work itself with the same accounts, such as checking that a task
+is done. When none of them can do such a job, setup names it. Codex alone cannot
+check finished work, for example, because it does not take the tools MASC gives a
+reviewer.
 
 Setup reads how much text a model on your own server takes in one request from
 that server. For Ollama it loads the model you picked and reads the running

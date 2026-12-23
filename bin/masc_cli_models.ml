@@ -7,6 +7,7 @@ module Refusal = Server_refusal
 module Remote = Masc_cli_runtime_config_remote
 module Routes = Server_routes_http_routes_runtime_models
 module Schema = Runtime_schema
+module View = Masc.Models_view
 module Wire = Runtime_models_wire
 open Result.Syntax
 
@@ -133,34 +134,6 @@ let steps_of (order : Schema.order) =
   List.map (fun (answered : Schema.answered_step) -> answered.step) order.steps
 ;;
 
-(* The accounts the settings came with, while nobody has decided on them.
-   Somebody who changed the order or made another has, and so has somebody who
-   said who answers for the service of one of them: setup says that of those it
-   keeps. *)
-let first_accounts ~(first : Schema.config) (config : Schema.config) (order : Schema.order) =
-  let is_said (account : Schema.provider) =
-    List.exists
-      (fun ({ name; accounts; start = _; models = _ } : Schema.service) ->
-         Runtime_service.equal name (Schema.service_of_provider account)
-         &&
-         match accounts with
-         | In_order _ -> true
-         | Only _ | Nobody | Undecided _ -> false)
-      config.orders.services
-  in
-  match Option.bind first.default_runtime_id (order_called first), config.orders.declared with
-  | Some came, [ _ ] when List.equal Schema.equal_order_step (steps_of came) (steps_of order) ->
-    let accounts =
-      List.filter
-        (fun account -> List.exists (Schema.equal_provider account) first.providers)
-        config.providers
-    in
-    if List.exists is_said accounts
-    then []
-    else List.map (fun (account : Schema.provider) -> account.id) accounts
-  | (Some _ | None), ([] | _ :: _) -> []
-;;
-
 (* The calls of the order in turn: the account, and the step to ask it by. *)
 let calls_of (config : Schema.config) (order : Schema.order) =
   let is_on account =
@@ -176,6 +149,37 @@ let calls_of (config : Schema.config) (order : Schema.order) =
             else None)
          calls)
     order.steps
+;;
+
+(* The accounts the settings came with, while nobody has decided on them.
+   Somebody who changed the order or made another has, and so has somebody
+   whose own account answers a step, or who said who answers for the service of
+   one of them: setup says that of those it keeps. *)
+let first_accounts ~(first : Schema.config) (config : Schema.config) (order : Schema.order) =
+  let is_said (account : Schema.provider) =
+    List.exists
+      (fun ({ name; accounts; start = _; models = _ } : Schema.service) ->
+         Runtime_service.equal name (Schema.service_of_provider account)
+         &&
+         match accounts with
+         | In_order _ -> true
+         | Only _ | Nobody | Undecided _ -> false)
+      config.orders.services
+  in
+  match Option.bind first.default_runtime_id (order_called first), config.orders.declared with
+  | Some came, [ _ ] when List.equal Schema.equal_order_step (steps_of came) (steps_of order) ->
+    let accounts, others =
+      List.partition
+        (fun account -> List.exists (Schema.equal_provider account) first.providers)
+        config.providers
+    in
+    let answers (account : Schema.provider) =
+      List.exists (fun (called, _) -> String.equal called account.id) (calls_of config order)
+    in
+    if List.exists is_said accounts || List.exists answers others
+    then []
+    else List.map (fun (account : Schema.provider) -> account.id) accounts
+  | (Some _ | None), ([] | _ :: _) -> []
 ;;
 
 let default_json ~first config (order : Schema.order) : Yojson.Safe.t =
@@ -241,12 +245,18 @@ let service_json (row : Connect.connectable) : Yojson.Safe.t =
     | Terminal command -> text command
     | Login | Key | Address | Nothing -> `Null
   in
+  let variable =
+    match Option.bind row.service Runtime_model_services.find with
+    | Some { way = Key { variable; page = _; billing = _ }; _ } -> text variable
+    | Some { way = Login | Open; _ } | None -> `Null
+  in
   `Assoc
     [ "service", nullable (fun service -> text (Runtime_service.name service)) row.service
     ; "label", text row.label
     ; "billing", text (Names.billing_name row.billing)
     ; "by", text (Names.by_name row.by)
     ; "command", command
+    ; "variable", variable
     ; "installed", nullable (fun installed -> `Bool installed) row.installed
     ; "page", nullable text row.page
     ; "connected", `Int row.connected
@@ -254,6 +264,14 @@ let service_json (row : Connect.connectable) : Yojson.Safe.t =
     ; ( "client"
       , Option.bind row.service Runtime_setup_login_client.official_client
         |> nullable (fun client -> text (Masc_cli_client_path.client_name client)) )
+    ]
+;;
+
+let job_json ((job : Schema.exact_output_lane_decl), lacks) : Yojson.Safe.t =
+  `Assoc
+    [ "name", text (Schema.exact_lane_key job.owner)
+    ; "followsDefault", `Bool (Schema.follows_default job)
+    ; ("lacks", nullable (fun lack -> text (Names.job_lack_name lack)) lacks)
     ]
 ;;
 
@@ -278,6 +296,7 @@ let found base_path port =
        let* default = default_order ~path config in
        let+ first = first_settings () in
        let here = Connect.load ~base_path config in
+       let jobs = View.job_lacks config ~called:(Runtime.called_by_jobs config) in
        print
          (`Assoc
              [ "revision", text revision
@@ -285,6 +304,7 @@ let found base_path port =
              ; "accounts", `List (List.map account_json config.providers)
              ; "found", `List (List.map found_json here.found)
              ; "services", `List (List.map service_json here.services)
+             ; "jobs", `List (List.map job_json jobs)
              ])))
 ;;
 

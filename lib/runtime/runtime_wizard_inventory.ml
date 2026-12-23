@@ -490,11 +490,3 @@ let binding_for_provider (cfg : Runtime_schema.config)
                 (List.length defaults)
                 provider.id))
 ;;
-
-let provider_model_rows ?defaults ?declarations provider_id =
-  Runtime_setup_catalog.rows ?defaults ?declarations provider_id
-  |> Result.map (fun rows -> `List (List.map Runtime_setup_catalog.to_json rows))
-;;
-
-let acp_model_rows = Runtime_setup_bindings.acp_model_rows
-let installed_acp_model_rows = Runtime_setup_bindings.installed_acp_model_rows

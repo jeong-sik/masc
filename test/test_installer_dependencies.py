@@ -57,10 +57,11 @@ class PortableBootstrap(unittest.TestCase):
         binary = self.fixture.prefix / 'masc'
         binary.write_bytes(self.fixture.binary.read_bytes())
         binary.chmod(0o755)
-        result = self.run_installer(['--dry-run', '--version', 'v9.9.9', '--force', '--provider', 'codex'], MASC_WIZARD='1')
+        result = self.run_installer(['--dry-run', '--version', 'v9.9.9', '--force', '--provider', 'codex'],
+                                    MASC_WIZARD='1')
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn('overwriting because --force is set', result.stdout + result.stderr)
-        self.assertIn('requested provider: codex; catalog validation', result.stdout)
+        self.assertIn('[dry-run] would connect codex', result.stdout)
         self.assertIn('[dry-run] would download to', result.stdout)
 
     def test_dry_run_uses_available_non_system_python_for_full_planning(self):

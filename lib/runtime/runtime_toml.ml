@@ -1141,7 +1141,10 @@ let parse_table ~home (toml : Otoml.t) : (Runtime_schema.config, parse_error lis
     let* bindings =
       bindings @ made.bindings
       |> List.map (with_account_limit providers)
-      |> resolve_antigravity_pools ~providers ~models
+      |> resolve_antigravity_pools
+           ~shipped:Runtime_model_services.antigravity_pools
+           ~providers
+           ~models
     in
     let config =
       { Runtime_schema.providers

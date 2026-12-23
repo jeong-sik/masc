@@ -166,6 +166,30 @@ class Commands(unittest.TestCase):
                 self.assertEqual(refusal['refusals'], refusals)
                 self.assertEqual(self.settings.read_text(), written)
 
+    def test_found_says_which_jobs_nobody_here_can_do(self):
+        def lacks():
+            return {row['name']: row['lacks'] for row in self.found()['jobs'] if row['followsDefault']}
+
+        self.settings.write_text('''[runtime]
+default = "main"
+
+[providers.codex]
+protocol = "codex-app-server"
+command = "codex"
+max-concurrent = 2
+
+[runtime.orders.main]
+steps = [{ service = "codex", model = "gpt-6.2-sol", effort = "medium" }]
+''')
+        alone = lacks()
+        self.assertEqual((alone['verifier_exact'], alone['board_attention_exact']), ('ABLE_ACCOUNT', None))
+        [glm] = [row['suggested'] for row in self.found()['services'] if row['service'] == 'glm-coding']
+        codex = self.written()['runtime']['orders']['main']['steps'][0]
+        self.connect([dict(service='glm-coding', **{'with': dict(variable='ZAI_API_KEY')})],
+                     [dict(change='set_order', order='main', max_context=None,
+                           steps=[codex, dict(service='glm-coding', model=glm['model'])])])
+        self.assertEqual(lacks()['verifier_exact'], None)
+
     def test_accounts_are_connected_ordered_and_asked(self):
         server = ModelServer()
         self.addCleanup(server.close)
@@ -215,6 +239,19 @@ class Commands(unittest.TestCase):
         kept = [path for path in self.root.rglob('*')
                 if path.is_file() and KEY in path.read_text(errors='replace')]
         self.assertEqual(kept, [])
+
+    def test_the_coding_eval_gets_an_order_for_each_model_it_measures(self):
+        inputs = Path(__file__).resolve().parents[1] / 'scripts/harness/lib/coding_eval_inputs.py'
+        asked = ['claude-code:claude-opus-5-6', 'glm-coding:nobody-describes-this']
+        result = subprocess.run(
+            [sys.executable, str(inputs), 'connect-models', '--binary', str(MASC),
+             '--base-path', str(self.base), '--models', ','.join(asked)],
+            env=self.env, capture_output=True, text=True, timeout=120)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        orders = dict(self.written()['runtime']['orders'])
+        self.assertEqual(orders.pop('main')['steps'], [OPUS])
+        self.assertCountEqual([order['steps'] for order in orders.values()], [
+            [dict(zip(('service', 'model'), name.split(':')))] for name in asked])
 
     def test_a_running_server_saves_and_asks(self):
         said = [{'step': 1, 'answered': False}, {'step': 0, 'answered': True}]

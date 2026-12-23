@@ -266,5 +266,5 @@ let obstacle settings : Models_edit.obstacle -> Say.t = function
         ~ko:(Printf.sprintf "「%s」 계정이 없어졌습니다." account)
         ~en:(Printf.sprintf "“%s” is gone." account)
   | Settings_moved_on ->
-      Say.make ~ko:"그 사이에 설정이 바뀌어 계정을 빼지 않았습니다. 다시 d 를 누르세요."
-        ~en:"The settings changed meanwhile, so the account was not taken out. Press d again."
+      Say.make ~ko:"그 사이에 설정이 바뀌어 연결을 끊지 않았습니다. 다시 d 를 누르세요."
+        ~en:"The settings changed meanwhile, so the account was not disconnected. Press d again."

@@ -105,6 +105,9 @@ val models :
   Wire_model_connections.t -> placing -> Wire_model_connections.suggestion list
 (** The suggested one, and the others of the service an order can call. *)
 
+val size_of : Wire_model_connections.t -> placing -> int option
+(** How much the model reads. [None] when nobody says. *)
+
 val placed : Wire_models.t -> Wire_model_connections.t -> placing -> next option
 (** [None] while no place is chosen. *)
 

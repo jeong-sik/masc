@@ -43,15 +43,16 @@ let rec roomiest view ?(right = []) before = function
       if T.fits ~width:view.width line then line else roomiest view ~right before rest
 
 let title ?row ?right view ~ko ~en ~about =
-  let sentences = List.map (fun (ko, en) -> say view ~ko ~en) about in
-  let after said = [ T.gap 2; T.text Faint (String.concat " " said) ] in
-  {
-    row;
-    text =
-      roomiest view ?right
-        [ T.gap margin; T.text Title (say view ~ko ~en) ]
-        (List.map after (shorter sentences));
-  }
+  let name = [ T.gap margin; T.text Title (say view ~ko ~en) ] in
+  let says = String.concat " " (List.map (fun (ko, en) -> say view ~ko ~en) about) in
+  let beside = T.line ?right (name @ [ T.gap 2; T.text Faint says ]) in
+  if String.equal says "" then [ { row; text = T.line ?right name } ]
+  else if T.fits ~width:view.width beside then [ { row; text = beside } ]
+  else
+    { row; text = T.line ?right name }
+    :: List.map
+         (fun words -> { row = None; text = T.line [ T.gap margin; T.text Faint words ] })
+         (T.wrap ~width:(view.width - margin) says)
 
 let note view says =
   List.map

@@ -48,6 +48,14 @@ let listing view : Models_items.listing option -> string = function
       say view ~ko:(Printf.sprintf "모델 %d개" count) ~en:(Printf.sprintf "%d models" count)
   | Some (Not_answered _) -> say view ~ko:"받지 못했습니다" ~en:"not answered"
 
+(* Of a service that cannot be called right now. *)
+let away view service =
+  match Models_standing.away ~clock:view.clock view.settings service with
+  | None -> []
+  | Some (tone, ways) ->
+      let ink = Screen_models_steps.ink_of tone in
+      List.map (fun words -> [ T.then_; T.text ink (Say.resolve view.lang words) ]) ways
+
 let item view choice (item : Models_items.item) =
   let name_width = if is_wide view then 44 else 34 in
   let before model words =
@@ -72,7 +80,9 @@ let item view choice (item : Models_items.item) =
             (say view ~ko:(name.ko ^ " 계정에서 더 찾기") ~en:("Find more on " ^ name.en));
         ]
   | Line (Listed { service; model }) ->
-      T.line ~right:(context model.window) (before model.model (T.text Soft service.label))
+      roomiest view ~right:(context model.window)
+        (before model.model (T.text Soft service.label))
+        (away view service)
   | Line (Offered { service; offer }) ->
       let off words = [ T.then_; T.text Resting words ] in
       let is_off = Models_rows.is_off service in
@@ -83,7 +93,7 @@ let item view choice (item : Models_items.item) =
              off (say view ~ko:"켜진 계정이 없습니다" ~en:"no account is on");
              off (say view ~ko:"꺼짐" ~en:"off");
            ]
-         else [])
+         else away view service)
   | Line (Written { service; model } as line) ->
       let through, note =
         if Models_choice.is_present choice line then
@@ -155,15 +165,25 @@ let values view (choice : Models_choice.t) line =
 let reach_lines = 4
 
 let reach ?(first = []) view choice line =
+  let narrows =
+    List.map
+      (fun says : Models_sentence.t -> { urgent = true; says })
+      (Models_beyond.narrows view.settings choice line)
+    |> Window.sentences view ~most:reach_lines
+  in
   let says = first @ Models_reach.choice view.settings choice line in
   let left_out count =
     say view
       ~ko:(Printf.sprintf "그 밖에 %d가지가 더 있습니다." count)
       ~en:(Printf.sprintf "And %d more." count)
   in
-  List.map (Say.resolve view.lang) says
-  |> T.whole_sentences ~left_out reach_lines ~width:(view.width - margin - 1)
-  |> List.map (fun words -> T.line [ T.gap margin; T.text Soft words ])
+  (* One line of what gets narrower takes no room from the others. *)
+  let room = reach_lines - Int.max 0 (List.length narrows - 1) in
+  let others =
+    List.map (Say.resolve view.lang) says
+    |> T.whole_sentences ~left_out room ~width:(view.width - margin - 1)
+  in
+  narrows @ List.map (fun words -> T.line [ T.gap margin; T.text Soft words ]) others
 
 (* Said where the effort is chosen. *)
 let about_efforts line =

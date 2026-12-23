@@ -272,11 +272,11 @@ let connected (save : Models_save.t) =
   | Settling
       {
         action = Connect { suggested; _ };
-        joined = Some { account; places; began };
+        joined = Some { account; places; put };
         saved_as;
         _;
       } ->
-      Some { account; since = Connected { suggested; places; began; saved_as } }
+      Some { account; since = Connected { suggested; places; put; saved_as } }
   | Settling { action = Connect _; joined = None; _ }
   | Settling { action = Change _ | Take_back | Read_file; _ }
   | Quiet | Sending _ | Rereading _ | Stopped _ ->

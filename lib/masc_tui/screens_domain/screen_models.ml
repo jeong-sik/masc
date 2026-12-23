@@ -130,8 +130,9 @@ let keys look ~width ({ here; anywhere } : Models_keys.hints) =
 let most_notice = 8
 
 (* Of the line the person is on: what the last change did, or else what the line
-   has no room for. *)
-let strip look ~width ~airy (settings : Wire_models.t) (store : Models_store.t) =
+   has no room for. What is left of the room stands between the list and the words,
+   and when the screen is [parted] there is always some. *)
+let strip look ~width ~airy ~parted (settings : Wire_models.t) (store : Models_store.t) =
   let notice =
     notice_lines look ~width (Models_notice.of_store ~clock:look.clock store)
     |> T.cut_off most_notice (shortened ~width)
@@ -152,8 +153,10 @@ let strip look ~width ~airy (settings : Wire_models.t) (store : Models_store.t) 
     |> List.map (fun words -> words_line (ink, words))
   in
   let words = notice @ about in
-  let filled = words @ List.init (room - List.length words) (fun _ -> T.line []) in
-  filled @ keys look ~width:(words_width width) (Models_keys.hints store)
+  let left = room - List.length words + (if parted then 1 else 0) in
+  List.init left (fun _ -> T.line [])
+  @ words
+  @ keys look ~width:(words_width width) (Models_keys.hints store)
 
 let least_list = 4
 let least_items = 4
@@ -198,6 +201,9 @@ let paint_sheet grid ~(rect : Rect.t) look (view : view) (store : Models_store.t
 
 let two_columns = 160
 let airy_height = 34
+
+(* A lower screen needs each of its lines for the list. *)
+let parted_height = 28
 let column_gap = 3
 
 (* The parts one under the other. *)
@@ -298,7 +304,8 @@ let draw_settings grid ~(rect : Rect.t) look (settings : Wire_models.t) (store :
     match panel with
     | Some panel -> paint_sheet grid ~rect:below look view store panel
     | None ->
-        let lines = strip look ~width:rect.w ~airy settings store in
+        let parted = rect.h >= parted_height in
+        let lines = strip look ~width:rect.w ~airy ~parted settings store in
         let height = Int.min below.h (List.length lines) in
         let strip = Rect.make ~x:rect.x ~y:(Rect.bottom rect - height) ~w:rect.w ~h:height in
         Paint.fill grid strip ~theme ~bg:theme.surface_1;

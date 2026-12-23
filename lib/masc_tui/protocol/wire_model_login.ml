@@ -73,8 +73,8 @@ let decode_state json =
   match status with
   | "running" -> Ok Still_runs
   | "complete" -> Ok Somebody_got_in
-  | "failed" | "cancelled" -> Ok Nobody_got_in
-  | "interrupted" -> Ok Nobody_knows
+  | "failed" -> Ok Nobody_got_in
+  | "cancelled" | "interrupted" -> Ok Nobody_knows
   | other -> Error (Printf.sprintf "status: unknown value %S" other)
 
 let path ~login = function

@@ -9,7 +9,7 @@ type since =
   | Connected of {
       suggested : Wire_model_connections.suggestion option;
       places : Wire_models_answer.places;
-      began : bool;
+      put : Models_save.put;
       saved_as : string;
     }
   | Got_into

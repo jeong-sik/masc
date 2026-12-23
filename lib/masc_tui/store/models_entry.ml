@@ -54,7 +54,9 @@ let joining { service; label; call; suggested } way_in : Models_save.joining =
 let takes_text t =
   match t.way with
   | Key { attempt; _ } -> Option.is_none attempt
-  | Login { failed; id; _ } -> Option.is_none failed && Option.is_some id
+  (* A code is written on the page, not here. *)
+  | Login { failed; id; code; _ } ->
+      Option.is_none failed && Option.is_some id && Option.is_none code
   | Command _ -> false
 
 let awaits_login t =

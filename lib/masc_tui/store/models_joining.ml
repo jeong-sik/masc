@@ -132,9 +132,18 @@ let login_known ~attempt ~login:id (state : (Wire_model_login.state, Say.t) resu
   | Some (into, login, behind), Ok Still_runs ->
       let t, _ = put (into, Models_entry.failed being_stopped login, behind) t in
       (t, [ Models_request.Stop_login { attempt; login = id } ])
-  | Some (into, login, behind), (Ok Nobody_knows | Error _) ->
+  | Some (into, login, behind), ((Ok Nobody_knows | Error _) as state) ->
       let t, _ = put (into, Models_entry.failed may_be_in login, behind) t in
-      (t, match into with New _ -> [ Models_request.Connections ] | Again _ -> [])
+      (* It can still run when the server did not say. One that is over stays so. *)
+      let stops =
+        match state with
+        | Error _ -> [ Models_request.Stop_login { attempt; login = id } ]
+        | Ok (Still_runs | Somebody_got_in | Nobody_got_in | Nobody_knows) -> []
+      in
+      let finds =
+        match into with New _ -> [ Models_request.Connections ] | Again _ -> []
+      in
+      (t, stops @ finds)
 
 let login_took ~attempt input result : step =
  fun t ->

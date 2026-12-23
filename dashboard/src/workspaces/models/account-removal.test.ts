@@ -9,6 +9,7 @@ import { Body } from './models-body'
 import { modelsLine } from './models-read'
 import { ModelsContext, useModelsView } from './models-view'
 import { setContextCap } from './order-edits'
+import type { RefusedPlace } from './refusals'
 import type { SaveAnswer } from './save'
 import { staysWords } from './what-stays'
 
@@ -56,15 +57,15 @@ async function opened() {
 
 const disconnect = (form: Awaited<ReturnType<typeof opened>>) => press(form.getByRole('button', { name: /^연결 끊기/ }))
 const sent = () => server.sent.flatMap(({ changes }) => changes)
-const nobodyAnswers = (kind: 'order' | 'job', name: string, step: number | null) => (): SaveAnswer =>
-  ({ kind: 'refused', refusals: [{ code: 'nobody_answers', place: { kind, name, step } }] })
+const nobodyAnswers = (...places: RefusedPlace[]) => (): SaveAnswer =>
+  ({ kind: 'refused', refusals: places.map((place) => ({ code: 'nobody_answers', place })) })
 
 it('says which steps go with an account before it is pressed, takes them in one press, and says so', async () => {
   const form = await opened()
   expect(form.getByTestId('models-account-lost').textContent).toContain('「main」 순서 1번 sol')
   server.saves(at('r2', { services: [], orders: [makeOrder('main', [glm])] }))
   await disconnect(form)
-  expect(sent()).toEqual([{ change: 'disconnect_account', account: 'work', with_steps: true }])
+  expect(sent()).toEqual([{ change: 'disconnect_account', account: 'work', with_steps: [{ order: 'main', step: 0 }] }])
   expect(modelsLine.undo.value?.edit.says.ko).toContain('「main」 순서에서 sol 모델을 뺐습니다.')
 })
 
@@ -88,24 +89,31 @@ it('leaves an image seat alone that another account of the service takes over', 
   expect(form.queryByTestId('models-account-lost')).toBeNull()
 })
 
-it('names the steps only the server knows of, and takes no second press of two for an answer to them', async () => {
-  act(() => { server.held.value = server.now = at('r1', { services: [makeService('codex', [makeAccount('work', 0, { enabled: false })])] }) })
-  await press(screen.getByRole('button', { name: /^꺼 둔 서비스/ }))
+it('takes no step the person was not shown: it shows every one the server names, and no press for the list before counts for it', async () => {
+  // Nothing in the settings says that the step of `main` goes too: the account is kept for the steps that name it.
+  const named = makeStep('codex', 'terra', { ownAccounts: ['work'] })
+  act(() => { server.held.value = server.now = at('r1', { services: [makeService('codex', [makeAccount('work', null)])], orders: [makeOrder('main', [sol, glm]), makeOrder('deep', [glm, named])] }) })
   const form = await opened()
-  server.next(nobodyAnswers('order', 'main', 0))
+  const button = () => form.getByRole('button', { name: /^연결 끊기/ })
+  const shown = () => form.getByTestId('models-account-lost').textContent
+  expect(shown()).not.toContain('「main」')
+  server.next(nobodyAnswers({ kind: 'order', name: 'main', step: 0 }, { kind: 'order', name: 'deep', step: 1 }))
+  button().focus()
   await disconnect(form)
-  expect(form.getByTestId('models-account-lost').textContent).toContain('「main」 순서 1번 sol')
-  const again = form.getByRole('button', { name: /^연결 끊기/ })
-  await act(async () => { fireEvent.click(again, { detail: 2 }) })
+  expect(sent()).toEqual([{ change: 'disconnect_account', account: 'work', with_steps: [{ order: 'deep', step: 1 }] }])
+  expect([shown()?.includes('「main」 순서 1번'), shown()?.includes('「deep」 순서 2번')]).toEqual([true, true])
+  // Neither Enter once more nor the second click of a double one is an answer to it.
+  expect(document.activeElement).not.toBe(button())
+  await act(async () => { fireEvent.click(button(), { detail: 2 }) })
   expect(server.sent).toHaveLength(1)
-  await press(again)
-  expect(sent().at(-1)).toEqual({ change: 'disconnect_account', account: 'work', with_steps: true })
+  await disconnect(form)
+  expect(sent().at(-1)).toMatchObject({ with_steps: [{ order: 'main', step: 0 }, { order: 'deep', step: 1 }] })
 })
 
 it('names the job that could call nothing any more, instead of asking for the same steps again', async () => {
   act(() => { server.held.value = server.now = at('r1', { orders: [makeOrder('main', [glm])], jobs: [makeJob('librarian_exact', [sol, glm])] }) })
   const form = await opened()
-  server.next(nobodyAnswers('job', 'librarian_exact', null))
+  server.next(nobodyAnswers({ kind: 'job', name: 'librarian_exact', step: null }))
   await disconnect(form)
   expect(screen.getAllByRole('alert').map(({ textContent }) => textContent).join()).toContain('부를 수 있는 모델이 하나도 안 남습니다')
 })

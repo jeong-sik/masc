@@ -1,6 +1,7 @@
 /** What a row of the connect window is doing, and what came of the last press. */
 
 import type { BilingualCopy } from '../../../lib/copy'
+import type { Lost } from '../only-steps'
 import type { NotSaved } from '../save-line'
 import type { StepAnswer } from './check-steps'
 import type { Connected, Connecting } from './connect-account'
@@ -53,7 +54,8 @@ export type Undone =
 
 /** What the last press came to, where the account itself does not show it. */
 export type RowOutcome =
-  | { readonly kind: 'undone'; readonly act: Act; readonly why: Undone }
+  /** `lost` are the steps the server says would go with the account, where a person has not agreed to just those. */
+  | { readonly kind: 'undone'; readonly act: Act; readonly why: Undone; readonly lost?: Lost }
   /** No answer came, and the settings do not tell whether it was done. An account that is here is asked then. */
   | { readonly kind: 'unheard'; readonly act: 'sign_in' | 'sign_in_again' | 'replace_key' }
   /** No answer came to a connection, and this account is new since. Only the person can say whether it is theirs. */

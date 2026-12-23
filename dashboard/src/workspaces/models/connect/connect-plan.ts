@@ -148,9 +148,9 @@ export function turnOf(settings: ModelSettings, service: string, account: string
 
 const NAMES_SHOWN = 3
 
-/** Names in quotes, the first few of them unless more are asked for. */
-export function quotedNames(names: readonly BilingualCopy[], most = NAMES_SHOWN): BilingualCopy {
-  const shown = names.slice(0, most)
+/** Names in quotes, the first few of them. The rest are counted. */
+export function quotedNames(names: readonly BilingualCopy[]): BilingualCopy {
+  const shown = names.slice(0, NAMES_SHOWN)
   const rest = names.length - shown.length
   const ko = shown.map((name) => `「${name.ko}」`).join(' ')
   const en = shown.map((name) => `“${name.en}”`).join(', ')

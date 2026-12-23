@@ -77,7 +77,6 @@ let test_exact_dependency_matrix () =
     ; Input.Keeper {keeper = "piano"; change = Input.Turn_preview}
     ; Input.Agent_core {keeper = Some "piano"; change = Input.Tool_called}
     ; Input.Telemetry_gap {source = Some Telemetry_unified_source.Goal_event; keeper = None}
-    ; Input.Operator_judgment Operator_judgment.Command_namespace
     ; Input.Board_attention {keeper = "piano"; source = Keeper_board_attention_change.Candidate}
     ; Input.Board ]
 ;;
@@ -102,8 +101,7 @@ let test_transport_health_dependency_matrix () =
     ; Input.Telemetry_gap {source = Some Telemetry_unified_source.Execution_receipt; keeper = None}
     ; Input.Dataset Workspace_dataset_event.Runtime_metrics
     ; Input.Dataset (Workspace_dataset_event.Dashboard_observation {topic = `Telemetry; scope = `Workspace})
-    ; Input.Execution_invalidated
-    ; Input.Operator_judgment Operator_judgment.Command_namespace ]
+    ; Input.Execution_invalidated ]
 ;;
 
 let test_execution_dependency_matrix () =
@@ -121,8 +119,7 @@ let test_execution_dependency_matrix () =
     ; Input.Dataset Workspace_dataset_event.Play_seats
     ; Input.Dataset (Workspace_dataset_event.Dashboard_observation {topic = `Telemetry; scope = `Workspace})
     ; Input.Agent_core {keeper = Some "piano"; change = Input.Tool_called}
-    ; Input.Telemetry_sample
-    ; Input.Operator_judgment Operator_judgment.Command_namespace ]
+    ; Input.Telemetry_sample ]
 ;;
 
 let test_execution_owner_rejects_a_retired_request () =
@@ -172,15 +169,14 @@ let test_execution_owner_rejects_a_retired_request () =
 let test_digest_dependency_matrix () =
   let affects = Refresh.affects Refresh.Operator_digest in
   List.iter (fun input -> check bool "actual Digest input is admitted" true (affects input))
-    [Input.Operator_judgment Operator_judgment.Command_namespace;
-     Input.Keeper {keeper = "piano"; change = Input.Event_queue};
+    [Input.Keeper {keeper = "piano"; change = Input.Event_queue};
      Input.Store Input.Pending_confirms; Input.Execution_invalidated];
   List.iter (fun input -> check bool "unread source or own output does not scan Digest" false (affects input))
     [Input.Workspace_agent_signal {agent = "source-agent"};
      Input.Board_attention {keeper = "piano"; source = Keeper_board_attention_change.Partition};
      Input.Workspace_messages {request_id = "source-message"; mention_delivery = Masc_domain.Mention_passive};
      Input.Keeper {keeper = "piano"; change = Input.Turn_preview}; Input.Board;
-     Input.Operator_judgment Operator_judgment.Intervene; Input.Telemetry_sample; Input.Transport_state;
+     Input.Telemetry_sample; Input.Transport_state;
      Input.Dataset (Workspace_dataset_event.Dashboard_observation {topic = `Telemetry; scope = `Workspace})]
 ;;
 
@@ -194,7 +190,6 @@ let test_snapshot_dependency_matrix () =
      Input.Keeper {keeper = "piano"; change = Input.Turn}];
   List.iter (fun input -> check bool "unread preview/output cannot scan Snapshot" false (affects input))
     [Input.Keeper {keeper = "piano"; change = Input.Turn_preview}; Input.Board;
-     Input.Operator_judgment Operator_judgment.Intervene;
      Input.Dataset (Workspace_dataset_event.Dashboard_observation {topic = `Telemetry; scope = `Workspace})]
 ;;
 
@@ -593,61 +588,55 @@ let test_actual_commit_inputs_and_listener_failure () =
     check int "normal switch release removes the source listeners" count (List.length !inputs))
 ;;
 
-let test_actual_judgment_and_tool_host_inputs_preserve_writer_outcomes () =
+let test_actual_agent_and_log_inputs_preserve_writer_outcomes () =
   with_workspace (fun _env state ->
     let config = Mcp_server.workspace_config state in
-    let other_base = Filename.concat config.base_path "other-judgment-store" in
+    let other_config = Workspace.default_config
+        (Filename.concat config.base_path "other-agent-store") in
     let own = ref [] and other = ref [] in
-    let confidence = match Operator_judgment.Confidence.of_float 0.91 with
-      | Some confidence -> confidence | None -> fail "invalid fixture confidence" in
-    let write config surface = Operator_judgment.record config ~surface
-        ~target_type:Operator_judgment.Workspace ~target_id:None
-        ~summary:"Isolated actual source commit" ~confidence
-        ~generated_at:"1970-01-01T00:01:40Z" ~generated_at_unix:100.0
-        ~fresh_until:"1970-01-01T00:01:50Z" ~fresh_until_unix:110.0
-        ~keeper_name:"source-judge" () in
+    let agent name last_seen : Masc_domain.agent = {
+      id = None; name; agent_type = "review"; status = Masc_domain.Active;
+      capabilities = []; current_task = None;
+      session_bound_at = "2026-11-05T00:00:00Z"; last_seen; meta = None } in
+    let path config = Filename.concat (Workspace.agents_dir config) "source-agent.json" in
+    let write config ~previous next =
+      match Workspace_agent_record.write_commit_result config (path config) ~previous next with
+      | Ok _ -> () | Error detail -> fail detail in
+    let first = agent "source-agent" "2026-11-05T01:00:00Z" in
     Eio.Switch.run (fun sw ->
       Input.subscribe ~sw ~base_path:config.base_path (fun input -> own := input :: !own);
-      Input.subscribe ~sw ~base_path:other_base (fun input -> other := input :: !other);
-      let bad_judgment = Operator_judgment.subscribe_written (fun _ -> raise Exit) in
+      Input.subscribe ~sw ~base_path:other_config.base_path (fun input -> other := input :: !other);
+      let bad_agent = Workspace_agent_record.subscribe_signal_changed (fun _ -> raise Exit) in
       let bad_log = Log.Ring.subscribe_published (fun change ->
         if String.equal change.entry.module_name "FailingRingObserver" then raise Exit) in
-      Eio.Switch.on_release sw (fun () -> bad_judgment (); bad_log ());
-      let failed_judgments = Operator_judgment.failed_write_notifications ()
+      Eio.Switch.on_release sw (fun () -> bad_agent (); bad_log ());
+      let failed_agents = Workspace_agent_record.signal_observer_failures ()
       and failed_logs = Log.Ring.failed_publication_notifications () in
-      let written = write config Operator_judgment.Command_namespace in
-      check bool "actual judgment append reaches its original workspace" true
-        (List.mem (Input.Operator_judgment Operator_judgment.Command_namespace) !own);
-      check int "another workspace does not receive the judgment" 0 (List.length !other);
-      check bool "listener failure cannot erase the exact stored judgment" true
-        (List.exists (fun row -> String.equal row.Operator_judgment.judgment_id written.judgment_id)
-          (Operator_judgment.load_all config));
+      write config ~previous:None first;
+      check bool "actual agent write reaches its original workspace" true
+        (List.mem (Input.Workspace_agent_signal {agent = "source-agent"}) !own);
+      check int "another workspace does not receive the write" 0 (List.length !other);
+      (match Workspace_utils_ops.read_agent_result config (path config) with
+       | Ok stored -> check string "listener failure cannot erase the exact stored record"
+           first.last_seen stored.Masc_domain.last_seen
+       | Error _ -> fail "the stored agent record did not read back");
       let own_count = List.length !own in
-      ignore (write (Workspace.default_config other_base) Operator_judgment.Intervene);
-      check int "a foreign append cannot wake the original workspace" own_count (List.length !own);
-      check bool "the foreign append retains its own exact source surface" true
-        (List.mem (Input.Operator_judgment Operator_judgment.Intervene) !other);
-      let failed_config = Workspace.default_config (Filename.concat config.base_path "failed-judgment-store") in
-      Fs_compat.mkdir_p (Filename.dirname (Operator_judgment.judgments_path failed_config));
-      Fs_compat.mkdir_p (Operator_judgment.judgments_path failed_config);
-      let failed_inputs = ref [] in
-      Input.subscribe ~sw ~base_path:failed_config.base_path
-        (fun input -> failed_inputs := input :: !failed_inputs);
-      let append_error = try ignore (write failed_config Operator_judgment.Command_namespace); None with
-        | Eio.Cancel.Cancelled _ as exn -> raise exn
-        | exn -> Some exn in
-      check bool "an actual pre-append read failure retains its original exception" true (Option.is_some append_error);
-      check int "a read rejected before append creates no writer notification" 0 (List.length !failed_inputs);
+      write other_config ~previous:None (agent "foreign-agent" "2026-11-05T01:00:00Z");
+      check int "a foreign write cannot wake the original workspace" own_count (List.length !own);
+      check bool "the foreign write retains its own exact source identity" true
+        (List.mem (Input.Workspace_agent_signal {agent = "foreign-agent"}) !other);
+      write config ~previous:(Some first) first;
+      check int "an unchanged record creates no writer notification" own_count (List.length !own);
       Log.legacy_stderr ~level:Log.Info ~module_name:"UnrelatedLog" "unrelated source";
       check int "unrelated process logging is not a source input" own_count (List.length !own);
       Log.legacy_stderr ~level:Log.Error
         ~module_name:"FailingRingObserver" "original process selection source";
-      check int "judgment observer failures are counted without changing either append"
-        (failed_judgments + 2) (Operator_judgment.failed_write_notifications ());
+      check int "agent observer failures are counted without changing either write"
+        (failed_agents + 2) (Workspace_agent_record.signal_observer_failures ());
       check int "ring observer failure is counted without changing the log operation"
         (failed_logs + 1) (Log.Ring.failed_publication_notifications ()));
     let count = List.length !own in
-    ignore (write config Operator_judgment.Command_namespace);
+    write config ~previous:(Some first) (agent "source-agent" "2026-11-05T01:05:00Z");
     check int "normal release removes actual source subscriptions" count (List.length !own))
 ;;
 
@@ -699,7 +688,7 @@ let () =
     ; "consumer", [test_case "actual trust cache completion and scope cell" `Quick test_actual_cache_completion_and_scope_cell;
                     test_case "replacement cancels the retired read" `Quick test_replaced_read_is_cancelled_before_new_generation;
                     test_case "actual commits preserve writer outcomes" `Quick test_actual_commit_inputs_and_listener_failure;
-                    test_case "actual judgment and ToolHost inputs preserve original writer outcomes" `Quick test_actual_judgment_and_tool_host_inputs_preserve_writer_outcomes;
+                    test_case "actual agent and log inputs preserve original writer outcomes" `Quick test_actual_agent_and_log_inputs_preserve_writer_outcomes;
                     test_case "async tool commit preserves its workspace owner" `Quick test_async_tool_commit_keeps_its_store_owner;
                     test_case "retired execution request cannot replace current scope" `Quick test_execution_owner_rejects_a_retired_request;
                     test_case "actual execution worker follows original store writes" `Quick test_actual_execution_worker_waits_for_original_store_writes;

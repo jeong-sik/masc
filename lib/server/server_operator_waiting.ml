@@ -258,8 +258,7 @@ let source_of_input : Server_observation_input.t -> source option = function
   | Keeper_tool_call _
   | Keeper_approval_audit _
   | Workspace_agent_signal _
-  | Workspace_messages _
-  | Operator_judgment _ -> None
+  | Workspace_messages _ -> None
 ;;
 
 (* A fiber of its own for each teller: a notifier that runs to its bound

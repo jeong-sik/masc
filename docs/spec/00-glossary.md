@@ -3177,8 +3177,7 @@ status: reference
   제출은 끝난 실행의 `check:` 만 받는다.
   Task 인계 요약과 완료 메모도
   이 형식으로 바뀌어 붙는다. `note:` 근거는 파일이나 Board 글, Fusion 실행이 실제로
-  있다는 증명이 아니다. 다른 곳의 `evidence_refs`는 각자 규칙을 따른다. 예를 들어
-  운영자 판정(`Operator_judgment`)은 앞뒤 공백을 자르고 빈 줄만 버릴 뿐 형식은 보지 않는다.
+  있다는 증명이 아니다. 다른 곳의 `evidence_refs`는 각자 규칙을 따른다.
   → [Workspace_verification_store](../../lib/workspace/workspace_verification_store.ml),
   [Workspace_task_verification](../../lib/workspace/workspace_task_verification.ml),
   [Tool_task_completion_review](../../lib/task/tool_task_completion_review.mli)

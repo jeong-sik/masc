@@ -176,20 +176,6 @@ let dedup_recommendations (items : recommended_action list) =
   in
   items |> List.sort compare_recommendation |> loop [] []
 
-let summary_of_recommendations ~actor (items : recommended_action list) =
-  let sorted = dedup_recommendations items in
-  let top_item : recommended_action option =
-    match sorted with item :: _ -> Some item | [] -> None
-  in
-  `Assoc
-    [
-      ("count", `Int (List.length sorted));
-      ( "top_action",
-        Json_util.option_to_yojson (recommended_action_to_yojson ~actor) top_item );
-      ("provenance", `String "fallback");
-      ("authoritative", `Bool false);
-    ]
-
 (** [is_workspace_target_type v] is true when [v] is the canonical
     workspace target from the operator target codec. *)
 let is_workspace_target_type value =

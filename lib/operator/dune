@@ -6,7 +6,6 @@
  (wrapped false)
  (flags :standard -open Masc)
  (libraries
-  masc.lockfree_atomic
   masc
   masc.keeper_tool_name
   masc.dashboard
@@ -35,8 +34,5 @@
   masc.masc_tool_dispatch
   masc.config
   masc.prompt_registry)
- (preprocess
-  (pps
-   ppx_enumerate))
  (instrumentation
   (backend bisect_ppx)))

@@ -59,7 +59,7 @@ import { DockerTable, MicroVmTable, SshPoolTable, UnboundTable, WordPill, WordTe
 import { matchesFilter, normalizeFilterQuery, useSlashSearchFocus } from './sandboxes-keyboard'
 import { formatUnixTs, type WorkspaceInspectPayload, type WorkspaceViewProps } from './types'
 import './sandboxes.css'
-import { HOST_STORAGE_PATH, ROUTE, keeperPath } from '../../routes/paths'
+import { HOST_STORAGE_PATH, ROUTE, RUNTIME_TOML_PATH, keeperPath } from '../../routes/paths'
 
 const SANDBOXES_KEY = 'infra:sandboxes'
 const SANDBOXES_TTL_MS = 15_000
@@ -286,7 +286,7 @@ export function SandboxesTab(props: WorkspaceViewProps) {
     onNavigate(`${keeperPath(keeper, 'config')}?section=sandbox`)
   }, [onNavigate])
 
-  const openRuntime = useCallback(() => onNavigate(ROUTE.runtimeConfig), [onNavigate])
+  const openRuntime = useCallback(() => onNavigate(RUNTIME_TOML_PATH), [onNavigate])
 
   const loadSandboxes = (reason: 'mount' | 'manual' = 'mount') => {
     if (!canAccessAdmin(authSession.peek())) return Promise.resolve()

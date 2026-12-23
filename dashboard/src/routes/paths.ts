@@ -21,8 +21,7 @@ export const ROUTE = {
   keepers: '/keepers',
   runtimeQuotas: '/observability/quotas',
   runtimeEfficiency: '/observability/efficiency',
-  runtimeLanes: '/observability/model-lanes',
-  runtimeConfig: '/observability/config',
+  jobRuns: '/observability/job-runs',
   runtimeTools: '/observability/tools',
   runtimePrompts: '/observability/prompts',
   infraSandboxes: '/observability/sandboxes',
@@ -45,6 +44,9 @@ export const ROUTE = {
 } as const
 
 export const HOST_STORAGE_PATH = `${ROUTE.infraSandboxes}?section=storage`
+
+/** The text of runtime.toml, under the advanced settings. */
+export const RUNTIME_TOML_PATH = `${ROUTE.settings}?section=toml`
 export const LANES_VIEW_QUERY = 'view'
 export const LANES_PATCH_QUERY = 'patch'
 export const LANES_PRACTICE_QUERY = 'practice'

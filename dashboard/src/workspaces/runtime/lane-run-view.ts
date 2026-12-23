@@ -6,6 +6,7 @@ import type {
   ExactLanePersistenceState,
   LaneRunSummary,
 } from '../../api/dashboard-exact-lane-runs'
+import type { BilingualCopy } from '../../lib/copy'
 
 /** An exact run whose producer finished but whose completion record did not
  *  reach the registry (lib/exact_lane_run_registry.ml pending completion).
@@ -33,9 +34,9 @@ export function laneRunCompletionGap(run: LaneRunSummary): LaneRunCompletionGap 
   }
 }
 
-export function persistenceStateLabel(state: ExactLanePersistenceState): string {
+export function persistenceStateWords(state: ExactLanePersistenceState): BilingualCopy {
   switch (state) {
-    case 'not_persisted': return '완료 기록을 저장하지 못함'
-    case 'durability_unknown': return '완료 기록이 저장됐는지 모름'
+    case 'not_persisted': return { ko: '완료 기록을 저장하지 못함', en: 'The result was not saved' }
+    case 'durability_unknown': return { ko: '완료 기록이 저장됐는지 모름', en: 'Unknown if the result was saved' }
   }
 }

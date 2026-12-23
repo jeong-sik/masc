@@ -25,7 +25,6 @@ import {
   type WorkspaceInspectPayload,
 } from './types'
 import { KeeperBadge } from '../../components/keeper-badge'
-import { ROUTE } from '../../routes/paths'
 import { latestFailureAt, latestSuccessAt, NO_RUNTIME_LABEL, standingSentence, standingShortLabel } from './standing-view'
 import {
   contextWindowLabel,
@@ -153,7 +152,6 @@ function historyPointValueLabel(pt: ProviderUsageHistoryPoint): string {
 export interface AccountDrawerContext {
   readonly nowUnix: number
   readonly canManageProviders: boolean
-  readonly adminLocked: boolean
   /** Where this session manages provider credentials. */
   readonly credentialsHref: string
   readonly onInspect: (payload: WorkspaceInspectPayload) => void
@@ -161,7 +159,7 @@ export interface AccountDrawerContext {
 }
 
 export function openAccountDrawer(item: EnrichedQuotaScope, ctx: AccountDrawerContext): void {
-  const { nowUnix, canManageProviders, adminLocked } = ctx
+  const { nowUnix, canManageProviders } = ctx
   const { scope, classification, windowBurns, history, impact, scopeRuntimes } = item
   const badge = scopeBadgeSpec(item)
   const pid = item.primaryProviderId
@@ -264,15 +262,6 @@ export function openAccountDrawer(item: EnrichedQuotaScope, ctx: AccountDrawerCo
               >
                 자격 증명 관리
               </button>
-              ${!adminLocked && html`
-                <button
-                  type="button"
-                  className="btn-ghost"
-                  onClick=${() => ctx.onNavigate(`${ROUTE.settings}?key=providers.${encodeURIComponent(pid)}`)}
-                >
-                  Open Config Key
-                </button>
-              `}
             </div>
           `}
           ${scopeRuntimes.length > 0 && html`

@@ -119,7 +119,8 @@ masc dashboard --base-path /path/to/your/workspace
 | 대화 읽기, 기억 확인, 모델 바꾸기 | **Keepers → Chat, Memory, Config** |
 | 질문에 답하고 작업 결과와 목표 확인하기 | **Work → Inbox, Tasks, Goals** |
 | 토론과 문서, [게시한 산출물](docs/design/report-artifacts.md#user-flow) 다시 열기 | **Knowledge → Board, Wiki, Artifacts** |
-| 사용량, 할당량, 모델 경로와 로그 확인하기 | **Observability** |
+| 계정을 연결하고 어떤 모델을 어떤 순서로 부를지 정하기 | **Models** |
+| 사용량, 할당량과 로그 확인하기 | **Observability** |
 
 **⌘K** 또는 **Ctrl+K**로 화면을 검색하세요. 작업 공간의 기본값은 **Settings**에서,
 내 모델 계정과 접근 토큰은 **Account**에서 관리합니다.

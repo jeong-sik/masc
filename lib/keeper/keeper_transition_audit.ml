@@ -30,14 +30,6 @@ type ring =
 let ring_capacity = 50
 let rings : (string, ring) Hashtbl.t = Hashtbl.create 16
 
-type completed_turn_ring =
-  { buf : completed_turn_record option array
-  ; mutable pos : int
-  ; mutable count : int
-  }
-
-let completed_turn_rings : (string, completed_turn_ring) Hashtbl.t = Hashtbl.create 16
-
 (* Serializes all ring table lookups, ring mutations, snapshots, and resets
    across domains. Ring operations are pure and non-yielding, so a plain
    [Stdlib.Mutex] prevents cross-domain races on [Hashtbl]/[pos]/[count]
@@ -51,17 +43,6 @@ let get_or_create_ring_locked name =
   | None ->
     let r : ring = { buf = Array.make ring_capacity None; pos = 0; count = 0 } in
     Hashtbl.replace rings name r;
-    r
-;;
-
-let get_or_create_completed_turn_ring_locked name =
-  match Hashtbl.find_opt completed_turn_rings name with
-  | Some r -> r
-  | None ->
-    let r : completed_turn_ring =
-      { buf = Array.make ring_capacity None; pos = 0; count = 0 }
-    in
-    Hashtbl.replace completed_turn_rings name r;
     r
 ;;
 
@@ -359,8 +340,7 @@ let recent_transitions ~keeper_name ~limit : transition_record list =
         | None -> ()
       done;
       (* [i = 0] is the newest slot and [::] prepends, so the accumulator ends up
-         oldest-first. Reverse it to honour the newest-first contract in the .mli,
-         which [recent_completed_turns] below already keeps. *)
+         oldest-first. Reverse it to honour the newest-first contract in the .mli. *)
       List.rev !result)
 ;;
 
@@ -398,11 +378,6 @@ let recent_transitions_json ~keeper_name ~limit : Yojson.Safe.t =
 ;;
 
 let record_completed_turn ~keeper_name (rec_ : completed_turn_record) =
-  with_rings_lock (fun () ->
-    let ring = get_or_create_completed_turn_ring_locked keeper_name in
-    ring.buf.(ring.pos) <- Some rec_;
-    ring.pos <- (ring.pos + 1) mod ring_capacity;
-    ring.count <- ring.count + 1);
   match sink_path () with
   | None -> append_completed_turn_to_default_store ~keeper_name rec_
   | Some path ->
@@ -444,50 +419,9 @@ let record_turn_fsm_transition ~keeper_name (rec_ : turn_fsm_transition_record) 
      | exn -> observe_append_failure ~site:"sink_turn_fsm_append" exn)
 ;;
 
-let recent_completed_turns_from_store ~keeper_name ~limit =
-  match sink_path (), get_default_store () with
-  | Some _, _ | _, None -> []
-  | None, Some store ->
-    let (_ : int) = flush_pending () in
-    (* Same shape as above, and here the projection also decodes to a typed
-       record, so the parsed tree is garbage as soon as the row is read. *)
-    Dated_jsonl.filter_map_recent store (max limit 1 * 8) ~f:(function
-      | `Assoc fields ->
-        (match List.assoc_opt "keeper" fields, List.assoc_opt "completed_turn" fields with
-         | Some (`String name), Some record when String.equal name keeper_name ->
-           completed_turn_of_json record
-         | _ -> None)
-      | _ -> None)
-    |> List.rev
-    |> List.filteri (fun idx _ -> idx < limit)
-;;
-
-let recent_completed_turns ~keeper_name ~limit : completed_turn_record list =
-  let cached =
-    with_rings_lock (fun () ->
-      match Hashtbl.find_opt completed_turn_rings keeper_name with
-      | None -> []
-      | Some ring ->
-        let n = min limit (min ring.count ring_capacity) in
-        let result = ref [] in
-        for i = 0 to n - 1 do
-          let idx = (ring.pos - 1 - i + ring_capacity) mod ring_capacity in
-          match ring.buf.(idx) with
-          | Some r -> result := r :: !result
-          | None -> ()
-        done;
-        List.rev !result)
-  in
-  match cached with
-  | [] -> recent_completed_turns_from_store ~keeper_name ~limit
-  | turns -> turns
-;;
-
 module For_testing = struct
   let reset_state () =
-    with_rings_lock (fun () ->
-      Hashtbl.clear rings;
-      Hashtbl.clear completed_turn_rings);
+    with_rings_lock (fun () -> Hashtbl.clear rings);
     with_append_queue_lock (fun () -> Stdlib.Queue.clear append_queue);
     Atomic.set async_append_active false;
     Atomic.set append_queue_dropped 0;

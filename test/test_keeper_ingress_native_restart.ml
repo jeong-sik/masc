@@ -390,6 +390,8 @@ streaming = false
 |} server.base_url model_id model_id);
   Runtime.init_default ~config_path:runtime_path |> require "runtime";
   let config = Workspace.default_config root in
+  let transition_audit = Filename.concat root "transition-audit.jsonl" in
+  Unix.putenv "MASC_KEEPER_TRANSITION_LOG" transition_audit;
   if fresh then (
     ignore (Workspace.init config ~agent_name:(Some "ingress-fixture"));
     (* The admitted turn validates the complete Docker profile even though
@@ -519,13 +521,20 @@ streaming = false
       (match Keeper_session_record.read_lines writer_record with
        | Ok ((_, Ok Keeper_session_record.Started_midway) :: _) -> true
        | Ok _ | Error _ -> false);
-    (match Keeper_transition_audit.recent_completed_turns ~keeper_name ~limit:1 with
-     | [ turn ] ->
-       check bool "accepted direct turn is substantive in the audit" true
-         (turn.outcome = Keeper_transition_audit.Turn_substantive);
-       check bool "direct turn retains its chat cause" true
-         (turn.wake = Some Keeper_transition_audit.Chat_request)
-     | turns -> failf "expected one completed audit turn, got %d" (List.length turns));
+    (match
+       lines transition_audit
+       |> List.filter_map (fun line ->
+         match Yojson.Safe.Util.member "completed_turn" (Yojson.Safe.from_string line) with
+         | `Null -> None
+         | turn -> Some turn)
+       |> List.rev
+     with
+     | turn :: _ ->
+       check string "accepted direct turn is substantive in the audit" "substantive"
+         Yojson.Safe.Util.(turn |> member "outcome" |> to_string);
+       check string "direct turn retains its chat cause" "chat_request"
+         Yojson.Safe.Util.(turn |> member "wake" |> member "kind" |> to_string)
+     | [] -> fail "expected a completed audit turn");
     let terminal_call = match native_state binding with
       | Keeper_native_call.Terminal_unacknowledged (call, {Agent_core.Agent.outcome; recovery=Retire}) ->
         (* Core still rejects an empty terminal. Keeper's saved-tool proof

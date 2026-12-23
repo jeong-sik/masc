@@ -74,5 +74,3 @@ val turn_fsm_transition_of_json :
   Yojson.Safe.t -> (turn_fsm_transition_record, string) result
 (** Strict inverse of {!turn_fsm_transition_to_json}. All current fields are
     required; duplicate, unknown, missing, or ill-typed fields fail closed. *)
-
-val completed_turn_of_json : Yojson.Safe.t -> completed_turn_record option

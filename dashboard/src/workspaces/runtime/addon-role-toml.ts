@@ -219,7 +219,7 @@ export function missingLimits(text: string, clients: readonly ClientSlot[], cata
   for (const rt of clients) {
     const change = bindingWithoutLimit(doc, rt, limits)
     if (change === 'account_required') {
-      throw new RoleError(`${rt.provider_id} 계정의 동시 실행 한도를 모델 화면의 「한 번에 부르는 수」에서 먼저 정하세요.`)
+      throw new RoleError(`${rt.provider_id} 계정의 동시 실행 한도를 모델 화면의 「동시에 부르는 수」에서 먼저 정하세요.`)
     }
     if (!change) continue
     const { provider, binding, limit } = change

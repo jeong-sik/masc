@@ -174,7 +174,7 @@ function RolePanel(props: Props & { readonly target: RoleTarget }) {
               <small className="arp-note">그림 검수에는 그림을 받는 모델만 표시해요. CLI는 질문과 그림을 한 메시지로 보내는 역할에서 쓸 수 있어요.</small>`}
             ${base.catalog.some(rt => rt.needsAccountLimit) && html`
               <details className="arp-shared"><summary>동시 실행 한도가 필요한 CLI 연결</summary>
-                <p>다음 계정의 동시 실행 한도를 모델 화면의 「한 번에 부르는 수」에서 먼저 정하세요.</p>
+                <p>다음 계정의 동시 실행 한도를 모델 화면의 「동시에 부르는 수」에서 먼저 정하세요.</p>
                 ${Array.from(new Map(base.catalog.filter(rt => rt.needsAccountLimit).map(rt => [rt.provider_id, rt.provider])),
                   ([id, name]) => html`<small key=${id}>${name}</small>`)}
               </details>`}

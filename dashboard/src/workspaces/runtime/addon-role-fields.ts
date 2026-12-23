@@ -123,11 +123,16 @@ export function RoleFields(props: Props) {
       const route = base.routes.get(key)
       return !!route?.enabled && slots.length > 0 && sameSlots(slots, route.slots) && sameSlots(slots, base.admitted.get(key) ?? [])
     })
-  const adoption = adoptable && html`
+  const adoption = adoptable && (!savedPin || props.pinned) && html`
     <button type="button" className="btn-ghost" aria-pressed=${props.reapproving}
       aria-label=${role.title + ' ' + reassign} onClick=${props.toggleApproval}>
       ${props.reapproving ? (savedPin ? '고정 변경 취소' : '팀 재배정 취소') : reassign}
     </button>`
+  const away = drift && html`
+    <p className="arp-warning">저장한 배정과 현재 모델 경로가 다릅니다. ${adoption
+      ? '다시 배정하면 새 의뢰부터 현재 경로로 검수합니다. 이미 시작한 의뢰는 처음 경로가 있어야 이어집니다.'
+      : '일치할 때까지 이 역할의 검수가 보류됩니다.'}</p>
+    ${adoption}`
   const orderedAt = role.seats.findIndex(key => base.routes.get(key)?.order)
   const disabledAt = role.seats.findIndex((key, i) => i === orderedAt || base.routes.get(key)?.enabled === false)
   const enabledCount = disabledAt === -1 ? role.seats.length : disabledAt
@@ -139,7 +144,7 @@ export function RoleFields(props: Props) {
     const order = base.routes.get(role.seats[orderedAt]!)!.order
     return html`
       <section aria-labelledby=${id} className="arp-role">
-        <h4 id=${id}>${role.title}<span className="ap-badge">읽기 전용</span></h4>
+        <h4 id=${id}>${role.title}</h4>
         <p>${role.task}</p>
         <p>${order === 'steps' ? '단계별 모델 순서(steps)' : '기본 모델 순서'}를 따릅니다.
           각 단계의 계정과 추론 설정은 모델 화면에서 바꾸세요.</p>
@@ -155,8 +160,7 @@ export function RoleFields(props: Props) {
         ${saved && html`<small>저장한 배정 · ${saved.map(v => seatLabel(base, v.slots, v.model)).join(' + ')}</small>`}
         ${seats.length > role.seats.length && html`<p className="arp-warning">
           기존 ${seats.length}개 모델 중 ${role.seats.length}개만 이 설치에서 허용됩니다. 플러그인 설치 설정을 확인해 주세요.</p>`}
-        ${drift && html`<p className="arp-warning">저장한 배정과 현재 모델 경로가 다릅니다. 일치할 때까지 이 역할의 검수가 보류됩니다.</p>`}
-        ${adoption}
+        ${away}
       </section>`
   }
   if (seats.length > role.seats.length) {
@@ -223,10 +227,7 @@ export function RoleFields(props: Props) {
       ${multi && available > 0 && available < enabledCount && html`
         <small>현재 조건을 충족하는 서로 다른 모델은 최대 ${available}개입니다.</small>`}
       ${!applied && html`<p className="arp-warning">저장된 연결과 지금 부르는 연결이 다릅니다. 모델 화면에서 계정의 상태를 확인하세요.</p>`}
-      ${drift && html`
-        <p className="arp-warning">저장한 배정과 현재 모델 경로가 다릅니다. 일치할 때까지 이 역할의 검수가 보류됩니다.</p>
-        ${(!savedPin || props.pinned) && adoption}
-      `}
+      ${away}
       ${seats.map((_, i) => html`<${Voter} key=${role.seats[i]} ...${props} index=${i} />`)}
       ${seats.length === 1 && base.panel.singleModelGuard && html`
         <div className="arp-quick">

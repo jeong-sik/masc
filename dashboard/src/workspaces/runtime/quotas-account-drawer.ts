@@ -270,7 +270,7 @@ export function openAccountDrawer(item: EnrichedQuotaScope, ctx: AccountDrawerCo
               className="rt-info-grid"
               style=${{ paddingTop: 'var(--sp-2)', borderTop: '1px solid var(--line-1)' }}
             >
-              <div style=${{ fontSize: 'var(--fs-11)', fontWeight: 600, color: 'var(--fg-2)' }}>런타임 상태</div>
+              <div style=${{ fontSize: 'var(--fs-11)', fontWeight: 600, color: 'var(--fg-2)' }}>모델 상태</div>
               ${scopeRuntimes.map((rt) => {
                 const identity = runtimeIdentityParts(rt.id, rt)
                 const caps = resolveRuntimeMediaCapabilities(rt)
@@ -440,10 +440,10 @@ export function openAccountDrawer(item: EnrichedQuotaScope, ctx: AccountDrawerCo
         </section>
 
         <section className="wka-card" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)' }}>
-          <h4 style=${{ margin: 0, fontSize: 'var(--fs-13)', color: 'var(--fg-1)' }}>이 계정을 쓰는 런타임 · 레인 · Keeper</h4>
+          <h4 style=${{ margin: 0, fontSize: 'var(--fs-13)', color: 'var(--fg-1)' }}>이 계정을 쓰는 모델 · 순서 · Keeper</h4>
           <div className="rt-info-grid">
             <div className="rt-impact-group">
-              <span className="rt-impact-label">런타임 (${impact.runtimeIds.length})</span>
+              <span className="rt-impact-label">모델 (${impact.runtimeIds.length})</span>
               <div className="rt-impact-chips">
                 ${impact.runtimeIds.length > 0
                   ? impact.runtimeIds.map((runtimeId) => html`<span key=${runtimeId} className="rt-meta-chip">${runtimeId}</span>`)
@@ -451,7 +451,7 @@ export function openAccountDrawer(item: EnrichedQuotaScope, ctx: AccountDrawerCo
               </div>
             </div>
             <div className="rt-impact-group">
-              <span className="rt-impact-label">레인 (${impact.laneIds.length})</span>
+              <span className="rt-impact-label">순서 (${impact.laneIds.length})</span>
               <div className="rt-impact-chips">
                 ${impact.laneIds.length > 0
                   ? impact.laneIds.map((laneId) => html`<span key=${laneId} className="rt-meta-chip" data-tone="info">${laneId}</span>`)

@@ -45,7 +45,8 @@ import { KEEPER_RETRYING_LABEL, keeperOperatorAction } from '../../api/keeper-di
 import { withObservedTurn, type FleetTurnPreviews } from './fleet-turn-previews'
 import { TURN_RUNNING_PHRASE, turnDoing, turnDoingBrief } from './turn-doing'
 import { otherCallsLabel } from './turn-open-work'
-import { callNames, callWords } from '../runtime/model-names'
+import { callWords } from '../runtime/call-words'
+import { callNames } from '../runtime/model-names'
 import { KeeperAddonChips } from './keeper-addon-chips'
 import { assignedWords } from './keeper-model-words'
 import {

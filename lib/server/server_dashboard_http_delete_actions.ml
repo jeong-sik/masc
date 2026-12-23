@@ -1106,7 +1106,10 @@ let purge_keeper_artifacts config ~keeper_name ~remove_configuration context =
                (match
                   Keeper_discord_passive_inbox.purge ~base_path:config.Workspace.base_path
                     ~keeper_name ~remove_transcript:(fun () ->
-                      Keeper_chat_store.purge_transcript path ~remove:remove_path_strict)
+                      Fun.protect
+                        ~finally:(fun () -> Keeper_world_observation_message_scope.forget path)
+                        (fun () ->
+                          Keeper_chat_store.purge_transcript path ~remove:remove_path_strict))
                 with
                 | Error _ as error -> error
                 | Ok outcome ->

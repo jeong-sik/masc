@@ -222,6 +222,30 @@ let update_indexed_transcript ?verify_rows path decide =
     outcome)
 ;;
 
+let read_index ~base_dir ~keeper_name find =
+  try
+    Keeper_chat_store_paths.ensure_dir_once ~base_dir;
+    let path = Keeper_chat_store_paths.chat_path ~base_dir ~keeper_name in
+    match update_indexed_transcript path (fun index -> None, Result.bind index find) with
+    | Private_file_succeeded result -> result
+    | Private_file_succeeded_with_cleanup_failure { cleanup_failure; _ } ->
+      Error (Fs_compat.private_jsonl_operation_failure_to_string cleanup_failure)
+    | Private_file_failed error
+    | Private_file_failed_with_cleanup_failure { error; _ } ->
+      Error (Fs_compat.durable_append_error_to_string error)
+  with
+  | Eio.Cancel.Cancelled _ as exn -> raise exn
+  | Sys_error detail -> Error detail
+  | Unix.Unix_error (error, _, _) -> Error (Unix.error_message error)
+;;
+
+let delivered_row_id ~base_dir ~keeper_name provenance =
+  (* Reading an index makes the transcript that is not there. *)
+  if Fs_compat.file_exists (Keeper_chat_store_paths.chat_path ~base_dir ~keeper_name)
+  then read_index ~base_dir ~keeper_name (fun index -> find_indexed_provenance index ~provenance)
+  else Ok None
+;;
+
 let purge_indexed_transcript path ~remove =
   let entry = entry_of path in
   Cross_context_mutex.with_durable_lock entry.mutex (fun () ->

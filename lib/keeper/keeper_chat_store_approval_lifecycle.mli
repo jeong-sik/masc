@@ -12,18 +12,15 @@
     append the outcome once in the correction slot.
     [approval_lifecycle_equal] compares the approval id, the phase and the
     artifact reference, and takes a missing [tool_name] as no conflict.
-    [existing_approval_lifecycle_at_slot] reads the lifecycle stored at a slot.
-    [approval_lifecycle_phase_present] and [approval_continuation_settled] ask
-    whether a phase, or a settlement of the continuation, is on disk, and
-    [approval_request_call_summary] returns the call summary of the request
-    row. [approval_lifecycle_is_replay] and [approval_lifecycle_is_continuation]
-    sort the phases.
+    [approval_lifecycle_at_slot] reads the lifecycle stored at a slot: the
+    provenance index names the row, and the transcript is read from its end back
+    to that row. [approval_continuation_settled] asks the index alone whether
+    the continuation has its row, and [approval_request_call_summary] returns
+    the call summary of the request row. [approval_lifecycle_is_replay] sorts
+    the phases.
     [Keeper_chat_store] includes this module. *)
 open Keeper_approval_lifecycle
 open Keeper_chat_types
-
-val approval_lifecycle_is_continuation :
-  approval_lifecycle_phase -> bool
 
 val append_approval_lifecycle_once :
   base_dir:string ->
@@ -50,13 +47,6 @@ module For_testing : sig
     base_dir:string -> keeper_name:string -> lifecycle:approval_lifecycle ->
     (append_once_result, string) result
 end
-
-val approval_lifecycle_phase_present :
-  base_dir:string ->
-  keeper_name:string ->
-  approval_id:string ->
-  phase:approval_lifecycle_phase ->
-  bool
 
 val approval_continuation_settled :
   base_dir:string ->

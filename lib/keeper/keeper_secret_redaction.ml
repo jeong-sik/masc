@@ -380,8 +380,7 @@ let build ~redact_identity_scalars ~ref_values sources =
    the returned snapshot never shares mutable [Re.re] DFA state with the source
    snapshot or with another domain, while worker domains reuse warmed DFAs
    across repeated jobs for identical exact-value sets. Bounded to 64 entries
-   (matching [Keeper_chat_store_transcript_rows] default cache capacity) so
-   rotated secret sets age out LRU-style rather than staying resident. *)
+   so rotated secret sets age out LRU-style rather than staying resident. *)
 let max_copy_memo_entries = 64
 
 type copy_memo_entry =

@@ -25,26 +25,6 @@ let link_id = function
   | Linked { link_id; _ } | Registered { link_id; _ } | Unlinked { link_id } -> link_id
 ;;
 
-let equal a b =
-  match a, b with
-  | Linked a, Linked b ->
-    Slack_link_id.equal a.link_id b.link_id
-    && User_id.equal a.user_id b.user_id
-    && Slack_team_id.equal a.team_id b.team_id
-    && Slack_user_id.equal a.slack_user_id b.slack_user_id
-  | Unlinked a, Unlinked b -> Slack_link_id.equal a.link_id b.link_id
-  | Registered a, Registered b ->
-    Engine_name.equal a.engine_name b.engine_name
-    && Slack_app_id.equal a.app_id b.app_id
-    && Slack_link_id.equal a.link_id b.link_id
-    && User_id.equal a.user_id b.user_id
-    && Slack_team_id.equal a.team_id b.team_id
-    && Slack_user_id.equal a.slack_user_id b.slack_user_id
-  | Linked _, (Registered _ | Unlinked _)
-  | Registered _, (Linked _ | Unlinked _)
-  | Unlinked _, (Linked _ | Registered _) -> false
-;;
-
 let registered_label = "keeper_owner"
 let linked_label = "linked"
 let unlinked_label = "unlinked"

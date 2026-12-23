@@ -6,8 +6,6 @@ open Result.Syntax
 
 type t = { subject : Subject.t }
 
-let equal a b = Subject.equal a.subject b.subject
-
 let to_body { subject } =
   let* subject = Authz_subject_body.to_body subject in
   Authz_body.object_ [ "subject", subject ]

@@ -33,8 +33,6 @@ let event_of_label label =
   List.find_opt (fun event -> String.equal (event_label event) label) events
 ;;
 
-let equal a b = a.event = b.event && Workspace_id.equal a.workspace_id b.workspace_id
-
 let to_body { event; workspace_id } =
   let* event = Authz_body.string (event_label event) in
   let* workspace_id = Authz_body.string (Workspace_id.to_string workspace_id) in

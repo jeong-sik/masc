@@ -81,7 +81,7 @@ let each_event_reads_back () =
     (fun event ->
       let label = Authz_body.to_string (to_body_exn event) in
       match E.of_body (to_body_exn event) with
-      | Ok back -> Alcotest.(check bool) label true (E.equal event back)
+      | Ok back -> Alcotest.(check bool) label true (event = back)
       | Error error -> Alcotest.failf "%s: refused: %s" label (E.error_to_string error))
     events
 ;;
@@ -99,7 +99,7 @@ let each_body_on_disk_reads_and_writes_back () =
       match E.of_body (body_of_json (Yojson.Safe.from_string line)) with
       | Error error -> Alcotest.failf "%s: refused: %s" line (E.error_to_string error)
       | Ok back ->
-        Alcotest.(check bool) (line ^ ": the event") true (E.equal event back);
+        Alcotest.(check bool) (line ^ ": the event") true (event = back);
         Alcotest.(check string) line line (Authz_body.to_string (to_body_exn back)))
     bytes
     events

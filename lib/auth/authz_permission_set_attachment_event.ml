@@ -15,15 +15,6 @@ let user_id = function
   | Attached { user_id; _ } | Detached { user_id } -> user_id
 ;;
 
-let equal a b =
-  match a, b with
-  | Attached a, Attached b ->
-    User_id.equal a.user_id b.user_id
-    && Permission_set_id.equal a.permission_set_id b.permission_set_id
-  | Detached a, Detached b -> User_id.equal a.user_id b.user_id
-  | Attached _, Detached _ | Detached _, Attached _ -> false
-;;
-
 let attached_label = "attached"
 let detached_label = "detached"
 

@@ -37,7 +37,6 @@ val events : event list
 val event_label : event -> string
 
 val event_of_label : string -> event option
-val equal : t -> t -> bool
 
 (** The body of the record. The error cannot come from a value of {!t}: the
     labels and the ids are ASCII, and {!Authz_body} refuses text that is not

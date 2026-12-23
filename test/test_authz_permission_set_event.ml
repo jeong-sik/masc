@@ -93,13 +93,13 @@ let a_record_reads_back () =
   List.iter
     (fun (label, event) ->
       match E.of_body (body_exn (E.to_body event)) with
-      | Ok back -> Alcotest.(check bool) label true (E.equal event back)
+      | Ok back -> Alcotest.(check bool) label true (E.to_body event = E.to_body back)
       | Error error -> Alcotest.failf "%s: %s" label (E.error_to_string error))
     [ "created", created; "revised", revised; "deleted", deleted ];
   List.iter
     (fun (label, event) ->
       match A.of_body (body_exn (A.to_body event)) with
-      | Ok back -> Alcotest.(check bool) label true (A.equal event back)
+      | Ok back -> Alcotest.(check bool) label true (event = back)
       | Error error -> Alcotest.failf "%s: %s" label (A.error_to_string error))
     [ "attached", attached; "detached", detached ]
 ;;

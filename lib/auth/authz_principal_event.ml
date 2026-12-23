@@ -18,14 +18,6 @@ let user_id = function
   | Disabled { user_id } | Enabled { user_id } | Deleted { user_id; identity = _ } -> user_id
 ;;
 
-let equal a b =
-  match a, b with
-  | Disabled a, Disabled b -> User_id.equal a.user_id b.user_id
-  | Enabled a, Enabled b -> User_id.equal a.user_id b.user_id
-  | Deleted a, Deleted b -> User_id.equal a.user_id b.user_id && Identity.equal a.identity b.identity
-  | (Disabled _ | Enabled _ | Deleted _), (Disabled _ | Enabled _ | Deleted _) -> false
-;;
-
 let disabled_label = "disabled"
 let enabled_label = "enabled"
 let deleted_label = "deleted"

@@ -62,18 +62,12 @@ module Permissions = struct
 
   let to_list permissions = permissions
   let mem permission permissions = List.exists (permission_equal permission) permissions
-  let equal = List.equal permission_equal
 end
 
 type scope =
   { runtimes : Runtime_scope.t
   ; allowed_effects : Effect_scope.t
   }
-
-let scope_equal a b =
-  Runtime_scope.equal a.runtimes b.runtimes
-  && Effect_scope.equal a.allowed_effects b.allowed_effects
-;;
 
 let authorization_scope { runtimes; allowed_effects } =
   { Authorization_scope.runtimes; channels = Channel_scope.all; allowed_effects }
@@ -84,12 +78,6 @@ type definition =
   ; permissions : Permissions.t
   ; scope : scope
   }
-
-let definition_equal a b =
-  Name.equal a.name b.name
-  && Permissions.equal a.permissions b.permissions
-  && scope_equal a.scope b.scope
-;;
 
 type t =
   | Created of
@@ -106,19 +94,6 @@ let permission_set_id = function
   | Created { permission_set_id; _ }
   | Revised { permission_set_id; _ }
   | Deleted { permission_set_id } -> permission_set_id
-;;
-
-let equal a b =
-  match a, b with
-  | ( Created { permission_set_id = id_a; definition = definition_a }
-    , Created { permission_set_id = id_b; definition = definition_b } )
-  | ( Revised { permission_set_id = id_a; definition = definition_a }
-    , Revised { permission_set_id = id_b; definition = definition_b } ) ->
-    Permission_set_id.equal id_a id_b && definition_equal definition_a definition_b
-  | Deleted a, Deleted b -> Permission_set_id.equal a.permission_set_id b.permission_set_id
-  | Created _, (Revised _ | Deleted _)
-  | Revised _, (Created _ | Deleted _)
-  | Deleted _, (Created _ | Revised _) -> false
 ;;
 
 let created_label = "created"

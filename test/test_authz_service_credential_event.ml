@@ -1,6 +1,6 @@
 (* Checks for the body of a Service credential record: the bytes it writes,
-   that it reads back what it wrote, what equal tells apart, and every way a
-   body fails to be one. No files, clock, or network. *)
+   that it reads back what it wrote, and every way a body fails to be one. No
+   files, clock, or network. *)
 
 open Authz_types
 module E = Authz_service_credential_event
@@ -14,9 +14,7 @@ let get = function
 let credential_of text = get (Service_credential_id.of_string text)
 let service_of text = get (Service_id.of_string text)
 let first = credential_of "cred-1"
-let second = credential_of "cred-2"
 let keeper_runner = service_of "keeper-runner"
-let other_service = service_of "board-trigger"
 let digest_hex = String.make 64 'c'
 
 let digest_of hex =
@@ -26,7 +24,6 @@ let digest_of hex =
 ;;
 
 let digest = digest_of digest_hex
-let other_digest = digest_of (String.make 64 'f')
 
 let issued ?(credential_id = first) ?(service_id = keeper_runner) ?(secret_digest = digest) () =
   E.Issued { credential_id; service_id; secret_digest }
@@ -67,22 +64,13 @@ let a_record_reads_back () =
   List.iter
     (fun (name, t) ->
        match E.of_body (to_body_exn t) with
-       | Ok back -> Alcotest.(check bool) name true (E.equal t back)
+       | Ok back -> Alcotest.(check bool) name true (t = back)
        | Error e -> Alcotest.failf "%s: %s" name (E.error_to_string e))
     [ "issued", issued (); "an id with a dot", issued ~credential_id:(credential_of "a.b") (); "revoked", revoked ]
 ;;
 
-let equal_tells_records_apart () =
+let a_record_names_its_credential () =
   let base = issued () in
-  List.iter
-    (fun (name, other) -> Alcotest.(check bool) name false (E.equal base other))
-    [ "credential id", issued ~credential_id:second ()
-    ; "service", issued ~service_id:other_service ()
-    ; "digest", issued ~secret_digest:other_digest ()
-    ; "revoked", revoked
-    ];
-  Alcotest.(check bool) "the same" true (E.equal base (issued ()));
-  Alcotest.(check bool) "revoked twice" true (E.equal revoked (E.Revoked { credential_id = first }));
   Alcotest.(check string)
     "credential id of issued"
     "cred-1"
@@ -180,7 +168,7 @@ let () =
     [ ( "body"
       , [ Alcotest.test_case "the bytes of a record" `Quick the_bytes_of_a_record
         ; Alcotest.test_case "a record reads back" `Quick a_record_reads_back
-        ; Alcotest.test_case "equal tells records apart" `Quick equal_tells_records_apart
+        ; Alcotest.test_case "a record names its credential" `Quick a_record_names_its_credential
         ] )
     ; ( "refused"
       , [ Alcotest.test_case "bodies that are not a Service credential record" `Quick refused ] )

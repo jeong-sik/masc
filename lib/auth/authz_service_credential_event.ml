@@ -17,16 +17,6 @@ let credential_id = function
   | Issued { credential_id; _ } | Revoked { credential_id } -> credential_id
 ;;
 
-let equal a b =
-  match a, b with
-  | Issued a, Issued b ->
-    Service_credential_id.equal a.credential_id b.credential_id
-    && Service_id.equal a.service_id b.service_id
-    && Digest.equal a.secret_digest b.secret_digest
-  | Revoked a, Revoked b -> Service_credential_id.equal a.credential_id b.credential_id
-  | Issued _, Revoked _ | Revoked _, Issued _ -> false
-;;
-
 let issued_label = "issued"
 let revoked_label = "revoked"
 

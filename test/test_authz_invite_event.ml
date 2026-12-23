@@ -140,35 +140,13 @@ let a_body_reads_back () =
     (fun t ->
       match I.of_body (to_body_exn t) with
       | Ok back ->
-        Alcotest.(check bool) (Authz_body.to_string (to_body_exn t)) true (I.equal t back)
+        Alcotest.(check bool) (Authz_body.to_string (to_body_exn t)) true (t = back)
       | Error error -> Alcotest.failf "refused: %s" (I.error_to_string error))
     bodies
 ;;
 
-let equality_looks_at_every_member () =
-  let t = issued I.Member in
-  let other_invite = invite_of "invite-2" in
-  Alcotest.(check bool) "itself" true (I.equal t t);
-  List.iter
-    (fun (name, other) -> Alcotest.(check bool) name false (I.equal t other))
-    [ "another role", issued I.Admin
-    ; ( "another invite"
-      , I.Issued
-          { invite_id = other_invite; token_digest = digest; expires_at_ms = 1_800_000_000_000
-          ; role = I.Member } )
-    ; ( "another digest"
-      , I.Issued
-          { invite_id = invite; token_digest = I.Token_digest.of_token "token-2"
-          ; expires_at_ms = 1_800_000_000_000; role = I.Member } )
-    ; ( "another expiry"
-      , I.Issued { invite_id = invite; token_digest = digest; expires_at_ms = 1; role = I.Member } )
-    ; "a revocation", revoked
-    ];
-  Alcotest.(check bool)
-    "a revocation of another invite"
-    false
-    (I.equal revoked (I.Revoked { invite_id = other_invite }));
-  Alcotest.(check string) "the invite of an event" "invite-1" (Invite_id.to_string (I.invite_id t))
+let an_event_names_its_invite () =
+  Alcotest.(check string) "the invite of an event" "invite-1" (Invite_id.to_string (I.invite_id (issued I.Member)))
 ;;
 
 (* ---- the bodies that are not invite records ---- *)
@@ -289,7 +267,7 @@ let a_record_carries_the_body () =
          | Ok read ->
            Alcotest.(check string) "the kind" "invite" (R.Kind.to_string read.R.kind);
            (match I.of_body read.R.body with
-            | Ok back -> Alcotest.(check bool) "the body" true (I.equal t back)
+            | Ok back -> Alcotest.(check bool) "the body" true (t = back)
             | Error error -> Alcotest.failf "refused: %s" (I.error_to_string error))))
     (List.concat_map (fun t -> [ Author.Local_operator, t; alice, t ]) events)
 ;;
@@ -319,7 +297,7 @@ let () =
     ; ( "body"
       , [ Alcotest.test_case "bytes" `Quick bytes_of_the_body
         ; Alcotest.test_case "reads back" `Quick a_body_reads_back
-        ; Alcotest.test_case "equality" `Quick equality_looks_at_every_member
+        ; Alcotest.test_case "the invite of an event" `Quick an_event_names_its_invite
         ; Alcotest.test_case "refusals" `Quick a_body_that_is_not_an_invite_record_is_refused
         ; Alcotest.test_case "texts" `Quick errors_are_told_apart
         ] )

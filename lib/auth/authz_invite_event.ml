@@ -61,17 +61,6 @@ let invite_id = function
   | Issued { invite_id; _ } | Revoked { invite_id } -> invite_id
 ;;
 
-let equal a b =
-  match a, b with
-  | Issued a, Issued b ->
-    Invite_id.equal a.invite_id b.invite_id
-    && Token_digest.equal a.token_digest b.token_digest
-    && Int.equal a.expires_at_ms b.expires_at_ms
-    && a.role = b.role
-  | Revoked a, Revoked b -> Invite_id.equal a.invite_id b.invite_id
-  | Issued _, Revoked _ | Revoked _, Issued _ -> false
-;;
-
 let issued_label = "issued"
 let revoked_label = "revoked"
 

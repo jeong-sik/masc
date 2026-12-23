@@ -24,18 +24,6 @@ type t =
       ; cause : cause
       }
 
-let equal a b =
-  match a, b with
-  | Granted a, Granted b -> User_id.equal a.user_id b.user_id
-  | Revoked a, Revoked b ->
-    User_id.equal a.user_id b.user_id
-    &&
-    (match a.cause, b.cause with
-     | Security_incident, Security_incident | Operational, Operational -> true
-     | Security_incident, Operational | Operational, Security_incident -> false)
-  | Granted _, Revoked _ | Revoked _, Granted _ -> false
-;;
-
 let granted_label = "granted"
 let revoked_label = "revoked"
 

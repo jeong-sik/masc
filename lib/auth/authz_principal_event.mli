@@ -34,8 +34,6 @@ type t =
 (** The principal the event is about. *)
 val user_id : t -> Authz_types.User_id.t
 
-val equal : t -> t -> bool
-
 (** The body of the record. The error cannot come from a value of {!t}. It is
     returned because {!Authz_body.t} can only be made through functions that
     check. *)

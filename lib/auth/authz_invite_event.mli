@@ -63,7 +63,6 @@ type t =
   | Revoked of { invite_id : Authz_types.Invite_id.t }
 
 val invite_id : t -> Authz_types.Invite_id.t
-val equal : t -> t -> bool
 
 (** The body of the record. [Integer_out_of_range] comes from an
     [expires_at_ms] that {!Authz_body.int} refuses. The other errors cannot come

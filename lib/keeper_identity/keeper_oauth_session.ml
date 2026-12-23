@@ -33,15 +33,6 @@ let guidance_of_refusal_reason = function
   | Registration.Other_refusal ->
     "Check the registration name and callback in Keeper Identity, or save a pre-registered app using '앱 설정' or POST /api/v1/keepers/oauth/client."
 
-let refusal_summary (detail : Registration.refusal_detail) =
-  match detail.oauth_error, detail.description with
-  | Some code, Some desc ->
-    Printf.sprintf "%s (%s)" (Registration.rfc7591_error_to_string code) desc
-  | Some code, None -> Registration.rfc7591_error_to_string code
-  | None, Some desc -> desc
-  | None, None ->
-    if String.equal detail.raw_summary "" then "empty response body" else detail.raw_summary
-
 let format_registration_failure = function
   | Registration.Transport _ as err ->
     ( Registration.error_to_string err
@@ -49,13 +40,10 @@ let format_registration_failure = function
   | Registration.Malformed _ as err ->
     ( Registration.error_to_string err
     , "The registration endpoint answered without the expected client credentials (check [oauth] token_endpoint_auth_method in the provider declaration). You can also save a pre-registered app in Keeper Identity ('앱 설정') or POST /api/v1/keepers/oauth/client." )
-  | Registration.Refused { status; body } ->
-    let reason, detail = Registration.classify_refusal ~status ~body in
-    let cause =
-      Printf.sprintf "the server declined to register a client (HTTP %d): %s"
-        status (refusal_summary detail)
-    in
-    cause, guidance_of_refusal_reason reason
+  | Registration.Refused { status; body } as err ->
+    let reason, _ = Registration.classify_refusal ~status ~body in
+    ( Registration.error_to_string err
+    , guidance_of_refusal_reason reason )
 
 let quote_utf8 value = Yojson.Safe.to_string (`String value)
 

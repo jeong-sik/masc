@@ -22,24 +22,38 @@ type note =
   | Approval_rules_off
       (** The patch holds approval rules and arrives off, so nothing asks until
           it is turned on. *)
+  | Runs_without_asking  (** The approval mode lets calls run unasked. *)
 
 type row =
   { item : Settings_item.t
   ; name : Settings_bundle.Document_name.t
+      (** The document, or the folder of a Skill or a preset, which is chosen
+          and written whole. *)
   ; standing : standing
   ; seen : string option
-      (** The SHA-256 of the text here when it was compared; [None] when there
-          was none. *)
+      (** Which text, or folder, was here when it was compared; [None] when
+          there was none. *)
   ; changes : Settings_arrival.change list
   ; notes : note list
   }
 
+type write =
+  | Document of
+      { here : string option  (** The text {!row.seen} is of. *)
+      ; text : string
+      }
+  | Skill of
+      { installed_revision : string option
+      ; package : Builtin_skill_package.package
+      }
+  | Preset of
+      { replaces : bool
+      ; snapshot : Prompt_preset.snapshot
+      }
+
 type judged =
   { row : row
-  ; here : string option  (** The text {!row.seen} is of. *)
-  ; to_write : string option
-      (** The text that would be written; [None] unless the row is [Add] or
-          [Change]. *)
+  ; to_write : write option  (** [None] unless the row is [Add] or [Change]. *)
   }
 
 val judge
@@ -51,12 +65,12 @@ val judge
 (** The rows of one item, against what this server holds of it now. *)
 
 val digest : string -> string
-(** What {!row.seen} says of a text. *)
+(** What {!row.seen} says of a text. A Skill folder has its revision there. *)
 
 val plan
   :  config:Workspace.config
   -> bundled_skills:Builtin_skill_package.package list
   -> Settings_bundle.t
   -> row list
-(** One row per document, in the order an import writes them. An item whose
+(** One row per document or folder, in the order an import writes them. An item whose
     own settings here do not read is refused row by row with that reason. *)

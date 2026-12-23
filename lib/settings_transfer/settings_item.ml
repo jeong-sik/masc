@@ -85,8 +85,8 @@ let selected_by_default = function
   | Patches
   | Lane_addons
   | Candle_policy
-  | Live_parameters -> true
-  | Repositories
+  | Live_parameters
+  | Repositories -> true
   | Presets
   | Approval_modes
   | Lane_subscriptions

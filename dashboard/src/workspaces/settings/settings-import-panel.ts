@@ -49,7 +49,10 @@ const STANDINGS = Object.keys(STANDING_LABEL) as readonly Standing['kind'][]
 
 function changeText(change: ArrivalChange): string {
   switch (change.kind) {
-    case 'patch_enabled': return change.enabled ? '여기 스위치대로 켜 둡니다.' : '끈 채로 들어옵니다.'
+    case 'patch_enabled':
+    case 'addon_enabled': return change.enabled ? '여기 스위치대로 켜 둡니다.' : '끈 채로 들어옵니다.'
+    case 'auto_sync':
+      return change.enabled ? '여기 설정대로 자동 동기화를 켜 둡니다.' : '자동 동기화를 끈 채로 들어옵니다.'
     case 'activation_mode':
       return change.mode === null
         ? '여기 선언처럼 activation_mode 를 비워 둡니다.'
@@ -65,6 +68,7 @@ function noteText(note: PlanNote): string {
     case 'needs_services': return `서비스 연결 정의도 같이 받아야 합니다: ${note.services.join(', ')}`
     case 'allows_every_tool': return '승인을 묻지 않고 모든 도구를 쓰는 Keeper 입니다 (always_allow).'
     case 'everyone_reads_transcripts': return '읽기 권한만 있어도 운영자 Keeper 의 대화를 봅니다 (operator_keepers = everyone).'
+    case 'runs_without_asking': return '저장하면 바로 승인을 묻지 않고 실행합니다.'
     case 'approval_rules_off': return '승인 규칙이 든 패치입니다. 켜기 전에는 승인을 묻지 않습니다.'
   }
 }

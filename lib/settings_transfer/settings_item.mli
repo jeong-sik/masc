@@ -33,10 +33,9 @@ val to_string : t -> string
 val of_string : string -> t option
 
 val selected_by_default : t -> bool
-(** Whether the box starts ticked. Off for what can open an approval, for the
-    repository list, whose rows mostly name folders of the machine it was
-    written on, for presets, which are saved copies and not the settings in
-    force, and for everything of {!After_keepers_start}. *)
+(** Whether the box starts ticked. Off for what can open an approval, for
+    presets, which are saved copies and not the settings in force, and for
+    everything of {!After_keepers_start}. *)
 
 type round =
   | First

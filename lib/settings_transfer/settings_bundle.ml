@@ -20,6 +20,13 @@ module Document_name = struct
     else None
 
   let to_string name = name
+
+  let folder name =
+    Option.map
+      (fun slash ->
+        ( String.sub name 0 slash
+        , String.sub name (slash + 1) (String.length name - slash - 1) ))
+      (String.index_opt name '/')
 end
 
 type document =

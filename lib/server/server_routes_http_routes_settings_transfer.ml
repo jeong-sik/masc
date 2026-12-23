@@ -83,6 +83,10 @@ let requested_items body =
 let change_to_yojson = function
   | Settings_arrival.Patch_enabled enabled ->
     `Assoc [ "kind", `String "patch_enabled"; "enabled", `Bool enabled ]
+  | Settings_arrival.Addon_enabled enabled ->
+    `Assoc [ "kind", `String "addon_enabled"; "enabled", `Bool enabled ]
+  | Settings_arrival.Auto_sync enabled ->
+    `Assoc [ "kind", `String "auto_sync"; "enabled", `Bool enabled ]
   | Settings_arrival.Activation_mode mode ->
     `Assoc
       [ "kind", `String "activation_mode"
@@ -111,6 +115,7 @@ let note_to_yojson = function
   | Plan.Allows_every_tool -> `Assoc [ "kind", `String "allows_every_tool" ]
   | Plan.Everyone_reads_transcripts -> `Assoc [ "kind", `String "everyone_reads_transcripts" ]
   | Plan.Approval_rules_off -> `Assoc [ "kind", `String "approval_rules_off" ]
+  | Plan.Runs_without_asking -> `Assoc [ "kind", `String "runs_without_asking" ]
 ;;
 
 let standing_to_yojson = function

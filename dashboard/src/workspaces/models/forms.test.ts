@@ -127,7 +127,7 @@ it.each(['nothing', 'the pointer', 'the keys'])('keeps the form of the first ord
 
 /** Opens the form that replaces a model, with a model on the right that its service does not list. */
 async function replaceWithNova() {
-  await press(screen.getByRole('button', { name: '모델 바꾸기' }))
+  await press(screen.getByRole('button', { name: '모든 곳에서 모델 바꾸기' }))
   const form = within(screen.getByRole('dialog'))
   const from = (model: string) => {
     const found = form.getAllByTestId('models-replace-from').find((entry) => entry.textContent?.startsWith(model))

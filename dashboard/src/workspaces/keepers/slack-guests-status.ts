@@ -17,7 +17,7 @@ function shutPath(path: SlackGuestPath | null): string | null {
   if (path === null) return null
   switch (path.state) {
     case 'open':
-    // A guest code makes the path, and no guest waits for one before that.
+    // The active-owner branch handles missing paths with existing guests.
     case 'not_wired':
       return null
     case 'off':
@@ -53,6 +53,13 @@ export function slackGuestStatus(guests: SlackGuests): SlackGuestStatus {
       return { tone: 'ok', now: '다른 사람이 Slack 주인으로 등록되어 있습니다. 그 주인과 초대한 손님에게만 답합니다.', next: null }
     case 'active': {
       const invited = guests.grants.filter(grant => !grant.revocationPending).length
+      if (guests.guestPath?.state === 'not_wired' && invited > 0) {
+        return {
+          tone: 'warn',
+          now: '주인에게만 답합니다.',
+          next: '패치베이에서 손님 배선을 복구하거나 손님 코드를 발급해 새 배선을 만드세요.',
+        }
+      }
       const shut = shutPath(guests.guestPath)
       if (shut !== null) return { tone: 'warn', now: '주인에게만 답합니다.', next: shut }
       const now = invited === 0 ? '주인에게만 답합니다.' : `주인과 손님 ${invited}명에게 답합니다.`

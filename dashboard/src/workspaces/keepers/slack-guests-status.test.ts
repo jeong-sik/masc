@@ -41,6 +41,14 @@ describe('slackGuestStatus', () => {
     expect(status.next).toContain('guests')
   })
 
+  it('offers to restore a missing path when current guests still have grants', () => {
+    const status = slackGuestStatus({ ...base, grants: [grant], guestPath: { state: 'not_wired' } })
+    expect(status.tone).toBe('warn')
+    expect(status.now).toBe('주인에게만 답합니다.')
+    expect(status.next).toContain('패치베이')
+    expect(status.next).toContain('손님 코드')
+  })
+
   it('leaves a missing path to the first guest code, which makes it', () => {
     expect(slackGuestStatus({ ...base, guestPath: { state: 'not_wired' } }).next).toContain('손님 코드')
   })

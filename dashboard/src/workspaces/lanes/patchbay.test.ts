@@ -10203,7 +10203,7 @@ describe('v6 lane identity, hybrid covers & TOML metadata', () => {
         if (callIdx === 1) {
           return ok({ kind: 'generated', coverUrl: attUrl, runtimeId: 'gemini-image' })
         }
-        return ok({ kind: 'unavailable', reason: 'quota_exhausted' })
+        return ok({ kind: 'unavailable', reason: 'painter.paint: the API key file is missing' })
       },
     }
     try {
@@ -10246,7 +10246,8 @@ describe('v6 lane identity, hybrid covers & TOML metadata', () => {
         expect(isAiCoverQuotaExhausted()).toBe(true)
       })
       expect(liveContainer.querySelector('[data-testid="lane-head-ai-generate"]')).toBeNull()
-      expect(liveContainer.querySelector('[data-testid="lane-head-ai-note"]')?.textContent).toBe(AI_COVER_EXHAUSTED_NOTE)
+      expect(liveContainer.querySelector('[data-testid="lane-head-ai-note"]')?.textContent)
+        .toBe(`${AI_COVER_EXHAUSTED_NOTE}: painter.paint: the API key file is missing`)
     } finally {
       liveContainer.remove()
     }

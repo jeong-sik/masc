@@ -1163,7 +1163,8 @@ key = "VISION_SHARED_TEST_KEY"
 
 (* The image is not sent without the key of the account: the next account reads
    it. When the seat names that account alone, or no order and no seat names it
-   and no other account reads images, the answer says why nobody does. *)
+   and no other account reads images, the answer says why nobody does. So does
+   the answer to a request for that account by its id. *)
 let test_vision_goes_past_an_account_without_its_key () =
   with_vision_standing (fun ~a:_ ~b:_ ~run ->
     let path = match !runtime_config_stack with
@@ -1196,7 +1197,12 @@ path = "/nowhere/no-such-key"
           ^ "[runtime.media]\nvision_reader = { service = \"p1\", model = \"vision-a\" }\n"
         , "cannot: the API key file is missing" )
       ; ( unnamed_vision_runtime_toml ^ without_its_key
-        , "nothing can call these accounts: p1: the API key file is missing" ) ];
+        , "can be called: p1.vision-a: the API key file is missing" ) ];
+    (match run ~runtime_id:"p1.vision-a" complete with
+     | Vt.Vo_invalid_request why ->
+       Alcotest.(check string) "the account asked for by its id"
+         "requested runtime cannot be called: the API key file is missing" why
+     | _ -> Alcotest.fail "the account asked for by its id was not refused");
     Alcotest.(check (list string)) "nobody is asked without a key" ["vision-b"] !called)
 
 let test_vision_inflight_rate_stays_on_frozen_candidate () =

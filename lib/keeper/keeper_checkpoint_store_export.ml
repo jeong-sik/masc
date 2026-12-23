@@ -148,7 +148,7 @@ let back_up_canonical ~session_dir ~session_id ~ownership_root ~backup_dir ~cont
     match load_canonical_bytes_strict (agent_core_checkpoint_path ~session_dir ~session_id) with
     | Error error -> Error (Backup_canonical_unreadable error)
     | Ok None -> Error Backup_canonical_absent
-    | Ok (Some ((_ : canonical_identity), head_bytes)) ->
+    | Ok (Some ((_ : File_version_cache.version), head_bytes)) ->
       (match head_of_bytes_off_scheduler head_bytes with
        | Error error -> Error (Backup_canonical_unreadable (classify_objects_error error))
        | Ok head ->

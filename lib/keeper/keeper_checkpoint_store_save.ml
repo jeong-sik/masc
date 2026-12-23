@@ -33,7 +33,7 @@ let save_outcome_after_write
     ~session_dir ~canonical_path ~save_owner ~written_file ~known
     ~history_retained ~boundary ~payload_writer ~(plan : Objects.plan) ~plan_route ckpt
   =
-  let identity = canonical_identity_of_stats written_file in
+  let identity = File_version_cache.version_of_stats written_file in
   publish_summary ~canonical_path (summary_of_head ~identity ~objects:Objects_seen plan.head);
   (match save_owner with
    | Save_for_keeper keeper_name -> keep_turn_proof ~canonical_path ~keeper_name plan.written
@@ -49,7 +49,7 @@ let save_outcome_after_write
     (Saved
        { relation = save_relation ~known ~incoming:ckpt.turn_count
        ; turn_count = ckpt.turn_count
-       ; canonical_bytes = identity.size
+       ; canonical_bytes = identity.File_version_cache.size
        ; plan_route
        ; checkpoint = ckpt
        ; content_digest = plan.content

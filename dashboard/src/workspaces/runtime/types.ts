@@ -222,8 +222,7 @@ export interface RuntimeResolution {
   /** The `[providers.<id>]` key; operator accounts name providers by this id. */
   readonly provider_id: string
   readonly model: string
-  /** The `[models.<id>]` table this runtime's model comes from, before
-   *  `efforts` expand it. */
+  /** The model of the runtime id, the half after the account. */
   readonly model_table_id: string
   readonly effective_max_context: number
   readonly max_context_source: string

@@ -1,11 +1,8 @@
-(* Where a lane on this surface comes from. [Declared] is a
-   [runtime.lanes.<id>] table: the routing endpoint edits it, and a keeper
-   assigned to it walks every candidate. [From_assignment] is the
-   one-candidate lane [Runtime.resolve_assignment] makes on the spot for an
-   assignment that names a runtime rather than a lane -- no table declares it,
-   so it has no failover to walk and [remove] has nothing to delete. The two
-   used to reach the surface as the same row, which left the reader no way to
-   tell a lane that walks from one that cannot. *)
+(* Where a lane on this surface comes from. [Declared] is an order of the
+   settings, and a Keeper on it walks every candidate. [From_assignment] is the
+   lane of one runtime that [Runtime.resolve_assignment] makes on the spot for
+   the id of a runtime. It has no failover to walk, so the reader has to be able
+   to tell the two apart. *)
 type origin =
   | Declared
   | From_assignment
@@ -55,11 +52,9 @@ let operator_keeper_names ~assignments ~(config : Workspace.config) : string lis
   |> List.filter (fun name -> not (Runtime_account_access.names_persons_keeper reading name))
 ;;
 
-(* Declared lanes plus the lanes an assignment resolves to on its own. A keeper
-   assigned to a bare runtime id dispatches through a lane that no
-   [\[runtime.lanes\]] table declares, and reporting only declared lanes would
-   hide that lane's candidates from the document that is supposed to say what
-   dispatch will do. *)
+(* The orders, and the lanes [Runtime.resolve_assignment] makes on the spot. No
+   order says those, and this document is supposed to say everything a dispatch
+   goes through. *)
 let dispatchable_lanes ~keeper_names (snapshot : Runtime.dashboard_runtime_resolved_snapshot)
   : (Runtime_lane.t * origin) list
   =

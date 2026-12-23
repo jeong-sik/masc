@@ -1,12 +1,10 @@
 (** The lanes a Keeper's turn can dispatch through, and which runtime each
     Keeper's assignment names. *)
 
-(** Where a lane comes from. [Declared] is a [runtime.lanes.<id>] table: the
-    routing endpoint edits it, and a keeper assigned to it walks every
-    candidate. [From_assignment] is the one-candidate lane
-    [Runtime.resolve_assignment] makes on the spot for an assignment that
-    names a runtime rather than a lane: no table declares it, so it has no
-    failover to walk. *)
+(** Where a lane comes from. [Declared] is an order of the settings, and a
+    Keeper on it walks every candidate. [From_assignment] is the lane of one
+    runtime that [Runtime.resolve_assignment] makes on the spot for the id of a
+    runtime, with no failover to walk. *)
 type origin =
   | Declared
   | From_assignment
@@ -39,4 +37,4 @@ val dispatchable_lanes :
   keeper_names:string list ->
   Runtime.dashboard_runtime_resolved_snapshot ->
   (Runtime_lane.t * origin) list
-(** The declared lanes, then the lanes an assignment resolves to on its own. *)
+(** The orders, then the lanes [Runtime.resolve_assignment] makes on the spot. *)

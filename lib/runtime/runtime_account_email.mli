@@ -21,7 +21,6 @@ type t = Runtime_account_email_text.t
 val to_string : t -> string
 
 type missing =
-  | Source_absent  (** the login file path does not exist *)
   | Source_unavailable  (** the login file could not be read *)
   | Source_unrecognized  (** not the document shape this reader knows *)
   | Not_reported  (** the document names no email for this account *)
@@ -105,6 +104,11 @@ val of_provider : Runtime_schema.provider -> (t, missing) result option
     ranks an inherited OPENAI_API_KEY or CODEX_API_KEY against its ChatGPT
     login is not documented (checked 2026-09-28), so a Codex row names the
     login file's email whatever the environment holds. *)
+
+val has_no_login_file : Runtime_schema.provider -> bool
+(** Whether the file {!of_provider} reads is known not to exist. Both a missing
+    file and one that cannot be read are [Source_unavailable] there; only the
+    first says that nobody is signed in. *)
 
 val read_home : Runtime_account_home_layout.client -> account_home:string -> (account, missing) result
 (** {!read_account} of the login file a provider declaring [account_home]

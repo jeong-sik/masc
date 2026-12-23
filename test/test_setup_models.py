@@ -107,7 +107,7 @@ class Screen(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory(prefix='masc-setup-models-')
         self.addCleanup(temporary.cleanup)
-        self.root = Path(temporary.name)
+        self.root = Path(temporary.name).resolve()
         self.masc = self.root / 'masc'
         shutil.copy(HERE / 'fixtures/stand_in_masc.py', self.masc)
         for name in ('claude-code', 'codex'):

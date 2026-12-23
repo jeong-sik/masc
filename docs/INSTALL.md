@@ -226,7 +226,7 @@ choices; enter `1,3` to select multiple items, or `q` to cancel.
 |---|---|
 | First install on a terminal | Install the workspace, then run `masc setup` if setup did not open; configure model connections and sandbox before the first conversation |
 | Without a terminal, one login or key on the computer | Connects it and asks it one short question |
-| Without a terminal, several logins or keys, and Keepers call one of them already | Connects none and prints whom Keepers call. A new workspace calls Claude Code and Codex already |
+| Without a terminal, several logins or keys, and Keepers call one of them already | Connects none, prints whom Keepers call, and asks them one short question each until one answers. With `--wizard` the install ends in an error when none does. A new workspace calls Claude Code and Codex already |
 | Without a terminal, no login or key, or several that no Keeper calls | Connects none and prints what it found; with `--wizard` the install ends in an error |
 | `--provider <service>` | Connects that service without a screen. In a workspace whose Keepers already call models, it is called after them |
 | `--no-wizard` | Leaves the models alone; cannot be combined with `--provider` |
@@ -343,6 +343,7 @@ its own environment. Model weights are not downloaded.
 `masc models found`, `masc models connect`, `masc models listed` and
 `masc models check` are the same steps as commands: what this computer has, the
 save, the models an account may call, and the question. They read and print JSON.
+`masc models check-default` asks the default order and answers in words.
 
 ## From setup to the Patchbay
 

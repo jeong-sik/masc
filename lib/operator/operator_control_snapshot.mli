@@ -138,6 +138,12 @@ end
 
 (** {1 Snapshot + recent actions JSON} *)
 
+type snapshot_read =
+  | Cached_json of Yojson.Safe.t
+  | Observed of Dashboard_projection_read.observation
+(** Ordinary request-cache JSON and an actual Current read are different
+    authorities. Cached bytes do not fabricate typed completeness/deadlines. *)
+
 val snapshot_read :
   ?read_policy:Dashboard_projection_read.t ->
   ?actor:string ->
@@ -147,7 +153,7 @@ val snapshot_read :
   ?include_summary_fields:bool ->
   ?lightweight_summary:bool ->
   audience:Dashboard_projection_read.audience ->
-  'a context -> Dashboard_projection_cache.snapshot_read
+  'a context -> snapshot_read
 (** Current returns [Observed] with the original rows, typed read failures,
     quiet-reason transition and pending-confirm expiry from the same reads.
     Reuse returns [Cached_json] and does not invent observation authority for

@@ -14,13 +14,6 @@ include Otel_metric_names
    producers. *)
 let metric_telemetry_coverage_gap = Otel_metric_store_core.declare_counter "masc_telemetry_coverage_gap_total"
 
-(* Phase 0 telemetry fan-in: source discovery/read failures must not collapse
-   into an indistinguishable empty dashboard. Labels are bounded by the
-   Telemetry_unified.source enum and a small site vocabulary. *)
-let metric_telemetry_unified_source_read_failures =
-  Otel_metric_store_core.declare_counter "masc_telemetry_unified_source_read_failures_total"
-;;
-
 let metric_tool_assignment_telemetry_failures =
   Otel_metric_store_core.declare_counter "masc_tool_assignment_telemetry_failures_total"
 ;;
@@ -124,12 +117,3 @@ let metric_telemetry_scanned_bytes =
    read fails, or every fill loses to a write. *)
 let metric_dated_jsonl_fact_reads =
   Otel_metric_store_core.declare_counter "masc_dated_jsonl_fact_reads_total"
-
-(* The dashboard cache patcher drops a lifecycle event it cannot decode and
-   bumps this so `rate(...)` sees the encoding regression. It was emitted with
-   a bare string at both of its call sites, which is the one thing
-   [declare_counter] exists to prevent: an unfired counter that is never
-   registered is absent from /metrics rather than 0, so an alert written
-   against it cannot be validated until the failure it watches for happens. *)
-let metric_keeper_lifecycle_malformed =
-  Otel_metric_store_core.declare_counter "masc_keeper_lifecycle_malformed_total"

@@ -2208,10 +2208,9 @@ let reset_count_cache_for_testing () =
 
 (* The count cache above lives in process memory, so every restart re-counted
    every retained line of every dated store. Measured 2026-08-29: masc
-   bootstrapped 24 times that day, and 23 of the 28 telemetry_summary
-   "heavy refresh" warnings landed within five minutes of a bootstrap, the
-   worst at 225.70s and 5,704MB against tool_calls 1.1GB +
-   agent-core-events 935MB + trajectories 654MB.
+   bootstrapped 24 times that day, and the first counts after a bootstrap
+   read up to 5,704MB in 225.70s: tool_calls 1.1GB + agent-core-events 935MB
+   + trajectories 654MB.
 
    Store the observation that supplied each count. After restart, a path with
    the same device and inode may already name a recycled inode. A restored

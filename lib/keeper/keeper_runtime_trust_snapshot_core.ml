@@ -22,7 +22,6 @@ type disposition_reason =
   | Invalid_turn of Keeper_runtime_trust_turn.issue
   | Decision_effect_review
   | Runtime_blocker of Keeper_status_bridge_blocker.runtime_blocker_class
-  | Keeper_dashboard_worker_exception
   | Receipt_reason of Keeper_execution_receipt.operator_disposition_reason
 
 (* A blocker class shows under its own name, so an operator reads which
@@ -53,19 +52,16 @@ let disposition_reason_to_wire = function
   | Invalid_turn issue -> Keeper_runtime_trust_turn.issue_to_wire issue
   | Decision_effect_review -> Keeper_turn_disposition.effect_review_kind
   | Runtime_blocker blocker_class -> runtime_blocker_reason_to_wire blocker_class
-  | Keeper_dashboard_worker_exception -> "keeper_dashboard_worker_exception"
   | Receipt_reason reason -> Keeper_execution_receipt.operator_disposition_reason_to_string reason
 ;;
 
 type attention_reason =
   | Status_attention of Keeper_attention_reason.t
   | Disposition_attention of disposition_reason
-  | Dashboard_worker_error of string
 
 let attention_reason_to_wire = function
   | Status_attention reason -> Keeper_attention_reason.to_wire reason
   | Disposition_attention reason -> disposition_reason_to_wire reason
-  | Dashboard_worker_error message -> message
 ;;
 
 type t =
@@ -167,8 +163,7 @@ let decide raw =
       (match disposition_reason with
        | Invalid_turn _ -> None
        | Healthy | Trace_changed | Approval_queue_unreadable | Pending_operator_decision
-       | Decision_effect_review | Runtime_blocker _ | Keeper_dashboard_worker_exception
-       | Receipt_reason _ ->
+       | Decision_effect_review | Runtime_blocker _ | Receipt_reason _ ->
          Keeper_runtime_trust_turn.next_action ~disposition:receipt_operator_disposition
            ~terminal:raw.terminal)
     | None -> None

@@ -197,13 +197,6 @@ let observe_task_created_fn
      unit) Atomic.t
   = Atomic.make (fun _config ~created_by:_ ~task_id:_ ~goal_id:_ -> ())
 
-(** Invalidate dashboard execution cache after an authoritative task backlog or
-    goal-link commit. Wired by server bootstrap to avoid a dependency from
-    Workspace sub-modules back to server dashboard surfaces. *)
-let on_task_mutation_fn
-  : (unit -> unit) Atomic.t
-  = Atomic.make (fun () -> ())
-
 (* Goal rows, audit events, the verification ledger and the measurement store
    affect the Goal projection. Notification delivery alone does not. The
    installed observer runs under the writer's lock, so it must not yield or

@@ -73,6 +73,5 @@ Focused behavioral tests verify path and command behavior:
 - `test_keeper_effective_meta_overlay`
 - `test_keeper_runtime_trust_snapshot`
 - `test_runtime_provider_auth_headers`
-- `test_telemetry_unified` recovered coverage-gap summary test
 - `test_keeper_tool_call_log` recovered tool-call coverage-gap aggregate test
 - `test_keeper_sandbox_docker_route`

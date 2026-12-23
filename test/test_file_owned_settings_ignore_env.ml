@@ -48,7 +48,6 @@ let file_owned_rows =
    key out. *)
 let file_owned_keys =
   [ "turn.lane_admission_wait_budget_sec"
-  ; "bootstrap.listener_retry_interval_sec"
   ; "reactive.enabled"
   ; "autonomous.wake_prompt"
   ; "turn.stall_retry_interval_sec"
@@ -68,7 +67,6 @@ let file_owned_keys =
   ; "operator.cache_stale_grace_factor"
   ; "operator.executor_domain_count"
   ; "operator.workspace_file_max_read_bytes"
-  ; "operator.refresh_interval_sec"
   ; "operator.keeper_list_cache_ttl_sec"
   ; "host_pressure.fd_poll_interval_sec"
   ; "turn.batch_limit"
@@ -193,12 +191,7 @@ let file_owned_keys =
   ; "web_search.searxng_image"
   ; "lane_addons.control_command_timeout_sec"
   ; "dashboard.keeper_action_stale_sec"
-  ; "dashboard.execution_timeout_sec"
-  ; "dashboard.execution_trust_timeout_sec"
   ; "dashboard.shell_timeout_sec"
-  ; "dashboard.shell_light_timeout_sec"
-  ; "dashboard.shell_prewarm_inner_timeout_sec"
-  ; "dashboard.shell_prewarm_outer_timeout_sec"
   ; "dashboard.access_change_ring_entries"
   ; "dashboard.activity_summary_rows"
   ]

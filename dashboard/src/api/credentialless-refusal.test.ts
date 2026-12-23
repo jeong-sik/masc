@@ -98,8 +98,8 @@ describe('a request without a credential that the server refused', () => {
     const fetchMock = vi.fn().mockImplementation(async () => missingToken())
     vi.stubGlobal('fetch', fetchMock)
 
-    await expect(get('/api/v1/dashboard/telemetry')).rejects.toMatchObject({ status: 401, authErrorCode: 'missing_token' })
-    await expect(get('/api/v1/dashboard/telemetry?window=1h')).rejects.toMatchObject({ status: 401, authErrorCode: 'missing_token' })
+    await expect(get('/api/v1/dashboard/tool-quality')).rejects.toMatchObject({ status: 401, authErrorCode: 'missing_token' })
+    await expect(get('/api/v1/dashboard/tool-quality?n=5')).rejects.toMatchObject({ status: 401, authErrorCode: 'missing_token' })
 
     expect(fetchMock).toHaveBeenCalledTimes(1)
   })
@@ -110,9 +110,9 @@ describe('a request without a credential that the server refused', () => {
       .mockImplementation(async () => ok())
     vi.stubGlobal('fetch', fetchMock)
 
-    await expect(get('/api/v1/dashboard/shell')).rejects.toMatchObject({ status: 401 })
+    await expect(get('/api/v1/dashboard/board')).rejects.toMatchObject({ status: 401 })
     setStoredToken('managed-token', { source: 'dev', actor: 'dashboard', role: 'admin' })
-    await expect(get('/api/v1/dashboard/shell')).resolves.toEqual({ status: 'ok' })
+    await expect(get('/api/v1/dashboard/board')).resolves.toEqual({ status: 'ok' })
 
     expect(fetchMock).toHaveBeenCalledTimes(2)
     expect(sentAuthorization(fetchMock, 1)).toBe('Bearer managed-token')
@@ -141,8 +141,8 @@ describe('a request without a credential that the server refused', () => {
     vi.stubGlobal('fetch', fetchMock)
 
     await expect(get('/graphql?query=%7B__typename%7D')).rejects.toMatchObject({ status: 401 })
-    await expect(get('/api/v1/dashboard/execution')).rejects.toMatchObject({ status: 401 })
-    await expect(get('/api/v1/dashboard/execution')).resolves.toEqual({ status: 'ok' })
+    await expect(get('/api/v1/dashboard/config')).rejects.toMatchObject({ status: 401 })
+    await expect(get('/api/v1/dashboard/config')).resolves.toEqual({ status: 'ok' })
 
     expect(fetchMock).toHaveBeenCalledTimes(3)
   })

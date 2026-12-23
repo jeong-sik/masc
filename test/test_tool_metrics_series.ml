@@ -1132,8 +1132,7 @@ let test_unreadable_store_is_not_an_empty_window () =
     let check_broken () =
       let module Store = Tool_metrics_store in
       require_error "series" (Store.read_series ~masc_root ~window ());
-      require_error "recent" (Store.read_recent ~masc_root ~n:1 ());
-      require_error "summary" (Store.summary ~masc_root)
+      require_error "recent" (Store.read_recent ~masc_root ~n:1 ())
     in
     (* Prime an absent-store cache entry before the path becomes invalid. *)
     ignore (read_series_exn ~masc_root ~window ());
@@ -1181,8 +1180,6 @@ let test_store_follows_workspace_selection () =
       Alcotest.(check (list string)) "recent rows belong to the selected database"
         expected (List.map (fun (row : Store.row) -> row.record_id) observed
                   |> List.sort String.compare);
-      let summary = Store.summary ~masc_root:path |> get in
-      Alcotest.(check int) "summary uses the same file" (List.length expected) summary.entry_count;
       let series = read_series_exn ~masc_root:path ~window () in
       Alcotest.(check int) "series uses the same file" (List.length expected) series.total.call_count
     in
@@ -1204,8 +1201,7 @@ let test_store_follows_workspace_selection () =
       Alcotest.(check int) "warm series follows first" 2 switched.total.call_count;
       check_reads masc_root [ "second"; "third" ];
       select a;
-      let switched_back = Store.summary ~masc_root |> get in
-      Alcotest.(check int) "warm summary follows first" 1 switched_back.entry_count;
+      check_reads masc_root [ "first" ];
       select b;
       insert masc_root "fourth";
       check_reads masc_root [ "fourth"; "second"; "third" ];

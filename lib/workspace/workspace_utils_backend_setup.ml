@@ -14,13 +14,6 @@ type config = {
   backend: storage_backend;
 }
 
-let domain_local_pg_backend_diagnostics_json () =
-  `Assoc
-    [
-      ("failures", `Int 0);
-      ("last_error", `Null);
-    ]
-
 (* ============================================ *)
 (* Git Root Detection (Worktree Support)        *)
 (* ============================================ *)

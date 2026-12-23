@@ -10,7 +10,6 @@ import {
   gqlDashboardGateRule,
 } from '../test-support/gate-graphql'
 
-import { fetchDashboardExecutionTrust } from './dashboard-execution'
 import {
   deleteGateApprovalRule,
   fetchDashboardGate,
@@ -22,10 +21,6 @@ import {
   fetchKeeperTurnTranscript,
   parseMemoryOsFactCategory,
 } from './dashboard-turn-records'
-import {
-  fetchTelemetry,
-  fetchTelemetrySummary,
-} from './dashboard-telemetry'
 import {
   fetchRuntimeDefaults,
   fetchRuntimeModelMetrics,
@@ -43,86 +38,6 @@ import {
 
 afterEach(() => {
   vi.unstubAllGlobals()
-})
-
-describe('fetchDashboardExecutionTrust', () => {
-  it('requests the dedicated execution trust surface and preserves coverage gaps', async () => {
-    const rawResponse = {
-      generated_at: '2026-05-14T00:00:00Z',
-      source: 'execution_receipt',
-      producer: 'keeper_agent_run.execution_receipt',
-      durable_store: '.masc/keepers/*/execution-receipts',
-      dashboard_surface: '/api/v1/dashboard/execution-trust',
-      dashboard_surface_envelope: {
-        schema: 'masc.dashboard_surface.v1',
-        schema_version: 1,
-        surface: '/api/v1/dashboard/execution-trust',
-        source: 'execution_receipt',
-        generated_at_iso: '2026-05-14T00:00:00Z',
-        cache: {
-          state: 'request_cache',
-          key: 'execution-trust:default',
-          ttl_s: 15,
-          stale: true,
-          stale_reason: 'execution_receipt_append_failed',
-          latest_age_s: null,
-          health: 'coverage_gap',
-        },
-      },
-      freshness_slo_s: 900,
-      entry_count: 0,
-      total: 0,
-      keepers: [],
-      health: 'coverage_gap',
-      stale_reason: 'execution_receipt_append_failed',
-      coverage_gap_count: 1,
-      active_coverage_gap_count: 1,
-      coverage_gaps: [
-        {
-          schema: 'masc.telemetry_coverage_gap.v1',
-          source: 'execution_receipt',
-          producer: 'keeper_agent_run.execution_receipt',
-          durable_store: '.masc/keepers/*/execution-receipts',
-          dashboard_surface: '/api/v1/dashboard/execution-trust',
-          stale_reason: 'execution_receipt_append_failed',
-          keeper_name: 'sangsu',
-          trace_id: 'trace-exec-gap',
-        },
-      ],
-    }
-
-    const fetchMock = vi.fn().mockResolvedValue(
-      new Response(JSON.stringify(rawResponse), {
-        status: 200,
-        headers: { 'Content-Type': 'application/json' },
-      }),
-    )
-    vi.stubGlobal('fetch', fetchMock)
-
-    const result = await fetchDashboardExecutionTrust()
-
-    expect(fetchMock.mock.calls[0]?.[0]).toBe('/api/v1/dashboard/execution-trust')
-    expect(result.coverage_gap_count).toBe(1)
-    expect(result.active_coverage_gap_count).toBe(1)
-    expect(result.dashboard_surface_envelope).toMatchObject({
-      schema: 'masc.dashboard_surface.v1',
-      surface: '/api/v1/dashboard/execution-trust',
-      source: 'execution_receipt',
-      cache: {
-        state: 'request_cache',
-        key: 'execution-trust:default',
-        stale_reason: 'execution_receipt_append_failed',
-      },
-    })
-    expect(result.coverage_gaps?.[0]).toMatchObject({
-      producer: 'keeper_agent_run.execution_receipt',
-      durable_store: '.masc/keepers/*/execution-receipts',
-      dashboard_surface: '/api/v1/dashboard/execution-trust',
-      stale_reason: 'execution_receipt_append_failed',
-      keeper_name: 'sangsu',
-      trace_id: 'trace-exec-gap',
-    })
-  })
 })
 
 describe('parseMemoryOsFactCategory (SSOT mirror of category_of_string)', () => {
@@ -541,95 +456,6 @@ describe('fetchKeeperTurnTranscript', () => {
     await expect(fetchKeeperTurnTranscript('keeper-alpha', 'trace-xyz#3')).rejects.toThrow(
       '유효하지 않은 keeper turn transcript payload',
     )
-  })
-})
-
-describe('fetchTelemetrySummary', () => {
-  it('preserves telemetry envelope metadata', async () => {
-    const rawResponse = {
-      generated_at: '2026-05-14T00:00:00Z',
-      generated_at_iso: '2026-05-14T00:00:00Z',
-      dashboard_surface: '/api/v1/dashboard/telemetry',
-      source: 'telemetry_unified',
-      retention: { window_days: 7 },
-      query: { source: 'tool_metric', n: 100 },
-      count: 1,
-      offset: 0,
-      total_matching_entries: 2,
-      truncated: true,
-      entries: [
-        {
-          source: 'tool_metric',
-          ts_unix: 1_775_709_000,
-          tool_name: 'mcp__masc__masc_status',
-        },
-      ],
-    }
-
-    const fetchMock = vi.fn().mockResolvedValue(
-      new Response(JSON.stringify(rawResponse), {
-        status: 200,
-        headers: { 'Content-Type': 'application/json' },
-      }),
-    )
-    vi.stubGlobal('fetch', fetchMock)
-
-    const result = await fetchTelemetry({ source: 'tool_metric', n: 100 })
-
-    expect(fetchMock.mock.calls[0]?.[0]).toBe('/api/v1/dashboard/telemetry?source=tool_metric&n=100')
-    expect(result.dashboard_surface).toBe('/api/v1/dashboard/telemetry')
-    expect(result.source).toBe('telemetry_unified')
-    expect(result.retention).toMatchObject({ window_days: 7 })
-    expect(result.query).toMatchObject({ source: 'tool_metric', n: 100 })
-    expect(result.offset).toBe(0)
-    expect(result.total_matching_entries).toBe(2)
-    expect(result.truncated).toBe(true)
-  })
-
-  it('preserves per-source coverage gap rows', async () => {
-    const rawResponse = {
-      generated_at: '2026-05-14T00:00:00Z',
-      total_entries: 0,
-      sources: [
-        {
-          source: 'agent_event',
-          entry_count: 0,
-          health: 'coverage_gap',
-          stale_reason: 'append_failed',
-          coverage_gaps: [
-            {
-              schema: 'masc.telemetry_coverage_gap.v1',
-              source: 'agent_event',
-              producer: 'telemetry_eio',
-              durable_store: '.masc/telemetry',
-              dashboard_surface: '/api/v1/dashboard/telemetry/summary',
-              stale_reason: 'append_failed',
-              error: 'disk full',
-            },
-          ],
-        },
-      ],
-    }
-
-    const fetchMock = vi.fn().mockResolvedValue(
-      new Response(JSON.stringify(rawResponse), {
-        status: 200,
-        headers: { 'Content-Type': 'application/json' },
-      }),
-    )
-    vi.stubGlobal('fetch', fetchMock)
-
-    const result = await fetchTelemetrySummary()
-
-    expect(fetchMock.mock.calls[0]?.[0]).toBe('/api/v1/dashboard/telemetry/summary')
-    expect(result.sources[0]?.coverage_gap_count).toBe(1)
-    expect(result.sources[0]?.coverage_gaps?.[0]).toMatchObject({
-      producer: 'telemetry_eio',
-      durable_store: '.masc/telemetry',
-      dashboard_surface: '/api/v1/dashboard/telemetry/summary',
-      stale_reason: 'append_failed',
-      error: 'disk full',
-    })
   })
 })
 

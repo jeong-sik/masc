@@ -3,7 +3,7 @@ import { fetchRelayQuery } from '../core/relay-environment'
 import type { ApiError } from '../core/transport'
 import { err, ok, type Result } from '../lib/result'
 import { isRecord } from '../lib/type-guards'
-import type { DashboardShellGroup } from '../types/dashboard-execution'
+import type { DashboardShellGroup } from '../types/keeper-group'
 import type { DashboardShellGroupsQuery } from '../__generated__/DashboardShellGroupsQuery.graphql'
 
 const dashboardShellGroupsQuery = graphql`

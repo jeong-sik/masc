@@ -14,7 +14,6 @@ let dashboard_shell_status_json (config : Workspace.config) : Yojson.Safe.t =
     ]
 ;;
 
-let dashboard_tasks_safe config = Workspace.get_tasks_safe config
 let dashboard_agents_safe config = Workspace.get_active_agents config
 
 let active_agent_summary_json json =

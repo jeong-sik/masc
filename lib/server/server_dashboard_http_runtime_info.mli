@@ -64,7 +64,7 @@ val light_runtime_resolution_json :
   ?profile_snapshot:Keeper_types_profile.keeper_profile_snapshot ->
   Workspace.config -> Yojson.Safe.t
 (** Renders the cheap runtime/fleet subset used by
-    [/api/v1/dashboard/shell?light=true].  This keeps the shell health strip
+    the light dashboard shell.  This keeps the shell health strip
     aligned with [/health] fleet safety without running git probes or other
     heavy runtime-resolution checks on the header hot path. *)
 

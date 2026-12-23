@@ -32,7 +32,7 @@ let request ?token ~actor () =
   Httpun.Request.create
     ~headers:(Httpun.Headers.of_list headers)
     `GET
-    "/api/v1/dashboard/execution"
+    "/api/v1/status"
 
 let resolve request = Server_auth.dashboard_actor_resolution_for_request request
 

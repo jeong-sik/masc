@@ -40,9 +40,6 @@ let agent_status_to_string = function
   | Listening -> "listening"
   | Inactive -> "inactive"
 
-(* Alias for dashboard compatibility *)
-let string_of_agent_status = agent_status_to_string
-
 let agent_status_of_string_opt s = List.find_opt (fun v -> String.equal (agent_status_to_string v) s) all_of_agent_status
 
 (* Custom yojson converters for lowercase JSON compatibility *)

@@ -587,8 +587,8 @@ let test_gate_uses_one_candle_observation_per_admin_response () =
       Out_channel.with_open_bin path (fun oc -> output_string oc "[broken\n"));
     observed
   in
-  let add_gate_routes =
-    Server_routes_http_routes_channel_gate.Gate_roster_for_testing.add_route ~read_candle
+  let add_gate_routes ~sw:_ ~clock:_ router =
+    Server_routes_http_routes_channel_gate.Gate_roster_for_testing.add_route ~read_candle router
   in
   with_router ~add_gate_routes (fun ~config ~fx router ->
     let operator = Masc_test_rbac_fixture.admin_headers fx in
@@ -1325,16 +1325,17 @@ beanie = %d
        (account_json |> member "catalog" |> to_list |> List.length);
      check int "Item view starts without purchases" 0
        (account_json |> member "owned_items" |> to_list |> List.length));
-    let dashboard_portrait () =
-      let snapshot = Dashboard_projection_cache.with_current_keeper_observations ~config
-        (`Assoc ["keepers", `Assoc ["items", `List [`Assoc ["name", `String keeper]]]]) in
-      let rows = Yojson.Safe.Util.(snapshot |> member "keepers" |> member "items" |> to_list) in
+    let roster_portrait () =
+      let roster = Gate_roster_observations.add
+        ~candle:(Candle_observe.read ~now:Time_compat.now ~base_path) ~config
+        (`Assoc ["keepers", `List [`Assoc ["name", `String keeper]]]) in
+      let rows = Yojson.Safe.Util.(roster |> member "keepers" |> to_list) in
       match rows with
       | [row] -> require_ok Fun.id (Keeper_portrait_equipment.reading_of_json
           Yojson.Safe.Util.(member "portrait" row))
-      | _ -> fail "dashboard snapshot lost the Keeper row" in
-    check bool "operator snapshot supplies starting portrait" true
-      (dashboard_portrait () = Keeper_portrait_equipment.Ready starting);
+      | _ -> fail "the gate roster lost the Keeper row" in
+    check bool "the gate roster supplies the starting portrait" true
+      (roster_portrait () = Keeper_portrait_equipment.Ready starting);
     ignore (require_ok Candle_shop.error_to_string
       (Candle_shop.purchase ~now:(fun () -> 1790640000.) ~base_path ~keeper:owner ~item));
     let receipts_path = "/api/v1/keepers/" ^ keeper ^ "/shop-receipts" in
@@ -1371,7 +1372,7 @@ beanie = %d
     let equipped = accepted (call id) in
     check bool "first choice changed" true Yojson.Safe.Util.(equipped |> member "changed" |> to_bool);
     check bool "operator metadata exposes fresh equipped portrait" true
-      (dashboard_portrait () = Keeper_portrait_equipment.Ready expected);
+      (roster_portrait () = Keeper_portrait_equipment.Ready expected);
     let after = get ~router ~headers:reader ~if_none_match:(header before "etag") (path ~size:"160" keeper) in
     check int "old tag does not conceal equipped item" 200 after.status;
     check bool "actual HTTP PNG changed" false (before.body = after.body);
@@ -1442,7 +1443,7 @@ beanie = %d
       (get ~router ~headers:reader (bound_path ~size:"96" starting keeper)).status;
     check int "unreadable ledger refuses an Item account" 503
       (get ~router ~headers:operator (item_path keeper)).status;
-    (match dashboard_portrait () with
+    (match roster_portrait () with
      | Keeper_portrait_equipment.Unavailable _ -> ()
      | Keeper_portrait_equipment.Ready _ -> fail "dashboard hid unreadable authority with cached gear");
     let damaged_roster = public_roster () in

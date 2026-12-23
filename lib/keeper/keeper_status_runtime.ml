@@ -82,24 +82,6 @@ let keeper_tool_call_source_health ~gap ~latest_ts ~latest_age_s
       ~live_turn_in_progress:false ~latest_age_s ~freshness_slo_s
 ;;
 
-let keeper_metric_producer_active ~base_path =
-  Keeper_registry.all ~base_path ()
-  |> List.exists (fun (entry : Keeper_registry.registry_entry) ->
-       Option.is_some entry.current_turn_observation
-       ||
-       match entry.phase with
-       | Keeper_state_machine.Running ->
-         (match Keeper_registry.failure_observation entry with
-          | Keeper_registry.Failure_observed _ -> Atomic.get entry.cadence_sleeping
-          | Keeper_registry.No_failure_observed -> false)
-       | Keeper_state_machine.Offline
-       | Keeper_state_machine.Draining
-       | Keeper_state_machine.Paused
-       | Keeper_state_machine.Stopped
-       | Keeper_state_machine.Crashed
-       | Keeper_state_machine.Restarting -> false)
-;;
-
 let string_of_fiber_health = function
   | Fiber_alive -> "alive"
   | Fiber_zombie -> "zombie"
@@ -209,13 +191,6 @@ let keeper_quiet_reason_to_string = function
   | Keepalive_not_running -> "not_running"
   | Starting_up -> "startup"
   | Never_started -> "never_started"
-
-let keeper_quiet_reason_of_string_opt = function
-  | "disabled" -> Some Proactive_disabled
-  | "not_running" -> Some Keepalive_not_running
-  | "startup" -> Some Starting_up
-  | "never_started" -> Some Never_started
-  | _ -> None
 
 type keeper_next_action_path =
   | Recover
@@ -335,11 +310,9 @@ let keeper_diagnostic_summary ~meta ~(health_state : keeper_health) ~quiet_reaso
           "Keeper is reachable. Send a direct message for an immediate response.")
 
 (* The keeper "surface status" is the display status that
-   [keeper_surface_status] derives from keeper health. It is carried on the wire
-   as a string and re-classified by the server row patcher. Close it into a sum
-   so the producer builds it exhaustively and consumers match via
-   [surface_status_of_string_opt]. "paused" is not part of this domain; it is
-   an operator override applied one layer above. *)
+   [keeper_surface_status] derives from keeper health. "paused" is not part of
+   this domain; it is an operator override applied one layer above
+   ([paused_status]). *)
 type surface_status =
   | Surface_active
   | Surface_offline
@@ -350,25 +323,7 @@ let surface_status_to_string = function
   | Surface_offline -> "offline"
   | Surface_idle -> "idle"
 
-let surface_status_of_string_opt s =
-  match String.lowercase_ascii (String.trim s) with
-  | "active" -> Some Surface_active
-  | "offline" -> Some Surface_offline
-  | "idle" -> Some Surface_idle
-  | _ -> None
-
-type control_plane_status =
-  | Cp_surface of surface_status
-  | Cp_paused
-
-let control_plane_status_to_string = function
-  | Cp_surface surface -> surface_status_to_string surface
-  | Cp_paused -> "paused"
-
-let control_plane_status_of_string_opt s =
-  match String.lowercase_ascii (String.trim s) with
-  | "paused" -> Some Cp_paused
-  | _ -> Option.map (fun surface -> Cp_surface surface) (surface_status_of_string_opt s)
+let paused_status = "paused"
 
 (* Health as the diagnostic reports it. An unreadable diagnostic (missing
    field or a word outside the closed set) is [KH_unknown] with a warning:

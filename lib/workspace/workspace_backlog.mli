@@ -92,8 +92,8 @@ type write_backlog_outcome =
 
 val install_committed_observer : (base_path:string -> unit) -> unit
 (** Who hears that the task backlog or a Goal's task links committed. Called
-    after the commit and the cache clear, before the task mutation hook. The
-    dataset feed installs it to announce [Backlog]. *)
+    after the commit and the cache clear, before [after_commit]. The dataset
+    feed installs it to announce [Backlog]. *)
 
 val install_scoped_committed_observer :
   (base_path:string -> committed_tasks_dir:string option -> unit) -> unit
@@ -125,7 +125,7 @@ val write_backlog_result :
     snapshots use compact JSON. Retained Yojson values containing NaN or
     infinity use the original writer so their values survive a rewrite.
     The pure JSON projection and encoding use the shared CPU pool
-    when available; storage, mutation observers and [after_commit] remain on
+    when available; storage, the committed observer and [after_commit] remain on
     the caller. [last_updated] is stamped inside that job, after any wait for
     a worker. The primary write and the recovery copy write run as the
     protected step of the caller's backlog lease
@@ -134,8 +134,8 @@ val write_backlog_result :
     that takes the lease over can commit between them. When another
     acquisition holds the lease nothing is written and the result is
     [Error]. The primary stays the commit point: a failed recovery write
-    after it is reported in [recovery_error], and observers and
-    [after_commit] still run. *)
+    after it is reported in [recovery_error], and the committed observer
+    and [after_commit] still run. *)
 
 (** Publish new Goal membership and its Task snapshot under the caller's
     held Goal, backlog and index leases. Both [link] and [rollback] run
@@ -156,7 +156,7 @@ val write_linked_backlog_result :
 (** Repair primary mirrors and recovery copies with the current primary
     snapshot without incrementing its revision. Caller holds the backlog lock.
     Pure JSON projection and encoding use the shared CPU pool when available;
-    storage and mutation observers remain on the caller. The primary and
+    storage and the committed observer remain on the caller. The primary and
     recovery writes are protected by the caller's lease exactly as in
     {!write_backlog_result}. *)
 val repair_backlog_copies_result :

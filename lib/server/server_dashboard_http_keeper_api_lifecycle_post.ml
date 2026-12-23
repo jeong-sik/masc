@@ -1,5 +1,4 @@
-(** Lifecycle POST handler (boot/shutdown/reset/clear) for keeper dashboard API,
-    plus execution-surface cache helpers used by lifecycle + directive handlers. *)
+(** Lifecycle POST handler (boot/shutdown/reset/clear) for keeper dashboard API. *)
 
 open Server_dashboard_http_keeper_api_types
 
@@ -8,88 +7,6 @@ module Http = Http_server_eio
 let tool_detail_json body =
   try Yojson.Safe.from_string body with
   | Yojson.Json_error _ -> `String body
-
-(* Surface refresh — invalidate ALL execution: dashboard caches so a pause /
-   resume action reflects on every parameterized view (actor / fixture / full
-   mode) immediately instead of waiting on TTL.
-
-   Plan 가설 D: 이전 구현은 "execution:default:light" 단일 키만 무효화하여
-   server_dashboard_http_execution_surfaces.ml:940-941 의
-   "execution:{actor}:{fixture}:{light|full}" parameterized 키는
-   deep_surface_cache_ttl_s 동안 stale 유지 → 대시보드가 최신 pause/resume
-   상태를 늦게 반영.
-
-   Similarly, dashboard_shell_cache_prefix 로 묶이는 per-keeper shell surface
-   cache (60s TTL) 도 별도 무효화한다.
-
-   - Light cache + parameterized keys: [Dashboard_cache.invalidate_prefix "execution:"]
-   - Per-keeper shell surface: [dashboard_shell_cache_prefix config]
-   - Global execution surface object: [patch_keeper_dependent_caches] (covers
-     [execution_cache] typed-surface invalidation)
-   - Operator control snapshot cache: [Operator_control_snapshot.invalidate_snapshot_cache]
-   - Snapshot publication generation: [Dashboard_projection_cache.invalidate_snapshot_json] *)
-(* Which prefixes a refresh could not drop. A caller that cannot leave a
-   Keeper's caches half-dropped reads this instead of the warning text: the
-   lifecycle listener invalidates every keeper-dependent cache when a refresh
-   comes back partial (#37175). *)
-type surface_refresh =
-  | Surfaces_refreshed
-  | Surfaces_partly_dropped of string list
-
-let refresh_keeper_execution_surfaces ~config ~name event =
-  let event_label =
-    Keeper_lifecycle_events.lifecycle_event_to_string event
-  in
-  Operator_control_snapshot.invalidate_snapshot_cache ();
-  Dashboard_projection_cache.invalidate_snapshot_json ~config;
-  let drop_prefix label prefix =
-    match Dashboard_cache.invalidate_prefix prefix with
-    | () -> []
-    | exception (Eio.Cancel.Cancelled _ as e) -> raise e
-    | exception exn ->
-      Log.Dashboard.warn
-        "keeper %s %s: %s cache invalidate failed: %s"
-        name
-        event_label
-        label
-        (Printexc.to_string exn);
-      [ label ]
-  in
-  let undropped =
-    drop_prefix "execution dashboard" "execution:"
-    @ drop_prefix
-        "shell surface"
-        (Server_dashboard_http_core.dashboard_shell_cache_prefix config)
-  in
-  Server_dashboard_http_execution_surfaces.patch_keeper_dependent_caches
-    ~keeper_name:name ~event;
-  match undropped with
-  | [] -> Surfaces_refreshed
-  | _ :: _ -> Surfaces_partly_dropped undropped
-
-(* Wakeup / invalidate path — same cache-surface coverage as
-   [refresh_keeper_execution_surfaces]. Wakeup doesn't go through the directive
-   lifecycle, but the dashboard must still drop parameterized + shell-surface
-   entries so the wakeup reflects on every view. *)
-let invalidate_keeper_execution_surfaces ~config () =
-  Operator_control_snapshot.invalidate_snapshot_cache ();
-  Dashboard_projection_cache.invalidate_snapshot_json ~config;
-  (try Dashboard_cache.invalidate_prefix "execution:" with
-   | Eio.Cancel.Cancelled _ as e -> raise e
-   | exn ->
-       Log.Dashboard.warn
-         "keeper wakeup: execution dashboard cache invalidate failed: %s"
-         (Printexc.to_string exn));
-  (try
-     Dashboard_cache.invalidate_prefix
-       (Server_dashboard_http_core.dashboard_shell_cache_prefix config)
-   with
-   | Eio.Cancel.Cancelled _ as e -> raise e
-   | exn ->
-       Log.Dashboard.warn
-         "keeper wakeup: shell surface cache invalidate failed: %s"
-         (Printexc.to_string exn));
-  Server_dashboard_http_execution_surfaces.invalidate_execution_cache ()
 
 (* Typed outcome of a keeper lifecycle action, so the log severity is chosen by
    an exhaustive match rather than a string-parsing wildcard with a permissive
@@ -480,16 +397,6 @@ let handle_keeper_lifecycle_post ?body_str ~sw ~clock ~(action : lifecycle_actio
            Keeper_keepalive.process_directive ~base_path:config.base_path
              ~agent_name:entry.name
              Keeper_directive.Wakeup;
-           (* See #37175: only the lifecycle listener acts on a partial refresh. *)
-           ignore
-             (refresh_keeper_execution_surfaces
-                ~config
-                ~name
-                (Keeper_lifecycle_events.Custom_event
-                   { verb = Keeper_lifecycle_events.Started
-                   ; phase = Some entry.phase
-                   })
-               : surface_refresh);
            let detail =
              match Keeper_registry.get ~base_path:config.base_path name with
              | Some latest -> Keeper_meta_json.meta_to_json latest.meta
@@ -542,18 +449,6 @@ let handle_keeper_lifecycle_post ?body_str ~sw ~clock ~(action : lifecycle_actio
                  let body = Tool_result.message result in
                  let post_action_result =
                    match action with
-                   | Lifecycle_boot ->
-                     (* See #37175: only the lifecycle listener acts on a partial refresh. *)
-                     ignore
-                       (refresh_keeper_execution_surfaces
-                          ~config
-                          ~name
-                          (Keeper_lifecycle_events.Custom_event
-                             { verb = Keeper_lifecycle_events.Started
-                             ; phase = Some Keeper_state_machine.Running
-                             })
-                         : surface_refresh);
-                     Ok ()
                    | Lifecycle_clear ->
                      (match Keeper_registry.get_phase ~base_path:config.base_path name with
                       | Some Keeper_state_machine.Paused
@@ -568,9 +463,8 @@ let handle_keeper_lifecycle_post ?body_str ~sw ~clock ~(action : lifecycle_actio
                           | Keeper_state_machine.Crashed
                           | Keeper_state_machine.Restarting )
                       | None ->
-                        invalidate_keeper_execution_surfaces ~config ();
                         Ok ())
-                   | Lifecycle_up | Lifecycle_shutdown | Lifecycle_reset -> Ok ()
+                   | Lifecycle_boot | Lifecycle_up | Lifecycle_shutdown | Lifecycle_reset -> Ok ()
                  in
                  (match post_action_result with
                   | Error msg ->
@@ -601,20 +495,9 @@ let handle_keeper_lifecycle_post ?body_str ~sw ~clock ~(action : lifecycle_actio
                       | Ok Shutdown_target_absent -> Ok (Some Shutdown_target_absent)
                       | Ok Shutdown_submitted ->
                         if persist_keeper_pause ()
-                        then (
-                          (* See #37175: only the lifecycle listener acts on a partial refresh. *)
-                          ignore
-                            (refresh_keeper_execution_surfaces
-                               ~config
-                               ~name
-                               (Keeper_lifecycle_events.Phase_event
-                                  Keeper_state_machine.Paused)
-                              : surface_refresh);
-                          Ok (Some Shutdown_submitted))
+                        then Ok (Some Shutdown_submitted)
                         else Error "paused-state persist failed after shutdown")
-                   | Lifecycle_up | Lifecycle_reset | Lifecycle_boot | Lifecycle_clear ->
-                     invalidate_keeper_execution_surfaces ~config ();
-                     Ok None
+                   | Lifecycle_up | Lifecycle_reset | Lifecycle_boot | Lifecycle_clear -> Ok None
                  in
                  (match post_action_result with
                   | Error msg ->

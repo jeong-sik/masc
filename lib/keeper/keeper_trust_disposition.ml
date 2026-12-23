@@ -12,10 +12,6 @@ let to_wire = function
   | Degraded -> "Degraded"
 ;;
 
-let of_wire wire =
-  List.find_opt (fun disposition -> String.equal (to_wire disposition) wire) all
-;;
-
 let requires_attention = function
   | Pass -> false
   | Alert | Blocked | Degraded -> true

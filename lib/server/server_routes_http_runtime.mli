@@ -218,7 +218,7 @@ val make_health_response_body :
 
 val keeper_fleet_runtime_resolution_fields : unit -> (string * Yojson.Safe.t) list
 (** [keeper_fleet_runtime_resolution_fields ()] returns the health/fleet
-    safety subset projected into [/api/v1/dashboard/shell]'s
+    safety subset projected into the dashboard shell's
     [runtime_resolution].  It intentionally flattens
     [paused_keepers] to a count for the dashboard shell health chip while
     [/health] keeps the richer paused keeper object.  The
@@ -243,7 +243,7 @@ val keeper_fleet_runtime_resolution_light_fields :
   ?profile_snapshot:Keeper_types_profile.keeper_profile_snapshot ->
   unit -> (string * Yojson.Safe.t) list
 (** Like {!keeper_fleet_runtime_resolution_fields}, but omits the
-    reaction-ledger JSONL scan for the [/api/v1/dashboard/shell?light=true]
+    reaction-ledger JSONL scan for the light dashboard shell's
     header hot path.  It keeps [keeper_owner] because the projection is
     in-memory and cheap to read, and keeps
     [keeper_board_event_collection] because the failure snapshot is in-memory

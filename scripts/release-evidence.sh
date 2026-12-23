@@ -10,7 +10,7 @@ The bundle includes:
   - artifact install smoke (`--version` from an installed location)
   - local boot + /health capture
   - MCP initialize + tools/list + masc_status captures
-  - dashboard read-path capture for the project snapshot
+  - dashboard read-path capture over GraphQL (`dashboardShell`)
   - verified Keeper V01-V15 compile/regression conformance receipt
 
 The default report is artifacts/release-evidence/release-evidence.md.
@@ -73,9 +73,9 @@ tools_json="$scratch_dir/tools-list.json"
 status_headers="$scratch_dir/masc-status.headers"
 status_body="$scratch_dir/masc-status.body"
 status_json="$scratch_dir/masc-status.json"
-project_snapshot_headers="$scratch_dir/project-snapshot.headers"
-project_snapshot_body="$scratch_dir/project-snapshot.body"
-project_snapshot_json="$scratch_dir/project-snapshot.json"
+dashboard_shell_headers="$scratch_dir/dashboard-shell.headers"
+dashboard_shell_body="$scratch_dir/dashboard-shell.body"
+dashboard_shell_json="$scratch_dir/dashboard-shell.json"
 install_version_stdout="$scratch_dir/install-version.stdout"
 install_version_stderr="$scratch_dir/install-version.stderr"
 lifecycle_dir="$scratch_dir/keeper-full-lifecycle"
@@ -294,12 +294,22 @@ post_json "$MCP_URL" "$status_payload" "$status_headers" "$status_body" \
   -H "Mcp-Protocol-Version: ${protocol_version}"
 python3 "$repo_root/scripts/lib/mcp_http_wire.py" 3 --headers "$status_headers" <"$status_body" >"$status_json"
 
-curl -sS -D "$project_snapshot_headers" -o "$project_snapshot_body" \
+dashboard_shell_payload='{"query":"{ dashboardShell { generatedAt status { version } counts { keepers } } }"}'
+post_json "${BASE_URL}/graphql" "$dashboard_shell_payload" "$dashboard_shell_headers" "$dashboard_shell_body" \
   -H 'Accept: application/json' \
-  -H "Authorization: Bearer ${auth_token}" \
-  "${BASE_URL}/api/v1/dashboard/project-snapshot"
-normalize_http_json "$project_snapshot_headers" "$project_snapshot_body" "$project_snapshot_json" \
-  "/api/v1/dashboard/project-snapshot"
+  -H "Authorization: Bearer ${auth_token}"
+normalize_http_json "$dashboard_shell_headers" "$dashboard_shell_body" "$dashboard_shell_json" \
+  "/graphql dashboardShell"
+# GraphQL answers a refused field with 200 and an errors list.
+python3 - "$dashboard_shell_json" <<'PY'
+import json
+import sys
+
+with open(sys.argv[1], encoding="utf-8") as fh:
+    reply = json.load(fh)
+if reply.get("errors") or not (reply.get("data") or {}).get("dashboardShell"):
+    sys.exit("release-evidence: /graphql dashboardShell did not answer: " + json.dumps(reply)[:400])
+PY
 
 # The live smoke has completed. Stop its isolated server before executing the
 # lifecycle matrix so process/port-sensitive scenarios observe a clean host.
@@ -325,7 +335,7 @@ python3 - \
   "$health_json" \
   "$tools_json" \
   "$status_json" \
-  "$project_snapshot_json" \
+  "$dashboard_shell_json" \
   "$initialize_json" \
   "$server_log" \
   "$lifecycle_bundle_json" <<'PY'
@@ -345,7 +355,7 @@ from datetime import datetime, timezone
     health_json,
     tools_json,
     status_json,
-    project_snapshot_json,
+    dashboard_shell_json,
     initialize_json,
     server_log,
     lifecycle_bundle_json,
@@ -358,7 +368,7 @@ def load(path):
 health = load(health_json)
 tools = load(tools_json)
 status = load(status_json)
-project_snapshot = load(project_snapshot_json)
+dashboard_shell = load(dashboard_shell_json)
 initialize = load(initialize_json)
 lifecycle = load(lifecycle_bundle_json)
 
@@ -370,7 +380,7 @@ for item in content:
       status_text = item.get("text", "")
       break
 
-project_snapshot_keys = sorted(project_snapshot.keys())[:10]
+dashboard_shell_keys = sorted(dashboard_shell["data"]["dashboardShell"].keys())
 health_keys = sorted(health.keys())[:10]
 generated_at = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
@@ -444,7 +454,7 @@ md = f"""# Release Evidence Bundle
 
 ## Dashboard Read Paths
 
-- `/api/v1/dashboard/project-snapshot` returned keys: `{", ".join(project_snapshot_keys)}`
+- `/graphql` `dashboardShell` returned fields: `{", ".join(dashboard_shell_keys)}`
 
 ## Keeper Full-Lifecycle Conformance
 

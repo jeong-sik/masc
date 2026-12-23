@@ -11,10 +11,6 @@
 enabled = true
 
 [bootstrap]
-# Seconds the Keeper lifecycle listener waits before it tries again after an
-# iteration fails, so a subsystem that is down for a moment does not spin it.
-# At least 0.05. Read when the listener starts.
-listener_retry_interval_sec = 0.25
 # Seconds the server's startup watchdog waits without boot progress before it
 # ends the process, from 30 to 600.
 startup_stall_sec = 240.0
@@ -360,9 +356,6 @@ gc_space_overhead = 100
 # Maximum bytes the IDE workspace file endpoint serves or accepts in one
 # request, at least 1.
 workspace_file_max_read_bytes = 1048576
-# Failure-only retry cadence for operator snapshot and digest loops, in
-# seconds, from 10 to 600.
-refresh_interval_sec = 60.0
 # TTL in seconds for the Keeper list cache, 0 or more; 0 disables reuse.
 keeper_list_cache_ttl_sec = 2.0
 
@@ -580,28 +573,12 @@ control_command_timeout_sec = 5.0
 
 # Dashboard execution surface.
 [dashboard]
-# Seconds after a live Keeper's last action (its last tool call, or its last
-# heartbeat when it has none) at which the execution surface marks it with a
-# warning. The composite view uses the same interval for a waiting Keeper
-# with pending work, measured since the latest of the first queued source,
-# this registration and the last turn progress. At least 0.
+# Seconds a waiting Keeper with pending work may go without progress before the
+# composite view advises a diagnostic probe, measured since the latest of the
+# first queued source, this registration and the last turn progress. At least 0.
 keeper_action_stale_sec = 3600.0
-# Seconds one execution surface compute (light or parameterized) may take, at
-# least 5.
-execution_timeout_sec = 120.0
-# Seconds one execution-trust compute may take, at least 1. Keep it below the
-# 60 s trust refresh interval and below execution_timeout_sec.
-execution_trust_timeout_sec = 30.0
-# Seconds one full shell render may take, at least 1.
+# Seconds one build of the Shell snapshot may take, at least 1.
 shell_timeout_sec = 16.0
-# Seconds one light shell render may take, at least 0.5. Keep it below
-# shell_timeout_sec.
-shell_light_timeout_sec = 8.0
-# The shell pre-warm at server start: seconds its render may take, at least 1,
-# and seconds the whole pre-warm may take, at least 5. Keep the outer budget
-# above the inner one so a slow render ends as a render timeout.
-shell_prewarm_inner_timeout_sec = 30.0
-shell_prewarm_outer_timeout_sec = 35.0
 # How many of the newest access changes (who changed whose access: invites,
 # Admin grants, disabling, deleting, permission sets) the server keeps in
 # memory for the Account activity tab, at least 1. Older changes stay in the

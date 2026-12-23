@@ -38,7 +38,6 @@ type disposition_reason =
   (** Shown as the class's own name
       ({!Keeper_status_bridge_blocker.runtime_blocker_class_to_string}), except
       an unresolved fiber, which shows as [critical_block]. *)
-  | Keeper_dashboard_worker_exception
   | Receipt_reason of Keeper_execution_receipt.operator_disposition_reason
 
 val disposition_reason_to_wire : disposition_reason -> string
@@ -47,13 +46,11 @@ val disposition_reason_to_wire : disposition_reason -> string
     write one string (a blocker class and a receipt reason share
     [runtime_exhausted]). *)
 
-(** Why the snapshot needs attention: the status surface's reason, the
-    disposition's own reason, or the error text of a dashboard row that could
-    not be built. *)
+(** Why the snapshot needs attention: the status surface's reason or the
+    disposition's own reason. *)
 type attention_reason =
   | Status_attention of Keeper_attention_reason.t
   | Disposition_attention of disposition_reason
-  | Dashboard_worker_error of string
 
 val attention_reason_to_wire : attention_reason -> string
 

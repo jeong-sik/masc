@@ -29,7 +29,7 @@ let can_change_the_reading : Input.t -> bool = function
       ( Schedule | Pending_confirms | Goals | Skill_catalog | Lane_addon_exports
       | Tools )
   | Chat_operation _ | Gate _ | Connector _ | Board | Board_attention _
-  | Execution_invalidated | Agent_core _ | Telemetry_sample | Transport_state
+  | Agent_core _ | Telemetry_sample
   | Telemetry_gap _ | Keeper_tool_call _ | Keeper_approval_audit _
   | Workspace_agent_signal _ | Workspace_messages _ -> false
 ;;

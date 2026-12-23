@@ -284,19 +284,6 @@ let all =
       ~category:Turn
       "Seconds a submit waits for its lane before reporting it unavailable"
   ; shipped_file_setting
-      ~range:(float_range ~min:0.05 ())
-      ~effective:
-        (Reader
-           (fun () ->
-              display_file_float
-                (Env_config_keeper.KeeperBootstrap.keeper_listener_retry_interval_sec ())))
-      ~env_name:Env_config_keeper.KeeperBootstrap.keeper_listener_retry_interval_sec_env
-      ~toml_key:Env_config_keeper.KeeperBootstrap.keeper_listener_retry_interval_sec_toml_key
-      ~value_kind:(Float Number_unit.Seconds_between)
-      ~consumers:[ "Server_bootstrap_loops lifecycle-listener retry" ]
-      ~category:Bootstrap
-      "Keeper lifecycle-listener retry interval in seconds"
-  ; shipped_file_setting
       ~effective:(Reader (fun () -> display_bool (Env_config_keeper.KeeperReactive.enabled ())))
       ~env_name:Env_config_keeper.KeeperReactive.enabled_env
       ~toml_key:Env_config_keeper.KeeperReactive.enabled_toml_key
@@ -588,26 +575,6 @@ let all =
       ~consumers:[ "Env_config_runtime.Workspace_file"; "Server_routes_http_routes_workspace" ]
       ~category:Operator
       "Maximum bytes the IDE workspace file endpoint serves in one response"
-  ; shipped_file_setting
-      ~range:
-        (float_range
-           ~min:Env_config_runtime_services.Operator.refresh_interval_min_sec
-           ~max:Env_config_runtime_services.Operator.refresh_interval_max_sec
-           ())
-      ~effective:
-        (Reader
-           (fun () ->
-              display_file_float (Env_config_runtime_services.Operator.refresh_interval_sec ())))
-      ~env_name:Env_config_runtime_services.Operator.refresh_interval_env
-      ~toml_key:Env_config_runtime_services.Operator.refresh_interval_toml_key
-      ~value_kind:(Float Number_unit.Seconds_between)
-      ~consumers:
-        [ "Server_dashboard_http_core_operator.operator_refresh_interval_s"
-        ; "Server_dashboard_http_core_snapshot_refresh"
-        ; "Server_dashboard_http_core_digest_refresh"
-        ]
-      ~category:Operator
-      "Failure-only retry interval for operator snapshot and digest loops, in seconds"
   ; shipped_file_setting
       ~range:(float_range ~min:0.0 ())
       ~effective:
@@ -2220,12 +2187,9 @@ let all =
       ~env_name:Env_config_runtime.Dashboard.keeper_action_stale_env
       ~toml_key:Env_config_runtime.Dashboard.keeper_action_stale_toml_key
       ~value_kind:(Float Number_unit.Seconds)
-      ~consumers:
-        [ "Dashboard_execution_builders.build_continuity_briefs"
-        ; "Dashboard_execution_builders.next_policy_change_unix"
-        ]
+      ~consumers:[ "Server_dashboard_http_composite_claims" ]
       ~category:Dashboard
-      "Seconds after a live Keeper's last action at which the execution surface warns"
+      "Seconds a waiting Keeper with pending work may go without progress before a probe is advised"
   ; shipped_file_setting
       ~range:(int_range ~min:1 ())
       ~effective:
@@ -2250,33 +2214,6 @@ let all =
       ~category:Dashboard
       "How many tool-call rows one activity summary reads for one Keeper"
   ; shipped_file_setting
-      ~range:(float_range ~min:5.0 ())
-      ~effective:
-        (Reader
-           (fun () ->
-              display_file_float (Env_config_runtime.Dashboard.execution_timeout_sec ())))
-      ~env_name:Env_config_runtime.Dashboard.execution_timeout_env
-      ~toml_key:Env_config_runtime.Dashboard.execution_timeout_toml_key
-      ~value_kind:(Float Number_unit.Seconds)
-      ~consumers:
-        [ "Server_dashboard_http_execution_surfaces"; "Dashboard_cache.max_wait_sec" ]
-      ~category:Dashboard
-      "Seconds one execution surface compute may take"
-  ; shipped_file_setting
-      ~range:(float_range ~min:1.0 ())
-      ~effective:
-        (Reader
-           (fun () ->
-              display_file_float
-                (Env_config_runtime.Dashboard.execution_trust_timeout_sec ())))
-      ~env_name:Env_config_runtime.Dashboard.execution_trust_timeout_env
-      ~toml_key:Env_config_runtime.Dashboard.execution_trust_timeout_toml_key
-      ~value_kind:(Float Number_unit.Seconds)
-      ~consumers:
-        [ "Server_dashboard_http_execution_surfaces"; "Dashboard_cache.max_wait_sec" ]
-      ~category:Dashboard
-      "Seconds one execution-trust compute may take"
-  ; shipped_file_setting
       ~range:(float_range ~min:1.0 ())
       ~effective:
         (Reader
@@ -2285,52 +2222,9 @@ let all =
       ~env_name:Env_config_runtime.Dashboard.shell_timeout_env
       ~toml_key:Env_config_runtime.Dashboard.shell_timeout_toml_key
       ~value_kind:(Float Number_unit.Seconds)
-      ~consumers:
-        [ "Server_dashboard_http_core"; "Server_dashboard_http_namespace_truth"
-        ; "Server_dashboard_snapshot_sources"; "Dashboard_cache.max_wait_sec" ]
+      ~consumers:[ "Server_dashboard_snapshot_sources" ]
       ~category:Dashboard
       "Seconds one full shell render may take"
-  ; shipped_file_setting
-      ~range:(float_range ~min:0.5 ())
-      ~effective:
-        (Reader
-           (fun () ->
-              display_file_float
-                (Env_config_runtime.Dashboard.shell_light_timeout_sec ())))
-      ~env_name:Env_config_runtime.Dashboard.shell_light_timeout_env
-      ~toml_key:Env_config_runtime.Dashboard.shell_light_timeout_toml_key
-      ~value_kind:(Float Number_unit.Seconds)
-      ~consumers:[ "Server_dashboard_http_core"; "Dashboard_cache.max_wait_sec" ]
-      ~category:Dashboard
-      "Seconds one light shell render may take"
-  ; shipped_file_setting
-      ~range:(float_range ~min:1.0 ())
-      ~effective:
-        (Reader
-           (fun () ->
-              display_file_float
-                (Env_config_runtime.Dashboard.shell_prewarm_inner_timeout_sec ())))
-      ~env_name:Env_config_runtime.Dashboard.shell_prewarm_inner_timeout_env
-      ~toml_key:Env_config_runtime.Dashboard.shell_prewarm_inner_timeout_toml_key
-      ~value_kind:(Float Number_unit.Seconds)
-      ~consumers:
-        [ "Server_dashboard_http_execution_surfaces.warm_shell_cache"
-        ; "Dashboard_cache.max_wait_sec" ]
-      ~category:Dashboard
-      "Seconds the shell pre-warm's render may take"
-  ; shipped_file_setting
-      ~range:(float_range ~min:5.0 ())
-      ~effective:
-        (Reader
-           (fun () ->
-              display_file_float
-                (Env_config_runtime.Dashboard.shell_prewarm_outer_timeout_sec ())))
-      ~env_name:Env_config_runtime.Dashboard.shell_prewarm_outer_timeout_env
-      ~toml_key:Env_config_runtime.Dashboard.shell_prewarm_outer_timeout_toml_key
-      ~value_kind:(Float Number_unit.Seconds)
-      ~consumers:[ "Server_runtime_bootstrap shell pre-warm" ]
-      ~category:Dashboard
-      "Seconds the whole shell pre-warm may take"
   ]
 ;;
 

@@ -63,7 +63,7 @@ let entry = function
     { producer = "Keeper_agent_run_receipt"
     ; authority_source = "exact provider/tool terminal result"
     ; truth_role = Execution_evidence
-    ; consumers = [ "Telemetry_unified"; "Dashboard_http_keeper_execution_receipt" ]
+    ; consumers = [ "Keeper_runtime_trust_snapshot"; "Server_dashboard_http_keeper_api_post" ]
     ; retention = Dated_jsonl_operator_window
     }
   | Turn_record ->
@@ -101,7 +101,6 @@ let entry = function
     ; consumers =
         [ "Keeper_metrics_window"
         ; "Keeper_status_metrics"
-        ; "Telemetry_unified"
         ]
     ; retention = Dated_jsonl_operator_window
     }

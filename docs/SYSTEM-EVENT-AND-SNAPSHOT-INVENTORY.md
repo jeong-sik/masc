@@ -7,21 +7,19 @@ This document is the operator-facing SSOT for:
 - dashboard-visible system events
 - snapshot surfaces and their refresh timing
 - the actual trigger semantics of `keeper_composite_changed`
-- when `operator_digest` is computed versus when it is broadcast
 
 ## Scope
 
 - Dashboard event handling: `dashboard/src/core/observer.ts`
 - Keeper composite signal path: `lib/keeper/keeper_registry.ml`
 - Keeper heartbeat snapshot path: `lib/keeper/keeper_keepalive.ml`
-- Server-push snapshot loops: `lib/server/server_dashboard_http_core.ml`, `lib/server/server_dashboard_http_execution_surfaces.ml`
 - Agent Core Event_bus bridge: `lib/keeper/keeper_event_bridge.ml`
 
 ## Read Model Rules
 
 - SSE is freshness transport, not the authoritative read model.
 - `keeper_composite_changed` is signal-only. Consumers re-fetch `/api/v1/keepers/:name/composite`.
-- `operator_snapshot` and `operator_digest` are cached server-push surfaces. Default HTTP reads usually return the cache.
+- `GET /api/v1/operator/digest` and `GET /api/v1/dashboard/transport-health` are computed when asked. Nothing pushes them.
 - Agent Core events are replayable because `Keeper_event_bridge` persists them under `.masc/agent-core-events/`.
 - Keeper context occupancy and last-turn provider usage are separate observations.
   There is currently no owner-boundary context measurement, so
@@ -36,11 +34,6 @@ This document is the operator-facing SSOT for:
 | --- | --- | --- | --- |
 | `keeper_composite_changed` | After every successful `Keeper_registry.dispatch_event*` application, including no-phase-change updates | Signal-only: `{name, ts_unix}` | Consumers must re-fetch the full composite payload. |
 | `keeper_heartbeat` | When a heartbeat snapshot is actually written | Lightweight SSE envelope without context numbers | Not emitted on every keepalive cycle. |
-| `operator_snapshot` | Background proactive refresh loop | Cached payload wrapped as `{type, payload, ts_unix}` | Default root/summary HTTP path returns cache. |
-| `operator_digest` | Background proactive refresh loop | Cached payload wrapped as `{type, payload, ts_unix}` | Default root HTTP path returns cache; non-default requests recompute. |
-| `execution_snapshot` | Background proactive refresh loop; cache invalidation | Ready alert: epoch, generation, `execution_invalidated: false` and the publication number `execution_publication`, sent only when the projection bytes change. Invalidation alert: `execution_invalidated: true`. Neither carries the projection. | The web reads `GET /api/v1/dashboard/execution/publication` (the announced bytes, never recomputed) after a ready alert and forces an execution read after an invalidation. The TUI uses the type only as a change signal. |
-| `transport_health_snapshot` | Background proactive refresh loop | Cached payload wrapped as `{type, payload, ts_unix}` | Used for transport diagnostics. |
-| `project_snapshot` | After project-snapshot recomposition from cached surfaces | Cached payload wrapped as `{type, payload, ts_unix}` | Project dashboard snapshot. |
 
 ## Keeper Context Observation Contract
 
@@ -144,36 +137,6 @@ If you are watching dashboard freshness:
 - absence of `keeper_heartbeat` for under `300s` is not automatically suspicious
 - absence beyond the expected snapshot interval should be interpreted together with cycle duration and explicit lifecycle events
 
-## `operator_digest`
-
-### Background refresh path
-
-- Refresh interval source: `MASC_OPERATOR_REFRESH_INTERVAL_S`
-- Default interval: `60s`
-- Warm-cache delay on cold start: `150s`
-- Refresh loop uses `Proactive_refresh`
-
-### HTTP read path
-
-- Default namespace/root request returns `_operator_digest_cache`.
-- Non-default requests recompute immediately:
-  - non-root `target_type`
-  - `target_id`
-  - explicit `include_workers`
-  - explicit actor override
-
-### Broadcast path
-
-- Successful recompute stores the cache first, then calls the operator digest broadcast hook.
-- Broadcast is changed-only.
-- If the JSON payload hash matches the previous payload, SSE broadcast is skipped.
-
-### Practical consequence
-
-- “digest happened” and “`operator_digest` SSE arrived” are different events.
-- The digest may recompute without any outbound SSE if the payload is unchanged.
-- A default HTTP read may return a fresh-enough cached digest even if no recent SSE was emitted.
-
 ## Termination Semantics
 
 ### Graceful shutdown
@@ -218,7 +181,6 @@ turns a board notification into a `board_changed` frame, and drops the rest.
 | Keeper direct SSE | `keeper_heartbeat`, `keeper_phase_changed`, `keeper_composite_changed`, `keeper_tool_call`, `keeper_turn_complete` |
 | Gate / HITL | `approval:pending`, `approval:resolved` |
 | agent core bridge | `agent_core:masc:keeper:lifecycle`, `agent_core:agent_started`, `agent_core:agent_completed`, `agent_core:tool_called`, `agent_core:tool_completed`, `agent_core:turn_started`, `agent_core:turn_completed` |
-| Server-push snapshots | `project_snapshot`, `execution_snapshot`, `operator_snapshot`, `operator_digest`, `transport_health_snapshot` |
 
 ### 2. Agent Core custom events published by MASC
 
@@ -265,26 +227,7 @@ Meaning:
 - emitted only when heartbeat snapshot write actually happened
 - lightweight envelope, not the full heartbeat snapshot JSONL row
 
-### 3. Server-push snapshot: `operator_digest`
-
-```json
-{
-  "type": "operator_digest",
-  "payload": {
-    "health": "ok",
-    "generated_at": "2026-04-16T12:34:56Z"
-  },
-  "ts_unix": 1710000000.123
-}
-```
-
-Meaning:
-
-- server cache projection
-- changed-only SSE fanout
-- payload body is large and surface-specific; example above is intentionally minimal
-
-### 4. agent core-relayed SSE: `agent_core:masc:keeper:lifecycle`
+### 3. agent core-relayed SSE: `agent_core:masc:keeper:lifecycle`
 
 ```json
 {
@@ -337,4 +280,3 @@ Meaning:
 - Heartbeat snapshot writer: `lib/keeper/keeper_keepalive.ml`
 - MASC domain event publisher: `lib/keeper/keeper_event_publisher.ml`
 - Agent Core bridge + durable replay: `lib/keeper/keeper_event_bridge.ml`
-- Server-push snapshot loops: `lib/server/server_dashboard_http_core.ml`, `lib/server/server_dashboard_http_execution_surfaces.ml`, `lib/server/server_dashboard_http_namespace_truth.ml`

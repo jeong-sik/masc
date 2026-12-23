@@ -414,9 +414,9 @@ module Dashboard : sig
   val keeper_action_stale_toml_key : string
 
   val keeper_action_stale_sec : unit -> float
-  (** [dashboard.keeper_action_stale_sec]: seconds without a Keeper action
-      before the execution surface reports it stale or a waiting Keeper
-      with pending work warrants a diagnostic probe. *)
+  (** [dashboard.keeper_action_stale_sec]: seconds a waiting Keeper with
+      pending work may go without progress before the composite view advises a
+      diagnostic probe. *)
 
   val access_change_ring_entries_env : string
   val access_change_ring_entries_toml_key : string
@@ -434,45 +434,12 @@ module Dashboard : sig
       summary reads for one Keeper, at least 1. A value below 1 is refused
       where the summary reads. *)
 
-  val shell_prewarm_inner_timeout_env : string
-  val shell_prewarm_inner_timeout_toml_key : string
-
-  val shell_prewarm_inner_timeout_sec : unit -> float
-  (** [dashboard.shell_prewarm_inner_timeout_sec]: the shell pre-warm's
-      compute budget, at least 1. *)
-
-  val shell_prewarm_outer_timeout_env : string
-  val shell_prewarm_outer_timeout_toml_key : string
-
-  val shell_prewarm_outer_timeout_sec : unit -> float
-  (** [dashboard.shell_prewarm_outer_timeout_sec]: the whole shell
-      pre-warm's budget, at least 5. *)
-
-  val execution_timeout_env : string
-  val execution_timeout_toml_key : string
-
-  val execution_timeout_sec : unit -> float
-  (** [dashboard.execution_timeout_sec], at least 5. *)
-
-  val execution_trust_timeout_env : string
-  val execution_trust_timeout_toml_key : string
-
-  val execution_trust_timeout_sec : unit -> float
-  (** [dashboard.execution_trust_timeout_sec], at least 1. *)
-
   val shell_timeout_env : string
   val shell_timeout_toml_key : string
 
   val shell_timeout_sec : unit -> float
-  (** [dashboard.shell_timeout_sec]: the full shell render's compute
-      budget, at least 1. *)
-
-  val shell_light_timeout_env : string
-  val shell_light_timeout_toml_key : string
-
-  val shell_light_timeout_sec : unit -> float
-  (** [dashboard.shell_light_timeout_sec]: the light shell render's compute
-      budget, at least 0.5. *)
+  (** [dashboard.shell_timeout_sec]: seconds one build of the Shell snapshot
+      may take, at least 1. *)
 end
 
 (** {1 Internal timers / cache TTLs} *)

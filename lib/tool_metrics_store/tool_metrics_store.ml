@@ -6,19 +6,6 @@ type row = {
   duration_ms : float;
 }
 
-type summary = {
-  path : string;
-  exists : bool;
-  entry_count : int;
-  latest_ts : float option;
-}
-
-type summary_cache = {
-  data_version : int;
-  mutable entry_count : int;
-  mutable latest_ts : float option;
-}
-
 module File = Sqlite_database_file
 
 type store = {
@@ -29,7 +16,6 @@ type store = {
   insert_size_stmt : Sqlite3.stmt;
   insert_class_stmt : Sqlite3.stmt;
   insert_caller_stmt : Sqlite3.stmt;
-  mutable summary_cache : summary_cache option;
 }
 
 (* Serialises every use of [current_store], the open SQLite handle. Opening a
@@ -509,7 +495,6 @@ let open_store ~masc_root ~selected =
          ; insert_size_stmt
          ; insert_class_stmt
          ; insert_caller_stmt
-         ; summary_cache = None
          }
      with
      | Ok store -> Ok store
@@ -624,89 +609,70 @@ let insert ~masc_root ~result_bytes ~failure_class ?caller row =
       }
   in
   with_store ~masc_root (fun store ->
-    let* inserted =
-      in_transaction store.db ~operation:"insert tool metric" (fun () ->
+    in_transaction store.db ~operation:"insert tool metric" (fun () ->
+      let* () =
+        run_cached_insert
+          store.db
+          store.insert_event_stmt
+          ~operation:"insert tool metric"
+          ~bind_operation:"bind tool metric row"
+          [ Sqlite3.Data.TEXT row.record_id
+          ; Sqlite3.Data.FLOAT row.ts
+          ; Sqlite3.Data.TEXT row.tool_name
+          ; Sqlite3.Data.TEXT row.disposition
+          ; Sqlite3.Data.FLOAT row.duration_ms
+          ]
+      in
+      (* A replay owns none of the original event's annotations, including
+         the fact that its caller or failure class was unobserved. *)
+      if Sqlite3.changes store.db = 0 then Ok ()
+      else (
         let* () =
           run_cached_insert
             store.db
-            store.insert_event_stmt
-            ~operation:"insert tool metric"
-            ~bind_operation:"bind tool metric row"
+            store.insert_size_stmt
+            ~operation:"insert tool metric result size"
+            ~bind_operation:"bind tool metric result size"
             [ Sqlite3.Data.TEXT row.record_id
-            ; Sqlite3.Data.FLOAT row.ts
-            ; Sqlite3.Data.TEXT row.tool_name
-            ; Sqlite3.Data.TEXT row.disposition
-            ; Sqlite3.Data.FLOAT row.duration_ms
+            ; Sqlite3.Data.INT (Int64.of_int result_bytes)
             ]
         in
-        (* A replay owns none of the original event's annotations, including
-           the fact that its caller or failure class was unobserved. *)
-        if Sqlite3.changes store.db = 0 then Ok false
-        else (
-          let* () =
+        let* () =
+          if Sqlite3.changes store.db = 1 then Ok ()
+          else Error "a tool metric annotation exists without its event"
+        in
+        let* () =
+          match failure_class with
+          | None -> Ok ()
+          | Some failure_class ->
             run_cached_insert
               store.db
-              store.insert_size_stmt
-              ~operation:"insert tool metric result size"
-              ~bind_operation:"bind tool metric result size"
+              store.insert_class_stmt
+              ~operation:"insert tool metric failure class"
+              ~bind_operation:"bind tool metric failure class"
               [ Sqlite3.Data.TEXT row.record_id
-              ; Sqlite3.Data.INT (Int64.of_int result_bytes)
+              ; Sqlite3.Data.TEXT
+                  (Tool_result.tool_failure_class_to_string failure_class)
               ]
-          in
-          let* () =
-            if Sqlite3.changes store.db = 1 then Ok ()
-            else Error "a tool metric annotation exists without its event"
-          in
-          let* () =
-            match failure_class with
-            | None -> Ok ()
-            | Some failure_class ->
-              run_cached_insert
-                store.db
-                store.insert_class_stmt
-                ~operation:"insert tool metric failure class"
-                ~bind_operation:"bind tool metric failure class"
-                [ Sqlite3.Data.TEXT row.record_id
-                ; Sqlite3.Data.TEXT
-                    (Tool_result.tool_failure_class_to_string failure_class)
-                ]
-          in
-          let* () =
-            match caller with
-            | None -> Ok ()
-            | Some caller ->
-              run_cached_insert
-                store.db
-                store.insert_caller_stmt
-                ~operation:"insert tool metric caller"
-                ~bind_operation:"bind tool metric caller"
-                [ Sqlite3.Data.TEXT row.record_id
-                ; Sqlite3.Data.TEXT caller
-                ; Sqlite3.Data.FLOAT row.ts
-                ]
-          in
-          Ok true))
-    in
-    (if inserted then
-       match store.summary_cache with
-       | Some cached ->
-         (match Sqlite_read_cache.data_version store.db with
-          | Ok dv when dv = cached.data_version ->
-            cached.entry_count <- cached.entry_count + 1;
-            cached.latest_ts <-
-              (match cached.latest_ts with
-               | None -> Some row.ts
-               | Some prev -> Some (Float.max prev row.ts))
-          | Ok _ | Error _ -> store.summary_cache <- None)
-       | None -> ());
-    Ok ())
+        in
+        match caller with
+        | None -> Ok ()
+        | Some caller ->
+          run_cached_insert
+            store.db
+            store.insert_caller_stmt
+            ~operation:"insert tool metric caller"
+            ~bind_operation:"bind tool metric caller"
+            [ Sqlite3.Data.TEXT row.record_id
+            ; Sqlite3.Data.TEXT caller
+            ; Sqlite3.Data.FLOAT row.ts
+            ])))
 
 let prune ~masc_root ~retention_days =
   if retention_days <= 0
   then Ok 0
   else
     with_store ~masc_root (fun store ->
-      store.summary_cache <- None;
       let cutoff =
         Unix.gettimeofday ()
         -. (Float.of_int retention_days *. Masc_time_constants.day)
@@ -777,62 +743,6 @@ let iter_all ~masc_root ~f =
           | (Sqlite3.Rc.OK | Sqlite3.Rc.ERROR | Sqlite3.Rc.INTERNAL | Sqlite3.Rc.PERM | Sqlite3.Rc.ABORT | Sqlite3.Rc.BUSY | Sqlite3.Rc.LOCKED | Sqlite3.Rc.NOMEM | Sqlite3.Rc.READONLY | Sqlite3.Rc.INTERRUPT | Sqlite3.Rc.IOERR | Sqlite3.Rc.CORRUPT | Sqlite3.Rc.NOTFOUND | Sqlite3.Rc.FULL | Sqlite3.Rc.CANTOPEN | Sqlite3.Rc.PROTOCOL | Sqlite3.Rc.EMPTY | Sqlite3.Rc.SCHEMA | Sqlite3.Rc.TOOBIG | Sqlite3.Rc.CONSTRAINT | Sqlite3.Rc.MISMATCH | Sqlite3.Rc.MISUSE | Sqlite3.Rc.NOFLS | Sqlite3.Rc.AUTH | Sqlite3.Rc.FORMAT | Sqlite3.Rc.RANGE | Sqlite3.Rc.NOTADB | Sqlite3.Rc.UNKNOWN _) as rc -> Error (sqlite_error store.db "read retained tool metrics" rc)
         in
         loop ()))
-
-let count_and_latest_ts db =
-  with_statement
-    db
-    ~operation:"read tool metrics summary"
-    "SELECT COUNT(*), MAX(ts) FROM tool_metric_events"
-    (fun statement ->
-      let rc = Sqlite3.step statement in
-      if rc <> Sqlite3.Rc.ROW
-      then Error (sqlite_error db "read tool metrics summary" rc)
-      else
-        let count_res =
-          match Sqlite3.column statement 0 with
-          | Sqlite3.Data.INT value -> Ok (Int64.to_int value)
-          | ( Sqlite3.Data.NONE
-            | Sqlite3.Data.NULL
-            | Sqlite3.Data.FLOAT _
-            | Sqlite3.Data.TEXT _
-            | Sqlite3.Data.BLOB _ ) as other ->
-            Error ("tool metrics count is not an integer: " ^ Sqlite3.Data.to_string_debug other)
-        in
-        let latest =
-          match Sqlite3.column statement 1 with
-          | Sqlite3.Data.NULL -> None
-          | Sqlite3.Data.FLOAT value -> Some value
-          | Sqlite3.Data.INT value -> Some (Int64.to_float value)
-          | Sqlite3.Data.NONE | Sqlite3.Data.TEXT _ | Sqlite3.Data.BLOB _ -> None
-        in
-        let rc = Sqlite3.step statement in
-        if rc = Sqlite3.Rc.DONE
-        then Result.map (fun count -> count, latest) count_res
-        else
-          Error
-            (sqlite_error db "read tool metrics summary completion" rc))
-
-let summary ~masc_root =
-  let path = database_path ~masc_root in
-  with_store ~masc_root ~if_missing:{ path; exists = false; entry_count = 0; latest_ts = None }
-    (fun store ->
-      let dv_before = Sqlite_read_cache.data_version store.db in
-      let hit =
-        match store.summary_cache, dv_before with
-        | Some cached, Ok dv when dv = cached.data_version -> Some cached
-        | Some _, (Ok _ | Error _) | None, (Ok _ | Error _) -> None
-      in
-      match hit with
-      | Some cached ->
-        Ok { path; exists = true; entry_count = cached.entry_count; latest_ts = cached.latest_ts }
-      | None ->
-        let* entry_count, latest_ts = count_and_latest_ts store.db in
-        (match dv_before, Sqlite_read_cache.data_version store.db with
-         | Ok dv1, Ok dv2 when dv1 = dv2 ->
-           store.summary_cache <- Some { data_version = dv2; entry_count; latest_ts }
-         | Ok _, Ok _ | Ok _, Error _ | Error _, (Ok _ | Error _) ->
-           store.summary_cache <- None);
-        Ok { path; exists = true; entry_count; latest_ts })
 
 let caller_of_statement statement index =
   match Sqlite3.column statement index with
@@ -1077,17 +987,3 @@ let observe_series ~masc_root ~window ?tool_name () =
     ~max_callers:(Some Tool_metrics_series.top_caller_limit)
     ()
 ;;
-
-let row_to_json ?caller row =
-  let base =
-    [ "record_id", `String row.record_id
-    ; "ts", `Float row.ts
-    ; "tool_name", `String row.tool_name
-    ; "disposition", `String row.disposition
-    ; "duration_ms", `Float row.duration_ms
-    ]
-  in
-  `Assoc
-    (match caller with
-     | None -> base
-     | Some name -> base @ [ "caller", `String name ])

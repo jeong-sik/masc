@@ -61,7 +61,7 @@ let init () =
      [observe_histogram] without manual [_bucket] counter management.
      This gives dashboards usable le-bucket series for histogram_quantile.
      Metrics that already manage their own _bucket counters
-     (e.g. dashboard_snapshot_latency, tool_call_duration) are NOT listed here
+     (e.g. tool_call_duration) are NOT listed here
      to avoid double counting. *)
   let reg = register_histogram_buckets in
   reg "masc_llm_inference_duration_seconds"
@@ -85,8 +85,6 @@ let init () =
     ; 120.0
     ; 300.0
     ];
-  reg "masc_dashboard_execution_render_phase_seconds"
-    [ 0.001; 0.005; 0.01; 0.025; 0.05; 0.1; 0.25; 0.5; 1.0; 2.5; 5.0; 10.0 ];
   reg "masc_keeper_turn_phase_duration_seconds"
     [ 0.1; 0.5; 1.0; 5.0; 10.0; 30.0; 60.0; 120.0; 300.0; 600.0 ];
   reg "masc_workspace_broadcast_duration_seconds"

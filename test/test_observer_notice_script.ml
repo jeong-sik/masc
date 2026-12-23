@@ -9,8 +9,7 @@
     Dashboard's stream lets through ({!Server_account_dashboard_bridge}).
 
     A notice marked [via] comes from a worker that recomputes a read model and
-    publishes only when its answer changed (the Shell, the tool list, the
-    telemetry stream). A dataset frame marked [via] comes from a watcher that
+    publishes only when its answer changed (the Shell, the tool list). A dataset frame marked [via] comes from a watcher that
     announces the patchbay when a group lamp or a Keeper's cable rows changed.
     The script declares both; they are not derived here. A step inside a
     replay gap reaches no reader, so only its inputs are checked.
@@ -56,7 +55,7 @@ let notice_reaches_reader (notice : Sse_event.Types.dashboard_observation_change
   | `Workspace | `Artifact _ -> true
 
 (* The workers that recompute a read model and announce it themselves. *)
-let via_workers = [ "shell"; "tools"; "telemetry" ]
+let via_workers = [ "shell"; "tools" ]
 
 (* A declared notice still has to be one the server can send, from a worker
    that sends notices. *)

@@ -3212,7 +3212,7 @@ let test_backlog_repair_writes_both_copies_inside_the_fence () =
 (* On the Memory backend [publish] is called directly, outside any fence,
    and the recovery write yields. The writer's fiber is cancelled right
    after its primary write. The primary is the commit point, so the
-   recovery copy, the task mutation observer and [after_commit] must all
+   recovery copy, the committed observer and [after_commit] must all
    still run, as they did before the recovery write moved into [publish]. *)
 let test_backlog_commit_settles_when_cancelled_after_primary () =
   with_memory_test_env (fun config ->
@@ -3231,13 +3231,11 @@ let test_backlog_commit_settles_when_cancelled_after_primary () =
       for _ = 1 to 5 do Eio.Fiber.yield () done;
       cancelled_between_copies := !cancel_sent
     in
-    let previous_observer = Atomic.get Workspace_hooks.on_task_mutation_fn in
-    Atomic.set Workspace_hooks.on_task_mutation_fn (fun () ->
-      incr observer_calls;
-      previous_observer ());
+    Workspace_backlog.install_committed_observer (fun ~base_path:_ ->
+      incr observer_calls);
     Fun.protect
       ~finally:(fun () ->
-        Atomic.set Workspace_hooks.on_task_mutation_fn previous_observer)
+        Workspace_backlog.install_committed_observer (fun ~base_path:_ -> ()))
       (fun () ->
         with_copy_writes_hook hook (fun () ->
           match
@@ -3263,7 +3261,7 @@ let test_backlog_commit_settles_when_cancelled_after_primary () =
      | Workspace.Copies_unavailable errors ->
        Alcotest.failf "the recovery copy was left behind the commit: %s"
          (String.concat "; " errors));
-    Alcotest.(check int) "the task mutation observer ran once" 1 !observer_calls;
+    Alcotest.(check int) "the committed observer ran once" 1 !observer_calls;
     Alcotest.(check int) "after_commit ran once" 1 !after_commit_calls;
     Alcotest.(check bool)
       "the cancellation arrived while the writer was between its copies"
@@ -3286,16 +3284,14 @@ let test_backlog_repair_settles_when_cancelled_after_copies () =
     let cancel_sent = ref false in
     let observer_calls = ref 0 in
     let observer_completed = ref false in
-    let previous_observer = Atomic.get Workspace_hooks.on_task_mutation_fn in
-    Atomic.set Workspace_hooks.on_task_mutation_fn (fun () ->
+    Workspace_backlog.install_committed_observer (fun ~base_path:_ ->
       incr observer_calls;
       Eio.Promise.resolve observer_started_r ();
       for _ = 1 to 5 do Eio.Fiber.yield () done;
-      observer_completed := true;
-      previous_observer ());
+      observer_completed := true);
     Fun.protect
       ~finally:(fun () ->
-        Atomic.set Workspace_hooks.on_task_mutation_fn previous_observer)
+        Workspace_backlog.install_committed_observer (fun ~base_path:_ -> ()))
       (fun () ->
         match
           Eio.Switch.run (fun sw ->
@@ -3307,7 +3303,7 @@ let test_backlog_repair_settles_when_cancelled_after_copies () =
         with
         | () -> Alcotest.fail "the repair's switch was not cancelled"
         | exception Exit -> ());
-    Alcotest.(check int) "the task mutation observer ran once" 1 !observer_calls;
+    Alcotest.(check int) "the committed observer ran once" 1 !observer_calls;
     Alcotest.(check bool)
       "the observer completed despite the cancellation" true !observer_completed;
     (match

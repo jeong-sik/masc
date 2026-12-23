@@ -241,8 +241,6 @@ let test_shipped_runtime_toml_supplies_promoted_and_extracted_keys () =
     (Shipped_runtime_toml.float "shutdown.cleanup_timeout_sec");
   check (float 0.0) "shutdown.force_timeout_sec" 10.0
     (Shipped_runtime_toml.float "shutdown.force_timeout_sec");
-  check (float 0.0) "operator.refresh_interval_sec" 60.0
-    (Shipped_runtime_toml.float "operator.refresh_interval_sec");
   check (float 0.0) "operator.keeper_list_cache_ttl_sec" 2.0
     (Shipped_runtime_toml.float "operator.keeper_list_cache_ttl_sec");
   check bool "web_search.searxng_image is pinned and non-empty" true
@@ -274,8 +272,6 @@ let test_out_of_range_promoted_keys_fail_validation () =
     ; "shutdown.notify_delay_sec", "[shutdown]\nnotify_delay_sec = -0.1\n"
     ; "shutdown.cleanup_timeout_sec", "[shutdown]\ncleanup_timeout_sec = -0.1\n"
     ; "shutdown.force_timeout_sec", "[shutdown]\nforce_timeout_sec = 0.0\n"
-    ; "operator.refresh_interval_sec", "[operator]\nrefresh_interval_sec = 5.0\n"
-    ; "operator.refresh_interval_sec", "[operator]\nrefresh_interval_sec = 601.0\n"
     ; "operator.keeper_list_cache_ttl_sec", "[operator]\nkeeper_list_cache_ttl_sec = -1.0\n"
     ; "web_search.searxng_image", "[web_search]\nsearxng_image = \" \"\n"
     ]
@@ -311,7 +307,6 @@ let test_boot_overrides_update_effective_readers () =
       ; Env_config_sandbox.Hardening.seccomp_profile_env, Config_boot_overrides.String "/etc/seccomp.json"
       ; Env_config_sandbox.Hardening.require_rootless_env, Config_boot_overrides.Bool true
       ; Env_config_sandbox.Hardening.require_userns_env, Config_boot_overrides.Bool true
-      ; Env_config_runtime_services.Operator.refresh_interval_env, Config_boot_overrides.Float 30.0
       ; Env_config_runtime_services.Operator.keeper_list_cache_ttl_env, Config_boot_overrides.Float 5.5
       ; Env_config_runtime.Tools.web_search_searxng_image_env, Config_boot_overrides.String "ghcr.io/searxng/searxng:pinned"
       ];
@@ -329,8 +324,6 @@ let test_boot_overrides_update_effective_readers () =
     check string "seccomp_profile" "/etc/seccomp.json" (Env_config_sandbox.Hardening.seccomp_profile ());
     check bool "require_rootless" true (Env_config_sandbox.Hardening.require_rootless ());
     check bool "require_userns" true (Env_config_sandbox.Hardening.require_userns ());
-    check (float 0.0) "refresh_interval_sec" 30.0
-      (Env_config_runtime_services.Operator.refresh_interval_sec ());
     check (float 0.0) "keeper_list_cache_ttl_sec" 5.5
       (Env_config_runtime_services.Operator.keeper_list_cache_ttl_sec ());
     check string "web_search.searxng_image" "ghcr.io/searxng/searxng:pinned"

@@ -30,7 +30,7 @@ Threshold:
 | MCP `initialize` | PASS |
 | MCP `tools/list` tool count | > 0 |
 | `masc_status` read path | PASS |
-| dashboard `project-snapshot` read path | PASS |
+| GraphQL `dashboardShell` read path | PASS |
 
 ## Gate 2: Keeper Turn Evidence Chain
 

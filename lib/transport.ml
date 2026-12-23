@@ -61,8 +61,6 @@ module Rest = struct
         routes = [ (GET, "/api/v1/tasks") ] };
       { operation = "masc_messages"; auth_mode = Conditional_bearer;
         routes = [ (GET, "/api/v1/messages") ] };
-      { operation = "masc_operator_snapshot"; auth_mode = Conditional_bearer;
-        routes = [ (GET, "/api/v1/operator") ] };
       { operation = "masc_operator_digest"; auth_mode = Conditional_bearer;
         routes = [ (GET, "/api/v1/operator/digest") ] };
       { operation = "masc_operator_action"; auth_mode = Bearer_required;

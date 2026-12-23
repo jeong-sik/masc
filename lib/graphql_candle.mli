@@ -1,7 +1,6 @@
 (** Read-only GraphQL projection of the fleet Candle ledger
     ([Query.candleLedger], backing [/api/v1/candle/ledger]) and per-Goal Candle
-    payout observation ([Query.goalCandle], backing
-    [/api/v1/dashboard/goals/candle]).
+    payout observation ([Query.goalCandle]).
 
     Polymorphic in ['ctx] so this module never depends on {!Graphql_api} or
     [masc.server]. Every milli-Candle monetary value is projected as a decimal

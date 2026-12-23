@@ -478,7 +478,6 @@ let test_float_settings_reach_their_boot_consumers_exactly () =
         ; "turn.lane_admission_wait_budget_sec", "60.1234567"
         ; "vision.candidate_backoff_base_sec", "0.1234567"
         ; "vision.candidate_backoff_max_sec", "1.1234567"
-        ; "bootstrap.listener_retry_interval_sec", "0.2534567"
         ; "heartbeat.rate_limit_backoff_cap_sec", "900.1234567"
         ; "turn.crash_persist_drain_interval_sec", "2.1234567"
         ; "turn.stall_retry_interval_sec", "10.1234567"
@@ -492,12 +491,7 @@ let test_float_settings_reach_their_boot_consumers_exactly () =
         ; "board.flush_interval_sec", "30.1234567"
         ; "process_memory_log.interval_sec", "60.1234567"
         ; "dashboard.keeper_action_stale_sec", "3600.1234567"
-        ; "dashboard.execution_timeout_sec", "120.1234567"
-        ; "dashboard.execution_trust_timeout_sec", "30.1234567"
         ; "dashboard.shell_timeout_sec", "16.1234567"
-        ; "dashboard.shell_light_timeout_sec", "8.1234567"
-        ; "dashboard.shell_prewarm_inner_timeout_sec", "30.1234567"
-        ; "dashboard.shell_prewarm_outer_timeout_sec", "35.1234567"
         ; "maintenance.pulse_interval_sec", "60.1234567"
         ; "maintenance.repo_sync_interval_sec", "300.1234567"
         ; "operator.cache_ttl_sec", "30.1234567"
@@ -508,7 +502,6 @@ let test_float_settings_reach_their_boot_consumers_exactly () =
         ; "transport.sse_connect_window_s", "60.1234567"
         ; "maintenance.schedule_runner_interval_sec", "15.1234567"
         ; "one_password.read_timeout_sec", "15.1234567"
-        ; "operator.refresh_interval_sec", "60.1234567"
         ; "operator.keeper_list_cache_ttl_sec", "2.1234567"
         ; "shutdown.notify_delay_sec", "0.2234567"
         ; "shutdown.cleanup_timeout_sec", "3.1234567"
@@ -572,8 +565,6 @@ let test_float_settings_reach_their_boot_consumers_exactly () =
         (Env_config_keeper.KeeperVision.candidate_backoff_base_sec ());
       exact "vision backoff max" 1.1234567
         (Env_config_keeper.KeeperVision.candidate_backoff_max_sec ());
-      exact "lifecycle listener retry" 0.2534567
-        (Env_config_keeper.KeeperBootstrap.keeper_listener_retry_interval_sec ());
       exact "rate limit backoff cap" 900.1234567
         (Env_config_keeper.KeeperKeepalive.rate_limit_backoff_cap_sec ());
       exact "crash record drain" 2.1234567
@@ -599,20 +590,10 @@ let test_float_settings_reach_their_boot_consumers_exactly () =
         (Env_config_runtime.Board.flush_interval_sec ());
       exact "process memory log interval" 60.1234567
         (Env_config_runtime.Process_memory_log.interval_sec ());
-      exact "keeper action age" 3600.1234567
+      exact "keeper progress age" 3600.1234567
         (Env_config_runtime.Dashboard.keeper_action_stale_sec ());
-      exact "execution timeout" 120.1234567
-        (Env_config_runtime.Dashboard.execution_timeout_sec ());
-      exact "execution-trust timeout" 30.1234567
-        (Env_config_runtime.Dashboard.execution_trust_timeout_sec ());
       exact "shell timeout" 16.1234567
         (Env_config_runtime.Dashboard.shell_timeout_sec ());
-      exact "light shell timeout" 8.1234567
-        (Env_config_runtime.Dashboard.shell_light_timeout_sec ());
-      exact "shell pre-warm render timeout" 30.1234567
-        (Env_config_runtime.Dashboard.shell_prewarm_inner_timeout_sec ());
-      exact "shell pre-warm timeout" 35.1234567
-        (Env_config_runtime.Dashboard.shell_prewarm_outer_timeout_sec ());
       exact "maintenance pulse interval" 60.1234567
         (Env_config_runtime_services.Timeouts.maintenance_pulse_interval_sec ());
       exact "repository sync interval" 300.1234567
@@ -631,8 +612,6 @@ let test_float_settings_reach_their_boot_consumers_exactly () =
         (Env_config_runtime.Sse_connect_guard.Re_read.connect_window_seconds ());
       exact "schedule runner interval" 15.1234567
         (Env_config_runtime_services.ScheduleRunner.interval_sec_live ());
-      exact "operator refresh interval" 60.1234567
-        (Env_config_runtime_services.Operator.refresh_interval_sec ());
       exact "keeper list cache TTL" 2.1234567
         (Env_config_runtime_services.Operator.keeper_list_cache_ttl_sec ());
       exact "shutdown notify delay" 0.2234567

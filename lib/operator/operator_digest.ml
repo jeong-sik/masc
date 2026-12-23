@@ -252,12 +252,12 @@ let workspace_state_json config =
 
 let observe ?actor ?target_type ?target_id:_target_id ?include_workers:_include_workers
     (ctx : 'a context) :
-    (Dashboard_projection_cache.digest_observation, string) result =
+    (Dashboard_projection_read.observation, string) result =
   let config = ctx.config in
   let now = Time_compat.now () in
   if not (Workspace.is_initialized config) then
     Ok
-      {Dashboard_projection_cache.json = `Assoc
+      {Dashboard_projection_read.json = `Assoc
         [
           ("trace_id", `String (trace_id "opsd"));
           ( "target_type"
@@ -284,7 +284,7 @@ let observe ?actor ?target_type ?target_id:_target_id ?include_workers:_include_
           |> List.sort compare_attention
         in
         Ok
-          {Dashboard_projection_cache.json = `Assoc
+          {Dashboard_projection_read.json = `Assoc
             [
               ("trace_id", `String (trace_id "opsd"));
               ( "target_type"
@@ -304,4 +304,4 @@ let observe ?actor ?target_type ?target_id:_target_id ?include_workers:_include_
 
 let digest_json ?actor ?target_type ?target_id ?include_workers ctx =
   observe ?actor ?target_type ?target_id ?include_workers ctx
-  |> Result.map (fun observation -> observation.Dashboard_projection_cache.json)
+  |> Result.map (fun observation -> observation.Dashboard_projection_read.json)

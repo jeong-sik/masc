@@ -2,16 +2,10 @@
 
 include Server_dashboard_http_core
 include Server_dashboard_http_runtime_info
-include Server_dashboard_http_execution_surfaces
-include Server_dashboard_http_namespace_truth
 open Server_utils
 
 let dashboard_projection_cache_ttl_s =
   Server_dashboard_http_core_cache.dashboard_projection_cache_ttl_s
-;;
-
-let dashboard_namespace_truth_http_json =
-  Server_dashboard_http_namespace_truth.dashboard_namespace_truth_http_json
 ;;
 
 (* The cache key of one Board list read, made here and nowhere else. Each
@@ -729,6 +723,25 @@ let operator_control_context ~keeper_caller ~state ~sw ~clock ~config ~agent_nam
   }
 ;;
 
+let operator_digest_http_json ~state ~clock ~actor =
+  let config = (Mcp_server.workspace_scope state).config in
+  Pool_work.submit
+    (Pool_work.cpu ~name:__FUNCTION__ (fun () ->
+       Eio.Switch.run (fun sw ->
+         let context : _ Operator_control.context =
+           { config
+           ; agent_name = Option.value ~default:"dashboard" actor
+           ; sw
+           ; clock
+           ; proc_mgr = state.Mcp_server.proc_mgr
+           ; net = None
+           ; delegated_dispatch = None
+           ; mcp_session_id = None
+           }
+         in
+         Operator_control.digest_json ?actor context)))
+;;
+
 let operator_control_for_actor ~keeper_caller ~state ~sw ~clock ~actor =
   let agent_name =
     match actor with
@@ -799,169 +812,4 @@ let operator_confirm_http_json ?keeper_caller ~state ~sw ~clock ~authorized_acto
 
 let operator_error_json message =
   Tool_args.error_assoc [ "message", `String message ]
-;;
-
-(* Cold-start bootstrap aggregator.
-
-   Bundles the snapshot of multiple dashboard slices into a single JSON
-   payload so the frontend does not fan out into N parallel HTTP calls
-   under Executor_pool contention.  Each slice is computed sequentially
-   because every SSOT helper already chooses inline-shared vs
-   offloaded-readonly internally; parallel fan-out via [Eio.Fiber.all]
-   is a milestone-2 follow-up only if measurement shows latency
-   dominates.
-
-   Per-slice exceptions are captured here rather than 500-ing the whole
-   bootstrap.  The client payload deliberately uses the stable shape
-   {"error":"slice_unavailable","slice":"<name>"} so a public-read
-   client never sees raw [Printexc.to_string] output (path leakage,
-   stack-derived strings).  The full exception text still goes to the
-   server warn log for ops debugging.
-
-   The full goals tree is intentionally omitted from this startup payload:
-   clients read planning and goal snapshots through [GET /graphql]
-   ([Query.planning], [Query.goals]).
-
-   Both the HTTP/1.1 router (server_routes_http_routes_dashboard) and
-   the HTTP/2 gateway (server_h2_gateway) call this single SSOT so the
-   payload shape, slice list, and error contract cannot drift between
-   transports. *)
-let dashboard_bootstrap_http_json
-      ?(include_request_auth = true)
-      ~(state : Mcp_server.server_state)
-      ~sw
-      ~(clock : _ Eio.Time.clock_ty Eio.Resource.t)
-      (request : Httpun.Request.t)
-  : Yojson.Safe.t
-  =
-  let slice name f =
-    try name, f () with
-    | Eio.Cancel.Cancelled _ as e -> raise e
-    | exn ->
-      Log.Server.warn
-        "[dashboard-bootstrap] slice %s failed: %s"
-        name
-        (Printexc.to_string exn);
-      name, `Assoc [ "error", `String "slice_unavailable"; "slice", `String name ]
-  in
-  let shell =
-    slice "shell" (fun () ->
-      let shell_request = if include_request_auth then Some request else None in
-      dashboard_shell_http_json
-        ?clock:state.Mcp_server.clock
-        ?request:shell_request
-        ~light:true
-        (Mcp_server.workspace_config state))
-  in
-  let execution =
-    slice "execution" (fun () -> dashboard_execution_http_json ~state ~sw ~clock request)
-  in
-  let namespace_truth =
-    slice "namespace_truth" (fun () ->
-      (* Route through the snapshot selector instead of calling the
-         compute path directly so the lock-free read takes effect for
-         /api/v1/dashboard/bootstrap as well as /project-snapshot.  Without
-         this wire, the "fallback runs ≤1× per process" claim in #16738 is
-         false for bootstrap-driven loads. *)
-      Server_dashboard_snapshot_select.select_project_snapshot_json
-        ~state ~sw ~clock request)
-  in
-  `Assoc
-    [ "served_at", `String (Masc_domain.now_iso ())
-    ; "milestone", `Int 1
-    ; shell
-    ; execution
-    ; namespace_truth
-    ]
-;;
-
-let warm_dashboard_surfaces (state : Mcp_server.server_state) =
-  let t0 = Time_compat.now () in
-  let config = Mcp_server.workspace_config state in
-  let base_path = config.Workspace.base_path in
-  let warm_board () =
-    try
-      let t_start = Time_compat.now () in
-      (* fire-and-forget: pre-warm board cache *)
-      ignore (dashboard_board_payload ~reader:Masc_board_handlers.Board_access.Operator ~config ~limit:100 ~offset:0 ());
-      Log.Dashboard.info "board surface pre-warmed (%.1fms)" ((Time_compat.now () -. t_start) *. 1000.0)
-    with
-    | Eio.Cancel.Cancelled _ as e -> raise e
-    | exn -> Log.Dashboard.warn "board pre-warm failed: %s" (Printexc.to_string exn)
-  in
-  let warm_config () =
-    try
-      let t_start = Time_compat.now () in
-      (* fire-and-forget: pre-warm config cache *)
-      ignore
-        (Dashboard_cache.get_or_compute_payload
-           ~preparation:Dashboard_cache.Http_encodings
-           "config_introspect"
-           ~ttl:Server_dashboard_http_core_cache.config_cache_ttl_s
-           (Pool_work.cpu ~name:__FUNCTION__ Env_config_introspect.to_json));
-      Log.Dashboard.info "config surface pre-warmed (%.1fms)" ((Time_compat.now () -. t_start) *. 1000.0)
-    with
-    | Eio.Cancel.Cancelled _ as e -> raise e
-    | exn -> Log.Dashboard.warn "config pre-warm failed: %s" (Printexc.to_string exn)
-  in
-  let warm_keeper_memory_health () =
-    try
-      let t_start = Time_compat.now () in
-      let cache_key, read = Server_dashboard_http_keeper_memory_health.fleet_request ~base_path in
-      (* fire-and-forget: pre-warm keeper-memory-health cache *)
-      ignore
-        (Dashboard_cache.get_or_compute_payload
-           ~preparation:Dashboard_cache.Http_encodings
-           cache_key
-           ~ttl:Server_dashboard_http_core_cache.standard_cache_ttl_s (Pool_work.cpu ~name:__FUNCTION__ read));
-      Log.Dashboard.info "keeper-memory-health surface pre-warmed (%.1fms)" ((Time_compat.now () -. t_start) *. 1000.0)
-    with
-    | Eio.Cancel.Cancelled _ as e -> raise e
-    | exn -> Log.Dashboard.warn "keeper-memory-health pre-warm failed: %s" (Printexc.to_string exn)
-  in
-  let warm_task_history () =
-    try
-      let t_start = Time_compat.now () in
-      (* fire-and-forget: pre-warm the task history page index (read by GraphQL
-         Task.history) and the events index (read by the MCP tool
-         masc_task_history) on the background pool, so the first read does
-         not run a cold multi-hundred-MB journal scan. *)
-      let history_result =
-        Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-          let result =
-            Task.History_page.read ~config ~task_id:"__prewarm__" ~max_events:1 ()
-          in
-          ignore (Task.Tool.task_history_events_json config ~task_id:"__prewarm__" ~limit:1);
-          result)
-      in
-      match history_result with
-      | Ok _ ->
-        Log.Dashboard.info "task-history surface pre-warmed (%.1fms)"
-          ((Time_compat.now () -. t_start) *. 1000.0)
-      | Error error ->
-        let detail =
-          match error with
-          | Task.History_page.Invalid_request -> "invalid history request"
-          | Invalid_cursor -> "invalid history cursor"
-          | Source_changed -> "history source changed during pre-warm"
-          | Invalid_event {file; offset} ->
-            Printf.sprintf "invalid history event file=%S offset=%d" file offset
-          | Invalid_layout {entry} ->
-            Printf.sprintf "invalid history layout entry=%S" entry
-          | Source_unavailable -> "history source unavailable"
-        in
-        Log.Dashboard.warn "task-history pre-warm failed: %s" detail
-    with
-    | Eio.Cancel.Cancelled _ as e -> raise e
-    | exn -> Log.Dashboard.warn "task-history pre-warm failed: %s" (Printexc.to_string exn)
-  in
-  Eio.Fiber.all
-    [ (fun () -> warm_shell_cache state)
-    ; warm_board
-    ; warm_config
-    ; warm_keeper_memory_health
-    ; warm_task_history
-    ];
-  Log.Dashboard.info "primary dashboard surface pre-warm attempts completed in parallel (%.1fms total)"
-    ((Time_compat.now () -. t0) *. 1000.0)
 ;;

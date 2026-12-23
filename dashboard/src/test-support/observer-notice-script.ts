@@ -29,7 +29,7 @@ export const READ_OPERATION: Readonly<Record<ReadName, string>> = {
 export type ReadBasis = 'computed' | 'declared'
 
 /** A server worker whose rebuild announces the notice after the step's own notices. */
-export type NoticeVia = 'shell' | 'tools' | 'telemetry'
+export type NoticeVia = 'shell' | 'tools'
 
 /**
  * A server worker that announces a dataset when what it compares changed: a group lamp
@@ -93,7 +93,7 @@ function millis(value: unknown, path: string): number {
 function parseVia(value: unknown, path: string): NoticeVia | null {
   switch (value) {
     case undefined: return null
-    case 'shell': case 'tools': case 'telemetry': return value
+    case 'shell': case 'tools': return value
     default: return fail(path, `names no rebuilding worker: ${String(value)}`)
   }
 }

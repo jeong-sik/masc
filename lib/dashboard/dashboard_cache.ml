@@ -512,33 +512,17 @@ let entry_after_unfinished ~key ~ts ~expires_at ~stale_until unfinished stale =
   | Runtime_concurrency_laws.Sra_expire_immediately ->
     { stale with expires_at = ts; stale_until = ts }
 
-(** Maximum seconds a waiter will poll for a [Computing] slot before evicting
-    it and recomputing.
+(* Deliberately generous: this is a backstop against unbounded compute, not a
+   latency target. The measured worst case for the widest dashboard read was
+   ~12s without a per-request entry ceiling. *)
+let default_compute_timeout_sec = 30.0
 
-    Derived from the configured caller timeout budgets so the watchdog
-    invariant "watchdog >= largest caller budget" holds by construction.
-    Previously hardcoded to 130.0, which silently drifted from caller
-    config when env overrides were introduced.  Multiplier N = 8 gives
-    headroom so the watchdog is a *floor* protection — under normal
-    operation the structural cleanup ([release_on_cancel]) keeps slots
-    from ever reaching this ceiling.  An SLO alert on
-    [masc_cache_stuck_evictions_total] pages operators if it does fire,
-    because that signals [release_on_cancel] is not firing. *)
-let max_wait_safety_factor = 8.0
-
-let max_wait_sec () =
-  let open Env_config_runtime.Dashboard in
-  let longest_caller_budget =
-    List.fold_left Float.max 1.0
-      [
-        execution_timeout_sec ();
-        execution_trust_timeout_sec ();
-        shell_timeout_sec ();
-        shell_light_timeout_sec ();
-        shell_prewarm_inner_timeout_sec ();
-      ]
-  in
-  longest_caller_budget *. max_wait_safety_factor
+(* Seconds a waiter polls a [Computing] slot before it evicts the slot and
+   computes itself. Every request computes under [default_compute_timeout_sec]
+   and [release_on_cancel] clears the slot of a request that ends early, so a
+   slot this old means that cleanup did not run; the eviction is counted in
+   [masc_cache_stuck_evictions_total]. *)
+let max_wait_sec = 8.0 *. default_compute_timeout_sec
 
 let wait_poll_interval_sec = 0.25
 
@@ -749,7 +733,7 @@ let get_or_compute_eio : type closed.
           | Bounded _ | Unbounded -> None
         in
         let elapsed = Monotonic_deadline.elapsed_seconds started_at in
-        (match Runtime_concurrency_laws.check_wait waiter_closed (elapsed > max_wait_sec ()) with
+        (match Runtime_concurrency_laws.check_wait waiter_closed (elapsed > max_wait_sec) with
          | Wait_expired closed -> (`Timed_out closed, map)
          | Evict_stuck -> (`Retry_stuck elapsed, SMap.remove key map)
          | Wait_current -> (`Wait (token, claim), map))
@@ -1034,7 +1018,7 @@ let get_or_compute_eio : type closed.
            let fallback_val = ref None in
            let fallback_payload = Prepared (payload_of_json ~origin:Timeout
              (timeout_envelope_json
-                ~kind:Timeout_compute ~key ~timeout_sec:(max_wait_sec ()))) in
+                ~kind:Timeout_compute ~key ~timeout_sec:max_wait_sec)) in
            atomic_update table (fun map ->
              match SMap.find_opt key map with
              | Some (Computing { token = c; stale; _ }) when c = token ->
@@ -1259,36 +1243,15 @@ let get_or_compute_with_timeout ?(payload_preparation = Identity_only) key ~ttl 
     key ~ttl ~clock ~timeout_sec work
   |> json_of_cached_value
 
-(* Make the timeout the default rather than the opt-in.
-
-   [get_or_compute_with_timeout] has existed for a while, but it requires an
-   Eio clock at the call site, so most callers reach for the plain
-   [get_or_compute]: at the time of writing 9 call sites take the timeout and
-   37 do not. Those 37 compute without any ceiling, which is how one dashboard
-   read can hold a domain indefinitely. Converting them one by one is the
-   N-of-M patch CLAUDE.md rejects; the ceiling belongs in the default.
-
-   The clock is registered once at boot ([set_default_clock] from main_eio),
-   after which every [get_or_compute] runs under a timeout without changing a
-   single call site. Before registration — unit tests, non-Eio contexts — the
-   original unbounded path still runs, so nothing that never had a clock
-   suddenly needs one.
-
-   Individual call sites that need a tighter ceiling keep calling
-   [get_or_compute_with_timeout] explicitly; this only removes "no ceiling at
-   all" as a reachable state in production. *)
+(* The clock every [get_or_compute] times its window with. The server registers
+   it once at boot. Without one (unit tests, code outside Eio) a compute runs
+   with no window. *)
 let default_clock : float Eio.Time.clock_ty Eio.Resource.t option Atomic.t =
   Atomic.make None
 
 let set_default_clock clock =
   Atomic.set default_clock
     (Some (clock :> float Eio.Time.clock_ty Eio.Resource.t))
-
-(* Deliberately generous: this is a backstop against unbounded compute, not a
-   latency target. The measured worst case for the widest dashboard read was
-   ~12s without a per-request entry ceiling; surfaces that want a tighter
-   bound pass their own [timeout_sec]. *)
-let default_compute_timeout_sec = 30.0
 
 let within_default_compute_window ~key work =
   match Atomic.get default_clock with

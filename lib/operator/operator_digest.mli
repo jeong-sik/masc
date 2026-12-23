@@ -53,7 +53,7 @@ val observe :
   ?target_id:string ->
   ?include_workers:bool ->
   'a Operator_pending_confirm.context ->
-  (Dashboard_projection_cache.digest_observation, string) result
+  (Dashboard_projection_read.observation, string) result
 (** Read current store/ring inputs once and retain their policy deadlines
     (pending confirmation expiry). No actor projection TTL is consulted here. *)
 

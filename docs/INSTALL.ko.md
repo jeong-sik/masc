@@ -749,6 +749,16 @@ Goal 등)은 정리할 때까지 비어 있거나 오류를 반환합니다.
 제거하세요. 배포본의 기본 설정 파일에 두 키가 들어 있었습니다. 새 서버는 이 키를
 모르기 때문에, 남아 있으면 기동되지 않습니다.
 
+`v0.89.0`보다 새 버전으로 올리기 전에 `runtime.toml`에서 다음 키를 제거하세요.
+배포본의 기본 설정 파일에 모두 들어 있었습니다. 새 서버는 이 키를 모르기 때문에,
+하나라도 남아 있으면 기동되지 않습니다.
+
+- `[bootstrap]`: `listener_retry_interval_sec`
+- `[operator]`: `refresh_interval_sec`
+- `[dashboard]`: `execution_timeout_sec`, `execution_trust_timeout_sec`,
+  `shell_light_timeout_sec`, `shell_prewarm_inner_timeout_sec`,
+  `shell_prewarm_outer_timeout_sec`
+
 실행 중인 서버는 설치만으로 교체되지 않습니다. 진행 중인 작업을 정리한 뒤 서버를
 재시작하고 `masc --version`, `/health?full=1`, 대시보드를 다시 확인합니다.
 이전 버전으로 돌아갈 때도 그 태그의 설치 스크립트를 사용합니다. 이전 버전의

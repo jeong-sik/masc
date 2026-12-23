@@ -36,18 +36,14 @@ let append_with_coverage_gap
          ~source:
            (Telemetry_unified_source.source_to_string
               Telemetry_unified_source.Execution_receipt)
-         ~producer:
-           (Telemetry_unified_source_meta.source_producer
-              Telemetry_unified_source.Execution_receipt)
+         ~producer:"keeper_agent_run.execution_receipt"
          ~durable_store:
            (Filename.concat
               (Filename.concat
                  (Filename.concat masc_root Common.keepers_runtime_dirname)
                  keeper_name)
               Keeper_types_support.execution_receipts_dirname)
-         ~dashboard_surface:
-           (Telemetry_unified_source_meta.source_dashboard_surface
-              Telemetry_unified_source.Execution_receipt)
+         ~dashboard_surface:"/graphql"
          ~stale_reason:"execution_receipt_append_failed"
          ~keeper_name
          ~trace_id

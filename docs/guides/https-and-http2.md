@@ -122,7 +122,3 @@ second.
 On the TLS port a WebSocket upgrade (the IDE LSP route) works over an
 HTTP/1.1 connection. The same upgrade over h2 answers 426; h2 has no
 RFC 8441 extended CONNECT.
-
-The dashboard decodes `transport-health` strictly: a bundle built before
-this change rejects the `https_listener` field with a schema drift error on
-the transport panel. Build the bundle from the same tree as the binary.

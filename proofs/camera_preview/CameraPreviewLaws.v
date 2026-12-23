@@ -156,6 +156,16 @@ Definition ending (r : report) : option rest :=
   | Keep => None
   end.
 
+Definition plays (r : report) : bool :=
+  match r with
+  | Playing => true
+  | Denied_report => false
+  | Unavailable_report => false
+  | Lost_report => false
+  | Stopped_report => false
+  | Keep => false
+  end.
+
 (** The word of the page that holds the camera. A page that was told to stop
     gets no more time. *)
 Definition told (now patience : nat) (how : holding) (lease : string) (r : report)
@@ -170,15 +180,7 @@ Definition told (now patience : nat) (how : holding) (lease : string) (r : repor
       end
   | None =>
       match how with
-      | Opening =>
-          match r with
-          | Playing => move p (Page Live lease (now + patience))
-          | Denied_report => stay Opening
-          | Unavailable_report => stay Opening
-          | Lost_report => stay Opening
-          | Stopped_report => stay Opening
-          | Keep => stay Opening
-          end
+      | Opening => if plays r then move p (Page Live lease (now + patience)) else stay Opening
       | Live => stay Live
       | Stopping => p
       end

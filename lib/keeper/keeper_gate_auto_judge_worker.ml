@@ -473,11 +473,25 @@ and drain_auto_judge_owner
       ; blocker = Some Drain_mode_manual
       }
   | Ok Keeper_gate_mode.Always_allow ->
-    Ok
-      { started_ids = []
-      ; failures = []
-      ; blocker = Some Drain_mode_always_allow
-      }
+    (* Always Allow leaves the judge one kind of row: an outside-text review
+       ([judge_takes]). With none to start, the mode is the reason. *)
+    drain_auto_judge_owner_queue
+      ?reserved_id
+      ~base_path
+      ~keeper_name
+      ()
+    |> Result.map (fun (outcome : auto_judge_drain_outcome) ->
+      match outcome.started_ids, outcome.failures, outcome.blocker with
+      | [], [], (None | Some (Drain_entry_changed _)) ->
+        { outcome with blocker = Some Drain_mode_always_allow }
+      | ( []
+        , []
+        , Some
+            ( Drain_owner_at_capacity _ | Drain_entry_missing _ | Drain_start_failed _
+            | Drain_mode_manual | Drain_mode_always_allow ) )
+      | _ :: _, _, _
+      | [], _ :: _, _ -> outcome)
+    |> Result.map_error Keeper_approval_queue_result.storage_error_to_string
   | Error detail ->
     Log.Keeper.error
       ~keeper_name
@@ -505,7 +519,7 @@ and drain_auto_judges ~base_path =
      | Ok entries ->
        let auto_judge_owners =
          match mode with
-         | Keeper_gate_mode.Auto_judge ->
+         | Keeper_gate_mode.Auto_judge | Keeper_gate_mode.Always_allow ->
            List.fold_left
              (fun owners (entry : Keeper_approval_queue_rules_types.pending_approval) ->
                 if auto_judge_entry_ready entry
@@ -514,7 +528,7 @@ and drain_auto_judges ~base_path =
              Auto_judge_owner_set.empty
              entries
            |> Auto_judge_owner_set.elements
-         | Keeper_gate_mode.Manual | Keeper_gate_mode.Always_allow -> []
+         | Keeper_gate_mode.Manual -> []
        in
        Ok
          (drain_auto_judge_owners_with

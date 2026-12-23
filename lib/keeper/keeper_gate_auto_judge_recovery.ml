@@ -83,14 +83,13 @@ let recovered_work_for_base_path ~base_path =
     let entries = List.map reclaim_orphaned_start_reservation entries in
     let owners =
       match mode with
-      | Keeper_gate_mode.Auto_judge ->
+      | Keeper_gate_mode.Auto_judge | Keeper_gate_mode.Always_allow ->
         List.fold_left
           (fun owners (entry : Keeper_approval_queue_rules_types.pending_approval) ->
              Auto_judge_owner_set.add (auto_judge_owner entry) owners)
           Auto_judge_owner_set.empty
           entries
-      | Keeper_gate_mode.Manual | Keeper_gate_mode.Always_allow ->
-        Auto_judge_owner_set.empty
+      | Keeper_gate_mode.Manual -> Auto_judge_owner_set.empty
     in
     let takes = judge_takes ~base_path in
     let judge_work_for_entry
@@ -230,11 +229,11 @@ and retry_blocked_auto_judge_typed
      | Ok None -> Error (Retry_row_missing approval_id)
      | Ok (Some entry) ->
        (match workspace_mode with
-        | Keeper_gate_mode.Manual | Keeper_gate_mode.Always_allow ->
+        | Keeper_gate_mode.Manual -> Error (Retry_not_auto_judge entry.keeper_name)
+        | (Keeper_gate_mode.Auto_judge | Keeper_gate_mode.Always_allow)
+          when not (judge_takes ~base_path entry) ->
           Error (Retry_not_auto_judge entry.keeper_name)
-        | Keeper_gate_mode.Auto_judge when not (judge_takes ~base_path entry) ->
-          Error (Retry_not_auto_judge entry.keeper_name)
-        | Keeper_gate_mode.Auto_judge ->
+        | Keeper_gate_mode.Auto_judge | Keeper_gate_mode.Always_allow ->
        (match
           retry_auto_judge_entry
             ~requested_by

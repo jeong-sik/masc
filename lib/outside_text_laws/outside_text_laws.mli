@@ -66,6 +66,11 @@ type verdict =
 | Run
 | Ask
 
+type answerer =
+| No_question
+| Asks_judge
+| Asks_person
+
 type ('p, 's) tool_ref =
 | Known of effect_kind * ('p, 's) identity list
 | Unresolved
@@ -177,6 +182,15 @@ val decide :
   ('a1 -> 'a1 -> bool) -> ('a3 -> 'a3 -> bool) -> 'a3 -> 'a3 rules_state ->
   ('a1, 'a2) record_state -> ('a2 -> 'a2 -> 'a1 account_fact) -> 'a1
   principal -> effect_kind -> verdict
+
+val needs_person :
+  ('a1 -> 'a1 -> bool) -> 'a3 rules_state -> ('a1, 'a2) record_state -> ('a2
+  -> 'a2 -> 'a1 account_fact) -> 'a1 principal -> bool
+
+val answered_by :
+  ('a1 -> 'a1 -> bool) -> ('a3 -> 'a3 -> bool) -> bool -> 'a3 -> 'a3
+  rules_state -> ('a1, 'a2) record_state -> ('a2 -> 'a2 -> 'a1 account_fact)
+  -> 'a1 principal -> effect_kind -> answerer
 
 val session_step :
   ('a1, 'a2) identity list -> ('a1, 'a2) session_event -> ('a1, 'a2) identity

@@ -95,6 +95,11 @@ type verdict =
 | Run
 | Ask
 
+type answerer =
+| No_question
+| Asks_judge
+| Asks_person
+
 type ('p, 's) tool_ref =
 | Known of effect_kind * ('p, 's) identity list
 | Unresolved
@@ -621,6 +626,34 @@ let decide p_eqb k_eqb k rules record fact pr e =
               | _ :: _ -> Ask)
            | Unrecorded -> Ask))
   else Run
+
+(** val needs_person :
+    ('a1 -> 'a1 -> bool) -> 'a3 rules_state -> ('a1, 'a2) record_state ->
+    ('a2 -> 'a2 -> 'a1 account_fact) -> 'a1 principal -> bool **)
+
+let needs_person p_eqb rules record fact pr =
+  match rules with
+  | Rules_read _ ->
+    (match record with
+     | Recorded ids -> mem_standing (standings p_eqb fact pr ids) Guest
+     | Unrecorded -> true)
+  | Rules_unread ->
+    (match record with
+     | Recorded _ -> true
+     | Unrecorded -> true)
+
+(** val answered_by :
+    ('a1 -> 'a1 -> bool) -> ('a3 -> 'a3 -> bool) -> bool -> 'a3 -> 'a3
+    rules_state -> ('a1, 'a2) record_state -> ('a2 -> 'a2 -> 'a1
+    account_fact) -> 'a1 principal -> effect_kind -> answerer **)
+
+let answered_by p_eqb k_eqb judge_on k rules record fact pr e =
+  match decide p_eqb k_eqb k rules record fact pr e with
+  | Run -> No_question
+  | Ask ->
+    if needs_person p_eqb rules record fact pr
+    then Asks_person
+    else if judge_on then Asks_judge else Asks_person
 
 (** val session_step :
     ('a1, 'a2) identity list -> ('a1, 'a2) session_event -> ('a1, 'a2)

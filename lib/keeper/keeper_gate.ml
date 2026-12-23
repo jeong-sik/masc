@@ -383,9 +383,9 @@ let allow_consumed request approval_id grant_audit_receipt =
   allow request source [ grant_audit_receipt; gate_audit_receipt ]
 ;;
 
-type human_authority = Eligible | Ineligible | Unverified
+type review_authority = Eligible | Ineligible | Unverified
 
-type human_refusal =
+type review_refusal =
   | Wrong_operation
   | Approval_not_applicable
   | Authority_changed
@@ -400,7 +400,13 @@ let review_channel (request : request) =
   | Some _ -> None
 ;;
 
-let human_grant_unavailable error =
+let review_reason (request : request) =
+  match scoped_review request.operation with
+  | Some Judge_first -> Judge_requested
+  | Some Person_only | None -> Human_requested
+;;
+
+let review_grant_unavailable error =
   match Keeper_approval_queue_result.resolution_absence_of_grant_error error with
   | Some _ -> Error Approval_not_applicable
   | None -> Ok (Unavailable (Approval_grant_unavailable error))
@@ -409,41 +415,42 @@ let human_grant_unavailable error =
 (* Submission can find a decision instead of a pending question. Only the
    queue's exact request match may retire that decision. A different call
    on the same wake must leave the original approval available. *)
-let defer_human ~authorize ~channel (request : request) =
+let defer_review ~authorize ~channel (request : request) =
   let module Grants = Keeper_approval_queue_grant in
   let submitted = submit request in
-  let pending () = Ok (deferred_submission request Human_requested submitted) in
+  let reason = review_reason request in
+  let pending () = Ok (deferred_submission request reason submitted) in
   match submitted with
   | Error _ | Ok { disposition = Pending_created _ | Pending_deduplicated; _ } -> pending ()
   | Ok { disposition = Folded_onto_unconsumed_grant; approval_id } ->
-    match Grants.approved_human_review ~base_path:request.base_path ~id:approval_id
+    match Grants.approved_review ~base_path:request.base_path ~id:approval_id
             ~keeper_name:request.keeper_name ~channel with
-    | Error error -> human_grant_unavailable error
+    | Error error -> review_grant_unavailable error
     | Ok None -> Error Approval_not_applicable
     | Ok (Some review) ->
       let remaining () =
-        match Grants.human_wait_id review with
-        | Error error -> human_grant_unavailable error
+        match Grants.review_wait_id review with
+        | Error error -> review_grant_unavailable error
         | Ok None -> Error Approval_not_applicable
         | Ok (Some id) ->
           Ok (Deferred { operation = request.operation; approval_id = id
-                       ; reason = Human_requested; audit_receipts = [] })
+                       ; reason; audit_receipts = [] })
       in
-      match authorize ~reviewer:review.reviewer ~approved_input:review.reviewed_entry.input with
+      match authorize ~answer:review.answer ~approved_input:review.reviewed_entry.input with
       | Eligible -> remaining ()
       | Unverified -> Error Authority_unverified
       | Ineligible ->
         (* Close the stale grant using the durable one-shot transition. No
            effect is released. Concurrent submissions share the replacement. *)
-        match Grants.consume_human_review review with
-        | Error error -> human_grant_unavailable error
+        match Grants.consume_review review with
+        | Error error -> review_grant_unavailable error
         | Ok Consumption_not_matching -> Error Approval_not_applicable
         | Ok Consumption_already_committed -> remaining ()
-        | Ok (Consumption_committed _) -> Ok (defer request Human_requested)
+        | Ok (Consumption_committed _) -> Ok (defer request reason)
 ;;
 
-let decide_human ?cycle_grant ~authorize (request : request) =
-  if not (requires_human request.operation) then Error Wrong_operation
+let decide_review ?cycle_grant ~authorize (request : request) =
+  if not (is_scoped_review request.operation) then Error Wrong_operation
   else
     match canonical_base_path request.base_path, review_channel request with
     | Error reason, _ ->
@@ -452,7 +459,7 @@ let decide_human ?cycle_grant ~authorize (request : request) =
     | Ok base_path, Some channel ->
       let request = { request with base_path; continuation_channel = Some channel } in
       match cycle_grant with
-      | None -> defer_human ~authorize ~channel request
+      | None -> defer_review ~authorize ~channel request
       | Some grant ->
         match Atomic.get grant.state with
         | Cycle_grant_consumed | Cycle_grant_carried _ -> Error Approval_not_applicable
@@ -460,13 +467,13 @@ let decide_human ?cycle_grant ~authorize (request : request) =
           Error Approval_not_applicable
         | Cycle_grant_available { approval_id; channel } ->
           let module Grants = Keeper_approval_queue_grant in
-          match Grants.approved_human_review ~base_path ~id:approval_id
+          match Grants.approved_review ~base_path ~id:approval_id
                   ~keeper_name:request.keeper_name ~channel with
-          | Error error -> human_grant_unavailable error
+          | Error error -> review_grant_unavailable error
           | Ok None -> Error Approval_not_applicable
           | Ok (Some review) ->
             let current () =
-              authorize ~reviewer:review.reviewer ~approved_input:review.reviewed_entry.input
+              authorize ~answer:review.answer ~approved_input:review.reviewed_entry.input
             in
             match current () with
             | Unverified -> Error Authority_unverified
@@ -474,8 +481,8 @@ let decide_human ?cycle_grant ~authorize (request : request) =
             | Eligible ->
               (* The queue serializes the durable consume across concurrent
                  retries and different wakes. Never hold a lock over [current]. *)
-              match Grants.consume_human_review review with
-              | Error error -> human_grant_unavailable error
+              match Grants.consume_review review with
+              | Error error -> review_grant_unavailable error
               | Ok (Consumption_already_committed | Consumption_not_matching) ->
                 Error Approval_not_applicable
               | Ok (Consumption_committed receipt) ->
@@ -488,7 +495,7 @@ let decide_human ?cycle_grant ~authorize (request : request) =
 ;;
 
 let decide_with_mode ?(intent = Keeper_tool_execute_typed_input.Auto) ~read_mode ?cycle_grant ?shell_ir ?observe ~keeper_always_allow request =
-  if requires_human request.operation then Unavailable Human_review_required
+  if is_scoped_review request.operation then Unavailable Human_review_required
   else
   match canonical_base_path request.base_path with
   | Error reason ->
@@ -543,7 +550,7 @@ type standing =
   | Would_be_unavailable of unavailable_reason
 
 let standing ~keeper_always_allow request =
-  if requires_human request.operation then Would_be_unavailable Human_review_required
+  if is_scoped_review request.operation then Would_be_unavailable Human_review_required
   else
   match canonical_base_path request.base_path with
   | Error reason ->

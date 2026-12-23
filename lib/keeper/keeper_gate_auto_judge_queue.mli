@@ -97,14 +97,24 @@ val owner_auto_judges_in_fifo_order :
 val auto_judge_entry_has_start_reservation :
   string -> Keeper_approval_queue_rules_types.pending_approval -> bool
 
+val judge_reviews_outside_text : base_path:string -> bool
+(** Whether the workspace mode lets the Auto Judge answer an outside-text
+    review. It does under [Auto_judge] and under [Always_allow]: an operator's
+    [[outside_text]] row asks whatever the mode allows, so there the judge is
+    the least that answers. [Manual] or a mode that cannot be read leaves the
+    review to a person. *)
+
 val judge_takes :
   base_path:string -> Keeper_approval_queue_rules_types.pending_approval -> bool
 (** [judge_takes ~base_path] reads the modes of both Gate lanes once; the
     function it returns says whether the Auto Judge may work on a pending row of
     that workspace. It may when the row's own lane
     ({!Keeper_gate_types.lane_of_operation}) is in [Auto_judge], and so is the
-    workspace lane, without which no judge runs. A lane whose mode cannot be
-    read keeps its rows for a person, as the Gate does when it defers.
+    workspace lane, without which no judge runs. A
+    {!Keeper_gate_types.scoped_review} row has no lane: [Judge_first] follows
+    {!judge_reviews_outside_text} and [Person_only] is never taken. A lane
+    whose mode cannot be read keeps its rows for a person, as the Gate does
+    when it defers.
 
     Every path that starts, resumes or retries a judge asks this, because a row
     a person must decide is stored in the same shape as one the judge may

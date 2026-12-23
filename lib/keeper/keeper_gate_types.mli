@@ -41,9 +41,20 @@ val tool_execute_gate_operation : string
 val network_read_gate_operation : string
 val connector_post_gate_operation : string
 val outside_text_gate_operation : string
-val requires_human : string -> bool
-(** A reserved operation requiring the scoped human decision path. The
-    operation itself persists this restriction through queue recovery. *)
+val outside_text_auto_gate_operation : string
+
+type scoped_review =
+  | Person_only (** {!outside_text_gate_operation}: only a person answers. *)
+  | Judge_first
+      (** {!outside_text_auto_gate_operation}: the Auto Judge answers, and a
+          person answers what it leaves. *)
+
+val scoped_review : string -> scoped_review option
+(** The reserved operations of the scoped review path. The operation itself
+    persists who may answer through queue recovery. [None] for every operation
+    the ordinary Gate decides. *)
+
+val is_scoped_review : string -> bool
 val connector_reaction_gate_operation : string
 val connector_thread_gate_operation : string
 val connector_slack_session_gate_operation : string

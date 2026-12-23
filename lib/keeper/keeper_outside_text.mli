@@ -1,4 +1,4 @@
-(** One turn's human approval rules. The session, a writer's current
+(** One turn's approval rules for outside text. The session, a writer's current
     standing and the resolved destination are host facts. No prompt text is
     parsed to recover them. *)
 type t
@@ -30,6 +30,12 @@ val check :
     Capture that concrete sender before calculating the review scope.
     [approval_requested] captures a Slack review when ordinary policy has
     already asked for a decision even if no Patchbay rule selected it. *)
+
+val answerer : review -> Outside_text_laws.answerer
+(** Who may answer. [Asks_judge] when the Gate mode lets the Auto Judge
+    review and no guest wrote in the session, else [Asks_person].
+    [No_question] marks a question ordinary policy asked, which a person
+    answers. *)
 
 val because : review -> string
 val approval_reason : review -> ordinary:string -> string

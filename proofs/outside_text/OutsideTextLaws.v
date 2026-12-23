@@ -114,6 +114,23 @@ Arguments Unrecorded {P S}.
 
 Inductive verdict : Type := Run | Ask.
 
+(** Who answers a call: nobody has to, the judge model may, or only a
+    person may. *)
+Inductive answerer : Type :=
+| No_question
+| Asks_judge
+| Asks_person.
+
+(** [answerer_le a b]: [b] is at least as strict as [a]. *)
+Definition answerer_le (a b : answerer) : Prop :=
+  match a, b with
+  | No_question, _ => True
+  | Asks_judge, No_question => False
+  | Asks_judge, (Asks_judge | Asks_person) => True
+  | Asks_person, (No_question | Asks_judge) => False
+  | Asks_person, Asks_person => True
+  end.
+
 (** A tool the host found in a closed tool-name vocabulary, with its effect
     and the writers of its result, or a name it could not find. *)
 Inductive tool_ref (P S : Type) : Type :=
@@ -826,6 +843,109 @@ Section Model.
     apply existsb_exists. exists r. split; [exact Hr|].
     unfold rule_matches in Hm. apply andb_prop in Hm. destruct Hm as [_ Ha].
     unfold rule_asks. exact Ha.
+  Qed.
+
+  (** ** Who answers *)
+
+  (** A guest's words, and rows or a record that could not be read, leave the
+      question to a person. *)
+  Definition needs_person (rules : rules_state K) (record : record_state P S)
+      (fact : S -> S -> account_fact P) (pr : principal P) : bool :=
+    match rules, record with
+    | Rules_read _, Recorded ids => mem_standing (standings fact pr ids) Guest
+    | Rules_read _, Unrecorded => true
+    | Rules_unread, Recorded _ => true
+    | Rules_unread, Unrecorded => true
+    end.
+
+  (** [judge_on] is the operator's choice: the approval mode lets the judge
+      model answer. *)
+  Definition answered_by (judge_on : bool) (k : K) (rules : rules_state K)
+      (record : record_state P S) (fact : S -> S -> account_fact P)
+      (pr : principal P) (e : effect_kind) : answerer :=
+    match decide k rules record fact pr e with
+    | Run => No_question
+    | Ask =>
+        if needs_person rules record fact pr then Asks_person
+        else if judge_on then Asks_judge else Asks_person
+    end.
+
+  (** L18. The answerer never drops a question [decide] asks, nor adds one. *)
+  Theorem no_question_iff_run :
+    forall j k rules record fact pr e,
+      answered_by j k rules record fact pr e = No_question
+      <-> decide k rules record fact pr e = Run.
+  Proof.
+    intros j k rules record fact pr e. unfold answered_by.
+    destruct (decide k rules record fact pr e);
+      [split; reflexivity|].
+    destruct (needs_person rules record fact pr), j; split; discriminate.
+  Qed.
+
+  (** L18. A question asked in a session that holds a guest's words is
+      answered by a person, whatever the operator's mode. *)
+  Theorem a_guest_is_left_to_a_person :
+    forall j k rules ids fact pr e,
+      In Guest (standings fact pr ids) ->
+      decide k rules (Recorded ids) fact pr e = Ask ->
+      answered_by j k rules (Recorded ids) fact pr e = Asks_person.
+  Proof.
+    intros j k rules ids fact pr e Hg Ha. unfold answered_by. rewrite Ha.
+    destruct rules as [rs|]; simpl; [|reflexivity].
+    apply mem_standing_In in Hg. rewrite Hg. reflexivity.
+  Qed.
+
+  (** L18. The judge answers only where the operator lets it, the rows and
+      the record were read, and no guest wrote in the session. *)
+  Theorem the_judge_needs_readable_state :
+    forall j k rules record fact pr e,
+      answered_by j k rules record fact pr e = Asks_judge ->
+      j = true /\
+      exists rs ids, rules = Rules_read rs /\ record = Recorded ids /\
+        ~ In Guest (standings fact pr ids).
+  Proof.
+    intros j k rules record fact pr e H. unfold answered_by in H.
+    destruct (decide k rules record fact pr e); [discriminate H|].
+    destruct (needs_person rules record fact pr) eqn:En; [discriminate H|].
+    destruct j; [|discriminate H]. split; [reflexivity|].
+    destruct rules as [rs|], record as [ids|]; simpl in En; try discriminate En.
+    exists rs, ids. split; [reflexivity|]. split; [reflexivity|].
+    intro Hg. apply mem_standing_In in Hg. rewrite Hg in En. discriminate En.
+  Qed.
+
+  (** L18. A writer that enters after the question was put can only make the
+      answerer stricter. *)
+  Theorem more_writers_never_relax_the_answerer :
+    forall j k rules ids ids' fact pr e,
+      incl ids ids' ->
+      answerer_le (answered_by j k rules (Recorded ids) fact pr e)
+                  (answered_by j k rules (Recorded ids') fact pr e).
+  Proof.
+    intros j k rules ids ids' fact pr e Hi. unfold answered_by.
+    destruct (decide k rules (Recorded ids) fact pr e) eqn:Ed; [exact I|].
+    rewrite (more_writers_only_add_asks k rules ids ids' fact pr e Hi Ed).
+    destruct rules as [rs|]; simpl; [|exact I].
+    destruct (mem_standing (standings fact pr ids) Guest) eqn:Eg.
+    - apply mem_standing_In in Eg.
+      apply (standings_incl fact pr ids ids' Hi) in Eg.
+      apply mem_standing_In in Eg. rewrite Eg. exact I.
+    - destruct (mem_standing (standings fact pr ids') Guest), j; exact I.
+  Qed.
+
+  (** L18. More rows can only make the answerer stricter. *)
+  Theorem more_rows_never_relax_the_answerer :
+    forall j k rs rs' record fact pr e,
+      incl rs rs' ->
+      answerer_le (answered_by j k (Rules_read rs) record fact pr e)
+                  (answered_by j k (Rules_read rs') record fact pr e).
+  Proof.
+    intros j k rs rs' record fact pr e Hi. unfold answered_by.
+    destruct (decide k (Rules_read rs) record fact pr e) eqn:Ed; [exact I|].
+    rewrite (more_rows_only_add_asks k rs rs' record fact pr e Hi Ed).
+    assert (needs_person (Rules_read rs) record fact pr
+            = needs_person (Rules_read rs') record fact pr) as ->
+      by (destruct record; reflexivity).
+    destruct (needs_person (Rules_read rs') record fact pr), j; exact I.
   Qed.
 
   (** ** The session record *)

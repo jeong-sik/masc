@@ -34,3 +34,30 @@ val scalar : error:(operation:string -> detail:string -> 'e) ->
   on_cleanup:(operation:string -> detail:string -> unit) ->
   Sqlite3.db -> string -> (Sqlite3.Data.t, 'e) result
 (** Runs a query that must return exactly one row; returns its first column. Zero rows, a second row or a failure is an [Error]. *)
+val companions_absent : string -> (bool, string) result
+(** Whether the database file at this path has none of SQLite's journal, WAL and
+    shared-memory files beside it. *)
+
+(** What a store makes of a failed SQLite operation. *)
+module type Store_error = sig
+  type t
+
+  val sqlite : operation:string -> detail:string -> t
+end
+
+(** The statement helpers of a store that has one error for every failed
+    operation and says nothing about a failed finalize. The string after the
+    database names the operation in that error. *)
+module Statements (E : Store_error) : sig
+  val failure : Sqlite3.db -> string -> Sqlite3.Rc.t -> E.t
+  val exec : Sqlite3.db -> string -> string -> (unit, E.t) result
+
+  val with_statement :
+    Sqlite3.db -> string -> string -> (Sqlite3.stmt -> ('a, E.t) result) -> ('a, E.t) result
+
+  val bind : Sqlite3.db -> string -> Sqlite3.stmt -> Sqlite3.Data.t list -> (unit, E.t) result
+  val table_exists : Sqlite3.db -> string -> (bool, E.t) result
+
+  val int64_pragma : Sqlite3.db -> string -> (int64, E.t) result
+  (** The value of the pragma of this name. *)
+end

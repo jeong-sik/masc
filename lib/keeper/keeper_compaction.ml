@@ -631,83 +631,19 @@ let db_path ~keepers_dir ~keeper_id =
   Filename.concat keepers_dir (keeper_id ^ db_suffix)
 ;;
 
-let sqlite_err db operation rc =
-  Sqlite_error
-    { operation
-    ; detail = Printf.sprintf "%s: %s" (Sqlite3.Rc.to_string rc) (Sqlite3.errmsg db)
-    }
-;;
+module Sql = Keeper_sqlite_observation_io.Statements (struct
+    type t = store_error
 
-let exec_sql db operation sql =
-  match Sqlite3.exec db sql with
-  | rc when Sqlite3.Rc.is_success rc -> Ok ()
-  | rc -> Error (sqlite_err db operation rc)
-  | exception (Sqlite3.Error detail | Sqlite3.SqliteError detail) ->
-    Error (Sqlite_error { operation; detail })
-;;
-
-let with_stmt db operation sql f =
-  match Sqlite3.prepare db sql with
-  | exception (Sqlite3.Error detail | Sqlite3.SqliteError detail) ->
-    Error (Sqlite_error { operation; detail })
-  | stmt ->
-    Fun.protect
-      ~finally:(fun () ->
-        try ignore (Sqlite3.finalize stmt : Sqlite3.Rc.t) with
-        | Sqlite3.Error _ | Sqlite3.SqliteError _ -> ())
-      (fun () ->
-         try f stmt with
-         | Sqlite3.Error detail | Sqlite3.SqliteError detail ->
-           Error (Sqlite_error { operation; detail }))
-;;
-
-let bind_values db operation stmt values =
-  let rec loop idx = function
-    | [] -> Ok ()
-    | v :: rest ->
-      let rc = Sqlite3.bind stmt idx v in
-      if Sqlite3.Rc.is_success rc then loop (idx + 1) rest
-      else Error (sqlite_err db operation rc)
-  in
-  loop 1 values
-;;
-
-let table_exists db table_name =
-  with_stmt db "check_table"
-    "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?1 LIMIT 1"
-    (fun stmt ->
-       let* () = bind_values db "bind_table_name" stmt [ Sqlite3.Data.TEXT table_name ] in
-       let rc = Sqlite3.step stmt in
-       if rc = Sqlite3.Rc.ROW
-       then Ok true
-       else if rc = Sqlite3.Rc.DONE
-       then Ok false
-       else Error (sqlite_err db "check_table" rc))
-;;
-
-let read_user_version db =
-  with_stmt db "read_user_version" "PRAGMA user_version" (fun stmt ->
-    let rc = Sqlite3.step stmt in
-    if rc = Sqlite3.Rc.ROW
-    then Ok (Sqlite3.column_int64 stmt 0)
-    else Error (sqlite_err db "read_user_version" rc))
-;;
-
-let read_auto_vacuum db =
-  with_stmt db "read_auto_vacuum" "PRAGMA auto_vacuum" (fun stmt ->
-    let rc = Sqlite3.step stmt in
-    if rc = Sqlite3.Rc.ROW
-    then Ok (Sqlite3.column_int64 stmt 0)
-    else Error (sqlite_err db "read_auto_vacuum" rc))
-;;
+    let sqlite ~operation ~detail = Sqlite_error { operation; detail }
+  end)
 
 (* [`Absent] when the file holds no compaction tables yet. *)
 let schema_state db ~path =
-  let* present = table_exists db "compaction_epochs" in
+  let* present = Sql.table_exists db "compaction_epochs" in
   if not present
   then Ok `Absent
   else
-    let* found = read_user_version db in
+    let* found = Sql.int64_pragma db "user_version" in
     if Int64.equal found schema_version
     then Ok `Current
     else Error (Schema_not_current { path; found })
@@ -719,7 +655,7 @@ let create_schema_in_tx db ~path =
   | `Current -> Ok ()
   | `Absent ->
     let* () =
-      exec_sql
+      Sql.exec
         db
         "create_epochs"
         "CREATE TABLE compaction_epochs (\
@@ -732,13 +668,13 @@ let create_schema_in_tx db ~path =
     (* Each tool-list build reads the latest epoch of each frame; without the
        index, a frame with no epoch scans every epoch. *)
     let* () =
-      exec_sql
+      Sql.exec
         db
         "create_epochs_by_frame"
         "CREATE INDEX compaction_epochs_by_frame ON compaction_epochs (frame, epoch_id)"
     in
     let* () =
-      exec_sql
+      Sql.exec
         db
         "create_archived_atoms"
         "CREATE TABLE archived_atoms (\
@@ -749,7 +685,7 @@ let create_schema_in_tx db ~path =
          PRIMARY KEY (epoch_id, sequence_ord), \
          FOREIGN KEY(epoch_id) REFERENCES compaction_epochs(epoch_id))"
     in
-    exec_sql
+    Sql.exec
       db
       "set_user_version"
       (Printf.sprintf "PRAGMA user_version=%Ld;" schema_version)
@@ -759,9 +695,9 @@ let create_schema_in_tx db ~path =
 let sqlite_journal = Sqlite_file.Wal
 
 let init_schema db ~path =
-  let* () = exec_sql db "pragma_busy" "PRAGMA busy_timeout=5000;" in
-  let* () = exec_sql db "pragma_fk" "PRAGMA foreign_keys=ON;" in
-  let* () = exec_sql db "pragma_sync" "PRAGMA synchronous=NORMAL;" in
+  let* () = Sql.exec db "pragma_busy" "PRAGMA busy_timeout=5000;" in
+  let* () = Sql.exec db "pragma_fk" "PRAGMA foreign_keys=ON;" in
+  let* () = Sql.exec db "pragma_sync" "PRAGMA synchronous=NORMAL;" in
   let* state = schema_state db ~path in
   match state with
   | `Current -> Ok ()
@@ -770,42 +706,25 @@ let init_schema db ~path =
        persists INCREMENTAL (2) in the header, and journal_mode cannot change
        inside a transaction. The tables and the version are written under one
        write lock, so a second process never reads the tables at version 0. *)
-    let* () = exec_sql db "pragma_auto_vacuum" "PRAGMA auto_vacuum=INCREMENTAL;" in
+    let* () = Sql.exec db "pragma_auto_vacuum" "PRAGMA auto_vacuum=INCREMENTAL;" in
     let* () =
       Sqlite_file.set_journal db sqlite_journal
       |> Result.map_error (fun error ->
         Sqlite_error
           { operation = "pragma_wal"; detail = Sqlite_file.journal_error_to_string error })
     in
-    let* () = exec_sql db "begin_schema_tx" "BEGIN IMMEDIATE;" in
+    let* () = Sql.exec db "begin_schema_tx" "BEGIN IMMEDIATE;" in
     let rollback () =
-      ignore (exec_sql db "rollback_schema_tx" "ROLLBACK;" : (unit, store_error) result)
+      ignore (Sql.exec db "rollback_schema_tx" "ROLLBACK;" : (unit, store_error) result)
     in
     (match create_schema_in_tx db ~path with
-     | Ok () -> exec_sql db "commit_schema_tx" "COMMIT;"
+     | Ok () -> Sql.exec db "commit_schema_tx" "COMMIT;"
      | Error _ as err ->
        rollback ();
        err
      | exception exn ->
        rollback ();
        raise exn)
-;;
-
-let sqlite_companions_absent path =
-  let rec check = function
-    | [] -> Ok true
-    | suffix :: rest ->
-      (match Unix.lstat (path ^ suffix) with
-       | _ -> Ok false
-       | exception Unix.Unix_error (Unix.ENOENT, _, _) -> check rest
-       | exception Unix.Unix_error (code, fn, arg) ->
-         Error (Printf.sprintf "%s(%s): %s" fn arg (Unix.error_message code)))
-  in
-  check
-    [ Common.sqlite_journal_suffix
-    ; Common.sqlite_wal_suffix
-    ; Common.sqlite_shm_suffix
-    ]
 ;;
 
 let ensure_dir_result dir =
@@ -833,7 +752,7 @@ let existing_db_present path =
          ; detail = Printf.sprintf "%s(%s): %s" fn arg (Unix.error_message code)
          })
   | { Unix.st_size = 0; _ } ->
-    (match sqlite_companions_absent path with
+    (match Keeper_sqlite_observation_io.companions_absent path with
      | Ok true -> Ok false
      | Ok false ->
        Error
@@ -922,7 +841,7 @@ let encode_messages (msgs : Agent_core.Types.message list) =
 ;;
 
 let select_latest_anchor db ~operation =
-  with_stmt
+  Sql.with_statement
     db
     operation
     "SELECT anchor_json FROM compaction_epochs ORDER BY epoch_id DESC LIMIT 1"
@@ -935,7 +854,7 @@ let select_latest_anchor db ~operation =
          Ok (Some (anchor, String.length raw)))
        else if rc = Sqlite3.Rc.DONE
        then Ok None
-       else Error (sqlite_err db operation rc))
+       else Error (Sql.failure db operation rc))
 ;;
 
 let latest_anchor ~keepers_dir ~keeper_id =
@@ -953,13 +872,13 @@ type stats =
   }
 
 let query_count db ~op ~sql =
-  with_stmt db op sql (fun stmt ->
+  Sql.with_statement db op sql (fun stmt ->
     let rc = Sqlite3.step stmt in
     if rc = Sqlite3.Rc.ROW
     then Ok (Int64.to_int (Sqlite3.column_int64 stmt 0))
     else if rc = Sqlite3.Rc.DONE
     then Ok 0
-    else Error (sqlite_err db op rc))
+    else Error (Sql.failure db op rc))
 ;;
 
 let inspect_stats ~keepers_dir ~keeper_id =
@@ -1017,24 +936,24 @@ let maintain ~keepers_dir ~keeper_id ?(vacuum_pages = 64) () =
               try ignore (Sqlite3.db_close db : bool) with
               | Sqlite3.Error _ | Sqlite3.SqliteError _ -> ())
             (fun () ->
-               let* () = exec_sql db "pragma_busy" "PRAGMA busy_timeout=5000;" in
-               let* () = exec_sql db "pragma_sync" "PRAGMA synchronous=NORMAL;" in
+               let* () = Sql.exec db "pragma_busy" "PRAGMA busy_timeout=5000;" in
+               let* () = Sql.exec db "pragma_sync" "PRAGMA synchronous=NORMAL;" in
                let* state = schema_state db ~path in
                match state with
                | `Absent -> Ok ()
                | `Current ->
-                 let* () = exec_sql db "pragma_optimize" "PRAGMA optimize;" in
-                 let* auto_vacuum = read_auto_vacuum db in
+                 let* () = Sql.exec db "pragma_optimize" "PRAGMA optimize;" in
+                 let* auto_vacuum = Sql.int64_pragma db "auto_vacuum" in
                  let* () =
                    if Int64.equal auto_vacuum 2L
                    then
-                     exec_sql
+                     Sql.exec
                        db
                        "pragma_incremental_vacuum"
                        (Printf.sprintf "PRAGMA incremental_vacuum(%d);" vacuum_pages)
                    else Ok ()
                  in
-                 exec_sql db "pragma_wal_checkpoint" "PRAGMA wal_checkpoint(PASSIVE);"))))
+                 Sql.exec db "pragma_wal_checkpoint" "PRAGMA wal_checkpoint(PASSIVE);"))))
 ;;
 
 (* Stream-extract ONLY live blob/media references (plus any malformed refs so
@@ -1118,7 +1037,7 @@ let rec extract_blob_refs_from_json ~history_media ~seen ~acc_rev (json : Yojson
 ;;
 
 let stream_blob_refs_from_column db ~operation ~sql ~seen ~acc_rev =
-  with_stmt db operation sql (fun stmt ->
+  Sql.with_statement db operation sql (fun stmt ->
     let rec loop () =
       let rc = Sqlite3.step stmt in
       if rc = Sqlite3.Rc.ROW
@@ -1132,7 +1051,7 @@ let stream_blob_refs_from_column db ~operation ~sql ~seen ~acc_rev =
           Error (Corrupt_record { context = operation; detail }))
       else if rc = Sqlite3.Rc.DONE
       then Ok ()
-      else Error (sqlite_err db operation rc)
+      else Error (Sql.failure db operation rc)
     in
     loop ())
 ;;
@@ -1144,7 +1063,7 @@ let decode_live_blob_references_json path =
     | exception Unix.Unix_error (code, fn, arg) ->
       Error (Printf.sprintf "%s(%s): %s" fn arg (Unix.error_message code))
     | { Unix.st_size = 0; _ } ->
-      (match sqlite_companions_absent path with
+      (match Keeper_sqlite_observation_io.companions_absent path with
        | Ok true -> Ok None
        | Error reason -> Error reason
        | Ok false -> Error "empty compaction database with present sqlite companions")
@@ -1160,15 +1079,15 @@ let decode_live_blob_references_json path =
              | Sqlite3.Error _ | Sqlite3.SqliteError _ -> ())
            (fun () ->
               let res =
-                let* () = exec_sql db "begin_read_tx" "BEGIN DEFERRED;" in
+                let* () = Sql.exec db "begin_read_tx" "BEGIN DEFERRED;" in
                 let rollback () =
-                  ignore (exec_sql db "rollback_read_tx" "ROLLBACK;" : (unit, store_error) result)
+                  ignore (Sql.exec db "rollback_read_tx" "ROLLBACK;" : (unit, store_error) result)
                 in
                 let work () =
                   let* state = schema_state db ~path in
                   match state with
                   | `Absent ->
-                    let* () = exec_sql db "commit_read_tx" "COMMIT;" in
+                    let* () = Sql.exec db "commit_read_tx" "COMMIT;" in
                     Ok None
                   | `Current ->
                     let seen = Hashtbl.create 32 in
@@ -1191,7 +1110,7 @@ let decode_live_blob_references_json path =
                         ~seen
                         ~acc_rev
                     in
-                    let* () = exec_sql db "commit_read_tx" "COMMIT;" in
+                    let* () = Sql.exec db "commit_read_tx" "COMMIT;" in
                     (match List.rev !acc_rev with
                      | [] -> Ok None
                      | non_empty -> Ok (Some (`List non_empty)))
@@ -1215,7 +1134,7 @@ let insert_epoch_and_atoms_in_tx db ~frame ~trigger ~anchor ~(archived : archive
     else Sqlite3.Data.NULL
   in
   let* () =
-    with_stmt
+    Sql.with_statement
       db
       "insert_epoch"
       "INSERT INTO compaction_epochs \
@@ -1223,7 +1142,7 @@ let insert_epoch_and_atoms_in_tx db ~frame ~trigger ~anchor ~(archived : archive
        VALUES (?1, ?2, ?3, ?4, ?5)"
       (fun stmt ->
          let* () =
-           bind_values
+           Sql.bind
              db
              "bind_epoch"
              stmt
@@ -1237,9 +1156,9 @@ let insert_epoch_and_atoms_in_tx db ~frame ~trigger ~anchor ~(archived : archive
          let rc = Sqlite3.step stmt in
          if rc = Sqlite3.Rc.DONE
          then Ok ()
-         else Error (sqlite_err db "insert_epoch" rc))
+         else Error (Sql.failure db "insert_epoch" rc))
   in
-  with_stmt
+  Sql.with_statement
     db
     "insert_archived_atom"
     "INSERT INTO archived_atoms (epoch_id, sequence_ord, atom_json, messages_json) \
@@ -1249,7 +1168,7 @@ let insert_epoch_and_atoms_in_tx db ~frame ~trigger ~anchor ~(archived : archive
          | [] -> Ok ()
          | (atom : archived_atom) :: rest ->
            let* () =
-             bind_values
+             Sql.bind
                db
                "bind_archived_atom"
                stmt
@@ -1266,8 +1185,8 @@ let insert_epoch_and_atoms_in_tx db ~frame ~trigger ~anchor ~(archived : archive
              let rc = Sqlite3.reset stmt in
              if Sqlite3.Rc.is_success rc
              then insert_all (ord + 1) rest
-             else Error (sqlite_err db "reset_archived_atom" rc))
-           else Error (sqlite_err db "insert_archived_atom" rc)
+             else Error (Sql.failure db "reset_archived_atom" rc))
+           else Error (Sql.failure db "insert_archived_atom" rc)
        in
        insert_all 0 archived)
 ;;
@@ -1343,7 +1262,7 @@ let decode_archived_messages ~context raw =
    both kinds of list. The scan stops at the first one it finds. *)
 let latest_archived_person_request db =
   let operation = "latest_archived_person_request" in
-  with_stmt
+  Sql.with_statement
     db
     operation
     "SELECT messages_json FROM archived_atoms ORDER BY epoch_id DESC, sequence_ord DESC"
@@ -1360,7 +1279,7 @@ let latest_archived_person_request db =
            | None -> next ())
          else if rc = Sqlite3.Rc.DONE
          then Ok None
-         else Error (sqlite_err db operation rc)
+         else Error (Sql.failure db operation rc)
        in
        next ())
 ;;
@@ -1371,14 +1290,14 @@ let latest_archived_person_request db =
    or never held. *)
 let latest_coverage_in_frame db ~frame =
   let operation = "latest_coverage_in_frame" in
-  with_stmt
+  Sql.with_statement
     db
     operation
     "SELECT anchor_json FROM compaction_epochs WHERE frame = ?1 \
      ORDER BY epoch_id DESC LIMIT 1"
     (fun stmt ->
        let* () =
-         bind_values
+         Sql.bind
            db
            "bind_frame"
            stmt
@@ -1393,7 +1312,7 @@ let latest_coverage_in_frame db ~frame =
          Ok (Some anchor.coverage))
        else if rc = Sqlite3.Rc.DONE
        then Ok None
-       else Error (sqlite_err db operation rc))
+       else Error (Sql.failure db operation rc))
 ;;
 
 let latest_coverages db =
@@ -1511,9 +1430,9 @@ let compact_evicted_messages
     let transact () =
       with_db ~create:true ~keepers_dir ~keeper_id (fun db ->
         let effective_redact = resolve_redact ?redact ~keepers_dir ~keeper_id () in
-        let* () = exec_sql db "begin_tx" "BEGIN IMMEDIATE;" in
+        let* () = Sql.exec db "begin_tx" "BEGIN IMMEDIATE;" in
         let rollback () =
-          ignore (exec_sql db "rollback_tx" "ROLLBACK;" : (unit, store_error) result)
+          ignore (Sql.exec db "rollback_tx" "ROLLBACK;" : (unit, store_error) result)
         in
         let work () =
           let* folded =
@@ -1528,11 +1447,11 @@ let compact_evicted_messages
           in
           match folded with
           | None ->
-            let* () = exec_sql db "commit_noop_tx" "COMMIT;" in
+            let* () = Sql.exec db "commit_noop_tx" "COMMIT;" in
             Ok None
           | Some (anchor, archived) ->
             let* () = insert_epoch_and_atoms_in_tx db ~frame ~trigger ~anchor ~archived in
-            let* () = exec_sql db "commit_tx" "COMMIT;" in
+            let* () = Sql.exec db "commit_tx" "COMMIT;" in
             Atomic.set publication (Publication.Saved anchor);
             Ok (Some anchor)
         in
@@ -1598,8 +1517,8 @@ let prepare_evicted_anchor
     let* folded =
       with_db ~create:true ~keepers_dir ~keeper_id (fun db ->
         let effective_redact = resolve_redact ?redact ~keepers_dir ~keeper_id () in
-        let* () = exec_sql db "begin_read_tx" "BEGIN;" in
-        let end_read () = exec_sql db "end_read_tx" "ROLLBACK;" in
+        let* () = Sql.exec db "begin_read_tx" "BEGIN;" in
+        let end_read () = Sql.exec db "end_read_tx" "ROLLBACK;" in
         match
           fold_evicted_in_tx
             db

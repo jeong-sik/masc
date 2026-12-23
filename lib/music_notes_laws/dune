@@ -1,0 +1,10 @@
+(include_subdirs no)
+
+;; Pure Rocq-extracted rules for the notes of a song: which begin, are let go of
+;; and end when a MIDI message comes
+;; (proofs/music_notes/MusicNotesLaws.v).
+
+(library
+ (name masc_music_notes_laws)
+ (public_name masc.music_notes_laws)
+ (wrapped false))

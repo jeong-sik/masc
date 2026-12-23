@@ -3,13 +3,10 @@ module S = Mcp_protocol.Mcp_types
 open Result.Syntax
 type t = (string, int) Hashtbl.t
 let create () = Hashtbl.create 2
-let exact names = function
-  | `Assoc fields when List.sort String.compare (List.map fst fields) = List.sort String.compare names -> Ok fields
-  | _ -> Error "invalid machine input history fields"
 let nonnegative fields name = match List.assoc name fields with
   | `Int count when count >= 0 -> Ok count | _ -> Error ("invalid history " ^ name)
 let descriptor json =
-  let* fields = exact ["incarnation";"entry_count"] json in
+  let* fields = Json_decode_fields.object_fields ~context:"machine input history" ~required:["incarnation";"entry_count"] json in
   let* incarnation = match List.assoc "incarnation" fields with
     | `String name when name <> "" -> Ok name | _ -> Error "invalid history incarnation" in
   let* count = nonnegative fields "entry_count" in
@@ -34,7 +31,8 @@ let retain t ~store ~instance_id ~max_response_bytes ~call (output : output) =
               "before",`Int before;"max_bytes",`Int max_bytes]) in
             let* fields = if result.is_error = Some true then Error (Agent_core.Mcp.text_of_tool_result result)
               else match result.structured_content with
-                | Some json -> exact ["incarnation";"entry_count";"before";"next_before";"entries"] json
+                | Some json -> Json_decode_fields.object_fields ~context:"machine history page"
+                    ~required:["incarnation";"entry_count";"before";"next_before";"entries"] json
                 | None -> Error "machine history page omitted structuredContent" in
             let* () = if List.assoc "incarnation" fields = `String incarnation
               && List.assoc "entry_count" fields = `Int count

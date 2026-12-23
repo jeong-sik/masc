@@ -1,8 +1,5 @@
 (** Filesystem runtime handlers for descriptor-backed Read/Edit/Write tools. *)
 
-val valid_fs_write_mode_strings : string list
-(** The canonical enum the Write/Edit tool schema lists by hand. Exported so
-    test_enum_mirror_sync can compare the schema's [enum] array against it. *)
 val resolve_read_file_cwd :
   config:Workspace.config ->
   meta:Keeper_meta_contract.keeper_meta ->

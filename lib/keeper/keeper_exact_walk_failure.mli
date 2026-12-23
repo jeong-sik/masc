@@ -52,7 +52,6 @@ val input_capacity_only : t -> bool
     it grants no partition, consumption or unread-message authority. *)
 
 val of_cause : Agent_core.Exact_output.execution_error_cause -> t
-val of_disposition : Agent_core.Exact_output.candidate_rejection_disposition -> t
 
 (** Closed immutable source observations. Projected from real typed host
     causes, never from diagnostic text or worker decisions. *)

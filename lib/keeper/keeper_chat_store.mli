@@ -814,8 +814,6 @@ val load_captured_with_source_result :
 (** Strict captured rows with the identity of the file they came from. The
     source is absent only when the file was missing. *)
 val captured_row_message : captured_row -> chat_message
-val captured_row_same_source : captured_row -> captured_row -> bool
-(** Exact original row bytes, independent of later redaction changes. *)
 val captured_row_to_json : captured_row -> Yojson.Safe.t
 val captured_row_of_json : Yojson.Safe.t -> (captured_row, string) result
 

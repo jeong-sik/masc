@@ -430,7 +430,7 @@ let a_discord_question_names_who_may_answer () =
           | Error e -> fail_with "round trip failed" e
           | Ok (Asked restored) ->
               Alcotest.(check bool) "the origin survives the log" true
-                (Option.equal Discord_ask_origin.equal (Some origin) restored.discord_origin)
+                (restored.discord_origin = Some origin)
           | Ok _ -> Alcotest.fail "round trip changed the event kind"))
     [ Discord_ask_origin.Triggered_by "100001"; Discord_ask_origin.Not_triggered ];
   List.iter

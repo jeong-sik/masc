@@ -37,9 +37,6 @@ val measure_facts_budget :
 (** The Librarian prompt shows this measurement and the commit evaluates it, so
     the two cannot disagree about one set of facts and source lines. *)
 
-val facts_budget_fits : facts_budget -> bool
-(** Whether [total_bytes] fits [maximum_bytes]. *)
-
 (** Multiplier applied to [maximum_bytes] to compute the emergency hard
     backstop enforced ONLY when the Librarian molt receiver is uninstalled or
     in [Stopped _] state ([4], i.e. 2 MiB for the default 512 KiB soft

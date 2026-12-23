@@ -121,7 +121,6 @@ val recovery_fields : Librarian_store.recovery -> (string * Yojson.Safe.t) list
 val class_of_memory_write_error_kind : memory_write_error_kind -> Tool_result.tool_failure_class
 val memory_write_failure_effect : memory_write_error_kind -> Tool_result.failure_effect_disposition * string
 val memory_write_rejection_fields : memory_write_error_kind -> (string * Yojson.Safe.t) list
-val memory_write_error_effect_disposition : memory_write_error_kind -> Tool_result.failure_effect_disposition
 val validate_memory_write_args : Yojson.Safe.t -> memory_write_validation
 val memory_write_basis_receipt : Keeper_memory_os_types.basis -> Yojson.Safe.t
 val memory_retract_error_kind_to_string : memory_retract_error_kind -> string

@@ -157,7 +157,6 @@ let tail_order_of_fields fields =
       Error "keeper_status argument \"tail_order\" must be a string"
 
 let tail_order_to_string = Keeper_status_options_defaults.tail_order_to_string
-let valid_tail_order_strings = Keeper_status_options_defaults.valid_tail_order_strings
 
 let status_options_of_fields fields =
   let open Result.Syntax in

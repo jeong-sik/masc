@@ -129,7 +129,7 @@ let test_capacity_only_keeps_all_non_capacity_visits () =
      Provider_response_refused {http_status=503;refusal=Network_error;retry_after_s=None};
      Provider_response_refused {http_status=400;refusal=Refusal_body_not_received;retry_after_s=None}];
   List.iter (fun disposition ->
-    let local = S.of_disposition disposition in
+    let local = S.of_local_rejection (S.local_rejection disposition) in
     Alcotest.(check bool) "a local non-execution does not invent an executed failure" false
       local.S.non_capacity_execution_failure;
     Alcotest.(check bool) "neutral admission preserves the capacity-only observation" true

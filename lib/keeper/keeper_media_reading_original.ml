@@ -304,7 +304,6 @@ let original_subject original = original.source.subject
 let declaration original = original.declaration
 let launch original = original.launch
 let arguments original = object_ ["uri", `String original.source.uri]
-let data_uri original = original.source.uri
 let origin original = origin_of_context original.causal_context
 let causal_context original = original.causal_context
 let task_id original = original.task_id

@@ -17,6 +17,24 @@ let require label = function Ok value -> value | Error _ -> fail (label ^ " fail
 let operation_id = Keeper_chat_operation.Operation_id.of_string "native-context-operation"
   |> require "operation ID"
 
+(* Three closed turns. A turn that reads the end of them holds the last one,
+   from message 4 on. *)
+let closed_history = Closed_turns_fixture.exchanges ~session_id 3
+let tail_first_message = 4
+
+let read_history_end ~session_dir =
+  Closed_turns_fixture.save ~keeper_name ~session_dir ~session_id closed_history [2; 4; 6];
+  match Keeper_turn_history.load ~keeper_name ~session_dir ~session_id ~from:tail_first_message with
+  | Ok (Keeper_turn_history.Tail _ as history) ->
+    check int "the turn holds its history from the last closed turn on" tail_first_message
+      (Keeper_turn_history.first_message history);
+    history
+  | Ok (Keeper_turn_history.Full _) -> fail "the turn read its whole history"
+  | Error error -> fail (Keeper_checkpoint_store.checkpoint_load_error_to_string error)
+
+let texts messages = List.map (fun (message : Agent_core.Types.message) ->
+  Llm_provider.Types.text_of_content message.content) messages
+
 let tool_reply =
   {|{"id":"context-tool","model":"native-context-model","choices":[{"index":0,"message":{"role":"assistant","content":null,"tool_calls":[{"id":"context-call","type":"function","function":{"name":"update_context","arguments":"{}"}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}|}
 let final_reply =
@@ -66,7 +84,7 @@ let run_phase ~child root =
       {base_path=root; keeper_name; operation_id;
        execution_digest=operation.execution_digest; session_dir; session_id} in
     let admission = Native.load ~binding |> require "load native admission" in
-    let context, checkpoint, input = match child, admission with
+    let context, history, input = match child, admission with
       | true, Native.No_pending ->
         let context = Agent_core.Context.create () in
         let scope = Keeper_execution_scope_id.direct_operation operation_id in
@@ -74,10 +92,18 @@ let run_phase ~child root =
             (Keeper_repetition_snapshot.Fresh scope) |> require "direct scope" in
         Keeper_repetition_scope.save context frame;
         Agent_core.Context.set context "before-restart" (`String "retained");
-        context, None, Native.New_input {blocks=[Agent_core.Types.Text goal]; metadata=[]}
+        context, read_history_end ~session_dir,
+        Native.New_input {blocks=[Agent_core.Types.Text goal]; metadata=[]}
       | false, Native.Resume resumed ->
         (* The production restore point precedes all closures below. *)
-        Native.restored_context resumed, Some (Native.checkpoint resumed), Native.input resumed
+        check (list string) "the restarted call holds the whole history its turn read the end of"
+          (texts closed_history @ [goal])
+          (texts (Native.initial_messages resumed)
+           @ (match Native.input resumed with
+              | Native.New_input {blocks; metadata=_} -> [Llm_provider.Types.text_of_content blocks]
+              | Native.Continue_from_checkpoint -> fail "the call began with an input"));
+        Native.restored_context resumed, Keeper_turn_history.Full (Native.checkpoint resumed),
+        Native.input resumed
       | true, (Native.Resume _ | Native.Terminal_pending _)
       | false, (Native.No_pending | Native.Terminal_pending _) ->
         fail "expected a fresh child scope and an Active parent continuation" in
@@ -108,8 +134,9 @@ let run_phase ~child root =
     let config = {config with context=Some context; hooks=Some hooks;
       context_injector=Some context_injector; checkpoint_sink=Some checkpoint_sink} in
     let agent_ref = ref None in
-    let prepared = Native.prepare ~binding ~runtime_id ~config
-        ~agent_core_checkpoint:checkpoint ~input ~agent_ref () |> require "prepare native call" in
+    let prepared = Native.prepare ~binding ~front:(Keeper_turn_history.front ~session_dir history)
+        ~runtime_id ~config ~agent_core_checkpoint:(Some (Keeper_turn_history.checkpoint history))
+        ~input ~agent_ref () |> require "prepare native call" in
     let config = Native.config prepared in
     let checkpoint = Native.prepared_checkpoint prepared in
     let result = match Native.prepared_input prepared with
@@ -254,7 +281,7 @@ let test_native_input_checkpoint_order ?(fail_before_canonical=false) ~uncertain
       session_id=Some session_id} in
     let dispatch checkpoint blocks =
       let agent_ref = ref None in
-      let prepared = Native.prepare ~binding ~runtime_id ~config
+      let prepared = Native.prepare ~binding ~front:Keeper_turn_history.starts_whole ~runtime_id ~config
           ~agent_core_checkpoint:checkpoint ~input:(Native.New_input {blocks;metadata=[]})
           ~agent_ref () |> (function Ok prepared -> prepared
             | Error detail -> failf "prepare owned input call failed: %s" detail) in
@@ -294,7 +321,7 @@ let test_native_input_checkpoint_order ?(fail_before_canonical=false) ~uncertain
     check bool "durable input owner agrees with native receipt" true
       (owned_input.pending_input = (retained_pending ()).pending_input);
     if uncertain_consume then (
-      let stale = Native.prepare ~binding ~runtime_id ~config
+      let stale = Native.prepare ~binding ~front:Keeper_turn_history.starts_whole ~runtime_id ~config
           ~agent_core_checkpoint:(Some checkpoint)
           ~input:(Native.New_input {blocks=[Agent_core.Types.Text "stale retry"];metadata=[]})
           ~agent_ref:(ref None) () in
@@ -328,7 +355,10 @@ let test_native_input_checkpoint_order ?(fail_before_canonical=false) ~uncertain
   | Owner.Operation_failed {detail;_} -> fail detail
   | Owner.Operation_deferred -> fail "input checkpoint observation deferred"
 
-let test_retired_input_history_cut () =
+(* What the turn holds when it starts: no history, or the end of one. *)
+type turn_start = No_history | History_end
+
+let test_retired_input_history_cut turn_start () =
   let root=Filename.temp_dir "keeper-native-cut-" "" in
   Fun.protect ~finally:(fun () -> Eio_main.run (fun env ->
     Eio.Path.rmtree ~missing_ok:true Eio.Path.(env#fs / root))) @@ fun () ->
@@ -351,6 +381,12 @@ let test_retired_input_history_cut () =
   Keeper_meta_store.replace_snapshot workspace meta |> require "persist meta";
   let session_dir=Filename.concat (Keeper_fs.session_store_path workspace) session_id in
   Fs_compat.mkdir_p session_dir;
+  let before, front, agent_core_checkpoint = match turn_start with
+    | No_history -> [], Keeper_turn_history.starts_whole, None
+    | History_end ->
+      let history = read_history_end ~session_dir in
+      closed_history, Keeper_turn_history.front ~session_dir history,
+      Some (Keeper_turn_history.checkpoint history) in
   let provider_calls=ref 0 in
   let server=Exact_output_fixture.start_server ~sw ~net:env#net ~clock:env#clock
       (Exact_output_fixture.Reply_with (fun _ _ -> incr provider_calls; `OK,final_reply)) in
@@ -374,22 +410,24 @@ let test_retired_input_history_cut () =
             |> require "active native call" with
           | Keeper_native_call.Active call -> call
           | No_native_call | Terminal_unacknowledged _ -> fail "publication requires Active call" in
+        let history = Keeper_turn_history.on_front front checkpoint in
         let producer=Keeper_input_checkpoint_producer.prepare ~base_path:root ~keeper_name
-            ~session_dir ~trace_id:meta.runtime.trace_id ~source:(Some (Masc.Keeper_turn_history.Full checkpoint))
+            ~session_dir ~trace_id:meta.runtime.trace_id ~source:(Some history)
           |> require "input producer" in
         Keeper_input_checkpoint_producer.publish_direct producer ~operation_id
-          ~execution_digest:operation.execution_digest ~call_id:call.call_id ~observed:call.checkpoint checkpoint
+          ~execution_digest:operation.execution_digest ~call_id:call.call_id ~observed:call.checkpoint history
           |> require "publish observed input history" |> ignore);
       Ok () in
     let config=Runtime_agent.default_config ~media_store:(Agent_core.History.Memory_store.create ()) ~name:keeper_name ~provider_cfg
         ~system_prompt:"Complete the response." ~tools:[] in
     let config={config with context=Some context;session_id=Some session_id;checkpoint_sink=Some sink} in
     let agent_ref=ref None in
-    let prepared=Native.prepare ~binding ~runtime_id ~config ~agent_core_checkpoint:None
+    let prepared=Native.prepare ~binding ~front ~runtime_id ~config ~agent_core_checkpoint
         ~input:(Native.New_input {blocks=[Agent_core.Types.Text goal];metadata=[]}) ~agent_ref ()
       |> require "first native preparation" in
     Runtime_agent.run_blocks ~sw:turn_sw ~net:env#net ~config:(Native.config prepared)
-      ~agent_ref ~execution_capture:(Runtime_agent.execution_capture (Native.config prepared)) [Agent_core.Types.Text goal]
+      ~agent_ref ?agent_core_checkpoint:(Native.prepared_checkpoint prepared)
+      ~execution_capture:(Runtime_agent.execution_capture (Native.config prepared)) [Agent_core.Types.Text goal]
       |> Result.map_error Runtime_agent.run_failure_error |> require "first provider dispatch" |> ignore;
     publish_input:=false;
     let previous=match Registry.direct_native_call ~base_path:root ~keeper_name ~operation_id
@@ -398,26 +436,35 @@ let test_retired_input_history_cut () =
       | No_native_call | Active _
       | Terminal_unacknowledged (_, {Agent_core.Agent.recovery=Operator_repair_required Effect_outcome_unknown;_}) ->
         fail "first call did not retire" in
-    let source=Keeper_checkpoint_store.load_retained_exact_snapshot ~session_dir ~reference:previous.checkpoint
-      |> require "retired source" in
-    let original=Keeper_checkpoint_store.exact_snapshot_checkpoint source in
-    let cut={original with messages=List.take (List.length original.messages-1) original.messages} in
+    check bool "the call names its seed on the whole history" true
+      (match previous.api with
+       | Keeper_native_call.New_input {seed_message_count} -> seed_message_count = List.length before
+       | Keeper_native_call.Continue_from_checkpoint -> false);
+    let retained reference = Keeper_checkpoint_store.load_retained_exact_snapshot ~session_dir ~reference
+      |> require "retained checkpoint" |> Keeper_checkpoint_store.exact_snapshot_checkpoint in
+    check (list string) "the call's seed is retained whole" (texts before @ [goal])
+      (texts (retained previous.seed_checkpoint).messages);
+    let original=retained previous.checkpoint in
+    check (list string) "the call's checkpoint is retained whole" (texts before @ [goal; "context saved"])
+      (texts original.messages);
+    let whole_cut={original with messages=List.take (List.length original.messages-1) original.messages} in
+    let cut={whole_cut with messages=Keeper_turn_history.from_front front whole_cut.messages |> Option.get} in
     let config={config with context=Some cut.context} in
-    let prepare ?retired_history_cut candidate=Native.prepare ~binding ~runtime_id ~config
+    let prepare ?retired_history_cut candidate=Native.prepare ~binding ~front ~runtime_id ~config
         ~agent_core_checkpoint:(Some candidate) ~input:Native.Continue_from_checkpoint
         ~agent_ref:(ref None) ?retired_history_cut () in
     check bool "ordinary input owner refuses unproven history cut" true (Result.is_error (prepare cut));
     check bool "cut cannot replace earlier messages" true
-      (Result.is_error (Native.authorize_incomplete_response_cut ~binding
+      (Result.is_error (Native.authorize_incomplete_response_cut ~binding ~front
          ~checkpoint:{cut with messages=[]} ()));
-    let proof=Native.authorize_incomplete_response_cut ~binding ~checkpoint:cut ()
+    let proof=Native.authorize_incomplete_response_cut ~binding ~front ~checkpoint:cut ()
       |> require "authorize exact response cut" in
     check bool "authorized proof cannot be reused for edited candidate" true
       (Result.is_error (prepare ~retired_history_cut:proof {cut with model="changed-model"}));
-    let expected=Keeper_checkpoint_store.exact_snapshot_of_value ~expected_session_id:meta.runtime.trace_id cut
+    let expected=Keeper_checkpoint_store.exact_snapshot_of_value ~expected_session_id:meta.runtime.trace_id whole_cut
       |> require "cut reference" |> Keeper_checkpoint_store.exact_snapshot_reference in
     let agent_ref=ref None in
-    let prepared=Native.prepare ~binding ~runtime_id ~config ~agent_core_checkpoint:(Some cut)
+    let prepared=Native.prepare ~binding ~front ~runtime_id ~config ~agent_core_checkpoint:(Some cut)
         ~input:Native.Continue_from_checkpoint ~agent_ref ~retired_history_cut:proof ()
       |> require "verified cut preparation" in
     Runtime_agent.continue_from_checkpoint ~sw:turn_sw ~net:env#net ~config:(Native.config prepared)
@@ -505,7 +552,10 @@ let test_a_decoded_seed_keeps_the_cut () =
 let () = match Array.to_list Sys.argv with
   | [_; "--native-context-child"; root] -> run_phase ~child:true root
   | _ -> run "native shared context restart"
-      ["context ownership", [test_case "exact retired response cut advances input authority" `Quick test_retired_input_history_cut;
+      ["context ownership", [test_case "exact retired response cut advances input authority" `Quick
+         (test_retired_input_history_cut No_history);
+       test_case "a turn that holds its history's end retains and cuts the whole one" `Quick
+         (test_retired_input_history_cut History_end);
        test_case "a decoded seed keeps the cut" `Quick test_a_decoded_seed_keeps_the_cut;
        test_case "resumed tool and hook changes reach durable checkpoint"
         `Quick test_active_context_restart;

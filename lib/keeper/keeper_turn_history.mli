@@ -58,6 +58,21 @@ val front : session_dir:string -> t -> front
 (** {!first_message} of the history the front was taken from. *)
 val front_first_message : front -> int
 
+(** A checkpoint whose messages are a list from the front on, as the history
+    it is: the front's own history with that checkpoint
+    ({!with_checkpoint}), so a tail's keeps the base and the read proof its
+    reference is made from. [starts_whole] gives [Full]. *)
+val on_front : front -> Agent_core.Checkpoint.t -> t
+
+(** The part of a whole list from the front on: what the turn holds of a
+    checkpoint retained from it. For a tail's front the list must go on from
+    the messages the tail's read returned, and those come back as the very
+    values that were read, which the read proof covers
+    ({!exact_snapshot}). [None] when it does not: the list is not of the
+    history the front is in. A front at message 0 gives the list as it is. *)
+val from_front :
+  front -> Agent_core.Types.message list -> Agent_core.Types.message list option
+
 (** The whole history's list for [messages], a list from the front on: the
     stored messages before the base, read with
     {!Keeper_checkpoint_store.load_agent_core_before_base}, then [messages].
@@ -98,6 +113,15 @@ val stored_and_after :
 (** [t] with [checkpoint] in place of its checkpoint. A tail keeps its base,
     so [checkpoint]'s messages are again the ones after it. *)
 val with_checkpoint : t -> Agent_core.Checkpoint.t -> t
+
+(** A list from {!first_message} on, as a list from message 0. [whole] is a
+    checkpoint of the whole history [t] is of, and the messages before the
+    first come from it. *)
+val from_message_zero :
+  t ->
+  whole:Agent_core.Checkpoint.t ->
+  Agent_core.Types.message list ->
+  Agent_core.Types.message list
 
 (** [t] as a save stored [stored] with the plan's [written] proof
     ({!Keeper_checkpoint_store.Saved}). A tail keeps its base, and its proof

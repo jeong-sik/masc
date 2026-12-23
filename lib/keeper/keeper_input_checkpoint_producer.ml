@@ -125,8 +125,8 @@ let publish_autonomous t history =
     |> Result.map_error (fun error -> Owner_failed error) in
   Ok {t with writer;allow_turn_reset=false}
 
-let publish_direct t ~operation_id ~execution_digest ~call_id ~observed checkpoint =
-  let* checkpoint = retain t (Keeper_turn_history.Full checkpoint) in
+let publish_direct t ~operation_id ~execution_digest ~call_id ~observed history =
+  let* checkpoint = retain t history in
   let* writer = Registry.advance_direct_input_checkpoint ~allow_turn_reset:t.allow_turn_reset
     ~base_path:t.base_path ~keeper_name:t.keeper_name ~writer:t.writer
     ~operation_id ~execution_digest ~call_id ~observed ~checkpoint

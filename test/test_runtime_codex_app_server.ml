@@ -5092,23 +5092,15 @@ let test_a_production_turn_reads_the_end_of_its_history ~cut_off () =
   let trace_id = "production-history-tail" in
   let keeper_name = "codex-production-fixture" in
   let turn_ends = [ 100; 240; 260 ] in
-  let message ?(metadata = []) role block : Types.message =
-    { origin = Types.Conversation; role; content = [ block ]; name = None; tool_call_id = None
-    ; metadata }
-  in
   let history =
-    List.init 260 (fun index ->
-      let exchange = (index / 2) + 1 in
-      if index mod 2 = 0
-      then
-        message Types.User (Types.Text (Printf.sprintf "saved question %d" exchange))
-          ~metadata:
-            [ Keeper_turn_ref_metadata.canonical_key, `String (Printf.sprintf "%s#%d" trace_id exchange) ]
-      else if cut_off && index = 259
-      then
-        message Types.Assistant
-          (Types.ToolUse { id = "cut-off"; name = "keeper_tool_search"; input = `Assoc [] })
-      else message Types.Assistant (Types.Text (Printf.sprintf "saved answer %d" exchange)))
+    let cut_call : Types.message =
+      { origin = Types.Conversation; role = Types.Assistant; name = None; tool_call_id = None
+      ; content =
+          [ Types.ToolUse { id = "cut-off"; name = "keeper_tool_search"; input = `Assoc [] } ]
+      ; metadata = [] }
+    in
+    let exchanges = Closed_turns_fixture.exchanges ~session_id:trace_id 130 in
+    if cut_off then List.take 259 exchanges @ [ cut_call ] else exchanges
   in
   let last_request_from ~runtime_id front =
     let openings = Window.openings history in

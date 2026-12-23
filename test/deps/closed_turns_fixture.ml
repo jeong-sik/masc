@@ -1,3 +1,26 @@
+let exchanges ~session_id count =
+  let message ~metadata role text : Agent_core.Types.message =
+    { origin = Agent_core.Types.Conversation
+    ; role
+    ; content = [ Agent_core.Types.Text text ]
+    ; name = None
+    ; tool_call_id = None
+    ; metadata
+    }
+  in
+  List.init count succ
+  |> List.concat_map (fun turn ->
+    [ message
+        Agent_core.Types.User
+        (Printf.sprintf "saved question %d" turn)
+        ~metadata:
+          [ ( Masc.Keeper_turn_ref_metadata.canonical_key
+            , `String (Printf.sprintf "%s#%d" session_id turn) )
+          ]
+    ; message Agent_core.Types.Assistant (Printf.sprintf "saved answer %d" turn) ~metadata:[]
+    ])
+;;
+
 let checkpoint ~keeper_name ~session_id ~turn_count messages : Agent_core.Checkpoint.t =
   { provider_binding = None
   ; version = Agent_core.Checkpoint.checkpoint_version

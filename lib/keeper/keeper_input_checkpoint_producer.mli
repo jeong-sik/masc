@@ -41,8 +41,9 @@ val publish_autonomous : t -> Keeper_turn_history.t -> (t, error) result
     wait's reference. A tail is retained as the whole history it continues. *)
 val publish_direct : t -> operation_id:Keeper_chat_operation.Operation_id.t ->
   execution_digest:string -> call_id:string -> observed:Keeper_checkpoint_ref.t ->
-  Agent_core.Checkpoint.t -> (t * Keeper_checkpoint_ref.t, error) result
-(** Retain exact bytes durably, then publish with the captured Owner witness.
+  Keeper_turn_history.t -> (t * Keeper_checkpoint_ref.t, error) result
+(** Retain [history]'s checkpoint durably, a tail as the whole history it
+    continues, then publish with the captured Owner witness.
     An installation whose durability is unknown remains an error carrying the
     installation; neither uncertain retention nor uncertain Owner commit permits
     replay.

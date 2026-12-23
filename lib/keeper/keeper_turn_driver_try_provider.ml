@@ -3027,8 +3027,8 @@ let bounded_model_input_projection
     (* The images of turns that ended go as handles when the turn offers the
        reader they name and this request's runtime takes its images as pixels
        (RFC-tool-results-age-out-of-context, #48999). A runtime that does not
-       leaves them to the request's media projection, as before. Asked of the
-       whole history: the carried range needs no more media kinds than it. *)
+       leaves them to the request's media projection, as before. Asked of
+       every message the turn holds: the carried range is among them. *)
     let images =
       match ctx.image_reader, ctx.input_runtime with
       | Keeper_model_input_image_handle.Image_reader_offered, Some runtime ->
@@ -4550,7 +4550,7 @@ let run_try_provider_attempt ?continuation_checkpoint ~(state : attempt_state) (
                | Ok (execution, config) -> Ok (config, checkpoint, input), Some (Ok execution)
                | Error detail -> Error (Agent_core.Error.Internal detail), Some (Error detail))
             | Some binding, _ ->
-              (Native.prepare ~binding ~runtime_id:ctx.runtime_id ~config
+              (Native.prepare ~binding ~front:ctx.history_front ~runtime_id:ctx.runtime_id ~config
                 ~agent_core_checkpoint:checkpoint ~input ~agent_ref:attempt_agent_ref
                 ?retired_history_cut:ctx.native_retired_history_cut ()
               |> Result.map (fun prepared ->
@@ -5338,7 +5338,8 @@ let run_try_provider_with_truncation_recovery
       | None -> Ok None
       | Some binding ->
         Keeper_direct_native_continuation.authorize_incomplete_response_cut
-          ~binding ~checkpoint:continuation_checkpoint () |> Result.map Option.some in
+          ~binding ~front:ctx.history_front ~checkpoint:continuation_checkpoint ()
+        |> Result.map Option.some in
     (match cut with
      | Error detail -> Error (Agent_core.Error.Internal detail), checkpoint_after, success_sample
      | Ok native_retired_history_cut ->

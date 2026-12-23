@@ -155,163 +155,7 @@ let has_get_health cmds =
   List.exists
     (function
       | Cmd.Http_get { req = Cmd.Get_health; _ } -> true
-      | Cmd.Http_get
-          {
-            req =
-              ( Cmd.Get_auth_whoami
-              | Cmd.Get_auth_provider_accounts _
-              | Cmd.Get_auth_integrations _
-              | Cmd.Get_auth_keepers
-              | Cmd.Get_auth_keeper_conversation _
-              | Cmd.Get_dashboard_shell
-              | Cmd.Get_keepers_roster
-              | Cmd.Get_keeper_row _
-              | Cmd.Get_keeper_turns
-              | Cmd.Get_keeper_turn_records _
-              | Cmd.Get_chat_history _
-              | Cmd.Get_chat_queue _
-              | Cmd.Get_chat_status _
-              | Cmd.Get_chat_operation_events _
-              | Cmd.Get_planning
-              | Cmd.Get_verifications _
-              | Cmd.Get_schedules _
-              | Cmd.Get_schedule_page _
-              | Cmd.Get_schedule_history _
-              | Cmd.Get_asks _
-              | Cmd.Get_tool_approvals
-              | Cmd.Get_gate_pending
-              | Cmd.Get_shop_receipts _
-              | Cmd.Get_memory_scene _ | Cmd.Get_memory_scene_image _
-              | Cmd.Get_machine_screen _
-              | Cmd.Get_keeper_items _
-              | Cmd.Get_candle_ledger _
-              | Cmd.Get_board_feed _
-              | Cmd.Get_board_hearths
-              | Cmd.Get_board_thread _
-              | Cmd.Get_wiki_index
-              | Cmd.Get_wiki_page _
-              | Cmd.Get_wiki_log _
-              | Cmd.Get_wiki_search _
-              | Cmd.Get_wiki_lint
-              | Cmd.Get_artifacts _
-              | Cmd.Get_artifact_detail _
-              | Cmd.Get_artifact_checks
-              | Cmd.Get_world_memory
-              | Cmd.Get_memory_diff _
-              | Cmd.Get_keeper_memory_os_internals _
-              | Cmd.Get_keeper_memory_facts _
-              | Cmd.Get_keeper_memory_activity _
-              | Cmd.Get_keeper_memory_health _
-              | Cmd.Get_keeper_context_turn_records _
-              | Cmd.Get_keeper_provider_input _
-              | Cmd.Get_keeper_provider_input_part _
-              | Cmd.Get_keeper_cache_outcome _
-              | Cmd.Get_keeper_next_request _
-              | Cmd.Get_keeper_prompt_captures _
-              | Cmd.Get_keeper_prompt_capture _
-              | Cmd.Get_keeper_prompt_diff _
-              | Cmd.Get_keeper_turn_transcript _
-              | Cmd.Get_keeper_tool_stats _
-              | Cmd.Get_keeper_tool_calls _
-              | Cmd.Get_keeper_tool_result _
-              | Cmd.Get_keeper_costs _
-              | Cmd.Get_efficiency
-              | Cmd.Get_models_metrics _
-              | Cmd.Get_runtime_metrics
-              | Cmd.Get_runtime_resolved
-              | Cmd.Get_runtime_accounts
-              | Cmd.Get_runtime_config_raw
-              | Cmd.Get_setup_inventory
-              | Cmd.Get_setup_login_status _
-              | Cmd.Get_runtime_probe _
-              | Cmd.Get_exact_lane_runs _
-              | Cmd.Get_tool_series _
-              | Cmd.Get_tools_catalog _
-              | Cmd.Get_skills
-              | Cmd.Get_connectors
-              | Cmd.Get_browser_lane
-              | Cmd.Get_lane_addons
-              | Cmd.Get_mcp_clients
-              | Cmd.Get_sandboxes
-              | Cmd.Get_keeper_sandbox _
-              | Cmd.Get_repositories
-              | Cmd.Get_repository_pulls
-              | Cmd.Get_repository_detail _
-              | Cmd.Get_repository_activity _
-              | Cmd.Get_system_logs _
-              | Cmd.Get_tui_preferences
-              | Cmd.Get_config_schema _
-              | Cmd.Get_harness_health
-              | Cmd.Get_verification_evidence _
-              | Cmd.Get_verification_summary
-              | Cmd.Get_verification_rocq _
-              | Cmd.Get_activity_events _
-              | Cmd.Get_keeper_runtime_trace _
-              | Cmd.Get_keeper_metrics _
-              | Cmd.Get_keeper_sandbox_logs _
-              | Cmd.Get_workspace_children _
-              | Cmd.Get_workspace_files _
-              | Cmd.Get_workspace_search _
-              | Cmd.Get_workspace_file _
-              | Cmd.Get_git_branches _
-              | Cmd.Get_git_worktrees _
-              | Cmd.Get_git_status _
-              | Cmd.Get_git_blame _
-              | Cmd.Get_lsp_question _
-              | Cmd.Get_git_log _
-              | Cmd.Get_git_diff _
-              | Cmd.Get_workspace_memory_ledger
-              | Cmd.Get_workspace_memory_context
-              | Cmd.Get_keeper_memory_journal _
-              | Cmd.Get_oauth_providers
-              | Cmd.Get_oauth_attached_tools _
-              | Cmd.Get_oauth_attempt_status _
-              | Cmd.Get_keeper_personal_memory _
-              | Cmd.Get_github_identity _
-              | Cmd.Get_addon_package_catalog
-              | Cmd.Get_addon_package_preview _
-              | Cmd.Get_connector_names _
-              | Cmd.Get_keeper_turn_flow _
-              | Cmd.Get_keeper_checkpoints _
-              | Cmd.Get_keeper_operator_note _
-              | Cmd.Get_tool_approval_modes
-              | Cmd.Get_late_approval_attempts
-              | Cmd.Get_tool_quality _
-              | Cmd.Get_gate_tool_events _
-              | Cmd.Get_keeper_waiting_inventory _
-              | Cmd.Get_keeper_board_attention_status _
-              | Cmd.Get_skill_editor_sources
-              | Cmd.Get_skill_editor_tools
-              | Cmd.Get_async_requests
-              | Cmd.Get_prompts
-              | Cmd.Get_presets
-              | Cmd.Get_preset_show _
-              | Cmd.Get_runtime_params
-              | Cmd.Get_exact_lane_run_detail _
-              | Cmd.Get_verification_runs
-              | Cmd.Get_goal_verification_runs
-              | Cmd.Get_goal_confirmation _
-              | Cmd.Get_lane_addon_declaration _
-              | Cmd.Get_lane_addon_action_status _
-              | Cmd.Get_lane_addon_slice _
-              | Cmd.Get_lane_addon_asks _ );
-            _;
-          }
-      | Cmd.Batch _
-      | Cmd.Http_post _
-      | Cmd.Http_put _ | Cmd.Http_delete _
-      | Cmd.Http_post_stream _
-      | Cmd.Sync_streams _
-      | Cmd.Open_keeper_gift_windows _
-      | Cmd.Set_bearer_token _ | Cmd.Reset_bearer_token_to_default | Cmd.Update_workspace_guard _
-      | Cmd.Voice_cmd _
-      | Cmd.Copy_clipboard _
-      | Cmd.Render_memory_diagram _ | Cmd.Cancel_memory_diagram | Cmd.Fetch_artifact_and_copy _ | Cmd.Export_artifact _ | Cmd.Upload_attachment_file _ | Cmd.Paste_clipboard_image _ | Cmd.Fetch_inspector_image _ | Cmd.Export_attachment _ | Cmd.Play_media _ | Cmd.Stop_media_playback | Cmd.Open_memory_postcard _ | Cmd.Open_external_url _
-      | Cmd.Open_editor_escape_hatch _ | Cmd.Open_terminal_program _
-      | Cmd.Start_local_server
-      | Cmd.Restart_tui
-      | Cmd.Quit _ ->
-          false)
+      | _ -> false)
     (Cmd.flatten cmds)
 
 let has_sync_streams cmds =
@@ -1577,8 +1421,8 @@ let test_subscriptions_bounded_and_zero_polling () =
       in
       let expected_view =
         match tab with
-        | Nav.Runtime_quotas_credits
-        | Nav.Runtime_failover_lanes
+        | Nav.Runtime_models
+        | Nav.Runtime_job_runs
         | Nav.Runtime_connectors
         | Nav.Runtime_addons_browser ->
             0
@@ -1827,18 +1671,18 @@ let test_knowledge_and_config_store () =
       sections =
         [
           {
-            id = "providers";
-            category = Wire_config.Cat_providers_models;
-            title = "Providers";
+            id = "keepers_autonomy";
+            category = Wire_config.Cat_keepers_companies;
+            title = "Keepers & Autonomy";
             fields =
               [
                 {
-                  table = "providers";
+                  table = "turn";
                   key = "timeout_sec";
-                  full_key = "providers.timeout_sec";
+                  full_key = "turn.timeout_sec";
                   label = "Timeout (s)";
                   env = None;
-                  description = Some "HTTP timeout";
+                  description = Some "Turn timeout";
                   kind = Wire_config.Field_int { min = Some 1; max = Some 600 };
                   value = Wire_config.Val_int 30;
                   default_value = Some (Wire_config.Val_int 30);
@@ -1857,7 +1701,7 @@ let test_knowledge_and_config_store () =
   let cfg =
     Config_store.empty
     |> Config_store.set_focus_mode Config_store.All_incl_defaults
-    |> Config_store.set_tab Nav.Settings_providers_models
+    |> Config_store.set_tab Nav.Settings_keepers_companies
     |> Config_store.apply_schema ~observed_at:t0 schema
   in
   let cfg_ed =
@@ -1911,13 +1755,13 @@ let test_config_float_ends_the_value_stays_inside () =
     }
   in
   let keep_ratio =
-    field ~table:"models.m" ~key:"compaction-keep-ratio"
+    field ~table:"turn" ~key:"history_keep_ratio"
       ~lower:(Some (Wire_config.Inclusive 0.0))
       ~upper:(Some (Wire_config.Exclusive 1.0))
       (Wire_config.Val_float 0.9)
   in
   let timeout =
-    field ~table:"providers.p" ~key:"connect-timeout-s"
+    field ~table:"turn" ~key:"connect_timeout_sec"
       ~lower:(Some (Wire_config.Exclusive 0.0))
       ~upper:None Wire_config.Val_null
   in
@@ -1930,9 +1774,9 @@ let test_config_float_ends_the_value_stays_inside () =
       sections =
         [
           {
-            id = "models";
-            category = Wire_config.Cat_providers_models;
-            title = "Models";
+            id = "keepers_autonomy";
+            category = Wire_config.Cat_keepers_companies;
+            title = "Keepers & Autonomy";
             fields = [ keep_ratio ];
           };
         ];
@@ -1941,7 +1785,7 @@ let test_config_float_ends_the_value_stays_inside () =
   let cfg =
     Config_store.empty
     |> Config_store.set_focus_mode Config_store.All_incl_defaults
-    |> Config_store.set_tab Nav.Settings_providers_models
+    |> Config_store.set_tab Nav.Settings_keepers_companies
     |> Config_store.apply_schema ~observed_at:t0 schema
   in
   let refused ~delta f =
@@ -2456,15 +2300,15 @@ let test_verifier_regressions () =
       sections =
         [
           {
-            id = "providers";
-            category = Wire_config.Cat_providers_models;
-            title = "Providers";
+            id = "keepers_autonomy";
+            category = Wire_config.Cat_keepers_companies;
+            title = "Keepers & Autonomy";
             fields =
               [
                 {
-                  table = "providers";
+                  table = "turn";
                   key = "enabled";
-                  full_key = "providers.enabled";
+                  full_key = "turn.enabled";
                   label = "Enabled";
                   env = None;
                   description = None;
@@ -2487,13 +2331,13 @@ let test_verifier_regressions () =
     let config =
       Config_store.empty
       |> Config_store.set_focus_mode Config_store.All_incl_defaults
-      |> Config_store.set_tab Nav.Settings_providers_models
+      |> Config_store.set_tab Nav.Settings_keepers_companies
       |> Config_store.apply_schema ~observed_at:t0 schema_bool
     in
     {
       m0 with
       config;
-      nav = { m0.nav with overlay = Some (Nav.Settings Nav.Settings_providers_models) };
+      nav = { m0.nav with overlay = Some (Nav.Settings Nav.Settings_keepers_companies) };
     }
   in
   (* Toggle bool once -> dirty=1; toggle again -> unstages back to dirty=0 (P2-1) *)
@@ -2512,122 +2356,8 @@ let test_verifier_regressions () =
     | Cmd.Http_post { req; _ } -> (
         match req with
         | Cmd.Post_config_patch { dry_run; _ } -> Bool.equal dry_run want_dry_run
-        | Cmd.Post_discord_reply _
-        | Cmd.Post_ask_answer _
-        | Cmd.Post_tool_approval _
-        | Cmd.Post_gate_resolution _
-        | Cmd.Post_goal_transition _
-        | Cmd.Post_goal_confirmation _
-        | Cmd.Post_verification_verdict _
-        | Cmd.Post_memory_act _
-        | Cmd.Post_memory_scene _
-        | Cmd.Post_keeper_personal_memory_retraction _
-        | Cmd.Post_runtime_assignment _
-        | Cmd.Post_runtime_default_route _
-        | Cmd.Post_runtime_lane_create _
-        | Cmd.Post_runtime_lane_update _
-        | Cmd.Post_runtime_lane_delete _
-        | Cmd.Post_setup_account_key _
-        | Cmd.Post_ma_setup_account_key _
-        | Cmd.Post_setup_account_verify _
-        | Cmd.Post_setup_account_removal_preview _
-        | Cmd.Post_setup_account_remove _
-        | Cmd.Post_setup_login_start _
-        | Cmd.Post_setup_login_input _
-        | Cmd.Post_setup_login_cancel _
-        | Cmd.Post_auth_keeper_create _
-        | Cmd.Post_auth_keeper_assign _
-        | Cmd.Post_auth_keeper_conversation_start _
-        | Cmd.Post_auth_keeper_turn _
-        | Cmd.Post_sandbox_probe _
-        | Cmd.Post_tui_preference _
-        | Cmd.Post_keeper_turn_interrupt _
-        | Cmd.Post_board_create _
-        | Cmd.Post_schedule_create _
-        | Cmd.Post_connector_bind _
-        | Cmd.Post_repo_add _
-        | Cmd.Post_task_cancel _
-        | Cmd.Post_harness_overrule _
-        | Cmd.Post_board_comment _
-        | Cmd.Post_board_vote _
-        | Cmd.Post_board_comment_vote _
-        | Cmd.Post_artifact_check _
-        | Cmd.Post_artifact_share _
-        | Cmd.Post_connector_unbind _
-        | Cmd.Post_browser_tabs _
-        | Cmd.Post_oauth_login _
-        | Cmd.Post_oauth_identity_refresh _
-        | Cmd.Post_oauth_identity_switch _
-        | Cmd.Post_oauth_disconnect _
-        | Cmd.Post_github_token _
-        | Cmd.Post_keeper_control_lifecycle _
-        | Cmd.Post_keeper_clear _
-        | Cmd.Post_keeper_directive _
-        | Cmd.Post_keeper_checkpoints _
-        | Cmd.Post_keeper_operator_note _
-        | Cmd.Post_keeper_run_next _
-        | Cmd.Post_gate_resolution_policy _
-        | Cmd.Post_gate_mode _
-        | Cmd.Post_gate_rule_delete _
-        | Cmd.Post_gate_retry _
-        | Cmd.Post_keeper_tool_approval_mode _
-        | Cmd.Post_hitl_ack_uncertain _
-        | Cmd.Post_hitl_late_approval_restore
-        | Cmd.Post_mcp_tools_list _
-        | Cmd.Post_mcp_tools_call _
-        | Cmd.Post_skill_editor_read _
-        | Cmd.Post_skill_editor_preview_new _
-        | Cmd.Post_skill_editor_create _
-        | Cmd.Post_skill_editor_preview _
-        | Cmd.Post_skill_editor_save _
-        | Cmd.Post_skills_refresh
-        | Cmd.Post_prompt_override _
-        | Cmd.Post_preset_save _
-        | Cmd.Post_preset_create _
-        | Cmd.Post_preset_restore _
-        | Cmd.Post_preset_delete _
-        | Cmd.Post_runtime_param_set _
-        | Cmd.Post_runtime_param_clear _
-        | Cmd.Post_runtime_routing_action _
-        | Cmd.Post_runtime_config_raw_preview _
-        | Cmd.Post_lane_addon_declaration_save _
-        | Cmd.Post_lane_addon_observe _
-        | Cmd.Post_lane_addon_retain _
-        | Cmd.Post_lane_addon_evidence _
-        | Cmd.Post_lane_addon_act _
-        | Cmd.Post_lane_addon_operator _
-        | Cmd.Post_browser_scene _
-        | Cmd.Post_browser_screenshot _
-        | Cmd.Post_browser_command _
-        | Cmd.Post_browser_interact _
-        | Cmd.Post_task_create _
-        | Cmd.Post_task_transition _
-        | Cmd.Post_task_link_goal _
-        | Cmd.Post_goal_upsert _
-        | Cmd.Post_board_pin _
-        | Cmd.Post_board_delete _
-        | Cmd.Post_keeper_lifecycle _
-        | Cmd.Post_keeper_purge _
-        | Cmd.Post_lane_addon_attach _
-        | Cmd.Post_lane_addon_detach _
-        | Cmd.Post_lane_addon_action _
-        | Cmd.Post_lane_addon_ask_answer _ ->
-            false)
-    | Cmd.Batch _
-    | Cmd.Http_get _
-    | Cmd.Http_put _ | Cmd.Http_delete _
-    | Cmd.Http_post_stream _
-    | Cmd.Sync_streams _
-    | Cmd.Open_keeper_gift_windows _
-    | Cmd.Set_bearer_token _ | Cmd.Reset_bearer_token_to_default | Cmd.Update_workspace_guard _
-    | Cmd.Voice_cmd _
-    | Cmd.Copy_clipboard _
-    | Cmd.Render_memory_diagram _ | Cmd.Cancel_memory_diagram | Cmd.Fetch_artifact_and_copy _ | Cmd.Export_artifact _ | Cmd.Upload_attachment_file _ | Cmd.Paste_clipboard_image _ | Cmd.Fetch_inspector_image _ | Cmd.Export_attachment _ | Cmd.Play_media _ | Cmd.Stop_media_playback | Cmd.Open_memory_postcard _ | Cmd.Open_external_url _
-    | Cmd.Open_editor_escape_hatch _ | Cmd.Open_terminal_program _
-    | Cmd.Start_local_server
-    | Cmd.Restart_tui
-    | Cmd.Quit _ ->
-        false
+        | _ -> false)
+    | _ -> false
   in
   let _, cmds_space =
     Update.step ~now:t0 m_set1 (Msg.Key_event (char_key " "))
@@ -2663,7 +2393,7 @@ let test_verifier_regressions () =
   in
   Alcotest.(check bool) "Resize shrink+grow preserves Settings overlay" true
     (Option.equal Nav.equal_overlay m_grown.nav.overlay
-       (Some (Nav.Settings Nav.Settings_providers_models)));
+       (Some (Nav.Settings Nav.Settings_keepers_companies)));
   (* Esc cannot close Auth_gate, CAN close Media_viewer *)
   let m_auth =
     { m0 with nav = { m0.nav with overlay = Some (Nav.System_gate Nav.Auth_gate) } }
@@ -2877,35 +2607,36 @@ let test_round1_settings_and_overlay_transitions () =
     (Config_store.equal_config_target m_slash_set.config.target
        Wire_config.Target_runtime);
 
-  (* P1-4: Settings tab cycling via ], [, Alt+], Alt+[ and direct 1..7 *)
+  (* P1-4: Settings tab cycling via ], [, Alt+], Alt+[ and the tab's number *)
+  let on_tab what tab (m : Model.t) =
+    Alcotest.(check bool) what true
+      (Option.equal Nav.equal_overlay m.nav.overlay (Some (Nav.Settings tab)))
+  in
   let m_s1, _ = Update.step ~now:t0 m_set (Msg.Key_event (char_key "]")) in
-  Alcotest.(check bool) "] advances to Settings_providers_models" true
-    (Option.equal Nav.equal_overlay m_s1.nav.overlay
-       (Some (Nav.Settings Nav.Settings_providers_models)));
+  on_tab "] goes to the next tab" Nav.Settings_keepers_companies m_s1;
   let m_s2, _ =
     Update.step ~now:t0 m_s1 (Msg.Key_event (char_key ~alt:true "]"))
   in
-  Alcotest.(check bool) "Alt+] advances to Settings_routing_failover" true
-    (Option.equal Nav.equal_overlay m_s2.nav.overlay
-       (Some (Nav.Settings Nav.Settings_routing_failover)));
+  on_tab "Alt+] goes to the next tab" Nav.Settings_sandbox_ssh m_s2;
   let m_s1_back, _ =
     Update.step ~now:t0 m_s2 (Msg.Key_event (char_key ~alt:true "["))
   in
-  Alcotest.(check bool) "Alt+[ returns to Settings_providers_models" true
-    (Option.equal Nav.equal_overlay m_s1_back.nav.overlay
-       (Some (Nav.Settings Nav.Settings_providers_models)));
-  let m_s5, _ = Update.step ~now:t0 m_s1_back (Msg.Key_event (char_key "5")) in
-  Alcotest.(check bool) "key 5 jumps directly to Settings_sandbox_ssh" true
-    (Option.equal Nav.equal_overlay m_s5.nav.overlay
-       (Some (Nav.Settings Nav.Settings_sandbox_ssh)));
-  let m_s7, _ = Update.step ~now:t0 m_s5 (Msg.Key_event (char_key "7")) in
-  Alcotest.(check bool) "key 7 jumps directly to Settings_board_memory_candle" true
-    (Option.equal Nav.equal_overlay m_s7.nav.overlay
-       (Some (Nav.Settings Nav.Settings_board_memory_candle)));
-  let m_s_wrap, _ = Update.step ~now:t0 m_s7 (Msg.Key_event (char_key "]")) in
-  Alcotest.(check bool) "] wraps from tab 7 back to Settings_general_ui" true
-    (Option.equal Nav.equal_overlay m_s_wrap.nav.overlay
-       (Some (Nav.Settings Nav.Settings_general_ui)))
+  on_tab "Alt+[ goes back" Nav.Settings_keepers_companies m_s1_back;
+  let by_number =
+    List.mapi
+      (fun i tab ->
+        let number = Int.to_string (i + 1) in
+        let m, _ =
+          Update.step ~now:t0 m_s1_back (Msg.Key_event (char_key number))
+        in
+        on_tab (number ^ " opens its tab") tab m;
+        m)
+      Nav.all_settings_tabs
+  in
+  let m_last = List.nth by_number (List.length by_number - 1) in
+  let m_s_wrap, _ = Update.step ~now:t0 m_last (Msg.Key_event (char_key "]")) in
+  on_tab "] goes from the last tab to the first" Nav.Settings_general_ui
+    m_s_wrap
 
 let test_round2_store_regressions () =
   (* R2-P1-1: open_global_settings resets BOTH target AND active_tab to Settings_general_ui *)
@@ -3748,80 +3479,7 @@ let test_v25_data_pipeline_and_settings_2pane () =
     | Runtime_store.Velocity_tokens _
     | Runtime_store.Velocity_tool_calls_and_p95 _
     | Runtime_store.Velocity_empty -> false);
-  (* 4. Quotas & Credits partition + unreported collapse + 'u' toggle *)
-  let mk_acc ?(standing = verified_standing) scope_id cost_state state :
-      Wire_runtime.account_usage =
-    {
-      scope = "provider:" ^ scope_id;
-      scope_id;
-      credential_source = Wire_runtime.Source_provider_row scope_id;
-      runtime_ids = [];
-      credential_state = None;
-      providers = [ { id = scope_id; display_name = scope_id } ];
-      state;
-      cost_state;
-      standing;
-      account_fact_noted_at = None;
-    }
-  in
-  let usage : Wire_runtime.provider_usage_windows =
-    {
-      accounts =
-        [
-          mk_acc ~standing:None "unrep-a" Format_val.Unreported
-            Wire_runtime.Account_not_reported_since_start;
-          mk_acc "openrouter" (Format_val.Amount 12.5)
-            (Wire_runtime.Account_reported
-               [
-                 {
-                   limit_id = None;
-                   source = None;
-                   kind = Wire_runtime.Window_provider_label "credits";
-                   role = Wire_runtime.Role_gates_model_calls;
-                   utilization =
-                     Wire_runtime.Util_credit_balance
-                       { currency = "USD"; total = Some 50.0; remaining = 12.5 };
-                   resets_at_unix = None;
-                   observed_at_unix = 1795250000.0;
-                 };
-               ]);
-          mk_acc "claude_code_a1b2c3d4" Format_val.Subscription_zero
-            (Wire_runtime.Account_reported
-               [
-                 {
-                   limit_id = None;
-                   source = None;
-                   kind = Wire_runtime.Window_five_hour;
-                   role = Wire_runtime.Role_gates_model_calls;
-                   utilization = Wire_runtime.Util_percent 64;
-                   resets_at_unix = None;
-                   observed_at_unix = 1795250000.0;
-                 };
-               ]);
-        ];
-    }
-  in
-  let m_rt =
-    {
-      m7 with
-      nav = { m7.nav with workspace = Nav.Runtime };
-      runtime =
-        Runtime_store.apply_usage_windows ~observed_at:t1 usage
-          (Runtime_store.set_tab Nav.Runtime_quotas_credits m7.runtime);
-    }
-  in
-  Alcotest.(check bool) "show_unreported_accounts defaults false" false
-    m_rt.runtime.show_unreported_accounts;
-  Alcotest.(check int) "visible_credit_accounts hides unreported (2)" 2
-    (List.length (Runtime_store.visible_credit_accounts m_rt.runtime));
-  let m_rt_u, _ =
-    Update.step ~now:t2 m_rt (Msg.Key_event (char_key "u"))
-  in
-  Alcotest.(check bool) "'u' expands unreported accounts" true
-    m_rt_u.runtime.show_unreported_accounts;
-  Alcotest.(check int) "visible_credit_accounts includes unreported (3)" 3
-    (List.length (Runtime_store.visible_credit_accounts m_rt_u.runtime));
-  (* 5. Settings 2-Pane Tree -> Inspector + merged provider + Models Catalog + '/' search *)
+  (* 5. Settings 2-Pane Tree -> Inspector + '/' search *)
   let mk_field table key value : Wire_config.schema_field =
     {
       table;
@@ -3850,67 +3508,39 @@ let test_v25_data_pipeline_and_settings_2pane () =
       sections =
         [
           {
-            id = "runtime_providers";
-            category = Wire_config.Cat_providers_models;
-            title = "Providers";
+            id = "keepers_autonomy";
+            category = Wire_config.Cat_keepers_companies;
+            title = "Keepers & Autonomy";
             fields =
               [
-                mk_field "providers.openrouter" "display-name"
-                  (Wire_config.Val_string "OpenRouter");
-                mk_field "providers.openrouter" "base-url"
-                  (Wire_config.Val_string "https://openrouter.ai/api/v1");
-                mk_field "openrouter.sonnet" "model"
-                  (Wire_config.Val_string "anthropic/claude-sonnet-4.6");
-                mk_field "models.opus" "max_context"
-                  (Wire_config.Val_int 200000);
-                mk_field "models.sonnet" "max_context"
-                  (Wire_config.Val_int 200000);
+                mk_field "turn" "max_output_tokens" (Wire_config.Val_int 8000);
+                mk_field "turn" "temperature" (Wire_config.Val_float 0.2);
               ];
+          };
+          {
+            id = "economy_connectors";
+            category = Wire_config.Cat_voice_integrations;
+            title = "Voice & Integrations";
+            fields =
+              [ mk_field "vision" "max_output_tokens" (Wire_config.Val_int 2000) ];
           };
         ];
     }
   in
   let cfg0 =
     Config_store.apply_schema ~observed_at:t1 rt_schema
-      (Config_store.set_tab Nav.Settings_providers_models Config_store.empty)
+      (Config_store.set_tab Nav.Settings_keepers_companies Config_store.empty)
   in
-  let sections = Config_store.tree_sections cfg0 in
-  let openrouter_sec =
-    List.find_opt
-      (fun (s : Config_store.settings_tree_section) ->
-        String.equal s.section_id "provider:openrouter")
-      sections
-  in
-  (match openrouter_sec with
-  | Some s ->
-      Alcotest.(check string) "merged provider title" "OpenRouter" s.title;
-      Alcotest.(check int) "merged provider + binding field count = 3" 3
-        s.badge_count
-  | None -> Alcotest.fail "expected merged provider:openrouter section");
-  let rows_collapsed = Config_store.visible_tree_rows cfg0 in
-  let has_catalog_toggle =
-    List.exists
-      (function
-        | Config_store.Tree_models_catalog_toggle { expanded = false; model_count = 2; _ } ->
-            true
-        | Config_store.Tree_models_catalog_toggle _
-        | Config_store.Tree_category _
-        | Config_store.Tree_section _ ->
-            false)
-      rows_collapsed
-  in
-  Alcotest.(check bool) "models.* collapsed into 1 Models Catalog toggle (2)" true
-    has_catalog_toggle;
-  let cfg_searched = Config_store.set_search_query "최대 컨텍스트" cfg0 in
-  Alcotest.(check bool) "global '/' search matches KO leaf label inside models.*" true
-    (List.length (Config_store.tree_sections cfg_searched) = 2);
+  let cfg_searched = Config_store.set_search_query "최대 출력 토큰" cfg0 in
+  Alcotest.(check int) "'/' finds a Korean label in every tab" 2
+    (List.length (Config_store.tree_sections cfg_searched));
   let m_set =
     {
       m7 with
       nav =
         {
           m7.nav with
-          overlay = Some (Nav.Settings Nav.Settings_providers_models);
+          overlay = Some (Nav.Settings Nav.Settings_keepers_companies);
         };
       config = cfg0;
     }
@@ -4037,23 +3667,7 @@ let test_v25_data_pipeline_and_settings_2pane () =
   Alcotest.(check (option (float 0.1)))
     "per-keeper fallback cache_hit_pct stays Unreported (not fleet 94.5%)"
     None (Observed.to_option (List.hd rows_fb).cache_hit_pct);
-  (* #143 P2-4: collapsing unreported accounts clamps selected_index & scroll_offset to footer row *)
-  let m_rt_tail =
-    {
-      m_rt_u with
-      runtime = { m_rt_u.runtime with selected_index = 3; scroll_offset = 3 };
-    }
-  in
-  let m_rt_collapsed, _ =
-    Update.step ~now:t2 m_rt_tail (Msg.Key_event (char_key "u"))
-  in
-  Alcotest.(check int) "selected_index clamped to unreported footer row (2)" 2
-    m_rt_collapsed.runtime.selected_index;
-  Alcotest.(check int) "scroll_offset pulled up to <= selected_index" 2
-    m_rt_collapsed.runtime.scroll_offset;
-  Alcotest.(check bool) "footer row still selected for Enter re-expand" true
-    (Runtime_store.is_unreported_toggle_row_selected m_rt_collapsed.runtime);
-  (* #143 P1-3 & P3: quoted dotted models stay distinct + collapse_or_leave pulls tree_scroll_offset up *)
+  (* #143 P1-3 & P3: names with a dot stay distinct + collapse_or_leave pulls tree_scroll_offset up *)
   let quoted_schema : Wire_config.config_schema =
     {
       target = Wire_config.Target_runtime;
@@ -4063,17 +3677,15 @@ let test_v25_data_pipeline_and_settings_2pane () =
       sections =
         [
           {
-            id = "runtime_providers";
-            category = Wire_config.Cat_providers_models;
-            title = "Providers";
+            id = "sandbox_infra";
+            category = Wire_config.Cat_sandbox_ssh;
+            title = "Sandbox";
             fields =
               [
-                mk_field {|models."gpt-5.6"|} "max_context"
-                  (Wire_config.Val_int 256000);
-                mk_field {|models."gpt-5.5"|} "max_context"
-                  (Wire_config.Val_int 200000);
-                mk_field {|models."gemini-2.5-pro"|} "max_context"
-                  (Wire_config.Val_int 1000000);
+                mk_field {|exec.ssh.endpoints."build.one"|} "host"
+                  (Wire_config.Val_string "one.example");
+                mk_field {|exec.ssh.endpoints."build.two"|} "host"
+                  (Wire_config.Val_string "two.example");
               ];
           };
         ];
@@ -4081,17 +3693,13 @@ let test_v25_data_pipeline_and_settings_2pane () =
   in
   let cfg_q =
     Config_store.apply_schema ~observed_at:t1 quoted_schema
-      (Config_store.set_tab Nav.Settings_providers_models Config_store.empty)
+      (Config_store.set_tab Nav.Settings_sandbox_ssh Config_store.empty)
   in
-  let q_titles =
-    List.map
-      (fun (s : Config_store.settings_tree_section) -> s.title)
-      (Config_store.tree_sections cfg_q)
-  in
-  Alcotest.(check (list string))
-    "quoted dotted models produce 3 distinct unquoted sections"
-    [ "gpt-5.6"; "gpt-5.5"; "gemini-2.5-pro" ]
-    q_titles;
+  Alcotest.(check (list string)) "each quoted name has a section of its own"
+    [ "ssh_pool:build.one"; "ssh_pool:build.two" ]
+    (List.map
+       (fun (s : Config_store.settings_tree_section) -> s.section_id)
+       (Config_store.tree_sections cfg_q));
   let cfg_scrolled =
     {
       cfg0 with
@@ -4101,113 +3709,7 @@ let test_v25_data_pipeline_and_settings_2pane () =
   in
   let cfg_collapsed = Config_store.collapse_or_leave cfg_scrolled in
   Alcotest.(check bool) "collapse_or_leave pulls tree_scroll_offset <= selected_section_idx"
-    true (cfg_collapsed.tree_scroll_offset <= cfg_collapsed.selected_section_idx);
-  (* Round 5.5: human provider titles when display-name is absent/raw/server-titlecased
-     and a server binding grouped under its model *)
-  let f_cc1_proto =
-    mk_field "providers.claude_code_a1b2c3d4" "protocol"
-      (Wire_config.Val_string "claude-code")
-  in
-  let f_cc1_bind1 =
-    mk_field "claude_code_a1b2c3d4.claude-sonnet-5-5" "max-context"
-      (Wire_config.Val_int 1000000)
-  in
-  let f_cc1_bind2 =
-    mk_field "claude_code_a1b2c3d4.claude-opus-5-5" "max-concurrent"
-      (Wire_config.Val_int 4)
-  in
-  let f_cc2_raw =
-    mk_field "providers.claude_code_b2c3d4e5" "display-name"
-      (Wire_config.Val_string "claude_code_b2c3d4e5")
-  in
-  let f_agy_proto =
-    mk_field "providers.antigravity_e5f60718" "protocol"
-      (Wire_config.Val_string "antigravity")
-  in
-  let f_custom_dn =
-    mk_field "providers.claude_code_c3d4e5f6" "display-name"
-      (Wire_config.Val_string "Anthropic Work")
-  in
-  let hashed_schema : Wire_config.config_schema =
-    {
-      target = Wire_config.Target_runtime;
-      keeper = None;
-      file_exists = true;
-      file_sha256 = "sha-hashed";
-      sections =
-        [
-          {
-            id = "runtime_providers";
-            category = Wire_config.Cat_providers_models;
-            title = "Providers";
-            fields =
-              [
-                f_cc1_proto;
-                f_cc1_bind1;
-                f_cc1_bind2;
-                f_cc2_raw;
-                f_agy_proto;
-                f_custom_dn;
-              ];
-          };
-        ];
-    }
-  in
-  let server_meta : (string * Wire_config.field_entity_meta) list =
-    [
-      ( f_cc1_proto.full_key,
-        {
-          entity = Wire_config.Entity_provider "claude_code_a1b2c3d4";
-          entity_title = "Claude Code A1b2c3d4";
-          sub_group = None;
-        } );
-      ( f_cc1_bind1.full_key,
-        {
-          entity =
-            Wire_config.Entity_binding
-              { provider = "claude_code_a1b2c3d4"; model = "claude-sonnet-5-5" };
-          entity_title = "Claude Code A1b2c3d4";
-          sub_group = None;
-        } );
-      ( f_cc1_bind2.full_key,
-        {
-          entity =
-            Wire_config.Entity_binding
-              { provider = "claude_code_a1b2c3d4"; model = "claude-opus-5-5" };
-          entity_title = "Claude Code A1b2c3d4";
-          sub_group = None;
-        } );
-      ( f_cc2_raw.full_key,
-        {
-          entity = Wire_config.Entity_provider "claude_code_b2c3d4e5";
-          entity_title = "claude_code_b2c3d4e5";
-          sub_group = None;
-        } );
-      ( f_agy_proto.full_key,
-        {
-          entity = Wire_config.Entity_provider "antigravity_e5f60718";
-          entity_title = "Antigravity E5f60718";
-          sub_group = None;
-        } );
-      ( f_custom_dn.full_key,
-        {
-          entity = Wire_config.Entity_provider "claude_code_c3d4e5f6";
-          entity_title = "Anthropic Work";
-          sub_group = None;
-        } );
-    ]
-  in
-  let cfg_hashed =
-    Config_store.apply_schema ~field_meta:server_meta ~observed_at:t1
-      hashed_schema
-      (Config_store.set_tab Nav.Settings_providers_models Config_store.empty)
-  in
-  Alcotest.(check (option string)) "a server binding sits in binding:claude-sonnet-5-5"
-    (Some "binding:claude-sonnet-5-5")
-    (Config_store.field_sub_group cfg_hashed f_cc1_bind1);
-  Alcotest.(check (option string)) "a server binding sits in binding:claude-opus-5-5"
-    (Some "binding:claude-opus-5-5")
-    (Config_store.field_sub_group cfg_hashed f_cc1_bind2)
+    true (cfg_collapsed.tree_scroll_offset <= cfg_collapsed.selected_section_idx)
 
 let test_p0_actions_settings_safety_and_wired_cmds () =
   let m0 = Model.initial ~auth_session:Rbac.admin_session () in
@@ -5489,7 +4991,7 @@ let test_p0_actions_settings_safety_and_wired_cmds () =
          | _ -> false)
        cmds_wext);
 
-  (* 4. Infra [p] -> Post_sandbox_probe; Runtime [r] Quotas force=true *)
+  (* 4. Infra [p] -> Post_sandbox_probe *)
   let m_infra =
     {
       m0 with
@@ -5504,68 +5006,6 @@ let test_p0_actions_settings_safety_and_wired_cmds () =
          | Cmd.Http_post { req = Cmd.Post_sandbox_probe _; _ } -> true
          | _ -> false)
        cmds_probe);
-  let m_rt =
-    {
-      m0 with
-      nav = { m0.nav with workspace = Nav.Runtime };
-      runtime =
-        Runtime_store.empty
-        |> Runtime_store.set_tab Nav.Runtime_quotas_credits;
-    }
-  in
-  let _, cmds_qref = step m_rt (char_key "r") in
-  Alcotest.(check bool) "Runtime Quotas [r] emits Get_runtime_probe force=true" true
-    (has_cmd
-       (function
-         | Cmd.Http_get { req = Cmd.Get_runtime_probe { force = true }; _ } ->
-             true
-         | _ -> false)
-       cmds_qref);
-  let m_q_f, _ = step m_rt (char_key "f") in
-  Alcotest.(check bool) "Runtime Quotas [f] leaves modals closed" true
-    (Option.is_none m_q_f.inline_modal);
-  let m_rt_failover =
-    {
-      m_rt with
-      runtime = Runtime_store.set_tab Nav.Runtime_failover_lanes m_rt.runtime;
-    }
-  in
-  let m_fmod, _ = step m_rt_failover (char_key "f") in
-  Alcotest.(check bool) "Runtime Failover [f] leaves modals closed" true
-    (Option.is_none m_fmod.inline_modal);
-  let rt_with_lane =
-    m_rt_failover.runtime
-    |> Runtime_store.apply_runtime_resolved ~observed_at:t0
-         {
-           generated_at_iso = "2026-11-22T00:00:00Z";
-           provider_admission = [];
-           config_path = None;
-           default_route = Some "lane-default";
-           lanes = [ { id = "lane-default"; declared = true; runtime_ids = [ "sonnet-4" ] } ];
-           runtimes = [];
-           media = None;
-         }
-  in
-  let m_rt_quotas_with_lane =
-    {
-      m_rt with
-      runtime = Runtime_store.set_tab Nav.Runtime_quotas_credits rt_with_lane;
-    }
-  in
-  let m_rt_q_enter, _ = step m_rt_quotas_with_lane (key Keymap.Input.Enter) in
-  Alcotest.(check bool) "Runtime Quotas Enter does NOT dive or zoom lane detail" true
-    (Option.is_none (Model.active_inspector m_rt_q_enter) && not m_rt_q_enter.nav.zoomed);
-  let m_rt_lane = { m_rt_failover with runtime = rt_with_lane } in
-  let m_rt_enter, cmds_rt_enter = step m_rt_lane (key Keymap.Input.Enter) in
-  Alcotest.(check bool) "Runtime Enter does not submit a write" false
-    (has_cmd
-       (function
-         | Cmd.Http_post _ -> true
-         | _ -> false)
-       cmds_rt_enter);
-  Alcotest.(check bool) "Runtime Failover Enter zooms lane detail in place" true
-    (m_rt_enter.nav.zoomed && Option.is_none (Model.active_inspector m_rt_enter));
-
   (* 5. Keepers: active turn interrupt (Esc & Ctrl+X), Copy ([y]), [c] quick chat, Server_offline [s], /model *)
   let chat_page : Wire_fleet.chat_history_page =
     {
@@ -5757,16 +5197,12 @@ let test_p0_actions_settings_safety_and_wired_cmds () =
   let _, cmds_start = step m_offline (char_key "s") in
   Alcotest.(check bool) "Server_offline [s] emits Start_local_server" true
     (has_cmd (function Cmd.Start_local_server -> true | _ -> false) cmds_start);
-  let m_mod, cmds_mod =
-    Update.execute_slash ~now:t0 m0 (Slash.Model (Some "sonnet-4"))
-  in
-  Alcotest.(check bool) "/model opens Settings on Providers/Models" true
-    (Option.equal Nav.equal_overlay m_mod.nav.overlay
-       (Some (Nav.Settings Nav.Settings_providers_models)));
-  Alcotest.(check string) "/model pre-fills Settings search query" "sonnet-4"
-    m_mod.config.search_query;
-  Alcotest.(check bool) "/model emits real cmds (never fake empty toast)" true
-    (Cmd.flatten cmds_mod <> [])
+  let m_mod, cmds_mod = Update.execute_slash ~now:t0 m0 Slash.Model in
+  Alcotest.(check bool) "/model opens Models" true (Model.models_in_front m_mod);
+  Alcotest.(check bool) "/model reads the model settings" true
+    (has_cmd
+       (function Cmd.Http_get { req = Cmd.Get_model_settings; _ } -> true | _ -> false)
+       cmds_mod)
 
 (* --- Comprehensive Arrow Navigation, Display Order & Symmetric Scroll Regression Suite --- *)
 
@@ -8199,7 +7635,7 @@ let test_keepers_views_request_active_schedules () =
   Alcotest.(check bool) "a schedule change refetches them for the work tab" true
     (List.exists is_active_schedules (Cmd.flatten cmds))
 
-let test_tui_memory_os_internals_fetch_and_runtime_assignment_setup_cmds () =
+let test_tui_memory_os_internals_fetch_and_setup_cmds () =
   let t0 = Clock.Mono.of_ns 10_000_000_000L in
   let m0 = Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:40 () in
   (* 1. Keeper_memory dive triggers Get_keeper_memory_os_internals *)
@@ -8225,24 +7661,10 @@ let test_tui_memory_os_internals_fetch_and_runtime_assignment_setup_cmds () =
          | Cmd.Http_get { req = Cmd.Get_keeper_memory_os_internals { keeper = "alpha" }; _ } -> true
          | _ -> false)
        kmem_cmds);
-  (* 2. Nav.Runtime triggers Get_runtime_config_raw and Get_setup_inventory *)
   let m_rt =
     { m0 with nav = { m0.nav with workspace = Nav.Runtime } }
   in
-  let rt_cmds = Cmd.flatten (View_fetches.fetches_for_current_view ~force:false m_rt) in
-  Alcotest.(check bool) "Runtime workspace fetches Get_runtime_config_raw" true
-    (List.exists
-       (function
-         | Cmd.Http_get { req = Cmd.Get_runtime_config_raw; _ } -> true
-         | _ -> false)
-       rt_cmds);
-  Alcotest.(check bool) "Runtime workspace fetches Get_setup_inventory" true
-    (List.exists
-       (function
-         | Cmd.Http_get { req = Cmd.Get_setup_inventory; _ } -> true
-         | _ -> false)
-       rt_cmds);
-  (* 3. Runtime assignment modal [a], API key modal [k], Login start [l] + status poll [L] *)
+  (* 2. API key modal [K], Login start [l] + status poll [L] *)
   let m_raw, _ =
     Update.step ~now:t0 m_rt
       (Msg.Http_reply
@@ -8250,57 +7672,19 @@ let test_tui_memory_os_internals_fetch_and_runtime_assignment_setup_cmds () =
            epoch = m_rt.epoch;
            reply =
              Msg.Reply_runtime_config_raw
-               (Ok
-                  {
-                    Wire_runtime.source_revision = "rev-cas-42";
-                    assignments = [ "alpha", "old.slot" ];
-                    source_text = None;
-                  });
+               (Ok { Wire_runtime.source_revision = "rev-cas-42" });
          })
   in
-  let m_assign_modal, _ =
-    Update.step ~now:t0 m_raw (Msg.Key_event (key (Keymap.Input.Char "a")))
+  (* [K] reads the revision its key is saved on *)
+  let _, key_reads =
+    Update.step ~now:t0 m_rt (Msg.Key_event (key (Keymap.Input.Char "K")))
   in
-  (match m_assign_modal.nav.overlay with
-  | Some (Nav.Inline_action _) -> ()
-  | _ -> Alcotest.fail "Runtime [a] must open inline assignment modal");
-  (* Fill keeper="" and runtime="primary" -> Post_runtime_default_route *)
-  let m_assign_filled =
-    match m_assign_modal.inline_modal with
-    | None -> Alcotest.fail "inline_modal missing"
-    | Some st ->
-        let fields =
-          List.map
-            (fun (f : Model.modal_form_field) ->
-              if String.equal f.key "assign_keeper" then { f with value = "alpha" }
-              else if String.equal f.key "assign_runtime_id" then
-                { f with value = "vibe_acp.devstral-2" }
-              else f)
-            st.fields
-        in
-        { m_assign_modal with inline_modal = Some { st with fields } }
-  in
-  let _, assign_cmds =
-    Update.step ~now:t0 m_assign_filled (Msg.Key_event (key Keymap.Input.Enter))
-  in
-  Alcotest.(check bool) "Submitting [a] modal emits Post_runtime_assignment with CAS" true
+  Alcotest.(check bool) "[K] reads runtime_config_raw when no revision is held" true
     (List.exists
        (function
-         | Cmd.Http_post
-             {
-               req =
-                 Cmd.Post_runtime_assignment
-                   {
-                     keeper_name = "alpha";
-                     runtime_id = Some "vibe_acp.devstral-2";
-                     source_revision = Some "rev-cas-42";
-                     previous_runtime_id = Some "old.slot";
-                   };
-               _;
-             } ->
-             true
+         | Cmd.Http_get { req = Cmd.Get_runtime_config_raw; _ } -> true
          | _ -> false)
-       (Cmd.flatten assign_cmds));
+       (Cmd.flatten key_reads));
   (* [K] API key modal: secret field masked + submits to /api/v1/setup/credential with source_revision *)
   let m_key_modal, _ =
     Update.step ~now:t0 m_raw (Msg.Key_event (key (Keymap.Input.Char "K")))
@@ -8360,8 +7744,10 @@ let test_tui_memory_os_internals_fetch_and_runtime_assignment_setup_cmds () =
   let m_key_blocked, blocked_cmds =
     Update.step ~now:t0 m_key_no_rev (Msg.Key_event (key Keymap.Input.Enter))
   in
-  Alcotest.(check int) "Missing source_revision emits zero HTTP commands" 0
-    (List.length (Cmd.flatten blocked_cmds));
+  Alcotest.(check bool) "Missing source_revision reads it and sends no key" true
+    (match Cmd.flatten blocked_cmds with
+     | [ Cmd.Http_get { req = Cmd.Get_runtime_config_raw; _ } ] -> true
+     | _ -> false);
   Alcotest.(check bool) "Missing source_revision keeps inline modal open with error" true
     (match m_key_blocked.inline_modal with
      | Some st -> Option.is_some st.error
@@ -17975,38 +17361,6 @@ let test_ux_batch4_knowledge_runtime_infra () =
     m_pushed.infra.show_raw_json;
 
   (* UX-33: Runtime [y] copies tab-appropriate entity, [o] guards focus, browser tabs preserve selected id *)
-  let acc1 : Wire_runtime.account_usage =
-    {
-      scope = "anthropic";
-      scope_id = "acct-prod-1";
-      credential_source = Wire_runtime.Source_provider_row "anthropic";
-      runtime_ids = [];
-      credential_state = Some Wire_runtime.Credential_configured;
-      providers = [ { id = "anthropic"; display_name = "Anthropic" } ];
-      state = Wire_runtime.Account_not_reported_since_start;
-      cost_state =
-        Wire_runtime.classify_account_cost_state
-          Wire_runtime.Account_not_reported_since_start;
-      standing = verified_standing;
-      account_fact_noted_at = None;
-    }
-  in
-  let m_quotas =
-    {
-      m0 with
-      nav = { m0.nav with workspace = Nav.Runtime };
-      runtime =
-        m0.runtime
-        |> Runtime_store.set_tab Nav.Runtime_quotas_credits
-        |> Runtime_store.apply_usage_windows ~observed_at:t0
-             { accounts = [ acc1 ] };
-    }
-  in
-  let _, q_copy_cmds = step m_quotas (char_key "y") in
-  Alcotest.(check bool) "UX-33 Runtime_quotas_credits [y] copies scope_id" true
-    (List.exists
-       (function Cmd.Copy_clipboard s -> String.equal s "acct-prod-1" | _ -> false)
-       (Cmd.flatten q_copy_cmds));
   let m_addons =
     {
       m0 with
@@ -22068,497 +21422,6 @@ let test_timeout_detail_retryable_and_update_parity () =
   | None -> Alcotest.fail "expected error toast on Reply_action_ack Timeout_detail"
   | Some _ -> ())
 
-let test_api_concurrency_reloads_stale_revision () =
-  let m = Model.initial ~auth_session:Rbac.admin_session () in
-  let observe_revision (m : Model.t) source_revision =
-    Update.step ~now:t0 m
-      (Msg.Http_reply {
-         epoch = m.epoch;
-         reply = Msg.Reply_runtime_config_raw
-           (Ok { Wire_runtime.source_revision; source_text = None; assignments = [] });
-       })
-    |> fst
-  in
-  let save m =
-    Update.execute_slash ~now:t0 m
-      (Slash.Lane
-         (Slash.Lane_api_concurrency { runtime_id = "glm-coding.glm-5-4"; max_concurrent = 4 }))
-    |> snd
-    |> Cmd.flatten
-  in
-  let sends_revision expected = function
-    | [ Cmd.Http_post { req = Cmd.Post_runtime_routing_action {
-          action = Wire_runtime.Route_api_concurrency { expected_source_revision; _ }; _ }; _ } ] ->
-        String.equal expected expected_source_revision
-    | _ -> false
-  in
-  let rev1 = String.make 64 'a' and rev2 = String.make 64 'b' in
-  let m = observe_revision m rev1 in
-  Alcotest.(check bool) "first edit uses the observed revision" true
-    (sends_revision rev1 (save m));
-  let m, cmds =
-    Update.step ~now:t0 m
-      (Msg.Http_reply {
-         epoch = m.epoch;
-         reply = Msg.Reply_runtime_api_concurrency {
-           label = Say.make ~ko:"저장" ~en:"Saved";
-           result = Error (Msg.Http_error { status = 409; body = "conflict"; api_error = None });
-         };
-       })
-  in
-  Alcotest.(check bool) "conflict reloads the configuration" true
-    (List.exists
-       (function Cmd.Http_get { req = Cmd.Get_runtime_config_raw; _ } -> true | _ -> false)
-       (Cmd.flatten cmds));
-  Alcotest.(check bool) "retry before the read does not write" true
-    (match save m with
-     | [ Cmd.Http_get { req = Cmd.Get_runtime_config_raw; _ } ] -> true
-     | _ -> false);
-  Alcotest.(check bool) "retry after the read uses the new revision" true
-    (sends_revision rev2 (save (observe_revision m rev2)))
-
-let test_runtime_lane_crud_requests_and_cas () =
-  (* 1. Keymap SSOT: zero collisions across all scopes with Delete_selected on 'd' *)
-  Alcotest.(check int) "Keymap has zero collisions" 0
-    (List.length (Keymap.collisions ()));
-  (* 2. Wire_runtime candidate parsing & exact JSON wire contracts *)
-  Alcotest.(check (list string)) "parse_candidate_runtime_ids trims & splits"
-    [ "rt-a"; "rt-b"; "rt-c" ]
-    (Wire_runtime.parse_candidate_runtime_ids " rt-a , rt-b ;\n rt-c , ");
-  let rev1 = String.make 64 'a' in
-  let rev2 = String.make 64 'b' in
-  let create_req =
-    Cmd.Post_runtime_lane_create
-      {
-        lane_id = "coder";
-        kind = Wire_runtime.Lane_failover;
-        runtime_ids = [ "rt-a"; "rt-b" ];
-      }
-  in
-  Alcotest.(check string) "lane create path" "/api/v1/runtime/config/routing"
-    (Cmd.post_request_path create_req);
-  Alcotest.(check string) "failover lane create JSON"
-    {|{"lane":"coder","action":"create","runtime_ids":["rt-a","rt-b"]}|}
-    (Yojson.Safe.to_string (Cmd.post_request_body create_req));
-  let exact_create_req =
-    Cmd.Post_runtime_lane_create
-      {
-        lane_id = "verifier_exact";
-        kind = Wire_runtime.Lane_exact_output;
-        runtime_ids = [ "rt-a" ];
-      }
-  in
-  Alcotest.(check string) "exact lane create JSON uses exact/ prefix & action=set"
-    {|{"lane":"exact/verifier_exact","action":"set","runtime_ids":["rt-a"]}|}
-    (Yojson.Safe.to_string (Cmd.post_request_body exact_create_req));
-  let update_req =
-    Cmd.Post_runtime_lane_update
-      {
-        lane_id = "coder";
-        kind = Wire_runtime.Lane_failover;
-        runtime_ids = [ "rt-b"; "rt-a" ];
-        expected_source_revision = Some rev1;
-      }
-  in
-  Alcotest.(check string) "lane update path" "/api/v1/runtime/config/routing"
-    (Cmd.post_request_path update_req);
-  Alcotest.(check string) "failover lane update JSON includes CAS revision"
-    (Printf.sprintf
-       {|{"lane":"coder","action":"set","runtime_ids":["rt-b","rt-a"],"expected_source_revision":"%s"}|}
-       rev1)
-    (Yojson.Safe.to_string (Cmd.post_request_body update_req));
-  let delete_req =
-    Cmd.Post_runtime_lane_delete
-      { lane_id = "coder"; expected_source_revision = Some rev1 }
-  in
-  Alcotest.(check string) "lane delete path" "/api/v1/runtime/config/routing"
-    (Cmd.post_request_path delete_req);
-  Alcotest.(check string) "failover lane delete JSON includes CAS revision"
-    (Printf.sprintf
-       {|{"lane":"coder","action":"remove","expected_source_revision":"%s"}|}
-       rev1)
-    (Yojson.Safe.to_string (Cmd.post_request_body delete_req));
-  (* 3. Store state setup on 5 Runtime > Failover Lanes *)
-  let m0 = Model.initial ~auth_session:Rbac.admin_session () in
-  let m_lanes0 =
-    {
-      m0 with
-      nav = { m0.nav with workspace = Nav.Runtime; sidebar_focused = false };
-      runtime = Runtime_store.set_tab Nav.Runtime_failover_lanes m0.runtime;
-    }
-  in
-  let snap : Wire_runtime.runtime_resolved_snapshot =
-    {
-      generated_at_iso = "2026-11-24T00:00:00Z";
-      provider_admission = [];
-      config_path = Some "/tmp/runtime.toml";
-      default_route = Some "rt-a";
-      lanes =
-        [
-          { id = "default"; declared = false; runtime_ids = [ "rt-a" ] };
-          { id = "coder"; declared = true; runtime_ids = [ "rt-a"; "rt-b" ] };
-          {
-            id = "exact/verifier_exact";
-            declared = true;
-            runtime_ids = [ "rt-a" ];
-          };
-        ];
-      runtimes =
-        [
-          {
-            id = "rt-a";
-            provider_id = "p1";
-            provider = "anthropic";
-            model = Some "claude";
-            declared_reasoning_effort = None;
-            transport = None;
-            is_local = false;
-            is_default = true;
-            credential_state = None;
-            supports_image_input = None;
-            supports_image_output = None;
-          };
-          {
-            id = "rt-b";
-            provider_id = "p2";
-            provider = "openai";
-            model = Some "gpt";
-            declared_reasoning_effort = None;
-            transport = None;
-            is_local = false;
-            is_default = false;
-            credential_state = None;
-            supports_image_input = None;
-            supports_image_output = None;
-          };
-        ];
-      media = None;
-    }
-  in
-  let m_lanes1, _ =
-    Update.step ~now:t0 m_lanes0
-      (Msg.Http_reply
-         { epoch = m_lanes0.epoch; reply = Msg.Reply_runtime_resolved (Ok snap) })
-  in
-  let m_lanes, _ =
-    Update.step ~now:t0 m_lanes1
-      (Msg.Http_reply
-         {
-           epoch = m_lanes1.epoch;
-           reply =
-             Msg.Reply_runtime_config_raw
-               (Ok { Wire_runtime.source_revision = rev1; source_text = None; assignments = [] });
-         })
-  in
-  let set_modal_fields pairs (m : Model.t) =
-    match m.inline_modal with
-    | None -> Alcotest.fail "expected inline_modal to be open"
-    | Some st ->
-        let fields =
-          List.map
-            (fun (f : Model.modal_form_field) ->
-              match List.assoc_opt f.key pairs with
-              | Some v -> { f with value = v }
-              | None -> f)
-            st.fields
-        in
-        { m with inline_modal = Some { st with fields } }
-  in
-  (* 4. [n] opens Runtime_lane_create & emits Post_runtime_lane_create *)
-  let m_create_open, _ =
-    Update.step ~now:t0 m_lanes (Msg.Key_event (char_key "n"))
-  in
-  (match m_create_open.nav.overlay with
-  | Some (Nav.Inline_action Nav.Runtime_lane_create) -> ()
-  | _ -> Alcotest.fail "[n] on Runtime_failover_lanes must open Runtime_lane_create");
-  let m_create_bad =
-    set_modal_fields
-      [
-        ("lane_id", "default");
-        ("lane_kind", "failover");
-        ("lane_candidates", "rt-a");
-      ]
-      m_create_open
-  in
-  let m_create_bad_res, bad_create_cmds =
-    Update.step ~now:t0 m_create_bad (Msg.Key_event (key Keymap.Input.Enter))
-  in
-  Alcotest.(check int) "reserved failover lane emits no HTTP command" 0
-    (List.length (Cmd.flatten bad_create_cmds));
-  Alcotest.(check bool) "reserved failover lane records modal error" true
-    (match m_create_bad_res.inline_modal with
-    | Some { error = Some _; submitting = false; _ } -> true
-    | _ -> false);
-  let m_create_ok =
-    set_modal_fields
-      [
-        ("lane_id", "review");
-        ("lane_kind", "failover");
-        ("lane_candidates", "rt-a, rt-b");
-      ]
-      m_create_open
-  in
-  let _, create_cmds =
-    Update.step ~now:t0 m_create_ok (Msg.Key_event (key Keymap.Input.Enter))
-  in
-  Alcotest.(check bool) "valid failover create emits Post_runtime_lane_create" true
-    (List.exists
-       (function
-         | Cmd.Http_post
-             {
-               req =
-                 Cmd.Post_runtime_lane_create
-                   {
-                     lane_id = "review";
-                     kind = Wire_runtime.Lane_failover;
-                     runtime_ids = [ "rt-a"; "rt-b" ];
-                   };
-               _;
-             } ->
-             true
-         | _ -> false)
-       (Cmd.flatten create_cmds));
-  (* Tab to lane_kind, press Right to cycle failover -> exact_output *)
-  let m_kind_tab, _ =
-    Update.step ~now:t0 m_create_open (Msg.Key_event (key Keymap.Input.Tab))
-  in
-  let m_kind_cycled, _ =
-    Update.step ~now:t0 m_kind_tab (Msg.Key_event (key Keymap.Input.Right))
-  in
-  let m_exact_filled =
-    set_modal_fields
-      [ ("lane_id", "exact/verifier_exact"); ("lane_candidates", "rt-b") ]
-      m_kind_cycled
-  in
-  let _, exact_cmds =
-    Update.step ~now:t0 m_exact_filled (Msg.Key_event (key Keymap.Input.Enter))
-  in
-  Alcotest.(check bool) "cycled exact_output emits normalized bare_id" true
-    (List.exists
-       (function
-         | Cmd.Http_post
-             {
-               req =
-                 Cmd.Post_runtime_lane_create
-                   {
-                     lane_id = "verifier_exact";
-                     kind = Wire_runtime.Lane_exact_output;
-                     runtime_ids = [ "rt-b" ];
-                   };
-               _;
-             } ->
-             true
-         | _ -> false)
-       (Cmd.flatten exact_cmds));
-  (* 5. [d] on synthesized default lane refuses; move down to declared 'coder' lane *)
-  let m_del_default, del_default_cmds =
-    Update.step ~now:t0 m_lanes (Msg.Key_event (char_key "d"))
-  in
-  Alcotest.(check bool) "[d] on default lane does not open delete modal" true
-    (Option.is_none m_del_default.nav.overlay && Cmd.flatten del_default_cmds = []);
-  let m_edit_default, edit_default_cmds =
-    Update.step ~now:t0 m_lanes (Msg.Key_event (char_key "e"))
-  in
-  Alcotest.(check bool) "[e] on default route opens the single-runtime editor" true
-    ((match m_edit_default.inline_modal with
-      | Some { kind = Nav.Default_route_edit; _ } -> true
-      | Some _ | None -> false)
-     && Cmd.flatten edit_default_cmds = []);
-  let m_coder_unobserved, _ =
-    Update.step ~now:t0 m_lanes1 (Msg.Key_event (key Keymap.Input.Down))
-  in
-  let m_edit_unobserved, _ =
-    Update.step ~now:t0 m_coder_unobserved (Msg.Key_event (char_key "e"))
-  in
-  let _, edit_unobserved_cmds =
-    Update.step ~now:t0 m_edit_unobserved (Msg.Key_event (key Keymap.Input.Enter))
-  in
-  Alcotest.(check bool) "a named edit without source revision refreshes without writing" true
-    (match Cmd.flatten edit_unobserved_cmds with
-     | [ Cmd.Http_get { req = Cmd.Get_runtime_config_raw; _ } ] -> true
-     | _ -> false);
-  let m_coder, _ =
-    Update.step ~now:t0 m_lanes (Msg.Key_event (key Keymap.Input.Down))
-  in
-  (* 6. [e] opens Runtime_lane_edit seeded with current order + CAS revision *)
-  let m_edit_open, _ =
-    Update.step ~now:t0 m_coder (Msg.Key_event (char_key "e"))
-  in
-  (match m_edit_open.inline_modal with
-  | Some
-      ({
-         kind =
-           Nav.Runtime_lane_edit
-             { lane_id = "coder"; exact_output = false; opened_revision = Some r };
-         _;
-       } as st) ->
-      Alcotest.(check string) "opened_revision captured" rev1 r;
-      Alcotest.(check string) "candidates seeded" "rt-a, rt-b"
-        (Model.modal_field_value ~key:"lane_candidates" st)
-  | _ -> Alcotest.fail "[e] on selected lane must open seeded Runtime_lane_edit");
-  (* CAS drift refusal if newer raw revision arrives while editing *)
-  let m_edit_drifted, _ =
-    Update.step ~now:t1 m_edit_open
-      (Msg.Http_reply
-         {
-           epoch = m_edit_open.epoch;
-           reply =
-             Msg.Reply_runtime_config_raw
-               (Ok { Wire_runtime.source_revision = rev2; source_text = None; assignments = [] });
-         })
-  in
-  let m_edit_drifted_res, drifted_cmds =
-    Update.step ~now:t1 m_edit_drifted (Msg.Key_event (key Keymap.Input.Enter))
-  in
-  Alcotest.(check int) "CAS revision drift blocks update POST" 0
-    (List.length (Cmd.flatten drifted_cmds));
-  Alcotest.(check bool) "CAS drift sets modal error" true
-    (match m_edit_drifted_res.inline_modal with
-    | Some { error = Some _; submitting = false; _ } -> true
-    | _ -> false);
-  (* Valid edit emits Post_runtime_lane_update with CAS revision *)
-  let m_edit_reordered =
-    set_modal_fields [ ("lane_candidates", "rt-b, rt-a") ] m_edit_open
-  in
-  let m_edit_submitting, edit_cmds =
-    Update.step ~now:t1 m_edit_reordered (Msg.Key_event (key Keymap.Input.Enter))
-  in
-  Alcotest.(check bool) "edit submits Post_runtime_lane_update with CAS" true
-    (List.exists
-       (function
-         | Cmd.Http_post
-             {
-               req =
-                 Cmd.Post_runtime_lane_update
-                   {
-                     lane_id = "coder";
-                     kind = Wire_runtime.Lane_failover;
-                     runtime_ids = [ "rt-b"; "rt-a" ];
-                     expected_source_revision = Some r;
-                   };
-               _;
-             }
-           when String.equal r rev1 ->
-             true
-         | _ -> false)
-       (Cmd.flatten edit_cmds));
-  (* 409 Conflict reply keeps modal open with error and triggers raw+resolved refresh *)
-  let m_conflict, conflict_cmds =
-    Update.step ~now:t2 m_edit_submitting
-      (Msg.Http_reply
-         {
-           epoch = m_edit_submitting.epoch;
-           reply =
-             Msg.Reply_runtime_lane_mutation
-               {
-                 lane_id = "coder";
-                 operation = `Update;
-                 result =
-                   Error
-                     (Msg.Http_error
-                        { status = 409; body = "stale revision"; api_error = None });
-               };
-         })
-  in
-  Alcotest.(check bool) "409 keeps modal open & clears submitting" true
-    (match m_conflict.inline_modal with
-    | Some { submitting = false; error = Some _; _ } -> true
-    | _ -> false);
-  Alcotest.(check bool) "409 refreshes Get_runtime_config_raw" true
-    (List.exists
-       (function
-         | Cmd.Http_get { req = Cmd.Get_runtime_config_raw; _ } -> true
-         | _ -> false)
-       (Cmd.flatten conflict_cmds));
-  (* 7. Zoomed Runtime_failover_lanes fetches Get_runtime_config_raw, supports [a], and [d] unzooms on delete *)
-  let m_zoomed_lane =
-    {
-      m_coder with
-      nav =
-        {
-          m_coder.nav with
-          zoomed = true;
-          pre_zoom_pane_index = Some 0;
-          pane_index = 0;
-        };
-    }
-  in
-  let zoomed_fetches =
-    Cmd.flatten (View_fetches.fetches_for_current_view ~force:true m_zoomed_lane)
-  in
-  Alcotest.(check bool) "zoomed lane fetches Get_runtime_config_raw" true
-    (List.exists
-       (function
-         | Cmd.Http_get { req = Cmd.Get_runtime_config_raw; _ } -> true
-         | _ -> false)
-       zoomed_fetches);
-  let m_assign_from_zoom, _ =
-    Update.step ~now:t1 m_zoomed_lane (Msg.Key_event (char_key "a"))
-  in
-  Alcotest.(check bool) "[a] in zoomed lane keeps Form_runtime_assign accessible" true
-    (match m_assign_from_zoom.inline_modal with
-    | Some { fields = { key = "assign_keeper"; _ } :: _; _ } -> true
-    | _ -> false);
-  let m_del_open, _ =
-    Update.step ~now:t1 m_zoomed_lane (Msg.Key_event (char_key "d"))
-  in
-  (match m_del_open.nav.overlay with
-  | Some (Nav.Inline_action (Nav.Runtime_lane_delete { lane_id = "coder"; _ })) -> ()
-  | _ -> Alcotest.fail "[d] in zoomed lane must open Runtime_lane_delete");
-  let m_del_wrong =
-    set_modal_fields [ ("confirm_lane_id", "wrong") ] m_del_open
-  in
-  let _, del_wrong_cmds =
-    Update.step ~now:t1 m_del_wrong (Msg.Key_event (key Keymap.Input.Enter))
-  in
-  Alcotest.(check int) "wrong delete confirmation emits no POST" 0
-    (List.length (Cmd.flatten del_wrong_cmds));
-  let m_del_ok =
-    set_modal_fields [ ("confirm_lane_id", "coder") ] m_del_open
-  in
-  let m_del_submitting, del_cmds =
-    Update.step ~now:t1 m_del_ok (Msg.Key_event (key Keymap.Input.Enter))
-  in
-  Alcotest.(check bool) "confirmed delete emits Post_runtime_lane_delete with CAS" true
-    (List.exists
-       (function
-         | Cmd.Http_post
-             {
-               req =
-                 Cmd.Post_runtime_lane_delete
-                   { lane_id = "coder"; expected_source_revision = Some r };
-               _;
-             }
-           when String.equal r rev1 ->
-             true
-         | _ -> false)
-       (Cmd.flatten del_cmds));
-  let m_deleted, deleted_cmds =
-    Update.step ~now:t2 m_del_submitting
-      (Msg.Http_reply
-         {
-           epoch = m_del_submitting.epoch;
-           reply =
-             Msg.Reply_runtime_lane_mutation
-               { lane_id = "coder"; operation = `Delete; result = Ok () };
-         })
-  in
-  Alcotest.(check bool) "delete Ok closes modal and unzooms failover lane" true
-    (Option.is_none m_deleted.inline_modal
-    && Option.is_none m_deleted.nav.overlay
-    && not m_deleted.nav.zoomed);
-  Alcotest.(check bool) "delete Ok refreshes runtime_resolved and raw config" true
-    (List.exists
-       (function
-         | Cmd.Http_get { req = Cmd.Get_runtime_resolved; _ } -> true
-         | _ -> false)
-       (Cmd.flatten deleted_cmds)
-    && List.exists
-         (function
-           | Cmd.Http_get { req = Cmd.Get_runtime_config_raw; _ } -> true
-           | _ -> false)
-         (Cmd.flatten deleted_cmds))
-
 let test_work_and_board_crud_requests_and_guards () =
   (* 1. Keymap SSOT: zero collisions across all scopes with Link_task_goal on 'g' in Screen_context *)
   Alcotest.(check int) "Keymap has zero collisions" 0
@@ -23782,13 +22645,13 @@ let test_oauth_auto_open_input_and_event_reads () =
   in
   Alcotest.(check int) "subsequent Setup_login_output does not re-open browser" 0
     (List.length (Cmd.flatten out2_cmds));
-  (* 3. Setup_login_input_ready is a post-write ack (no auto-open loop); [e] on Runtime > Quotas opens input modal; terminal 'interrupted'/'complete' closes modal *)
+  (* 3. Setup_login_input_ready is a post-write ack (no auto-open loop); [e] on Runtime opens input modal; terminal 'interrupted'/'complete' closes modal *)
   let m_running, _ =
     Update.step ~now:t0
       {
         m1 with
         nav = { m1.nav with workspace = Nav.Runtime; sidebar_focused = false };
-        runtime = Runtime_store.set_tab Nav.Runtime_quotas_credits m1.runtime;
+        runtime = Runtime_store.set_tab Nav.Runtime_models m1.runtime;
       }
       (Msg.Http_reply
          {
@@ -24580,21 +23443,21 @@ let test_layer1_input_esc_focus_traps () =
       sections =
         [
           {
-            id = "providers";
-            category = Wire_config.Cat_providers_models;
-            title = "Providers";
+            id = "economy_connectors";
+            category = Wire_config.Cat_voice_integrations;
+            title = "Voice & Integrations";
             fields =
               [
                 {
-                  table = "providers";
-                  key = "model";
-                  full_key = "providers.model";
-                  label = "Model";
+                  table = "voice";
+                  key = "voice_id";
+                  full_key = "voice.voice_id";
+                  label = "Voice";
                   env = None;
                   description = None;
                   kind = Wire_config.Field_string;
-                  value = Wire_config.Val_string "gpt-5";
-                  default_value = Some (Wire_config.Val_string "gpt-5");
+                  value = Wire_config.Val_string "calm";
+                  default_value = Some (Wire_config.Val_string "calm");
                   provenance = Wire_config.Prov_default;
                   value_state = Wire_config.Inherited;
                   shipped_value = None;
@@ -24612,7 +23475,7 @@ let test_layer1_input_esc_focus_traps () =
     let config =
       Config_store.empty
       |> Config_store.set_focus_mode Config_store.All_incl_defaults
-      |> Config_store.set_tab Nav.Settings_providers_models
+      |> Config_store.set_tab Nav.Settings_voice_integrations
       |> Config_store.apply_schema ~observed_at:t0 schema_str_bool
       |> Config_store.set_pane Config_store.Pane_inspector
     in
@@ -24622,7 +23485,7 @@ let test_layer1_input_esc_focus_traps () =
       nav =
         {
           base.nav with
-          overlay = Some (Nav.Settings Nav.Settings_providers_models);
+          overlay = Some (Nav.Settings Nav.Settings_voice_integrations);
         };
     }
   in
@@ -24639,7 +23502,7 @@ let test_layer1_input_esc_focus_traps () =
     "#13b: Ctrl+K while editing Settings field stays in Settings editing" true
     (Config_store.is_editing_field m_set_edit_k.config
     && Option.equal Nav.equal_overlay m_set_edit_k.nav.overlay
-         (Some (Nav.Settings Nav.Settings_providers_models)));
+         (Some (Nav.Settings Nav.Settings_voice_integrations)));
   (* Commit a field edit. Only two consecutive Esc presses authorize discard. *)
   let m_set_typed, _ =
     Update.step ~now:t0 m_set_edit (Msg.Key_event (char_key "x"))
@@ -24652,7 +23515,7 @@ let test_layer1_input_esc_focus_traps () =
   let press m ev = Update.step ~now:t0 m (Msg.Key_event ev) in
   let open_settings m =
     Option.equal Nav.equal_overlay m.Model.nav.overlay
-      (Some (Nav.Settings Nav.Settings_providers_models))
+      (Some (Nav.Settings Nav.Settings_voice_integrations))
   in
   let check_blocked label m ev =
     let next, commands = press m ev in
@@ -29496,7 +28359,7 @@ let test_config_schema_meta_atomic_replace () =
       writable = true;
     }
   in
-  let mk_schema ?(field = f_msx) target : Wire_config.config_schema =
+  let mk_schema target : Wire_config.config_schema =
     {
       target;
       keeper = None;
@@ -29508,7 +28371,7 @@ let test_config_schema_meta_atomic_replace () =
             id = "gen";
             category = Wire_config.Cat_general_ui;
             title = "General";
-            fields = [ field ];
+            fields = [ f_msx ];
           };
         ];
     }
@@ -29519,37 +28382,27 @@ let test_config_schema_meta_atomic_replace () =
         {
           Wire_config.entity = Wire_config.Entity_section "machines";
           entity_title = "Machines";
-          sub_group = None;
         } );
     ]
+  in
+  let groups config =
+    List.map
+      (fun (s : Config_store.settings_tree_section) -> s.section_id)
+      (Config_store.tree_sections config)
   in
   let schema_rt = mk_schema Wire_config.Target_runtime in
   let t1 =
     Config_store.apply_schema ~field_meta:section_meta ~observed_at:t0
       schema_rt Config_store.empty
   in
-  Alcotest.(check (option string))
-    "server section group wins over the local binding heuristic" None
-    (Config_store.field_sub_group t1 f_msx);
-  (* An identifier can have the same spelling as a nested group. *)
-  List.iter
-    (fun (table, entity) ->
-      let field = { f_msx with table; full_key = table ^ ".enabled" } in
-      let meta = { Wire_config.entity; entity_title = table; sub_group = None } in
-      let config =
-        Config_store.apply_schema ~field_meta:[field.full_key, meta] ~observed_at:t0
-          (mk_schema ~field Wire_config.Target_runtime) Config_store.empty
-      in
-      Alcotest.(check (option string)) table None (Config_store.field_sub_group config field))
-    [ "models.headers", Wire_config.Entity_model "headers";
-      "providers.credentials", Wire_config.Entity_provider "credentials" ];
+  Alcotest.(check (list string)) "the server names the group" [ "machines" ]
+    (groups t1);
   let t2 =
     Config_store.apply_schema ~field_meta:[] ~observed_at:t0 schema_rt t1
   in
-  Alcotest.(check (option string))
+  Alcotest.(check (list string))
     "second same-target response clears the group instead of restoring it"
-    (Some "binding:msx")
-    (Config_store.field_sub_group t2 f_msx);
+    [ "general_ui:machines" ] (groups t2);
   let schema_beta = mk_schema (Wire_config.Target_keeper "beta") in
   let t3 =
     Config_store.apply_schema ~field_meta:section_meta ~observed_at:t0
@@ -29560,10 +28413,9 @@ let test_config_schema_meta_atomic_replace () =
     (match Observed.to_option t3.Config_store.schema with
     | Some s -> Config_store.equal_config_target s.target Wire_config.Target_runtime
     | None -> false);
-  Alcotest.(check (option string))
+  Alcotest.(check (list string))
     "late other-target response does not change current target groups"
-    (Some "binding:msx")
-    (Config_store.field_sub_group t3 f_msx)
+    [ "general_ui:machines" ] (groups t3)
 
 let test_runtime_usability_partition_and_currency_summary () =
   let t0 = Clock.Mono.of_ns 1_000_000_000L in
@@ -29580,7 +28432,6 @@ let test_runtime_usability_partition_and_currency_summary () =
       state;
       cost_state = Wire_runtime.classify_account_cost_state state;
       standing;
-      account_fact_noted_at = None;
     }
   in
   let win ?(role = Wire_runtime.Role_gates_model_calls)
@@ -29708,9 +28559,6 @@ let test_runtime_usability_partition_and_currency_summary () =
   in
   let resolved : Wire_runtime.runtime_resolved_snapshot =
     {
-      generated_at_iso = "2026-12-02T00:00:00Z";
-      config_path = None;
-      default_route = None;
       lanes = [];
       runtimes =
         [
@@ -29720,9 +28568,7 @@ let test_runtime_usability_partition_and_currency_summary () =
             provider = "openai";
             model = Some "gpt-5";
             declared_reasoning_effort = None;
-            transport = Some "http";
             is_local = false;
-            is_default = false;
             credential_state = Some Wire_runtime.Credential_configured;
             supports_image_input = None;
             supports_image_output = None;
@@ -29733,9 +28579,7 @@ let test_runtime_usability_partition_and_currency_summary () =
             provider = "ollama";
             model = Some "qwen3";
             declared_reasoning_effort = None;
-            transport = Some "http";
             is_local = true;
-            is_default = false;
             credential_state = Some Wire_runtime.Credential_configured;
             supports_image_input = None;
             supports_image_output = None;
@@ -29746,9 +28590,7 @@ let test_runtime_usability_partition_and_currency_summary () =
             provider = "custom_open";
             model = Some "m1";
             declared_reasoning_effort = None;
-            transport = Some "http";
             is_local = false;
-            is_default = false;
             credential_state = Some Wire_runtime.Credential_not_required;
             supports_image_input = None;
             supports_image_output = None;
@@ -29759,16 +28601,12 @@ let test_runtime_usability_partition_and_currency_summary () =
             provider = "anthropic";
             model = Some "claude-sonnet";
             declared_reasoning_effort = None;
-            transport = Some "http";
             is_local = false;
-            is_default = false;
             credential_state = Some Wire_runtime.Credential_configured;
             supports_image_input = None;
             supports_image_output = None;
           };
         ];
-      provider_admission = [];
-      media = None;
     }
   in
   let rt =
@@ -29823,7 +28661,7 @@ let test_runtime_usability_partition_and_currency_summary () =
     2 (List.length up.usable_subscriptions);
   Alcotest.(check int) "3 usable api_ready (openai key + local ollama w/token + remote open)"
     3 (List.length up.usable_api_ready);
-  Alcotest.(check int) "3 held back, hidden by default (xai key missing, kimi window, anthropic_bad credential)"
+  Alcotest.(check int) "3 held back (xai key missing, kimi window, anthropic_bad credential)"
     3 (List.length up.unusable);
   Alcotest.(check (list string)) "the held-back rest that ends sooner comes first"
     [ "kimi"; "anthropic_bad"; "xai" ]
@@ -29860,7 +28698,7 @@ let test_runtime_usability_partition_and_currency_summary () =
      = Runtime_store.Usable_subscription);
   Alcotest.(check (list string)) "multi-currency credit totals (USD first, RMB->CNY; excludes kimi booster)"
     [ "$42.50"; "CNY 50.00" ]
-    (Runtime_store.summarize_credit_balances_by_currency ~now_unix rt);
+    (Runtime_store.summarize_credit_balances_of_partition ~now_unix up);
   (* A credit plan read before its period ended: the $12.00 left of the
      included credit went with the period, the purchased $5.00 did not. *)
   let included_of_last_period =
@@ -29885,32 +28723,7 @@ let test_runtime_usability_partition_and_currency_summary () =
           ~cred:(Some Wire_runtime.Credential_configured)
           ~state:
             (Wire_runtime.Account_reported [ included_of_last_period; purchased ])
-          ()));
-  Alcotest.(check int) "visible_credit_accounts collapsed = 8" 8
-    (List.length (Runtime_store.visible_credit_accounts ~now_unix rt));
-  (* selected_credit_account returns None on toggle row (idx 8) and right account on row 9 when expanded *)
-  Alcotest.(check bool) "toggle row at idx 8 returns None for selected_credit_account"
-    true
-    (Option.is_none
-       (Runtime_store.selected_credit_account ~now_unix
-          { rt with selected_index = 8 }));
-  let rt_exp = Runtime_store.toggle_unreported_accounts ~now_unix rt in
-  Alcotest.(check int) "visible_credit_accounts expanded = 11" 11
-    (List.length (Runtime_store.visible_credit_accounts ~now_unix rt_exp));
-  Alcotest.(check bool) "expanded row at idx 9 returns Some unusable account"
-    true
-    (Option.is_some
-       (Runtime_store.selected_credit_account ~now_unix
-          { rt_exp with selected_index = 9 }));
-  (* Collapsing clamps stale quota_scroll_offset cleanly *)
-  let rt_collapsed_scroll =
-    Runtime_store.set_show_unreported_accounts ~now_unix false
-      { rt_exp with quota_scroll_offset = 50 }
-  in
-  Alcotest.(check bool) "collapsing clamps quota_scroll_offset" true
-    (rt_collapsed_scroll.quota_scroll_offset
-     < Runtime_store.subscription_window_count rt_collapsed_scroll
-     || rt_collapsed_scroll.quota_scroll_offset = 0)
+          ()))
 
 let test_antigravity_subscription_gates () =
   let now_unix = 1_795_250_000.0 in
@@ -29957,7 +28770,6 @@ let test_antigravity_subscription_gates () =
               [ ("__typename", `String "RuntimeAccountUsageReported"); ("windows", `List windows) ] );
           ( "standing",
             `Assoc [ ("state", `String "VERIFIED"); ("cause", `Null); ("until", `Null) ] );
-          ("accountFactNotedAt", `Null);
         ]
     in
     let json =
@@ -29975,9 +28787,22 @@ let test_antigravity_subscription_gates () =
   let independently_blocked =
     account [ spent; open_limit; bucket ~source:"KIMI_CODING_USAGES_READ" "weekly" 1.0 ]
   in
-  (* The windows say whether the Quotas row draws a spent limit; whether
-     calls are held back is the server's standing alone (D4). *)
-  let spent_at ~now_unix = Runtime_store.subscription_gates_spent ~now_unix in
+  (* The windows say whether a limit is spent; whether calls are held back is
+     the server's standing alone (D4). *)
+  let spent_at ~now_unix (acct : Wire_runtime.account_usage) =
+    let is_spent (w : Wire_runtime.usage_window) =
+      match w.utilization with
+      | Wire_runtime.Util_fraction f ->
+          f >= 1.0 && not (Wire_runtime.is_window_reset_elapsed ~now_unix w)
+      | _ -> false
+    in
+    match acct.state with
+    | Wire_runtime.Account_reported windows ->
+        Wire_runtime.spent_gating_windows ~is_spent windows <> []
+    | Wire_runtime.Account_not_reported_since_start
+    | Wire_runtime.Account_reported_no_windows _ -> false
+  in
+  let usability = Runtime_store.account_usability Runtime_store.empty in
   let left = bucket ~group:0 ~at:(reset +. 60.) "left" 1.0 in
   let remaining = bucket ~group:1 "another" 0.5 in
   let groups = account [ remaining; left; bucket ~group:1 "short" 1.0 ] in
@@ -29988,7 +28813,7 @@ let test_antigravity_subscription_gates () =
   Alcotest.(check bool) "a spent reading at its own reset still counts" true
     (spent_at ~now_unix no_end);
   (match no_end.state with
-   | Wire_runtime.Account_reported [ short; long ] ->
+   | Wire_runtime.Account_reported [ _; long ] ->
        let meter = { long with role = Wire_runtime.Role_unclassified_limit;
                                utilization = Wire_runtime.Util_percent 100 } in
        Alcotest.(check string) "a billing month has no fixed day count" "1mo"
@@ -30003,10 +28828,7 @@ let test_antigravity_subscription_gates () =
        Alcotest.(check bool) "fraction meters expire too" true
          (awaiting ~now_unix:boundary { meter with utilization = Wire_runtime.Util_fraction 0.5 });
        Alcotest.(check bool) "a gating limit keeps its existing display" false
-         (awaiting ~now_unix:boundary long);
-       let reset_of = Runtime_store.window_reset_for_display ~now_unix in
-       Alcotest.(check bool) "spent reset has no end" true (Option.is_none (reset_of short));
-       Alcotest.(check bool) "future reset stays known" true (Option.is_some (reset_of long))
+         (awaiting ~now_unix:boundary long)
    | Wire_runtime.Account_reported _ | Wire_runtime.Account_not_reported_since_start
    | Wire_runtime.Account_reported_no_windows _ -> Alcotest.fail "expected both reported limits");
   Alcotest.(check bool) "two spent limits in one group leave another free" false
@@ -30016,17 +28838,17 @@ let test_antigravity_subscription_gates () =
   Alcotest.(check bool) "a nearly spent window is not exhausted" false
     (spent_at ~now_unix (account [left; bucket ~group:1 "partial" 0.999]));
   Alcotest.(check bool) "a grouped report leaves the server's standing in charge" true
-    (Runtime_store.is_account_usable Runtime_store.empty groups);
-  Alcotest.(check bool) "one remaining Antigravity bucket keeps the Quotas badge unsaturated"
+    (usability groups = Runtime_store.Usable_subscription);
+  Alcotest.(check bool) "one remaining Antigravity bucket leaves the plan open"
     false (spent_at ~now_unix partial);
-  Alcotest.(check bool) "every Antigravity bucket spent draws the limit as spent"
+  Alcotest.(check bool) "every Antigravity bucket spent is a spent limit"
     true (spent_at ~now_unix all_spent);
-  Alcotest.(check bool) "an elapsed reset draws room again"
+  Alcotest.(check bool) "an elapsed reset makes room again"
     false (spent_at ~now_unix:reset all_spent);
-  Alcotest.(check bool) "a spent shared subscription gate is drawn as spent"
+  Alcotest.(check bool) "a spent shared subscription gate is a spent limit"
     true (spent_at ~now_unix independently_blocked);
   Alcotest.(check bool) "a spent report the server does not hold back stays usable"
-    true (Runtime_store.is_account_usable Runtime_store.empty all_spent)
+    true (usability all_spent = Runtime_store.Usable_subscription)
 
 let test_runtime_ids_separate_accounts_sharing_a_provider () =
   let t0 = Clock.Mono.of_ns 2_000_000_000L in
@@ -30043,7 +28865,6 @@ let test_runtime_ids_separate_accounts_sharing_a_provider () =
       state = Wire_runtime.Account_not_reported_since_start;
       cost_state = Format_val.Unreported;
       standing;
-      account_fact_noted_at = None;
     }
   in
   let payment_refused =
@@ -30070,9 +28891,7 @@ let test_runtime_ids_separate_accounts_sharing_a_provider () =
       provider = provider_id;
       model = Some "m1";
       declared_reasoning_effort = None;
-      transport = Some "http";
       is_local = false;
-      is_default = false;
       credential_state = Some Wire_runtime.Credential_configured;
       supports_image_input = None;
       supports_image_output = None;
@@ -30083,9 +28902,6 @@ let test_runtime_ids_separate_accounts_sharing_a_provider () =
   in
   let resolved : Wire_runtime.runtime_resolved_snapshot =
     {
-      generated_at_iso = "2026-12-02T00:00:00Z";
-      config_path = None;
-      default_route = None;
       lanes = [];
       runtimes =
         [
@@ -30094,8 +28910,6 @@ let test_runtime_ids_separate_accounts_sharing_a_provider () =
           mk_rt ~id:"openai.team_b_mini" ~provider_id:"openai";
           mk_rt ~id:"legacy.m1" ~provider_id:"legacy";
         ];
-      provider_admission = [];
-      media = None;
     }
   in
   let mk_row ~model_id ~entry_count ~error_count ~cost :
@@ -30204,7 +29018,6 @@ let test_held_back_accounts_order () =
       state = Wire_runtime.Account_not_reported_since_start;
       cost_state = Format_val.Unreported;
       standing;
-      account_fact_noted_at = None;
     }
   in
   let rt =
@@ -30249,7 +29062,6 @@ let test_account_standing_wire () =
            ( "usage",
              `Assoc
                [ ("__typename", `String "RuntimeAccountUsageNotReported"); ("since", `Float 1795250000.0) ] );
-           ("accountFactNotedAt", `Null);
          ]
         @ fields)
     in
@@ -30313,40 +29125,34 @@ let test_config_focus_mode_visibility_and_counts () =
     }
   in
   let f_opt =
-    mk_f ~table:"runtime" ~key:"opt_blank" ~provenance:Wire_config.Prov_default
+    mk_f ~table:"turn" ~key:"opt_blank" ~provenance:Wire_config.Prov_default
       ~value_state:Wire_config.Optional_unset ()
   in
   let f_inh =
-    mk_f ~table:"runtime" ~key:"inh_key" ~provenance:Wire_config.Prov_default
+    mk_f ~table:"turn" ~key:"inh_key" ~provenance:Wire_config.Prov_default
       ~value_state:Wire_config.Inherited ()
   in
   let f_same =
-    mk_f ~table:"runtime" ~key:"same_key" ~provenance:Wire_config.Prov_project
+    mk_f ~table:"turn" ~key:"same_key" ~provenance:Wire_config.Prov_project
       ~value_state:Wire_config.Written_as_shipped
       ~shipped_value:(Some (Wire_config.Val_string "v")) ()
   in
   let f_unlike =
-    mk_f ~table:"runtime" ~key:"unlike_key" ~provenance:Wire_config.Prov_project
+    mk_f ~table:"turn" ~key:"unlike_key" ~provenance:Wire_config.Prov_project
       ~value_state:Wire_config.Written_unlike_shipped
       ~shipped_value:(Some (Wire_config.Val_string "shipped")) ()
   in
   let f_env =
-    mk_f ~table:"runtime" ~key:"env_key"
+    mk_f ~table:"turn" ~key:"env_key"
       ~provenance:Wire_config.Prov_env_override
       ~value_state:Wire_config.Inherited ()
   in
   let f_unshipped =
-    mk_f ~table:"runtime" ~key:"custom_key" ~provenance:Wire_config.Prov_project
+    mk_f ~table:"turn" ~key:"custom_key" ~provenance:Wire_config.Prov_project
       ~value_state:Wire_config.Written_unshipped ()
   in
-  let f_model_cap =
-    mk_f ~table:"models.opus.capabilities" ~key:"tools_support"
-      ~provenance:Wire_config.Prov_project
-      ~value_state:Wire_config.Written_unshipped ()
-  in
-  let f_provider_cap =
-    mk_f ~table:"providers.alpha.capabilities" ~key:"max_images"
-      ~provenance:Wire_config.Prov_project
+  let f_voice =
+    mk_f ~table:"voice" ~key:"voice_id" ~provenance:Wire_config.Prov_project
       ~value_state:Wire_config.Written_unshipped ()
   in
   let rt_schema : Wire_config.config_schema =
@@ -30358,23 +29164,23 @@ let test_config_focus_mode_visibility_and_counts () =
       sections =
         [
           {
-            id = "routing_failover";
-            category = Wire_config.Cat_routing_failover;
-            title = "Routing";
+            id = "keepers_autonomy";
+            category = Wire_config.Cat_keepers_companies;
+            title = "Keepers & Autonomy";
             fields = [ f_opt; f_inh; f_same; f_unshipped; f_env; f_unlike ];
           };
           {
-            id = "providers_models";
-            category = Wire_config.Cat_providers_models;
-            title = "Providers & Models";
-            fields = [ f_model_cap; f_provider_cap ];
+            id = "economy_connectors";
+            category = Wire_config.Cat_voice_integrations;
+            title = "Voice & Integrations";
+            fields = [ f_voice ];
           };
         ];
     }
   in
   let cfg_rt =
     Config_store.empty
-    |> Config_store.set_tab Nav.Settings_routing_failover
+    |> Config_store.set_tab Nav.Settings_keepers_companies
     |> Config_store.apply_schema ~observed_at:t0 rt_schema
   in
   Alcotest.(check bool) "default focus_mode is Changed_and_active" true
@@ -30382,19 +29188,16 @@ let test_config_focus_mode_visibility_and_counts () =
        Config_store.Changed_and_active);
   let vis = Config_store.is_field_visible_in_focus cfg_rt in
   Alcotest.(check bool) "runtime hides Optional_unset" false
-    (vis ~category:Wire_config.Cat_routing_failover f_opt);
+    (vis f_opt);
   Alcotest.(check bool) "runtime hides Inherited" false
-    (vis ~category:Wire_config.Cat_routing_failover f_inh);
+    (vis f_inh);
   Alcotest.(check bool) "runtime hides Written_as_shipped" false
-    (vis ~category:Wire_config.Cat_routing_failover f_same);
+    (vis f_same);
   Alcotest.(check bool) "runtime shows Written_unlike_shipped" true
-    (vis ~category:Wire_config.Cat_routing_failover f_unlike);
+    (vis f_unlike);
   Alcotest.(check bool) "runtime shows Prov_env_override" true
-    (vis ~category:Wire_config.Cat_routing_failover f_env);
-  Alcotest.(check bool) "runtime hides unchanged model capability sub-row" false
-    (vis ~category:Wire_config.Cat_providers_models f_model_cap);
-  Alcotest.(check bool) "runtime keeps provider capability row visible" true
-    (vis ~category:Wire_config.Cat_providers_models f_provider_cap);
+    (vis f_env);
+  Alcotest.(check bool) "runtime shows Written_unshipped" true (vis f_unshipped);
   (* Dirty field overrides folding and sorts first *)
   let cfg_dirty =
     Config_store.stage_patch ~full_key:f_opt.full_key
@@ -30403,21 +29206,20 @@ let test_config_focus_mode_visibility_and_counts () =
       cfg_rt
   in
   Alcotest.(check bool) "dirty Optional_unset becomes visible" true
-    (Config_store.is_field_visible_in_focus cfg_dirty
-       ~category:Wire_config.Cat_routing_failover f_opt);
-  let routing_keys =
+    (Config_store.is_field_visible_in_focus cfg_dirty f_opt);
+  let turn_keys =
     Config_store.visible_fields cfg_dirty
     |> List.map (fun (f : Wire_config.schema_field) -> f.key)
   in
   Alcotest.(check (list string))
     "priority order: dirty -> unlike -> env -> unshipped"
     [ "opt_blank"; "unlike_key"; "env_key"; "custom_key" ]
-    routing_keys;
+    turn_keys;
   (* focus_counts & per-category changed_count *)
   let counts = Config_store.focus_counts cfg_rt in
-  Alcotest.(check int) "total_count = 8" 8 counts.total_count;
+  Alcotest.(check int) "total_count = 7" 7 counts.total_count;
   Alcotest.(check int) "visible_count = 4" 4 counts.visible_count;
-  Alcotest.(check int) "hidden_count = 4" 4 counts.hidden_count;
+  Alcotest.(check int) "hidden_count = 3" 3 counts.hidden_count;
   Alcotest.(check int) "changed_count = 2 (unlike + env)" 2 counts.changed_count;
   let tree_rows = Config_store.visible_tree_rows cfg_rt in
   let cat_changed target_cat =
@@ -30426,33 +29228,24 @@ let test_config_focus_mode_visibility_and_counts () =
         | Config_store.Tree_category { category; changed_count; _ }
           when category = target_cat ->
             Some changed_count
-        | Config_store.Tree_category _
-        | Config_store.Tree_section _
-        | Config_store.Tree_models_catalog_toggle _ ->
-            None)
+        | Config_store.Tree_category _ | Config_store.Tree_section _ -> None)
       tree_rows
   in
-  Alcotest.(check (option int)) "routing changed_count = 2" (Some 2)
-    (cat_changed Wire_config.Cat_routing_failover);
-  Alcotest.(check (option int)) "providers changed_count = 0" (Some 0)
-    (cat_changed Wire_config.Cat_providers_models);
-  (* Non-empty '/' search bypasses focus folding across defaults & capabilities *)
+  Alcotest.(check (option int)) "keepers changed_count = 2" (Some 2)
+    (cat_changed Wire_config.Cat_keepers_companies);
+  Alcotest.(check (option int)) "voice changed_count = 0" (Some 0)
+    (cat_changed Wire_config.Cat_voice_integrations);
+  (* Non-empty '/' search bypasses focus folding *)
   let cfg_search_opt = Config_store.set_search_query "opt_blank" cfg_rt in
   Alcotest.(check bool) "search reveals Optional_unset" true
-    (Config_store.is_field_visible_in_focus cfg_search_opt
-       ~category:Wire_config.Cat_routing_failover f_opt);
-  let cfg_search_cap = Config_store.set_search_query "tools_support" cfg_rt in
-  Alcotest.(check bool) "search reveals model capability sub-row" true
-    (Config_store.is_field_visible_in_focus cfg_search_cap
-       ~category:Wire_config.Cat_providers_models f_model_cap);
+    (Config_store.is_field_visible_in_focus cfg_search_opt f_opt);
   (* All_incl_defaults exposes all fields *)
   let cfg_all = Config_store.toggle_focus_mode cfg_rt in
   Alcotest.(check bool) "toggle_focus_mode switches to All_incl_defaults" true
     (Config_store.equal_focus_mode cfg_all.focus_mode
        Config_store.All_incl_defaults);
   Alcotest.(check bool) "All_incl_defaults shows Optional_unset" true
-    (Config_store.is_field_visible_in_focus cfg_all
-       ~category:Wire_config.Cat_routing_failover f_opt);
+    (Config_store.is_field_visible_in_focus cfg_all f_opt);
   (* Target_keeper _ shows Written_unshipped / Prov_keeper and hides Inherited / Optional_unset *)
   let k_unshipped =
     mk_f ~table:"keeper" ~key:"instructions" ~provenance:Wire_config.Prov_keeper
@@ -30493,7 +29286,7 @@ let test_config_focus_mode_visibility_and_counts () =
     |> List.map (fun (f : Wire_config.schema_field) -> f.key));
   (* Alt+m toggles Settings focus mode in Update.step and does not collide with Keymap *)
   let overlay_chain =
-    Keymap.scope_chain_of_focus (Nav.Overlay_focused (Nav.Settings Nav.Settings_routing_failover))
+    Keymap.scope_chain_of_focus (Nav.Overlay_focused (Nav.Settings Nav.Settings_keepers_companies))
   in
   let alt_m : Keymap.Input.key_event =
     {
@@ -30510,7 +29303,7 @@ let test_config_focus_mode_visibility_and_counts () =
       nav =
         {
           m0.nav with
-          overlay = Some (Nav.Settings Nav.Settings_routing_failover);
+          overlay = Some (Nav.Settings Nav.Settings_keepers_companies);
         };
       config = cfg_rt;
     }
@@ -30714,13 +29507,6 @@ let () =
           Alcotest.test_case "Timeout_detail KO/EN formatting, retryable & Update/Update_http parity"
             `Quick test_timeout_detail_retryable_and_update_parity;
         ] );
-      ( "runtime_lane_crud"
-      , [
-          Alcotest.test_case "create/edit/delete requests, CAS checks & zoomed unzoom"
-            `Quick test_runtime_lane_crud_requests_and_cas;
-          Alcotest.test_case "API concurrency reloads after a stale revision"
-            `Quick test_api_concurrency_reloads_stale_revision;
-        ] );
       ( "work_and_board_crud"
       , [
           Alcotest.test_case "tasks/goals MCP + link-goal + board reply/upvote/pin/delete"
@@ -30813,7 +29599,7 @@ let () =
           Alcotest.test_case "P0-3/P0-4/P1-11 Settings safety & all wired Cmd mutations"
             `Quick test_p0_actions_settings_safety_and_wired_cmds;
           Alcotest.test_case "Memory OS internals fetch + Runtime assignment/key/login setup cmds"
-            `Quick test_tui_memory_os_internals_fetch_and_runtime_assignment_setup_cmds;
+            `Quick test_tui_memory_os_internals_fetch_and_setup_cmds;
           Alcotest.test_case "Keepers views request active schedules" `Quick
             test_keepers_views_request_active_schedules;
           Alcotest.test_case
@@ -32701,37 +31487,16 @@ let () =
                      | _ -> false)
                    (View_fetches.fetches_for_current_view m_p403)));
           Alcotest.test_case
-            "Wave 4 Layer 4: Runtime Lanes CRUD, Exact Run Dive, Add-ons & Browser Operator"
+            "Wave 4 Layer 4: Internal job run detail, Add-ons & Browser Operator"
             `Quick (fun () ->
               let m0 = Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:40 () in
-              let revision = String.make 64 'a' in
-              let m0 = { m0 with runtime = { m0.runtime with runtime_config_raw =
-                  Observed.known ~observed_at:t0
-                    { Wire_runtime.source_revision = revision; source_text = None; assignments = [] } } } in
               let m1 =
                 {
                   m0 with
                   nav = { m0.nav with workspace = Nav.Runtime; pane_index = 0 };
                   runtime =
                     m0.runtime
-                    |> Runtime_store.set_tab Nav.Runtime_failover_lanes
-                    |> Runtime_store.apply_runtime_resolved ~observed_at:t0
-                         {
-                           generated_at_iso = "2026-11-24T00:00:00Z";
-                           provider_admission = [];
-                           config_path = None;
-                           default_route = None;
-                           lanes =
-                             [
-                               {
-                                 id = "fast";
-                                 runtime_ids = [ "r1"; "r2" ];
-                                 declared = true;
-                               };
-                             ];
-                           runtimes = [];
-                           media = None;
-                         }
+                    |> Runtime_store.set_tab Nav.Runtime_job_runs
                     |> Runtime_store.apply_exact_lane_runs ~observed_at:t0
                          [
                            {
@@ -32746,13 +31511,6 @@ let () =
                          ];
                 }
               in
-              let fetches = View_fetches.fetches_for_current_view m1 in
-              Alcotest.(check bool) "Failover_lanes fetches verification runs" true
-                (List.exists
-                   (function
-                     | Cmd.Http_get { req = Cmd.Get_verification_runs; _ } -> true
-                     | _ -> false)
-                   fetches);
               let press ch m =
                 let m', cmds = Update.step ~now:t0 m (Msg.Key_event (char_key ch)) in
                 (m', Cmd.flatten cmds)
@@ -32765,36 +31523,6 @@ let () =
                 List.filter_map (function Cmd.Http_post { req; _ } -> Some req | _ -> None)
                   (Cmd.flatten cmds)
               in
-              let check_route label body cmds =
-                match posts cmds with
-                | [req] ->
-                    Alcotest.(check string) (label ^ " path") Wire_runtime.runtime_routing_path (Cmd.post_request_path req);
-                    Alcotest.(check string) (label ^ " body") (Yojson.Safe.to_string body)
-                      (Yojson.Safe.to_string (Cmd.post_request_body req))
-                | _ -> Alcotest.fail (label ^ ": expected one routing POST")
-              in
-              let with_lane id (m : Model.t) =
-                let snap = Option.get (Observed.to_option m.runtime.runtime_resolved) in
-                let runtime = Runtime_store.apply_runtime_resolved ~observed_at:t0
-                    {snap with lanes = [{ id; runtime_ids = ["previous"]; declared = true }]} m.runtime in
-                {m with runtime}
-              in
-              let default = with_lane "default" m1 in
-              let prefilled, _ = press "e" default in
-              let at_end, _ = Update.step ~now:t0 prefilled (Msg.Key_event (char_key ~ctrl:true "e")) in
-              let default_form, _ = Update.step ~now:t0 at_end (Msg.Key_event (char_key ~ctrl:true "u")) in
-              let scalar_body = `Assoc ["lane", `String "default"; "runtime_id", `String "r1"] in
-              check_route "default edit form" scalar_body (snd (enter (type_text "r1" default_form)));
-              let slash line m =
-                match Slash.parse line with
-                | Ok parsed -> Update.execute_slash ~now:t0 m parsed
-                | Error _ -> Alcotest.fail line
-              in
-              check_route "default slash" scalar_body (snd (slash "/lane set default r1" default));
-              Alcotest.(check int) "several default IDs do not post from the form" 0
-                (List.length (posts (snd (enter (type_text "r1,r2" default_form)))));
-              Alcotest.(check int) "several default IDs do not post from slash" 0
-                (List.length (posts (snd (slash "/lane set default r1,r2" default))));
               let assert_removal matches_target target_id ~refresh expected m =
                 let opened, initial = press "x" m in
                 Alcotest.(check int) "one key issues no removal" 0 (List.length (posts initial));
@@ -32816,40 +31544,9 @@ let () =
                 | [req] -> Alcotest.(check bool) "confirmed POST retains its original target" true (expected req)
                 | _ -> Alcotest.fail "expected one confirmed POST"
               in
-              assert_removal
-                (function Nav.Runtime_lane_delete { lane_id = "fast"; opened_revision = Some original } ->
-                    String.equal original revision | _ -> false) "fast"
-                ~refresh:(with_lane "later-selection")
-                (function Cmd.Post_runtime_lane_delete { lane_id = "fast"; expected_source_revision = Some observed } ->
-                  String.equal observed revision | _ -> false) m1;
-              List.iter (fun id ->
-                  let model = with_lane id m1 in
-                  List.iter (fun key ->
-                      let next, cmds = press key model in
-                      Alcotest.(check bool) ("reserved " ^ id ^ " blocks " ^ key) true
-                        (Option.is_none next.inline_modal && posts cmds = [])) ["R"; "x"];
-                  List.iter (fun command ->
-                      let next, cmds = slash command model in
-                      Alcotest.(check bool) command true (Option.is_none next.inline_modal && posts cmds = []))
-                    ["/lane remove " ^ id; "/lane rename " ^ id ^ " other"; "/lane rename fast " ^ id])
-                ["default"; "exact/verifier_exact"];
-              let m_n, _ = press "n" m1 in
-              Alcotest.(check bool) "[n] on Failover_lanes opens Runtime_lane_create" true
-                (match m_n.inline_modal with
-                | Some { kind = Nav.Runtime_lane_create; _ } -> true
-                | _ -> false);
-              let m_e, _ = press "e" m1 in
-              Alcotest.(check bool) "[e] on Failover_lanes opens Runtime_lane_edit" true
-                (match m_e.inline_modal with
-                | Some { kind = Nav.Runtime_lane_edit { lane_id = "fast"; _ }; _ } -> true
-                | _ -> false);
-              let m_r, _ = press "R" m1 in
-              Alcotest.(check bool) "[R] on Failover_lanes opens Lane_rename_form" true
-                (match m_r.inline_modal with
-                | Some { kind = Nav.Lane_rename_form { lane = "fast" }; _ } -> true
-                | _ -> false);
-              let m_d, cmds_d = press "D" m1 in
-              Alcotest.(check bool) "[D] pushes Exact_run_dive run-42" true
+              let m_d, cmds_d = enter m1 in
+              let cmds_d = Cmd.flatten cmds_d in
+              Alcotest.(check bool) "Enter opens the detail of run-42" true
                 (Model.active_inspector m_d = Some (Nav.Exact_run_inspector "run-42"));
               Alcotest.(check bool) "Exact_run_dive fetches Get_exact_lane_run_detail" true
                 (List.exists
@@ -33233,15 +31930,15 @@ let () =
                           ];
                       };
                       {
-                        id = "providers_models";
-                        category = Wire_config.Cat_providers_models;
-                        title = "Providers";
+                        id = "economy_connectors";
+                        category = Wire_config.Cat_voice_integrations;
+                        title = "Voice & Integrations";
                         fields =
                           [
                             {
-                              table = "providers.demo";
+                              table = "voice.demo";
                               key = "endpoint";
-                              full_key = "providers.demo.endpoint";
+                              full_key = "voice.demo.endpoint";
                               label = "Endpoint";
                               env = None;
                               description = None;
@@ -33873,10 +32570,10 @@ let () =
                   base with
                   nav = { base.nav with workspace = Nav.Runtime };
                   runtime =
-                    Runtime_store.set_tab Nav.Runtime_failover_lanes base.runtime;
+                    Runtime_store.set_tab Nav.Runtime_job_runs base.runtime;
                 }
               in
-              Alcotest.(check bool) "Runtime_failover_lanes can zoom" true
+              Alcotest.(check bool) "Runtime_job_runs stays non-zoomable" false
                 (Model.can_zoom_current_view m_rt_lanes);
               let m_rt_eff =
                 {
@@ -34035,54 +32732,7 @@ let () =
               let step m msg = Update.step ~now:t0 m msg in
               let step_k m k = step m (Msg.Key_event k) in
               let base = Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:36 () in
-              (* 1. Runtime_failover_lanes: [Space] pane 0 toggles outside probes; pane 1 / zoomed toggles raw JSON *)
-              let rt_lanes =
-                base.runtime
-                |> Runtime_store.set_tab Nav.Runtime_failover_lanes
-                |> Runtime_store.apply_runtime_resolved ~observed_at:t0
-                     {
-                       generated_at_iso = "2026-11-25T00:00:00Z";
-                       provider_admission = [];
-                       config_path = None;
-                       default_route = Some "lane-a";
-                       lanes =
-                         [
-                           { id = "lane-a"; declared = true; runtime_ids = [ "sonnet-4" ] };
-                           { id = "lane-b"; declared = true; runtime_ids = [ "glm-4" ] };
-                         ];
-                       runtimes = [];
-                       media = None;
-                     }
-              in
-              let m_lanes =
-                {
-                  base with
-                  nav = { base.nav with workspace = Nav.Runtime; pane_index = 0 };
-                  runtime = rt_lanes;
-                }
-              in
-              let m_p0_sp, _ = step_k m_lanes (char_key " ") in
-              Alcotest.(check bool)
-                "Failover pane 0 [Space] toggles outside probes, NOT raw JSON"
-                true
-                (m_p0_sp.runtime.show_outside_lane_probes
-                && not m_p0_sp.infra.show_raw_json);
-              let m_lane_z, _ = step_k m_lanes (key Keymap.Input.Enter) in
-              Alcotest.(check bool)
-                "Failover Enter zooms in place without pushing dive" true
-                (m_lane_z.nav.zoomed && Option.is_none (Model.active_inspector m_lane_z));
-              let m_lz_sp, _ = step_k m_lane_z (char_key " ") in
-              Alcotest.(check bool)
-                "Zoomed Failover [Space] toggles show_raw_json" true
-                m_lz_sp.infra.show_raw_json;
-              let m_lz_esc1, _ = step_k m_lz_sp (key Keymap.Input.Escape) in
-              Alcotest.(check bool)
-                "First Esc clears show_raw_json before unzooming" true
-                ((not m_lz_esc1.infra.show_raw_json) && m_lz_esc1.nav.zoomed);
-              let m_lz_esc2, _ = step_k m_lz_esc1 (key Keymap.Input.Escape) in
-              Alcotest.(check bool) "Second Esc unzooms Failover" false
-                m_lz_esc2.nav.zoomed;
-              (* 2. Incidents [o] Source_runtime & Source_sandbox jump_to_workspace + Esc restores Incidents *)
+              (* 1. Incidents [o] Source_runtime & Source_sandbox jump_to_workspace + Esc restores Incidents *)
               let inc_rt, _ =
                 Incidents.push ~occurred_at_unix:1_795_254_000.0
                   ~source:(Health.Source_runtime "lane-b")
@@ -34093,21 +32743,15 @@ let () =
                 {
                   base with
                   nav = { base.nav with overlay = Some Nav.Incidents };
-                  runtime = rt_lanes;
                   incidents = inc_rt;
                 }
               in
               let m_j_rt, _ = step_k m_inc_rt (char_key "o") in
               Alcotest.(check bool)
-                "Incidents [o] Source_runtime jumps to Runtime_failover_lanes selecting lane-b"
+                "Incidents [o] Source_runtime opens Models"
                 true
-                (Nav.equal_workspace m_j_rt.nav.workspace Nav.Runtime
-                && Nav.equal_runtime_tab m_j_rt.runtime.active_tab
-                     Nav.Runtime_failover_lanes
+                (Model.models_in_front m_j_rt
                 && Option.is_none (Model.active_inspector m_j_rt)
-                && (match Runtime_store.selected_lane m_j_rt.runtime with
-                   | Some l -> String.equal l.id "lane-b"
-                   | None -> false)
                 && Int.equal (List.length m_j_rt.nav.workspace_return_stack) 1);
               let m_j_rt_back, _ = step_k m_j_rt (key Keymap.Input.Escape) in
               Alcotest.(check bool)
@@ -34171,12 +32815,21 @@ let () =
                 && Option.equal Nav.equal_overlay m_j_sb_logs_back.nav.overlay
                      (Some Nav.Incidents)
                 && m_j_sb_logs_back.nav.workspace_return_stack = []);
-              let m_z_unzoom, _ = step_k m_lz_sp (char_key "z") in
+              (* 2. A zoomed view that shows raw JSON closes it when it goes *)
+              let m_raw_z =
+                {
+                  base with
+                  nav = { base.nav with workspace = Nav.Work; zoomed = true };
+                  work = Work_store.set_tab Nav.Work_tasks base.work;
+                  infra = { base.infra with show_raw_json = true };
+                }
+              in
+              let m_z_unzoom, _ = step_k m_raw_z (char_key "z") in
               Alcotest.(check bool)
                 "[z] unzoom clears show_raw_json cleanly" true
                 ((not m_z_unzoom.nav.zoomed)
                 && not m_z_unzoom.infra.show_raw_json);
-              let m_sw_raw, _ = Update_nav.switch_workspace m_lz_sp Nav.Infra in
+              let m_sw_raw, _ = Update_nav.switch_workspace m_raw_z Nav.Infra in
               Alcotest.(check bool)
                 "switch_workspace clears show_raw_json cleanly" false
                 m_sw_raw.infra.show_raw_json);
@@ -35431,45 +34084,28 @@ let () =
                       [ sample_keeper "alpha"; sample_keeper "beta" ]
                       m0.fleet
                     |> Fleet_store.select_keeper "alpha";
-                  runtime =
-                    {
-                      m0.runtime with
-                      runtime_config_raw =
-                        Observed.known ~observed_at:t0
-                          {
-                            Wire_runtime.source_revision = "rev-1";
-                            source_text = None;
-                            assignments = [ ("alpha", "rt-old") ];
-                          };
-                    };
                 }
               in
-              (* 1. /model inside Keepers detail/Focus Mode targets selected keeper *)
+              (* 1. /model over a Keeper opens Models at that Keeper *)
               let m_kp_focus =
                 {
                   base with
                   nav = { base.nav with workspace = Nav.Keepers; zoomed = true };
                 }
               in
-              let _, cmds_model =
-                Update.execute_slash ~now:t0 m_kp_focus
-                  (Slash.Model (Some "rt-new"))
+              let m_models, _ =
+                Update.execute_slash ~now:t0 m_kp_focus Slash.Model
               in
-              Alcotest.(check bool)
-                "/model in Keepers Focus Mode emits Post_runtime_assignment for alpha"
-                true
-                (List.exists
-                   (function
-                     | Cmd.Http_post
-                         {
-                           req =
-                             Cmd.Post_runtime_assignment
-                               { keeper_name = "alpha"; runtime_id = Some "rt-new"; _ };
-                           _;
-                         } ->
-                         true
-                     | _ -> false)
-                   (Cmd.flatten cmds_model));
+              Alcotest.(check bool) "/model in Keepers Focus Mode looks for alpha" true
+                (Model.models_in_front m_models
+                 &&
+                 match m_models.runtime.models.Models_store.panel with
+                 | Some (Models_panel.Keepers { query; _ }) -> String.equal query "alpha"
+                 | Some
+                     ( Models_panel.Model _ | Models_panel.Orders _ | Models_panel.Menu _
+                     | Models_panel.Value _ )
+                 | None ->
+                     false);
               (* 2. Narrow-screen (80x24) zoomed Keepers > Chat bare Esc unzooms instead of killing server-observed Turn_token, while Ctrl+X interrupts *)
               let narrow_chat =
                 let m_n = Model.initial ~auth_session:Rbac.admin_session ~cols:80 ~rows:24 () in
@@ -35576,7 +34212,7 @@ let () =
                          true
                      | _ -> false)
                    (Cmd.flatten cmds_id_o));
-              (* 4. Keeper_config [a] opens runtime assign modal and [e] opens Settings scoped to alpha *)
+              (* 4. Keeper_config [a] opens Models and [e] opens Settings scoped to alpha *)
               let m_cfg_p1 =
                 {
                   base with
@@ -35587,8 +34223,8 @@ let () =
               in
               let m_cfg_a, _ = step_k m_cfg_p1 (char_key "a") in
               Alcotest.(check bool)
-                "Keepers > Config [a] opens runtime assign inline modal" true
-                (Option.is_some m_cfg_a.inline_modal);
+                "Keepers > Config [a] opens Models" true
+                (Model.models_in_front m_cfg_a);
               let m_cfg_e, _ = step_k m_cfg_p1 (char_key "e") in
               Alcotest.(check bool)
                 "Keepers > Config [e] opens Settings scoped to Target_keeper alpha"
@@ -36482,7 +35118,7 @@ let () =
                   nav =
                     {
                       m_k_insp.nav with
-                      overlay = Some (Nav.Settings Nav.Settings_providers_models);
+                      overlay = Some (Nav.Settings Nav.Settings_sandbox_ssh);
                     };
                   config =
                     {
@@ -36515,7 +35151,7 @@ let () =
                 "Skill delete with Settings overlay over Keepers Config keeps Settings overlay"
                 true
                 (Option.equal Nav.equal_overlay m_k_del.nav.overlay
-                   (Some (Nav.Settings Nav.Settings_providers_models)));
+                   (Some (Nav.Settings Nav.Settings_sandbox_ssh)));
               Alcotest.(check bool)
                 "Skill delete with Settings overlay over Keepers Config keeps Target_runtime"
                 true
@@ -36740,22 +35376,6 @@ let () =
                  | Wire_config.Target_runtime
                  | Wire_config.Target_keeper_create ->
                      false);
-              let m_rt_q =
-                {
-                  base with
-                  nav = { base.nav with workspace = Nav.Runtime; pane_index = 0 };
-                  runtime =
-                    Runtime_store.set_tab Nav.Runtime_quotas_credits base.runtime;
-                  config = Config_store.set_search_query "stale" base.config;
-                }
-              in
-              let m_rt_qe, _ = step_k m_rt_q (char_key "e") in
-              Alcotest.(check bool)
-                "[e] on Runtime > Quotas (no active login) opens Settings_providers_models"
-                true
-                (Option.equal Nav.equal_overlay m_rt_qe.nav.overlay
-                   (Some (Nav.Settings Nav.Settings_providers_models))
-                 && String.equal m_rt_qe.config.search_query "");
               let m_rt_c =
                 {
                   base with

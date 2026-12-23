@@ -1,0 +1,50 @@
+(** What an account, and a step of accounts, can do right now, said in a
+    sentence. The server decides it and this says it, in the words of the
+    dashboard's Models screen
+    (dashboard/src/workspaces/models/standing-words.ts). *)
+
+open Masc_tui_core
+open Masc_tui_protocol
+open Wire_models
+
+type tone =
+  | Ready
+  | Resting
+      (** Called again without anybody's help: when its rest is over, or before
+          that, after the accounts beside it. *)
+  | Needs_person
+  | Off  (** Switched off, or the server says nothing of it. *)
+
+val tone : enabled:bool -> Wire_runtime_standing.t option -> tone
+
+val needs_login : enabled:bool -> Wire_runtime_standing.t option -> bool
+(** Nothing answers on it until a person signs in again. *)
+
+val is_unsure : step option -> runtime_id:string -> bool
+(** Of the call the server says is next: its account did not answer last time.
+    Whether it answers now, nobody knows, so it is only tried again. *)
+
+val account : clock:Models_words.clock -> Wire_models.t -> account -> Say.t
+
+val refused : clock:Models_words.clock -> account -> Say.t option
+(** When it last refused, of an account that needs a person. It tells whether
+    that was before the person helped or after. *)
+
+val named :
+  clock:Models_words.clock -> Wire_models.t -> string * Wire_runtime_standing.t -> Say.t
+(** An account that is on, by its name, with the one thing that matters most
+    of it. *)
+
+val back : clock:Models_words.clock -> float -> Say.t
+(** When somebody can answer what nobody can answer now. *)
+
+val step : clock:Models_words.clock -> Wire_models.t -> step -> tone * Say.t list
+(** What there is to say of it, and after that shorter ways to say it. Nothing
+    when an account is ready. A step with no call says which of three it is: no
+    account is on, the accounts have no order yet, or an earlier step already
+    calls the same accounts for the same model. One the server goes past waits
+    for a person to change it. *)
+
+val returns : Wire_models.t -> float list
+(** Every time at which something can be called again or an allowance is filled
+    again: the settings say something else from then on. *)

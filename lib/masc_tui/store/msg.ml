@@ -628,6 +628,8 @@ type http_reply =
       request_id : string;
       result : (unit, http_error) result;
     }
+  | Reply_model_settings of (Wire_models.t, http_error) result
+  | Reply_models of (Wire_models_answer.answer, http_error) result
   | Reply_runtime_accounts of
       (Wire_runtime.provider_usage_windows, http_error) result
   | Reply_keeper_costs of (Wire_runtime.keeper_costs_window, http_error) result
@@ -638,7 +640,6 @@ type http_reply =
       (Wire_runtime.runtime_metrics_snapshot, http_error) result
   | Reply_runtime_resolved of
       (Wire_runtime.runtime_resolved_snapshot, http_error) result
-  | Reply_runtime_standings of (string * Wire_runtime_standing.t) list
   | Reply_runtime_config_raw of
       (Wire_runtime.runtime_config_raw_meta, http_error) result
   | Reply_setup_inventory of (Wire_runtime.setup_inventory, http_error) result
@@ -652,20 +653,6 @@ type http_reply =
           (** the owner of the request that read the receipt *)
       origin : setup_login_origin;
       result : (Wire_runtime.setup_login_receipt, http_error) result;
-    }
-  | Reply_runtime_assignment of {
-      keeper_name : string;
-      runtime_id : string option;
-      result : (unit, http_error) result;
-    }
-  | Reply_runtime_routing of {
-      runtime_id : string;
-      result : (unit, http_error) result;
-    }
-  | Reply_runtime_lane_mutation of {
-      lane_id : string;
-      operation : [ `Create | `Update | `Delete ];
-      result : (unit, http_error) result;
     }
   | Reply_setup_account_key of {
       integration_id : string;
@@ -681,8 +668,6 @@ type http_reply =
       scope_id : string;
       result : (unit, http_error) result;
     }
-  | Reply_runtime_probe of
-      (Wire_runtime.runtime_probe_snapshot, http_error) result
   | Reply_exact_lane_runs of
       (Wire_runtime.exact_lane_run list, http_error) result
   | Reply_tool_series of {
@@ -984,24 +969,10 @@ type http_reply =
       run_id : string;
       result : (Wire_runtime.exact_lane_run_detail, http_error) result;
     }
-  | Reply_verification_runs of
-      (Wire_runtime.verifier_runs_snapshot, http_error) result
-  | Reply_goal_verification_runs of
-      (Wire_runtime.verifier_runs_snapshot, http_error) result
   | Reply_goal_confirmation of {
       goal_id : string;
       result : (Wire_work.goal_confirmation_proof, http_error) result;
     }
-  | Reply_runtime_routing_action of {
-      label : Say.t;
-      result : (unit, http_error) result;
-    }
-  | Reply_runtime_api_concurrency of {
-      label : Say.t;
-      result : (unit, http_error) result;
-    }
-  | Reply_runtime_config_raw_preview of
-      (Wire_runtime.runtime_raw_preview_result, http_error) result
   | Reply_lane_addon_declaration of {
       source_path : string;
       result : (Wire_runtime.addon_declaration_document, http_error) result;

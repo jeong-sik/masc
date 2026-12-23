@@ -93,13 +93,6 @@ let format_credit_amount ~currency v =
     else if is_small_pos then Printf.sprintf "<0.01 %s" canon
     else Printf.sprintf "%.2f %s" v canon
 
-let format_credit_balance ~currency ~total ~remaining =
-  let rem = format_credit_amount ~currency remaining in
-  match total with
-  | Some tot when Float.is_finite tot && tot > 0.0 ->
-      Printf.sprintf "%s / %s" rem (format_credit_amount ~currency tot)
-  | Some _ | None -> rem
-
 let format_milli_candles milli =
   Printf.sprintf "%s%d.%03d C" (if milli < 0 then "-" else "")
     (abs (milli / 1000)) (abs (milli mod 1000))

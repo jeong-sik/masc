@@ -1276,12 +1276,12 @@ let test_overlapping_restores_preserve_the_full_preceding_state () =
       Atomic.set flag true;
       Mutex.protect mutex (fun () -> Condition.broadcast changed)
     in
-    let commit ~observation changes =
+    let commit ~on_replaced ~observation changes =
       Mutex.protect mutex (fun () ->
         writer_entered := true;
         Condition.broadcast changed;
         while not !release_writer do Condition.wait changed mutex done);
-      Preset.For_testing.commit_runtime_restore ~observation changes
+      Preset.For_testing.commit_runtime_restore ~on_replaced ~observation changes
     in
     let first = Domain.spawn (fun () ->
       Fun.protect ~finally:(finished first_done) (fun () ->
@@ -1332,11 +1332,11 @@ let test_restore_preserves_concurrent_runtime_edit () =
       { target with Preset.assignments = ["routingtest", "main"] });
     let concurrent = runtime_fixture ^ "\n# an edit made while restore was preparing\n" in
     let keeps_an_autosave () = Result.is_ok (Preset.load ~base_path Preset.autosave_name) in
-    let commit ~observation changes =
+    let commit ~on_replaced ~observation changes =
       Alcotest.(check bool) "the way back is there before the settings are saved" true
         (keeps_an_autosave ());
       ignore (or_fail (Runtime.edit_config_text ~runtime_config_path:path (fun _ -> concurrent)));
-      Preset.For_testing.commit_runtime_restore ~observation changes
+      Preset.For_testing.commit_runtime_restore ~on_replaced ~observation changes
     in
     (match Preset.For_testing.restore_with_config_commit ~commit ~base_path "race" with
      | Error (Settings_not_saved (Models_source_conflict _)) -> ()
@@ -1344,6 +1344,38 @@ let test_restore_preserves_concurrent_runtime_edit () =
      | Ok _ -> Alcotest.fail "restore missed the concurrent source revision");
     Alcotest.(check bool) "and gone when they were not" false (keeps_an_autosave ());
     Alcotest.(check string) "concurrent source survives" concurrent (Fs_compat.load_file path))
+;;
+
+(* An exception does not say by itself whether runtime.toml changed. The state
+   from before is worth keeping only when it did. *)
+let test_an_exception_leaves_the_right_autosave () =
+  with_base (fun ~base_path ~keepers:_ ~config:_ ->
+    let now = or_fail (Preset.capture ~base_path ~name:"target" ~description:"") in
+    or_fail (Preset.save ~base_path { now with Preset.assignments = ["routingtest", "main"] });
+    let earlier = "from an earlier restore" in
+    or_fail
+      (Preset.save ~base_path
+         { now with Preset.name = Preset.autosave_name; description = earlier });
+    List.iter
+      (fun (label, commit, expected) ->
+         (match Preset.For_testing.restore_with_config_commit ~commit ~base_path "target" with
+          | Ok _ -> Alcotest.fail (label ^ ": the restore went through")
+          | Error _ | exception Eio.Cancel.Cancelled _ -> ());
+         Alcotest.(check string) label expected
+           (or_fail (Preset.load ~base_path Preset.autosave_name)).description)
+      [ ( "cancelled before the file is replaced"
+        , (fun ~on_replaced:_ ~observation:_ _ -> raise (Eio.Cancel.Cancelled Exit))
+        , earlier )
+      ; ( "failed before the file is replaced"
+        , (fun ~on_replaced:_ ~observation:_ _ -> raise (Sys_error "disk full"))
+        , earlier )
+      ; ( "failed after the file was replaced"
+        , (fun ~on_replaced ~observation changes ->
+            ignore
+              (Preset.For_testing.commit_runtime_restore ~on_replaced ~observation changes);
+            raise (Sys_error "the answer was lost"))
+        , "state before restoring target" )
+      ])
 ;;
 
 (* The real restore, runtime replacement and response decoder share one
@@ -1359,7 +1391,7 @@ let test_restore_retains_visible_commit_observation ~sync_fails () =
     ignore (or_fail (Runtime.save_config_text ~runtime_config_path:path drifted));
     let before = or_fail (Preset.capture ~base_path ~name:"before" ~description:"") in
     let calls = ref 0 and syncs = ref 0 and observed = ref None in
-    let commit ~(observation : Runtime.config_observation) changes =
+    let commit ~on_replaced ~(observation : Runtime.config_observation) changes =
       incr calls;
       let outcome =
         if sync_fails then
@@ -1372,7 +1404,7 @@ let test_restore_retains_visible_commit_observation ~sync_fails () =
           |> Result.map (fun receipt ->
             { Preset.receipt; comments_lost = plan.comments_lost })
           |> Result.map_error (fun detail -> Runtime.Models_edit_failed detail)
-        else Preset.For_testing.commit_runtime_restore ~observation changes
+        else Preset.For_testing.commit_runtime_restore ~on_replaced ~observation changes
       in
       (match outcome with
        | Ok ({ receipt; comments_lost = _ } : Preset.runtime_commit) -> observed := Some receipt
@@ -1474,6 +1506,8 @@ let () =
             (test_restore_retains_visible_commit_observation ~sync_fails:true)
         ; Alcotest.test_case "durable restore retains its actual commit receipt" `Quick
             (test_restore_retains_visible_commit_observation ~sync_fails:false)
+        ; Alcotest.test_case "an exception keeps the autosave that belongs to the file" `Quick
+            test_an_exception_leaves_the_right_autosave
         ; Alcotest.test_case "default baseline survives drift and restore" `Quick test_default_baseline_survives_drift_and_restore
         ; Alcotest.test_case "unreadable baseline cannot block preset capture or restore" `Quick
             test_unreadable_default_does_not_block_preset_operations

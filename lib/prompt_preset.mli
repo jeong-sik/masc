@@ -192,12 +192,15 @@ module For_testing : sig
   (** The production restore's stable workspace lock. Tests use its actual
       holder/waiter observation to coordinate overlapping calls. *)
   val commit_runtime_restore :
+    on_replaced:(unit -> unit) ->
     observation:Runtime.config_observation -> Runtime_models_edit.change list ->
     (runtime_commit, Runtime.models_edit_error) result
-  (** The production conditional writer used by preset restore. *)
+  (** The production conditional writer used by preset restore. It calls
+      [on_replaced] as soon as runtime.toml holds the new text. *)
 
   val restore_with_config_commit :
-    commit:(observation:Runtime.config_observation -> Runtime_models_edit.change list ->
+    commit:(on_replaced:(unit -> unit) ->
+      observation:Runtime.config_observation -> Runtime_models_edit.change list ->
       (runtime_commit, Runtime.models_edit_error) result) ->
     base_path:string -> string -> (restore_report, restore_error) result
   (** The production restore path with an injected runtime writer. Tests use

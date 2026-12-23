@@ -9,6 +9,9 @@ type issue =
 
 val issue_to_wire : issue -> string
 
+val effect_review :
+  Keeper_turn_terminal.t -> Keeper_terminal_reason.effect_review_reason option
+
 val next_action :
   disposition:(Keeper_execution_receipt.operator_disposition_kind
                * Keeper_execution_receipt.operator_disposition_reason) option ->

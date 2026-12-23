@@ -87,11 +87,11 @@ let fallback_disposition raw =
     (match raw.runtime_blocker_class with
      | Some blocker_class -> Keeper_trust_disposition.Alert, Runtime_blocker blocker_class
      | None ->
-       match raw.terminal, raw.turn_issue with
-       | Some { disposition = Effect_review_required _; _ }, _ ->
+       match Option.bind raw.terminal Keeper_runtime_trust_turn.effect_review, raw.turn_issue with
+       | Some _, _ ->
          Keeper_trust_disposition.Alert, Decision_effect_review
-       | _, Some issue -> Keeper_trust_disposition.Degraded, Invalid_turn issue
-       | _, None -> Keeper_trust_disposition.Pass, Healthy)
+       | None, Some issue -> Keeper_trust_disposition.Degraded, Invalid_turn issue
+       | None, None -> Keeper_trust_disposition.Pass, Healthy)
 ;;
 
 (* The verdict a shown receipt stands for. A passing receipt reads as healthy
@@ -155,7 +155,9 @@ let decide raw =
     | None when needs_attention ->
       (match disposition_reason with
        | Invalid_turn _ -> None
-       | _ ->
+       | Healthy | Trace_changed | Approval_queue_unreadable | Pending_operator_decision
+       | Decision_effect_review | Runtime_blocker _ | Keeper_dashboard_worker_exception
+       | Receipt_reason _ ->
          Keeper_runtime_trust_turn.next_action ~disposition:receipt_operator_disposition
            ~terminal:raw.terminal)
     | None -> None

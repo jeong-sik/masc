@@ -13,6 +13,13 @@ let issue_to_wire = function
   | Conflicting_effect_review -> "conflicting_effect_review"
 ;;
 
+let effect_review (terminal : Terminal.t) =
+  match terminal.disposition with
+  | Effect_review_required { reason; _ } -> Some reason
+  | Success | Checkpoint | External_cancel | Input_required | Runtime_attempts_exhausted
+  | Provider_error _ | Unknown _ -> None
+;;
+
 let next_action ~disposition ~(terminal : Terminal.t option) =
   match Option.bind disposition Receipt.effect_review_of_disposition with
   | Some _ -> Some Keeper_turn_disposition.effect_review_action
@@ -184,9 +191,9 @@ let select ~trace_id ~decision ~receipt =
      this same turn. Keep the original row for inspection. A receipt
      identifying its own effect still supplies both cause and action. *)
   let disposition, issue =
-    match from_log, disposition with
-    | Some (_, _, { Terminal.disposition = Effect_review_required { reason; _ }; _ }), Some _
-      when review <> Some reason ->
+    let logged_review = Option.bind from_log (fun (_, _, t) -> effect_review t) in
+    match logged_review, disposition with
+    | Some reason, Some _ when review <> Some reason ->
       (if Option.is_some review then disposition else None), Some Conflicting_effect_review
     | _ -> disposition, issue
   in

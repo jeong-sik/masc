@@ -24,9 +24,9 @@ let draw_task_stepper grid ~(rect : Rect.t) ~(theme : Theme.t)
     in
     let steps =
       [
-        (0, Ops_common.say model ~ko:"대기" ~en:"Todo");
+        (0, Say.resolve model.lang Ops_common.task_todo_word);
         (1, Ops_common.say model ~ko:"배정" ~en:"Claimed");
-        (2, Ops_common.say model ~ko:"진행" ~en:"InProgress");
+        (2, Say.resolve model.lang Ops_common.task_in_progress_word);
         (3, Ops_common.say model ~ko:"검증대기" ~en:"AwaitingVerify");
         (4, Ops_common.say model ~ko:"완료" ~en:"Done");
       ]
@@ -477,7 +477,7 @@ let render_tasks ?(on_selected = fun _ -> ()) ~(model : Model.t) ~cache ~(rect :
               , Int.to_string verify_n
               , Some Theme.Status_attention )
           | Work_store.Status_todo ->
-              ( Ops_common.say model ~ko:"대기" ~en:"Todo"
+              ( Say.resolve model.lang Ops_common.task_todo_word
               , Int.to_string todo_n
               , None )
           | Work_store.Status_unlinked ->
@@ -517,10 +517,8 @@ let render_tasks ?(on_selected = fun _ -> ()) ~(model : Model.t) ~cache ~(rect :
             ^ Int.to_string verify_n
           , is_status Work_store.Status_awaiting_verification
           , Some Theme.Status_attention );
-          ( (match model.lang with
-             | Say.Lang_ko -> "대기 "
-             | Say.Lang_en -> "Todo ")
-            ^ Int.to_string todo_n
+          ( Say.resolve model.lang Ops_common.task_todo_word
+            ^ " " ^ Int.to_string todo_n
           , is_status Work_store.Status_todo
           , None );
           ( (match model.lang with

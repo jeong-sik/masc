@@ -7,6 +7,18 @@ val request_fingerprint : Yojson.Safe.t -> string
 (** SHA-256 of JSON with recursively sorted object fields. Array order and
     scalar values remain unchanged. *)
 
+val nonblank_text : string -> string -> (unit, string) result
+(** [nonblank_text label value] refuses a blank [value] and one with a NUL. *)
+
+val exact_fields :
+  string -> string list -> Yojson.Safe.t -> ((string * Yojson.Safe.t) list, string) result
+(** [exact_fields label keys json] is the fields of an object that has all of
+    [keys] and no other. *)
+
+val text :
+  surface:string -> (string * Yojson.Safe.t) list -> string -> (string, string) result
+(** A {!nonblank_text} field. [surface] names the object in the error. *)
+
 type exact_request
 (** A complete captured Gate identity. This is data, not an approval or an
     executable request. The original physical origin witness is retained;

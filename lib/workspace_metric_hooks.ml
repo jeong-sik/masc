@@ -214,12 +214,6 @@ let record_workspace_telemetry_drop event =
     ()
 ;;
 
-let record_telemetry_observe_failure kind =
-  Otel_metric_store.inc_counter
-    Otel_metric_store.metric_telemetry_observe_failures
-    ~labels:[("kind", kind)] ()
-;;
-
 let record_anti_rationalization_outcome ~outcome ~runtime =
   Otel_metric_store.inc_counter
     Otel_metric_store.metric_anti_rationalization_outcome
@@ -270,7 +264,6 @@ let install () =
   Atomic.set Workspace_hooks.distributed_lock_acquire_failed_fn record_distributed_lock_acquire_failed;
   Atomic.set Workspace_hooks.active_agents_change_fn record_active_agents_change;
   Atomic.set Workspace_hooks.workspace_telemetry_drop_fn record_workspace_telemetry_drop;
-  Atomic.set Workspace_hooks.telemetry_observe_failure_fn record_telemetry_observe_failure;
 
   Atomic.set Task.Anti_rationalization.outcome_observer_fn record_anti_rationalization_outcome;
 

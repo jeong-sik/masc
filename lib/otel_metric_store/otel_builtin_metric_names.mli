@@ -9,11 +9,6 @@ include module type of Otel_metric_names
     [.masc/telemetry-coverage-gaps/YYYY-MM/DD.jsonl] store. *)
 val metric_telemetry_coverage_gap : string
 
-(** Total {!Telemetry_observe} wrapper failures caught and returned as
-    [Error]/default. Labels: [kind] is the wrapper call-site vocabulary.
-    [Eio.Cancel.Cancelled] is re-raised and not counted. *)
-val metric_telemetry_observe_failures : string
-
 (** #10358 (c1): total times [lib/workspace.ml]'s lifecycle hook caught
     [Stdlib.Effect.Unhandled] and dropped its Audit_log + Telemetry
     pair because dispatch happened outside an Eio scheduler. Labels:

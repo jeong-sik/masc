@@ -3,6 +3,8 @@ module Text = Runtime_config_text
 module Editor = Toml_line_editor
 module Orders = Runtime_toml_orders
 module Services = Runtime_toml_services
+module Facts = Runtime_toml_models
+module Thinking = Runtime_model_thinking
 module New_account = Runtime_new_account
 module Admission = Runtime_order_admission
 module Effort = Llm_provider.Reasoning_effort
@@ -54,6 +56,8 @@ type change =
       ; model : string
       ; max_context : int option
       ; tools_support : bool option
+      ; efforts : Llm_provider.Reasoning_effort.t list option option
+      ; images_support : bool option option
       }
   | Forget_model of
       { service : Runtime_service.t
@@ -117,6 +121,7 @@ type refusal =
   | Count_missing of Runtime_config_error.exact_lane_cli_slot_seats_undeclared
   | Deadline_missing of Runtime_config_error.exact_slot_body_deadline_gap
   | Limit_missing of Standalone_lane.t
+  | Differs_only_in_case of Runtime_name_case.t
   | Step_at_fault of Runtime_config_error.order_refusal
   | Invalid of
       { path : string
@@ -212,6 +217,19 @@ let without_section text ~path =
 let remove_section text ~path =
   let* removed = without_section text ~path in
   Option.to_result ~none:(no_section path "removed") removed
+;;
+
+(* The text without the table when it says nothing. One with a comment in it
+   stays. *)
+let without_silent_table text segments =
+  let* toml = toml_of text in
+  match Otoml.find_opt toml Otoml.get_table segments with
+  | None | Some (_ :: _) -> Ok text
+  | Some [] ->
+    let+ removed = without_section text ~path:(Editor.render_path segments) in
+    (match removed with
+     | Some rest when Int.equal (Editor.comment_count rest) (Editor.comment_count text) -> rest
+     | Some _ | None -> text)
 ;;
 
 (* --- Names --- *)
@@ -658,32 +676,188 @@ let described_facts state ~service ~model =
 
 let max_context_key = Orders.max_context_key
 let tools_support_key = Services.tools_support_key
+let capabilities_key = Runtime_number_key.capabilities_table
+let capabilities_segments service model = Services.model_segments service model @ [ capabilities_key ]
 
-let description ~service ~model facts =
+(* What a change can write in the table of a model. [tells_claude] is a person's
+   to write: the table says how Claude's API is told to think, and then a level
+   goes out beside [thinks]. *)
+type description =
+  { window : int option
+  ; tools : bool option
+  ; thinks : bool option
+  ; control : Schema.thinking_control_format option
+  ; levels : Effort.t list option
+  ; images : bool option
+  ; tells_claude : bool
+  }
+[@@deriving eq]
+
+let undescribed =
+  { window = None
+  ; tools = None
+  ; thinks = None
+  ; control = None
+  ; levels = None
+  ; images = None
+  ; tells_claude = false
+  }
+;;
+
+let description_of ~path facts =
   let fact key read = Option.map read (List.assoc_opt key facts) in
-  Describe_model
-    { service
-    ; model
-    ; max_context = fact max_context_key Otoml.get_integer
-    ; tools_support = fact tools_support_key Otoml.get_boolean
+  let+ capabilities =
+    match List.assoc_opt capabilities_key facts with
+    | None -> Ok Schema.model_capabilities_default
+    | Some table ->
+      Facts.parse_model_capabilities ~path table
+      |> Result.map_error
+           (List.map (fun ({ path; message } : Runtime_toml_base.parse_error) ->
+              Invalid { path; message }))
+  in
+  { window = fact max_context_key Otoml.get_integer
+  ; tools = fact tools_support_key Otoml.get_boolean
+  ; thinks = fact Services.thinking_support_key Otoml.get_boolean
+  ; control = capabilities.declared_thinking_control_format
+  ; levels = capabilities.accepted_reasoning_efforts
+  ; images = capabilities.supports_image_input
+  ; tells_claude = Option.is_some capabilities.anthropic_thinking_control
+  }
+;;
+
+(* What the table says once a change has had its word. Levels are written with
+   what carries them to the model, and go with it. Where the table says that the
+   model thinks and no level goes out beside that, they are refused: the line is
+   a person's, and no change could write it back. *)
+let redescribed ~path ~beside ~max_context ~tools_support ~efforts ~images_support now =
+  let is_control format = Option.equal Schema.equal_thinking_control_format now.control (Some format) in
+  let now =
+    { now with
+      window = max_context
+    ; tools = tools_support
+    ; images = Option.value images_support ~default:now.images
+    }
+  in
+  match (efforts : Effort.t list option option), beside with
+  | None, (Ok _ | Error _) -> Ok now
+  | Some None, (Ok _ | Error _) ->
+    Ok
+      { now with
+        thinks = None
+      ; control = (if is_control Reasoning_effort then None else now.control)
+      ; levels = None
+      }
+  | Some (Some []), (Ok _ | Error _) ->
+    Ok { now with thinks = Some false; control = None; levels = None }
+  | Some (Some (_ :: _)), Error reason -> Error (invalid path reason)
+  | Some (Some (_ :: _ as levels)), Ok { Thinking.support; control } ->
+    let is_unsaid = Option.is_none now.control || is_control No_thinking_control in
+    let+ thinks =
+      match support, now.thinks with
+      | Needed, (Some _ | None) | Allowed, Some true -> Ok (Some true)
+      | (Allowed | Refused), (Some false | None) -> Ok None
+      | Refused, Some true when now.tells_claude -> Ok (Some true)
+      | Refused, Some true ->
+        Error
+          (invalid
+             (path ^ "." ^ Services.thinking_support_key)
+             (Printf.sprintf
+                "no level goes out to the API of this service while this is true; take the line \
+                 out, or state %s in [%s.%s] as well"
+                Facts.anthropic_thinking_control_key
+                path
+                capabilities_key))
+    in
+    { now with
+      thinks
+    ; control = (if control && is_unsaid then Some Reasoning_effort else now.control)
+    ; levels = Some levels
     }
 ;;
 
-let describe_model ~service ~model ~max_context ~tools_support state =
-  let* before = described_facts state ~service ~model in
+(* The editor goes past a key that says so already. A control that stays is left
+   out: it has more than one spelling, and one of them comes with a word of the
+   chat template under a key of its own. *)
+let description_edits ~service ~model ~before after =
   let table = Services.model_segments service model in
-  let path = Services.model_path service model in
-  let+ text =
-    edit_values
-      ~path
-      [ table, max_context_key, Option.map (fun window -> Editor.Int window) max_context
-      ; table, tools_support_key, Option.map (fun takes -> Editor.Bool takes) tools_support
+  let capabilities = capabilities_segments service model in
+  let flag = Option.map (fun flag -> Editor.Bool flag) in
+  let control =
+    if Option.equal Schema.equal_thinking_control_format before.control after.control
+    then []
+    else
+      [ ( capabilities
+        , Facts.thinking_control_format_key
+        , Option.map
+            (fun control -> Editor.String (Facts.thinking_control_format_name control))
+            after.control )
+      ; capabilities, Facts.thinking_control_token_key, None
       ]
-      state.text
   in
+  [ table, max_context_key, Option.map (fun window -> Editor.Int window) after.window
+  ; table, tools_support_key, flag after.tools
+  ; table, Services.thinking_support_key, flag after.thinks
+  ]
+  @ control
+  @ [ ( capabilities
+      , Facts.accepted_reasoning_efforts_key
+      , Option.map
+          (fun levels -> Editor.String_list (List.map Effort.to_string levels))
+          after.levels )
+    ; capabilities, Facts.supports_image_input_key, flag after.images
+    ]
+;;
+
+let beside_levels state ~service ~model =
+  Thinking.beside_levels (Llm_provider.Catalog_snapshot.current ()) state.config service ~model
+;;
+
+(* The change that brings the table from what it says [now] to what it said
+   [before]. No change writes some of what a person can. *)
+let change_back state ~service ~model ~now before =
+  let path = Services.model_path service model in
+  let beside = beside_levels state ~service ~model in
+  let max_context = before.window in
+  let tools_support = before.tools in
+  let images_support =
+    if Option.equal Bool.equal now.images before.images then None else Some before.images
+  in
+  let says_so efforts =
+    match redescribed ~path ~beside ~max_context ~tools_support ~efforts ~images_support now with
+    | Ok after -> equal_description after before
+    | Error (_ : refusal list) -> false
+  in
+  List.find_opt says_so [ None; Some None; Some (Some []); Some before.levels ]
+  |> Option.map (fun efforts ->
+    Describe_model { service; model; max_context; tools_support; efforts; images_support })
+;;
+
+let describe_model ~service ~model ~max_context ~tools_support ~efforts ~images_support state =
+  let path = Services.model_path service model in
+  let* () =
+    match (service : Runtime_service.t), efforts, images_support with
+    | (Claude_code | Codex | Acp _), Some _, (Some _ | None)
+    | (Claude_code | Codex | Acp _), None, Some _ ->
+      Error (invalid path "efforts and images_support are for a service called over its API")
+    | (Claude_code | Codex | Acp _), None, None | Http _, (Some _ | None), (Some _ | None) -> Ok ()
+  in
+  let* facts = described_facts state ~service ~model in
+  let* before = description_of ~path (Option.value facts ~default:[]) in
+  let* after =
+    redescribed
+      ~path
+      ~beside:(beside_levels state ~service ~model)
+      ~max_context
+      ~tools_support
+      ~efforts
+      ~images_support
+      before
+  in
+  let* text = edit_values ~path (description_edits ~service ~model ~before after) state.text in
+  let+ text = without_silent_table text (capabilities_segments service model) in
   ( { state with text }
-  , match before with
-    | Some facts -> Some [ description ~service ~model facts ]
+  , match facts with
+    | Some _ -> Option.map (fun change -> [ change ]) (change_back state ~service ~model ~now:after before)
     | None when Editor.has_table text ~path -> Some [ Forget_model { service; model } ]
     (* It went into a table its parent writes inline, and no change takes it
        out of there. *)
@@ -702,23 +876,43 @@ let forget_model ~service ~model state =
   | None, _ -> Error (invalid path "the file does not describe this model")
   | Some _, _ :: _ -> Error [ Model_in_use { service; model; places = List.map fst calling } ]
   | Some facts, [] ->
+    let* before = description_of ~path facts in
     let* text = remove_section state.text ~path in
     (* The table of what it can do may stand further down, and would keep the
        model in the file. *)
-    let capabilities =
-      Editor.render_path
-        (Services.model_segments service model @ [ Runtime_number_key.capabilities_table ])
+    let* rest =
+      without_section text ~path:(Editor.render_path (capabilities_segments service model))
     in
-    let* rest = without_section text ~path:capabilities in
     let state = { state with text = Option.value rest ~default:text } in
     let* left = described_facts state ~service ~model in
-    let written (key, _) = List.mem key [ max_context_key; tools_support_key ] in
+    let only keys = List.for_all (fun (key, (_ : Otoml.t)) -> List.mem key keys) in
+    let can_be_written =
+      only
+        [ max_context_key; tools_support_key; Services.thinking_support_key; capabilities_key ]
+        facts
+      && Option.fold
+           (List.assoc_opt capabilities_key facts)
+           ~none:true
+           ~some:(fun table ->
+             only
+               Facts.
+                 [ thinking_control_format_key
+                 ; accepted_reasoning_efforts_key
+                 ; supports_image_input_key
+                 ]
+               (Otoml.get_table table))
+    in
     (match left with
      | Some _ -> Error (no_section path "removed")
      | None ->
        Ok
          ( state
-         , if List.for_all written facts then Some [ description ~service ~model facts ] else None ))
+         , if can_be_written
+           then
+             Option.map
+               (fun change -> [ change ])
+               (change_back state ~service ~model ~now:undescribed before)
+           else None ))
 ;;
 
 (* --- Accounts --- *)
@@ -731,19 +925,6 @@ let find_service state name =
 
 let with_services (config : Schema.config) services =
   { config with orders = { config.orders with services } }
-;;
-
-(* A table that says nothing still names the service, and the loader refuses a
-   name no account has any more. One with a comment in it stays. *)
-let without_silent_table text service =
-  let* toml = toml_of text in
-  match Otoml.find_opt toml Otoml.get_table (Services.table_segments service) with
-  | None | Some (_ :: _) -> Ok text
-  | Some [] ->
-    let+ removed = without_section text ~path:(Services.service_path service) in
-    (match removed with
-     | Some rest when Int.equal (Editor.comment_count rest) (Editor.comment_count text) -> rest
-     | Some _ | None -> text)
 ;;
 
 let set_service ~service ~accounts ~start state =
@@ -760,7 +941,9 @@ let set_service ~service ~accounts ~start state =
       ]
       state.text
   in
-  let+ text = without_silent_table text service in
+  (* Left with nothing in it, the table still names the service, and the loader
+     refuses a name no account has any more. *)
+  let+ text = without_silent_table text table in
   let before = find_service state service in
   let settled : Schema.service =
     { name = service
@@ -1075,8 +1258,8 @@ let rec make state = function
             (Printf.sprintf "no step calls %s of %s" model (Runtime_service.name service)))
      | _ :: _ as changes -> make_all state changes)
   | Set_service { service; accounts; start } -> set_service ~service ~accounts ~start state
-  | Describe_model { service; model; max_context; tools_support } ->
-    describe_model ~service ~model ~max_context ~tools_support state
+  | Describe_model { service; model; max_context; tools_support; efforts; images_support } ->
+    describe_model ~service ~model ~max_context ~tools_support ~efforts ~images_support state
   | Forget_model { service; model } -> forget_model ~service ~model state
   | Set_account { account; enabled; label; max_concurrent } ->
     set_account ~account ~enabled ~label ~max_concurrent state
@@ -1306,9 +1489,17 @@ let planned ~before (state, undo) =
   | _ :: _ as refusals -> Error refusals
 ;;
 
+(* A trial writes no name into the file, so only a save is judged on those. *)
+let to_save ~before made =
+  let* (plan : plan) = planned ~before made in
+  match Runtime_name_case.added ~on_disk:(fun () -> Some before.config) plan.config with
+  | [] -> Ok plan
+  | _ :: _ as names -> Error (List.map (fun name -> Differs_only_in_case name) names)
+;;
+
 let plan ~content config changes =
   let before = state_of ~text:content config in
-  Result.bind (make_all before changes) (planned ~before)
+  Result.bind (make_all before changes) (to_save ~before)
 ;;
 
 let trial ~content config (step : Schema.order_step) =
@@ -1368,6 +1559,6 @@ let connect ~content config connections changes =
       connections
   in
   let* state, back = make_all state changes in
-  let+ plan = planned ~before (state, both back undo) in
+  let+ plan = to_save ~before (state, both back undo) in
   plan, List.rev connected
 ;;

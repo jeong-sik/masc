@@ -171,8 +171,8 @@ let context_in_snapshot ?client ?provider declarations model =
   context (rows_in_snapshot ?client ?provider declarations model)
 ;;
 
-let efforts_in_snapshot ?client ?provider declarations model =
-  accepted_efforts (rows_in_snapshot ?client ?provider declarations model)
+let efforts_in_snapshot ~client declarations model =
+  accepted_efforts (rows_in_snapshot ~client declarations model)
 ;;
 
 let recommended_temperature_in_snapshot ~provider declarations model =

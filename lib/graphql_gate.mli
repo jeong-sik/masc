@@ -29,6 +29,7 @@ val load_keeper_ask :
 
 val make_bundle :
   authorize:('ctx -> parent:string -> field:string -> (authorized, Gql_field_error.t) result) ->
+  keeper:('ctx, 'keeper) Graphql_node_ref.pointed ->
   'ctx bundle
 (** Build the [KeeperAsk] type and the root [Query] fields once when
     constructing the schema. [authorize] must enforce

@@ -74,14 +74,11 @@ let test_status_json_has_only_keeper_app_fields () =
     open_sol ();
     let keys json = U.keys json |> List.sort String.compare in
     let status_keys =
-      [ "available"; "capabilities"; "channel"; "config_state"; "connected"; "enabled"
+      [ "available"; "channel"; "config_state"; "connected"; "enabled"
       ; "error"; "gateway_state"; "pid"; "slack_apps"; "status"; "status_source"
       ; "trigger_policy"; "updated_at"; "workspace_ids" ]
     in
     check (list string) "status_json keys" status_keys (keys (State.status_json ()));
-    check (list string) "connector_json keys"
-      (List.sort String.compare ("connector_id" :: "display_name" :: status_keys))
-      (keys (State.connector_json ()));
     check (list string) "slack_apps keys" [ "apps"; "folder_error"; "stray_files" ]
       (keys (State.status_json () |> U.member "slack_apps"));
     List.iter
@@ -544,37 +541,23 @@ let test_gateway_enabled_tracks_connector_state () =
            status_of (fun _ ->
              Env_config_slack.configure_connector Env_config_slack.Enabled;
              let status = State.status_json () in
-             let connector = State.connector_json () in
              check bool "status_json emits enabled=true when Enabled" true
                (bool_field status "enabled");
-             check bool "connector_json emits enabled=true when Enabled" true
-               (bool_field connector "enabled");
              check_config_state "status Enabled" status
-               ~expected_state:"enabled" ~expected_reason:None;
-             check_config_state "connector Enabled" connector
                ~expected_state:"enabled" ~expected_reason:None;
              Env_config_slack.configure_connector Env_config_slack.Disabled;
              let status = State.status_json () in
-             let connector = State.connector_json () in
              check bool "status_json emits enabled=false when Disabled" false
                (bool_field status "enabled");
-             check bool "connector_json emits enabled=false when Disabled" false
-               (bool_field connector "enabled");
              check_config_state "status Disabled" status
-               ~expected_state:"disabled" ~expected_reason:None;
-             check_config_state "connector Disabled" connector
                ~expected_state:"disabled" ~expected_reason:None;
              (* Stdio path: Invalid_configuration without a recorded startup error. *)
              Env_config_slack.configure_connector
                (Env_config_slack.Invalid_configuration "slack.enabled must be a boolean");
              let status = State.status_json () in
-             let connector = State.connector_json () in
              check bool "status_json emits enabled=false when Invalid_configuration" false
                (bool_field status "enabled");
              check_config_state "status Invalid_configuration (stdio)" status
-               ~expected_state:"invalid"
-               ~expected_reason:(Some "slack.enabled must be a boolean");
-             check_config_state "connector Invalid_configuration (stdio)" connector
                ~expected_state:"invalid"
                ~expected_reason:(Some "slack.enabled must be a boolean");
              (* Startup path: Invalid_configuration also records startup_error,
@@ -700,7 +683,7 @@ let test_connector_credentials_store_0600_redaction_and_no_echo () =
        check bool "parse_imessage_runtime_config rejects newline in chat_db_path" true
          (Result.is_error
             (Server_connector_credentials.parse_imessage_runtime_config bad_imessage_toml));
-       (* iMessage connector_json masks self_chat_guid PII and exposes self_chat_guid_configured. *)
+       (* iMessage status_json masks self_chat_guid PII and exposes self_chat_guid_configured. *)
        let prev_im_cfg = Env_config_imessage.runtime_config () in
        let raw_guid = "iMessage;-;+821077776666" in
        Fun.protect
@@ -714,7 +697,7 @@ let test_connector_credentials_store_0600_redaction_and_no_echo () =
                base path, which is not this test's base path. *)
             let json_str =
               Masc_test_deps.with_workspace base_path (fun () ->
-                Yojson.Safe.to_string (Channel_gate_imessage_state.connector_json ()))
+                Yojson.Safe.to_string (Channel_gate_imessage_state.status_json ()))
             in
             let contains_substr ~needle s =
               let n = String.length needle and h = String.length s in
@@ -723,9 +706,9 @@ let test_connector_credentials_store_0600_redaction_and_no_echo () =
               in
               n = 0 || at 0
             in
-            check bool "imessage connector_json masks raw self_chat_guid" false
+            check bool "imessage status_json masks raw self_chat_guid" false
               (contains_substr ~needle:"+821077776666" json_str);
-            check bool "imessage connector_json sets self_chat_guid_configured=true" true
+            check bool "imessage status_json sets self_chat_guid_configured=true" true
               (contains_substr ~needle:"\"self_chat_guid_configured\":true" json_str)))
 ;;
 

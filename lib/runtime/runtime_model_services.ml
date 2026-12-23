@@ -206,9 +206,7 @@ let file toml =
 
 let of_string content =
   let* toml = Otoml.Parser.from_string_result content in
-  file toml
-  |> Result.map_error (fun errors ->
-    String.concat "; " (List.map (fun { path; message } -> path ^ ": " ^ message) errors))
+  file toml |> Result.map_error text_of_errors
 ;;
 
 (* --- The file in this binary --- *)

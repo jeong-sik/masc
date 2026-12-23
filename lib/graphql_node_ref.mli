@@ -167,3 +167,17 @@ val answer_one : 'a loaded -> ('a option, Gql_field_error.t) result
     object the store could not read is not dropped without a word. *)
 val answer_each :
   ('item -> 'a loaded) -> 'item list -> ('a list, Gql_field_error.t) result
+
+(** An object of another Node type that a value points at: its GraphQL type,
+    and how the object of one id is read for this request. *)
+type ('ctx, 'value) pointed =
+  { typ : ('ctx, 'value option) Gql_field_error.Schema.typ
+  ; read : 'ctx -> string -> ('value option, Gql_field_error.t) result
+  }
+
+val keeper_field :
+  ('ctx, 'keeper) pointed ->
+  ('source -> string option) ->
+  ('ctx, 'source) Gql_field_error.Schema.field
+(** The nullable [keeper] field beside a [keeperName]. The function gives the
+    name; [None] answers null without a read. *)

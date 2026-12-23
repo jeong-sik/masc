@@ -4924,7 +4924,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
       case 'unavailable':
         tripAiCoverQuotaCircuitBreaker()
         setAiQuotaExhausted(true)
-        setAiStatusNote(AI_COVER_EXHAUSTED_NOTE)
+        setAiStatusNote(`${AI_COVER_EXHAUSTED_NOTE}: ${res.value.reason}`)
         return
       case 'validation_failure':
         setAiStatusNote(res.value.reason)
@@ -5154,6 +5154,9 @@ export function PatchbayRack(input: PatchbayRackProps) {
               </span>
             `}
           </div>
+          ${draft !== null && draft.description.trim() !== '' && html`
+            <p className="pb-patch-desc" data-testid="patchbay-description">${draft.description}</p>
+          `}
         </div>
         <div className="pb-header-tools">
           <div className="pb-tool-group" role="group" aria-label="설정" data-testid="pb-group-settings">

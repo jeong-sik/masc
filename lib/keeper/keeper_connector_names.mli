@@ -77,11 +77,7 @@ type page =
   }
 
 val page :
-  (string * string) list ->
-  offset:int ->
-  after_id:string option ->
-  limit:int ->
-  page
-(** [page entries ~offset ~after_id ~limit] cuts one page out of [entries],
-    which are sorted by id. A cursor keeps the ids that sort after it and
-    replaces [offset], which is ignored then. [limit] must be at least 1. *)
+  (string * string) list -> after_id:string option -> limit:int -> page
+(** [page entries ~after_id ~limit] cuts one page out of [entries], which are
+    sorted by id: the first [limit] ids that sort after [after_id], or the
+    first [limit] without a cursor. [limit] must be at least 1. *)

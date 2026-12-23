@@ -919,15 +919,6 @@ let not_callable_text not_callable =
   String.concat "; " (List.map (fun (id, why) -> Printf.sprintf "%s: %s" id why) not_callable)
 ;;
 
-let accounts_left_out () =
-  List.filter_map
-    (fun ({ provider; fault; called } : Runtime_account_admission.at_fault) ->
-       match called, fault with
-       | false, Unread why -> Some (provider.id, Runtime_account_fault.unread_to_string why)
-       | true, Unread _ | (true | false), Address _ -> None)
-    (Runtime.accounts_passed_over ())
-;;
-
 (* The runtimes that read images, also those of accounts nothing can call. *)
 let image_readers_of
     ~(runtimes : Runtime_instance.t list)
@@ -988,7 +979,7 @@ let vision_reader_candidates ?exclude_id () =
 ;;
 
 let vision_readers_not_callable () =
-  let runtimes, media = Runtime.runtimes_and_media () in
+  let runtimes, media = Runtime.declared_runtimes_and_media () in
   List.filter_map
     (fun (runtime : Runtime_instance.t) ->
        Option.map
@@ -1292,7 +1283,7 @@ let image_generator_candidates ?active_runtime ?requested_runtime_id () =
 ;;
 
 let image_generators_not_callable ?active_runtime ?requested_runtime_id () =
-  let runtimes, media = Runtime.runtimes_and_media () in
+  let runtimes, media = Runtime.declared_runtimes_and_media () in
   List.filter_map
     (fun target ->
        Option.map
@@ -1311,7 +1302,9 @@ let has_image_generator_of ~(runtimes : Runtime_instance.t list) ?active_runtime
 ;;
 
 let has_image_generator ?active_runtime () =
-  let runtimes, (_ : Runtime_schema.media_overrides) = Runtime.runtimes_and_media () in
+  let runtimes, (_ : Runtime_schema.media_overrides) =
+    Runtime.declared_runtimes_and_media ()
+  in
   has_image_generator_of ~runtimes ?active_runtime ()
 ;;
 

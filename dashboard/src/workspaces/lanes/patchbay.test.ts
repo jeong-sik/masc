@@ -6319,6 +6319,8 @@ describe('PatchbayRack DOM integration', () => {
     expect(nameInput().value).toBe('blank-rack')
     expect(descriptionInput().value).toBe('')
     expect(q('patchbay-rename-form')?.textContent).toContain('ID blank-rack')
+    // A patch saved without a description takes no line for it.
+    expect(q('patchbay-description')).toBeNull()
 
     // A name is needed: the strip stays open and nothing changes.
     await act(async () => {
@@ -6338,6 +6340,7 @@ describe('PatchbayRack DOM integration', () => {
     expect(q('patchbay-error')).toBeNull()
     expect(patchSelect().value).toBe('blank-rack')
     expect(patchSelect().selectedOptions[0]?.textContent).toContain('릴리스 점검')
+    expect(q('patchbay-description')?.textContent).toBe('배포 전에 도는 흐름')
 
     await act(async () => {
       fireEvent.click(saveButton())
@@ -10203,7 +10206,7 @@ describe('v6 lane identity, hybrid covers & TOML metadata', () => {
         if (callIdx === 1) {
           return ok({ kind: 'generated', coverUrl: attUrl, runtimeId: 'gemini-image' })
         }
-        return ok({ kind: 'unavailable', reason: 'quota_exhausted' })
+        return ok({ kind: 'unavailable', reason: 'painter.paint: the API key file is missing' })
       },
     }
     try {
@@ -10246,7 +10249,8 @@ describe('v6 lane identity, hybrid covers & TOML metadata', () => {
         expect(isAiCoverQuotaExhausted()).toBe(true)
       })
       expect(liveContainer.querySelector('[data-testid="lane-head-ai-generate"]')).toBeNull()
-      expect(liveContainer.querySelector('[data-testid="lane-head-ai-note"]')?.textContent).toBe(AI_COVER_EXHAUSTED_NOTE)
+      expect(liveContainer.querySelector('[data-testid="lane-head-ai-note"]')?.textContent)
+        .toBe(`${AI_COVER_EXHAUSTED_NOTE}: painter.paint: the API key file is missing`)
     } finally {
       liveContainer.remove()
     }

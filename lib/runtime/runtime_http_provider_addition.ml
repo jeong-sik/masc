@@ -140,12 +140,14 @@ let catalog_models ~provider_id =
     |> Result.map_error (fun detail -> Catalog_unavailable detail)
   in
   let tool_model (row : Runtime_setup_catalog.row) =
-    if not row.supports_tools then None
-    else Some
-      { id = row.id; label = row.id; max_context = row.max_context
-      ; supports_tools = row.supports_tools
-      ; supports_image_input = row.supports_image_input
-      ; supports_streaming = row.supports_streaming }
+    match row.max_context with
+    | Some max_context when row.supports_tools ->
+      Some
+        { id = row.id; label = row.id; max_context
+        ; supports_tools = row.supports_tools
+        ; supports_image_input = row.supports_image_input
+        ; supports_streaming = row.supports_streaming }
+    | Some _ | None -> None
   in
   let entries = List.filter_map tool_model rows |> Index.make ~key:(fun m -> m.id) in
   Ok (display_name_of_catalog_id binding.id, {publication; source=binding; entries})

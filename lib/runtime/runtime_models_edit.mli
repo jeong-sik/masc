@@ -55,6 +55,18 @@ type change =
       ; model : string
       ; max_context : int option
       ; tools_support : bool option
+      ; efforts : Llm_provider.Reasoning_effort.t list option option
+        (** The levels of thinking the model takes, with what a request needs
+            to carry them. An empty list says it does not think, and
+            [Some None] that nobody knows. [None] leaves the file as it is. A
+            model that only turns on and off is offered without levels too
+            ({!Runtime_model_thinking.t}): [None] keeps its switch, and an empty
+            list takes it away. Levels are refused while the table says that the
+            model thinks and no request could carry one beside that. Only for an
+            HTTP service. *)
+      ; images_support : bool option option
+        (** Whether it reads images. [Some None] takes the word out of the file,
+            and [None] leaves it. Only for an HTTP service. *)
       }  (** What the catalog does not say of a model. *)
   | Forget_model of
       { service : Runtime_service.t
@@ -143,6 +155,7 @@ type refusal =
   | Limit_missing of Standalone_lane.t
     (** The job is on and has to state how long its answers may be
         ({!Standalone_lane.states_output_limit}). *)
+  | Differs_only_in_case of Runtime_name_case.t
   | Step_at_fault of Runtime_config_error.order_refusal
   | Invalid of
       { path : string

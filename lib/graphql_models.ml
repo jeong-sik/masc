@@ -274,13 +274,17 @@ let types ~standing ~failed_attempt =
         ; field "listsModels" (req bool) (fun (account : Accounts.account) -> account.lists_models)
         ]
   in
+  let efforts_type = Schema.list (req string) in
+  let efforts levels =
+    Option.map (List.map Effort.to_string) (Runtime_model_thinking.offered levels)
+  in
   let offer_type =
     Schema.obj "ModelOffer"
       ~fields:
         [ field "model" (req string) (fun (offer : Runtime_model_offers.t) -> offer.model)
         ; field "window" int (fun (offer : Runtime_model_offers.t) -> offer.window)
-        ; field "efforts" (Schema.list (req string)) (fun (offer : Runtime_model_offers.t) ->
-            Option.map (List.map Effort.to_string) offer.efforts)
+        ; field "efforts" efforts_type (fun (offer : Runtime_model_offers.t) ->
+            efforts offer.efforts)
         ; field "thinkingSwitch" (req bool) (fun (offer : Runtime_model_offers.t) ->
             offer.thinking_switch)
         ; field "takesTools" (req bool) (fun (offer : Runtime_model_offers.t) -> offer.takes_tools)
@@ -304,7 +308,9 @@ let types ~standing ~failed_attempt =
             (fun (row : Accounts.t) -> service_start row.start)
         ; field "accounts" (all account_type) (fun (row : Accounts.t) -> row.accounts)
         ; field "undecided" (req bool) (fun (row : Accounts.t) -> row.undecided)
-        ; field "offers" (all offer_type) (fun (row : Accounts.t) -> row.offers)
+        ; field "offers" (all offer_type) (fun (row : Accounts.t) -> row.offers.models)
+        ; field "unknownModelEfforts" efforts_type (fun (row : Accounts.t) ->
+            efforts row.offers.unknown_model_efforts)
         ]
   in
   let keeper_position_type =
@@ -424,7 +430,9 @@ let types ~standing ~failed_attempt =
         ; field "connected" (req int) (fun (row : Connect.connectable) -> row.connected)
         ; field "takesAnother" (req bool) (fun (row : Connect.connectable) -> row.takes_another)
         ; field "suggested" suggestion_type (fun (row : Connect.connectable) -> row.suggested)
-        ; field "offers" (all offer_type) (fun (row : Connect.connectable) -> row.offers)
+        ; field "offers" (all offer_type) (fun (row : Connect.connectable) -> row.offers.models)
+        ; field "unknownModelEfforts" efforts_type (fun (row : Connect.connectable) ->
+            efforts row.offers.unknown_model_efforts)
         ]
   in
   let connections =

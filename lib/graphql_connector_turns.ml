@@ -9,11 +9,6 @@ type authorized =
   ; reads_keeper : (string -> bool) option
   }
 
-type ('ctx, 'value) pointed =
-  { typ : ('ctx, 'value option) Schema.typ
-  ; read : 'ctx -> string -> ('value option, Gql_field_error.t) result
-  }
-
 type 'ctx bundle =
   { turn_typ : ('ctx, Turns.turn option) Schema.typ
   ; query_fields : ('ctx, unit) Schema.field list
@@ -200,9 +195,9 @@ let make_cause_typ ~task ~board_post =
                ~typ:(Schema.non_null Schema.string)
                ~args:Arg.[]
                ~resolve:(fun _ task_id -> task_id)
-           ; Schema.io_field "task" ~typ:task.typ
+           ; Schema.io_field "task" ~typ:task.Graphql_node_ref.typ
                ~args:Arg.[]
-               ~resolve:(fun info task_id -> task.read info.ctx task_id)
+               ~resolve:(fun info task_id -> task.Graphql_node_ref.read info.ctx task_id)
            ])
   in
   let post =
@@ -213,9 +208,9 @@ let make_cause_typ ~task ~board_post =
                ~typ:(Schema.non_null Schema.string)
                ~args:Arg.[]
                ~resolve:(fun _ post_id -> post_id)
-           ; Schema.io_field "post" ~typ:board_post.typ
+           ; Schema.io_field "post" ~typ:board_post.Graphql_node_ref.typ
                ~args:Arg.[]
-               ~resolve:(fun info post_id -> board_post.read info.ctx post_id)
+               ~resolve:(fun info post_id -> board_post.Graphql_node_ref.read info.ctx post_id)
            ])
   in
   let other =
@@ -362,10 +357,10 @@ let make_bundle ~page_info_typ ~authorize ~keeper ~task ~board_post =
             ~typ:(Schema.non_null Schema.string)
             ~args:Arg.[]
             ~resolve:(fun _ (turn : Turns.turn) -> turn.position.keeper_name)
-        ; Schema.io_field "keeper" ~typ:keeper.typ
+        ; Schema.io_field "keeper" ~typ:keeper.Graphql_node_ref.typ
             ~args:Arg.[]
             ~resolve:(fun info (turn : Turns.turn) ->
-              keeper.read info.ctx turn.position.keeper_name)
+              keeper.Graphql_node_ref.read info.ctx turn.position.keeper_name)
         ; Schema.field "turnRef"
             ~typ:(Schema.non_null Schema.string)
             ~args:Arg.[]

@@ -29,8 +29,7 @@ val context_in_snapshot :
     Client suggestions, when requested, further narrow that same selection. *)
 
 val efforts_in_snapshot :
-  ?client:client ->
-  ?provider:string ->
+  client:client ->
   Llm_provider.Catalog_snapshot.t ->
   string ->
   Llm_provider.Reasoning_effort.t list option

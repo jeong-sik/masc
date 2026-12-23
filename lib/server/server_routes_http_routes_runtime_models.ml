@@ -120,7 +120,7 @@ let models_listed state _agent_name body =
   let* account = Result.map_error Answer.unread (Connection.account_of_body body) in
   let base_path = (Mcp_server.workspace_config state).Workspace.base_path in
   Connection.listed ~base_path account
-  |> Result.map (fun models -> [ "models", Answer.listed models ])
+  |> Result.map (fun models -> [ "models", Answer.listed_by_account models ])
   |> Result.map_error (fun refusal -> Answer.not_connected (Refused refusal))
 ;;
 

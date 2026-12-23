@@ -20,21 +20,14 @@ module Registry_test_connector_a = struct
     ; imessage_config = None
     ; runtime = Channel_gate_connector.Polling Config_disabled
     ; details = []
-    ; descriptor_details = []
     }
   let status_json () = Channel_gate_connector.snapshot_status_json ~channel (snapshot ())
-  let connector_json () =
-    Channel_gate_connector.snapshot_connector_json ~connector_id ~display_name
-      ~channel (snapshot ())
   let connected () = false
 end
 module Registry_test_connector_b = struct
   include Registry_test_connector_a
 
   let display_name = "Registry Test B"
-  let connector_json () =
-    Channel_gate_connector.snapshot_connector_json ~connector_id ~display_name
-      ~channel (snapshot ())
 end
 let with_env name value f =
   let previous = Sys.getenv_opt name in
@@ -301,40 +294,6 @@ let test_conditional_unbind_preserves_reassigned_binding () =
     | Ok None -> fail "conditional unbind removed the binding"
     | Error detail -> fail (Discord_state.binding_lookup_error_to_string detail))
 
-let test_connectors_json_advertises_gate_connector_descriptor () =
-  with_temp_dir @@ fun dir ->
-  with_discord_paths dir (fun () ->
-    Connector_trigger_params.set_discord_configured Discord_gateway_state.All;
-    ignore
-      (Discord_state.bind ~channel_id:"1234567890" ~keeper_name:"luna"
-         ~actor_name:"dashboard");
-    Channel_gate_connector.register_rows (module Discord_state);
-    let json = Channel_gate_connector.connectors_json () in
-    let connectors = json |> U.member "connectors" |> U.to_list in
-    check int "one connector" 1 (List.length connectors);
-    let connector = List.hd connectors in
-    check string "connector id" "discord"
-      (connector |> U.member "connector_id" |> U.to_string);
-    check string "display name" "Discord"
-      (connector |> U.member "display_name" |> U.to_string);
-    check string "leaf trigger policy" "all"
-      (connector |> U.member "trigger_policy" |> U.to_string);
-    (match json with
-     | `Assoc fields ->
-       check bool "aggregate has no Discord-specific field" false
-         (List.mem_assoc "discord_trigger_policy" fields)
-     | _ -> fail "expected connector aggregate object");
-    check bool "bindings capability exposed" true
-      (connector |> U.member "capabilities" |> U.to_list
-       |> List.exists (function
-            | `String "bindings" -> true
-            | _ -> false));
-    check string "status source surfaced" "in_process_gateway"
-      (connector |> U.member "status_source" |> U.to_string);
-    check bool "gateway state surfaced" true
-      (connector |> U.member "gateway_state" |> U.to_string
-       |> String.trim |> String.length > 0))
-
 let test_registry_register_replaces_and_all_snapshots () =
   Channel_gate_connector.register (module Registry_test_connector_a);
   (match Channel_gate_connector.find Registry_test_connector_a.connector_id with
@@ -356,57 +315,6 @@ let test_registry_register_replaces_and_all_snapshots () =
   | [ (module C : Channel_gate_connector.STATUS) ] ->
     check string "snapshot sees replacement" "Registry Test B" C.display_name
   | _ -> fail "unexpected registry snapshot"
-
-let test_connectors_json_uses_one_typed_observation () =
-  let reads = ref 0 in
-  let module Observed = struct
-    include Registry_test_connector_a
-
-    let display_name = "Single-read connector"
-    let channel = "single-read-channel"
-    let snapshot () =
-      incr reads;
-      { (Registry_test_connector_a.snapshot ()) with
-        available = !reads mod 2 = 1
-      }
-    (* The inherited connector_json closes over A's identity and snapshot.
-       The registry must render this module's constants and typed observation. *)
-  end in
-  (* The aggregate also renders the built-in Discord connector, which reads its
-     binding store. The store is placed in a temp directory as in the cases
-     above; without it the read resolves against a workspace this test has not
-     chosen. *)
-  with_temp_dir @@ fun dir ->
-  with_discord_paths dir @@ fun () ->
-  Fun.protect
-    ~finally:(fun () ->
-      Channel_gate_connector.register (module Registry_test_connector_b))
-    (fun () ->
-      Channel_gate_connector.register (module Observed);
-      let aggregate = Channel_gate_connector.connectors_json () in
-      let connectors = aggregate |> U.member "connectors" |> U.to_list in
-      let observed =
-        List.find
-          (fun json ->
-            json |> U.member "connector_id" |> U.to_string
-            |> String.equal Observed.connector_id)
-          connectors
-      in
-      check int "one observation supplies both descriptor and count" 1 !reads;
-      check string "descriptor uses the registered module's identity"
-        Observed.display_name (observed |> U.member "display_name" |> U.to_string);
-      check string "channel uses the registered module's identity"
-        Observed.channel (observed |> U.member "channel" |> U.to_string);
-      check bool "the first typed observation is rendered" true
-        (observed |> U.member "available" |> U.to_bool);
-      let rendered_active =
-        List.fold_left
-          (fun count json ->
-            if json |> U.member "available" |> U.to_bool then count + 1 else count)
-          0 connectors
-      in
-      check int "active count describes the rendered observations" rendered_active
-        (aggregate |> U.member "active_count" |> U.to_int))
 
 (* A channel row's audit line keeps an empty [guild_id]: dashboards read that
    shape. A server row fills it. *)
@@ -1266,12 +1174,8 @@ let () =
             test_binding_store_failures_are_not_empty_state;
           test_case "bind on former object shape is refused without rewriting" `Quick
             test_bind_on_former_object_shape_is_refused_without_rewriting;
-          test_case "connectors json advertises connector descriptor" `Quick
-            test_connectors_json_advertises_gate_connector_descriptor;
           test_case "registry register replaces and all snapshots" `Quick
             test_registry_register_replaces_and_all_snapshots;
-          test_case "connector aggregate uses one typed observation" `Quick
-            test_connectors_json_uses_one_typed_observation;
         ] );
       ( "audit_wire",
         [

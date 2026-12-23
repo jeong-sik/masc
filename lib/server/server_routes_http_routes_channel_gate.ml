@@ -97,93 +97,28 @@ let http_status_of_outbound (out : Channel_gate.outbound_message) : Httpun.Statu
       } ->
       `OK
 
-let metric_context_of_json json =
-  let field key =
-    Json_util.get_string json key
-    |> Option.value ~default:""
-    |> String.trim
-  in
-  let channel =
-    match field "channel" with
-    | "" -> "unknown"
-    | value -> String.lowercase_ascii (String.trim value)
-  in
-  (channel, field "channel_workspace_id", field "keeper_name")
-
-let record_validation_error_metric_of_json ~duration_ms ?json message =
-  match json with
-  | None ->
-    Channel_gate_metrics.record_attempt
-      ~channel:"unknown"
-      ~workspace_id:""
-      ~keeper:""
-      ~duration_ms
-      (Channel_gate_metrics.Validation_error message)
-  | Some json ->
-    let channel, workspace_id, keeper = metric_context_of_json json in
-    Channel_gate_metrics.record_attempt
-      ~channel
-      ~workspace_id
-      ~keeper
-      ~duration_ms
-      (Channel_gate_metrics.Validation_error message)
-
-let record_validation_error_metric ~duration_ms body_str message =
-  let json =
-    try Some (Yojson.Safe.from_string body_str)
-    with Yojson.Json_error _ -> None
-  in
-  record_validation_error_metric_of_json ~duration_ms ?json message
-
-let record_internal_error_metric ~duration_ms ?msg exn =
-  match msg with
-  | Some (msg : Channel_gate.inbound_message) ->
-      Channel_gate_metrics.record_internal_error_exn
-        ~channel:msg.channel
-        ~workspace_id:msg.channel_workspace_id
-        ~keeper:msg.keeper_name
-        ~duration_ms exn
-  | None ->
-      Channel_gate_metrics.record_internal_error_exn
-        ~channel:"unknown"
-        ~workspace_id:""
-        ~keeper:""
-        ~duration_ms exn
-
 let handle_gate_message ~clock state request reqd =
   Http.Request.read_body_async reqd (fun body_str ->
-    let request_started = Keeper_timing.start () in
     let workspace_scope = Mcp_server.workspace_scope state in
     let dispatch =
       Gate_keeper_backend.dispatch
         ~clock
         ~config:workspace_scope.config
     in
-    let parsed_msg = ref None in
     let result =
       try
-        let json = Yojson.Safe.from_string body_str in
-        match Channel_gate.inbound_of_json json with
-        | Error e ->
-            let duration_ms = Keeper_timing.elapsed_duration_ms request_started in
-            record_validation_error_metric_of_json ~duration_ms ~json e;
-            Error (Channel_gate.Validation Channel_gate.Empty_content, e)
+        match Channel_gate.inbound_of_json (Yojson.Safe.from_string body_str) with
+        | Error e -> Error (Channel_gate.Validation Channel_gate.Empty_content, e)
         | Ok msg ->
-            parsed_msg := Some msg;
-            (match Channel_gate.handle_inbound ~dispatch msg with
-            | Ok out -> Ok out
-            | Error gate_err ->
-                Error (gate_err, Channel_gate.gate_error_to_string gate_err))
+            Channel_gate.handle_inbound ~dispatch msg
+            |> Result.map_error (fun gate_err ->
+              gate_err, Channel_gate.gate_error_to_string gate_err)
       with
-      | Yojson.Json_error _e ->
-          let duration_ms = Keeper_timing.elapsed_duration_ms request_started in
-          record_validation_error_metric_of_json ~duration_ms "invalid json";
+      | Yojson.Json_error _ ->
           Error (Channel_gate.Validation Channel_gate.Empty_content, "invalid json")
       | Eio.Cancel.Cancelled _ as exn -> raise exn
       | exn ->
           (* Log details server-side, return generic message to client *)
-          let duration_ms = Keeper_timing.elapsed_duration_ms request_started in
-          record_internal_error_metric ~duration_ms ?msg:!parsed_msg exn;
           Log.Misc.error "channel_gate internal error: %s" (Printexc.to_string exn);
           Error (Channel_gate.Internal "", "internal error")
     in
@@ -197,173 +132,6 @@ let handle_gate_message ~clock state request reqd =
         respond_json_value_with_cors ~status request reqd
           (Channel_gate.error_json client_msg)
   )
-
-(** GET /api/v1/gate/events?channel=<channel>&keeper=<keeper>&workspace_id=<workspace>&limit=<n>
-
-    Recent connector event snapshot for dashboard/ops surfaces.
-    Returns newest-first gate attempts with optional filters.
-    [limit] defaults to 50 and is clamped to [1..Channel_gate_metrics.max_recent_events]. *)
-let handle_gate_events _state request reqd =
-  let limit =
-    int_query_param request "limit" ~default:50
-    |> fun value -> max 1 (min Channel_gate_metrics.max_recent_events value)
-  in
-  let trim_filter key =
-    match query_param request key |> Option.map String.trim with
-    | Some value when value <> "" -> Some value
-    | _ -> None
-  in
-  let json =
-    Channel_gate_metrics.events_json
-      ?channel:(trim_filter "channel")
-      ?keeper:(trim_filter "keeper")
-      ?workspace_id:(trim_filter "workspace_id")
-      ~limit ()
-  in
-  respond_public_read_json_value ~status:`OK request reqd json
-
-(** GET /api/v1/gate/health
-
-    Simple health check for the gate layer. *)
-let handle_gate_health _state request reqd =
-  respond_public_read_json_value ~status:`OK request reqd
-    (`Assoc [ ("ok", `Bool true); ("service", `String "channel_gate") ])
-
-(** GET /api/v1/gate/status
-
-    Per-channel connector metrics: message counts, last activity,
-    average latency, error counts.  Public read. *)
-let handle_gate_status _state request reqd =
-  let json = Channel_gate_metrics.snapshot_json () in
-  respond_public_read_json_value ~status:`OK request reqd json
-
-(** GET /api/v1/gate/connectors
-
-    Generic connector descriptor surface for dashboard/ops consumers.
-    The gate advertises which connectors exist and their current runtime
-    snapshots without requiring the caller to hardcode vendor-specific
-    knowledge.  Delegates to {!Channel_gate_connector.connectors_json}. *)
-let handle_gate_connectors _state request reqd =
-  let audit_limit =
-    int_query_param request "audit_limit" ~default:10
-    |> fun value -> max 1 (min 50 value)
-  in
-  let json = Channel_gate_connector.connectors_json ~audit_limit () in
-  respond_public_read_json_value ~status:`OK request reqd json
-
-(** Operator-only, paged ID-to-name directory. Connector status remains
-    public and aggregate-only. The names every Keeper saw, private channels
-    included, carry no record of who saw them, so only the operator who binds
-    channels reads the list (RFC
-    the-whole-connector-name-list-is-the-operators-and-a-shared-app-keeper-names-only-its-own-channels
-    D1). Existing name rows predate workspace scoping,
-    so the response labels that provenance instead of attributing them to the
-    currently authenticated Slack workspace. *)
-let handle_gate_connector_names state request reqd =
-  let connector =
-    match Option.map String.trim (query_param request "name") with
-    | Some name when not (String.equal name "") ->
-        Some (String.lowercase_ascii name)
-    | Some _ | None -> None
-  in
-  let scope =
-    match Option.map String.trim (query_param request "scope") with
-    | Some "channel" -> Ok (Keeper_connector_names.Channel, "channel")
-    | Some "person" -> Ok (Keeper_connector_names.Person, "person")
-    | Some "server" -> Ok (Keeper_connector_names.Server, "server")
-    | Some unknown -> Error ("unknown scope: " ^ unknown)
-    | None -> Error "scope is required"
-  in
-  match connector, scope with
-  | None, _ ->
-      respond_json_value_with_cors ~status:`Bad_request request reqd
-        (Channel_gate.error_json "name is required")
-  | Some connector, Error detail ->
-      respond_json_value_with_cors ~status:`Bad_request request reqd
-        (Channel_gate.error_json detail)
-  | Some connector, Ok (scope, scope_label) ->
-      (match Channel_gate_connector.find connector with
-       | None ->
-           respond_json_value_with_cors ~status:`Not_found request reqd
-             (Channel_gate.error_json ("unknown connector: " ^ connector))
-       | Some _ ->
-           let offset = int_query_param request "offset" ~default:0 |> max 0 in
-           let after_id =
-             match query_param request "after_id" with
-             | Some value ->
-               let value = String.trim value in
-               if String.equal value "" then None else Some value
-             | None -> None
-           in
-           let limit =
-             int_query_param request "limit"
-               ~default:Keeper_connector_names.default_page_limit
-             |> max 1
-             |> min Keeper_connector_names.max_page_limit
-           in
-           let base_dir = (Mcp_server.workspace_config state).base_path in
-           let exact_ids =
-             match query_param request "ids", query_param request "id" with
-             | Some raw, _ ->
-               raw
-               |> String.split_on_char ','
-               |> List.map String.trim
-               |> List.filter (fun value -> not (String.equal value ""))
-               |> List.sort_uniq String.compare
-             | None, Some raw ->
-               let id = String.trim raw in
-               if String.equal id "" then [] else [ id ]
-             | None, None -> []
-           in
-           if List.length exact_ids > 100
-           then
-             respond_json_value_with_cors ~status:`Bad_request request reqd
-               (Channel_gate.error_json "ids accepts at most 100 values")
-           else
-             let entries =
-               match exact_ids with
-               | [] -> Keeper_connector_names.entries ~base_dir ~connector ~scope
-               | ids ->
-                 List.filter_map
-                   (fun id ->
-                     Option.map
-                       (fun name -> id, name)
-                       (Keeper_connector_names.recall ~base_dir ~connector ~scope ~id))
-                   ids
-             in
-             let { Keeper_connector_names.total; mappings; next_after_id; has_more } =
-               Keeper_connector_names.page entries ~offset ~after_id ~limit
-             in
-             let workspace_ids =
-               if String.equal connector Channel_gate_slack_state.connector_id
-               then Slack_apps.open_workspace_ids ()
-               else []
-             in
-             respond_json_value_with_cors ~status:`OK request reqd
-               (`Assoc
-                 [ "connector_id", `String connector
-                 ; "kind", `String scope_label
-                 ; "mapping_scope", `String "unscoped_historical"
-                 ; ( "workspace_ids"
-                   , `List (List.map (fun value -> `String value) workspace_ids) )
-                 ; "path", `String (Keeper_connector_names.path ~base_dir ~connector ~scope)
-                 ; "offset", `Int offset
-                 ; "limit", `Int limit
-                 ; "total", `Int total
-                 ; ( "after_id"
-                   , match after_id with Some value -> `String value | None -> `Null )
-                 ; ( "next_after_id"
-                   , match next_after_id with
-                     | Some value -> `String value
-                     | None -> `Null )
-                 ; "has_more", `Bool has_more
-                 ; ( "mappings"
-                   , `List
-                       (List.map
-                          (fun (id, name) ->
-                             `Assoc [ "id", `String id; "name", `String name ])
-                          mappings) )
-                 ]))
 
 (** GET /api/v1/gate/connector/status?name=<connector>&audit_limit=<n>
 
@@ -396,21 +164,6 @@ let handle_gate_connector_status _state request reqd =
             (Channel_gate_connector.reading_status_json
                (Channel_gate_connector.read_connector ~audit_limit connector)))
 
-let gate_keeper_ctx ?config ~sw ~clock state =
-  let config = match config with
-    | Some config -> config
-    | None -> Mcp_server.workspace_config state in
-  {
-    Keeper_tool_surface.config = config;
-    agent_name = "gate:connector";
-    sw;
-    clock;
-    proc_mgr = state.Mcp_server.proc_mgr;
-    net = state.Mcp_server.net;
-    publication_recovery_provider =
-      Mcp_server.publication_recovery_availability_provider state;
-  }
-
 (* Typed existence from the meta layer. The previous version ran the whole
    masc_keeper_status dispatch and re-derived the store's [Ok None] by
    substring-matching "keeper not found" in the rendered error — a phrase
@@ -420,73 +173,35 @@ let gate_keeper_ctx ?config ~sw ~clock state =
 let keeper_exists ~config keeper_name =
   Keeper_status_detail.keeper_exists_config ~config keeper_name
 
-let keeper_tool_response ~project ~tool_name (result : Keeper_tool_surface.tool_result option) =
+type gate_roster_result =
+  | Gate_roster_prepared of Server_cached_read_http.prepared_http
+  | Gate_roster_error of Httpun.Status.t * string
+
+(* The observer list already produces structured data. Rendering it to text
+   and parsing it again only repeats work on every read. *)
+let gate_roster_result ~project (result : Keeper_tool_surface.tool_result) =
   match result with
-  | Some (Tool_result.Completed output) -> (
+  | Tool_result.Completed output -> (
       try
-        (* Both Keeper read tools already produce structured data. Rendering
-           it to text and parsing it again only repeats work on every read. *)
-        let json = project output.data in
-        `OK, json
+        Gate_roster_prepared (Server_cached_read_http.prepare_json (project output.data))
       with
       | Yojson.Json_error err ->
-          Log.Misc.error "channel_gate %s projection failed: %s"
-            tool_name err;
-          `Internal_server_error, Channel_gate.error_json "internal error" )
-  | Some ((Tool_result.Failed _ | Tool_result.Deferred _) as result) ->
-      (* Not-found is decided by the typed existence precheck at the route
-         (see [handle_gate_keeper_status_by_name]); an error out of the tool
-         dispatch itself is a backend failure, not a 404. The substring
-         classifier that used to pick the status here matched one of the two
-         producer spellings of "keeper not found" by accident. *)
-      let err = Tool_result.message result in
-      `Bad_gateway, Channel_gate.error_json err
-  | None ->
-      `Service_unavailable, Channel_gate.error_json "keeper dispatch unavailable"
+          Log.Misc.error "channel_gate keeper list projection failed: %s" err;
+          Gate_roster_error
+            ( `Internal_server_error
+            , Yojson.Safe.to_string (Channel_gate.error_json "internal error") ))
+  | Tool_result.Failed _ | Tool_result.Deferred _ ->
+      Gate_roster_error
+        ( `Bad_gateway
+        , Yojson.Safe.to_string (Channel_gate.error_json (Tool_result.message result)) )
 
-let sandbox_read_work_kind = Pool_work.Io
-
-type gate_tool_worker_result =
-  | Gate_tool_prepared of Server_cached_read_http.prepared_http
-  | Gate_tool_error of Httpun.Status.t * string
-
-let compute_gate_tool_result ~config ~kind ~sw ~clock ~tool_name ~read =
-  Server_dashboard_http_runtime_support.run_dashboard_compute
-    ~mode:Server_dashboard_http_runtime_support.Offloaded_readonly
-    ~sw ~clock ~config ~kind ~name:__FUNCTION__
-    (fun ~config ~sw ->
-      let project, result = read ~config ~sw in
-      let status, json = keeper_tool_response ~project ~tool_name result in
-      match status with
-      | `OK -> Gate_tool_prepared (Server_cached_read_http.prepare_json json)
-      | other -> Gate_tool_error (other, Yojson.Safe.to_string json))
-
-let respond_gate_tool_result request reqd = function
-  | Gate_tool_prepared prepared ->
+let respond_gate_roster request reqd = function
+  | Gate_roster_prepared prepared ->
     Server_cached_read_http.respond_prepared
       ~extra_headers:(admitted_cors_headers request) ~request reqd prepared
-  | Gate_tool_error (status, body) ->
+  | Gate_roster_error (status, body) ->
     Http.Response.json ~status ~compress:false ~request
       ~extra_headers:(admitted_cors_headers request) body reqd
-
-let respond_keeper_tool_json ?config ?(project = Fun.id) ?(kind = Pool_work.Cpu)
-    ~sw ~clock state request reqd ~tool_name ~args =
-  let config = match config with
-    | Some config -> config
-    | None -> Mcp_server.workspace_config state in
-  (* Read here: the worker below does not run on the request's fiber. *)
-  let keeper_caller = Server_routes_http_routes_activity.http_keeper_caller () in
-  (* Metadata, history, ledger projection and HTTP encoding belong off the
-     HTTP scheduler; the sandbox read uses IO weight because it can wait for
-     runtime processes. The response stays on the request's own domain without
-     a second CPU-pool compression hop. *)
-  let result =
-    compute_gate_tool_result ~config ~kind ~sw ~clock ~tool_name
-      ~read:(fun ~config ~sw ->
-        project, Keeper_tool_surface.dispatch ~keeper_caller
-          (gate_keeper_ctx ~config ~sw ~clock state) ~name:tool_name ~args)
-  in
-  respond_gate_tool_result request reqd result
 
 type gate_path_stamp = {
   gp_dev : int;
@@ -742,13 +457,16 @@ let handle_gate_keepers ~read_candle ~sw ~clock state request reqd =
           `Assoc (("observer_instance_id", `String instance) :: fields)
       | (`Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _) as other -> other
     in
-    project, Some (Keeper_tool_surface.observer_list ?candle ?offset ~instance ~config args)
+    gate_roster_result ~project
+      (Keeper_tool_surface.observer_list ?candle ?offset ~instance ~config args)
   in
   let compute () =
-    compute_gate_tool_result ~config ~kind:Pool_work.Cpu ~sw ~clock ~tool_name:"masc_keeper_list" ~read
+    Server_dashboard_http_runtime_support.run_dashboard_compute
+      ~mode:Server_dashboard_http_runtime_support.Offloaded_readonly
+      ~sw ~clock ~config ~kind:Pool_work.Cpu ~name:__FUNCTION__ read
   in
   if fresh || Option.is_some named || Option.is_some offset then
-    respond_gate_tool_result request reqd (compute ())
+    respond_gate_roster request reqd (compute ())
   else
     let key = instance, limit, detailed, is_admin in
     let now = Time_compat.now () in
@@ -772,7 +490,7 @@ let handle_gate_keepers ~read_candle ~sw ~clock state request reqd =
     | None ->
       let result = compute () in
       (match result with
-       | Gate_tool_prepared prepared ->
+       | Gate_roster_prepared prepared ->
          let now_after = Time_compat.now () in
          let _state_after, authz_head_after, authz_cacheable_after = current_authz_snapshot () in
          let stamp_after = current_gate_keepers_stamp ~config ~authz_head:authz_head_after in
@@ -791,105 +509,8 @@ let handle_gate_keepers ~read_candle ~sw ~clock state request reqd =
                ; cgk_built_at = now_after
                ; cgk_prepared = prepared
                })
-       | Gate_tool_error _ -> ());
-      respond_gate_tool_result request reqd result
-
-(** GET /api/v1/gate/keeper-status?name=<keeper>
-
-    Authenticated single-keeper status for connector control routes. *)
-let handle_gate_keeper_status_by_name ?config ?(sandbox_observation = false) ~sw ~clock state request reqd =
-  let config = match config with Some config -> config | None -> Mcp_server.workspace_config state in
-  match query_param request "name" with
-  | Some raw_name ->
-      let name = String.trim raw_name in
-      if name = "" then
-        respond_json_value_with_cors ~status:`Bad_request request reqd
-          (Channel_gate.error_json "name is required")
-      else (
-        (* Typed 404: existence is answered by the meta layer before the
-           status dispatch runs, so the proxy below never has to guess
-           not-found back out of a rendered error. *)
-        match keeper_exists ~config name with
-        | Error err ->
-            respond_json_value_with_cors ~status:`Service_unavailable request
-              reqd
-              (Channel_gate.error_json err)
-        | Ok false ->
-            respond_json_value_with_cors ~status:`Not_found request reqd
-              (Channel_gate.error_json ("unknown keeper: " ^ name))
-        | Ok true ->
-            let args = `Assoc
-              ([ ("name", `String name) ]
-               @ if sandbox_observation then
-                   [ ("fast", `Bool true)
-                   ; ("include_repository_checkouts", `Bool false) ]
-                 else []) in
-            let kind = if sandbox_observation then sandbox_read_work_kind else Pool_work.Cpu in
-            respond_keeper_tool_json ~config ~kind ~sw ~clock state request reqd
-              ~tool_name:"masc_keeper_status" ~args)
-  | None ->
-      respond_json_value_with_cors ~status:`Bad_request request reqd
-        (Channel_gate.error_json "name is required")
-
-let handle_gate_keeper_kata_name ~config ~sw ~clock _state request reqd =
-  match query_param request "name" with
-  | None | Some "" ->
-    respond_json_value_with_cors ~status:`Bad_request request reqd
-      (Channel_gate.error_json "name is required")
-  | Some raw_name ->
-    let name = String.trim raw_name in
-    if name = "" then
-      respond_json_value_with_cors ~status:`Bad_request request reqd
-        (Channel_gate.error_json "name is required")
-    else
-      match keeper_exists ~config name with
-      | Error err ->
-        respond_json_value_with_cors ~status:`Service_unavailable request reqd
-          (Channel_gate.error_json err)
-      | Ok false ->
-        respond_json_value_with_cors ~status:`Not_found request reqd
-          (Channel_gate.error_json ("unknown keeper: " ^ name))
-      | Ok true ->
-        let status, body =
-          Server_dashboard_http_runtime_support.run_dashboard_compute
-            ~mode:Server_dashboard_http_runtime_support.Offloaded_readonly
-            ~sw ~clock ~config ~kind:sandbox_read_work_kind ~name:__FUNCTION__
-            (fun ~config ~sw:_ ->
-               match Keeper_status_detail.kata_name_observation_config ~config ~keeper_name:name
-                       ~timeout_sec:(Env_config_sandbox.Shell_timeout.timeout_sec ~bucket:Io ()) with
-               | Ok json -> `OK, Yojson.Safe.to_string json
-               | Error detail -> `Bad_gateway, Yojson.Safe.to_string (Channel_gate.error_json detail)) in
-        respond_json_with_cors ~status request reqd body
-
-let capture_required_workspace state request =
-  (* Capture once: workspace_scope is atomic and can switch while a read is
-     in flight. Admission and the handler must name the same config. *)
-  let config = Mcp_server.workspace_config state in
-  match Server_auth.validate_read_workspace_precondition
-      ~config request with
-  | Ok Server_auth.Workspace_read_unbound -> Error Workspace.Invalid_workspace_precondition
-  | Ok Server_auth.Workspace_read_matched -> Ok config
-  | Error error -> Error error
-;;
-
-module Sandbox_read_for_testing = struct
-  let work_kind = sandbox_read_work_kind
-  let capture_workspace = capture_required_workspace
-  let http_status_code_of_outbound out =
-    Httpun.Status.to_code (http_status_of_outbound out)
-  let http_status_code_of_gate_error err =
-    Httpun.Status.to_code (http_status_of_gate_error err)
-end
-
-let with_required_workspace_read state handler request reqd =
-  match capture_required_workspace state request with
-  | Ok config ->
-    Http_server_eio.Response.with_scoped_headers [Workspace.read_precondition_admission_header]
-      (fun () -> handler ~config state request reqd)
-  | Error error ->
-    let body, status = Server_auth.read_workspace_precondition_error_response error in
-    respond_json_value_with_cors ~status request reqd body
-;;
+       | Gate_roster_error _ -> ());
+      respond_gate_roster request reqd result
 
 (** GET /api/v1/gate/keeper-sandbox-logs?name=<keeper>&tail=<n>
 
@@ -1840,46 +1461,11 @@ let add_routes_with ~slack_app_token_check ~sw ~clock router =
          handle_gate_message ~clock state request reqd
        )
 
-  |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/gate/health" (fun state request reqd ->
-         handle_gate_health state request reqd
-       )
-
-  |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/gate/status" (fun state request reqd ->
-          handle_gate_status state request reqd
-        )
-
-  |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/gate/connectors" (fun state request reqd ->
-         handle_gate_connectors state request reqd
-       )
-
-  |> Server_route.get (Server_route.Permission Masc_domain.CanAdmin) "/api/v1/gate/connector/names" (fun state request reqd ->
-         handle_gate_connector_names state request reqd
-       )
-
   |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/gate/connector/status" (fun state request reqd ->
          handle_gate_connector_status state request reqd
        )
 
-  |> Server_route.get Server_route.Read_auth "/api/v1/gate/events" (fun state request reqd ->
-         handle_gate_events state request reqd
-       )
-
   |> add_gate_keeper_route ~read_candle:(Candle_observe.read ~now:Time_compat.now) ~sw ~clock
-
-  |> Server_route.get (Server_route.Tool { tool_name = "channel_gate" }) "/api/v1/gate/keeper-status" (fun state request reqd ->
-         handle_gate_keeper_status_by_name ~sw ~clock state request reqd
-       )
-
-  |> Server_route.get (Server_route.Tool_observation { tool_name = "channel_gate" }) "/api/v1/gate/keeper-sandbox-status" (fun state request reqd ->
-         with_required_workspace_read state
-           (fun ~config state request reqd ->
-              handle_gate_keeper_status_by_name ~config ~sandbox_observation:true
-                ~sw ~clock state request reqd) request reqd
-       )
-
-  |> Server_route.get (Server_route.Tool_observation { tool_name = "channel_gate" }) "/api/v1/gate/keeper-kata-name" (fun state request reqd ->
-         with_required_workspace_read state (handle_gate_keeper_kata_name ~sw ~clock) request reqd
-       )
 
   |> Server_route.get (Server_route.Token_permission Masc_domain.CanReadState) "/api/v1/gate/keeper-sandbox-logs" (fun state _agent_name request reqd ->
            handle_gate_keeper_sandbox_logs state request reqd)

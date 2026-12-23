@@ -226,6 +226,9 @@ type load_failure =
           finds that nothing can call and that more than a seat of Fusion names.
           A server that comes up goes past them
           ({!Runtime.accounts_passed_over}). *)
+  | Names_differ_only_in_case of Runtime_name_case.t list
+      (** The names a save would add ({!Runtime_name_case.added}). A load takes
+          them. *)
   | Exact_lane_cli_slot_seats_undeclared of exact_lane_cli_slot_seats_undeclared
       (** Why {!Runtime.load_list} refused a configuration. Closed, so a consumer
           decides per case instead of matching rendered text — the contract

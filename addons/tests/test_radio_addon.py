@@ -10216,6 +10216,50 @@ class McpFramingAndBackpressureTests(unittest.IsolatedAsyncioTestCase):
             os.close(r_fd)
             os.close(w_fd)
 
+    async def test_a_keeper_is_called_only_once_the_host_has_the_tools(self):
+        """Called earlier, a presenter spent the first turn after a start without a radio tool."""
+        import worker as radio_worker
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / ".masc").mkdir(mode=0o700)
+            store = RadioStore(root / "state")
+            waiting = store.enqueue_signal(binding="mic-host-a", kind=SignalKind.HUMAN_REPLY,
+                                           payload={"request_id": "r1"}, dedup_key="r1")
+            store.close()
+            host, answers, called = asyncio.StreamReader(), asyncio.Queue(), asyncio.Queue()
+
+            async def stdio(worker, limit, name, version):
+                async def send(frame):
+                    answers.put_nowait(json.loads(frame))
+                await radio_mcp.serve_frames(host, send, worker, limit, name, version)
+
+            async def deliver(_workspace, _port, _installation, _binding, sig, _kind, **_options):
+                called.put_nowait(sig)
+                return "webhook:received", False
+
+            async def ask(method, **params):
+                host.feed_data(json.dumps(
+                    {"jsonrpc": "2.0", "id": 1, "method": method, "params": params}).encode() + b"\n")
+                self.assertIn("result", await asyncio.wait_for(answers.get(), 10))
+
+            args = radio_worker.build_parser().parse_args([
+                "--state-dir", str(root / "state"), "--no-youtube",
+                "--base-path", str(root), "--masc-port", "8935",
+            ])
+            with patch("worker.requests", new=stdio), patch("worker.deliver", new=deliver):
+                station = asyncio.create_task(radio_worker.serve(args))
+                try:
+                    await ask("initialize")
+                    await ask("tools/list")
+                    await asyncio.sleep(3 * radio_worker.SIGNAL_POLL_SECONDS)
+                    self.assertTrue(called.empty())
+                    await ask("tools/call", name="lane_tool_effects", arguments={})
+                    self.assertEqual(await asyncio.wait_for(called.get(), 10), waiting)
+                finally:
+                    host.feed_eof()
+                    await station
+
     def test_subprocess_stdio_worker_handshake_and_observe(self):
         with tempfile.TemporaryDirectory() as tmp:
             state_dir = Path(tmp) / "state"

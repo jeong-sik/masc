@@ -7,8 +7,10 @@
     steps.
 
     [runtimes] are the ones that are on. A step whose service has no account yet
-    is still judged on its service, its window and the efforts somebody lists.
-    Whether its request can go out is known once an account makes one. *)
+    is still judged on its service, its window and the levels an account of it
+    would take ({!Runtime_model_thinking}); one with a level is refused where no
+    account has a request for its model. Whether the rest of its request can go
+    out is known once an account makes one. *)
 
 type judgement
 (** Whether each step of a file answers where it stands, which jobs are on with

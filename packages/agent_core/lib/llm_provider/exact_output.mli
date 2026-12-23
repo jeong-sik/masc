@@ -110,7 +110,8 @@ type resolver_catalog_input =
   | Embedded_with_targets of declared_target list
       (** The embedded catalog for provider and model facts, plus the slots the
           caller declares. The embedded catalog carries no [[targets]] rows of
-          its own, so these are the whole target set. *)
+          its own, so these are the whole target set. Their ids are told apart
+          as written, upper and lower case included. *)
   | Full_replacement of catalog_document
 
 type target_ref_error =

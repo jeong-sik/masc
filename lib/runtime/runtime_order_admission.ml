@@ -19,7 +19,7 @@ let window_fault made : Refusal.step_fault option =
    known to take and then as the request it comes to. A step that says nothing
    leaves the service to its own default. A step that only turns reasoning off
    has no level, so only the request can say whether the wire has a switch. *)
-let thinking_fault ~takes ~made (step : order_step) : Refusal.step_fault option =
+let thinking_fault ~snapshot config ~made (step : order_step) : Refusal.step_fault option =
   let table = Services.model_path step.service step.model in
   let capability reason key =
     Printf.sprintf
@@ -29,11 +29,7 @@ let thinking_fault ~takes ~made (step : order_step) : Refusal.step_fault option 
       table
       Runtime_number_key.capabilities_table
   in
-  match reasoning_of_step step, takes with
-  | (Some level, (Some _ | None)), Some takes when not (List.exists (Effort.equal level) takes) ->
-    Some (Refusal.Effort_not_taken takes)
-  | (None, None), (Some _ | None) -> None
-  | ((Some _, (Some _ | None)) | (None, Some _)), (Some _ | None) ->
+  let request_fault () =
     List.find_map Runtime_config_validation.request_refusal made
     |> Option.map (fun refusal ->
       Refusal.Request_refused
@@ -49,30 +45,39 @@ let thinking_fault ~takes ~made (step : order_step) : Refusal.step_fault option 
          | Control_unsaid reason ->
            capability reason Runtime_toml_models.thinking_control_format_key
          | Not_taken reason -> reason ^ "; leave it out of the step"))
+  in
+  match reasoning_of_step step with
+  | None, None -> None
+  | None, Some (_ : bool) -> request_fault ()
+  | Some level, (Some (_ : bool) | None) ->
+    let answered_by = List.map (fun (runtime : Runtime_instance.t) -> runtime.provider) made in
+    (match Runtime_model_thinking.levels_of_step snapshot config step ~answered_by with
+     | Takes levels when not (List.exists (Effort.equal level) levels) ->
+       Some (Refusal.Effort_not_taken levels)
+     | Unasked reason ->
+       Some
+         (Refusal.Request_refused
+            (Printf.sprintf
+               "no request for %S can be made at %s: %s"
+               step.model
+               (Runtime_service.name step.service)
+               reason))
+     | Takes (_ : Effort.t list) | Unsaid -> request_fault ())
 ;;
 
-let step_faults ~snapshot ~knows ~described ~made (step : order_step) : Refusal.step_fault list =
-  let stated read = Option.bind described (fun (model : service_model) -> read model.spec) in
+let step_faults ~snapshot config ~knows ~described ~made (step : order_step)
+  : Refusal.step_fault list
+  =
   if not (knows step.service)
   then [ Unknown_service ]
   else (
     match
-      ( stated (fun spec -> spec.max_context)
+      ( Option.bind described (fun (model : service_model) -> model.spec.max_context)
       , Catalog.max_context snapshot step.service ~model:step.model )
     with
     | None, None -> [ Unknown_window ]
     | Some _, (Some _ | None) | None, Some _ ->
-      let takes =
-        Catalog.efforts
-          snapshot
-          step.service
-          ~model:step.model
-          ~stated:
-            (stated (fun spec ->
-               Option.bind spec.capabilities (fun capabilities ->
-                 capabilities.accepted_reasoning_efforts)))
-      in
-      List.filter_map Fun.id [ window_fault made; thinking_fault ~takes ~made step ])
+      List.filter_map Fun.id [ window_fault made; thinking_fault ~snapshot config ~made step ])
 ;;
 
 type verdict =
@@ -121,7 +126,7 @@ let judged_steps ~snapshot (config : config) (runtimes : Runtime_instance.t list
       List.filter (fun (runtime : Runtime_instance.t) -> List.mem runtime.id asked_for) runtimes
     in
     let verdict =
-      match step_faults ~snapshot ~knows ~described:(described step) ~made step, made with
+      match step_faults ~snapshot config ~knows ~described:(described step) ~made step, made with
       | (_ :: _ as faults), ([] | _ :: _) -> Refused faults
       | [], [] -> Silent
       | [], _ :: _ ->

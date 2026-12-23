@@ -590,6 +590,8 @@ different from an unwritten key (#37435).
   `chat-template-kwargs`, `chat-template-token`, `ollama-think`,
   `reasoning-effort`. `thinking-control-token` (the token string) requires
   `chat-template-token`.
+- `accepted-reasoning-efforts`: array of the levels the model takes. A step that
+  asks for another is refused.
 - `reasoning-streaming-format`: `none`, `default`, `template_parser`,
   `delta:<field>`, `delta:<field>|<field>`, `delta_details:<field>`. The
   two-member form reads the first member, then the second when the first
@@ -726,6 +728,17 @@ thinking-support = true
 thinking-control-format = "chat-template-kwargs"
 ```
 
+A step may state an `effort` for an HTTP model once somebody says which levels
+the model takes: this table, its catalog row, or the catalog's word for its
+provider. `accepted-reasoning-efforts` in the capabilities says it here. A
+server that speaks like OpenAI also needs `thinking-support = true` and
+`thinking-control-format = "reasoning-effort"`. Claude's API and Gemini's have a
+field of their own for a level, so the list is enough. For a model at Claude's
+API that the catalog does not know, leave `thinking-support = true` out, or
+state its `anthropic-thinking-control` (§3) as well: with the first alone, a
+step that states an `effort` is refused. Kimi's API and Ollama's own have no
+field for a level.
+
 ### `[runtime.media]` — optional media overrides
 
 Both keys are optional. Vision reading and image generation capabilities are
@@ -747,7 +760,7 @@ images are made by the next model MASC finds.
 | Key | Type | Meaning |
 | --- | --- | --- |
 | `vision_reader` | runtime binding id | optional explicit vision fallback binding for text-only runtimes (`keeper_analyze_image` and text-only attempt projection). When explicitly set, delegated vision fallback is **strictly pinned** to this binding so calls never spill over to unchosen paid providers. When omitted, MASC auto-discovers configured healthy vision-capable runtimes. |
-| `image_generator` | runtime binding id | optional preferred image-generation binding for `keeper_generate_image`. When omitted, MASC resolves from the active runtime, other configured image-output bindings, and sibling image models: for a credentialed HTTP binding, each `packages/agent_core/models.toml` provider row on the same HTTPS origin that the binding's wire kind reaches (`kind` or `identity_kinds`) and whose `default_model` is an image-generation model. A Vertex Gemini binding matches no catalog row; declare an image-output binding and name it here. |
+| `image_generator` | runtime binding id | optional preferred image-generation binding for `keeper_generate_image`. When omitted, MASC resolves from the active runtime, other configured image-output bindings, and sibling image models: for a credentialed HTTP binding, each `packages/agent_core/models.toml` provider row on the same HTTPS origin that the binding's wire kind reaches (`kind` or `identity_kinds`) and whose `default_model` is an image-generation model. A Vertex Gemini binding matches no catalog row; declare an image-output binding and name it here. The tool is offered while the file declares any of these, also when nothing can call the account: its answer then names the account and why. |
 
 ## 6. `[runtime.lanes.<name>]` — keeper lanes
 
@@ -926,6 +939,7 @@ An uncatalogued Anthropic-dialect endpoint instead states `kind =
 | `kind` on `ollama-http`/`gemini-http`/`vertex-gemini` | the protocol already fixes the dialect |
 | `kind` on a CLI protocol | an official client speaks no HTTP dialect |
 | provider id naming a reserved namespace | reserved top-level namespace (#39539) |
+| an order, an account, or a model of one service, whose name differs from another only in upper and lower case | a person reads the two as one. Only a save that adds such a name is refused; a file that has both loads, and both are called |
 | unknown key in provider/model/binding tables | only declared fields are accepted |
 | credential file missing / relative / not owner-private / JSON | file credentials must be a raw, private, owned key. A save that starts calling such an account is refused, and a server goes past an account whose file it cannot read (§2) |
 | `endpoint` with a query, a fragment or a user name, or a `request-path` that is not a plain path, on an HTTP provider | MASC's own jobs are sent to no such address. A save that starts calling such an account is refused. A server that finds one gives the jobs the other accounts, and chats still go to it |

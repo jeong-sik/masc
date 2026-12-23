@@ -13,11 +13,6 @@ type t =
   | Timeout
   | Unrecognized of string
 
-(* [failing] is what [Channel_gate_metrics.health_of_counts] emits when a
-   channel had no successes at all, or an error rate at or above half. Before
-   it was listed here it fell through to [Unknown], which ranks 2 — the same as
-   [Degraded] — so the producer's worst rung and its middle rung arrived at
-   operators as one severity. *)
 let of_string_opt raw =
   match String.lowercase_ascii (String.trim raw) with
   (* [empty] is what [Keeper_reaction_ledger] publishes for a ledger it read
@@ -31,11 +26,11 @@ let of_string_opt raw =
      same rung as [Degraded] — so a fully reachable fleet read as a troubled
      one (#27560). *)
   | "ok" | "good" | "healthy" | "empty" | "reachable" -> Some Ok
-  (* [idle] is what [Channel_gate_metrics.health_of_counts] emits for a channel
-     that carried no messages at all. It is not [Ok]: nothing succeeded, there
-     was simply nothing to do, and an operator reading a quiet channel wants
-     that difference. Absent here it fell to [Unknown], which ranks 2 — the
-     same rung as [Degraded] — so a silent channel read as a troubled one
+  (* [idle] is what a section emits when nothing was asked of it, as the
+     TypeSafeAI checks do before their first request. It is not [Ok]: nothing
+     succeeded, there was simply nothing to do, and an operator wants that
+     difference. Absent here it fell to [Unknown], which ranks 2 — the same
+     rung as [Degraded] — so a quiet section read as a troubled one
      (#27560). *)
   | "idle" | "no_http_runtimes" -> Some Idle
   (* [initializing] is what the dashboard core and the operator digest emit for
@@ -53,7 +48,7 @@ let of_string_opt raw =
      same severity (#27560). *)
   | "unavailable" | "unreachable" -> Some Unavailable
   | "blocked" -> Some Blocked
-  | "error" | "bad" | "critical" | "failing" -> Some Error
+  | "error" | "bad" | "critical" -> Some Error
   | "timeout" -> Some Timeout
   | "unknown" -> Some Unknown
   | _ -> None

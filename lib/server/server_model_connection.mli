@@ -94,6 +94,9 @@ val account_of_body : string -> (string, string) result
 (** The [account] whose models are asked for. *)
 
 val listed :
-  base_path:string -> string -> (Runtime_model_discovery.model list, refusal) result
-(** The models the server of an account says it has. An official client has no
-    such list. *)
+  base_path:string ->
+  string ->
+  ((Runtime_model_discovery.model * Runtime_model_thinking.t) list, refusal) result
+(** The models the server of an account says it has, each with what a step that
+    names the account may say of its thinking. An official client has no such
+    list. *)

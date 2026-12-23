@@ -372,8 +372,8 @@ type materialized_config =
       (** The accounts something is wrong with. The runtimes of one that is
           called are in [runtimes], so an order made of it alone still loads and
           every screen says what is wrong with it; no job calls them. *)
-  ; unread_ids : string list
-      (** The bindings [runtimes] goes without because nothing can call their
+  ; unread : t list
+      (** The runtimes [runtimes] goes without because nothing can call their
           account ([Account_unread]). The file declares them all the same. *)
   }
 
@@ -623,10 +623,12 @@ let materialize_config
       (fun (rt : t) ->
          match Runtime_account_admission.left_out account_faults rt with
          | None -> Either.Left rt
-         | Some reason -> Either.Right (rt.id, reason))
+         | Some reason -> Either.Right (rt, reason))
       runtimes
   in
-  let dropped_bindings = left_out @ dropped_bindings in
+  let dropped_bindings =
+    List.map (fun ((rt : t), reason) -> rt.id, reason) left_out @ dropped_bindings
+  in
   let* runtimes, { Runtime_order_admission.refusals = order_refusals; runtime_ids; jobs } =
     runtimes_that_answer ~purpose cfg runtimes
   in
@@ -830,7 +832,7 @@ let materialize_config
         @ runtime_ids_of_accounts account_faults runtimes
     ; order_refusals
     ; account_faults
-    ; unread_ids = List.map fst left_out
+    ; unread = List.map fst left_out
     }
   in
   Ok (loaded, jobs)
@@ -968,6 +970,8 @@ type loaded_state =
         (* [materialized_config.order_refusals] of the loaded text. *)
   ; account_faults : Runtime_account_admission.at_fault list
         (* [materialized_config.account_faults] of the loaded text. *)
+  ; unread : t list
+        (* [materialized_config.unread] of the loaded text. *)
   ; jobs : Runtime_schema.exact_output_lane_decl list
   }
 
@@ -994,6 +998,7 @@ let empty_loaded_state : loaded_state =
   ; turned_off_ids = []
   ; order_refusals = []
   ; account_faults = []
+  ; unread = []
   ; jobs = []
   }
 
@@ -1311,6 +1316,7 @@ let set_loaded
     ; turned_off_ids = loaded.turned_off_ids
     ; order_refusals = loaded.order_refusals
     ; account_faults = loaded.account_faults
+    ; unread = loaded.unread
     ; jobs = exact_output_lane_decls
     };
   Runtime_typesafeai_policy.publish loaded.typesafeai;
@@ -1723,6 +1729,11 @@ let get_default_route () =
 let runtimes_and_media () =
   let state = runtime_state () in
   Index.rows state.runtimes, state.media
+;;
+
+let declared_runtimes_and_media () =
+  let state = runtime_state () in
+  Index.rows state.runtimes @ state.unread, state.media
 ;;
 
 (* Keeper-to-runtime assignment is sourced per-keeper in Multi_account (#55931):
@@ -2766,8 +2777,9 @@ let fusion_seat_failure
   =
   let id = String.trim route in
   if Option.is_some (find_declared_lane loaded.lanes id)
-     || List.exists (fun (runtime : t) -> String.equal runtime.id id) loaded.runtimes
-     || List.mem id loaded.unread_ids
+     || List.exists
+          (fun (runtime : t) -> String.equal runtime.id id)
+          (loaded.runtimes @ loaded.unread)
   then None
   else (
     match
@@ -2943,6 +2955,19 @@ let validate_account_change ~config_path ~validated:((loaded : materialized_conf
     Error (Accounts_unusable (List.map Runtime_account_admission.by_provider_id added))
 ;;
 
+(* Two names on disk that differ only in case stay, and the server runs on both.
+   A save adds no other. *)
+let validate_name_change ~config_path ~validated:((loaded : materialized_config), _, _) =
+  let on_disk () =
+    match load_file_result config_path with
+    | Error _ -> None
+    | Ok text -> Runtime_toml.parse_string text |> Result.to_option
+  in
+  match Runtime_name_case.added ~on_disk loaded.source_config with
+  | [] -> Ok ()
+  | _ :: _ as added -> Error (Names_differ_only_in_case added)
+;;
+
 (* A line editor opens a [\[table\]] header where it finds none. When the
    file writes that table, or one above it, as an inline table or by dotted
    keys, the header defines the table a second time: TOML 1.0 forbids it and
@@ -2992,7 +3017,8 @@ let validate_save_text ~config_path ?(called = config_path) ?order_names content
   let* validated = parse_and_validate_config_text ~config_path ~called ?order_names content in
   let* () = validate_table_redefinition_change ~config_path ~called content in
   let* () =
-    (let* () = validate_account_change ~config_path ~validated in
+    (let* () = validate_name_change ~config_path ~validated in
+     let* () = validate_account_change ~config_path ~validated in
      validate_exact_slot_body_deadline_change ~config_path ~validated)
     |> Result.map_error (to_diagnostic_text ~config_path:called)
   in

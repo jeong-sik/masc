@@ -4872,6 +4872,12 @@ for line in sys.stdin.buffer:
         continue
     if "id" not in request:
         continue
+    if request["method"] == "session/prompt":
+        begun = {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "begun"}}
+        print(json.dumps({"jsonrpc": "2.0", "method": "session/update",
+                          "params": {"sessionId": "s-1", "update": begun}}), flush=True)
+        answer(None, error=unreadable)
+        continue
     mode = (request.get("params") or {}).get("modeId")
     if mode == "never answered":
         continue
@@ -4909,19 +4915,29 @@ for line in sys.stdin.buffer:
           (fun () -> answer "refused without an id")
       in
       let broken = answer "hidden \x80\xa6" in
+      let events = ref [] in
+      let prompt =
+        Eio.Time.with_timeout clock 30. (fun () ->
+          Ok (Runtime_acp_client.prompt client ~session_id:"s-1"
+                ~blocks:[ Runtime_acp_client.Text_block "go" ]
+                ~on_event:(fun event -> events := event :: !events)
+                ()))
+      in
       Runtime_acp_client.close client;
-      let ended_by_the_refusal label = function
-        | Ok (Error (Runtime_acp_client.Rpc_error
-                       { method_name = "session/set_mode"; code = -32700; _ })) -> ()
+      let ended_by_the_refusal ?(call = "session/set_mode") label = function
+        | Ok (Error (Runtime_acp_client.Rpc_error { method_name; code = -32700; _ }))
+          when String.equal method_name call -> ()
         | Ok (Error err) ->
           failf "%s: expected the host's parse error, got %s" label
             (Runtime_acp_client.error_to_string err)
-        | Ok (Ok ()) -> failf "%s: the host refused the line, yet the call passed" label
+        | Ok (Ok _) -> failf "%s: the host refused the line, yet the call passed" label
         | Error `Timeout ->
           failf "%s: it still waits for a refusal that names no request" label
       in
       ended_by_the_refusal "the call the host could not read" refused;
       ended_by_the_refusal "a call that waited beside it" waiting;
+      check bool "the prompt had begun to answer" true (!events <> []);
+      ended_by_the_refusal ~call:"session/prompt" "a prompt that runs" prompt;
       match broken with
       | Ok (Ok ()) -> ()
       | Ok (Error err) ->

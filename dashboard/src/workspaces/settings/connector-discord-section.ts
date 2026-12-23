@@ -17,7 +17,7 @@ import type {
   GateConnectorTarget,
   GatewayState,
 } from '../../api/schemas/gate-connectors'
-import type { GateConnectorNameMapping } from '../../api/schemas/gate-connector-names'
+import type { GateConnectorNameMapping } from '../../api/gate-connectors-read'
 import { ChannelConnectionPill } from '../../components/common/channel-connection'
 import { copyToClipboard } from '../../components/common/copyable-code'
 import { currentSessionEpoch, isEpochCurrent, sessionEpoch } from '../../core/auth'

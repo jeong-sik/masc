@@ -63,7 +63,7 @@ type t =
   ; accounts : account list
   ; undecided : bool
     (** Several accounts are on and the file does not say which answer. *)
-  ; offers : Runtime_model_offers.t list
+  ; offers : Runtime_model_offers.service
   }
 
 val in_catalog : Runtime_service.t -> bool

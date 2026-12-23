@@ -23,7 +23,6 @@
  * catch it.
  */
 
-import { resolveCopy } from '../../lib/copy'
 import { ROUTE, entityPath } from '../../routes/paths'
 import { scheduleHistoryRoute } from '../../routes/work-tasks-view'
 import type { BoardPostItem } from '../../workspaces/knowledge/types'
@@ -33,7 +32,6 @@ import {
   scheduleRunFailure,
   type ScheduleRow,
 } from '../../workspaces/work/schedule-observation'
-import { jobWords } from '../../workspaces/models/words'
 import type { TaskItem, TaskStatus } from '../../workspaces/work/types'
 import { clipNotificationText, type ShellNotificationSeed } from './model'
 
@@ -180,15 +178,20 @@ function formatRuntimeRelease(epochMs: number): string {
   return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
 }
 
-/** The screen that shows every subject of an alert. The server's own notice opens the same one
- *  (`dashboard_path`, server_runtime_alerts.ml). */
-const RUNTIME_ALERT_HREF = ROUTE.models
+function runtimeAlertHref(alert: RuntimeAlertRow): string {
+  switch (alert.kind) {
+    case 'account_needs_person':
+    case 'outside_mac_login': return ROUTE.runtimeQuotas
+    case 'no_callable_candidate':
+    case 'verifier_lane_blocked': return ROUTE.runtimeLanes
+  }
+}
 
 function runtimeAlertTitle(alert: RuntimeAlertRow): string {
   switch (alert.kind) {
     case 'account_needs_person': return `계정 확인 필요 · ${alert.runtimeIds.join(', ')}`
-    case 'no_callable_candidate': return `지금 부를 모델 없음 · 「${alert.assignmentId}」 순서`
-    case 'verifier_lane_blocked': return `내부 작업 막힘 · ${resolveCopy(jobWords(alert.laneId).name)}`
+    case 'no_callable_candidate': return `부를 후보 없음 · ${alert.assignmentId}`
+    case 'verifier_lane_blocked': return `판정 레인 막힘 · ${alert.laneId}`
     case 'outside_mac_login': return 'masc를 다시 시작해 주세요'
   }
 }
@@ -197,22 +200,22 @@ function runtimeAlertBody(alert: RuntimeAlertRow): string {
   switch (alert.kind) {
     case 'account_needs_person': return RUNTIME_ACCOUNT_CAUSE_TEXT[alert.cause]
     case 'no_callable_candidate':
-      return `모든 모델이 쉽니다. 기다리는 Keeper: ${alert.keepers.join(', ')}. 먼저 풀리는 모델: ${alert.releaseRuntimeId} (${formatRuntimeRelease(alert.releaseAt)})`
+      return `모든 후보가 쉽니다. 기다리는 Keeper: ${alert.keepers.join(', ')}. 먼저 풀리는 후보: ${alert.releaseRuntimeId} (${formatRuntimeRelease(alert.releaseAt)})`
     case 'verifier_lane_blocked':
       return alert.releaseAt !== null && alert.releaseRuntimeId !== null
-        ? `모든 모델이 막혔습니다: ${alert.slotIds.join(', ')}. 먼저 풀리는 모델: ${alert.releaseRuntimeId} (${formatRuntimeRelease(alert.releaseAt)})`
-        : `모든 모델이 막혔습니다: ${alert.slotIds.join(', ')}. 저절로 풀리는 시각이 없습니다. 계정의 로그인과 한도, 모델의 도구 지원 설정, 공식 클라이언트의 업데이트를 확인하세요.`
+        ? `모든 슬롯이 막혔습니다: ${alert.slotIds.join(', ')}. 먼저 풀리는 후보: ${alert.releaseRuntimeId} (${formatRuntimeRelease(alert.releaseAt)})`
+        : `모든 슬롯이 막혔습니다: ${alert.slotIds.join(', ')}. 자동 해제 시각이 없습니다. 자격·한도, 모델의 도구 지원 설정, 공식 클라이언트 업데이트를 확인해 주세요.`
     case 'outside_mac_login':
-      return `masc가 지금 Mac 로그인 밖에서 돌고 있어 계정 로그인을 읽지 못합니다. Mac 화면에서 새로 연 터미널로 masc를 다시 시작하세요. 원격 접속(ssh)에서 다시 시작하면 풀리지 않습니다. 그래도 거절되는 계정만 다시 로그인하면 됩니다. 로그인을 읽지 못한 계정의 모델: ${alert.runtimeIds.join(', ')}`
+      return `masc가 지금 Mac 로그인 밖에서 돌고 있어 계정 로그인을 읽지 못합니다. Mac 화면에서 새로 연 터미널로 masc를 다시 시작하세요. 원격 접속(ssh)에서 다시 시작하면 풀리지 않습니다. 그래도 거절되는 계정만 다시 로그인하면 됩니다. 읽지 못한 런타임: ${alert.runtimeIds.join(', ')}`
   }
 }
 
-/** The list does not say what cleared an alert: a model back, or Keepers moved or stopped. */
+/** The list does not say what cleared an alert: a candidate back, or Keepers moved or stopped. */
 function runtimeAlertClearedTitle(alert: RuntimeAlertRow): string {
   switch (alert.kind) {
     case 'account_needs_person': return `계정 알림 풀림 · ${alert.runtimeIds.join(', ')}`
-    case 'no_callable_candidate': return `순서 알림 풀림 · 「${alert.assignmentId}」 순서`
-    case 'verifier_lane_blocked': return `내부 작업 알림 풀림 · ${resolveCopy(jobWords(alert.laneId).name)}`
+    case 'no_callable_candidate': return `배정 알림 풀림 · ${alert.assignmentId}`
+    case 'verifier_lane_blocked': return `판정 레인 알림 풀림 · ${alert.laneId}`
     case 'outside_mac_login': return 'Mac 로그인 알림 풀림'
   }
 }
@@ -251,16 +254,17 @@ export class NotificationDiffer {
     if (prev === null || prev.instanceId !== feed.instanceId) {
       if (next.size === 0) return []
       const subjects = Array.from(next.keys()).sort()
+      const first = feed.alerts[0]!
       return [{
         id: `runtime:open:${feed.instanceId}:${subjects.join('\u0000')}`,
         kind: 'runtime',
-        title: `모델 알림 ${next.size}건`,
+        title: `런타임 알림 ${next.size}건`,
         body: clipNotificationText(
           feed.alerts.map((alert) => `${runtimeAlertTitle(alert)} — ${runtimeAlertBody(alert)}`).join(' / '),
           280,
         ),
         at: observedAt,
-        href: RUNTIME_ALERT_HREF,
+        href: runtimeAlertHref(first),
       }]
     }
     const seeds: ShellNotificationSeed[] = []
@@ -272,7 +276,7 @@ export class NotificationDiffer {
         title: runtimeAlertTitle(alert),
         body: clipNotificationText(runtimeAlertBody(alert), 280),
         at: observedAt,
-        href: RUNTIME_ALERT_HREF,
+        href: runtimeAlertHref(alert),
       })
     }
     // An account that the Mac login alert names is still refused: its own alert
@@ -285,9 +289,9 @@ export class NotificationDiffer {
         id: `runtime:cleared:${feed.instanceId}:${subject}:${observedAt}`,
         kind: 'runtime',
         title: runtimeAlertClearedTitle(alert),
-        body: '모델 알림이 풀렸습니다.',
+        body: '런타임 알림이 풀렸습니다.',
         at: observedAt,
-        href: RUNTIME_ALERT_HREF,
+        href: runtimeAlertHref(alert),
       })
     }
     return seeds

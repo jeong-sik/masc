@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { html } from '../../lib/html'
 import { makeAccount, makeExample, makeJob, makeKeeper, makeOffer, makeOrder, makeService, makeStep } from '../../test-support/model-settings'
 import { setAccount } from './account-edits'
-import { addSteps } from './chain-edits'
+import { addSteps, withoutWrong } from './chain-edits'
 import type { Edit } from './edit'
 import { setJob, setSeat } from './job-edits'
 import type { ModelSettings, ModelStep } from './model-types'
@@ -14,7 +14,7 @@ import { newOrder, removeOrder, renameOrder, setContextCap } from './order-edits
 import { replaceModel } from './replace-edit'
 import type { SaveAnswer } from './save'
 import { draftOf } from './step-draft'
-import { assignKeepers, useAsSpare } from './who-uses-edits'
+import { assignKeepers, emptiedWords, useAsSpare } from './who-uses-edits'
 
 const { server } = await vi.hoisted(async () => {
   const { fakeLineServer } = await import('../../test-support/model-line')
@@ -137,6 +137,15 @@ it('gives each reason of a refused change once, and saves it without the model t
   expect(modelsLine.undo.value?.edit.deed).toEqual(addSteps({ kind: 'job', name: 'librarian_memory' }, [draftOf(first, sol)]).deed)
 })
 
+it('takes back an order that was made without the refused model as making it, not as adding to it', () => {
+  const stored = at('r1')
+  const edit = newOrder(stored, { name: 'terra', drafts: [draftOf(stored, sol), { ...added, described: { window: 20_000, tools: true } }], window: null, everybody: true })
+  const refusals = [{ code: 'cannot_judge', place: { kind: 'order', name: 'terra', step: 1 } }] as const
+  const left = withoutWrong({ edit, why: { kind: 'refused', refusals, sent: edit.draw(stored) } }, stored)
+  expect(left?.count).toBe(1)
+  expect(left?.edit.deed).toEqual(edit.deed)
+})
+
 it('asks for each number a job needs as it is refused for it, and sends all of them with the change', async () => {
   const accounts = [makeAccount('a', 0), makeAccount('b', 1, { maxConcurrent: 4 })]
   server.begin(at('r1', { services: [
@@ -149,7 +158,7 @@ it('asks for each number a job needs as it is refused for it, and sends all of t
   await chooseEffort('high')
   server.next(() => ({ kind: 'refused', refusals: [{ code: 'count_missing', account: 'a', place: job }] }))
   await saveForm()
-  expect(within(editor()).getByLabelText<HTMLInputElement>('한 번에 부르는 수').value).toBe('4')
+  expect(within(editor()).getByLabelText<HTMLInputElement>('동시에 부르는 수').value).toBe('4')
   server.next(() => ({ kind: 'refused', refusals: [{ code: 'limit_missing', job: job.name }] }))
   await saveForm()
   fireEvent.change(within(editor()).getByLabelText('답 길이'), { target: { value: '9000' } })
@@ -189,8 +198,112 @@ it('takes out the step that is open, wherever and however somebody left it meanw
   expect(server.sent[0]?.changes).toMatchObject([{ change: 'set_order', steps: [{ model: 'luna' }, { model: 'sol' }] }])
 
   await openStep('main', 'sol')
+  await chooseEffort('high')
   elsewhere('r4', [luna, terra])
   expect([takeOut(), saveButton().hasAttribute('disabled')]).toEqual([null, true])
+})
+
+it('offers to save a step only while something of it is changed: a move is saved with the press', async () => {
+  open()
+  const acts = () => within(editor()).getAllByRole('button', { name: /^(닫기|취소|저장)/ }).map((button) => button.textContent?.slice(0, 2))
+  await openStep('main', 'terra')
+  expect(acts()).toEqual(['닫기'])
+  const asItWas = within(editor()).getByRole('radio', { checked: true })
+  await chooseEffort('high')
+  expect(acts()).toEqual(['취소', '저장'])
+  await press(asItWas)
+  expect(acts()).toEqual(['닫기'])
+  server.saves(at('r2', { orders: [makeOrder('main', [terra, sol])] }))
+  await press(within(editor()).getByRole('button', { name: '앞으로' }))
+  expect([server.sent.length, acts()]).toEqual([1, ['닫기']])
+})
+
+it('keeps the way back in the head of the screen once the line about the save is closed, under what it takes back', async () => {
+  open()
+  const cap = setContextCap(20_000)
+  const back = () => screen.queryByRole('button', { name: `되돌리기: ${cap.deed.ko}` })
+  expect(back()).toBeNull()
+  server.saves(at('r2', { contextCap: 20_000 }), ['back'])
+  await act(() => modelsLine.save(cap))
+  await press(within(screen.getByTestId('models-undo')).getByRole('button', { name: '닫기' }))
+  expect(screen.queryByTestId('models-undo')).toBeNull()
+  server.saves(at('r3'))
+  await act(async () => { fireEvent.keyDown(document.body, { key: 'u', code: 'KeyU' }) })
+  expect([server.sent.at(-1)?.changes, back(), screen.queryByTestId('models-undo') !== null]).toEqual([['back'], null, true])
+
+  server.saves(at('r4', { contextCap: 20_000 }), ['back again'])
+  await act(() => modelsLine.save(cap))
+  await press(within(screen.getByTestId('models-undo')).getByRole('button', { name: '닫기' }))
+  const button = back()
+  if (!button) throw new Error('no way back')
+  server.saves(at('r5'))
+  await press(button)
+  expect([server.sent.at(-1)?.changes, back()]).toEqual([['back again'], null])
+})
+
+it('takes a save back over what somebody else has changed only with the button that says so', async () => {
+  open()
+  const cap = setContextCap(20_000)
+  server.saves(at('r2', { contextCap: 20_000 }), ['back'])
+  await act(() => modelsLine.save(cap))
+  const u = (repeat: boolean) => act(async () => { fireEvent.keyDown(document.body, { key: 'u', code: 'KeyU', repeat }) })
+  // A key that is held down is not one press after the other.
+  await u(true)
+  expect(server.sent).toHaveLength(1)
+  await act(async () => { server.held.value = server.now = at('r3', { contextCap: 30_000 }) })
+  const line = screen.getByTestId('models-undo')
+  await press(within(line).getByRole('button', { name: /^되돌리기/ }))
+  await u(false)
+  await press(screen.getByRole('button', { name: `되돌리기: ${cap.deed.ko}` }))
+  const anyway = within(line).getByRole('button', { name: '그래도 되돌리기' })
+  // The second click of a double one on Undo falls on what stands there by then.
+  await act(async () => { fireEvent.click(anyway, { detail: 2 }) })
+  expect(server.sent).toHaveLength(1)
+  server.saves(at('r4'))
+  await act(async () => { fireEvent.click(anyway, { detail: 1 }) })
+  expect(server.sent.at(-1)?.changes).toEqual(['back'])
+})
+
+it('leaves U to a dialog or a menu that is open over the screen', async () => {
+  const { container } = open()
+  server.saves(at('r2', { contextCap: 20_000 }), ['back'])
+  await act(() => modelsLine.save(setContextCap(20_000)))
+  const u = (on: Element) => act(async () => { fireEvent.keyDown(on, { key: 'u', code: 'KeyU' }) })
+  await press(within(card('main')).getByRole('button', { name: /고치기$/ }))
+  const [entry] = screen.getAllByRole('menuitem')
+  if (!entry) throw new Error('no menu')
+  await u(entry)
+  await act(async () => { fireEvent.keyDown(entry, { key: 'Escape' }) })
+  const dialog = container.appendChild(document.createElement('div'))
+  dialog.setAttribute('role', 'dialog')
+  dialog.setAttribute('aria-modal', 'true')
+  await u(document.body)
+  expect(server.sent).toHaveLength(1)
+  dialog.remove()
+  server.saves(at('r3'))
+  await u(document.body)
+  expect(server.sent).toHaveLength(2)
+})
+
+it('offers to save a job that is set apart as it opens, with the model it had from the default order', async () => {
+  server.begin(at('r1', { jobs: [makeJob('librarian_memory', [sol, terra], { followsDefault: true })] }))
+  open()
+  await press(screen.getByRole('button', { name: /따로 정하기$/ }))
+  await press(within(screen.getByTestId('models-step-editor')).getByRole('button', { name: /^저장/ }))
+  expect(server.sent).toHaveLength(1)
+})
+
+it('says which order nobody uses any more once its last Keeper has left', async () => {
+  open()
+  const both = at('r1', { keepers: [makeKeeper('planner', 'review'), makeKeeper('reviewer', 'review')] })
+  const move = assignKeepers(['reviewer'], 'main')
+  expect(emptiedWords(both, move)).toEqual([])
+  const [left] = emptiedWords(first, move)
+  if (!left) throw new Error('nothing is told')
+  expect(left.ko).toContain('review')
+  server.saves(at('r2'))
+  await act(() => modelsLine.save(move))
+  expect(screen.getByTestId('models-undo').textContent).toContain(left.ko)
 })
 
 it('picks the model the keys were at, though the list has changed meanwhile', async () => {

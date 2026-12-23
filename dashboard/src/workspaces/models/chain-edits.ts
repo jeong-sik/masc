@@ -257,15 +257,16 @@ export function withoutWrong({ edit, why }: Unsaved, stored: ModelSettings): { r
   const left = draw(stored)
   const written = [chainTarget(chain)]
   if (!left || holdSame(heldBy(written, left), heldBy(written, stored))) return null
+  const had = stepsOf(stored, chain)
   const where = chainWords(chain)
   const what = modelsWords(out.map(({ step }) => step))
   const says = { ko: `${where.ko}에서 ${what.ko} 빼고 저장했습니다.`, en: `Saved ${where.en} without ${what.en}.` }
-  const were = new Set(stepKeys(stepsOf(stored, chain) ?? []))
+  const were = new Set(stepKeys(had ?? []))
   const newIn = (list: Steps) => stepKeys(list).flatMap((key, index) => (were.has(key) ? [] : [index]))
   const leftSteps = stepsOf(left, chain) ?? []
   const added = newIn(leftSteps).flatMap((index) => leftSteps[index] ?? [])
-  // Of what the person did, all is done when only steps that were there before are out.
-  const deed = !newIn(steps).some((index) => wrong.has(index)) ? edit.deed
+  // An order that was made is made without them too. Of a list there was, all is done when only steps it had before are out.
+  const deed = had === null || !newIn(steps).some((index) => wrong.has(index)) ? edit.deed
     : added.length > 0 ? addingWords(chain, added)
     : { ko: `${where.ko}에서 ${what.ko} 빼고 저장한 것`, en: `saving ${where.en} without ${what.en}` }
   return { count: out.length, edit: { ...edit, says, deed, draw } }

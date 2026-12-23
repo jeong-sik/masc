@@ -281,7 +281,7 @@ describe('shell notifications · feeds to badge to panel', () => {
         bumpSessionEpoch()
         addShellNotifications([
           { id: 'b', kind: 'board', title: '새 글', body: '', at: 1, href: null },
-          { id: 'r', kind: 'runtime', title: '모델 알림', body: '', at: 2, href: null },
+          { id: 'r', kind: 'runtime', title: '런타임 알림', body: '', at: 2, href: null },
         ])
         render(h('div', {}, h(TopBar, {}), h(NotificationsOverlayBody, {})), { container })
       })

@@ -1802,6 +1802,111 @@
   overflow-wrap: anywhere;
 }
 
+/* Approvals sit at the top of the composer, so a composer that sticks to the bottom of a short pane never
+   covers them. A long list scrolls inside itself. */
+.kp-approvals {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--sp-2);
+  padding: var(--sp-2);
+  border: 1px solid var(--warn-border);
+  border-radius: var(--card-radius);
+  background: var(--warn-soft);
+  min-width: 0;
+}
+
+.kp-approval-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  width: 100%;
+  max-height: min(32vh, 280px);
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  list-style: none;
+}
+
+.kp-approval {
+  display: flex;
+  flex-direction: column;
+  flex: none;
+  gap: var(--sp-1);
+  padding: var(--sp-2);
+  border: 1px solid var(--card-border);
+  border-radius: var(--card-radius);
+  background: var(--card-bg);
+  font-size: var(--fs-12);
+  min-width: 0;
+}
+
+/* The card a typed command will answer. */
+.kp-approval[data-target="true"] {
+  border-color: var(--focus);
+}
+
+.kp-approval-reason {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-1);
+  width: 100%;
+}
+
+.kp-approval-reason > .kp-input {
+  flex: 1 1 200px;
+  min-width: 0;
+}
+
+.kp-approval-note {
+  color: var(--fg-2);
+  overflow-wrap: anywhere;
+}
+
+/* The card itself is the request, so its label is for screen readers only. */
+.kp-approval-request .kp-block-sublabel {
+  display: none;
+}
+
+.kp-approval-request pre {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.kp-call-args {
+  display: grid;
+  grid-template-columns: fit-content(40%) minmax(0, 1fr);
+  gap: var(--sp-1) var(--sp-3);
+  margin: 0;
+}
+
+.kp-call-args > div {
+  display: contents;
+}
+
+.kp-call-args dt {
+  color: var(--fg-3);
+  overflow-wrap: anywhere;
+}
+
+.kp-call-args dd {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.kp-approval-request summary {
+  color: var(--fg-3);
+  cursor: pointer;
+}
+
+.ap-shell[data-mobile="true"] .kp-approval button {
+  min-height: var(--mobile-touch-target-min, 44px);
+  touch-action: manipulation;
+}
+
 .kp-block-summary {
   display: flex;
   align-items: center;
@@ -2979,7 +3084,8 @@ details[open] > .kp-sub-summary::before {
   flex: none;
 }
 
-.kp-create-fields :is(.kp-roster-sub, .kp-kv-k) {
+.kp-create-fields :is(.kp-roster-sub, .kp-kv-k),
+.kp-config-card .kp-runtime-target .kp-roster-sub {
   font: inherit;
   font-size: var(--fs-12);
   color: var(--fg-2);

@@ -21,8 +21,8 @@ function rankWords(settings: ModelSettings, service: string, account: string): B
   if (turn === null || turn === 'spread') return turn && SPREAD
   const label = serviceNamed(settings, service)?.label ?? service
   return turn === 2
-    ? { ko: `${label}의 2번 계정입니다. 1번 계정이 안 되면 씁니다.`, en: `This is account 2 of ${label}, used when account 1 cannot answer.` }
-    : { ko: `${label}의 ${turn}번 계정입니다. 앞의 계정이 모두 안 되면 씁니다.`, en: `This is account ${turn} of ${label}, used when none of those before it can answer.` }
+    ? { ko: `${label}의 2번 계정입니다. 1번 계정이 안 되면, 다음 모델로 넘어가기 전에 씁니다.`, en: `This is account 2 of ${label}. When account 1 cannot answer, it is used before the next model is.` }
+    : { ko: `${label}의 ${turn}번 계정입니다. 앞의 계정이 모두 안 되면, 다음 모델로 넘어가기 전에 씁니다.`, en: `This is account ${turn} of ${label}. When none of those before it can answer, it is used before the next model is.` }
 }
 
 /** Who calls the account now, and when. */

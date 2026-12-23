@@ -6,6 +6,8 @@ export interface OutsideTextQuestion {
   /** Null when the request could not be read. */
   readonly tool: string | null
   readonly effect: string | null
+  /** The held call's own arguments, as the JSON text the request carries. */
+  readonly args: string | null
   /** Where the text in the conversation came from, in the reader's words. */
   readonly sources: readonly string[]
 }
@@ -36,10 +38,11 @@ function parse(inputJson: string | null): unknown {
 export function outsideTextQuestion(operation: string, inputJson: string | null): OutsideTextQuestion | null {
   if (!operations.has(operation)) return null
   const input = parse(inputJson)
-  if (!isRecord(input)) return { tool: null, effect: null, sources: [] }
+  if (!isRecord(input)) return { tool: null, effect: null, args: null, sources: [] }
   return {
     tool: asNonEmptyString(input.tool),
     effect: asNonEmptyString(input.effect),
+    args: asNonEmptyString(input.arguments),
     sources: Array.isArray(input.sources)
       ? input.sources.flatMap((source: unknown) => {
         const kind = asNonEmptyString(source)

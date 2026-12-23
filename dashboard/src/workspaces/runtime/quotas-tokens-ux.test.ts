@@ -122,7 +122,7 @@ describe('TokensSection keyboard search and error filtering', () => {
       fireEvent.change(search, { target: { value: 'does-not-exist' } })
     })
     expect(host.querySelector('[data-testid="qo-tokens-filter-count"]')?.textContent?.trim()).toBe('0 / 10')
-    expect(host.querySelector('[data-testid="qo-tokens-empty-filter"]')?.textContent).toContain('검색 조건에 맞는 모델이 없습니다.')
+    expect(host.querySelector('[data-testid="qo-tokens-empty-filter"]')?.textContent).toContain('검색 조건에 맞는 런타임이 없습니다.')
     expect(host.querySelectorAll('.qo-ranks [role="listitem"]')).toHaveLength(0)
   })
 

@@ -16,7 +16,7 @@ from __future__ import annotations
 import argparse
 import base64
 import hashlib
-import json
+from functools import partial
 from pathlib import Path
 import re
 import secrets
@@ -39,12 +39,13 @@ from flow import CampaignSnapshot, Flow, Prompts, Refused, Unfit, ending  # noqa
 from frames import Frames  # noqa: E402
 from narrate import template_of  # noqa: E402
 from pictures import schema_file_problem  # noqa: E402
-from protocol import InvalidInput, decode_json, encode_output, reply_id, request_method, validate_json  # noqa: E402
+from lane_worker_wire import WIDEST_HOST_ID  # noqa: E402
+from protocol import Frame, InvalidInput, encode_output, reply, serve_tools, validate_json  # noqa: E402
 from projection import TableView, WIDEST_TIME  # noqa: E402
 from records import AppendUnconfirmed, InvalidResult, LogError  # noqa: E402
-from replies import (COMPLETED, MIN_ERROR, MIN_UNCONFIRMED_FAILURE, NOT_ATTEMPTED, STARTED, WIDEST_ID,  # noqa: E402
-                     Frame, Outcomes, act_result, delivery_result, failed, keeper_reply, listing_result,
-                     no_observation, rejected, reply, tool_result)
+from replies import (COMPLETED, MIN_UNCONFIRMED_FAILURE, NOT_ATTEMPTED, STARTED,  # noqa: E402
+                     Outcomes, act_result, delivery_result, failed, keeper_reply, listing_result,
+                     no_observation, rejected, tool_result)
 from schemas import (ACTIONS, CABLED, CONTEXT, EMPTY_BINDING, INPUTS, TOOLS, Action, Tool,  # noqa: E402
                      problem_of)
 from strict import integer, named  # noqa: E402
@@ -185,7 +186,7 @@ class Worker:
         return self.listing_bytes([request]) <= self.max_reply_bytes
 
     def listing_bytes(self, requests: list[dict[str, object]]) -> int:
-        return len(reply(WIDEST_ID, listing_result(requests)))
+        return len(reply(WIDEST_HOST_ID, listing_result(requests)))
 
     def bind(self, raw: object) -> None:
         context = exact(raw, CONTEXT, "context")
@@ -300,7 +301,7 @@ class Worker:
         not seated under the longest name, or a request the host then lists."""
         view = TableView(snapshot, designs, latest_seconds=latest_seconds)
         after = snapshot.table
-        frame = Frame(WIDEST_ID, self.max_reply_bytes)
+        frame = Frame(WIDEST_HOST_ID, self.max_reply_bytes)
         if not frame.fits(act_result(confirmed(receipt, view.rows(dict(WIDEST_ROW))))):
             return "the table's rows"
         seats = () if after is None else tuple(member.seat for member in after.characters)
@@ -551,43 +552,9 @@ def main() -> None:
     prompts = Prompts(template_of((HERE / "prompts" / "narrate.md").read_text(encoding="utf-8")),
                       draws.prompt_of((HERE / "prompts" / "draw.md").read_text(encoding="utf-8")))
     worker = Worker(campaigns, prompts, cast(int, resources["max_reply_bytes"]), watch.observed)
-    for line in sys.stdin.buffer:
-        frame = Frame(None, worker.max_reply_bytes)
-        try:
-            request = object_arg(decode_json(line.decode("utf-8")), "request")
-            frame = Frame(reply_id(request.get("id")), worker.max_reply_bytes)
-            method = request_method(request)
-            if method is None:
-                continue
-            params = object_arg(request.get("params", {}), "params")
-            if method == "initialize":
-                encoded = frame.protocol({"protocolVersion": "2025-06-18", "capabilities": {"tools": {}},
-                                          "serverInfo": {"name": "masc-trpg-table", "version": manifest["revision"]}})
-            elif method == "ping":
-                encoded = frame.protocol({})
-            elif method == "tools/list":
-                encoded = frame.protocol({"tools": TOOLS})
-            elif method == "tools/call":
-                encoded = call(worker, params, frame)
-            else:
-                encoded = frame.error(-32601, "Method not found")
-        except (json.JSONDecodeError, UnicodeDecodeError):
-            encoded = frame.error(-32700, "Parse error")
-        except InvalidInput as error:
-            encoded = frame.error(error.rpc_code, str(error))
-        if encoded is None:
-            return
-        sys.stdout.buffer.write(encoded)
-        sys.stdout.buffer.flush()
-        # After the answer, so the host does not wait for the screen.
-        frames.refresh()
-
-
-def call(worker: Worker, params: dict[str, object], frame: Frame) -> bytes | None:
-    if not frame.fits(MIN_ERROR):
-        # Even a minimal error could not return this ID. Do not dispatch.
-        return None
-    return frame.render(dispatch(worker, params, frame))
+    # Flush the answer first, so the host never waits for the screen.
+    serve_tools("masc-trpg-table", manifest["revision"], TOOLS, partial(dispatch, worker),
+                max_reply_bytes=worker.max_reply_bytes, after_reply=frames.refresh)
 
 
 def dispatch(worker: Worker, params: dict[str, object], frame: Frame) -> dict[str, object]:

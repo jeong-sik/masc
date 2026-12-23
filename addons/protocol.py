@@ -11,7 +11,7 @@ import json
 import math
 import sys
 from dataclasses import dataclass
-from typing import Any, Callable
+from typing import Any, Callable, NamedTuple
 
 
 class InvalidInput(ValueError):
@@ -20,10 +20,6 @@ class InvalidInput(ValueError):
 
 class InvalidRequest(InvalidInput):
     rpc_code = -32600
-
-
-class UnknownMethod(ValueError):
-    pass
 
 
 def validate_json(value: Any) -> None:
@@ -336,102 +332,163 @@ def request_method(request: dict[str, Any]) -> str | None:
     return method if "id" in request else None
 
 
-def encode_output(value: Any) -> str:
+_OUTPUT = json.JSONEncoder(ensure_ascii=False, allow_nan=False)
+_SEPARATOR_BYTES = len(_OUTPUT.item_separator.encode("utf-8"))
+
+
+def _output(value: Any) -> tuple[str, bytes]:
     try:
-        encoded = json.dumps(value, ensure_ascii=False, allow_nan=False)
-        encoded.encode("utf-8")
-        return encoded
+        encoded = _OUTPUT.encode(value)
+        return encoded, encoded.encode("utf-8")
     except (ValueError, TypeError, RecursionError, UnicodeEncodeError) as error:
         raise InvalidInput("Observation must be serializable finite JSON with valid UTF-8") from error
+
+
+def encode_output(value: Any) -> str:
+    return _output(value)[0]
+
+
+def list_item_bytes(value: Any, *, first: bool) -> int:
+    """Extra wire bytes when appending to a JSON array in this encoder."""
+    return len(_output(value)[1]) + (0 if first else _SEPARATOR_BYTES)
+
+
+MIN_ERROR: dict[str, object] = {"content": [], "isError": True}
+
+
+def wire(message: dict[str, object]) -> bytes:
+    return _output(message)[1] + b"\n"
+
+
+def reply(request_id: object, result: dict[str, object]) -> bytes:
+    return wire({"jsonrpc": "2.0", "id": request_id, "result": result})
+
+
+def brief_failure(result: dict[str, object]) -> dict[str, object]:
+    """Keep the host's effect disposition even if diagnostics do not fit."""
+    return {**MIN_ERROR, "_meta": result["_meta"]}
+
+
+class Frame(NamedTuple):
+    """The ID, UTF-8 encoding, and newline all count against the manifest."""
+    rpc_id: object
+    limit: int | None
+
+    def allows(self, encoded: bytes) -> bool:
+        return self.limit is None or len(encoded) <= self.limit
+
+    def fits(self, result: dict[str, object]) -> bool:
+        return self.allows(reply(self.rpc_id, result))
+
+    def error(self, code: int, message: str) -> bytes | None:
+        for detail in (message, ""):
+            try:
+                encoded = wire({"jsonrpc": "2.0", "id": self.rpc_id,
+                                "error": {"code": code, "message": detail}})
+            except InvalidInput:
+                continue
+            if self.allows(encoded):
+                return encoded
+        return None
+
+    def protocol(self, result: dict[str, object]) -> bytes | None:
+        encoded = reply(self.rpc_id, result)
+        if self.allows(encoded):
+            return encoded
+        return self.error(-32603, "the reply exceeds max_reply_bytes")
+
+    def call(self, dispatch: Callable[[dict[str, Any], Frame], dict[str, object]],
+             params: dict[str, Any]) -> bytes | None:
+        # A caller-supplied ID can use the whole frame. Nothing may run
+        # when even a minimal failure could not be sent to this caller.
+        if not self.fits(MIN_ERROR):
+            return self.error(-32603, "the reply exceeds max_reply_bytes")
+        result = dispatch(params, self)
+        try:
+            encoded = reply(self.rpc_id, result)
+            if self.allows(encoded):
+                return encoded
+            detail = "the reply exceeds max_reply_bytes"
+        except InvalidInput:
+            detail = "Tool response must be valid UTF-8 JSON"
+        if result.get("isError") is True and "_meta" in result:
+            short = brief_failure(result)
+        else:
+            short = {"content": [{"type": "text", "text": detail}], "isError": True}
+        fallback = reply(self.rpc_id, short)
+        return fallback if self.allows(fallback) else reply(self.rpc_id, MIN_ERROR)
+
+
+def serve_tools(name: str, version: str, tools: list[dict[str, Any]],
+                dispatch: Callable[[dict[str, Any], Frame], dict[str, object]],
+                *, max_reply_bytes: int | None, decode: Callable[[str], Any] = decode_json,
+                initialize: Callable[[dict[str, Any]], None] | None = None,
+                after_reply: Callable[[], None] | None = None) -> None:
+    """Synchronous MCP worker. A missing frame ends stdio without truncating a reply."""
+    if max_reply_bytes is not None and (type(max_reply_bytes) is not int or max_reply_bytes <= 0):
+        raise InvalidInput("max_reply_bytes must be a positive integer")
+    for line in sys.stdin.buffer:
+        frame = Frame(None, max_reply_bytes)
+        try:
+            request = decode(line.decode("utf-8"))
+            if not isinstance(request, dict):
+                raise InvalidRequest("expected a JSON-RPC 2.0 request")
+            frame = Frame(reply_id(request.get("id")), max_reply_bytes)
+            method = request_method(request)
+            if method is None:
+                continue
+            params = object_value(request.get("params", {}), "params")
+            if method == "initialize":
+                if initialize is not None:
+                    initialize(params)
+                encoded = frame.protocol({"protocolVersion": "2025-06-18", "capabilities": {"tools": {}},
+                                          "serverInfo": {"name": name, "version": version}})
+            elif method == "ping":
+                encoded = frame.protocol({})
+            elif method == "tools/list":
+                encoded = frame.protocol({"tools": tools})
+            elif method == "tools/call":
+                encoded = frame.call(dispatch, params)
+            else:
+                encoded = frame.error(-32601, "Method not found")
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            encoded = frame.error(-32700, "Parse error")
+        except InvalidInput as error:
+            encoded = frame.error(error.rpc_code, str(error))
+        if encoded is None:
+            return
+        sys.stdout.buffer.write(encoded)
+        sys.stdout.buffer.flush()
+        if after_reply is not None:
+            after_reply()
 
 
 def serve(name: str, observe: Callable[[dict, tuple[Source, ...]], dict],
           *, version: str = "0.1.0", sampling_client: SamplingClient | None = None,
           text_summary: Callable[[dict], str] | None = None, max_reply_bytes: int | None = None) -> None:
     """One synchronous package worker. Host owns isolation and cancellation."""
-    if max_reply_bytes is not None and (isinstance(max_reply_bytes, bool)
-            or not isinstance(max_reply_bytes, int) or max_reply_bytes <= 0):
-        raise InvalidInput("max_reply_bytes must be a positive integer")
-    for line in sys.stdin.buffer:
-        request_id = None
-        method = None
+    tool = {"name": "lane_observe",
+            "description": ("Read supplied source snapshots and derive Lane rows; no external actions."
+                            if sampling_client is None else
+                            "Analyze supplied retained inputs through host MCP sampling; no publication."),
+            "inputSchema": INPUT_SCHEMA, "outputSchema": OUTPUT_SCHEMA,
+            "annotations": {"readOnlyHint": sampling_client is None, "destructiveHint": False,
+                            "idempotentHint": sampling_client is None, "openWorldHint": sampling_client is not None}}
+
+    def dispatch(params: dict[str, Any], _frame: Frame) -> dict[str, object]:
+        if params.get("name") != "lane_observe":
+            raise InvalidInput("unknown tool")
+        arguments = object_value(params.get("arguments"), "arguments")
         try:
-            request = object_value(decode_json(line.decode("utf-8")), "request")
-            request_id = reply_id(request.get("id"))
-            method = request_method(request)
-            if method is None:
-                continue
-            params = object_value(request.get("params", {}), "params")
-            if method == "initialize":
-                if sampling_client is not None:
-                    sampling_client.initialize(params)
-                result = {"protocolVersion": "2025-06-18", "capabilities": {"tools": {}},
-                          "serverInfo": {"name": name, "version": version}}
-            elif method == "ping":
-                result = {}
-            elif method == "tools/list":
-                result = {"tools": [{"name": "lane_observe",
-                           "description": ("Read supplied source snapshots and derive Lane rows; no external actions."
-                                           if sampling_client is None else
-                                           "Analyze supplied retained inputs through host MCP sampling; no publication."),
-                           "inputSchema": INPUT_SCHEMA, "outputSchema": OUTPUT_SCHEMA,
-                           "annotations": {"readOnlyHint": sampling_client is None, "destructiveHint": False,
-                                           "idempotentHint": sampling_client is None,
-                                           "openWorldHint": sampling_client is not None}}]}
-            elif method == "tools/call":
-                if params.get("name") != "lane_observe":
-                    raise InvalidInput("unknown tool")
-                arguments = object_value(params.get("arguments"), "arguments")
-                try:
-                    validate_json(arguments)
-                    output = observe(object_value(arguments.get("binding"), "binding"),
-                                     sources_from_json(arguments.get("sources")))
-                    validate_json(output)
-                    encoded_output = encode_output(output)
-                    encoded = (encoded_output if text_summary is None
-                               else string(text_summary(output), "output summary"))
-                    encode_output(encoded)
-                    result = {"content": [{"type": "text", "text": encoded}],
-                              "structuredContent": output, "isError": False}
-                except InvalidInput as error:
-                    result = {"content": [{"type": "text", "text": str(error)}], "isError": True}
-                except RecursionError:
-                    result = {"content": [{"type": "text", "text": "JSON nesting exceeds the encoder limit"}], "isError": True}
-            else:
-                raise UnknownMethod
-            response = {"jsonrpc": "2.0", "id": request_id, "result": result}
-        except UnknownMethod:
-            response = {"jsonrpc": "2.0", "id": request_id,
-                        "error": {"code": -32601, "message": "Method not found"}}
-        except (json.JSONDecodeError, UnicodeDecodeError):
-            response = {"jsonrpc": "2.0", "id": None,
-                        "error": {"code": -32700, "message": "Parse error"}}
+            validate_json(arguments)
+            output = observe(object_value(arguments.get("binding"), "binding"), sources_from_json(arguments.get("sources")))
+            validate_json(output)
+            summary = encode_output(output) if text_summary is None else string(text_summary(output), "output summary")
+            return {"content": [{"type": "text", "text": summary}], "structuredContent": output, "isError": False}
         except InvalidInput as error:
-            response = {"jsonrpc": "2.0", "id": request_id,
-                        "error": {"code": error.rpc_code, "message": str(error)}}
+            return {"content": [{"type": "text", "text": str(error)}], "isError": True}
         except RecursionError:
-            response = {"jsonrpc": "2.0", "id": request_id,
-                        "error": {"code": -32602, "message": "JSON nesting exceeds the decoder limit"}}
-        try:
-            encoded = encode_output(response)
-        except InvalidInput:
-            if method == "tools/call":
-                response = {"jsonrpc": "2.0", "id": request_id, "result": {
-                    "content": [{"type": "text", "text": "Tool response must be valid UTF-8 JSON"}],
-                    "isError": True}}
-            else:
-                response = {"jsonrpc": "2.0", "id": request_id,
-                            "error": {"code": -32602, "message": "Response must be valid UTF-8 JSON"}}
-            encoded = encode_output(response)
-        if max_reply_bytes is not None and len((encoded + "\n").encode("utf-8")) > max_reply_bytes:
-            if method == "tools/call":
-                response = {"jsonrpc": "2.0", "id": request_id, "result": {
-                    "content": [{"type": "text", "text": "Observation exceeds the declared reply envelope; no output was accepted"}],
-                    "isError": True}}
-            else:
-                response = {"jsonrpc": "2.0", "id": request_id,
-                            "error": {"code": -32603, "message": "Reply too large"}}
-            encoded = json.dumps(response, ensure_ascii=False, allow_nan=False)
-            if len((encoded + "\n").encode("utf-8")) > max_reply_bytes:
-                raise RuntimeError("Declared reply envelope cannot contain an exact JSON-RPC error response")
-        print(encoded, flush=True)
+            return {"content": [{"type": "text", "text": "JSON nesting exceeds the encoder limit"}], "isError": True}
+
+    serve_tools(name, version, [tool], dispatch, max_reply_bytes=max_reply_bytes,
+                initialize=None if sampling_client is None else sampling_client.initialize)

@@ -43,8 +43,8 @@ val manifest_name : id -> string
     MSX. *)
 
 val shared_files : file list
-(** [exact_worker.py] and [protocol.py] in path order. Every carried image
-    copies them beside the package (see the package's [Dockerfile]). *)
+(** The runtime modules and generated wire facts, in path order. The
+    package Dockerfile copies these into the worker image. *)
 
 val digest : file list -> string
 (** SHA-256 of each path, the length of its bytes, and the bytes, in list

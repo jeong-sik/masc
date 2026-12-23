@@ -194,7 +194,7 @@ function toGqlKeeperRosterRow(raw: unknown): Record<string, unknown> {
     paused: r.paused === true,
     keepaliveRunning: r.keepalive_running === true,
     activationMode: typeof r.activation_mode === 'string' ? r.activation_mode : 'manual',
-    runtimeId: typeof r.runtime_id === 'string' ? r.runtime_id : '',
+    runtimeId: typeof r.runtime_id === 'string' ? r.runtime_id : 'unassigned',
     context: {
       contextRatio: typeof r.context_ratio === 'number' ? r.context_ratio : null,
       contextTokens: typeof r.context_tokens === 'number' ? r.context_tokens : null,

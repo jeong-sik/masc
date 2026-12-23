@@ -420,7 +420,7 @@ describe('buildLanesList: the Keepers that get a card, and the counts above them
     const card = (name: string) => list.keepers.find(k => k.name === name)!
     expect(card('mixed').statusLabel).toContain('조회 오류 2')
     expect(card('mixed').whatText).toBe(failure.what)
-    expect(card('limited').statusLabel).toContain('모델 제한 1건')
+    expect(card('limited').statusLabel).toContain('경로 제한 1건')
     expect(card('limited').whatText).toBe(limited.what)
     expect(card('limited').noteText).toBe('대기 2건')
     expect(card('missing-head').whatText).not.toContain(message.what)

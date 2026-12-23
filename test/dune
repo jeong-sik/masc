@@ -1365,6 +1365,7 @@
 
 (include stanzas/test_keeper_verdict_receipt.inc)
 (include stanzas/test_keeper_verdict_history.inc)
+(include stanzas/test_keeper_log_history.inc)
 
 (test
  (name test_keeper_event_queue_stimulus_admission)
@@ -3518,6 +3519,11 @@
  (libraries masc_test_deps masc.goal_measure masc_tui_core masc_tui_protocol yojson))
 
 (test
+ (name test_tui_graphql_verification_runs)
+ (modules test_tui_graphql_verification_runs)
+ (libraries masc_test_deps masc.goal_measure masc_tui_protocol yojson))
+
+(test
  (name test_tui_graphql_mcp_clients)
  (modules test_tui_graphql_mcp_clients)
  (deps %{workspace_root}/lib/masc_tui/protocol/mcp_clients_graphql.atd)
@@ -3578,6 +3584,11 @@
 (test
  (name test_tui_graphql_keeper_tool_calls)
  (modules test_tui_graphql_keeper_tool_calls)
+ (libraries masc_test_deps masc_tui_protocol yojson))
+
+(test
+ (name test_tui_graphql_runtime_probe)
+ (modules test_tui_graphql_runtime_probe)
  (libraries masc_test_deps masc_tui_protocol yojson))
 
 (test
@@ -4238,9 +4249,6 @@
 (include stanzas/test_tui_graphql_gate_shell.inc)
 (include stanzas/test_tui_graphql_keepers_gate_artifacts.inc)
 (include stanzas/test_tui_graphql_keepers_roster.inc)
-(include stanzas/test_tui_graphql_model_settings.inc)
-(include stanzas/test_tui_model_changes.inc)
-(include stanzas/test_tui_model_refusals.inc)
 (include stanzas/test_tui_graphql_preset_and_lane_runs.inc)
 (include stanzas/test_tui_graphql_sandboxes_and_tools.inc)
 
@@ -5349,7 +5357,7 @@
 (test
  (name test_candle_appraiser_contract)
  (modules test_candle_appraiser_contract)
- (deps (source_tree ../addons/candle-appraiser) ../addons/protocol.py ../addons/exact_worker.py
+ (deps (source_tree ../addons/candle-appraiser) ../addons/protocol.py ../addons/lane_worker_wire.py ../addons/exact_worker.py
   (source_tree %{workspace_root}/config/prompts))
  (libraries goal_measure_fixture masc.goal_measure masc_test_deps masc.server masc_candle masc_candle_runtime masc_process mcp_protocol eio_main yojson unix))
 
@@ -5652,7 +5660,7 @@
 (test
  (name test_keeper_addon_deferred_runtime)
  (modules test_keeper_addon_deferred_runtime)
- (deps (source_tree ../addons/candle-appraiser) (source_tree fixtures/lane-addons/exact-companion) ../addons/protocol.py ../addons/exact_worker.py)
+ (deps (source_tree ../addons/candle-appraiser) (source_tree fixtures/lane-addons/exact-companion) ../addons/protocol.py ../addons/lane_worker_wire.py ../addons/exact_worker.py)
  (libraries goal_measure_fixture masc.goal_measure masc_test_deps masc_candle masc_candle_runtime mcp_protocol masc.skill_config))
 
 ; Completion review keeps the original lookup through actual provider refusal.
@@ -6000,6 +6008,8 @@
 (include stanzas/test_trpg_table_asks.inc)
 (include stanzas/test_trpg_table_log.inc)
 (include stanzas/test_trpg_table_play.inc)
+(include stanzas/test_trpg_table_screen.inc)
+(include stanzas/test_trpg_table_worker.inc)
 (include stanzas/test_operator_quiz_projection.inc)
 (include stanzas/test_operator_quiz_golden.inc)
 (include stanzas/test_operator_quiz_flow.inc)

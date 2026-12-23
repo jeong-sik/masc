@@ -174,14 +174,14 @@ export function buildPulseKpis(params: {
     const denom = configured !== null && configured > total ? configured : total
     const subParts: string[] = []
     if (failing > 0) subParts.push(`${failing} 주의 필요`)
-    if (resting > 0) subParts.push(`${resting} 모델 휴식`)
+    if (resting > 0) subParts.push(`${resting} 경로 휴식`)
     if (subParts.length === 0) subParts.push(`${total - active} 대기/정지`)
     if (keepers.refreshError) subParts.unshift(RETAINED_VALUE_NOTE)
     activeKpi = {
       id: 'active_keepers',
       label: 'Active Keepers',
       value: observedValue(`${active} / ${denom}`),
-      exactTooltip: `실행 중 ${active} · 전체 ${total}${configured !== null ? ` · 설정 ${configured}` : ''}${failing > 0 ? ` · 주의 ${failing}` : ''}${resting > 0 ? ` · 모델 휴식 ${resting}` : ''}`,
+      exactTooltip: `실행 중 ${active} · 전체 ${total}${configured !== null ? ` · 설정 ${configured}` : ''}${failing > 0 ? ` · 주의 ${failing}` : ''}${resting > 0 ? ` · 경로 휴식 ${resting}` : ''}`,
       secondary: subParts.join(' · '),
       tone: keepers.refreshError || failing > 0 || resting > 0 ? 'warn' : active > 0 ? 'ok' : 'default',
       route: ROUTE.keepers,
@@ -426,13 +426,13 @@ export function buildAttentionQueue(params: {
       })
     } else if (isKeeperPathResting(k)) {
       const rest = k.runtime_path_rest!
-      const detail = `모델 휴식 (${rest.runtime_id ?? k.runtime_id ?? '미확인'})${rest.release_at ? ` · 해제 ${rest.release_at}` : ''}${rest.release_basis ? ` · ${rest.release_basis}` : ''}`
+      const detail = `경로 휴식 (${rest.runtime_id ?? k.runtime_id})${rest.release_at ? ` · 해제 ${rest.release_at}` : ''}${rest.release_basis ? ` · ${rest.release_basis}` : ''}`
       items.push({
         id: `keeper-rest:${k.name}`,
         kind: 'keeper_failure',
         severity: 'warn',
         keeper: k.name,
-        title: `${k.name} · 모델 휴식`,
+        title: `${k.name} · 경로 휴식`,
         detail,
         sinceSec: null,
         expiresAtSec: null,

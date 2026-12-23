@@ -42,7 +42,7 @@ import {
 const MOBILE_PRIMARY_TABS: readonly WorkspaceId[] = ['lanes', 'work', 'keepers', 'knowledge']
 // The badge on Work counts Inbox, so on a phone that tab opens what it counts.
 const MOBILE_TAB_PATH: Readonly<Partial<Record<WorkspaceId, string>>> = { work: ROUTE.workInbox }
-const MOBILE_MORE_WORKSPACES: readonly WorkspaceId[] = ['observability', 'models', 'settings', 'account']
+const MOBILE_MORE_WORKSPACES: readonly WorkspaceId[] = ['observability', 'settings', 'account']
 
 export function MobileNav(): ReactElement {
   const route = currentRoute.value

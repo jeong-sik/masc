@@ -31,7 +31,7 @@ type call = {
 let sits_down ruleset (sitter : sitter) =
   State.character ruleset ~seat:sitter.seat ~name:(Addon_records.Json.stripped sitter.name) ~operator:sitter.operator sitter.abilities
 
-let opens host ~number (call : call) ~at =
+let opens host ~number ~seed (call : call) ~at =
   let number = string_of_int number in
   let* party = Masc_result_list.map (sits_down call.ruleset) call.party in
   let party = List.map (fun (one : State.character) ->
@@ -40,7 +40,7 @@ let opens host ~number (call : call) ~at =
   let opened = {
     Event.campaign_id = "c-" ^ String.sub (digest [ number; call.asked_as ]) 0 16;
     premise = Addon_records.Json.stripped call.premise; goal = Addon_records.Json.stripped call.goal; follows = call.follows;
-    language = call.language; seed = int_of_string ("0x" ^ String.sub (digest [ "seed"; number; call.asked_as ]) 0 12);
+    language = call.language; seed;
     ruleset = call.ruleset; theme = call.theme; party; at } in
   let* _ = State.opening opened in
   let first =

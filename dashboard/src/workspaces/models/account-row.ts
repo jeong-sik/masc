@@ -82,18 +82,25 @@ function menuItems(props: AccountRowProps, view: ModelsView, asking: Asking, onO
     ...(service.undecided || !canOrder(service) ? [] : [{
       id: 'aside',
       separatorBefore: !canMove && answering.length > 0,
-      label: place === null ? say(`${service.label} 순서에 넣기`, `Put in the ${service.label} order`) : say('이름을 적은 순서에서만 쓰기', 'Use only where it is named'),
+      ...(place === null
+        ? { label: say(`${service.label} 순서에 넣기`, `Put in the ${service.label} order`) }
+        : { label: say('평소에는 빼 두기', 'Keep it aside'), description: say('이 계정을 직접 고른 칸에서만 부릅니다', 'Only steps that name it call it') }),
       ...saves(setAside(service, account, place !== null)),
     }]),
     { id: 'name', label: say('이름 바꾸기', 'Rename'), separatorBefore: true, onSelect: () => onOpen('name') },
-    { id: 'count', label: say('한 번에 부르는 수', 'Calls at once'), shortcut: String(account.maxConcurrent ?? ''), onSelect: () => onOpen('count') },
+    { id: 'count', label: say('동시에 부르는 수', 'Calls at once'), shortcut: String(account.maxConcurrent ?? ''), onSelect: () => onOpen('count') },
     {
       id: 'enabled',
-      label: account.enabled ? say('끄기', 'Turn off') : say('켜기', 'Turn on'),
+      ...(account.enabled
+        ? { label: say('끄기', 'Turn off'), description: say('설정은 두고 부르지 않습니다', 'Keeps its settings, and is not called') }
+        : { label: say('켜기', 'Turn on') }),
       separatorBefore: true,
       ...saves(setAccount(account, { kind: 'enabled', enabled: !account.enabled })),
     },
-    { id: 'disconnect', label: say('연결 끊기', 'Disconnect'), danger: true, onSelect: () => onOpen('removal') },
+    {
+      id: 'disconnect', label: say('연결 끊기', 'Disconnect'), description: say('설정에서 뺍니다', 'Takes it out of the settings'), danger: true,
+      onSelect: () => onOpen('removal'),
+    },
   ]
 }
 
@@ -186,11 +193,11 @@ export function AccountRow(props: AccountRowProps) {
       `}
       ${open === 'count' && html`
         <${InlineField}
-          label=${say('한 번에 부르는 수', 'Calls at once')} head=${say('한 번에', 'At once')} isShort=${true}
+          label=${say('동시에 부르는 수', 'Calls at once')} head=${say('동시에', 'At once')} isShort=${true}
           first=${String(account.maxConcurrent ?? '')} read=${readCount} onClose=${close}
           note=${service.kind === 'CLIENT'
-            ? say('내부 작업이 이 계정으로 한 번에 부르는 수입니다. Keeper의 답은 세지 않습니다.', 'How many calls internal jobs make on it at once. The answers of your Keepers are not counted.')
-            : say('이 계정으로 한 번에 보내는 요청 수입니다.', 'How many requests go out on it at once.')}
+            ? say('내부 작업이 이 계정으로 동시에 부르는 수입니다. Keeper의 답은 세지 않습니다.', 'How many calls internal jobs make on it at once. The answers of your Keepers are not counted.')
+            : say('이 계정으로 동시에 보내는 요청 수입니다.', 'How many requests go out on it at once.')}
           onSave=${(max: number, save: (edit: Edit) => void) => save(setAccount(account, { kind: 'max_concurrent', max }))}
         />
       `}

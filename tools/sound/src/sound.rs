@@ -1,0 +1,125 @@
+//! Follows the orders of the rules and adds up what sounds.
+use crate::envelope::BLOCK;
+use crate::orders::{next, Line, Order, Recording, Trouble, Turns};
+use crate::voice::Voice;
+
+/// Full scale of a sample, and room for many notes at once. It is the gain
+/// FluidSynth starts with.
+const GAIN: f32 = 0.2 / 32768.;
+
+pub struct Sound {
+    samples: Vec<i16>,
+    rate: f32,
+    recordings: Vec<Recording>,
+    lines: Vec<Option<Line>>,
+    voices: Vec<Voice>,
+    trouble: Option<Trouble>,
+}
+
+impl Sound {
+    pub fn new(samples: Vec<i16>, rate: f32) -> Self {
+        Sound {
+            samples,
+            rate,
+            recordings: vec![],
+            lines: vec![],
+            voices: vec![],
+            trouble: None,
+        }
+    }
+
+    /// Follows orders, one after another. At the first that it cannot follow the
+    /// sound stops for good: a guess would play something that nobody decided.
+    pub fn follow(&mut self, mut words: &[i32]) -> Result<(), Trouble> {
+        if let Some(trouble) = self.trouble {
+            return Err(trouble);
+        }
+        while !words.is_empty() {
+            let followed = next(&mut words).and_then(|order| self.obey(order));
+            if let Err(trouble) = followed {
+                self.trouble = Some(trouble);
+                self.voices.clear();
+                return Err(trouble);
+            }
+        }
+        Ok(())
+    }
+
+    fn obey(&mut self, order: Order) -> Result<(), Trouble> {
+        match order {
+            Order::Learn(which, recording) => {
+                if which != self.recordings.len() {
+                    return Err(Trouble::WrongNumber);
+                }
+                if !self.holds(&recording) {
+                    return Err(Trouble::Outside);
+                }
+                self.recordings.push(*recording);
+            }
+            Order::Move(which, line) => {
+                if which >= self.lines.len() {
+                    self.lines.resize_with(which + 1, || None);
+                }
+                for voice in self.voices.iter_mut().filter(|v| v.note.line == which) {
+                    voice.follow(&self.recordings[voice.note.recording], &line);
+                }
+                self.lines[which] = Some(*line);
+            }
+            Order::Begin(note) => {
+                let recording = self
+                    .recordings
+                    .get(note.recording)
+                    .ok_or(Trouble::NoRecording)?;
+                let line = self.lines.get(note.line).and_then(Option::as_ref);
+                let line = line.ok_or(Trouble::NoLine)?;
+                if self.voices.iter().any(|v| v.note.number == note.number) {
+                    return Err(Trouble::SoundsAlready);
+                }
+                self.voices
+                    .push(Voice::new(note, recording, line, self.rate));
+            }
+            Order::LetGo(note) => self.voice(note)?.let_go(),
+            Order::CutOff(note, blocks) => self.voice(note)?.cut_off(blocks),
+            Order::End(note) => {
+                let at = self.place(note)?;
+                self.voices.remove(at);
+            }
+        }
+        Ok(())
+    }
+
+    /// The recording is there, and so is the part of it that goes round.
+    fn holds(&self, r: &Recording) -> bool {
+        let samples = self.samples.len();
+        let turns = match r.turns {
+            Turns::Never => true,
+            Turns::Always(from, to) | Turns::WhileHeld(from, to) => {
+                r.first <= from && from < to && to <= samples
+            }
+        };
+        r.first < r.last && r.last <= samples && r.rate > 0. && turns
+    }
+
+    fn place(&self, note: i32) -> Result<usize, Trouble> {
+        let found = self.voices.iter().position(|v| v.note.number == note);
+        found.ok_or(Trouble::NoNote)
+    }
+    fn voice(&mut self, note: i32) -> Result<&mut Voice, Trouble> {
+        let at = self.place(note)?;
+        Ok(&mut self.voices[at])
+    }
+
+    /// Fills `out`, left and right in turn.
+    pub fn render(&mut self, out: &mut [f32]) {
+        out.fill(0.);
+        for block in out.chunks_mut(2 * BLOCK) {
+            for voice in &mut self.voices {
+                let recording = &self.recordings[voice.note.recording];
+                voice.render(recording, &self.samples, self.rate, block);
+            }
+        }
+        for value in out {
+            *value *= GAIN;
+        }
+    }
+}

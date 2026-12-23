@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import dataclasses
 import errno
+from functools import partial
 import json
 import os
 from pathlib import Path
@@ -37,6 +38,8 @@ from rules import Abilities, Member  # noqa: E402
 import screen  # noqa: E402
 import server  # noqa: E402
 import replies  # noqa: E402
+from lane_worker_wire import WIDEST_HOST_ID  # noqa: E402
+from protocol import Frame, reply as encode_reply  # noqa: E402
 from trpg_table_scenes import written  # noqa: E402
 import watch  # noqa: E402
 
@@ -67,8 +70,8 @@ def chose(ask_id: str, choice: str) -> dict[str, object]:
             "answers": [{"question_id": f"{ask_id}-choice", "response": {"kind": "chose", "choice_ids": [choice]}}]}
 
 
-def wire_result(worker, params, *, rpc_id=replies.WIDEST_ID):
-    frame = server.call(worker, params, replies.Frame(rpc_id, worker.max_reply_bytes))
+def wire_result(worker, params, *, rpc_id=WIDEST_HOST_ID):
+    frame = Frame(rpc_id, worker.max_reply_bytes).call(partial(server.dispatch, worker), params)
     assert frame is not None and frame.endswith(b"\n")
     assert len(frame) <= worker.max_reply_bytes
     answer = json.loads(frame)
@@ -93,7 +96,7 @@ class Table:
         return wire_result(self.worker, {"name": name, "arguments": arguments})
 
     def size(self, result: dict) -> int:
-        return len(replies.reply(replies.WIDEST_ID, result))
+        return len(encode_reply(WIDEST_HOST_ID, result))
 
     def act(self, request_id: str, action: dict) -> dict:
         return self.call("lane_act", {"context": CONTEXT, "request_id": request_id, "action": action})[
@@ -219,7 +222,7 @@ class AppendReceipts(unittest.TestCase):
         args = {"context": CONTEXT, "request_id": "open-1", "action": self.action}
         reply = wire_result(self.table.worker, {"name": "lane_act", "arguments": args}, rpc_id=rpc_id)
         self.assertEqual(list(self.root.rglob("log.jsonl")), [])
-        self.assertLessEqual(len(replies.reply(rpc_id, reply)), LIMIT)
+        self.assertLessEqual(len(encode_reply(rpc_id, reply)), LIMIT)
         self.assertTrue(reply["isError"] or reply["structuredContent"]["status"] == "failed_before_effect")
 
     def test_zero_progress_stops_and_an_explicit_new_attempt_can_write(self):
@@ -353,7 +356,7 @@ class ToolReplyLimits(unittest.TestCase):
 
     def call(self, name, args, rpc_id):
         response = wire_result(self.table.worker, {"name": name, "arguments": args}, rpc_id=rpc_id)
-        self.assertLessEqual(len(replies.reply(rpc_id, response)), self.table.limit)
+        self.assertLessEqual(len(encode_reply(rpc_id, response)), self.table.limit)
         return response
 
     def keeper(self, tool, payload, rpc_id):
@@ -363,7 +366,7 @@ class ToolReplyLimits(unittest.TestCase):
     def fitting_id(self, response):
         # Quotes, a line feed and non-ASCII all have different wire lengths.
         prefix = 'a"\n한'
-        return prefix + "x" * (self.table.limit - len(replies.reply(prefix, response)))
+        return prefix + "x" * (self.table.limit - len(encode_reply(prefix, response)))
 
     def test_exact_capacity_for_all_ways_the_campaign_can_end(self):
         table = self.table
@@ -412,8 +415,8 @@ class ToolReplyLimits(unittest.TestCase):
 
     def test_an_id_that_cannot_fit_even_an_error_never_dispatches(self):
         action = {"context": CONTEXT, "request_id": "one", "action": opening()}
-        frame = replies.Frame("한" * LIMIT, self.table.limit)
-        response = server.call(self.table.worker, {"name": "lane_act", "arguments": action}, frame)
+        frame = Frame("한" * LIMIT, self.table.limit)
+        response = frame.call(partial(server.dispatch, self.table.worker), {"name": "lane_act", "arguments": action})
         self.assertIsNone(response)
         self.assertIsNone(self.table.worker.flow.table())
 

@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import tomllib
 import unittest
 
 ADDONS = Path(__file__).resolve().parents[1]
@@ -33,6 +34,9 @@ class StudioLaneTest(unittest.TestCase):
 
     def lose_answers_to_saves(self, how="process.exit(1)"):
         """A new worker whose saves are made, and then this happens."""
+        self.intercept_editor(after=f"if (request.op === 'save') {how}")
+
+    def intercept_editor(self, before="", after=""):
         self.shutdown()
         shim = Path(tempfile.mkdtemp(dir=self.scratch.name))
         for entry in COMPANION.iterdir():
@@ -41,8 +45,8 @@ class StudioLaneTest(unittest.TestCase):
         module = json.dumps((COMPANION / "studio-command.mjs").as_uri())
         (shim / "studio-command.mjs").write_text(
             f"export {{ savedArrangementRevision }} from {module}\nimport {{ studioCommand as run }} from {module}\n"
-            "export async function studioCommand(root, request) { const value = await run(root, request); "
-            f"if (request.op === 'save') {how}; return value }}\n")
+            f"export async function studioCommand(root, request) {{ {before}; const value = await run(root, request); "
+            f"{after}; return value }}\n")
         self.worker = self.start_worker(shim)
 
     def shutdown(self):
@@ -529,16 +533,134 @@ process.stdout.write(Buffer.from(exportMidiSource(song)).toString('base64'))
         track(drums["revision"], drums["part_id"], program=0)
         self.assertEqual((tracks()["Fill"]["percussion"], tracks()["Fill"]["program"]), (True, 0))
 
+    def test_large_track_pages_fit_each_actual_port(self):
+        song = self.editor("new", title="Big tracks")
+        limit = tomllib.loads((WORKER.parent / "lane.toml").read_text())["resources"]["max_reply_bytes"]
+        # Individual rows fit even when an entire editor page cannot.
+        ids = ["x" * (limit // 4) + str(i) for i in range(4)]
+        parts = [{**song["parts"][0], "id": identifier, "channel": i} for i, identifier in enumerate(ids)]
+        self.editor("save", id=song["id"], revision=song["revision"], parts=parts)
+        target = {"project_id": song["id"]}
+        self.assertEqual(self.act("set_keeper_access", keeper="arranger", enabled=True, **target)["status"],
+                         "confirmed")
+        for keeper in (False, True):
+            offset, seen = 0, []
+            while offset is not None:
+                if keeper:
+                    out = self.music("music_inspect", offset=offset, **target)
+                    self.assertFalse(out["isError"])
+                    view = out["structuredContent"]
+                else:
+                    view = self.act("inspect", offset=offset, **target)
+                tracks = view["result"]["tracks"]
+                self.assertEqual(tracks["offset"], len(seen))
+                self.assertTrue(tracks["items"])
+                seen.extend(row["id"] for row in tracks["items"])
+                offset = tracks["next_offset"]
+            self.assertEqual(seen, ids)
+
+    def test_an_unreturnable_later_track_does_not_consume_the_prefix(self):
+        song = self.editor("new", title="Readable prefix")
+        limit = tomllib.loads((WORKER.parent / "lane.toml").read_text())["resources"]["max_reply_bytes"]
+        ids = ["a" * 35000, "b" * 35000, "c" * limit]
+        parts = [{**song["parts"][0], "id": identifier, "channel": i} for i, identifier in enumerate(ids)]
+        self.editor("save", id=song["id"], revision=song["revision"], parts=parts)
+        target = {"project_id": song["id"]}
+        first = self.act("inspect", offset=0, **target)
+        self.assertEqual(first["status"], "confirmed")
+        tracks = first["result"]["tracks"]
+        self.assertEqual([row["id"] for row in tracks["items"]], ids[:2])
+        self.assertEqual(tracks["next_offset"], 2)
+        self.assertEqual(self.act("set_keeper_access", keeper="arranger", enabled=True, **target)["status"],
+                         "confirmed")
+        stopped = self.act("inspect", offset=tracks["next_offset"], **target)
+        self.assertEqual(stopped["status"], "failed_before_effect")
+        self.assertEqual(self.act("list")["result"]["items"][0]["id"], song["id"])
+
+    def test_a_window_scan_uses_one_open_and_keeps_the_next_reply_aligned(self):
+        policy = tomllib.loads((WORKER.parent / "projection.toml").read_text())
+        count = policy["notes_per_page"] * 2 + 1
+        song = self.editor("new", title="Window scan")
+        notes = [{"pitch": 40, "tick": i * 12, "duration": 10, "velocity": 111} for i in range(count)]
+        part = {**song["parts"][0], "notes": notes}
+        saved = self.editor("save", id=song["id"], revision=song["revision"], parts=[part])
+        target = {"project_id": song["id"], "request_id": "long-source"}
+        self.act("set_keeper_access", project_id=song["id"], keeper="arranger", enabled=True)
+        log = Path(self.scratch.name) / "opens"
+        self.intercept_editor(before="if (request.op === 'open') (await import('node:fs')).appendFileSync("
+                              + json.dumps(str(log)) + ", 'open\\n')")
+        selected = self.act("request_arrangement", **target, expected_revision=saved["revision"], part_id=part["id"],
+                            start_tick=0, end_tick=count * 12, keeper="arranger", instruction="베이스")
+        self.assertEqual(selected["status"], "confirmed")
+        self.assertEqual(log.read_text().splitlines(), ["open"])
+        offset, ticks = 0, []
+        while offset is not None:
+            result = self.music("music_get_arrangement", **target, offset=offset)
+            window = result["structuredContent"]["result"]["source"]["notes"]
+            ticks.extend(row["tick"] for row in window["items"])
+            offset = window["next_offset"]
+        self.assertEqual(ticks, [row["tick"] for row in notes])
+        self.assertEqual(self.act("inspect", project_id=song["id"])["result"]["revision"], saved["revision"])
+
+    def test_a_window_scan_finds_each_tempo_without_rereading_the_map(self):
+        song, *_ = self.shared_riff()
+        part = self.editor("open", id=song["id"])["tracks"][0]["id"]
+        # The last two events share a tick, where the later one is in force.
+        events, last = 512, 510
+        log = Path(self.scratch.name) / "reads"
+        self.intercept_editor(
+            before="if (globalThis.reads !== undefined) (await import('node:fs')).writeFileSync("
+                   + json.dumps(str(log)) + ", String(globalThis.reads))",
+            after="if (request.op === 'open') { globalThis.reads = 0; value.tempos = Array.from({ length: " + str(events)
+                  + " }, (_, i) => ({ get tick() { globalThis.reads++; return Math.min(i, " + str(last)
+                  + ") }, bpm: 60 + i })) }")
+        target = {"project_id": song["id"], "request_id": "many-tempos"}
+        selected = self.act("request_arrangement", **target, expected_revision=song["revision"], part_id=part,
+                            start_tick=0, end_tick=events, keeper="arranger", instruction="베이스")
+        self.assertEqual(selected["status"], "confirmed")
+        # The next open publishes how often the scan read an event's tick.
+        self.act("inspect", project_id=song["id"])
+        # One pass finds the changes. Each is then found by halving the map.
+        self.assertLessEqual(int(log.read_text()), events * (events.bit_length() + 2))
+        offset, tempos = 0, {}
+        while offset is not None:
+            view = self.music("music_get_arrangement", **target, timing_offset=offset)
+            window = view["structuredContent"]["result"]["source"]["timing"]
+            tempos.update((row["tick"], row["tempo_bpm"]) for row in window["items"])
+            offset = window["next_offset"]
+        self.assertEqual(tempos, {tick: 60 + tick for tick in range(last)} | {last: 60 + events - 1})
+
+    def test_saved_note_with_unrenderable_receipt_is_not_a_pre_effect_rejection(self):
+        song = self.editor("new", title="Long part ID")
+        # Legal in the editor. One such track is larger than the Lane frame.
+        limit = tomllib.loads((WORKER.parent / "lane.toml").read_text())["resources"]["max_reply_bytes"]
+        part = {**song["parts"][0], "id": "x" * limit}
+        before = self.editor("save", id=song["id"], revision=song["revision"], parts=[part])
+        receipt = self.act("add_note", project_id=song["id"], revision=before["revision"],
+                           part_id=part["id"], pitch=40, tick=120, duration=240, velocity=100)
+        stored = self.editor("open", id=song["id"])
+        self.assertNotEqual(stored["revision"], before["revision"])
+        self.assertEqual(len(stored["parts"][0]["notes"]), 1)
+        self.assertEqual(receipt["status"], "outcome_unknown")
+        self.assertEqual(receipt["result"]["code"], "unavailable")
+        # Reopen the companion on a clean stream after it broke on a row.
+        self.assertEqual(self.act("list")["result"]["items"][0]["id"], song["id"])
+
     def test_keeper_hears_that_a_save_may_have_been_made(self):
         song, _, _, tracks = self.shared_riff()
         bass = next(iter(tracks().values()))["id"]
         disk = "throw Object.assign(new Error('Disk'), { code: 'EIO', studioSaveDisposition: 'unconfirmed' })"
-        for tick, how in ((0, "process.exit(1)"), (480, disk)):
+        unreadable = "Object.defineProperty(value, 'revision', { get() { throw new Error('Lost receipt') } })"
+        unreadable_error = "throw { get studioSaveDisposition() { throw new Error('Lost disposition') } }"
+        for tick, how in ((0, "process.exit(1)"), (480, disk), (960, unreadable),
+                          (1440, "throw null"), (1920, unreadable_error)):
             self.lose_answers_to_saves(how)
             lost = self.music("music_edit_notes", project_id=song["id"], revision=self.editor("open", id=song["id"])["revision"],
                               part_id=bass, start_tick=tick, end_tick=tick + 1, notes=[], remove_count=1)
             self.assertEqual(lost["structuredContent"]["status"], "outcome_unknown")
-        self.assertEqual([note["tick"] for note in self.editor("open", id=song["id"])["tracks"][0]["notes"]], [960, 1440, 1920, 2880, 3840])
+            self.assertEqual(lost["_meta"]["io.github.jeong-sik/masc.lane.failure"],
+                             {"class": "runtime_failure", "effect": "effect_outcome_unknown"})
+        self.assertEqual([note["tick"] for note in self.editor("open", id=song["id"])["tracks"][0]["notes"]], [2880, 3840])
         # A MIDI file that the TUI keeps has no place for a setting: that save was surely not made.
         (self.root / "song.json").write_text(json.dumps(self.editor("open", id=song["id"])["midi"]))
         native = next(p["id"] for p in self.editor("list")["projects"] if p["id"].startswith("native-"))
@@ -590,10 +712,24 @@ process.stdout.write(Buffer.from(exportMidiSource(song)).toString('base64'))
         self.lose_answers_to_saves()
         self.assertEqual(self.act("apply_arrangement", **target)["status"], "outcome_unknown")
         self.assertEqual(self.act("get_arrangement", **target)["result"]["state"], "applying")
+        # A refusal during recovery cannot disprove the earlier publication.
+        project = self.root / ("studio-" + target["project_id"])
+        moved = project.rename(project.with_name("moved-project"))
+        self.assertEqual(self.act("apply_arrangement", **target)["status"], "outcome_unknown")
+        self.assertEqual(self.act("get_arrangement", **target)["result"]["state"], "applying")
         self.assertEqual(self.act("discard_arrangement", **target)["result"]["code"], "conflict")
+        moved.rename(project)
         song = self.editor("open", id=target["project_id"])
         self.assertEqual(song["parts"][-1]["notes"], proposal["notes"])
         self.assertEqual(song["parts"][-1]["channel"], proposed["channel"])
+        # The current head moved but without the permanent CAS successor
+        # its owner is unknown. Never turn that into a verified rejection.
+        successor = project / ("next-" + selection["expected_revision"])
+        stored = successor.rename(project / "lost-successor")
+        self.assertEqual(self.act("apply_arrangement", **target)["status"], "outcome_unknown")
+        self.assertEqual(self.act("get_arrangement", **target)["result"]["state"], "applying")
+        self.assertEqual(self.act("discard_arrangement", **target)["result"]["code"], "conflict")
+        stored.rename(successor)
         # Even after an unrelated save removes the new part, recovery consults
         # the original CAS successor and cannot publish the same part twice.
         changed = self.editor("save", id=song["id"], revision=song["revision"], parts=song["parts"][:-1])
@@ -601,6 +737,16 @@ process.stdout.write(Buffer.from(exportMidiSource(song)).toString('base64'))
         self.assertEqual((settled["state"], settled["applied_revision"]), ("applied", song["revision"]))
         self.assertEqual(self.act("apply_arrangement", **target)["result"], settled)
         self.assertEqual(self.editor("open", id=song["id"])["revision"], changed["revision"])
+
+    def test_rejected_first_save_leaves_the_proposal_discardable(self):
+        target, _, proposal = self.arrangement()
+        self.assertFalse(self.music("music_propose_arrangement", **proposal)["isError"])
+        project = self.root / ("studio-" + target["project_id"])
+        project.rename(project.with_name("moved-project"))
+        response = self.act("apply_arrangement", **target)
+        self.assertEqual(response["status"], "failed_before_effect")
+        self.assertEqual(self.act("get_arrangement", **target)["result"]["state"], "proposed")
+        self.assertEqual(self.act("discard_arrangement", **target)["result"]["state"], "discarded")
 
     def test_conflicting_edit_preserves_proposal_and_discard_never_changes_song(self):
         target, selection, proposal = self.arrangement()

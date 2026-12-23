@@ -1,8 +1,12 @@
 /** What a person does to the accounts of a service. */
 
-import { setService } from './changes'
+import type { BilingualCopy } from '../../lib/copy'
+import { disconnect, setService } from './changes'
 import type { Edit } from './edit'
 import { accountsInOrder, serviceNamed, type ModelAccount, type ModelService, type ModelSettings } from './model-types'
+import type { Lost } from './only-steps'
+import { callerSpot, type ModelPlace } from './parts'
+import { callerWords, modelWords } from './words'
 
 /** The accounts in the order a change starts from. Those nobody has put in order are shown as they come; the first drag or press puts them so. */
 export const accountsAsShown = (service: ModelService): readonly ModelAccount[] =>
@@ -81,8 +85,8 @@ export function setAside(service: ModelService, account: ModelAccount, aside: bo
     service,
     aside
       ? {
-          says: { ko: `「${account.label}」 계정은 이름을 적은 순서에서만 씁니다.`, en: `“${account.label}” now answers only steps that name it.` },
-          deed: { ko: `「${account.label}」 계정을 이름을 적은 순서에서만 쓰게 한 것`, en: `keeping “${account.label}” for steps that name it` },
+          says: { ko: `「${account.label}」 계정을 빼 두었습니다. 이 계정을 직접 고른 칸에서만 부릅니다.`, en: `Put “${account.label}” aside. Only steps that name it call it.` },
+          deed: { ko: `「${account.label}」 계정을 빼 둔 것`, en: `putting “${account.label}” aside` },
         }
       : {
           says: { ko: `「${account.label}」 계정을 ${service.label} 순서에 넣었습니다.`, en: `Put “${account.label}” in the ${service.label} order.` },
@@ -137,15 +141,36 @@ export function setAccount(account: ModelAccount, setting: AccountSetting): Edit
   }
 }
 
+/** How many steps are named one by one. Of more, only their number is said: the person has just read the list. */
+const STEPS_NAMED = 3
+
+/** What was taken out, by what called it. */
+function takenOut(places: readonly ModelPlace[]): readonly BilingualCopy[] {
+  if (places.length > STEPS_NAMED) {
+    return [{ ko: `이 계정만 부르던 칸 ${places.length}개를 뺐습니다.`, en: `Took out the ${places.length} steps that only it answered.` }]
+  }
+  return places.flatMap(({ in: at }, index) => {
+    const spot = callerSpot(at)
+    const here = places.filter((place) => callerSpot(place.in) === spot)
+    if (places.findIndex((place) => callerSpot(place.in) === spot) !== index) return []
+    const [caller, models] = [callerWords(at), here.map(({ step }) => modelWords(step))]
+    return [{
+      ko: `${caller.ko}에서 ${models.map(({ ko }) => ko).join(', ')} 모델을 뺐습니다.`,
+      en: `Took ${models.map(({ en }) => en).join(', ')} out of ${caller.en}.`,
+    }]
+  })
+}
+
 /**
- * Takes an account away. The server refuses while a step has nobody else to answer it, and names each one. `agreedOn` is
- * the revision it named them on, once the person lets them go too: on newer settings others could go with them.
+ * Takes an account away, and the steps of `lost` with it. The server refuses unless just those go. On newer settings
+ * other steps can stand at their places, so those are not sent. `stays` says what is left of the account.
  */
-export function disconnectAccount({ name, label }: ModelAccount, agreedOn: string | null): Edit {
+export function disconnectAccount({ name, label }: ModelAccount, lost: Lost, stays: BilingualCopy | null): Edit {
+  const says = [{ ko: `「${label}」 계정의 연결을 끊었습니다.`, en: `Disconnected “${label}”.` }, ...takenOut(lost.places), ...(stays ? [stays] : [])]
   return {
     target: { kind: 'account', account: name, field: 'there' },
     title: { ko: `「${label}」 계정 연결 끊기`, en: `Disconnect “${label}”` },
-    says: { ko: `「${label}」 계정의 연결을 끊었습니다.`, en: `Disconnected “${label}”.` },
+    says: { ko: says.map(({ ko }) => ko).join(' '), en: says.map(({ en }) => en).join(' ') },
     deed: { ko: `「${label}」 계정의 연결을 끊은 것`, en: `disconnecting “${label}”` },
     gone: { ko: '그 사이에 설정이 바뀌어 연결을 끊지 않았습니다. 다시 확인하세요.', en: 'The settings changed meanwhile, so it was not disconnected. Look again.' },
     held: { ko: `「${label}」 계정은 이미 연결이 끊겨 있습니다.`, en: `“${label}” was already disconnected.` },
@@ -153,13 +178,13 @@ export function disconnectAccount({ name, label }: ModelAccount, agreedOn: strin
     draw: (settings) => {
       const isIt = (account: ModelAccount): boolean => account.name === name
       if (!settings.services.some(({ accounts }) => accounts.some(isIt))) return settings
-      if (agreedOn !== null && settings.revision !== agreedOn) return null
+      if (lost.places.length > 0 && settings.revision !== lost.on) return null
       return {
         ...settings,
         services: settings.services.map((service) => ({ ...service, accounts: service.accounts.filter((account) => !isIt(account)) })),
       }
     },
-    changes: () => [{ change: 'disconnect_account', account: name, with_steps: agreedOn !== null }],
+    changes: () => [disconnect(name, lost.places)],
   }
 }
 
@@ -192,9 +217,9 @@ function accountSettingParts(account: ModelAccount, setting: AccountSetting): Pi
       }
     case 'max_concurrent':
       return {
-        title: { ko: `「${account.label}」 계정을 한 번에 ${setting.max}개까지 부르기`, en: `Let “${account.label}” take ${setting.max} calls at once` },
-        says: { ko: `「${account.label}」 계정은 한 번에 ${setting.max}개까지 부릅니다.`, en: `“${account.label}” now takes ${setting.max} calls at once.` },
-        deed: { ko: `「${account.label}」 계정을 한 번에 ${setting.max}개까지 부르게 한 것`, en: `letting “${account.label}” take ${setting.max} calls at once` },
+        title: { ko: `「${account.label}」 계정을 동시에 ${setting.max}개까지 부르기`, en: `Let “${account.label}” take ${setting.max} calls at once` },
+        says: { ko: `「${account.label}」 계정은 동시에 ${setting.max}개까지 부릅니다.`, en: `“${account.label}” now takes ${setting.max} calls at once.` },
+        deed: { ko: `「${account.label}」 계정을 동시에 ${setting.max}개까지 부르게 한 것`, en: `letting “${account.label}” take ${setting.max} calls at once` },
         drawn: { maxConcurrent: setting.max },
         body: { max_concurrent: setting.max },
       }

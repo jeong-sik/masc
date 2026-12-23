@@ -182,17 +182,6 @@ let http_error_summary = function
   | Decode_error _ ->
       Say.make ~ko:"응답 디코드 오류" ~en:"Response decode error"
 
-let http_error_reason err =
-  match err with
-  | Http_error { status; body; api_error }
-    when Option.is_none (scoped_read_refusal ~status ~body api_error) ->
-      Option.fold
-        ~none:(http_error_summary err)
-        ~some:Say.literal
-        (extract_http_error_reason ~body ~api_error)
-  | Http_error _ | Transport _ | Workspace_mismatch _ | Decode_error _ ->
-      http_error_summary err
-
 let server_starting_of_error = function
   | Http_error { status; body; api_error } -> (
       match scoped_read_refusal ~status ~body api_error with
@@ -312,12 +301,6 @@ type setup_login_origin =
   | Login_stream of { attempt : int }
   | Login_status of { login_id : string }
 
-type models_news =
-  | Login_told of Wire_model_login.told
-  | Login_ended of (unit, http_error) result
-  | Check_told of Wire_model_check.event
-  | Check_ended of (unit, http_error) result
-
 type http_reply =
   | Reply_auth_whoami of (Wire_common.auth_whoami, startup_probe_error) result
   | Reply_auth_provider_accounts of
@@ -341,6 +324,7 @@ type http_reply =
       result : (Wire_account.key_remove_response, http_error) result;
     }
   | Reply_setup_login_cancel of {
+      owner : Wire_runtime.setup_login_owner;
       login_id : string;
       result : (unit, http_error) result;
     }
@@ -644,32 +628,6 @@ type http_reply =
       request_id : string;
       result : (unit, http_error) result;
     }
-  | Reply_model_settings of (Wire_models.t, http_error) result
-  | Reply_models of (Wire_models_answer.answer, http_error) result
-  | Reply_model_connections of (Wire_model_connections.t, http_error) result
-  | Reply_model_account_key of {
-      attempt : int;
-      result : (unit, http_error) result;
-    }
-  | Reply_model_login of {
-      attempt : int;
-      request : Wire_model_login.request;
-      result : (unit, http_error) result;
-    }
-  | Reply_model_login_state of {
-      attempt : int;
-      login : string;
-      result : (Wire_model_login.state, http_error) result;
-    }
-  | Reply_model_login_removal of {
-      attempt : int;
-      service : string;
-      result : (unit, http_error) result;
-    }
-  | Reply_model_listing of {
-      account : string;
-      result : (Wire_model_listing.answer, http_error) result;
-    }
   | Reply_runtime_accounts of
       (Wire_runtime.provider_usage_windows, http_error) result
   | Reply_keeper_costs of (Wire_runtime.keeper_costs_window, http_error) result
@@ -680,6 +638,9 @@ type http_reply =
       (Wire_runtime.runtime_metrics_snapshot, http_error) result
   | Reply_runtime_resolved of
       (Wire_runtime.runtime_resolved_snapshot, http_error) result
+  | Reply_runtime_standings of (string * Wire_runtime_standing.t) list
+  | Reply_runtime_config_raw of
+      (Wire_runtime.runtime_config_raw_meta, http_error) result
   | Reply_setup_inventory of (Wire_runtime.setup_inventory, http_error) result
   | Reply_setup_login_interrupted of {
       attempt : int;  (** the start whose stream broke *)
@@ -687,9 +648,41 @@ type http_reply =
       error : http_error;
     }
   | Reply_setup_login_receipt of {
+      owner : Wire_runtime.setup_login_owner;
+          (** the owner of the request that read the receipt *)
       origin : setup_login_origin;
       result : (Wire_runtime.setup_login_receipt, http_error) result;
     }
+  | Reply_runtime_assignment of {
+      keeper_name : string;
+      runtime_id : string option;
+      result : (unit, http_error) result;
+    }
+  | Reply_runtime_routing of {
+      runtime_id : string;
+      result : (unit, http_error) result;
+    }
+  | Reply_runtime_lane_mutation of {
+      lane_id : string;
+      operation : [ `Create | `Update | `Delete ];
+      result : (unit, http_error) result;
+    }
+  | Reply_setup_account_key of {
+      integration_id : string;
+      result : (unit, http_error) result;
+    }
+  | Reply_setup_account_removal_preview of {
+      request_id : int;
+      scope_id : string;
+      result : (Wire_runtime.account_removal_preview, http_error) result;
+    }
+  | Reply_setup_account_remove of {
+      request_id : int;
+      scope_id : string;
+      result : (unit, http_error) result;
+    }
+  | Reply_runtime_probe of
+      (Wire_runtime.runtime_probe_snapshot, http_error) result
   | Reply_exact_lane_runs of
       (Wire_runtime.exact_lane_run list, http_error) result
   | Reply_tool_series of {
@@ -991,10 +984,24 @@ type http_reply =
       run_id : string;
       result : (Wire_runtime.exact_lane_run_detail, http_error) result;
     }
+  | Reply_verification_runs of
+      (Wire_runtime.verifier_runs_snapshot, http_error) result
+  | Reply_goal_verification_runs of
+      (Wire_runtime.verifier_runs_snapshot, http_error) result
   | Reply_goal_confirmation of {
       goal_id : string;
       result : (Wire_work.goal_confirmation_proof, http_error) result;
     }
+  | Reply_runtime_routing_action of {
+      label : Say.t;
+      result : (unit, http_error) result;
+    }
+  | Reply_runtime_api_concurrency of {
+      label : Say.t;
+      result : (unit, http_error) result;
+    }
+  | Reply_runtime_config_raw_preview of
+      (Wire_runtime.runtime_raw_preview_result, http_error) result
   | Reply_lane_addon_declaration of {
       source_path : string;
       result : (Wire_runtime.addon_declaration_document, http_error) result;
@@ -1137,7 +1144,6 @@ type t =
       attempt : int;  (** the start whose stream acknowledged the input *)
       login_id : string option;
     }
-  | Models_told of { epoch : Epoch.t; attempt : int; news : models_news }
   | Attachment_uploaded of {
       epoch : Epoch.t;
       target : Cmd.attachment_upload_target;

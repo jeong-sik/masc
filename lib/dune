@@ -157,6 +157,7 @@
   keeper_chat_store_turn_transcript
   keeper_runtime_trust_snapshot_core
   graphql_execution
+  graphql_goal_activity
   graphql_relay_fields
   graphql_runtime_observables
   graphql_rocq

@@ -143,9 +143,9 @@ it('asks once more when the same is changed again after the person was asked', a
   server.held.value = server.now = at('r3', undefined, { contextCap: 2 })
   expect((await line.takeBack()).kind).toBe('overtaken')
   server.held.value = server.now = at('r4', undefined, { contextCap: 3 })
-  expect((await line.takeBack()).kind).toBe('overtaken')
+  expect((await line.takeBack(true)).kind).toBe('overtaken')
   server.saves(at('r5'))
-  expect((await line.takeBack()).kind).toBe('saved')
+  expect((await line.takeBack(true)).kind).toBe('saved')
 })
 
 it('sends nothing, and offers no way back, when the settings hold it already', async () => {
@@ -220,8 +220,39 @@ it('takes the last save back on the newest settings, and asks first when somebod
   expect(server.sent).toHaveLength(1)
   server.held.value = server.now = at('r4', swapped, { contextCap: 1 })
   server.saves(at('r5'))
-  expect((await line.takeBack()).kind).toBe('saved')
+  expect((await line.takeBack(true)).kind).toBe('saved')
   expect(server.sent[1]).toEqual({ revision: 'r4', changes: ['back'] })
+})
+
+it('takes a save back without the yes once nobody else has changed the same any more', async () => {
+  const { server, line } = begin()
+  server.saves(at('r2', undefined, { contextCap: 1 }), ['back'])
+  await line.save(setContextCap(1))
+  server.held.value = server.now = at('r3', undefined, { contextCap: 2 })
+  expect((await line.takeBack()).kind).toBe('overtaken')
+  server.held.value = server.now = at('r4', undefined, { contextCap: 1 })
+  server.saves(at('r5'))
+  expect([(await line.takeBack()).kind, server.sent.at(-1)]).toEqual(['saved', { revision: 'r4', changes: ['back'] }])
+})
+
+it('asks once more when the question whether to take it back all the same was closed', async () => {
+  const swapped = [opus, sol, glm]
+  const { server, line } = begin()
+  const before = stepAt([sol, opus, glm], 0)
+  if (!before) throw new Error('no step')
+  server.saves(at('r2', swapped), ['back'])
+  await line.save(moveStep(MAIN, before, sol, 1))
+  server.held.value = server.now = at('r3', [opus, sol])
+  expect((await line.takeBack()).kind).toBe('overtaken')
+  line.dismissUndo()
+  expect(line.undo.value).toMatchObject({ isShown: false, outcome: null })
+  expect([(await line.takeBack()).kind, line.undo.value?.isShown, server.sent.length]).toEqual(['overtaken', true, 1])
+  // Pressed again, it only shows the question again. The answer to that is said on its own.
+  expect([(await line.takeBack()).kind, server.sent.length]).toEqual(['overtaken', 1])
+  server.saves(at('r4', [sol, opus, glm]))
+  expect((await line.takeBack(true)).kind).toBe('saved')
+  line.dismissUndo()
+  expect(line.undo.value).toBeNull()
 })
 
 it.each([

@@ -105,7 +105,7 @@ it('shows which account needs a limit before offering a binding with no declared
   mount(studio)
   const options = await screen.findByRole('combobox', { name: '설계 검수 모델' })
   expect(within(options).queryAllByRole('option', { name: /Neon|Carbon/ })).toHaveLength(0)
-  expect(screen.getByText('연결 AGY')).toBeTruthy()
+  expect(screen.getByText('[providers.agy]')).toBeTruthy()
   expect(studio.source).toBe(before)
   expect(studio.wrote).toEqual([])
 })
@@ -114,7 +114,7 @@ it('explains why an order-only CLI cannot take a job until its account declares 
   const { studio } = mount(withOrder(null))
   const select = await screen.findByRole('combobox', { name: '설계 검수 모델' })
   expect(within(select).queryByRole('option', { name: /Opus 5.6 High · CLI/ })).toBeNull()
-  expect(screen.getByText('Licensed')).toBeTruthy()
+  expect(screen.getByText('[providers.licensed]')).toBeTruthy()
   expect(studio.wrote).toEqual([])
 })
 
@@ -544,7 +544,7 @@ it('will not adopt a team whose new paths have not reached the registry', async 
   const studio = teamDrift()
   studio.unavailable = true
   mount(studio)
-  await screen.findByText(/저장된 연결과 지금 부르는 연결이/)
+  await screen.findByText(/저장된 연결과 실행 경로가/)
   expect(screen.queryByRole('button', { name: recover })).toBeNull()
   expect(studio.wrote).toEqual([])
 })

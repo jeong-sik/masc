@@ -1,0 +1,4 @@
+# Presentation defaults. The manifest's max_reply_bytes still applies to every reply.
+rows_per_page = 20
+notes_per_page = 100
+name_characters = 192

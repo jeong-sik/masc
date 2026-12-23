@@ -714,8 +714,8 @@ let unreadable_worker_defers_reconciliation () = with_directory (fun root packag
   ignore (only_declaration (snapshot ())))
 
 let carried_packages_are_complete_manifests () = with_directory (fun _root packages _directory ->
-  check (list string) "every carried image copies the same two shared modules"
-    ["exact_worker.py"; "protocol.py"]
+  check (list string) "the image carries the worker, wire contract and MCP transport"
+    ["exact_worker.py"; "lane_worker_wire.py"; "protocol.py"]
     (List.map (fun (file : Lane_addon_carried.file) -> file.path) Lane_addon_carried.shared_files);
   List.iter (fun id ->
       let name = Lane_addon_carried.name id in

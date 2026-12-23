@@ -2751,7 +2751,11 @@ let test_judge_effect_prompt_comes_from_registry () =
     check bool "no override stands in for the shipped text" false
       resolution.has_override;
     check string "the worker renders the registry's text" resolution.effective
-      prompt
+      prompt;
+    (* A field name, not wording: the judge reads who sent a message under
+       this key, so a renamed key must reach the prompt. *)
+    check bool "the prompt names the field that says who sent a message" true
+      (String_util.contains_substring prompt Agent_core.Types.Input_speaker.key)
 ;;
 
 

@@ -125,14 +125,14 @@
    (run ocaml-crunch -m plain ../../addons/signal-triggers))))
 
 ; The modules every carried worker image copies beside its package
-; (addons/<package>/Dockerfile). The sandbox holds only these two files, so
-; crunching the addons directory carries nothing else.
+; (addons/<package>/Dockerfile). The sandbox limits the build context.
 
 (rule
  (target embedded_exact_worker_shared.ml)
  (deps
   (sandbox always)
   ../../addons/exact_worker.py
+  ../../addons/lane_worker_wire.py
   ../../addons/protocol.py)
  (action
   (with-stdout-to

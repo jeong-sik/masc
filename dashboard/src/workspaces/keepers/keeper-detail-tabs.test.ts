@@ -56,7 +56,7 @@ describe('Keeper detail navigation', () => {
     expect(compact.getAttribute('aria-controls')).toBe(view.getByRole('tab', { selected: true }).getAttribute('aria-controls'))
 
     const l2Bar = view.getByTestId('keeper-l2-bar')
-    expect(l2Bar.textContent).toContain('Keeper 설정')
+    expect(l2Bar.textContent).toContain('런타임 설정')
     expect(l2Bar.textContent).toContain('프롬프트')
     expect(l2Bar.textContent).toContain('외부 연결 · 시크릿')
 

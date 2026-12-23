@@ -99,7 +99,7 @@ export async function loadRoles(session: Session): Promise<RoleSnapshot> {
   check()
   if (!source.ok || !source.path || !resolved.ok || source.path !== resolved.value.config_path) stale()
   if (!source.matches_loaded_config) {
-    throw new RoleError('저장된 설정 파일과 서버가 쓰는 설정이 다릅니다. 모델 화면에서 바뀐 파일을 읽은 뒤 여기서 다시 읽으세요.')
+    throw new RoleError('저장된 런타임 설정과 실행 중인 설정이 다릅니다. 런타임에서 변경 내용을 적용하거나 되돌린 뒤 다시 읽어 주세요.')
   }
   const agy = antigravityClients(source.source_text)
   const needsLimit = clientsNeedingAccountLimit(source.source_text, resolved.value.runtimes)
@@ -188,7 +188,7 @@ export async function saveRoles(session: Session, base: RoleSnapshot, preview: R
       const registry = receipt.application.exact_output_registry
       if (receipt.commit.durability === 'unconfirmed' || receipt.application.routing.requires_restart
         || registry.status !== 'applied' || receipt.commit.warnings.length) {
-        throw new RoleError('설정은 저장됐지만 적용을 확인하지 못했습니다. 팀 구성을 바꾸지 않았습니다.')
+        throw new RoleError('런타임 설정은 저장됐지만 적용을 확인하지 못했습니다. 팀 구성을 바꾸지 않았습니다.')
       }
     } catch (error) {
       if (!dispatched || error instanceof RuntimeTomlRevisionConflict) stale()

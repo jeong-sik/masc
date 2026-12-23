@@ -121,7 +121,7 @@ let resolve_slash_arg_candidates ?cmd_name (m : Model.t) (spec : Slash.spec)
   match spec.id with
   | Slash.Cmd_theme | Slash.Cmd_lang | Slash.Cmd_tools | Slash.Cmd_ctl
   | Slash.Cmd_gate | Slash.Cmd_skill | Slash.Cmd_prompt | Slash.Cmd_preset
-  | Slash.Cmd_addon | Slash.Cmd_browser ->
+  | Slash.Cmd_lane | Slash.Cmd_addon | Slash.Cmd_browser ->
       let prefix_matches = Slash.complete ~prefix:(spec.name ^ " " ^ arg_raw) in
       let all_for_cmd =
         if prefix_matches <> [] then prefix_matches
@@ -188,6 +188,7 @@ let resolve_slash_arg_candidates ?cmd_name (m : Model.t) (spec : Slash.spec)
         | Slash.Cmd_skill
         | Slash.Cmd_prompt
         | Slash.Cmd_preset
+        | Slash.Cmd_lane
         | Slash.Cmd_addon
         | Slash.Cmd_browser
         | Slash.Cmd_tools
@@ -213,6 +214,25 @@ let resolve_slash_arg_candidates ?cmd_name (m : Model.t) (spec : Slash.spec)
                trigger = full_text;
                label = k.company;
                detail = Some k.runtime_id;
+             })
+  | Slash.Cmd_model ->
+      Runtime_store.runtime_options m.runtime
+      |> List.filter (fun (r : Wire_runtime.runtime_option) ->
+             contains_ci ~needle:arg_raw r.id
+             || contains_ci ~needle:arg_raw r.provider
+             ||
+             match r.model with
+             | Some mdl -> contains_ci ~needle:arg_raw mdl
+             | None -> false)
+      |> order_name_matches ~query:arg_raw
+           ~name:(fun (r : Wire_runtime.runtime_option) -> r.id)
+      |> List.map (fun (r : Wire_runtime.runtime_option) ->
+             let full_text = spec.name ^ " " ^ r.id in
+             {
+               kind = Popup_slash_arg { spec; arg = r.id; full_text };
+               trigger = full_text;
+               label = r.provider;
+               detail = r.model;
              })
   | Slash.Cmd_exec ->
       let q = String.trim arg_raw in
@@ -252,7 +272,6 @@ let resolve_slash_arg_candidates ?cmd_name (m : Model.t) (spec : Slash.spec)
   | Slash.Cmd_keepers
   | Slash.Cmd_runtime
   | Slash.Cmd_infra
-  | Slash.Cmd_model
   | Slash.Cmd_config
   | Slash.Cmd_account
   | Slash.Cmd_incidents

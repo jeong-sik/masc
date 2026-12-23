@@ -47,13 +47,13 @@ export const SHORTCUT_REGISTRY: readonly ShortcutEntry[] = Object.freeze([
   {
     id: 'nav-trunks',
     group: 'navigation',
-    keys: ['1', '–', '6'],
+    keys: ['1', '–', '5'],
     label: { ko: '워크스페이스 전환', en: 'Switch workspace' },
     description: {
-      ko: '1 Lanes · 2 Work · 3 Keepers · 4 Knowledge · 5 관측 · 6 모델로 즉시 이동합니다.',
-      en: 'Jump to 1 Lanes, 2 Work, 3 Keepers, 4 Knowledge, 5 Observability, or 6 Models.',
+      ko: '1 Lanes · 2 Work · 3 Keepers · 4 Knowledge · 5 관측으로 즉시 이동합니다.',
+      en: 'Jump to 1 Lanes, 2 Work, 3 Keepers, 4 Knowledge, or 5 Observability.',
     },
-    keywords: ['1', '2', '3', '4', '5', '6', 'lanes', 'work', 'keepers', 'knowledge', 'observability', 'models', '워크스페이스', '이동'],
+    keywords: ['1', '2', '3', '4', '5', 'lanes', 'work', 'keepers', 'knowledge', 'observability', '워크스페이스', '이동'],
   },
   {
     id: 'nav-subtabs',
@@ -210,8 +210,8 @@ export const SHORTCUT_REGISTRY: readonly ShortcutEntry[] = Object.freeze([
     keys: ['u'],
     label: { ko: '모델 설정 되돌리기', en: 'Undo a model change' },
     description: {
-      ko: '방금 저장한 모델 설정을 되돌립니다.',
-      en: 'Take back the model change that was just saved.',
+      ko: '마지막으로 저장한 모델 설정을 되돌립니다.',
+      en: 'Take back the last model change that was saved.',
     },
     keywords: ['u', 'undo', 'revert', 'model', '되돌리기', '모델'],
     workspaces: ['models'],

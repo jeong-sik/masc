@@ -67,7 +67,7 @@ import type { KeeperPortraitCandleTabProps } from './keeper-portrait-candle-tab'
 import { KeeperGroupBar, type KeeperGroupFilter } from './keeper-group-bar'
 import { PersonalKeepersWorkspace } from './personal-keepers-workspace'
 import { clampSplitSize, SplitHandle, useSplitSize } from '../../components/primitives/split-handle'
-import { loadCallNames } from '../runtime/model-names'
+import { loadSetupInventory } from '../runtime/setup-inventory-read'
 import { useKeeperAddonSubscriptions } from './keeper-addon-subscriptions'
 import { useKeeperChannelBindings } from './keeper-channel-bindings'
 import { connectorTimeline } from './connector-timeline-entry'
@@ -407,8 +407,10 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
   useEffect(() => {
     if (!isOperatorScope) return
     void refreshRoster('mount')
-    // The roster and the header name models and accounts from this. A session that may not see accounts reads nothing.
-    void loadCallNames('mount')
+    // The roster and header name each runtime's account from this read (Admin-only).
+    if (canAccessAdmin(authSession.peek())) {
+      void loadSetupInventory('mount')
+    }
   }, [epoch, isOperatorScope, refreshRoster])
 
   // The roster and the header mark each Keeper's attached services from one read.

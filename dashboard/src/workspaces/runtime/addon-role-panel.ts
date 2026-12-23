@@ -10,6 +10,7 @@ import {
   type RolePreview, type RoleSnapshot, type RoleTarget, type Session,
 } from './addon-role-store'
 import { sameSlots } from './addon-role-toml'
+import { renderTomlKeySegment } from './lane-toml-editor'
 import './addon-role-panel.css'
 
 interface Props { readonly module: RackModule; readonly epoch: number; readonly expanded: boolean }
@@ -111,7 +112,7 @@ function RolePanel(props: Props & { readonly target: RoleTarget }) {
         setProof(null)
         if (op === 'save') setUncertain(true)
         setFeedback({ kind: 'alert', text: error instanceof RoleError ? error.message
-          : op === 'read' ? '모델 배정을 읽지 못했습니다. 플러그인과 서버 연결을 확인하세요.'
+          : op === 'read' ? '모델 배정을 읽지 못했습니다. 플러그인과 런타임 연결을 확인해 주세요.'
             : '배정을 확인하지 못했습니다. 설정을 다시 읽어 주세요.' })
       }
     } finally {
@@ -174,9 +175,9 @@ function RolePanel(props: Props & { readonly target: RoleTarget }) {
               <small className="arp-note">그림 검수에는 그림을 받는 모델만 표시해요. CLI는 질문과 그림을 한 메시지로 보내는 역할에서 쓸 수 있어요.</small>`}
             ${base.catalog.some(rt => rt.needsAccountLimit) && html`
               <details className="arp-shared"><summary>동시 실행 한도가 필요한 CLI 연결</summary>
-                <p>다음 계정의 동시 실행 한도를 모델 화면의 「한 번에 부르는 수」에서 먼저 정하세요.</p>
-                ${Array.from(new Map(base.catalog.filter(rt => rt.needsAccountLimit).map(rt => [rt.provider_id, rt.provider])),
-                  ([id, name]) => html`<small key=${id}>${name}</small>`)}
+                <p>런타임 설정에서 다음 계정의 동시 실행 한도(max-concurrent)를 먼저 정해 주세요.</p>
+                ${Array.from(new Set(base.catalog.filter(rt => rt.needsAccountLimit).map(rt => rt.provider_id)),
+                  id => html`<small key=${id}>[providers.${renderTomlKeySegment(id)}]</small>`)}
               </details>`}
           </fieldset>
           ${view.problems.map(text => html`<p className="arp-warning" key=${text}>${text}</p>`)}

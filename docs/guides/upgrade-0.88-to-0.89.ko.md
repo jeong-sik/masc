@@ -41,6 +41,22 @@ find "$M/" -name playground -prune -o -type l -exec ls -ld {} +
 마운트할 수 있을 때만 진행합니다. 그럴 수 없으면 0.88.0에 머뭅니다. `.masc`가 아니라
 작업 공간 폴더(`BASE`)가 링크인 것은 괜찮습니다.
 
+**`.masc`의 실제 경로가 바뀌면 Candle 감정, DOS, MSX Add-on은 빈 상태로 시작합니다.**
+이 Add-on들은 상태를 컨테이너 볼륨에 두고, 서버는 `.masc/lane-addons`의 실제 경로로 그
+볼륨을 찾습니다. 링크인 `.masc`를 실제 폴더나 마운트로 바꾸거나 작업 공간을 옮기면 이
+경로가 달라집니다. 옛 볼륨은 지워지지 않지만 서버가 찾지 못합니다. 경로를 바꿔야 한다면
+Docker에서는 먼저 볼륨의 주인을 봅니다.
+
+```sh
+# [준비-볼륨]
+docker volume ls -q --filter name=masc-lane-state- | while IFS= read -r v; do
+  docker volume inspect --format '{{index .Labels "masc.lane.state.owner"}}' "$v"
+done
+```
+
+한 줄에 실제 경로, 설치 `id`, 패키지 이름이 차례로 나옵니다. 이 작업 공간의 줄이 있고
+그 상태가 필요하면 경로를 바꾸지 말고 0.88.0에 머뭅니다.
+
 새 검사 도구는 설치하지 않고 따로 받습니다. 지금 설치된 0.88.0 도구는 옛 기록을
 정상으로 읽으므로 이 검사에 쓸 수 없습니다. `PLATFORM`은 `linux-x64`,
 `linux-arm64`, `macos-arm64` 가운데 하나입니다.
@@ -67,13 +83,15 @@ GATE="$TOOLS/masc-check-runtime-deployment-preflight-$PLATFORM"
 
 ## 1. 옛 서버가 도는 동안
 
-**서버: 0.88.0이 도는 중.** 이 단계의 명령은 읽기만 합니다.
+**서버: 0.88.0이 도는 중.** 이 단계의 명령은 읽기만 합니다. [찾기-4]만 임시 폴더를
+만들었다가 지웁니다.
 
 ### 설치 전에 운영자가 확인할 것
 
-지금 올릴지를 정하는 세 가지입니다. 첫 번째는 모든 계정을 다시 만들어야 할 수 있고,
-나머지 둘은 masc 밖에서 쓰던 앱이나 감시가 멈출 수 있습니다. 고칠 사람과 시간이
-필요할 수 있으니 가장 먼저 봅니다. 셋 다 해당하지 않으면 1-1로 갑니다.
+지금 올릴지를 정하는 네 가지입니다. 첫 번째는 모든 계정을 다시 만들어야 할 수 있고,
+다음 둘은 masc 밖에서 쓰던 앱이나 감시가 멈출 수 있습니다. 마지막은 `.masc`를 네트워크
+드라이브나 공유 폴더에 둔 곳만 봅니다. 고칠 사람과 시간이 필요할 수 있으니 가장 먼저
+봅니다. 넷 다 해당하지 않으면 1-1로 갑니다.
 
 #### 0.88.0에서 계정에 연결한 모델
 
@@ -187,6 +205,78 @@ grep -rnE '/api/v1/gate/(health|status|connectors|connector/names|events|keeper-
   `POST /api/v1/keepers/<이름>/fusion`(#61853),
   `GET /api/v1/runtime/sessions/official-client`와
   `POST /api/v1/runtime/sessions/official-client/resolve`(#61981).
+
+#### 네트워크 드라이브나 공유 폴더에 둔 `.masc`
+
+`.masc`나 그 안의 링크가 가리키는 폴더가 네트워크 드라이브(NFS, SMB)나 가상 머신의
+공유 폴더에 있으면 확인합니다. 이 컴퓨터의 디스크에 있으면 건너뜁니다. 0.89.0은 메시지를
+저장할 때 「같은 이름이 있으면 덮어쓰지 않는 이름 바꾸기」를 쓰고, 이것이 안 되는 곳에서는
+저장이 오류로 끝납니다. 파일 잠금도 되어야 합니다 (#61616, #61618, #61801).
+
+이 블록은 폴더 안에 `masc-fs-check-`로 시작하는 임시 폴더를 만들었다가 지웁니다. 다른
+파일은 건드리지 않습니다. 링크가 가리키는 폴더는 `CHECK`를 그 경로로 바꿔 한 번 더
+실행합니다.
+
+```sh
+# [찾기-4]
+CHECK="$M"
+python3 - "$CHECK" <<'PY'
+import ctypes, errno, fcntl, os, shutil, struct, sys, tempfile
+
+libc = ctypes.CDLL(None, use_errno=True)
+
+
+def rename_new(old, new):
+    old, new = os.fsencode(old), os.fsencode(new)
+    if sys.platform == "darwin":
+        failed = libc.renamex_np(old, new, 4)
+    else:
+        failed = libc.renameat2(-100, old, -100, new, 1)
+    return ctypes.get_errno() if failed else 0
+
+
+def lock_record(f):
+    if sys.platform != "darwin":
+        fcntl.fcntl(f, 37, struct.pack("hhqqi4x", fcntl.F_WRLCK, 0, 0, 0, 0))
+
+
+if not sys.argv[1]:
+    sys.exit("확인하지 못했습니다: CHECK가 비어 있습니다. [준비-1]부터 실행하세요")
+top = tempfile.mkdtemp(prefix="masc-fs-check-", dir=sys.argv[1])
+try:
+    one, two, new = (os.path.join(top, name) for name in ("one", "two", "new"))
+    for path in (one, two):
+        with open(path, "w") as f:
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        with open(path, "w") as f:
+            lock_record(f)
+    inode = os.stat(one).st_ino
+    taken = rename_new(one, two)
+    if taken == 0:
+        sys.exit("쓸 수 없습니다: 덮어쓰지 않는 이름 바꾸기 (덮어썼습니다)")
+    free = rename_new(one, new)
+    if taken != errno.EEXIST or free:
+        sys.exit("쓸 수 없습니다: 덮어쓰지 않는 이름 바꾸기 (%s)" % os.strerror(free or taken))
+    if os.stat(new).st_ino != inode:
+        sys.exit("쓸 수 없습니다: 이름을 바꾸면 파일 번호가 달라집니다")
+    print("쓸 수 있습니다:", sys.argv[1])
+    if sys.platform == "darwin":
+        print("저장 잠금은 확인하지 못했습니다 (macOS)")
+except OSError as error:
+    sys.exit("쓸 수 없습니다: %s" % error)
+finally:
+    shutil.rmtree(top)
+PY
+```
+
+`쓸 수 있습니다`가 나오면 넘어갑니다. macOS에서는 이 블록이 서버가 저장할 때 쓰는 잠금을
+확인하지 못합니다. 그 잠금이 안 되는 곳이면 0.89.0의 저장이 오류로 끝나니, 되도록 이
+컴퓨터의 디스크로 옮긴 뒤 올립니다. `쓸 수 없습니다`가 나오면 `.masc`나 그 폴더를 이
+컴퓨터의 디스크로 옮길 수 있을 때만 올립니다. 그럴 수 없으면 0.88.0에 머뭅니다. 다른
+오류가 나오면 확인하지 못한 것이니, 되는 것으로 보지 않습니다.
+
+옮기기 전에 [준비-볼륨]을 확인하고, 2단계에서 서버를 멈춘 뒤에 옮깁니다. `.masc`를 옮긴
+자리에 링크를 남기면 0.89.0으로 올릴 수 없습니다.
 
 ### 1-1. 새로 시작하지 않을 일
 
@@ -837,6 +927,28 @@ curl -fsSL -o "$TOOLS/install.sh" "$URL/install.sh"
 bash "$TOOLS/install.sh" --version "$TAG" --base-path "$BASE" --force --no-wizard
 ```
 
+Candle 감정 애드온을 쓴다면 서버를 시작하기 전에 `masc-lane-candle-appraiser:0.1.9`
+이미지가 있어야 합니다 (#62147).
+
+- 선언에 `package = "candle-appraiser"`라고 적었으면 위 설치가 이미지를 만듭니다. 설치
+  끝에 `a carried Add-on package`로 시작하는 경고가 나왔으면 원인을 풀고 방금 설치한
+  `masc`로 `masc carried-addon-setup --declared --base-path "$BASE"`를 실행합니다.
+  `--prefix`를 줬다면 `PATH`의 `masc`가 옛 버전일 수 있습니다.
+- `manifest_path`로 패키지를 지정했으면 그 `lane.toml`의 `image`를 봅니다. `0.1.9`이면
+  서버를 시작하기 전에 아래처럼 직접 만듭니다. 다른 버전이면 서버가 그 이미지를 쓰므로
+  `0.1.9`를 만들어도 쓰이지 않습니다. 옛 버전이 0.89.0에서 도는지는 확인하지 못했습니다.
+  `0.1.9`로 바꾸려면 `manifest_path` 줄을 `package = "candle-appraiser"`로 바꾸고 바로 위의
+  `carried-addon-setup`을 실행합니다. 설치 `id`는 바꾸지 않습니다. 바꾸면 빈 상태로
+  시작합니다. `0.1.8`보다 옛 버전이면 바꾸기 전에
+  [옛 기록을 다루는 방법](EXACT-WORKER-STATE-HARD-CUT.md)을 먼저 봅니다.
+
+  ```sh
+  # [설치-2]
+  git clone --depth 1 --branch "$TAG" https://github.com/jeong-sik/masc "$TOOLS/masc-src" &&
+  docker build -f "$TOOLS/masc-src/addons/candle-appraiser/Dockerfile" \
+    -t masc-lane-candle-appraiser:0.1.9 "$TOOLS/masc-src/addons"
+  ```
+
 ## 5. 시작한 뒤
 
 **서버: 0.89.0이 도는 중.**
@@ -957,7 +1069,7 @@ curl -fsS -X POST "$SERVER/api/v1/keepers/$KEEPER/memory/act" \
      if [ -s "$LINKED" ]; then tar -tf "${BACKUP%.tar}-linked.tar" > /dev/null; fi
      if [ ! -e "$DOING" ]; then
        R="$(cd "$M" && pwd -P)"
-       { echo "$R"; cat "$LINKED"; echo "$BASE/masc-0.88.0-aside"; } |
+       { echo "$R"; awk 1 "$LINKED"; echo "$BASE/masc-0.88.0-aside"; } |
          while IFS= read -r p; do
            if [ -e "$p.masc-0.89.0" ]; then echo "이미 있습니다: $p.masc-0.89.0" >&2; exit 1; fi
          done
@@ -979,7 +1091,7 @@ curl -fsS -X POST "$SERVER/api/v1/keepers/$KEEPER/memory/act" \
      aside "$R"
      mkdir "$R"
      tar -C "$R" -xpf "$BACKUP"
-     while IFS= read -r p; do aside "$p"; done < "$LINKED"
+     while IFS= read -r p || [ -n "$p" ]; do aside "$p"; done < "$LINKED"
      if [ -s "$LINKED" ]; then tar -C / -xpf "${BACKUP%.tar}-linked.tar"; fi
      aside "$BASE/masc-0.88.0-aside"
      rm "$DOING"
@@ -1016,7 +1128,7 @@ curl -fsS -X POST "$SERVER/api/v1/keepers/$KEEPER/memory/act" \
      DOING="$BASE/masc-0.88.0-backup-restoring.txt"
      IFS= read -r R < "$DOING"
      echo canceling >> "$DOING"
-     { echo "$R"; cat "$LINKED"; echo "$BASE/masc-0.88.0-aside"; } |
+     { echo "$R"; awk 1 "$LINKED"; echo "$BASE/masc-0.88.0-aside"; } |
        while IFS= read -r p; do
          [ -e "$p.masc-0.89.0" ] || continue
          if [ -e "$p" ]; then

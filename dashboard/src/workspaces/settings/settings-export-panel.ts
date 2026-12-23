@@ -9,7 +9,7 @@ import {
   exportSettings, loadTransferItems, type LeftOut, type SecretPlace, type SettingsExport, type SettingsItem,
   type TransferItem,
 } from '../../api/settings-transfer'
-import { toggled } from './toggled'
+import { toggled } from './host-account-models'
 import { SETTINGS_ITEM_LABEL } from './settings-item-label'
 import { SettingsSecretsExport } from './settings-secrets-panel'
 import './settings-export-panel.css'

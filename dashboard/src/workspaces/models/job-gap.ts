@@ -17,12 +17,12 @@ function lackOf({ followsDefault, lacks }: ModelJob): Gap | null {
   switch (lacks) {
     case 'OUTPUT_LIMIT':
       return {
-        says: say('답 길이 한도를 적으면 이 작업이 돌아갑니다.', 'It runs once its answers have a limit.'),
+        says: say('지금은 돌지 않습니다. 답 길이 한도를 적으면 돕니다.', 'It does not run now. It will once its answers have a limit.'),
         act: { fills: 'length', words: { ko: '답 길이 정하기', en: 'Set the length' } },
       }
     case 'MODEL':
       return {
-        says: say('모델을 정하면 이 작업이 돌아갑니다.', 'It runs once it has a model.'),
+        says: say('지금은 돌지 않습니다. 모델을 정하면 돕니다.', 'It does not run now. It will once it has a model.'),
         act: { fills: 'steps', words: { ko: '모델 고르기', en: 'Choose a model' } },
       }
     case 'ABLE_ACCOUNT':

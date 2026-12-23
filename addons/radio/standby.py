@@ -13,7 +13,7 @@ import subprocess
 
 from audio_files import LOCAL_TRACK_ID_RE, read_local_track_slice_safe, stat_voice_safe
 from media_vault import MediaVault
-from models import FillSource, LiveConfig, PlaybackMode, SegmentKind, Spot, StationConfig, TrackSource
+from models import FillSource, LiveConfig, PlayPurpose, PlaybackMode, SegmentKind, Spot, StationConfig, TrackSource
 from station_breaks import StationService
 from store import RadioStore
 from voice import VoiceSynthesizer
@@ -60,10 +60,10 @@ class Standby:
         self.recent_spots: list[str] = []
         self.spot_streak = 0
         for previous in store.recent_segments(channel, limit=20):
-            # Curated announcements and introduced station songs are their
-            # own rotation. They do not consume the emergency ID allowance.
-            if (previous["kind"] != SegmentKind.SPOT
-                    or (previous.get("audio_file") or "").startswith("station-")):
+            # Only standby spots consume the emergency ID allowance.
+            # Curated reel clips, reports, themes, handover tones, chimes,
+            # newsroom spots and fallback station IDs do not.
+            if previous["kind"] != SegmentKind.SPOT or not previous["standby_fill"]:
                 break
             self.spot_streak += 1
         self.at_boundary = False
@@ -84,7 +84,7 @@ class Standby:
         self._reset_track()
         if idle_notice:
             self.spot_streak += 1
-        elif segment["kind"] != SegmentKind.SPOT:
+        elif segment["kind"] != SegmentKind.SPOT or not segment.get("standby_fill"):
             self.spot_streak = 0
 
     def _reset_track(self):
@@ -293,8 +293,8 @@ class Standby:
             if started is None:
                 raise RuntimeError("Station segment did not acquire the channel")
             if station_id_only and track is None:
-                self.store.record_station_play(started, "bumper", None, None)
-        self.on_start(started, idle_notice=track is None)
+                self.store.record_station_play(started, "bumper", None, None, purpose=PlayPurpose.FALLBACK)
+        self.on_start(started, idle_notice=bool(started["standby_fill"]) and track is None)
         if track:
             self.source_index = (ROTATION.index(track["source"]) + 1) % len(ROTATION)
             self.recent_tracks = (self.recent_tracks + [track["id"]])[-16:]

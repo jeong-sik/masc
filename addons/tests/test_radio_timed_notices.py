@@ -1427,6 +1427,50 @@ class TimedNotices(test_radio_reserve.ReserveStation):
                 self.assertEqual(await reload_station_breaks(self.air, self.home, seen), seen)
             self.assertFalse(self.air.breaks_error)
 
+    async def test_fallback_station_id_survives_mid_playback_tick_without_reel(self):
+        await self.prepare_fallback_id()
+        await self.air.tick()
+        first = self.store.current_segment("main")
+        self.assertIsNotNone(first)
+        self.assertEqual(first["text"], self.config.station.name)
+        self.now += 1
+        await self.air.tick()
+        still_playing = self.store.current_segment("main")
+        self.assertIsNotNone(still_playing)
+        self.assertEqual(still_playing["id"], first["id"])
+
+    async def test_station_reel_clip_without_station_prefix_is_checked_by_category(self):
+        for name in ("custom-promo.mp3", "custom-original.mp3"):
+            (self.store.audio_dir / name).write_bytes(b"ID3" + bytes(512))
+        self.air.breaks = StationBreaks(
+            self.store.audio_dir,
+            [
+                StationClip("Promo", "Station", "custom-promo.mp3", 10, None, Rotation("promo")),
+                StationClip("Song", "Station", "custom-original.mp3", 30, 4, Rotation("original")),
+            ],
+        )
+        self.now = _kst_ts(16, 10)
+        await self.air.tick()
+        playing = self.store.current_segment("main")
+        self.assertIsNotNone(playing)
+        self.assertEqual(playing["audio_file"], "custom-promo.mp3")
+        # Dropping the reel must stop the clip even though its filename does not start with "station-".
+        self.air.breaks = None
+        self.air.breaks_error = True
+        self.now += 1
+        await self.air.tick()
+        self.assertIsNone(self.store.current_segment("main"))
+        self.assertEqual(self.store.get_segment(playing["id"])["status"], SegmentStatus.SKIPPED)
+
+    def test_station_reel_required_reads_durable_meta_only(self):
+        seg = self.store.enqueue_segment(kind=SegmentKind.SPOT, duration=5, speaker="station",
+                                         audio_file="station-legacy.mp3", now=self.now)
+        self.store.start_segment(seg["id"], self.now)
+        self.store.finish_segment(seg["id"], now=self.now + 5)
+        self.assertFalse(self.store.station_reel_required())
+        self.store.set_meta("station_reel_required", "yes")
+        self.assertTrue(self.store.station_reel_required())
+
 
 if __name__ == "__main__":
     unittest.main()

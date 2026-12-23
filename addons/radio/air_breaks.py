@@ -255,6 +255,7 @@ class AirBreaksMixin(StationTiming):
                 return None
             # No slot: it neither takes an hourly minute nor starts an hourly ad's rest.
             self.store.record_station_play(started, clip.rotation.kind, None, clip.rotation.end)
+            self.store.set_meta("station_reel_required", "yes")
         return started
 
     def _resume_reading_song(self, intro: dict) -> None:
@@ -758,6 +759,7 @@ class AirBreaksMixin(StationTiming):
                 return None
             self.store.record_station_play(started, clip.rotation.kind, clip.rotation.due_at(now, tz, st.timed_window_seconds),
                                            clip.rotation.end, original_sha256=clip.original_sha256)
+            self.store.set_meta("station_reel_required", "yes")
             if clip.music_after is not None:
                 self.store.record_interlude(seg["id"], now + clip.music_after)
         if clip.music_after is not None:

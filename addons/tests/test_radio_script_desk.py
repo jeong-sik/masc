@@ -3927,7 +3927,7 @@ frequency = "FM 98.7"
                 bulletin = self.air._reclaim_fill(self.cfg_live.station.channel("main"), turn.fill_id, self.now)
             await self.air._play_takeover(bulletin)
         self.assertEqual(self.store.get_segment(song["id"])["status"], "skipped")
-        self.assertEqual(self.air._last_idle_call["main"][1], original[1])
+        self.assertEqual(self.air._last_idle_call["main"].signal_id, original[1])
         await self.restart_filling(self.air.wired_outputs)
         self.assertEqual(self.air._current_fill_call("main", "host-a", key), original)
         self.store.finish_segment(song["id"], SegmentStatus.SKIPPED, self.now - 1)
@@ -3970,7 +3970,7 @@ frequency = "FM 98.7"
         self.assertEqual(self.store.segment_role(bulletin["id"]), "newsroom")
         self.assertEqual(bulletin["speaker"], "station")
         await self.air.tick()
-        self.assertEqual(self.air._last_idle_call["main"][1], original[1])
+        self.assertEqual(self.air._last_idle_call["main"].signal_id, original[1])
         await self.next_station_clip()
         if restart:
             await self.restart_filling(self.air.wired_outputs)

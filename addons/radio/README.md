@@ -492,10 +492,18 @@ the original duration is unknown, the receiver omits the alternatives.
 Removing a group withdraws its alternatives on the next live update.
 
 The station also resolves canonical multi-provider recording links server-side
-into SQLite (`recording_links` and `recording_resolutions`), linking Apple Music
-Catalog API (ISRC), Spotify Web API (`external_ids.isrc`), and YouTube
-Official/Topic uploads (`yt-dlp` structured metadata) with edition/live/cover
-exclusion and a 5-second measured duration guard. Search results collapse
+into SQLite (`recording_links` and `recording_resolutions`) via
+`masc-radio-recording` (see
+[Recording search and selection binary](#recording-search-and-selection-binary)),
+linking Apple Music Catalog API (ISRC), Spotify Web API (`external_ids.isrc`),
+and YouTube Official/Topic uploads (`yt-dlp` structured metadata). Linking
+enforces edition compatibility (matching compatible editions such as
+live/unplugged while excluding derivative-only cover, karaoke, remix,
+instrumental, and tempo-shifted uploads) and tiered measured duration guards:
+up to 15 seconds for ISRC matches and exact normalized or swapped-credit
+matches, up to 5 seconds for core-title/bilingual Tier 1 matches and
+differing-ISRC pair tie-breaks, and up to 45 seconds for Tier 2 extended-tail
+matches. Search results collapse
 linked rows into one unified entry with `providers` and `recordings`. Queued,
 active, and boot-recovered tracks resolve in the background without blocking
 `/on-air`; when new siblings land, the station emits `alternatives_ready`.

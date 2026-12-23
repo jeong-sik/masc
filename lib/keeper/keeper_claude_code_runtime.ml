@@ -259,13 +259,6 @@ let model_input_projection_for_capacity ~input_source
       messages
 ;;
 
-(* A late usage report belongs to the credential selected at turn start. *)
-let record_usage_windows ~quota_scope report =
-  if not (Runtime_provider_usage_window.is_person_scope quota_scope)
-  then Runtime_provider_usage_window.record
-    ~scope:quota_scope ~observed_at:(Time_compat.now ()) report
-;;
-
 (* The CLI frame carries Anthropic exclusive counts; the shared constructor
    produces the canonical inclusive api_usage without changing its scope. *)
 let api_usage_of_turn_usage (usage : Runtime_claude_code.turn_usage) =
@@ -326,7 +319,9 @@ let claude_stream_callback ?on_provider_retry ?on_child_content_observation ?on_
     Some
       (function
         | Runtime_claude_code.Usage_windows_reported report ->
-          record_usage_windows ~quota_scope report
+          (* A late usage report belongs to the credential selected at turn start. *)
+          Runtime_provider_usage_window.record ~scope:quota_scope
+            ~observed_at:(Time_compat.now ()) report
         | Runtime_claude_code.Conversation_compacted -> on_compacted ()
         | Runtime_claude_code.Provider_retry_observed _ -> ()
         | Runtime_claude_code.Usage_reported { session_id; turn_id; model; usage } ->
@@ -479,7 +474,8 @@ let claude_stream_callback ?on_provider_retry ?on_child_content_observation ?on_
                  (Hashtbl.find_opt native_tool_indexes identity))
             observation.identity
         | Runtime_claude_code.Usage_windows_reported report ->
-          record_usage_windows ~quota_scope report
+          Runtime_provider_usage_window.record ~scope:quota_scope
+            ~observed_at:(Time_compat.now ()) report
         | Runtime_claude_code.Conversation_compacted -> on_compacted ()
         | Runtime_claude_code.Provider_retry_observed retry ->
           Option.iter (fun observe -> observe retry) on_provider_retry

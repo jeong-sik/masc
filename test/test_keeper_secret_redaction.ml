@@ -73,7 +73,7 @@ let test_an_approval_masks_a_value_whole () =
   Fun.protect ~finally:(fun () -> cleanup_dir base) @@ fun () ->
   let keeper_name = "acme-sandbox" in
   let root = secret_root_default ~base ~keeper_name in
-  let secret = "postgres://app:Fake$(x)&pw;9@db.internal/app" in
+  let secret = "amqp://app:Fake$(x)&pw;9@db.internal/app" in
   write_file (Filename.concat (Filename.concat root "env") "DATABASE_URL") secret;
   let redaction = R.snapshot ~base_path:base ~keeper_name in
   Alcotest.(check string) "the value is gone and the command stays"

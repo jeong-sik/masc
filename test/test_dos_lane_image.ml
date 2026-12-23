@@ -4439,14 +4439,15 @@ let some_luck random =
   else { copy = a_fate random; write = a_fate random; set = a_fate random; drop = a_fate random }
 
 (* What the change is meant to alter. A history stops at its first difference. *)
-let expected ~asked ~old_answer ~new_answer ~drop_failed ~old_files ~new_files =
+let expected ~asked ~old_answer ~new_answer ~drop_failed ~set_fails ~old_files ~new_files =
   let but_the_mark files = List.filter (fun (name, _) -> not (String.equal name mark_name)) files in
   match asked with
   | Commit _ when contains "would be replaced, so nothing was done" new_answer
       && not (contains "would be replaced, so nothing was done" old_answer) ->
     Some "a commit asks again before it would discard the previous autosave"
   | _ when drop_failed && but_the_mark old_files = but_the_mark new_files
-      && (String.equal old_answer new_answer || contains "the autosave was written, but the mark" new_answer) ->
+      && (String.equal old_answer new_answer || contains "the autosave was written, but the mark" new_answer
+          || (set_fails && starts "BROKE" new_answer)) ->
     Some "a mark that could not be taken away is set again with the next save"
   | _ -> None
 
@@ -4499,7 +4500,7 @@ let one_history random ~root ~calls ~interleaved ~unlucky n =
          | _ -> ());
         go (left - 1)
       end
-      else match expected ~asked ~old_answer ~new_answer ~drop_failed:!drop_failed ~old_files ~new_files with
+      else match expected ~asked ~old_answer ~new_answer ~drop_failed:!drop_failed ~set_fails:(today.set <> Works) ~old_files ~new_files with
         | Some why -> count ("EXPECTED DIFFERENCE: " ^ why)
         | None ->
           List.iter print_endline (List.rev !trail);

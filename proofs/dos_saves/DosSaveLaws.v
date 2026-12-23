@@ -455,7 +455,7 @@ Ltac settle :=
     | |- context [match ?x with _ => _ end] => is_var x; destruct x
     | _ : context [match ?x with _ => _ end] |- _ => is_var x; destruct x
     end);
-  intuition congruence.
+  work_out; intuition congruence.
 
 Lemma careful_after : forall w c, careful w -> careful (after w c).
 Proof.

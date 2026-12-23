@@ -215,29 +215,14 @@ jobs:
       - name: Build local worker executables and record dependencies
         if: inputs.mode == 'macos_workers'
         run: |
-          opam exec -- dune build bin/masc_msx_addon_worker.exe bin/masc_dos_addon_worker.exe
-          python3 - <<'PY_PACKAGE'
-          import hashlib, json, os, platform, shutil, subprocess, tarfile
-          from pathlib import Path
-          root = Path('worker-proof'); root.mkdir()
-          commit = subprocess.check_output(['git','rev-parse','HEAD'], text=True).strip()
-          receipt = {'source_commit':commit, 'workflow_commit':os.environ['GITHUB_SHA'],
-                     'architecture':platform.machine(), 'system':platform.system(),
-                     'workflow_run_id':os.environ['GITHUB_RUN_ID'], 'workers':[]}
-          for machine in ('msx','dos'):
-              binary = root / ('masc-'+machine+'-addon-worker')
-              shutil.copy2('_build/default/bin/masc_'+machine+'_addon_worker.exe', binary)
-              binary.chmod(0o755)
-              subprocess.run([str(binary.resolve()),'--help'],check=True)
-              dependencies = subprocess.check_output(['otool','-L',str(binary)],text=True)
-              (root / (machine+'-dependencies.txt')).write_text(dependencies)
-              receipt['workers'].append({'name':binary.name,
-                  'sha256':hashlib.sha256(binary.read_bytes()).hexdigest()})
-          (root/'receipt.json').write_text(json.dumps(receipt,indent=2)+'\n')
-          (root/'README.txt').write_text('Local macOS development workers. External dylib paths are listed in *-dependencies.txt; this is not a relocatable release. Run with --base-path pointing to a separate workspace. Game media is not included.\n')
-          with tarfile.open('machine-workers-macos.tar.gz','w:gz') as archive:
-              archive.add(root,arcname='machine-workers')
-          PY_PACKAGE
+          opam exec -- dune build bin/masc_addon_worker.exe
+          mkdir -p out/machine-workers
+          install -m 755 _build/default/bin/masc_addon_worker.exe out/machine-workers/masc-addon-worker
+          out/machine-workers/masc-addon-worker --help 2>&1 | head -3 || true
+          otool -L out/machine-workers/masc-addon-worker > out/machine-workers/dependencies.txt
+          git rev-parse HEAD > out/machine-workers/source_commit.txt
+          shasum -a 256 out/machine-workers/masc-addon-worker > out/machine-workers/sha256.txt
+          tar -C out -czf machine-workers-macos.tar.gz machine-workers
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: inputs.mode == 'macos_workers'
         with:

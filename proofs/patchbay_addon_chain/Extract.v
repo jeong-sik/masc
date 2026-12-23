@@ -12,6 +12,7 @@ Unset Extraction Optimize.
 Set Extraction Output Directory ".".
 Extraction Language OCaml.
 Extraction "patchbay_addon_chain_laws.ml"
+  claim_of
   outcome_eqb
   outcome_of_worker
   settle

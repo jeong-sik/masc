@@ -11,7 +11,8 @@
     that finds no receipt looks for that record next ([seen]).
 
     The theorems are about the histories in which six things hold:
-    - the action is sent once, when the ledger opens ([act_open], [taken]);
+    - the pass that opens the ledger hands the action to the Lane at most once
+      ([act_open], [taken]);
     - a send the host closes without reading the Lane left no receipt there
       ([Act_not_taken]);
     - the host reads the Lane only after that send returned ([Read_worker]);
@@ -22,8 +23,10 @@
       the Lane.
 
     None of the six follows from the tables: the product has to keep them.
-    The driver sends only when it opens the ledger. The Lane stores the
-    first receipt of a request in one place. A send that got that far is
+    The driver calls the Lane in one place, for the pass that opened the
+    ledger, and its tests hold it to that. Which pass opens the ledger is the
+    ledger's own table ([Passes] at the end of this file). The Lane stores
+    the first receipt of a request in one place. A send that got that far is
     answered as taken or as a failed write, never as refused or as having no
     worker. A refusal that meets a receipt is for another requester or
     input, and that receipt takes an earlier send. This keeps the second.
@@ -570,3 +573,255 @@ Section Joined.
     calls w = 1.
   Proof. split; reflexivity. Qed.
 End Joined.
+
+(** * One event, however often it is handed over
+
+    The engine names a request by the patch, the cable, the subject and the
+    event ([Patchbay_engine.addon_act_request_id]), and the request names its
+    ledger file. A pass that brings a request reads that file and asks
+    [claim_of] ([Patchbay_addon_chain.acquire_dispatch]). The host does both
+    under [ledger_mutex] and holds it until the send returned, so a pass
+    finds the ledger as the one before it left it. No code removes a ledger
+    file.
+
+    A second event with the same name would find the first one's ledger and
+    not be sent. The name is a hash of the four parts with their lengths, and
+    that two events never share one is an assumption about the hash. Nothing
+    below needs it. *)
+Section Passes.
+  Variable D : Type.
+  Variable d_eqb : D -> D -> bool.
+  Variable digest : D.
+  (** [Action] is what a request asks for: the patch, the cable, the add-on,
+      the action, the subject and the input. *)
+  Variables Request Action : Type.
+  Variable same : Request -> Request -> bool.
+  Variable same_action : Action -> Action -> bool.
+
+  Definition file := (Action * world D)%type.
+  Definition files := Request -> option file.
+  Definition none : files := fun _ => None.
+
+  Definition claimed (f : option file) (a : Action) : C.claim file :=
+    C.claim_of (fun held brought => same_action (fst held) (fst brought))
+      f (a, start D).
+
+  (** - [Brought r a]: a pass brings the request [r] for [a].
+      - [Within r m]: a move in the history of [r]. *)
+  Inductive happening :=
+    | Brought (r : Request) (a : Action)
+    | Within (r : Request) (m : move).
+
+  Definition normal_happening (h : happening) : bool :=
+    match h with
+    | Brought _ _ => true
+    | Within _ m => normal m
+    end.
+
+  (** A pass that goes on reads the Lane when the ledger still waits on it.
+      [Read_worker] leaves a ledger with an outcome as it is. *)
+  Definition after (f : option file) (h : happening) : option file :=
+    match h with
+    | Brought _ a =>
+      match claimed f a with
+      | C.Opens => Some (a, start D)
+      | C.Goes_on held =>
+        Some (fst held, step D d_eqb digest (snd held) Read_worker)
+      | C.Names_another => f
+      end
+    | Within _ m =>
+      option_map (fun held => (fst held, step D d_eqb digest (snd held) m)) f
+    end.
+
+  Definition about (h : happening) : Request :=
+    match h with
+    | Brought r _ => r
+    | Within r _ => r
+    end.
+
+  Definition happens (fs : files) (h : happening) : files :=
+    fun r => if same r (about h) then after (fs r) h else fs r.
+
+  Fixpoint all (fs : files) (hs : list happening) : files :=
+    match hs with
+    | [] => fs
+    | h :: rest => all (happens fs h) rest
+    end.
+
+  Definition room (f : option file) : nat :=
+    match f with
+    | None => 1
+    | Some _ => 0
+    end.
+
+  (** How many of the passes send the action of [r]: the ones that open its
+      ledger. The driver sends for such a pass, and its [match] sends for no
+      other. *)
+  Definition sends_now (fs : files) (h : happening) (r : Request) : nat :=
+    match h with
+    | Brought q a =>
+      if same r q
+      then
+        match claimed (fs r) a with
+        | C.Opens => 1
+        | C.Goes_on _ => 0
+        | C.Names_another => 0
+        end
+      else 0
+    | Within _ _ => 0
+    end.
+
+  Fixpoint sends (fs : files) (hs : list happening) (r : Request) : nat :=
+    match hs with
+    | [] => 0
+    | h :: rest => sends_now fs h r + sends (happens fs h) rest r
+    end.
+
+  Lemma a_send_takes_the_room fs h r :
+    sends_now fs h r + room (happens fs h r) <= room (fs r).
+  Proof.
+    unfold sends_now, happens, claimed, C.claim_of.
+    destruct h as [q a | q m]; simpl; destruct (same r q);
+      destruct (fs r) as [[held w] |]; simpl;
+      try destruct (same_action held a); simpl; lia.
+  Qed.
+
+  (** Whatever happens in between, one pass sends the action of a request,
+      and none does when the ledger was there before. *)
+  Theorem a_request_is_sent_by_one_pass : forall hs fs r,
+    sends fs hs r + room (all fs hs r) <= room (fs r).
+  Proof.
+    induction hs as [| h rest IH]; intros fs r; simpl; [lia |].
+    specialize (IH (happens fs h) r).
+    pose proof (a_send_takes_the_room fs h r). lia.
+  Qed.
+
+  Lemma one_more_move : forall ms w m,
+    run D d_eqb digest w (ms ++ [m])
+    = step D d_eqb digest (run D d_eqb digest w ms) m.
+  Proof.
+    induction ms as [| x rest IH]; intros w m; simpl;
+      [reflexivity | apply IH].
+  Qed.
+
+  (** The ledger asks for what the pass that opened it asked for, and its
+      history is one of those above. *)
+  Definition one_history (r : Request) (hs : list happening) (f : option file) :
+      Prop :=
+    match f with
+    | None => True
+    | Some (a, w) =>
+      In (Brought r a) hs /\
+      exists ms,
+        forallb normal ms = true /\ w = run D d_eqb digest (start D) ms
+    end.
+
+  Hypothesis same_exact : forall a b, same a b = true -> a = b.
+
+  Lemma happening_keeps_one_history fs h before r :
+    normal_happening h = true ->
+    one_history r before (fs r) ->
+    one_history r (before ++ [h]) (happens fs h r).
+  Proof.
+    intros N One.
+    assert (Later : forall a, In (Brought r a) before ->
+                              In (Brought r a) (before ++ [h])).
+    { intros a Ha. apply in_or_app. left. exact Ha. }
+    unfold happens. destruct (same r (about h)) eqn:Same.
+    - apply same_exact in Same. subst r.
+      unfold after, claimed, C.claim_of.
+      destruct h as [q a | q m]; simpl in N;
+        cbn [about] in *;
+        destruct (fs q) as [[held w] |]; cbn [option_map fst snd].
+      + destruct One as [Opened [ms [Nms E]]].
+        destruct (same_action held a); split; try (apply Later; exact Opened).
+        * exists (ms ++ [Read_worker]).
+          rewrite forallb_app, Nms, one_more_move, E. split; reflexivity.
+        * exists ms. split; assumption.
+      + split.
+        * apply in_or_app. right. left. reflexivity.
+        * exists []. split; reflexivity.
+      + destruct One as [Opened [ms [Nms E]]].
+        split; [apply Later; exact Opened |].
+        exists (ms ++ [m]). rewrite forallb_app, Nms, one_more_move, E.
+        simpl. rewrite N. split; reflexivity.
+      + exact I.
+    - destruct (fs r) as [[held w] |]; [| exact I].
+      destruct One as [Opened Rest].
+      split; [apply Later; exact Opened | exact Rest].
+  Qed.
+
+  Lemma all_keep_one_history : forall hs fs before r,
+    forallb normal_happening hs = true ->
+    one_history r before (fs r) ->
+    one_history r (before ++ hs) (all fs hs r).
+  Proof.
+    induction hs as [| h rest IH]; intros fs before r N One; simpl.
+    - rewrite app_nil_r. exact One.
+    - simpl in N. apply andb_true_iff in N. destruct N as [Nh Nrest].
+      specialize (IH (happens fs h) (before ++ [h]) r Nrest
+                    (happening_keeps_one_history fs h before r Nh One)).
+      rewrite <- app_assoc in IH. exact IH.
+  Qed.
+
+  (** What the host knows of a request is one history of the kind above, from
+      the pass that opened its ledger on. So every theorem about [run start]
+      holds however often the event was handed over. *)
+  Theorem every_ledger_is_one_history hs r a w :
+    forallb normal_happening hs = true ->
+    all none hs r = Some (a, w) ->
+    In (Brought r a) hs /\
+    exists ms,
+      forallb normal ms = true /\ w = run D d_eqb digest (start D) ms.
+  Proof.
+    intros N F. pose proof (all_keep_one_history hs none [] r N I) as One.
+    rewrite F in One. exact One.
+  Qed.
+
+  Theorem an_event_reaches_the_worker_at_most_once hs r a w :
+    forallb normal_happening hs = true ->
+    all none hs r = Some (a, w) ->
+    calls D w <= 1.
+  Proof.
+    intros N F.
+    destruct (every_ledger_is_one_history hs r a w N F) as [_ [ms [Nms E]]].
+    subst w. apply the_worker_runs_a_request_at_most_once. exact Nms.
+  Qed.
+
+  (** A completion wakes whoever listens to it. However often the event that
+      started the action was handed over, the worker ran once, and some pass
+      asked for what the ledger names. *)
+  Theorem a_completion_of_an_event_ran_once hs r a w x :
+    forallb normal_happening hs = true ->
+    all none hs r = Some (a, w) ->
+    C.recorded (ledger D w) = Some (C.Action_confirmed x) ->
+    x = digest /\ calls D w = 1 /\ In (Brought r a) hs.
+  Proof.
+    intros N F H.
+    destruct (every_ledger_is_one_history hs r a w N F)
+      as [Opened [ms [Nms E]]].
+    subst w.
+    destruct (a_published_completion_ran_once_and_confirmed
+                D d_eqb digest ms x Nms H) as [X [K _]].
+    repeat split; assumption.
+  Qed.
+End Passes.
+
+(** One event is handed over four times: first, while the worker runs, after
+    it confirmed, and after the ledger closed. The first pass sends, the
+    worker runs once, and the ledger closes with its result. A pass that names
+    the same request for another action opens nothing and sends nothing. *)
+Theorem an_event_handed_over_four_times_runs_once :
+  let brought := Brought nat nat 4 7 in
+  let within := Within nat nat 4 in
+  let hs :=
+    [brought; within Lane_takes; within Act_returns;
+     within (Lane_event L.Dispatch_recorded); brought; Brought nat nat 4 8;
+     within (Lane_event (L.Package_answered L.Package_confirmed));
+     brought; within Mark_emitted; brought] in
+  forallb (normal_happening nat nat) hs = true /\
+  sends nat Nat.eqb 9 nat nat Nat.eqb Nat.eqb (none nat nat nat) hs 4 = 1 /\
+  option_map (fun f => (fst f, ledger nat (snd f), calls nat (snd f)))
+    (all nat Nat.eqb 9 nat nat Nat.eqb Nat.eqb (none nat nat nat) hs 4)
+  = Some (7, C.Emitted (C.Action_confirmed 9), 1).
+Proof. repeat split. Qed.

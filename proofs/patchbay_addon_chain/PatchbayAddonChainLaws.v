@@ -4,15 +4,67 @@
     was first sent to. This module is the table of the ledger's steps.
 
     [lib/patchbay_addon/patchbay_addon_chain.ml] calls the extracted table
-    for each step: [settle_from_worker_state], [abort_before_worker],
-    [mark_emitted], [owed_step], and [read_worker] with what
-    [lib/patchbay_addon/patchbay_addon_driver.ml] read from the Lane's store.
+    for each step: [acquire_dispatch], [settle_from_worker_state],
+    [abort_before_worker], [mark_emitted], [owed_step], and [read_worker] with
+    what [lib/patchbay_addon/patchbay_addon_driver.ml] read from the Lane's
+    store.
 
     Design: docs/rfc/RFC-an-add-on-act-runs-at-most-once-and-its-ledger-records-what-the-worker-did.md
     §3.1 gives the two tables, §3.2 the rules. *)
 
 From Stdlib Require Import List Bool Arith Lia.
 Import ListNotations.
+
+(** What a pass does with a request it brings. The source of an event hands it
+    over again until a whole pass went well, and the same event names the same
+    request, so a pass often brings a request that has its ledger already. *)
+Section Claim.
+  (** [A] is a ledger: what it asks for, and how far it got. *)
+  Variable A : Type.
+  (** Both ask for the same: the patch, the cable, the add-on, the action,
+      the subject and the input. *)
+  Variable same_action : A -> A -> bool.
+
+  (** - [Opens]: there is no ledger. The pass writes the one it brings and
+        sends the action.
+      - [Goes_on held]: the ledger is there. The pass sends nothing and does
+        what [held] still owes ([owed_step]).
+      - [Names_another]: the ledger there asks for something else. The pass
+        is refused, sends nothing and opens nothing. The host still moves the
+        ledger it found on, for the action that ledger names. *)
+  Inductive claim :=
+    | Opens
+    | Goes_on (held : A)
+    | Names_another.
+
+  Definition claim_of (ledger : option A) (brought : A) : claim :=
+    match ledger with
+    | None => Opens
+    | Some held =>
+      if same_action held brought then Goes_on held else Names_another
+    end.
+
+  Theorem only_a_request_without_a_ledger_is_sent ledger brought :
+    claim_of ledger brought = Opens <-> ledger = None.
+  Proof.
+    unfold claim_of. destruct ledger as [held |];
+      [destruct (same_action held brought) |];
+      split; intros H; try reflexivity; discriminate H.
+  Qed.
+
+  Theorem a_pass_goes_on_with_the_ledger_it_found ledger brought held :
+    claim_of ledger brought = Goes_on held ->
+    ledger = Some held /\ same_action held brought = true.
+  Proof.
+    unfold claim_of. destruct ledger as [found |]; [| intros H; discriminate H].
+    destruct (same_action found brought) eqn:Same; intros H; [| discriminate H].
+    injection H as E. subst found. split; [reflexivity | exact Same].
+  Qed.
+End Claim.
+Arguments Opens {A}.
+Arguments Goes_on {A} _.
+Arguments Names_another {A}.
+Arguments claim_of {A} _ _ _.
 
 Section Ledger.
   (** [D] names a confirmed result: its revision digest. [R] says why a

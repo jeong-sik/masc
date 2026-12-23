@@ -191,14 +191,12 @@ let dispatch ~masc_dir ~now ~lane (req : request) =
         ~input_revision_digest:req.input_revision_digest
     in
     (match admission with
-     | AC.Admit_prepare receipt ->
+     | AC.Opened receipt ->
        let* sent = send ~masc_dir ~now ~lane req receipt in
        (match sent with
         | Reached progress -> Ok (Dispatched progress)
         | Worker_left -> Ok (Not_dispatched No_live_instance))
-     | AC.Already_in_flight receipt
-     | AC.Pending_terminal_settlement receipt
-     | AC.Skip_already_emitted receipt ->
+     | AC.Held receipt ->
        let* progress = advance ~masc_dir ~now ~lane receipt in
        Ok (Continued progress))
 

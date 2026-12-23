@@ -769,11 +769,15 @@ let read_receipt ~masc_dir ~request_id =
            r.request_id)
     else Ok (Some r)
 
+(* The laws Rocq extracts from proofs/patchbay_addon_chain decide whether a
+   request opens its receipt, pick a receipt's next phase, and name what an
+   open receipt owes. A function below reads the receipt, asks the laws, and
+   writes the phase they answer. *)
+module Laws = Patchbay_addon_chain_laws
+
 type dispatch_admission =
-  | Admit_prepare of chain_receipt
-  | Already_in_flight of chain_receipt
-  | Pending_terminal_settlement of chain_receipt
-  | Skip_already_emitted of chain_receipt
+  | Opened of chain_receipt
+  | Held of chain_receipt
 
 (* What one request_id names, apart from the worker it was first sent to. *)
 let same_dispatch (a : chain_receipt) (b : chain_receipt) =
@@ -811,26 +815,20 @@ let acquire_dispatch
       ~input_revision_digest
       ~phase:Preparing_dispatch
   in
-  let* existing_opt = read_receipt ~masc_dir ~request_id in
-  match existing_opt with
-  | None ->
+  let* stored = read_receipt ~masc_dir ~request_id in
+  match Laws.claim_of same_dispatch stored proposed with
+  | Laws.Opens ->
     let* () = write_receipt_atomic ~masc_dir proposed in
-    Ok (Admit_prepare proposed)
-  | Some (existing : chain_receipt) ->
-    if not (same_dispatch existing proposed)
-    then
-      Error
-        (Printf.sprintf
-           "addon chain receipt identity mismatch for %s"
-           request_id)
-    else
-      (* The stored receipt keeps the instance it was first fixed to, whatever
-         instance this call names. *)
-      (match existing.phase with
-       | Preparing_dispatch | Dispatched_to_worker ->
-         Ok (Already_in_flight existing)
-       | Settled_pending_emit _ -> Ok (Pending_terminal_settlement existing)
-       | Emitted _ -> Ok (Skip_already_emitted existing))
+    Ok (Opened proposed)
+  | Laws.Goes_on held ->
+    (* [held] keeps the instance it was first fixed to, whatever instance this
+       call names. *)
+    Ok (Held held)
+  | Laws.Names_another ->
+    Error
+      (Printf.sprintf
+         "addon chain receipt identity mismatch for %s"
+         request_id)
 
 let require_existing_receipt ~masc_dir ~request_id =
   let* existing_opt = read_receipt ~masc_dir ~request_id in
@@ -849,11 +847,6 @@ let require_recorded_instance (r : chain_receipt) ~instance_id =
          r.request_id
          r.instance_id
          instance_id)
-
-(* The laws Rocq extracts from proofs/patchbay_addon_chain pick a receipt's
-   next phase and what an open receipt owes. A function below that moves a
-   receipt reads it, asks the laws, and writes the phase they answer. *)
-module Laws = Patchbay_addon_chain_laws
 
 (* The laws compare a confirmed outcome by its digest and an aborted one by
    its reason. They keep no clock. *)

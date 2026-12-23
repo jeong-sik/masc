@@ -170,7 +170,9 @@ let acquire_receipt
     ~request_id
     ?(cable_id = "c-verify")
     ?(instance_id = "inst-a")
+    ?(action_id = "verify")
     ?(subject_key = "task-7")
+    ?(input_revision_digest = "rev-1")
     ()
   =
   AC.acquire_dispatch
@@ -181,16 +183,14 @@ let acquire_receipt
     ~run_id:"run-1"
     ~installation_id:"judge"
     ~instance_id
-    ~action_id:"verify"
+    ~action_id
     ~subject_key
-    ~input_revision_digest:"rev-1"
+    ~input_revision_digest
 
 let admit label admission =
   match expect_ok label admission with
-  | AC.Admit_prepare r -> r
-  | AC.Already_in_flight _
-  | AC.Pending_terminal_settlement _
-  | AC.Skip_already_emitted _ -> Alcotest.failf "%s: expected Admit_prepare" label
+  | AC.Opened r -> r
+  | AC.Held _ -> Alcotest.failf "%s: expected Opened" label
 
 let assoc_fields label (json : Yojson.Safe.t) =
   match json with
@@ -598,7 +598,7 @@ let test_chain_receipt_lifecycle_and_recovery () =
     Alcotest.(check bool) "saw Poll_worker_status" true !saw_poll;
     Alcotest.(check bool) "saw Reemit_action_completed" true !saw_reemit;
     Alcotest.(check bool) "saw Finalize_aborted" true !saw_abort;
-    (* Mark confirmed & aborted emitted -> Skip_already_emitted *)
+    (* Mark confirmed & aborted emitted: the same request finds its closed receipt *)
     ignore (expect_ok "emit conf" (AC.mark_emitted ~masc_dir ~request_id:r_conf.AC.request_id));
     ignore (expect_ok "emit abort" (AC.mark_emitted ~masc_dir ~request_id:r_abort.AC.request_id));
     (match
@@ -612,11 +612,14 @@ let test_chain_receipt_lifecycle_and_recovery () =
             ~subject_key:"t3"
             ())
      with
-     | AC.Skip_already_emitted _ -> ()
-     | AC.Admit_prepare _
-     | AC.Already_in_flight _
-     | AC.Pending_terminal_settlement _ ->
-       Alcotest.fail "expected Skip_already_emitted");
+     | AC.Held { AC.phase = AC.Emitted _; _ } -> ()
+     | AC.Held
+         { AC.phase =
+             ( AC.Preparing_dispatch | AC.Dispatched_to_worker
+             | AC.Settled_pending_emit _ )
+         ; _
+         }
+     | AC.Opened _ -> Alcotest.fail "expected the closed receipt");
     (* Crash-window reconciliation: Preparing_dispatch discovers Outcome_unknown -> non-retry abort *)
     (match
        expect_ok
@@ -637,6 +640,29 @@ let test_chain_receipt_lifecycle_and_recovery () =
             (AC.Settled_pending_emit
                { outcome = AC.Action_aborted { reason = "outcome_unknown:reply lost" }; settled_at = test_now }))
      | AC.Still_in_progress _ -> Alcotest.fail "expected Settled_ready"))
+
+(* One request id names one action on one input. The operator can point a
+   cable at another action while its event is still to be handed over again. *)
+let test_a_request_for_another_action_is_refused () =
+  with_temp_masc_dir (fun masc_dir ->
+    let request_id = request_id_of_char '9' in
+    let opened = admit "acquire" (acquire_receipt ~masc_dir ~request_id ()) in
+    let refused label admission =
+      ignore (expect_error label admission);
+      match expect_ok label (AC.read_receipt ~masc_dir ~request_id) with
+      | Some stored ->
+        Alcotest.(check bool)
+          (label ^ ": the receipt is as it was")
+          true
+          (AC.equal_chain_receipt opened stored)
+      | None -> Alcotest.failf "%s: receipt missing" label
+    in
+    refused
+      "another action"
+      (acquire_receipt ~masc_dir ~request_id ~action_id:"publish" ());
+    refused
+      "another input"
+      (acquire_receipt ~masc_dir ~request_id ~input_revision_digest:"rev-2" ()))
 
 (* The server stops after [Act] left for the worker and before the ledger
    recorded the answer. The receipt must still name the instance it was sent
@@ -688,11 +714,13 @@ let test_interrupted_dispatch_keeps_its_instance () =
          "reacquire with a newer instance"
          (acquire_receipt ~masc_dir ~request_id:req_held ~instance_id:"inst-new" ())
      with
-     | AC.Already_in_flight (existing : AC.chain_receipt) ->
-       Alcotest.(check string) "instance not replaced" "inst-old" existing.AC.instance_id
-     | AC.Admit_prepare _
-     | AC.Pending_terminal_settlement _
-     | AC.Skip_already_emitted _ -> Alcotest.fail "expected Already_in_flight");
+     | AC.Held (existing : AC.chain_receipt) ->
+       Alcotest.(check string) "instance not replaced" "inst-old" existing.AC.instance_id;
+       Alcotest.(check bool)
+         "the receipt still waits for its worker"
+         true
+         (AC.equal_chain_phase existing.AC.phase AC.Preparing_dispatch)
+     | AC.Opened _ -> Alcotest.fail "expected the receipt already there");
     let confirmed =
       AC.Worker_confirmed
         { result_json = `Assoc [ ("ok", `Bool true) ]
@@ -1264,6 +1292,10 @@ let () =
             "4-phase FSM, illegal transitions, orphan skip, and crash recovery"
             `Quick
             test_chain_receipt_lifecycle_and_recovery
+        ; Alcotest.test_case
+            "a request id that names another action or input is refused"
+            `Quick
+            test_a_request_for_another_action_is_refused
         ; Alcotest.test_case
             "a dispatch interrupted before its record keeps the instance it was sent to"
             `Quick

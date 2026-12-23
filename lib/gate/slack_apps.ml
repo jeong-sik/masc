@@ -662,17 +662,6 @@ let keeper_app_problems () = problems_of_table (Atomic.get table)
 
 let workspace_id_for ~keeper_name = (entry_in (Atomic.get table).apps keeper_name).workspace_id
 
-let open_workspace_ids () =
-  let current = Atomic.get table in
-  Name_map.fold
-    (fun keeper_name slot ids ->
-       match slot with
-       | With_app { state = Slack_app.Open _; _ } -> (entry_in current.apps keeper_name).workspace_id :: ids
-       | With_app { state = Slack_app.Verifying | Slack_app.Closed _; _ } | Without_app _ -> ids)
-    current.keepers []
-  |> List.filter_map Fun.id
-  |> List.sort_uniq String.compare
-
 (* A Keeper app's entry follows its connection: a failed connection closes
    it, and an open app is [connected] only while the socket is. [Closed] is
    never overwritten. *)

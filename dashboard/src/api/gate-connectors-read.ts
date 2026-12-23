@@ -36,7 +36,6 @@ import {
 import type { ApiError } from '../core/transport'
 import { err, ok, type Result } from '../lib/result'
 import { decodeChannelConnection } from './schemas/gate-connectors'
-import type { GateConnectorNameMapping } from './schemas/gate-connector-names'
 import type {
   ConnectorConfigState,
   ConnectorCredentialSource,
@@ -167,6 +166,11 @@ export const gateConnectorNamesReadQuery = graphql`
 `
 
 export type GateConnectorNameScopeWire = 'channel' | 'server' | 'person'
+
+export interface GateConnectorNameMapping {
+  readonly id: string
+  readonly name: string
+}
 
 export interface GateConnectorNamesPage {
   readonly mappings: readonly GateConnectorNameMapping[]

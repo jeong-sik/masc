@@ -6,7 +6,7 @@
  * - Unified Plug-in sub-sections (keeps DOM < 600):
  *   1. Tools Catalog (GraphQL Query.dashboardTools via Relay)
  *   2. Skills (catalog via GraphQL Query.skills; SKILL.md viewer/editor via /api/v1/skills/editor/*)
- *   3. Gate Connectors bind/unbind (/api/v1/gate/connectors*)
+ *   3. Gate Connectors bind/unbind (/api/v1/gate/connector/*)
  *   4. Keeper OAuth Tools attach/switch/refresh/disconnect (/api/v1/keepers/oauth/*)
  *   5. MCP Clients (GraphQL Query.mcpClients via Relay)
  */

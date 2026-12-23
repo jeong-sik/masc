@@ -241,9 +241,6 @@ val keeper_app_problems : unit -> string list
 val workspace_id_for : keeper_name:string -> string option
 (** The workspace of the Keeper's own app. *)
 
-val open_workspace_ids : unit -> string list
-(** The workspaces of every open Keeper app, sorted, without repeats. *)
-
 val closed_by_other : keeper_name:string -> Slack_app.identity_rejection option
 (** [Some reason] when another app's [hello] closed this Keeper app. The
     socket loop asks before each input it takes (RFC §3.3 step 6). *)

@@ -7,8 +7,8 @@ import { mapRelayOwnership } from '../keepers/keepers-api'
 import {
   fetchGateConnectorNamesPageGql,
   fetchGateConnectorsGql,
+  type GateConnectorNameMapping,
 } from '../../api/gate-connectors-read'
-import type { GateConnectorNameMapping } from '../../api/schemas/gate-connector-names'
 import type { GateConnectorRow } from '../../api/schemas/gate-connectors'
 import {
   authSession,

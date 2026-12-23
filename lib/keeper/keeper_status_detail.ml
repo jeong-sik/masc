@@ -278,13 +278,6 @@ let resolve_status_target_config ~(config : Workspace.config) ~(agent_name : str
     in
     loop candidates
 
-let kata_name_observation_config ~config ~keeper_name ~timeout_sec =
-  let open Result.Syntax in
-  let* _, meta = resolve_status_target_config ~config ~agent_name:"gate:connector"
-      ["name", `String keeper_name] in
-  Ok (Keeper_sandbox_control.kata_name_observation_json ~config ~meta ~timeout_sec)
-;;
-
 let chat_operation_status_to_json ~base_path ~keeper_name =
   match Keeper_owner_registry.operation_projection ~base_path ~keeper_name with
   | Error error ->

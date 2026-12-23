@@ -8,14 +8,12 @@
   channel_gate
   channel_gate_binding_store
   channel_gate_connector
-  channel_gate_connector_capability
   channel_gate_discord_binding
   channel_gate_discord_guild_registry
   channel_gate_discord_state
   channel_gate_imessage_state
   channel_gate_slack_state
   channel_gate_telegram_state
-  channel_gate_metrics
   connector_choice
   connector_markdown
   connector_ingress_lane

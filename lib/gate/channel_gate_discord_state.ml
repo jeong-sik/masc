@@ -1,4 +1,3 @@
-module U = Yojson.Safe.Util
 module Store = Channel_gate_binding_store
 module Discord_binding = Channel_gate_discord_binding
 module Guild_registry = Channel_gate_discord_guild_registry
@@ -254,10 +253,9 @@ let record_directory_refresh_finished ~server_count ~channel_count ~person_count
     };
   Gate_connector_announce.changed ~connector_id
 
-(* One reading of the connector, rendered by [status_json] and
-   [connector_json] alike so the two views cannot disagree. Values computed
-   from other fields ([connected] from [gateway_state], [pid] from
-   [available]) are computed at render time, not stored beside their source. *)
+(* One reading of the connector. Values computed from other fields
+   ([connected] from [gateway_state], [pid] from [available]) are computed at
+   render time, not stored beside their source. *)
 type status = {
   available : bool;
   error : string;
@@ -473,7 +471,6 @@ let snapshot_of_status (status : status) : Channel_gate_connector.snapshot =
       ; "gate_health_checked_at", `String (gate_health_checked_at status)
       ; "pid", `Int (pid status)
       ]
-  ; descriptor_details = [ "capabilities", Channel_gate_connector_capability.all_json ]
   }
 
 let read ?(audit_limit = 10) () =
@@ -485,11 +482,6 @@ let snapshot () = fst (read ())
 let status_json () =
   let snapshot, rows = read () in
   Channel_gate_connector.snapshot_status_json ~channel ~rows snapshot
-
-let connector_json () =
-  let snapshot, rows = read () in
-  Channel_gate_connector.snapshot_connector_json ~connector_id ~display_name ~channel ~rows
-    snapshot
 
 let bind_target ~target ~keeper_name ~stance ~actor_name =
   Discord_binding.bind binding_store ~target ~keeper_name ~stance ~actor_name

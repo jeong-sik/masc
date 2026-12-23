@@ -107,12 +107,10 @@ let read ?(audit_limit = 10) () : Channel_gate_connector.snapshot * Channel_gate
   ; imessage_config = None
   ; runtime = Channel_gate_connector.Polling config_state
   ; details =
-      [ "capabilities", Channel_gate_connector_capability.all_json
-      ; "status_source", `String "in_process_gateway"
+      [ "status_source", `String "in_process_gateway"
       ; "bot_user_id", bot_user_id
       ; "next_offset", next_offset
       ]
-  ; descriptor_details = []
   }
   , { binding_read
     ; target_rows = Channel_gate_connector.Channel_rows
@@ -126,11 +124,6 @@ let snapshot () = fst (read ())
 let status_json () =
   let snapshot, rows = read () in
   Channel_gate_connector.snapshot_status_json ~channel ~rows snapshot
-
-let connector_json () =
-  let snapshot, rows = read () in
-  Channel_gate_connector.snapshot_connector_json ~connector_id ~display_name ~channel ~rows
-    snapshot
 
 let resolve_keeper_for_channel_result ~channel_id =
   Result.map (fun bindings -> Option.map (fun (binding:Store.binding) -> binding.keeper_name)

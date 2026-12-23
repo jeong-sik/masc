@@ -2758,8 +2758,6 @@
 (include stanzas/test_channel_gate_slack_state.inc)
 (include stanzas/test_keeper_slack_channel_names.inc)
 
-(include stanzas/test_channel_gate_metrics.inc)
-
 (include stanzas/test_channel_gate_discord_state_in_process.inc)
 (include stanzas/test_discord_directory_failure.inc)
 (include stanzas/test_sandbox_image_recipe.inc)

@@ -3244,7 +3244,7 @@ let plan_exact_output_commit ~config_path ~runtimes ~turned_off_ids ~lanes =
 let exact_output_registry_application_to_string = function
   | Exact_output_registry_replaced -> "replaced; targets are the runtime bindings"
   | Exact_output_registry_unpublished ->
-    "unpublished; exact lanes stay unavailable until a restart publishes one"
+    "unpublished; exact lanes stay unavailable in this process"
   | Exact_output_registry_kept { reason } ->
     "kept as published; neither this text nor the file it replaced rebuilds it, \
      so the file on disk publishes no registry at the next boot: "
@@ -3305,8 +3305,8 @@ let report_exact_output_commit ~path ~runtimes ~turned_off_ids application =
   | Exact_output_registry_replaced ->
     report_published_after_commit ~path ~runtimes ~turned_off_ids
   | Exact_output_registry_unpublished ->
-    (* Boot already warned that no registry is published; a commit does not
-       change that, and processes that never publish one (the TUI) commit too. *)
+    (* A server that cannot build one has said why, and processes that never
+       publish one (the TUI) commit too. *)
     Log.Misc.info
       "exact_output: %s committed; registry %s"
       path
@@ -3382,6 +3382,12 @@ let record_exact_output_commit ~path ~runtimes ~turned_off_ids ~previous_view (r
       (exact_output_registry_application_to_string application);
   receipt
 ;;
+
+(* Publishes the registry from the runtimes a commit loaded, while none is
+   published. Only a server has one to publish. *)
+let first_registry_publisher : (unit -> bool) Atomic.t = Atomic.make (fun () -> false)
+
+let install_first_registry_publisher publish = Atomic.set first_registry_publisher publish
 
 let config_commit_observer : (runtime_config_path:string -> unit) Atomic.t =
   Atomic.make (fun ~runtime_config_path:_ -> ())
@@ -3464,10 +3470,15 @@ let commit_config_text_locked_attempt
   let* () = check_catalog () in
   match plan with
   | Commit_without_registry ->
-    let exact_output_registry = Exact_output_registry_unpublished in
+    let publish () =
+      publish_runtimes ();
+      if (Atomic.get first_registry_publisher) ()
+      then Exact_output_registry_replaced
+      else Exact_output_registry_unpublished
+    in
     (match replace_file path content with
      | Ok () ->
-       publish_runtimes ();
+       let exact_output_registry = publish () in
        Ok
          (committed
             (committed_receipt ~observation ~durability:Durable ~exact_output_registry ~content))
@@ -3477,11 +3488,11 @@ let commit_config_text_locked_attempt
           runtime_config_atomic_failure
             ~replacement_visible:false
             ~observation
-            ~exact_output_registry
+            ~exact_output_registry:Exact_output_registry_unpublished
             ~content
             failure
         | Fs_compat.After_rename ->
-          publish_runtimes ();
+          let exact_output_registry = publish () in
           runtime_config_atomic_failure
             ~replacement_visible:true
             ~observation
@@ -3717,7 +3728,7 @@ let preview_config_text ?runtime_config_path content =
         { application = (Exact_output_registry_kept _ | Exact_output_registry_unpublished) as application
         ; _
         } -> unapplied_exact_lanes ~lanes application
-    | Commit_without_registry -> unapplied_exact_lanes ~lanes Exact_output_registry_unpublished
+    | Commit_without_registry -> []
   in
   Ok warnings
 ;;

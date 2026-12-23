@@ -1017,7 +1017,7 @@ status: reference
   누락·중복·모순이 있으면 판정은 `null`이다. `unknown`은 작성기가 직접 기록한 판정이다.
 
   명단에서 `operatorDisposition`과 `operatorDispositionReason`은 현재 조치다.
-  레지스트리가 효과 검토, 설정 복구, 공식 클라이언트 복구를 요청하면 그 조치가 우선한다.
+  레지스트리에 아직 해결하지 않은 효과 검토나 설정 문제가 있으면 해당 조치를 표시한다.
   `KeeperRosterReady.receiptDisposition { kind reason }`은 `runtimeLaneObservationJson`과
   같은 영수증에서 읽은 판정이다. REST와 도구의 상세 명단은 `receipt_disposition`에
   같은 쌍을 소문자로 담는다. 직전 요청의 제공자 오류를 그릴 때는 이 판정을 사용한다.

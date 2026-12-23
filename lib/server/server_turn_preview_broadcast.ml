@@ -3,7 +3,7 @@
 let post_interval_s = 0.25
 
 let observation ~base_path ~keeper_name =
-  let ( let* ) = Option.bind in
+  let open Option.Syntax in
   let* owner =
     Result.to_option (Keeper_owner_registry.get ~base_path ~keeper_name)
   in

@@ -11,7 +11,7 @@ module Read = R.Read
 module Read_result = R.Read_result
 module Request = R.Request
 
-let ( let* ) = Result.bind
+open Result.Syntax
 let message error = R.Errors.message error
 
 let ok what = function

@@ -3,7 +3,7 @@ module State = Trpg_state
 module Event = Trpg_event
 module Tally = Trpg_tally
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 type error = Addon_records.Log.error
 

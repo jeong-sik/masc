@@ -558,7 +558,7 @@ type request_cache_fields =
   }
 
 let request_cache_fields_of_json (json : Yojson.Safe.t) =
-  let ( let* ) = Result.bind in
+  let open Result.Syntax in
   match json with
   | `Assoc fields ->
     let invalid name expected =

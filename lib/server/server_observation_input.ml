@@ -43,7 +43,7 @@ type t =
       mention_delivery : Masc_domain.message_mention_delivery;
     }
 
-let ( let* ) = Option.bind
+open Option.Syntax
 let field fields name = List.assoc_opt name fields
 let text fields name = match field fields name with
   | Some (`String value) when not (String.equal (String.trim value) "") -> Some value

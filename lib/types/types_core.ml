@@ -256,7 +256,7 @@ module Flaw_rejection = struct
          ]
          when not (String.equal (String.trim verification_id) ""
                    || String.equal (String.trim rejected_at) "") ->
-         let ( let* ) = Result.bind in
+         let open Result.Syntax in
          let* authority = completion_authority_of_yojson authority in
          let* flaws = Rejection_flaws.of_yojson flaws in
          let* progress = progress_of_yojson progress in
@@ -1276,7 +1276,7 @@ let stored_task_of_yojson json =
 
 let backlog_of_yojson = function
   | `Assoc fields ->
-    let ( let* ) = Result.bind in
+    let open Result.Syntax in
     let entries, fields = List.partition (fun (name, _) -> String.equal name "patchbay_task_inputs") fields in
     let* patchbay_task_inputs = match entries with
       | [] -> Ok Patchbay_task_input.empty

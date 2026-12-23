@@ -346,7 +346,7 @@ let parse_binding_row ~(path : string) ~(table_key : string option) (provider_id
   let include_base_result =
     typed_find "a boolean" path tbl "include-base" Otoml.get_boolean
   in
-  let ( let* ) = Result.bind in
+  let open Result.Syntax in
   let* () =
     match
       unknown_binding_keys
@@ -557,7 +557,7 @@ let parse_model_set_entry ~(path : string) = function
                (Printf.sprintf "unknown model set entry key %S; expected model and efforts" k))
         entries
     in
-    let ( let* ) = Result.bind in
+    let open Result.Syntax in
     let* () = if unknown = [] then Ok () else Error unknown in
     let* stem =
       match typed_find "a string" path entry_tbl "model" Otoml.get_string with
@@ -654,7 +654,7 @@ let parse_bindings ~(declared_models : string list) (toml : Otoml.t)
         (not (is_reserved name)) && is_toml_table value && List.mem name declared)
       top_entries
   in
-  let ( let* ) = Result.bind in
+  let open Result.Syntax in
   let* sets = parse_model_sets ~declared_models toml in
   let* explicit =
     Result.map List.concat

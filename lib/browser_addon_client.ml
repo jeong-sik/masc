@@ -129,7 +129,7 @@ let transfer_download t ~id ~actor ~route ~verb ~publish =
     | W.Service_refusal {message;_} -> Error message
     | Snapshot_result _|Download_reply _|Poll_result _|Issue_result _ ->
         Error "unexpected download settlement receipt" in
-  let ( let* )=Result.bind in
+  let open Result.Syntax in
   let released=ref None in
   let release ()=Eio.Cancel.protect (fun () ->
     released:=Some (let* reply=call ~settlement:true (W.Download_release {id;actor;route;verb}) in receipt reply)) in

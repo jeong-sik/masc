@@ -152,7 +152,7 @@ let window path ~from ~previous_row_wanted =
 let first_window path = window path ~from:0 ~previous_row_wanted:No_previous_row
 
 let read_tail_from path first =
-  let ( let* ) = Result.bind in
+  let open Result.Syntax in
   match first with
   | Fs_compat.Private_jsonl_window.Window_missing -> Ok (Nothing_written, None)
   | Window_present { rows_end = 0; _ } -> Ok (Nothing_written, None)
@@ -272,7 +272,7 @@ type reader =
   }
 
 let read_for_scan path =
-  let ( let* ) = Result.bind in
+  let open Result.Syntax in
   let* first = first_window path in
   match first with
   | Window_missing -> Ok None
@@ -299,7 +299,7 @@ let confirm_row reader ~at ~past ~matches =
 (* The first window names both the log and its last complete byte.
    The tail walk validates that identity before consulting prior rows. *)
 let identified path ~empty ~written =
-  let ( let* ) = Result.bind in
+  let open Result.Syntax in
   let* first = first_window path in
   let* tail, _ = read_tail_from path first in
   match tail with

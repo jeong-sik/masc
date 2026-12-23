@@ -1,4 +1,4 @@
-let ( let* ) = Result.bind
+open Result.Syntax
 
 (* A footer date [Mm.w.d]: weekday [d] (0 is Sunday) of week [w] of month
    [m], week 5 being the last. The [Jn] and [n] forms are refused: no zone

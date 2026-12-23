@@ -4,7 +4,7 @@ open Authz_types
 module Conversation_id = Authz_types.Conversation_id
 module Turn_id = Authz_id.Make ()
 
-let ( let* ) = Result.bind
+open Result.Syntax
 let ( let$ ) = Option.bind
 
 type root = string

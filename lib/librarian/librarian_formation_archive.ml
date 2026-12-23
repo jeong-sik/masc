@@ -6,7 +6,7 @@ type segment =
   ; rows : Row.t list
   }
 
-let ( let* ) = Result.bind
+open Result.Syntax
 let segment_dir_suffix = ".formation"
 let directory_suffix = Librarian_log_store.suffix ^ segment_dir_suffix
 

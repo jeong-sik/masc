@@ -88,7 +88,7 @@ let refusal_of_answer json =
   | Some false, (None | Some _) -> Other "ok=false without a valid error code"
   | (Some true | None), _ -> Other "missing Slack refusal"
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 let parse_web_response ~status ~body =
   if status < 200 || status >= 300 then Error (Http_status { code = status; body })

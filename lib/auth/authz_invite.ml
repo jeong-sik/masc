@@ -4,7 +4,7 @@ open Authz_types
 open Authz_records
 module E = Authz_invite_event
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 type issued =
   { invite_id : Invite_id.t

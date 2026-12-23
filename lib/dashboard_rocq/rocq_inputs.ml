@@ -3,7 +3,7 @@ module Hash = Agent_core_sha256
 
 type failure = Unreadable | Inventory | Changed
 
-let ( let* ) = Result.bind
+open Result.Syntax
 let registry_path = Rocq_registry.registry_path
 
 let read ~root ~limit path =

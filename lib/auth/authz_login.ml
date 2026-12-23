@@ -4,7 +4,7 @@ open Authz_types
 open Authz_records
 module Principals = Authz_principal_state
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 type outcome =
   | Signed_in of User_id.t

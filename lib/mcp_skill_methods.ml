@@ -5,7 +5,7 @@
 module SS = Skill_catalog_snapshot
 module Svc = Skill_catalog_snapshot_service
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 type method_ =
   | List

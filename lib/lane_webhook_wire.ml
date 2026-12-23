@@ -2,7 +2,7 @@ module Binding = Lane_webhook_binding
 module Config = Lane_webhook_config
 module Sha256 = Digestif.SHA256
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 type delivery = Named of string | Unnamed
 type context =

@@ -10,7 +10,7 @@
 
     @since 0.45.0 *)
 
-open Result_syntax
+open Result.Syntax
 
 let is_success_status status = status >= 200 && status < 300
 

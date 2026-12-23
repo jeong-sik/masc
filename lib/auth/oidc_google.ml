@@ -1,6 +1,6 @@
 (* See the interface. *)
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 (* The two values of [iss] that Google documents for its ID tokens. *)
 let issuers = [ "https://accounts.google.com"; "accounts.google.com" ]

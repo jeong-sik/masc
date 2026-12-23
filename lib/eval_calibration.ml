@@ -249,7 +249,7 @@ let record_human_label
    [None]. A row neither writer produces is an [Error] naming the first key
    that does not fit. *)
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 let field fields name =
   match List.filter (fun (key, _) -> String.equal key name) fields with

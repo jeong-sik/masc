@@ -1,6 +1,6 @@
 (* See the interface. *)
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 (* 128 random bits in hex. An id is never used again (design 4.1):
    [Authz_service_credential.issue] draws again, or refuses an id that the

@@ -13,7 +13,7 @@ let request_fingerprint (input : Yojson.Safe.t) =
   Agent_core_sha256.(digest_string canonical_json |> to_hex)
 ;;
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 (* Store canonicalization normalizes JSON numbers. Keep the queue's exact
    scalar encoding inside one checked text value instead of changing its hash. *)

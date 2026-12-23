@@ -5,9 +5,6 @@
     take. A field nobody named, a field named twice and a value of another
     JSON kind are all errors: a stored shape is read whole or not at all. *)
 
-val ( let* ) : ('a, 'e) result -> ('a -> ('b, 'e) result) -> ('b, 'e) result
-val ( let+ ) : ('a, 'e) result -> ('a -> 'b) -> ('b, 'e) result
-
 val json_kind : Yojson.Safe.t -> string
 (** The JSON kind's name, for an error message. *)
 

@@ -7,7 +7,7 @@ type error =
   | Key_unreadable of Runtime_api_key_file.unreadable
   | Not_made of Runtime_person_template.error
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 let error_to_string = function
   | Key_missing -> Runtime_api_key_file.read_error_to_string Runtime_api_key_file.Key_missing

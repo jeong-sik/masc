@@ -129,7 +129,7 @@ type prepared_link_ambiguity =
   }
 
 let link_ambiguity_of_yojson json =
-  let ( let* ) = Result.bind in
+  let open Result.Syntax in
   let one_member name fields =
     match List.filter_map (fun (key, value) -> if String.equal key name then Some value else None) fields with
     | [value] -> Ok value
@@ -389,7 +389,7 @@ let highest_linked_number_r config =
 ;;
 
 let task_goals_authoritative_r config ~task_id =
-  let ( let* ) = Result.bind in
+  let open Result.Syntax in
   let* registry = read_authoritative_link_registry config in
   match registry with
   | None -> Ok []
@@ -404,7 +404,7 @@ let task_goals_authoritative_r config ~task_id =
 ;;
 
 let task_membership_for_goal_r config ~goal_id =
-  let ( let* ) = Result.bind in
+  let open Result.Syntax in
   let* registry = read_authoritative_link_registry config in
   match registry with
   | None -> Ok ([], [])

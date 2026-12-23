@@ -68,7 +68,7 @@ let string_member key fields =
   | Some _ -> Error (Printf.sprintf "%s is not a string" key)
   | None -> Error (Printf.sprintf "%s is missing" key)
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 let of_value text =
   match Yojson.Safe.from_string text with

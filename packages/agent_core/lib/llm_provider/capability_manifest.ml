@@ -91,13 +91,6 @@ type t = entry list
 
 let entries (manifest : t) = manifest
 
-(* Local result-syntax bindings so this file can use [let*] / [let+]
-   without depending on [agent_core.base] (which would create a circular
-   library dependency). *)
-module Result_syntax = struct
-  let ( let* ) = Result.bind
-end
-
 (* ── JSON parsing helpers ───────────────────────────────── *)
 
 let json_kind = function
@@ -174,7 +167,7 @@ let member_string_list key json =
    or a repeated id is a malformed declaration rather than something to trim
    or deduplicate silently. *)
 let exact_non_empty_string_list key json =
-  let open Result_syntax in
+  let open Result.Syntax in
   let* values = member_string_list key json in
   match values with
   | None -> Ok None
@@ -200,7 +193,7 @@ let exact_non_empty_string_list key json =
 ;;
 
 let canonical_choice key ~allowed json =
-  let open Result_syntax in
+  let open Result.Syntax in
   let* value = member_string_closed key json in
   match value with
   | None -> Ok None
@@ -218,7 +211,7 @@ let canonical_choice key ~allowed json =
 ;;
 
 let canonical_string_list key ~allowed json =
-  let open Result_syntax in
+  let open Result.Syntax in
   let* values = member_string_list key json in
   match values with
   | None -> Ok None
@@ -242,7 +235,7 @@ let canonical_string_list key ~allowed json =
 ;;
 
 let canonical_sampling_parameters key json =
-  let open Result_syntax in
+  let open Result.Syntax in
   let* values = member_string_list key json in
   match values with
   | None -> Ok None
@@ -270,7 +263,7 @@ let canonical_sampling_parameters key json =
 ;;
 
 let canonical_reasoning_streaming_format key json =
-  let open Result_syntax in
+  let open Result.Syntax in
   let* value = member_string_closed key json in
   match value with
   | None -> Ok None
@@ -288,7 +281,7 @@ let canonical_reasoning_streaming_format key json =
 ;;
 
 let canonical_anthropic_thinking_control key json =
-  let open Result_syntax in
+  let open Result.Syntax in
   let* value = member_string_closed key json in
   match value with
   | None -> Ok None
@@ -404,7 +397,7 @@ let validate_closed_object ~scope ~known = function
 ;;
 
 let parse_entry json =
-  let open Result_syntax in
+  let open Result.Syntax in
   let* () = validate_closed_object ~scope:"entry" ~known:known_entry_keys json in
   let* model_id =
     match member_string_closed "model_id" json with
@@ -643,7 +636,7 @@ let validate_unique_model_ids entries =
 ;;
 
 let of_json json =
-  let open Result_syntax in
+  let open Result.Syntax in
   let* () = validate_closed_object ~scope:"manifest" ~known:known_manifest_keys json in
   let schema_version =
     match Yojson.Safe.Util.member "schema_version" json with
@@ -678,7 +671,7 @@ let of_json json =
 ;;
 
 let load_file path =
-  let open Result_syntax in
+  let open Result.Syntax in
   let* json =
     try Ok (Yojson.Safe.from_file path) with
     | Sys_error msg ->

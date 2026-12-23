@@ -134,7 +134,7 @@ let to_json = function
       ]
 ;;
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 let offset_of_json = function
   | `Int line -> if line >= 0 then Ok line else wire_here Negative

@@ -1,4 +1,4 @@
-let ( let* ) = Result.bind
+open Result.Syntax
 
 type slot_kind =
   | Text of { max_chars : int }

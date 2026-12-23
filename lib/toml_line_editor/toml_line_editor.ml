@@ -12,7 +12,7 @@
    editing so the fusion settings writer can reuse them without
    depending on the runtime library. [Runtime] delegates to these. *)
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 (* ── string / line helpers ─────────────────────────────────────────────── *)
 

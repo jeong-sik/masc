@@ -1,6 +1,6 @@
 type fields = (string * Yojson.Safe.t) list
 
-let ( let* ) = Result.bind
+open Result.Syntax
 let refuse text = Error (`Log_error text)
 
 let exact value keys label =

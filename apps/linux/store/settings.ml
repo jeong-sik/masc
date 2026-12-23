@@ -78,7 +78,7 @@ let parse_credential = function
     | None -> Error Blank_token
     | Some token -> Ok (Token token))
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 (* With -j-strict-fields the generated reader reports a key it does not
    know with failwith, not Oj_run.Error; nothing else runs inside it. *)

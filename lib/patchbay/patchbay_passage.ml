@@ -1,3 +1,4 @@
+open Result.Syntax
 open Patchbay_json
 module FC = Patchbay_first_class
 

@@ -1,7 +1,7 @@
 module AC = Patchbay_addon_chain
 module AD = Patchbay_addon_driver
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 module OS = Patchbay_owed_signals
 

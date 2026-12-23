@@ -144,7 +144,7 @@ type verdict =
       ; signed_in : Bs.signed_in
       }
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 (* What a request that changes something needs beside the cookie. *)
 let unsafe_needs cookie request =

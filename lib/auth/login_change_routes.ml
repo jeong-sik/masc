@@ -5,7 +5,7 @@ module V = Authz_change_view
 module T = Authz_types
 module Subj = Authz_records.Subject
 
-let ( let* ) = Result.bind
+open Result.Syntax
 let path = "/api/v1/auth/changes"
 let max_limit = 100
 let default_limit = 50

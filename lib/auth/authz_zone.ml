@@ -6,7 +6,7 @@ module P = Authz_presence
 module R = Authz_record
 module S = Authz_external_store
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 (* A writer that gives a reduction up blocks its subject in the state that reads
    the next record (design 8.3). The intent began where the log ended, so the

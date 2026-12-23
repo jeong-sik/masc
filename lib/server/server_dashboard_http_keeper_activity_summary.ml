@@ -1,6 +1,6 @@
 module Http = Http_server_eio
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 type failure =
   | Invalid_window of string

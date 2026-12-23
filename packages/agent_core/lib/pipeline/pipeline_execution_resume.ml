@@ -1,5 +1,5 @@
 open Types
-open Result_syntax
+open Result.Syntax
 
 let tool_use_ids blocks =
   List.filter_map

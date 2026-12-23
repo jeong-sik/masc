@@ -1,6 +1,6 @@
 open Trpg_json
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 type 'a result_of = Came of 'a | Did_not_come of { status : string; words : string }
 

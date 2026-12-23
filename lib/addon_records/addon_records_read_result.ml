@@ -11,7 +11,7 @@ type retained = { source_id : string option; sha256 : string; size : int }
 type piece = { offset : int; next_offset : int; eof : bool }
 type t = Answer of answer | Retained of retained | Piece of piece
 
-let ( let* ) = Result.bind
+open Result.Syntax
 let refuse text = Error (`Invalid_result text)
 
 let answer_sha256 = function

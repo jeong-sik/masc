@@ -6,7 +6,7 @@ type cable = { source : node; target : node }
 type t = cable list
 
 let equal_node a b = a = b
-let ( let* ) = Result.bind
+open Result.Syntax
 
 let node_to_yojson = function
   | Input -> `Assoc ["kind",`String "input"]

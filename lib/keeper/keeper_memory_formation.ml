@@ -394,7 +394,7 @@ let read_anchor ~keepers_dir ~keeper_id ~requested ~snapshot_sha256 ~snapshot_re
          | None -> Error Journal_unreadable
          | Some line -> decode_rows (line :: rows) rest)
     in
-    let ( let* ) = Result.bind in
+    let open Result.Syntax in
     let* live = decode_rows [] (List.rev value) in
     let* archived =
       match live with

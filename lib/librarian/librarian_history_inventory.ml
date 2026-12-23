@@ -33,7 +33,7 @@ let count s = s.size
 let same_ids a b = a.size = b.size && Ids.equal a.ids b.ids
 let movement e = e.move
 let le (a : float) b = a <= b
-let ( let* ) = Option.bind
+open Option.Syntax
 
 (* A touch changes last_seen only. Hash the remaining fields with that
    position fixed so a later withdrawal cannot invent a new basis. *)

@@ -5,11 +5,7 @@
     reusable provider/model catalog surface instead of adding provider-specific
     branches to model capability lookup. *)
 
-module Result_syntax = struct
-  let ( let* ) = Result.bind
-end
-
-open Result_syntax
+open Result.Syntax
 
 type capability_policy =
   | Models_only

@@ -17,6 +17,10 @@ type candle_allocation = {
   weight : int;
 }
 
+type candle_payout_failure =
+  | Candle_unreadable_due_date of string
+  | Candle_judgment_refused
+
 type candle_event_kind =
   | Candle_paid of {
       goal_id : string;
@@ -68,7 +72,7 @@ type candle_event_kind =
       observation : string;
       diagnostic_hint : string option;
     }
-  | Candle_payout_failed of { goal_id : string; due_date : string }
+  | Candle_payout_failed of { goal_id : string; failure : candle_payout_failure }
 
 type candle_event = {
   seq : int;
@@ -428,11 +432,21 @@ let decode_candle_event_graphql (ev : Candle_ledger_graphql_t.candle_event) =
         let* goal_id =
           candle_require_opt_nonblank ~field:"recentEvents[].goalId" ev.ev_goal_id
         in
-        let* due_date =
-          candle_require_opt_nonblank ~field:"recentEvents[].dueDate"
-            ev.ev_due_date
+        let* reason =
+          candle_require_opt_nonblank ~field:"recentEvents[].reason" ev.ev_reason
         in
-        Ok (Candle_payout_failed { goal_id; due_date })
+        let* failure =
+          match reason with
+          | "unreadable_due_date" ->
+              let* due_date =
+                candle_require_opt_nonblank ~field:"recentEvents[].dueDate"
+                  ev.ev_due_date
+              in
+              Ok (Candle_unreadable_due_date due_date)
+          | "judgment_refused" -> Ok Candle_judgment_refused
+          | _ -> Error "candleLedger.recentEvents[].reason is not a payout failure"
+        in
+        Ok (Candle_payout_failed { goal_id; failure })
   in
   Ok { seq = ev.ev_seq; at_unix; kind }
 

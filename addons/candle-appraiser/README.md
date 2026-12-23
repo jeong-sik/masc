@@ -26,7 +26,8 @@ One request has one judgment. `Kept_request_laws`, extracted from
   was not asked when it cannot know.
 
 `outcome_unknown` from the host is a judgment like any other: the worker does not
-list that request again.
+list that request again. The server may ask the same question once more as a further
+attempt. That is another request id here, and nothing else in the request differs.
 
 ## Records
 

@@ -235,6 +235,17 @@ let rerouted receipt =
 let failure_evidence receipt =
   List.fold_left (fun evidence step -> Failure.combine evidence (step_failure_evidence step))
     Failure.empty receipt.steps
+(* A slot's flow has that slot as its one candidate, so its terminal is the
+   slot's only ending. *)
+let step_input_answer = function
+  | Http_flow {flow;_} -> (match terminal_failure flow.terminal with
+      | Some (Rejected {disposition;_}) -> Failure.local_input_answer disposition
+      | Some (Execution_failed {cause;_}) -> Failure.api_input_answer cause
+      | None -> Failure.Not_refused)
+  | Cli_failed observation | Cli_rerouted observation -> Failure.cli_input_answer observation
+  | Held _ | Seats_full _ | Http_unfit _ | Http_unstartable _ | Cli_unfit _
+  | Cli_seats_unpublished _ | Cli_answered _ | Stopped_before_visit _ -> Failure.Not_refused
+let input_answers receipt = List.map step_input_answer receipt.steps
 let valid_digest = String_util.is_lowercase_sha256_hex
 let unique values = List.length values=List.length (List.sort_uniq String.compare values)
 let valid_names values = unique values && List.for_all (fun value -> String.trim value<>"") values

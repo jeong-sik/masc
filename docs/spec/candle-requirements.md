@@ -117,7 +117,7 @@ Candle 전용 정책 편집 화면, 환불·재판매·미귀속 판정 재개. 
 | CND-GOAL-07 | 후보는 Snapshot 링크를 원본 backlog/archive에서 읽는다. 못 읽음을 삭제/빈 목록으로 대체하지 않고 후보 확정을 보류한다 | 구현 |
 | CND-GOAL-08 | 후보 Task는 Done이고 completed_at이 Goal 생성 뒤·확정 이하이다. 등록 Keeper 담당자를 당시 고정하고 지급 때 임의 수령자를 추가하지 않는다 | 구현. 링크 시각/조율 기여는 별도 한계 |
 | CND-GOAL-09 | 원장 장애 시 Goal 가용성과 의무 누락의 계약을 일관되게 정한다. 최초 복구 불가와 이후 append 실패를 각각 재현해야 한다 | 구현. 잘못된 설정, 최초 복구 실패, append 실패 모두 해당 전이를 거절하고 수리 뒤 다시 시도한다 |
-| CND-GOAL-10 | 후보 없음·모두 무관·관련 Keeper 없음은 무발행 Unattributed로 종결한다. 관련 후보가 있으나 due가 해석 불가면 PayoutFailed, 수정 후 새 proof/확정으로 재시도한다 | 구현. 후보 없는 분기는 due 검사보다 먼저 종결 |
+| CND-GOAL-10 | 후보 없음·모두 무관·관련 Keeper 없음은 무발행 Unattributed로 종결한다. 관련 후보가 있으나 due가 해석 불가이거나 모든 모델 슬롯이 판정 질문을 거절하면 PayoutFailed, 새 proof/확정으로 재시도한다 | 구현. 후보 없는 분기는 due 검사보다 먼저 종결 |
 | CND-GOAL-11 | set_task_goal은 끝난 Done/Cancelled Task의 사후 연결과 기존 Goal 연결의 덮어쓰기를 거절한다. due_date 입력 형식을 검증하고 기한·priority 변경을 기록한다 | 구현(`lib/task/task_goal_assignment.ml`, `lib/goal/goal_store.ml`). 연결 시각 자체를 기여 증거로 저장하는 것은 별도 한계 |
 
 ### 3.5 평가와 정산
@@ -131,7 +131,7 @@ Candle 전용 정책 편집 화면, 환불·재판매·미귀속 판정 재개. 
 | CND-APR-05 | 호스트가 포획한 payout 정책으로 몫·감액을 계산한다. 모델 대기 뒤 CAS에서 같은 의무·현재 가용성·현재 half-life·수령 지갑을 재검증한다 | 구현 |
 | CND-APR-06 | 실행 run/slot과 실제 입력·출력·실패를 영수증으로 남기고 Paid에는 등급·관계·가중치 trace를 남긴다. 영수증을 정산 권위로 임의 승격하지 않는다 | 구현 |
 | CND-APR-07 | no-candidate는 모델을 부르지 않는다. 단일 수령자라도 현재 Weights 호출 경로를 거친다 | 구현. 단일 수령자 최적화는 현재 없음, 채택 제안 아님 |
-| CND-APR-08 | 부분 평가 재개를 채택한다면 성공 단계의 identity·정책·prompt/slot 변경 무효화와 재시작 계약을 정한다 | 부분. 재시도는 Grade부터 다시 요청하되, 입력이 같은 요청은 같은 request ID라 보존된 종결 판정을 다시 읽고 모델을 새로 부르지 않는다. 입력이 바뀌면 새 요청이다 |
+| CND-APR-08 | 부분 평가 재개를 채택한다면 성공 단계의 identity·정책·prompt/slot 변경 무효화와 재시작 계약을 정한다 | 부분. 재시도는 Grade부터 다시 요청하되, 입력이 같은 요청은 같은 request ID라 보존된 판정을 다시 읽고 모델을 새로 부르지 않는다. 판정을 잃은 단계만 변화 event 때 새 request ID로 한 번 더 묻는다. 입력이 바뀌면 새 요청이다 |
 | CND-APR-09 | 운영 grade·slot·prompt별 사람 기준, 반복 안정성, 표현/순서/이름/Task 분할 불변성, 주입 저항, 관계 정확도와 기여 공정성을 검증한다 | 부분/합격선 결정 필요. 사람 기준·현 운영 정책 인수 미완료 |
 
 판정 trace를 Paid에 남기는 것과 원시 실행 payload의 영구 보존은 다르다.
@@ -142,7 +142,7 @@ Candle 전용 정책 편집 화면, 환불·재판매·미귀속 판정 재개. 
 
 | ID | 요구사항과 수용 조건 | 현재 상태 |
 |---|---|---|
-| CND-ECO-01 | 총액은 운영 grade 금액표에서만 나온다. 배분 중간 합·곱·나눗셈은 Zarith로 정확하게 계산한다 | 구현 |
+| CND-ECO-01 | 총액은 운영 grade 금액표에서만 나온다. 배분 중간 합·곱·나눗셈은 자릿수 제한이 없는 정수로 정확하게 계산한다 | 구현 |
 | CND-ECO-02 | largest_remainder/down, 이름 순 tie-break, 감액 down/up을 명시하고 Paid에 기록한다. down의 미배분액은 미발행으로 분리한다 | 구현 |
 | CND-ECO-03 | 기한은 YYYY-MM-DD 달력 날짜의 UTC 23:59:59로 해석한다. 사람이 확인을 늦춘 시간을 감액에 포함하지 않는다 | 구현. 관측 파일 rate=0은 실제 감액 검증 아님 |
 | CND-ECO-04 | 초과 완전 시간과 천분율 rate/floor로 선형 감액한다. 기한 없음은 감액0, invalid due는 임의 기본 기한으로 바꾸지 않는다 | 구현. 기한 변경으로 감액을 피하는 문제는 7절 정책 |
@@ -234,7 +234,7 @@ Dashboard의 **Portrait & Candle**에서 상점 주인의 초상화는 벽에 �
 | CND-OPS-02 | 지급·구매·선물·grant·거절 내역을 감사할 수 있어야 한다. 전용 경제 이력 화면을 일반 도구 기록과 구별한다 | 원장 감사 구현. 거래 내역은 `Query.candleLedger`와 TUI Work의 Candle 화면이 보여 준다. 거절은 원장 행이 아니라 이 내역에 없다 |
 | CND-OPS-03 | 서버 시작과 확인/선언·관련 event, maintenance pulse로 worker를 깨운다. wake가 실행 중 도착해도 잃지 않는다 | 구현 |
 | CND-OPS-04 | Goal별 in-flight 하나로 느린 평가가 다른 Goal을 막지 않는다. 중복 start를 거절하고 server switch 종료와 함께 daemon이 끝난다 | 구현. 현재 부하·다중 프로세스 실행은 미검증 |
-| CND-OPS-05 | transport/source 실패는 재시도, invalid output/실행 거절은 변화 event를 기다린다. 공급자 한도를 임의 지급 fallback으로 덮지 않는다 | 구현. 같은 slot의 credential/provider 변경만은 declaration probe가 감지하지 않을 수 있음 |
+| CND-OPS-05 | transport/source 실패는 재시도, invalid output/실행 거절은 변화 event를 기다린다. 잃은 판정은 event 하나에 한 번만 다시 묻는다. 모든 모델 슬롯이 질문 자체를 거절하면 PayoutFailed로 끝낸다. 공급자 한도를 임의 지급 fallback으로 덮지 않는다 | 구현. 같은 slot의 credential/provider 변경만은 declaration probe가 감지하지 않을 수 있음 |
 | CND-OPS-06 | 재시작 후 durable 의무·후보에서 복구하고 정산 전 현재 의무·가용성·지갑을 재검증한다. 복구 사본만으로 돈을 쓰지 않는다 | 구현 |
 | CND-OPS-07 | 운영 binary/ledger schema/config/lane 변경을 맞추고 불일치를 배포 전에 확인한다. 이번 분석이 배포 검증을 대체하지 않는다 | 부분. 로컬 grant 버전 admission 없음 |
 | CND-OPS-08 | 활성화 전후 Goal·Task·기한 변경·분배/가격·도구 사용·협업 변화를 같은 정의로 비교한다. 인과·행동 개선을 자동 단정하지 않는다 | 주기 운영·행동 개선·장기 연속성 미검증 |
@@ -262,6 +262,8 @@ Dashboard의 **Portrait & Candle**에서 상점 주인의 초상화는 벽에 �
   각 지급액은 `share * coefficient / 1000`을 설정의 down/up으로 반올림한다.
 - 실제 발행은 allocations의 실제 지급액 합이다. 설정 총액·미발행 잔여·감액된 금액을
   이미 발행한 돈으로 세지 않는다. 수령 지갑 overflow면 부분 credit하지 않는다.
+- 실제 지급액·감액된 금액·미발행 잔여를 더하면 총액이다. 이 산술과 `Paid` 검산은
+  [`proofs/candle_payout`](../../proofs/candle_payout/)에서 증명하고 뽑은 함수다.
 
 ### 감쇠와 정책 경계
 
@@ -323,7 +325,9 @@ flowchart TD
   D -- 예 --> A[Grade → Relation → Weights]
   A --> R{결과/실행}
   R -- transport/source 실패 --> T[의무 유지: pulse 재검토]
-  R -- invalid/실행 거절 --> E[의무 유지: 변화 event 대기]
+  R -- invalid/실행 거절/판정 잃음 --> E[의무 유지: 변화 event 대기]
+  E -- 잃은 판정은 새 요청으로 --> A
+  R -- 모든 슬롯이 질문을 거절 --> F
   R -- 관련 Keeper 없음 --> U
   R -- 유효 --> Q[동일 의무와 현재 가용성/지갑 CAS 검증]
   Q --> Paid[Paid: allocations 원자 credit]
@@ -340,7 +344,7 @@ Owed가 생겼다면 뒤의 Goal phase 저장 실패·reopen/drop과 별개로 �
 | payout_owed | 정확히 확인한 goal/request/run, passed_at/confirmed_at |
 | candidates | 당시 Task 읽기 결과, 후보 Task/Keeper, Task별 동결 Keeper 인정 |
 | paid | 정산 identity, 등급·총액·실제 allocations·미배분·배분/감액 정책·모델 trace |
-| unattributed / payout_failed | 무수령 종결 근거 / 해석 불가 due 등 해당 실패 근거 |
+| unattributed / payout_failed | 무수령 종결 근거 / 해석 불가 due 또는 거절된 판정 요청 id |
 | purchased / equipped | 당시 구매 금액과 Item, 동시 착용 시 equipped=true / 해당 slot의 명시 착용 또는 default |
 | granted | 수신 Keeper·양의 금액·정규화 사유. 별도 발행 |
 | gifted / gifted_item | 송신/수신·금액/사유 또는 Item. 발행 없는 이전 |

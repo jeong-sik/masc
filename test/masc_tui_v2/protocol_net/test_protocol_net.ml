@@ -1209,10 +1209,11 @@ let test_wire_work () =
           ~observation:{|"backlog_fenced"|}
           ~diagnostic_hint:{|"0 tasks linked"|} ()
       ; mk_candle_ev ~seq:15 ~at_unix:15.0 ~kind:"PAYOUT_FAILED"
-          ~goal_id:{|"g2"|} ~due_date:{|"2026-11-22"|} ()
+          ~goal_id:{|"g2"|} ~reason:{|"unreadable_due_date"|}
+          ~due_date:{|"2026-11-22"|} ()
       ]
   in
-  let candle_json =
+  let candle_json events =
     parse_json
       (Printf.sprintf
          {|{
@@ -1248,12 +1249,26 @@ let test_wire_work () =
              }
            }
          }|}
-         candle_events_json)
+         events)
   in
-  let cl = expect_ok "candle ledger 15 events" (Wire_candle.decode_candle_ledger candle_json) in
+  let cl =
+    expect_ok "candle ledger 15 events"
+      (Wire_candle.decode_candle_ledger (candle_json candle_events_json))
+  in
   Alcotest.(check bool) "ledger_state missing" true (cl.ledger_state = Wire_candle.Ledger_missing);
   Alcotest.(check (option (float 0.001))) "nullable half_life_sec" None cl.half_life_sec;
   Alcotest.(check int) "all 15 candle event kinds decoded" 15 (List.length cl.recent_events);
+  let refused =
+    expect_ok "candle payout with a refused judgment"
+      (Wire_candle.decode_candle_ledger
+         (candle_json
+            (mk_candle_ev ~seq:1 ~at_unix:1.0 ~kind:"PAYOUT_FAILED" ~goal_id:{|"g1"|}
+               ~reason:{|"judgment_refused"|} ())))
+  in
+  Alcotest.(check bool) "a refused judgment has no due date to name" true
+    (List.map (fun (ev : Wire_candle.candle_event) -> ev.kind) refused.recent_events
+     = [ Wire_candle.Candle_payout_failed
+           { goal_id = "g1"; failure = Wire_candle.Candle_judgment_refused } ]);
   let unavail_candle_json =
     parse_json
       {|{ "data": { "candleLedger": { "__typename": "CandleLedgerUnavailable", "reason": "ledger corrupt" } } }|}

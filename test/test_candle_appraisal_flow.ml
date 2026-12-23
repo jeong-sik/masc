@@ -171,7 +171,7 @@ let test_worker_pays_once_with_isolated_inputs_and_integer_evidence () =
   let waiting = prepared config "paid-once" in
   let calls = ref [] in
   Eio.Switch.run (fun sw ->
-    Candle_payout_worker.start ~sw ~config ~appraise:(make_runner calls) ();
+    Candle_payout_worker.start ~sw ~config ~appraise:(fun _ -> make_runner calls) ();
     after_pass "Paid" (fun () -> paid config waiting.goal_id <> []);
     let never, _ = Eio.Promise.create () in
     Candle_payout_worker.wake ();
@@ -236,8 +236,9 @@ let test_equal_task_titles_keep_distinct_retained_appraisals () =
   let appraise ~identity request =
     (match request with
      | A.Relation relation ->
-       let intent = Candle_appraisal_intent.make ~identity ~prompt:"Judge only the captured contribution." request |> ok in
-       let replay = Candle_appraisal_intent.make ~identity ~prompt:"Judge only the captured contribution." request |> ok in
+       let first () = Candle_appraisal_intent.attempt
+         (Candle_appraisal_intent.question ~identity ~prompt:"Judge only the captured contribution." request |> ok) 0 in
+       let intent = first () and replay = first () in
        check string "reconstructing an original request retains its ID"
          (Candle_appraisal_intent.request_id intent) (Candle_appraisal_intent.request_id replay);
        let snapshot = Candle_appraisal_intent.to_worker_request intent in
@@ -318,7 +319,7 @@ let test_invalid_weights_wait_for_an_event_not_a_pulse () =
       Ok {A.decision=A.Weights_decided ["outsider",1];trace=trace "invalid-weights"}
     | A.Grade _ | A.Relation _ | A.Weights _ -> make_runner calls ~identity request in
   Eio.Switch.run (fun sw ->
-    Candle_payout_worker.start ~sw ~config ~appraise:runner ();
+    Candle_payout_worker.start ~sw ~config ~appraise:(fun _ -> runner) ();
     after_pass "refused weights" (fun () -> List.exists (fun (_, r) -> A.stage r="weights") !calls);
     let rejected_calls = List.length !calls in
     check int "invalid weights mint nothing" 0 (List.length (paid config "rejected"));
@@ -341,7 +342,7 @@ let test_refused_transport_waits_for_an_event () =
     if !accept then make_runner calls ~identity request
     else Error (A.Invalid_response "provider refused the unchanged request") in
   Eio.Switch.run (fun sw ->
-    Candle_payout_worker.start ~sw ~config ~appraise:runner ();
+    Candle_payout_worker.start ~sw ~config ~appraise:(fun _ -> runner) ();
     after_pass "provider refusal" (fun () -> !attempts > 0);
     let refused_attempts = !attempts in
     check int "refusal has no payment" 0
@@ -374,7 +375,7 @@ let test_transport_recovery_is_retried_by_pulse () =
     if !available then make_runner calls ~identity request
     else Error (A.Transport_unavailable "fixture binding is resting") in
   Eio.Switch.run (fun sw ->
-    Candle_payout_worker.start ~sw ~config ~appraise:runner ();
+    Candle_payout_worker.start ~sw ~config ~appraise:(fun _ -> runner) ();
     after_pass "transport deferral" (fun () -> !attempted);
     available := true;
     Candle_payout_worker.pulse ();
@@ -393,7 +394,7 @@ let test_execution_rejection_waits_for_event_and_preserves_preceding_work () =
       Error (A.Execution_rejected "fixture provider rejected the relation request")
     | A.Grade _ | A.Relation _ | A.Weights _ -> make_runner calls ~identity request in
   Eio.Switch.run (fun sw ->
-    Candle_payout_worker.start ~sw ~config ~appraise:runner ();
+    Candle_payout_worker.start ~sw ~config ~appraise:(fun _ -> runner) ();
     after_pass "permanent relation refusal" (fun () ->
       List.exists (fun (_, request) -> A.stage request = "relation") !calls);
     check (list string) "grade succeeded before the failed relation"
@@ -466,6 +467,20 @@ let test_related_work_done_by_no_keeper_closes_as_no_related_keepers () =
   (match Candle_payout.state ~goal_id:"external-related" (events config) with
    | Candle_payout.Settled -> () | _ -> fail "related work without a Keeper stayed open")
 
+(* The operator confirms another verifier run of a Goal whose payout failed. *)
+let confirm_another_run ?due_date config goal_id =
+  let next, rows = obligation ~request:"later-request" ~run:"later-verification" ?due_date goal_id in
+  (match rows with
+   | snapshot :: owed :: [] ->
+     append config [snapshot];
+     check bool "another run can owe a payout" true
+       (Option.is_some (Candle_payout.owed_pass ~goal_id:next.goal_id ~request_id:next.request_id
+         ~verification_run_id:next.verification_run_id ~passed_at:(Candle_time.to_rfc3339 passed_at) (events config)));
+     append config [owed]
+   | _ -> fail "invalid fixture");
+  ignore (prepare config);
+  next
+
 let test_unreadable_due_date_fails_once_and_a_new_pass_can_repair_it () =
   with_workspace @@ fun config ->
   let failed = prepared ~due_date:(Some "2026-9-26") config "due-repair" in
@@ -473,7 +488,9 @@ let test_unreadable_due_date_fails_once_and_a_new_pass_can_repair_it () =
   ignore (drain config (make_runner calls));
   check int "unreadable due date calls no model" 0 (List.length !calls);
   (match Candle_payout.state ~goal_id:failed.goal_id (events config) with
-   | Candle_payout.Failed current -> check string "failure names exact run" failed.verification_run_id current.verification_run_id
+   | Candle_payout.Failed (current, E.Unreadable_due_date due_date) ->
+     check string "failure names exact run" failed.verification_run_id current.verification_run_id;
+     check string "failure keeps the due date nobody can read" "2026-9-26" due_date
    | _ -> fail "bad due date was not an explicit failed payout");
   let before_retry = List.length (events config) in
   ignore (drain config (make_runner calls));
@@ -481,16 +498,7 @@ let test_unreadable_due_date_fails_once_and_a_new_pass_can_repair_it () =
   check bool "same confirmation cannot owe the failed run again" true
     (Option.is_none (Candle_payout.owed_pass ~goal_id:failed.goal_id ~request_id:failed.request_id
       ~verification_run_id:failed.verification_run_id ~passed_at:(Candle_time.to_rfc3339 passed_at) (events config)));
-  let next, rows = obligation ~request:"repaired-request" ~run:"repaired-verification" ~due_date:None failed.goal_id in
-  (match rows with
-   | snapshot :: owed :: [] ->
-     append config [snapshot];
-     check bool "new corrected Snapshot can owe a payout" true
-       (Option.is_some (Candle_payout.owed_pass ~goal_id:next.goal_id ~request_id:next.request_id
-         ~verification_run_id:next.verification_run_id ~passed_at:(Candle_time.to_rfc3339 passed_at) (events config)));
-     append config [owed]
-   | _ -> fail "invalid fixture");
-  ignore (prepare config);
+  let next = confirm_another_run ~due_date:None config failed.goal_id in
   ignore (drain config (make_runner calls));
   let payment = one_payment config failed.goal_id in
   check string "repair pays the new exact run" next.verification_run_id payment.identity.verification_run_id;
@@ -625,7 +633,8 @@ let test_disable_before_ledger_decision_preserves_the_obligation () =
   (match Candle_appraise.settle_one ~now:disable_now ~appraise:(make_runner calls)
            ~base_path:config.base_path waiting with
    | Candle_appraise.Retry_later _ -> ()
-   | Candle_appraise.Rejected _ | Candle_appraise.Settled _ | Candle_appraise.Superseded _ ->
+   | Candle_appraise.Asked_again _ | Candle_appraise.Rejected _ | Candle_appraise.Settled _ | Candle_appraise.Failed _
+   | Candle_appraise.Superseded _ ->
      fail "disable after appraisal did not defer settlement");
   check bool "disable happened after all appraisal stages" true
     (List.exists (fun (_, request) -> A.stage request = "weights") !calls);
@@ -669,7 +678,7 @@ let test_cumulative_overflow_refuses_the_real_settlement () =
    | Candle_payout.Waiting _ -> () | _ -> fail "overflow consumed the obligation");
   Eio.Switch.run (fun sw ->
     let started_calls = List.length !calls in
-    Candle_payout_worker.start ~sw ~config ~appraise:(make_runner calls) ();
+    Candle_payout_worker.start ~sw ~config ~appraise:(fun _ -> make_runner calls) ();
     after_pass "overflow refusal in the worker" (fun () -> List.length !calls > started_calls);
     let refused_calls = List.length !calls in
     Candle_payout_worker.pulse ();
@@ -723,7 +732,7 @@ let test_slow_goal_does_not_block_another_and_wakes_do_not_overlap_it () =
      | A.Grade _ | A.Relation _ | A.Weights _ -> ());
     make_runner calls ~identity request in
   Eio.Switch.run (fun sw ->
-    Candle_payout_worker.start ~sw ~config ~appraise:runner ();
+    Candle_payout_worker.start ~sw ~config ~appraise:(fun _ -> runner) ();
     check bool "the slow appraisal starts" true
       (Candle_payout_worker.For_testing.await_held ~goal_id:"slow" entered);
     Candle_payout_worker.wake ();
@@ -766,50 +775,56 @@ let test_clock_reversal_retries_but_malformed_history_rejects () =
 
 (* Only the Add-on port is scripted. The server consumer renders and retains
    original intents, then the real payout worker decides the ledger effect. *)
-let test_retained_addon_results_resume_the_original_payout () =
-  with_workspace @@ fun config ->
-  let waiting = prepared config "addon-recovery" in
-  let registry = Runs.create () in
-  let records = Hashtbl.create 8 in
-  let ready = ref false and submissions = ref 0 in
-  let reply id state extra =
-    let structured_content = `Assoc (["request_id", `String id; "state", `String state] @ extra) in
-    Ok {(Mcp_protocol.Mcp_types.tool_result_of_text "scripted Add-on state") with
-      structured_content=Some structured_content} in
-  let answer request =
-    let input = Yojson.Safe.Util.member "input" request in
-    match Yojson.Safe.Util.(to_string (member "stage" request)) with
+let addon_reply id state extra =
+  let structured_content = `Assoc (["request_id", `String id; "state", `String state] @ extra) in
+  Ok {(Mcp_protocol.Mcp_types.tool_result_of_text "scripted Add-on state") with
+    structured_content=Some structured_content}
+let addon_answer request =
+  let output = match Yojson.Safe.Util.(to_string (member "stage" request)) with
     | "grade" -> `Assoc ["grade", `String "medium"]
     | "relation" -> `Assoc ["relation", `String "related"]
     | "weights" ->
-      let keepers = Yojson.Safe.Util.(to_list (member "keepers" input)) in
+      let keepers = Yojson.Safe.Util.(to_list (member "keepers" (member "input" request))) in
       `Assoc ["weights", `Assoc (List.map (fun keeper -> Yojson.Safe.Util.to_string keeper, `Int 1) keepers)]
     | _ -> fail "unexpected appraisal stage" in
-  let status id request =
-    if !ready then reply id "finished" ["result", `Assoc ["status", `String "answered";
-      "output", answer request; "slot", `String "scripted-addon-exact"]]
-    else reply id "pending" [] in
+  `Assoc ["status", `String "answered"; "output", output; "slot", `String "scripted-addon-exact"]
+(* [submitted] is told of each new request. [status] is what the Add-on says of
+   the request it holds under an ID. *)
+let addon_appraiser ?(slot_endings=(fun _ -> fail "only a refused question needs its slot endings")) config
+    ~registry ~submitted ~status =
   let call ~arguments =
     match Yojson.Safe.Util.(to_string (member "kind" arguments)) with
-    | "read" ->
-      let id = Yojson.Safe.Util.(to_string (member "request_id" arguments)) in
-      (match Hashtbl.find_opt records id with
-       | None -> reply id "absent" []
-       | Some request -> status id request)
+    | "read" -> status Yojson.Safe.Util.(to_string (member "request_id" arguments))
     | "submit" ->
       let request = Yojson.Safe.Util.member "request" arguments in
       let id = Yojson.Safe.Util.(to_string (member "request_id" request)) in
-      incr submissions;
-      check bool "each original judgment is submitted once" false (Hashtbl.mem records id);
-      Hashtbl.add records id request;
-      status id request
+      submitted id request;
+      status id
     | _ -> fail "unexpected Add-on operation" in
-  let store = Lane_addon_store.create ~root:(Filename.concat config.base_path "request-ownership") in
+  let store = Lane_addon_store.create ~root:(Filename.concat config.Workspace.base_path "request-ownership") in
+  let asked ~request_id_at =
+    Lane_addon_tool_request_owner.load_chain ~store ~scope:"candle-appraisals" ~request_id_at
+    |> Result.map List.length |> Result.map_error Lane_addon_tool_request_owner.error_to_string in
   let retain ~request_id ~request = Lane_addon_tool_request_owner.retain ~store
     ~scope:"candle-appraisals" ~request_id ~installation_id:"original-installation"
     ~package_id:"candle-appraiser" ~tool:"candle_appraise" ~summary:`Null ~request
     |> Result.map_error (fun error -> Lane_addon_runtime.Unavailable (Lane_addon_tool_request_owner.error_to_string error)) in
-  let appraise = Server_candle_appraiser.For_testing.run ~registry ~base_path:config.base_path ~retain ~call in
+  Server_candle_appraiser.For_testing.run ~registry ~base_path:config.Workspace.base_path ~asked ~retain ~call ~slot_endings
+
+let test_retained_addon_results_resume_the_original_payout () =
+  with_workspace @@ fun config ->
+  let waiting = prepared config "addon-recovery" in
+  let records = Hashtbl.create 8 in
+  let ready = ref false and submissions = ref 0 in
+  let submitted id request =
+    incr submissions;
+    check bool "each original judgment is submitted once" false (Hashtbl.mem records id);
+    Hashtbl.add records id request in
+  let status id = match Hashtbl.find_opt records id with
+    | None -> addon_reply id "absent" []
+    | Some request when !ready -> addon_reply id "finished" ["result", addon_answer request]
+    | Some _ -> addon_reply id "pending" [] in
+  let appraise = addon_appraiser config ~registry:(Runs.create ()) ~submitted ~status in
   Eio.Switch.run (fun sw ->
     Candle_payout_worker.start ~sw ~config ~appraise ();
     idle ();
@@ -829,6 +844,82 @@ let test_retained_addon_results_resume_the_original_payout () =
     idle ();
     check int "settled debt is not submitted again" 5 !submissions;
     check int "Paid is appended once" 1 (List.length (paid config waiting.goal_id)))
+
+let refused_judgment = `Assoc ["status", `String "input_refused"; "kind", `String "context_overflow"]
+
+(* The Add-on keeps the ending of a request ID for good, so a lost judgment is
+   answered only under another one. *)
+let test_a_lost_judgment_is_asked_again_and_the_payout_ends ?slot_endings ~lost () =
+  with_workspace @@ fun config ->
+  let waiting = prepared config "lost-judgment" in
+  let records = Hashtbl.create 8 and lane_is_down = ref true and stages = ref [] in
+  let submitted id request =
+    check bool "a retained attempt is never submitted again" false (Hashtbl.mem records id);
+    let stage = Yojson.Safe.Util.(to_string (member "stage" request)) in
+    stages := !stages @ [stage, id];
+    Hashtbl.add records id
+      (if !lane_is_down && String.equal stage "relation" then lost else addon_answer request) in
+  let status id = match Hashtbl.find_opt records id with
+    | None -> addon_reply id "absent" []
+    | Some result -> addon_reply id "finished" ["result", result] in
+  let appraise = addon_appraiser ?slot_endings config ~registry:(Runs.create ()) ~submitted ~status in
+  let asked () = List.map fst !stages in
+  Eio.Switch.run (fun sw ->
+    Candle_payout_worker.start ~sw ~config ~appraise ();
+    idle ();
+    check (list string) "the event of the start asks for the lost relation once more"
+      ["grade";"relation";"relation"] (asked ());
+    let owed = events config in
+    List.iter (fun () ->
+      Candle_payout_worker.pulse ();
+      idle ();
+      check int "a pulse asks for nothing while the lane is down" 3 (List.length !stages)) [();()];
+    check bool "a lost judgment writes no ledger row" true (events config = owed);
+    lane_is_down := false;
+    Candle_payout_worker.wake ();
+    after_pass "the next event asks again and the payout ends" (fun () -> paid config waiting.goal_id <> []));
+  check (list string) "the kept grade is not asked for again"
+    ["grade";"relation";"relation";"relation";"relation";"relation";"weights"] (asked ());
+  let payment = one_payment config waiting.goal_id in
+  check string "the same obligation is paid" waiting.verification_run_id payment.identity.verification_run_id;
+  check (list string) "each judgment names the attempt that answered it"
+    (List.filteri (fun index _ -> index >= 3 && index < 6) !stages |> List.map snd)
+    (List.map (fun (r : A.task_relation) -> r.trace.run_id) payment.relations)
+
+(* Model slots that cannot take a question refuse it every time. *)
+let test_a_refused_judgment_fails_the_payout_and_another_run_is_paid () =
+  with_workspace @@ fun config ->
+  let refused = prepared config "refused-judgment" in
+  let records = Hashtbl.create 8 and takes_relations = ref false and stages = ref [] in
+  let submitted id request =
+    let stage = Yojson.Safe.Util.(to_string (member "stage" request)) in
+    stages := !stages @ [stage, id];
+    Hashtbl.add records id
+      (if String.equal stage "relation" && not !takes_relations then refused_judgment
+       else addon_answer request) in
+  let status id = match Hashtbl.find_opt records id with
+    | None -> addon_reply id "absent" []
+    | Some result -> addon_reply id "finished" ["result", result] in
+  let appraise = addon_appraiser ~slot_endings:(fun _ -> Ok [Candle_payout_laws.Refused_it])
+    config ~registry:(Runs.create ()) ~submitted ~status in
+  let settle () = drain config (appraise Candle_payout_laws.Event) in
+  (match settle () with
+   | [Candle_appraise.Failed {goal_id;detail=_}] ->
+     check string "the payout is reported as failed" refused.goal_id goal_id
+   | _ -> fail "a payout that ended unpaid must not be reported as settled");
+  (match Candle_payout.state ~goal_id:refused.goal_id (events config), !stages with
+   | Candle_payout.Failed (current, E.Judgment_refused {appraisal_id}), ["grade", _; "relation", asked] ->
+     check string "the failure names the confirmed run" refused.verification_run_id current.verification_run_id;
+     check string "the failure names the refused request" asked appraisal_id
+   | _ -> fail "a refused judgment did not end the payout with its reason");
+  ignore (settle ());
+  check int "a failed payout asks for nothing more" 2 (List.length !stages);
+  check int "a refused judgment pays nothing" 0 (List.length (paid config refused.goal_id));
+  takes_relations := true;
+  let next = confirm_another_run config refused.goal_id in
+  ignore (settle ());
+  let payment = one_payment config refused.goal_id in
+  check string "the later run is paid" next.verification_run_id payment.identity.verification_run_id
 
 (* Use the HTTP mutation boundary and real payout worker. Only model judgment
    is controlled; failed persistence and unrelated edits must not release debt. *)
@@ -859,7 +950,7 @@ let test_prompt_mutation_retries_rejected_payout ?(preset=false) ~clear () =
         ok (Prompt_preset.save ~base_path:config.base_path snapshot));
       let waiting = prepared config "prompt-recovery" in
       let calls = ref [] and refusals = ref 0 in
-      let appraise ~identity request =
+      let appraise (_ : Candle_payout_laws.wake) ~identity request =
         let prompt_key = match request with
           | A.Grade _ -> Prompt_names.candle_appraiser_grade
           | A.Relation _ -> Prompt_names.candle_appraiser_relation
@@ -937,7 +1028,7 @@ release = "A verified release outcome"
 release = %d
 |} rounding tie deduction total);
     let release = Option.get (Candle_grade.of_string "release") in
-    let appraise ~identity:_ request =
+    let appraise (_ : Candle_payout_laws.wake) ~identity:_ request =
       let decision = match request with
         | A.Grade grading ->
           check (list (pair string string)) "configured criteria reach the model"
@@ -983,6 +1074,12 @@ let () =
         (test_prompt_mutation_retries_rejected_payout ~preset:true ~clear:true)
       ;test_case "persisted appraisal prompt clear retries rejected payout" `Quick (test_prompt_mutation_retries_rejected_payout ~clear:true)
       ;test_case "retained Add-on results resume the original payout" `Quick test_retained_addon_results_resume_the_original_payout
+      ;test_case "a lost judgment is asked again and the payout ends" `Quick
+        (test_a_lost_judgment_is_asked_again_and_the_payout_ends ~lost:(`Assoc ["status", `String "outcome_unknown"]))
+      ;test_case "a question that one slot took is asked again and the payout ends" `Quick
+        (test_a_lost_judgment_is_asked_again_and_the_payout_ends ~lost:refused_judgment
+          ~slot_endings:(fun _ -> Ok [Candle_payout_laws.Refused_it;Candle_payout_laws.Failed_otherwise]))
+      ;test_case "a refused judgment fails the payout and another run is paid" `Quick test_a_refused_judgment_fails_the_payout_and_another_run_is_paid
       ;test_case "finite overflow retries after decay" `Quick test_finite_overflow_retries_after_decay
       ;test_case "clock catch-up retries but malformed history rejects" `Quick test_clock_reversal_retries_but_malformed_history_rejects
       ;test_case "worker pays once with isolated judgments and arithmetic" `Quick test_worker_pays_once_with_isolated_inputs_and_integer_evidence

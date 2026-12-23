@@ -220,6 +220,31 @@ let of_api_observation = function
   | Invalid_json -> invalid_output
 
 let of_cause cause = of_api_observation (api_observation cause)
+
+type input_answer = Input_refused | May_have_refused | Not_refused
+
+let api_input_answer = function
+  | Provider_refused {refusal;http_status} -> (match refusal with
+      | Context_overflow | Input_capacity | Request_body_refused -> Input_refused
+      (* HTTP 400 or 422 ([Exact_output.Invalid_request]). A status that no
+         other tag names is stored under this tag too ([provider_cause]), and
+         it refuses nothing. *)
+      | Invalid_request -> (match http_status with 400 | 422 -> Input_refused | _ -> Not_refused)
+      | Refusal_body_not_received | Rate_limited | Overloaded | Server_error | Auth_failed
+      | Authorization_refused | Payment_required | Not_found | Network_error | Connect_failed
+      | Timeout -> Not_refused)
+  | Completion_failed {cause;sent=_} -> (match cause with
+      | Context_overflow_failure -> Input_refused
+      (* An empty stop at the window is a generation spent on an input that fit
+         ([Exact_output.Window_reached]). *)
+      | Empty_completion _ | Http_failure | Network_failure _ | Connection_not_opened _ | Deadline _
+      | Accept_rejected | Provider_terminal | Capacity_exhausted | Hard_quota | Capability_mismatch
+      | Cli_policy_invalid | Cli_startup_failed | Provider_parse_error | Provider_wire_error
+      | Provider_reported_error | Provider_interrupted | Response_body_too_large
+      | Unknown_provider_failure -> Not_refused)
+  | Output_limit | Incomplete | Missing | Ambiguous _ | Unexpected | Invalid_json | Body_deadline ->
+    Not_refused
+
 let api_observation_of_yojson json =
   let open Result.Syntax in
   let* value = api_observation_of_yojson json in
@@ -259,6 +284,14 @@ let of_local_rejection = function
 
 let of_disposition disposition = of_local_rejection (local_rejection disposition)
 ;;
+
+let local_input_answer = function
+  | Input_contract -> Input_refused
+  (* Stored too when the limit was not measured, or its evidence is not valid
+     now. *)
+  | Local_input_capacity -> May_have_refused
+  | Runtime_unavailable | Runtime_contract | Output_requirement | Preparation_failed | Seats_full ->
+    Not_refused
 
 type native_family = Codex | Claude | Claude_admission | Antigravity | Host
 [@@deriving yojson]
@@ -366,6 +399,19 @@ let of_cli_observation observation = match observation.cause with
   | Native_failed (Codex | Claude | Claude_admission | Antigravity | Host) ->
     {empty with size_independent_execution_failure=true;unsettled_native_execution=true;
      non_capacity_execution_failure=true}
+
+let cli_input_answer observation = match observation.cause with
+  | Codex_measured_input_refused _
+  | Codex_context_refused {tool_effect_attempted=false;message=_}
+  | Claude_context_refused {tool_effect_attempted=false;response_emitted=false;message=_} -> Input_refused
+  | Native_failed (Codex | Claude | Claude_admission | Antigravity) -> May_have_refused
+  (* The window filled up in a turn that the client had begun. [Host] is a
+     client that did not start or gave no reply ([native_cause]). *)
+  | Codex_context_refused {tool_effect_attempted=true;message=_}
+  | Claude_context_refused {tool_effect_attempted=true;response_emitted=_;message=_}
+  | Claude_context_refused {tool_effect_attempted=false;response_emitted=true;message=_}
+  | Native_failed Host | Invalid_json_answer | Invalid_domain_answer
+  | Unknown_runtime | Not_official | Held _ -> Not_refused
 
 let cli_observation_of_yojson json =
   let open Result.Syntax in

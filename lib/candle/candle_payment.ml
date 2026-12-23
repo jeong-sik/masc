@@ -1,5 +1,6 @@
 open Result.Syntax
-type allocation = { keeper : string; weight : int; share_milli : int; amount_milli : int }
+module Laws = Candle_payout_laws
+type allocation = Candle_math.allocation = { keeper : string; weight : int; share_milli : int; amount_milli : int }
 type t = {
   identity : Candle_appraisal.identity;
   grade : Candle_grade.t; total_milli : int; grade_trace : Candle_appraisal.trace;
@@ -8,24 +9,13 @@ type t = {
   distribution : Candle_math.distribution; unallocated_milli : int;
   overdue_hours : int; coefficient : int; allocations : allocation list;
 }
-let math result = Result.map_error Candle_math.error_to_string result
 let make ~distribution ~identity ~grade ~total_milli ~grade_trace ~relations ~weights_trace
     ~weight_max ~deduction_rate ~deduction_floor ~overdue_hours ~weights =
   let* () = Candle_appraisal.validate_weights ~keepers:(List.map fst weights) ~weight_max weights in
-  let* coefficient = math (Candle_math.deduction_coefficient ~rate:deduction_rate ~floor:deduction_floor ~overdue_hours) in
-  let* shares = math (Candle_math.split ~rounding:distribution.Candle_math.share_rounding ~tie_break:distribution.tie_break ~total:total_milli weights) in
-  let* allocations =
-    let rec loop acc = function
-      | [] -> Ok (List.rev acc)
-      | (keeper, share_milli) :: rest ->
-        let* amount_milli =
-          math (Candle_math.deduct ~rounding:distribution.deduction_rounding ~coefficient share_milli)
-        in
-        loop ({ keeper; weight = List.assoc keeper weights; share_milli; amount_milli } :: acc) rest
-    in
-    loop [] shares
-  in
-  let unallocated_milli = List.fold_left (fun left (_, share) -> left - share) total_milli shares in
+  let* { Candle_math.coefficient; unallocated_milli; allocations } =
+    Candle_math.payout distribution ~rate:deduction_rate ~floor:deduction_floor ~overdue_hours
+      ~total:total_milli weights
+    |> Result.map_error Candle_math.error_to_string in
   Ok {distribution;unallocated_milli;identity; grade; total_milli; grade_trace; relations; weights_trace; weight_max;
       deduction_rate; deduction_floor; overdue_hours; coefficient; allocations}
 
@@ -40,39 +30,40 @@ let validate_for_append paid =
   then Error "new payment arithmetic does not match its evidence"
   else Ok ()
 
+let outside name lower upper = Printf.sprintf "payment %s is outside %d..%d" name lower upper
+
+let flaw_to_string paid = function
+  | Laws.Coefficient_outside_its_range -> outside "coefficient" paid.deduction_floor 1000
+  | Laws.Unallocated_outside_the_total -> outside "unallocated_milli" 0 paid.total_milli
+  | Laws.Unallocated_after_a_full_split -> "largest remainder cannot leave unallocated money"
+  | Laws.Share_below_zero -> "a payment share_milli is negative"
+  | Laws.Amount_outside_its_share -> "a payment amount_milli is outside its share_milli"
+  | Laws.Share_without_a_weight -> "a zero-weight recipient has a nonzero share"
+  | Laws.Shares_do_not_add_up -> "payment shares do not sum to the recorded total"
+
 (* These are receipt invariants, independent of the formula that produced it.
    In particular, no split, remainder ordering or deduction is rerun here. *)
 let validate_receipt paid =
   let in_range name lower upper value =
-    if value < lower || value > upper
-    then Error (Printf.sprintf "payment %s is outside %d..%d" name lower upper)
-    else Ok () in
+    if value < lower || value > upper then Error (outside name lower upper) else Ok () in
   let* () = in_range "total_milli" 0 max_int paid.total_milli in
   let* () = in_range "deduction_rate" 0 1000 paid.deduction_rate in
   let* () = in_range "deduction_floor" 0 1000 paid.deduction_floor in
   let* () = in_range "overdue_hours" 0 max_int paid.overdue_hours in
-  let* () = in_range "coefficient" paid.deduction_floor 1000 paid.coefficient in
   let weights = List.map (fun a -> a.keeper, a.weight) paid.allocations in
   let* () = Candle_appraisal.validate_weights
     ~keepers:(List.map fst weights) ~weight_max:paid.weight_max weights in
-  let rec shares remaining = function
-    | [] ->
-      if remaining = 0 then Ok ()
-      else Error "payment shares do not sum to the recorded total"
-    | allocation :: rest ->
-      let* () = in_range "share_milli" 0 remaining allocation.share_milli in
-      let* () = in_range "amount_milli" 0 allocation.share_milli allocation.amount_milli in
-      if allocation.weight = 0 && allocation.share_milli <> 0
-      then Error "a zero-weight recipient has a nonzero share"
-      else
-        (* Subtraction from the remaining total cannot overflow, even when
-           damaged shares would overflow a sum before it could be checked. *)
-        shares (remaining - allocation.share_milli) rest in
-  let* () = in_range "unallocated_milli" 0 paid.total_milli paid.unallocated_milli in
-  let* () = match paid.distribution.share_rounding with
-    | Candle_math.Largest_remainder when paid.unallocated_milli <> 0 -> Error "largest remainder cannot leave unallocated money"
-    | Candle_math.Largest_remainder | Candle_math.Down -> Ok () in
-  shares (paid.total_milli - paid.unallocated_milli) paid.allocations
+  let exact = Candle_math.exact in
+  let receipt = { Laws.share_rule = paid.distribution.share_rounding;
+    deduction_floor = exact paid.deduction_floor;
+    coefficient = exact paid.coefficient;
+    total = exact paid.total_milli;
+    unallocated = exact paid.unallocated_milli;
+    allocations = List.map (fun a -> { Laws.keeper = a.keeper; weight = exact a.weight;
+      share = exact a.share_milli; amount = exact a.amount_milli }) paid.allocations } in
+  match Laws.receipt_flaw receipt with
+  | None -> Ok ()
+  | Some flaw -> Error (flaw_to_string paid flaw)
 
 let allocation_json a = `Assoc ["keeper", `String a.keeper; "weight", `Int a.weight;
   "share_milli", `Int a.share_milli; "amount_milli", `Int a.amount_milli]

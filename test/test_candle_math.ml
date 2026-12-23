@@ -18,6 +18,20 @@ let is_error label expected = function
   | Error error -> Alcotest.(check bool) label true (error = expected)
 ;;
 
+(* A payout that takes nothing off unless a test says so. *)
+let payout ?(rate = 0) ?(floor = 0) ?(overdue_hours = 0) ~total weights =
+  Candle_math.payout
+    { Candle_math.share_rounding = Candle_math.Largest_remainder
+    ; tie_break = Candle_math.Name_ascending
+    ; deduction_rounding = Candle_math.Floor
+    }
+    ~rate
+    ~floor
+    ~overdue_hours
+    ~total
+    weights
+;;
+
 (* {1 Overdue hours} *)
 
 let test_overdue_hours_are_whole_hours_rounded_down () =
@@ -40,8 +54,14 @@ let test_finishing_early_is_never_overdue () =
 
 (* {1 Deduction coefficient} *)
 
+let deduction_coefficient ~rate ~floor ~overdue_hours =
+  Result.map
+    (fun (paid : Candle_math.payout) -> paid.coefficient)
+    (payout ~rate ~floor ~overdue_hours ~total:1 [ "a", 1 ])
+;;
+
 let coefficient ~overdue_hours =
-  ok_or_fail (Candle_math.deduction_coefficient ~rate:10 ~floor:200 ~overdue_hours)
+  ok_or_fail (deduction_coefficient ~rate:10 ~floor:200 ~overdue_hours)
 ;;
 
 let test_the_coefficient_falls_by_the_rate_and_stops_at_the_floor () =
@@ -56,22 +76,22 @@ let test_a_huge_number_of_hours_does_not_wrap () =
   Alcotest.(check int)
     "rate 1000 and max_int hours"
     0
-    (ok_or_fail (Candle_math.deduction_coefficient ~rate:1000 ~floor:0 ~overdue_hours:max_int))
+    (ok_or_fail (deduction_coefficient ~rate:1000 ~floor:0 ~overdue_hours:max_int))
 ;;
 
 let test_a_rate_of_zero_or_a_floor_of_a_thousand_takes_nothing () =
   Alcotest.(check int)
     "rate 0"
     1000
-    (ok_or_fail (Candle_math.deduction_coefficient ~rate:0 ~floor:0 ~overdue_hours:5000));
+    (ok_or_fail (deduction_coefficient ~rate:0 ~floor:0 ~overdue_hours:5000));
   Alcotest.(check int)
     "floor 1000"
     1000
-    (ok_or_fail (Candle_math.deduction_coefficient ~rate:1000 ~floor:1000 ~overdue_hours:5000))
+    (ok_or_fail (deduction_coefficient ~rate:1000 ~floor:1000 ~overdue_hours:5000))
 ;;
 
 let test_a_rate_or_floor_outside_the_range_is_refused () =
-  let coefficient ~rate ~floor = Candle_math.deduction_coefficient ~rate ~floor ~overdue_hours:1 in
+  let coefficient ~rate ~floor = deduction_coefficient ~rate ~floor ~overdue_hours:1 in
   is_error "negative rate" (Candle_math.Rate_out_of_range (-1)) (coefficient ~rate:(-1) ~floor:0);
   is_error "rate above 1000" (Candle_math.Rate_out_of_range 1001) (coefficient ~rate:1001 ~floor:0);
   is_error "negative floor" (Candle_math.Rate_out_of_range (-5)) (coefficient ~rate:10 ~floor:(-5));
@@ -79,12 +99,19 @@ let test_a_rate_or_floor_outside_the_range_is_refused () =
   is_error
     "negative hours"
     (Candle_math.Negative_hours (-1))
-    (Candle_math.deduction_coefficient ~rate:10 ~floor:200 ~overdue_hours:(-1))
+    (deduction_coefficient ~rate:10 ~floor:200 ~overdue_hours:(-1))
 ;;
 
 (* {1 Split} *)
 
-let split ~total weights = ok_or_fail (Candle_math.split ~rounding:Candle_math.Largest_remainder ~tie_break:Candle_math.Name_ascending ~total weights)
+let shares ~total weights =
+  Result.map
+    (fun (paid : Candle_math.payout) ->
+       List.map (fun (one : Candle_math.allocation) -> one.keeper, one.share_milli) paid.allocations)
+    (payout ~total weights)
+;;
+
+let split ~total weights = ok_or_fail (shares ~total weights)
 
 let test_a_split_gives_the_leftover_to_the_largest_remainders () =
   Alcotest.(check (list (pair string int)))
@@ -118,11 +145,11 @@ let test_a_zero_weight_gets_nothing_and_one_name_gets_everything () =
 ;;
 
 let test_split_checks_inputs_and_preserves_large_results () =
-  is_error "negative total" Candle_math.Negative_total (Candle_math.split ~rounding:Candle_math.Largest_remainder ~tie_break:Candle_math.Name_ascending ~total:(-1) [ "a", 1 ]);
-  is_error "no names" Candle_math.No_weight (Candle_math.split ~rounding:Candle_math.Largest_remainder ~tie_break:Candle_math.Name_ascending ~total:5 []);
-  is_error "all zero" Candle_math.No_weight (Candle_math.split ~rounding:Candle_math.Largest_remainder ~tie_break:Candle_math.Name_ascending ~total:5 [ "a", 0; "b", 0 ]);
-  is_error "negative weight" (Candle_math.Negative_weight "b") (Candle_math.split ~rounding:Candle_math.Largest_remainder ~tie_break:Candle_math.Name_ascending ~total:5 [ "a", 1; "b", -1 ]);
-  is_error "a name twice" (Candle_math.Duplicate_name "a") (Candle_math.split ~rounding:Candle_math.Largest_remainder ~tie_break:Candle_math.Name_ascending ~total:5 [ "a", 1; "b", 1; "a", 2 ]);
+  is_error "negative total" Candle_math.Negative_total (shares ~total:(-1) [ "a", 1 ]);
+  is_error "no names" Candle_math.No_weight (shares ~total:5 []);
+  is_error "all zero" Candle_math.No_weight (shares ~total:5 [ "a", 0; "b", 0 ]);
+  is_error "negative weight" (Candle_math.Negative_weight "b") (shares ~total:5 [ "a", 1; "b", -1 ]);
+  is_error "a name twice" (Candle_math.Duplicate_name "a") (shares ~total:5 [ "a", 1; "b", 1; "a", 2 ]);
   Alcotest.(check (list (pair string int))) "representable shares despite a large product"
     [ "a", 2 * (max_int / 3); "b", max_int / 3 ]
     (split ~total:max_int [ "a", 2; "b", 1 ]);
@@ -145,7 +172,7 @@ let test_the_shares_always_sum_to_the_total_and_stay_within_one_of_exact () =
   for _ = 1 to 3000 do
     let total, weights = random_case state in
     let sum = List.fold_left (fun acc (_, weight) -> acc + weight) 0 weights in
-    match Candle_math.split ~rounding:Candle_math.Largest_remainder ~tie_break:Candle_math.Name_ascending ~total weights with
+    match shares ~total weights with
     | Error Candle_math.No_weight -> Alcotest.(check int) "only when every weight is zero" 0 sum
     | Error error -> Alcotest.failf "%s" (Candle_math.error_to_string error)
     | Ok shares ->
@@ -165,7 +192,7 @@ let test_the_split_does_not_depend_on_the_order_names_are_given_in () =
   let state = Random.State.make [| 7 |] in
   for _ = 1 to 500 do
     let total, weights = random_case state in
-    match Candle_math.split ~rounding:Candle_math.Largest_remainder ~tie_break:Candle_math.Name_ascending ~total weights with
+    match shares ~total weights with
     | Error _ -> ()
     | Ok shares ->
       let reversed = List.rev weights in
@@ -179,8 +206,18 @@ let test_the_split_does_not_depend_on_the_order_names_are_given_in () =
 
 (* {1 Deduct} *)
 
+(* One name gets the whole total as its share, and one overdue hour at
+   [1000 - coefficient] leaves [coefficient] thousandths of it. *)
+let deduct ~coefficient share =
+  let paid = ok_or_fail (payout ~rate:(1000 - coefficient) ~overdue_hours:1 ~total:share [ "a", 1 ]) in
+  Alcotest.(check (list (pair int int)))
+    "the coefficient and the share"
+    [ coefficient, share ]
+    (List.map (fun (one : Candle_math.allocation) -> paid.coefficient, one.share_milli) paid.allocations);
+  List.fold_left (fun sum (one : Candle_math.allocation) -> sum + one.amount_milli) 0 paid.allocations
+;;
+
 let test_a_deduction_rounds_down () =
-  let deduct ~coefficient share = ok_or_fail (Candle_math.deduct ~rounding:Candle_math.Floor ~coefficient share) in
   Alcotest.(check int) "10000 at 70%" 7000 (deduct ~coefficient:700 10_000);
   Alcotest.(check int) "999 at 70% is 699.3" 699 (deduct ~coefficient:700 999);
   Alcotest.(check int) "at 100% nothing is taken" 12_345 (deduct ~coefficient:1000 12_345);
@@ -188,23 +225,11 @@ let test_a_deduction_rounds_down () =
   Alcotest.(check int) "a share of zero" 0 (deduct ~coefficient:700 0)
 ;;
 
-let test_deduction_checks_inputs_and_preserves_large_results () =
-  is_error "coefficient above 1000" (Candle_math.Rate_out_of_range 1001) (Candle_math.deduct ~rounding:Candle_math.Floor ~coefficient:1001 5);
-  is_error "coefficient below 0" (Candle_math.Rate_out_of_range (-1)) (Candle_math.deduct ~rounding:Candle_math.Floor ~coefficient:(-1) 5);
+let test_a_deduction_preserves_large_results () =
   Alcotest.(check int) "identity deduction preserves the largest public amount"
-    max_int (ok_or_fail (Candle_math.deduct ~rounding:Candle_math.Floor ~coefficient:1000 max_int))
-;;
-
-let test_negative_shares_never_become_payments () =
-  List.iter
-    (fun share ->
-       List.iter
-         (fun coefficient ->
-            is_error "a negative input cannot mint or destroy a payment"
-              (Candle_math.Negative_share share)
-              (Candle_math.deduct ~rounding:Candle_math.Floor ~coefficient share))
-         [ 0; 1; 500; 999; 1000 ])
-    [ -1; -1000; min_int; min_int + 1 ]
+    max_int (deduct ~coefficient:1000 max_int);
+  Alcotest.(check int) "half of the largest public amount, rounded down"
+    (max_int / 2) (deduct ~coefficient:500 max_int)
 ;;
 
 (* {1 Wallet decay} *)
@@ -330,10 +355,8 @@ let () =
         ] )
     ; ( "deduct"
       , [ Alcotest.test_case "a deduction rounds down" `Quick test_a_deduction_rounds_down
-        ; Alcotest.test_case "negative shares never become payments" `Quick
-            test_negative_shares_never_become_payments
-        ; Alcotest.test_case "deduction checks inputs and preserves large results" `Quick
-            test_deduction_checks_inputs_and_preserves_large_results
+        ; Alcotest.test_case "a deduction preserves large results" `Quick
+            test_a_deduction_preserves_large_results
         ] )
     ; ( "decay"
       , [ Alcotest.test_case "valid explicit policy, money and time" `Quick

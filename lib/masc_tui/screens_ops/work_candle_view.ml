@@ -126,12 +126,18 @@ let candle_event_summary ~lang = function
       ( tr ~lang ~ko:"미귀속" ~en:"unattrib"
       , Theme.Status_critical
       , Printf.sprintf "%s (%s)%s" goal_id reason hint )
-  | Wire_candle.Candle_payout_failed { goal_id; due_date } ->
+  | Wire_candle.Candle_payout_failed { goal_id; failure } ->
       ( tr ~lang ~ko:"지급 실패" ~en:"failed"
       , Theme.Status_critical
-      , tr ~lang
-          ~ko:(Printf.sprintf "%s (마감 %s)" goal_id due_date)
-          ~en:(Printf.sprintf "%s (due %s)" goal_id due_date) )
+      , match failure with
+        | Wire_candle.Candle_unreadable_due_date due_date ->
+            tr ~lang
+              ~ko:(Printf.sprintf "%s (마감 %s)" goal_id due_date)
+              ~en:(Printf.sprintf "%s (due %s)" goal_id due_date)
+        | Wire_candle.Candle_judgment_refused ->
+            tr ~lang
+              ~ko:(Printf.sprintf "%s (모델이 판정 질문을 받지 않음)" goal_id)
+              ~en:(Printf.sprintf "%s (model refused the question)" goal_id) )
 
 let candle_decay_parameters (ledger : Wire_candle.candle_ledger) =
   match

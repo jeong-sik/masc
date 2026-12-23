@@ -174,6 +174,38 @@ let test_unclassified_status_keeps_the_stored_tag () =
   Alcotest.(check bool) "read as the invalid request was" true
     (S.of_cause (refused 409 EO.Unclassified_status) = S.of_cause (refused 409 EO.Invalid_request))
 
+(* Which endings of a slot refuse the input itself. *)
+let test_only_a_refusal_of_the_input_is_one () =
+  let api what cause expected = what, S.api_input_answer (S.api_observation cause), expected in
+  let refused http_status refusal =
+    EO.Provider_response_refused {http_status; refusal; retry_after_s=None} in
+  let client what cause expected = what, S.cli_input_answer (S.cli_observation
+    (Keeper_lane_cli_oneshot.Execution_failed {runtime_id="client"; cause})), expected in
+  let claude_overflow ~response_emitted = Fusion_official_client.Claude_failure
+    (Runtime_claude_code.Context_window_exceeded {message=""; tool_effect_attempted=false; response_emitted}) in
+  let local what disposition expected =
+    what, S.local_input_answer (S.local_rejection disposition), expected in
+  List.iter (fun (what, answer, expected) -> Alcotest.(check bool) what true (answer = expected))
+    [ api "HTTP 400" (refused 400 EO.Invalid_request) S.Input_refused
+    ; api "HTTP 422" (refused 422 EO.Invalid_request) S.Input_refused
+    ; api "HTTP 413" (refused 413 EO.Request_body_refused) S.Input_refused
+    ; api "a named context overflow" (refused 400 EO.Context_overflow) S.Input_refused
+    ; api "HTTP 409, stored under the tag of a 400" (refused 409 EO.Unclassified_status) S.Not_refused
+    ; api "a refusal whose body did not come" (refused 400 EO.Refusal_body_not_received) S.Not_refused
+    ; api "an output limit" EO.Output_limit_reached S.Not_refused
+    ; api "a stop at the window" (EO.Window_reached {output=No_output}) S.Not_refused
+    ; api "an answer that is not JSON" EO.Invalid_json_output S.Not_refused
+    ; client "a client's overflow before it answered" (claude_overflow ~response_emitted:false) S.Input_refused
+    ; client "a client's overflow after it answered" (claude_overflow ~response_emitted:true) S.Not_refused
+    ; client "a turn that a client refused" (Fusion_official_client.Codex_failure
+        (Runtime_codex_error.Turn_failed {detail=""; tool_effect_attempted=false; response_emitted=false;
+          codex_error_info=Some Runtime_codex_error.Codex_error_info.Cyber_policy})) S.May_have_refused
+    ; client "a client without a reply" Fusion_official_client.Missing_reply S.Not_refused
+    ; "a client's answer outside the schema",
+        S.cli_input_answer (S.cli_invalid_domain_answer ~runtime_id:"client"), S.Not_refused
+    ; local "an input that the slot cannot be sent" EO.Input_contract_rejected S.Input_refused
+    ; local "a full slot" EO.Seats_full S.Not_refused ]
+
 let test_named_causes_survive_the_receipt_codec () =
   List.iter (fun cause ->
       let original = S.of_cause cause in
@@ -257,5 +289,7 @@ let () =
           test_window_stop_observations
       ; Alcotest.test_case "an unclassified status keeps the stored tag" `Quick
           test_unclassified_status_keeps_the_stored_tag
+      ; Alcotest.test_case "only a refusal of the input counts as one" `Quick
+          test_only_a_refusal_of_the_input_is_one
       ; Alcotest.test_case "a typed context overflow keeps its stored shape" `Quick
           test_provider_context_overflow_keeps_the_stored_shape ] ]

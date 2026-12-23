@@ -297,11 +297,11 @@ let test_selection_hides_but_preserves_a_retained_answer () =
     check bool "disabled output does not disclose the original answer" true
       (match off (request "selected") with Exact.Final (Exact.Not_allowed _) -> true | _ -> false);
     check int "the delivery refusal is retained alongside the original attempt" 2 (List.length (attempts store "selected"));
-    let latest () = require (Exact.read_latest_original_execution ~store:(Store.create ~root)
+    let latest () = require (Exact.read_latest_execution ~store:(Store.create ~root)
         ~declaration_id ~schema (request "selected")) in
     let expect_original_proof () = match latest () with
-      | Exact.Completed_latest {attempt_ordinal=1;execution={outcome=Exact.Call_ended (Exact.Answered _);_}} -> ()
-      | Exact.No_completed_latest | Exact.Completed_latest _ -> fail "delivery refusal hid the original proof" in
+      | Exact.Executed {attempt_ordinal=1;execution={outcome=Exact.Call_ended (Exact.Answered _);_}} -> ()
+      | Exact.Not_retained | Exact.Without_proof | Exact.Executed _ -> fail "delivery refusal hid the original proof" in
     expect_original_proof ();
     check bool "a second refusal remains a refusal" true
       (match off (request "selected") with Exact.Final (Exact.Not_allowed _) -> true | _ -> false);
@@ -602,15 +602,15 @@ let test_latest_execution_never_borrows_an_earlier_proof () =
     let busy=Exact.Provider_unavailable {detail="original refusal"} in
     let runner,sends,_=counting_runner store
       (ref [Refused busy;Unavailable Exact.Lane_off;Answer question]) in
-    let latest ()=require (Exact.read_latest_original_execution ~store:(Store.create ~root)
+    let latest ()=require (Exact.read_latest_execution ~store:(Store.create ~root)
       ~declaration_id ~schema original) in
-    check bool "absent original has no latest proof" true (latest ()=Exact.No_completed_latest);
+    check bool "absent original has no latest proof" true (latest ()=Exact.Not_retained);
     ignore (run_request store runner original);
     (match latest () with
-     | Exact.Completed_latest {attempt_ordinal;execution={outcome=Exact.Call_refused refusal;_}} ->
+     | Exact.Executed {attempt_ordinal;execution={outcome=Exact.Call_refused refusal;_}} ->
        check int "actual refusal ordinal" 1 attempt_ordinal;
        check bool "actual original refusal" true (refusal=busy)
-     | Exact.No_completed_latest | Exact.Completed_latest _ -> fail "latest refusal is missing");
+     | Exact.Not_retained | Exact.Without_proof | Exact.Executed _ -> fail "latest refusal is missing");
     let retained=Option.get (require (Store.load_exact_request store ~declaration_id ~request_id:original.request_id)) in
     let started=match retained with
       | `Assoc fields -> `Assoc (List.map (fun (key,value) -> key,
@@ -620,7 +620,7 @@ let test_latest_execution_never_borrows_an_earlier_proof () =
       | _ -> fail "expected retained original" in
     require (Store.save_exact_request store ~declaration_id ~request_id:original.request_id started);
     check bool "a later started attempt cannot borrow a completed predecessor" true
-      (latest ()=Exact.No_completed_latest);
+      (latest ()=Exact.Without_proof);
     check bool "publication recovery cannot borrow the earlier proof either" true
       (require (recover store original)=Exact.Retained_open);
     check bool "unproven latest attempt is not rewritten" true
@@ -628,24 +628,24 @@ let test_latest_execution_never_borrows_an_earlier_proof () =
     require (Store.save_exact_request store ~declaration_id ~request_id:original.request_id retained);
     ignore (run_request store runner original);
     check bool "a later unstarted attempt cannot borrow a completed predecessor" true
-      (latest ()=Exact.No_completed_latest);
+      (latest ()=Exact.Without_proof);
     check bool "the earlier proof remains separately readable" true
       (match require (original_execution store original) with
        | Exact.Completed_original _ -> true | Exact.No_completed_original -> false);
     check bool "a later explicit trigger can answer" true
       (answered_with question (run_request store runner original));
     (match latest () with
-     | Exact.Completed_latest {attempt_ordinal;execution={outcome=Exact.Call_ended (Exact.Answered _);_}} ->
+     | Exact.Executed {attempt_ordinal;execution={outcome=Exact.Call_ended (Exact.Answered _);_}} ->
        check int "the reader reports the real ordinal including the unsent attempt" 3 attempt_ordinal
-     | Exact.No_completed_latest | Exact.Completed_latest _ -> fail "latest answer is missing");
+     | Exact.Not_retained | Exact.Without_proof | Exact.Executed _ -> fail "latest answer is missing");
     let off = {package with exact_outputs=[]} in
     (match require (Exact.run ~authorize_request ~store ~declaration_id ~package:off ~runner original) with
      | Exact.Final (Exact.Not_allowed _) -> ()
      | Exact.Final _ | Exact.Not_final _ -> fail "disabled output must refuse delivery");
     (match latest () with
-     | Exact.Completed_latest {attempt_ordinal;execution={outcome=Exact.Call_ended (Exact.Answered _);_}} ->
+     | Exact.Executed {attempt_ordinal;execution={outcome=Exact.Call_ended (Exact.Answered _);_}} ->
        check int "delivery refusal preserves the original ordinal, including earlier attempts" 3 attempt_ordinal
-     | Exact.No_completed_latest | Exact.Completed_latest _ -> fail "the original answer proof was hidden");
+     | Exact.Not_retained | Exact.Without_proof | Exact.Executed _ -> fail "the original answer proof was hidden");
     check int "proof reads never dispatch" 2 !sends)
 
 let test_proof_publication_failure_never_exposes_an_answer () =
@@ -1763,9 +1763,9 @@ let test_runner_free_replacement_completed_and_latest_proof_priority () = with_r
     (replacement_terminal (require (reconcile_replacement store ending deferred)));
   check bool "earlier real refusal proof retained" true (original_proof store deferred=proof);
   check bool "latest proof is the actual prior refusal, not a fabricated execution" true
-    (match require (Exact.read_latest_original_execution ~store ~declaration_id ~schema deferred) with
-     | Exact.Completed_latest {execution={outcome=Exact.Call_refused _;_};_} -> true
-     | No_completed_latest | Completed_latest {execution={outcome=Call_ended _;_};_} -> false))
+    (match require (Exact.read_latest_execution ~store ~declaration_id ~schema deferred) with
+     | Exact.Executed {execution={outcome=Exact.Call_refused _;_};_} -> true
+     | Not_retained | Without_proof | Executed {execution={outcome=Call_ended _;_};_} -> false))
 
 let test_runner_free_replacement_refuses_corrupt_and_orphan_proof () =
   List.iter (fun corrupt -> with_root (fun root ->

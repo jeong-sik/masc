@@ -5122,7 +5122,7 @@
  (modules test_candle_appraiser_contract)
  (deps (source_tree ../addons/candle-appraiser) masc-addon-worker
   (source_tree %{workspace_root}/config/prompts))
- (libraries goal_measure_fixture masc.goal_measure masc_test_deps masc.server masc_candle masc_candle_runtime masc_process mcp_protocol eio_main yojson unix))
+ (libraries exact_output_fixture goal_measure_fixture masc.goal_measure masc_test_deps masc.server masc_candle masc_candle_runtime masc_process mcp_protocol eio_main yojson unix))
 
 (test
  (name test_lane_addon_host_cycle)

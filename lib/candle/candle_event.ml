@@ -31,6 +31,7 @@ type attribution = {
   relations : Candle_appraisal.task_relation list;
 }
 type unattributed_reason = No_candidates | All_unrelated of attribution | No_related_keepers of attribution | Window_released
+type payout_failure = Unreadable_due_date of string | Judgment_refused of { appraisal_id : string }
 
 type equipment_choice = Default | Item of Keeper_portrait_item.t
 
@@ -94,7 +95,12 @@ type body =
   | Gifted of { from_keeper : string; to_keeper : string; amount_milli : int; reason : string }
   | Gifted_item of { from_keeper : string; to_keeper : string; item : Keeper_portrait_item.t }
   | Equipped of { keeper : string; slot : Keeper_portrait_item.slot; choice : equipment_choice }
-  | Payout_failed of { goal_id : string; request_id : string; verification_run_id : string; due_date : string }
+  | Payout_failed of
+      { goal_id : string
+      ; request_id : string
+      ; verification_run_id : string
+      ; reason : payout_failure
+      }
 
 type t =
   { at : Candle_time.t
@@ -116,6 +122,11 @@ let kind = function
   | Gifted_item _ -> "gifted_item"
   | Equipped _ -> "equipped"
   | Payout_failed _ -> "payout_failed"
+;;
+
+let payout_failure_kind = function
+  | Unreadable_due_date _ -> "unreadable_due_date"
+  | Judgment_refused _ -> "judgment_refused"
 ;;
 
 let nullable_text = function
@@ -277,9 +288,15 @@ let body_fields : body -> (string * Yojson.Safe.t) list = function
     ; "to_keeper", `String g.to_keeper
     ; "item", `String (Keeper_portrait_item.id g.item)
     ]
-  | Payout_failed f -> ["goal_id", `String f.goal_id; "request_id", `String f.request_id;
-      "verification_run_id", `String f.verification_run_id;
-      "reason", `String "unreadable_due_date"; "due_date", `String f.due_date]
+  | Payout_failed f ->
+    [ "goal_id", `String f.goal_id
+    ; "request_id", `String f.request_id
+    ; "verification_run_id", `String f.verification_run_id
+    ; "reason", `String (payout_failure_kind f.reason)
+    ; (match f.reason with
+       | Unreadable_due_date due_date -> "due_date", `String due_date
+       | Judgment_refused { appraisal_id } -> "appraisal_id", `String appraisal_id)
+    ]
 ;;
 
 let to_yojson (event : t) : Yojson.Safe.t =
@@ -517,11 +534,17 @@ let payout_failed_of_fields ~context fields =
   let* goal_id, fields = field "goal_id" Candle_json.as_non_blank fields in
   let* request_id, fields = field "request_id" Candle_json.as_non_blank fields in
   let* verification_run_id, fields = field "verification_run_id" Candle_json.as_non_blank fields in
-  let* reason, fields = field "reason" Candle_json.as_string fields in
-  let* () = if reason = "unreadable_due_date" then Ok () else Error "unknown payout failure" in
-  let* due_date, fields = field "due_date" Candle_json.as_string fields in
+  let* reason_text, fields = field "reason" Candle_json.as_string fields in
+  let* reason, fields = match reason_text with
+    | "unreadable_due_date" ->
+      let* due_date, fields = field "due_date" Candle_json.as_string fields in
+      Ok (Unreadable_due_date due_date, fields)
+    | "judgment_refused" ->
+      let* appraisal_id, fields = field "appraisal_id" Candle_json.as_non_blank fields in
+      Ok (Judgment_refused {appraisal_id}, fields)
+    | _ -> Error "unknown payout failure" in
   let* () = Candle_json.finish ~context fields in
-  Ok (Payout_failed {goal_id;request_id;verification_run_id;due_date})
+  Ok (Payout_failed {goal_id;request_id;verification_run_id;reason})
 
 let purchased_of_fields ~context fields =
   let field key decode fields = Candle_json.field ~context key decode fields in

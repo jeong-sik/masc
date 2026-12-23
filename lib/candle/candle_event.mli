@@ -70,6 +70,15 @@ type unattributed_reason =
 val unattributed_reason_text : unattributed_reason -> string
 (** The name of the reason, as the ledger row writes it. *)
 
+type payout_failure =
+  | Unreadable_due_date of string
+      (** The due date of the confirmed Snapshot, which nobody can read. *)
+  | Judgment_refused of { appraisal_id : string }
+      (** No model slot can take a question this payout asks. The request with
+          this id holds the question and the refusal. *)
+(** Why the payout of one verifier run cannot be decided, however often it is
+    looked at. *)
+
 type equipment_choice = Default | Item of Keeper_portrait_item.t
 
 type candidate_observation =
@@ -163,7 +172,14 @@ type body =
           comes off the giver. Blank names, an unknown item, and a gift to
           self fail the decode. *)
   | Equipped of { keeper : string; slot : Keeper_portrait_item.slot; choice : equipment_choice }
-  | Payout_failed of { goal_id : string; request_id : string; verification_run_id : string; due_date : string }
+  | Payout_failed of
+      { goal_id : string
+      ; request_id : string
+      ; verification_run_id : string
+      ; reason : payout_failure
+      }
+      (** The payout of this run ends here without a credit. Confirming another
+          run of the Goal can earn one again. *)
 
 type t =
   { at : Candle_time.t
@@ -172,6 +188,9 @@ type t =
 
 val kind : body -> string
 (** The closed row-kind discriminator, including payouts, purchases and equipment choices. *)
+
+val payout_failure_kind : payout_failure -> string
+(** The closed reason discriminator of a [Payout_failed] row. *)
 
 val to_yojson : t -> Yojson.Safe.t
 val of_yojson : Yojson.Safe.t -> (t, string) result

@@ -29,8 +29,12 @@ let with_workspace f =
   let base_path = Filename.temp_dir "candle-addon-consumer-" "" in
   Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path; Fs_compat.clear_fs ())
     (fun () -> f base_path)
-let runner ?(installation_id="original-installation") ~registry ~base_path ~call request =
+let runner ?(installation_id="original-installation") ?(why=Candle_payout_laws.Pulse)
+    ?(slot_endings=(fun _ -> fail "only a refused question needs its slot endings")) ~registry ~base_path ~call request =
   let store = Lane_addon_store.create ~root:(Filename.concat base_path "request-ownership") in
+  let asked ~request_id_at =
+    Lane_addon_tool_request_owner.load_chain ~store ~scope:"candle-appraisals" ~request_id_at
+    |> Result.map List.length |> Result.map_error Lane_addon_tool_request_owner.error_to_string in
   let retain ~request_id ~request = Lane_addon_tool_request_owner.retain ~store
     ~scope:"candle-appraisals" ~request_id ~installation_id ~package_id:"candle-appraiser" ~tool:"candle_appraise"
     ~summary:`Null ~request
@@ -38,7 +42,7 @@ let runner ?(installation_id="original-installation") ~registry ~base_path ~call
       | Lane_addon_tool_request_owner.Store_unavailable detail -> Lane_addon_runtime.Unavailable detail
       | (Binding_conflict | Invalid_identity _ | Invalid_request _) as error -> Lane_addon_runtime.Host_refusal
         (Lane_addon_call_context.Rejected (Lane_addon_tool_request_owner.error_to_string error))) in
-  Server_candle_appraiser.For_testing.run ~registry ~base_path ~retain ~call ~identity request
+  Server_candle_appraiser.For_testing.run ~registry ~base_path ~asked ~retain ~call ~slot_endings why ~identity request
 
 let test_lost_submit_reply_reads_the_retained_original_after_restart () =
   with_workspace @@ fun base_path ->
@@ -64,7 +68,7 @@ let test_lost_submit_reply_reads_the_retained_original_after_restart () =
     | _ -> fail "a retained intent must not be submitted again" in
   (match runner ~registry ~base_path ~call grade with
    | Error (A.Transport_unavailable _) -> ()
-   | Ok _ | Error (A.Invalid_response _ | A.Execution_rejected _) -> fail "lost RPC must await an authoritative read");
+   | Ok _ | Error (A.Asked_again _ | A.Invalid_response _ | A.Execution_rejected _ | A.Judgment_refused _) -> fail "lost RPC must await an authoritative read");
   (* Reconstruct the consumer after a host restart. The worker's state is an
      external durable source; the observer's restarted outcome is not authority. *)
   let replayed = Runs.replay path in
@@ -91,23 +95,93 @@ let test_lost_submit_reply_reads_the_retained_original_after_restart () =
     check int "original output usage is retained" 3 usage.output_tokens
   | _ -> fail "the accepted original result was not durably observed"
 
-let test_unknown_judgment_is_terminal_even_after_an_event () =
+let test_a_lost_judgment_is_asked_again_once_for_an_event () =
   with_workspace @@ fun base_path ->
   let registry = Runs.create () in
-  let reads = ref 0 in
+  let held = Hashtbl.create 2 and submitted = ref [] in
   let call ~arguments =
-    incr reads;
-    check string "a terminal original is only read" "read" (operation arguments);
-    reply (request_id arguments) "finished" ["result", `Assoc ["status",`String "outcome_unknown"]] in
-  List.iter (fun () -> match runner ~registry ~base_path ~call grade with
+    let id = request_id arguments in
+    match operation arguments, Hashtbl.find_opt held id with
+    | "read", None -> reply id "absent" []
+    | "submit", None -> submitted := id :: !submitted; Hashtbl.add held id None; reply id "pending" []
+    | "read", Some None -> reply id "pending" []
+    | "read", Some (Some result) -> reply id "finished" ["result",result]
+    | _ -> fail "a retained attempt must not be submitted again" in
+  let ask why = runner ~why ~registry ~base_path ~call grade in
+  let is_waiting = function
+    | Error (A.Transport_unavailable _) -> ()
+    | Ok _ | Error (A.Asked_again _ | A.Invalid_response _ | A.Execution_rejected _ | A.Judgment_refused _) ->
+      fail "an attempt that may still answer must only be read" in
+  is_waiting (ask Candle_payout_laws.Event);
+  let first = List.hd !submitted in
+  Hashtbl.replace held first (Some (`Assoc ["status",`String "outcome_unknown"]));
+  List.iter (fun () -> match ask Candle_payout_laws.Pulse with
     | Error (A.Execution_rejected _) -> ()
-    | Ok _ | Error (A.Transport_unavailable _ | A.Invalid_response _) -> fail "unknown judgment became retryable or accepted") [();();()];
-  check int "events re-read without new submission" 3 !reads;
-  match Runs.list_runs registry with
-  | [run] -> (match run.status with
-      | Runs.Completed {outcome=Runs.Failed {code="candle_appraisal_outcome_unknown";_};_} -> ()
-      | _ -> fail "uncertainty lost its observer status")
-  | _ -> fail "one original judgment must retain one observer identity"
+    | Ok _ | Error (A.Transport_unavailable _ | A.Asked_again _ | A.Invalid_response _ | A.Judgment_refused _) ->
+      fail "a pulse must return the loss as it is") [();()];
+  check (list string) "a pulse asks nothing again" [first] !submitted;
+  (match ask Candle_payout_laws.Event with
+   | Error (A.Asked_again _) -> ()
+   | Ok _ | Error (A.Transport_unavailable _ | A.Invalid_response _ | A.Execution_rejected _ | A.Judgment_refused _) ->
+     fail "an event must ask for the lost judgment again");
+  let second = List.hd !submitted in
+  check bool "the further attempt has a request ID of its own" false (String.equal first second);
+  List.iter (fun why -> is_waiting (ask why)) [Candle_payout_laws.Event;Candle_payout_laws.Pulse];
+  check (list string) "the open attempt is not asked beside" [second;first] !submitted;
+  Hashtbl.replace held second (Some (`Assoc ["status",`String "answered";"slot",`String "original-slot";
+    "output",`Assoc ["grade",`String "medium"]]));
+  let answer = ask Candle_payout_laws.Pulse |> unwrap in
+  check string "the answer names the attempt that gave it" second answer.trace.run_id;
+  let status id = match Runs.get registry ~run_id:id with
+    | Some run -> run.status | None -> fail "an attempt has no observer run" in
+  (match status first, status second with
+   | Runs.Completed {outcome=Runs.Failed {code="candle_appraisal_outcome_unknown";_};_},
+     Runs.Completed {outcome=Runs.Succeeded;_} -> ()
+   | _ -> fail "an attempt did not keep its own receipt")
+
+let refused = `Assoc ["status",`String "input_refused";"kind",`String "context_overflow"]
+(* No slot at all: the worker refused the request before the host had it. *)
+let test_a_refused_input_is_named_and_never_asked_again () =
+  List.iter (fun slots ->
+    with_workspace @@ fun base_path ->
+    let registry = Runs.create () in
+    let read = ref [] in
+    let call ~arguments =
+      check string "a refused input is only read" "read" (operation arguments);
+      let id = request_id arguments in
+      read := id :: !read;
+      reply id "finished" ["result",refused] in
+    List.iter (fun why ->
+      match runner ~why ~slot_endings:(fun _ -> Ok slots) ~registry ~base_path ~call grade with
+      | Error (A.Judgment_refused {appraisal_id;_}) ->
+        check string "the refused request is named" (List.hd !read) appraisal_id
+      | Ok _ | Error (A.Transport_unavailable _ | A.Asked_again _ | A.Invalid_response _ | A.Execution_rejected _) ->
+        fail "a refused input must end the question")
+      [Candle_payout_laws.Pulse;Candle_payout_laws.Event];
+    check int "both calls read one attempt" 1 (List.length (List.sort_uniq String.compare !read)))
+    [[];[Candle_payout_laws.Refused_it;Candle_payout_laws.Refused_it]]
+
+let test_a_refusal_that_not_every_slot_gave_is_a_lost_judgment () =
+  List.iter (fun endings ->
+    with_workspace @@ fun base_path ->
+    let registry = Runs.create () in
+    let submitted = ref [] in
+    let call ~arguments =
+      let id = request_id arguments in
+      match operation arguments, List.mem id !submitted with
+      | "read", false -> reply id "absent" []
+      | "submit", false -> submitted := id :: !submitted; reply id "finished" ["result",refused]
+      | "read", true -> reply id "finished" ["result",refused]
+      | _ -> fail "a retained attempt must not be submitted again" in
+    let ask_and_lose why = match runner ~why ~slot_endings:(fun _ -> endings) ~registry ~base_path ~call grade with
+      | Error (A.Execution_rejected _) -> ()
+      | Ok _ | Error (A.Transport_unavailable _ | A.Asked_again _ | A.Invalid_response _ | A.Judgment_refused _) ->
+        fail "nothing shows that every slot refused the question" in
+    List.iter ask_and_lose [Candle_payout_laws.Pulse;Candle_payout_laws.Pulse];
+    check int "a pulse asks nothing again" 1 (List.length !submitted);
+    ask_and_lose Candle_payout_laws.Event;
+    check int "an event asks for the judgment again" 2 (List.length !submitted))
+    [Ok [Candle_payout_laws.Refused_it;Candle_payout_laws.Failed_otherwise];Error "unreadable proof"]
 
 let test_output_limit_retains_failed_original_appraisal_evidence () =
   with_workspace @@ fun base_path ->
@@ -118,7 +192,7 @@ let test_output_limit_retains_failed_original_appraisal_evidence () =
     reply (request_id arguments) "finished" ["result",final] in
   List.iter (fun () -> match runner ~registry ~base_path ~call grade with
     | Error (A.Invalid_response _) -> ()
-    | Ok _ | Error (A.Execution_rejected _ | A.Transport_unavailable _) ->
+    | Ok _ | Error (A.Execution_rejected _ | A.Transport_unavailable _ | A.Asked_again _ | A.Judgment_refused _) ->
       fail "an output limit must stay a failed original appraisal") [();()];
   match Runs.list_runs registry with
   | [summary] ->
@@ -169,7 +243,7 @@ let test_failed_receipt_append_retries_the_first_terminal_time () =
     finished id (`Assoc ["grade",`String "medium"]) in
   (match runner ~registry ~base_path ~call:break_append grade with
    | Error (A.Transport_unavailable _) -> ()
-   | Ok _ | Error (A.Invalid_response _ | A.Execution_rejected _) ->
+   | Ok _ | Error (A.Asked_again _ | A.Invalid_response _ | A.Execution_rejected _ | A.Judgment_refused _) ->
      fail "a failed receipt append was not reported");
   let id = match !original_id with Some id -> id | None -> fail "worker was not read" in
   let first_elapsed = match (stored_run registry id).status with
@@ -221,7 +295,7 @@ let test_conflicting_producer_receipt_cannot_be_replaced () =
     let original_bytes = Fs_compat.load_file payload in
     (match runner ~registry ~base_path ~call request with
      | Error (A.Transport_unavailable _) -> ()
-     | Ok _ | Error (A.Invalid_response _ | A.Execution_rejected _) ->
+     | Ok _ | Error (A.Asked_again _ | A.Invalid_response _ | A.Execution_rejected _ | A.Judgment_refused _) ->
        fail "conflicting valid worker result overwrote or bypassed the original receipt");
     check string "producer conflict cannot rewrite the retained journal" before (Fs_compat.load_file path);
     check string "producer conflict cannot rewrite original output bytes"
@@ -256,7 +330,7 @@ let test_restarted_receipt_append_does_not_invent_a_duration () =
     reply id "pending" [] in
   (match runner ~registry ~base_path ~call:pending grade with
    | Error (A.Transport_unavailable _) -> ()
-   | Ok _ | Error (A.Invalid_response _ | A.Execution_rejected _) ->
+   | Ok _ | Error (A.Asked_again _ | A.Invalid_response _ | A.Execution_rejected _ | A.Judgment_refused _) ->
      fail "pending original unexpectedly became terminal");
   let id = match !original_id with Some id -> id | None -> fail "original worker was not read" in
   let registry = Runs.replay path in
@@ -273,7 +347,7 @@ let test_restarted_receipt_append_does_not_invent_a_duration () =
     finished (request_id arguments) (`Assoc ["grade",`String "medium"]) in
   (match runner ~registry ~base_path ~call:break_append grade with
    | Error (A.Transport_unavailable _) -> ()
-   | Ok _ | Error (A.Invalid_response _ | A.Execution_rejected _) ->
+   | Ok _ | Error (A.Asked_again _ | A.Invalid_response _ | A.Execution_rejected _ | A.Judgment_refused _) ->
      fail "failed unmeasured completion append was not reported");
   (match (stored_run registry id).status with
    | Runs.Completed {origin=Runs.Restart_replay;elapsed_s=None;_} -> ()
@@ -307,7 +381,7 @@ let test_unmeasured_running_receipt_append_retries_without_a_duration () =
     reply id "pending" [] in
   (match runner ~registry ~base_path ~call:pending grade with
    | Error (A.Transport_unavailable _) -> ()
-   | Ok _ | Error (A.Invalid_response _ | A.Execution_rejected _) ->
+   | Ok _ | Error (A.Asked_again _ | A.Invalid_response _ | A.Execution_rejected _ | A.Judgment_refused _) ->
      fail "pending original unexpectedly became terminal");
   let id = match !original_id with Some id -> id | None -> fail "original worker was not read" in
   let registration = Fs_compat.load_file path in
@@ -359,7 +433,7 @@ let test_missing_terminal_payload_is_not_silently_repaired_by_reread () =
   let before = Fs_compat.load_file path in
   (match runner ~registry ~base_path ~call grade with
    | Error (A.Transport_unavailable _) -> ()
-   | Ok _ | Error (A.Invalid_response _ | A.Execution_rejected _) ->
+   | Ok _ | Error (A.Asked_again _ | A.Invalid_response _ | A.Execution_rejected _ | A.Judgment_refused _) ->
      fail "an unreadable terminal receipt was accepted or overwritten");
   check string "missing output does not append a replacement receipt" before (Fs_compat.load_file path);
   check bool "missing evidence is still explicit" true
@@ -376,18 +450,18 @@ let test_a_replacement_cannot_replay_an_unknown_original () =
     reply (request_id arguments) "finished" ["result", `Assoc ["status",`String "outcome_unknown"]] in
   (match runner ~installation_id:"installation-a" ~registry:(Runs.create ()) ~base_path ~call:unknown grade with
    | Error (A.Execution_rejected _) -> ()
-   | Ok _ | Error (A.Transport_unavailable _ | A.Invalid_response _) -> fail "original unknown must be terminal");
+   | Ok _ | Error (A.Transport_unavailable _ | A.Asked_again _ | A.Invalid_response _ | A.Judgment_refused _) -> fail "original unknown must be terminal");
   (* Drop all observer state and reconstruct the adapter. Durable original
      ownership, not the old observer's terminal row, still fences dispatch. *)
   let contacted_replacement = ref false in
   let absent ~arguments = contacted_replacement := true; reply (request_id arguments) "absent" [] in
   (match runner ~installation_id:"installation-b" ~registry:(Runs.create ()) ~base_path ~call:absent grade with
    | Error (A.Execution_rejected _) -> ()
-   | Ok _ | Error (A.Transport_unavailable _ | A.Invalid_response _) -> fail "a fresh replacement claimed the original");
+   | Ok _ | Error (A.Transport_unavailable _ | A.Asked_again _ | A.Invalid_response _ | A.Judgment_refused _) -> fail "a fresh replacement claimed the original");
   check bool "replacement is refused before any RPC" false !contacted_replacement;
   (match runner ~installation_id:"installation-a" ~registry:(Runs.create ()) ~base_path ~call:unknown grade with
    | Error (A.Execution_rejected _) -> ()
-   | Ok _ | Error (A.Transport_unavailable _ | A.Invalid_response _) -> fail "original installation lost its retained terminal")
+   | Ok _ | Error (A.Transport_unavailable _ | A.Asked_again _ | A.Invalid_response _ | A.Judgment_refused _) -> fail "original installation lost its retained terminal")
 
 let test_domain_decode_rejects_incomplete_recipient_weights () =
   with_workspace @@ fun base_path ->
@@ -397,7 +471,7 @@ let test_domain_decode_rejects_incomplete_recipient_weights () =
       (`Assoc ["weights",`Assoc ["keeper-a",`Int 1]]) in
   match runner ~registry ~base_path ~call request with
   | Error (A.Invalid_response _) -> ()
-  | Ok _ | Error (A.Transport_unavailable _ | A.Execution_rejected _) -> fail "partial weights escaped full Candle decoding"
+  | Ok _ | Error (A.Transport_unavailable _ | A.Asked_again _ | A.Execution_rejected _ | A.Judgment_refused _) -> fail "partial weights escaped full Candle decoding"
 
 (* The Candle loop of 2026-11-09 (RFC-exact-lane-waits-for-a-stated-reset):
    one Goal's appraisal went out 85 times in 86 minutes. The pulses never
@@ -421,7 +495,7 @@ let test_pulses_only_read_a_pending_original () =
     | _ -> fail "a pending original must not be submitted again" in
   List.iter (fun () -> match runner ~registry ~base_path ~call grade with
     | Error (A.Transport_unavailable _) -> ()
-    | Ok _ | Error (A.Invalid_response _ | A.Execution_rejected _) ->
+    | Ok _ | Error (A.Asked_again _ | A.Invalid_response _ | A.Execution_rejected _ | A.Judgment_refused _) ->
       fail "a pending original must wait for its host result") [();();()];
   check (list string) "after one submit every pulse only reads"
     ["read";"submit";"read";"read"] !operations
@@ -439,7 +513,7 @@ let test_malformed_worker_state_cannot_authorize_submission () =
       Ok {(Mcp_protocol.Mcp_types.tool_result_of_text "malformed") with structured_content=Some json} in
     (match runner ~registry ~base_path ~call grade with
      | Error (A.Invalid_response _) -> ()
-     | Ok _ | Error (A.Transport_unavailable _ | A.Execution_rejected _) -> fail "malformed state was accepted");
+     | Ok _ | Error (A.Transport_unavailable _ | A.Asked_again _ | A.Execution_rejected _ | A.Judgment_refused _) -> fail "malformed state was accepted");
     check int "exactly one read" 1 !calls)
     [(fun _ -> `Assoc ["request_id",`String "other";"state",`String "absent"]);
      (fun id -> `Assoc ["request_id",`String id;"state",`String "absent";"result",`Null]);
@@ -456,12 +530,14 @@ let test_missing_prompt_never_calls_the_worker () =
     Prompt_registry.set_markdown_dir empty;
     match runner ~registry:(Runs.create ()) ~base_path ~call grade with
     | Error (A.Transport_unavailable _) -> check bool "no worker RPC" false !called
-    | Ok _ | Error (A.Invalid_response _ | A.Execution_rejected _) -> fail "missing prompt is a source failure")
+    | Ok _ | Error (A.Asked_again _ | A.Invalid_response _ | A.Execution_rejected _ | A.Judgment_refused _) -> fail "missing prompt is a source failure")
 
 let () = run "Candle Add-on consumer"
   ["original judgment", [
     test_case "lost submit reply resumes original after restart" `Quick test_lost_submit_reply_reads_the_retained_original_after_restart;
-    test_case "unknown judgment stays terminal" `Quick test_unknown_judgment_is_terminal_even_after_an_event;
+    test_case "a lost judgment is asked again once for an event" `Quick test_a_lost_judgment_is_asked_again_once_for_an_event;
+    test_case "a refused input is named and never asked again" `Quick test_a_refused_input_is_named_and_never_asked_again;
+    test_case "a refusal that not every slot gave is a lost judgment" `Quick test_a_refusal_that_not_every_slot_gave_is_a_lost_judgment;
     test_case "output limit preserves the failed original appraisal evidence" `Quick test_output_limit_retains_failed_original_appraisal_evidence;
     test_case "terminal reread and restart preserve first receipt" `Quick test_terminal_reread_and_restart_preserve_the_first_receipt;
     test_case "failed receipt append retains first terminal time" `Quick test_failed_receipt_append_retries_the_first_terminal_time;

@@ -350,7 +350,7 @@ let test_boundary_hold_cannot_be_bypassed_by_another_obligation () =
   let failed = match owed.body with
     | E.Payout_owed debt -> {owed with body=E.Payout_failed
         {goal_id=debt.goal_id;request_id=debt.request_id;
-         verification_run_id=debt.verification_run_id;due_date="2026-09-26"}}
+         verification_run_id=debt.verification_run_id;reason=E.Unreadable_due_date "2026-09-26"}}
     | _ -> Alcotest.fail "not an obligation" in
   List.iter (fun (label, row) ->
     refuse label row;
@@ -405,6 +405,13 @@ let test_malformed_paid_receipts_still_fail_the_whole_ledger_read () =
     replace "allocations"
       (`List (List.mapi (fun i row -> if i = index then replace key value row else row) rows)) json
   in
+  let rounding_down =
+    `Assoc
+      [ "share_rounding", `String "down"
+      ; "remainder_tie_break", `String "name_ascending"
+      ; "deduction_rounding", `String "down"
+      ]
+  in
   let cases =
     [ "negative total", replace "total_milli" (`Int (-1)) rounded
     ; "negative rate", replace "deduction_rate" (`Int (-1)) rounded
@@ -431,6 +438,12 @@ let test_malformed_paid_receipts_still_fail_the_whole_ledger_read () =
       (tied |> replace "total_milli" (`Int max_int)
        |> allocation 0 "share_milli" (`Int max_int)
        |> allocation 1 "share_milli" (`Int max_int))
+    ; "smallest integer share", allocation 0 "share_milli" (`Int min_int) rounded
+    ; "rest after a full split",
+      (rounded |> replace "unallocated_milli" (`Int 1) |> allocation 0 "share_milli" (`Int 2000))
+    ; "negative rest after rounding down",
+      (rounded |> replace "distribution" rounding_down |> replace "unallocated_milli" (`Int (-1))
+       |> allocation 0 "share_milli" (`Int 2002))
     ; "wrong JSON amount kind", allocation 0 "amount_milli" (`String "1401") rounded
     ]
   in

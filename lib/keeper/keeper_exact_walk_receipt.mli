@@ -91,6 +91,10 @@ val failure_evidence : t -> Keeper_exact_walk_failure.t
     full, unfit, or stopped at without a visit says nothing about it.
     Diagnostic renderers never determine this evidence. *)
 
+val input_answers : t -> Keeper_exact_walk_failure.input_answer list
+(** Whether each slot of the walk refused the input itself, in step order. A
+    slot that answered, or that was not asked, refused nothing. *)
+
 val generation_dispatch : t -> Agent_core.Exact_output.generation_dispatch_fact
 (** [Generation_dispatch_started] when the walk asked any slot: an HTTP
     step's flow sent a generation request, or the walk started an official

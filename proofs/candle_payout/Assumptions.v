@@ -1,0 +1,23 @@
+(** The proof verification script counts one "Closed under the global context"
+    line per theorem below: none of them may depend on any axiom. *)
+
+From MascCandlePayout Require Import CandlePayoutLaws.
+
+Print Assumptions a_request_id_names_one_attempt_of_one_question.
+Print Assumptions a_lost_judgment_is_asked_again_when_something_happens.
+Print Assumptions a_pulse_asks_nothing_again.
+Print Assumptions an_event_waits_for_the_ending_that_it_is_for.
+Print Assumptions a_question_that_one_slot_did_not_refuse_is_asked_again.
+Print Assumptions a_question_that_every_slot_refused_is_closed.
+Print Assumptions nothing_is_asked_beside_an_attempt_that_may_still_answer.
+Print Assumptions a_lane_that_is_down_is_asked_once_for_each_event.
+Print Assumptions one_event_and_one_ending_close_the_question.
+Print Assumptions a_payout_that_is_given_up_fails_with_its_reason.
+Print Assumptions every_payout_is_answered_once_or_still_open.
+Print Assumptions nothing_is_owed_or_paid_after_a_payout_ended.
+Print Assumptions a_run_that_was_given_up_is_not_owed_again.
+Print Assumptions a_receipt_without_a_flaw_adds_up.
+Print Assumptions a_full_split_hands_out_the_whole_total.
+Print Assumptions rounding_down_never_hands_out_more.
+Print Assumptions a_spare_milli_goes_to_the_larger_remainder.
+Print Assumptions every_payout_that_is_worked_out_has_no_flaw.

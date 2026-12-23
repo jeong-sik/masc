@@ -1040,9 +1040,10 @@ let read_original_execution ~store ~declaration_id ~schema ~attempt_ordinal requ
          if Yojson.Safe.equal schema retained_schema then Ok (Completed_original execution)
          else Error "original execution proof differs from the supplied original schema")
 
-type latest_original_execution =
-  | No_completed_latest
-  | Completed_latest of { attempt_ordinal : int; execution : execution_result }
+type latest_execution =
+  | Not_retained
+  | Without_proof
+  | Executed of { attempt_ordinal : int; schema : Yojson.Safe.t; execution : execution_result }
 
 (* The latest completed attempt the original's record and proof link show,
    with the schema [original_schema] checked. [proof] reads the link. It is
@@ -1065,7 +1066,7 @@ let latest_bound ~store ~declaration_id ~schema bound ~record ~proof =
   match record with
   | None ->
     let* proofs=proofs () in
-    if proofs=[] then Ok No_completed_latest
+    if proofs=[] then Ok Not_retained
     else Error "original execution proof has no original Exact request"
   | Some wire ->
     let* record=bound_record ~declaration_id bound wire in
@@ -1074,9 +1075,9 @@ let latest_bound ~store ~declaration_id ~schema bound ~record ~proof =
     let* ()=bind_proofs record proofs in
     let attempt_ordinal=latest_attempt_ordinal record in
     match selected_proof ~attempt_ordinal proofs with
-    | None -> Ok No_completed_latest
+    | None -> Ok Without_proof
     | Some (retained_schema,execution) ->
-      if Yojson.Safe.equal schema retained_schema then Ok (Completed_latest {attempt_ordinal;execution})
+      if Yojson.Safe.equal schema retained_schema then Ok (Executed {attempt_ordinal;schema;execution})
       else Error "original execution proof differs from the supplied original schema"
 
 let read_latest_bound ~store ~declaration_id ~schema bound =
@@ -1086,15 +1087,15 @@ let read_latest_bound ~store ~declaration_id ~schema bound =
   latest_bound ~store ~declaration_id ~schema bound ~record
     ~proof:(fun () -> load_proof_wire ~store ~declaration_id bound)
 
-let read_latest_original_execution ~store ~declaration_id ~schema request =
+let read_latest_execution ~store ~declaration_id ~schema request =
   read_latest_bound ~store ~declaration_id ~schema (Digested.make request)
 
 let read_latest_slot_observations ~store ~declaration_id ~schema request =
   let bound = Digested.make request in
   let* latest=read_latest_bound ~store ~declaration_id ~schema bound in
   match latest with
-  | No_completed_latest -> Ok None
-  | Completed_latest {attempt_ordinal;execution} ->
+  | Not_retained | Without_proof -> Ok None
+  | Executed {attempt_ordinal;schema;execution} ->
     let proof=proof_to_json ~store ~declaration_id bound ~schema
       ~attempt_ordinal execution in
     Lane_addon_exact_observation.read ~store ~declaration_id ~request_id:request.request_id

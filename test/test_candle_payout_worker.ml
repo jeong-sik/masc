@@ -1,4 +1,4 @@
-let appraise ~identity:_ _ = Error (Candle_appraisal.Transport_unavailable "fixture stops after durable Candidates")
+let appraise (_ : Candle_payout_laws.wake) ~identity:_ _ = Error (Candle_appraisal.Transport_unavailable "fixture stops after durable Candidates")
 
 let () = Candle_status.install_appraiser_check (fun () -> Ok ())
 
@@ -295,7 +295,7 @@ let test_detached_appraiser_still_preserves_holds_and_other_goals_advance () =
   Candle_status.install_appraiser_check (fun () ->
     if !available then Ok () else Error "fixture appraiser is detached");
   Fun.protect ~finally:(fun () -> Candle_status.install_appraiser_check (fun () -> Ok ())) (fun () ->
-    let reject ~(identity : Candle_appraisal.identity) _ =
+    let reject (_ : Candle_payout_laws.wake) ~(identity : Candle_appraisal.identity) _ =
       calls := identity.goal_id :: !calls;
       Error (Candle_appraisal.Invalid_response "fixture rejects after dispatch") in
     Eio.Switch.run (fun sw ->
@@ -329,7 +329,7 @@ let test_contended_task_lock_does_not_block_prepared_or_taskless_goals () =
   let locked, notify_locked = Eio.Promise.create () in
   let release, notify_release = Eio.Promise.create () in
   let calls = ref [] in
-  let reject ~(identity:Candle_appraisal.identity) _ =
+  let reject (_ : Candle_payout_laws.wake) ~(identity:Candle_appraisal.identity) _ =
     calls := identity.goal_id :: !calls;
     Error (Candle_appraisal.Invalid_response "fixture stops after dispatch") in
   Eio.Switch.run (fun sw ->
@@ -419,7 +419,7 @@ let test_policy_edit_releases_a_rejected_owner () =
   write_keeper config "keeper-a";
   seed_payout config ~goal_id:"goal-policy" ~linked_task_ids:["task-policy"];
   let calls = ref 0 in
-  let reject ~identity:_ _ =
+  let reject (_ : Candle_payout_laws.wake) ~identity:_ _ =
     incr calls;
     Error (Candle_appraisal.Invalid_response "fixture rejects the captured policy") in
   Eio.Switch.run (fun sw ->
@@ -445,7 +445,7 @@ let test_retry_event_survives_temporarily_unpreparable_candidates () =
   write_keeper config "keeper-a";
   seed_payout config ~goal_id:"goal-event" ~linked_task_ids:["task-event"];
   let calls = ref 0 in
-  let reject ~identity:_ _ =
+  let reject (_ : Candle_payout_laws.wake) ~identity:_ _ =
     incr calls; Error (Candle_appraisal.Invalid_response "fixture rejects appraisal") in
   Eio.Switch.run (fun sw ->
     Candle_payout_worker.start ~appraise:reject ~sw ~config ();

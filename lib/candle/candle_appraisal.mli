@@ -17,15 +17,21 @@ type decision = Grade_decided of Candle_grade.t | Relation_decided of relation
 type answer = { decision : decision; trace : trace }
 type error =
   | Transport_unavailable of string
+  | Asked_again of string
+      (** A lost judgment was asked for once more, and that attempt has no
+          answer yet. The event that allowed it is used up. *)
   | Invalid_response of string
   | Execution_rejected of string
-      (** A typed request, authentication or configuration refusal prevents
-          the declared executions from serving this request -- whether the
-          refusal came from the declared execution itself (an HTTP refusal
-          of the request) or from local admission. Keep the obligation
-          pending and await a change event instead of replaying the same
-          appraisal on a pulse. An unusable model *output* is
+      (** An authentication, configuration or local admission refusal prevents
+          the declared executions from serving this request, only some of its
+          model slots refused the input, or its outcome is unknown. Keep the
+          obligation pending and await a change event instead of replaying the
+          same appraisal on a pulse. An unusable model *output* is
           [Invalid_response], not this variant. *)
+  | Judgment_refused of { appraisal_id : string; detail : string }
+      (** No model slot can take this input, so asking again comes out the same.
+          The obligation ends with a typed failure that names the refused
+          request. *)
 type runner = identity:identity -> request -> (answer, error) result
 val stage : request -> string
 val input : request -> Yojson.Safe.t

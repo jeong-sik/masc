@@ -1,7 +1,9 @@
 module A = Candle_appraisal
 module E = Candle_event
 open Result.Syntax
-type outcome = Settled of string | Superseded of string | Retry_later of { goal_id : string; detail : string } | Rejected of { goal_id : string; detail : string }
+type outcome = Settled of string | Failed of { goal_id : string; detail : string } | Superseded of string
+  | Retry_later of { goal_id : string; detail : string }
+  | Asked_again of { goal_id : string; detail : string } | Rejected of { goal_id : string; detail : string }
 let identity (w : Candle_payout.waiting) : A.identity =
   {goal_id=w.goal_id;request_id=w.request_id;verification_run_id=w.verification_run_id}
 let call ~(appraise : A.runner) ~identity request =
@@ -58,15 +60,24 @@ let validate_due_date (waiting : Candle_payout.waiting) events body =
       Ok ()
     | E.Unattributed {reason = (E.All_unrelated _ | E.No_related_keepers _); _}, Error _ ->
       Error "Unattributed appraisal cannot settle a Snapshot with an unreadable due_date"
-    | E.Payout_failed f, Error raw ->
-      if String.equal f.due_date raw then Ok ()
+    | E.Payout_failed {reason = E.Unreadable_due_date due_date; _}, Error raw ->
+      if String.equal due_date raw then Ok ()
       else Error "failed due date differs from the confirmed Snapshot"
-    | E.Payout_failed _, Ok _ ->
-      Error "Payout_failed cannot settle a Snapshot with a readable due_date"
+    | E.Payout_failed {reason = E.Unreadable_due_date _; _}, Ok _ ->
+      Error "an unreadable due_date cannot fail a Snapshot with a readable due_date"
+    | E.Payout_failed {reason = E.Judgment_refused _; _}, Ok _ -> Ok ()
+    | E.Payout_failed {reason = E.Judgment_refused _; _}, Error _ ->
+      Error "a refused judgment cannot fail a Snapshot with an unreadable due_date"
     | (E.Half_life_set _ | E.Equipped _ | E.Purchased _ | E.Granted _
       | E.Gifted _ | E.Gifted_item _ | E.Snapshot _ | E.Payout_owed _ | E.Candidates _ | E.Candidates_fenced _
       | E.Candidate_window_held _ | E.Candidate_window_released _), _ ->
       Error "settlement does not name the confirmed verifier run"
+(* The row that ends a payout, and what its writer reports once it is written. *)
+let settled (waiting : Candle_payout.waiting) body = body, Settled waiting.goal_id
+let failed (waiting : Candle_payout.waiting) ~detail reason =
+  E.Payout_failed {goal_id=waiting.goal_id;request_id=waiting.request_id;
+                   verification_run_id=waiting.verification_run_id;reason},
+  Failed {goal_id=waiting.goal_id;detail}
 let decide ~appraise ~(policy : Candle_config.payout_policy) events (waiting : Candle_payout.waiting) =
   let identity = identity waiting in
   match Candle_payout.pass_of waiting events, Candle_payout.candidate_row waiting events with
@@ -78,15 +89,14 @@ let decide ~appraise ~(policy : Candle_config.payout_policy) events (waiting : C
       |> Result.map_error (fun detail -> A.Invalid_response detail)
     in
     if candidates.candidate_keepers = [] then
-      Ok (E.Unattributed {goal_id=waiting.goal_id;request_id=waiting.request_id;
-        verification_run_id=waiting.verification_run_id;reason=E.No_candidates})
+      Ok (settled waiting (E.Unattributed {goal_id=waiting.goal_id;request_id=waiting.request_id;
+        verification_run_id=waiting.verification_run_id;reason=E.No_candidates}))
     else
       let tasks = candidates.tasks in
       let hours = overdue_hours_of pass waiting in
       (match hours with
        | Error due_date ->
-         Ok (E.Payout_failed {goal_id=waiting.goal_id;request_id=waiting.request_id;
-                             verification_run_id=waiting.verification_run_id;due_date})
+         Ok (failed waiting ~detail:("the due date cannot be read: " ^ due_date) (E.Unreadable_due_date due_date))
        | Ok overdue_hours ->
          let* grade, grade_trace = grade ~appraise ~identity ~policy pass.goal in
          let* relations = relations ~appraise ~identity pass.goal tasks candidates.candidate_task_ids in
@@ -96,8 +106,8 @@ let decide ~appraise ~(policy : Candle_config.payout_policy) events (waiting : C
          | [] ->
            let reason = if List.for_all (fun (r : A.task_relation) -> r.relation = A.Unrelated) relations
              then E.All_unrelated attribution else E.No_related_keepers attribution in
-           Ok (E.Unattributed {goal_id=waiting.goal_id;request_id=waiting.request_id;
-                              verification_run_id=waiting.verification_run_id;reason})
+           Ok (settled waiting (E.Unattributed {goal_id=waiting.goal_id;request_id=waiting.request_id;
+                              verification_run_id=waiting.verification_run_id;reason}))
          | _ :: _ ->
            let keepers = List.sort_uniq String.compare (List.map (fun (t : A.task) -> t.keeper) related) in
            let request = A.Weights {goal=pass.goal;tasks=related;keepers;weight_max=policy.weight_max} in
@@ -111,7 +121,7 @@ let decide ~appraise ~(policy : Candle_config.payout_policy) events (waiting : C
              ~total_milli ~grade_trace ~relations
              ~weights_trace:answer.trace ~weight_max:policy.weight_max ~deduction_rate:policy.deduction_rate
              ~deduction_floor:policy.deduction_floor ~overdue_hours ~weights |> Result.map_error (fun detail -> A.Invalid_response detail) in
-           Ok (E.Paid payment))
+           Ok (settled waiting (E.Paid payment)))
 
 let preparation_error ~at ~events error =
   let invalid error = A.Invalid_response (Candle_balance.error_to_string error) in
@@ -143,7 +153,11 @@ let preparation_error ~at ~events error =
     | Candle_balance.Unowned_gift _) as error -> invalid error
 
 let settle ~now ~appraise ~policy ~base_path events (waiting : Candle_payout.waiting) =
-  let* body = decide ~appraise ~policy events waiting in
+  let* body, outcome = match decide ~appraise ~policy events waiting with
+    | Error (A.Judgment_refused {appraisal_id;detail}) ->
+      Ok (failed waiting ~detail (E.Judgment_refused {appraisal_id}))
+    | (Ok _ | Error (A.Transport_unavailable _ | A.Asked_again _ | A.Invalid_response _ | A.Execution_rejected _))
+      as decided -> decided in
   Candle_ledger.update ~base_path (fun view ->
     let goal_rows = Candle_ledger.goal_events view ~goal_id:waiting.goal_id in
     match Candle_payout.state ~goal_id:waiting.goal_id goal_rows with
@@ -171,7 +185,7 @@ let settle ~now ~appraise ~policy ~base_path events (waiting : Candle_payout.wai
         | E.Half_life_set _ | E.Unattributed _ | E.Equipped _ | E.Purchased _ | E.Granted _ | E.Gifted _ | E.Gifted_item _ | E.Payout_failed _ | E.Snapshot _ | E.Payout_owed _ | E.Candidates _ | E.Candidates_fenced _ | E.Candidate_window_held _ | E.Candidate_window_released _ -> Ok () in
       (match credit, current_policy.half_life with
        | Ok (), (Candle_decay.Off | Candle_decay.Hours _) ->
-         Ok (prepared.policy_events @ [{E.at;body}], Settled waiting.goal_id)
+         Ok (prepared.policy_events @ [{E.at;body}], outcome)
        | Error (Candle_balance.Balance_overflow _ as error), Candle_decay.Hours _ ->
          (* Commit the authorized policy boundary even when credit must wait:
             switching from Off must actually start decay before the next pulse. *)
@@ -218,7 +232,9 @@ let settle_one ~now ~appraise ~base_path (waiting : Candle_payout.waiting) =
       | Candle_payout.Waiting _ | Candle_payout.Failed _ | Candle_payout.No_obligation | Candle_payout.Settled -> Ok (Superseded waiting.goal_id) in
   match result () with
   | Ok outcome -> outcome
-  | Error (A.Invalid_response detail | A.Execution_rejected detail) -> Rejected {goal_id=waiting.goal_id;detail}
+  | Error (A.Invalid_response detail | A.Execution_rejected detail | A.Judgment_refused {detail;_}) ->
+    Rejected {goal_id=waiting.goal_id;detail}
   | Error (A.Transport_unavailable detail) -> Retry_later {goal_id=waiting.goal_id;detail}
+  | Error (A.Asked_again detail) -> Asked_again {goal_id=waiting.goal_id;detail}
   | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
   | exception exn -> Retry_later {goal_id=waiting.goal_id;detail=Printexc.to_string exn}

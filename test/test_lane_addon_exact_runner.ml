@@ -509,6 +509,36 @@ let test_a_slot_that_names_the_size_decides_the_refusal ~size_first () =
     | Exact.Final (Exact.Call_final (Exact.Input_refused Exact.Request_body_refused)) -> ()
     | _ -> fail "a walk where one slot names the size must end on that refusal")
 
+(* The end of a walk names one refusal. Its proof says of each slot whether
+   that slot refused the input. *)
+let test_the_proof_says_which_slots_refused_the_input () =
+  let module W = Keeper_exact_walk_failure in
+  let outside_schema = F.openai_response (`Assoc [ "title", `String "x" ]) in
+  let refused status = status, refusal_body "invalid_request_error" in
+  with_case (fun ~sw ~net ~clock ~base_path ~store ->
+    List.iteri (fun index (what, replies, client, expected) ->
+      let targets = List.mapi (fun slot reply ->
+          let server = F.start_server ~sw ~net ~clock (F.Reply_with (fun _ _ -> reply)) in
+          { F.id = Printf.sprintf "slot-%d" slot; base_url = server.base_url }) replies in
+      publish ~base_path ~cli_slots:(match client with None -> [] | Some _ -> [ F.cli_primary_runtime ]) targets;
+      let cli_runner : Keeper_lane_cli_oneshot.runner = fun ~runtime:_ ~system_prompt:_ ~output_schema:_ ~prompt:_ ->
+        match client with Some reply -> reply | None -> fail "the lane has no client slot" in
+      let id = Printf.sprintf "refusals-%d" index in
+      (match run_request ~runner:(Server_lane_addon_exact.For_testing.runner ~base_path ~cli_runner)
+          ~base_path ~store id with
+       | Exact.Final (Exact.Call_final (Exact.Input_refused _)) -> ()
+       | Exact.Final _ | Exact.Not_final _ -> fail (what ^ ": the walk must end on the refusal"));
+      check bool what true (Keeper_exact_walk_receipt.input_answers (original_receipt ~store id) = expected))
+      [ "both slots refuse", [ refused `Bad_request; refused `Request_entity_too_large ], None,
+          [ W.Input_refused; W.Input_refused ]
+      ; "a slot answers outside the schema", [ refused `Bad_request; `OK, outside_schema ], None,
+          [ W.Input_refused; W.Not_refused ]
+      ; "a slot hits its output limit", [ `OK, limited_response; refused `Bad_request ], None,
+          [ W.Not_refused; W.Input_refused ]
+      ; "a client answers outside the schema", [ refused `Bad_request ], Some (Ok {|{"title":"x"}|}),
+          [ W.Input_refused; W.Not_refused ]
+      ; "a status that no refusal has", [ refused `Conflict ], None, [ W.Not_refused ] ])
+
 let test_a_rate_limit_is_not_final_and_is_sent_again () =
   with_case (fun ~sw ~net ~clock ~base_path ~store ->
     let server =
@@ -2042,6 +2072,8 @@ let () =
             (test_a_slot_that_names_the_size_decides_the_refusal ~size_first:false)
         ; test_case "a size refusal before an unnamed one ends the walk" `Quick
             (test_a_slot_that_names_the_size_decides_the_refusal ~size_first:true)
+        ; test_case "the proof says which slots refused the input" `Quick
+            test_the_proof_says_which_slots_refused_the_input
         ; test_case "a rate limit is not final and is sent again" `Quick test_a_rate_limit_is_not_final_and_is_sent_again
         ; test_case "provider error type is not exposed" `Quick test_provider_error_type_is_not_exposed_in_the_refusal_detail
         ; test_case "an auth refusal is not final" `Quick test_an_auth_refusal_is_not_final

@@ -412,7 +412,9 @@ let registry_failure_reason_of_terminal_reason
   | Keeper_turn_disposition.Runtime_attempts_exhausted ->
     Some
       (Keeper_registry.Provider_runtime_error
-         { code = "runtime_attempts_exhausted"
+         { code =
+             Keeper_turn_disposition.to_wire
+               Keeper_turn_disposition.Runtime_attempts_exhausted
          ; detail
          ; runtime_id = failed_runtime_id
          ; agent_core_timeout = None

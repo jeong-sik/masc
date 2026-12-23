@@ -18,7 +18,7 @@ let tool_name = function
   | Search_files -> "tool_search_files"
   | Web_fetch -> "masc_web_fetch"
   | Board_source -> "masc_board_post_get"
-  | Task_source -> "keeper_tasks_list"
+  | Task_source -> Keeper_tooling.Name.(to_string Tasks_list)
   | Artifact_source -> "keeper_artifact_read"
 ;;
 

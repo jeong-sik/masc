@@ -1314,47 +1314,45 @@ let runtime_schema ~base_path =
   | Ok shipped_values -> runtime_schema_with_shipped ~base_path ~shipped_values
 ;;
 
-let read_keeper_runtime_assignment_context ~base_path ~keeper_name_opt =
+(* The order a new Keeper starts on, one of those runtime.toml holds. A Keeper
+   that exists is put on another one by the model settings. *)
+let order_field ~base_path =
   let runtime_path = Config_dir_resolver.runtime_toml_path_for_base_path ~base_path in
-  if not (Sys.file_exists runtime_path)
-  then None, []
-  else (
-    match Fs_compat.load_file runtime_path with
-    | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
-    | exception Sys_error _ -> None, []
-    | raw ->
-      let assigned_runtime_opt =
-        match keeper_name_opt, Keeper_toml_loader.parse_toml raw with
-        | Some name, Ok doc ->
-          (match List.assoc_opt ("runtime.assignments." ^ name) doc with
-           | Some (Keeper_toml_loader.Toml_string s) ->
-             let trimmed = String.trim s in
-             if String.equal trimmed "" then None else Some trimmed
-           | Some
-               ( Keeper_toml_loader.Toml_int _
-               | Keeper_toml_loader.Toml_float _
-               | Keeper_toml_loader.Toml_bool _
-               | Keeper_toml_loader.Toml_string_array _
-               | Keeper_toml_loader.Toml_array _
-               | Keeper_toml_loader.Toml_table _
-               | Keeper_toml_loader.Toml_inline_table _
-               | Keeper_toml_loader.Toml_table_array _
-               | Keeper_toml_loader.Toml_offset_datetime _
-               | Keeper_toml_loader.Toml_local_datetime _
-               | Keeper_toml_loader.Toml_local_date _
-               | Keeper_toml_loader.Toml_local_time _ )
-           | None -> None)
-        | None, _ | Some _, Error _ -> None
-      in
-      let orders =
-        match Runtime_toml.parse_string raw with
-        | Error _ -> []
-        | Ok (cfg : Runtime_schema.config) -> Runtime_schema.order_names cfg.orders
-      in
-      assigned_runtime_opt, orders)
+  let orders =
+    if not (Sys.file_exists runtime_path)
+    then []
+    else (
+      match Fs_compat.load_file runtime_path with
+      | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
+      | exception Sys_error _ -> []
+      | raw ->
+        (match Runtime_toml.parse_string raw with
+         | Error _ -> []
+         | Ok (cfg : Runtime_schema.config) -> Runtime_schema.order_names cfg.orders))
+  in
+  { table = "runtime.assignments"
+  ; key = "runtime"
+  ; full_key = "runtime.assignments.runtime"
+  ; env = None
+  ; kind =
+      (match Config_field_kind.enum_of_choices orders with
+       | Some kind -> kind
+       | None -> Config_field_kind.Line)
+  ; current_value = Val_null
+  ; default_value = Val_null
+  ; provenance = Prov_default
+  ; value_state = Inherited
+  ; shipped_value = None
+  ; reload_scope = Next_turn
+  ; secret = false
+  ; writable = true
+  ; description =
+      "The order this Keeper's turns follow, stored in runtime.toml [runtime.assignments]"
+  ; meta = None
+  }
 ;;
 
-let keeper_schema_fields ~doc ~is_create ~assigned_runtime_opt ~orders ~sandbox_image_kind =
+let keeper_schema_fields ~doc ~is_create ~sandbox_image_kind =
   let lookup full_key = List.assoc_opt full_key doc in
   let prov_of full_key =
     if is_create
@@ -1398,40 +1396,9 @@ let keeper_schema_fields ~doc ~is_create ~assigned_runtime_opt ~orders ~sandbox_
   let sandbox_enums = Sandbox_profile.valid_sandbox_profile_strings in
   let network_enums = Sandbox_profile.valid_network_mode_strings in
   let microvm_enums = Keeper_microvm_backend.valid_strings in
-  let runtime_assignment_field =
-    let written = (not is_create) && Option.is_some assigned_runtime_opt in
-    let prov = if written then Prov_project else Prov_default in
-    let kind =
-      match Config_field_kind.runtime_target_of_choices orders with
-      | Some k -> k
-      | None -> Config_field_kind.Line
-    in
-    ( Cat_runtime_providers
-    , { table = "runtime.assignments"
-      ; key = "runtime"
-      ; full_key = "runtime.assignments.runtime"
-      ; env = None
-      ; kind
-      ; current_value =
-          (match assigned_runtime_opt with
-           | Some s -> Val_string s
-           | None -> Val_null)
-      ; default_value = Val_null
-      ; provenance = prov
-      ; value_state = (if written then Written_unshipped else Inherited)
-      ; shipped_value = None
-      ; reload_scope = Next_turn
-      ; secret = false
-      ; writable = true
-      ; description =
-          "The order this Keeper's turns follow, stored in runtime.toml [runtime.assignments]"
-      ; meta = None
-      } )
-  in
   [ field ~cat:Cat_keepers_autonomy ~table:"keeper" ~key:"name" ~kind:Config_field_kind.Line
       ~writable:is_create ~default_value:Val_null ~reload:Restart_required ~secret:false
       ~description:"Canonical Keeper identifier matching filename <name>.toml" ()
-  ; runtime_assignment_field
   ; field ~cat:Cat_keepers_autonomy ~table:"keeper" ~key:"group" ~kind:Config_field_kind.Line
       ~writable:true ~default_value:Val_null ~reload:Next_turn ~secret:false
       ~description:
@@ -1562,9 +1529,6 @@ let keeper_schema ~base_path ~is_create ~keeper_name_opt =
     let file_sha256 = Auth.sha256_hash raw_text in
     let by_cat : (config_category, field_spec list) Hashtbl.t = Hashtbl.create 8 in
     List.iter (fun c -> Hashtbl.replace by_cat c []) all_config_categories;
-    let assigned_runtime_opt, orders =
-      read_keeper_runtime_assignment_context ~base_path ~keeper_name_opt
-    in
     (* A new Keeper picks its image from the names this binary ships, the
        names boot resolves against the host's builds. An existing Keeper keeps
        a free line: its file may name an image this binary no longer ships,
@@ -1590,7 +1554,8 @@ let keeper_schema ~base_path ~is_create ~keeper_name_opt =
            | None -> []
          in
          Hashtbl.replace by_cat cat (spec :: prev))
-      (keeper_schema_fields ~doc ~is_create ~assigned_runtime_opt ~orders ~sandbox_image_kind);
+      ((if is_create then [ Cat_runtime_providers, order_field ~base_path ] else [])
+       @ keeper_schema_fields ~doc ~is_create ~sandbox_image_kind);
     let categories =
       List.map
         (fun category ->

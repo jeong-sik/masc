@@ -1846,54 +1846,41 @@ let config_patch_json ?(now = Time_compat.now ()) ~config ~actor ~caller ~body_s
              match cas_check with
              | Error _ as err -> err
              | Ok () ->
-               let is_keeper_assignment_op ~keeper_name = function
-                 | Op_set { table = "runtime.assignments"; key; _ }
-                 | Op_remove { table = "runtime.assignments"; key } ->
-                   String.equal key "runtime" || String.equal key keeper_name
-                 | Op_set { table = "keeper"; key = "runtime"; _ }
-                 | Op_remove { table = "keeper"; key = "runtime" } -> true
-                 | Op_set _ | Op_remove _ -> false
+               (* A new Keeper may be put on an order as it is made. Its other
+                  fields go to its own file, the order to runtime.toml. *)
+               let order_ops, file_ops =
+                 match target with
+                 | Target_keeper_create ->
+                   List.partition
+                     (function
+                       | Op_set { table; key; _ } | Op_remove { table; key } ->
+                         String.equal table "runtime.assignments"
+                         && String.equal key "runtime")
+                     ops
+                 | Target_runtime | Target_keeper _ | Target_group _ -> [], ops
                in
-               let assignment_ops, file_ops =
-                 match target, expected_keeper_name with
-                 | (Target_keeper _ | Target_keeper_create), Some keeper_name ->
-                   List.partition (is_keeper_assignment_op ~keeper_name) ops
-                 | Target_runtime, _ | Target_group _, _
-                 | (Target_keeper _ | Target_keeper_create), None ->
-                   [], ops
-               in
-               let assignment_target_res =
-                 match assignment_ops with
-                 | [] -> Ok None
-                 | _ ->
-                   List.fold_left
-                     (fun acc op ->
-                        match acc with
-                        | Error _ as err -> err
-                        | Ok _ ->
-                          (match op with
-                           | Op_remove _ -> Ok (Some None)
-                           | Op_set { value = Val_string s; _ } ->
-                             let trimmed = String.trim s in
-                             if String.equal trimmed ""
-                             then Ok (Some None)
-                             else Ok (Some (Some trimmed))
-                           | Op_set
-                               { value =
-                                   Val_int _
-                                   | Val_float _
-                                   | Val_bool _
-                                   | Val_string_list _
-                               ; _
-                               } ->
-                             Error
-                               "a Keeper's assignment must be the name of an order"))
-                     (Ok None)
-                     assignment_ops
+               let order_res =
+                 List.fold_left
+                   (fun acc op ->
+                      match acc, op with
+                      | (Error _ as err), _ -> err
+                      | Ok _, Op_remove _ -> Ok None
+                      | Ok _, Op_set { value = Val_string name; _ } ->
+                        let name = String.trim name in
+                        Ok (if String.equal name "" then None else Some name)
+                      | ( Ok _
+                        , Op_set
+                            { value =
+                                Val_int _ | Val_float _ | Val_bool _ | Val_string_list _
+                            ; _
+                            } ) ->
+                        Error "a Keeper's assignment must be the name of an order")
+                   (Ok None)
+                   order_ops
                in
                let prepared_res =
                  let open Result.Syntax in
-                 let* desired_assignment_opt = assignment_target_res in
+                 let* order = order_res in
                  let* after_text =
                    List.fold_left
                      (fun acc op ->
@@ -1902,16 +1889,16 @@ let config_patch_json ?(now = Time_compat.now ()) ~config ~actor ~caller ~body_s
                      (Ok edit_base_text)
                      file_ops
                  in
-                 let* runtime_assign_preview =
-                   match desired_assignment_opt, expected_keeper_name with
+                 let* order_preview =
+                   match order, expected_keeper_name with
                    | None, _ | _, None -> Ok None
-                   | Some assign_val, Some keeper_name ->
+                   | Some order, Some keeper_name ->
                      let runtime_path =
                        Config_dir_resolver.runtime_toml_path_for_base_path ~base_path
                      in
                      if not (Sys.file_exists runtime_path)
                      then
-                       Error "runtime.toml does not exist; cannot assign keeper runtime"
+                       Error "runtime.toml does not exist; cannot put the Keeper on an order"
                      else (
                        match Fs_compat.load_file runtime_path with
                        | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
@@ -1923,14 +1910,14 @@ let config_patch_json ?(now = Time_compat.now ()) ~config ~actor ~caller ~body_s
                            Runtime_config_text.put_on_order_text
                              rt_before
                              ~keeper_name
-                             ~order:assign_val
+                             ~order:(Some order)
                          in
                          let* () =
                            Runtime.validate_config_text
                              ~runtime_config_path:runtime_path
                              rt_after
                            |> Result.map_error (fun msg ->
-                             "runtime assignment validation failed: " ^ msg)
+                             "runtime.toml refused the order of the new Keeper: " ^ msg)
                          in
                          let rt_diff, rt_hunks =
                            compute_unified_diff
@@ -1939,53 +1926,44 @@ let config_patch_json ?(now = Time_compat.now ()) ~config ~actor ~caller ~body_s
                              ~before:rt_before
                              ~after:rt_after
                          in
-                         let rt_changed = not (String.equal rt_before rt_after) in
                          Ok
                            (Some
                               ( runtime_path
                               , keeper_name
-                              , assign_val
+                              , order
                               , rt_before_sha
-                              , rt_changed
                               , rt_diff
                               , rt_hunks )))
                  in
                  let* warnings =
-                   if file_ops = []
-                      && target <> Target_keeper_create
-                      && Option.is_some runtime_assign_preview
-                   then Ok []
-                   else
-                     validate_patched_toml
-                       ~target
-                       ~expected_keeper_name
-                       ~after_text
-                       ~target_path
-                       ~config
-                       ~config_root:
-                         (Config_dir_resolver.config_root_path_for_base_path
-                            ~base_path)
-                       ~stores_group:(patch_stores_group ~target file_ops)
-                       ~ops:file_ops
+                   validate_patched_toml
+                     ~target
+                     ~expected_keeper_name
+                     ~after_text
+                     ~target_path
+                     ~config
+                     ~config_root:
+                       (Config_dir_resolver.config_root_path_for_base_path ~base_path)
+                     ~stores_group:(patch_stores_group ~target file_ops)
+                     ~ops:file_ops
                  in
-                 Ok (after_text, warnings, runtime_assign_preview)
+                 Ok (after_text, warnings, order_preview)
                in
                (match prepared_res with
                 | Error msg -> error_result Env.Validation_failed msg
-                | Ok (after_text, warnings, runtime_assign_preview) ->
+                | Ok (after_text, warnings, order_preview) ->
                   (let after_sha256 = Env.sha256_hex after_text in
-                   let file_changed =
+                   let changed =
                      target = Target_keeper_create
                      || not (String.equal disk_preimage after_text)
                    in
-                   let rt_changed, rt_diff, rt_hunks =
-                     match runtime_assign_preview with
-                     | None -> false, "", []
-                     | Some (_, _, _, _, c, d, h) -> c, d, h
+                   let rt_diff, rt_hunks =
+                     match order_preview with
+                     | None -> "", []
+                     | Some (_, _, _, _, d, h) -> d, h
                    in
-                   let changed = file_changed || rt_changed in
                    let file_diff, file_hunks =
-                     if file_changed
+                     if changed
                      then
                        compute_unified_diff
                          ~before_label:("a/" ^ target_label)
@@ -2082,35 +2060,26 @@ let config_patch_json ?(now = Time_compat.now ()) ~config ~actor ~caller ~body_s
                                  snapshot, atomic replace, rollback on a later
                                  failure. *)
                               | Target_keeper _ | Target_keeper_create | Target_group _ ->
-                                let should_write_keeper =
-                                  file_ops <> [] || target = Target_keeper_create
-                                in
                                 let write_keeper () =
-                                  if not should_write_keeper
-                                  then Ok ()
-                                  else (
-                                    match Fs_compat.save_file_atomic target_path after_text with
-                                    | Error msg ->
-                                      error_result
-                                        Env.Store_unavailable
-                                        ("atomic config write failed: " ^ msg)
-                                    | Ok () ->
-                                      Keeper_types_profile.invalidate_keeper_profile_snapshots ();
-                                      Ok ())
+                                  match Fs_compat.save_file_atomic target_path after_text with
+                                  | Error msg ->
+                                    error_result
+                                      Env.Store_unavailable
+                                      ("atomic config write failed: " ^ msg)
+                                  | Ok () ->
+                                    Keeper_types_profile.invalidate_keeper_profile_snapshots ();
+                                    Ok ()
                                 in
-                                let rollback_keeper () =
-                                  if should_write_keeper
-                                  then (
-                                    (if target = Target_keeper_create && not exists
-                                     then (
-                                       try Unix.unlink target_path with
-                                       | Unix.Unix_error _ -> ())
-                                     else ignore (Fs_compat.save_file_atomic target_path disk_preimage));
-                                    Keeper_types_profile.invalidate_keeper_profile_snapshots ())
+                                (* Only a Keeper being made comes with an order,
+                                   so its file was not there before. *)
+                                let remove_new_keeper () =
+                                  (try Unix.unlink target_path with
+                                   | Unix.Unix_error _ -> ());
+                                  Keeper_types_profile.invalidate_keeper_profile_snapshots ()
                                 in
-                                (match runtime_assign_preview with
+                                (match order_preview with
                                  | None -> write_keeper ()
-                                 | Some (runtime_path, keeper_name, assign_val, rt_before_sha, _, _, _) ->
+                                 | Some (runtime_path, keeper_name, order, rt_before_sha, _, _) ->
                                    (match
                                       Runtime.with_config_lock
                                         ~runtime_config_path:runtime_path
@@ -2130,13 +2099,13 @@ let config_patch_json ?(now = Time_compat.now ()) ~config ~actor ~caller ~body_s
                                                    ~extra:
                                                      [ "current_runtime_sha256", `String cur_rt_sha ]
                                                    Env.Conflict_cas
-                                                   "runtime.toml changed concurrently during keeper assignment patch; reload and retry"
+                                                   "runtime.toml changed while the Keeper was being made; reload and retry"
                                                else (
                                                  match
                                                    Runtime_config_text.put_on_order_text
                                                      cur_rt
                                                      ~keeper_name
-                                                     ~order:assign_val
+                                                     ~order:(Some order)
                                                  with
                                                  | Error detail ->
                                                    error_result Env.Validation_failed detail
@@ -2154,10 +2123,10 @@ let config_patch_json ?(now = Time_compat.now ()) ~config ~actor ~caller ~body_s
                                                         Workspace_dataset_event.Runtime_config;
                                                       Ok ()
                                                     | Error (Runtime.Config_commit_refused detail) ->
-                                                      rollback_keeper ();
+                                                      remove_new_keeper ();
                                                       error_result Env.Validation_failed detail
                                                     | Error (Runtime.Config_commit_write_failed failure) ->
-                                                      rollback_keeper ();
+                                                      remove_new_keeper ();
                                                       error_result
                                                         Env.Store_unavailable
                                                         ("runtime config commit failed: "
@@ -2180,7 +2149,7 @@ let config_patch_json ?(now = Time_compat.now ()) ~config ~actor ~caller ~body_s
                                     ~keep:max_retained_config_snapshots
                                   : int);
                                (match target with
-                                | Target_keeper _ | Target_keeper_create when file_changed ->
+                                | Target_keeper _ | Target_keeper_create when changed ->
                                   Keeper_row_broadcast.roster_changed ()
                                 | Target_runtime | Target_keeper _ | Target_keeper_create
                                 | Target_group _ -> ());
@@ -2269,7 +2238,7 @@ let config_patch_json ?(now = Time_compat.now ()) ~config ~actor ~caller ~body_s
               changed, after a delete had removed that group's file
               ([proofs/group_membership], B5). Lock order: the group config
               lock, then this lock, then the runtime config lock that
-              [run_patch] takes for a runtime assignment. A patch of a
+              [run_patch] takes for the order of a new Keeper. A patch of a
               Keeper whose file is missing is refused before the lock, so an
               unknown name leaves no lock file behind; [run_patch] checks
               again under it. A create takes the lock first, as keeper_up

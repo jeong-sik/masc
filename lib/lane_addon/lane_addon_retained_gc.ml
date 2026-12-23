@@ -89,9 +89,6 @@ let list_dir path =
       in
       result)
 
-let same_identity (a : Unix.stats) (b : Unix.stats) =
-  a.st_dev = b.st_dev && a.st_ino = b.st_ino
-
 let scan_buffer_size = 65536
 
 (* Stream-scans a regular file for maximal 64-character lowercase hex tokens
@@ -127,7 +124,7 @@ let scan_file ~refuse_symlink ~on_digest path =
                   | exception Unix.Unix_error (err, _, _) ->
                       Error (Printf.sprintf "fstat %s: %s" path (Unix.error_message err))
                   | opened ->
-                      if opened.st_kind <> Unix.S_REG || not (same_identity before opened) then
+                      if opened.st_kind <> Unix.S_REG || not (Lane_addon_store.same_file before opened) then
                         Error (Printf.sprintf "%s: file identity or kind changed during open" path)
                       else
                         let chunk = Bytes.create scan_buffer_size in

@@ -70,6 +70,12 @@ val host_result_directory : instance_id:string -> string
 val host_result_path : instance_id:string -> request_id:string -> string
 (** The path below {!root} of one host-result link, inside
     {!host_result_directory}. *)
+val with_read_fd : string -> (Unix.file_descr -> 'a) -> 'a
+(** Runs the function on a file or folder opened for reading and closes it.
+    Opening a FIFO does not wait for its writer. An exception of the function
+    is raised with its own backtrace. *)
+val same_file : Unix.stats -> Unix.stats -> bool
+(** Whether both name the same file: device and inode are equal. *)
 type read_budget
 type bounded_read_error = Read_limit_exceeded | Read_missing of string | Read_failed of string
 (** [Read_missing]: the store holds no file at the blob's address. [Read_failed]

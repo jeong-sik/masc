@@ -916,7 +916,7 @@ let record_bytes fd size =
     | _ -> Error "retained file grew during read"
     | exception Unix.Unix_error (Unix.EINTR,_,_) -> end_of_record () in
   end_of_record ()
-let with_record_fd path fn =
+let with_read_fd path fn =
   let fd = Unix.openfile path [Unix.O_RDONLY;Unix.O_NONBLOCK;Unix.O_CLOEXEC] 0 in
   match fn fd with
   | result -> Unix.close fd;result
@@ -979,13 +979,13 @@ let read_verified_record ?scratch ~sync_file ~sync_parent ~verification path fd 
   | Visible -> verify_record_bytes ?scratch path fd stat bytes
   | Durable ->
     let parent = Filename.dirname path in
-    with_record_fd parent (fun parent_fd ->
+    with_read_fd parent (fun parent_fd ->
       settle_verified_record ?scratch ~sync_file ~sync_parent path fd stat bytes parent_fd)
 let changed_during_verification = function
   | Confirmed bytes -> Ok bytes
   | Republished -> Error "retained file changed during verification"
 let bounded_file_with ~sync_file ~sync_parent ~verification ~max_bytes path = protect (fun () ->
-  with_record_fd path (fun fd ->
+  with_read_fd path (fun fd ->
     let stat = Unix.fstat fd in
     if stat.Unix.st_kind <> Unix.S_REG then Error "retained file is not a regular file"
     else if stat.Unix.st_size > max_bytes then Error "retained file exceeds its read envelope"
@@ -1004,7 +1004,7 @@ let observe_record_with ~what ~sync_file ~sync_parent t relative = protect (fun 
   match Fs_compat.exact_path_kind path with
   | Fs_compat.Exact_missing -> Ok Record_missing
   | Fs_compat.Exact_kind _ | Fs_compat.Exact_unknown ->
-      with_record_fd path (fun fd ->
+      with_read_fd path (fun fd ->
         let stat = Unix.fstat fd in
         if stat.Unix.st_kind <> Unix.S_REG then Error (what ^ " is not a regular file")
         else
@@ -1642,7 +1642,7 @@ let load_sampling_request_bounded_with ~sync_file ~sync_parent ~budget t ~instan
     | Fs_compat.Exact_unknown | Fs_compat.Exact_kind _ -> outcome_path in
   match Fs_compat.exact_path_kind path with
   | Fs_compat.Exact_missing -> Ok None
-  | Fs_compat.Exact_unknown | Fs_compat.Exact_kind _ -> let* bytes = with_record_fd path (fun fd ->
+  | Fs_compat.Exact_unknown | Fs_compat.Exact_kind _ -> let* bytes = with_read_fd path (fun fd ->
         let stat = Unix.fstat fd in
         if stat.Unix.st_kind <> Unix.S_REG then
           Error (Read_failed "retained file is not a regular file")

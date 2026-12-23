@@ -191,15 +191,6 @@ let cursor_payload s bytes =
     (function '0'..'9' | 'a'..'f' -> true | _ -> false) digest
     then Ok () else Error "cursor output SHA-256 is invalid" in
   Ok {instance_id;sequence;receipt=value}
-let same_file a b = a.Unix.st_dev=b.Unix.st_dev && a.Unix.st_ino=b.Unix.st_ino
-let with_fd path fn =
-  let fd = Unix.openfile path [Unix.O_RDONLY;Unix.O_NONBLOCK;Unix.O_CLOEXEC] 0 in
-  match fn fd with
-  | result -> Unix.close fd;result
-  | exception exn ->
-    let backtrace=Printexc.get_raw_backtrace () in
-    (try Unix.close fd with Unix.Unix_error _ -> ());
-    Printexc.raise_with_backtrace exn backtrace
 let bytes_from_fd fd stat =
   let buffer=Bytes.create stat.Unix.st_size in
   let rec read offset =
@@ -217,13 +208,13 @@ let cursor ~io ~verification config s =
   let present=try let _=Unix.lstat path in true with
     | Unix.Unix_error (Unix.ENOENT,_,_) -> false in
   if not present then Ok None else
-  with_fd path (fun fd ->
+  Store.with_read_fd path (fun fd ->
     let stat=Unix.fstat fd in
     let* ()=if stat.Unix.st_kind=Unix.S_REG then Ok () else Error "cursor is not a regular file" in
     let* bytes=bytes_from_fd fd stat in
     let* cursor=cursor_payload s bytes in
     let parent=Filename.dirname path in
-    with_fd parent (fun parent_fd ->
+    Store.with_read_fd parent (fun parent_fd ->
       let parent_stat=Unix.fstat parent_fd in
       let* ()=if parent_stat.Unix.st_kind=Unix.S_DIR then Ok () else Error "cursor parent is not a directory" in
       (match verification with
@@ -232,7 +223,7 @@ let cursor ~io ~verification config s =
       ignore (Unix.lseek fd 0 Unix.SEEK_SET : int);
       let* verified_bytes=bytes_from_fd fd stat in
       let* ()=if verified_bytes=bytes then Ok () else Error "cursor bytes changed during durability verification" in
-      let* ()=if same_file stat (Unix.stat path) && same_file parent_stat (Unix.stat parent)
+      let* ()=if Store.same_file stat (Unix.stat path) && Store.same_file parent_stat (Unix.stat parent)
         then Ok () else Error "cursor or parent changed during durability verification" in
       Ok (Some cursor)))
 let select_subscription ~caller args subscriptions =

@@ -416,14 +416,20 @@ let test_can_execute_turn_blocks_other_phases () =
 
 (* ── Phase roundtrip tests ─────────────────────────────── *)
 
-let test_phase_string_roundtrip () =
+let test_phase_wire_contract () =
+  (* Persisted lifecycle events and clients use these exact wire labels.
+     Keep the fixture independent of the writer used to build the parser. *)
+  let contract =
+    SM.[ Offline, "offline"; Running, "running"; Draining, "draining"
+       ; Paused, "paused"; Stopped, "stopped"; Crashed, "crashed"
+       ; Restarting, "restarting" ]
+  in
+  check (list phase_t) "ordered lifecycle" (List.map fst contract) SM.all_phases;
   List.iter
-    (fun phase ->
-       let s = SM.phase_to_string phase in
-       match SM.phase_of_string s with
-       | Some recovered -> check phase_t "roundtrip" phase recovered
-       | None -> fail (Printf.sprintf "phase_of_string failed for %s" s))
-    SM.all_phases
+    (fun (phase, wire) ->
+       check string "write" wire (SM.phase_to_string phase);
+       check (option phase_t) "read" (Some phase) (SM.phase_of_string wire))
+    contract
 ;;
 
 (* ── Multi-turn lifecycle chain tests ─────────────────── *)
@@ -1570,7 +1576,7 @@ let () =
             test_can_execute_turn_blocks_other_phases
         ] )
     ; ( "roundtrip"
-      , [ test_case "phase string roundtrip" `Quick test_phase_string_roundtrip
+      , [ test_case "lifecycle phase wire contract" `Quick test_phase_wire_contract
         ; test_case "reject unknown phase values" `Quick test_reject_unknown_phase
         ] )
     ; ( "lifecycle_chain"

@@ -200,9 +200,12 @@ let rec read_tree ~root ~prefix ~check directory =
   Ok (List.concat files)
 ;;
 
-let read_package_files ~root ~name ~check directory =
-  read_tree ~root ~prefix:name ~check directory
-  |> Result.map (List.map (fun (name, content) -> Document (name, content)))
+let package_documents = List.map (fun (name, content) -> Document (name, content))
+
+(* [prefix] is the folder a path was named from. *)
+let below ~prefix path =
+  let start = String.length prefix + 1 in
+  String.sub path start (String.length path - start)
 ;;
 
 (* Each folder directly below [directory] is one package. *)
@@ -425,28 +428,33 @@ let read_skills ~base_path ~masc_root ~bundled_skills =
       let* untouched = as_the_server_installed ~base_path ~bundled_skills name in
       if untouched
       then Ok []
-      else read_package_files ~root:masc_root ~name ~check:refuse_executable directory)
+      else
+        read_tree ~root:masc_root ~prefix:name ~check:refuse_executable directory
+        |> Result.map package_documents)
     (Filename.concat masc_root Builtin_skill_package.skills_dirname)
 ;;
 
-(* A preset saved earlier or by hand may hold a person's instructions. It does
-   not read without the file its manifest names, so the whole folder stays. *)
+(* A preset saved earlier or by hand may hold a person's instructions. The files
+   that would go are asked about, not the manifest, which may leave one out. A
+   preset does not read without a file it names, so the whole folder stays. *)
 let read_presets ~base_path ~masc_root =
   read_packages
     ~root:masc_root
     ~read_package:(fun ~name directory ->
-      let* snapshot =
+      let* (_ : Prompt_preset.snapshot) =
         Prompt_preset.load ~base_path name |> Result.map_error (refused Item.Presets name)
       in
+      let* files = read_tree ~root:masc_root ~prefix:name ~check:any_file directory in
       let* anothers =
-        Prompt_preset.holds_anothers_words snapshot
+        List.map (fun (path, (_ : string)) -> below ~prefix:name path) files
+        |> Prompt_preset.holds_anothers_words
         |> Result.map_error (fun detail -> Owner_unread detail)
       in
       if anothers
       then
         Ok
           [ Left_out { path = Prompt_preset.presets_dirname ^ "/" ^ name; reason = Persons_own } ]
-      else read_package_files ~root:masc_root ~name ~check:any_file directory)
+      else Ok (package_documents files))
     (Filename.concat masc_root Prompt_preset.presets_dirname)
 ;;
 
@@ -895,12 +903,7 @@ let folder_here ~config ~item ~dirname ~check name =
   | Exact_missing -> Ok None
   | Exact_kind Unix.S_DIR ->
     let* files = read_tree ~root ~prefix:name ~check directory in
-    let start = String.length name + 1 in
-    Ok
-      (Some
-         (List.map
-            (fun (path, content) -> String.sub path start (String.length path - start), content)
-            files))
+    Ok (Some (List.map (fun (path, content) -> below ~prefix:name path, content) files))
   | Exact_kind (Unix.S_REG | S_LNK | S_CHR | S_BLK | S_FIFO | S_SOCK) | Exact_unknown ->
     Error (Read_failed { path = directory; detail = "it is not a folder" })
 ;;

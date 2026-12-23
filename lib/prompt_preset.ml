@@ -584,17 +584,28 @@ let operator_definitions dir =
     (Ok [])
 ;;
 
-let holds_anothers_words (s : snapshot) =
+let holds_anothers_words paths =
   let holds = preset_holds () in
+  let instructions =
+    List.filter_map
+      (fun path ->
+        match String.split_on_char '/' path with
+        | first :: rest when String.equal first instructions_dir -> Some rest
+        | _ :: _ | [] -> None)
+      paths
+  in
   List.fold_left
-    (fun found (keeper, (_ : string)) ->
+    (fun found below ->
       let* found = found in
-      match holds keeper with
-      | Ok () -> Ok found
-      | Error (Not_the_operators (_ : string)) -> Ok true
-      | Error (Owner_unread reason) -> Error reason)
+      match List.map (Filename.chop_suffix_opt ~suffix:instructions_extension) below with
+      | [ Some keeper ] ->
+        (match holds keeper with
+         | Ok () -> Ok found
+         | Error (Not_the_operators (_ : string)) -> Ok true
+         | Error (Owner_unread reason) -> Error reason)
+      | [ None ] | [] | _ :: _ :: _ -> Ok true)
     (Ok false)
-    s.instructions
+    instructions
 ;;
 
 let definition_instructions keeper (defaults : Keeper_types_profile.keeper_profile_defaults) =

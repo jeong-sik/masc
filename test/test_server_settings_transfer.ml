@@ -613,6 +613,9 @@ let test_a_preset_with_a_persons_words () =
             name = "theirs"
           ; instructions = preset.instructions @ [ person, "Only for me.\n" ]
           };
+        (* Its manifest does not name the file. *)
+        save { preset with name = "unlisted" };
+        put place.masc_root ("presets/unlisted/instructions/" ^ person ^ ".txt") "Only for me.\n";
         let receipt = captured place [ Item.Presets ] in
         Alcotest.check
           names
@@ -623,9 +626,9 @@ let test_a_preset_with_a_persons_words () =
            |> List.sort_uniq String.compare);
         Alcotest.check
           names
-          "the other is named"
-          [ Masc.Prompt_preset.presets_dirname ^ "/theirs" ]
-          (left_out receipt Bundle.Persons_own)))
+          "the others are named"
+          [ "presets/theirs"; "presets/unlisted" ]
+          (List.sort String.compare (left_out receipt Bundle.Persons_own))))
 ;;
 
 (* Most Keepers have no row: the preview compares with the default they are on,

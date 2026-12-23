@@ -6,7 +6,7 @@
 
 | 단계 | 서버 | 하는 일 |
 |---|---|---|
-| [1](#1-옛-서버가-도는-동안) | 0.88.0이 도는 중 | 새 검사 도구로 미리 보고, 진행 중인 일을 끝냅니다 |
+| [1](#1-옛-서버가-도는-동안) | 0.88.0이 도는 중 | [masc 밖의 앱과 감시 도구](#설치-전에-운영자가-확인할-것)를 확인하고, 새 검사 도구로 미리 보고, 진행 중인 일을 끝냅니다 |
 | [2](#2-멈추고-백업한-뒤-기록-고치기) | 멈춤 | 전체를 백업하고, 새 빌드가 읽지 못하는 기록을 고칩니다 |
 | [3](#3-설정-고치기) | 멈춤 | 설정 파일을 고칩니다 |
 | [4](#4-모두-통과할-때까지-검사하기) | 멈춤 | 모두 통과할 때까지 검사하고, 그다음 설치합니다 |
@@ -50,39 +50,90 @@ GATE="$TOOLS/masc-check-runtime-deployment-preflight-$PLATFORM"
 
 두 파일 모두 `OK`가 나와야 합니다.
 
-### 저장소 밖 프로그램 확인하기
-
-직접 만든 앱, 스크립트, 감시 도구가 없어진 필드나 주소를 쓰는지 **설치하기 전에**
-봅니다. 이런 프로그램은 서버를 올린 뒤에 실패하고, 아래의 검사 도구는 알려 주지
-않습니다. 대시보드와 TUI는 서버와 함께 올리면 되므로 볼 필요가 없습니다. 이 확인에서
-잃는 것은 없습니다.
-
-| 없어진 것 | 대신 쓸 것 |
-|---|---|
-| GraphQL `KeeperRosterPage.keepers` | `members`. 같은 행은 각 Keeper의 `observation`에 있습니다 (#61951) |
-| GraphQL `PublishedArtifactsListing.artifacts`, `PublishedArtifactDocument.artifact`, `PublishedArtifactSummary` | `publishedArtifacts`, `publishedArtifact`와 `selectedRevision` (#61664) |
-| GraphQL `ProviderRuntimeModel` | `ProviderRuntime`의 `model`, `effort`, `thinking`, `unread` (#62115) |
-| GraphQL `PersonIntegration.withheld` | 없습니다 (#62065) |
-| GraphQL `EvidenceFusionRun`, `BoardPostOrigin`의 `fusionRunId`와 `fusionProducer`, `BoardCommentIntakeCapReached` | 없습니다 (#61851, #61860, #61847) |
-| `/api/v1/gate/` 아래의 `health`, `status`, `connectors`, `connector/names`, `events`, `keeper-status`, `keeper-sandbox-status`, `keeper-kata-name` | 404입니다. 서버 상태는 `/health`에서, 나머지는 GraphQL에서 읽습니다 (#62051) |
-
-`SRC`에 그 프로그램의 폴더를 넣고 실행합니다. 출력이 있으면 그 프로그램부터 고칩니다.
-`keepers`, `artifacts`, `artifact`는 흔한 이름이라 이 명령이 찾지 않습니다. GraphQL
-질의가 있다면 위 표를 보고 직접 확인하세요.
-
-```sh
-# [찾기-0]
-SRC=/path/to/your/programs
-grep -rnE 'PublishedArtifactSummary|ProviderRuntimeModel|EvidenceFusionRun|fusionRunId|fusionProducer|BoardCommentIntakeCapReached|PersonWithheldModel|withheld' "$SRC"
-grep -rnE '/api/v1/gate/(health|status|connectors|connector/names|events|keeper-status|keeper-sandbox-status|keeper-kata-name)([^a-z/-]|$)' "$SRC"
-```
-
-GraphQL Hive로 사용량을 모으고 있다면, 배포해 둔 앱 가운데 위 필드를 쓰는 것이 아직
-요청을 보내는지도 Hive에서 봅니다.
-
 ## 1. 옛 서버가 도는 동안
 
 **서버: 0.88.0이 도는 중.** 이 단계의 명령은 읽기만 합니다.
+
+### 설치 전에 운영자가 확인할 것
+
+masc 저장소만 봐서는 답을 알 수 없는 두 가지입니다. 이 작업 공간의 기록은 잃지
+않지만, 확인하지 않고 올리면 masc 밖에서 쓰던 앱이나 감시가 멈출 수 있습니다. 고칠
+사람과 시간이 필요할 수 있으니 가장 먼저 봅니다. 둘 다 해당하지 않으면 1-1로 갑니다.
+
+#### GraphQL을 직접 읽는 앱
+
+**Hive 화면을 볼 수 있는 운영자가 할 일입니다.** 아래의 없어지거나 바뀌는 이름을
+쓰는 배포된 앱이 있는지 Hive에서 확인합니다. 있으면 그 앱을 고친 판을 준비해 서버와
+함께 올립니다.
+
+- **Hive에 기록이 없다고 쓰는 앱이 없는 것은 아닙니다.** 0.88.0 서버는 Hive에
+  스키마만 올립니다. 누가 어떤 필드를 읽는지 보내는 기능(#61628)과 대시보드 문서를
+  앱 배포로 올리는 기능(#61828)은 0.89.0에 처음 들어갑니다. Hive를 쓰지 않거나
+  기록이 없으면 앱을 만든 사람에게 묻거나 앱의 소스에서 아래 이름을 찾습니다.
+- 이름이 `masc-dashboard`인 앱 배포는 서버에 들어 있는 대시보드입니다. 서버와 함께
+  바뀌므로 고칠 것이 없습니다. 열려 있던 탭과 TUI는 5-1에서 다룹니다.
+
+| 없어지거나 바뀌는 것 | 대신 읽을 것 |
+|---|---|
+| `EvidenceFusionRun` (#61851) | 없습니다. 쿼리에서 뺍니다 |
+| `KeeperRosterPage.keepers` (#61951) | `members`에 있는 Keeper마다 `observation` |
+| `ProviderRuntimeModel`, `ProviderRuntimeModelKnown`, `ProviderRuntimeModelUnread` (#62115) | `ProviderRuntime.model`이 이제 문자열이고, 쓸 수 없는 이유는 `ProviderRuntime.unread`에 있습니다 |
+| `PersonIntegration.models`가 문자열 목록이던 것 (#62115) | `PersonModel`의 목록입니다. 이름은 `model`입니다 |
+| `PersonIntegration.withheld`, `PersonWithheldModel`, `PersonWithheldReason` (#62065) | 없습니다 |
+| `ProviderRuntimeUnread`의 `MODEL_NOT_BOUND`, `RUNTIME_NOT_BOUND`, `KEY_MISSING`, `KEY_UNREADABLE` (#62065) | 없습니다 |
+| `TaskClaimed`, `TaskInProgress`, `TaskAwaitingVerification`, `TaskDone`의 `assignee`가 이름이던 것 (#62020) | 이름은 `assigneeName`입니다. `assignee`는 `Keeper`이고 비어 있을 수 있습니다 |
+| `KeeperAsk.keeper`, `KeeperToolApproval.keeper`가 이름이던 것 (#62049) | 이름은 `keeperName`입니다. `keeper`는 `Keeper`이고 비어 있을 수 있습니다 |
+| `Repository.id`가 `repositories.toml`의 이름이던 것 (#61709) | `repositoryId`입니다. `id`는 오류 없이 다른 값을 돌려줍니다 |
+| `PublishedArtifactSummary`, `PublishedArtifactsListing.artifacts`, `PublishedArtifactDocument.artifact` (#61664) | `publishedArtifacts`, `publishedArtifact`와 `selectedRevision` |
+| `BoardAttachment`, `BoardAttachmentMediaKind`, `BoardAttachmentOrigin` (#61686) | `Attachment`, `AttachmentMediaKind`, `AttachmentOrigin` |
+| `BoardPostOrigin.fusionRunId`, `BoardPostOrigin.fusionProducer` (#61860) | 없습니다 |
+| `BoardCommentIntakeCapReached` (#61847) | 없습니다. 댓글 수 제한이 없어졌습니다 |
+| `PatchbayInPort.GUEST_REPLY`, `PatchbayOutPort.GUEST_MESSAGE`, `PatchbayWalkLaw`에서 이름에 `GUEST_`가 든 값 여덟 개 (#61507, #61816) | 3-5의 `connector_*` 잭 |
+| `PatchbayToolCategory.RUNTIME` (#61804) | 없습니다 |
+
+`GET /api/v1/auth/integrations`를 읽는 앱도 `models`가 이름 목록에서 객체 목록으로
+바뀌고 `withheld`가 없어집니다 (#62065, #62115).
+
+#### masc 밖의 감시 도구
+
+상태 점검, 알림, 모니터링 도구가 없어지는 주소를 부르는지 확인합니다. 아래 여덟
+주소는 0.89.0에서 404를 돌려줍니다 (#62051).
+
+- `/api/v1/gate/health`
+- `/api/v1/gate/status`
+- `/api/v1/gate/connectors`
+- `/api/v1/gate/connector/names`
+- `/api/v1/gate/events`
+- `/api/v1/gate/keeper-status`
+- `/api/v1/gate/keeper-sandbox-status`
+- `/api/v1/gate/keeper-kata-name`
+
+도구의 설정이나 스크립트가 있는 폴더를 `WATCHERS`에 넣고 찾습니다. 웹 화면에서만
+설정하는 도구는 그 화면에서 직접 봅니다.
+
+```sh
+# [찾기-0]
+WATCHERS=/path/to/monitoring-config
+grep -rnE '/api/v1/gate/(health|status|connectors|connector/names|events|keeper-status|keeper-sandbox-status|keeper-kata-name)([^a-zA-Z/-]|$)' \
+  "$WATCHERS"
+```
+
+- 서버가 살아 있는지만 보던 것이면 `/health/live`나 `/health/ready`로 바꿉니다. 두
+  주소는 0.88.0에도 있으므로 지금 바꿔도 됩니다.
+- 채널별 요청 수(`status`와 `events`에 있던 숫자)는 대신할 것이 없습니다.
+- `/api/v1/gate/connector/status`는 남지만 응답에서 `capabilities`가 빠집니다
+  (#62051).
+- `/api/v1/runtime/alerts`를 읽어 알리는 도구에는 새 알림 종류
+  `outside_mac_login`을 더합니다. [알림 안내](runtime-alerts.md)에 고친 예가
+  있습니다 (#62107).
+- OpenTelemetry로 모델과 토큰을 보는 화면은 `invoke_agent` span 대신
+  `gen_ai.client.inference.operation.details` 이벤트를 읽습니다 (#61647).
+  `agent_core_telemetry_sample`의 시간과 재시도 횟수는 비어 있을 수 있습니다
+  (#61652).
+- 직접 만든 스크립트에서 다음 호출을 뺍니다. 모두 없어집니다.
+  `POST /api/v1/keepers/<이름>/fusion`(#61853),
+  `GET /api/v1/runtime/sessions/official-client`와
+  `POST /api/v1/runtime/sessions/official-client/resolve`(#61981).
 
 ### 1-1. 새로 시작하지 않을 일
 
@@ -583,6 +634,7 @@ MASC_DEPLOYMENT_PREFLIGHT_HELPER="$NEW" "$GATE" --base-path "$BASE"
 | Lane 선언 소유 기록 | 2-12 |
 | 계정 기록 | [찾기-2] |
 | Keeper `tools.deny`, 설치 비밀, Lane 선언, 패치 | [찾기-3]의 3-2부터 3-5까지 |
+| masc 밖의 앱과 감시 도구 | [설치 전에 운영자가 확인할 것](#설치-전에-운영자가-확인할-것) |
 
 모두 확인했으면 설치합니다. 처음 설치할 때와 같은 `--prefix`와 `--base-path`를
 씁니다.
@@ -609,12 +661,8 @@ curl -fsS "$SERVER/health?full=1" | jq '.keeper_config_errors'
 
 `keeper_config_errors`에 Keeper가 나오면 3-2를 다시 봅니다. TUI도 0.89.0으로 올리고,
 열려 있던 대시보드 탭은 모두 새로 고칩니다. 옛 화면은 Keeper 목록과 승인 요청을 읽지
-못하고 손님 패치를 저장하지 못합니다. 열려 있던 옛 탭은 새 Mac 로그인 알림이 섞인
-런타임 알림 목록도 통째로 읽지 못합니다 (#61590, #61664, #61951, #61979, #62020,
-#62028, #62049, #62107).
-
-런타임 알림을 직접 읽는 감시 도구가 있다면 `outside_mac_login`을 다루는 줄을 더합니다.
-[런타임 알림](runtime-alerts.md)에 예가 있습니다 (#62107).
+못하고 손님 패치를 저장하지 못합니다 (#61590, #61951, #61979, #62020, #62028,
+#62049, #62107).
 
 ### 5-2. Memory 읽기 다시 시작
 

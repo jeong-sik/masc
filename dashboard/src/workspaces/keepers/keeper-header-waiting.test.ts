@@ -154,7 +154,8 @@ describe('the waiting rows of the Keeper header', () => {
     expect(previous.textContent).toContain('제공자 사용 한도 초과')
     expect(previous.textContent).toContain('earlier-path')
     expect(previous.querySelector('time')?.dateTime).toBe(endedAt)
-    expect(view.getByTestId('keeper-goes-by').textContent).toBe('모델 순서「rt-1」 순서')
+    // Before the model settings are read, nothing tells whether that id is an order.
+    expect(view.queryByTestId('keeper-goes-by')).toBeNull()
     expect(view.getByTestId('keeper-model-now').textContent).toBe('지금 부르는 모델current-candidate')
     expect(view.getByRole('region', { name: 'Keeper 런타임 진단', hidden: true }).textContent).toContain('1번째')
     expect(view.container.textContent?.split('attempt detail')).toHaveLength(2)

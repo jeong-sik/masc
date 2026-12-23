@@ -331,7 +331,7 @@ function waitingFor(count: number, head: { readonly what: string; readonly next_
 }
 
 describe('buildLanesList: the Keepers that get a card, and the counts above them', () => {
-  it('names the order an operator Keeper goes by, and no id for the model of a personal one', () => {
+  it('shows no id for what a Keeper calls, as nothing here tells an order from a model', () => {
     const snap = buildLanesList({
       keepers: [
         makeKeeper('shared', { runtime_id: 'main', ownership: { kind: 'operator' }, active_turn: runningTurn({ taskId: null, tail: '' }) }),
@@ -340,7 +340,9 @@ describe('buildLanesList: the Keepers that get a card, and the counts above them
       tasks: [], goals: [], rack: null,
     })
     const where = (name: string) => snap.keepers.find((keeper) => keeper.name === name)?.whereText
-    expect(where('shared')).toContain('「main」 순서')
+    expect(where('shared')).toBeDefined()
+    expect(where('shared')).not.toContain('main')
+    expect(where('mine')).toBeDefined()
     expect(where('mine')).not.toContain('person_5f2c')
   })
 

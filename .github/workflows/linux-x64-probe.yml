@@ -69,7 +69,7 @@ jobs:
 
       # A TUI that does not compile yet must not hold up the dashboard tasks.
       - name: Build the TUI
-        if: false
+        if: inputs.build_run == ''
         continue-on-error: true
         run: |
           set -euo pipefail
@@ -116,6 +116,10 @@ jobs:
           set -euo pipefail
           gh run download "$BUILD_RUN" --repo "$GITHUB_REPOSITORY" --name models-acceptance-build --dir build
           chmod +x build/bin/*
+          # This run only: the server of that run under the dashboard of this commit.
+          (cd dashboard && NO_COLOR=1 pnpm build)
+          rm -rf build/assets/dashboard
+          cp -R assets/dashboard build/assets/dashboard
 
       # The image a Keeper's sandbox names: a static busybox under a name of our
       # own. What is installed is shown, and each step ends by itself: apt once

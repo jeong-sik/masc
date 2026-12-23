@@ -529,6 +529,12 @@ val load_file_locked : string -> string
     {!load_file_locked}; raises [Unix.Unix_error] as [lstat] does. *)
 val lstat_between_appends : string -> Unix.stats
 
+module Lstat_between_appends_for_testing : sig
+  val with_before_lock : (string -> unit) -> (unit -> 'a) -> 'a
+  (** Call the first argument with the path each time {!lstat_between_appends}
+      is about to take the append mutex, on the caller. *)
+end
+
 (** Read binary physical lines to EOF under that same mutex, in reverse file
     order. The final unterminated line is included; no JSON parsing, blank-line
     filtering, history cap or missing-file default is applied. Uses

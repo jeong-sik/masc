@@ -1360,6 +1360,7 @@
 
 (include stanzas/test_keeper_verdict_receipt.inc)
 (include stanzas/test_keeper_verdict_history.inc)
+(include stanzas/test_keeper_log_history.inc)
 
 (test
  (name test_keeper_event_queue_stimulus_admission)

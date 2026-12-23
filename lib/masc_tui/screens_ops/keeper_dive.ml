@@ -108,7 +108,7 @@ let concise_tool_preview ~max_w raw =
     Grapheme.truncate_to_width ~max_width:(Int.max 8 max_w) one_line
 
 let build_history_thinking_rows ~(theme : Theme.t) ~(lang : Say.lang)
-    ~(thinking_mode : Fleet_store.thinking_display) ~width
+    ~(thinking_mode : Fleet_state.thinking_display) ~width
     (thinking : Wire_fleet.history_thinking option) =
   let base_bg = theme.surface_1 in
   let redacted_row () =
@@ -132,8 +132,8 @@ let build_history_thinking_rows ~(theme : Theme.t) ~(lang : Say.lang)
         else say_in lang ~ko:"추론" ~en:"Thinking"
       in
       match mode with
-      | Fleet_store.Thinking_hidden -> []
-      | Fleet_store.Thinking_folded ->
+      | Fleet_state.Thinking_hidden -> []
+      | Fleet_state.Thinking_folded ->
           [
             single_span_row ~rail_rgb:theme.status_ai
               ~prefix:
@@ -146,7 +146,7 @@ let build_history_thinking_rows ~(theme : Theme.t) ~(lang : Say.lang)
               ~right_meta_fg:theme.text_muted ~right_meta_attrs:Attr.italic
               ~bg_rgb:base_bg ();
           ]
-      | Fleet_store.Thinking_full ->
+      | Fleet_state.Thinking_full ->
           let hdr =
             single_span_row ~rail_rgb:theme.status_ai
               ~prefix:
@@ -169,8 +169,8 @@ let build_history_thinking_rows ~(theme : Theme.t) ~(lang : Say.lang)
   | None -> []
   | Some th -> (
       match thinking_mode with
-      | Fleet_store.Thinking_hidden -> []
-      | (Fleet_store.Thinking_folded | Fleet_store.Thinking_full) as mode -> (
+      | Fleet_state.Thinking_hidden -> []
+      | (Fleet_state.Thinking_folded | Fleet_state.Thinking_full) as mode -> (
           match th with
           | Wire_fleet.Thinking_redacted -> redacted_row ()
           | Wire_fleet.Thinking_visible text ->
@@ -450,13 +450,13 @@ type history_layout = {
   theme_preset : Theme.preset;
   lang : Say.lang;
   tz_offset_sec : int;
-  origin_mode : Fleet_store.chat_display_origin;
+  origin_mode : Fleet_state.chat_display_origin;
   tools_mode : Slash.tools_mode;
-  thinking_mode : Fleet_store.thinking_display;
+  thinking_mode : Fleet_state.thinking_display;
   runtimes : Wire_runtime.runtime_option list;
-  cut_replies : string Fleet_store.String_map.t;
+  cut_replies : string Fleet_state.String_map.t;
   retained_image_height : int;
-  document_pages : int Fleet_store.String_map.t;
+  document_pages : int Fleet_state.String_map.t;
   tool_result : (string * Wire_keeper_tool_calls.tool_result_response) Observed.t;
   tool_results :
     Wire_keeper_tool_calls.tool_result_response Observed.t
@@ -481,7 +481,7 @@ let history_layout_of ~(model : Model.t) ~keeper_name ~width =
     tools_mode = Chat_tool_groups.tools_mode model;
     thinking_mode = model.fleet.chat_thinking_mode;
     runtimes = Runtime_store.runtime_options model.runtime;
-    cut_replies = Fleet_store.cut_replies_by_row ~keeper:keeper_name model.fleet;
+    cut_replies = Fleet_transcript_view.cut_replies_by_row ~keeper:keeper_name model.fleet;
     retained_image_height =
       Chat_media.retained_image_height ~model ~keeper:keeper_name ~width;
     document_pages = model.fleet.document_pages;
@@ -609,11 +609,11 @@ let build_history_rows ~(layout : history_layout)
   in
   let origin_mode =
     match layout.origin_mode with
-    | Fleet_store.Display_origin_inline ->
-        if width < 56 then Fleet_store.Display_origin_row
-        else Fleet_store.Display_origin_inline
-    | Fleet_store.Display_origin_bare -> Fleet_store.Display_origin_bare
-    | Fleet_store.Display_origin_row -> Fleet_store.Display_origin_row
+    | Fleet_state.Display_origin_inline ->
+        if width < 56 then Fleet_state.Display_origin_row
+        else Fleet_state.Display_origin_inline
+    | Fleet_state.Display_origin_bare -> Fleet_state.Display_origin_bare
+    | Fleet_state.Display_origin_row -> Fleet_state.Display_origin_row
   in
   let rec loop prev_minute acc = function
     | [] -> List.rev acc
@@ -665,8 +665,8 @@ let build_history_rows ~(layout : history_layout)
               (* Claude-Code User Turn: elevated surface_2 block + left ▎ (accent) + Bold Operator + italic timestamp *)
               let header_row =
                 match origin_mode with
-                | Fleet_store.Display_origin_inline -> []
-                | Fleet_store.Display_origin_bare ->
+                | Fleet_state.Display_origin_inline -> []
+                | Fleet_state.Display_origin_bare ->
                     [
                       single_span_row ~rail_rgb:theme.accent
                         ~prefix:(Glyph.to_utf8 Glyph.Prompt_caret ^ " ")
@@ -677,7 +677,7 @@ let build_history_rows ~(layout : history_layout)
                         ~right_meta_attrs:Attr.italic ~bg_rgb:user_bg
                         ~full_bleed_bg:true ();
                     ]
-                | Fleet_store.Display_origin_row ->
+                | Fleet_state.Display_origin_row ->
                     let origin_meta =
                       Printf.sprintf "%s · %s"
                         (say_in lang ~ko:"직접 입력" ~en:"direct")
@@ -696,13 +696,13 @@ let build_history_rows ~(layout : history_layout)
               in
               let prefix, cont =
                 match origin_mode with
-                | Fleet_store.Display_origin_inline ->
+                | Fleet_state.Display_origin_inline ->
                     let ts_col = if same_min then "     " else hhmm in
                     ( Printf.sprintf "%s %s " ts_col
                         (Glyph.to_utf8 Glyph.Prompt_caret)
                     , "        " )
-                | Fleet_store.Display_origin_bare
-                | Fleet_store.Display_origin_row ->
+                | Fleet_state.Display_origin_bare
+                | Fleet_state.Display_origin_row ->
                     ("  ", "  ")
               in
               header_row
@@ -738,8 +738,8 @@ let build_history_rows ~(layout : history_layout)
               in
               let header_row =
                 match origin_mode with
-                | Fleet_store.Display_origin_inline -> []
-                | Fleet_store.Display_origin_bare ->
+                | Fleet_state.Display_origin_inline -> []
+                | Fleet_state.Display_origin_bare ->
                     [
                       single_span_row
                         ~prefix:(Glyph.to_utf8 Glyph.Live_healthy ^ " ")
@@ -749,7 +749,7 @@ let build_history_rows ~(layout : history_layout)
                         ~right_meta_fg:theme.text_muted
                         ~right_meta_attrs:Attr.italic ~bg_rgb:base_bg ();
                     ]
-                | Fleet_store.Display_origin_row ->
+                | Fleet_state.Display_origin_row ->
                     [
                       single_span_row ~rail_rgb:theme.border_subtle
                         ~prefix:(Glyph.to_utf8 Glyph.Live_healthy ^ " ")
@@ -762,20 +762,20 @@ let build_history_rows ~(layout : history_layout)
               in
               let prefix, cont =
                 match origin_mode with
-                | Fleet_store.Display_origin_inline ->
+                | Fleet_state.Display_origin_inline ->
                     let ts_col = if same_min then "     " else hhmm in
                     ( Printf.sprintf "%s %s " ts_col
                         (Glyph.to_utf8 Glyph.Live_healthy)
                     , "      " ^ Glyph.to_utf8 Glyph.Tree_pipe ^ " " )
-                | Fleet_store.Display_origin_bare
-                | Fleet_store.Display_origin_row ->
+                | Fleet_state.Display_origin_bare
+                | Fleet_state.Display_origin_row ->
                     ("  ", "  ")
               in
               let body_rail =
                 match origin_mode with
-                | Fleet_store.Display_origin_row -> Some theme.border_subtle
-                | Fleet_store.Display_origin_bare
-                | Fleet_store.Display_origin_inline ->
+                | Fleet_state.Display_origin_row -> Some theme.border_subtle
+                | Fleet_state.Display_origin_bare
+                | Fleet_state.Display_origin_inline ->
                     None
               in
               let thinking_rows =
@@ -868,7 +868,7 @@ let build_history_rows ~(layout : history_layout)
                  operation's journal. Chat_transcript.count_transcript_rows
                  counts the same rows. *)
               let cut_reply_rows =
-                match Fleet_store.String_map.find_opt msg.id cut_replies with
+                match Fleet_state.String_map.find_opt msg.id cut_replies with
                 | None -> []
                 | Some text ->
                     single_span_row ~rail_rgb:theme.border_inactive
@@ -977,7 +977,7 @@ module History_rows = struct
         && (a.runtimes == b.runtimes || a.runtimes = b.runtimes)
         && (a.cut_replies == b.cut_replies || a.cut_replies = b.cut_replies)
         && (a.document_pages == b.document_pages
-            || Fleet_store.equal_document_pages a.document_pages b.document_pages)
+            || Fleet_transcript_view.equal_document_pages a.document_pages b.document_pages)
         && (a.tool_result == b.tool_result || a.tool_result = b.tool_result)
         && (a.tool_results == b.tool_results || a.tool_results = b.tool_results)
         && (a.tool_result_inflight == b.tool_result_inflight
@@ -1077,8 +1077,8 @@ let build_stream_rows ~(theme : Theme.t) ~(model : Model.t) ~keeper_name ~width
   if sp.show_thinking then begin
     let label = Ops_common.say model ~ko:"추론" ~en:"Thinking" in
     match model.fleet.chat_thinking_mode with
-    | Fleet_store.Thinking_hidden -> ()
-    | Fleet_store.Thinking_folded ->
+    | Fleet_state.Thinking_hidden -> ()
+    | Fleet_state.Thinking_folded ->
         push
           (single_span_row ~rail_rgb:theme.status_ai
              ~prefix:
@@ -1090,7 +1090,7 @@ let build_stream_rows ~(theme : Theme.t) ~(model : Model.t) ~keeper_name ~width
                (Ops_common.say model ~ko:"[Alt+T] 펼치기" ~en:"[Alt+T] expand")
              ~right_meta_fg:theme.text_muted ~right_meta_attrs:Attr.italic
              ~bg_rgb:base_bg ())
-    | Fleet_store.Thinking_full ->
+    | Fleet_state.Thinking_full ->
         push
           (single_span_row ~rail_rgb:theme.status_ai
              ~prefix:
@@ -1121,35 +1121,35 @@ let build_stream_rows ~(theme : Theme.t) ~(model : Model.t) ~keeper_name ~width
             let calls = first :: related in
             let items =
               List.map
-                (fun (call : Fleet_store.active_tool_call) ->
+                (fun (call : Fleet_state.active_tool_call) ->
                   (call.tool_name, Option.value call.args_preview ~default:""))
                 calls
             in
             push
               (tool_group_row ~lang:model.lang ~theme
                  ~count:(List.length calls) items)
-        | Chat_tool_groups.Single (tc : Fleet_store.active_tool_call) ->
+        | Chat_tool_groups.Single (tc : Fleet_state.active_tool_call) ->
         let tool_running =
           match tc.tool_state with
-          | Fleet_store.Tool_pending | Fleet_store.Tool_result_pending _ -> true
-          | Fleet_store.Tool_settled | Fleet_store.Tool_unfinished -> false
+          | Fleet_state.Tool_pending | Fleet_state.Tool_result_pending _ -> true
+          | Fleet_state.Tool_settled | Fleet_state.Tool_unfinished -> false
         in
         let rail_rgb, pill_txt, pill_fg =
           match tc.tool_state with
-          | Fleet_store.Tool_pending ->
+          | Fleet_state.Tool_pending ->
             ( theme.status_active
             , Glyph.to_utf8 Glyph.Live_working ^ " " ^ Option.value tc.progress_label ~default:"run"
             , theme.status_active )
-          | Fleet_store.Tool_result_pending _ ->
+          | Fleet_state.Tool_result_pending _ ->
               ( theme.status_active
               , (let waiting = Ops_common.say model ~ko:"결과 대기" ~en:"Awaiting result" in
                  Option.fold ~none:waiting ~some:(fun label -> waiting ^ " · " ^ label) tc.progress_label)
               , theme.status_active )
-          | Fleet_store.Tool_unfinished ->
+          | Fleet_state.Tool_unfinished ->
               ( theme.border_inactive
               , Ops_common.say model ~ko:"결과 미확인" ~en:"Result unconfirmed"
               , theme.text_secondary )
-          | Fleet_store.Tool_settled -> (
+          | Fleet_state.Tool_settled -> (
               match tc.ok with
             | Some true ->
                 ( theme.status_ok
@@ -1415,7 +1415,7 @@ let build_progress_rows ~(theme : Theme.t) ~(model : Model.t) ~rail_rgb
           (Glyph.Live_working, theme.status_active)
       | Wire_fleet.Open_tool _ -> (Glyph.Tool_square, theme.status_active)
     in
-    let phrase = Say.resolve model.lang (Fleet_store.open_activity_phrase activity) in
+    let phrase = Say.resolve model.lang (Fleet_live_state.open_activity_phrase activity) in
     let text =
       match reach_label ~model activity with
       | Some label -> phrase ^ "  · " ^ label
@@ -1434,7 +1434,7 @@ let build_progress_rows ~(theme : Theme.t) ~(model : Model.t) ~rail_rgb
       ~prefix:(indent ^ Glyph.to_utf8 glyph ^ " ")
       ~prefix_fg:fg ~text ~text_fg
       ?right_meta:
-        (format_elapsed_since ~model (Fleet_store.open_activity_since activity))
+        (format_elapsed_since ~model (Fleet_live_state.open_activity_since activity))
       ~right_meta_fg:theme.text_muted ~bg_rgb:theme.surface_2 ~full_bleed_bg:true ()
   in
   match turn.preview with
@@ -1530,10 +1530,10 @@ let build_active_turn_rows ~(theme : Theme.t) ~(model : Model.t) ~keeper ~width
     in
     let right_meta =
       match model.fleet.chat_origin_mode with
-      | Fleet_store.Display_origin_bare ->
+      | Fleet_state.Display_origin_bare ->
           if is_failed then Ops_common.say model ~ko:"시도 실패" ~en:"failed"
           else Ops_common.say model ~ko:"진행 중" ~en:"running"
-      | Fleet_store.Display_origin_inline | Fleet_store.Display_origin_row -> (
+      | Fleet_state.Display_origin_inline | Fleet_state.Display_origin_row -> (
           let parts =
             List.filter_map Fun.id
               [
@@ -1829,7 +1829,7 @@ let render_chat_tab ?history_rows grid ~(rect : Rect.t) ~(theme : Theme.t)
       | None -> build_history_rows ~layout msgs
     in
     let hist_obs =
-      match Fleet_store.String_map.find_opt name model.fleet.chat_histories with
+      match Fleet_state.String_map.find_opt name model.fleet.chat_histories with
       | Some o -> o
       | None -> Observed.unreported
     in
@@ -2237,7 +2237,7 @@ let render_sandbox_summary grid ~(rect : Rect.t) ~(theme : Theme.t)
     if !y < bot then
       match resolved with
       | None -> (
-          match Fleet_store.sandbox_profile_of ~keeper:name model.fleet with
+          match Fleet_roster.sandbox_profile_of ~keeper:name model.fleet with
           | Some _ ->
               let lbl, tone = Ops_common.keeper_sandbox_label ~model name in
               Ops_common.draw_kv_row grid ~rect ~y:!y ~theme ~bg ~label_w:10
@@ -2467,7 +2467,7 @@ let render_work_sandbox_tab grid ~(rect : Rect.t) ~(theme : Theme.t)
          push_line ~fg:theme.text_muted ~attrs:Attr.italic
            (say ~ko:"읽는 중" ~en:"Reading"));
     push_hairline (say ~ko:"주기" ~en:"Cadence");
-    (match Fleet_store.turn_pulse model.fleet name with
+    (match Fleet_turns.turn_pulse model.fleet name with
      | None ->
          push_line ~fg:theme.text_muted ~attrs:Attr.italic
            (say ~ko:"서버가 보낸 턴 기록이 없습니다" ~en:"The server sent no turn pulse")
@@ -3301,7 +3301,7 @@ let render_config_tab grid ~(rect : Rect.t) ~(theme : Theme.t)
 (* --- Embedded Live Keeper Preview Header + 4-Metric Telemetry Strip --- *)
 
 let keeper_turns_24h_opt ~(model : Model.t) ~name =
-  Fleet_store.keeper_turns_24h ~now_unix:model.freshness.last_wall_unix
+  Fleet_roster.keeper_turns_24h ~now_unix:model.freshness.last_wall_unix
     ~keeper:name model.fleet
 
 let draw_compact_preview_bar grid ~(rect : Rect.t) ~(theme : Theme.t)
@@ -3315,15 +3315,15 @@ let draw_compact_preview_bar grid ~(rect : Rect.t) ~(theme : Theme.t)
     let content = Card.pad_inner ~pad_x rect in
     if not (Rect.is_empty content) then begin
       let rt_lbl = Ops_common.human_runtime_label ~model k in
-      let ctx_display = Observed.map Fleet_store.context_display k.context in
+      let ctx_display = Observed.map Fleet_live_state.context_display k.context in
       let pct_s =
         match ctx_display with
         | Observed.Value
-            { data = Fleet_store.Context_fill { ratio; estimated }; _ } ->
-            Fleet_store.context_fill_label ~estimated ratio
-        | Observed.Value { data = Fleet_store.Context_tokens_only tokens; _ } ->
+            { data = Fleet_live_state.Context_fill { ratio; estimated }; _ } ->
+            Fleet_live_state.context_fill_label ~estimated ratio
+        | Observed.Value { data = Fleet_live_state.Context_tokens_only tokens; _ } ->
             Format_val.format_value Format_val.Tokens (Float.of_int tokens)
-        | Observed.Value { data = Fleet_store.Context_unavailable _; _ }
+        | Observed.Value { data = Fleet_live_state.Context_unavailable _; _ }
         | Observed.Loading _ | Observed.Absent | Observed.Unreported
         | Observed.Failed _ ->
             Glyph.to_utf8 Glyph.Missing_absent
@@ -3437,7 +3437,7 @@ let draw_embedded_preview_header grid ~(rect : Rect.t) ~(theme : Theme.t)
       Layout.split_h ~gap:kpi_gap kpi_rect
         [ Layout.Flex 1; Layout.Flex 1; Layout.Flex 1; Layout.Flex 1 ]
     in
-    let ctx_display = Observed.map Fleet_store.context_display k.context in
+    let ctx_display = Observed.map Fleet_live_state.context_display k.context in
     let turns_label, turns_short, turns_s =
       match keeper_turns_24h_opt ~model ~name with
       | Some n24 ->
@@ -3484,15 +3484,15 @@ let draw_embedded_preview_header grid ~(rect : Rect.t) ~(theme : Theme.t)
               let pct_s =
                 match ctx_display with
                 | Observed.Value
-                    { data = Fleet_store.Context_fill { ratio; estimated }; _ }
+                    { data = Fleet_live_state.Context_fill { ratio; estimated }; _ }
                   ->
-                    Fleet_store.context_fill_label ~estimated ratio
+                    Fleet_live_state.context_fill_label ~estimated ratio
                 | Observed.Value
-                    { data = Fleet_store.Context_tokens_only tokens; _ } ->
+                    { data = Fleet_live_state.Context_tokens_only tokens; _ } ->
                     Format_val.format_value Format_val.Tokens
                       (Float.of_int tokens)
                 | Observed.Value
-                    { data = Fleet_store.Context_unavailable _; _ }
+                    { data = Fleet_live_state.Context_unavailable _; _ }
                 | Observed.Loading _ | Observed.Absent | Observed.Unreported
                 | Observed.Failed _ ->
                     Glyph.to_utf8 Glyph.Missing_absent
@@ -3509,7 +3509,7 @@ let draw_embedded_preview_header grid ~(rect : Rect.t) ~(theme : Theme.t)
                 in
                 match ctx_display with
                 | Observed.Value
-                    { data = Fleet_store.Context_fill { ratio; estimated = _ }; _ }
+                    { data = Fleet_live_state.Context_fill { ratio; estimated = _ }; _ }
                   ->
                     ignore
                       (Chart.draw_ratio_bar_run ~clip:cr grid ~x:cr.x
@@ -3520,15 +3520,15 @@ let draw_embedded_preview_header grid ~(rect : Rect.t) ~(theme : Theme.t)
                             else Chart.Gradient.Cool_flow)
                          ~ratio)
                 | Observed.Value
-                    { data = Fleet_store.Context_tokens_only _; _ } ->
+                    { data = Fleet_live_state.Context_tokens_only _; _ } ->
                     whisper
                       (Ops_common.say model ~ko:"창 크기 미보고"
                          ~en:"window unreported")
                 | Observed.Value
-                    { data = Fleet_store.Context_unavailable reason; _ } ->
+                    { data = Fleet_live_state.Context_unavailable reason; _ } ->
                     whisper
                       (Say.resolve model.lang
-                         (Fleet_store.context_unavailable_label reason))
+                         (Fleet_live_state.context_unavailable_label reason))
                 | Observed.Loading _ -> whisper (Glyph.to_utf8 Glyph.Ellipsis)
                 | Observed.Absent -> whisper (Glyph.to_utf8 Glyph.Missing_absent)
                 | Observed.Unreported ->
@@ -3544,7 +3544,7 @@ let draw_embedded_preview_header grid ~(rect : Rect.t) ~(theme : Theme.t)
               if cr.h >= 2 then
                 let samples =
                   Ops_common.samples_of_floats
-                    (Fleet_store.sparkline_24h
+                    (Fleet_roster.sparkline_24h
                        ~now_unix:model.freshness.last_wall_unix ~keeper:name
                        model.fleet)
                 in
@@ -3848,7 +3848,7 @@ let render_tabs_body ?history_rows ~embedded ~name ~tab ~(model : Model.t) ~cach
     | Rbac.Allowed ->
     let turn_state = Chat_live_phase.fresh_turn_state ~model ~keeper:name in
     let keeper_opt =
-      Fleet_store.find_keeper ~name model.fleet
+      Fleet_state.find_keeper ~name model.fleet
       |> Option.map (fun (keeper : Wire_fleet.keeper_summary) ->
            match turn_state with
            | Some (Wire_fleet.Turn_active turn) -> { keeper with active_turn = Some turn }
@@ -3972,7 +3972,7 @@ let render_tabs_body ?history_rows ~embedded ~name ~tab ~(model : Model.t) ~cach
       Option.is_some (Chat_live_phase.escape_interrupt_target ~model ~keeper:name)
     in
     let can_explicit_interrupt =
-      let turn = Fleet_store.active_turn_for ~keeper:name model.fleet in
+      let turn = Fleet_state.active_turn_for ~keeper:name model.fleet in
       match Chat_live_phase.explicit_interrupt_target ~model ~keeper:name turn with
       | Some target ->
           not (Chat_live_phase.interrupt_target_pending ~model ~keeper:name target)

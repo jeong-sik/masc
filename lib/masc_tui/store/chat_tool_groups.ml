@@ -213,18 +213,18 @@ let summarize_tool_histogram ~(lang : Say.lang) ?(max_unique = 4) items =
   in
   String.concat Typography.sep_dot parts
 
-let count_history_thinking_rows ~theme ~(mode : Fleet_store.thinking_display) ~width =
+let count_history_thinking_rows ~theme ~(mode : Fleet_state.thinking_display) ~width =
   function
   | None -> 0
   | Some thinking -> (
       match mode with
-      | Fleet_store.Thinking_hidden -> 0
-      | Fleet_store.Thinking_folded -> (
+      | Fleet_state.Thinking_hidden -> 0
+      | Fleet_state.Thinking_folded -> (
           match thinking with
           | Wire_fleet.Thinking_redacted | Wire_fleet.Thinking_partial _ -> 1
           | Wire_fleet.Thinking_visible text ->
               if String.equal (String.trim text) "" then 0 else 1)
-      | Fleet_store.Thinking_full -> (
+      | Fleet_state.Thinking_full -> (
           match thinking with
           | Wire_fleet.Thinking_redacted -> 1
           | Wire_fleet.Thinking_visible text ->
@@ -719,11 +719,11 @@ let history_tool_groups ~tools_mode rows =
   consecutive_tool_groups ~tools_mode ~same rows
 
 let stream_tool_groups ~tools_mode rows =
-  let succeeded (call : Fleet_store.active_tool_call) =
+  let succeeded (call : Fleet_state.active_tool_call) =
     match call.tool_state with
-    | Fleet_store.Tool_settled -> Option.equal Bool.equal call.ok (Some true)
-    | Fleet_store.Tool_pending | Fleet_store.Tool_unfinished
-    | Fleet_store.Tool_result_pending _ -> false
+    | Fleet_state.Tool_settled -> Option.equal Bool.equal call.ok (Some true)
+    | Fleet_state.Tool_pending | Fleet_state.Tool_unfinished
+    | Fleet_state.Tool_result_pending _ -> false
   in
   let same a b =
     succeeded a && succeeded b && Option.equal Int.equal a.stream_scope b.stream_scope

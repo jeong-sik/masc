@@ -337,9 +337,9 @@ let populated_model ?(cols = 140) ?(rows = 40) ?(lang = Say.Lang_en)
     }
   in
   let fleet =
-    Fleet_store.empty
-    |> Fleet_store.apply_keepers ~observed_at:t0 keepers
-    |> Fleet_store.apply_chat_history ~observed_at:t0 ~keeper:"alpha" chat_page
+    Fleet_state.empty
+    |> Fleet_roster.apply_keepers ~observed_at:t0 keepers
+    |> Fleet_chat_stream.apply_chat_history ~observed_at:t0 ~keeper:"alpha" chat_page
   in
   let asks : Wire_approvals.ask_row list =
     if not with_attention then []
@@ -1296,8 +1296,8 @@ let test_axis_a_screen_dive_matrix () =
           mk with
           fleet =
             mk.fleet
-            |> Fleet_store.select_keeper "alpha"
-            |> Fleet_store.set_keeper_dive_tab Nav.Keeper_chat;
+            |> Fleet_roster.select_keeper "alpha"
+            |> Fleet_roster.set_keeper_dive_tab Nav.Keeper_chat;
           nav = { mk.nav with zoomed = true; pane_index = 0 };
         } );
       ( "Keepers/Zoom/Memory"
@@ -1306,8 +1306,8 @@ let test_axis_a_screen_dive_matrix () =
           mk with
           fleet =
             mk.fleet
-            |> Fleet_store.select_keeper "alpha"
-            |> Fleet_store.set_keeper_dive_tab Nav.Keeper_memory;
+            |> Fleet_roster.select_keeper "alpha"
+            |> Fleet_roster.set_keeper_dive_tab Nav.Keeper_memory;
           nav = { mk.nav with zoomed = true; pane_index = 0 };
         } );
       ( "Keepers/Zoom/WorkSandbox"
@@ -1316,8 +1316,8 @@ let test_axis_a_screen_dive_matrix () =
           mk with
           fleet =
             mk.fleet
-            |> Fleet_store.select_keeper "alpha"
-            |> Fleet_store.set_keeper_dive_tab Nav.Keeper_work_sandbox;
+            |> Fleet_roster.select_keeper "alpha"
+            |> Fleet_roster.set_keeper_dive_tab Nav.Keeper_work_sandbox;
           nav = { mk.nav with zoomed = true; pane_index = 0 };
         } );
       ( "Keepers/Zoom/Trace"
@@ -1326,8 +1326,8 @@ let test_axis_a_screen_dive_matrix () =
           mk with
           fleet =
             mk.fleet
-            |> Fleet_store.select_keeper "alpha"
-            |> Fleet_store.set_keeper_dive_tab Nav.Keeper_trace;
+            |> Fleet_roster.select_keeper "alpha"
+            |> Fleet_roster.set_keeper_dive_tab Nav.Keeper_trace;
           nav = { mk.nav with zoomed = true; pane_index = 0 };
         } );
       ( "Keepers/Zoom/Config"
@@ -1336,8 +1336,8 @@ let test_axis_a_screen_dive_matrix () =
           mk with
           fleet =
             mk.fleet
-            |> Fleet_store.select_keeper "alpha"
-            |> Fleet_store.set_keeper_dive_tab Nav.Keeper_config;
+            |> Fleet_roster.select_keeper "alpha"
+            |> Fleet_roster.set_keeper_dive_tab Nav.Keeper_config;
           nav = { mk.nav with zoomed = true; pane_index = 0 };
         } );
       ( "Work/Pipeline/Zoomed"
@@ -2539,8 +2539,8 @@ let test_journeys_tab_multipane_dives_safety () =
       base with
       fleet =
         base.fleet
-        |> Fleet_store.select_keeper "alpha"
-        |> Fleet_store.set_keeper_dive_tab Nav.Keeper_memory;
+        |> Fleet_roster.select_keeper "alpha"
+        |> Fleet_roster.set_keeper_dive_tab Nav.Keeper_memory;
       nav =
         {
           base.nav with
@@ -2564,8 +2564,8 @@ let test_journeys_tab_multipane_dives_safety () =
       base with
       fleet =
         base.fleet
-        |> Fleet_store.select_keeper "alpha"
-        |> Fleet_store.set_keeper_dive_tab Nav.Keeper_config;
+        |> Fleet_roster.select_keeper "alpha"
+        |> Fleet_roster.set_keeper_dive_tab Nav.Keeper_config;
       nav =
         {
           base.nav with
@@ -2683,8 +2683,8 @@ let test_journeys_tab_multipane_dives_safety () =
       base with
       fleet =
         base.fleet
-        |> Fleet_store.select_keeper "alpha"
-        |> Fleet_store.set_keeper_dive_tab Nav.Keeper_memory;
+        |> Fleet_roster.select_keeper "alpha"
+        |> Fleet_roster.set_keeper_dive_tab Nav.Keeper_memory;
       nav =
         {
           base.nav with
@@ -2984,7 +2984,7 @@ let test_journeys_tab_multipane_dives_safety () =
   let m_p5c =
     let k_dev = mk_keeper ~name:"alpha-dev" ~company:"core" ~health:Wire_fleet.Keeper_healthy in
     let k_exact = mk_keeper ~name:"alpha" ~company:"core" ~health:Wire_fleet.Keeper_healthy in
-    let fleet = Fleet_store.apply_keepers ~observed_at:t0 [ k_dev; k_exact ] base.fleet in
+    let fleet = Fleet_roster.apply_keepers ~observed_at:t0 [ k_dev; k_exact ] base.fleet in
     {
       base with
       fleet;
@@ -3754,8 +3754,8 @@ let test_pillar1_keeper_config_and_settings_lr () =
       base with
       fleet =
         base.fleet
-        |> Fleet_store.select_keeper "alpha"
-        |> Fleet_store.set_keeper_dive_tab Nav.Keeper_config;
+        |> Fleet_roster.select_keeper "alpha"
+        |> Fleet_roster.set_keeper_dive_tab Nav.Keeper_config;
       nav =
         {
           base.nav with
@@ -3773,7 +3773,7 @@ let test_pillar1_keeper_config_and_settings_lr () =
     {
       m_kp_alpha with
       nav = { m_kp_alpha.nav with workspace = Nav.Keepers; pane_index = 1 };
-      fleet = Fleet_store.set_keeper_dive_tab Nav.Keeper_config m_kp_alpha.fleet;
+      fleet = Fleet_roster.set_keeper_dive_tab Nav.Keeper_config m_kp_alpha.fleet;
       config = rich_cfg;
     }
   in
@@ -4047,8 +4047,8 @@ let test_pillar2_scroll_bounds_all_surfaces () =
       base with
       fleet =
         base.fleet
-        |> Fleet_store.select_keeper "alpha"
-        |> Fleet_store.set_keeper_dive_tab Nav.Keeper_memory;
+        |> Fleet_roster.select_keeper "alpha"
+        |> Fleet_roster.set_keeper_dive_tab Nav.Keeper_memory;
       nav =
         {
           base.nav with
@@ -4100,8 +4100,8 @@ let test_pillar2_scroll_bounds_all_surfaces () =
       base with
       fleet =
         base.fleet
-        |> Fleet_store.select_keeper "alpha"
-        |> Fleet_store.set_keeper_dive_tab Nav.Keeper_work_sandbox;
+        |> Fleet_roster.select_keeper "alpha"
+        |> Fleet_roster.set_keeper_dive_tab Nav.Keeper_work_sandbox;
       nav =
         {
           base.nav with
@@ -4137,7 +4137,7 @@ let test_pillar2_scroll_bounds_all_surfaces () =
     {
       m_kp_alpha with
       nav = { m_kp_alpha.nav with workspace = Nav.Keepers; pane_index = 1 };
-      fleet = Fleet_store.set_keeper_dive_tab Nav.Keeper_chat m_kp_alpha.fleet;
+      fleet = Fleet_roster.set_keeper_dive_tab Nav.Keeper_chat m_kp_alpha.fleet;
     }
   in
   let m_split_home, _ = step m_split_chat (mk_key Keymap.Input.Home) in
@@ -5024,8 +5024,8 @@ let test_pillar2_scroll_bounds_all_surfaces () =
       base with
       fleet =
         base.fleet
-        |> Fleet_store.select_keeper "alpha"
-        |> Fleet_store.set_keeper_dive_tab Nav.Keeper_work_sandbox;
+        |> Fleet_roster.select_keeper "alpha"
+        |> Fleet_roster.set_keeper_dive_tab Nav.Keeper_work_sandbox;
       nav =
         {
           base.nav with
@@ -5783,8 +5783,8 @@ let test_pillar3_keeper_chat_korean_ime () =
       base with
       fleet =
         base.fleet
-        |> Fleet_store.select_keeper "alpha"
-        |> Fleet_store.set_keeper_dive_tab Nav.Keeper_chat;
+        |> Fleet_roster.select_keeper "alpha"
+        |> Fleet_roster.set_keeper_dive_tab Nav.Keeper_chat;
       nav =
         {
           base.nav with
@@ -5821,8 +5821,8 @@ let test_pillar3_keeper_chat_korean_ime () =
       m0 with
       fleet =
         m0.fleet
-        |> Fleet_store.select_keeper "alpha"
-        |> Fleet_store.set_keeper_dive_tab Nav.Keeper_chat;
+        |> Fleet_roster.select_keeper "alpha"
+        |> Fleet_roster.set_keeper_dive_tab Nav.Keeper_chat;
       nav =
         {
           m0.nav with
@@ -5840,8 +5840,8 @@ let test_pillar3_keeper_chat_korean_ime () =
   (* 5. Dive 'c' quick-chat marks chat_histories loading (no empty flash) *)
   let m_dive_c0 =
     let fresh_fleet =
-      Fleet_store.empty
-      |> Fleet_store.apply_keepers ~observed_at:t0
+      Fleet_state.empty
+      |> Fleet_roster.apply_keepers ~observed_at:t0
            [
              mk_keeper ~name:"fresh" ~company:"platform"
                ~health:Wire_fleet.Keeper_healthy;
@@ -5851,8 +5851,8 @@ let test_pillar3_keeper_chat_korean_ime () =
       base with
       fleet =
         fresh_fleet
-        |> Fleet_store.select_keeper "fresh"
-        |> Fleet_store.set_keeper_dive_tab Nav.Keeper_memory;
+        |> Fleet_roster.select_keeper "fresh"
+        |> Fleet_roster.set_keeper_dive_tab Nav.Keeper_memory;
       nav =
         {
           base.nav with
@@ -5866,7 +5866,7 @@ let test_pillar3_keeper_chat_korean_ime () =
     "Dive 'c' quick-chat switches to Keeper_chat and marks chat_histories Loading"
     true
     (match
-       Fleet_store.String_map.find_opt "fresh" m_dive_c1.fleet.chat_histories
+       Fleet_state.String_map.find_opt "fresh" m_dive_c1.fleet.chat_histories
      with
      | Some (Observed.Loading _) -> true
      | _ -> false)
@@ -5963,8 +5963,8 @@ let test_enter_hint_follows_enter_plan () =
       keepers with
       fleet =
         keepers.fleet
-        |> Fleet_store.select_keeper "alpha"
-        |> Fleet_store.set_keeper_dive_tab Nav.Keeper_config;
+        |> Fleet_roster.select_keeper "alpha"
+        |> Fleet_roster.set_keeper_dive_tab Nav.Keeper_config;
       nav =
         {
           keepers.nav with
@@ -5979,7 +5979,7 @@ let test_enter_hint_follows_enter_plan () =
     {
       keepers with
       nav = { keepers.nav with pane_index = 1 };
-      fleet = Fleet_store.set_keeper_dive_tab Nav.Keeper_config keepers.fleet;
+      fleet = Fleet_roster.set_keeper_dive_tab Nav.Keeper_config keepers.fleet;
     }
   in
   Alcotest.(check string) "Keepers config pane: Enter edits a field"
@@ -6660,8 +6660,8 @@ let test_wave2_100pct_menu_reachability_matrix () =
       base with
       fleet =
         base.fleet
-        |> Fleet_store.select_keeper "alpha"
-        |> Fleet_store.set_keeper_dive_tab Nav.Keeper_trace;
+        |> Fleet_roster.select_keeper "alpha"
+        |> Fleet_roster.set_keeper_dive_tab Nav.Keeper_trace;
       keeper_context = kc_big;
       nav =
         {
@@ -7165,8 +7165,8 @@ let test_wave3_surfaces_scroll_bounds_guards_and_secrets () =
       base with
       fleet =
         base.fleet
-        |> Fleet_store.select_keeper "alpha"
-        |> Fleet_store.set_keeper_dive_tab Nav.Keeper_memory;
+        |> Fleet_roster.select_keeper "alpha"
+        |> Fleet_roster.set_keeper_dive_tab Nav.Keeper_memory;
       nav =
         {
           base.nav with
@@ -7227,8 +7227,8 @@ let test_wave3_surfaces_scroll_bounds_guards_and_secrets () =
       base with
       fleet =
         base.fleet
-        |> Fleet_store.select_keeper "alpha"
-        |> Fleet_store.set_keeper_dive_tab Nav.Keeper_identity;
+        |> Fleet_roster.select_keeper "alpha"
+        |> Fleet_roster.set_keeper_dive_tab Nav.Keeper_identity;
       nav =
         {
           base.nav with
@@ -7732,8 +7732,8 @@ let test_wave3_surfaces_scroll_bounds_guards_and_secrets () =
       base with
       fleet =
         base.fleet
-        |> Fleet_store.select_keeper "alpha"
-        |> Fleet_store.set_keeper_dive_tab Nav.Keeper_trace;
+        |> Fleet_roster.select_keeper "alpha"
+        |> Fleet_roster.set_keeper_dive_tab Nav.Keeper_trace;
       keeper_context =
         Keeper_context_store.set_trace_section ~keeper:"alpha"
           Keeper_context_store.Trace_runtime base.keeper_context;
@@ -8790,8 +8790,8 @@ let test_part2_keymap_consistency_spatial_overlays_and_safe_space () =
         };
       fleet =
         base.fleet
-        |> Fleet_store.select_keeper "alpha"
-        |> Fleet_store.set_keeper_dive_tab Nav.Keeper_chat;
+        |> Fleet_roster.select_keeper "alpha"
+        |> Fleet_roster.set_keeper_dive_tab Nav.Keeper_chat;
     }
   in
   let m_dk_l, _ = step m_dive_kp (mk_key Keymap.Input.Left) in
@@ -8894,7 +8894,7 @@ let test_part2_keymap_consistency_spatial_overlays_and_safe_space () =
           inspector = None;
           sidebar_focused = false;
         };
-      fleet = Fleet_store.set_keeper_dive_tab Nav.Keeper_identity base.fleet;
+      fleet = Fleet_roster.set_keeper_dive_tab Nav.Keeper_identity base.fleet;
     }
   in
   let m_z_id_l, _ = step m_z_id (mk_key Keymap.Input.Left) in
@@ -9022,8 +9022,8 @@ let test_part2_keymap_consistency_spatial_overlays_and_safe_space () =
         };
       fleet =
         base.fleet
-        |> Fleet_store.select_keeper "alpha"
-        |> Fleet_store.set_keeper_dive_tab Nav.Keeper_config;
+        |> Fleet_roster.select_keeper "alpha"
+        |> Fleet_roster.set_keeper_dive_tab Nav.Keeper_config;
       config =
         {
           base.config with
@@ -9104,8 +9104,8 @@ let test_part2_keymap_consistency_spatial_overlays_and_safe_space () =
         };
       fleet =
         base.fleet
-        |> Fleet_store.select_keeper "alpha"
-        |> Fleet_store.set_keeper_dive_tab Nav.Keeper_identity;
+        |> Fleet_roster.select_keeper "alpha"
+        |> Fleet_roster.set_keeper_dive_tab Nav.Keeper_identity;
       keeper_context =
         Keeper_context_store.apply_oauth_attached_tools ~observed_at:t0
           ~keeper:"alpha" sample_oauth_snap base.keeper_context;
@@ -9151,7 +9151,7 @@ let test_part2_keymap_consistency_spatial_overlays_and_safe_space () =
 
   (* Embedded Split Keepers pane_index=1 Keeper_identity: Space=0 POSTs, a/Enter=switch *)
   let selected_name =
-    match Fleet_store.selected_keeper_summary base.fleet with
+    match Fleet_roster.selected_keeper_summary base.fleet with
     | Some k -> k.name
     | None -> "alpha"
   in
@@ -9166,7 +9166,7 @@ let test_part2_keymap_consistency_spatial_overlays_and_safe_space () =
           inspector = None;
           sidebar_focused = false;
         };
-      fleet = Fleet_store.set_keeper_dive_tab Nav.Keeper_identity base.fleet;
+      fleet = Fleet_roster.set_keeper_dive_tab Nav.Keeper_identity base.fleet;
       keeper_context =
         Keeper_context_store.apply_oauth_attached_tools ~observed_at:t0
           ~keeper:selected_name
@@ -9465,8 +9465,8 @@ let test_part2_keymap_consistency_spatial_overlays_and_safe_space () =
         };
       fleet =
         base.fleet
-        |> Fleet_store.select_keeper "alpha"
-        |> Fleet_store.set_keeper_dive_tab Nav.Keeper_memory;
+        |> Fleet_roster.select_keeper "alpha"
+        |> Fleet_roster.set_keeper_dive_tab Nav.Keeper_memory;
     }
   in
   let _, cmds_mem_space = step m_mem_dive (char_key " ") in
@@ -10154,7 +10154,7 @@ let test_r2_pr6_styled_lines_zoom_and_dispatch () =
           overlay = None;
           inspector = None;
         };
-      fleet = Fleet_store.set_keeper_dive_tab Nav.Keeper_config m0.fleet;
+      fleet = Fleet_roster.set_keeper_dive_tab Nav.Keeper_config m0.fleet;
     }
   in
   let m_cfg_j, _ = step m_cfg (char_key ~shift:true "J") in
@@ -10182,7 +10182,7 @@ let test_r2_pr6_styled_lines_zoom_and_dispatch () =
           overlay = None;
           inspector = None;
         };
-      fleet = Fleet_store.set_keeper_dive_tab Nav.Keeper_trace m0.fleet;
+      fleet = Fleet_roster.set_keeper_dive_tab Nav.Keeper_trace m0.fleet;
     }
   in
   let m_trace_open, _ =

@@ -255,7 +255,7 @@ and submit_composer ~now ~mode (m : Model.t) =
                 String.trim (String.sub trimmed sp_idx (len - sp_idx))
               else ""
             in
-            match Fleet_store.find_keeper ~name:candidate m.fleet with
+            match Fleet_state.find_keeper ~name:candidate m.fleet with
             | Some k -> Some (k.name, rest)
             | None -> None
           else None
@@ -363,8 +363,8 @@ and submit_composer ~now ~mode (m : Model.t) =
               , [] )
             else
             let keeper_is_busy =
-              Option.is_some (Fleet_store.active_turn_for ~keeper m.fleet)
-              || Fleet_store.has_active_chat_stream ~keeper m.fleet
+              Option.is_some (Fleet_state.active_turn_for ~keeper m.fleet)
+              || Fleet_turns.has_active_chat_stream ~keeper m.fleet
               || Drafts.has_active_tx_for ~keeper m.drafts
             in
             (* A busy Keeper queues the message. Of the ways to send, only a
@@ -409,10 +409,10 @@ and submit_composer ~now ~mode (m : Model.t) =
                 let fleet0 =
                   if keeper_is_busy then m.fleet
                   else
-                    Fleet_store.start_chat_stream ~keeper
+                    Fleet_chat_stream.start_chat_stream ~keeper
                       ~request_id:tx.request_id m.fleet
                 in
-                let fleet = Fleet_store.reset_chat_scroll fleet0 in
+                let fleet = Fleet_transcript_view.reset_chat_scroll fleet0 in
                 let cmd =
                   Update_nav.build_chat_submit_cmd m tx ~mode:wire_mode
                     ~is_btw:false
@@ -472,7 +472,7 @@ and confirm_palette ~now (m : Model.t) =
               Update_nav.jump_to_keeper ~preserve_return:true
                 ~tab:Nav.Keeper_chat m_closed name
           | Update_nav.Pal_select_company company ->
-              let fleet = Fleet_store.set_filter company m_closed.fleet in
+              let fleet = Fleet_roster.set_filter company m_closed.fleet in
               Update_nav.switch_workspace { m_closed with fleet } Nav.Keepers
           | Update_nav.Pal_dive_goal id ->
               Update_nav.jump_to_goal ~zoomed:true ~return_from:m_closed m_closed
@@ -894,9 +894,9 @@ and execute_action ~now (m : Model.t) action =
       else apply_slash_tools ~now None m
   | Keymap.Open_queue_context -> Update_action_focus.open_queue_context m
   | Keymap.Toggle_thinking ->
-      ({ m with fleet = Fleet_store.cycle_thinking_mode m.fleet }, [])
+      ({ m with fleet = Fleet_transcript_view.cycle_thinking_mode m.fleet }, [])
   | Keymap.Cycle_origin_mode ->
-      ({ m with fleet = Fleet_store.cycle_origin_mode m.fleet }, [])
+      ({ m with fleet = Fleet_transcript_view.cycle_origin_mode m.fleet }, [])
   | Keymap.Composer_kill_word ->
       ({ m with drafts = Drafts.kill_word m.drafts }, [])
   | Keymap.Composer_newline ->

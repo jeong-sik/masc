@@ -247,7 +247,7 @@ let sandbox_detail_fetch ?keeper (m : Model.t) =
                     Nav.Keeper_work_sandbox ->
             Option.map
               (fun (k : Wire_fleet.keeper_summary) -> k.name)
-              (Fleet_store.selected_keeper_summary m.fleet)
+              (Fleet_roster.selected_keeper_summary m.fleet)
         | Nav.Infra when Nav.equal_infra_tab m.infra.active_tab Nav.Infra_sandboxes ->
             Model.selected_sandbox_keeper m
         | Nav.Pulse | Nav.Work | Nav.Knowledge | Nav.Keepers | Nav.Runtime | Nav.Infra ->
@@ -341,7 +341,7 @@ let fetches_for_context_drawer ~force (m : Model.t) =
   | None -> []
   | Some keeper ->
       let records_needed =
-        needs_fetch ~force (Fleet_store.turn_records_for ~keeper m.fleet)
+        needs_fetch ~force (Fleet_transcript_view.turn_records_for ~keeper m.fleet)
       in
       let internals_needed =
         needs_fetch ~force
@@ -556,7 +556,7 @@ let fetches_for_keeper_context ?(include_cache_outcome = false) ~force ~name
 
 let chat_status_requests ~queue_view ~keeper (m : Model.t) =
   let has_stream request_id =
-    match Fleet_store.String_map.find_opt keeper m.fleet.chat_streams with
+    match Fleet_state.String_map.find_opt keeper m.fleet.chat_streams with
     | Some stream ->
         (not stream.from_observer)
         && stream.active
@@ -616,7 +616,7 @@ let fetches_for_overlay ~force (m : Model.t) =
       (match Model.target_keeper m with
        | None -> []
        | Some keeper ->
-           let read = (Fleet_store.chat_queue_for ~keeper m.fleet).read in
+           let read = (Fleet_chat_stream.chat_queue_for ~keeper m.fleet).read in
            let reads =
              if needs_fetch ~force read && (force || not (Observed.is_loading read))
              then Cmd.Get_chat_queue { keeper } :: chat_status_requests ~queue_view:true ~keeper m
@@ -675,20 +675,20 @@ let fetches_for_overlay ~force (m : Model.t) =
 let cut_reply_reqs ~force ~keeper (m : Model.t) =
   List.filter_map
     (fun (_row_id, operation_id) ->
-      let slot = Fleet_store.cut_reply_for ~keeper ~operation_id m.fleet in
+      let slot = Fleet_transcript_view.cut_reply_for ~keeper ~operation_id m.fleet in
       if needs_fetch ~force slot then
         Option.map
           (fun from ->
             Cmd.Get_chat_operation_events { keeper; operation_id; from })
           (Cut_reply.pending_page slot)
       else None)
-    (Fleet_store.cut_reply_rows ~keeper m.fleet)
+    (Fleet_transcript_view.cut_reply_rows ~keeper m.fleet)
 
 let keeper_tab_fetches ~force ~name ~tab (m : Model.t) =
   match tab with
   | Nav.Keeper_chat ->
       let hist_needed =
-        match Fleet_store.String_map.find_opt name m.fleet.chat_histories with
+        match Fleet_state.String_map.find_opt name m.fleet.chat_histories with
         | None -> true
         | Some obs -> needs_fetch ~force obs
       in
@@ -1058,7 +1058,7 @@ let tools_roster_reads ~(before : Model.t) (m : Model.t) =
       | Tools_keeper_skills | Tools_quality_gate as view ->
         match Model.tools_surface_keeper m with
         | None -> []
-        | Some name when not (Fleet_store.roster_refresh_required before.fleet)
+        | Some name when not (Fleet_roster.roster_refresh_required before.fleet)
                          && Option.equal String.equal (Some name) (Model.tools_surface_keeper before) -> []
         | Some name ->
           if Runtime_store.equal_tools_subview view Tools_keeper_skills then
@@ -2087,7 +2087,7 @@ let hydrate_chat_tool_results ?(allow_next_page = false) ?keeper (m : Model.t) =
                   msgs
             | Chat_transcript.Section_stream sp ->
                 List.iter
-                  (fun (tc : Fleet_store.active_tool_call) ->
+                  (fun (tc : Fleet_state.active_tool_call) ->
                     push_eid tc.execution_id)
                   sp.buf.tools
             | Chat_transcript.Section_active_turn _

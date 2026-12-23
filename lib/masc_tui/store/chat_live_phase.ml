@@ -3,8 +3,8 @@ open Masc_tui_protocol
 open Masc_tui_ui
 
 let stream_reply_already_persisted (hist_msgs : Wire_fleet.chat_message list)
-    (buf : Fleet_store.chat_stream_buffer) =
-  let op_ids = Fleet_store.buffer_operation_ids buf in
+    (buf : Fleet_state.chat_stream_buffer) =
+  let op_ids = Fleet_state.buffer_operation_ids buf in
   let matches_any f row =
     match f row with
     | Some id -> List.exists (String.equal id) op_ids
@@ -128,7 +128,7 @@ let preview_short_activity (p : Wire_fleet.turn_preview) =
   | None -> (
       (* The open work names the turn when the server reports it. A failed
          attempt still says so, and an older server keeps the wording below. *)
-      match Fleet_store.open_work_of_preview p with
+      match Fleet_live_state.open_work_of_preview p with
       | Some work -> work.phrase
       | None -> (
           match p.activity with
@@ -168,7 +168,7 @@ let fresh_turn_state ~(model : Model.t) ~keeper =
 
 let live_turn_observed ~(model : Model.t) ~keeper (turn : Wire_fleet.active_turn) =
   let state =
-    if Fleet_store.String_set.mem keeper model.fleet.turns_pending_lifecycle then None
+    if Fleet_state.String_set.mem keeper model.fleet.turns_pending_lifecycle then None
     else
       match model.freshness.observer with
       | Health.Live _ when model.fleet.turns_background_refresh ->
@@ -187,7 +187,7 @@ let active_turn_for_progress ~(model : Model.t) ~keeper =
   | Some (Wire_fleet.Turn_active turn) -> Some turn
   | Some Wire_fleet.Turn_idle -> None
   | Some (Wire_fleet.Turn_unavailable _) | None ->
-      Fleet_store.active_turn_for ~keeper model.fleet
+      Fleet_state.active_turn_for ~keeper model.fleet
 
 let animation_frames_per_second = 8
 
@@ -211,7 +211,7 @@ let format_elapsed seconds =
      else Printf.sprintf "%dh %02dm" (seconds / 3600) (seconds mod 3600 / 60))
 
 let worked_badge ~(model : Model.t) ~keeper =
-  Fleet_store.String_map.find_opt keeper model.fleet.worked
+  Fleet_state.String_map.find_opt keeper model.fleet.worked
   |> Option.map (fun (_, elapsed_ms) ->
        ( Glyph.Check_mark, Theme.Status_ok,
          Say.concat ~sep:" · "
@@ -219,7 +219,7 @@ let worked_badge ~(model : Model.t) ~keeper =
              Say.make ~ko:"최근 성공" ~en:"Last success" ] ))
 
 let started_chat_wait_badge ~(model : Model.t) ~keeper =
-  match Fleet_store.String_map.find_opt keeper model.fleet.chat_streams with
+  match Fleet_state.String_map.find_opt keeper model.fleet.chat_streams with
   | Some stream when stream.active && stream.run_started ->
       Some (progress_glyph model, Theme.Status_ai,
             Say.make ~ko:"응답 대기" ~en:"Waiting for response")
@@ -237,7 +237,7 @@ let active_turn_duration ~(model : Model.t) (turn : Wire_fleet.active_turn) =
    when the wall clock cannot be read against it. *)
 let open_work_duration ~(model : Model.t) (turn : Wire_fleet.active_turn) =
   let wall = model.freshness.last_wall_unix in
-  match Option.bind turn.preview (fun p -> Fleet_store.open_work_of_preview p) with
+  match Option.bind turn.preview (fun p -> Fleet_live_state.open_work_of_preview p) with
   | None -> None
   | Some work -> (
       match work.since_unix with
@@ -306,7 +306,7 @@ let observed_turn_badges ~model ~keeper (turn : Wire_fleet.active_turn) =
   let label = observed_turn_label ~model ~live turn in
   let badges glyph tone detail compact = (glyph, tone, detail), (glyph, tone, compact) in
   let last_seen = Glyph.Live_idle, Theme.Status_historical, Say.make ~ko:"마지막 확인" ~en:"Last seen" in
-  if Fleet_store.is_turn_interrupting ~keeper
+  if Fleet_turn_interrupts.is_turn_interrupting ~keeper
        ~interrupt_token:turn.interrupt_token model.fleet
   then
     badges Glyph.Live_paused Theme.Status_attention
@@ -328,22 +328,22 @@ let observed_turn_badges ~model ~keeper (turn : Wire_fleet.active_turn) =
              color. A tool and an answer take the working color. *)
           let tone =
             match
-              Option.bind turn.preview (fun p -> Fleet_store.open_work_of_preview p)
+              Option.bind turn.preview (fun p -> Fleet_live_state.open_work_of_preview p)
             with
             | Some
                 { kind =
-                    ( Fleet_store.Open_prefill
-                    | Fleet_store.Open_reasoning
-                    | Fleet_store.Open_nothing_yet
-                    | Fleet_store.Open_nothing );
+                    ( Fleet_live_state.Open_prefill
+                    | Fleet_live_state.Open_reasoning
+                    | Fleet_live_state.Open_nothing_yet
+                    | Fleet_live_state.Open_nothing );
                   _
                 } ->
                 Theme.Status_ai
             | Some
                 { kind =
-                    ( Fleet_store.Open_tool_running
-                    | Fleet_store.Open_tool_called
-                    | Fleet_store.Open_answer );
+                    ( Fleet_live_state.Open_tool_running
+                    | Fleet_live_state.Open_tool_called
+                    | Fleet_live_state.Open_answer );
                   _
                 } ->
                 Theme.Status_active
@@ -409,7 +409,7 @@ let keeper_work_overview ~(model : Model.t) ~keeper =
   in
   let assignment =
     Option.map (fun (summary : Wire_fleet.keeper_summary) -> summary.current_task_id)
-      (Fleet_store.find_keeper ~name:keeper model.fleet)
+      (Fleet_state.find_keeper ~name:keeper model.fleet)
   in
   let start_task_label = Say.make ~ko:"시작 시 Task" ~en:"Task at start" in
   let observed_task =
@@ -491,7 +491,7 @@ let active_turn_detail_summary ~open_work_rendered (turn : Wire_fleet.active_tur
     match turn.preview with
     | Some p
       when open_work_rendered && Option.is_none p.preparation
-           && Option.is_some (Fleet_store.open_work_of_preview p) -> None
+           && Option.is_some (Fleet_live_state.open_work_of_preview p) -> None
     | Some p -> Some (
         match p.preparation with
         | Some { phase; state = Wire_fleet.Prep_active; _ } ->
@@ -512,7 +512,7 @@ let active_turn_detail_summary ~open_work_rendered (turn : Wire_fleet.active_tur
             let ph = preparation_phase_label phase in
             Say.make ~ko:(ph.ko ^ " 준비 중단") ~en:(ph.en ^ " prep halted")
         | None -> (
-            match Fleet_store.open_work_of_preview p with
+            match Fleet_live_state.open_work_of_preview p with
             | Some work -> work.phrase
             | None -> (
                 match p.activity with
@@ -571,7 +571,7 @@ let turn_running_badge_label ~(turn : Wire_fleet.active_turn) ~queued_count =
   else base
 
 let history_msgs_for_keeper ~(model : Model.t) ~keeper =
-  match Fleet_store.String_map.find_opt keeper model.fleet.chat_histories with
+  match Fleet_state.String_map.find_opt keeper model.fleet.chat_histories with
   | None -> []
   | Some obs -> (
       match Observed.to_option obs with
@@ -593,7 +593,7 @@ let has_persisted_user_for_op hist_msgs op_id ~body =
 
 let live_chat_phase ~(model : Model.t) ~keeper =
   let hist_msgs = history_msgs_for_keeper ~model ~keeper in
-  let buf_opt = Fleet_store.String_map.find_opt keeper model.fleet.chat_streams in
+  let buf_opt = Fleet_state.String_map.find_opt keeper model.fleet.chat_streams in
   let active_tx_opt = Drafts.active_tx_for_keeper ~keeper model.drafts in
   let queued_count = Drafts.queued_count_for_keeper ~keeper model.drafts in
   let active_turn_opt = active_turn_for_progress ~model ~keeper in
@@ -621,7 +621,7 @@ let live_chat_phase ~(model : Model.t) ~keeper =
   let observed_interrupting =
     Option.exists
       (fun (turn : Wire_fleet.active_turn) ->
-        Fleet_store.is_turn_interrupting ~keeper
+        Fleet_turn_interrupts.is_turn_interrupting ~keeper
           ~interrupt_token:turn.interrupt_token model.fleet)
       active_turn_opt
   in
@@ -629,13 +629,13 @@ let live_chat_phase ~(model : Model.t) ~keeper =
   else
     match buf_opt with
     | Some b when b.active -> (
-        match Fleet_store.current_tool b with
+        match Fleet_chat_stream.current_tool b with
         | Some { tool_state = Tool_pending; tool_name; _ } ->
             Phase_tool_running tool_name
         | Some { tool_state = Tool_result_pending _; tool_name; _ } ->
             Phase_tool_waiting tool_name
         | Some { tool_state = (Tool_settled | Tool_unfinished); _ } | None -> (
-            match Fleet_store.current_model_content b with
+            match Fleet_chat_stream.current_model_content b with
             | Some Wire_fleet.Content_text -> Phase_streaming
             | Some Wire_fleet.Content_thinking -> Phase_thinking
             | None when b.run_started -> Phase_awaiting_turn
@@ -740,13 +740,13 @@ let observed_chat_prefill ~model ~keeper (turn : Wire_fleet.active_turn) =
   && live_turn_observed ~model ~keeper turn
   && Option.exists
        (fun (preview : Wire_fleet.turn_preview) ->
-          match Fleet_store.open_work_of_preview preview with
-          | Some { kind = Fleet_store.Open_prefill; _ } -> true
+          match Fleet_live_state.open_work_of_preview preview with
+          | Some { kind = Fleet_live_state.Open_prefill; _ } -> true
           | Some
               { kind =
-                  ( Fleet_store.Open_tool_running | Fleet_store.Open_tool_called
-                  | Fleet_store.Open_reasoning | Fleet_store.Open_answer
-                  | Fleet_store.Open_nothing_yet | Fleet_store.Open_nothing );
+                  ( Fleet_live_state.Open_tool_running | Fleet_live_state.Open_tool_called
+                  | Fleet_live_state.Open_reasoning | Fleet_live_state.Open_answer
+                  | Fleet_live_state.Open_nothing_yet | Fleet_live_state.Open_nothing );
                 _
               }
           | None -> false)
@@ -757,7 +757,7 @@ let status_strip_phase ~model ~keeper =
   if equal_live_chat_phase phase Phase_awaiting_turn then
     match active_turn_for_progress ~model ~keeper with
     | Some turn
-      when not (Fleet_store.has_active_chat_stream ~keeper model.fleet)
+      when not (Fleet_turns.has_active_chat_stream ~keeper model.fleet)
            || observed_chat_prefill ~model ~keeper turn ->
         (* The chat stream can be waiting while the live Keeper owner reports
            provider prefill. Use that observation for the strip; the stream
@@ -819,8 +819,8 @@ let show_active_turn_summary ~(model : Model.t) ~keeper
     (turn : Wire_fleet.active_turn) =
   model.fleet.chat_turn_details_expanded
   || (match model.fleet.chat_origin_mode with
-      | Fleet_store.Display_origin_bare -> false
-      | Fleet_store.Display_origin_inline | Fleet_store.Display_origin_row -> true)
+      | Fleet_state.Display_origin_bare -> false
+      | Fleet_state.Display_origin_inline | Fleet_state.Display_origin_row -> true)
   || Option.exists
        (fun (preview : Wire_fleet.turn_preview) ->
          Wire_fleet.equal_turn_preview_activity preview.activity
@@ -855,9 +855,9 @@ let is_phase_interruptible = function
 
 let interrupt_target_pending ~(model : Model.t) ~keeper = function
   | `Turn_token interrupt_token ->
-      Fleet_store.is_turn_interrupting ~keeper ~interrupt_token model.fleet
+      Fleet_turn_interrupts.is_turn_interrupting ~keeper ~interrupt_token model.fleet
   | `Operation_id operation_id ->
-      Fleet_store.is_operation_interrupting ~keeper ~operation_id model.fleet
+      Fleet_turn_interrupts.is_operation_interrupting ~keeper ~operation_id model.fleet
       || Drafts.is_operation_interrupting ~keeper ~operation_id model.drafts
 
 let local_interrupt_target ~(model : Model.t) ~keeper
@@ -865,7 +865,7 @@ let local_interrupt_target ~(model : Model.t) ~keeper
   let operation ~request_id operation_id =
     Some (`Operation_id (Option.value operation_id ~default:request_id))
   in
-  match Fleet_store.String_map.find_opt keeper model.fleet.chat_streams with
+  match Fleet_state.String_map.find_opt keeper model.fleet.chat_streams with
   | Some buf when buf.active && not buf.from_observer ->
       operation ~request_id:buf.request_id buf.operation_id
   | Some _ | None -> (
@@ -901,13 +901,13 @@ let local_interrupt_target ~(model : Model.t) ~keeper
 
 let escape_interrupt_already_attempted ~(model : Model.t) ~keeper = function
   | `Turn_token interrupt_token ->
-      Fleet_store.is_esc_interrupt_attempted_turn ~keeper ~interrupt_token
+      Fleet_turn_interrupts.is_esc_interrupt_attempted_turn ~keeper ~interrupt_token
         model.fleet
   | `Operation_id operation_id ->
-      Fleet_store.is_esc_interrupt_attempted_op ~keeper ~operation_id model.fleet
+      Fleet_turn_interrupts.is_esc_interrupt_attempted_op ~keeper ~operation_id model.fleet
 
 let escape_interrupt_target ~(model : Model.t) ~keeper =
-  match Fleet_store.active_turn_for ~keeper model.fleet with
+  match Fleet_state.active_turn_for ~keeper model.fleet with
   | Some turn when not (Wire_fleet.equal_turn_lane turn.lane Wire_fleet.Lane_chat) ->
       None
   | active_turn -> (

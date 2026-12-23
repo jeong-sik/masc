@@ -449,7 +449,7 @@ let keeper_sandbox_status ~model:(m : Model.t) ~select name =
     | None ->
         Option.map
           (fun profile -> Infra_store.Declared { keeper = name; profile })
-          (Fleet_store.sandbox_profile_of ~keeper:name m.fleet)
+          (Fleet_roster.sandbox_profile_of ~keeper:name m.fleet)
   in
   match row with
   | None -> Glyph.to_utf8 Glyph.Missing_absent, Theme.Status_historical
@@ -493,7 +493,7 @@ let keeper_candle_milli ~(model : Model.t) name =
   match from_ledger with
   | Some _ as hit -> hit
   | None -> (
-      match Fleet_store.String_map.find_opt name model.fleet.candle_balances_milli with
+      match Fleet_state.String_map.find_opt name model.fleet.candle_balances_milli with
       | Some m -> Some m
       | None -> None)
 

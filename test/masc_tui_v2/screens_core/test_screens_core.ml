@@ -227,10 +227,10 @@ let populated_model ~cols ~rows ~lang =
     }
   in
   let fleet =
-    Fleet_store.empty
-    |> Fleet_store.apply_shell ~observed_at:Clock.Mono.zero shell
-    |> Fleet_store.apply_keepers ~observed_at:Clock.Mono.zero keepers
-    |> Fleet_store.apply_fleet_stream_event ~observed_at:Clock.Mono.zero
+    Fleet_state.empty
+    |> Fleet_roster.apply_shell ~observed_at:Clock.Mono.zero shell
+    |> Fleet_roster.apply_keepers ~observed_at:Clock.Mono.zero keepers
+    |> Fleet_turns.apply_fleet_stream_event ~observed_at:Clock.Mono.zero
          (Wire_fleet.Fleet_snapshot
             {
               schema = 1;
@@ -239,9 +239,9 @@ let populated_model ~cols ~rows ~lang =
               reading = fleet_reading;
               degraded = None;
             })
-    |> Fleet_store.apply_chat_history ~observed_at:Clock.Mono.zero
+    |> Fleet_chat_stream.apply_chat_history ~observed_at:Clock.Mono.zero
          ~keeper:"e-masc-the-leader" chat_page
-    |> Fleet_store.select_keeper "e-masc-the-leader"
+    |> Fleet_roster.select_keeper "e-masc-the-leader"
   in
   let goals : Wire_goals.goal list =
     [
@@ -1554,7 +1554,7 @@ let test_pulse_selection_scroll_and_velocity_units () =
     {
       base with
       nav = { base.nav with pane_index = 1 };
-      fleet = Fleet_store.select_keeper "wkbl-growth" base.fleet;
+      fleet = Fleet_roster.select_keeper "wkbl-growth" base.fleet;
     }
   in
   let g_wkbl, _ = render_full ~model:m_wkbl ~cols:140 ~rows:40 in
@@ -1598,8 +1598,8 @@ let test_pulse_selection_scroll_and_velocity_units () =
   let m_scroll =
     let fleet =
       base.fleet
-      |> Fleet_store.apply_keepers ~observed_at:Clock.Mono.zero many_keepers
-      |> Fleet_store.select_keeper "keeper-c08"
+      |> Fleet_roster.apply_keepers ~observed_at:Clock.Mono.zero many_keepers
+      |> Fleet_roster.select_keeper "keeper-c08"
     in
     let work =
       base.work
@@ -1691,8 +1691,8 @@ let test_v25_pulse_4kpi_hero_and_5_companies () =
   in
   let fleet =
     base.fleet
-    |> Fleet_store.apply_keepers ~observed_at:Clock.Mono.zero five_co_keepers
-    |> Fleet_store.select_keeper "wkbl-growth"
+    |> Fleet_roster.apply_keepers ~observed_at:Clock.Mono.zero five_co_keepers
+    |> Fleet_roster.select_keeper "wkbl-growth"
   in
   let m = { base with fleet } in
   let g, _ = render_full ~model:m ~cols:140 ~rows:40 in
@@ -1986,9 +1986,9 @@ let test_p1_pulse_collapsed_company_highlight_and_scroll () =
   let m0 = Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:40 ~lang:Say.Lang_en () in
   let fleet =
     m0.fleet
-    |> Fleet_store.apply_keepers ~observed_at:Clock.Mono.zero ks
-    |> Fleet_store.toggle_company_collapsed "org-beta"
-    |> Fleet_store.move_company_selection ~viewport_rows:10 ~delta:1
+    |> Fleet_roster.apply_keepers ~observed_at:Clock.Mono.zero ks
+    |> Fleet_roster.toggle_company_collapsed "org-beta"
+    |> Fleet_roster.move_company_selection ~viewport_rows:10 ~delta:1
   in
   let m = { m0 with fleet; nav = { m0.nav with workspace = Nav.Pulse } } in
   let g, _ = render_full ~model:m ~cols:140 ~rows:40 in

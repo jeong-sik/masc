@@ -152,10 +152,10 @@ let key_special key : Keymap.Input.key_event =
 let model_in_keeper_memory_dive ~keeper =
   let m0 = Model.initial ~cols:140 ~rows:40 ~lang:Say.Lang_ko ~wall_unix:1_700_000_500.0 () in
   let fleet =
-    Fleet_store.empty
-    |> Fleet_store.apply_keepers ~observed_at:now0
+    Fleet_state.empty
+    |> Fleet_roster.apply_keepers ~observed_at:now0
          [ sample_keeper keeper; sample_keeper "beta" ]
-    |> Fleet_store.select_keeper keeper
+    |> Fleet_roster.select_keeper keeper
   in
   let knowledge =
     Knowledge_store.empty
@@ -1179,11 +1179,11 @@ let test_visibility_enter_refresh_and_resize () =
       ~wall_unix:1_700_000_500.0 ()
   in
   let fleet =
-    Fleet_store.empty
-    |> Fleet_store.apply_keepers ~observed_at:now0
+    Fleet_state.empty
+    |> Fleet_roster.apply_keepers ~observed_at:now0
          [ sample_keeper "alpha"; sample_keeper "beta" ]
-    |> Fleet_store.select_keeper "alpha"
-    |> Fleet_store.set_keeper_dive_tab Nav.Keeper_memory
+    |> Fleet_roster.select_keeper "alpha"
+    |> Fleet_roster.set_keeper_dive_tab Nav.Keeper_memory
   in
   let knowledge =
     Knowledge_store.empty
@@ -1225,7 +1225,7 @@ let test_visibility_enter_refresh_and_resize () =
   let m_hidden =
     {
       m_kp_open with
-      fleet = Fleet_store.set_keeper_dive_tab Nav.Keeper_chat m_kp_open.fleet;
+      fleet = Fleet_roster.set_keeper_dive_tab Nav.Keeper_chat m_kp_open.fleet;
     }
   in
   check bool "non-Memory tab hides active_memory_keeper" true

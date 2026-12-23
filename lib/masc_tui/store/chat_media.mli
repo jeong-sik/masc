@@ -9,7 +9,7 @@ val retained_image_height : model:Model.t -> keeper:string -> width:int -> int
 val document_embeds_for_message :
   lang:Say.lang ->
   height:int ->
-  document_pages:int Fleet_store.String_map.t ->
+  document_pages:int Fleet_state.String_map.t ->
   content:string ->
   Wire_fleet.retained_image list ->
   Markdown.embed list * Wire_fleet.retained_image list
@@ -24,7 +24,7 @@ val retained_image_rows :
   lang:Say.lang ->
   width:int ->
   height:int ->
-  ?document_pages:int Fleet_store.String_map.t ->
+  ?document_pages:int Fleet_state.String_map.t ->
   Wire_fleet.retained_image list ->
   Markdown.rendered_line list
 

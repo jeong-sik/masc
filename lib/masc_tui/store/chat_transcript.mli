@@ -16,7 +16,7 @@ val markdown_body_lines :
     rail and prefix width subtraction used by [Keeper_dive]. *)
 
 type stream_projection = {
-  buf : Fleet_store.chat_stream_buffer;
+  buf : Fleet_state.chat_stream_buffer;
   show_runtime_meta : string option;
   show_retry : string option;
   show_checkpoint : string option;

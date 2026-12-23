@@ -663,8 +663,8 @@ let memory_tab ?(auth_session = Rbac.admin_session) () =
   { base with
     fleet =
       base.fleet
-      |> Fleet_store.select_keeper keeper
-      |> Fleet_store.set_keeper_dive_tab Nav.Keeper_memory
+      |> Fleet_roster.select_keeper keeper
+      |> Fleet_roster.set_keeper_dive_tab Nav.Keeper_memory
   ; nav =
       { base.nav with
         workspace = Nav.Keepers
@@ -763,7 +763,7 @@ let test_entering_the_tab_reads_no_personal_rows () =
   let base = memory_tab () in
   let before =
     { base with
-      fleet = Fleet_store.set_keeper_dive_tab Nav.Keeper_trace base.fleet
+      fleet = Fleet_roster.set_keeper_dive_tab Nav.Keeper_trace base.fleet
     }
   in
   let m, cmds = press before (Keymap.Input.Char "]") in
@@ -790,7 +790,7 @@ let test_leaving_the_tab_or_keeper_drops_the_rows () =
   let loaded_m = fst (reply m (rows_reply ~generation (snapshot [ "mem-a" ]))) in
   let moved =
     { loaded_m with
-      fleet = Fleet_store.select_keeper "beta" loaded_m.fleet
+      fleet = Fleet_roster.select_keeper "beta" loaded_m.fleet
     }
   in
   let moved, _ = reply moved (rows_reply ~generation (snapshot [])) in

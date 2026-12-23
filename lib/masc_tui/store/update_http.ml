@@ -81,7 +81,7 @@ let handle_ma_own_keeper_forbidden ~now ~source ~context ~toast err
 
 let confirm_pending_txs_from_history ~now ~keeper
     (page : Wire_fleet.chat_history_page) drafts =
-  let open Fleet_store in
+  let open Fleet_state in
   let inputs, terminals =
     List.fold_left
       (fun (inputs, terminals) (row : Wire_fleet.chat_message) ->
@@ -115,13 +115,13 @@ let release_keeper_interrupt ~now ~keeper ~target (m : Model.t) =
   | `Turn_token interrupt_token ->
       {
         m with
-        fleet = Fleet_store.clear_turn_interrupting ~keeper ~interrupt_token m.fleet;
+        fleet = Fleet_turn_interrupts.clear_turn_interrupting ~keeper ~interrupt_token m.fleet;
       }
   | `Operation_id operation_id ->
       {
         m with
         fleet =
-          Fleet_store.set_operation_interrupting ~keeper ~operation_id
+          Fleet_turn_interrupts.set_operation_interrupting ~keeper ~operation_id
             ~interrupting:false m.fleet;
         drafts =
           Drafts.set_operation_interrupting ~now ~keeper ~operation_id
@@ -351,11 +351,11 @@ let apply_http_reply ~now (m : Model.t) reply =
   in
   let expected_keeper_observer = match m.server_identity.observer_instance_id with
     | Some _ as owner -> owner
-    | None -> Fleet_store.roster_observer_instance_id m.fleet
+    | None -> Fleet_roster.roster_observer_instance_id m.fleet
   in
-  let roster_updated (fleet : Fleet_store.t) =
+  let roster_updated (fleet : Fleet_state.t) =
     let runtime =
-      Runtime_store.sync_keeper_companies (Fleet_store.keepers_list fleet) m.runtime
+      Runtime_store.sync_keeper_companies (Fleet_state.keepers_list fleet) m.runtime
     in
     let drafts =
       match m.drafts.active_keeper, fleet.selected_keeper with
@@ -383,7 +383,7 @@ let apply_http_reply ~now (m : Model.t) reply =
     (* A roster change can mean a finished turn, which leaves the Context
        tab's turn records stale; the drawer opens over any view. *)
     let cmds =
-      if Fleet_store.roster_refresh_required fleet then
+      if Fleet_roster.roster_refresh_required fleet then
         [Cmd.Http_get { epoch = next.epoch; req = Cmd.Get_keepers_roster }]
       else if
         Nav.equal_workspace next.nav.workspace Nav.Keepers
@@ -1466,14 +1466,14 @@ let apply_http_reply ~now (m : Model.t) reply =
         match shell.generated_at_unix with
         | Some ts when ts > m.freshness.last_wall_unix ->
             ( { m.freshness with last_wall_unix = ts }
-            , Fleet_store.set_wall_unix ts m.fleet )
+            , Fleet_roster.set_wall_unix ts m.fleet )
         | Some _ | None -> (m.freshness, m.fleet)
       in
       let m1 =
         {
           m with
           freshness;
-          fleet = Fleet_store.apply_shell ~observed_at:now shell fleet0;
+          fleet = Fleet_roster.apply_shell ~observed_at:now shell fleet0;
         }
         |> Model.sync_effective_scorecard ~now
       in
@@ -1482,25 +1482,25 @@ let apply_http_reply ~now (m : Model.t) reply =
       read_err_reply
         ~fail:
           (fun { settle_failed_read } ->
-            (on_fleet (fun (x : Fleet_store.t) ->
+            (on_fleet (fun (x : Fleet_state.t) ->
                { x with shell = settle_failed_read x.shell })))
         ~source:Health.Source_client_http ~ko:"대시보드 셸 조회"
         ~en:"Dashboard shell fetch" err
   | Msg.Reply_keepers_roster { started_at; _ }
-      when not (Fleet_store.current_roster_read ~started_at m.fleet) -> (m, [])
+      when not (Fleet_roster.current_roster_read ~started_at m.fleet) -> (m, [])
   | Msg.Reply_keepers_roster { started_at; result = Ok (roster, extras, observer_instance_id) } ->
       (match expected_keeper_observer, observer_instance_id with
        | Some previous, Some observed when not (String.equal previous observed) ->
            handle_workspace_mismatch ~now ~expected:expected_keeper_observer ~observed:observer_instance_id
              ~message:"Keeper roster workspace changed" m
        | None, (Some _ | None) | Some _, (Some _ | None) ->
-           let replace_turns = Fleet_store.turns_owner_changed ~observer_instance_id m.fleet in
+           let replace_turns = Fleet_turns.turns_owner_changed ~observer_instance_id m.fleet in
            let fleet =
-             if replace_turns then Fleet_store.clear_turns_scope ~since:now m.fleet
+             if replace_turns then Fleet_turns.clear_turns_scope ~since:now m.fleet
              else m.fleet
            in
            let next, cmds = roster_updated
-             (Fleet_store.observe_roster ~observer_instance_id ~started_at
+             (Fleet_roster.observe_roster ~observer_instance_id ~started_at
                 ~observed_at:now roster extras fleet) in
            if replace_turns then
              next, Cmd.Http_get { epoch = next.epoch; req = Cmd.Get_keeper_turns } :: cmds
@@ -1509,29 +1509,29 @@ let apply_http_reply ~now (m : Model.t) reply =
       read_err_reply
         ~fail:
           (fun { settle_failed_read } ->
-            (on_fleet (fun (x : Fleet_store.t) ->
+            (on_fleet (fun (x : Fleet_state.t) ->
                { x with keepers = settle_failed_read x.keepers })))
         ~source:Health.Source_client_http ~ko:"키퍼 목록 조회"
         ~en:"Keepers roster fetch" err
   | Msg.Reply_keeper_row { observer_instance_id; _ }
       when not (Option.equal String.equal (Some observer_instance_id)
-                  (Fleet_store.roster_observer_instance_id m.fleet))
+                  (Fleet_roster.roster_observer_instance_id m.fleet))
            || Option.exists (fun current -> not (String.equal observer_instance_id current))
                 m.server_identity.observer_instance_id -> (m, [])
   | Msg.Reply_keeper_row { keeper; started_at; _ }
-      when not (Fleet_store.current_keeper_row_read ~keeper ~started_at m.fleet) -> (m, [])
+      when not (Fleet_roster.current_keeper_row_read ~keeper ~started_at m.fleet) -> (m, [])
   | Msg.Reply_keeper_row { keeper; started_at; result = Ok row; _ } ->
-      roster_updated (Fleet_store.observe_keeper_row ~keeper ~started_at row m.fleet)
+      roster_updated (Fleet_roster.observe_keeper_row ~keeper ~started_at row m.fleet)
   | Msg.Reply_keeper_row { started_at; result = Error err; _ } ->
       let next, cmds = err_reply
-        ~fail:(on_fleet (Fleet_store.require_roster_read ~since:started_at))
+        ~fail:(on_fleet (Fleet_roster.require_roster_read ~since:started_at))
         ~source:Health.Source_client_http ~ko:"키퍼 행 조회" ~en:"Keeper row fetch" err in
       (match err with
        | Msg.Workspace_mismatch _ -> (next, cmds)
        | Msg.Http_error _ | Msg.Decode_error _ | Msg.Transport _ ->
            (next, Cmd.Http_get { epoch = next.epoch; req = Cmd.Get_keepers_roster } :: cmds))
   | Msg.Reply_keeper_turns { started_at; _ }
-      when not (Fleet_store.current_turns_scope ~started_at m.fleet) -> (m, [])
+      when not (Fleet_turns.current_turns_scope ~started_at m.fleet) -> (m, [])
   | Msg.Reply_keeper_turns { result = Ok (rows, observer_instance_id); _ } ->
       let expected =
         match expected_keeper_observer with
@@ -1546,12 +1546,12 @@ let apply_http_reply ~now (m : Model.t) reply =
            (* The Owner slot may be idle while this client's operation still has
               unread chunks. Its stream and journal settle the exact request. *)
            continue_turn_refresh
-             ({ m with fleet = Fleet_store.apply_turns ?observer_instance_id ~observed_at:now rows m.fleet }, []))
+             ({ m with fleet = Fleet_turns.apply_turns ?observer_instance_id ~observed_at:now rows m.fleet }, []))
   | Msg.Reply_keeper_turns { result = Error err; _ } ->
       read_err_reply
         ~fail:
           (fun { settle_failed_read } ->
-            (on_fleet (fun (x : Fleet_store.t) ->
+            (on_fleet (fun (x : Fleet_state.t) ->
                { x with
                  turns = settle_failed_read x.turns;
                  turns_background_refresh = false;
@@ -1564,10 +1564,10 @@ let apply_http_reply ~now (m : Model.t) reply =
       ( {
           m with
           fleet =
-            Fleet_store.set_turn_records ~keeper
+            Fleet_transcript_view.set_turn_records ~keeper
               (Observed.settle
                  (Observed.answer ~observed_at:now records)
-                 (Fleet_store.turn_records_for ~keeper m.fleet))
+                 (Fleet_transcript_view.turn_records_for ~keeper m.fleet))
               m.fleet;
         }
       , [] )
@@ -1575,14 +1575,14 @@ let apply_http_reply ~now (m : Model.t) reply =
       read_err_reply
         ~fail:
           (fun { settle_failed_read } ->
-            (on_fleet (fun (x : Fleet_store.t) ->
-               Fleet_store.set_turn_records ~keeper
-                 (settle_failed_read (Fleet_store.turn_records_for ~keeper x))
+            (on_fleet (fun (x : Fleet_state.t) ->
+               Fleet_transcript_view.set_turn_records ~keeper
+                 (settle_failed_read (Fleet_transcript_view.turn_records_for ~keeper x))
                  x)))
         ~source:(Health.Source_keeper keeper) ~ko:"턴 기록 조회"
         ~en:"Turn records fetch" err
   | Msg.Reply_chat_queue { keeper; requested_at; operations; running_batch; result } ->
-      let prior = Fleet_store.chat_queue_for ~keeper m.fleet in
+      let prior = Fleet_chat_stream.chat_queue_for ~keeper m.fleet in
       let previous = match prior.read with
         | Observed.Loading { since_ns; _ } -> Some since_ns
         | Observed.Value { observed_at; _ } -> Some observed_at
@@ -1592,7 +1592,7 @@ let apply_http_reply ~now (m : Model.t) reply =
       then (m, [])
       else
         let store ~operations ~running_batch read drafts =
-          { m with drafts; fleet = Fleet_store.set_chat_queue ~keeper { operations; running_batch; read } m.fleet }
+          { m with drafts; fleet = Fleet_chat_stream.set_chat_queue ~keeper { operations; running_batch; read } m.fleet }
         in
         let store_received read =
           (* A later inventory can positively identify a submission whose exact
@@ -1602,10 +1602,10 @@ let apply_http_reply ~now (m : Model.t) reply =
             | [] -> m.drafts
             | _ :: _ ->
                 let recorded = List.fold_left (fun ids (operation : Wire_fleet.chat_operation) ->
-                  Fleet_store.String_set.add (Keeper_chat_operation.Operation_id.to_string operation.id) ids)
-                  Fleet_store.String_set.empty operations in
+                  Fleet_state.String_set.add (Keeper_chat_operation.Operation_id.to_string operation.id) ids)
+                  Fleet_state.String_set.empty operations in
                 Drafts.recover_queued_operations ~now ~requested_at ~keeper
-                  ~is_queued:(fun id -> Fleet_store.String_set.mem id recorded) m.drafts in
+                  ~is_queued:(fun id -> Fleet_state.String_set.mem id recorded) m.drafts in
           store ~operations ~running_batch read drafts in
         (match result with
          | None ->
@@ -1616,7 +1616,7 @@ let apply_http_reply ~now (m : Model.t) reply =
                Observed.read ~epoch:m.epoch ~since_ns:requested_at
                  ~deadline_ns:next_page.deadline_ns
              in
-             (store_received (Observed.extend read (Fleet_store.queue_read_slot prior)), [])
+             (store_received (Observed.extend read (Fleet_chat_stream.queue_read_slot prior)), [])
          | Some (Ok ()) ->
              ( store_received (Observed.settle (Observed.answer ~observed_at:requested_at ()) prior.read),
                [] )
@@ -1626,7 +1626,7 @@ let apply_http_reply ~now (m : Model.t) reply =
                  (Observed.answer_failed
                     (Msg.read_failure ~request:(Say.make ~ko:"채팅 대기열 조회" ~en:"Chat queue fetch")
                        ~at:requested_at err))
-                 (Fleet_store.queue_read_slot prior)
+                 (Fleet_chat_stream.queue_read_slot prior)
              in
              let next =
                match err with
@@ -1676,7 +1676,7 @@ let apply_http_reply ~now (m : Model.t) reply =
         ~context:(Say.make ~ko:"대화 요청 상태 조회" ~en:"Chat operation read") err m
   | Msg.Reply_chat_history { keeper; result = Ok page } ->
       let fleet =
-        Fleet_store.apply_chat_history ~observed_at:now ~keeper page m.fleet
+        Fleet_chat_stream.apply_chat_history ~observed_at:now ~keeper page m.fleet
       in
       let drafts =
         confirm_pending_txs_from_history ~now ~keeper page m.drafts
@@ -1692,11 +1692,11 @@ let apply_http_reply ~now (m : Model.t) reply =
   | Msg.Reply_chat_history { keeper; result = Error err } ->
       let request = Say.make ~ko:"대화 이력 조회" ~en:"Chat history fetch" in
       let failure = Msg.read_failure ~request ~at:now err in
-      let fleet = Fleet_store.mark_chat_history_failed ~keeper ~failure m.fleet in
+      let fleet = Fleet_transcript_view.mark_chat_history_failed ~keeper ~failure m.fleet in
       record_http_incident ~now ~source:(Health.Source_keeper keeper)
         ~context:request err { m with fleet }
   | Msg.Reply_chat_operation_events { keeper; operation_id; from; result } -> (
-      let slot = Fleet_store.cut_reply_for ~keeper ~operation_id m.fleet in
+      let slot = Fleet_transcript_view.cut_reply_for ~keeper ~operation_id m.fleet in
       (* A page counts only as the answer to the page the slot waits for. A
          second request for the same page, sent before the first answered,
          must not append its text again. *)
@@ -1707,7 +1707,7 @@ let apply_http_reply ~now (m : Model.t) reply =
       in
       let set_slot obs (m : Model.t) =
         if answers_slot then
-          on_fleet (Fleet_store.set_cut_reply ~keeper ~operation_id obs) m
+          on_fleet (Fleet_transcript_view.set_cut_reply ~keeper ~operation_id obs) m
         else m
       in
       match result with
@@ -2397,14 +2397,14 @@ let apply_http_reply ~now (m : Model.t) reply =
   | Msg.Reply_keeper_operator_note_saved { keeper; modal_submission_id; result } ->
       apply_operator_note_save ~now ~keeper ~modal_submission_id result m
   | Msg.Reply_keeper_run_next { keeper; result; _ } ->
-      let queue = Fleet_store.chat_queue_for ~keeper m.fleet in
+      let queue = Fleet_chat_stream.chat_queue_for ~keeper m.fleet in
       let refresh_req = Cmd.Get_chat_queue { keeper } in
       let read =
         Observed.supersede (Cmd.read_of_get ~epoch:m.epoch ~now refresh_req)
-          (Fleet_store.queue_read_slot queue)
+          (Fleet_chat_stream.queue_read_slot queue)
       in
       let queue = { queue with read } in
-      let fleet = Fleet_store.set_chat_queue ~keeper queue m.fleet in
+      let fleet = Fleet_chat_stream.set_chat_queue ~keeper queue m.fleet in
       let refresh = Cmd.Http_get { epoch = m.epoch; req = refresh_req } in
       let next = { m with fleet } in
       (match result with

@@ -206,7 +206,7 @@ let make_rich_model ~lang ~cols ~rows =
       runtime_id = "glm-5-3";
     }
   in
-  let fleet = Fleet_store.apply_keepers ~observed_at:now_mono [ keeper_a; keeper_b ] m0.fleet in
+  let fleet = Fleet_roster.apply_keepers ~observed_at:now_mono [ keeper_a; keeper_b ] m0.fleet in
   let done_task_1 : Wire_tasks.task =
     {
       id = "task-1";
@@ -2087,7 +2087,7 @@ let test_p1_7_fleet_health_counts_ssot () =
         mk_k ~name:(Printf.sprintf "off-%d" i) ~health:Wire_fleet.Keeper_offline
           ~keepalive_running:false ())
   in
-  let hc = Fleet_store.fleet_health_counts keepers in
+  let hc = Fleet_roster.fleet_health_counts keepers in
   Alcotest.(check int) "total = 32" 32 hc.total;
   Alcotest.(check int) "active = 11" 11 hc.active;
   Alcotest.(check int) "working = 3" 3 hc.working;
@@ -2103,7 +2103,7 @@ let test_p1_7_fleet_health_counts_ssot () =
   let k_off = mk_k ~name:"stopped-k" ~health:Wire_fleet.Keeper_offline ~keepalive_running:false () in
   let k_fail = mk_k ~name:"broken-k" ~health:Wire_fleet.Keeper_failing () in
   Alcotest.(check bool) "Keeper_offline maps to Health.Idle (not Down)" true
-    (match Fleet_store.keeper_live_state k_off with
+    (match Fleet_live_state.keeper_live_state k_off with
     | Health.Idle -> true
     | Health.Healthy
     | Health.Working _
@@ -2112,7 +2112,7 @@ let test_p1_7_fleet_health_counts_ssot () =
     | Health.Down _ ->
         false);
   Alcotest.(check bool) "Keeper_failing maps to Health.Down" true
-    (match Fleet_store.keeper_live_state k_fail with
+    (match Fleet_live_state.keeper_live_state k_fail with
     | Health.Down _ -> true
     | Health.Healthy
     | Health.Working _
@@ -2150,9 +2150,9 @@ let test_p1_5_infra_sandboxes_404_fallback_honesty () =
     List.map (fun (k : Wire_fleet.keeper_summary) -> (k.name, Wire_fleet.Profile_microvm))
       keepers
   in
-  let fleet = Fleet_store.apply_keepers ~observed_at:now_mono keepers Fleet_store.empty in
+  let fleet = Fleet_roster.apply_keepers ~observed_at:now_mono keepers Fleet_state.empty in
   let fleet =
-    { fleet with sandbox_profiles = Fleet_store.String_map.of_list profiles }
+    { fleet with sandbox_profiles = Fleet_state.String_map.of_list profiles }
   in
   let infra = Infra_store.apply_missing_sandbox_route ~fleet Infra_store.empty in
   let view = Infra_store.sandbox_view ~fleet infra in
@@ -2188,7 +2188,7 @@ let test_p0_1_p0_2_runtime_spend_provenance_mtd_and_dual_usd () =
           active_turn = None;
         })
   in
-  let fleet = Fleet_store.apply_keepers ~observed_at:now_mono active_keepers m0.fleet in
+  let fleet = Fleet_roster.apply_keepers ~observed_at:now_mono active_keepers m0.fleet in
   let keeper_costs : Wire_runtime.keeper_costs_window =
     {
       generated_at_unix = now_unix;

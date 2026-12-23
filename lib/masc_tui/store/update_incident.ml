@@ -6,8 +6,8 @@ let handle_workspace_mismatch ~now ~expected ~observed ~message (m : Model.t) =
       m with
       server_starting = None;
       infra = Infra_store.clear_sandbox_observations m.infra;
-      fleet = Fleet_store.clear_turns_scope ~since:now
-        { m.fleet with sandbox_profiles = Fleet_store.String_map.empty };
+      fleet = Fleet_turns.clear_turns_scope ~since:now
+        { m.fleet with sandbox_profiles = Fleet_state.String_map.empty };
     }
   in
   let exp_s = match expected with Some s -> s | None -> "?" in

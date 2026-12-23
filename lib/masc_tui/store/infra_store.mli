@@ -216,11 +216,11 @@ val apply_sandboxes :
 val discard_sandbox_inventory : t -> t
 (** Keep independent named reads, preserving invalidation of measurements
     already superseded or marked stale by the departing inventory. *)
-val apply_missing_sandbox_route : fleet:Fleet_store.t -> t -> t
+val apply_missing_sandbox_route : fleet:Fleet_state.t -> t -> t
 (** HTTP 404 on the fleet route permits a view of declared profiles. It
     carries neither measurements nor a timestamp for an inventory. *)
 val sync_sandbox_roster :
-  previous:Fleet_store.t -> fleet:Fleet_store.t -> t -> t * bool
+  previous:Fleet_state.t -> fleet:Fleet_state.t -> t -> t * bool
 (** Recheck a changed declaration on a server with no fleet route. The
     flag indicates a new selection or profile for the visible detail. *)
 val keeper_sandbox_for :
@@ -323,12 +323,12 @@ val sandbox_row_keeper : sandbox_row -> string
 val observed_sandbox_row : keeper:string -> t -> sandbox_row option
 (** Current or retained measurement for one name. Roster declarations are
     separate and cannot turn a previous probe into a current one. *)
-val sandbox_view : fleet:Fleet_store.t -> t -> sandbox_view
+val sandbox_view : fleet:Fleet_state.t -> t -> sandbox_view
 (** One projection supplies the visible rows and selection to both the renderer
     and the actions. An unlisted explicit target has no selected row. *)
 val filtered_repositories : t -> Wire_infra.repository list
-val selected_sandbox_keeper : fleet:Fleet_store.t -> t -> string option
-val select_sandbox_by_keeper : fleet:Fleet_store.t -> string -> t -> t
+val selected_sandbox_keeper : fleet:Fleet_state.t -> t -> string option
+val select_sandbox_by_keeper : fleet:Fleet_state.t -> string -> t -> t
 val selected_repository : t -> Wire_infra.repository option
 
 val selected_repo_activity :
@@ -359,7 +359,7 @@ val sandbox_inspector_event_count : keeper:string -> t -> int
     tail pane for [keeper]. *)
 
 val move_selection :
-  fleet:Fleet_store.t ->
+  fleet:Fleet_state.t ->
   ?pane_index:int ->
   ?viewport_rows:int ->
   ?max_detail_scroll:int ->

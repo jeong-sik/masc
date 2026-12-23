@@ -4522,8 +4522,8 @@ let test_p2_voice_runner_ffmpeg_and_mouse_capture () =
       m_norm with
       fleet =
         m_norm.fleet
-        |> Masc_tui_store.Fleet_store.select_keeper "alpha"
-        |> Masc_tui_store.Fleet_store.set_keeper_dive_tab
+        |> Masc_tui_store.Fleet_roster.select_keeper "alpha"
+        |> Masc_tui_store.Fleet_roster.set_keeper_dive_tab
              Masc_tui_core.Nav.Keeper_chat;
       nav =
         {

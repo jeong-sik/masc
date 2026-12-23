@@ -749,9 +749,9 @@ let make_populated_model ~cols ~rows ~lang =
   let m0 = Model.initial ~auth_session:Rbac.admin_session ~cols ~rows ~lang () in
   let fleet =
     m0.fleet
-    |> Fleet_store.apply_keepers ~observed_at:now_mono sample_keepers
-    |> Fleet_store.select_keeper "e-masc-the-leader"
-    |> Fleet_store.apply_chat_history ~observed_at:now_mono
+    |> Fleet_roster.apply_keepers ~observed_at:now_mono sample_keepers
+    |> Fleet_roster.select_keeper "e-masc-the-leader"
+    |> Fleet_chat_stream.apply_chat_history ~observed_at:now_mono
          ~keeper:"e-masc-the-leader"
          {
            messages =
@@ -829,14 +829,14 @@ let make_populated_model ~cols ~rows ~lang =
            has_more = false;
            next_cursor = None;
          }
-    |> Fleet_store.start_chat_stream ~keeper:"e-masc-the-leader"
+    |> Fleet_chat_stream.start_chat_stream ~keeper:"e-masc-the-leader"
          ~request_id:"req-live-1"
-    |> Fleet_store.apply_chat_stream_chunk ~keeper:"e-masc-the-leader"
+    |> Fleet_chat_stream.apply_chat_stream_chunk ~keeper:"e-masc-the-leader"
          ~request_id:"req-live-1"
          (Wire_fleet.Chunk_thinking_delta
             { operation_id = Some "op-1"; delta = "Checking head commit and approvals...";
               owner = { Wire_chat_journal.content_generation = 0; stream_scope = 0 } })
-    |> Fleet_store.apply_chat_stream_chunk ~keeper:"e-masc-the-leader"
+    |> Fleet_chat_stream.apply_chat_stream_chunk ~keeper:"e-masc-the-leader"
          ~request_id:"req-live-1"
          (Wire_fleet.Chunk_tool_start
             {
@@ -847,7 +847,7 @@ let make_populated_model ~cols ~rows ~lang =
               tool_name = "gh_pr_view";
               args_preview = Some "#54340";
             })
-    |> Fleet_store.apply_chat_stream_chunk ~keeper:"e-masc-the-leader"
+    |> Fleet_chat_stream.apply_chat_stream_chunk ~keeper:"e-masc-the-leader"
          ~request_id:"req-live-1"
          (Wire_fleet.Chunk_tool_end
             {
@@ -858,7 +858,7 @@ let make_populated_model ~cols ~rows ~lang =
               ok = Some true;
               output_preview = Some "state=OPEN reviewDecision=APPROVED";
             })
-    |> Fleet_store.apply_chat_stream_chunk ~keeper:"e-masc-the-leader"
+    |> Fleet_chat_stream.apply_chat_stream_chunk ~keeper:"e-masc-the-leader"
          ~request_id:"req-live-1"
          (Wire_fleet.Chunk_text_delta
             {
@@ -868,7 +868,7 @@ let make_populated_model ~cols ~rows ~lang =
             })
   in
   let fleet =
-    Fleet_store.apply_shell ~observed_at:now_mono
+    Fleet_roster.apply_shell ~observed_at:now_mono
       {
         generated_at_unix = Some now_unix;
         project = Some "masc";
@@ -1250,7 +1250,7 @@ let test_p1_chat_dedup_untyped_tool () =
   let done_reply = "Final persisted answer #9001" in
   let fleet =
     m0.fleet
-    |> Fleet_store.apply_chat_history ~observed_at:now_mono
+    |> Fleet_chat_stream.apply_chat_history ~observed_at:now_mono
          ~keeper:"e-masc-the-leader"
          {
            messages =
@@ -1310,8 +1310,8 @@ let test_p1_chat_dedup_untyped_tool () =
            has_more = false;
            next_cursor = None;
          }
-    |> Fleet_store.start_chat_stream ~keeper:"e-masc-the-leader" ~request_id:"req-done"
-    |> Fleet_store.apply_chat_stream_chunk ~keeper:"e-masc-the-leader"
+    |> Fleet_chat_stream.start_chat_stream ~keeper:"e-masc-the-leader" ~request_id:"req-done"
+    |> Fleet_chat_stream.apply_chat_stream_chunk ~keeper:"e-masc-the-leader"
          ~request_id:"req-done"
          (Wire_fleet.Chunk_turn_done
             {
@@ -1549,7 +1549,7 @@ let test_p2_zero_candle_filter_isolation () =
     {
       m0 with
       (* Also apply a Keepers filter_query to verify it does NOT leak into Work leaderboards *)
-      fleet = Fleet_store.set_filter "wkbl" m0.fleet;
+      fleet = Fleet_roster.set_filter "wkbl" m0.fleet;
       work =
         m0.work
         |> Work_store.apply_candle_ledger ~observed_at:now_mono zero_ledger
@@ -1610,7 +1610,7 @@ let test_p1_keeper_dive_tool_card_secret_redaction () =
   in
   let fleet =
     m0.fleet
-    |> Fleet_store.apply_chat_history ~keeper:"e-masc-the-leader"
+    |> Fleet_chat_stream.apply_chat_history ~keeper:"e-masc-the-leader"
          ~observed_at:now_mono
          {
            messages =
@@ -1690,9 +1690,9 @@ let test_p1_keeper_dive_tool_card_secret_redaction () =
            has_more = false;
            next_cursor = None;
          }
-    |> Fleet_store.start_chat_stream ~keeper:"e-masc-the-leader"
+    |> Fleet_chat_stream.start_chat_stream ~keeper:"e-masc-the-leader"
          ~request_id:"req-sec"
-    |> Fleet_store.apply_chat_stream_chunk ~keeper:"e-masc-the-leader"
+    |> Fleet_chat_stream.apply_chat_stream_chunk ~keeper:"e-masc-the-leader"
          ~request_id:"req-sec"
          (Wire_fleet.Chunk_tool_start
             {
@@ -1703,7 +1703,7 @@ let test_p1_keeper_dive_tool_card_secret_redaction () =
               tool_name = "bash_exec";
               args_preview = Some truncated_json_args;
             })
-    |> Fleet_store.apply_chat_stream_chunk ~keeper:"e-masc-the-leader"
+    |> Fleet_chat_stream.apply_chat_stream_chunk ~keeper:"e-masc-the-leader"
          ~request_id:"req-sec"
          (Wire_fleet.Chunk_tool_end
             {
@@ -1739,7 +1739,7 @@ let test_p2_tool_modes_line_caps () =
   let render_with_out ~rows ~mode out_text =
     let fleet =
       m0.fleet
-      |> Fleet_store.apply_chat_history ~keeper:"e-masc-the-leader"
+      |> Fleet_chat_stream.apply_chat_history ~keeper:"e-masc-the-leader"
            ~observed_at:now_mono
            {
              messages =
@@ -1936,23 +1936,23 @@ let test_p1_chat_transcript_render_parity () =
   let m0 = Model.initial ~auth_session:Rbac.admin_session ~cols ~rows ~lang:Say.Lang_en () in
   let fleet =
     m0.fleet
-    |> Fleet_store.apply_keepers ~observed_at:now_mono [ mk_k "alpha-1" ]
-    |> Fleet_store.set_tools_mode Slash.Tools_results
-    |> Fleet_store.start_chat_stream ~keeper:"alpha-1" ~request_id:"req-p"
-    |> Fleet_store.apply_chat_stream_chunk ~keeper:"alpha-1" ~request_id:"req-p"
+    |> Fleet_roster.apply_keepers ~observed_at:now_mono [ mk_k "alpha-1" ]
+    |> Fleet_transcript_view.set_tools_mode Slash.Tools_results
+    |> Fleet_chat_stream.start_chat_stream ~keeper:"alpha-1" ~request_id:"req-p"
+    |> Fleet_chat_stream.apply_chat_stream_chunk ~keeper:"alpha-1" ~request_id:"req-p"
          (Wire_fleet.Chunk_turn_done
             {
               operation_id = Some "op-p";
               turn_ref = Some "t-p";
               reply = Some "BOTTOM_MARKER_FINAL persisted reply.";
             })
-    |> Fleet_store.apply_chat_history ~observed_at:now_mono ~keeper:"alpha-1"
+    |> Fleet_chat_stream.apply_chat_history ~observed_at:now_mono ~keeper:"alpha-1"
          { messages = msgs; has_more = false; next_cursor = None }
   in
   let m_chat =
     {
       m0 with
-      fleet = Fleet_store.set_keeper_dive_tab Nav.Keeper_chat fleet;
+      fleet = Fleet_roster.set_keeper_dive_tab Nav.Keeper_chat fleet;
       nav =
         {
           m0.nav with
@@ -2014,7 +2014,7 @@ let test_p1_chat_transcript_render_parity () =
         {
           m_chat.fleet with
           chat_tools_mode = Slash.Tools_compact;
-          chat_thinking_mode = Fleet_store.Thinking_full;
+          chat_thinking_mode = Fleet_state.Thinking_full;
         };
     }
   in
@@ -2121,14 +2121,14 @@ let test_chat_peer_rows_carry_their_author_and_count_for_scrolling () =
   let m0 = Model.initial ~auth_session:Rbac.admin_session ~cols ~rows ~lang:Say.Lang_en () in
   let fleet =
     m0.fleet
-    |> Fleet_store.apply_keepers ~observed_at:now_mono [ mk_k "alpha-1" ]
-    |> Fleet_store.apply_chat_history ~observed_at:now_mono ~keeper:"alpha-1"
+    |> Fleet_roster.apply_keepers ~observed_at:now_mono [ mk_k "alpha-1" ]
+    |> Fleet_chat_stream.apply_chat_history ~observed_at:now_mono ~keeper:"alpha-1"
          { messages = msgs; has_more = false; next_cursor = None }
   in
   let m_chat =
     {
       m0 with
-      fleet = Fleet_store.set_keeper_dive_tab Nav.Keeper_chat fleet;
+      fleet = Fleet_roster.set_keeper_dive_tab Nav.Keeper_chat fleet;
       nav =
         {
           m0.nav with
@@ -2183,7 +2183,7 @@ let test_chat_peer_rows_carry_their_author_and_count_for_scrolling () =
   Alcotest.(check bool) "the direct row carries its Keeper's name" true
     (contains_sub ~needle:"reviewer-2" txt_top);
   let m_inline =
-    { m_home with fleet = Fleet_store.cycle_origin_mode m_home.fleet }
+    { m_home with fleet = Fleet_transcript_view.cycle_origin_mode m_home.fleet }
   in
   Alcotest.(check bool) "inline origin mode still carries the peer's name" true
     (contains_sub ~needle:"leader-1" (render_dive_body m_inline));
@@ -2248,8 +2248,8 @@ let test_agui_chat_failure_persistence_dedup () =
       m0 with
       fleet =
         m0.fleet
-        |> Fleet_store.apply_keepers ~observed_at:now_mono [ mk_k "alpha-leader" ]
-        |> Fleet_store.apply_chat_history ~observed_at:now_mono
+        |> Fleet_roster.apply_keepers ~observed_at:now_mono [ mk_k "alpha-leader" ]
+        |> Fleet_chat_stream.apply_chat_history ~observed_at:now_mono
              ~keeper:"alpha-leader"
              { messages = [ hist_msg ]; has_more = false; next_cursor = None };
       drafts = Drafts.set_active_keeper "alpha-leader" m0.drafts;
@@ -2534,7 +2534,7 @@ let test_layer2_ops_cadence_outcomes_and_diagnostics () =
   Alcotest.(check int) "cadence rested" 2 w.rested;
   Alcotest.(check int) "cadence failed" 1 w.failed;
 
-  (* 2. Fleet_store.path_rest_for gates on runnable keepers + Keeper_dive renders diagnostic banner *)
+  (* 2. Fleet_roster.path_rest_for gates on runnable keepers + Keeper_dive renders diagnostic banner *)
   let m0 = make_populated_model ~cols:140 ~rows:40 ~lang:Say.Lang_en in
   let extras : Wire_fleet.keeper_roster_extras =
     {
@@ -2563,7 +2563,7 @@ let test_layer2_ops_cadence_outcomes_and_diagnostics () =
       roster_truncated = true;
     }
   in
-  let fleet = Fleet_store.apply_roster_extras extras m0.fleet in
+  let fleet = Fleet_roster.apply_roster_extras extras m0.fleet in
   let m1 =
     {
       m0 with
@@ -2572,15 +2572,15 @@ let test_layer2_ops_cadence_outcomes_and_diagnostics () =
     }
   in
   let leader =
-    match Fleet_store.find_keeper ~name:"e-masc-the-leader" m1.fleet with
+    match Fleet_state.find_keeper ~name:"e-masc-the-leader" m1.fleet with
     | Some k -> k
     | None -> Alcotest.fail "e-masc-the-leader missing in populated model"
   in
   Alcotest.(check bool) "runnable keeper surfaces path_rest" true
-    (Option.is_some (Fleet_store.path_rest_for ~keeper:leader m1.fleet));
+    (Option.is_some (Fleet_roster.path_rest_for ~keeper:leader m1.fleet));
   Alcotest.(check bool) "paused keeper suppresses path_rest" false
     (Option.is_some
-       (Fleet_store.path_rest_for ~keeper:{ leader with paused = true } m1.fleet));
+       (Fleet_roster.path_rest_for ~keeper:{ leader with paused = true } m1.fleet));
   let g_keepers =
     render_to_grid ~cols:140 ~rows:40 (Screen_keepers.render ~model:m1)
   in
@@ -2608,7 +2608,7 @@ let test_layer2_ops_cadence_outcomes_and_diagnostics () =
       m0 with
       attention = Attention.empty;
       work = Work_store.empty;
-      fleet = Fleet_store.apply_roster_extras benign_extras m0.fleet;
+      fleet = Fleet_roster.apply_roster_extras benign_extras m0.fleet;
     }
   in
   Alcotest.(check int) "benign pass/direct_message emits 0 banner rows" 0
@@ -2689,7 +2689,7 @@ let history_msg ~id ~role ~content ~thinking ~seconds_ago :
   }
 
 let apply_history keeper messages fleet =
-  Fleet_store.apply_chat_history ~observed_at:now_mono ~keeper
+  Fleet_chat_stream.apply_chat_history ~observed_at:now_mono ~keeper
     { messages; has_more = false; next_cursor = None }
     fleet
 
@@ -2711,7 +2711,7 @@ let make_history_model ~n keepers =
   in
   let messages = List.init n message in
   let fleet =
-    Fleet_store.apply_keepers ~observed_at:now_mono sample_keepers m.fleet
+    Fleet_roster.apply_keepers ~observed_at:now_mono sample_keepers m.fleet
   in
   let fleet =
     List.fold_left
@@ -2746,7 +2746,7 @@ let test_chat_history_rows_kept_draw_a_fresh_layout () =
 
 (* The messages the model stores for one keeper. *)
 let stored_history (model : Model.t) keeper =
-  match Fleet_store.String_map.find_opt keeper model.fleet.chat_histories with
+  match Fleet_state.String_map.find_opt keeper model.fleet.chat_histories with
   | Some obs -> (
       match Observed.to_option obs with
       | Some page -> page.messages
@@ -2782,16 +2782,16 @@ let test_chat_history_rows_are_laid_out_again_when_an_input_changes () =
         { m with tz_offset_sec = m.tz_offset_sec + 3600 },
         140 );
       ( "another origin mode",
-        { m with fleet = Fleet_store.cycle_origin_mode m.fleet },
+        { m with fleet = Fleet_transcript_view.cycle_origin_mode m.fleet },
         140 );
       ( "another tools mode",
-        { m with fleet = Fleet_store.set_tools_mode Slash.Tools_results m.fleet },
+        { m with fleet = Fleet_transcript_view.set_tools_mode Slash.Tools_results m.fleet },
         140 );
       ( "expanded turn details",
-        { m with fleet = Fleet_store.toggle_turn_details m.fleet },
+        { m with fleet = Fleet_transcript_view.toggle_turn_details m.fleet },
         140 );
       ( "another thinking mode",
-        { m with fleet = Fleet_store.cycle_thinking_mode m.fleet },
+        { m with fleet = Fleet_transcript_view.cycle_thinking_mode m.fleet },
         140 );
     ]
   in
@@ -2879,9 +2879,9 @@ let test_chat_history_rows_tool_result_refs_cache_and_invalidation () =
     }
   in
   let fleet =
-    Fleet_store.apply_keepers ~observed_at:now_mono sample_keepers m0.fleet
+    Fleet_roster.apply_keepers ~observed_at:now_mono sample_keepers m0.fleet
     |> apply_history keeper [ tool_msg ]
-    |> Fleet_store.set_tools_mode Slash.Tools_full
+    |> Fleet_transcript_view.set_tools_mode Slash.Tools_full
   in
   let base_model =
     { m0 with fleet; keeper_context = Keeper_context_store.empty }
@@ -3006,10 +3006,10 @@ let test_tool_expand_live_trace_pagination_and_row_count_parity () =
   (* 1. Live KEEPER_TOOL_RESULT_READY with output_preview=None & ok=None expands to show Args + status/hydrated Result *)
   let live_fleet =
     m0.fleet
-    |> Fleet_store.apply_chat_history ~observed_at:now_mono ~keeper
+    |> Fleet_chat_stream.apply_chat_history ~observed_at:now_mono ~keeper
          { messages = []; has_more = false; next_cursor = None }
-    |> Fleet_store.start_chat_stream ~keeper ~request_id:"req-ready-1"
-    |> Fleet_store.apply_chat_stream_chunk ~keeper ~request_id:"req-ready-1"
+    |> Fleet_chat_stream.start_chat_stream ~keeper ~request_id:"req-ready-1"
+    |> Fleet_chat_stream.apply_chat_stream_chunk ~keeper ~request_id:"req-ready-1"
          (Wire_fleet.Chunk_tool_start
             {
               operation_id = Some "op-ready-1";
@@ -3019,7 +3019,7 @@ let test_tool_expand_live_trace_pagination_and_row_count_parity () =
               tool_name = "bash";
               args_preview = Some {|{"cmd":"ls -la"}|};
             })
-    |> Fleet_store.apply_chat_stream_chunk ~keeper ~request_id:"req-ready-1"
+    |> Fleet_chat_stream.apply_chat_stream_chunk ~keeper ~request_id:"req-ready-1"
          (Wire_fleet.Chunk_tool_end
             {
               operation_id = Some "op-ready-1";
@@ -3033,7 +3033,7 @@ let test_tool_expand_live_trace_pagination_and_row_count_parity () =
   let m_live_loading =
     {
       m0 with
-      fleet = Fleet_store.set_tools_mode Slash.Tools_results live_fleet;
+      fleet = Fleet_transcript_view.set_tools_mode Slash.Tools_results live_fleet;
       keeper_context =
         Keeper_context_store.mark_tool_result_inflight ~keeper
           ~execution_id:"ex-live-1" m0.keeper_context;
@@ -3367,8 +3367,8 @@ let test_tool_expand_live_trace_pagination_and_row_count_parity () =
   in
   let fleet_parity =
     live_fleet
-    |> Fleet_store.select_keeper keeper
-    |> Fleet_store.apply_chat_history ~observed_at:now_mono ~keeper
+    |> Fleet_roster.select_keeper keeper
+    |> Fleet_chat_stream.apply_chat_history ~observed_at:now_mono ~keeper
          { messages = parity_msgs; has_more = false; next_cursor = None }
   in
   let parity_cols = 90 in
@@ -3397,7 +3397,7 @@ let test_tool_expand_live_trace_pagination_and_row_count_parity () =
           m0 with
           viewport = { Model.cols = parity_cols; rows = parity_rows };
           breakpoint = Model.Compact;
-          fleet = Fleet_store.set_tools_mode mode fleet_parity;
+          fleet = Fleet_transcript_view.set_tools_mode mode fleet_parity;
           keeper_context = kc_parity;
           nav =
             {
@@ -3436,7 +3436,7 @@ let test_tool_expand_live_trace_pagination_and_row_count_parity () =
   let m_before =
     {
       m0 with
-      fleet = Fleet_store.set_tools_mode Slash.Tools_full fleet_parity;
+      fleet = Fleet_transcript_view.set_tools_mode Slash.Tools_full fleet_parity;
       keeper_context = Keeper_context_store.empty;
     }
   in
@@ -3460,7 +3460,7 @@ let test_tool_expand_live_trace_pagination_and_row_count_parity () =
         m0 with
         viewport = { Model.cols = parity_cols; rows = parity_rows };
         breakpoint = Model.Compact;
-        fleet = Fleet_store.set_tools_mode Slash.Tools_full fleet_parity;
+        fleet = Fleet_transcript_view.set_tools_mode Slash.Tools_full fleet_parity;
         keeper_context = kc_parity;
         nav =
           {
@@ -3535,7 +3535,7 @@ let test_tool_expand_live_trace_pagination_and_row_count_parity () =
             ~model:
               {
                 m_live_hydrated with
-                fleet = Fleet_store.set_tools_mode Slash.Tools_full live_fleet;
+                fleet = Fleet_transcript_view.set_tools_mode Slash.Tools_full live_fleet;
                 keeper_context = kc_bearer_hydrated;
               }))
   in
@@ -3608,29 +3608,29 @@ let test_roster_priority_sort_and_columns () =
   let k_paused = mk "paused" Wire_fleet.Keeper_paused ~paused:true () in
   let k_off = mk "offline" Wire_fleet.Keeper_offline () in
   Alcotest.(check int) "attention rank is 0" 0
-    (Fleet_store.roster_priority_rank ~has_attention:true k_off);
+    (Fleet_roster.roster_priority_rank ~has_attention:true k_off);
   Alcotest.(check int) "failing rank is 1" 1
-    (Fleet_store.roster_priority_rank ~has_attention:false k_fail);
+    (Fleet_roster.roster_priority_rank ~has_attention:false k_fail);
   Alcotest.(check int) "degraded rank is 2" 2
-    (Fleet_store.roster_priority_rank ~has_attention:false k_deg);
+    (Fleet_roster.roster_priority_rank ~has_attention:false k_deg);
   Alcotest.(check int) "runnable path_rest elevates healthy to rank 2" 2
-    (Fleet_store.roster_priority_rank ~has_attention:false ~path_rest:rest
+    (Fleet_roster.roster_priority_rank ~has_attention:false ~path_rest:rest
        k_rest);
   Alcotest.(check int) "paused ignores path_rest" 5
-    (Fleet_store.roster_priority_rank ~has_attention:false ~path_rest:rest
+    (Fleet_roster.roster_priority_rank ~has_attention:false ~path_rest:rest
        k_paused);
   Alcotest.(check int) "working rank is 3" 3
-    (Fleet_store.roster_priority_rank ~has_attention:false k_work);
+    (Fleet_roster.roster_priority_rank ~has_attention:false k_work);
   Alcotest.(check int) "healthy rank is 4" 4
-    (Fleet_store.roster_priority_rank ~has_attention:false k_heal_a);
+    (Fleet_roster.roster_priority_rank ~has_attention:false k_heal_a);
   Alcotest.(check int) "idle rank is 5" 5
-    (Fleet_store.roster_priority_rank ~has_attention:false k_idle);
+    (Fleet_roster.roster_priority_rank ~has_attention:false k_idle);
   Alcotest.(check int) "offline rank is 6" 6
-    (Fleet_store.roster_priority_rank ~has_attention:false k_off);
+    (Fleet_roster.roster_priority_rank ~has_attention:false k_off);
   let fleet =
-    Fleet_store.empty
-    |> Fleet_store.set_wall_unix now_unix
-    |> Fleet_store.apply_keepers ~observed_at:now_mono
+    Fleet_state.empty
+    |> Fleet_roster.set_wall_unix now_unix
+    |> Fleet_roster.apply_keepers ~observed_at:now_mono
          [
            k_off;
            k_idle;
@@ -3642,7 +3642,7 @@ let test_roster_priority_sort_and_columns () =
            k_deg;
            k_fail;
          ]
-    |> Fleet_store.apply_roster_extras
+    |> Fleet_roster.apply_roster_extras
          {
            sandbox_profiles = [];
            candle_balances_milli = [];
@@ -3680,7 +3680,7 @@ let test_roster_priority_sort_and_columns () =
     let rec loop f rem acc =
       if rem = 0 then List.rev acc
       else
-        let f' = Fleet_store.move_selection ~viewport_rows:20 ~delta:1 f in
+        let f' = Fleet_roster.move_selection ~viewport_rows:20 ~delta:1 f in
         loop f' (rem - 1) (f'.selected_keeper :: acc)
     in
     loop f (n - 1) [ f.selected_keeper ]
@@ -3689,16 +3689,16 @@ let test_roster_priority_sort_and_columns () =
   Alcotest.(check (list string))
     "Fleet_companies grouped order prioritizes failing/degraded/path_rest"
     expected_order
-    (names_of (Fleet_store.filtered_keepers fleet));
+    (names_of (Fleet_roster.filtered_keepers fleet));
   Alcotest.(check (list (option string)))
     "Fleet_companies move_selection ~delta:1 walks exact sorted order"
     expected_opts
     (walk_down fleet (List.length expected_order));
-  let fleet_attn = Fleet_store.set_fleet_mode Nav.Fleet_attention fleet in
+  let fleet_attn = Fleet_roster.set_fleet_mode Nav.Fleet_attention fleet in
   Alcotest.(check (list string))
     "Fleet_attention order matches shared comparator"
     expected_order
-    (names_of (Fleet_store.filtered_keepers fleet_attn));
+    (names_of (Fleet_roster.filtered_keepers fleet_attn));
   Alcotest.(check (list (option string)))
     "Fleet_attention move_selection ~delta:1 walks exact sorted order"
     expected_opts
@@ -3739,7 +3739,7 @@ let test_roster_priority_sort_and_columns () =
   let reset_to_first f =
     {
       f with
-      Fleet_store.selected_keeper = Some "healthy-b";
+      Fleet_state.selected_keeper = Some "healthy-b";
       selected_index = 0;
       scroll_offset = 0;
     }
@@ -3748,13 +3748,13 @@ let test_roster_priority_sort_and_columns () =
   Alcotest.(check (list string))
     "Model.rebuild_attention promotes attention-blocked healthy keeper ahead of failing"
     expected_with_attn
-    (names_of (Fleet_store.filtered_keepers fc_attn));
+    (names_of (Fleet_roster.filtered_keepers fc_attn));
   Alcotest.(check (list (option string)))
     "Fleet_companies move_selection ~delta:1 walks attention-blocked keeper first"
     expected_attn_opts
     (walk_down fc_attn (List.length expected_with_attn));
   let fa_attn =
-    Fleet_store.set_fleet_mode Nav.Fleet_attention m_with_ask.fleet
+    Fleet_roster.set_fleet_mode Nav.Fleet_attention m_with_ask.fleet
     |> reset_to_first
   in
   Alcotest.(check (list (option string)))

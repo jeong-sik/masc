@@ -11,7 +11,7 @@ let markdown_body_lines ~theme ~width ~rail_present ~prefix ?(embeds = []) text 
   Markdown.render_lines ~theme ~width:body_w ~osc8:true ~embeds rewritten
 
 type stream_projection = {
-  buf : Fleet_store.chat_stream_buffer;
+  buf : Fleet_state.chat_stream_buffer;
   show_runtime_meta : string option;
   show_retry : string option;
   show_checkpoint : string option;
@@ -65,7 +65,7 @@ let project_transcript ~(model : Model.t) ~keeper =
     |> List.filter_map Fun.id
   in
   let stream_opt =
-    match Fleet_store.String_map.find_opt keeper model.fleet.chat_streams with
+    match Fleet_state.String_map.find_opt keeper model.fleet.chat_streams with
     | None -> None
     | Some buf ->
         if (not buf.active) && Chat_live_phase.stream_reply_already_persisted hist_msgs buf then
@@ -89,8 +89,8 @@ let project_transcript ~(model : Model.t) ~keeper =
             (not (String.equal (String.trim buf.thinking) ""))
             &&
             match model.fleet.chat_thinking_mode with
-            | Fleet_store.Thinking_hidden -> false
-            | Fleet_store.Thinking_folded | Fleet_store.Thinking_full -> true
+            | Fleet_state.Thinking_hidden -> false
+            | Fleet_state.Thinking_folded | Fleet_state.Thinking_full -> true
           in
           let show_tools = buf.tools <> [] in
           let show_text = not (String.equal (String.trim buf.text) "") in
@@ -339,7 +339,7 @@ let keeper_content_rect_size ~embedded ~(model : Model.t) =
     if target_rect.w >= 2 && target_rect.h >= 2 then target_rect.h - 2 else 0
   in
   let has_keeper =
-    Option.is_some (Fleet_store.selected_keeper_summary model.fleet)
+    Option.is_some (Fleet_roster.selected_keeper_summary model.fleet)
   in
   let hero_h =
     Model.keeper_hero_height ~embedded ~tab:model.fleet.keeper_dive_tab
@@ -388,11 +388,11 @@ let count_transcript_rows ~(model : Model.t) ~keeper ~width =
   let theme = Theme.of_preset model.theme_preset in
   let origin_mode =
     match model.fleet.chat_origin_mode with
-    | Fleet_store.Display_origin_inline ->
-        if width < 56 then Fleet_store.Display_origin_row
-        else Fleet_store.Display_origin_inline
-    | Fleet_store.Display_origin_bare -> Fleet_store.Display_origin_bare
-    | Fleet_store.Display_origin_row -> Fleet_store.Display_origin_row
+    | Fleet_state.Display_origin_inline ->
+        if width < 56 then Fleet_state.Display_origin_row
+        else Fleet_state.Display_origin_inline
+    | Fleet_state.Display_origin_bare -> Fleet_state.Display_origin_bare
+    | Fleet_state.Display_origin_row -> Fleet_state.Display_origin_row
   in
   let tools_mode = Chat_tool_groups.tools_mode model in
   let expanded_tools =
@@ -409,7 +409,7 @@ let count_transcript_rows ~(model : Model.t) ~keeper ~width =
   let inline_asst_prefix =
     Printf.sprintf "00:00 %s " (Glyph.to_utf8 Glyph.Live_healthy)
   in
-  let cut_replies = Fleet_store.cut_replies_by_row ~keeper model.fleet in
+  let cut_replies = Fleet_transcript_view.cut_replies_by_row ~keeper model.fleet in
   let retained_height = Chat_media.retained_image_height ~model ~keeper ~width in
   let count_trace_tools steps =
     match steps with
@@ -457,16 +457,16 @@ let count_transcript_rows ~(model : Model.t) ~keeper ~width =
             | Wire_fleet.Role_user ->
                 let hdr =
                   match origin_mode with
-                  | Fleet_store.Display_origin_inline -> 0
-                  | Fleet_store.Display_origin_bare
-                  | Fleet_store.Display_origin_row ->
+                  | Fleet_state.Display_origin_inline -> 0
+                  | Fleet_state.Display_origin_bare
+                  | Fleet_state.Display_origin_row ->
                       1
                 in
                 let prefix =
                   match origin_mode with
-                  | Fleet_store.Display_origin_inline -> inline_user_prefix
-                  | Fleet_store.Display_origin_bare
-                  | Fleet_store.Display_origin_row ->
+                  | Fleet_state.Display_origin_inline -> inline_user_prefix
+                  | Fleet_state.Display_origin_bare
+                  | Fleet_state.Display_origin_row ->
                       "  "
                 in
                 hdr
@@ -481,23 +481,23 @@ let count_transcript_rows ~(model : Model.t) ~keeper ~width =
             | Wire_fleet.Role_assistant ->
                 let hdr =
                   match origin_mode with
-                  | Fleet_store.Display_origin_inline -> 0
-                  | Fleet_store.Display_origin_bare
-                  | Fleet_store.Display_origin_row ->
+                  | Fleet_state.Display_origin_inline -> 0
+                  | Fleet_state.Display_origin_bare
+                  | Fleet_state.Display_origin_row ->
                       1
                 in
                 let prefix =
                   match origin_mode with
-                  | Fleet_store.Display_origin_inline -> inline_asst_prefix
-                  | Fleet_store.Display_origin_bare
-                  | Fleet_store.Display_origin_row ->
+                  | Fleet_state.Display_origin_inline -> inline_asst_prefix
+                  | Fleet_state.Display_origin_bare
+                  | Fleet_state.Display_origin_row ->
                       "  "
                 in
                 let rail_present =
                   match origin_mode with
-                  | Fleet_store.Display_origin_row -> true
-                  | Fleet_store.Display_origin_bare
-                  | Fleet_store.Display_origin_inline ->
+                  | Fleet_state.Display_origin_row -> true
+                  | Fleet_state.Display_origin_bare
+                  | Fleet_state.Display_origin_inline ->
                       false
                 in
                 let think_r =
@@ -533,7 +533,7 @@ let count_transcript_rows ~(model : Model.t) ~keeper ~width =
                 1 + Chat_tool_groups.count_tool_detail_rows ~theme ~width sections
             | Wire_fleet.Role_request_failure ->
                 let cut_reply_r =
-                  match Fleet_store.String_map.find_opt msg.id cut_replies with
+                  match Fleet_state.String_map.find_opt msg.id cut_replies with
                   | Some text ->
                       1
                       + count_markdown_rows ~theme ~width ~rail_present:true
@@ -562,9 +562,9 @@ let count_transcript_rows ~(model : Model.t) ~keeper ~width =
       if not sp.show_thinking then 0
       else
         match model.fleet.chat_thinking_mode with
-        | Fleet_store.Thinking_hidden -> 0
-        | Fleet_store.Thinking_folded -> 1
-        | Fleet_store.Thinking_full ->
+        | Fleet_state.Thinking_hidden -> 0
+        | Fleet_state.Thinking_folded -> 1
+        | Fleet_state.Thinking_full ->
             1
             + List.length
                 (Chat_tool_output.thinking_body_lines ~theme ~width buf.thinking)
@@ -575,13 +575,13 @@ let count_transcript_rows ~(model : Model.t) ~keeper ~width =
         List.fold_left
           (fun acc -> function
             | Chat_tool_groups.Grouped _ -> acc + 1
-            | Chat_tool_groups.Single (tc : Fleet_store.active_tool_call) ->
+            | Chat_tool_groups.Single (tc : Fleet_state.active_tool_call) ->
                 let tool_running =
                   match tc.tool_state with
-                  | Fleet_store.Tool_pending
-                  | Fleet_store.Tool_result_pending _ ->
+                  | Fleet_state.Tool_pending
+                  | Fleet_state.Tool_result_pending _ ->
                       true
-                  | Fleet_store.Tool_settled | Fleet_store.Tool_unfinished ->
+                  | Fleet_state.Tool_settled | Fleet_state.Tool_unfinished ->
                       false
                 in
                 let sections =

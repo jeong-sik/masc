@@ -72,7 +72,7 @@ let log_level_badge = function
   | Wire_infra.Log_debug -> ("DBG", Theme.Status_historical)
 
 let keeper_company_of ~(model : Model.t) keeper =
-  match Fleet_store.find_keeper ~name:keeper model.fleet with
+  match Fleet_state.find_keeper ~name:keeper model.fleet with
   | Some k when not (String.equal (String.trim k.company) "") -> k.company
   | Some _ | None ->
       Option.value ~default:"ungrouped"

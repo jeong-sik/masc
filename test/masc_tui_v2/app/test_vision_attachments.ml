@@ -1013,7 +1013,7 @@ let test_compose_paste_and_inspector_flow () =
   let m_streaming =
     {
       m1 with
-      fleet = Fleet_store.start_chat_stream ~keeper ~request_id:"req-1" m1.fleet;
+      fleet = Fleet_chat_stream.start_chat_stream ~keeper ~request_id:"req-1" m1.fleet;
     }
   in
   let m_sse, _ =
@@ -1175,7 +1175,7 @@ let fleet_with_alpha_and_beta () =
   in
   match Wire_fleet.decode_keepers_roster ~observed_at:t0 json with
   | Error err -> fail ("decode_keepers_roster failed: " ^ err)
-  | Ok roster -> Fleet_store.apply_keepers ~observed_at:t0 roster.keepers Fleet_store.empty
+  | Ok roster -> Fleet_roster.apply_keepers ~observed_at:t0 roster.keepers Fleet_state.empty
 
 let type_and_enter (m : Model.t) text =
   let m0 = { m with drafts = Drafts.set_focus true m.drafts } in
@@ -2653,10 +2653,10 @@ let test_9format_document_preview_and_slash_page () =
     (List.for_all (String.equal (docx_url ^ "/pages/1")) p1_paths);
   (* Switching active page to 3 updates preview slots to /pages/3. *)
   let fleet_p3 =
-    Fleet_store.set_document_page ~url:docx_url ~page:3 Fleet_store.empty
+    Fleet_transcript_view.set_document_page ~url:docx_url ~page:3 Fleet_state.empty
   in
-  check int "Fleet_store.document_page_for returns 3" 3
-    (Fleet_store.document_page_for ~url:docx_url fleet_p3);
+  check int "Fleet_transcript_view.document_page_for returns 3" 3
+    (Fleet_transcript_view.document_page_for ~url:docx_url fleet_p3);
   let rows_p3 =
     Chat_media.retained_image_rows ~theme:Theme.default ~lang:Say.Lang_en
       ~width:80 ~height:6 ~document_pages:fleet_p3.document_pages [ docx_img ]
@@ -2726,7 +2726,7 @@ let test_9format_document_preview_and_slash_page () =
     (List.length (page_paths_of_rows media_rows));
   let media_embeds, media_rem =
     Chat_media.document_embeds_for_message ~lang:Say.Lang_en ~height:6
-      ~document_pages:Fleet_store.String_map.empty
+      ~document_pages:Fleet_state.String_map.empty
       ~content:"![legacy.pdf](/api/v1/media/tok_flat_pdf_123)" [ media_pdf_img ]
   in
   check int "/api/v1/media/<tok> PDF produces 0 Embed_document entries" 0
@@ -2789,15 +2789,15 @@ let test_9format_document_preview_and_slash_page () =
   check int "/page 3 emits no extra network cmd" 0
     (List.length (Cmd.flatten cmds2));
   check int "/page 3 updates latest doc (docx) to page 3" 3
-    (Fleet_store.document_page_for ~url:docx_url m2.fleet);
+    (Fleet_transcript_view.document_page_for ~url:docx_url m2.fleet);
   check int "/page 3 leaves other doc (hwpx) at page 1" 1
-    (Fleet_store.document_page_for ~url:hwpx_url m2.fleet);
+    (Fleet_transcript_view.document_page_for ~url:hwpx_url m2.fleet);
   (* /page 2 plan.hwpx targets hwpx_img explicitly by filename. *)
   let m4, _ = submit_line m2 "/page 2 plan.hwpx" in
   check int "/page 2 plan.hwpx updates hwpx to page 2" 2
-    (Fleet_store.document_page_for ~url:hwpx_url m4.fleet);
+    (Fleet_transcript_view.document_page_for ~url:hwpx_url m4.fleet);
   check int "docx remains at page 3" 3
-    (Fleet_store.document_page_for ~url:docx_url m4.fleet);
+    (Fleet_transcript_view.document_page_for ~url:docx_url m4.fleet);
   (* Role_tool messages do not render msg.content via markdown embeds, so standalone
      image syntax in tool content must still keep the document preview in remaining_media. *)
   let make_tool_model retained =

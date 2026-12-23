@@ -277,7 +277,7 @@ type steer_resolution =
       (** [operation_id] is this TUI's own streaming request. *)
   | Steer_autonomous_turn of { control_token : string; interrupt_token : string }
       (** [interrupt_token] is the token the Owner published with its running
-          autonomous turn ({!Fleet_store.owner_turn_for}). The Owner cuts that
+          autonomous turn ({!Fleet_turns.owner_turn_for}). The Owner cuts that
           turn and gives the next slot to the chat queue. *)
   | Steer_refused of steer_refusal
 

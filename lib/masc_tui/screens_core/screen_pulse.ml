@@ -52,7 +52,7 @@ let attention_items_for_grouping (m : Model.t) =
 let company_groups_for_pulse (m : Model.t) =
   let attn_items = attention_items_for_grouping m in
   let keeper_costs_24h = Runtime_store.keeper_costs_24h_assoc m.runtime in
-  Fleet_store.company_groups_with_costs ~attention:attn_items
+  Fleet_roster.company_groups_with_costs ~attention:attn_items
     ~now_unix:m.freshness.last_wall_unix ~keeper_costs_24h m.fleet
 
 let sparkline_samples_of_floats (xs : float list) =
@@ -268,7 +268,7 @@ let render_kpi_hero_band grid ~(rect : Rect.t) ~(theme : Theme.t)
     let fleet_vm, fleet_ssh, fleet_dk =
       if hero.microvm_count + hero.ssh_count + hero.docker_count > 0 then
         (hero.microvm_count, hero.ssh_count, hero.docker_count)
-      else Fleet_store.fleet_infra_counts model.fleet
+      else Fleet_roster.fleet_infra_counts model.fleet
     in
     let company_count =
       Observed.map
@@ -293,7 +293,7 @@ let render_kpi_hero_band grid ~(rect : Rect.t) ~(theme : Theme.t)
       | Some ks -> ks
       | None -> []
     in
-    let fleet_hc = Fleet_store.fleet_health_counts roster_ks in
+    let fleet_hc = Fleet_roster.fleet_health_counts roster_ks in
     let hero_active_k, hero_total_k, failing_total =
       if fleet_hc.total > 0 then
         (fleet_hc.active, fleet_hc.total, fleet_hc.failing)
@@ -1431,13 +1431,13 @@ let live_failing_keepers_of_groups (groups : Wire_fleet.company_group list) =
         g.keepers)
     groups
 
-let resting_keepers_of_groups ~(fleet : Fleet_store.t)
+let resting_keepers_of_groups ~(fleet : Fleet_state.t)
     (groups : Wire_fleet.company_group list) =
   List.concat_map
     (fun (g : Wire_fleet.company_group) ->
       List.filter
         (fun (k : Wire_fleet.keeper_summary) ->
-          Option.is_some (Fleet_store.path_rest_for ~keeper:k fleet))
+          Option.is_some (Fleet_roster.path_rest_for ~keeper:k fleet))
         g.keepers)
     groups
 
@@ -1816,7 +1816,7 @@ let render_companies_panel grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                 (Cell_grid.put_text ~clip:row_r grid ~x:!x ~y:py ~style:name_st
                    (Grapheme.truncate_to_width ~max_width:name_w g.company));
               x := !x + name_w + 1;
-              let hc = Fleet_store.fleet_health_counts g.keepers in
+              let hc = Fleet_roster.fleet_health_counts g.keepers in
               let act_s = int_s hc.active ^ "/" ^ int_s hc.total in
               let act_st =
                 if hc.failing > 0 then row_attn_st
@@ -1905,7 +1905,7 @@ let render_companies_panel grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                     in
                     let cause =
                       match
-                        Fleet_store.diagnostics_for ~keeper:first.name
+                        Fleet_roster.diagnostics_for ~keeper:first.name
                           model.fleet
                       with
                       | Some d -> (

@@ -2212,7 +2212,7 @@ let draw_efficiency_kpi_strip ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
               if Hashtbl.mem roster_tbl r.keeper then acc else acc + 1)
             0 spend_rows
         in
-        let orgs = List.length (Fleet_store.company_groups model.fleet) in
+        let orgs = List.length (Fleet_roster.company_groups model.fleet) in
         if retired_n > 0 then
           ( Printf.sprintf "%d %s · %d %s" active_n
               (Say.resolve lang (Say.make ~ko:"활성" ~en:"act"))
